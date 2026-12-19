@@ -19,6 +19,11 @@ const (
 	agentModesMaxInputBytes = 16 << 10
 	agentModesMaxModelLen   = 200
 	effortRestoreTimeout    = 5 * time.Second
+	// EffortPendingWait bounds how long agent_send holds a message while waiting for a queued
+	// thinking-effort change on a busy session to settle before dispatching.
+	EffortPendingWait = 30 * time.Second
+	// EffortPendingPoll is the polling cadence while holding for pending_effort to settle.
+	EffortPendingPoll = 250 * time.Millisecond
 )
 
 // DecodeAgentModesArgs strictly decodes and validates agent_modes JSON input.
@@ -171,6 +176,12 @@ func pendingEffortOf(c proto.Session) string {
 	return strings.TrimSpace(*c.PendingEffort)
 }
 
+// PriorEffortSnapshot captures both the confirmed and any pre-existing pending effort on c
+// prior to applying a new effort override, so rollback preserves earlier owner choices.
+func PriorEffortSnapshot(c proto.Session) (confirmed, pending string) {
+	return strings.TrimSpace(c.Effort), pendingEffortOf(c)
+}
+
 // NeedsEffortApply reports whether applying effort requires a session.modes RPC on c.
 // When a pending effort change is already queued on the session, this always returns true
 // so the caller can replace or clear it (choosing the confirmed effort clears pending_effort).
@@ -225,41 +236,149 @@ func ApplySendEffort(
 	return fmt.Sprintf(" Effort set to %s.", effort), true, false, nil
 }
 
+// WaitPendingEffort polls the session row until pending_effort clears (confirming the switch),
+// fails (EffortChangeFailed), stops/goes offline, or exceeds budget.
+func WaitPendingEffort(
+	ctx context.Context,
+	poll func(ctx context.Context) (proto.Session, error),
+	isStopped func(proto.Session) bool,
+	budget, interval time.Duration,
+) (proto.Session, error) {
+	if budget <= 0 {
+		budget = EffortPendingWait
+	}
+	if interval <= 0 {
+		interval = EffortPendingPoll
+	}
+	wctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	var last proto.Session
+	check := func() (done bool, err error) {
+		cur, perr := poll(wctx)
+		if perr != nil {
+			return true, perr
+		}
+		last = cur
+		if cur.EffortChangeFailed {
+			return true, errors.New("queued effort change failed on the Agent; nothing was sent")
+		}
+		if (isStopped != nil && isStopped(cur)) || cur.Status == proto.StatusOffline {
+			return true, errors.New("the Agent stopped while waiting for queued effort to apply; nothing was sent")
+		}
+		if pendingEffortOf(cur) == "" {
+			return true, nil
+		}
+		return false, nil
+	}
+	if done, err := check(); done {
+		return last, err
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-wctx.Done():
+			if ctx.Err() != nil {
+				return last, ctx.Err()
+			}
+			return last, errors.New("timed out waiting for queued effort change to apply while the Agent is busy; retry once the turn finishes (nothing was sent)")
+		case <-ticker.C:
+			if done, err := check(); done {
+				return last, err
+			}
+		}
+	}
+}
+
+// SendWithEffortWait dispatches a message with wait_for_effort enabled and, if the node refuses with
+// effort_change_pending (delivered: "none"), waits for pending_effort to settle and retries with a
+// fresh client_msg_id per docs/protocol/protocol.md (#10428).
+func SendWithEffortWait(
+	ctx context.Context,
+	poll func(ctx context.Context) (proto.Session, error),
+	send func(ctx context.Context, params map[string]any) error,
+	rotateMsgID func() string,
+	isPendingErr func(error) bool,
+	isStopped func(proto.Session) bool,
+	params map[string]any,
+	budget, interval time.Duration,
+) error {
+	const maxRetries = 3
+	deadline := time.Now().Add(budget)
+	if budget <= 0 {
+		deadline = time.Now().Add(EffortPendingWait)
+	}
+	for attempt := 0; ; attempt++ {
+		err := send(ctx, params)
+		if err == nil || isPendingErr == nil || !isPendingErr(err) || attempt >= maxRetries {
+			return err
+		}
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			return err
+		}
+		if _, werr := WaitPendingEffort(ctx, poll, isStopped, rem, interval); werr != nil {
+			return werr
+		}
+		if rotateMsgID != nil {
+			params["client_msg_id"] = rotateMsgID()
+		}
+	}
+}
+
 // CompensateSendEffort handles confirmed post-modes send failure so neither a confirmed nor a
-// queued effort mutation is left silently behind. When the send outcome is known to have failed,
-// priorEffort is non-empty, and no intervening owner edit changed the active/pending effort, it
-// attempts a bounded restore (with queue_effort: true so choosing the confirmed prior effort clears
-// pending_effort). Otherwise it annotates sendErr accurately with the updated or queued effort.
+// queued effort mutation is left silently behind, and any pre-existing owner pending_effort is
+// restored instead of clobbered. It decodes the restore reply to report whether restoration itself
+// remains queued or deferred.
 func CompensateSendEffort(
 	ctx context.Context,
 	call func(ctx context.Context, params map[string]any, out any) error,
 	latest proto.Session,
-	priorEffort, requestedEffort string,
-	queued bool,
+	priorConfirmed, priorPending, requestedEffort string,
+	queued, stopped bool,
 	sendErr error,
 	unknownOutcome bool,
 ) error {
 	if sendErr == nil {
 		return nil
 	}
-	prior := strings.TrimSpace(priorEffort)
+	priorConf := strings.TrimSpace(priorConfirmed)
+	priorPend := strings.TrimSpace(priorPending)
+	restoreTarget := priorConf
+	if priorPend != "" {
+		restoreTarget = priorPend
+	}
 	cur := strings.TrimSpace(latest.Effort)
 	curPending := pendingEffortOf(latest)
+	if curPending == "" && priorPend == "" && cur != "" && strings.EqualFold(cur, priorConf) {
+		return sendErr
+	}
 	canRestore := false
-	if !unknownOutcome && prior != "" && !strings.EqualFold(prior, requestedEffort) {
+	if !unknownOutcome && !stopped && latest.Status != proto.StatusOffline && restoreTarget != "" && !strings.EqualFold(restoreTarget, requestedEffort) {
 		if queued {
-			// Restore/clear pending_effort only if no intervening change replaced it (and confirmed effort hasn't diverged).
+			// Restore only if no intervening edit replaced our queued choice.
 			canRestore = (curPending == "" || strings.EqualFold(curPending, requestedEffort)) &&
-				(cur == "" || strings.EqualFold(cur, prior) || strings.EqualFold(cur, requestedEffort))
+				(cur == "" || strings.EqualFold(cur, priorConf) || strings.EqualFold(cur, requestedEffort))
 		} else {
+			// Also restore if our request cleared a pre-existing owner pending_effort (cur == priorConf == requestedEffort).
 			canRestore = curPending == "" && (cur == "" || strings.EqualFold(cur, requestedEffort))
 		}
 	}
 	if canRestore {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), effortRestoreTimeout)
-		err := call(rctx, map[string]any{"session_id": latest.SessionID, "effort": prior, "queue_effort": true}, nil)
+		var reply struct {
+			Applied       string `json:"applied"`
+			PendingEffort string `json:"pending_effort"`
+		}
+		err := call(rctx, map[string]any{"session_id": latest.SessionID, "effort": restoreTarget, "queue_effort": true}, &reply)
 		cancel()
 		if err == nil {
+			if reply.Applied == "resume" {
+				return fmt.Errorf("%w (note: restoring prior effort %s was deferred to next start)", sendErr, restoreTarget)
+			}
+			if reply.PendingEffort != "" {
+				return fmt.Errorf("%w (note: restoring prior effort %s remains queued on the session)", sendErr, reply.PendingEffort)
+			}
 			return sendErr
 		}
 	}

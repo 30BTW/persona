@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -170,7 +171,7 @@ func TestNeedsApplyAndCompensateSendEffort(t *testing.T) {
 	gotErr := CompensateSendEffort(context.Background(), func(_ context.Context, p map[string]any, _ any) error {
 		restored = p
 		return nil
-	}, proto.Session{SessionID: "s1", Effort: "low"}, "high", "low", false, baseErr, false)
+	}, proto.Session{SessionID: "s1", Effort: "low"}, "high", "", "low", false, false, baseErr, false)
 	if !errors.Is(gotErr, baseErr) || strings.Contains(gotErr.Error(), "already updated") {
 		t.Fatalf("clean restore err = %v", gotErr)
 	}
@@ -184,7 +185,7 @@ func TestNeedsApplyAndCompensateSendEffort(t *testing.T) {
 	gotErr = CompensateSendEffort(context.Background(), func(_ context.Context, p map[string]any, _ any) error {
 		restored = p
 		return nil
-	}, proto.Session{SessionID: "s1", Effort: "high", PendingEffort: &pendingMax}, "high", "max", true, baseErr, false)
+	}, proto.Session{SessionID: "s1", Effort: "high", PendingEffort: &pendingMax}, "high", "", "max", true, false, baseErr, false)
 	if !errors.Is(gotErr, baseErr) || strings.Contains(gotErr.Error(), "remains queued") {
 		t.Fatalf("queued clean restore err = %v", gotErr)
 	}
@@ -198,7 +199,7 @@ func TestNeedsApplyAndCompensateSendEffort(t *testing.T) {
 	gotErr = CompensateSendEffort(context.Background(), func(_ context.Context, p map[string]any, _ any) error {
 		restored = p
 		return nil
-	}, proto.Session{SessionID: "s1", Effort: "high", PendingEffort: &pendingOther}, "high", "max", true, baseErr, false)
+	}, proto.Session{SessionID: "s1", Effort: "high", PendingEffort: &pendingOther}, "high", "", "max", true, false, baseErr, false)
 	if restored != nil || !strings.Contains(gotErr.Error(), "effort max remains queued") {
 		t.Fatalf("queued owner-changed compensation = (restored=%+v, err=%v)", restored, gotErr)
 	}
@@ -208,9 +209,147 @@ func TestNeedsApplyAndCompensateSendEffort(t *testing.T) {
 	gotErr = CompensateSendEffort(context.Background(), func(_ context.Context, p map[string]any, _ any) error {
 		restored = p
 		return nil
-	}, proto.Session{SessionID: "s1", Effort: "max"}, "high", "low", false, baseErr, false)
+	}, proto.Session{SessionID: "s1", Effort: "max"}, "high", "", "low", false, false, baseErr, false)
 	if restored != nil || !strings.Contains(gotErr.Error(), "already updated to low") {
 		t.Fatalf("owner-changed compensation = (restored=%+v, err=%v)", restored, gotErr)
+	}
+
+	// 10. CompensateSendEffort restores a pre-existing owner PendingEffort when our send cleared it back to priorConfirmed.
+	restored = nil
+	gotErr = CompensateSendEffort(context.Background(), func(_ context.Context, p map[string]any, out any) error {
+		restored = p
+		r := out.(*struct {
+			Applied       string `json:"applied"`
+			PendingEffort string `json:"pending_effort"`
+		})
+		r.PendingEffort = "low"
+		return nil
+	}, proto.Session{SessionID: "s1", Effort: "high"}, "high", "low", "high", false, false, baseErr, false)
+	if restored["effort"] != "low" || !strings.Contains(gotErr.Error(), "restoring prior effort low remains queued") {
+		t.Fatalf("restore pre-existing pending = (restored=%+v, err=%v)", restored, gotErr)
+	}
+
+	// 11. CompensateSendEffort reports deferred restore when reply.Applied == "resume".
+	restored = nil
+	gotErr = CompensateSendEffort(context.Background(), func(_ context.Context, p map[string]any, out any) error {
+		restored = p
+		r := out.(*struct {
+			Applied       string `json:"applied"`
+			PendingEffort string `json:"pending_effort"`
+		})
+		r.Applied = "resume"
+		return nil
+	}, proto.Session{SessionID: "s1", Effort: "low"}, "high", "", "low", false, false, baseErr, false)
+	if restored["effort"] != "high" || !strings.Contains(gotErr.Error(), "deferred to next start") {
+		t.Fatalf("deferred restore = (restored=%+v, err=%v)", restored, gotErr)
+	}
+
+	// 12. CompensateSendEffort skips restore when session stopped or offline, and is a no-op if already back at priorConfirmed.
+	restored = nil
+	gotErr = CompensateSendEffort(context.Background(), func(_ context.Context, p map[string]any, _ any) error {
+		restored = p
+		return nil
+	}, proto.Session{SessionID: "s1", Status: proto.StatusOffline, Effort: "low"}, "high", "", "low", false, false, baseErr, false)
+	if restored != nil || !strings.Contains(gotErr.Error(), "already updated to low") {
+		t.Fatalf("offline skip restore = (restored=%+v, err=%v)", restored, gotErr)
+	}
+	restored = nil
+	gotErr = CompensateSendEffort(context.Background(), func(_ context.Context, p map[string]any, _ any) error {
+		restored = p
+		return nil
+	}, proto.Session{SessionID: "s1", Effort: "high"}, "high", "", "max", true, false, baseErr, false)
+	if restored != nil || gotErr != baseErr {
+		t.Fatalf("already-at-prior no-op = (restored=%+v, err=%v)", restored, gotErr)
+	}
+}
+
+func TestPriorEffortSnapshotAndWaitPendingEffort(t *testing.T) {
+	pend := " max "
+	conf, gotPend := PriorEffortSnapshot(proto.Session{Effort: " high ", PendingEffort: &pend})
+	if conf != "high" || gotPend != "max" {
+		t.Fatalf("PriorEffortSnapshot = (%q, %q), want (high, max)", conf, gotPend)
+	}
+
+	// Clears on second poll.
+	polls := 0
+	settled, err := WaitPendingEffort(context.Background(), func(_ context.Context) (proto.Session, error) {
+		polls++
+		if polls == 1 {
+			p := "max"
+			return proto.Session{SessionID: "s1", Status: proto.StatusWorking, Effort: "high", PendingEffort: &p}, nil
+		}
+		return proto.Session{SessionID: "s1", Status: proto.StatusIdle, Effort: "max"}, nil
+	}, nil, 500*time.Millisecond, 5*time.Millisecond)
+	if err != nil || settled.Effort != "max" || polls != 2 {
+		t.Fatalf("WaitPendingEffort settle = (%+v, %v, polls=%d)", settled, err, polls)
+	}
+
+	// Fails immediately on EffortChangeFailed.
+	_, err = WaitPendingEffort(context.Background(), func(_ context.Context) (proto.Session, error) {
+		p := "max"
+		return proto.Session{SessionID: "s1", Status: proto.StatusIdle, Effort: "high", PendingEffort: &p, EffortChangeFailed: true}, nil
+	}, nil, 500*time.Millisecond, 5*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "queued effort change failed") {
+		t.Fatalf("WaitPendingEffort failed = %v", err)
+	}
+
+	// Fails immediately when Agent stops.
+	_, err = WaitPendingEffort(context.Background(), func(_ context.Context) (proto.Session, error) {
+		p := "max"
+		return proto.Session{SessionID: "s1", Status: proto.StatusOffline, PendingEffort: &p}, nil
+	}, nil, 500*time.Millisecond, 5*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "Agent stopped") {
+		t.Fatalf("WaitPendingEffort offline = %v", err)
+	}
+
+	// Times out cleanly when pending_effort stays set.
+	_, err = WaitPendingEffort(context.Background(), func(_ context.Context) (proto.Session, error) {
+		p := "max"
+		return proto.Session{SessionID: "s1", Status: proto.StatusWorking, PendingEffort: &p}, nil
+	}, nil, 25*time.Millisecond, 5*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "timed out waiting for queued effort") {
+		t.Fatalf("WaitPendingEffort timeout = %v", err)
+	}
+}
+
+func TestSendWithEffortWaitRetriesWithFreshMsgID(t *testing.T) {
+	pendingErr := errors.New("effort_change_pending")
+	var seenIDs []string
+	pollCalls := 0
+	params := map[string]any{"session_id": "s1", "client_msg_id": "asend_first", "wait_for_effort": true}
+	err := SendWithEffortWait(
+		context.Background(),
+		func(_ context.Context) (proto.Session, error) {
+			pollCalls++
+			if pollCalls == 1 {
+				p := "max"
+				return proto.Session{SessionID: "s1", Status: proto.StatusWorking, Effort: "high", PendingEffort: &p}, nil
+			}
+			return proto.Session{SessionID: "s1", Status: proto.StatusIdle, Effort: "max"}, nil
+		},
+		func(_ context.Context, p map[string]any) error {
+			id, _ := p["client_msg_id"].(string)
+			seenIDs = append(seenIDs, id)
+			if len(seenIDs) == 1 {
+				return pendingErr
+			}
+			return nil
+		},
+		func() string { return "asend_retry_2" },
+		func(e error) bool { return errors.Is(e, pendingErr) },
+		nil,
+		params,
+		500*time.Millisecond,
+		5*time.Millisecond,
+	)
+	if err != nil {
+		t.Fatalf("SendWithEffortWait err = %v", err)
+	}
+	if len(seenIDs) != 2 || seenIDs[0] != "asend_first" || seenIDs[1] != "asend_retry_2" {
+		t.Fatalf("seen client_msg_ids = %v, want [asend_first asend_retry_2]", seenIDs)
+	}
+	if params["client_msg_id"] != "asend_retry_2" {
+		t.Fatalf("params client_msg_id = %v, want asend_retry_2", params["client_msg_id"])
 	}
 }
 

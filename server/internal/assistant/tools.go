@@ -997,18 +997,23 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				Deliverables: handoff.Deliverables, OpenRisks: handoff.OpenRisks,
 			})
 		}
-		effortNote, effortMutated, effortQueued, priorEffort := "", false, false, strings.TrimSpace(c.Effort)
+		priorEffort, priorPending := agentwait.PriorEffortSnapshot(c)
+		effortNote, effortMutated, effortQueued := "", false, false
+		pollEffortTarget := func(pctx context.Context) (proto.Session, error) {
+			_, cur, perr := s.findAgentFor(pctx, machine, self, am.ID, c.SessionID, custody.ActionSend())
+			return cur, perr
+		}
 		compensateEffort := func(sendErr error, unknown bool) error {
 			if !effortMutated || sendErr == nil {
 				return sendErr
 			}
 			latest := c
-			if _, cur, curErr := s.findAgentFor(context.WithoutCancel(ctx), machine, self, am.ID, c.SessionID, custody.ActionSend()); curErr == nil {
+			if cur, curErr := pollEffortTarget(context.WithoutCancel(ctx)); curErr == nil {
 				latest = cur
 			}
 			return agentwait.CompensateSendEffort(ctx, func(callCtx context.Context, p map[string]any, out any) error {
 				return s.call(callCtx, am.ID, DeviceSessionModes, p, out)
-			}, latest, priorEffort, a.Effort, effortQueued, sendErr, unknown)
+			}, latest, priorEffort, priorPending, a.Effort, effortQueued, stoppedAgent(latest), sendErr, unknown)
 		}
 		if agentwait.NeedsEffortApply(c, a.Effort) {
 			mctx, mcancel := context.WithTimeout(ctx, agentModesWait)
@@ -1022,6 +1027,19 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			}
 			if effortMutated {
 				s.logf("agent_send %s on %s: effort %s (from %s)", short(c.SessionID), am.ID, a.Effort, short(self))
+				if effortQueued {
+					settled, werr := agentwait.WaitPendingEffort(ctx, pollEffortTarget, stoppedAgent, agentwait.EffortPendingWait, agentwait.EffortPendingPoll)
+					if werr != nil {
+						rollbackResume()
+						return "", task.sendFailed(ctx, s, compensateEffort(werr, false))
+					}
+					effortQueued = false
+					if settled.Effort != "" && a.Effort != "auto" && !strings.EqualFold(strings.TrimSpace(settled.Effort), a.Effort) {
+						rollbackResume()
+						return "", task.sendFailed(ctx, s, fmt.Errorf("the Agent's effort changed to %s while waiting for %s; nothing was sent", settled.Effort, a.Effort))
+					}
+					effortNote = fmt.Sprintf(" Effort set to %s.", a.Effort)
+				}
 				am, c, err = s.findAgentFor(ctx, machine, self, am.ID, c.SessionID, custody.ActionSend())
 				if err == nil && (c.Assistant || c.SourceKind != "" && (c.Capabilities == nil || !c.Capabilities.Send) || stoppedAgent(c) || c.Status == proto.StatusOffline) {
 					err = errors.New("the Agent changed while updating effort; nothing was sent")
@@ -1032,11 +1050,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				if err == nil && self != "" && !s.custodyAuthorize(ctx, machine, self, am.ID, c.SessionID, runSpace(c), custody.ActionModes()).Allows() {
 					err = errors.New("the Agent's custody changed while updating effort; nothing was sent")
 				}
-				if err == nil && ownedFollowUp && !s.ownedAgentFollowUp(ctx, machine, self, am, c) {
-					err = errors.New("the Agent's supervision or privacy space changed while updating effort; nothing was sent")
-				}
-				if err == nil && internalDelegation && !ownedFollowUp && !s.sameOwnerInternalAgentSend(ctx, machine, self, am, c) {
-					err = errors.New("the Agent's workspace or privacy space changed while updating effort; nothing was sent")
+				if err == nil && ((ownedFollowUp && !s.ownedAgentFollowUp(ctx, machine, self, am, c)) || (internalDelegation && !ownedFollowUp && !s.sameOwnerInternalAgentSend(ctx, machine, self, am, c))) {
+					err = errors.New("the Agent's supervision, workspace, or privacy space changed while updating effort; nothing was sent")
 				}
 				if err != nil {
 					rollbackResume()
@@ -1130,6 +1145,18 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			var sent agentSendReply
 			if handoff != nil {
 				err = s.sendTaskHandoff(lctx, handoff, params, &sent)
+			} else if a.Effort != "" {
+				err = agentwait.SendWithEffortWait(lctx, pollEffortTarget, func(sctx context.Context, p map[string]any) error {
+					sent = agentSendReply{}
+					return s.call(sctx, am.ID, DeviceSessionSend, p, &sent)
+				}, func() string {
+					prefix := "asend_"
+					if wait > 0 {
+						prefix = "wait_"
+					}
+					inputID = prefix + randomHex(16)
+					return inputID
+				}, func(e error) bool { return northstar.ErrCode(e) == proto.CodeEffortChangePending }, stoppedAgent, params, agentwait.EffortPendingWait, agentwait.EffortPendingPoll)
 			} else {
 				err = s.call(lctx, am.ID, DeviceSessionSend, params, &sent)
 			}

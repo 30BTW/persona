@@ -15,18 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// agent_modes adjusts a running coding Agent's model, reasoning effort, and/or permission mode through the node's
-// existing session.modes RPC (DeviceSessionModes). It stays strictly within the target session's advertised
-// capabilities and Persona's safety boundaries:
-//   - launcher switches stay on agent_switch (unknown fields such as launcher or ultracode are rejected);
-//   - targets are resolved inside the caller's privacy space and re-checked after any confirmation wait;
-//   - assistant conversations, stopped/offline sessions, unmanaged external runtime sessions,
-//     read-only tasks (for permission_mode), and sessions with unresolved approvals (for permission_mode) are refused;
-//   - any effective permission_mode change requires an explicit owner-only phone confirmation card (OwnerProposal on
-//     cardSecretForm verified with validInternalAnswer); model/effort-only changes still honor confirmOutbound for
-//     isolated spaces;
-//   - permission_mode changes flow through DeviceSessionModes, which attaches AssistantModeActor and records the change
-//     in session_mode_changes (#10297).
+// agent_modes adjusts a running coding Agent's model, effort, or permission_mode via DeviceSessionModes (#17863, #10297).
 
 const agentModesWait = 90 * time.Second
 
@@ -34,16 +23,12 @@ type agentModesArgs struct {
 	Machine, SessionID, Model, Effort, PermissionMode string
 }
 
-func decodeAgentModesArgs(args json.RawMessage) (agentModesArgs, error) {
-	m, sid, model, effort, perm, err := agentwait.DecodeAgentModesArgs(args)
-	return agentModesArgs{Machine: m, SessionID: sid, Model: model, Effort: effort, PermissionMode: perm}, err
-}
-
 func (s *Service) toolAgentModes(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
-	a, err := decodeAgentModesArgs(args)
+	m, sid, model, effort, perm, err := agentwait.DecodeAgentModesArgs(args)
 	if err != nil {
 		return "", err
 	}
+	a := agentModesArgs{Machine: m, SessionID: sid, Model: model, Effort: effort, PermissionMode: perm}
 	am, c, err := s.findAgentFor(ctx, machine, self, a.Machine, a.SessionID, custody.ActionModes())
 	if err != nil {
 		return "", err
@@ -57,12 +42,12 @@ func (s *Service) toolAgentModes(ctx context.Context, machine, self string, args
 	}
 
 	approvedFrom := c.PermissionMode
-	approvalInput, err := marshalAgentModesProposal(am.ID, c.SessionID, approvedFrom, a.Model, a.Effort, effPerm)
+	approvalInput, err := agentwait.MarshalAgentModesProposal(am.ID, c.SessionID, approvedFrom, a.Model, a.Effort, effPerm)
 	if err != nil {
 		return "", err
 	}
 
-	changesSummary := formatAgentModesChanges(approvedFrom, a.Model, a.Effort, effPerm)
+	changesSummary := agentwait.FormatAgentModesChanges(approvedFrom, a.Model, a.Effort, effPerm)
 	if effPerm != "" {
 		resText, allowed, err := s.confirmAgentPermissionMode(ctx, machine, self, am, c, approvedFrom, effPerm, changesSummary, approvalInput)
 		if err != nil {
@@ -114,7 +99,7 @@ func (s *Service) toolAgentModes(ctx context.Context, machine, self string, args
 		return "", fmt.Errorf("%s on %s: %w", agentLabel(c), am.Name, err)
 	}
 
-	appliedChanges := formatAgentModesChanges(c.PermissionMode, a.Model, a.Effort, effPerm)
+	appliedChanges := agentwait.FormatAgentModesChanges(c.PermissionMode, a.Model, a.Effort, effPerm)
 	s.logf("agent_modes %s on %s: %s (from %s)", short(c.SessionID), am.ID, appliedChanges, short(self))
 	if reply.Changed != nil && !*reply.Changed && reply.Applied != "restart" && reply.PendingEffort == "" {
 		return fmt.Sprintf("%s on %s already matched (%s): nothing changed.", agentLabel(c), am.Name, appliedChanges), nil
@@ -166,7 +151,7 @@ func (s *Service) validateAgentModesTarget(ctx context.Context, self string, am 
 			return "", false, fmt.Errorf("%s is running a read-only task: its permission_mode cannot be changed through agent_modes. Nothing changed", label)
 		}
 	}
-	if err := modesCapabilityRefusal(c, am.Name, a.Model, a.Effort, effPerm); err != nil {
+	if err := agentwait.ModesCapabilityRefusal(c, agentLabel(c), am.Name, a.Model, a.Effort, effPerm); err != nil {
 		return "", false, err
 	}
 	return effPerm, false, nil
@@ -197,11 +182,6 @@ func (s *Service) isReadonlyTaskSession(ctx context.Context, machine, sid string
 		}
 	}
 	return false, nil
-}
-
-// modesCapabilityRefusal rejects changes that the session's advertised Capabilities explicitly forbid.
-func modesCapabilityRefusal(c proto.Session, machineName, model, effort, perm string) error {
-	return agentwait.ModesCapabilityRefusal(c, agentLabel(c), machineName, model, effort, perm)
 }
 
 func (s *Service) confirmAgentPermissionMode(ctx context.Context, machine, self string, am Device, c proto.Session, fromMode, toMode, changes string, input json.RawMessage) (string, bool, error) {
@@ -243,12 +223,4 @@ func (s *Service) confirmAgentPermissionMode(ctx context.Context, machine, self 
 		return outboundNotDone(r.Outcome(), "The user declined on the phone: nothing changed.", "nothing changed"), false, nil
 	}
 	return "", true, nil
-}
-
-func marshalAgentModesProposal(machineID, sessionID, fromPerm, model, effort, perm string) (json.RawMessage, error) {
-	return agentwait.MarshalAgentModesProposal(machineID, sessionID, fromPerm, model, effort, perm)
-}
-
-func formatAgentModesChanges(fromPerm, model, effort, perm string) string {
-	return agentwait.FormatAgentModesChanges(fromPerm, model, effort, perm)
 }
