@@ -2,6 +2,7 @@ package profile
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 
@@ -80,13 +81,21 @@ func WriteStatusFor(home, id string, asJSON bool, out io.Writer, profiles []Prof
 }
 
 // ClearSignIn removes a profile's sign-in and conversation index files.
+// A profile whose on-disk virtual HOME or data directory was already deleted is
+// treated as already clear so deletion can still unregister the registry entry.
 func ClearSignIn(root *os.Root, id string) error {
 	home, err := openAgyVirtualHome(root, id, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	defer home.Close()
 	data, err := openAgyProfileData(home, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
