@@ -913,7 +913,7 @@ func (p conversationPatrolSource) ListPatrolSnapshots(ctx context.Context) ([]re
 			}
 			seen[c.SessionID] = true
 			m := cmp.Or(c.MachineID, machine)
-			qCount, oldest, hasInDoubt, hasUnsafe := reconcile.InspectPatrolManagerQueue(queues[c.SessionID],
+			mgr := reconcile.InspectPatrolManagerQueue(queues[c.SessionID],
 				func(item relayMsg) reconcile.WakeMeta { return relayWakeMeta(c.SessionID, item, doubted) },
 				func(item relayMsg) time.Time { return cmp.Or(item.QueuedAt, item.At) })
 			hasPending := slices.ContainsFunc(pending, func(ix proto.Interaction) bool {
@@ -921,9 +921,8 @@ func (p conversationPatrolSource) ListPatrolSnapshots(ctx context.Context) ([]re
 			})
 			_, guest, guestErr := p.s.guestOf(ctx, m, c.SessionID)
 			_, ownerTurn := ownerTurns[c.SessionID]
-			snaps = append(snaps, reconcile.NewConversationPatrolSnapshot(m, c.SessionID, c,
-				hasPending, qCount, relayOK, oldest, time.Time{}, draining[c.SessionID], false, ownerTurn, hasInDoubt, hasUnsafe,
-				c.Origin == OriginInbox || guest || guestErr != nil, false))
+			snaps = append(snaps, reconcile.NewConversationPatrolSnapshot(m, c.SessionID, c, hasPending, mgr, relayOK,
+				time.Time{}, draining[c.SessionID], false, ownerTurn, c.Origin == OriginInbox || guest || guestErr != nil, false))
 		}
 	}
 	return snaps, complete
