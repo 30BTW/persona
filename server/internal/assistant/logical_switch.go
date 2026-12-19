@@ -480,7 +480,7 @@ func (s *Service) logicalSweep(ctx context.Context) {
 	if !ok {
 		return
 	}
-	rows, err := st.LogicalConversations(ctx)
+	rows, err := convswitch.SweepRows(ctx, st)
 	if err != nil {
 		return
 	}

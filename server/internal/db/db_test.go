@@ -1046,8 +1046,10 @@ func TestNodeSessionRecoveryPendingRoundTrip(t *testing.T) {
 	}
 }
 
-// state.load reaches node_sessions through node_sessions_started, so it reads only the 60-day window instead of every
-// session the machine ever had, both planned for its machine and as the generic plan a cached statement may switch to.
+// state.load reaches node_sessions through a machine-leading recovery index, so it reads only the relevant sessions
+// instead of every session the machine ever had, both planned for its machine and as the generic plan a cached
+// statement may switch to. The started/updated/creation indexes cover the predicate's three OR branches; the planner
+// may choose any of them.
 func TestNodeSessionsStartedIndexed(t *testing.T) {
 	d, ctx := open(t), context.Background()
 	tx, err := d.pool.Begin(ctx)
@@ -1076,8 +1078,11 @@ func TestNodeSessionsStartedIndexed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if plan := strings.Join(lines, "\n"); !strings.Contains(plan, "node_sessions_started") || strings.Contains(plan, "node_sessions_pkey") {
-			t.Fatalf("%s: NodeSessions does not use node_sessions_started:\n%s", mode, plan)
+		plan := strings.Join(lines, "\n")
+		usesRecoveryIndex := strings.Contains(plan, "node_sessions_started") ||
+			strings.Contains(plan, "node_sessions_updated") || strings.Contains(plan, "node_sessions_creation_recovery")
+		if !usesRecoveryIndex || strings.Contains(plan, "node_sessions_pkey") {
+			t.Fatalf("%s: NodeSessions does not use a recovery index:\n%s", mode, plan)
 		}
 	}
 }

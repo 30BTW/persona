@@ -49,6 +49,15 @@ func OverrideRepos(base *repositorystore.Store, over any) RepoOverride {
 	return o
 }
 
+func (o DBOverride) TurnExecutionExists(ctx context.Context, machine, session, clientMsgID string) (bool, error) {
+	if f, ok := o.over.(interface {
+		TurnExecutionExists(context.Context, string, string, string) (bool, error)
+	}); ok {
+		return f.TurnExecutionExists(ctx, machine, session, clientMsgID)
+	}
+	return o.DB.TurnExecutionExists(ctx, machine, session, clientMsgID)
+}
+
 func (o DBOverride) AddWorkEvent(ctx context.Context, e db.WorkEvent) error {
 	if f, ok := o.over.(interface {
 		AddWorkEvent(context.Context, db.WorkEvent) error
