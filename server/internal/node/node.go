@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/errreport"
+	"github.com/nwverse/persona/server/internal/errreport/nodeerrors"
 	"github.com/nwverse/persona/server/internal/execpolicy"
 	"github.com/nwverse/persona/server/internal/hooks"
 	"github.com/nwverse/persona/server/internal/hooks/hookreceipt"
@@ -965,6 +966,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	go n.resplitUsage(ctx, n.stateReady)  // the last week split by directory, once (usage_resplit.go)
 	go n.runUsageWindows(ctx)
 	go n.sampleMetrics(ctx)
+	go nodeerrors.Run(ctx, n.peer) // its own error reports, to the manager (nodeerrors.Report)
 	go n.watchPorts(ctx)
 	go n.modelRecoveryLoop(ctx)
 	go n.closeFinishedLoop(ctx) // finished Agents' terminals after their grace period (finished_close.go)

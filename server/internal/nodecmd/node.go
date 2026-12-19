@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentexec/builtin"
 	"github.com/nwverse/persona/server/internal/agentexec/terminaldetectors"
 	"github.com/nwverse/persona/server/internal/clitext"
+	"github.com/nwverse/persona/server/internal/errreport/nodeerrors"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node"
@@ -150,6 +151,7 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 		log.SetOutput(rotLog)
 		defer log.SetOutput(os.Stderr)
 	}
+	nodeerrors.Report(b.Version) // its error lines become error reports for the manager (internal/errreport/nodeerrors)
 	// OTLP export when the environment (or a hub.json here) names a Collector; it never waits on one (internal/telemetry).
 	defer telemetry.StartNode(b.Version, telemetry.HubBlock(identity.HomeDir()), log.Printf).Stop()
 	stop := ctx
