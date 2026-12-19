@@ -272,8 +272,9 @@ type Item struct {
 	Tagging
 	// contentOmitted marks a value produced by the list metadata cache: Content is empty there because the body was
 	// skipped, not because the stored body is empty. Writes preserve the on-disk content while this is set.
-	contentOmitted bool
-	contentSum     uint64 // FNV-1a of the decoded Content bytes, for change detection without retaining it
+	contentOmitted  bool
+	contentNonBlank bool   // decoded Content has a non-whitespace character; valid with contentOmitted
+	contentSum      uint64 // FNV-1a of the decoded Content bytes, for change detection without retaining it
 }
 
 // Store reads and writes the data dir. Writes of one entity are serialized; files are replaced atomically.
@@ -283,9 +284,11 @@ type Store struct {
 	Dir      string
 	meta     metaCache     // decoded chats' and projects' meta.json (meta_cache.go)
 	itemMeta itemMetaCache // item JSON metadata without Content (items_meta_cache.go)
-	mu       sync.Mutex
-	metaMu   sync.Mutex // acquire before mu when both are needed (projectInput reads Log under metaMu)
-	applyMu  sync.Mutex
+	// itemAliases is the lazily loaded canonical-name lookup used by link-stub ingestion.
+	itemAliases itemAliasIndex
+	mu          sync.Mutex
+	metaMu      sync.Mutex // acquire before mu when both are needed (projectInput reads Log under metaMu)
+	applyMu     sync.Mutex
 
 	recMu      sync.Mutex   // a recording's read-compare-write (the upload, a hand edit, delete, retention)
 	recFilesMu sync.RWMutex // acquire before metaMu for recording snapshots and recovery
@@ -642,6 +645,7 @@ func (s *Store) Item(kind, id string) (*Item, bool) {
 	}
 	it.normalizeBody()
 	it.Persisted = true
+	it.contentNonBlank = strings.TrimSpace(it.Content) != ""
 	it.contentSum = contentFingerprint(it.Content)
 	return &it, true
 }
@@ -659,6 +663,7 @@ func (s *Store) ItemStrict(kind, id string) (*Item, bool, error) {
 	}
 	it.normalizeBody()
 	it.Persisted = true
+	it.contentNonBlank = strings.TrimSpace(it.Content) != ""
 	it.contentSum = contentFingerprint(it.Content)
 	return &it, true, nil
 }

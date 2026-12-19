@@ -71,7 +71,14 @@ func taggingFieldLocked(t *Tagging, field string) bool { return kbwire.TaggingFi
 
 // putEntity rereads protected fields while holding the metadata lock. A stale pipeline object cannot
 // restore locked links or overwrite a hand edit made while a model or connector was running.
-func (s *Store) putEntity(kind, id string, v any, t *Tagging, manual bool, replay ...replayMetadataEdit) (err error) {
+func (s *Store) putEntity(kind, id string, v any, t *Tagging, manual bool, replay ...replayMetadataEdit) error {
+	return s.putEntityOverlay(kind, id, v, t, manual, nil, replay...)
+}
+
+// putEntityOverlay is putEntity with a final chance to preserve a dedupe merge's protected-field union after
+// the ordinary pipeline protection has restored the current values. The overlay receives the encoded incoming
+// fields and the current on-disk object and must not remove current user data.
+func (s *Store) putEntityOverlay(kind, id string, v any, t *Tagging, manual bool, overlay func(incoming, current map[string]json.RawMessage), replay ...replayMetadataEdit) (err error) {
 	if s.readOnly {
 		return ErrReadOnly
 	}
@@ -146,6 +153,9 @@ func (s *Store) putEntity(kind, id string, v any, t *Tagging, manual bool, repla
 		entity.CommunicationStyle = SanitizeCommunicationStyle(entity.CommunicationStyle)
 	}
 	incoming := protectedEntity(v, t, current, manual)
+	if overlay != nil {
+		overlay(incoming, current)
+	}
 	if item, ok := v.(*Item); ok && item.contentOmitted {
 		// A list copy has no Content by design. Preserve the body and every field that identifies its revision from the
 		// current file, not just Content: a body update may have landed after the list read, and pairing the new body
@@ -217,6 +227,11 @@ func (s *Store) putEntity(kind, id string, v any, t *Tagging, manual bool, repla
 	if err == nil {
 		if _, ok := v.(*Item); ok {
 			s.itemMeta.drop(path)
+			if item, ok := v.(*Item); ok && item.CanonicalKey != "" {
+				s.invalidateItemAliases(kind)
+			} else if len(current["canonical_key"]) > 0 && string(current["canonical_key"]) != `""` {
+				s.invalidateItemAliases(kind)
+			}
 		}
 		restoreWrittenEntity(after, v)
 		switch entity := v.(type) {
