@@ -55,6 +55,7 @@ internal class SpatialHubRuntime(
     var activeHubUrl: String? = null
     var activeCandidates: List<String> = emptyList()
     var activeToken: String? = null
+    var activeDeviceId: String? = null
     var activeFingerprint: String? = null
     var activeSystemOrigins: Set<String> = emptySet()
     var hubJob: Job? = null
@@ -557,6 +558,7 @@ internal class SpatialHubRuntime(
         activeHubUrl = null
         activeCandidates = emptyList()
         activeToken = null
+        activeDeviceId = null
         activeFingerprint = null
         activeSystemOrigins = emptySet()
         if (preserveFocusEpochs) {

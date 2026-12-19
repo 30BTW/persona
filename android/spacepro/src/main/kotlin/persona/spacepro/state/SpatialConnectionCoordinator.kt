@@ -93,6 +93,7 @@ internal class SpatialConnectionCoordinator(
     private val terminalPanesCoordinator: SpatialTerminalPanesCoordinator,
     private val swarmBoardCoordinator: SpatialSwarmBoardCoordinator,
     private val machineMetricsCoordinator: SpatialMachineMetricsCoordinator,
+    private val serverSettingsCoordinator: SpatialServerSettingsCoordinator,
     private val messageSendCoordinator: SpatialMessageSendCoordinator,
     private val sessionStreamCoordinator: SpatialSessionStreamCoordinator,
     private val onPrepareCancelVoiceLocked: () -> Long,
@@ -487,6 +488,7 @@ internal class SpatialConnectionCoordinator(
                         ),
                         remoteScreenRouteEpoch = runtime.remoteScreenRouteEpoch,
                         swarmBoard = SpatialSwarmBoardState(hubGeneration = demoGen),
+                        serverSettings = SpatialServerSettingsState(hubGeneration = demoGen),
                         hubParity = HubParitySnapshot(
                             inboxItems = demoInbox,
                             todos = demoTodos,
@@ -571,6 +573,7 @@ internal class SpatialConnectionCoordinator(
                     workspaceMode = WorkspaceMode.Unpaired,
                     swarmBoard = SpatialSwarmBoardState(hubGeneration = runtime.lifecycleGen),
                     machineTelemetry = SpatialMachineTelemetryState(hubGeneration = runtime.lifecycleGen),
+                    serverSettings = SpatialServerSettingsState(hubGeneration = runtime.lifecycleGen),
                 )
             }
             resources
@@ -823,6 +826,7 @@ internal class SpatialConnectionCoordinator(
                     workspaceMode = WorkspaceMode.Unpaired,
                     swarmBoard = SpatialSwarmBoardState(hubGeneration = runtime.lifecycleGen),
                     machineTelemetry = SpatialMachineTelemetryState(hubGeneration = runtime.lifecycleGen),
+                    serverSettings = SpatialServerSettingsState(hubGeneration = runtime.lifecycleGen),
                 )
             }
             resources
@@ -937,6 +941,7 @@ internal class SpatialConnectionCoordinator(
         runtime.activeHubUrl = activeAddress
         runtime.activeCandidates = allowedUrls.drop(1)
         runtime.activeToken = token
+        runtime.activeDeviceId = deviceId
         runtime.activeFingerprint = fingerprint
         runtime.activeSystemOrigins = systemOrigins
 
@@ -962,6 +967,7 @@ internal class SpatialConnectionCoordinator(
                 remoteScreenFocusEpoch = runtime.remoteScreenFocusEpoch,
                 swarmBoard = SpatialSwarmBoardState(hubGeneration = hubGen),
                 machineTelemetry = SpatialMachineTelemetryState(hubGeneration = hubGen),
+                serverSettings = SpatialServerSettingsState(hubGeneration = hubGen),
             )
         }
 
@@ -978,6 +984,10 @@ internal class SpatialConnectionCoordinator(
                 var reviewsToRefresh = emptyList<SessionKey>()
                 synchronized(runtime.hubStorageLock) {
                     if (runtime.lifecycleGen != hubGen || runtime.activeLiveConnection !== connection) return@collect
+                    val revoked = connState == ConnectionState.Revoked
+                    if (revoked) {
+                        serverSettingsCoordinator.clearLocked()
+                    }
                     val refreshedWeb = runtime.resolveHubWebAccessLocked()
                     state.update { current ->
                         val mode = current.workspaceMode as? WorkspaceMode.Live ?: return@update current
@@ -1004,6 +1014,7 @@ internal class SpatialConnectionCoordinator(
                             remoteScreenCredentials = updatedCreds,
                             remoteScreenTargets = updatedTargets,
                             remoteScreenRouteEpoch = runtime.remoteScreenRouteEpoch,
+                            serverSettings = if (revoked) SpatialServerSettingsState(hubGeneration = hubGen) else current.serverSettings,
                         )
                     }
                 }
@@ -1046,31 +1057,34 @@ internal class SpatialConnectionCoordinator(
         routeStateJob?.cancel()
         routeStateJob = childScope.launch {
             connection.route.collect { route ->
-                val url = route?.endpoint?.url ?: return@collect
+                val url = route?.endpoint?.url
                 synchronized(runtime.hubStorageLock) {
                     if (runtime.lifecycleGen != hubGen || runtime.activeLiveConnection !== connection) return@collect
-                    agentModesCoordinator.onHubRouteChangedLocked(hubGen, url)
-                    val refreshedWeb = runtime.resolveHubWebAccessLocked()
-                    val updatedCredentials = RemoteScreenTargets.credentialsFor(refreshedWeb, url, token, fingerprint, systemOrigins)
-                    state.update { current ->
-                        val mode = current.workspaceMode as? WorkspaceMode.Live ?: return@update current
-                        val updatedTargets = RemoteScreenTargets.rehydrateForRoute(
-                            targets = current.remoteScreenTargets,
-                            credentials = updatedCredentials,
-                        )
-                        runtime.invalidateRemoteScreenPhasesForRouteChangeLocked(
-                            previousTargets = current.remoteScreenTargets,
-                            updatedTargets = updatedTargets,
-                            previousCredentials = current.remoteScreenCredentials,
-                            updatedCredentials = updatedCredentials,
-                        )
-                        current.copy(
-                            workspaceMode = mode.copy(hubAddress = url),
-                            hubWebAccess = refreshedWeb,
-                            remoteScreenCredentials = updatedCredentials,
-                            remoteScreenTargets = updatedTargets,
-                            remoteScreenRouteEpoch = runtime.remoteScreenRouteEpoch,
-                        )
+                    serverSettingsCoordinator.onHubRouteChangedLocked(hubGen)
+                    if (url != null) {
+                        agentModesCoordinator.onHubRouteChangedLocked(hubGen, url)
+                        val refreshedWeb = runtime.resolveHubWebAccessLocked()
+                        val updatedCredentials = RemoteScreenTargets.credentialsFor(refreshedWeb, url, token, fingerprint, systemOrigins)
+                        state.update { current ->
+                            val mode = current.workspaceMode as? WorkspaceMode.Live ?: return@update current
+                            val updatedTargets = RemoteScreenTargets.rehydrateForRoute(
+                                targets = current.remoteScreenTargets,
+                                credentials = updatedCredentials,
+                            )
+                            runtime.invalidateRemoteScreenPhasesForRouteChangeLocked(
+                                previousTargets = current.remoteScreenTargets,
+                                updatedTargets = updatedTargets,
+                                previousCredentials = current.remoteScreenCredentials,
+                                updatedCredentials = updatedCredentials,
+                            )
+                            current.copy(
+                                workspaceMode = mode.copy(hubAddress = url),
+                                hubWebAccess = refreshedWeb,
+                                remoteScreenCredentials = updatedCredentials,
+                                remoteScreenTargets = updatedTargets,
+                                remoteScreenRouteEpoch = runtime.remoteScreenRouteEpoch,
+                            )
+                        }
                     }
                 }
             }
@@ -1353,6 +1367,7 @@ internal class SpatialConnectionCoordinator(
         terminalPanesCoordinator.clearLocked()
         swarmBoardCoordinator.clearLocked()
         machineMetricsCoordinator.clearLocked()
+        serverSettingsCoordinator.clearLocked()
         state.update {
             it.copy(
                 demoSessionGens = emptySet(),
@@ -1388,6 +1403,7 @@ internal class SpatialConnectionCoordinator(
                 swarmBoard = SpatialSwarmBoardState(hubGeneration = runtime.lifecycleGen),
                 machineTelemetry = SpatialMachineTelemetryState(hubGeneration = runtime.lifecycleGen),
                 activeDeskPreset = null,
+                serverSettings = SpatialServerSettingsState(hubGeneration = runtime.lifecycleGen),
                 inboxThreads = emptyMap(),
                 inboxDoneHistory = emptyList(),
                 inboxDoneHistoryLoading = false,

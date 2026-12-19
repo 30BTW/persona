@@ -767,7 +767,11 @@ internal object SpatialErrorFormatting {
         return formatUserFacingError(error, languageTag)
     }
 
-    fun formatUserFacingError(error: Throwable, languageTag: String = ""): String {
+    fun formatUserFacingError(
+        error: Throwable,
+        languageTag: String = "",
+        includeDeliveryDoubt: Boolean = true,
+    ): String {
         val effective = SpatialLocale.resolveEffectiveTag(languageTag, Locale.getDefault().toLanguageTag())
         val causes = generateSequence(error) { it.cause }.take(16).toList()
         causes.filterIsInstance<CoreTextFailure>().firstOrNull()?.let { coreFailure ->
@@ -803,7 +807,7 @@ internal object SpatialErrorFormatting {
             HubError.AccessRequired, HubError.AccessRejected,
         )
         if (!authOrTransportBoundary) {
-            if (failure.delivered == "unknown" || failure.code == "assistant_in_doubt") {
+            if (includeDeliveryDoubt && (failure.delivered == "unknown" || failure.code == "assistant_in_doubt")) {
                 return "hub_err_unknown"
             }
             if (failure.code == "node_unreachable") {

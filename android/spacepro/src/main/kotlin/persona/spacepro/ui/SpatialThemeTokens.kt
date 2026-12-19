@@ -813,6 +813,10 @@ internal fun coreOrHubErrorRes(lower: String): Int? = when (lower) {
     "hub_err_timeout" -> R.string.spacepro_err_hub_timeout
     "hub_err_certificate_mismatch" -> R.string.spacepro_err_hub_certificate_mismatch
     "hub_err_pairing_expired" -> R.string.spacepro_err_hub_pairing_expired
+    "settings_err_uncertain" -> R.string.spacepro_server_settings_err_uncertain
+    "server_update_candidate_changed" -> R.string.spacepro_server_updates_candidate_changed
+    "server_update_source_changed" -> R.string.spacepro_server_updates_source_changed
+    "server_update_sync_stale" -> R.string.spacepro_server_updates_err_sync_stale
     "hub_err_hub_mismatch" -> R.string.spacepro_err_hub_hub_mismatch
     "hub_err_tls_required" -> R.string.spacepro_err_hub_tls_required
     "hub_err_app_too_old" -> R.string.spacepro_connection_app_too_old_guidance

@@ -87,6 +87,7 @@ internal class SpatialSessionStreamCoordinator(
     private val onActiveAssistantChanged: () -> Unit = {},
     private val onSavedPromptsEvent: (manager: String?, hubGen: Long) -> Unit = { _, _ -> },
     private val onStarredMessagesEvent: (manager: String?, hubGen: Long) -> Unit = { _, _ -> },
+    private val onHubUpdateEvent: (update: persona.core.contracts.api.HubUpdateStatus, redacted: Boolean, hubGen: Long) -> Unit = { _, _, _ -> },
     private val onReconcileSessionsLocked: (incoming: List<Session>, complete: Boolean, machineId: String?) -> List<SessionKey> = { _, _, _ -> emptyList() },
     private val onVisibilityChanged: () -> Unit = {},
     private val onLiveSessionActivity: (hubGen: Long) -> Unit = {},
@@ -2018,6 +2019,7 @@ internal class SpatialSessionStreamCoordinator(
             is TerminalControlEvent -> onApplyTerminalControlEvent(event, hubGen)
             is SavedPromptsEvent -> onSavedPromptsEvent(event.manager, hubGen)
             is StarredMessagesEvent -> onStarredMessagesEvent(event.manager, hubGen)
+            is persona.core.contracts.HubUpdateEvent -> onHubUpdateEvent(event.update, event.redacted, hubGen)
             else -> {
                 if (liveConnection == null) return
                 when (SpatialServerEventProjection.classifyRefreshSignal(event)) {

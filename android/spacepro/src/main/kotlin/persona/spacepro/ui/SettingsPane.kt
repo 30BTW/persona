@@ -69,6 +69,7 @@ fun SettingsPane(
     sshTunnel: SshTunnelForm = SshTunnelForm(),
     sshActions: SshTunnelActions? = null,
     deskPresetsActions: DeskPresetsActions? = null,
+    serverSettingsActions: ServerSettingsActions? = null,
     prepareWebViewSession: suspend (hubUrl: String, fallbackToken: String, forceRefresh: Boolean) -> HubWebViewAuth.WebViewAuthSession? =
         { _, token, _ -> HubWebViewAuth.WebViewAuthSession(token = token, tokenId = null, isDedicatedWebToken = false) },
 ) {
@@ -130,6 +131,7 @@ fun SettingsPane(
                         sshTunnel = sshTunnel,
                         sshActions = sshActions,
                         deskPresetsActions = deskPresetsActions,
+                        serverSettingsActions = serverSettingsActions,
                     )
                     SettingsSection.SpatialHooks -> HubParityWebPane(
                         destination = HubWebDestination.Settings,
@@ -171,6 +173,7 @@ private fun ConnectionSettingsCard(
     sshTunnel: SshTunnelForm,
     sshActions: SshTunnelActions?,
     deskPresetsActions: DeskPresetsActions? = null,
+    serverSettingsActions: ServerSettingsActions? = null,
 ) {
     val palette = LocalSpatialPalette.current
     val live = state.workspaceMode as? WorkspaceMode.Live
@@ -413,6 +416,14 @@ private fun ConnectionSettingsCard(
         // Under the pairing form: a headset with no other way to the hub sets the tunnel up before it pairs.
         if (sshActions != null && state.workspaceMode != WorkspaceMode.Demo) item(key = "ssh-tunnel") {
             SshTunnelSection(form = sshTunnel, actions = sshActions)
+        }
+
+        val serverSettingsVisible = state.workspaceMode != WorkspaceMode.Unpaired &&
+            (state.workspaceMode as? WorkspaceMode.Live)?.connectionState != ConnectionState.Revoked
+        if (serverSettingsActions != null && serverSettingsVisible) {
+            item(key = "server-settings") {
+                SpatialServerSettingsSection(state = state, actions = serverSettingsActions)
+            }
         }
     }
 }
