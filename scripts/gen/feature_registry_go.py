@@ -135,8 +135,19 @@ def render_fields(doc):
             "\treturn []moduleNeed{"]
     out += [f"\t\t{{feature: featurechannel.Feature{camel(f['id'])}(), module: featurechannel.Module{camel(m)}()}},"
             for f in doc["features"] if f["stage"] != "removed" for m in f.get("requires", {}).get("modules", [])]
-    out += ["\t}", "}", ""]
+    out += ["\t}", "}", "",
+            comment("modelCallers is every feature spec/features.yaml says makes model calls when it is on (cost: "
+                    "model): Channels marks them so Labs can say so before a channel turns them on."),
+            "func modelCallers() []featurechannel.Feature {"]
+    callers = [f"\t\tfeaturechannel.Feature{camel(fid)}()," for fid in model_callers(doc)]
+    out += ["\treturn []featurechannel.Feature{", *callers, "\t}"] if callers else ["\treturn []featurechannel.Feature{}"]
+    out += ["}", ""]
     return "\n".join(out)
+
+
+def model_callers(doc):
+    """The id of every feature whose cost is model, in the yaml's order."""
+    return [f["id"] for f in doc["features"] if f["stage"] != "removed" and f.get("cost") == "model"]
 
 
 def device_features(doc):

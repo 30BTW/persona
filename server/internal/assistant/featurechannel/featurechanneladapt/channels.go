@@ -99,9 +99,17 @@ func (d *decisions) VisitFeature(f featurechannel.Feature, stage featurechannel.
 	var w sourceWire
 	from.Accept(&w)
 	decision := assistantwire.FeatureDecision{Feature: f.Wire(), Stage: s.wire, Effective: on == featurechannel.ToggleOn(),
-		Source: w.wire}
+		Source: w.wire, Cost: costWire(f)}
 	applyDisplay(&decision, f, d.today)
 	d.out = append(d.out, decision)
+}
+
+// costWire is what turning f on costs, as the wire carries it: "model" when it makes model calls, else "none".
+func costWire(f featurechannel.Feature) string {
+	if slices.Contains(modelCallers(), f) {
+		return "model"
+	}
+	return "none"
 }
 
 // channelWire is c as the wire carries it.

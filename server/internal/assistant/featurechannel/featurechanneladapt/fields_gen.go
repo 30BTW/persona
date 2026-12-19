@@ -71,3 +71,13 @@ func moduleNeeds() []moduleNeed {
 		{feature: featurechannel.FeatureHealthDashboard(), module: featurechannel.ModuleHealth()},
 	}
 }
+
+// modelCallers is every feature spec/features.yaml says makes model calls when it is on (cost: model): Channels
+// marks them so Labs can say so before a channel turns them on.
+func modelCallers() []featurechannel.Feature {
+	return []featurechannel.Feature{
+		featurechannel.FeatureTimelineHighlights(),
+		featurechannel.FeatureCollaborationRoles(),
+		featurechannel.FeatureMemoryDreaming(),
+	}
+}

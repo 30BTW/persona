@@ -300,6 +300,16 @@ class GeneratorTest(unittest.TestCase):
         self.assertEqual(generator.manager_fields(doc), [("labs_one", "labs_one")])
         self.assertIn('{name: "labs_one", feature: featurechannel.FeatureLabsOne()},', generator.render_fields(doc))
 
+    def test_model_callers_are_the_features_costing_model_calls(self):
+        doc = _doc(_beta("calls", cost="model"), _beta("quiet", cost="none"), _beta("unset"),
+                   _removed("gone", cost="model"))
+        self.assertEqual(generator.model_callers(doc), ["calls"])
+        text = generator.render_fields(doc)
+        self.assertIn("func modelCallers() []featurechannel.Feature {\n\treturn []featurechannel.Feature{\n"
+                      "\t\tfeaturechannel.FeatureCalls(),\n\t}\n}", text)
+        self.assertIn("func modelCallers() []featurechannel.Feature {\n\treturn []featurechannel.Feature{}\n}",
+                      generator.render_fields(_doc(_beta("quiet"))))
+
     def test_labs_windows_are_listed_in_order_only_for_live_windowed_features(self):
         window = {"owner": "agents", "labs_until": datetime.date(2026, 12, 31),
                   "settings_target": "agents.highlights"}

@@ -97,7 +97,7 @@ device-local case [server-first-logic.md](server-first-logic.md) allows.
 | Field | Meaning |
 | --- | --- |
 | `feature_channel` | The channel in effect: `stable`, `beta` or `dev`. A stored channel this version does not know reads as `stable` |
-| `features` | Each feature the manager decides, in the registry's order: `id`, `stage`, `effective`, and `source`, the rule that decided it (`lock`, `dependency`, `override`, `file_default`, `kept_previous` or `channel`). A device feature stops at the channel. Removed features, those `manager.json`, the environment or their own settings key still decide, and those needing a module the manager does not run are not listed |
+| `features` | Each feature the manager decides, in the registry's order: `id`, `stage`, `effective`, `source`, the rule that decided it (`lock`, `dependency`, `override`, `file_default`, `kept_previous` or `channel`), and `cost`: `model` when turning it on makes model calls (`cost: model` in the registry), else `none`. A device feature stops at the channel. Removed features, those `manager.json`, the environment or their own settings key still decide, and those needing a module the manager does not run are not listed |
 | `feature_channel_changes` | For each other channel, `on` and `off`: the features moving there would turn on and off |
 
 A full-role `PUT /api/v1/assistant` that names its manager may send:
