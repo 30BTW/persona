@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -134,20 +133,23 @@ func residentSigner(program string) nodeupdate.Signer {
 	return s
 }
 
+// residentLogger is the resident's own process logger, over the package log's writer: nodeerrors.Report made that its
+// report tee (over the rotating log file under the macOS service, else stderr), so this logger's error lines (tailcat,
+// a node update, a reload) become error reports like the rest of the node's.
+func residentLogger() *log.Logger { return log.New(log.Writer(), "", log.LstdFlags) }
+
 // runResident is `personad node --attach`: it serves local/SSH relays and optional tailcat connections.
 // Deployment and update requests drain idle work before exec retains the Unix listener and run lock.
 // supervised describes an external supervisor other than systemd or launchd (nodeupdate.Options): a container's entry
 // script, or persona-link's scheduled-task supervisor on Windows, where there is no exec and the supervisor starts the
 // new program instead.
 func runResident(ctx context.Context, b Build, supervised, macService bool) error {
-	logOut := io.Writer(os.Stderr)
 	if macService {
 		rotLog, err := initMacServiceResident()
 		if err != nil {
 			return err
 		}
 		defer rotLog.Close()
-		logOut = rotLog
 		log.SetOutput(rotLog)
 		defer log.SetOutput(os.Stderr)
 	}
@@ -205,7 +207,7 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 		return files.Exec(updater.Executable(), os.Args, os.Environ())
 	}
 	node.SetResident(b.Program, b.Version)
-	logger := log.New(logOut, "", log.LstdFlags)
+	logger := residentLogger()
 	stopIdleSleepHold := node.StartIdleSleepHold(ctx, logger)
 	defer stopIdleSleepHold()
 	// Before anything is served: runners an earlier node process handed over are kept for the first connection to take
