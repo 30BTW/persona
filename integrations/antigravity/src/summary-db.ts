@@ -122,7 +122,9 @@ const SCHEDULED_RUN = /^\[(?:LOOP|CRON|SCHEDULED)(?:_[A-Z0-9]+)+\] id=[\w.-]+(?:
 // A generated summary can replace the preview with a title. Only consider
 // the first line of an explicit request at step zero, never nested examples.
 export function isScheduledHead(step: TranscriptHeadStep | undefined): boolean {
-  return step?.step_index === 0 && step.type === "USER_INPUT" && step.source === "USER_EXPLICIT" &&
+  // Match explicitInput for an optional string source. Reject malformed values.
+  return step?.step_index === 0 && step.type === "USER_INPUT" &&
+    (step.source === undefined || step.source === "" || step.source === "USER_EXPLICIT") &&
     typeof step.content === "string" && step.content.startsWith(USER_REQUEST_TAG + "\n") &&
     SCHEDULED_RUN.test(step.content.slice(USER_REQUEST_TAG.length + 1));
 }
