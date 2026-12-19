@@ -1508,6 +1508,13 @@ private struct HubClientCompatConfirmSheet: View {
 /// Auto-update is on (once), a newer version when auto-update is off, an update under way, one that went back, or that the
 /// hub or the app is too old. No dialog; a tap opens the hub page.
 struct HubNoticeRow: View {
+    enum ActionKind: Equatable {
+        case none
+        case autoOn
+        case review
+        case update
+    }
+
     @Environment(AppModel.self) private var model
     @State private var page = false
 
@@ -1515,11 +1522,11 @@ struct HubNoticeRow: View {
         if let notice = model.hubNotice {
             HStack(spacing: Theme.Space.s) {
                 Group {
-                    if case .updating = notice { ProgressView().controlSize(.mini) } else { ThemedIcon(symbol(notice)) }
+                    if case .updating = notice { ProgressView().controlSize(.mini) } else { ThemedIcon(Self.symbol(notice)) }
                 }
-                .foregroundStyle(tint(notice))
+                .foregroundStyle(Self.tint(notice))
                 .scaledFrame(width: Theme.Size.iconS)
-                Text(text(notice)).foregroundStyle(.secondary).lineLimit(2)
+                Text(Self.text(notice)).foregroundStyle(.secondary).lineLimit(2)
                 Spacer(minLength: Theme.Space.s)
                 actions(notice).buttonStyle(.borderless) // in a list row: each button takes only its own taps
             }
@@ -1536,40 +1543,76 @@ struct HubNoticeRow: View {
         SheetClose { page = false }
     }
 
-    private func text(_ n: HubNotice) -> String {
+    static func text(_ n: HubNotice) -> String {
         switch n {
         case .appTooOld: String(localized: "This app is too old for this hub. Update it in TestFlight")
         case .hubTooOld: String(localized: "The hub is out of date; some features won't work")
         case .updating(let what): String(localized: "Hub updating: \(what)")
         case .rolledBack(let why, _): why
         case .autoOn: String(localized: "The hub updates itself when idle")
+        case .upgradeBlocked(let v, _):
+            v.isEmpty
+                ? String(localized: "Persona server update blocked")
+                : String(localized: "Persona server update blocked: \(v)")
+        case .clientCompatPaused(let v, _, let count):
+            if count == 1 {
+                String(localized: "Auto-update to \(v) paused: 1 older app needs an update")
+            } else if count > 1 {
+                String(localized: "Auto-update to \(v) paused: \(count) older apps need an update")
+            } else {
+                String(localized: "Auto-update to \(v) paused: older apps need an update first")
+            }
+        case .clientCompatWarning(let v, _, let count):
+            if count == 1 {
+                String(localized: "Update 1 older app before upgrading to \(v)")
+            } else if count > 1 {
+                String(localized: "Update \(count) older apps before upgrading to \(v)")
+            } else {
+                String(localized: "Update older apps before upgrading to \(v)")
+            }
         case .available(let v, _): String(localized: "Hub update available: \(v)")
         case .newImage(let v): String(localized: "New hub image: \(v)")
         }
     }
 
-    private func symbol(_ n: HubNotice) -> String {
+    static func isWarning(_ n: HubNotice) -> Bool {
         switch n {
-        case .appTooOld, .hubTooOld, .rolledBack: Theme.Icon.error
-        default: Theme.Icon.hubUpdate
+        case .appTooOld, .hubTooOld, .rolledBack, .upgradeBlocked, .clientCompatPaused, .clientCompatWarning:
+            true
+        case .updating, .autoOn, .available, .newImage:
+            false
         }
     }
 
-    private func tint(_ n: HubNotice) -> Color {
+    static func symbol(_ n: HubNotice) -> String {
+        isWarning(n) ? Theme.Icon.error : Theme.Icon.hubUpdate
+    }
+
+    static func tint(_ n: HubNotice) -> Color {
+        isWarning(n) ? Theme.caution : Theme.accent
+    }
+
+    static func actionKind(_ n: HubNotice) -> ActionKind {
         switch n {
-        case .appTooOld, .hubTooOld, .rolledBack: Theme.caution
-        default: Theme.accent
+        case .autoOn: .autoOn
+        case .upgradeBlocked, .clientCompatPaused, .clientCompatWarning: .review
+        case .available: .update
+        case .rolledBack, .hubTooOld, .newImage, .appTooOld, .updating: .none
         }
     }
 
     @ViewBuilder private func actions(_ n: HubNotice) -> some View {
-        switch n {
+        switch Self.actionKind(n) {
         case .autoOn:
             Button(String(localized: "action.turnOff", defaultValue: "Turn Off")) { Task { await HubUpdateModel().setAuto(false) } }.lineLimit(1).accessibilityIdentifier("hubNotice.autoOff")
             Button("OK [Recordings Section de32e2]") { Task { await HubUpdateModel().noticeSeen() } }.lineLimit(1).accessibilityIdentifier("hubNotice.seen")
-        case .available:
-            Button("Update [Hub Update Views 3055a0]") {
-                if model.hubUpdate?.hasClientCompatWarning == true {
+        case .review, .update:
+            let isReview = Self.actionKind(n) == .review
+            let title = isReview
+                ? String(localized: "Review [Hub Update Views]")
+                : String(localized: "Update [Hub Update Views 3055a0]")
+            Button(title) {
+                if isReview || model.hubUpdate?.hasClientCompatWarning == true || model.hubUpdate?.isHardBlocked == true {
                     page = true
                 } else {
                     Task {
@@ -1577,12 +1620,13 @@ struct HubNoticeRow: View {
                         if !started { page = true }
                     }
                 }
-            }.lineLimit(1).accessibilityIdentifier("hubNotice.update")
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .accessibilityIdentifier(isReview ? "hubNotice.review" : "hubNotice.update")
             dismiss(n)
-        case .rolledBack, .hubTooOld, .newImage: // a Docker hub's new image: the page has the command to run
+        case .none:
             dismiss(n)
-        case .appTooOld, .updating:
-            EmptyView()
         }
     }
 
