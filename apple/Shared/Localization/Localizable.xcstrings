@@ -229420,6 +229420,29 @@
         }
       }
     },
+    "Suggested by %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggested by %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提案元：%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建议来自 %@"
+          }
+        }
+      }
+    },
     "Suggested from what was said. Confirm them on the web to add them to your to-dos.": {
       "extractionState": "manual",
       "localizations": {
