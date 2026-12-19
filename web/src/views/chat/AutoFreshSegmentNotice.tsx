@@ -301,10 +301,12 @@ export function shouldShowCollapseEarlierPill({
   return false;
 }
 
-function CollapseEarlierPill({ onCollapse, topClass }: { onCollapse: () => void; topClass: string }) {
+function CollapseEarlierPill({ onCollapse, topClass, stacked = false }: { onCollapse: () => void; topClass: string; stacked?: boolean }) {
   return (
     <div
-      className={`pointer-events-none absolute inset-x-3 z-10 flex justify-center ${topClass}`}
+      className={stacked
+        ? "pointer-events-none flex max-w-full justify-center"
+        : `pointer-events-none absolute inset-x-3 z-10 flex justify-center ${topClass}`}
       style={{ animation: "fade-up 150ms ease-out both" }}
     >
       <button
@@ -333,6 +335,7 @@ export function AutoFreshSegmentNotice({
   onCollapse,
   showFloatingCollapse = false,
   floatingCollapseTop = "top-3",
+  stackedOverlay = false,
   overlayHost,
 }: {
   mid: string; sid: string; manager?: string; scope: string; history?: string; tailSeq: number;
@@ -342,6 +345,7 @@ export function AutoFreshSegmentNotice({
   onCollapse?: () => void;
   showFloatingCollapse?: boolean;
   floatingCollapseTop?: string;
+  stackedOverlay?: boolean;
   overlayHost?: HTMLElement | null;
 }) {
   const tail = useRef(tailSeq);
@@ -370,7 +374,7 @@ export function AutoFreshSegmentNotice({
         )}
       </button>
       {expanded && showFloatingCollapse && overlayHost && onCollapse
-        ? createPortal(<CollapseEarlierPill onCollapse={onCollapse} topClass={floatingCollapseTop} />, overlayHost)
+        ? createPortal(<CollapseEarlierPill onCollapse={onCollapse} topClass={floatingCollapseTop} stacked={stackedOverlay} />, overlayHost)
         : null}
     </>
   );
