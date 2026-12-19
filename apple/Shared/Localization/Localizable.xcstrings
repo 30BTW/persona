@@ -328178,6 +328178,160 @@
           }
         }
       }
+    },
+    "This Device Will Disconnect": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Device Will Disconnect"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスは切断されます"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前设备将断开连接"
+          }
+        }
+      }
+    },
+    "This device will disconnect after the upgrade and can't roll back. Update the Persona app on this device first.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device will disconnect after the upgrade and can't roll back. Update the Persona app on this device first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在操作中のこのデバイスはアップデート後に切断され、ロールバックできません。先にこのデバイスのPersonaアプリを更新してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前正在操作的这台设备自身将在升级后断开连接且无法回滚，请优先先更新本机 App。"
+          }
+        }
+      }
+    },
+    "Update the Persona server in Settings › Server Update, in a browser at /settings, or on the server machine, then retry.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the Persona server in Settings › Server Update, in a browser at /settings, or on the server machine, then retry."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「設定 › サーバーアップデート」、ブラウザでサーバーの/settingsページを開くか、サーバーのマシンで更新してから再試行してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在「设置 › 服务器更新」、浏览器中打开服务器 /settings 页面，或在服务器所在电脑上升级，然后重试。"
+          }
+        }
+      }
+    },
+    "Open Server Update": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Server Update"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーアップデートを開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开服务器更新"
+          }
+        }
+      }
+    },
+    "Open Server in Browser": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Server in Browser"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブラウザでサーバーを開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在浏览器中打开服务器"
+          }
+        }
+      }
+    },
+    "Install the latest Persona app from the App Store or TestFlight, then tap Retry Now. You can also switch servers in Connection Settings.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install the latest Persona app from the App Store or TestFlight, then tap Retry Now. You can also switch servers in Connection Settings."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App StoreまたはTestFlightから最新のPersonaアプリをインストールして「今すぐ再試行」をタップしてください。接続設定から別のサーバーに切り替えることもできます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请通过 App Store 或 TestFlight 更新到最新版 Persona，再点击「立即重试」；也可以前往连接设置切换其他中枢。"
+          }
+        }
+      }
+    },
+    "Manage or Switch Server": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage or Switch Server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続設定・サーバー切替"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接设置 / 切换中枢"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -25,6 +25,8 @@ struct HubUpdateDeps {
         var target: String?
         var partition: HubUpdatePresentation.AffectedClientPartition
         var summary: String
+        var selfLockWarning: String?
+        var affectsInitiatingClient: Bool { selfLockWarning != nil }
         var id: String { token }
 
         init(status: HubUpdateStatus, token: String, now: Bool, target: String?) {
@@ -38,10 +40,12 @@ struct HubUpdateDeps {
                 newlyIncompatible: upgrade?.newlyIncompatibleCount ?? 0,
                 previouslyIncompatible: upgrade?.previouslyIncompatibleCount ?? 0
             )
+            self.selfLockWarning = HubUpdatePresentation.initiatingClientLockoutWarning(for: status)
         }
     }
 
     private(set) var status: HubUpdateStatus?
+    private(set) var latestNotes: String?
     private(set) var affectedClientsPartition = HubUpdatePresentation.AffectedClientPartition(visible: [], collapsed: [])
     private(set) var riskBanner: HubUpdatePresentation.UpgradeRiskBanner?
     private(set) var history: [HubUpdateRecord] = []
@@ -111,6 +115,7 @@ struct HubUpdateDeps {
         let needsAuthorizedDetails = fromEvent && next.hasClientCompatWarning && next.upgrade?.affectedClients.isEmpty == true
         statusRevision += 1
         status = next
+        latestNotes = HubUpdatePresentation.releaseNotes(for: next)
         affectedClientsPartition = HubUpdatePresentation.partitionAffectedClients(next.upgrade?.affectedClients ?? [])
         riskBanner = HubUpdatePresentation.upgradeRiskBanner(for: next)
         if next.isHardBlocked || !next.hasClientCompatWarning {
@@ -344,7 +349,18 @@ enum HubUpdatePresentation {
         var title: String
         var message: String
         var autoPausedMessage: String?
+        var selfLockWarning: String? = nil
+        var notes: String? = nil
         var checks: [UpgradeCheckRow]
+    }
+
+    static func releaseNotes(for status: HubUpdateStatus) -> String? {
+        trimmedNonEmpty(status.latest?.notes)
+    }
+
+    static func initiatingClientLockoutWarning(for status: HubUpdateStatus) -> String? {
+        guard status.affectsInitiatingClient else { return nil }
+        return String(localized: "This device will disconnect after the upgrade and can't roll back. Update the Persona app on this device first.")
     }
 
     static func showsSourcePicker(_ status: HubUpdateStatus) -> Bool {
@@ -447,7 +463,14 @@ enum HubUpdatePresentation {
                 ?? (isRecovery
                     ? String(localized: "The Persona server has an unfinished update that needs recovery on the server machine before another update can start.")
                     : String(localized: "This update can't be installed right now. Resolve the blocking checks below and try again."))
-            return UpgradeRiskBanner(kind: .hardBlock, title: title, message: message, autoPausedMessage: nil, checks: checks)
+            return UpgradeRiskBanner(
+                kind: .hardBlock,
+                title: title,
+                message: message,
+                autoPausedMessage: nil,
+                notes: releaseNotes(for: status),
+                checks: checks
+            )
         }
         guard status.hasClientCompatWarning else { return nil }
         let newly = status.upgrade?.newlyIncompatibleCount ?? 0
@@ -461,6 +484,7 @@ enum HubUpdatePresentation {
             title: String(localized: "Some Devices Need an App Update"),
             message: message,
             autoPausedMessage: autoPaused,
+            selfLockWarning: initiatingClientLockoutWarning(for: status),
             checks: []
         )
     }
@@ -873,7 +897,14 @@ struct HubSettingsPage: View {
                             .lineLimit(2)
                             .accessibilityIdentifier("hub.latestMeta")
                     }
-                    if let notes = l.notes, !notes.isEmpty { Text(notes).font(Theme.Font.secondary).foregroundStyle(.secondary) }
+                    if let notes = model.latestNotes {
+                        Text(notes)
+                            .font(Theme.Font.secondary)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("hub.latestNotes")
+                    }
                     if l.bad {
                         Label("This version failed to start last time and was rolled back; auto-update won't install it again.", systemImage: Theme.Icon.error)
                             .font(Theme.Font.secondary).foregroundStyle(Theme.caution)
@@ -950,6 +981,15 @@ struct HubSettingsPage: View {
                 }
                 .padding(.top, Theme.Space.xxs)
             }
+            if let notes = banner.notes {
+                Text(notes)
+                    .font(Theme.Font.secondary)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(.top, Theme.Space.xxs)
+                    .accessibilityIdentifier("hub.upgrade.hardBlockNotes")
+            }
         }
         .padding(.vertical, Theme.Space.xxs)
         .accessibilityIdentifier("hub.upgrade.hardBlock")
@@ -958,6 +998,24 @@ struct HubSettingsPage: View {
     @ViewBuilder private func clientCompatWarningBlock(_ banner: HubUpdatePresentation.UpgradeRiskBanner,
                                                        partition: HubUpdatePresentation.AffectedClientPartition) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            if let selfLockWarning = banner.selfLockWarning {
+                HStack(alignment: .top, spacing: Theme.Space.s) {
+                    ThemedIcon(Theme.Icon.critical)
+                        .foregroundStyle(Theme.danger)
+                        .padding(.top, Theme.Space.xxs)
+                    VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                        Text("This Device Will Disconnect")
+                            .font(Theme.Font.secondaryStrong)
+                            .foregroundStyle(Theme.danger)
+                        Text(selfLockWarning)
+                            .font(Theme.Font.secondary)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("hub.upgrade.selfLockWarning")
+            }
             HStack(alignment: .top, spacing: Theme.Space.s) {
                 ThemedIcon(Theme.Icon.error)
                     .foregroundStyle(Theme.caution)
@@ -1349,6 +1407,28 @@ private struct HubClientCompatConfirmSheet: View {
         let partition = confirmation.partition
         NavigationStack {
             SettingsForm {
+                if let selfLockWarning = confirmation.selfLockWarning {
+                    Section {
+                        HStack(alignment: .top, spacing: Theme.Space.s) {
+                            ThemedIcon(Theme.Icon.critical)
+                                .foregroundStyle(Theme.danger)
+                                .padding(.top, Theme.Space.xxs)
+                            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                                Text("This Device Will Disconnect")
+                                    .font(Theme.Font.bodyStrong)
+                                    .foregroundStyle(Theme.danger)
+                                Text(selfLockWarning)
+                                    .font(Theme.Font.secondary)
+                                    .foregroundStyle(.primary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(.vertical, Theme.Space.xxs)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("hub.compatConfirm.selfLockWarning")
+                    }
+                }
+
                 Section {
                     HStack(alignment: .top, spacing: Theme.Space.s) {
                         ThemedIcon(Theme.Icon.errorFilled)

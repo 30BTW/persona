@@ -163,6 +163,11 @@ nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
             case category, severity, code, affected, nextStep = "next_step"
         }
 
+        /// Whether this check flags the device currently initiating the upgrade (`initiating_client`).
+        var affectsInitiatingClient: Bool {
+            affected.contains("initiating_client")
+        }
+
         init(category: String, severity: String, code: String, affected: [String] = [], nextStep: String) {
             self.category = category
             self.severity = severity
@@ -277,6 +282,11 @@ nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
         var checks: [UpgradeCheck]
         var attempt: UpgradeAttempt?
 
+        /// Whether any upgrade check flags the device currently initiating the upgrade (`initiating_client`).
+        var affectsInitiatingClient: Bool {
+            checks.contains(where: \.affectsInitiatingClient)
+        }
+
         enum CodingKeys: String, CodingKey {
             case epoch, revision, candidateID = "candidate_id", risk
             case newlyIncompatibleCount = "newly_incompatible_count"
@@ -367,6 +377,10 @@ nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
     var hasClientCompatWarning: Bool {
         !isHardBlocked && upgrade?.risk == .clientCompatWarning
     }
+    /// Whether upgrading the Hub will disconnect the device currently initiating the upgrade (`initiating_client`).
+    var affectsInitiatingClient: Bool {
+        upgrade?.affectsInitiatingClient == true
+    }
     /// A newer release the user could install now.
     var installable: Bool { canUpdate && !isHardBlocked && latest?.newer == true }
 
@@ -401,6 +415,10 @@ nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
            prevUpgrade.previouslyIncompatibleCount == nextUpgrade.previouslyIncompatibleCount {
             if nextUpgrade.affectedClients.isEmpty && !prevUpgrade.affectedClients.isEmpty {
                 nextUpgrade.affectedClients = prevUpgrade.affectedClients
+                merged.upgrade = nextUpgrade
+            }
+            if nextUpgrade.checks.isEmpty && !prevUpgrade.checks.isEmpty {
+                nextUpgrade.checks = prevUpgrade.checks
                 merged.upgrade = nextUpgrade
             }
             if merged.confirmClientCompat == nil, nextUpgrade.risk == .clientCompatWarning {

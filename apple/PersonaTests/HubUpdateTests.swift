@@ -1262,4 +1262,106 @@ struct HubUpdateTests {
         live.reconnectNow()
         #expect(socket.openCount == 1)
     }
+
+    @Test func upgradeChecksDecodeInitiatingClientAndPopulateSelfLockWarning() async throws {
+        let selfLockPayload = #"""
+        {
+          "version":"v1.0.0","build":100,"channel":"release","can_update":true,"state":"available","busy":[],"auto":true,"auto_notice":false,"confirmed":true,
+          "latest":{"version":"v2.0.0","build":200,"notes":"  Bridge notes:\ncurl -fsSL https://example.com/install.sh | sh  ","newer":true,"bad":false},
+          "confirm_client_compat":"token-self-lock",
+          "upgrade":{
+            "epoch":"11111111111111111111111111111111","revision":2,"candidate_id":"22222222222222222222222222222222",
+            "risk":"client_compat_warning","newly_incompatible_count":1,"previously_incompatible_count":0,
+            "affected_clients":[
+              {"name":"This iPhone","platform":"ios","version":"1.2","build":"12","online":true,"previously_incompatible":false,"collapsed":false}
+            ],
+            "checks":[
+              {"category":"client","severity":"warning","code":"client_incompatible","affected":["initiating_client","active_clients"],"next_step":"update_client"}
+            ]
+          }
+        }
+        """#
+        let decoded = try status(selfLockPayload)
+        #expect(decoded.affectsInitiatingClient)
+        #expect(decoded.upgrade?.affectsInitiatingClient == true)
+        #expect(decoded.upgrade?.checks.first?.affected == ["initiating_client", "active_clients"])
+        #expect(decoded.upgrade?.checks.first?.affectsInitiatingClient == true)
+        let warning = try #require(HubUpdatePresentation.initiatingClientLockoutWarning(for: decoded))
+        #expect(warning == String(localized: "This device will disconnect after the upgrade and can't roll back. Update the Persona app on this device first."))
+        #expect(HubUpdatePresentation.upgradeRiskBanner(for: decoded)?.selfLockWarning == warning)
+        #expect(HubUpdatePresentation.releaseNotes(for: decoded) == "Bridge notes:\ncurl -fsSL https://example.com/install.sh | sh")
+
+        let hub = FakeHub()
+        hub.on("POST", "/api/v1/hub/update") { _ in
+            throw APIError(status: 409, message: "client compatibility confirmation required", rawBody: Data(selfLockPayload.utf8))
+        }
+        let m = model(hub)
+        m.apply(try status(Self.available))
+        #expect(await m.update(now: false) == false)
+        let pending = try #require(m.pendingClientCompat)
+        #expect(pending.affectsInitiatingClient)
+        #expect(pending.selfLockWarning == warning)
+        #expect(m.latestNotes == "Bridge notes:\ncurl -fsSL https://example.com/install.sh | sh")
+
+        // Redacted broadcast omitting `checks` for the same candidate keeps the authorized `initiating_client` check.
+        let redactedEvent = try status(#"""
+        {
+          "version":"v1.0.0","build":100,"channel":"release","can_update":true,"state":"available",
+          "latest":{"version":"v2.0.0","build":200,"newer":true,"bad":false},
+          "upgrade":{
+            "epoch":"11111111111111111111111111111111","revision":3,"candidate_id":"22222222222222222222222222222222",
+            "risk":"client_compat_warning","newly_incompatible_count":1,"previously_incompatible_count":0
+          }
+        }
+        """#)
+        let merged = decoded.mergingRedactedEvent(redactedEvent)
+        #expect(merged.affectsInitiatingClient)
+        #expect(merged.upgrade?.checks.first?.affected == ["initiating_client", "active_clients"])
+
+        // When only other clients are affected (no `initiating_client`), self-lockout warning stays nil.
+        let otherClientsOnly = try status(#"""
+        {
+          "version":"v1.0.0","build":100,"channel":"release","can_update":true,"state":"available",
+          "confirm_client_compat":"token-other",
+          "latest":{"version":"v2.0.0","build":200,"newer":true,"bad":false},
+          "upgrade":{
+            "epoch":"11111111111111111111111111111111","revision":2,"candidate_id":"22222222222222222222222222222222",
+            "risk":"client_compat_warning","newly_incompatible_count":1,"previously_incompatible_count":0,
+            "checks":[{"category":"client","severity":"warning","code":"client_incompatible","affected":["active_clients"],"next_step":"update_client"}]
+          }
+        }
+        """#)
+        #expect(!otherClientsOnly.affectsInitiatingClient)
+        #expect(HubUpdatePresentation.initiatingClientLockoutWarning(for: otherClientsOnly) == nil)
+        #expect(HubUpdatePresentation.upgradeRiskBanner(for: otherClientsOnly)?.selfLockWarning == nil)
+        let otherConfirm = HubUpdateModel.ClientCompatConfirmation(status: otherClientsOnly, token: "token-other", now: false, target: nil)
+        #expect(!otherConfirm.affectsInitiatingClient && otherConfirm.selfLockWarning == nil)
+    }
+
+    @Test func hardBlockBannerPreservesSelectableReleaseNotesAndTrimsBlankNotes() throws {
+        let bridgeBlocked = try status(#"""
+        {
+          "version":"v0.16.0","build":100,"channel":"release","can_update":false,"state":"available",
+          "error":"Bridge release required before upgrading further.",
+          "latest":{"version":"v0.22.0-bridge","build":220,"notes":"Install bridge first:\ncurl -fsSL https://example.com/bridge.sh | sh","newer":true,"bad":false},
+          "upgrade":{
+            "epoch":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","revision":3,"risk":"hard_block",
+            "checks":[{"category":"db","severity":"blocking","code":"database_incompatible","affected":["hub_database"],"next_step":"check_backup"}]
+          }
+        }
+        """#)
+        let banner = try #require(HubUpdatePresentation.upgradeRiskBanner(for: bridgeBlocked))
+        #expect(banner.kind == .hardBlock)
+        #expect(banner.notes == "Install bridge first:\ncurl -fsSL https://example.com/bridge.sh | sh")
+
+        let blankNotes = try status(#"""
+        {
+          "version":"v0.16.0","build":100,"channel":"release","can_update":false,"state":"available",
+          "latest":{"version":"v0.22.0-bridge","build":220,"notes":"  \n\t  ","newer":true,"bad":false},
+          "upgrade":{"epoch":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","revision":3,"risk":"hard_block"}
+        }
+        """#)
+        #expect(HubUpdatePresentation.releaseNotes(for: blankNotes) == nil)
+        #expect(HubUpdatePresentation.upgradeRiskBanner(for: blankNotes)?.notes == nil)
+    }
 }
