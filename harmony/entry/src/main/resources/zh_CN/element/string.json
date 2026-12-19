@@ -11393,6 +11393,10 @@
       "value": "不支持的拖放项目"
     },
     {
+      "name": "composer_drop_limit_reached",
+      "value": "草稿已满，精简内容后可继续添加"
+    },
+    {
       "name": "health_kit_sync_title",
       "value": "华为运动健康同步"
     },

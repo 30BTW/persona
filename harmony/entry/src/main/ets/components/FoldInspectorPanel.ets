@@ -35,6 +35,7 @@ import {
 } from '../core/WorkstationLayout';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { NativeLiveView, nativeLiveView } from '../platform/NativeLiveView';
+import { NativeFloatWindow, nativeFloatWindow } from '../platform/NativeFloatWindow';
 import { Haptics } from '../platform/Haptics';
 import { SessionTools } from './SessionTools';
 import { SwarmBoardPanel } from './SwarmBoardPanel';
@@ -121,6 +122,7 @@ export struct FoldInspectorPanel {
   @Event onTabChanged: (tab: number) => void = (_tab: number) => {};
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private liveView: NativeLiveView = nativeLiveView;
+  @Local private floatWindow: NativeFloatWindow = nativeFloatWindow;
   @Local private rootWidth: number = 0;
   @Local private rootTopVp: number = -1;
   @Local private workbenchTab: number = 0;
@@ -219,6 +221,7 @@ export struct FoldInspectorPanel {
     if (this.workbenchTab === 2) {
       this.refreshMachinesTelemetry();
     }
+    this.publishFleetSwarmPulse();
   }
 
   aboutToDisappear(): void {
@@ -264,6 +267,18 @@ export struct FoldInspectorPanel {
       .replace(/\{count\}/g, String(summary.activeCount))
       .replace(/\{working\}/g, String(summary.workingCount))
       .replace(/\{total\}/g, String(summary.workerCount));
+  }
+
+  @Monitor('activeFleetSwarmText', 'floatWindow.syncRevision')
+  publishFleetSwarmPulse(): void {
+    const owner = this.activeOwner();
+    if (!owner.profile.id || this.floatWindow.syncHub.currentEnvelope === null) return;
+    const rows = this.activeFleetSessions();
+    const entries = collectAllFleetSwarmEntries(rows.map((row: ResourceRow): SwarmFleetRowInput => ({
+      key: row.key(), machine: row.machine, session: row.session, id: row.id, title: this.displaySessionTitle(row), data: row.data()
+    })));
+    const summary = summarizeActiveFleetSwarms(entries);
+    this.floatWindow.publishSwarmPulse(owner.scope(), owner.profile.id, summary.activeCount, summary.workingCount, summary.workerCount);
   }
 
   @Monitor('tabSignal', 'initialTab')

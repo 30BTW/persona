@@ -11393,6 +11393,10 @@
       "value": "未対応のドロップ項目です"
     },
     {
+      "name": "composer_drop_limit_reached",
+      "value": "下書きがいっぱいです。文字を減らすと追加できます"
+    },
+    {
       "name": "health_kit_sync_title",
       "value": "Huawei Health 連携"
     },

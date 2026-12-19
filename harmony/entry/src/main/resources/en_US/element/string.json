@@ -11393,6 +11393,10 @@
       "value": "Unsupported dropped item"
     },
     {
+      "name": "composer_drop_limit_reached",
+      "value": "Draft is full; shorten it to add more items"
+    },
+    {
       "name": "health_kit_sync_title",
       "value": "Huawei Health Sync"
     },
