@@ -4083,7 +4083,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			n.assistantPrepared = map[string]assistantPrepareState{}
 		}
 		var guidedReference string
-		if a.Space == nil && a.PromptProfile == "" {
+		if a.Space == nil {
 			guidedReference = a.SupervisionReference
 		}
 		n.assistantPrepared[key] = assistantPrepareState{connectors: a.Connectors, clis: a.CLIs, workGuide: a.WorkGuideMD != "", workGuideFeatures: a.WorkGuideFeatures,
