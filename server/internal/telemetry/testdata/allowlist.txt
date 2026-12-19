@@ -31,6 +31,7 @@ persona.node.t.preparation_joined int
 persona.node.t.profile_selected int
 persona.node.t.start_attempt_failed int
 persona.node.t.typing_locked int
+persona.relay.outcome enum empty|error|ok|refused
 persona.send.outcome enum failed|ok|unfinished
 persona.send.trace id
 persona.traffic.action token
@@ -86,6 +87,7 @@ persona.hub.request.time counter ms http.route http.response.status_code persona
 persona.hub.requests counter {request} http.route http.response.status_code persona.client.platform persona.traffic.event persona.traffic.action
 persona.message.execution histogram ms
 persona.message.feedback histogram ms
+persona.relay.pulls counter {pull} persona.relay.outcome
 persona.turn.first_token histogram ms
 persona.web.layout_shift histogram 1
 persona.web.timing histogram ms persona.web.measure

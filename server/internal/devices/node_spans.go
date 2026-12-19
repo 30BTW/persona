@@ -2,6 +2,7 @@ package devices
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -15,8 +16,9 @@ import (
 // a send the manager handed it, which then leaves in the same trace as the hub's message.send although the computer
 // has no OTLP Collector of its own. While this manager exports traces it asks, every nodeSpansEvery, each computer it
 // manages itself whose node announces telemetry_relay (proto.MethodTelemetrySpans); a full answer is followed at once
-// by another call, nodeSpansCalls a round at most, and a failed one waits for the next round. A node nobody asks keeps
-// nothing. A span is taken only when it continues a trace this manager handed that computer in the last
+// by another call, nodeSpansCalls a round at most, and a failed one waits for the next round. Every call counts in
+// persona.relay.pulls by what it got (pullOutcome), and a failed one is told in the log, at once for a computer's first
+// and then at most every nodeSpansLogEvery with how many failed since. A node nobody asks keeps nothing. A span is taken only when it continues a trace this manager handed that computer in the last
 // nodeTraceKeep (callNode notes each), and only within nodeSpansPerMinute for the computer and nodeSpansAllPerMinute
 // for all of them; telemetry checks the rest. Nothing is asked of a computer reached through a member hub (its own
 // manager asks it), and the hub may not ask (callNode refuses the method): the spans are this manager's to export.
@@ -28,7 +30,8 @@ const (
 	nodeSpansAllPerMinute = 3000
 	nodeTraceKeep         = 10 * time.Minute
 	nodeTracesMost        = 256 // traces a computer has at once; past it the one that expires first goes
-	// nodeSpansLogEvery: a computer's spans are told in the log at most this often, and only when there were any
+	// nodeSpansLogEvery: a computer's spans are told in the log at most this often, and only when there were any; so are
+	// its failed pulls
 	nodeSpansLogEvery = 10 * time.Minute
 	// nodeMachineKeyInfo is what the key persona.node.machine is an HMAC under is for (secretkey.Box.Derive)
 	nodeMachineKeyInfo = "persona node telemetry machine v1"
@@ -46,6 +49,7 @@ type nodeSpanRelay struct {
 	taken  map[string]int // by machine, this minute
 	all    int            // all of them, this minute
 	told   map[string]*nodeSpansTally
+	failed map[string]*pullFailures // by machine: its failed pulls since the log last said
 
 	keyOnce sync.Once
 	key     []byte // nil: no key, the spans leave untagged
@@ -56,6 +60,12 @@ type nodeSpanRelay struct {
 type nodeSpansTally struct {
 	since                                        time.Time
 	exported, broke, unhanded, throttled, onNode int
+}
+
+// pullFailures is one computer's failed pulls since the log last said: when it did, and how many failed since.
+type pullFailures struct {
+	told  time.Time
+	count int
 }
 
 func (t nodeSpansTally) any() bool {
@@ -146,6 +156,43 @@ func (r *nodeSpanRelay) tell(machine string, t nodeSpansTally, now time.Time) (n
 	return out, out.any()
 }
 
+// pullFailed notes a failed pull of machine's spans at now, and says how many failed since the log last said and
+// whether to say it now: at once for the first, then at most every nodeSpansLogEvery.
+func (r *nodeSpanRelay) pullFailed(machine string, now time.Time) (int, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.failed == nil {
+		r.failed = map[string]*pullFailures{}
+	}
+	f := r.failed[machine]
+	if f == nil {
+		f = &pullFailures{}
+		r.failed[machine] = f
+	}
+	f.count++
+	if !f.told.IsZero() && now.Sub(f.told) < nodeSpansLogEvery {
+		return 0, false
+	}
+	n := f.count
+	f.told, f.count = now, 0
+	return n, true
+}
+
+// pullOutcome is what one pull of a node's spans got (persona.relay.outcome): spans (ok), none (empty), the node's
+// answer that it would not (refused: an rpc.Error), or no answer (error: a timeout, the connection gone).
+func pullOutcome(spans int, err error) string {
+	var re *rpc.Error
+	switch {
+	case errors.As(err, &re):
+		return "refused"
+	case err != nil:
+		return "error"
+	case spans == 0:
+		return "empty"
+	}
+	return "ok"
+}
+
 // nodeSpansLoop asks the nodes for their spans every nodeSpansEvery while this manager exports traces.
 func (d *Devices) nodeSpansLoop(ctx context.Context) {
 	tick := time.NewTicker(nodeSpansEvery)
@@ -205,7 +252,13 @@ func (d *Devices) pullNodeSpansFrom(ctx context.Context, m *Machine, peer *rpc.P
 		var got proto.RelaySpans
 		err := peer.Call(cctx, proto.MethodTelemetrySpans, struct{}{}, &got)
 		cancel()
+		outcome := pullOutcome(len(got.Spans), err)
+		telemetry.RelayPull(outcome)
 		if err != nil {
+			if n, say := d.nodeSpans.pullFailed(m.cfg.ID, time.Now()); say {
+				// WARN: a failed pull is no error report of its own (errreport goes by the stated level)
+				d.logf("WARN [%s] node spans: the pull got %s: %v (%d failed since this was last said)", m.cfg.ID, outcome, err, n)
+			}
 			return // asked again next round
 		}
 		spans, over := got.Spans, 0

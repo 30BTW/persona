@@ -202,6 +202,15 @@ var (
 		values: []string{"assistant", "codex_app", "desktop_app", "outside", "runtime", "terminal"}})
 )
 
+// A manager's pulls of its nodes' spans (devices' node_spans.go), by what each got: spans (ok), none (empty), the node
+// saying no (refused) or no answer (error). A manager that pulls and gets nothing can be told from one whose pulls fail.
+var (
+	keyRelayOutcome = listed(key{name: "persona.relay.outcome", kind: kindEnum, values: []string{"empty", "error", "ok", "refused"}})
+
+	metricRelayPulls = listedMetric(metricDef{name: "persona.relay.pulls", unit: "{pull}", kind: "counter",
+		desc: "A manager's pulls of its nodes' spans, by what each pull got", keys: []key{keyRelayOutcome}})
+)
+
 // A node's spans its manager pulls (nodespans.go) carry which of the user's computers they came from as a keyed hash
 // of its machine id (NodeMachine): one computer's spans can be told from another's, and none is named.
 var keyNodeMachine = listed(key{name: "persona.node.machine", kind: kindID})

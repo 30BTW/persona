@@ -8,11 +8,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/errreport"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -105,6 +107,7 @@ func TestNodeSpanRelayTakes(t *testing.T) {
 // spanNode is a node that keeps spans for its manager: each telemetry.spans call takes the next answer.
 type spanNode struct {
 	mu      sync.Mutex
+	refuse  bool // every telemetry.spans call is answered with an error
 	answers []proto.RelaySpans
 	asked   int
 	traced  int // calls that carried a trace
@@ -123,6 +126,9 @@ func (n *spanNode) connect(t *testing.T, m *Machine, capabilities ...string) {
 			return nil, errors.New("unknown method " + method)
 		}
 		n.asked++
+		if n.refuse {
+			return nil, errors.New("not now")
+		}
 		if rpc.CallerTrace(ctx) != "" {
 			n.traced++
 		}
@@ -207,6 +213,91 @@ func TestPullNodeSpans(t *testing.T) {
 	}
 	if got := d.nodeSpans.told["busy"]; got == nil || got.unhanded != nodeSpansCalls*proto.RelaySpansMost || got.exported != 0 {
 		t.Errorf("busy's tally %+v: its spans continue no trace handed to it", got)
+	}
+}
+
+// A pull is ok with spans, empty without, refused when the node answers with an error and error when it does not
+// answer at all (persona.relay.outcome).
+func TestPullOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		spans int
+		err   error
+		want  string
+	}{
+		{3, nil, "ok"},
+		{0, nil, "empty"},
+		{0, &rpc.Error{Code: "forbidden", Message: "no"}, "refused"},
+		{0, fmt.Errorf("telemetry.spans: %w", &rpc.Error{Code: "unknown_method"}), "refused"},
+		{0, context.DeadlineExceeded, "error"},
+		{0, rpc.ErrClosed, "error"},
+		{0, rpc.NotSent(errors.New("gone")), "error"},
+	} {
+		if got := pullOutcome(tc.spans, tc.err); got != tc.want {
+			t.Errorf("pullOutcome(%d, %v) = %q, want %q", tc.spans, tc.err, got, tc.want)
+		}
+	}
+}
+
+// A computer's failed pulls are told at once the first time, then at most every nodeSpansLogEvery with how many
+// failed since; another computer's are its own.
+func TestPullFailedTellsAtMostEveryTenMinutes(t *testing.T) {
+	now := time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)
+	var r nodeSpanRelay
+	if n, say := r.pullFailed("box", now); !say || n != 1 {
+		t.Errorf("first failure: %d, %t; want it told at once", n, say)
+	}
+	for _, at := range []time.Duration{time.Second, 9 * time.Minute} {
+		if _, say := r.pullFailed("box", now.Add(at)); say {
+			t.Errorf("told again %s after", at)
+		}
+	}
+	if n, say := r.pullFailed("mini", now.Add(time.Minute)); !say || n != 1 {
+		t.Errorf("another computer's first failure: %d, %t", n, say)
+	}
+	if n, say := r.pullFailed("box", now.Add(nodeSpansLogEvery)); !say || n != 3 {
+		t.Errorf("after ten minutes: %d, %t; want the 3 failed since told", n, say)
+	}
+}
+
+// A node that refuses the pull is told in the log as a WARN line (no error report of its own), once in ten minutes
+// however many rounds fail; a node answering with nothing is not told.
+func TestPullNodeSpansTellsFailures(t *testing.T) {
+	tracesOn(t)
+	var mu sync.Mutex
+	var lines []string
+	d := New(Options{Logf: func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}})
+	refusing := &spanNode{refuse: true}
+	box := newMachine(d, MachineConfig{ID: "box", Name: "box", Kind: "ssh"})
+	d.addEntry(box)
+	refusing.connect(t, box, nodeproto.TelemetryRelay)
+	quiet := newMachine(d, MachineConfig{ID: "quiet", Name: "quiet", Kind: "ssh"})
+	d.addEntry(quiet)
+	(&spanNode{}).connect(t, quiet, nodeproto.TelemetryRelay)
+
+	d.pullNodeSpans(t.Context())
+	d.pullNodeSpans(t.Context())
+
+	if asked, _ := refusing.askedNow(); asked != 2 {
+		t.Errorf("the refusing node asked %d times, want once a round", asked)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	var told []string
+	for _, l := range lines {
+		if strings.Contains(l, "node spans: the pull") {
+			told = append(told, l)
+		}
+	}
+	if len(told) != 1 || !strings.HasPrefix(told[0], "WARN [box] node spans: the pull got refused: ") || !strings.HasSuffix(told[0], "(1 failed since this was last said)") {
+		t.Fatalf("failure lines %q; want one WARN line for box", told)
+	}
+	// as the manager writes it (assistant/main.go: "devices: " and a time stamp), it is no error line
+	if line := "devices: 2026/12/19 08:00:00 " + told[0]; errreport.IsErrorLine(line) {
+		t.Errorf("%q would be reported as an error", line)
 	}
 }
 
