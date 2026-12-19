@@ -139,7 +139,9 @@ import { AssistantDetailPage } from '../components/AssistantDetailPage';
 import { tr, trError } from '../design/Strings';
 import { Motion } from '../design/Motion';
 import { Haptics } from '../platform/Haptics';
-import { HoverSplitGeometry, pickRelaySessionIndex, resolveFoldKeyboardShortcut, resolveFoldLayout, resolveFoldShortcut, resolveHoverSplitGeometry, widthClassFromBreakpoint } from '../core/FoldPosture';
+import { pickRelaySessionIndex, resolveFoldKeyboardShortcut, resolveFoldLayout, resolveFoldShortcut, widthClassFromBreakpoint } from '../core/FoldPosture';
+import { CoverContinuityLedger, resolveFoldTargetKey, resolveHoverFlexLayout } from '../core/HoverFlexContinuity';
+import type { HoverFlexLayout } from '../core/HoverFlexContinuity';
 import type { FoldAdaptiveLayout, FoldPostureKind } from '../core/FoldPosture';
 import {
   applyInspectorDragWidth, applyInspectorOpenForPosture, applyInspectorTabForPosture, canDetachCodePane,
@@ -349,6 +351,7 @@ struct Index {
   private workstationHydrating: boolean = false;
   private workstationDirty: WorkstationHydrationDirty = createWorkstationHydrationDirty();
   private lastFoldPosture: FoldPostureKind | '' = '';
+  private coverContinuity: CoverContinuityLedger = new CoverContinuityLedger();
   private lastCommittedWide: boolean = false;
   private postureStabilizer: TriFoldPostureStabilizer = new TriFoldPostureStabilizer({
     setTimeout: (fn: () => void, delayMs: number): number => setTimeout(fn, delayMs),
@@ -1377,19 +1380,15 @@ struct Index {
     });
   }
   private get activeFoldLayout(): FoldAdaptiveLayout { return this.committedFoldLayout || this.foldLayout; }
-  @Computed get hoverSplit(): HoverSplitGeometry {
-    if (!this.activeFoldLayout.hoverMode || this.environment.creaseHeightPx <= 0) return { active: false, topPaneHeightVp: 0, creaseBandVp: 0, bottomPaneHeightVp: 0 };
+  @Computed get hoverSplit(): HoverFlexLayout {
+    if (!this.activeFoldLayout.hoverMode || this.environment.creaseHeightPx <= 0) return resolveHoverFlexLayout({ hoverMode: false, windowHeightVp: 0, creaseTopVp: 0, creaseHeightVp: 0, keyboardHeightVp: 0, safeTopVp: 0, safeBottomVp: 0 });
     const heightVp = this.foldWindowHeightVp > 0 ? this.foldWindowHeightVp : this.phoneHeight;
-    let creaseTopVp = 0;
-    let creaseHeightVp = 0;
     try {
       const ui = this.getUIContext();
-      creaseTopVp = ui.px2vp(this.environment.creaseTopPx);
-      creaseHeightVp = ui.px2vp(this.environment.creaseHeightPx);
+      return resolveHoverFlexLayout({ hoverMode: true, windowHeightVp: heightVp, creaseTopVp: ui.px2vp(this.environment.creaseTopPx), creaseHeightVp: ui.px2vp(this.environment.creaseHeightPx), keyboardHeightVp: ui.px2vp(this.environment.keyboardHeightPx), safeTopVp: ui.px2vp(this.environment.safeTopPx), safeBottomVp: 0 });
     } catch (_) {
-      return { active: false, topPaneHeightVp: 0, creaseBandVp: 0, bottomPaneHeightVp: 0 };
+      return resolveHoverFlexLayout({ hoverMode: false, windowHeightVp: 0, creaseTopVp: 0, creaseHeightVp: 0, keyboardHeightVp: 0, safeTopVp: 0, safeBottomVp: 0 });
     }
-    return resolveHoverSplitGeometry(heightVp, creaseTopVp, creaseHeightVp);
   }
   private openXiaoYiQuick(): void {
     if (this.wide() && this.model.profile.id) {
@@ -2498,11 +2497,17 @@ struct Index {
       String(this.breakpoint), candidate.posture, String(isWideShell(candidateBpWide, candidate.navigationMode)));
     this.postureStabilizer.submit(candidate, this.effectiveWindowWidthVp(), (nextLayout: FoldAdaptiveLayout) => {
       const prevWide = this.lastCommittedWide; const nextWide = isWideShell(candidateBpWide, nextLayout.navigationMode);
+      const captured = this.lastFoldPosture && this.lastFoldPosture !== nextLayout.posture
+        ? this.coverContinuity.capture(this.model.scope(), this.detailModel.selected?.key() || this.model.selected?.key() || '', this.detailModel.draft || '', '', 0, this.foldWorkbenchTab, this.focusedPane, this.lastFoldPosture)
+        : null;
       this.committedFoldLayout = nextLayout; this.committedBpWide = candidateBpWide; this.lastCommittedWide = nextWide;
       const plan = planPostureTransition({ previousPosture: this.lastFoldPosture, nextLayout, workstation: this.workstationLayout, oldWide: prevWide, nextWide, currentInspectorOpen: this.foldInspectorOpen, currentInspectorUserToggled: this.foldInspectorUserToggled, currentInspectorTab: this.foldWorkbenchTab, currentCollapsed: this.collapsed, currentInspectorCollapsedRail: this.foldInspectorCollapsedRail, hasProfile: !!this.model.profile.id, narrowFullscreen: this.narrowFullscreen });
       this.applyPostureTransitionPlan(plan);
-      if (prevWide !== nextWide && nextWide && this.model.section === 1 && this.stack.size() === 0 && this.model.sessions.length)
-        this.openRow(this.model.sessions.find((row: ResourceRow) => row.key() === this.model.selected.key()) || this.model.sessions[0]);
+      if (prevWide !== nextWide && nextWide && this.model.section === 1 && this.stack.size() === 0 && this.model.sessions.length) {
+        const restored = captured !== null ? this.coverContinuity.restore(this.model.scope(), nextLayout.posture, this.workstationLayout) : null;
+        const pickKey = resolveFoldTargetKey(this.model.sessions.map((row: ResourceRow) => row.key()), this.model.selected.key(), restored ? restored.snapshot.selectedKey : '');
+        this.openRow(this.model.sessions.find((row: ResourceRow) => row.key() === pickKey) || this.model.sessions[0]);
+      }
     }, candidateBpWide);
   }
   private bindDeviceOwner(model: ClientModel): void {
@@ -2627,7 +2632,7 @@ struct Index {
   @Monitor('model.todos', 'model.machines') notificationsDestinationChanged(): void {
     this.notificationsStore.refreshDestinations(this.model);
   }
-  @Monitor('model.profile') scopeChanged(): void { this.reconcileInspectorRailForProfile(); if (this.activeScope !== this.model.scope()) { this.extensionConversation.dismiss(); this.closeInChatScreen(); this.floatWindow.reconcileScope(this.model.scope(), this.model.profile.id, this.model.connected || this.model.demo).catch(() => {}); this.tokenUsageOpen = false; this.quickPaletteOpen = false; this.shortcutHudOpen = false; this.hoverDecisions.clear(); this.pendingDropTargetKey = ''; this.pendingDropSnippet = ''; this.pendingDropNotice = ''; this.resetInboxTabToInbox(); this.weeklyReviewSheetShown = false; this.weeklyReviewAutoWalk = false; if (this.urgentCalls.hasActiveCall()) this.urgentCalls.hangUp().catch(() => {}); this.pushInterceptsSheetShown = false; this.standingAuthSheetShown = false; this.homeTerminalSheetOpen = false; this.agentSharingSheetOpen = false; this.webPublishSheetOpen = false; this.speechSetupSheetOpen = false; this.fullSearchSheetShown = false; this.autoChatsSheetShown = false; this.chatForward.end(); this.chatForward.clearNew(); this.pendingSearchHit = ''; this.pendingSearchTarget = ''; this.chatSearchShown = false; this.drawerSearching = false; this.phoneSettingsMachine = undefined; this.phoneSettingsQuery = ''; this.phoneSettingsTrail = []; this.phoneSettingsShown = false; this.phoneSettingsDepth = -1; this.pendingInboxHandoff = ''; this.projectCatalog.clear(); this.agentWorktree = undefined; this.pickedAgentTree = ''; this.agentWorkspace.hide(); this.spacesShown = false; this.dismissChatActions(); this.showSheet = false; this.agentFormRevision++; this.creatingAgent = false; this.agentTodo = undefined; this.readerShown = false; this.readerAddress = ''; this.readerTitle = ''; this.detailModel.hideConversation(); this.detailModel = this.model; this.chatReady = false; this.detailRoute = ''; this.routeRevision++; this.bindDeviceOwner(this.model); } this.syncConversationRows(); this.restoreScope(); this.notificationsStore.configure(this.model); this.activeRecordings.configure(this.model); this.settingsV2Store.sync(this.model); deviceFeatures.context(); }
+  @Monitor('model.profile') scopeChanged(): void { this.reconcileInspectorRailForProfile(); if (this.activeScope !== this.model.scope()) { this.coverContinuity.clear(); this.extensionConversation.dismiss(); this.closeInChatScreen(); this.floatWindow.reconcileScope(this.model.scope(), this.model.profile.id, this.model.connected || this.model.demo).catch(() => {}); this.tokenUsageOpen = false; this.quickPaletteOpen = false; this.shortcutHudOpen = false; this.hoverDecisions.clear(); this.pendingDropTargetKey = ''; this.pendingDropSnippet = ''; this.pendingDropNotice = ''; this.resetInboxTabToInbox(); this.weeklyReviewSheetShown = false; this.weeklyReviewAutoWalk = false; if (this.urgentCalls.hasActiveCall()) this.urgentCalls.hangUp().catch(() => {}); this.pushInterceptsSheetShown = false; this.standingAuthSheetShown = false; this.homeTerminalSheetOpen = false; this.agentSharingSheetOpen = false; this.webPublishSheetOpen = false; this.speechSetupSheetOpen = false; this.fullSearchSheetShown = false; this.autoChatsSheetShown = false; this.chatForward.end(); this.chatForward.clearNew(); this.pendingSearchHit = ''; this.pendingSearchTarget = ''; this.chatSearchShown = false; this.drawerSearching = false; this.phoneSettingsMachine = undefined; this.phoneSettingsQuery = ''; this.phoneSettingsTrail = []; this.phoneSettingsShown = false; this.phoneSettingsDepth = -1; this.pendingInboxHandoff = ''; this.projectCatalog.clear(); this.agentWorktree = undefined; this.pickedAgentTree = ''; this.agentWorkspace.hide(); this.spacesShown = false; this.dismissChatActions(); this.showSheet = false; this.agentFormRevision++; this.creatingAgent = false; this.agentTodo = undefined; this.readerShown = false; this.readerAddress = ''; this.readerTitle = ''; this.detailModel.hideConversation(); this.detailModel = this.model; this.chatReady = false; this.detailRoute = ''; this.routeRevision++; this.bindDeviceOwner(this.model); } this.syncConversationRows(); this.restoreScope(); this.notificationsStore.configure(this.model); this.activeRecordings.configure(this.model); this.settingsV2Store.sync(this.model); deviceFeatures.context(); }
   @Monitor('model.assistantSettingsRevision') assistantSettingsRevisionChanged(): void { this.settingsV2Store.sync(this.model); }
   @Monitor('phoneSettingsShown') phoneSettingsShownChanged(): void { if (this.phoneSettingsShown) this.settingsV2Store.sync(this.model); }
   @Monitor('desktopStatusBar.quickCommandSignal') desktopQuickCommandTriggered(): void {
@@ -6511,6 +6516,8 @@ struct Index {
               hoverActive: this.hoverSplit.active,
               isWide: this.wide(),
               supportsInspector: this.activeFoldLayout.supportsInspector,
+              deckHeightVp: this.hoverSplit.bottomPaneHeightVp,
+              deckDensity: this.hoverSplit.density,
               onStepRelay: (direction: 1 | -1) => this.stepFoldRelay(direction),
               onOpenToolsTab: (tab: number) => this.openTools('', tab),
               onOpenXiaoYi: () => this.openXiaoYiQuick(),

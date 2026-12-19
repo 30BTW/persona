@@ -339,6 +339,55 @@ export interface HoverSplitGeometry {
   readonly bottomPaneHeightVp: number;
 }
 
+export interface FoldCreaseRect {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface HorizontalFoldCrease {
+  readonly valid: boolean;
+  readonly isHorizontal: boolean;
+  readonly topPx: number;
+  readonly heightPx: number;
+}
+
+/**
+ * Validates fold crease rectangles and selects the widest horizontal hinge crease (`width >= height`).
+ * Returns `isHorizontal: false` when only vertical book-fold creases exist so top/bottom hover
+ * tabletop splitting never activates on a side-by-side hinge.
+ */
+export function selectHorizontalFoldCrease(
+  rects: readonly FoldCreaseRect[] | undefined | null
+): HorizontalFoldCrease {
+  if (!Array.isArray(rects) || rects.length === 0) {
+    return { valid: false, isHorizontal: false, topPx: 0, heightPx: 0 };
+  }
+  let best: FoldCreaseRect | null = null;
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i];
+    if (
+      !r ||
+      !Number.isFinite(r.left) ||
+      !Number.isFinite(r.top) ||
+      !Number.isFinite(r.width) ||
+      !Number.isFinite(r.height) ||
+      r.width <= 0 ||
+      r.height <= 0
+    ) {
+      return { valid: false, isHorizontal: false, topPx: 0, heightPx: 0 };
+    }
+    if (r.width >= r.height && (best === null || r.width > best.width)) {
+      best = r;
+    }
+  }
+  if (best === null) {
+    return { valid: true, isHorizontal: false, topPx: 0, heightPx: 0 };
+  }
+  return { valid: true, isHorizontal: true, topPx: best.top, heightPx: best.height };
+}
+
 /**
  * Computes crease-aware top/bottom split heights for half-folded hover tabletop mode.
  * Returns `active: false` unless both the upper reading pane (>= 180vp) and lower control deck

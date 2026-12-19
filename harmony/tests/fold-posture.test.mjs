@@ -480,7 +480,9 @@ test('Ctrl/Meta+0 opens XiaoYi, and Hover Tabletop + Workbench quick controls st
 
   assert.match(indexHelpers, /KEYCODE_0/);
   assert.match(index, /open_xiaoyi/);
-  assert.match(index, /resolveHoverSplitGeometry\(/);
+  assert.match(index, /resolveHoverFlexLayout\(/);
+  const hoverContinuity = readFileSync(new URL('../entry/src/main/ets/core/HoverFlexContinuity.ts', import.meta.url), 'utf8');
+  assert.match(hoverContinuity, /resolveHoverSplitGeometry\(/);
   assert.match(index, /id\('fold\.hover\.crease'\)/);
   assert.match(index, /ShellHoverDeck\(/);
   assert.match(hoverDeck, /id\('fold\.hover\.deck'\)/);
