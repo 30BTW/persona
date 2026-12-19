@@ -8173,6 +8173,8 @@ export interface ConnectorKBItem {
   importance?: string;
   relevance?: number;
   tags?: string[];
+  /** Add-only sensitive-information categories attached by policy inspection, kept apart from tags. */
+  sensitive_categories?: string[];
   locked?: boolean;
   tagged_at?: string;
   pinned?: string;

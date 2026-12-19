@@ -470,7 +470,11 @@ func TestEveryExtensionRouteIsBounded(t *testing.T) {
 		"GET /api/v1/assistant":              "manager",
 		"GET /api/v1/assistant/capabilities": "manager",
 		"GET /api/v1/assistant/entries":      "manager", // TestAssistantEntriesStayOnTokenManager
-		"GET /api/v1/style/resolve":          "manager", // the token manager's tone cards, relayed like every assistant route
+		// The voice extension's own calls, relayed to its manager like the other assistant routes (#35806).
+		"PUT /api/v1/assistant/live-calls/{id}": "manager", "DELETE /api/v1/assistant/live-calls/{id}": "manager",
+		// An extension's socket: frames projected to its manager's machines, conversations and cards (extension_socket.go).
+		"GET /api/v1/ws":            "own",
+		"GET /api/v1/style/resolve": "manager", // the token manager's tone cards, relayed like every assistant route
 		// The Health archive's reads (health.archive.read): the token manager's own archive, relayed like every assistant route; no selector reaches another manager's.
 		"GET /api/v1/assistant/health/archive/changes":      "manager",
 		"GET /api/v1/assistant/health/archive/samples":      "manager",

@@ -146,6 +146,7 @@ go server/internal/agentexec/codex/codextakeover core
 go server/internal/agentexec/codex/traex core
 go server/internal/agentexec/light core
 go server/internal/agentexec/remotedriver core
+go server/internal/agentexec/runtimereg core
 go server/internal/agentexec/termhost core
 go server/internal/agentexec/termhost/hostproc core
 go server/internal/agentexec/termhost/herdr core
@@ -774,6 +775,7 @@ go server/internal/herdrcore core
 go server/internal/hooks core
 go server/internal/hooks/hookreceipt core
 go server/internal/hooks/hookwire core
+go server/internal/hooks/readonlyguard core
 go server/internal/hooks/reportindex core
 go server/internal/host core
 go server/internal/hub core
@@ -940,6 +942,7 @@ go server/internal/node/usagezst core
 go server/internal/node/usagezst/zsttest core
 go server/internal/node/workspace core
 go server/internal/node/workspace/deliveryrepo core
+go server/internal/node/workspace/gitops core
 go server/internal/nodeclient core
 go server/internal/nodecmd core
 go server/internal/nodecmd/commandport core
@@ -995,6 +998,7 @@ go server/internal/rpc core
 go server/internal/runtimepkg core
 go server/internal/runtimepkg/gen core
 go server/internal/scriptcli core
+go server/internal/scriptnotify core
 go server/internal/secretkey core
 go server/internal/secretref core
 go server/internal/selfprofile core
@@ -1222,6 +1226,7 @@ web web/src/lib/visual-templates core
 web web/src/lib/testdata core
 web web/src/modules core
 web web/src/pages core
+web web/src/pages/background-ai core
 web web/src/sharing core
 web web/src/showcase core
 web web/src/showcase/images core

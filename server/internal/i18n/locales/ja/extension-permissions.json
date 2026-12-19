@@ -141,6 +141,7 @@
   "scope_transcription": "自分の音声を、会議用に選んだ文字起こしで文字にする（キーには触れず、ほかの音声は受け取らない）",
   "scope_market_refresh_own": "自身のインストール元の拡張機能マーケットを再読み込み",
   "scope_assistant_events": "観測した出来事を Persona のメイン会話に知らせる（伝えるかはアシスタントが判断。会話の作成や変更はできません）",
+  "scope_assistant_live_calls_report": "この拡張機能で進行中の通話を報告し、ほかのデバイスで表示・終了できるようにする",
   "scope_conversations_quiet_write": "Persona の会話にモデルを起こさず静かな記録メモを残す（会話の開始・読み取りや非公開スペースへのアクセスは不可）",
   "scope_lark_messages_read": "Lark 同期で取得した新着メッセージのメタデータ通知を受け取る（バインディング、チャット ID、メッセージ ID、送信者 open_id、時刻、種類。本文は含みません）",
   "scope_call": "拡張機能「{id}」の API を呼び出し",

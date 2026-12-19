@@ -124,3 +124,56 @@ func TestMachineExtrasEqualDesktop(t *testing.T) {
 		t.Fatalf("round-trip Desktop mismatch: got %+v, want %+v", roundTrip.Desktop, port5901["m1"].Desktop)
 	}
 }
+
+// A Windows computer's desktop comes through the same projection: the hub asks no question about the system.
+func TestWindowsDesktopFromTheManagersReport(t *testing.T) {
+	h := newTestHub(t)
+	m := newMachine(h, MachineConfig{ID: "w1", Name: "w1"})
+	m.mu.Lock()
+	m.info = proto.NodeInfo{OS: "windows"}
+	m.mu.Unlock()
+	h.ext.report.Store(&extwire.Report{Machines: map[string]extwire.MachineExtras{
+		"w1": {
+			Desktop: &proto.Desktop{
+				VNC: true, Port: 5900, Version: "RFB 003.008", SecurityTypes: []int{2},
+				ScreenVideo: &proto.ScreenVideo{Version: 1, Codecs: []string{"h264"}, Permission: "granted"},
+			},
+			ScreenPort: true,
+		},
+	}})
+	s := m.snapshot()
+	if s.Desktop == nil || !s.Desktop.VNC || s.Desktop.Port != 5900 || len(s.Desktop.SecurityTypes) != 1 {
+		t.Fatalf("the machine row carries the handshake: %+v", s.Desktop)
+	}
+	if s.Desktop.ScreenVideo == nil || s.Desktop.ScreenVideo.Version != 1 {
+		t.Fatalf("and the hardware video channel: %+v", s.Desktop.ScreenVideo)
+	}
+	if !h.screenAllowed(m) || !h.portAllowed(m, screenPort) {
+		t.Fatal("the reported VNC port is open through the relay gate")
+	}
+}
+
+// A helper that appears or goes is a change in the desktop report: the apps hear about it.
+func TestDesktopVideoChannelChangeIsAnnounced(t *testing.T) {
+	without := &proto.Desktop{VNC: true, Port: 5900, Version: "RFB 003.008", SecurityTypes: []int{2}}
+	with := &proto.Desktop{
+		VNC: true, Port: 5900, Version: "RFB 003.008", SecurityTypes: []int{2},
+		ScreenVideo: &proto.ScreenVideo{Version: 1, Codecs: []string{"h264"}, Permission: "granted"},
+	}
+	if desktopEqual(without, with) {
+		t.Fatal("a node that starts advertising screen_video is a change")
+	}
+	other := &proto.Desktop{
+		VNC: true, Port: 5900, Version: "RFB 003.008", SecurityTypes: []int{2},
+		ScreenVideo: &proto.ScreenVideo{Version: 1, Codecs: []string{"hevc", "h264"}, Permission: "granted"},
+	}
+	if desktopEqual(with, other) {
+		t.Fatal("so is a change of codecs")
+	}
+	if !desktopEqual(with, &proto.Desktop{
+		VNC: true, Port: 5900, Version: "RFB 003.008", SecurityTypes: []int{2},
+		ScreenVideo: &proto.ScreenVideo{Version: 1, Codecs: []string{"h264"}, Permission: "granted"},
+	}) {
+		t.Fatal("the same report is not a change")
+	}
+}

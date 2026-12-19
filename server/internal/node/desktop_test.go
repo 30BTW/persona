@@ -6,6 +6,8 @@ import (
 	"net"
 	"slices"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // rfbServer listens on the loopback and runs serve for each connection; its address.
@@ -158,5 +160,24 @@ func TestProbeDesktopReportsThePortThatGreeted(t *testing.T) {
 	// Nothing anywhere: no VNC, no port.
 	if d := probeDesktop(ctx, []int{5900}, func(p int) string { return addrs[p] }); d.VNC || d.Port != 0 || d.Checked.IsZero() {
 		t.Fatalf("none: %+v", d)
+	}
+}
+
+// desktop.status carries the hardware video channel the screen-share module advertises (screen_video), whether or not
+// a VNC server greets: it rides the same screen session as the VNC port.
+func TestDesktopStatusCarriesTheVideoChannel(t *testing.T) {
+	old := desktopVideoStatus
+	desktopVideoStatus = func(context.Context) *proto.ScreenVideo {
+		return &proto.ScreenVideo{Version: 1, Codecs: []string{"h264"}, Permission: "granted"}
+	}
+	t.Cleanup(func() { desktopVideoStatus = old })
+	d := desktopStatus(context.Background())
+	if d.ScreenVideo == nil || d.ScreenVideo.Version != 1 || d.ScreenVideo.Permission != "granted" {
+		t.Fatalf("desktop.status: %+v", d.ScreenVideo)
+	}
+
+	desktopVideoStatus = func(context.Context) *proto.ScreenVideo { return nil }
+	if d := desktopStatus(context.Background()); d.ScreenVideo != nil {
+		t.Fatalf("a node without a helper reports none: %+v", d.ScreenVideo)
 	}
 }

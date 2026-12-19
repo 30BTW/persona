@@ -18,9 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// roleExtension is the role header's value for an extension's token (the root's handler.go).
-const roleExtension = "extension"
-
 // fakeHost is the calls' Host in their tests: the platform's fake (its routes, and its app calls, which answer the
 // hub's devices.describe) and the live_calls messages the calls had it send.
 type fakeHost struct {
@@ -186,23 +183,32 @@ func TestLiveVoiceCall(t *testing.T) {
 	}
 }
 
-// TestLiveCallsCallers: only the hub's own token (the built-in voice extension) reports calls, not an extension token
-// (even the voice extension's, on a relayed manager) or a device; and only one of the owner's own signed-in devices
-// ends one: not a pairing token, an extension or the master token.
+// TestLiveCallsCallers: the hub's own token (the built-in voice extension on the hub's manager) or an extension's
+// token reported here by the hub for a route its scopes open (assistant.live_calls.report) reports calls; a device or
+// answer-only credential does not. Only one of the owner's own signed-in devices ends one: not a pairing token, an
+// extension or the master token.
 func TestLiveCallsCallers(t *testing.T) {
 	ct, _ := newLiveTest(t)
 	s := ct.s
 	body := `{"device_id":"dev_phone","machine_id":"mac","session_id":"conv","started_at":"2026-12-03T09:00:00Z"}`
 	for name, who := range map[string]map[string]string{
-		"a device":                  phoneDevice,
-		"another extension":         {assistantwire.RoleHeader: roleExtension, extwire.HeaderExtension: "notes"},
-		"a relayed voice extension": {assistantwire.RoleHeader: roleExtension, extwire.HeaderExtension: "voice"},
-		"a read-only one":           {assistantwire.RoleHeader: "answer"},
+		"a device":                        phoneDevice,
+		"a read-only one":                 {assistantwire.RoleHeader: "answer"},
+		"an extension without its header": {assistantwire.RoleHeader: roleExtension},
 	} {
 		if w := liveRequest(s, "PUT", "/api/v1/assistant/live-calls/voice-x", body, who); w.Code != http.StatusForbidden {
 			t.Errorf("%s reported a call: %d", name, w.Code)
 		}
 		if w := liveRequest(s, "DELETE", "/api/v1/assistant/live-calls/voice-x", "", who); w.Code != http.StatusForbidden {
+			t.Errorf("%s ended a report: %d", name, w.Code)
+		}
+	}
+	for name, who := range map[string]map[string]string{
+		"the voice extension":      {assistantwire.RoleHeader: roleExtension, extwire.HeaderExtension: "voice"},
+		"another scoped extension": {assistantwire.RoleHeader: roleExtension, extwire.HeaderExtension: "notes"},
+	} {
+		reportVoice(t, s, "voice-ext", "dev_phone", "conv", who)
+		if w := liveRequest(s, "DELETE", "/api/v1/assistant/live-calls/voice-ext", "", who); w.Code != http.StatusNoContent {
 			t.Errorf("%s ended a report: %d", name, w.Code)
 		}
 	}
