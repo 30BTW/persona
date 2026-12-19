@@ -547,7 +547,7 @@ func TestMessageSendStandingGrantNeverSwitchesSenderAndFailureNeverFallsBack(t *
 		if plugCalls.Load() != 0 {
 			t.Fatalf("refused bot send fell back to plugin (%d calls)", plugCalls.Load())
 		}
-		if len(st.audit) != 1 || st.audit[0].MessageRef != "" || !strings.Contains(string(st.audit[0].LetThrough), `"outcome":"failed_or_unknown"`) {
+		if len(st.audit) != 1 || st.audit[0].MessageRef != "" || !strings.Contains(string(st.audit[0].LetThrough), `"outcome":"outcome_unknown"`) {
 			t.Fatalf("unexpected audit after refusal: %+v", st.audit)
 		}
 	})

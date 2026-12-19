@@ -86,6 +86,7 @@ type Host interface {
 type Component struct {
 	host         Host
 	preparedExec preparedExecutorBook
+	sendFacts    sendFactCoordinator
 }
 
 // New is the durable approvals on h.

@@ -34,6 +34,7 @@ import (
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr/guestdm"
@@ -153,6 +154,8 @@ type Options struct {
 	// Pages draws the assistant's pages (Dashboards, #15017) under the reserved extension id PagesExtension
 	// (pages_hook.go); nil: there are none (only the default manager has them).
 	Pages Pages
+	// OnSendFact receives settled send facts asynchronously strictly after DB persistence and outside locks.
+	OnSendFact func(connectorwire.SentAsUser, int64)
 	// LegacyUIPlaces filters the existing UI discovery feed at the Manager's export boundary.
 	LegacyUIPlaces func([]UIPlace) []UIPlace
 }
@@ -727,6 +730,14 @@ func (h *Manager) modules() moduleswitch.Set {
 		}
 	}
 	return moduleswitch.Set{}
+}
+
+// notifySendFact dispatches a settled send fact via the configured non-blocking observer.
+func (h *Manager) notifySendFact(row connectorwire.SentAsUser, settledSeq int64) {
+	if h == nil || h.opts.OnSendFact == nil {
+		return
+	}
+	h.opts.OnSendFact(row, settledSeq)
 }
 
 // SyncModules applies the Assistant's published module choices, in the order of its settings writes.

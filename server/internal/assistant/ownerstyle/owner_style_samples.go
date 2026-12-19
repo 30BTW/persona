@@ -1209,6 +1209,9 @@ func ownerStyleMatchedByLedger(chat *kb.Chat, chatTargets map[string]bool, id kb
 	// Pass 1: exact message_ref / message_id match (preferred first).
 	if id.Ref != "" {
 		for _, row := range rows {
+			if outboundvoice.IsOwnerAuthoredHumanSend(row) {
+				continue
+			}
 			ref := ownerStyleSentRef(row)
 			if ref == "" || ref != id.Ref {
 				continue
@@ -1244,7 +1247,7 @@ func ownerStyleMatchedByLedger(chat *kb.Chat, chatTargets map[string]bool, id kb
 	}
 
 	for _, row := range rows {
-		if outboundvoice.IsBotIdentitySend(row) {
+		if outboundvoice.IsBotIdentitySend(row) || outboundvoice.IsOwnerAuthoredHumanSend(row) {
 			continue
 		}
 		if row.At.Before(winStart) || row.At.After(winEnd) {

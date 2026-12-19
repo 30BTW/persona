@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
@@ -21,7 +22,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -287,9 +287,10 @@ func (s *Service) messageGrant(ctx context.Context, channel, target, scenario, i
 
 type outboundApproval struct {
 	ID, Kind, Surface, Scenario, Identity, Machine, Session, Thread, EditedFrom, SelectedSender, Decision, Todo, ReplyTo, Recipient, Draft string
-	AccountScope, RendererVersion, DraftPayloadHash, ApprovedPayloadHash, SentPayloadHash, EventID                                         string
-	UnresolvedEntityCount                                                                                                                  int
+	AccountScope, RendererVersion, DraftPayloadHash, ApprovedPayloadHash, SentPayloadHash, EventID, ResolvedTarget, InboxItemID            string
+	UnresolvedEntityCount, SuggestionVersion                                                                                               int
 	ReplyInThread, LegacyNoPayloadHash                                                                                                     bool
+	TargetKind                                                                                                                             connectorwire.TargetKind
 	OriginKind                                                                                                                             connectorwire.SentOriginKind
 	VoiceTier                                                                                                                              connectorwire.VoiceTier
 	LintReport                                                                                                                             *proto.VoiceLintReport
@@ -345,21 +346,6 @@ func nodeSentCtx(s *Service, ctx context.Context, machine string, params json.Ra
 	return connectorwire.WithNodeSentContext(ctx, meta)
 }
 
-type outboundAuditStore interface {
-	RecordSentAsUser(context.Context, db.SentAsUser) (int64, error)
-	SetSentAsUserOutcome(context.Context, int64, string) error
-	ClaimSend(context.Context, string, string, string) (string, error)
-	SettleSend(context.Context, string, string) error
-}
-
-type outboundAuditResultStore interface {
-	SetSentAsUserResult(context.Context, int64, string, string) error
-}
-
-type outboundAuditSettlementStore interface {
-	SetSentAsUserSettlement(context.Context, int64, string, string, string, map[string]string) error
-}
-
 type outboundSendStateStore interface {
 	SendState(context.Context, string) (string, error)
 }
@@ -394,96 +380,27 @@ func (s *Service) auditedMessage(ctx context.Context, source, target, text, send
 }
 
 func (s *Service) auditedOutboundMessage(ctx context.Context, source, target, text, sendID string, a outboundApproval, send func() (outboundSendSettlement, error)) (bool, error) {
-	st, ok := s.store().(outboundAuditStore)
-	if !ok {
-		return false, errOutboundAuditUnrecorded
-	}
-	attempt := "outbound-audit:" + sendID
-	if a.Kind == "user_direct" {
-		// Share the exact sent_messages claim namespace with extmgr.sendInboxOnce
-		// so direct /reply retries switching between selected_sender=="" and
-		// selected_sender!="" cannot double-send after an uncertain outcome.
-		attempt = "inbox:" + sendID
-	}
-	state, err := st.ClaimSend(ctx, attempt, a.Machine, a.Session)
-	if err != nil {
-		return false, fmt.Errorf("%w: claim attempt: %w", errOutboundAuditUnrecorded, err)
-	}
-	if state != "" {
-		if a.Kind == "user_direct" {
-			if state == db.SendStateDelivered {
-				return true, nil
-			}
-			return false, unknownSuggestionReply()
-		}
-		return false, errOutboundAlreadyAttempted
-	}
 	originKind := a.OriginKind
 	if !originKind.Valid() {
 		originKind = classifySentOrigin(s, ctx, a.Kind, a.Scenario, a.Machine, a.Session)
 	}
-	row, auditMeta := outboundvoice.BuildAuditedSentRow(source, target, text, clipRunesTo(oneLine(text), 300), connector.SentTextMost, s.ext, a.EventID, a.ID, a.Kind, a.Surface, a.Scenario, a.Identity, a.Machine, a.Session, a.Thread, a.EditedFrom, a.SelectedSender, a.Decision, a.Todo, a.ReplyTo, a.Recipient, a.Draft, a.ReplyInThread, originKind, a.VoiceTier, a.LintReport, a.EditReason, a.ToneCard, a.DraftPayloadHash, a.ApprovedPayloadHash, a.SentPayloadHash, a.UnresolvedEntityCount)
-	id, err := st.RecordSentAsUser(ctx, row)
-	if err != nil {
-		relCtx, relCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		_ = st.SettleSend(relCtx, attempt, "") // no transport call happened
-		relCancel()
-		return false, fmt.Errorf("%w: %w", errOutboundAuditUnrecorded, err)
-	}
-	s.outboundComposers().RecordAuditedPreSend(source, a.Kind, a.Identity, originKind, outboundVoiceGateMode(s, ctx), a.LintReport, auditMeta)
-	settled, err := send()
-	outcome := "sent"
-	ref := ""
-	recallAction := ""
-	var targetMerge map[string]string
-	if err != nil {
-		outcome = "failed_or_unknown"
-		if settled.auditOutcome != "" {
-			outcome = settled.auditOutcome
-		}
-	} else {
-		if settled.already {
-			outcome = "already_delivered"
-		}
-		ref = proto.CleanMessageRef(settled.messageRef)
-		recallAction = settled.recallAction
-		targetMerge = settled.target
-	}
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	var saveErr error
-	if ss, ok := st.(outboundAuditSettlementStore); ok {
-		saveErr = ss.SetSentAsUserSettlement(saveCtx, id, outcome, ref, recallAction, targetMerge)
-	} else if rs, ok := st.(outboundAuditResultStore); ok {
-		saveErr = rs.SetSentAsUserResult(saveCtx, id, outcome, ref)
-	} else {
-		saveErr = st.SetSentAsUserOutcome(saveCtx, id, outcome)
-	}
-	if saveErr != nil {
-		_ = st.SettleSend(saveCtx, attempt, db.SendStateUnknown)
-		if a.Kind == "user_direct" {
-			s.logf("outbound audit %d settlement failed: %v", id, saveErr)
-			return false, unknownSuggestionReply()
-		}
-		return false, fmt.Errorf("delivery may have occurred; audit %d is pending; inspect before retrying: %w", id, saveErr)
-	}
-	state = db.SendStateDelivered
-	if err != nil {
-		if a.Kind == "user_direct" && settled.releaseSendClaim {
-			state = ""
-		} else {
-			state = db.SendStateUnknown // even a known failure needs a deliberate, manual retry
-		}
-	}
-	if settleErr := st.SettleSend(saveCtx, attempt, state); settleErr != nil {
-		if a.Kind == "user_direct" {
-			s.logf("outbound send %s settle failed (audit %d): %v", attempt, id, settleErr)
-			return false, unknownSuggestionReply()
-		}
-		return false, fmt.Errorf("delivery may have occurred; inspect audit %d before retrying: %w", id, settleErr)
-	}
-	s.outboundComposers().RecordAuditedSettlement(ctx, source, a.AccountScope, auditMeta, originKind, a.Identity, ref, settled.already, err, errOutboundSendRefused, errOutboundSendUnavailable)
-	return settled.already, err
+	req := approvaldurable.NewAuditedSendRequest(source, target, text, clipRunesTo(oneLine(text), 300), sendID, connector.SentTextMost, s.ext).
+		WithApproval(a.EventID, a.ID, a.Kind, a.Surface, a.Scenario, a.Identity, a.Machine, a.Session, a.Thread, a.EditedFrom, a.SelectedSender, a.Decision, a.Todo, a.ReplyTo, a.Recipient, a.Draft, a.ReplyInThread).
+		WithScope(a.AccountScope, a.TargetKind, a.ResolvedTarget, a.InboxItemID, a.SuggestionVersion).
+		WithVoice(originKind, a.VoiceTier, a.LintReport, a.EditReason, a.ToneCard, a.DraftPayloadHash, a.ApprovedPayloadHash, a.SentPayloadHash, a.UnresolvedEntityCount).
+		WithHooks(
+			func(meta outboundvoice.AuditedRowMeta) {
+				s.outboundComposers().RecordAuditedPreSend(source, a.Kind, a.Identity, originKind, outboundVoiceGateMode(s, ctx), a.LintReport, meta)
+			},
+			func(meta outboundvoice.AuditedRowMeta, ref string, already bool, sendErr error) {
+				s.outboundComposers().RecordAuditedSettlement(ctx, source, a.AccountScope, meta, originKind, a.Identity, ref, already, sendErr, errOutboundSendRefused, errOutboundSendUnavailable)
+			},
+			errOutboundAuditUnrecorded, errOutboundAlreadyAttempted, unknownSuggestionReply,
+		)
+	return s.approvalDurable().ExecuteAuditedSend(ctx, req, func(string) (approvaldurable.AuditedSendSettlement, error) {
+		settled, err := send()
+		return approvaldurable.NewAuditedSendSettlement(settled.already, settled.messageRef, settled.recallAction, settled.target, settled.auditOutcome, settled.releaseSendClaim), err
+	})
 }
 
 func connectorMessage(target, text string) connector.InboxReply {
@@ -531,7 +448,7 @@ func (s *Service) autoSendSuggestion(ctx context.Context, id string, version int
 	s.standingMu.Lock()
 	defer s.standingMu.Unlock()
 	ctx = context.WithValue(ctx, outboundApprovalKey{}, outboundApproval{ID: grant.ID, Kind: "standing_authorization",
-		Scenario: "inbox_reply", Identity: identity, Machine: machine, Session: session})
+		Scenario: "inbox_reply", Identity: identity, Machine: machine, Session: session, InboxItemID: id, SuggestionVersion: version})
 	_, err = s.actOnSuggestion(ctx, id, suggestionReq{Version: version, Action: suggestConfirm}, true)
 	return true, err
 }
@@ -636,6 +553,15 @@ func (s *Service) sendPreparedOutbound(ctx context.Context, chosen *assistantwir
 	if sendApproval.Recipient != "" && chosen.ResolvedTarget != "" {
 		auditTarget = chosen.ResolvedTarget
 	}
+	sendApproval.AccountScope = approvaldurable.ResolveOptionAccountScope(sendApproval.AccountScope, chosen.OptionKey)
+	if kind, ok := connectorwire.TargetKindFromChatScope(chosen.ChatScope); ok {
+		sendApproval.TargetKind = kind
+	}
+	sendApproval.ResolvedTarget = chosen.ResolvedTarget
+	if sendApproval.ReplyTo == "" {
+		sendApproval.ReplyTo = replyTo
+	}
+	sendApproval.ReplyInThread = sendApproval.ReplyInThread || replyInThread
 	return s.auditedOutboundMessage(ctx, chosen.Connector, auditTarget, auditText, sendID, sendApproval, func() (outboundSendSettlement, error) {
 		if sendApproval.Kind == "agent_communication" {
 			// The caller holds standingMu. Audit persistence can outlast the
@@ -659,6 +585,8 @@ func (s *Service) sendPreparedOutbound(ctx context.Context, chosen *assistantwir
 			Mentions:       mentions,
 			ReplyTo:        replyTo,
 			ReplyInThread:  replyInThread,
+			AccountScope:   sendApproval.AccountScope,
+			ChatScope:      chosen.ChatScope,
 		}, &out); callErr != nil {
 			return outboundSendSettlement{}, callErr
 		}

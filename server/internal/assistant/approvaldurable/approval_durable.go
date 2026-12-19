@@ -304,6 +304,7 @@ func (c *Component) FinishExpired(ctx context.Context, ix proto.Interaction) {
 // each row and its interaction 'failed' (uncertain outcome), withdraws the card
 // from apps, and queues a durable notice to the originating conversation.
 func (c *Component) ReconcileInterrupted(ctx context.Context) {
+	c.ReconcileInterruptedSends(ctx)
 	st, ok := c.host.Store().(preparedApprovalStore)
 	if !ok {
 		return
