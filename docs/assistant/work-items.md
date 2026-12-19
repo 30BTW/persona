@@ -235,7 +235,7 @@ The chip label is a count ("3 running"), never the ambiguous "background tasks" 
 **Phasing**
 
 - **P0 (this PR):** RFC, taxonomy, identity rules, decisions closed. No code.
-- **P1 server:** `workitems` domain slice under `convwork` (or a sibling core slice), collector + dedup, `GET …/work`, item-derived totals, wire generation, tests with real-shaped fixtures for every source and correlation case. All of `server/` is classified core by the `classified core go server` rule in `schema/core-paths.txt`, so the implementation PR carries the `core-change` label and answers the three extension-first questions per `CLAUDE.md`.
+- **P1 server:** `workitems` domain slice under `convwork` (or a sibling core slice), collector + dedup, `GET …/work`, item-derived totals, wire generation, tests with real-shaped fixtures for every source and correlation case. The `server/internal/assistant` tree (including `convwork`) is classified `core` in `schema/module-classification.txt` under the `classified core go server` rule in `schema/core-paths.txt`; module-owned directories such as `server/extensions/<id>` are the exception and stay outside the core-change gate. The implementation PR therefore carries the `core-change` label and answers the three extension-first questions per `CLAUDE.md`.
 - **P2 web:** panel consumes the endpoint with the legacy fallback; chip and strip keyed by item id; unit tests for ordering/grouping/counts; light/dark screenshots.
 - **P3 iOS / Android:** parity sheet and chip; iOS simulator screenshots light/dark (including watch if the chip appears there), Android shots via the standard script.
 
