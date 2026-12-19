@@ -28,7 +28,7 @@ enum class HubCompat {
 
         fun of(
             protocolVersion: Int?,
-            minAppBuild: Int?,
+            minAppBuild: Long?,
             appBuild: Long,
             connected: Boolean = true,
             minClientProtocol: Int? = null,
@@ -36,7 +36,7 @@ enum class HubCompat {
             if (minClientProtocol != null && minClientProtocol > ClientProtocol) {
                 return AppTooOld
             }
-            if (minAppBuild != null && minAppBuild > 0 && appBuild > 0 && appBuild < minAppBuild) {
+            if (minAppBuild != null && minAppBuild > 0L && appBuild > 0L && appBuild < minAppBuild) {
                 return AppTooOld
             }
             if (protocolVersion != null && protocolVersion < MinHubProtocol) {

@@ -25,7 +25,7 @@
     <string name="spacepro_connecting_badge">连接中</string>
     <string name="spacepro_connection_app_too_old">需要更新应用</string>
     <string name="spacepro_connection_hub_too_old">需要更新服务端</string>
-    <string name="spacepro_connection_app_too_old_guidance">当前 Persona 应用版本过旧，已停止自动重连。请更新 Persona 应用后再重新连接。</string>
+    <string name="spacepro_connection_app_too_old_guidance">当前 Persona 应用版本过旧，已停止自动重连。请从 GitHub Releases 或头显应用分发渠道安装最新版 Persona SpacePro（或通过 ADB 安装新版本 APK），完成后重新连接。</string>
     <string name="spacepro_connection_hub_too_old_guidance">当前 Persona 服务端版本过旧，已停止自动重连。请更新 Persona 服务端后再重新连接。</string>
 
     <string name="spacepro_composer_placeholder">给助手发消息…</string>

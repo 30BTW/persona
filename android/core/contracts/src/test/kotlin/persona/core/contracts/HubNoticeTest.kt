@@ -44,6 +44,8 @@ class HubNoticeTest {
         assertEquals(HubCompat.HubTooOld, HubCompat.of(Hello(protocol = null), appBuild = 10))
         assertEquals(HubCompat.AppTooOld, HubCompat.of(Hello(protocol = 1, minAppBuild = 20), appBuild = 10))
         assertEquals(HubCompat.AppTooOld, HubCompat.of(Hello(protocol = 1, minClientProtocol = 3, minAppBuild = 0), appBuild = 10, connected = false))
+        assertEquals(HubCompat.AppTooOld, HubCompat.of(Hello(protocol = 2, minAppBuild = 202612042247L), appBuild = 202612042246L))
+        assertEquals(HubCompat.Ok, HubCompat.of(Hello(protocol = 2, minAppBuild = 202612042247L), appBuild = 202612042247L))
     }
 
     @Test

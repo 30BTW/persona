@@ -35,7 +35,7 @@
     <string name="spacepro_connecting_badge">Connecting</string>
     <string name="spacepro_connection_app_too_old">App update required</string>
     <string name="spacepro_connection_hub_too_old">Persona server update required</string>
-    <string name="spacepro_connection_app_too_old_guidance">This Persona app is too old for the Persona server, so automatic reconnect paused. Update the Persona app, then reconnect.</string>
+    <string name="spacepro_connection_app_too_old_guidance">This Persona app is too old for the Persona server, so automatic reconnect paused. Install the latest Persona SpacePro build from GitHub Releases or your headset\'s app distribution channel (or sideload via ADB), then reconnect.</string>
     <string name="spacepro_connection_hub_too_old_guidance">The Persona server is too old for this app, so automatic reconnect paused. Update the Persona server, then reconnect.</string>
 
     <string name="spacepro_composer_placeholder">Ask your assistant…</string>

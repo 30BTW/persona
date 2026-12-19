@@ -25,7 +25,7 @@
     <string name="spacepro_connecting_badge">接続中</string>
     <string name="spacepro_connection_app_too_old">アプリの更新が必要</string>
     <string name="spacepro_connection_hub_too_old">サーバーの更新が必要</string>
-    <string name="spacepro_connection_app_too_old_guidance">この Persona アプリのバージョンが古いため、自動再接続を停止しました。Persona アプリを更新してから再接続してください。</string>
+    <string name="spacepro_connection_app_too_old_guidance">この Persona アプリのバージョンが古いため、自動再接続を停止しました。GitHub Releases またはヘッドセットの配布元から最新の Persona SpacePro をインストール（または ADB で新バージョンの APK をインストール）してから再接続してください。</string>
     <string name="spacepro_connection_hub_too_old_guidance">Persona サーバーのバージョンが古いため、自動再接続を停止しました。Persona サーバーを更新してから再接続してください。</string>
 
     <string name="spacepro_composer_placeholder">アシスタントにメッセージ…</string>
