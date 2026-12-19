@@ -9,7 +9,7 @@ import { NAME_WINDOW_MS, startRum, TYPING_PAUSE_MS } from "./rum";
 
 type HubMsg = Record<string, unknown>;
 
-function harness(opts: { ratio?: number; reply?: SendReply; build?: string } = {}) {
+function harness(opts: { ratio?: number; reply?: SendReply; build?: string; sdk?: boolean } = {}) {
   let t = 1_000;
   let ids = 0;
   const timers: { at: number; id: number; fn: () => void }[] = [];
@@ -85,6 +85,7 @@ function harness(opts: { ratio?: number; reply?: SendReply; build?: string } = {
     modules: () => [],
     pathPattern,
     build: opts.build,
+    sdk: () => opts.sdk ?? false,
     crumb: (op, status) => crumbs.push(`${op} ${status}`),
     errorContext: (fn) => (context = fn),
     doc: document,
@@ -178,6 +179,25 @@ describe("the page's operations", () => {
     expect(sentHeaders.get("X-Persona-Op-Id")).toBe("op-7");
     expect(h.crumbs).toEqual(["chat.send ok", "chat.reply ok"]);
     expect(JSON.stringify(spans)).not.toMatch(/mac-1|sess-1|Alice|c-1|op-7/);
+  });
+
+  it("leave page views, request spans and trace context to the Sentry SDK while it runs, and still time the operation", async () => {
+    const el = page(`<main><button data-testid="composer-send" id="send">Send</button></main>`);
+    const h = harness({ sdk: true });
+    await h.advance(0);
+    await h.press(el("send"));
+    await h.fetch("/api/v1/sessions/mac-1/sess-1/messages", { method: "POST" });
+    await h.advance(40);
+    h.hub("message_send_state", { machine_id: "mac-1", session_id: "sess-1", client_msg_id: "c-1", state: "processing" });
+    await h.advance(200);
+    h.go("/settings", "tab=labs");
+    await h.advance(FLUSH_MS);
+
+    const spans = h.spans();
+    expect(spans.find((s) => s.name === "chat.send")).toMatchObject({ kind: "op", status: "ok" });
+    expect(spans.filter((s) => s.kind === "http" || s.kind === "page")).toEqual([]);
+    expect(h.requests[0]!.headers.get("traceparent")).toBeNull();
+    expect(h.requests[0]!.headers.get("X-Client-Request-Id")).toBeNull();
   });
 
   it("name a switch of chats by the route it caused and wait for the new chat's items", async () => {

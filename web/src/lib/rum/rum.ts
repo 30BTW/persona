@@ -52,7 +52,7 @@ const MAX_RECENT = 50;
 const MAX_OPEN = 6;
 const MAX_VIEW_BUFFER = 20;
 /** The page's own reports are not anyone's operation. */
-const IGNORED = new Set(["/telemetry/web", "/error-reports"]);
+const IGNORED = new Set(["/telemetry/web", "/telemetry/envelope", "/error-reports"]);
 const SEND = "POST /sessions/:id/:id/messages";
 
 type Status = NonNullable<WebSpan["status"]>;
@@ -124,6 +124,9 @@ export interface RumDeps {
   crumb?(op: string, status: string): void;
   /** What an error report reads of the operation running (its tags); null stops it. */
   errorContext?(fn: (() => Record<string, string> | null) | null): void;
+  /** Whether the Sentry SDK runs (lib/sentry/sentry-start.ts): it then traces the page loads, navigations and requests
+   *  itself, so no page view or request span is sent here and no `traceparent` added; operations and long frames are. */
+  sdk?(): boolean;
   base?: string;
   /** The page's own build (names.ts entryBuild), on every span; none for a development build. */
   build?: string;
@@ -228,7 +231,7 @@ export function startRum(deps: RumDeps): () => void {
   function endView(status: Status) {
     const v = view;
     view = null;
-    if (!v || !v.sampled) return;
+    if (!v || !v.sampled || deps.sdk?.()) return;
     emit({
       trace_id: v.trace,
       span_id: v.span,
@@ -498,7 +501,9 @@ export function startRum(deps: RumDeps): () => void {
     op.pending++;
     op.requests++;
     const span = newSpanId();
-    const headers: Record<string, string> = op.sampled ? { traceparent: traceparent(op.trace, span, true), "X-Client-Request-Id": span } : {};
+    // the SDK's own request spans and trace context while it runs
+    const traced = op.sampled && !deps.sdk?.();
+    const headers: Record<string, string> = traced ? { traceparent: traceparent(op.trace, span, true), "X-Client-Request-Id": span } : {};
     return {
       headers,
       end(status, endAt) {
@@ -506,7 +511,7 @@ export function startRum(deps: RumDeps): () => void {
         if (!op.ended && !("response" in op.marks)) op.marks.response = ms(endAt - op.start);
         if (status === 0 || status >= 500) op.failed = true;
         if (op.pending === 0) op.attachUntil = Math.max(op.attachUntil, endAt + CASCADE_MS);
-        if (op.sampled && !stopped) {
+        if (traced && !stopped) {
           emit({
             trace_id: op.trace,
             span_id: span,

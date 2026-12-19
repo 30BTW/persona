@@ -3376,6 +3376,40 @@ While the Persona server also sends traces and its sampler keeps any, the manage
   deploy builds both for the hub, it links the hub platform's `personad` and `persona-manager` again once the web
   build has written its index (`relink_manager`); a web-only deploy leaves the manager's index as it was.
 
+### Sentry SDK
+
+While the hello's `features` has `telemetry_sdk` (the manager adds it while the operator has configured a
+Sentry-compatible backend, [protocol.md](../protocol/protocol.md) "Sentry SDK envelopes"), `lib/error-reports-start.ts`
+loads `lib/sentry/sentry-start.ts`, its own lazy chunk with the stock `@sentry/react` (about 58 kB gzip), and stops it
+when a hello no longer says it. The first screen and the early catalogs carry none of it.
+
+- **Sending**: every envelope goes through `api()` to `POST /api/v1/telemetry/envelope`, with the device's own
+  credentials; the server forwards it. The page has a placeholder DSN only: the backend's address and key stay on the
+  server. The SDK's `tunnel` is that same URL, so it never traces or breadcrumbs its own posts. A `429` and its
+  `Retry-After` back it off; `{"enabled": false}` stops it.
+- **Release**: `persona-web@<hash>`, the hash in the file name of the page's entry script (as `build` above), and the
+  environment `production`, so a deploy's uploaded source maps match its frames (`app:///assets/<file>`).
+- **Tracing**, at the server's own `trace_ratio` (0: errors only): the page load and each navigation, named by the
+  page's type (`lib/rum/names.ts` `pageType`); each request to the app's own API (`http.client`, named
+  `<METHOD> /api/v1/<pattern>`) with `traceparent`, so the server continues the same trace
+  ([server.md](../server/server.md) "Operations"); Web Vitals; interactions (INP), named by their kind only; long tasks
+  and long animation frames, with the script's path and function name but never its `invoker`; script and style
+  resources. Release health sessions too.
+- **Errors**: the page's own listeners (`lib/error-hook.ts`) catch them as before, and `lib/error-reports.ts` hands
+  them, the boundaries' errors and the operations' breadcrumbs to the SDK while it runs, so each is reported once, in
+  the backend's project the DSN names, and none goes to `/api/v1/error-reports`. A frozen page (`anr`) is still an
+  error report: the SDK has none. An error before the SDK has loaded is an error report, as before.
+- **What leaves** (`lib/sentry/scrub.ts`, in `beforeSend`, `beforeSendSpan` and `beforeBreadcrumb`): no user, IP, user
+  agent, cookies, headers, bodies or queries (`dataCollection` all off); every URL as its route template (an API path as
+  its pattern, a page by its type, another origin `other`), never a host; a click or a key press only by its control's
+  listed `data-testid` operation or its region, never a selector, label or text; no console breadcrumbs; messages,
+  exception values and component stacks scrubbed like the error reports; stack frames only by the app's own file path.
+  No session replay, no profiling.
+- **Our own spans** (above) keep what the SDK has no word for: the named operations (`chat.send`, `composer.input`, …)
+  and long frames resolved to source files. While the SDK runs, `lib/rum/` sends no page views and no request spans and
+  adds no `traceparent`: the SDK does. `lib/web-telemetry.ts` still measures the page load, including the part before the
+  SDK starts.
+
 ## On computers
 
 On a Mac, Windows or Linux computer, the hub-hosted web UI is Persona's interface, in a browser or in the Electron desktop app ([desktop.md](../desktop/desktop.md)).
