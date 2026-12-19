@@ -1795,6 +1795,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 		if undispatchedExternalWait(t) || t.Supervision.parking() != nil && t.Supervision.parking().By == todoWaitReviewBy {
 			t = s.reconcileUndispatchedWait(ctx, t, now)
 		}
+		t = s.reconcileContinuationPark(ctx, t) // heal post-park replacement binds an older build left stuck
 		if t.Supervision == nil && t.DoneAt == nil {
 			// A legacy completion judged while no main existed deliberately stayed unjudged. Once main is configured,
 			// recover that exact ledger turn instead of leaving it outside every future supervised sweep (#5732).
