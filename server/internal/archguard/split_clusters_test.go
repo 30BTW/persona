@@ -209,10 +209,13 @@ var movedClusters = []struct {
 	// pre-execution read-only command classifier, plan-then mode validation and the per-command Check* family), the
 	// former node/vizguard micro-package (fail-closed visualization fragment path/symlink/extension/size checks), and
 	// the node root's pure secret-redaction engine (secgate.SecretScrubber). The root keeps the *Node-coupled secret
-	// staging, browser/computer fill wiring and thin scrub entry points. The node root command-gate rule engine and the
-	// Codex sandbox guard stay in the root for now: they close over the Lark gate shim (a would-be secgate→larkgate
-	// import cycle) and the Codex launch wiring, and move with the W8-2b boundary work. The automatic export check
-	// locks every secgate export out of the root.
+	// staging, browser/computer fill wiring and thin scrub entry points. W8-2b-1 #33387 moved the inbox read-only Bash
+	// four-layer classifier (L0 precheck, mvdan AST whitelist, command/subcommand allowlists, operand and recursive
+	// credential scans) into secgate behind the InboxBashHost / InboxGateVerdict port; the root keeps the thin
+	// *Node adapter that binds real path/secret predicates and maps the precomputed Lark verdict. The node root
+	// command-gate rule engine and the Codex sandbox guard stay in the root for now: they close over the Lark gate
+	// shim (a would-be secgate→larkgate import cycle) and the Codex launch wiring, and move with later W8-2b
+	// boundary work. The automatic export check locks every secgate export out of the root.
 	{"node", "node/secgate", nil, nil},
 	// The ego browser program moved whole into the optional computer-use module (W8-2a #33387): browser.go and the
 	// browser_cookies/fill family now live in modules/computer-use/nodebrowser, behind the strongly typed
