@@ -59,7 +59,8 @@ import { keepSource, keepSpot, keptSource, keptSpot, type Spot } from "../../../
 import { takeVideoPlayback, usePanel } from "../../../lib/panel";
 import { lazyOverlay } from "../../LazyOverlay";
 import { defaultReviewTitle } from "../../../sharing/review-assets";
-import { matchReviewSnapshotForFile, useReviewSnapshots } from "../../../sharing/review-unread";
+import { matchReviewSnapshotForFile } from "../../../sharing/review-file-match";
+import { useReviewSnapshots } from "../../../sharing/review-unread";
 import { FileExternalReviewsBanner } from "./FileExternalReviewsBanner";
 import { usePublicUIPlacements } from "../../../lib/ui-placements-client";
 import { NARROW, useMedia } from "../../../lib/viewport";
