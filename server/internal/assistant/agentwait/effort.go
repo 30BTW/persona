@@ -290,16 +290,38 @@ func WaitPendingEffort(
 	}
 }
 
+// ErrEffortSuperseded indicates another effort choice took effect while waiting for pending_effort to clear.
+var ErrEffortSuperseded = errors.New("effort changed while waiting")
+
+// FormatSendMsgID formats a client_msg_id for agent_send with the wait_ or asend_ route prefix.
+func FormatSendMsgID(withWait bool, hex string) string {
+	if withWait {
+		return "wait_" + hex
+	}
+	return "asend_" + hex
+}
+
+// CheckSettledEffort verifies that a session row whose pending_effort just cleared actually reflects
+// the requested effort (except "auto", or when the row does not report a confirmed effort).
+func CheckSettledEffort(settled proto.Session, requested string) error {
+	if settled.Effort != "" && requested != "" && requested != "auto" && !strings.EqualFold(strings.TrimSpace(settled.Effort), requested) {
+		return fmt.Errorf("%w: the Agent's effort changed to %s while waiting for %s; nothing was sent", ErrEffortSuperseded, settled.Effort, requested)
+	}
+	return nil
+}
+
 // SendWithEffortWait dispatches a message with wait_for_effort enabled and, if the node refuses with
-// effort_change_pending (delivered: "none"), waits for pending_effort to settle and retries with a
-// fresh client_msg_id per docs/protocol/protocol.md (#10428).
+// effort_change_pending (delivered: "none"), waits for pending_effort to settle, verifies the settled
+// effort and target invariants via revalidate, and retries with a fresh client_msg_id (#10428).
 func SendWithEffortWait(
 	ctx context.Context,
 	poll func(ctx context.Context) (proto.Session, error),
+	revalidate func(ctx context.Context) error,
 	send func(ctx context.Context, params map[string]any) error,
 	rotateMsgID func() string,
 	isPendingErr func(error) bool,
 	isStopped func(proto.Session) bool,
+	requestedEffort string,
 	params map[string]any,
 	budget, interval time.Duration,
 ) error {
@@ -317,8 +339,17 @@ func SendWithEffortWait(
 		if rem <= 0 {
 			return err
 		}
-		if _, werr := WaitPendingEffort(ctx, poll, isStopped, rem, interval); werr != nil {
+		settled, werr := WaitPendingEffort(ctx, poll, isStopped, rem, interval)
+		if werr != nil {
 			return werr
+		}
+		if err := CheckSettledEffort(settled, requestedEffort); err != nil {
+			return err
+		}
+		if revalidate != nil {
+			if err := revalidate(ctx); err != nil {
+				return err
+			}
 		}
 		if rotateMsgID != nil {
 			params["client_msg_id"] = rotateMsgID()
@@ -339,8 +370,8 @@ func CompensateSendEffort(
 	sendErr error,
 	unknownOutcome bool,
 ) error {
-	if sendErr == nil {
-		return nil
+	if sendErr == nil || errors.Is(sendErr, ErrEffortSuperseded) {
+		return sendErr
 	}
 	priorConf := strings.TrimSpace(priorConfirmed)
 	priorPend := strings.TrimSpace(priorPending)
