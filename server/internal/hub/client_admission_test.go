@@ -137,6 +137,28 @@ func TestClientAdmissionHTTP(t *testing.T) {
 	}
 }
 
+// A2A speaks its own A2A-Version negotiation, so at floor 2 its two standard
+// endpoints need no Persona protocol headers; other scoped routes still 409 (#35436).
+func TestClientAdmissionStandardA2ANeedsNoPersonaHeaders(t *testing.T) {
+	h := newTestHub(t)
+	h.routes()
+	who := principal{Role: roleScoped}
+	for _, c := range []struct {
+		m, p  string
+		block bool
+	}{
+		{http.MethodGet, "/api/v1/a2a/mid/sid/.well-known/agent-card.json", false},
+		{http.MethodPost, "/api/v1/a2a/mid/sid/rpc", false},
+		{http.MethodGet, "/api/v1/sessions", true},
+	} {
+		rec := httptest.NewRecorder()
+		got := h.admitClient(rec, httptest.NewRequest(c.m, c.p, nil), who)
+		if c.block && (got != nil || rec.Code != http.StatusConflict || errorResponse(t, rec)["code"] != "app_too_old") || !c.block && got == nil {
+			t.Fatalf("%s: admitted=%v code=%d %s", c.p, got != nil, rec.Code, rec.Body)
+		}
+	}
+}
+
 func TestClientAdmissionNoDatabaseSideEffects(t *testing.T) {
 	hub := newTestHub(t)
 	store := testDB(t)
