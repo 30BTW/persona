@@ -1723,6 +1723,9 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
       const cp = steps.find(s => s.type === "CHECKPOINT" && s.status === "DONE" && s.step_index > turn.exportedBaseMax);
       if (!cp) return;
       turn.compactionCheckpoint = cp.step_index;
+      // Numbers only (#35564): the transcript size and how long after its last write the checkpoint was seen.
+      const v = transcriptVersion(brainDirOf(rawId), true);
+      v && log(`agy compaction checkpoint seen: ${v.size} B, ${Math.round(Date.now() - v.mtimeMs)} ms after the last transcript write`);
       reconcileCompactionInput(turn, steps, cp.step_index);
       // Cancel only the maintenance prompt. A session cancel also stops any concurrent steer.
       if ((silent || params.compact_only || /^\/compact$/i.test(turn.userText)) &&
