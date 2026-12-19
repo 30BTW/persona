@@ -10,7 +10,6 @@ import (
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/exitline"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/export"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/hubapi"
-	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/kbsrc"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/model"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/profile"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/readings"
@@ -193,10 +192,15 @@ func (c *Curator) compileExits(ctx context.Context, m model.Model, run *store.Ru
 			}
 		}
 	}
+	workers := min(c.Workers, 3)
+	if workers < 1 {
+		workers = 1
+	}
 	rep, err := export.Compile(ctx, c.St.S, export.Options{Dir: c.St.Dir, Model: m, Tier: tier(c.Config().DailyTier), Lang: c.language(),
 		Loc: c.Loc, Now: c.now, Hub: c.Hub, Run: run.ID, Event: func(ev entry.Event) { c.event(ev) },
 		MutateEntry: c.St.MutateEntry, Logf: c.logf, Projects: projects, ClaimsSource: claimsSrc, Unlocked: storeIOOf(ctx).do,
-		Files: c.txnFileSink()})
+		Workers: workers,
+		Files:   c.txnFileSink()})
 	if cerr := ctx.Err(); cerr != nil {
 		return cerr // stopped: nothing was rendered or written (export.Compile stops before it)
 	}
@@ -245,39 +249,8 @@ func (c *Curator) afterWeekly(week string, days []string, run *store.Run, dry bo
 	}
 }
 
-// kbProjects are the knowledge base's projects with their aliases, for exit D's file names (the hub looks a project's
-// file up by the project's id, kb.Slug of its name). Nil when the list cannot be read: the last list read is used
-// then, and without one the files are named by kb.Slug's rule.
-func (c *Curator) kbProjects(ctx context.Context) []entry.KBProject {
-	if c.Src == nil {
-		return c.lastProjects()
-	}
-	es, err := c.src(ctx).List(ctx, "projects")
-	if err != nil {
-		c.logf("exits: knowledge-base projects not read: %v", err)
-		return c.lastProjects()
-	}
-	out := []entry.KBProject{}
-	for _, e := range es {
-		if ctx.Err() != nil {
-			return c.lastProjects() // stopped: the caller returns before using the list
-		}
-		p := entry.KBProject{ID: e.ID, Name: e.Name}
-		if d, err := c.src(ctx).Get(ctx, "projects", e.ID); err == nil {
-			m := kbsrc.DecodeMeta(d)
-			if m.MergedInto != "" {
-				continue
-			}
-			p.Aliases = m.Aliases
-			p.Dirs = m.Dirs
-		}
-		out = append(out, p)
-	}
-	return out
-}
-
 func (c *Curator) lastProjects() []entry.KBProject {
-	if c.St.S.Exits != nil {
+	if c.St != nil && c.St.S != nil && c.St.S.Exits != nil {
 		return c.St.S.Exits.Projects
 	}
 	return nil
