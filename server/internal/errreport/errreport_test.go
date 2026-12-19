@@ -92,6 +92,20 @@ func TestScrubText(t *testing.T) {
 	}
 }
 
+// A one-time code named before it never leaves: a setup, pairing, join or invite code.
+func TestScrubOneTimeCodes(t *testing.T) {
+	sc := NewScrubber()
+	for in, want := range map[string]string{
+		"admin: setup code AB12-CD34 (10 minutes)": "admin: setup code <redacted> (10 minutes)",
+		"pairing code: 7QX4-9KMP sent":             "pairing code: <redacted> sent",
+		"a new setup code was printed":             "a new setup code was printed",
+	} {
+		if got := sc.Text(in); got != want {
+			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestScrubMessageEscapedQuotes(t *testing.T) {
 	s := NewScrubber()
 	cases := []struct {
