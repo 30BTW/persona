@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
+	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
@@ -730,7 +731,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	bgMatch := s.backgroundMatcher(context.Background(), machine)
 	startedMatch := s.startedAssistantMatcher(context.Background(), m)
 	if !slices.Contains(opts, resolvedAssistantSpaces) {
-		s.fillPlaceholderSpaces(machine, list, nil)
+		s.logicalHistory().FillPlaceholderSpaces(machine, list, nil)
 	}
 	for i := range list {
 		list[i].MachineID = machine
@@ -817,7 +818,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		if waiting[list[i].SessionID] && list[i].PendingInteractions == 0 && list[i].State == proto.StateNeedsYou {
 			list[i].State = proto.StateWorking
 		}
-		list[i].State = logicalDeliveryState(list[i]) // never idle while its input has not gone in (logical_undelivered.go)
+		list[i].State = logicalhistory.LogicalDeliveryState(list[i]) // never idle while its input has not gone in (logical_undelivered.go)
 		list[i].BackgroundWaiting = backgroundWaiting(list[i])
 		if !list[i].BackgroundWorking && !stalledAfterTurn(list[i]) || backgroundIsWork(list[i]) {
 			list[i].BackgroundStalledSince = 0 // only background commands that are all there is to the work can have stalled

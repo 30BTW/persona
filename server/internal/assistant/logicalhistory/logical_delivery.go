@@ -1,4 +1,4 @@
-package assistant
+package logicalhistory
 
 import (
 	"cmp"
@@ -8,12 +8,13 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-type logicalDeliveryStore interface {
+type LogicalDeliveryStore interface {
 	RequeueClaimedConversationInput(context.Context, string, string, int64, db.ConversationInput, string) error
 	ConversationInputClaimCurrent(context.Context, string, string, int64, db.ConversationInput) (bool, error)
 	ResolveClaimedConversationDelivery(context.Context, string, string, int64, db.ConversationInput, string, string) error
@@ -22,7 +23,7 @@ type logicalDeliveryStore interface {
 	ResolveConversationInputManually(context.Context, string, string, string, db.ConversationInputResolution) error
 }
 
-func (s *Service) logicalBlockedInput(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation) *db.ConversationInput {
+func (s *Component) LogicalBlockedInput(ctx context.Context, st LogicalSwitchStore, c *db.LogicalConversation) *db.ConversationInput {
 	if c == nil {
 		return nil
 	}
@@ -33,10 +34,10 @@ func (s *Service) logicalBlockedInput(ctx context.Context, st logicalSwitchStore
 	return input
 }
 
-func (s *Service) reconcileLogicalInput(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation, active logwire.Segment, input db.ConversationInput) error {
-	delivery, ok := st.(logicalDeliveryStore)
+func (s *Component) ReconcileLogicalInput(ctx context.Context, st LogicalSwitchStore, c *db.LogicalConversation, active logwire.Segment, input db.ConversationInput) error {
+	delivery, ok := st.(LogicalDeliveryStore)
 	if !ok {
-		return logicalRefusal(ctx, "unavailable")
+		return s.host.Refusal(ctx, "unavailable")
 	}
 	// Uncertain is bounded: past its deadline the same attempt expires (CAS) and the queue goes on.
 	blocked := func(reason string) error {
@@ -48,7 +49,7 @@ func (s *Service) reconcileLogicalInput(ctx context.Context, st logicalSwitchSto
 	if input.DispatchSegment == "" || input.DispatchMachine == "" || input.DispatchSession == "" || input.DispatchEpoch <= 0 {
 		return blocked("original dispatch identity unknown; explicit audited resolution required")
 	}
-	raw, err := s.logicalPhysical(readOnlyPhysical(ctx), input.DispatchMachine, "assistant.segment.input", map[string]any{"session_id": input.DispatchSession, "client_msg_id": input.ClientMsgID})
+	raw, err := s.w.PhysicalCall(ctx, PhysicalReadOnly, 0, nil, input.DispatchMachine, "assistant.segment.input", map[string]any{"session_id": input.DispatchSession, "client_msg_id": input.ClientMsgID})
 	var receipt struct {
 		Accepted bool `json:"accepted"`
 		Rejected bool `json:"rejected"`
@@ -85,30 +86,30 @@ func (s *Service) reconcileLogicalInput(ctx context.Context, st logicalSwitchSto
 	if err != nil {
 		return err
 	}
-	s.logicalRebind(ctx, next)
-	if operation != "" && outcome == "rejected" && c.Switch != nil && clearIntent(c.Switch) == nil {
-		s.logicalSwitchRejectedNotice(ctx, cmp.Or(next, c), c.Switch, "first turn refused")
+	s.LogicalRebind(ctx, next)
+	if operation != "" && outcome == "rejected" && c.Switch != nil && ClearIntent(c.Switch) == nil {
+		s.w.LogicalSwitchRejectedNotice(ctx, cmp.Or(next, c), c.Switch, "first turn refused")
 	}
-	s.logicalChanged()
-	s.publishSoon()
-	s.historyWake()
+	s.LogicalChanged()
+	s.w.PublishSoon()
+	s.w.HistoryWake()
 	if receipt.Rejected {
-		s.logicalInputFailed(ctx, st, c.MachineID, c.SessionID, input.ClientMsgID)
+		s.LogicalInputFailed(ctx, st, c.MachineID, c.SessionID, input.ClientMsgID)
 	}
 	return nil
 }
 
-func (s *Service) logicalDeliveryRoutes() {
-	s.handle("POST /api/v1/assistant/conversations/{id}/inputs/resolve", func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) {
+func (s *Component) LogicalDeliveryRoutes() {
+	s.host.Handle("POST /api/v1/assistant/conversations/{id}/inputs/resolve", func(w http.ResponseWriter, r *http.Request) {
+		if !requestrole.Full(r) {
 			apierr.Write(w, 403, i18n.Err("assistant-model_pick.err_role"))
 			return
 		}
 		machine, session := r.URL.Query().Get("machine_id"), r.PathValue("id")
-		st, ok := s.store().(logicalSwitchStore)
-		delivery, capable := s.store().(logicalDeliveryStore)
+		st, ok := s.host.Store().(LogicalSwitchStore)
+		delivery, capable := s.host.Store().(LogicalDeliveryStore)
 		if !ok || !capable || machine == "" {
-			apierr.Call(w, logicalRefusal(r.Context(), "unavailable"))
+			apierr.Call(w, s.host.Refusal(r.Context(), "unavailable"))
 			return
 		}
 		c, err := st.LogicalConversation(r.Context(), machine, session)
@@ -116,8 +117,8 @@ func (s *Service) logicalDeliveryRoutes() {
 			apierr.Call(w, err)
 			return
 		}
-		if c == nil || c.Deleted || c.MachineID != machine || c.SessionID != session || !s.models().KeepsPickOn(r.Context(), session, machine) {
-			apierr.Call(w, logicalRefusal(r.Context(), "unavailable"))
+		if c == nil || c.Deleted || c.MachineID != machine || c.SessionID != session || !s.w.Models().KeepsPickOn(r.Context(), session, machine) {
+			apierr.Call(w, s.host.Refusal(r.Context(), "unavailable"))
 			return
 		}
 		var p db.ConversationInputResolution
@@ -136,8 +137,8 @@ func (s *Service) logicalDeliveryRoutes() {
 			}
 			return
 		}
-		s.logicalChanged()
-		s.historyWake()
+		s.LogicalChanged()
+		s.w.HistoryWake()
 		apierr.WriteJSON(w, map[string]any{"request_id": p.RequestID, "action": p.Action, "recorded": true})
 	})
 }

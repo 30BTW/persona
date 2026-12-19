@@ -1912,7 +1912,7 @@ func TestMainFindingsTakeoverForUnavailableParentSupervisor(t *testing.T) {
 		physical := newFleetDevs()
 		physical.add("server", "Computer")
 		physical.setSessions("server", physicalSessions)
-		s.devs = &logicalDevices{Devices: physical, s: s}
+		s.devs = logicalTestDevices(physical, s)
 		s.logicalChanged()
 		parent, child, reassigned := createParentChild(t, s, "dir1")
 		return s, st, physical, parent, child, reassigned
@@ -1985,7 +1985,7 @@ func TestMainFindingsTakeoverForUnavailableParentSupervisor(t *testing.T) {
 				}
 			case "zero_turn":
 				must(t, st.PutSetting(ctx, "node_model.server.seg-gone", map[string]any{"awaiting_first_message": true}))
-				if !s.isZeroTurnPlaceholderConversation(ctx, "server", "dir1") {
+				if !s.logicalHistory().IsZeroTurnPlaceholderConversation(ctx, "server", "dir1") {
 					t.Fatal("precondition failed: expected zero-turn placeholder")
 				}
 			case "switching":

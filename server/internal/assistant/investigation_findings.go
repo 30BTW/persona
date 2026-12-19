@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 )
 
 const (
@@ -723,14 +725,14 @@ func (s *Service) findingsTakeoverSupervisor(ctx context.Context, self string, t
 		return origSup, allowed
 	}
 	invMachine, invID, invRuntime := machine, sup, ""
-	if st, ok := s.store().(logicalConversationStore); ok {
+	if st, ok := s.store().(logicalhistory.LogicalConversationStore); ok {
 		lc, lcErr := s.physicalLogicalConversation(ctx, st, machine, sup)
 		decided, allowed, checkZeroTurn, m, id, rt := taskapp.ResolveLogicalTakeoverTarget(lc, lcErr, machine, sup)
 		if decided {
 			return origSup, allowed
 		}
 		if checkZeroTurn {
-			if seg, hasActive := lc.Active(); hasActive && s.isZeroTurnPreparedSegment(ctx, lc, seg) {
+			if seg, hasActive := lc.Active(); hasActive && s.logicalHistory().IsZeroTurnPreparedSegment(ctx, lc, seg) {
 				return origSup, false
 			}
 		}
@@ -749,7 +751,7 @@ func (s *Service) findingsTakeoverSupervisor(ctx context.Context, self string, t
 		return origSup, true
 	}
 	var online, readOK, listed, rowLive, ready bool
-	if physical := s.physicalDevices(); physical != nil {
+	if physical := s.logicalHistory().PhysicalDevices(); physical != nil {
 		sum, found := physical.Summary(invMachine)
 		online = found && sum.Online && sum.Reachable
 	} else if dev, ok := s.device(ctx, invMachine); ok {
