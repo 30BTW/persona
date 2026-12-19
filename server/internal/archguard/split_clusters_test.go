@@ -1,6 +1,7 @@
 package archguard
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -1264,16 +1265,40 @@ const clusterHint = "put the code in the subpackage instead (docs/server/archite
 // never raise it on its own.
 const nodeChildPackageCeiling = 49
 
-// nodeChildPackages returns the scanned admission packages that are direct children of internal/node. The root
-// package internal/node itself is not counted: only the flat children the micro-package ratchet guards.
+// nodeChildPackages returns the scanned admission packages that are direct children of internal/node:
+// exactly one path segment below the root (internal/node/<domain>). The root package internal/node
+// itself is not counted, and neither is a domain-internal second-level package such as
+// internal/node/secgate/inboxpolicy (three segments): that nested package is measured on its own by
+// the subpackage size guard but is not one of the flat children the micro-package ratchet caps. The
+// admission scan (scanInternalPackages) already yields only this depth; the explicit segment check
+// keeps the helper correct for any inventory it is handed, including the merge-base path list.
 func nodeChildPackages(packages []string) []string {
 	var out []string
 	for _, p := range packages {
-		if strings.HasPrefix(p, "internal/node/") {
+		if strings.HasPrefix(p, "internal/node/") && strings.Count(p, "/") == 2 {
 			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// nodeChildPackageFindings is the pure decision core for the node direct-child ratchet: the static
+// W8-0 ceiling and, when a merge-base count is known, the net-zero gate. It mirrors
+// childCeilingFindings for the assistant/hub roots so the two gates are unit-testable without git.
+func nodeChildPackageFindings(got, ceiling, baseCount int, hasBase bool) []string {
+	var findings []string
+	if got > ceiling {
+		findings = append(findings, fmt.Sprintf("RULE node-child-packages internal/node has %d direct child packages, above the W8-0 ceiling %d: stop adding "+
+			"flat micro-packages; converge into a bounded context or land a coarse domain (workspace/localext/runtime/host) "+
+			"together with the merge of the flat children it replaces (docs/architecture/control-plane-evolution.md section 3, "+
+			"tracking issue #33387 W8-0)", got, ceiling))
+	}
+	if hasBase && got > baseCount {
+		findings = append(findings, fmt.Sprintf("RULE node-child-packages internal/node has %d direct child packages, more than the %d at the merge base: "+
+			"a coarse domain may be added only with the merge/replacement of at least as many flat children, so the net count "+
+			"does not grow (Plan X+ section 3, #33387 W8-0)", got, baseCount))
+	}
+	return findings
 }
 
 // TestNodeFlatMicroPackagesOnlyShrink keeps the node subtree from accumulating more flat micro-packages (Plan X+
@@ -1287,12 +1312,8 @@ func TestNodeFlatMicroPackagesOnlyShrink(t *testing.T) {
 		t.Fatal("no direct child production packages found under internal/node")
 	}
 	t.Logf("internal/node has %d direct child production packages (W8-0 ceiling %d)", len(got), nodeChildPackageCeiling)
-	if len(got) > nodeChildPackageCeiling {
-		t.Errorf("RULE node-child-packages internal/node has %d direct child packages, above the W8-0 ceiling %d: stop adding "+
-			"flat micro-packages; converge into a bounded context or land a coarse domain (workspace/localext/runtime/host) "+
-			"together with the merge of the flat children it replaces (docs/architecture/control-plane-evolution.md section 3, "+
-			"tracking issue #33387 W8-0)", len(got), nodeChildPackageCeiling)
-	}
+	var baseCount int
+	hasBase := false
 	if mergeBase := domainMergeBase(t); mergeBase != "" {
 		baseText, ok := testdataAtBase(t, mergeBase, internalPackagesBaseline)
 		if !ok {
@@ -1306,12 +1327,71 @@ func TestNodeFlatMicroPackagesOnlyShrink(t *testing.T) {
 		for _, row := range baseRows {
 			basePaths = append(basePaths, row.pkg)
 		}
-		baseCount := len(nodeChildPackages(basePaths))
-		if len(got) > baseCount {
-			t.Errorf("RULE node-child-packages internal/node has %d direct child packages, more than the %d at the merge base: "+
-				"a coarse domain may be added only with the merge/replacement of at least as many flat children, so the net count "+
-				"does not grow (Plan X+ section 3, #33387 W8-0)", len(got), baseCount)
+		baseCount = len(nodeChildPackages(basePaths))
+		hasBase = true
+		t.Logf("internal/node has %d direct child packages at merge base %s", baseCount, mergeBase[:12])
+	}
+	for _, finding := range nodeChildPackageFindings(len(got), nodeChildPackageCeiling, baseCount, hasBase) {
+		t.Error(guardDiagnostic(t.Name(), finding,
+			"Converge the new helper into an existing bounded context, or land a coarse domain together with the flat children it folds"))
+	}
+}
+
+// TestNodeChildPackagesDirectOnlyPlanted pins the one-segment definition of
+// nodeChildPackages: internal/node/<domain> counts, a domain's own second-level
+// subpackage (internal/node/<domain>/<child>) does not, and adding a genuine new
+// first-level child still trips both the static ceiling and the merge-base net-zero
+// gate. Reverting the helper to a bare HasPrefix makes the nested-package assertion
+// fail, which is the clamp this guard must not reintroduce.
+func TestNodeChildPackagesDirectOnlyPlanted(t *testing.T) {
+	packages := []string{
+		"internal/node",                           // the root itself is not a child
+		"internal/node/clipshare",                 // first-level domain: counted
+		"internal/node/secgate",                   // first-level coarse domain: counted
+		"internal/node/secgate/inboxpolicy",       // domain-internal second level: not counted
+		"internal/node/secgate/inboxpolicy/queue", // deeper still: not counted
+		"internal/node/toolpath",                  // first-level flat child: counted
+		"internal/nodefoo/clipshare",              // prefix look-alike outside internal/node/: not counted
+		"internal/other/clipshare",                // outside the root: not counted
+	}
+	got := nodeChildPackages(packages)
+	want := []string{"internal/node/clipshare", "internal/node/secgate", "internal/node/toolpath"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("nodeChildPackages = %q, want exactly %q (one segment below internal/node)", got, want)
+	}
+
+	// A healthy domain may split into second-level packages without moving the
+	// direct-child count: 49 first-level domains with an extra nested package stays
+	// at the ceiling and at the merge-base count, so no finding.
+	const ceiling = nodeChildPackageCeiling
+	direct := make([]string, 0, ceiling+1)
+	for i := 0; i < ceiling; i++ {
+		direct = append(direct, fmt.Sprintf("internal/node/domain%02d", i))
+	}
+	withNested := append(append([]string{}, direct...), "internal/node/domain00/inboxpolicy")
+	if findings := nodeChildPackageFindings(len(nodeChildPackages(withNested)), ceiling, ceiling, true); len(findings) != 0 {
+		t.Fatalf("a second-level split under an existing domain must not be clamped, got %q", findings)
+	}
+
+	// A genuinely new first-level child raises the count above both the ceiling and
+	// the merge base and must be blocked.
+	withNewChild := append(append([]string{}, direct...), "internal/node/newmicro")
+	count := len(nodeChildPackages(withNewChild))
+	findings := nodeChildPackageFindings(count, ceiling, ceiling, true)
+	if len(findings) != 2 {
+		t.Fatalf("new first-level child must raise ceiling + net-zero findings, got %q", findings)
+	}
+	joined := strings.Join(findings, "\n")
+	for _, want := range []string{"above the W8-0 ceiling 49", "more than the 49 at the merge base"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("findings %q miss %q", joined, want)
 		}
+	}
+
+	// A ceiling-only breach is still reported when no merge base is known.
+	if f := nodeChildPackageFindings(ceiling+1, ceiling, 0, false); len(f) != 1 ||
+		!strings.Contains(f[0], "above the W8-0 ceiling 49") {
+		t.Fatalf("expected one ceiling finding without a base, got %q", f)
 	}
 }
 
