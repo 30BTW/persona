@@ -498,6 +498,9 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			}
 			if a.Agent == agyAgent {
 				conversation := agyConversations[id]
+				if s.Capabilities != nil && s.Capabilities.Send && n.runtimes.agyPaneRenameConn(conversation, n.agyRootKnownFor(conversation), n.agyDataRoot()) != nil {
+					s.Capabilities.Rename = proto.Bool(true)
+				}
 				u, readable := n.agyTranscriptMetaForList(conversation, pass)
 				if readable {
 					// A turn that ended with nothing after its input: the error agy showed only on its screen

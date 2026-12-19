@@ -772,7 +772,11 @@ func TestDistBudget(t *testing.T) {
 	// after that accounting and its PR-time check ran on the older 535,759 ceiling merge ref, so the combined
 	// main tree is 536,647 B packed with Go 1.27.1 (measured at eebb87e55a + 20d61bed54 and at current main,
 	// repeated -count=1). Exact combined ceiling; no headroom added (#35520).
-	const budget = 536_647
+	// Preserving manual Antigravity renames across ACP session_info_update and companion restarts (including
+	// native/terminal-started sessions via .persona-title with ensureBrainDir, whitespace/size normalization,
+	// O_NONBLOCK reads, and title_manual/title_source provenance in `integrations/antigravity/lib/{runtime,session-state}.js`)
+	// adds 373 B packed (536,647 B -> 537,020 B, exact measured size).
+	const budget = 537_020
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

@@ -115,9 +115,9 @@
       "outSha256": "425d579fd99f28f81fe40513d1a3ffa6302688b224ba6cf25783519a07d47717"
     },
     "src/session-state.ts": {
-      "srcSha256": "6815c05c78de2479f40d69a1dfcadbe05fd3c0282123b1257d857cf928985c55",
+      "srcSha256": "4a4187c392bb8f98fc33ef6caf142a4160cf6c16648a81deef36a3d0384949d5",
       "out": "lib/session-state.js",
-      "outSha256": "7cde27999e1ea230ff444eb1a73c70543cd91217b72174686ab95c992fc2e8d8"
+      "outSha256": "51a5e997af0851512cf63572afc3d0ffdf84164ac091df17a40bc7b15b02ce8c"
     },
     "src/sign-in.ts": {
       "srcSha256": "bc84f581ac7fc953c0d0826fae548fbca2b6a9e5523e9372c3ae16073e8df531",
