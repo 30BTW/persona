@@ -236,18 +236,8 @@ func desktopEqual(a, b *proto.Desktop) bool {
 	return a.VNC == b.VNC &&
 		a.Port == b.Port &&
 		a.Version == b.Version &&
-		slices.Equal(a.SecurityTypes, b.SecurityTypes) &&
-		desktopVideoEqual(a.ScreenVideo, b.ScreenVideo) &&
+		slices.Equal(a.SecurityTypes, b.SecurityTypes) && a.ScreenVideo.Equal(b.ScreenVideo) &&
 		a.Checked.Equal(b.Checked)
-}
-
-// desktopVideoEqual compares the hardware video channel two desktop reports advertise (a Windows node's
-// screen_video): a helper that appears or goes is a change the apps hear about.
-func desktopVideoEqual(a, b *proto.ScreenVideo) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.Version == b.Version && a.Permission == b.Permission && slices.Equal(a.Codecs, b.Codecs)
 }
 
 // features are the hub's features with those of the extensions serving part of the API.
