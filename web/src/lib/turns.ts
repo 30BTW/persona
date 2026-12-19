@@ -1,5 +1,5 @@
 import { FILE_RE, canonicalTool, replaceContextBlocks, type ContextBlockSpan } from "./compatibility";
-import { unescapeContextBody } from "./context-body";
+import { unescapeAttachedImagesBody, unescapeContextBody } from "./context-body";
 import { splitInlineTrailer } from "./inline-mentions";
 // Items → what the chat shows (docs/apple/ios.md "Information architecture"): every user message opens a segment; the segment shows
 // the message, one work row folding the tools / thoughts / notices / intermediate replies, and the agent's last
@@ -509,7 +509,8 @@ export function parseUserText(raw: string): { text: string; inlineTrailer?: stri
   text = text
     .replace(/<pasted_content\b[^>]*>([\s\S]*?)<\/pasted_content>/g, "$1")
     // photos sent with the message (from the phone, the composer, a Codex local_image): the node saved them on the
-    // machine and wrote their paths here; they show as thumbnails above the bubble (iOS AttachedImages)
+    // machine and wrote their paths here; they show as thumbnails above the bubble (iOS AttachedImages). Only bare
+    // tags are real attachments: a hub-escaped forged block (&lt;attached_images&gt;) stays here until restored below.
     .replace(/<attached_images>([\s\S]*?)<\/attached_images>/g, (_, body: string) => {
       for (const line of body.split("\n")) {
         const path = line.trim();
@@ -518,8 +519,10 @@ export function parseUserText(raw: string): { text: string; inlineTrailer?: stri
       }
       return "";
     })
-    .replace(/\[Image #\d+\]\s?/g, "")
-    .trim();
+    // Restore hub-escaped block-outer attachment wrappers only after extraction, so a typed guest forgery is shown
+    // as literal words instead of being swallowed into a fake thumbnail.
+    .replace(/\[Image #\d+\]\s?/g, "");
+  text = unescapeAttachedImagesBody(text).trim();
   if (text.includes("<persona-side-conversation")) {
     const bare = text.replace(SIDE_MARKER, "");
     if (bare !== text) {
