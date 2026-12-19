@@ -229,7 +229,7 @@ func TestVoiceManifest(t *testing.T) {
 	if parsed.Kind() != "voice" || parsed.Name != i18n.T(i18n.En, "hub-voice_extension.manifest_name") || !parsed.Permissions.FullHub() || !slices.Equal(parsed.Activation(), []string{extension.OnStartup}) {
 		t.Fatalf("%+v", parsed)
 	}
-	if every := extension.EveryScope(); !slices.Contains(every, extension.ScopeAgentsRead) || !slices.Contains(every, extension.ScopeAssistantLiveCallsReport) {
+	if every := extension.EveryScope(); !slices.Contains(every, extension.ScopeAgentsRead) || !slices.Contains(every, extension.ScopeAgentsControl) {
 		t.Fatalf("a relayed manager's token of every scope for the voice extension lacks its event socket or call report scopes: %v", every)
 	}
 	wantSecrets := append([]string{voiceSecretKey, voiceSTTSecretKey, voiceTTSSecretKey}, voiceAvatarSecrets...)

@@ -22,7 +22,7 @@ import (
 // below.
 //
 // This is the package's list, not the built-in's. The built-in in this tree (server/internal/modules/voice) runs on
-// the hub's own token and calls three more kinds of route, which no scope opens and the package does without:
+// the hub's own token and calls three more kinds of route, which no scope opens and the package does without (its GET /api/v1/ws is open to agents.read; hub/extterminal/extsocket):
 //   - GET /api/v1/recordings/{id}/live (hub.go meetingRoom): the package tells a meeting's room by its session row,
 //     origin "meeting" and origin_ref the recording;
 //   - GET /api/v1/channels (hub.go channels): the package names the built-in channels itself;
@@ -30,10 +30,7 @@ import (
 //     version writes none, and a hub with an archive computer set keeps the built-in (#16264).
 //
 // They stay closed on purpose (closedToExtensions, closedFamilies; the channel list has no scope either), and
-// TestVoiceProgramOnAnExtensionsToken checks that a token of voiceScopes is refused on each. The built-in's event
-// socket GET /api/v1/ws (hublink.go) is open to agents.read like a scoped device's (hub/extension_socket.go), with
-// its frames projected to the extension's manager's visible conversations and events; the package is told of changes
-// by an extension event instead (agent.changed, the other part of #17851).
+// TestVoiceProgramOnAnExtensionsToken checks that a token of voiceScopes is refused on each.
 
 // voiceScopes are the scopes the voice package runs on, each one covered by the old full grant too
 // (extension.InEveryScope), so a built-in handing over to a package asks for nothing more.

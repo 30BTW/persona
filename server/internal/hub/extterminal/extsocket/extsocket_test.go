@@ -1,106 +1,45 @@
-package hub
+package extsocket_test
 
 import (
-	"context"
 	"encoding/json"
-	"net/http"
-	"strings"
 	"testing"
-	"time"
 
-	"github.com/coder/websocket"
-
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/extterminal/extsocket"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionlist"
 )
 
-// TestExtensionLiveCallsReportScope: the hub opens PUT/DELETE /api/v1/assistant/live-calls/{id} only to an extension
-// token holding assistant.live_calls.report, and the manager's live-calls registry takes its report.
-func TestExtensionLiveCallsReportScope(t *testing.T) {
-	h := newTestHub(t)
-	f := extTokensOf(t, h)
-	srv := newHubServer(t, h)
-	reporting := f.issue("voice", "Voice", []string{extwire.ScopeAssistantLiveCallsReport})
-	other := f.issue("notes", "Notes", []string{extwire.ScopeKBRead})
-	const report = `{"device_id":"dev_phone","machine_id":"mac","session_id":"conv","started_at":"2026-12-03T09:00:00Z"}`
-	for _, method := range []string{http.MethodPut, http.MethodDelete} {
-		body := ""
-		if method == http.MethodPut {
-			body = report
-		}
-		code, out := tokenDo(t, other, srv.URL, method, "/api/v1/assistant/live-calls/voice-1", body, nil)
-		if code != http.StatusForbidden || !strings.Contains(out, `"scope":"`+extwire.ScopeAssistantLiveCallsReport+`"`) {
-			t.Fatalf("%s without the scope: %d %s", method, code, out)
-		}
-	}
-	if code, out := tokenDo(t, reporting, srv.URL, http.MethodPut, "/api/v1/assistant/live-calls/voice-1", report, nil); code != http.StatusOK {
-		t.Fatalf("report: %d %s", code, out)
-	}
-	if code, out := tokenDo(t, reporting, srv.URL, http.MethodDelete, "/api/v1/assistant/live-calls/voice-1", "", nil); code != http.StatusNoContent {
-		t.Fatalf("end the report: %d %s", code, out)
-	}
+type fakeWorld struct {
+	owners     map[string]string
+	sessions   map[[2]string]proto.Session
+	subscribed map[[2]string]bool
 }
 
-// TestExtensionEventSocketNeedsAgentsRead: an extension's token opens GET /api/v1/ws only with agents.read, as a
-// scoped device does; the hello it gets is an extension's (no event log or owner hello fields), not an app's.
-func TestExtensionEventSocketNeedsAgentsRead(t *testing.T) {
-	h := newTestHub(t)
-	f := extTokensOf(t, h)
-	srv := newHubServer(t, h)
-	agents := f.issue("voice", "Voice", []string{extwire.ScopeAgentsRead})
-	other := f.issue("notes", "Notes", []string{extwire.ScopeKBRead})
-	dial := func(tok string) (*websocket.Conn, *http.Response, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		return websocket.Dial(ctx, wsURL(srv, "/api/v1/ws"), &websocket.DialOptions{
-			HTTPHeader: http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
-	}
-	conn, resp, err := dial(agents)
-	if err != nil {
-		t.Fatalf("agents.read did not open the socket: %v (response %v)", err, resp)
-	}
-	defer conn.CloseNow()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_, data, err := conn.Read(ctx)
-	if err != nil {
-		t.Fatalf("hello: %v", err)
-	}
-	var hello map[string]any
-	if json.Unmarshal(data, &hello) != nil || hello["type"] != "hello" {
-		t.Fatalf("first frame %s, want hello", data)
-	}
-	if _, ok := hello["event_stream"]; ok {
-		t.Fatalf("an extension's socket must not replay the owner's event log: %s", data)
-	}
-	if _, ok := hello["endpoints"]; ok {
-		t.Fatalf("an extension's hello carries the owner's hello fields: %s", data)
-	}
-	if _, ok := hello["locale"]; !ok {
-		t.Fatalf("an extension's hello lost its locale: %s", data)
-	}
-	if _, resp, err := dial(other); err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("a token without agents.read opened the socket: %v %v", err, resp)
-	}
+func (w fakeWorld) newState(manager string, scopes []string, spacesHidden bool) extsocket.State {
+	return extsocket.New(manager, scopes, spacesHidden,
+		func(machine string) string { return w.owners[machine] },
+		func(machine, sid string) (bool, bool) {
+			s, ok := w.sessions[[2]string{machine, sid}]
+			return ok, ok && sessionlist.SpaceSession(&s)
+		},
+		func(machine, sid string) bool { return w.subscribed[[2]string{machine, sid}] })
 }
 
 // TestExtensionSocketFramesAreProjected: an extension's socket sees its own manager's machines and visible
 // conversations only, never a hidden space's conversation or a private card, only subscribed conversations' events,
-// and the live_calls message only with the report scope. Everything else is dropped.
+// and the live_calls message only with agents.control. Everything else is dropped.
 func TestExtensionSocketFramesAreProjected(t *testing.T) {
-	h := newTestHub(t)
-	m := newMachine(h, MachineConfig{ID: "mb", Name: "mb", Kind: "local"})
-	m.setSessionList([]proto.Session{
-		{MachineID: "mb", SessionID: "b1", Title: "B-SESSION", Cwd: "/work"},
-		{MachineID: "mb", SessionID: "bh", Title: "HEALTH-SESSION", Cwd: "/home/me/.persona/health", Space: "health"},
-	})
-	h.machines = []*Machine{m}
-	h.byID = map[string]*Machine{"mb": m}
-	c := &client{hub: h, role: roleExtension, manager: assistantwire.AssistantID, extSpacesHidden: true,
-		scopes: []string{extwire.ScopeAgentsRead, extwire.ScopeMachinesRead, extwire.ScopeAssistantLiveCallsReport},
-		subs:   map[[2]string]bool{{"mb", "b1"}: true}}
-	frame := func(raw string) []byte { return c.extensionSocketFrame([]byte(raw)) }
+	w := fakeWorld{
+		owners: map[string]string{"mb": "assistant", "other": "m-other"},
+		sessions: map[[2]string]proto.Session{
+			{"mb", "b1"}: {MachineID: "mb", SessionID: "b1", Title: "B-SESSION", Cwd: "/work"},
+			{"mb", "bh"}: {MachineID: "mb", SessionID: "bh", Title: "HEALTH-SESSION", Cwd: "/home/me/.persona/health", Space: "health"},
+		},
+		subscribed: map[[2]string]bool{{"mb", "b1"}: true},
+	}
+	s := w.newState("assistant", []string{extwire.ScopeAgentsRead, extwire.ScopeMachinesRead, extwire.ScopeAgentsControl}, true)
+	frame := func(raw string) []byte { return s.Frame([]byte(raw)) }
 	if got := frame(`{"type":"hello","locale":"en","hub_id":"h1","endpoints":[],"features":[]}`); got == nil {
 		t.Fatal("hello dropped")
 	} else {
@@ -141,17 +80,16 @@ func TestExtensionSocketFramesAreProjected(t *testing.T) {
 		t.Fatal("another manager's card reached the extension")
 	}
 	if got := frame(`{"type":"live_calls","end":["voice-1"]}`); got == nil {
-		t.Fatal("live_calls dropped with the report scope")
+		t.Fatal("live_calls dropped with agents.control")
 	}
-	noReport := &client{hub: h, role: roleExtension, manager: assistantwire.AssistantID, extSpacesHidden: true,
-		scopes: []string{extwire.ScopeAgentsRead}, subs: map[[2]string]bool{{"mb", "b1"}: true}}
-	if got := noReport.extensionSocketFrame([]byte(`{"type":"live_calls","end":["voice-1"]}`)); got != nil {
-		t.Fatal("live_calls reached an extension without the report scope")
+	noReport := w.newState("assistant", []string{extwire.ScopeAgentsRead}, true)
+	if got := noReport.Frame([]byte(`{"type":"live_calls","end":["voice-1"]}`)); got != nil {
+		t.Fatal("live_calls reached an extension without agents.control")
 	}
 	if got := frame(`{"type":"todos","todos":[]}`); got != nil {
 		t.Fatal("an unrelated event reached the extension")
 	}
-	if !extensionSocketCommand("subscribe") || !extensionSocketCommand("unsubscribe") || !extensionSocketCommand("ping") || extensionSocketCommand("terminal_input") {
+	if !extsocket.Command("subscribe") || !extsocket.Command("unsubscribe") || !extsocket.Command("ping") || extsocket.Command("terminal_input") {
 		t.Fatal("extension socket command allowlist")
 	}
 }
@@ -160,10 +98,8 @@ func TestExtensionSocketFramesAreProjected(t *testing.T) {
 // card it previously received (its manager's, not private, not in a hidden space), and carries only type, id and
 // created_at, never the answers, reason or answerer.
 func TestExtensionSocketForwardsOnlySeenInteractionResolutions(t *testing.T) {
-	h := newTestHub(t)
-	c := &client{hub: h, role: roleExtension, manager: assistantwire.AssistantID, extSpacesHidden: true,
-		scopes: []string{extwire.ScopeAgentsRead}}
-	frame := func(raw string) []byte { return c.extensionSocketFrame([]byte(raw)) }
+	s := fakeWorld{}.newState("assistant", []string{extwire.ScopeAgentsRead}, true)
+	frame := func(raw string) []byte { return s.Frame([]byte(raw)) }
 	resolved := func(id string) string {
 		return `{"type":"interaction_resolved","id":"` + id + `","created_at":"2026-12-03T09:00:00Z","answers":{"q":"a"},"reason":"answered","answered_by":"assistant","answer_delivery":"pending"}`
 	}
