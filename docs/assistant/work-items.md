@@ -28,7 +28,7 @@ Retained outcomes add a fifth source: `background_ended []BackgroundTask` (the l
 ### 1.2 The same unit is counted several times
 
 - A native background subagent is both a `Background` row with `kind: "agent"` and a `Subagents` row.
-- A workflow run is both a `Background` row with `kind: "workflow"` (when the hub lists it there) and a `Workflow` row keyed by the same `RunID` / `TaskID`.
+- A workflow run is both a `Background` row with `kind: "workflow"` (when the hub lists it there; its `ID` equals the `Workflow.TaskID`) and a `Workflow` row sharing the same `RunID`.
 - A runtime child thread is both a child session row and, depending on the runtime, a background task or subagent projection.
 - `Background` also contains `Daemon` services that outlive the turn and do not block it; `Session.BlockingBackground()` filters them out.
 
@@ -140,7 +140,7 @@ The `refs` object is the dedup key material. The hub resolves one item per unit 
 
 - shell/monitor: `BackgroundTask.ID` (`task_id`).
 - native agent: `BackgroundTask` id ↔ `Subagent.ID` / agent id ↔ `Subagent.SessionID` (`<parent>@<id>`).
-- workflow: `BackgroundTask.RunID` / `TaskID` ↔ `Workflow.RunID` / `TaskID`.
+- workflow: `BackgroundTask.ID` and `BackgroundTask.RunID` ↔ `Workflow.TaskID` and `Workflow.RunID` (the background row's `ID` is the workflow's `TaskID`; `BackgroundTask` has no `TaskID` field).
 - runtime child session: child session row `parent_session_id` (+ `parent_machine_id`) ↔ the matching `Subagent.SessionID` or background agent reference.
 - workflow child agents: linked by the workflow journal's agent ids and `parent_item_id`.
 
@@ -208,7 +208,12 @@ Per `docs/protocol/rolling-upgrade-compatibility.md`:
 
 ### 7.2 Navigation strips stay, but share identity
 
-`AgentStrip` (web) and the iOS subagent strip / `apple/Persona/Views/Chat/BackgroundActivitySheet.swift` are **reading navigation**: they switch which transcript is on screen. They keep their place, but their rows are the `agent` items of the same projection, keyed by `WorkItem.id` / refs. The folded child-session cards in the chat remain the inline reading surface; the panel is the inventory. This separates "what is running and what do I do about it" (panel) from "which conversation am I reading" (strip/cards).
+The reading-navigation surfaces are **not** the inventory panel and keep their place:
+
+- Apple: `AgentStrip` in `apple/Persona/Views/Session/SessionPanes.swift` (the row over the chat on Mac and in hosted headers; iPhone/iPad show the one-line `HeaderStatusLine` in the same file). Its chips switch which transcript is on screen.
+- Web: there is no `AgentStrip` component; subagent transcripts open in `web/src/views/chat/SubagentPanel.tsx` (the side panel driven by `web/src/lib/subagent-link.ts`), and inline `SubagentCard` / `ChildSessionCard` cards in the chat are the inline reading surface.
+
+Their rows are the `agent` items of the same projection, keyed by `WorkItem.id` / refs. (`apple/Persona/Views/Chat/BackgroundActivitySheet.swift` is a different surface: the sheet of a conversation's completed silent rounds, not the subagent strip.) The folded child-session cards in the chat remain the inline reading surface; the panel is the inventory. This separates "what is running and what do I do about it" (panel) from "which conversation am I reading" (strip/panel/cards).
 
 ### 7.3 Session list and state language
 
