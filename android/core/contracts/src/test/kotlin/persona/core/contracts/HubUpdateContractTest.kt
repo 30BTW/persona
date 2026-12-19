@@ -215,7 +215,10 @@ class HubUpdateContractTest {
         assertTrue(status.isHardBlocked)
         assertFalse(status.isClientCompatWarning)
         assertFalse(status.isAutoPausedForClientCompat)
-        assertNull(persona.core.contracts.api.HubNotice.of(status))
+        assertEquals(
+            persona.core.contracts.api.HubNotice.UpgradeBlocked("0.18.0", 180),
+            persona.core.contracts.api.HubNotice.of(status),
+        )
 
         val blankRisk = status.copy(
             upgrade = status.upgrade!!.copy(risk = persona.core.contracts.generated.HubUpgradeRisk.Unknown("")),

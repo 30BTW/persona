@@ -10,6 +10,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import persona.core.contracts.generated.HubUpgradePhase
 import persona.core.contracts.generated.HubUpgradeRisk
+import persona.core.contracts.generated.HubUpgradeSeverity
 import persona.core.contracts.generated.HubUpgradeStatus
 
 /** One `hub_update` push received over the socket, preserving whether private fields were redacted. */
@@ -147,17 +148,32 @@ data class HubUpdateStatus(
     /** Doing something the page shows progress for (no buttons meanwhile). */
     val working: Boolean get() = state in WorkingStates
 
-    /** A hard block, recovery lock, or unrecognized future risk value forbids installation and can never be confirmed away. */
+    /** A hard block, recovery lock, blocking preflight check, or unrecognized future risk value forbids installation and can never be confirmed away. */
     val isHardBlocked: Boolean
-        get() = when (val risk = upgrade?.risk) {
-            HubUpgradeRisk.HardBlock -> true
-            is HubUpgradeRisk.Unknown -> risk.raw.isNotBlank()
-            HubUpgradeRisk.ClientCompatWarning, null -> false
-        } || upgrade?.attempt?.phase == HubUpgradePhase.RecoveryBlocked
+        get() {
+            if (upgrade?.attempt?.phase == HubUpgradePhase.RecoveryBlocked) return true
+            return when (val risk = upgrade?.risk) {
+                HubUpgradeRisk.HardBlock -> true
+                is HubUpgradeRisk.Unknown -> if (risk.raw.isNotBlank()) true else hasBlockingUpgradeCheck
+                HubUpgradeRisk.ClientCompatWarning -> false
+                null -> hasBlockingUpgradeCheck
+            }
+        }
+
+    private val hasBlockingUpgradeCheck: Boolean
+        get() = upgrade?.checks.orEmpty().any { it.severity == HubUpgradeSeverity.Blocking }
 
     /** Candidate would disconnect incompatible apps: pauses auto-update and requires explicit manual confirmation. */
     val isClientCompatWarning: Boolean
         get() = !isHardBlocked && upgrade?.risk == HubUpgradeRisk.ClientCompatWarning
+
+    /** Number of clients reported as incompatible for this candidate (newly incompatible count, falling back to the affected list size). */
+    val clientCompatAffectedCount: Int
+        get() {
+            val newly = upgrade?.newlyIncompatibleCount ?: 0
+            if (newly > 0) return newly
+            return upgrade?.affectedClients?.size ?: 0
+        }
 
     /** Auto-update is enabled but paused because this candidate would disconnect incompatible apps. */
     val isAutoPausedForClientCompat: Boolean
