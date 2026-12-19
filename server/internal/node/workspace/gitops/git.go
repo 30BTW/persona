@@ -1,11 +1,10 @@
-package node
+package gitops
 
 import (
 	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -19,7 +18,7 @@ import (
 
 // Status, history, diff and safe pull for the Git panel; every command has a timeout.
 
-const maxDiffBytes = 512 << 10
+const MaxDiffBytes = 512 << 10
 
 type GitCommit struct {
 	Hash    string    `json:"hash"`
@@ -86,10 +85,10 @@ func gitFailed(ctx context.Context, args []string, stderr string, err error) err
 }
 func gitSubcommand(args []string) string { return localws.GitSubcommand(args) }
 
-// gitCapped runs git as git() does, but reads at most limit bytes of what it prints: past that it stops git and returns
+// GitCapped runs git as git() does, but reads at most limit bytes of what it prints: past that it stops git and returns
 // the output up to its last whole line within limit, with truncated set. A huge diff then costs about limit in memory
 // and time, and a cut one never ends mid-line or mid-character.
-func gitCapped(ctx context.Context, dir string, limit int, args ...string) (out string, truncated bool, err error) {
+func GitCapped(ctx context.Context, dir string, limit int, args ...string) (out string, truncated bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	cmd := gitCmd(ctx, dir, args...)
@@ -110,7 +109,7 @@ func gitCapped(ctx context.Context, dir string, limit int, args ...string) (out 
 	}
 	waitErr := cmd.Wait()
 	if truncated {
-		return cutAtLine(out, limit), true, nil
+		return CutAtLine(out, limit), true, nil
 	}
 	if waitErr == nil {
 		waitErr = readErr
@@ -121,37 +120,30 @@ func gitCapped(ctx context.Context, dir string, limit int, args ...string) (out 
 	return out, false, nil
 }
 
-// cutAtLine is s cut to at most limit bytes, after its last newline there; with none (a first line longer than
+// CutAtLine is s cut to at most limit bytes, after its last newline there; with none (a first line longer than
 // limit), at the last whole character.
-func cutAtLine(s string, limit int) string {
+func CutAtLine(s string, limit int) string {
 	s = s[:min(limit, len(s))]
 	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
 		return s[:i+1]
 	}
-	return string(trimPartialRune([]byte(s)))
+	return string(localws.TrimPartialRune([]byte(s)))
 }
 
 // guardRepoPath refuses a path in the repository at root (relative to it, as git/status gives it) that file.read
 // would refuse: a key, a credentials folder, the data folder's secrets, iCloud Drive, through any link on the way. A
 // path that is not there is not refused for that (a deleted file's diff, an older version).
-func (n *Node) guardRepoPath(root, path string) error {
-	p := path
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(root, p)
-	}
-	if _, err := n.realPath(filepath.Clean(p)); errors.Is(err, errOffLimits) || errors.Is(err, errICloud) {
-		return err
-	}
-	return nil
+func (n *Service) GuardRepoPath(root, path string) error {
+	return n.d.GuardRepoPath(root, path)
 }
 
-func (n *Node) gitDir(cwd string) (string, error) {
+func (n *Service) GitDir(cwd string) (string, error) {
 	cwd = strings.TrimSpace(cwd)
 	if cwd == "" {
 		return "", fmt.Errorf("empty cwd")
 	}
 	if cwd == "~" || strings.HasPrefix(cwd, "~/") {
-		cwd = filepath.Join(n.home, strings.TrimPrefix(cwd, "~"))
+		cwd = filepath.Join(n.d.Home(), strings.TrimPrefix(cwd, "~"))
 	}
 	if strings.Contains(cwd, "/Library/Mobile Documents") {
 		return "", fmt.Errorf("iCloud Drive is not readable remotely")
@@ -177,8 +169,8 @@ func parseLog(out string) []GitCommit {
 	return list
 }
 
-func (n *Node) gitStatus(ctx context.Context, cwd string) (*GitStatus, error) {
-	dir, err := n.gitDir(cwd)
+func (n *Service) GitStatus(ctx context.Context, cwd string) (*GitStatus, error) {
+	dir, err := n.GitDir(cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +183,7 @@ func (n *Node) gitStatus(ctx context.Context, cwd string) (*GitStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	st.Files = parseStatusV2(out, st)
+	st.Files = ParseStatusV2(out, st)
 	// Line counts for the change list: unstaged and staged numstat merged per path.
 	counts := map[string][2]int{}
 	binary := map[string]bool{}
@@ -224,37 +216,37 @@ func (n *Node) gitStatus(ctx context.Context, cwd string) (*GitStatus, error) {
 	return st, nil
 }
 
-func (n *Node) gitPull(ctx context.Context, cwd string) (*GitPullResult, error) {
+func (n *Service) GitPull(ctx context.Context, cwd string) (*GitPullResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, 75*time.Second)
 	defer cancel()
-	before, err := n.gitStatus(ctx, cwd)
+	before, err := n.GitStatus(ctx, cwd)
 	if err != nil {
 		return nil, err
 	}
 	// Refusals are coded (#1888): the hub says the known ones in the client's language (rpc-errors), and git's own
 	// words stay in the message.
 	if !before.IsRepo {
-		return nil, refusal(gitOpNotRepo, "the folder is not in a Git repository", nil)
+		return nil, n.d.Refuse(OpNotRepo, "the folder is not in a Git repository")
 	}
 	if before.Branch == "" {
-		return nil, refusal(gitOpDetached, "HEAD is detached: switch to a branch first", nil)
+		return nil, n.d.Refuse(OpDetached, "HEAD is detached: switch to a branch first")
 	}
 	if before.Upstream == "" {
-		return nil, refusal(gitOpNoUpstream, before.Branch+" has no upstream branch", nil)
+		return nil, n.d.Refuse(OpNoUpstream, before.Branch+" has no upstream branch")
 	}
 	if len(before.Files) > 0 {
-		return nil, refusal(gitOpUncommitted, "the working tree has uncommitted changes: commit or stash them first", nil)
+		return nil, n.d.Refuse(OpUncommitted, "the working tree has uncommitted changes: commit or stash them first")
 	}
 	if _, err := gitTimed(ctx, before.Root, 60*time.Second,
 		"-c", "pull.rebase=false", "-c", "merge.autoStash=false", "-c", "rebase.autoStash=false",
 		"pull", "--ff-only", "--no-rebase", "--no-autostash", "--no-recurse-submodules"); err != nil {
-		code := gitOpPullFailed
+		code := OpPullFailed
 		if low := strings.ToLower(err.Error()); strings.Contains(low, "fast-forward") || strings.Contains(low, "diverg") {
-			code = gitOpNotFastForward
+			code = OpNotFastForward
 		}
-		return nil, refusal(code, err.Error()+" (nothing was merged, rebased or overwritten)", nil)
+		return nil, n.d.Refuse(code, err.Error()+" (nothing was merged, rebased or overwritten)")
 	}
-	after, err := n.gitStatus(ctx, before.Root)
+	after, err := n.GitStatus(ctx, before.Root)
 	if err != nil {
 		return nil, fmt.Errorf("pulled, but reading the status again failed: %w", err)
 	}
@@ -262,9 +254,9 @@ func (n *Node) gitPull(ctx context.Context, cwd string) (*GitPullResult, error) 
 	return &GitPullResult{Status: after, Updated: updated}, nil
 }
 
-// parseStatusV2 reads `git status --porcelain=v2 --branch -z`. Git prints branch.ab only when the upstream's commit
+// ParseStatusV2 reads `git status --porcelain=v2 --branch -z`. Git prints branch.ab only when the upstream's commit
 // is there: an upstream without it is gone (`git status -sb` says [gone]).
-func parseStatusV2(out string, st *GitStatus) []GitFile {
+func ParseStatusV2(out string, st *GitStatus) []GitFile {
 	files := []GitFile{}
 	counted := false
 	recs := strings.Split(out, "\x00")
@@ -341,20 +333,20 @@ func parseNumstat(out string) map[string][2]int {
 }
 
 // gitDiff returns the working-tree (or staged) diff of one file; untracked files diff against /dev/null.
-func (n *Node) gitDiff(ctx context.Context, cwd, path string, staged bool) (map[string]any, error) {
-	dir, err := n.gitDir(cwd)
+func (n *Service) GitDiff(ctx context.Context, cwd, path string, staged bool) (string, bool, error) {
+	dir, err := n.GitDir(cwd)
 	if err != nil {
-		return nil, err
+		return "", false, err
 	}
 	root, err := git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return nil, fmt.Errorf("not a git repository")
+		return "", false, fmt.Errorf("not a git repository")
 	}
 	root = strings.TrimSpace(root)
 	// The diff of an untracked file is the whole file: the path is guarded as file.read guards it, and taken as one
 	// file, not a pattern (a "*" would diff every changed file, the guarded ones too).
-	if err := n.guardRepoPath(root, path); err != nil {
-		return nil, err
+	if err := n.GuardRepoPath(root, path); err != nil {
+		return "", false, err
 	}
 	// A folder ("." or "code") is a pathspec for every changed file under it: each of those is guarded too.
 	names := []string{"--literal-pathspecs", "diff", "--name-only", "-z"}
@@ -366,8 +358,8 @@ func (n *Node) gitDiff(ctx context.Context, cwd, path string, staged bool) (map[
 			if name == "" {
 				continue
 			}
-			if err := n.guardRepoPath(root, name); err != nil {
-				return nil, err
+			if err := n.GuardRepoPath(root, name); err != nil {
+				return "", false, err
 			}
 		}
 	}
@@ -375,31 +367,31 @@ func (n *Node) gitDiff(ctx context.Context, cwd, path string, staged bool) (map[
 	var truncated bool
 	if staged {
 		args := []string{"--literal-pathspecs", "diff", "--cached", "--no-color", "--", path}
-		if from := n.stagedRenameSource(ctx, root, path); from != "" {
+		if from := n.StagedRenameSource(ctx, root, path); from != "" {
 			args = []string{"--literal-pathspecs", "diff", "--cached", "-M", "--no-color", "--", from, path}
 		}
-		out, truncated, err = gitCapped(ctx, root, maxDiffBytes, args...)
+		out, truncated, err = GitCapped(ctx, root, MaxDiffBytes, args...)
 	} else {
-		out, truncated, err = gitCapped(ctx, root, maxDiffBytes, "--literal-pathspecs", "diff", "--no-color", "--", path)
+		out, truncated, err = GitCapped(ctx, root, MaxDiffBytes, "--literal-pathspecs", "diff", "--no-color", "--", path)
 		if err == nil && strings.TrimSpace(out) == "" {
 			if o, _ := git(ctx, root, "--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "--", path); strings.TrimSpace(o) != "" {
 				// --no-index exits 1 when files differ; the output is still the diff.
-				out, truncated, _ = gitCapped(ctx, root, maxDiffBytes, "diff", "--no-color", "--no-index", "--", "/dev/null", path)
+				out, truncated, _ = GitCapped(ctx, root, MaxDiffBytes, "diff", "--no-color", "--no-index", "--", "/dev/null", path)
 				err = nil
 			}
 		}
 	}
 	if err != nil {
-		return nil, err
+		return "", false, err
 	}
-	return map[string]any{"path": path, "diff": out, "truncated": truncated}, nil
+	return out, truncated, nil
 }
 
 // stagedRenameSource is the source of the staged rename (or copy) whose destination is path, or "" when there is none.
 // Rename detection pairs only files inside the pathspec, so without its source a renamed file diffs as wholly new. The
 // source is left out (path diffs alone, as before) when file.read refuses it, or when its name covers more than the
 // one file in the index (it is a folder now): a pathspec takes everything under that name into the diff.
-func (n *Node) stagedRenameSource(ctx context.Context, root, path string) string {
+func (n *Service) StagedRenameSource(ctx context.Context, root, path string) string {
 	o, err := git(ctx, root, "diff", "--cached", "-M", "--name-status", "-z")
 	if err != nil {
 		return ""
@@ -419,7 +411,7 @@ func (n *Node) stagedRenameSource(ctx context.Context, root, path string) string
 			i++
 		}
 	}
-	if from == "" || n.guardRepoPath(root, from) != nil {
+	if from == "" || n.GuardRepoPath(root, from) != nil {
 		return ""
 	}
 	names, err := git(ctx, root, "--literal-pathspecs", "diff", "--cached", "--no-renames", "--name-only", "-z", "--", from)
@@ -429,8 +421,8 @@ func (n *Node) stagedRenameSource(ctx context.Context, root, path string) string
 	return from
 }
 
-func (n *Node) gitShow(ctx context.Context, cwd, hash string) (*GitShow, error) {
-	dir, err := n.gitDir(cwd)
+func (n *Service) GitShow(ctx context.Context, cwd, hash string) (*GitShow, error) {
+	dir, err := n.GitDir(cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -483,7 +475,7 @@ func (n *Node) gitShow(ctx context.Context, cwd, hash string) (*GitShow, error) 
 	isRefused := func(p string) bool {
 		r, ok := refused[p]
 		if !ok {
-			r = n.guardRepoPath(root, p) != nil
+			r = n.GuardRepoPath(root, p) != nil
 			refused[p] = r
 		}
 		return r
@@ -519,15 +511,15 @@ func (n *Node) gitShow(ctx context.Context, cwd, hash string) (*GitShow, error) 
 			res.Files[i].Index = k
 		}
 	}
-	diff, truncated, err := gitCapped(ctx, dir, maxDiffBytes, append(show("--no-color", "--format=", hash, "--"), exclude...)...)
+	diff, truncated, err := GitCapped(ctx, dir, MaxDiffBytes, append(show("--no-color", "--format=", hash, "--"), exclude...)...)
 	if err == nil {
 		res.Diff, res.Truncated = diff, truncated
 	}
 	return res, nil
 }
 
-func (n *Node) gitLog(ctx context.Context, cwd string, skip, limit int) ([]GitCommit, error) {
-	dir, err := n.gitDir(cwd)
+func (n *Service) GitLog(ctx context.Context, cwd string, skip, limit int) ([]GitCommit, error) {
+	dir, err := n.GitDir(cwd)
 	if err != nil {
 		return nil, err
 	}

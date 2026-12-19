@@ -1,4 +1,4 @@
-package node
+package gitops
 
 import (
 	"os"
@@ -12,6 +12,42 @@ import (
 // (worktree: root itself, or a linked worktree's folder) and the branch checked out there ("" when detached). The apps
 // list machine → project (root) → worktree (labelled branch) → sessions with it (#1805).
 type gitPlace struct{ root, worktree, branch string }
+
+// Place is the exported view of a gitPlace. It has only unexported fields, so it is not an app-exported-record; build
+// it with NewPlace and read it through Root/Worktree/Branch. The node boundary and the few cross-cutting node tests
+// use this seam; the place logic itself stays here.
+type Place = gitPlace
+
+// NewPlace builds a Place from its three coordinates.
+func NewPlace(root, worktree, branch string) Place {
+	return gitPlace{root: root, worktree: worktree, branch: branch}
+}
+
+// Root is the repository's main-checkout root.
+func (p gitPlace) Root() string { return p.root }
+
+// Worktree is the working tree (the root itself or a linked worktree's folder).
+func (p gitPlace) Worktree() string { return p.worktree }
+
+// Branch is the checked-out branch ("" when detached).
+func (p gitPlace) Branch() string { return p.branch }
+
+// EqualPlace reports whether two places name the same coordinates.
+func (p gitPlace) EqualPlace(q gitPlace) bool { return p == q }
+
+// FillGitPlace records a session's project/worktree/branch from its working directory.
+func FillGitPlace(s *proto.Session) { fillGitPlace(s) }
+
+// FillCurrentGitPlace records where the agent works now.
+func FillCurrentGitPlace(s *proto.Session, currentCwd string) { fillCurrentGitPlace(s, currentCwd) }
+
+// ReadGitPlace finds the Git place of an absolute directory without running git.
+func ReadGitPlace(cwd string) Place { return readGitPlace(cwd) }
+
+// FillGitPlaceFromPeek fills a quiet row from the caches' last completed answers only.
+func FillGitPlaceFromPeek(s *proto.Session) {
+	fillGitPlaceFrom(s, (*gitPlaceCache).peek)
+}
 
 // fillGitPlace sets s's RepoRoot (unless its host already named it: Paseo, a Codex project), Worktree and Branch from
 // its working directory. Both paths are physical directories (physicalGitPlace), whichever way s names its own, and
@@ -105,12 +141,12 @@ func readGitPlace(cwd string) gitPlace {
 			case st.IsDir():
 				return gitPlace{root: dir, worktree: dir, branch: headBranch(dotGit)}
 			case st.Mode().IsRegular():
-				gitDir := pointedGitDir(dotGit, dir)
+				gitDir := PointedGitDir(dotGit, dir)
 				if gitDir == "" {
 					return gitPlace{}
 				}
 				root := dir
-				if common := commonDir(gitDir); common != "" {
+				if common := CommonDir(gitDir); common != "" {
 					root = mainCheckout(common)
 				}
 				return gitPlace{root: root, worktree: dir, branch: headBranch(gitDir)}
@@ -152,8 +188,8 @@ func physicalGitPlace(cwd string) gitPlace {
 	return p
 }
 
-// pointedGitDir reads a .git file ("gitdir: <path>", relative to the folder it is in).
-func pointedGitDir(file, dir string) string {
+// PointedGitDir reads a .git file ("gitdir: <path>", relative to the folder it is in).
+func PointedGitDir(file, dir string) string {
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return ""
@@ -169,9 +205,9 @@ func pointedGitDir(file, dir string) string {
 	return filepath.Clean(path)
 }
 
-// commonDir is a linked worktree's shared git dir (its "commondir" file, relative to gitDir); "" for a submodule or a
+// CommonDir is a linked worktree's shared git dir (its "commondir" file, relative to gitDir); "" for a submodule or a
 // main checkout, which have none.
-func commonDir(gitDir string) string {
+func CommonDir(gitDir string) string {
 	b, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
 	if err != nil {
 		return ""

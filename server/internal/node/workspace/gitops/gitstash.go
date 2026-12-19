@@ -1,4 +1,4 @@
-package node
+package gitops
 
 import (
 	"context"
@@ -20,11 +20,11 @@ import (
 var stashOIDPattern = lazyre.New(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 func staleStash() error {
-	return &rpc.Error{Code: gitCodeStashStale, Message: "The selected stash changed. Refresh the list and select it again."}
+	return &rpc.Error{Code: GitCodeStashStale, Message: "The selected stash changed. Refresh the list and select it again."}
 }
 
 func unsupportedStash() error {
-	return &rpc.Error{Code: gitCodeStashUnsupported, Message: "Safe stash removal requires Git's files reference backend, regular stash storage and no reference-transaction hook."}
+	return &rpc.Error{Code: GitCodeStashUnsupported, Message: "Safe stash removal requires Git's files reference backend, regular stash storage and no reference-transaction hook."}
 }
 
 // Git's files backend serializes reflog writes/deletes with refs/stash.lock, including
@@ -38,12 +38,12 @@ func mutateStash(ctx context.Context, root, op string, index int, oid string) er
 	if err != nil {
 		return unsupportedStash()
 	}
-	if stashRefBackend(backend) != "files" {
+	if StashRefBackend(backend) != "files" {
 		return unsupportedStash()
 	}
 	common, err := git(ctx, root, "rev-parse", "--git-common-dir")
 	if err != nil {
-		return gitRefusal("stash", "", err.Error(), err, nil)
+		return gitRefusal("stash", "", err.Error(), err)
 	}
 	// Direct files publication cannot run reference-transaction hooks. Refuse repositories
 	// that install one, rather than bypass their reference policy (including the final delete).
@@ -222,7 +222,7 @@ func mutateStash(ctx context.Context, root, op string, index int, oid string) er
 		if op == "pop" {
 			prefix = "Stash content was applied, but removal failed; refresh and inspect before retrying."
 		}
-		return &rpc.Error{Code: gitCodeFailed, Message: prefix + " " + err.Error()}
+		return &rpc.Error{Code: GitCodeFailed, Message: prefix + " " + err.Error()}
 	}
 	return nil
 }
@@ -241,20 +241,20 @@ func stashApplyRefusal(ctx context.Context, root, out, errOut string, err error)
 				}
 			}
 			if len(files) > 0 {
-				words := clipGitOutput(strings.TrimSpace(strings.TrimSpace(errOut) + "\n" + strings.TrimSpace(out)))
-				e := &rpc.Error{Code: gitCodeStashConflicted, Message: "git stash: " + words}
-				e.Data, _ = json.Marshal(map[string]any{"files": files})
+				words := ClipGitOutput(strings.TrimSpace(strings.TrimSpace(errOut) + "\n" + strings.TrimSpace(out)))
+				e := &rpc.Error{Code: GitCodeStashConflicted, Message: "git stash: " + words}
+				e.Data, _ = json.Marshal(conflictData{Files: files})
 				return e
 			}
 		}
 	}
-	return gitRefusal("stash", out, errOut, err, nil)
+	return gitRefusal("stash", out, errOut, err)
 }
 
-// stashRefBackend reads `git rev-parse --show-ref-format`. Git before 2.45 does not know the
+// StashRefBackend reads `git rev-parse --show-ref-format`. Git before 2.45 does not know the
 // option and echoes it back; those versions have only the files backend and refuse to open a
 // repository whose extensions.refStorage names another one, so the echo means files.
-func stashRefBackend(out string) string {
+func StashRefBackend(out string) string {
 	out = strings.TrimSpace(out)
 	if out == "--show-ref-format" {
 		return "files"
@@ -273,9 +273,9 @@ type stashFileLock struct {
 func lockStashFile(target string, shared int) (*stashFileLock, error) {
 	f, err := os.OpenFile(target+".lock", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
 	if err != nil {
-		code := gitCodeFailed
+		code := GitCodeFailed
 		if errors.Is(err, os.ErrExist) {
-			code = gitCodeBusy
+			code = GitCodeBusy
 		}
 		return nil, &rpc.Error{Code: code, Message: "Cannot lock stash storage: " + err.Error()}
 	}
@@ -366,7 +366,7 @@ func stashSharedPermissions(ctx context.Context, root string) (int, error) {
 		if errors.As(err, &exit) && exit.ExitCode() == 1 && out == "" {
 			return 0, nil
 		}
-		return 0, gitRefusal("config", out, errOut, err, nil)
+		return 0, gitRefusal("config", out, errOut, err)
 	}
 	entries := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
 	_, value, hasValue := strings.Cut(entries[len(entries)-1], "\n")

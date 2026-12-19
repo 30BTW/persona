@@ -1,4 +1,4 @@
-package node
+package gitops
 
 import (
 	"sync"
@@ -32,9 +32,21 @@ type gitPlaceCache struct {
 
 var gitPlaces = newGitPlaceCache(physicalGitPlace)
 
-// physicalDirs is a directory's physical path (realPath), kept in a gitPlace's root, through the same cache: a host
+// PhysicalDirs is a directory's physical path (realPath), kept in a gitPlace's root, through the same cache: a host
 // names its project's root on every list, and resolving a path can wait on a mount as reading a .git can.
 var physicalDirs = newGitPlaceCache(func(dir string) gitPlace { return gitPlace{root: realPath(dir)} })
+
+// GitPlaces and PhysicalDirs are the package's bounded place caches, exposed to the node boundary.
+var (
+	GitPlaces    = gitPlaces
+	PhysicalDirs = physicalDirs
+)
+
+// Lookup is the exported form of lookup.
+func (c *gitPlaceCache) Lookup(cwd string) Place { return c.lookup(cwd) }
+
+// Peek is the exported form of peek.
+func (c *gitPlaceCache) Peek(cwd string) Place { return c.peek(cwd) }
 
 func newGitPlaceCache(read func(string) gitPlace) *gitPlaceCache {
 	return &gitPlaceCache{entries: make(map[string]*gitPlaceEntry), read: read}

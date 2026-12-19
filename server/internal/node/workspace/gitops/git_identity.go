@@ -1,4 +1,4 @@
-package node
+package gitops
 
 import (
 	"context"
@@ -10,16 +10,16 @@ import (
 )
 
 // gitIdentity reads only local metadata. Unlike full status, it never scans changed files or commit history.
-func (n *Node) gitIdentity(ctx context.Context, cwd string) (proto.RepositoryIdentity, error) {
+func (n *Service) GitIdentity(ctx context.Context, cwd string) (proto.RepositoryIdentity, error) {
 	// Resolve symlinks before gitDir cleans dot segments so link/.. follows the real filesystem.
 	if cwd == "~" || strings.HasPrefix(cwd, "~/") {
-		cwd = n.home + strings.TrimPrefix(cwd, "~")
+		cwd = n.d.Home() + strings.TrimPrefix(cwd, "~")
 	}
 	physical, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
 		return proto.RepositoryIdentity{}, err
 	}
-	dir, err := n.gitDir(physical)
+	dir, err := n.GitDir(physical)
 	if err != nil {
 		return proto.RepositoryIdentity{}, err
 	}
@@ -44,17 +44,17 @@ func (n *Node) gitIdentity(ctx context.Context, cwd string) (proto.RepositoryIde
 		result.HeadOID = strings.TrimSpace(head)
 	}
 	if origin, err := git(ctx, result.Root, "config", "--get", "remote.origin.url"); err == nil {
-		result.Origin = canonicalGitOrigin(strings.TrimSpace(origin), result.Root)
+		result.Origin = CanonicalGitOrigin(strings.TrimSpace(origin), result.Root)
 	}
 	return result, nil
 }
 
-// canonicalGitOrigin and gitNetworkOrigin converged into node/workspace in W8-1a (#33387);
+// CanonicalGitOrigin and GitNetworkOrigin converged into node/workspace in W8-1a (#33387);
 // these shims preserve the root call surface (gitIdentity and delivery verification).
-func canonicalGitOrigin(remote, root string) string {
+func CanonicalGitOrigin(remote, root string) string {
 	return workspace.CanonicalGitOrigin(remote, root)
 }
 
-func gitNetworkOrigin(host, repository, user string) string {
+func GitNetworkOrigin(host, repository, user string) string {
 	return workspace.GitNetworkOrigin(host, repository, user)
 }

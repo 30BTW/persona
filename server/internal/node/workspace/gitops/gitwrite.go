@@ -1,4 +1,4 @@
-package node
+package gitops
 
 import (
 	"bytes"
@@ -24,91 +24,24 @@ import (
 
 // Codes a Git panel write refuses with (rpc.Error.Code; the hub answers 409 with them).
 const (
-	gitCodeNotRepo          = "git_not_repo"          // the folder is not in a Git repository
-	gitCodeDetached         = "git_detached"          // HEAD is detached: no branch to commit to or push
-	gitCodeNothingStaged    = "git_nothing_staged"    // a commit with nothing staged
-	gitCodeHook             = "git_hook_failed"       // a commit refused before it was made (a pre-commit or commit-msg hook, signing); its output is the message
-	gitCodeIdentity         = "git_identity"          // git has no user.name / user.email on that machine
-	gitCodeNoUpstream       = "git_no_upstream"       // a push of a branch with no upstream, without set_upstream
-	gitCodeNoRemote         = "git_no_remote"         // no remote to push to
-	gitCodeRejected         = "git_push_rejected"     // the remote has commits this branch does not: pull first
-	gitCodeAuth             = "git_auth"              // the remote refused the credentials, or there are none
-	gitCodeConflict         = "git_conflict"          // uncommitted changes would be overwritten (Data.files)
-	gitCodeBusy             = "git_busy"              // another git holds the repository's lock (the agent's own)
-	gitCodeNoBranch         = "git_no_branch"         // no such branch, or a new branch's name is taken or not valid
-	gitCodeStashStale       = "git_stash_stale"       // refresh and reselect: the index no longer names the selected object
-	gitCodeStashUnsupported = "git_stash_unsupported" // safe stash mutation is unavailable on this repository
-	gitCodeStashConflicted  = "git_stash_conflicted"  // an apply / pop stopped on conflicts: the content is in the tree with markers, the entry kept (Data.files)
-	gitCodeNoStash          = "git_no_stash"          // no such stash entry, or nothing to stash
-	gitCodeFailed           = "git_failed"            // anything else git refused; its words are the message
+	GitCodeNotRepo          = "git_not_repo"          // the folder is not in a Git repository
+	GitCodeDetached         = "git_detached"          // HEAD is detached: no branch to commit to or push
+	GitCodeNothingStaged    = "git_nothing_staged"    // a commit with nothing staged
+	GitCodeHook             = "git_hook_failed"       // a commit refused before it was made (a pre-commit or commit-msg hook, signing); its output is the message
+	GitCodeIdentity         = "git_identity"          // git has no user.name / user.email on that machine
+	GitCodeNoUpstream       = "git_no_upstream"       // a push of a branch with no upstream, without set_upstream
+	GitCodeNoRemote         = "git_no_remote"         // no remote to push to
+	GitCodeRejected         = "git_push_rejected"     // the remote has commits this branch does not: pull first
+	GitCodeAuth             = "git_auth"              // the remote refused the credentials, or there are none
+	GitCodeConflict         = "git_conflict"          // uncommitted changes would be overwritten (Data.files)
+	GitCodeBusy             = "git_busy"              // another git holds the repository's lock (the agent's own)
+	GitCodeNoBranch         = "git_no_branch"         // no such branch, or a new branch's name is taken or not valid
+	GitCodeStashStale       = "git_stash_stale"       // refresh and reselect: the index no longer names the selected object
+	GitCodeStashUnsupported = "git_stash_unsupported" // safe stash mutation is unavailable on this repository
+	GitCodeStashConflicted  = "git_stash_conflicted"  // an apply / pop stopped on conflicts: the content is in the tree with markers, the entry kept (Data.files)
+	GitCodeNoStash          = "git_no_stash"          // no such stash entry, or nothing to stash
+	GitCodeFailed           = "git_failed"            // anything else git refused; its words are the message
 )
-
-// gitWrite dispatches the Git panel's writes and pull request calls.
-func (n *Node) gitWrite(ctx context.Context, method string, params json.RawMessage) (any, error) {
-	var p struct {
-		Cwd         string   `json:"cwd"`
-		Paths       []string `json:"paths"`
-		Patch       string   `json:"patch"`
-		Unstage     bool     `json:"unstage"`
-		Discard     bool     `json:"discard"`
-		Message     string   `json:"message"`
-		SetUpstream bool     `json:"set_upstream"`
-		Branch      string   `json:"branch"`
-		Create      bool     `json:"create"`
-		From        string   `json:"from"`
-		Op          string   `json:"op"`
-		Index       *int     `json:"index"`
-		OID         string   `json:"oid"`
-		Untracked   bool     `json:"untracked"`
-		Title       string   `json:"title"`
-		Body        string   `json:"body"`
-		Base        string   `json:"base"`
-		Draft       bool     `json:"draft"`
-		Number      int      `json:"number"`
-		Method      string   `json:"method"`
-		Auto        bool     `json:"auto"`
-		AutoOff     bool     `json:"auto_off"`
-		Ownership   bool     `json:"ownership"`
-		URLOnly     bool     `json:"url_only"`
-		PRURL       string   `json:"pr_url"`
-	}
-	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, err
-	}
-	switch method {
-	case methodGitStage:
-		if p.Patch != "" || p.Discard {
-			return n.gitStageHunk(ctx, p.Cwd, p.Paths, p.Patch, p.Unstage, p.Discard)
-		}
-		return n.gitStage(ctx, p.Cwd, p.Paths, p.Unstage)
-	case methodGitCommit:
-		return n.gitCommit(ctx, p.Cwd, p.Message)
-	case methodGitPush:
-		return n.gitPush(ctx, p.Cwd, p.SetUpstream)
-	case methodGitBranches:
-		return n.gitBranches(ctx, p.Cwd)
-	case methodGitSwitch:
-		return n.gitSwitch(ctx, p.Cwd, p.Branch, p.Create, p.From)
-	case methodGitStash:
-		index := -1
-		if p.Index != nil {
-			index = *p.Index
-		}
-		return n.gitStash(ctx, p.Cwd, p.Op, index, p.Message, p.Untracked, p.OID)
-	case methodGitPR:
-		if p.Ownership {
-			if p.URLOnly {
-				return n.gitPRURLIdentity(ctx, p.PRURL)
-			}
-			return n.gitPROwnership(ctx, p.Cwd, p.PRURL)
-		}
-		return n.gitPR(ctx, p.Cwd)
-	case methodGitPRCreate:
-		return n.gitPRCreate(ctx, p.Cwd, p.Title, p.Body, p.Base, p.Draft)
-	default: // git.pr_merge
-		return n.gitPRMerge(ctx, p.Cwd, p.Number, p.Method, p.Auto, p.AutoOff)
-	}
-}
 
 // gitWriteLocks: one write at a time per repository (by its root), so two clicks do not race each other's index.
 var gitWriteLocks sync.Map // root → *sync.Mutex
@@ -159,57 +92,56 @@ func gitExec(ctx context.Context, dir string, timeout time.Duration, args ...str
 }
 
 // writeRepo is the repository root of cwd for a write, its write lock held until done is called.
-func (n *Node) writeRepo(ctx context.Context, cwd string) (root string, done func(), err error) {
-	dir, err := n.gitDir(cwd)
+func (n *Service) WriteRepo(ctx context.Context, cwd string) (root string, done func(), err error) {
+	dir, err := n.GitDir(cwd)
 	if err != nil {
 		return "", nil, err
 	}
 	out, err := git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return "", nil, &rpc.Error{Code: gitCodeNotRepo, Message: "not a Git repository: " + dir}
+		return "", nil, &rpc.Error{Code: GitCodeNotRepo, Message: "not a Git repository: " + dir}
 	}
 	root = strings.TrimSpace(out)
 	return root, lockRepo(root), nil
 }
 
-// gitRefusal is the rpc.Error for a write git refused: its code from what git said, its words as the message.
-func gitRefusal(sub, stdout, stderr string, err error, data map[string]any) error {
-	words := clipGitOutput(strings.TrimSpace(strings.TrimSpace(stderr) + "\n" + strings.TrimSpace(stdout)))
+// gitRefusal is the rpc.Error for a write git refused: its code from what git said, its words as the message. A
+// conflict refusal carries the files git named.
+func gitRefusal(sub, stdout, stderr string, err error) error {
+	words := ClipGitOutput(strings.TrimSpace(strings.TrimSpace(stderr) + "\n" + strings.TrimSpace(stdout)))
 	if words == "" {
 		words = err.Error()
 	}
-	code := gitCodeFailed
+	code := GitCodeFailed
+	var data []byte
 	low := strings.ToLower(stderr + "\n" + stdout)
 	switch {
 	case strings.Contains(low, "index.lock") || strings.Contains(low, "another git process"):
-		code = gitCodeBusy
+		code = GitCodeBusy
 	case strings.Contains(low, "would be overwritten") || strings.Contains(low, "conflict"):
-		code = gitCodeConflict
-		if data == nil {
-			data = map[string]any{}
-		}
+		code = GitCodeConflict
 		if files := workspace.ConflictFiles(stderr + "\n" + stdout); len(files) > 0 {
-			data["files"] = files
+			data, _ = json.Marshal(conflictData{Files: files})
 		}
 	case strings.Contains(low, "authentication failed") || strings.Contains(low, "permission denied") ||
 		strings.Contains(low, "could not read username") || strings.Contains(low, "terminal prompts disabled"):
-		code = gitCodeAuth
+		code = GitCodeAuth
 	case strings.Contains(low, "[rejected]") || strings.Contains(low, "non-fast-forward") || strings.Contains(low, "fetch first"):
-		code = gitCodeRejected
+		code = GitCodeRejected
 	case strings.Contains(low, "tell me who you are") || strings.Contains(low, "unable to auto-detect email"):
-		code = gitCodeIdentity
+		code = GitCodeIdentity
 	case sub == "commit" || strings.Contains(low, "hook"):
-		code = gitCodeHook
+		code = GitCodeHook
 	}
 	e := &rpc.Error{Code: code, Message: "git " + sub + ": " + words}
 	if len(data) > 0 {
-		e.Data, _ = json.Marshal(data)
+		e.Data = data
 	}
 	return e
 }
 
-// clipGitOutput keeps what git or a hook said readable: no control characters but newlines and tabs, the last 4 KB.
-func clipGitOutput(s string) string {
+// ClipGitOutput keeps what git or a hook said readable: no control characters but newlines and tabs, the last 4 KB.
+func ClipGitOutput(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' || r >= ' ' && r != 0x7f {
 			return r
@@ -229,24 +161,24 @@ func clipGitOutput(s string) string {
 var ansiEscape = lazyre.New(`\x1b\[[0-9;?]*[A-Za-z]`)
 
 // gitStageHunk applies a validated single-file hunk patch to stage, unstage, or discard changes.
-func (n *Node) gitStageHunk(ctx context.Context, cwd string, paths []string, patch string, unstage, discard bool) (*gitResult, error) {
+func (n *Service) GitStageHunk(ctx context.Context, cwd string, paths []string, patch string, unstage, discard bool) (*gitResult, error) {
 	if patch == "" {
-		return nil, &rpc.Error{Code: gitCodeFailed, Message: "discard requires a patch"}
+		return nil, &rpc.Error{Code: GitCodeFailed, Message: "discard requires a patch"}
 	}
-	root, done, err := n.writeRepo(ctx, cwd)
+	root, done, err := n.WriteRepo(ctx, cwd)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
-	if out, errOut, err := workspace.Apply(ctx, gitCmd, root, patch, paths, unstage, discard, func(p string) error { return n.guardRepoPath(root, p) }); err != nil {
-		return nil, gitRefusal("apply", out, errOut, err, nil)
+	if out, errOut, err := workspace.Apply(ctx, gitCmd, root, patch, paths, unstage, discard, func(p string) error { return n.GuardRepoPath(root, p) }); err != nil {
+		return nil, gitRefusal("apply", out, errOut, err)
 	}
-	return n.settled(ctx, root, &gitResult{})
+	return n.Settled(ctx, root, &gitResult{})
 }
 
 // settled is the result of a write: the repository as it is now.
-func (n *Node) settled(ctx context.Context, root string, res *gitResult) (*gitResult, error) {
-	st, err := n.gitStatus(ctx, root)
+func (n *Service) Settled(ctx context.Context, root string, res *gitResult) (*gitResult, error) {
+	st, err := n.GitStatus(ctx, root)
 	if err != nil {
 		return nil, fmt.Errorf("done, but reading the status again failed: %w", err)
 	}
@@ -255,17 +187,17 @@ func (n *Node) settled(ctx context.Context, root string, res *gitResult) (*gitRe
 }
 
 // gitStage stages paths, or takes them out of the index (unstage); the files themselves are not touched.
-func (n *Node) gitStage(ctx context.Context, cwd string, paths []string, unstage bool) (*gitResult, error) {
+func (n *Service) GitStage(ctx context.Context, cwd string, paths []string, unstage bool) (*gitResult, error) {
 	if len(paths) == 0 {
-		return nil, &rpc.Error{Code: gitCodeFailed, Message: "no paths"}
+		return nil, &rpc.Error{Code: GitCodeFailed, Message: "no paths"}
 	}
-	root, done, err := n.writeRepo(ctx, cwd)
+	root, done, err := n.WriteRepo(ctx, cwd)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
 	for _, p := range paths {
-		if err := n.guardRepoPath(root, p); err != nil {
+		if err := n.GuardRepoPath(root, p); err != nil {
 			return nil, err
 		}
 	}
@@ -277,33 +209,33 @@ func (n *Node) gitStage(ctx context.Context, cwd string, paths []string, unstage
 		}
 	}
 	if out, errOut, err := gitExec(ctx, root, 30*time.Second, args...); err != nil {
-		return nil, gitRefusal(args[0], out, errOut, err, nil)
+		return nil, gitRefusal(args[0], out, errOut, err)
 	}
-	return n.settled(ctx, root, &gitResult{})
+	return n.Settled(ctx, root, &gitResult{})
 }
 
 // gitCommit commits what is staged with message. Its hooks run (they may take a while: tests); one that refuses is
 // said with its output.
-func (n *Node) gitCommit(ctx context.Context, cwd, message string) (*gitResult, error) {
+func (n *Service) GitCommit(ctx context.Context, cwd, message string) (*gitResult, error) {
 	if strings.TrimSpace(message) == "" {
-		return nil, &rpc.Error{Code: gitCodeFailed, Message: "empty commit message"}
+		return nil, &rpc.Error{Code: GitCodeFailed, Message: "empty commit message"}
 	}
-	root, done, err := n.writeRepo(ctx, cwd)
+	root, done, err := n.WriteRepo(ctx, cwd)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
 	if _, err := git(ctx, root, "symbolic-ref", "-q", "HEAD"); err != nil {
-		return nil, &rpc.Error{Code: gitCodeDetached, Message: "HEAD is detached: switch to a branch first"}
+		return nil, &rpc.Error{Code: GitCodeDetached, Message: "HEAD is detached: switch to a branch first"}
 	}
 	if _, _, err := gitExec(ctx, root, 30*time.Second, "diff", "--cached", "--quiet"); err == nil {
-		return nil, &rpc.Error{Code: gitCodeNothingStaged, Message: "nothing is staged"}
+		return nil, &rpc.Error{Code: GitCodeNothingStaged, Message: "nothing is staged"}
 	}
 	out, errOut, err := gitExec(ctx, root, 4*time.Minute, "commit", "-q", "-m", message)
 	if err != nil {
-		return nil, gitRefusal("commit", out, errOut, err, nil)
+		return nil, gitRefusal("commit", out, errOut, err)
 	}
-	res, err := n.settled(ctx, root, &gitResult{})
+	res, err := n.Settled(ctx, root, &gitResult{})
 	if err == nil && res.Status.Head != nil {
 		h := *res.Status.Head
 		res.Commit = &h
@@ -314,15 +246,15 @@ func (n *Node) gitCommit(ctx context.Context, cwd, message string) (*gitResult, 
 // gitPush pushes the current branch to its upstream branch by an explicit refspec with no "+" (a configured forcing
 // refspec does not apply, as gitOp); setUpstream: a branch without one (a new branch) goes to origin under its own
 // name and tracks it. Never forced.
-func (n *Node) gitPush(ctx context.Context, cwd string, setUpstream bool) (*gitResult, error) {
-	root, done, err := n.writeRepo(ctx, cwd)
+func (n *Service) GitPush(ctx context.Context, cwd string, setUpstream bool) (*gitResult, error) {
+	root, done, err := n.WriteRepo(ctx, cwd)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
 	branch, err := git(ctx, root, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
-		return nil, &rpc.Error{Code: gitCodeDetached, Message: "HEAD is detached: switch to a branch first"}
+		return nil, &rpc.Error{Code: GitCodeDetached, Message: "HEAD is detached: switch to a branch first"}
 	}
 	branch = strings.TrimSpace(branch)
 	remote, _ := git(ctx, root, "config", "--get", "branch."+branch+".remote")
@@ -333,33 +265,33 @@ func (n *Node) gitPush(ctx context.Context, cwd string, setUpstream bool) (*gitR
 	case remote != "" && remote != "." && !strings.HasPrefix(remote, "-") && strings.HasPrefix(merge, "refs/heads/"):
 		args = []string{"push", "--porcelain", remote, "refs/heads/" + branch + ":" + merge}
 	case !setUpstream:
-		return nil, &rpc.Error{Code: gitCodeNoUpstream, Message: branch + " has no upstream"}
+		return nil, &rpc.Error{Code: GitCodeNoUpstream, Message: branch + " has no upstream"}
 	default:
 		remotes, _ := git(ctx, root, "remote")
 		if !slices.Contains(strings.Fields(remotes), "origin") {
-			return nil, &rpc.Error{Code: gitCodeNoRemote, Message: "no remote named origin"}
+			return nil, &rpc.Error{Code: GitCodeNoRemote, Message: "no remote named origin"}
 		}
 		args = []string{"push", "--porcelain", "--set-upstream", "origin", "refs/heads/" + branch + ":refs/heads/" + branch}
 	}
 	out, errOut, err := gitExec(ctx, root, 2*time.Minute, args...)
 	if err != nil {
-		return nil, gitRefusal("push", out, errOut, err, nil)
+		return nil, gitRefusal("push", out, errOut, err)
 	}
-	return n.settled(ctx, root, &gitResult{Output: clipGitOutput(strings.TrimSpace(out))})
+	return n.Settled(ctx, root, &gitResult{Output: ClipGitOutput(strings.TrimSpace(out))})
 }
 
 // gitBranches lists the local branches, then the remote ones without a local branch of the same name, newest first,
 // and the remote's default branch when git knows it.
-func (n *Node) gitBranches(ctx context.Context, cwd string) (map[string]any, error) {
-	dir, err := n.gitDir(cwd)
+func (n *Service) GitBranches(ctx context.Context, cwd string) (branches []GitBranch, defaultBranch string, err error) {
+	dir, err := n.GitDir(cwd)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	out, err := git(ctx, dir, "for-each-ref", "--sort=-committerdate", "--count=300",
 		"--format=%(refname)%1f%(HEAD)%1f%(upstream:short)%1f%(objectname:short)%1f%(committerdate:iso-strict)%1f%(contents:subject)%1e",
 		"refs/heads", "refs/remotes")
 	if err != nil {
-		return nil, &rpc.Error{Code: gitCodeNotRepo, Message: err.Error()}
+		return nil, "", &rpc.Error{Code: GitCodeNotRepo, Message: err.Error()}
 	}
 	var local, remote []GitBranch
 	names := map[string]bool{}
@@ -384,16 +316,16 @@ func (n *Node) gitBranches(ctx context.Context, cwd string) (map[string]any, err
 		_, name, _ := strings.Cut(b.Name, "/")
 		return names[name]
 	})
-	res := map[string]any{"branches": append(local, remote...)}
+	branches = append(local, remote...)
 	// The remote's default branch as git knows it (origin/HEAD, set by the clone or `git remote set-head`), by the name a
-	// pull request goes into: the app names it instead of "the default branch" (#7014). Left out when git doesn't know
+	// pull request goes into: the app names it instead of "the default branch" (#7014). Left empty when git doesn't know
 	// it, never guessed from the names.
 	if o, err := git(ctx, dir, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"); err == nil {
 		if _, name, ok := strings.Cut(strings.TrimSpace(o), "/"); ok && name != "" {
-			res["default"] = name
+			defaultBranch = name
 		}
 	}
-	return res, nil
+	return branches, defaultBranch, nil
 }
 
 var branchName = lazyre.New(`^[A-Za-z0-9._/-]+$`)
@@ -401,14 +333,14 @@ var branchName = lazyre.New(`^[A-Za-z0-9._/-]+$`)
 // gitSwitch switches to branch (a remote one gets a local branch tracking it), or creates it from from (empty: HEAD).
 // Uncommitted changes that the switch would overwrite are listed first and nothing is switched; the others go along,
 // as git does.
-func (n *Node) gitSwitch(ctx context.Context, cwd, branch string, create bool, from string) (*gitResult, error) {
+func (n *Service) GitSwitch(ctx context.Context, cwd, branch string, create bool, from string) (*gitResult, error) {
 	if !branchName.MatchString(branch) || strings.HasPrefix(branch, "-") || strings.Contains(branch, "..") {
-		return nil, &rpc.Error{Code: gitCodeNoBranch, Message: "not a valid branch name: " + branch}
+		return nil, &rpc.Error{Code: GitCodeNoBranch, Message: "not a valid branch name: " + branch}
 	}
 	if from != "" && (!branchName.MatchString(from) || strings.HasPrefix(from, "-")) {
-		return nil, &rpc.Error{Code: gitCodeNoBranch, Message: "not a valid branch: " + from}
+		return nil, &rpc.Error{Code: GitCodeNoBranch, Message: "not a valid branch: " + from}
 	}
-	root, done, err := n.writeRepo(ctx, cwd)
+	root, done, err := n.WriteRepo(ctx, cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -419,18 +351,18 @@ func (n *Node) gitSwitch(ctx context.Context, cwd, branch string, create bool, f
 	} else if _, err := git(ctx, root, "rev-parse", "--verify", "-q", "refs/heads/"+branch); err != nil {
 		remote, err := git(ctx, root, "for-each-ref", "--format=%(refname:short)", "refs/remotes/*/"+branch)
 		if err != nil || strings.TrimSpace(remote) == "" {
-			return nil, &rpc.Error{Code: gitCodeNoBranch, Message: "no branch " + branch}
+			return nil, &rpc.Error{Code: GitCodeNoBranch, Message: "no branch " + branch}
 		}
 		target = strings.Fields(remote)[0]
 	}
 	if _, err := git(ctx, root, "rev-parse", "--verify", "-q", target+"^{commit}"); err != nil {
-		return nil, &rpc.Error{Code: gitCodeNoBranch, Message: "no branch " + target}
+		return nil, &rpc.Error{Code: GitCodeNoBranch, Message: "no branch " + target}
 	}
 	if files, err := switchConflicts(ctx, root, target); err != nil {
 		return nil, err
 	} else if len(files) > 0 {
-		data, _ := json.Marshal(map[string]any{"files": files})
-		return nil, &rpc.Error{Code: gitCodeConflict, Data: data,
+		data, _ := json.Marshal(conflictData{Files: files})
+		return nil, &rpc.Error{Code: GitCodeConflict, Data: data,
 			Message: "uncommitted changes to " + strconv.Itoa(len(files)) + " file(s) differ on " + branch + ": commit or stash them first"}
 	}
 	args := []string{"switch", "--no-guess", branch}
@@ -444,11 +376,11 @@ func (n *Node) gitSwitch(ctx context.Context, cwd, branch string, create bool, f
 	}
 	if out, errOut, err := gitExec(ctx, root, time.Minute, args...); err != nil {
 		if create && strings.Contains(errOut, "already exists") {
-			return nil, &rpc.Error{Code: gitCodeNoBranch, Message: "a branch named " + branch + " already exists"}
+			return nil, &rpc.Error{Code: GitCodeNoBranch, Message: "a branch named " + branch + " already exists"}
 		}
-		return nil, gitRefusal("switch", out, errOut, err, nil)
+		return nil, gitRefusal("switch", out, errOut, err)
 	}
-	return n.settled(ctx, root, &gitResult{})
+	return n.Settled(ctx, root, &gitResult{})
 }
 
 // switchConflicts are the uncommitted files (staged, changed or untracked) that target has different from HEAD: a
@@ -456,7 +388,7 @@ func (n *Node) gitSwitch(ctx context.Context, cwd, branch string, create bool, f
 func switchConflicts(ctx context.Context, root, target string) ([]string, error) {
 	dirty, err := git(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
-		return nil, gitRefusal("status", "", err.Error(), err, nil)
+		return nil, gitRefusal("status", "", err.Error(), err)
 	}
 	mine := map[string]bool{}
 	recs := strings.Split(dirty, "\x00")
@@ -482,7 +414,7 @@ func switchConflicts(ctx context.Context, root, target string) ([]string, error)
 	}
 	changed, err := git(ctx, root, "diff", "--name-only", "-z", "--no-renames", head, target, "--")
 	if err != nil {
-		return nil, gitRefusal("diff", "", err.Error(), err, nil)
+		return nil, gitRefusal("diff", "", err.Error(), err)
 	}
 	var files []string
 	for _, f := range strings.Split(changed, "\x00") {
@@ -503,8 +435,8 @@ func cmpOr(a, b string) string {
 
 // gitStash: push (the uncommitted changes, untracked too when asked, with a message), list, apply, pop or drop entry
 // index and full object ID. An apply or pop that conflicts keeps the entry.
-func (n *Node) gitStash(ctx context.Context, cwd, op string, index int, message string, untracked bool, oid string) (*gitResult, error) {
-	root, done, err := n.writeRepo(ctx, cwd)
+func (n *Service) GitStash(ctx context.Context, cwd, op string, index int, message string, untracked bool, oid string) (*gitResult, error) {
+	root, done, err := n.WriteRepo(ctx, cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -543,25 +475,25 @@ func (n *Node) gitStash(ctx context.Context, cwd, op string, index int, message 
 			if err := mutateStash(ctx, root, op, index, oid); err != nil {
 				return nil, err
 			}
-			res, err := n.settled(ctx, root, &gitResult{})
+			res, err := n.Settled(ctx, root, &gitResult{})
 			if err == nil {
 				res.Stash, err = stashList(ctx, root)
 			}
 			return res, err
 		}
 	default:
-		return nil, &rpc.Error{Code: gitCodeFailed, Message: "unknown stash op " + op}
+		return nil, &rpc.Error{Code: GitCodeFailed, Message: "unknown stash op " + op}
 	}
 	out, errOut, err := gitExec(ctx, root, time.Minute, args...)
 	if err != nil && op == "apply" {
 		return nil, stashApplyRefusal(ctx, root, out, errOut, err)
 	} else if err != nil {
-		return nil, gitRefusal("stash", out, errOut, err, nil)
+		return nil, gitRefusal("stash", out, errOut, err)
 	}
 	if op == "push" && strings.Contains(out+errOut, "No local changes to save") {
-		return nil, &rpc.Error{Code: gitCodeNoStash, Message: "no local changes to save"}
+		return nil, &rpc.Error{Code: GitCodeNoStash, Message: "no local changes to save"}
 	}
-	res, err := n.settled(ctx, root, &gitResult{})
+	res, err := n.Settled(ctx, root, &gitResult{})
 	if err == nil {
 		res.Stash, err = stashList(ctx, root)
 	}
@@ -571,7 +503,7 @@ func (n *Node) gitStash(ctx context.Context, cwd, op string, index int, message 
 func stashList(ctx context.Context, root string) ([]GitStashEntry, error) {
 	out, err := git(ctx, root, "stash", "list", "--format=%gd%x1f%H%x1f%gs%x1f%cI")
 	if err != nil {
-		return nil, gitRefusal("stash", "", err.Error(), err, nil)
+		return nil, gitRefusal("stash", "", err.Error(), err)
 	}
 	list := []GitStashEntry{}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {

@@ -942,6 +942,7 @@ go server/internal/node/usagezst core
 go server/internal/node/usagezst/zsttest core
 go server/internal/node/workspace core
 go server/internal/node/workspace/deliveryrepo core
+go server/internal/node/workspace/gitops core
 go server/internal/nodeclient core
 go server/internal/nodecmd core
 go server/internal/nodecmd/commandport core

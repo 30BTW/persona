@@ -1,4 +1,4 @@
-package node
+package gitops
 
 import (
 	"bufio"
@@ -33,15 +33,15 @@ const (
 // What one answer carries of the hunks, and of one file's; a file over its share comes without its hunks (Big) and
 // is asked for on its own, which carries more. Variables for the tests.
 var (
-	reviewPage  = reviewBudget{left: 4 << 20, fileBytes: 256 << 10, fileLines: 3000}
-	reviewAlone = reviewBudget{left: 2 << 20, fileBytes: 2 << 20, fileLines: 20000}
+	ReviewPage  = reviewBudget{left: 4 << 20, fileBytes: 256 << 10, fileLines: 3000}
+	ReviewAlone = reviewBudget{left: 2 << 20, fileBytes: 2 << 20, fileLines: 20000}
 )
 
 var hunkHead = lazyre.New(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$`)
 
 func reviewErr(code, msg string) error { return &rpc.Error{Code: code, Message: msg} }
 
-func (n *Node) gitReview(ctx context.Context, p proto.GitReviewRequest) (*proto.GitReview, error) {
+func (n *Service) GitReview(ctx context.Context, p proto.GitReviewRequest) (*proto.GitReview, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	switch p.Scope {
@@ -49,7 +49,7 @@ func (n *Node) gitReview(ctx context.Context, p proto.GitReviewRequest) (*proto.
 	default:
 		return nil, reviewErr(proto.CodeBadScope, "scope is uncommitted, branch, commit, turn or session")
 	}
-	dir, err := n.gitDir(p.Cwd)
+	dir, err := n.GitDir(p.Cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +69,7 @@ func (n *Node) gitReview(ctx context.Context, p proto.GitReviewRequest) (*proto.
 			res.Head.Branch = strings.TrimSpace(b)
 		}
 	}
-	base, target, err := reviewBaseTarget(ctx, root, p, res)
+	base, target, err := n.ReviewBaseTarget(ctx, root, p, res)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +80,7 @@ func (n *Node) gitReview(ctx context.Context, p proto.GitReviewRequest) (*proto.
 	}
 	alone := len(p.Paths) > 0
 	liveCheckpoint := (p.Scope == proto.ReviewTurn || p.Scope == proto.ReviewSession) && p.Live
-	files, err := n.reviewFiles(ctx, root, base, target, liveCheckpoint, spec)
+	files, err := n.ReviewFiles(ctx, root, base, target, liveCheckpoint, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -89,16 +89,16 @@ func (n *Node) gitReview(ctx context.Context, p proto.GitReviewRequest) (*proto.
 	}
 	markGenerated(ctx, root, files)
 
-	page := reviewPage
+	page := ReviewPage
 	if alone {
-		page = reviewAlone
+		page = ReviewAlone
 	}
-	if err := n.reviewHunks(ctx, root, base, target, spec, files, &page); err != nil {
+	if err := n.ReviewHunks(ctx, root, base, target, spec, files, &page); err != nil {
 		return nil, err
 	}
 	for i := range files {
 		if target == "" && files[i].Untracked && !files[i].Refused {
-			n.untrackedHunks(root, &files[i], &page)
+			n.UntrackedHunks(root, &files[i], &page)
 		}
 	}
 	res.Files = files
@@ -116,12 +116,12 @@ func commitInfo(ctx context.Context, root, rev string) (commit, bool) {
 	return commit{f[0], f[1], f[2]}, true
 }
 
-func reviewBaseTarget(ctx context.Context, root string, p proto.GitReviewRequest, res *proto.GitReview) (string, string, error) {
+func (n *Service) ReviewBaseTarget(ctx context.Context, root string, p proto.GitReviewRequest, res *proto.GitReview) (string, string, error) {
 	switch p.Scope {
 	case proto.ReviewTurn:
-		return reviewTurn(ctx, root, p, res)
+		return n.ReviewTurn(ctx, root, p, res)
 	case proto.ReviewSession:
-		return reviewSession(ctx, root, p, res)
+		return n.ReviewSession(ctx, root, p, res)
 	case proto.ReviewBranch:
 		if strings.TrimSpace(p.Target) != "" {
 			return reviewBranchPair(ctx, root, p, res)
@@ -133,14 +133,14 @@ func reviewBaseTarget(ctx context.Context, root string, p proto.GitReviewRequest
 
 // reviewSession compares the commit before the session's first checkpoint with its latest checkpoint, or with the
 // working tree when Live is true. Explicit Base/Target hashes are supported so individual big files can be reloaded.
-func reviewSession(ctx context.Context, root string, p proto.GitReviewRequest, res *proto.GitReview) (string, string, error) {
+func (n *Service) ReviewSession(ctx context.Context, root string, p proto.GitReviewRequest, res *proto.GitReview) (string, string, error) {
 	if strings.TrimSpace(p.Session) == "" {
 		return "", "", reviewErr(proto.CodeBadScope, "session scope needs a session")
 	}
 	if p.Live && p.Target != "" {
 		return "", "", reviewErr(proto.CodeBadScope, "session scope takes a target checkpoint or live, not both")
 	}
-	refs, err := checkpointRefs(ctx, root, p.Session)
+	refs, err := n.CheckpointRefs(ctx, root, p.Session)
 	if err != nil {
 		return "", "", err
 	}
@@ -149,7 +149,7 @@ func reviewSession(ctx context.Context, root string, p proto.GitReviewRequest, r
 		return "", "", reviewErr(proto.CodeNoCheckpoint, "the session has no completed turn checkpoint yet")
 	}
 	if p.Base != "" || p.Target != "" {
-		return reviewTurn(ctx, root, p, res)
+		return n.ReviewTurn(ctx, root, p, res)
 	}
 	first, latest := refs[0], refs[len(refs)-1]
 	baseHash := ""
@@ -223,14 +223,14 @@ func reviewBranchPair(ctx context.Context, root string, p proto.GitReviewRequest
 // reviewTurn chooses the checkpoints a turn review compares. Without an explicit Target, it shows the latest completed
 // turn: the newest checkpoint against the one before it (or HEAD for the first one). Live asks for the newest
 // checkpoint against the working tree, for the turn now running.
-func reviewTurn(ctx context.Context, root string, p proto.GitReviewRequest, res *proto.GitReview) (string, string, error) {
+func (n *Service) ReviewTurn(ctx context.Context, root string, p proto.GitReviewRequest, res *proto.GitReview) (string, string, error) {
 	if strings.TrimSpace(p.Session) == "" {
 		return "", "", reviewErr(proto.CodeBadScope, "turn needs a session")
 	}
 	if p.Live && p.Target != "" {
 		return "", "", reviewErr(proto.CodeBadScope, "turn takes a target checkpoint or live, not both")
 	}
-	refs, err := checkpointRefs(ctx, root, p.Session)
+	refs, err := n.CheckpointRefs(ctx, root, p.Session)
 	if err != nil {
 		return "", "", err
 	}
@@ -387,6 +387,26 @@ func checkpointParent(ctx context.Context, root, hash string) (string, bool) {
 	return strings.TrimSpace(out), true
 }
 
+// checkpointRef is the review package's view of one checkpoint ref. The node adapter maps its own checkpointRef into
+// the exported, unexported-field CheckpointRef; this internal carrier keeps the review matching code unchanged.
+type checkpointRef struct {
+	Ref  string
+	Hash string
+	Turn int64
+}
+
+func (n *Service) CheckpointRefs(ctx context.Context, root, session string) ([]checkpointRef, error) {
+	refs, err := n.d.CheckpointRefs(ctx, root, session)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]checkpointRef, len(refs))
+	for i, r := range refs {
+		out[i] = checkpointRef{Ref: r.ref, Hash: r.hash, Turn: r.turn}
+	}
+	return out, nil
+}
+
 func checkpointBefore(refs []checkpointRef, turn int64) (checkpointRef, bool) {
 	for i := len(refs) - 1; i >= 0; i-- {
 		if refs[i].Turn < turn {
@@ -489,7 +509,7 @@ func reviewSpec(paths []string) ([]string, error) {
 
 // reviewFiles lists the files that changed (git's raw diff and its line counts) and, when target is empty, the new
 // files in the working tree, in path order, with the ones file.read refuses marked Refused.
-func (n *Node) reviewFiles(ctx context.Context, root, base, target string, liveTurn bool, spec []string) ([]proto.GitReviewFile, error) {
+func (n *Service) ReviewFiles(ctx context.Context, root, base, target string, liveTurn bool, spec []string) ([]proto.GitReviewFile, error) {
 	revs := []string{base}
 	if target != "" {
 		revs = append(revs, target)
@@ -523,7 +543,7 @@ func (n *Node) reviewFiles(ctx context.Context, root, base, target string, liveT
 	}
 	if liveTurn {
 		var err error
-		files, err = n.keepLiveUntracked(ctx, root, base, files, seen)
+		files, err = n.KeepLiveUntracked(ctx, root, base, files, seen)
 		if err != nil {
 			return nil, err
 		}
@@ -545,7 +565,7 @@ func (n *Node) reviewFiles(ctx context.Context, root, base, target string, liveT
 	isRefused := func(p string) bool {
 		r, ok := refused[p]
 		if !ok {
-			r = n.guardRepoPath(root, p) != nil
+			r = n.GuardRepoPath(root, p) != nil
 			refused[p] = r
 		}
 		return r
@@ -564,7 +584,7 @@ func (n *Node) reviewFiles(ctx context.Context, root, base, target string, liveT
 // untracked in the index is reported deleted when the next turn's working tree still has it. If the disk still has the
 // same blob, it is no change; otherwise it is a new untracked file. The path stays in seen so the later untracked scan
 // does not add it twice.
-func (n *Node) keepLiveUntracked(ctx context.Context, root, base string, files []proto.GitReviewFile, seen map[string]bool) ([]proto.GitReviewFile, error) {
+func (n *Service) KeepLiveUntracked(ctx context.Context, root, base string, files []proto.GitReviewFile, seen map[string]bool) ([]proto.GitReviewFile, error) {
 	candidates := make([]int, 0)
 	for i := range files {
 		if files[i].Status == "deleted" && !files[i].Untracked && !files[i].Refused {
@@ -609,11 +629,11 @@ func (n *Node) keepLiveUntracked(ctx context.Context, root, base string, files [
 }
 
 func sameWorkingBlob(ctx context.Context, root, base, path string, st os.FileInfo) (bool, error) {
-	blob, ok := checkpointBlob(ctx, root, base, path)
+	blob, ok := CheckpointBlob(ctx, root, base, path)
 	if !ok {
 		return false, nil
 	}
-	working, err := workingBlob(ctx, root, path, st)
+	working, err := WorkingBlob(ctx, root, path, st)
 	if err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
@@ -623,7 +643,7 @@ func sameWorkingBlob(ctx context.Context, root, base, path string, st os.FileInf
 	return blob == working, nil
 }
 
-func checkpointBlob(ctx context.Context, root, base, path string) (string, bool) {
+func CheckpointBlob(ctx context.Context, root, base, path string) (string, bool) {
 	out, err := git(ctx, root, "ls-tree", "-z", base, "--", ":(top,literal)"+path)
 	if err != nil {
 		return "", false
@@ -639,7 +659,7 @@ func checkpointBlob(ctx context.Context, root, base, path string) (string, bool)
 	return f[2], true
 }
 
-func workingBlob(ctx context.Context, root, path string, st os.FileInfo) (string, error) {
+func WorkingBlob(ctx context.Context, root, path string, st os.FileInfo) (string, error) {
 	if st.Mode()&os.ModeSymlink != 0 {
 		target, err := os.Readlink(filepath.Join(root, filepath.FromSlash(path)))
 		if err != nil {
@@ -738,10 +758,18 @@ type reviewBudget struct {
 	fileBytes, fileLines int
 }
 
+// ReviewBudget is the exported alias for the page budget, so node tests can swap ReviewPage through NewReviewBudget.
+type ReviewBudget = reviewBudget
+
+// NewReviewBudget builds a page budget for tests and the node boundary.
+func NewReviewBudget(left, fileBytes, fileLines int) ReviewBudget {
+	return reviewBudget{left: left, fileBytes: fileBytes, fileLines: fileLines}
+}
+
 // reviewHunks reads the patch of the files Git knows (all but the refused ones) into their hunks. The patch has them
 // in the raw diff's order, a "diff --git" section each; a file over its share, and every file once the page is full,
 // comes without them (Big).
-func (n *Node) reviewHunks(ctx context.Context, root, base, target string, spec []string, files []proto.GitReviewFile, page *reviewBudget) error {
+func (n *Service) ReviewHunks(ctx context.Context, root, base, target string, spec []string, files []proto.GitReviewFile, page *reviewBudget) error {
 	var order []*proto.GitReviewFile // the files the patch has, in its order
 	var exclude []string
 	for i := range files {
@@ -797,7 +825,7 @@ func (n *Node) reviewHunks(ctx context.Context, root, base, target string, spec 
 			break
 		}
 		line = strings.TrimSuffix(line, "\n")
-		if strings.HasPrefix(line, "diff --git ") && cur != nil && cur.Status == "type_changed" && headerNames(line, cur.Path) {
+		if strings.HasPrefix(line, "diff --git ") && cur != nil && cur.Status == "type_changed" && HeaderNames(line, cur.Path) {
 			// a type change (file to symlink or back) comes as a deletion and then a creation of the same path: the
 			// second section is the same file's, and its share keeps counting both
 			inHunk = false
@@ -807,7 +835,7 @@ func (n *Node) reviewHunks(ctx context.Context, root, base, target string, spec 
 			}
 			at++
 			inHunk, bytes, lines = false, 0, 0
-			if at >= len(order) || !headerNames(line, order[at].Path) {
+			if at >= len(order) || !HeaderNames(line, order[at].Path) {
 				// not the file expected (it changed between the two commands): the rest are asked for on their own
 				for _, f := range order[min(at, len(order)):] {
 					f.Big, f.Hunks = !f.Binary, nil
@@ -854,7 +882,7 @@ func (page *reviewBudget) line(f *proto.GitReviewFile, line string, inHunk *bool
 	if m := hunkHead.FindStringSubmatch(line); m != nil {
 		*inHunk = true
 		if !f.Big {
-			f.Hunks = append(f.Hunks, proto.GitHunk{Header: m[5], OldStart: hunkStart(m[1], m[2]), NewStart: hunkStart(m[3], m[4]), Lines: []string{}})
+			f.Hunks = append(f.Hunks, proto.GitHunk{Header: m[5], OldStart: HunkStart(m[1], m[2]), NewStart: HunkStart(m[3], m[4]), Lines: []string{}})
 		}
 		return true
 	}
@@ -884,9 +912,9 @@ func (page *reviewBudget) line(f *proto.GitReviewFile, line string, inHunk *bool
 	return true
 }
 
-// hunkStart is where a side of a hunk starts: the line the header names, or the one after it when the side has no
+// HunkStart is where a side of a hunk starts: the line the header names, or the one after it when the side has no
 // lines ("-a,0": after line a).
-func hunkStart(start, count string) int {
+func HunkStart(start, count string) int {
 	s, _ := strconv.Atoi(start)
 	if count == "0" {
 		return s + 1
@@ -894,13 +922,13 @@ func hunkStart(start, count string) int {
 	return s
 }
 
-// headerNames says whether a "diff --git a/… b/…" line is the file at path (its new side), quoted or not.
-func headerNames(line, path string) bool {
-	return strings.HasSuffix(line, " b/"+path) || strings.HasSuffix(line, ` "b/`+gitQuote(path)+`"`)
+// HeaderNames says whether a "diff --git a/… b/…" line is the file at path (its new side), quoted or not.
+func HeaderNames(line, path string) bool {
+	return strings.HasSuffix(line, " b/"+path) || strings.HasSuffix(line, ` "b/`+GitQuote(path)+`"`)
 }
 
-// gitQuote is how Git writes a path with odd characters in a header (core.quotepath off: bytes over 0x7f as they are).
-func gitQuote(p string) string {
+// GitQuote is how Git writes a path with odd characters in a header (core.quotepath off: bytes over 0x7f as they are).
+func GitQuote(p string) string {
 	var b strings.Builder
 	for i := 0; i < len(p); i++ {
 		c := p[i]
@@ -935,7 +963,7 @@ func gitQuote(p string) string {
 
 // untrackedHunks is a new file Git does not know yet as one hunk of added lines (what `git diff --no-index` would
 // show); a link's is where it points, as Git stores it.
-func (n *Node) untrackedHunks(root string, f *proto.GitReviewFile, page *reviewBudget) {
+func (n *Service) UntrackedHunks(root string, f *proto.GitReviewFile, page *reviewBudget) {
 	full := filepath.Join(root, filepath.FromSlash(f.Path))
 	st, err := os.Lstat(full)
 	if err != nil {

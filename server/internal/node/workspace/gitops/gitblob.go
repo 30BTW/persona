@@ -1,8 +1,10 @@
-package node
+package gitops
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +32,7 @@ var blobRev = lazyre.New(`^(HEAD|INDEX|[0-9a-f]{4,64}\^?)$`)
 // the web compares a changed PDF / docx / pptx / picture with the version before (docs/protocol/protocol.md "File preview").
 // path is relative to the repository's root, as git/status and git/show give it. A version where the file does not
 // exist (added, deleted) answers Missing.
-func (n *Node) gitBlob(ctx context.Context, p proto.GitBlobRequest) (*proto.GitBlob, error) {
+func (n *Service) GitBlob(ctx context.Context, p proto.GitBlobRequest) (*proto.GitBlob, error) {
 	if !blobRev.MatchString(p.Rev) {
 		return nil, fmt.Errorf("bad revision")
 	}
@@ -38,7 +40,7 @@ func (n *Node) gitBlob(ctx context.Context, p proto.GitBlobRequest) (*proto.GitB
 	if path == "." || path == "" || strings.HasPrefix(path, "../") || strings.HasPrefix(path, "/") || strings.HasPrefix(path, "-") {
 		return nil, fmt.Errorf("bad path")
 	}
-	dir, err := n.gitDir(p.Cwd)
+	dir, err := n.GitDir(p.Cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +49,7 @@ func (n *Node) gitBlob(ctx context.Context, p proto.GitBlobRequest) (*proto.GitB
 		return nil, fmt.Errorf("not a git repository")
 	}
 	root = strings.TrimSpace(root)
-	if err := n.guardRepoPath(root, path); err != nil { // its versions are the file's content
+	if err := n.GuardRepoPath(root, path); err != nil { // its versions are the file's content
 		return nil, err
 	}
 	spec := p.Rev + ":" + path
@@ -84,10 +86,40 @@ func (n *Node) gitBlob(ctx context.Context, p proto.GitBlobRequest) (*proto.GitB
 		if err != nil {
 			return nil, err
 		}
-		return nil, writeAtomic(out, strings.NewReader(data))
+		return nil, localpath.WriteAtomic(out, strings.NewReader(data))
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &proto.GitBlob{Path: out, Size: n64}, nil
+}
+
+// Blob cache retention mirrors the node conversion cache: copies not used for a week are pruned, and a hit refreshes
+// the mtime once it is an hour old so an actively compared blob is never removed.
+const (
+	blobKeep       = 7 * 24 * time.Hour
+	blobTouchAfter = time.Hour
+)
+
+// usedCached marks a cached copy as used and answers whether it is still there. A copy whose time cannot be set is
+// still handed out.
+func usedCached(path string, info os.FileInfo) bool {
+	if time.Since(info.ModTime()) < blobTouchAfter {
+		return true
+	}
+	now := time.Now()
+	return !errors.Is(os.Chtimes(path, now, now), fs.ErrNotExist)
+}
+
+// pruneConverted removes copies older than blobKeep.
+func pruneConverted(dir string) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > blobKeep {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }

@@ -1,7 +1,9 @@
-package node
+package gitops
 
 import (
 	"fmt"
+	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -88,5 +90,38 @@ func TestGitPlaceCacheBoundsCompletedEntries(t *testing.T) {
 	}
 	if len(c.entries) != gitPlaceLimit {
 		t.Fatalf("entries: %d", len(c.entries))
+	}
+}
+
+func TestGitPlaceCacheRecoversFromPanicWithoutLeakingSlot(t *testing.T) {
+	entered := make(chan string, gitPlaceReaders+2)
+	c := newGitPlaceCache(func(cwd string) gitPlace {
+		entered <- cwd
+		if strings.HasPrefix(cwd, "/abort-") {
+			runtime.Goexit()
+		}
+		return gitPlace{branch: "main"}
+	})
+	for i := range gitPlaceReaders {
+		key := fmt.Sprintf("/abort-%d", i)
+		c.lookup(key)
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			t.Fatal("reader did not start")
+		}
+		c.mu.Lock()
+		pending := c.entries[key].pending
+		c.mu.Unlock()
+		if pending != nil {
+			select {
+			case <-pending:
+			case <-time.After(200 * time.Millisecond):
+				t.Fatalf("aborted lookup %s leaked pending entry and reader slot", key)
+			}
+		}
+	}
+	if got := awaitGitPlace(t, c, "/healthy"); got.branch != "main" {
+		t.Fatalf("healthy lookup = %+v, want branch main", got)
 	}
 }

@@ -1,4 +1,4 @@
-package node
+package gitops
 
 import (
 	"context"
@@ -12,41 +12,65 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
+// OwnershipPR is the four identity fields the ownership responses nest under "pr".
+type ownershipPR struct {
+	URL    string
+	Author string
+	Head   string
+	OID    string
+}
+
+// PROwnership is the verified checkout/PR ownership result. It is an unexported DTO with exported fields so the
+// package adds no app-exported-record; the node boundary maps it to the wire map.
+type proOwnership struct {
+	Branch  string
+	HeadOID string
+	Viewer  string
+	PR      ownershipPR
+}
+
+// URLIdentity is the verified identity of an explicitly named PR URL.
+type urlIdentity struct {
+	URLVerified bool
+	Viewer      string
+	PR          ownershipPR
+}
+
 // Ownership reads the actual checkout and the node's signed-in GitHub identity,
 // not an agent's report or the PR URL it happened to mention.
-func (n *Node) gitPROwnership(ctx context.Context, cwd string, requested string) (map[string]any, error) {
+func (n *Service) GitPROwnership(ctx context.Context, cwd string, requested string) (proOwnership, error) {
 	explicit := requested != ""
 	selector := ""
 	if explicit {
 		_, link, err := parseGitPROwnershipURL(requested)
 		if err != nil {
-			return nil, err
+			return proOwnership{}, err
 		}
 		selector = link.CanonicalURL
 	}
-	dir, err := n.gitDir(cwd)
+	dir, err := n.GitDir(cwd)
 	if err != nil {
-		return nil, err
+		return proOwnership{}, err
 	}
 	branch, err := gitPRBranch(ctx, dir)
 	if err != nil {
-		return nil, err
+		return proOwnership{}, err
 	}
 	head, err := git(ctx, dir, "rev-parse", "HEAD")
 	if err != nil {
-		return nil, err
+		return proOwnership{}, err
 	}
 	if !explicit {
 		selector = branch
 	}
 	var raw []byte
 	if explicit {
-		raw, err = ghRun(ctx, dir, 15*time.Second, "pr", "view", selector, "--json", "url,author,headRefName,headRefOid,headRepository,headRepositoryOwner")
+		raw, err = n.GhRun(ctx, dir, 15*time.Second, "pr", "view", selector, "--json", "url,author,headRefName,headRefOid,headRepository,headRepositoryOwner")
 	} else {
-		raw, err = ghBranchPR(ctx, dir, selector, "url,author,headRefName,headRefOid,headRepository,headRepositoryOwner")
+		raw, err = n.GhBranchPR(ctx, dir, selector, "url,author,headRefName,headRefOid,headRepository,headRepositoryOwner")
 	}
 	if err != nil {
-		return nil, err
+		return proOwnership{}, err
 	}
 
 	var pr struct {
@@ -64,19 +88,19 @@ func (n *Node) gitPROwnership(ctx context.Context, cwd string, requested string)
 		} `json:"headRepositoryOwner"`
 	}
 	if err := json.Unmarshal(raw, &pr); err != nil {
-		return nil, err
+		return proOwnership{}, err
 	}
 	address, err := url.Parse(pr.URL)
 	if err != nil || address.Hostname() == "" {
-		return nil, fmt.Errorf("GitHub did not return a valid PR URL")
+		return proOwnership{}, fmt.Errorf("GitHub did not return a valid PR URL")
 	}
 	if explicit && !strings.EqualFold(pr.URL, selector) {
-		return nil, fmt.Errorf("GitHub returned a different pull request")
+		return proOwnership{}, fmt.Errorf("GitHub returned a different pull request")
 	}
 	if explicit || pr.HeadRepository.Name != "" {
 		names, e := git(ctx, dir, "remote")
 		if e != nil {
-			return nil, e
+			return proOwnership{}, e
 		}
 		matches := false
 		for _, name := range strings.Fields(names) {
@@ -90,16 +114,16 @@ func (n *Node) gitPROwnership(ctx context.Context, cwd string, requested string)
 			}
 		}
 		if !matches {
-			return nil, fmt.Errorf("pull request head repository does not match a checkout remote")
+			return proOwnership{}, fmt.Errorf("pull request head repository does not match a checkout remote")
 		}
 	}
-	viewer, err := ghRun(ctx, dir, 15*time.Second, "api", "user", "--hostname", address.Hostname(), "--jq", ".login")
+	viewer, err := n.GhRun(ctx, dir, 15*time.Second, "api", "user", "--hostname", address.Hostname(), "--jq", ".login")
 	if err != nil {
-		return nil, err
+		return proOwnership{}, err
 	}
-	return map[string]any{
-		"branch": branch, "head_oid": strings.TrimSpace(head), "viewer": strings.TrimSpace(string(viewer)),
-		"pr": map[string]string{"url": pr.URL, "author": pr.Author.Login, "head": pr.Head, "head_oid": pr.OID},
+	return proOwnership{
+		Branch: branch, HeadOID: strings.TrimSpace(head), Viewer: strings.TrimSpace(string(viewer)),
+		PR: ownershipPR{URL: pr.URL, Author: pr.Author.Login, Head: pr.Head, OID: pr.OID},
 	}, nil
 }
 
@@ -114,18 +138,18 @@ func parseGitPROwnershipURL(raw string) (repositorywire.Identity, repositorywire
 // Explicit delivery names a review, not the Agent's current checkout. Only the
 // authenticated author's review is proven here; automatic discovery still uses
 // gitPROwnership and its checkout/push guards.
-func (n *Node) gitPRURLIdentity(ctx context.Context, requested string) (map[string]any, error) {
+func (n *Service) GitPRURLIdentity(ctx context.Context, requested string) (urlIdentity, error) {
 	id, link, err := parseGitPROwnershipURL(requested)
 	if err != nil {
-		return nil, err
+		return urlIdentity{}, err
 	}
 	instance, err := url.Parse(id.InstanceURL)
 	if err != nil || instance.Hostname() == "" {
-		return nil, fmt.Errorf("invalid GitHub instance URL")
+		return urlIdentity{}, fmt.Errorf("invalid GitHub instance URL")
 	}
-	raw, err := ghRun(ctx, n.home, 15*time.Second, "pr", "view", link.CanonicalURL, "--json", "url,author,headRefName,headRefOid,headRepository,headRepositoryOwner")
+	raw, err := n.GhRun(ctx, n.d.Home(), 15*time.Second, "pr", "view", link.CanonicalURL, "--json", "url,author,headRefName,headRefOid,headRepository,headRepositoryOwner")
 	if err != nil {
-		return nil, err
+		return urlIdentity{}, err
 	}
 	var pr struct {
 		URL    string `json:"url"`
@@ -142,18 +166,19 @@ func (n *Node) gitPRURLIdentity(ctx context.Context, requested string) (map[stri
 		} `json:"headRepositoryOwner"`
 	}
 	if err := json.Unmarshal(raw, &pr); err != nil {
-		return nil, err
+		return urlIdentity{}, err
 	}
 	if !strings.EqualFold(pr.URL, link.CanonicalURL) || pr.Head == "" || pr.OID == "" || pr.Repository.Name == "" || pr.Owner.Login == "" {
-		return nil, fmt.Errorf("GitHub did not return the requested pull request's complete identity")
+		return urlIdentity{}, fmt.Errorf("GitHub did not return the requested pull request's complete identity")
 	}
-	viewer, err := ghRun(ctx, n.home, 15*time.Second, "api", "user", "--hostname", instance.Hostname(), "--jq", ".login")
+	viewer, err := n.GhRun(ctx, n.d.Home(), 15*time.Second, "api", "user", "--hostname", instance.Hostname(), "--jq", ".login")
 	if err != nil {
-		return nil, err
+		return urlIdentity{}, err
 	}
 	login := strings.TrimSpace(string(viewer))
 	if login == "" || !strings.EqualFold(pr.Author.Login, login) {
-		return nil, fmt.Errorf("pull request was not authored by the signed-in user")
+		return urlIdentity{}, fmt.Errorf("pull request was not authored by the signed-in user")
 	}
-	return map[string]any{"url_verified": true, "viewer": login, "pr": map[string]string{"url": pr.URL, "author": pr.Author.Login, "head": pr.Head, "head_oid": pr.OID}}, nil
+	return urlIdentity{URLVerified: true, Viewer: login,
+		PR: ownershipPR{URL: pr.URL, Author: pr.Author.Login, Head: pr.Head, OID: pr.OID}}, nil
 }
