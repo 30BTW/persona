@@ -44,6 +44,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/sessionlist"
+	"github.com/nwverse/persona/server/internal/telemetry"
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -744,6 +745,7 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 			}
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		telemetry.ItemsRead(r.Context(), "user_inputs", sessioncache.AnswerNotCacheable.String())
 		writeJSON(w, index)
 		return
 	}
@@ -753,21 +755,8 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 		m.conversationDeleted(sid) || listed && row.IsDeleted(), row.Rev)
 	key := sessioncache.NewKey(m.cfg.ID, sid)
 	cacheQuery := sessioncache.QueryFrom(q)
-	var res sessioncache.Page
-	fromCache := false
-	if !strict && !userInputs {
-		if !m.reachable() {
-			if p, ok := h.sessionCache.Stale(key, session, cacheQuery); ok {
-				res, fromCache = p, true
-			}
-		}
-		if !fromCache {
-			if p, ok := h.sessionCache.Lookup(key, session, cacheQuery); ok {
-				res, fromCache = p, true
-			}
-		}
-	}
-	if !fromCache {
+	res, cached := h.sessionCache.Answer(key, session, cacheQuery, !m.reachable())
+	if !cached.Served() {
 		// Mint the read fence before the remote call: a clear/rewind/delete or structural switch landing while
 		// the call is in flight invalidates this ticket, so the late answer cannot overwrite the newer state and
 		// the offline fallback cannot serve the cleared tail.
@@ -802,6 +791,7 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 	if q.Get("lazy_images") == "1" {
 		res.SetItems(proto.WithoutImageData(res.Items()))
 	}
+	telemetry.ItemsRead(r.Context(), cacheQuery.Kind(), cached.String())
 	writeItemsJSON(w, res)
 }
 

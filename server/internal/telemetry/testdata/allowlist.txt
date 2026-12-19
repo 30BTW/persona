@@ -17,6 +17,8 @@ persona.client.platform enum android|harmony|ios|macos|unknown|visionos|watchos|
 persona.extension.id token
 persona.extension.method route
 persona.extension.outcome enum error|ok
+persona.items.cache enum absent|assistant|hit|images|not_cacheable|range|rev|stale
+persona.items.read enum after|before|before_clear|fold_range|latest|navigation|strict|user_inputs
 persona.node.machine id
 persona.node.route enum assistant|codex_app|desktop_app|outside|runtime|terminal
 persona.node.t.agent_resolved int

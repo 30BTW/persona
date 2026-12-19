@@ -260,6 +260,12 @@ var (
 	keyBusKind      = listed(key{name: "persona.bus.kind", kind: kindEnum, values: []string{"event", "method", "reply"}})
 	keyBusName      = listed(key{name: "persona.bus.name", kind: kindToken})
 
+	// A session items read's request span only (ItemsRead): which read it is and how the hub's cache answered it.
+	keyItemsRead = listed(key{name: "persona.items.read", kind: kindEnum, values: []string{"after", "before",
+		"before_clear", "fold_range", "latest", "navigation", "strict", "user_inputs"}})
+	keyItemsCache = listed(key{name: "persona.items.cache", kind: kindEnum, values: []string{"absent", "assistant",
+		"hit", "images", "not_cacheable", "range", "rev", "stale"}})
+
 	trafficKeys = []key{keyRoute, keyStatus, keyPlatform, keyEvent, keyAction}
 	busKeys     = []key{keyBusDirection, keyBusKind, keyBusName}
 
