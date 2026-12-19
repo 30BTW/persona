@@ -6,7 +6,7 @@ package extwire
 // user about an Agent's turn needs them to say "it will go on by itself" rather than "it stopped". Changing them (the
 // PUT) stays with full credentials, as the push switches' PUTs do beside their GETs under notify.
 // GET /api/v1/ws opens to the same scope a scoped device holds for it (httpauth.DeviceScope); an extension's socket is
-// projected to its own manager's visible conversations and events (hub/extension_socket.go), never the owner's stream.
+// projected to its own manager's visible conversations and events (hub/extterminal/extsocket), never the owner's stream.
 func init() {
 	addRouteScopes(map[string]string{
 		"GET /api/v1/agents/accounts/{source}/{accountId}/avatar": ScopeAgentsRead,

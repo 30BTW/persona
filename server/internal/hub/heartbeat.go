@@ -245,7 +245,7 @@ func (c *client) writeWS(ctx context.Context, conn wsWriter, keepAlive func(hear
 				continue
 			}
 		} else if c.role == roleExtension {
-			if b = c.extensionSocketFrame(b); b == nil {
+			if b = c.extSocket.Frame(b); b == nil {
 				continue
 			}
 		} else if c.role == roleReadOnly {
