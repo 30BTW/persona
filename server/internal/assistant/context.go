@@ -77,6 +77,9 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 			if track != "" {
 				text = s.spaceContext(ctx, track, p.SessionID)
 				if text != "" {
+					if anchor := s.anchorContext(ctx, track); anchor != "" {
+						text = appendSnapshotSection(text, anchor)
+					}
 					text = s.withStandingMemoryWith(ctx, p.MachineID, p.SessionID, text, dedup)
 					text = appendSnapshotSection(text, s.entityMemorySectionWith(ctx, p.MachineID, p.SessionID, p.Query, dedup))
 					text = appendSnapshotSection(text, s.topics().Section(ctx, p.MachineID, p.SessionID, track))

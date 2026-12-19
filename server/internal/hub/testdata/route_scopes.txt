@@ -92,6 +92,7 @@ spaces               DELETE /api/v1/assistant/spaces/{slug}/supervisor
 -                    DELETE /api/v1/assistant/tasks/{id}
 -                    DELETE /api/v1/assistant/tasks/{id}/skip-next
 -                    DELETE /api/v1/assistant/tasks/{id}/start-grant
+-                    DELETE /api/v1/assistant/tracks/{slug}/anchors/{id}
 -                    DELETE /api/v1/assistant/watches/{id}
 -                    DELETE /api/v1/auth/readonly-sessions
 -                    DELETE /api/v1/auth/readonly-sessions/{id}
@@ -346,6 +347,7 @@ assistant.start_defaults GET /api/v1/assistant/start-defaults
 spaces               GET /api/v1/assistant/track-kinds
 spaces               GET /api/v1/assistant/tracks
 spaces               GET /api/v1/assistant/tracks/launchers
+-                    GET /api/v1/assistant/tracks/{slug}/anchors
 spaces               GET /api/v1/assistant/tracks/{slug}/conversations
 spaces               GET /api/v1/assistant/tracks/{slug}/conversations/{id}/messages
 spaces               GET /api/v1/assistant/tracks/{slug}/space-md
@@ -1425,6 +1427,7 @@ assistant.start_defaults PUT /api/v1/assistant/start-defaults
 -                    PUT /api/v1/assistant/tool-visibility
 -                    PUT /api/v1/assistant/track-kinds/{slug}
 spaces               PUT /api/v1/assistant/tracks/{slug}
+-                    PUT /api/v1/assistant/tracks/{slug}/anchors/{id}
 spaces               PUT /api/v1/assistant/tracks/{slug}/space-md
 -                    PUT /api/v1/assistant/urgent-call
 -                    PUT /api/v1/bots/feishu
