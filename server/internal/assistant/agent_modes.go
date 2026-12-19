@@ -1,16 +1,15 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentwait"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -29,57 +28,15 @@ import (
 //   - permission_mode changes flow through DeviceSessionModes, which attaches AssistantModeActor and records the change
 //     in session_mode_changes (#10297).
 
-const (
-	// agentModesWait matches the hub's 90-second /modes deadline (hub/ultracode.go).
-	agentModesWait          = 90 * time.Second
-	agentModesMaxInputBytes = 16 << 10
-	agentModesMaxModelLen   = 200
-)
+const agentModesWait = 90 * time.Second
 
 type agentModesArgs struct {
-	Machine        string `json:"machine"`
-	SessionID      string `json:"session_id"`
-	Model          string `json:"model"`
-	Effort         string `json:"effort"`
-	PermissionMode string `json:"permission_mode"`
+	Machine, SessionID, Model, Effort, PermissionMode string
 }
 
 func decodeAgentModesArgs(args json.RawMessage) (agentModesArgs, error) {
-	var a agentModesArgs
-	if len(args) > agentModesMaxInputBytes {
-		return a, fmt.Errorf("arguments exceed %d bytes", agentModesMaxInputBytes)
-	}
-	dec := json.NewDecoder(bytes.NewReader(args))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&a); err != nil {
-		return a, fmt.Errorf("arguments: %w", err)
-	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return a, errors.New("arguments: exactly one JSON object is required")
-	}
-	a.Machine = strings.TrimSpace(a.Machine)
-	a.SessionID = strings.TrimSpace(a.SessionID)
-	a.Model = strings.TrimSpace(a.Model)
-	a.Effort = strings.TrimSpace(a.Effort)
-	a.PermissionMode = strings.TrimSpace(a.PermissionMode)
-	if a.Model == "" && a.Effort == "" && a.PermissionMode == "" {
-		return a, errors.New("at least one of model, effort, or permission_mode is required")
-	}
-	if a.Model != "" {
-		if len(a.Model) > agentModesMaxModelLen {
-			return a, fmt.Errorf("model exceeds %d bytes", agentModesMaxModelLen)
-		}
-		if strings.ContainsFunc(a.Model, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-			return a, errors.New("model cannot contain control characters")
-		}
-	}
-	if a.Effort != "" && a.Effort != "auto" && !slices.Contains(proto.CodexEffortLevels, a.Effort) {
-		return a, fmt.Errorf("invalid effort %q", a.Effort)
-	}
-	if a.PermissionMode != "" && !slices.Contains(proto.PermissionModes, a.PermissionMode) {
-		return a, fmt.Errorf("invalid permission_mode %q", a.PermissionMode)
-	}
-	return a, nil
+	m, sid, model, effort, perm, err := agentwait.DecodeAgentModesArgs(args)
+	return agentModesArgs{Machine: m, SessionID: sid, Model: model, Effort: effort, PermissionMode: perm}, err
 }
 
 func (s *Service) toolAgentModes(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
@@ -242,43 +199,9 @@ func (s *Service) isReadonlyTaskSession(ctx context.Context, machine, sid string
 	return false, nil
 }
 
-// modesCapabilityRefusal rejects changes that the session's advertised Capabilities explicitly forbid. Nil capability
-// pointers (older nodes) fall through to the node's own session.modes validation.
+// modesCapabilityRefusal rejects changes that the session's advertised Capabilities explicitly forbid.
 func modesCapabilityRefusal(c proto.Session, machineName, model, effort, perm string) error {
-	caps := c.Capabilities
-	if caps == nil {
-		return nil
-	}
-	label := agentLabel(c)
-	withReason := func(msg string) error {
-		if r := strings.TrimSpace(c.ReadOnlyReason); r != "" {
-			return fmt.Errorf("%s (%s). Nothing changed", msg, r)
-		}
-		return fmt.Errorf("%s. Nothing changed", msg)
-	}
-	if perm != "" {
-		if caps.PermissionModes != 0 {
-			if !caps.PermissionModes.Has(perm) {
-				return fmt.Errorf("%s on %s does not support permission_mode %q (supported: %s). Nothing changed",
-					label, machineName, perm, strings.Join(caps.PermissionModes.List(), ", "))
-			}
-		} else if caps.Modes != nil && !*caps.Modes {
-			return withReason(fmt.Sprintf("%s on %s does not support changing permission_mode via session.modes", label, machineName))
-		}
-	}
-	if model != "" && caps.Model != nil && !*caps.Model {
-		return withReason(fmt.Sprintf("%s on %s does not support changing model via session.modes", label, machineName))
-	}
-	if effort != "" {
-		if len(c.Efforts) > 0 && effort != "auto" && !slices.Contains(c.Efforts, effort) {
-			return fmt.Errorf("%s on %s does not support effort %q (supported: %s). Nothing changed",
-				label, machineName, effort, strings.Join(c.Efforts, ", "))
-		}
-		if caps.Modes != nil && !*caps.Modes && len(c.Efforts) == 0 && (caps.Model == nil || !*caps.Model) {
-			return withReason(fmt.Sprintf("%s on %s does not support changing effort via session.modes", label, machineName))
-		}
-	}
-	return nil
+	return agentwait.ModesCapabilityRefusal(c, agentLabel(c), machineName, model, effort, perm)
 }
 
 func (s *Service) confirmAgentPermissionMode(ctx context.Context, machine, self string, am Device, c proto.Session, fromMode, toMode, changes string, input json.RawMessage) (string, bool, error) {
@@ -323,32 +246,9 @@ func (s *Service) confirmAgentPermissionMode(ctx context.Context, machine, self 
 }
 
 func marshalAgentModesProposal(machineID, sessionID, fromPerm, model, effort, perm string) (json.RawMessage, error) {
-	p := map[string]string{"machine": machineID, "session_id": sessionID}
-	for _, kv := range [][2]string{{"model", model}, {"effort", effort}, {"permission_mode", perm}} {
-		if kv[1] != "" {
-			p[kv[0]] = kv[1]
-		}
-	}
-	if perm != "" && fromPerm != "" {
-		p["from_permission_mode"] = fromPerm
-	}
-	return json.Marshal(p)
+	return agentwait.MarshalAgentModesProposal(machineID, sessionID, fromPerm, model, effort, perm)
 }
 
 func formatAgentModesChanges(fromPerm, model, effort, perm string) string {
-	var parts []string
-	if model != "" {
-		parts = append(parts, "model="+model)
-	}
-	if effort != "" {
-		parts = append(parts, "effort="+effort)
-	}
-	if perm != "" {
-		if fromPerm != "" {
-			parts = append(parts, fmt.Sprintf("permission_mode=%s→%s", fromPerm, perm))
-		} else {
-			parts = append(parts, "permission_mode="+perm)
-		}
-	}
-	return strings.Join(parts, ", ")
+	return agentwait.FormatAgentModesChanges(fromPerm, model, effort, perm)
 }
