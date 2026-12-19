@@ -590,6 +590,18 @@ func TestEveryExtensionRouteIsBounded(t *testing.T) {
 		}
 	}
 }
-func init()                                                { xt.Use(newTestHub, newHubServer, tokenDo, extTokensOf, (*fakeExt).issue) }
+func init() { xt.Use(newExtensionSocketHub, newHubServer, tokenDo, extTokensOf, (*fakeExt).issue) }
+
+// newExtensionSocketHub is newTestHub with one computer, mac, owning session conv, so an extension's live-call report
+// names its own manager's machine and session.
+func newExtensionSocketHub(t *testing.T) *Hub {
+	t.Helper()
+	h := newTestHub(t)
+	m := newMachine(h, MachineConfig{ID: "mac", Name: "mac", Kind: "local"})
+	m.sessions = []proto.Session{{MachineID: "mac", SessionID: "conv"}}
+	h.machines, h.byID["mac"] = []*Machine{m}, m
+	return h
+}
+
 func TestExtensionLiveCallsReportScope(t *testing.T)       { xt.ReportScope(t) }
 func TestExtensionEventSocketNeedsAgentsRead(t *testing.T) { xt.AgentsRead(t) }
