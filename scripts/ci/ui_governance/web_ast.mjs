@@ -108,6 +108,25 @@ function bindings(source) {
   return { imports, exports, stars, functions };
 }
 
+// Module-level `const VIEWS = { claude: ClaudeView, codex: CodexView } as const`: a const object literal whose every
+// value is a component identifier. Only these tables are followed when a component is picked from one by key and
+// rendered through a variable (see tableChoice in analyze); any other object literal stays plain data.
+function componentTables(source) {
+  const tables = new Map();
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+    for (const item of statement.declarationList.declarations) {
+      const value = unwrap(item.initializer);
+      if (!ts.isIdentifier(item.name) || !value || !ts.isObjectLiteralExpression(value) || !value.properties.length) continue;
+      const members = value.properties.map(field => ts.isShorthandPropertyAssignment(field) ? field.name :
+        ts.isPropertyAssignment(field) ? unwrap(field.initializer) : null);
+      if (members.every(member => member && ts.isIdentifier(member) && /^[A-Z]/.test(member.text)))
+        tables.set(item.name.text, [...new Set(members.map(member => member.text))]);
+    }
+  }
+  return tables;
+}
+
 // --- Seam / contract alias resolution -------------------------------------------------------------
 // Business views consume shell components through typed seams such as `const { ChatView } = useChatSurface()`
 // (views/chat/chat-surface.tsx) or a registry accessor. The host guard must keep tracing the real host component so
@@ -1111,6 +1130,7 @@ function analyze(path, text, config, optional, files = { [path]: text }, cache =
   const line = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   if (error) throw new Error(`${path}:${source.getLineAndCharacterOfPosition(error.start).line + 1}: ${error.messageText}`);
   const { imports, exports, stars, functions } = bindings(source);
+  const tables = componentTables(source);
   // Resolve a seam alias only when a JSX binding actually queries it, memoised per analysis, so the snapshot
   // loader fetches just the hook chains the trace uses rather than every hook in a host file.
   const hookDescs = hookDescriptors(source, imports);
@@ -1137,6 +1157,27 @@ function analyze(path, text, config, optional, files = { [path]: text }, cache =
 
   function collect(body, slots, array) {
     const { values, writes, returns, projected } = scope(body, builders.offers);
+    // `const View = VIEWS[kind]; return <View {...props} />` mounts whichever component the key picks, so a tag bound
+    // to a lookup in a module-level component table mounts each of the table's components. Imports and local
+    // components named like the tag keep their usual meaning.
+    function tableChoice(local) {
+      if (!/^[A-Z]/.test(local) || imports[local] || functions.has(local) || !values.has(local)) return [];
+      const members = new Set();
+      (function pick(node) {
+        node = unwrap(node);
+        if (!node) return;
+        if (ts.isConditionalExpression(node)) {
+          pick(node.whenTrue);
+          pick(node.whenFalse);
+        } else if (branch(node)) {
+          if (node.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken) pick(node.left);
+          pick(node.right);
+        } else if (ts.isElementAccessExpression(node) && ts.isIdentifier(unwrap(node.expression))) {
+          for (const member of tables.get(unwrap(node.expression).text) ?? []) members.add(member);
+        }
+      })(values.get(local));
+      return [...members];
+    }
     const entries = [], resolving = new Set();
     const roots = new Set([...builders.menu, builders.offers]);
     function walk(node, guarded = false, surface = "") {
@@ -1208,12 +1249,19 @@ function analyze(path, text, config, optional, files = { [path]: text }, cache =
         if (independent(name) && surface !== "panel launcher") return;
         const interactive = controls.has(name) || /^(a|input|select|textarea)$/.test(name) || !!fields.onClick;
         const children = node.children ?? [];
-        let mount;
+        const mounts = [];
         if (!transparent(name) && (interactive || /^[A-Z]/.test(name))) {
           const id = key(fields, ["data-ui-placement", "placementId", "id", "key"]);
           const primitive = controls.has(name) || [display.menu, display.toolbar, display.shell].includes(name);
-          mount = { name, local, id, target: operation(fields), condition: visibility(node), hint: key(fields, ["testId", "data-testid"]), interactive, primitive, guarded, bucket: surface || "toolbar", line: line(node) };
-          entries.push(mount);
+          const chosen = tableChoice(local);
+          for (const member of chosen.length ? chosen : [local]) {
+            const imported = imports[member]?.[1];
+            const mount = { name: !chosen.length ? name : imported && imported !== "default" ? imported : member,
+              local: member, id, target: operation(fields), condition: visibility(node), hint: key(fields, ["testId", "data-testid"]),
+              interactive, primitive, guarded: guarded || chosen.length > 0, bucket: surface || "toolbar", line: line(node) };
+            mounts.push(mount);
+            entries.push(mount);
+          }
         }
         if (name === display.shell) next(fields.end);
         if (name === display.toolbar) {
@@ -1226,7 +1274,7 @@ function analyze(path, text, config, optional, files = { [path]: text }, cache =
         const start = entries.length;
         if (name === display.menu) children.forEach(child => walk(child, guarded, "overflow"));
         else if (!controls.has(name)) children.forEach(child => next(child));
-        if (mount) mount.wrapper = entries.length > start;
+        for (const mount of mounts) mount.wrapper = entries.length > start;
       }
     }
     function variable(name, guarded, surface) {

@@ -1364,6 +1364,45 @@ export function TypeSelect({ types, value, onChange }) {
         self.check({HOST: header('<MenuItem key="copy" />')},
                    {HOST: header('<MenuItem key="move" />')}, "move")
 
+    def test_component_picked_from_a_lookup_table_is_followed(self):
+        # TakeoverAction's form: a module-level const object literal of components, one picked by key and rendered
+        # through a variable. Every component in the table is a mount, so the guard still sees each one's controls.
+        views = SHELL_CHAT + "views.tsx"
+        before = {
+            HOST: header('<Views kind={kind} />', imports='import Views from "./views";'),
+            views: '''import Alpha from "./Shell";
+                function Beta() { return <span />; }
+                const VIEWS = { alpha: Alpha, beta: Beta } as const;
+                export default function Views({ kind }) {
+                  const View = kind === "alpha" || kind === "beta" ? VIEWS[kind] : null;
+                  return View ? <View kind={kind} /> : null;
+                }''',
+            CHILD: 'export default function Alpha() { return <span />; }',
+        }
+        self.check(before, {CHILD: '''export default function Alpha() {
+            return <><IconButton icon="pin" /><div onClick={openPanel} /></>; }'''}, "IconButton", "openPanel")
+        self.check(before, {views: before[views].replace("<span />", "<Button onClick={stopRun} />")}, "stopRun")
+
+    def test_object_literal_that_is_not_a_rendered_component_table_is_not_a_mount(self):
+        # A table only mounts what a JSX tag picks from it: a component passed as a prop value from the same kind of
+        # table, a table of strings behind a variable tag, and a table built inside the component stay plain data.
+        views = SHELL_CHAT + "views.tsx"
+        before = {
+            HOST: header('<Views kind={kind} />', imports='import Views from "./views";'),
+            views: '''import Alpha from "./Shell";
+                const ICONS = { alpha: Alpha } as const;
+                const TAGS = { alpha: "section" } as const;
+                export default function Views({ kind }) {
+                  const LOCAL = { alpha: Alpha };
+                  const Tag = TAGS[kind];
+                  const Local = LOCAL[kind];
+                  return <Tag><Badge icon={ICONS[kind]} />{Local && <Local />}</Tag>;
+                }''',
+            CHILD: 'export default function Alpha() { return <span />; }',
+        }
+        self.check(before, {CHILD: '''export default function Alpha() {
+            return <><IconButton icon="pin" /><div onClick={openPanel} /></>; }'''})
+
     def test_only_child_changes_through_lazy_alias_and_barrel(self):
         before = {
             HOST: header('<Suspense><Tools /></Suspense>', imports='''
