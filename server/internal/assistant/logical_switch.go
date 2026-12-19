@@ -596,8 +596,6 @@ func (s *Service) logicalSweep(ctx context.Context) {
 // nobody told. A variable so tests can shorten it.
 var logicalSwitchPrepareLimit = 5 * time.Minute
 
-const logicalSwitchErrorLimit = segmentrotate.SwitchErrorLimit
-
 func logicalSwitchErrorText(err error) string { return segmentrotate.SwitchErrorText(err) }
 
 // logicalSourceMayBeRetired: c's active segment may carry the node's retirement mark, which a send must lift first.
