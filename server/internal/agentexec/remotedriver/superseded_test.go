@@ -15,7 +15,7 @@ import (
 func attachDescriptorPeer(t *testing.T, b *Bridge, peer *rpc.Peer, runtime string, desc *proto.DriverDescriptorWire) *Registration {
 	t.Helper()
 	reg, err := b.AttachNode(NewNodeHello(peer, runtime, "agent-"+runtime, "Hello "+runtime,
-		true, true, true, true, true, desc))
+		true, true, true, true, true, desc, 0))
 	if err != nil {
 		t.Fatalf("AttachNode(%s): %v", runtime, err)
 	}

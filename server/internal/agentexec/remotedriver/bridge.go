@@ -43,6 +43,9 @@ type Hello struct {
 	caps        Capabilities
 	descriptor  *proto.DriverDescriptorWire
 	displayName string
+	// serial is the node's monotonic connection order for this runtime. Zero
+	// means the legacy/test shape with no ordering fence (last attach wins).
+	serial int
 }
 
 // NewHello builds the neutral hello facts. An empty protocol defaults to
@@ -116,10 +119,15 @@ type NodeHello struct {
 	stop        bool
 	driverSPI   bool
 	descriptor  *proto.DriverDescriptorWire
+	// serial is the node connection's monotonic order (runtimeConn.serial).
+	// Zero disables the late-attach ordering fence for callers/tests that do
+	// not supply one.
+	serial int
 }
 
-// NewNodeHello builds the node hello projection.
-func NewNodeHello(peer *rpc.Peer, runtimeID, agent, displayName string, start, send, interrupt, stop, driverSPI bool, descriptor *proto.DriverDescriptorWire) NodeHello {
+// NewNodeHello builds the node hello projection. The trailing serial is the
+// node's monotonic connection order; pass 0 to keep last-attach-wins behavior.
+func NewNodeHello(peer *rpc.Peer, runtimeID, agent, displayName string, start, send, interrupt, stop, driverSPI bool, descriptor *proto.DriverDescriptorWire, serial int) NodeHello {
 	return NodeHello{
 		peer:        peer,
 		runtimeID:   runtimeID,
@@ -131,6 +139,7 @@ func NewNodeHello(peer *rpc.Peer, runtimeID, agent, displayName string, start, s
 		stop:        stop,
 		driverSPI:   driverSPI,
 		descriptor:  descriptor,
+		serial:      serial,
 	}
 }
 
@@ -152,6 +161,7 @@ func (b *Bridge) AttachNode(h NodeHello) (*Registration, error) {
 		WithCheckpoint(h.driverSPI).
 		WithRestore(h.driverSPI)
 	hello := NewHello(h.runtimeID, h.agent, "", h.displayName, caps, h.descriptor)
+	hello.serial = h.serial
 	reg, err := b.Attach(NewPeerConn(h.peer, NewInfo(h.runtimeID, "", h.agent)), hello)
 	if err != nil {
 		return nil, err
@@ -198,8 +208,18 @@ type Registration struct {
 	driver      *Driver
 	key         agentexec.AdapterKey
 	displayName string
-	revokes     []func()
-	skipped     []string
+	// serial is the node connection order that produced this registration.
+	// It orders same-key reconnects so a late Attach from an older connection
+	// cannot preempt a newer owner. Zero is the legacy/test shape.
+	serial int
+	// descriptorClaimed is true only after this registration successfully
+	// registered a dynamic descriptor slot (never for a builtin-owned key).
+	// It gates the strict owner requirement in UpdateDescriptor: a claimed
+	// registration whose owner slot was deleted by the newer owner's detach is
+	// stale and must not mint a ghost descriptor.
+	descriptorClaimed bool
+	revokes           []func()
+	skipped           []string
 
 	once sync.Once
 
@@ -330,7 +350,7 @@ func (b *Bridge) Attach(conn Conn, hello Hello) (*Registration, error) {
 
 	caps := hello.caps
 	driver := New(conn, caps)
-	reg := &Registration{driver: driver, key: key, displayName: desc.Presentation.DisplayName}
+	reg := &Registration{driver: driver, key: key, displayName: desc.Presentation.DisplayName, serial: hello.serial}
 
 	slots := []tableSlot{
 		{"descriptors", true,
@@ -377,9 +397,22 @@ func (b *Bridge) Attach(conn Conn, hello Hello) (*Registration, error) {
 			// newer RegisterDynamic and the owner change. A built-in key returns
 			// ErrBuiltinKey and is skipped without claiming ownership.
 			b.mu.Lock()
+			// Order same-key reconnects by the node's monotonic serial. The
+			// descriptor slot is the first one registered, so rejecting here
+			// leaves no partial slots: a lower-serial late Attach (an old conn
+			// that reached Attach after the new owner) must not preempt the
+			// higher-serial owner's registry slot or ownership. Serial 0 is the
+			// legacy/test shape and keeps last-attach-wins.
+			if hello.serial > 0 {
+				if owner := b.descriptorOwners[key]; owner != nil && owner.serial > hello.serial {
+					b.mu.Unlock()
+					return nil, ErrPeerSuperseded
+				}
+			}
 			handle, err = b.registry.Descriptors.RegisterDynamic(key, desc)
 			if err == nil {
 				b.descriptorOwners[key] = reg
+				reg.descriptorClaimed = true
 				reg.setDescriptorHandle(handle)
 			}
 			b.mu.Unlock()

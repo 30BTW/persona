@@ -93,15 +93,21 @@ func (b *Bridge) UpdateDescriptor(peer *rpc.Peer, params json.RawMessage) error 
 
 	// Commit the ownership check and the generation swap under one lock so a
 	// reconnect cannot hand the key to a newer owner in between. A registration
-	// that no longer owns the key is the superseded connection and its update
-	// is rejected before it can mint a handle that would overwrite the new
-	// descriptor or become the slot's newest generation.
+	// that once claimed a dynamic descriptor slot must still be that slot's
+	// current owner: either it was replaced by a newer connection (owner is
+	// another registration) or the newer owner already detached and revoked the
+	// key (the owner entry is absent). Both mean this connection is stale and
+	// its update must be rejected; otherwise replaceDescriptor would mint a
+	// fresh generation nothing revokes, leaking a ghost descriptor after this
+	// registration's later leave. Builtin-owned registrations never claimed a
+	// dynamic slot, so they fall through to replaceDescriptor and keep the
+	// ErrBuiltinKey contract.
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.active[peer] != reg {
 		return ErrPeerNotAttached
 	}
-	if owner, claimed := b.descriptorOwners[reg.key]; claimed && owner != reg {
+	if reg.descriptorClaimed && b.descriptorOwners[reg.key] != reg {
 		return ErrPeerSuperseded
 	}
 	if err := reg.replaceDescriptor(&b.registry.Descriptors, desc); err != nil {

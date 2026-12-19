@@ -149,7 +149,7 @@ func (n *e2eNode) serve(c net.Conn) {
 		reg, err := n.bridge.AttachNode(remotedriver.NewNodeHello(
 			peer, id.RuntimeID(), h.Agent, h.Name,
 			h.Caps.Start, h.Caps.Send, h.Caps.Interrupt,
-			h.Caps.Close, h.Caps.DriverSPI, h.Driver,
+			h.Caps.Close, h.Caps.DriverSPI, h.Driver, 0,
 		))
 		if err != nil {
 			return nil, err
