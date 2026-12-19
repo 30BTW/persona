@@ -193,9 +193,13 @@ var (
 var (
 	spanNode = listedSpan("message.node")
 
-	nodePhaseKeys = listedPhases("persona.node.t.", "typing_locked", "model_checked", "agent_resolved",
-		"profile_selected", "files_selected", "auth_checked", "preflight_done", "lifecycle_locked", "preparation_joined",
-		"start_attempt_failed", phaseInputWritten)
+	nodePhaseKeys = listedPhases("persona.node.t.", "checkpoint_waited", "typing_locked", "model_checked",
+		"agent_resolved", "profile_selected", "files_selected", "auth_checked", "preflight_done", "lifecycle_locked",
+		"preparation_joined", "start_attempt_failed", phaseInputWritten)
+	// the way the send went in (Via): the assistant's own session (assistantSend), a Codex app-server's turn or queue,
+	// the desktop app, an outside Claude's inbox, a runtime, typed into a terminal
+	keyNodeRoute = listed(key{name: "persona.node.route", kind: kindEnum,
+		values: []string{"assistant", "codex_app", "desktop_app", "outside", "runtime", "terminal"}})
 )
 
 // A node's spans its manager pulls (nodespans.go) carry which of the user's computers they came from as a keyed hash

@@ -6562,6 +6562,12 @@ while it exports traces itself, about every 10 seconds.
   `status` (`ok`, `error`, `unset`), and attributes by the type of their value in `ints`, `strings` (64 characters at
   most) and `bools`. Every span has a parent: a node only continues a trace its manager handed it (the `trace` field
   of `session.send`), so today the only one is `message.node`.
+- **`message.node`.** The node's part of a `session.send`, from receiving it to the Agent having it
+  (`input_written`), whichever way it goes in. `persona.node.route` says which: `assistant` (the assistant's own
+  session), `terminal`, `codex_app` (a Codex app-server's turn or queue), `runtime`, `outside` (an outside Claude's
+  inbox) or `desktop_app`. Each phase on the way is `persona.node.t.<phase>`, its milliseconds since the node received
+  the send: on a terminal's path `checkpoint_waited`, `typing_locked`, `preflight_done`, `input_written`
+  (`telemetry.NodeSendTiming`; the same marks are the node's `send_timing` lines).
 - **Egress.** A span goes through the node's telemetry egress before it waits: an unlisted name or attribute key, or a
   value of the wrong kind, never leaves the node (`server/internal/telemetry`). The manager checks and exports what
   it takes under `persona-node`.

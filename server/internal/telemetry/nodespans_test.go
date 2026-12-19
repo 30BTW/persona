@@ -87,7 +87,7 @@ func TestPulledSpanRules(t *testing.T) {
 }
 
 // A pulled span carries only a node span's attributes with values that fit: each phase of a send from 0 to ten minutes
-// in milliseconds, how it ended from its closed set. A key of another kind of span, a boolean, a long or unlisted
+// in milliseconds, how it ended and the way it went in from their closed sets. A key of another kind of span, a boolean, a long or unlisted
 // string, and a persona.node.machine of the node's own are left out; the manager's is added.
 func TestPulledAttributes(t *testing.T) {
 	s := pulledSpan{
@@ -95,19 +95,21 @@ func TestPulledAttributes(t *testing.T) {
 			"persona.node.t.auth_checked": -1, "persona.node.t.preflight_done": 600001, "persona.web.requests": 2,
 			"http.response.status_code": 200},
 		Strings: map[string]string{"persona.send.outcome": "failed", "persona.node.machine": "0123456789abcdef",
-			"persona.web.page": "session.chat", "service.name": "persona-node"},
+			"persona.node.route": "terminal", "persona.web.page": "session.chat", "service.name": "persona-node"},
 		Bools: map[string]bool{"persona.node.t.typing_locked": true},
 	}
 	machine := NodeMachineOf([]byte("a key only the manager has"), "machine-1")
 	got := fmt.Sprint(attrMapOf(s.attributes(machine)))
-	want := fmt.Sprintf("map[persona.node.machine:%s persona.node.t.input_written:600000 persona.node.t.typing_locked:3 "+
-		"persona.send.outcome:failed]", machine.tag)
+	want := fmt.Sprintf("map[persona.node.machine:%s persona.node.route:terminal persona.node.t.input_written:600000 "+
+		"persona.node.t.typing_locked:3 persona.send.outcome:failed]", machine.tag)
 	if got != want {
 		t.Errorf("attributes %s, want %s", got, want)
 	}
 	s.Strings["persona.send.outcome"] = "a message for Grace about the trip"
-	if got := attrMapOf(s.attributes(NodeMachine{})); got["persona.send.outcome"] != "" || got["persona.node.machine"] != "" {
-		t.Errorf("a text outcome or an absent machine left: %v", got)
+	s.Strings["persona.node.route"] = "grace-laptop"
+	if got := attrMapOf(s.attributes(NodeMachine{})); got["persona.send.outcome"] != "" || got["persona.node.machine"] != "" ||
+		got["persona.node.route"] != "" {
+		t.Errorf("a text outcome or route, or an absent machine, left: %v", got)
 	}
 	s.Strings["persona.send.outcome"] = "ok" + strings.Repeat(" ", pulledText)
 	if got := attrMapOf(s.attributes(NodeMachine{})); got["persona.send.outcome"] != "" {

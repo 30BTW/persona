@@ -1,10 +1,13 @@
 package telemetry
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,5 +133,95 @@ func TestNodeSendTimingLogsTheSendTimingLine(t *testing.T) {
 		!regexp.MustCompile(`^send_timing trace=a1b2c3d4e5f60718 phase=assistant_received elapsed_ms=\d+ ok=true$`).MatchString(lines[0]) ||
 		!regexp.MustCompile(`^send_timing trace=a1b2c3d4e5f60718 phase=input_written elapsed_ms=\d+ ok=false$`).MatchString(lines[1]) {
 		t.Errorf("logged %q", lines)
+	}
+}
+
+// A send that came through session.send carries one timing from when the node received it (WithNodeSend): the marks on
+// the way, whichever way it goes, are that timing's (NodeSendOf), and assistantSend takes it instead of starting another
+// (NodeSendIn) while that send is under way. Via notes the way it went in (an unlisted one is left out); Handed marks input_written once, so the
+// terminal's own mark and the handler's after it make one line and one end. A context without one records nothing.
+func TestNodeSendCarriedOnTheWay(t *testing.T) {
+	quietEnv(t)
+	rc, url := newReceiver(t)
+	r := Start("persona-node", "v1", map[string]string{envEndpoint: url, envSampler: "parentbased_always_on"}, nil, t.Logf)
+	if r == nil {
+		t.Fatal("did not start")
+	}
+	key := new(int)
+	SendPhase(key, SendOrigin{}, phaseDispatched, 0, true)
+	parent := SendTrace(key)
+	var lines []string
+	logf := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+
+	ctx := WithNodeSend(context.Background(), BeginNodeSend(logf, "a1b2c3d4e5f60718", parent))
+	if in := NodeSendIn(ctx, logf, "other", ""); in.Start() != NodeSendOf(ctx).Start() {
+		t.Error("NodeSendIn began another timing for a send that carries one")
+	}
+	NodeSendOf(ctx).Mark("checkpoint_waited", true)
+	NodeSendOf(ctx).Mark("typing_locked", true)
+	NodeSendOf(ctx).Via("terminal").Via("a-laptop").Mark("preflight_done", true)
+	NodeSendOf(ctx).Mark(phaseInputWritten, true)
+	if err := NodeSendOf(ctx).Handed(nil); err != nil {
+		t.Fatal(err)
+	}
+	NodeSendOf(ctx).End(nil)
+
+	refused := WithNodeSend(context.Background(), BeginNodeSend(logf, "b1b2c3d4e5f60718", parent))
+	if err := NodeSendOf(refused).Via("codex_app").Handed(errors.New("busy")); err == nil {
+		t.Fatal("Handed lost the error")
+	}
+	NodeSendOf(refused).End(errors.New("busy"))
+
+	none := NodeSendOf(context.Background())
+	none.Via("terminal").Mark("typing_locked", true)
+	_ = none.Handed(nil)
+	none.End(nil)
+	if fresh := NodeSendIn(context.Background(), logf, "c1b2c3d4e5f60718", ""); fresh.state == nil {
+		t.Error("NodeSendIn did not begin a timing for a send that carries none")
+	}
+	if again := NodeSendIn(ctx, logf, "a1b2c3d4e5f60718", ""); again.state == NodeSendOf(ctx).state {
+		t.Error("NodeSendIn took a send's timing after the send ended")
+	}
+	SendPhase(key, SendOrigin{}, phaseDelivered, time.Millisecond, true)
+	r.Stop()
+
+	if len(lines) != 4 || !strings.Contains(lines[3], "phase=input_written") {
+		t.Errorf("send_timing lines %q; want the four marks once each", lines)
+	}
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	got := []string{}
+	for _, body := range rc.bodies["/v1/traces"] {
+		var req coltrace.ExportTraceServiceRequest
+		if err := proto.Unmarshal(body, &req); err != nil {
+			t.Fatal(err)
+		}
+		for _, rs := range req.ResourceSpans {
+			for _, ss := range rs.ScopeSpans {
+				for _, s := range ss.Spans {
+					if s.Name != spanNode {
+						continue
+					}
+					line := s.Status.GetCode().String() + ":"
+					for _, a := range s.Attributes {
+						if v := a.Value.GetStringValue(); v != "" {
+							line += " " + a.Key + "=" + v
+						} else {
+							line += " " + a.Key
+						}
+					}
+					got = append(got, line)
+				}
+			}
+		}
+	}
+	slices.Sort(got)
+	want := []string{
+		"STATUS_CODE_ERROR: persona.node.route=codex_app persona.send.outcome=failed",
+		"STATUS_CODE_UNSET: persona.node.t.checkpoint_waited persona.node.t.typing_locked persona.node.route=terminal " +
+			"persona.node.t.preflight_done persona.node.t.input_written persona.send.outcome=ok",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("message.node spans:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

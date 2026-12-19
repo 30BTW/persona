@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -13,27 +14,78 @@ import (
 // phaseInputWritten is the node's phase that ends its span of a send: the Agent has the message.
 const phaseInputWritten = "input_written"
 
-// NodeSendTiming is a send's phase timings on the node (assistantSend in internal/node/assistant.go), as the hub has
-// its own in hub/hubttft: each phase is logged as a send_timing line, and while traces are sent and the hub's call
-// carried its trace, it is also a phase of the node's span of the send (nodeSend). The same marks feed both: there is
-// no second clock.
+// NodeSendTiming is a send's phase timings on the node (session.send in internal/node, whichever way the message then
+// goes: assistantSend, a terminal, a Codex app-server, a runtime), as the hub has its own in hub/hubttft: each phase is
+// logged as a send_timing line, and while traces are sent and the hub's call carried its trace, it is also a phase of
+// the node's span of the send (nodeSend). The same marks feed both: there is no second clock. The zero NodeSendTiming
+// (NodeSendOf a context that carries none) records nothing.
 type NodeSendTiming struct {
 	logf  func(string, ...any)
 	id    string
 	start time.Time
 	span  *nodeSend
+	state *nodeSendState
 }
+
+// nodeSendState is what the copies of one send's timing share: whether input_written was marked (a second mark, Handed
+// after the terminal's own, records nothing) and whether the send ended (a later send in the same context, a retry,
+// is timed apart: NodeSendIn).
+type nodeSendState struct{ written, ended atomic.Bool }
+
+// nodeSendKey is the context key of the timing a send carries (WithNodeSend).
+type nodeSendKey struct{}
 
 // BeginNodeSend starts the timing of a send now: id is the trace its lines carry (proto.SendTraceID of the client's
 // message id), logf where they go, and parent the traceparent the hub's call carried (rpc.CallerTrace; "" for none).
 func BeginNodeSend(logf func(string, ...any), id, parent string) NodeSendTiming {
 	start := time.Now()
-	return NodeSendTiming{logf: logf, id: id, start: start, span: startNodeSend(parent, start)}
+	return NodeSendTiming{logf: logf, id: id, start: start, span: startNodeSend(parent, start), state: &nodeSendState{}}
+}
+
+// NodeSendIn is the timing ctx carries (WithNodeSend) while its send is under way, or one begun now (BeginNodeSend):
+// a send that came through session.send is timed from when the node received it, whichever way it then goes.
+func NodeSendIn(ctx context.Context, logf func(string, ...any), id, parent string) NodeSendTiming {
+	if t := NodeSendOf(ctx); t.state != nil && !t.state.written.Load() && !t.state.ended.Load() {
+		return t
+	}
+	return BeginNodeSend(logf, id, parent)
+}
+
+// WithNodeSend is ctx carrying t, for the marks on the way (NodeSendOf).
+func WithNodeSend(ctx context.Context, t NodeSendTiming) context.Context {
+	return context.WithValue(ctx, nodeSendKey{}, t)
+}
+
+// NodeSendOf is the timing ctx carries; the zero NodeSendTiming, which records nothing, when it carries none.
+func NodeSendOf(ctx context.Context) NodeSendTiming {
+	t, _ := ctx.Value(nodeSendKey{}).(NodeSendTiming)
+	return t
+}
+
+// Via notes the way the send goes in (persona.node.route; a value it does not list is left out) on its span, and
+// returns t: the last way noted is the one it went.
+func (t NodeSendTiming) Via(route string) NodeSendTiming {
+	if slices.Contains(keyNodeRoute.values, route) {
+		t.span.route(route)
+	}
+	return t
+}
+
+// Handed marks input_written when err is nil and it was not marked already (the way the send went has the message:
+// typed, a turn started or queued, a runtime's), and returns err.
+func (t NodeSendTiming) Handed(err error) error {
+	if err == nil {
+		t.Mark(phaseInputWritten, true)
+	}
+	return err
 }
 
 // Mark notes that the send reached phase, ok or not, with the time since the node received it: in the log, and on the
 // send's span.
 func (t NodeSendTiming) Mark(phase string, ok bool) {
+	if t.state == nil || phase == phaseInputWritten && ok && t.state.written.Swap(true) {
+		return
+	}
 	elapsed := time.Since(t.start)
 	t.logf("send_timing trace=%s phase=%s elapsed_ms=%d ok=%t", t.id, phase, elapsed.Milliseconds(), ok)
 	t.span.phase(phase, elapsed, ok)
@@ -44,7 +96,12 @@ func (t NodeSendTiming) Start() time.Time { return t.start }
 
 // End ends the send's span now if the Agent's input was never written: err is how the send ended, nil when it went
 // through all the same (nothing to write, or the Agent had it another way).
-func (t NodeSendTiming) End(err error) { t.span.end(time.Now(), err == nil) }
+func (t NodeSendTiming) End(err error) {
+	if t.state != nil {
+		t.state.ended.Store(true)
+	}
+	t.span.end(time.Now(), err == nil)
+}
 
 // nodeSend is the node's span of one send the hub handed it, message.node: from the node receiving it
 // (assistant_received) to the Agent's input being written (input_written), under the hub's message.send, whose
@@ -89,6 +146,13 @@ func (s *nodeSend) phase(phase string, elapsed time.Duration, ok bool) {
 	s.span.SetAttributes(attribute.Int64(name, elapsed.Milliseconds()))
 	if phase == phaseInputWritten && ok {
 		s.end(s.start.Add(elapsed), true)
+	}
+}
+
+// route sets the span's persona.node.route, unless it ended.
+func (s *nodeSend) route(route string) {
+	if s != nil && !s.ended.Load() {
+		s.span.SetAttributes(attribute.String(keyNodeRoute.name, route))
 	}
 }
 

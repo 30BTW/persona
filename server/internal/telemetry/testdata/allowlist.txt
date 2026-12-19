@@ -18,8 +18,10 @@ persona.extension.id token
 persona.extension.method route
 persona.extension.outcome enum error|ok
 persona.node.machine id
+persona.node.route enum assistant|codex_app|desktop_app|outside|runtime|terminal
 persona.node.t.agent_resolved int
 persona.node.t.auth_checked int
+persona.node.t.checkpoint_waited int
 persona.node.t.files_selected int
 persona.node.t.input_written int
 persona.node.t.lifecycle_locked int

@@ -51,10 +51,10 @@ var (
 	pulledCodes = map[proto.RelaySpanStatus]codes.Code{proto.RelayStatusOK: codes.Ok, proto.RelayStatusError: codes.Error,
 		proto.RelayStatusUnset: codes.Unset}
 	// pulledPhases are the integer attributes a pulled span may carry, each from 0 to pulledLongest in milliseconds:
-	// the phases of a send (node.go); pulledStrings the string ones: how the send ended. No boolean is a node span's:
-	// every one is left out.
+	// the phases of a send (node.go); pulledStrings the string ones: how the send ended and the way it went in. No
+	// boolean is a node span's: every one is left out.
 	pulledPhases  = slices.Collect(maps.Values(nodePhaseKeys))
-	pulledStrings = []key{keySendOutcome}
+	pulledStrings = []key{keySendOutcome, keyNodeRoute}
 )
 
 // NodeMachine tells one computer's pulled spans from another's (persona.node.machine): the first 8 bytes, in hex, of
