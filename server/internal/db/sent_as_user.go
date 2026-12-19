@@ -811,6 +811,7 @@ type SendFactQuery struct {
 	Since           time.Time
 	Until           time.Time
 	AfterSettledSeq int64
+	AfterRowID      int64
 	DeliveredOnly   bool
 	IncludePending  bool
 	ExcludeRecalled bool
@@ -841,10 +842,16 @@ func buildSendFactWhere(filter SendFactQuery) (string, []any, error) {
 	if !filter.Until.IsZero() {
 		clauses = append(clauses, `at < `+addArg(filter.Until))
 	}
-	if filter.AfterSettledSeq > 0 {
-		seqArg := addArg(filter.AfterSettledSeq)
+	if filter.AfterSettledSeq > 0 || filter.AfterRowID > 0 {
+		afterSeq := max(filter.AfterSettledSeq, 0)
+		seqArg := addArg(afterSeq)
 		clauses = append(clauses, `COALESCE(let_through->>'outcome', '') <> 'pending'`)
-		clauses = append(clauses, `((settled_seq IS NOT NULL AND settled_seq > `+seqArg+`) OR (settled_seq IS NULL AND id > `+seqArg+`))`)
+		if filter.AfterRowID > 0 {
+			idArg := addArg(filter.AfterRowID)
+			clauses = append(clauses, `((settled_seq IS NOT NULL AND settled_seq >= `+seqArg+` AND (settled_seq > `+seqArg+` OR id > `+idArg+`)) OR (settled_seq IS NULL AND id >= `+seqArg+` AND (id > `+seqArg+` OR id > `+idArg+`)))`)
+		} else {
+			clauses = append(clauses, `((settled_seq IS NOT NULL AND settled_seq > `+seqArg+`) OR (settled_seq IS NULL AND id > `+seqArg+`))`)
+		}
 	}
 	if filter.TargetKind.Valid() {
 		switch filter.TargetKind {
