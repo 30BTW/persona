@@ -98,7 +98,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		UIPlacementsKey: {
 			Title: "Interface Layout",
 			About: "Appearance and placement of controls by screen. Get entry IDs, recommendations and legal choices.",
-			Value: `set {"operations":[{"op":"set_visibility","target":{"scope":"…","region_id":"…","id":"…"},"visibility":"more"}]}. Reset with a target or {"all":true}.`,
+			Value: `set {"operations":[…]} with {"op":"set_visibility","target":{"scope":"…","region_id":"…","id":"…"},"visibility":"more"} or {"op":"set_indent","target":{"scope":"…","region_id":"…"},"indent":{"heading_units":0,"row_units":4,"anchor":"dot"}}. Reset with a target or {"all":true}.`,
 		},
 		"web.fonts.sans": {
 			Title: "Shared Web interface font",
