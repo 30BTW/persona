@@ -1,4 +1,4 @@
-package node
+package doctor
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,12 +21,12 @@ import (
 
 const doctorDialTimeout = 3 * time.Second
 
-func checkNodeSocket(ctx context.Context, path string) DoctorCheck {
+func checkNodeSocket(ctx context.Context, path string) Check {
 	return checkNodeSocketIn(ctx, path, i18n.Default)
 }
 
-func checkNodeSocketIn(ctx context.Context, path string, lang i18n.Lang) DoctorCheck {
-	c := DoctorCheck{Name: "node.sock"}
+func checkNodeSocketIn(ctx context.Context, path string, lang i18n.Lang) Check {
+	c := Check{Name: "node.sock"}
 	if _, err := os.Stat(path); err != nil {
 		c.Status, c.Detail = DoctorFail, i18n.T(lang, "node-doctor.socket_missing")
 		c.Hint = i18n.T(lang, "node-doctor.node_socket_missing_hint")
@@ -33,7 +34,7 @@ func checkNodeSocketIn(ctx context.Context, path string, lang i18n.Lang) DoctorC
 	}
 	ctx, cancel := context.WithTimeout(ctx, doctorDialTimeout)
 	defer cancel()
-	line, err := nodeclient.DialAt(ctx, path, sockRequest{Kind: "ping"})
+	line, err := nodeclient.DialAt(ctx, path, nodeclient.Request{Kind: "ping"})
 	if err != nil {
 		c.Status = DoctorFail
 		c.Detail = i18n.T(lang, "node-doctor.node_socket_unanswered", i18n.Args{"error": shorten(err.Error(), 80)})
@@ -49,14 +50,14 @@ func checkNodeSocketIn(ctx context.Context, path string, lang i18n.Lang) DoctorC
 	return c
 }
 
-func checkRuntimeSocket(ctx context.Context, path string) DoctorCheck {
+func checkRuntimeSocket(ctx context.Context, path string) Check {
 	return checkRuntimeSocketIn(ctx, path, i18n.Default)
 }
 
 // This probe checks the endpoint. Instance readiness comes from a runtime.hello
 // accepted into the RuntimeHost registry.
-func checkRuntimeSocketIn(ctx context.Context, path string, lang i18n.Lang) DoctorCheck {
-	c := DoctorCheck{Name: "runtime.sock"}
+func checkRuntimeSocketIn(ctx context.Context, path string, lang i18n.Lang) Check {
+	c := Check{Name: "runtime.sock"}
 	if _, err := os.Stat(path); err != nil {
 		c.Status, c.Detail = DoctorWarn, i18n.T(lang, "node-doctor.socket_missing")
 		c.Hint = i18n.T(lang, "node-doctor.runtime_socket_missing_hint")
@@ -83,7 +84,7 @@ func checkRuntimeSocketIn(ctx context.Context, path string, lang i18n.Lang) Doct
 const ClaudeVersionUnanswered = "unanswered"
 
 // claudeProbe is ClaudeProbe, or ClaudeVersion read as it always was: no version is no claude.
-func (o DoctorOptions) claudeProbe() func(context.Context) (string, bool) {
+func (o Options) claudeProbe() func(context.Context) (string, bool) {
 	if o.ClaudeProbe != nil {
 		return o.ClaudeProbe
 	}
@@ -96,12 +97,36 @@ func (o DoctorOptions) claudeProbe() func(context.Context) (string, bool) {
 	}
 }
 
-func checkClaudeVersion(ctx context.Context, ask func(context.Context) (string, bool)) DoctorCheck {
+func checkClaudeVersion(ctx context.Context, ask func(context.Context) (string, bool)) Check {
 	return checkClaudeVersionIn(ctx, ask, i18n.Default)
 }
 
-func checkClaudeVersionIn(ctx context.Context, ask func(context.Context) (string, bool), lang i18n.Lang) DoctorCheck {
-	c := DoctorCheck{Name: "claude-version"}
+// pluginMinVersion is the first Claude Code taken to know --plugin-dir; keep it
+// in sync with node.agentplugin's gate (the two checks must agree).
+var pluginMinVersion = [3]int{2, 1, 0}
+
+// versionAtLeast says whether version v ("2.1.318", "2.1.0-beta") is min or
+// later; false when it is not one. The node root keeps the same comparator for
+// its start gates; this copy keeps the diagnostic core node-free.
+func versionAtLeast(v string, min [3]int) bool {
+	parts := strings.SplitN(strings.SplitN(v, "-", 2)[0], ".", 3)
+	if len(parts) != 3 {
+		return false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return false
+		}
+		if n != min[i] {
+			return n > min[i]
+		}
+	}
+	return true
+}
+
+func checkClaudeVersionIn(ctx context.Context, ask func(context.Context) (string, bool), lang i18n.Lang) Check {
+	c := Check{Name: "claude-version"}
 	v, missing := "", true
 	if ask != nil {
 		v, missing = ask(ctx)
@@ -126,12 +151,12 @@ func checkClaudeVersionIn(ctx context.Context, ask func(context.Context) (string
 
 // checkHerdr dials herdr's API socket. The engine is chosen by the hub when it connects and is not kept on this
 // machine, so a socket that is not there is a warning: it only matters when herdr is this machine's engine.
-func checkHerdr(ctx context.Context, path string) DoctorCheck {
+func checkHerdr(ctx context.Context, path string) Check {
 	return checkHerdrIn(ctx, path, i18n.Default)
 }
 
-func checkHerdrIn(ctx context.Context, path string, lang i18n.Lang) DoctorCheck {
-	c := DoctorCheck{Name: "herdr"}
+func checkHerdrIn(ctx context.Context, path string, lang i18n.Lang) Check {
+	c := Check{Name: "herdr"}
 	if path == "" {
 		c.Status, c.Detail = DoctorWarn, i18n.T(lang, "node-doctor.herdr_no_path")
 		c.Hint = i18n.T(lang, "node-doctor.herdr_no_path_hint")
@@ -150,18 +175,15 @@ func checkHerdrIn(ctx context.Context, path string, lang i18n.Lang) DoctorCheck 
 	return c
 }
 
-// doctorOrca is what this machine has of Orca, for the doctor: node.info's row (orcaEngine).
-func doctorOrca(ctx context.Context) proto.Engine { return orcaEngine(ctx, orcaClient()) }
-
 // checkOrcaIn is the doctor's orca line (#17037): Orca running with a protocol Persona speaks, installed and not
 // running, or running an incompatible version. A machine without Orca gets no line (ok false): the engine is chosen
 // on the hub, and most machines never use Orca. A stopped or incompatible Orca is a warning, like a herdr that does
 // not answer: it matters only when Orca is in this machine's engine set.
-func checkOrcaIn(ctx context.Context, orca func(context.Context) proto.Engine, lang i18n.Lang) (DoctorCheck, bool) {
+func checkOrcaIn(ctx context.Context, orca func(context.Context) proto.Engine, lang i18n.Lang) (Check, bool) {
 	ctx, cancel := context.WithTimeout(ctx, doctorDialTimeout)
 	defer cancel()
 	e := orca(ctx)
-	c := DoctorCheck{Name: "orca"}
+	c := Check{Name: "orca"}
 	args := i18n.Args{"version": e.Version}
 	switch e.State.Known() {
 	case proto.EngineRunning:
@@ -182,12 +204,15 @@ func checkOrcaIn(ctx context.Context, orca func(context.Context) proto.Engine, l
 // tools put them there) and says how many; it never changes the file. One whose program is in a package of an
 // extension installed on this computer (dataDir's node-plugins, extensionHookOwner) is that extension's, named and
 // not warned about (#11973).
-func checkGlobalPermissionHooks(configDir, dataDir string) DoctorCheck {
-	return checkGlobalPermissionHooksIn(configDir, dataDir, i18n.Default)
+func checkGlobalPermissionHooks(configDir, dataDir string, lang i18n.Lang, owner func(dataDir, program string) string) Check {
+	return checkGlobalPermissionHooksIn(configDir, dataDir, lang, owner)
 }
 
-func checkGlobalPermissionHooksIn(configDir, dataDir string, lang i18n.Lang) DoctorCheck {
-	c := DoctorCheck{Name: "global-permission-hooks", Items: []string{}}
+func checkGlobalPermissionHooksIn(configDir, dataDir string, lang i18n.Lang, owner func(dataDir, program string) string) Check {
+	if owner == nil {
+		owner = extensionHookOwner
+	}
+	c := Check{Name: "global-permission-hooks", Items: []string{}}
 	settingsPath := filepath.Join(configDir, "settings.json")
 	b, err := os.ReadFile(settingsPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -222,7 +247,7 @@ func checkGlobalPermissionHooksIn(configDir, dataDir string, lang i18n.Lang) Doc
 				continue
 			}
 			c.Items = append(c.Items, shorten(h.Command, 80))
-			if name := extensionHookOwner(dataDir, hookProgram(h.Command, h.Args)); name != "" {
+			if name := owner(dataDir, hookProgram(h.Command, h.Args)); name != "" {
 				fromExtensions++
 				if !slices.Contains(extensions, name) {
 					extensions = append(extensions, name)

@@ -850,6 +850,7 @@ go server/internal/linkwire core
 go server/internal/localpath core
 go server/internal/localport core
 go server/internal/machineops core
+go server/internal/machineops/doctor core
 go server/internal/machineops/local core
 go server/internal/machineops/local/archive core
 go server/internal/machineops/local/fileinfo core

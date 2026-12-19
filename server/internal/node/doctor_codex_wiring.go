@@ -9,54 +9,15 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/machineops/doctor"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
-func codexHooksFileIssues(home string, lang i18n.Lang, installed *bool) []string {
-	path := filepath.Join(home, "hooks.json")
-	issue := func(key string) []string { return []string{i18n.T(lang, key, i18n.Args{"path": path})} }
-	body, err := os.ReadFile(path)
-	if err != nil {
-		return issue("node-doctor.codex_hooks_missing")
-	}
-	var file struct {
-		Hooks map[string][]struct {
-			Matcher string
-			Hooks   []json.RawMessage
-		}
-	}
-	if json.Unmarshal(body, &file) != nil || file.Hooks == nil {
-		return issue("node-doctor.codex_hooks_invalid")
-	}
-	seen := map[string]bool{}
-	var issues []string
-	for event, groups := range file.Hooks {
-		for _, group := range groups {
-			for _, raw := range group.Hooks {
-				if !personaCodexHook(raw) {
-					continue
-				}
-				*installed = true
-				var hook struct {
-					Type    string
-					Async   bool
-					Timeout int
-				}
-				_ = json.Unmarshal(raw, &hook)
-				if !slices.Contains(codexHookEvents[:], event) || !hook.Async || hook.Type != "command" || hook.Timeout <= 0 || hook.Timeout > 5 ||
-					(event == codexHookPreTool || event == codexHookPostTool) && group.Matcher != codexHookQuestion {
-					issues = append(issues, issue("node-doctor.codex_hooks_unsafe")...)
-				} else {
-					seen[event] = true
-				}
-			}
-		}
-	}
-	if len(seen) != len(codexHookEvents) {
-		issues = append(issues, issue("node-doctor.codex_hooks_missing")...)
-	}
-	return issues
-}
+// Node-coupled Codex hook check/fix wiring. The pure hooks.json validation lives
+// in machineops/doctor (CodexHooksFileIssues); this file owns the Codex registry,
+// remote app-servers and the bounded home index probe.
+
+const codexHooksCheckName = doctor.CodexHooksCheckName
 
 // The check is optional only when no Codex home is discovered. Doctor never installs or trusts hooks.
 func (n *Node) codexHooksCheckIn(ctx context.Context, lang i18n.Lang) (DoctorCheck, bool) {
@@ -72,7 +33,7 @@ func (n *Node) codexHooksCheckIn(ctx context.Context, lang i18n.Lang) (DoctorChe
 		}
 		r.mu.Unlock()
 	}
-	c := DoctorCheck{Name: "codex-hooks", Status: DoctorOK, Items: []string{}}
+	c := DoctorCheck{Name: codexHooksCheckName, Status: DoctorOK, Items: []string{}}
 	localOnly := len(homes) == 0
 	if localOnly {
 		homes = []string{n.codexHome()}
@@ -88,7 +49,7 @@ func (n *Node) codexHooksCheckIn(ctx context.Context, lang i18n.Lang) (DoctorChe
 					return nil
 				}
 			}
-			return codexHooksFileIssues(home, lang, &hasHooks)
+			return doctor.CodexHooksFileIssues(home, lang, &hasHooks)
 		})
 		if !ok {
 			issues = []string{i18n.T(lang, "node-doctor.codex_hooks_missing", i18n.Args{"path": filepath.Join(home, "hooks.json")})}
@@ -132,7 +93,7 @@ func codexHooksCheckFromNode(sock, home string) func(context.Context, i18n.Lang)
 			defer cancel()
 			if line, err := nodeclient.DialAt(dctx, sock, sockRequest{Kind: "codex_hooks", Locale: string(lang)}); err == nil {
 				var c DoctorCheck
-				if json.Unmarshal(line, &c) == nil && c.Name == "codex-hooks" {
+				if json.Unmarshal(line, &c) == nil && c.Name == codexHooksCheckName {
 					return c, true
 				}
 			}
@@ -140,8 +101,6 @@ func codexHooksCheckFromNode(sock, home string) func(context.Context, i18n.Lang)
 		return (&Node{home: home}).codexHooksCheckIn(ctx, lang)
 	}
 }
-
-const codexHooksCheckName = "codex-hooks"
 
 // fixCodexHooks repairs Persona's async-only observation hooks in discovered Codex homes (stripping any legacy
 // Persona PermissionRequest hook). It never auto-approves Codex trust.

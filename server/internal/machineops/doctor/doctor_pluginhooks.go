@@ -1,4 +1,4 @@
-package node
+package doctor
 
 import (
 	"encoding/json"
@@ -8,23 +8,26 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
-// A PermissionRequest hook in the user's settings.json can be an extension's: an extension's program on this computer
-// (plugins.go) may put its own hook there, and the user chose that by installing the extension (#11973). The
-// global-permission-hooks check names such a hook's extension instead of warning about it as another tool's. No
-// manifest field declares Claude Code hooks, so the program writes the entry itself; what says the hook is the
-// extension's is the node's own install record of the package the hook's program is in. A path under node-plugins/
-// alone is not enough, as anything can be put there by hand:
-//
-//   - the program resolves (symlinks followed) to a file in <persona dir>/node-plugins/<id>/<version>/, so a link out
-//     of the package is not the package's;
-//   - <id>/ carries the mark only the node writes (pluginOwnMark, pluginHost.own), the one sync relies on too;
-//   - <version>/ carries the digest the node writes only after the package's sha256 matched (pluginHost.commit);
-//   - the package has its manifest, whose name is what the doctor says.
+// A PermissionRequest hook in the user's settings.json can be an extension's: an extension's program on this
+// computer may put its own hook there, and the user chose that by installing the extension (#11973). The
+// global-permission-hooks check names such a hook's extension instead of warning about it as another tool's. The
+// node root owns the install records (pluginHost); the owner predicate is injected, while the pure path/manifest
+// classification lives here.
 
-// extensionHookOwner is the name of the installed extension whose package the hook program is in, "" when it is not
-// one this node installed under dataDir (the node's persona dir).
+// nodePluginsDir is the directory under the node data dir where installed extensions live.
+const nodePluginsDir = "node-plugins"
+
+// pluginOwnMark is the mark the node writes into an extension's own id directory.
+const pluginOwnMark = ".persona-node"
+
+// digestPattern is the sha256 digest shape the node records after a package checksum matches.
+var digestPattern = lazyre.New(`^[0-9a-f]{64}$`)
+
+// extensionHookOwner is the default extension-ownership resolver for direct package use; the node root injects its
+// pluginHost-backed resolver through Options.ExtensionOwner.
 func extensionHookOwner(dataDir, program string) string {
 	if dataDir == "" || program == "" || !filepath.IsAbs(program) {
 		return "" // a bare name runs from PATH, not from a package
@@ -49,7 +52,7 @@ func extensionHookOwner(dataDir, program string) string {
 		return ""
 	}
 	id, version := parts[0], parts[1]
-	if !extension.ValidID(id) || !(&pluginHost{dir: root}).owns(id) {
+	if !extension.ValidID(id) || !pluginDirOwned(root, id) {
 		return ""
 	}
 	if _, err := extension.ParseVersion(version); err != nil {
@@ -62,7 +65,17 @@ func extensionHookOwner(dataDir, program string) string {
 	return packageName(dir)
 }
 
-// hasPackageDigest: dir has the .persona-digest file pluginHost.commit writes, holding a sha256.
+// pluginDirOwned reports whether id carries the node's own mark (the root pluginHost.owns predicate's file shape).
+func pluginDirOwned(root, id string) bool {
+	base, err := os.Lstat(filepath.Join(root, id))
+	if err != nil || !base.IsDir() {
+		return false
+	}
+	st, err := os.Lstat(filepath.Join(root, id, pluginOwnMark))
+	return err == nil && st.Mode().IsRegular()
+}
+
+// hasPackageDigest: dir has the .persona-digest file the node writes, holding a sha256.
 func hasPackageDigest(dir string) bool {
 	at := filepath.Join(dir, ".persona-digest")
 	if st, err := os.Lstat(at); err != nil || !st.Mode().IsRegular() {

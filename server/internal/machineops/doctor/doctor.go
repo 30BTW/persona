@@ -1,4 +1,4 @@
-package node
+package doctor
 
 import (
 	"context"
@@ -7,20 +7,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/compat"
-	"github.com/nwverse/persona/server/internal/herdr"
+	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/nodeclient"
-	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -40,8 +33,8 @@ const (
 	DoctorFail = "fail"
 )
 
-// DoctorCheck is one line of the report; the names are stable for scripts.
-type DoctorCheck struct {
+// Check is one line of the report; the names are stable for scripts.
+type check struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
 	// State is current / stale / missing for a generated file or directory, "" for the other checks.
@@ -51,19 +44,19 @@ type DoctorCheck struct {
 	Items  []string `json:"items"` // what differs, which commands, ...; never null
 }
 
-// DoctorReport is what `node doctor` prints (--json: as it is).
-type DoctorReport struct {
-	OK     bool          `json:"ok"` // no check failed
-	Dir    string        `json:"dir"`
-	Checks []DoctorCheck `json:"checks"`
+// Report is what `node doctor` prints (--json: as it is).
+type report struct {
+	OK     bool    `json:"ok"` // no check failed
+	Dir    string  `json:"dir"`
+	Checks []Check `json:"checks"`
 	// Fixed names what --fix put right: generated files and claude-plugin; on a Mac launchd-process-type when it
 	// wrote ProcessType into the LaunchAgent, launchd-reload when it loaded the agent again, and
 	// agy-legacy-launchagent when it disabled obsolete standalone Antigravity agents.
 	Fixed []string `json:"fixed"`
 }
 
-// DoctorOptions says where to look; DefaultDoctorOptions fills them in for this machine (tests give their own).
-type DoctorOptions struct {
+// Options says where to look; DefaultOptions fills them in for this machine (tests give their own).
+type options struct {
 	// Lang words this run's human-readable fields. Empty keeps the legacy zh-Hans report; it never comes from the
 	// resident node's environment.
 	Lang i18n.Lang
@@ -95,7 +88,7 @@ type DoctorOptions struct {
 	RestartWait time.Duration
 	// Preflight is the path-access check (preflight.go); nil leaves it out. It receives this run's language so a
 	// terminal --json run can keep the legacy bytes even when the terminal is not Chinese.
-	Preflight func(context.Context, i18n.Lang) DoctorCheck
+	Preflight func(context.Context, i18n.Lang) Check
 	// AgyHooksFile is agy's global hooks file (node/agyhooks.go); "" leaves the check out (agy is not here).
 	AgyHooksFile string
 	// Orca says what this machine has of Orca (orcaEngine); nil leaves the orca check out, and so does an Orca that
@@ -103,185 +96,54 @@ type DoctorOptions struct {
 	Orca func(context.Context) proto.Engine
 	// SessionRoutes reports sessions reachable through more than one Persona-side route on this computer
 	// (session_routes.go, #12604); nil or returning ok=false leaves the session-routes check out.
-	SessionRoutes func(context.Context, i18n.Lang) (DoctorCheck, bool)
+	SessionRoutes func(context.Context, i18n.Lang) (Check, bool)
 	// CodexHooks checks async observation hooks in discovered homes and connected app-servers; nil omits it.
-	CodexHooks func(context.Context, i18n.Lang) (DoctorCheck, bool)
+	CodexHooks func(context.Context, i18n.Lang) (Check, bool)
 	// CodexHooksFix repairs Persona's async-only observation hooks in discovered Codex homes; nil skips fixing.
 	CodexHooksFix func(context.Context) (bool, error)
 	// ClaudePlugin returns the check, whether to include it, and whether --fix repaired it; nil omits it.
-	ClaudePlugin func(context.Context, i18n.Lang, bool) (DoctorCheck, bool, bool)
+	ClaudePlugin func(context.Context, i18n.Lang, bool) (Check, bool, bool)
 	// MCPContracts is the in-node doctor's snapshot of whether the hub announced persona_contracts_v1.
 	// Standalone doctor leaves it nil, accepting either generated mcp.json and using dual registration for repairs.
 	MCPContracts *bool
 	// Fix repairs the Claude plugin and stale or missing generated files, and (outside the node) disables legacy
 	// Antigravity agents and writes ProcessType=Interactive into the LaunchAgent and loads it again.
 	Fix bool
+
+	// The host ports bind the node-owned machinery the checks read or repair. The node root fills every one in its
+	// option builders; package-local tests inject fakes. They are narrow function values, so the diagnostic core
+	// never imports the node kernel.
+	//
+	// GenerateFiles builds the generated-file set the binary would write.
+	GenerateFiles func(bin, dir string, legacy bool) ([]GeneratedFile, error)
+	// AlternateMCP builds the standalone doctor's other valid mcp.json policy.
+	AlternateMCP func(bin, dir string) (GeneratedFile, error)
+	// WriteFiles writes the repair set under dir.
+	WriteFiles func(dir string, files []GeneratedFile) error
+	// ExtensionOwner names the installed extension whose package the hook program belongs to ("" when it is not one).
+	ExtensionOwner func(dataDir, program string) string
+	// SandboxOn reports whether the agent sandbox is enabled and where that came from.
+	SandboxOn func(dir string) (on bool, from string)
+	// SandboxProbe reports what this machine can run of the sandbox.
+	SandboxProbe func() sandbox.Support
+	// ReadSandboxStatus returns the last start status per launch location.
+	ReadSandboxStatus func(dir string) map[string]SandboxStatus
+	// CheckAgyHooks and FixAgyHooks own the Antigravity global hooks file (node/agyhooks.go).
+	CheckAgyHooks func(Options) Check
+	FixAgyHooks   func(Options) bool
+	// LaunchdDomain returns the launchd domain for the current user.
+	LaunchdDomain func() string
+	// LaunchAgentCheck inspects and renders the resident node's LaunchAgent line.
+	LaunchAgentCheck func(context.Context, Options) Check
+	// FixLaunchAgent writes ProcessType=Interactive and reloads the agent; it returns the agent's log path.
+	FixLaunchAgent func(context.Context, Options) (wrote, reloaded bool, logPath string, err error)
+	// WaitForRestart waits for the sockets that answered before a reload to answer again.
+	WaitForRestart func(context.Context, Options, Report) []string
 }
 
-// DefaultDoctorOptions is this machine's: the same places the node itself uses, without creating or moving any.
-func DefaultDoctorOptions() (DoctorOptions, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return DoctorOptions{}, err
-	}
-	dir := identity.DataDir(home)
-	// The node's own spelling of this program (selfprogram.go): the generated files name it, and another one would
-	// read as stale here and --fix would write them back the other way. On split-binary installs where persona-node
-	// serves the node while the user invokes `personad node doctor`, resolve the active node program so doctor checks
-	// and fixes against persona-node rather than fighting it.
-	_, bin, err := selfProgram(home, dir)
-	if err != nil {
-		return DoctorOptions{}, err
-	}
-	nodeSock := nodeclient.SocketPath()
-	bin = nodeProgramForDir(context.Background(), nodeSock, home, dir, bin)
-	opts := DoctorOptions{
-		Dir: dir, Bin: bin,
-		NodeSock: nodeSock, RuntimeSock: RuntimeSocketPath(), HerdrSock: herdr.SocketPath(),
-		ClaudeConfigDir: claudeDirOf(home), ClaudeVersion: claudeVersion, ClaudeProbe: claudeProbe,
-		Orca:          doctorOrca,
-		SessionRoutes: sessionRoutesCheckFromNode(nodeSock),
-		CodexHooks:    codexHooksCheckFromNode(nodeSock, home),
-		CodexHooksFix: codexHooksFixFor(home, dir, bin),
-		ClaudePlugin:  doctorClaudePlugin,
-	}
-	if an := (&Node{home: home, dir: dir, bin: bin}); an.agyInstalled() {
-		opts.AgyHooksFile = an.agyHooksFile()
-	}
-	opts.withLaunchd(home)
-	// Under the node's agent (a claude the node started runs the doctor) a reload would stop the doctor too: under
-	// either label, today's or the one a Mac set up before the rename keeps.
-	opts.InsideNode = isNodeLaunchdLabel(os.Getenv("XPC_SERVICE_NAME"))
-	if runtime.GOOS != "windows" {
-		opts.Preflight = preflightFromNode(opts.NodeSock, home, opts.ClaudeConfigDir)
-	}
-	return opts, nil
-}
-
-type nodeSockPing struct {
-	OK      bool   `json:"ok"`
-	Program string `json:"program"`
-	Bin     string `json:"bin"`
-}
-
-func pingNodeSocket(ctx context.Context, nodeSock string) (nodeSockPing, bool) {
-	if nodeSock == "" {
-		return nodeSockPing{}, false
-	}
-	ctx, cancel := context.WithTimeout(ctx, doctorDialTimeout)
-	defer cancel()
-	line, err := nodeclient.DialAt(ctx, nodeSock, sockRequest{Kind: "ping"})
-	if err != nil {
-		return nodeSockPing{}, false
-	}
-	var pong nodeSockPing
-	if json.Unmarshal(line, &pong) != nil || !pong.OK {
-		return nodeSockPing{}, false
-	}
-	return pong, true
-}
-
-func splitProgramsDisabled() bool {
-	return strings.TrimSpace(identity.Getenv("PERSONA_SPLIT_PROGRAMS")) == "0"
-}
-
-func execName(program string) string {
-	if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(program), ".exe") {
-		return program + ".exe"
-	}
-	return program
-}
-
-func isExecutableFileInfo(st os.FileInfo) bool {
-	return st != nil && st.Mode().IsRegular() && (runtime.GOOS == "windows" || st.Mode().Perm()&0o111 != 0)
-}
-
-func isRunnableRegularFile(path string) bool {
-	if path == "" {
-		return false
-	}
-	st, err := os.Stat(path)
-	return err == nil && isExecutableFileInfo(st)
-}
-
-func isDaemonProgram(bin string) bool {
-	if bin == "" {
-		return false
-	}
-	name := strings.TrimSuffix(strings.ToLower(filepath.Base(bin)), ".exe")
-	return name == nodeproto.ProgramPersonad || name == compat.DaemonBinary
-}
-
-func siblingNodeProgram(home, dir, selfBin, program string) string {
-	name := execName(program)
-	var candidates []string
-	if dir != "" {
-		candidates = append(candidates, filepath.Join(dir, "bin", name))
-	}
-	if selfBin != "" {
-		candidates = append(candidates, filepath.Join(filepath.Dir(selfBin), name))
-	}
-	for _, candidate := range candidates {
-		if isRunnableRegularFile(candidate) {
-			return agentProgram(candidate, home, dir)
-		}
-	}
-	return ""
-}
-
-// nodeProgramForDir resolves the executable path that owns the node's generated config on this machine.
-// On split-binary installs where `persona-node` serves node.sock while the user runs `personad node doctor [--fix]`,
-// it resolves to `persona-node` (via ping's reported bin path, or a sibling executable when ping reports
-// program=="persona-node" or when offline with a sibling persona-node beside personad).
-func nodeProgramForDir(ctx context.Context, nodeSock, home, dir, selfBin string) string {
-	if pong, ok := pingNodeSocket(ctx, nodeSock); ok {
-		if pong.Bin != "" && filepath.IsAbs(pong.Bin) && isRunnableRegularFile(pong.Bin) {
-			return pong.Bin
-		}
-		switch pong.Program {
-		case nodeproto.ProgramPersonaNode:
-			if sibling := siblingNodeProgram(home, dir, selfBin, nodeproto.ProgramPersonaNode); sibling != "" {
-				return sibling
-			}
-		case nodeproto.ProgramPersonad:
-			return selfBin
-		}
-	}
-	if !splitProgramsDisabled() && isDaemonProgram(selfBin) {
-		if sibling := siblingNodeProgram(home, dir, selfBin, nodeproto.ProgramPersonaNode); sibling != "" {
-			return sibling
-		}
-	}
-	return selfBin
-}
-
-// withLaunchd configures the resident node and legacy Antigravity LaunchAgent checks on a Mac only.
-func (o *DoctorOptions) withLaunchd(home string) {
-	if runtime.GOOS != "darwin" {
-		return
-	}
-	o.LegacyAgyLaunchAgentsDir = filepath.Join(home, "Library", "LaunchAgents")
-	// launchctl is asked only when both labels have a plist; bounded, as everything else here.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	o.withLaunchAgent(ctx, home, launchdDomain(), os.Getenv("XPC_SERVICE_NAME"), runLaunchctl)
-}
-
-// withLaunchAgent points the check at the agent pickNodeLaunchdLabel picks in domain, asking launchctl.
-func (o *DoctorOptions) withLaunchAgent(ctx context.Context, home, domain, self string,
-	launchctl func(context.Context, ...string) (string, error)) {
-	label := pickNodeLaunchdLabel(ctx, home, domain, self, launchctl)
-	o.LaunchdTarget, o.Launchctl = domain+"/"+label, launchctl
-	if isSMAppServiceNodeLabel(label) {
-		o.LaunchAgent = label
-		return
-	}
-	o.LaunchAgent = NodeLaunchAgentPath(home, label)
-}
-
-// RunDoctor runs the checks. With opts.Fix it first puts right what it may (the generated files and Claude plugin; outside the node, the
+// Run runs the checks. With opts.Fix it first puts right what it may (the generated files and Claude plugin; outside the node, the
 // LaunchAgent's ProcessType and legacy Antigravity agents), then checks again.
-func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
+func Run(ctx context.Context, opts Options) Report {
 	if opts.Lang == "" {
 		opts.Lang = i18n.Default
 	} else {
@@ -289,8 +151,8 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 	}
 	if pre := opts.Preflight; pre != nil { // read once: nothing a fix does changes what it reads
 		var once sync.Once
-		var c DoctorCheck
-		opts.Preflight = func(ctx context.Context, lang i18n.Lang) DoctorCheck {
+		var c Check
+		opts.Preflight = func(ctx context.Context, lang i18n.Lang) Check {
 			once.Do(func() { c = pre(ctx, lang) })
 			return c
 		}
@@ -300,10 +162,10 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 		return rep
 	}
 	fixed := slices.Clone(rep.Fixed)
-	var failed []DoctorCheck
+	var failed []Check
 	var stale []string
-	if !opts.InsideNode && fixAgyHooks(opts) {
-		fixed = append(fixed, agyHooksCheck)
+	if !opts.InsideNode && opts.FixAgyHooks != nil && opts.FixAgyHooks(opts) {
+		fixed = append(fixed, AgyHooksCheckName)
 	}
 	for _, c := range rep.Checks {
 		if c.Name == legacyAgyLaunchAgentCheck && !opts.InsideNode && fixLegacyAgyLaunchAgents(ctx, opts, c.Items) {
@@ -314,13 +176,13 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 				fixed = append(fixed, codexHooksCheckName)
 			}
 		}
-		if c.State == "stale" || c.State == "missing" {
-			stale = append(stale, c.Name)
+		if name, ok := StaleCheckName(c); ok {
+			stale = append(stale, name)
 		}
 	}
 	if len(stale) > 0 {
 		if err := fixGenerated(opts); err != nil {
-			failed = append(failed, DoctorCheck{Name: "fix", Status: DoctorFail,
+			failed = append(failed, Check{Name: "fix", Status: DoctorFail,
 				Detail: i18n.T(opts.Lang, "node-doctor.fix_regenerate_failed", i18n.Args{"error": err.Error()}),
 				Hint:   i18n.T(opts.Lang, "node-doctor.fix_regenerate_hint", i18n.Args{"dir": opts.Dir}), Items: []string{}})
 		} else {
@@ -329,27 +191,26 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 	}
 	var notBack []string
 	logPath := ""
-	if opts.LaunchAgent != "" && !opts.InsideNode {
-		a := inspectLaunchAgent(ctx, opts)
-		wrote, reloaded, err := fixLaunchAgent(ctx, opts, a)
+	if opts.LaunchAgent != "" && !opts.InsideNode && opts.FixLaunchAgent != nil {
+		wrote, reloaded, lp, err := opts.FixLaunchAgent(ctx, opts)
 		if err != nil {
-			failed = append(failed, DoctorCheck{Name: "fix", Status: DoctorFail, Detail: err.Error(),
+			failed = append(failed, Check{Name: "fix", Status: DoctorFail, Detail: err.Error(),
 				Hint: i18n.T(opts.Lang, "node-doctor.fix_reinstall_hint"), Items: []string{opts.LaunchAgent}})
 		}
 		if wrote {
-			fixed = append(fixed, launchdCheck)
+			fixed = append(fixed, LaunchdCheckName)
 		}
 		if reloaded {
-			fixed = append(fixed, launchdReloaded)
+			fixed = append(fixed, LaunchdReloadedName)
 			// bootstrap returns before the new node listens: checked at once, its sockets would look dead.
-			notBack, logPath = waitForRestart(ctx, opts, rep), a.logPath
+			notBack, logPath = opts.WaitForRestart(ctx, opts, rep), lp
 		}
 	}
 	if len(fixed) == 0 && len(failed) == 0 {
 		return rep
 	}
 	rep = doctorChecks(ctx, opts)
-	notBackYet(&rep, notBack, opts.RestartWait, logPath, opts.Lang)
+	NotBack(&rep, notBack, opts.RestartWait, logPath, opts.Lang)
 	rep.Fixed = append(rep.Fixed, fixed...)
 	if len(failed) > 0 {
 		rep.Checks = append(rep.Checks, failed...)
@@ -358,17 +219,17 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 	return rep
 }
 
-func doctorChecks(ctx context.Context, opts DoctorOptions) DoctorReport {
-	rep := DoctorReport{Dir: opts.Dir, Fixed: []string{}}
-	add := func(c DoctorCheck) {
+func doctorChecks(ctx context.Context, opts Options) Report {
+	rep := Report{Dir: opts.Dir, Fixed: []string{}}
+	add := func(c Check) {
 		if c.Items == nil {
 			c.Items = []string{}
 		}
 		rep.Checks = append(rep.Checks, c)
 	}
-	var pre chan DoctorCheck
+	var pre chan Check
 	if opts.Preflight != nil { // reads in a child of its own, alongside the other checks
-		pre = make(chan DoctorCheck, 1)
+		pre = make(chan Check, 1)
 		go func() { pre <- opts.Preflight(ctx, opts.Lang) }()
 	}
 	add(checkNodeSocketIn(ctx, opts.NodeSock, opts.Lang))
@@ -392,21 +253,21 @@ func doctorChecks(ctx context.Context, opts DoctorOptions) DoctorReport {
 			add(c)
 		}
 	}
-	add(checkGlobalPermissionHooksIn(opts.ClaudeConfigDir, opts.Dir, opts.Lang))
-	if opts.AgyHooksFile != "" {
-		add(checkAgyHooks(opts))
+	add(checkGlobalPermissionHooksIn(opts.ClaudeConfigDir, opts.Dir, opts.Lang, opts.ExtensionOwner))
+	if opts.AgyHooksFile != "" && opts.CheckAgyHooks != nil {
+		add(opts.CheckAgyHooks(opts))
 	}
 	if c, ok := checkLegacyAgyLaunchAgents(opts); ok {
 		add(c)
 	}
-	add(checkAgentSandboxIn(opts.Dir, opts.Lang))
+	add(checkAgentSandbox(opts.Dir, opts.Lang, opts.SandboxOn, opts.SandboxProbe, opts.ReadSandboxStatus))
 	if opts.CodexHooks != nil {
 		if c, ok := opts.CodexHooks(ctx, opts.Lang); ok {
 			add(c)
 		}
 	}
-	if opts.LaunchAgent != "" {
-		add(checkLaunchAgent(inspectLaunchAgent(ctx, opts), opts))
+	if opts.LaunchAgent != "" && opts.LaunchAgentCheck != nil {
+		add(opts.LaunchAgentCheck(ctx, opts))
 	}
 	if opts.SessionRoutes != nil {
 		if c, ok := opts.SessionRoutes(ctx, opts.Lang); ok {
@@ -416,29 +277,49 @@ func doctorChecks(ctx context.Context, opts DoctorOptions) DoctorReport {
 	if pre != nil {
 		add(<-pre)
 	}
-	rep.OK = !slices.ContainsFunc(rep.Checks, func(c DoctorCheck) bool { return c.Status == DoctorFail })
+	rep.OK = ReportOK(rep.Checks)
 	return rep
 }
 
-// shorten cuts s to at most n runes, with … when it cut.
-func shorten(s string, n int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	r := []rune(s)
-	if len(r) <= n {
-		return s
+// ReportOK reports whether no check failed: warn and ok never fail the machine report.
+func ReportOK(checks []Check) bool {
+	return !slices.ContainsFunc(checks, func(c Check) bool { return c.Status == DoctorFail })
+}
+
+// CountStatuses tallies checks by status for the text summary.
+func CountStatuses(checks []Check) map[string]int {
+	counts := map[string]int{}
+	for _, c := range checks {
+		counts[c.Status]++
 	}
-	return string(r[:n]) + "…"
+	return counts
 }
 
-// DoctorCommand is `personad node doctor [--json] [--fix]`: it prints the report to out and says whether a check
-// failed (the caller exits non-zero then).
-func DoctorCommand(ctx context.Context, args []string, out io.Writer) (failed bool, err error) {
-	return doctorCommand(ctx, args, out, DefaultDoctorOptions)
+// StaleCheckName reports whether a check needs regeneration after --fix: a
+// generated file group in the stale or missing state.
+func StaleCheckName(c Check) (string, bool) {
+	if c.State == "stale" || c.State == "missing" {
+		return c.Name, true
+	}
+	return "", false
 }
 
-func doctorCommand(ctx context.Context, args []string, out io.Writer, defaults func() (DoctorOptions, error)) (failed bool, err error) {
-	if len(args) > 0 && args[0] == preflightChildArg { // the preflight's reads, in a child of the doctor's (preflight.go)
-		preflightChild(args[1:], out)
+// CommandOptions builds the machine-specific Options for a CLI run. The node
+// root supplies DefaultOptions; tests inject fixtures.
+type CommandOptions func() (Options, error)
+
+// PreflightChild runs the path-access read in the child process the doctor
+// spawns; the node root owns the child entry point.
+type PreflightChild func(args []string, out io.Writer)
+
+// RunCommand is `personad node doctor [--json] [--fix]`: it parses the flags,
+// builds options through defaults and prints the report to out. It says whether
+// a check failed (the caller exits non-zero then).
+func RunCommand(ctx context.Context, args []string, out io.Writer, defaults CommandOptions, child PreflightChild) (failed bool, err error) {
+	if len(args) > 0 && args[0] == PreflightChildArg { // the preflight's reads, in a child of the doctor's (preflight.go)
+		if child != nil {
+			child(args[1:], out)
+		}
 		return false, nil
 	}
 	lang := i18n.Terminal()
@@ -462,27 +343,29 @@ func doctorCommand(ctx context.Context, args []string, out io.Writer, defaults f
 	}
 	opts.Fix = *fix
 	opts.Lang = lang
-	rep := RunDoctor(ctx, opts)
+	rep := Run(ctx, opts)
 	if *asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return !rep.OK, enc.Encode(rep)
 	}
-	PrintDoctorIn(out, rep, lang)
+	PrintIn(out, rep, lang)
 	return !rep.OK, nil
 }
 
-// PrintDoctor writes the legacy zh-Hans text report. New display paths choose their language explicitly.
-func PrintDoctor(out io.Writer, rep DoctorReport) {
-	PrintDoctorIn(out, rep, i18n.Default)
+// PreflightChildArg is the hidden CLI argument that runs the path-access read in a child.
+const PreflightChildArg = "--preflight-child"
+
+// Print writes the legacy zh-Hans text report. New display paths choose their language explicitly.
+func Print(out io.Writer, rep Report) {
+	PrintIn(out, rep, i18n.Default)
 }
 
-// PrintDoctorIn writes rep, one line per check: label | name: what was found; what to do about it.
-func PrintDoctorIn(out io.Writer, rep DoctorReport, lang i18n.Lang) {
+// PrintIn writes rep, one line per check: label | name: what was found; what to do about it.
+func PrintIn(out io.Writer, rep Report, lang i18n.Lang) {
 	fmt.Fprintln(out, i18n.T(lang, "node-doctor.title", i18n.Args{"dir": rep.Dir}))
-	counts := map[string]int{}
+	counts := CountStatuses(rep.Checks)
 	for _, c := range rep.Checks {
-		counts[c.Status]++
 		args := i18n.Args{"label": doctorLabel(lang, c.Status), "name": c.Name, "detail": c.Detail}
 		key := "node-doctor.check_line"
 		if c.Hint != "" && c.Status != DoctorOK {
@@ -494,9 +377,9 @@ func PrintDoctorIn(out io.Writer, rep DoctorReport, lang i18n.Lang) {
 	var regenerated []string
 	for _, f := range rep.Fixed {
 		switch f {
-		case launchdCheck:
+		case LaunchdCheckName:
 			fmt.Fprintln(out, i18n.T(lang, "node-doctor.fixed_launchd"))
-		case launchdReloaded:
+		case LaunchdReloadedName:
 			fmt.Fprintln(out, i18n.T(lang, "node-doctor.fixed_reloaded"))
 		case "claude-plugin":
 			fmt.Fprintln(out, i18n.T(lang, "node-doctor.fixed_claude_plugin"))
@@ -525,3 +408,11 @@ func doctorLabel(lang i18n.Lang, status string) string {
 	}
 	return i18n.T(lang, key)
 }
+
+// Exported aliases of the unexported wire shapes. An alias declares no
+// app-exported-record: the JSON tags and field names stay byte-identical.
+type (
+	Check   = check
+	Report  = report
+	Options = options
+)

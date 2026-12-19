@@ -1,4 +1,4 @@
-package node
+package doctor
 
 import (
 	"bytes"
@@ -17,28 +17,39 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
+// generatedGroups are the report units for generated files; the skills plugin
+// (agentPluginGroup) is reported separately. The node root's generator owns the
+// same list.
+var generatedGroups = []string{"claude-settings.json", "claude-hooks", "assistant-settings.json", "assistant-hooks", "mcp.json"}
+
+// agentPluginGroup is the generated Claude plugin directory the skills ship in.
+const agentPluginGroup = "agent-plugin"
+
+// liveRepliesDir is the node directory holding the live-replies hooks plugin.
+const liveRepliesDir = "claude-live-replies"
+
 // doctorGeneratedFiles returns the repair contents and, for a standalone doctor, the other valid mcp.json.
-func doctorGeneratedFiles(opts DoctorOptions) ([]generatedFile, generatedFile, error) {
-	files, err := generatedFiles(opts.Bin, opts.Dir, opts.MCPContracts == nil || !*opts.MCPContracts)
+func doctorGeneratedFiles(opts Options) ([]GeneratedFile, GeneratedFile, error) {
+	files, err := opts.GenerateFiles(opts.Bin, opts.Dir, opts.MCPContracts == nil || !*opts.MCPContracts)
 	if err != nil || opts.MCPContracts != nil {
-		return files, generatedFile{}, err
+		return files, GeneratedFile{}, err
 	}
-	alternateMCP, err := agentMCPGeneratedFile(opts.Bin, opts.Dir, false)
+	alternateMCP, err := opts.AlternateMCP(opts.Bin, opts.Dir)
 	return files, alternateMCP, err
 }
 
-func generatedContentMatches(got []byte, want, alternateMCP generatedFile) bool {
+func generatedContentMatches(got []byte, want, alternateMCP GeneratedFile) bool {
 	return bytes.Equal(got, want.Content) || (want.Rel == alternateMCP.Rel && bytes.Equal(got, alternateMCP.Content))
 }
 
 // checkGenerated compares each generated file with what this binary would write: current, stale (differs, or part
 // of a plugin is missing) or missing.
-func checkGenerated(opts DoctorOptions) []DoctorCheck {
+func checkGenerated(opts Options) []Check {
 	files, alternateMCP, err := doctorGeneratedFiles(opts)
 	if err != nil {
-		return []DoctorCheck{{Name: "generated-files", Status: DoctorFail, Detail: err.Error(), Items: []string{}}}
+		return []Check{{Name: "generated-files", Status: DoctorFail, Detail: err.Error(), Items: []string{}}}
 	}
-	var out []DoctorCheck
+	var out []Check
 	for _, g := range generatedGroups {
 		var issues []string
 		total := 0
@@ -63,14 +74,14 @@ func checkGenerated(opts DoctorOptions) []DoctorCheck {
 	return append(out, generatedCheck(agentPluginGroup, issues, allMissing, false, opts.Lang))
 }
 
-func fixGenerated(opts DoctorOptions) error {
+func fixGenerated(opts Options) error {
 	files, alternateMCP, err := doctorGeneratedFiles(opts)
 	if err != nil {
 		return err
 	}
 	if opts.MCPContracts == nil {
 		// The node may have refreshed mcp.json since the check. Preserve either valid policy when repairing.
-		files = slices.DeleteFunc(files, func(f generatedFile) bool {
+		files = slices.DeleteFunc(files, func(f GeneratedFile) bool {
 			if f.Rel != alternateMCP.Rel {
 				return false
 			}
@@ -78,13 +89,13 @@ func fixGenerated(opts DoctorOptions) error {
 			return err == nil && generatedContentMatches(got, f, alternateMCP)
 		})
 	}
-	return writeGeneratedFiles(opts.Dir, files)
+	return opts.WriteFiles(opts.Dir, files)
 }
 
 // generatedCheck turns what differs in one generated file or directory into its check. critical: the sessions
 // lose their hooks or MCP without it (missing fails), otherwise only the skills (missing warns).
-func generatedCheck(name string, issues []string, allMissing, critical bool, lang i18n.Lang) DoctorCheck {
-	c := DoctorCheck{Name: name, Items: issues}
+func generatedCheck(name string, issues []string, allMissing, critical bool, lang i18n.Lang) Check {
+	c := Check{Name: name, Items: issues}
 	if c.Items == nil {
 		c.Items = []string{}
 	}
@@ -188,12 +199,12 @@ var assignmentRe = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // checkCommandPaths: the program each generated file runs exists and can be run. A file moved or removed under a
 // running node (a redeploy to another path) leaves hooks that fail on every call.
-func checkCommandPaths(dir string) DoctorCheck {
+func checkCommandPaths(dir string) Check {
 	return checkCommandPathsIn(dir, i18n.Default)
 }
 
-func checkCommandPathsIn(dir string, lang i18n.Lang) DoctorCheck {
-	c := DoctorCheck{Name: "command-paths", Items: []string{}}
+func checkCommandPathsIn(dir string, lang i18n.Lang) Check {
+	c := Check{Name: "command-paths", Items: []string{}}
 	files := []string{"claude-settings.json", "assistant-settings.json", "mcp.json"}
 	for _, kind := range []string{"claude", "assistant"} {
 		files = append(files, filepath.Join(kind+"-hooks", "hooks", "hooks.json"))

@@ -1,4 +1,4 @@
-package node
+package doctor
 
 import (
 	"bytes"
@@ -13,7 +13,11 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
+// legacyAgyLaunchAgentCheck is the stable check name for obsolete standalone Antigravity agents.
 const legacyAgyLaunchAgentCheck = "agy-legacy-launchagent"
+
+// LegacyAgyLaunchAgentCheck is the exported check name for root wiring.
+const LegacyAgyLaunchAgentCheck = legacyAgyLaunchAgentCheck
 
 func plistStrings(b []byte) []string {
 	d := xml.NewDecoder(bytes.NewReader(b))
@@ -75,7 +79,8 @@ func isLegacyAgyDesktopPlist(path string) bool {
 	return false
 }
 
-func launchAgentLabel(path, name string) string {
+// LaunchAgentLabel reads the Label from a plist, falling back to the file name without .plist.
+func LaunchAgentLabel(path, name string) string {
 	fallback := strings.TrimSuffix(name, ".plist")
 	b, ok := readPlistLimited(path)
 	if !ok {
@@ -93,13 +98,13 @@ func launchAgentLabel(path, name string) string {
 	return fallback
 }
 
-func checkLegacyAgyLaunchAgents(opts DoctorOptions) (DoctorCheck, bool) {
+func checkLegacyAgyLaunchAgents(opts Options) (Check, bool) {
 	if opts.LegacyAgyLaunchAgentsDir == "" {
-		return DoctorCheck{}, false
+		return Check{}, false
 	}
 	entries, err := os.ReadDir(opts.LegacyAgyLaunchAgentsDir)
 	if err != nil {
-		return DoctorCheck{}, false
+		return Check{}, false
 	}
 	var items []string
 	for _, entry := range entries {
@@ -114,27 +119,30 @@ func checkLegacyAgyLaunchAgents(opts DoctorOptions) (DoctorCheck, bool) {
 		}
 	}
 	if len(items) == 0 {
-		return DoctorCheck{}, false
+		return Check{}, false
 	}
-	return DoctorCheck{Name: legacyAgyLaunchAgentCheck, Status: DoctorWarn, Items: items,
+	return Check{Name: legacyAgyLaunchAgentCheck, Status: DoctorWarn, Items: items,
 		Detail: i18n.T(opts.Lang, "node-doctor.agy_legacy_launchagent_warn", i18n.Args{"count": len(items)}),
 		Hint:   i18n.T(opts.Lang, "node-doctor.agy_legacy_launchagent_hint")}, true
 }
 
-func fixLegacyAgyLaunchAgents(ctx context.Context, opts DoctorOptions, items []string) bool {
+func fixLegacyAgyLaunchAgents(ctx context.Context, opts Options, items []string) bool {
 	if !opts.Fix || opts.InsideNode {
 		return false
 	}
-	domain := launchdDomain()
+	domain := ""
+	if opts.LaunchdDomain != nil {
+		domain = opts.LaunchdDomain()
+	}
 	if i := strings.LastIndex(opts.LaunchdTarget, "/"); i > 0 {
 		domain = opts.LaunchdTarget[:i]
 	}
 	fixed := false
 	for _, name := range items {
 		path := filepath.Join(opts.LegacyAgyLaunchAgentsDir, name)
-		if opts.Launchctl != nil {
+		if opts.Launchctl != nil && domain != "" {
 			stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			out, err := opts.Launchctl(stopCtx, "bootout", domain+"/"+launchAgentLabel(path, name))
+			out, err := opts.Launchctl(stopCtx, "bootout", domain+"/"+LaunchAgentLabel(path, name))
 			cancel()
 			if err != nil && !launchctlNotLoaded(out, err) {
 				continue
