@@ -3404,7 +3404,17 @@ when a hello no longer says it. The first screen and the early catalogs carry no
   its pattern, a page by its type, another origin `other`), never a host; a click or a key press only by its control's
   listed `data-testid` operation or its region, never a selector, label or text; no console breadcrumbs; messages,
   exception values and component stacks scrubbed like the error reports; stack frames only by the app's own file path.
-  No session replay, no profiling.
+  No profiling.
+- **Replay on error** (`lib/sentry/sentry-replay.ts`, its own lazy chunk of about 41 kB gzip, added once the SDK runs):
+  the recorder keeps only the last minute of the page in memory and sends it when an error is reported, then goes on
+  until the page reloads or for at most five minutes; never a whole session. Every text and input is masked, every
+  image, video, audio and SVG blocked, and the attributes that can carry a name, a label, a link or an id (`title`,
+  `aria-label`, `alt`, `href`, `src`, `id`, `data-testid`, …) are masked too; no request or response detail is kept.
+  Only the app's own page is recorded. The recorder resolves links, sources and styles to absolute URLs before any mask
+  and hands its snapshots to the SDK without a hook, so it records uncompressed and the transport scrubs each recording
+  before it leaves (`scrub.ts` `scrubReplayEnvelope`: every URL in an attribute, a style or a text as its template, no
+  host, the page's address as its type, no console breadcrumbs, no clicked element's text); a recording it cannot read
+  is not sent. The transport gzips any envelope over 16 KB (`Content-Encoding: gzip`).
 - **Our own spans** (above) keep what the SDK has no word for: the named operations (`chat.send`, `composer.input`, …)
   and long frames resolved to source files. While the SDK runs, `lib/rum/` sends no page views and no request spans and
   adds no `traceparent`: the SDK does. `lib/web-telemetry.ts` still measures the page load, including the part before the
