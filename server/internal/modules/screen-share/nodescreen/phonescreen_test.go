@@ -1,4 +1,4 @@
-package node
+package nodescreen
 
 import (
 	"bufio"
@@ -16,12 +16,15 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/screenport"
 )
 
 // phoneWorld is a Mac with Persona Input whose --preflight says `preflight`, and a fake helper behind phoneStart that
 // answers each request with `answer` and records what it got.
 type phoneWorld struct {
-	node    *Node
+	node    *Service
+	host    *fakeInputHost
 	mu      sync.Mutex
 	got     []map[string]any
 	answer  func(req map[string]any) map[string]any
@@ -38,6 +41,8 @@ type phoneWorld struct {
 func newPhoneWorld(t *testing.T, preflight string) *phoneWorld {
 	t.Helper()
 	w := &phoneWorld{granted: true, signed: map[string]bool{"P": true, "Q": true}, closers: map[string][]io.Closer{}}
+	w.host = &fakeInputHost{helperPath: "/Applications/Persona Link.app/Contents/Helpers/Persona Input.app", helperStamp: "stamp", preflight: preflight}
+	swap(t, &inputHost, func() screenport.InputHost { return w.host })
 	w.answer = func(req map[string]any) map[string]any {
 		switch req["op"] {
 		case "start":
@@ -49,14 +54,6 @@ func newPhoneWorld(t *testing.T, preflight string) *phoneWorld {
 		}
 		return map[string]any{"ok": true}
 	}
-	bin := t.TempDir()
-	app := fakeInputBundle(t, t.TempDir(), "com.example.persona.link.input", "v1")
-	swap(t, &screenCopyDir, func() string { return bin })
-	swap(t, &inputHelperSource, func() string { return app })
-	swap(t, &inputHelpers, &inputResolver{})
-	swap(t, &screenSigner, func(string) (helperSigner, error) { return nil, nil })
-	swap(t, &inputPermissions, &inputPermissionCache{ttl: time.Minute})
-	swap(t, &inputPreflight, func(context.Context, string) string { return preflight })
 	w.records = filepath.Join(t.TempDir(), "phone-screen.json")
 	swap(t, &phoneStart, func(context.Context, string) (net.Conn, bool, error) {
 		w.starts.Add(1)
@@ -64,7 +61,7 @@ func newPhoneWorld(t *testing.T, preflight string) *phoneWorld {
 		go w.serve(helper)
 		return node, w.granted, nil
 	})
-	w.node = &Node{logger: log.New(io.Discard, "", 0)}
+	w.node = &Service{logf: log.New(io.Discard, "", 0).Printf}
 	w.node.phones = &phoneScreens{logf: t.Logf,
 		signed:       func(pair string) bool { w.mu.Lock(); defer w.mu.Unlock(); return w.signed[pair] },
 		restoreFile:  func() string { return w.records },
@@ -120,7 +117,7 @@ func (w *phoneWorld) endStream(pair string) {
 func (w *phoneWorld) ask(t *testing.T, params map[string]any) (map[string]any, error) {
 	t.Helper()
 	raw, _ := json.Marshal(params)
-	out, err := w.node.screenPhone(context.Background(), raw)
+	out, err := w.node.Phone(context.Background(), raw)
 	if err != nil {
 		return nil, err
 	}
@@ -128,33 +125,27 @@ func (w *phoneWorld) ask(t *testing.T, params map[string]any) (map[string]any, e
 	return m, nil
 }
 
-// The statuses offer phone_screen only from a helper whose --preflight says it has it, and read the same cached
-// --preflight as screen_input (one launch a minute, not two).
+// The status offers phone_screen only from a helper whose --preflight says it has it, and reports the permission the
+// core's shared preflight cache returned (the cache itself and its sharing with screen_input are covered in the node
+// root's inputhelper tests).
 func TestPhoneScreenStatusComesFromTheSamePreflight(t *testing.T) {
-	var launches atomic.Int32
-	newPhoneWorld(t, "")
-	swap(t, &inputPreflight, func(context.Context, string) string {
-		launches.Add(1)
-		return "post_event: granted\nphone_screen: 1 missing\n"
-	})
+	w := newPhoneWorld(t, "post_event: granted\nphone_screen: 1 missing\n")
 	ctx := context.Background()
 	st := phoneScreenStatus(ctx)
 	if st == nil || st.Version != 1 || st.Permission != "missing" {
 		t.Fatalf("status %+v", st)
 	}
-	if in := screenInputStatus(ctx); in == nil || in.Permission != "granted" {
-		t.Fatalf("screen_input %+v", in)
-	}
-	if n := launches.Load(); n != 1 {
-		t.Fatalf("%d preflights, want 1", n)
+	if w.host.rawCalls != 1 {
+		t.Fatalf("%d preflight reads, want 1", w.host.rawCalls)
 	}
 
-	newPhoneWorld(t, "post_event: granted\n")
+	// A helper whose preflight has no phone_screen line offers nothing.
+	w2 := newPhoneWorld(t, "post_event: granted\n")
 	if st := phoneScreenStatus(ctx); st != nil {
 		t.Fatalf("a helper without Phone Screen offered it: %+v", st)
 	}
-	swap(t, &inputHelperSource, func() string { return "" })
-	swap(t, &inputHelpers, &inputResolver{})
+	// No Persona Input helper at all.
+	w2.host.helperPath = ""
 	if st := phoneScreenStatus(ctx); st != nil {
 		t.Fatalf("no helper, status %+v", st)
 	}
@@ -277,12 +268,12 @@ func TestPhoneScreenRefusals(t *testing.T) {
 	}
 	eventually(t, "the session ended", func() bool { return w.eofs.Load() == 1 })
 
-	off := &Node{logger: log.New(io.Discard, "", 0)} // not a Mac
+	off := &Service{logf: log.New(io.Discard, "", 0).Printf} // not a Mac
 	raw, _ := json.Marshal(start)
-	if _, err := off.screenPhone(context.Background(), raw); rpcCode(err) != "unavailable" {
+	if _, err := off.Phone(context.Background(), raw); rpcCode(err) != "unavailable" {
 		t.Fatalf("off a Mac: %v", err)
 	}
-	if _, err := w.node.screenPhone(context.Background(), []byte(`{"op":"start"}`)); rpcCode(err) != "bad_request" {
+	if _, err := w.node.Phone(context.Background(), []byte(`{"op":"start"}`)); rpcCode(err) != "bad_request" {
 		t.Fatalf("no pair: %v", err)
 	}
 }

@@ -1,10 +1,12 @@
-package node
+package nodescreen
 
 import (
 	"encoding/binary"
 	"math"
 	"net"
 	"sync"
+
+	"github.com/nwverse/persona/server/internal/node/screenport"
 )
 
 // Pixel scrolling for the live screen (#7775, docs/extensions/computer-use.md "Pixel scrolling"). A phone that can
@@ -35,41 +37,32 @@ type inputRecord struct {
 	dy, dx                float32
 }
 
-// errInputRecord names the check a record failed: length, type, version, kind, phase or momentum.
-type errInputRecord string
+// inputRecordError names the check a record failed: length, type, version, kind, phase or momentum.
+type inputRecordError struct{ check string }
 
-func (e errInputRecord) Error() string { return "screen input record: bad " + string(e) }
+func (e inputRecordError) Error() string { return "screen input record: bad " + e.check }
 
 func decodeInputRecord(b []byte) (inputRecord, error) {
 	switch {
 	case len(b) != inputRecordSize:
-		return inputRecord{}, errInputRecord("length")
+		return inputRecord{}, inputRecordError{"length"}
 	case b[0] != inputRecordType:
-		return inputRecord{}, errInputRecord("type")
+		return inputRecord{}, inputRecordError{"type"}
 	case b[1] != inputRecordVersion:
-		return inputRecord{}, errInputRecord("version")
+		return inputRecord{}, inputRecordError{"version"}
 	case b[2] != inputKindHello && b[2] != inputKindScroll:
-		return inputRecord{}, errInputRecord("kind")
+		return inputRecord{}, inputRecordError{"kind"}
 	}
 	switch b[3] {
 	case 0, 1, 2, 4, 8:
 	default:
-		return inputRecord{}, errInputRecord("phase")
+		return inputRecord{}, inputRecordError{"phase"}
 	}
 	if b[4] > 3 {
-		return inputRecord{}, errInputRecord("momentum")
+		return inputRecord{}, inputRecordError{"momentum"}
 	}
 	return inputRecord{kind: b[2], phase: b[3], momentum: b[4],
 		dy: math.Float32frombits(binary.BigEndian.Uint32(b[8:12])), dx: math.Float32frombits(binary.BigEndian.Uint32(b[12:16]))}, nil
-}
-
-// inputSink is where a stream's records go: the pair's Persona Input session.
-type inputSink interface {
-	// hello: the phone can scroll by pixels (start the helper, or ask for its permission once).
-	hello()
-	// scroll hands a record to the helper as it came; false when it can't take it (the stream falls back to notches).
-	scroll(raw []byte) bool
-	close()
 }
 
 // Where rfbInputConn is on Screen Sharing's side of the handshake.
@@ -100,7 +93,7 @@ const inputFallbackMost = 200
 // records taken out, notches in place of any the helper couldn't take) and reports all of p written.
 type rfbInputConn struct {
 	net.Conn
-	sink inputSink
+	sink screenport.InputSink
 
 	mu sync.Mutex
 	// Screen Sharing's side.
@@ -120,8 +113,14 @@ type rfbInputConn struct {
 	closed  sync.Once
 }
 
-func newRFBInputConn(c net.Conn, sink inputSink) *rfbInputConn {
+func newRFBInputConn(c net.Conn, sink screenport.InputSink) *rfbInputConn {
 	return &rfbInputConn{Conn: c, sink: sink, srv: srvVersion, srvNeed: 12, state: inVersion, need: 12}
+}
+
+// WrapInput is the screenport.InputWrap constructor: read a paired 5900 connection for the phone's pixel-scroll
+// records and hand them to the node core's Persona Input sink.
+func WrapInput(c net.Conn, sink screenport.InputSink) net.Conn {
+	return newRFBInputConn(c, sink)
 }
 
 func (c *rfbInputConn) Read(p []byte) (int, error) {
@@ -326,13 +325,13 @@ func (c *rfbInputConn) deliver(raw []byte) []byte {
 		return nil
 	}
 	if r.kind == inputKindHello {
-		c.sink.hello()
+		c.sink.Hello()
 		return nil
 	}
 	if r.phase == 1 || r.momentum == 1 {
 		c.rest = 0 // a new gesture or coast starts clean
 	}
-	if c.sink.scroll(raw) {
+	if c.sink.Scroll(raw) {
 		return nil
 	}
 	return c.notches(float64(r.dy))
@@ -358,6 +357,6 @@ func (c *rfbInputConn) notches(dy float64) []byte {
 }
 
 func (c *rfbInputConn) Close() error {
-	c.closed.Do(c.sink.close)
+	c.closed.Do(c.sink.Close)
 	return c.Conn.Close()
 }

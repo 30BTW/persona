@@ -1,4 +1,4 @@
-package node
+package nodescreen
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/streams"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
@@ -172,7 +173,7 @@ func TestProbeFFmpeg(t *testing.T) {
 }
 
 func TestScreenDialPassesX264(t *testing.T) {
-	n := &Node{screens: newScreenLogins()}
+	n := &Service{screens: newScreenLogins()}
 	var got []bool
 	n.screenStart = func(_ context.Context, _, _ string, _, _, x264 bool, _ func()) (bool, error) {
 		got = append(got, x264)
@@ -181,7 +182,7 @@ func TestScreenDialPassesX264(t *testing.T) {
 	n.screens.byID["K"] = &screenPair{result: rfbLoginSignedIn, open: true}
 	for _, on := range []bool{false, true} {
 		body, _ := json.Marshal(map[string]any{"id": "v1", "pair": "K", "x264": on})
-		if _, err := n.screenDial(context.Background(), body); err != nil {
+		if _, err := n.Dial(context.Background(), body); err != nil {
 			t.Fatal(err)
 		}
 		n.screens.leave()
@@ -204,13 +205,13 @@ func TestTheHelperGetsTheUsersFFmpeg(t *testing.T) {
 	swap(t, &probeFFmpeg, func(context.Context, string) (string, string) { return "ffmpeg 9.0.2", "" })
 	var launched [][]string
 	connect := fakeHelper(t, func(token string) string { return token }, "")
-	swap(t, &screenLaunch, func(ctx context.Context, helper string, args ...string) error {
+	swap(t, &screenport.LaunchHelper, func(ctx context.Context, helper string, args ...string) error {
 		launched = append(launched, args)
 		return connect(ctx, helper, args...)
 	})
 	start := func(x264 bool) {
 		t.Helper()
-		n := &Node{screens: newScreenLogins(), streams: streams.New(func(string, any) error { return nil })}
+		n := &Service{screens: newScreenLogins(), streams: streams.New(func(string, any) error { return nil })}
 		rfb, peer := net.Pipe()
 		defer peer.Close()
 		tee := n.screens.observe("K", rfb)
@@ -218,7 +219,7 @@ func TestTheHelperGetsTheUsersFFmpeg(t *testing.T) {
 		n.screens.mu.Lock()
 		n.screens.byID["K"].result = rfbLoginSignedIn
 		n.screens.mu.Unlock()
-		if _, err := n.startScreenHelper(context.Background(), "v1", "K", false, false, x264, func() {}); err != nil {
+		if _, err := n.startScreen(context.Background(), "v1", "K", false, false, x264, func() {}); err != nil {
 			t.Fatal(err)
 		}
 	}

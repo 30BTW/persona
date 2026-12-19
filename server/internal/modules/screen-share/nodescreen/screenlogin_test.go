@@ -1,4 +1,4 @@
-package node
+package nodescreen
 
 import (
 	"bytes"
@@ -18,7 +18,7 @@ func TestFollowRFBLogin(t *testing.T) {
 		name   string
 		server []byte
 		client []byte
-		want   rfbLoginResult
+		want   int
 	}{
 		{
 			name:   "none signed in",

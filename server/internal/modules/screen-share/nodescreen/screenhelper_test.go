@@ -1,4 +1,4 @@
-package node
+package nodescreen
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/streams"
 )
 
@@ -94,8 +95,8 @@ func TestParseScreenPreflight(t *testing.T) {
 }
 
 func TestDialScreenHelperChecksTheTokenAndKeepsTheStream(t *testing.T) {
-	swap(t, &screenLaunch, fakeHelper(t, func(token string) string { return token }, "HELLO"))
-	c, err := dialScreenHelper(context.Background(), "/Applications/Persona Link.app/Contents/Helpers/Persona Screen.app")
+	swap(t, &screenport.LaunchHelper, fakeHelper(t, func(token string) string { return token }, "HELLO"))
+	c, err := screenport.DialHelper(context.Background(), "/Applications/Persona Link.app/Contents/Helpers/Persona Screen.app")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,18 +109,18 @@ func TestDialScreenHelperChecksTheTokenAndKeepsTheStream(t *testing.T) {
 }
 
 func TestDialScreenHelperRefusesAWrongToken(t *testing.T) {
-	swap(t, &screenLaunch, fakeHelper(t, func(string) string { return "not-the-token" }, ""))
-	if c, err := dialScreenHelper(context.Background(), "helper"); err == nil {
+	swap(t, &screenport.LaunchHelper, fakeHelper(t, func(string) string { return "not-the-token" }, ""))
+	if c, err := screenport.DialHelper(context.Background(), "helper"); err == nil {
 		c.Close()
 		t.Fatal("a connection with the wrong token was taken")
 	}
 }
 
 func TestDialScreenHelperGivesUpWhenTheHelperNeverConnects(t *testing.T) {
-	swap(t, &screenHelperWait, 200*time.Millisecond)
-	swap(t, &screenLaunch, func(context.Context, string, ...string) error { return nil })
+	swap(t, &screenport.HelperDialWait, 200*time.Millisecond)
+	swap(t, &screenport.LaunchHelper, func(context.Context, string, ...string) error { return nil })
 	start := time.Now()
-	if _, err := dialScreenHelper(context.Background(), "helper"); err == nil {
+	if _, err := screenport.DialHelper(context.Background(), "helper"); err == nil {
 		t.Fatal("no helper connected, yet it returned a connection")
 	}
 	if waited := time.Since(start); waited > 2*time.Second {
@@ -131,7 +132,7 @@ func TestDialScreenHelperGivesUpWhenTheHelperNeverConnects(t *testing.T) {
 func installedHelper(t *testing.T, permission string) string {
 	app := fakeHelperBundle(t, t.TempDir(), "com.example.persona.link.screen", "v1")
 	swap(t, &screenHelperSource, func() string { return app })
-	swap(t, &screenSigner, func(string) (helperSigner, error) { return nil, nil })
+	swap(t, &screenport.SignMacHelper, func(string) (screenport.HelperSigner, error) { return nil, nil })
 	swap(t, &screenHelpers, &helperResolver{})
 	swap(t, &screenPermissions, &permissionCache{ttl: time.Minute})
 	swap(t, &screenPreflight, func(context.Context, string) string { return permission })
@@ -142,9 +143,9 @@ func installedHelper(t *testing.T, permission string) string {
 
 func TestStartScreenHelperJoinsTheStreamAndEndsWithScreenSharing(t *testing.T) {
 	installedHelper(t, "granted")
-	swap(t, &screenLaunch, fakeHelper(t, func(token string) string { return token }, ""))
+	swap(t, &screenport.LaunchHelper, fakeHelper(t, func(token string) string { return token }, ""))
 	streamClosed := make(chan struct{})
-	n := &Node{screens: newScreenLogins(), streams: streams.New(func(event string, _ any) error {
+	n := &Service{screens: newScreenLogins(), streams: streams.New(func(event string, _ any) error {
 		if event == streams.EventClose {
 			close(streamClosed)
 		}
@@ -159,7 +160,7 @@ func TestStartScreenHelperJoinsTheStreamAndEndsWithScreenSharing(t *testing.T) {
 	n.screens.mu.Unlock()
 
 	var released atomic.Int32
-	if _, err := n.startScreenHelper(context.Background(), "v1", "K", false, false, false, func() { released.Add(1) }); err != nil {
+	if _, err := n.startScreen(context.Background(), "v1", "K", false, false, false, func() { released.Add(1) }); err != nil {
 		t.Fatal(err)
 	}
 	n.screens.mu.Lock()
@@ -185,17 +186,17 @@ func TestStartScreenHelperJoinsTheStreamAndEndsWithScreenSharing(t *testing.T) {
 }
 
 func TestStartScreenHelperRefusesWithoutAHelperOrPermission(t *testing.T) {
-	n := &Node{screens: newScreenLogins(), streams: streams.New(func(string, any) error { return nil })}
+	n := &Service{screens: newScreenLogins(), streams: streams.New(func(string, any) error { return nil })}
 	n.screens.byID["K"] = &screenPair{result: rfbLoginSignedIn, open: true}
 
 	installedHelper(t, "missing")
-	if _, err := n.startScreenHelper(context.Background(), "v1", "K", false, false, false, func() {}); dialErrCode(t, err) != "video_unavailable" {
+	if _, err := n.startScreen(context.Background(), "v1", "K", false, false, false, func() {}); dialErrCode(t, err) != "video_unavailable" {
 		t.Fatalf("no Screen Recording permission: %v", err)
 	}
 
 	swap(t, &screenHelperSource, func() string { return "" })
 	swap(t, &screenHelpers, &helperResolver{})
-	if _, err := n.startScreenHelper(context.Background(), "v1", "K", false, false, false, func() {}); dialErrCode(t, err) != "video_unavailable" {
+	if _, err := n.startScreen(context.Background(), "v1", "K", false, false, false, func() {}); dialErrCode(t, err) != "video_unavailable" {
 		t.Fatalf("no helper installed: %v", err)
 	}
 }
@@ -236,22 +237,24 @@ func TestScreenVideoIsAdvertised(t *testing.T) {
 
 // askingFor sets up the ask (#3954): the helper installed with this permission, the record in a temporary bin, and
 // launches counted. It returns the node, a pair signed in on it, and the launches so far.
-func askingFor(t *testing.T, permission string) (*Node, func() [][]string) {
+func askingFor(t *testing.T, permission string) (*Service, func() [][]string) {
 	t.Helper()
 	installedHelper(t, permission)
 	bin := t.TempDir()
-	swap(t, &screenCopyDir, func() string { return bin })
-	swap(t, &screenAsks, &askRecord{file: func() string { return filepath.Join(bin, "Persona Screen.asked") }})
+	swap(t, &screenport.HelperCopyDir, func() string { return bin })
+	swap(t, &screenAsks, screenport.NewAskRecord(func() string { return filepath.Join(bin, "Persona Screen.asked") }))
 	swap(t, &screenAskPoll, 5*time.Millisecond)
 	var mu sync.Mutex
 	var launched [][]string
-	swap(t, &screenLaunch, func(_ context.Context, helper string, args ...string) error {
+	swap(t, &screenport.LaunchHelper, func(_ context.Context, helper string, args ...string) error {
 		mu.Lock()
 		defer mu.Unlock()
 		launched = append(launched, append([]string{filepath.Base(helper)}, args...))
 		return nil
 	})
-	n := &Node{screens: newScreenLogins()}
+	n := &Service{screens: newScreenLogins(), screenStart: func(context.Context, string, string, bool, bool, bool, func()) (bool, error) {
+		return false, nil
+	}}
 	rfb, peer := net.Pipe()
 	t.Cleanup(func() { _ = peer.Close(); _ = rfb.Close() })
 	_ = n.screens.observe("K", rfb)
@@ -265,9 +268,9 @@ func askingFor(t *testing.T, permission string) (*Node, func() [][]string) {
 	}
 }
 
-func ask(n *Node, pair string) {
+func ask(n *Service, pair string) {
 	done := make(chan struct{})
-	n.askScreenPermission(pair, func() { close(done) })
+	n.AskPermission(pair, func() { close(done) })
 	<-done
 }
 
@@ -375,8 +378,8 @@ func TestTheSignedHelperCopy(t *testing.T) {
 	signer := &fakeSigner{}
 	var signedAs string
 	swap(t, &screenHelperSource, func() string { return app })
-	swap(t, &screenCopyDir, func() string { return copies })
-	swap(t, &screenSigner, func(id string) (helperSigner, error) { signedAs = id; return signer, nil })
+	swap(t, &screenport.HelperCopyDir, func() string { return copies })
+	swap(t, &screenport.SignMacHelper, func(id string) (screenport.HelperSigner, error) { signedAs = id; return signer, nil })
 	r := &helperResolver{}
 	ctx := context.Background()
 	logf := func(string, ...any) {}
@@ -425,9 +428,9 @@ func TestOfficialSignedScreenHelperSkipsCopy(t *testing.T) {
 	copies := t.TempDir()
 	signer := &fakeSigner{}
 	swap(t, &screenHelperSource, func() string { return app })
-	swap(t, &screenCopyDir, func() string { return copies })
-	swap(t, &screenSigner, func(string) (helperSigner, error) { return signer, nil })
-	swap(t, &screenOfficialSigned, func(context.Context, string) bool { return true })
+	swap(t, &screenport.HelperCopyDir, func() string { return copies })
+	swap(t, &screenport.SignMacHelper, func(string) (screenport.HelperSigner, error) { return signer, nil })
+	swap(t, &screenport.OfficialSigned, func(context.Context, string) bool { return true })
 
 	r := &helperResolver{}
 	got := r.helper(context.Background(), func(string, ...any) {})

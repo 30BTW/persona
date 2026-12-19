@@ -1,4 +1,4 @@
-package node
+package nodescreen
 
 import (
 	"encoding/binary"
@@ -24,10 +24,10 @@ import (
 //  5. type-specific exchange (types 1 None, 2 VNC auth, 30 Apple Diffie-Hellman).
 //  6. server → client: SecurityResult, u32 (0 = OK). On failure in 3.8+, a reason string follows; we only need the u32.
 
-type rfbLoginResult int
-
+// The login outcome followRFBLogin reports. The values are package-local RFB handshake states; they never cross a
+// wire, so they stay untyped integer constants rather than a named primitive.
 const (
-	rfbLoginUnknown rfbLoginResult = iota // not determined yet, or the handshake could not be followed (fail-closed)
+	rfbLoginUnknown = iota // not determined yet, or the handshake could not be followed (fail-closed)
 	rfbLoginSignedIn
 	rfbLoginFailed
 )
@@ -43,7 +43,7 @@ const (
 // followRFBLogin reads tee'd copies of the two handshake directions and returns whether Screen Sharing accepted the
 // login. It never writes; callers feed it copies so the live relay is untouched. It returns when SecurityResult is
 // read, when the handshake cannot be followed, or when either reader ends (io.EOF → whatever was determined).
-func followRFBLogin(server, client io.Reader) rfbLoginResult {
+func followRFBLogin(server, client io.Reader) int {
 	skip := func(r io.Reader, n int) bool {
 		_, err := io.CopyN(io.Discard, r, int64(n))
 		return err == nil

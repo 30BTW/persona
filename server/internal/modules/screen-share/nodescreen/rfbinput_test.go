@@ -1,4 +1,4 @@
-package node
+package nodescreen
 
 import (
 	"bytes"
@@ -16,7 +16,7 @@ import (
 
 // The pixel scroll record against the shared fixture (spec/fixtures/screen-input, also read by PersonaInputKit).
 func TestInputRecordsAgainstTheFixture(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "spec", "fixtures", "screen-input", "records.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "spec", "fixtures", "screen-input", "records.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestInputRecordsAgainstTheFixture(t *testing.T) {
 	}
 	for _, v := range f.Invalid {
 		b, _ := hex.DecodeString(v.Hex)
-		if _, err := decodeInputRecord(b); err != errInputRecord(v.Error) {
+		if _, err := decodeInputRecord(b); err != (inputRecordError{check: v.Error}) {
 			t.Errorf("%s: %v, want bad %s", v.Name, err, v.Error)
 		}
 	}
@@ -66,8 +66,8 @@ type fakeSink struct {
 	closed  int
 }
 
-func (s *fakeSink) hello() { s.mu.Lock(); s.hellos++; s.mu.Unlock() }
-func (s *fakeSink) scroll(raw []byte) bool {
+func (s *fakeSink) Hello() { s.mu.Lock(); s.hellos++; s.mu.Unlock() }
+func (s *fakeSink) Scroll(raw []byte) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.takes {
@@ -75,7 +75,7 @@ func (s *fakeSink) scroll(raw []byte) bool {
 	}
 	return s.takes
 }
-func (s *fakeSink) close() { s.mu.Lock(); s.closed++; s.mu.Unlock() }
+func (s *fakeSink) Close() { s.mu.Lock(); s.closed++; s.mu.Unlock() }
 
 // screenSide is Screen Sharing for rfbInputConn: Read gives what the test says next; Write keeps what reached it.
 type screenSide struct {

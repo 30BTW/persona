@@ -1,12 +1,14 @@
-package node
+package nodescreen
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"sync"
 
+	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -28,7 +30,7 @@ type screenLogins struct {
 }
 
 type screenPair struct {
-	result rfbLoginResult
+	result int
 	open   bool        // the RFB (5900) stream is still open
 	video  []io.Closer // the video streams bound to this pair: they end when its RFB stream does
 }
@@ -196,10 +198,10 @@ func (b *syncBuf) close() {
 	b.mu.Unlock()
 }
 
-// screenDial is screen.dial: start the live-screen video helper for a signed-in pair and join its socket to the
-// stream `id`. `x264`: x264 is on for this Mac (#8859), so the helper gets the user's ffmpeg when there is one. Errors: video_unavailable (no helper or no Screen Recording grant), not_signed_in (the paired RFB
+// Dial is screen.dial: start the live-screen video helper for a signed-in pair and join its socket to the stream `id`.
+// `x264`: x264 is on for this Mac (#8859), so the helper gets the user's ffmpeg when there is one. Errors: video_unavailable (no helper or no Screen Recording grant), not_signed_in (the paired RFB
 // stream has not passed Screen Sharing's SecurityResult), busy (two video streams already open).
-func (n *Node) screenDial(ctx context.Context, params json.RawMessage) (any, error) {
+func (s *Service) Dial(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {
 		ID        string `json:"id"`
 		Pair      string `json:"pair"`
@@ -213,27 +215,52 @@ func (n *Node) screenDial(ctx context.Context, params json.RawMessage) (any, err
 	if err := json.Unmarshal(params, &p); err != nil || p.ID == "" || p.Pair == "" {
 		return nil, &rpc.Error{Code: "video_unavailable", Message: "screen.dial: need id and pair"}
 	}
-	link := p.Link && n.screenSession(p.Pair) != nil
+	link := p.Link && s.session != nil && s.session(p.Pair) != nil
 	if link && p.Attach {
-		return n.reattachScreen(p.ID, p.Pair, true)
+		return s.Reattach(p.ID, p.Pair, true)
 	}
-	if n.screenStart == nil {
+	if s.screenStart == nil {
 		return nil, &rpc.Error{Code: "video_unavailable", Message: "no live-screen video helper on this node"}
 	}
-	if !n.screens.signedIn(p.Pair) {
+	if !s.screens.signedIn(p.Pair) {
 		return nil, &rpc.Error{Code: "not_signed_in", Message: "the paired screen-sharing stream has not signed in"}
 	}
-	if !n.screens.tryEnter() {
+	if !s.screens.tryEnter() {
 		return nil, &rpc.Error{Code: "busy", Message: "two live-screen video streams are already open"}
 	}
 	// screenStart owns the stream until it closes, then calls the done callback so the busy counter is released.
-	linked, err := n.screenStart(ctx, p.ID, p.Pair, p.KeepAwake, link, p.X264, n.screens.leave)
+	linked, err := s.screenStart(ctx, p.ID, p.Pair, p.KeepAwake, link, p.X264, s.screens.leave)
 	if err != nil {
-		n.screens.leave()
+		s.screens.leave()
 		return nil, err
 	}
 	if linked {
 		return map[string]any{"link": 1}, nil
 	}
 	return map[string]any{}, nil
+}
+
+// Reattach rejoins a hub relay to the pair's live screen session (#6398): its RFB channel or, with video, its current
+// video channel. Nothing is dialed or started; the relay must send the session's token first. session_gone when there
+// is no such session (or no live video in it): the phone starts over. This is the module-side counterpart of the
+// node core's port.dial reattach; both drive the same screenport.Session through the same stream host.
+func (s *Service) Reattach(id, pair string, video bool) (any, error) {
+	var sess screenport.Session
+	if s.session != nil {
+		sess = s.session(pair)
+	}
+	if sess == nil || (video && !sess.HasVideo()) {
+		return nil, &rpc.Error{Code: "session_gone", Message: "no live screen session for this pair"}
+	}
+	st := s.streamHost()
+	if err := st.Open(id); err != nil {
+		return nil, err
+	}
+	relay, ok := sess.Reattach(video)
+	if !ok {
+		st.Abort(id, errors.New("the screen session ended"))
+		return nil, &rpc.Error{Code: "session_gone", Message: "the screen session ended"}
+	}
+	st.Start(id, relay)
+	return map[string]any{"link": 1}, nil
 }

@@ -1,4 +1,4 @@
-package node
+package nodescreen
 
 import (
 	"bufio"
@@ -11,11 +11,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -35,35 +35,16 @@ var phoneScreenTimeouts = map[string]time.Duration{
 	"start": 30 * time.Second, "windows": 15 * time.Second, "place": 30 * time.Second, "stop": 30 * time.Second,
 }
 
-// parsePhoneScreenPreflight reads the helper's `phone_screen: <version> granted|missing` line: version 0 when the
-// helper has no Phone Screen (one from before it prints no such line).
-func parsePhoneScreenPreflight(out string) (int, string) {
-	for _, line := range strings.Split(out, "\n") {
-		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "phone_screen:")
-		if !ok {
-			continue
-		}
-		f := strings.Fields(rest)
-		if len(f) != 2 {
-			return 0, ""
-		}
-		v, err := strconv.Atoi(f[0])
-		if err != nil || v < 1 || (f[1] != "granted" && f[1] != "missing") {
-			return 0, ""
-		}
-		return v, f[1]
-	}
-	return 0, ""
-}
-
 // phoneScreenStatus is phone_screen for the computer and browser statuses: nil off a Mac, without Persona Input, or
-// with one that has no Phone Screen. It reads the same cached --preflight as screen_input.
+// with one that has no Phone Screen. It reads the same cached --preflight as screen_input, through the node core's
+// InputHost (which owns the shared cache).
 func phoneScreenStatus(ctx context.Context) *proto.PhoneScreen {
-	helper, _ := inputHelpers.current(ctx, func(string, ...any) {})
+	h := inputHost()
+	helper, _ := h.Helper(ctx, func(string, ...any) {})
 	if helper == "" {
 		return nil
 	}
-	v, permission := parsePhoneScreenPreflight(inputPermissions.raw(ctx, helper))
+	v, permission := screenport.ParsePhoneScreenPreflight(h.PreflightRaw(ctx, helper))
 	if v < 1 {
 		return nil
 	}
@@ -93,12 +74,12 @@ const phoneRestoreAfter = 5 * time.Second
 // phoneStart starts the helper's session and returns it once it said the token and whether it may move windows.
 // A variable for tests.
 var phoneStart = func(ctx context.Context, helper string) (net.Conn, bool, error) {
-	c, err := dialScreenHelper(ctx, helper, "--phone-screen")
+	c, err := screenport.DialHelper(ctx, helper, "--phone-screen")
 	if err != nil {
 		return nil, false, err
 	}
-	_ = c.SetReadDeadline(time.Now().Add(screenHelperWait))
-	line, err := readTokenLine(c)
+	_ = c.SetReadDeadline(time.Now().Add(screenport.HelperDialWait))
+	line, err := screenport.ReadTokenLine(c)
 	_ = c.SetReadDeadline(time.Time{})
 	if err != nil {
 		_ = c.Close()
@@ -175,11 +156,12 @@ func (p *phoneScreens) restoreLeftovers(ctx context.Context) {
 	if busy {
 		return // that session puts them back as it starts
 	}
-	helper, _ := inputHelpers.current(ctx, p.logf)
+	h := inputHost()
+	helper, _ := h.Helper(ctx, p.logf)
 	if helper == "" {
 		return
 	}
-	if v, permission := parsePhoneScreenPreflight(inputPermissions.raw(ctx, helper)); v < 1 || permission != "granted" {
+	if v, permission := screenport.ParsePhoneScreenPreflight(h.PreflightRaw(ctx, helper)); v < 1 || permission != "granted" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -271,11 +253,12 @@ func (p *phoneScreens) open(ctx context.Context, pair string) (*phoneSession, er
 	if !p.signed(pair) {
 		return nil, &rpc.Error{Code: "not_signed_in", Message: "the paired screen-sharing stream has not signed in"}
 	}
-	helper, _ := inputHelpers.current(ctx, p.logf)
+	h := inputHost()
+	helper, _ := h.Helper(ctx, p.logf)
 	if helper == "" {
 		return nil, &rpc.Error{Code: "unavailable", Message: "Persona Input is not installed on this Mac"}
 	}
-	switch v, permission := parsePhoneScreenPreflight(inputPermissions.raw(ctx, helper)); {
+	switch v, permission := screenport.ParsePhoneScreenPreflight(h.PreflightRaw(ctx, helper)); {
 	case v < 1:
 		return nil, &rpc.Error{Code: "unavailable", Message: "this Mac's Persona Input has no phone screen; update Persona Link"}
 	case permission != "granted":
@@ -288,7 +271,7 @@ func (p *phoneScreens) open(ctx context.Context, pair string) (*phoneSession, er
 	}
 	if !granted {
 		_ = conn.Close()
-		inputPermissions.forget()
+		h.ForgetPermission()
 		return nil, &rpc.Error{Code: "permission", Message: "Persona Input is not allowed to control the computer (Accessibility)"}
 	}
 	s := &phoneSession{owner: p, pair: pair, conn: conn, rd: bufio.NewReader(conn)}
@@ -306,7 +289,7 @@ func (p *phoneScreens) open(ctx context.Context, pair string) (*phoneSession, er
 // displays, windows, placed). Errors: unavailable (no helper that can, or not a Mac), permission (no Accessibility),
 // not_signed_in, busy (another pair's session), no_session (windows / place before start), and the helper's own
 // (display, window_gone, not_responding, no_display, bad_request).
-func (n *Node) screenPhone(ctx context.Context, params json.RawMessage) (any, error) {
+func (s *Service) Phone(ctx context.Context, params json.RawMessage) (any, error) {
 	var p struct {
 		Pair   string  `json:"pair"`
 		Op     string  `json:"op"`
@@ -318,7 +301,7 @@ func (n *Node) screenPhone(ctx context.Context, params json.RawMessage) (any, er
 	if err := json.Unmarshal(params, &p); err != nil || p.Pair == "" {
 		return nil, &rpc.Error{Code: "bad_request", Message: "screen.phone: need pair and op"}
 	}
-	if n.phones == nil {
+	if s.phones == nil {
 		return nil, &rpc.Error{Code: "unavailable", Message: "phone screen needs a Mac"}
 	}
 	switch p.Op {
@@ -326,18 +309,18 @@ func (n *Node) screenPhone(ctx context.Context, params json.RawMessage) (any, er
 		if p.Width <= 0 || p.Height <= 0 {
 			return nil, &rpc.Error{Code: "bad_request", Message: "screen.phone start: need width and height"}
 		}
-		s, err := n.phones.open(ctx, p.Pair)
+		sess, err := s.phones.open(ctx, p.Pair)
 		if err != nil {
 			return nil, err
 		}
-		out, err := s.call(map[string]any{"op": "start", "width": p.Width, "height": p.Height})
+		out, err := sess.call(map[string]any{"op": "start", "width": p.Width, "height": p.Height})
 		if err != nil {
-			_ = s.Close() // no display (or not the new shape): the helper puts back what it did and ends
+			_ = sess.Close() // no display (or not the new shape): the helper puts back what it did and ends
 		}
 		return out, err
 	case "windows", "place":
-		s := n.phones.session(p.Pair)
-		if s == nil {
+		sess := s.phones.session(p.Pair)
+		if sess == nil {
 			return nil, &rpc.Error{Code: "no_session", Message: "the phone screen is not on"}
 		}
 		req := map[string]any{"op": p.Op}
@@ -347,13 +330,13 @@ func (n *Node) screenPhone(ctx context.Context, params json.RawMessage) (any, er
 			}
 			req["pid"], req["window"] = p.PID, p.Window
 		}
-		return s.call(req)
+		return sess.call(req)
 	case "stop":
-		if s := n.phones.session(p.Pair); s != nil {
-			_, err := s.call(map[string]any{"op": "stop"})
-			_ = s.Close()
+		if sess := s.phones.session(p.Pair); sess != nil {
+			_, err := sess.call(map[string]any{"op": "stop"})
+			_ = sess.Close()
 			if err != nil && !errors.Is(err, errPhoneHelper) {
-				n.logger.Printf("phone screen: stop: %v", err)
+				s.logf("phone screen: stop: %v", err)
 			}
 		}
 		return map[string]any{}, nil
