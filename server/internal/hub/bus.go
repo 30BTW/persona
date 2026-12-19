@@ -677,6 +677,9 @@ func (h *Hub) busEnded(c *busConn) {
 	delete(h.bus.live, c)
 	c.ended = true
 	current := h.bus.current[c.ident.ID] == c
+	if current && c.ident.Role != bus.RoleComponent {
+		h.extLost.lost(c.ident.ID, time.Now()) // as it goes off the bus: its extensions may still call (extensions_proof.go)
+	}
 	if current {
 		delete(h.bus.current, c.ident.ID)
 	}
@@ -699,8 +702,7 @@ func (h *Hub) busEnded(c *busConn) {
 			h.busSeen(ctx, c.ident.ID, nil)
 			return
 		}
-		h.extLost.lost(c.ident.ID, time.Now()) // its extensions may still call for a while (extensions_proof.go)
-		h.countsViewEnded(c)                   // the apps hear that its view stopped (counts_view.go); they keep the one they have
+		h.countsViewEnded(c) // the apps hear that its view stopped (counts_view.go); they keep the one they have
 		if c.ident.Role == bus.RoleManager {
 			go h.devicesGone(c.ident.ID) // its machines (devices_reports.go)
 		}
@@ -900,8 +902,10 @@ func (h *Hub) busHangUp(id string, code websocket.StatusCode, reason string) {
 	var cut []*busConn
 	for c := range h.bus.live {
 		if c.ident.ID == id {
-			c.replaced = true
-			cut = append(cut, c)
+			c.replaced, cut = true, append(cut, c)
+			if h.bus.current[id] == c && c.ident.Role != bus.RoleComponent {
+				h.extLost.lost(id, time.Now()) // off the bus from now on (busConnOf), not once it has ended (busEnded)
+			}
 		}
 	}
 	h.bus.mu.Unlock()
