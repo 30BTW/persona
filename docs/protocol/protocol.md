@@ -2704,14 +2704,21 @@ the backend's address or key, and without the feature it sends nothing.
 request: the phone, the web; not the watch, pairing tokens or extension tokens; `server/internal/extmgr/sdk_envelope.go`)
 
 - **Body**: one envelope as the Sentry SDKs write it (a JSON header line, then each item's header line and payload),
-  plain or with `Content-Encoding: gzip`; at most 1 MiB as sent and 1 MiB decompressed (413 beyond, 415 for another
-  encoding, 400 for a body that is not an envelope or has more than 100 items). `Content-Type` is not read.
+  plain or with `Content-Encoding: gzip`; at most 6 MiB as sent and 20 MiB decompressed (413 beyond, 415 for another
+  encoding, 400 for a body that is not an envelope or has more than 100 items). `Content-Type` is not read. The sizes
+  follow the SDKs' own ceilings (#35663): the browser SDK sends a span batch at 1,000 spans or 5,000,000 estimated
+  bytes, uncompressed where the browser cannot gzip, and an on-error replay segment holds at most 20,000,000 bytes
+  before it is compressed. On the repository's mock data a page load's span batch was 448,630 bytes (20,121 gzipped)
+  and a first replay segment 617,422 bytes (82,951 gzipped).
 - **Items forwarded**: `event`, `transaction`, `span`, `session`, `sessions`, `client_report`, `profile`,
-  `profile_chunk`. Any other item (replays, attachments such as screenshots or view hierarchies, feedback, logs,
+  `profile_chunk`, and an on-error replay's `replay_event` and `replay_recording` (masked and scrubbed by the app).
+  Any other item (attachments such as screenshots or view hierarchies, feedback, logs,
   metrics, check-ins) is dropped without an error; an envelope with nothing left is answered as forwarded. The
-  envelope header's `dsn` is dropped: the DSN an SDK needs in order to start is a placeholder of the app's own.
-- **Limits**: each device at most 120 envelopes and 8 MiB a clock minute; beyond that `429` with `Retry-After` and
-  `X-Sentry-Rate-Limits` (`<seconds>::organization`) until the minute is over, which the SDKs honour.
+  envelope header's `dsn` is dropped: the DSN an SDK needs in order to start is a placeholder of the app's own. An
+  envelope over 64 KiB goes to the backend gzipped.
+- **Limits**: each device at most 120 envelopes and 24 MiB (as sent) a clock minute; beyond that `429` with
+  `Retry-After` and `X-Sentry-Rate-Limits` (`<seconds>::organization`) until the minute is over, which the SDKs
+  honour.
 - **Answers**: `200 {"enabled": true}` forwarded (or nothing in it to forward); `200 {"enabled": false}` no backend
   is configured (stop sending until a hello has the feature again); `422` the backend refused it for good (any 4xx
   but 429; never passed on as a 401 or 403, which an app would take for its own credentials), so drop it; `429` from
