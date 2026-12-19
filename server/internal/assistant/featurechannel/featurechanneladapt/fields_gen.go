@@ -34,6 +34,16 @@ func managerFields() []managerField {
 	}
 }
 
+// labsWindows is every feature with a Labs discovery window, with its accountable owner, the UTC calendar day the
+// Labs showcase ends (YYYY-MM-DD) and the named advanced settings target it settles into. The display projection
+// rule itself lives in featurechannel.ProjectPlacement; this is the registry metadata.
+func labsWindows() []labsWindow {
+	return []labsWindow{
+		{feature: featurechannel.FeatureSidebarKeepPlace(), owner: "web", until: "2026-12-31", target: "appearance.sidebar-keep-place"},
+		{feature: featurechannel.FeatureAgentsHighlights(), owner: "agents", until: "2026-12-31", target: "agents.highlights"},
+	}
+}
+
 // deviceFeatures is every feature spec/features.yaml scopes to a device: the manager decides it only up to the
 // channel, and each device applies its own choice.
 func deviceFeatures() []featurechannel.Feature {
