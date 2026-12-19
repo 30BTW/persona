@@ -97,11 +97,11 @@ func (n *Node) pluginCompactionLive(id string, now time.Time) *proto.SessionLive
 	if !ok {
 		return nil
 	}
-	if now.Sub(c.started) >= ccPluginCompactionTTL || !processAlive(c.pid, c.procStart) {
-		n.ccPlugins.endCompaction(id, c.pid)
+	if now.Sub(c.Started) >= ccPluginCompactionTTL || !processAlive(c.Pid, c.ProcStart) {
+		n.ccPlugins.endCompaction(id, c.Pid)
 		return nil
 	}
-	elapsed := int(now.Sub(c.started) / time.Second)
+	elapsed := int(now.Sub(c.Started) / time.Second)
 	every := max(1, ccPluginCompactionEveryS)
 	if elapsed < every {
 		elapsed = 1
