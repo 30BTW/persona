@@ -96,6 +96,53 @@ func TestEvaluateInboxReplyGroundingPatternDReplay(t *testing.T) {
 		}
 	})
 
+	t.Run("legacy empty coverage with Japanese card placeholder triggers opaque fallback, prompt warning, and reply grounding", func(t *testing.T) {
+		legacyConn := &assistantwire.InboxConnector{URL: "https://example.com/msg/ja-1"}
+		cov, reason := EffectiveContentCoverage(legacyConn, "[カード]")
+		if cov != connectorwire.ContentCoverageOpaque || reason != "card_opaque" {
+			t.Fatalf("EffectiveContentCoverage([カード]) = (%q, %q), want (opaque, card_opaque)", cov, reason)
+		}
+		if !NeedsReplyGroundingCheck(legacyConn, "[カード]") {
+			t.Fatal("NeedsReplyGroundingCheck([カード]) = false, want true")
+		}
+		ctxCov, ctxReason := EffectiveContextCoverage(legacyConn, "AlertBot: [カード]")
+		if ctxCov != connectorwire.ContentCoverageOpaque || ctxReason != "card_opaque" {
+			t.Fatalf("EffectiveContextCoverage(AlertBot: [カード]) = (%q, %q), want (opaque, card_opaque)", ctxCov, ctxReason)
+		}
+		rendered := prompts.RenderInboxItem(prompts.InboxItem{
+			Language:              "日本語",
+			Kind:                  "bot",
+			Context:               "AlertBot: [カード]",
+			ContentCoverage:       string(ctxCov),
+			ContentCoverageReason: ctxReason,
+		})
+		if !strings.Contains(rendered, "コンテンツ可視性：opaque（card_opaque）") || !strings.Contains(rendered, "未検証の背景情報") {
+			t.Fatalf("Japanese legacy [カード] prompt missing opaque coverage warning:\n%s", rendered)
+		}
+		dg, hText, hNote, hLinks, gotCov, gotReason, n := EvaluateInboxReplyGrounding(i18n.Ja, legacyConn, "AlertBot", "[カード]", "AlertBot: [カード]", "INC-8812 を確認します", "", nil)
+		if !dg || gotCov != connectorwire.ContentCoverageOpaque || gotReason != "card_opaque" || n != 1 {
+			t.Fatalf("Japanese legacy [カード] did not downgrade ungrounded reply: dg=%v cov=%q reason=%q n=%d", dg, gotCov, gotReason, n)
+		}
+		if hText == "" || hNote == "" || strings.Contains(hText, "INC-8812") || len(hLinks) != 1 || hLinks[0].URL != legacyConn.URL {
+			t.Fatalf("unexpected Japanese handback: text=%q note=%q links=%+v", hText, hNote, hLinks)
+		}
+	})
+
+	t.Run("natural 2-digit duration after 工单/ticket does not downgrade while explicit-separator short IDs still do", func(t *testing.T) {
+		for _, safe := range []string{"这个工单 10 分钟后我看下", "Checking this ticket 15 mins ago"} {
+			dg, _, _, _, _, _, n := EvaluateInboxReplyGrounding(i18n.ZhHans, conn, title, preview, ctxText, safe, "", nil)
+			if dg || n != 0 {
+				t.Errorf("natural phrase %q unexpectedly downgraded (n=%d)", safe, n)
+			}
+		}
+		for _, ungrounded := range []string{"收到，马上看工单 #10", "工单: 10 我正在处理", "Checking ticket #42 now", "正在排查 ONC-77"} {
+			dg, _, _, _, _, _, n := EvaluateInboxReplyGrounding(i18n.ZhHans, conn, title, preview, ctxText, ungrounded, "", nil)
+			if !dg || n == 0 {
+				t.Errorf("ungrounded short ID %q must downgrade, got dg=%v n=%d", ungrounded, dg, n)
+			}
+		}
+	})
+
 	t.Run("legacy empty coverage with normal text skips check", func(t *testing.T) {
 		legacyConn := &assistantwire.InboxConnector{URL: "https://example.com/msg/2"}
 		dg, _, _, _, _, _, _ := EvaluateInboxReplyGrounding(i18n.En, legacyConn, "Alex", "Can you check?", "Alex: Can you check?", "Checking INC-8812", "", nil)

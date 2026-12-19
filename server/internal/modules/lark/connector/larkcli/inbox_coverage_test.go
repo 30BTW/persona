@@ -69,6 +69,13 @@ func TestThingForGroupPopulatesContentCoverage(t *testing.T) {
 			wantReason: "media_only",
 		},
 		{
+			name:       "Japanese bare card placeholder text is opaque card_opaque",
+			msgType:    "text",
+			content:    `{"text":"[カード]"}`,
+			wantCov:    connectorwire.ContentCoverageOpaque,
+			wantReason: "card_opaque",
+		},
+		{
 			name:       "oversized text message is partial card_truncated",
 			msgType:    "text",
 			content:    `{"text":"` + strings.Repeat("x", 4050) + `"}`,

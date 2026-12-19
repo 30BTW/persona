@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -943,7 +944,8 @@ func BuildInboxPromptItem(
 	p := prompts.InboxItem{Language: language, Kind: kind, MailDirect: mailDirect, Context: contextText}
 	if conn != nil {
 		p.Source, p.Described = source, described
-		p.ContentCoverage, p.ContentCoverageReason = string(conn.ContentCoverage), conn.ContentCoverageReason
+		cov, reason := cardpolicy.EffectiveContextCoverage(conn, contextText)
+		p.ContentCoverage, p.ContentCoverageReason = string(cov), reason
 		if o := conn.Oncall; o != nil {
 			p.AlertSeverity, p.AlertTicketRef, p.AlertAssigned = string(o.Severity), o.TicketRef, o.Assigned
 		}

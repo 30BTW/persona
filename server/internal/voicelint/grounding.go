@@ -12,10 +12,11 @@ var (
 	groundingHyphenKeyRe  = lazyre.New(`\b([A-Z]{2,10})-(\d{2,10})\b`)
 	groundingCompactIncRe = lazyre.New(`(?i)\b(?:INC|ONC|ONCALL|TICKET|JIRA)[-_]?\d{2,12}\b`)
 	groundingHashIDRe     = lazyre.New(`(?:\A|[^A-Za-z0-9_])(#\d{4,10})\b`)
-	// i18n-ignore: captures unambiguous labeled ticket/incident/cluster/workorder IDs across en/zh
-	groundingUnambigLabeledIDRe = lazyre.New(`(?i)(?:\b(?:ticket|incident|cluster|workorder)|工单(?:号|编号)?|事件(?:号|编号)?|单号|订单号|集群|变更单|故障单|告警单)\s*(?:id|no\.?|#|号|编号)?\s*[:：#]?\s*([A-Za-z0-9][A-Za-z0-9_.-]{1,47})`)
-	// Ambiguous English words require an explicit ID indicator (id / no. / # / : / ：) before the value.
-	groundingAmbigLabeledIDRe  = lazyre.New(`(?i)\b(?:case|order|change|issue|alert)\s*(?:(?:\bid\b|\bno\.?)\s*[:：#]?|[:：#])\s*([A-Za-z0-9][A-Za-z0-9_.-]{1,47})`)
+	// i18n-ignore: captures unambiguous labeled ticket/incident/cluster/workorder IDs across en/zh (min 3 chars without explicit separator)
+	groundingUnambigLabeledIDRe = lazyre.New(`(?i)(?:\b(?:ticket|incident|cluster|workorder)|工单(?:号|编号)?|事件(?:号|编号)?|单号|订单号|集群|变更单|故障单|告警单)\s*(?:\bid\b|\bno(?:\.|\b)|#|号|编号)?\s*(?:[:：]\s*#?|#)?\s*([A-Za-z0-9][A-Za-z0-9_.-]{2,47})`)
+	// Explicit ID indicator or separator (`id` / `no.` / `#` / `:` / `：`) allows 2-char IDs and disambiguates generic English words.
+	// i18n-ignore: matches en/zh labeled prefixes with explicit ID indicator or separator
+	groundingAmbigLabeledIDRe  = lazyre.New(`(?i)(?:\b(?:case|order|change|issue|alert|ticket|incident|cluster|workorder)|工单(?:号|编号)?|事件(?:号|编号)?|单号|订单号|集群|变更单|故障单|告警单)\s*(?:(?:\bid\b|\bno(?:\.|\b))\s*(?:[:：]\s*#?|#)?|[:：]\s*#?|#)\s*([A-Za-z0-9][A-Za-z0-9_.-]{1,47})`)
 	groundingPrefixedIDRe      = lazyre.New(`(?i)\b([a-z]{2,8}_[A-Za-z0-9][A-Za-z0-9_-]{3,47})\b`)
 	groundingHyphenResourceRe  = lazyre.New(`(?i)\b([a-z][a-z0-9]{1,12}(?:-[a-z0-9]{1,12}){2,4})\b`)
 	groundingHexHashRe         = lazyre.New(`(?i)\b([0-9a-f]{8,64})\b`)

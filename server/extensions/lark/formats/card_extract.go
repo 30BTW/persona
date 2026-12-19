@@ -42,10 +42,10 @@ var (
 		return regexp.MustCompile(`</card>`)
 	})
 	bareCardPlaceholderRe = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?i)^(?:\[(?:卡片|card)\]\s*)+$`)
+		return regexp.MustCompile(`(?i)^(?:\[(?:卡片|card|カード)\]\s*)+$`)
 	})
 	postEmbeddedMediaRe = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?i)<img\b[^>]*>|\[(?:image|图片|video|视频|audio|语音|file|文件)\]`)
+		return regexp.MustCompile(`(?i)<img\b[^>]*>|\[(?:image|图片|画像|video|视频|動画|audio|语音|音频|音声|file|文件|ファイル)\]`)
 	})
 )
 
@@ -277,11 +277,14 @@ func ExtractCardMap(card map[string]any) (text, coverage, reason string) {
 
 // ExtractCardBodyText extracts only the visible body lines (excluding header) from an
 // already-unmarshaled interactive card object in deterministic slice order.
+// Table row cells are emitted on separate lines (omitting column header labels) so
+// line-anchored structured scanners preserve per-cell boundaries.
 func ExtractCardBodyText(card map[string]any) string {
 	if len(card) == 0 {
 		return ""
 	}
 	w := newCardWalker()
+	w.splitTableCells = true
 	w.walkCardRoot(card, false)
 	text, _, _ := w.result()
 	return text
@@ -404,6 +407,7 @@ type cardWalker struct {
 	hasBodyText        bool
 	skippedUnsupported bool
 	truncated          bool
+	splitTableCells    bool
 }
 
 func newCardWalker() *cardWalker {
@@ -640,7 +644,7 @@ func (w *cardWalker) walkElementMap(m map[string]any, depth int, isHeader bool) 
 			w.walkElements(elems, depth+1)
 		}
 	case "table":
-		w.walkTable(m)
+		w.walkTable(m, depth)
 	case "":
 		w.walkUntaggedMap(m, depth, isHeader)
 	default:
@@ -777,7 +781,7 @@ func (w *cardWalker) walkInlineSlice(elems []any, depth int) {
 	}
 }
 
-func (w *cardWalker) walkTable(m map[string]any) {
+func (w *cardWalker) walkTable(m map[string]any, depth int) {
 	rawCols, _ := m["columns"].([]any)
 	type colDef struct {
 		name  string
@@ -797,7 +801,7 @@ func (w *cardWalker) walkTable(m map[string]any) {
 			headers = append(headers, label)
 		}
 	}
-	if len(headers) > 0 {
+	if !w.splitTableCells && len(headers) > 0 {
 		w.emit(strings.Join(headers, " | "), false)
 	}
 	rawRows, _ := m["rows"].([]any)
@@ -807,6 +811,31 @@ func (w *cardWalker) walkTable(m map[string]any) {
 		}
 		rm, ok := rr.(map[string]any)
 		if !ok {
+			continue
+		}
+		if w.splitTableCells {
+			if len(cols) > 0 {
+				for _, col := range cols {
+					if w.truncated {
+						return
+					}
+					w.emitTableCell(rm[col.name], depth+1)
+				}
+			} else {
+				keys := make([]string, 0, len(rm))
+				for k := range rm {
+					if !isHiddenCardKey(k) {
+						keys = append(keys, k)
+					}
+				}
+				sort.Strings(keys)
+				for _, k := range keys {
+					if w.truncated {
+						return
+					}
+					w.emitTableCell(rm[k], depth+1)
+				}
+			}
 			continue
 		}
 		cells := make([]string, 0, len(cols))
@@ -836,6 +865,29 @@ func (w *cardWalker) walkTable(m map[string]any) {
 	}
 }
 
+func (w *cardWalker) emitTableCell(v any, depth int) {
+	if w.truncated {
+		return
+	}
+	if depth > maxCardExtractDepth {
+		w.truncated = true
+		return
+	}
+	switch x := v.(type) {
+	case []any:
+		for _, item := range x {
+			if w.truncated {
+				return
+			}
+			w.emitTableCell(item, depth+1)
+		}
+	default:
+		if cell := formatTableCell(v); cell != "" {
+			w.emit(cell, false)
+		}
+	}
+}
+
 func formatTableCell(v any) string {
 	switch x := v.(type) {
 	case string:
@@ -845,6 +897,10 @@ func formatTableCell(v any) string {
 	case bool:
 		return strconv.FormatBool(x)
 	case map[string]any:
+		tag := strings.ToLower(strings.TrimSpace(stringField(x, "tag")))
+		if isInteractiveControlTag(tag) || isUnsupportedVisualTag(tag) {
+			return ""
+		}
 		return firstNonEmptyStr(cardTextField(x), stringField(x, "user_name"), stringField(x, "name"))
 	case []any:
 		parts := make([]string, 0, len(x))

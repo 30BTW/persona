@@ -30,6 +30,20 @@ func TestBuildInboxPromptItemForwardsCoverageAndAlertFields(t *testing.T) {
 	if plain.ContentCoverage != "" || plain.ContentCoverageReason != "" || plain.AlertSeverity != "" || plain.AlertTicketRef != "" || plain.AlertAssigned {
 		t.Fatalf("unexpected non-empty fields on plain item: %+v", plain)
 	}
+
+	// Legacy connector item without explicit ContentCoverage falls back to opaque for bare [カード]/[卡片]/[card].
+	legacyConn := &assistantwire.InboxConnector{Thread: "chat:oc_legacy"}
+	jaLegacy := BuildInboxPromptItem("日本語", "bot", "chat", "Bot alert", "AlertBot: [カード]", false, legacyConn, nil, nil, nil)
+	if jaLegacy.ContentCoverage != "opaque" || jaLegacy.ContentCoverageReason != "card_opaque" {
+		t.Fatalf("Japanese legacy [カード] coverage = (%q, %q), want (opaque, card_opaque)", jaLegacy.ContentCoverage, jaLegacy.ContentCoverageReason)
+	}
+	// Earlier [カード] in Background history must NOT mark a clean current message opaque.
+	cleanWithBg := BuildInboxPromptItem("日本語", "bot", "chat", "Bot alert",
+		"Current messages (new activity):\nAlertBot: Deployment succeeded\n\nBackground history (context only, not new requests):\nAlertBot: [カード]",
+		false, legacyConn, nil, nil, nil)
+	if cleanWithBg.ContentCoverage != "" || cleanWithBg.ContentCoverageReason != "" {
+		t.Fatalf("background [カード] polluted clean current message: (%q, %q)", cleanWithBg.ContentCoverage, cleanWithBg.ContentCoverageReason)
+	}
 }
 
 func TestOwnerReplyInstructionCollectsDraftAgentAndUnconsumedInstructions(t *testing.T) {

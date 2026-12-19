@@ -25,10 +25,13 @@ func TestCardPlaceholdersRetainedInHistoryButExcludedFromOwnerStyle(t *testing.T
 	if err := store.AppendMessages(chat, []kb.Line{
 		{At: now.Add(-6 * time.Hour), Sender: "MonitorBot", Text: "[卡片]"},
 		{At: now.Add(-5 * time.Hour), Sender: "MonitorBot", Text: "[card]"},
+		{At: now.Add(-270 * time.Minute), Sender: "MonitorBot", Text: "[カード]"},
 		{At: now.Add(-4 * time.Hour), Sender: "Peer", Text: "[图片]"},
 		{At: now.Add(-3 * time.Hour), Sender: "Peer", Text: "[Image]"},
+		{At: now.Add(-150 * time.Minute), Sender: "Peer", Text: "[画像]"},
 		{At: now.Add(-2 * time.Hour), Sender: "Alex", Text: "[卡片]"},
 		{At: now.Add(-110 * time.Minute), Sender: "Alex", Text: "[card]"},
+		{At: now.Add(-105 * time.Minute), Sender: "Alex", Text: "[カード]"},
 		{At: now.Add(-100 * time.Minute), Sender: "Alex", Text: "收到，我马上看下"},
 		{At: now.Add(-10 * time.Minute), Sender: "Peer", Text: "Current incoming ask"},
 	}); err != nil {
@@ -46,25 +49,25 @@ func TestCardPlaceholdersRetainedInHistoryButExcludedFromOwnerStyle(t *testing.T
 	if rc == nil {
 		t.Fatal("expected non-nil rich context")
 	}
-	if !strings.Contains(rc.ExtraHistory, "[卡片]") || !strings.Contains(rc.ExtraHistory, "[card]") {
-		t.Fatalf("expected [卡片] and [card] retained in rich ExtraHistory, got:\n%s", rc.ExtraHistory)
+	if !strings.Contains(rc.ExtraHistory, "[卡片]") || !strings.Contains(rc.ExtraHistory, "[card]") || !strings.Contains(rc.ExtraHistory, "[カード]") {
+		t.Fatalf("expected [卡片], [card], and [カード] retained in rich ExtraHistory, got:\n%s", rc.ExtraHistory)
 	}
-	if strings.Contains(rc.ExtraHistory, "[图片]") || strings.Contains(rc.ExtraHistory, "[Image]") {
-		t.Fatalf("expected [图片] and [Image] stripped from rich ExtraHistory, got:\n%s", rc.ExtraHistory)
+	if strings.Contains(rc.ExtraHistory, "[图片]") || strings.Contains(rc.ExtraHistory, "[Image]") || strings.Contains(rc.ExtraHistory, "[画像]") {
+		t.Fatalf("expected [图片], [Image], and [画像] stripped from rich ExtraHistory, got:\n%s", rc.ExtraHistory)
 	}
 
 	bg := BuildDraftContext(eng, snap, nil, nil, "Alex", "English", "", loc, now, false, true, NewAgentSends(nil, true))
 	if bg == nil {
 		t.Fatal("expected non-nil draft context")
 	}
-	if !strings.Contains(bg.ExtraHistory, "[卡片]") || !strings.Contains(bg.ExtraHistory, "[card]") {
-		t.Fatalf("expected [卡片] and [card] retained in draft ExtraHistory, got:\n%s", bg.ExtraHistory)
+	if !strings.Contains(bg.ExtraHistory, "[卡片]") || !strings.Contains(bg.ExtraHistory, "[card]") || !strings.Contains(bg.ExtraHistory, "[カード]") {
+		t.Fatalf("expected [卡片], [card], and [カード] retained in draft ExtraHistory, got:\n%s", bg.ExtraHistory)
 	}
-	if strings.Contains(bg.ExtraHistory, "[图片]") || strings.Contains(bg.ExtraHistory, "[Image]") {
-		t.Fatalf("expected [图片] and [Image] stripped from draft ExtraHistory, got:\n%s", bg.ExtraHistory)
+	if strings.Contains(bg.ExtraHistory, "[图片]") || strings.Contains(bg.ExtraHistory, "[Image]") || strings.Contains(bg.ExtraHistory, "[画像]") {
+		t.Fatalf("expected [图片], [Image], and [画像] stripped from draft ExtraHistory, got:\n%s", bg.ExtraHistory)
 	}
 	for _, sample := range bg.OwnerStyle {
-		if strings.Contains(sample, "[卡片]") || strings.Contains(sample, "[card]") {
+		if strings.Contains(sample, "[卡片]") || strings.Contains(sample, "[card]") || strings.Contains(sample, "[カード]") {
 			t.Fatalf("card placeholder leaked into draft OwnerStyle: %v", bg.OwnerStyle)
 		}
 	}
@@ -72,11 +75,11 @@ func TestCardPlaceholdersRetainedInHistoryButExcludedFromOwnerStyle(t *testing.T
 		t.Fatalf("expected real owner sample kept in OwnerStyle, got %v", bg.OwnerStyle)
 	}
 
-	filtered := FilterOwnerStyleSamples([]string{"[卡片]", "[card]", "[图片]", "[card] [image]", "[卡片] [附件]", "好的，我看下"})
+	filtered := FilterOwnerStyleSamples([]string{"[卡片]", "[card]", "[カード]", "[图片]", "[画像]", "[card] [image]", "[卡片] [附件]", "[カード] [画像]", "好的，我看下"})
 	if !slices.Equal(filtered, []string{"好的，我看下"}) {
 		t.Fatalf("FilterOwnerStyleSamples = %v, want [好的，我看下]", filtered)
 	}
-	if !isDraftNoisePlaceholder("[card] [image]") || !isDraftNoisePlaceholder("[卡片] [附件]") {
+	if !isDraftNoisePlaceholder("[card] [image]") || !isDraftNoisePlaceholder("[卡片] [附件]") || !isDraftNoisePlaceholder("[カード]") || !isDraftNoisePlaceholder("[カード] [画像]") || !isDraftNoisePlaceholder("[カード] [添付]") {
 		t.Fatal("mixed card+media placeholder must be treated as draft noise")
 	}
 }

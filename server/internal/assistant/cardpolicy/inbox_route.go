@@ -149,7 +149,7 @@ func BackgroundStartSucceeded(startErr error, id, sourceID string) bool {
 // opaqueCardPlaceholderRe matches bare card-only placeholders on legacy items whose
 // connector did not populate ContentCoverage.
 var (
-	opaqueCardPlaceholderRe = lazyre.New(`(?i)^(?:\[(?:卡片|card)\]\s*)+$`) // i18n-ignore: detects bare opaque card placeholders across zh/en
+	opaqueCardPlaceholderRe = lazyre.New(`(?i)^(?:\[(?:卡片|card|カード)\]\s*)+$`) // i18n-ignore: detects bare opaque card placeholders across zh/en/ja
 	// backgroundHistoryHeaderRe marks where unverified older chat history begins inside rendered inbox context.
 	backgroundHistoryHeaderRe = lazyre.New(`(?im)^[ \t]*background history[^\n]*:`)
 )
@@ -167,6 +167,36 @@ func EffectiveContentCoverage(conn *assistantwire.InboxConnector, preview string
 		return connectorwire.ContentCoverageOpaque, "card_opaque"
 	}
 	return connectorwire.ContentCoverageUnknown, ""
+}
+
+// EffectiveContextCoverage resolves content coverage for prompt rendering when only rendered
+// contextText is available. Explicit conn.ContentCoverage always takes precedence; legacy items
+// without ContentCoverage fall back to opaque when the newest non-background context line is a
+// bare card placeholder.
+func EffectiveContextCoverage(conn *assistantwire.InboxConnector, contextText string) (connectorwire.ContentCoverage, string) {
+	if conn != nil && conn.ContentCoverage != "" {
+		return conn.ContentCoverage, conn.ContentCoverageReason
+	}
+	return EffectiveContentCoverage(conn, newestContextLineBody(contextText))
+}
+
+func newestContextLineBody(contextText string) string {
+	current := stripContextBackgroundHistory(contextText)
+	lines := strings.Split(current, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		if idx := strings.Index(line, ": "); idx >= 0 {
+			return strings.TrimSpace(line[idx+2:])
+		}
+		if idx := strings.Index(line, "："); idx >= 0 { // i18n-ignore: CJK speaker separator
+			return strings.TrimSpace(line[idx+len("："):]) // i18n-ignore: CJK speaker separator
+		}
+		return line
+	}
+	return ""
 }
 
 // NeedsReplyGroundingCheck reports whether outbound reply drafts for this item must pass

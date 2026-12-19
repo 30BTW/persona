@@ -307,7 +307,7 @@ func TestExtractCardXMLSelfClosingEntitiesAndBarePlaceholders(t *testing.T) {
 	})
 
 	t.Run("bare card placeholders are opaque card_opaque", func(t *testing.T) {
-		for _, raw := range []string{"[card]", "  [卡片]  "} {
+		for _, raw := range []string{"[card]", "  [卡片]  ", "[カード]", "  [カード]  "} {
 			_, cov, reason := ExtractCardXML(raw)
 			if cov != CardCoverageOpaque || reason != CardReasonOpaque {
 				t.Fatalf("ExtractCardXML(%q) = (%q, %q), want (opaque, card_opaque)", raw, cov, reason)
@@ -334,9 +334,20 @@ func TestExtractMessageCoveragePostsTextAndBatchMerge(t *testing.T) {
 	})
 
 	t.Run("text bare card placeholder is opaque card_opaque", func(t *testing.T) {
-		cov, reason := ExtractMessageCoverage("text", json.RawMessage(`{"text":"[卡片]"}`))
-		if cov != CardCoverageOpaque || reason != CardReasonOpaque {
-			t.Fatalf("got (%q, %q), want (opaque, card_opaque)", cov, reason)
+		for _, raw := range []string{`{"text":"[卡片]"}`, `{"text":"[card]"}`, `{"text":"[カード]"}`} {
+			cov, reason := ExtractMessageCoverage("text", json.RawMessage(raw))
+			if cov != CardCoverageOpaque || reason != CardReasonOpaque {
+				t.Fatalf("ExtractMessageCoverage(text, %s) = (%q, %q), want (opaque, card_opaque)", raw, cov, reason)
+			}
+		}
+		if cov, reason := ExtractMessageCoverage("post", json.RawMessage(`"[カード]"`)); cov != CardCoverageOpaque || reason != CardReasonOpaque {
+			t.Fatalf("ExtractMessageCoverage(post, [カード]) = (%q, %q), want (opaque, card_opaque)", cov, reason)
+		}
+		if cov, reason := ExtractMessageCoverage("post", json.RawMessage(`"[画像]"`)); cov != CardCoverageOpaque || reason != CardReasonMediaOnly {
+			t.Fatalf("ExtractMessageCoverage(post, [画像]) = (%q, %q), want (opaque, media_only)", cov, reason)
+		}
+		if cov, reason := ExtractMessageCoverage("post", json.RawMessage(`"詳細 [画像]"`)); cov != CardCoveragePartial || reason != CardReasonPartialBlocks {
+			t.Fatalf("ExtractMessageCoverage(post, 詳細 [画像]) = (%q, %q), want (partial, card_partial_blocks)", cov, reason)
 		}
 	})
 
@@ -400,6 +411,69 @@ func TestExtractCardNestedInlineFlushAndTableNestedText(t *testing.T) {
 		want := "Service | State\napi | Degraded"
 		if cov != CardCoverageFull || text != want {
 			t.Fatalf("got (%q, %q), want (%q, full)", text, cov, want)
+		}
+	})
+
+	t.Run("ExtractCardBodyText preserves table cell boundaries while ExtractCardMap keeps display pipes", func(t *testing.T) {
+		card := map[string]any{
+			"schema": "2.0",
+			"header": map[string]any{
+				"title": map[string]any{"tag": "plain_text", "content": "Checkout Alert"},
+			},
+			"body": map[string]any{
+				"elements": []any{
+					map[string]any{
+						"tag": "table",
+						"columns": []any{
+							map[string]any{"name": "svc", "display_name": "Service"},
+							map[string]any{"name": "sev", "display_name": "Severity"},
+							map[string]any{"name": "ref", "display_name": "Resolved"},
+						},
+						"rows": []any{
+							map[string]any{
+								"svc": "checkout",
+								"sev": map[string]any{"tag": "lark_md", "content": "**Severity:** P0"},
+								"ref": []any{
+									map[string]any{"tag": "lark_md", "content": "Ticket: INC-9021"},
+									map[string]any{"tag": "button", "text": map[string]any{"content": "Status: resolved"}},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+		display, cov, _ := ExtractCardMap(card)
+		wantDisplay := "Checkout Alert\nService | Severity | Resolved\ncheckout | **Severity:** P0 | Ticket: INC-9021"
+		if cov != CardCoverageFull || display != wantDisplay {
+			t.Fatalf("ExtractCardMap = (%q, %q), want (%q, full)", display, cov, wantDisplay)
+		}
+		body := ExtractCardBodyText(card)
+		wantBody := "checkout\n**Severity:** P0\nTicket: INC-9021"
+		if body != wantBody {
+			t.Fatalf("ExtractCardBodyText = %q, want %q", body, wantBody)
+		}
+	})
+
+	t.Run("ExtractCardBodyText preserves cell boundaries on columnless tables", func(t *testing.T) {
+		card := map[string]any{
+			"elements": []any{
+				map[string]any{
+					"tag": "table",
+					"rows": []any{
+						map[string]any{
+							"a_service": "payments",
+							"b_sev":     "Severity: P1",
+							"c_ticket":  "Ticket: ONC-77",
+						},
+					},
+				},
+			},
+		}
+		body := ExtractCardBodyText(card)
+		wantBody := "payments\nSeverity: P1\nTicket: ONC-77"
+		if body != wantBody {
+			t.Fatalf("ExtractCardBodyText = %q, want %q", body, wantBody)
 		}
 	})
 }

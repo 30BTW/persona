@@ -432,4 +432,52 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 			t.Fatalf("suggestion text = %q", saved.Suggestion.Text)
 		}
 	})
+
+	t.Run("Japanese legacy [カード] item emits prompt warning and enforces grounding", func(t *testing.T) {
+		svc, kbStore, st, capLLM := newDraftServiceHarness(t, "Alex", "ja", "INC-8812 を確認します", w.InboxConfig{})
+		chatID := kb.ChatID("chatconn", "oc_ja_alert")
+		_ = kbStore.PutChat(&kb.Chat{ID: chatID, Source: "chatconn", Name: "Alert Room", Kind: "group"})
+		_ = kbStore.AppendMessages(&kb.Chat{ID: chatID, Source: "chatconn", Name: "Alert Room", Kind: "group"}, []kb.Line{
+			{At: now.Add(-2 * time.Hour), Sender: "AlertBot", Text: "Old resolved incident INC-8812"},
+		})
+		item := assistant.InboxItem{
+			ID:        "chatconn:oc_ja_alert:1",
+			Source:    "chatconn",
+			Kind:      "bot",
+			Title:     "AlertBot",
+			Sender:    "AlertBot",
+			Preview:   "[カード]",
+			Context:   "AlertBot: [カード]",
+			Tier:      assistant.TierAction,
+			Last:      "m_ja_1",
+			StartedAt: now,
+			UpdatedAt: now,
+			Connector: &w.InboxConnector{
+				Thread:   "chat:oc_ja_alert",
+				OpenURL:  openURL,
+				CanReply: true,
+			},
+		}
+		raw, err := json.Marshal(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.PutInboxItem(t.Context(), item.ID, raw, now, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/inbox/chatconn:oc_ja_alert:1/draft", strings.NewReader(`{}`))
+		req.Header.Set(assistant.RoleHeader, "full")
+		rec := httptest.NewRecorder()
+		svc.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422; body=%s", rec.Code, rec.Body.String())
+		}
+		capLLM.mu.Lock()
+		userPrompt := capLLM.user
+		capLLM.mu.Unlock()
+		if !strings.Contains(userPrompt, "コンテンツ可視性：opaque（card_opaque）") || !strings.Contains(userPrompt, "未検証の背景") {
+			t.Fatalf("Japanese legacy [カード] draft prompt missing coverage warning / KB isolation:\n%s", userPrompt)
+		}
+	})
 }

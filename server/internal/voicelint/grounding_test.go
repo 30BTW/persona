@@ -139,6 +139,12 @@ func TestGroundingBoundariesLowercaseAndLabeledNoiseHygiene(t *testing.T) {
 			"工单 10:30 已处理",
 			"issue: 1st try failed",
 			"change: v2.0",
+			"这个工单 10 分钟后我看下",
+			"ticket 15 mins ago",
+			"工单 20 分钟内处理",
+			"incident 30 seconds ago",
+			"issue node-2",
+			"case node1",
 		}
 		for _, phrase := range noMatch {
 			if got := ExtractGroundingIdentifiers(phrase); len(got) > 0 {
@@ -146,11 +152,46 @@ func TestGroundingBoundariesLowercaseAndLabeledNoiseHygiene(t *testing.T) {
 			}
 		}
 
-		pos := ExtractGroundingIdentifiers("Tracking case #123, order id 99, and issue: 456")
-		for _, want := range []string{"123", "99", "456"} {
+		pos := ExtractGroundingIdentifiers("Tracking case #123, order id 99, issue: 456, 工单 #10, 工单: 11, 工单：12, 工单: #13, ticket #42, oncall-42, INC-88, ONC-77")
+		for _, want := range []string{"123", "99", "456", "10", "11", "12", "13", "42", "oncall-42", "INC-88", "ONC-77"} {
 			if !slices.Contains(pos, want) {
 				t.Errorf("missing explicitly labeled ID %q in %v", want, pos)
 			}
+		}
+		for _, cand := range []string{"收到，马上查工单 #10", "工单: 10 我正在看", "Checking ticket #42", "跟进 ONC-77", "Checking INC-88 and oncall-42"} {
+			if got := UngroundedIdentifiers(cand, "Alert Notice"); len(got) == 0 {
+				t.Errorf("expected ungrounded identifier for %q, got none", cand)
+			}
+		}
+		if got := UngroundedIdentifiers("这个工单 10 分钟后我看下", "Alert Notice"); len(got) != 0 {
+			t.Errorf("natural 2-digit phrase unexpectedly ungrounded: %v", got)
+		}
+
+		// Word-bounded `no`/`id` indicators must never eat the prefix of `node-01`, `north-01`, or `id1234`.
+		if got := UngroundedIdentifiers("Checking cluster node-01", "Alert: cluster node-01 CPU 95%"); len(got) != 0 {
+			t.Errorf("cluster node-01 failed self-grounding: ungrounded=%v", got)
+		}
+		if got := UngroundedIdentifiers("Checking cluster north-01", "Alert: cluster north-01 CPU 95%"); len(got) != 0 {
+			t.Errorf("cluster north-01 failed self-grounding: ungrounded=%v", got)
+		}
+		for _, tc := range []struct {
+			text string
+			want []string
+		}{
+			{"order no. 99", []string{"99"}},
+			{"order no.99", []string{"99"}},
+			{"order no 99", []string{"99"}},
+			{"order id 99", []string{"99"}},
+			{"工单id 99", []string{"99"}},
+			{"ticket id1234", []string{"id1234"}},
+		} {
+			got := ExtractGroundingIdentifiers(tc.text)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("ExtractGroundingIdentifiers(%q) = %v, want %v", tc.text, got, tc.want)
+			}
+		}
+		if got := UngroundedIdentifiers("Checking ticket id1234", "Alert: ticket id1234"); len(got) != 0 {
+			t.Errorf("ticket id1234 failed self-grounding: ungrounded=%v", got)
 		}
 	})
 }
