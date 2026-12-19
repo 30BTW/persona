@@ -6067,7 +6067,7 @@ function editQueue({ session_id, keep, expected_queue, expected_unconfirmed }) {
   rt.sessionsChanged(0);
   return { queue, ...(images.some(Boolean) ? { images } : {}) };
 }
-async function sendNow({ session_id, stop_background }) {
+async function sendNow({ session_id, stop_background, assistant_write_boundary: writeBoundary, assistant_write_generation: writeGeneration, assistant_sandbox: writeSandbox, assistant_write_blocked: writeBlocked }) {
   const rawId = ownedId(session_id), pid = toPersonaId(rawId), runner = activeTurns.get(pid);
   if (stop_background) return runner?.waiting && cancelPrompt(rawId, runner.turn); // Stop them and send: head goes next
   // On the idle/recovery path a direct Send Now may arrive before the session list restored this
@@ -6081,13 +6081,19 @@ async function sendNow({ session_id, stop_background }) {
     if (hasLiveWork(pid) || isNativeBusy(rawId)) {
       throw queueRejected(pid, "send_now", "live_work", queuedPromptBusy("agy_prompt_busy"), "agy_prompt_busy");
     }
-    // A restart only restores visibility. Explicit Send Now is the owner's recovery decision.
-    // The journal stores no env/write authority; the ACP layer rebuilds the dedicated-worker env on
-    // spawn and the Node permission layer enforces the current write policy on every tool call.
-    // Historical #34537 review markers and keyless records cannot tell which non-journaled
-    // dimension caused the gate, so migrate them only when the Node's persisted policy record proves
-    // the write boundary is off; a missing/unreadable/on record stays fail-closed (ma-review P1).
-    const historicalWriteOff = persistedWriteBoundaryOff();
+    // Node-injected current verified profile (positive generation; omitted for seed/unverified
+    // snapshots). Fresh off/enforce both clear stale markers; execution still gates when active.
+    // Missing field => older Node: fall back to the persisted-record proof (#34785).
+    const nodeProfilePresent = writeBoundary !== undefined;
+    let freshVerifiedAuthority = false;
+    if (nodeProfilePresent) {
+      const update = assistantWriteProfile({ assistant_write_boundary: writeBoundary, assistant_write_generation: writeGeneration, assistant_sandbox: writeSandbox, assistant_write_blocked: writeBlocked }, isAssistant(rawId) && !isInboxSession(rawId) && !isGuestSession(rawId));
+      if (update) {
+        rememberAssistantWriteProfile(rawId, update);
+        freshVerifiedAuthority = Number.isSafeInteger(update.generation) && update.generation > 0;
+      }
+    }
+    const markerAuthorityOK = nodeProfilePresent ? freshVerifiedAuthority : persistedWriteBoundaryOff();
     const changed = detail => queueRejected(pid, "send_now", detail,
       new RpcError(queueNotice("review"), "queue_changed", { delivered: "none" }));
     // Validate every recovered entry before mutating any persisted resume marker. This map only
@@ -6105,8 +6111,10 @@ async function sendNow({ session_id, stop_background }) {
       // The journal stores only text/images/id/key. Rebuild the session-scoped params.
       const next = prepareEntry(rawId, pid, { ...entry.params });
       if (Object.keys(next.params).some(k => RESUME_HARD_REVIEW_PARAM_KEYS.has(k))) throw changed("protected_params");
-      // An in-memory protected write profile is authority the snapshot cannot preserve.
-      if (hasActiveWriteAuthority(rawId, next.params)) throw changed("write_authority");
+      // An in-memory protected write profile is authority the snapshot cannot preserve. A fresh
+      // verified profile injected on this very Send Now is the current authority itself, so it
+      // supersedes that check; execution still gates writes when the injected profile is active.
+      if (!freshVerifiedAuthority && hasActiveWriteAuthority(rawId, next.params)) throw changed("write_authority");
       // Persistent-settings fingerprint excludes the non-journaled env/context dimensions. Accepts
       // both the original six-element (#31491) and #34537 seven-element encodings.
       const fingerprint = resumeSettingsFingerprint(rawId, next);
@@ -6117,15 +6125,15 @@ async function sendNow({ session_id, stop_background }) {
         // #34537 marked entries conservatively for context/env/write-generation/unknown causes.
         // The live context is derived and its durable envelopes are in the message text; env is
         // rebuilt by ACP. Clear this opaque marker only with an explicit off write-boundary record.
-        if (!historicalWriteOff) throw changed("review_key");
+        if (!markerAuthorityOK) throw changed("review_key");
         commitKey = fingerprint;
       } else if (typeof storedKey === "string" && storedKey) {
         // A present fingerprint matching neither encoding is a real settings/channel drift.
         throw changed("fingerprint_mismatch");
       } else {
         // Keyless journals predate resume keys and may hide an authority dimension. Migrate once only
-        // when the persisted Node policy proves the boundary is off; otherwise keep the review gate.
-        if (!historicalWriteOff) throw changed("keyless_boundary_unknown");
+        // on fresh verified authority (or the persisted off record for an older Node); else gate.
+        if (!markerAuthorityOK) throw changed("keyless_boundary_unknown");
         commitKey = fingerprint;
       }
       return { entry, next, commitKey };

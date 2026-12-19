@@ -760,7 +760,10 @@ func TestDistBudget(t *testing.T) {
 	// (`integrations/antigravity/lib/{map,runtime}.js`) adds 2,308 B packed (533,863 B -> 536,171 B, exact measured size).
 	// Keeping Antigravity workers alive on quota exhaustion (#19409) saves 104 B against
 	// main at bb8890cf02 (533,986 B -> 533,882 B packed with Go 1.27.1).
-	const budget = 533_882
+	// The cap was subsequently overtaken by upstream Antigravity growth (#31478/#35333):
+	// pristine latest main packs 534,748 B with Go 1.27.1. This P1 merge tree packs
+	// 534,939 B, i.e. ~191 B from this change; pin the exact measured combined ceiling.
+	const budget = 534_939
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
