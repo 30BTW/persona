@@ -1143,14 +1143,20 @@ test('session.modes switches the model and the session row reports it', async (t
   assert.equal((await read()).at(-1)?.text, 'model: model-a')
 })
 
-test('a completed turn reports context usage and a model switch uses the new window', async (t) => {
+test('a completed turn reports context usage and a model switch keeps the window that produced it', async (t) => {
   const { node, cwd, call } = await setup(t, { env: { KIRO_TEST_CONTEXT_USAGE: '1.46' } })
   const { session } = await call('session.start', { cwd, model: 'model-a', prompt: 'first' })
   const row = () => node.last('runtime.sessions')?.sessions.find((item) => item.session_id === session.session_id)
   await until('context usage after the turn', () => row()?.context_tokens === 2920)
   assert.equal(row().context_window, 200000)
   await call('session.modes', { session_id: session.session_id, model: 'model-b' })
-  await until('window follows the model switch', () => row()?.context_window === 986000)
+  await until('row reports the switched model', () => row()?.model === 'model-b')
+  assert.equal(row().context_tokens, 2920)
+  assert.equal(row().context_window, 200000)
+  const read = async () => (await call('session.items', { session_id: session.session_id })).items
+  await call('session.send', { session_id: session.session_id, text: 'second' })
+  await until('second reply', async () => (await read()).some((item) => item.text === 'echo: second'))
+  await until('new usage uses the new model', () => row()?.context_window === 986000)
   assert.equal(row().context_tokens, 14396)
 })
 
@@ -1163,11 +1169,43 @@ test('reopening a saved conversation restores the last context usage from Kiro\'
   await until('reply', async () => (await read()).at(-1)?.text === 'echo: first')
   await until('live context usage', () => row()?.context_tokens === 14600)
   assert.equal(row().context_window, 1000000)
+  const pushedBefore = node.all('runtime.sessions').length
   await restart()
-  await call('sessions.history', { since: new Date(0).toISOString() })
   await call('session.items', { session_id: id })
-  await until('restored context usage', () => row()?.context_tokens === 14600)
-  assert.equal(row().context_window, 1000000)
+  const restored = (await call('sessions.history', { since: new Date(0).toISOString() }))
+    .rows.find((item) => item.session_id === id)
+  assert.equal(restored.context_tokens, 14600)
+  assert.equal(restored.context_window, 1000000)
+  const pushed = () => node.all('runtime.sessions').slice(pushedBefore)
+    .flatMap((payload) => payload.sessions).filter((item) => item.session_id === id).at(-1)
+  await until('restored context usage pushed', () => pushed()?.model === 'auto')
+  assert.equal(pushed().context_tokens, 14600)
+  assert.equal(pushed().context_window, 1000000)
+})
+
+test('restoring a non-default model keeps the context window that produced the saved usage', async (t) => {
+  const { node, cwd, call, restart } = await setup(t, { env: { KIRO_TEST_CONTEXT_USAGE: '1.46' } })
+  const { session } = await call('session.start', { cwd, model: 'model-a', prompt: 'first' })
+  const id = session.session_id
+  const read = async () => (await call('session.items', { session_id: id })).items
+  const row = () => node.last('runtime.sessions')?.sessions.find((item) => item.session_id === id)
+  await until('reply', async () => (await read()).at(-1)?.text === 'echo: first')
+  await until('live context usage', () => row()?.context_tokens === 2920)
+  assert.equal(row().context_window, 200000)
+  const pushedBefore = node.all('runtime.sessions').length
+  await restart()
+  // Kiro loads the saved session on its own default model; the saved usage still belongs to model-a.
+  await call('session.items', { session_id: id })
+  const restored = (await call('sessions.history', { since: new Date(0).toISOString() }))
+    .rows.find((item) => item.session_id === id)
+  assert.equal(restored.model, 'auto')
+  assert.equal(restored.context_tokens, 2920)
+  assert.equal(restored.context_window, 200000)
+  const pushed = () => node.all('runtime.sessions').slice(pushedBefore)
+    .flatMap((payload) => payload.sessions).filter((item) => item.session_id === id).at(-1)
+  await until('restored context usage pushed', () => pushed()?.model === 'auto')
+  assert.equal(pushed().context_tokens, 2920)
+  assert.equal(pushed().context_window, 200000)
 })
 
 test('a reloaded conversation without saved context usage reports no context fields', async (t) => {

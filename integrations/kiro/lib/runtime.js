@@ -355,7 +355,7 @@ export function createKiroRuntime({
   function contextFields(s) {
     const percent = s.contextPercent
     if (typeof percent !== 'number' || !Number.isFinite(percent) || percent < 0) return {}
-    const model = s.model || s.contextModel
+    const model = s.contextModel || s.model
     const entry = catalog.find((item) => item.id === model)
     const window = entry?.context_window
     if (typeof window !== 'number' || !Number.isFinite(window) || window <= 0) return {}
