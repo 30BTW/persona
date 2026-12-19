@@ -86,10 +86,9 @@ type Machine struct {
 	// list gets a new map.
 	raws   map[string]string
 	rawsOf keptList
-	// rows are the sessions' rows as last pushed, by id (encodeKept), under rowsMu; never changed in place.
-	rowsMu    sync.Mutex
-	rows      map[string]keptRow
-	rowLen    atomic.Int64                   // the average length of the rows encodeKept gave last (rowsSize)
+	// kept rows are the sessions' rows as last pushed, by id (encodeKept), in the sessioncache KeptBook; never
+	// changed in place.
+	kept      sessioncache.KeptBook
 	watchers  map[string]int                 // session id -> subscribed clients
 	liveTools map[string]proto.LiveToolState // pending invocations for watched sessions, guarded by mu
 	// What the node was told about each session's watch (syncWatch): watchMu orders the session.watch /

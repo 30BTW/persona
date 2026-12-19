@@ -1279,6 +1279,21 @@ var movedClusters = []struct {
 	// coexistence is the public hub.AdmitDirectSwitch CLI entry hubcli calls; it delegates to the package and is
 	// recorded in autoScanNameSkip.
 	{"hub", "hub/updateprogram", nil, nil},
+	// Stage 2 SESS-1 (#34788): the session-list pure convergence core moved from the seven
+	// sessions_*.go root stems into the existing hub/sessioncache library beside its transcript
+	// tail cache: encoded row/delta projection (SentRow/Encode*/Delta/Unchanged/SameRows), the
+	// per-machine KeptBook row cache, catalog project/space aggregation and the origin book
+	// (Catalog/BuildCatalog/OriginBook), the space-order merge and query parser (SpaceRef/
+	// OrderSpaces/ParseSpaceOrderAsked), the history grant book and query/row filter, the archived
+	// row partition collector and ArchivedListItem, the index-pass planning core (PlanIndexPass),
+	// the held-needs/counts projection, the cross-fold reconciliation book, the extension scope
+	// resolver, the sessions_list feature vocabulary and the hint byte builders. The root keeps
+	// the *Hub HTTP handlers, locks, index and Machine state, node/RPC calls and thin lowercase
+	// aliases/forwarders (sentSession = sessioncache.SentRow, sessionCatalog = ...Catalog, ...),
+	// so those old lowercase seam names intentionally remain and are not listed. With names left
+	// nil the automatic exported-name cross-check locks every sessioncache export from being
+	// redeclared as an exported root symbol.
+	{"hub", "hub/sessioncache", nil, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
