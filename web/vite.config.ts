@@ -8,6 +8,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { brotliCopies, earlyCatalogBytes, EARLY_CATALOG_BUDGET, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes, IDLE_TIER_BUDGET, idleImports, localeDirs, preloadAfterBase, preloadScript, standalonePages, startupGaps, startupSurplus } from "./src/startup-preload";
 import { codeSplitting } from "./src/chunk-groups";
 import { textScale } from "./src/lib/text-scale";
+import { hasSelectors } from "./src/lib/has-selectors";
 import { classicWorkerProblem } from "./src/sw-entry-check";
 import { clientKeys, earlyEntries, i18nCatalogs, i18nTestCatalogs, moduleIds, namespaceModule, startupEntries } from "./i18n-catalogs";
 import { earlyEntryIds, holdLazyImports } from "./hold-lazy-imports";
@@ -311,7 +312,8 @@ export default defineConfig({
   plugins: [coreOnly(), testWorkerLimit(), katexFonts, environment.VITEST ? i18nTestCatalogs : i18nCatalogs, pageTokensPlugin, react(), tailwindcss(), adminFallback, showcaseImages, startupPreload(IDLE_PAGES), holdLazyImports, classicWorker, buildStamp, thirdPartyLicenses, browserExtensionAsset(),
     compatBootstrap(fileURLToPath(new URL("./public/compatibility-bootstrap.js", import.meta.url))), sourceOffsets()],
   // Text size (src/lib/text-scale.ts): font sizes become calc(size * var(--text-scale, 1)), after Tailwind wrote them.
-  css: { postcss: { plugins: [textScale()] } },
+  // Group-has selectors in a shape Chrome can narrow (src/lib/has-selectors.ts).
+  css: { postcss: { plugins: [textScale(), hasSelectors()] } },
   server: {
     host: "127.0.0.1",
     // web/ is a sub-package of the Go monorepo (its own package-lock makes Vite's workspace-root

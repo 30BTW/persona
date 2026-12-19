@@ -1507,6 +1507,22 @@ Six parallel lanes (chat rendering, message actions, Agents list / Machines, Ter
   Two more reads remained in that frame (#2905): each table placed its copy button from `offsetTop` / `offsetWidth` in a mount effect, and the lazy highlighter read each code block's position. Place the button from the table's ResizeObserver, whose first report comes after layout and is not made for a table in a skipped exchange until that exchange is drawn (the synchronous placement stays only where there is no ResizeObserver). A block's own `getBoundingClientRect` inside a skipped exchange lays that exchange out; the exchange's own box does not, so read it first and leave the chat's blocks in a far exchange to the IntersectionObserver. A block in a box of its own (an open quote, a fold) is still read: it is near by its place in that box, and was colored before that box came into view.
 - Context that every row reads but only an open menu uses (why "Rewind to here" is off) belongs in a small store, read with `useSyncExternalStore` only while the menu is open. A set that every reader checks for its own id (fresh words) becomes a per-id subscription. With these, a send and a pushed item render the rows they touch instead of every exchange.
 
+## A node added anywhere can restyle the whole page through `:has()` (#35531, #35633)
+
+- In Chrome a `:has()` rule can turn each node added to or removed from the page into a style recalculation of every
+  element under its anchor. In a long chat that was about 2,000 elements for each streamed word, each row the virtual
+  list mounted while scrolling, and (#35531) each key in the composer, where React rewrote the controlled textarea's
+  `defaultValue`, its text child. Streaming and scrolling at 4× CPU went from 22–29 FPS to 39–53 FPS once it was gone.
+- Two shapes did it. Tailwind v4's `group-has-*` utilities come out as `.u:is(:where(.group\/n):has(…) *)`; the same
+  rule as `:where(.group\/n):has(…) .u` (the same elements, the same specificity) does not, so the build rewrites that
+  shape (`src/lib/has-selectors.ts`). A hand-written `[data-chat-call]:has(> [data-chat-stage-cover]:not(:empty))`
+  anchored on an ancestor of the chat did it in every selector shape tried; it now keys on an attribute set while the
+  cover holds anything (`ui/chat-stage-cover.ts`).
+- To find one: a trace with `disabled-by-default-devtools.timeline.invalidationTracking` shows "Affected by :has()" and
+  `UpdateLayoutTree` events with thousands of elements; delete every `:has()` rule from the page's style sheets
+  (CSSOM) to confirm, then put them back by halves while one DOM change repeats. Probe single mutations too: setting a
+  textarea's `.value` was free, its `defaultValue` was not.
+
 ## Opening and refreshing chats stays at latest (2026-11-04, #1340)
 
 - Do not determine latest-following solely from distance to bottom at scroll-event time. Events caused by our `scrollTop = scrollHeight` arrive next frame;
