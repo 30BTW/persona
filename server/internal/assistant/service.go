@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/a2ahop"
 	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/assistant/aisearch"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/autopull"
 	"github.com/nwverse/persona/server/internal/assistant/bgjob"
@@ -525,7 +526,7 @@ type Service struct {
 	deadlineSweeping   atomic.Bool
 	askTodos           askTodoBook                  // ask_todo.go: the questions nobody answered, now to-dos
 	askLaters          askround.Book                // ask_later.go: the questions asked without waiting, still out
-	approvals          approvalBook                 // approval_clarify.go: clarified prepared approvals and their result delivery
+	approvals          approvaldurable.JournalFlow  // approval journal + delivery/recovery flow (approvaldurable/journal_flow.go)
 	cards              cardLedger                   // card_layers.go: the cards pushed to the owner, counted by day, source and which of the six kinds
 	cardAsks           sync.Map                     // card_layers.go: the source of each card ask has up (interaction id → source)
 	ownerQuestions     *cardburst.OwnerQuestionGate // fleet_ix.go: one push per owner question

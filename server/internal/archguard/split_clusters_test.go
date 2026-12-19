@@ -445,12 +445,23 @@ var movedClusters = []struct {
 	// persistence (same settings key), state transitions and pure projection/predicate rules
 	// into JournalBook/JournalEntry; the root keeps the *Service delivery, recovery and finish
 	// orchestration and the single approvalBook mutex. The moved top-level names follow.
+	// Stage 2 APPR-1 (#34788) moved the clarify/resolve/mirror/pause/replace/owner-detach
+	// flows and the per-card prepared state into this package as stateless ClarifyFlow/
+	// ResolveFlow plus the Prepared/ClarifyAttempt/ClarifyDelivery/ClarificationOrigin aliases;
+	// the approvalBook orchestration itself became JournalFlow. The root keeps one-line
+	// delegates under the old method/function names, which therefore stay declared and are not
+	// listed here; only the top-level names that disappeared from the root are locked below.
 	{"assistant", "assistant/approvaldurable", []string{"approval_durable"}, []string{
 		"detachedGrantSetting", "detachedGrantTTL", "detachedGrantKeep",
 		"detachedGrant", "detachedGrantBook", "detachedGrantMatchesJournal",
 		"approvalJournalKey", "approvalJournalEntry", "approvalJournalOccurrence",
 		"sameApprovalJournalOccurrence", "approvalJournalMatches", "approvalJournalInteraction",
 		"recoveredApprovalOutcome", "consumedContinuationText",
+		// Stage 2 APPR-1: prepared-card state, clarify/origin types and pure notice/mirror rules.
+		"preparedApproval", "clarifyAttempt", "clarifyDelivery", "clarificationOrigin",
+		"clarificationOriginKey", "approvalBook", "approvalResultRetryDelay",
+		"approvalDraftAgeNotice", "applyPreparedStalenessNotice",
+		"defaultApprovalMirrorReadTools", "approvalMirrorAssistantReadTools",
 	}},
 	// The guarded idle-archive clusters (#34788, Lane A4) converged from agent_archive_idle.go into the existing
 	// idleclose library: the live observation fingerprint/book, the re-entry close fence book, the candidate-id and
