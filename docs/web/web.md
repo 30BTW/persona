@@ -3393,7 +3393,8 @@ when a hello no longer says it. The first screen and the early catalogs carry no
   paint's median moved from 244 to 256 ms over six alternating loads each, within the runs' spread (236–296 ms
   without, 244–268 ms with).
 - **Release**: `persona-web@<hash>`, the hash in the file name of the page's entry script (as `build` above), and the
-  environment `production`, so a deploy's uploaded source maps match its frames (`app:///assets/<file>`).
+  environment `production`, so a deploy's uploaded source maps match its frames (`app:///assets/<file>`): the deploy
+  uploads them to the backend only ([release.md](../operations/release.md) "Debug symbols"); no browser is sent one.
 - **Tracing**, at the server's own `trace_ratio` (0: errors only): the page load and each navigation, named by the
   page's type (`lib/rum/names.ts` `pageType`); each request to the app's own API (`http.client`, named
   `<METHOD> /api/v1/<pattern>`) with `traceparent`, so the server continues the same trace

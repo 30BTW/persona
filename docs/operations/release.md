@@ -90,6 +90,14 @@ iOS crash reports carry instruction addresses and image UUIDs (#34818); the back
 - The token, address, organization and project reach `sentry-cli` through its environment (`SENTRY_*`), never its arguments; the script prints neither the address nor the token: a failed upload's last lines from `sentry-cli` lose every value the configuration gives (the token, the address, its user information, its host with and without the port, and the addresses the host resolves to), matched as those values, not by a pattern.
 - Not configured, no `sentry-cli`, or no dSYMs in the archive: one line saying so, exit 0. A failed upload exits 1; `release.sh` prints a warning and goes on, so TestFlight never waits for symbols.
 - Another release script (an unattended one with its own archive) runs the same command after its archive.
+- **The web app's source maps** (`scripts/release/upload_sourcemaps.py <maps> web/dist`), so the frames of the web app's
+  errors and profiles read as its source: `scripts/deploy/deploy.sh` and `scripts/release/publish.sh` build the web
+  client with `PERSONA_WEB_SOURCEMAPS` naming a temporary directory, where the build writes each script as served and
+  its map (never into `web/dist` or a binary, and the directory is removed afterwards), then upload them with
+  `sentry-cli releases new` and `sentry-cli sourcemaps upload --url-prefix ~/assets` under the release the page reports,
+  `persona-web@<hash>` (the entry script's hash in `web/dist/index.html`). Same `PERSONA_SYMBOLS_URL`, `_ORG`, token and
+  `_CLI` as above, and `PERSONA_WEB_SYMBOLS_PROJECT`, the project the web app's SDK sends to; the same rules for printing.
+  Not configured: one line, and the deploy or release goes on; a failed upload is one warning.
 
 ## Unattended default-branch releases
 
