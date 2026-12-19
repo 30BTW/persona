@@ -1,4 +1,4 @@
-package node
+package botmuxhost
 
 import (
 	"context"
@@ -13,7 +13,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -24,9 +23,9 @@ func TestBotmuxOwnerUnsetSendsExternalTrigger(t *testing.T) {
 	fs := newFakeBotmuxTurnsServer(t)
 	fs.caps = []string{transcript.BotmuxCapOwnerActor, transcript.BotmuxCapOwnerUnionID}
 	h := fs.makeHost("")
-	h.setOwnerUnionID("")
+	h.SetOwner("")
 
-	if err := h.Prompt(ctx, host.PaneRef{Kind: host.Botmux, ID: sidA}, "hello"); err != nil {
+	if err := h.Prompt(ctx, host.PaneRef{Kind: host.Botmux, ID: bmxSIDa}, "hello"); err != nil {
 		t.Fatalf("prompt: %v", err)
 	}
 	last := fs.triggers[len(fs.triggers)-1]
@@ -36,16 +35,16 @@ func TestBotmuxOwnerUnsetSendsExternalTrigger(t *testing.T) {
 	if _, ok := last["actorUnionId"]; ok {
 		t.Fatalf("no owner set: the trigger must not carry actorUnionId: %+v", last)
 	}
-	if got := h.externalTriggerNotice(); got != proto.BotmuxTriggerOwnerUnset {
+	if got := h.ExternalTriggerNotice(); got != proto.BotmuxTriggerOwnerUnset {
 		t.Fatalf("notice = %q, want owner_unset", got)
 	}
 
 	// Setting one switches the next send to the owner, and the notice goes.
-	h.setOwnerUnionID(bmxOwner)
-	if got := h.externalTriggerNotice(); got != "" {
+	h.SetOwner(bmxOwner)
+	if got := h.ExternalTriggerNotice(); got != "" {
 		t.Fatalf("notice with an owner = %q, want none", got)
 	}
-	if err := h.Prompt(ctx, host.PaneRef{Kind: host.Botmux, ID: sidA}, "as owner"); err != nil {
+	if err := h.Prompt(ctx, host.PaneRef{Kind: host.Botmux, ID: bmxSIDa}, "as owner"); err != nil {
 		t.Fatalf("prompt as owner: %v", err)
 	}
 	last = fs.triggers[len(fs.triggers)-1]
@@ -72,14 +71,14 @@ func TestBotmuxOwnerUnionIDNeedsItsCapability(t *testing.T) {
 			fs := newFakeBotmuxTurnsServer(t)
 			fs.caps = tc.caps
 			h := fs.makeHost("")
-			if err := h.Prompt(context.Background(), host.PaneRef{Kind: host.Botmux, ID: sidA}, "hello"); err != nil {
+			if err := h.Prompt(context.Background(), host.PaneRef{Kind: host.Botmux, ID: bmxSIDa}, "hello"); err != nil {
 				t.Fatalf("prompt: %v", err)
 			}
 			last := fs.triggers[len(fs.triggers)-1]
 			if last["actor"] != tc.actor || last["actorUnionId"] != tc.unionID {
 				t.Fatalf("trigger = %+v, want actor %v actorUnionId %v", last, tc.actor, tc.unionID)
 			}
-			if got := h.externalTriggerNotice(); got != tc.wantNotes {
+			if got := h.ExternalTriggerNotice(); got != tc.wantNotes {
 				t.Fatalf("notice = %q, want %q", got, tc.wantNotes)
 			}
 		})
@@ -87,13 +86,10 @@ func TestBotmuxOwnerUnionIDNeedsItsCapability(t *testing.T) {
 }
 
 // botmux's 403 owner_unresolved / owner_mismatch refuses the owner, not the token: one POST, no dashboard refresh, and
-// a refusal that says which (reason), worded by the hub, never the generic "try again shortly".
+// the host classifies the code. The node maps that code to its localized refusal reason (covered by the node bridge
+// tests).
 func TestBotmuxOwnerRefusalIsClearAndNotRetried(t *testing.T) {
-	for code, reason := range map[string]string{
-		"owner_unresolved": botmuxOwnerUnresolvedReason,
-		"owner_mismatch":   botmuxOwnerMismatchReason,
-		"owner_disabled":   botmuxOwnerRefusedReason,
-	} {
+	for _, code := range []string{"owner_unresolved", "owner_mismatch", "owner_disabled"} {
 		t.Run(code, func(t *testing.T) {
 			fs := newFakeBotmuxTurnsServer(t)
 			fs.caps = []string{transcript.BotmuxCapOwnerActor, transcript.BotmuxCapOwnerUnionID}
@@ -107,27 +103,18 @@ func TestBotmuxOwnerRefusalIsClearAndNotRetried(t *testing.T) {
 				}
 				return run(ctx, args...)
 			}
-			err := h.Prompt(context.Background(), host.PaneRef{Kind: host.Botmux, ID: sidA}, "hello")
+			err := h.Prompt(context.Background(), host.PaneRef{Kind: host.Botmux, ID: bmxSIDa}, "hello")
 			if !errors.Is(err, host.ErrNotDelivered) {
 				t.Fatalf("err = %v, want not delivered", err)
+			}
+			if got, ok := OwnerRefusalKind(err); !ok || got != code {
+				t.Fatalf("OwnerRefusalKind(%v) = %q, %v; want %q", err, got, ok, code)
 			}
 			if len(fs.triggers) != 1 {
 				t.Fatalf("an owner refusal must not be retried: %d POSTs", len(fs.triggers))
 			}
 			if dashboards != 1 {
 				t.Fatalf("an owner refusal must not refresh the dashboard token: %d dashboard reads", dashboards)
-			}
-			var re *rpc.Error
-			if !errors.As(deliveryRefusal(err), &re) || re.Code != notDelivered {
-				t.Fatalf("refusal = %v, want not_delivered", deliveryRefusal(err))
-			}
-			var data map[string]any
-			_ = json.Unmarshal(re.Data, &data)
-			if data["reason"] != reason || data["delivered"] != deliveredNone {
-				t.Fatalf("refusal data = %v, want reason %q and delivered none", data, reason)
-			}
-			if strings.Contains(re.Message, "稍后再发") {
-				t.Fatalf("owner refusal must not read as the generic retry: %q", re.Message)
 			}
 		})
 	}
@@ -137,44 +124,11 @@ func TestBotmuxOwnerRefusalIsClearAndNotRetried(t *testing.T) {
 	fs.caps = []string{transcript.BotmuxCapOwnerActor}
 	fs.triggerStatus = http.StatusForbidden
 	h := fs.makeHost("")
-	if err := h.Prompt(context.Background(), host.PaneRef{Kind: host.Botmux, ID: sidA}, "hello"); !errors.Is(err, host.ErrNotDelivered) {
+	if err := h.Prompt(context.Background(), host.PaneRef{Kind: host.Botmux, ID: bmxSIDa}, "hello"); !errors.Is(err, host.ErrNotDelivered) {
 		t.Fatalf("err = %v, want not delivered", err)
 	}
 	if len(fs.triggers) != 2 {
 		t.Fatalf("a plain 403 is retried once after a refresh: %d POSTs", len(fs.triggers))
-	}
-}
-
-// node.configure hands the id to the botmux host, also to one made later (engine change, botmux turned on); anything
-// that is not a union_id clears it; a call without the key leaves it.
-func TestBotmuxOwnerConfigure(t *testing.T) {
-	n, _, _, _ := bmxNode(t)
-	h := n.hosts.Get(host.Botmux).(*botmuxHost)
-	if _, err := request(t, n, "node.configure", map[string]any{"botmux_owner_union_id": " " + string(bmxOwner) + " "}); err != nil {
-		t.Fatal(err)
-	}
-	if got := h.ownerUnionID(); got != bmxOwner {
-		t.Fatalf("owner = %q, want %q", got, bmxOwner)
-	}
-	if _, err := request(t, n, "node.configure", map[string]any{"botmux": true}); err != nil {
-		t.Fatal(err)
-	}
-	if got := h.ownerUnionID(); got != bmxOwner {
-		t.Fatalf("a call without the key changed the owner to %q", got)
-	}
-	later := &botmuxHost{}
-	n.eng.mu.Lock()
-	n.hosts.Set(later)
-	n.syncBotmuxOwner()
-	n.eng.mu.Unlock()
-	if got := later.ownerUnionID(); got != bmxOwner {
-		t.Fatalf("a new botmux host got owner %q, want %q", got, bmxOwner)
-	}
-	if _, err := request(t, n, "node.configure", map[string]any{"botmux_owner_union_id": "ou_not_a_union_id"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := later.ownerUnionID(); got != "" {
-		t.Fatalf("an invalid id must clear the owner, got %q", got)
 	}
 }
 
@@ -194,7 +148,7 @@ func TestBotmuxOwnerCandidatesScan(t *testing.T) {
 	if err := os.WriteFile(path, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got := botmuxOwnerCandidates(path)
+	got := CandidatesAt(path)
 	want := []proto.BotmuxOwnerCandidate{
 		{UnionID: "on_alice", Bots: 3, Sole: 2},
 		{UnionID: "on_dave", Bots: 1, Sole: 1},
@@ -217,19 +171,19 @@ func TestBotmuxOwnerCandidatesScan(t *testing.T) {
 	// {"bots": [...]} is read the same; a missing, oversized or broken file is no candidates.
 	wrapped, _ := json.Marshal(map[string]any{"bots": bots[:1]})
 	_ = os.WriteFile(path, wrapped, 0o600)
-	if got := botmuxOwnerCandidates(path).Candidates; len(got) != 1 || got[0].UnionID != "on_alice" {
+	if got := CandidatesAt(path).Candidates; len(got) != 1 || got[0].UnionID != "on_alice" {
 		t.Fatalf("wrapped bots = %+v", got)
 	}
 	_ = os.WriteFile(path, []byte("{not json"), 0o600)
-	if got := botmuxOwnerCandidates(path).Candidates; got == nil || len(got) != 0 {
+	if got := CandidatesAt(path).Candidates; got == nil || len(got) != 0 {
 		t.Fatalf("broken file = %+v, want an empty list", got)
 	}
-	if got := botmuxOwnerCandidates(filepath.Join(dir, "missing.json")).Candidates; got == nil || len(got) != 0 {
+	if got := CandidatesAt(filepath.Join(dir, "missing.json")).Candidates; got == nil || len(got) != 0 {
 		t.Fatalf("missing file = %+v, want an empty list", got)
 	}
-	big := make([]byte, botmuxBotsMaxBytes+1)
+	big := make([]byte, botsMaxBytes+1)
 	_ = os.WriteFile(path, big, 0o600)
-	if got := botmuxOwnerCandidates(path).Candidates; len(got) != 0 {
+	if got := CandidatesAt(path).Candidates; len(got) != 0 {
 		t.Fatalf("oversized file = %+v, want an empty list", got)
 	}
 }
@@ -239,41 +193,13 @@ func TestBotmuxBotsPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("BOTS_CONFIG", "")
-	if got := botmuxBotsPath(); got != filepath.Join(home, ".botmux", "bots.json") {
+	if got := BotsPath(); got != filepath.Join(home, ".botmux", "bots.json") {
 		t.Fatalf("default path = %q", got)
 	}
 	custom := filepath.Join(home, "alt", "bots.json")
 	t.Setenv("BOTS_CONFIG", custom)
-	if got := botmuxBotsPath(); got != custom {
+	if got := BotsPath(); got != custom {
 		t.Fatalf("BOTS_CONFIG path = %q, want %q", got, custom)
-	}
-}
-
-// The method is answered through the node's method table: a computer without botmux has no candidates; with it, its
-// bots.json's.
-func TestBotmuxOwnerCandidatesMethod(t *testing.T) {
-	n, _ := testNode(t)
-	oldBin := botmuxBin
-	t.Cleanup(func() { botmuxBin = oldBin })
-	botmuxBin = func() string { return "" }
-	got, err := request(t, n, proto.MethodBotmuxOwnerCandidates, map[string]any{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if list, ok := got["candidates"].([]any); !ok || len(list) != 0 {
-		t.Fatalf("without botmux: %v", got)
-	}
-	path := filepath.Join(t.TempDir(), "bots.json")
-	_ = os.WriteFile(path, []byte(`[{"larkAppSecret":"x","allowedUsers":["on_solo"]}]`), 0o600)
-	t.Setenv("BOTS_CONFIG", path)
-	botmuxBin = func() string { return "/usr/local/bin/botmux" }
-	got, err = request(t, n, proto.MethodBotmuxOwnerCandidates, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := json.Marshal(got)
-	if string(raw) != `{"candidates":[{"bots":1,"sole":1,"union_id":"on_solo"}]}` {
-		t.Fatalf("with botmux: %s", raw)
 	}
 }
 
@@ -288,7 +214,7 @@ func TestBotmuxTriggerAnswerCode(t *testing.T) {
 		{`{"ok":false,"error":"bot owner is not configured"}`, ""},
 		{`{"ok":true}`, ""},
 	} {
-		var a botmuxTriggerAnswer
+		var a triggerAnswer
 		if err := json.Unmarshal([]byte(tc.raw), &a); err != nil {
 			t.Fatal(err)
 		}

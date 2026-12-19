@@ -76,6 +76,7 @@ go server/internal/modules/*/... *
 go server/internal/modules/all core
 go server/internal/modules/all/node core
 go server/internal/modules/computer-use/nodebrowser computer-use
+go server/internal/modules/engines-extra/botmuxhost engines-extra
 web web/src/modules/*/... *
 gradle :module:* *
 # --- Go (server/, sdk/go/) ----------------------------------------------------------------------------------------

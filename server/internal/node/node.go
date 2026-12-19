@@ -2076,7 +2076,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			// WorktreeBuildCache opts into reusing warm Cargo target/ build caches across Git worktrees (#26264);
 			// nil leaves the current setting unchanged.
 			WorktreeBuildCache *bool `json:"worktree_build_cache"`
-			// BotmuxOwnerUnionID: the BotMux Owner Union ID of Settings › Agents (hostbotmux_owner.go), "" for none;
+			// BotmuxOwnerUnionID: the BotMux Owner Union ID of Settings › Agents (modules/engines-extra/botmuxhost/owner.go), "" for none;
 			// nil (an older hub, a call that says nothing of it) leaves it as it is.
 			BotmuxOwnerUnionID *string `json:"botmux_owner_union_id"`
 			// ManagerFeatures: what the manager itself takes from the node (assistantwire.ManagerFeatureOwnerLines),
@@ -2404,7 +2404,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		n.sessionConfigReceived() // an older manager can list without sending node.configure
 		n.configured()            // a hub that lists without engine.use keeps herdr (engine.go)
-		n.useBotmux(true, true)   // and one that lists without saying botmux keeps it, as before (hostbotmux.go)
+		n.useBotmux(true, true)   // and one that lists without saying botmux keeps it, as before (hostbotmux_bridge.go)
 		n.sent.Answering(ctx)     // the manager may take this list as its own: the next push goes whatever it is
 		if n.personaStartedSessionsOnly.Load() {
 			if err := n.state.loaded(ctx); err != nil {

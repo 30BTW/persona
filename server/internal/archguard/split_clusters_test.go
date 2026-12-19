@@ -243,6 +243,13 @@ var movedClusters = []struct {
 	// additionally locks the module's Service/Status/WrapInput entry points out of the root.
 	{"node", "modules/screen-share/nodescreen", []string{"screen.go", "screenhelper.go", "screenlogin.go",
 		"screenx264.go", "rfbinput.go", "phonescreen.go"}, nil},
+	// The Feishu BotMux terminal-host cluster moved whole into the optional engines-extra module (W8-2b-2 #33387): the
+	// CLI observe/dashboard/trigger host, the owner bots.json scan and the structured-turns cache/fetch now live in
+	// modules/engines-extra/botmuxhost behind the strongly typed node/engineport Botmux/BotmuxHost port. The root keeps
+	// hostbotmux_bridge.go (the *Node wiring, rollout thread scan and turn decoration); the exact ".go" basenames do not
+	// match that retained shell. The automatic export check additionally locks the module's Open/FindBin/OwnerCandidates
+	// entry points out of the root, where none of those names is declared.
+	{"node", "modules/engines-extra/botmuxhost", []string{"hostbotmux.go", "hostbotmux_owner.go", "hostbotmux_turns.go"}, nil},
 	// PATH de-duplication/strip (#32493) extracted; toolpath.go stays as the retained root file, so the toolpath prefix is
 	// deliberately not used. W8-1a (#33387) folded the flat node/toolpath micro-package into the coarse
 	// node/workspace domain; the row now locks its exports against node/workspace.

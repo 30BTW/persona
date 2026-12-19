@@ -9844,7 +9844,7 @@ agent's replies as `botmux send` shell calls. The node sets `botmux` on each dec
 per-turn fallback** — while `text` always keeps the transcript's words so clients can show the original:
 
 1. **Structured turns (`botmux.session-turns.v1`)**: when the local botmux dashboard serves `GET /api/sessions/:id/turns` (schema
-   `botmux.session-turns.v1`, `server/internal/node/hostbotmux_turns.go`, `server/internal/transcript/botmux_turns.go`), the node reads turns
+   `botmux.session-turns.v1`, `server/internal/modules/engines-extra/botmuxhost/turns.go`, `server/internal/transcript/botmux_turns.go`), the node reads turns
    incrementally by `seq` cursor and matches each turn to its transcript entry by `anchor.cliEntryId` or `anchor.inputSha256`. Matched turns populate
    `botmux` from the structured record: inbound text, sender display name and type, attachment count and safe `attachment_meta`, placement (`thread`),
    mentioned display names, and the full text of replies (including `--content-file` and `--card-file` replies whose body is not on the command line).

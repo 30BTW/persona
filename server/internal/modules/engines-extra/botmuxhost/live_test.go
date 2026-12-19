@@ -1,8 +1,8 @@
 //go:build botmuxlive
 
-package node
+package botmuxhost
 
-// A live check against the user's running botmux (go test -tags botmuxlive -run BotmuxLive ./internal/node/ -v): it
+// A live check against the user's running botmux (go test -tags botmuxlive -run BotmuxLive ./internal/modules/engines-extra/botmuxhost/ -v): it
 // lists botmux's sessions the way a node does and prints counts by state and whether each session id has a Claude
 // transcript — never titles, ids or tokens. Then it hands the first live session a message through botmux's delivery
 // as a dry run: botmux checks the token and the target and renders the turn, and dispatches nothing.
@@ -28,7 +28,7 @@ func TestBotmuxLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newBotmuxHost(bin, t.Logf)
+	h := Open(bin, t.Logf)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	start := time.Now()
