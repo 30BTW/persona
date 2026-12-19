@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -50,6 +51,7 @@ const (
 	enrichAnyPerChat     = 3
 	maxEnrichAnyTerms    = 6
 	maxEnrichBodyRunes   = 4096
+	maxEnrichScanBytes   = 128 << 10
 	llmShortlistCap      = 60
 	shortlistLexicalCap  = 42
 	defaultLimit         = 10
@@ -1304,13 +1306,8 @@ func (m *Module) enrichFromIndex(ctx context.Context, query string, candidates [
 			if row.Role == "user" {
 				body = transcript.WithoutInlineReferenceAnchors(body)
 			}
-			// Bound per-row normalization cost before scanning/snippet extraction.
-			if len(body) > maxEnrichBodyRunes*4 {
-				runes := []rune(body)
-				if len(runes) > maxEnrichBodyRunes {
-					body = string(runes[:maxEnrichBodyRunes])
-				}
-			}
+			// Bound per-row normalization cost while centering around a matched term on long messages.
+			body = boundEnrichBody(body, terms, requireBoundary)
 			snipTerms := terms
 			if requireBoundary {
 				foldedBody := searchtext.Fold(body)
@@ -1376,6 +1373,72 @@ func (m *Module) enrichFromIndex(ctx context.Context, query string, candidates [
 		return candidates
 	}
 	return out
+}
+
+// boundEnrichBody caps very large transcript bodies before folding/snippet extraction while keeping
+// a window centered around the first matching term so long pasted logs still surface their hit.
+func boundEnrichBody(body string, terms []string, requireBoundary bool) string {
+	const maxBytes = maxEnrichBodyRunes * 4
+	if len(body) <= maxBytes {
+		return body
+	}
+	scanLimit := min(len(body), maxEnrichScanBytes)
+	for scanLimit > 0 && scanLimit < len(body) && !utf8.RuneStart(body[scanLimit]) {
+		scanLimit--
+	}
+	const chunkBytes = 8192
+	const overlap = 256
+	const halfWindow = 2048
+	for start := 0; start < scanLimit; {
+		end := min(start+chunkBytes, scanLimit)
+		for end < scanLimit && !utf8.RuneStart(body[end]) {
+			end++
+		}
+		chunk := body[start:end]
+		foldedChunk := searchtext.Fold(chunk)
+		matched := false
+		for _, t := range terms {
+			if t == "" {
+				continue
+			}
+			if requireBoundary {
+				if bm25.HasBoundaryTerm(foldedChunk, t) {
+					matched = true
+					break
+				}
+			} else if strings.Contains(foldedChunk, t) {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			winStart := max(0, start-halfWindow)
+			for winStart > 0 && winStart < len(body) && !utf8.RuneStart(body[winStart]) {
+				winStart++
+			}
+			winEnd := min(len(body), end+halfWindow)
+			for winEnd > winStart && winEnd < len(body) && !utf8.RuneStart(body[winEnd]) {
+				winEnd--
+			}
+			return body[winStart:winEnd]
+		}
+		if end >= scanLimit {
+			break
+		}
+		next := end - overlap
+		for next > start && !utf8.RuneStart(body[next]) {
+			next++
+		}
+		if next <= start {
+			next = end
+		}
+		start = next
+	}
+	cut := maxBytes
+	for cut > 0 && cut < len(body) && !utf8.RuneStart(body[cut]) {
+		cut--
+	}
+	return body[:cut]
 }
 
 func (m *Module) invokeLLM(ctx context.Context, cfg ai.Config, system, user string, maxTokens int) (string, error) {

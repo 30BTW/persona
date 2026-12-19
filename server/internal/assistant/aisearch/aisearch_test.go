@@ -824,3 +824,15 @@ func TestOREnrichmentRejectsSubstringFalsePositiveAndPreservesOlderHit(t *testin
 		t.Fatalf("expected genuine older 'zebracode' excerpt recalled after rejecting false positive, prompt=%s res=%+v", seenPrompt, res)
 	}
 }
+
+func TestBoundEnrichBodyPreservesDeepMatchInLongTranscript(t *testing.T) {
+	prefix := strings.Repeat("routine log output line without target keyword.\n", 600) // ~28 KiB > 16 KiB
+	body := prefix + "critical needle: zebracode rollout succeeded\n" + strings.Repeat("trailing log line\n", 400)
+	win := boundEnrichBody(body, []string{"zebracode"}, true)
+	if len(win) >= len(body) {
+		t.Fatalf("expected bounded window smaller than original body (%d vs %d)", len(win), len(body))
+	}
+	if !strings.Contains(win, "zebracode") {
+		t.Fatalf("boundEnrichBody dropped match past 16 KiB")
+	}
+}

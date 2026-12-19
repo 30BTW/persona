@@ -206,6 +206,7 @@ go server/internal/assistant/agentwait core
 go server/internal/assistant/agentcomm core
 go server/internal/assistant/agentpick core
 go server/internal/assistant/aisearch core
+go server/internal/assistant/aisearch/bm25 core
 go server/internal/assistant/archiveread core
 go server/internal/assistant/archiverecovery core
 go server/internal/assistant/aside core
