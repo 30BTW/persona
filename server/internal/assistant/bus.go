@@ -8,9 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"runtime"
 	"slices"
@@ -189,10 +187,10 @@ func NewBusHub(o BusOptions) *BusHub {
 			devicewire.MethodSSHProbe:        true,
 		},
 		Hub: o.Hub, Token: o.Token, HTTPClient: o.HTTPClient, Logf: o.Logf, Backoff: o.Backoff,
-		StopWhenRevoked: o.StopWhenRevoked, StopWhenRejected: o.StopWhenRejected,
+		StopWhenRevoked: o.StopWhenRevoked, StopWhenRejected: o.StopWhenRejected, StopWhenSuperseded: true,
 		// The hub's own manager (its child, or the built-in one's service dialing the hub's local address) is on the
 		// hub's machine: compressing its messages saves no network, and costs both ends the compressor's state.
-		Uncompressed: o.Deploy == "child" || o.Deploy == DeployService && id == assistantwire.AssistantID && loopbackHub(o.Hub),
+		Uncompressed: o.Deploy == "child" || o.Deploy == DeployService && id == assistantwire.AssistantID && bus.IsLoopbackHub(o.Hub),
 		HelloMethod:  assistantwire.MethodHello, ManagerLanes: true,
 		HelloParams: func() any {
 			status := b.status.Hello()
@@ -206,6 +204,11 @@ func NewBusHub(o BusOptions) *BusHub {
 			}
 			if len(status.ModuleFeatures) > 0 {
 				params["features"] = status.ModuleFeatures
+			}
+			if svc := b.service(); svc != nil {
+				if lease := svc.boundWriterLease(); lease != nil && lease.Epoch > 0 {
+					params["writer_epoch"] = lease.Epoch
+				}
 			}
 			return params
 		},
@@ -282,33 +285,23 @@ func NewBusHub(o BusOptions) *BusHub {
 	return b
 }
 
-// loopbackHub says the hub's URL is this machine's loopback address.
-func loopbackHub(hub string) bool {
-	u, err := url.Parse(hub)
-	if err != nil {
-		return false
-	}
-	if u.Hostname() == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(u.Hostname())
-	return ip != nil && ip.IsLoopback()
-}
-
 // Run keeps the connection to the hub up and serves it with svc, and runs svc's own work (its schedule) from when it
 // first connected (it needs the hub's hello: where it runs, the user's time zone), until ctx ends.
 func (b *BusHub) Run(ctx context.Context, svc *Service) error {
-	go svc.sourceSyncLoop(ctx)
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	go svc.sourceSyncLoop(runCtx)
 	runDone := make(chan struct{})
 	var ranService atomic.Bool
 	go func() {
 		defer close(runDone)
-		if b.client.Wait(ctx) == nil {
+		if b.client.Wait(runCtx) == nil {
 			ranService.Store(true)
-			svc.Run(ctx)
+			svc.Run(runCtx)
 		}
 	}()
-	err := b.Serve(ctx, svc)
+	err := b.Serve(runCtx, svc)
+	cancelRun()
 	<-runDone
 	if !ranService.Load() {
 		svc.drainInflight(svc.shutdownDrainBudget())
