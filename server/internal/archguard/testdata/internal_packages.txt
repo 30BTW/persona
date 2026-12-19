@@ -416,6 +416,7 @@ internal/execpoolhost legacy
 internal/exportfile legacy
 internal/extension legacy
 internal/extmgr legacy
+internal/extsignal refactor-split node-local external heavy-task and host-memory file parsing moved out of internal/assistant/loadadmit
 internal/extwire legacy
 internal/filemime legacy
 internal/githubwire legacy
