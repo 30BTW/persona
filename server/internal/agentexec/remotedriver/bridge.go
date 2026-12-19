@@ -67,6 +67,12 @@ type Bridge struct {
 
 	mu     sync.Mutex
 	active map[*rpc.Peer]*Registration
+	// descriptorOwners is the one registration currently allowed to hot-update
+	// and revoke each key's descriptor slot. A reconnect to the same key hands
+	// ownership to the newest registration atomically with its generation bump;
+	// the previous owner is then fenced, so its late descriptor event cannot
+	// overwrite the new descriptor and its leave cannot revoke the new slot.
+	descriptorOwners map[agentexec.AdapterKey]*Registration
 }
 
 // FeatureDriverSPI is the node hello feature that advertises support for the
@@ -88,7 +94,11 @@ func (b *Bridge) DriverSPIFeatures() []string {
 
 // NewBridge binds a registry. A nil registry makes Attach fail closed.
 func NewBridge(registry *agentexec.Registry) *Bridge {
-	return &Bridge{registry: registry, active: map[*rpc.Peer]*Registration{}}
+	return &Bridge{
+		registry:         registry,
+		active:           map[*rpc.Peer]*Registration{},
+		descriptorOwners: map[agentexec.AdapterKey]*Registration{},
+	}
 }
 
 // NodeHello is the node-side projection of one runtime.hello the Bridge needs.
@@ -254,16 +264,28 @@ func (r *Registration) replaceDescriptor(table *agentexec.Table[agentexec.Driver
 	return nil
 }
 
-// revokeDescriptor unregisters the newest descriptor handle. The table's own
-// generation check makes this safe against a reconnect that reused the key.
-func (r *Registration) revokeDescriptor(table *agentexec.Table[agentexec.DriverDescriptor]) {
+// revokeDescriptor unregisters the newest descriptor handle only when this
+// registration still owns the key. The table's generation check is the second
+// guard, but the owner check first prevents a superseded connection's leave
+// from touching a slot a reconnect now owns (and from deleting the owner-map
+// entry that still points at the newer registration).
+func (r *Registration) revokeDescriptor(b *Bridge) {
 	r.descMu.Lock()
 	h := r.descHandle
 	active := r.descActive
 	r.descActive = false
 	r.descMu.Unlock()
-	if active {
-		_ = table.Unregister(h)
+	if !active {
+		return
+	}
+	b.mu.Lock()
+	owns := b.descriptorOwners[r.key] == r
+	if owns {
+		delete(b.descriptorOwners, r.key)
+	}
+	b.mu.Unlock()
+	if owns {
+		_ = b.registry.Descriptors.Unregister(h)
 	}
 }
 
@@ -346,7 +368,24 @@ func (b *Bridge) Attach(conn Conn, hello Hello) (*Registration, error) {
 		if !slot.enabled {
 			continue
 		}
-		handle, err := slot.insert()
+		var handle agentexec.Handle
+		var err error
+		if slot.name == "descriptors" {
+			// Claim the key's single descriptor ownership atomically with the
+			// generation bump. Holding b.mu across both closes the handoff
+			// window: a stale peer's update cannot swap the slot between the
+			// newer RegisterDynamic and the owner change. A built-in key returns
+			// ErrBuiltinKey and is skipped without claiming ownership.
+			b.mu.Lock()
+			handle, err = b.registry.Descriptors.RegisterDynamic(key, desc)
+			if err == nil {
+				b.descriptorOwners[key] = reg
+				reg.setDescriptorHandle(handle)
+			}
+			b.mu.Unlock()
+		} else {
+			handle, err = slot.insert()
+		}
 		if err != nil {
 			if errors.Is(err, agentexec.ErrBuiltinKey) {
 				// Built-in priority: leave the builtin slot and skip this table.
@@ -360,10 +399,9 @@ func (b *Bridge) Attach(conn Conn, hello Hello) (*Registration, error) {
 		}
 		if slot.name == "descriptors" {
 			// The descriptor slot is replaced in place by
-			// driver.descriptor.changed; revoke the newest generation handle,
-			// not this hello-time handle.
-			reg.setDescriptorHandle(handle)
-			reg.revokes = append(reg.revokes, func() { reg.revokeDescriptor(&b.registry.Descriptors) })
+			// driver.descriptor.changed; Detach revokes the newest generation
+			// handle only while this registration still owns the key.
+			reg.revokes = append(reg.revokes, func() { reg.revokeDescriptor(b) })
 			continue
 		}
 		reg.revokes = append(reg.revokes, func() { slot.revoke(handle) })
