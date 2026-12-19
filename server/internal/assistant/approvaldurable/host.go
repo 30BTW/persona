@@ -15,6 +15,7 @@ package approvaldurable
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
@@ -84,9 +85,13 @@ type Host interface {
 // Component is the durable approvals: the executors by family, which a Service gets at their first use (the root's
 // approvaldurable_wire.go).
 type Component struct {
-	host         Host
-	preparedExec preparedExecutorBook
-	sendFacts    sendFactCoordinator
+	host          Host
+	preparedExec  preparedExecutorBook
+	sendFacts     sendFactCoordinator
+	composingMu   sync.Mutex
+	composing     map[string]time.Time
+	originLocksMu sync.Mutex
+	originLocks   map[string]*originLockEntry
 }
 
 // New is the durable approvals on h.
