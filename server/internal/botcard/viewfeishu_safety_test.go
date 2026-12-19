@@ -119,21 +119,21 @@ func TestPersonaViewPartsBlockRulesAndEscaping(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		md.WriteString("答案\n" + view(i) + "\n")
 	}
-	parts := PersonaViewParts(md.String(), i18n.ZhHans, nil)
+	parts := PersonaViewParts(t.Context(), md.String(), i18n.ZhHans, nil, nil)
 	if len(parts) != PersonaViewPartsMax {
 		t.Fatalf("four blocks must yield %d parts, got %d", PersonaViewPartsMax, len(parts))
 	}
 
 	// unclosed fence is not compiled even if its JSON is complete
 	unclosed := "```persona-view\n" + `{"fallback":"fb","sections":[{"items":[{"type":"metric","label":"k","value":"1"}]}]}`
-	if parts := PersonaViewParts(unclosed, i18n.ZhHans, nil); len(parts) != 0 {
+	if parts := PersonaViewParts(t.Context(), unclosed, i18n.ZhHans, nil, nil); len(parts) != 0 {
 		t.Fatalf("unclosed fence must be skipped, got %d", len(parts))
 	}
 
 	// fallback is escaped for the markdown degradation path
 	inject := "```persona-view\n" +
 		`{"fallback":"<at id=all> & <script>x</script>","sections":[{"items":[{"type":"metric","label":"k","value":"1"}]}]}` + "\n```"
-	parts = PersonaViewParts(inject, i18n.ZhHans, nil)
+	parts = PersonaViewParts(t.Context(), inject, i18n.ZhHans, nil, nil)
 	if len(parts) != 1 {
 		t.Fatalf("expected one part, got %d", len(parts))
 	}
@@ -226,7 +226,7 @@ func TestViewFeishuUnsupportedChartFidelityFeatures(t *testing.T) {
 
 func TestPersonaViewPartsLocalizesUnit(t *testing.T) {
 	md := "```persona-view\n" + `{"fallback":"f","sections":[{"items":[{"type":"chart","kind":"bar","unit":"%","series":[{"points":[{"label":"a","value":1}]}]}]}]}` + "\n```"
-	zh := PersonaViewParts(md, i18n.ZhHans, nil)
+	zh := PersonaViewParts(t.Context(), md, i18n.ZhHans, nil, nil)
 	if len(zh) != 1 || !strings.Contains(zh[0].Text, "f") {
 		t.Fatalf("zh parts: %+v", zh)
 	}
@@ -238,7 +238,7 @@ func TestPersonaViewPartsLocalizesUnit(t *testing.T) {
 	if !strings.Contains(sb.String(), "单位：%") {
 		t.Fatalf("zh unit label missing: %s", sb.String())
 	}
-	en := PersonaViewParts(md, i18n.En, nil)
+	en := PersonaViewParts(t.Context(), md, i18n.En, nil, nil)
 	var enSB strings.Builder
 	for _, el := range en[0].els {
 		enSB.WriteString(elementJSON(t, el))
@@ -286,4 +286,45 @@ func elementJSON(t *testing.T, el any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func diagramViewFence(alt string) string {
+	return "```persona-view\n" + `{"fallback":"fb ` + alt + `","sections":[{"items":[{"type":"diagram","alt":"` + alt + `","view_box":[0,0,100,60],"nodes":[{"kind":"rect","x":5,"y":5,"w":40,"h":30}]}]}]}` + "\n```\n"
+}
+
+func TestAppendCompanionPartsNeverUploadsDiscardedDiagrams(t *testing.T) {
+	md := diagramViewFence("one") + diagramViewFence("two")
+	prose := Answer{Parts: []AnswerPart{{Text: "prose"}}}
+
+	// No free slot: the prose answer is returned untouched and nothing is rendered
+	// or uploaded, because both companions would be thrown away.
+	up := &fakeDiagramUploader{key: "img_v2_roomkey1234567890abcd"}
+	full := AppendCompanionParts(t.Context(), prose, md, 1, i18n.ZhHans, nil, up)
+	if len(full.Parts) != 1 || up.calls != 0 {
+		t.Fatalf("no room: parts %d, uploads %d; want 1 and 0", len(full.Parts), up.calls)
+	}
+
+	// One free slot out of two diagram blocks: compile stops after the first.
+	room := AppendCompanionParts(t.Context(), prose, md, 2, i18n.ZhHans, nil, up)
+	if len(room.Parts) != 2 || up.calls != 1 {
+		t.Fatalf("one free slot: parts %d, uploads %d; want 2 and 1", len(room.Parts), up.calls)
+	}
+	if !strings.Contains(room.Parts[1].Text, "fb one") {
+		t.Fatalf("wrong companion kept: %q", room.Parts[1].Text)
+	}
+}
+
+func TestPersonaViewPartsNilUploaderIgnoresGlobalHook(t *testing.T) {
+	// /read, group, topic, push and digest answers pass no uploader. Even if some
+	// other caller registered the package-global hook, those answers must not
+	// render images through it.
+	old := DiagramImageHook
+	DiagramImageHook = func(e *wire.Component) (map[string]any, error) {
+		return map[string]any{"tag": "img", "img_key": "img_v2_globalhook123456789"}, nil
+	}
+	t.Cleanup(func() { DiagramImageHook = old })
+
+	if parts := PersonaViewParts(t.Context(), diagramViewFence("solo"), i18n.ZhHans, nil, nil); len(parts) != 0 {
+		t.Fatalf("nil uploader used the global hook: %d parts", len(parts))
+	}
 }
