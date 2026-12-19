@@ -1262,6 +1262,8 @@ agents.control       POST /api/v1/sessions/{mid}/{sid}/unread-promote
 -                    POST /api/v1/subscriptions/{id}/run
 -                    POST /api/v1/tabs/autoname
 -                    POST /api/v1/task-plans/{id}/dismiss
+-                    POST /api/v1/task-plans/{id}/permission-preview
+-                    POST /api/v1/task-plans/{id}/permission-start
 -                    POST /api/v1/task-plans/{id}/start
 -                    POST /api/v1/task-plans/{id}/workspace-preview
 todos.write          POST /api/v1/tasks

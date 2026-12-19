@@ -1350,6 +1350,10 @@ func (c *Component) selectLaunch(ctx context.Context, req *LaunchResolveReq, dra
 	var modelDefs assistantwire.LaunchDefaultsInput
 	if !rolesEnabled {
 		modelDefs = c.modelStartDefaults(ctx, req.SkipModelDefaults)
+	} else if req.TaskDispatch && req.EntryPoint == "task_plan" && !req.IgnorePresetPermission {
+		// A role supplies its own engine and model. With no role or space permission
+		// override, use the same coding Agent permission as an unassigned task.
+		modelDefs.Capability = c.modelStartDefaults(ctx, true).Capability
 	}
 	if pinned { // the agent.new default's model and effort are another launcher's
 		modelDefs.Model, modelDefs.Effort = "", ""

@@ -12,7 +12,7 @@ import { lazyPage } from "../../lib/lazy-page";
 import { MANAGER_HEADER, useKnownDefault } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
 import { momentLabel, upcoming, type Task } from "../../lib/routines";
-import { integrationHref } from "../../lib/settings-href";
+import { integrationHref, settingsHref } from "../../lib/settings-href";
 import { githubAuthSettingsHref } from "../../lib/delivery-verification";
 import { useDeliveryGateAuthStatus } from "../../lib/useDeliveryGateAuthStatus";
 import { refreshAssistant, useStore } from "../../lib/store";
@@ -107,8 +107,6 @@ const MAX_DONE_MINUTES = 525600;
 const DELIVERY_GATES = ["off", "merged", "live"] as const;
 const SUPERVISION_MODES = ["all", "outcomes", "off"] as const;
 const LEGACY_SUPERVISION_MODES = ["all", "off"] as const;
-const AGENT_CARD_SUPERVISION_SCOPES = ["main_only", "supervised", "all", "off"] as const;
-const LEGACY_AGENT_CARD_SUPERVISION_SCOPES = ["all", "off"] as const;
 const CACHE_KEEPALIVE_DEFAULTS = { cache_keepalive: false, cache_keepalive_minutes: 55, cache_keepalive_max: 24 } as const;
 const ROTATION_LIMITS = [
   { field: "idle_auto_rotate_minutes", max: 10080 },
@@ -140,12 +138,6 @@ const COMPACT_TOGGLE_FIELDS = Object.keys(COMPACT_IDLE_FIELDS) as CompactToggleF
 function supervisionModeOf(info: Pick<AutomationProfile, "auto_supervision_mode" | "auto_supervision_messages"> | null | undefined): string | undefined {
   if (typeof info?.auto_supervision_mode === "string") return info.auto_supervision_mode;
   if (typeof info?.auto_supervision_messages === "boolean") return info.auto_supervision_messages ? "all" : "off";
-  return undefined;
-}
-
-function agentCardSupervisionOf(info: Pick<AutomationProfile, "agent_card_supervision" | "agent_cards_to_owner"> | null | undefined): string | undefined {
-  if (typeof info?.agent_card_supervision === "string") return info.agent_card_supervision;
-  if (typeof info?.agent_cards_to_owner === "boolean") return info.agent_cards_to_owner ? "off" : "all";
   return undefined;
 }
 
@@ -375,10 +367,7 @@ function AutomationPageInner({
   const inboxForwardHref = `${integrationHref({ kind: "data-flow", tab: "rules" }, manager)}#inbox-todo-forward`;
   const openTaskWorkspace = () => navigate(integrationHref({ kind: "builtin_module", id: "task-workspace" }, manager));
 
-  const agentCardSupervision = agentCardSupervisionOf(info);
-  const agentCardChoices: readonly string[] = typeof info?.agent_card_supervision === "string"
-    ? AGENT_CARD_SUPERVISION_SCOPES
-    : LEGACY_AGENT_CARD_SUPERVISION_SCOPES;
+  const hasAgentRouting = typeof info?.agent_card_supervision === "string" || typeof info?.agent_cards_to_owner === "boolean";
   const supervisionMode = supervisionModeOf(info);
   const routineMessagesOff = supervisionMode !== undefined && supervisionMode !== "all";
   const supervisionChoices: readonly string[] = typeof info?.auto_supervision_mode === "string"
@@ -395,7 +384,7 @@ function AutomationPageInner({
       supportsAgentAutoNaming(info)
       || typeof info.agent_tasks === "boolean"
       || typeof info.close_ended_terminals === "boolean"
-      || agentCardSupervision !== undefined
+      || hasAgentRouting
       || typeof info.inbox_signals === "boolean"
       || typeof info.inbox_todo_forward === "boolean"
       || typeof info.idle_close_hours === "number"
@@ -813,42 +802,15 @@ function AutomationPageInner({
               />
             </Row>
           )}
-          {agentCardSupervision !== undefined && (
+          {hasAgentRouting && (
             <Row
               anchor="agent-card-supervision"
-              label={t("settings-assistantsettings.agent_card_supervision")}
-              hint={t("settings-assistantsettings.agent_card_supervision_hint")}
+              label={t("settings-agent-approval-routing.title")}
+              hint={t("settings-agent-approval-routing.open_permissions")}
               wrapHint
-              stackOnNarrow
-            >
-              <select
-                aria-label={t("settings-assistantsettings.agent_card_supervision")}
-                value={agentCardSupervision}
-                disabled={readOnly || busyField === "agent_card_supervision"}
-                className={settingsFieldClass}
-                onChange={(e) => {
-                  const scope = e.target.value;
-                  const body = typeof info.agent_card_supervision === "string"
-                    ? { agent_card_supervision: scope }
-                    : { agent_cards_to_owner: scope === "off" };
-                  void patchConfirmed(
-                    "agent_card_supervision",
-                    body,
-                    (r) => agentCardSupervisionOf(r) === scope,
-                    "settings-assistantsettings.agent_card_supervision_unconfirmed",
-                  );
-                }}
-              >
-                {!agentCardChoices.includes(agentCardSupervision) && (
-                  <option value={agentCardSupervision} disabled>{agentCardSupervision}</option>
-                )}
-                {agentCardChoices.map((scope) => (
-                  <option key={scope} value={scope}>
-                    {t(`settings-assistantsettings.agent_card_supervision_${scope}`)}
-                  </option>
-                ))}
-              </select>
-            </Row>
+              wrapLabel
+              onClick={() => navigate(settingsHref("safety", null, false, manager) + "#agent-approval-routing")}
+            />
           )}
           {typeof info.inbox_signals === "boolean" && (
             <Row
