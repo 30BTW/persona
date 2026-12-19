@@ -680,6 +680,7 @@ go server/internal/botcard core
 go server/internal/botcard/diagramimage core
 go server/internal/botcard/overviewcard core
 go server/internal/botport core
+go server/internal/breakerreg core
 go server/internal/browsersite core
 go server/internal/buildtags core
 go server/internal/buildtags/printtags core

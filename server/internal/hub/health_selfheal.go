@@ -53,14 +53,8 @@ func (h *Hub) managerCircuit(id string) *hubhealth.Circuit {
 		if id == assistantwire.AssistantID {
 			onRestart = func() bool { return h.assistantProc.restartIfRunning() }
 		}
-		return hubhealth.NewCircuit(
-			id,
-			hubhealth.DefaultConfig(),
-			selfHealAutoRestartEnabled,
-			func() hubhealth.DumpResult { return h.requestManagerGoroutineDump(id) },
-			onRestart,
-			h.logf,
-		)
+		return hubhealth.NewCircuit(id, hubhealth.DefaultConfig(), selfHealAutoRestartEnabled,
+			func() hubhealth.DumpResult { return h.requestManagerGoroutineDump(id) }, onRestart, h.logf)
 	})
 }
 
@@ -114,6 +108,7 @@ type healthDeepResponse struct {
 	DBLockNotAvailableTotal       int64                           `json:"db_lock_not_available_total"`
 	ExtensionLeaseRenewAgeSeconds float64                         `json:"extension_lease_renew_age_seconds"`
 	Circuit                       hubhealth.State                 `json:"circuit"`
+	Breakers                      []assistantwire.BreakerSnapshot `json:"breakers,omitempty"`
 	Timestamp                     time.Time                       `json:"timestamp"`
 	readyStage                    string
 }
@@ -139,14 +134,8 @@ func (h *Hub) probeHubDB(ctx context.Context) hubDeepSection {
 	for _, p := range stats.Pools {
 		sat := p.MaxConns > 0 && p.Acquired >= p.MaxConns && p.Waiting > 0
 		sec.Pools = append(sec.Pools, assistantwire.PoolStatView{
-			Role:        assistantwire.PoolRole(p.Role),
-			Application: p.Application,
-			MaxConns:    p.MaxConns,
-			Total:       p.Total,
-			Acquired:    p.Acquired,
-			Idle:        p.Idle,
-			Waiting:     p.Waiting,
-			Saturated:   sat,
+			Role: assistantwire.PoolRole(p.Role), Application: p.Application,
+			MaxConns: p.MaxConns, Total: p.Total, Acquired: p.Acquired, Idle: p.Idle, Waiting: p.Waiting, Saturated: sat,
 		})
 	}
 	pctx, cancel := context.WithTimeout(db.Control(ctx), 1500*time.Millisecond)
@@ -304,6 +293,7 @@ func (h *Hub) probeDeepHealth(ctx context.Context, advanceCircuit bool) (healthD
 	}
 	var assistantState hubhealth.State
 	var sawAssistant bool
+	mgrBreakers := map[string][]assistantwire.BreakerSnapshot{}
 	for _, o := range outcomes {
 		if o.id != assistantwire.AssistantID && !o.connected {
 			continue
@@ -313,7 +303,7 @@ func (h *Hub) probeDeepHealth(ctx context.Context, advanceCircuit bool) (healthD
 		sec := managerDeepSection{Connected: o.connected, Unsupported: o.unsupported, Circuit: st, LastStackDumpFailure: st.LastDumpFailure()}
 		if o.connected && o.err != nil {
 			sec.ProbeFailure = o.err.Error()
-		} else if o.connected {
+		} else if o.connected && !o.unsupported {
 			repCopy := o.report
 			sec.Report = &repCopy
 			resp.AgedIdleInTx += o.report.AgedIdleInTx
@@ -321,6 +311,9 @@ func (h *Hub) probeDeepHealth(ctx context.Context, advanceCircuit bool) (healthD
 			resp.DBLockWaiting += o.report.DBLockWaiting
 			resp.DBLockNotAvailableTotal += o.report.DBLockNotAvailableTotal
 			resp.ExtensionLeaseRenewAgeSeconds = max(resp.ExtensionLeaseRenewAgeSeconds, o.report.ExtensionLeaseRenewAgeSeconds)
+			if len(o.report.Breakers) > 0 {
+				mgrBreakers[o.id] = o.report.Breakers
+			}
 		}
 		resp.Managers[o.id] = sec
 		if o.id == assistantwire.AssistantID {
@@ -362,6 +355,7 @@ func (h *Hub) probeDeepHealth(ctx context.Context, advanceCircuit bool) (healthD
 		}
 	}
 	resp.Circuit = assistantState
+	resp.Breakers = hubhealth.CollectDeepBreakers(&h.healthMon.registry, h.healthMon.circuit, hubSec.DBReachable, h.bus.storeDown.Load(), mgrBreakers, now)
 	return resp, resp.Ready, nil
 }
 

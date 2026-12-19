@@ -856,7 +856,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	n.gateLoggedDrop = false
 	n.mu.Unlock()
 	n.peer = rpc.New("n", w)
-	n.peer.ReadLimit = nodeproto.RPCReadLimit
+	runtimeextras.ApplyNodeLimits(n.peer, n.logger.Printf)
 	n.peer.AcceptTrace = true // the hub's trace, passed on by the manager: a send's span starts under it (assistantSend)
 	// Every outbound line hides values handed to Agent starts (secretenv.go).
 	// Terminal frames have already been scrubbed for both output paths.

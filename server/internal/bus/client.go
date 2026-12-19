@@ -270,11 +270,8 @@ func (c *Client) session(ctx context.Context) (helloed bool, err error) {
 	limit := orDefault(c.maxMessage, MaxMessage)
 	conn := newConn(sctx, ws, int64(limit))
 	p := rpc.New("s", conn)
-	p.ReadLimit, p.WriteLimit = limit, limit
+	ApplyLimits(p, limit, "client", c.logf)
 	p.AcceptTrace = true // the hub's is the one trace a program here continues (rpc.CallerTrace)
-	p.OnWriteRejected = func(kind, op string, size, max int) {
-		c.logf("bus: rejected outgoing %s %s: %d bytes (limit %d)", kind, op, size, max)
-	}
 	p.OnRequest, p.OnEvent, p.Cancels = c.OnRequest, c.OnEvent, c.Cancels
 	if c.ManagerLanes {
 		EnableManagerLanes(p)

@@ -87,13 +87,14 @@ type State struct {
 	unhealthySince, lastStackDumpAt, lastRestartAt time.Time
 }
 
-func (s State) Ready() bool             { return s.ready }
-func (s State) Stage() string           { return s.stage }
-func (s State) Reason() string          { return s.reason }
-func (s State) StackDumps() int         { return s.stackDumps }
-func (s State) LastDumpFailure() string { return s.lastDumpFailure }
-func (s State) Restarts() int           { return s.restarts }
-func (s State) RestartsSuppressed() int { return s.restartsSuppressed }
+func (s State) Ready() bool               { return s.ready }
+func (s State) Stage() string             { return s.stage }
+func (s State) Reason() string            { return s.reason }
+func (s State) StackDumps() int           { return s.stackDumps }
+func (s State) LastDumpFailure() string   { return s.lastDumpFailure }
+func (s State) Restarts() int             { return s.restarts }
+func (s State) RestartsSuppressed() int   { return s.restartsSuppressed }
+func (s State) UnhealthySince() time.Time { return s.unhealthySince }
 
 // WithPGUnreachable returns a read-only copy marked postgres_unreachable.
 func (s State) WithPGUnreachable() State {
@@ -432,6 +433,21 @@ func (r *Registry) Get(id string, build func() *Circuit) *Circuit {
 	c := build()
 	r.circuits[id] = c
 	return c
+}
+
+// Snapshots returns every registered manager's current circuit state without holding r.mu during State reads.
+func (r *Registry) Snapshots() map[string]State {
+	r.mu.Lock()
+	items := make(map[string]*Circuit, len(r.circuits))
+	for id, c := range r.circuits {
+		items[id] = c
+	}
+	r.mu.Unlock()
+	out := make(map[string]State, len(items))
+	for id, c := range items {
+		out[id] = c.State()
+	}
+	return out
 }
 
 // PruneExcept removes disconnected external manager circuits while keeping keepID and connected IDs.
