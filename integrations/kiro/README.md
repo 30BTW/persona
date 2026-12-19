@@ -62,8 +62,9 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
   restores those lines from Kiro's session file, and the companion reports Kiro's subscription usage windows
   to the node while a worker is live. Reading usage never starts a worker.
 - Each completed turn reports Kiro's context usage (`context_tokens` and `context_window`, from
-  `contextUsagePercentage` and the current model's `context_window_tokens`) on the session row; reopening a
-  saved conversation restores the last saved value from Kiro's session file when present.
+  `contextUsagePercentage` and the producing model's `context_window_tokens`) on the session row; switching
+  models keeps the last turn's usage until a new turn reports its own, and reopening a saved conversation
+  restores the last saved value from Kiro's session file with the model saved beside it when present.
 
 ## Persona assistant
 
