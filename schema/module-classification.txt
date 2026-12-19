@@ -816,6 +816,7 @@ go server/internal/hub/upgradetest core
 go server/internal/hubcli core
 go server/internal/hubclient core
 go server/internal/hubedge core
+go server/internal/hubhealth core
 go server/internal/i18n core
 go server/internal/identity core
 go server/internal/imageorient core
