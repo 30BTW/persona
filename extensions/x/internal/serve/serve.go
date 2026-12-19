@@ -141,8 +141,9 @@ type Manifest struct {
 
 type (
 	LoginParams struct {
-		Step   string            `json:"step,omitempty"`
-		Values map[string]string `json:"values,omitempty"`
+		CallbackURL string            `json:"callback_url,omitempty"`
+		Step        string            `json:"step,omitempty"`
+		Values      map[string]string `json:"values,omitempty"`
 	}
 	ChangesParams struct {
 		Cursor string `json:"cursor,omitempty"`
@@ -314,7 +315,7 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
-		return l.LoginStep(ctx, p.Step, p.Values)
+		return l.LoginStep(connector.WithLoginCallbackURL(ctx, p.CallbackURL), p.Step, p.Values)
 	case MLogout:
 		l, ok := connector.As[connector.Login](c)
 		if !ok {

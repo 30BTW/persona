@@ -80,7 +80,7 @@ func TestManifestIsWhatTheProgramDeclares(t *testing.T) {
 		}
 	}
 	var ui []wire.UIItem
-	if err := json.Unmarshal(m.Contributes["ui"], &ui); err != nil || len(ui) != 1 || ui[0].ID != "x" || ui[0].Placement != wire.PlacementNavPage {
+	if err := json.Unmarshal(m.Contributes["ui"], &ui); err != nil || len(ui) != 2 || ui[0].ID != "x" || ui[0].Placement != wire.PlacementNavPage {
 		t.Fatalf("ui: %s (%v)", m.Contributes["ui"], err)
 	}
 	for _, k := range []string{"triage_rules", "feed_source", "list_ids", "daily_post_budget", "retention_days", "proxy",
@@ -127,7 +127,7 @@ func signedIn(t *testing.T) (*app, *x.Connector) {
 			CreatedAt: at.Add(-time.Duration(i+2) * time.Minute), Likes: i})
 	}
 	a := &app{base: f.URL()}
-	conn, err := a.build(serve.Init{Locale: "en", Timezone: "UTC", DataDir: t.TempDir()}, &xtest.Secrets{})
+	conn, err := a.build(serve.Init{Config: json.RawMessage(`{"auth_mode":"oauth1"}`), Locale: "en", Timezone: "UTC", DataDir: t.TempDir()}, &xtest.Secrets{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,5 +338,23 @@ func TestPageNothingSetUp(t *testing.T) {
 				t.Fatalf("UI %d %s: %s", ui, loc, raw)
 			}
 		}
+	}
+}
+
+func TestConnectionSettingsPageAndAction(t *testing.T) {
+	a, _ := signedIn(t)
+	for _, locale := range []string{"en", "zh-Hans", "ja"} {
+		_, raw := render(t, a, wire.UIParams{Contribution: "x-settings", Placement: wire.PlacementExtensionPage, UIVersion: 5, Locale: locale})
+		if !strings.Contains(raw, "test_connection") {
+			t.Fatal("settings page has no connection test")
+		}
+		result, err := a.action(context.Background(), &ext.UIRequest{UIParams: wire.UIParams{Contribution: "x-settings", Action: "test_connection", UIVersion: 5, Locale: locale}})
+		if err != nil || result == nil || result.Toast == "" || result.View == nil {
+			t.Fatalf("connection test: %+v %v", result, err)
+		}
+	}
+	result, err := a.settings(context.Background(), "check", json.RawMessage(`{"config":{"auth_mode":"oauth1"}}`))
+	if err != nil || !result.(wire.SettingsCheckResult).Ok {
+		t.Fatalf("settings check: %+v %v", result, err)
 	}
 }

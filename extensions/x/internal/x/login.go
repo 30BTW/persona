@@ -39,6 +39,12 @@ func (c *Connector) keysPrompt(errText string) connector.Prompt {
 
 // LoginStep is the keys step: "" asks for them, stepKeys checks what was given.
 func (c *Connector) LoginStep(ctx context.Context, step string, values map[string]string) (connector.Prompt, error) {
+	if c.cfg.AuthMode == "oauth2" || c.cfg.AuthMode == "oauth2_confidential" {
+		return c.loginOAuth2(ctx, step, values)
+	}
+	if c.cfg.AuthMode == "bearer" || c.cfg.AuthMode == "" {
+		return c.loginBearer(ctx, step, values)
+	}
 	switch step {
 	case "":
 		return c.keysPrompt(""), nil
@@ -57,10 +63,12 @@ func (c *Connector) LoginStep(ctx context.Context, step string, values map[strin
 	switch {
 	case errors.Is(err, errUnauthorized):
 		return c.keysPrompt(c.tx.wrongKeys), nil
+	case errors.Is(err, errForbidden):
+		return c.keysPrompt(c.connectionError(err)), nil
 	case errors.Is(err, errCredits):
 		return c.keysPrompt(c.tx.noCredits), nil
 	case errors.As(err, &rl):
-		return c.keysPrompt(fmt.Sprintf(c.tx.rateLimited, c.clock(rl.Until))), nil
+		return c.keysPrompt(c.connectionError(err)), nil
 	case err != nil:
 		if ctx.Err() != nil {
 			return connector.Prompt{}, ctx.Err()
@@ -71,6 +79,21 @@ func (c *Connector) LoginStep(ctx context.Context, step string, values map[strin
 		return c.keysPrompt(c.tx.wrongKeys), nil
 	}
 	in := signIn{Keys: k, UserID: me.Data.ID, Username: me.Data.Username, Name: me.Data.Name}
+	return c.keepSignIn(ctx, in)
+}
+
+func (c *Connector) keepSignIn(ctx context.Context, in signIn) (connector.Prompt, error) {
+	c.tokenMu.Lock()
+	defer c.tokenMu.Unlock()
+	return c.keepSignInLocked(ctx, in)
+}
+
+func (c *Connector) keepSignInLocked(ctx context.Context, in signIn) (connector.Prompt, error) {
+	if err := ctx.Err(); err != nil {
+		return connector.Prompt{}, err
+	}
+	c.pendingRefresh = nil
+	k := in.Keys
 	raw, _ := json.Marshal(in)
 	c.mu.Lock()
 	s := c.secrets
@@ -96,12 +119,23 @@ func (c *Connector) LoginStep(ctx context.Context, step string, values map[strin
 		_ = c.store.wipe(fileGrok)
 	}
 	c.Poke()
-	return connector.Prompt{Done: true, Account: "@" + in.Username}, nil
+	account := "@" + in.Username
+	if k.AuthMode == "bearer" {
+		account = "X API"
+	}
+	return connector.Prompt{Done: true, Account: account}, nil
 }
 
 // Logout forgets the keys and everything read with them: the hub's secret, memory, and every file in the data
 // directory but what the Grok source found (not the X sign-in's; grokdigest.go).
 func (c *Connector) Logout(ctx context.Context) error {
+	c.tokenMu.Lock()
+	defer c.tokenMu.Unlock()
+	c.mu.Lock()
+	c.oauthPending = nil
+	c.oauthVersion++
+	c.pendingRefresh = nil
+	c.mu.Unlock()
 	c.disk.Lock() // before mu: a save in flight finishes first, then the wipe; a later save finds gen changed
 	c.mu.Lock()
 	s := c.secrets

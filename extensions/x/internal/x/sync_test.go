@@ -53,6 +53,9 @@ func (e *env) notifications() int { e.mu.Lock(); defer e.mu.Unlock(); return e.n
 var me = xtest.User{ID: "1000", Name: "Example User", Username: "example_user", Followers: 50}
 
 func newEnv(t *testing.T, cfg x.Settings, rules string) *env {
+	if cfg.AuthMode == "" {
+		cfg.AuthMode = "oauth1"
+	}
 	t.Helper()
 	e := &env{f: xtest.New(t), sec: &xtest.Secrets{}, clk: &clock{t: base}, dir: t.TempDir()}
 	e.f.Me = me
@@ -481,7 +484,7 @@ func TestRateLimited(t *testing.T) {
 }
 
 func TestCreditsAndRevokedKeys(t *testing.T) {
-	for code, want := range map[int]string{http.StatusPaymentRequired: "credits", http.StatusForbidden: "credits", http.StatusUnauthorized: "refused the keys"} {
+	for code, want := range map[int]string{http.StatusPaymentRequired: "credits", http.StatusForbidden: "denied this endpoint", http.StatusUnauthorized: "refused the keys"} {
 		e := newEnv(t, x.Settings{}, "")
 		e.signIn(t)
 		e.f.Lock()
@@ -589,7 +592,7 @@ func TestTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools := e.c.Tools()
-	if len(tools) != 5 {
+	if len(tools) != 7 {
 		t.Fatalf("tools %v", tools)
 	}
 	for _, tl := range tools {

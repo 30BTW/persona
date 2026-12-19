@@ -75,14 +75,16 @@ type app struct {
 	grok     x.GrokRunner
 	findGrok func(string) string
 
-	mu   sync.RWMutex
-	page *page.Page
+	mu        sync.RWMutex
+	page      *page.Page
+	connector *x.Connector
 }
 
 // program is the extension: the connector namespace (internal/serve) and the page, both on the one connector.
 func program(a *app) ext.Program {
 	prog := serve.Program(x.ID, version, manifest, a.build)
-	prog.UI = map[string]ext.Page{page.ID: {Render: a.render, Action: a.action}}
+	prog.UI = map[string]ext.Page{page.ID: {Render: a.render, Action: a.action}, "x-settings": {Render: a.render, Action: a.action}}
+	prog.Namespaces["settings"] = a.settings
 	return prog
 }
 
@@ -131,6 +133,33 @@ func (a *app) build(init serve.Init, secrets connector.Secrets) (connector.Conne
 	pg := page.New(c)
 	a.mu.Lock()
 	a.page = pg
+	a.connector = c
 	a.mu.Unlock()
 	return c, nil
+}
+
+func (a *app) settings(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+	if method != "check" {
+		return nil, ext.UnknownMethod("settings." + method)
+	}
+	var params wire.SettingsCheckParams
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return wire.SettingsCheckResult{Error: "Invalid settings"}, nil
+	}
+	var cfg x.Settings
+	if err := json.Unmarshal(params.Config, &cfg); err != nil {
+		return wire.SettingsCheckResult{Error: "Invalid settings"}, nil
+	}
+	a.mu.RLock()
+	c := a.connector
+	a.mu.RUnlock()
+	if c == nil {
+		return wire.SettingsCheckResult{Error: "Not initialized"}, nil
+	}
+	result := c.CheckSettings(ctx, cfg)
+	out := wire.SettingsCheckResult{Ok: result.Ok}
+	if !result.Ok {
+		out.Error = result.Message
+	}
+	return out, nil
 }

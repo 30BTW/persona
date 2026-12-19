@@ -50,6 +50,16 @@ func (c *Connector) Sync(ctx context.Context) error {
 	}()
 
 	c.prune()
+	if k.AuthMode == "bearer" {
+		var err error
+		if c.cfg.dataSource() != SourceGrok && (c.cfg.source() == FeedAccounts || (c.cfg.source() == FeedHome && len(c.cfg.Handles) > 0)) {
+			err = c.syncAccounts(ctx, k, gen)
+		}
+		if saveErr := c.save(gen); err == nil {
+			err = saveErr
+		}
+		return c.failed(err, gen)
+	}
 	if me.ID == "" { // a sign-in kept by an older version
 		var u oneUser
 		if err := c.api.get(ctx, k, "/2/users/me", url.Values{"user.fields": {"id,name,username"}}, &u); err != nil {
@@ -70,7 +80,7 @@ func (c *Connector) Sync(ctx context.Context) error {
 		if err == nil {
 			return true
 		}
-		if errors.Is(err, errUnauthorized) || errors.Is(err, errCredits) || errors.Is(err, errSignedOut) || ctx.Err() != nil {
+		if errors.Is(err, errUnauthorized) || errors.Is(err, errForbidden) || errors.Is(err, errCredits) || errors.Is(err, errSignedOut) || ctx.Err() != nil {
 			errs = append(errs, err)
 			return false
 		}
@@ -144,10 +154,12 @@ func (c *Connector) failed(err error, gen int) error {
 		return nil
 	case errors.Is(err, errUnauthorized):
 		st = connector.Status{State: connector.StateError, Error: c.tx.unauthorized, Guide: c.tx.unauthorizedGuide}
+	case errors.Is(err, errForbidden):
+		st = connector.Status{State: connector.StateError, Error: c.connectionError(err), Guide: []string{c.connectionError(err)}}
 	case errors.Is(err, errCredits):
 		st = connector.Status{State: connector.StateError, Error: c.tx.credits, Guide: c.tx.creditsGuide}
 	case errors.As(err, &rl):
-		st = connector.Status{State: connector.StateRateLimited, Error: fmt.Sprintf(c.tx.rateLimited, c.clock(rl.Until))}
+		st = connector.Status{State: connector.StateRateLimited, Error: c.connectionError(err)}
 	case errors.Is(err, context.Canceled):
 		return err
 	default:
@@ -278,6 +290,8 @@ func (c *Connector) syncFeed(ctx context.Context, k Keys, me Account, gen int) e
 	}
 	var err error
 	switch c.cfg.source() {
+	case FeedAccounts:
+		err = c.syncAccounts(ctx, k, gen)
 	case FeedHome:
 		err = c.syncHome(ctx, k, me, gen)
 	case FeedLists:

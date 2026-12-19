@@ -48,18 +48,28 @@ type state struct {
 
 // Render draws the page.
 func (p *Page) Render(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
+	if r.Contribution == "x-settings" {
+		return p.settingsView(r), nil
+	}
 	var s state
 	_ = r.DecodeState(&s)
 	return p.view(r, s), nil
 }
 
 // Action answers a tap: the window, refresh, a followed account's profile.
-func (p *Page) Action(_ context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
+func (p *Page) Action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
 	var s state
 	_ = r.DecodeState(&s)
 	t := texts(r.Locale)
 	kind, arg, _ := strings.Cut(r.Action, ":")
 	switch kind {
+	case "test_connection":
+		result := p.c.TestConnection(ctx)
+		view := p.view(r, s)
+		if r.Contribution == "x-settings" {
+			view = p.settingsView(r)
+		}
+		return &wire.ActionResult{View: view, Toast: result.Message}, nil
 	case "window":
 		if arg == "" { // the segmented control: the choice is in the values
 			arg = r.Values["w"]
@@ -109,12 +119,18 @@ func validUsername(u string) bool {
 }
 
 // view is the page for s.
-func (p *Page) view(r *ext.UIRequest, s state) *wire.View {
+func (p *Page) view(r *ext.UIRequest, s state) (v *wire.View) {
+	defer func() {
+		if v != nil && len(v.Sections) > 0 {
+			last := len(v.Sections) - 1
+			v.Sections[last].Items = append(v.Sections[last].Items, p.testButton(r))
+		}
+	}()
 	t := texts(r.Locale)
 	window, _ := x.WindowOf(s.W)
 	s.W = window
 	o := p.c.Overview()
-	v := &wire.View{Title: "X", State: ext.EncodeState(s), RefreshAfter: refreshAfter}
+	v = &wire.View{Title: "X", State: ext.EncodeState(s), RefreshAfter: refreshAfter}
 	if o.Syncing || o.GrokBusy {
 		v.RefreshAfter = syncingRefresh
 	}
@@ -196,7 +212,7 @@ type builder struct {
 
 // reserve is what the sections after the digest's need (empty notes, the totals, the refresh button).
 const (
-	reserve       = 8
+	reserve       = 9
 	maxGuideItems = 8
 )
 
@@ -393,4 +409,11 @@ func clip(s string, n int) string {
 		return s
 	}
 	return string([]rune(s)[:n-1]) + "…"
+}
+
+func (p *Page) testButton(r *ext.UIRequest) wire.Component {
+	return wire.Component{Type: wire.ComponentButton, Key: "test_connection", Title: texts(r.Locale).testConnection, Action: &wire.Action{ID: "test_connection"}}
+}
+func (p *Page) settingsView(r *ext.UIRequest) *wire.View {
+	return &wire.View{Title: "X", Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentText, Key: "test_description", Text: texts(r.Locale).testDescription}, p.testButton(r)}}}}
 }

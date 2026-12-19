@@ -1,6 +1,9 @@
 package connector
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Field is one thing a sign-in step asks for.
 type Field struct {
@@ -29,8 +32,12 @@ type QRCode struct {
 
 // Prompt is where a sign-in stands: the step to fill in next, or Done.
 type Prompt struct {
-	Step   string  `json:"step,omitempty"`
-	Fields []Field `json:"fields,omitempty"`
+	State     string    `json:"state,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
+	Link      string    `json:"link,omitempty"`
+	LinkText  string    `json:"link_text,omitempty"`
+	Step      string    `json:"step,omitempty"`
+	Fields    []Field   `json:"fields,omitempty"`
 	// Kind is "" for fields to fill in, PromptDeviceCode for a code: UserCode to enter at URL, PromptQRCode for URL
 	// as a QR code to scan; for both the app sends the same step (no values) every Interval seconds until the answer
 	// is another step or Done.
@@ -65,4 +72,14 @@ type Secrets interface {
 	Load(ctx context.Context) ([]byte, error)
 	Save(ctx context.Context, data []byte) error
 	Delete(ctx context.Context) error
+}
+
+type callbackURLKey struct{}
+
+func WithLoginCallbackURL(ctx context.Context, url string) context.Context {
+	return context.WithValue(ctx, callbackURLKey{}, url)
+}
+func LoginCallbackURL(ctx context.Context) string {
+	value, _ := ctx.Value(callbackURLKey{}).(string)
+	return value
 }

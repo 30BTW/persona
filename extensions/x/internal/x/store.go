@@ -88,7 +88,11 @@ type Account struct {
 }
 
 // syncState is where each read stands, and the day's budget.
+type authorCursor struct{ Since, GapTop, GapUntil string }
+
 type syncState struct {
+	Users   map[string]apiUser       `json:"public_users,omitempty"`
+	Authors map[string]*authorCursor `json:"author_cursors,omitempty"`
 	// Since are the newest ids read (the next read's since_id): home timeline, mentions, the user's own posts.
 	HomeSince     string `json:"home_since,omitempty"`
 	MentionsSince string `json:"mentions_since,omitempty"`

@@ -20,20 +20,32 @@ import (
 // Keys are the four values X's developer console gives the app's owner. They never leave the connector: not in a
 // log, a status, an error, a tool result or the page.
 type Keys struct {
-	APIKey            string `json:"api_key"`
-	APISecret         string `json:"api_secret"`
-	AccessToken       string `json:"access_token"`
-	AccessTokenSecret string `json:"access_token_secret"`
+	ClientID          string    `json:"client_id,omitempty"`
+	ClientSecret      string    `json:"client_secret,omitempty"`
+	RefreshToken      string    `json:"refresh_token,omitempty"`
+	ExpiresAt         time.Time `json:"expires_at,omitempty"`
+	AuthMode          string    `json:"auth_mode,omitempty"`
+	BearerToken       string    `json:"bearer_token,omitempty"`
+	APIKey            string    `json:"api_key"`
+	APISecret         string    `json:"api_secret"`
+	AccessToken       string    `json:"access_token"`
+	AccessTokenSecret string    `json:"access_token_secret"`
 }
 
 // complete says whether all four are there.
 func (k Keys) complete() bool {
+	if k.oauth2() {
+		return k.AccessToken != "" && k.ClientID != ""
+	}
+	if k.AuthMode == "bearer" {
+		return k.BearerToken != ""
+	}
 	return k.APIKey != "" && k.APISecret != "" && k.AccessToken != "" && k.AccessTokenSecret != ""
 }
 
 // secrets are the values that must never show anywhere (scrub).
 func (k Keys) secrets() []string {
-	return []string{k.APIKey, k.APISecret, k.AccessToken, k.AccessTokenSecret}
+	return []string{k.ClientID, k.ClientSecret, k.RefreshToken, k.BearerToken, k.APIKey, k.APISecret, k.AccessToken, k.AccessTokenSecret}
 }
 
 // percentEncode is RFC 5849 section 3.6: every byte but the unreserved characters as %XX, upper-case hex.
@@ -169,3 +181,5 @@ func Verify(k Keys, method, rawURL, header string) bool {
 	want := hmacSign(signatureBase(method, u, nil, p), k.APISecret, k.AccessTokenSecret)
 	return hmac.Equal([]byte(want), []byte(p["oauth_signature"]))
 }
+
+func (k Keys) oauth2() bool { return k.AuthMode == "oauth2" || k.AuthMode == "oauth2_confidential" }

@@ -29,6 +29,7 @@ const ID = "x"
 
 // Settings is the extension's configuration (persona-extension.json's form).
 type Settings struct {
+	AuthMode        string   `json:"auth_mode,omitempty"`
 	TriageRules     string   `json:"triage_rules,omitempty"`
 	FeedSource      string   `json:"feed_source,omitempty"` // home | lists | off
 	ListIDs         []string `json:"list_ids,omitempty"`
@@ -46,9 +47,10 @@ type Settings struct {
 
 // Feed sources.
 const (
-	FeedHome  = "home"
-	FeedLists = "lists"
-	FeedOff   = "off"
+	FeedAccounts = "accounts"
+	FeedHome     = "home"
+	FeedLists    = "lists"
+	FeedOff      = "off"
 )
 
 // Defaults and bounds of the settings (the manifest's).
@@ -84,7 +86,7 @@ func (s Settings) source() string {
 		return FeedOff
 	}
 	switch s.FeedSource {
-	case FeedLists, FeedOff:
+	case FeedLists, FeedOff, FeedAccounts:
 		return s.FeedSource
 	}
 	return FeedHome
@@ -131,13 +133,17 @@ type Options struct {
 
 // Connector is X.
 type Connector struct {
-	cfg   Settings
-	tx    text
-	loc   *time.Location
-	api   *client
-	store store
-	now   func() time.Time
-	rules string
+	tokenMu        sync.Mutex
+	oauthPending   *oauthAttempt
+	oauthVersion   uint64
+	pendingRefresh *Keys
+	cfg            Settings
+	tx             text
+	loc            *time.Location
+	api            *client
+	store          store
+	now            func() time.Time
+	rules          string
 
 	// disk serializes writing the files against wiping them (signing out, or in as another account), so a save
 	// that took its snapshot before the sign-out cannot put the files back after the wipe. Taken before mu.
@@ -199,13 +205,15 @@ func New(cfg Settings, o Options) *Connector {
 	if find == nil {
 		find = func(p string) string { return LookupGrok(p) }
 	}
-	return &Connector{
+	conn := &Connector{
 		locale: o.Locale, grokRun: run, findGrok: find, grokPoke: make(chan bool, 1),
 		cfg: cfg, tx: texts(o.Locale), loc: loc, now: now, store: store{dir: o.DataDir},
 		api:   &client{base: base, http: httpClient(cfg), now: now, limits: map[string]limit{}},
 		posts: map[string]Post{}, mentions: map[string]Post{}, poke: make(chan struct{}, 1),
 		status: connector.Status{State: connector.StateNotSignedIn},
 	}
+	conn.api.resolve = conn.refreshOAuth
+	return conn
 }
 
 // refuse is the transport of a connector whose proxy setting cannot be used: every request fails, none goes direct.
@@ -276,6 +284,9 @@ func (c *Connector) statusLocked() connector.Status {
 		st.State = connector.StateOK
 	}
 	st.Account = "@" + c.me.Username
+	if c.keys.AuthMode == "bearer" {
+		st.Account = "X API"
+	}
 	st.LastSync = c.lastSyncLocked()
 	return st
 }
@@ -327,7 +338,7 @@ func (c *Connector) Run(ctx context.Context) {
 				return
 			case errors.As(err, &rl):
 				wait = min(max(time.Until(rl.Until), time.Minute), waitMost)
-			case errors.Is(err, errUnauthorized) || errors.Is(err, errCredits):
+			case errors.Is(err, errUnauthorized) || errors.Is(err, errForbidden) || errors.Is(err, errCredits):
 				wait = syncEvery // nothing to retry soon: the user has to act
 			case err != nil:
 				wait, retry = retry, min(retry*2, retryLast)
@@ -405,7 +416,7 @@ func (c *Connector) load(ctx context.Context) {
 		return // signed in or out meanwhile: that is what holds now
 	}
 	c.loaded = true
-	if in.complete() && in.UserID != "" && !c.keys.complete() {
+	if in.complete() && (in.AuthMode == "bearer" || in.UserID != "") && !c.keys.complete() {
 		c.keys, c.me = in.Keys, Account{ID: in.UserID, Username: in.Username, Name: in.Name}
 	}
 	c.following, c.state = following, st
@@ -429,6 +440,14 @@ func (c *Connector) save(gen int) error {
 	}
 	following, st := slices.Clone(c.following), c.state
 	st.Replied = maps.Clone(c.state.Replied)
+	st.Users = maps.Clone(c.state.Users)
+	st.Authors = make(map[string]*authorCursor, len(c.state.Authors))
+	for key, value := range c.state.Authors {
+		if value != nil {
+			copyCursor := *value
+			st.Authors[key] = &copyCursor
+		}
+	}
 	posts, mentions := sortedPosts(c.posts), sortedPosts(c.mentions)
 	c.mu.Unlock()
 	if beforeWrite != nil {

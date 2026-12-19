@@ -875,6 +875,9 @@ func (c *Connector) searchText(ctx context.Context, a searchArgs) (string, error
 	if err != nil {
 		return "", err
 	}
+	if c.cfg.dataSource() != SourceGrok && c.signedIn() {
+		return c.searchAPI(ctx, a)
+	}
 	if !c.grokLookedOnce() {
 		c.lookGrok()
 	}

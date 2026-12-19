@@ -32,14 +32,18 @@ const (
 var (
 	// errUnauthorized: X refused the keys (401): revoked, regenerated or mistyped.
 	errUnauthorized = errors.New("x: unauthorized")
-	// errCredits: X refused for the app's account (402 out of credits, 403 client not enrolled or not allowed).
-	errCredits = errors.New("x: no credits or access")
+	// errCredits: X refused for the app's account (402 out of credits).
+	errCredits   = errors.New("x: no credits")
+	errForbidden = errors.New("x: insufficient endpoint permission")
 	// errNotFound: the post or user does not exist or is not visible (404, or a 200 with only errors).
 	errNotFound = errors.New("x: not found")
 )
 
 // rateLimited is a 429 (or an endpoint whose window is used up): Until is when X said it resets.
-type rateLimited struct{ Until time.Time }
+type rateLimited struct {
+	Until    time.Time
+	UsageCap bool
+}
 
 func (e *rateLimited) Error() string {
 	return "x: rate limited until " + e.Until.UTC().Format(time.RFC3339)
@@ -55,9 +59,10 @@ func (e *apiError) Error() string { return fmt.Sprintf("x: HTTP %d: %s", e.Statu
 
 // client calls the API with keys.
 type client struct {
-	base string
-	http *http.Client
-	now  func() time.Time
+	resolve func(context.Context, Keys, bool) (Keys, error)
+	base    string
+	http    *http.Client
+	now     func() time.Time
 
 	mu     sync.Mutex
 	limits map[string]limit // by endpoint (the path with ids as ":id")
@@ -67,6 +72,7 @@ type client struct {
 type limit struct {
 	remaining int
 	reset     time.Time
+	usageCap  bool
 }
 
 // endpoint is a path as its rate limit is kept: numeric ids as ":id".
@@ -83,12 +89,31 @@ func endpoint(path string) string {
 // get reads path with query into out (the whole JSON answer). Before it asks, an endpoint whose window X said is used
 // up answers *rateLimited without a request.
 func (c *client) get(ctx context.Context, k Keys, path string, q url.Values, out any) error {
+	if c.resolve != nil && k.oauth2() {
+		var err error
+		k, err = c.resolve(ctx, k, false)
+		if err != nil {
+			return err
+		}
+	}
+	err := c.getOnce(ctx, k, path, q, out)
+	if errors.Is(err, errUnauthorized) && k.oauth2() && c.resolve != nil {
+		refreshed, refreshErr := c.resolve(ctx, k, true)
+		if refreshErr != nil {
+			return refreshErr
+		}
+		return c.getOnce(ctx, refreshed, path, q, out)
+	}
+	return err
+}
+
+func (c *client) getOnce(ctx context.Context, k Keys, path string, q url.Values, out any) error {
 	ep := endpoint(path)
 	now := c.now()
 	c.mu.Lock()
 	if l, ok := c.limits[ep]; ok && l.remaining <= 0 && now.Before(l.reset) {
 		c.mu.Unlock()
-		return &rateLimited{Until: l.reset}
+		return &rateLimited{Until: l.reset, UsageCap: l.usageCap}
 	}
 	c.mu.Unlock()
 	u, err := url.Parse(c.base + path)
@@ -100,7 +125,13 @@ func (c *client) get(ctx context.Context, k Keys, path string, q url.Values, out
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", authorization(k, http.MethodGet, u, nonce(), now))
+	if k.oauth2() {
+		req.Header.Set("Authorization", "Bearer "+k.AccessToken)
+	} else if k.AuthMode == "bearer" {
+		req.Header.Set("Authorization", "Bearer "+k.BearerToken)
+	} else {
+		req.Header.Set("Authorization", authorization(k, http.MethodGet, u, nonce(), now))
+	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -120,14 +151,16 @@ func (c *client) get(ctx context.Context, k Keys, path string, q url.Values, out
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
 		return errUnauthorized
-	case resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusForbidden:
+	case resp.StatusCode == http.StatusPaymentRequired:
 		return errCredits
+	case resp.StatusCode == http.StatusForbidden:
+		return classifyForbidden(body)
 	case resp.StatusCode == http.StatusTooManyRequests:
 		until := c.resetOf(resp.Header)
 		c.mu.Lock()
-		c.limits[ep] = limit{remaining: 0, reset: until}
+		c.limits[ep] = limit{remaining: 0, reset: until, usageCap: strings.Contains(string(body), "UsageCapExceeded")}
 		c.mu.Unlock()
-		return &rateLimited{Until: until}
+		return &rateLimited{Until: until, UsageCap: strings.Contains(string(body), "UsageCapExceeded")}
 	case resp.StatusCode == http.StatusNotFound:
 		return errNotFound
 	case resp.StatusCode/100 != 2:
@@ -150,8 +183,16 @@ func (c *client) note(ep string, h http.Header) {
 	c.mu.Unlock()
 }
 
-// resetOf is x-rate-limit-reset (unix seconds), or 15 minutes on when X did not say.
+// resetOf prefers Retry-After (seconds or HTTP date), then x-rate-limit-reset.
 func (c *client) resetOf(h http.Header) time.Time {
+	if raw := strings.TrimSpace(h.Get("Retry-After")); raw != "" {
+		if seconds, err := strconv.ParseInt(raw, 10, 64); err == nil && seconds >= 0 && seconds <= 86400*365 {
+			return c.now().Add(time.Duration(seconds) * time.Second)
+		}
+		if until, err := http.ParseTime(raw); err == nil && until.After(c.now()) {
+			return until
+		}
+	}
 	if s, err := strconv.ParseInt(h.Get("x-rate-limit-reset"), 10, 64); err == nil && s > 0 {
 		return time.Unix(s, 0)
 	}
@@ -317,4 +358,18 @@ func clip(s string, n int) string {
 		return s
 	}
 	return string(r[:n-1]) + "…"
+}
+
+// permissionFailure contains only an allowlisted reason, never provider-authored text.
+type permissionFailure struct{ reason string }
+
+func (e *permissionFailure) Error() string { return "x: permission denied (" + e.reason + ")" }
+func (e *permissionFailure) Unwrap() error { return errForbidden }
+func classifyForbidden(body []byte) error {
+	for _, reason := range []string{"client-not-enrolled", "unsupported-authentication", "insufficient_scope", "bookmark.read"} {
+		if strings.Contains(string(body), reason) {
+			return &permissionFailure{reason: reason}
+		}
+	}
+	return errForbidden
 }

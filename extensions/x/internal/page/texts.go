@@ -4,6 +4,7 @@ import "strings"
 
 // text is the page's words in one language (the app's locale; Chinese when it says none).
 type text struct {
+	testConnection, testDescription                       string
 	signInTitle, signInDetail                             string
 	account, budget, lastSync, state, never, feedOff      string
 	stateOK, stateRateLimited, stateError, syncing        string
@@ -20,6 +21,7 @@ func texts(locale string) text {
 	switch {
 	case strings.HasPrefix(locale, "en"):
 		return text{
+			testConnection: "Test connection", testDescription: "Checks the current sign-in with one API request. Credentials and cached data are kept. X may charge this request.",
 			signInTitle:  "Not signed in to X",
 			signInDetail: "Sign in with your own X developer app's keys under Settings › Connectors › X. Reading uses your pay-per-use credits, within the daily post budget in this extension's settings.",
 			account:      "Account", budget: "Posts read today (UTC)", lastSync: "Last sync", state: "State", never: "Not yet", feedOff: "feed off",
@@ -43,6 +45,7 @@ func texts(locale string) text {
 		}
 	case strings.HasPrefix(locale, "ja"):
 		return text{
+			testConnection: "接続をテスト", testDescription: "API リクエスト 1 回で現在の認証を確認します。認証情報と保存データは変更しません。X の料金が発生する場合があります。",
 			signInTitle:  "X にサインインしていません",
 			signInDetail: "設定 › コネクタ › X で、自分の X 開発者アプリのキーでサインインしてください。読み込みには従量課金のクレジットを使い、この拡張の設定の 1 日の投稿予算内に収めます。",
 			account:      "アカウント", budget: "今日読んだ投稿（UTC）", lastSync: "最終同期", state: "状態", never: "まだ", feedOff: "フィード オフ",
@@ -66,6 +69,7 @@ func texts(locale string) text {
 		}
 	}
 	return text{
+		testConnection: "连接测试", testDescription: "通过一次 API 请求检查当前登录，不更改凭证和缓存数据。X 可能收取本次请求费用。",
 		signInTitle:  "还没有登录 X",
 		signInDetail: "在 设置 › 连接器 › X 里用你自己的 X 开发者应用的密钥登录。读取用的是你按量付费的额度，不超过这个扩展设置里的每日帖子预算。",
 		account:      "账号", budget: "今天读的帖子（UTC）", lastSync: "上次同步", state: "状态", never: "还没有", feedOff: "动态已关",
