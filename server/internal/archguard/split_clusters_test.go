@@ -1080,7 +1080,11 @@ var movedClusters = []struct {
 	// persona.json manifest) moved to hub/lookupload, a library with no Host. look_uploads.go stays in the root for the
 	// routes, request validation, refusals and filesystem orchestration, and calls the package through its exported
 	// BuildFiles/Render* /MarshalManifest entry points. The row has no file prefix because that file remains; it lists
-	// the top-level names that left under their old names.
+	// the top-level names that left under their old names. Lane H8 then converged the stateless validation, base64
+	// decoding, error mapping, manifest classification and the upload/patch pure planning and frame/color merge into
+	// the same package (Refusal/NewRefusal, Names/Text/ParseColorChoice/DecodeBase64/DecodeAndNormalize/MediaErr,
+	// IsUploadedManifest, PlanUpload/PreparePatch/PatchPlan.Build); the root keeps the HTTP DTOs, locks, byte reads,
+	// disk swaps and broadcasts, plus the lookUploadMaxLooks alias the root test range uses.
 	{"hub", "hub/lookupload", nil, []string{
 		"lookUploadKind", "lookUploadDotSide", "lookUploadSuper", "lookUploadEditDir",
 		"lookUploadSizes", "lookUploadAccent", "lookUploadNeedsYou", "lookUploadDim", "lookUploadZ", "lookUploadWhite",
@@ -1089,6 +1093,11 @@ var movedClusters = []struct {
 		"buildUploadedLookFiles", "addAvatarFiles", "encodeEditFrames", "renderAutoDotState", "renderOwnDotState",
 		"renderDotFrames", "marshalUploadedLookManifest", "scaled", "encodePNG", "lookUploadDot", "withAlpha",
 		"grayOut", "inRoundRect", "segmentDist",
+		// Lane H8: the stateless request/error/manifest rules and the upload/patch planning names that left the root.
+		"lookUploadError", "lookUploadRefusal", "lookUploadNames", "lookUploadText", "parseLookColorChoice",
+		"decodeLookBase64", "decodeAndNormalizeLook", "mapLookMediaErr", "isUploadedManifest",
+		"lookUploadMaxImage", "lookUploadMaxTotalImages", "lookUploadMinSide", "lookUploadMaxName",
+		"lookUploadMaxSub", "lookUploadMaxPixels",
 	}},
 	// The isolated preview-origin pure rules (#34788, Lane H2): target-path validation,
 	// frame-ancestors CSP build/strip, outbound credential/cookie stripping, response framing,
