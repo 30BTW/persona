@@ -1323,6 +1323,26 @@ var movedClusters = []struct {
 	// ~20 root test/config sites construct, and the pre-existing root Machine/Device core types the DTO aliases
 	// share a name with (reached by selector in the package).
 	{"hub", "hub/httpauth", nil, nil},
+	// Stage 2 A2A-1 (#34788, Plan X+): the stateful A2A core single-writer engine moved out of the assistant root
+	// into the existing assistant/a2ahop application package: the delivery queue and its ten-minute confirmation
+	// window / retry backoff (a2a_delivery.go), the task/body/launch and send-state core (a2a.go), the wake book,
+	// rate/coalesce limits and owner-turn hop verification (a2a_wake.go) and the in-session routing book
+	// (a2a_inturn.go). Those four root files are deleted, so their exact prefixes are locked against return.
+	// The root keeps a thin compatibility bridge: type aliases (a2aTask = a2ahop.Task, a2aWakeBook = a2ahop.WakeBook,
+	// inTurnNote = a2ahop.Note, ...), shared error/sentinel variables, status/window constants, the a2ahop.Deps
+	// adapter over *Service and the historical *Service delegators in a2ahop_wire.go / a2ahop_delegators.go, plus the
+	// not-yet-moved HTTP/tools/resolve/read entry points (A2A-2). The names below left under their old root names and
+	// must not be redeclared; names that remain as aliases or lowercase forwarders are intentionally omitted. The old
+	// mutable a2aWakeSenderMax package variable became a2ahop.WakeSenderMax (overridable via WakeBook.SenderMax for
+	// tests), so its old root name is locked too.
+	{"assistant", "assistant/a2ahop", []string{
+		"a2a_delivery.go", "a2a.go", "a2a_wake.go", "a2a_inturn.go",
+	}, []string{
+		"a2aTaskSendable", "a2aActiveDelivery", "a2aTrackedAuthPending", "a2aWaitingReason",
+		"a2aInteractionRecorder", "a2aWakeFailure", "a2aWakeKey", "a2aWakeSenderKey",
+		"a2aWakeSenderMax", "a2aAssistantWakeAllowed", "a2aCannotDeliverReason",
+		"a2aIsManagedWaitingReason", "a2aReportSuperseded",
+	}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
