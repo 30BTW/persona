@@ -282,6 +282,30 @@ func TestNormalize(t *testing.T) {
 	}
 }
 
+// Two times of one problem share a fingerprint though their request ids, durations or call routes differ; two
+// problems do not.
+func TestFingerprintFoldsIDsDurationsAndRoutes(t *testing.T) {
+	fp := func(m string) string { return Fingerprint(&wire.ErrorReport{Source: "hub", Kind: "log", Message: m}) }
+	for _, same := range [][2]string{
+		{"[17387d82] GET /api/v1/messaging/x/conversations -> 502 (12ms)", "[c1337358] GET /api/v1/messaging/x/conversations -> 502 (1ms)"},
+		{"rpc call method=launchers.models result=deadline took=3s via=local", "rpc call method=launchers.models result=deadline took=3.001s via=ssh"},
+		{"kb: archive lane: 1m32s, 4 model call(s), 2 failed", "kb: archive lane: 23s, 1 model call(s), 1 failed"},
+		{"upstream slow: 1h2m3.5s", "upstream slow: 450ms"},
+	} {
+		if fp(same[0]) != fp(same[1]) {
+			t.Errorf("one problem, two fingerprints:\n%q\n%q", same[0], same[1])
+		}
+	}
+	for _, apart := range [][2]string{
+		{"[17387d82] GET /api/v1/channels -> 502 (12ms)", "[17387d82] GET /api/v1/todos -> 502 (12ms)"},
+		{"rpc call method=launchers.models result=deadline took=3s via=local", "rpc call method=launchers.models result=error took=3s via=local"},
+	} {
+		if fp(apart[0]) == fp(apart[1]) {
+			t.Errorf("two problems, one fingerprint:\n%q\n%q", apart[0], apart[1])
+		}
+	}
+}
+
 func TestFingerprintAndGate(t *testing.T) {
 	a := wire.ErrorReport{Source: "hub", Kind: "log", Message: "2026/11/06 09:00:00 dial timeout after 31s (conn 7)"}
 	b := wire.ErrorReport{Source: "hub", Kind: "log", Message: "2026/11/06 09:05:00 dial timeout after 2s (conn 12)"}
