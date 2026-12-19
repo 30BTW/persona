@@ -132,8 +132,8 @@ func (n *Node) setLive(w *watch, l *proto.SessionLive) {
 	lw := &w.live
 	lw.mu.Lock()
 	defer lw.mu.Unlock()
-	emit := claude.MergeLive(lw.last, l, lw.ended)
-	if emit == nil {
+	emit, ok := claude.MergeLive(lw.last, l, lw.ended)
+	if !ok {
 		return
 	}
 	lw.last = emit
