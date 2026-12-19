@@ -160,6 +160,7 @@ go server/internal/agentexec/t3code core
 go server/internal/agentexec/t3code/status core
 go server/internal/agentexec/t3code/visit core
 go server/internal/agentexec/t3code/visit/t3codevisittest core
+go server/internal/agentexec/usagequota core
 go server/internal/agentjson core
 go server/internal/agentprompt core
 go server/internal/agentref core
