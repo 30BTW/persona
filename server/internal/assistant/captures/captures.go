@@ -22,14 +22,30 @@ import (
 // conversation gets a message or a turn. The work loop (capture_sort.go) sorts it into a track and tags it later, in
 // one model call, and files the ones it is sure of into that track's inbox/.
 
-// captureStore keeps the captures (assistant_captures).
-type captureStore interface {
-	InsertCapture(ctx context.Context, c db.Capture) (db.Capture, bool, error)
+// captureReader is the historical read plane of quick capture: the list projection and the briefing lines read only
+// rows. It is the narrow interface the Core read path depends on, so the historical assistant_captures rows stay
+// readable when the write/sort path moves to the optional module in PR-C3 and that module is off.
+type captureReader interface {
 	Captures(ctx context.Context, f db.CaptureFilter) ([]db.Capture, error)
+}
+
+// captureWriter is the write and sort/file plane: taking a capture in, reading the next rows to sort and recording a
+// sort or file result. The POST route and the work loop depend on it; the read paths do not.
+type captureWriter interface {
+	InsertCapture(ctx context.Context, c db.Capture) (db.Capture, bool, error)
 	CapturesToSort(ctx context.Context, maxAttempts, limit int) ([]db.Capture, error)
 	SetCaptureResult(ctx context.Context, id, status string, sort, filedTo []byte, errText string, tried bool) (bool, error)
 }
 
+// captureStore is the full capture store: the composition of the two narrow planes. It stays only because the frozen
+// root-test hook SortRound in hooks.go names it; that seam is removed when the root tests move in PR-C5.
+type captureStore interface {
+	captureReader
+	captureWriter
+}
+
+var _ captureReader = (*db.DB)(nil)
+var _ captureWriter = (*db.DB)(nil)
 var _ captureStore = (*db.DB)(nil)
 
 // Limits of what one capture holds.
@@ -123,7 +139,7 @@ func (s *Component) captureCreate(w http.ResponseWriter, r *http.Request) {
 	if !s.host.UserOnly(w, r) {
 		return
 	}
-	st, ok := s.host.Store().(captureStore)
+	st, ok := s.host.Store().(captureWriter)
 	if !ok {
 		apierr.Write(w, http.StatusServiceUnavailable, errors.New("capture store unavailable"))
 		return
@@ -160,7 +176,7 @@ func (s *Component) captureList(w http.ResponseWriter, r *http.Request) {
 	if !s.host.UserOnly(w, r) {
 		return
 	}
-	st, ok := s.host.Store().(captureStore)
+	st, ok := s.host.Store().(captureReader)
 	if !ok {
 		apierr.Write(w, http.StatusServiceUnavailable, errors.New("capture store unavailable"))
 		return

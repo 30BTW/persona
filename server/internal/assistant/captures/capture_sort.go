@@ -71,7 +71,7 @@ func (w *Work) kick() {
 
 // Loop sorts the captures until ctx ends: when one comes in, and each capturePoll.
 func (s *Component) Loop(ctx context.Context) {
-	st, ok := s.host.Store().(captureStore)
+	st, ok := s.host.Store().(captureWriter)
 	if !ok {
 		return
 	}
@@ -101,7 +101,7 @@ func (s *Component) captureSortConfigured(ctx context.Context) bool {
 
 // captureRound sorts (or files) up to captureBatch captures, captureWorkers at a time; full says a whole batch was
 // taken up and more may be waiting.
-func (s *Component) captureRound(ctx context.Context, st captureStore) (full bool) {
+func (s *Component) captureRound(ctx context.Context, st captureWriter) (full bool) {
 	if !s.captureSortConfigured(ctx) {
 		return false
 	}
@@ -210,7 +210,7 @@ func captureSortOf(a captureSortAnswer, targets []Track, hint string) assistantw
 }
 
 // sortCapture sorts capture c and files it when it should be; a capture sorted before to be filed is only filed.
-func (s *Component) sortCapture(ctx context.Context, st captureStore, c db.Capture) {
+func (s *Component) sortCapture(ctx context.Context, st captureWriter, c db.Capture) {
 	var sorted assistantwire.CaptureSort
 	if c.Status == string(assistantwire.CaptureSorted) && json.Unmarshal(c.Sort, &sorted) == nil && sorted.AutoFile {
 		s.fileCapture(ctx, st, c, sorted, s.captureCategories(ctx, []db.Capture{c})[c.ID])
@@ -293,7 +293,7 @@ var errNoTrackInbox = errors.New("the assistant's computer does not file into tr
 
 // fileCapture writes capture c into its track's inbox/ on the assistant's machine and pushes that it did. A track
 // that no longer takes captures leaves it sorted for the user; a write that fails is tried again later.
-func (s *Component) fileCapture(ctx context.Context, st captureStore, c db.Capture, sorted assistantwire.CaptureSort, cats captureCats) {
+func (s *Component) fileCapture(ctx context.Context, st captureWriter, c db.Capture, sorted assistantwire.CaptureSort, cats captureCats) {
 	e, ok := s.captureTarget(ctx, sorted.Track)
 	if !ok {
 		sorted.AutoFile = false

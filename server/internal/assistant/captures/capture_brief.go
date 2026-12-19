@@ -21,7 +21,7 @@ const captureBriefRows = 5
 // BriefLines are the briefing's quick-capture lines in l, for a run whose window began at since; none when there is
 // nothing to say (or no store keeps captures).
 func (s *Component) BriefLines(ctx context.Context, l i18n.Lang, since time.Time) []string {
-	st, ok := s.host.Store().(captureStore)
+	st, ok := s.host.Store().(captureReader)
 	if !ok {
 		return nil
 	}
