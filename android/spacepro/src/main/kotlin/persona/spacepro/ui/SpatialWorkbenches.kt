@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +58,7 @@ import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import persona.core.contracts.AgentState
 import persona.core.contracts.Machine
+import persona.core.contracts.MetricRange
 import persona.core.contracts.SecondOpinionKind
 import persona.core.contracts.SecondOpinionOutcome
 import persona.core.contracts.SecondOpinionRequest
@@ -183,9 +185,14 @@ object SpatialWorkbenchModel {
         machines: List<Machine>,
         sessions: List<Session>,
         parity: HubParitySnapshot,
+        actionableCountBySession: Map<SessionKey, Int> = emptyMap(),
     ): List<MachineWorkbenchCardModel> {
         val agentSessionsByMachine = sessions
-            .filterNot { it.assistant }
+            .filter {
+                !it.assistant &&
+                    !it.archived &&
+                    it.sourceKind != persona.spacepro.state.SpatialSessionStreamCoordinator.READ_ONLY_ARCHIVED_STUB_SOURCE_KIND
+            }
             .groupBy { it.machineId }
         return machines.map { machine ->
             val machineSessions = agentSessionsByMachine[machine.id].orEmpty()
@@ -200,7 +207,9 @@ object SpatialWorkbenchModel {
                 cpuPercent = sample?.cpu?.roundToInt()?.coerceIn(0, 100),
                 memoryPercent = memPercent,
                 totalSessions = machineSessions.size,
-                needsYouCount = machineSessions.count { it.foldedState == AgentState.NeedsYou },
+                needsYouCount = machineSessions.count {
+                    it.foldedState == AgentState.NeedsYou || (actionableCountBySession[it.key] ?: 0) > 0
+                },
                 workingCount = machineSessions.count { it.foldedState == AgentState.Working },
             )
         }.sortedWith(
@@ -245,6 +254,11 @@ fun SpatialWorkbenchPane(
     onAcceptTodoDelivery: (todoId: String, askedAt: String) -> Unit = { _, _ -> },
     onRequestSecondOpinion: (targetKey: String, request: SecondOpinionRequest) -> Unit = { _, _ -> },
     terminalPaneCallbacks: TerminalPaneCallbacks = TerminalPaneCallbacks(),
+    onLoadMachineHistory: (machineId: String, range: MetricRange, expectedHubGen: Long) -> Unit = { _, _, _ -> },
+    onAttachHistoryTrend: (machineId: String) -> Long = { 0L },
+    onDetachHistoryTrend: (machineId: String, consumerId: Long) -> Unit = { _, _ -> },
+    onAttachMachinesWorkbench: () -> Long? = { null },
+    onDetachMachinesWorkbench: (attachmentId: Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val canOpenWeb = state.hubWebAccess != null && state.workspaceMode is WorkspaceMode.Live
@@ -306,6 +320,11 @@ fun SpatialWorkbenchPane(
                 onOpenRemoteScreen = onOpenRemoteScreen,
                 onStartQuickAgentOnMachine = onStartQuickAgentOnMachine,
                 terminalPaneCallbacks = terminalPaneCallbacks,
+                onLoadMachineHistory = onLoadMachineHistory,
+                onAttachHistoryTrend = onAttachHistoryTrend,
+                onDetachHistoryTrend = onDetachHistoryTrend,
+                onAttachMachinesWorkbench = onAttachMachinesWorkbench,
+                onDetachMachinesWorkbench = onDetachMachinesWorkbench,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
             HubWebDestination.TokenUsage -> SpatialTokenUsageWorkbench(
@@ -1372,11 +1391,29 @@ private fun SpatialMachinesWorkbench(
     onOpenRemoteScreen: (Machine) -> Unit,
     onStartQuickAgentOnMachine: (machineId: String) -> Unit,
     terminalPaneCallbacks: TerminalPaneCallbacks = TerminalPaneCallbacks(),
+    onLoadMachineHistory: (machineId: String, range: MetricRange, expectedHubGen: Long) -> Unit = { _, _, _ -> },
+    onAttachHistoryTrend: (machineId: String) -> Long = { 0L },
+    onDetachHistoryTrend: (machineId: String, consumerId: Long) -> Unit = { _, _ -> },
+    onAttachMachinesWorkbench: () -> Long? = { null },
+    onDetachMachinesWorkbench: (attachmentId: Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    DisposableEffect(state.workspaceMode) {
+        val attachmentId = onAttachMachinesWorkbench()
+        onDispose {
+            if (attachmentId != null) {
+                onDetachMachinesWorkbench(attachmentId)
+            }
+        }
+    }
     val palette = LocalSpatialPalette.current
-    val cards = remember(state.machines, state.sessions, state.hubParity) {
-        SpatialWorkbenchModel.buildMachineCards(state.machines, state.sessions, state.hubParity)
+    val cards = remember(state.machines, state.agentSessions, state.pendingInteractions, state.hubParity) {
+        SpatialWorkbenchModel.buildMachineCards(
+            machines = state.machines,
+            sessions = state.agentSessions,
+            parity = state.hubParity,
+            actionableCountBySession = state.actionableCountBySession,
+        )
     }
     var expandedTerminalsMachineId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -1449,7 +1486,10 @@ private fun SpatialMachinesWorkbench(
                     }
                 }
 
-                if (machine.online && (card.cpuPercent != null || card.memoryPercent != null)) {
+                val metricsUnsupported = state.machineTelemetry.metricsUnsupported
+                val machineMetrics = if (metricsUnsupported) null else state.hubParity.machineMetrics[machine.id]
+                val machineHistory = if (metricsUnsupported) null else state.machineTelemetry.historyByMachine[machine.id]
+                if (machine.online && !metricsUnsupported && (card.cpuPercent != null || card.memoryPercent != null)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
@@ -1469,11 +1509,26 @@ private fun SpatialMachinesWorkbench(
                             )
                         }
                     }
-                } else if (machine.online) {
+                } else if (machine.online && machineMetrics == null) {
                     Text(
-                        text = stringResource(R.string.spacepro_machines_no_metrics),
+                        text = stringResource(
+                            if (metricsUnsupported) R.string.spacepro_telemetry_history_unsupported
+                            else R.string.spacepro_machines_no_metrics,
+                        ),
                         style = spatialMetaStyle(),
                         color = PicoTheme.colorScheme.labelTertiary,
+                    )
+                }
+
+                if (machine.online && (machineMetrics != null || machineHistory != null)) {
+                    SpatialMachineTelemetryDetail(
+                        machineId = machine.id,
+                        metrics = machineMetrics,
+                        history = machineHistory,
+                        hubGeneration = state.machineTelemetry.hubGeneration,
+                        onLoadHistory = onLoadMachineHistory,
+                        onAttachHistoryTrend = onAttachHistoryTrend,
+                        onDetachHistoryTrend = onDetachHistoryTrend,
                     )
                 }
 
