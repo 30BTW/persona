@@ -8,11 +8,11 @@ package spaceanchor
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/spaceanchor/anchorwire"
 	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 const (
@@ -40,8 +40,8 @@ var (
 )
 
 var (
-	spaceSlugPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
-	anchorIDPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	spaceSlugPattern = lazyre.New(`^[a-z][a-z0-9-]{1,31}$`)
+	anchorIDPattern  = lazyre.New(`^[a-z0-9][a-z0-9-]{0,63}$`)
 )
 
 // The JSON-shaped card records live in anchorwire, a library package, so this application package declares no
