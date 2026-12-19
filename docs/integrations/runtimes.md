@@ -1517,8 +1517,10 @@ is also flagged once after its bounded recovery, so the same bad process cannot 
 marker is consumed by the existing idle/busy-guarded replacement path. If another session is already loaded on that
 worker, the cold marker is withheld to avoid dropping its live MCP connection. To avoid an unbounded replace loop
 when tools genuinely cannot start, at most two distinct cold generations are flagged, after which new generations
-wait ten minutes before another round; successful discovery resets the budget. The newest admin-control line still
-saying plugins are disabled always withholds the cold marker. The next
+wait ten minutes before another round; successful discovery resets the budget. The generation/cooldown ledger is
+keyed by the stable worker identity (assistant id or channel+cwd pool key) and held outside the client, so retiring
+and rebuilding an assistant-bound or non-default pool worker cannot reset the bound. The newest admin-control line
+still saying plugins are disabled always withholds the cold marker. The next
 independent turn after compaction checks a fresh list. Guest and Inbox workers complete attestation
 before MCP attachment. A completed model turn can also resume native OAuth recovery from its outage pause
 (#21466). If interactive authentication times out, the companion replaces that worker.
