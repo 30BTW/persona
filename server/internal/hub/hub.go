@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/hubttft"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
@@ -852,7 +853,7 @@ func (h *Hub) callPhoneWithWaitAutonomous(ctx context.Context, name string, args
 	}
 	select {
 	case r := <-ch:
-		r = annotateHealthSnapshot(name, r)
+		r = compat.AnnotateHealthSnapshot(name, r)
 		if !r.IsError && (name == "phone_calendar_create_event" || name == "phone_reminders_create") {
 			// A completed quick-result write came from this selected connection. Queued receipts returned above have
 			// no executing device, and older clients leave whichever identity fields they do not supply absent.
