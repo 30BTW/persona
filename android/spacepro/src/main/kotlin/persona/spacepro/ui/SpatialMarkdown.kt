@@ -2358,16 +2358,7 @@ fun SpatialMarkdownBlocks(
         formatted.forEach { block ->
             when (block) {
                 is FormattedMarkdownBlock.Heading -> {
-                    val style = when (block.level) {
-                        1 -> spatialTitleStyle()
-                        2 -> spatialSubtitleStyle().copy(fontSize = SpatialTokens.Heading2FontSize)
-                        3 -> spatialSubtitleStyle()
-                        4 -> spatialBodyStyle().copy(fontWeight = FontWeight.SemiBold)
-                        else -> spatialMetaStyle().copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = SpatialTokens.Heading5FontSize,
-                        )
-                    }
+                    val style = spatialHeadingStyle(block.level)
                     val color = if (block.level >= 5) PicoTheme.colorScheme.labelSecondary else textColor
                     Text(
                         text = block.text,
@@ -2725,23 +2716,16 @@ private fun SpatialCodeCard(
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
+            val codeStyle = spatialMetaStyle().copy(fontFamily = FontFamily.Monospace)
             if (styledDiff != null) {
                 Text(
                     text = styledDiff,
-                    style = spatialMetaStyle().copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
-                    ),
+                    style = codeStyle,
                 )
             } else {
                 Text(
                     text = code,
-                    style = spatialMetaStyle().copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
-                    ),
+                    style = codeStyle,
                     color = palette.codeInk,
                 )
             }

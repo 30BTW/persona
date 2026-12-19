@@ -320,6 +320,13 @@
     <string name="spacepro_appearance_system">跟随系统</string>
     <string name="spacepro_appearance_light">浅色</string>
     <string name="spacepro_appearance_dark">深色</string>
+    <string name="spacepro_typography_scale_title">文字大小</string>
+    <string name="spacepro_typography_scale_subtitle">根据头显观看距离调整全部窗口的阅读文字密度。</string>
+    <string name="spacepro_typography_scale_compact">紧凑</string>
+    <string name="spacepro_typography_scale_standard">标准</string>
+    <string name="spacepro_typography_scale_comfortable">舒适</string>
+    <string name="spacepro_typography_scale_preview_title">Aa · 舒适清晰的头显阅读体验</string>
+    <string name="spacepro_typography_scale_preview_meta">即时应用于主对话、电脑会话与全部协作窗口。</string>
     <string name="spacepro_code_copy">复制</string>
     <string name="spacepro_code_copied">已复制</string>
     <string name="spacepro_quick_prompt_brief">给我做个今日简报</string>
@@ -718,6 +725,22 @@
     <string name="spacepro_desk_preset_saved_feedback">已保存布局</string>
     <string name="spacepro_desk_preset_restore_saved">恢复已保存</string>
     <string name="spacepro_desk_preset_clear_saved">清除已保存</string>
+    <string name="spacepro_desk_custom_presets_title">自定义命名预设</string>
+    <string name="spacepro_desk_custom_presets_count">%1$d / %2$d</string>
+    <string name="spacepro_desk_custom_preset_name_placeholder">为当前桌面布局命名…</string>
+    <string name="spacepro_desk_custom_preset_save">保存预设</string>
+    <string name="spacepro_desk_custom_preset_apply">应用</string>
+    <string name="spacepro_desk_custom_presets_empty">当前 Persona 服务器还没有保存自定义预设。为当前窗口排布命名，即可随时一键切换恢复。</string>
+    <string name="spacepro_desk_custom_preset_delete">删除</string>
+    <string name="spacepro_desk_custom_preset_confirm_delete">确认删除</string>
+    <string name="spacepro_desk_custom_preset_replace_prompt">要用当前布局替换“%1$s”吗？</string>
+    <string name="spacepro_desk_custom_preset_replace_confirm">替换</string>
+    <string name="spacepro_desk_custom_preset_cap_hint">当前 Persona 服务器已达 %1$d 个预设上限，请先删除一个或输入已有名称进行替换。</string>
+    <string name="spacepro_desk_custom_preset_save_failed">暂时无法保存此预设，请稍后重试。</string>
+    <string name="spacepro_desk_custom_preset_apply_failed">暂时无法应用此预设。</string>
+    <plurals name="spacepro_desk_custom_preset_summary_windows">
+        <item quantity="other">%1$s · +%2$d 个协作窗口</item>
+    </plurals>
     <string name="spacepro_remote_ergo_safe_view_only">仅查看（安全）</string>
     <string name="spacepro_remote_ergo_live_control">实时控制已启用</string>
     <string name="spacepro_remote_ergo_input_unconfirmed">控制已开启（未确认）</string>

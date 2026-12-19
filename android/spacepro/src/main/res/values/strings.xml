@@ -338,6 +338,13 @@
     <string name="spacepro_appearance_system">System</string>
     <string name="spacepro_appearance_light">Light</string>
     <string name="spacepro_appearance_dark">Dark</string>
+    <string name="spacepro_typography_scale_title">Text size</string>
+    <string name="spacepro_typography_scale_subtitle">Adjust reading density for headset viewing distance across all windows.</string>
+    <string name="spacepro_typography_scale_compact">Compact</string>
+    <string name="spacepro_typography_scale_standard">Standard</string>
+    <string name="spacepro_typography_scale_comfortable">Comfortable</string>
+    <string name="spacepro_typography_scale_preview_title">Aa · Clear reading at arm\'s length</string>
+    <string name="spacepro_typography_scale_preview_meta">Applies immediately to conversations, agents, and companion windows.</string>
     <string name="spacepro_code_copy">Copy</string>
     <string name="spacepro_code_copied">Copied</string>
     <string name="spacepro_quick_prompt_brief">Give me a quick briefing</string>
@@ -737,6 +744,23 @@
     <string name="spacepro_desk_preset_saved_feedback">Layout saved</string>
     <string name="spacepro_desk_preset_restore_saved">Restore saved</string>
     <string name="spacepro_desk_preset_clear_saved">Clear saved</string>
+    <string name="spacepro_desk_custom_presets_title">Custom named presets</string>
+    <string name="spacepro_desk_custom_presets_count">%1$d / %2$d</string>
+    <string name="spacepro_desk_custom_preset_name_placeholder">Name this desk layout…</string>
+    <string name="spacepro_desk_custom_preset_save">Save preset</string>
+    <string name="spacepro_desk_custom_preset_apply">Apply</string>
+    <string name="spacepro_desk_custom_presets_empty">No custom presets saved for this Persona server yet. Name your current window layout to switch back in one tap.</string>
+    <string name="spacepro_desk_custom_preset_delete">Delete</string>
+    <string name="spacepro_desk_custom_preset_confirm_delete">Confirm delete</string>
+    <string name="spacepro_desk_custom_preset_replace_prompt">Replace “%1$s” with the current layout?</string>
+    <string name="spacepro_desk_custom_preset_replace_confirm">Replace</string>
+    <string name="spacepro_desk_custom_preset_cap_hint">Maximum %1$d presets reached for this Persona server. Delete one or enter an existing name to replace it.</string>
+    <string name="spacepro_desk_custom_preset_save_failed">Could not save this preset right now. Try again in a moment.</string>
+    <string name="spacepro_desk_custom_preset_apply_failed">Could not apply this preset right now.</string>
+    <plurals name="spacepro_desk_custom_preset_summary_windows">
+        <item quantity="one">%1$s · +%2$d companion</item>
+        <item quantity="other">%1$s · +%2$d companions</item>
+    </plurals>
     <string name="spacepro_remote_ergo_safe_view_only">View-only (safe)</string>
     <string name="spacepro_remote_ergo_live_control">Live input active</string>
     <string name="spacepro_remote_ergo_input_unconfirmed">Control on (unconfirmed)</string>

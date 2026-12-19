@@ -698,12 +698,14 @@ class SpatialAppController(
         runtime.appContext = app
         val savedLang = SpatialLocale.loadSavedSelection(app)
         val savedAppearance = SpatialAppearance.fromPrefKey(SpatialLocale.loadAppearanceKey(app))
+        val savedTypographyScale = SpatialTypographyScale.fromPrefKey(SpatialLocale.loadTypographyScaleKey(app))
         val savedCollapsed = SpatialLocale.loadSidebarCollapsed(app)
         val savedWorkspace = SpatialWorkspacePrefs.load(app)
         _state.update {
             it.copy(
                 selectedLanguageTag = savedLang,
                 spatialAppearance = savedAppearance,
+                spatialTypographyScale = savedTypographyScale,
                 sidebarCollapsed = savedCollapsed,
                 savedWorkspace = savedWorkspace,
             )
@@ -729,6 +731,7 @@ class SpatialAppController(
             _state.update {
                 it.copy(
                     primaryDestination = destination,
+                    activeCustomDeskPresetId = if (destination != it.primaryDestination) null else it.activeCustomDeskPresetId,
                     settingsOpen = false,
                     activeWebDestination = null,
                     forceWebParity = false,
@@ -1198,6 +1201,38 @@ class SpatialAppController(
         expectedHubGen = expectedHubGen,
     )
 
+    fun saveCustomDeskPreset(
+        context: Context?,
+        name: String,
+        allowOverwrite: Boolean = false,
+        expectedHubGen: Long? = null,
+    ): SpatialCustomPresetUpsertResult = workspaceCoordinator.saveCustomDeskPreset(
+        context = context,
+        rawName = name,
+        allowOverwrite = allowOverwrite,
+        expectedHubGen = expectedHubGen,
+    )
+
+    fun applyCustomDeskPreset(
+        context: Context?,
+        presetId: String,
+        expectedHubGen: Long? = null,
+    ): Boolean = workspaceCoordinator.applyCustomDeskPreset(
+        context = context,
+        presetId = presetId,
+        expectedHubGen = expectedHubGen,
+    )
+
+    fun deleteCustomDeskPreset(
+        context: Context?,
+        presetId: String,
+        expectedHubGen: Long? = null,
+    ): Boolean = workspaceCoordinator.deleteCustomDeskPreset(
+        context = context,
+        presetId = presetId,
+        expectedHubGen = expectedHubGen,
+    )
+
     fun handleBackNavigation(): Boolean {
         val current = _state.value
         if (current.quickSwitcherOpen) {
@@ -1303,9 +1338,12 @@ class SpatialAppController(
             hadSubwindow = _state.value.subwindowMode is SubwindowMode.AgentInspector ||
                 _state.value.subwindowMode is SubwindowMode.TerminalPane
             _state.update {
+                val layoutChanged = it.primaryDestination != PrimaryDestination.Agents ||
+                    it.selectedMachineFilterId != machineId
                 it.copy(
                     primaryDestination = PrimaryDestination.Agents,
                     selectedMachineFilterId = machineId,
+                    activeCustomDeskPresetId = if (layoutChanged) null else it.activeCustomDeskPresetId,
                     settingsOpen = false,
                     activeWebDestination = null,
                     forceWebParity = false,
@@ -1330,7 +1368,12 @@ class SpatialAppController(
             sessionStreamCoordinator.advanceTerminalNavigationTokenLocked()
             hadSubwindow = _state.value.subwindowMode is SubwindowMode.AgentInspector ||
                 _state.value.subwindowMode is SubwindowMode.TerminalPane
-            _state.update { it.copy(selectedMachineFilterId = machineId) }
+            _state.update {
+                it.copy(
+                    selectedMachineFilterId = machineId,
+                    activeCustomDeskPresetId = if (it.selectedMachineFilterId != machineId) null else it.activeCustomDeskPresetId,
+                )
+            }
         }
         if (hadSubwindow && runtime.isCurrentHubGen(capturedHubGen)) {
             closeSubwindow(expectedHubGen = capturedHubGen, restoreReturnDestination = false)
@@ -1338,7 +1381,12 @@ class SpatialAppController(
     }
 
     fun selectAgentFilter(filter: AgentQuickFilter) {
-        _state.update { it.copy(agentFilter = filter) }
+        _state.update {
+            it.copy(
+                agentFilter = filter,
+                activeCustomDeskPresetId = if (it.agentFilter != filter) null else it.activeCustomDeskPresetId,
+            )
+        }
     }
 
     fun updateDraft(sessionKey: SessionKey, draft: String, expectedHubGen: Long? = null) {
@@ -1577,7 +1625,7 @@ class SpatialAppController(
 
     fun toggleSidebarCollapsed(context: Context? = null) {
         val nextCollapsed = !_state.value.sidebarCollapsed
-        _state.update { it.copy(sidebarCollapsed = nextCollapsed) }
+        _state.update { it.copy(sidebarCollapsed = nextCollapsed, activeCustomDeskPresetId = null) }
         val app = (context ?: runtime.appContext)?.applicationContext
         if (app != null) {
             SpatialLocale.saveSidebarCollapsed(app, nextCollapsed)
@@ -1587,6 +1635,14 @@ class SpatialAppController(
     fun setSpatialAppearance(context: Context, appearance: SpatialAppearance) {
         SpatialLocale.saveAppearanceKey(context.applicationContext, appearance.prefKey)
         _state.update { it.copy(spatialAppearance = appearance) }
+    }
+
+    fun setSpatialTypographyScale(context: Context?, scale: SpatialTypographyScale) {
+        val app = (context ?: runtime.appContext)?.applicationContext
+        if (app != null) {
+            SpatialLocale.saveTypographyScaleKey(app, scale.prefKey)
+        }
+        _state.update { it.copy(spatialTypographyScale = scale) }
     }
 
     // ---- Voice Dictation & 3D Voice Orb ----

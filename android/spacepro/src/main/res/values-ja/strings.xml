@@ -320,6 +320,13 @@
     <string name="spacepro_appearance_system">システム</string>
     <string name="spacepro_appearance_light">ライト</string>
     <string name="spacepro_appearance_dark">ダーク</string>
+    <string name="spacepro_typography_scale_title">文字サイズ</string>
+    <string name="spacepro_typography_scale_subtitle">ヘッドセットの視聴距離に合わせて全ウィンドウの文字の大きさを調整します。</string>
+    <string name="spacepro_typography_scale_compact">コンパクト</string>
+    <string name="spacepro_typography_scale_standard">標準</string>
+    <string name="spacepro_typography_scale_comfortable">ゆったり</string>
+    <string name="spacepro_typography_scale_preview_title">Aa · 空間ウィンドウで見やすい文字表示</string>
+    <string name="spacepro_typography_scale_preview_meta">会話、エージェント、すべてのコンパニオンウィンドウに即時反映されます。</string>
     <string name="spacepro_code_copy">コピー</string>
     <string name="spacepro_code_copied">コピー済み</string>
     <string name="spacepro_quick_prompt_brief">今日のブリーフィングを教えて</string>
@@ -718,6 +725,22 @@
     <string name="spacepro_desk_preset_saved_feedback">配置を保存しました</string>
     <string name="spacepro_desk_preset_restore_saved">保存済みを復元</string>
     <string name="spacepro_desk_preset_clear_saved">保存済みをクリア</string>
+    <string name="spacepro_desk_custom_presets_title">名前付きカスタムプリセット</string>
+    <string name="spacepro_desk_custom_presets_count">%1$d / %2$d</string>
+    <string name="spacepro_desk_custom_preset_name_placeholder">このデスク配置に名前を付ける…</string>
+    <string name="spacepro_desk_custom_preset_save">プリセット保存</string>
+    <string name="spacepro_desk_custom_preset_apply">適用</string>
+    <string name="spacepro_desk_custom_presets_empty">この Persona サーバーにはカスタムプリセットがまだありません。現在のウィンドウ配置に名前を付けて保存すると、ワンタップで復元できます。</string>
+    <string name="spacepro_desk_custom_preset_delete">削除</string>
+    <string name="spacepro_desk_custom_preset_confirm_delete">削除を確定</string>
+    <string name="spacepro_desk_custom_preset_replace_prompt">「%1$s」を現在の配置で上書きしますか？</string>
+    <string name="spacepro_desk_custom_preset_replace_confirm">上書き</string>
+    <string name="spacepro_desk_custom_preset_cap_hint">この Persona サーバーの上限（%1$d 件）に達しています。不要なものを削除するか、既存の名前を入力して上書きしてください。</string>
+    <string name="spacepro_desk_custom_preset_save_failed">現在このプリセットを保存できません。しばらくしてからもう一度お試しください。</string>
+    <string name="spacepro_desk_custom_preset_apply_failed">現在このプリセットを適用できません。</string>
+    <plurals name="spacepro_desk_custom_preset_summary_windows">
+        <item quantity="other">%1$s・+%2$d ウィンドウ</item>
+    </plurals>
     <string name="spacepro_remote_ergo_safe_view_only">閲覧のみ（安全）</string>
     <string name="spacepro_remote_ergo_live_control">ライブ操作中</string>
     <string name="spacepro_remote_ergo_input_unconfirmed">操作オン（未確認）</string>
