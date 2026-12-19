@@ -141,6 +141,7 @@
   "scope_transcription": "把它自己的音频交给你给会议选的转写服务转成文字（不经手密钥，拿不到别的音频）",
   "scope_market_refresh_own": "重新读取它安装来源的扩展市场",
   "scope_assistant_events": "向你的 Persona 主对话通报它观察到的情况（由助手决定是否转告你；不能新建或改动对话）",
+  "scope_assistant_live_calls_report": "上报此扩展正在进行的语音通话，让你在其他设备上查看并结束",
   "scope_conversations_quiet_write": "向你的 Persona 对话静默留记账消息（不唤醒对话、不读取内容、不触达隐私空间）",
   "scope_lark_messages_read": "接收飞书同步到的新消息元数据事件（绑定、会话 ID、消息 ID、发送人 open_id、时间和类型；不含正文）",
   "scope_call": "调用扩展「{id}」的接口",

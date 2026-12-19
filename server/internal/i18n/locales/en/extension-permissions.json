@@ -141,6 +141,7 @@
   "scope_transcription": "Turn its own audio into text with the transcription you chose for meetings (never the key, never other audio)",
   "scope_market_refresh_own": "Refresh the extension marketplace it was installed from",
   "scope_assistant_events": "Tell your Persona main chat what it observes (events it can pass on to you; it cannot start or change chats)",
+  "scope_assistant_live_calls_report": "Report this extension’s calls going on now so your other devices show them and can end them",
   "scope_conversations_quiet_write": "Leave quiet bookkeeping notes in your Persona chats without waking them (never starts or reads chats, never private spaces)",
   "scope_lark_messages_read": "Receive newly synced Lark message metadata events (binding, chat ID, message ID, sender open ID, time and type; no message bodies)",
   "scope_call": "Call the API of extension “{id}”",
