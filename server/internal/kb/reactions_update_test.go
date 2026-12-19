@@ -707,3 +707,113 @@ func TestReactionsUpdatedUnseenDoesNotBackfillOthersOrPerturbMineWindow(t *testi
 		t.Fatalf("non-owner reaction refresh should not create %s", otherDayPath)
 	}
 }
+
+func TestPruneReactionRefsPreservesHistoryAndDropsAlignmentDeletedLines(t *testing.T) {
+	e := testEngine(t, nil)
+	s := e.Store
+	dir := s.Dir
+	s.zone = time.UTC
+	src := &bytesDownloadSource{named: "lark"}
+	sc := SourceChat{ID: "chat-hist-align", Name: "Mixed Chat", Kind: "group"}
+	now := time.Now().UTC().Truncate(time.Minute)
+	histAt := now.Add(-48 * time.Hour)
+	liveAt := now.Add(-10 * time.Minute)
+
+	// 1. Live ingest creates receipts (.receipts.json) and a live owner-reacted ref.
+	if _, err := e.Ingest(context.Background(), src, sc, []SourceMessage{
+		{
+			ID:         "m-live-dup",
+			SenderID:   "u-alice",
+			SenderName: "Alice",
+			Type:       "TEXT",
+			Text:       "Duplicate gateway message",
+			At:         liveAt,
+			Reactions:  []history.SourceReaction{{Key: "THUMBSUP", Count: 1, Mine: true}},
+		},
+	}); err != nil {
+		t.Fatalf("live ingest: %v", err)
+	}
+
+	// 2. WriteHistory imports an older owner-reacted message without adding its ID to .receipts.json.
+	chatID := ChatID("lark", sc.ID)
+	liveChat, ok := s.Chat(chatID)
+	if !ok {
+		t.Fatal("chat missing after live ingest")
+	}
+	if _, err := e.WriteHistory(context.Background(), liveChat, []SourceMessage{
+		{
+			ID:         "m-hist-gem",
+			SenderID:   "u-bob",
+			SenderName: "Bob",
+			Type:       "TEXT",
+			Text:       "Historical decision",
+			At:         histAt,
+			Reactions:  []history.SourceReaction{{Key: "STAR", Count: 1, Mine: true}},
+		},
+	}, HistoryWrite{}); err != nil {
+		t.Fatalf("WriteHistory: %v", err)
+	}
+	if _, err := e.WriteIndex(); err != nil {
+		t.Fatalf("WriteIndex: %v", err)
+	}
+
+	ch, ok := s.Chat(chatID)
+	if !ok || len(ch.ReactionRefs) != 2 {
+		t.Fatalf("before prune ReactionRefs = %+v, want 2", ch)
+	}
+
+	// 3. PruneSelected while both day files are retained must KEEP the history-backed ref
+	//    even though .receipts.json exists and does not list m-hist-gem.
+	sel := Defaults()
+	s.PruneSelected(now, &sel, Retention{TextDays: 30, AttachmentDays: 30})
+	ch, _ = s.Chat(chatID)
+	if len(ch.ReactionRefs) != 2 {
+		t.Fatalf("history-backed ref wrongly pruned while day file exists: %+v", ch.ReactionRefs)
+	}
+
+	// 4. dropChatLines removes m-live-dup (retaining its receipt ID while deleting r.Lines["m-live-dup"]),
+	//    removes its ReactionRef immediately, and refreshes INDEX.md.
+	dropped, err := e.dropChatLines(chatID, func(_, day string, dl dayLine, _ string, _ bool, _ time.Time) bool {
+		return day == liveAt.Format("2006-01-02") && strings.Contains(dl.text, "Duplicate gateway message")
+	})
+	if err != nil || dropped != 1 {
+		t.Fatalf("dropChatLines = (%d, %v), want (1, nil)", dropped, err)
+	}
+	ch, _ = s.Chat(chatID)
+	if len(ch.ReactionRefs) != 1 || ch.ReactionRefs[0].MessageID != "m-hist-gem" {
+		t.Fatalf("after dropChatLines ReactionRefs = %+v, want only m-hist-gem", ch.ReactionRefs)
+	}
+	idxRaw, _ := os.ReadFile(filepath.Join(dir, IndexFile))
+	if strings.Contains(string(idxRaw), "Duplicate gateway message") || !strings.Contains(string(idxRaw), "Historical decision") {
+		t.Fatalf("INDEX.md not refreshed after dropChatLines:\n%s", string(idxRaw))
+	}
+
+	// 5. Even if a stale ref whose r.IDs exists without r.Lines remained on meta.json, pruneChatReactionRefsLocked drops it.
+	ch.ReactionRefs = append(ch.ReactionRefs, ReactionRef{
+		MessageID: "m-live-dup",
+		At:        liveAt,
+		Sender:    "Alice",
+		Snippet:   "Duplicate gateway message",
+		Reactions: []string{"THUMBSUP"},
+	})
+	if err := s.PutChat(ch); err != nil {
+		t.Fatalf("PutChat stale ref: %v", err)
+	}
+	// Recreate the day file with another line so the day file exists while r.Lines["m-live-dup"] is absent.
+	if err := os.WriteFile(s.path(KindChat, chatID, "messages", liveAt.Format("2006-01-02")+".md"),
+		[]byte("## "+liveAt.Format("2006-01-02")+"\n- "+liveAt.Format("15:04")+" Carol: Other msg\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.chatMu.Lock()
+	s.lockArchive()
+	pruned := s.pruneChatReactionRefsLocked(chatID, time.UTC)
+	s.unlockArchive()
+	s.chatMu.Unlock()
+	if !pruned {
+		t.Fatal("pruneChatReactionRefsLocked should prune ref whose receipt ID exists with deleted r.Lines")
+	}
+	ch, _ = s.Chat(chatID)
+	if len(ch.ReactionRefs) != 1 || ch.ReactionRefs[0].MessageID != "m-hist-gem" {
+		t.Fatalf("after pruneChatReactionRefsLocked ReactionRefs = %+v, want only m-hist-gem", ch.ReactionRefs)
+	}
+}

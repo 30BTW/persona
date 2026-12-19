@@ -271,6 +271,15 @@ func TestRenderKBGetChatIncludesOwnerReactionReferences(t *testing.T) {
 		t.Fatalf("expected References section before recent messages:\n%s", out)
 	}
 
+	// Compact view folds raw reaction_refs JSON out of meta.json and renders the References block.
+	compact := RenderKBGet(e, kb.KindChat, d, "compact", 0, 0, time.UTC, i18n.Default, "", nil, nil, nil)
+	if !strings.Contains(compact, "References (owner reactions):\n- 2026-12-19 04:23 [THUMBSUP] Alice: Protocol notes\n") {
+		t.Fatalf("missing References section in compact view:\n%s", compact)
+	}
+	if strings.Contains(compact, `"reaction_refs"`) {
+		t.Fatalf("expected raw reaction_refs JSON folded out of meta.json in compact view:\n%s", compact)
+	}
+
 	// Nil loc must not panic.
 	if nilLocOut := RenderKBGet(e, kb.KindChat, d, "all", 0, 0, nil, i18n.Default, "", nil, nil, nil); !strings.Contains(nilLocOut, "References (owner reactions):") {
 		t.Fatalf("nil loc render failed:\n%s", nilLocOut)

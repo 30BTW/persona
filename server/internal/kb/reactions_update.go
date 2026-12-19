@@ -271,12 +271,14 @@ func (s *Store) pruneChatReactionRefsLocked(id string, fallbackZone *time.Locati
 		if !exists {
 			continue
 		}
+		hhmm := localAt.Format("15:04")
 		if hasReceipts {
-			if _, ok := r.IDs[string(ref.MessageID)]; !ok {
-				continue
-			}
-			if lr, hasLine := r.Lines[string(ref.MessageID)]; hasLine && lr.Hash != "" {
-				hhmm := localAt.Format("15:04")
+			if _, inIDs := r.IDs[string(ref.MessageID)]; inIDs {
+				lr, hasLine := r.Lines[string(ref.MessageID)]
+				if !hasLine || lr.Hash == "" {
+					// Receipt ID retained after line deletion (e.g. alignment dedup): line is gone.
+					continue
+				}
 				matched := false
 				for _, dl := range lines {
 					ms := messages(dl.text)
@@ -289,7 +291,14 @@ func (s *Store) pruneChatReactionRefsLocked(id string, fallbackZone *time.Locati
 				if !matched {
 					continue
 				}
+				kept = append(kept, ref)
+				continue
 			}
+		}
+		// History-imported refs (WriteHistory/mergeMessages) are not registered in .receipts.json:
+		// validate liveness directly against the retained day file message blocks.
+		if !dayLinesContainReactionRef(lines, hhmm, ref) {
+			continue
 		}
 		kept = append(kept, ref)
 	}
@@ -319,6 +328,24 @@ func (s *Store) pruneChatReactionRefsLocked(id string, fallbackZone *time.Locati
 	}
 	s.meta.drop(metaPath)
 	return true
+}
+
+func dayLinesContainReactionRef(lines []dayLine, hhmm string, ref ReactionRef) bool {
+	for _, dl := range lines {
+		rows := strings.Split(dl.text, "\n")
+		if len(rows) == 0 {
+			continue
+		}
+		first := strings.TrimSpace(strings.TrimPrefix(rows[0], "- "))
+		if len(first) < 6 || first[5] != ' ' || first[:5] != hhmm {
+			continue
+		}
+		parsed := reactionRefFromBlockRows(string(ref.MessageID), ref.At, rows, ref.Reactions)
+		if parsed.Sender == ref.Sender && parsed.Snippet == ref.Snippet {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) updateMessageReactions(src Source, sc SourceChat, cut time.Time, updates []SourceMessage, allowRefAdd bool) (bool, error) {

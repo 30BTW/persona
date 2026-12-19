@@ -114,7 +114,7 @@ func renderSection(
 	case "messages":
 		return FitKBGet(prefix+renderKBGetMessages(kind, d, limit, offset, loc), d.Path)
 	case "compact":
-		return FitKBGet(prefix+renderKBGetCompact(e, kind, d, limit, reviewText, minutesActions, recapActions, restricted, priority...), d.Path)
+		return FitKBGet(prefix+renderKBGetCompact(e, kind, d, limit, loc, reviewText, minutesActions, recapActions, restricted, priority...), d.Path)
 	default:
 		return FitKBGet(renderKBGetFullRaw(e, kind, d, limit, offset, loc, lang, reviewText, minutesActions, recapActions, recordingsAt, restricted, priority...), d.Path)
 	}
@@ -350,33 +350,7 @@ func renderKBGetFullRaw(
 		b.WriteString(recordingsAt(kind, d.ID))
 	}
 	writeTrimmedRecordingNote(&b, kind, d, loc)
-	if !restricted && kind == kb.KindChat && len(d.Meta) > 0 {
-		var chatRefs struct {
-			ReactionRefs []kb.ReactionRef `json:"reaction_refs"`
-		}
-		if json.Unmarshal(d.Meta, &chatRefs) == nil && len(chatRefs.ReactionRefs) > 0 {
-			b.WriteString("\nReferences (owner reactions):\n")
-			for _, ref := range chatRefs.ReactionRefs {
-				stamp := ""
-				if !ref.At.IsZero() {
-					at := ref.At
-					if loc != nil {
-						at = at.In(loc)
-					}
-					stamp = at.Format("2006-01-02 15:04")
-				}
-				rx := strings.Join(ref.Reactions, ", ")
-				switch {
-				case ref.Sender != "" && ref.Snippet != "":
-					fmt.Fprintf(&b, "- %s [%s] %s: %s\n", stamp, rx, ref.Sender, ref.Snippet)
-				case ref.Snippet != "":
-					fmt.Fprintf(&b, "- %s [%s] %s\n", stamp, rx, ref.Snippet)
-				default:
-					fmt.Fprintf(&b, "- %s [%s]\n", stamp, rx)
-				}
-			}
-		}
-	}
+	writeChatReactionRefs(&b, kind, d.Meta, restricted, loc, 0)
 	recent := d.Recent
 	if recent != "" && (limit > 0 || offset > 0) {
 		recent, _ = paginateTextLines(recent, limit, offset)
@@ -606,11 +580,53 @@ func renderKBGetMessages(kind string, d *kb.Detail, limit, offset int, loc *time
 	return b.String()
 }
 
+func writeChatReactionRefs(b *strings.Builder, kind string, meta []byte, restricted bool, loc *time.Location, maxItems int) {
+	if restricted || kind != kb.KindChat || len(meta) == 0 {
+		return
+	}
+	var chatRefs struct {
+		ReactionRefs []kb.ReactionRef `json:"reaction_refs"`
+	}
+	if json.Unmarshal(meta, &chatRefs) != nil || len(chatRefs.ReactionRefs) == 0 {
+		return
+	}
+	refs := chatRefs.ReactionRefs
+	truncated := 0
+	if maxItems > 0 && len(refs) > maxItems {
+		truncated = len(refs) - maxItems
+		refs = refs[:maxItems]
+	}
+	b.WriteString("\nReferences (owner reactions):\n")
+	for _, ref := range refs {
+		stamp := ""
+		if !ref.At.IsZero() {
+			at := ref.At
+			if loc != nil {
+				at = at.In(loc)
+			}
+			stamp = at.Format("2006-01-02 15:04")
+		}
+		rx := strings.Join(ref.Reactions, ", ")
+		switch {
+		case ref.Sender != "" && ref.Snippet != "":
+			fmt.Fprintf(b, "- %s [%s] %s: %s\n", stamp, rx, ref.Sender, ref.Snippet)
+		case ref.Snippet != "":
+			fmt.Fprintf(b, "- %s [%s] %s\n", stamp, rx, ref.Snippet)
+		default:
+			fmt.Fprintf(b, "- %s [%s]\n", stamp, rx)
+		}
+	}
+	if truncated > 0 {
+		fmt.Fprintf(b, "[%d more owner-reaction references; pass section=\"all\" or section=\"meta\" for full list]\n", truncated)
+	}
+}
+
 func renderKBGetCompact(
 	e *kb.Engine,
 	kind string,
 	d *kb.Detail,
 	limit int,
+	loc *time.Location,
 	reviewText string,
 	minutesActions func(id string, m *kb.Minutes) string,
 	recapActions func(id string, rc *kb.DayRecap) string,
@@ -672,6 +688,7 @@ func renderKBGetCompact(
 		}
 		fmt.Fprintf(&b, "\nlog.md (latest %d):\n%s\n", len(tail), strings.Join(tail, "\n"))
 	}
+	writeChatReactionRefs(&b, kind, d.Meta, restricted, loc, kbGetCompactListCap)
 	b.WriteString("\n[compact view; pass section=meta|summary|log|messages|all for full sections]\n")
 	return b.String()
 }
