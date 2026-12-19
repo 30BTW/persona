@@ -2714,11 +2714,11 @@ request: the phone, the web; not the watch, pairing tokens or extension tokens; 
   plain or with `Content-Encoding: gzip`; at most 6 MiB as sent and 20 MiB decompressed (413 beyond, 415 for another
   encoding, 400 for a body that is not an envelope or has more than 100 items). `Content-Type` is not read. The sizes
   follow the SDKs' own ceilings (#35663): the browser SDK sends a span batch at 1,000 spans or 5,000,000 estimated
-  bytes, uncompressed where the browser cannot gzip, and an on-error replay segment holds at most 20,000,000 bytes
+  bytes, uncompressed where the browser cannot gzip, and a replay segment holds at most 20,000,000 bytes
   before it is compressed. On the repository's mock data a page load's span batch was 448,630 bytes (20,121 gzipped)
   and a first replay segment 617,422 bytes (82,951 gzipped).
 - **Items forwarded**: `event`, `transaction`, `span`, `session`, `sessions`, `client_report`, `profile`,
-  `profile_chunk`, and an on-error replay's `replay_event` and `replay_recording` (masked and scrubbed by the app).
+  `profile_chunk`, and a replay's `replay_event` and `replay_recording` (masked and scrubbed by the app).
   Any other item (attachments such as screenshots or view hierarchies, feedback, logs,
   metrics, check-ins) is dropped without an error; an envelope with nothing left is answered as forwarded. The
   envelope header's `dsn` is dropped: the DSN an SDK needs in order to start is a placeholder of the app's own. An
