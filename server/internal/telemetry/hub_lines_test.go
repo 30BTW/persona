@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"bytes"
 	"io"
 	"log"
 	"testing"
@@ -49,6 +50,11 @@ func TestSlotHubLinesBecomeMetricPoints(t *testing.T) {
 		}
 		if points == 0 {
 			t.Errorf("an export of %d bytes carries no point", len(body))
+		}
+	}
+	for _, body := range rc.bodies["/v1/logs"] {
+		if bytes.Contains(body, []byte("traffic minute=")) {
+			t.Error("a totals line went out as a log record too")
 		}
 	}
 	if requests != 3 {
