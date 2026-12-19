@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -792,7 +793,7 @@ func TestIdleArchiveAdversarialReviewRegressions(t *testing.T) {
 		if !archivedIDs(t, ft2.s)[row2.SessionID] {
 			t.Fatal("refused close unexpectedly unarchived already-archived session")
 		}
-		key2 := runtimeListID("mac", archiveSessionOf(row2))
+		key2 := runtimeListID("mac", archiveread.SessionIDOf(row2))
 		ft2.s.agentArchives.lock(context.Background())
 		rec2 := ft2.s.agentArchives.records[key2]
 		ft2.s.agentArchives.unlock()

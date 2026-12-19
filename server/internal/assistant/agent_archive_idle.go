@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -242,7 +243,7 @@ func todoProtectedSessions(t Todo, nextResp *db.TodoResponsible) [][2]string {
 func (svc *Service) acquireIdleCloseFenceLocked(mid string, candidates []string) (func(), string, bool) {
 	links := svc.sessionLinks()
 	for _, id := range candidates {
-		open, _, _, _ := links.link(mid, id)
+		open, _, _, _ := links.Link(mid, id)
 		if open {
 			return nil, "session is linked to an open to-do", false
 		}
@@ -542,7 +543,7 @@ func (svc *Service) ensureIdleArchiveAuditRecovered(ctx context.Context) error {
 		rec, ok := records[runtimeListID(mid, sid)]
 		if !ok {
 			if raw, listed := svc.nodeSession(mid, sid); listed {
-				if alt := archiveSessionOf(raw); alt != "" && alt != sid {
+				if alt := archiveread.SessionIDOf(raw); alt != "" && alt != sid {
 					rec, ok = records[runtimeListID(mid, alt)]
 				}
 			}
@@ -980,14 +981,14 @@ func (svc *Service) stageIdleArchiveRecord(ctx context.Context, row proto.Sessio
 		return idleArchiveStage{}, err
 	}
 	snapshot := archiveSnapshot(row)
-	snapshot.SessionID = archiveSessionOf(row)
+	snapshot.SessionID = archiveread.SessionIDOf(row)
 	key := runtimeListID(row.MachineID, snapshot.SessionID)
 	prev, hadPrev := b.records[key]
 	baseChanged := prev.ChangedAt
 	if row.ArchiveChangedAt != nil && row.ArchiveChangedAt.After(baseChanged) {
 		baseChanged = *row.ArchiveChangedAt
 	}
-	changedAt := nextAgentArchiveChangedAt(baseChanged)
+	changedAt := archiveread.NextChangedAt(baseChanged, time.Now().UTC())
 	rec := agentArchive{Session: snapshot, Archived: true, ChangedAt: changedAt, Source: archiveSourceFrom(ctx)}
 	if provisionalClose {
 		rec.ClosedAt = time.Now().UTC().Add(agentArchiveCloseTimeout + agentArchiveTimeout)
@@ -1160,7 +1161,7 @@ func (svc *Service) evaluateIdleArchiveTarget(ctx context.Context, mid, sid stri
 	links := svc.sessionLinks()
 	var lastDone time.Time
 	for _, id := range candidates {
-		open, _, _, doneAt := links.link(mid, id)
+		open, _, _, doneAt := links.Link(mid, id)
 		if open {
 			return idleArchiveEvaluation{row: row, refuse: idleArchiveCodeOpenTodo, refuseMsg: "session is linked to an open to-do"}
 		}
@@ -1301,7 +1302,7 @@ func (svc *Service) reverifyBeforeArchiveOnlyCommit(ctx context.Context, mid, si
 	openTodo := false
 	openMsg := ""
 	for _, id := range candidates {
-		if open, _, _, _ := links.link(mid, id); open {
+		if open, _, _, _ := links.Link(mid, id); open {
 			openTodo = true
 			openMsg = "session is linked to an open to-do"
 			break
@@ -1487,7 +1488,7 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 				}
 				return
 			}
-			row.ArchiveChangedAt = archiveChangedAt(st.changedAt)
+			row.ArchiveChangedAt = archiveread.ChangedAt(st.changedAt)
 			closeRes := &assistantwire.IdleArchiveCloseResult{Closed: false, Outcome: archiveCloseNotRunning}
 			auditID, persisted := svc.recordIdleArchiveAudit(ctx, assistantwire.IdleArchiveAuditEntry{
 				Actor:               actor,
@@ -1538,7 +1539,7 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 			refuse(http.StatusInternalServerError, "archive_failed", err.Error(), &obsSec, "")
 			return
 		}
-		row.ArchiveChangedAt = archiveChangedAt(st.changedAt)
+		row.ArchiveChangedAt = archiveread.ChangedAt(st.changedAt)
 
 		reEv, releaseFence := svc.reverifyBeforeIrreversibleClose(ctx, mid, sid, isExt, req.IdleMinutes, st)
 		if releaseFence != nil {
@@ -1753,7 +1754,7 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
-	row.ArchiveChangedAt = archiveChangedAt(st.changedAt)
+	row.ArchiveChangedAt = archiveread.ChangedAt(st.changedAt)
 	obsSec = reEv.obsSec
 	auditID, persisted := svc.recordIdleArchiveAudit(ctx, assistantwire.IdleArchiveAuditEntry{
 		Actor:               actor,

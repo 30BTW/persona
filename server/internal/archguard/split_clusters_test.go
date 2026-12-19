@@ -458,6 +458,23 @@ var movedClusters = []struct {
 		"idleArchivePendingAudit", "idleArchiveAuditMaxEntries",
 		"mergeIdleArchiveAuditEntries", "idleArchiveAuditEntrySameOutcome",
 	}},
+	// The archive record/projection/auto-admission/close-rule clusters (#34788, Lane A5) converged from
+	// agent_archives.go, agent_archive_auto.go, agent_archive_close.go and agent_archive_force.go into the existing
+	// archiveread library: the wire record and its active/persona/busy/split rules, the row/tail/applied projection and
+	// cache construction, the pure to-do link index and auto-archive admission, and the close/unknown-method/refusal-key
+	// and confirmation-safe predicates. The root keeps the HTTP handlers, settings read/write, the *Service
+	// orchestration, the s.todos collection, the archive book and its persistence, and the forceArchiveRefusal error
+	// mapping (which builds root HTTP/i18n errors); agentArchive stays as a type alias to archiveread.Record so the
+	// root's maps and literals keep their spelling. The moved top-level names follow (the (s *Service).sessionLinks
+	// constructor is a receiver method and is not indexed).
+	{"assistant", "assistant/archiveread", []string{}, []string{
+		"agentArchiveBusy", "readOnlyCodexWait", "archiveSessionOf", "archiveTail", "splitTail",
+		"archiveApplied", "archiveRowOf", "archiveRow", "markAgentArchives", "overlayClosedArchive",
+		"lookupArchiveKey", "rowArchive", "tailKeys", "archivedPart", "archiveChangedAt",
+		"nextAgentArchiveChangedAt",
+		"sessionLinks", "sessionClosed", "wakePending", "autoArchivable", "autoArchiveSource",
+		"agentCloseBusy", "isUnknownNodeMethod", "retireRefusalKey", "confirmationArchiveSafe",
+	}},
 	// The Inbox's chat visibility boundary on the model's tool calls (#7891): which source a chat tool reads, the veto
 	// before an Inbox conversation's call and the filter on a global search's or chat list's result. inbox_visibility.go
 	// (the Host, and the Inbox's side of the boundary, which reads and writes the Inbox's book under its lock) stays in

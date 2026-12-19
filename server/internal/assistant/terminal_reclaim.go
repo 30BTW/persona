@@ -45,7 +45,7 @@ func (s *Service) terminalReclaimAllowed(ctx context.Context, machine string, q 
 	}
 	links := s.sessionLinks()
 	for _, id := range ids {
-		open, _, _, doneAt := links.link(machine, id)
+		open, _, _, doneAt := links.Link(machine, id)
 		if open || !doneAt.IsZero() && now.Unix()-doneAt.Unix() < q.GraceSeconds {
 			return false
 		}
