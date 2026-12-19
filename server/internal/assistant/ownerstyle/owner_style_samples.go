@@ -1374,6 +1374,11 @@ var kbExtraSensitiveTags = []string{
 }
 
 func kbTaggingSensitive(t kb.Tagging) bool {
+	for _, cat := range t.SensitiveCategories {
+		if kbwire.IsSensitiveCategory(strings.TrimSpace(cat)) {
+			return true
+		}
+	}
 	for _, raw := range t.Tags {
 		tag := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "#"))
 		if tag == "" {
