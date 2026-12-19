@@ -245,6 +245,7 @@ export interface NormalizedComposerDrop {
   readonly attachments: string[];
   readonly chipLabels: string[];
   readonly rejectedCount: number;
+  readonly duplicateExistingCount: number;
 }
 
 export interface ComposerDropApplyResult {
@@ -527,6 +528,7 @@ export function normalizeExternalDropToComposer(
   const seenStructuredIds: Set<string> = new Set();
   const seenSnippets: Set<string> = new Set();
   let rejectedCount = extracted.rejectedCount + sanitized.rejectedCount;
+  let duplicateExistingCount = 0;
   // Deduplicate structured items against existing conversation chips AND within the batch
   // BEFORE applying MAX_CROSS_PANE_BATCH so duplicates never starve brand-new references.
   let acceptedStructuredCount = 0;
@@ -540,7 +542,11 @@ export function normalizeExternalDropToComposer(
     // duplicates nor over-cap structured rejections can re-enter as plain fallback text.
     seenSnippets.add(snippet);
     const idKey = crossPaneDropIdentityKey(item);
-    if ((existingChipKeys && existingChipKeys.has(idKey)) || seenStructuredIds.has(idKey)) {
+    if (existingChipKeys && existingChipKeys.has(idKey)) {
+      duplicateExistingCount++;
+      continue;
+    }
+    if (seenStructuredIds.has(idKey)) {
       rejectedCount++;
       continue;
     }
@@ -569,7 +575,7 @@ export function normalizeExternalDropToComposer(
     snippets.push(text);
     acceptedPlainCount++;
   }
-  return { structured, snippets, attachments: sanitized.uris, chipLabels, rejectedCount };
+  return { structured, snippets, attachments: sanitized.uris, chipLabels, rejectedCount, duplicateExistingCount };
 }
 
 /**

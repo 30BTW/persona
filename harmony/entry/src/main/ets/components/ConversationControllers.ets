@@ -503,23 +503,36 @@ export function runConversationComposerDrop(host: ConversationDropHost, event: D
   }
   const totalRejected = norm.rejectedCount;
   if (handled === 0) {
-    event.setResult(DragResult.DRAG_FAILED);
     if (applied.capacityRejectedCount > 0) {
+      event.setResult(DragResult.DRAG_FAILED);
+      Haptics.semantic('drop_limit_hit');
       toastCenter.info(tr('composer_drop_limit_reached'));
-    } else if (totalRejected > 0 || (host.model.demo && norm.attachments.length > 0)) {
+      return;
+    }
+    if (norm.duplicateExistingCount > 0 && totalRejected === 0 && !(host.model.demo && norm.attachments.length > 0)) {
+      // Supported repeat drop of already-present references is an intentional quiet no-op.
+      event.setResult(DragResult.DRAG_SUCCESSFUL);
+      return;
+    }
+    event.setResult(DragResult.DRAG_FAILED);
+    if (totalRejected > 0 || (host.model.demo && norm.attachments.length > 0)) {
+      Haptics.semantic('action_blocked');
       toastCenter.error(tr('composer_drop_rejected'));
     }
     return;
   }
-  Haptics.tick();
   if (applied.capacityRejectedCount > 0) {
+    Haptics.semantic('drop_limit_hit');
     toastCenter.info(tr('composer_drop_limit_reached'));
-  } else if (firstStructured && firstStructured.kind === 'code_file') {
-    toastCenter.success(tr('dnd_dropped_file_toast').replace('{file}', formatCrossPaneDropChipLabel(firstStructured)));
-  } else if (firstStructured) {
-    toastCenter.success(tr('dnd_dropped_context_toast').replace('{title}', formatCrossPaneDropChipLabel(firstStructured)));
   } else {
-    toastCenter.success(tr('composer_drop_added'));
+    Haptics.semantic('drop_accept');
+    if (firstStructured && firstStructured.kind === 'code_file') {
+      toastCenter.success(tr('dnd_dropped_file_toast').replace('{file}', formatCrossPaneDropChipLabel(firstStructured)));
+    } else if (firstStructured) {
+      toastCenter.success(tr('dnd_dropped_context_toast').replace('{title}', formatCrossPaneDropChipLabel(firstStructured)));
+    } else {
+      toastCenter.success(tr('composer_drop_added'));
+    }
   }
   event.setResult(DragResult.DRAG_SUCCESSFUL);
 }

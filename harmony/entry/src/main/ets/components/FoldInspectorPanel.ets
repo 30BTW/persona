@@ -230,6 +230,16 @@ export struct FoldInspectorPanel {
     } else {
       this.swarmModel.reset();
     }
+    const owner = this.activeOwner();
+    const activeEnv = this.floatWindow.syncHub.currentEnvelope;
+    if (
+      owner.profile.id &&
+      activeEnv !== null &&
+      activeEnv.ownerScope === owner.scope() &&
+      activeEnv.hubId === owner.profile.id
+    ) {
+      this.floatWindow.publishSwarmPulse(owner.scope(), owner.profile.id, 0, 0, 0);
+    }
   }
 
   @Computed get swarmSelectionKey(): string {

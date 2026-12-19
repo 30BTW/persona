@@ -943,7 +943,7 @@ export class NativeFloatWindow {
       nextHubId,
       connectedOrDemo,
       targets,
-      (): void => { this.applySyncEnvelope(null); },
+      (env: DetachedSyncEnvelope | null): void => { this.applySyncEnvelope(env); },
       (desc): boolean => this.isSubWindowDescriptorLive(desc),
       (desc): Promise<void> => this.closeSubWindow(desc.kind),
       (): boolean => this.reconcileEpoch === epoch

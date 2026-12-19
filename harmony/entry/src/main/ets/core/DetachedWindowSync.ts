@@ -185,7 +185,7 @@ export async function runReconcileScopeLifecycle<T>(
   nextHubId: string,
   connectedOrDemo: boolean,
   targetsToClose: readonly T[],
-  onSyncCleared: () => void,
+  onSyncUpdated: (env: DetachedSyncEnvelope | null) => void,
   isTargetStillStale: (target: T) => boolean,
   closeTarget: (target: T) => Promise<void>,
   isEpochCurrent: () => boolean
@@ -193,11 +193,21 @@ export async function runReconcileScopeLifecycle<T>(
   const cleanScope = cleanText(nextPrimaryScope);
   const cleanHub = cleanText(nextHubId);
   const active = hub.currentEnvelope;
-  const shouldClear = !connectedOrDemo ||
-    (active !== null && (active.ownerScope !== cleanScope || active.hubId !== cleanHub));
-  if (shouldClear) {
+  if (!connectedOrDemo) {
+    // Clear both the disconnected scope and disconnected hub so a prior-scope envelope
+    // on the same disconnected hub cannot survive, while unrelated live hubs keep their state.
+    if (!cleanScope && !cleanHub) {
+      hub.clearAll();
+    } else {
+      if (cleanScope) hub.clearForScope(cleanScope);
+      if (cleanHub) hub.clearForHub(cleanHub);
+    }
+    onSyncUpdated(hub.currentEnvelope);
+  } else if (active !== null && (active.ownerScope !== cleanScope || active.hubId !== cleanHub)) {
+    // Connected primary-owner switch (Index.ets scopeChanged): replace the single main-window
+    // sync envelope for the newly active primary owner; non-matching subwindows close below.
     hub.clearAll();
-    onSyncCleared();
+    onSyncUpdated(null);
   }
   for (let i = 0; i < targetsToClose.length; i++) {
     if (!isEpochCurrent()) return;
