@@ -500,6 +500,7 @@ approval. Older nodes keep their ordinary per-command confirmations. No approval
   - `tasks_search_v1` signals that the default manager and every other connected manager filter `GET /api/v1/tasks` by `q`, the words in a task's title or notes, before paging (#24893). Without it clients search only the rows they have loaded and say so; a read with `q` that would ask a manager without it gets `409 task_search_unavailable`.
   - `tasks_summary_v2` signals that the default manager and every other connected manager project the additive `quiet` and `priority` scalars on each `TaskSummary` of `GET /api/v1/tasks` (#34745). The fields stay optional and omitted when unset or from an older manager; without the flag clients treat them as absent rather than hiding or dropping the rows.
   - `tasks_rounds_v1` signals that the default manager and every other connected manager serve `GET /api/v1/tasks/{id}/rounds`, the conversation-round page `{rounds,more}` (the same pager as `GET /api/v1/todos/{id}/timeline`, #34745). The lifecycle event stream stays at `GET /api/v1/tasks/{id}/timeline` with `{id,manager,events}`; the rounds route resolves to the manager that owns the task id like the legacy to-do route.
+  - `tasks_write_ack_v2` signals that the default manager and every other connected manager return the additive `due_at`, `priority`, `project` and `cancelled_at` scalars on the committed `TaskWritten` receipt of the Core Task write routes (`POST`/`PATCH`/`seen`/Inbox commit/external-run, #34745). The fields stay optional and omitted when unset or from an older manager; without the flag clients treat them as absent and keep reading the detail projection. The personal `due_date`, `someday_until`, `remind_at` and `item_type` fields are not part of this Core receipt.
   - The assistant's cards, always listed since #5509 (an older hub lists them only with its `assistant.persona_view` / `assistant.html_views` switches on): `assistant_views` (declarative actions carry `expected_version`, live cards, and the APIs registered by in-body cards are available), `assistant_html_bridge` (`…/html-actions` is available; whether a client runs HTML still depends on its own security sign-off, and it does not run JS based on this flag). See the card APIs in the REST table and [assistant-views.md](../assistant/assistant-views.md).
   - `preview_origin` only when `preview.domain` is validly configured in `hub.json` (an extension's report cannot add it; #17857): `POST /api/v1/machines/{mid}/preview/grant` issues a short-lived one-time redemption URL on an isolated wildcard preview origin `https://<label>.<preview.domain>[:port]` that proxies HTTP and WebSocket (HMR) over the existing `port.dial` + `streams.Mux` tunnel ([preview.md](../web/preview.md) "Isolated preview origin"). Without it web clients use the headless browser stream (`GET …/preview/connect`).
   - `sandbox_origin` only when `sandbox.origin` is validly configured in `hub.json` (cross-origin HTTPS with no credentials, path, query, or fragment; an extension's report cannot add it): advertises the optional isolated sandbox origin (`hello.sandbox_origin`) for Lane 2C non-sensitive HTML/MCP views ([assistant-views.md](../assistant/assistant-views.md) "Context sensitivity, sandbox origin, and MCP `ui://`"). Zero-config single-domain hubs omit both the feature and `hello.sandbox_origin`.
@@ -7092,7 +7093,9 @@ A manager's roster entry carries `tasks_contracts_v1: true` when its current con
 read-route capabilities and reports `tasks_kernel: true`. It also carries `tasks_write_routes_v1: true` when that
 connection names the write-route capability, `tasks_search_v1: true` when its Task list takes `q`, and
 `tasks_summary_v2: true` when its `TaskSummary` carries the `quiet` and `priority` scalars (#34745), and
-`tasks_rounds_v1: true` when it serves `GET /api/v1/tasks/{id}/rounds` (#34745).
+`tasks_rounds_v1: true` when it serves `GET /api/v1/tasks/{id}/rounds` (#34745). It also carries
+`tasks_write_ack_v2: true` when that manager's committed `TaskWritten` receipt carries the `due_at`, `priority`,
+`project` and `cancelled_at` scalars (#34745); the field lets a mixed-version fleet be negotiated per manager.
 Older, offline and opted-out managers omit the respective fields.
 Commands use the target entry. Merged Core Task reads require the read contract on each participating entry.
 Re-read the roster on the `managers` event, including when an opt-in changes. See
@@ -7147,7 +7150,9 @@ The roster records `host`, `machine_uid` (the host's `~/.persona/machine-uid` wh
 A manager names `tasks_contracts_v1` in `manager.hello.capabilities` when it supports the Core Task wire contract.
 It names `tasks_read_routes_v1` and `tasks_write_routes_v1` when it serves the respective HTTP routes,
 `tasks_search_v1` when its `GET /api/v1/tasks` takes `q`, `tasks_summary_v2` when its `TaskSummary` projects
-`quiet` and `priority` (#34745), and `tasks_rounds_v1` when it serves `GET /api/v1/tasks/{id}/rounds`.
+`quiet` and `priority` (#34745), and `tasks_rounds_v1` when it serves `GET /api/v1/tasks/{id}/rounds`. It names
+`tasks_write_ack_v2` when its committed `TaskWritten` write receipt carries `due_at`, `priority`, `project` and
+`cancelled_at` (#34745).
 It sends its effective setting as `tasks_kernel: true` in `manager.snapshot` when the Task Kernel is on. Omission in a
 later snapshot clears the flag for that connection. A new connection needs its own snapshot before the hub publishes it.
 
