@@ -95,6 +95,9 @@ const TakeoverAction = lazy(() => import("../../chat/TakeoverAction"));
 const ClosedTaskNotice = lazy(() => import("../../chat/ClosedTaskNotice"));
 // Put in terminal on a reply's shell code blocks (ui/code-terminal.ts): its own chunk, loaded once one is drawn
 const PutInTerminal = lazy(() => import("../../chat/PutInTerminal").then((m) => ({ default: m.PutInTerminal })));
+// The first page refused while the chat's computer is updated (#35788): off the first screen, words and all. The
+// load-error notice and hint show it in their place, so they keep their conditions and Retry.
+const ItemsUpdatingNotice = lazy(() => import("../../chat/ItemsUpdatingNotice"));
 import { scrollBehavior } from "../../../ui/stream/motion";
 import { segmentChanges, shiftAbove, type SizeChange } from "../../chat/offscreen";
 import { workHeadCover } from "../../chat/work-head";
@@ -3325,6 +3328,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   );
   const itemsLoadError = !tr.items.length ? (tr.pageError || tr.error) : tr.anchored === false ? (tr.pageError ?? "") : "";
   const showItemsLoadError = Boolean(itemsLoadError && !detached && !notFound);
+  // The hub refused the first page because the chat's computer is being updated (node_updating, #35788).
+  const itemsUpdating = tr.pageErrorKind === "updating";
   // Keep empty-transcript "Loading chat" and inline "Processing…" mutually exclusive so at most one loader shows.
   const loadingChat = tr.loading && !tr.items.length && !opening && !hasFeedback && !showItemsLoadError;
   // While the first transcript page is not anchored, restored failed bubbles wait for the transcript; in-flight sends
@@ -5210,6 +5215,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           retrying={itemsRetrying}
           autoRetryPending={Boolean(tr.autoRetryPending)}
           onRetry={retryItems}
+          updating={itemsUpdating && (
+            <Suspense fallback={null}>
+              <ItemsUpdatingNotice mid={mid} retrying={itemsRetrying} onRetry={retryItems} />
+            </Suspense>
+          )}
         />
       )}
       {chromePlacements.showPinnedAnchorBar && !notFound && (
@@ -5288,7 +5298,16 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             <LatestMessageTime.Provider value={latestTime}>
             {/* a first page that failed leaves the page blank under the notice: say what still works, Retry in reach (#28383) */}
             {showItemsLoadError && !tr.items.length && !loadingChat && !embedded && !viewingHistory && !displayItems.some((it) => !it.withdrawn) && shownPending.length === 0 && outbox.length === 0 && (
-              <ItemsLoadErrorHint canCompose={canCompose} retrying={itemsRetrying} onRetry={retryItems} />
+              <ItemsLoadErrorHint
+                canCompose={canCompose}
+                retrying={itemsRetrying}
+                onRetry={retryItems}
+                updating={itemsUpdating && (
+                  <Suspense fallback={null}>
+                    <ItemsUpdatingNotice mid={mid} hint retrying={itemsRetrying} onRetry={retryItems} />
+                  </Suspense>
+                )}
+              />
             )}
             {!tr.loading && !tr.error && !starting && !embedded && !viewingHistory && !reCtl?.tailRow && !displayItems.some((it) => !it.withdrawn) && !tr.streaming && shownPending.length === 0 && outbox.length === 0 && (!assistant || feed.length === 0) && (
               <LazyChatEmptyState
