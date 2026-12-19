@@ -905,14 +905,31 @@ function splitItemId(id) {
   if (!Number.isInteger(seqNum) || seqNum <= 0) return null;
   return { seqNum, identity, sub, slot: `${seqStr}${sub}` };
 }
-function projectedHandoffDiff(before, after, allowIdDiff = false) {
+// A live tool call carries a synthetic id (live_call_…, recordLiveTool) the export never reproduces: it names the
+// same call call_<line>_<n>. Both name one call while each live id pairs with exactly one exported id throughout a
+// handoff, so every result stays with its call; a pairing that changes is a real divergence (#35542).
+function sameLiveCall(calls, live, exported) {
+  if (!/^live_call_/.test(live) || !/^call_/.test(exported)) return false;
+  if (!calls.has(live) && !calls.has(exported)) calls.set(live, exported).set(exported, live);
+  return calls.get(live) === exported;
+}
+// Item kinds are fixed identifiers (map.js), never user text; anything else is logged as "?".
+function handoffKindName(kind) {
+  return typeof kind === "string" && /^[a-z_]{1,32}$/.test(kind) ? kind : "?";
+}
+function projectedHandoffDiff(before, after, allowIdDiff, calls) {
   if (before === after) return null;
   if (!!externalOutputMetaOf(before) !== !!externalOutputMetaOf(after)) return "external_output";
   const a = handoffItemShape(before), b = handoffItemShape(after);
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   for (const key of keys) {
     if (allowIdDiff && key === "id") continue;
-    if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) return key;
+    if (JSON.stringify(a[key]) === JSON.stringify(b[key])) continue;
+    if (key === "tool_use_id" && sameLiveCall(calls, a[key], b[key])) continue;
+    // Logging the shown and the exported kind tells which step shapes the live projection and the export disagree
+    // on (#35542).
+    if (key === "kind") return `kind kinds=${handoffKindName(a.kind)}/${handoffKindName(b.kind)}`;
+    return key;
   }
   return null;
 }
@@ -920,12 +937,12 @@ function projectedHandoff(rawId, p, steps, history, branch = "") {
   const before = mapTranscriptItems(rawId, { steps: p.fullSteps, history: p.baseHistory, immutablePrefix: p.immutablePrefix, turnEnded: false }, { full: false, includeMedia: true }).items;
   const after = mapTranscriptItems(rawId, { steps, history, immutablePrefix: steps.length, turnEnded: false }, { full: false, includeMedia: true }).items;
   const byId = new Map(after.map(item => [item.id, item]));
-  const updates = [];
+  const updates = [], calls = new Map();
   let fastFailure = null;
   for (const item of before) {
     const next = byId.get(item.id);
     if (!next) { fastFailure = { ok: false, field: "id", item: item.id }; break; }
-    const field = projectedHandoffDiff(item, next, false);
+    const field = projectedHandoffDiff(item, next, false, calls);
     if (field) { fastFailure = { ok: false, field, item: item.id }; break; }
     updates.push(item.seq);
   }
@@ -952,10 +969,12 @@ function projectedHandoff(rawId, p, steps, history, branch = "") {
   }
   const adoptedBySeq = new Map();
   const semanticUpdates = [];
+  // The slot pass pairs live tool ids afresh.
+  calls.clear();
   for (const item of before) {
     const exact = byId.get(item.id);
     if (exact) {
-      const field = projectedHandoffDiff(item, exact, false);
+      const field = projectedHandoffDiff(item, exact, false, calls);
       if (field) return { ok: false, field, item: item.id };
       semanticUpdates.push(item.seq);
       continue;
@@ -964,7 +983,7 @@ function projectedHandoff(rawId, p, steps, history, branch = "") {
     const parsed = splitItemId(item.id);
     const next = parsed && bySlot.get(parsed.slot);
     if (!next) return { ok: false, field: "id", item: item.id };
-    const field = projectedHandoffDiff(item, next, true);
+    const field = projectedHandoffDiff(item, next, true, calls);
     if (field) return { ok: false, field, item: item.id };
     const target = stepBySeq.get(parsed.seqNum);
     const step = target?.step;
