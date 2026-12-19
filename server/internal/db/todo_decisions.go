@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/nwverse/persona/server/internal/db/settingmap"
 )
 
 var (
@@ -149,7 +150,8 @@ func (d *DB) InsertTodoDecision(ctx context.Context, r TodoDecisionRow) (bool, e
 // Lock the task before the acceptance book, as in ReadTodoReconcileProtectionTx. Edit only
 // this task's entry and retain the settings writer lease check.
 func (d *DB) CommitTodoDecisionAnswer(ctx context.Context, row TodoDecisionRow, answer any) (TodoDecisionRow, bool, error) {
-	updated, err := json.Marshal(answer)
+	const key = "assistant.acceptance"
+	updated, err := marshalSettingJSONB(key, answer)
 	if err != nil {
 		return row, false, err
 	}
@@ -207,24 +209,26 @@ func (d *DB) CommitTodoDecisionAnswer(ctx context.Context, row TodoDecisionRow, 
 		if err := lockAcceptanceTx(ctx, tx); err != nil {
 			return err
 		}
-		_, err = d.updateSettingTx(ctx, tx, "assistant.acceptance", func(raw json.RawMessage) (json.RawMessage, error) {
-			var asks map[string]json.RawMessage
-			if err := json.Unmarshal(raw, &asks); err != nil {
-				return nil, err
+		if err := d.checkWriterLeaseTx(ctx, tx, d.writerLease.Load()); err != nil {
+			return err
+		}
+		var raw json.RawMessage
+		if err := settingmap.LockedEntry(ctx, tx, key, row.TodoID, false, &raw); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrTodoStateConflict
 			}
-			var cur struct {
-				AskedAt    time.Time       `json:"asked_at"`
-				AcceptedAt time.Time       `json:"accepted_at"`
-				Receipt    json.RawMessage `json:"answer_receipt"`
-			}
-			if json.Unmarshal(asks[row.TodoID], &cur) != nil || !cur.AskedAt.Equal(next.AskedAt) ||
-				!cur.AcceptedAt.IsZero() || len(cur.Receipt) != 0 {
-				return nil, ErrTodoStateConflict
-			}
-			asks[row.TodoID] = updated
-			return json.Marshal(asks)
-		})
-		return err
+			return err
+		}
+		var cur struct {
+			AskedAt    time.Time       `json:"asked_at"`
+			AcceptedAt time.Time       `json:"accepted_at"`
+			Receipt    json.RawMessage `json:"answer_receipt"`
+		}
+		if json.Unmarshal(raw, &cur) != nil || !cur.AskedAt.Equal(next.AskedAt) ||
+			!cur.AcceptedAt.IsZero() || len(cur.Receipt) != 0 {
+			return ErrTodoStateConflict
+		}
+		return settingmap.ReplaceEntry(ctx, tx, key, row.TodoID, updated)
 	})
 	return saved, inserted && err == nil, err
 }
