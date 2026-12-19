@@ -351,11 +351,11 @@ func (u *updater) collectUpgradeClients(ctx context.Context, snapshot *installup
 			return
 		}
 		build, _ := strconv.Atoi(app.Build)
-		previous := current.CheckClient(proto.Protocol, build, app.ClientProtocol, app.MinHubProtocol, true) != installupgrade.ClientCompatible()
+		previous := current.CheckClient(proto.Protocol, build, app.ClientProtocol, app.MinHubProtocol, installupgrade.ApplyAppBuildFloor(app.Platform)) != installupgrade.ClientCompatible()
 		if !previous {
 			snapshot.AddClient(build, app.ClientProtocol, app.MinHubProtocol, active, requesting)
 		}
-		if policy.CheckClient(protocol, build, app.ClientProtocol, app.MinHubProtocol, true) == installupgrade.ClientCompatible() {
+		if policy.CheckClient(protocol, build, app.ClientProtocol, app.MinHubProtocol, installupgrade.ApplyAppBuildFloor(app.Platform)) == installupgrade.ClientCompatible() {
 			return
 		}
 		if !previous {

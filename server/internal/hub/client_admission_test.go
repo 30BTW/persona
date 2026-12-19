@@ -58,6 +58,7 @@ func TestClientAdmissionBuildFloor(t *testing.T) {
 	}{
 		{"web HTTP", "/api/v1/read-settings", "Web/1", "", 0, ""},
 		{"web socket", socket, "", "", 0, ""},
+		{"cli skips build floor", "/api/v1/read-settings", "cli/dev", "", 0, ""},
 		{"old native app", "/api/v1/read-settings", "ios/1", "9", 0, "app_too_old"},
 		{"native header wins", socket, "android/1", "9", 0, "app_too_old"},
 		{"no HTTP query exemption", "/api/v1/read-settings?platform=web", "", "", 0, "app_too_old"},
@@ -74,9 +75,7 @@ func TestClientAdmissionBuildFloor(t *testing.T) {
 			if test.header != "" {
 				req.Header.Set("X-Persona-Client", test.header)
 			}
-			if test.build != "" {
-				req.Header.Set("X-Persona-App-Build", test.build)
-			}
+			req.Header.Set("X-Persona-App-Build", test.build)
 			logRequests(hub, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				client := declaredClient(r)
 				code, err := client.incompatibility(10, test.minClientProtocol)

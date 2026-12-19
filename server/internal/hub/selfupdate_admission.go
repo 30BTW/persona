@@ -20,7 +20,7 @@ import (
 
 func (client requestClient) incompatibility(minAppBuild, minClientProtocol int) (string, error) {
 	policy := installupgrade.HubPolicy{}.WithClientFloors(minAppBuild, minClientProtocol)
-	result := policy.CheckClient(proto.Protocol, client.Build, client.ClientProtocol, client.MinHubProtocol, !strings.EqualFold(client.Platform, "web"))
+	result := policy.CheckClient(proto.Protocol, client.Build, client.ClientProtocol, client.MinHubProtocol, installupgrade.ApplyAppBuildFloor(client.Platform))
 	switch result {
 	case installupgrade.ClientCompatible():
 		return "", nil

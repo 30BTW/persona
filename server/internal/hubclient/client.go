@@ -257,13 +257,15 @@ func (c *Client) Hello(ctx context.Context, out any) error {
 	var hello struct {
 		Protocol  *int `json:"protocol"`
 		MinClient int  `json:"min_client_protocol"`
-		MinBuild  int  `json:"min_app_build"`
 	}
 	if typ != websocket.MessageText || json.Unmarshal(b, &hello) != nil {
 		return ErrResponse
 	}
 	lang := i18n.Lang(h.Get("Accept-Language"))
-	if hello.MinClient > clientProtocol || hello.MinBuild > 0 {
+	// The CLI is not a native app: it sends no app build and is not on the
+	// iOS/HarmonyOS/Android build-number scales, so min_app_build never gates
+	// it. Only the client protocol floor and the hub protocol floor apply.
+	if hello.MinClient > clientProtocol {
 		return &HTTPError{Status: http.StatusConflict, Code: "app_too_old", Detail: i18n.T(lang, "hub-selfupdate.app_too_old"), Named: true}
 	}
 	if hello.Protocol != nil && *hello.Protocol < minHubProtocol {
