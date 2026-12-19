@@ -1,4 +1,4 @@
-package builtin
+package agentdesc
 
 import (
 	"cmp"
@@ -15,7 +15,7 @@ var defaultRegistry = newDefaultRegistry()
 func newDefaultRegistry() *agentexec.Registry {
 	r := &agentexec.Registry{}
 	if err := Register(r); err != nil {
-		panic("builtin: " + err.Error())
+		panic("agentdesc: " + err.Error())
 	}
 	return r
 }

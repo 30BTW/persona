@@ -1,17 +1,21 @@
-// Package builtin holds the read-only DriverDescriptor table for the four
+// Package agentdesc holds the read-only DriverDescriptor table for the four
 // agent families Persona ships in core: Claude Code, Codex, Antigravity (agy)
 // and TRAE CLI (traex). It is the first converged fact source for the
 // presentation, vocabulary and affordance facts previously duplicated across
 // proto, assistant/models and assistant/dispatchcap.
 //
-// The table is data only: it imports the agentexec contract and proto wire
-// vocabulary, and never imports an assistant, node or nodecmd package. The
+// The table is plane-neutral shared contract data: it imports only the
+// agentexec contract and the proto wire vocabulary, and never imports an
+// assistant, node or nodecmd package. Both the control plane (assistant/models)
+// and the device plane (node, nodecmd, agentexec drivers) may link it directly;
+// it is the shared leaf that keeps the two planes from depending on the
+// device-execution-named internal/agentexec/builtin shell. The
 // control-plane consistency tests that compare this table with the legacy
 // reference tables live under assistant/models (the control plane may compare
 // against this contract; the contract never reaches back into it).
 //
 //persona:layer contract
-package builtin
+package agentdesc
 
 import (
 	"fmt"
@@ -318,7 +322,7 @@ func Descriptors() []agentexec.DriverDescriptor {
 // fails on a duplicate key, matching the other registry tables.
 func Register(r *agentexec.Registry) error {
 	if r == nil {
-		return fmt.Errorf("builtin: cannot register descriptors into a nil registry")
+		return fmt.Errorf("agentdesc: cannot register descriptors into a nil registry")
 	}
 	for _, d := range Descriptors() {
 		key := agentexec.AdapterKey{Family: d.Identity.Family, Protocol: d.Identity.Protocol}

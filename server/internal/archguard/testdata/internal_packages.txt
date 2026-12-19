@@ -15,6 +15,7 @@
 # bundles need documented builtin_standard approval.
 internal/acceptloop legacy
 internal/actionbatch legacy
+internal/agentdesc refactor-split extracted the plane-neutral built-in DriverDescriptor table and lookup rules from internal/agentexec/builtin (W10-1a0, #33387) so assistant/models and the device plane share one leaf without linking the execution-named shell
 internal/agentexec legacy
 internal/agentjson legacy
 internal/agentprompt legacy

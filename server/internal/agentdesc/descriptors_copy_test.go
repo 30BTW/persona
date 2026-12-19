@@ -1,11 +1,11 @@
-package builtin_test
+package agentdesc_test
 
 import (
 	"reflect"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/agentdesc"
 	"github.com/nwverse/persona/server/internal/agentexec"
-	"github.com/nwverse/persona/server/internal/agentexec/builtin"
 )
 
 // tamperNested writes through every non-empty nested slice of d and appends to
@@ -54,18 +54,18 @@ func keyFor(d agentexec.DriverDescriptor) agentexec.AdapterKey {
 // DescriptorByFamily must not change the package globals, the registry's
 // stored copies, or any later read through those same accessors.
 func TestBuiltinDescriptorAccessorsAreTamperIsolated(t *testing.T) {
-	pristine := builtin.Descriptors()
+	pristine := agentdesc.Descriptors()
 	if len(pristine) != 4 {
 		t.Fatalf("Descriptors() length = %d, want 4", len(pristine))
 	}
 
 	r := &agentexec.Registry{}
-	if err := builtin.Register(r); err != nil {
+	if err := agentdesc.Register(r); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 
 	// Tamper every descriptor handed out by Descriptors.
-	fromDescriptors := builtin.Descriptors()
+	fromDescriptors := agentdesc.Descriptors()
 	for i := range fromDescriptors {
 		tamperNested(&fromDescriptors[i])
 	}
@@ -89,7 +89,7 @@ func TestBuiltinDescriptorAccessorsAreTamperIsolated(t *testing.T) {
 	}
 
 	// All three read paths must still return the pristine canonical values.
-	if again := builtin.Descriptors(); !reflect.DeepEqual(again, pristine) {
+	if again := agentdesc.Descriptors(); !reflect.DeepEqual(again, pristine) {
 		t.Errorf("Descriptors() changed after caller tampering:\n got %+v\nwant %+v", again, pristine)
 	}
 	for _, want := range pristine {
