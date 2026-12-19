@@ -117,30 +117,8 @@ type repositoryAddDurableMeta struct {
 	Binding RepositoryBinding `json:"binding"`
 }
 
-func buildRepositoryAddDurable(
-	machine, session, tool string,
-	in repositorySaveRequest,
-	binding RepositoryBinding,
-	card proto.Interaction,
-	replacement, denied, unanswered string,
-) *approvalops.Durable {
-	rawArgs, err := json.Marshal(in)
-	if err != nil {
-		return nil
-	}
-	d, err := approvalops.NewDurable(approvalops.FamilyRepositoryAdd, tool, rawArgs)
-	if err != nil {
-		return nil
-	}
-	d, err = d.WithMeta(repositoryAddDurableMeta{Binding: binding})
-	if err != nil {
-		return nil
-	}
-	d = d.WithOrigin(machine, session).
-		WithPolicy(card.DecisionClass, card.Private, false).
-		WithOccurrence(card.ID, card.CreatedAt, card.ExpiresAt).
-		WithOutcomeText(replacement, denied, unanswered)
-	return &d
+func buildRepositoryAddDurable(machine, session, tool string, in repositorySaveRequest, binding RepositoryBinding, card proto.Interaction, replacement, denied, unanswered string) *approvalops.Durable {
+	return approvaldurable.BuildRepositoryAddDurable(machine, session, tool, in, binding, card, replacement, denied, unanswered)
 }
 
 type messageSendInput struct {
@@ -240,16 +218,7 @@ func (s *Service) discardDurableMessageSend(ctx context.Context, d approvalops.D
 }
 
 func (s *Service) recordMessageSendDecline(ctx context.Context, machine, session, cardID string, in messageSendInput, meta messageSendDurableMeta) {
-	if !meta.PlainBotGroupRequest || meta.NeedsPrivacyReview {
-		return
-	}
-	reset := map[string]bool{in.Target: true}
-	for _, opt := range meta.PrepOptions {
-		if opt.Connector == "larkcli" && validMessageChat(opt.DispatchTarget) && opt.DispatchTarget == in.Target {
-			reset[opt.DispatchTarget] = true
-		}
-	}
-	for target := range reset {
+	for _, target := range approvaldurable.MessageSendDeclineTargets(meta.PlainBotGroupRequest, meta.NeedsPrivacyReview, in.Target, meta.PrepOptions, validMessageChat) {
 		s.ownerMessageSendDecided(ctx, machine, session, "larkcli", target, meta.Scenario, "bot", false, cardID)
 	}
 }

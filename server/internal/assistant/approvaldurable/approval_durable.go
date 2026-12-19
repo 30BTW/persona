@@ -224,6 +224,7 @@ func (c *Component) Claim(ctx context.Context, ix proto.Interaction, d *approval
 
 // Finish ends card ix's durable row in state (a db.PreparedApproval* state); a failed write is only logged.
 func (c *Component) Finish(ctx context.Context, ix proto.Interaction, d *approvalops.Durable, state string) {
+	c.ClearCardNotice(ix.ID, ix.CreatedAt)
 	if d == nil {
 		return
 	}
@@ -241,6 +242,7 @@ func (c *Component) Finish(ctx context.Context, ix proto.Interaction, d *approva
 // FinishExpired ends the durable row of card ix, which the restart's sweep cancelled, if it still waits: expired when
 // its deadline passed, cancelled otherwise.
 func (c *Component) FinishExpired(ctx context.Context, ix proto.Interaction) {
+	c.ClearCardNotice(ix.ID, ix.CreatedAt)
 	st, ok := c.host.Store().(preparedApprovalStore)
 	if !ok {
 		return
@@ -538,6 +540,7 @@ func (c *Component) RestoreLocked(stored proto.Interaction, snap RestoreSnapshot
 // FinalizeUnrestored reconciles a durable card that could not be restored
 // (expired while down, unsupported version, or already terminal in prepared_approvals).
 func (c *Component) FinalizeUnrestored(ctx context.Context, ix proto.Interaction, snap RestoreSnapshot, state string) {
+	c.ClearCardNotice(ix.ID, ix.CreatedAt)
 	if state == db.PreparedApprovalExecuting {
 		c.ReconcileInterrupted(ctx)
 		return

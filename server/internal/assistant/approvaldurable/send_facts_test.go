@@ -244,13 +244,21 @@ func (s *sendFactMemStore) QuerySendFacts(_ context.Context, q db.SendFactQuery)
 				if f.Thread != "" && fact.Thread() != f.Thread {
 					continue
 				}
-				if acct != "" {
+				targetAcct := strings.TrimSpace(f.AccountScope)
+				if targetAcct == "" {
+					targetAcct = acct
+				}
+				if targetAcct != "" {
 					rowAcct := fact.AccountScope()
-					if f.AllowDefaultAccount && acct != "default" {
-						if rowAcct != acct && rowAcct != "" && rowAcct != "default" {
+					if f.AllowDefaultAccount {
+						if targetAcct == "default" {
+							if rowAcct != "" && rowAcct != "default" {
+								continue
+							}
+						} else if rowAcct != targetAcct && rowAcct != "" && rowAcct != "default" {
 							continue
 						}
-					} else if rowAcct != acct {
+					} else if rowAcct != targetAcct {
 						continue
 					}
 				}
@@ -264,6 +272,15 @@ func (s *sendFactMemStore) QuerySendFacts(_ context.Context, q db.SendFactQuery)
 			continue
 		}
 		out = append(out, r)
+	}
+	if q.NewestFirst {
+		slices.Reverse(out)
+		if q.Limit > 0 && len(out) > q.Limit {
+			out = out[:q.Limit]
+		}
+		slices.Reverse(out)
+	} else if q.Limit > 0 && len(out) > q.Limit {
+		out = out[:q.Limit]
 	}
 	return out, nil
 }
@@ -341,6 +358,30 @@ func (s *sendFactMemStore) ExpandOutboundTargetAliases(_ context.Context, accoun
 		} else if e.Right == endpoint && !slices.Contains(out, e.Left) {
 			out = append(out, e.Left)
 		}
+	}
+	return out, nil
+}
+
+func (s *sendFactMemStore) ExpandOutboundTargetAliasesForDefaultAccount(_ context.Context, kind connectorwire.TargetKind, connector, target, thread string) ([]db.OutboundTargetAlias, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !kind.Valid() || strings.TrimSpace(connector) == "" || strings.TrimSpace(target) == "" {
+		return nil, db.ErrInvalidTargetAlias
+	}
+	endpoint := db.OutboundTargetAliasEndpoint{Connector: connector, Target: target, Thread: thread}
+	var out []db.OutboundTargetAlias
+	distinct := map[string]bool{}
+	for _, e := range s.aliases {
+		if e.AccountScope == "" || e.AccountScope == "default" || e.Kind != kind || e.Status != connectorwire.AliasStatusActive {
+			continue
+		}
+		if e.Left == endpoint || e.Right == endpoint {
+			distinct[e.AccountScope] = true
+			out = append(out, e)
+		}
+	}
+	if len(distinct) != 1 {
+		return nil, nil
 	}
 	return out, nil
 }

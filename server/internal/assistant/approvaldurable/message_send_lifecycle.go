@@ -922,6 +922,7 @@ func (c *Component) WithdrawMessageSend(
 				}
 				return c.ClassifyEndedMessageSend(ctx, id, rowPtr, rec, time.Now().UTC())
 			}
+			c.ClearCardNotice(id, ix.CreatedAt)
 			if commit != nil {
 				commit()
 			}

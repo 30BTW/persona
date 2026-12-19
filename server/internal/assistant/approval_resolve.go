@@ -358,6 +358,7 @@ func (s *Service) finishPrepared(p *pending, status string) error {
 	if a.op.Discard != nil {
 		go a.op.Discard(context.Background(), journalStatus)
 	}
+	s.approvalDurable().ClearCardNotice(p.ix.ID, p.ix.CreatedAt)
 	if a.durable != nil {
 		s.approvalDurable().Finish(context.Background(), p.ix, a.durable, approvaldurable.TerminalState(journalStatus))
 	}

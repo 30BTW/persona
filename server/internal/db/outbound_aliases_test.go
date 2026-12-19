@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -560,5 +561,86 @@ func TestOutboundTargetAliasesInvariantsCollateCQuarantineAndQuerySendFacts(t *t
 	})
 	if err != nil || !isConfRes || stRes != connectorwire.AliasStatusConflicted {
 		t.Fatalf("quarantined edge resurrected: (%q, %v, %v)", stRes, isConfRes, err)
+	}
+}
+
+func TestOutboundTargetAliasesDefaultAccountSymmetricAndNewestFirstPostgres(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+
+	// 1. Symmetric default-account lookup returns active edge when a SINGLE unambiguous non-default account owns it.
+	epLark1 := OutboundTargetAliasEndpoint{Connector: "lark", Target: "feed_sym_1"}
+	epCLI := OutboundTargetAliasEndpoint{Connector: "larkcli", Target: "oc_sym_1"}
+	if _, _, err := d.UpsertOutboundTargetAlias(ctx, OutboundTargetAlias{
+		AccountScope:   "1",
+		Kind:           connectorwire.TargetKindGroup,
+		Left:           epLark1,
+		Right:          epCLI,
+		EvidenceSource: connectorwire.AliasEvidencePrepareCanonical,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	symRows, err := d.ExpandOutboundTargetAliasesForDefaultAccount(ctx, connectorwire.TargetKindGroup, "larkcli", "oc_sym_1", "")
+	if err != nil || len(symRows) != 1 || symRows[0].AccountScope != "1" {
+		t.Fatalf("unambiguous default-account expansion = %+v (err=%v), want 1 row for acct 1", symRows, err)
+	}
+
+	// 2. When a SECOND distinct non-default account also claims (larkcli, oc_sym_1), expansion MUST fail closed!
+	epLark2 := OutboundTargetAliasEndpoint{Connector: "lark", Target: "feed_sym_2"}
+	if _, _, err := d.UpsertOutboundTargetAlias(ctx, OutboundTargetAlias{
+		AccountScope:   "2",
+		Kind:           connectorwire.TargetKindGroup,
+		Left:           epLark2,
+		Right:          epCLI,
+		EvidenceSource: connectorwire.AliasEvidencePrepareCanonical,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ambigRows, err := d.ExpandOutboundTargetAliasesForDefaultAccount(ctx, connectorwire.TargetKindGroup, "larkcli", "oc_sym_1", "")
+	if err != nil || len(ambigRows) != 0 {
+		t.Fatalf("ambiguous multi-account expansion must fail closed: got %+v (err=%v)", ambigRows, err)
+	}
+
+	// 3. NewestFirst returns the true newest N rows (#56..#60) in ascending chronological order,
+	// and AllowDefaultAccount with AccountScope="default" matches both "" (omitted) and "default"!
+	baseAt := time.Now().UTC().Add(-time.Hour)
+	var ids []int64
+	for i := 1; i <= 60; i++ {
+		tgt := `{"chat":"oc_busy","target_kind":"group","account_scope":"default"}`
+		if i == 60 {
+			tgt = `{"chat":"oc_busy","target_kind":"group"}` // omitted account_scope
+		}
+		id, err := d.RecordSentAsUser(ctx, SentAsUser{
+			At:         baseAt.Add(time.Duration(i) * time.Second),
+			Connector:  "larkcli",
+			Action:     "message_send",
+			Target:     json.RawMessage(tgt),
+			Text:       fmt.Sprintf("msg %d", i),
+			LetThrough: json.RawMessage(`{"outcome":"pending"}`),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := d.SetSentAsUserSettlementSeq(ctx, id, string(connectorwire.SendFactOutcomeSent), fmt.Sprintf("om_busy_%d", i), "", nil); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	newest5, err := d.QuerySendFacts(ctx, SendFactQuery{
+		AccountScope:  "default",
+		TargetKind:    connectorwire.TargetKindGroup,
+		DeliveredOnly: true,
+		NewestFirst:   true,
+		Limit:         5,
+		Targets:       []SendFactTargetFilter{{Connector: "larkcli", Target: "oc_busy", AllowDefaultAccount: true}},
+	})
+	if err != nil || len(newest5) != 5 {
+		t.Fatalf("NewestFirst(5) = len %d (err=%v), want 5", len(newest5), err)
+	}
+	for i := range 5 {
+		wantID := ids[55+i]
+		if newest5[i].ID != wantID {
+			t.Fatalf("NewestFirst(5)[%d].ID = %d, want %d (row #%d)", i, newest5[i].ID, wantID, 56+i)
+		}
 	}
 }
