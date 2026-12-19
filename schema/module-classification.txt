@@ -1026,6 +1026,7 @@ go server/internal/streams core
 go server/internal/subscriptions core
 go server/internal/subscriptionsui core
 go server/internal/supervise core
+go server/internal/supervise/liveness core
 go server/internal/sysmon core
 go server/internal/taskworkspace core
 go server/internal/taskworkspace/local core
