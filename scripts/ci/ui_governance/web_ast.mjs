@@ -888,6 +888,30 @@ function discover(source, imports, line, offers, config, facts = {}) {
   }
   // A mode can bypass its placement without mounting a control. Compare only display inputs,
   // leaving transcript data, the body, styles and labels out of the signature.
+  //
+  // The fold projection converged onto one derived `foldBackground` model
+  // (`assistant.main_background_folded`, #35466); the legacy leader-timeline and routine-relay
+  // option vocabulary is being retired. The guard therefore keeps the *semantic* contract rather
+  // than the old exact statement/option spelling: a retired option may be removed (a base-only
+  // identity), but its value may not be hard-coded and it may not be introduced into a host that
+  // never owned it. The core fold decision stays derived and can never become a literal.
+  function foldClass(node) {
+    const value = unwrap(node);
+    if (!value) return "absent";
+    if ([ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword,
+         ts.SyntaxKind.NumericLiteral, ts.SyntaxKind.StringLiteral, ts.SyntaxKind.NoSubstitutionTemplateLiteral]
+        .includes(value.kind)) return "literal";
+    return "derived";
+  }
+  // Value of an object-literal property; a shorthand `{ key }` resolves to the same-name reference.
+  function objectPropertyValue(expression, name) {
+    const object = unwrap(expression);
+    if (!object || !ts.isObjectLiteralExpression(object)) return undefined;
+    const property = object.properties.find(p =>
+      (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && ref(p.name) === name);
+    if (!property) return undefined;
+    return property.initializer ?? property.name;
+  }
   function displayMode(node) {
     const name = ts.isCallExpression(node) ? ref(node.expression) : "";
     const owner = ts.findAncestor(node, p => functionNode(p) && Object.hasOwn(displays, ref(p.name)));
@@ -895,17 +919,47 @@ function discover(source, imports, line, offers, config, facts = {}) {
     const host = ref(owner.name);
     if (name === "chatLines" || name === "projectChatLines") {
       const options = unwrap(node.arguments[1]);
-      const inputs = options && ts.isObjectLiteralExpression(options)
-        ? options.properties.filter(p => ts.isSpreadAssignment(p) ||
-            /^(background|main|leaderTimelineMode|foldRoutineRelayReplies|pushGrading)$/.test(ref(p.name))).map(compact)
-        : options ? [compact(options)] : [];
-      add(node, "display mode", {}, inputs.join(",") || "legacy", "", host);
-    } else if (/^(projectMessageDisplayMode|useMessageDisplayMode|projectMessageProcessBlocks|useMessageProcessBlocks|showsTurnUsage)$/.test(name)) {
-      // Include the consuming expression so adding an override beside a retained call also fails.
+      if (options && ts.isObjectLiteralExpression(options)) {
+        // One identity per option. Removing a retired option drops only that base-only identity
+        // (allowed); changing its value or adding it to another host adds a head identity (fails).
+        const props = options.properties.filter(p => ts.isSpreadAssignment(p) ||
+          /^(background|main|leaderTimelineMode|foldRoutineRelayReplies|pushGrading)$/.test(ref(p.name)));
+        if (props.length) {
+          for (const prop of props) add(node, "display mode", {}, compact(prop), "", host);
+        } else {
+          add(node, "display mode", {}, "legacy", "", host);
+        }
+      } else if (options) {
+        add(node, "display mode", {}, compact(options), "", host);
+      } else {
+        add(node, "display mode", {}, "legacy", "", host);
+      }
+    } else if (/^(projectMessageProcessBlocks|useMessageProcessBlocks|showsTurnUsage)$/.test(name)) {
+      // Stable placement gates keep their exact call text, including an added override wrapper.
       filters.push(host + ":" + compact(ts.isBinaryExpression(node.parent) ? node.parent : node));
-    } else if (/^(projectMessageDisplayMode|projectTurnDisplay|showsTurnUsage)$/.test(host) &&
-               (ts.isVariableDeclaration(node) || ts.isReturnStatement(node))) {
-      filters.push(host + ":" + compact(node));
+    } else if (/^(projectMessageDisplayMode|useMessageDisplayMode)$/.test(name)) {
+      // The projection chain's arguments evolve with the fold convergence, so pin presence and call
+      // shape only. Argument simplification keeps these tokens; deleting the call or wrapping it in
+      // `override || projection(...)` loses the direct token and fails.
+      filters.push(host + ":projection-call:" + name);
+      filters.push(host + ":projection-" + (branch(node.parent) ? "override" : "direct") + ":" + name);
+    } else if ((ts.isVariableDeclaration(node) || ts.isReturnStatement(node))) {
+      if (host === "showsTurnUsage") {
+        // The turn-usage gate is stable: pin its exact declaration and return.
+        filters.push(host + ":" + compact(node));
+      } else if (host === "projectMessageDisplayMode") {
+        if (ts.isVariableDeclaration(node) && ref(node.name) === "foldBackground") {
+          filters.push(host + ":foldBackground=" + foldClass(node.initializer));
+        } else if (ts.isReturnStatement(node) &&
+                   objectPropertyValue(node.expression, "foldBackground") !== undefined) {
+          filters.push(host + ":returns-foldBackground");
+        }
+      } else if (host === "projectTurnDisplay" && ts.isReturnStatement(node)) {
+        // `fullFold` is the projected fold decision. It must stay derived; replacing its value with
+        // a literal loses the derived token. Read from the return so inline and hoisted forms match.
+        const fullFold = objectPropertyValue(node.expression, "fullFold");
+        if (fullFold !== undefined) filters.push(host + ":fullFold=" + foldClass(fullFold));
+      }
     }
   }
   // Optional entries can acquire stricter gates. Required controls must keep their reachability
