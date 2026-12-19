@@ -154,6 +154,8 @@ type sessionState struct {
 	// window's readback. They survive partial creation/restarts and must be confirmed before its first message.
 	DesktopPendingModel  string `json:"desktop_pending_model,omitempty"`
 	DesktopPendingEffort string `json:"desktop_pending_effort,omitempty"`
+	// Only a failed seed RPC can authorize retrying a write on an empty queue-only thread.
+	DesktopSeedRetry bool `json:"desktop_seed_retry,omitempty"`
 	// Tasks: the assistant conversation's background tasks and monitors running right now (node/assistant.go).
 	Tasks []string `json:"tasks,omitempty"`
 	// Compaction: the latest reported manual or idle compaction (assistant_compact.go).

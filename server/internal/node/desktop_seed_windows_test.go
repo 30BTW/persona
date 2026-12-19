@@ -69,6 +69,14 @@ func init() {
 		if !request {
 			continue
 		}
+		if path := os.Getenv("PERSONA_TEST_SEED_TRACE"); path != "" {
+			f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+			if err != nil {
+				os.Exit(10)
+			}
+			fmt.Fprintln(f, call["method"])
+			f.Close()
+		}
 		result := any(map[string]any{})
 		switch call["method"] {
 		case "project/list":
@@ -101,6 +109,38 @@ func init() {
 			result = map[string]any{"thread": map[string]any{"id": desktopSeedThread}}
 		case "thread/name/set":
 			writeRecord()
+			if os.Getenv("PERSONA_TEST_FAIL_NAME") != "" {
+				fmt.Printf(`{"id":%v,"error":{"code":-32600,"message":"name unavailable"}}`+"\n", id)
+				continue
+			}
+		case "thread/read", "thread/resume", "thread/settings/update", "thread/queue/list", "thread/queue/add":
+			params := call["params"].(map[string]any)
+			if mode != "codex-models" || params["threadId"] != desktopSeedThread {
+				os.Exit(11)
+			}
+			switch call["method"] {
+			case "thread/read", "thread/resume":
+				turns := []any{}
+				if os.Getenv("PERSONA_TEST_HAS_TURN") != "" {
+					turns = append(turns, map[string]any{"id": "existing"})
+				}
+				result = map[string]any{"thread": map[string]any{"id": desktopSeedThread, "originator": codexAppClient, "turns": turns}}
+			case "thread/settings/update":
+				if params["model"] != "gpt-x" || params["effort"] != "low" {
+					os.Exit(12)
+				}
+				if os.Getenv("PERSONA_TEST_FAIL_UPDATE") != "" {
+					fmt.Printf(`{"id":%v,"error":{"code":-32600,"message":"settings unavailable"}}`+"\n", id)
+					continue
+				}
+			case "thread/queue/list":
+				result = map[string]any{"data": []any{}}
+				if os.Getenv("PERSONA_TEST_HAS_QUEUE") != "" {
+					result = map[string]any{"data": []any{map[string]any{"id": "pending"}}}
+				}
+			case "thread/queue/add":
+				result = map[string]any{"queuedSubmission": map[string]any{"id": "queued", "clientUserMessageId": params["clientUserMessageId"]}}
+			}
 		case "initialize":
 		default:
 			os.Exit(5) // a turn or resume here is a regression

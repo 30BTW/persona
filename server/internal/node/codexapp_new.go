@@ -197,8 +197,10 @@ func (n *Node) newCodexAppChat(ctx context.Context, p runtimeStartParams, nameHi
 		}
 	}
 	var thread string
+	var seedRetry bool
 	if winQueue && (model != "" || effort != "") {
 		thread, err = seedCodexAppWithSettings(ctx, cli, home, dir, title, projectID, model, effort)
+		seedRetry = err != nil
 		if err == nil {
 			err = verifyCodexSeedSettings(ctx, home, thread, model, effort)
 		}
@@ -221,6 +223,7 @@ func (n *Node) newCodexAppChat(ctx context.Context, p runtimeStartParams, nameHi
 	initial := sessionState{Launcher: codexAppLauncher, Cwd: dir, StartedAt: s.UpdatedAt}
 	if !winQueue || err != nil {
 		initial.DesktopPendingModel, initial.DesktopPendingEffort = model, effort
+		initial.DesktopSeedRetry = seedRetry
 	}
 	n.state.put(s.SessionID, initial)
 	if backend != nil {
@@ -292,7 +295,15 @@ func (n *Node) finishCreatedCodexAppSettings(ctx context.Context, id string, src
 	if model == "" && effort == "" {
 		return nil
 	}
-	if err := n.setCodexDesktopSettings(ctx, id, src, model, effort); err != nil {
+	if runtime.GOOS == "windows" && !codexDesktopBusAvailable(src.home) {
+		cli := codexDesktopQueueCLI(src.home)
+		if cli == "" {
+			return codexDesktopUnavailable(ctx)
+		}
+		if err := n.recoverCodexSeed(ctx, id, cli, src, state); err != nil {
+			return err
+		}
+	} else if err := n.setCodexDesktopSettings(ctx, id, src, model, effort); err != nil {
 		return err
 	}
 	n.state.update(id, func(cur *sessionState) bool {
@@ -300,6 +311,7 @@ func (n *Node) finishCreatedCodexAppSettings(ctx context.Context, id string, src
 			return false
 		}
 		cur.DesktopPendingModel, cur.DesktopPendingEffort = "", ""
+		cur.DesktopSeedRetry = false
 		return true
 	})
 	return nil
@@ -347,6 +359,9 @@ func verifyCodexSeedSettings(ctx context.Context, home, thread, model, effort st
 func seedCodexAppWithSettings(ctx context.Context, cli, home, dir, title, projectID, model, effort string) (string, error) {
 	thread := ""
 	err := withCodexAppServer(ctx, cli, home, dir, func(call codexAppCall) error {
+		if err := checkCodexSeedEffort(ctx, call, model, effort); err != nil {
+			return err
+		}
 		params := map[string]any{"cwd": dir}
 		projects, err := listCodexDesktopProjects(call)
 		if err != nil {
@@ -380,19 +395,17 @@ func seedCodexAppWithSettings(ctx context.Context, cli, home, dir, title, projec
 		}
 		thread = started.Thread.ID
 		if err := call("thread/name/set", map[string]any{"threadId": thread, "name": title}, nil); err != nil {
+			if model != "" || effort != "" {
+				// Naming normally materializes a new thread. Ask for its history
+				// before this server exits so a retry can still find it.
+				_ = call("thread/read", map[string]any{"threadId": thread, "includeTurns": true}, nil)
+			}
 			return err
 		}
 		if model == "" && effort == "" {
 			return nil
 		}
-		settings := map[string]any{"threadId": thread}
-		if model != "" {
-			settings["model"] = model
-		}
-		if effort != "" {
-			settings["effort"] = effort
-		}
-		return call("thread/settings/update", settings, nil)
+		return updateCodexSeed(call, thread, model, effort)
 	})
 	return thread, err
 }
