@@ -125,6 +125,7 @@ import { i18n } from '@kit.LocalizationKit';
 import { DemoRepository } from './DemoRepository';
 import { NavigationContext } from './NavigationContext';
 import { utf8Bytes } from '../core/TranscriptCache';
+import { feedMemoryCacheFor, purgeFeedMemoryCacheForHub } from '../core/FeedCacheSync';
 import { decodeSessionSnapshot, sanitizeSnapshotSidebarConfig } from '../core/SessionSnapshot';
 import type { OutboxTargetIdPair } from './ChatDraftStore';
 import { ChatDraftStore, ChatDraft, ChatOutboxEntry, DraftForwardImage, draftForwardRows } from './ChatDraftStore';
@@ -3151,6 +3152,10 @@ export class ClientModel {
     const forgettingRecordings = this.context ? KnowledgeRecording.forgetProfile(id, this.context) : Promise.resolve();
     const forgettingLook = deviceLook.forgetHub(id, profile.hubId || id);
     // Retire writes before awaiting credential removal so late callbacks cannot recreate cached content.
+    purgeFeedMemoryCacheForHub(this.local as Object, id);
+    if (profile.hubId && profile.hubId !== id && !sharedHubElsewhere) {
+      purgeFeedMemoryCacheForHub(this.local as Object, profile.hubId);
+    }
     const purging = this.local.purgeHub(id);
     const purgingArchive = this.archiveStore.purgeHub(id);
     const purgingDistinctHubArchive = profile.hubId && profile.hubId !== id && !sharedHubElsewhere
@@ -3475,8 +3480,12 @@ export class ClientModel {
           }
         }
         if (type === 'inbox') this.inboxRead.change++;
-        if (type === 'todo') this.todoRead.change++;
-        this.queueRefresh(['session','sessions','sessions_delta','session_delta','machines','managers','todo','inbox'].includes(type));
+        if (type === 'todo' || type === 'todos' || type === 'task' || type === 'tasks') {
+          this.todoRead.change++;
+          this.repository?.invalidateInFlightGets?.('/api/v1/todos');
+          this.repository?.invalidateInFlightGets?.('/api/v1/tasks');
+        }
+        this.queueRefresh(['session','sessions','sessions_delta','session_delta','machines','managers','todo','todos','task','tasks','inbox'].includes(type));
       }
     } catch (_) { this.error = 'failed'; }
   }
@@ -6310,7 +6319,8 @@ export class ClientModel {
   private async restoreCachedTranscript(row: ResourceRow): Promise<void> {
     const generation = this.generation, scope = this.scope(), target = this.target(row), selection = this.selectionGeneration;
     try {
-      const saved = await this.local.get('transcript:' + target);
+      const memCached = feedMemoryCacheFor(this.local as Object).get(target);
+      const saved = memCached ? memCached : await this.local.get('transcript:' + target);
       if (!saved || !this.owns(generation, scope) || selection !== this.selectionGeneration || target !== this.target() || this.transcript) return;
       const reducer = new TranscriptReducer(); reducer.restore(JSON.parse(saved) as TranscriptSnapshot);
       this.publishTranscript(reducer.items, false, reducer.hasMore === false); this.hasMoreMessages = false;
@@ -8839,6 +8849,7 @@ export class ClientModel {
     await this.localAiBridge.purgeHub('demo').catch(() => {});
     await this.confidentialVault?.remove('demo').catch(() => {});
     this.offlineOutbox.forgetHub('demo');
+    purgeFeedMemoryCacheForHub(this.local as Object, 'demo');
     await this.local.purgeHub('demo').catch(() => {});
     if (this.demo || this.profile.id === 'demo') {
       this.offlineQueueItems = [];

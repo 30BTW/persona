@@ -230,7 +230,10 @@ export class DemoRepository extends HubRepository {
     'engine_switch',
     'code_intelligence',
     'tasks_contracts_v1',
-    'tasks_write_routes_v1'
+    'tasks_write_routes_v1',
+    'tasks_summary_v2',
+    'tasks_write_ack_v2',
+    'tasks_rounds_v1'
   ];
   private sessionsData: DemoRecord[] = [];
   private conversationsData: DemoRecord[] = [];
@@ -2446,7 +2449,6 @@ export class DemoRepository extends HubRepository {
           'owner_reply_approval_phrases',
           'delivery_gate',
           'github_auth_status',
-          'todos_v2',
           'timeline_highlights',
           'tasks_kernel',
           'intelligent_ui_v1',
@@ -2480,7 +2482,6 @@ export class DemoRepository extends HubRepository {
           this.ownerReplyApprovalPhrases.slice(),
           this.demoDeliveryGate,
           demoRecord(['state', 'reason'], ['missing', 'GitHub connector not signed in']),
-          true,
           this.timelineHighlightsFlag,
           true,
           this.intelligentUIV1Flag,
@@ -3994,6 +3995,7 @@ export class DemoRepository extends HubRepository {
     let source = '';
     let sourceLabel = '';
     let sourceDetail = '';
+    let kinds: string[] = [];
     let senders: string[] = [];
     let keywords: string[] = [];
     let onMatch = 'notify';
@@ -4011,7 +4013,7 @@ export class DemoRepository extends HubRepository {
       keywords = ['billing']; onMatch = 'wake'; instruction = w['do']; oneShot = false; triggerCount = 1;
     } else if (wid === 'watch_mock_pr') {
       title = w['t3']; source = 'github'; sourceLabel = w['github']; sourceDetail = 'example/weather-app · PR #42';
-      onMatch = 'notify'; oneShot = true; triggerCount = 1;
+      kinds = ['review_comment', 'ci_failed']; onMatch = 'notify'; oneShot = true; triggerCount = 1;
     } else {
       title = w['t4']; source = 'subscription'; sourceLabel = w['sub']; sourceDetail = 'feeds.example.com';
       keywords = ['Tokyo']; onMatch = 'notify'; oneShot = false; triggerCount = 0;
@@ -4019,6 +4021,7 @@ export class DemoRepository extends HubRepository {
     }
 
     const parts: string[] = [sourceLabel];
+    if (kinds.length > 0) parts.push((lang === 'zh-Hans' ? '事件类型：{value}' : lang === 'ja' ? 'イベント種別：{value}' : 'Types: {value}').replace('{value}', kinds.join(', ')));
     if (senders.length > 0) parts.push(w['from'].replace('{value}', senders.join(', ')));
     if (keywords.length > 0) parts.push(w['kw'].replace('{value}', keywords.join(', ')));
     if (parts.length === 1) parts.push(lang === 'zh-Hans' ? '有新动态时' : lang === 'ja' ? '新しい更新があったとき' : 'Any new update');
@@ -4033,6 +4036,7 @@ export class DemoRepository extends HubRepository {
       onMatch, w[onMatch], oneShot, w[oneShot ? 'once' : 'standing'],
       status, w[status] || status, triggerCount, createdAt, updatedAt
     ];
+    if (kinds.length > 0) { keys.push('kinds'); values.push(kinds); }
     if (senders.length > 0) { keys.push('senders'); values.push(senders); }
     if (keywords.length > 0) { keys.push('keywords'); values.push(keywords); }
     if (instruction) { keys.push('instruction'); values.push(instruction); }
@@ -4543,8 +4547,8 @@ export class DemoRepository extends HubRepository {
 
   managerRecord(name: string): DemoRecord {
     return demoRecord(
-      ['id', 'name', 'default', 'online', 'capabilities_catalog_v1', 'tasks_contracts_v1', 'tasks_write_routes_v1', 'module_features'],
-      [DEMO_MANAGER, name, true, true, true, true, true, ['modules', 'module.personal-todos']]
+      ['id', 'name', 'default', 'online', 'capabilities_catalog_v1', 'tasks_contracts_v1', 'tasks_write_routes_v1', 'tasks_summary_v2', 'tasks_write_ack_v2', 'tasks_rounds_v1', 'module_features'],
+      [DEMO_MANAGER, name, true, true, true, true, true, true, true, true, ['modules', 'module.personal-todos']]
     );
   }
 
@@ -7452,6 +7456,19 @@ export class DemoRepository extends HubRepository {
         if (Wire.text(waitObj, 'kind')) rec['wait'] = cloneRecord(waitObj);
         const pipelineSummary = this.demoTaskPipelineSummary(Wire.text(row, 'id'));
         if (pipelineSummary) rec['role_pipeline'] = pipelineSummary;
+        const createdAt = Wire.text(row, 'created_at');
+        if (createdAt) rec['created_at'] = createdAt;
+        const doneAt = Wire.text(row, 'done_at');
+        if (doneAt) rec['done_at'] = doneAt;
+        const cancelledAt = Wire.text(row, 'cancelled_at') || (phase === 'cancelled' ? doneAt : '');
+        if (cancelledAt) rec['cancelled_at'] = cancelledAt;
+        const dueAt = Wire.text(row, 'due_at');
+        if (dueAt) rec['due_at'] = dueAt;
+        const project = Wire.text(row, 'project');
+        if (project) rec['project'] = project;
+        const priority = Wire.text(row, 'priority');
+        if (priority) rec['priority'] = priority;
+        if (Wire.bool(row, 'quiet')) rec['quiet'] = true;
         return rec;
       });
       let openCount = 0;
@@ -7531,6 +7548,9 @@ export class DemoRepository extends HubRepository {
     if (parts.length === 2 && method === 'DELETE') {
       this.todosData = this.todosData.filter((row: DemoRecord) => Wire.text(row, 'id') !== id);
       return demoRecord(['ok'], [true]);
+    }
+    if (parts.length === 3 && parts[2] === 'rounds' && method === 'GET') {
+      return demoRecord(['rounds', 'more'], [[], false]);
     }
     if (parts.length === 3 && parts[2] === 'quiet' && method === 'PUT') {
       const updated = cloneRecord(todo);
