@@ -3304,6 +3304,40 @@ its own lazy chunk, so the first screen carries none of it. The page measures it
   `{"enabled": false}` stops the measuring and the sending; the manager records only the listed names, each within
   its range, and only from the user's own full devices.
 
+### Operations and traces
+
+While the hello's `features` also has `telemetry_rum`, `lib/error-reports-start.ts` loads `lib/rum/`, another lazy
+chunk, and stops it (taking its `fetch` wrapper off) when a hello no longer says it. It follows what the user does as
+spans and sends them as `spans` in the same `POST /api/v1/telemetry/web`, at most 30 a request.
+
+- **Page views**: the page's type from its route (`lib/rum/names.ts` `pageType`): the route's name, a chat's view, a
+  settings category, a built-in module's id. Never an id; any extension's page is `extension`.
+- **Operations**: one starts at an input (a pointer, Enter, Space or Escape, a scroll) or at a route change with no
+  input. Its name, strongest first: the control's `data-testid` in `OP_BY_TESTID`, its first request in
+  `OP_BY_REQUEST`, the route change it caused (`chat.switch`, `nav`), the control's region and action from its role
+  and landmark (`sidebar.expand`, `main.toggle`), any other request (`ui.request`). An input none of these name is not
+  an operation. It ends once its requests are back, what it waits for has come (a send's receipt or echo, a switched
+  chat's items) and the page has painted after that. Its stages are millisecond offsets (`t.first_paint`,
+  `t.response`, `t.processing`, `t.echo`, `t.data`, `t.rendered`); a send's reply is its own operation, `chat.reply`,
+  from the hub's receipt to the first token painted, so feedback and execution stay apart.
+- **Frames**: the intervals between frames during an operation (an approximate frame rate and dropped frames), and
+  each long animation frame of 50 ms or more with its longest script's chunk, the chunk's file hash, its function
+  name and character position. Any script but the app's own chunks is `other`, with nothing more; a frame's
+  `invoker`, which names elements, never leaves.
+- **Trace context**: a same-origin request under `/api/v1/` made during a sampled operation carries `traceparent`
+  (W3C, version `00`) and `X-Client-Request-Id`, both naming the request's span; a header the caller set stays. The
+  page's own reports carry neither.
+- **Sampling**: the manager's reply says `trace_ratio`, the ratio of the Persona server's own trace sampler; each
+  operation and page view is sampled at it. The page asks with an empty `spans` as it starts, and samples nothing
+  before the answer.
+- **Error reports** get a `ui.op` breadcrumb per operation (`<name> <status>`) and, while one runs, the tags `op` and,
+  when sampled, `trace` (the trace id's first 16 characters).
+- **Never collected**: input or draft text, element text, labels, titles and class names, URL queries, fragments and
+  ids, names of conversations, Agents, machines and workspaces, extension ids, the variable part of a `data-testid`,
+  request and response bodies. No session replay or DOM capture.
+- **Sending**: every 10 seconds, at once when 30 are waiting, and with `keepalive` as the page is hidden; in memory
+  only, at most 300 waiting and 300 sent a minute, never retried.
+
 ## On computers
 
 On a Mac, Windows or Linux computer, the hub-hosted web UI is Persona's interface, in a browser or in the Electron desktop app ([desktop.md](../desktop/desktop.md)).
