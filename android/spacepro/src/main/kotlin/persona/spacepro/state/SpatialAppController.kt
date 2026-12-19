@@ -1,7 +1,9 @@
 package persona.spacepro.state
 
 import android.content.Context
+import android.net.Network
 import android.view.View
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -1809,6 +1811,39 @@ class SpatialAppController(
     // ---- Connection, Pairing, Demo, SSH Tunnel & WebView Auth ----
 
     fun reconnectHub() = connectionCoordinator.reconnectHub()
+    fun onAppForegroundChanged(foreground: Boolean, wake: Boolean) =
+        connectionCoordinator.onAppForegroundChanged(foreground, wake)
+    fun refreshSystemNetwork(lostNetwork: Network? = null) =
+        connectionCoordinator.refreshSystemNetwork(lostNetwork)
+    fun setSystemNetworkCallbackRegistered(registered: Boolean) =
+        connectionCoordinator.setSystemNetworkCallbackRegistered(registered)
+    val isSystemNetworkCallbackRegistered: Boolean
+        get() = connectionCoordinator.isSystemNetworkCallbackRegistered
+    internal var networkSnapshotProviderForTest: persona.spacepro.platform.SpatialNetworkSnapshotProvider
+        get() = connectionCoordinator.networkSnapshotProvider
+        set(value) { connectionCoordinator.networkSnapshotProvider = value }
+    internal var networkRefreshDispatcherForTest: CoroutineDispatcher
+        get() = connectionCoordinator.networkRefreshDispatcher
+        set(value) { connectionCoordinator.networkRefreshDispatcher = value }
+    internal var networkUpdateSinkForTest: ((persona.core.hub.HubNetwork) -> Unit)?
+        get() = connectionCoordinator.networkUpdateSinkForTest
+        set(value) { connectionCoordinator.networkUpdateSinkForTest = value }
+    internal var foregroundUpdateSinkForTest: ((Boolean, Boolean) -> Unit)?
+        get() = connectionCoordinator.foregroundUpdateSinkForTest
+        set(value) { connectionCoordinator.foregroundUpdateSinkForTest = value }
+    internal var activeConnectionIdentityOverrideForTest: (() -> Any?)?
+        get() = connectionCoordinator.activeConnectionIdentityOverrideForTest
+        set(value) { connectionCoordinator.activeConnectionIdentityOverrideForTest = value }
+    internal fun lastKnownNetworkForTest(): persona.core.hub.HubNetwork =
+        connectionCoordinator.lastKnownNetworkForTest()
+    internal fun lastKnownForegroundForTest(): Boolean =
+        connectionCoordinator.lastKnownForegroundForTest()
+    internal fun networkRefreshJobForTest(): kotlinx.coroutines.Job? =
+        connectionCoordinator.networkRefreshJobForTest()
+    internal fun advanceNetworkRefreshSeqForTest(): Long =
+        connectionCoordinator.advanceNetworkRefreshSeqForTest()
+    internal fun advanceLifecycleGenForTest(): Long =
+        connectionCoordinator.advanceLifecycleGenForTest()
     fun refreshLiveSnapshot() = connectionCoordinator.requestLiveSnapshotRefresh()
     fun probeLocalMacHub(endpoint: String = DEFAULT_LOCAL_HUB_URL) = connectionCoordinator.probeLocalMacHub(endpoint)
     fun connectDetectedLocalHub(context: Context) = connectionCoordinator.connectDetectedLocalHub(context)
