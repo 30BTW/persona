@@ -18,6 +18,7 @@ persona.extension.id token
 persona.extension.method route
 persona.extension.outcome enum error|ok
 persona.send.outcome enum failed|ok|unfinished
+persona.send.trace id
 persona.traffic.action token
 persona.traffic.event token
 persona.web.measure enum dom_ready|inp|lcp|load|long_frame|ttfb
@@ -40,6 +41,7 @@ persona.web.timing histogram ms persona.web.measure
 <METHOD> <route>
 message.admission
 message.deliver
+message.execute
 message.prepare
 message.processing
 message.send

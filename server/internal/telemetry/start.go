@@ -60,6 +60,8 @@ type Run struct {
 	inst   *instruments   // nil: metrics off
 	stops  []func(context.Context) error
 	sends  sends // the hub's sends in flight, as spans (sends.go)
+	// requests: each device's traced requests this minute (requests.go)
+	requests requestBudget
 
 	errMu   sync.Mutex
 	errLast time.Time

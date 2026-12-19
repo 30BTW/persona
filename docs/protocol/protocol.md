@@ -160,7 +160,7 @@ The client may send `"replaces":"<this device's previous credential id>"` on `PO
 - Public authentication failures are counted per IPv4 address and per IPv6 /64, and the ban check runs before the database lookup; `429 rate_limited` carries `Retry-After` in seconds. LAN / VPN is not counted. Parameters are in [network configuration](../operations/network.md#hubjson-network-configuration).
 - Services (separate processes such as the assistant) connect to the hub's bus with a different token (`jb_…`), which can only open `GET /api/v1/bus`. See "Bus" below.
 - Requests may send `Accept-Language: zh-Hans|en|ja` (the full list a browser sends is also accepted; the first entry is taken and falls back per [i18n.md](i18n.md)): human-readable text in that response (`error`, status descriptions) uses that language. `code` does not change; clients still branch on `code`. Without it, the user's language is used (see `client_hello.locale` in "Client capabilities and heartbeat").
-- Every response carries `X-Request-Id`. A request may send `X-Client-Request-Id` (4–32 hex characters / `-`), and the hub then uses it (`docs/server/server.md`, "Operations").
+- Every response carries `X-Request-Id`. A request may send `X-Client-Request-Id` (4–32 hex characters / `-`), and the hub then uses it (`docs/server/server.md`, "Operations"). A request from one of the user's own full devices may also send a W3C `traceparent`; the hub continues that trace in what it exports and uses it for nothing else (same section).
 
 ### Browser QR sign-in
 
