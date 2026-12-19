@@ -592,7 +592,7 @@ appointments.read    GET /api/v1/meetings/upcoming
 -                    GET /api/v1/model-profiles/{id}/candidates
 -                    GET /api/v1/model-roles
 -                    GET /api/v1/modules/personal-todos/calendar
--                    GET /api/v1/modules/personal-todos/items
+todos.read           GET /api/v1/modules/personal-todos/items
 -                    GET /api/v1/modules/personal-todos/items/{id}
 -                    GET /api/v1/modules/personal-todos/items/{id}/handoff
 -                    GET /api/v1/modules/second-opinion/policy

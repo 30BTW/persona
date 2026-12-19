@@ -32,6 +32,11 @@ type (
 		Status       int
 		Code, Detail string
 		Named        bool
+		// Body is the raw error response, kept so callers can distinguish a
+		// pre-handler route absence from a handler business error using the
+		// strict protocol predicate (sdk/go/ext.PreHandlerRouteAbsent).
+		Body   []byte
+		Header http.Header
 	}
 	Client struct {
 		base  *url.URL
@@ -165,13 +170,22 @@ func readBounded(r io.Reader, contentLen, limit int64) ([]byte, error) {
 	return b, nil
 }
 func (c *Client) JSON(ctx context.Context, method, path string, query url.Values, limit int64, out any) (int64, error) {
+	_, n, err := c.JSONHeader(ctx, method, path, query, limit, out)
+	return n, err
+}
+
+// JSONHeader is JSON plus the successful response headers, for protocol markers
+// that travel in a header rather than the envelope body.
+func (c *Client) JSONHeader(ctx context.Context, method, path string, query url.Values, limit int64, out any) (http.Header, int64, error) {
 	resp, body, err := c.exchange(ctx, method, path, query, "", nil, limit)
-	if err == nil && resp.StatusCode != http.StatusOK {
-		err = c.httpError(resp, body)
-	} else if err == nil && json.Unmarshal(body, out) != nil {
-		err = ErrResponse
+	if err != nil {
+		return nil, int64(len(body)), err
+	} else if resp.StatusCode != http.StatusOK {
+		return resp.Header, int64(len(body)), c.httpError(resp, body)
+	} else if json.Unmarshal(body, out) != nil {
+		return resp.Header, int64(len(body)), ErrResponse
 	}
-	return int64(len(body)), err
+	return resp.Header, int64(len(body)), nil
 }
 
 // PutJSON sends a single settings change and decodes the server's read-back.
@@ -283,5 +297,6 @@ func (c *Client) httpError(resp *http.Response, body []byte) error {
 	if c.token != "" {
 		s = strings.ReplaceAll(s, c.token, "[redacted]")
 	}
-	return &HTTPError{Status: resp.StatusCode, Code: w.Code, Detail: clitext.Inert(s), Named: d != ""}
+	return &HTTPError{Status: resp.StatusCode, Code: w.Code, Detail: clitext.Inert(s), Named: d != "",
+		Body: body, Header: resp.Header.Clone()}
 }
