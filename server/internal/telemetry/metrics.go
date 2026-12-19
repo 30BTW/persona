@@ -151,6 +151,7 @@ func fields(line string) map[string]string {
 // line (traffic.go in the hub) or a "bus traffic minute=…" line (bus_stats.go). Their identities, manager ids and
 // generations are left behind; the egress checks the rest on the way out.
 func (in *instruments) totals(message string) {
+	message = strings.TrimPrefix(message, "INFO ") // the level the hub states its totals at (traffic.go, bus_stats.go)
 	bus := strings.HasPrefix(message, "bus traffic minute=")
 	if !bus && !strings.HasPrefix(message, "traffic minute=") {
 		return

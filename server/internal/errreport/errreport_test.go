@@ -493,6 +493,13 @@ func TestIsErrorLineLevelsAndCounts(t *testing.T) {
 		{"logfmt error", `time=2026-12-18T19:15:10Z level=error msg="sync stopped"`, true},
 		{"logfmt info", `time=2026-12-18T19:15:10Z level=info msg="sync failed once, retried"`, false},
 		{"no level word", "2026/12/18 19:15:10 INFORMATION failed to load", true},
+		// an extension program's own level word, and the hub's totals at INFO
+		{"extension warning", "assistant: 2026/12/19 01:56:04 plugin chat-bridge: warn session refresh failed account=primary kind=unauthorized", false},
+		{"extension info", "assistant: 2026/12/19 01:56:04 plugin some-ext: info fetch failed once, retried", false},
+		{"extension error", "assistant: 2026/12/19 01:56:04 plugin some-ext: error session refresh failed", true},
+		{"host note on an extension", "assistant: 2026/12/19 01:56:04 plugin some-ext: exited with status 1, failed to start", true},
+		{"traffic totals", "[slot a] 2026/12/19 03:52:33 INFO traffic minute=2026-12-19T03:52:00Z platform=ios event=websocket_close action=error status=0 count=1", false},
+		{"bus totals", "[slot a] 2026/12/19 03:52:33 INFO bus traffic minute=2026-12-19T03:52:00Z manager=\"m\" direction=in method=\"x:error\" count=1", false},
 		// the hub slot's requests, by their status
 		{"slot 4xx", `[slot b] 2026/12/18 19:13:36 [bc110a64] GET /api/v1/sample -> 404 (4ms) client="web/1" error="not found"`, false},
 		{"slot 5xx", `[slot b] 2026/12/18 19:13:36 [bc110a64] POST /api/v1/sample -> 503 (4ms) code=assistant_offline`, true},
