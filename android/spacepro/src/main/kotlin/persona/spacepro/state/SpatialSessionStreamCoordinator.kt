@@ -415,13 +415,6 @@ internal class SpatialSessionStreamCoordinator(
         return buildCleanupDeltaLocked(candidateKeys = candidateKeys.toList())
     }
 
-    /** Caller MUST hold `runtime.hubStorageLock`. */
-    fun markAttachedDetachedExcludedForFocusLocked() {
-        pendingDetachedLaunches.clear()
-        relocalizedMountedDetachedAgents.clear()
-        focusExclusionEpoch += 1L
-    }
-
     /** Caller MUST hold `runtime.terminalGridsLock`. */
     fun markTerminalTrackedLocked(sessionKey: SessionKey) {
         activeTerminalSessions += sessionKey

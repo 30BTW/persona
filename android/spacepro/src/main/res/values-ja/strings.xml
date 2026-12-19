@@ -12,15 +12,11 @@
     <string name="spacepro_delivered">配信済み</string>
     <string name="spacepro_failed_to_send">送信に失敗しました</string>
 
-    <string name="spacepro_welcome_title">Persona</string>
     <string name="spacepro_welcome_subtitle">接続すると、パソコンの会話を続けられます。</string>
-    <string name="spacepro_try_demo">オフラインデモ</string>
     <string name="spacepro_scan_qr_button">ヘッドセットカメラでQRスキャン</string>
-    <string name="spacepro_connect_link_button">ペアリングリンクで接続</string>
     <string name="spacepro_demo_badge">デモモード</string>
     <string name="spacepro_demo_banner">デモモードで動作中です。Persona サーバーのマシンに接続するまで操作はローカルに留まります。</string>
     <string name="spacepro_exit_demo">デモを終了</string>
-    <string name="spacepro_live_badge">Persona サーバー接続中</string>
     <string name="spacepro_offline_badge">オフライン</string>
     <string name="spacepro_connecting_badge">接続中</string>
     <string name="spacepro_connection_app_too_old">アプリの更新が必要</string>
@@ -46,20 +42,14 @@
     <string name="spacepro_filter_all">すべて</string>
     <string name="spacepro_filter_needs_you">要対応</string>
     <string name="spacepro_filter_working">作業中</string>
-    <string name="spacepro_sessions_count">%1$d件のセッション</string>
     <string name="spacepro_no_agents">条件に一致するエージェントはありません。</string>
-    <string name="spacepro_inspect_subwindow">サブウィンドウ</string>
     <string name="spacepro_popout_window">新しいウィンドウで開く</string>
     <string name="spacepro_open_remote_screen">リモート画面</string>
 
-    <string name="spacepro_needs_you_capsule">要対応・%1$d</string>
-    <string name="spacepro_needs_you_caught_up">すべて完了</string>
-    <string name="spacepro_review_next">次を確認</string>
     <string name="spacepro_approve">承認</string>
     <string name="spacepro_allow">許可</string>
     <string name="spacepro_always_allow">常に許可</string>
     <string name="spacepro_deny">拒否</string>
-    <string name="spacepro_submit_answer">送信</string>
     <string name="spacepro_pending_requests_title">保留中のリクエスト</string>
     <string name="spacepro_no_pending_requests">現在対応が必要なリクエストはありません。</string>
     <string name="spacepro_request_kind_permission">権限確認</string>
@@ -68,8 +58,6 @@
     <string name="spacepro_request_kind_screen">ターミナル確認</string>
     <string name="spacepro_request_kind_other">リクエスト</string>
     <string name="spacepro_plan_mark_read">プラン全文を確認済みにする</string>
-    <string name="spacepro_plan_read_ready">確認済み</string>
-    <string name="spacepro_quick_chip_allow_once">今回のみ許可</string>
     <string name="spacepro_quick_chip_summarize_diff">先に差分を要約</string>
     <string name="spacepro_quick_chip_run_tests">テスト後に続行</string>
 
@@ -89,8 +77,6 @@
     <string name="spacepro_held">送信待機中</string>
     <string name="spacepro_remote_screen_empty">オンラインのコンピューターを選択すると空間リモート画面が開きます。</string>
 
-    <string name="spacepro_voice_orb_title">空間ボイスオーブ</string>
-    <string name="spacepro_voice_orb_subtitle">音声またはクイック操作でアシスタントに指示を送ります。</string>
     <string name="spacepro_voice_orb_listen">音声入力を開始</string>
     <string name="spacepro_voice_orb_stop">音声入力を停止</string>
     <string name="spacepro_voice_prompt_status">要対応の項目を確認してください</string>
@@ -103,7 +89,6 @@
 
     <string name="spacepro_settings_connection">接続</string>
     <string name="spacepro_settings_language">言語</string>
-    <string name="spacepro_settings_spatial_hooks">PICO OS 6連携</string>
     <string name="spacepro_settings_about">このアプリについて</string>
     <string name="spacepro_settings_lang_system">システムと同じ</string>
     <string name="spacepro_settings_pair_link_label">ペアリングリンクまたは HTTPS アドレス（ADB 接続は http://127.0.0.1 も可）</string>
@@ -111,14 +96,12 @@
     <string name="spacepro_settings_pair_token_label">デバイストークン（完全なリンクの場合は不要）</string>
     <string name="spacepro_settings_pair_connect">Persona サーバーに接続</string>
     <string name="spacepro_settings_disconnect">Persona サーバーを切断</string>
-    <string name="spacepro_settings_connected_to">%1$sに接続済み</string>
     <string name="spacepro_settings_not_connected">Persona サーバーのマシンに未接続</string>
     <string name="spacepro_settings_pair_invalid">有効なpersona://pairリンク、またはHTTPSの Persona サーバーURLとトークンを入力してください。</string>
     <string name="spacepro_settings_pair_failed">Persona サーバーに接続できませんでした：%1$s</string>
     <string name="spacepro_settings_replace_hub_title">受信したペアリングリンクで現在の Persona サーバー接続を置き換えますか？</string>
     <string name="spacepro_settings_replace_hub_confirm">Persona サーバーを置き換える</string>
     <string name="spacepro_settings_replace_hub_cancel">現在の接続を維持</string>
-    <string name="spacepro_settings_hooks_desc">PICO OS 6 のインテント、システムQRスキャナー、空間ウィンドウから Persona の画面を開く入口です。デモを開くと Persona サーバーとの接続が切れ、未送信のメッセージと写真は消去されます。後で接続し直せます。</string>
     <string name="spacepro_settings_hooks_launch_qr">PICOシステムQRを開く</string>
     <string name="spacepro_settings_hooks_voice_orb">空間ボイスオーブを開く</string>
     <string name="spacepro_settings_hooks_contract_title">エントリー機能（インテント操作と App Functions）</string>
@@ -139,9 +122,7 @@
     <string name="spacepro_nav_full_settings">Persona サーバー詳細設定</string>
 
     <string name="spacepro_connecting_mac_hub_title">Mac の Persona サーバーに接続中…</string>
-    <string name="spacepro_connecting_mac_hub_subtitle">安全なペアリングを完了し、アシスタントとライブエージェントを同期しています。</string>
     <string name="spacepro_local_hub_detected_title">パソコンが見つかりました</string>
-    <string name="spacepro_local_hub_detected_subtitle">ローカル接続で Mac の Persona サーバーを検出しました。ワンピンチでアシスタントとリアルタイムセッションを同期します。</string>
     <string name="spacepro_connect_mac_hub">接続</string>
     <string name="spacepro_checking_local_hub">Mac の Persona サーバーを検索中…</string>
     <string name="spacepro_retry_discovery">再検索</string>
@@ -150,14 +131,8 @@
     <string name="spacepro_hub_live_connected">接続済み</string>
 
     <string name="spacepro_interrupt">中断</string>
-    <string name="spacepro_answer_now">回答</string>
-    <string name="spacepro_approve_now">承認</string>
-    <string name="spacepro_worktree_default">メイン作業ツリー</string>
-    <string name="spacepro_repo_other">ワークスペース</string>
     <string name="spacepro_computer_online">オンライン</string>
     <string name="spacepro_computer_offline">オフライン</string>
-    <string name="spacepro_waiting_badge">%1$d件待機</string>
-    <string name="spacepro_running_badge">%1$d件実行中</string>
 
     <string name="spacepro_web_back">戻る</string>
     <string name="spacepro_web_reload">再読み込み</string>
@@ -167,7 +142,6 @@
     <string name="spacepro_web_token_today">今日</string>
     <string name="spacepro_web_token_7d">7日間</string>
     <string name="spacepro_web_token_30d">30日</string>
-    <string name="spacepro_web_open_full_hub">フルWeb画面を開く</string>
 
     <string name="spacepro_voice_orb_listening_title">聞き取り中…</string>
     <string name="spacepro_voice_orb_processing_title">認識中…</string>
@@ -178,10 +152,8 @@
     <string name="spacepro_voice_orb_speak_hint">自然に話しかけ、準備ができたら「送信」をピンチしてください。</string>
     <string name="spacepro_voice_orb_send">送信</string>
     <string name="spacepro_voice_orb_interrupt">中断</string>
-    <string name="spacepro_voice_orb_clear">クリア</string>
     <string name="spacepro_voice_orb_aec_active">エコーキャンセル有効</string>
     <string name="spacepro_voice_orb_mic_live">マイク入力中・%1$d%%</string>
-    <string name="spacepro_voice_button_desc">空間ボイスオーブを開く</string>
     <string name="spacepro_settings_hub_full">Persona サーバー設定</string>
     <string name="spacepro_new_agent_session">新規セッション</string>
     <string name="spacepro_quick_start_prompt">ワンピンチで Mac 上にライブエージェントを起動</string>
@@ -241,7 +213,6 @@
     <string name="spacepro_remote_screen_waiting_machine">このコンピューターが Persona サーバーに接続されるのを待っています…</string>
     <string name="spacepro_terminal_size_hint">%1$d × %2$d · 出力をタップすると外付けキーボードで入力できます</string>
     <string name="spacepro_terminal_keyboard_hint">キーボードで入力</string>
-    <string name="spacepro_voice_orb_partial_hint">聞いています…お話しください</string>
     <string name="spacepro_voice_orb_unavailable">このヘッドセットでは音声認識を利用できません。クイック操作をご利用ください。</string>
     <string name="spacepro_voice_orb_permission_denied">Persona と話すにはマイクへのアクセスが必要です。</string>
     <string name="spacepro_voice_orb_error">聞き取れませんでした。もう一度お試しください。</string>
@@ -672,7 +643,6 @@
     <!-- Wave 17: Native Spatial Swarm Board Live Monitor -->
     <string name="spacepro_swarm_board_title">スウォームボード</string>
     <string name="spacepro_swarm_open">ボードを開く</string>
-    <string name="spacepro_swarm_hide">閉じる</string>
     <string name="spacepro_swarm_refresh">更新</string>
     <string name="spacepro_swarm_refreshing">更新中…</string>
     <string name="spacepro_swarm_state_active">稼働中</string>

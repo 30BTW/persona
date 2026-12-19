@@ -427,7 +427,6 @@ data class SpatialStarredMessagesState(
 ) {
     fun isStarred(source: persona.core.contracts.api.StarredSource): Boolean = source in refs
     fun isPending(source: persona.core.contracts.api.StarredSource): Boolean = source in pendingSources
-    fun referenceId(source: persona.core.contracts.api.StarredSource): String? = refs[source]
     val displayError: String? get() = mutationError ?: error
 }
 

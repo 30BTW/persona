@@ -2753,14 +2753,6 @@ class SpatialAppController(
     fun dismissTerminalPanesError(machineId: String, expectedHubGen: Long? = null) =
         terminalPanesCoordinator.dismissMachineError(machineId, expectedHubGen)
 
-    internal fun simulateHubFeaturesForTest(features: Set<String>) {
-        val hubGen = synchronized(runtime.hubStorageLock) {
-            _state.update { it.copy(hubFeatures = features) }
-            runtime.lifecycleGen
-        }
-        terminalPanesCoordinator.onHubFeaturesChanged(features, hubGen)
-    }
-
     // ---- Connection, Pairing, Demo, SSH Tunnel & WebView Auth ----
 
     fun reconnectHub() = connectionCoordinator.reconnectHub()

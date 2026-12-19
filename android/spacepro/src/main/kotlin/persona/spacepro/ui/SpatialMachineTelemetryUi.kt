@@ -553,8 +553,9 @@ fun SpatialMachineTelemetryDetail(
                             )
                         }
                     }
+                    val isUnsupported = history?.unsupported == true
                     when {
-                        history?.unsupported == true -> Text(
+                        isUnsupported -> Text(
                             text = stringResource(R.string.spacepro_telemetry_history_unsupported),
                             style = spatialMetaStyle(),
                             color = PicoTheme.colorScheme.labelTertiary,
@@ -587,7 +588,7 @@ fun SpatialMachineTelemetryDetail(
                             color = PicoTheme.colorScheme.labelTertiary,
                         )
                     }
-                    if (errorMessage != null && hasValidHistory && !history.unsupported) {
+                    if (errorMessage != null && hasValidHistory && !isUnsupported) {
                         Text(
                             text = localizedNotice(errorMessage),
                             style = spatialMetaStyle(),

@@ -136,12 +136,6 @@ object SpatialTerminalPanesModel {
 
     fun abilitiesForHost(host: PaneHost): HostAbilities = HostAbilities.of(host)
 
-    fun canNewTab(host: PaneHost, workspaceId: String, state: SpatialTerminalPanesState): Boolean {
-        if (!state.canWrite) return false
-        if (workspaceId.isNotBlank()) return host.newTab
-        return host.newTab && state.newSpaceAvailable
-    }
-
     fun paneDisplayTitle(pane: PaneItem): String =
         pane.title?.trim()?.takeIf(String::isNotEmpty)
             ?: pane.foreground?.trim()?.takeIf(String::isNotEmpty)
@@ -401,21 +395,6 @@ internal class SpatialTerminalPanesCoordinator(
         demoPaneCounter = 10
         cachedPanesGen = -1L
         cachedPanesApi = null
-    }
-
-    /** Seeds Demo capability flags when entering Demo mode. Caller MUST hold [hubStorageLock]. */
-    fun seedDemoCapabilitiesLocked() {
-        state.update { current ->
-            current.copy(
-                terminalPanes = SpatialTerminalPanesState(
-                    available = true,
-                    homeSpaceAvailable = true,
-                    openInFolderAvailable = true,
-                    newSpaceAvailable = true,
-                    canWrite = true,
-                ),
-            )
-        }
     }
 
     /** Synchronizes server feature flags & read-only status into [SpatialUiState.terminalPanes]. */

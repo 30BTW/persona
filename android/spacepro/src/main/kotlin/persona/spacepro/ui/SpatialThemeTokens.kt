@@ -69,6 +69,7 @@ import com.pico.spatial.ui.design.ColorScheme
 import com.pico.spatial.ui.design.Icon
 import com.pico.spatial.ui.design.IconButton
 import com.pico.spatial.ui.design.IconButtonDefaults
+import com.pico.spatial.ui.design.LocalContentColor
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.defaultColorScheme
@@ -521,7 +522,9 @@ fun SpatialWindowTheme(
         LocalSpatialReduceMotion provides reduceMotion,
     ) {
         PicoTheme(colorScheme = palette.picoColorScheme) {
-            content()
+            CompositionLocalProvider(LocalContentColor provides palette.primaryInk) {
+                content()
+            }
         }
     }
 }
@@ -561,20 +564,17 @@ fun SpatialLeadingIcon(
     contentDescription: String? = null,
     tint: Color = Color.Unspecified,
 ) {
-    if (tint == Color.Unspecified) {
-        Icon(
-            painter = painterResource(drawableRes),
-            contentDescription = contentDescription,
-            modifier = Modifier.size(20.dp),
-        )
-    } else {
-        Icon(
-            painter = painterResource(drawableRes),
-            contentDescription = contentDescription,
-            modifier = Modifier.size(20.dp),
-            tint = tint,
-        )
+    val resolvedTint = when {
+        tint != Color.Unspecified -> tint
+        LocalContentColor.current != Color.Unspecified -> LocalContentColor.current
+        else -> LocalSpatialPalette.current.primaryInk
     }
+    Icon(
+        painter = painterResource(drawableRes),
+        contentDescription = contentDescription,
+        modifier = Modifier.size(20.dp),
+        tint = resolvedTint,
+    )
 }
 
 @Composable

@@ -154,7 +154,7 @@ private fun CollapsibleSettingsBlock(
                 )
             }
             Box(modifier = Modifier.rotate(if (expanded) 90f else 0f)) {
-                SpatialLeadingIcon(R.drawable.ic_spacepro_arrow_right)
+                SpatialLeadingIcon(R.drawable.ic_spacepro_arrow_right, tint = PicoTheme.colorScheme.labelSecondary)
             }
         }
         if (expanded) {

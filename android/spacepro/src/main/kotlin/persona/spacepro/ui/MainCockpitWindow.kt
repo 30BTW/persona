@@ -65,7 +65,6 @@ import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Divider
 import com.pico.spatial.ui.design.Icon
-import com.pico.spatial.ui.design.LocalContentColor
 import com.pico.spatial.ui.design.NumberBadge
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
@@ -1078,7 +1077,7 @@ private fun CockpitContextPane(
                     item(key = "all-sessions") {
                         ContextPaneRow(stringResource(R.string.spacepro_all_sessions), selected = false,
                             leading = { SpatialLeadingIcon(R.drawable.ic_lucide_messages_square, tint = PicoTheme.colorScheme.labelSecondary) },
-                            trailing = { SpatialLeadingIcon(R.drawable.ic_spacepro_arrow_right) },
+                            trailing = { SpatialLeadingIcon(R.drawable.ic_spacepro_arrow_right, tint = PicoTheme.colorScheme.labelTertiary) },
                             onClick = {
                                 controller.selectPrimaryDestination(
                                     PrimaryDestination.Agents,
@@ -1138,7 +1137,7 @@ private fun CockpitContextPane(
                     ContextPaneRow(
                         label = stringResource(R.string.spacepro_section_workspace),
                         selected = false,
-                        leading = { SpatialLeadingIcon(R.drawable.ic_spacepro_folder) },
+                        leading = { SpatialLeadingIcon(R.drawable.ic_spacepro_folder, tint = PicoTheme.colorScheme.labelSecondary) },
                         trailing = {
                             val label = if (workspaceExpanded) R.string.spacepro_collapse else R.string.spacepro_expand
                             Text(stringResource(label), style = spatialMetaStyle(), color = PicoTheme.colorScheme.labelSecondary)

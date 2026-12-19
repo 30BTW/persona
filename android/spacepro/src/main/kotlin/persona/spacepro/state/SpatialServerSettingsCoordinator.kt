@@ -472,14 +472,14 @@ object SpatialServerSettingsModel {
         )
     }
 
-    /** Normalizes the hub's effective update source (`release`, `beta`, `web-dev`) matching server/internal/hub/selfupdate_status.go. */
+    /** Normalizes the hub's effective update source (`release`, `beta`, `web-dev`) matching server/internal/hub/selfupdate.go. */
     fun effectiveUpdateSource(status: HubUpdateStatus?): String? {
         if (status == null) return null
         val explicit = status.source?.trim()?.lowercase().orEmpty()
         if (explicit.isNotEmpty()) return explicit
-        if (status.development?.configured == true) return "web-dev"
         return when (status.channel.trim().lowercase()) {
             "beta" -> "beta"
+            "web-dev" -> "web-dev"
             "release", "docker" -> "release"
             else -> "release"
         }
@@ -487,7 +487,7 @@ object SpatialServerSettingsModel {
 
     /** True when automatic updates on [status] control development automatic adoption (`web-dev`). */
     fun isDevelopmentUpdateSource(status: HubUpdateStatus?): Boolean =
-        effectiveUpdateSource(status) == "web-dev" || status?.development?.configured == true
+        effectiveUpdateSource(status) == "web-dev"
 
     /** Builds a partial `PUT /api/v1/devices/{id}/prefs` JSON payload containing ONLY explicitly edited fields. */
     fun partialNotificationPrefsPayload(

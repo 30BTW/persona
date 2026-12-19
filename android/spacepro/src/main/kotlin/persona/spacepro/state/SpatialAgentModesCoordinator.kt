@@ -71,9 +71,6 @@ data class SpatialAgentModesState(
     fun isUncertain(op: String, key: SessionKey?): Boolean =
         key != null && SpatialAgentModesModel.operationKey(op, key) in uncertainOperations
 
-    fun hasAnyUncertain(key: SessionKey?): Boolean =
-        key != null && (isUncertain(SpatialAgentModesModel.OP_MODES, key) || isUncertain(SpatialAgentModesModel.OP_ATTACH, key))
-
     fun errorFor(key: SessionKey?): String? = key?.let(errorsBySession::get)
 
     fun hasPartialNotice(key: SessionKey?): Boolean = key != null && partialNoticeBySession[key] == true
@@ -82,12 +79,6 @@ data class SpatialAgentModesState(
 
     fun launchersFor(machineId: String, host: String? = null): List<AgentLauncher>? =
         launchersByMachine[SpatialAgentModesModel.machineCatalogKey(machineId, host)]
-
-    fun isLoadingLaunchers(machineId: String, host: String? = null): Boolean =
-        SpatialAgentModesModel.machineCatalogKey(machineId, host) in launchersLoadingMachines
-
-    fun launchersError(machineId: String, host: String? = null): String? =
-        launchersErrorByMachine[SpatialAgentModesModel.machineCatalogKey(machineId, host)]
 
     fun modelListFor(machineId: String, launcher: String, host: String? = null): ModelList =
         modelsByLauncherKey[SpatialAgentModesModel.launcherModelKey(machineId, launcher, host)] ?: ModelList()
