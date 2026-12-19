@@ -3387,6 +3387,11 @@ when a hello no longer says it. The first screen and the early catalogs carry no
   credentials; the server forwards it. The page has a placeholder DSN only: the backend's address and key stay on the
   server. The SDK's `tunnel` is that same URL, so it never traces or breadcrumbs its own posts. A `429` and its
   `Retry-After` back it off; `{"enabled": false}` stops it.
+- **Profiling permission**: while the hub itself has `PERSONA_SENTRY_DSN` in its environment, it sends the app shell
+  with `Document-Policy: js-profiling` (`server/internal/hub/web.go`), without which a Chromium page cannot start the
+  JS Self-Profiling API the SDK's profiling uses. Measured in headless Chromium on the mock data: the first contentful
+  paint's median moved from 244 to 256 ms over six alternating loads each, within the runs' spread (236–296 ms
+  without, 244–268 ms with).
 - **Release**: `persona-web@<hash>`, the hash in the file name of the page's entry script (as `build` above), and the
   environment `production`, so a deploy's uploaded source maps match its frames (`app:///assets/<file>`).
 - **Tracing**, at the server's own `trace_ratio` (0: errors only): the page load and each navigation, named by the
