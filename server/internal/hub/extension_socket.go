@@ -62,6 +62,46 @@ func (c *client) extensionSessionVisible(machine, sid string) bool {
 	return !(c.extSpacesHidden && spaceSession(&s))
 }
 
+// extensionSeenInteractionsMost bounds the card ids one extension's socket remembers as forwarded: a resolution of
+// a card older than the bound is dropped, as an extension that old cannot still be waiting on it.
+const extensionSeenInteractionsMost = 256
+
+// noteExtensionInteraction remembers that card id was forwarded to the extension, dropping the oldest when the
+// bound is reached (extensionSocketFrame runs on the connection's own goroutine).
+func (c *client) noteExtensionInteraction(id string) {
+	if id == "" {
+		return
+	}
+	if c.seenInteractions == nil {
+		c.seenInteractions = map[string]struct{}{}
+	}
+	if _, ok := c.seenInteractions[id]; ok {
+		return
+	}
+	c.seenInteractions[id] = struct{}{}
+	c.seenInteractionOrder = append(c.seenInteractionOrder, id)
+	if len(c.seenInteractionOrder) > extensionSeenInteractionsMost {
+		oldest := c.seenInteractionOrder[0]
+		c.seenInteractionOrder = c.seenInteractionOrder[1:]
+		delete(c.seenInteractions, oldest)
+	}
+}
+
+// takeExtensionInteraction reports whether card id was forwarded to the extension and forgets it.
+func (c *client) takeExtensionInteraction(id string) bool {
+	if _, ok := c.seenInteractions[id]; !ok {
+		return false
+	}
+	delete(c.seenInteractions, id)
+	for i, seen := range c.seenInteractionOrder {
+		if seen == id {
+			c.seenInteractionOrder = append(c.seenInteractionOrder[:i], c.seenInteractionOrder[i+1:]...)
+			break
+		}
+	}
+	return true
+}
+
 // extensionInteractionVisible says whether card ix is one extension c may see: its own manager's, never a private
 // one, and not one of a space when spaces are hidden from it (as GET /api/v1/interactions filters them).
 func (c *client) extensionInteractionVisible(ix proto.Interaction) bool {
@@ -171,9 +211,26 @@ func (c *client) extensionSocketFrame(data []byte) []byte {
 		if json.Unmarshal(data, &ev) != nil || !c.extensionInteractionVisible(ev.Interaction) {
 			return nil
 		}
+		c.noteExtensionInteraction(ev.Interaction.ID)
 		return data
 	case "interaction_resolved":
-		return data
+		// Only a card this socket saw may be withdrawn, and only its type, id and created_at: the answers, reason
+		// and answerer belong to the card's own conversation, not the extension (the voice link reads only the id).
+		var ev struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(data, &ev) != nil || !c.takeExtensionInteraction(ev.ID) {
+			return nil
+		}
+		out := map[string]json.RawMessage{"type": frame["type"], "id": frame["id"]}
+		if v, ok := frame["created_at"]; ok {
+			out["created_at"] = v
+		}
+		b, err := json.Marshal(out)
+		if err != nil {
+			return nil
+		}
+		return b
 	case "live_calls":
 		if !slices.Contains(c.scopes, extwire.ScopeAssistantLiveCallsReport) {
 			return nil

@@ -1818,6 +1818,10 @@ type client struct {
 	meta            clientMeta // what it said about itself in client_hello (clientmeta.go)
 	acceptLang      i18n.Lang  // its upgrade request's Accept-Language (locale.go)
 	deviceSessionID int64      // immutable after registration in Hub.clients
+	// seenInteractions: card ids this extension's socket forwarded, oldest first in order, capped at
+	// extensionSeenInteractionsMost; interaction_resolved is forwarded only for one of them (extension_socket.go).
+	seenInteractions     map[string]struct{}
+	seenInteractionOrder []string
 }
 
 // sendJSON queues a frame without blocking on slow clients.
