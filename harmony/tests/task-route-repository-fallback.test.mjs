@@ -16,7 +16,7 @@ registerHooks({
     if (specifier.endsWith('/core/ScheduleTemplates') || specifier.endsWith('/core/ScheduleTags') || specifier.endsWith('/core/ScheduledRunOutcomes')) {
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     }
-    if (specifier.endsWith('/core/PhoneSettingsPermissions')) return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
+    if (specifier.endsWith('/core/PhoneSettingsPermissions') || specifier.endsWith('/core/IdleCloseSettings')) return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     if (specifier.endsWith('/core/ModelSpeed')) return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     if (specifier.endsWith('/core/IntegrationsV2') || specifier.endsWith('/core/ClientLocale')) return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     if (specifier === '@kit.ArkTS') return { url: 'task-compat-test:arkts', shortCircuit: true };

@@ -22,7 +22,7 @@ registerHooks({
         '../core/RequestSource', '../core/ClientLocale', '../core/Domain', '../core/AgentEvents', '../core/ConversationPlan',
         '../core/ScopePolicy', '../core/StorageOwnership', '../core/MessageContent',
         '../core/MessageImageGallery', '../core/TranscriptCache', '../core/BackgroundActivity',
-        '../core/ChatSendFeedback', '../core/DictationLanguage', '../core/HubDictationWire', './AgentAttention',
+        '../core/ChatSendFeedback', '../core/DictationLanguage', '../core/HubDictationWire', '../core/UnreadQuietRules', './AgentAttention',
         './SessionArchive', './SessionRelations', '../core/WorkPresentation', '../core/HubModules',
         '../core/XiaoYiActions', '../core/NextSuggestions', '../core/RewindEdit',
         '../core/CardReplyPlace', '../core/SideRequest', '../core/WithdrawnMessages',

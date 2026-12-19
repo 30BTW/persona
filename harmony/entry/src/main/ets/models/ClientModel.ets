@@ -101,6 +101,24 @@ import { clientLocale, initializeClientLanguage, setClientLanguage } from '../co
 import { dictationLocale, dictationTexts } from '../core/DictationLanguage';
 import { HUB_DICTATION_PATH, isHubDictationAvailable } from '../core/HubDictationWire';
 import type { HubDictationSocket } from '../core/HubDictationSession';
+import {
+  buildHttpSeenBody,
+  buildSeenReceiptPayload,
+  CONTROL_CHAR_REGEX,
+  copyUnreadQuietDisplayState,
+  doesRawAckMatchQuietField,
+  emptyUnreadQuietDisplayState,
+  hasAckForQuietField,
+  hasSelectiveUnreadRules as hasSelectiveUnreadRulesState,
+  isAnyQuietUnreadActive as isAnyQuietUnreadActiveState,
+  isSelectiveOnlyUnread as isSelectiveOnlyUnreadState,
+  isValidUnreadSettleHours,
+  parseUnreadQuietDisplayState,
+  UNREAD_QUIET_ORIGINS,
+  MAX_UNREAD_QUIET_PREFIXES,
+  MAX_UNREAD_QUIET_PREFIX_RUNES
+} from '../core/UnreadQuietRules';
+import type { UnreadQuietDisplayState } from '../core/UnreadQuietRules';
 import { ChatSendFeedback } from '../core/ChatSendFeedback';
 import { dictationPreference } from '../platform/DictationPreference';
 import { i18n } from '@kit.LocalizationKit';
@@ -499,12 +517,29 @@ export class ClientModel {
   @Trace agentsDisplaySupported: boolean = false;
   @Trace keepSeenUnread: boolean = false;
   @Trace keepSeenUnreadSupported: boolean = false;
+  /** Effective quiet-active flag (broad hide OR any selective unread rule). */
   @Trace hideAgentIntroducedUnread: boolean = false;
+  /** Raw server `hide_agent_introduced_unread` flag bound to broad toggles and persisted to cache. */
+  @Trace broadHideAgentIntroducedUnread: boolean = false;
   @Trace hideAgentIntroducedUnreadSupported: boolean = false;
+  @Trace hideBackgroundUnread: boolean = false;
+  @Trace hideBackgroundUnreadSupported: boolean = false;
+  @Trace hideRoutineTaskUnread: boolean = false;
+  @Trace hideRoutineTaskUnreadSupported: boolean = false;
+  @Trace unreadQuietOrigins: string[] = [];
+  @Trace unreadQuietOriginsSupported: boolean = false;
+  @Trace unreadQuietPrefixes: string[] = [];
+  @Trace unreadQuietPrefixesSupported: boolean = false;
+  @Trace unreadSettleHours: number = 0;
+  @Trace unreadSettleHoursSupported: boolean = false;
+  @Trace unreadQuietSaving: boolean = false;
   @Trace agentIntroducedUnreadHintDismissed: boolean = false;
   @Trace agentsDisplaySaving: boolean = false;
-  hideAgentIntroducedUnreadSaving: boolean = false;
+  @Trace hideAgentIntroducedUnreadSaving: boolean = false;
   private agentsDisplayRevision: number = 0;
+  private agentsDisplaySaveSeq: number = 0;
+  private hideAgentIntroducedSaveSeq: number = 0;
+  private unreadQuietSaveSeq: number = 0;
   @Trace showBotmux: boolean = true;
   @Trace showBotmuxSupported: boolean = false;
   @Trace botmuxOwnerUnionId: string | undefined = undefined;
@@ -2582,7 +2617,7 @@ export class ClientModel {
     this.resetCollaborationRoles();
     this.clearPendingDecisions();
     this.unresolvedWrites = []; this.operationState = '';
-    if (!keep) { this.sidebarConfig = ''; this.navigationSyncStatus = 'unknown'; this.navigationError = ''; this.startPageKey = ''; this.navAuthoritativeConfig = ''; this.navPendingUpload = false; this.navPagesPendingUpload = false; this.navStartPendingUpload = false; this.navEditSequence++; this.todayTokens = 0; this.questionReadsBook.reset(); this.questionReadsRevision++; this.rosterDefaultId = ''; this.mainId = ''; this.mainMachineId = ''; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.keepSeenUnread = false; this.keepSeenUnreadSupported = false; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.hideAgentIntroducedUnreadSaving = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.showBotmux = true; this.showBotmuxSupported = false; this.botmuxOwnerUnionId = undefined; this.turnChangesShown = null; this.turnChangesConfigured = false; this.turnChangesCanWrite = false; this.turnChangesUnsupported = false; this.turnChangesSaving = false; this.turnChangesError = ''; this.turnChangesPendingWrite = undefined; this.turnChangesRevision++; this.conversationOrder = []; this.savedConversationOrder = []; this.conversationArrange.resetPending(); this.initialSessionsListHydrated = false; this.initialHydratedKey = ''; this.refreshStartedWithSessionsList = false; this.helloHydrationKey = ''; this.helloHydrationPromise = undefined; this.publishedImageLimits = {}; this.managers = []; this.pushGradingEnabled = undefined; this.error = ''; this.hubCompat = 'ok'; this.hubCompatNoticeDismissed = false; this.hubCompatDetail = ''; if (!this.detached) replyTranslationStore.resetAll(); }
+    if (!keep) { this.sidebarConfig = ''; this.navigationSyncStatus = 'unknown'; this.navigationError = ''; this.startPageKey = ''; this.navAuthoritativeConfig = ''; this.navPendingUpload = false; this.navPagesPendingUpload = false; this.navStartPendingUpload = false; this.navEditSequence++; this.todayTokens = 0; this.questionReadsBook.reset(); this.questionReadsRevision++; this.rosterDefaultId = ''; this.mainId = ''; this.mainMachineId = ''; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.keepSeenUnread = false; this.keepSeenUnreadSupported = false; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.hideAgentIntroducedUnreadSaving = false; this.resetUnreadQuietState(); this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.showBotmux = true; this.showBotmuxSupported = false; this.botmuxOwnerUnionId = undefined; this.turnChangesShown = null; this.turnChangesConfigured = false; this.turnChangesCanWrite = false; this.turnChangesUnsupported = false; this.turnChangesSaving = false; this.turnChangesError = ''; this.turnChangesPendingWrite = undefined; this.turnChangesRevision++; this.conversationOrder = []; this.savedConversationOrder = []; this.conversationArrange.resetPending(); this.initialSessionsListHydrated = false; this.initialHydratedKey = ''; this.refreshStartedWithSessionsList = false; this.helloHydrationKey = ''; this.helloHydrationPromise = undefined; this.publishedImageLimits = {}; this.managers = []; this.pushGradingEnabled = undefined; this.error = ''; this.hubCompat = 'ok'; this.hubCompatNoticeDismissed = false; this.hubCompatDetail = ''; if (!this.detached) replyTranslationStore.resetAll(); }
     void this.loadBotmuxDisplayMode();
     if (!keep && previousHub !== this.activeHubKey()) { this.countsViews = {}; this.countsRevision++; }
     this.demo = false; this.demoRepository = undefined;
@@ -2602,17 +2637,20 @@ export class ClientModel {
     if (!keep && !this.detached) { this.directoryReady = false; this.directoryLoading = false; this.directoryUnavailable = 0; this.directoryUnavailableHubs = []; this.publishDirectory(); }
     if (!keep) { this.draft = ''; this.sourceContext = ''; this.draftRevision = ''; this.localMessages = []; this.renderedMessages = []; this.echoedMessages.clear(); this.offlineQueueItems = []; this.offlineQueueOptIn = false; this.offlineQueueBusy = false; }
     await Promise.all([saved, flushed]); if (!this.owns(generation, scope)) return;
+    const ownerId = profile.id;
+    const displayRevAtStart = this.agentsDisplayRevision;
     const hubKey = this.activeHubKey();
     const shouldLoadCounts = !this.detached && !!hubKey && !this.countsViews[hubKey];
     const profileReads = await Promise.allSettled([
-      this.local.get(this.hubModulesKey(profile.id)),
+      this.local.get(this.hubModulesKey(ownerId)),
       shouldLoadCounts ? this.local.get(this.countsViewsKey(hubKey)) : Promise.resolve(''),
       this.local.get('agents-introduced-unread-hint-dismissed'),
-      this.local.get(this.agentsDisplayKey(profile.id))
+      this.local.get(this.agentsDisplayKey(ownerId))
     ]);
-    if (!this.owns(generation, scope)) return;
+    if (!this.owns(generation, scope) || ownerId !== this.profile.id) return;
     const displayRes = profileReads[3] as PromiseSettledResult<string>;
-    if (displayRes.status === 'fulfilled' && displayRes.value) {
+    if (displayRes.status === 'fulfilled' && displayRes.value &&
+        !this.anyDisplaySettingSaving() && displayRevAtStart === this.agentsDisplayRevision) {
       try {
         const p = Wire.parse(displayRes.value);
         if (typeof p['use_herdr_tab_name'] === 'boolean') {
@@ -2624,9 +2662,24 @@ export class ClientModel {
           this.keepSeenUnreadSupported = true;
         }
         if (typeof p['hide_agent_introduced_unread'] === 'boolean') {
-          this.hideAgentIntroducedUnread = p['hide_agent_introduced_unread'] === true;
+          this.broadHideAgentIntroducedUnread = p['hide_agent_introduced_unread'] === true;
           this.hideAgentIntroducedUnreadSupported = true;
         }
+        const cachedQuiet = parseUnreadQuietDisplayState(p);
+        const curQuiet = this.unreadQuietDisplayStateView();
+        const mergedQuiet: UnreadQuietDisplayState = {
+          hideBackgroundUnreadSupported: cachedQuiet.hideBackgroundUnreadSupported || curQuiet.hideBackgroundUnreadSupported,
+          hideBackgroundUnread: cachedQuiet.hideBackgroundUnreadSupported ? cachedQuiet.hideBackgroundUnread : curQuiet.hideBackgroundUnread,
+          hideRoutineTaskUnreadSupported: cachedQuiet.hideRoutineTaskUnreadSupported || curQuiet.hideRoutineTaskUnreadSupported,
+          hideRoutineTaskUnread: cachedQuiet.hideRoutineTaskUnreadSupported ? cachedQuiet.hideRoutineTaskUnread : curQuiet.hideRoutineTaskUnread,
+          unreadQuietOriginsSupported: cachedQuiet.unreadQuietOriginsSupported || curQuiet.unreadQuietOriginsSupported,
+          unreadQuietOrigins: cachedQuiet.unreadQuietOriginsSupported ? cachedQuiet.unreadQuietOrigins : curQuiet.unreadQuietOrigins.slice(),
+          unreadQuietPrefixesSupported: cachedQuiet.unreadQuietPrefixesSupported || curQuiet.unreadQuietPrefixesSupported,
+          unreadQuietPrefixes: cachedQuiet.unreadQuietPrefixesSupported ? cachedQuiet.unreadQuietPrefixes : curQuiet.unreadQuietPrefixes.slice(),
+          unreadSettleHoursSupported: cachedQuiet.unreadSettleHoursSupported || curQuiet.unreadSettleHoursSupported,
+          unreadSettleHours: cachedQuiet.unreadSettleHoursSupported ? cachedQuiet.unreadSettleHours : curQuiet.unreadSettleHours
+        };
+        this.applyUnreadQuietState(ownerId, mergedQuiet);
         if (typeof p['show_botmux'] === 'boolean') {
           this.showBotmux = p['show_botmux'] === true;
           this.showBotmuxSupported = true;
@@ -3077,7 +3130,7 @@ export class ClientModel {
       this.clearPendingDecisions();
       this.clearDelegatedState();
       this.messages = []; this.draft = ''; this.sourceContext = ''; this.draftRevision = ''; this.localMessages = []; this.renderedMessages = []; this.echoedMessages.clear(); this.offlineQueueItems = []; this.offlineQueueOptIn = false; this.offlineQueueBusy = false; this.detail = ''; this.reply = ''; this.mainId = ''; this.mainMachineId = ''; this.sidebarConfig = ''; this.navigationSyncStatus = 'unknown'; this.navigationError = ''; this.startPageKey = ''; this.navAuthoritativeConfig = ''; this.navPendingUpload = false; this.navPagesPendingUpload = false; this.navStartPendingUpload = false; this.todayTokens = 0; this.todayTokensRefreshing = false; this.todayTokensEpoch++; this.questionReadsBook.reset(); this.questionReadsRevision++;
-      this.unresolvedWrites = []; this.operationState = ''; this.notificationTarget = ''; this.pendingXiaoYiRoute = ''; this.pendingContinuation = ''; this.pendingContinuationDraft = undefined; this.draftLoading = false; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.keepSeenUnread = false; this.keepSeenUnreadSupported = false; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.hideAgentIntroducedUnreadSaving = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.showBotmux = true; this.showBotmuxSupported = false; this.botmuxOwnerUnionId = undefined; this.turnChangesShown = null; this.turnChangesConfigured = false; this.turnChangesCanWrite = false; this.turnChangesUnsupported = false; this.turnChangesSaving = false; this.turnChangesError = ''; this.turnChangesPendingWrite = undefined; this.turnChangesRevision++; this.conversationOrder = []; this.savedConversationOrder = []; this.conversationArrange.resetPending(); this.initialSessionsListHydrated = false; this.initialHydratedKey = ''; this.refreshStartedWithSessionsList = false; this.helloHydrationKey = ''; this.helloHydrationPromise = undefined; this.nextSuggestionsValue = null; this.nextSuggestionsLoaded = false; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++;
+      this.unresolvedWrites = []; this.operationState = ''; this.notificationTarget = ''; this.pendingXiaoYiRoute = ''; this.pendingContinuation = ''; this.pendingContinuationDraft = undefined; this.draftLoading = false; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.keepSeenUnread = false; this.keepSeenUnreadSupported = false; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.hideAgentIntroducedUnreadSaving = false; this.resetUnreadQuietState(); this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.showBotmux = true; this.showBotmuxSupported = false; this.botmuxOwnerUnionId = undefined; this.turnChangesShown = null; this.turnChangesConfigured = false; this.turnChangesCanWrite = false; this.turnChangesUnsupported = false; this.turnChangesSaving = false; this.turnChangesError = ''; this.turnChangesPendingWrite = undefined; this.turnChangesRevision++; this.conversationOrder = []; this.savedConversationOrder = []; this.conversationArrange.resetPending(); this.initialSessionsListHydrated = false; this.initialHydratedKey = ''; this.refreshStartedWithSessionsList = false; this.helloHydrationKey = ''; this.helloHydrationPromise = undefined; this.nextSuggestionsValue = null; this.nextSuggestionsLoaded = false; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++;
       this.todosV2Prefs = defaultClientTodosV2Prefs(); this.labsSeen = null; this.todosV2Saving = false; this.todosV2Error = ''; this.timelineHighlights = false; this.timelineHighlightsSupported = false; this.timelineHighlightsSaving = false; this.timelineHighlightsConflict = false; this.timelineHighlightsError = ''; this.timelineHighlightsEventConversation = ''; this.timelineHighlightsRevision++; this.dictationTranscriptionMode = ''; this.dictationTranscriptionExtension = ''; this.dictationTranscriptionReady = false; this.interjectBackground = false; this.interjectBackgroundSupported = false; this.interjectBackgroundSaving = false; this.interjectBackgroundError = ''; this.interjectBackgroundRevision++; this.assistantSettingsRevision++; this.assistantLabsRevision++; this.error = ''; this.hubCompat = 'ok'; this.hubCompatNoticeDismissed = false; this.hubCompatDetail = ''; if (!this.detached) replyTranslationStore.resetAll();
       this.namingAgentKeys = [];
       this.launchDisplayModels.clear();
@@ -3573,9 +3626,104 @@ export class ClientModel {
       }
     }
   }
+  private anyDisplaySettingSaving(): boolean {
+    return this.agentsDisplaySaving || this.hideAgentIntroducedUnreadSaving || this.unreadQuietSaving;
+  }
+  private unreadQuietDisplayStateView(): UnreadQuietDisplayState {
+    return {
+      hideBackgroundUnreadSupported: this.hideBackgroundUnreadSupported,
+      hideBackgroundUnread: this.hideBackgroundUnread,
+      hideRoutineTaskUnreadSupported: this.hideRoutineTaskUnreadSupported,
+      hideRoutineTaskUnread: this.hideRoutineTaskUnread,
+      unreadQuietOriginsSupported: this.unreadQuietOriginsSupported,
+      unreadQuietOrigins: this.unreadQuietOrigins,
+      unreadQuietPrefixesSupported: this.unreadQuietPrefixesSupported,
+      unreadQuietPrefixes: this.unreadQuietPrefixes,
+      unreadSettleHoursSupported: this.unreadSettleHoursSupported,
+      unreadSettleHours: this.unreadSettleHours
+    };
+  }
   private applyHideAgentIntroduced(profileId: string, supported: boolean, enabled: boolean): void {
-    this.hideAgentIntroducedUnreadSupported = supported; this.hideAgentIntroducedUnread = enabled;
-    for (const v of this.views.values()) if (v.profile.id === profileId && !v.retired) { v.hideAgentIntroducedUnreadSupported = supported; v.hideAgentIntroducedUnread = enabled; }
+    if (profileId !== this.profile.id) return;
+    this.hideAgentIntroducedUnreadSupported = supported;
+    this.broadHideAgentIntroducedUnread = enabled;
+    const effective = isAnyQuietUnreadActiveState(this.unreadQuietDisplayStateView(), enabled);
+    this.hideAgentIntroducedUnread = effective;
+    for (const v of this.views.values()) if (v.profile.id === profileId && !v.retired) {
+      v.hideAgentIntroducedUnreadSupported = supported;
+      v.broadHideAgentIntroducedUnread = enabled;
+      v.hideAgentIntroducedUnread = effective;
+    }
+  }
+  unreadQuietDisplayState(): UnreadQuietDisplayState {
+    return copyUnreadQuietDisplayState(this.unreadQuietDisplayStateView());
+  }
+  hasSelectiveUnreadRules(): boolean {
+    return hasSelectiveUnreadRulesState(this.unreadQuietDisplayStateView());
+  }
+  isSelectiveOnlyUnread(): boolean {
+    return isSelectiveOnlyUnreadState(this.unreadQuietDisplayStateView(), this.broadHideAgentIntroducedUnread);
+  }
+  hasAnyQuietUnreadActive(): boolean {
+    return isAnyQuietUnreadActiveState(this.unreadQuietDisplayStateView(), this.broadHideAgentIntroducedUnread);
+  }
+  hasAnyUnreadQuietSettingsSupported(): boolean {
+    return this.hideBackgroundUnreadSupported ||
+      this.hideRoutineTaskUnreadSupported ||
+      this.unreadQuietOriginsSupported ||
+      this.unreadQuietPrefixesSupported ||
+      this.unreadSettleHoursSupported;
+  }
+  private resetUnreadQuietState(): void {
+    const empty = emptyUnreadQuietDisplayState();
+    this.broadHideAgentIntroducedUnread = false;
+    this.hideAgentIntroducedUnread = false;
+    this.hideBackgroundUnreadSupported = empty.hideBackgroundUnreadSupported;
+    this.hideBackgroundUnread = empty.hideBackgroundUnread;
+    this.hideRoutineTaskUnreadSupported = empty.hideRoutineTaskUnreadSupported;
+    this.hideRoutineTaskUnread = empty.hideRoutineTaskUnread;
+    this.unreadQuietOriginsSupported = empty.unreadQuietOriginsSupported;
+    this.unreadQuietOrigins = [];
+    this.unreadQuietPrefixesSupported = empty.unreadQuietPrefixesSupported;
+    this.unreadQuietPrefixes = [];
+    this.unreadSettleHoursSupported = empty.unreadSettleHoursSupported;
+    this.unreadSettleHours = 0;
+    this.agentsDisplaySaving = false;
+    this.hideAgentIntroducedUnreadSaving = false;
+    this.unreadQuietSaving = false;
+    this.agentsDisplaySaveSeq++;
+    this.hideAgentIntroducedSaveSeq++;
+    this.unreadQuietSaveSeq++;
+  }
+  private applyUnreadQuietState(profileId: string, next: UnreadQuietDisplayState): void {
+    if (profileId !== this.profile.id) return;
+    this.hideBackgroundUnreadSupported = next.hideBackgroundUnreadSupported;
+    this.hideBackgroundUnread = next.hideBackgroundUnread;
+    this.hideRoutineTaskUnreadSupported = next.hideRoutineTaskUnreadSupported;
+    this.hideRoutineTaskUnread = next.hideRoutineTaskUnread;
+    this.unreadQuietOriginsSupported = next.unreadQuietOriginsSupported;
+    this.unreadQuietOrigins = next.unreadQuietOrigins.slice();
+    this.unreadQuietPrefixesSupported = next.unreadQuietPrefixesSupported;
+    this.unreadQuietPrefixes = next.unreadQuietPrefixes.slice();
+    this.unreadSettleHoursSupported = next.unreadSettleHoursSupported;
+    this.unreadSettleHours = next.unreadSettleHours;
+    const effective = isAnyQuietUnreadActiveState(next, this.broadHideAgentIntroducedUnread);
+    this.hideAgentIntroducedUnread = effective;
+    for (const v of this.views.values()) {
+      if (v.profile.id === profileId && !v.retired) {
+        v.hideBackgroundUnreadSupported = next.hideBackgroundUnreadSupported;
+        v.hideBackgroundUnread = next.hideBackgroundUnread;
+        v.hideRoutineTaskUnreadSupported = next.hideRoutineTaskUnreadSupported;
+        v.hideRoutineTaskUnread = next.hideRoutineTaskUnread;
+        v.unreadQuietOriginsSupported = next.unreadQuietOriginsSupported;
+        v.unreadQuietOrigins = next.unreadQuietOrigins.slice();
+        v.unreadQuietPrefixesSupported = next.unreadQuietPrefixesSupported;
+        v.unreadQuietPrefixes = next.unreadQuietPrefixes.slice();
+        v.unreadSettleHoursSupported = next.unreadSettleHoursSupported;
+        v.unreadSettleHours = next.unreadSettleHours;
+        v.hideAgentIntroducedUnread = effective;
+      }
+    }
   }
   private syncViewsBotmuxDisplayMode(profileId: string, mode: BotmuxDisplayMode): void {
     for (const view of this.views.values()) {
@@ -3614,10 +3762,15 @@ export class ClientModel {
     const k: string[] = [], v: Object[] = [];
     if (this.agentsDisplaySupported) { k.push('use_herdr_tab_name'); v.push(this.useHerdrTabName); }
     if (this.keepSeenUnreadSupported) { k.push('keep_seen_unread'); v.push(this.keepSeenUnread); }
-    if (this.hideAgentIntroducedUnreadSupported) { k.push('hide_agent_introduced_unread'); v.push(this.hideAgentIntroducedUnread); }
+    if (this.hideAgentIntroducedUnreadSupported) { k.push('hide_agent_introduced_unread'); v.push(this.broadHideAgentIntroducedUnread); }
+    if (this.hideBackgroundUnreadSupported) { k.push('hide_background_unread'); v.push(this.hideBackgroundUnread); }
+    if (this.hideRoutineTaskUnreadSupported) { k.push('hide_routine_task_unread'); v.push(this.hideRoutineTaskUnread); }
+    if (this.unreadQuietOriginsSupported) { k.push('unread_quiet_origins'); v.push(this.unreadQuietOrigins.slice()); }
+    if (this.unreadQuietPrefixesSupported) { k.push('unread_quiet_prefixes'); v.push(this.unreadQuietPrefixes.slice()); }
+    if (this.unreadSettleHoursSupported) { k.push('unread_settle_hours'); v.push(this.unreadSettleHours); }
     if (this.showBotmuxSupported) { k.push('show_botmux'); v.push(this.showBotmux); }
     if (this.turnChangesShown !== null && !this.turnChangesUnsupported) { k.push('turn_changes_shown'); v.push(this.turnChangesShown === true); }
-    return k.length ? this.local.put(this.agentsDisplayKey(profileId), JSON.stringify(Wire.payload(k, v))).catch(() => {}) : Promise.resolve();
+    return this.local.put(this.agentsDisplayKey(profileId), k.length ? JSON.stringify(Wire.payload(k, v)) : '{}').catch(() => {});
   }
   dismissAgentIntroducedUnreadHint(): void { this.agentIntroducedUnreadHintDismissed = true; this.local.put('agents-introduced-unread-hint-dismissed', '1').catch(() => {}); }
   async editConversationHeader(formFactor: UIPlacementFormFactor, id: ConversationHeaderAction, edit: UIPlacementChoice): Promise<void> {
@@ -3824,11 +3977,11 @@ export class ClientModel {
     }
   }
   async refreshAgentsDisplay(repo: HubRepository, generation: number, scope: string): Promise<void> {
-    if (this.agentsDisplaySaving || this.hideAgentIntroducedUnreadSaving) return;
+    if (this.agentsDisplaySaving || this.hideAgentIntroducedUnreadSaving || this.unreadQuietSaving) return;
     const rev = this.agentsDisplayRevision;
     try {
       const result = await repo.call('/api/v1/agents/display-settings');
-      if (!this.owns(generation, scope) || rev !== this.agentsDisplayRevision || this.agentsDisplaySaving || this.hideAgentIntroducedUnreadSaving) return;
+      if (!this.owns(generation, scope) || rev !== this.agentsDisplayRevision || this.agentsDisplaySaving || this.hideAgentIntroducedUnreadSaving || this.unreadQuietSaving) return;
       const keepSupported = typeof result['keep_seen_unread'] === 'boolean';
       const keepEnabled = keepSupported ? result['keep_seen_unread'] === true : false;
       this.keepSeenUnreadSupported = keepSupported;
@@ -3850,6 +4003,7 @@ export class ClientModel {
       this.syncViewsShowBotmux(this.profile.id, this.showBotmuxSupported, this.showBotmux, this.botmuxOwnerUnionId);
       const hasHide = typeof result['hide_agent_introduced_unread'] === 'boolean';
       this.applyHideAgentIntroduced(this.profile.id, hasHide, hasHide && result['hide_agent_introduced_unread'] === true);
+      this.applyUnreadQuietState(this.profile.id, parseUnreadQuietDisplayState(result));
       if (this.showBotmuxSupported) this.publishDirectory();
       this.persistAgentsDisplayCache(this.profile.id);
     } catch (error) {
@@ -3864,15 +4018,18 @@ export class ClientModel {
         this.syncViewsAgentsDisplay(this.profile.id, false, false, false, false);
         this.syncViewsShowBotmux(this.profile.id, false, true, undefined);
         this.applyHideAgentIntroduced(this.profile.id, false, false);
+        this.applyUnreadQuietState(this.profile.id, emptyUnreadQuietDisplayState());
+        void this.persistAgentsDisplayCache(this.profile.id);
         this.publishDirectory();
       }
     }
   }
   async setUseHerdrTabName(enabled: boolean): Promise<boolean> {
-    if (this.demo || !this.connected || !this.repository || this.agentsDisplaySaving) return false;
+    if (this.demo || !this.connected || !this.repository || this.anyDisplaySettingSaving()) return false;
     const generation = this.generation, scope = this.scope(), repo = this.repository, profileId = this.profile.id;
     const previous = this.useHerdrTabName;
     const rev = ++this.agentsDisplayRevision;
+    const saveSeq = ++this.agentsDisplaySaveSeq;
     this.agentsDisplaySaving = true;
     this.useHerdrTabName = enabled;
     this.syncViewsAgentsDisplay(profileId, true, enabled, this.keepSeenUnreadSupported, this.keepSeenUnread);
@@ -3893,14 +4050,15 @@ export class ClientModel {
       }
       return false;
     } finally {
-      if (this.owns(generation, scope) && rev === this.agentsDisplayRevision) this.agentsDisplaySaving = false;
+      if (saveSeq === this.agentsDisplaySaveSeq) this.agentsDisplaySaving = false;
     }
   }
   async setKeepSeenUnread(enabled: boolean): Promise<boolean> {
-    if ((!this.connected && !this.demo) || !this.repository || !this.keepSeenUnreadSupported || this.agentsDisplaySaving) return false;
+    if ((!this.connected && !this.demo) || !this.repository || !this.keepSeenUnreadSupported || this.anyDisplaySettingSaving()) return false;
     const generation = this.generation, scope = this.scope(), repo = this.repository, profileId = this.profile.id;
     const previous = this.keepSeenUnread;
     const rev = ++this.agentsDisplayRevision;
+    const saveSeq = ++this.agentsDisplaySaveSeq;
     this.agentsDisplaySaving = true;
     this.keepSeenUnread = enabled;
     this.syncViewsAgentsDisplay(profileId, this.agentsDisplaySupported, this.useHerdrTabName, true, enabled);
@@ -3921,12 +4079,13 @@ export class ClientModel {
       }
       return false;
     } finally {
-      if (this.owns(generation, scope) && rev === this.agentsDisplayRevision) this.agentsDisplaySaving = false;
+      if (saveSeq === this.agentsDisplaySaveSeq) this.agentsDisplaySaving = false;
     }
   }
   async setHideAgentIntroducedUnread(enabled: boolean): Promise<boolean> {
-    if (this.demo || !this.connected || !this.repository || this.hideAgentIntroducedUnreadSaving) return false;
+    if (this.demo || !this.connected || !this.repository || this.anyDisplaySettingSaving()) return false;
     const generation = this.generation, scope = this.scope(), repo = this.repository, profileId = this.profile.id, rev = ++this.agentsDisplayRevision;
+    const saveSeq = ++this.hideAgentIntroducedSaveSeq;
     this.hideAgentIntroducedUnreadSaving = true;
     try {
       const result = await repo.call('/api/v1/agents/display-settings', 'PUT', Wire.payload(['hide_agent_introduced_unread'], [enabled]));
@@ -3935,13 +4094,178 @@ export class ClientModel {
       this.applyHideAgentIntroduced(profileId, true, ack);
       this.publishDirectory();
       await this.persistAgentsDisplayCache(profileId);
-      return true;
+      return this.owns(generation, scope) && this.repository === repo && rev === this.agentsDisplayRevision;
     } catch (error) {
       if (this.owns(generation, scope) && this.repository === repo && rev === this.agentsDisplayRevision) this.failure(error as Error);
       return false;
     } finally {
-      if (this.owns(generation, scope) && rev === this.agentsDisplayRevision) this.hideAgentIntroducedUnreadSaving = false;
+      if (saveSeq === this.hideAgentIntroducedSaveSeq) this.hideAgentIntroducedUnreadSaving = false;
     }
+  }
+  private withoutQuietFieldSupport(base: UnreadQuietDisplayState, field: string): UnreadQuietDisplayState {
+    const next = copyUnreadQuietDisplayState(base);
+    return {
+      hideBackgroundUnreadSupported: field === 'hide_background_unread' ? false : next.hideBackgroundUnreadSupported,
+      hideBackgroundUnread: field === 'hide_background_unread' ? false : next.hideBackgroundUnread,
+      hideRoutineTaskUnreadSupported: field === 'hide_routine_task_unread' ? false : next.hideRoutineTaskUnreadSupported,
+      hideRoutineTaskUnread: field === 'hide_routine_task_unread' ? false : next.hideRoutineTaskUnread,
+      unreadQuietOriginsSupported: field === 'unread_quiet_origins' ? false : next.unreadQuietOriginsSupported,
+      unreadQuietOrigins: field === 'unread_quiet_origins' ? [] : next.unreadQuietOrigins,
+      unreadQuietPrefixesSupported: field === 'unread_quiet_prefixes' ? false : next.unreadQuietPrefixesSupported,
+      unreadQuietPrefixes: field === 'unread_quiet_prefixes' ? [] : next.unreadQuietPrefixes,
+      unreadSettleHoursSupported: field === 'unread_settle_hours' ? false : next.unreadSettleHoursSupported,
+      unreadSettleHours: field === 'unread_settle_hours' ? 0 : next.unreadSettleHours
+    };
+  }
+  private async saveUnreadQuietSetting(field: string, value: Object, optimistic: UnreadQuietDisplayState): Promise<boolean> {
+    if (this.demo || !this.connected || !this.repository || this.anyDisplaySettingSaving()) return false;
+    const generation = this.generation, scope = this.scope(), repo = this.repository, profileId = this.profile.id;
+    const previous = this.unreadQuietDisplayState();
+    const rev = ++this.agentsDisplayRevision;
+    const saveSeq = ++this.unreadQuietSaveSeq;
+    let shouldRefresh = false;
+    let serverApplied = false;
+    this.unreadQuietSaving = true;
+    this.applyUnreadQuietState(profileId, optimistic);
+    try {
+      const result = await repo.call('/api/v1/agents/display-settings', 'PUT', Wire.payload([field], [value]));
+      if (!this.owns(generation, scope) || this.repository !== repo || rev !== this.agentsDisplayRevision) return false;
+      const ack = parseUnreadQuietDisplayState(result);
+      if (!hasAckForQuietField(ack, field)) {
+        // Do not persist an unconfirmed optimistic value if the hub omitted the target field.
+        this.applyUnreadQuietState(profileId, this.withoutQuietFieldSupport(previous, field));
+        this.publishDirectory();
+        serverApplied = true;
+        await this.persistAgentsDisplayCache(profileId).catch(() => {});
+        shouldRefresh = true;
+        return false;
+      }
+      const merged: UnreadQuietDisplayState = {
+        hideBackgroundUnreadSupported: ack.hideBackgroundUnreadSupported || optimistic.hideBackgroundUnreadSupported,
+        hideBackgroundUnread: ack.hideBackgroundUnreadSupported ? ack.hideBackgroundUnread : optimistic.hideBackgroundUnread,
+        hideRoutineTaskUnreadSupported: ack.hideRoutineTaskUnreadSupported || optimistic.hideRoutineTaskUnreadSupported,
+        hideRoutineTaskUnread: ack.hideRoutineTaskUnreadSupported ? ack.hideRoutineTaskUnread : optimistic.hideRoutineTaskUnread,
+        unreadQuietOriginsSupported: ack.unreadQuietOriginsSupported || optimistic.unreadQuietOriginsSupported,
+        unreadQuietOrigins: ack.unreadQuietOriginsSupported ? ack.unreadQuietOrigins : optimistic.unreadQuietOrigins.slice(),
+        unreadQuietPrefixesSupported: ack.unreadQuietPrefixesSupported || optimistic.unreadQuietPrefixesSupported,
+        unreadQuietPrefixes: ack.unreadQuietPrefixesSupported ? ack.unreadQuietPrefixes : optimistic.unreadQuietPrefixes.slice(),
+        unreadSettleHoursSupported: ack.unreadSettleHoursSupported || optimistic.unreadSettleHoursSupported,
+        unreadSettleHours: ack.unreadSettleHoursSupported ? ack.unreadSettleHours : optimistic.unreadSettleHours
+      };
+      this.applyUnreadQuietState(profileId, merged);
+      this.publishDirectory();
+      serverApplied = true;
+      await this.persistAgentsDisplayCache(profileId).catch(() => {});
+      if (!this.owns(generation, scope) || this.repository !== repo || rev !== this.agentsDisplayRevision) return false;
+      shouldRefresh = true;
+      // Verify raw wire acknowledgement before lossy display normalization while retaining authoritative display state.
+      return doesRawAckMatchQuietField(result, field, value);
+    } catch (error) {
+      if (!serverApplied && this.owns(generation, scope) && this.repository === repo && rev === this.agentsDisplayRevision) {
+        this.applyUnreadQuietState(profileId, previous);
+        this.publishDirectory();
+        void this.persistAgentsDisplayCache(profileId).catch(() => {});
+        this.failure(error as Error);
+      }
+      return false;
+    } finally {
+      if (saveSeq === this.unreadQuietSaveSeq) this.unreadQuietSaving = false;
+      if (shouldRefresh && this.owns(generation, scope) && this.repository === repo) {
+        this.refresh().catch(() => {});
+      }
+    }
+  }
+  async setHideBackgroundUnread(enabled: boolean): Promise<boolean> {
+    const cur = copyUnreadQuietDisplayState(this.unreadQuietDisplayStateView());
+    return this.saveUnreadQuietSetting('hide_background_unread', enabled, {
+      hideBackgroundUnreadSupported: true,
+      hideBackgroundUnread: enabled,
+      hideRoutineTaskUnreadSupported: cur.hideRoutineTaskUnreadSupported,
+      hideRoutineTaskUnread: cur.hideRoutineTaskUnread,
+      unreadQuietOriginsSupported: cur.unreadQuietOriginsSupported,
+      unreadQuietOrigins: cur.unreadQuietOrigins,
+      unreadQuietPrefixesSupported: cur.unreadQuietPrefixesSupported,
+      unreadQuietPrefixes: cur.unreadQuietPrefixes,
+      unreadSettleHoursSupported: cur.unreadSettleHoursSupported,
+      unreadSettleHours: cur.unreadSettleHours
+    });
+  }
+  async setHideRoutineTaskUnread(enabled: boolean): Promise<boolean> {
+    const cur = copyUnreadQuietDisplayState(this.unreadQuietDisplayStateView());
+    return this.saveUnreadQuietSetting('hide_routine_task_unread', enabled, {
+      hideBackgroundUnreadSupported: cur.hideBackgroundUnreadSupported,
+      hideBackgroundUnread: cur.hideBackgroundUnread,
+      hideRoutineTaskUnreadSupported: true,
+      hideRoutineTaskUnread: enabled,
+      unreadQuietOriginsSupported: cur.unreadQuietOriginsSupported,
+      unreadQuietOrigins: cur.unreadQuietOrigins,
+      unreadQuietPrefixesSupported: cur.unreadQuietPrefixesSupported,
+      unreadQuietPrefixes: cur.unreadQuietPrefixes,
+      unreadSettleHoursSupported: cur.unreadSettleHoursSupported,
+      unreadSettleHours: cur.unreadSettleHours
+    });
+  }
+  async setUnreadQuietOrigins(origins: string[]): Promise<boolean> {
+    const uniqueInput = new Set<string>(origins);
+    const clean = UNREAD_QUIET_ORIGINS.filter((item: string) => uniqueInput.has(item));
+    if (clean.length !== uniqueInput.size) return false;
+    const cur = copyUnreadQuietDisplayState(this.unreadQuietDisplayStateView());
+    return this.saveUnreadQuietSetting('unread_quiet_origins', clean, {
+      hideBackgroundUnreadSupported: cur.hideBackgroundUnreadSupported,
+      hideBackgroundUnread: cur.hideBackgroundUnread,
+      hideRoutineTaskUnreadSupported: cur.hideRoutineTaskUnreadSupported,
+      hideRoutineTaskUnread: cur.hideRoutineTaskUnread,
+      unreadQuietOriginsSupported: true,
+      unreadQuietOrigins: clean.slice(),
+      unreadQuietPrefixesSupported: cur.unreadQuietPrefixesSupported,
+      unreadQuietPrefixes: cur.unreadQuietPrefixes,
+      unreadSettleHoursSupported: cur.unreadSettleHoursSupported,
+      unreadSettleHours: cur.unreadSettleHours
+    });
+  }
+  async setUnreadQuietPrefixes(prefixes: string[]): Promise<boolean> {
+    const clean: string[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < prefixes.length; i++) {
+      const trimmed = (prefixes[i] || '').trim();
+      if (!trimmed) continue;
+      if (CONTROL_CHAR_REGEX.test(trimmed)) return false;
+      if (Array.from(trimmed).length > MAX_UNREAD_QUIET_PREFIX_RUNES) return false;
+      if (!seen.has(trimmed)) {
+        if (clean.length >= MAX_UNREAD_QUIET_PREFIXES) return false;
+        seen.add(trimmed);
+        clean.push(trimmed);
+      }
+    }
+    const cur = copyUnreadQuietDisplayState(this.unreadQuietDisplayStateView());
+    return this.saveUnreadQuietSetting('unread_quiet_prefixes', clean, {
+      hideBackgroundUnreadSupported: cur.hideBackgroundUnreadSupported,
+      hideBackgroundUnread: cur.hideBackgroundUnread,
+      hideRoutineTaskUnreadSupported: cur.hideRoutineTaskUnreadSupported,
+      hideRoutineTaskUnread: cur.hideRoutineTaskUnread,
+      unreadQuietOriginsSupported: cur.unreadQuietOriginsSupported,
+      unreadQuietOrigins: cur.unreadQuietOrigins,
+      unreadQuietPrefixesSupported: true,
+      unreadQuietPrefixes: clean.slice(),
+      unreadSettleHoursSupported: cur.unreadSettleHoursSupported,
+      unreadSettleHours: cur.unreadSettleHours
+    });
+  }
+  async setUnreadSettleHours(hours: number): Promise<boolean> {
+    if (!isValidUnreadSettleHours(hours)) return false;
+    const cur = copyUnreadQuietDisplayState(this.unreadQuietDisplayStateView());
+    return this.saveUnreadQuietSetting('unread_settle_hours', hours, {
+      hideBackgroundUnreadSupported: cur.hideBackgroundUnreadSupported,
+      hideBackgroundUnread: cur.hideBackgroundUnread,
+      hideRoutineTaskUnreadSupported: cur.hideRoutineTaskUnreadSupported,
+      hideRoutineTaskUnread: cur.hideRoutineTaskUnread,
+      unreadQuietOriginsSupported: cur.unreadQuietOriginsSupported,
+      unreadQuietOrigins: cur.unreadQuietOrigins,
+      unreadQuietPrefixesSupported: cur.unreadQuietPrefixesSupported,
+      unreadQuietPrefixes: cur.unreadQuietPrefixes,
+      unreadSettleHoursSupported: true,
+      unreadSettleHours: hours
+    });
   }
   private landAssistantSnapshot(assistant: Record<string, Object>, immediate: boolean, applySettings: boolean, membership: RosterMembershipRead): void {
     if (applySettings) {
@@ -5222,11 +5546,13 @@ export class ClientModel {
   /** Marks a session seen when opened: optimistic local update, WS `seen` frame first, HTTP `/seen` fallback (#12583). */
   markSessionSeenOnOpen(row: ResourceRow): void {
     if (!this.sessionNeedsSeen(row)) return;
-    const data = row.data();
+    const data = row.readData();
     const machine = row.machine || Wire.text(data, 'machine_id');
     const session = row.session || Wire.text(data, 'session_id') || row.id;
     if (!machine || !session) return;
     const generation = this.generation, scope = this.scope(), repo = this.repository, demo = this.demo, demoRepo = this.demoRepository;
+    // Capture observed_at from the exact same row snapshot before optimistic seen mutates local state.
+    const observedAt = Wire.text(data, 'updated_at');
     this.applyOptimisticSeen(row);
     const seenKey = scope + ':' + machine + '/' + session;
     this.clearPendingSeen(seenKey);
@@ -5234,17 +5560,21 @@ export class ClientModel {
     const sendHttp = (): void => {
       if (!this.owns(generation, scope)) return;
       if (demo && demoRepo) {
-        demoRepo.call(path, 'POST', Wire.payload([], [])).catch(() => {});
+        demoRepo.call(path, 'POST', buildHttpSeenBody(observedAt)).catch(() => {});
         return;
       }
       if (!this.connected || !repo) return;
-      repo.call(path, 'POST', Wire.payload([], [])).catch(() => {});
+      repo.call(path, 'POST', buildHttpSeenBody(observedAt)).then((res: Record<string, Object>) => {
+        if (res && res['recorded'] === false && this.owns(generation, scope) && this.repository === repo) {
+          this.refresh().catch(() => {});
+        }
+      }).catch(() => {});
     };
     let wsSent = false;
     if (!demo && this.connected && repo) {
       try {
         wsSent = repo.transport.send(JSON.stringify(
-          Wire.payload(['type', 'machine_id', 'session_id'], ['seen', machine, session])
+          buildSeenReceiptPayload(machine, session, observedAt)
         ));
       } catch (_) { wsSent = false; }
     }
@@ -5254,9 +5584,15 @@ export class ClientModel {
     }
     const timer = setTimeout(() => {
       this.pendingSeenTimers.delete(seenKey);
+      if (!this.owns(generation, scope)) return;
       const current = this.sessions.find((item: ResourceRow) =>
         (item.machine || Wire.text(item.data(), 'machine_id')) === machine &&
         (item.session || Wire.text(item.data(), 'session_id') || item.id) === session);
+      if (current) {
+        const obsMs = Date.parse(observedAt);
+        const curMs = Date.parse(Wire.text(current.readData(), 'updated_at'));
+        if (Number.isFinite(obsMs) && Number.isFinite(curMs) && curMs > obsMs) return;
+      }
       if (current && !this.sessionNeedsSeen(current) && this.connected && this.owns(generation, scope)) {
         // Optimistic update already cleared local state; confirm over HTTP once if hub hasn't pushed a seen_at yet.
         if (!Wire.text(current.data(), 'seen_at')) sendHttp();
@@ -8031,7 +8367,7 @@ export class ClientModel {
     this.resetCollaborationRoles();
     this.features = []; this.rememberedHubModules = null; this.sidebarConfig = ''; this.navigationSyncStatus = 'localOnly'; this.navigationError = ''; this.startPageKey = ''; this.navAuthoritativeConfig = ''; this.navPendingUpload = false; this.navPagesPendingUpload = false; this.navStartPendingUpload = false; this.todayTokens = 0; this.todayTokensRefreshing = false; this.todayTokensEpoch++; this.questionReadsBook.reset(); this.questionReadsRevision++;
     this.countsViews = {}; this.countsRevision++; this.pushGradingEnabled = undefined;
-    this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.keepSeenUnread = false; this.keepSeenUnreadSupported = true; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.hideAgentIntroducedUnreadSaving = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.showBotmux = true; this.showBotmuxSupported = false; this.botmuxOwnerUnionId = undefined; this.turnChangesShown = null; this.turnChangesConfigured = false; this.turnChangesCanWrite = false; this.turnChangesUnsupported = false; this.turnChangesSaving = false; this.turnChangesError = ''; this.turnChangesPendingWrite = undefined; this.turnChangesRevision++; this.conversationOrder = []; this.savedConversationOrder = []; this.conversationArrange.resetPending(); this.initialSessionsListHydrated = false; this.initialHydratedKey = ''; this.refreshStartedWithSessionsList = false; this.helloHydrationKey = ''; this.helloHydrationPromise = undefined;
+    this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.keepSeenUnread = false; this.keepSeenUnreadSupported = true; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.hideAgentIntroducedUnreadSaving = false; this.resetUnreadQuietState(); this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.showBotmux = true; this.showBotmuxSupported = false; this.botmuxOwnerUnionId = undefined; this.turnChangesShown = null; this.turnChangesConfigured = false; this.turnChangesCanWrite = false; this.turnChangesUnsupported = false; this.turnChangesSaving = false; this.turnChangesError = ''; this.turnChangesPendingWrite = undefined; this.turnChangesRevision++; this.conversationOrder = []; this.savedConversationOrder = []; this.conversationArrange.resetPending(); this.initialSessionsListHydrated = false; this.initialHydratedKey = ''; this.refreshStartedWithSessionsList = false; this.helloHydrationKey = ''; this.helloHydrationPromise = undefined;
     void this.loadBotmuxDisplayMode();
     this.nextSuggestionsValue = true; this.nextSuggestionsLoaded = true; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++;
     this.interjectBackground = false; this.interjectBackgroundSupported = false; this.interjectBackgroundSaving = false; this.interjectBackgroundError = ''; this.interjectBackgroundRevision++;
