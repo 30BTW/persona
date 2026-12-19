@@ -210,7 +210,7 @@ Per `docs/protocol/rolling-upgrade-compatibility.md`:
 
 The reading-navigation surfaces are **not** the inventory panel and keep their place:
 
-- Apple: `AgentStrip` in `apple/Persona/Views/Session/SessionPanes.swift` (the row over the chat on Mac and in hosted headers; iPhone/iPad show the one-line `HeaderStatusLine` in the same file). Its chips switch which transcript is on screen.
+- Apple: ordinary unhosted chats on iPhone, iPad and Mac show the one-line `HeaderStatusLine` (`apple/Persona/Views/Session/SessionPanes.swift`, wired as `statusLine` in `apple/Persona/Views/Chat/ChatView.swift`). The chip row `AgentStrip` (same file) is used only in hosted headers (`ChatView.hostedAgentStrip`, `host != nil`, e.g. a task's sheet) and its chips switch which transcript is on screen.
 - Web: there is no `AgentStrip` component; subagent transcripts open in `web/src/views/chat/SubagentPanel.tsx` (the side panel driven by `web/src/lib/subagent-link.ts`), and inline `SubagentCard` / `ChildSessionCard` cards in the chat are the inline reading surface.
 
 Their rows are the `agent` items of the same projection, keyed by `WorkItem.id` / refs. (`apple/Persona/Views/Chat/BackgroundActivitySheet.swift` is a different surface: the sheet of a conversation's completed silent rounds, not the subagent strip.) The folded child-session cards in the chat remain the inline reading surface; the panel is the inventory. This separates "what is running and what do I do about it" (panel) from "which conversation am I reading" (strip/panel/cards).
