@@ -32,7 +32,7 @@ func testUsagePath(t *testing.T, path string) usagePath {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return usagePath{path, st, testUsageAdapter(path)}
+	return usagePath{Path: path, Stat: st, Source: testUsageAdapter(path)}
 }
 
 func testUsageAdapter(path string) usagemeterlocal.UsageSource {
@@ -61,7 +61,7 @@ func TestUsageMeterClaude(t *testing.T) {
 	if len(m.Buckets) != 2 {
 		t.Fatalf("buckets = %d, want 2: %+v", len(m.Buckets), m.Buckets)
 	}
-	b := m.Buckets[usageKey{now.Unix() / 60 * 60, "claude-opus-5-5", "", tokenuse.Claude, ""}]
+	b := m.Buckets[usageKey{Minute: now.Unix() / 60 * 60, Model: "claude-opus-5-5", Launcher: "", Agent: tokenuse.Claude, Dir: ""}]
 	if b == nil || b.Input != 2 || b.CacheWrite != 100 || b.CacheRead != 1000 || b.Output != 50 || b.Requests != 1 {
 		t.Fatalf("opus bucket = %+v", b)
 	}
@@ -74,7 +74,7 @@ func TestUsageMeterClaude(t *testing.T) {
 	f.Close()
 	m.Dirty = map[usageKey]bool{}
 	scanFile(t, m, p, cutoff)
-	s := m.Buckets[usageKey{now.Unix()/60*60 + 60, "claude-sonnet-5-5", "", tokenuse.Claude, ""}]
+	s := m.Buckets[usageKey{Minute: now.Unix()/60*60 + 60, Model: "claude-sonnet-5-5", Launcher: "", Agent: tokenuse.Claude, Dir: ""}]
 	if s == nil || s.Output != 10 || s.Requests != 2 || len(m.Dirty) != 1 {
 		t.Fatalf("sonnet bucket = %+v, dirty %v", s, m.Dirty)
 	}
@@ -108,7 +108,7 @@ func TestUsageMeterCodex(t *testing.T) {
 	m.Sessions, m.LegacyCodex = true, t.TempDir()
 	scanFile(t, m, p, now.Add(-time.Hour))
 	id := codexSourceID(canonicalCodexHome(filepath.Dir(dir), ""), "0199a213-81c0-7800-8aa1-bbab2a035a54", m.LegacyCodex)
-	b := m.Buckets[usageKey{now.Unix() / 60 * 60, "gpt-6-codex", "", tokenuse.Codex, ""}]
+	b := m.Buckets[usageKey{Minute: now.Unix() / 60 * 60, Model: "gpt-6-codex", Launcher: "", Agent: tokenuse.Codex, Dir: ""}]
 	if b == nil || b.Requests != 2 || b.Input != 150 || b.CacheRead != 1200 || b.Output != 150 || b.Sessions[id].Requests != 2 {
 		t.Fatalf("codex bucket = %+v", b)
 	}
@@ -132,7 +132,7 @@ func TestUsageStartOffset(t *testing.T) {
 	}
 	m := newUsageMeter()
 	scanFile(t, m, p, cutoff)
-	if b := m.Buckets[usageKey{now.Unix() / 60 * 60, "claude-opus-5-5", "", tokenuse.Claude, ""}]; b == nil || b.Output != 9 {
+	if b := m.Buckets[usageKey{Minute: now.Unix() / 60 * 60, Model: "claude-opus-5-5", Launcher: "", Agent: tokenuse.Claude, Dir: ""}]; b == nil || b.Output != 9 {
 		t.Fatalf("bucket = %+v", b)
 	}
 }
@@ -167,19 +167,19 @@ func TestUsageMeterCountsAForkOnce(t *testing.T) {
 		scanFile(t, m, p, now.Add(-time.Hour))
 	}
 	minute := now.Unix() / 60 * 60
-	if b := m.Buckets[usageKey{minute, "claude-opus-5-5", "claude", tokenuse.Claude, ""}]; b == nil || b.Requests != 2 || b.Output != 10 {
+	if b := m.Buckets[usageKey{Minute: minute, Model: "claude-opus-5-5", Launcher: "claude", Agent: tokenuse.Claude, Dir: ""}]; b == nil || b.Requests != 2 || b.Output != 10 {
 		t.Fatalf("the original's bucket = %+v", b)
 	}
-	if b := m.Buckets[usageKey{minute, "claude-opus-5-5", "sonnetcc", tokenuse.Claude, ""}]; b == nil || b.Requests != 1 || b.Output != 5 {
+	if b := m.Buckets[usageKey{Minute: minute, Model: "claude-opus-5-5", Launcher: "sonnetcc", Agent: tokenuse.Claude, Dir: ""}]; b == nil || b.Requests != 1 || b.Output != 5 {
 		t.Fatalf("the fork's bucket = %+v (its copies of m1, m2 are not counted again)", b)
 	}
-	if b := m.Buckets[usageKey{minute, "claude-haiku-5-5", "claude", tokenuse.Claude, ""}]; b == nil || b.Requests != 1 {
+	if b := m.Buckets[usageKey{Minute: minute, Model: "claude-haiku-5-5", Launcher: "claude", Agent: tokenuse.Claude, Dir: ""}]; b == nil || b.Requests != 1 {
 		t.Fatalf("the subagent's bucket = %+v (its session's launcher)", b)
 	}
 	// Rewritten from the start (the file shrank): read again, nothing counted twice.
 	os.WriteFile(orig, []byte(claudeReply(now, "m1", "claude-opus-5-5", 10, 0, 100, 5)), 0o600)
 	scanFile(t, m, orig, now.Add(-time.Hour))
-	if b := m.Buckets[usageKey{minute, "claude-opus-5-5", "claude", tokenuse.Claude, ""}]; b.Requests != 2 {
+	if b := m.Buckets[usageKey{Minute: minute, Model: "claude-opus-5-5", Launcher: "claude", Agent: tokenuse.Claude, Dir: ""}]; b.Requests != 2 {
 		t.Fatalf("after the rewrite = %+v", b)
 	}
 	// The counted replies leave with the window.
@@ -229,10 +229,10 @@ func TestUsageMeterCountsWorkflowAgents(t *testing.T) {
 		t.Fatalf("listed %d transcripts, want the session's and its two workflow agents' (not the run's journal)", listed)
 	}
 	minute := now.Unix() / 60 * 60
-	if b := m.Buckets[usageKey{minute, "claude-opus-5-5", "claude", tokenuse.Claude, ""}]; b == nil || b.Requests != 2 || b.Output != 120 || b.CacheRead != 3000 {
+	if b := m.Buckets[usageKey{Minute: minute, Model: "claude-opus-5-5", Launcher: "claude", Agent: tokenuse.Claude, Dir: ""}]; b == nil || b.Requests != 2 || b.Output != 120 || b.CacheRead != 3000 {
 		t.Fatalf("opus = %+v, want m1 once and w1", b)
 	}
-	if b := m.Buckets[usageKey{minute, "claude-sonnet-5-5", "claude", tokenuse.Claude, ""}]; b == nil || b.Requests != 1 || b.Output != 90 {
+	if b := m.Buckets[usageKey{Minute: minute, Model: "claude-sonnet-5-5", Launcher: "claude", Agent: tokenuse.Claude, Dir: ""}]; b == nil || b.Requests != 1 || b.Output != 90 {
 		t.Fatalf("sonnet = %+v, want w2", b)
 	}
 	if len(sessions) != 1 || !sessions["s1"] {
@@ -260,7 +260,7 @@ func TestUsageMeterCountsACodexForkOnce(t *testing.T) {
 	m.LauncherOf = func(s string) string { sessions[s] = true; return "codex" }
 	scanFile(t, m, a, now.Add(-time.Hour))
 	scanFile(t, m, b, now.Add(-time.Hour))
-	got := m.Buckets[usageKey{now.Unix() / 60 * 60, "gpt-6-codex", "codex", tokenuse.Codex, ""}]
+	got := m.Buckets[usageKey{Minute: now.Unix() / 60 * 60, Model: "gpt-6-codex", Launcher: "codex", Agent: tokenuse.Codex, Dir: ""}]
 	if got == nil || got.Requests != 2 || got.Output != 200 {
 		t.Fatalf("bucket = %+v, want the shared request once and the fork's own", got)
 	}
@@ -300,7 +300,7 @@ func TestUsageMeterCountsARequestAtItsMost(t *testing.T) {
 	if len(m.Buckets) != 1 {
 		t.Fatalf("buckets %+v, want the request's minute only", m.Buckets)
 	}
-	if b := m.Buckets[usageKey{now.Unix() / 60 * 60, "claude-opus-5-5", "", tokenuse.Claude, ""}]; b == nil || b.Requests != 1 || b.Output != 9 || b.Input != 2 || b.CacheRead != 100 || len(b.Sessions) != 1 || b.Sessions["s1"].Output != 9 {
+	if b := m.Buckets[usageKey{Minute: now.Unix() / 60 * 60, Model: "claude-opus-5-5", Launcher: "", Agent: tokenuse.Claude, Dir: ""}]; b == nil || b.Requests != 1 || b.Output != 9 || b.Input != 2 || b.CacheRead != 100 || len(b.Sessions) != 1 || b.Sessions["s1"].Output != 9 {
 		t.Fatalf("bucket = %+v, want one request at its most", b)
 	}
 }

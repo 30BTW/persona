@@ -193,7 +193,7 @@ func TestBackfillStartAndOverlap(t *testing.T) {
 			t.Fatal(err)
 		}
 		st, _ := os.Stat(p)
-		return backfillFile{Path: usagePath{p, st, usagemeterlocal.Claude{}}, First: firstTime([]byte(body))}
+		return backfillFile{Path: usagePath{Path: p, Stat: st, Source: usagemeterlocal.Claude{}}, First: firstTime([]byte(body))}
 	}
 	a := mk("a.jsonl", claudeReply(time.Date(2026, 10, 3, 9, 30, 0, 0, time.UTC), "a", "m", 0, 0, 1, 1), time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC))
 	b := mk("b.jsonl", claudeReply(time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC), "b", "m", 0, 0, 1, 1), time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC))
@@ -344,7 +344,7 @@ func TestUsageZstLiveMeterCachingAndCompressionSwitch(t *testing.T) {
 	t.Cleanup(func() { usageOpen = orig })
 
 	m := newUsageMeter()
-	key := usageKey{now.Unix() / 60 * 60, "gpt-6-codex", "", tokenuse.Codex, ""}
+	key := usageKey{Minute: now.Unix() / 60 * 60, Model: "gpt-6-codex", Launcher: "", Agent: tokenuse.Codex, Dir: ""}
 	scanFile(t, m, plainPath, cutoff)
 	if b := m.Buckets[key]; b == nil || b.Requests != 2 {
 		t.Fatalf("after plain scan = %+v", b)

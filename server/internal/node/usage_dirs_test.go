@@ -442,7 +442,7 @@ func TestUsageMeterByDir(t *testing.T) {
 	scanFile(t, m, a, cutoff)
 	scanFile(t, m, b, cutoff)
 	minute := now.Unix() / 60 * 60
-	ka, kb := usageKey{minute, "claude-opus-5-5", "", tokenuse.Claude, "~/code/a"}, usageKey{minute, "claude-opus-5-5", "", tokenuse.Claude, "~/code/b"}
+	ka, kb := usageKey{Minute: minute, Model: "claude-opus-5-5", Launcher: "", Agent: tokenuse.Claude, Dir: "~/code/a"}, usageKey{Minute: minute, Model: "claude-opus-5-5", Launcher: "", Agent: tokenuse.Claude, Dir: "~/code/b"}
 	if m.Buckets[ka] == nil || m.Buckets[ka].Output != 10 || m.Buckets[ka].Dir != "~/code/a" || m.Buckets[kb] == nil || m.Buckets[kb].Output != 20 {
 		t.Fatalf("buckets %+v", m.Buckets)
 	}
