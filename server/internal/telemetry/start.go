@@ -55,9 +55,12 @@ type Run struct {
 	hidden   map[string]bool // every name the egress hid in this run: never fewer, records still queued may carry one
 	logTee   *errreport.Tee  // the package-level log while Start observes it, nil while not
 
-	tracer trace.Tracer   // nil: traces off
-	logger otellog.Logger // nil: logs off
-	inst   *instruments   // nil: metrics off
+	tracer trace.Tracer           // nil: traces off
+	ratio  float64                // the share of traces the sampler keeps of those it starts (settings.rootRatio)
+	spans  sdktrace.SpanProcessor // the batch spans leave in: the program's own and the web app's (web.go)
+	webRes *resource.Resource     // the web app's spans' (web.go), nil while traces are off
+	logger otellog.Logger         // nil: logs off
+	inst   *instruments           // nil: metrics off
 	stops  []func(context.Context) error
 	sends  sends // the hub's sends in flight, as spans (sends.go)
 	// requests: each device's traced requests this minute (requests.go)
@@ -124,17 +127,23 @@ func Start(program, version string, block map[string]string, names func() []stri
 		return nil
 	}
 	r := &Run{program: program, names: names, logf: logf}
-	r.res = r.resource(version, s)
+	id := make([]byte, 8)
+	_, _ = rand.Read(id) // crypto/rand.Read never fails
+	r.res = r.resource(program, version, hex.EncodeToString(id), s)
 	ctx := context.Background()
 	var on []string
 	if u := s.endpoint(traces); u != "" {
 		exp, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(u), otlptracehttp.WithHeaders(s.headers(traces)),
 			otlptracehttp.WithTimeout(exportTimeout))
 		if r.started(traces, err) {
-			tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(spanExporter{next: exp, run: r}),
-				sdktrace.WithSampler(s.sampler()), sdktrace.WithResource(r.res))
+			r.spans = sdktrace.NewBatchSpanProcessor(spanExporter{next: exp, run: r})
+			tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(r.spans), sdktrace.WithSampler(s.sampler()),
+				sdktrace.WithResource(r.res))
 			otel.SetTracerProvider(tp)
 			r.tracer, r.stops, on = tp.Tracer(scopeName), append(r.stops, tp.Shutdown), append(on, traces.lower)
+			// the web app's spans leave under their own name, the same version (it is published with the programs) and
+			// no instance: they are no run of this program
+			r.ratio, r.webRes = s.rootRatio(), r.resource(webProgram, version, "", s)
 		}
 	}
 	if u := s.endpoint(metrics); u != "" {
@@ -198,14 +207,13 @@ func (r *Run) Stop() {
 	}
 }
 
-// resource is what the program says of itself on everything it sends, and nothing else: no detector runs.
-func (r *Run) resource(version string, s settings) *resource.Resource {
+// resource is what program says of itself on everything it sends, and nothing else: no detector runs. An empty
+// instance leaves none.
+func (r *Run) resource(program, version, instance string, s settings) *resource.Resource {
 	e := NewEgress(baseNames()...)
-	id := make([]byte, 8)
-	_, _ = rand.Read(id) // crypto/rand.Read never fails
 	var attrs []attribute.KeyValue
-	for _, kv := range [][2]string{{keyServiceName.name, r.program}, {keyServiceVersion.name, version},
-		{keyEnvironment.name, s.resource()[keyEnvironment.name]}, {keyInstance.name, hex.EncodeToString(id)}} {
+	for _, kv := range [][2]string{{keyServiceName.name, program}, {keyServiceVersion.name, version},
+		{keyEnvironment.name, s.resource()[keyEnvironment.name]}, {keyInstance.name, instance}} {
 		if e.String(kv[0], kv[1]) {
 			attrs = append(attrs, attribute.String(kv[0], kv[1]))
 		}

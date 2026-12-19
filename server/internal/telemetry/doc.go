@@ -5,7 +5,8 @@
 // outside the list, and values that do not fit their key, are dropped. Free text (a log line) leaves only scrubbed:
 // errreport's scrubbing (quoted spans, secrets, emails, addresses, home directories, machine names), then every path,
 // every run of non-ASCII text and every long number taken out, and the rest cut to TextMost characters. Text a
-// person wrote reaches a log line only quoted (%q), so it is one of the quoted spans scrubbing takes out.
+// person wrote reaches a log line only quoted (%q), so it is one of the quoted spans scrubbing takes out. The web
+// app's own spans, which its manager takes (web.go), leave through the same egress under service.name persona-web.
 //
 // Nothing outside this package imports the OpenTelemetry SDK, its exporters, bridges or contrib instrumentation
 // (archguard TestOTelSDKOnlyInTelemetry), so whatever leaves goes through here.

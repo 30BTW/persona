@@ -2,23 +2,30 @@ package telemetry
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
 
 // The kinds of value an attribute key takes. A value that does not fit its key's kind is not sent.
 const (
-	kindEnum  = iota + 1 // one of the key's closed set
-	kindInt              // an integer
-	kindFloat            // a number
-	kindBool             // true or false
-	kindRoute            // a route template as a mux has it ("GET /api/v1/x/{id}") or a word naming a route; no id
-	kindToken            // a short ASCII word naming no machine: a version, an environment's name
-	kindID               // the random id of one run of a program (hex)
+	kindEnum   = iota + 1 // one of the key's closed set
+	kindInt               // an integer
+	kindFloat             // a number
+	kindBool              // true or false
+	kindRoute             // a route template as a mux has it ("GET /api/v1/x/{id}") or a word naming a route; no id
+	kindToken             // a short ASCII word naming no machine: a version, an environment's name
+	kindID                // the random id of one run of a program (hex)
+	kindPage              // a page type the web app names from its route ("session.chat", "settings/labs"); no id
+	kindOp                // an operation's name from the web app's own table ("chat.send", "sidebar.expand", "nav")
+	kindChunk             // the name of one of the web app's own script files, without its hash ("App"), or "other"
+	kindFunc              // a function's name as a browser reports it of the web app's own (minified) script
+	kindSource            // a file of the web app's source ("web/src/…", "node_modules/<package>"), or "unknown"
 )
 
 var kindNames = map[int]string{kindEnum: "enum", kindInt: "int", kindFloat: "float", kindBool: "bool",
-	kindRoute: "route", kindToken: "token", kindID: "id"}
+	kindRoute: "route", kindToken: "token", kindID: "id", kindPage: "page", kindOp: "op", kindChunk: "chunk",
+	kindFunc: "func", kindSource: "source"}
 
 // key is one attribute key telemetry may send, and the kind of value it takes.
 type key struct {
@@ -42,7 +49,7 @@ func listed(k key) key {
 // the user is (no host.name, process.command_args or process.owner).
 var (
 	keyServiceName = listed(key{name: "service.name", kind: kindEnum,
-		values: []string{"persona-hub", "persona-manager", "persona-node"}})
+		values: []string{"persona-hub", "persona-manager", "persona-node", webProgram}})
 	keyServiceVersion = listed(key{name: "service.version", kind: kindToken})
 	keyEnvironment    = listed(key{name: "deployment.environment.name", kind: kindToken})
 	keyInstance       = listed(key{name: "service.instance.id", kind: kindID})
@@ -89,6 +96,72 @@ var (
 	metricWebShift = listedMetric(metricDef{name: "persona.web.layout_shift", unit: "1", kind: "histogram",
 		desc: "The web app's cumulative layout shift per page, in thousandths"})
 )
+
+// The web app's own spans (web.go), under service.name persona-web: its page views, its operations, its requests and
+// its long frames. An attribute leaves as "persona.web." and the name the page sent it under, only on the kinds of span
+// that carry it and, for an integer, only from 0 to its most; kind, status and source are the manager's own.
+var (
+	keyWebKind   = listed(key{name: "persona.web.kind", kind: kindEnum, values: []string{"http", "long_frame", "op", "page"}})
+	keyWebStatus = listed(key{name: "persona.web.status", kind: kindEnum,
+		values: []string{"cancelled", "failed", "hidden", "ok", "timeout"}})
+	keyWebSource = listed(key{name: "persona.web.source", kind: kindSource})
+
+	webAttrs = listedWeb(map[string]webAttr{
+		"page":          {on: []string{"op", "long_frame"}, kind: kindPage},
+		"op":            {on: []string{"long_frame"}, kind: kindOp},
+		"input":         {on: []string{"op"}, kind: kindEnum, values: []string{"hub", "key", "pointer", "route", "wheel"}},
+		"from":          {on: []string{"op"}, kind: kindPage},
+		"requests":      {on: []string{"op"}, kind: kindInt, most: 1000},
+		"t.first_paint": {on: []string{"op"}, kind: kindInt, most: webMs},
+		"t.route_paint": {on: []string{"op"}, kind: kindInt, most: webMs},
+		"t.response":    {on: []string{"op"}, kind: kindInt, most: webMs},
+		"t.processing":  {on: []string{"op"}, kind: kindInt, most: webMs},
+		"t.echo":        {on: []string{"op"}, kind: kindInt, most: webMs},
+		"t.data":        {on: []string{"op"}, kind: kindInt, most: webMs},
+		"t.first_token": {on: []string{"op"}, kind: kindInt, most: webMs},
+		"t.rendered":    {on: []string{"op"}, kind: kindInt, most: webMs},
+		"frames":        {on: []string{"op"}, kind: kindInt, most: 600},
+		"frame_p50":     {on: []string{"op"}, kind: kindInt, most: webMs},
+		"frame_p95":     {on: []string{"op"}, kind: kindInt, most: webMs},
+		"frame_max":     {on: []string{"op"}, kind: kindInt, most: webMs},
+		"dropped":       {on: []string{"op"}, kind: kindInt, most: 600},
+		"long_frames":   {on: []string{"page"}, kind: kindInt, most: webCount},
+		"ops":           {on: []string{"page"}, kind: kindInt, most: webCount},
+		"blocking":      {on: []string{"page", "long_frame"}, kind: kindInt, most: webMs},
+		"route":         {on: []string{"http"}, kind: kindRoute},
+		"method":        {on: []string{"http"}, kind: kindEnum, values: webMethods},
+		"status_code":   {on: []string{"http"}, kind: kindInt, most: 599},
+		"render":        {on: []string{"long_frame"}, kind: kindInt, most: webMs},
+		"layout":        {on: []string{"long_frame"}, kind: kindInt, most: webMs},
+		"script_ms":     {on: []string{"long_frame"}, kind: kindInt, most: webMs},
+		"scripts":       {on: []string{"long_frame"}, kind: kindInt, most: webCount},
+		"chunk":         {on: []string{"long_frame"}, kind: kindChunk},
+		"fn":            {on: []string{"long_frame"}, kind: kindFunc},
+		"char_pos":      {on: []string{"long_frame"}, kind: kindInt, most: 1 << 30},
+		"invoker_type": {on: []string{"long_frame"}, kind: kindEnum, values: []string{"classic-script", "event-listener",
+			"module-script", "other", "reject-promise", "resolve-promise", "user-callback"}},
+	})
+)
+
+// webAttr is an attribute a web span may carry: the kinds of span that carry it, its kind of value, and an integer's
+// largest value. key is how it leaves (listedWeb sets it).
+type webAttr struct {
+	on     []string
+	kind   int
+	values []string
+	most   int64
+	key    key
+}
+
+// listedWeb lists each of attrs under "persona.web." and its name.
+func listedWeb(attrs map[string]webAttr) map[string]webAttr {
+	for _, name := range slices.Sorted(maps.Keys(attrs)) {
+		a := attrs[name]
+		a.key = listed(key{name: webPrefix + name, kind: a.kind, values: a.values})
+		attrs[name] = a
+	}
+	return attrs
+}
 
 // A message the hub sends to an Agent (sends.go): the whole send, its phases, and from dispatch to the Agent's first
 // token. persona.send.trace is the send's trace id as its send_timing lines on the hub and the node print it (a hash
@@ -227,6 +300,10 @@ func allowlist() string {
 	for _, s := range spans {
 		b.WriteString(s + "\n")
 	}
+	// The web app's spans (service.name persona-web) are named by their kind: a page view by its page, an operation by
+	// its name, a request by its method and route, a long frame as such.
+	b.WriteString("\n[web spans]\n")
+	b.WriteString("http <METHOD> <route>\nlong_frame long_frame\nop <op>\npage <page>\n")
 	return b.String()
 }
 

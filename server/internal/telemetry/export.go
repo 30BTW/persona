@@ -29,8 +29,11 @@ func (x spanExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnly
 	e := x.run.egressNow()
 	out := make([]sdktrace.ReadOnlySpan, 0, len(spans))
 	for _, s := range spans {
-		out = append(out, egressSpan{ReadOnlySpan: s, name: e.SpanName(s.Name()), attrs: e.attributes(s.Attributes()),
-			res: x.run.res})
+		name, res := e.SpanName(s.Name()), x.run.res
+		if x.run.webRes != nil && s.Resource() == x.run.webRes { // the web app's own (web.go)
+			name, res = e.webSpanName(s.Name()), x.run.webRes
+		}
+		out = append(out, egressSpan{ReadOnlySpan: s, name: name, attrs: e.attributes(s.Attributes()), res: res})
 	}
 	return x.next.ExportSpans(ctx, out)
 }

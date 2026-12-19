@@ -3338,6 +3338,33 @@ spans and sends them as `spans` in the same `POST /api/v1/telemetry/web`, at mos
 - **Sending**: every 10 seconds, at once when 30 are waiting, and with `keepalive` as the page is hidden; in memory
   only, at most 300 waiting and 300 sent a minute, never retried.
 
+### Spans: what the manager takes and sends
+
+While the Persona server also sends traces and its sampler keeps any, the manager adds `telemetry_rum` to the hello's
+`features`, and the web app posts its own spans (page views, operations, requests, long frames) as `spans` in the same
+`POST /api/v1/telemetry/web` (`extwire.WebSpan`). The manager's side is `server/internal/telemetry/web.go`:
+
+- **Ratio**: every answer carries `trace_ratio`, the share of the traces it starts itself the server's sampler keeps
+  (`OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG`: 1 for `always_on`, 0 for `always_off`, otherwise the argument,
+  0.1 by default). The page samples its operations at it, so its traces are kept as the server's own are.
+  `{"spans": []}` only asks for it.
+- **Taken**: only from the user's own full devices, at most 30 spans a request within the same 16 KB, and at most 600
+  a minute per device (the rest are dropped and the answer says `throttled`). A span that breaks a rule is dropped:
+  ids in lowercase hex that are not all zeros, a parent for a request and a long frame, a kind (`page`, `op`, `http`,
+  `long_frame`) and a name of that kind's shape, a status from its set, a start from 10 minutes before to a minute
+  after, at most 10 minutes long. An attribute stays only on the kinds of span that carry it and only when its value
+  fits (`server/internal/telemetry/testdata/allowlist.txt` lists each with its kind of value).
+- **Sent**: with the page's own trace, span and parent ids and its times, under `service.name` `persona-web` and the
+  server's version, each attribute as `persona.web.<name>` beside `persona.web.kind` and `persona.web.status`. A
+  request is a client span, a `failed` one an error.
+- **Source files**: a long frame names its longest script by the app's chunk, the chunk's hash and a character
+  position. The manager looks them up in the index of the web build it was released with
+  (`server/internal/telemetry/webindex`, written by `web/source-offsets.ts` when `PERSONA_WEB_OFFSETS` is set, as
+  `scripts/release/publish.sh` does) and sends `persona.web.source`: a `web/src/…` file, `node_modules/<package>`, or
+  `unknown` when the page runs another build or the manager has no index. The hash itself is never sent. The index is
+  built into the manager only: no browser is sent it, and that build's hidden source maps are dropped before
+  `web/dist` is written.
+
 ## On computers
 
 On a Mac, Windows or Linux computer, the hub-hosted web UI is Persona's interface, in a browser or in the Electron desktop app ([desktop.md](../desktop/desktop.md)).

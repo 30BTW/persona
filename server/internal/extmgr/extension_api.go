@@ -118,6 +118,9 @@ func (h *Manager) features() []string {
 	if telemetry.MetricsOn() {
 		out = append(out, telemetryFeature) // the apps send their own timings (web_telemetry.go)
 	}
+	if telemetry.TraceRatio() > 0 {
+		out = append(out, telemetryRUMFeature) // and the web app its own spans
+	}
 	on := h.ErrorReportsOn()
 	h.errReports.on.Store(on)
 	if on {
