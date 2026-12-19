@@ -23,7 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/modelhttp"
-	"github.com/nwverse/persona/server/internal/node/agentlookup"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -364,9 +363,8 @@ func managedSettingsEnv(l proto.ManagedLauncher) map[string]string {
 	return unpinnedOutput(pinnedEnv(providerEnv(l, "", "", false)))
 }
 
-// agentExecutables is where the login shell found each CLI, and where it did not while the launcher list stands (#35407).
-// shellAgentPathFunc is shellAgentPath (a variable: tests count the login shells).
-var agentExecutables, shellAgentPathFunc = agentlookup.New(launcherListTTL, 15*time.Second), shellAgentPath
+// agentExecutables: where the login shell found each CLI, and did not (#35407); shellAgentPathFunc: a test hook.
+var agentExecutables, shellAgentPathFunc = launchhook.NewExecutableBook(launcherListTTL, launcherRetry, 15*time.Second), shellAgentPath
 
 // agentSystemDirs are the system-wide install directories agentExecutable and commonNodePaths look in (Homebrew,
 // /usr/local). A test that must not find the machine's own install points them elsewhere, as it does PATH and HOME.
@@ -429,7 +427,7 @@ func agentExecutable(bin string) (string, error) {
 		return p, nil
 	}
 	launcherCache.Lock() // a list read again (a refresh) or an extra PATH change looks in the login shell again
-	listed := agentlookup.ListedAs(launcherCache.generation, launcherCache.invalidated)
+	listed := launchhook.ListedAs(launcherCache.generation, launcherCache.invalidated)
 	launcherCache.Unlock()
 	if path := agentExecutables.Find(bin, listed, time.Now(), shellAgentPathFunc); path != "" {
 		return path, nil
@@ -444,26 +442,27 @@ func agentExecutable(bin string) (string, error) {
 	return "", fmt.Errorf("%s not found in PATH or the usual install locations (node service environment; add its bin directory to PATH and restart the node, or symlink into ~/.local/bin)", bin)
 }
 
-func shellAgentPath(ctx context.Context, bin string) string {
-	const begin, end = "\x01persona-agent-path-begin\x01", "\x01persona-agent-path-end\x01"
+// shellAgentPath is where the login shell finds bin, settled when it ran the lookup to the end ("" then: no bin).
+func shellAgentPath(ctx context.Context, bin string) (string, bool) {
+	const begin, end, missing = "\x01persona-agent-path-begin\x01", "\x01persona-agent-path-end\x01", "\x01persona-agent-path-missing\x01"
 	script := `if __persona_agent_path=$(builtin command -v ` + shellQuote(bin) + `); then
   builtin printf '\001persona-agent-path-begin\001%s\001persona-agent-path-end\001' "$__persona_agent_path"
-fi`
+else builtin printf '\001persona-agent-path-missing\001'; fi`
 	if runtime.GOOS == "windows" {
 		script = "$personaAgentPath = " + localCommandPath(bin) + "; [Console]::Out.Write(" +
 			powerShellQuote(begin) + " + $personaAgentPath + " + powerShellQuote(end) + ")"
 	}
 	out, err := launcherShellOutput(ctx, script)
 	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-		return ""
+		return "", false // exited early or timed out: nothing is known (on Windows a missing command ends here too)
 	}
 	// An rc child can hold stdout open even when the lookup never ran. Require its completed result.
 	_, body, began := strings.Cut(string(out), begin)
 	path, _, ended := strings.Cut(body, end)
-	if !began || !ended || strings.ContainsAny(path, "\r\n") || !filepath.IsAbs(path) {
-		return ""
+	if !began || !ended || strings.ContainsAny(path, "\r\n") || !filepath.IsAbs(path) { // a function or alias is settled
+		return "", began && ended || strings.Contains(string(out), missing)
 	}
-	return path
+	return path, true
 }
 
 func claudeExecutable() (string, error) { return agentExecutable("claude") }

@@ -36,7 +36,7 @@ func TestAgentExecutableFindsPowerShellOnlyPath(t *testing.T) {
 			}
 		})
 	}
-	if got := shellAgentPath(t.Context(), "persona-profile-only-missing"); got != "" {
+	if got, _ := shellAgentPath(t.Context(), "persona-profile-only-missing"); got != "" {
 		t.Fatalf("missing command returned %q", got)
 	}
 }
