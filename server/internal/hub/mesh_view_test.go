@@ -80,7 +80,7 @@ func TestMeshRoutesAgainstSimplePaths(t *testing.T) {
 				if visited[n.HubID] {
 					continue
 				}
-				back, ok := records[n.HubID].lists(id)
+				back, ok := recordLists(records[n.HubID], id)
 				if !ok {
 					continue
 				}

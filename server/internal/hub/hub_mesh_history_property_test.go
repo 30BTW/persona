@@ -42,7 +42,7 @@ func historyHub(id string, store Store) *Hub {
 
 func historyLink(h *Hub, peer, dialer, credential string) *peerLink {
 	ctx, cancel := context.WithCancelCause(context.Background())
-	return &peerLink{h: h, hubID: peer, dialer: dialer, tokenID: credential, credential: credential, ctx: ctx, cancel: cancel, out: make(chan peerOut, 32)}
+	return &peerLink{H: h, HubID: peer, Dialer: dialer, TokenID: credential, Credential: credential, Ctx: ctx, Cancel: cancel, Out: make(chan peerOut, 32)}
 }
 
 // The store deliberately has no monotonic-write guard. Each hub must order its own writes.
@@ -210,7 +210,7 @@ func TestMeshHistory(t *testing.T) {
 					t.Fatal("dialed while the winning link was active")
 				}
 				h.stopDialer("other")
-				<-d.done
+				<-d.Done
 				h.mesh.ctx = nil
 				h.unregisterLink(first)
 				if err := h.registerLink(loser); err != nil {
@@ -299,7 +299,7 @@ func TestMeshHistory(t *testing.T) {
 			ids := []string{"", "a", "b", "ab"}
 			expected, reported := ids[rng.IntN(4)], ids[rng.IntN(4)]
 			hello := peerHello{HubID: wireids.HubID(reported)}
-			if got := hello.checkIdentity(expected) == nil; got != (expected != "" && expected == reported) {
+			if got := hello.CheckIdentity(expected) == nil; got != (expected != "" && expected == reported) {
 				t.Fatalf("expected %q, reported %q", expected, reported)
 			}
 		}
@@ -370,25 +370,25 @@ func TestMeshHistory(t *testing.T) {
 			defer a.Close()
 			defer b.Close()
 			local, remote := historyLink(h, "remote", "local", "current"), historyLink(h, "local", "local", "other")
-			local.rpc, remote.rpc = rpc.New("l", a), rpc.New("r", b)
-			local.mux, remote.mux = streams.New(local.rpc.Notify), streams.New(remote.rpc.Notify)
-			defer local.mux.CloseAll()
-			defer remote.mux.CloseAll()
-			local.rpc.OnEvent = func(e string, p json.RawMessage) { local.mux.Event(e, p) }
-			remote.rpc.OnEvent = func(e string, p json.RawMessage) { remote.mux.Event(e, p) }
+			local.RPC, remote.RPC = rpc.New("l", a), rpc.New("r", b)
+			local.Mux, remote.Mux = streams.New(local.RPC.Notify), streams.New(remote.RPC.Notify)
+			defer local.Mux.CloseAll()
+			defer remote.Mux.CloseAll()
+			local.RPC.OnEvent = func(e string, p json.RawMessage) { local.Mux.Event(e, p) }
+			remote.RPC.OnEvent = func(e string, p json.RawMessage) { remote.Mux.Event(e, p) }
 			server := &chanListener{ch: make(chan net.Conn, 1), done: make(chan struct{})}
 			h.mesh.server = &peerServer{ln: server}
-			remote.rpc.OnRequest = func(_ context.Context, _ string, p json.RawMessage) (any, error) {
+			remote.RPC.OnRequest = func(_ context.Context, _ string, p json.RawMessage) (any, error) {
 				var open peerStreamOpen
 				if err := json.Unmarshal(p, &open); err != nil {
 					return nil, err
 				}
 				return struct{}{}, h.acceptPeerStream(remote, open.ID)
 			}
-			go local.rpc.Serve(ctx, a)
-			go remote.rpc.Serve(ctx, b)
+			go local.RPC.Serve(ctx, a)
+			go remote.RPC.Serve(ctx, b)
 			setup, cancel := context.WithCancel(ctx)
-			conn, err := local.dialStream(setup)
+			conn, err := local.DialStream(setup)
 			cancel()
 			if err != nil {
 				t.Fatal(err)

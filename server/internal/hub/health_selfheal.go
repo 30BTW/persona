@@ -386,7 +386,7 @@ func (h *Hub) ready(w http.ResponseWriter, r *http.Request) {
 // healthz answers GET /healthz with GET /api/v1/ready's answer, plus 503 center_unreachable on a disconnected member (#28863).
 func (h *Hub) healthz(w http.ResponseWriter, r *http.Request) {
 	if h.isMember() {
-		if l := h.nextLink(h.centerID()); l == nil || l.proxy == nil {
+		if l := h.nextLink(h.centerID()); l == nil || l.Proxy == nil { // as forwardToCenter finds no way there
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)

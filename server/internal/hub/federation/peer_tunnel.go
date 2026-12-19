@@ -1,4 +1,4 @@
-package hub
+package federation
 
 import (
 	"bufio"
@@ -45,15 +45,15 @@ const (
 )
 
 type linkTunnelState struct {
-	mu        sync.Mutex
-	ln        *chanListener
-	srv       *http.Server
-	active    map[string]int // member hub_id -> open tunnels accepted on primary
-	total     int            // total open tunnels accepted on primary
-	entryByIP map[string]int // client source key (IPv4 /32 or IPv6 /64) -> open inbound CONNECT tunnels on member
-	entryN    int            // total open inbound CONNECT tunnels on member
-	graceful  atomic.Bool    // set by serveHTTP so graceful shutdown drains WebSockets before closing srv
-	handler   atomic.Pointer[http.Handler]
+	Mu        sync.Mutex
+	Ln        *chanListener
+	Srv       *http.Server
+	Active    map[string]int // member hub_id -> open tunnels accepted on primary
+	Total     int            // total open tunnels accepted on primary
+	EntryByIP map[string]int // client source key (IPv4 /32 or IPv6 /64) -> open inbound CONNECT tunnels on member
+	EntryN    int            // total open inbound CONNECT tunnels on member
+	Graceful  atomic.Bool    // set by serveHTTP so graceful shutdown drains WebSockets before closing srv
+	Handler   atomic.Pointer[http.Handler]
 }
 
 // linkTunnelHost returns the synthetic DNS name that identifies a hub on a mesh link tunnel.
@@ -69,7 +69,7 @@ func linkTunnelAuthority(hubID string, tlsPort int) string {
 	return net.JoinHostPort(linkTunnelHost(hubID), strconv.Itoa(tlsPort))
 }
 
-func (h *Hub) linkTunnelURL() string {
+func (h *peer) linkTunnelURL() string {
 	port, fp := h.tlsPin()
 	if port < 1 || port > 65535 || fp == "" {
 		return ""
@@ -81,37 +81,19 @@ func (h *Hub) linkTunnelURL() string {
 	return "https://" + auth
 }
 
-// hasMeshMembers reports whether this hub is the primary of a mesh with at least one paired or known member hub.
-func (h *Hub) hasMeshMembers() bool {
-	if !h.isCenter() {
-		return false
-	}
-	self := h.hubID()
-	h.mesh.mu.Lock()
-	paired := len(h.mesh.peers) > 0
-	h.mesh.mu.Unlock()
-	if paired {
-		return true
-	}
-	v := h.meshView()
-	if v == nil {
-		return false
-	}
-	for id, vh := range v.hubs {
-		if id != self && vh != nil && vh.rec != nil && vh.rec.Center == self {
-			return true
-		}
-	}
-	return false
+// hasMeshMembers reports whether this hub is the primary of a mesh with at
+// least one paired or known member hub. The record/view join is a Host leaf.
+func (h *peer) hasMeshMembers() bool {
+	return h.Host.HasMeshMembers()
 }
 
 // startLinkTunnelServer starts the primary hub's in-memory TLS server for tunneled Persona Link connections.
 // It opens no network listener; only streams hijacked from authenticated mesh peer links enter it.
-func (h *Hub) startLinkTunnelServer(ctx context.Context) {
-	ts := &h.tunnel
-	ts.mu.Lock()
-	if ts.ln != nil {
-		ts.mu.Unlock()
+func (h *peer) startLinkTunnelServer(ctx context.Context) {
+	ts := h.Tunnel
+	ts.Mu.Lock()
+	if ts.Ln != nil {
+		ts.Mu.Unlock()
 		return
 	}
 	ln := &chanListener{ch: make(chan net.Conn), done: make(chan struct{})}
@@ -119,9 +101,7 @@ func (h *Hub) startLinkTunnelServer(ctx context.Context) {
 		MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"http/1.1"},
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-			h.public.mu.RLock()
-			cert := h.public.certificate
-			h.public.mu.RUnlock()
+			cert := h.PublicCertificate()
 			if cert == nil {
 				return nil, errors.New("hub TLS identity is not configured")
 			}
@@ -137,35 +117,36 @@ func (h *Hub) startLinkTunnelServer(ctx context.Context) {
 	srv.SetKeepAlivesEnabled(false)
 	srv.ErrorLog = log.New(&handshakeNoise{logf: h.logf}, "", 0)
 	srv.BaseContext = func(net.Listener) context.Context { return context.WithoutCancel(ctx) }
-	// Force sourcePublic on every tunneled connection so a compromised member cannot spoof loopback or LAN trust.
+	// Force sourcePublic on every tunneled connection. The marker key is
+	// owned by the root ingress layer so sourceOf sees the same type.
 	srv.ConnContext = func(cctx context.Context, _ net.Conn) context.Context {
-		return context.WithValue(cctx, publicProxyKey{}, true)
+		return h.Host.WithPublicProxy(cctx)
 	}
-	ts.ln = ln
-	ts.srv = srv
-	ts.mu.Unlock()
+	ts.Ln = ln
+	ts.Srv = srv
+	ts.Mu.Unlock()
 	context.AfterFunc(ctx, func() {
 		_ = ln.Close()
-		if !ts.graceful.Load() {
+		if !ts.Graceful.Load() {
 			_ = srv.Close()
 		}
 	})
 	go func() { _ = srv.Serve(tls.NewListener(ln, tlsCfg)) }()
 }
 
-func (h *Hub) closeLinkTunnelListener() {
-	h.tunnel.mu.Lock()
-	ln := h.tunnel.ln
-	h.tunnel.mu.Unlock()
+func (h *peer) closeLinkTunnelListener() {
+	h.Tunnel.Mu.Lock()
+	ln := h.Tunnel.Ln
+	h.Tunnel.Mu.Unlock()
 	if ln != nil {
 		_ = ln.Close()
 	}
 }
 
-func (h *Hub) shutdownLinkTunnel(ctx context.Context) {
-	h.tunnel.mu.Lock()
-	ln, srv := h.tunnel.ln, h.tunnel.srv
-	h.tunnel.mu.Unlock()
+func (h *peer) shutdownLinkTunnel(ctx context.Context) {
+	h.Tunnel.Mu.Lock()
+	ln, srv := h.Tunnel.Ln, h.Tunnel.Srv
+	h.Tunnel.Mu.Unlock()
 	if ln != nil {
 		_ = ln.Close()
 	}
@@ -192,13 +173,13 @@ func isLinkTunnelRequest(r *http.Request) bool {
 	}
 }
 
-func (h *Hub) linkTunnelHandler() http.Handler {
+func (h *peer) linkTunnelHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isLinkTunnelRequest(r) {
 			http.NotFound(w, r)
 			return
 		}
-		bp := h.tunnel.handler.Load()
+		bp := h.Tunnel.Handler.Load()
 		if bp == nil || *bp == nil {
 			writeErr(w, http.StatusServiceUnavailable, errors.New("not serving yet"))
 			return
@@ -207,63 +188,63 @@ func (h *Hub) linkTunnelHandler() http.Handler {
 	})
 }
 
-func (h *Hub) acquirePrimaryTunnelSlot(member string) (func(), bool) {
-	ts := &h.tunnel
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	if ts.total >= maxLinkTunnelsTotal || ts.active[member] >= maxLinkTunnelsPerMember {
+func (h *peer) acquirePrimaryTunnelSlot(member string) (func(), bool) {
+	ts := h.Tunnel
+	ts.Mu.Lock()
+	defer ts.Mu.Unlock()
+	if ts.Total >= maxLinkTunnelsTotal || ts.Active[member] >= maxLinkTunnelsPerMember {
 		return nil, false
 	}
-	if ts.active == nil {
-		ts.active = make(map[string]int)
+	if ts.Active == nil {
+		ts.Active = make(map[string]int)
 	}
-	ts.active[member]++
-	ts.total++
+	ts.Active[member]++
+	ts.Total++
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			ts.mu.Lock()
-			if ts.active[member] > 1 {
-				ts.active[member]--
+			ts.Mu.Lock()
+			if ts.Active[member] > 1 {
+				ts.Active[member]--
 			} else {
-				delete(ts.active, member)
+				delete(ts.Active, member)
 			}
-			if ts.total > 0 {
-				ts.total--
+			if ts.Total > 0 {
+				ts.Total--
 			}
-			ts.mu.Unlock()
+			ts.Mu.Unlock()
 		})
 	}, true
 }
 
-func (h *Hub) acquireEntryTunnelSlot(sourceKey string) (func(), int, bool) {
-	ts := &h.tunnel
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	if ts.entryByIP[sourceKey] >= maxLinkTunnelsPerIP {
+func (h *peer) acquireEntryTunnelSlot(sourceKey string) (func(), int, bool) {
+	ts := h.Tunnel
+	ts.Mu.Lock()
+	defer ts.Mu.Unlock()
+	if ts.EntryByIP[sourceKey] >= maxLinkTunnelsPerIP {
 		return nil, http.StatusTooManyRequests, false
 	}
-	if ts.entryN >= maxLinkTunnelsPerMember {
+	if ts.EntryN >= maxLinkTunnelsPerMember {
 		return nil, http.StatusServiceUnavailable, false
 	}
-	if ts.entryByIP == nil {
-		ts.entryByIP = make(map[string]int)
+	if ts.EntryByIP == nil {
+		ts.EntryByIP = make(map[string]int)
 	}
-	ts.entryByIP[sourceKey]++
-	ts.entryN++
+	ts.EntryByIP[sourceKey]++
+	ts.EntryN++
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			ts.mu.Lock()
-			if ts.entryByIP[sourceKey] > 1 {
-				ts.entryByIP[sourceKey]--
+			ts.Mu.Lock()
+			if ts.EntryByIP[sourceKey] > 1 {
+				ts.EntryByIP[sourceKey]--
 			} else {
-				delete(ts.entryByIP, sourceKey)
+				delete(ts.EntryByIP, sourceKey)
 			}
-			if ts.entryN > 0 {
-				ts.entryN--
+			if ts.EntryN > 0 {
+				ts.EntryN--
 			}
-			ts.mu.Unlock()
+			ts.Mu.Unlock()
 		})
 	}, 0, true
 }
@@ -307,7 +288,7 @@ func (c *tunnelConn) Close() error {
 
 // serveTunnelOpen accepts an authenticated member's Upgrade: persona-link-tunnel stream on the primary hub
 // and feeds the raw byte stream into the primary hub's in-memory TLS listener.
-func (h *Hub) serveTunnelOpen(w http.ResponseWriter, r *http.Request, from string) {
+func (h *peer) serveTunnelOpen(w http.ResponseWriter, r *http.Request, from string) {
 	if !strings.EqualFold(r.Header.Get("Upgrade"), linkTunnelUpgrade) {
 		writeErr(w, http.StatusBadRequest, errors.New("a link tunnel is an upgrade"))
 		return
@@ -316,16 +297,14 @@ func (h *Hub) serveTunnelOpen(w http.ResponseWriter, r *http.Request, from strin
 		writeErr(w, http.StatusForbidden, errors.New("only the primary hub terminates link tunnels"))
 		return
 	}
-	h.public.mu.RLock()
-	hasCert := h.public.certificate != nil
-	h.public.mu.RUnlock()
+	hasCert := h.PublicCertificate() != nil
 	if !hasCert {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("primary hub TLS is not configured"))
 		return
 	}
-	h.tunnel.mu.Lock()
-	ln := h.tunnel.ln
-	h.tunnel.mu.Unlock()
+	h.Tunnel.Mu.Lock()
+	ln := h.Tunnel.Ln
+	h.Tunnel.Mu.Unlock()
 	if ln == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("link tunnel listener is not ready"))
 		return
@@ -376,7 +355,7 @@ func (h *Hub) serveTunnelOpen(w http.ResponseWriter, r *http.Request, from strin
 }
 
 // linkTunnelDispatcher intercepts HTTP CONNECT requests before normal application routing.
-func (h *Hub) linkTunnelDispatcher(next http.Handler) http.Handler {
+func (h *peer) linkTunnelDispatcher(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodConnect {
 			next.ServeHTTP(w, r)
@@ -388,7 +367,7 @@ func (h *Hub) linkTunnelDispatcher(next http.Handler) http.Handler {
 
 // matchPrimaryTunnelTarget accepts only the current primary hub's synthetic tunnel authority
 // (<primary_hub_id>.persona.invalid:<primary_tls_port>), refusing all other hosts, ports, and header mismatches.
-func (h *Hub) matchPrimaryTunnelTarget(r *http.Request) (string, bool) {
+func (h *peer) matchPrimaryTunnelTarget(r *http.Request) (string, bool) {
 	if !h.isMember() {
 		return "", false
 	}
@@ -429,8 +408,8 @@ func (h *Hub) matchPrimaryTunnelTarget(r *http.Request) (string, bool) {
 
 // serveLinkTunnelConnect handles HTTP/1.1 CONNECT on a mesh member ("entry hub"), piping raw encrypted bytes
 // into an Upgrade: persona-link-tunnel stream over the existing mesh link to the primary hub.
-func (h *Hub) serveLinkTunnelConnect(w http.ResponseWriter, r *http.Request) {
-	if r.TLS == nil && !h.cfg.Security.AllowPublicPlaintext && h.sourceOf(r) == sourcePublic {
+func (h *peer) serveLinkTunnelConnect(w http.ResponseWriter, r *http.Request) {
+	if r.TLS == nil && !h.AllowPublicPlaintext() && h.SourceIsPublic(r) {
 		h.securityError(w, r, http.StatusForbidden, "tls_required", 0)
 		return
 	}
@@ -447,7 +426,7 @@ func (h *Hub) serveLinkTunnelConnect(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, errors.New("CONNECT target is not the primary hub"))
 		return
 	}
-	release, status, ok := h.acquireEntryTunnelSlot(authSourceKey(r))
+	release, status, ok := h.acquireEntryTunnelSlot(h.authSourceKey(r))
 	if !ok {
 		w.Header().Set("Retry-After", "1")
 		writeErr(w, status, errors.New("too many open link tunnels"))
@@ -457,14 +436,14 @@ func (h *Hub) serveLinkTunnelConnect(w http.ResponseWriter, r *http.Request) {
 
 	octx, ocancel := context.WithCancel(context.Background())
 	defer ocancel()
-	ms := &h.mesh
-	ms.mu.Lock()
-	meshPut(&ms.proxied, &ocancel, struct{}{})
-	ms.mu.Unlock()
+	ms := h.Mesh
+	ms.Mu.Lock()
+	meshPut(&(*ms.Proxied), &ocancel, struct{}{})
+	ms.Mu.Unlock()
 	defer func() {
-		ms.mu.Lock()
-		delete(ms.proxied, &ocancel)
-		ms.mu.Unlock()
+		ms.Mu.Lock()
+		delete((*ms.Proxied), &ocancel)
+		ms.Mu.Unlock()
 	}()
 
 	stopReq := context.AfterFunc(r.Context(), ocancel)
@@ -482,10 +461,10 @@ func (h *Hub) serveLinkTunnelConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reqCanceled {
-		pipe.close()
+		pipe.Close()
 		return
 	}
-	defer pipe.close()
+	defer pipe.Close()
 
 	conn, buf, err := http.NewResponseController(w).Hijack()
 	if err != nil {
@@ -495,7 +474,7 @@ func (h *Hub) serveLinkTunnelConnect(w http.ResponseWriter, r *http.Request) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Time{})
 	stopClose := context.AfterFunc(octx, func() {
-		pipe.close()
+		pipe.Close()
 		_ = conn.Close()
 	})
 	defer stopClose()
@@ -506,9 +485,9 @@ func (h *Hub) serveLinkTunnelConnect(w http.ResponseWriter, r *http.Request) {
 	joinTunnel(conn, buf, pipe)
 }
 
-func (h *Hub) openLinkTunnel(ctx context.Context, center string, clientIP netip.Addr) (*nodePipe, int, error) {
+func (h *peer) openLinkTunnel(ctx context.Context, center string, clientIP netip.Addr) (*nodePipe, int, error) {
 	l := h.nextLink(center)
-	if l == nil || l.transport == nil {
+	if l == nil || l.Transport == nil {
 		return nil, http.StatusServiceUnavailable, errors.New("primary hub is unreachable")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://peer/api/v1/peer/tunnel", nil)
@@ -524,7 +503,7 @@ func (h *Hub) openLinkTunnel(ctx context.Context, center string, clientIP netip.
 		compat.SetHeader(req.Header, hdrPeerClient, clientIP.Unmap().String())
 	}
 	client := &http.Client{
-		Transport:     l.transport,
+		Transport:     l.Transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	resp, err := client.Do(req)
@@ -548,7 +527,7 @@ func (h *Hub) openLinkTunnel(ctx context.Context, center string, clientIP netip.
 		return nil, http.StatusBadGateway, errors.New("mesh tunnel stream is not writable")
 	}
 	var once sync.Once
-	return &nodePipe{r: rwc, w: rwc, close: func() { once.Do(func() { _ = rwc.Close() }) }}, http.StatusSwitchingProtocols, nil
+	return &nodePipe{R: rwc, W: rwc, Close: func() { once.Do(func() { _ = rwc.Close() }) }}, http.StatusSwitchingProtocols, nil
 }
 
 // joinTunnel copies opaque bytes bidirectionally between the hijacked client connection and the mesh tunnel stream.
@@ -560,18 +539,18 @@ func joinTunnel(conn net.Conn, buf *bufio.ReadWriter, pipe *nodePipe) {
 			src = io.MultiReader(io.LimitReader(buf.Reader, int64(buf.Reader.Buffered())), conn)
 		}
 		b := peerCopyBuffers.Get()
-		_, _ = io.CopyBuffer(pipe.w, src, b)
+		_, _ = io.CopyBuffer(pipe.W, src, b)
 		peerCopyBuffers.Put(b)
 		done <- struct{}{}
 	}()
 	go func() {
 		b := peerCopyBuffers.Get()
-		_, _ = io.CopyBuffer(conn, pipe.r, b)
+		_, _ = io.CopyBuffer(conn, pipe.R, b)
 		peerCopyBuffers.Put(b)
 		done <- struct{}{}
 	}()
 	<-done
-	pipe.close()
+	pipe.Close()
 	_ = conn.Close()
 	<-done
 }

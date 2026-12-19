@@ -1354,6 +1354,13 @@ var movedClusters = []struct {
 		"a2aWakeSenderMax", "a2aAssistantWakeAllowed", "a2aCannotDeliverReason",
 		"a2aIsManagedWaitingReason", "a2aReportSuperseded",
 	}},
+	// Stage 2 PEER-1 (#34788): the stateful node dial/link/pair/tunnel/auth core
+	// converged into the existing hub/federation application package beside task
+	// reads. The root keeps the Hub lifecycle, route registration, store/secrets
+	// and thin delegating facades; concrete federation types stay unexported with
+	// exported aliases, so the automatic export cross-check locks the capitalized
+	// surface while lowercase root aliases keep call sites compiling.
+	{"hub", "hub/federation", nil, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

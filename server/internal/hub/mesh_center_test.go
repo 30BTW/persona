@@ -154,7 +154,7 @@ func TestConcurrentMeshRecordBuildKeepsCurrentNeighbors(t *testing.T) {
 			<-done
 
 			final := h.recordOf(hubA)
-			if _, ok := final.lists(hubB); !ok {
+			if _, ok := recordLists(final, hubB); !ok {
 				t.Fatal("older snapshot removed the current neighbor")
 			}
 			if advanced := final.Rev > current.Rev; advanced != tc.force {

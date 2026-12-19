@@ -1,4 +1,4 @@
-package hub
+package federation
 
 import (
 	"context"
@@ -21,10 +21,8 @@ type meshRelayReq struct {
 	Params json.RawMessage `json:"params,omitempty"`
 }
 
-var errHubUnreachable = errors.New("that hub cannot be reached now")
-
 // meshCall calls method on hub `to` of the group, through the links on the way.
-func (h *Hub) meshCall(ctx context.Context, to, method string, params any, out any) error {
+func (h *peer) meshCall(ctx context.Context, to, method string, params any, out any) error {
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return err
@@ -45,7 +43,7 @@ func (h *Hub) meshCall(ctx context.Context, to, method string, params any, out a
 	if l == nil {
 		return errHubUnreachable
 	}
-	return relayCall(ctx, l.rpc, meshRelayReq{To: to, From: self, TTL: meshTTL, Method: method, Params: raw}, out)
+	return relayCall(ctx, l.RPC, meshRelayReq{To: to, From: self, TTL: meshTTL, Method: method, Params: raw}, out)
 }
 
 // Decode a relay reply only when the caller supplied a destination and the peer returned a body.
@@ -58,7 +56,7 @@ func relayCall(ctx context.Context, c buswire.Caller, req meshRelayReq, out any)
 }
 
 // meshRelay answers a relayed call for this hub, or passes it on.
-func (h *Hub) meshRelay(ctx context.Context, from *peerLink, req meshRelayReq) (any, error) {
+func (h *peer) meshRelay(ctx context.Context, from *peerLink, req meshRelayReq) (any, error) {
 	timeout := 15 * time.Second
 	if req.Method == meshMethodArtifactsBus {
 		timeout = 30 * time.Second
@@ -75,15 +73,15 @@ func (h *Hub) meshRelay(ctx context.Context, from *peerLink, req meshRelayReq) (
 		return nil, errors.New("mesh: too many hops")
 	}
 	l := h.nextLink(req.To)
-	if l == nil || from != nil && l.hubID == from.hubID {
+	if l == nil || from != nil && l.HubID == from.HubID {
 		return nil, errHubUnreachable
 	}
 	req.TTL--
-	return buswire.Call(ctx, l.rpc, peerRelayMethod, req)
+	return buswire.Call(ctx, l.RPC, peerRelayMethod, req)
 }
 
 // meshLocalCall is what another hub may ask this one.
-func (h *Hub) meshLocalCall(ctx context.Context, from, method string, params json.RawMessage) (any, error) {
+func (h *peer) meshLocalCall(ctx context.Context, from, method string, params json.RawMessage) (any, error) {
 	switch method {
 	case "pair.code", "creds.import":
 		if !h.isCenter() {
@@ -97,17 +95,17 @@ func (h *Hub) meshLocalCall(ctx context.Context, from, method string, params jso
 		}
 	case "creds.revoked":
 	case machineremove.Method:
-		return machineremove.Serve(ctx, removePort{h}, from, params)
+		return h.MachineRemove(ctx, from, params)
 	case meshMethodArtifactsBus:
-		return h.meshHandleArtifactsBus(ctx, from, params)
+		return h.MeshHandleArtifactsBus(ctx, from, params)
 	case meshMethodArtifactsCardRaise:
-		return h.meshHandleArtifactsCardRaise(ctx, from, params)
+		return h.MeshHandleArtifactsCardRaise(ctx, from, params)
 	case meshMethodArtifactsCardResolve:
-		return h.meshHandleArtifactsCardResolve(ctx, from, params)
+		return h.MeshHandleArtifactsCardResolve(ctx, from, params)
 	case meshMethodArtifactsDraftSettled:
-		return h.meshHandleArtifactsDraftSettled(ctx, from, params)
+		return h.MeshHandleArtifactsDraftSettled(ctx, from, params)
 	case meshMethodArtifactsStateSettled:
-		return h.meshHandleArtifactsStateSettled(ctx, from, params)
+		return h.MeshHandleArtifactsStateSettled(ctx, from, params)
 	default:
 		return nil, errors.New("unknown mesh call " + method)
 	}
@@ -161,7 +159,7 @@ func (h *Hub) meshLocalCall(ctx context.Context, from, method string, params jso
 var revocationResendEvery = 5 * time.Minute
 
 // Send the complete idempotent revocation list to each reachable peer.
-func (h *Hub) sendRevocations(to []string) {
+func (h *peer) sendRevocations(to []string) {
 	cs := h.centerStore()
 	if cs == nil || len(to) == 0 {
 		return
@@ -190,28 +188,28 @@ func (h *Hub) sendRevocations(to []string) {
 }
 
 // recordOf is the newest record of a hub (nil when none is held).
-func (h *Hub) recordOf(id string) *hubRecord {
-	ms := &h.mesh
-	ms.mu.Lock()
-	defer ms.mu.Unlock()
-	return ms.records[id]
+func (h *peer) recordOf(id string) *Record {
+	ms := h.Mesh
+	ms.Mu.Lock()
+	defer ms.Mu.Unlock()
+	return (*ms.Records)[id]
 }
 
 // The durable delete and revocation identify a single pairing generation.
-func (h *Hub) dropPeerGeneration(ctx context.Context, expected db.Peer) (bool, error) {
+func (h *peer) dropPeerGeneration(ctx context.Context, expected db.Peer) (bool, error) {
 	if h.peerStore() == nil {
 		return true, nil
 	}
 	var removed bool
 	var err error
-	if pg, ok := h.store.(*db.DB); ok {
+	if pg := h.StoreDB(); pg != nil {
 		err = pg.QueryRow(ctx, `WITH removed AS (
 			DELETE FROM peers WHERE hub_id = $1 AND credential_id = $2 AND token = $3 RETURNING credential_id
 		), revoked AS (
 			UPDATE device_tokens SET revoked_at = now() FROM removed
 			WHERE id = removed.credential_id AND kind = 'peer' AND revoked_at IS NULL
 		) SELECT EXISTS (SELECT 1 FROM removed)`, expected.HubID, expected.CredentialID, expected.Token).Scan(&removed)
-	} else if s, ok := h.store.(interface {
+	} else if s, ok := h.Store().(interface {
 		DeletePeerIfCurrent(context.Context, db.Peer) (bool, error)
 	}); ok {
 		removed, err = s.DeletePeerIfCurrent(ctx, expected)
@@ -222,7 +220,7 @@ func (h *Hub) dropPeerGeneration(ctx context.Context, expected db.Peer) (bool, e
 			}
 		}
 		if err == nil && expected.CredentialID != "" {
-			_, err = h.store.RevokeDeviceToken(ctx, expected.CredentialID)
+			_, err = h.Store().RevokeDeviceToken(ctx, expected.CredentialID)
 		}
 	} else {
 		return false, errors.New("peer store cannot conditionally remove a pairing")
