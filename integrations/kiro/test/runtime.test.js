@@ -1094,6 +1094,31 @@ test('changing effort in a running chat is refused and leaves the session unchan
   assert.equal((await read()).at(-1).text, 'effort: high')
 })
 
+test('an empty effort in session.modes is ignored while permission and model switches still apply', async (t) => {
+  const { node, cwd, call } = await setup(t, { env: effortEnv })
+  const { session } = await call('session.start', {
+    cwd, model: 'claude-opus-5.5', effort: 'high', permission_mode: 'bypassPermissions',
+  })
+  assert.equal(session.effort, 'high')
+  const row = () => node.last('runtime.sessions')?.sessions.find((item) => item.session_id === session.session_id)
+  await until('row reports effort', () => row()?.effort === 'high')
+  await call('session.modes', { session_id: session.session_id, effort: '', permission_mode: 'default' })
+  await until('permission mode switched with empty effort', () => row()?.permission_mode === 'default')
+  assert.equal(row().effort, 'high')
+  await call('session.modes', { session_id: session.session_id, effort: '', model: 'gpt-5.6-sol' })
+  await until('model switched with empty effort', () => row()?.model === 'gpt-5.6-sol')
+  assert.equal(row().effort, 'high')
+  for (const effort of ['low', 123]) {
+    await assert.rejects(
+      call('session.modes', { session_id: session.session_id, effort, permission_mode: 'bypassPermissions' }),
+      (error) => error.code === 'unsupported' && /starting a session/i.test(error.message),
+      `effort ${JSON.stringify(effort)}`,
+    )
+  }
+  assert.equal(row().permission_mode, 'default')
+  assert.equal(row().effort, 'high')
+})
+
 test('an unknown requested model is never sent and keeps the session on Kiro\'s default', async (t) => {
   const { cwd, call } = await setup(t)
   const { session } = await call('session.start', { cwd, model: 'nope' })

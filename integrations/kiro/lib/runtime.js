@@ -863,7 +863,7 @@ export function createKiroRuntime({
     const s = await requireSession(session_id)
     if (s.turn) throw new RpcError('Kiro is processing a message', 'turn_running')
     // Validate everything before changing anything, so a refused request leaves the session as it was.
-    if (typeof effort === 'string' && effort !== sessionEffort(s)) {
+    if (effort && effort !== sessionEffort(s)) {
       throw new RpcError('Kiro reasoning effort can only be chosen when starting a session', 'unsupported')
     }
     if (permission_mode) {
