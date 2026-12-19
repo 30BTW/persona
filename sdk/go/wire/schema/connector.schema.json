@@ -1407,6 +1407,7 @@
         "key": {"type": "string"},
         "label": {"type": "string"},
         "count": {"type": "integer", "minimum": 0},
+        "mine": {"type": "boolean", "description": "Whether the owner placed this reaction, even when operator details are omitted or truncated."},
         "operators": {"type": "array", "items": {"$ref": "#/$defs/ConnectorReactionOperator"}}
       },
       "required": ["key"]

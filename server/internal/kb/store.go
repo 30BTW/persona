@@ -107,7 +107,16 @@ type Chat struct {
 	CommunicationStyle string `json:"communication_style,omitempty"`
 	// SummaryOrigin records whether summary.md was last written by an automated agent ("agent") or manually by a human ("human").
 	SummaryOrigin string `json:"summary_origin,omitempty"`
+	// ReactionRefs lists archived messages in this chat that the owner marked with an emoji reaction
+	// (newest first, bounded). Surfaced as a special Reference without adding a new KB entity kind.
+	ReactionRefs []ReactionRef `json:"reaction_refs,omitempty"`
 }
+
+// ReactionRef and ReactionMessageID live in the contract package kbwire; the old names stay.
+type (
+	ReactionMessageID = kbwire.ReactionMessageID
+	ReactionRef       = kbwire.ReactionRef
+)
 
 // Ended reports whether the conversation has ended at its source (a pull request merged or closed, an issue closed).
 func (c *Chat) Ended() bool { return kbwire.ChatEnded(c.State) }
@@ -1030,6 +1039,12 @@ func (s *Store) PruneBySource(now time.Time, textDays int, attachmentDays func(s
 	if s.readOnly {
 		return 0
 	}
+	refsPruned := false
+	defer func() {
+		if refsPruned {
+			s.syncIndexIfExists()
+		}
+	}()
 	s.chatMu.Lock()
 	defer s.chatMu.Unlock()
 	s.lockArchive()
@@ -1061,6 +1076,9 @@ func (s *Store) PruneBySource(now time.Time, textDays int, attachmentDays func(s
 			}
 		}
 		_ = s.pruneReceipts(id, textCut, zone)
+		if s.pruneChatReactionRefsLocked(id, zone) {
+			refsPruned = true
+		}
 		_ = s.compactLedgerDelta(id, true)
 		entries, _ := os.ReadDir(s.path(KindChat, id, "attachments"))
 		for _, e := range entries {

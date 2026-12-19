@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -259,6 +260,12 @@ func (e *Engine) WriteHistory(ctx context.Context, c *Chat, msgs []SourceMessage
 	}
 	sort.SliceStable(lines, func(i, j int) bool { return lines[i].At.Before(lines[j].At) })
 
+	syncIndex := false
+	defer func() {
+		if syncIndex {
+			e.Store.syncIndexIfExists()
+		}
+	}()
 	e.Store.chatMu.Lock()
 	defer e.Store.chatMu.Unlock()
 	if err := e.Store.recoverIngest(id); err != nil {
@@ -283,9 +290,23 @@ func (e *Engine) WriteHistory(ctx context.Context, c *Chat, msgs []SourceMessage
 	if added, err = e.Store.mergeMessages(cur, lines, selecting, usual); err != nil {
 		return added, err
 	}
+	allowRefAdd := !selecting || sel.EffectiveMessageRule(facts.Source, RuleMine).On
 	for _, m := range kept {
 		e.notePerson(cur, cur.Source, m)
 		cur.Mine = cur.Mine || m.Mine
+		if allowRefAdd && m.ID != "" {
+			if keys := ownerReactionKeys(m); len(keys) > 0 {
+				sender := m.SenderName
+				if m.Mine {
+					sender = cmp.Or(e.Owner, sender)
+				}
+				ref := reactionRefFromLine(m.ID, m.At, sender, m.Text, keys)
+				if nextRefs, changed := upsertChatReactionRef(cur.ReactionRefs, ref); changed {
+					cur.ReactionRefs = nextRefs
+					syncIndex = true
+				}
+			}
+		}
 	}
 	cur.Messages += added
 	if opt.Mode != "" {

@@ -1260,6 +1260,9 @@ func (e *Engine) repairLarkSyncSenders(src Source, sc SourceChat, cut time.Time,
 					ds.gone[row] = true
 				}
 				delete(r.Lines, m.ID)
+				if nextRefs, removed := removeChatReactionRef(c.ReactionRefs, m.ID); removed {
+					c.ReactionRefs = nextRefs
+				}
 				droppedCount++
 				if hasLedger && lerr == nil {
 					if _, ok := ledger.Lines[day][dl.key]; ok {

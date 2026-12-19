@@ -7738,9 +7738,11 @@ type ConnectorReactionOperator struct {
 
 // ConnectorMessageReaction: one emoji reaction type and its operators on an archived message.
 type ConnectorMessageReaction struct {
-	Key       string                      `json:"key"`
-	Label     string                      `json:"label,omitempty"`
-	Count     int                         `json:"count,omitempty"`
+	Key   string `json:"key"`
+	Label string `json:"label,omitempty"`
+	Count int    `json:"count,omitempty"`
+	// Whether the owner placed this reaction, even when operator details are omitted or truncated.
+	Mine      bool                        `json:"mine,omitempty"`
 	Operators []ConnectorReactionOperator `json:"operators,omitempty"`
 }
 
