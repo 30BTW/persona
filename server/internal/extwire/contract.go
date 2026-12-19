@@ -84,6 +84,9 @@ const (
 	// (assistant.event). It starts, restarts and replaces nothing, and reads nothing back: assistant.ask and
 	// assistant.read do not include it.
 	ScopeAssistantEvents = "assistant.events"
+	// ScopeAssistantLiveCallsReport: reporting the extension's own calls going on now so the owner's other devices
+	// show them and can end them (PUT/DELETE /api/v1/assistant/live-calls/{id}); it opens no other route.
+	ScopeAssistantLiveCallsReport = "assistant.live_calls.report"
 	// ScopeLarkMessagesRead: receiving event.lark.messages metadata notifications when Lark user sync commits new
 	// messages to the outbox (binding, chat_id, message_id, sender_open_id, at, type; no message body). Granted by
 	// name only, not covered by the legacy full-hub grant.

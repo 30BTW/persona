@@ -1785,18 +1785,22 @@ type client struct {
 	desktop bool
 	// device, role and kind: whose credential opened the connection (devicetokens.go); device is empty for the pairing token.
 	device, role, kind string
-	devicePrefs        devicePrefSocket
-	scopes             []string
-	expiresAt          time.Time
-	uiConnection       string // hub-owned identity for targeted extension page transport
-	terminalCommands   terminalQueue
-	endingViews        map[string]chan struct{} // under Hub.fulls.mu until the end frame enters out
-	fullViews          map[string]*fullRelay    // under Hub.fulls.mu
-	uiWork             sync.WaitGroup
-	uiRequests         chan struct{}
-	uiRoute            chan uiStreamRequest // one dispatcher per app reader
-	uiManagers         map[string]bool
-	extTerm            *extterminal.Conn // the extension terminals it opened (hub/extterminal)
+	// manager: the manager whose extension opened an extension's socket; extSpacesHidden: its spaces are hidden from it
+	// (extension_private.go, hub/extension_socket.go).
+	manager          string
+	extSpacesHidden  bool
+	devicePrefs      devicePrefSocket
+	scopes           []string
+	expiresAt        time.Time
+	uiConnection     string // hub-owned identity for targeted extension page transport
+	terminalCommands terminalQueue
+	endingViews      map[string]chan struct{} // under Hub.fulls.mu until the end frame enters out
+	fullViews        map[string]*fullRelay    // under Hub.fulls.mu
+	uiWork           sync.WaitGroup
+	uiRequests       chan struct{}
+	uiRoute          chan uiStreamRequest // one dispatcher per app reader
+	uiManagers       map[string]bool
+	extTerm          *extterminal.Conn // the extension terminals it opened (hub/extterminal)
 	// pushDevice links the app registration to its paired credential.
 	pushDevice string
 	// delta clients retain the per-machine rows they last saw.
@@ -2374,8 +2378,9 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	}
 	c := &client{cancel: cancel, done: ctx.Done(), hub: h, conn: conn, subs: map[[2]string]bool{}, since: time.Now(),
 		device: who.ID, role: who.Role, kind: who.Kind, scopes: slices.Clone(who.Scopes), expiresAt: who.ExpiresAt,
-		delta:    who.Role != roleScoped && who.Role != roleReadOnly && wantsFeature(r, featureSessionsDelta),
-		listMode: who.Role != roleScoped && wantsFeature(r, featureSessionsList), have: map[string]map[string][]byte{},
+		manager: who.Manager, extSpacesHidden: who.Role == roleExtension && h.spacesHidden(r),
+		delta:    who.Role != roleScoped && who.Role != roleReadOnly && who.Role != roleExtension && wantsFeature(r, featureSessionsDelta),
+		listMode: who.Role != roleScoped && who.Role != roleExtension && wantsFeature(r, featureSessionsList), have: map[string]map[string][]byte{},
 		urlFeatures: urlFeatures(r), acceptLang: i18n.FromRequest(r), meta: requestClientOf(r.Context()).socketMeta(ctx.Done())}
 	c.devicePrefs.target.Name = clip(who.Name, 80)
 	appCtx := ctx
@@ -2589,6 +2594,9 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 	if c.role == roleScoped && !scopedSocketCommand(msg.Type) {
 		return
 	}
+	if c.role == roleExtension && !extensionSocketCommand(msg.Type) {
+		return
+	}
 	if c.role == roleReadOnly && (h.rejectDisabledReadOnly(c) || !readOnlySocketCommand(msg.Type)) {
 		return
 	}
@@ -2658,6 +2666,9 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 			return
 		}
 		if (c.role == roleScoped || c.role == roleReadOnly) && !h.scopedPublicSession(m.cfg.ID, msg.SessionID) {
+			return
+		}
+		if c.role == roleExtension && !c.extensionSessionVisible(m.cfg.ID, msg.SessionID) {
 			return
 		}
 		// A deletion either clears this watch or is visible before it is added.
