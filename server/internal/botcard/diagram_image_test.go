@@ -334,3 +334,19 @@ func TestViewFeishuSkipsExprBoundDiagramBeforeUpload(t *testing.T) {
 		t.Fatal("uploader must not be called for a non-static diagram")
 	}
 }
+
+func TestDiagramImageTotalBudgetFailsOpen(t *testing.T) {
+	up := &fakeDiagramUploader{key: "img_v2_budgetkey1234567890ab"}
+	memo, ok := DiagramImageUploaderForOwnerDM(up, map[string]string{}, false).(*diagramImageMemo)
+	if !ok {
+		t.Fatal("owner-DM uploader must be the request-scoped memo")
+	}
+	memo.deadline = time.Now().Add(-time.Second) // aggregate diagram budget already spent
+	el, err := DiagramImageElement(context.Background(), seamDiagram(), memo)
+	if err == nil || el != nil {
+		t.Fatalf("spent budget = (%#v, %v), want fail-open error", el, err)
+	}
+	if up.calls != 0 {
+		t.Fatalf("spent budget still uploaded %d times", up.calls)
+	}
+}

@@ -44,6 +44,13 @@ type DiagramImageUploader interface {
 // a slow image must cost only its own element.
 const diagramImageUploadTimeout = 10 * time.Second
 
+// diagramImageTotalTimeout bounds all diagram work for one answer, on top of the
+// per-RPC diagramImageUploadTimeout: a view may hold many diagrams, and sequential
+// 10-second uploads could otherwise eat the answer's shared one-minute send
+// context. Past this budget every further diagram fails open to its text fallback,
+// leaving most of the send budget for the prose answer itself.
+const diagramImageTotalTimeout = 20 * time.Second
+
 // FeishuDiagramImageUploader adapts the send host's existing Feishu RPC transport
 // to the request-scoped uploader. The RPC reaches botport.Bot.UploadImage; no
 // package-global hook or second Feishu client is involved. ImageBlock validates
@@ -82,7 +89,7 @@ func DiagramImageUploaderForOwnerDM(up DiagramImageUploader, ext map[string]stri
 	if up == nil || !ownerDMAnswer(ext, read) {
 		return nil
 	}
-	return &diagramImageMemo{up: up, elems: map[string]diagramImageResult{}}
+	return &diagramImageMemo{up: up, elems: map[string]diagramImageResult{}, deadline: time.Now().Add(diagramImageTotalTimeout)}
 }
 
 // FeishuDiagramImageUploaderForOwnerDM is the answer path's constructor: the
@@ -105,9 +112,10 @@ type diagramImageResult struct {
 // diagramImageMemo caches by the component's canonical JSON: each layout pass
 // re-parses the answer, so the same diagram arrives as a fresh pointer.
 type diagramImageMemo struct {
-	up    DiagramImageUploader
-	mu    sync.Mutex
-	elems map[string]diagramImageResult
+	up       DiagramImageUploader
+	mu       sync.Mutex
+	elems    map[string]diagramImageResult
+	deadline time.Time
 }
 
 func (m *diagramImageMemo) UploadImage(ctx context.Context, filename string, data []byte) (string, error) {
@@ -125,6 +133,11 @@ func (m *diagramImageMemo) element(ctx context.Context, e *wire.Component) (map[
 	if ok {
 		return cloneDiagramElement(r.el), r.err
 	}
+	// The per-answer deadline caps aggregate diagram time; once it passes, the
+	// derived ctx is already done and diagramImageElement fails open before
+	// rasterizing, while memoized hits above stay free.
+	ctx, cancel := context.WithDeadline(ctx, m.deadline)
+	defer cancel()
 	el, err := diagramImageElement(ctx, e, m.up)
 	m.mu.Lock()
 	m.elems[string(raw)] = diagramImageResult{el: el, err: err}

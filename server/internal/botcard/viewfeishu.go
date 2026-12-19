@@ -197,36 +197,38 @@ func viewFeishuElementsLang(v *wire.View, lang i18n.Lang, resolveDiagram func(*w
 	b := &feishuBudget{}
 	var out []any
 	for _, sec := range v.Sections {
+		if b.full() {
+			break // nothing more can be accepted: do not render/upload the rest
+		}
 		if !staticVisible(sec.Visible) {
 			continue // hidden or expression-bound: not statically renderable
-		}
-		// Compile children first so a section whose items are all unsupported gets no title.
-		var secEls []any
-		for i := range sec.Items {
-			if !componentStatic(&sec.Items[i]) {
-				continue
-			}
-			secEls = append(secEls, viewItemElementsLangWith(&sec.Items[i], lang, resolveDiagram)...)
-		}
-		if len(secEls) == 0 {
-			continue
 		}
 		var titleEl any
 		if title := strings.TrimSpace(sec.Title); title != "" {
 			titleEl = map[string]any{"tag": "markdown", "content": "**" + CardMarkdown(clipRunes(title, answerMaxTitle)) + "**"}
 		}
-		// Fit title + children against a probe copy so a title is never left orphaned when the
-		// budget rejects every child.
+		// Fit the title first against a probe copy so a title is never left orphaned when
+		// the budget rejects every child. Children are then compiled and fitted in one
+		// pass: a full probe stops the loop, so items that could never be accepted are
+		// not rendered or uploaded either.
 		probe := *b
 		titleOK := titleEl != nil && probe.fit(titleEl)
 		if titleOK {
 			probe.add(titleEl)
 		}
 		var accepted []any
-		for _, el := range secEls {
-			if probe.fit(el) {
-				probe.add(el)
-				accepted = append(accepted, el)
+		for i := range sec.Items {
+			if probe.full() {
+				break
+			}
+			if !componentStatic(&sec.Items[i]) {
+				continue
+			}
+			for _, el := range viewItemElementsLangWith(&sec.Items[i], lang, resolveDiagram) {
+				if probe.fit(el) {
+					probe.add(el)
+					accepted = append(accepted, el)
+				}
 			}
 		}
 		if len(accepted) == 0 {
@@ -276,6 +278,15 @@ func (b *feishuBudget) fit(el any) bool {
 	c := CountComponents([]any{el})
 	n := elementBytes(el)
 	return b.comps+c <= viewFeishuMaxComponents && b.bytes+n <= viewFeishuMaxBytes
+}
+
+// full reports that the committed budget leaves no room for another element, so
+// the compiler can stop instead of rendering and uploading diagrams it would drop.
+// The table cap is deliberately not part of this: non-table elements still fit
+// when every table slot is used, so counting tables here would drop valid prose,
+// KPI, chart and image sections.
+func (b *feishuBudget) full() bool {
+	return b.comps >= viewFeishuMaxComponents || b.bytes >= viewFeishuMaxBytes
 }
 
 func (b *feishuBudget) add(el any) {

@@ -328,3 +328,76 @@ func TestPersonaViewPartsNilUploaderIgnoresGlobalHook(t *testing.T) {
 		t.Fatalf("nil uploader used the global hook: %d parts", len(parts))
 	}
 }
+
+func TestViewFeishuFullBudgetSkipsDiagramUpload(t *testing.T) {
+	// Once the committed budget is full, later sections are not compiled at all:
+	// their diagrams would be rejected by probe.fit anyway, so rendering and
+	// uploading them would be pure pre-send latency.
+	items := make([]wire.Component, 0, viewFeishuMaxComponents)
+	for i := 0; i < viewFeishuMaxComponents; i++ {
+		items = append(items, wire.Component{Type: wire.ComponentText, Text: "x"})
+	}
+	v := &wire.View{Fallback: "f", Sections: []wire.Section{
+		{Items: items},
+		{Items: []wire.Component{*seamDiagram()}},
+	}}
+	up := &fakeDiagramUploader{key: "img_v2_fullbudget1234567890a"}
+	els := ViewFeishuElementsLangWithDiagramUploader(t.Context(), v, i18n.ZhHans, up)
+	if len(els) != viewFeishuMaxComponents {
+		t.Fatalf("elements = %d, want the full text budget", len(els))
+	}
+	if up.calls != 0 {
+		t.Fatalf("diagram past a full budget was uploaded %d times", up.calls)
+	}
+}
+
+func TestViewFeishuTableCapDoesNotStopLaterSections(t *testing.T) {
+	// The table cap only rejects further tables: prose and diagrams after five
+	// tables still fit and must still be compiled and uploaded.
+	var tables []wire.Component
+	for i := 0; i < MaxCardTables; i++ {
+		tables = append(tables, wire.Component{
+			Type:    wire.ComponentTable,
+			Columns: []wire.TableColumn{{Title: "a"}},
+			Rows:    [][]string{{"1"}},
+		})
+	}
+	v := &wire.View{Fallback: "f", Sections: []wire.Section{
+		{Items: tables},
+		{Items: []wire.Component{{Type: wire.ComponentText, Text: "after tables"}, *seamDiagram()}},
+	}}
+	up := &fakeDiagramUploader{key: "img_v2_aftertables1234567890"}
+	els := ViewFeishuElementsLangWithDiagramUploader(t.Context(), v, i18n.ZhHans, up)
+	var text, img bool
+	for _, el := range els {
+		m, ok := el.(map[string]any)
+		if !ok {
+			continue
+		}
+		if m["tag"] == "markdown" && strings.Contains(m["content"].(string), "after tables") {
+			text = true
+		}
+		if m["tag"] == "img" {
+			img = true
+		}
+	}
+	if !text || !img || up.calls != 1 {
+		t.Fatalf("after 5 tables: text %v, img %v, uploads %d; want true, true, 1", text, img, up.calls)
+	}
+}
+
+func TestViewFeishuSingleSectionStopsAtFullBudget(t *testing.T) {
+	// Same guard inside one section: items past a full probe are never compiled,
+	// so the trailing diagram costs no render and no upload.
+	items := make([]wire.Component, 0, viewFeishuMaxComponents+1)
+	for i := 0; i < viewFeishuMaxComponents; i++ {
+		items = append(items, wire.Component{Type: wire.ComponentText, Text: "x"})
+	}
+	items = append(items, *seamDiagram())
+	v := &wire.View{Fallback: "f", Sections: []wire.Section{{Items: items}}}
+	up := &fakeDiagramUploader{key: "img_v2_singlefull1234567890ab"}
+	els := ViewFeishuElementsLangWithDiagramUploader(t.Context(), v, i18n.ZhHans, up)
+	if len(els) != viewFeishuMaxComponents || up.calls != 0 {
+		t.Fatalf("elements %d, uploads %d; want %d and 0", len(els), up.calls, viewFeishuMaxComponents)
+	}
+}
