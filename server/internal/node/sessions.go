@@ -3,6 +3,7 @@ package node
 import (
 	"cmp"
 	"context"
+	"github.com/nwverse/persona/server/internal/agentexec/agy"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -486,7 +487,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 					}
 					s.Plan = agyplan.Fresher(s.Plan, runtimeRow.Plan)
 					// The companion has already applied the native rewind cut.
-					agyBackgroundTasks{running: runtimeRow.Background, ended: runtimeRow.BackgroundEnded()}.apply(&s)
+					agy.NewBackgroundTasks(runtimeRow.Background, runtimeRow.BackgroundEnded()).Apply(&s)
 					n.agyRuntimeTaskLogs(&s, agyConversations[id], pass)
 					if bd := runtimeRow.ContextBreakdown(); bd != nil {
 						if existing := s.ContextBreakdown(); existing == nil || existing.Source != proto.ContextBreakdownExact {
@@ -676,7 +677,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			}
 			n.resolveAgyContextWindowIn(s, pass)
 			if s.SourceInstanceID == agyRuntimeID {
-				agyBackgroundTasks{running: s.Background, ended: s.BackgroundEnded()}.apply(s)
+				agy.NewBackgroundTasks(s.Background, s.BackgroundEnded()).Apply(s)
 				if conversation, ok := strings.CutPrefix(s.SessionID, agyAgent+"-"); ok {
 					n.agyRuntimeTaskLogs(s, conversation, pass)
 					// The companion streams a reply; its landed steps are still what the row shows as activity (#26900).

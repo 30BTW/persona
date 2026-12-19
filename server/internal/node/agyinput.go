@@ -285,7 +285,7 @@ func (w *agyTaskWords) over(ctx context.Context, p agyInputPane, task string, in
 			w.tasks = &meta.background
 		}
 	}
-	if w.tasks.taskOver(w.conversation+"/"+task, info.ModTime()) {
+	if w.tasks.TaskOver(w.conversation+"/"+task, info.ModTime()) {
 		return true
 	}
 	if w.started == nil {
