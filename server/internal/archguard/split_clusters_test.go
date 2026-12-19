@@ -1138,6 +1138,17 @@ var movedClusters = []struct {
 		// Lane H5 also folded the adjacent stateless expiry/source-kind rules into the package. The root
 		// isValidArtifactSHA256 stays as a one-line forwarder to artifactrules.ValidSHA256Hex, like the H4 aliases.
 		"parseArtifactExpiryDays", "artifactSourceKindOf", "defaultArtifactSourceKind",
+		// Lane H7 (#34788) folded the one-file hub/artifactcsp package whole into this package (BuildCSP and the
+		// CSPOffline/CSPStandard/CSPOpen level constants; the root keeps the artifactNet* aliases) and moved the
+		// root's pure in-memory artifact limiters here (Ingress/StateLimiter/Rate/RateKey with their bucket
+		// state and the six rate presets, plus SourceKey /64 grouping). artifacts_public.go and artifacts_state.go
+		// stay as the HTTP handlers and *Hub wiring and call the package through its exported entry points; the
+		// white-box limiter tests moved to limiter_test.go and artifacts_bundle_test.go was deleted with them.
+		"Build", "Offline", "Standard", "Open",
+		"artifactBucket", "artifactIngress", "artifactRate", "artifactRateKey", "artifactStateLimiter",
+		"artifactStateMaxActive", "artifactStateBucketsLimit",
+		"artifactRateAnonIP", "artifactRateAnonPage", "artifactRateOwner", "artifactRateAuthIP",
+		"artifactRatePreview", "artifactRateGuestAppend",
 	}},
 	// The Feishu/Lark liaison's stateless rules (#34788, Lane M2 Wave 1) moved from the three
 	// collab_lark*.go manager files into the existing collabport neutral port as Lark* rules

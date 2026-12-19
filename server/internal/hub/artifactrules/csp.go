@@ -1,20 +1,19 @@
-// Package artifactcsp builds the exact Content-Security-Policy header of a published static page and of its
-// pre-publish preview (docs/server/web-publishing.md "Threat Model"): a pure function of the page's prefix, the
-// network level and its switches, kept out of the hub's root package.
-//
-//persona:layer library
-package artifactcsp
+// csp.go builds the exact Content-Security-Policy header of a published static page and of its pre-publish preview
+// (docs/server/web-publishing.md "Threat Model"): a pure function of the page's prefix, the network level and its
+// switches. It moved here from the one-file hub/artifactcsp package in Lane H7 (#34788).
+
+package artifactrules
 
 import "strings"
 
 // The network levels a publishing configuration names.
 const (
-	Offline  = "offline"
-	Standard = "standard"
-	Open     = "open"
+	CSPOffline  = "offline"
+	CSPStandard = "standard"
+	CSPOpen     = "open"
 )
 
-// Build builds the exact per-page Content-Security-Policy header for
+// BuildCSP builds the exact per-page Content-Security-Policy header for
 // published static sites (/s/<token>/) and pre-publish previews (/p/<preview_token>/).
 //
 // Invariant:
@@ -32,7 +31,7 @@ const (
 //   - At network level "standard", connect-src and form-action remain strictly inside sitePrefix.
 //   - Pre-publish previews (isPreview=true) omit allow-popups, allow-popups-to-escape-sandbox,
 //     and allow-downloads, and set frame-ancestors strictly to the configured App origins.
-func Build(sitePrefix, networkLevel string, allowDownloads bool, cdnHosts []string, frameAncestors string, isPreview bool) string {
+func BuildCSP(sitePrefix, networkLevel string, allowDownloads bool, cdnHosts []string, frameAncestors string, isPreview bool) string {
 	if frameAncestors == "" {
 		frameAncestors = "'none'"
 	}
@@ -48,7 +47,7 @@ func Build(sitePrefix, networkLevel string, allowDownloads bool, cdnHosts []stri
 	sandboxDirective := "sandbox " + strings.Join(sandboxTokens, " ")
 
 	switch networkLevel {
-	case Offline:
+	case CSPOffline:
 		return strings.Join([]string{
 			"default-src 'none'",
 			"script-src " + sitePrefix + " 'unsafe-inline'",
@@ -64,7 +63,7 @@ func Build(sitePrefix, networkLevel string, allowDownloads bool, cdnHosts []stri
 			"frame-ancestors " + frameAncestors,
 			sandboxDirective,
 		}, "; ")
-	case Open:
+	case CSPOpen:
 		return strings.Join([]string{
 			"default-src " + sitePrefix + " https: data: blob:",
 			"script-src " + sitePrefix + " 'unsafe-inline' 'unsafe-eval' https: data: blob:",
@@ -80,7 +79,7 @@ func Build(sitePrefix, networkLevel string, allowDownloads bool, cdnHosts []stri
 			"frame-ancestors " + frameAncestors,
 			sandboxDirective,
 		}, "; ")
-	default: // Standard
+	default: // CSPStandard
 		cdnPart := ""
 		if len(cdnHosts) > 0 {
 			cdnPart = " " + strings.Join(cdnHosts, " ")
