@@ -92,6 +92,12 @@ func TestNeedsApplyAndCompensateSendEffort(t *testing.T) {
 	if NeedsEffortApply(sess, "high") {
 		t.Fatalf("matching effort should be a no-op")
 	}
+	pendingLow := "low"
+	sessWithPending := sess
+	sessWithPending.PendingEffort = &pendingLow
+	if !NeedsEffortApply(sessWithPending, "high") {
+		t.Fatalf("matching confirmed effort with different PendingEffort must still apply to clear pending_effort")
+	}
 	if !NeedsEffortApply(sess, "low") {
 		t.Fatalf("different effort should apply")
 	}
@@ -101,29 +107,29 @@ func TestNeedsApplyAndCompensateSendEffort(t *testing.T) {
 
 	// 1. No-op when effort already matches -> zero RPCs.
 	called := 0
-	note, mutated, err := ApplySendEffort(context.Background(), func(_ context.Context, _ map[string]any, _ any) error {
+	note, mutated, queued, err := ApplySendEffort(context.Background(), func(_ context.Context, _ map[string]any, _ any) error {
 		called++
 		return nil
 	}, sess, "Codex", "Studio", "high")
-	if err != nil || note != "" || mutated || called != 0 {
-		t.Fatalf("no-op apply = (%q, %v, %v, calls=%d), want empty/false and 0 calls", note, mutated, err, called)
+	if err != nil || note != "" || mutated || queued || called != 0 {
+		t.Fatalf("no-op apply = (%q, %v, %v, %v, calls=%d), want empty/false and 0 calls", note, mutated, queued, err, called)
 	}
 
-	// 2. Applied immediately -> sends session_id & effort, returns receipt note and mutated=true.
+	// 2. Applied immediately -> sends session_id, effort & queue_effort:true, returns receipt note and mutated=true.
 	var gotParams map[string]any
-	note, mutated, err = ApplySendEffort(context.Background(), func(_ context.Context, params map[string]any, _ any) error {
+	note, mutated, queued, err = ApplySendEffort(context.Background(), func(_ context.Context, params map[string]any, _ any) error {
 		gotParams = params
 		return nil
 	}, sess, "Codex", "Studio", "low")
-	if err != nil || !mutated || note != " Effort set to low." {
-		t.Fatalf("applied = (%q, %v, %v), want ' Effort set to low.', true, nil", note, mutated, err)
+	if err != nil || !mutated || queued || note != " Effort set to low." {
+		t.Fatalf("applied = (%q, %v, %v, %v), want ' Effort set to low.', true, false, nil", note, mutated, queued, err)
 	}
-	if gotParams["session_id"] != "s1" || gotParams["effort"] != "low" {
+	if gotParams["session_id"] != "s1" || gotParams["effort"] != "low" || gotParams["queue_effort"] != true {
 		t.Fatalf("unexpected RPC params: %+v", gotParams)
 	}
 
 	// 3. PendingEffort queued when agent is mid-turn.
-	note, mutated, err = ApplySendEffort(context.Background(), func(_ context.Context, _ map[string]any, out any) error {
+	note, mutated, queued, err = ApplySendEffort(context.Background(), func(_ context.Context, _ map[string]any, out any) error {
 		r := out.(*struct {
 			Changed       *bool  `json:"changed"`
 			Applied       string `json:"applied"`
@@ -132,12 +138,12 @@ func TestNeedsApplyAndCompensateSendEffort(t *testing.T) {
 		r.PendingEffort = "max"
 		return nil
 	}, sess, "Codex", "Studio", "max")
-	if err != nil || !mutated || note != " Effort max queued for end of current turn." {
-		t.Fatalf("queued = (%q, %v, %v)", note, mutated, err)
+	if err != nil || !mutated || !queued || note != " Effort max queued for end of current turn." {
+		t.Fatalf("queued = (%q, %v, %v, %v)", note, mutated, queued, err)
 	}
 
 	// 4. Stopped-session deferred save (applied="resume") must fail closed before sending.
-	_, mutated, err = ApplySendEffort(context.Background(), func(_ context.Context, _ map[string]any, out any) error {
+	_, mutated, queued, err = ApplySendEffort(context.Background(), func(_ context.Context, _ map[string]any, out any) error {
 		r := out.(*struct {
 			Changed       *bool  `json:"changed"`
 			Applied       string `json:"applied"`
@@ -146,16 +152,16 @@ func TestNeedsApplyAndCompensateSendEffort(t *testing.T) {
 		r.Applied = "resume"
 		return nil
 	}, sess, "Codex", "Studio", "low")
-	if err == nil || mutated || !strings.Contains(err.Error(), "deferred effort") {
-		t.Fatalf("deferred resume apply = (mutated=%v, err=%v), want fail-closed error", mutated, err)
+	if err == nil || mutated || queued || !strings.Contains(err.Error(), "deferred effort") {
+		t.Fatalf("deferred resume apply = (mutated=%v, queued=%v, err=%v), want fail-closed error", mutated, queued, err)
 	}
 
 	// 5. Node error fails closed with "nothing was sent".
-	_, mutated, err = ApplySendEffort(context.Background(), func(_ context.Context, _ map[string]any, _ any) error {
+	_, mutated, queued, err = ApplySendEffort(context.Background(), func(_ context.Context, _ map[string]any, _ any) error {
 		return errors.New("unsupported runtime")
 	}, sess, "Codex", "Studio", "low")
-	if err == nil || mutated || !strings.Contains(err.Error(), "nothing was sent") {
-		t.Fatalf("expected fail-closed error, got mutated=%v err=%v", mutated, err)
+	if err == nil || mutated || queued || !strings.Contains(err.Error(), "nothing was sent") {
+		t.Fatalf("expected fail-closed error, got mutated=%v queued=%v err=%v", mutated, queued, err)
 	}
 
 	// 6. CompensateSendEffort restores prior effort when send failed cleanly and owner hasn't changed effort.
@@ -164,20 +170,45 @@ func TestNeedsApplyAndCompensateSendEffort(t *testing.T) {
 	gotErr := CompensateSendEffort(context.Background(), func(_ context.Context, p map[string]any, _ any) error {
 		restored = p
 		return nil
-	}, proto.Session{SessionID: "s1", Effort: "low"}, "high", "low", baseErr, false)
+	}, proto.Session{SessionID: "s1", Effort: "low"}, "high", "low", false, baseErr, false)
 	if !errors.Is(gotErr, baseErr) || strings.Contains(gotErr.Error(), "already updated") {
 		t.Fatalf("clean restore err = %v", gotErr)
 	}
-	if restored["effort"] != "high" {
-		t.Fatalf("expected restore to 'high', got %+v", restored)
+	if restored["effort"] != "high" || restored["queue_effort"] != true {
+		t.Fatalf("expected restore to 'high' with queue_effort:true, got %+v", restored)
 	}
 
-	// 7. CompensateSendEffort preserves intervening owner change and annotates error.
+	// 7. CompensateSendEffort clears pending_effort on queued failure (latest.Effort stays prior, latest.PendingEffort holds requested).
+	restored = nil
+	pendingMax := "max"
+	gotErr = CompensateSendEffort(context.Background(), func(_ context.Context, p map[string]any, _ any) error {
+		restored = p
+		return nil
+	}, proto.Session{SessionID: "s1", Effort: "high", PendingEffort: &pendingMax}, "high", "max", true, baseErr, false)
+	if !errors.Is(gotErr, baseErr) || strings.Contains(gotErr.Error(), "remains queued") {
+		t.Fatalf("queued clean restore err = %v", gotErr)
+	}
+	if restored["effort"] != "high" || restored["queue_effort"] != true {
+		t.Fatalf("expected pending_effort clear via prior 'high', got %+v", restored)
+	}
+
+	// 8. CompensateSendEffort preserves intervening owner change on queued effort and says "remains queued".
+	restored = nil
+	pendingOther := "minimal"
+	gotErr = CompensateSendEffort(context.Background(), func(_ context.Context, p map[string]any, _ any) error {
+		restored = p
+		return nil
+	}, proto.Session{SessionID: "s1", Effort: "high", PendingEffort: &pendingOther}, "high", "max", true, baseErr, false)
+	if restored != nil || !strings.Contains(gotErr.Error(), "effort max remains queued") {
+		t.Fatalf("queued owner-changed compensation = (restored=%+v, err=%v)", restored, gotErr)
+	}
+
+	// 9. CompensateSendEffort preserves intervening owner change on confirmed effort and annotates error.
 	restored = nil
 	gotErr = CompensateSendEffort(context.Background(), func(_ context.Context, p map[string]any, _ any) error {
 		restored = p
 		return nil
-	}, proto.Session{SessionID: "s1", Effort: "max"}, "high", "low", baseErr, false)
+	}, proto.Session{SessionID: "s1", Effort: "max"}, "high", "low", false, baseErr, false)
 	if restored != nil || !strings.Contains(gotErr.Error(), "already updated to low") {
 		t.Fatalf("owner-changed compensation = (restored=%+v, err=%v)", restored, gotErr)
 	}

@@ -164,11 +164,22 @@ func ValidateSendEffort(c proto.Session, label, machineName, effort string, resu
 	return ModesCapabilityRefusal(c, label, machineName, "", effort, "")
 }
 
+func pendingEffortOf(c proto.Session) string {
+	if c.PendingEffort == nil {
+		return ""
+	}
+	return strings.TrimSpace(*c.PendingEffort)
+}
+
 // NeedsEffortApply reports whether applying effort requires a session.modes RPC on c.
-// An explicit non-"auto" effort that already matches c.Effort is a no-op.
+// When a pending effort change is already queued on the session, this always returns true
+// so the caller can replace or clear it (choosing the confirmed effort clears pending_effort).
 func NeedsEffortApply(c proto.Session, effort string) bool {
 	if effort == "" {
 		return false
+	}
+	if pendingEffortOf(c) != "" {
+		return true
 	}
 	if effort != "auto" && c.Effort != "" && strings.EqualFold(strings.TrimSpace(c.Effort), effort) {
 		return false
@@ -176,17 +187,18 @@ func NeedsEffortApply(c proto.Session, effort string) bool {
 	return true
 }
 
-// ApplySendEffort invokes session.modes with the requested effort before agent_send dispatches text.
+// ApplySendEffort invokes session.modes with the requested effort (and queue_effort: true so busy
+// Claude terminal sessions queue the switch rather than refusing) before agent_send dispatches text.
 // It rejects deferred stopped-session saves (applied="resume") and fails closed on node errors.
-// It returns the human-readable receipt suffix, whether the session's effort was mutated, and any error.
+// It returns the receipt suffix, whether session state was mutated, whether the change is queued, and any error.
 func ApplySendEffort(
 	ctx context.Context,
 	call func(ctx context.Context, params map[string]any, out any) error,
 	c proto.Session,
 	label, machineName, effort string,
-) (note string, mutated bool, err error) {
+) (note string, mutated bool, queued bool, err error) {
 	if !NeedsEffortApply(c, effort) {
-		return "", false, nil
+		return "", false, false, nil
 	}
 	var reply struct {
 		Changed       *bool  `json:"changed"`
@@ -194,33 +206,36 @@ func ApplySendEffort(
 		PendingEffort string `json:"pending_effort"`
 	}
 	params := map[string]any{
-		"session_id": c.SessionID,
-		"effort":     effort,
+		"session_id":   c.SessionID,
+		"effort":       effort,
+		"queue_effort": true,
 	}
 	if err := call(ctx, params, &reply); err != nil {
-		return "", false, fmt.Errorf("%s on %s: %w; nothing was sent", label, machineName, err)
+		return "", false, false, fmt.Errorf("%s on %s: %w; nothing was sent", label, machineName, err)
 	}
 	if reply.Applied == "resume" {
-		return "", false, fmt.Errorf("%s on %s stopped and deferred effort %s to next start; nothing was sent", label, machineName, effort)
+		return "", false, false, fmt.Errorf("%s on %s stopped and deferred effort %s to next start; nothing was sent", label, machineName, effort)
 	}
 	if reply.PendingEffort != "" {
-		return fmt.Sprintf(" Effort %s queued for end of current turn.", reply.PendingEffort), true, nil
+		return fmt.Sprintf(" Effort %s queued for end of current turn.", reply.PendingEffort), true, true, nil
 	}
 	if reply.Changed != nil && !*reply.Changed {
-		return "", false, nil
+		return "", false, false, nil
 	}
-	return fmt.Sprintf(" Effort set to %s.", effort), true, nil
+	return fmt.Sprintf(" Effort set to %s.", effort), true, false, nil
 }
 
-// CompensateSendEffort handles confirmed post-modes send failure so an effort mutation is never left
-// silently behind. When the send outcome is known to have failed, priorEffort is non-empty, and the
-// live session still carries requestedEffort (avoiding clobbering intervening owner changes), it attempts
-// a bounded restore to priorEffort. Otherwise it annotates sendErr with the active effort change.
+// CompensateSendEffort handles confirmed post-modes send failure so neither a confirmed nor a
+// queued effort mutation is left silently behind. When the send outcome is known to have failed,
+// priorEffort is non-empty, and no intervening owner edit changed the active/pending effort, it
+// attempts a bounded restore (with queue_effort: true so choosing the confirmed prior effort clears
+// pending_effort). Otherwise it annotates sendErr accurately with the updated or queued effort.
 func CompensateSendEffort(
 	ctx context.Context,
 	call func(ctx context.Context, params map[string]any, out any) error,
 	latest proto.Session,
 	priorEffort, requestedEffort string,
+	queued bool,
 	sendErr error,
 	unknownOutcome bool,
 ) error {
@@ -229,14 +244,27 @@ func CompensateSendEffort(
 	}
 	prior := strings.TrimSpace(priorEffort)
 	cur := strings.TrimSpace(latest.Effort)
-	if !unknownOutcome && prior != "" && !strings.EqualFold(prior, requestedEffort) &&
-		(cur == "" || strings.EqualFold(cur, requestedEffort)) {
+	curPending := pendingEffortOf(latest)
+	canRestore := false
+	if !unknownOutcome && prior != "" && !strings.EqualFold(prior, requestedEffort) {
+		if queued {
+			// Restore/clear pending_effort only if no intervening change replaced it (and confirmed effort hasn't diverged).
+			canRestore = (curPending == "" || strings.EqualFold(curPending, requestedEffort)) &&
+				(cur == "" || strings.EqualFold(cur, prior) || strings.EqualFold(cur, requestedEffort))
+		} else {
+			canRestore = curPending == "" && (cur == "" || strings.EqualFold(cur, requestedEffort))
+		}
+	}
+	if canRestore {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), effortRestoreTimeout)
-		err := call(rctx, map[string]any{"session_id": latest.SessionID, "effort": prior}, nil)
+		err := call(rctx, map[string]any{"session_id": latest.SessionID, "effort": prior, "queue_effort": true}, nil)
 		cancel()
 		if err == nil {
 			return sendErr
 		}
+	}
+	if queued {
+		return fmt.Errorf("%w (note: effort %s remains queued on the session)", sendErr, requestedEffort)
 	}
 	return fmt.Errorf("%w (note: session effort was already updated to %s)", sendErr, requestedEffort)
 }

@@ -344,8 +344,8 @@ func TestAgentSendPerTurnEffort(t *testing.T) {
 		t.Fatalf("agent_send effort=low = (%q, %v)", res, err)
 	}
 	calls := nodeCalls(ft.f)
-	if len(calls) != 2 || calls[0].Method != DeviceSessionModes || calls[1].Method != DeviceSessionSend || callParams(t, calls[0])["effort"] != "low" || callParams(t, calls[1])["steer"] != nil {
-		t.Fatalf("expected session.modes(low) then non-steering session.send, got %+v", calls)
+	if len(calls) != 2 || calls[0].Method != DeviceSessionModes || calls[1].Method != DeviceSessionSend || callParams(t, calls[0])["effort"] != "low" || callParams(t, calls[0])["queue_effort"] != true || callParams(t, calls[1])["steer"] != nil || callParams(t, calls[1])["wait_for_effort"] != true {
+		t.Fatalf("expected session.modes(low,queue_effort) then wait_for_effort session.send, got %+v", calls)
 	}
 	// 2. Unrelated side conversation (without main/lead/supervisor custody) is refused from changing effort.
 	if _, err = ft.s.runTool(context.Background(), "server", "side-conv", "agent_send", json.RawMessage(`{"machine":"mac","session_id":"s1abcdef01","effort":"low","text":"hi"}`)); err == nil || !strings.Contains(err.Error(), "custody") {

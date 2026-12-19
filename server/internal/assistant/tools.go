@@ -997,7 +997,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				Deliverables: handoff.Deliverables, OpenRisks: handoff.OpenRisks,
 			})
 		}
-		effortNote, effortMutated, priorEffort := "", false, strings.TrimSpace(c.Effort)
+		effortNote, effortMutated, effortQueued, priorEffort := "", false, false, strings.TrimSpace(c.Effort)
 		compensateEffort := func(sendErr error, unknown bool) error {
 			if !effortMutated || sendErr == nil {
 				return sendErr
@@ -1008,11 +1008,11 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			}
 			return agentwait.CompensateSendEffort(ctx, func(callCtx context.Context, p map[string]any, out any) error {
 				return s.call(callCtx, am.ID, DeviceSessionModes, p, out)
-			}, latest, priorEffort, a.Effort, sendErr, unknown)
+			}, latest, priorEffort, a.Effort, effortQueued, sendErr, unknown)
 		}
 		if agentwait.NeedsEffortApply(c, a.Effort) {
 			mctx, mcancel := context.WithTimeout(ctx, agentModesWait)
-			effortNote, effortMutated, err = agentwait.ApplySendEffort(mctx, func(callCtx context.Context, p map[string]any, out any) error {
+			effortNote, effortMutated, effortQueued, err = agentwait.ApplySendEffort(mctx, func(callCtx context.Context, p map[string]any, out any) error {
 				return s.call(callCtx, am.ID, DeviceSessionModes, p, out)
 			}, c, agentLabel(c), am.Name, a.Effort)
 			mcancel()
@@ -1022,7 +1022,6 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			}
 			if effortMutated {
 				s.logf("agent_send %s on %s: effort %s (from %s)", short(c.SessionID), am.ID, a.Effort, short(self))
-				// Revalidate custody, privacy space, supervision, and running state after the modes RPC before copying attachments or sending.
 				am, c, err = s.findAgentFor(ctx, machine, self, am.ID, c.SessionID, custody.ActionSend())
 				if err == nil && (c.Assistant || c.SourceKind != "" && (c.Capabilities == nil || !c.Capabilities.Send) || stoppedAgent(c) || c.Status == proto.StatusOffline) {
 					err = errors.New("the Agent changed while updating effort; nothing was sent")
@@ -1045,11 +1044,12 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				}
 			}
 		}
-		// The user's attachments, copied to the agent's computer when it is another one: the text ends with them, the
-		// pictures in the <attached_images> block a picture sent straight to the agent ends with (#2437).
+		// Copy attachments to the target computer when remote; images end in <attached_images> (#2437).
 		params := sendParams(c.SessionID, text, a.DismissNotice)
 		if a.Effort == "" {
-			params["steer"] = true // interjections steer mid-turn; effort-bearing sends queue behind the mode change so effort matches this message
+			params["steer"] = true
+		} else {
+			params["wait_for_effort"] = true // hold send until any pending effort switch lands
 		}
 		params["message_source"] = prompts.SentSource(self, text)
 		if me, ok := s.session(ctx, machine, self); ok {
