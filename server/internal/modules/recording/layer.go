@@ -67,9 +67,11 @@ func followupOf(e recordingwire.MeetingStore) followupStore {
 		},
 		photoTexts: w.PhotoTexts,
 		segments: func(id recordingwire.ID) []kbwire.RecordingSegment {
-			// The historical MeetingStore.RecordingSegments never failed: a
-			// missing, unreadable or corrupt segments document yielded nil.
-			segs, _ := writers.ReadSegmentsDoc(core.KBDoc(), id)
+			// The transcript of record (RecordSnapshot + recordOf merges the
+			// hub and device segments via TranscriptOfRecord), exactly what the
+			// deleted MeetingStore.RecordingSegments returned. The follow-up
+			// seed never handled a read error: an error yields nil.
+			segs, _ := w.RecordOf(string(id))
 			return segs
 		},
 	}

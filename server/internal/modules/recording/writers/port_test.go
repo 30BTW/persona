@@ -359,38 +359,6 @@ func TestReadAssetDocNoAdvanceGuard(t *testing.T) {
 	}
 }
 
-// ReadSegmentsDoc decodes DocSegments into typed segments. Missing or invalid
-// ids are the historical absent-segments case (nil, nil); unavailable fails
-// closed; corrupt JSON remains a decode error.
-func TestReadSegmentsDocDecode(t *testing.T) {
-	id := recordingwire.ID("123e4567-e89b-12d3-a456-426614174000")
-	raw := []byte(`[{"id":"s1","text":"hello","start":1.5},{"id":"s2","text":"world"}]`)
-	port := &fakeKBDocPort{part: kbdoc.DocPart{Kind: kbdoc.DocSegments, Content: raw}}
-	segs, err := ReadSegmentsDoc(port, id)
-	if err != nil {
-		t.Fatalf("ReadSegmentsDoc: %v", err)
-	}
-	if len(segs) != 2 || segs[0].Text != "hello" || segs[0].Start != 1.5 || segs[1].Text != "world" {
-		t.Fatalf("decoded segments %+v", segs)
-	}
-	if port.gotPart != kbdoc.DocSegments || port.partCalls != 1 {
-		t.Fatalf("ReadPart kind=%q calls=%d", port.gotPart, port.partCalls)
-	}
-
-	for _, code := range []kbdoc.ErrorCode{kbdoc.CodeNotFound, kbdoc.CodeInvalidParams} {
-		segs, err := ReadSegmentsDoc(&fakeKBDocPort{partErr: kbdocErr(code)}, id)
-		if err != nil || segs != nil {
-			t.Fatalf("code %s: want nil/nil, got %v / %v", code, segs, err)
-		}
-	}
-	if _, err := ReadSegmentsDoc(&fakeKBDocPort{partErr: kbdocErr(kbdoc.CodeUnavailable)}, id); err == nil {
-		t.Fatal("unavailable segments must propagate")
-	}
-	if _, err := ReadSegmentsDoc(&fakeKBDocPort{part: kbdoc.DocPart{Content: []byte("{bad")}}, id); err == nil {
-		t.Fatal("corrupt segments must return a decode error")
-	}
-}
-
 // ReadRecapDoc's remaining error mapping: invalid params maps to ErrNotFound,
 // unavailable propagates with its code, and corrupt JSON is a decode error.
 func TestReadRecapDocFailureMapping(t *testing.T) {

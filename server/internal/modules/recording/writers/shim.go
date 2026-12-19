@@ -510,27 +510,6 @@ func ReadRecapDoc(kb kbport.Store, id recordingwire.ID) (*DayRecap, error) {
 	return &rc, nil
 }
 
-// ReadSegmentsDoc reads one recording's segments.json through the domain-neutral
-// KB document port's selective single-part read and decodes it. It keeps the
-// historical Store.RecordingSegments file-read semantics: a missing domain,
-// part or invalid id is the absent-segments case (nil slice, nil error), and a
-// corrupt document returns the raw JSON decode error so callers that previously
-// ignored the decode keep their nil result while focused readers can see it.
-func ReadSegmentsDoc(kb kbport.Store, id recordingwire.ID) ([]RecordingSegment, error) {
-	part, err := kb.ReadPart(context.Background(), kbdoc.DomainID(id), kbdoc.DocSegments)
-	if err != nil {
-		if kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound || kbdoc.ErrorCodeOf(err) == kbdoc.CodeInvalidParams {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var segs []RecordingSegment
-	if err := json.Unmarshal(part.Content, &segs); err != nil {
-		return nil, err
-	}
-	return segs, nil
-}
-
 // ReadAssetDoc reads one whole bounded asset through the domain-neutral
 // GetAsset port, appending its chunks until HasMore is false. The first chunk's
 // reference carries the MIME type. A chunk that reports HasMore without
