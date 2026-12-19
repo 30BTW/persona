@@ -1355,6 +1355,10 @@ The companion always sends `companion_source`, `companion_hash` and `companion_v
 Models come from authenticated `agy models` discovery and ACP session metadata. The companion discovers the catalog once
 at startup. `models({launcher})` reuses the cache within its five-minute TTL. Discovery runs again on demand after the TTL
 expires or when the picker requests `models({launcher, refresh: true})` (`caps.models` and `launchers.models`, #15253).
+Once a catalog has been discovered, an unforced lookup after the TTL answers it at once and the discovery it starts
+refreshes it for the next lookup: a cold `agy models` takes seconds, longer than the manager's 3-second model checks
+allow (#35382). Until the first discovery succeeds, and after a sign-in change, lookups wait for discovery; a forced
+refresh always waits.
 The companion leaves periodic refresh disabled because each refresh cold-starts `agy` and signs in again (#18722).
 Discovery never sends a prompt. The native settings file determines the advertised
 default. New sessions and availability checks explicitly apply that model through ACP, since ACP may ignore the

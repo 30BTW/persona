@@ -555,6 +555,15 @@ async function models(params = {}, automatic = false) {
     });
     state.flight = flight;
   }
+  if (!params.refresh && state.at && lastGood()?.length) {
+    // Past the TTL of a catalog discovered before, an unforced lookup answers it at once; the discovery started or
+    // joined above refreshes it for the next lookup (#35382). A cold `agy models` takes seconds, and callers with a
+    // short budget (the picker, Assistant model resolution) would otherwise wait for it, or time out, on every
+    // expiry. A failed refresh keeps the old catalog and backs off as before. Until the first discovery succeeds,
+    // lookups still wait for it, as a session's own model list is no catalog.
+    state.flight.catch(() => {});
+    return cached();
+  }
   try {
     return await state.flight;
   } catch (error) {
