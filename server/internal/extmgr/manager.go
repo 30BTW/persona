@@ -195,8 +195,11 @@ type Manager struct {
 	// inside the locked transition). Production leaves it nil.
 	mcpToolsKeyHook func(key string)
 
-	opts          Options
-	cfg           *Config
+	opts Options
+	cfg  *Config
+	// larkxPeerUser overrides the direct-chat peer lookup used by the
+	// same-source send guard; nil uses the concrete *db.DB inbox projection.
+	larkxPeerUser func(ctx context.Context, chatID string) (string, bool, error)
 	version       string
 	build         update.Build
 	logger        *log.Logger

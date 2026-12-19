@@ -103,6 +103,11 @@ const subscriptionKickWait = 10 * time.Second
 // connector's thread); a write the gate leaves to the user is asked on the phone like mail_send, in that conversation.
 func (h *Manager) callConnector(ctx context.Context, by asker, name string, args json.RawMessage) proto.ToolResult {
 	h.requestLarkCLIRecovery(ctx)
+	// Same-source /agent duplicate guard: refuse before PrepareCall so no phone
+	// approval card is opened and nothing is sent twice (#35082).
+	if res, blocked := h.sourceChatSendRefusal(ctx, by, name, args); blocked {
+		return res
+	}
 	if by.machine == "" || by.session == "" {
 		ctx = connector.WithoutOwnerCaller(ctx)
 		if cc, ok := connector.CallContextOf(ctx); ok && cc.ConversationID != "" {
