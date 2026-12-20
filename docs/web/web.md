@@ -1795,15 +1795,21 @@ intermediate screenshots. Unrecognized text stays readable, and image-only input
 on the first expansion through `views/chat/SupervisionTrace.tsx` (#21759, #23168).
 
 The supervision visibility rule (`supervisionVisible`) keeps rounds that
-asked or told the user shown. By default, a completed, nonempty reply from another conversation appears in the main chat
-and receives its ordinary finished notification. Settings › Assistant › **Fold routine replies from other chats**
-(`fold_routine_relay_replies`, #11899) keeps those replies in the expandable record and quiets that notification when
-**Fold background rounds** is also on. A hub that omits the opt-in keeps the default and hides the new switch. Changing
-either setting preserves the other. Explicit user promotions (including P0, requested results and decisions) remain visible
-and notify. On Web, an explicitly promoted main-conversation relay keeps its incoming handoff behind a collapsed source
-row; expanding that row reveals the original while the answer and interaction cards stay visible. Leader conversations keep their completed replies visible. Needs you groups rows by the task's supervising conversation (`needsYouBySupervisor`,
-`lib/assistant-entries.ts`) when more than one has rows. `e2e/background-rounds.mjs` checks it in a real browser with
-synthetic data and takes the screenshots; with the switch off the chat is pixel-identical to a build without the feature.
+asked or told the user shown. Since #35466 the main and leader (direction) conversations share one default-fold model:
+Settings › Assistant › **Fold background rounds** (`assistant.main_background_folded`, on by default) folds a completed,
+nonempty relay from another conversation together with scheduled-task and follow-up rounds into one-line disclosures.
+Routine relay replies no longer have a separate web switch; the retired `fold_routine_relay_replies` opt-in (#11899) is
+still decoded from stored settings and old clients for compatibility but is merged into the master default. Explicit user
+promotions (including P0, requested results and decisions) remain visible and notify. On Web, an explicitly promoted
+main-conversation relay keeps its incoming handoff behind a collapsed source row; expanding that row reveals the original
+while the answer and interaction cards stay visible. Leader conversations use the same fold model. The conversation `···`
+menu offers a session-only **Expand full log / Restore default folding** row (`leader-view-full`) that overrides the
+default fold for that conversation until it is switched back or the conversation changes; it never writes hub settings.
+Needs you groups rows by the task's supervising conversation (`needsYouBySupervisor`,
+`lib/assistant-entries.ts`) when more than one has rows. `e2e/background-rounds.mjs` checks the unified fold in a real
+browser with synthetic data across wide/narrow and light/dark, opens each folded group, exercises the session menu and
+the settings read/write/linkage, and takes the screenshots; with the master switch off every background round renders in
+full.
 
 In the main conversation, an unpromoted supervision round goes to **Background activity** from its first item. A
 working round, a rejected finish and a tool-only round all stay there until a user-facing action promotes the round.
