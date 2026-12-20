@@ -94,7 +94,8 @@ struct SDKTelemetryTests {
             "event_id": "0123456789abcdef0123456789abcdef", "level": "fatal", "platform": "cocoa",
             "user": ["id": "8C3F-INSTALL"], "server_name": "box", "request": ["url": "https://example.com/x?q=1"],
             "contexts": ["app": ["app_identifier": bundleID, "device_app_hash": "abcdef", "app_name": "Persona", "app_build": "406"],
-                         "device": ["model": "iPhone19,7", "name": "Ann's iPhone"]],
+                         "device": ["model": "iPhone19,7", "name": "Ann's iPhone"],
+                         "culture": ["timezone": "Asia/Shanghai", "locale": "zh_CN", "is_24_hour_format": true, "calendar": "GregorianCalendar"]],
             "exception": ["values": [[
                 "type": "EXC_CRASH", "value": "\(bundleID) died at /private/var/containers/Bundle/Application/1F2E/Persona.app/Persona",
                 "stacktrace": ["frames": [["package": "/private/var/containers/Bundle/Application/1F2E/Persona.app/Persona",
@@ -127,6 +128,7 @@ struct SDKTelemetryTests {
         let contexts = try #require(e["contexts"] as? [String: [String: Any]])
         #expect(contexts["app"]?.keys.sorted() == ["app_build", "app_name"])
         #expect(contexts["device"]?.keys.sorted() == ["model"])
+        #expect(contexts["culture"] == nil)
         let exception = try #require((e["exception"] as? [String: Any])?["values"] as? [[String: Any]]).first
         #expect(exception?["value"] as? String == "<app> died at Persona")
         let frame = try #require(((exception?["stacktrace"] as? [String: Any])?["frames"] as? [[String: Any]])?.first)
@@ -134,7 +136,7 @@ struct SDKTelemetryTests {
         let image = try #require(((e["debug_meta"] as? [String: Any])?["images"] as? [[String: Any]])?.first)
         #expect(image["code_file"] as? String == "Persona" && image["debug_id"] != nil)
         let raw = String(decoding: try #require(SDKEnvelope.scrubbed(data, bundleID: bundleID)), as: UTF8.self)
-        for gone in ["Ann", "8C3F", "1F2E", bundleID, "secret", "example.com", "studio", "/private/var"] {
+        for gone in ["Ann", "8C3F", "1F2E", bundleID, "secret", "example.com", "studio", "/private/var", "Asia/Shanghai", "zh_CN"] {
             #expect(!raw.contains(gone), "\(gone)")
         }
     }

@@ -135,6 +135,9 @@ nonisolated enum SDKEnvelope {
                 device.removeValue(forKey: "name")
                 contexts["device"] = device
             }
+            // the SDK's locale, calendar, clock and time zone (the time zone says where the user is): the web app sends
+            // none of it (#36449)
+            contexts.removeValue(forKey: "culture")
             // a failed request's answer: its status and size, never its headers or cookies
             if let response = contexts["response"] as? [String: Any] {
                 contexts["response"] = response.filter { ["status_code", "body_size"].contains($0.key) && $0.value is NSNumber }
