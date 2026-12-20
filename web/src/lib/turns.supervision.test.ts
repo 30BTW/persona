@@ -253,8 +253,17 @@ describe("supervision rounds", () => {
 
   it.each(["accepted", "needs_user", "rework", "cancelled"])("keeps successful task_review %s consistent with fold promotion", (verdict) => {
     const use = call(2, "mcp__persona__task_review", { verdict });
-    expect(chatLines([user(1), use, result(3, use)])[0].kind).toBe(verdict === "accepted" || verdict === "needs_user" ? "segment" : "supervision");
+    // Plan A (#36137) mirrors server taskReviewIsOwnerFacing: only needs_user stays owner-visible; a complete
+    // autonomous accepted closeout (no user_check) folds like rework/cancelled without an escalation receipt.
+    expect(chatLines([user(1), use, result(3, use)])[0].kind).toBe(verdict === "needs_user" ? "segment" : "supervision");
     expect(chatLines([user(1), use, result(3, use, "error", true)])[0].kind).toBe("supervision");
+  });
+
+  it("keeps an accepted task_review with user_check visible while a bare autonomous acceptance folds", () => {
+    const ownerUse = call(2, "mcp__persona__task_review", { verdict: "accepted", user_check: true });
+    expect(chatLines([user(1), ownerUse, result(3, ownerUse, '{"background":true}')])[0].kind).toBe("segment");
+    const autonomousUse = call(2, "mcp__persona__task_review", { verdict: "accepted" });
+    expect(chatLines([user(1), autonomousUse, result(3, autonomousUse, "{}")])[0].kind).toBe("supervision");
   });
 
   it("associates a late result with its call rather than the next real user's turn", () => {
