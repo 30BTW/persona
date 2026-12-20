@@ -34,6 +34,14 @@ persona.node.t.policy_checked int
 persona.node.t.preflight_done int
 persona.node.t.preparation_joined int
 persona.node.t.profile_selected int
+persona.node.t.runtime_answered int
+persona.node.t.runtime_called int
+persona.node.t.runtime_credentials int
+persona.node.t.runtime_process int
+persona.node.t.runtime_sent int
+persona.node.t.runtime_session int
+persona.node.t.runtime_turn int
+persona.node.t.runtime_worker int
 persona.node.t.start_attempt_failed int
 persona.node.t.transcript_confirmed int
 persona.node.t.transcript_unconfirmed int

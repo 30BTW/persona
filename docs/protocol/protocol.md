@@ -6638,6 +6638,11 @@ while it exports traces itself, about every 10 seconds.
   Claude is answered only once the node has looked for it in Claude's transcript, so its span runs on past
   `input_written` to `transcript_confirmed` (the transcript showed it) or `transcript_unconfirmed` (the look's window
   ran out without it).
+  An assistant send a runtime runs has `runtime_called` and `runtime_answered` around the node's `session.send` to it,
+  and between them the marks the runtime gave in its answer (`runtime_turn`, `runtime_credentials`, `runtime_worker`,
+  `runtime_process`, `runtime_session`, `runtime_sent`; the driver's `send` in
+  [runtimes.md](../integrations/runtimes.md)), each placed back from `runtime_answered` by how long before its answer it
+  came.
 - **Egress.** A span goes through the node's telemetry egress before it waits: an unlisted name or attribute key, or a
   value of the wrong kind, never leaves the node (`server/internal/telemetry`). The manager checks and exports what
   it takes under `persona-node`.
