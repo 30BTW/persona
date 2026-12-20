@@ -745,6 +745,7 @@ func (d *Devices) BusUp() {
 		list := slices.Clone(m.sessions)
 		has := m.online || m.warmLocked(time.Now()) || len(list) > 0
 		unknown := list == nil && !m.sessionsListed
+		complete := m.currentConnectionListCompleteLocked(time.Now())
 		m.mu.Unlock()
 		if unknown {
 			// No snapshot has arrived on the current connection: nil is unknown, not an empty snapshot.
@@ -755,7 +756,7 @@ func (d *Devices) BusUp() {
 			if list == nil {
 				list = []proto.Session{}
 			}
-			d.forward(m.cfg.ID, "sessions.changed", map[string]any{"sessions": list})
+			d.forward(m.cfg.ID, "sessions.changed", sessionEventPayload(list, complete))
 		}
 	}
 }

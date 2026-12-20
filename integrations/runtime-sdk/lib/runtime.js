@@ -268,6 +268,16 @@ function askUnavailable(code) {
 async function ask(interaction,{signal,timeoutSeconds}={}){const sessionId=interaction.session_id;pending.set(sessionId,(pending.get(sessionId)??0)+1),schedulePush(50);try{let lost;const resumable=()=>((!lost||lost.backs!==hubBacks)&&(lost={at:Date.now(),backs:hubBacks}),Date.now()-lost.at<resumeWait);for(;;){if(signal?.aborted)throw signal.reason??new Error("aborted");const p=peer;if(!p){if(resumable()){await sleep(1e3,signal);continue}return askUnavailable("node_gone")}try{listed.has(sessionId)||await listNow();const params={interaction};timeoutSeconds&&(params.timeout_seconds=timeoutSeconds);return await p.call("interaction.create",params,{timeoutMs:0,signal})}catch(err){if(signal?.aborted)throw err;const code=err instanceof RpcError?err.code:"";if(ASK_RETRY_CODES.has(code)&&resumable()){await sleep(1e3,signal);continue}log(`persona: ask the phone: ${err.message}`);if(ASK_RETRY_CODES.has(code)||ASK_UNAVAILABLE_CODES.has(code))return askUnavailable(code);return{dismiss:!0}}}}catch(err){throw signal?.aborted&&cancelInteraction(interaction.id),err}finally{pending.set(sessionId,Math.max(0,(pending.get(sessionId)??1)-1)),schedulePush(50)}}
 
 async function request(source, method, params, signal) {
+  if (method === "runtime.check_idle") {
+    const rev = bindingRevision
+    const rows = await driver.listSessions()
+    const quiet = row => !!row?.session_id && ['idle', 'done', 'offline'].includes(row.status) &&
+      !row.starting && !row.pending_interactions && !row.background?.length && !row.queued?.length &&
+      !row.subagents?.some(s => s.running) && (!row.state || ['idle', 'unread', 'offline'].includes(row.state))
+    return { idle: !signal?.aborted && source === peer && rev === bindingRevision &&
+      Array.isArray(rows) && rows.every(quiet) && ![...pending.values()].some(n => n > 0) &&
+      (!driver.checkIdle || driver.checkIdle() === true) }
+  }
   if (method === "session.check_resume" && typeof driver.checkResume === "function") {
     return driver.checkResume(params, signal)
   }

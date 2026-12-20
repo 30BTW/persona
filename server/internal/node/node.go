@@ -184,6 +184,7 @@ type Node struct {
 
 	personaStartedSessionsOnly atomic.Bool
 	sessionListingPending      atomic.Bool
+	switching                  nodekit.SwitchAdmission
 	listIncomplete             atomic.Bool
 	sessionConfigReady         chan struct{} // closed once this connection receives its initial session policy
 	assistantConfigReady       chan struct{} // closed by the first full node.configure
@@ -1177,6 +1178,13 @@ func (n *Node) recoveryExecution(ctx context.Context, id string) (string, modelE
 }
 
 func (n *Node) handle(ctx context.Context, method string, params json.RawMessage) (result any, resultErr error) {
+	if resident.NeedsSwitchAdmission(method) {
+		done, err := n.switching.Enter()
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+	}
 	ctx, endSpan := runtimeextras.StartNodeSpan(ctx, method)
 	defer func() { endSpan(resultErr) }()
 	if err := n.resident.ManagerEpochs().CheckRPC(ctx, &n.mgrEpoch, method); err != nil {
@@ -2466,10 +2474,15 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		list, incomplete := n.sessionListWithCompleteness(ctx, true)
 		visible, filterCounts := n.visibleSessionsWithCounts(list)
-		n.rememberSessionProbeList(visible)
+		n.rememberSessionProbeList(visible, incomplete)
 		// The node no longer refuses an update while conversations are busy — every session is held by a
 		// detached session host and handed over at the exit. The legacy Hub deployment path still decodes
 		// update_busy from older nodes; the current session_host_v1 flow does not read it.
+		// An explicitly empty list is a successful read. Missing or null
+		// inventories cannot authorize a planned restart.
+		if visible == nil {
+			visible = []proto.Session{}
+		}
 		reply := map[string]any{"sessions": visible, "persona_filter": filterCounts}
 		if incomplete {
 			reply["incomplete"] = true

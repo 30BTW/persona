@@ -1367,7 +1367,7 @@ func (m *Machine) onEvent(event string, params json.RawMessage) {
 				m.listBase.take(list, raws, patched)
 			}
 			if m.setSessionsEvent(list, !incomplete) {
-				if raw, err := json.Marshal(map[string]any{"sessions": list}); err == nil {
+				if raw, err := json.Marshal(sessionEventPayload(list, !incomplete)); err == nil {
 					params = raw
 				}
 			}

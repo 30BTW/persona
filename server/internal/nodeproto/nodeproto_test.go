@@ -211,3 +211,9 @@ func TestFallsBackToLegacyCallAndRetireCancel(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeIdleCapabilityAnnouncedAndOptional(t *testing.T) {
+	if !slices.Contains(Announced, NativeIdle) || slices.Contains(Required, NativeIdle) {
+		t.Fatal("nodes must advertise native idle without excluding older peers")
+	}
+}
