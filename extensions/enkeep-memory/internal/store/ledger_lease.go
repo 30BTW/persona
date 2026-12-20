@@ -22,6 +22,14 @@ type OpenOptions struct {
 	// report bodies from archive/run-reports, and allows releasing the raw Graph after
 	// building its lightweight hot index.
 	LazyLedgers bool
+	// LazyMemberSummary releases MemberSummary pointer trees in v5 split directories after
+	// open/publish/commit, resolving ad-hoc reads via State.MemberSummaryOf (transient batch
+	// cache or EKIX sparse-index point lookup) without ever overwriting disk on Save.
+	LazyMemberSummary bool
+	// SlimServeEntries strips serve-mode cold fields from hot entries in v5 split directories,
+	// resolving rare cold-field reads via State helpers (transient batch cache or EKIX point
+	// lookup) and hydrating before MutateEntry / write passes / cold demotion.
+	SlimServeEntries bool
 	// BuildGraphHotIndex optionally derives a lightweight immutable GraphHotIndex from
 	// State.Graph before releasing the raw graph in LazyLedgers mode.
 	BuildGraphHotIndex func(st *State) *GraphHotIndex
@@ -739,11 +747,11 @@ func (s *Store) ReleaseLedger(domains ...LedgerDomain) {
 			clearLedgerDomainState(s.S, dom)
 		}
 	}
-	if !txnActive && s.openOpts.LazyEvidence && s.split != nil &&
+	if !txnActive && s.anyServeLazyActive() &&
 		len(s.pendingDehydrateEntries) > 0 && s.totalLedgerRefs() == 0 {
 		pending := s.pendingDehydrateEntries
 		s.pendingDehydrateEntries = nil
-		s.dehydrateCommittedEntriesLocked(pending)
+		s.dehydrateCommittedServeEntriesLocked(pending)
 	}
 }
 
@@ -799,6 +807,39 @@ func (s *Store) FinishDetachedSaveLocked(p *SaveSnapshot) {
 	s.onLedgersSavedLocked(p)
 }
 
+// bindSplitSidecarsLocked mirrors the live splitRuntime sidecar handles onto s.S under s.mu
+// (acquiring s.saveMu briefly in canonical mu -> saveMu order) so post-commit serve dehydration
+// and lazy readers immediately observe newly created v5 sidecars after a cross-version Save.
+func (s *Store) bindSplitSidecarsLocked() {
+	if s == nil || s.S == nil || s.split == nil {
+		return
+	}
+	s.saveMu.Lock()
+	var (
+		ev  *evidenceSidecar
+		hot *hotEntriesSidecar
+		ms  *memberSummarySidecar
+	)
+	if s.split != nil {
+		ev = s.split.ev
+		hot = s.split.hot
+		ms = s.split.ms
+	}
+	s.saveMu.Unlock()
+	if ev != nil {
+		s.S.evSidecar = ev
+	}
+	if hot != nil {
+		s.S.hotSidecar = hot
+	}
+	if ms != nil {
+		s.S.msSidecar = ms
+	}
+	if (hot != nil || ms != nil) && s.S.transient == nil {
+		s.S.transient = &serveTransientCache{}
+	}
+}
+
 // onLedgersSavedLocked clears dirty/inline flags for domains persisted in p (whose dirtySeq is
 // covered by p) and unloads any zero-ref domain when lazy ledgers are active, then strips
 // committed run reports and dehydrates committed externalized evidence entries.
@@ -807,6 +848,7 @@ func (s *Store) onLedgersSavedLocked(p *SaveSnapshot) {
 	if s == nil || s.S == nil || p == nil || !p.committed {
 		return
 	}
+	s.bindSplitSidecarsLocked()
 	txnActive := s.TxnActive()
 	if len(p.loadedLedgers) > 0 {
 		for _, dom := range allLazyLedgerDomains {
@@ -890,10 +932,14 @@ func (s *Store) onLedgersSavedLocked(p *SaveSnapshot) {
 	if s.openOpts.LazyLedgers && s.split != nil && !txnActive {
 		s.stripCommittedRunReportsLocked()
 	}
-	if s.openOpts.LazyEvidence && s.split != nil && !txnActive {
+	if s.anyServeLazyActive() && !txnActive {
 		if s.totalLedgerRefs() == 0 {
 			s.pendingDehydrateEntries = nil
-			s.dehydrateCommittedEvidenceLocked(p)
+			if !p.detached {
+				s.DehydrateServeEntriesLocked()
+			} else {
+				s.dehydrateCommittedServeEntriesLocked(p.entries)
+			}
 		} else {
 			if !p.detached {
 				// Freeze committed entry pointers so any MutateEntry after Save() and before
@@ -1076,9 +1122,11 @@ func (s *Store) HydrateEntryEvidenceLocked(id string) {
 		return
 	}
 	if s.publishedGen > 0 && e.Gen() <= s.publishedGen {
+		orig := e
 		cp := e.Clone()
 		cp.SetGen(s.publishedGen + 1)
 		s.S.Entries[id] = cp
+		s.propagateEntryLazyPtrLocked(id, orig, cp)
 		e = cp
 	}
 	e.Evidence = ev
@@ -1118,9 +1166,11 @@ func (s *Store) HydrateAllEvidenceLocked() error {
 			return
 		}
 		if nextGen > 0 && e.Gen() <= s.publishedGen {
+			orig := e
 			cp := e.Clone()
 			cp.SetGen(nextGen)
 			s.S.Entries[id] = cp
+			s.propagateEntryLazyPtrLocked(id, orig, cp)
 			e = cp
 		}
 		e.Evidence = ev
@@ -1193,9 +1243,11 @@ func (s *Store) dehydrateCommittedEntriesLocked(committed map[string]*entry.Entr
 		}
 		meta := makeLazyEvidenceMeta(e.Evidence)
 		if nextGen > 0 && e.Gen() <= s.publishedGen {
+			orig := e
 			cp := e.Clone()
 			cp.SetGen(nextGen)
 			s.S.Entries[id] = cp
+			s.propagateEntryLazyPtrLocked(id, orig, cp)
 			e = cp
 		}
 		e.Evidence = []entry.Evidence{e.Evidence[len(e.Evidence)-1]}
@@ -1236,9 +1288,11 @@ func (s *Store) DehydrateEvidenceLocked() {
 		}
 		meta := makeLazyEvidenceMeta(e.Evidence)
 		if nextGen > 0 && e.Gen() <= s.publishedGen {
+			orig := e
 			cp := e.Clone()
 			cp.SetGen(nextGen)
 			s.S.Entries[id] = cp
+			s.propagateEntryLazyPtrLocked(id, orig, cp)
 			e = cp
 		}
 		e.Evidence = []entry.Evidence{e.Evidence[len(e.Evidence)-1]}

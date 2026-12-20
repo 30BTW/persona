@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -292,6 +293,31 @@ type evidenceSidecar struct {
 
 func newEvidenceSidecar(dataDir string) *evidenceSidecar {
 	return &evidenceSidecar{dataDir: dataDir, sums: map[string][32]byte{}}
+}
+
+// cloneForUpgrade creates an independent writer-side copy of es so an upgrade attempt can diff or
+// build a new generation without mutating or overwriting prevRT.ev before the swap commits.
+func (es *evidenceSidecar) cloneForUpgrade() *evidenceSidecar {
+	if es == nil {
+		return nil
+	}
+	cp := &evidenceSidecar{
+		dataDir:       es.dataDir,
+		gen:           es.gen,
+		size:          es.size,
+		sortedBytes:   es.sortedBytes,
+		sortedRecords: es.sortedRecords,
+		sortedSHA:     es.sortedSHA,
+		records:       es.records,
+		garbage:       es.garbage,
+		sums:          maps.Clone(es.sums),
+		seen:          maps.Clone(es.seen),
+		diffs:         es.diffs,
+	}
+	if cp.sums == nil {
+		cp.sums = map[string][32]byte{}
+	}
+	return cp
 }
 
 // ReadCount returns how many lazy on-disk evidence lookups were made.
@@ -894,41 +920,44 @@ func (es *evidenceSidecar) ensureLazy() error {
 	es.lazyMu.Lock()
 	defer es.lazyMu.Unlock()
 	if es.lazyReady {
-		return es.lazyErr
-	}
-	es.lazyReady = true
-	es.tail = map[string]int64{}
-	if es.size <= es.sortedBytes {
 		return nil
 	}
-	f, err := os.Open(evidenceGenPath(es.dataDir, es.gen))
-	if err != nil {
-		es.lazyErr = err
-		return err
-	}
-	defer f.Close()
-	br := bufio.NewReaderSize(io.NewSectionReader(f, es.sortedBytes, es.size-es.sortedBytes), evidenceReadBufSize)
-	off := es.sortedBytes
-	for {
-		line, rerr := br.ReadBytes('\n')
-		if len(line) > 0 && line[len(line)-1] == '\n' {
-			var head struct {
-				ID  string `json:"id"`
-				Del bool   `json:"del"`
-			}
-			if err := json.Unmarshal(line, &head); err == nil && head.ID != "" {
-				if head.Del {
-					es.tail[head.ID] = -1
-				} else {
-					es.tail[head.ID] = off
+	tail := map[string]int64{}
+	if es.size > es.sortedBytes {
+		f, err := os.Open(evidenceGenPath(es.dataDir, es.gen))
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		br := bufio.NewReaderSize(io.NewSectionReader(f, es.sortedBytes, es.size-es.sortedBytes), evidenceReadBufSize)
+		off := es.sortedBytes
+		for {
+			line, rerr := br.ReadBytes('\n')
+			if len(line) > 0 && line[len(line)-1] == '\n' {
+				var head struct {
+					ID  string `json:"id"`
+					Del bool   `json:"del"`
 				}
+				if err := json.Unmarshal(line, &head); err == nil && head.ID != "" {
+					if head.Del {
+						tail[head.ID] = -1
+					} else {
+						tail[head.ID] = off
+					}
+				}
+				off += int64(len(line))
 			}
-			off += int64(len(line))
-		}
-		if rerr != nil {
-			break
+			if rerr != nil {
+				if !errors.Is(rerr, io.EOF) {
+					return rerr
+				}
+				break
+			}
 		}
 	}
+	es.tail = tail
+	es.lazyErr = nil
+	es.lazyReady = true
 	return nil
 }
 

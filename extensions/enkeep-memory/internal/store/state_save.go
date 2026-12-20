@@ -13,6 +13,8 @@ package store
 import (
 	"bufio"
 	"bytes"
+	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -32,6 +34,8 @@ type SaveSnapshot struct {
 	tail           []byte // detached saves: the encoded fields after "entries"
 	entries        map[string]*entry.Entry
 	evLazy         map[string]lazyEvidenceMeta // entries whose complete evidence stays on disk in the sidecar
+	msLazy         map[string]msLazyMeta       // entries whose MemberSummary stays on disk in member-summary sidecar
+	coldLazy       map[string]coldLazyMeta     // entries whose serve-slimmed cold fields stay on disk in hot-entries sidecar
 	ledger         *State                      // split: the loaded ledger domains to write
 	loadedLedgers  map[string]bool             // split: ledger sidecar files loaded in memory for this snapshot
 	ledgerDirtySeq map[LedgerDomain]uint64     // split: per-domain dirtySeq captured at prepareSaveLocked
@@ -59,6 +63,9 @@ func (s *Store) nowTime() time.Time {
 // themselves are frozen by advancing the copy-on-write generation) and every other field is encoded now. Call it
 // with the store's lock held.
 func (s *Store) prepareSaveLocked(detach bool) (*SaveSnapshot, error) {
+	if s.hydrateErr != nil {
+		return nil, fmt.Errorf("store: save blocked after entry hydration failure: %w", s.hydrateErr)
+	}
 	s.reconcileDirtyColdClaimsLocked()
 	if err := s.FlushEvents(); err != nil {
 		return nil, err
@@ -105,6 +112,8 @@ func (s *Store) prepareSaveLocked(detach bool) (*SaveSnapshot, error) {
 		stagedOff:      s.historyStageOffset(),
 		entries:        s.S.Entries,
 		evLazy:         s.S.evLazy,
+		msLazy:         s.S.msLazy,
+		coldLazy:       s.S.coldLazy,
 		frozen:         s.publishedGen,
 	}
 	if p.dirtyBase == nil {
@@ -143,6 +152,7 @@ func (s *Store) prepareSaveLocked(detach bool) (*SaveSnapshot, error) {
 			p.ledger = shareLedgerStateFiltered(s.S, loaded)
 		}
 		clearLedgerFields(&cp)
+		cp.Entries = nil // v5 split core externalizes hot entries and member summaries under entries/
 		cp.MinReaderVersion = SplitReaderVersion
 	}
 	if !detach {
@@ -203,36 +213,194 @@ func (s *Store) writeSnapshotSaveMuLocked(p *SaveSnapshot) error {
 	if s.SaveWriteHook != nil {
 		s.SaveWriteHook()
 	}
-	var mark *splitCoreMark
-	var view func(*entry.Entry) any
+	var (
+		mark                 *splitCoreMark
+		crossVersion         bool
+		prevManBackedUp      bool
+		prevMan              *SplitManifest
+		prevManPath          = filepath.Join(s.Dir, splitPrevManifestName)
+		crossRecSeqBefore    uint64
+		rollbackCrossVersion func(removeUncommitted bool)
+	)
 	if p.split != nil {
-		if err := p.split.writeSidecars(p, false); err != nil {
-			return err
+		if p.split.man != nil {
+			manCopy := *p.split.man
+			prevMan = &manCopy
+		}
+		if p.split.man != nil && p.split.man.MinReaderVersion != SplitReaderVersion {
+			crossVersion = true
+			prevSums := maps.Clone(p.split.sums)
+			prevSizes := maps.Clone(p.split.sizes)
+			prevFiles := maps.Clone(p.split.files)
+			prevDomainSeq := maps.Clone(p.split.domainSeq)
+			prevReportSums := maps.Clone(p.split.reportSums)
+			prevInlineRuns := maps.Clone(p.split.inlineRunReports)
+			prevGraphPtr, prevGraphRev := p.split.graphPtr, p.split.graphRev
+			prevEvScrubDone := p.split.evScrubDone
+			prevEv := p.split.ev
+			prevEvGen := 0
+			if prevEv != nil {
+				prevEvGen = prevEv.gen
+			}
+			prevHot := p.split.hot
+			prevMS := p.split.ms
+			var createdV4Files []string
+			if prevMan.MinReaderVersion == SplitV3ReaderVersion {
+				for _, rel := range []string{LedgerRejectionsFile, LedgerProposalsFile, LedgerDigestsFile, LedgerTelemetryFile} {
+					if _, err := os.Stat(splitPath(s.Dir, rel)); errors.Is(err, os.ErrNotExist) {
+						createdV4Files = append(createdV4Files, rel)
+					}
+				}
+			}
+			_, crossRecSeqBefore = s.dirtyRecordingsUnionWithSeq()
+			upgradeStaged := map[string]string{}
+			pendingMan := filepath.Join(s.Dir, splitPendingManifestName)
+			if prevEv != nil && prevEv.gen > 0 {
+				p.split.ev = prevEv.cloneForUpgrade()
+			}
+			p.split.hot = newHotEntriesSidecar(s.Dir)
+			p.split.ms = newMemberSummarySidecar(s.Dir)
+			rollbackCrossVersion = func(removeUncommitted bool) {
+				_ = os.Remove(pendingMan)
+				for _, staged := range upgradeStaged {
+					_ = os.Remove(staged)
+				}
+				if removeUncommitted {
+					if p.split.hot != nil && p.split.hot != prevHot {
+						_ = p.split.hot.Close()
+					}
+					if p.split.ms != nil && p.split.ms != prevMS {
+						_ = p.split.ms.Close()
+					}
+					_ = os.RemoveAll(filepath.Join(s.Dir, EntriesDirName))
+					for _, rel := range createdV4Files {
+						_ = os.Remove(splitPath(s.Dir, rel))
+					}
+					if p.split.ev != nil && p.split.ev.gen > prevEvGen {
+						_ = os.Remove(evidenceGenPath(s.Dir, p.split.ev.gen))
+						_ = os.Remove(evidenceIdxPath(s.Dir, p.split.ev.gen))
+					}
+				}
+				p.split.man = prevMan
+				p.split.ev = prevEv
+				p.split.evScrubDone = prevEvScrubDone
+				p.split.hot = prevHot
+				p.split.ms = prevMS
+				p.split.sums = prevSums
+				p.split.sizes = prevSizes
+				p.split.files = prevFiles
+				p.split.domainSeq = prevDomainSeq
+				p.split.reportSums = prevReportSums
+				p.split.inlineRunReports = prevInlineRuns
+				p.split.graphPtr = prevGraphPtr
+				p.split.graphRev = prevGraphRev
+			}
+			if _, err := p.split.writeSidecarsToManifestCtx(nil, p, false, pendingMan, upgradeStaged); err != nil {
+				rollbackCrossVersion(true)
+				return err
+			}
+			if err := backupSplitPrevManifest(s.Dir); err != nil {
+				rollbackCrossVersion(true)
+				return fmt.Errorf("state split: backup previous manifest: %w", err)
+			}
+			if err := backupSplitPrevFiles(s.Dir, upgradeStaged); err != nil {
+				_ = os.Remove(prevManPath)
+				rollbackCrossVersion(true)
+				return fmt.Errorf("state split: backup previous sidecars: %w", err)
+			}
+			dirtyRowUpdated, err := s.swapUpgradeStagedFiles(p.split, p, upgradeStaged, crossRecSeqBefore)
+			if err != nil {
+				_ = s.restoreSplitPrevFilesRecSafe(crossRecSeqBefore)
+				_ = os.Remove(prevManPath)
+				rollbackCrossVersion(true)
+				return err
+			}
+			if dirtyRowUpdated {
+				if err := p.split.writeManifestLedgerRowUpdatePath(p.now, p.split.man.Seq, LedgerDirtyRecordingsFile, p.split.files[LedgerDirtyRecordingsFile], pendingMan); err != nil {
+					_ = s.restoreSplitPrevFilesRecSafe(crossRecSeqBefore)
+					_ = os.Remove(prevManPath)
+					rollbackCrossVersion(true)
+					return fmt.Errorf("state split: refresh pending manifest: %w", err)
+				}
+			}
+			if err := os.Rename(pendingMan, filepath.Join(s.Dir, SplitManifestName)); err != nil {
+				_ = s.restoreSplitPrevFilesRecSafe(crossRecSeqBefore)
+				_ = os.Remove(prevManPath)
+				rollbackCrossVersion(true)
+				return fmt.Errorf("state split: swap manifest: %w", err)
+			}
+			_ = SyncDir(s.Dir)
+			prevManBackedUp = true
+		} else {
+			backedUp, err := p.split.writeSidecars(p, false)
+			if err != nil {
+				if backedUp {
+					if rerr := restoreSplitPrevManifest(s.Dir); rerr == nil && prevMan != nil {
+						p.split.man = prevMan
+					}
+				}
+				return err
+			}
+			prevManBackedUp = backedUp
 		}
 		ev := p.split.ev
+		hot := p.split.hot
+		ms := p.split.ms
 		markSeq := p.seq
 		if p.split.man != nil {
 			markSeq = p.split.man.Seq
 		}
-		mark = &splitCoreMark{Schema: SplitSchemaVersion, Seq: markSeq, BaseMinReaderVersion: p.base,
-			EvidenceGen: ev.gen, EvidenceBytes: ev.size, EvidenceEntries: ev.liveEntries()}
-		evLazy := p.evLazy
-		view = func(e *entry.Entry) any { return persistEntryViewWithLazy(e, evLazy) }
+		mark = &splitCoreMark{
+			Schema:               SplitSchemaVersion,
+			Seq:                  markSeq,
+			BaseMinReaderVersion: p.base,
+			EvidenceGen:          ev.gen,
+			EvidenceBytes:        ev.size,
+			EvidenceEntries:      ev.liveEntries(),
+			EntriesGen:           hot.gen,
+			EntriesBytes:         hot.size,
+			EntriesCount:         hot.liveEntries(),
+			MemberSummaryGen:     ms.gen,
+			MemberSummaryBytes:   ms.size,
+			MemberSummaryCount:   ms.liveEntries(),
+		}
 	} else if _, _, err := s.writeDirtyRecordingsFromSnapshot(p, false); err != nil {
 		return err
+	}
+	rollbackOnStateErr := func() {
+		if crossVersion {
+			_ = s.restoreSplitPrevFilesRecSafe(crossRecSeqBefore)
+			if rerr := restoreSplitPrevManifest(s.Dir); rerr == nil && rollbackCrossVersion != nil {
+				rollbackCrossVersion(true)
+			}
+			return
+		}
+		if prevManBackedUp {
+			if rerr := restoreSplitPrevManifest(s.Dir); rerr == nil && prevMan != nil {
+				p.split.man = prevMan
+			}
+		}
+	}
+	if p.split != nil && s.AfterManifestWriteHook != nil {
+		if err := s.AfterManifestWriteHook(); err != nil {
+			rollbackOnStateErr()
+			return err
+		}
 	}
 	path := filepath.Join(s.Dir, "state.json")
 	err := writeFileAtomicWith(path, func(bw *bufio.Writer) error {
 		if p.core != nil {
-			return encodeStateStreamingWith(bw, p.core, view, mark)
+			return encodeStateStreamingWith(bw, p.core, nil, mark)
 		}
 		if _, err := bw.Write(p.head); err != nil {
 			return err
 		}
 		e := newStreamEncoder(bw)
 		comma := true // the head always writes "version"
-		if err := encodeStateEntries(e, &comma, p.entries, view); err != nil {
-			return err
+		if p.split == nil {
+			if err := encodeStateEntries(e, &comma, p.entries, nil); err != nil {
+				return err
+			}
 		}
 		if _, err := bw.Write(p.tail); err != nil {
 			return err
@@ -240,7 +408,16 @@ func (s *Store) writeSnapshotSaveMuLocked(p *SaveSnapshot) error {
 		return encodeStateClose(e, &comma, mark)
 	})
 	if err != nil {
+		rollbackOnStateErr()
 		return err
+	}
+	if prevManBackedUp {
+		_ = os.Remove(prevManPath)
+		if crossVersion {
+			_ = os.RemoveAll(filepath.Join(s.Dir, splitPrevFilesDirName))
+			s.stagedKBCache = nil
+		}
+		_ = SyncDir(s.Dir)
 	}
 	p.written = true
 	p.committed = true
@@ -248,6 +425,8 @@ func (s *Store) writeSnapshotSaveMuLocked(p *SaveSnapshot) error {
 	s.stateSaveCount.Add(1)
 	if p.split != nil {
 		p.split.ev.finishCommit()
+		p.split.hot.finishCommit()
+		p.split.ms.finishCommit()
 	}
 	s.truncateHistoryStageIfCovered(p.stagedOff)
 	return nil
@@ -284,6 +463,14 @@ func (s *Store) detachedSaveSafeLocked() bool {
 	}
 	if s.BeforeStateWriteHook != nil || s.BeforeDoneFlushHook != nil {
 		return false
+	}
+	if s.split != nil {
+		s.saveMu.Lock()
+		crossVer := s.split != nil && s.split.man != nil && s.split.man.MinReaderVersion != SplitReaderVersion
+		s.saveMu.Unlock()
+		if crossVer {
+			return false
+		}
 	}
 	s.doneMu.RLock()
 	dirtyDone := len(s.doneDirty) > 0

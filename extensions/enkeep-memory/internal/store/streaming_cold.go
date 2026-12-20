@@ -335,7 +335,7 @@ func (s *Store) FaultInClosure(rootIDs []string) error {
 	}
 	// Clear MemberSummary on roots now that all their members/counters are hot in memory.
 	for id := range rootSet {
-		if e := s.S.Entries[id]; e != nil && e.MemberSummary != nil {
+		if e := s.S.Entries[id]; e != nil && s.S.HasMemberSummary(e) {
 			s.MutateEntry(id).MemberSummary = nil
 		}
 	}
@@ -567,9 +567,12 @@ func (s *Store) retierStreamingLocked(asOf string) error {
 	hotToColdSet := map[string]bool{}
 	for id, e := range s.S.Entries {
 		if e != nil && coldSet[id] {
-			// Hydrate lazy externalized evidence before writing cold segments so demoted entries
-			// keep their complete evidence history and Claims readability checks stay accurate.
-			s.HydrateEntryEvidenceLocked(id)
+			// Hydrate all lazy fields (evidence, MemberSummary, serve-slimmed cold fields) before writing cold
+			// segments so demoted entries retain their full payload and evidence history.
+			s.HydrateEntryFullLocked(id)
+			if s.hydrateErr != nil {
+				return s.hydrateErr
+			}
 			e = s.S.Entries[id]
 			if e == nil {
 				continue
@@ -585,6 +588,9 @@ func (s *Store) retierStreamingLocked(asOf string) error {
 				}
 			}
 		}
+	}
+	if s.hydrateErr != nil {
+		return s.hydrateErr
 	}
 	sort.Slice(hotToCold, func(i, j int) bool { return hotToCold[i].ID < hotToCold[j].ID })
 
@@ -1160,14 +1166,14 @@ func (s *Store) materializeMemberSummariesStreamingLocked(
 		}
 		hasCold, needsColdClaims, dirty, coldDeps := inspectParent(e)
 		if !hasCold && !needsColdClaims {
-			if e.MemberSummary != nil {
+			if st.HasMemberSummary(e) {
 				s.MutateEntry(id).MemberSummary = nil
 			}
 			continue
 		}
-		coldClaimsStale := (needsColdClaims && !e.MemberSummary.ColdClaimsReady()) ||
-			(!needsColdClaims && e.MemberSummary != nil && e.MemberSummary.ColdClaimsVersion != 0)
-		if dirty || e.MemberSummary == nil || coldClaimsStale || (e.Facet == entry.People && e.Grain != entry.Action) {
+		coldClaimsStale := (needsColdClaims && !st.EntryColdClaimsReady(e)) ||
+			(!needsColdClaims && st.EntryColdClaimsVersion(e) != 0)
+		if dirty || !st.HasMemberSummary(e) || coldClaimsStale || (e.Facet == entry.People && e.Grain != entry.Action) {
 			toRefresh = append(toRefresh, dirtyParent{id: id, coldDeps: coldDeps})
 		}
 	}
@@ -1213,7 +1219,7 @@ func (s *Store) materializeMemberSummariesStreamingLocked(
 			if ms != nil && !ms.IsEmpty() {
 				internMemberSummary(ms)
 				s.MutateEntry(dp.id).MemberSummary = ms
-			} else if e.MemberSummary != nil {
+			} else if st.HasMemberSummary(e) {
 				s.MutateEntry(dp.id).MemberSummary = nil
 			}
 		}

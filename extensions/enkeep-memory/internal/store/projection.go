@@ -455,7 +455,7 @@ func (s *Store) MutateEntry(id string) *entry.Entry {
 		return nil
 	}
 	s.markColdDirtyLocked(id)
-	s.HydrateEntryEvidenceLocked(id)
+	s.HydrateEntryFullLocked(id)
 	e = s.S.Entries[id]
 	if s.publishedGen == 0 || e.Gen() > s.publishedGen {
 		return e
@@ -463,6 +463,7 @@ func (s *Store) MutateEntry(id string) *entry.Entry {
 	cp := e.Clone()
 	cp.SetGen(s.publishedGen + 1)
 	s.S.Entries[id] = cp
+	s.propagateEntryLazyPtrLocked(id, e, cp)
 	return cp
 }
 
@@ -472,7 +473,7 @@ func (s *Store) PutNewEntry(e *entry.Entry) {
 	if s == nil || s.S == nil || e == nil || e.ID == "" {
 		return
 	}
-	s.deleteEvLazyKeyLocked(e.ID)
+	s.deleteEntryLazyKeysLocked(e.ID)
 	if s.publishedGen > 0 {
 		e.SetGen(s.publishedGen + 1)
 	}
@@ -585,12 +586,9 @@ func CloneExits(ex *entry.Exits) *entry.Exits {
 		}
 	}
 	if len(ex.Projects) > 0 {
-		cp.Projects = make([]entry.KBProject, len(ex.Projects))
-		for i, p := range ex.Projects {
-			p.Aliases = slices.Clone(p.Aliases)
-			p.Dirs = slices.Clone(p.Dirs)
-			cp.Projects[i] = p
-		}
+		// Projects is capacity-clipped immutable via entry.SealKBProjects; share zero-copy across
+		// projections while clipping capacity defensively in case a caller passed an unsealed slice.
+		cp.Projects = slices.Clip(ex.Projects)
 	}
 	return cp
 }
@@ -609,6 +607,7 @@ func (s *State) ReadProjection(now time.Time) *State {
 		s.Graph.init()
 	}
 	out := &State{
+		readOnlyProjection:      true,
 		Version:                 s.Version,
 		MinReaderVersion:        s.MinReaderVersion,
 		Installed:               s.Installed,
@@ -646,6 +645,11 @@ func (s *State) ReadProjection(now time.Time) *State {
 		coldStore:               s.coldStore,
 		evSidecar:               s.evSidecar,
 		evLazy:                  s.evLazy,
+		hotSidecar:              s.hotSidecar,
+		msSidecar:               s.msSidecar,
+		msLazy:                  s.msLazy,
+		coldLazy:                s.coldLazy,
+		transient:               &serveTransientCache{},
 		graphHot:                s.graphHot,
 		latestFunnelDay:         s.latestFunnelDay,
 		latestFunnelToks:        maps.Clone(s.latestFunnelToks),
