@@ -60,6 +60,27 @@ class PlanPermissionContractTest {
         assertFalse(encoded.contains("permission_deferred"))
         assertFalse(encoded.contains("permission_confirmation"))
         assertFalse(encoded.contains("native_permission"))
+
+        val pipedJson = """
+            {
+              "title": "Ship feature",
+              "prompt": "Build it",
+              "machine": "m-studio",
+              "cwd": "/app",
+              "role_pipeline": {
+                "enabled": true,
+                "stages": [
+                  {"kind": "investigate", "role": "@codeinsight"},
+                  {"kind": "implement", "role": "@dev"},
+                  {"kind": "review", "role": "@review"}
+                ]
+              }
+            }
+        """.trimIndent()
+        val piped = JsonCodec.decodeFromString<PlanTask>(pipedJson)
+        assertTrue(piped.rolePipeline?.enabled == true)
+        assertEquals(listOf("investigate", "implement", "review"), piped.rolePipeline?.stages?.map { it.kind })
+        assertFalse(JsonCodec.encodeToString(piped).contains("role_pipeline"))
     }
 
     @Test fun taskPlanTracksDeferredTasksAsPendingStart() {

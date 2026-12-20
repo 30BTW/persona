@@ -99,12 +99,26 @@ data class PlanTask(
     val resolved: TaskResolvedLaunch? = null,
     /** Candidate chosen by hubs that publish dispatch metadata. */
     val dispatch: TaskDispatch? = null,
+    /** Read-only role pipeline spec proposed by the assistant (#35771). */
+    @SerialName("role_pipeline") val rolePipeline: PlanRolePipelineSpec? = null,
     val prerequisites: List<TaskPrerequisite>? = null,
 ) {
     val placementWait get() = queue?.takeIf { it.key == "pending_placement" }?.reason?.takeIf(String::isNotBlank)
     /** The directory's last part: how the user names a project. */
     val project get() = compactFolderName(cwd)
 }
+
+@Serializable
+data class PlanRolePipelineStage(
+    val kind: String? = null,
+    val role: String? = null,
+)
+
+@Serializable
+data class PlanRolePipelineSpec(
+    val enabled: Boolean = false,
+    val stages: List<PlanRolePipelineStage> = emptyList(),
+)
 
 @Serializable
 data class TaskPrerequisite(
@@ -851,6 +865,7 @@ object PlanTaskSerializer : WireSerializer<PlanTask>(PlanTask.generatedSerialize
             permissionDeferred = null,
             permissionConfirmation = null,
             nativePermission = null,
+            rolePipeline = null,
         ))
 }
 object TaskPlanSerializer : WireSerializer<TaskPlan>(TaskPlan.generatedSerializer())

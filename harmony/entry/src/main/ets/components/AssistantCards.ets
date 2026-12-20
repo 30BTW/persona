@@ -1839,6 +1839,26 @@ export struct AssistantCards {
       t['permission_deferred'] === true && !Wire.text(t, 'todo_id').trim()
     ).length;
   }
+  private planPipelineSummary(task: Record<string, Object>): string {
+    const rp = Wire.object(task, 'role_pipeline');
+    if (!Wire.bool(rp, 'enabled')) return '';
+    const stages = Wire.rows(rp, 'stages');
+    if (stages.length > 0) {
+      const parts: string[] = [];
+      for (let i = 0; i < stages.length; i++) {
+        const s = stages[i];
+        const kind = Wire.text(s, 'kind').trim().toLowerCase();
+        if (['investigate', 'design', 'implement', 'verify', 'review', 'custom'].includes(kind)) {
+          parts.push(tr('workflow_kind_' + kind));
+        } else if (Wire.text(s, 'role').trim()) {
+          parts.push(Wire.text(s, 'role').trim());
+        }
+      }
+      if (parts.length > 0) return parts.join(' › ');
+    }
+    return [tr('workflow_kind_investigate'), tr('workflow_kind_implement'), tr('workflow_kind_review')].join(' › ');
+  }
+
   private planTaskExecChoice(item: Record<string, Object>, index: number): ExecutionPermissionChoice | null {
     const pid = this.planId(item);
     const review = this.planReviewFor(pid);
@@ -2350,6 +2370,17 @@ export struct AssistantCards {
           .maxFontScale(Tokens.typeMaxScale('secondary'))
           .fontColor($r('sys.color.font_secondary')).constraintSize({ maxWidth: '100%' })
       }.width('100%')
+      if (!Wire.bool(task, 'readonly') && this.planPipelineSummary(task)) {
+        Text(this.planPipelineSummary(task))
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.secondary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .id('assistant.plan.task.pipeline.' + String(index))
+      }
       if (Wire.text(task, 'why')) Text(Wire.text(task, 'why'))
         .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
         .minFontScale(Tokens.typeMinScale('secondary'))

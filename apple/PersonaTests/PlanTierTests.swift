@@ -19,6 +19,21 @@ struct PlanTierTests {
         #expect(TierWireProbe.string("tier", in: try task()) == nil)
     }
 
+    @Test func decodesRolePipelineReadOnlyAndBuildsStageSummary() throws {
+        let single = try task()
+        #expect(single.rolePipeline == nil)
+
+        let piped = try task(#","role_pipeline":{"enabled":true,"stages":[{"kind":"investigate","role":"@codeinsight"},{"kind":"implement","role":"@dev"},{"kind":"review","role":"@review"}]}"#)
+        #expect(piped.rolePipeline?.enabled == true)
+        let summary = piped.rolePipeline?.summaryText ?? ""
+        #expect(summary.contains(" › "))
+        #expect(summary.components(separatedBy: " › ").count == 3)
+
+        let encoded = try JSONEncoder().encode(piped)
+        let encodedText = String(data: encoded, encoding: .utf8) ?? ""
+        #expect(!encodedText.contains("role_pipeline"))
+    }
+
     enum Presentation: String, Sendable {
         case tierWithLauncher, tierOnly, explicitModelWins, launcherOnly, defaultModel
     }
