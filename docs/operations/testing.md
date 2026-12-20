@@ -696,9 +696,29 @@ The `server/internal/node` root package is split with the same opt-in shard mech
 disjoint clusters, `cursoracp` (the eight `cursoracp*_test.go` files) and `t3codebridge` (the eleven
 `t3codebridge*_test.go` files). W10-1e1 adds four re-integrated C-class clusters: `agy` (`agy*_test.go`),
 `claude` (`claude*_test.go`, `claudedesktop*_test.go`, `ccplugin*_test.go`), `larkgate` (`larkgate*_test.go`)
-and `host` (`hostorca*_test.go`, `hostherdrcore*_test.go`, `herdr*_test.go`). Each tagged file carries the
+and `host` (`hostorca*_test.go`, `hostherdrcore*_test.go`, `herdr*_test.go`). W10-1e2 adds two more
+clusters: `runtime` (the `runtime*_test.go`, `runtimes*_test.go`, `modelrun*_test.go` and
+`model*_test.go` globs, 66 files / 23,930 lines at the final W10-1e2 merge base; 65 carry the
+`node_runtime` clause) and `extgate` (the `external*_test.go`, `gateproxy*_test.go` and `worktree*_test.go`
+globs, 26 files / 10,444 lines; 23 carry the `node_extgate` clause). The runtime line total moved from
+24,096 at the original assignment base to 23,930 at the merge base because an upstream change extracted the
+`runtimeHub`/`runtimeNode*` harness into the universal `testkit_runtime_test.go`, which is outside these globs;
+the file count is unchanged. The `usagewindows*_test.go` prefix set
+stays untagged because an in-flight change edits it; note `runtime_usagewindows_test.go` does match the
+`runtime*` glob and is tagged `node_runtime` (it is a different file from the `usagewindows*` prefix
+set). Each tagged file carries the
 exclusive clause below (alone, or after its existing platform/live constraint); every other node test file stays
-untagged. Four pure platform-variant helper files, `herdrcorefake_{other,windows}_test.go` and
+untagged. Four W10-1e2 glob files stay untagged as package-wide fixtures for the same fake-tool ratchet:
+`modelrun_test.go`, `gateproxy_test.go` and `gateproxy_health_test.go` keep their pinned hand-written
+`#!` scripts (`fakeModelRunCLIHome`, `gateNode`, `fakeCodexHome` and `spaceRig.skillIn`) and are
+called by untagged `launchercheck_*` / `assistant_*` tests that compile in the empty shard, so the
+helpers must stay universal and their `#!` literals must stay in the exact file names the baseline
+pins; `external_assistant_test.go` keeps its native `!windows` constraint with no shard clause because
+its POSIX shell constants and `externalAssistantFixture` are shared by the universal testkit helper
+and the `!windows` external tests (a shard clause would drop them from the other clusters and break the
+Windows build of testkit). None of these needs a baseline edit.
+
+Four pure platform-variant helper files, `herdrcorefake_{other,windows}_test.go` and
 `claudepeer_fake_{other,windows}_test.go`, keep their native `!windows` / `_windows` platform constraint and no
 shard clause: they define the platform-specific `listenHCTest` / `listenFakeInbox` socket implementations that
 the universal testkit calls, so they must compile in every shard on their own platform (Go cannot give one file
@@ -719,7 +739,11 @@ isolation and child-mode handling; `hostorca_test.go` therefore carries no shard
 shard. The same rule applies to package-level `init()` defaults that must hold in every binary: the no-real-herdr
 `launchHerdr` stub and `herdr.ReportSeq` default (formerly `herdrstart_test.go`) and the no-probe
 `claudeStartAuthOf` unknown-answer stub (formerly `claude_start_signin_test.go`) live in the untagged
-`testkit_node_shard_test.go`, which every shard compiles. `init` is not a `Test`/`Benchmark`/`Fuzz`/`Example`
+`testkit_node_shard_test.go`, which every shard compiles. W10-1e2 moves two more package-level hooks
+there: the `codex.exe` child-process dispatcher from `modelrun_native_windows_test.go` (a no-op unless
+the test binary is renamed `codex.exe`) and the Windows-only `makePrivateDir = EnsurePrivateDir` wiring
+from `runtimepipe_windows_test.go`, expressed through the cross-platform `prepareNodeSocketDir` helper so
+the universal init compiles on every GOOS. Neither is a `Test`/`Benchmark`/`Fuzz`/`Example`
 function, so adding these hooks keeps testkit helper-only and inside the root-size exemption; `TestMain` does
 match the test-function rule, which is why it stays in the universal harness file rather than testkit.
 `TestNodeShardTags` rejects any `func TestMain(` or top-level `func init()` in a shard-tagged file, with planted
@@ -740,12 +764,14 @@ go test -tags node_shard,node_agy -run 'TestAgy' ./internal/node
 go test -tags node_shard,node_claude -run 'TestClaude' ./internal/node
 go test -tags node_shard,node_larkgate -run 'TestLarkGate' ./internal/node
 go test -tags node_shard,node_host -run 'TestHerdr' ./internal/node
+go test -tags node_shard,node_runtime -run 'TestModel' ./internal/node
+go test -tags node_shard,node_extgate -run 'TestGateProxy' ./internal/node
 ```
 
 Every shard is compile-checked together with the empty shard (`-tags node_shard`) and the default build:
 
 ```sh
-for s in node_cursoracp node_t3codebridge node_agy node_claude node_larkgate node_host; do
+for s in node_cursoracp node_t3codebridge node_agy node_claude node_larkgate node_host node_runtime node_extgate; do
   go test -tags "node_shard,$s" -c -o /dev/null ./internal/node
 done
 ```
@@ -753,7 +779,20 @@ done
 Helpers shared by a cluster and an untagged test (the fake cursor ACP server and its trace/queue/peer helpers;
 the herdr/orca and Claude peer fakes and their closures; the agy clock/scale fixtures; the larkgate policy
 helpers) live in the single untagged `testkit_node_shard_test.go`, which every shard compiles and which must hold
-no Test, Benchmark, Fuzz or Example function. The declarations are moved, not copied, so no symbol is duplicated;
+no Test, Benchmark, Fuzz or Example function. W10-1e2 adds the runtime dial and call helpers and the extgate/gate
+proxy fixtures to the same file: the `fakeRuntime` dial/tap family (`dialRuntime`, `dialRuntimeAt`, `runtimeOn`,
+`dshHello`, `nodeCall`/`nodeCallRaw`/`nodeCallWithoutAttestation`, `listed`) and the test runtime host/listener
+rigs, the `fakeAPI`/`ledgerNode` gate fixtures, the `worktreeFixture`
+repository helpers and the cross-cluster model-run helpers (`runModelWithNode`, `mustAgyWarmRun`,
+`spawnedBy`, `runtimeGone`, `setModel` and the test-only methods `gateProxy.open`/`grant`,
+`Node.runtimeWorkspaces`, `scriptHub.lastCard`, `agyModelRunPool.workerPIDs`). The `gateNode`,
+`fakeCodexHome`, `fakeModelRunCLIHome` and `spaceRig.skillIn` fixtures stay in their untagged
+origin files (above) because the fake-tool baseline pins their `#!` literals to those file names. The
+`runtimeHub`/`runtimeNode`/`runtimeNodeOn`/`runtimeNodeTapped`/`lastList`/`listCount` harness is owned by the
+upstream untagged `testkit_runtime_test.go` (added independently of this shard change); W10-1e2 reuses it rather
+than declaring a second copy. The
+declarations that move into testkit are moved,
+not copied, so no symbol is duplicated;
 `TestNodeShardRefs` is the authoritative work list for that move. `TestNodeShardTags` and `TestNodeShardRefs`
 (`server/internal/archguard/node_shard_test.go`, `node_shard_refs_test.go`), with planted self-tests, enforce the
 clause form/cluster list, the helper-only testkit, the source-level cross-shard reference rule and the ban on
