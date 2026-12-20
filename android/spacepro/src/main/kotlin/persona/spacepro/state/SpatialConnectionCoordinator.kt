@@ -178,6 +178,7 @@ internal class SpatialConnectionCoordinator(
     )
 
     fun reconnectHub() {
+        refreshSystemNetwork()
         runtime.activeLiveConnection?.reconnect()
     }
 
