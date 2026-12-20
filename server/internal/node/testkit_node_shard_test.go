@@ -39,6 +39,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdrcore"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/localport"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
@@ -5409,4 +5410,1056 @@ func mustAgyWarmRun(t *testing.T, n *Node, p proto.ModelRunParams) proto.ModelRu
 		t.Fatalf("model.run %s went cold: %q", p.Launcher, a.Text)
 	}
 	return a
+}
+
+// --- W10-1e3 assistant cluster shared helpers (Refs #33387) ---
+// Moved from assistant*/guest* shard-tagged test files so every shard compiles them.
+
+// stubStartMarks makes procStartMarkOf answer from marks ("" for a pid not in it: gone).
+func stubStartMarks(t *testing.T, marks map[int]string) {
+	t.Helper()
+	was := procStartMarkOf
+	t.Cleanup(func() { procStartMarkOf = was })
+	procStartMarkOf = func(pid int) string { return marks[pid] }
+}
+
+// bypassClassifiedOwnerMessageSend predicts the Full-access hard boundary: the same relaxed classification the gate
+// runs, reporting whether a parsed call is an owner-identity message send/reply/forward. The risk callback only
+// reproduces the seeded metadata used by these tables; send detection does not depend on the risk level.
+func bypassClassifiedOwnerMessageSend(t *testing.T, command string, gates []proto.CommandGate) bool {
+	t.Helper()
+	cfg := olCfg()
+	if len(gates) > 0 {
+		cfg.Gates = gates
+	}
+	risk := larkRisk(func(words []string) string {
+		switch strings.Join(words, " ") {
+		case "docs +fetch":
+			return "read"
+		case "docs +create":
+			return "write"
+		case "im messages get":
+			return larkCLIMissing
+		default:
+			return ""
+		}
+	})
+	extraPATH := func() []string { return []string{"/opt/login/bin"} }
+	v := classifyLarkRelaxedWithPolicy(command, cfg.Gates, t.TempDir(), risk, extraPATH, true, larkDownloadOpts{})
+	return larkCallsHaveUserMessageSend(v.Calls)
+}
+
+// assertAssistantBypassClassification checks a command in a local Full access Assistant conversation.
+// #25228 lets every classified command through without a card, except the product's hard red line: an
+// owner-identity message send/reply/forward still asks on the phone even in Full access. The passed
+// cards hint is therefore replaced by the classified owner-send outcome.
+func assertAssistantBypassClassification(t *testing.T, command string, cards int, gates ...proto.CommandGate) {
+	t.Helper()
+	cards = 0
+	if bypassClassifiedOwnerMessageSend(t, command, gates) {
+		cards = 1
+	}
+	needsLarkGateForCommand(t, command)
+
+	for _, adapter := range []string{"claude", "codex"} {
+		t.Run(adapter, func(t *testing.T) {
+			n := codexTestNode(t)
+			fh := withFakeHub(t, n)
+			cwd := t.TempDir()
+			p, c, f := newFakeCodex(t, n, cwd)
+			p.id, c.threadID = testThread, testThread
+			n.processes.Register(testThread, "", p)
+			n.setPolicy(olCfg(), time.Now().Add(time.Hour))
+			if len(gates) > 0 {
+				n.editPolicy(func(c *proto.AssistantLark) { c.Gates = gates })
+			}
+			n.editPolicy(func(c *proto.AssistantLark) { c.CLI = &proto.LarkCLI{Bin: "/nonexistent/lark-cli"} })
+			// Seed metadata without starting the CLI or executing the classified commands.
+			n.larkRisks = map[string]string{"\x00docs +fetch": "read", "\x00docs +create": "write", "\x00im messages get": larkCLIMissing}
+			// The login shell's PATH: what the assistant's Bash resolves programs in, which this process's own PATH
+			// may lack (#12483). No shell is asked in tests.
+			n.larkPATH = []string{"/opt/login/bin"}
+			n.larkPATHAt = time.Now()
+			n.noteModes(testThread, proto.ModeBypass, "")
+			fh.answer = func(proto.Interaction) proto.Resolution { no := false; return proto.Resolution{Allow: &no} }
+			decision, want := "", "allow"
+			if cards > 0 {
+				want = "deny"
+			}
+			if adapter == "claude" {
+				raw, _ := json.Marshal(map[string]string{"command": command})
+				out, err := n.larkGate(context.Background(), hookInput{SessionID: testThread, Cwd: cwd, ToolInput: raw}, proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if out == nil {
+					// The empty gate decision falls through to this conversation's bypass mode.
+					mode, _ := n.modesOf(testThread)
+					if mode != proto.ModeBypass {
+						t.Fatalf("fallback mode=%q", mode)
+					}
+					decision = "allow"
+				} else {
+					decision, _ = out.(map[string]any)["hookSpecificOutput"].(map[string]any)["permissionDecision"].(string)
+				}
+			} else {
+				want = "accept"
+				if cards > 0 {
+					want = "decline"
+				}
+				res := f.request(1, "item/commandExecution/requestApproval", map[string]any{"threadId": testThread, "itemId": "call_ordinary", "command": command, "cwd": cwd})
+				decision, _ = res["decision"].(string)
+			}
+			t.Logf("classification only: %s decision=%s cards=%d; want %s/%d", adapter, decision, len(fh.interactions()), want, cards)
+			if decision != want || len(fh.interactions()) != cards {
+				t.Fatalf("decision=%s cards=%d; want %s/%d", decision, len(fh.interactions()), want, cards)
+			}
+		})
+	}
+}
+
+func offlineCodexProcessTest(t *testing.T, raw string) (*Node, string) {
+	t.Helper()
+	n, trace, _ := offlineCodexWithHub(t, raw)
+	return n, trace
+}
+
+func offlineCodexWithHub(t *testing.T, raw string) (*Node, string, *fakeHub) {
+	t.Helper()
+	fakeCodexHome(t, raw)
+	trace := t.TempDir()
+	t.Setenv("PERSONA_FAKE_CODEX_TRACE", trace)
+	t.Setenv("PERSONA_FAKE_CODEX_COMPLETE", "1")
+	t.Setenv("PERSONA_FAKE_CODEX_LOOKUP_HOME", "1")
+	n := codexTestNode(t)
+	n.dir = filepath.Join(n.home, ".persona")
+	n.codices = newCodexRegistry()
+	n.codices.scan = func() []codexProcess { return nil }
+	n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
+	fixtureCodexIndex(n.codices)
+	hub := withFakeHub(t, n)
+	if _, err := request(t, n, "node.configure", map[string]any{"machine_id": "box", "manager_id": "assistant"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(n.stopAllAssistants)
+	return n, trace, hub
+}
+
+func requireNoOfflineCodexFrames(t *testing.T, trace string) {
+	t.Helper()
+	entries, err := os.ReadDir(trace)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("unexpected native traffic: %v (%v)", entries, err)
+	}
+}
+
+func requireOfflineCodexFrame(t *testing.T, trace, method string, want map[string]string) {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(trace, method))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frame struct{ Params map[string]json.RawMessage }
+	if err := json.Unmarshal(body, &frame); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range want {
+		var got string
+		if err := json.Unmarshal(frame.Params[key], &got); err != nil || got != value {
+			t.Fatalf("%s %s = %q (%v), want %q", method, key, got, err, value)
+		}
+	}
+}
+
+func lookupEnv(env []string, key string) (string, bool) {
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+type stdinBuf struct{ bytes.Buffer }
+
+func (*stdinBuf) Close() error { return nil }
+
+func controlTranscript(t *testing.T, f *cliFixture, id string) {
+	t.Helper()
+	// The fake claude emits events without writing a transcript. Give session listing the same
+	// transcript presence it has in production; saved settings must override even old transcript metadata.
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.n.mu.Lock()
+	f.n.paths[id] = path
+	f.n.mu.Unlock()
+}
+
+// driftLines is a Claude transcript that starts in start and goes on in later after a `cd`, as Claude Code writes
+// it, padded past the offline scan's smallest transcript.
+func driftLines(start, later string) string {
+	q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
+	return strings.Join([]string{
+		`{"type":"user","uuid":"u1","timestamp":"2026-11-09T01:00:00Z","cwd":` + q(start) + `,"message":{"role":"user","content":"look at the skill"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-11-09T01:00:02Z","cwd":` + q(start) + `,"message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cd ` + later + `"}}]}}`,
+		`{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2026-11-09T01:00:03Z","cwd":` + q(later) + `,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":""}]}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-11-09T01:00:05Z","cwd":` + q(later) + `,"message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
+		strings.Repeat(" ", 4096),
+	}, "\n") + "\n"
+}
+
+// writeDrift writes driftLines(start, later) as session id under the projects directory Claude Code keeps for start.
+func writeDrift(t *testing.T, home, id, start, later string) string {
+	t.Helper()
+	dir := filepath.Join(home, ".claude", "projects", nonAlnum.ReplaceAllString(start, "-"))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, id+".jsonl")
+	if err := os.WriteFile(p, []byte(driftLines(start, later)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+type emptyStartInput struct {
+	Type    string `json:"type"`
+	Message struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	} `json:"message"`
+}
+
+func emptyStartUserInputs(t *testing.T, stdin string) []emptyStartInput {
+	t.Helper()
+	var inputs []emptyStartInput
+	for line := range strings.SplitSeq(strings.TrimSpace(stdin), "\n") {
+		if line == "" {
+			continue
+		}
+		var input emptyStartInput
+		if err := json.Unmarshal([]byte(line), &input); err != nil {
+			t.Fatal(err)
+		}
+		if input.Type == "user" {
+			inputs = append(inputs, input)
+		}
+	}
+	return inputs
+}
+
+func newTestNode(t *testing.T) *Node {
+	t.Helper()
+	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
+	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
+	n, _ := testNode(t)
+	n.dir = filepath.Join(n.home, ".persona")
+	n.bin = "/opt/example/personad"
+	n.logger = log.New(io.Discard, "", 0)
+	if err := os.MkdirAll(n.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Answer the profile's sign-in check before a fake records a conversation start.
+const fakeCLIAuthStatus = `case " $* " in
+  *" auth status "*)
+    printf '%s\n' "$*" >> "$CLI_FAKE_DIR/cli-auth-argv"
+    echo '{"loggedIn":true}'
+    exit 0 ;;
+esac
+`
+
+// fakeCLI is the machine's claude -p in cliTest: it appends its args to $CLI_FAKE_DIR/cli-argv and keeps its
+// CLAUDE_CONFIG_DIR in cli-profile, keeps every stdin line in stdin.jsonl, answers control requests (an error from
+// control-mode-error.json, control-model-error.json or control-effort-error.json, held while control-hold exists,
+// after the lines in control-extra.jsonl, exiting at control-exit), and plays a fixed turn for each user message (no
+// result while $CLI_FAKE_DIR/hold exists).
+const fakeCLI = fakeCLIAuthStatus + `printf '%s\n' "$*" >> "$CLI_FAKE_DIR/cli-argv"
+printf '%s\n' "$CLAUDE_CONFIG_DIR" > "$CLI_FAKE_DIR/cli-profile"
+echo '{"type":"system","subtype":"init"}'
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$CLI_FAKE_DIR/stdin.jsonl"
+  case "$line" in
+    *'"type":"control_request"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+      if [ -f "$CLI_FAKE_DIR/control-extra.jsonl" ]; then cat "$CLI_FAKE_DIR/control-extra.jsonl"; fi
+      if [ -f "$CLI_FAKE_DIR/control-hold" ]; then
+        printf '%s\n' "$id" > "$CLI_FAKE_DIR/control-waiting"
+        while [ -f "$CLI_FAKE_DIR/control-hold" ]; do sleep 0.02; done
+      fi
+      if [ -f "$CLI_FAKE_DIR/control-exit" ]; then exit 0; fi
+      case "$line" in
+        *'"subtype":"set_permission_mode"'*|*'"subtype":"apply_flag_settings"'*|*'"subtype":"set_model"'*)
+          case "$line" in
+            *'"subtype":"set_permission_mode"'*) error_file="$CLI_FAKE_DIR/control-mode-error.json" ;;
+            *'"subtype":"set_model"'*) error_file="$CLI_FAKE_DIR/control-model-error.json" ;;
+            *) error_file="$CLI_FAKE_DIR/control-effort-error.json" ;;
+          esac
+          if [ -f "$error_file" ]; then
+            printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":%s}}\n' "$id" "$(cat "$error_file")"
+          else
+            echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\"}}"
+          fi ;;
+        *) echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"error\",\"request_id\":\"$id\",\"error\":\"unsupported\"}}" ;;
+      esac ;;
+    *'"type":"user"'*)
+      echo '{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":5}}},"parent_tool_use_id":null}'
+      echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hel"}},"parent_tool_use_id":null}'
+      echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"lo"}},"parent_tool_use_id":null}'
+      echo '{"type":"stream_event","event":{"type":"message_stop"},"parent_tool_use_id":null}'
+      if [ ! -e "$CLI_FAKE_DIR/hold" ]; then echo '{"type":"result","subtype":"success","result":"hello"}'; fi ;;
+  esac
+done
+`
+
+type cliFixture struct {
+	n   *Node
+	fh  *fakeHub
+	dir string // $CLI_FAKE_DIR
+	log *syncBuffer
+}
+
+// cliTest is a node whose assistant conversations run fakeCLI as the machine's claude, with a fake hub.
+func cliTest(t *testing.T) *cliFixture {
+	return cliTestHome(t, fakeClaudeHome)
+}
+
+// cliTestBash runs a regression through the production bash fallback instead of skipping on a host without zsh.
+func cliTestBash(t *testing.T) *cliFixture {
+	return cliTestHome(t, fakeClaudeHomeBash)
+}
+
+func cliTestHome(t *testing.T, home func(*testing.T, string)) *cliFixture {
+	t.Helper()
+	home(t, fakeCLI)
+	dir := t.TempDir()
+	t.Setenv("CLI_FAKE_DIR", dir)
+	n := codexTestNode(t)
+	// Every conversation runs in a runner under the node data dir; use a short private directory so the runner's
+	// unix socket paths fit (the default t.TempDir() name is long, #23124).
+	nodeDir, err := os.MkdirTemp("", "pr4-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(nodeDir) })
+	n.dir = nodeDir
+	writeNodeClaudeSettings(t, n.dir, n.bin)
+	buf := &syncBuffer{}
+	n.logger = log.New(buf, "", 0)
+	fh := withFakeHub(t, n)
+	// Every process it started, the warm spare and any retired attempt too, has exited when the test ends:
+	// liveAssistants is the test binary's, and a later test reading it (update_inventory.go) would find one still running.
+	t.Cleanup(n.stopAllAssistants)
+	return &cliFixture{n: n, fh: fh, dir: dir, log: buf}
+}
+
+// fakeLaunch makes the node's personad a `personad launch <name>` that runs the machine's claude (fakeCLI) with the
+// args after the launcher's name: a managed launcher's conversation then starts as a shell launcher's does.
+func (f *cliFixture) fakeLaunch(t *testing.T) {
+	t.Helper()
+	f.n.bin = fakeexe.WriteMode(t, filepath.Join(os.Getenv("HOME"), "bin", "personad"), "#!/bin/sh\nshift 2\nexec claude \"$@\"\n", 0o700)
+}
+
+// cliExec is a start's model configuration as the hub resolves it (a fingerprint came).
+func cliExec() modelExecution {
+	return modelExecution{Fingerprint: "fp"}
+}
+
+// cliWait waits for what a conversation's process does, with room for a loaded machine.
+func cliWait(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	waitWithin(t, 10*time.Second, what, ok)
+}
+
+func (f *cliFixture) file(name string) string {
+	b, _ := os.ReadFile(filepath.Join(f.dir, name))
+	return string(b)
+}
+
+func (f *cliFixture) proc(id string) *assistantProc {
+	f.n.mu.Lock()
+	defer f.n.mu.Unlock()
+	return f.n.processes.Session(id)
+}
+
+// idle waits for the end of the turn as the node publishes it (assistantSessions): an idle process and no model
+// recovery still holding the turn. busy alone is not enough: a recovery that moves to the next model registers the
+// replacement process before it marks it busy and sends it the retry, and that gap is still the same turn (#3815).
+func (f *cliFixture) idle(t *testing.T, id string) {
+	t.Helper()
+	cliWait(t, "the turn's result", func() bool { return f.turnOver(id) })
+}
+
+// turnOver: conversation id has a registered process that is not busy, and no recovery holds its turn.
+func (f *cliFixture) turnOver(id string) bool {
+	f.n.mu.Lock()
+	p, recovering := f.n.processes.Session(id), f.n.recoveryReg().Lookup(id) != nil
+	f.n.mu.Unlock()
+	if p == nil || recovering {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.busy
+}
+
+func (f *cliFixture) session(t *testing.T, id string) proto.Session {
+	t.Helper()
+	for _, s := range f.n.assistantSessions() {
+		if s.SessionID == id {
+			return s
+		}
+	}
+	t.Fatalf("no session %s", id)
+	return proto.Session{}
+}
+
+func newInstructionNode(t *testing.T) *Node {
+	t.Helper()
+	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
+	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
+	n, _ := testNode(t)
+	n.dir, n.bin, n.logger = t.TempDir(), "/opt/example/personad", log.New(io.Discard, "", 0)
+	if err := os.MkdirAll(n.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func interjectLog(t *testing.T) string {
+	t.Helper()
+	b, _ := os.ReadFile(filepath.Join(os.Getenv("HOME"), "stdin.jsonl"))
+	return string(b)
+}
+
+func (f *cliFixture) starts() int {
+	n := 0
+	for _, line := range strings.Split(f.file("cli-argv"), "\n") {
+		if strings.Contains(line, "--model") {
+			n++
+		}
+	}
+	return n
+}
+
+func mcpFlag(t *testing.T, flags []string, key string) string {
+	t.Helper()
+	i := slices.Index(flags, key)
+	if i < 0 || i+1 >= len(flags) {
+		t.Fatalf("missing %s in %v", key, flags)
+	}
+	return flags[i+1]
+}
+
+func prepareAssistantForTest(t *testing.T, n *Node, dir string, connectors []string, clis map[string]string) string {
+	t.Helper()
+	params, err := json.Marshal(map[string]any{"dir": dir, "claude_md": "# Example", "connectors": connectors, "clis": clis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := n.handle(context.Background(), "assistant.prepare", params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.(map[string]any)["cwd"].(string)
+}
+
+// settleFile dates path back past profileProbeSettle, as a ~/.zshrc nobody is editing.
+func settleFile(t *testing.T, path string) { settleFileBy(t, path, time.Hour) }
+
+// settleFileBy dates path back by ago: two edits settled by different amounts keep different times on a file system
+// that keeps only whole seconds.
+func settleFileBy(t *testing.T, path string, ago time.Duration) {
+	t.Helper()
+	old := time.Now().Add(-ago)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeClaudeIn is a headless claude's stdin: it keeps the user messages written to it and answers the queue's
+// control requests as Claude Code 2.1.322 does (assistant_queue.go).
+type fakeClaudeIn struct {
+	p *assistantProc
+
+	mu       sync.Mutex
+	users    []fakeUserLine
+	controls []map[string]any
+	taken    map[string]bool // ids claude took in already: cancel_async_message answers cancelled false
+	sendNow  string          // the interrupt's send_now answer
+	refuse   string          // an error for every control request (a Claude Code without them)
+	// queueAtOnce: claude says it queued a user message before the write returns, as its reader may get the line
+	// before the writer goes on (assistant_round_hold_test.go).
+	queueAtOnce bool
+	failUsers   error                        // the write of every user message fails with it
+	onControl   func(request map[string]any) // runs before a control request is answered, no lock held
+}
+
+type fakeUserLine struct {
+	id   string
+	text string // the last text block: the user's words
+}
+
+func (f *fakeClaudeIn) Write(b []byte) (int, error) {
+	var m struct {
+		Type      string         `json:"type"`
+		UUID      string         `json:"uuid"`
+		RequestID string         `json:"request_id"`
+		Request   map[string]any `json:"request"`
+		Message   struct {
+			Content []map[string]any `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return 0, err
+	}
+	var answer *assistantControlResponse
+	f.mu.Lock()
+	switch m.Type {
+	case "user":
+		if err := f.failUsers; err != nil {
+			f.mu.Unlock()
+			return 0, err
+		}
+		text, _ := m.Message.Content[len(m.Message.Content)-1]["text"].(string)
+		f.users = append(f.users, fakeUserLine{id: m.UUID, text: text})
+		if f.queueAtOnce {
+			defer f.p.commandLifecycle(m.UUID, "queued")
+		}
+	case "control_request":
+		f.controls = append(f.controls, m.Request)
+		a := assistantControlResponse{RequestID: m.RequestID, Subtype: "success"}
+		switch {
+		case f.refuse != "":
+			a.Subtype, a.Error = "error", f.refuse
+		case m.Request["subtype"] == "cancel_async_message":
+			id, _ := m.Request["message_uuid"].(string)
+			a.Response, _ = json.Marshal(map[string]bool{"cancelled": !f.taken[id]})
+		case m.Request["subtype"] == "interrupt":
+			a.Response, _ = json.Marshal(map[string]any{"send_now": f.sendNow})
+		}
+		answer = &a
+	}
+	onControl := f.onControl
+	f.mu.Unlock()
+	if answer != nil {
+		if onControl != nil {
+			onControl(m.Request)
+		}
+		f.p.controlResponse(*answer)
+	}
+	return len(b), nil
+}
+
+func (f *fakeClaudeIn) Close() error { return nil }
+
+func (f *fakeClaudeIn) userLines() []fakeUserLine {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.users)
+}
+
+func (f *fakeClaudeIn) requests() []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.controls)
+}
+
+const queueTestID = "11111111-2222-3333-4444-555555555555"
+
+// queueTestProc is a busy Persona conversation on the CLI with texts written to it while it worked, each one queued
+// by claude.
+func queueTestProc(t *testing.T, texts ...string) (*Node, *assistantProc, *fakeClaudeIn) {
+	t.Helper()
+	n := assistantNode(t)
+	f := &fakeClaudeIn{taken: map[string]bool{}}
+	p := &assistantProc{id: queueTestID, agent: "claude", stdin: f, exited: make(chan struct{}), busy: true}
+	f.p = p
+	n.processes.Register(queueTestID, "", p)
+	for _, text := range texts {
+		writeQueued(t, n, p, f, text)
+	}
+	return n, p, f
+}
+
+// writeQueued writes text as assistantSend does and has claude queue it, through its stdout.
+func writeQueued(t *testing.T, n *Node, p *assistantProc, f *fakeClaudeIn, text string) {
+	t.Helper()
+	in := assistantInput{text: text, content: []map[string]any{{"type": "text", "text": "<snapshot>"}, {"type": "text", "text": text}}}
+	if err := p.writeInput(in); err != nil {
+		t.Fatal(err)
+	}
+	lines := f.userLines()
+	lifecycle(n, p, lines[len(lines)-1].id, "queued")
+}
+
+func lifecycle(n *Node, p *assistantProc, id, state string) {
+	n.readAssistant(p, strings.NewReader(`{"type":"command_lifecycle","command_uuid":"`+id+`","state":"`+state+`"}`+"\n"))
+}
+
+type reapHookStdin struct {
+	mu      sync.Mutex
+	closes  int
+	writes  int
+	onWrite func()
+}
+
+func (s *reapHookStdin) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	s.writes++
+	fn := s.onWrite
+	s.onWrite = nil
+	s.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+	return len(p), nil
+}
+
+func (s *reapHookStdin) Close() error {
+	s.mu.Lock()
+	s.closes++
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *reapHookStdin) counts() (closes, writes int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closes, s.writes
+}
+
+func reapTestProc(id string, idleFor time.Duration) (*assistantProc, *reapHookStdin) {
+	in := &reapHookStdin{}
+	return &assistantProc{
+		id:         id,
+		agent:      "claude",
+		stdin:      in,
+		cmd:        &exec.Cmd{},
+		exited:     make(chan struct{}),
+		lastActive: time.Now().Add(-idleFor),
+	}, in
+}
+
+// writeRefusalTranscript puts lines as conversation id's transcript on n.
+func writeRefusalTranscript(t *testing.T, n *Node, id string, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), id+".jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.paths[id] = path
+	return path
+}
+
+// probedLaunchers answers the launcher probe for these names (agent by name) for the test's length.
+func probedLaunchers(t *testing.T, agents map[string]string) {
+	t.Helper()
+	probeCache.Lock()
+	for name, agent := range agents {
+		probeCache.at[name], probeCache.got[name] = time.Now(), proto.LauncherDetail{Agent: agent}
+	}
+	probeCache.Unlock()
+	t.Cleanup(func() {
+		probeCache.Lock()
+		for name := range agents {
+			delete(probeCache.at, name)
+			delete(probeCache.got, name)
+		}
+		probeCache.Unlock()
+	})
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// argAfter is what follows name in args ("" when it is not there).
+func argAfter(args []string, name string) string {
+	for i, a := range args {
+		if a == name && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+const runtimeCompactTestID = "agy-11111111-2222-3333-4444-555555555555"
+
+func runtimeCompactFixture(t *testing.T) (*Node, *fakeRuntime, func(string, int64, string)) {
+	t.Helper()
+	n, hub := runtimeNode(t)
+	hub.mu.Lock()
+	hub.answer = func(method string, _ json.RawMessage) (any, error, bool) {
+		return map[string]string{"text": "- Example snapshot"}, nil, method == "assistant.context"
+	}
+	hub.mu.Unlock()
+	hello := assistantRuntimeHello()
+	hello["runtime"], hello["name"], hello["launcher"] = "agy", "Antigravity", "agy"
+	host := dialRuntime(t, n, hello)
+	cwd := filepath.Join(n.home, ".persona", "assistant")
+	push := func(status string, rev int64, turnError string) {
+		t.Helper()
+		pushAgyRow(t, n, host, proto.Session{SessionID: runtimeCompactTestID, Cwd: cwd, Status: status, Rev: rev, TurnError: turnError})
+	}
+	push(proto.StatusIdle, 1, "")
+	return n, host, push
+}
+
+// assistantRuntimeHello is a runtime whose launcher can run the assistant (caps.assistant).
+func assistantRuntimeHello() map[string]any {
+	return map[string]any{"runtime": "dsh", "name": "DSH", "launcher": "dsh",
+		"caps": map[string]any{"start": true, "send": true, "interrupt": true, "assistant": true}}
+}
+
+type hubCalls struct {
+	mu    sync.Mutex
+	tools []json.RawMessage
+	calls []json.RawMessage
+}
+
+// assistantHub answers what the hub answers an assistant on a runtime: the snapshot, its tools, their calls.
+func assistantHub(hub *runtimeHub) *hubCalls {
+	c := &hubCalls{}
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	hub.answer = func(method string, params json.RawMessage) (any, error, bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		switch method {
+		case "assistant.context":
+			return map[string]any{"text": "- 现在：测试时间\n- 在线电脑：测试机"}, nil, true
+		case "assistant.lark":
+			return map[string]any{}, nil, true
+		case "mcp.tools":
+			c.tools = append(c.tools, params)
+			var p struct {
+				Assistant bool `json:"assistant"`
+			}
+			_ = json.Unmarshal(params, &p)
+			tools := []proto.Tool{{Name: "phone_contacts", InputSchema: json.RawMessage(`{"type":"object"}`)}}
+			if p.Assistant {
+				tools = append(tools, proto.Tool{Name: "ask_user", InputSchema: json.RawMessage(`{"type":"object"}`)})
+			}
+			return map[string]any{"tools": tools}, nil, true
+		case "mcp.call":
+			c.calls = append(c.calls, params)
+			return proto.TextResult("ok", false), nil, true
+		}
+		return nil, nil, false
+	}
+	return c
+}
+
+func startedAssistant(t *testing.T, n *Node, host *fakeRuntime) string {
+	t.Helper()
+	host.answer = func(method string, params json.RawMessage) (any, error) {
+		if method == "session.start" {
+			return map[string]any{"session": map[string]any{"session_id": "session-a1", "cwd": filepath.Join(n.home, ".persona", "assistant"), "status": "idle"}}, nil
+		}
+		return map[string]any{"ok": true}, nil
+	}
+	raw, err := nodeCall(t, n, "assistant.send", map[string]any{"launcher": "dsh", "cwd": filepath.Join(n.home, ".persona", "assistant"), "text": "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res struct {
+		SessionID string `json:"session_id"`
+	}
+	_ = json.Unmarshal(raw, &res)
+	if res.SessionID != "session-a1" {
+		t.Fatalf("assistant.send %s", raw)
+	}
+	return res.SessionID
+}
+
+func toolList(ts []proto.Tool) string {
+	var out []string
+	for _, x := range ts {
+		out = append(out, x.Name)
+	}
+	return strings.Join(out, ",")
+}
+
+func writeFakeClaudeTranscript(t *testing.T, n *Node, id string) {
+	t.Helper()
+	dir := filepath.Join(n.home, ".claude", "projects", "-assistant")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte(`{"type":"user"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeClaudeHome puts a fake claude on PATH, run through the interactive zsh the assistant starts in.
+func fakeClaudeHome(t *testing.T, script string) {
+	t.Helper()
+	if _, err := exec.LookPath("zsh"); err != nil {
+		t.Skip("no zsh")
+	}
+	fakeClaudeHomeFiles(t, script)
+}
+
+// fakeClaudeSignedIn, put before a fake claude's script, answers the sign-in check (`claude auth status --json`,
+// claudeauth.go) as a signed-in Claude Code. A cold start in a new private profile and the launcher check ask it
+// first; a script that does not answer it keeps the check waiting out claudeAuthTimeout (20 s), after which the start
+// or the check goes on just as it does for a signed-in profile.
+const fakeClaudeSignedIn = `case " $* " in *" auth status "*) echo '{"loggedIn":true}'; exit 0 ;; esac
+`
+
+// fakeClaudeHomeBash uses the assistant's production bash fallback for a regression that must execute without zsh.
+func fakeClaudeHomeBash(t *testing.T, script string) {
+	t.Helper()
+	// bash is the login shell where zsh is missing; a Windows node runs PowerShell, and a bare bash there is WSL's.
+	if _, err := exec.LookPath("bash"); err != nil && runtime.GOOS != "windows" {
+		t.Fatalf("no bash: %v", err)
+	}
+	fakeClaudeHomeFiles(t, script)
+	// Only here: the launcher profile probe dates every shell file it reads (assistant_profile_probe.go), and the
+	// zsh fixtures settle only ~/.zshrc, so a fresh ~/.bashrc beside it would read as a profile still being edited.
+	bashrc := filepath.Join(os.Getenv("HOME"), ".bashrc")
+	_ = os.WriteFile(bashrc, nil, 0o600)
+	settleFile(t, bashrc)
+}
+
+func fakeClaudeHomeFiles(t *testing.T, script string) {
+	t.Helper()
+	// Short: tests put the node's data directory at $HOME/.persona, and the runner's socket mirror lives under
+	// $HOME/.cache when a data directory is too long for its sockets.
+	home := shortTempDir(t)
+	bin := filepath.Join(home, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fakeexe.WriteMode(t, filepath.Join(bin, "claude"), "#!/bin/sh\n"+script, 0o700) // claude.exe on Windows (#32726)
+	_ = os.WriteFile(filepath.Join(home, ".zshrc"), nil, 0o600)
+	// The launcher's zsh is a login shell on macOS (shellFlagFor), and /etc/zprofile's path_helper puts /etc/paths and
+	// /etc/paths.d ahead of the PATH below: Homebrew's /opt/homebrew/bin among them, so a claude installed there would
+	// answer instead of the fake. The shell keeps the PATH it started with, as on Linux, where it is no login shell:
+	// ~/.zshenv, read before /etc/zprofile, keeps it, and ~/.zprofile, read after, puts it back. Both are dated back
+	// (settleFile), as a profile nobody is editing.
+	for name, text := range map[string]string{
+		".zshenv":   "persona_test_path=$PATH\n",
+		".zprofile": "[[ -n $persona_test_path ]] && PATH=$persona_test_path\n",
+	} {
+		path := filepath.Join(home, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		settleFile(t, path)
+	}
+	// The fake claude is meant to work, so mark its first-run setup finished: the launcher check's onboarding gate
+	// (claudeonboarding.go) otherwise stops before it ever runs.
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"hasCompletedOnboarding":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("ZDOTDIR", home)
+	path := bin + string(os.PathListSeparator) + "/usr/bin" + string(os.PathListSeparator) + "/bin"
+	if runtime.GOOS == "windows" {
+		path = bin // PowerShell starts claude.exe from here; Windows has no /usr/bin
+	}
+	t.Setenv("PATH", path)
+	// The launcher assertions are about what the launcher declares, not what the developer's own shell exports (a
+	// gateway of its own included: tool search follows it, #10365, and resumeModelOf follows claudeModelVars).
+	for _, k := range append([]string{"CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "ENABLE_TOOL_SEARCH", "ANTHROPIC_BASE_URL"}, claudeModelVars...) {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	// Nor the machine's managed Claude Code policy (claudeEndpoint and resumeModelOf read it first).
+	managed := claudeManagedSettingsFiles
+	managedPaths, managedDirs := claudeManagedSettings, claudeManagedSettingsDirs
+	claudeManagedSettingsFiles = func() []string { return nil }
+	claudeManagedSettings, claudeManagedSettingsDirs = nil, nil
+	t.Cleanup(func() {
+		claudeManagedSettingsFiles = managed
+		claudeManagedSettings, claudeManagedSettingsDirs = managedPaths, managedDirs
+	})
+}
+
+// testToneCard stands for the manager's rendered tone card block (style_instructions); the node treats it as opaque.
+const testToneCard = "<tone-card name=\"Short\">\nKey points first, no greetings.\n</tone-card>"
+
+func assistantNode(t *testing.T) *Node {
+	t.Helper()
+	return &Node{home: t.TempDir(), paths: map[string]string{}, files: map[string]*transcript.File{},
+		agents: map[string]host.Agent{}, state: &stateFile{Sessions: map[string]sessionState{}}, logger: log.New(io.Discard, "", 0),
+		metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}} // a model recovery reads the transcript's meta (#10277)
+}
+
+// tasksHub stands in for the hub's copy of the session state: what a node writes (state.put) is what the next
+// connection's node loads (state.load).
+func tasksHub(t *testing.T, n *Node, hub map[string]sessionState) {
+	t.Helper()
+	n.state.persist = func(id string, v sessionState) { hub[id] = v }
+}
+
+func installCodexTaskFixture(t *testing.T, n *Node) (*assistantProc, *codexConn, *fakeAppServer, map[string]sessionState) {
+	t.Helper()
+	cwd := identity.AssistantDir(n.home)
+	p, conn, server := newFakeCodex(t, n, cwd)
+	p.id, conn.threadID = testThread, testThread
+	p.tasks, p.tasksObserved = []string{"watch CI"}, true
+	n.processes.Register(p.id, "", p)
+	hub := map[string]sessionState{}
+	tasksHub(t, n, hub)
+	n.state.put(p.id, sessionState{Cwd: cwd, Launcher: p.launcher, Tasks: p.tasks})
+	return p, conn, server, hub
+}
+
+func codexTaskProcess(n *Node, id string) *assistantProc {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.processes.Session(id)
+}
+
+func captureCodexTaskRequests(conn *codexConn) <-chan codexMessage {
+	requests := make(chan codexMessage, 8)
+	conn.writeMessage = func(frame []byte) error {
+		var message codexMessage
+		if err := json.Unmarshal(frame, &message); err != nil {
+			return err
+		}
+		requests <- message
+		return nil
+	}
+	return requests
+}
+
+func nextCodexTaskRequest(t *testing.T, requests <-chan codexMessage, method string) codexMessage {
+	t.Helper()
+	select {
+	case m := <-requests:
+		if m.Method != method {
+			t.Fatalf("request method = %q, want %q", m.Method, method)
+		}
+		return m
+	case <-time.After(3 * time.Second):
+		t.Fatalf("no %s request", method)
+		return codexMessage{}
+	}
+}
+
+func awaitCodexTaskSync(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Codex task sync did not finish")
+	}
+}
+
+func assertCodexTaskInventory(t *testing.T, n *Node, p *assistantProc, hub map[string]sessionState, want []string, observed bool, revision uint64) {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	state, _ := n.state.get(p.id)
+	if p.tasksObserved != observed || p.tasksRevision != revision || !slices.Equal(p.tasks, want) ||
+		!slices.Equal(state.Tasks, want) || !slices.Equal(hub[p.id].Tasks, want) {
+		t.Fatalf("observed=%t (want %t) revision=%d (want %d), memory=%v state=%v hub=%v (want %v)",
+			p.tasksObserved, observed, p.tasksRevision, revision, p.tasks, state.Tasks, hub[p.id].Tasks, want)
+	}
+}
+
+type taskInventoryWaitContext struct {
+	context.Context
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (c *taskInventoryWaitContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.entered) })
+	return c.Context.Done()
+}
+
+func resetTUICooldown(t *testing.T) {
+	t.Helper()
+	reset := func() {
+		tuiCooldown.Lock()
+		tuiCooldown.until, tuiCooldown.reason = time.Time{}, ""
+		tuiCooldown.Unlock()
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
+// userSetupNode is a node whose home is home and whose own default Claude profile is ~/.claude.
+func userSetupNode(t *testing.T, home string) *Node {
+	t.Helper()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	os.Unsetenv("CLAUDE_CONFIG_DIR")
+	n := assistantNode(t)
+	n.home, n.dir = home, filepath.Join(home, ".persona")
+	return n
+}
+
+// writtenSettings is what assistantCompactionSettings writes for a conversation in cwd and profile on settings.
+func writtenSettings(t *testing.T, n *Node, cwd, settings, profile string) map[string]any {
+	t.Helper()
+	path, err := n.assistantCompactionSettings("test-id", cwd, settings, assistantCompaction{profile: profile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := readLauncherSettings(path, cwd, n.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func excludesOf(s map[string]any) []string {
+	var out []string
+	list, _ := s["claudeMdExcludes"].([]any)
+	for _, v := range list {
+		f, _ := v.(string)
+		out = append(out, f)
+	}
+	return out
+}
+
+// homeSpellings is home as written and, when it differs, as its symlinks resolve (t.TempDir is below one on macOS).
+func homeSpellings(t *testing.T, home string) []string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if real != home {
+		return []string{home, real}
+	}
+	return []string{home}
+}
+
+// The hub's answer when the conversation's last reply drew a view that failed its check (assistant/views/view_errors.go).
+var viewErrorsAnswer = map[string]any{
+	"text":                "- 现在：测试时间",
+	"view_errors":         "<persona-view-errors>\nexample problem\n</persona-view-errors>",
+	"view_error_receipts": []map[string]any{{"item_id": "item-1", "digest": "d1"}},
+}
+
+func (h *fakeHub) ackCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.acks)
+}
+
+func newMainWriteBoundaryNode(t *testing.T, mode proto.AssistantWriteMode) (*Node, *fakeHub, string, string) {
+	t.Helper()
+	n, fh, _, repo := newBypassScriptPolicyTestNode(t, proto.CommandGatePolicy{}, proto.ModeBypass, false)
+	cwd := n.assistantDirOf(".persona/assistant")
+	if err := os.MkdirAll(filepath.Join(cwd, "memory"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := n.state.get(testThread)
+	st.IsMain, st.Cwd = true, cwd
+	n.state.put(testThread, st)
+	n.mu.Lock()
+	n.editPolicy(func(c *proto.AssistantLark) { c.WriteBoundary.Mode = mode })
+	n.mu.Unlock()
+	return n, fh, cwd, repo
 }

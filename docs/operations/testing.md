@@ -718,6 +718,28 @@ its POSIX shell constants and `externalAssistantFixture` are shared by the unive
 and the `!windows` external tests (a shard clause would drop them from the other clusters and break the
 Windows build of testkit). None of these needs a baseline edit.
 
+W10-1e3 adds the `assistant` cluster for the `assistant*_test.go` and `guest*_test.go` globs: 173 candidate
+files (168 `assistant*`, five `guest*`), of which 169 carry the `node_assistant` clause. Four stay untagged.
+`assistant_codex_test.go`, `assistant_context_rows_test.go` and `assistant_send_list_test.go` are left for the
+in-flight change that edits them (#36051); `assistant_runtime_env_test.go` is a pinned hand-written fake-tool
+fixture (four `#!` scripts in `testdata/node_hand_written_fakes.txt`) whose environment helpers
+(`prepareRuntimeAssistantEnvironment`, `runtimeAssistantEnvironment`) are consumed by universal tests, so it
+stays universal like the W10-1e2 fixture files and keeps every `#!` literal in its pinned file name; this needs
+no baseline edit and puts no `#!` in testkit. The 169 tagged files hold 52,221 lines at the assignment base and
+846 top-level `Test*` functions (plus one benchmark); after the shared helpers below move out they hold 51,371
+lines. Across every cluster the shard-tagged share rises from 301/1,361 files (93,555 lines, 23.1% of test lines)
+to 470/1,362 files (144,926 lines, 35.7%).
+
+Ninety-three shared declarations referenced from untagged or other-cluster tests move, not copied, into the
+universal helper-only testkit (roughly 1.16k lines of helper blocks; the 157 header-less tagged files gain the
+two-line shard header, so the tagged files' net total falls from 52,221 to 51,371). Eighty-seven go to
+`testkit_node_shard_test.go`; six Unix-only
+helpers (`connectionEndProcs`, `allExited`, `resultText`, `killPidFileAtCleanup`, `keptShell`,
+`shortenKeeperStop`), moved from `!windows` origin files, go to a new sibling
+`testkit_node_shard_unix_test.go` carrying `//go:build !windows`, so the Windows build never sees Unix process
+helpers while every Unix shard still links them. Both testkit files hold no `Test`/`Benchmark`/`Fuzz`/`Example`
+function and remain inside the root-size exemption.
+
 Four pure platform-variant helper files, `herdrcorefake_{other,windows}_test.go` and
 `claudepeer_fake_{other,windows}_test.go`, keep their native `!windows` / `_windows` platform constraint and no
 shard clause: they define the platform-specific `listenHCTest` / `listenFakeInbox` socket implementations that
@@ -766,12 +788,13 @@ go test -tags node_shard,node_larkgate -run 'TestLarkGate' ./internal/node
 go test -tags node_shard,node_host -run 'TestHerdr' ./internal/node
 go test -tags node_shard,node_runtime -run 'TestModel' ./internal/node
 go test -tags node_shard,node_extgate -run 'TestGateProxy' ./internal/node
+go test -tags node_shard,node_assistant -run 'Test(Assistant|Guest)' ./internal/node
 ```
 
 Every shard is compile-checked together with the empty shard (`-tags node_shard`) and the default build:
 
 ```sh
-for s in node_cursoracp node_t3codebridge node_agy node_claude node_larkgate node_host node_runtime node_extgate; do
+for s in node_cursoracp node_t3codebridge node_agy node_claude node_larkgate node_host node_runtime node_extgate node_assistant; do
   go test -tags "node_shard,$s" -c -o /dev/null ./internal/node
 done
 ```
