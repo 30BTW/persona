@@ -1,3 +1,5 @@
+//go:build !node_shard || node_agy
+
 package node
 
 import (
@@ -13,16 +15,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func writeAgyProfileFixture(t *testing.T, path, content string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func addAgyProfileFixture(t *testing.T, home, id string) {
 	t.Helper()
