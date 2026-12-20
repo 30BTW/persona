@@ -186,6 +186,8 @@ todos.write          DELETE /api/v1/todos/{id}/spaces/{mid}/{space...}
 -                    GET /api/v1/admin/artifacts
 -                    GET /api/v1/admin/devices
 -                    GET /api/v1/admin/devices/{credential_id}/owner
+-                    GET /api/v1/admin/dr/status
+-                    GET /api/v1/admin/dr/uncertain
 -                    GET /api/v1/admin/extensions
 -                    GET /api/v1/admin/extensions/-/metrics
 -                    GET /api/v1/admin/extensions/{id}
@@ -796,6 +798,8 @@ todos.write          PATCH /api/v1/todos/{id}
 -                    POST /api/v1/admin/cli/bus-token
 -                    POST /api/v1/admin/devices/pair
 -                    POST /api/v1/admin/doctor
+-                    POST /api/v1/admin/dr/uncertain/{seq}/resolve
+-                    POST /api/v1/admin/dr/unquarantine
 -                    POST /api/v1/admin/extensions/install
 -                    POST /api/v1/admin/extensions/preview
 -                    POST /api/v1/admin/extensions/{id}/egress/allow

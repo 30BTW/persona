@@ -476,6 +476,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		HostDataDir: o.HostDataDir, ConfigFile: o.ConfigFile, Outbox: database,
 		Logf: logf, Devices: devs, StopWhenRevoked: o.StopWhenRevoked, StopWhenRejected: o.TokenFirst,
 		StopForRestart: stopForRestart})
+	bh.initDRQuarantine(ctx)
 	svc = New(Options{Hub: bh, Store: func() Store { return assistantStore }, Logf: logf, Devices: devs,
 		ModulesOff: modulesOff,
 		KB:         &knowledge.Options{Dir: o.KBDir, KeyDir: o.HandlesDir}, SecretKey: o.SecretKey,
@@ -520,10 +521,11 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 			}
 			return nil
 		},
-		Lang:       func() i18n.Lang { return svc.lang(context.Background()) },
-		Timezone:   svc.userTZ,
-		OnSendFact: svc.approvalDurable().NotifySentRow,
-		Pages:      pages, LegacyUIPlaces: legacyUIPlacementFeed, PublicURL: func() string { return svc.hello(context.Background()).PublicURL }}, bh, svc)
+		Lang:         func() i18n.Lang { return svc.lang(context.Background()) },
+		Timezone:     svc.userTZ,
+		OnSendFact:   svc.approvalDurable().NotifySentRow,
+		DRQuarantine: bh.drQuarantined,
+		Pages:        pages, LegacyUIPlaces: legacyUIPlacementFeed, PublicURL: func() string { return svc.hello(context.Background()).PublicURL }}, bh, svc)
 	bh.opts.Extensions = ext.SocketRelay(extmgr.Options{DialRelay: dialRelay, AssistantSocket: svc.ServeSocket, Logf: logf})
 	if ext != nil {
 		svc.SetExtensions(ext)
