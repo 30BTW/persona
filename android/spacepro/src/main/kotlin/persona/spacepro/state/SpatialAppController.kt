@@ -259,6 +259,30 @@ class SpatialAppController(
         },
     )
 
+    private val extensionMarketsCoordinator: SpatialExtensionMarketsCoordinator = SpatialExtensionMarketsCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        activeExtensionManagementLocked = { runtime.activeExtensionManagement },
+        onExtensionsChanged = { hubGen ->
+            if (runtime.isCurrentHubGen(hubGen)) refreshHubParity()
+        },
+        onExtensionMutated = { hubGen, extId ->
+            if (runtime.isCurrentHubGen(hubGen) && _state.value.extensions.selectedExtensionId == extId) {
+                extensionsCoordinator.reloadSelectedExtension(expectedHubGen = hubGen)
+            }
+        },
+        onExtensionUninstalled = { hubGen, extId ->
+            if (runtime.isCurrentHubGen(hubGen) && _state.value.extensions.selectedExtensionId == extId) {
+                extensionsCoordinator.closeExtension(expectedHubGen = hubGen)
+            }
+        },
+    )
+
     private val worktreesCoordinator: SpatialWorktreesCoordinator = SpatialWorktreesCoordinator(
         hubStorageLock = runtime.hubStorageLock,
         state = _state,
@@ -731,6 +755,7 @@ class SpatialAppController(
         knowledgeAndFilesCoordinator = knowledgeAndFilesCoordinator,
         knowledgeCoordinator = knowledgeCoordinator,
         extensionsCoordinator = extensionsCoordinator,
+        extensionMarketsCoordinator = extensionMarketsCoordinator,
         sessionGitWriteCoordinator = sessionGitWriteCoordinator,
         savedPromptsCoordinator = savedPromptsCoordinator,
         starredMessagesCoordinator = starredMessagesCoordinator,
@@ -946,6 +971,12 @@ class SpatialAppController(
         value: kotlinx.serialization.json.JsonElement?,
         expectedHubGen: Long? = null,
     ) = extensionsCoordinator.updateDraftField(path, value, expectedHubGen)
+    fun saveExtensionConfigFieldImmediately(
+        id: String,
+        path: List<String>,
+        value: kotlinx.serialization.json.JsonElement?,
+        expectedHubGen: Long? = null,
+    ) = extensionsCoordinator.saveConfigFieldImmediately(id, path, value, expectedHubGen)
     fun updateExtensionDraftNumber(
         path: List<String>,
         rawText: String,
@@ -969,6 +1000,62 @@ class SpatialAppController(
         extensionsCoordinator.clearSecret(id, name, expectedHubGen)
     fun removeExtensionHandoffRule(id: String, ruleId: String, expectedHubGen: Long? = null) =
         extensionsCoordinator.removeHandoffRule(id, ruleId, expectedHubGen)
+
+    // ---- Native Extension Markets & Catalog (Wave 34) ----
+
+    fun selectExtensionsTab(tab: SpatialExtensionsTab, expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.selectTab(tab, expectedHubGen)
+    fun setExtensionMarketsRegistryOpen(open: Boolean, expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.setMarketsRegistryOpen(open, expectedHubGen)
+    fun dismissExtensionMarketFeedback(expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.dismissFeedback(expectedHubGen)
+    fun dismissExtensionPartialUninstall(expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.dismissPartialUninstall(expectedHubGen)
+    fun dismissExtensionRemovalWarnings(expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.dismissRemovalWarnings(expectedHubGen)
+    fun updateExtensionCatalogQuery(query: String, expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.updateCatalogQuery(query, expectedHubGen)
+    fun selectExtensionCatalogMarket(marketId: String?, expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.selectCatalogMarket(marketId, expectedHubGen)
+    fun refreshExtensionCatalog(forceRefresh: Boolean = false, expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.refreshCatalog(forceRefresh = forceRefresh, debounce = false, expectedHubGen = expectedHubGen)
+    fun addExtensionMarket(spec: String, token: String? = null, expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.addMarket(spec, token, expectedHubGen)
+    fun refreshExtensionMarket(marketId: String, expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.refreshMarket(marketId, expectedHubGen)
+    fun setExtensionMarketToken(marketId: String, token: String, expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.setMarketToken(marketId, token, expectedHubGen)
+    fun removeExtensionMarket(marketId: String, expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.removeMarket(marketId, expectedHubGen)
+    fun startExtensionMarketPreview(
+        market: String,
+        extensionId: String,
+        upgradeOf: String? = null,
+        expectedHubGen: Long? = null,
+    ) = extensionMarketsCoordinator.startPreview(market, extensionId, upgradeOf, expectedHubGen)
+    fun confirmExtensionMarketPreview(expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.confirmPreview(expectedHubGen)
+    fun dismissExtensionMarketPreview(expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.dismissPreview(expectedHubGen)
+    fun retryExtensionMarketOperation(expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.retryActiveOperation(expectedHubGen)
+    fun cancelExtensionMarketOperation(expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.cancelActiveOperation(expectedHubGen)
+    fun openExtensionUninstallPrompt(
+        extensionId: String,
+        extensionName: String,
+        isPack: Boolean? = null,
+        expectedHubGen: Long? = null,
+    ) = extensionMarketsCoordinator.openUninstallPrompt(extensionId, extensionName, isPack, expectedHubGen)
+    fun updateExtensionUninstallOptions(
+        keepData: Boolean,
+        includeMembers: Boolean,
+        expectedHubGen: Long? = null,
+    ) = extensionMarketsCoordinator.updateUninstallOptions(keepData, includeMembers, expectedHubGen)
+    fun dismissExtensionUninstallPrompt(expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.dismissUninstallPrompt(expectedHubGen)
+    fun confirmExtensionUninstall(cascade: Boolean = false, expectedHubGen: Long? = null) =
+        extensionMarketsCoordinator.confirmUninstall(cascade, expectedHubGen)
     fun refreshSessionFiles(sessionKey: SessionKey, expectedHubGen: Long? = null) =
         knowledgeAndFilesCoordinator.refreshSessionFiles(sessionKey, expectedHubGen)
     fun toggleSessionFileDiff(sessionKey: SessionKey, path: String, staged: Boolean, expectedHubGen: Long? = null) =

@@ -268,6 +268,9 @@ private fun CockpitContent(
             onUpdateDraftField = { path, value ->
                 controller.updateExtensionDraftField(path, value, expectedHubGen = hubGen)
             },
+            onSaveFieldImmediately = { id, path, value ->
+                controller.saveExtensionConfigFieldImmediately(id, path, value, expectedHubGen = hubGen)
+            },
             onUpdateDraftNumber = { path, rawText, integer ->
                 controller.updateExtensionDraftNumber(path, rawText, integer, expectedHubGen = hubGen)
             },
@@ -283,6 +286,37 @@ private fun CockpitContent(
             onRemoveHandoffRule = { id, ruleId ->
                 controller.removeExtensionHandoffRule(id, ruleId, expectedHubGen = hubGen)
             },
+        )
+    }
+    val extensionMarketsCallbacks = remember(controller, hubGen) {
+        ExtensionMarketsCallbacks(
+            onSelectTab = { tab -> controller.selectExtensionsTab(tab, expectedHubGen = hubGen) },
+            onSetMarketsRegistryOpen = { open -> controller.setExtensionMarketsRegistryOpen(open, expectedHubGen = hubGen) },
+            onDismissFeedback = { controller.dismissExtensionMarketFeedback(expectedHubGen = hubGen) },
+            onDismissPartialUninstall = { controller.dismissExtensionPartialUninstall(expectedHubGen = hubGen) },
+            onDismissRemovalWarnings = { controller.dismissExtensionRemovalWarnings(expectedHubGen = hubGen) },
+            onUpdateSearchQuery = { query -> controller.updateExtensionCatalogQuery(query, expectedHubGen = hubGen) },
+            onSelectMarket = { marketId -> controller.selectExtensionCatalogMarket(marketId, expectedHubGen = hubGen) },
+            onRefreshCatalog = { force -> controller.refreshExtensionCatalog(forceRefresh = force, expectedHubGen = hubGen) },
+            onAddMarket = { spec, token -> controller.addExtensionMarket(spec, token, expectedHubGen = hubGen) },
+            onRefreshMarket = { id -> controller.refreshExtensionMarket(id, expectedHubGen = hubGen) },
+            onSetMarketToken = { id, token -> controller.setExtensionMarketToken(id, token, expectedHubGen = hubGen) },
+            onRemoveMarket = { id -> controller.removeExtensionMarket(id, expectedHubGen = hubGen) },
+            onStartPreview = { market, extId, upgradeOf ->
+                controller.startExtensionMarketPreview(market, extId, upgradeOf, expectedHubGen = hubGen)
+            },
+            onConfirmPreview = { controller.confirmExtensionMarketPreview(expectedHubGen = hubGen) },
+            onDismissPreview = { controller.dismissExtensionMarketPreview(expectedHubGen = hubGen) },
+            onRetryOperation = { controller.retryExtensionMarketOperation(expectedHubGen = hubGen) },
+            onCancelOperation = { controller.cancelExtensionMarketOperation(expectedHubGen = hubGen) },
+            onOpenUninstallPrompt = { id, name, isPack ->
+                controller.openExtensionUninstallPrompt(id, name, isPack, expectedHubGen = hubGen)
+            },
+            onUpdateUninstallOptions = { keepData, includeMembers ->
+                controller.updateExtensionUninstallOptions(keepData, includeMembers, expectedHubGen = hubGen)
+            },
+            onDismissUninstallPrompt = { controller.dismissExtensionUninstallPrompt(expectedHubGen = hubGen) },
+            onConfirmUninstall = { cascade -> controller.confirmExtensionUninstall(cascade, expectedHubGen = hubGen) },
         )
     }
     val terminalPaneCallbacks = remember(controller, hubGen) {
@@ -740,6 +774,7 @@ private fun CockpitContent(
                                         worktreeCallbacks = worktreeCallbacks,
                                         knowledgeCallbacks = knowledgeCallbacks,
                                         extensionsCallbacks = extensionsCallbacks,
+                                        extensionMarketsCallbacks = extensionMarketsCallbacks,
                                         onLoadMachineHistory = { machineId, range, hubGen ->
                                             controller.loadMachineMetricsHistory(machineId, range, hubGen)
                                         },

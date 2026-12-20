@@ -46,6 +46,7 @@ import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -66,6 +67,7 @@ import persona.spacepro.R
 import persona.spacepro.state.SpatialExtensionCascadePrompt
 import persona.spacepro.state.SpatialExtensionConfigConflict
 import persona.spacepro.state.SpatialExtensionFeedback
+import persona.spacepro.state.SpatialExtensionMarketsState
 import persona.spacepro.state.SpatialExtensionNoticeKind
 import persona.spacepro.state.SpatialExtensionsModel
 import persona.spacepro.state.SpatialExtensionsState
@@ -84,6 +86,7 @@ data class ExtensionsWorkbenchCallbacks(
     val onSetAutoUpgrade: (id: String, auto: Boolean) -> Unit = { _, _ -> },
     val onSetContribution: (id: String, point: String, contributionId: String, enabled: Boolean) -> Unit = { _, _, _, _ -> },
     val onUpdateDraftField: (path: List<String>, value: JsonElement?) -> Unit = { _, _ -> },
+    val onSaveFieldImmediately: (id: String, path: List<String>, value: JsonElement?) -> Unit = { _, _, _ -> },
     val onUpdateDraftNumber: (path: List<String>, rawText: String, integer: Boolean) -> Unit = { _, _, _ -> },
     val onResetDraft: () -> Unit = {},
     val onSaveConfig: (id: String) -> Unit = {},
@@ -189,16 +192,24 @@ internal fun SpatialExtensionDetailPane(
     machines: List<Machine>,
     hubFeatures: Set<String>,
     callbacks: ExtensionsWorkbenchCallbacks,
+    marketsState: SpatialExtensionMarketsState = SpatialExtensionMarketsState(),
+    canInstall: Boolean = false,
+    marketsCallbacks: ExtensionMarketsCallbacks = ExtensionMarketsCallbacks(),
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalSpatialPalette.current
     val detail = extensionsState.selectedDetail
     val secretRefsSupported = remember(hubFeatures) { supportsExtensionSecretReferences(hubFeatures) }
+    val anyMarketBusy = marketsState.previewing ||
+        marketsState.committingPreview ||
+        marketsState.uninstalling ||
+        marketsState.activeOperation?.active == true
     val anyMutationBusy = extensionsState.mutatingExtension ||
         extensionsState.savingConfig ||
         extensionsState.mutatingContributionKeys.isNotEmpty() ||
         extensionsState.mutatingSecretNames.isNotEmpty() ||
-        extensionsState.removingHandoffIds.isNotEmpty()
+        extensionsState.removingHandoffIds.isNotEmpty() ||
+        anyMarketBusy
 
     Column(
         modifier = modifier,
@@ -241,6 +252,61 @@ internal fun SpatialExtensionDetailPane(
                 feedback = fb,
                 onDismiss = callbacks.onDismissFeedback,
             )
+        }
+
+        marketsState.feedback?.let { fb ->
+            SpatialMarketFeedbackBanner(
+                feedback = fb,
+                onDismiss = marketsCallbacks.onDismissFeedback,
+            )
+        }
+
+        marketsState.partialUninstall?.let { report ->
+            SpatialPartialUninstallCard(
+                report = report,
+                onDismiss = marketsCallbacks.onDismissPartialUninstall,
+            )
+        }
+
+        marketsState.removalWarnings?.let { notice ->
+            SpatialRemovalWarningsCard(
+                notice = notice,
+                onDismiss = marketsCallbacks.onDismissRemovalWarnings,
+            )
+        }
+
+        marketsState.uninstallPrompt?.takeIf { it.extensionId == extensionId }?.let { prompt ->
+            SpatialUninstallCard(
+                prompt = prompt,
+                uninstalling = marketsState.uninstalling,
+                onUpdateOptions = marketsCallbacks.onUpdateUninstallOptions,
+                onCancel = marketsCallbacks.onDismissUninstallPrompt,
+                onConfirm = marketsCallbacks.onConfirmUninstall,
+            )
+        }
+
+        val matchesActivePreview = marketsState.previewUpgradeOf == extensionId ||
+            marketsState.previewTargetId == extensionId ||
+            marketsState.activePreview?.manifest?.id == extensionId ||
+            marketsState.activeOperation?.extension == extensionId
+
+        if (matchesActivePreview) {
+            marketsState.activeOperation?.takeIf { marketsState.activePreview == null }?.let { op ->
+                SpatialMarketOperationCard(
+                    operation = op,
+                    busy = marketsState.committingPreview,
+                    onRetry = marketsCallbacks.onRetryOperation,
+                    onCancel = marketsCallbacks.onCancelOperation,
+                )
+            }
+            marketsState.activePreview?.let { preview ->
+                SpatialMarketPreviewCard(
+                    preview = preview,
+                    committing = marketsState.committingPreview,
+                    onCancel = marketsCallbacks.onDismissPreview,
+                    onConfirm = marketsCallbacks.onConfirmPreview,
+                )
+            }
         }
 
         extensionsState.pendingCascade?.takeIf { it.extensionId == extensionId }?.let { cascade ->
@@ -290,8 +356,19 @@ internal fun SpatialExtensionDetailPane(
                 SpatialExtensionOverviewCard(
                     detail = detail,
                     mutating = anyMutationBusy,
+                    canInstall = canInstall,
                     onSetEnabled = { next -> callbacks.onSetEnabled(extensionId, next, false, false) },
                     onSetAutoUpgrade = { next -> callbacks.onSetAutoUpgrade(extensionId, next) },
+                    onUpgrade = { market, marketExtId ->
+                        marketsCallbacks.onStartPreview(market, marketExtId, extensionId)
+                    },
+                    onUninstall = {
+                        marketsCallbacks.onOpenUninstallPrompt(
+                            extensionId,
+                            detail.extension.name.ifBlank { extensionId },
+                            detail.extensionPack.isNotEmpty(),
+                        )
+                    },
                 )
             }
 
@@ -304,6 +381,9 @@ internal fun SpatialExtensionDetailPane(
                         anyMutationBusy = anyMutationBusy,
                         machines = machines,
                         onUpdateField = callbacks.onUpdateDraftField,
+                        onSaveFieldImmediately = { path, value ->
+                            callbacks.onSaveFieldImmediately(extensionId, path, value)
+                        },
                         onUpdateNumber = callbacks.onUpdateDraftNumber,
                         onReset = callbacks.onResetDraft,
                         onSave = { callbacks.onSaveConfig(extensionId) },
@@ -442,8 +522,11 @@ private fun SpatialExtensionCascadeCard(
 private fun SpatialExtensionOverviewCard(
     detail: ExtensionDetail,
     mutating: Boolean,
+    canInstall: Boolean,
     onSetEnabled: (Boolean) -> Unit,
     onSetAutoUpgrade: (Boolean) -> Unit,
+    onUpgrade: (market: String, marketExtId: String) -> Unit,
+    onUninstall: () -> Unit,
 ) {
     val palette = LocalSpatialPalette.current
     val ext = detail.extension
@@ -559,6 +642,29 @@ private fun SpatialExtensionOverviewCard(
                     color = palette.tertiaryInk,
                 )
             }
+            val marketManaged = detail.fromMarket && ext.attached == null && canInstall
+            val upgrade = ext.upgrade?.takeIf { it.market.isNotBlank() && it.to.isNotBlank() && it.state != "incompatible" }
+            if (marketManaged) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (upgrade != null) {
+                        SpatialGitPillButton(
+                            label = stringResource(R.string.spacepro_mkt_upgrade_to_cta, upgrade.to),
+                            onClick = { onUpgrade(upgrade.market, upgrade.marketId.ifBlank { ext.id }) },
+                            enabled = !mutating,
+                            tone = SpatialGitButtonTone.Primary,
+                        )
+                    }
+                    SpatialGitPillButton(
+                        label = stringResource(R.string.spacepro_mkt_uninstall_cta),
+                        onClick = onUninstall,
+                        enabled = !mutating,
+                        tone = SpatialGitButtonTone.DangerSubtle,
+                    )
+                }
+            }
         }
 
         if (!ext.error.isNullOrBlank()) {
@@ -642,6 +748,7 @@ private fun SpatialExtensionConfigCard(
     anyMutationBusy: Boolean,
     machines: List<Machine>,
     onUpdateField: (List<String>, JsonElement?) -> Unit,
+    onSaveFieldImmediately: (List<String>, JsonElement?) -> Unit,
     onUpdateNumber: (List<String>, String, Boolean) -> Unit,
     onReset: () -> Unit,
     onSave: () -> Unit,
@@ -716,6 +823,7 @@ private fun SpatialExtensionConfigCard(
                 extensionsState = extensionsState,
                 machines = machines,
                 onUpdateField = onUpdateField,
+                onSaveFieldImmediately = onSaveFieldImmediately,
                 onUpdateNumber = onUpdateNumber,
             )
         }
@@ -753,6 +861,7 @@ private fun SpatialExtensionFieldView(
     extensionsState: SpatialExtensionsState,
     machines: List<Machine>,
     onUpdateField: (List<String>, JsonElement?) -> Unit,
+    onSaveFieldImmediately: (List<String>, JsonElement?) -> Unit,
     onUpdateNumber: (List<String>, String, Boolean) -> Unit,
 ) {
     val palette = LocalSpatialPalette.current
@@ -812,6 +921,7 @@ private fun SpatialExtensionFieldView(
                             extensionsState = extensionsState,
                             machines = machines,
                             onUpdateField = onUpdateField,
+                            onSaveFieldImmediately = onSaveFieldImmediately,
                             onUpdateNumber = onUpdateNumber,
                         )
                     }
@@ -819,7 +929,7 @@ private fun SpatialExtensionFieldView(
             }
 
             field.type == "object" -> {
-                val count = (effectiveValue as? kotlinx.serialization.json.JsonObject)?.size ?: 0
+                val count = (effectiveValue as? JsonObject)?.size ?: 0
                 WorkbenchTag(
                     label = stringResource(R.string.spacepro_ext_complex_list_preserved, count),
                     accent = palette.secondaryInk,
@@ -969,7 +1079,7 @@ private fun SpatialExtensionFieldView(
                                         pendingMachineConfirmId = m.id
                                     } else {
                                         pendingMachineConfirmId = null
-                                        onUpdateField(path, SpatialExtensionsModel.toggleMachineSelection(selectedIds, m.id, next))
+                                        onSaveFieldImmediately(path, SpatialExtensionsModel.toggleMachineSelection(selectedIds, m.id, next))
                                     }
                                 },
                                 enabled = !readOnly,
@@ -980,7 +1090,7 @@ private fun SpatialExtensionFieldView(
                                 label = unknownId,
                                 checked = true,
                                 onCheckedChange = { next ->
-                                    onUpdateField(path, SpatialExtensionsModel.toggleMachineSelection(selectedIds, unknownId, next))
+                                    onSaveFieldImmediately(path, SpatialExtensionsModel.toggleMachineSelection(selectedIds, unknownId, next))
                                 },
                                 enabled = !readOnly,
                             )
@@ -1008,7 +1118,7 @@ private fun SpatialExtensionFieldView(
                                     label = stringResource(R.string.spacepro_ext_field_confirm_enable),
                                     onClick = {
                                         pendingMachineConfirmId = null
-                                        onUpdateField(
+                                        onSaveFieldImmediately(
                                             path,
                                             SpatialExtensionsModel.toggleMachineSelection(selectedIds, confirmTargetId, true),
                                         )
@@ -1363,7 +1473,7 @@ private fun SpatialExtensionSecretsCard(
 }
 
 @Composable
-private fun SpatialSecretTextInput(
+internal fun SpatialSecretTextInput(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,

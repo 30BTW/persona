@@ -43,7 +43,9 @@ import persona.core.contracts.api.UsageDay
 import persona.core.contracts.api.UsageProject
 import persona.core.contracts.api.subscriptionCounts
 import persona.spacepro.R
+import persona.spacepro.state.SpatialExtensionMarketsState
 import persona.spacepro.state.SpatialExtensionsState
+import persona.spacepro.state.SpatialExtensionsTab
 import persona.spacepro.state.TokenUsageSummary
 import kotlin.math.roundToInt
 
@@ -699,9 +701,13 @@ internal fun SpatialExtensionsWorkbench(
     extensions: List<HubExtension>,
     subscriptions: List<SubscriptionSummaryLine>,
     extensionsState: SpatialExtensionsState = SpatialExtensionsState(),
+    marketsState: SpatialExtensionMarketsState = SpatialExtensionMarketsState(),
+    canInstall: Boolean = false,
+    marketsEnabled: Boolean = false,
     machines: List<Machine> = emptyList(),
     hubFeatures: Set<String> = emptySet(),
     callbacks: ExtensionsWorkbenchCallbacks = ExtensionsWorkbenchCallbacks(),
+    marketsCallbacks: ExtensionMarketsCallbacks = ExtensionMarketsCallbacks(),
     badge: String?,
     loading: Boolean,
     canOpenWeb: Boolean,
@@ -713,6 +719,7 @@ internal fun SpatialExtensionsWorkbench(
     var filter by rememberSaveable { mutableStateOf(ExtensionsWorkbenchFilter.All) }
     val visible = remember(extensions, filter) { SpatialUsageExtensionsModel.filterExtensions(extensions, filter) }
     val activeCount = remember(extensions) { extensions.count(SpatialUsageExtensionsModel::isExtensionActive) }
+    val showMarketTab = marketsEnabled && marketsState.activeTab == SpatialExtensionsTab.Market
 
     Column(
         modifier = modifier,
@@ -725,6 +732,40 @@ internal fun SpatialExtensionsWorkbench(
                 machines = machines,
                 hubFeatures = hubFeatures,
                 callbacks = callbacks,
+                marketsState = marketsState,
+                canInstall = canInstall,
+                marketsCallbacks = marketsCallbacks,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+            return
+        }
+
+        if (marketsEnabled) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SpatialGitPillButton(
+                    label = stringResource(R.string.spacepro_mkt_tab_installed, extensions.size),
+                    onClick = { marketsCallbacks.onSelectTab(SpatialExtensionsTab.Installed) },
+                    tone = if (!showMarketTab) SpatialGitButtonTone.Primary else SpatialGitButtonTone.Neutral,
+                    selected = !showMarketTab,
+                )
+                SpatialGitPillButton(
+                    label = stringResource(R.string.spacepro_mkt_tab_market),
+                    onClick = { marketsCallbacks.onSelectTab(SpatialExtensionsTab.Market) },
+                    tone = if (showMarketTab) SpatialGitButtonTone.Primary else SpatialGitButtonTone.Neutral,
+                    selected = showMarketTab,
+                )
+            }
+        }
+
+        if (showMarketTab) {
+            SpatialExtensionMarketPane(
+                marketsState = marketsState,
+                canInstall = canInstall,
+                callbacks = marketsCallbacks,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
             return
@@ -760,6 +801,27 @@ internal fun SpatialExtensionsWorkbench(
             SpatialExtensionFeedbackBanner(
                 feedback = fb,
                 onDismiss = callbacks.onDismissFeedback,
+            )
+        }
+
+        marketsState.feedback?.let { fb ->
+            SpatialMarketFeedbackBanner(
+                feedback = fb,
+                onDismiss = marketsCallbacks.onDismissFeedback,
+            )
+        }
+
+        marketsState.partialUninstall?.let { report ->
+            SpatialPartialUninstallCard(
+                report = report,
+                onDismiss = marketsCallbacks.onDismissPartialUninstall,
+            )
+        }
+
+        marketsState.removalWarnings?.let { notice ->
+            SpatialRemovalWarningsCard(
+                notice = notice,
+                onDismiss = marketsCallbacks.onDismissRemovalWarnings,
             )
         }
 
@@ -873,6 +935,12 @@ internal fun SpatialExtensionsWorkbench(
                             }
                             if (!ext.version.isNullOrBlank()) {
                                 WorkbenchTag(label = "v${ext.version}", accent = PicoTheme.colorScheme.labelSecondary)
+                            }
+                            ext.upgrade?.takeIf { it.to.isNotBlank() && it.state != "incompatible" }?.let { up ->
+                                WorkbenchTag(
+                                    label = stringResource(R.string.spacepro_mkt_upgrade_badge, up.to),
+                                    accent = palette.accent,
+                                )
                             }
                             if (!ext.source.isNullOrBlank()) {
                                 WorkbenchTag(label = extensionSourceLabel(ext.source!!), accent = PicoTheme.colorScheme.labelTertiary)

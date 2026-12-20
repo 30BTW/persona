@@ -723,4 +723,230 @@ class SpaceProWave33ExtensionsManagerTest {
         assertTrue(zh.contains("以只写方式保存在 Persona 服务器中"))
         assertTrue(ja.contains("Persona サーバーに書き込み専用で保存され"))
     }
+
+    @Test
+    fun wave33ReviewHardeningDirtyRefreshConflictImmediateMachineSaveAndKeyedSeqFencing() {
+        val lock = Any()
+        val hubGen = AtomicLong(1L)
+        val state = MutableStateFlow(
+            SpatialUiState(
+                hubParity = HubParitySnapshot(extensions = SpatialParityCodecs.demoExtensions()),
+            ),
+        )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        val baseDetail = SpatialExtensionsModel.demoDetail("feishu-connector").copy(
+            config = buildJsonObject {
+                put("sync_interval_minutes", 5)
+                put("digest_mode", "compact")
+                put("target_machines", JsonArray(emptyList()))
+            },
+            revision = "rev-1",
+        )
+        var serverDetail = baseDetail
+        val preserveCalls = mutableListOf<Pair<JsonObject, String?>>()
+        var failImmediateOnce = false
+        var conflictImmediateOnce = false
+
+        val contrib1Started = CountDownLatch(1)
+        val contrib1Release = CompletableDeferred<Unit>()
+        val contrib1Exited = CountDownLatch(1)
+        val contrib2Started = CountDownLatch(1)
+        val contrib2Release = CompletableDeferred<Unit>()
+        val contribInvocation = AtomicInteger(0)
+        var gateReload = false
+        val reloadStarted = CountDownLatch(1)
+        val reloadRelease = CompletableDeferred<Unit>()
+
+        val fakeApi = FakeExtensionManagement(
+            onExtension = {
+                if (gateReload) {
+                    reloadStarted.countDown()
+                    reloadRelease.await()
+                }
+                serverDetail
+            },
+            onSetAutoUpgrade = { _, auto ->
+                serverDetail = serverDetail.copy(
+                    extension = serverDetail.extension.copy(autoUpgrade = auto),
+                    config = buildJsonObject {
+                        put("sync_interval_minutes", 30)
+                        put("digest_mode", "compact")
+                        put("target_machines", JsonArray(emptyList()))
+                    },
+                    revision = "rev-3",
+                )
+                serverDetail
+            },
+            onSetConfigPreserving = { _, cfg, rev ->
+                synchronized(preserveCalls) { preserveCalls += (cfg to rev) }
+                if (failImmediateOnce) {
+                    failImmediateOnce = false
+                    throw IllegalStateException("server rejected machine toggle")
+                }
+                if (conflictImmediateOnce) {
+                    conflictImmediateOnce = false
+                    serverDetail = serverDetail.copy(
+                        config = buildJsonObject {
+                            put("sync_interval_minutes", 60)
+                            put("digest_mode", "compact")
+                            put("target_machines", JsonArray(emptyList()))
+                        },
+                        revision = "rev-4",
+                    )
+                    throw ExtensionSettingsMoved(
+                        "moved during immediate toggle",
+                        currentRevision = "rev-4",
+                        currentConfig = serverDetail.config,
+                    )
+                }
+                serverDetail = serverDetail.copy(config = cfg, revision = "rev-5")
+                serverDetail
+            },
+            onSetContribution = { _, _, _, en ->
+                val call = contribInvocation.incrementAndGet()
+                if (call == 1) {
+                    contrib1Started.countDown()
+                    try {
+                        contrib1Release.await()
+                    } finally {
+                        contrib1Exited.countDown()
+                    }
+                } else {
+                    contrib2Started.countDown()
+                    contrib2Release.await()
+                }
+                serverDetail.copy(
+                    contributions = serverDetail.contributions?.map { c ->
+                        if (c.id == "inbox") c.copy(enabled = en) else c
+                    },
+                )
+            },
+        )
+
+        val coordinator = SpatialExtensionsCoordinator(
+            hubStorageLock = lock,
+            state = state,
+            defaultScope = scope,
+            currentGenLocked = { hubGen.get() },
+            activeScopeLocked = { scope },
+            activeLiveConnectionLocked = { null },
+            activeDemoHubLocked = { null },
+            activeExtensionManagementLocked = { null },
+            apiProvider = { fakeApi },
+        )
+
+        try {
+            coordinator.openExtension("feishu-connector", expectedHubGen = 1L)
+            awaitCondition { state.value.extensions.selectedDetail?.revision == "rev-1" }
+
+            // 1. P1: Dirty manual refresh when server config/revision moved MUST rebase AND enter configConflict!
+            coordinator.updateDraftField(listOf("digest_mode"), JsonPrimitive("detailed"), expectedHubGen = 1L)
+            serverDetail = baseDetail.copy(
+                config = buildJsonObject {
+                    put("sync_interval_minutes", 45)
+                    put("digest_mode", "compact")
+                    put("target_machines", JsonArray(emptyList()))
+                },
+                revision = "rev-2",
+            )
+            coordinator.reloadSelectedExtension(expectedHubGen = 1L)
+            awaitCondition { !state.value.extensions.detailLoading && state.value.extensions.selectedDetail?.revision == "rev-2" }
+            assertEquals(JsonPrimitive(45), state.value.extensions.draftConfig["sync_interval_minutes"])
+            assertEquals(JsonPrimitive("detailed"), state.value.extensions.draftConfig["digest_mode"])
+            assertNotNull("Dirty refresh with remote divergence must enter configConflict", state.value.extensions.configConflict)
+            assertEquals("rev-2", state.value.extensions.configConflict!!.latestRevision)
+            assertEquals(SpatialExtensionNoticeKind.ConfigConflict, state.value.extensions.feedback?.noticeKind)
+
+            // Clear conflict and verify dirty non-config mutation (setAutoUpgrade) returning newer revision also enters configConflict.
+            coordinator.discardConflictDraftAndLoadLatest("feishu-connector", expectedHubGen = 1L)
+            awaitCondition { !state.value.extensions.detailLoading && state.value.extensions.configConflict == null }
+            coordinator.updateDraftField(listOf("digest_mode"), JsonPrimitive("detailed"), expectedHubGen = 1L)
+            coordinator.setAutoUpgrade("feishu-connector", auto = false, expectedHubGen = 1L)
+            awaitCondition { !state.value.extensions.mutatingExtension && state.value.extensions.selectedDetail?.revision == "rev-3" }
+            assertNotNull("Dirty non-config mutation with remote config divergence must enter configConflict", state.value.extensions.configConflict)
+            assertEquals(JsonPrimitive(30), state.value.extensions.draftConfig["sync_interval_minutes"])
+            assertEquals(JsonPrimitive("detailed"), state.value.extensions.draftConfig["digest_mode"])
+
+            // 2. P2: Machine-list toggle saves immediately via setConfigPreservingEntries, preserves unrelated dirty draft,
+            // rolls back ONLY target_machines on failure, and recovers cleanly from 409 ExtensionSettingsMoved!
+            coordinator.discardConflictDraftAndLoadLatest("feishu-connector", expectedHubGen = 1L)
+            awaitCondition { !state.value.extensions.detailLoading && state.value.extensions.configConflict == null }
+            coordinator.updateDraftField(listOf("digest_mode"), JsonPrimitive("detailed"), expectedHubGen = 1L)
+
+            // 2a. Failure rolls back target_machines only and preserves dirty digest_mode="detailed".
+            failImmediateOnce = true
+            val nextMachines = JsonArray(listOf(JsonPrimitive("mac-studio")))
+            coordinator.saveConfigFieldImmediately("feishu-connector", listOf("target_machines"), nextMachines, expectedHubGen = 1L)
+            awaitCondition { !state.value.extensions.savingConfig && state.value.extensions.feedback?.isError == true }
+            assertEquals(JsonArray(emptyList()), state.value.extensions.draftConfig["target_machines"])
+            assertEquals(JsonPrimitive("detailed"), state.value.extensions.draftConfig["digest_mode"])
+            // Wire payload sent ONLY server base ("compact") + toggled target_machines, NOT unsaved "detailed"!
+            val (failedPayload, _) = preserveCalls.last()
+            assertEquals(JsonPrimitive("compact"), failedPayload["digest_mode"])
+            assertEquals(nextMachines, failedPayload["target_machines"])
+
+            // 2b. 409 ExtensionSettingsMoved preserves immediatePath + value and rebases remote sync_interval_minutes=60.
+            conflictImmediateOnce = true
+            coordinator.saveConfigFieldImmediately("feishu-connector", listOf("target_machines"), nextMachines, expectedHubGen = 1L)
+            awaitCondition { !state.value.extensions.savingConfig && state.value.extensions.configConflict != null }
+            assertEquals(listOf("target_machines"), state.value.extensions.configConflict!!.immediatePath)
+            assertEquals("rev-4", state.value.extensions.configConflict!!.latestRevision)
+            assertEquals(JsonPrimitive(60), state.value.extensions.draftConfig["sync_interval_minutes"])
+            assertEquals(JsonPrimitive("detailed"), state.value.extensions.draftConfig["digest_mode"])
+            assertEquals(nextMachines, state.value.extensions.draftConfig["target_machines"])
+
+            // Confirming conflict applies immediate machine toggle at rev-4 and STILL keeps unrelated dirty digest_mode="detailed"!
+            coordinator.saveConfig("feishu-connector", expectedHubGen = 1L)
+            awaitCondition { !state.value.extensions.savingConfig && state.value.extensions.selectedDetail?.revision == "rev-5" }
+            assertNull(state.value.extensions.configConflict)
+            assertEquals(nextMachines, state.value.extensions.selectedDetail?.config?.get("target_machines"))
+            assertEquals(JsonPrimitive("compact"), state.value.extensions.selectedDetail?.config?.get("digest_mode"))
+            assertEquals(JsonPrimitive("detailed"), state.value.extensions.draftConfig["digest_mode"])
+
+            // 3. P2: Stale keyed mutation finally MUST NEVER clear a replacement op's busy key.
+            coordinator.setContribution("feishu-connector", "connectors", "inbox", enabled = false, expectedHubGen = 1L)
+            assertTrue(contrib1Started.await(2, TimeUnit.SECONDS))
+            synchronized(lock) { coordinator.clearLocked() }
+            // Reset busy key manually as hub teardown would, then start op #2 on the same key before releasing op #1.
+            state.value = state.value.copy(
+                extensions = state.value.extensions.copy(mutatingContributionKeys = emptySet()),
+            )
+            coordinator.setContribution("feishu-connector", "connectors", "inbox", enabled = false, expectedHubGen = 1L)
+            assertTrue(contrib2Started.await(2, TimeUnit.SECONDS))
+            assertTrue("connectors/inbox" in state.value.extensions.mutatingContributionKeys)
+            contrib1Release.complete(Unit)
+            assertTrue(contrib1Exited.await(2, TimeUnit.SECONDS))
+            synchronized(lock) {
+                assertTrue(
+                    "Stale op #1 finally must never clear op #2 busy key",
+                    "connectors/inbox" in state.value.extensions.mutatingContributionKeys,
+                )
+            }
+            contrib2Release.complete(Unit)
+            awaitCondition { state.value.extensions.mutatingContributionKeys.isEmpty() }
+
+            // 4. P2-4: Immediate field save cancelling an in-flight detail reload MUST clear detailLoading=false!
+            gateReload = true
+            coordinator.reloadSelectedExtension(expectedHubGen = 1L)
+            assertTrue(reloadStarted.await(2, TimeUnit.SECONDS))
+            assertTrue(state.value.extensions.detailLoading)
+            coordinator.saveConfigFieldImmediately(
+                "feishu-connector",
+                listOf("target_machines"),
+                JsonArray(emptyList()),
+                expectedHubGen = 1L,
+            )
+            assertFalse("Immediate save cancelling reload must clear detailLoading immediately", state.value.extensions.detailLoading)
+            awaitCondition { !state.value.extensions.savingConfig }
+            assertFalse(state.value.extensions.detailLoading)
+            gateReload = false
+        } finally {
+            reloadRelease.complete(Unit)
+            contrib1Release.complete(Unit)
+            contrib2Release.complete(Unit)
+            synchronized(lock) { coordinator.clearLocked() }
+            scope.cancel()
+        }
+    }
 }

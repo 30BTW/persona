@@ -477,9 +477,13 @@ internal class SpatialExtensionsCoordinator(
     private var globalAutoReadSeq: Long = 0L
     private var globalAutoWriteJob: Job? = null
     private var globalAutoWriteSeq: Long = 0L
+    private var keyedOpSeq: Long = 0L
     private val contributionJobs = mutableMapOf<String, Job>()
+    private val contributionSeqs = mutableMapOf<String, Long>()
     private val secretJobs = mutableMapOf<String, Job>()
+    private val secretSeqs = mutableMapOf<String, Long>()
     private val handoffJobs = mutableMapOf<String, Job>()
+    private val handoffSeqs = mutableMapOf<String, Long>()
 
     // Stateful in-memory overlay for Demo mode.
     private val demoDetailsById = mutableMapOf<String, ExtensionDetail>()
@@ -499,9 +503,10 @@ internal class SpatialExtensionsCoordinator(
     private fun cancelExtensionScopedJobsLocked() {
         detailJob?.cancel(); detailJob = null; detailSeq++
         writeJob?.cancel(); writeJob = null; writeSeq++
-        contributionJobs.values.forEach { it.cancel() }; contributionJobs.clear()
-        secretJobs.values.forEach { it.cancel() }; secretJobs.clear()
-        handoffJobs.values.forEach { it.cancel() }; handoffJobs.clear()
+        keyedOpSeq++
+        contributionJobs.values.forEach { it.cancel() }; contributionJobs.clear(); contributionSeqs.clear()
+        secretJobs.values.forEach { it.cancel() }; secretJobs.clear(); secretSeqs.clear()
+        handoffJobs.values.forEach { it.cancel() }; handoffJobs.clear(); handoffSeqs.clear()
     }
 
     private fun activeApiLocked(hubGen: Long): ExtensionManagement? {
@@ -834,31 +839,46 @@ internal class SpatialExtensionsCoordinator(
         }
 
         val job = scope.launch(Dispatchers.IO) {
-            val result = runCatching { api.extension(cleanId) }
-            val err = result.exceptionOrNull()
-            if (err is CancellationException) throw err
-            synchronized(hubStorageLock) {
-                if (
-                    currentGenLocked() != hubGen ||
-                    activeLiveConnectionLocked() !== connection ||
-                    detailSeq != seq ||
-                    state.value.extensions.selectedExtensionId != cleanId ||
-                    hasActiveExtensionMutationLocked()
-                ) {
-                    return@launch
+            try {
+                val result = runCatching { api.extension(cleanId) }
+                val err = result.exceptionOrNull()
+                if (err is CancellationException) throw err
+                synchronized(hubStorageLock) {
+                    if (
+                        currentGenLocked() != hubGen ||
+                        activeLiveConnectionLocked() !== connection ||
+                        detailSeq != seq ||
+                        state.value.extensions.selectedExtensionId != cleanId ||
+                        hasActiveExtensionMutationLocked()
+                    ) {
+                        return@launch
+                    }
+                    detailJob = null
+                    result.onSuccess { detail ->
+                        applyLoadedDetailLocked(cleanId, detail)
+                    }.onFailure { failure ->
+                        state.update { current ->
+                            if (current.extensions.selectedExtensionId != cleanId) return@update current
+                            current.copy(
+                                extensions = current.extensions.copy(
+                                    detailLoading = false,
+                                    detailError = SpatialExtensionsModel.redactError(failure, current.selectedLanguageTag),
+                                ),
+                            )
+                        }
+                    }
                 }
-                detailJob = null
-                result.onSuccess { detail ->
-                    applyLoadedDetailLocked(cleanId, detail)
-                }.onFailure { failure ->
-                    state.update { current ->
-                        if (current.extensions.selectedExtensionId != cleanId) return@update current
-                        current.copy(
-                            extensions = current.extensions.copy(
-                                detailLoading = false,
-                                detailError = SpatialExtensionsModel.redactError(failure, current.selectedLanguageTag),
-                            ),
-                        )
+            } finally {
+                synchronized(hubStorageLock) {
+                    if (
+                        currentGenLocked() == hubGen &&
+                        activeLiveConnectionLocked() === connection &&
+                        detailSeq == seq
+                    ) {
+                        detailJob = null
+                        if (state.value.extensions.detailLoading && state.value.extensions.selectedExtensionId == cleanId) {
+                            state.update { it.copy(extensions = it.extensions.copy(detailLoading = false)) }
+                        }
                     }
                 }
             }
@@ -969,6 +989,7 @@ internal class SpatialExtensionsCoordinator(
             state.update {
                 it.copy(
                     extensions = it.extensions.copy(
+                        detailLoading = false,
                         mutatingExtension = true,
                         pendingCascade = if (cascade || packConfirmed) null else it.extensions.pendingCascade,
                         feedback = null,
@@ -1150,7 +1171,7 @@ internal class SpatialExtensionsCoordinator(
             detailJob?.cancel(); detailJob = null; detailSeq++
             writeJob?.cancel()
             seq = ++writeSeq
-            state.update { it.copy(extensions = it.extensions.copy(mutatingExtension = true, feedback = null)) }
+            state.update { it.copy(extensions = it.extensions.copy(detailLoading = false, mutatingExtension = true, feedback = null)) }
         }
 
         if (isDemo) {
@@ -1239,6 +1260,7 @@ internal class SpatialExtensionsCoordinator(
         if (cleanId.isEmpty() || cleanPoint.isEmpty() || cleanContrib.isEmpty()) return
         val key = "$cleanPoint/$cleanContrib"
         val hubGen: Long
+        val opSeq: Long
         val connection: OkHttpHubConnection?
         val isDemo: Boolean
         val scope: CoroutineScope
@@ -1255,9 +1277,12 @@ internal class SpatialExtensionsCoordinator(
             scope = activeScopeLocked() ?: defaultScope
             api = if (isDemo) null else activeApiLocked(hubGen)
             detailJob?.cancel(); detailJob = null; detailSeq++
+            opSeq = ++keyedOpSeq
+            contributionSeqs[key] = opSeq
             state.update {
                 it.copy(
                     extensions = it.extensions.copy(
+                        detailLoading = false,
                         mutatingContributionKeys = it.extensions.mutatingContributionKeys + key,
                         feedback = null,
                     ),
@@ -1267,7 +1292,8 @@ internal class SpatialExtensionsCoordinator(
 
         if (isDemo) {
             synchronized(hubStorageLock) {
-                if (currentGenLocked() != hubGen || state.value.extensions.selectedExtensionId != cleanId) return
+                if (currentGenLocked() != hubGen || contributionSeqs[key] != opSeq || state.value.extensions.selectedExtensionId != cleanId) return
+                contributionSeqs.remove(key)
                 val detail = demoDetailForLocked(cleanId)
                 val updated = detail.copy(
                     contributions = detail.contributions?.map { c ->
@@ -1289,7 +1315,8 @@ internal class SpatialExtensionsCoordinator(
 
         if (api == null) {
             synchronized(hubStorageLock) {
-                if (currentGenLocked() == hubGen) {
+                if (currentGenLocked() == hubGen && contributionSeqs[key] == opSeq) {
+                    contributionSeqs.remove(key)
                     state.update {
                         it.copy(extensions = it.extensions.copy(mutatingContributionKeys = it.extensions.mutatingContributionKeys - key))
                     }
@@ -1304,8 +1331,9 @@ internal class SpatialExtensionsCoordinator(
                 val err = result.exceptionOrNull()
                 if (err is CancellationException) throw err
                 synchronized(hubStorageLock) {
-                    if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection) return@launch
+                    if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection || contributionSeqs[key] != opSeq) return@launch
                     contributionJobs.remove(key)
+                    contributionSeqs.remove(key)
                     result.onSuccess { updated ->
                         applyMutatedDetailLocked(
                             cleanId,
@@ -1333,8 +1361,9 @@ internal class SpatialExtensionsCoordinator(
                 }
             } finally {
                 synchronized(hubStorageLock) {
-                    if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection) {
+                    if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && contributionSeqs[key] == opSeq) {
                         contributionJobs.remove(key)
+                        contributionSeqs.remove(key)
                         if (key in state.value.extensions.mutatingContributionKeys) {
                             state.update {
                                 it.copy(
@@ -1349,7 +1378,7 @@ internal class SpatialExtensionsCoordinator(
             }
         }
         synchronized(hubStorageLock) {
-            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection) {
+            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && contributionSeqs[key] == opSeq) {
                 if (job.isActive) contributionJobs[key] = job
             } else {
                 job.cancel()
@@ -1460,6 +1489,7 @@ internal class SpatialExtensionsCoordinator(
             state.update {
                 it.copy(
                     extensions = it.extensions.copy(
+                        detailLoading = false,
                         savingConfig = true,
                         fieldErrors = emptyMap(),
                         feedback = null,
@@ -1506,6 +1536,7 @@ internal class SpatialExtensionsCoordinator(
             try {
                 // If recovering from a 409 conflict without a server snapshot, fetch fresh base & rebase first.
                 var effectiveDraft = draftSnapshot
+                var latestBaseConfig = conflictSnapshot?.latestConfig ?: detailSnapshot.config
                 var effectiveRevision = conflictSnapshot?.latestRevision ?: detailSnapshot.revision
                 if (conflictSnapshot != null && !conflictSnapshot.latestLoaded) {
                     val freshResult = runCatching { api.extension(cleanId) }
@@ -1536,6 +1567,7 @@ internal class SpatialExtensionsCoordinator(
                         fresh = fresh.config,
                         keepEmptyArrays = keepEmpty,
                     )
+                    latestBaseConfig = fresh.config
                     effectiveRevision = fresh.revision
                     synchronized(hubStorageLock) {
                         if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection || writeSeq != seq) return@launch
@@ -1550,6 +1582,8 @@ internal class SpatialExtensionsCoordinator(
                                         latestRevision = fresh.revision,
                                         latestConfig = fresh.config,
                                         latestLoaded = true,
+                                        immediatePath = conflictSnapshot.immediatePath,
+                                        immediateValue = conflictSnapshot.immediateValue,
                                     ),
                                 ),
                             )
@@ -1557,10 +1591,21 @@ internal class SpatialExtensionsCoordinator(
                     }
                 }
 
-                val payload = SpatialExtensionsModel.compact(effectiveDraft, keepEmpty)
+                val immediatePath = conflictSnapshot?.immediatePath
+                val payload = if (immediatePath != null) {
+                    SpatialExtensionsModel.compact(
+                        SpatialExtensionsModel.setAt(latestBaseConfig, immediatePath, conflictSnapshot.immediateValue),
+                        keepEmpty,
+                    )
+                } else {
+                    SpatialExtensionsModel.compact(effectiveDraft, keepEmpty)
+                }
                 val result = runCatching {
-                    if (preserveEntries) api.setConfigPreservingEntries(cleanId, payload, effectiveRevision)
-                    else api.setConfig(cleanId, payload, effectiveRevision)
+                    if (preserveEntries || immediatePath != null) {
+                        api.setConfigPreservingEntries(cleanId, payload, effectiveRevision)
+                    } else {
+                        api.setConfig(cleanId, payload, effectiveRevision)
+                    }
                 }
                 val err = result.exceptionOrNull()
                 if (err is CancellationException) throw err
@@ -1568,14 +1613,18 @@ internal class SpatialExtensionsCoordinator(
                     if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection || writeSeq != seq) return@launch
                     writeJob = null
                     result.onSuccess { updated ->
-                        applyMutatedDetailLocked(
-                            cleanId,
-                            updated,
-                            notice = SpatialExtensionNoticeKind.ConfigSaved,
-                            clearSaving = true,
-                            clearMutating = false,
-                            savedConfig = true,
-                        )
+                        if (immediatePath != null) {
+                            applyImmediateFieldSavedLocked(cleanId, immediatePath, updated, keepEmpty)
+                        } else {
+                            applyMutatedDetailLocked(
+                                cleanId,
+                                updated,
+                                notice = SpatialExtensionNoticeKind.ConfigSaved,
+                                clearSaving = true,
+                                clearMutating = false,
+                                savedConfig = true,
+                            )
+                        }
                     }.onFailure { failure ->
                         when (failure) {
                             is ExtensionConfigRejected -> {
@@ -1640,6 +1689,8 @@ internal class SpatialExtensionsCoordinator(
                                                 latestRevision = remoteRevision,
                                                 latestConfig = remoteConfig,
                                                 latestLoaded = latestLoaded,
+                                                immediatePath = immediatePath,
+                                                immediateValue = conflictSnapshot?.immediateValue,
                                             ),
                                             feedback = SpatialExtensionFeedback(
                                                 noticeKind = SpatialExtensionNoticeKind.ConfigConflict,
@@ -1685,6 +1736,285 @@ internal class SpatialExtensionsCoordinator(
         }
     }
 
+    /**
+     * Immediately persists a single machine-list switch change via `setConfigPreservingEntries`
+     * (`docs/extensions/extensions.md` machine-list immediate save), preserving any unrelated
+     * unsaved draft edits and rolling back only [path] if the server rejects the change.
+     */
+    fun saveConfigFieldImmediately(
+        id: String,
+        path: List<String>,
+        value: JsonElement?,
+        expectedHubGen: Long? = null,
+    ) {
+        val cleanId = id.trim()
+        if (cleanId.isEmpty() || path.isEmpty()) return
+        val dotted = SpatialExtensionsModel.fieldPath(path)
+        val hubGen: Long
+        val seq: Long
+        val connection: OkHttpHubConnection?
+        val isDemo: Boolean
+        val scope: CoroutineScope
+        val api: ExtensionManagement?
+        val detailSnapshot: ExtensionDetail
+        val conflictSnapshot: SpatialExtensionConfigConflict?
+        val rollbackValue: JsonElement?
+        synchronized(hubStorageLock) {
+            hubGen = currentGenLocked()
+            if (expectedHubGen != null && hubGen != expectedHubGen) return
+            val extState = state.value.extensions
+            if (extState.selectedExtensionId != cleanId) return
+            val detail = extState.selectedDetail ?: return
+            if (detail.readOnly || hasActiveExtensionMutationLocked()) return
+            detailSnapshot = detail
+            conflictSnapshot = extState.configConflict
+            rollbackValue = SpatialExtensionsModel.valueAt(extState.draftConfig, path)
+            connection = activeLiveConnectionLocked()
+            isDemo = isDemoLocked()
+            scope = activeScopeLocked() ?: defaultScope
+            api = if (isDemo) null else activeApiLocked(hubGen)
+            detailJob?.cancel(); detailJob = null; detailSeq++
+            writeJob?.cancel()
+            seq = ++writeSeq
+            state.update { current ->
+                current.copy(
+                    extensions = current.extensions.copy(
+                        detailLoading = false,
+                        draftConfig = SpatialExtensionsModel.setAt(current.extensions.draftConfig, path, value),
+                        fieldErrors = current.extensions.fieldErrors - dotted,
+                        savingConfig = true,
+                        feedback = null,
+                    ),
+                )
+            }
+        }
+
+        val keepEmpty = SpatialExtensionsModel.keepEmptyArrayFields(detailSnapshot.form)
+
+        if (isDemo) {
+            synchronized(hubStorageLock) {
+                if (currentGenLocked() != hubGen || writeSeq != seq || state.value.extensions.selectedExtensionId != cleanId) return
+                val detail = demoDetailForLocked(cleanId)
+                val nextServerConfig = SpatialExtensionsModel.compact(
+                    SpatialExtensionsModel.setAt(detail.config, path, value),
+                    keepEmpty,
+                )
+                val updated = detail.copy(
+                    config = nextServerConfig,
+                    revision = "demo-rev-$cleanId-${demoRevCounter++}",
+                )
+                demoDetailsById[cleanId] = updated
+                applyImmediateFieldSavedLocked(cleanId, path, updated, keepEmpty)
+            }
+            return
+        }
+
+        if (api == null) {
+            synchronized(hubStorageLock) {
+                if (currentGenLocked() == hubGen && writeSeq == seq) {
+                    state.update { current ->
+                        current.copy(
+                            extensions = current.extensions.copy(
+                                draftConfig = SpatialExtensionsModel.setAt(current.extensions.draftConfig, path, rollbackValue),
+                                savingConfig = false,
+                            ),
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        val job = scope.launch(Dispatchers.IO) {
+            try {
+                var savedBase = conflictSnapshot?.latestConfig ?: detailSnapshot.config
+                var expectedRevision = conflictSnapshot?.latestRevision ?: detailSnapshot.revision
+                if (conflictSnapshot != null && !conflictSnapshot.latestLoaded) {
+                    val freshResult = runCatching { api.extension(cleanId) }
+                    val freshErr = freshResult.exceptionOrNull()
+                    if (freshErr is CancellationException) throw freshErr
+                    val fresh = freshResult.getOrElse { failure ->
+                        synchronized(hubStorageLock) {
+                            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && writeSeq == seq) {
+                                writeJob = null
+                                state.update { current ->
+                                    current.copy(
+                                        extensions = current.extensions.copy(
+                                            draftConfig = SpatialExtensionsModel.setAt(current.extensions.draftConfig, path, rollbackValue),
+                                            savingConfig = false,
+                                            feedback = SpatialExtensionFeedback(
+                                                detail = SpatialExtensionsModel.redactError(failure, current.selectedLanguageTag),
+                                                isError = true,
+                                            ),
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                        return@launch
+                    }
+                    savedBase = fresh.config
+                    expectedRevision = fresh.revision
+                }
+
+                val payload = SpatialExtensionsModel.compact(
+                    SpatialExtensionsModel.setAt(savedBase, path, value),
+                    keepEmpty,
+                )
+                val result = runCatching { api.setConfigPreservingEntries(cleanId, payload, expectedRevision) }
+                val err = result.exceptionOrNull()
+                if (err is CancellationException) throw err
+                synchronized(hubStorageLock) {
+                    if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection || writeSeq != seq) return@launch
+                    writeJob = null
+                    result.onSuccess { updated ->
+                        applyImmediateFieldSavedLocked(cleanId, path, updated, keepEmpty)
+                    }.onFailure { failure ->
+                        if (failure is ExtensionSettingsMoved) {
+                            val remoteConfig = failure.currentConfig
+                            val remoteRevision = failure.currentRevision
+                            val latestLoaded = remoteConfig != null && remoteRevision != null
+                            state.update { current ->
+                                val prevDetail = current.extensions.selectedDetail ?: detailSnapshot
+                                val nextDetail = if (remoteConfig != null) {
+                                    prevDetail.copy(
+                                        config = remoteConfig,
+                                        revision = remoteRevision ?: prevDetail.revision,
+                                    )
+                                } else {
+                                    prevDetail
+                                }
+                                val nextDraft = if (remoteConfig != null) {
+                                    val rebased = SpatialExtensionsModel.rebase(
+                                        base = prevDetail.config,
+                                        draft = current.extensions.draftConfig,
+                                        fresh = remoteConfig,
+                                        keepEmptyArrays = keepEmpty,
+                                    )
+                                    SpatialExtensionsModel.setAt(rebased, path, value)
+                                } else {
+                                    current.extensions.draftConfig
+                                }
+                                current.copy(
+                                    extensions = current.extensions.copy(
+                                        selectedDetail = nextDetail,
+                                        draftConfig = nextDraft,
+                                        numberInputs = if (remoteConfig != null) {
+                                            current.extensions.numberInputs.filterKeys { it in current.extensions.numberErrors }
+                                        } else {
+                                            current.extensions.numberInputs
+                                        },
+                                        savingConfig = false,
+                                        fieldErrors = emptyMap(),
+                                        configConflict = SpatialExtensionConfigConflict(
+                                            extensionId = cleanId,
+                                            latestRevision = remoteRevision,
+                                            latestConfig = remoteConfig,
+                                            latestLoaded = latestLoaded,
+                                            immediatePath = path,
+                                            immediateValue = value,
+                                        ),
+                                        feedback = SpatialExtensionFeedback(
+                                            noticeKind = SpatialExtensionNoticeKind.ConfigConflict,
+                                            isError = true,
+                                        ),
+                                    ),
+                                )
+                            }
+                        } else {
+                            val reason = SpatialExtensionsModel.redactError(failure, state.value.selectedLanguageTag)
+                            state.update { current ->
+                                current.copy(
+                                    extensions = current.extensions.copy(
+                                        draftConfig = SpatialExtensionsModel.setAt(current.extensions.draftConfig, path, rollbackValue),
+                                        savingConfig = false,
+                                        feedback = SpatialExtensionFeedback(detail = reason, isError = true),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            } finally {
+                synchronized(hubStorageLock) {
+                    if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && writeSeq == seq) {
+                        writeJob = null
+                        if (state.value.extensions.savingConfig) {
+                            state.update { current ->
+                                current.copy(
+                                    extensions = current.extensions.copy(
+                                        draftConfig = SpatialExtensionsModel.setAt(current.extensions.draftConfig, path, rollbackValue),
+                                        savingConfig = false,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        synchronized(hubStorageLock) {
+            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && writeSeq == seq) {
+                if (job.isActive) writeJob = job
+            } else {
+                job.cancel()
+            }
+        }
+    }
+
+    private fun applyImmediateFieldSavedLocked(
+        id: String,
+        path: List<String>,
+        updated: ExtensionDetail,
+        keepEmpty: Set<String>,
+    ) {
+        state.update { current ->
+            val updatedParity = updatedHubParity(current.hubParity, updated.extension)
+            if (current.extensions.selectedExtensionId != id) {
+                return@update current.copy(
+                    hubParity = updatedParity,
+                    extensions = current.extensions.copy(savingConfig = false),
+                )
+            }
+            val prev = current.extensions
+            val prevDetail = prev.selectedDetail
+            val confirmedAtPath = SpatialExtensionsModel.valueAt(updated.config, path)
+            val rebased = if (prevDetail != null) {
+                SpatialExtensionsModel.rebase(prevDetail.config, prev.draftConfig, updated.config, keepEmpty)
+            } else {
+                prev.draftConfig
+            }
+            val mergedDraft = SpatialExtensionsModel.setAt(rebased, path, confirmedAtPath)
+            val keepOtherEdits = SpatialExtensionsModel.compact(mergedDraft, keepEmpty) !=
+                SpatialExtensionsModel.compact(updated.config, keepEmpty) || prev.numberErrors.isNotEmpty()
+            val nextDraft = if (keepOtherEdits) mergedDraft else updated.config
+            val nextConflict = when {
+                prev.configConflict == null -> null
+                prev.configConflict.immediatePath != null -> null
+                keepOtherEdits -> prev.configConflict.copy(
+                    latestRevision = updated.revision,
+                    latestConfig = updated.config,
+                    latestLoaded = true,
+                )
+                else -> null
+            }
+            current.copy(
+                hubParity = updatedParity,
+                extensions = prev.copy(
+                    selectedDetail = updated,
+                    draftConfig = nextDraft,
+                    numberInputs = if (keepOtherEdits) prev.numberInputs else emptyMap(),
+                    numberErrors = if (keepOtherEdits) prev.numberErrors else emptyMap(),
+                    fieldErrors = emptyMap(),
+                    configConflict = nextConflict,
+                    savingConfig = false,
+                    configSaveEpoch = if (!keepOtherEdits) prev.configSaveEpoch + 1L else prev.configSaveEpoch,
+                    feedback = SpatialExtensionFeedback(noticeKind = SpatialExtensionNoticeKind.ConfigSaved),
+                ),
+            )
+        }
+    }
+
     /** Discards the unsaved draft after `409 settings_moved` and loads the latest server config cleanly. */
     fun discardConflictDraftAndLoadLatest(id: String, expectedHubGen: Long? = null) {
         val cleanId = id.trim()
@@ -1723,6 +2053,7 @@ internal class SpatialExtensionsCoordinator(
         val cleanValue = value.trim()
         if (cleanId.isEmpty() || cleanName.isEmpty() || cleanValue.isEmpty()) return
         val hubGen: Long
+        val opSeq: Long
         val connection: OkHttpHubConnection?
         val isDemo: Boolean
         val scope: CoroutineScope
@@ -1739,9 +2070,12 @@ internal class SpatialExtensionsCoordinator(
             scope = activeScopeLocked() ?: defaultScope
             api = if (isDemo) null else activeApiLocked(hubGen)
             detailJob?.cancel(); detailJob = null; detailSeq++
+            opSeq = ++keyedOpSeq
+            secretSeqs[cleanName] = opSeq
             state.update {
                 it.copy(
                     extensions = it.extensions.copy(
+                        detailLoading = false,
                         mutatingSecretNames = it.extensions.mutatingSecretNames + cleanName,
                         feedback = null,
                     ),
@@ -1751,7 +2085,8 @@ internal class SpatialExtensionsCoordinator(
 
         if (isDemo) {
             synchronized(hubStorageLock) {
-                if (currentGenLocked() != hubGen || state.value.extensions.selectedExtensionId != cleanId) return
+                if (currentGenLocked() != hubGen || secretSeqs[cleanName] != opSeq || state.value.extensions.selectedExtensionId != cleanId) return
+                secretSeqs.remove(cleanName)
                 val detail = demoDetailForLocked(cleanId)
                 val hintLast4 = if (isReference) null else cleanValue.takeLast(4).takeIf { cleanValue.length >= 4 }
                 val updatedSecrets = detail.secrets.map { s ->
@@ -1788,7 +2123,8 @@ internal class SpatialExtensionsCoordinator(
 
         if (api == null) {
             synchronized(hubStorageLock) {
-                if (currentGenLocked() == hubGen) {
+                if (currentGenLocked() == hubGen && secretSeqs[cleanName] == opSeq) {
+                    secretSeqs.remove(cleanName)
                     state.update {
                         it.copy(extensions = it.extensions.copy(mutatingSecretNames = it.extensions.mutatingSecretNames - cleanName))
                     }
@@ -1806,8 +2142,9 @@ internal class SpatialExtensionsCoordinator(
                 val err = result.exceptionOrNull()
                 if (err is CancellationException) throw err
                 synchronized(hubStorageLock) {
-                    if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection) return@launch
+                    if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection || secretSeqs[cleanName] != opSeq) return@launch
                     secretJobs.remove(cleanName)
+                    secretSeqs.remove(cleanName)
                     result.onSuccess { updated ->
                         applyMutatedDetailLocked(
                             cleanId,
@@ -1836,8 +2173,9 @@ internal class SpatialExtensionsCoordinator(
                 }
             } finally {
                 synchronized(hubStorageLock) {
-                    if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection) {
+                    if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && secretSeqs[cleanName] == opSeq) {
                         secretJobs.remove(cleanName)
+                        secretSeqs.remove(cleanName)
                         if (cleanName in state.value.extensions.mutatingSecretNames) {
                             state.update {
                                 it.copy(
@@ -1852,7 +2190,7 @@ internal class SpatialExtensionsCoordinator(
             }
         }
         synchronized(hubStorageLock) {
-            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection) {
+            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && secretSeqs[cleanName] == opSeq) {
                 if (job.isActive) secretJobs[cleanName] = job
             } else {
                 job.cancel()
@@ -1865,6 +2203,7 @@ internal class SpatialExtensionsCoordinator(
         val cleanName = name.trim()
         if (cleanId.isEmpty() || cleanName.isEmpty()) return
         val hubGen: Long
+        val opSeq: Long
         val connection: OkHttpHubConnection?
         val isDemo: Boolean
         val scope: CoroutineScope
@@ -1881,9 +2220,12 @@ internal class SpatialExtensionsCoordinator(
             scope = activeScopeLocked() ?: defaultScope
             api = if (isDemo) null else activeApiLocked(hubGen)
             detailJob?.cancel(); detailJob = null; detailSeq++
+            opSeq = ++keyedOpSeq
+            secretSeqs[cleanName] = opSeq
             state.update {
                 it.copy(
                     extensions = it.extensions.copy(
+                        detailLoading = false,
                         mutatingSecretNames = it.extensions.mutatingSecretNames + cleanName,
                         feedback = null,
                     ),
@@ -1893,7 +2235,8 @@ internal class SpatialExtensionsCoordinator(
 
         if (isDemo) {
             synchronized(hubStorageLock) {
-                if (currentGenLocked() != hubGen || state.value.extensions.selectedExtensionId != cleanId) return
+                if (currentGenLocked() != hubGen || secretSeqs[cleanName] != opSeq || state.value.extensions.selectedExtensionId != cleanId) return
+                secretSeqs.remove(cleanName)
                 val detail = demoDetailForLocked(cleanId)
                 val updatedSecrets = detail.secrets.map { s ->
                     if (s.name == cleanName) s.copy(set = false, hint = null, reference = null) else s
@@ -1920,7 +2263,8 @@ internal class SpatialExtensionsCoordinator(
 
         if (api == null) {
             synchronized(hubStorageLock) {
-                if (currentGenLocked() == hubGen) {
+                if (currentGenLocked() == hubGen && secretSeqs[cleanName] == opSeq) {
+                    secretSeqs.remove(cleanName)
                     state.update {
                         it.copy(extensions = it.extensions.copy(mutatingSecretNames = it.extensions.mutatingSecretNames - cleanName))
                     }
@@ -1935,8 +2279,9 @@ internal class SpatialExtensionsCoordinator(
                 val err = result.exceptionOrNull()
                 if (err is CancellationException) throw err
                 synchronized(hubStorageLock) {
-                    if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection) return@launch
+                    if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection || secretSeqs[cleanName] != opSeq) return@launch
                     secretJobs.remove(cleanName)
+                    secretSeqs.remove(cleanName)
                     result.onSuccess { updated ->
                         applyMutatedDetailLocked(
                             cleanId,
@@ -1962,8 +2307,9 @@ internal class SpatialExtensionsCoordinator(
                 }
             } finally {
                 synchronized(hubStorageLock) {
-                    if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection) {
+                    if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && secretSeqs[cleanName] == opSeq) {
                         secretJobs.remove(cleanName)
+                        secretSeqs.remove(cleanName)
                         if (cleanName in state.value.extensions.mutatingSecretNames) {
                             state.update {
                                 it.copy(
@@ -1978,7 +2324,7 @@ internal class SpatialExtensionsCoordinator(
             }
         }
         synchronized(hubStorageLock) {
-            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection) {
+            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && secretSeqs[cleanName] == opSeq) {
                 if (job.isActive) secretJobs[cleanName] = job
             } else {
                 job.cancel()
@@ -1993,6 +2339,7 @@ internal class SpatialExtensionsCoordinator(
         val cleanRule = ruleId.trim()
         if (cleanId.isEmpty() || cleanRule.isEmpty()) return
         val hubGen: Long
+        val opSeq: Long
         val connection: OkHttpHubConnection?
         val isDemo: Boolean
         val scope: CoroutineScope
@@ -2008,9 +2355,12 @@ internal class SpatialExtensionsCoordinator(
             scope = activeScopeLocked() ?: defaultScope
             api = if (isDemo) null else activeApiLocked(hubGen)
             detailJob?.cancel(); detailJob = null; detailSeq++
+            opSeq = ++keyedOpSeq
+            handoffSeqs[cleanRule] = opSeq
             state.update {
                 it.copy(
                     extensions = it.extensions.copy(
+                        detailLoading = false,
                         removingHandoffIds = it.extensions.removingHandoffIds + cleanRule,
                         feedback = null,
                     ),
@@ -2020,7 +2370,8 @@ internal class SpatialExtensionsCoordinator(
 
         if (isDemo) {
             synchronized(hubStorageLock) {
-                if (currentGenLocked() != hubGen || state.value.extensions.selectedExtensionId != cleanId) return
+                if (currentGenLocked() != hubGen || handoffSeqs[cleanRule] != opSeq || state.value.extensions.selectedExtensionId != cleanId) return
+                handoffSeqs.remove(cleanRule)
                 val detail = demoDetailForLocked(cleanId)
                 val updated = detail.copy(handoffRules = detail.handoffRules.filterNot { it.id == cleanRule })
                 demoDetailsById[cleanId] = updated
@@ -2038,7 +2389,8 @@ internal class SpatialExtensionsCoordinator(
 
         if (api == null) {
             synchronized(hubStorageLock) {
-                if (currentGenLocked() == hubGen) {
+                if (currentGenLocked() == hubGen && handoffSeqs[cleanRule] == opSeq) {
+                    handoffSeqs.remove(cleanRule)
                     state.update {
                         it.copy(extensions = it.extensions.copy(removingHandoffIds = it.extensions.removingHandoffIds - cleanRule))
                     }
@@ -2053,8 +2405,9 @@ internal class SpatialExtensionsCoordinator(
                 val err = result.exceptionOrNull()
                 if (err is CancellationException) throw err
                 synchronized(hubStorageLock) {
-                    if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection) return@launch
+                    if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection || handoffSeqs[cleanRule] != opSeq) return@launch
                     handoffJobs.remove(cleanRule)
+                    handoffSeqs.remove(cleanRule)
                     result.onSuccess { updated ->
                         applyMutatedDetailLocked(
                             cleanId,
@@ -2082,8 +2435,9 @@ internal class SpatialExtensionsCoordinator(
                 }
             } finally {
                 synchronized(hubStorageLock) {
-                    if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection) {
+                    if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && handoffSeqs[cleanRule] == opSeq) {
                         handoffJobs.remove(cleanRule)
+                        handoffSeqs.remove(cleanRule)
                         if (cleanRule in state.value.extensions.removingHandoffIds) {
                             state.update {
                                 it.copy(
@@ -2098,7 +2452,7 @@ internal class SpatialExtensionsCoordinator(
             }
         }
         synchronized(hubStorageLock) {
-            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection) {
+            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && handoffSeqs[cleanRule] == opSeq) {
                 if (job.isActive) handoffJobs[cleanRule] = job
             } else {
                 job.cancel()
@@ -2119,17 +2473,38 @@ internal class SpatialExtensionsCoordinator(
             val wasDirty = SpatialExtensionsModel.isDirty(prevDetail, prev.draftConfig, prev.numberErrors)
             val followServer = prevDetail == null || (!wasDirty && prev.configConflict == null)
             val keepEmpty = SpatialExtensionsModel.keepEmptyArrayFields(detail.form)
+            val remoteDiverged = !followServer && hasRemoteConfigDiverged(prevDetail, detail, keepEmpty)
+            val shouldRebase = !followServer && (prev.configConflict != null || remoteDiverged)
             val nextDraft = when {
                 followServer -> detail.config
-                prev.configConflict != null ->
-                    SpatialExtensionsModel.rebase(prevDetail.config, prev.draftConfig, detail.config, keepEmpty)
+                shouldRebase -> SpatialExtensionsModel.rebase(prevDetail.config, prev.draftConfig, detail.config, keepEmpty)
                 else -> prev.draftConfig
             }
-            val nextConflict = prev.configConflict?.copy(
-                latestRevision = detail.revision,
-                latestConfig = detail.config,
-                latestLoaded = true,
-            )
+            val nextConflict = when {
+                followServer -> null
+                prev.configConflict != null -> prev.configConflict.copy(
+                    latestRevision = detail.revision,
+                    latestConfig = detail.config,
+                    latestLoaded = true,
+                )
+                remoteDiverged -> SpatialExtensionConfigConflict(
+                    extensionId = id,
+                    latestRevision = detail.revision,
+                    latestConfig = detail.config,
+                    latestLoaded = true,
+                )
+                else -> null
+            }
+            val nextNumberInputs = when {
+                followServer -> emptyMap()
+                shouldRebase -> prev.numberInputs.filterKeys { it in prev.numberErrors }
+                else -> prev.numberInputs
+            }
+            val nextFeedback = if (remoteDiverged && prev.configConflict == null) {
+                SpatialExtensionFeedback(noticeKind = SpatialExtensionNoticeKind.ConfigConflict, isError = true)
+            } else {
+                prev.feedback
+            }
             current.copy(
                 hubParity = updatedParity,
                 extensions = prev.copy(
@@ -2137,9 +2512,10 @@ internal class SpatialExtensionsCoordinator(
                     detailLoading = false,
                     detailError = null,
                     draftConfig = nextDraft,
-                    numberInputs = if (followServer) emptyMap() else prev.numberInputs,
+                    numberInputs = nextNumberInputs,
                     numberErrors = if (followServer) emptyMap() else prev.numberErrors,
                     configConflict = nextConflict,
+                    feedback = nextFeedback,
                 ),
             )
         }
@@ -2182,10 +2558,11 @@ internal class SpatialExtensionsCoordinator(
             val wasDirty = SpatialExtensionsModel.isDirty(prevDetail, prev.draftConfig, prev.numberErrors)
             val followServer = savedConfig || (!wasDirty && prev.configConflict == null)
             val keepEmpty = SpatialExtensionsModel.keepEmptyArrayFields(detail.form)
+            val remoteDiverged = !followServer && prevDetail != null && hasRemoteConfigDiverged(prevDetail, detail, keepEmpty)
+            val shouldRebase = !followServer && prevDetail != null && (prev.configConflict != null || remoteDiverged)
             val nextDraft = when {
                 followServer -> detail.config
-                prev.configConflict != null && prevDetail != null ->
-                    SpatialExtensionsModel.rebase(prevDetail.config, prev.draftConfig, detail.config, keepEmpty)
+                shouldRebase -> SpatialExtensionsModel.rebase(prevDetail.config, prev.draftConfig, detail.config, keepEmpty)
                 else -> prev.draftConfig
             }
             val nextConflict = when {
@@ -2195,7 +2572,18 @@ internal class SpatialExtensionsCoordinator(
                     latestConfig = detail.config,
                     latestLoaded = true,
                 )
+                remoteDiverged -> SpatialExtensionConfigConflict(
+                    extensionId = id,
+                    latestRevision = detail.revision,
+                    latestConfig = detail.config,
+                    latestLoaded = true,
+                )
                 else -> null
+            }
+            val nextNumberInputs = when {
+                followServer -> emptyMap()
+                shouldRebase -> prev.numberInputs.filterKeys { it in prev.numberErrors }
+                else -> prev.numberInputs
             }
             current.copy(
                 hubParity = updatedParity,
@@ -2204,7 +2592,7 @@ internal class SpatialExtensionsCoordinator(
                     detailLoading = false,
                     detailError = null,
                     draftConfig = nextDraft,
-                    numberInputs = if (followServer) emptyMap() else prev.numberInputs,
+                    numberInputs = nextNumberInputs,
                     numberErrors = if (followServer) emptyMap() else prev.numberErrors,
                     fieldErrors = if (savedConfig) emptyMap() else prev.fieldErrors,
                     configConflict = nextConflict,
@@ -2222,6 +2610,17 @@ internal class SpatialExtensionsCoordinator(
         }
     }
 
+    private fun hasRemoteConfigDiverged(
+        previous: ExtensionDetail,
+        incoming: ExtensionDetail,
+        keepEmpty: Set<String>,
+    ): Boolean {
+        val prevCompact = SpatialExtensionsModel.compact(previous.config, keepEmpty)
+        val nextCompact = SpatialExtensionsModel.compact(incoming.config, keepEmpty)
+        if (prevCompact != nextCompact) return true
+        return previous.revision != null && incoming.revision != null && previous.revision != incoming.revision
+    }
+
     private fun updatedHubParity(parity: HubParitySnapshot, updated: HubExtension): HubParitySnapshot {
         if (updated.id.isBlank() || parity.extensions.none { it.id == updated.id }) return parity
         return parity.copy(extensions = parity.extensions.map { if (it.id == updated.id) updated else it })
@@ -2232,11 +2631,21 @@ internal class SpatialExtensionsCoordinator(
         state.update { current -> current.copy(hubParity = updatedHubParity(current.hubParity, updated)) }
     }
 
-    private fun demoDetailForLocked(id: String): ExtensionDetail =
-        demoDetailsById.getOrPut(id) {
-            val fromList = state.value.hubParity.extensions.firstOrNull { it.id == id }
-            SpatialExtensionsModel.demoDetail(id, fromList)
-        }
+    private fun demoDetailForLocked(id: String): ExtensionDetail {
+        val fromList = state.value.hubParity.extensions.firstOrNull { it.id == id }
+        val base = demoDetailsById.getOrPut(id) { SpatialExtensionsModel.demoDetail(id, fromList) }
+        if (fromList == null) return base
+        val synced = base.copy(
+            extension = base.extension.copy(
+                version = fromList.version ?: base.extension.version,
+                upgrade = fromList.upgrade,
+                status = fromList.status.ifBlank { base.extension.status },
+                enabled = fromList.enabled ?: base.extension.enabled,
+            ),
+        )
+        demoDetailsById[id] = synced
+        return synced
+    }
 
     private fun isRouteUnsupported(err: Throwable): Boolean {
         if (err is UnsupportedOperationException) return true
