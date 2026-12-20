@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.Constraints
 import persona.core.contracts.PlanRolePipelineSpec
 import persona.core.contracts.PlanTask
 import persona.core.contracts.TaskPlan
+import persona.core.contracts.generated.RolePipelineStageKind
 import persona.core.designsystem.JButton
 import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
@@ -266,14 +267,16 @@ internal fun planPipelineSummary(spec: PlanRolePipelineSpec?): String {
     if (spec?.enabled != true) return ""
     val parts = if (spec.stages.isNotEmpty()) {
         spec.stages.mapNotNull { stage ->
-            when (stage.kind?.trim()?.lowercase()) {
-                "investigate" -> stringResource(R.string.chat_plan_pipeline_kind_investigate)
-                "design" -> stringResource(R.string.chat_plan_pipeline_kind_design)
-                "implement" -> stringResource(R.string.chat_plan_pipeline_kind_implement)
-                "verify" -> stringResource(R.string.chat_plan_pipeline_kind_verify)
-                "review" -> stringResource(R.string.chat_plan_pipeline_kind_review)
-                "custom" -> stringResource(R.string.chat_plan_pipeline_kind_custom)
-                else -> stage.role?.trim()?.takeIf(String::isNotEmpty)
+            when (val kind = stage.kind) {
+                RolePipelineStageKind.Investigate -> stringResource(R.string.chat_plan_pipeline_kind_investigate)
+                RolePipelineStageKind.Design -> stringResource(R.string.chat_plan_pipeline_kind_design)
+                RolePipelineStageKind.Implement -> stringResource(R.string.chat_plan_pipeline_kind_implement)
+                RolePipelineStageKind.Verify -> stringResource(R.string.chat_plan_pipeline_kind_verify)
+                RolePipelineStageKind.Review -> stringResource(R.string.chat_plan_pipeline_kind_review)
+                RolePipelineStageKind.Custom -> stringResource(R.string.chat_plan_pipeline_kind_custom)
+                is RolePipelineStageKind.Unknown -> stage.role?.raw?.trim()?.takeIf(String::isNotEmpty)
+                    ?: kind.raw.trim().takeIf(String::isNotEmpty)
+                null -> stage.role?.raw?.trim()?.takeIf(String::isNotEmpty)
             }
         }
     } else {

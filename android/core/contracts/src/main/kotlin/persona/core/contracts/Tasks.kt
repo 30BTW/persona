@@ -17,6 +17,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
+import persona.core.contracts.generated.CollaborationRoleSlug
+import persona.core.contracts.generated.RolePipelineStageKind
 import persona.core.contracts.generated.TodoDecisionOption
 import persona.core.contracts.generated.TodoCounts
 import persona.core.contracts.generated.TodoBoardProjection
@@ -110,8 +112,8 @@ data class PlanTask(
 
 @Serializable
 data class PlanRolePipelineStage(
-    val kind: String? = null,
-    val role: String? = null,
+    val kind: RolePipelineStageKind? = null,
+    val role: CollaborationRoleSlug? = null,
 )
 
 @Serializable

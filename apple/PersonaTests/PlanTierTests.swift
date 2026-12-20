@@ -25,9 +25,16 @@ struct PlanTierTests {
 
         let piped = try task(#","role_pipeline":{"enabled":true,"stages":[{"kind":"investigate","role":"@codeinsight"},{"kind":"implement","role":"@dev"},{"kind":"review","role":"@review"}]}"#)
         #expect(piped.rolePipeline?.enabled == true)
+        #expect(piped.rolePipeline?.stages?.map(\.kind) == [.investigate, .implement, .review])
+        #expect(piped.rolePipeline?.stages?.map(\.role) == [CollaborationRoleSlug("@codeinsight"), CollaborationRoleSlug("@dev"), CollaborationRoleSlug("@review")])
         let summary = piped.rolePipeline?.summaryText ?? ""
         #expect(summary.contains(" › "))
         #expect(summary.components(separatedBy: " › ").count == 3)
+
+        let unknown = try task(#","role_pipeline":{"enabled":true,"stages":[{"kind":"future_stage","role":"@scout"}]}"#)
+        #expect(unknown.rolePipeline?.stages?.first?.kind == .unknown("future_stage"))
+        #expect(unknown.rolePipeline?.stages?.first?.role == CollaborationRoleSlug("@scout"))
+        #expect(unknown.rolePipeline?.summaryText == "@scout")
 
         let encoded = try JSONEncoder().encode(piped)
         let encodedText = String(data: encoded, encoding: .utf8) ?? ""

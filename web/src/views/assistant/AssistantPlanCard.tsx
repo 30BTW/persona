@@ -49,6 +49,7 @@ import { lazyPage } from "../../lib/lazy-page";
 import { TaskWorkspaceEditor, TaskWorkspaceLine } from "./TaskWorkspace";
 import { PlanPermissionNotice, PlanTaskPermissionNote, usePlanPermissionPreview } from "./PlanPermissionPreview";
 import type { RolePipelinePlanSpec } from "../../lib/role-pipeline";
+import { parseRolePipelineStageKind, type RolePipelineStageKind } from "../../lib/task-core-wire";
 
 // The plan's brief and editor remain separate intent-loaded chunks inside this on-demand card implementation.
 const PlanBrief = lazy(() => import("./TaskBrief").then((m) => ({ default: m.PlanBrief })));
@@ -57,7 +58,14 @@ const SecondOpinionPanel = lazy(() => import("./SecondOpinionPanel"));
 
 const EMPTY_TODOS: Todo[] = [];
 
-const PIPELINE_KIND_KEYS = new Set(["investigate", "implement", "review", "design", "verify", "custom"]);
+const PIPELINE_KIND_LABEL_KEYS: Record<RolePipelineStageKind, "role-pipeline.kind_investigate" | "role-pipeline.kind_design" | "role-pipeline.kind_implement" | "role-pipeline.kind_verify" | "role-pipeline.kind_review" | "role-pipeline.kind_custom"> = {
+  investigate: "role-pipeline.kind_investigate",
+  design: "role-pipeline.kind_design",
+  implement: "role-pipeline.kind_implement",
+  verify: "role-pipeline.kind_verify",
+  review: "role-pipeline.kind_review",
+  custom: "role-pipeline.kind_custom",
+};
 
 /** Read-only one-line stage summary shown on a plan task when the assistant chose a role pipeline. */
 export function planPipelineSummary(spec?: RolePipelinePlanSpec): string {
@@ -65,8 +73,12 @@ export function planPipelineSummary(spec?: RolePipelinePlanSpec): string {
   if (spec.stages?.length) {
     return spec.stages
       .map((stage) => {
-        const kind = stage.kind?.trim().toLowerCase() ?? "";
-        if (kind && PIPELINE_KIND_KEYS.has(kind)) return t(`role-pipeline.kind_${kind}` as "role-pipeline.kind_investigate");
+        const rawKind = stage.kind?.trim().toLowerCase() ?? "";
+        if (rawKind) {
+          const parsed = parseRolePipelineStageKind(rawKind);
+          if (typeof parsed === "string") return t(PIPELINE_KIND_LABEL_KEYS[parsed]);
+          return stage.role?.trim() || parsed.unknown;
+        }
         return stage.role?.trim() || "";
       })
       .filter(Boolean)

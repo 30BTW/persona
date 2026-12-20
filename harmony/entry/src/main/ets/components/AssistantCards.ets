@@ -38,6 +38,7 @@ import { AssistantViewCard } from './AssistantViewCard';
 import { AssistantBriefCard } from './AssistantBriefCard';
 import { CardDetailsFormat, CardDetailsSheet } from './CardDetailsSheet';
 import { CardLinksView } from './CardLinksView';
+import { parseRolePipelineStageKind } from '../models/TaskCoreWire';
 import { Disclosure, DisclosureChevron } from './Disclosure';
 import { VerifyDrawerSheet } from './VerifyDrawerSheet';
 import {
@@ -1847,11 +1848,19 @@ export struct AssistantCards {
       const parts: string[] = [];
       for (let i = 0; i < stages.length; i++) {
         const s = stages[i];
-        const kind = Wire.text(s, 'kind').trim().toLowerCase();
-        if (['investigate', 'design', 'implement', 'verify', 'review', 'custom'].includes(kind)) {
-          parts.push(tr('workflow_kind_' + kind));
-        } else if (Wire.text(s, 'role').trim()) {
-          parts.push(Wire.text(s, 'role').trim());
+        const rawKind = Wire.text(s, 'kind').trim().toLowerCase();
+        const role = Wire.text(s, 'role').trim();
+        if (rawKind) {
+          const parsed = parseRolePipelineStageKind(rawKind);
+          if (typeof parsed === 'string') {
+            parts.push(tr('workflow_kind_' + parsed));
+          } else if (role) {
+            parts.push(role);
+          } else if (parsed.unknown) {
+            parts.push(parsed.unknown);
+          }
+        } else if (role) {
+          parts.push(role);
         }
       }
       if (parts.length > 0) return parts.join(' › ');

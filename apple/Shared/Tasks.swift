@@ -201,8 +201,8 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
     /// Read-only role pipeline spec proposed by the assistant (#35771).
     nonisolated struct RolePipelineSpec: Decodable, Hashable, Sendable {
         nonisolated struct Stage: Decodable, Hashable, Sendable {
-            var kind: String?
-            var role: String?
+            var kind: RolePipelineStageKind?
+            var role: CollaborationRoleSlug?
         }
         var enabled: Bool
         var stages: [Stage]?
@@ -211,15 +211,20 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
             guard enabled else { return "" }
             if let stages, !stages.isEmpty {
                 let parts = stages.compactMap { stage -> String? in
-                    switch stage.kind?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-                    case "investigate": return String(localized: "Investigate")
-                    case "design": return String(localized: "Design")
-                    case "implement": return String(localized: "Implement")
-                    case "verify": return String(localized: "Verify")
-                    case "review": return String(localized: "Review")
-                    case "custom": return String(localized: "Custom")
-                    default:
-                        let r = stage.role?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    switch stage.kind {
+                    case .investigate: return String(localized: "Investigate")
+                    case .design: return String(localized: "Design")
+                    case .implement: return String(localized: "Implement")
+                    case .verify: return String(localized: "Verify")
+                    case .review: return String(localized: "Review")
+                    case .custom: return String(localized: "Custom")
+                    case .unknown(let raw):
+                        let role = stage.role?.rawValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        if !role.isEmpty { return role }
+                        let fallback = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return fallback.isEmpty ? nil : fallback
+                    case nil:
+                        let r = stage.role?.rawValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                         return r.isEmpty ? nil : r
                     }
                 }
