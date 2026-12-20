@@ -286,8 +286,10 @@ def change_problems(before, after, merged_defaults=None):
                         f"{PATH}: {region} {scope}: a {TIER_HIGH} scope budget cannot be removed (#36134)")
                 continue
             if old_limit is None or new_limit is None:
-                # A scope newly added to an existing high-density row has the same zero-free-slot rule as a new row.
-                if (old_limit is None and new_limit is not None and old.tier == TIER_HIGH
+                # A scope newly added to a row that is high-density in the proposed tier has the same
+                # zero-free-slot rule as a new row. Keying off the target tier also covers a
+                # low->high promotion that adds a previously missing scope in the same change (#36134 P2).
+                if (old_limit is None and new_limit is not None and new.tier == TIER_HIGH
                         and merged_defaults is not None):
                     count = totals.get((region, scope), 0)
                     if new_limit > count:

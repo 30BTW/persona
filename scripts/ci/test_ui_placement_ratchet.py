@@ -1201,6 +1201,34 @@ class RegionBudgetTests(unittest.TestCase):
         low = self._row(self.LOW_REGION, budgets.TIER_LOW, {"web:compact": 2})
         self.assertEqual(problems([low], {}), [])
 
+    def test_promoting_low_density_to_high_holds_a_new_scope_to_zero_headroom(self):
+        # P2 follow-up (#36134): promoting a standalone-low-density row to core-high-density and adding a scope that
+        # was missing in the base in the same change must apply the zero-free-slot rule under the TARGET high tier,
+        # not only when the row was already high-density in the base.
+        region = self.LOW_REGION
+        base = self._table([self._row(region, budgets.TIER_LOW, {"web:compact": 1})])
+        regular_one = {_k(region, "core/workspace-new-tab", "web", "regular"): _d("pinned")}
+
+        def diff(regular_limit, defaults):
+            candidate = self._table([self._row(
+                region, budgets.TIER_HIGH, {"web:compact": 1, "web:regular": regular_limit})])
+            return budgets.change_problems(base, candidate, defaults)
+
+        # A new scope declared at exactly the merged pinned count has zero free slots and passes.
+        self.assertEqual(diff(1, regular_one), [])
+        # A positive limit with no merged pin, or above the merged count, reserves headroom and is blocked.
+        for limit, defaults in ((1, {}), (2, regular_one)):
+            with self.subTest(limit=limit, count=len(defaults)):
+                found = diff(limit, defaults)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("zero free slots", found[0])
+                self.assertIn("web:regular", found[0])
+                self.assertIn(f"pinned_budget {limit}", found[0])
+        # A row that stays low-density still keeps its bounded growth freedom for a newly added scope.
+        low_candidate = self._table([self._row(
+            region, budgets.TIER_LOW, {"web:compact": 1, "web:regular": 2})])
+        self.assertEqual(budgets.change_problems(base, low_candidate, {}), [])
+
     def test_zero_headroom_and_coverage_together_force_an_exact_count(self):
         region = "core/new.exact"
         before = self._table([])

@@ -87,16 +87,18 @@ UI_GUARDS = {
     "scripts/operations/pr_watch_verify.py", "scripts/operations/pr_watch_review.py",
     ".github/workflows/ui-governance.yml", ".claude/skills/pr-review-merge-loop/SKILL.md",
     "spec/ui-governance/slots.json", "spec/ui-governance/page-exemptions.json",
-    # Step 3a (#36134) disconnects the approved-defaults runtime but keeps the path guarded and the file present so
-    # the frozen merge-base checker stays green; Step 3b deletes the file and retires this literal together with the
-    # RETIRED_GUARD_PATHS mechanism once the 3a checker is the trusted base.
+    # Step 3a (#36134) disconnected the approved-defaults runtime while keeping the path guarded and the file present
+    # so the frozen merge-base checker stayed green. Step 3b deletes the file but keeps this literal: the base checker
+    # that GitHub runs for 3b is still the 3a checker, which enforces the full base set. The literal is removed only
+    # in the immediate Step 3c cleanup once the 3b checker (whose narrowing rule subtracts RETIRED_GUARD_PATHS) is the
+    # trusted base.
     "spec/ui-governance/approved-defaults.json",
     "spec/ui-governance/parent-gates.json", "spec/ui-governance/region-budgets.json",
 }
-# Forward-only retirement mechanism for #36134 Step 3b. The two transitional paths are still present and disconnected
-# in Step 3a, but naming them here lets the checker that lands in 3a recognize their exact one-time deletion in the
-# follow-up instead of reporting a guard/config removal. It exempts only these two exact paths and narrows nothing else;
-# the missing-check and integrity loops both consult it.
+# Forward-only retirement mechanism for #36134 Step 3b. It names exactly the two transitional paths so the checker
+# that landed in 3a recognizes their one-time physical deletion instead of reporting a guard/config removal. Step 3b
+# keeps this set (and the UI_GUARDS literal above) so the frozen 3a base checker stays green; the narrowing protected
+# set and the missing/integrity loops consult it. Step 3c removes this set, the literal and these exemptions.
 RETIRED_GUARD_PATHS = frozenset({
     "spec/ui-governance/approved-defaults.json",
     "scripts/ci/ui_governance/approvals.py",
@@ -850,10 +852,13 @@ def ui_placement_failures(change, *, migrating=False):
             for line in budgets.changes(base_budget_rows, candidate_budget_rows):
                 print("Core UI Governance: " + line)
         # Retired guard files are deleted in this change and have no head content to validate; the missing-check
-        # above already exempts them as the sanctioned one-time removal.
+        # above already exempts them as the sanctioned one-time removal. The protected set passed to the narrowing
+        # rule excludes the same retired paths so the follow-up that drops their UI_GUARDS literals is not rejected
+        # as "cannot narrow UI_GUARDS" (#36134 P2).
         active_guards = guards - RETIRED_GUARD_PATHS
+        protected_guards = UI_GUARDS - RETIRED_GUARD_PATHS
         failures = [error for path in sorted(active_guards)
-                    for error in integrity.failures(path, config[path], UI_GUARDS)]
+                    for error in integrity.failures(path, config[path], protected_guards)]
         before = placement.parse_baseline(original[baseline])
         allowed = placement.parse_baseline(config[baseline])
         failures.extend(placement.baseline_raises(before, allowed))

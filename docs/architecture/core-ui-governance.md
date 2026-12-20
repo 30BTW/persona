@@ -302,30 +302,36 @@ budget counts entries whose projected default is `pinned`; `hidden` and `more` a
   parent gates and region pinned budgets are the complete objective default-visibility model.
 - **Retiring the frozen whitelist.** Its last grandfathered row is now represented by a parent gate
   (`core/shell.side-workspace` → `feature:side_workspace`) and a budget (`web:compact`/`web:regular` = 1). The
-  transitional table is removed in two merge-base-safe steps, documented under [Approved defaults](#approved-defaults).
+  transitional table was disconnected and physically removed in merge-base-safe steps, documented under
+  [Approved defaults](#approved-defaults).
 
 ### Approved defaults
 
-The transitional owner-approval whitelist (`spec/ui-governance/approved-defaults.json` together with
-[`approvals.py`](../../scripts/ci/ui_governance/approvals.py)) was the first exception mechanism, before parent gates
-and region pinned budgets existed. Its sole remaining row, `core/shell.side-workspace-new-tab` (#35887), is now fully
+The transitional owner-approval whitelist — the `approved-defaults.json` table in `spec/ui-governance/` together
+with the `approvals.py` parser in `scripts/ci/ui_governance/` — was the first exception mechanism, before parent gates
+and region pinned budgets existed. Its sole remaining row, `core/shell.side-workspace-new-tab` (#35887), is fully
 expressed by the parent gate `core/shell.side-workspace -> feature:side_workspace` and the
-`web:compact`/`web:regular = 1` budget, so the whitelist authorizes nothing once its runtime reads are disconnected.
+`web:compact`/`web:regular = 1` budget, so the whitelist authorized nothing once its runtime reads were disconnected.
+Both files are now physically deleted; Parent gates and Region pinned budgets are the complete default-visibility
+model.
 
-Its retirement follows the same "mechanism first, data deletion later" order used for the slot `retirements` ledger,
+The retirement follows the same "mechanism first, data deletion later" order used for the slot `retirements` ledger,
 because the UI governance workflow runs the **frozen first-parent checker**, which the PR under review cannot change:
 
-- **Step 3a (this change):** every runtime read and branch for `approved-defaults.json` / `approvals.py` is removed from
-  `policy.py`, `gates.py`, `web_host_guard.py` and `changed_ratchets.py`; no head rule imports or consults the whitelist.
-  The two files are **temporarily retained** byte-identical, and the `approved-defaults.json` literal stays in
-  `UI_GUARDS`, so the frozen base-parent checker still sees its guards and its protection list is not narrowed
-  (`cannot narrow UI_GUARDS`). The head checker also lands a narrow `RETIRED_GUARD_PATHS` set naming exactly these two
-  paths, consulted by the missing-guard and integrity loops. The retained `approvals.py` module still documents this
-  section name in its module docstring, which is why this heading stays until that module is deleted.
-- **Step 3b (immediate follow-up once 3a is the trusted base):** delete the two files and remove this section. The base
-  checker for that PR is the 3a checker, which already recognizes the exact deletion through `RETIRED_GUARD_PATHS`, so
-  the removal is green without an override; the temporary retirement set and guard literal are then cleaned up and
-  #36134 closes. Until 3b lands, the retained files are inert historical data and authorize nothing.
+- **Step 3a (merged):** every runtime read and branch for the whitelist was removed from `policy.py`, `gates.py`,
+  `web_host_guard.py` and `changed_ratchets.py`; the files and the `approved-defaults.json` guard literal were kept
+  byte-identical so the frozen base checker stayed green, and `RETIRED_GUARD_PATHS` was introduced to recognize the
+  exact one-time deletion.
+- **Step 3b (this change):** the two files are physically deleted. The missing-guard and integrity loops exempt the
+  exact `RETIRED_GUARD_PATHS` removal, and the narrowing protected set is `UI_GUARDS - RETIRED_GUARD_PATHS`. The
+  `UI_GUARDS` literal and the `RETIRED_GUARD_PATHS` set are deliberately retained in this step because the base checker
+  GitHub runs for 3b is still the 3a checker, which enforces the full base guard set; dropping the literal in the same
+  PR would be rejected as `cannot narrow UI_GUARDS`. This step also closes two review gaps: a low-density row promoted
+  to high-density that adds a scope missing in the base is now held to zero headroom under the **target** high tier,
+  and the integrity protected set excludes the retired paths.
+- **Step 3c (immediate minimal follow-up once 3b is the trusted base):** remove the retained `UI_GUARDS` literal, the
+  `RETIRED_GUARD_PATHS` set and their exemptions. The 3b checker already subtracts the retired paths from the
+  protected set, so the literal removal is green; #36134 closes there.
 
 ### Apple system hosts
 
@@ -544,9 +550,10 @@ manifests, the parent-gates manifest and the region pinned-budget manifest, clas
 readers, ratchet helper, CI and merge entry points, review guidance, verifier and workflow. Guard edits trigger trusted
 placement parity. The
 manifests also have dedicated checks for slot losses, host moves and page eligibility. Deleting, blanking or
-redirecting a guard fails. The two frozen-whitelist paths are the sole, narrowly enumerated exception: Step 3a
-disconnects them and adds `RETIRED_GUARD_PATHS` ahead of their Step 3b deletion (see
-[Disconnecting the frozen whitelist](#region-pinned-budgets)).
+redirecting a guard fails. The two retired whitelist paths are the sole, narrowly enumerated exception: Step 3a
+disconnected them and introduced `RETIRED_GUARD_PATHS`, and Step 3b deleted the files while exempting that exact
+removal in both the missing-guard check and the integrity protected set (see
+[Approved defaults](#approved-defaults)).
 The [integrity checks](../../scripts/ci/ui_governance/integrity.py) reject a smaller protection list,
 missing enforcement calls and lost runner steps. These structural checks cannot prove arbitrary code
 equivalent. Core owners review the behavior of the proposed checker and each new page audit.
