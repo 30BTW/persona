@@ -76,7 +76,7 @@ func TestSOTAWakeOnSourcesMatchDefault(t *testing.T) {
 			out.WriteString(tool.Description + "\n" + schema.String() + "\n")
 		}
 	}
-	const path = "testdata/mcp_sota_wake_on.golden"
+	const path = "testdata/mcp_compact_wake_on.golden"
 	if os.Getenv("UPDATE_GOLDEN") == "1" {
 		if err := os.WriteFile(path, []byte(out.String()), 0644); err != nil {
 			t.Fatal(err)
