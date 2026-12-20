@@ -1,6 +1,10 @@
-package node
+package larkgate
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/nwverse/persona/server/internal/node/larkgateport"
+)
 
 // Read-only commands are classified without executing them. The positive cases cover command names used as data,
 // document/Wiki reads with output formatting, and literal wrappers. The negative cases pin the fail-closed boundary.
@@ -76,7 +80,7 @@ func TestSedScriptAndInlineArgsFailClosed(t *testing.T) {
 		{"1,25p", true},
 		{"s/[/]/x/e;#/", false},
 	} {
-		if got := inboxSedScriptReadsOnly(tc.code); got != tc.want {
+		if got := larkgateport.SedScriptReadsOnly(tc.code); got != tc.want {
 			t.Errorf("inboxSedScriptReadsOnly(%q) = %v, want %v", tc.code, got, tc.want)
 		}
 	}

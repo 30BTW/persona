@@ -1,4 +1,4 @@
-package node
+package larkgate
 
 import "testing"
 

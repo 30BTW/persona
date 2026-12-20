@@ -1,4 +1,4 @@
-package node
+package larkgate
 
 import (
 	"reflect"
@@ -266,8 +266,7 @@ func TestMessagePreviewConfigDisabledSkipsPreviewWithoutChangingVerdict(t *testi
 	if p := larkMessagePreviewForCalls(cfgOff, v.Calls, nil); p != nil {
 		t.Fatalf("disabled preview returned %+v, want nil", p)
 	}
-	var n Node
-	if p := n.larkMessagePreviewForVerdict(t.Context(), cfgOff, v); p != nil {
+	if p := LarkMessagePreviewForCalls(cfgOff, v.Calls, nil); p != nil {
 		t.Fatalf("disabled verdict preview returned %+v, want nil", p)
 	}
 	if got := larkCallOutwardWrite(nil, v.Calls[0]); !got {
