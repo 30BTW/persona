@@ -811,8 +811,9 @@ func (s *Service) supervisePlanTask(ctx context.Context, id, supervisor string, 
 		} else if s.supervisionRoleOf(ctx, supervisor).IsLeader() || s.liveSideSupervisor(ctx, supervisor) {
 			v.SupervisorSource = "plan"
 		}
-		if t.MultiIssueReport && v.Investigation == nil {
-			v.Investigation = &investigationFindings{}
+		if t.MultiIssueReport {
+			v.Investigation = cmp.Or(v.Investigation, &investigationFindings{})
+			v.Investigation.Required = true
 		}
 		if t.Continues == "" {
 			v.Supervisor, v.DoneWhen, v.ExpectMinutes = supervisor, cleanDoneWhen(t.DoneWhen), t.ExpectMinutes

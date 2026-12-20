@@ -259,25 +259,27 @@ func TestUnreportedInvestigation(t *testing.T) {
 		confirmed     uint64
 		round         int
 		stale         bool
+		required      bool
 		reportedAt    time.Time
 		workerMachine string
 		workerSession string
 		itemCount     int
 		want          bool
 	}{
-		{"all_zero", 0, 0, 0, false, time.Time{}, "", "", 0, true},
-		{"version_nonzero", 1, 0, 0, false, time.Time{}, "", "", 0, false},
-		{"confirmed_nonzero", 0, 1, 0, false, time.Time{}, "", "", 0, false},
-		{"round_nonzero", 0, 0, 1, false, time.Time{}, "", "", 0, false},
-		{"stale_true", 0, 0, 0, true, time.Time{}, "", "", 0, false},
-		{"reported_at_nonzero", 0, 0, 0, false, now, "", "", 0, false},
-		{"worker_machine_set", 0, 0, 0, false, time.Time{}, "box", "", 0, false},
-		{"worker_session_set", 0, 0, 0, false, time.Time{}, "", "s1", 0, false},
-		{"items_present", 0, 0, 0, false, time.Time{}, "", "", 1, false},
+		{"all_zero", 0, 0, 0, false, false, time.Time{}, "", "", 0, true},
+		{"version_nonzero", 1, 0, 0, false, false, time.Time{}, "", "", 0, false},
+		{"confirmed_nonzero", 0, 1, 0, false, false, time.Time{}, "", "", 0, false},
+		{"round_nonzero", 0, 0, 1, false, false, time.Time{}, "", "", 0, false},
+		{"stale_true", 0, 0, 0, true, false, time.Time{}, "", "", 0, false},
+		{"required_true", 0, 0, 0, false, true, time.Time{}, "", "", 0, false},
+		{"reported_at_nonzero", 0, 0, 0, false, false, now, "", "", 0, false},
+		{"worker_machine_set", 0, 0, 0, false, false, time.Time{}, "box", "", 0, false},
+		{"worker_session_set", 0, 0, 0, false, false, time.Time{}, "", "s1", 0, false},
+		{"items_present", 0, 0, 0, false, false, time.Time{}, "", "", 1, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := UnreportedInvestigation(tc.version, tc.confirmed, tc.round, tc.stale, tc.reportedAt, tc.workerMachine, tc.workerSession, tc.itemCount)
+			got := UnreportedInvestigation(tc.version, tc.confirmed, tc.round, tc.stale, tc.required, tc.reportedAt, tc.workerMachine, tc.workerSession, tc.itemCount)
 			if got != tc.want {
 				t.Fatalf("UnreportedInvestigation(%s) = %t, want %t", tc.name, got, tc.want)
 			}

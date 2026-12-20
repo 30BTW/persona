@@ -52,13 +52,15 @@ type recordedFinding struct {
 	OwnerAbandonments map[string]db.TodoDecisionRow `json:"owner_abandoned_follow_ups,omitempty"`
 }
 
-// A nil report is the ordinary single-scope flow. Version zero means the task was
-// planned as an investigation but the worker has not declared its findings yet.
+// A nil report is the ordinary single-scope flow. Version zero with Required=true
+// means the task was opted into investigation reports and the worker has not declared
+// its findings yet.
 type investigationFindings struct {
 	Version    uint64                  `json:"version"`
 	Confirmed  uint64                  `json:"confirmed,omitempty"`
 	Round      int                     `json:"round"`
 	Stale      bool                    `json:"stale,omitempty"`
+	Required   bool                    `json:"required,omitempty"`
 	ReportedAt time.Time               `json:"reported_at,omitzero"`
 	Worker     SessionRef              `json:"worker,omitzero"`
 	Items      []recordedFinding       `json:"items"`
@@ -137,7 +139,7 @@ func (s *Service) recordInvestigationFindings(ctx context.Context, t Todo, worke
 		return true
 	}, func(v *Supervision) bool {
 		if v.Investigation == nil && readonly {
-			v.Investigation = &investigationFindings{}
+			v.Investigation = &investigationFindings{Required: true}
 		}
 		if v.Investigation == nil {
 			if len(in) == 0 {
@@ -190,7 +192,7 @@ func (s *Service) recordInvestigationFindings(ctx context.Context, t Todo, worke
 	return version, blocked
 }
 func (r *investigationFindings) unreportedEmpty() bool {
-	return r == nil || closeoutgate.UnreportedInvestigation(r.Version, r.Confirmed, r.Round, r.Stale, r.ReportedAt, r.Worker.MachineID, r.Worker.SessionID, len(r.Items))
+	return r == nil || closeoutgate.UnreportedInvestigation(r.Version, r.Confirmed, r.Round, r.Stale, r.Required, r.ReportedAt, r.Worker.MachineID, r.Worker.SessionID, len(r.Items))
 }
 func (r *investigationFindings) review(t Todo, v *Supervision, in findingReview, allowStale bool) error {
 	if r.unreportedEmpty() {
@@ -369,17 +371,10 @@ func (s *Service) investigationWorkerGone(ctx context.Context, t Todo) ([]TodoAg
 	return active, true
 }
 func (t Todo) hasStaleInvestigationReport() bool {
-	if t.DoneAt != nil || t.Supervision == nil {
-		return false
-	}
-	r := t.Supervision.Investigation
-	return r != nil && r.Version > 0 && r.Stale
+	return t.DoneAt == nil && t.Supervision != nil && t.Supervision.Investigation != nil && t.Supervision.Investigation.Version > 0 && t.Supervision.Investigation.Stale
 }
 func (s *Service) checkStaleInvestigationCancelWorkers(ctx context.Context, t Todo) ([]TodoAgent, bool) {
-	if t.DoneAt != nil || t.Supervision == nil || t.Supervision.Investigation.unreportedEmpty() {
-		return nil, false
-	}
-	if t.hasStaleInvestigationReport() || t.Supervision.Investigation.current(t, t.Supervision) {
+	if t.DoneAt != nil || t.Supervision == nil || t.Supervision.Investigation.unreportedEmpty() || t.hasStaleInvestigationReport() || t.Supervision.Investigation.current(t, t.Supervision) {
 		return nil, false
 	}
 	return s.investigationWorkerGone(ctx, t)
@@ -546,7 +541,7 @@ func (s *Service) investigationTransitionError(ctx context.Context, t Todo, v *S
 	return s.investigationTransitionErrorWithProbe(ctx, t, v, park, nil, false)
 }
 func (s *Service) investigationTransitionErrorWithProbe(ctx context.Context, t Todo, v *Supervision, park *ParkEvidence, checked []TodoAgent, workersGone bool) error {
-	if v == nil || v.Investigation == nil || park == nil && v.Investigation.unreportedEmpty() {
+	if v == nil || v.Investigation.unreportedEmpty() {
 		return nil
 	}
 	r := v.Investigation

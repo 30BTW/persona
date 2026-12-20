@@ -1504,7 +1504,7 @@ func followUpDecisionPiece(s *Service, ctx context.Context, self string, child T
 	for _, parentID := range taskapp.LinkedParentIDs(child.PartOf, child.After) {
 		parent, ok := s.todoNow(parentID)
 		if taskapp.FollowUpDecisionPieceAllowed(ok, parent.DoneAt != nil,
-			parent.Supervision != nil && parent.Supervision.Investigation != nil, parent.Supervision != nil,
+			parent.Supervision != nil && !parent.Supervision.Investigation.unreportedEmpty(), parent.Supervision != nil,
 			ok && s.canReviewLedger(ctx, self, parent, parent.Supervision), false, false, parentID != child.ID) {
 			return true
 		}
@@ -1513,7 +1513,7 @@ func followUpDecisionPiece(s *Service, ctx context.Context, self string, child T
 }
 
 func (t Todo) requireMatterReport(readonly bool) error {
-	return gate.RequireReport(readonly && t.Supervision != nil, false, t.Supervision != nil && t.Supervision.Investigation != nil)
+	return gate.RequireReport(readonly && t.Supervision != nil, false, t.Supervision != nil && !t.Supervision.Investigation.unreportedEmpty())
 }
 
 // acceptMatterStep runs under both writers. The two last siblings cannot

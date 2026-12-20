@@ -124,14 +124,16 @@ func NewReviewFacts(present, current, confirmed bool, supervisor string) ReviewF
 }
 
 // UnreportedInvestigation reports whether an investigation_findings payload is
-// an empty legacy/unreported placeholder (no version, confirmation, round,
-// stale marker, report timestamp, reporting worker, or finding items).
-// Closeout-rejection bookkeeping alone does not constitute a findings report.
-func UnreportedInvestigation(version, confirmed uint64, round int, stale bool, reportedAt time.Time, workerMachine, workerSession string, itemCount int) bool {
+// an empty legacy placeholder without an active opt-in or report (no version,
+// confirmation, round, stale or required marker, report timestamp, reporting
+// worker, or finding items). Closeout-rejection bookkeeping alone does not
+// constitute a findings report.
+func UnreportedInvestigation(version, confirmed uint64, round int, stale, required bool, reportedAt time.Time, workerMachine, workerSession string, itemCount int) bool {
 	return version == 0 &&
 		confirmed == 0 &&
 		round == 0 &&
 		!stale &&
+		!required &&
 		reportedAt.IsZero() &&
 		workerMachine == "" &&
 		workerSession == "" &&
