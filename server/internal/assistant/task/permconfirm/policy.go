@@ -463,10 +463,26 @@ func (e *planPermissionConflict) Error() string {
 	return i18n.ErrEnglish("assistant-tasks.review_permissions").Error()
 }
 
+func samePreviewSlice(a, b []assistantwire.TaskPermissionPreview) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		pa, pb := a[i], b[i]
+		if len(pa.AllowedModes) == 0 && len(pb.AllowedModes) == 0 {
+			pa.AllowedModes, pb.AllowedModes = nil, nil
+		}
+		if !reflect.DeepEqual(pa, pb) {
+			return false
+		}
+	}
+	return true
+}
+
 // CheckConfirmedReview refuses a plan start whose submitted preview drifted from the fresh review
 // or still has blocked rows when startReadyOnly is false or nothing is ready.
 func CheckConfirmedReview(submitted, fresh []assistantwire.TaskPermissionPreview, readyCount, blockedCount int, startReadyOnly bool) error {
-	if !reflect.DeepEqual(submitted, fresh) || blockedCount > 0 && (!startReadyOnly || readyCount == 0) {
+	if !samePreviewSlice(submitted, fresh) || blockedCount > 0 && (!startReadyOnly || readyCount == 0) {
 		return &planPermissionConflict{review: assistantwire.PlanPermissionReview{
 			Permissions: fresh, ReadyCount: readyCount, BlockedCount: blockedCount,
 		}}
