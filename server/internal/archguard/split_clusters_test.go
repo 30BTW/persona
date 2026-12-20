@@ -909,13 +909,17 @@ var movedClusters = []struct {
 	// that left without one.
 	{"assistant", "assistant/cardanswer", nil, []string{"answeredItems", "questionAnswers", "countAnswered", "fitAnswered",
 		"answeredTextMax", "answeredTotalMax", "answeredItemsMax"}},
-	// Quick capture (#7891, #13502): taking a capture in and the list, the loop that sorts, tags and files the
-	// captures, its push and the briefing's lines, a component whose accessor, Host adapter and forwarders are in the
-	// root's capture_sort.go, which stays as its side. So the prefixes are the two files that left whole, by their full
-	// names, which neither capture_sort.go nor the root's captures_test.go matches (the check does not read tests). The
-	// row lists the top-level names that left the root, all three files' (the package keeps them unexported); the root
-	// keeps captureWork as an alias of the package's Work, and the rest were Service methods, which the check does not
-	// read.
+	// Quick capture (#7891, #13502), moved in two steps under tracking #35361. It first left the root whole for
+	// assistant/captures, then PR-C3 split that package: the Core READ plane (the GET list projection and
+	// BriefLines) stays in assistant/captures, while the WRITE route and the sort/tag/file/push loop moved on into
+	// the optional built-in module modules/captures behind internal/captureshost. The root's capture_sort.go stays as
+	// the thin seam wiring and the captureSeam adapter and declares none of the locked names. The prefixes are the
+	// two files that first left the root whole, by their full names, which capture_sort.go and the root's
+	// captures_test.go do not match (the check does not read tests). The row lists the top-level names that left the
+	// root across the move (the read names stay unexported in assistant/captures, the write-engine names now live in
+	// modules/captures); the rest were Service methods, which the check does not read. No second row locks the
+	// assistant/captures -> modules/captures hop: the two packages share the Host/Track/New names across import paths,
+	// and that split is held by the layer/import and module-classification guards instead.
 	{"assistant", "assistant/captures", []string{"captures.go", "capture_brief.go"}, []string{"captureStore",
 		"captureTextMax", "captureURLMax", "captureBodyMax", "captureListMax", "captureClientID", "captureSources",
 		"captureKinds", "captureStatuses", "captureStrings", "captureCats", "wireCapture", "captureNoteMax",
