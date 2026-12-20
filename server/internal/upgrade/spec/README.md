@@ -134,10 +134,10 @@ therefore runs four independent gates.
 trust TLC's verdict) and computes the reverse reachability fixed point seeded
 from the safe terminals `run ∈ {end, hold}`:
 
-- **2252 / 2252** states reach a safe terminal without another crash;
-- safe terminals = **287**; no-exit states = **0**; stuck states = **0**.
+- **2427 / 2427** states reach a safe terminal without another crash;
+- safe terminals = **299**; no-exit states = **0**; stuck states = **0**.
 
-It also independently BFS-computes a shortest path to each of nine probe
+It also independently BFS-computes a shortest path to each of eleven probe
 targets, replays TLC's own counterexample witness over the parsed graph, and
 requires the witness to land on the target **and** be BFS-minimal:
 
@@ -152,14 +152,17 @@ requires the witness to land on the target **and** be BFS-minimal:
 | `FivePointCleanup` | five-action rollback cleanup → `end` | 6 | replay, minimal |
 | `PartialFence` | Pair `count=1` → `commit_unknown` → `hold` | 12 | replay, minimal |
 | `MismatchHold` | evidence mismatch → `hold` | 7 | replay, minimal |
+| `BackupResume` | quiesced + durable backup, crash-reset `work` → boot resume point | 10 | replay, minimal |
+| `MigrateResume` | Pair `count=1` + may_commit, crash-reset `work` → prefix resume | 12 | replay, minimal |
 
 ### Gate 3 — ablation (the B3 gate has teeth)
 
 `cfg/ablate_b3.cfg` sets `StrictReceipt = FALSE`, i.e. the pre-B3 reconciler.
 TLC **must fail** and does: it reaches `run = "stuck"` via
 `Reserve → Prepare → Claim → RetireRollback → Crash → ReopenStuck`
-(416 generated / 213 distinct). The same trajectory is recoverable under the
-strict config, which Gate 2 covers for the whole graph.
+(416 generated / 214 distinct before the counterexample stops the run). The same
+trajectory is recoverable under the strict config, which Gate 2 covers for the
+whole graph.
 
 ### Gate 4 — orthogonal single-line mutant kill matrix
 
@@ -173,15 +176,19 @@ invariant. Result:
 | Mutant | Perturbation | Killed invariant(s) | FP gate |
 | --- | --- | --- | --- |
 | M1 | allow `RenameWatch` after `committed` (B1) | `I7_ClaimBeforeWatch` only | 24 no-exit |
-| M2 | `Confirm` clears the marker while still committed (B2) | `I7_CommittedMarker` only | 382 no-exit |
-| M3 | force `ReopenStuck` despite strict receipt (B3) | `I5_NoStuck` only | 240 stuck |
+| M2 | `Confirm` clears the marker while still committed (B2) | `I7_CommittedMarker` only | 407 no-exit |
+| M3 | force `ReopenStuck` despite strict receipt (B3) | `I5_NoStuck` only | 264 stuck |
 | M4 | commit with `count < Last` | `I3_AllTracksBeforeCommit` only | — |
 | M5 | cross the fence without the paired backup | `I1_BackupBeforeGen` only | — |
-| M6 | `Unclaim` ignores a committed `.watch` artifact (B2) | none | **fixed point killed** (452 no-exit) |
+| M6 | `Unclaim` ignores a committed `.watch` artifact (B2) | none | **fixed point killed** (485 no-exit) |
+| M7 | route a pre-fence `quiesced` crash state into `hold` | `I5_RecoveryExit` only | — |
 
-M1–M5 each kill precisely one safety invariant; M6 is an invariant-silent
-mutation that the reverse fixed-point gate catches. The matrix script exits 0
-only when the actual kill sets equal the declared expectations.
+M1–M5 and M7 each kill precisely one safety invariant; M6 is an invariant-silent
+mutation that the reverse fixed-point gate catches. M7 is the anti-vacuity
+witness for the corrected `I5_RecoveryExit` hold branch: before the precedence
+fix the hold conjunct was nested inside the `run = "end"` implication and was
+vacuous, so no mutation could be caught there. The matrix script exits 0 only
+when the actual kill sets equal the declared expectations.
 
 ## Trace refinement
 
@@ -217,13 +224,28 @@ action delta must cross a legal edge; unobserved fields are wildcards. A
 from `Init`) because that fixture constructs its durable precondition through
 the real API rather than replaying the prefix.
 
+A single `.jsonl` output is an **append stream**: several scenarios, or repeated
+runs of one scenario, are concatenated and every recorder restarts its own
+`seq` at 0. The validator splits such a file at each `scenario` change or new
+`seq == 0` boundary and validates every segment independently, rejecting a
+non-contiguous `seq` run or a mixed-scenario segment as interleaving/tampering.
+The `.watch` marker is refined into source-qualified `watchReserved` /
+`watchReady` / `watchApplied` / `watchConfirm` values so `Unclaim` restores the
+exact preemption marker (a reserved pre-watch marker stays `reserved`; the drill
+asserts the real `pending.json` keeps `controlled_ready = false`). The trace
+projection still records the filesystem token `"watch"`, which matches any of
+those graph nodes.
+
 The checked-in [`traces/`](traces/) corpus has **17 files / 33 checkpoints**
 from real runs (4 full from-`Init` paths plus the Postgres/seed fragments). The
 suite additionally regenerates the five DB-free traces from current Go code.
 Both sets validate as `INSIDE`. The `--tamper-selftest` mutates genuine traces
 (illegal first action, skipped transition, receipt downgrade, forged
 committed+watch+up state, forged stuck terminal, unknown action) and asserts
-every illegal step is rejected immediately.
+every illegal step is rejected immediately. The same self-test builds
+multi-scenario and same-scenario repeated-append files, asserts they split into
+two valid streams, and asserts an empty file, a `seq` gap, fine-grained
+interleaving and a tampered second segment are all rejected.
 
 ## Running it
 

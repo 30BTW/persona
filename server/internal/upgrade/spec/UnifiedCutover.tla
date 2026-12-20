@@ -65,6 +65,25 @@ Members == CASE site = "Hub"   -> {"H"}
            [] site = "Solo"   -> {"M"}
 Last    == Cardinality(Members)
 
+\* A `.watch` claim renames the live pending marker but preserves its file
+\* content (update/watch.go:68 os.Rename; Unclaim at :104 renames it straight
+\* back without touching ControlledReady). The claim therefore remembers the
+\* preemption source so Unclaim restores the exact marker instead of collapsing
+\* every source to "ready". These four values carry only the source marker; they
+\* add no variable and no unbounded state.
+WatchMarkers == {"watchReserved", "watchReady", "watchApplied", "watchConfirm"}
+IsWatch(m) == m \in WatchMarkers
+WatchOf(m) ==
+  IF m = "reserved" THEN "watchReserved"
+  ELSE IF m = "applied" THEN "watchApplied"
+  ELSE IF m = "confirm" THEN "watchConfirm"
+  ELSE "watchReady"
+WatchSource(m) ==
+  IF m = "watchReserved" THEN "reserved"
+  ELSE IF m = "watchApplied" THEN "applied"
+  ELSE IF m = "watchConfirm" THEN "confirm"
+  ELSE "ready"
+
 \* Commit-fence phases forbid an automatic program rollback once crossed
 \* (upgrade/install_state.go:103 preFencePhases; rollbackVerdict :181-189).
 FencePhases == {"may_commit", "committed", "commit_unknown", "recovery_blocked"}
@@ -82,7 +101,8 @@ TypeOK ==
   /\ site \in {"Hub", "Pair", "Solo"}
   /\ phase \in {"none", "prepared", "quiesced", "rolling_back", "may_commit",
                 "committed", "commit_unknown", "recovery_blocked", "resolved"}
-  /\ marker \in {"absent", "reserved", "ready", "applied", "watch", "confirm",
+  /\ marker \in {"absent", "reserved", "ready", "applied", "confirm",
+                 "watchReserved", "watchReady", "watchApplied", "watchConfirm",
                  "prev", "noted", "notedReady"}
   /\ image \in {"old", "partial", "new"}
   /\ oldW \subseteq AllTracks /\ newW \subseteq AllTracks
@@ -242,7 +262,7 @@ Claim ==
 RenameWatch ==
   /\ run \in {"up", "off"} /\ phase = "rolling_back"
   /\ marker \in {"ready", "applied", "reserved"}
-  /\ marker' = "watch"
+  /\ marker' = WatchOf(marker)
   /\ UNCHANGED <<site, phase, image, oldW, newW, work, backup, decisions, count,
                  run, guardPrev, receipt, evidence, crashes>>
 
@@ -285,8 +305,9 @@ RetireRollback ==
 \* hub_edge.go Save rolled-back). This is the "noted" crash point.
 NoteRolledBack ==
   /\ run \in {"up", "off"} /\ phase = "resolved" /\ receipt = "rollback"
-  /\ marker \in {"watch", "prev", "reserved", "ready"}
-  /\ marker' = IF marker \in {"prev", "reserved"} THEN "noted" ELSE "notedReady"
+  /\ marker \in WatchMarkers \cup {"prev", "reserved", "ready"}
+  /\ marker' = IF marker \in {"prev", "reserved", "watchReserved"} THEN "noted"
+               ELSE "notedReady"
   /\ UNCHANGED <<site, phase, image, oldW, newW, work, backup, decisions, count,
                  run, guardPrev, receipt, evidence, crashes>>
 
@@ -346,9 +367,32 @@ Crash ==
 \* selfupdate.go:358 Unclaim moved ahead of the Committed branch). This models
 \* pending.json.watch -> pending.json for every phase, including committed.
 Unclaim ==
-  /\ run = "off" /\ marker = "watch"
-  /\ marker' = "ready"
+  /\ run = "off" /\ IsWatch(marker)
+  /\ marker' = WatchSource(marker)
   /\ UNCHANGED <<site, phase, image, oldW, newW, work, backup, decisions, count,
+                 run, guardPrev, receipt, evidence, crashes>>
+
+\* Crash-resume for the durable-backup window (P2-3). Crash resets the volatile
+\* work point to "idle" but keeps backup = TRUE and phase = "quiesced"; the
+\* published paired backup is still the valid recovery set (cutover.go backup
+\* publication), so boot re-verifies it and re-establishes "saved" instead of
+\* re-dumping (DumpBackup correctly refuses while backup is already durable).
+ResumeBackup ==
+  /\ run = "up" /\ phase = "quiesced" /\ oldW = {} /\ backup
+  /\ work = "idle"
+  /\ work' = "saved"
+  /\ UNCHANGED <<site, phase, marker, image, oldW, newW, backup, decisions, count,
+                 run, guardPrev, receipt, evidence, crashes>>
+
+\* Crash-resume for the ordered prefix-migration window (P2-3). Crash keeps the
+\* may_commit fence and the durable prefix count but resets work to "idle"; the
+\* per-track migration receipts survive, so boot re-establishes the SQL point
+\* and Migrate continues from count rather than restarting or wedgeing. The
+\* count = Last case already resumes through Commit (which does not read work).
+ResumeMigrate ==
+  /\ run = "up" /\ phase = "may_commit" /\ count < Last /\ work = "idle"
+  /\ work' = "sql"
+  /\ UNCHANGED <<site, phase, marker, image, oldW, newW, backup, decisions, count,
                  run, guardPrev, receipt, evidence, crashes>>
 
 \* Restart the process on the image currently on disk (service manager / boot).
@@ -396,7 +440,7 @@ Boot ==
 LegacyWatchArtifact ==
   /\ crashes < MaxCrashes /\ run = "up" /\ phase = "committed"
   /\ marker \in {"ready", "confirm"}
-  /\ marker' = "watch" /\ run' = "off" /\ crashes' = crashes + 1
+  /\ marker' = WatchOf(marker) /\ run' = "off" /\ crashes' = crashes + 1
   /\ UNCHANGED <<site, phase, image, oldW, newW, work, backup, decisions, count,
                  guardPrev, receipt, evidence>>
 
@@ -459,8 +503,8 @@ RollbackNext == Claim \/ RenameWatch \/ Restore \/ GuardianPrev \/ RetireRollbac
   \/ NoteRolledBack \/ CleanupPending \/ FinishRollback
 
 RecoverNext == UnknownOutcome \/ BlockedStartup \/ Crash \/ LegacyWatchArtifact
-  \/ Unclaim \/ Boot \/ ReadmitOld \/ ReadmitNew \/ MarkEvidenceMismatch
-  \/ HoldMismatch \/ ReopenStuck
+  \/ Unclaim \/ Boot \/ ResumeBackup \/ ResumeMigrate \/ ReadmitOld \/ ReadmitNew
+  \/ MarkEvidenceMismatch \/ HoldMismatch \/ ReopenStuck
 
 NormalNext == ForwardNext \/ RollbackNext \/ RecoverNext \/ Terminal
 FaultNext  == NormalNext
@@ -507,9 +551,9 @@ I4_FenceMonotone ==
 \* diagnostic terminal.
 I5_NoStuck == run # "stuck"
 I5_RecoveryExit ==
-  run = "end" => (phase = "resolved")
-  /\ (run = "hold" => phase \in FencePhases \/ evidence # "ok"
-      \/ (phase = "resolved" /\ receipt = "rollback"))
+  /\ run = "end" => phase = "resolved"
+  /\ run = "hold" => phase \in FencePhases \/ evidence # "ok"
+      \/ (phase = "resolved" /\ receipt = "rollback")
 
 \* I6 (B3): a rollback-direction cleanup of the marker may only happen with the
 \* durable rollback receipt; a commit-side resolved attempt (receipt none) must
@@ -522,11 +566,11 @@ I6_ReceiptGatedCleanup ==
 \* rolling_back (claim-first), never after the fence crossed; and a committed
 \* candidate always has its marker available to confirm (not stuck behind .watch).
 I7_ClaimBeforeWatch ==
-  marker = "watch" =>
+  IsWatch(marker) =>
     phase \in {"rolling_back", "resolved"}
     \/ (phase = "committed" /\ run = "off")
 I7_CommittedMarker ==
-  phase = "committed" => marker \in {"ready", "applied", "confirm", "watch"}
+  phase = "committed" => marker \in {"ready", "applied", "confirm"} \cup WatchMarkers
 
 AllSafe == TypeOK /\ I1_BackupBeforeGen /\ I2_WriterMutex /\ I3_AllTracksBeforeCommit
           /\ I4_FenceMonotone /\ I5_NoStuck /\ I5_RecoveryExit
@@ -543,10 +587,14 @@ ProbeRollbackAfterCrash == ~(site = "Pair" /\ crashes > 0 /\ run = "end"
                              /\ phase = "resolved" /\ receipt = "rollback" /\ image = "old")
 ProbeGuardianPrev     == ~(site = "Solo" /\ guardPrev /\ phase = "resolved"
                            /\ receipt = "rollback" /\ run = "end")
-ProbeCommittedUnclaim == ~(phase = "committed" /\ marker = "watch" /\ run = "off")
+ProbeCommittedUnclaim == ~(phase = "committed" /\ IsWatch(marker) /\ run = "off")
 ProbeFivePointCleanup == ~(phase = "resolved" /\ receipt = "rollback"
                             /\ marker = "absent" /\ run = "end")
 ProbePartialFence      == ~(site = "Pair" /\ count = 1 /\ phase = "commit_unknown"
                            /\ run = "hold")
 ProbeMismatchHold      == ~(evidence = "mismatch" /\ run = "hold")
+ProbeBackupResume      == ~(site = "Pair" /\ phase = "quiesced" /\ backup
+                            /\ work = "idle" /\ run = "up" /\ crashes > 0)
+ProbeMigrateResume     == ~(site = "Pair" /\ phase = "may_commit" /\ count = 1
+                            /\ work = "idle" /\ run = "up" /\ crashes > 0)
 =============================================================================

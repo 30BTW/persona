@@ -83,3 +83,64 @@ func TestSingleFileMode(t *testing.T) {
 		t.Fatalf("single-file trace missing scenario: %s", b)
 	}
 }
+
+// TestSingleFileAppendsIndependentStreams locks the append contract the
+// validator splits on: several scenarios and repeated runs of one scenario all
+// append to one .jsonl, each recorder restarting its own seq at 0.
+func TestSingleFileAppendsIndependentStreams(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "append.jsonl")
+	t.Setenv(cutovertrace.EnvOut, path)
+
+	first := cutovertrace.Open("alpha")
+	first.Checkpoint(nil, cutovertrace.State{Site: "Hub", Phase: "none"})
+	first.Checkpoint([]string{"Reserve"}, cutovertrace.State{Site: "Hub", Phase: "prepared"})
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	second := cutovertrace.Open("beta")
+	second.Checkpoint(nil, cutovertrace.State{Site: "Solo", Phase: "none"})
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A repeated run of the same scenario appends a fresh seq-0 stream.
+	again := cutovertrace.Open("alpha")
+	again.Checkpoint(nil, cutovertrace.State{Site: "Hub", Phase: "none"})
+	if err := again.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var got []cutovertrace.Checkpoint
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		var cp cutovertrace.Checkpoint
+		if err := json.Unmarshal(sc.Bytes(), &cp); err != nil {
+			t.Fatalf("invalid checkpoint line: %v", err)
+		}
+		got = append(got, cp)
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("appended checkpoints = %d, want 4", len(got))
+	}
+	want := []struct {
+		scenario string
+		seq      int
+	}{
+		{"alpha", 0}, {"alpha", 1}, {"beta", 0}, {"alpha", 0},
+	}
+	for i, w := range want {
+		if got[i].Scenario != w.scenario || got[i].Seq != w.seq {
+			t.Fatalf("checkpoint %d = (%q,%d), want (%q,%d)",
+				i, got[i].Scenario, got[i].Seq, w.scenario, w.seq)
+		}
+	}
+}

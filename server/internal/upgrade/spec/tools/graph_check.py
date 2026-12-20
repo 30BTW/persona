@@ -38,6 +38,15 @@ from pathlib import Path
 # another crash.
 CRASH_ACTIONS = {"Crash", "LegacyWatchArtifact"}
 
+# Source-qualified `.watch` markers (UnifiedCutover.WatchMarkers). The trace
+# projection still observes the filename token "watch"; the graph refines it.
+WATCH_MARKERS = {
+    "watchReserved", "watchReady", "watchApplied", "watchConfirm",
+}
+
+# P2-3 crash-resume actions that must remain present in the strict graph.
+RESUME_ACTIONS = {"ResumeBackup", "ResumeMigrate"}
+
 NODE_START_RE = re.compile(r"^(-?\d+)\s+\[label=\"")
 EDGE_START_RE = re.compile(r"^(-?\d+) -> (-?\d+) \[label=\"")
 FIELD_RE = re.compile(r"^/\\\s+([A-Za-z_]+)\s*=\s*(.*)$")
@@ -215,12 +224,18 @@ PROBES = {
     "GuardianPrev": lambda s: s["site"] == "Solo" and s["guardPrev"] is True
     and s["phase"] == "resolved" and s["receipt"] == "rollback" and s["run"] == "end",
     "CommittedUnclaim": lambda s: s["phase"] == "committed"
-    and s["marker"] == "watch" and s["run"] == "off",
+    and s["marker"] in WATCH_MARKERS and s["run"] == "off",
     "FivePointCleanup": lambda s: s["phase"] == "resolved"
     and s["receipt"] == "rollback" and s["marker"] == "absent" and s["run"] == "end",
     "PartialFence": lambda s: s["site"] == "Pair" and s["count"] == 1
     and s["phase"] == "commit_unknown" and s["run"] == "hold",
     "MismatchHold": lambda s: s["evidence"] == "mismatch" and s["run"] == "hold",
+    "BackupResume": lambda s: s["site"] == "Pair" and s["phase"] == "quiesced"
+    and s.get("backup") is True and s["work"] == "idle"
+    and s["run"] == "up" and s["crashes"] > 0,
+    "MigrateResume": lambda s: s["site"] == "Pair" and s["phase"] == "may_commit"
+    and s["count"] == 1 and s["work"] == "idle"
+    and s["run"] == "up" and s["crashes"] > 0,
 }
 
 
@@ -301,6 +316,17 @@ def main() -> int:
     probe_logs = Path(args.probe_log) if args.probe_log else None
     results = {}
     all_probes_ok = True
+
+    # P2-3 anti-vacuity lock: the crash-resume transitions must actually carry
+    # edges in the strict graph (a future deletion must fail this gate).
+    edge_actions = {}
+    for hops in edges.values():
+        for action, _b in hops:
+            base = base_action(action)
+            edge_actions[base] = edge_actions.get(base, 0) + 1
+    resume_edges = {a: edge_actions.get(a, 0) for a in sorted(RESUME_ACTIONS)}
+    print(f"resume edges: {resume_edges}")
+
     if not args.fixed_point_only:
         for name, pred in PROBES.items():
             targets = [n for n, s in states.items() if pred(s)]
@@ -328,11 +354,18 @@ def main() -> int:
             results[name] = {"reachable": True, "targets": len(targets),
                              "bfs_min": min_len, "bfs_path": min_path}
 
+    if not args.fixed_point_only:
+        missing_resume = [a for a, n in resume_edges.items() if n == 0]
+        if missing_resume:
+            print(f"FAIL: crash-resume actions have no edges: {missing_resume}")
+            all_probes_ok = False
+
     if args.json:
         Path(args.json).write_text(json.dumps({
             "states": len(states), "edges": sum(len(v) for v in edges.values()),
             "initial": len(starts), "safe": len(safe), "no_exit": len(bad),
-            "stuck": len(stuck), "probes": results,
+            "stuck": len(stuck), "resume_edges": resume_edges,
+            "probes": results,
         }, indent=2), encoding="utf-8")
 
     # The strict main graph must have zero states without a safe exit and no stuck.

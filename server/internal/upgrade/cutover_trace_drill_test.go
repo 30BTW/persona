@@ -167,14 +167,24 @@ func TestTraceHubEarlyRollbackBootReconcile(t *testing.T) {
 			Receipt: "rollback", Crashes: 1})
 
 	// Real boot() ordering: Unclaim moves .watch back before the phase branch.
+	// It is a pure rename: the preemption source is the reserved marker this
+	// fixture wrote (ControlledReady stays false), so the restored pending.json
+	// must still project as "reserved", never "ready".
 	if err := update.Unclaim(update.PendingPath(f.updateDir)); err != nil {
 		t.Fatal(err)
 	}
 	if !markerExists(update.PendingPath(f.updateDir)) || markerExists(watch) {
 		t.Fatal("Unclaim must restore pending.json and remove .watch")
 	}
+	var restored update.Pending
+	if ok, err := update.Load(update.PendingPath(f.updateDir), &restored); err != nil || !ok {
+		t.Fatalf("load restored pending: ok=%v err=%v", ok, err)
+	}
+	if restored.ControlledReady {
+		t.Fatal("Unclaim must preserve the pre-watch reserved marker (ControlledReady=false)")
+	}
 	f.observe([]string{"Unclaim"},
-		cutovertrace.State{Phase: "resolved", Marker: "ready", Image: "old", Run: "off",
+		cutovertrace.State{Phase: "resolved", Marker: "reserved", Image: "old", Run: "off",
 			Receipt: "rollback", Crashes: 1})
 
 	// The strict B3 reconciler verifies receipt, build and restored group and

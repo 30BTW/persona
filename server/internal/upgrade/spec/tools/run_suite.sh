@@ -6,11 +6,11 @@
 #      deadlock-freedom run, all with zero errors and zero deadlocks.
 #   2. Full crash graph DOT + an independent reverse fixed-point proof that
 #      every one of the 2000+ legal states reaches a finite safe terminal, plus
-#      nine reachability probes whose TLC counterexample witnesses are
+#      eleven reachability probes whose TLC counterexample witnesses are
 #      independently replayed and shown BFS-minimal.
 #   3. A StrictReceipt=FALSE ablation that must reproduce the pre-B3 permanent
 #      "stuck" wedge (the gate has teeth).
-#   4. Six isolated single-line directed mutants forming an orthogonal kill
+#   4. Seven isolated single-line directed mutants forming an orthogonal kill
 #      matrix: each kills exactly its intended invariant (or the fixed-point
 #      gate) and no unrelated invariant.
 #   5. Regeneration of the DB-free Go drill JSONL traces and a refinement check
@@ -196,7 +196,8 @@ fi
 # is the reachability witness. We only require a witness + the independent
 # replay/minimality check below; TLC rc is 12 for invariant violation.
 for p in HubCommit PairCommit SoloCommit RollbackAfterCrash GuardianPrev \
-         CommittedUnclaim FivePointCleanup PartialFence MismatchHold; do
+         CommittedUnclaim FivePointCleanup PartialFence MismatchHold \
+         BackupResume MigrateResume; do
   plog="$PROBE_LOGD/probe_${p}.log"
   set +e
   run_tlc "$plog" "cfg/probe_${p}.cfg"
@@ -216,7 +217,7 @@ if [[ -s "$GRAPH_DOT" ]]; then
       2>&1 | tee "$LOGD/graph-check.log"
   GC_RC=${PIPESTATUS[0]}
   set -e
-  if [[ $GC_RC -ne 0 ]]; then bad "graph fixed-point/probe proof failed"; else ok "reverse fixed point + 9 probes verified"; fi
+  if [[ $GC_RC -ne 0 ]]; then bad "graph fixed-point/probe proof failed"; else ok "reverse fixed point + 11 probes verified"; fi
 fi
 
 ###############################################################################

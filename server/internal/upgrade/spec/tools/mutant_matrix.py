@@ -87,11 +87,19 @@ MUTANTS = [
         "id": "M6_b2_unclaim_skips_committed",
         "title": "B2: Unclaim no longer handles a committed .watch artifact",
         "target": "fixed_point",
-        "old": "Unclaim ==\n  /\\ run = \"off\" /\\ marker = \"watch\"",
-        "new": "Unclaim ==\n  /\\ run = \"off\" /\\ marker = \"watch\" "
+        "old": "Unclaim ==\n  /\\ run = \"off\" /\\ IsWatch(marker)",
+        "new": "Unclaim ==\n  /\\ run = \"off\" /\\ IsWatch(marker) "
                '/\\ phase \\in {"rolling_back", "resolved"}',
         "expect_kills": [],
         "expect_fixed_point": True,
+    },
+    {
+        "id": "M7_i5_hold_branch_hollow",
+        "title": "I5: route a pre-fence quiesced crash state into fail-closed hold",
+        "target": "I5_RecoveryExit",
+        "old": 'phase \\in {"commit_unknown", "recovery_blocked"}',
+        "new": 'phase \\in {"commit_unknown", "recovery_blocked", "quiesced"}',
+        "expect_kills": ["I5_RecoveryExit"],
     },
 ]
 
