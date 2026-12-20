@@ -803,22 +803,23 @@ var clip = textfmt.Clip
 
 // Rank orders by importance, then relevance, then recency.
 func Rank(list []Entry) {
+	sort.SliceStable(list, func(i, j int) bool { return rankedBefore(&list[i], &list[j]) })
+}
+
+func rankedBefore(a, b *Entry) bool {
 	imp := func(s string) int {
 		if s == "" {
 			return 4
 		}
 		return int(s[1] - '0')
 	}
-	sort.SliceStable(list, func(i, j int) bool {
-		a, b := list[i], list[j]
-		if imp(a.Importance) != imp(b.Importance) {
-			return imp(a.Importance) < imp(b.Importance)
-		}
-		if a.Relevance != b.Relevance {
-			return a.Relevance > b.Relevance
-		}
-		return a.Updated.After(b.Updated)
-	})
+	if imp(a.Importance) != imp(b.Importance) {
+		return imp(a.Importance) < imp(b.Importance)
+	}
+	if a.Relevance != b.Relevance {
+		return a.Relevance > b.Relevance
+	}
+	return a.Updated.After(b.Updated)
 }
 
 // List returns the entities of a kind as ranked entries; tag filters to those carrying it. The meetings leave out the
@@ -888,19 +889,7 @@ func (e *Engine) listForToolContext(ctx context.Context, kind, tag string, inclu
 			}
 		}
 	case KindPerson:
-		people, err := e.Store.PeopleContext(ctx)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range people {
-			if p.Status != "ignored" && has(p.Tags) {
-				en := Entry{Kind: kind, ID: p.ID, Name: p.Name, OneLine: p.Note, Importance: p.Importance,
-					Relevance: p.Relevance, Tags: p.Tags, Updated: p.LastSeen}
-				sens, cat := SensitivityOfTagging(p.Tagging)
-				applyEntrySensitivity(&en, sens, cat)
-				out = append(out, en)
-			}
-		}
+		return e.copyIndexedEntries(ctx, kind, has)
 	case KindDoc, KindMeeting, KindEvent:
 		items, err := e.Store.ItemsContext(ctx, kind)
 		if err != nil {
@@ -944,12 +933,11 @@ func (e *Engine) listProjectEntriesContext(ctx context.Context, has func([]strin
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if provenance {
+		return e.copyIndexedEntries(ctx, KindProject, has)
+	}
 	e.Store.metaMu.Lock()
 	defer e.Store.metaMu.Unlock()
-	catalog := e.projectSourceLookup()
-	if !provenance {
-		catalog = nil
-	}
 	projects, err := e.Store.ProjectsContext(ctx)
 	if err != nil {
 		return nil, err
@@ -960,7 +948,7 @@ func (e *Engine) listProjectEntriesContext(ctx context.Context, has func([]strin
 			return nil, err
 		}
 		if has(project.Tags) && project.Live() {
-			out = append(out, e.projectEntry(project, catalog))
+			out = append(out, e.projectEntry(project, nil))
 		}
 	}
 	Rank(out)

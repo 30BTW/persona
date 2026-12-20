@@ -585,11 +585,13 @@ func (s *Service) tellArchived(machine string, part archiveread.Part, hide map[[
 		return
 	}
 	rows = slices.Grow(rows, len(part.Keys))
+	release := part.Read()
 	for _, key := range part.Keys {
 		if r := archiveread.Row(part.Records[key]); !hide[[2]string{machine, r.SessionID}] {
 			rows = append(rows, r)
 		}
 	}
+	release()
 	if f.archived == nil {
 		f.archived = map[string]archivedSent{}
 	}

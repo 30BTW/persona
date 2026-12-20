@@ -279,11 +279,12 @@ type Item struct {
 
 // Store reads and writes the data dir. Writes of one entity are serialized; files are replaced atomically.
 type Store struct {
-	prompt   atomic.Pointer[promptSnapshot]
-	readOnly bool
-	Dir      string
-	meta     metaCache     // decoded chats' and projects' meta.json (meta_cache.go)
-	itemMeta itemMetaCache // item JSON metadata without Content (items_meta_cache.go)
+	prompt                  atomic.Pointer[promptSnapshot]
+	readOnly                bool
+	Dir                     string
+	projectList, peopleList entryIndex    // immutable rows, published under metaMu
+	meta                    metaCache     // decoded chats' and projects' meta.json (meta_cache.go)
+	itemMeta                itemMetaCache // item JSON metadata without Content (items_meta_cache.go)
 	// itemAliases is the lazily loaded canonical-name lookup used by link-stub ingestion.
 	itemAliases itemAliasIndex
 	mu          sync.Mutex
