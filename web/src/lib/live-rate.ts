@@ -4,7 +4,7 @@
 // advertises the `machines_live_rate` feature flag; older hubs and unsupported nodes
 // degrade cleanly without console errors.
 import { useEffect, useState } from "react";
-import { api, ApiError, isAbort } from "./api";
+import { api, ApiError, isAbort, isAppTooOld, onClientCompatRefusal } from "./api";
 import { useStore } from "./store";
 import { formatTokens, UNKNOWN_LAUNCHER } from "./tokens";
 import { documentPage, visiblePoll } from "./visible-poll";
@@ -164,10 +164,20 @@ export function useLiveRate(options: LiveRateOptions = {}): LiveRateResult {
     let dead = false;
     let gone = false;
     let ctrl: AbortController | null = null;
+    let stopPoll: (() => void) | undefined;
+    const stopNow = () => {
+      gone = true;
+      ctrl?.abort();
+      stopPoll?.();
+      stopPoll = undefined;
+    };
     const path = liveRatePath({ window, machine, model, launcher });
 
     const load = async () => {
-      if (dead || gone) return;
+      if (dead || gone || isAppTooOld()) {
+        if (isAppTooOld()) stopNow();
+        return;
+      }
       ctrl?.abort();
       const request = new AbortController();
       ctrl = request;
@@ -180,19 +190,25 @@ export function useLiveRate(options: LiveRateOptions = {}): LiveRateResult {
       } catch (e) {
         if (!isCurrent() || isAbort(e)) return;
         if (e instanceof ApiError && e.status === 404) {
-          gone = true;
+          stopNow();
           setAccepted((old) => (old?.scope === scope ? null : old));
+        } else if (isAppTooOld() || (e instanceof ApiError && e.code === "app_too_old")) {
+          stopNow();
         }
       } finally {
         if (isCurrent()) setLoading(false);
       }
     };
 
-    const stop = visiblePoll(() => void load(), pollMs, documentPage);
+    const offCompat = onClientCompatRefusal((refusal) => {
+      if (refusal.code === "app_too_old") stopNow();
+    });
+    if (!isAppTooOld()) stopPoll = visiblePoll(() => void load(), pollMs, documentPage);
     return () => {
       dead = true;
       ctrl?.abort();
-      stop();
+      offCompat();
+      stopPoll?.();
     };
   }, [active, window, machine, model, launcher, scope, pollMs]);
 
