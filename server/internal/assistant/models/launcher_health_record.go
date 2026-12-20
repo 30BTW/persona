@@ -302,8 +302,10 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 	if !r.At.IsZero() && r.At.Before(now) {
 		at = r.At.UTC()
 	}
-	if agyModel != "" && scopeMatches && r.Source == HealthSourceSession && kind == ErrKindUsageLimit &&
-		!at.After(rec.ModelSucceededAt[stripNUL(agyModel)]) {
+	// A native agy turn under another account (#36260: the scopes differ only by the account folded in) is as old
+	// as it is: a model success, or the account switch's fence (forgetPreviousAgyAccountQuota), since supersedes it.
+	if agyModel != "" && rec != nil && (scopeMatches || nativeAgyScope(launcher, rec.QuotaScope) && nativeAgyScope(launcher, r.Scope)) &&
+		r.Source == HealthSourceSession && kind == ErrKindUsageLimit && !at.After(rec.ModelSucceededAt[stripNUL(agyModel)]) {
 		return keep(false)
 	}
 	if o := r.Observed; o != nil {

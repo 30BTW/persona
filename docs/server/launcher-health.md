@@ -665,6 +665,8 @@ Each failed model has a persisted cooldown: 5 minutes after its first quota fail
 
 `resets_at` and per-model reset hints are estimates only: they neither hold a model until that date nor restore it at that date. Even a failure with an already-passed estimate remains evidence until a real success corrects it. Older records without cooldown metadata begin from their recorded check time; reading an old failed session does not restart its cooldown.
 
+A quota belongs to the account that used it up (#36260). The node folds the signed-in account into the native `agy` launcher's `quota_scope` (`server/internal/node/quota_scope.go`), so another OAuth account, or a switch between OAuth and a Gemini API key, changes the scope `launchers.list` reports. When the hub reads a list whose native Antigravity scope differs from the one a model quota record was taken under, it drops that record's model failures (`forgetPreviousAgyAccountQuota`) and fences each dropped model at that moment: an older turn that met the previous account's limit, read again under either scope, does not restore it. A record or a listing without a scope keeps its failures, an unchanged scope keeps them, and switching back does not bring the old ones back. Managed `agy@<id>` profiles already have a scope of their own.
+
 
 ### Manual quota query and recheck
 

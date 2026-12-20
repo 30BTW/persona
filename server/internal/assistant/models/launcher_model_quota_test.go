@@ -329,3 +329,84 @@ func TestAGYSettledDoneReplyRecoversAndScopeMismatchPreservesOtherExhaustedModel
 		t.Fatalf("StatusDone reply on last exhausted model did not recover launcher: %+v", h)
 	}
 }
+
+// #36260: native agy's model quota belongs to the account that used it up. When the launcher list advertises another
+// account (another OAuth sign-in, or a Gemini API key instead of OAuth), the model is offered again, and the old turn
+// that met the limit does not bring the block back; an unchanged account keeps it.
+func TestAGYModelQuotaDroppedWhenNativeAccountChanges(t *testing.T) {
+	oauth := proto.RuntimeAccountQuotaScope("agy", "agy", "oauth-account-a")
+	for _, tc := range []struct{ name, next string }{
+		{"another OAuth account", proto.RuntimeAccountQuotaScope("agy", "agy", "oauth-account-b")},
+		{"Gemini API key", proto.RuntimeQuotaScope("agy", "agy")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := launcherHealthHub(t)
+			ctx := context.Background()
+			d := newFleetDevsT5()
+			d.add("l4", "l4")
+			f.setDevsT5(d)
+			list := func(scope string) {
+				t.Helper()
+				f.launcherList = []proto.Launcher{{Name: "agy", Agent: "agy", Source: "agy", QuotaScope: scope}}
+				s.InvalidateLauncherListCache("l4")
+				if _, err := s.MachineLaunchers(ctx, "l4"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			models := proto.LauncherModels{Agent: "agy", Models: []proto.AgentModel{{ID: "gemini-4-carbon"}, {ID: "gemini-4-neon-high"}}}
+			blocked := func() bool {
+				t.Helper()
+				view, _ := s.LauncherModelQuotaView(ctx, "l4", "agy", models)
+				_, admission := s.ModelQuotaUnavailable(ctx, "l4", "agy", "gemini-4-carbon")
+				if (view["gemini-4-carbon"] != nil) != admission {
+					t.Fatalf("view %v and admission %v disagree", view, admission)
+				}
+				return admission
+			}
+
+			reset := time.Now().Add(48 * time.Hour)
+			old := proto.Session{SessionID: "old-turn", Launcher: "agy", Agent: "agy", Model: "gemini-4-carbon", Status: proto.StatusIdle,
+				UpdatedAt: time.Now().Add(-time.Minute), TurnErrorKind: proto.TurnErrorUsageLimit,
+				TurnError: "Individual quota reached. Resets in 48h.", TurnErrorResetsAt: &reset}
+			old.SetQuotaScope(oauth)
+			d.setSessions("l4", []proto.Session{old})
+			list(oauth)
+			s.RecordLauncherSessionLimit(ctx, "l4", old)
+			if !blocked() {
+				t.Fatal("the failed model is not blocked under its own account")
+			}
+			list(oauth) // the same account listed again: no change
+			if !blocked() {
+				t.Fatalf("an unchanged account dropped the block: %+v", healthState(s, "l4", "agy"))
+			}
+
+			list(tc.next)
+			if blocked() {
+				t.Fatalf("the previous account's block holds after the switch: %+v", healthState(s, "l4", "agy"))
+			}
+			if h := healthState(s, "l4", "agy"); h.State != HealthOK || len(h.LimitModels) != 0 || h.QuotaScope != tc.next {
+				t.Fatalf("record after the switch: %+v", h)
+			}
+			// The old turn, read again with either label (the node relabels a republished session with the
+			// scope in force), does not restore it.
+			relabelled := old
+			relabelled.SetQuotaScope(tc.next)
+			for _, sess := range []proto.Session{old, relabelled} {
+				d.setSessions("l4", []proto.Session{sess})
+				s.RecordLauncherSessionLimit(ctx, "l4", sess)
+				if blocked() {
+					t.Fatalf("the old turn (scope %q) restored the block: %+v", sess.QuotaScope(), healthState(s, "l4", "agy"))
+				}
+			}
+
+			// The new account meeting the limit itself is blocked again.
+			fresh := relabelled
+			fresh.SessionID, fresh.UpdatedAt = "new-turn", time.Now().Add(time.Second)
+			d.setSessions("l4", []proto.Session{fresh})
+			s.RecordLauncherSessionLimit(ctx, "l4", fresh)
+			if !blocked() {
+				t.Fatalf("the new account's own limit is not blocked: %+v", healthState(s, "l4", "agy"))
+			}
+		})
+	}
+}
