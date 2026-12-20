@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -189,18 +190,28 @@ func isBackgroundRoundStart(it proto.Item) bool {
 }
 
 // isQueuedOwnerInput reports a queued text/image row the owner typed while the agent worked, as opposed to an
-// automated system injection delivered into the same queue. A structured background source that carries the owner's
-// own quote/subscription is still an owner boundary; only an explicit injected automation marker or a plain
-// non-owner background source disqualifies it.
+// automated system injection delivered into the same queue. A user-level supervision injection or a structured
+// background source that carries the owner's own quote/subscription is still an owner boundary; only a non-user
+// injected automation marker or a plain non-owner background source disqualifies it. Owner signals are checked
+// before the injection block so an owner-sourced row that also parses as an injection is never absorbed (#35970).
 func isQueuedOwnerInput(it proto.Item) bool {
 	in := it.Injected
 	if in == nil {
 		in = prompts.ParseInjected(it.Text)
 	}
+	// A level=user supervision injection is an owner-facing action even though it carries an injection block.
+	if in != nil && in.Level == "user" {
+		return true
+	}
+	src := prompts.ItemSource(it)
+	// An owner quote/subscription is the owner's own boundary even when the row also carries an injection block.
+	if src != nil && (src.OwnerQuoted || src.OwnerSubscribed) {
+		return true
+	}
 	if in != nil {
 		return false
 	}
-	if src := prompts.ItemSource(it); src != nil && !src.OwnerQuoted && !src.OwnerSubscribed && isAutomatedBackgroundSourceKind(src.Kind) {
+	if src != nil && isAutomatedBackgroundSourceKind(src.Kind) {
 		return false
 	}
 	return true
@@ -265,6 +276,16 @@ func classifyBackgroundSource(group []proto.Item) (proto.FoldBackgroundCategory,
 	if opening == nil {
 		return "", false
 	}
+	// Resolve the injection first. A level=user supervision action is owner-visible even when SourceFromInjected
+	// synthesizes a background source (system/supervise -> supervision); the source-kind switch below must not
+	// classify it foldable before this gate runs (#35970).
+	in := opening.Injected
+	if in == nil {
+		in = prompts.ParseInjected(opening.Text)
+	}
+	if in != nil && in.Level == "user" {
+		return "", false
+	}
 	if src := prompts.ItemSource(*opening); src != nil {
 		if src.OwnerQuoted || src.OwnerSubscribed {
 			return "", false
@@ -277,15 +298,11 @@ func classifyBackgroundSource(group []proto.Item) (proto.FoldBackgroundCategory,
 		case proto.SourcePatrol:
 			return proto.FoldCategoryPatrol, true
 		case proto.SourceFollowup:
-			in := opening.Injected
-			if in == nil {
-				in = prompts.ParseInjected(opening.Text)
-			}
-			// A follow-up that continues the owner's own work (usage-limit reset, wake for what it waits on) is not
-			// a background round. An untitled, unmarked follow-up may be the owner's reminder: fail closed.
 			if prompts.ContinuesOwnWork(in) {
 				return "", false
 			}
+			// A follow-up that continues the owner's own work (usage-limit reset, wake for what it waits on) is not
+			// a background round. An untitled, unmarked follow-up may be the owner's reminder: fail closed.
 			if strings.TrimSpace(src.Title) == "" && in == nil {
 				return "", false
 			}
@@ -301,14 +318,7 @@ func classifyBackgroundSource(group []proto.Item) (proto.FoldBackgroundCategory,
 		}
 	}
 	// Provenance may be embedded in the text instead of the structured Source field.
-	in := opening.Injected
-	if in == nil {
-		in = prompts.ParseInjected(opening.Text)
-	}
 	if in != nil {
-		if in.Level == "user" {
-			return "", false // an explicit user-visible supervision action
-		}
 		switch in.Kind {
 		case proto.InjectedSystem:
 			if in.State == "supervise" {
@@ -467,7 +477,7 @@ func roundHasHardBoundary(group []proto.Item, pending, plans, paired map[string]
 					return true
 				}
 			}
-			if outcome := pairedResult(group, it.ToolUseID); ownerFacingToolOutcome(name, input, outcome) {
+			if outcome := pairedResult(group, it.ToolUseID); ownerFacingToolOutcome(it, name, input, outcome) {
 				return true
 			}
 			if foldToolBareName(it) == "task_plan" && openTaskPlanReceipt(group, it, plans) {
@@ -485,7 +495,12 @@ func roundHasHardBoundary(group []proto.Item, pending, plans, paired map[string]
 // explicit P1 notify_user without the owner's words is background news and stays foldable; an internal custody-chain
 // ask_escalate ({"background":true}) is not owner-facing. Errors are ignored here because an error outcome is not a
 // successful owner action (terminal errors are caught separately).
-func ownerFacingToolOutcome(name string, input json.RawMessage, result *proto.Item) bool {
+func ownerFacingToolOutcome(use proto.Item, name string, input json.RawMessage, result *proto.Item) bool {
+	// An oversized persisted task_review row can be stored with Complete=false and truncated arguments. The input
+	// cannot prove an internal verdict, so fail closed regardless of the paired outcome's success/error state.
+	if name == "task_review" && use.Stored != nil && !use.Stored.Complete {
+		return true
+	}
 	if result == nil || result.IsError {
 		return false
 	}
@@ -515,15 +530,17 @@ func backgroundNewsNotice(input json.RawMessage) bool {
 }
 
 // taskReviewIsOwnerFacing mirrors the client task_review rule: needs_user, an accepted verdict with user_check, or an
-// accepted receipt that is not explicitly marked background=true keeps the round visible. Unparseable/legacy receipts
-// fail closed.
+// accepted receipt that is not explicitly marked background=true keeps the round visible. A parked/rework verdict
+// stays visible when the receipt shows the server converted it into an owner decision. Missing, truncated or
+// non-JSON inputs fail closed.
 func taskReviewIsOwnerFacing(input json.RawMessage, result *proto.Item) bool {
 	var review struct {
 		Verdict   string `json:"verdict"`
 		UserCheck bool   `json:"user_check"`
 	}
+	// Missing, truncated or non-JSON arguments leave the verdict unknown; fail closed instead of folding it.
 	if json.Unmarshal(input, &review) != nil {
-		return false
+		return true
 	}
 	switch review.Verdict {
 	case "needs_user":
@@ -539,6 +556,10 @@ func taskReviewIsOwnerFacing(input json.RawMessage, result *proto.Item) bool {
 			return true
 		}
 		return false
+	case "parked", "rework":
+		// The server may have converted a postponement/rework into an owner decision (a postponement consent ask,
+		// a user-waiting receipt, or an owner_action JSON receipt). Those signals keep the round visible.
+		return result != nil && taskReviewEscalatedToOwner(*result)
 	default:
 		return false
 	}
@@ -557,11 +578,20 @@ func openTaskPlanReceipt(group []proto.Item, use proto.Item, activePlans map[str
 	return planID != "" && activePlans[planID]
 }
 
+// planNeedsStartIDRe extracts the plan id from the production plain-text Start receipt
+// ("Plan <id> needs the user's Start ..."), aligned with taskPlanNeedsStart and the web PLAN_NEEDS_START_RE.
+var planNeedsStartIDRe = lazyre.New(`^Plan\s+([^\s]+)\s+needs the user's Start\b`)
+
 // taskPlanReceiptID reads plan_id (falling back to id) from a task_plan receipt, tolerating timestamp headers and
-// surrounding prose the same way the client receipt parser does.
+// surrounding prose the same way the client receipt parser does. It also extracts the id from the plain-text Start
+// receipt ("Plan <id> needs the user's Start ...") that production task_plan emits when the card is open.
 func taskPlanReceiptID(result *proto.Item) string {
 	if result == nil {
 		return ""
+	}
+	raw := strings.TrimSpace(StripToolResultTimestampHeaders(result.Text))
+	if m := planNeedsStartIDRe.FindStringSubmatch(raw); m != nil {
+		return m[1]
 	}
 	var rec struct {
 		PlanID string `json:"plan_id"`
@@ -588,14 +618,12 @@ func receiptObjectBytes(text string) []byte {
 	return []byte(trimmed[start : end+1])
 }
 
-// foldToolBareName returns the Persona bare tool name for a call, unwrapping a persona_call/persona_tool_call dispatch
-// envelope and canonicalizing MCP qualification.
+// foldToolBareName returns the canonical Persona bare tool name for a call, reusing the shared PersonaToolCall
+// normalization so dispatch envelopes, MCP-qualified names and historical dotted names (persona.<tool>,
+// jarvis.<tool>) all resolve to the same bare name.
 func foldToolBareName(use proto.Item) string {
-	name := use.ToolName
-	if inner, _, ok := compat.FoldInnerCall(use.ToolName, use.ToolInput); ok {
-		name = inner
-	}
-	return string(compat.MCPToolIdentity(name))
+	name, _ := PersonaToolCall(use)
+	return name
 }
 
 // roundHasSubstantiveFinalReply mirrors web hasBackgroundReply: the round's last relevant item must be a genuine,
