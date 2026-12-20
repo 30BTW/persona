@@ -861,7 +861,7 @@ func relayWakeMeta(to string, m relayMsg, doubted map[string]time.Time) reconcil
 	doubtedNow := !m.DoubtedAt.IsZero() || (doubted != nil && !doubted[relayMsgID(to, m)].IsZero())
 	return reconcile.NewWakeMeta(m.Tool, m.From, m.State, m.WakeReason, structured && len(sigs) > 0, tracked,
 		!m.TriedAt.IsZero() || m.Looks > 0 || !m.LookAfter.IsZero(), doubtedNow, m.DeliveryQueued, m.Withdrawn,
-		m.Owner, m.Private, m.Quote != nil, m.Handover != "", m.Answers != "", m.Card != "", m.Continuation, m.TodoDeliveryID != "", m.Chat != nil, !m.Due.IsZero())
+		m.Owner, m.Private, m.Quote != nil, m.Handover != "", m.Answers != "", m.Card != "", m.Continuation, m.TodoDeliveryID != "", m.Chat != nil, !m.Due.IsZero()).OnOwnClock(m.Tool == superviseTool && anyDecision(sigs)) // a decision's escalation times its own QueuedAt
 }
 
 // QueueWake durably queues a wake notification for conversation to, coalescing repeated
