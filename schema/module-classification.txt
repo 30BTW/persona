@@ -972,6 +972,7 @@ go server/internal/noderunner/runnerproto core
 go server/internal/nodesign core
 go server/internal/nodeupdate core
 go server/internal/operations/backup core
+go server/internal/operations/dr core
 go server/internal/operations/profileexport core
 go server/internal/operations/recovery core
 go server/internal/orcart core

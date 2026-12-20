@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodecmd"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/operations/backup"
+	"github.com/nwverse/persona/server/internal/operations/dr"
 	"github.com/nwverse/persona/server/internal/outboxcli"
 	"github.com/nwverse/persona/server/internal/quotacli"
 	"github.com/nwverse/persona/server/internal/recordingcli"
@@ -106,6 +107,8 @@ func usageText() string {
   personad settings fonts …  inspect, preview or apply shared Web font choices (personad settings fonts -h)
   personad backup create|inspect|verify|restore …
                            verified whole-install backup and staged recovery (personad backup <command> -h)
+  personad dr keygen|backup|verify|status …
+                           encrypted online disaster-recovery backup, isolated verification and status (personad dr <command> -h)
   personad profile export …
                            ` + i18n.T(i18n.Terminal(), "profile-cli.short") + ` (personad profile help)
   personad release manifest|verify|check-next …
@@ -198,6 +201,8 @@ func main() {
 		err = settingscli.Settings(ctx, os.Args[2:], os.Stdout)
 	case "backup":
 		err = backup.Run(ctx, os.Args[2:], os.Stdout, os.Stderr)
+	case "dr":
+		err = dr.Run(ctx, os.Args[2:], os.Stdout, os.Stderr)
 	case "release":
 		err = runRelease(os.Args[2:])
 	case "update-watch": // the old binary watching an update come up (hub/selfupdate.go)
