@@ -297,6 +297,24 @@ class SpatialAppController(
         },
     )
 
+    private val inboxCoordinator: SpatialInboxCoordinator = SpatialInboxCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        activeInboxTransportLocked = { runtime.activeInboxTransport },
+        activeInboxActionsLocked = { runtime.activeInboxActionsTransport },
+        onInboxChanged = { hubGen ->
+            if (runtime.isCurrentHubGen(hubGen)) refreshHubParity()
+        },
+        onInboxAndTodosChanged = { hubGen ->
+            if (runtime.isCurrentHubGen(hubGen)) refreshHubParity()
+        },
+    )
+
     private val worktreesCoordinator: SpatialWorktreesCoordinator = SpatialWorktreesCoordinator(
         hubStorageLock = runtime.hubStorageLock,
         state = _state,
@@ -771,6 +789,7 @@ class SpatialAppController(
         extensionsCoordinator = extensionsCoordinator,
         extensionMarketsCoordinator = extensionMarketsCoordinator,
         todosCoordinator = todosCoordinator,
+        inboxCoordinator = inboxCoordinator,
         sessionGitWriteCoordinator = sessionGitWriteCoordinator,
         savedPromptsCoordinator = savedPromptsCoordinator,
         starredMessagesCoordinator = starredMessagesCoordinator,
@@ -1112,6 +1131,63 @@ class SpatialAppController(
         todosCoordinator.checkTaskWatch(todoId, parkAt, expectedHubGen)
     fun stopTaskWatch(todoId: String, parkAt: String, expectedHubGen: Long? = null) =
         todosCoordinator.stopTaskWatch(todoId, parkAt, expectedHubGen)
+
+    // ---- Native Deep Inbox Workbench (Wave 36) ----
+
+    fun dismissInboxFeedback(expectedHubGen: Long? = null) =
+        inboxCoordinator.dismissFeedback(expectedHubGen)
+    fun collectInboxNow(expectedHubGen: Long? = null) =
+        inboxCoordinator.collectNow(expectedHubGen)
+    fun loadInboxFolders(force: Boolean = false, expectedHubGen: Long? = null) =
+        inboxCoordinator.loadFolders(force, expectedHubGen)
+    fun setInboxFolderFilter(filter: String, expectedHubGen: Long? = null) =
+        inboxCoordinator.setFolderFilter(filter, expectedHubGen)
+    fun moveInboxItemFolder(itemId: String, move: persona.core.contracts.InboxFolderMove, expectedHubGen: Long? = null) =
+        inboxCoordinator.moveItemFolder(itemId, move, expectedHubGen)
+    fun draftInboxReply(itemId: String, instruction: String = "", expectedHubGen: Long? = null) =
+        inboxCoordinator.draftReply(itemId, instruction, expectedHubGen)
+    fun clearInboxGeneratedDraft(itemId: String, expectedHubGen: Long? = null) =
+        inboxCoordinator.clearGeneratedDraft(itemId, expectedHubGen)
+    fun actOnInboxSuggestion(
+        itemId: String,
+        version: Long,
+        action: String,
+        text: String? = null,
+        expectedHubGen: Long? = null,
+    ) = inboxCoordinator.actOnSuggestion(itemId, version, action, text, expectedHubGen)
+    fun bulkActOnInboxItems(
+        itemIds: List<String>,
+        action: persona.core.contracts.api.InboxBulkAction,
+        expectedHubGen: Long? = null,
+    ) = inboxCoordinator.bulkActOnItems(itemIds, action, expectedHubGen)
+    fun undoLastInboxBulk(expectedHubGen: Long? = null) =
+        inboxCoordinator.undoLastBulk(expectedHubGen)
+    fun setInboxMutesPanelOpen(open: Boolean, expectedHubGen: Long? = null) =
+        inboxCoordinator.setMutesPanelOpen(open, expectedHubGen)
+    fun loadInboxMutes(force: Boolean = false, expectedHubGen: Long? = null) =
+        inboxCoordinator.loadMutes(force, expectedHubGen)
+    fun muteInboxItem(itemId: String, tag: String, expectedHubGen: Long? = null) =
+        inboxCoordinator.muteItem(itemId, tag, expectedHubGen)
+    fun unmuteInboxSource(muteId: String, manager: String? = null, expectedHubGen: Long? = null) =
+        inboxCoordinator.unmute(muteId, manager, expectedHubGen)
+    fun createTaskFromInboxItem(
+        itemId: String,
+        title: String,
+        notes: String = "",
+        markDone: Boolean = false,
+        expectedHubGen: Long? = null,
+    ) = inboxCoordinator.createTaskFromItem(itemId, title, notes, markDone, expectedHubGen)
+    fun loadPersonalTodoSections(manager: String? = null, expectedHubGen: Long? = null) =
+        inboxCoordinator.loadPersonalTodoSections(manager, expectedHubGen)
+    fun createPersonalTodoFromInboxItem(
+        itemId: String,
+        title: String,
+        dueDate: String? = null,
+        section: String? = null,
+        expectedHubGen: Long? = null,
+    ) = inboxCoordinator.createPersonalTodoFromItem(itemId, title, dueDate, section, expectedHubGen)
+    fun handOffInboxItem(itemId: String, text: String, expectedHubGen: Long? = null) =
+        inboxCoordinator.handOffItem(itemId, text, expectedHubGen)
     fun refreshSessionFiles(sessionKey: SessionKey, expectedHubGen: Long? = null) =
         knowledgeAndFilesCoordinator.refreshSessionFiles(sessionKey, expectedHubGen)
     fun toggleSessionFileDiff(sessionKey: SessionKey, path: String, staged: Boolean, expectedHubGen: Long? = null) =

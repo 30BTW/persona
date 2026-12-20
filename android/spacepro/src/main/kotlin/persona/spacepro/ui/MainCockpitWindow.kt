@@ -347,6 +347,34 @@ private fun CockpitContent(
             onStopWatch = { id, parkAt -> controller.stopTaskWatch(id, parkAt, expectedHubGen = hubGen) },
         )
     }
+    val inboxDeepCallbacks = remember(controller, hubGen) {
+        InboxDeepCallbacks(
+            onDismissFeedback = { controller.dismissInboxFeedback(expectedHubGen = hubGen) },
+            onCollectNow = { controller.collectInboxNow(expectedHubGen = hubGen) },
+            onLoadFolders = { force -> controller.loadInboxFolders(force, expectedHubGen = hubGen) },
+            onSelectFolderFilter = { f -> controller.setInboxFolderFilter(f, expectedHubGen = hubGen) },
+            onMoveFolder = { id, move -> controller.moveInboxItemFolder(id, move, expectedHubGen = hubGen) },
+            onDraftReply = { id, instr -> controller.draftInboxReply(id, instr, expectedHubGen = hubGen) },
+            onClearGeneratedDraft = { id -> controller.clearInboxGeneratedDraft(id, expectedHubGen = hubGen) },
+            onActOnSuggestion = { id, ver, act, txt ->
+                controller.actOnInboxSuggestion(id, ver, act, txt, expectedHubGen = hubGen)
+            },
+            onBulkAction = { ids, act -> controller.bulkActOnInboxItems(ids, act, expectedHubGen = hubGen) },
+            onUndoBulk = { controller.undoLastInboxBulk(expectedHubGen = hubGen) },
+            onToggleMutesPanel = { open -> controller.setInboxMutesPanelOpen(open, expectedHubGen = hubGen) },
+            onReloadMutes = { controller.loadInboxMutes(force = true, expectedHubGen = hubGen) },
+            onMuteItem = { id, tag -> controller.muteInboxItem(id, tag, expectedHubGen = hubGen) },
+            onUnmute = { id, mgr -> controller.unmuteInboxSource(id, mgr, expectedHubGen = hubGen) },
+            onCreateTask = { id, title, notes, markDone ->
+                controller.createTaskFromInboxItem(id, title, notes, markDone, expectedHubGen = hubGen)
+            },
+            onLoadPersonalTodoSections = { mgr -> controller.loadPersonalTodoSections(mgr, expectedHubGen = hubGen) },
+            onCreatePersonalTodo = { id, title, due, sec ->
+                controller.createPersonalTodoFromInboxItem(id, title, due, sec, expectedHubGen = hubGen)
+            },
+            onHandOff = { id, txt -> controller.handOffInboxItem(id, txt, expectedHubGen = hubGen) },
+        )
+    }
     val terminalPaneCallbacks = remember(controller, hubGen) {
         TerminalPaneCallbacks(
             onRefreshPanes = { machineId -> controller.refreshMachineTerminalPanes(machineId, expectedHubGen = hubGen) },
@@ -804,6 +832,7 @@ private fun CockpitContent(
                                         extensionsCallbacks = extensionsCallbacks,
                                         extensionMarketsCallbacks = extensionMarketsCallbacks,
                                         todosDeepCallbacks = todosDeepCallbacks,
+                                        inboxDeepCallbacks = inboxDeepCallbacks,
                                         onLoadMachineHistory = { machineId, range, hubGen ->
                                             controller.loadMachineMetricsHistory(machineId, range, hubGen)
                                         },

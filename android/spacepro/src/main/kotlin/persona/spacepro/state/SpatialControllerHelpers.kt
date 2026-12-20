@@ -304,6 +304,19 @@ internal object SpatialParityCodecs {
             ?: (obj["feed_id"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
             ?: (obj["feed"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
         val mailReplyTarget = parseMailReplyTarget(obj)
+        val version = (obj["version"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+        val folder = (obj["folder"] as? JsonPrimitive)?.contentOrNull
+            ?.let(persona.core.contracts.InboxFolders::normalizeFolder)
+            ?.takeIf(String::isNotEmpty)
+        val folderBy = (obj["folder_by"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+        val muteOptions = (obj["mutes"] as? JsonArray).orEmpty().mapNotNull { entry ->
+            val mObj = entry as? JsonObject ?: return@mapNotNull null
+            val tag = (mObj["tag"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val value = (mObj["value"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (tag.isEmpty() || value.isEmpty()) return@mapNotNull null
+            val name = (mObj["name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty().ifEmpty { value }
+            SpatialInboxMuteOption(tag = tag, value = value, name = name)
+        }
         return InboxItemSummary(
             id = appId,
             hubId = rawId,
@@ -323,6 +336,11 @@ internal object SpatialParityCodecs {
             linkedProgressState = primaryTask?.progressState?.trim()?.takeIf(String::isNotEmpty),
             feedId = feedId,
             mailReplyTarget = mailReplyTarget,
+            version = version,
+            folder = folder,
+            folderBy = folderBy,
+            suggestion = event.suggestion,
+            muteOptions = muteOptions,
         )
     }
 
