@@ -1845,8 +1845,7 @@ export struct AssistantCards {
     if (!review || index < 0 || index >= review.permissions.length) return null;
     const p = review.permissions[index];
     if (!p.revision && !p.reason && !p.effective) return null;
-    const ov = this.feed.planPermissionOverride(pid, index);
-    return resolveExecutionChoice(previewToOffer(p), this.machineLabel(p.machine), ov);
+    return resolveExecutionChoice(previewToOffer(p), this.machineLabel(p.machine), '');
   }
   private planReadyCount(item: Record<string, Object>): number {
     const tasks = this.planTasks(item);
@@ -2186,19 +2185,17 @@ export struct AssistantCards {
                 .fontColor(Colors.danger).flexShrink(1)
             }
             Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('assistant_feed_start')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('assistant_feed_start', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(this.planStartButtonLabel(item)).bindTips(this.planStartButtonLabel(item)).id('assistant.plan.start')
-              .enabled(this.feed.planCanStart(this.planId(item)) && this.planTasks(item).length > 0 && !this.planAllBlocked(item))
+              .enabled(this.feed.planCanStart(this.planId(item)) && this.planTasks(item).length > 0 && !this.planAllBlocked(item) &&
+                !this.feed.planPermissionLoading[this.planId(item)] &&
+                (!this.feed.supportsPlanPermissionPreview() || this.planReviewFor(this.planId(item)) !== null))
               .onClick(() => {
                 const pid = this.planId(item);
                 const review = this.planReviewFor(pid);
                 if (this.feed.supportsPlanPermissionPreview() && review) {
-                  const snapshot = review.permissions.map((p, idx) => {
-                    const ov = this.feed.planPermissionOverride(pid, idx);
-                    const obj = previewToWireObject(p);
-                    if (ov) obj['effective'] = ov;
-                    return obj;
-                  });
+                  const snapshot = review.permissions.map((p) => previewToWireObject(p));
+                  const edits = this.feed.planPermissionTaskEdits(pid);
                   const readyOnly = this.planReadyCount(item) > 0 && this.planBlockedCount(item) > 0;
-                  void this.feed.startPlan(pid, this.feed.rememberPlan(pid), undefined, JSON.stringify(this.plan(item)), snapshot, readyOnly);
+                  void this.feed.startPlan(pid, this.feed.rememberPlan(pid), edits, JSON.stringify(this.plan(item)), snapshot, readyOnly);
                 } else {
                   void this.feed.startPlan(pid, this.feed.rememberPlan(pid), undefined, JSON.stringify(this.plan(item)));
                 }
