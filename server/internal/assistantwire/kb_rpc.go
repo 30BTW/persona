@@ -124,18 +124,22 @@ type KBConflict struct {
 type KBListParams struct {
 	BodyState       []string     `json:"body_state,omitempty"`
 	IncludeUntitled bool         `json:"include_untitled,omitempty"`
-	Kind            KBEntityKind `json:"kind"`
+	Kind            KBEntityKind `json:"kind,omitempty"`
 	Tag             string       `json:"tag,omitempty"`
-	Limit           int          `json:"limit,omitempty"`  // default 30, at most 200
+	Limit           int          `json:"limit,omitempty"`  // default 30, at most 200; bodyless_only defaults to 500 and allows 2000
 	Offset          int          `json:"offset,omitempty"` // default 0; pages reflect the current ranking, without a snapshot
 	Since           string       `json:"since,omitempty"`  // RFC 3339: only entities updated at or after it
+	BodylessOnly    bool         `json:"bodyless_only,omitempty"`
+	ObservedSince   string       `json:"observed_since,omitempty"` // RFC 3339: lower bound on max(at, seen)
+	ExcludeSource   string       `json:"exclude_source,omitempty"` // bodyless_only: optional source id to skip
 }
 
 type KBListResult struct {
-	Items      []kbwire.Entry `json:"items"`
-	Tags       []string       `json:"tags"`
-	Total      int            `json:"total"`
-	NextOffset *int           `json:"next_offset,omitempty"`
+	Items        []kbwire.Entry `json:"items"`
+	Tags         []string       `json:"tags"`
+	Total        int            `json:"total"`
+	NextOffset   *int           `json:"next_offset,omitempty"`
+	BodylessOnly bool           `json:"bodyless_only,omitempty"`
 }
 
 type KBRecentParams struct {
@@ -214,6 +218,7 @@ type KBBodylessItemsParams struct {
 	Kinds         []KBEntityKind `json:"kinds,omitempty"`          // default: docs, meetings
 	ExcludeSource string         `json:"exclude_source,omitempty"` // optional connector/source id to skip
 	Limit         int            `json:"limit,omitempty"`          // default 500, at most 2000
+	ObservedSince string         `json:"observed_since,omitempty"` // optional RFC 3339 lower bound on max(at, seen)
 }
 
 // KBBodylessItem is one link-only knowledge-base item returned by kb.bodyless_items.
@@ -222,7 +227,8 @@ type KBBodylessItem struct {
 	ID     KBEntityID   `json:"id"`
 	Source string       `json:"source,omitempty"`
 	URL    string       `json:"url"`
-	At     string       `json:"at,omitempty"` // RFC 3339 UTC when known
+	At     string       `json:"at,omitempty"`   // RFC 3339 UTC when known
+	Seen   string       `json:"seen,omitempty"` // RFC 3339 UTC when known
 }
 
 // KBBodylessItemsResult is kb.bodyless_items' answer.
