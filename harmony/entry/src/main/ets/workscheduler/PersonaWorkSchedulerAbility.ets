@@ -15,10 +15,12 @@ import {
   parsePendingTodoToggles,
   parseWidgetCardsSnapshot,
   serializeWidgetCardsSnapshot,
-  toCardFormBindingObject
+  toCardFormBindingObject,
+  toOverviewWidgetBindingObject,
+  updateWidgetCardsBackgroundMeta
 } from '../core/WidgetCards';
 import type { WidgetCardsSnapshot, WidgetFormName } from '../core/WidgetCards';
-import { parseWidgetSnapshot, toFormBindingObject } from '../core/WidgetSnapshot';
+import { parseWidgetSnapshot } from '../core/WidgetSnapshot';
 import { LocalStore } from '../platform/LocalStore';
 import { widgetSharedStore } from '../platform/WidgetSharedStore';
 import type { WidgetStoreMutation } from '../platform/WidgetSharedStore';
@@ -144,31 +146,12 @@ export default class PersonaWorkSchedulerAbility extends WorkSchedulerExtensionA
           const cardsSnapshot = parseWidgetCardsSnapshot(current[WIDGET_STORE_CARDS_KEY] || '');
           const pendingToggles = parsePendingTodoToggles(current[WIDGET_STORE_PENDING_TOGGLES_KEY] || '');
           const reconcileTotal = unknownMutationsCount + pendingToggles.length;
-          const updatedCards: WidgetCardsSnapshot = {
-            version: cardsSnapshot.version,
-            profileId: cardsSnapshot.profileId,
-            managerId: cardsSnapshot.managerId,
-            todos: cardsSnapshot.todos,
-            openTodos: cardsSnapshot.openTodos,
-            pendingToggleCount: pendingToggles.length,
-            needsYouCount: cardsSnapshot.needsYouCount,
-            workingCount: cardsSnapshot.workingCount,
-            idleCount: cardsSnapshot.idleCount,
-            unreadCount: cardsSnapshot.unreadCount,
-            topAgentTitle: cardsSnapshot.topAgentTitle,
-            topAgentState: cardsSnapshot.topAgentState,
-            topAgentMachine: cardsSnapshot.topAgentMachine,
-            topAgentSession: cardsSnapshot.topAgentSession,
-            todayTokens: cardsSnapshot.todayTokens,
-            todayTokensRaw: cardsSnapshot.todayTokensRaw,
-            onlineComputers: cardsSnapshot.onlineComputers,
-            totalComputers: cardsSnapshot.totalComputers,
-            topComputerName: cardsSnapshot.topComputerName,
-            reconcilePendingCount: reconcileTotal,
-            updatedAt: cardsSnapshot.updatedAt,
-            lastBackgroundRefreshAt: nowMs,
-            demoMode: cardsSnapshot.demoMode
-          };
+          const updatedCards: WidgetCardsSnapshot = updateWidgetCardsBackgroundMeta(
+            cardsSnapshot,
+            pendingToggles.length,
+            reconcileTotal,
+            nowMs
+          );
 
           const writes: Record<string, string> = {};
           writes[WIDGET_STORE_CARDS_KEY] = serializeWidgetCardsSnapshot(updatedCards);
@@ -207,8 +190,8 @@ export default class PersonaWorkSchedulerAbility extends WorkSchedulerExtensionA
         const formName: WidgetFormName = normalizeWidgetFormName(prepared.names[formId]);
         try {
           const payload = formName === 'PersonaWidgetCard'
-            ? toFormBindingObject(legacySnapshot, dim)
-            : toCardFormBindingObject(formName, prepared.updatedCards, dim);
+            ? toOverviewWidgetBindingObject(legacySnapshot, prepared.updatedCards, dim, nowMs)
+            : toCardFormBindingObject(formName, prepared.updatedCards, dim, nowMs);
           const binding = formBindingData.createFormBindingData(payload);
           await formProvider.updateForm(formId, binding);
           refreshedForms++;
