@@ -968,7 +968,12 @@ Cycling free or personal accounts to bypass an individual's quota may trigger th
 and abuse controls. Each managed profile still uses its own credential file and conversation index.
 
 The scheduler ranks eligible accounts by headroom for the selected model family, then by fewest active sessions and
-configured priority. Duplicate bindings are excluded from the automatic candidate pool. Changing the account for
+configured priority. An account running low, with 10% or less left in a current window of the model's family (its
+5-hour or weekly window, `agyLowWaterUsed` in `server/internal/assistant/models/agy_schedule.go`), goes after every
+account that is not, those without a reading included, because pace headroom alone rates it the same as a healthy
+account that is merely ahead of its pace. It stays eligible: when every account runs low, the one with the most left
+is picked first. Explicit isolation keeps its saved order. Duplicate bindings are excluded from the automatic
+candidate pool. Changing the account for
 an existing Assistant conversation creates a new segment with a summary handoff.
 
 An API purpose that runs on an Antigravity account through `model.run` follows the same modes
