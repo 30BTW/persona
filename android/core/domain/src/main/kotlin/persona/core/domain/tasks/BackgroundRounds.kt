@@ -1,5 +1,6 @@
 package persona.core.domain.tasks
 
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -227,6 +228,9 @@ fun roundSignal(
             if (result?.isError != true) settled = true
             continue
         }
+        // An oversized/truncated task_review row is stored Complete=false. Its arguments cannot prove an internal
+        // verdict, so fail closed BEFORE the generic error-result skip (server ownerFacingToolOutcome order).
+        if (name == "task_review" && it.stored?.complete == false) return "owner"
         if (result?.isError == true) continue
         if (name == "task_plan") {
             if (result == null) return "owner"
@@ -267,13 +271,36 @@ fun roundSignal(
 private fun taskReviewOwnerFacing(use: Item, result: Item?): Boolean {
     if (use.stored?.complete == false) return true
     if (result == null || result.isError == true) return false
-    val args = use.toolInput as? JsonObject ?: return true
-    return when (stringField(args, "verdict")) {
+    val args = decodeTaskReviewArgs(use.toolInput as? JsonObject) ?: return true
+    return when (args.verdict) {
         "needs_user" -> true
-        "accepted" -> (args["user_check"] as? JsonPrimitive)?.booleanOrNull == true
+        "accepted" -> args.userCheck
         "parked", "rework" -> taskReviewEscalatedToOwner(result)
         else -> false
     }
+}
+
+/** Decoded `task_review` arguments with Go's `json.Unmarshal` zero/type semantics. */
+private data class TaskReviewArgs(val verdict: String, val userCheck: Boolean)
+
+/**
+ * Strictly decode the `task_review` arguments like Go unmarshalling into `struct { Verdict string; UserCheck bool }`
+ * (#36137 review). A present-but-wrong-typed `verdict` (number/boolean/object/array) or `user_check` (string,
+ * number, …) is a decode error and the caller fails closed to owner. A missing or JSON-null field takes the zero
+ * value (`""` / `false`), so a plain accepted closeout still folds. Unknown sibling fields are ignored as Go ignores
+ * them. Returns null when the object itself is absent or a field has the wrong type.
+ */
+private fun decodeTaskReviewArgs(args: JsonObject?): TaskReviewArgs? {
+    if (args == null) return null
+    val verdict = when (val value = args["verdict"]) {
+        null, JsonNull -> ""
+        else -> (value as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: return null
+    }
+    val userCheck = when (val value = args["user_check"]) {
+        null, JsonNull -> false
+        else -> (value as? JsonPrimitive)?.booleanOrNull ?: return null
+    }
+    return TaskReviewArgs(verdict, userCheck)
 }
 
 /**
@@ -311,14 +338,131 @@ fun internalAskEscalateResult(result: Item): Boolean {
     val raw = stripToolResultTimestampHeaders(result.text.orEmpty()).trim()
     if (raw.isEmpty()) return false
     if (raw.startsWith("{") || raw.startsWith("[")) {
-        val obj = runCatching { JsonCodec.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return false
-        if ((obj["background"] as? JsonPrimitive)?.booleanOrNull != true) return false
-        return obj.keys.all { key ->
-            key == "background" ||
-                (key == "message" && (obj[key] as? JsonPrimitive)?.isString == true)
-        }
+        return parseInternalAskEscalateJSON(raw)
     }
     return legacyStandaloneChainEscalateRe.matches(raw) || legacySpaceChainEscalateRe.matches(raw)
+}
+
+/**
+ * Strict whole-object `ask_escalate` receipt check aligned with the server `parseInternalAskEscalateJSON`
+ * (fold_supervision.go): accepts exactly `{"background": true}` with an optional string `message`, and rejects
+ * duplicate keys — including escape-encoded duplicates such as `"back\u0067round"` which decode to the same key —
+ * non-object JSON, trailing tokens, a missing/non-true `background`, a non-string `message`, or any extra key.
+ * kotlinx's JsonObject keeps the last value for duplicate keys, so the raw key stream is scanned here before decode.
+ */
+internal fun parseInternalAskEscalateJSON(body: String): Boolean {
+    val scanner = StrictReceiptScanner(body)
+    scanner.skipWhitespace()
+    if (scanner.peek() != '{') return false
+    scanner.advance() // consume '{'
+    val seen = HashSet<String>()
+    var backgroundOK = false
+    scanner.skipWhitespace()
+    if (scanner.peek() == '}') {
+        scanner.advance()
+        scanner.skipWhitespace()
+        return scanner.atEnd() && backgroundOK
+    }
+    while (true) {
+        scanner.skipWhitespace()
+        val key = scanner.readJsonString() ?: return false
+        if (!seen.add(key)) return false // duplicate (or escape-duplicate) key
+        scanner.skipWhitespace()
+        if (scanner.peek() != ':') return false
+        scanner.advance()
+        scanner.skipWhitespace()
+        when (key) {
+            "background" -> {
+                if (!scanner.consumeLiteral("true")) return false
+                backgroundOK = true
+            }
+            "message" -> if (scanner.readJsonString() == null) return false
+            else -> return false // any unknown key fails closed
+        }
+        scanner.skipWhitespace()
+        when (scanner.peek()) {
+            ',' -> {
+                scanner.advance()
+                scanner.skipWhitespace()
+                // A trailing comma before '}' is malformed.
+                if (scanner.peek() == '}') return false
+            }
+            '}' -> {
+                scanner.advance()
+                scanner.skipWhitespace()
+                return scanner.atEnd() && backgroundOK
+            }
+            else -> return false
+        }
+    }
+}
+
+/** Minimal escape-aware JSON token scanner for the closed `ask_escalate` receipt schema. */
+private class StrictReceiptScanner(private val text: String) {
+    private var pos = 0
+
+    fun peek(): Char? = text.getOrNull(pos)
+    fun atEnd(): Boolean = pos >= text.length
+    fun advance() { pos++ }
+
+    fun skipWhitespace() {
+        while (pos < text.length && text[pos] in " \t\r\n") pos++
+    }
+
+    fun consumeLiteral(literal: String): Boolean {
+        if (pos + literal.length > text.length || text.regionMatches(pos, literal, 0, literal.length)) {
+            pos += literal.length
+            return true
+        }
+        return false
+    }
+
+    /** Reads a JSON string at the current position (must start with `"`), decoding escapes; null on malformed input. */
+    fun readJsonString(): String? {
+        if (peek() != '"') return null
+        pos++
+        val out = StringBuilder()
+        while (pos < text.length) {
+            val c = text[pos++]
+            when {
+                c == '"' -> return out.toString()
+                c != '\\' -> out.append(c)
+                else -> {
+                    if (pos >= text.length) return null
+                    when (val escape = text[pos++]) {
+                        '"' -> out.append('"')
+                        '\\' -> out.append('\\')
+                        '/' -> out.append('/')
+                        'b' -> out.append('\b')
+                        'f' -> out.append('\u000C')
+                        'n' -> out.append('\n')
+                        'r' -> out.append('\r')
+                        't' -> out.append('\t')
+                        'u' -> {
+                            if (pos + 4 > text.length) return null
+                            val code = text.substring(pos, pos + 4).toIntOrNull(16) ?: return null
+                            pos += 4
+                            if (Character.isHighSurrogate(code.toChar()) && pos + 6 <= text.length &&
+                                text[pos] == '\\' && text[pos + 1] == 'u'
+                            ) {
+                                val low = text.substring(pos + 2, pos + 6).toIntOrNull(16) ?: return null
+                                if (Character.isLowSurrogate(low.toChar())) {
+                                    out.appendCodePoint(Character.toCodePoint(code.toChar(), low.toChar()))
+                                    pos += 6
+                                } else {
+                                    out.append(code.toChar())
+                                }
+                            } else {
+                                out.append(code.toChar())
+                            }
+                        }
+                        else -> return null
+                    }
+                }
+            }
+        }
+        return null
+    }
 }
 
 // Canonical hub transcript markers the server's terminalInterruptOrAPIError gates on (#36137 parity).
@@ -340,12 +484,52 @@ private val terminalCutoffPrefixes = listOf(
     "Login reached its time limit ·",
 )
 
+// assistantwire.UsageLimitText: Claude Code's subscription usage/quota line and the gateway/Antigravity quota lines.
+private val usageLimitLineRe =
+    Regex("""^You(?:'|’)ve hit your [^·\n.]{0,40}\blimit\b""")
+private val agyQuotaLineRe =
+    Regex("""^(?:⚠\uFE0F?[ \t]*)?(?:RESOURCE_EXHAUSTED(?: \(code 429\))?:[ \t]*)?(?:Individual|Third-party) quota reached\b""")
+private const val gatewayQuotaPrefix =
+    "Request rejected (429) · upstream account quota usage limit has been reached; an account becomes available again at "
+
+// assistantwire.unsupportedAccountModel: a model the account cannot use, emitted as the whole answer line.
+private val unsupportedAccountModelRe =
+    Regex("""^The '[^'\r\n]+' model is not supported when using [^\r\n]+$""")
+
+// assistantwire.InlineMediaBudgetCanonicalLine: the bare (or API Error/API 错误-prefixed) inline-media budget line.
+private val inlineMediaBudgetCanonicalLineRe = Regex(
+    """(?i)^(?:(?:pre-invocation hook:[^\n]*:\s*)?(?:resolving message\[\d+\]\s+media:\s*)?mediaresolve:|request inline media budget exceeded\b)[^\n]*(?:inline media budget exceeded|request media exceeds limit)[^\n]*$""",
+)
+
+private fun usageLimitText(text: String): Boolean {
+    val trimmed = text.trim()
+    if (usageLimitLineRe.containsMatchIn(trimmed) || agyQuotaLineRe.containsMatchIn(trimmed)) return true
+    // GatewayQuotaText strips a leading "API Error:" (and surrounding space) before matching its own prefix.
+    val gateway = trimmed.removePrefix("API Error:").trim()
+    return gateway.startsWith(gatewayQuotaPrefix)
+}
+
+private fun inlineMediaBudgetCanonicalLine(text: String): Boolean {
+    val trimmed = text.trim()
+    val body = when {
+        trimmed.startsWith("API Error:") -> trimmed.removePrefix("API Error:").trim()
+        trimmed.startsWith(API_ERROR_NOTICE_PREFIX) -> trimmed.removePrefix(API_ERROR_NOTICE_PREFIX).trim() // i18n-ignore
+        else -> trimmed
+    }
+    return inlineMediaBudgetCanonicalLineRe.containsMatchIn(body)
+}
+
 /** Whether text is a terminal model failure / cutoff answer the server keeps as a hard fold boundary. */
 private fun terminalCutoffText(text: String?): Boolean {
     val value = text?.trim().orEmpty()
     if (value.isEmpty()) return false
+    // ApiErrorInfo.parse covers "API Error:" lines, the canonical "Prompt is too long" line and the sealed-compaction
+    // marker (CutOff's sealed prefix + UnrecoverableTurnErrorCode branch).
     if (ApiErrorInfo.parse(value) != null) return true
-    return terminalCutoffPrefixes.any { value.startsWith(it) }
+    if (terminalCutoffPrefixes.any { value.startsWith(it) }) return true
+    return usageLimitText(value) ||
+        unsupportedAccountModelRe.containsMatchIn(value) ||
+        inlineMediaBudgetCanonicalLine(value)
 }
 
 /**
@@ -430,6 +614,9 @@ fun supervisionVisible(ordered: List<Item>, results: Map<String, Item>, live: Bo
         if (use.kind != "tool_use") continue
         val name = supervisionTool(use.toolName) ?: continue
         val result = use.toolUseId?.let(results::get)
+        // The incomplete-stored guard precedes both the missing-result and error skips, matching the server
+        // ownerFacingToolOutcome ordering (an oversized truncated task_review fails closed regardless of outcome).
+        if (name == "task_review" && use.stored?.complete == false) return true
         if (result == null) {
             // ask_user waits for a person before it has a result; never bury its pending answer card.
             if (name == "ask_user" && live) return true

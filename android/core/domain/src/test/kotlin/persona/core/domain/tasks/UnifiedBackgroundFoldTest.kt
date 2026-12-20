@@ -479,6 +479,145 @@ class UnifiedBackgroundFoldTest {
         assertNull(roundSignal(completeItems, completeResults, ActivePendingSignals()))
     }
 
+    @Test fun planAIncompleteStoredTaskReviewWithErrorResultStillFailsClosed() {
+        // Round-1 review gap #2: the Stored.Complete guard must run before the result.isError skip, exactly like the
+        // server ownerFacingToolOutcome ordering. An incomplete truncated review with an ERROR outcome is still owner.
+        val conv = MessageSource("supervision")
+        val truncated = Item("use14", 14, role = "assistant", kind = "tool_use", toolUseId = "call14",
+            toolName = "task_review", toolInput = buildJsonObject { put("verdict", "accepted") },
+            stored = persona.core.contracts.StoredItem(complete = false))
+        val errorResult = result(15, 14, "truncated args blown up", error = true)
+        val items = listOf(user(13, "supervise", conv), truncated, errorResult)
+        val results = items.filter { it.kind == "tool_result" }.associateBy { it.toolUseId!! }
+        assertEquals("owner", roundSignal(items, results, ActivePendingSignals()))
+        assertTrue(supervisionVisible(items, results, live = false))
+
+        // Contrast: a COMPLETE review with an error outcome is skipped by the generic error rule and is not owner
+        // (terminal errors are caught separately by isTerminalBlockingError on the answer/notice).
+        val complete = truncated.copy(stored = persona.core.contracts.StoredItem(complete = true))
+        val completeItems = listOf(user(13, "supervise", conv), complete, errorResult)
+        val completeResults = completeItems.filter { it.kind == "tool_result" }.associateBy { it.toolUseId!! }
+        assertNull(roundSignal(completeItems, completeResults, ActivePendingSignals()))
+        assertFalse(supervisionVisible(completeItems, completeResults, live = false))
+    }
+
+    @Test fun planATaskReviewDistinguishesMissingFieldsFromWrongTypes() {
+        // Round-1 review gap #5: Go json.Unmarshal into {Verdict string; UserCheck bool} errors on a present-but-wrong
+        // type and fails closed; a missing/null field takes the zero value and folds for a plain accepted closeout.
+        val conv = MessageSource("supervision")
+        fun signalFor(input: kotlinx.serialization.json.JsonObject, error: Boolean = false): String? {
+            val call = use(40, "task_review", input)
+            val receipt = result(41, 40, "Accepted.", error = error)
+            val items = listOf(user(39, "supervise", conv), call, receipt)
+            val results = items.filter { it.kind == "tool_result" }.associateBy { it.toolUseId!! }
+            return roundSignal(items, results, ActivePendingSignals())
+        }
+
+        // Wrong-typed verdict (numeric / boolean / object) -> decode error -> owner.
+        assertEquals("owner", signalFor(buildJsonObject { put("verdict", 123) }))
+        assertEquals("owner", signalFor(buildJsonObject { put("verdict", true) }))
+        assertEquals("owner", signalFor(buildJsonObject {
+            put("verdict", kotlinx.serialization.json.buildJsonObject { put("x", "y") })
+        }))
+        // Wrong-typed user_check (string / number) even with an accepted verdict -> owner.
+        assertEquals("owner", signalFor(buildJsonObject {
+            put("verdict", "accepted"); put("user_check", "true")
+        }))
+        assertEquals("owner", signalFor(buildJsonObject {
+            put("verdict", "accepted"); put("user_check", 1)
+        }))
+        // The same wrong type is fail-visible through the legacy supervisionVisible scan too.
+        val stringCheck = listOf(
+            user(50, "supervise", conv),
+            use(51, "task_review", buildJsonObject { put("verdict", "accepted"); put("user_check", "true") }),
+            result(52, 51, "Accepted."),
+        )
+        val stringCheckResults = stringCheck.filter { it.kind == "tool_result" }.associateBy { it.toolUseId!! }
+        assertTrue(supervisionVisible(stringCheck, stringCheckResults, live = false))
+
+        // Missing / null fields keep Go zero values: verdict "" falls to default (fold), user_check false folds.
+        assertNull(signalFor(buildJsonObject { }))
+        assertNull(signalFor(buildJsonObject { put("verdict", kotlinx.serialization.json.JsonNull) }))
+        assertNull(signalFor(buildJsonObject { put("verdict", "accepted") }))
+        assertNull(signalFor(buildJsonObject {
+            put("verdict", "accepted"); put("user_check", kotlinx.serialization.json.JsonNull)
+        }))
+        // A correctly typed boolean user_check=true still asks the owner to confirm -> visible.
+        assertEquals("owner", signalFor(buildJsonObject {
+            put("verdict", "accepted"); put("user_check", true)
+        }))
+    }
+
+    @Test fun planAAskEscalateReceiptRejectsDuplicateAndEscapedDuplicateKeys() {
+        // Round-1 review gap #3, mirrored from server fold_supervision_test.go duplicate-key cases: kotlinx's
+        // JsonObject last-value-wins must not let a duplicate/escaped key smuggle a background:true past the check.
+        val failClosed = listOf(
+            """{"background":false,"background":true}""",
+            """{"background":true,"message":"a","message":"b"}""",
+            """{"background":true,"back\u0067round":false}""",
+            """{"background":true}{"x":1}""",
+            """{"background":true} The user is asked now.""",
+            """{"background":true,"extra":1}""",
+            """{"background":true,"message":123}""",
+            """[{"background":true}]""",
+            """{"message":"1 card went up the chain."}""",
+            """{"background":"true"}""",
+            """{"background":true,}""",
+        )
+        failClosed.forEach { body ->
+            assertFalse("expected fail-closed for $body", parseInternalAskEscalateJSON(body))
+            val item = Item("res", 1, role = "user", kind = "tool_result", toolUseId = "c", text = body)
+            assertFalse("internalAskEscalateResult should reject $body", internalAskEscalateResult(item))
+        }
+
+        // The canonical minimal and message-bearing receipts remain internal (folded).
+        assertTrue(parseInternalAskEscalateJSON("""{"background":true}"""))
+        assertTrue(parseInternalAskEscalateJSON("""{"background":true,"message":"climbed to main"}"""))
+
+        // An escaped key that is NOT a duplicate is an ordinary valid key only when it is one of the allowed names;
+        // an escaped "message" decodes to message and is accepted with a string value.
+        assertTrue(parseInternalAskEscalateJSON("""{"background":true,"mes\u0073age":"ok"}"""))
+
+        // End-to-end roundSignal: a duplicate-key receipt that parses to background:true must stay owner-visible.
+        val conv = MessageSource("conversation", "c2", "Custody")
+        val dupRound = listOf(
+            user(60, "escalate", conv),
+            use(61, "ask_escalate"),
+            result(62, 61, """{"background":false,"background":true}"""),
+        )
+        val dupResults = dupRound.filter { it.kind == "tool_result" }.associateBy { it.toolUseId!! }
+        assertEquals("owner", roundSignal(dupRound, dupResults, ActivePendingSignals()))
+    }
+
+    @Test fun planATerminalCutoffCoversQuotaModelAndMediaPatterns() {
+        // Round-1 review gap #4: terminalCutoffText must match the full assistantwire.CutOff set so terminal cutoffs
+        // persisted as plain text by older nodes are not wrongly folded.
+        fun terminal(text: String): Boolean = isTerminalBlockingError(
+            Item("a", 1, role = "assistant", kind = "text", text = text),
+        )
+        listOf(
+            "You've hit your session limit · resets 4:20pm (Asia/Shanghai)",
+            "You’ve hit your weekly limit · resets Sep 28, 4pm (UTC)",
+            "RESOURCE_EXHAUSTED (code 429): Individual quota reached",
+            "⚠️ Third-party quota reached",
+            "Request rejected (429) · upstream account quota usage limit has been reached; an account becomes available again at 12:00",
+            "The 'claude-opus-9' model is not supported when using this account.",
+            "mediaresolve: inline media budget exceeded: 25165824 bytes",
+            "API Error: mediaresolve: request media exceeds limit 25165824",
+            "API 错误：mediaresolve: request inline media budget exceeded", // i18n-ignore: hub marker
+            "Prompt is too long · automatic compaction failed: context overflow",
+            "This conversation was compacted natively by another session, compaction is sealed and cannot be resumed to that account.",
+        ).forEach { text -> assertTrue("expected terminal cutoff: $text", terminal(text)) }
+
+        // Ordinary prose that merely quotes/discusses the same phrases is not a whole-line cutoff.
+        listOf(
+            "You've hit your target of 90%. Next, the rate limit will reset soon.",
+            "Prompt is too long means your request exceeds the model window.",
+            "This explains why The 'some-model' model is not supported when using a different plan.",
+            "We hit a mediaresolve note while discussing the inline media budget exceeded error.",
+        ).forEach { text -> assertFalse("must not treat prose as cutoff: $text", terminal(text)) }
+    }
+
     @Test fun planAInternalAskEscalateFoldsButOwnerEscalationStaysVisible() {
         val conv = MessageSource("conversation", "c2", "Custody")
         val internalReceipt = """{"background":true,"message":"moved up one level internally"}"""
