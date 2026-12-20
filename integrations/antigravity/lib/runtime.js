@@ -18,7 +18,7 @@ import {
   TURN_COMPLETION,
   turnCompletionEvidence,
 } from "./turn-lifecycle.js";
-import { isReleased, markForegroundActivity, steerSent } from "./turn-machine.js";
+import { decideSendNowEscape, isReleased, markForegroundActivity, steerSent } from "./turn-machine.js";
 import { assistantNativeWrite, buildAssistantWriteArgs, buildReadonlyAgyArgs, isReadonlyDeniedTool } from "./inbox-policy.js";
 import { createOAuthAccount } from "./oauth-account.js";
 import { activeTokenFile, signInIdentity } from "./sign-in.js";
@@ -6223,9 +6223,25 @@ async function sendNow({ session_id, stop_background, assistant_write_boundary: 
   }
   if (runner.turn?.compactStopping || steerHead(rawId, pid, runner, head)) return;
   if (runner?.waiting && (!runner.finishPending || released(runner.turn))) {
-    if (runner.nativePrompt.open && !handoffEligible(rawId, runner, head)) throw queueRejected(pid, "send_now", "background_tasks", queuedPromptBusy());
-    runner.nativePrompt.wake();
-    return;
+    // #32423: an open prompt that cannot hand off the head is not a permanent
+    // busy rejection. When the held wait is safe to cancel (no owner question),
+    // cancel it and fall through to cancelPrompt; the unchanged FIFO pump then
+    // admits the preserved head as a fresh turn. Busy survives only when
+    // cancellation is unsafe (a pending approval/question).
+    const escape = decideSendNowEscape({
+      hasHead: true,
+      waiting: true,
+      finishPending: !!runner.finishPending,
+      released: released(runner.turn),
+      nativeOpen: !!runner.nativePrompt.open,
+      handoffEligible: handoffEligible(rawId, runner, head),
+      cancelAvailable: !permissionAsks.get(rawId)?.size,
+    });
+    if (escape.op === "busy") throw queueRejected(pid, "send_now", "background_tasks", queuedPromptBusy());
+    if (escape.op === "wake") {
+      runner.nativePrompt.wake();
+      return;
+    }
   }
   if (runner?.turn) await cancelPrompt(rawId, runner.turn);
   rt.sessionsChanged(0);
