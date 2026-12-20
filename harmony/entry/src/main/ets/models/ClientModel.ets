@@ -49,6 +49,8 @@ import {
 import type { ShareHandoffEnvelope } from '../core/ShareExtensionFlow';
 import {
   PendingContinuationDraft,
+  matchesPendingContinuationDraft,
+  matchesPendingShareDraft,
   PhoneListRead,
   defaultClientTodosV2Prefs,
   emptyColdStartMetrics,
@@ -494,6 +496,7 @@ export class ClientModel {
   @Trace pendingShareTodoRevision: number = 0;
   @Trace pendingContinuation: string = '';
   @Trace continuationWorkbenchTab: number = 0;
+  @Trace continuationInspectorOpen: boolean = false;
   private pendingShareHandoff: ShareHandoffEnvelope | undefined = undefined;
   private pendingShareDraft: PendingContinuationDraft | undefined = undefined;
   private pendingShareTodo: ShareHandoffEnvelope | undefined = undefined;
@@ -733,12 +736,13 @@ export class ClientModel {
     this.pendingShareHandoff = undefined;
     return current;
   }
-  setPendingShareDraft(profileScope: string, machineId: string, sessionId: string, draft: string): void {
+  setPendingShareDraft(profileScope: string, machineId: string, sessionId: string, draft: string, managerId?: string): void {
     if (!draft) {
       this.pendingShareDraft = undefined;
       return;
     }
-    this.pendingShareDraft = new PendingContinuationDraft(profileScope, machineId, sessionId, draft);
+    const resolvedManager = managerId !== undefined ? managerId : (this.demo ? '' : this.profile.manager);
+    this.pendingShareDraft = new PendingContinuationDraft(profileScope, machineId, sessionId, draft, resolvedManager);
   }
   clearPendingShareDraft(): void {
     this.pendingShareDraft = undefined;
@@ -750,12 +754,11 @@ export class ClientModel {
     const pending = this.pendingShareDraft;
     if (!pending) return false;
     const currentScope = this.demo ? 'demo' : this.profile.id;
+    const currentManager = this.demo ? '' : this.profile.manager;
     const rowSid = this.selected.session || this.selected.id;
-    const matchesMain = !pending.machineId && !pending.sessionId &&
-      this.selected.kind === 'conversation' && (!this.mainId || this.selected.id === this.mainId);
-    const matchesSession = !!pending.machineId && !!pending.sessionId &&
-      this.selected.machine === pending.machineId && rowSid === pending.sessionId;
-    if (pending.profileScope !== currentScope || this.draftLoading || (!matchesMain && !matchesSession)) {
+    if (this.draftLoading || !matchesPendingShareDraft(
+      pending, currentScope, currentManager, this.selected.kind, this.selected.machine, this.selected.id, rowSid, this.mainId
+    )) {
       return false;
     }
     this.pendingShareDraft = undefined;
@@ -792,13 +795,14 @@ export class ClientModel {
     profile.pin = saved.pin;
     profile.manager = targetManagerId || saved.manager;
     await this.selectProfile(profile, this.profile.id === saved.id && this.profile.manager === profile.manager, true);
-    return this.profile.id === targetProfileId;
+    return this.profile.id === targetProfileId && (!targetManagerId || this.profile.manager === targetManagerId);
   }
   async flushPendingShareTodo(): Promise<boolean> {
     if (this.flushingShareTodo || !this.pendingShareTodo) return false;
     if (!this.connected && !this.demo) return false;
     const todo = this.pendingShareTodo;
     if (todo.targetProfileId && !this.demo && this.profile.id !== todo.targetProfileId) return false;
+    if (todo.targetManagerId && !this.demo && this.profile.manager !== todo.targetManagerId) return false;
     if (this.forgettingProfiles.has(this.profile.id)) return false;
     const prefix = this.pendingShareTodoLocationPrefix;
     this.pendingShareTodo = undefined;
@@ -828,12 +832,13 @@ export class ClientModel {
     if (!decoded) return;
     this.pendingContinuation = JSON.stringify(decoded);
   }
-  setPendingContinuationDraft(profileScope: string, machineId: string, sessionId: string, draft: string): void {
+  setPendingContinuationDraft(profileScope: string, machineId: string, sessionId: string, draft: string, managerId?: string): void {
     if (!draft) {
       this.pendingContinuationDraft = undefined;
       return;
     }
-    this.pendingContinuationDraft = new PendingContinuationDraft(profileScope, machineId, sessionId, draft);
+    const resolvedManager = managerId !== undefined ? managerId : (this.demo ? '' : this.profile.manager);
+    this.pendingContinuationDraft = new PendingContinuationDraft(profileScope, machineId, sessionId, draft, resolvedManager);
   }
   clearPendingContinuationDraft(): void {
     this.pendingContinuationDraft = undefined;
@@ -3163,7 +3168,7 @@ export class ClientModel {
       this.clearPendingDecisions();
       this.clearDelegatedState();
       this.messages = []; this.draft = ''; this.sourceContext = ''; this.draftRevision = ''; this.localMessages = []; this.renderedMessages = []; this.echoedMessages.clear(); this.offlineQueueItems = []; this.offlineQueueOptIn = false; this.offlineQueueBusy = false; this.detail = ''; this.reply = ''; this.mainId = ''; this.mainMachineId = ''; this.sidebarConfig = ''; this.navigationSyncStatus = 'unknown'; this.navigationError = ''; this.startPageKey = ''; this.navAuthoritativeConfig = ''; this.navPendingUpload = false; this.navPagesPendingUpload = false; this.navStartPendingUpload = false; this.todayTokens = 0; this.todayTokensRefreshing = false; this.todayTokensEpoch++; this.resetWidgetMeetings(); this.questionReadsBook.reset(); this.questionReadsRevision++;
-      this.unresolvedWrites = []; this.operationState = ''; this.notificationTarget = ''; this.pendingXiaoYiRoute = ''; this.pendingContinuation = ''; this.pendingContinuationDraft = undefined; this.draftLoading = false; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.keepSeenUnread = false; this.keepSeenUnreadSupported = false; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.hideAgentIntroducedUnreadSaving = false; this.resetUnreadQuietState(); this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.showBotmux = true; this.showBotmuxSupported = false; this.botmuxOwnerUnionId = undefined; this.turnChangesShown = null; this.turnChangesConfigured = false; this.turnChangesCanWrite = false; this.turnChangesUnsupported = false; this.turnChangesSaving = false; this.turnChangesError = ''; this.turnChangesPendingWrite = undefined; this.turnChangesRevision++; this.conversationOrder = []; this.savedConversationOrder = []; this.conversationArrange.resetPending(); this.initialSessionsListHydrated = false; this.initialHydratedKey = ''; this.refreshStartedWithSessionsList = false; this.helloHydrationKey = ''; this.helloHydrationPromise = undefined; this.nextSuggestionsValue = null; this.nextSuggestionsLoaded = false; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++;
+      this.unresolvedWrites = []; this.operationState = ''; this.notificationTarget = ''; this.pendingXiaoYiRoute = ''; this.pendingContinuation = ''; this.continuationInspectorOpen = false; this.continuationWorkbenchTab = 0; this.pendingContinuationDraft = undefined; this.draftLoading = false; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.keepSeenUnread = false; this.keepSeenUnreadSupported = false; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.hideAgentIntroducedUnreadSaving = false; this.resetUnreadQuietState(); this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.showBotmux = true; this.showBotmuxSupported = false; this.botmuxOwnerUnionId = undefined; this.turnChangesShown = null; this.turnChangesConfigured = false; this.turnChangesCanWrite = false; this.turnChangesUnsupported = false; this.turnChangesSaving = false; this.turnChangesError = ''; this.turnChangesPendingWrite = undefined; this.turnChangesRevision++; this.conversationOrder = []; this.savedConversationOrder = []; this.conversationArrange.resetPending(); this.initialSessionsListHydrated = false; this.initialHydratedKey = ''; this.refreshStartedWithSessionsList = false; this.helloHydrationKey = ''; this.helloHydrationPromise = undefined; this.nextSuggestionsValue = null; this.nextSuggestionsLoaded = false; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++;
       this.todosV2Prefs = defaultClientTodosV2Prefs(); this.labsSeen = null; this.todosV2Saving = false; this.todosV2Error = ''; this.timelineHighlights = false; this.timelineHighlightsSupported = false; this.timelineHighlightsSaving = false; this.timelineHighlightsConflict = false; this.timelineHighlightsError = ''; this.timelineHighlightsEventConversation = ''; this.timelineHighlightsRevision++; this.dictationTranscriptionMode = ''; this.dictationTranscriptionExtension = ''; this.dictationTranscriptionReady = false; this.interjectBackground = false; this.interjectBackgroundSupported = false; this.interjectBackgroundSaving = false; this.interjectBackgroundError = ''; this.interjectBackgroundRevision++; this.assistantSettingsRevision++; this.assistantLabsRevision++; this.error = ''; this.hubCompat = 'ok'; this.hubCompatNoticeDismissed = false; this.hubCompatDetail = ''; if (!this.detached) replyTranslationStore.resetAll();
       this.namingAgentKeys = [];
       this.launchDisplayModels.clear();
@@ -5672,10 +5677,9 @@ export class ClientModel {
       if (this.pendingContinuationDraft) {
         const pending = this.pendingContinuationDraft;
         const currentScope = this.demo ? 'demo' : this.profile.id;
+        const currentManager = this.demo ? '' : this.profile.manager;
         const rowSid = row.session || row.id;
-        if (pending.profileScope === currentScope &&
-          (!pending.machineId || pending.machineId === row.machine) &&
-          (!pending.sessionId || pending.sessionId === rowSid)) {
+        if (matchesPendingContinuationDraft(pending, currentScope, currentManager, row.machine, rowSid)) {
           this.pendingContinuationDraft = undefined;
           if (!this.draft.trim() && pending.draft && utf8Bytes(pending.draft) <= 100000) {
             this.draft = pending.draft;
@@ -5687,12 +5691,9 @@ export class ClientModel {
       if (this.pendingShareDraft) {
         const pendingShare = this.pendingShareDraft;
         const currentScope = this.demo ? 'demo' : this.profile.id;
+        const currentManager = this.demo ? '' : this.profile.manager;
         const rowSid = row.session || row.id;
-        const matchesMain = !pendingShare.machineId && !pendingShare.sessionId &&
-          row.kind === 'conversation' && (!this.mainId || row.id === this.mainId);
-        const matchesSession = !!pendingShare.machineId && !!pendingShare.sessionId &&
-          pendingShare.machineId === row.machine && pendingShare.sessionId === rowSid;
-        if (pendingShare.profileScope === currentScope && (matchesMain || matchesSession)) {
+        if (matchesPendingShareDraft(pendingShare, currentScope, currentManager, row.kind, row.machine, row.id, rowSid, this.mainId)) {
           this.pendingShareDraft = undefined;
           if (pendingShare.draft && utf8Bytes(pendingShare.draft) <= 100000) {
             const existing = this.draft.trim();

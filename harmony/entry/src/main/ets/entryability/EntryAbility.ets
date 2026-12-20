@@ -383,18 +383,25 @@ export default class EntryAbility extends UIAbility {
     this.consumeShareHandoffOnResume();
   }
   onContinue(wantParam: Record<string, Object>): AbilityConstant.OnContinueResult {
-    if (!client.ready || (!client.demo && !client.connected && !client.profile.id)) {
+    const profileId = client.profile ? (client.profile.id || '') : '';
+    const managerId = client.demo ? '' : (client.profile ? (client.profile.manager || '') : '');
+    if (!client.ready || (!client.demo && !profileId)) {
       return AbilityConstant.OnContinueResult.REJECT;
     }
+    const selectedKind = client.selected ? (client.selected.kind || '') : '';
+    const inferredKind = selectedKind ||
+      (client.section === 10 ? 'recordings' : client.section === 12 ? 'overview' : client.section === 13 ? 'resources' : '');
     const encoded = encodeContinuationState({
       section: client.section,
-      routeKind: client.selected.kind,
-      machineId: client.selected.machine,
-      sessionId: client.selected.session || client.selected.id,
+      routeKind: inferredKind,
+      machineId: client.selected ? (client.selected.machine || '') : '',
+      sessionId: client.selected ? (client.selected.session || client.selected.id || '') : '',
       draftPreview: client.draft,
       workbenchTab: client.continuationWorkbenchTab,
+      inspectorOpen: client.continuationInspectorOpen === true,
       demoMode: client.demo,
-      profileScope: client.demo ? 'demo' : client.profile.id
+      profileScope: client.demo ? 'demo' : profileId,
+      managerId: managerId
     });
     if (!encoded) return AbilityConstant.OnContinueResult.REJECT;
     wantParam['personaContinuation'] = encoded;
