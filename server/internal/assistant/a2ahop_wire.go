@@ -799,8 +799,6 @@ func a2aResumeAllowed(sess proto.Session, allowSubagent bool) bool {
 	return a2ahop.ResumeAllowed(sess, allowSubagent)
 }
 
-func a2aPermissionRank(mode string) (int, bool) { return a2ahop.PermissionRank(mode) }
-
 func a2aCheckRetry(t *a2aTask, err error, to a2aRef, contextID, text string, wake bool, launch *a2aLaunch, sendOpts ...a2aSendOpts) (*a2aTask, error) {
 	return a2ahop.CheckRetry(t, err, to, contextID, text, wake, launch, sendOpts...)
 }
