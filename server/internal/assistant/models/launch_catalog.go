@@ -1160,12 +1160,13 @@ func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, all
 				return f.Machine == targetMachine && f.Channel == deferred.Channel && (f.Runtime == "" || f.Runtime == deferred.Runtime)
 			})
 		}
-		snap.Unhealthy = c.dropSparedRouteFlags(ctx, d, snap.Unhealthy, cmp.Or(strings.TrimSpace(draftIn.Model), presetModel(presetInput)))
+		snap.Preset, snap.SpaceDefaults, snap.ModelDefaults, snap.Caller = presetInput, spaceDefs, modelDefs, caller
+		// spare a model_route failure on another model by the model this merge asks for, every layer included
+		snap.Unhealthy = c.dropSparedRouteFlags(ctx, d, snap.Unhealthy, mergedStartModel(req.DraftFn, draftIn, snap))
 		snap.SignedInStandIn = standIn
 		snap.EffectiveHost, snap.DeferNoModeExplicitEffort = cmp.Or(strings.TrimSpace(draftIn.Host), defaultHost), personStart(ctx)
 		snap.RequireCompatibleEffort = requireCompatibleEffort
 		snap.DeferUnhealthyRefusal = deferSpec.active()
-		snap.Preset, snap.SpaceDefaults, snap.ModelDefaults, snap.Caller = presetInput, spaceDefs, modelDefs, caller
 		return kitoutcome.Unpack(launchadapt.ResolveDraft(req.DraftFn, assistantwire.LaunchResolveInput{
 			Draft: draftIn, Facts: snap, SwapNotes: swapNotes, PresetPerm: presetPerm,
 		}))
@@ -1345,20 +1346,35 @@ func (s launchSelection) launcher() string {
 	return cmp.Or(sel, strings.TrimSpace(s.spaceDefs.Launcher), strings.TrimSpace(s.modelDefs.Launcher))
 }
 
-// model is the model the selection starts launcher() on: the draft's own, else the model of the layer launcher() took
-// the launcher from; "" for the launcher's own default.
-func (s launchSelection) model() string {
-	if m := strings.TrimSpace(s.draft.Model); m != "" || strings.TrimSpace(s.draft.Launcher) != "" {
-		return m
+// startModel is the model the start runs launcher() on before a computer's stand-ins: the merge ResolveLaunch's resolver
+// makes over the layers resolveLaunch hands it (mergedStartModel), each model layer on its own, so a space's model
+// counts without the space's launcher and an empty layer falls through to the next. "" leaves it to the launcher.
+func (c *Component) startModel(ctx context.Context, req LaunchResolveReq, s launchSelection) string {
+	presetInput, selLauncher, selModel := s.presetInput, strings.TrimSpace(s.draft.Launcher), strings.TrimSpace(s.draft.Model)
+	if selLauncher == "" && presetInput != nil {
+		selLauncher, selModel = strings.TrimSpace(presetInput.Launcher), cmp.Or(selModel, strings.TrimSpace(presetInput.Model))
 	}
-	switch {
-	case s.presetInput != nil && strings.TrimSpace(s.presetInput.Launcher) != "":
-		return presetModel(s.presetInput)
-	case strings.TrimSpace(s.spaceDefs.Launcher) != "":
-		return strings.TrimSpace(s.spaceDefs.Model)
-	default:
-		return strings.TrimSpace(s.modelDefs.Model)
+	modelDefs := launchadapt.AdjustModelDefaults(assistantwire.LaunchModelDefaultsAdjustInput{
+		SelectedLauncher: selLauncher, SelectedModel: selModel, DraftLauncher: s.draft.Launcher, DraftEffort: s.draft.Effort,
+		DraftHost: s.draft.Host, LauncherDefaultEffort: req.LauncherDefaultEffort, ModelDefaults: s.modelDefs,
+	})
+	if s.pick != nil && s.pick.Bypass {
+		presetInput = &assistantwire.LaunchPresetInput{Name: s.pick.Name, Description: s.pick.description}
 	}
+	snap := c.ExecDeclOf(ctx, true, "", nil).factsSnapshot(cmp.Or(selLauncher, s.spaceDefs.Launcher, modelDefs.Launcher))
+	snap.Preset, snap.SpaceDefaults, snap.ModelDefaults = presetInput, s.spaceDefs, modelDefs
+	return mergedStartModel(req.DraftFn, s.draft, snap)
+}
+
+// mergedStartModel is the model the resolver merges for draft over snap's layers (launchadapt.MergedModel), the model
+// the start asks for before a computer's catalog is matched; "" when no layer names one, or when the merge fails (the
+// resolve then fails the same way).
+func mergedStartModel(draftFn func(assistantwire.LaunchDraftInput) kitoutcome.Of[launch.LaunchDraft, launch.Fail], draft assistantwire.LaunchDraftInput, snap assistantwire.LaunchFactsSnapshot) string {
+	pick, f := kitoutcome.Unpack(launchadapt.MergedModel(draftFn, assistantwire.LaunchResolveInput{Draft: draft, Facts: snap}))
+	if f != nil {
+		return ""
+	}
+	return pick.Model
 }
 
 // selectLaunch is the first step of resolveLaunch, which TaskStartLauncher shares so the two judge a start the same
@@ -1458,21 +1474,27 @@ func (c *Component) TaskStartLauncher(ctx context.Context, req LaunchResolveReq,
 	return launcher, err
 }
 
-// taskStartSelection is TaskStartLauncher with the model the selection starts that launcher on: the draft's own, else
-// the model of the layer that named the launcher (the tier pick's preset, the space's or the direction pin's defaults,
-// agent.new); "" for the launcher's own default.
+// taskStartSelection is TaskStartLauncher with the model the selection starts that launcher on (startModel): the
+// draft's own, else the merged preset, space or direction pin, and agent.new layers; "" for the launcher's own default.
 func (c *Component) taskStartSelection(ctx context.Context, req LaunchResolveReq, machine string) (launcher, model string, err error) {
-	if own := strings.TrimSpace(req.Draft.Launcher); own != "" {
-		return own, strings.TrimSpace(req.Draft.Model), nil // the selection's first step, without rolling a tier pick it would bypass
+	own, ownModel := strings.TrimSpace(req.Draft.Launcher), strings.TrimSpace(req.Draft.Model)
+	if own != "" && ownModel != "" {
+		return own, ownModel, nil // the selection's first step: no layer below outranks either, so no tier pick is rolled
 	}
 	req.TaskDispatch, req.Target = true, nil
 	draft := req.Draft
 	draft.Machine = machine
 	sel, err := c.selectLaunch(ctx, &req, draft, machine, nil)
+	if own != "" {
+		if err != nil { // the own launcher stands; only its model is the layers' (the start refuses what fails here)
+			return own, "", nil
+		}
+		return own, c.startModel(ctx, req, sel), nil
+	}
 	if err != nil {
 		return "", "", err
 	}
-	return c.StartLauncher(ctx, sel.launcher()), sel.model(), nil
+	return c.StartLauncher(ctx, sel.launcher()), c.startModel(ctx, req, sel), nil
 }
 
 // targetCompatibilityLauncher finds the failed channel's launcher among the launchers the target computer actually
