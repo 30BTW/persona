@@ -995,7 +995,14 @@ func (ps *extensions) watchUpgrade(ctx context.Context, p *extension.Extension, 
 		ch := hp.proc.Changes()
 		state, why := hp.proc.Status()
 		switch {
-		case state == host.StateRunning, state == host.StateStopped && checks && onCall:
+		case state == host.StateRunning, state == host.StateStopped && onCall:
+			// A call-started (on-call) process rests in StateStopped until a call
+			// holds it; the committed upgrade is already installed and no process
+			// error occurred, so that quiet stop is the legitimate confirmed state.
+			// Without upgrade.health_check there is nothing to probe, so confirm
+			// immediately. A declared health check still has to pass below. A
+			// startup-type process (onCall=false) in StateStopped does not match
+			// here and keeps waiting for the honest timeout verdict.
 			if !checks {
 				return watchConfirmed, ""
 			}
