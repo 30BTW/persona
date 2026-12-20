@@ -800,6 +800,20 @@ clause form/cluster list, the helper-only testkit, the source-level cross-shard 
 size ratchet does not count the gofmt-mandated shard header/blank separator or a helper-only `testkit_*` file. The
 tags are temporary, like the assistant ones.
 
+#### Re-exec -test.run child helpers must be untagged
+
+A harness that re-runs the current test binary as a fake child passes `-test.run=^TestFoo$`; that names `TestFoo`
+inside a string literal, so the symbol-level `TestNodeShardRefs` guard cannot see the reference. The child entry
+must be linked into every shard binary that can launch it. Keep the `TestFoo` declaration in a shard-untagged file
+(remove its `!node_shard || node_<cluster>` clause while preserving any pre-existing platform constraint), or move
+the entry and the small shared helper closure it needs into an untagged file. An entry hidden behind one cluster
+tag is absent from every other shard's binary, so the parent re-exec test fails or times out: this is the P2 review
+note on #36390 (`TestAgyWarmFakeACPHelper` under `node_agy`, and `TestCursorACPHelperProcess` reached from the
+untagged cursor launcher check). `TestNodeShardTags` scans every string literal for `-test.run=^?Test...` and
+reports when an untagged or different-cluster caller points at a shard-tagged entry; `TestNodeShardReexecRunPlanted`
+and the `TestNodeShardTagsPlanted` re-exec cases pin the red (cross-shard/testkit reference) and green (universal
+helper) shapes (Refs #33387).
+
 ## Go build cache across worktrees
 
 Unless `-trimpath` is set, Go's build cache key for a package includes the package's absolute directory. The same
