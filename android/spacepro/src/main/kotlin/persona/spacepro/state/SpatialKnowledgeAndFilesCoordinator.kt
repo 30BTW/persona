@@ -749,16 +749,20 @@ object SpatialKnowledgeFilesModel {
                 date = "2026-12-17",
             ),
         )
+        val demoBranch = "feat/${sessionKey.sessionId.take(12)}"
         return SpatialSessionFilesState(
             status = SessionGitStatus(
                 isRepo = true,
-                branch = "feat/${sessionKey.sessionId.take(12)}",
+                branch = demoBranch,
+                upstream = "origin/$demoBranch",
                 ahead = 2,
-                behind = 0,
+                behind = 1,
+                stashes = 1,
                 files = files,
                 commits = commits,
             ),
             commits = commits,
+            gitWriteSupported = true,
         )
     }
 
@@ -1013,6 +1017,7 @@ internal class SpatialKnowledgeAndFilesCoordinator(
     private var knowledgeSearchJob: Job? = null
     private var knowledgeDetailJob: Job? = null
     private val sessionFilesJobs = mutableMapOf<SessionKey, Job>()
+    private val sessionFilesSeq = mutableMapOf<SessionKey, Long>()
     private val sessionDiffJobs = mutableMapOf<SessionKey, Job>()
     private val sessionDiffSeq = mutableMapOf<SessionKey, Long>()
     private val sessionDirJobs = mutableMapOf<SessionKey, Job>()
@@ -1037,6 +1042,7 @@ internal class SpatialKnowledgeAndFilesCoordinator(
         knowledgeDetailJob = null
         sessionFilesJobs.values.forEach { it.cancel() }
         sessionFilesJobs.clear()
+        sessionFilesSeq.clear()
         sessionDiffJobs.values.forEach { it.cancel() }
         sessionDiffJobs.clear()
         sessionDiffSeq.clear()
@@ -1378,6 +1384,37 @@ internal class SpatialKnowledgeAndFilesCoordinator(
         }
     }
 
+    /**
+     * Cancels any in-flight Git status/diff refresh for [sessionKey] and advances their sequence
+     * tokens so no pre-write GET can overwrite a newer Git write result. Caller MUST hold
+     * [hubStorageLock]. Returns true if an active status refresh job was cancelled.
+     */
+    internal fun invalidateSessionFilesRefreshLocked(sessionKey: SessionKey): Boolean {
+        val activeRefresh = sessionFilesJobs.remove(sessionKey)
+        val cancelledRefresh = activeRefresh?.isActive == true
+        activeRefresh?.cancel()
+        sessionFilesSeq[sessionKey] = (sessionFilesSeq[sessionKey] ?: 0L) + 1L
+        sessionDiffJobs.remove(sessionKey)?.cancel()
+        sessionDiffSeq[sessionKey] = (sessionDiffSeq[sessionKey] ?: 0L) + 1L
+        state.update { current ->
+            val prev = current.sessionFilesBySession[sessionKey] ?: return@update current
+            if (!prev.loading && !prev.diffLoading) return@update current
+            val clearInFlightDiff = prev.diffLoading
+            current.copy(
+                sessionFilesBySession = current.sessionFilesBySession + (
+                    sessionKey to prev.copy(
+                        loading = false,
+                        diffLoading = false,
+                        selectedDiffPath = if (clearInFlightDiff) null else prev.selectedDiffPath,
+                        selectedDiffStaged = if (clearInFlightDiff) false else prev.selectedDiffStaged,
+                        selectedDiff = if (clearInFlightDiff) null else prev.selectedDiff,
+                    )
+                ),
+            )
+        }
+        return cancelledRefresh
+    }
+
     fun refreshSessionFiles(sessionKey: SessionKey, expectedHubGen: Long? = null) {
         val hubGen: Long
         val connection: OkHttpHubConnection?
@@ -1385,15 +1422,19 @@ internal class SpatialKnowledgeAndFilesCoordinator(
         val demo: DemoHub?
         val scope: CoroutineScope
         val cwd: String
+        val filesSeq: Long
         synchronized(hubStorageLock) {
             hubGen = currentGenLocked()
             if (expectedHubGen != null && hubGen != expectedHubGen) return
+            if (state.value.sessionFilesBySession[sessionKey]?.gitWriteBusy == true) return
             connection = activeLiveConnectionLocked()
             demo = activeDemoHubLocked()
             filesApi = if (demo != null && connection == null) null else sessionFilesProvider(connection)
             scope = activeScopeLocked() ?: defaultScope
             cwd = state.value.sessions.firstOrNull { it.key == sessionKey }?.cwd.orEmpty()
             sessionFilesJobs.remove(sessionKey)?.cancel()
+            filesSeq = (sessionFilesSeq[sessionKey] ?: 0L) + 1L
+            sessionFilesSeq[sessionKey] = filesSeq
             state.update { current ->
                 val prev = current.sessionFilesBySession[sessionKey] ?: SpatialSessionFilesState()
                 current.copy(
@@ -1405,73 +1446,85 @@ internal class SpatialKnowledgeAndFilesCoordinator(
 
         if (demo != null && connection == null) {
             val demoFiles = SpatialKnowledgeFilesModel.demoSessionFiles(sessionKey)
-            state.update { current ->
-                val prev = current.sessionFilesBySession[sessionKey] ?: SpatialSessionFilesState()
-                current.copy(
-                    sessionFilesBySession = current.sessionFilesBySession + (
-                        sessionKey to prev.copy(
-                            status = demoFiles.status,
-                            commits = demoFiles.commits,
-                            loading = false,
-                            error = null,
-                        )
-                    ),
-                )
+            synchronized(hubStorageLock) {
+                if (currentGenLocked() != hubGen || sessionFilesSeq[sessionKey] != filesSeq) return
+                state.update { current ->
+                    val prev = current.sessionFilesBySession[sessionKey] ?: SpatialSessionFilesState()
+                    current.copy(
+                        sessionFilesBySession = current.sessionFilesBySession + (
+                            sessionKey to prev.copy(
+                                status = prev.status ?: demoFiles.status,
+                                commits = prev.commits.ifEmpty { demoFiles.commits },
+                                gitWriteSupported = true,
+                                loading = false,
+                                error = null,
+                            )
+                        ),
+                    )
+                }
             }
             return
         }
 
         if (filesApi == null || cwd.isBlank()) {
-            state.update { current ->
-                val prev = current.sessionFilesBySession[sessionKey] ?: SpatialSessionFilesState()
-                current.copy(
-                    sessionFilesBySession = current.sessionFilesBySession +
-                        (sessionKey to prev.copy(loading = false)),
-                )
+            synchronized(hubStorageLock) {
+                if (currentGenLocked() != hubGen || sessionFilesSeq[sessionKey] != filesSeq) return
+                state.update { current ->
+                    val prev = current.sessionFilesBySession[sessionKey] ?: SpatialSessionFilesState()
+                    current.copy(
+                        sessionFilesBySession = current.sessionFilesBySession +
+                            (sessionKey to prev.copy(loading = false)),
+                    )
+                }
             }
             return
         }
 
         val job = scope.launch(Dispatchers.IO) {
             val result = runCatching {
+                val writable = filesApi.writesGit(sessionKey.machineId)
                 coroutineScope {
                     val statusReq = async { filesApi.status(sessionKey.machineId, cwd) }
                     val logReq = async { runCatching { filesApi.log(sessionKey.machineId, cwd, skip = 0, limit = 15).commits }.getOrNull() }
                     val status = statusReq.await()
                     val commits = logReq.await()?.takeIf { it.isNotEmpty() } ?: status.commits
-                    status to commits
+                    Triple(status, commits, writable)
                 }
             }
+            val err = result.exceptionOrNull()
+            if (err is CancellationException) throw err
             synchronized(hubStorageLock) {
                 if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection) return@launch
-                result.onSuccess { (status, commits) ->
+                if (sessionFilesSeq[sessionKey] != filesSeq) return@launch
+                if (state.value.sessionFilesBySession[sessionKey]?.gitWriteBusy == true) return@launch
+                sessionFilesJobs.remove(sessionKey)
+                result.onSuccess { (status, commits, writable) ->
                     state.update { current ->
                         val prev = current.sessionFilesBySession[sessionKey] ?: SpatialSessionFilesState()
-                        val stillPresent = prev.selectedDiffPath?.takeIf { path ->
-                            status.files.any { it.path == path }
-                        }
+                        val reconciled = SpatialGitWriteModel.reconcileSelectedDiff(prev, status)
                         current.copy(
                             sessionFilesBySession = current.sessionFilesBySession + (
                                 sessionKey to prev.copy(
                                     status = status,
                                     commits = commits,
-                                    selectedDiffPath = stillPresent,
-                                    selectedDiff = if (stillPresent != null) prev.selectedDiff else null,
+                                    gitWriteSupported = writable,
+                                    selectedDiffPath = reconciled.selectedDiffPath,
+                                    selectedDiffStaged = reconciled.selectedDiffStaged,
+                                    selectedDiff = reconciled.selectedDiff,
                                     loading = false,
                                     error = null,
                                 )
                             ),
                         )
                     }
-                }.onFailure { err ->
-                    if (err is CancellationException) throw err
+                }.onFailure { failure ->
                     state.update { current ->
                         val prev = current.sessionFilesBySession[sessionKey] ?: SpatialSessionFilesState()
                         current.copy(
                             sessionFilesBySession = current.sessionFilesBySession + (
                                 sessionKey to prev.copy(
                                     loading = false,
-                                    error = SpatialErrorFormatting.formatUserFacingError(err, current.selectedLanguageTag),
+                                    error = SpatialErrorFormatting.formatUserFacingError(failure, current.selectedLanguageTag),
                                 )
                             ),
                         )
@@ -1480,8 +1533,13 @@ internal class SpatialKnowledgeAndFilesCoordinator(
             }
         }
         synchronized(hubStorageLock) {
-            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection) {
-                sessionFilesJobs[sessionKey] = job
+            if (currentGenLocked() == hubGen &&
+                activeLiveConnectionLocked() === connection &&
+                sessionFilesSeq[sessionKey] == filesSeq
+            ) {
+                if (job.isActive) {
+                    sessionFilesJobs[sessionKey] = job
+                }
             } else {
                 job.cancel()
             }

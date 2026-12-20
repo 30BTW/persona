@@ -44,6 +44,9 @@ import persona.core.contracts.api.ResolveOutcome
 import persona.core.contracts.api.ReviewApi
 import persona.core.contracts.api.SshHostKey
 import persona.core.contracts.api.TasksApi
+import persona.core.contracts.api.SessionGitMergeMethod
+import persona.core.contracts.api.SessionGitStashEntry
+import persona.core.contracts.api.SessionGitStashOp
 import persona.core.contracts.api.TerminalSize
 import persona.core.contracts.api.TerminalTransport
 import persona.core.contracts.api.UsageDay
@@ -199,6 +202,22 @@ class SpatialAppController(
         activeTokenLocked = { runtime.activeToken },
         activeHubUrlLocked = { runtime.activeHubUrl },
         isCurrentLiveConnection = runtime::isCurrentLiveConnection,
+    )
+
+    private val sessionGitWriteCoordinator = SpatialSessionGitWriteCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        onRefreshSessionFiles = { key, expectedGen ->
+            knowledgeAndFilesCoordinator.refreshSessionFiles(key, expectedGen)
+        },
+        onInvalidateFilesRefreshLocked = { key ->
+            knowledgeAndFilesCoordinator.invalidateSessionFilesRefreshLocked(key)
+        },
     )
 
     private val savedPromptsCoordinator = SpatialSavedPromptsCoordinator(
@@ -669,6 +688,7 @@ class SpatialAppController(
         terminalCoordinator = terminalCoordinator,
         parityCoordinator = parityCoordinator,
         knowledgeAndFilesCoordinator = knowledgeAndFilesCoordinator,
+        sessionGitWriteCoordinator = sessionGitWriteCoordinator,
         savedPromptsCoordinator = savedPromptsCoordinator,
         starredMessagesCoordinator = starredMessagesCoordinator,
         agentLifecycleCoordinator = agentLifecycleCoordinator,
@@ -814,6 +834,67 @@ class SpatialAppController(
         knowledgeAndFilesCoordinator.openSessionFilePreview(sessionKey, path, expectedHubGen)
     fun closeSessionFilePreview(sessionKey: SessionKey, expectedHubGen: Long? = null) =
         knowledgeAndFilesCoordinator.closeSessionFilePreview(sessionKey, expectedHubGen)
+
+    fun dismissSessionGitWriteFeedback(sessionKey: SessionKey, expectedHubGen: Long? = null) =
+        sessionGitWriteCoordinator.dismissFeedback(sessionKey, expectedHubGen)
+    fun stageSessionGitFiles(
+        sessionKey: SessionKey,
+        paths: List<String>,
+        unstage: Boolean = false,
+        expectedHubGen: Long? = null,
+    ) = sessionGitWriteCoordinator.stageFiles(sessionKey, paths, unstage, expectedHubGen)
+    fun stageAllSessionGitFiles(sessionKey: SessionKey, unstage: Boolean, expectedHubGen: Long? = null) =
+        sessionGitWriteCoordinator.stageAll(sessionKey, unstage, expectedHubGen)
+    fun commitSessionGitChanges(sessionKey: SessionKey, message: String, expectedHubGen: Long? = null) =
+        sessionGitWriteCoordinator.commitChanges(sessionKey, message, expectedHubGen)
+    fun pullSessionGitBranch(sessionKey: SessionKey, expectedHubGen: Long? = null) =
+        sessionGitWriteCoordinator.pullBranch(sessionKey, expectedHubGen)
+    fun pushSessionGitBranch(
+        sessionKey: SessionKey,
+        setUpstream: Boolean = false,
+        expectedHubGen: Long? = null,
+    ) = sessionGitWriteCoordinator.pushBranch(sessionKey, setUpstream, expectedHubGen)
+    fun loadSessionGitBranches(sessionKey: SessionKey, expectedHubGen: Long? = null) =
+        sessionGitWriteCoordinator.loadBranches(sessionKey, expectedHubGen)
+    fun switchOrCreateSessionGitBranch(
+        sessionKey: SessionKey,
+        branch: String,
+        create: Boolean = false,
+        from: String? = null,
+        expectedHubGen: Long? = null,
+    ) = sessionGitWriteCoordinator.switchOrCreateBranch(sessionKey, branch, create, from, expectedHubGen)
+    fun loadSessionGitStashes(sessionKey: SessionKey, expectedHubGen: Long? = null) =
+        sessionGitWriteCoordinator.loadStashes(sessionKey, expectedHubGen)
+    fun pushSessionGitStash(
+        sessionKey: SessionKey,
+        message: String? = null,
+        includeUntracked: Boolean = true,
+        expectedHubGen: Long? = null,
+    ) = sessionGitWriteCoordinator.pushStash(sessionKey, message, includeUntracked, expectedHubGen)
+    fun mutateSessionGitStash(
+        sessionKey: SessionKey,
+        entry: SessionGitStashEntry,
+        op: SessionGitStashOp,
+        expectedHubGen: Long? = null,
+    ) = sessionGitWriteCoordinator.mutateStash(sessionKey, entry, op, expectedHubGen)
+    fun loadSessionGitPullRequest(sessionKey: SessionKey, expectedHubGen: Long? = null) =
+        sessionGitWriteCoordinator.loadPullRequest(sessionKey, expectedHubGen)
+    fun createSessionGitPullRequest(
+        sessionKey: SessionKey,
+        title: String,
+        body: String = "",
+        base: String? = null,
+        draft: Boolean = false,
+        expectedHubGen: Long? = null,
+    ) = sessionGitWriteCoordinator.createPullRequest(sessionKey, title, body, base, draft, expectedHubGen)
+    fun mergeSessionGitPullRequest(
+        sessionKey: SessionKey,
+        number: Int,
+        method: SessionGitMergeMethod?,
+        auto: Boolean = false,
+        autoOff: Boolean = false,
+        expectedHubGen: Long? = null,
+    ) = sessionGitWriteCoordinator.mergePullRequest(sessionKey, number, method, auto, autoOff, expectedHubGen)
 
     fun refreshHubParity(automatic: Boolean = false) {
         parityCoordinator.refreshHubParity(coalesceIfActive = automatic)
