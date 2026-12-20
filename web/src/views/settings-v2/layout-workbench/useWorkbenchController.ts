@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n";
-import { getOverviewPrefs, saveOverview } from "../../../lib/overview-cards";
-import { getSidebarPrefs, resetSidebarPrefs, restoreSidebarPrefs } from "../../../lib/sidebar-pages";
+import { getOverviewPrefs } from "../../../lib/overview-cards";
+import { saveOverview } from "../../../lib/overview-card-more";
+import { getSidebarPrefs, resetSidebarPrefs } from "../../../lib/sidebar-pages";
+import { restoreSidebarPrefs } from "../../../lib/sidebar-page-more";
 import {
   uIPlacementID,
   uIPlacementRegionID,
