@@ -228,14 +228,14 @@ type UIPlacementIndentChoices struct {
 // accepted baseline until adopted.
 type UIPlacementRecommendation struct {
 	// An opaque digest of the current recommendation, compared for equality.
-	Digest   string              `json:"digest"`
-	Baseline []UIPlacementBucket `json:"baseline"`
-	// The built-in curated presets available for this owner. Absent (empty) for owners without a catalog, such as the
-	// assistant-private owner; older clients ignore the member.
-	Presets        []UIPlacementPreset         `json:"presets,omitempty"`
+	Digest         string                      `json:"digest"`
+	Baseline       []UIPlacementBucket         `json:"baseline"`
 	VariantChoices []UIPlacementVariantChoices `json:"variant_choices,omitempty"`
 	EntryChoices   []UIPlacementEntryChoices   `json:"entry_choices,omitzero"`
 	IndentChoices  []UIPlacementIndentChoices  `json:"indent_choices,omitzero"`
+	// The built-in curated presets available for this owner. Absent (empty) for owners without a catalog, such as the
+	// assistant-private owner; older clients ignore the member.
+	Presets []UIPlacementPreset `json:"presets,omitempty"`
 }
 
 type UIPlacementTarget struct {
@@ -390,13 +390,13 @@ func (v UIPlacementOp) MarshalJSON() ([]byte, error) {
 }
 
 type UIPlacementPatch struct {
-	Owner    UIPlacementOwnerRef `json:"owner"`
-	Revision UIPlacementRevision `json:"revision"`
+	Owner      UIPlacementOwnerRef `json:"owner"`
+	Revision   UIPlacementRevision `json:"revision"`
+	Operations []UIPlacementOp     `json:"operations"`
 	// When set, the batch applies the named built-in preset catalog. The server validates the ID against the owner's
 	// recommendation and tags the single protected undo with it; the operations still carry every leaf write. Must be
 	// empty for a singleton undo_grouped_adoption.
-	PresetID   UIPlacementPresetID `json:"preset_id,omitempty"`
-	Operations []UIPlacementOp     `json:"operations"`
+	PresetID UIPlacementPresetID `json:"preset_id,omitempty"`
 }
 
 // UIPlacementProtectedUndo: the one protected undo currently available for this owner's latest grouped recommendation
@@ -407,11 +407,11 @@ type UIPlacementProtectedUndo struct {
 	// The committed revision of the grouped adoption or preset the undo restores; the undo operation must carry this
 	// same revision.
 	Revision UIPlacementRevision `json:"revision"`
+	// Scopes the grouped batch changed; the undo broadcast invalidates them.
+	Scopes []UIPlacementScope `json:"scopes,omitempty"`
 	// Set when the protected undo restores a preset application rather than a grouped recommendation adoption, so the
 	// undo banner can distinguish the two.
 	PresetID UIPlacementPresetID `json:"preset_id,omitempty"`
-	// Scopes the grouped batch changed; the undo broadcast invalidates them.
-	Scopes []UIPlacementScope `json:"scopes,omitempty"`
 }
 
 // UIPlacementReceipt: the owner's canonical layout and new revision after the whole batch commits.

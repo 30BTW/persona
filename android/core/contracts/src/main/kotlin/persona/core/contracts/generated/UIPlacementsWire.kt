@@ -351,14 +351,14 @@ data class UIPlacementRecommendation(
      */
     val digest: String = "",
     val baseline: List<UIPlacementBucket> = emptyList(),
+    @SerialName("variant_choices") val variantChoices: List<UIPlacementVariantChoices>? = null,
+    @SerialName("entry_choices") val entryChoices: List<UIPlacementEntryChoices>? = null,
+    @SerialName("indent_choices") val indentChoices: List<UIPlacementIndentChoices>? = null,
     /**
      * The built-in curated presets available for this owner. Absent (empty) for owners without a catalog, such as the
      * assistant-private owner; older clients ignore the member.
      */
     val presets: List<UIPlacementPreset>? = null,
-    @SerialName("variant_choices") val variantChoices: List<UIPlacementVariantChoices>? = null,
-    @SerialName("entry_choices") val entryChoices: List<UIPlacementEntryChoices>? = null,
-    @SerialName("indent_choices") val indentChoices: List<UIPlacementIndentChoices>? = null,
 )
 
 @Serializable
@@ -589,13 +589,13 @@ data class UIPlacementUndoGroupedAdoption(
 data class UIPlacementPatch(
     val owner: UIPlacementOwnerRef = UIPlacementOwnerRef(),
     val revision: UIPlacementRevision = UIPlacementRevision(""),
+    val operations: List<UIPlacementOp> = emptyList(),
     /**
      * When set, the batch applies the named built-in preset catalog. The server validates the ID against the owner's
      * recommendation and tags the single protected undo with it; the operations still carry every leaf write. Must be
      * empty for a singleton undo_grouped_adoption.
      */
     @SerialName("preset_id") val presetId: UIPlacementPresetID? = null,
-    val operations: List<UIPlacementOp> = emptyList(),
 )
 
 /**
@@ -612,14 +612,14 @@ data class UIPlacementProtectedUndo(
      */
     val revision: UIPlacementRevision = UIPlacementRevision(""),
     /**
+     * Scopes the grouped batch changed; the undo broadcast invalidates them.
+     */
+    val scopes: List<UIPlacementScope>? = null,
+    /**
      * Set when the protected undo restores a preset application rather than a grouped recommendation adoption, so the
      * undo banner can distinguish the two.
      */
     @SerialName("preset_id") val presetId: UIPlacementPresetID? = null,
-    /**
-     * Scopes the grouped batch changed; the undo broadcast invalidates them.
-     */
-    val scopes: List<UIPlacementScope>? = null,
 )
 
 /**

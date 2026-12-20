@@ -11,11 +11,11 @@ const CompactFocusPresetID assistantwire.UIPlacementPresetID = "compact_focus"
 // compactFocusLimit is the shared pointer constructor for region limit leaves.
 func compactFocusLimit(value int) *int { return &value }
 
-// compactFocusPreset is the "简洁聚焦" (compact focus) single-owner preset. Its buckets are the canonical global
-// target template: a client applying the preset writes the leaves into its current client scope (Slice 3B Web), while
-// the one global product decision, core/message.background-activity, stays global. Every region and entry is registered
-// in the public baseline; the catalog completeness test in presets_test.go pins that so a renamed or removed ID fails
-// CI instead of drifting the preset.
+// compactFocusPreset is the Compact Focus single-owner preset. Its buckets are the canonical global
+// target template: a client applying the preset writes the leaves into its current client scope (the
+// follow-up Web slice), while the one global product decision, core/message.background-activity, stays
+// global. Every region and entry is registered in the public baseline; the catalog completeness test
+// in presets_test.go pins that so a renamed or removed ID fails CI instead of drifting the preset.
 func compactFocusPreset() assistantwire.UIPlacementPreset {
 	return assistantwire.UIPlacementPreset{
 		ID: CompactFocusPresetID,

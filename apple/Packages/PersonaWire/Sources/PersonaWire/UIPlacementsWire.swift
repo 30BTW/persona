@@ -676,39 +676,39 @@ public nonisolated struct UIPlacementRecommendation: Codable, Hashable, Sendable
     /// An opaque digest of the current recommendation, compared for equality.
     public var digest: String
     public var baseline: [UIPlacementBucket]
-    /// The built-in curated presets available for this owner. Absent (empty) for owners without a catalog, such as
-    /// the assistant-private owner; older clients ignore the member.
-    public var presets: [UIPlacementPreset]?
     public var variantChoices: [UIPlacementVariantChoices]?
     public var entryChoices: [UIPlacementEntryChoices]?
     public var indentChoices: [UIPlacementIndentChoices]?
+    /// The built-in curated presets available for this owner. Absent (empty) for owners without a catalog, such as
+    /// the assistant-private owner; older clients ignore the member.
+    public var presets: [UIPlacementPreset]?
 
-    public init(digest: String = "", baseline: [UIPlacementBucket] = [], presets: [UIPlacementPreset]? = nil, variantChoices: [UIPlacementVariantChoices]? = nil, entryChoices: [UIPlacementEntryChoices]? = nil, indentChoices: [UIPlacementIndentChoices]? = nil) {
+    public init(digest: String = "", baseline: [UIPlacementBucket] = [], variantChoices: [UIPlacementVariantChoices]? = nil, entryChoices: [UIPlacementEntryChoices]? = nil, indentChoices: [UIPlacementIndentChoices]? = nil, presets: [UIPlacementPreset]? = nil) {
         self.digest = digest
         self.baseline = baseline
-        self.presets = presets
         self.variantChoices = variantChoices
         self.entryChoices = entryChoices
         self.indentChoices = indentChoices
+        self.presets = presets
     }
 
     enum CodingKeys: String, CodingKey {
         case digest
         case baseline
-        case presets
         case variantChoices = "variant_choices"
         case entryChoices = "entry_choices"
         case indentChoices = "indent_choices"
+        case presets
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.digest = (try? c.decodeIfPresent(String.self, forKey: .digest)) ?? ""
         self.baseline = (try? c.decodeIfPresent([UIPlacementBucket].self, forKey: .baseline)) ?? []
-        self.presets = try? c.decodeIfPresent([UIPlacementPreset].self, forKey: .presets)
         self.variantChoices = try? c.decodeIfPresent([UIPlacementVariantChoices].self, forKey: .variantChoices)
         self.entryChoices = try? c.decodeIfPresent([UIPlacementEntryChoices].self, forKey: .entryChoices)
         self.indentChoices = try? c.decodeIfPresent([UIPlacementIndentChoices].self, forKey: .indentChoices)
+        self.presets = try? c.decodeIfPresent([UIPlacementPreset].self, forKey: .presets)
     }
 }
 
@@ -1162,32 +1162,32 @@ public nonisolated struct UIPlacementUndoGroupedAdoption: Codable, Hashable, Sen
 public nonisolated struct UIPlacementPatch: Codable, Hashable, Sendable {
     public var owner: UIPlacementOwnerRef
     public var revision: UIPlacementRevision
+    public var operations: [UIPlacementOp]
     /// When set, the batch applies the named built-in preset catalog. The server validates the ID against the owner's
     /// recommendation and tags the single protected undo with it; the operations still carry every leaf write. Must
     /// be empty for a singleton undo_grouped_adoption.
     public var presetId: UIPlacementPresetID?
-    public var operations: [UIPlacementOp]
 
-    public init(owner: UIPlacementOwnerRef = UIPlacementOwnerRef(), revision: UIPlacementRevision = UIPlacementRevision(""), presetId: UIPlacementPresetID? = nil, operations: [UIPlacementOp] = []) {
+    public init(owner: UIPlacementOwnerRef = UIPlacementOwnerRef(), revision: UIPlacementRevision = UIPlacementRevision(""), operations: [UIPlacementOp] = [], presetId: UIPlacementPresetID? = nil) {
         self.owner = owner
         self.revision = revision
-        self.presetId = presetId
         self.operations = operations
+        self.presetId = presetId
     }
 
     enum CodingKeys: String, CodingKey {
         case owner
         case revision
-        case presetId = "preset_id"
         case operations
+        case presetId = "preset_id"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.owner = (try? c.decodeIfPresent(UIPlacementOwnerRef.self, forKey: .owner)) ?? UIPlacementOwnerRef()
         self.revision = (try? c.decodeIfPresent(UIPlacementRevision.self, forKey: .revision)) ?? UIPlacementRevision("")
-        self.presetId = try? c.decodeIfPresent(UIPlacementPresetID.self, forKey: .presetId)
         self.operations = (try? c.decodeIfPresent([UIPlacementOp].self, forKey: .operations)) ?? []
+        self.presetId = try? c.decodeIfPresent(UIPlacementPresetID.self, forKey: .presetId)
     }
 }
 
@@ -1199,29 +1199,29 @@ public nonisolated struct UIPlacementProtectedUndo: Codable, Hashable, Sendable 
     /// The committed revision of the grouped adoption or preset the undo restores; the undo operation must carry this
     /// same revision.
     public var revision: UIPlacementRevision
+    /// Scopes the grouped batch changed; the undo broadcast invalidates them.
+    public var scopes: [UIPlacementScope]?
     /// Set when the protected undo restores a preset application rather than a grouped recommendation adoption, so
     /// the undo banner can distinguish the two.
     public var presetId: UIPlacementPresetID?
-    /// Scopes the grouped batch changed; the undo broadcast invalidates them.
-    public var scopes: [UIPlacementScope]?
 
-    public init(revision: UIPlacementRevision = UIPlacementRevision(""), presetId: UIPlacementPresetID? = nil, scopes: [UIPlacementScope]? = nil) {
+    public init(revision: UIPlacementRevision = UIPlacementRevision(""), scopes: [UIPlacementScope]? = nil, presetId: UIPlacementPresetID? = nil) {
         self.revision = revision
-        self.presetId = presetId
         self.scopes = scopes
+        self.presetId = presetId
     }
 
     enum CodingKeys: String, CodingKey {
         case revision
-        case presetId = "preset_id"
         case scopes
+        case presetId = "preset_id"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.revision = (try? c.decodeIfPresent(UIPlacementRevision.self, forKey: .revision)) ?? UIPlacementRevision("")
-        self.presetId = try? c.decodeIfPresent(UIPlacementPresetID.self, forKey: .presetId)
         self.scopes = try? c.decodeIfPresent([UIPlacementScope].self, forKey: .scopes)
+        self.presetId = try? c.decodeIfPresent(UIPlacementPresetID.self, forKey: .presetId)
     }
 }
 

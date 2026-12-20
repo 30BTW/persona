@@ -255,14 +255,14 @@ export interface UIPlacementRecommendation {
   /** An opaque digest of the current recommendation, compared for equality. */
   digest: string;
   baseline: UIPlacementBucket[];
+  variant_choices?: UIPlacementVariantChoices[];
+  entry_choices?: UIPlacementEntryChoices[];
+  indent_choices?: UIPlacementIndentChoices[];
   /**
    * The built-in curated presets available for this owner. Absent (empty) for owners without a catalog, such as the
    * assistant-private owner; older clients ignore the member.
    */
   presets?: UIPlacementPreset[];
-  variant_choices?: UIPlacementVariantChoices[];
-  entry_choices?: UIPlacementEntryChoices[];
-  indent_choices?: UIPlacementIndentChoices[];
 }
 
 export interface UIPlacementTarget {
@@ -399,13 +399,13 @@ export interface UIPlacementUndoGroupedAdoption {
 export interface UIPlacementPatch {
   owner: UIPlacementOwnerRef;
   revision: UIPlacementRevision;
+  operations: UIPlacementOp[];
   /**
    * When set, the batch applies the named built-in preset catalog. The server validates the ID against the owner's
    * recommendation and tags the single protected undo with it; the operations still carry every leaf write. Must be
    * empty for a singleton undo_grouped_adoption.
    */
   preset_id?: UIPlacementPresetID;
-  operations: UIPlacementOp[];
 }
 
 /**
@@ -420,13 +420,13 @@ export interface UIPlacementProtectedUndo {
    * same revision.
    */
   revision: UIPlacementRevision;
+  /** Scopes the grouped batch changed; the undo broadcast invalidates them. */
+  scopes?: UIPlacementScope[];
   /**
    * Set when the protected undo restores a preset application rather than a grouped recommendation adoption, so the
    * undo banner can distinguish the two.
    */
   preset_id?: UIPlacementPresetID;
-  /** Scopes the grouped batch changed; the undo broadcast invalidates them. */
-  scopes?: UIPlacementScope[];
 }
 
 /**
