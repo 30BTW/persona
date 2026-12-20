@@ -2,6 +2,7 @@ package cursor
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -84,6 +85,40 @@ func procStoresQuiet(ctx context.Context, root string, stores []string) bool {
 	return complete && len(found) == 0 && ctx.Err() == nil
 }
 
+// A Linux user service normally cannot list another account's descriptor
+// table (including PID 1's). Only classify a denied directory. A readable
+// table is always inspected, and errors on individual descriptors still veto.
+func unrelatedProcTable(proc *os.Root, readErr error, uid int) bool {
+	if uid <= 0 || !os.IsPermission(readErr) {
+		return false
+	}
+	status, err := proc.ReadFile("status")
+	if err != nil {
+		return false
+	}
+	found := false
+	for line := range strings.SplitSeq(string(status), "\n") {
+		ids, ok := strings.CutPrefix(line, "Uid:")
+		if !ok {
+			continue
+		}
+		// Real, effective, saved and filesystem IDs must all be known and
+		// unrelated. Directory ownership alone misclassifies non-dumpable tasks.
+		fields := strings.Fields(ids)
+		if found || len(fields) != 4 {
+			return false
+		}
+		for _, s := range fields {
+			id, err := strconv.ParseUint(s, 10, 32)
+			if err != nil || id == uint64(uid) || id == 1<<32-1 {
+				return false
+			}
+		}
+		found = true
+	}
+	return found
+}
+
 // inspectOpenPaths reports matches separately from coverage. A disappearing
 // process, denied descriptor or cancelled scan cannot establish absence.
 func inspectOpenPaths(ctx context.Context, root string, targets []string, excludePID int) (map[string]int, bool) {
@@ -114,6 +149,10 @@ func inspectOpenPaths(ctx context.Context, root string, targets []string, exclud
 	}
 	complete, listedSelf := true, false
 	selfPID := os.Getpid()
+	uid := os.Geteuid()
+	if uid != os.Getuid() {
+		uid = -1
+	}
 	found := make(map[string]int, remaining)
 	for _, entry := range entries {
 		if ctx.Err() != nil {
@@ -130,17 +169,22 @@ func inspectOpenPaths(ctx context.Context, root string, targets []string, exclud
 		if err != nil || pid <= 0 || (excludePID > 0 && pid == excludePID) {
 			continue
 		}
-		fdDir := filepath.Join(root, entry.Name(), "fd")
-		fds, err := os.ReadDir(fdDir)
+		// Keep the table and any identity lookup on the same process.
+		// Resolving the PID twice could mix a denial with a replacement's UID.
+		proc, err := os.OpenRoot(filepath.Join(root, entry.Name()))
 		if err != nil {
 			complete = false
 			continue
 		}
+		fds, err := fs.ReadDir(proc.FS(), "fd")
+		if err != nil && (len(fds) != 0 || !unrelatedProcTable(proc, err, uid)) {
+			complete = false
+		}
 		for _, fd := range fds {
-			if ctx.Err() != nil {
-				return found, false
+			if ctx.Err() != nil || len(found) == remaining {
+				break
 			}
-			target, err := os.Readlink(filepath.Join(fdDir, fd.Name()))
+			target, err := proc.Readlink(filepath.Join("fd", fd.Name()))
 			if err != nil {
 				complete = false
 				continue
@@ -149,11 +193,12 @@ func inspectOpenPaths(ctx context.Context, root string, targets []string, exclud
 			if canonical, ok := wanted[cleanTarget]; ok {
 				if _, already := found[canonical]; !already {
 					found[canonical] = pid
-					if len(found) == remaining {
-						return found, false
-					}
 				}
 			}
+		}
+		proc.Close()
+		if len(found) == remaining {
+			return found, false
 		}
 	}
 	return found, complete && listedSelf && ctx.Err() == nil
