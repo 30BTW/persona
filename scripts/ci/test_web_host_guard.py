@@ -596,6 +596,123 @@ function projectTurnDisplay(opts) {
         self.assertNotEqual(derived, model_source)
         self.assertFalse(self.page_diff({model: model_source}, {model: derived}))
 
+    def test_fold_classifier_pins_constant_shapes_against_derived_references(self):
+        # Precise foldClass() contract (#35466 follow-up): the named hard-coded forms — the global
+        # `undefined`, `void …`, and parenthesized/negated literals — classify as `literal`, and
+        # so do one-sided short-circuit/nullish expressions whose boolean outcome is forced by a
+        # constant side. A runtime reference, even negated or wrapped, stays `derived`.
+        catalog = slots.local()
+        owners = guard.discovery.Ownership((ROOT / guard.discovery.CLASSIFICATION).read_text(encoding="utf-8"))
+        path = chat_path("message-display-mode.ts")
+
+        def fold_token(expr):
+            source = (
+                "export function projectMessageDisplayMode({ assistantInfo, sid, isMain }, fullLog) {\n"
+                f"  const foldBackground = {expr};\n"
+                "  return { foldBackground };\n"
+                "}\n"
+                "export function useMessageDisplayMode(conversation, fullLog) {\n"
+                "  return projectMessageDisplayMode(conversation, fullLog);\n"
+                "}\n"
+            )
+            _, filters = guard.page_entries({path: source}, self.parse, owners, catalog)
+            prefix = "projectMessageDisplayMode:foldBackground="
+            for key in filters:
+                filter_path, value = key if isinstance(key, tuple) else ("", key)
+                if filter_path == path and value.startswith(prefix):
+                    return value[len(prefix):]
+            return None
+
+        literal_shapes = (
+            "undefined", "void 0", "void undefined", "null", "true", "false", "0", "1",
+            "NaN", "Infinity",
+            # Parenthesized and negated literals must not slip back to derived.
+            "(undefined)", "((undefined))", "(void 0)", "(true)", "(false)",
+            "(!false)", "!(false)", "!true", "!false", "!!true", "!0", "(!(!true))",
+            "-1", "+1", "~0",
+            "true || false", "false && true", "0 ?? false",
+            # One-sided constants force the result even though a reference sits on the other side.
+            "true || isMain", "isMain || true", "!isMain || true",
+            "false && isMain", "isMain && false",
+            "0 ?? isMain", "false ?? isMain",
+            # Assertion/non-null wrappers are stripped before classification.
+            "undefined as boolean", "undefined!",
+        )
+        for expr in literal_shapes:
+            with self.subTest(kind="literal", expr=expr):
+                self.assertEqual(fold_token(expr), "literal", expr)
+
+        derived_shapes = (
+            "isMain", "!isMain", "(isMain)", "!!isMain",
+            "assistantInfo ? foldsBackgroundRounds(sid, assistantInfo) : isMain",
+            "isMain || other", "isMain && other", "cond ? a : b",
+            # These reduce to the reference, so they remain runtime-dependent.
+            "true && isMain", "false || isMain", "1 && isMain", "'' || isMain",
+            "null ?? isMain", "undefined ?? isMain", "undefined || isMain",
+        )
+        for expr in derived_shapes:
+            with self.subTest(kind="derived", expr=expr):
+                self.assertEqual(fold_token(expr), "derived", expr)
+
+    def test_full_fold_classifier_rejects_parenthesized_and_forced_constants(self):
+        # The same classifier guards the projected `fullFold` decision in turns.ts; pin the
+        # bypass shapes the follow-up review called out end to end.
+        turns = "web/src/lib/turns.ts"
+        base = (
+            "function foldsMainChatBackground(o) { return false; }\n"
+            "function projectTurnDisplay(opts) {\n"
+            "  const mainFullFold = foldsMainChatBackground({ isMain: opts.main });\n"
+            "  const directionFold = opts.main !== true;\n"
+            "  return { fullFold: !fullLog && (mainFullFold || directionFold) };\n"
+            "}\n"
+        )
+        for expr in ("undefined", "void 0", "(undefined)", "(!false)", "!!true",
+                     "true || isMain", "isMain && false", "0 ?? isMain"):
+            with self.subTest(expr=expr):
+                edited = base.replace(
+                    "fullFold: !fullLog && (mainFullFold || directionFold)", f"fullFold: {expr}")
+                self.assertTrue(self.page_diff({turns: base}, {turns: edited}), expr)
+        for expr in ("isMain", "!isMain", "(isMain)", "true && isMain", "null ?? isMain"):
+            with self.subTest(expr=expr):
+                edited = base.replace(
+                    "fullFold: !fullLog && (mainFullFold || directionFold)", f"fullFold: {expr}")
+                self.assertFalse(self.page_diff({turns: base}, {turns: edited}), expr)
+
+    def test_chat_option_presence_filters_pin_retained_inputs_only(self):
+        # Filter-level contract for the deletion guard: the three retained fold inputs each emit a
+        # presence filter, while the two retired legacy options emit none. Removing a retained
+        # option loses its filter; removing a retired one leaves the filter set unchanged.
+        catalog = slots.local()
+        owners = guard.discovery.Ownership((ROOT / guard.discovery.CLASSIFICATION).read_text(encoding="utf-8"))
+        source = (ROOT / chat_path("ChatView.tsx")).read_text(encoding="utf-8")
+        first = "background: foldBackground, main: isMain, fullLog,"
+        second = "collaborationRoles, detachBackground, pushGrading,"
+        self.assertIn(first, source)
+        self.assertIn(second, source)
+
+        def option_filters(text):
+            _, filters = guard.page_entries({chat_path("ChatView.tsx"): text}, self.parse, owners, catalog)
+            return {value for path, value in filters if ":chat-option:" in value}
+
+        def has_option(values, option):
+            return any(value.endswith(":chat-option:" + option) for value in values)
+
+        base_filters = option_filters(source)
+        for option in ("background", "main", "pushGrading"):
+            self.assertTrue(has_option(base_filters, option), option)
+        for retired in ("leaderTimelineMode", "foldRoutineRelayReplies"):
+            self.assertFalse(has_option(base_filters, retired), retired)
+
+        # Dropping each retained input removes exactly its presence filter.
+        for old, new, option in (
+            (first, "main: isMain, fullLog,", "background"),
+            (first, "background: foldBackground, fullLog,", "main"),
+            (second, "collaborationRoles, detachBackground,", "pushGrading"),
+        ):
+            edited = source.replace(old, new, 1)
+            self.assertNotEqual(edited, source)
+            self.assertFalse(has_option(option_filters(edited), option), option)
+
     def test_message_hosts_reject_extra_buttons_even_with_a_borrowed_id(self):
         button = '<button data-ui-placement="core/message.share-image" onClick={share} />'
         for file, component in (("MessageActions", "MessageActions"), ("SelectionMenu", "SelectionMenu"),
