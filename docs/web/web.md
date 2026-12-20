@@ -3349,6 +3349,16 @@ spans and sends them as `spans` in the same `POST /api/v1/telemetry/web`, at mos
   `composer.input`, ending a second after the last key (or after 30 seconds or 500 keys, when the next key starts
   another): `keys`, and `key_p50` and `key_max`, the median and longest time from a key to the next frame painted. No
   key, key name or text is read into it. A Space typed in a text field is typing, not a press of a control.
+- **Layout probe** (`lib/rum/layout-probe.ts`): once a minute, at the browser's next idle moment, on a sampled page
+  view that is shown and while no operation runs, a `probe` span named `layout` under the page view. It carries how
+  long one forced layout and one style pass of a hidden box take (`layout_us`, `style_us`, in microseconds) and the
+  composer's own measure when a chat's box is on the page (`composer_us`). It also carries the page's counts
+  (`elements`, `sheets`, `rules`, `has_rules` for rules with `:has()`, `fonts`, `fonts_loading`, `animations`) and how
+  long counting took (`counts_us`; rules are counted again only when the number of sheets changes). Last come whether
+  the page has shown the inbox (`inbox`, 0 or 1) and the seconds since the last route change and since the page
+  loaded (`since_route_s`, `age_s`). Numbers only: no selector, font name or text. It exists because every forced
+  layout on a page once cost two to three times more after one visit to the inbox, and nothing outside the user's page
+  showed why.
 - **Build**: every span carries `build`, the hash in the file name of the page's entry script (`assets/main-<hash>.js`),
   which changes with any of the app's code; a tab still on an older page says so. A development build has none.
 - **Trace context**: a same-origin request under `/api/v1/` made during a sampled operation carries `traceparent`
@@ -3381,18 +3391,19 @@ spans and sends them as `spans` in the same `POST /api/v1/telemetry/web`, at mos
 ### Spans: what the manager takes and sends
 
 While the Persona server also sends traces and its sampler keeps any, the manager adds `telemetry_rum` to the hello's
-`features`, and the web app posts its own spans (page views, operations, requests, long frames) as `spans` in the same
-`POST /api/v1/telemetry/web` (`extwire.WebSpan`). The manager's side is `server/internal/telemetry/web.go`:
+`features`, and the web app posts its own spans (page views, operations, requests, long frames, link events, layout
+probes) as `spans` in the same `POST /api/v1/telemetry/web` (`extwire.WebSpan`). The manager's side is
+`server/internal/telemetry/web.go`:
 
 - **Ratio**: every answer carries `trace_ratio`, the share of the traces it starts itself the server's sampler keeps
   (`OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG`: 1 for `always_on`, 0 for `always_off`, otherwise the argument,
   0.1 by default). The page samples its operations at it, so its traces are kept as the server's own are.
   `{"spans": []}` only asks for it.
-- **Taken**: only from the user's own full devices, at most 30 spans a request within the same 16 KB, and at most 600
-  a minute per device (the rest are dropped and the answer says `throttled`). A span that breaks a rule is dropped:
-  ids in lowercase hex that are not all zeros, a parent for a request and a long frame, a kind (`page`, `op`, `http`,
-  `long_frame`, `net`) and a name of that kind's shape (a `net` span one of `net.change`, `net.offline`, `ws.drop`,
-  `http.retry`), a status from its set, a start from 10 minutes before to a minute
+- **Taken**: only from the user's own full devices, at most 30 spans a request within the same 16 KB, and at most 600 a
+  minute per device (the rest are dropped and the answer says `throttled`). A span that breaks a rule is dropped: ids in
+  lowercase hex that are not all zeros, a parent for a request, a long frame and a probe, a kind (`page`, `op`, `http`,
+  `long_frame`, `net`, `probe`) and a name of that kind's shape (a `net` span one of `net.change`, `net.offline`,
+  `ws.drop`, `http.retry`; a `probe` span `layout`), a status from its set, a start from 10 minutes before to a minute
   after, at most 10 minutes long. An attribute stays only on the kinds of span that carry it and only when its value
   fits (`server/internal/telemetry/testdata/allowlist.txt` lists each with its kind of value).
 - **Sent**: with the page's own trace, span and parent ids and its times, under `service.name` `persona-web` and the
