@@ -1323,6 +1323,18 @@ var movedClusters = []struct {
 	// every pushburst export (GradingConfig/GradingEffective/Option/TodoPushBook/...) from being
 	// redeclared as an exported root symbol.
 	{"hub", "hub/pushburst", nil, nil},
+	// Phase 1a of the terminal architecture blueprint (#34788): the read-only
+	// effective push-grading sample split into a pure per-manager resolution
+	// library (hub/push/rules: NormalizeManager/Snapshot.ResolveForManager and
+	// the Layer/Snapshot aliases) and the concurrent TTL cache engine
+	// (hub/push/app: Cache single-flight/generation/fallback state machine over a
+	// narrow ReadFunc port). The hub root keeps the Store-backed
+	// readPushGradingSnapshot adapter, the historical lowercase aliases
+	// (pushGradingLayer/pushGradingSnapshot), the Pusher wiring and the
+	// pushGradingEffectiveCache facade; the root declares none of the new
+	// exported names (New is the shared component-name allowance).
+	{"hub", "hub/push/rules", nil, nil},
+	{"hub", "hub/push/app", nil, nil},
 	// Hub Stage 2 U1 (#34788): the self-update service discovery, systemd/launchd and process topology, update
 	// admission/Edge fences, development-backup browse shapes, database generation inspection, standalone upgrade
 	// check, status projection and candidate preflight converged from the eight flat selfupdate_*.go files into the
