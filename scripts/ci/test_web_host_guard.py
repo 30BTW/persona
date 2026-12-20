@@ -976,6 +976,27 @@ export function TaskOutcomesProbe({{ p, setFilter }}) {{
         new, _ = guard.page_entries(files, self.parse, owners, catalog, projection_facts=facts)
         self.assertTrue(guard.violations(old, new))
 
+    def test_projection_credit_takes_an_approved_default_only_when_both_sides_declare_it(self):
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        button = ('<button type="button" data-ui-placement={TASK_OUTCOMES_FILTERS} '
+                  'onClick={() => setFilter("all")}>All</button>')
+        for binding, default, approved, credited in (
+            ("pinned", "pinned", "pinned", True),
+            ("pinned", "pinned", None, False),     # not in the approved-defaults table
+            ("pinned", "more", "pinned", False),   # the Go catalog declares another value
+            ("hidden", "pinned", "pinned", False),  # the typed binding disagrees
+            ("more", "more", "pinned", False),     # both agree, but not on the approved value
+        ):
+            with self.subTest(binding=binding, default=default, approved=approved):
+                facts = {self.PROJECTION_ENTRY: {"hidden": default == "hidden", "default": default, "approved": approved,
+                                                 "hosts": frozenset({self.PROJECTION_HOST}),
+                                                 "region": "core/usage.task-outcomes"}}
+                files = self._projection_files(button, binding_default=binding)
+                old, _ = guard.page_entries({}, self.parse, owners, catalog, projection_facts=facts)
+                new, _ = guard.page_entries(files, self.parse, owners, catalog, projection_facts=facts)
+                self.assertEqual(not guard.violations(old, new), credited)
+
     def test_two_credentialed_entries_cannot_offset_eight_raw_controls(self):
         # The spike's real shape: eight new raw controls plus two fully credentialed
         # entries. The two registrations must offset only their own two controls; the
@@ -1231,6 +1252,22 @@ export function TypeSelect({ types, value, onChange }) {
         self.assertEqual(facts["core/usage.task-outcomes.filters"]["hidden"], True)
         self.assertIn("web/src/views/assistant/TokenUsagePage.tsx",
                       facts["core/usage.task-outcomes.filters"]["hosts"])
+        self.assertIsNone(facts["core/usage.task-outcomes.filters"]["approved"])
+        # An approval counts for an entry only when every Web scope it names agrees on one value.
+        from ui_governance.approvals import Approval
+        from ui_governance.parity import Key
+        region, filters, detail = ("core/usage.task-outcomes", "core/usage.task-outcomes.filters",
+                                   "core/usage.task-outcomes.open-detail")
+        approved = {Key(region, filters, "web", "compact"): Approval("pinned", "#1", "2026-12-20"),
+                    Key(region, filters, "web", "regular"): Approval("pinned", "#1", "2026-12-20"),
+                    Key(region, detail, "web", "compact"): Approval("pinned", "#1", "2026-12-20"),
+                    Key(region, detail, "web", "regular"): Approval("more", "#1", "2026-12-20"),
+                    Key(region, detail, "ios", "compact"): Approval("pinned", "#1", "2026-12-20")}
+        go[(region, filters)] = Default(True, "pinned")
+        facts = guard.projection_facts(registry, go, approved)
+        self.assertEqual((facts[filters]["hidden"], facts[filters]["default"], facts[filters]["approved"]),
+                         (False, "pinned", "pinned"))
+        self.assertIsNone(facts[detail]["approved"])
 
     def test_declared_script_owners_have_live_actions(self):
         from test_ui_binding_anchors import NON_SURFACE_BINDING_ANCHORS, binding_anchor_is_live

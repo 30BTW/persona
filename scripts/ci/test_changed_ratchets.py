@@ -24,7 +24,8 @@ import sleep_ratchet  # noqa: E402
 import ui_placement_ratchet as placement
 import web_font_ratchet  # noqa: E402
 import wire_types_ratchet  # noqa: E402
-from ui_governance import discovery, native_host_guard as native, pages, registry, slots, web_host_guard as web
+from ui_governance import (approvals, discovery, native_host_guard as native, pages, registry, slots,
+                           web_host_guard as web)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
 import host_bash  # noqa: E402
@@ -2265,6 +2266,58 @@ class CoreUIGovernanceTests(CommandCase):
                 self.assertEqual(bool(failures), value != "hidden", error)
         self.assertIn("web:compact core/conversation.header: core/conversation.chat-width is newly supported", error)
         self.assertNotIn("web:regular", error)
+
+    def test_an_approved_default_counts_only_once_the_base_has_it(self):
+        self.on_main(lambda: (self.seed_parity(), self.seed_header()))
+        self.git("merge", "-q", "main")
+        catalog = placement.parity.CATALOG + "recommendation_chat.go"
+        header = "web/src/views/chat/conversation-header-placements.ts"
+        go_source = (self.repo / catalog).read_text(encoding="utf-8")
+        web_source = (self.repo / header).read_text(encoding="utf-8").replace(
+            'if (compact && item.id === CONVERSATION_CHAT_WIDTH) continue;', '')
+        key = "web:compact core/conversation.header: core/conversation.chat-width"
+
+        def table(default):
+            return json.dumps({"approved": [{
+                "entry": "core/conversation.chat-width", "region": "core/conversation.header", "scopes": ["web:compact"],
+                "default": default, "approval": {"source": "#1", "date": "2026-12-20", "words": "Offer it."}}]})
+
+        def failures():
+            change = changed_ratchets.Change(changed_ratchets.Repository(self.repo), "main", "change")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                found, _ = changed_ratchets.ui_placement_failures(change)
+            return "\n".join(found), out.getvalue()
+
+        self.write(catalog, go_source.replace('web(ConversationTasks, pinned),',
+                   'web(ConversationTasks, pinned), web("core/conversation.chat-width", more),'))
+        self.write(header, web_source.replace('return "hidden";', 'return formFactor === "compact" ? "more" : "hidden";'))
+        self.project(["web:compact"], "core/conversation.chat-width", "more")
+        self.write(approvals.PATH, table("more"))
+        self.commit("Offer chat width on compact Web and approve it in the same change")
+        found, printed = failures()
+        # A change cannot approve its own default: the row is shown, the default is still refused.
+        self.assertIn(f"{key} is newly supported: default must be hidden, not more", found)
+        self.assertNotIn("approved:", found)
+        self.assertIn(f"Core UI Governance: approved default added: {key} = more (#1, 2026-12-20)", printed)
+        self.git("rm", "-q", approvals.PATH)
+        self.commit("Leave the approval to its own change")
+        self.on_main(lambda: self.write(approvals.PATH, table("pinned")))
+        found, _ = failures()
+        self.assertIn(f"{key} is newly supported: default must be hidden, not more (approved: pinned, #1)", found)
+        self.on_main(lambda: self.write(approvals.PATH, table("more")))
+        found, printed = failures()
+        self.assertNotIn("core/conversation.chat-width", found)
+        self.assertNotIn("approved default", printed)
+        # The table is a guard input: a change cannot delete it or leave a malformed row in it.
+        self.git("merge", "-q", "main")
+        self.git("rm", "-q", approvals.PATH)
+        self.commit("Remove the approvals")
+        self.assertIn(f"{approvals.PATH}: the merge removes UI placement configuration or a guard", failures()[0])
+        self.write(approvals.PATH, table("hidden"))
+        self.commit("Approve a hidden default")
+        with self.assertRaisesRegex(changed_ratchets.CheckError, "a hidden default needs no approval"):
+            failures()
 
     def test_existing_defaults_survive_formatting_and_can_be_lowered_but_not_raised(self):
         self.on_main(self.seed_parity)
