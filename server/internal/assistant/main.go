@@ -69,7 +69,7 @@ func Main(ctx context.Context, build update.Build, stdin io.Reader) error {
 // MainHooks are what a caller of MainWith / RunManagerWith gets of the running manager besides.
 type MainHooks struct {
 	// PrepareDatabase admits and provisions the standalone Manager database before configuration can move.
-	PrepareDatabase func(context.Context, string, *ManagerConfig) error
+	PrepareDatabase func(context.Context, string, *managerconf.ManagerConfig) error
 	// BeforeDatabaseClose observes the active store after shutdown writes and before the pool closes.
 	BeforeDatabaseClose func(*db.DB)
 	// Ready is given the manager's Idle once it is made (before it connects to the hub).
