@@ -1,8 +1,10 @@
-package node
+package codexdiscovery_test
 
 import (
 	"slices"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdiscovery"
 )
 
 func TestCodexProcessArgsMatching(t *testing.T) {
@@ -226,16 +228,16 @@ func TestCodexProcessArgsMatching(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p, ok := codexProcessArgs(4242, tc.args, "")
+			p, ok := codexdiscovery.ParseArgs(4242, tc.args, "")
 			if ok != tc.wantOK {
-				t.Fatalf("codexProcessArgs(%q) ok = %v, want %v (proc=%+v)", tc.args, ok, tc.wantOK, p)
+				t.Fatalf("codexdiscovery.ParseArgs(%q) ok = %v, want %v (proc=%+v)", tc.args, ok, tc.wantOK, p)
 			}
 			if !ok {
 				return
 			}
-			if p.endpoint != tc.wantEndpoint || p.desktop != tc.wantDesktop {
-				t.Fatalf("codexProcessArgs(%q) = (endpoint=%q, desktop=%v), want (endpoint=%q, desktop=%v)",
-					tc.args, p.endpoint, p.desktop, tc.wantEndpoint, tc.wantDesktop)
+			if p.Endpoint != tc.wantEndpoint || p.Desktop != tc.wantDesktop {
+				t.Fatalf("codexdiscovery.ParseArgs(%q) = (endpoint=%q, desktop=%v), want (endpoint=%q, desktop=%v)",
+					tc.args, p.Endpoint, p.Desktop, tc.wantEndpoint, tc.wantDesktop)
 			}
 		})
 	}
@@ -253,37 +255,37 @@ func TestReassemblePSCommand(t *testing.T) {
 
 	t.Run("space-containing codex binary path", func(t *testing.T) {
 		fields := []string{"/Applications/Sample", "App.app/bin/codex", "app-server", "CODEX_HOME=/tmp/h"}
-		got := reassemblePSCommand(fields, isFile)
+		got := codexdiscovery.ReassemblePSCommand(fields, isFile)
 		want := []string{"/Applications/Sample App.app/bin/codex", "app-server", "CODEX_HOME=/tmp/h"}
 		if !slices.Equal(got, want) {
 			t.Fatalf("reassemblePSCommand = %q, want %q", got, want)
 		}
-		p, ok := codexProcessArgs(101, got, "CODEX_HOME=/tmp/h")
-		if !ok || p.endpoint != "stdio://" || p.home != "/tmp/h" {
+		p, ok := codexdiscovery.ParseArgs(101, got, "CODEX_HOME=/tmp/h")
+		if !ok || p.Endpoint != "stdio://" || p.Home != "/tmp/h" {
 			t.Fatalf("codexProcessArgs = (%+v, %v)", p, ok)
 		}
 	})
 
 	t.Run("space-containing node script path", func(t *testing.T) {
 		fields := []string{"/usr/local/bin/node", "--no-warnings", "/Applications/Sample", "App.app/Resources/codex.js", "app-server"}
-		got := reassemblePSCommand(fields, isFile)
+		got := codexdiscovery.ReassemblePSCommand(fields, isFile)
 		want := []string{"/usr/local/bin/node", "--no-warnings", "/Applications/Sample App.app/Resources/codex.js", "app-server"}
 		if !slices.Equal(got, want) {
 			t.Fatalf("reassemblePSCommand = %q, want %q", got, want)
 		}
-		p, ok := codexProcessArgs(102, got, "")
-		if !ok || p.endpoint != "stdio://" {
+		p, ok := codexdiscovery.ParseArgs(102, got, "")
+		if !ok || p.Endpoint != "stdio://" {
 			t.Fatalf("codexProcessArgs = (%+v, %v)", p, ok)
 		}
 	})
 
 	t.Run("existing non-codex binary does not merge argument tokens", func(t *testing.T) {
 		fields := []string{"/bin/cp", "dir/codex", "app-server"}
-		got := reassemblePSCommand(fields, isFile)
+		got := codexdiscovery.ReassemblePSCommand(fields, isFile)
 		if !slices.Equal(got, fields) {
 			t.Fatalf("reassemblePSCommand = %q, want %q", got, fields)
 		}
-		if p, ok := codexProcessArgs(103, got, ""); ok {
+		if p, ok := codexdiscovery.ParseArgs(103, got, ""); ok {
 			t.Fatalf("non-codex command unexpectedly matched: %+v", p)
 		}
 	})
