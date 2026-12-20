@@ -3931,7 +3931,7 @@ Persona's tokens and components. Server side: [protocol.md](../protocol/protocol
 another engine"; the node quits the agent and starts the other engine in the same terminal with a handoff summary, or
 resumes the conversation's earlier session of it.
 
-- **Who can switch** (`engineSwitchable` in `lib/session-models.ts`): on a hub with the `engine_switch` feature, an Agent
+- **Who can switch** (`engineSwitchable` in `lib/session-model-more.ts`): on a hub with the `engine_switch` feature, an Agent
   chat whose Claude Code can switch its model here in a terminal (the same rule as a switch to another launcher, #5035;
   never a runtime's session, Paseo's, whose Claude Code switches only its model, #8142) or a Codex Agent in a terminal (a listed row of its own, a pane, not a Persona chat, not offline). Its model panel then offers the other
   engine's launchers like other launchers (a launcher that fixes its own model offers its default only; a typed model ID
