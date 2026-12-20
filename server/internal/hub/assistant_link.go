@@ -644,8 +644,8 @@ func init() {
 	}
 	handleTypedBus(assistantwire.DeviceMethod, assistantwire.MethodDevice+": ", deviceCall)
 	handleTypedBus(assistantwire.DeviceRetireMethod, assistantwire.MethodDeviceRetire+": ", func(h *Hub, ctx context.Context, c *busConn, p assistantwire.DeviceCall) (json.RawMessage, error) {
-		if p.Method != nodeproto.StopIfIdle {
-			return nil, &rpc.Error{Code: bus.CodeInvalidParams, Message: "device.retire requires session.stop_if_idle"}
+		if !nodeproto.SupportsRetireCancel(p.Method) {
+			return nil, &rpc.Error{Code: bus.CodeInvalidParams, Message: "device.retire requires session.stop_if_idle, session.retire_guarded, or session.close"}
 		}
 		return deviceCall(h, ctx, c, p)
 	})

@@ -68,6 +68,27 @@ const SessionsSearch = "sessions_search_v1"
 // stopping anything; callers must never fall back to unconditional session.stop.
 const StopIfIdle = "session.stop_if_idle"
 
+// RetireGuarded is the guarded retirement RPC with expected_rev / expected_updated_at CAS.
+const RetireGuarded = "session.retire_guarded"
+
+// SessionClose is the direct runtime/session close RPC routed on the cancellable retirement channel.
+const SessionClose = "session.close"
+
+// SessionArchiveGuarded is the retirement-token-guarded native archive RPC routed on the cancellable retirement channel.
+const SessionArchiveGuarded = "session.archive_guarded"
+
+// SupportsRetireCancel reports whether method forwards cancellation over the retirement lane.
+func SupportsRetireCancel(method string) bool {
+	return method == StopIfIdle || method == RetireGuarded || method == SessionClose || method == SessionArchiveGuarded
+}
+
+// FallsBackToLegacyCall reports whether a retirement-lane method may fall back to the legacy device call
+// channel when an older hub/manager rejects the expanded retirement lane with invalid_params.
+// Autonomous guarded retirement (session.retire_guarded) requires end-to-end cancellation and must never fall back.
+func FallsBackToLegacyCall(method string) bool {
+	return method == SessionClose
+}
+
 // ExternalLauncherInventory is optional source-scoped discovery from a trusted node-local adapter registration.
 // It is announced dynamically only while that registration is enabled, never as execution authority.
 const ExternalLauncherInventory = "external_launcher_inventory_v1"

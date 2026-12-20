@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"path/filepath"
 	"runtime"
@@ -733,7 +734,7 @@ func (rh *RuntimeHost) serveConn(ctx context.Context, c io.ReadWriteCloser, daem
 	peer := rpc.New("r", c)
 	runtimeextras.ApplyRuntimeLimits(peer, "runtime", rh.logger.Printf)
 	peer.TrackReplies = true
-	peer.Cancels = map[string]bool{"session.start": true, "session.items": true, "session.item": true, "session.image": true}
+	peer.Cancels = map[string]bool{"session.start": true, "session.items": true, "session.item": true, "session.image": true, "session.close": true, "session.archive_guarded": true}
 	pid := 0
 	sameUser := false
 	var procID osproc.ProcIdentity
@@ -761,6 +762,17 @@ func (rh *RuntimeHost) serveConn(ctx context.Context, c io.ReadWriteCloser, daem
 	peer.OnEvent = func(event string, params json.RawMessage) { rh.event(h, event, params) }
 	err := peer.Serve(ctx, c)
 	released := rh.reg.remove(h)
+	if binding := rh.hub.Snapshot(); binding.Current() {
+		if n := binding.Value(); n != nil {
+			if inv, ok := n.(interface {
+				invalidateRuntimeConnFlights(*runtimeConn)
+				purgeRuntimeTrackers(*runtimeConn, uint64)
+			}); ok {
+				inv.invalidateRuntimeConnFlights(h)
+				inv.purgeRuntimeTrackers(h, math.MaxUint64)
+			}
+		}
+	}
 	peer.Close(err)
 	cancel()
 	rh.remoteBridge.DetachPeer(h.peer)
@@ -988,10 +1000,17 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 	case isKiroRuntimeHello(hello) && !h.isDaemon():
 		rh.noteKiroHello(hello.Instance)
 	}
-	rh.onRuntimeHello(hello.Runtime, hello.Instance, replacedSessions)
-	if yieldedAgyDesktop != nil && !slices.Contains(stale, yieldedAgyDesktop) {
-		stale = append(stale, yieldedAgyDesktop)
+	if yieldedAgyDesktop != nil {
+		for _, sid := range rh.reg.purgeReplacedDesktop(yieldedAgyDesktop) {
+			if !slices.Contains(replacedSessions, sid) {
+				replacedSessions = append(replacedSessions, sid)
+			}
+		}
+		if !slices.Contains(stale, yieldedAgyDesktop) {
+			stale = append(stale, yieldedAgyDesktop)
+		}
 	}
+	rh.onRuntimeHello(hello.Runtime, hello.Instance, replacedSessions)
 	if yieldedOpencode != nil && !slices.Contains(stale, yieldedOpencode) {
 		stale = append(stale, yieldedOpencode)
 	}
@@ -1011,8 +1030,22 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 		h.hostProcIDs = identifyHostPIDs(cleaned, nil)
 	}
 	h.mu.Unlock()
+	var inv interface {
+		invalidateRuntimeConnFlights(*runtimeConn)
+		purgeRuntimeTrackers(*runtimeConn, uint64)
+	}
+	if n := rh.current(); n != nil {
+		inv, _ = n.(interface {
+			invalidateRuntimeConnFlights(*runtimeConn)
+			purgeRuntimeTrackers(*runtimeConn, uint64)
+		})
+	}
 	for _, old := range stale {
 		rh.reg.drainWorkersToClosed(old)
+		if inv != nil {
+			inv.invalidateRuntimeConnFlights(old)
+			inv.purgeRuntimeTrackers(old, math.MaxUint64)
+		}
 		old.mu.Lock()
 		drop := old.drop
 		old.mu.Unlock()
@@ -1223,6 +1256,28 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 			}
 			if json.Unmarshal(params, &p) == nil {
 				rh.reg.setHostPIDs(h, p.PIDs)
+			}
+		}
+		return
+	}
+	if event == "runtime.data_dir" {
+		if !h.isDaemon() {
+			var p struct {
+				DataDir string `json:"data_dir"`
+			}
+			if json.Unmarshal(params, &p) == nil {
+				if dir := strings.TrimSpace(p.DataDir); dir != "" && filepath.IsAbs(dir) {
+					if rh.reg.invalidateDataDir(h, filepath.Clean(dir)) {
+						if binding := rh.hub.Snapshot(); binding.Current() {
+							if n := binding.Value(); n != nil {
+								if inv, ok := n.(interface{ invalidateRuntimeConnFlights(*runtimeConn) }); ok {
+									inv.invalidateRuntimeConnFlights(h)
+								}
+								n.notifySessionsSoon()
+							}
+						}
+					}
+				}
 			}
 		}
 		return

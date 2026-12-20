@@ -56,6 +56,8 @@ var launcherCache struct {
 	scripts map[string]string
 	// agyEnvs: static literal env overrides of discovered Antigravity wrappers eligible for isolated ACP channels.
 	agyEnvs map[string]map[string]string
+	// agyBin: resolved canonical agy executable path from login-shell PATH discovery.
+	agyBin string
 }
 
 func discoveredAgyWrapperEnv(name string) (map[string]string, bool) {
@@ -226,6 +228,7 @@ func (n *Node) shellLaunchers(ctx context.Context, refresh ...bool) ([]proto.Lau
 			launcherCache.codexAliases = aliases
 			launcherCache.scripts = scripts
 			launcherCache.agyEnvs = agyEnvs
+			launcherCache.agyBin = discoveredAgyBin(string(out))
 			launcherCache.generation++
 		}
 		current = discovery{list: list, generation: launcherCache.generation, invalidated: inv, published: published}
@@ -503,6 +506,15 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 			DisplayName: agyRemoteCLIDisplayName, RemoteAgent: true})
 	}
 	return list, codex, settings, scripts, agyEnvs
+}
+
+func discoveredAgyBin(out string) string {
+	body, _ := launcherOutput(out)
+	parts := strings.SplitN(body, "\x1d", 9)
+	if len(parts) < 8 {
+		return ""
+	}
+	return strings.TrimSpace(parts[7])
 }
 
 // codexAliasNames keeps the provenance mergeLaunchers' argv map alone cannot carry:

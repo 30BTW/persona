@@ -256,9 +256,11 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 			if argv, err = n.codexReadonlyArgs(launcher, argv, mode); err != nil {
 				return nil, err
 			}
-		} else if kind != "claude" && !(mode == proto.ModePlan && resume == "" && workAgentKind(launcher, kind) == cursorAgent) {
-			// This launcher path has no verified read-only argument mapping. A new Cursor start has one: --mode plan
-			// (cursorModeFlags).
+		} else if kind != "claude" && !(mode == proto.ModePlan && resume == "" && !execution.EnforceReadonly &&
+			(workAgentKind(launcher, kind) == cursorAgent || (workAgentKind(launcher, kind) == agyAgent && n.agyPlanStartAllowed(ctx, launcher, argv)))) {
+			// This launcher path has no verified read-only argument mapping. New Cursor and Antigravity starts have
+			// --mode plan (cursorModeFlags / agyModeFlags), unless OS-sandboxed EnforceReadonly is requested or the
+			// Antigravity launcher carries conflicting permission flags.
 			return nil, readonlyStartUnsupported()
 		}
 	}
