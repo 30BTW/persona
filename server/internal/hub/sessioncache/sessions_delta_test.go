@@ -1,4 +1,4 @@
-package hub
+package sessioncache
 
 import (
 	"bytes"
@@ -13,10 +13,10 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// marshalledDelta is how sessionsDelta used to build its message and the map it returns, kept as the reference the
+// marshalledDelta is how Delta used to build its message and the map it returns, kept as the reference the
 // hand-built bytes are checked against.
-func marshalledDelta(machine string, list []sentSession, have map[string][]byte) ([]byte, map[string][]byte) {
-	shown := forDelta(list, have)
+func marshalledDelta(machine string, list []SentRow, have map[string][]byte) ([]byte, map[string][]byte) {
+	shown := ForDelta(list, have)
 	next := make(map[string][]byte, len(shown))
 	upsert, remove := []json.RawMessage{}, []string{}
 	for _, s := range shown {
@@ -38,9 +38,9 @@ func marshalledDelta(machine string, list []sentSession, have map[string][]byte)
 	return b, next
 }
 
-func haveOf(list []sentSession) map[string][]byte {
+func haveOf(list []SentRow) map[string][]byte {
 	have := map[string][]byte{}
-	for _, s := range forDelta(list, nil) {
+	for _, s := range ForDelta(list, nil) {
 		have[s.ID] = s.Raw
 	}
 	return have
@@ -51,7 +51,7 @@ func TestSessionsDeltaBytes(t *testing.T) {
 	idle := proto.Session{SessionID: "s2", Status: proto.StatusIdle}
 	hist := proto.Session{SessionID: "h1", Agent: "codex", SourceKind: "codex_history", Status: proto.StatusOffline}
 	odd := proto.Session{SessionID: "q\"<&> ", Status: proto.StatusIdle}
-	base := encodeSessions([]proto.Session{live, idle, hist, odd})
+	base := EncodeSessions([]proto.Session{live, idle, hist, odd})
 	changed := live
 	changed.LastText = "writing"
 	ended := proto.Session{SessionID: "s2", Agent: "codex", SourceKind: "codex_history", Status: proto.StatusOffline}
@@ -59,17 +59,17 @@ func TestSessionsDeltaBytes(t *testing.T) {
 	cases := []struct {
 		name    string
 		machine string
-		list    []sentSession
+		list    []SentRow
 		have    map[string][]byte
 		same    bool // nothing changed: have comes back as is
 	}{
 		{"first push, all new", "box", base, nil, false},
-		{"add", "box", encodeSessions([]proto.Session{live, idle, hist, odd, {SessionID: "s3"}}), haveOf(base), false},
-		{"change", "box", encodeSessions([]proto.Session{changed, idle, hist, odd}), haveOf(base), false},
-		{"remove, ids escaped", "m\"<1>", encodeSessions([]proto.Session{live, hist}), haveOf(base), false},
-		{"add and remove", "box", encodeSessions([]proto.Session{{SessionID: "s0"}, live}), haveOf(base), false},
-		{"history skipped", "box", encodeSessions([]proto.Session{live, idle, hist, odd, {SessionID: "h2", SourceKind: "codex_history"}}), haveOf(base), true},
-		{"live session ended to history", "box", encodeSessions([]proto.Session{live, ended, hist, odd}), haveOf(base), false},
+		{"add", "box", EncodeSessions([]proto.Session{live, idle, hist, odd, {SessionID: "s3"}}), haveOf(base), false},
+		{"change", "box", EncodeSessions([]proto.Session{changed, idle, hist, odd}), haveOf(base), false},
+		{"remove, ids escaped", "m\"<1>", EncodeSessions([]proto.Session{live, hist}), haveOf(base), false},
+		{"add and remove", "box", EncodeSessions([]proto.Session{{SessionID: "s0"}, live}), haveOf(base), false},
+		{"history skipped", "box", EncodeSessions([]proto.Session{live, idle, hist, odd, {SessionID: "h2", SourceKind: "codex_history"}}), haveOf(base), true},
+		{"live session ended to history", "box", EncodeSessions([]proto.Session{live, ended, hist, odd}), haveOf(base), false},
 		{"no-op", "box", base, haveOf(base), true},
 		{"empty list, empty have", "box", nil, map[string][]byte{}, true},
 		{"everything gone", "box", nil, haveOf(base), false},
@@ -77,7 +77,7 @@ func TestSessionsDeltaBytes(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			wantMsg, wantNext := marshalledDelta(c.machine, c.list, maps.Clone(c.have))
-			gotMsg, gotNext := sessionsDelta(c.machine, c.list, c.have)
+			gotMsg, gotNext := Delta(c.machine, c.list, c.have)
 			if !bytes.Equal(gotMsg, wantMsg) {
 				t.Fatalf("message\n got %s\nwant %s", gotMsg, wantMsg)
 			}
@@ -92,15 +92,15 @@ func TestSessionsDeltaBytes(t *testing.T) {
 }
 
 // benchDelta is a 150-session list as a delta app has it, and the same list with one session changed.
-func benchDelta() (have map[string][]byte, same, one []sentSession) {
+func benchDelta() (have map[string][]byte, same, one []SentRow) {
 	var list []proto.Session
 	for i := range 150 {
 		list = append(list, proto.Session{SessionID: fmt.Sprintf("s%03d", i), Status: proto.StatusIdle, Title: "title",
 			LastText: strings.Repeat("x", 600), Cwd: "/Users/me/projects/app", UpdatedAt: time.Unix(int64(i), 0)})
 	}
-	same = encodeSessions(list)
+	same = EncodeSessions(list)
 	list[7].LastText = strings.Repeat("y", 600)
-	return haveOf(same), same, encodeSessions(list)
+	return haveOf(same), same, EncodeSessions(list)
 }
 
 func BenchmarkSessionsDelta(b *testing.B) {
@@ -108,13 +108,13 @@ func BenchmarkSessionsDelta(b *testing.B) {
 	b.Run("unchanged", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			sessionsDelta("box", same, have)
+			Delta("box", same, have)
 		}
 	})
 	b.Run("one-changed", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			sessionsDelta("box", one, have)
+			Delta("box", one, have)
 		}
 	})
 }
