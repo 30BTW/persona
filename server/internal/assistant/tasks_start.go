@@ -2728,6 +2728,7 @@ func (s *Service) continueTask(ctx context.Context, cur Todo) (json.RawMessage, 
 		release()
 		return nil, err
 	}
+	s.tasks.softFail.Load().Reset(s.canonical(cut.MachineID), cut.SessionID)
 	s.logf("task %s: told %s/%s to go on after: %s", cur.ID, cut.MachineID, cut.SessionID, clip(oneLine(cut.TurnError), 120))
 	go func() {
 		defer release()

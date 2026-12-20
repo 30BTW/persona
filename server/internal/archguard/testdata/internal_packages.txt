@@ -594,6 +594,7 @@ internal/shareproxy legacy
 internal/shellcmd legacy
 internal/shellread legacy
 internal/slowlinksoak legacy
+internal/softfail core-capability deterministic progress soft-failure observation (tool-loop, zero-progress, protocol-error) and breakerreg visibility (issue-36095)
 internal/spacedoc legacy
 internal/spendcap legacy
 internal/sqlitecli legacy

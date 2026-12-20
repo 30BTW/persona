@@ -1039,6 +1039,7 @@ go server/internal/shareproxy core
 go server/internal/shellcmd core
 go server/internal/shellread core
 go server/internal/slowlinksoak core
+go server/internal/softfail core
 go server/internal/spacedoc core
 go server/internal/spacedoc/spacedocadapt core
 go server/internal/spendcap core
