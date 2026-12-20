@@ -69,7 +69,7 @@ func (s *Service) readMailBody(ctx context.Context, a assistantwire.InboxMailAcc
 		s.logf("inbox: read mail %s/%d: %v", a.Email, uid, err)
 		return false
 	}
-	text := strings.TrimSpace(m.Text)
+	text := strings.TrimSpace(inboxview.MailPreviewText(m.Text))
 	body := clip(text, 3000)
 	truncated := body != text
 	b.mu.Lock()
@@ -278,7 +278,7 @@ func (b *inboxBook) applyMailFolder(a assistantwire.InboxMailAccount, f assistan
 		fillMail(it, a, unseen)
 		it.Read = false
 		b.replaceContextKeepingMergedMembers(it, mailContext(a, unseen, false))
-		b.noteReceived(it, prev, mailMessages(unseen, prev.uids))
+		b.noteReceived(it, prev, inboxview.MailMessages(unseen, prev.uids, chainMessageText))
 		changed = append(changed, it)
 	}
 	return changed
@@ -296,16 +296,34 @@ func (m InboxMail) item(thread string, first uint32) *InboxItem {
 		Account: m.AccountID, Mail: &m}
 }
 
+// filterMailPreviews operates only on the response copy. listedChain has
+// copied the entries, but their message slices still belong to the item.
+func (c *InboxItem) filterMailPreviews() {
+	c.Preview = inboxview.MailPreviewText(c.Preview)
+	for i := range c.Chain {
+		e := &c.Chain[i]
+		if e.Kind != ChainReceived || (e.Via != "" && e.Via != "mail") {
+			continue
+		}
+		e.Messages = inboxview.CleanMailMessages(e.Messages)
+	}
+}
+
 // fillMail sets what a mail item shows and holds from its mails (oldest first, at least one).
 func fillMail(it *InboxItem, a assistantwire.InboxMailAccount, msgs []assistantwire.InboxMailSummary) {
 	newest := msgs[len(msgs)-1]
+	last := strconv.FormatUint(uint64(newest.UID), 10)
 	it.AccountName = a.Email
 	it.Title = cmp.Or(newest.Subject, inboxview.SubjectlessMailTitle)
 	it.Sender = cmp.Or(newest.From.Name, newest.From.Email)
-	it.Preview = clip(oneLine(newest.Snippet), 200)
+	// Older unread messages can fall off the page without changing Last.
+	// collectMail won't read that body again, so keep its readable preview.
+	if it.Last != last || it.BodyOf != last || it.MailBodyTruncated == nil || inboxview.MailPreviewText(it.Preview) == "" {
+		it.Preview = clip(oneLine(inboxview.MailPreviewText(newest.Snippet)), 200)
+	}
 	it.Count = len(msgs)
 	it.UpdatedAt, _ = time.Parse(time.RFC3339, newest.Date)
-	it.Last, it.LastAlias = strconv.FormatUint(uint64(newest.UID), 10), ""
+	it.Last, it.LastAlias = last, ""
 	it.Mail.UIDs, it.MailReceipts = inboxreconcile.RememberMail(it.MailReceipts, it.Mail.MessageID, msgs)
 	it.Mail.MessageID, it.Mail.From = newest.MessageID, newest.From
 	setInboxExternalPath(it, "", connector.InboxThing{})
@@ -333,7 +351,7 @@ func (b *inboxBook) mailReadOnArrival(a assistantwire.InboxMailAccount, source I
 	it.Context = mailContext(a, seen, true)
 	it.Tier, it.Reason = b.ruleTier(it), b.byRules()
 	it.TriagedAt, it.TriageRev = it.Last, inboxTriageRev
-	b.noteReceived(it, inboxSeen{}, mailMessages(seen, nil))
+	b.noteReceived(it, inboxSeen{}, inboxview.MailMessages(seen, nil, chainMessageText))
 	b.file(it, now, "read")
 	return it
 }
@@ -493,27 +511,6 @@ func (b *inboxBook) supersedeSubjectless(index *threadIndex, msgs []assistantwir
 	return []*InboxItem{open}, nil
 }
 
-// mailMessages are the mails of a batch (those not in the item before) for its received entry.
-func mailMessages(unseen []assistantwire.InboxMailSummary, had []uint32) []InboxChainMessage {
-	var out []InboxChainMessage
-	for _, m := range unseen {
-		if slices.Contains(had, m.UID) {
-			continue
-		}
-		sender := m.From.Name
-		if sender == "" {
-			sender = m.From.Email
-		}
-		msg := InboxChainMessage{Sender: sender, Text: clip(oneLine(m.Snippet), chainMessageText)}
-		if d, err := time.Parse(time.RFC3339, m.Date); err == nil {
-			d = d.UTC()
-			msg.At = &d
-		}
-		out = append(out, msg)
-	}
-	return out
-}
-
 // mailContext is the item's mails as the models read them; read: they were already read when they came.
 func mailContext(a assistantwire.InboxMailAccount, msgs []assistantwire.InboxMailSummary, read bool) string {
 	var b strings.Builder
@@ -528,7 +525,7 @@ func mailContext(a assistantwire.InboxMailAccount, msgs []assistantwire.InboxMai
 			to = append(to, t.Email)
 		}
 		fmt.Fprintf(&b, "---\n发件人：%s <%s>\n收件人：%s\n时间：%s\n主题：%s\n%s\n", m.From.Name, m.From.Email, strings.Join(to, ", "),
-			m.Date, m.Subject, clip(oneLine(m.Snippet), inboxText))
+			m.Date, m.Subject, clip(oneLine(inboxview.MailPreviewText(m.Snippet)), inboxText))
 	}
 	return strings.TrimSpace(b.String())
 }

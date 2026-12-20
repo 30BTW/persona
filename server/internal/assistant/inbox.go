@@ -431,6 +431,7 @@ func (it *InboxItem) listed() InboxItem {
 		m := *it.Mail
 		m.UIDs = slices.Clone(m.UIDs)
 		c.Mail = &m
+		c.filterMailPreviews()
 	}
 	if it.Doc != nil {
 		d := *it.Doc

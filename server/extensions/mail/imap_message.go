@@ -206,6 +206,10 @@ type bodyWalk struct {
 // entity returns e's body. A part in an unknown charset counts with its raw body; one in an unknown transfer encoding
 // is skipped, as nextAttachment does.
 func (w *bodyWalk) entity(e *gomessage.Entity, depth int) mailBody {
+	if isFilePart(e.Header) {
+		return mailBody{}
+	}
+	e = recoverMultipart(e)
 	if mr := e.MultipartReader(); mr != nil {
 		if depth >= TextFromEntityMaxDepth {
 			w.degraded = true
@@ -240,12 +244,10 @@ func (w *bodyWalk) entity(e *gomessage.Entity, depth int) mailBody {
 			}
 		}
 	}
-	disposition := headerToken(e.Header.Get("Content-Disposition"))
 	header := &gomail.AttachmentHeader{Header: e.Header}
 	mediaType := PartType(header)
 	isText, isHTML := strings.HasPrefix(mediaType, "text/plain"), strings.HasPrefix(mediaType, "text/html")
-	// Only text is body; text marked attachment is a file, as in nextAttachment.
-	if (!isText && !isHTML) || disposition == "attachment" {
+	if !isText && !isHTML {
 		return mailBody{}
 	}
 	var decoded bytes.Buffer

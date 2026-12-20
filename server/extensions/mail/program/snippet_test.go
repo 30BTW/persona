@@ -196,6 +196,41 @@ func TestListMessagesSnippetCutInsideACharacter(t *testing.T) {
 	}
 }
 
+// The list fetch sees only a prefix. Opening the message uses a separate
+// MIME walk and supplies the text Inbox uses to replace the preview.
+func TestListMessagesMultipartPreview(t *testing.T) {
+	srv := newTestIMAP(t)
+	s := newServiceWithAccount(t, srv)
+	const part = "\r\n--part_example\r\nContent-Transfer-Encoding: quoted-printable\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+	const end = "\r\n--part_example--\r\n"
+	const multipart = "multipart/alternative; boundary=part_example"
+	for _, tc := range []struct{ name, media, body, list, full string }{
+		{"mislabeled", "text/plain", part + "Project=20update" + end, "Project update", "Project update"},
+		{"truncated", multipart, part + "\r\n--part_example\r\nContent-Type: text/html\r\n\r\n<style>" +
+			strings.Repeat(" ", snippetBytes) + "</style><p>Latest news</p>" + end, "", "Latest news"},
+		{"ordinary", multipart, part + "All=20set" + end, "All set", "All set"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := strings.Replace(rawMessage(tc.name, "news@example.com", tc.body), "text/plain; charset=utf-8", tc.media, 1)
+			uid := uint32(srv.appendMessage(t, "INBOX", raw))
+			page, err := s.ListMessages(t.Context(), ListOptions{AccountID: "acc_test", Limit: 1})
+			if err != nil || len(page.Messages) != 1 || page.Messages[0].UID != uid {
+				t.Fatalf("list failed for message %d: %v", uid, err)
+			}
+			if got := page.Messages[0].Snippet; got != tc.list {
+				t.Errorf("list preview = %q, want %q", got, tc.list)
+			}
+			msg, err := s.GetMessage(t.Context(), "acc_test", uid, "INBOX")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if msg.Snippet != tc.full || strings.TrimSpace(msg.Text) != tc.full {
+				t.Errorf("full preview = %q, text = %q, want %q", msg.Snippet, msg.Text, tc.full)
+			}
+		})
+	}
+}
+
 // The list fetch's cut can land inside an HTML character reference. html.UnescapeString would leave the start of a
 // name as typed ("&nb") and read the start of a number as the number so far ("&#82" of "&#8212;" is "R"), so the
 // preview must drop what the cut left of it, as it drops a split character.
