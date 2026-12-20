@@ -43,7 +43,7 @@ func BackgroundActivityFolded(visibility assistantwire.UIPlacementVisibility) (f
 }
 
 // BackgroundActivityVisibility maps the canonical fold boolean to the placement visibility. The default (folded) is
-// hidden, which also matches Core UI Governance's new-entry default and needs no approved-defaults exemption.
+// hidden, which matches Core UI Governance's default for a newly supported entry.
 func BackgroundActivityVisibility(folded bool) assistantwire.UIPlacementVisibility {
 	if folded {
 		return hidden

@@ -2267,53 +2267,6 @@ class CoreUIGovernanceTests(CommandCase):
         self.assertIn("web:compact core/conversation.header: core/conversation.chat-width is newly supported", error)
         self.assertNotIn("web:regular", error)
 
-    def test_the_retired_approved_defaults_paths_can_be_removed(self):
-        # #36134 retires the frozen whitelist: deleting either exact retired guard path is the sanctioned one-time
-        # removal, not a "merge removes UI placement configuration or a guard" failure, and the integrity scan must
-        # not decode a blob the merge deleted.
-        retired_table = '{"status": "retired", "approved": []}'
-        retired_module = '"""Retired by #36134; parent gates and region budgets own these decisions."""\n'
-
-        def seed():
-            self.seed_parity()
-            self.seed_header()
-            self.seed_budget_manifest()
-            self.write("spec/ui-governance/approved-defaults.json", retired_table)
-            self.write("scripts/ci/ui_governance/approvals.py", retired_module)
-
-        self.on_main(seed)
-        self.git("merge", "-q", "main")
-        self.git("rm", "-q", "spec/ui-governance/approved-defaults.json",
-                 "scripts/ci/ui_governance/approvals.py")
-        self.commit("Retire the approved-defaults whitelist")
-        found, _ = self.placement_failures_direct()
-        self.assertEqual(found, "", found)
-
-    def test_narrowing_a_retired_guard_literal_is_not_cannot_narrow(self):
-        # P2 follow-up (#36134): after the two paths are retired, the cleanup that removes the
-        # approved-defaults.json literal from UI_GUARDS must not trip the integrity "cannot narrow UI_GUARDS"
-        # rule. The protected set passed to integrity.failures is UI_GUARDS minus RETIRED_GUARD_PATHS, so the
-        # one retired literal is not required of the candidate. This models the Step 3c narrowing.
-        real_checker = (ROOT / "scripts/ci/changed_ratchets.py").read_text(encoding="utf-8")
-        literal_line = '    "spec/ui-governance/approved-defaults.json",\n'
-        self.assertIn(literal_line, real_checker)
-        narrowed = real_checker.replace(literal_line, "", 1)
-        self.assertNotIn('"spec/ui-governance/approved-defaults.json"',
-                        narrowed.split("RETIRED_GUARD_PATHS")[0])
-
-        def seed():
-            self.seed_parity()
-            self.seed_header()
-            self.seed_budget_manifest()
-            self.write("scripts/ci/changed_ratchets.py", real_checker)
-
-        self.on_main(seed)
-        self.git("merge", "-q", "main")
-        self.write("scripts/ci/changed_ratchets.py", narrowed)
-        self.commit("Remove the retired approved-defaults guard literal")
-        found, _ = self.placement_failures_direct()
-        self.assertNotIn("cannot narrow UI_GUARDS", found, found)
-
     GATE_FEATURES_BETA = (
         "features:\n"
         "  - id: gate_lab\n"
