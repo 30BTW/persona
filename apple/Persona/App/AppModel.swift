@@ -1474,7 +1474,7 @@ final class AppModel {
     /// both the route's health identity and the authenticated hello.
     func pair(_ link: PairingLink, ssh: SSHRoute? = nil, deviceID: String? = nil) async throws {
         guard link.usesMultiAddressPairing else {
-            try await pairLegacy(link.config, ssh: ssh, deviceID: deviceID)
+            try await pairLegacy(link.pairingPrimary, ssh: ssh, deviceID: deviceID)
             return
         }
         try await pairAcrossAddresses(link, ssh: ssh, deviceID: deviceID)
@@ -1492,7 +1492,12 @@ final class AppModel {
         var new = new
         let previous = registry.hubs.lazy.flatMap(\.configs).first { HubAddressInput.key($0.url) == HubAddressInput.key(new.url) }
         new.access = new.access ?? previous?.access
-        new.spkiPin = new.spkiPin ?? previous?.spkiPin
+        if let pin = new.spkiPin {
+            new.spkiPinNext = new.spkiPinNext ?? (pin == previous?.spkiPin ? previous?.spkiPinNext : nil)
+        } else {
+            new.spkiPin = previous?.spkiPin
+            new.spkiPinNext = previous?.spkiPinNext
+        }
         if let ssh, ssh.isUsable {
             let direct = ssh.always ? false : await HubRoute.healthProbe(.init(config: new))
             if !direct { try await tunnels.open(SSHTunnels.pairingID, route: ssh, hub: new.url) }
@@ -1527,6 +1532,7 @@ final class AppModel {
             if HubAddressInput.key(r.hubs[i].config.url) == HubAddressInput.key(new.url) {
                 r.hubs[i].config.access = new.access
                 r.hubs[i].config.spkiPin = new.spkiPin
+                r.hubs[i].config.spkiPinNext = new.spkiPinNext
             }
             group = r.hubs[i].group
             tunnels.adopt(SSHTunnels.pairingID, as: r.hubs[i].id)
@@ -1609,7 +1615,12 @@ final class AppModel {
             var candidate = candidate
             let saved = knownConfigs.first { HubAddressInput.key($0.url) == HubAddressInput.key(candidate.url) }
             candidate.config.access = candidate.config.access ?? saved?.access
-            candidate.config.spkiPin = candidate.config.spkiPin ?? saved?.spkiPin
+            if let pin = candidate.config.spkiPin {
+                candidate.config.spkiPinNext = candidate.config.spkiPinNext ?? (pin == saved?.spkiPin ? saved?.spkiPinNext : nil)
+            } else {
+                candidate.config.spkiPin = saved?.spkiPin
+                candidate.config.spkiPinNext = saved?.spkiPinNext
+            }
             return candidate
         }
         let primaryConfig = candidates[0].config
@@ -1755,7 +1766,10 @@ final class AppModel {
                 centerName: savedHubName,
                 memberID: winnerIdentity?.hubID,
                 memberName: winnerIdentity?.hubName,
-                memberURL: winner.config.url
+                memberURL: winner.config.url,
+                memberTLSPort: winner.config.spkiPin != nil ? winner.config.url.port : nil,
+                memberFP: winner.config.spkiPin?.base64URL,
+                memberFPNext: winner.config.spkiPinNext?.base64URL
             )
         } else {
             hello.mesh
@@ -1776,7 +1790,10 @@ final class AppModel {
                 $0.center && HubAddressInput.key($0.url) == HubAddressInput.key(r.hubs[i].config.url)
             }) {
                 r.hubs[i].config.access = direct.config.access ?? r.hubs[i].config.access
-                r.hubs[i].config.spkiPin = direct.config.spkiPin ?? r.hubs[i].config.spkiPin
+                if let pin = direct.config.spkiPin {
+                    r.hubs[i].config.spkiPin = pin
+                    r.hubs[i].config.spkiPinNext = direct.config.spkiPinNext
+                }
             }
             r.hubs[i].hubID = savedHubID
             if let savedHubName { r.hubs[i].hubName = savedHubName }

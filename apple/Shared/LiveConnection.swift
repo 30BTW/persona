@@ -224,6 +224,8 @@ nonisolated enum ServerEvent: Sendable {
         var state: String?
         var hubID: String?
         var hubName: String?
+        var fp: String?
+        var fpNext: String?
         var mesh: MeshField?
         var item: FeedItem?
         /// Keep this raw so another event's optional action string cannot break its envelope decoding.
@@ -277,7 +279,7 @@ nonisolated enum ServerEvent: Sendable {
             case answeredBy = "answered_by", createdAt = "created_at", recordingID = "recording_id"
             case grantID = "grant_id"
             case extensionID = "extension"
-            case hubID = "hub_id", hubName = "hub_name", protocolVersion = "protocol", minAppBuild = "min_app_build", minClientProtocol = "min_client_protocol", publicURL = "public_url"
+            case hubID = "hub_id", hubName = "hub_name", fp, fpNext = "fp_next", protocolVersion = "protocol", minAppBuild = "min_app_build", minClientProtocol = "min_client_protocol", publicURL = "public_url"
             case settingsChanged = "settings_changed", olAccount = "ol_account"
             case machineID = "machine_id", sessionID = "session_id", hasMore = "has_more", callID = "call_id",
                  moreAfter = "more_after", fromSeq = "from_seq", toSeq = "to_seq", tailBranches = "tail_branches",
@@ -341,7 +343,8 @@ nonisolated enum ServerEvent: Sendable {
                                              sendReceipts: SendReceiptTrust.decode(hello: data),
                                              imageLimits: ImageLimitsTable.decode(hello: data),
                                              readOnly: (try? JSON.decoder.decode(HelloReadOnly.self, from: data))?.readOnly == true,
-                                             uiPlacementsOwner: (try? JSON.decoder.decode(UIPlacementHello.self, from: data))?.owner))
+                                             uiPlacementsOwner: (try? JSON.decoder.decode(UIPlacementHello.self, from: data))?.owner,
+                                             fp: e.fp, fpNext: e.fpNext))
         case UIPlacementHello.invalidationType:
             return (try? JSON.decoder.decode(UIPlacementInvalidation.self, from: data)).map { .uiPlacementsChanged($0) }
         case CountsViewMessage.messageType: return (try? JSON.decoder.decode(CountsViewMessage.self, from: data)).map { .counts($0) }
@@ -935,6 +938,14 @@ final class LiveConnection {
     @ObservationIgnored var onAttempt: ((ServerConfig, HubOutcome, Date) -> Void)?
     /// When the current attempt began (`open`, before its route is picked): what `onAttempt` reports belongs to it.
     @ObservationIgnored private var attemptBegan = Date()
+
+    /// Updates the active socket config's SPKI pins in place after an authenticated `wsHello` confirms rotation.
+    func updateActivePins(_ pin: HubTLSPin?, next: HubTLSPin?) {
+        guard var current = config else { return }
+        current.spkiPin = pin
+        current.spkiPinNext = next
+        config = current
+    }
 
     private func openSocket(_ given: ServerConfig, _ gen: Int) {
         let config = credential?(given) ?? given
