@@ -5918,8 +5918,17 @@ about 205 px wide whose text cannot be read, and a larger `max_side` would not h
 1568 px too. So before encoding, the Android and web composers cut a long picture along its long side into ordered slices; iOS does not
 yet. The numbers are constants on both (`LongImageSlicing` in `android/feature/chat/src/main/kotlin/persona/feature/chat/LongImageSlices.kt`, `web/src/lib/image-slices.ts`):
 
-- A picture is long when its long side is more than **2** times its short side (`LONG_RATIO`) and, at its own short side (at most
-  `max_side`), its long side is still over `max_side`. Every other picture, an ordinary photo included, goes exactly as before.
+- A picture is cut only when all three readability gates hold, in exact integer math on both clients (#36170). First, an
+  orientation-aware aspect ratio: a tall picture (`height >= width`, a scrolling capture) is past **2.5:1**
+  (`2*long > 5*short`), while a wide one (`width > height`, a diagram, table or ultrawide screen) is past **3:1**
+  (`long > 3*short`). Second, scaling the whole picture to `max_side` would squeeze its short side below **600 px**
+  (`short*max_side < 600*long`): if the intact scaled image still keeps at least 600 px on its short side it is readable
+  and is sent whole. Third, at the slice short side `s0 = min(short, max_side)` the rounded long side must be at least
+  **1.5 × `max_side`** (`2*round(long*s0/short) >= 3*max_side`, i.e. ≥2400 px at `max_side = 1600`), so a
+  barely-over-`max_side` picture (1601–2399 px) is not cut into two mostly duplicate slices. Every other picture, an
+  ordinary photo or a moderate diagram included, goes exactly as before. With `max_side = 1600`, `1800×850`,
+  `2000×900`, `2560×1080`, `3200×1200`, `1080×2400`, `1080×2600` and `400×2000` stay whole, while `1080×3000`,
+  `1080×8400`, `2160×6000`, `4000×1000` and `400×3200` are cut.
 - Each slice keeps that short side and is `max_side` long; neighbours share **48** px (`OVERLAP`) so a line of text is never cut in
   half; the last slice ends at the picture's end (it overlaps its neighbour by more), so every slice has the same size. Each slice then
   goes through the usual JPEG encoding (quality 0.75 at `max_side`). A 1080 × 8400 screenshot becomes six slices of 1080 × 1600.
