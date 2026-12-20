@@ -1661,7 +1661,7 @@ func (s *Service) commitReviewedTodo(ctx context.Context, id string, close *task
 
 func (s *Service) reviewInvestigationCloseErrorLocked(ctx context.Context, t Todo, allowStaleCancellation bool, cancelChecked []TodoAgent, cancelGone bool, staleChecked []TodoAgent, staleGone bool) error {
 	if allowStaleCancellation {
-		if t.Supervision == nil || t.Supervision.Investigation == nil || currentInvestigationCancelAllowed(t) || staleInvestigationCancelAllowed(t, cancelChecked, cancelGone) {
+		if t.Supervision == nil || t.Supervision.Investigation.unreportedEmpty() || currentInvestigationCancelAllowed(t) || staleInvestigationCancelAllowed(t, cancelChecked, cancelGone) {
 			return s.receivedFindingsCancelError(ctx, t)
 		}
 	}

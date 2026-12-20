@@ -189,8 +189,14 @@ func (s *Service) recordInvestigationFindings(ctx context.Context, t Todo, worke
 	}
 	return version, blocked
 }
+func (r *investigationFindings) unreportedEmpty() bool {
+	return r == nil || closeoutgate.UnreportedInvestigation(r.Version, r.Confirmed, r.Round, r.Stale, r.ReportedAt, r.Worker.MachineID, r.Worker.SessionID, len(r.Items))
+}
 func (r *investigationFindings) review(t Todo, v *Supervision, in findingReview, allowStale bool) error {
-	if r == nil || r.Version == 0 || r.Version != in.Version || (!r.current(t, v) && !allowStale) {
+	if r.unreportedEmpty() {
+		return errors.New("this task has no investigation findings report to review")
+	}
+	if r.Version == 0 || r.Version != in.Version || (!r.current(t, v) && !allowStale) {
 		return errors.New("the investigation findings changed or have not been reported for this round. Review the current version")
 	}
 	wasStale := !r.current(t, v)
@@ -356,13 +362,7 @@ func (s *Service) investigationWorkerGone(ctx context.Context, t Todo) ([]TodoAg
 	}
 	now := time.Now()
 	for _, a := range active {
-		if !o.Since.IsZero() && a.LinkedAt.After(o.Since) {
-			return nil, false
-		}
-		if !orphanCoversAgent(o, a) {
-			return nil, false
-		}
-		if s.todoAgentLiveListedAt(ctx, a, true, o, now) {
+		if !o.Since.IsZero() && a.LinkedAt.After(o.Since) || !orphanCoversAgent(o, a) || s.todoAgentLiveListedAt(ctx, a, true, o, now) {
 			return nil, false
 		}
 	}
@@ -376,7 +376,7 @@ func (t Todo) hasStaleInvestigationReport() bool {
 	return r != nil && r.Version > 0 && r.Stale
 }
 func (s *Service) checkStaleInvestigationCancelWorkers(ctx context.Context, t Todo) ([]TodoAgent, bool) {
-	if t.DoneAt != nil || t.Supervision == nil || t.Supervision.Investigation == nil {
+	if t.DoneAt != nil || t.Supervision == nil || t.Supervision.Investigation.unreportedEmpty() {
 		return nil, false
 	}
 	if t.hasStaleInvestigationReport() || t.Supervision.Investigation.current(t, t.Supervision) {
@@ -467,17 +467,14 @@ func (s *Service) findingDoneCovered(parent Todo, v *Supervision, next string) b
 	return false
 }
 func (s *Service) investigationDropRecorded(ctx context.Context, id string, f recordedFinding) bool {
-	st := s.todoDB()
-	if st == nil {
-		return false
+	if st := s.todoDB(); st != nil {
+		if decisions, err := st.ListTodoDecisions(ctx, id, false); err == nil {
+			return slices.ContainsFunc(decisions, func(d db.TodoDecisionRow) bool {
+				return taskapp.OwnerFindingDrop(d, f.Disposition.Drop, f.ID, f.ReportedAt)
+			})
+		}
 	}
-	decisions, err := st.ListTodoDecisions(ctx, id, false)
-	if err != nil {
-		return false
-	}
-	return slices.ContainsFunc(decisions, func(d db.TodoDecisionRow) bool {
-		return taskapp.OwnerFindingDrop(d, f.Disposition.Drop, f.ID, f.ReportedAt)
-	})
+	return false
 }
 
 // hasLaterWorkerAgent reports whether any Agent record on t (including released or
@@ -549,7 +546,7 @@ func (s *Service) investigationTransitionError(ctx context.Context, t Todo, v *S
 	return s.investigationTransitionErrorWithProbe(ctx, t, v, park, nil, false)
 }
 func (s *Service) investigationTransitionErrorWithProbe(ctx context.Context, t Todo, v *Supervision, park *ParkEvidence, checked []TodoAgent, workersGone bool) error {
-	if v == nil || v.Investigation == nil {
+	if v == nil || v.Investigation == nil || park == nil && v.Investigation.unreportedEmpty() {
 		return nil
 	}
 	r := v.Investigation
@@ -596,18 +593,13 @@ func (s *Service) investigationTransitionErrorWithProbe(ctx context.Context, t T
 }
 
 func (s *Service) investigationAggregateError(ctx context.Context, t Todo, v *Supervision, checks []ReviewCheck) error {
-	if v == nil || v.Investigation == nil {
+	if v == nil || v.Investigation == nil || !v.Investigation.current(t, v) || v.Investigation.Confirmed != v.Investigation.Version { // stale/unconfirmed keep the write-boundary transition
 		return nil
 	}
-	r := v.Investigation
-	if !r.current(t, v) || r.Confirmed != r.Version { // stale/unconfirmed keep the write-boundary transition
-		return nil
+	if gaps := s.investigationFindingGaps(ctx, t, v, v.Investigation.Items, checks); len(gaps) > 0 {
+		return errors.New(closeoutgate.Aggregate(closeoutgate.Gap{}, gaps, nil))
 	}
-	gaps := s.investigationFindingGaps(ctx, t, v, r.Items, checks)
-	if len(gaps) == 0 {
-		return nil
-	}
-	return errors.New(closeoutgate.Aggregate(closeoutgate.Gap{}, gaps, nil))
+	return nil
 }
 func (s *Service) investigationFindingGaps(ctx context.Context, t Todo, v *Supervision, items []recordedFinding, checks []ReviewCheck) []closeoutgate.Gap {
 	var gaps []closeoutgate.Gap
@@ -887,14 +879,16 @@ func (s *Service) reviewInvestigationFindings(ctx context.Context, t Todo, in *f
 		return "", err
 	}
 	if problem != nil {
-		s.recordCloseoutRejection(ctx, t.ID, problem.Error(), time.Now())
+		if current.Supervision != nil && !current.Supervision.Investigation.unreportedEmpty() {
+			s.recordCloseoutRejection(ctx, t.ID, problem.Error(), time.Now())
+		}
 		return "", problem
 	}
 	for _, next := range boundNotes {
 		_, _ = s.appendFeed(ctx, cmp.Or(t.Origin, supervisorOf(t)), feedRouted, t.ID, map[string]string{"text": i18n.T(i18n.From(ctx), "assistant-tasks.investigation_closeout_acceptance_prefix") + next, "from": routedFromAssistant})
 	}
 	if in == nil {
-		if report == nil {
+		if report.unreportedEmpty() {
 			return "This task has no investigation findings report.", nil
 		}
 		body, err := json.Marshal(report)
