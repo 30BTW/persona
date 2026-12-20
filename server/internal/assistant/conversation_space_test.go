@@ -599,7 +599,7 @@ func TestNeverNotedChatIsNotToldByAnotherComputersAssistantRow(t *testing.T) {
 	const title = "Book the sleep clinic"
 	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
 		ctx := context.Background()
-		setSettings(t, e.s, func(v *Settings) { v.Main = "conv1" })
+		setSettings(t, e.s, func(v *Settings) { v.Main, v.MachineID = "conv1", "server" })
 		main := scopeSession("conv1", "Persona", "")
 		main.Assistant = true
 		e.sessions("server", main)
@@ -647,6 +647,12 @@ func TestNeverNotedChatIsNotToldByAnotherComputersAssistantRow(t *testing.T) {
 		}
 		if w := extensionDo(e, "GET", "/api/v1/todos/"+task.ID, ""); w.Code != http.StatusNotFound {
 			t.Fatalf("h0 after strict space note: %d %s", w.Code, w.Body)
+		}
+		// A handoff ref is machine/session: a same-id visible chat must not mask another machine's hidden one (P1 #35958).
+		e.sessions("server", scopeSession("shared", "Visible", ""))
+		e.sessions("box", scopeSession("shared", "Health", identity.HealthDir("/home/owner")))
+		if got := e.s.unshownConversations(ctx, []string{"server/shared", "box/shared"}); got["server/shared"] || !got["box/shared"] {
+			t.Fatalf("composite refs must resolve on their own machine: %v", got)
 		}
 	})
 }

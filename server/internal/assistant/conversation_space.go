@@ -170,20 +170,19 @@ func (s *Service) adoptSyncedSpaceConversation(ctx context.Context, store any, m
 
 func (s *Service) adoptSpaceConversations(ctx context.Context, store any, rows []db.ConversationSpace) {
 	launcher := s.settings(ctx).Launcher
-	spaceretain.Adopt(ctx, store, rows, func() string { return randomHex(16) },
-		func(machine, session string) string {
-			if row, known := s.historySession(ctx, machine, session); known {
-				if agent := sessionEngineAgent(row); models.AssistantKind(agent) != "" {
-					return proto.AssistantExecutionIdentity(agent, row.SourceKind, row.SourceInstanceID, row.Launcher)
-				}
+	spaceretain.Adopt(ctx, store, rows, func() string { return randomHex(16) }, func(machine, session string) string {
+		if row, known := s.historySession(ctx, machine, session); known {
+			if agent := sessionEngineAgent(row); models.AssistantKind(agent) != "" {
+				return proto.AssistantExecutionIdentity(agent, row.SourceKind, row.SourceInstanceID, row.Launcher)
 			}
-			machine = s.canonical(machine)
-			agent := s.models().LauncherAgent(ctx, machine, launcher)
-			if models.AssistantKind(agent) == "" {
-				agent = "claude"
-			}
-			return proto.AssistantExecutionIdentity(agent, "", "", launcher)
-		}, s.physicalAliases, s.logf, s.logicalHistory().LogicalChanged)
+		}
+		machine = s.canonical(machine)
+		agent := s.models().LauncherAgent(ctx, machine, launcher)
+		if models.AssistantKind(agent) == "" {
+			agent = "claude"
+		}
+		return proto.AssistantExecutionIdentity(agent, "", "", launcher)
+	}, s.physicalAliases, s.logf, s.logicalHistory().LogicalChanged)
 }
 
 func (s *Service) listedSpace(c proto.Session) (string, bool) {
@@ -364,8 +363,9 @@ func (s *Service) readNotedSpaces(ctx context.Context, ids []string) (map[string
 }
 
 type spaceTold struct {
-	space string
-	known bool
+	space  string
+	known  bool
+	spaces []string // every linked space of a machine/session ref; the blocker judges all, hidden wins (#35958)
 }
 
 func (s *Service) conversationSpaces(ctx context.Context, ids []string) map[string]spaceTold {
@@ -379,9 +379,9 @@ func (s *Service) conversationSpaces(ctx context.Context, ids []string) map[stri
 			out[c] = spaceTold{known: true}
 			continue
 		}
-		if machine, sid, ok := parseLeaderRef(c); ok && s.isLeaderSession(machine, sid) {
-			space, known := s.leaderSpace(ctx, s.canonical(machine), sid)
-			out[c] = spaceTold{space, known}
+		if machine, sid, ok := parseLeaderRef(c); ok { // resolve the composite ref on its own machine
+			spaces, known := s.leaderSpaces(ctx, s.canonical(machine), sid)
+			out[c] = spaceTold{space: spaces[0], known: known, spaces: spaces}
 			continue
 		}
 		plain[c] = true
@@ -398,7 +398,7 @@ func (s *Service) conversationSpaces(ctx context.Context, ids []string) map[stri
 	rest = slices.DeleteFunc(rest, func(c string) bool {
 		space, ok := noted[c]
 		if ok {
-			out[c] = spaceTold{space, true}
+			out[c] = spaceTold{space: space, known: true}
 		}
 		return ok
 	})
@@ -410,9 +410,9 @@ func (s *Service) conversationSpaces(ctx context.Context, ids []string) map[stri
 		switch {
 		case out[id].known && out[id].space != "": // a row of a space under the id: whatever else is listed
 		case runSpace(l) != "":
-			out[id] = spaceTold{runSpace(l), true}
+			out[id] = spaceTold{space: runSpace(l), known: true}
 		case s.isAssistantRow(l) && !(s.logicalHistory().IsLogicalOfflineRow(l) && l.Space == "" && l.Cwd == ""):
-			out[id] = spaceTold{spaceOf(l), true}
+			out[id] = spaceTold{space: spaceOf(l), known: true}
 		default:
 			return false
 		}
@@ -463,7 +463,7 @@ func (s *Service) conversationSpaces(ctx context.Context, ids []string) map[stri
 	deleted := s.deletedConversationsOf(ctx, set.MachineID, rest, far)
 	for _, c := range rest {
 		if row, ok := deleted[c]; ok {
-			out[c] = spaceTold{row.Space, true}
+			out[c] = spaceTold{space: row.Space, known: true}
 		} else {
 			out[c] = spaceTold{}
 		}

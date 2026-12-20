@@ -133,38 +133,41 @@ func (s *Service) conversationSpace(ctx context.Context, id string) (string, boo
 	return t.space, t.known
 }
 
-// leaderSpace is the space of task leader agent machine/sid, and whether it could be told: a space's when any of its
-// links keeps a directory there (identity.SpaceAt: a subfolder counts, this only hides), else outside any when one
-// keeps a directory, else as its computer lists it (runSpace).
-func (s *Service) leaderSpace(ctx context.Context, machine, sid string) (string, bool) {
+// leaderSpaces returns every space a task leader agent machine/sid keeps a directory in (identity.SpaceAt: a subfolder
+// counts, this only hides), and whether it could be told: a link outside any track is ""; with no directory link, as
+// its computer lists it (runSpace). Every link counts: one hidden space hides the ref however another reads (#35958);
+// the slice is always non-empty, and [0] is the deterministic representative for single-space consumers.
+func (s *Service) leaderSpaces(ctx context.Context, machine, sid string) ([]string, bool) {
 	s.todos.mu.RLock()
-	space, kept := "", false
+	spaces, kept := []string{}, false
 	for _, t := range s.todos.todos {
 		for _, a := range t.Agents {
 			if a.MachineID == machine && a.SessionID == sid && a.Cwd != "" {
-				if space == "" {
-					space = identity.SpaceAt(a.Cwd)
-				}
 				kept = true
+				if sp := identity.SpaceAt(a.Cwd); sp != "" {
+					spaces = append(spaces, sp)
+				}
 			}
 		}
 	}
 	s.todos.mu.RUnlock()
-	if space != "" {
-		return space, true
-	} else if kept {
-		return "", true
+	if len(spaces) > 0 {
+		slices.Sort(spaces)
+		return spaces, true
+	}
+	if kept {
+		return []string{""}, true
 	}
 	list, err := s.todoRunSessions(ctx, machine, map[string]bool{sid: true})
 	if err != nil {
-		return "", false
+		return []string{""}, false
 	}
 	for _, c := range list {
 		if c.SessionID == sid {
-			return runSpace(c), true
+			return []string{runSpace(c)}, true
 		}
 	}
-	return "", false
+	return []string{""}, false
 }
 
 // todoItemDetail is what GET /api/v1/todos/{id} answers beside to-do t's row raw, whose active runs' sessions are
@@ -280,9 +283,7 @@ func (s *Service) todoFeed(ctx context.Context, id string, ext bool) ([]timeline
 func todoTimelineDecisions(rows []db.TodoDecisionRow) []timelinewire.Decision {
 	out := make([]timelinewire.Decision, len(rows))
 	for i, d := range rows {
-		out[i] = timelinewire.Decision{ID: d.ID, Question: d.Question, Choice: d.Choice, Reason: d.Reason, Source: d.Source,
-			SourceMachine: d.SourceMachine, SourceSession: d.SourceSession, SourceMessage: d.SourceMessage,
-			SupersededBy: d.SupersededBy, CreatedAt: d.CreatedAt}
+		out[i] = timelinewire.Decision{ID: d.ID, Question: d.Question, Choice: d.Choice, Reason: d.Reason, Source: d.Source, SourceMachine: d.SourceMachine, SourceSession: d.SourceSession, SourceMessage: d.SourceMessage, SupersededBy: d.SupersededBy, CreatedAt: d.CreatedAt}
 	}
 	return out
 }
