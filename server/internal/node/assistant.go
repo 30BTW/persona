@@ -1220,12 +1220,6 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		// the Codex app-server. Keep them out of both startup and reuse decisions.
 		execution.Interactive, execution.CacheKeepalive = false, nil
 	}
-	if agent == traexAgent {
-		if !traexAssistantOrigin(origin, originKnown) || (!resume && origin != originInbox && !requested.OriginKnown) {
-			return "", errTraexAssistantOrigin
-		}
-		mode = traexPermissionMode(origin, mode)
-	}
 	if startTier != "" && agent != "codex" {
 		return "", serviceTierRefusal(ctx, "assistant_service_tier_unsupported")
 	}

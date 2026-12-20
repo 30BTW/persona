@@ -383,7 +383,7 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 		aliases = bashAliases(a)
 	}
 	codexPath, rest, _ := strings.Cut(rest, "\x1d")
-	traexPath, rest, _ := strings.Cut(rest, "\x1d")
+	_, rest, _ = strings.Cut(rest, "\x1d") // the retired traex probe slot stays positional for the shell protocol
 	ompPath, rest, _ := strings.Cut(rest, "\x1d")
 	piPath, rest, _ := strings.Cut(rest, "\x1d")
 	cursorPath, rest, _ := strings.Cut(rest, "\x1d")
@@ -459,9 +459,6 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 		if _, listed := helperRows[l.Name]; l.Agent == "codex" && !listed {
 			codex[l.Name] = []string{scripts[l.Name]}
 		}
-	}
-	if _, listed := helperRows[traexAgent]; strings.TrimSpace(traexPath) != "" && !listed && codex[traexAgent] == nil {
-		list = append(list, proto.Launcher{Name: traexAgent, Agent: traexAgent, Source: "zshrc", DisplayName: "TRAE CLI", Assistant: true})
 	}
 	if _, listed := helperRows["omp"]; strings.TrimSpace(ompPath) != "" && !listed && codex["omp"] == nil {
 		list = append(list, proto.Launcher{Name: "omp", Agent: "omp", Source: "zshrc", DisplayName: "Oh My Pi"})

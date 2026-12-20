@@ -103,10 +103,12 @@ func (n *Node) spawnCodexWithMode(id, cwd, launcher string, resume, spare bool, 
 }
 
 func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, spare bool, mode string, options ...modelExecution) (*assistantProc, error) {
-	execution := executionOption(options)
-	if agent == traexAgent && (spare || !traexAssistantOrigin(execution.Origin, execution.OriginKnown)) {
-		return nil, errTraexAssistantOrigin
+	if agent == traexAgent {
+		// The in-tree TRAE app-server launch is retired; active TRAE is owned by the runtime/remote-driver extension.
+		// The closed family and its read-only history remain, but the main repository no longer starts the CLI.
+		return nil, unsupportedAgentTypeError(traexAgent)
 	}
+	execution := executionOption(options)
 	if err := execution.check(agent); err != nil {
 		return nil, err
 	}
@@ -150,23 +152,16 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	}
 	startup := codexThreadOptions{mode: mode}
 	var writePolicy proto.AssistantWriteBoundary
-	var personaMCPOnly bool
+	personaMCPOnly := n.hubSupportsPersonaContracts()
 	var cmd *exec.Cmd
-	if agent == traexAgent {
-		var args []string
-		args, personaMCPOnly = n.traexAssistantArgs(key)
-		cmd = n.traexAssistantCommand(shell, launcher, args)
-	} else {
-		personaMCPOnly = n.hubSupportsPersonaContracts()
-		startup.compactLimit = n.assistantCompactionPolicy(launcher, cwd, "", execution).codexLimit()
-		startup.compactPrompt = n.assistantCompactInstructions(id)
-		if procOrigin != originInbox {
-			writePolicy = n.launchWritePolicy(context.Background(), id, execution)
-		}
-		cmd = n.codexAssistantCommand(shell, launcher, n.codexAssistantArgs(key, !writePolicy.IsZero()))
-		if source.home != "" {
-			cmd.Env = identity.Environment(cmd.Env, "CODEX_HOME="+source.home)
-		}
+	startup.compactLimit = n.assistantCompactionPolicy(launcher, cwd, "", execution).codexLimit()
+	startup.compactPrompt = n.assistantCompactInstructions(id)
+	if procOrigin != originInbox {
+		writePolicy = n.launchWritePolicy(context.Background(), id, execution)
+	}
+	cmd = n.codexAssistantCommand(shell, launcher, n.codexAssistantArgs(key, !writePolicy.IsZero()))
+	if source.home != "" {
+		cmd.Env = identity.Environment(cmd.Env, "CODEX_HOME="+source.home)
 	}
 	cmd.Dir = root
 	gateEnv, releaseGates, nameGates := n.assistantLarkEnvNamed(cwd, id) // its addresses at the gate proxy go with the process

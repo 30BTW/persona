@@ -842,10 +842,10 @@ func (n *Node) fillResume(id string, asked resumed) resumed {
 	return out
 }
 
-// traexResumeWith is what a TRAE CLI session that is not running comes back with when a start leaves it out:
-// `<launcher> resume <id>` (startOtherAgent) on the launcher it ran on (the CLI by name for one Persona has no record
-// of), in its directory, on its task. Its model, effort and permission mode stay the CLI's own: a TRAE CLI takes them
-// only on a new session (control.go).
+// traexResumeWith pins a stopped TRAE session's identity for a bare Resume (the web's sends only the id): without the
+// launcher the generic resume guess would name Claude and the request would be misrouted. The active TRAE start itself
+// is retired and refused by the terminal/resume gates; this descriptor keeps the family closed so the refusal is
+// reported as TRAE rather than launching another agent. Its directory and title still come from the read-only history.
 func (n *Node) traexResumeWith(id string) resumed {
 	st, _ := n.state.get(id)
 	r := resumed{launcher: cmp.Or(st.Launcher, traexAgent), cwd: st.Cwd, taskID: st.TaskID, workspaceID: st.WorkspaceID,
@@ -894,31 +894,33 @@ func (n *Node) resumeOtherWith(ctx context.Context, id string, st sessionState, 
 	if fi, err := os.Stat(st.Cwd); err != nil || !fi.IsDir() {
 		return fmt.Errorf("directory %s does not exist", st.Cwd)
 	}
-	codex := n.codexPath(id) != ""
+	if n.codexPath(id) == "" {
+		// A non-Codex family reaching here is TRAE: its private terminal resume is retired, and active TRAE runs on
+		// the runtime/remote-driver extension. Historical threads remain readable through the read-only slice.
+		return unsupportedAgentTypeError(traexAgent)
+	}
 	var argv []string
-	if codex {
-		var ok bool
-		argv, ok = n.codexLauncher(ctx, st.Launcher)
-		if !ok {
-			return fmt.Errorf("启动器「%s」不再运行 Codex，没法接着这个会话", st.Launcher)
-		}
-		if st.AppMode == "" && stockOrcaCodexArgv(st.Launcher, argv) {
-			// Orca's own Codex launch profile, as a new start of the stock launcher there runs it: the resumed Codex
-			// gets the arguments it started with (codex_orca_launch_defaults.go). Herdr leaves the words as they are.
-			if argv, err = codexOrcaLaunchDefaults(ctx, launch, argv); err != nil {
-				return err
-			}
-		}
-		if argv, err = n.codexReadonlyArgs(st.Launcher, argv, st.AppMode); err != nil {
-			return err // Refuse conflicting permissions before creating a workspace, tab or attachment.
-		}
-		argv = codexTaskArgs(codexExecutionArgs(argv, n.codexOwnEffort(ctx, argv, codexPaneEnv(launch), st.Cwd, modelExecution{Model: st.Model, Effort: st.ModelEffort})), codexKeptTaskInstructions(st))
-		if src, ok := n.codexSource(id); ok {
-			argv = codexHomeArgv(argv, src.home, canonicalCodexHome(n.codexHome(), n.home))
-		}
-		if err := n.restoreArchivedCodex(ctx, id); err != nil {
+	var ok bool
+	argv, ok = n.codexLauncher(ctx, st.Launcher)
+	if !ok {
+		return fmt.Errorf("启动器「%s」不再运行 Codex，没法接着这个会话", st.Launcher)
+	}
+	if st.AppMode == "" && stockOrcaCodexArgv(st.Launcher, argv) {
+		// Orca's own Codex launch profile, as a new start of the stock launcher there runs it: the resumed Codex
+		// gets the arguments it started with (codex_orca_launch_defaults.go). Herdr leaves the words as they are.
+		if argv, err = codexOrcaLaunchDefaults(ctx, launch, argv); err != nil {
 			return err
 		}
+	}
+	if argv, err = n.codexReadonlyArgs(st.Launcher, argv, st.AppMode); err != nil {
+		return err // Refuse conflicting permissions before creating a workspace, tab or attachment.
+	}
+	argv = codexTaskArgs(codexExecutionArgs(argv, n.codexOwnEffort(ctx, argv, codexPaneEnv(launch), st.Cwd, modelExecution{Model: st.Model, Effort: st.ModelEffort})), codexKeptTaskInstructions(st))
+	if src, ok := n.codexSource(id); ok {
+		argv = codexHomeArgv(argv, src.home, canonicalCodexHome(n.codexHome(), n.home))
+	}
+	if err := n.restoreArchivedCodex(ctx, id); err != nil {
+		return err
 	}
 	paths, err := n.saveImages(images)
 	if err != nil {
@@ -932,10 +934,6 @@ func (n *Node) resumeOtherWith(ctx context.Context, id string, st sessionState, 
 		return err
 	}
 	tab := n.resumeTabName(id)
-	if !codex { // a compatible CLI: `<launcher> resume <id> <message>`
-		_, err = n.startOtherAgent(ctx, launch, st.Cwd, st.Launcher, traexAgent, text, id, ws, tab)
-		return uncertain(err)
-	}
 	return uncertain(n.resumeCodex(ctx, launch, id, st, argv, text, ws, tab))
 }
 
