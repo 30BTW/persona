@@ -171,6 +171,66 @@
     {
       "name": "xy2_lockscreen_meeting_live",
       "value": "Meeting in progress"
+    },
+    {
+      "name": "xy2_meeting_joined_receipt",
+      "value": "Joining meeting: {name}"
+    },
+    {
+      "name": "xy2_meeting_skipped_receipt",
+      "value": "Skipped meeting: {name}"
+    },
+    {
+      "name": "xy2_meeting_not_found",
+      "value": "Could not find a matching meeting."
+    },
+    {
+      "name": "xy2_meeting_ambiguous",
+      "value": "Multiple meetings matched. Specify which meeting you mean."
+    },
+    {
+      "name": "xy2_meeting_not_skippable",
+      "value": "Only booked meetings can be skipped."
+    },
+    {
+      "name": "xy2_meeting_not_joinable",
+      "value": "This meeting cannot be joined right now."
+    },
+    {
+      "name": "xy2_swarm_label",
+      "value": "Swarm"
+    },
+    {
+      "name": "xy2_capture_todo_receipt",
+      "value": "Saved to-do: {text}"
+    },
+    {
+      "name": "xy2_capture_draft_receipt",
+      "value": "Draft prepared for review (not sent): {text}"
+    },
+    {
+      "name": "xy2_meeting_invalid_action",
+      "value": "Meeting action must be join or skip."
+    },
+    {
+      "name": "xy2_capture_empty",
+      "value": "Say what you want to capture first."
+    },
+    {
+      "name": "xy2_meeting_joined_generic",
+      "value": "Joining meeting."
+    },
+    {
+      "name": "xy2_meeting_skipped_generic",
+      "value": "Skipped meeting."
+    },
+    {
+      "name": "xy2_capture_todo_redacted",
+      "value": "To-do saved. Unlock Persona to view details."
+    },
+    {
+      "name": "xy2_capture_draft_redacted",
+      "value": "Draft needs review inside Persona."
     }
   ]
 }

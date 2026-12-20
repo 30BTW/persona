@@ -171,6 +171,66 @@
     {
       "name": "xy2_lockscreen_meeting_live",
       "value": "会議中"
+    },
+    {
+      "name": "xy2_meeting_joined_receipt",
+      "value": "会議への参加を開始しました：{name}"
+    },
+    {
+      "name": "xy2_meeting_skipped_receipt",
+      "value": "会議をスキップしました：{name}"
+    },
+    {
+      "name": "xy2_meeting_not_found",
+      "value": "該当する会議が見つかりません。"
+    },
+    {
+      "name": "xy2_meeting_ambiguous",
+      "value": "複数の会議が一致しました。対象を指定してください。"
+    },
+    {
+      "name": "xy2_meeting_not_skippable",
+      "value": "スキップできるのは予約済みの会議のみです。"
+    },
+    {
+      "name": "xy2_meeting_not_joinable",
+      "value": "現在この会議には参加できません。"
+    },
+    {
+      "name": "xy2_swarm_label",
+      "value": "Swarm 連携"
+    },
+    {
+      "name": "xy2_capture_todo_receipt",
+      "value": "ToDo を保存しました：{text}"
+    },
+    {
+      "name": "xy2_capture_draft_receipt",
+      "value": "下書きを準備しました（自動送信されません）：{text}"
+    },
+    {
+      "name": "xy2_meeting_invalid_action",
+      "value": "会議の操作は参加またはスキップのみ指定できます。"
+    },
+    {
+      "name": "xy2_capture_empty",
+      "value": "先に記録する内容を話してください。"
+    },
+    {
+      "name": "xy2_meeting_joined_generic",
+      "value": "会議への参加を開始しました。"
+    },
+    {
+      "name": "xy2_meeting_skipped_generic",
+      "value": "会議をスキップしました。"
+    },
+    {
+      "name": "xy2_capture_todo_redacted",
+      "value": "ToDo を保存しました。詳細は Persona で確認してください。"
+    },
+    {
+      "name": "xy2_capture_draft_redacted",
+      "value": "下書きは Persona 内で確認してください。"
     }
   ]
 }
