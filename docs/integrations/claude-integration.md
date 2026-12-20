@@ -298,27 +298,22 @@ model and the stop's category:
 | `claude-sonnet-5-5` | `claude-sonnet-5` |
 | Any other (a gateway's non-Claude models included) | `claude-opus-4-8` or `claude-opus-5` |
 
-So `providerEnv` sets `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` for a gateway-shaped managed provider (`providerShaped`,
-with a Base URL) whose host is not Anthropic's own API (`proto.AnthropicAPI`) and whose declared model list (`models`)
-is not empty and lacks at least one of the three. The session's model can change at run time and the variable is one
-value per process, so the list must have all three to keep the fallback. IDs compare trimmed, in any case and without a
-trailing context marker such as `[1m]`; a vendor prefix or a date makes another ID, since Claude Code asks for the plain
-one. A provider with no model list, or one whose list has all three, keeps Claude Code's fallback: nothing says the
-gateway lacks them. The rule reads the list the provider declares, not what the gateway serves: a provider imported
-from a computer's shell aliases lists only the model its alias names, so it launches with the fallback off even on a
-gateway that serves all three, until its list names them or its `env` sets the variable empty. The three IDs are one
-constant (`refusalFallbackModels` in `node/launcherenv.go`) with the version they were seen in, pinned by a test; a
-later Claude Code that falls back elsewhere is a one-line change there.
+So `providerEnv` sets `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` by default for any managed provider whose effective
+Base URL (`managedBaseURL`) is not Anthropic's own API (`proto.AnthropicAPI`), regardless of whether its declared model
+list is empty, partial, or includes all of Claude Code's fallback IDs. A refused turn then stops immediately instead of
+silently replaying the declined prompt against another model through the gateway. The three observed IDs remain pinned
+in one constant (`refusalFallbackModels` in `node/launcherenv.go`) with the version they were seen in; a later Claude
+Code that falls back elsewhere is a one-line change there.
 
 The value goes wherever the provider's other variables go, in the process environment and the settings env alike:
 `personad launch` (Agents in herdr and the CLI assistant, and the sub-Agents they run), the generated
 `launcher-settings` files and a Persona conversation's own settings. A private profile gets it too, which the user's `~/.claude/settings.json` never reaches. Such a turn ends on its
 refusal (`system/model_refusal_no_fallback` and a synthetic reply with `stop_reason: "refusal"`), which the headless
 assistant's bounded recovery takes as a safeguards refusal ([Headless assistant](#headless-assistant-chat-tab)), and a
-sub-Agent fails with the refusal instead of a misleading 404. The provider's own environment is applied last and wins
-either way: `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=` (empty) keeps the fallback on a gateway whose list lacks a model it
-serves after all, and `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` turns it off for one with no list; the next process start
-picks it up. Plain `claude`, shell launchers and providers from before #2455 keep their own environment.
+sub-Agent fails with the refusal instead of silently replaying on another model. The provider's own environment is applied last and wins
+either way: `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=` (empty) or `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=0` opts back into
+Claude Code's fallback on a gateway, and `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` turns it off on Anthropic's own API; the next process start
+picks it up. Plain `claude` and direct official Anthropic API endpoints keep their own environment.
 
 ## Tool search behind a gateway (#10365)
 
