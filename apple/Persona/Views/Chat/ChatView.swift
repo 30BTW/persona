@@ -1325,7 +1325,7 @@ struct ChatView: View {
     /// (docs/apple/ios.md "Background rounds", #6595).
     private var foldsBackground: Bool {
         ChatLines.foldsBackground(assistant: style == .assistant, conversation: shownKey.sessionID,
-                                  main: model.assistantMain?.sessionID, on: model.mainBackgroundFolded,
+                                  main: model.assistantMain?.sessionID, on: model.backgroundFolded(for: shownKey.group),
                                   leaders: Set(model.assistantLeaders))
     }
 
