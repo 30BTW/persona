@@ -47,7 +47,7 @@ func sameWindowStore(a, b WindowStore) bool {
 		return a == nil && b == nil
 	}
 	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
-	return ta == tb && ta.Comparable() && a == b
+	return ta == tb && reflect.ValueOf(a).Comparable() && a == b
 }
 
 func (w windowState) hasUsage() bool {
