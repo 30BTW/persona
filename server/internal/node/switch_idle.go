@@ -3,9 +3,11 @@ package node
 import (
 	"context"
 	"errors"
-	"github.com/nwverse/persona/server/internal/proto"
 	"maps"
 	"slices"
+
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func (n *Node) switchSourcesQuiet() bool {
@@ -29,32 +31,34 @@ func (n *Node) switchSourcesQuiet() bool {
 	n.mu.Lock()
 	quiet := len(n.codexStarting) == 0
 	n.mu.Unlock()
-	return quiet && n.runtimes.switchQuiet()
+	return quiet && n.runtimes.switchPeers() != nil
 }
 
-func (b *runtimeRegistry) switchQuiet() bool {
+// switchPeers captures the exact runtime authorities. Nil means uncertain.
+// A package-only companion owns no sessions but must have no calls in flight.
+func (b *runtimeRegistry) switchPeers() map[*runtimeConn]*rpc.Peer {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, turn := range b.agyWork {
 		if turn.inFlight != 0 || turn.active {
-			return false
+			return nil
 		}
 	}
+	peers := make(map[*runtimeConn]*rpc.Peer, len(b.conns))
 	for _, c := range b.conns {
 		c.mu.Lock()
-		peer := c.peer
-		ok := c.ready && c.sessionsListed && !c.superseded && peer != nil && !slices.ContainsFunc(c.sessions, proto.BlocksPlannedSwitch)
+		p := c.peer
+		packageOnly := c.updateOnly && !c.ready && len(c.sessions) == 0
+		ready := !c.updateOnly && c.ready && c.sessionsListed && c.hello.Caps.CheckIdle && !slices.ContainsFunc(c.sessions, proto.BlocksPlannedSwitch)
 		c.mu.Unlock()
-		if !ok || c.quarantined() || peer.Pending() != 0 {
-			return false
+		if c.superseded || (!packageOnly && !ready) || p == nil || c.quarantined() || !p.Quiescent() {
+			return nil
 		}
-		select {
-		case <-peer.Done():
-			return false
-		default:
+		if !packageOnly {
+			peers[c] = p
 		}
 	}
-	return true
+	return peers
 }
 
 // verifySwitchIdle checks native sources separately from the visible list.
@@ -105,29 +109,20 @@ func (n *Node) verifySwitchIdle(ctx context.Context) bool {
 		}
 	}
 	b := n.runtimes
-	b.mu.Lock()
-	conns := maps.Clone(b.conns)
-	b.mu.Unlock()
-	for _, c := range conns {
+	peers := b.switchPeers()
+	if peers == nil {
+		return false
+	}
+	for _, peer := range peers {
 		var reply struct {
 			Idle bool `json:"idle"`
 		}
-		c.mu.Lock()
-		peer, ready := c.peer, c.ready && c.sessionsListed
-		c.mu.Unlock()
-		if !ready || peer == nil || ctx.Err() != nil || peer.Call(ctx, "runtime.check_idle", struct{}{}, &reply) != nil || !reply.Idle {
-			return false
-		}
-		c.mu.Lock()
-		unchanged := peer == c.peer
-		c.mu.Unlock()
-		if !unchanged {
+		if ctx.Err() != nil || peer.Call(ctx, "runtime.check_idle", struct{}{}, &reply) != nil || !reply.Idle {
 			return false
 		}
 	}
-	b.mu.Lock()
-	same := maps.Equal(conns, b.conns)
-	b.mu.Unlock()
+	current := b.switchPeers()
+	same := current != nil && maps.Equal(peers, current)
 	r.mu.Lock()
 	same = same && maps.Equal(servers, r.remotes) && slices.Equal(cfg.Homes, r.config.Homes) && slices.Equal(cfg.Servers, r.config.Servers)
 	r.mu.Unlock()

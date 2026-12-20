@@ -95,6 +95,9 @@ func (m *Machine) listForUpdate(ctx context.Context, handoff bool) (sessions []p
 }
 
 func uncertainUpdateRow(s proto.Session) bool {
+	if s.Status == proto.StatusInterrupted {
+		return proto.BlocksPlannedSwitch(s)
+	}
 	// Older providers may supply only one field. Every supplied value has
 	// to be understood before the usual restart ownership rules apply.
 	switch s.Status {
