@@ -15,7 +15,7 @@ import {
 } from "../../lib/execution";
 import { launcherFailing, launcherHealthStale, launcherNotLoggedIn, type LauncherHealthRecord } from "../../lib/machine-alerts";
 import { ago } from "../../lib/format";
-import { useShownManager } from "../../lib/manager-choice";
+import { BUILTIN_MANAGER, useChosenManager, useKnownDefault } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
 import { Button, Dialog, Loading, Pill, SECRET_INPUT, toast } from "../../ui/atoms";
 import { protocolLabel } from "./RuntimesCard";
@@ -109,8 +109,13 @@ export interface ExecutionChannelsCardProps {
 }
 
 export function ExecutionChannelsCard({ catalog, manager, onOpenIntegration }: ExecutionChannelsCardProps = {}) {
-  const shownManager = useShownManager();
-  const activeManager = manager?.trim() || shownManager;
+  const pickedManager = useChosenManager();
+  const knownDefault = useKnownDefault();
+  // Without an explicit manager prop, wait for the roster default before resolving jumps so a cold Models deep link
+  // never queries the placeholder "assistant" catalog while headerless channel reads target another default manager.
+  const activeManager =
+    manager?.trim() ||
+    (pickedManager && (knownDefault || pickedManager !== BUILTIN_MANAGER) ? pickedManager : knownDefault);
   const machines = useStore((s) => s.machines);
   const machinesLoaded = useStore((s) => s.loaded);
   const [view, setView] = useState<ChannelCatalogView | null>(null);
