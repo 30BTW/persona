@@ -527,11 +527,18 @@ type State struct {
 
 	// Split layout (state_split.go, never serialized): splitMark is the split_core mark a split state.json was
 	// decoded with (cleared once its sidecars are loaded); evSidecar is the evidence sidecar the entries' complete
-	// evidence comes from; evLazy, set by offline readers that leave evidence on disk, maps an entry id to its number
-	// of evidence rows (State.EntryEvidence reads them on demand).
-	splitMark *splitCoreMark
-	evSidecar *evidenceSidecar
-	evLazy    map[string]int
+	// evidence comes from; evLazy tracks externalized entries left on disk (count + ClaimsSeenDigest) so
+	// State.EntryEvidence reads them on demand and ClaimsReadable validates without disk I/O.
+	splitMark          *splitCoreMark
+	evSidecar          *evidenceSidecar
+	evLazy             map[string]lazyEvidenceMeta
+	graphHot           *GraphHotIndex
+	latestFunnelDay    string
+	latestFunnelToks   map[string]int
+	latestFunnelWarmed bool
+	quoteHints         map[string]entry.SessionQuoteHint
+	quoteHintsWarmed   bool
+	s3ReadIssues       []S3SessionReadIssue
 }
 
 // IsProjection reports whether s is an immutable CoW snapshot returned by Store.ReadProjection.
@@ -757,11 +764,17 @@ type Store struct {
 	// Short-lock saves (state_save.go). Lock order: mu, then saveMu, then recMu or histStageMu (leaves). saveSeq
 	// numbers save snapshots (under mu); saveMu serializes writing them and guards lastSavedSeq (the newest snapshot
 	// on disk: an older one is dropped) and split (the split layout's sidecar writer; set under both mu and saveMu).
-	saveMu       sync.Mutex
-	saveSeq      uint64
-	lastSavedSeq uint64
-	split        *splitRuntime
-	splitOn      atomic.Bool
+	openOpts                OpenOptions
+	evLazyGen               uint64
+	pendingDehydrateEntries map[string]*entry.Entry
+	ledgerMu                sync.Mutex
+	ledgerSlots             map[LedgerDomain]*ledgerSlot
+	ledgerDirtySeq          uint64
+	saveMu                  sync.Mutex
+	saveSeq                 uint64
+	lastSavedSeq            uint64
+	split                   *splitRuntime
+	splitOn                 atomic.Bool
 	// stagedKBCache is the daily pass's project-cache update, consumed once by the Stage 5 ledger write.
 	// Guarded by saveMu, like split.
 	stagedKBCache *KBProjectsCache
@@ -882,11 +895,17 @@ func cleanupOrphanTemps(dir string) {
 
 // Open loads (or starts) the state in dir using streaming JSON decoding and string interning.
 func Open(dir string) (*Store, error) {
+	return OpenWithOptions(dir, OpenOptions{})
+}
+
+// OpenWithOptions loads (or starts) the state in dir with optional lazy evidence and lazy ledger loading
+// for split-layout directories.
+func OpenWithOptions(dir string, opts OpenOptions) (*Store, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "raw"), 0o700); err != nil {
 		return nil, err
 	}
 	cleanupOrphanTemps(dir)
-	st := &Store{Dir: dir, Now: time.Now}
+	st := &Store{Dir: dir, Now: time.Now, openOpts: opts}
 	if err := st.loadStateLocked(); err != nil {
 		return nil, err
 	}
@@ -910,6 +929,10 @@ func Open(dir string) (*Store, error) {
 // with ReloadFromDiskLocked.
 func (s *Store) loadStateLocked() error {
 	dir := s.Dir
+	prevGraphHot := (*GraphHotIndex)(nil)
+	if s.S != nil {
+		prevGraphHot = s.S.graphHot
+	}
 	f, err := os.Open(filepath.Join(dir, "state.json"))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -935,16 +958,26 @@ func (s *Store) loadStateLocked() error {
 	_ = os.Remove(filepath.Join(dir, splitPendingStateName))
 	_ = os.Remove(filepath.Join(dir, rehydratePendingStateName))
 	if isSplitState(s.S) {
-		rt, err := loadSplitInto(dir, s.S, false)
+		rt, err := loadSplitIntoWith(dir, s.S, splitLoadOptions{
+			lazyEvidence: s.openOpts.LazyEvidence,
+			lazyLedgers:  s.openOpts.LazyLedgers,
+		})
 		if err != nil {
 			return err
 		}
 		s.split = rt
+		if rt.man != nil && rt.man.Seq > s.saveSeq {
+			s.saveSeq = rt.man.Seq
+		}
 		s.splitOn.Store(true)
+		s.initLedgerSlotsLocked(rt, s.openOpts.LazyLedgers)
 		// A crash after state.json named a new evidence generation and before the old one was deleted leaves the old
 		// one behind (it may hold what a forget removed): delete it now.
 		removeStaleEvidenceGens(dir, rt.ev.gen)
 	} else {
+		s.split = nil
+		s.splitOn.Store(false)
+		s.initLedgerSlotsLocked(nil, false)
 		// An interrupted split migration leaves split-manifest.json beside a single-file state.json;
 		// remove the uncommitted manifest so tools and the next migration see a clean single-file directory.
 		_ = os.Remove(filepath.Join(dir, SplitManifestName))
@@ -957,6 +990,26 @@ func (s *Store) loadStateLocked() error {
 		s.recInUse = true
 	}
 	s.S.init(s.Now())
+	if s.openOpts.LazyLedgers && s.split != nil {
+		// Keep unloaded lazy domains truly nil/empty so serve mode holds no idle roots.
+		for _, dom := range allLazyLedgerDomains {
+			if !s.LedgerLoaded(dom) {
+				clearLedgerDomainState(s.S, dom)
+			}
+		}
+		// If any caller already holds an AcquireLedger lease across ReloadFromDiskLocked, reload those domains.
+		for _, dom := range allLazyLedgerDomains {
+			if s.LedgerRefs(dom) > 0 && !s.LedgerLoaded(dom) {
+				if err := s.ensureLedgerLoadedLocked(dom); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	s.S.graphHot = prevGraphHot
+	if s.openOpts.LazyLedgers && s.split != nil {
+		s.warmLazyHotSummariesLocked()
+	}
 	s.recBase = maps.Clone(s.S.DirtyRecordings)
 	s.loadFastSeenOnOpen()
 	s.S.InternStrings()
@@ -1060,6 +1113,16 @@ func (s *State) Clone(now time.Time) (*State, error) {
 	out.coldStore = s.coldStore
 	out.evSidecar = s.evSidecar
 	out.evLazy = s.evLazy
+	out.graphHot = s.graphHot
+	if s.Graph == nil && s.graphHot != nil {
+		out.Graph = nil
+	}
+	out.latestFunnelDay = s.latestFunnelDay
+	out.latestFunnelToks = maps.Clone(s.latestFunnelToks)
+	out.latestFunnelWarmed = s.latestFunnelWarmed
+	out.quoteHints = s.quoteHints
+	out.quoteHintsWarmed = s.quoteHintsWarmed
+	out.s3ReadIssues = s.s3ReadIssues
 	return out, nil
 }
 
@@ -1449,6 +1512,8 @@ func (s *Store) Record(day, step string, in, out int) {
 
 // RecordCache keeps token usage and its cache portions by day and step (model.CacheUsage).
 func (s *Store) RecordCache(day, step string, in, out, cacheRead, cacheWrite int) {
+	_ = s.ensureLedgerLoadedLocked(LedgerDomainTelemetry)
+	s.MarkLedgerDirty(LedgerDomainTelemetry)
 	for _, u := range s.S.Usage {
 		if u.Day == day && u.Step == step {
 			u.In += in

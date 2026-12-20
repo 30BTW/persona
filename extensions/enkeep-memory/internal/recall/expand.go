@@ -71,6 +71,8 @@ type skeletonIdx struct {
 	adjOnce sync.Once
 	adj     map[string]sliceSpan
 	adjBuf  []adjEdge
+	// nodeNames stores canonical display names for detached skeleton lookups (when g == nil).
+	nodeNames map[string]string
 }
 
 func (idx *skeletonIdx) byNormIDs(q string) []string {
@@ -188,7 +190,13 @@ func graphSnapshotCounts(g *store.Graph) (nodes, assertions, merges, undone, arc
 }
 
 func getSkeletonIdx(st *store.State) *skeletonIdx {
-	if st == nil || st.Graph == nil {
+	if st == nil {
+		return nil
+	}
+	if st.Graph == nil {
+		if pre, ok := st.GraphSkeleton().(*SkeletonLookup); ok && pre != nil {
+			return pre.idx
+		}
 		return nil
 	}
 	g := st.Graph
@@ -504,12 +512,28 @@ func graphNodeName(g *store.Graph, id string) string {
 	if id == "me" {
 		return "用户"
 	}
+	if g == nil {
+		return ""
+	}
 	if n := g.Nodes[id]; n != nil {
 		if clean := graph.CanonicalName(n.Name, n.Type); clean != "" {
 			return clean
 		}
 	}
 	return ""
+}
+
+func (idx *skeletonIdx) nodeName(id string) string {
+	if idx == nil {
+		return ""
+	}
+	if id == "me" {
+		return "用户"
+	}
+	if idx.g != nil {
+		return graphNodeName(idx.g, id)
+	}
+	return idx.nodeNames[id]
 }
 
 // SkeletonLookup holds a snapshot-scoped handle to the resolved 1-hop skeleton index so batch
@@ -524,6 +548,33 @@ func NewSkeletonLookup(st *store.State) *SkeletonLookup {
 	if idx == nil {
 		return nil
 	}
+	return &SkeletonLookup{idx: idx}
+}
+
+// NewDetachedSkeletonLookup builds a standalone 1-hop skeleton index from g without retaining any
+// pointer back to g, so the raw *store.Graph node/assertion maps can be released and garbage-collected.
+func NewDetachedSkeletonLookup(g *store.Graph) *SkeletonLookup {
+	if g == nil || (len(g.Nodes) == 0 && len(g.Assertions) == 0) {
+		return nil
+	}
+	idx := buildSkeletonIdx(g, 0, true, len(g.Nodes), len(g.Assertions), len(g.Merges), 0, 0)
+	// Prebuild 1-hop adjacency edges and canonical node display names while g is still available
+	// so expandEntities, namesWithSkeleton, and cleanEntityRef work identically after g is released.
+	idx.adjOnce.Do(func() {
+		idx.adj, idx.adjBuf = buildSkeletonAdj(g)
+	})
+	if len(g.Nodes) > 0 {
+		names := make(map[string]string, len(g.Nodes))
+		for id := range g.Nodes {
+			if cn := graphNodeName(g, id); cn != "" {
+				names[id] = cn
+			}
+		}
+		if len(names) > 0 {
+			idx.nodeNames = names
+		}
+	}
+	idx.g = nil
 	return &SkeletonLookup{idx: idx}
 }
 
@@ -846,6 +897,37 @@ func matchEntities(st *store.State, qq string, words []string) []matchedEntity {
 			}
 			cands = append(cands, matchedEntity{name: canon, typ: n.Type, nodeID: id, norms: ns, exact: exact})
 		}
+	} else if gh := st.GraphHotIndex(); gh != nil && len(gh.GraphEntities) > 0 {
+		for _, ge := range gh.GraphEntities {
+			canon := graph.CanonicalName(ge.Name, ge.Type)
+			if canon == "" {
+				continue
+			}
+			ok, exact := matches(norm.Q(canon))
+			if !ok {
+				for _, raw := range ge.AllNames {
+					if aok, aex := matches(graph.NormKey(raw, ge.Type)); aok {
+						ok, exact = true, exact || aex
+						break
+					}
+				}
+			}
+			if !ok {
+				continue
+			}
+			key := norm.Q(canon)
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			ns := map[string]bool{key: true}
+			for _, raw := range ge.AllNames {
+				if aq := graph.NormKey(raw, ge.Type); utf8.RuneCountInString(aq) >= 2 {
+					ns[aq] = true
+				}
+			}
+			cands = append(cands, matchedEntity{name: canon, typ: ge.Type, nodeID: ge.NodeID, norms: ns, exact: exact})
+		}
 	}
 
 	var contactKeys []string
@@ -1011,7 +1093,7 @@ func expandEntities(st *store.State, q Query, qq string, words []string, today s
 			if len(q.Facets) > 0 && !slices.Contains(q.Facets, e.Facet) {
 				continue
 			}
-			if isAnchoredRuleOrDecision(e) && entryMatchesEntity(st, e, ent.norms) {
+			if isAnchoredRuleOrDecisionWithState(st, e) && entryMatchesEntity(st, e, ent.norms) {
 				ruleEntries = append(ruleEntries, e)
 			}
 		}
@@ -1074,7 +1156,7 @@ func expandEntities(st *store.State, q Query, qq string, words []string, today s
 				if len(q.Facets) > 0 && !slices.Contains(q.Facets, e.Facet) {
 					continue
 				}
-				if !isAnchoredRuleOrDecision(e) && !(e.Facet == entry.World && !graph.IsStoppedPredicate(e.Predicate) && entry.IsSkeletonPredicate(e.Predicate)) {
+				if !isAnchoredRuleOrDecisionWithState(st, e) && !(e.Facet == entry.World && !graph.IsStoppedPredicate(e.Predicate) && entry.IsSkeletonPredicate(e.Predicate)) {
 					continue
 				}
 				if nbName := entryMatchesNeighbor(st, e, neighbors); nbName != "" {
@@ -1107,7 +1189,11 @@ type hopCand struct {
 }
 
 func isAnchoredRuleOrDecision(e *entry.Entry) bool {
-	if e == nil || isUnverifiedReportedCandidate(e) {
+	return isAnchoredRuleOrDecisionWithState(nil, e)
+}
+
+func isAnchoredRuleOrDecisionWithState(st *store.State, e *entry.Entry) bool {
+	if e == nil || isUnverifiedReportedCandidateWithState(st, e) {
 		return false
 	}
 	if entry.IsOpsRunbookEntry(e) {
@@ -1184,7 +1270,7 @@ func cleanEntityRef(st *store.State, raw string) string {
 	clean := graph.CanonicalName(raw, "")
 	if idx := getSkeletonIdx(st); idx != nil && clean != "" {
 		if ids := idx.byNormIDs(norm.Q(clean)); len(ids) == 1 {
-			if cn := graphNodeName(idx.g, ids[0]); cn != "" {
+			if cn := idx.nodeName(ids[0]); cn != "" {
 				return cn
 			}
 		}
@@ -1213,8 +1299,9 @@ func UserQuotesWith(st *store.State, e *entry.Entry, limit int) []string {
 	}
 	var out []string
 	seen := map[string]bool{}
-	for i := len(e.Evidence) - 1; i >= 0 && len(out) < limit; i-- {
-		ev := e.Evidence[i]
+	evList := st.EntryEvidence(e)
+	for i := len(evList) - 1; i >= 0 && len(out) < limit; i-- {
+		ev := evList[i]
 		if ev.Who != entry.WhoSelf || entry.IsExcludedOwnerQuote(ev, st.QuoteHint(ev.Ref), entry.ProfileDefault) {
 			continue
 		}

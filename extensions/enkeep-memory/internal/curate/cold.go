@@ -1,5 +1,7 @@
 package curate
 
+import "github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/store"
+
 // holdCold loads the store's cold tier for a pass that reads or changes every entry (matching, merging, settling,
 // forgetting) and returns the release. The outermost release re-tiers: what is cold now moves back to the segment
 // files and the published snapshot is taken again without it, so the pages and exits keep reading the hot tier only.
@@ -21,4 +23,23 @@ func (c *Curator) holdCold() (func(), error) {
 			c.Publish()
 		}
 	}, nil
+}
+
+// holdLedgers acquires on-demand leases for the named historical ledger domains.
+// Call both acquire and release with c.St.Lock() held.
+func (c *Curator) holdLedgers(domains ...store.LedgerDomain) (func(), error) {
+	if c == nil || c.St == nil || len(domains) == 0 {
+		return func() {}, nil
+	}
+	rel, err := c.St.AcquireLedger(domains...)
+	if err != nil {
+		return func() {}, err
+	}
+	return rel, nil
+}
+
+// holdAllLedgers acquires on-demand leases for every lazy historical ledger domain.
+// Call both acquire and release with c.St.Lock() held.
+func (c *Curator) holdAllLedgers() (func(), error) {
+	return c.holdLedgers(store.AllLazyLedgerDomains()...)
 }

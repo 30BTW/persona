@@ -77,13 +77,18 @@ func (c *Curator) checkProfileCapability(ctx context.Context, nonBlocking bool) 
 	}
 	last := c.St.S.Cursors[profileCapKey]
 	target := ""
-	for _, p := range c.St.S.Proposals {
-		if p.Kind == "person_card" && p.Status == "blocked" {
-			var ch Change
-			if json.Unmarshal(p.Change, &ch) == nil && ch.Profile != nil && ch.Update != nil {
-				target = ch.Update.ID
-				break
+	if !strings.HasSuffix(last, "@"+today) {
+		if rel, lerr := c.holdLedgers(store.LedgerDomainProposals); lerr == nil {
+			for _, p := range c.St.S.Proposals {
+				if p.Kind == "person_card" && p.Status == "blocked" {
+					var ch Change
+					if json.Unmarshal(p.Change, &ch) == nil && ch.Profile != nil && ch.Update != nil {
+						target = ch.Update.ID
+						break
+					}
+				}
 			}
+			rel()
 		}
 	}
 	c.St.Unlock()
@@ -129,6 +134,11 @@ func readbackFailedOn(p *store.Proposal) string {
 // could not be read back waits for another hub build), and expires the older ones written as a summary and log.
 // It answers how many it released. Call it with the store's lock held.
 func (c *Curator) ReleaseProfiles() int {
+	releaseLedgers, lerr := c.holdLedgers(store.LedgerDomainProposals)
+	if lerr != nil {
+		return 0
+	}
+	defer releaseLedgers()
 	n := 0
 	released := c.ProfilesReleased()
 	needMutate := false

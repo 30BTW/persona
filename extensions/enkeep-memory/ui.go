@@ -213,7 +213,18 @@ func (a *app) listPage(t tr, s page) *wire.View {
 	sectionTitle := ""
 	var shown []string
 	func() {
-		st, done := a.read()
+		var st *store.State
+		var done func()
+		switch s.Tab {
+		case "graph":
+			st, done = a.readWithLedgers(store.LedgerDomainGraph)
+		case "proposals", "pending", "review":
+			st, done = a.readWithLedgers(store.LedgerDomainProposals)
+		case tabReports:
+			st, done = a.readWithLedgers(store.LedgerDomainApplied, store.LedgerDomainTelemetry)
+		default:
+			st, done = a.read()
+		}
 		defer done()
 		head := wire.Section{}
 		if cfg := c.Config(); cfg.Shadow(st.Installed, time.Now()) {
@@ -259,13 +270,15 @@ func (a *app) listPage(t tr, s page) *wire.View {
 				k int
 			}
 			var ns []nn
-			for _, n := range st.Graph.Nodes {
-				if n.MergedInto != "" {
-					continue
-				}
-				k := len(st.Graph.About(n.ID, func(x *store.Assertion) bool { return x.Status == "active" || x.Status == "candidate" }))
-				if k > 0 {
-					ns = append(ns, nn{n, k})
+			if st.Graph != nil {
+				for _, n := range st.Graph.Nodes {
+					if n.MergedInto != "" {
+						continue
+					}
+					k := len(st.Graph.About(n.ID, func(x *store.Assertion) bool { return x.Status == "active" || x.Status == "candidate" }))
+					if k > 0 {
+						ns = append(ns, nn{n, k})
+					}
 				}
 			}
 			sort.Slice(ns, func(i, j int) bool { return ns[i].k > ns[j].k || (ns[i].k == ns[j].k && ns[i].n.ID < ns[j].n.ID) })
@@ -324,7 +337,7 @@ func evidenceItems(ev []store.Evidence) []wire.Component {
 }
 
 func (a *app) proposalPage(t tr, s page) *wire.View {
-	st, done := a.read()
+	st, done := a.readWithLedgers(store.LedgerDomainProposals, store.LedgerDomainGraph)
 	defer done()
 	p := st.Proposal(s.Open)
 	if p == nil {
@@ -379,8 +392,10 @@ func (a *app) proposalPage(t tr, s page) *wire.View {
 			}
 			if it != nil {
 				label = short(it.Claim, 30)
-			} else if as := st.Graph.Assertions[id]; as != nil {
-				label = fmt.Sprintf("%s %s %s", nodeName(st.Graph, as.S), as.P, nodeName(st.Graph, as.O))
+			} else if st.Graph != nil {
+				if as := st.Graph.Assertions[id]; as != nil {
+					label = fmt.Sprintf("%s %s %s", nodeName(st.Graph, as.S), as.P, nodeName(st.Graph, as.O))
+				}
 			}
 			acts = append(acts, button("以这条为准："+label, "keep:"+id, ""))
 		}
@@ -440,9 +455,12 @@ func (a *app) itemPage(s page) *wire.View {
 }
 
 func (a *app) nodePage(s page) *wire.View {
-	st, done := a.read()
+	st, done := a.readWithLedgers(store.LedgerDomainGraph)
 	defer done()
 	g := st.Graph
+	if g == nil {
+		return &wire.View{Title: "不见了", Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: "这个节点不见了"}}}}}
+	}
 	n := g.Nodes[g.Resolve(s.Open)]
 	if n == nil {
 		return &wire.View{Title: "不见了", Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: "这个节点不见了"}}}}}
@@ -554,7 +572,7 @@ func markdownChunks(report string) []wire.Component {
 }
 
 func (a *app) runPage(s page) *wire.View {
-	st, done := a.read()
+	st, done := a.readWithLedgers(store.LedgerDomainApplied)
 	defer done()
 	for _, r := range st.Runs {
 		if r.ID == s.Open {
@@ -1295,26 +1313,19 @@ func (a *app) healthV05Section(st *store.State) (wire.Section, bool) {
 		}
 	}
 	var s3Issues [][]string
-	var s3IDs []string
-	for id, ss := range st.SeenSessions {
-		if ss != nil && ss.HasReadIssue() {
-			s3IDs = append(s3IDs, id)
-		}
-	}
-	sort.Strings(s3IDs)
-	for _, id := range s3IDs[:min(len(s3IDs), 15)] {
-		ss := st.SeenSessions[id]
-		why := ss.ReadErr
-		if why == "" && ss.Truncated {
+	rawS3Issues := st.S3ReadIssues()
+	for _, iss := range rawS3Issues[:min(len(rawS3Issues), 15)] {
+		why := iss.ReadErr
+		if why == "" && iss.Truncated {
 			why = "truncated"
 		}
 		if why == "" {
-			why = ss.EmptyReason
+			why = iss.EmptyReason
 		}
-		s3Issues = append(s3Issues, []string{short(id, 24), short(ss.Title, 24), short(why, 48)})
+		s3Issues = append(s3Issues, []string{short(iss.ID, 24), short(iss.Title, 24), short(why, 48)})
 	}
 	if len(s3Issues) > 0 {
-		items = append(items, secondary(fmt.Sprintf("S3 会话读取异常或空读：%d 条", len(s3IDs))),
+		items = append(items, secondary(fmt.Sprintf("S3 会话读取异常或空读：%d 条", len(rawS3Issues))),
 			wire.Component{Type: wire.ComponentTable,
 				Columns: []wire.TableColumn{{Title: "会话"}, {Title: "标题"}, {Title: "原因"}},
 				Rows:    s3Issues})

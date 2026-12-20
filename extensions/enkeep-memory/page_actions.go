@@ -645,6 +645,11 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 						changedRightIDs = append(changedRightIDs, id)
 					}
 				case strings.HasPrefix(k, "s:"):
+					if a.c != nil && a.c.St != nil && a.c.St.LazyLedgersActive() {
+						if rel, err := a.c.St.AcquireLedger(store.LedgerDomainTelemetry); err == nil {
+							defer rel()
+						}
+					}
 					for _, chk := range st.SpeakerChecks {
 						if speakerKey(chk) == k {
 							if err := c.MarkSpeakerCheck(chk.Ref, chk.Day, chk.N, v); err != nil {
@@ -843,6 +848,10 @@ func (a *app) withdraw(ctx context.Context) {
 	in := exitIndex(c.St.Dir)
 	if len(in) == 0 {
 		return // nothing in any exit yet
+	}
+	// Ensure Graph is materialized while exits.Compile rebuilds project pages with graph relations.
+	if relGraph, lerr := c.St.AcquireLedger(store.LedgerDomainGraph); lerr == nil {
+		defer relGraph()
 	}
 	// Build a lightweight shallow projection containing only currently exported entries and People cards
 	// (eliminates full State.Clone() on user withdrawal actions).
