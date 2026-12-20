@@ -6619,7 +6619,10 @@ while it exports traces itself, about every 10 seconds.
   session), `terminal`, `codex_app` (a Codex app-server's turn or queue), `runtime`, `outside` (an outside Claude's
   inbox) or `desktop_app`. Each phase on the way is `persona.node.t.<phase>`, its milliseconds since the node received
   the send: on a terminal's path `checkpoint_waited`, `typing_locked`, `preflight_done`, `input_written`
-  (`telemetry.NodeSendTiming`; the same marks are the node's `send_timing` lines).
+  (`telemetry.NodeSendTiming`; the same marks are the node's `send_timing` lines). A message typed into a terminal's
+  Claude is answered only once the node has looked for it in Claude's transcript, so its span runs on past
+  `input_written` to `transcript_confirmed` (the transcript showed it) or `transcript_unconfirmed` (the look's window
+  ran out without it).
 - **Egress.** A span goes through the node's telemetry egress before it waits: an unlisted name or attribute key, or a
   value of the wrong kind, never leaves the node (`server/internal/telemetry`). The manager checks and exports what
   it takes under `persona-node`.
