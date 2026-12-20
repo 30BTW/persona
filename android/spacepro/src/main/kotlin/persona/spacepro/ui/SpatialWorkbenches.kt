@@ -219,6 +219,7 @@ fun SpatialWorkbenchPane(
     terminalPaneCallbacks: TerminalPaneCallbacks = TerminalPaneCallbacks(),
     worktreeCallbacks: WorktreeManagerCallbacks = WorktreeManagerCallbacks(),
     knowledgeCallbacks: KnowledgeWorkbenchCallbacks = KnowledgeWorkbenchCallbacks(),
+    extensionsCallbacks: ExtensionsWorkbenchCallbacks = ExtensionsWorkbenchCallbacks(),
     onLoadMachineHistory: (machineId: String, range: MetricRange, expectedHubGen: Long) -> Unit = { _, _, _ -> },
     onAttachHistoryTrend: (machineId: String) -> Long = { 0L },
     onDetachHistoryTrend: (machineId: String, consumerId: Long) -> Unit = { _, _ -> },
@@ -305,6 +306,10 @@ fun SpatialWorkbenchPane(
             HubWebDestination.Extensions -> SpatialExtensionsWorkbench(
                 extensions = state.hubParity.extensions,
                 subscriptions = state.hubParity.subscriptions,
+                extensionsState = state.extensions,
+                machines = state.machines,
+                hubFeatures = state.hubFeatures,
+                callbacks = extensionsCallbacks,
                 badge = badge,
                 loading = state.hubParity.loading,
                 canOpenWeb = canOpenWeb,

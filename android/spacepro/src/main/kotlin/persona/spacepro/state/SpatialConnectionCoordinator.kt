@@ -96,6 +96,7 @@ internal class SpatialConnectionCoordinator(
     private val parityCoordinator: SpatialParityCoordinator,
     private val knowledgeAndFilesCoordinator: SpatialKnowledgeAndFilesCoordinator,
     private val knowledgeCoordinator: SpatialKnowledgeCoordinator? = null,
+    private val extensionsCoordinator: SpatialExtensionsCoordinator? = null,
     private val sessionGitWriteCoordinator: SpatialSessionGitWriteCoordinator? = null,
     private val savedPromptsCoordinator: SpatialSavedPromptsCoordinator,
     private val starredMessagesCoordinator: SpatialStarredMessagesCoordinator,
@@ -1502,6 +1503,7 @@ internal class SpatialConnectionCoordinator(
         approvalCoordinator.clearForTeardownLocked()
         knowledgeAndFilesCoordinator.clearLocked()
         knowledgeCoordinator?.clearLocked()
+        extensionsCoordinator?.clearLocked()
         sessionGitWriteCoordinator?.clearLocked()
         savedPromptsCoordinator.clearLocked()
         starredMessagesCoordinator.clearLocked()
@@ -1555,6 +1557,7 @@ internal class SpatialConnectionCoordinator(
                 inboxDoneHistory = emptyList(),
                 inboxDoneHistoryLoading = false,
                 knowledge = SpatialKnowledgeState(),
+                extensions = SpatialExtensionsState(),
                 sessionFilesBySession = emptyMap(),
                 resolvingInteractionIds = emptySet(),
                 interactionAckResetGenerations = emptyMap(),

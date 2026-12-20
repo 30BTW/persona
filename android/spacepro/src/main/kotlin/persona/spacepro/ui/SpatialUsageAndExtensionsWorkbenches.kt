@@ -36,12 +36,14 @@ import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
+import persona.core.contracts.Machine
 import persona.core.contracts.api.HubExtension
 import persona.core.contracts.api.SubscriptionSummaryLine
 import persona.core.contracts.api.UsageDay
 import persona.core.contracts.api.UsageProject
 import persona.core.contracts.api.subscriptionCounts
 import persona.spacepro.R
+import persona.spacepro.state.SpatialExtensionsState
 import persona.spacepro.state.TokenUsageSummary
 import kotlin.math.roundToInt
 
@@ -696,6 +698,10 @@ private fun UsageShareListCard(
 internal fun SpatialExtensionsWorkbench(
     extensions: List<HubExtension>,
     subscriptions: List<SubscriptionSummaryLine>,
+    extensionsState: SpatialExtensionsState = SpatialExtensionsState(),
+    machines: List<Machine> = emptyList(),
+    hubFeatures: Set<String> = emptySet(),
+    callbacks: ExtensionsWorkbenchCallbacks = ExtensionsWorkbenchCallbacks(),
     badge: String?,
     loading: Boolean,
     canOpenWeb: Boolean,
@@ -705,7 +711,6 @@ internal fun SpatialExtensionsWorkbench(
 ) {
     val palette = LocalSpatialPalette.current
     var filter by rememberSaveable { mutableStateOf(ExtensionsWorkbenchFilter.All) }
-    var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
     val visible = remember(extensions, filter) { SpatialUsageExtensionsModel.filterExtensions(extensions, filter) }
     val activeCount = remember(extensions) { extensions.count(SpatialUsageExtensionsModel::isExtensionActive) }
 
@@ -713,11 +718,26 @@ internal fun SpatialExtensionsWorkbench(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
     ) {
+        if (extensionsState.selectedExtensionId != null) {
+            SpatialExtensionDetailPane(
+                extensionId = extensionsState.selectedExtensionId,
+                extensionsState = extensionsState,
+                machines = machines,
+                hubFeatures = hubFeatures,
+                callbacks = callbacks,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+            return
+        }
+
         WorkbenchActionToolbar(
             badge = badge,
-            loading = loading,
+            loading = loading || extensionsState.detailLoading,
             canOpenWeb = canOpenWeb,
-            onRefresh = onRefresh,
+            onRefresh = {
+                onRefresh()
+                callbacks.onRefreshGlobalAutoUpgrades()
+            },
             onOpenWebView = onOpenWebView,
         ) {
             WorkbenchFilterRow(
@@ -736,6 +756,21 @@ internal fun SpatialExtensionsWorkbench(
             )
         }
 
+        extensionsState.feedback?.let { fb ->
+            SpatialExtensionFeedbackBanner(
+                feedback = fb,
+                onDismiss = callbacks.onDismissFeedback,
+            )
+        }
+
+        if (extensionsState.globalAutoUpgradesSupported && extensionsState.globalAutoUpgrades != null) {
+            SpatialGlobalAutoUpgradesCard(
+                enabled = extensionsState.globalAutoUpgrades,
+                toggling = extensionsState.togglingGlobalAutoUpgrades,
+                onToggle = callbacks.onSetGlobalAutoUpgrades,
+            )
+        }
+
         if (extensions.isEmpty()) {
             WorkbenchEmptyCard(message = stringResource(R.string.spacepro_extensions_empty))
             return
@@ -744,7 +779,7 @@ internal fun SpatialExtensionsWorkbench(
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
-            contentPadding = PaddingValues(bottom = 72.dp),
+            contentPadding = PaddingValues(bottom = 140.dp),
         ) {
             item(key = "extensions_summary") {
                 FlowRow(
@@ -776,11 +811,8 @@ internal fun SpatialExtensionsWorkbench(
                 }
             } else {
                 items(visible, key = { it.id.ifBlank { it.name } }) { ext ->
-                    val extKey = ext.id.ifBlank { ext.name }
-                    val expanded = expandedId == extKey
-                    val toggleExpanded: () -> Unit = {
-                        expandedId = if (expandedId == extKey) null else extKey
-                    }
+                    val extId = ext.id.ifBlank { ext.name }
+                    val openDetail: () -> Unit = { callbacks.onOpenExtension(extId) }
                     val tone = SpatialUsageExtensionsModel.extensionStatusTone(ext.status)
                     val statusDot = when (tone) {
                         ExtensionStatusTone.Healthy -> palette.unreadDot
@@ -803,14 +835,10 @@ internal fun SpatialExtensionsWorkbench(
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = SpatialTokens.HitMin)
                             .readingSurface(fill = palette.readingInset)
-                            .border(
-                                1.dp,
-                                if (expanded) palette.accent.copy(alpha = 0.5f) else palette.subtleBorder,
-                                RoundedCornerShape(SpatialTokens.CardRadius),
-                            )
+                            .border(1.dp, palette.subtleBorder, RoundedCornerShape(SpatialTokens.CardRadius))
                             .spatialControlFocus(SpatialTokens.CardRadius)
-                            .then(if (!expanded && !palette.isDark) Modifier.spatialHoverEffect() else Modifier)
-                            .clickable(role = Role.Button, onClick = toggleExpanded)
+                            .then(if (!palette.isDark) Modifier.spatialHoverEffect() else Modifier)
+                            .clickable(role = Role.Button, onClick = openDetail)
                             .padding(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -855,6 +883,27 @@ internal fun SpatialExtensionsWorkbench(
                                     accent = if (ns.abnormal > 0) palette.workingText else palette.unreadText,
                                 )
                             }
+                            if (extSubCounts != null) {
+                                val (subOn, subFail) = extSubCounts
+                                WorkbenchTag(
+                                    label = if (subFail > 0) {
+                                        stringResource(R.string.spacepro_extensions_subs_failing, subOn, subFail)
+                                    } else {
+                                        stringResource(R.string.spacepro_extensions_subs_active, subOn)
+                                    },
+                                    accent = if (subFail > 0) palette.dangerAccent else palette.accent,
+                                )
+                            }
+                        }
+
+                        if (!ext.description.isNullOrBlank()) {
+                            Text(
+                                text = ext.description!!,
+                                style = spatialBodyStyle(),
+                                color = PicoTheme.colorScheme.labelSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
 
                         if (!ext.error.isNullOrBlank()) {
@@ -862,64 +911,9 @@ internal fun SpatialExtensionsWorkbench(
                                 text = ext.error!!,
                                 style = spatialMetaStyle(),
                                 color = palette.dangerAccent,
-                                maxLines = if (expanded) 6 else 2,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        }
-
-                        if (expanded) {
-                            if (!ext.description.isNullOrBlank()) {
-                                Text(
-                                    text = ext.description!!,
-                                    style = spatialBodyStyle(),
-                                    color = PicoTheme.colorScheme.labelSecondary,
-                                )
-                            }
-                            ext.needsSetup?.filter(String::isNotBlank)?.takeIf { it.isNotEmpty() }?.let { setupSteps ->
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        text = stringResource(R.string.spacepro_extensions_needs_setup_title),
-                                        style = spatialMetaStyle().copy(fontWeight = FontWeight.SemiBold),
-                                        color = palette.workingText,
-                                    )
-                                    setupSteps.forEach { step ->
-                                        Text(
-                                            text = "• $step",
-                                            style = spatialMetaStyle(),
-                                            color = PicoTheme.colorScheme.labelSecondary,
-                                        )
-                                    }
-                                }
-                            }
-                            ext.contributes?.takeIf { it.isNotEmpty() }?.let { contrib ->
-                                val summary = contrib.entries.joinToString(" · ") { (k, v) ->
-                                    if (v.isEmpty()) k else "$k (${v.joinToString(", ")})"
-                                }
-                                Text(
-                                    text = stringResource(R.string.spacepro_extensions_contributes, summary),
-                                    style = spatialMetaStyle(),
-                                    color = PicoTheme.colorScheme.labelTertiary,
-                                )
-                            }
-                            if (extSubCounts != null) {
-                                val (subOn, subFail) = extSubCounts
-                                Text(
-                                    text = if (subFail > 0) {
-                                        stringResource(R.string.spacepro_extensions_subs_failing, subOn, subFail)
-                                    } else {
-                                        stringResource(R.string.spacepro_extensions_subs_active, subOn)
-                                    },
-                                    style = spatialMetaStyle(),
-                                    color = if (subFail > 0) palette.dangerAccent else palette.accent,
-                                )
-                            }
-                            ext.warnings?.filter(String::isNotBlank)?.forEach { warn ->
-                                Text(
-                                    text = warn,
-                                    style = spatialMetaStyle(),
-                                    color = palette.workingText,
-                                )
-                            }
                         }
                     }
                 }
@@ -929,7 +923,7 @@ internal fun SpatialExtensionsWorkbench(
 }
 
 @Composable
-private fun extensionStatusLabel(status: String): String = stringResource(
+internal fun extensionStatusLabel(status: String): String = stringResource(
     when (status.trim().lowercase()) {
         "running" -> R.string.spacepro_extensions_status_running
         "starting" -> R.string.spacepro_extensions_status_starting
@@ -943,7 +937,7 @@ private fun extensionStatusLabel(status: String): String = stringResource(
 )
 
 @Composable
-private fun extensionKindLabel(kind: String): String = when (kind.trim().lowercase()) {
+internal fun extensionKindLabel(kind: String): String = when (kind.trim().lowercase()) {
     "connectors", "connector" -> stringResource(R.string.spacepro_extensions_kind_connectors)
     "voice" -> stringResource(R.string.spacepro_extensions_kind_voice)
     "knowledge" -> stringResource(R.string.spacepro_extensions_kind_knowledge)
@@ -954,7 +948,7 @@ private fun extensionKindLabel(kind: String): String = when (kind.trim().lowerca
 }
 
 @Composable
-private fun extensionSourceLabel(source: String): String = when (source.trim().lowercase()) {
+internal fun extensionSourceLabel(source: String): String = when (source.trim().lowercase()) {
     "builtin", "built-in", "built_in" -> stringResource(R.string.spacepro_extensions_source_builtin)
     "installed" -> stringResource(R.string.spacepro_extensions_source_installed)
     "local" -> stringResource(R.string.spacepro_extensions_source_local)

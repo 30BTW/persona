@@ -1,5 +1,6 @@
 package persona.spacepro.state
 
+import kotlinx.serialization.json.JsonObject
 import persona.core.contracts.AgentState
 import persona.core.contracts.ImagePayload
 import persona.core.contracts.Interaction
@@ -16,6 +17,8 @@ import persona.core.contracts.TodoState
 import persona.core.contracts.api.AgentWorkspace
 import persona.core.contracts.api.ComputerOs
 import persona.core.contracts.api.ConnectionState
+import persona.core.contracts.api.ExtensionDependent
+import persona.core.contracts.api.ExtensionDetail
 import persona.core.contracts.api.HubExtension
 import persona.core.contracts.api.ItemsErrorKind
 import persona.core.contracts.api.KnowledgeDetailResponse
@@ -541,6 +544,7 @@ enum class SpatialKnowledgeNoticeKind {
     LessonConflict,
     TopicsCurationUpdated,
     InvalidTargetDate,
+    LessonTooLong,
 }
 
 data class SpatialKnowledgeFeedback(
@@ -595,6 +599,70 @@ data class SpatialKnowledgeState(
     val feedback: SpatialKnowledgeFeedback? = null,
     val loading: Boolean = false,
     val error: String? = null,
+)
+
+/** Structured outcome notices for Wave 33 Native Extensions Manager. */
+enum class SpatialExtensionNoticeKind {
+    Enabled,
+    Disabled,
+    CascadeDisabled,
+    AutoUpgradeSaved,
+    GlobalAutoUpgradeSaved,
+    ContributionSaved,
+    ConfigSaved,
+    ConfigConflict,
+    SecretSaved,
+    SecretCleared,
+    HandoffRuleRemoved,
+    Unsupported,
+}
+
+data class SpatialExtensionFeedback(
+    val noticeKind: SpatialExtensionNoticeKind? = null,
+    val detail: String? = null,
+    val isError: Boolean = false,
+)
+
+/** Inline 2-step confirmation prompt for disabling an extension with enabled dependents or pack members. */
+data class SpatialExtensionCascadePrompt(
+    val extensionId: String,
+    val extensionName: String,
+    val dependents: List<ExtensionDependent>,
+    val isPack: Boolean = false,
+)
+
+/** Preserved extension configuration conflict state after `409 settings_moved`. */
+data class SpatialExtensionConfigConflict(
+    val extensionId: String,
+    val latestRevision: String? = null,
+    val latestConfig: JsonObject? = null,
+    val latestLoaded: Boolean = false,
+)
+
+/** State for Wave 33 Native Extensions Manager (detail inspection, lifecycle, schema config, write-only secrets, contributions, schedules, handoff rules). */
+data class SpatialExtensionsState(
+    val selectedExtensionId: String? = null,
+    val selectedDetail: ExtensionDetail? = null,
+    val detailLoading: Boolean = false,
+    val detailError: String? = null,
+    val draftConfig: JsonObject = JsonObject(emptyMap()),
+    val numberInputs: Map<String, String> = emptyMap(),
+    val numberErrors: Map<String, String> = emptyMap(),
+    val fieldErrors: Map<String, String> = emptyMap(),
+    val configConflict: SpatialExtensionConfigConflict? = null,
+    val pendingCascade: SpatialExtensionCascadePrompt? = null,
+    val globalAutoUpgradesSupported: Boolean = true,
+    val globalAutoUpgradesLoaded: Boolean = false,
+    val globalAutoUpgrades: Boolean? = null,
+    val togglingGlobalAutoUpgrades: Boolean = false,
+    val mutatingExtension: Boolean = false,
+    val savingConfig: Boolean = false,
+    val mutatingContributionKeys: Set<String> = emptySet(),
+    val mutatingSecretNames: Set<String> = emptySet(),
+    val removingHandoffIds: Set<String> = emptySet(),
+    val secretSaveEpoch: Long = 0L,
+    val configSaveEpoch: Long = 0L,
+    val feedback: SpatialExtensionFeedback? = null,
 )
 
 enum class SpatialSessionFilesTab { Changes, Browse }
@@ -878,6 +946,7 @@ data class SpatialUiState(
     val inboxDoneHistory: List<InboxItemSummary> = emptyList(),
     val inboxDoneHistoryLoading: Boolean = false,
     val knowledge: SpatialKnowledgeState = SpatialKnowledgeState(),
+    val extensions: SpatialExtensionsState = SpatialExtensionsState(),
     val sessionFilesBySession: Map<SessionKey, SpatialSessionFilesState> = emptyMap(),
     val secondOpinions: Map<String, SpatialSecondOpinionState> = emptyMap(),
     val savedPrompts: SpatialSavedPromptsState = SpatialSavedPromptsState(),

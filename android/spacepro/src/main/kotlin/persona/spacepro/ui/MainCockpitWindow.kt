@@ -249,6 +249,42 @@ private fun CockpitContent(
             },
         )
     }
+    val extensionsCallbacks = remember(controller, hubGen) {
+        ExtensionsWorkbenchCallbacks(
+            onOpenExtension = { id -> controller.openExtensionDetail(id, expectedHubGen = hubGen) },
+            onReloadExtension = { controller.reloadExtensionDetail(expectedHubGen = hubGen) },
+            onCloseExtension = { controller.closeExtensionDetail(expectedHubGen = hubGen) },
+            onDismissFeedback = { controller.dismissExtensionFeedback(expectedHubGen = hubGen) },
+            onDismissCascade = { controller.dismissExtensionCascadePrompt(expectedHubGen = hubGen) },
+            onRefreshGlobalAutoUpgrades = { controller.refreshGlobalExtensionAutoUpgrades(expectedHubGen = hubGen) },
+            onSetGlobalAutoUpgrades = { auto -> controller.setGlobalExtensionAutoUpgrades(auto, expectedHubGen = hubGen) },
+            onSetEnabled = { id, enabled, cascade, packConfirmed ->
+                controller.setExtensionEnabled(id, enabled, cascade, packConfirmed, expectedHubGen = hubGen)
+            },
+            onSetAutoUpgrade = { id, auto -> controller.setExtensionAutoUpgrade(id, auto, expectedHubGen = hubGen) },
+            onSetContribution = { id, point, contribId, enabled ->
+                controller.setExtensionContribution(id, point, contribId, enabled, expectedHubGen = hubGen)
+            },
+            onUpdateDraftField = { path, value ->
+                controller.updateExtensionDraftField(path, value, expectedHubGen = hubGen)
+            },
+            onUpdateDraftNumber = { path, rawText, integer ->
+                controller.updateExtensionDraftNumber(path, rawText, integer, expectedHubGen = hubGen)
+            },
+            onResetDraft = { controller.resetExtensionDraft(expectedHubGen = hubGen) },
+            onSaveConfig = { id -> controller.saveExtensionConfig(id, expectedHubGen = hubGen) },
+            onDiscardConflictAndReload = { id ->
+                controller.discardExtensionConflictDraftAndReload(id, expectedHubGen = hubGen)
+            },
+            onSetSecret = { id, name, value, isRef ->
+                controller.setExtensionSecret(id, name, value, isRef, expectedHubGen = hubGen)
+            },
+            onClearSecret = { id, name -> controller.clearExtensionSecret(id, name, expectedHubGen = hubGen) },
+            onRemoveHandoffRule = { id, ruleId ->
+                controller.removeExtensionHandoffRule(id, ruleId, expectedHubGen = hubGen)
+            },
+        )
+    }
     val terminalPaneCallbacks = remember(controller, hubGen) {
         TerminalPaneCallbacks(
             onRefreshPanes = { machineId -> controller.refreshMachineTerminalPanes(machineId, expectedHubGen = hubGen) },
@@ -703,6 +739,7 @@ private fun CockpitContent(
                                         terminalPaneCallbacks = terminalPaneCallbacks,
                                         worktreeCallbacks = worktreeCallbacks,
                                         knowledgeCallbacks = knowledgeCallbacks,
+                                        extensionsCallbacks = extensionsCallbacks,
                                         onLoadMachineHistory = { machineId, range, hubGen ->
                                             controller.loadMachineMetricsHistory(machineId, range, hubGen)
                                         },

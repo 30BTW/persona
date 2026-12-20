@@ -245,6 +245,20 @@ class SpatialAppController(
         isCurrentLiveConnection = runtime::isCurrentLiveConnection,
     )
 
+    private val extensionsCoordinator: SpatialExtensionsCoordinator = SpatialExtensionsCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        activeExtensionManagementLocked = { runtime.activeExtensionManagement },
+        onRequestExtensionsListRefresh = { hubGen ->
+            if (runtime.isCurrentHubGen(hubGen)) refreshHubParity()
+        },
+    )
+
     private val worktreesCoordinator: SpatialWorktreesCoordinator = SpatialWorktreesCoordinator(
         hubStorageLock = runtime.hubStorageLock,
         state = _state,
@@ -716,6 +730,7 @@ class SpatialAppController(
         parityCoordinator = parityCoordinator,
         knowledgeAndFilesCoordinator = knowledgeAndFilesCoordinator,
         knowledgeCoordinator = knowledgeCoordinator,
+        extensionsCoordinator = extensionsCoordinator,
         sessionGitWriteCoordinator = sessionGitWriteCoordinator,
         savedPromptsCoordinator = savedPromptsCoordinator,
         starredMessagesCoordinator = starredMessagesCoordinator,
@@ -832,6 +847,9 @@ class SpatialAppController(
                 knowledgeCoordinator.refreshKnowledge()
             } else {
                 refreshHubParity()
+                if (destination == HubWebDestination.Extensions) {
+                    extensionsCoordinator.refreshGlobalAutoUpgrades(expectedHubGen = capturedHubGen)
+                }
             }
         }
     }
@@ -890,6 +908,67 @@ class SpatialAppController(
         knowledgeCoordinator.deleteProjectLesson(projectId, lessonId, expectedHubGen)
     fun setKnowledgeTopicsCurationEnabled(enabled: Boolean, expectedHubGen: Long? = null) =
         knowledgeCoordinator.setTopicsCurationEnabled(enabled, expectedHubGen)
+
+    // ---- Native Extensions Manager (Wave 33) ----
+
+    fun refreshGlobalExtensionAutoUpgrades(expectedHubGen: Long? = null) =
+        extensionsCoordinator.refreshGlobalAutoUpgrades(expectedHubGen)
+    fun setGlobalExtensionAutoUpgrades(auto: Boolean, expectedHubGen: Long? = null) =
+        extensionsCoordinator.setGlobalAutoUpgrades(auto, expectedHubGen)
+    fun openExtensionDetail(id: String, expectedHubGen: Long? = null) =
+        extensionsCoordinator.openExtension(id, expectedHubGen)
+    fun reloadExtensionDetail(expectedHubGen: Long? = null) =
+        extensionsCoordinator.reloadSelectedExtension(expectedHubGen)
+    fun closeExtensionDetail(expectedHubGen: Long? = null) =
+        extensionsCoordinator.closeExtension(expectedHubGen)
+    fun dismissExtensionFeedback(expectedHubGen: Long? = null) =
+        extensionsCoordinator.dismissFeedback(expectedHubGen)
+    fun dismissExtensionCascadePrompt(expectedHubGen: Long? = null) =
+        extensionsCoordinator.dismissCascadePrompt(expectedHubGen)
+    fun setExtensionEnabled(
+        id: String,
+        enabled: Boolean,
+        cascade: Boolean = false,
+        packConfirmed: Boolean = false,
+        expectedHubGen: Long? = null,
+    ) = extensionsCoordinator.requestSetEnabled(id, enabled, cascade, packConfirmed, expectedHubGen)
+    fun setExtensionAutoUpgrade(id: String, auto: Boolean, expectedHubGen: Long? = null) =
+        extensionsCoordinator.setAutoUpgrade(id, auto, expectedHubGen)
+    fun setExtensionContribution(
+        id: String,
+        point: String,
+        contributionId: String,
+        enabled: Boolean,
+        expectedHubGen: Long? = null,
+    ) = extensionsCoordinator.setContribution(id, point, contributionId, enabled, expectedHubGen)
+    fun updateExtensionDraftField(
+        path: List<String>,
+        value: kotlinx.serialization.json.JsonElement?,
+        expectedHubGen: Long? = null,
+    ) = extensionsCoordinator.updateDraftField(path, value, expectedHubGen)
+    fun updateExtensionDraftNumber(
+        path: List<String>,
+        rawText: String,
+        integer: Boolean,
+        expectedHubGen: Long? = null,
+    ) = extensionsCoordinator.updateDraftNumber(path, rawText, integer, expectedHubGen)
+    fun resetExtensionDraft(expectedHubGen: Long? = null) =
+        extensionsCoordinator.resetDraftToSaved(expectedHubGen)
+    fun saveExtensionConfig(id: String, expectedHubGen: Long? = null) =
+        extensionsCoordinator.saveConfig(id, expectedHubGen)
+    fun discardExtensionConflictDraftAndReload(id: String, expectedHubGen: Long? = null) =
+        extensionsCoordinator.discardConflictDraftAndLoadLatest(id, expectedHubGen)
+    fun setExtensionSecret(
+        id: String,
+        name: String,
+        value: String,
+        isReference: Boolean = false,
+        expectedHubGen: Long? = null,
+    ) = extensionsCoordinator.setSecret(id, name, value, isReference, expectedHubGen)
+    fun clearExtensionSecret(id: String, name: String, expectedHubGen: Long? = null) =
+        extensionsCoordinator.clearSecret(id, name, expectedHubGen)
+    fun removeExtensionHandoffRule(id: String, ruleId: String, expectedHubGen: Long? = null) =
+        extensionsCoordinator.removeHandoffRule(id, ruleId, expectedHubGen)
     fun refreshSessionFiles(sessionKey: SessionKey, expectedHubGen: Long? = null) =
         knowledgeAndFilesCoordinator.refreshSessionFiles(sessionKey, expectedHubGen)
     fun toggleSessionFileDiff(sessionKey: SessionKey, path: String, staged: Boolean, expectedHubGen: Long? = null) =
