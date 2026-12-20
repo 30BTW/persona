@@ -200,7 +200,7 @@ import { useEarlierStretches } from "../../chat/useEarlierStretches";
 import { dayRowKey, withDayDividers } from "../../chat/day-dividers";
 import type { AutoFreshSection } from "../../chat/AutoFreshSegmentNotice";
 import type { ChatRowWithModes, ModeChanges } from "../../chat/mode-changes";
-import { DeleteSessionDialog, preloadSessionDialogs, RenameDialog, RenameSpaceDialog, renameTitle, SessionInfoDialog, SideChatDialog } from "../../chat/SessionDialogs";
+import { DeleteSessionDialog, preloadSessionDialogs, RenameDialog, RenameSpaceDialog, SessionInfoDialog, SideChatDialog, useTitleEditor } from "../../chat/SessionDialogs";
 import { PermissionPicker, usePlanMode } from "../../chat/PermissionPicker";
 import { stoppedClaudeModes } from "../../../lib/model-switch";
 import { permissionsCommand } from "../../../lib/permissions-command";
@@ -7059,41 +7059,20 @@ function useOverviewSlot(on: boolean, mid: string, sid: string): HTMLElement | n
 }
 
 /** The title being renamed in place (#5421, cindy's SessionRenameInput): Enter or leaving the field saves, Esc cancels
- *  (and keeps Esc from stopping the Agent). An unchanged or empty title saves nothing. */
+ *  (and keeps Esc from stopping the Agent). An unchanged or empty title saves nothing (useTitleEditor, which a sidebar
+ *  row's field shares, #36309). */
 function TitleEditor({ session, title, onDone }: { session: Session; title: string; onDone: () => void }) {
   const [value, setValue] = useState(title);
-  const done = useRef(false);
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    input.current?.focus();
-    input.current?.select();
-  }, []);
-  const commit = () => {
-    if (done.current) return;
-    done.current = true;
-    onDone();
-    if (value.trim() && value.trim() !== title) void renameTitle(session, value);
-  };
+  const field = useTitleEditor(session, title, value, onDone);
   return (
     <input
-      ref={input}
+      ref={field.input}
       value={value}
       aria-label={t("chat-chatview.rename_title")}
       data-chat-title-input
       onChange={(e) => setValue(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-        if (e.key === "Enter") {
-          e.preventDefault();
-          commit();
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          done.current = true;
-          onDone();
-        }
-      }}
+      onBlur={field.commit}
+      onKeyDown={field.keys}
       className="h-7 w-72 max-w-[40vw] min-w-0 rounded-control bg-surface px-2 text-[14px] font-medium text-ink shadow-btn outline-none focus:shadow-[inset_0_0_0_1px_var(--accent)]"
     />
   );
