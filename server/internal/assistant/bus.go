@@ -1097,8 +1097,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 				}
 				return s.conversationParamsAvailable(pre, machine, p.Params)
 			}
-			// A write is checked and counted under conversationWrites, which is never held across a node call
-			// (conversation_inflight.go).
+			// A write is checked/counted under the guard's read side, never held across the node call (#18578).
 			if conversationWrite(p.Method) {
 				leave, err := s.admitConversationWrite(pre, p.Params, check)
 				if err != nil {
