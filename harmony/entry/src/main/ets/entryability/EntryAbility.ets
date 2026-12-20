@@ -19,7 +19,7 @@ import { ClientModel, client } from '../models/ClientModel';
 import { TranscriptModel } from '../models/TranscriptModel';
 import { nativeNotifications, NOTIFICATION_ACTION } from '../platform/NativeNotifications';
 import { LIVE_VIEW_ACTION, nativeLiveView } from '../platform/NativeLiveView';
-import { LIVE_VIEW_BACKGROUND_GRACE_MS } from '../core/FleetLiveState';
+import { LIVE_VIEW_BACKGROUND_GRACE_MS, parseLiveViewOpenRoute } from '../core/FleetLiveState';
 import { Wire } from '../models/Wire';
 import { AgentViewCore } from '../models/AgentViews';
 import { clearAgentListSortCaches, nativeAgentViews } from '../core/AgentListAdapter';
@@ -217,7 +217,18 @@ export default class EntryAbility extends UIAbility {
     this.receiveContinuation(want, launchParam);
     if ((want.action === NOTIFICATION_ACTION || want.action === LIVE_VIEW_ACTION) &&
       !this.pendingMeetingGuardEnd && !parseMeetingGuardOpenRequest(Wire.record(want.parameters))) {
-      this.pendingNotification = Wire.record(want.parameters);
+      const wantParams = Wire.record(want.parameters);
+      if (want.action === LIVE_VIEW_ACTION) {
+        const decision = parseLiveViewOpenRoute(wantParams);
+        if (decision.kind === 'route') {
+          this.pendingNotification = undefined;
+          this.pendingXiaoYiRoute = decision.routeJson;
+        } else if (decision.kind === 'notification') {
+          this.pendingNotification = wantParams;
+        }
+      } else {
+        this.pendingNotification = wantParams;
+      }
     }
     client.initialize(this.context).then(() => {
       if (client.bootstrapMetrics) {
@@ -351,8 +362,21 @@ export default class EntryAbility extends UIAbility {
     this.receiveContinuation(want, launchParam);
     if ((want.action === NOTIFICATION_ACTION || want.action === LIVE_VIEW_ACTION) &&
       !this.pendingMeetingGuardEnd && !parseMeetingGuardOpenRequest(Wire.record(want.parameters))) {
-      this.pendingNotification = Wire.record(want.parameters);
-      this.dispatchNotification();
+      const wantParams = Wire.record(want.parameters);
+      if (want.action === LIVE_VIEW_ACTION) {
+        const decision = parseLiveViewOpenRoute(wantParams);
+        if (decision.kind === 'route') {
+          this.pendingNotification = undefined;
+          this.pendingXiaoYiRoute = decision.routeJson;
+        } else if (decision.kind === 'notification') {
+          this.pendingXiaoYiRoute = '';
+          this.pendingNotification = wantParams;
+          this.dispatchNotification();
+        }
+      } else {
+        this.pendingNotification = wantParams;
+        this.dispatchNotification();
+      }
     }
     this.dispatchMeetingGuardEnd();
     this.dispatchXiaoYiRoute();

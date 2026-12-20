@@ -246,6 +246,7 @@ export function dispatchXiaoYiRoute(host: IndexXiaoYiRouteHost): void {
     }
   }
   if (dest === 'todos') { host.openSpace(model.todosPageVisible() ? 'todo' : 'persona'); return; }
+  if (dest === 'meetings') { host.openSpace('recordings'); return; }
   if (dest === 'knowledge') { host.openSpace(model.knowledgePageVisible() ? 'knowledge' : 'persona'); return; }
   if (dest === 'health') { host.openSpace('health'); return; }
   if (dest === 'voice' || dest === 'call') {
