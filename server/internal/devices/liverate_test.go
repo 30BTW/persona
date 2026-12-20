@@ -241,6 +241,58 @@ func TestLiveRateRoute(t *testing.T) {
 	}
 }
 
+func TestLiveRateAbsorbedMachineResolvesToOwner(t *testing.T) {
+	d := newTestDevices(t)
+	mk := func(id string) json.RawMessage {
+		b, _ := json.Marshal(MachineConfig{ID: id, Name: id, Kind: kindLink})
+		return b
+	}
+	d.Configure(devicewire.Config{Machines: []json.RawMessage{mk("box"), mk("link")}})
+	owner, absorbed := d.cfgMachine("box"), d.cfgMachine("link")
+	if owner == nil || absorbed == nil {
+		t.Fatal("expected both configured machines")
+	}
+	// UID grouping absorbed "link" into the physical "box"; the canonical roster
+	// order contains only the owner.
+	d.fleet.mu.Lock()
+	d.fleet.init()
+	d.fleet.absorbed[absorbed] = owner
+	d.fleet.order = []*Machine{owner}
+	d.fleet.mu.Unlock()
+
+	now := time.Now()
+	latest := alignLiveStart(now.Unix()) - 5
+	frame := proto.LiveRateFrame{Full: true, Buckets: []proto.LiveRateBucket{{
+		Start: latest, Out: 100, Req: 2, Sessions: 1,
+	}}}
+	raw, _ := json.Marshal(frame)
+	d.onLiveRate("box", raw, now) // events are keyed by the resolved owner id
+
+	mux := http.NewServeMux()
+	d.liveRateRoutes(mux)
+	get := func(target string) (int, proto.LiveRateReport) {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", target, nil))
+		var rep proto.LiveRateReport
+		_ = json.Unmarshal(rec.Body.Bytes(), &rep)
+		return rec.Code, rep
+	}
+
+	code, rep := get("/api/v1/machines/live-rate")
+	if code != 200 {
+		t.Fatalf("fleet code=%d", code)
+	}
+	if len(rep.Machines) != 1 || string(rep.Machines[0].MachineID) != "box" {
+		t.Fatalf("absorbed entry must not add a row: %+v", rep.Machines)
+	}
+
+	// Querying the absorbed id resolves to the owner's ring instead of an empty one.
+	code, rep = get("/api/v1/machines/live-rate?machine=link")
+	if code != 200 || len(rep.Machines) != 1 || string(rep.Machines[0].MachineID) != "box" || rep.Machines[0].Output != 100 {
+		t.Fatalf("absorbed machine filter must resolve to owner: code=%d %+v", code, rep.Machines)
+	}
+}
+
 func approx(a, b float64) float64 {
 	if a-b > 1e-9 || b-a > 1e-9 {
 		return 1

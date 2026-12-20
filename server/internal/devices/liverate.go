@@ -390,11 +390,14 @@ func (d *Devices) liveRateRoutes(mux *http.ServeMux) {
 		}
 		f := liveRateFilter{model: q.Get("model"), launcher: q.Get("launcher")}
 		if q.Has("machine") {
-			f.machine = q.Get("machine")
-			if d.cfgMachine(f.machine) == nil {
+			// Resolve aliases and UID absorption to the physical owner: frames
+			// are keyed by the owner's id (Devices.Notify resolves the same way).
+			m := d.machineByID(q.Get("machine"))
+			if m == nil {
 				writeErr(w, http.StatusNotFound, errors.New("no such machine"))
 				return
 			}
+			f.machine = m.cfg.ID
 		}
 		views := d.liveRateViews(f.machine)
 		snap := d.liveRate.snapshot()
@@ -403,9 +406,11 @@ func (d *Devices) liveRateRoutes(mux *http.ServeMux) {
 	})
 }
 
-// liveRateViews lists the configured machines in report order, optionally just one.
+// liveRateViews lists the canonical fleet machines in report order, optionally
+// just one. machinesNow (not cfgMachines) drops UID-absorbed duplicate entries
+// and includes derived physical machines, matching the other machine routes.
 func (d *Devices) liveRateViews(only string) []liveMachineView {
-	machines := d.cfgMachines()
+	machines := d.machinesNow()
 	views := make([]liveMachineView, 0, len(machines))
 	for _, m := range machines {
 		if only != "" && m.cfg.ID != only {

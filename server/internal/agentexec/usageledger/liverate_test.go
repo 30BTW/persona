@@ -255,6 +255,37 @@ func TestMeterLiveDedupForkAndMore(t *testing.T) {
 	}
 }
 
+func TestMeterLiveTimestamplessMoreAttributedToRequest(t *testing.T) {
+	now := liveBase
+	m := NewMeter()
+	m.Live = NewLiveRate()
+	cutoff := now.Add(-26 * time.Hour)
+	uf := &File{}
+
+	var req tokenuse.Record
+	req.TimeNanos = liveNanos(now.Unix() - 4)
+	req.Agent, req.Session, req.Model, req.Key = "claude", "sess", "claude-opus", "k1"
+	req.Tokens.Output = 10
+	m.Add(uf, req, cutoff)
+
+	// A later More chunk that carries no timestamp (TimeNanos == 0) must still
+	// land in the request's live bucket rather than be dropped as time zero.
+	var more tokenuse.Record
+	more.More = true
+	more.Agent, more.Session, more.Model, more.Key = "claude", "sess", "claude-opus", "k1"
+	more.Tokens.Output = 7
+	m.Add(uf, more, cutoff)
+
+	frame := m.Live.Drain(now)
+	if frame == nil || len(frame.Buckets) != 1 {
+		t.Fatalf("want one full bucket, got %+v", frame)
+	}
+	b := frame.Buckets[0]
+	if b.Start != now.Unix()-5 || b.Out != 17 || b.Req != 1 {
+		t.Fatalf("timestamp-less More lost or mis-bucketed: %+v", b)
+	}
+}
+
 func TestLiveRateConcurrentRace(t *testing.T) {
 	now := liveBase
 	l := NewLiveRate()

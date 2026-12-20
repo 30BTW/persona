@@ -38,10 +38,13 @@ type fileState struct {
 	Off     int64
 	Parser  tokenuse.Parser
 	// Skip marks the latest non-More request as not counted; At/AtSession name
-	// its bucket so its More records add to the same request.
+	// its bucket so its More records add to the same request. AtNanos is the
+	// counted request's Unix nanos, used when a later More chunk omits its own
+	// timestamp (tokenuse.Record.TimeNanos is 0 then).
 	Skip      bool
 	At        Key
 	AtSession string
+	AtNanos   int64
 	Zst       LiveStamp
 }
 
@@ -221,7 +224,11 @@ func (m *Meter) ScanZst(f Path, cutoff time.Time) {
 func (m *Meter) Add(uf *File, r tokenuse.Record, cutoff time.Time) {
 	if r.More {
 		if !uf.Skip {
-			m.AddTo(uf.At, uf.AtSession, r.Tokens, false, r.TimeNanos)
+			whenNanos := r.TimeNanos
+			if whenNanos <= 0 {
+				whenNanos = uf.AtNanos // a timestamp-less More chunk belongs to its request's bucket
+			}
+			m.AddTo(uf.At, uf.AtSession, r.Tokens, false, whenNanos)
 		}
 		return
 	}
@@ -261,6 +268,7 @@ func (m *Meter) Add(uf *File, r tokenuse.Record, cutoff time.Time) {
 	}
 	uf.Skip, uf.At = false, Key{Minute: minute, Model: model, Launcher: launcher, Agent: r.Agent, Dir: uf.Dir}
 	uf.AtSession = session
+	uf.AtNanos = r.TimeNanos
 	m.AddTo(uf.At, session, r.Tokens, true, r.TimeNanos)
 }
 
