@@ -21,8 +21,13 @@ import (
 // it on one named pipe for the whole user session, \\.\pipe\codex-ipc, not on a socket in its Codex home. The frames
 // and the methods are the macOS ones.
 
-// codexDesktopPipe is the App's bus. A variable for tests: none of them may reach the user's App.
+// codexDesktopPipe is the App's bus default. A variable for tests: none of them may reach the user's App.
 var codexDesktopPipe = `\\.\pipe\codex-ipc`
+
+// CodexPipeName resolves the bus name at call time. The node bridge installs a
+// closure over its own test-redirectable pipe variable so the engine dial path
+// cannot keep using the default name after a test points the node seam at a fake bus.
+var CodexPipeName = func() string { return codexDesktopPipe }
 
 // Recent builds expose the native thread queue without the legacy follower pipe.
 // A queue can accept a message, but cannot interrupt a turn on the follower bus.
@@ -31,7 +36,7 @@ func CodexDesktopAvailable(home string) bool {
 }
 
 func CodexDesktopBusAvailable(home string) bool {
-	return home != "" && CodexPipeUp(codexDesktopPipe) && codexGlobalStateExists(home)
+	return home != "" && CodexPipeUp(CodexPipeName()) && codexGlobalStateExists(home)
 }
 
 func runningCodexDesktopCLI(home string) string {
@@ -70,7 +75,7 @@ var codexPipeSeen PipeProbe
 var CodexPipeUp = codexPipeSeen.Up
 
 func dialCodexDesktopBus(ctx context.Context, _ string) (net.Conn, error) {
-	return winio.DialPipeContext(ctx, codexDesktopPipe)
+	return winio.DialPipeContext(ctx, CodexPipeName())
 }
 
 // OpenCodexThread asks the App to open a thread (it comes to the front, showing it). A variable for tests.

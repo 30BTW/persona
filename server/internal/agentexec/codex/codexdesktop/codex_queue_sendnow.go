@@ -578,7 +578,15 @@ func codexDesktopDeliveryError(ctx context.Context, err error) error {
 
 var (
 	codexHistoryLastTurnsCache = NewLastTurnCache()
-	codexHistoryLastTurnsQuery = QuerySQLite
+	// Resolve QuerySQLite at call time: the node bridge installs it from its
+	// init, and a package-level copy taken here would capture the nil default
+	// forever and panic on the first cache miss.
+	codexHistoryLastTurnsQuery = func(ctx context.Context, db, q string, into any) error {
+		if QuerySQLite == nil {
+			return errSeamNotWired
+		}
+		return QuerySQLite(ctx, db, q, into)
+	}
 )
 
 func CodexHistoryLastTurnsIn(home string, pass *CodexListPass) map[string]string {

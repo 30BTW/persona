@@ -401,7 +401,13 @@ const withdrawnKeep = 20 * time.Minute
 var codexNativeQueueCache = &NativeQueueCache{}
 
 // CodexNativeQueueQuery is indirected so tests can verify cache hits without spawning sqlite3.
-var CodexNativeQueueQuery = QuerySQLite
+// It resolves QuerySQLite at call time rather than copying the nil package default at init.
+var CodexNativeQueueQuery = func(ctx context.Context, db, q string, into any) error {
+	if QuerySQLite == nil {
+		return errSeamNotWired
+	}
+	return QuerySQLite(ctx, db, q, into)
+}
 
 // CodexQueueWithdrawLooks controls transcript re-checks after a tracked queued item disappears
 // from Codex's native queue before declaring it withdrawn (#32509). Tests may shorten this.
