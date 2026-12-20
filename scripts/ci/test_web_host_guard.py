@@ -24,7 +24,7 @@ SHELL_CHAT_FILES = frozenset({
     "ForwardHost.tsx", "ReplyBar.tsx", "Composer.tsx", "ComposerPanel.tsx", "ComposerPinnedTool.tsx",
     "CollapsibleComposer.tsx", "AgentStatusLine.tsx", "RefinedAgentStatusLine.tsx", "RunningStatusBar.tsx",
     "StoppedAgentLine.tsx", "ReadOnlyAgentLine.tsx", "ContextRestartNotice.tsx", "QueueStrip.tsx", "QueuePanel.tsx",
-    "ChatView.tsx", "ConversationFrame.tsx", "ChatHeaderActions.tsx", "LeaderTimelineBar.tsx", "Messages.tsx",
+    "ChatView.tsx", "ConversationFrame.tsx", "ChatHeaderActions.tsx", "Messages.tsx",
     "MessageStream.tsx", "message-action-model.ts", "message-display-mode.ts", "SelectionMenu.tsx", "Picking.tsx",
     "share-image.ts", "ExportDialog.tsx", "ExportImage.tsx", "MessageActions.tsx",
 })
@@ -436,23 +436,33 @@ class WebHostTests(unittest.TestCase):
 
     def test_display_projection_cannot_be_replaced_with_an_unconditional_mode(self):
         for path, old, new in (
-            # The unified fold decision must stay derived from the hub policy, not hard-coded.
+            # The unified fold decision must stay derived from the hub policy plus the session full-log
+            # override, not hard-coded. Replace the whole initializer so it becomes a literal/constant.
             (chat_path("message-display-mode.ts"),
-             "assistantInfo ? foldsBackgroundRounds(sid, assistantInfo) : isMain", "true"),
+             "const foldBackground = !fullLog && (assistantInfo ? foldsBackgroundRounds(sid, assistantInfo) : isMain);",
+             "const foldBackground = true;"),
             # `undefined`/`void 0` disable folding just as surely as `false`; they are constants too.
             (chat_path("message-display-mode.ts"),
-             "assistantInfo ? foldsBackgroundRounds(sid, assistantInfo) : isMain", "undefined"),
+             "const foldBackground = !fullLog && (assistantInfo ? foldsBackgroundRounds(sid, assistantInfo) : isMain);",
+             "const foldBackground = undefined;"),
             (chat_path("message-display-mode.ts"),
-             "assistantInfo ? foldsBackgroundRounds(sid, assistantInfo) : isMain", "void 0"),
+             "const foldBackground = !fullLog && (assistantInfo ? foldsBackgroundRounds(sid, assistantInfo) : isMain);",
+             "const foldBackground = void 0;"),
             (chat_path("message-display-mode.ts"), 'placements.visibility[id] === "pinned"', "true"),
-            (chat_path("ChatView.tsx"), "main: isMain, leaderTimelineMode,", 'main: isMain, leaderTimelineMode: "full",'),
+            # The chat lines projection keeps receiving the derived main flag; pinning it to a literal is a bypass.
+            (chat_path("ChatView.tsx"),
+             "background: foldBackground, main: isMain, fullLog,",
+             "background: foldBackground, main: true, fullLog,"),
             (CHAT + "SegmentView.tsx", "useMessageProcessBlocks()", "DEFAULT_MESSAGE_PROCESS_BLOCKS"),
             (chat_path("MessageActions.tsx"), "showsTurnUsage(footerPlacements)", "true"),
             (SHELL_CHAT + "ReplyBar.tsx", "showsTurnUsage(placements)", "override || showsTurnUsage(placements)"),
-            (chat_path("LeaderTimelineBar.tsx"), "</Button>", "</Button><Button onClick={expand}>Extra</Button>"),
-            ("web/src/lib/turns.ts", "mainFullFold || leaderFold", "true"),
-            ("web/src/lib/turns.ts", "mainFullFold || leaderFold", "undefined"),
-            ("web/src/lib/turns.ts", "mainFullFold || leaderFold", "!true"),
+            ("web/src/lib/turns.ts",
+             "fullFold: !fullLog && (mainFullFold || directionFold)", "fullFold: true"),
+            # `undefined`/`void 0` and a negated constant are constants too; the derived expression is required.
+            ("web/src/lib/turns.ts",
+             "fullFold: !fullLog && (mainFullFold || directionFold)", "fullFold: undefined"),
+            ("web/src/lib/turns.ts",
+             "fullFold: !fullLog && (mainFullFold || directionFold)", "fullFold: !true"),
         ):
             with self.subTest(path=path, old=old):
                 source = (ROOT / path).read_text(encoding="utf-8")
@@ -461,85 +471,71 @@ class WebHostTests(unittest.TestCase):
 
     def test_fold_convergence_can_retire_legacy_switches_and_timeline_bar(self):
         # Phase 3B (#35466): the heterogeneous leader/relay switches and the top timeline bar retire
-        # into the single derived foldBackground model. The upgraded guard must accept that removal
-        # while the core fold decision stays derived. This mirrors the merge-base guard that will
-        # validate the Phase 3B PR once this prep PR is on main.
+        # into the single derived foldBackground/fullFold model. The guard must accept that vocabulary
+        # removal (retired options are base-only identities) while still rejecting a hard-coded fold.
+        # Fixtures are self-contained so the test no longer depends on the deleted LeaderTimelineBar.
         model = chat_path("message-display-mode.ts")
-        view = chat_path("ChatView.tsx")
         turns = "web/src/lib/turns.ts"
-        reader = CHAT + "ReadOnlyChatView.tsx"
-        bar = chat_path("LeaderTimelineBar.tsx")
-        sources = {p: (ROOT / p).read_text(encoding="utf-8") for p in (model, view, turns, reader, bar)}
-
-        def edit(path, old, new):
-            self.assertIn(old, sources[path], path)
-            sources[path] = sources[path].replace(old, new, 1)
-
-        edit(model,
-             '''export function projectMessageDisplayMode(
-  { chrome, assistantInfo, sid, isMain, isDirectionLeader, notFound }: ConversationDisplay, preferredFullLog: boolean,
+        old_model = '''
+export function projectMessageDisplayMode(
+  { chrome, assistantInfo, sid, isMain, isDirectionLeader, notFound }, preferredFullLog,
 ) {
-  // Before the hub replies, the cached main conversation already folds background rounds.
   const foldBackground = assistantInfo ? foldsBackgroundRounds(sid, assistantInfo) : isMain;
-  const foldRoutineRelayReplies = isMain && sid === assistantInfo?.main && assistantInfo.fold_routine_relay_replies;
-  // Hiding the switcher in Labs keeps an opted-in timeline focused without changing its saved choice.
+  const foldRoutineRelayReplies = isMain && assistantInfo.fold_routine_relay_replies;
   const hidden = assistantInfo?.hide_leader_view_bar === true;
   const leaderTimelineMode = resolveLeaderTimelineMode({
-    enabled: chrome.showLeaderTimeline, isDirectionLeader,
-    preferredFullLog: preferredFullLog && !hidden,
+    enabled: chrome.showLeaderTimeline, isDirectionLeader, preferredFullLog: preferredFullLog && !hidden,
   });
   const leaderControls = leaderTimelineMode !== "legacy" && foldBackground && !notFound && !hidden
     ? leaderTimelineMode : undefined;
   return { foldBackground, foldRoutineRelayReplies, leaderTimelineMode, leaderControls };
-}''',
-             '''export function projectMessageDisplayMode(
-  { assistantInfo, sid, isMain }: ConversationDisplay,
-) {
-  // Before the hub replies, the cached main conversation already folds background rounds.
-  const foldBackground = assistantInfo ? foldsBackgroundRounds(sid, assistantInfo) : isMain;
+}
+export function useMessageDisplayMode(conversation, fullLog) {
+  return projectMessageDisplayMode(conversation, fullLog);
+}
+'''
+        new_model = '''
+export function projectMessageDisplayMode({ assistantInfo, sid, isMain }, fullLog) {
+  const foldBackground = !fullLog && (assistantInfo ? foldsBackgroundRounds(sid, assistantInfo) : isMain);
   return { foldBackground };
-}''')
-        edit(model,
-             '''  const { foldBackground, foldRoutineRelayReplies, leaderTimelineMode, leaderControls } =
-    projectMessageDisplayMode(conversation, leaderPreferredFullLog);''',
-             '''  const { foldBackground } = projectMessageDisplayMode(conversation);''')
-        edit(model,
-             "  return { foldBackground, foldRoutineRelayReplies, leaderTimelineMode, leaderView };",
-             "  return { foldBackground, leaderView };")
-
-        edit(view,
-             '''  const { foldBackground, foldRoutineRelayReplies, leaderTimelineMode, leaderView } = useMessageDisplayMode(sessionKey, {
-    chrome: chromePlacements, assistantInfo, sid, isMain, isDirectionLeader, notFound,
-  });''',
-             '''  const { foldBackground, leaderView } = useMessageDisplayMode(sessionKey, {
-    assistantInfo, sid, isMain,
-  });''')
-        edit(view,
-             "background: foldBackground, main: isMain, leaderTimelineMode,\n"
-             "      collaborationRoles, foldRoutineRelayReplies, pushGrading,",
-             "background: foldBackground, main: isMain,\n      collaborationRoles, pushGrading,")
-
-        edit(turns,
-             '''function projectTurnDisplay(opts: ChatLinesOptions) {
+}
+export function useMessageDisplayMode(conversation, fullLog) {
+  return projectMessageDisplayMode(conversation, fullLog);
+}
+'''
+        old_turns = '''
+function foldsMainChatBackground(o) { return false; }
+function foldsLeaderChatBackground(o) { return false; }
+function projectTurnDisplay(opts) {
   const background = opts.background === true;
   const leaderMode = opts.main ? "legacy" : opts.leaderTimelineMode ?? "legacy";
-  // Full-caliber background folding (lib/main-chat-fold.ts, #7711): the main chat with both switches on, or a
-  // direction leader conversation in Focused view, folds every category that module names.
   const mainFullFold = foldsMainChatBackground({ isMain: opts.main, foldBackground: background, pushGrading: opts.pushGrading });
   const leaderFold = foldsLeaderChatBackground({ mode: leaderMode, foldBackground: background });
   return { background, leaderMode, leaderFold, fullFold: mainFullFold || leaderFold };
-}''',
-             '''function projectTurnDisplay(opts: ChatLinesOptions) {
+}
+'''
+        new_turns = '''
+function foldsMainChatBackground(o) { return false; }
+function projectTurnDisplay(opts) {
   const background = opts.background === true;
-  const fullFold = foldsMainChatBackground({ isMain: opts.main, foldBackground: background, pushGrading: opts.pushGrading });
-  return { background, fullFold };
-}''')
-
-        before = {p: (ROOT / p).read_text(encoding="utf-8") for p in (model, view, turns, reader, bar)}
-        # The bar host is retired and deleted; its button entries are base-only removals, which the
-        # directional ratchet does not fail (the slots retirement ledger carries the slot key).
-        after = {p: sources[p] for p in (model, view, turns, reader)}
-        self.assertFalse(self.page_diff(before, after))
+  const fullLog = opts.fullLog === true;
+  const mainFullFold = foldsMainChatBackground({ isMain: opts.main, foldBackground: background, pushGrading: opts.pushGrading });
+  const directionFold = background && opts.main !== true;
+  const leaderFold = !fullLog && directionFold;
+  return { background, fullLog, leaderFold, fullFold: !fullLog && (mainFullFold || directionFold) };
+}
+'''
+        # Retiring the dual-track vocabulary and the bar is accepted: the derived token survives.
+        self.assertFalse(self.page_diff({model: old_model, turns: old_turns},
+                                        {model: new_model, turns: new_turns}))
+        # But hard-coding the converged fold is a regression the guard still catches.
+        literal_model = new_model.replace(
+            "const foldBackground = !fullLog && (assistantInfo ? foldsBackgroundRounds(sid, assistantInfo) : isMain);",
+            "const foldBackground = true;")
+        self.assertTrue(self.page_diff({model: new_model}, {model: literal_model}))
+        literal_turns = new_turns.replace(
+            "fullFold: !fullLog && (mainFullFold || directionFold)", "fullFold: true")
+        self.assertTrue(self.page_diff({turns: new_turns}, {turns: literal_turns}))
 
     def test_display_projection_rejects_bypass_override_and_dropped_fold_return(self):
         model = chat_path("message-display-mode.ts")
@@ -548,45 +544,41 @@ class WebHostTests(unittest.TestCase):
         view_source = (ROOT / view).read_text(encoding="utf-8")
 
         # Removing the ChatView projection call and hard-coding the fold is a bypass.
-        bypass = view_source.replace(
-            '''  const { foldBackground, foldRoutineRelayReplies, leaderTimelineMode, leaderView } = useMessageDisplayMode(sessionKey, {
-    chrome: chromePlacements, assistantInfo, sid, isMain, isDirectionLeader, notFound,
-  });''',
-            "  const foldBackground = true;\n  const leaderView = undefined;", 1)
+        direct_call = "  const { foldBackground } = useMessageDisplayMode({ assistantInfo, sid, isMain }, fullLog);"
+        bypass = view_source.replace(direct_call, "  const foldBackground = true;", 1)
         self.assertNotEqual(bypass, view_source)
         self.assertTrue(self.page_diff({view: view_source}, {view: bypass}))
 
         # Retaining the call behind a logical override is still a bypass.
         override = view_source.replace(
-            '''  const { foldBackground, foldRoutineRelayReplies, leaderTimelineMode, leaderView } = useMessageDisplayMode(sessionKey, {
-    chrome: chromePlacements, assistantInfo, sid, isMain, isDirectionLeader, notFound,
-  });''',
-            '''  const { foldBackground, foldRoutineRelayReplies, leaderTimelineMode, leaderView } = (override ?? useMessageDisplayMode(sessionKey, {
-    chrome: chromePlacements, assistantInfo, sid, isMain, isDirectionLeader, notFound,
-  }));''', 1)
+            direct_call,
+            "  const { foldBackground } = (override ?? useMessageDisplayMode({ assistantInfo, sid, isMain }, fullLog));", 1)
         self.assertNotEqual(override, view_source)
         self.assertTrue(self.page_diff({view: view_source}, {view: override}))
 
         # The projector must keep exposing foldBackground in its return.
-        dropped_return = model_source.replace(
-            "return { foldBackground, foldRoutineRelayReplies, leaderTimelineMode, leaderControls };",
-            "return { foldRoutineRelayReplies, leaderTimelineMode, leaderControls };", 1)
+        dropped_return = model_source.replace("  return { foldBackground };", "  return {};", 1)
         self.assertNotEqual(dropped_return, model_source)
         self.assertTrue(self.page_diff({model: model_source}, {model: dropped_return}))
 
     def test_retained_chat_options_cannot_be_dropped_but_retired_ones_can(self):
         view = chat_path("ChatView.tsx")
         source = (ROOT / view).read_text(encoding="utf-8")
-        first = "background: foldBackground, main: isMain, leaderTimelineMode,"
-        second = "collaborationRoles, foldRoutineRelayReplies, pushGrading,"
+        # Phase 3B (#35466): the projection call keeps the retained background/main/pushGrading inputs and adds the
+        # session fullLog override plus the #24004 detach flag; the retired leaderTimelineMode/foldRoutineRelayReplies
+        # options are gone from the real call.
+        first = "background: foldBackground, main: isMain, fullLog,"
+        second = "collaborationRoles, detachBackground, pushGrading,"
         self.assertIn(first, source)
         self.assertIn(second, source)
+        self.assertNotIn("leaderTimelineMode", source)
+        self.assertNotIn("foldRoutineRelayReplies", source)
 
         # Dropping any retained fold input silently disables folding: each loses its presence filter.
         for label, old, new in (
-            ("background", first, "main: isMain, leaderTimelineMode,"),
-            ("main", first, "background: foldBackground, leaderTimelineMode,"),
-            ("pushGrading", second, "collaborationRoles, foldRoutineRelayReplies,"),
+            ("background", first, "main: isMain, fullLog,"),
+            ("main", first, "background: foldBackground, fullLog,"),
+            ("pushGrading", second, "collaborationRoles, detachBackground,"),
         ):
             with self.subTest(dropped=label):
                 edited = source.replace(old, new, 1)
@@ -595,12 +587,6 @@ class WebHostTests(unittest.TestCase):
                 self.assertTrue(diff, f"removing {label} must fail the guard")
                 # Lost-filter failures surface as (path, filter) Counter keys; entries failures as strings.
                 self.assertIn("chat-option:" + label, " ".join(str(item) for item in diff))
-
-        # The two legacy options the convergence retires stay removal-tolerant (the Phase 3B edit).
-        retired = source.replace(first, "background: foldBackground, main: isMain,", 1)
-        retired = retired.replace(second, "collaborationRoles, pushGrading,", 1)
-        self.assertNotEqual(retired, source)
-        self.assertFalse(self.page_diff({view: source}, {view: retired}))
 
         # A derived complement of a reference is still a derived fold decision, not a hard-coded one.
         model = chat_path("message-display-mode.ts")
@@ -644,20 +630,46 @@ class WebHostTests(unittest.TestCase):
                 self.assertIn(old, source)
                 self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new, 1)}))
 
+    def _hidden_banner_fixture(self):
+        # Build a chrome/registry pair that advertises one synthetic hidden-default passive banner.
+        # The retired LeaderTimelineBar was the last real hidden chrome entry; the guard rule is generic,
+        # so exercise it with a fixture rather than resurrecting the deleted leaf (#35466).
+        chrome_p, web_p = guard.CHROME, guard.parity.WEB
+        chrome = (ROOT / chrome_p).read_text(encoding="utf-8")
+        web = (ROOT / web_p).read_text(encoding="utf-8")
+        chrome = chrome.replace(
+            'export const CONVERSATION_QUEUE_STRIP = "core/conversation.queue-strip" satisfies Banner["id"];',
+            'export const CONVERSATION_QUEUE_STRIP = "core/conversation.queue-strip" satisfies Banner["id"];\n'
+            'export const CONVERSATION_DEMO_BANNER = "core/conversation.demo-banner" satisfies Banner["id"];')
+        chrome = chrome.replace(
+            '[CONVERSATION_QUEUE_STRIP]: { defaultVisibility: "pinned" as UIPlacementVisibility },',
+            '[CONVERSATION_QUEUE_STRIP]: { defaultVisibility: "pinned" as UIPlacementVisibility },\n'
+            '    [CONVERSATION_DEMO_BANNER]: { defaultVisibility: "hidden" as UIPlacementVisibility },')
+        chrome = chrome.replace("  showQueueStrip: boolean;",
+                                "  showQueueStrip: boolean;\n  showDemoBanner: boolean;")
+        chrome = chrome.replace("  showQueueStrip: true,\n}",
+                              "  showQueueStrip: true,\n  showDemoBanner: false,\n}")
+        chrome = chrome.replace("    showQueueStrip: shown(CONVERSATION_QUEUE_STRIP),",
+                                "    showQueueStrip: shown(CONVERSATION_QUEUE_STRIP),\n"
+                                "    showDemoBanner: shown(CONVERSATION_DEMO_BANNER),")
+        web = web.replace('      "core/conversation.queue-strip",\n    ),',
+                          '      "core/conversation.queue-strip",\n      "core/conversation.demo-banner",\n    ),')
+        return {chrome_p: chrome, web_p: web}
+
     def test_banner_registration_needs_the_registry_and_both_hidden_defaults(self):
-        files = {path: (ROOT / path).read_text(encoding="utf-8") for path in (guard.CHROME, guard.parity.WEB)}
-        entry = "core/conversation.leader-timeline"
-        self.assertEqual(guard.banner_placements(lambda paths: files, self.parse).get("showLeaderTimeline"),
-                         (entry, "CONVERSATION_LEADER_TIMELINE"))
+        files = self._hidden_banner_fixture()
+        entry = "core/conversation.demo-banner"
+        self.assertEqual(guard.banner_placements(lambda paths: files, self.parse).get("showDemoBanner"),
+                         (entry, "CONVERSATION_DEMO_BANNER"))
         for path, old, new in (
             (guard.parity.WEB, entry, "core/conversation.other"),
-            (guard.CHROME, "showLeaderTimeline: false", "showLeaderTimeline: true"),
+            (guard.CHROME, "showDemoBanner: false,", "showDemoBanner: true,"),
             (guard.CHROME, 'defaultVisibility: "hidden"', 'defaultVisibility: "pinned"'),
-            (guard.CHROME, "shown(CONVERSATION_LEADER_TIMELINE)", "shown(CONVERSATION_GOAL_BAR)"),
+            (guard.CHROME, "shown(CONVERSATION_DEMO_BANNER)", "shown(CONVERSATION_GOAL_BAR)"),
         ):
             with self.subTest(old=old):
                 changed = {**files, path: files[path].replace(old, new)}
-                self.assertNotIn("showLeaderTimeline", guard.banner_placements(lambda paths: changed, self.parse))
+                self.assertNotIn("showDemoBanner", guard.banner_placements(lambda paths: changed, self.parse))
 
     def test_banner_slots_count_passive_strips_and_keep_the_transcript_separate(self):
         frame = chat_path("ConversationFrame.tsx")
@@ -666,7 +678,7 @@ class WebHostTests(unittest.TestCase):
             with self.subTest(replacement=replacement):
                 changed = source.replace("{children}", "{children}" + replacement)
                 self.assertIn("conversation-banners", str(self.page_diff({frame: source}, {frame: changed})))
-        for removed in ("leaderView && ", "(embedded || !leaderView.barHidden) && ", "chromePlacements.showRelationBar && "):
+        for removed in ("derivedNav && ", "!embedded && ", "chromePlacements.showRelationBar && "):
             with self.subTest(removed=removed):
                 self.assertTrue(self.page_diff({frame: source}, {frame: source.replace(removed, "")}))
         page = header() + 'const page = <div><Header />%s<div data-chat-pane>%s</div></div>'
@@ -702,7 +714,9 @@ class WebHostTests(unittest.TestCase):
         catalog = slots.local()
         owners = guard.discovery.Ownership("")
         source = (ROOT / path).read_text(encoding="utf-8")
-        start = source.index("{shown(chromeLeaderTimeline) &&")
+        # The leader-timeline chip retired with its bar (#35466); queue-strip is the same registered
+        # passive chrome preview shape, so the workbench scene guard is exercised on a live chip.
+        start = source.index("{shown(chromeQueueStrip) &&")
         end = source.index("</button>", start) + len("</button>")
         end = source.index(")}", end) + 2
         choice = source[start:end]
@@ -716,12 +730,12 @@ class WebHostTests(unittest.TestCase):
 
         before = source.replace(choice, "")
         self.assertEqual(compare(before, source), [])
-        self.assertTrue(compare(before, source, registry.replace("core/conversation.leader-timeline", "unknown")))
+        self.assertTrue(compare(before, source, registry.replace("core/conversation.queue-strip", "unknown")))
         self.assertTrue(compare(source, source.replace(choice, choice * 2)))
-        for edit in (choice.replace("pickItem(", "launch("), choice.replace("shown(chromeLeaderTimeline)", "true"),
-                     choice.replace("shown(chromeLeaderTimeline)", "shown(chromeGoalBar)"),
+        for edit in (choice.replace("pickItem(", "launch("), choice.replace("shown(chromeQueueStrip)", "true"),
+                     choice.replace("shown(chromeQueueStrip)", "shown(chromeGoalBar)"),
                      choice.replace('type="button"', 'type="button" onMouseDown={launch}'),
-                     choice.replace('chrome", "core/conversation.leader-timeline', 'chrome", "other'),
+                     choice.replace('chrome", "core/conversation.queue-strip', 'chrome", "other'),
                      choice + "<button onClick={publish} />"):
             with self.subTest(edit=edit[:90]):
                 self.assertTrue(compare(before, source.replace(choice, edit)))

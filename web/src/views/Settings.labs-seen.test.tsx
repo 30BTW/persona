@@ -118,7 +118,7 @@ describe("the Labs read receipt", () => {
 
     await act(async () => labs().click());
     const newOnEntry = ["assistant-timeline-highlights", "assistant-agents-highlights", "assistant-collaboration-workspace",
-      "focused_directions", "task_detail_tabs", "rpg_role_icons", "assistant-main-context-menu", "hide-leader-view-bar", "todo-detail-layout", "terminal", TERMINAL_LOCAL_OUTPUT_LABS_ID, "sidebar-keep-place", "code-projects", "verify-drawer", "review-report"];
+      "focused_directions", "task_detail_tabs", "rpg_role_icons", "assistant-main-context-menu", "todo-detail-layout", "terminal", TERMINAL_LOCAL_OUTPUT_LABS_ID, "sidebar-keep-place", "code-projects", "verify-drawer", "review-report"];
     await vi.waitFor(() => expect(newCards().sort()).toEqual([...newOnEntry].sort()));
     await expectNoSettingsIndicator();
     expect(labs().getAttribute("aria-label")).toBeNull();
