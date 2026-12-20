@@ -373,7 +373,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	if err != nil {
 		return fmt.Errorf("writer lease: %w", err)
 	}
-	stopWriterLease := startWriterLeaseRenewal(ctx, database, writerLease, defaultWriterLeaseTTL, stop, logf)
+	stopWriterLease, leaseFence := startWriterLeaseRenewal(ctx, database, writerLease, defaultWriterLeaseTTL, stop, logf)
 	defer func() {
 		stopWriterLease()
 		releaseManagerWriterLease(database, writerLease, logf)
@@ -555,6 +555,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	}
 	svc.running.Store(&ctx)
 	svc.setWriterLeaseLostHandler(stop)
+	svc.writerLease.SetFence(leaseFence) // its sends stop when the lease is no longer certainly its own
 	// When the north star's recording began (northstar/north_star.go).
 	go svc.northStar().RecordingStarted(ctx)
 	if o.Ready != nil {

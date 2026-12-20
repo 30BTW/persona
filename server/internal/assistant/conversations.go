@@ -1102,6 +1102,11 @@ func (msg relayMsg) source() *proto.MessageSource {
 
 // sendRelay performs the assistant.send RPC for a relayed message without marking supervision delivery complete.
 func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMsg) (superviseRoundReply, bool, error) {
+	ctx, unfence := s.writerLease.Bind(ctx) // through the node call: it ends when the lease is no longer surely ours
+	defer unfence()
+	if err := context.Cause(ctx); errors.Is(err, db.ErrWriterLeaseLost) {
+		return superviseRoundReply{}, false, beforeNodeWrite(DeviceAssistantSend, err) // the next manager sends what is still queued
+	}
 	if !supervisionRelayAllowed(s.supervisionMode(ctx), msg) {
 		return superviseRoundReply{}, false, errSupervisionSuppressed // the last look before the send: a timer or a drain that was already running
 	}
