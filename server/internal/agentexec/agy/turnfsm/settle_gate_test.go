@@ -189,3 +189,56 @@ func TestSettleGate_MatchesProductionPredicate(t *testing.T) {
 		}
 	})
 }
+
+// TestSettleGate_TrimsStreamingTextBeforeEmpty mirrors the .trim() in
+// turn-lifecycle.ts:201 (selectForegroundCompletion) and turn-machine.ts:242
+// (evaluateForegroundSettle): a whitespace-only stream is empty for the grace
+// fast path, so neither gate may treat it as a due stream.
+func TestSettleGate_TrimsStreamingTextBeforeEmpty(t *testing.T) {
+	// Silence 10s is past the 5s grace window but below the 30s quiet window,
+	// with no latest-ended marker: only the grace stream path could make it due.
+	ev := SettleEvidence{
+		now: 10_000, quietMs: 30_000, graceMs: 5_000,
+		hasBase: true, hasCompletedReply: true, stepAligned: true,
+		streamMatchesReply: true, nativeIdle: true,
+	}
+	blank := SettleLatch{foregroundAt: 0, streamingText: " \n\t\r "}
+	if d := SelectCompletion(blank, ev); d.Reason() != SettleNotDue {
+		t.Fatalf("selector whitespace stream reason=%q, want not_due", d.Reason())
+	}
+	if d := EvaluateCycle(blank, ev); d.Reason() != SettleNotDue {
+		t.Fatalf("cycle whitespace stream reason=%q, want not_due", d.Reason())
+	}
+
+	// Control: surrounding whitespace around real text is still a non-empty
+	// trimmed stream, so the grace path opens and the decision moves past the
+	// timing gate (here it reaches the stream/background evidence checks).
+	real := SettleLatch{foregroundAt: 0, streamingText: "  partial  "}
+	if d := SelectCompletion(real, ev); d.Reason() == SettleNotDue {
+		t.Fatalf("trimmed real stream must open the grace path, got not_due")
+	}
+	if d := EvaluateCycle(real, ev); d.Reason() == SettleNotDue {
+		t.Fatalf("cycle trimmed real stream must open the grace path, got not_due")
+	}
+}
+
+// TestSettleGate_CycleNamesReplyUnaligned pins the one vocabulary split between
+// the two TS gates: the selector rejects the cursor miss as step_unaligned
+// (turn-lifecycle.ts:231), while the cycle gate rejects the same alignment miss
+// as reply_unaligned (turn-machine.ts:252).
+func TestSettleGate_CycleNamesReplyUnaligned(t *testing.T) {
+	latch := SettleLatch{foregroundAt: 0, hasLatestEnded: true, latestEndedAt: 1_000}
+	ev := SettleEvidence{
+		now: 10_000, quietMs: 5_000, graceMs: 5_000,
+		hasBase: true, hasCompletedReply: true, stepAligned: false,
+	}
+	if d := SelectCompletion(latch, ev); d.Reason() != SettleStepUnaligned {
+		t.Fatalf("selector reason=%q, want step_unaligned", d.Reason())
+	}
+	if d := EvaluateCycle(latch, ev); d.Reason() != SettleReplyUnaligned {
+		t.Fatalf("cycle reason=%q, want reply_unaligned", d.Reason())
+	}
+	if got := SettleReplyUnaligned.String(); got != "reply_unaligned" {
+		t.Fatalf("SettleReplyUnaligned=%q, want reply_unaligned", got)
+	}
+}

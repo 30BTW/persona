@@ -1,5 +1,7 @@
 package turnfsm
 
+import "strings"
+
 // SettleReason is the closed set of foreground-settle rejection codes. The
 // values match the production selectForegroundCompletion / evaluateForegroundSettle
 // reason strings in integrations/antigravity/src/turn-lifecycle.ts and
@@ -18,13 +20,17 @@ var (
 	SettleNoCompletedReply  = SettleReason{v: "no_completed_reply"}
 	SettleForegroundWork    = SettleReason{v: "foreground_work_active"}
 	SettleStepUnaligned     = SettleReason{v: "step_unaligned"}
-	SettleStreamMismatch    = SettleReason{v: "stream_mismatch"}
-	SettleNoBGOrNativeIdle  = SettleReason{v: "no_bg_or_native_idle"}
-	SettleCancelled         = SettleReason{v: "cancelled"}
-	SettleFailed            = SettleReason{v: "failed"}
-	SettlePendingDetach     = SettleReason{v: "pending_detach"}
-	SettleCompaction        = SettleReason{v: "compaction"}
-	SettleAlreadySettled    = SettleReason{v: "already_settled"}
+	// SettleReplyUnaligned is the cycle-gate spelling of the same alignment
+	// miss: evaluateForegroundSettle rejects with reply_unaligned
+	// (turn-machine.ts), while the selector keeps step_unaligned.
+	SettleReplyUnaligned   = SettleReason{v: "reply_unaligned"}
+	SettleStreamMismatch   = SettleReason{v: "stream_mismatch"}
+	SettleNoBGOrNativeIdle = SettleReason{v: "no_bg_or_native_idle"}
+	SettleCancelled        = SettleReason{v: "cancelled"}
+	SettleFailed           = SettleReason{v: "failed"}
+	SettlePendingDetach    = SettleReason{v: "pending_detach"}
+	SettleCompaction       = SettleReason{v: "compaction"}
+	SettleAlreadySettled   = SettleReason{v: "already_settled"}
 )
 
 // SettleLatch is the normalized subset of the TypeScript SettleLatch /
@@ -164,7 +170,10 @@ func SelectCompletion(l SettleLatch, e SettleEvidence) SettleDecision {
 
 	silence := e.now - l.foregroundAt
 	latestEnded := l.hasLatestEnded
-	fastDue := l.streamingText != "" && silence >= e.graceMs
+	// Match turn-lifecycle.ts:201, which trims before testing the stream: a
+	// whitespace-only stream is not a fast-path stream.
+	stream := strings.TrimSpace(l.streamingText)
+	fastDue := stream != "" && silence >= e.graceMs
 	quietDue := e.forceAfter != 0 || (e.quietMs > 0 && silence >= e.quietMs)
 	if !latestEnded && !fastDue && !quietDue {
 		return SettleDecision{reason: SettleNotDue}
@@ -219,7 +228,9 @@ func EvaluateCycle(l SettleLatch, e SettleEvidence) SettleDecision {
 
 	silence := e.now - l.foregroundAt
 	quietDue := e.quietMs > 0 && silence >= e.quietMs
-	graceDue := e.graceMs > 0 && silence >= e.graceMs && l.streamingText != ""
+	// Match turn-machine.ts:242: the grace predicate trims the stream before
+	// testing it, so whitespace-only text does not open the fast path.
+	graceDue := e.graceMs > 0 && silence >= e.graceMs && strings.TrimSpace(l.streamingText) != ""
 	latestEnded := l.hasLatestEnded
 	forced := e.forceAfter != 0
 	if !latestEnded && !quietDue && !graceDue && !forced {
@@ -232,7 +243,9 @@ func EvaluateCycle(l SettleLatch, e SettleEvidence) SettleDecision {
 		return SettleDecision{reason: SettleNoCompletedReply}
 	}
 	if !e.stepAligned {
-		return SettleDecision{reason: SettleStepUnaligned}
+		// The cycle gate speaks the turn-machine.ts reply_alignment code; the
+		// selector above keeps step_unaligned for the transcript-step cursor.
+		return SettleDecision{reason: SettleReplyUnaligned}
 	}
 	if !quietDue && !latestEnded && !forced {
 		if !e.streamMatchesReply {

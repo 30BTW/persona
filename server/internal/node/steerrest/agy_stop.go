@@ -29,10 +29,23 @@ func agyStopEvidence(row proto.Session, turnActive bool) turnfsm.StopEvidence {
 		agyStopStatus(row.Status),
 		row.PendingInteractions > 0,
 		turnActive,
-		// Either positive background projection means the Working state is held
-		// by background work rather than a live foreground step (#32423).
-		row.BackgroundWorking || row.BackgroundWaiting,
+		agyBackgroundHeld(row),
 	)
+}
+
+// agyBackgroundHeld reports whether the Working state is held by background
+// work rather than a live foreground step (#32423).
+//
+// BackgroundWorking/BackgroundWaiting are Hub-side projections
+// (fleet_sessions.go): the Node registry stores the companion's raw
+// runtime.sessions row, where those flags are never populated for a Working
+// session (setAgyBackgroundWait only edits Done/Idle rows). The raw row does
+// carry the live Background task list, which is exactly the blocking evidence
+// the Hub derives BackgroundWorking from (todoruntime.BackgroundRunning ->
+// Session.BlockingBackground). Counting it here makes the allow cell reachable
+// on the real registry row instead of only on hand-built projection rows.
+func agyBackgroundHeld(row proto.Session) bool {
+	return row.BackgroundWorking || row.BackgroundWaiting || row.BlockingBackgroundCount() > 0
 }
 
 func agyStopStatus(s string) turnfsm.StopStatus {

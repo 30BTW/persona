@@ -39,6 +39,44 @@ func TestAgyStopAllow_BackgroundHeldWorking(t *testing.T) {
 			wantReason: "allow_stop_background",
 		},
 		{
+			// The real Node registry row: runtime.sessions carries the live
+			// Background task list but neither Hub projection flag is set.
+			name: "raw_working_with_live_background_task_allows",
+			row: proto.Session{
+				Status: proto.StatusWorking,
+				Background: []proto.BackgroundTask{{
+					ID: "task-1", Kind: proto.BackgroundTaskKindShell, Command: "make check",
+				}},
+			},
+			wantAllow:  true,
+			wantReason: "allow_stop_background",
+		},
+		{
+			name: "raw_working_background_task_with_turn_active_denies",
+			row: proto.Session{
+				Status: proto.StatusWorking,
+				Background: []proto.BackgroundTask{{
+					ID: "task-1", Kind: proto.BackgroundTaskKindShell, Command: "make check",
+				}},
+			},
+			turnActive: true,
+			wantAllow:  false,
+			wantReason: "busy_reason_turn",
+		},
+		{
+			// Daemons outlive the turn and are excluded from the blocking set;
+			// a Working row held only by a daemon stays ambiguous and fail-closed.
+			name: "raw_working_daemon_only_denies",
+			row: proto.Session{
+				Status: proto.StatusWorking,
+				Background: []proto.BackgroundTask{{
+					ID: "svc-1", Kind: proto.BackgroundTaskKindShell, Command: "serve", Daemon: true,
+				}},
+			},
+			wantAllow:  false,
+			wantReason: "busy_reason_turn",
+		},
+		{
 			name: "background_held_but_foreground_turn_active_denies",
 			row: proto.Session{
 				Status:            proto.StatusWorking,
