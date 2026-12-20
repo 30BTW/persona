@@ -78,6 +78,10 @@ func (s *importer) initialize(_ context.Context, in *ext.Init, host *ext.Hub) (m
 		return nil, err
 	}
 	s.recordDigestStart()
+	// Historical backfill is deliberately not started during extension
+	// initialization. It can occupy the shared model runner for many minutes
+	// and make a foreground assistant turn appear interrupted. The explicit
+	// backfill marker is retained for a dedicated background action only.
 	return nil, nil
 }
 

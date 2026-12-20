@@ -262,6 +262,26 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 	if e != nil || base != s.readerArchive() {
 		return nil, invalidPage()
 	}
+	// The official memory portal supplies a stable Session for every clip.
+	// Gateway records must be shown at that native session granularity. The
+	// five-minute episode split remains useful for device-only timelines and
+	// internal processing, but it made one official all-day record appear as
+	// several unrelated cards.
+	if s.cfg.Gateway {
+		// A state token issued before the native-session grouping may still
+		// contain the old five-minute segment key. Resolve it to the portal
+		// Session before replacing the groups, so an already-open page does not
+		// fail with a misleading "页面已变化" response.
+		if st.Key != "" {
+			for _, raw := range groups {
+				if raw.Key == st.Key && len(raw.Lines) > 0 && raw.Lines[0].Session != "" {
+					st.Key = raw.Lines[0].Session
+					break
+				}
+			}
+		}
+		groups = gatewaySessions(groups)
+	}
 	if st.Mode == "manage" && st.Key == "" {
 		v.Title = "时间线管理"
 		if s.cfg.Gateway {

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -306,8 +307,87 @@ func recordModelValidateIntegratedChapters(w []recordChapterWire, ids map[string
 		}
 	}
 	digest, err := recordModelV2Validate(recordChapterWireDigest{Title: "整份记录", Chapters: w}, original, source, ids, secrets, forbidden)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		return digest.Chapters, nil
 	}
-	return digest.Chapters, nil
+	// Whole-record model output is allowed to use chapter boundaries as hints.
+	// If a model overlaps or skips a boundary, deterministically realign those
+	// hints to the source partition while retaining only source IDs and
+	// privacy-safe, grounded text. The dedicated V2 chapter API remains strict.
+	return recordModelAlignIntegratedChapters(w, original, source, ids, secrets, forbidden)
+}
+
+func recordModelAlignIntegratedChapters(w []recordChapterWire, original []digestLine, source []recordModelPrepared, ids map[string]bool, secrets []string, forbidden map[string]bool) ([]recordChapter, error) {
+	if len(w) == 0 || len(w) > recordModelV2MaxChapters {
+		return nil, errRecordModelOutput
+	}
+	index := make(map[string]int, len(source))
+	for i, item := range source {
+		index[item.id] = i
+	}
+	starts := make([]int, len(w))
+	for i := range w {
+		starts[i] = -1
+		if p, ok := index[w[i].StartID]; ok && p >= 0 {
+			starts[i] = p
+		}
+	}
+	chapters := make([]recordChapter, 0, len(w))
+	next := 0
+	for i, item := range w {
+		start := next
+		if starts[i] > start {
+			// A forward start is safe only when it does not create a gap. Keep
+			// the current partition continuous and let the supplied end hint
+			// determine the extent.
+			start = next
+		}
+		end := -1
+		if p, ok := index[item.EndID]; ok && p >= start {
+			end = p
+		}
+		for j := i + 1; j < len(w); j++ {
+			if starts[j] > start {
+				candidate := starts[j] - 1
+				if end < start || candidate < end {
+					end = candidate
+				}
+				break
+			}
+		}
+		if i == len(w)-1 {
+			end = len(source) - 1
+		}
+		if end < start || end >= len(source) {
+			return nil, errRecordModelOutput
+		}
+		ct, e := recordModelCheckOutputText(item.Title, recordModelV2MaxChapterTitle, true, secrets)
+		if e != nil {
+			return nil, errRecordModelOutput
+		}
+		summary, e := recordModelCheckOutputText(item.Summary, recordModelV2MaxChapterSummary, false, secrets)
+		if e != nil {
+			return nil, errRecordModelOutput
+		}
+		seen := make(map[string]bool, len(item.Evidence))
+		ev := make([]string, 0, len(item.Evidence))
+		for _, id := range item.Evidence {
+			p, ok := index[id]
+			if !ok || !ids[id] || forbidden[id] || seen[id] || p < start || p > end {
+				continue
+			}
+			seen[id] = true
+			ev = append(ev, id)
+		}
+		slices.SortFunc(ev, func(a, b string) int { return index[a] - index[b] })
+		if len(ev) == 0 || recordModelV2ValidateGrounding(summary, ev, recordChapterWire{Title: ct, StartID: source[start].id, EndID: source[end].id, Summary: summary, Evidence: ev}, original, source, start, end) != nil {
+			return nil, errRecordModelOutput
+		}
+		chapters = append(chapters, recordChapter{Title: ct, StartID: source[start].id, EndID: source[end].id, Summary: summary, Evidence: ev})
+		next = end + 1
+	}
+	if next != len(source) {
+		return nil, errRecordModelOutput
+	}
+	return chapters, nil
 }

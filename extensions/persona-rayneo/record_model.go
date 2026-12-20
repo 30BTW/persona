@@ -45,8 +45,12 @@ type recordDigest struct {
 type digestCall func(context.Context, string) (string, error)
 
 const (
-	// One model request carries at most 32 KiB of compact line JSON and 1024
-	// clips. A full record within both limits is analyzed in one call.
+	// Keep each request small enough for the configured extension model to
+	// finish reliably on long Chinese transcripts. Larger records are split in
+	// source order and merged by the bounded synthesis call below.
+	// Keep the request budget aligned with the digest integration contract.
+	// Four KiB is too small for one legitimate long transcript clip and makes
+	// the splitter reject the whole record before it can call the model.
 	recordModelMaxInputBytes      = 32 << 10
 	recordModelMaxLinesPerChunk   = 1024
 	recordModelMaxChunks          = 128 // 128 * 32 KiB covers the 4 MiB local record bound.
@@ -72,7 +76,7 @@ var (
 	errRecordModelCredential = errors.New("record digest: credential context cannot be safely redacted")
 )
 
-const recordModelOutputRules = `只输出一个 JSON 对象，不要 Markdown 代码围栏、注释或额外说明。字段固定为小写英文键：title、summary、topics、decisions、followups，禁止任何其他字段。
+const recordModelOutputRules = `只输出一个 JSON 对象，不要 Markdown 代码围栏、注释或额外说明。字段固定为小写英文键：title、summary、topics、decisions、followups；在需要生成记录级章节时可额外输出 chapters，禁止任何其他字段。
 - title：字符串，中性简短中文标题，不超过 30 字。
 - summary：对象 {"text":"中文摘要","evidence":["片段ID",...]}，概括整份记录。
 - topics：主题数组；decisions：明确决定数组；followups：待跟进事项数组。每项都是 {"text":"中文事实","evidence":["片段ID",...]}。
@@ -260,6 +264,11 @@ func recordModelEvidenceUnion(partials []recordModelWireDigest) map[string]bool 
 		}
 		for _, f := range part.Followups {
 			addFact(f)
+		}
+		for _, chapter := range part.Chapters {
+			for _, id := range chapter.Evidence {
+				allowed[id] = true
+			}
 		}
 	}
 	return allowed

@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1173,9 +1174,13 @@ func recordDigestSanitizeDigest(d recordDigest, in recordDigestInspection) (reco
 	out.Decisions = addList(d.Decisions)
 	out.Followups = addList(d.Followups)
 	if len(d.Chapters) > 0 {
-		if chapters, ok := recordDigestSanitizeChapters(d.Chapters, in); ok {
-			out.Chapters = chapters
+		chapters, ok := recordDigestSanitizeChapters(d.Chapters, in)
+		if !ok {
+			// Never silently turn a chapterized result into a chapterless one.
+			// Callers can retry or use the deterministic historical fallback.
+			return recordDigest{}, false
 		}
+		out.Chapters = chapters
 	}
 	return out, true
 }
@@ -1390,6 +1395,335 @@ func recordDigestBuildJournalPage(recordKey string, digest recordDigest, lines [
 		return sections, recordDisplayJournalPageInfo{Page: info.Page, Pages: info.Pages, Shown: info.Shown, Total: info.Total, Remaining: info.Remaining}
 	}
 	return recordDisplayJournalSectionsPage(recordKey, digest, display, loc, day, segmentKey, page)
+}
+
+// recordDigestHistoricalFallback is the bounded historical recovery path. It
+// is used only when the model cannot finish a long owner-requested backfill.
+// The old implementation took the first and last sentence of eight equal
+// blocks. That produced misleading titles and chapters which looked unrelated
+// to the actual session. This path now names blocks from repeated source terms
+// and keeps several representative source sentences, while refusing to turn
+// them into decisions or follow-ups.
+type recordDigestLocalBoundary struct {
+	index int
+	score float64
+}
+
+type recordDigestLocalPhrase struct {
+	text  string
+	count int
+	first int
+}
+
+// recordDigestHistoricalFallback is the offline recovery path for a long
+// historical Session. It uses the actual safe portal Clips and finds chapter
+// boundaries from pauses plus changes in the surrounding vocabulary. The
+// number of chapters is a limit, never a partition formula, so a quiet or
+// repetitive Session can remain one coherent chapter.
+func recordDigestHistoricalFallback(lines []digestLine) (recordDigest, bool) {
+	display, ok := recordDigestSafeDisplayLines(lines)
+	if !ok || len(display) == 0 {
+		return recordDigest{}, false
+	}
+	chapters := recordDigestLocalSemanticChapters(display)
+	if len(chapters) == 0 {
+		return recordDigest{}, false
+	}
+	labels := make([]string, 0, len(chapters))
+	evidence := make([]string, 0, len(chapters)*2)
+	for _, chapter := range chapters {
+		labels = append(labels, chapter.Title)
+		evidence = append(evidence, chapter.Evidence...)
+	}
+	labels = recordDigestUniqueStrings(labels)
+	if len(labels) > 3 {
+		labels = labels[:3]
+	}
+	title := strings.Join(labels, "、")
+	if title == "" {
+		title = "全天智记回顾"
+	}
+	summaryText := "记录围绕" + strings.Join(labels, "、") + "展开，已按话题和时间整理，章节内保留对应原文。"
+	if len(labels) == 1 {
+		summaryText = "记录主要围绕" + labels[0] + "展开，章节内保留对应原文。"
+	}
+	evidence = recordDigestUniqueStrings(evidence)
+	if len(evidence) > 8 {
+		evidence = evidence[:8]
+	}
+	return recordDigest{
+		Title:    title,
+		Summary:  digestFact{Text: summaryText, Evidence: evidence},
+		Chapters: chapters,
+	}, true
+}
+
+func recordDigestLocalClip(text string, limit int) string {
+	text = strings.TrimSpace(text)
+	r := []rune(text)
+	if len(r) > limit {
+		return string(r[:limit]) + "…"
+	}
+	return text
+}
+
+// These phrases are used for labels only. The model's more conservative term
+// extractor remains the source for similarity scoring.
+func recordDigestLocalPhrases(text string) []string {
+	text = recordModelTimeStripRe.ReplaceAllString(text, "")
+	localStop := map[string]bool{
+		"特别": true, "特别爱": true, "好像": true, "感觉": true, "觉得": true, "相当": true,
+		"专门": true, "关注": true, "别人": true,
+		"两位": true, "一个": true, "什么": true, "怎么": true,
+		"就是": true, "现场": true, "对话": true, "片段": true, "记录": true,
+		"单位": true, "随便": true, "呃": true,
+	}
+	hints := []string{"会议", "项目", "测试", "计划", "发布", "出行", "机场", "导航", "停车", "学校", "公司", "电影", "餐厅", "超市", "手机", "耳机", "价格", "套餐"}
+	runes := []rune(text)
+	phrases := make([]string, 0, 8)
+	for _, hint := range hints {
+		if strings.Contains(text, hint) && !localStop[hint] {
+			phrases = append(phrases, hint)
+		}
+	}
+	for i := 0; i < len(runes); {
+		if !unicode.Is(unicode.Han, runes[i]) {
+			i++
+			continue
+		}
+		start := i
+		for i < len(runes) && unicode.Is(unicode.Han, runes[i]) && !recordModelStopChars[runes[i]] {
+			i++
+		}
+		if i-start >= 2 {
+			phrase := string(runes[start:min(i, start+8)])
+			if !recordModelStopTerms[phrase] && !localStop[phrase] {
+				phrases = append(phrases, phrase)
+			}
+		}
+		for i < len(runes) && unicode.Is(unicode.Han, runes[i]) && recordModelStopChars[runes[i]] {
+			i++
+		}
+	}
+	return phrases
+}
+
+func recordDigestLocalTermSet(lines []digestLine, from, to int) map[string]bool {
+	terms := make(map[string]bool)
+	from = max(0, from)
+	to = min(len(lines), to)
+	for i := from; i < to; i++ {
+		for term := range recordModelSalientTerms(lines[i].Text) {
+			terms[term] = true
+		}
+	}
+	return terms
+}
+
+func recordDigestLocalJaccard(a, b map[string]bool) float64 {
+	if len(a) == 0 && len(b) == 0 {
+		return 1
+	}
+	common := 0
+	for term := range a {
+		if b[term] {
+			common++
+		}
+	}
+	union := len(a) + len(b) - common
+	if union == 0 {
+		return 1
+	}
+	return float64(common) / float64(union)
+}
+
+func recordDigestLocalBoundaryScore(lines []digestLine, index int) float64 {
+	if index <= 0 || index >= len(lines) {
+		return 0
+	}
+	leftFrom := max(0, index-8)
+	rightTo := min(len(lines), index+8)
+	left := recordDigestLocalTermSet(lines, leftFrom, index)
+	right := recordDigestLocalTermSet(lines, index, rightTo)
+	shift := 1 - recordDigestLocalJaccard(left, right)
+	gap := lines[index].At - lines[index-1].End
+	gapScore := 0.0
+	switch {
+	case gap >= 45*time.Second.Milliseconds():
+		gapScore = 4
+	case gap >= 15*time.Second.Milliseconds():
+		gapScore = 2.5
+	case gap >= 5*time.Second.Milliseconds():
+		gapScore = 1
+	}
+	return gapScore + shift*3
+}
+
+func recordDigestLocalSemanticChapters(lines []digestLine) []recordChapter {
+	if len(lines) == 0 {
+		return nil
+	}
+	if len(lines) == 1 {
+		return []recordChapter{recordDigestLocalChapter(lines, 0, 1)}
+	}
+	// This scales with record length but is only a cap on strong boundaries.
+	// It never determines the ranges themselves.
+	target := 3 + len(lines)/220
+	target = min(12, max(3, target))
+	minLines := max(12, len(lines)/(target*3))
+	candidates := make([]recordDigestLocalBoundary, 0, len(lines)/8)
+	for i := 1; i < len(lines); i++ {
+		score := recordDigestLocalBoundaryScore(lines, i)
+		if score >= 2.6 {
+			candidates = append(candidates, recordDigestLocalBoundary{index: i, score: score})
+		}
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].score == candidates[j].score {
+			return candidates[i].index < candidates[j].index
+		}
+		return candidates[i].score > candidates[j].score
+	})
+	chosen := make([]int, 0, target-1)
+	for _, candidate := range candidates {
+		if len(chosen) >= target-1 {
+			break
+		}
+		valid := candidate.index >= minLines && candidate.index <= len(lines)-minLines
+		for _, old := range chosen {
+			distance := candidate.index - old
+			if distance < 0 {
+				distance = -distance
+			}
+			if distance < minLines {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			chosen = append(chosen, candidate.index)
+		}
+	}
+	sort.Ints(chosen)
+	chapters := make([]recordChapter, 0, len(chosen)+1)
+	start := 0
+	for _, end := range append(chosen, len(lines)) {
+		if end <= start {
+			continue
+		}
+		chapters = append(chapters, recordDigestLocalChapter(lines, start, end))
+		start = end
+	}
+	return chapters
+}
+
+func recordDigestLocalChapter(lines []digestLine, from, to int) recordChapter {
+	phrases := make(map[string]*recordDigestLocalPhrase)
+	lineScore := make([]int, to-from)
+	for i := from; i < to; i++ {
+		for _, phrase := range recordDigestLocalPhrases(lines[i].Text) {
+			item := phrases[phrase]
+			if item == nil {
+				item = &recordDigestLocalPhrase{text: phrase, first: i}
+				phrases[phrase] = item
+			}
+			item.count++
+			lineScore[i-from]++
+		}
+	}
+	ordered := make([]*recordDigestLocalPhrase, 0, len(phrases))
+	for _, phrase := range phrases {
+		ordered = append(ordered, phrase)
+	}
+	sort.SliceStable(ordered, func(i, j int) bool {
+		if ordered[i].count == ordered[j].count {
+			return ordered[i].first < ordered[j].first
+		}
+		return ordered[i].count > ordered[j].count
+	})
+	labels := make([]string, 0, 2)
+	for _, phrase := range ordered {
+		contained := false
+		for _, old := range labels {
+			if strings.Contains(old, phrase.text) || strings.Contains(phrase.text, old) {
+				contained = true
+				break
+			}
+		}
+		if !contained {
+			labels = append(labels, phrase.text)
+		}
+		if len(labels) == 2 {
+			break
+		}
+	}
+	title := strings.Join(labels, "与")
+	selected := make([]int, 0, 4)
+	for n := 0; n < 4; n++ {
+		best := -1
+		for i := from; i < to; i++ {
+			if slices.Contains(selected, i) {
+				continue
+			}
+			if best < 0 || lineScore[i-from] > lineScore[best-from] {
+				best = i
+			}
+		}
+		if best < 0 || lineScore[best-from] == 0 {
+			break
+		}
+		selected = append(selected, best)
+	}
+	sort.Ints(selected)
+	// Evidence is emitted in source order. The previous implementation added
+	// the range end before representative interior clips, which violated the
+	// chapter contract and caused otherwise safe long-session chapters to be
+	// discarded by the display sanitizer.
+	evidenceIdx := append([]int{from}, selected...)
+	if to-1 != from {
+		evidenceIdx = append(evidenceIdx, to-1)
+	}
+	slices.Sort(evidenceIdx)
+	evidence := make([]string, 0, len(evidenceIdx))
+	for _, i := range evidenceIdx {
+		if len(evidence) == 0 || evidence[len(evidence)-1] != lines[i].ID {
+			evidence = append(evidence, lines[i].ID)
+		}
+	}
+	if title == "" {
+		if len(selected) > 0 {
+			phrases := recordDigestLocalPhrases(lines[selected[0]].Text)
+			if len(phrases) > 0 {
+				title = recordDigestLocalClip(phrases[0], 20)
+			}
+		}
+		if title == "" {
+			title = "片段回顾 · " + time.UnixMilli(lines[from].At).UTC().Format("15:04")
+		}
+	}
+	if len([]rune(title)) > 28 {
+		title = recordDigestLocalClip(title, 28)
+	}
+	start := time.UnixMilli(lines[from].At).UTC().Format("15:04")
+	end := time.UnixMilli(lines[to-1].End).UTC().Format("15:04")
+	summary := fmt.Sprintf("%s时段提到%s，覆盖 %s 至 %s，原文可展开查看。", start, title, start, end)
+	if len(labels) == 0 {
+		summary = fmt.Sprintf("该时段覆盖 %s 至 %s，原文可展开查看。", start, end)
+	}
+	return recordChapter{Title: title, StartID: lines[from].ID, EndID: lines[to-1].ID, Summary: summary, Evidence: evidence}
+}
+
+func recordDigestUniqueStrings(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, item := range in {
+		item = strings.TrimSpace(item)
+		if item != "" && !seen[item] {
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func recordDigestLegacyThread(recordKey string) string {

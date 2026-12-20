@@ -1189,7 +1189,7 @@ func TestRecordDigestIntegrationManifestDisclosureAndGates(t *testing.T) {
 		t.Fatalf("version=%q", meta.Version)
 	}
 	// The configuration schema stays exactly the original 16 keys: rollback to
-	// 0.7.18 must remain usable with the same saved config (unknown keys would
+	// 0.7.36 must remain usable with the same saved config (unknown keys would
 	// be rejected by the older binary).
 	if len(meta.Configuration.Properties) != 16 {
 		t.Fatalf("configuration keys=%d want 16", len(meta.Configuration.Properties))

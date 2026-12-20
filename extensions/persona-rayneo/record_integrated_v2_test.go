@@ -106,6 +106,32 @@ func TestIntegratedV2OptionalChaptersUseOneConsentGatedModelCall(t *testing.T) {
 	}
 }
 
+func TestIntegratedV2OverlappingBoundariesAreRealignedToSourceOrder(t *testing.T) {
+	lines := integratedV2Lines(time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC), 16)
+	chapters := integratedV2FourChapters(16)
+	response := map[string]any{
+		"title":   "四十四分钟记录总览",
+		"summary": map[string]any{"text": "记录项目立项、测试计划、发布包和收尾验收。", "evidence": []string{"clip-000", "clip-004", "clip-008", "clip-012"}},
+		"chapters": []map[string]any{
+			{"title": chapters[0].Title, "start_id": "clip-000", "end_id": "clip-007", "summary": chapters[0].Summary, "evidence": chapters[0].Evidence},
+			{"title": chapters[1].Title, "start_id": "clip-004", "end_id": "clip-011", "summary": chapters[1].Summary, "evidence": chapters[1].Evidence},
+			{"title": chapters[2].Title, "start_id": "clip-008", "end_id": "clip-015", "summary": chapters[2].Summary, "evidence": chapters[2].Evidence},
+			{"title": chapters[3].Title, "start_id": "clip-012", "end_id": "clip-015", "summary": chapters[3].Summary, "evidence": chapters[3].Evidence},
+		},
+	}
+	raw, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := analyzeRecord(context.Background(), lines, func(context.Context, string) (string, error) { return string(raw), nil })
+	if err != nil {
+		t.Fatalf("overlapping chapter hints were not realigned: %v", err)
+	}
+	if len(got.Chapters) != 4 || got.Chapters[0].StartID != "clip-000" || got.Chapters[0].EndID != "clip-003" || got.Chapters[1].StartID != "clip-004" || got.Chapters[1].EndID != "clip-007" || got.Chapters[3].EndID != "clip-015" {
+		t.Fatalf("unexpected realigned chapters: %+v", got.Chapters)
+	}
+}
+
 func TestIntegratedV2DetailAndTimelineShowFourGroundedChapters(t *testing.T) {
 	start := time.Date(2026, 12, 19, 23, 40, 0, 0, time.UTC)
 	lines := integratedV2Lines(start, 16)
