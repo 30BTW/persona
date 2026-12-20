@@ -387,6 +387,7 @@ func (d *Devices) forgetMachine(id string) {
 		return
 	}
 	d.usage.forget(id)
+	d.liveRate.forget(id)
 	d.metrics.forget(id)
 }
 

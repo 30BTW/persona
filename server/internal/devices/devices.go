@@ -244,8 +244,9 @@ type Devices struct {
 	packages nodePackages // the node builds for the machines' platforms (packages.go)
 	switches linkSwitches // the switches of ssh computers to Persona Link (link_switch.go)
 
-	metrics metricsBook // the machines' monitoring (metrics.go)
-	usage   usageBook   // their token usage (metrics.go)
+	metrics  metricsBook  // the machines' monitoring (metrics.go)
+	usage    usageBook    // their token usage (metrics.go)
+	liveRate liveRateBook // their five-second live-rate rings (liverate.go, #36157)
 	// usageWrites: the usage notifications to store, in order (usage.go's usageLoop); usageWait: how long it takes the
 	// ones that come after one to store them together (usageGather as New found it).
 	usageWrites chan usageWrite
