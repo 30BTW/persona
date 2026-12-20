@@ -430,6 +430,7 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 	}
 	defer finishResync()
 	m.loadRoutePins(ctx)
+	m.hydrateSpoolDedupe(ctx)
 	epoch := c.connEpoch
 	if epoch == 0 {
 		epoch = m.connEpoch.Add(1)

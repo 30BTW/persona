@@ -64,6 +64,14 @@ type nodeStateStore interface {
 	NodeSessions(ctx context.Context, machine string) (map[string]db.NodeSession, error)
 }
 
+func (d *Devices) spoolDedupeStore() spoolDedupeStore {
+	if d != nil {
+		st, _ := d.opts.Store.(spoolDedupeStore)
+		return st
+	}
+	return nil
+}
+
 // Options are what Devices needs from the manager it runs in.
 type Options struct {
 	// Edition is the edition this manager was built as (update.Build.Edition; the zero value is the full build): the
