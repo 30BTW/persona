@@ -23,7 +23,7 @@ const (
 func publicRecommendation() assistantwire.UIPlacementRecommendation {
 	// Keep existing placement IDs and their relative order. Entry choices are advertised only on the negotiated
 	// entry-presentation view (see presentationRecommendation); the legacy public recommendation stays choice-free.
-	return recommendation(slices.Concat(
+	rec := recommendation(slices.Concat(
 		globalChatBuckets(),
 		globalFilePreviewBuckets(),
 		globalNavigationBuckets(),
@@ -47,6 +47,9 @@ func publicRecommendation() assistantwire.UIPlacementRecommendation {
 		nativeChatDefaults(),
 		nativeNavigationDefaults(),
 	))
+	// Mount the curated preset catalog before the digest is computed so recommendation.Digest covers it.
+	rec.Presets = publicPresets()
+	return withDigest(rec)
 }
 
 func web(id assistantwire.UIPlacementID, visibility assistantwire.UIPlacementVisibility) assistantwire.UIPlacementEntry {

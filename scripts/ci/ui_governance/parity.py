@@ -203,6 +203,10 @@ def public_catalog(sources):
             call, args = invocation[1], list(parts(invocation[2]))
             if call in ("recommendation", "append", "slices.Concat"):
                 return [value for arg in args for value in expand(arg)]
+            # Digest computation wraps an already-built recommendation and does not change its region/entry defaults;
+            # follow the inner recommendation expression so preset/digest plumbing stays invisible to parity.
+            if call == "withDigest" and len(args) == 1:
+                return expand(args[0])
             if not args:
                 return build(call)
             if call != "hostedPlacement" and call in helpers:
@@ -220,6 +224,10 @@ def public_catalog(sources):
                 return expand(statement[returned.end():])
             if empty := re.fullmatch(r"var\s+(\w+)\s+\[\]assistantwire\.UIPlacement(?:Bucket|Entry)", statement):
                 values[empty[1]] = []
+                continue
+            # Selector field plumbing such as rec.Presets = publicPresets() attaches a non-default catalog dimension;
+            # it declares no region/entry default, and preset grounding is pinned by the server completeness test.
+            if re.match(r"^\w+\.[\w.]+\s*=", statement):
                 continue
             assignment = re.fullmatch(r"(?:var\s+)?(\w+)\s*:?=\s*(.*)", statement, re.S)
             if not assignment:
