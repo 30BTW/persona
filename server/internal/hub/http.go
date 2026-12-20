@@ -2482,13 +2482,7 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 		h.sessionListNotice(c)
 	} else {
 		for _, m := range h.machinesNow() {
-			if c.delta {
-				h.snapshotSessions(c, m)
-			} else {
-				// Keep archived rows separate for incremental updates.
-				shown := h.shown(m.cfg.ID, stamped(m.keptSessions(), h.machineOwner(m.cfg.ID)))
-				c.sendJSON(proto.NewSessionsEvent(wireids.MachineID(m.cfg.ID), shown))
-			}
+			h.snapshotSessions(c, m)
 		}
 	}
 	h.sendPendingInteractions(c, false)
