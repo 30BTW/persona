@@ -59,7 +59,7 @@ const {
 } = require(path.join(etsRoot, 'core', 'ExecutionPermission.ts'));
 
 const { AssistantFeedModel } = await import('../entry/src/main/ets/models/AssistantFeed.ets');
-const { ResourceRow } = await import('../entry/src/main/ets/models/Wire.ets');
+const { ResourceRow, Wire } = await import('../entry/src/main/ets/models/Wire.ets');
 
 function readText(filePath) {
   return fs.readFileSync(filePath, 'utf8');
@@ -597,6 +597,307 @@ test('Wave 80 (R3-F01): scrollSearchContainers uses cooperative deadline before 
   assert.equal(result, undefined, 'late hit arriving after deadline must be rejected');
   assert.equal(visited, 2, '3rd container must never start once deadline is exhausted');
   assert.equal(now, 22000);
+});
+
+test('Wave 80b: pinned task-tray Start routes through permission-start, ready-only, edits, and confirm_unverified', async () => {
+  const cards = readText(path.join(etsRoot, 'components', 'AssistantCards.ets'));
+  const names = [
+    'pinnedTrayPlan',
+    'trayPlanAction',
+    'startReviewedPlan',
+    'planReviewFor',
+    'trayPlanAllBlocked',
+    'trayPlanCanStart',
+    'trayPlanStartLabel'
+  ];
+  const members = names.map((name) => {
+    const match = cards.match(new RegExp('^  (?:private |@Computed get )' + name + '\\([^]*?^  }', 'm'));
+    assert.ok(match, `missing method ${name} in AssistantCards.ets`);
+    return match[0].replace('@Computed get ', 'get ');
+  }).join('\n');
+  const fakeTr = (key) => {
+    const map = {
+      perm_start_ready_only: 'Start {n} ready',
+      perm_resume_button: 'Resume {n}',
+      tray_plan_start_many: 'Start {count} tasks',
+      tray_plan_start: 'Start task'
+    };
+    return map[key] || key;
+  };
+  const Harness = new Function(
+    'Wire',
+    'parsePlanPermissionReview',
+    'computePlanStartReadiness',
+    'previewToWireObject',
+    'tr',
+    'return ' + stripTypeScriptTypes('class Tray {\n' + members + '\n}')
+  )(Wire, parsePlanPermissionReview, computePlanStartReadiness, previewToWireObject, fakeTr);
+
+  // Instrument startPlan() to capture and await the exact promise deterministically (no fixed-delay sleep)
+  function trackStartCalls(feed) {
+    const pending = [];
+    const orig = feed.startPlan.bind(feed);
+    feed.startPlan = (...args) => {
+      const p = orig(...args);
+      pending.push(p);
+      return p;
+    };
+    return {
+      count: () => pending.length,
+      async waitAll() {
+        await Promise.all(pending);
+      }
+    };
+  }
+  const twoTaskPlan = makePlanRecord('plan-a', {
+    tasks: [
+      { id: 'plan-a-t0', title: 'Task 0', machine: 'mac-studio', cwd: '/work/repo', permission: 'bypassPermissions' },
+      { id: 'plan-a-t1', title: 'Task 1', machine: 'mac-studio', cwd: '/work/repo', permission: 'default' }
+    ]
+  });
+  const readyRow = (overrides = {}) => ({
+    requested: 'default',
+    effective: 'default',
+    source: 'global',
+    revision: 'rev-ready',
+    allowed_modes: ['default'],
+    machine: 'mac-studio',
+    workspace: '/work/repo',
+    launcher: 'codex',
+    agent: 'codex',
+    ...overrides
+  });
+
+  function makeTray(feed, entry) {
+    const scope = 'hub:work/conv-1';
+    const tray = new Harness();
+    Object.assign(tray, {
+      active: true,
+      trayOpen: true,
+      trayBucket: 'needs',
+      trayOwner: scope,
+      trayScope: () => scope,
+      trayRows: [entry],
+      expandedEntry: entry.key(),
+      feed
+    });
+    return { tray, scope };
+  }
+
+  // 1) Multi-task plan: row 0 unverified owner_confirmable, row 1 ready (before and after confirming row 0)
+  for (const confirmFirst of [false, true]) {
+    const { feed, repository } = await openFeedWithPlans(async (call) => {
+      if (call.path.endsWith('/permission-start')) {
+        return { plan: { ...twoTaskPlan, state: 'started' } };
+      }
+      if (call.path.endsWith('/permission-preview')) {
+        return {
+          permissions: [unverifiedPerm({ revision: 'rev-a' }), readyRow()],
+          ready_count: 1,
+          blocked_count: 1
+        };
+      }
+      return {};
+    }, { plans: [twoTaskPlan] });
+    feed.planPermissionPreviews = {
+      'plan-a': {
+        permissions: [unverifiedPerm({ revision: 'rev-a' }), readyRow()],
+        ready_count: 1,
+        blocked_count: 1
+      }
+    };
+    const entry = {
+      id: 'plan-a',
+      kind: 'plan',
+      bucket: 'needs',
+      data: twoTaskPlan,
+      key: () => 'plan:plan-a'
+    };
+    const { tray, scope } = makeTray(feed, entry);
+    if (confirmFirst) {
+      feed.setPlanOwnerConfirmed('plan-a', 0, 'rev-a');
+      feed.planPermissionOverrides = { 'plan-a': { '1': 'auto' } };
+      assert.equal(tray.trayPlanAllBlocked(entry), false);
+      assert.equal(tray.trayPlanCanStart(entry), true);
+      assert.equal(tray.trayPlanStartLabel(entry), 'Start 2 tasks');
+    } else {
+      assert.equal(tray.trayPlanAllBlocked(entry), false);
+      assert.equal(tray.trayPlanCanStart(entry), true);
+      assert.equal(tray.trayPlanStartLabel(entry), 'Start 1 ready');
+    }
+    const tracker = trackStartCalls(feed);
+    tray.trayPlanAction(entry, scope, 'start');
+    assert.equal(tracker.count(), 1);
+    await tracker.waitAll();
+    const startCall = repository.calls.find((c) => c.path.endsWith('/permission-start'));
+    assert.ok(startCall, `confirmFirst=${confirmFirst}: expected POST /permission-start`);
+    assert.equal(startCall.method, 'POST');
+    assert.equal(startCall.body.permissions.length, 2);
+    if (confirmFirst) {
+      assert.equal(startCall.body.start_ready_only, undefined);
+      assert.deepEqual(startCall.body.confirm_unverified, [0]);
+      assert.deepEqual(startCall.body.tasks, [{}, { permission: 'auto' }]);
+    } else {
+      assert.equal(startCall.body.start_ready_only, true);
+      assert.equal(Object.hasOwn(startCall.body, 'confirm_unverified'), false);
+    }
+  }
+
+  // 2) All-blocked multi-task unverified plan (before, stale revision, and after confirming row 0)
+  {
+    const { feed, repository } = await openFeedWithPlans(async (call) => {
+      if (call.path.endsWith('/permission-start')) {
+        return { plan: { ...twoTaskPlan, state: 'started' } };
+      }
+      return {};
+    }, { plans: [twoTaskPlan] });
+    feed.planPermissionPreviews = {
+      'plan-a': {
+        permissions: [unverifiedPerm({ revision: 'rev-a' }), unverifiedPerm({ revision: 'rev-b' })],
+        ready_count: 0,
+        blocked_count: 2
+      }
+    };
+    const entry = {
+      id: 'plan-a',
+      kind: 'plan',
+      bucket: 'needs',
+      data: twoTaskPlan,
+      key: () => 'plan:plan-a'
+    };
+    const { tray, scope } = makeTray(feed, entry);
+    const tracker = trackStartCalls(feed);
+    assert.equal(tray.trayPlanAllBlocked(entry), true);
+    assert.equal(tray.trayPlanCanStart(entry), false);
+    tray.trayPlanAction(entry, scope, 'start');
+    assert.equal(tracker.count(), 0, 'all-blocked tray start must not invoke startPlan');
+    assert.equal(repository.calls.filter((c) => c.method === 'POST').length, 0, 'all-blocked tray start must not POST');
+
+    // Stale confirmation revision must stay blocked and send 0 POSTs
+    feed.setPlanOwnerConfirmed('plan-a', 0, 'rev-stale');
+    assert.equal(tray.trayPlanAllBlocked(entry), true);
+    assert.equal(tray.trayPlanCanStart(entry), false);
+    tray.trayPlanAction(entry, scope, 'start');
+    assert.equal(tracker.count(), 0, 'stale confirmation must not invoke startPlan');
+
+    // Matching revision unlocks row 0 only (row 1 stays blocked -> start_ready_only: true)
+    feed.setPlanOwnerConfirmed('plan-a', 0, 'rev-a');
+    assert.equal(tray.trayPlanAllBlocked(entry), false);
+    assert.equal(tray.trayPlanCanStart(entry), true);
+    assert.equal(tray.trayPlanStartLabel(entry), 'Start 1 ready');
+    tray.trayPlanAction(entry, scope, 'start');
+    assert.equal(tracker.count(), 1);
+    await tracker.waitAll();
+    const startCall = repository.calls.find((c) => c.path.endsWith('/permission-start'));
+    assert.ok(startCall, 'expected POST /permission-start after confirming row 0');
+    assert.equal(startCall.body.start_ready_only, true);
+    assert.deepEqual(startCall.body.confirm_unverified, [0]);
+  }
+
+  // 2b) Partial-ready plan with stale confirmation omits confirm_unverified while ready task starts
+  {
+    const { feed, repository } = await openFeedWithPlans(async (call) => {
+      if (call.path.endsWith('/permission-start')) {
+        return { plan: { ...twoTaskPlan, state: 'started' } };
+      }
+      return {};
+    }, { plans: [twoTaskPlan] });
+    feed.planPermissionPreviews = {
+      'plan-a': {
+        permissions: [unverifiedPerm({ revision: 'rev-b' }), readyRow()],
+        ready_count: 1,
+        blocked_count: 1
+      }
+    };
+    feed.setPlanOwnerConfirmed('plan-a', 0, 'rev-a');
+    const entry = { id: 'plan-a', kind: 'plan', bucket: 'needs', data: twoTaskPlan, key: () => 'plan:plan-a' };
+    const { tray, scope } = makeTray(feed, entry);
+    const tracker = trackStartCalls(feed);
+    assert.equal(tray.trayPlanAllBlocked(entry), false);
+    assert.equal(tray.trayPlanCanStart(entry), true);
+    assert.equal(tray.trayPlanStartLabel(entry), 'Start 1 ready');
+    tray.trayPlanAction(entry, scope, 'start');
+    assert.equal(tracker.count(), 1);
+    await tracker.waitAll();
+    const startCall = repository.calls.find((c) => c.path.endsWith('/permission-start'));
+    assert.ok(startCall);
+    assert.equal(startCall.body.start_ready_only, true);
+    assert.equal(Object.hasOwn(startCall.body, 'confirm_unverified'), false);
+  }
+
+  // 3) Loading, error, or missing preview must fail closed with 0 POST requests
+  for (const mode of ['loading', 'error', 'missing']) {
+    const { feed, repository } = await openFeedWithPlans(async () => ({}), { plans: [twoTaskPlan] });
+    if (mode === 'loading') {
+      feed.planPermissionPreviews = { 'plan-a': { permissions: [readyRow(), readyRow()], ready_count: 2, blocked_count: 0 } };
+      feed.planPermissionLoading = { 'plan-a': true };
+    } else if (mode === 'error') {
+      feed.planPermissionPreviews = { 'plan-a': { permissions: [readyRow(), readyRow()], ready_count: 2, blocked_count: 0 } };
+      feed.planPermissionErrors = { 'plan-a': 'perm_preview_failed' };
+    } else {
+      feed.planPermissionPreviews = {};
+    }
+    const entry = {
+      id: 'plan-a',
+      kind: 'plan',
+      bucket: 'needs',
+      data: twoTaskPlan,
+      key: () => 'plan:plan-a'
+    };
+    const { tray, scope } = makeTray(feed, entry);
+    const tracker = trackStartCalls(feed);
+    assert.equal(tray.trayPlanCanStart(entry), false, `mode=${mode}: tray start must be disabled`);
+    tray.trayPlanAction(entry, scope, 'start');
+    assert.equal(tracker.count(), 0, `mode=${mode}: must not invoke startPlan`);
+    assert.equal(repository.calls.filter((c) => c.method === 'POST').length, 0, `mode=${mode}: must send 0 POSTs`);
+  }
+
+  // 4) Legacy hub (no permissions.task-plan-preview feature) uses legacy /start without permissions or confirm_unverified
+  {
+    const { feed, repository } = await openFeedWithPlans(async (call) => {
+      if (call.path.endsWith('/start')) {
+        return { plan: { ...twoTaskPlan, state: 'started' } };
+      }
+      return {};
+    }, { plans: [twoTaskPlan], features: [] });
+    const entry = {
+      id: 'plan-a',
+      kind: 'plan',
+      bucket: 'needs',
+      data: twoTaskPlan,
+      key: () => 'plan:plan-a'
+    };
+    const { tray, scope } = makeTray(feed, entry);
+    const tracker = trackStartCalls(feed);
+    assert.equal(tray.trayPlanAllBlocked(entry), false);
+    assert.equal(tray.trayPlanCanStart(entry), true);
+    tray.trayPlanAction(entry, scope, 'start');
+    assert.equal(tracker.count(), 1);
+    await tracker.waitAll();
+    const startCall = repository.calls.find((c) => c.path.endsWith('/start'));
+    assert.ok(startCall, 'legacy hub must call POST /start');
+    assert.equal(Object.hasOwn(startCall.body, 'permissions'), false);
+    assert.equal(Object.hasOwn(startCall.body, 'confirm_unverified'), false);
+  }
+
+  // 5) Minimal legacy feed object lacking supportsPlanPermissionPreview never throws in tray helpers
+  {
+    const entry = { id: 'plan-a', kind: 'plan', bucket: 'needs', data: twoTaskPlan, key: () => 'plan:plan-a' };
+    const minimalFeed = {
+      planState: () => 'open',
+      planCanStart: () => true,
+      planHasDeferredTasks: () => false,
+      planPermissionPreview: () => {
+        assert.fail('Legacy tray must not access permission previews');
+      },
+      rememberPlan: () => false,
+      startPlan: () => Promise.resolve(true)
+    };
+    const { tray } = makeTray(minimalFeed, entry);
+    assert.equal(tray.trayPlanAllBlocked(entry), false);
+    assert.equal(tray.trayPlanCanStart(entry), true);
+    assert.equal(tray.trayPlanStartLabel(entry), 'Start 2 tasks');
+  }
 });
 
 test('Wave 80: Capstone shell line-count invariants', () => {
