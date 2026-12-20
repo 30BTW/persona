@@ -439,7 +439,7 @@ func (d *Devices) Configure(cfg devicewire.Config) {
 // linkSays is what the links are told of the hub in cfg (linkEndpoints): with its heartbeat, which they follow, and
 // what it calls each computer.
 func linkSays(cfg devicewire.Config) string {
-	b, _ := json.Marshal([]any{cfg.HubName, cfg.MeshHubs, cfg.Endpoints, cfg.LinkPingMS, cfg.LinkPingTimeoutMS, cfg.Pending,
+	b, _ := json.Marshal([]any{cfg.HubName, cfg.HubFP, cfg.HubFPNext, cfg.MeshHubs, cfg.Endpoints, cfg.LinkPingMS, cfg.LinkPingTimeoutMS, cfg.Pending,
 		entryNames(cfg), cfg.LinkVia})
 	return string(b)
 }

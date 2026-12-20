@@ -281,6 +281,9 @@ type Config struct {
 	HubID      string `json:"hub_id"`
 	HubName    string `json:"hub_name"`
 	HubVersion string `json:"hub_version"`
+	// HubFP and HubFPNext carry the hub's active and staged SPKI pins for Persona Link smooth TLS rotation.
+	HubFP     string `json:"hub_fp,omitempty"`
+	HubFPNext string `json:"hub_fp_next,omitempty"`
 	// Endpoints are the hub's https addresses and MeshHubs how many hubs its mesh has: what Persona Link is told.
 	Endpoints []LinkEndpoint `json:"endpoints,omitempty"`
 	MeshHubs  int            `json:"mesh_hubs,omitempty"`

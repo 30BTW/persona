@@ -42,8 +42,9 @@ type deps struct {
 	ApplyFileAccess func(access string, cidrs []string)
 	// Disk reads hub.json on disk with env overrides (what the page edits).
 	Disk func() (*DiskConfigView, error)
-	// TLSPin / Endpoints feed the network overview.
+	// TLSPin / TLSPins / Endpoints feed the network overview.
 	TLSPin    func() (int, string)
+	TLSPins   func() (int, string, string)
 	Endpoints func() []EndpointView
 	// Now is the clock (test seam); nil uses time.Now.
 	Now func() time.Time
