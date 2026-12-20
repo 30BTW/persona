@@ -52,7 +52,9 @@ import (
 	"github.com/nwverse/persona/server/internal/managerupdate"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/spendcap"
 	"github.com/nwverse/persona/server/internal/update"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Main is `personad assistant`: the assistant as its own process, on the hub's bus. The hub starts one beside itself
@@ -376,6 +378,10 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		stopWriterLease()
 		releaseManagerWriterLease(database, writerLease, logf)
 	}()
+	defer func() {
+		_ = spendcap.Default().ShutdownWithTimeout(3 * time.Second)
+		spendcap.Default().Configure(spendcap.WithWindowStore(nil))
+	}()
 	// Its own secret.key (keyrotate.go), before anything of it reads a secret; the old key's watcher, if any, stops
 	// before the database closes.
 	keyDone := make(chan struct{})
@@ -411,8 +417,11 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	peers, devs := managerhost.New(devices.Options{Edition: build.Edition, PackageHub: func() *bus.Client { return bh.Client() }, Store: database, ConfigFile: o.ConfigFile, SecretKey: o.SecretKey, TailcatKey: o.TailcatKey, ManagerID: o.ID,
 		MachineAliases: machineAliases,
 		UsageOwners:    func(ctx context.Context) (devices.UsageOwnerLookup, error) { return svc.usageOwners(ctx) },
-		Logf:           log.New(stderr, "devices: ", log.LstdFlags).Printf,
-		ProjectState:   func(st devicewire.States) devicewire.States { return svc.logicalHistory().LogicalProjectStates(st) },
+		OnSessionUsage: func(ctx context.Context, machine wireids.MachineID, session wireids.SessionID, _ string, byModel map[string]proto.UsageCounts, incremental bool) {
+			budgetRuntime(svc).RecordSessionUsage(ctx, machine, session, byModel, incremental)
+		},
+		Logf:         log.New(stderr, "devices: ", log.LstdFlags).Printf,
+		ProjectState: func(st devicewire.States) devicewire.States { return svc.logicalHistory().LogicalProjectStates(st) },
 		Answer: func(ctx context.Context, machine, method string, params json.RawMessage) (any, bool, error) {
 			if !waitsOnPerson(method) && method != "mcp.tools" { // discovery watches reconnect after restart; actual tool calls hold idle
 				svc.nodeAnswering.Add(1)

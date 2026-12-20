@@ -249,6 +249,8 @@ assistant.ask        GET /api/v1/assistant
 -                    GET /api/v1/assistant/attention
 -                    GET /api/v1/assistant/autonomy/audit
 -                    GET /api/v1/assistant/availability
+-                    GET /api/v1/assistant/budgets
+-                    GET /api/v1/assistant/budgets/{workflow_id}
 -                    GET /api/v1/assistant/calls
 -                    GET /api/v1/assistant/calls/{id}
 assistant.ask        GET /api/v1/assistant/capabilities
@@ -682,6 +684,7 @@ agents.read          GET /api/v1/sessions/{mid}/{sid}/swarm
 -                    GET /api/v1/settings/inbox-twin
 -                    GET /api/v1/settings/spending-cap
 -                    GET /api/v1/settings/web-fonts
+-                    GET /api/v1/settings/workflow-budget
 -                    GET /api/v1/sharing/site
 -                    GET /api/v1/skills
 style.read           GET /api/v1/style/resolve
@@ -852,6 +855,7 @@ agents.control       POST /api/v1/agents/sessions/{id}/read
 -                    POST /api/v1/assistant/ai-search
 -                    POST /api/v1/assistant/approvals/{id}/explanation
 -                    POST /api/v1/assistant/autonomy/audit/{id}/rollback
+-                    POST /api/v1/assistant/budgets/{workflow_id}/resume
 -                    POST /api/v1/assistant/calls/{id}/feedback
 -                    POST /api/v1/assistant/calls/{id}/state
 -                    POST /api/v1/assistant/captures
@@ -1548,6 +1552,7 @@ push.grading         PUT /api/v1/push/grading/layer
 -                    PUT /api/v1/settings/inbox-twin
 -                    PUT /api/v1/settings/spending-cap
 -                    PUT /api/v1/settings/web-fonts
+-                    PUT /api/v1/settings/workflow-budget
 -                    PUT /api/v1/sharing/site
 -                    PUT /api/v1/subscriptions/{id}
 todos.write          PUT /api/v1/tasks/{id}/agents/{mid}/{sid}
