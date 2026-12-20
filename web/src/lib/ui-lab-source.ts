@@ -48,7 +48,7 @@ export function uiLabFormSource(manager: string | undefined, id: UILabId, field:
     const channel = raw === null && local === null && channelChoice(profile, id) === true;
     // `channel` is a plain boolean: a false channel decision must not shadow a default-on preference.
     const enabled = raw ?? local ?? (channel ? true : undefined) ?? defaultEnabled;
-    const revision = raw !== undefined ? `hub:${raw}${channel ? CHANNEL_ON : ""}` : String(id === "sidebar_keep_place" || id === "sidebar_derived_click_popover" ? (local ?? defaultEnabled) : enabled);
+    const revision = raw !== undefined ? `hub:${raw}${channel ? CHANNEL_ON : ""}` : String(id === "sidebar_keep_place" || id === "sidebar_derived_click_popover" ? local : enabled);
     return render(enabled, revision, raw !== undefined);
   }
   const read = async (signal?: AbortSignal) => document(manager ? await api<Profile>("/assistant", { headers, signal }) : {});
