@@ -51,6 +51,8 @@ class Entry:
     target: str = ""
     condition: str = ""
     via: tuple[str, ...] = field(default=(), compare=False)
+    moved_helper: tuple[bool, str, str] | None = field(default=None, compare=False)
+    managed: bool = field(default=False, compare=False)
 
 
 def violations(before, after, moved=(), canon=None):
@@ -66,6 +68,39 @@ def violations(before, after, moved=(), canon=None):
         moved = canon.reverse
     base, head = Counter(before), Counter(after)
     removed = base - head
+    added = head - base
+    # Pure cross-file moves of unchanged, non-UI helper functions stay neutral: pair unmatched
+    # entries across unregistered "Core UI in <path>" surfaces only when both carry the exact same
+    # enclosing helper fingerprint and entry fields, never from or into a managed host and never
+    # across ownership tiers.
+    if added and removed:
+        base_pool = Counter((entry, entry.moved_helper) for entry in before if entry.moved_helper is not None)
+        head_pool = Counter((entry, entry.moved_helper) for entry in after if entry.moved_helper is not None)
+        common = base_pool & head_pool
+        base_left = base_pool - common
+        head_left = head_pool - common
+        removed_by_sig = {}
+        for old_entry, helper in base_left:
+            if removed[old_entry] <= 0 or old_entry.managed or old_entry.surface != "Core UI in " + old_entry.path:
+                continue
+            sig = (helper, old_entry.identity, old_entry.guarded, old_entry.target, old_entry.condition)
+            removed_by_sig.setdefault(sig, []).append((old_entry, helper))
+        for new_entry, helper in list(head_left):
+            if added[new_entry] <= 0 or new_entry.managed or new_entry.surface != "Core UI in " + new_entry.path:
+                continue
+            sig = (helper, new_entry.identity, new_entry.guarded, new_entry.target, new_entry.condition)
+            for old_entry, old_helper in removed_by_sig.get(sig, ()):
+                if added[new_entry] <= 0 or head_left[(new_entry, helper)] <= 0:
+                    break
+                if old_entry.path == new_entry.path:
+                    continue
+                avail = min(added[new_entry], head_left[(new_entry, helper)],
+                            removed[old_entry], base_left[(old_entry, old_helper)])
+                if avail > 0:
+                    added[new_entry] -= avail
+                    head_left[(new_entry, helper)] -= avail
+                    removed[old_entry] -= avail
+                    base_left[(old_entry, old_helper)] -= avail
     offered = {entry.identity for entry in base if entry.surface == "offers"}
     mounted = {(entry.surface, entry.identity) for entry in base if entry.registered}
     failures = []
@@ -75,7 +110,9 @@ def violations(before, after, moved=(), canon=None):
                                      if e.path in moved or any(p in moved for p in e.via))
                              for entries in (before, after))
         failures.extend(f"{path}: migration loses {entry.identity} on {entry.surface}" for path, entry in previous - current)
-    for entry, count in (head - base).items():
+    for entry, count in added.items():
+        if count <= 0:
+            continue
         if entry.guarded:
             for old in removed:
                 if not count:
@@ -1019,8 +1056,16 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
             label = " ".join(filter(None, (kind, item["id"], target, position)))
             surface = (catalog.location(path, item["owner"]) or catalog.location(owner, mount.get("owner"))
                        or "Core UI in " + owner)
+            helper = item.get("helper")
+            moved_helper = None
+            if (helper and not helper.get("ui") and not target and not registered
+                    and path not in managed_web
+                    and kind.startswith("item ") and not item["id"].startswith("role=")
+                    and owner == path and surface == "Core UI in " + path):
+                moved_helper = (owners.internal(path), helper["name"], helper["digest"])
             entries.append(Entry(surface, label, bool(condition), path, item["line"],
-                                 registered=registered, condition=condition, via=(owner,)))
+                                 registered=registered, condition=condition, via=(owner,),
+                                 moved_helper=moved_helper, managed=path in managed_web))
     return entries, filters
 
 
