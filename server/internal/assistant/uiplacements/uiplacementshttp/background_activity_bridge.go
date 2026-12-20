@@ -222,3 +222,20 @@ func backgroundActivityVisibility(ops []assistantwire.UIPlacementOp) (assistantw
 	}
 	return visibility, found
 }
+
+// backgroundActivityTouched reports whether a batch explicitly addresses the managed leaf through a direct target
+// (set/clear/move) or an adoption confirmation. Target-less grouped undo is not detected here; callers compare the
+// committed before/after visibility to cover it.
+func backgroundActivityTouched(ops []assistantwire.UIPlacementOp) bool {
+	for _, op := range ops {
+		if op.Target != nil && op.Target.ID == messageBackgroundActivity {
+			return true
+		}
+		for _, confirmation := range op.Confirmed {
+			if confirmation.Target.ID == messageBackgroundActivity {
+				return true
+			}
+		}
+	}
+	return false
+}

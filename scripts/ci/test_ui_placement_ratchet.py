@@ -242,7 +242,7 @@ class GuardTests(unittest.TestCase):
         self.git("init", "-qb", "main")
         base = self.commit("Register the current public placements")
         self.replace(parity.WEB, '"core/conversation.nav-rail",', '/* "core/conversation.nav-rail", */')
-        self.replace(parity.APPLE_PROCESS, '[.answer]', '[.answer, .workSteps]')
+        self.replace(parity.APPLE_PROCESS, '[.backgroundActivity, .answer]', '[.backgroundActivity, .answer, .workSteps]')
         self.replace(parity.APPLE_ACTIONS, 'entries: [messages]', 'entries: []')
         self.replace(parity.ANDROID_HEADER, 'Find("find",', 'Find("findd",')
         self.replace(parity.HARMONY_CHAT, "{ id: TOPICS_PLACEMENT,", "{ id: 'core/conversation.extra',")
@@ -346,7 +346,7 @@ class GuardTests(unittest.TestCase):
         self.git("init", "-qb", "main")
         self.commit("Register the current public placements")
         self.git("switch", "-qc", "change")
-        self.replace(parity.APPLE_PROCESS, '[.answer]', '[.answer, .workSteps]')
+        self.replace(parity.APPLE_PROCESS, '[.backgroundActivity, .answer]', '[.backgroundActivity, .answer, .workSteps]')
         head = self.commit("Register work steps on Mac")
         self.git("switch", "-q", "main")
         self.replace_catalog('"core/message.work-steps", pinned, "web", "ios"',

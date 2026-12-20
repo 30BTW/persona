@@ -2790,7 +2790,7 @@ class CoreUIGovernanceTests(CommandCase):
         self.commit("Keep an existing registration mismatch")
         self.assertEqual(self.ui()[0], 0)
         self.write(placement.parity.APPLE_PROCESS, (self.repo / placement.parity.APPLE_PROCESS).read_text(encoding="utf-8").replace(
-            "[.answer]", "[.answer, .workSteps]"))
+            "[.backgroundActivity, .answer]", "[.backgroundActivity, .answer, .workSteps]"))
         self.commit("Add an unsupported registration")
         code, _, error = self.ui()
         self.assertEqual(code, 1)
