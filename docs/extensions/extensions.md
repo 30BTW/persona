@@ -2204,11 +2204,21 @@ extensions configured in `manager.json`, and `trust: owner` extensions included 
   - **Extension-created rules**: mutes and policies created or edited by an extension record `created_by_extension` and only
     apply to AI-visible rows—never to quarantined rows, hidden chats, undeclared connectors, or merge survivors carrying
     hidden members—both immediately and on later owner edits or new arrivals.
+    - A policy belongs to whoever edited it last. An extension's `PATCH /api/v1/inbox/policies/{id}`, or its
+      `POST /api/v1/inbox/policies` on a target that already has a policy, makes the policy that extension's, including
+      one the owner created: from then on it no longer applies to hidden rows, which keep the tier they last had. The
+      owner's next `PATCH`, or `POST` on the same target, makes it the owner's again, and it covers hidden rows as before.
+    - A mute does not change hands that way: an extension's `POST /api/v1/inbox/mutes` on a target that is already muted
+      leaves the existing mute as it is, while the owner muting a target an extension muted makes that mute the owner's.
+    - `GET /api/v1/inbox/mutes`, `GET /api/v1/inbox/policies` and the `mute` / `policy` in a write's response show an
+      extension `created_by_extension` only when it names that extension; the owner sees every creator.
   - **Done-history scan limit**: `GET /api/v1/inbox/done` and `GET /api/v1/inbox/done/days` scan at most 200 raw database
-    pages per extension request. If the scan stops at that limit before reaching the end of history, the response sets
-    `"truncated": true` (and omits `next` on `/done` so no hidden item ID is exposed).
+    pages per extension request. If the scan stops at that limit while more history exists past its last page, the
+    response sets `"truncated": true` (and omits `next` on `/done` so no hidden item ID is exposed); a scan whose last
+    page ends the history is not truncated.
   - **Confirm-only reply drafts**: `POST /api/v1/inbox/{id}/draft` with `{"publish_suggestion": true}` creates a
-    confirm-only reply suggestion carrying `published_by_extension` (and `published_by_extension_name` when known) and records
+    confirm-only reply suggestion carrying `published_by_extension` (and `published_by_extension_name` when known, on one
+    line and cut to 64 characters with an ellipsis) and records
     the extension in the handling chain instead of attributing the suggestion to the assistant. Extensions cannot confirm
     suggestions (`403 extension_confirm_forbidden`).
 
