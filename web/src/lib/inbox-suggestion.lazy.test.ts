@@ -1,5 +1,6 @@
 /// <reference types="node" />
-// lib/inbox.ts is on every first screen and needs only statusOf, actOnSuggestion and actedText of an item's event.
+// lib/inbox.ts is on every first screen and needs only statusOf of an item's event (its lazy half, lib/inbox-more.ts,
+// also uses actOnSuggestion and actedText).
 // Importing them from inbox-events.ts put that whole module (the Inbox page's chain, suggestion card and handling
 // line helpers) and all of its words on every first screen.
 import { readFileSync } from "node:fs";
@@ -22,7 +23,6 @@ describe("inbox-suggestion", () => {
       "lib-inbox-events.filed",
       "lib-inbox-events.handed_back",
       "lib-inbox-events.handed_off",
-      "lib-inbox-events.handoff_unavailable",
       "lib-inbox-events.instructed",
       "lib-inbox-events.rejected",
       "lib-inbox-events.sent",
