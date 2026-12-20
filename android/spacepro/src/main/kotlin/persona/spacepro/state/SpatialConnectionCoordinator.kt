@@ -109,6 +109,7 @@ internal class SpatialConnectionCoordinator(
     private val sessionGitWriteCoordinator: SpatialSessionGitWriteCoordinator? = null,
     private val transcriptMutationsCoordinator: SpatialTranscriptMutationsCoordinator? = null,
     private val assistantThreadsCoordinator: SpatialAssistantThreadsCoordinator? = null,
+    private val assistantMemoryCoordinator: SpatialAssistantMemoryCoordinator? = null,
     private val savedPromptsCoordinator: SpatialSavedPromptsCoordinator,
     private val starredMessagesCoordinator: SpatialStarredMessagesCoordinator,
     private val agentLifecycleCoordinator: SpatialAgentLifecycleCoordinator,
@@ -645,6 +646,30 @@ internal class SpatialConnectionCoordinator(
                 readingGroupName = demoReadingGroupName,
                 archivedSession = demoArchivedAssistant,
             )
+            val demoAssistantMemorySeed = SpatialAssistantMemoryModel.buildDemoSeed(
+                hubGeneration = demoGen,
+                copy = SpatialAssistantMemoryDemoCopy(
+                    notesText = localizedContext.getString(R.string.spacepro_memory_demo_notes),
+                    memoryFile1Title = localizedContext.getString(R.string.spacepro_memory_demo_mem1_title),
+                    memoryFile1Body = localizedContext.getString(R.string.spacepro_memory_demo_mem1_body),
+                    memoryFile2Title = localizedContext.getString(R.string.spacepro_memory_demo_mem2_title),
+                    memoryFile2Body = localizedContext.getString(R.string.spacepro_memory_demo_mem2_body),
+                    dreamSummary = localizedContext.getString(R.string.spacepro_memory_demo_dream_summary),
+                    place1Name = localizedContext.getString(R.string.spacepro_memory_demo_place1_name),
+                    place1Address = localizedContext.getString(R.string.spacepro_memory_demo_place1_addr),
+                    place2Name = localizedContext.getString(R.string.spacepro_memory_demo_place2_name),
+                    place2Address = localizedContext.getString(R.string.spacepro_memory_demo_place2_addr),
+                    space1Title = localizedContext.getString(R.string.spacepro_memory_demo_space1_title),
+                    space1Description = localizedContext.getString(R.string.spacepro_memory_demo_space1_desc),
+                    space1HumanNote = localizedContext.getString(R.string.spacepro_memory_demo_space1_note),
+                    space1ManagedSummary = localizedContext.getString(R.string.spacepro_memory_demo_space1_managed),
+                    space2Title = localizedContext.getString(R.string.spacepro_memory_demo_space2_title),
+                    space2Description = localizedContext.getString(R.string.spacepro_memory_demo_space2_desc),
+                    space2HumanNote = localizedContext.getString(R.string.spacepro_memory_demo_space2_note),
+                    spaceKindTitle = localizedContext.getString(R.string.spacepro_memory_spaces_title),
+                    readingKindTitle = demoReadingGroupName,
+                ),
+            )
             val interactions = runCatching { demo.interactions() }.getOrDefault(emptyList())
             val rawDemoInbox = runCatching { SpatialParityCodecs.parseInboxItems(demo.inbox()) }.getOrDefault(emptyList())
             val demoInbox = enrichDemoInboxItems(rawDemoInbox, localizedContext, demoNow)
@@ -806,6 +831,7 @@ internal class SpatialConnectionCoordinator(
                 runtime.demoSessionOverrides.putAll(demoEnrichedOverrides)
                 runtime.demoSyntheticItems.clear()
                 runtime.demoSyntheticItems.putAll(demoSyntheticSeedItems)
+                assistantMemoryCoordinator?.seedDemoSpaceMdLocked(demoAssistantMemorySeed.spaceMdBySlug)
                 val survivingKeys = sessions.mapTo(HashSet()) { it.key }
                 val pendingDemoDrafts = runtime.pendingRelocalizedDemoDrafts
                 val restoredDemoPreset = runtime.pendingRelocalizedDemoPreset
@@ -852,6 +878,7 @@ internal class SpatialConnectionCoordinator(
                         swarmBoard = SpatialSwarmBoardState(hubGeneration = demoGen),
                         serverSettings = SpatialServerSettingsState(hubGeneration = demoGen),
                         assistantThreads = demoAssistantThreads,
+                        assistantMemory = demoAssistantMemorySeed.state,
                         hubParity = HubParitySnapshot(
                             inboxItems = demoInbox,
                             todos = demoTodos,
@@ -957,7 +984,8 @@ internal class SpatialConnectionCoordinator(
                     swarmBoard = SpatialSwarmBoardState(hubGeneration = runtime.lifecycleGen),
                     machineTelemetry = SpatialMachineTelemetryState(hubGeneration = runtime.lifecycleGen),
                     serverSettings = SpatialServerSettingsState(hubGeneration = runtime.lifecycleGen),
-                assistantThreads = SpatialAssistantThreadsState(hubGeneration = runtime.lifecycleGen),
+                    assistantThreads = SpatialAssistantThreadsState(hubGeneration = runtime.lifecycleGen),
+                    assistantMemory = SpatialAssistantMemoryState(hubGeneration = runtime.lifecycleGen),
                 )
             }
             resources
@@ -1212,7 +1240,8 @@ internal class SpatialConnectionCoordinator(
                     swarmBoard = SpatialSwarmBoardState(hubGeneration = runtime.lifecycleGen),
                     machineTelemetry = SpatialMachineTelemetryState(hubGeneration = runtime.lifecycleGen),
                     serverSettings = SpatialServerSettingsState(hubGeneration = runtime.lifecycleGen),
-                assistantThreads = SpatialAssistantThreadsState(hubGeneration = runtime.lifecycleGen),
+                    assistantThreads = SpatialAssistantThreadsState(hubGeneration = runtime.lifecycleGen),
+                    assistantMemory = SpatialAssistantMemoryState(hubGeneration = runtime.lifecycleGen),
                 )
             }
             resources
@@ -1772,6 +1801,7 @@ internal class SpatialConnectionCoordinator(
         sessionGitWriteCoordinator?.clearLocked()
         transcriptMutationsCoordinator?.clearLocked()
         assistantThreadsCoordinator?.clearLocked()
+        assistantMemoryCoordinator?.clearLocked()
         savedPromptsCoordinator.clearLocked()
         starredMessagesCoordinator.clearLocked()
         agentLifecycleCoordinator.clearLocked()
@@ -1821,6 +1851,7 @@ internal class SpatialConnectionCoordinator(
                 activeCustomDeskPresetId = null,
                 serverSettings = SpatialServerSettingsState(hubGeneration = runtime.lifecycleGen),
                 assistantThreads = SpatialAssistantThreadsState(hubGeneration = runtime.lifecycleGen),
+                assistantMemory = SpatialAssistantMemoryState(hubGeneration = runtime.lifecycleGen),
                 inboxThreads = emptyMap(),
                 inboxDoneHistory = emptyList(),
                 inboxDoneHistoryLoading = false,

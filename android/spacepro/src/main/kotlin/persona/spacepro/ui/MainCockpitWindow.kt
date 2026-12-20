@@ -247,6 +247,38 @@ private fun CockpitContent(
                 controller.openHubWebDestination(null, expectedHubGen = hubGen)
                 controller.openAgentInSubwindow(key, SubwindowTab.Chat, expectedHubGen = hubGen)
             },
+            assistantMemory = AssistantMemoryActions(
+                onSelectSection = { section -> controller.selectAssistantMemorySection(section, expectedHubGen = hubGen) },
+                onRefresh = { controller.refreshAssistantMemory(expectedHubGen = hubGen) },
+                onDismissFeedback = { controller.dismissAssistantMemoryFeedback(expectedHubGen = hubGen) },
+                onSaveNotes = { text -> controller.saveAssistantNotes(text, expectedHubGen = hubGen) },
+                onSaveMemoryFile = { name, content, isUpdate ->
+                    controller.saveAssistantMemoryFile(name, content, isUpdate = isUpdate, expectedHubGen = hubGen)
+                },
+                onEditMemoryCard = { name, rev, title, category, body ->
+                    controller.editAssistantMemoryCard(name, rev, title, category, body, expectedHubGen = hubGen)
+                },
+                onDeleteMemoryFile = { name -> controller.deleteAssistantMemoryFile(name, expectedHubGen = hubGen) },
+                onUndoMemoryDream = { runId -> controller.undoAssistantMemoryDream(runId, expectedHubGen = hubGen) },
+                onSavePlace = { id, name, addr, lat, lon, radius ->
+                    controller.saveAssistantPlace(id, name, addr, lat, lon, radius, expectedHubGen = hubGen)
+                },
+                onDeletePlace = { id -> controller.deleteAssistantPlace(id, expectedHubGen = hubGen) },
+                onSelectTrack = { slug -> controller.selectAssistantTrack(slug, expectedHubGen = hubGen) },
+                onReloadSpaceMd = { slug -> controller.reloadAssistantSpaceMd(slug, expectedHubGen = hubGen) },
+                onCreateTrack = { title, rawSlug, kind, desc, categories ->
+                    controller.createAssistantTrack(title, rawSlug, kind, desc, categories, expectedHubGen = hubGen)
+                },
+                onUpdateTrack = { slug, rev, title, desc, categories ->
+                    controller.updateAssistantTrack(slug, rev, title, desc, categories, expectedHubGen = hubGen)
+                },
+                onToggleArchiveTrack = { slug, rev, archived ->
+                    controller.toggleArchiveAssistantTrack(slug, rev, archived, expectedHubGen = hubGen)
+                },
+                onSaveSpaceMd = { slug, baseDigest, originalContent, humanEdits ->
+                    controller.saveAssistantSpaceMd(slug, baseDigest, originalContent, humanEdits, expectedHubGen = hubGen)
+                },
+            ),
         )
     }
     val extensionsCallbacks = remember(controller, hubGen) {
