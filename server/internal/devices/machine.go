@@ -260,6 +260,7 @@ type Machine struct {
 	routeRev  uint64 // the serving connection's route generation, for late probes and callbacks
 	uid       string
 	next      *nodeConn
+	liveConns map[*nodeConn]struct{}
 	parked    string
 	svc       serviceState
 	// attWake wakes a service machine's sender of the "Needs you" summary (attentionLoop); one wake waits at most.

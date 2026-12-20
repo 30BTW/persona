@@ -240,6 +240,8 @@ type Devices struct {
 	// orcaChats: the machines the user turned "Start new Agents as Orca chats" on for (orca_chat_starts.go).
 	orcaChats       orcaChatSwitches
 	links           linkSet
+	revoked         revokedBook      // compromised-node revocation blacklist (revoke.go)
+	centerStreams   centerStreamBook // active center-relayed node streams (relay.go, revoke.go)
 	shareSecretOnce sync.Once
 	shareSecret     *secretkey.Box
 	stopping        atomic.Bool
@@ -407,6 +409,7 @@ func (d *Devices) Configure(cfg devicewire.Config) {
 	wasMember := d.cfg.Mesh != nil && d.cfg.Mesh.Member
 	old := d.cfg
 	d.cfg, d.got = cfg, true
+	revChanged, revAny := d.swapRevokedSetsLocked(cfg.RevokedMachines, cfg.RevokedNodeUIDs)
 	ctx := d.ctx
 	if d.cfgChanged != nil {
 		close(d.cfgChanged)
@@ -415,6 +418,7 @@ func (d *Devices) Configure(cfg devicewire.Config) {
 	d.mu.Unlock()
 	d.keepOwnListLocked() // in manager.json, for a start without the hub (ownlist.go)
 	d.ownMu.Unlock()
+	d.finishRevokedConfig(revChanged, revAny)
 	if first {
 		close(d.gotCh) // Run starts them, if it is not running yet
 	}
