@@ -726,36 +726,37 @@ func (s *searcher) scanAll(l []*dirEnt, keep ...func(*dirEnt) bool) {
 				return
 			}
 			if want(d) {
-				s.scan(d.path)
+				s.scan(d.fullPath(s.e.Store.Dir))
 			}
 		}
 		return
 	}
 	workers := max(1, min(8, runtime.NumCPU()))
-	var out []bool
+	var paths []string
 	for n := 64; len(l) > 0 && !s.full(); n = min(2*n, 8192) {
 		part := l[:min(n, len(l))]
 		l = l[len(part):]
-		out = append(out[:0], make([]bool, len(part))...)
+		paths = append(paths[:0], make([]string, len(part))...)
 		each(len(part), workers, func(i int) {
 			d := part[i]
 			if !want(d) {
-				out[i] = true
 				return
 			}
+			paths[i] = d.fullPath(s.e.Store.Dir)
 			if recordingViewFile(d.rel) {
 				return // not read from disk (searchText): the index does not have it
 			}
 			// A file that is gone is left to scan, which finds it so.
-			st := statFile(d.path)
-			out[i] = st.ok && s.filter.skip(d.rel, st)
+			if st := statFile(paths[i]); st.ok && s.filter.skip(d.rel, st) {
+				paths[i] = ""
+			}
 		})
-		for i, d := range part {
+		for _, path := range paths {
 			if s.full() {
 				return
 			}
-			if !out[i] {
-				s.scan(d.path)
+			if path != "" {
+				s.scan(path)
 			}
 		}
 	}
