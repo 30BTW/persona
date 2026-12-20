@@ -352,7 +352,7 @@ def is_gated(key, evaluation):
     return key.region in evaluation.regions or (key.region, key.entry_id) in evaluation.entries
 
 
-def graduation_failures(graduations, defaults, approved=None):
+def graduation_failures(graduations, defaults, approved=None, budgets=None):
     """One unified exposure-gate line per non-hidden entry under a graduating/unbound binding.
 
     ``defaults`` is the merged snapshot's ``{Key: parity.Default}``. The check is intentionally exhaustive: every
@@ -363,8 +363,16 @@ def graduation_failures(graduations, defaults, approved=None):
     when it matches the full scope key (host and form factor), region and entry and the exact non-hidden default; the
     caller must read it from the Git base, never from the graduating change's own copy, so a row added in the same PR
     cannot approve its own exposure.
+
+    ``budgets`` is the **trusted-base** ``budgets.BudgetTable``. A ``pinned`` entry is likewise exempt when the whole
+    region/scope's merged pinned total fits the base budget (a standalone region's slot or a high-density swap); an
+    over-budget graduation still emits the line and is blocked. ``more`` is never covered by a pinned budget.
     """
     approved = approved or {}
+    totals = None
+    if budgets is not None:
+        from .budgets import pinned_totals  # local import: budgets imports parity only
+        totals = pinned_totals(defaults)
     lines = []
     for event in graduations:
         binding = event.binding
@@ -381,6 +389,11 @@ def graduation_failures(graduations, defaults, approved=None):
             approval = approved.get(key)
             if approval is not None and approval.default == default.default_visibility:
                 continue
+            if (budgets is not None and default.default_visibility == "pinned"):
+                scope = f"{key.host}:{key.form_factor}"
+                limit = budgets.budget_for(key.region, scope)
+                if limit is not None and totals.get((key.region, scope), 0) <= limit:
+                    continue
             lines.append(
                 f"{key} is {default.default_visibility} by default under a parent gate that is no longer "
                 f"default-off: {event.reason}. The graduation exposure gate requires an explicit owner decision "
