@@ -2936,7 +2936,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				return nil, err
 			}
 			if existing != nil {
-				return n.assistantSendResult(existing.SessionID, sessionexec.QueueReceipt{}), nil
+				return n.assistantSendResult(existing.SessionID, nil), nil // the start asked again: whether it waited unknown
 			}
 			defer func() {
 				var sess *proto.Session
@@ -2962,7 +2962,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			if err == nil && id != "" {
 				n.expectFirstLine(id, opts.ClientMsgID, p.Text, len(p.Images), at)
 			}
-			return n.assistantSendResult(id, *queued), err
+			return n.assistantSendResult(id, queued), err
 		}
 		if dedupKey := runtimeextras.ResolveAssistantDedupKey(opts.OnceID, opts.ClientMsgID); p.NewSessionID == "" && p.SessionID != "" && dedupKey != "" {
 			var id string
@@ -2979,18 +2979,18 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			})
 			if err == nil {
 				if id == "" {
-					id = p.SessionID
+					id = p.SessionID // the same message asked again: its first send's receipt answers
 				}
 				n.recordSegmentInput(p.SessionID, opts.ClientMsgID)
 				if id != p.SessionID {
 					n.recordSegmentInput(id, opts.ClientMsgID)
 				}
 			}
-			return round.answer(n.assistantSendResult(id, cachedQueued)), err
+			return round.answer(n.assistantSendResult(id, &cachedQueued)), err
 		}
 		if p.NewSessionID == "" || opts.ClientMsgID == "" {
 			id, err := send()
-			return round.answer(n.assistantSendResult(id, *queued)), err
+			return round.answer(n.assistantSendResult(id, queued)), err
 		}
 		// A start under a given id with its first message's client_msg_id (a meeting's room, its follow-up, Just me's
 		// new main chat): sent once, and its transcript item carries the id, as a session.send's (echo.go).
@@ -3002,9 +3002,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			})
 		})
 		if err == nil && id == "" {
-			id = p.NewSessionID // the same start asked again while it went: that conversation
+			id, queued = p.NewSessionID, nil // the same start asked again while it went: that conversation
 		}
-		return n.assistantSendResult(id, *queued), err
+		return n.assistantSendResult(id, queued), err
 	case "assistant.guest_prepare": // a guest conversation's directory (assistant_guest.go)
 		return n.assistantGuestPrepare(params)
 	case "assistant.guest_delete": // a meeting's room, at its transcript's cut (assistant_guest.go)
