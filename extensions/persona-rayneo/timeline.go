@@ -21,10 +21,11 @@ type readerState struct {
 	Expanded       bool   `json:",omitempty"`
 	Start          int    `json:",omitempty"`
 	ListPage       int    `json:",omitempty"`
+	DigestPage     int    `json:",omitempty"`
 }
 
 func (st readerState) valid() bool {
-	if st.Start < 0 || st.Start > 1000000 || st.ListPage < 0 || st.ListPage > 100000 || st.Page < 0 || st.Page > 100000 || st.Offset < 0 || st.Offset > 1000000 {
+	if st.Start < 0 || st.Start > 1000000 || st.ListPage < 0 || st.ListPage > 100000 || st.DigestPage < 0 || st.DigestPage > 100000 || st.Page < 0 || st.Page > 100000 || st.Offset < 0 || st.Offset > 1000000 {
 		return false
 	}
 	if st.Key != "" && !hexKey.MatchString(st.Key) {
@@ -202,6 +203,16 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 		if d.Equal(today) {
 			st.Day = ""
 		}
+	case recordDigestJournalNextID, recordDigestJournalPrevID:
+		if !s.cfg.Gateway || !s.digest.enabled.Load() || st.Key == "" || st.Mode != "" || len(r.Values) != 0 {
+			return nil, invalidPage()
+		}
+		if a == recordDigestJournalNextID {
+			st.DigestPage = min(st.DigestPage+1, 100000)
+		} else {
+			st.DigestPage = max(st.DigestPage-1, 0)
+		}
+		a = ""
 	case "more", "next", "prev":
 		// A stale action from before the upgrade must never shrink the list.
 		if st.Mode == "manage" || st.Key == "" && st.Mode != "" || st.Key != "" && st.Mode != "raw" && st.Mode != "" && st.Mode != "chapters" {
@@ -360,7 +371,9 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 				}
 			} else {
 				summaryStream(v, g, &st)
-				if !s.cfg.Gateway {
+				if s.cfg.Gateway {
+					v.Sections = append(v.Sections, s.recordDigestJournalSections(r, &st, g, groups)...)
+				} else {
 					var options []wire.Component
 					if canModel {
 						b := tap("recap", "重新总结整段")
