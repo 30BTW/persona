@@ -204,7 +204,6 @@
   "lib-session-actions",
   "lib-session-link",
   "lib-state-labels",
-  "lib-tasks.background_agent",
   "lib-tasks.badge_",
   "lib-tasks.cadence_cron",
   "lib-tasks.every_",
