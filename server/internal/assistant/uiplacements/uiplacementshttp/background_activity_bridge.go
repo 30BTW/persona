@@ -223,17 +223,32 @@ func backgroundActivityVisibility(ops []assistantwire.UIPlacementOp) (assistantw
 	return visibility, found
 }
 
-// backgroundActivityTouched reports whether a batch explicitly addresses the managed leaf through a direct target
-// (set/clear/move) or an adoption confirmation. Target-less grouped undo is not detected here; callers compare the
-// committed before/after visibility to cover it.
-func backgroundActivityTouched(ops []assistantwire.UIPlacementOp) bool {
+// backgroundActivityVisibilityTouched reports whether a batch expresses an explicit
+// visibility choice for the managed leaf: a set_visibility, a clear_override of the
+// visibility leaf (or of the whole override), or a visibility adoption confirmation.
+//
+// A mere target on the leaf is not enough: move_before (reorder) and clear_override of
+// order/slot/variant do not change visibility. Treating those as intent would overwrite a
+// canonical fold value changed out of band with the stale stored visibility. Target-less
+// grouped undo is not detected here; callers compare the committed before/after visibility.
+func backgroundActivityVisibilityTouched(ops []assistantwire.UIPlacementOp) bool {
 	for _, op := range ops {
-		if op.Target != nil && op.Target.ID == messageBackgroundActivity {
-			return true
-		}
-		for _, confirmation := range op.Confirmed {
-			if confirmation.Target.ID == messageBackgroundActivity {
+		switch op.Op {
+		case assistantwire.UIPlacementOpSetVisibility:
+			if op.Target != nil && op.Target.ID == messageBackgroundActivity {
 				return true
+			}
+		case assistantwire.UIPlacementOpClearOverride:
+			if op.Target != nil && op.Target.ID == messageBackgroundActivity &&
+				(op.Leaf == "" || op.Leaf == assistantwire.UIPlacementLeafVisibility) {
+				return true
+			}
+		case assistantwire.UIPlacementOpAdoptRecommendation:
+			for _, confirmation := range op.Confirmed {
+				if confirmation.Target.ID == messageBackgroundActivity &&
+					confirmation.Leaf == assistantwire.UIPlacementLeafVisibility {
+					return true
+				}
 			}
 		}
 	}
