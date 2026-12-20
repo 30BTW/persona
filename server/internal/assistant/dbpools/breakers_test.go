@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/breakerreg"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/spendcap"
 )
 
 type fakeExtBreakers struct{ snaps []breakerreg.Snapshot }
@@ -43,6 +44,16 @@ func TestManagerBreakerProbeAndZeroDBIO(t *testing.T) {
 		}
 	}
 
+	SetWorkflowBudgetProbe(func(time.Time) []breakerreg.Snapshot {
+		return []breakerreg.Snapshot{breakerreg.NewSnapshot("workflow.budget", "todo:t1", breakerreg.StatePaused, t0, "tokens")}
+	})
+	t.Cleanup(func() { SetWorkflowBudgetProbe(nil) })
+
+	lim := spendcap.New(spendcap.WithClock(func() time.Time { return t0 }), spendcap.WithSafetyDailyCap(assistantwire.BudgetModeShadow, 1.0))
+	lim.Configure(spendcap.WithPricer(func(string) *proto.ModelPrice { return &proto.ModelPrice{Input: 10.0} }))
+	lim.RecordAgentUsage(t.Context(), "m1", "m", "codex", 200_000, 0, 0, 0, 0) // $2.00 -> shadow degraded
+	spendcap.SwapDefaultForTest(t, lim)
+
 	probe := ManagerBreakerProbe(t.Context(), coldModels, cards, ext, brakes.BreakerSnapshots, supProbe)
 	// Even when Postgres ping fails, HealthDeep still emits all in-memory breaker snapshots.
 	rep := HealthDeep(t.Context(), healthDeepStore{ping: errors.New("pg down")}, ext, probe)
@@ -63,6 +74,8 @@ func TestManagerBreakerProbeAndZeroDBIO(t *testing.T) {
 		"assistant.inbox_hardbrake",
 		"assistant.supervise_breaker",
 		"extension.host_restart",
+		"spendcap.global_daily",
+		"workflow.budget",
 	}
 	for _, name := range wantNames {
 		if _, ok := byName[name]; !ok {
@@ -83,6 +96,12 @@ func TestManagerBreakerProbeAndZeroDBIO(t *testing.T) {
 	}
 	if byName["assistant.supervise_breaker"].State != assistantwire.BreakerOpen {
 		t.Fatalf("supervise_breaker=%+v, want open", byName["assistant.supervise_breaker"])
+	}
+	if byName["spendcap.global_daily"].State != assistantwire.BreakerDegraded {
+		t.Fatalf("spendcap.global_daily=%+v, want degraded", byName["spendcap.global_daily"])
+	}
+	if byName["workflow.budget"].State != assistantwire.BreakerPaused {
+		t.Fatalf("workflow.budget=%+v, want paused", byName["workflow.budget"])
 	}
 }
 
