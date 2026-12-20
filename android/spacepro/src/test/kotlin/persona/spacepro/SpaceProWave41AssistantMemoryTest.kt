@@ -286,6 +286,7 @@ class SpaceProWave41AssistantMemoryTest {
         var notesGate: CompletableDeferred<Unit>? = null
         var tracksGate: CompletableDeferred<Unit>? = null
         var failNextNotesRead: Throwable? = null
+        var failNextTracksRead: Throwable? = null
         var failSpaceMdSlugs = mutableSetOf<String>()
 
         override fun forManager(manager: String?): AssistantManagement = Scoped(manager)
@@ -402,6 +403,7 @@ class SpaceProWave41AssistantMemoryTest {
             override suspend fun tracks(): List<Track> {
                 routedCalls += manager to "tracks"
                 tracksGate?.await()
+                failNextTracksRead?.let { failNextTracksRead = null; throw it }
                 if (tracksUnsupported) throw TracksUnsupported()
                 return tracksList.toList()
             }
@@ -568,6 +570,19 @@ class SpaceProWave41AssistantMemoryTest {
         coordinator.toggleArchiveTrack("builtin-core", 1L, archived = true, expectedHubGen = 5L)
         advanceUntilIdle()
         assertEquals(SpatialAssistantMemoryErrorKind.Forbidden, state.value.assistantMemory.feedbackErrorKind)
+
+        // Wave 41 Opus R3 P3-2 + Wave 42 P1-3: Switching manager when notes/tracks refresh fails clears stale previous-manager data.
+        val opsSession = financeSession.copy(sessionId = "s-ops", manager = "ops")
+        state.value = state.value.copy(sessions = listOf(opsSession), selectedAssistantSessionKey = opsSession.key)
+        fakeApi.failNextNotesRead = HubFailure(HubError.Server, "Backend error", status = 502, retryable = true)
+        fakeApi.failNextTracksRead = HubFailure(HubError.Server, "Backend error", status = 502, retryable = true)
+        coordinator.refresh(expectedHubGen = 5L)
+        advanceUntilIdle()
+        assertEquals("ops", state.value.assistantMemory.loadedManager)
+        assertEquals("", state.value.assistantMemory.notes.effective)
+        assertTrue(state.value.assistantMemory.tracks.isEmpty())
+        assertNull(state.value.assistantMemory.selectedTrackSlug)
+        assertNull(state.value.assistantMemory.selectedSpaceMd)
     }
 
     @Test

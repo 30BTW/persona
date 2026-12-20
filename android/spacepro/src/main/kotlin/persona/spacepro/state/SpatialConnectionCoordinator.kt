@@ -110,6 +110,7 @@ internal class SpatialConnectionCoordinator(
     private val transcriptMutationsCoordinator: SpatialTranscriptMutationsCoordinator? = null,
     private val assistantThreadsCoordinator: SpatialAssistantThreadsCoordinator? = null,
     private val assistantMemoryCoordinator: SpatialAssistantMemoryCoordinator? = null,
+    private val assistantRoutinesCoordinator: SpatialAssistantRoutinesCoordinator? = null,
     private val savedPromptsCoordinator: SpatialSavedPromptsCoordinator,
     private val starredMessagesCoordinator: SpatialStarredMessagesCoordinator,
     private val agentLifecycleCoordinator: SpatialAgentLifecycleCoordinator,
@@ -670,6 +671,47 @@ internal class SpatialConnectionCoordinator(
                     readingKindTitle = demoReadingGroupName,
                 ),
             )
+            val demoAssistantRoutines = SpatialAssistantRoutinesModel.buildDemoState(
+                hubGeneration = demoGen,
+                demoMachineId = machines.firstOrNull()?.id ?: "demo-mac-studio",
+                demoAssistantSessionId = mainId.orEmpty().ifBlank { "demo-main" },
+                copy = SpatialAssistantRoutinesDemoCopy(
+                    task1Title = localizedContext.getString(R.string.spacepro_routines_demo_task1_title),
+                    task1Prompt = localizedContext.getString(R.string.spacepro_routines_demo_task1_prompt),
+                    task1StateNote = localizedContext.getString(R.string.spacepro_routines_demo_task1_note),
+                    task1TagDaily = localizedContext.getString(R.string.spacepro_routines_demo_tag_daily),
+                    task1TagBrief = localizedContext.getString(R.string.spacepro_routines_demo_tag_brief),
+                    task2Title = localizedContext.getString(R.string.spacepro_routines_demo_task2_title),
+                    task2Prompt = localizedContext.getString(R.string.spacepro_routines_demo_task2_prompt),
+                    task2TagDev = localizedContext.getString(R.string.spacepro_routines_demo_tag_dev),
+                    task3Title = localizedContext.getString(R.string.spacepro_routines_demo_task3_title),
+                    task3Prompt = localizedContext.getString(R.string.spacepro_routines_demo_task3_prompt),
+                    task3CronText = localizedContext.getString(R.string.spacepro_routines_demo_task3_cron),
+                    run1Summary = localizedContext.getString(R.string.spacepro_routines_demo_run1_summary),
+                    run3Error = localizedContext.getString(R.string.spacepro_routines_demo_run3_error),
+                    watch1Title = localizedContext.getString(R.string.spacepro_routines_demo_watch1_title),
+                    watch1Source = localizedContext.getString(R.string.spacepro_routines_demo_watch1_source),
+                    watch1Detail = localizedContext.getString(R.string.spacepro_routines_demo_watch1_detail),
+                    watch1Match = localizedContext.getString(R.string.spacepro_routines_demo_watch1_match),
+                    watch1ActionLabel = localizedContext.getString(R.string.spacepro_routines_watch_action_wake),
+                    watch1Lifecycle = localizedContext.getString(R.string.spacepro_routines_demo_lifecycle_repeat),
+                    watch1Status = localizedContext.getString(R.string.spacepro_routines_watch_status_active),
+                    watch2Title = localizedContext.getString(R.string.spacepro_routines_demo_watch2_title),
+                    watch2Source = localizedContext.getString(R.string.spacepro_routines_demo_watch2_source),
+                    watch2Detail = localizedContext.getString(R.string.spacepro_routines_demo_watch2_detail),
+                    watch2Match = localizedContext.getString(R.string.spacepro_routines_demo_watch2_match),
+                    watch2ActionLabel = localizedContext.getString(R.string.spacepro_routines_watch_action_notify),
+                    watch2Lifecycle = localizedContext.getString(R.string.spacepro_routines_demo_lifecycle_repeat),
+                    watch2Status = localizedContext.getString(R.string.spacepro_routines_watch_status_paused),
+                    watch3Title = localizedContext.getString(R.string.spacepro_routines_demo_watch3_title),
+                    watch3Source = localizedContext.getString(R.string.spacepro_routines_demo_watch3_source),
+                    watch3Detail = localizedContext.getString(R.string.spacepro_routines_demo_watch3_detail),
+                    watch3Match = localizedContext.getString(R.string.spacepro_routines_demo_watch3_match),
+                    watch3ActionLabel = localizedContext.getString(R.string.spacepro_routines_watch_action_notify),
+                    watch3Lifecycle = localizedContext.getString(R.string.spacepro_routines_demo_lifecycle_once),
+                    watch3Status = localizedContext.getString(R.string.spacepro_routines_watch_status_completed),
+                ),
+            )
             val interactions = runCatching { demo.interactions() }.getOrDefault(emptyList())
             val rawDemoInbox = runCatching { SpatialParityCodecs.parseInboxItems(demo.inbox()) }.getOrDefault(emptyList())
             val demoInbox = enrichDemoInboxItems(rawDemoInbox, localizedContext, demoNow)
@@ -879,6 +921,7 @@ internal class SpatialConnectionCoordinator(
                         serverSettings = SpatialServerSettingsState(hubGeneration = demoGen),
                         assistantThreads = demoAssistantThreads,
                         assistantMemory = demoAssistantMemorySeed.state,
+                        assistantRoutines = demoAssistantRoutines,
                         hubParity = HubParitySnapshot(
                             inboxItems = demoInbox,
                             todos = demoTodos,
@@ -986,6 +1029,7 @@ internal class SpatialConnectionCoordinator(
                     serverSettings = SpatialServerSettingsState(hubGeneration = runtime.lifecycleGen),
                     assistantThreads = SpatialAssistantThreadsState(hubGeneration = runtime.lifecycleGen),
                     assistantMemory = SpatialAssistantMemoryState(hubGeneration = runtime.lifecycleGen),
+                    assistantRoutines = SpatialAssistantRoutinesState(hubGeneration = runtime.lifecycleGen),
                 )
             }
             resources
@@ -1242,6 +1286,7 @@ internal class SpatialConnectionCoordinator(
                     serverSettings = SpatialServerSettingsState(hubGeneration = runtime.lifecycleGen),
                     assistantThreads = SpatialAssistantThreadsState(hubGeneration = runtime.lifecycleGen),
                     assistantMemory = SpatialAssistantMemoryState(hubGeneration = runtime.lifecycleGen),
+                    assistantRoutines = SpatialAssistantRoutinesState(hubGeneration = runtime.lifecycleGen),
                 )
             }
             resources
@@ -1802,6 +1847,7 @@ internal class SpatialConnectionCoordinator(
         transcriptMutationsCoordinator?.clearLocked()
         assistantThreadsCoordinator?.clearLocked()
         assistantMemoryCoordinator?.clearLocked()
+        assistantRoutinesCoordinator?.clearLocked()
         savedPromptsCoordinator.clearLocked()
         starredMessagesCoordinator.clearLocked()
         agentLifecycleCoordinator.clearLocked()
@@ -1852,6 +1898,7 @@ internal class SpatialConnectionCoordinator(
                 serverSettings = SpatialServerSettingsState(hubGeneration = runtime.lifecycleGen),
                 assistantThreads = SpatialAssistantThreadsState(hubGeneration = runtime.lifecycleGen),
                 assistantMemory = SpatialAssistantMemoryState(hubGeneration = runtime.lifecycleGen),
+                assistantRoutines = SpatialAssistantRoutinesState(hubGeneration = runtime.lifecycleGen),
                 inboxThreads = emptyMap(),
                 inboxDoneHistory = emptyList(),
                 inboxDoneHistoryLoading = false,

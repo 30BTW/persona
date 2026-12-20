@@ -841,6 +841,57 @@ private fun CockpitContent(
                                                 controller.dismissAssistantThreadsFeedback(expectedHubGen = gen)
                                             },
                                         ),
+                                        assistantRoutines = AssistantRoutinesActions(
+                                            onRefresh = { gen -> controller.refreshAssistantRoutines(expectedHubGen = gen) },
+                                            onSelectTagFilter = { tag, gen ->
+                                                controller.selectAssistantRoutineTagFilter(tag, expectedHubGen = gen)
+                                            },
+                                            onDismissFeedback = { gen ->
+                                                controller.dismissAssistantRoutinesFeedback(expectedHubGen = gen)
+                                            },
+                                            onPreviewCron = { expr, gen ->
+                                                controller.previewAssistantRoutineCron(expr, expectedHubGen = gen)
+                                            },
+                                            onClearCronPreview = { gen ->
+                                                controller.clearAssistantRoutineCronPreview(expectedHubGen = gen)
+                                            },
+                                            onSaveRoutine = { existingId, draft, gen ->
+                                                controller.saveAssistantRoutine(existingId, draft, expectedHubGen = gen)
+                                            },
+                                            onToggleTaskEnabled = { taskId, enabled, gen ->
+                                                controller.toggleAssistantRoutineEnabled(taskId, enabled, expectedHubGen = gen)
+                                            },
+                                            onDeleteTask = { taskId, gen ->
+                                                controller.deleteAssistantRoutine(taskId, expectedHubGen = gen)
+                                            },
+                                            onRunTaskNow = { taskId, gen ->
+                                                controller.runAssistantRoutineNow(taskId, expectedHubGen = gen)
+                                            },
+                                            onFreshNextRun = { taskId, gen ->
+                                                controller.armFreshAssistantRoutineNextRun(taskId, expectedHubGen = gen)
+                                            },
+                                            onSkipNextRun = { taskId, at, gen ->
+                                                controller.skipNextAssistantRoutineRun(taskId, at, expectedHubGen = gen)
+                                            },
+                                            onClearSkipNextRun = { taskId, at, token, gen ->
+                                                controller.clearSkipNextAssistantRoutineRun(taskId, at, token, expectedHubGen = gen)
+                                            },
+                                            onRevokeStartGrant = { taskId, kind, gen ->
+                                                controller.revokeAssistantRoutineStartGrant(taskId, kind, expectedHubGen = gen)
+                                            },
+                                            onOpenRunSession = { key, gen ->
+                                                controller.openAssistantThread(key, expectedHubGen = gen)
+                                            },
+                                            onPauseWatch = { watchId, gen ->
+                                                controller.pauseAssistantWatch(watchId, expectedHubGen = gen)
+                                            },
+                                            onResumeWatch = { watchId, gen ->
+                                                controller.resumeAssistantWatch(watchId, expectedHubGen = gen)
+                                            },
+                                            onDeleteWatch = { watchId, gen ->
+                                                controller.deleteAssistantWatch(watchId, expectedHubGen = gen)
+                                            },
+                                        ),
                                     )
                                 }
                                 SettingsPane(

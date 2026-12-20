@@ -1470,6 +1470,19 @@ private fun SpacesSectionBody(
     var editTrackDesc by remember(hubGen) { mutableStateOf("") }
     var editTrackCategories by remember(hubGen) { mutableStateOf<Set<String>>(emptySet()) }
     var confirmingArchiveSlug by remember(hubGen) { mutableStateOf<String?>(null) }
+    var activeSpaceMdDirty by remember(hubGen) { mutableStateOf(false) }
+    var pinnedDirtyTrack by remember(hubGen) { mutableStateOf<Track?>(null) }
+    var pendingSwitchTrackSlug by remember(hubGen) { mutableStateOf<String?>(null) }
+
+    val selectedTrack = memoryState.selectedTrack
+    LaunchedEffect(activeSpaceMdDirty, selectedTrack) {
+        if (activeSpaceMdDirty && pinnedDirtyTrack == null && selectedTrack != null) {
+            pinnedDirtyTrack = selectedTrack
+        } else if (!activeSpaceMdDirty) {
+            pinnedDirtyTrack = null
+            pendingSwitchTrackSlug = null
+        }
+    }
 
     val availableKinds = remember(memoryState.trackKinds) { Tracks.spaceKinds(memoryState.trackKinds) }
     var newSpaceTitle by remember(hubGen) { mutableStateOf("") }
@@ -1501,6 +1514,7 @@ private fun SpacesSectionBody(
         val slugs = memoryState.tracks.mapTo(HashSet()) { it.slug }
         if (editingTrackSlug != null && editingTrackSlug !in slugs) editingTrackSlug = null
         if (confirmingArchiveSlug != null && confirmingArchiveSlug !in slugs) confirmingArchiveSlug = null
+        if (pendingSwitchTrackSlug != null && pendingSwitchTrackSlug !in slugs) pendingSwitchTrackSlug = null
     }
 
     if (!memoryState.tracksSupported) {
@@ -1549,7 +1563,15 @@ private fun SpacesSectionBody(
                     editDesc = if (isEditing) editTrackDesc else "",
                     editCategories = if (isEditing) editTrackCategories else emptySet(),
                     controlsBusy = controlsBusy,
-                    onSelect = { actions.onSelectTrack(track.slug) },
+                    onSelect = {
+                        val currentEditorSlug = pinnedDirtyTrack?.slug ?: memoryState.selectedTrackSlug
+                        if (activeSpaceMdDirty && currentEditorSlug != track.slug) {
+                            pendingSwitchTrackSlug = track.slug
+                        } else {
+                            pendingSwitchTrackSlug = null
+                            actions.onSelectTrack(track.slug)
+                        }
+                    },
                     onStartEdit = {
                         confirmingArchiveSlug = null
                         editingTrackSlug = track.slug
@@ -1587,21 +1609,55 @@ private fun SpacesSectionBody(
             }
         }
 
-        val selectedTrack = memoryState.selectedTrack
-        if (selectedTrack != null) {
-            item(key = "spacemd:${selectedTrack.slug}") {
+        val switchTargetSlug = pendingSwitchTrackSlug
+        if (switchTargetSlug != null && activeSpaceMdDirty) {
+            item(key = "spacemd_switch_confirm") {
+                MemoryDestructiveConfirmRow(
+                    prompt = stringResource(R.string.spacepro_memory_spacemd_switch_confirm),
+                    confirmLabel = stringResource(R.string.spacepro_memory_spacemd_switch_confirm_cta),
+                    busy = controlsBusy,
+                    onConfirm = {
+                        pendingSwitchTrackSlug = null
+                        pinnedDirtyTrack = null
+                        activeSpaceMdDirty = false
+                        actions.onSelectTrack(switchTargetSlug)
+                    },
+                    onCancel = { pendingSwitchTrackSlug = null },
+                )
+            }
+        }
+
+        // P2-3: While unsaved SPACE.md edits exist, keep the editor track pinned across server-side
+        // selection/archival changes so unsaved text is never silently disposed without explicit discard.
+        val editorTrack = if (activeSpaceMdDirty && pinnedDirtyTrack != null) pinnedDirtyTrack else selectedTrack
+        val remoteSelectionChanged = activeSpaceMdDirty &&
+            pinnedDirtyTrack != null &&
+            memoryState.selectedTrackSlug != pinnedDirtyTrack!!.slug
+        if (editorTrack != null) {
+            item(key = "spacemd:${editorTrack.slug}") {
                 SpaceMdEditorCard(
                     hubGen = hubGen,
-                    track = selectedTrack,
-                    spaceMd = memoryState.selectedSpaceMd,
+                    track = editorTrack,
+                    spaceMd = if (remoteSelectionChanged) null else memoryState.selectedSpaceMd,
                     reloadNonce = memoryState.spaceMdReloadNonce,
-                    loading = memoryState.spaceMdLoading,
-                    error = memoryState.spaceMdError,
-                    conflictNotice = memoryState.spaceMdConflictNotice,
+                    loading = if (remoteSelectionChanged) false else memoryState.spaceMdLoading,
+                    error = if (remoteSelectionChanged) null else memoryState.spaceMdError,
+                    conflictNotice = !remoteSelectionChanged && memoryState.spaceMdConflictNotice,
+                    remoteSelectionChanged = remoteSelectionChanged,
                     controlsBusy = controlsBusy,
-                    onReload = { actions.onReloadSpaceMd(selectedTrack.slug) },
+                    onDirtyChange = { dirty ->
+                        activeSpaceMdDirty = dirty
+                        if (dirty && pinnedDirtyTrack == null) pinnedDirtyTrack = editorTrack
+                        if (!dirty) pinnedDirtyTrack = null
+                    },
+                    onDiscardRemoteSelectionDraft = {
+                        pinnedDirtyTrack = null
+                        activeSpaceMdDirty = false
+                        pendingSwitchTrackSlug = null
+                    },
+                    onReload = { actions.onReloadSpaceMd(editorTrack.slug) },
                     onSave = { baseDigest, originalContent, humanEdits ->
-                        actions.onSaveSpaceMd(selectedTrack.slug, baseDigest, originalContent, humanEdits)
+                        actions.onSaveSpaceMd(editorTrack.slug, baseDigest, originalContent, humanEdits)
                     },
                 )
             }
@@ -1940,7 +1996,10 @@ private fun SpaceMdEditorCard(
     loading: Boolean,
     error: SpaceMdError?,
     conflictNotice: Boolean,
+    remoteSelectionChanged: Boolean = false,
     controlsBusy: Boolean,
+    onDirtyChange: (Boolean) -> Unit = {},
+    onDiscardRemoteSelectionDraft: () -> Unit = {},
     onReload: () -> Unit,
     onSave: (baseDigest: String, originalContent: String, humanEdits: Map<Int, String>) -> Unit,
 ) {
@@ -1965,6 +2024,10 @@ private fun SpaceMdEditorCard(
     val isDirty = syncedHasDoc && syncedFields.editable.any { idx ->
         val original = (syncedFields.parts.getOrNull(idx) as? SpaceMdPart.Human)?.text.orEmpty()
         (edits[idx] ?: original) != original
+    }
+
+    LaunchedEffect(isDirty) {
+        onDirtyChange(isDirty)
     }
 
     LaunchedEffect(spaceMd, reloadNonce) {
@@ -2028,6 +2091,39 @@ private fun SpaceMdEditorCard(
                     text = stringResource(R.string.spacepro_memory_unsaved_badge),
                     containerColor = palette.selectedSurface,
                     contentColor = palette.strongAccentInk,
+                )
+            } else if (syncedHasDoc && !showConflictBanner) {
+                MemoryActionPill(
+                    label = stringResource(R.string.spacepro_workbench_refresh),
+                    onClick = onReload,
+                    enabled = !controlsBusy && !loading,
+                    tone = MemoryPillTone.Neutral,
+                    compact = true,
+                )
+            }
+        }
+
+        if (remoteSelectionChanged) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(SpatialTokens.ControlRadius))
+                    .background(palette.dangerContainer)
+                    .border(1.dp, palette.dangerAccent.copy(alpha = 0.45f), RoundedCornerShape(SpatialTokens.ControlRadius))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.spacepro_memory_spacemd_selection_changed_banner),
+                    style = spatialMetaStyle().copy(fontWeight = FontWeight.SemiBold),
+                    color = if (palette.isDark) Color(0xFFFFB4AE) else palette.dangerAccent,
+                )
+                MemoryActionPill(
+                    label = stringResource(R.string.spacepro_memory_spacemd_selection_discard_cta),
+                    onClick = onDiscardRemoteSelectionDraft,
+                    enabled = !controlsBusy,
+                    tone = MemoryPillTone.DangerSolid,
+                    compact = true,
                 )
             }
         }
@@ -2187,7 +2283,7 @@ private fun SpaceMdEditorCard(
             MemoryActionPill(
                 label = stringResource(R.string.spacepro_memory_spacemd_save_cta),
                 onClick = { onSave(syncedDigest, syncedContent, edits.toMap()) },
-                enabled = !controlsBusy && !loading && isDirty,
+                enabled = !controlsBusy && !loading && !remoteSelectionChanged && isDirty,
                 tone = MemoryPillTone.Primary,
             )
             if (isDirty) {

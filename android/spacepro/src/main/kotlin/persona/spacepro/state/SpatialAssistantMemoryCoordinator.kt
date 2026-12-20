@@ -1042,35 +1042,36 @@ internal class SpatialAssistantMemoryCoordinator(
                     val userChangedTrack = spaceMdLoadSeq != capturedSpaceMdSeq
                     state.update { cur ->
                         val prev = cur.assistantMemory
+                        val managerChanged = prev.loadedManager != manager
                         val nextNotes = when (val r = bundle.notes) {
                             is SectionResult.Loaded -> r.value to true
                             SectionResult.Unsupported -> AssistantNotes() to false
-                            is SectionResult.Failed -> prev.notes to prev.notesSupported
+                            is SectionResult.Failed -> if (managerChanged) AssistantNotes() to prev.notesSupported else prev.notes to prev.notesSupported
                         }
                         val nextMemory = when (val r = bundle.memoryFiles) {
                             is SectionResult.Loaded -> r.value to true
                             SectionResult.Unsupported -> emptyList<MemoryFile>() to false
-                            is SectionResult.Failed -> prev.memoryFiles to prev.memorySupported
+                            is SectionResult.Failed -> if (managerChanged) emptyList<MemoryFile>() to prev.memorySupported else prev.memoryFiles to prev.memorySupported
                         }
                         val nextDreams = when (val r = bundle.memoryDreams) {
                             is SectionResult.Loaded -> r.value to (r.value != null)
                             SectionResult.Unsupported -> null to false
-                            is SectionResult.Failed -> prev.memoryDreams to prev.memoryDreamsSupported
+                            is SectionResult.Failed -> if (managerChanged) null to prev.memoryDreamsSupported else prev.memoryDreams to prev.memoryDreamsSupported
                         }
                         val nextPlaces = when (val r = bundle.places) {
                             is SectionResult.Loaded -> r.value to true
                             SectionResult.Unsupported -> emptyList<SavedPlace>() to false
-                            is SectionResult.Failed -> prev.places to prev.placesSupported
+                            is SectionResult.Failed -> if (managerChanged) emptyList<SavedPlace>() to prev.placesSupported else prev.places to prev.placesSupported
                         }
                         val nextTracks = when (val r = bundle.tracks) {
                             is SectionResult.Loaded -> SpatialAssistantMemoryModel.orderedTracks(r.value) to true
                             SectionResult.Unsupported -> emptyList<Track>() to false
-                            is SectionResult.Failed -> prev.tracks to prev.tracksSupported
+                            is SectionResult.Failed -> if (managerChanged) emptyList<Track>() to prev.tracksSupported else prev.tracks to prev.tracksSupported
                         }
                         val nextTrackKinds = when (val r = bundle.trackKinds) {
                             is SectionResult.Loaded -> r.value
                             SectionResult.Unsupported -> emptyList()
-                            is SectionResult.Failed -> prev.trackKinds
+                            is SectionResult.Failed -> if (managerChanged) emptyList() else prev.trackKinds
                         }
                         val keepUserTrackSelection = userChangedTrack &&
                             nextTracks.second &&
@@ -1079,11 +1080,12 @@ internal class SpatialAssistantMemoryCoordinator(
                         val finalSelectedSlug = when {
                             !nextTracks.second -> null
                             keepUserTrackSelection -> prev.selectedTrackSlug
+                            nextTracks.first.isEmpty() -> null
                             else -> resolvedSlug
                         }
                         val keepConflictState = prev.spaceMdConflictNotice && finalSelectedSlug == prev.selectedTrackSlug
                         val finalSpaceMd = when {
-                            !nextTracks.second -> null
+                            !nextTracks.second || finalSelectedSlug == null -> null
                             keepUserTrackSelection || keepConflictState -> prev.selectedSpaceMd
                             fetchedSpaceMd != null && fetchedSpaceMd.first != null -> fetchedSpaceMd.first
                             fetchedSpaceMd != null -> if (finalSelectedSlug == prev.selectedTrackSlug) prev.selectedSpaceMd else null
