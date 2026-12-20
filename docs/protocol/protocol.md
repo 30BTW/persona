@@ -9366,7 +9366,9 @@ the current Manager cannot serve the contract.
   quota below the composer alongside the existing context meter. `core/conversation.chrome` covers the navigation
   rail, session relation, topics, pinned message, goal, running status and queued messages. The assistant task tray
   and its capsules are in `core/conversation.task-tray`. `core/usage.popover` covers the refresh, view and scale
-  controls, pinned accounts bar, reset timeline and unconnected providers.
+  controls, pinned accounts bar, reset timeline and unconnected providers. `core/shell.side-workspace` has the
+  right-hand workspace's New tab, `core/shell.side-workspace-new-tab`: its +, its page of what the conversation can
+  open and the New tab left when the last tab closes (Settings › Labs › Right-hand workspace, `docs/web/web.md`).
   These entries bind only Web. The remaining entries default to `pinned` at both widths.
   `core/message.process-blocks` recommends thinking, work steps, the answer body, turn sources and changed files in
   that order. All five default to `pinned` at both widths. Web has all five blocks. iOS and iPadOS have thinking,
