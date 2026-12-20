@@ -9656,7 +9656,7 @@ type KBRecordingMinutes struct {
 	Where     string            `json:"where,omitempty"`
 	Attendees []string          `json:"attendees,omitempty"`
 	Points    []KBMinutesPoint  `json:"points,omitempty"`
-	Decisions []KBMinutesItem   `json:"decisions,omitempty"`
+	Decisions []KBMinutesPoint  `json:"decisions,omitempty"`
 	Actions   []KBMinutesAction `json:"actions,omitempty"`
 	Open      []KBMinutesItem   `json:"open,omitempty"`
 	// An i18n code: what the minutes are written in.
@@ -9665,7 +9665,7 @@ type KBRecordingMinutes struct {
 	Markdown string `json:"markdown"`
 }
 
-// KBMinutesItem: A decision or an open question of the minutes.
+// KBMinutesItem: an open question of the minutes.
 type KBMinutesItem struct {
 	Text string `json:"text"`
 	// Seconds from the recording's start.
@@ -9675,7 +9675,7 @@ type KBMinutesItem struct {
 	Artifact int `json:"artifact,omitempty"`
 }
 
-// KBMinutesPoint: A point discussed; who only when the source names the person.
+// KBMinutesPoint: A point or decision. Include who only when the source names the person.
 type KBMinutesPoint struct {
 	Text string `json:"text"`
 	// Seconds from the recording's start.
