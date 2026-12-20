@@ -315,7 +315,7 @@ func (c *Curator) buildCardRequestLocked(key string, persons []string, items []*
 		by := "other"
 		reported := a.ReportedOnly
 		var reporters []string
-		for _, ev := range a.Evidence {
+		for _, ev := range s.EntryEvidence(a) {
 			switch {
 			case slices.Contains(persons, ev.Who):
 				by = "them"
@@ -770,7 +770,8 @@ func (c *Curator) cardDerive(line *entry.Entry) *entry.Entry {
 	allRep := true
 	for _, m := range ms {
 		if !m.ReportedOnly {
-			if len(m.Evidence) == 0 || slices.ContainsFunc(m.Evidence, func(ev entry.Evidence) bool { return !people.IsReportedEvidence(ev, persons) }) {
+			mEv := s.EntryEvidence(m)
+			if len(mEv) == 0 || slices.ContainsFunc(mEv, func(ev entry.Evidence) bool { return !people.IsReportedEvidence(ev, persons) }) {
 				allRep = false
 				break
 			}
@@ -780,7 +781,7 @@ func (c *Curator) cardDerive(line *entry.Entry) *entry.Entry {
 	line.Domain = entry.Life
 	memberParties := make([]ScopeParty, 0, len(ms))
 	for _, m := range ms {
-		memberParties = append(memberParties, scopePartyOf(m))
+		memberParties = append(memberParties, scopePartyOfInState(c.St.S, m))
 		line.MergeCategories(m)
 		if m.Domain != entry.Life {
 			line.Domain = entry.Work
@@ -788,7 +789,7 @@ func (c *Curator) cardDerive(line *entry.Entry) *entry.Entry {
 	}
 	// cardDerive accumulates onto line's pre-merge scopes, so line itself is
 	// the first party and scopes + marker are computed together.
-	line.Scopes, line.ScopeDefaulted = accumulateScopesForMode(c.applicabilityMergeMode(), scopePartyOf(line), memberParties...)
+	line.Scopes, line.ScopeDefaulted = accumulateScopesForMode(c.applicabilityMergeMode(), scopePartyOfInState(c.St.S, line), memberParties...)
 	if line.ValidFrom == "" {
 		line.ValidFrom = line.First
 	}
@@ -805,7 +806,7 @@ func neverForCard(s *store.State, persons []string) []string {
 		}
 		out = append(out, e.Text, e.Shown())
 		if e.Part == entry.PartUserEval {
-			for _, ev := range e.Evidence {
+			for _, ev := range s.EntryEvidence(e) {
 				if ev.Who == entry.WhoSelf {
 					if q := s.QuoteOf(ev); q != "" {
 						out = append(out, q)
@@ -815,7 +816,7 @@ func neverForCard(s *store.State, persons []string) []string {
 		}
 		for _, id := range e.Members {
 			if m := s.Entries[id]; m != nil && e.Part == entry.PartUserEval {
-				for _, ev := range m.Evidence {
+				for _, ev := range s.EntryEvidence(m) {
 					if ev.Who == entry.WhoSelf {
 						if q := s.QuoteOf(ev); q != "" {
 							out = append(out, q)
@@ -1814,7 +1815,7 @@ func lineEvidence(s *store.State, id string) []entry.Evidence {
 				continue
 			}
 			seen[x] = true
-			out = append(out, e.Evidence...)
+			out = append(out, s.EntryEvidence(e)...)
 			next = append(next, e.Members...)
 		}
 		level = next

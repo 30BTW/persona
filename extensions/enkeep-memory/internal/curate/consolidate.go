@@ -298,7 +298,7 @@ type (
 
 func quotesOf(s *store.State, e *entry.Entry, n int) []string {
 	var out []string
-	for _, ev := range e.Evidence {
+	for _, ev := range s.EntryEvidence(e) {
 		if q := strings.TrimSpace(s.QuoteOf(ev)); q != "" && len(out) < n {
 			out = append(out, clip(q, 160))
 		}
@@ -857,7 +857,7 @@ func (c *Curator) afterWrong(a, t *entry.Entry, run *store.Run) {
 		c.standaloneWithFlags(a, "beside an entry marked wrong", run, []string{mark})
 		return
 	}
-	scopes, scopeDefaulted := accumulateScopesForMode(c.applicabilityMergeMode(), ScopeParty{Scopes: slices.Clone(a.Scopes), Defaulted: a.ScopeDefaulted, ExplicitGlobal: EntryHasExplicitGlobal(a)})
+	scopes, scopeDefaulted := accumulateScopesForMode(c.applicabilityMergeMode(), ScopeParty{Scopes: slices.Clone(a.Scopes), Defaulted: a.ScopeDefaulted, ExplicitGlobal: EntryHasExplicitGlobalInState(c.St.S, a)})
 	k := c.create(&entry.Entry{Facet: a.Facet, Grain: entry.Class, Type: a.Type, Text: a.Text, Situation: a.Situation,
 		Choice: a.Choice, Rejected: a.Rejected, Why: a.Why, Exception: a.Exception, Object: a.Object, Pitfall: a.Pitfall, Fix: a.Fix,
 		Person: a.Person, Part: a.Part, Inferred: a.Inferred, ReportedOnly: a.ReportedOnly, Domain: a.Domain, Sensitive: a.Sensitive,
@@ -912,7 +912,7 @@ func (c *Curator) newClass(a *entry.Entry, n *consNew, byKey map[string]string, 
 	if typ == "" {
 		typ = a.Type
 	}
-	scopes, scopeDefaulted := accumulateScopesForMode(c.applicabilityMergeMode(), ScopeParty{Scopes: slices.Clone(a.Scopes), Defaulted: a.ScopeDefaulted, ExplicitGlobal: EntryHasExplicitGlobal(a)})
+	scopes, scopeDefaulted := accumulateScopesForMode(c.applicabilityMergeMode(), ScopeParty{Scopes: slices.Clone(a.Scopes), Defaulted: a.ScopeDefaulted, ExplicitGlobal: EntryHasExplicitGlobalInState(s, a)})
 	k := c.create(&entry.Entry{Facet: a.Facet, Grain: entry.Class, Type: typ, Text: text, Situation: strings.TrimSpace(n.Situation),
 		Choice: strings.TrimSpace(n.Choice), Rejected: strings.TrimSpace(n.Rejected), Why: strings.TrimSpace(n.Why),
 		Exception: strings.TrimSpace(n.Exception), Object: firstNonEmpty(strings.TrimSpace(n.Object), a.Object), Pitfall: a.Pitfall, Fix: a.Fix,
@@ -1008,7 +1008,7 @@ func (c *Curator) noteActiveDays(day string) {
 		if e.Grain == entry.Action && e.First <= day {
 			// Historical-era (era=history) evidence days never enter the global
 			// active-day set, including on the non-streaming consolidation path.
-			for _, o := range HistoryFreeOccurrences(e) {
+			for _, o := range HistoryFreeOccurrencesInState(s, e) {
 				if o.day <= day {
 					add(o.day)
 				}
@@ -1101,12 +1101,12 @@ func classNeedsRecountWithShadow(s *store.State, e *entry.Entry, t Tally, mode s
 		memberParties = make([]ScopeParty, 0, len(e.Members))
 		for _, id := range e.Members {
 			if m := s.Entries[id]; m != nil {
-				memberParties = append(memberParties, scopePartyOf(m))
+				memberParties = append(memberParties, scopePartyOfInState(s, m))
 			}
 		}
-		scopes, defaulted = accumulateScopesForMode(mode, scopePartyOf(e), memberParties...)
+		scopes, defaulted = accumulateScopesForMode(mode, scopePartyOfInState(s, e), memberParties...)
 		if NormalizeApplicabilityMerge(mode) == ApplicabilityMergeShadow && shadowCol != nil {
-			scopedScopes, _ := accumulateScopesScoped(scopePartyOf(e), memberParties...)
+			scopedScopes, _ := accumulateScopesScoped(scopePartyOfInState(s, e), memberParties...)
 			shadowCol.recordClassScopeDiff(e.ID, scopes, scopedScopes)
 		}
 	}
@@ -1270,7 +1270,7 @@ func (c *Curator) settleSubset(today string, run *store.Run, onlyIDs map[string]
 			}
 			if mode == ApplicabilityMergeShadow && shadowCol != nil {
 				scopedDec, _ := settleScoped(s, e, t, effectiveToday)
-				shadowCol.recordThreshold(e, d, scopedDec)
+				shadowCol.recordThreshold(s, e, d, scopedDec)
 			}
 			if g == entry.Abstract && d.Status == entry.Stable && !abstractStable(s, e) {
 				d = Decision{entry.Candidate, "fewer than two stable member classes"}

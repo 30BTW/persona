@@ -516,6 +516,10 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 		}
 	}
 
+	if st != nil && st.HasLazyEvidence() {
+		defer st.AcquireEvidenceTransient()()
+	}
+
 	tpl := st.TemplateQuotes()
 	views := collectV05Views(extras)
 
@@ -527,7 +531,7 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 		Tombstones:                  append(slices.Clone(views.tombstones), opts.Tombstones...),
 		UnifiedLine:                 opts.UnifiedLine,
 		UnifiedLineOptions:          opts.UnifiedLineOptions,
-		UnifiedLineContext:          opts.UnifiedLineContext,
+		UnifiedLineContext:          bindStateClaimsContext(st, opts.UnifiedLineContext),
 		UnifiedLineAudit:            opts.UnifiedLineAudit,
 		ClaimsSource:                opts.ClaimsSource,
 		WireApplicabilityActive:     opts.WireApplicabilityActive,
@@ -1356,7 +1360,7 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 			})
 			continue
 		}
-		if x.Kind == "" || entry.TemplateBackedWith(st.Entries, x.Evidence, tpl, st.QuoteOf) {
+		if x.Kind == "" || entry.TemplateBackedWithEvidence(st.Entries, st.EntryEvidence, x.Evidence, tpl, st.QuoteOf) {
 			continue
 		}
 		if x.Last > l1LatestDay {
@@ -1563,8 +1567,8 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 					if portraitCovered[baseLineageID(e.ID)] {
 						continue
 					}
-					c.BasicIdentity = isBasicIdentityEntry(e)
-					c.PersonalDetail = !c.BasicIdentity && isPersonalDetailEntry(e)
+					c.BasicIdentity = isBasicIdentityEntry(st, e)
+					c.PersonalDetail = !c.BasicIdentity && isPersonalDetailEntry(st, e)
 				}
 				if effOpts.UnifiedLine {
 					pfx := ""
@@ -1590,9 +1594,9 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 		// Under StandingProfileApplicability, non-sensitive confirmed personal-detail
 		// L0 entries not already covered by a portrait claim participate in the
 		// personal-detail retention gate even when hasMainProfile is true.
-		if isAppProfile && !portraitCovered[baseLineageID(e.ID)] && isPersonalDetailEntry(e) && (e.Status == entry.Stable || entry.IsTrueUserOwned(e) || isSeedConfirmedEntry(e)) {
+		if isAppProfile && !portraitCovered[baseLineageID(e.ID)] && isPersonalDetailEntry(st, e) && (e.Status == entry.Stable || entry.IsTrueUserOwned(e) || isSeedConfirmedEntry(e)) {
 			if c, ok := curatedCandidateWithModeCached(st, e, tpl, true, &classifyCache); ok {
-				c.BasicIdentity = isBasicIdentityEntry(e)
+				c.BasicIdentity = isBasicIdentityEntry(st, e)
 				c.PersonalDetail = !c.BasicIdentity
 				it := entryToExitItemWithResolvedSource(e, c.Bucket, "", candidateIdentity(c), effOpts.UnifiedLineContext, effSrc)
 				unifiedItems[itemLaneKey(e.ID, c.Bucket)] = it
@@ -1819,7 +1823,7 @@ func classifyExcludedL0Trace(st *store.State, e *entry.Entry, chosenIdx *standin
 			Disposition: entry.ExitDispRecallOnly, ExcludeReason: entry.ExitReasonUntrustedAgentOnly,
 		}
 	}
-	if e.Facet == entry.Persona && entry.IsUntrustedAgentOnly(e) {
+	if e.Facet == entry.Persona && st.EntryIsUntrustedAgentOnly(e) {
 		return entry.ExitTraceItem{
 			ID: e.ID, Kind: kind, Text: preview,
 			Disposition: entry.ExitDispExcluded, ExcludeReason: entry.ExitReasonUntrustedAgentOnly,

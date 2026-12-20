@@ -1406,7 +1406,7 @@ func init() {
 	// The cold tier counts, per entry it holds, whether the hub read would have withheld it (HubPageWith reports
 	// them beside the hot ones): pageable, answerable, not active. Cold entries are never standing.
 	store.ColdWithheld = func(st *store.State, e *entry.Entry) bool {
-		if e == nil || !Pageable(st, e) || !idRe.MatchString(e.ID) || Status(e) == "active" {
+		if e == nil || !Pageable(st, e) || !idRe.MatchString(e.ID) || StatusInState(st, e) == "active" {
 			return false
 		}
 		return strings.TrimSpace(recall.Line(e)) != ""
@@ -1435,11 +1435,18 @@ func pool(st *store.State, e *entry.Entry) bool {
 
 // Status maps the plugin's states to the protocol's: active is what the exits use today (stable, shifting, pinned,
 // written by the user); candidate, dormant and retired as they are.
+// Prefer StatusInState when a store.State is available so lazy serve-mode evidence is consulted in O(1).
 func Status(e *entry.Entry) string {
+	return StatusInState(nil, e)
+}
+
+// StatusInState is Status using lazy-aware State accessors (export.StableInState) so multi-row
+// dehydrated Candidate entries preserve their active promotion under serve mode.
+func StatusInState(st *store.State, e *entry.Entry) string {
 	switch {
 	case !e.Live() || e.Status == entry.Retired:
 		return "retired"
-	case e.Status == entry.Stable || e.Status == entry.Shifting || export.Stable(e):
+	case e.Status == entry.Stable || e.Status == entry.Shifting || export.StableInState(st, e):
 		return "active"
 	case e.Status == entry.Dormant:
 		return "dormant"
@@ -1466,7 +1473,7 @@ func recentExplicitCorrectionRecall(st *store.State, e *entry.Entry, asOfDay str
 
 func recentExplicitCorrectionRecallResolved(st *store.State, e *entry.Entry, asOfDay string, asOfResolved bool) (int, bool) {
 	if e == nil || !e.Live() || e.Status == entry.Dormant || e.Inferred ||
-		entry.IsAssistantNote(e.Origin) || len(e.Evidence) == 0 {
+		entry.IsAssistantNote(e.Origin) || st.EntryEvidenceCount(e) == 0 {
 		return 0, false
 	}
 	fastDay := entry.FastHotDay(e)
@@ -1570,7 +1577,7 @@ func recentLedgerCorrectionRecallBonus(st *store.State, r entry.ResidentLedgerIt
 			return 0, false
 		}
 		liveBacking = append(liveBacking, e)
-		if e.Status == entry.Dormant || e.Inferred || entry.IsAssistantNote(e.Origin) || len(e.Evidence) == 0 {
+		if e.Status == entry.Dormant || e.Inferred || entry.IsAssistantNote(e.Origin) || st.EntryEvidenceCount(e) == 0 {
 			continue
 		}
 		fastDay := entry.FastHotDay(e)
@@ -1676,24 +1683,34 @@ func isDirectOwnerQuoteRow(st *store.State, ev entry.Evidence) bool {
 //   - Weak relation triples rank last (<= 9).
 //   - Standing entries receive their own ranks (999..989 down) in workStandingSet.
 func Rank(e *entry.Entry) int {
-	return RankAsOf(e, nowFn().Format("2006-01-02"))
+	return RankAsOfInState(nil, e, nowFn().Format("2006-01-02"))
+}
+
+// RankInState evaluates Rank using lazy-aware State accessors.
+func RankInState(st *store.State, e *entry.Entry) int {
+	return RankAsOfInState(st, e, nowFn().Format("2006-01-02"))
 }
 
 // RankAsOf evaluates Rank with an explicit asOfDay (YYYY-MM-DD) for ops_runbook decay.
 func RankAsOf(e *entry.Entry, asOfDay string) int {
+	return RankAsOfInState(nil, e, asOfDay)
+}
+
+// RankAsOfInState evaluates RankAsOf using lazy-aware State accessors.
+func RankAsOfInState(st *store.State, e *entry.Entry, asOfDay string) int {
 	if e.Pinned {
 		return 1000
 	}
-	active := Status(e) == "active"
-	return rankAsOfResolved(e, asOfDay, false, nowFn(), active, ledger.RecallTier1Enabled())
+	active := StatusInState(st, e) == "active"
+	return rankAsOfResolved(st, e, asOfDay, false, nowFn(), active, ledger.RecallTier1Enabled())
 }
 
-func rankAsOfResolved(e *entry.Entry, asOfDay string, asOfResolved bool, weakNow time.Time, active bool, recallTier1On bool) int {
+func rankAsOfResolved(st *store.State, e *entry.Entry, asOfDay string, asOfResolved bool, weakNow time.Time, active bool, recallTier1On bool) int {
 	if e.Pinned {
 		return 1000
 	}
 	if active && entry.IsOpsRunbookEntry(e) {
-		base := 840 + min(100, entry.Score(e))
+		base := 840 + min(100, st.EntryScore(e))
 		today := asOfDay
 		if !asOfResolved {
 			today, _ = resolveAsOf(asOfDay)
@@ -1701,7 +1718,7 @@ func rankAsOfResolved(e *entry.Entry, asOfDay string, asOfResolved bool, weakNow
 		w := entry.OpsRunbookWeightForKnown(e, today)
 		return max(0, min(940, int(float64(base)*w)))
 	}
-	r := entry.Score(e) * 9
+	r := st.EntryScore(e) * 9
 	weak := IsWeakRelationAsOf(e, weakNow)
 	if weak {
 		r = min(r, 9)
@@ -1721,7 +1738,7 @@ func rankAsOfResolved(e *entry.Entry, asOfDay string, asOfResolved bool, weakNow
 		if r < 720 && stableWorkMethodRecall(e) {
 			r = 720
 		}
-		if r < 620 && (substantiveWorldRecall(e) || substantivePersonaRecall(e)) {
+		if r < 620 && (substantiveWorldRecall(e) || substantivePersonaRecall(st, e)) {
 			r = 620
 		}
 	}
@@ -1745,11 +1762,11 @@ func isTransientWorkPersona(e *entry.Entry) bool {
 // substantivePersonaRecall grants durable, non-transient Persona facts the same
 // 620 recall rank floor as substantiveWorldRecall so stable personal facts are
 // not starved below Hub's Tier1MinRank threshold.
-func substantivePersonaRecall(e *entry.Entry) bool {
+func substantivePersonaRecall(st *store.State, e *entry.Entry) bool {
 	if e == nil || e.Facet != entry.Persona || e.Status != entry.Stable || !e.Live() {
 		return false
 	}
-	if strings.TrimSpace(e.Text) == "" || entry.IsEphemeral(e) || entry.IsUntrustedAgentOnly(e) {
+	if strings.TrimSpace(e.Text) == "" || entry.IsEphemeral(e) || st.EntryIsUntrustedAgentOnly(e) {
 		return false
 	}
 	return !isTransientWorkPersona(e)
@@ -1818,6 +1835,11 @@ func entityAnchoredRule(e *entry.Entry) bool {
 // LegacyRank is Rank before 0.2.0-beta.52 (facet, grain and count, ties broken by the newest), kept for the hard
 // evaluation's baseline arm (hardeval): the order memory.entries answered in up to beta.49.
 func LegacyRank(e *entry.Entry) int {
+	return LegacyRankInState(nil, e)
+}
+
+// LegacyRankInState evaluates LegacyRank using lazy-aware State accessors.
+func LegacyRankInState(st *store.State, e *entry.Entry) int {
 	if e.Pinned {
 		return 1000
 	}
@@ -1855,7 +1877,7 @@ func LegacyRank(e *entry.Entry) int {
 		score += 120
 	}
 	score += min(120, max(0, e.Count)*max(1, len(e.Kinds))*12)
-	switch Status(e) {
+	switch StatusInState(st, e) {
 	case "dormant":
 		score /= 2
 	case "candidate":
@@ -2627,7 +2649,7 @@ func subjectsWithCtxOpts(st *store.State, e *entry.Entry, allowRecallEnrichment 
 	}
 	if len(regular) < MaxSubjects {
 		deepRecallSubjects := allowRecallEnrichment && recallTier1 &&
-			(stableWorkMethodRecall(e) || substantiveWorldRecall(e) || substantivePersonaRecall(e))
+			(stableWorkMethodRecall(e) || substantiveWorldRecall(e) || substantivePersonaRecall(st, e))
 		needEnrich := isOpenDecision || deepRecallSubjects ||
 			(IsUserOwned(e) && (entry.KindOf(e) != "" || e.Facet == entry.Tools)) ||
 			e.EffectiveMemoryClass() == entry.ClassEnvProcedure ||
@@ -2887,6 +2909,7 @@ func StandingEntriesWith(st *store.State, sum *profile.Summary, extras []Extra, 
 			wireSrc = wSrc
 		}
 		wo := WireFoldOptions{
+			State:               st,
 			Now:                 asOfDay,
 			HubReincluded:       p.WireHubReincluded,
 			ExpectedHubSystemID: p.WireSystemID,
@@ -3003,6 +3026,7 @@ func pageWithCtx(ctx context.Context, st *store.State, sum *profile.Summary, ext
 			wireReaderKey = "src:" + wireSrc.EffectiveMode() + "|" + claimsSourceCacheKey(wireSrc)
 		}
 		wo := WireFoldOptions{
+			State:               st,
 			Now:                 asOfDay,
 			HubReincluded:       p.WireHubReincluded,
 			ExpectedHubSystemID: p.WireSystemID,
@@ -3148,7 +3172,7 @@ func pageWithCtx(ctx context.Context, st *store.State, sum *profile.Summary, ext
 			}
 		}
 		if emitContract2Meta {
-			ent = enrichContract2WireEntry(ent, ci.e, ci.last())
+			ent = enrichContract2WireEntry(st, ent, ci.e, ci.last())
 		}
 		if p.HasSceneParams() && !matchesSceneParams(ent, p) {
 			return Entry{}, false
@@ -3187,7 +3211,7 @@ func pageWithCtx(ctx context.Context, st *store.State, sum *profile.Summary, ext
 				}
 				sceneScanned++
 				k := ci.key()
-				if !cheapBaseItemMayMatchScene(ci, p) {
+				if !cheapBaseItemMayMatchScene(st, ci, p) {
 					lastScannedKey = k
 					hasLastScanned = true
 					continue
@@ -3235,7 +3259,7 @@ func pageWithCtx(ctx context.Context, st *store.State, sum *profile.Summary, ext
 				ent = stripInferredProjectScopesIfUniversalWhere(st, it, ent, &renderCtx)
 			}
 			if emitContract2Meta {
-				ent = enrichContract2WireEntry(ent, it.e, it.last)
+				ent = enrichContract2WireEntry(st, ent, it.e, it.last)
 			}
 			if hasScene && !matchesSceneParams(ent, p) {
 				continue
@@ -4120,7 +4144,7 @@ func buildPoolBase(st *store.State, sum *profile.Summary, extras []Extra, hub bo
 			return false
 		}
 		seenIDs[id] = true
-		active := it.status() == "active"
+		active := it.statusInState(st) == "active"
 		if hub && !active {
 			withheldExtra++
 			return false
@@ -4170,19 +4194,19 @@ func buildPoolBase(st *store.State, sum *profile.Summary, extras []Extra, hub bo
 			continue
 		}
 		seenIDs[e.ID] = true
-		baseActive := Status(e) == "active"
+		baseActive := StatusInState(st, e) == "active"
 		recallBonus, recallVisible := recentExplicitCorrectionRecallResolved(st, e, resolvedAsOf, true)
 		active := baseActive || recallVisible
 		if hub && !active {
 			withheldCurated++
 			continue
 		}
-		rank := rankAsOfResolved(e, resolvedAsOf, true, weakNow, baseActive, recallTier1On)
+		rank := rankAsOfResolved(st, e, resolvedAsOf, true, weakNow, baseActive, recallTier1On)
 		if recallVisible {
 			rank = min(recentCorrectionRankCap, rank+recallBonus)
 		}
 		if isNucleus4K {
-			rank = nucleus4KDemotedRankForEntry(e, rank)
+			rank = nucleus4KDemotedRankForEntry(st, e, rank)
 		}
 		var flags uint8
 		if active {
@@ -4233,12 +4257,12 @@ func buildPoolBase(st *store.State, sum *profile.Summary, extras []Extra, hub bo
 		addSynthetic(item{x: &e, standing: false, rank: e.Rank, last: x.Last, backingIDs: x.Evidence})
 	}
 	for _, it := range ledgerPoolItemsWithUnified(st, views.ledger, nil, seenIDs, unifiedLine, recallUOpts, asOfDay, session, effSrc, wireBacking, isUnifiedProfile) {
-		if isNucleus4K && it.x != nil && it.status() == "active" {
+		if isNucleus4K && it.x != nil && it.statusInState(st) == "active" {
 			isHard := strings.HasPrefix(strings.TrimSpace(it.x.Text), HardTag)
 			it.rank = nucleus4KDemotedRankForSynthetic(it.rank, isHard, true)
 			it.x.Rank = it.rank
 		}
-		if !addSynthetic(it) || !recallTier1On || it.status() != "active" {
+		if !addSynthetic(it) || !recallTier1On || it.statusInState(st) != "active" {
 			continue
 		}
 		// Only ledger rules actually emitted into the active recall pool may
@@ -4359,7 +4383,7 @@ func buildStandingItems(
 				continue
 			}
 			taken[id] = true
-			baseActive := Status(e) == "active"
+			baseActive := StatusInState(st, e) == "active"
 			if !baseActive {
 				_, baseActive = recentExplicitCorrectionRecall(st, e, asOfDay)
 			}
@@ -4453,7 +4477,7 @@ func buildStandingItems(
 		for _, it := range ledgerPoolItems(st, standingLedger, stand, taken) {
 			if it.standing {
 				id := it.id()
-				if hub && !it.basePoolActive() {
+				if hub && !it.basePoolActiveInState(st) {
 					promotedWithheld++
 				} else {
 					promotedIDs[id] = true
@@ -4516,7 +4540,7 @@ func buildPoolRoomView(st *store.State, base *poolBase, sum *profile.Summary, ex
 	for _, it := range standingItems {
 		n.Entries++
 		n.Standing++
-		if it.status() == "active" {
+		if it.statusInState(st) == "active" {
 			n.Active++
 		}
 		if it.e != nil && !Tagged(st, it.e) {
@@ -4581,15 +4605,15 @@ func buildPoolRoomView(st *store.State, base *poolBase, sum *profile.Summary, ex
 	}
 }
 
-// status is the protocol status the item is answered with: standing winners and explicitly admitted
-// recent corrections are active; curated entries otherwise use Status and synthetic entries their own
+// statusInState is the protocol status the item is answered with: standing winners and explicitly admitted
+// recent corrections are active; curated entries otherwise use StatusInState and synthetic entries their own
 // value (active when unset).
-func (it item) status() string {
+func (it item) statusInState(st *store.State) string {
 	if it.standing || it.forceActive {
 		return "active"
 	}
 	if it.e != nil {
-		return Status(it.e)
+		return StatusInState(st, it.e)
 	}
 	if it.x.Status == "" {
 		return "active"
@@ -4597,14 +4621,14 @@ func (it item) status() string {
 	return it.x.Status
 }
 
-// basePoolActive reports whether the item was active in the room-independent non-standing base pool.
+// basePoolActiveInState reports whether the item was active in the room-independent non-standing base pool.
 // It preserves withheld-count accounting after a standing winner's wire status is normalized to active.
-func (it item) basePoolActive() bool {
+func (it item) basePoolActiveInState(st *store.State) bool {
 	if it.poolStatus != "" {
 		return it.poolStatus == "active"
 	}
 	if it.e != nil {
-		return Status(it.e) == "active"
+		return StatusInState(st, it.e) == "active"
 	}
 	return it.x == nil || it.x.Status == "" || it.x.Status == "active"
 }
@@ -4835,7 +4859,7 @@ func smallStateFingerprint(st *store.State) uint64 {
 			if lazySeen, ok := st.EntryEvidenceLazySeen(e); ok {
 				hashString(h, lazySeen)
 			}
-			for _, ev := range e.Evidence {
+			for _, ev := range st.EntryResidentEvidence(e) {
 				hashString(h, ev.Day)
 				hashString(h, ev.Source)
 				hashString(h, ev.Ref)
@@ -7346,7 +7370,7 @@ func entryOfWithCtxOpts(st *store.State, it item, renderCtx *pageRenderCtx, allo
 			text = line
 		}
 	}
-	status := Status(e)
+	status := StatusInState(st, e)
 	if it.standing || it.forceActive {
 		status = "active"
 	}
@@ -7471,6 +7495,7 @@ func workStandingSet(st *store.State, extras []Extra, room int, asOfDay, profile
 			TodoClosed:     claimsSrc.TodoClosed,
 		}
 	}
+	opts.UnifiedLineContext = bindStateClaimsContext(st, opts.UnifiedLineContext)
 	if session != nil {
 		opts.UnifiedLineOptions = &exitline.Options{Session: session}
 	}

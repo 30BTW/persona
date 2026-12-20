@@ -282,6 +282,15 @@ func ClockOf(e *Entry) ClockKind {
 	if e == nil {
 		return ClockEphemeral
 	}
+	return ClockOfWithFlags(e, SelfFact(e), hasDirectSelfAuthority(e))
+}
+
+// ClockOfWithFlags is ClockOf using precomputed evidence flags (hasSelfFactQuote, hasDirectSelfAuth)
+// so lazy serve states avoid reading externalized evidence on disk.
+func ClockOfWithFlags(e *Entry, hasSelfFactQuote, hasDirectSelfAuth bool) ClockKind {
+	if e == nil {
+		return ClockEphemeral
+	}
 	if e.Clock.Valid() {
 		return e.Clock
 	}
@@ -312,13 +321,21 @@ func ClockOf(e *Entry) ClockKind {
 	if e.MemoryClass == ClassCoreProfile || e.MemoryClass == ClassEntityDossier {
 		return ClockDeclaration
 	}
-	if SelfFact(e) || IsSkeletonPredicate(e.Predicate) || IsTrueUserOwned(e) {
+	if SelfFactWithFlag(e, hasSelfFactQuote) || IsSkeletonPredicate(e.Predicate) || IsTrueUserOwned(e) {
 		return ClockDeclaration
 	}
-	if e.Facet == Persona && (slices.Contains(e.Flags, "durable") || hasDirectSelfAuthority(e)) {
+	if e.Facet == Persona && (slices.Contains(e.Flags, "durable") || hasDirectSelfAuth) {
 		return ClockDeclaration
 	}
 	return DefaultClockKind(e.Type, e.Facet, e.MemoryClass)
+}
+
+// IsDirectSelfAuthorityEvidence reports whether ev satisfies ClockOf's direct-user authority check.
+func IsDirectSelfAuthorityEvidence(ev Evidence) bool {
+	if IsExcludedOwnerQuote(ev, SessionQuoteHint{}, ProfileDefault) {
+		return false
+	}
+	return ev.Authority.IsDirectUser()
 }
 
 // hasDirectSelfAuthority is an evidence-local pure helper (zero external
@@ -326,14 +343,22 @@ func ClockOf(e *Entry) ClockKind {
 // accepting direct-user authority.
 func hasDirectSelfAuthority(e *Entry) bool {
 	for _, ev := range e.Evidence {
-		if IsExcludedOwnerQuote(ev, SessionQuoteHint{}, ProfileDefault) {
-			continue
-		}
-		if ev.Authority.IsDirectUser() {
+		if IsDirectSelfAuthorityEvidence(ev) {
 			return true
 		}
 	}
 	return false
+}
+
+// IsUntrustedAgentOnlyWithFlag is IsUntrustedAgentOnly using precomputed (hasEvidence, allUntrusted) flags.
+func IsUntrustedAgentOnlyWithFlag(e *Entry, hasEvidence, allUntrusted bool) bool {
+	if e == nil || IsTrueUserOwned(e) || !hasEvidence {
+		return false
+	}
+	if e.Origin == Seed && strings.EqualFold(strings.TrimSpace(e.TrustLevel), SeedTrustUserConfirmed) {
+		return false
+	}
+	return allUntrusted
 }
 
 // IsUntrustedAgentOnly is the single source of truth replacing duplicate isS3S4Only checks across packages.
@@ -351,11 +376,16 @@ func IsUntrustedAgentOnly(e *Entry) bool {
 		return false
 	}
 	for _, ev := range e.Evidence {
-		if !isUntrustedAgentEvidence(ev) {
+		if !IsUntrustedAgentEvidence(ev) {
 			return false
 		}
 	}
 	return true
+}
+
+// IsUntrustedAgentEvidence reports whether a single evidence row is untrusted-agent-only.
+func IsUntrustedAgentEvidence(ev Evidence) bool {
+	return isUntrustedAgentEvidence(ev)
 }
 
 func isUntrustedAgentEvidence(ev Evidence) bool {

@@ -706,7 +706,7 @@ func collabStateCands(st *store.State, prior *collabPriorEntities, ws []collabWi
 		if e == nil {
 			continue
 		}
-		for _, u := range heUnits(e) {
+		for _, u := range heUnits(st, e) {
 			byUnit[u] = append(byUnit[u], e.ID)
 		}
 	}
@@ -724,7 +724,7 @@ func collabStateCands(st *store.State, prior *collabPriorEntities, ws []collabWi
 			continue
 		}
 		var src, quote string
-		for _, ev := range e.Evidence {
+		for _, ev := range st.EntryEvidence(e) {
 			if ev.Reported || !allowedSources[ev.Source] {
 				continue
 			}
@@ -759,7 +759,7 @@ func collabStateCands(st *store.State, prior *collabPriorEntities, ws []collabWi
 			Window: win,
 			Text:   text,
 			Leak:   heLeak(st, e, byUnit),
-			Units:  heUnits(e),
+			Units:  heUnits(st, e),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return heHash(out[i].ID) < heHash(out[j].ID) })
@@ -2312,7 +2312,7 @@ func recallNonStandingL1(st *store.State, ov *overview.State, f heFilter, day, s
 					body:  txt,
 					score: s,
 					owned: true,
-					sc:    entry.Score(e),
+					sc:    st.EntryScore(e),
 				})
 			}
 		}
@@ -2508,7 +2508,7 @@ func (idx collabNameIndex) recallEntityFacts(st *store.State, f heFilter, day, s
 		if hits[a.ID] != hits[b.ID] {
 			return hits[a.ID] > hits[b.ID]
 		}
-		if ra, rb := memsrc.Rank(a), memsrc.Rank(b); ra != rb {
+		if ra, rb := memsrc.RankInState(st, a), memsrc.RankInState(st, b); ra != rb {
 			return ra > rb
 		}
 		if a.Last != b.Last {
@@ -2760,7 +2760,7 @@ func recallNonStandingV05(fullSt, cleanSt *store.State, ov *overview.State, bund
 					body:  txt,
 					score: s,
 					owned: true,
-					sc:    entry.Score(e),
+					sc:    cleanSt.EntryScore(e),
 				})
 			}
 		}
@@ -3462,7 +3462,7 @@ func (idx collabNameIndex) recall(st *store.State, f heFilter, day, situation, s
 		if hits[a.ID] != hits[b.ID] {
 			return hits[a.ID] > hits[b.ID]
 		}
-		if ra, rb := memsrc.Rank(a), memsrc.Rank(b); ra != rb {
+		if ra, rb := memsrc.RankInState(st, a), memsrc.RankInState(st, b); ra != rb {
 			return ra > rb
 		}
 		if a.Last != b.Last {
@@ -3549,7 +3549,7 @@ func (idx collabNameIndex) recallEntityFactsDenoised(cleanSt *store.State, f heF
 		if hits[a.ID] != hits[b.ID] {
 			return hits[a.ID] > hits[b.ID]
 		}
-		if ra, rb := memsrc.Rank(a), memsrc.Rank(b); ra != rb {
+		if ra, rb := memsrc.RankInState(cleanSt, a), memsrc.RankInState(cleanSt, b); ra != rb {
 			return ra > rb
 		}
 		if a.Last != b.Last {
@@ -3623,7 +3623,7 @@ func (idx collabNameIndex) recallDenoised(cleanSt *store.State, f heFilter, day,
 		if hits[a.ID] != hits[b.ID] {
 			return hits[a.ID] > hits[b.ID]
 		}
-		if ra, rb := memsrc.Rank(a), memsrc.Rank(b); ra != rb {
+		if ra, rb := memsrc.RankInState(cleanSt, a), memsrc.RankInState(cleanSt, b); ra != rb {
 			return ra > rb
 		}
 		if a.Last != b.Last {

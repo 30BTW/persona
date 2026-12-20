@@ -1163,13 +1163,13 @@ type tallyLeaf struct {
 	deleted        bool
 }
 
-func makeTallyLeaf(e *entry.Entry) *tallyLeaf {
+func makeTallyLeaf(s *store.State, e *entry.Entry) *tallyLeaf {
 	return &tallyLeaf{
-		occ:            HistoryFreeOccurrences(e),
+		occ:            HistoryFreeOccurrencesInState(s, e),
 		kinds:          slices.Clone(e.Kinds),
 		scopes:         slices.Clone(e.Scopes),
 		scopeDefaulted: e.ScopeDefaulted,
-		explicitGlobal: EntryHasExplicitGlobal(e),
+		explicitGlobal: EntryHasExplicitGlobalInState(s, e),
 		members:        slices.Clone(e.Members),
 		grain:          e.Grain,
 		status:         e.Status,
@@ -1203,7 +1203,7 @@ func tallyWithLeaves(s *store.State, coldLeaves map[string]*tallyLeaf, e *entry.
 					continue
 				}
 				if m.Grain == entry.Action {
-					addOcc(HistoryFreeOccurrences(m), m.Kinds)
+					addOcc(HistoryFreeOccurrencesInState(s, m), m.Kinds)
 				} else {
 					walkMembers(m.Members, depth+1)
 				}
@@ -1222,7 +1222,7 @@ func tallyWithLeaves(s *store.State, coldLeaves map[string]*tallyLeaf, e *entry.
 		}
 	}
 	if e.Grain == entry.Action || len(e.Members) == 0 || e.Origin != entry.Behavior {
-		addOcc(HistoryFreeOccurrences(e), e.Kinds)
+		addOcc(HistoryFreeOccurrencesInState(s, e), e.Kinds)
 	}
 	walkMembers(e.Members, 0)
 	if e.Grain == entry.Action && e.Count > len(t.For) {
@@ -1232,7 +1232,7 @@ func tallyWithLeaves(s *store.State, coldLeaves map[string]*tallyLeaf, e *entry.
 	}
 	for _, id := range e.Counters {
 		if m := s.Entries[id]; m != nil {
-			for _, o := range HistoryFreeOccurrences(m) {
+			for _, o := range HistoryFreeOccurrencesInState(s, m) {
 				if !slices.Contains(t.Against, o) {
 					t.Against = append(t.Against, o)
 				}
@@ -1275,14 +1275,14 @@ func classNeedsRecountWithLeavesForMode(s *store.State, coldLeaves map[string]*t
 		memberParties = make([]ScopeParty, 0, len(e.Members))
 		for _, id := range e.Members {
 			if m := s.Entries[id]; m != nil {
-				memberParties = append(memberParties, scopePartyOf(m))
+				memberParties = append(memberParties, scopePartyOfInState(s, m))
 			} else if lf := coldLeaves[id]; lf != nil {
 				memberParties = append(memberParties, ScopeParty{Scopes: lf.scopes, Defaulted: lf.scopeDefaulted, ExplicitGlobal: lf.explicitGlobal})
 			}
 		}
-		scopes, defaulted = accumulateScopesForMode(mode, scopePartyOf(e), memberParties...)
+		scopes, defaulted = accumulateScopesForMode(mode, scopePartyOfInState(s, e), memberParties...)
 		if NormalizeApplicabilityMerge(mode) == ApplicabilityMergeShadow && shadowCol != nil {
-			scopedScopes, _ := accumulateScopesScoped(scopePartyOf(e), memberParties...)
+			scopedScopes, _ := accumulateScopesScoped(scopePartyOfInState(s, e), memberParties...)
 			shadowCol.recordClassScopeDiff(e.ID, scopes, scopedScopes)
 		}
 	}
@@ -1502,7 +1502,7 @@ func (c *Curator) settleSubsetStreaming(today string, run *store.Run, onlyIDs ma
 		}
 		if mode == ApplicabilityMergeShadow && shadowCol != nil {
 			scopedDec, _ := settleScoped(s, e, t, effectiveToday)
-			shadowCol.recordThreshold(e, d, scopedDec)
+			shadowCol.recordThreshold(s, e, d, scopedDec)
 		}
 		if g == entry.Abstract && d.Status == entry.Stable && !abstractStableWithLeaves(s, coldLeaves, e) {
 			d = Decision{entry.Candidate, "fewer than two stable member classes"}
@@ -1567,7 +1567,7 @@ func (c *Curator) settleSubsetStreaming(today string, run *store.Run, onlyIDs ma
 			settleOne(entry.Action, e, true)
 		}
 		if wantedIDs[e.ID] && s.Entries[e.ID] == nil {
-			coldLeaves[e.ID] = makeTallyLeaf(e)
+			coldLeaves[e.ID] = makeTallyLeaf(s, e)
 		}
 		return nil
 	})
