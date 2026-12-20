@@ -1516,7 +1516,12 @@ func (s *Service) activateDeferredTaskStart(ctx context.Context, t *PlanTask, mi
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskStartTimeout)
 	defer cancel()
 	params := map[string]any{"session_id": sid, "text": d.text, "client_msg_id": d.clientMsgID}
-	if d.permissionMode != "" {
+	// The Companion node enforces read-only dispatch in its default mode.
+	// Replaying the launcher's requested mode here would be a forbidden
+	// mode switch before the first prompt (runtimeextras.BuildRuntimeSendBase).
+	if t.Readonly {
+		params["permission_mode"] = proto.ModeDefault
+	} else if d.permissionMode != "" {
 		params["permission_mode"] = d.permissionMode
 	}
 	if len(d.images) > 0 {

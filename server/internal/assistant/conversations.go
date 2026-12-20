@@ -1216,7 +1216,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 			_ = s.rollbackSupervisionHold(ctx, to, res.holdLease)
 		}
 		handed(err)
-		return res, round, err
+		return res, round, supervisequeue.WithWriterRefusal(err)
 	}
 	if s.isBackground(ctx, to) && res.SessionID != "" && res.SessionID != to {
 		s.registerBackgroundRoundFork(ctx, machine, res.SessionID, to)
@@ -2105,7 +2105,7 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 		s.holdConversationInTurn(ctx, c.MachineID, c.SessionID, msg)
 		s.drainIfIdle(ctx, c.MachineID, c.SessionID)
 	} else {
-		s.drainAfter(c.MachineID, c.SessionID, relayRetryGap)
+		s.scheduleQueuedRetry(c.MachineID, c.SessionID, err)
 	}
 	return fmt.Sprintf("%q could not take the message now (%v): it is queued (%d waiting) and goes in once it can.%s", name, err, n, back), nil
 }

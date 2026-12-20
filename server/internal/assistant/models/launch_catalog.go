@@ -395,7 +395,7 @@ func (c *Component) synthesizeUnknown(ctx context.Context, d *ExecDecl, machine 
 
 func (c *Component) hydrateExecDeclTarget(
 	ctx context.Context, d *ExecDecl, dev assistantwire.Device, hasDev bool, machine, host, wantModel string,
-	wantRO, allowUnlisted, hasPreset bool, aliases []string,
+	wantRO, allowUnlisted, hasPreset bool, aliases []string, explicitLauncher string,
 ) (list []proto.Launcher, nodeLaunchers []proto.LauncherEnvelope, effHost string, hostRuntime, liveKnown bool) {
 	if machine == "" {
 		anyUnknown := false
@@ -498,6 +498,13 @@ func (c *Component) hydrateExecDeclTarget(
 		if d.machineChannels[machine] == nil {
 			d.machineChannels[machine] = map[string]proto.ChannelSupply{}
 		}
+		// A concrete launcher limits model discovery to its runtime. Do not
+		// wait for unrelated providers (and their sign-in checks) on this path.
+		// Keep the full catalog for implicit routing and missing launchers.
+		selected, pinned := d.Alias(strings.TrimSpace(explicitLauncher))
+		pinned = pinned && selected.Spec.Runtime != "" && slices.ContainsFunc(list, func(l proto.Launcher) bool {
+			return l.Name == selected.Name
+		})
 		names := slices.Clone(aliases)
 		for _, l := range list {
 			names = execAdd(names, l.Name)
@@ -506,6 +513,9 @@ func (c *Component) hydrateExecDeclTarget(
 			name = strings.TrimSpace(name)
 			a, ok := d.Alias(name)
 			if name == "" || proto.IsExternalLauncher(name) || !ok || len(d.machineChannels[machine][a.Spec.Channel].Models) > 0 || len(d.Channels[a.Spec.Channel].Models) > 0 {
+				continue
+			}
+			if pinned && a.Spec.Runtime != selected.Spec.Runtime && a.Spec.Channel != selected.Spec.Channel {
 				continue
 			}
 			c.loadChannelModels(ctx, d, machine, name, a.Spec.Channel, effHost)
@@ -520,6 +530,12 @@ func (c *Component) hydrateExecDeclTarget(
 }
 
 func (c *Component) loadChannelModels(ctx context.Context, d *ExecDecl, machine, launcher, channel, host string) bool {
+	// The initial catalog and the final model/effort check share one
+	// declaration. A failed probe must not consume the timeout twice.
+	scope := execModelScope{machine: machine, launcher: launcher}
+	if d.failedModelProbes[scope] {
+		return false
+	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if host != "" {
@@ -527,6 +543,10 @@ func (c *Component) loadChannelModels(ctx context.Context, d *ExecDecl, machine,
 	}
 	rows, err := c.LauncherModelRows(ctx, machine, launcher, false)
 	if err != nil || len(rows.Models) == 0 {
+		if d.failedModelProbes == nil {
+			d.failedModelProbes = make(map[execModelScope]bool)
+		}
+		d.failedModelProbes[scope] = true
 		return false
 	}
 	if a, ok := d.Alias(launcher); ok && a.Spec.Runtime == "agy" && rows.Locked == "" {
@@ -954,7 +974,7 @@ func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, all
 	}
 	list, nodeLaunchers, effHost, hostRuntime, liveKnown := c.hydrateExecDeclTarget(
 		ctx, &d, targetDev, hasTargetDev, targetMachine, strings.TrimSpace(draftIn.Host), wantModel,
-		wantRO, req.AllowUnlistedMachine, presetInput != nil, aliases,
+		wantRO, req.AllowUnlistedMachine, presetInput != nil, aliases, draftIn.Launcher,
 	)
 
 	targetName := textfmt.FirstNonEmpty(targetDev.Name, targetMachine)

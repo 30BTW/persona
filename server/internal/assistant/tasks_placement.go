@@ -995,6 +995,10 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}
 		clientMsgID, _ := params["client_msg_id"].(string)
 		permMode, _ := params["permission_mode"].(string)
+		// Resolution can enforce read-only even without the legacy task flag.
+		if params["enforce_readonly"] == true {
+			permMode = proto.ModeDefault
+		}
 		t.deferredStart = &deferredTaskStart{text: deferredText, images: append([]proto.Image(nil), deferredImages...), clientMsgID: clientMsgID, permissionMode: permMode}
 	}
 	budgetReserved, budgetCtx := false, ctx
