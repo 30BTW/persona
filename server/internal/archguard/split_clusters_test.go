@@ -1278,6 +1278,13 @@ var movedClusters = []struct {
 		"artifactStateMaxActive", "artifactStateBucketsLimit",
 		"artifactRateAnonIP", "artifactRateAnonPage", "artifactRateOwner", "artifactRateAuthIP",
 		"artifactRatePreview", "artifactRateGuestAppend",
+		// Phase 2a (#34788) sank the zero-fixture state rules and projections: the JSON item/list projections,
+		// the banner injection, the loopback-origin predicate and the exact wire/error mappings now live in
+		// the package (StateItemOf/StateListOf/InjectBanner/IsLoopbackHost/StateBusError/...). The root keeps
+		// one-line forwarders for the handler call sites, so only the symbols with no root declaration left
+		// are locked here; the moved standalone TestIsPublicArtifactStateRoute moved to state_route_test.go.
+		"artifactStateItemOf", "artifactStateListOf", "injectArtifactBanner", "artifactBannerHTML",
+		"isLoopbackArtifactHost",
 	}},
 	// The Feishu/Lark liaison's stateless rules (#34788, Lane M2 Wave 1) moved from the three
 	// collab_lark*.go manager files into the existing collabport neutral port as Lark* rules
