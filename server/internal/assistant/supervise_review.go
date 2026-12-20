@@ -695,7 +695,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	var intent decisionbrief.Intent
 	if mayRaiseDecision && !parkDelayConsent {
 		intent = decisionbrief.ReviewIntent(t.ID, decision.Headline, a.NewContext, decision.Options)
-		release, err := s.reserveDecision(ctx, "review_"+randomHex(8), t.ID, intent)
+		release, err := s.reserveDecision(ctx, "review_"+randomHex(8), t.ID, &intent)
 		if err != nil {
 			return "", err
 		}

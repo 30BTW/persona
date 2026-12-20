@@ -1285,6 +1285,12 @@ func TestFeishuIndividualCardOwnerDecisionProvenanceFailClosedMatrix(t *testing.
 
 		t.Run("superseded round 1 card pressed after round 2 replaces it", func(t *testing.T) {
 			e, round1Card, _ := newLarkGrantEnv(t, decisionSeed{recommend: grantWritableChoice})
+			// Round 2 is a new round: the supervisor sent the work back after asking round 1. Raised again in the same
+			// round, the decision would be a repeat of the card still waiting.
+			if res := e.svc.Tool(t.Context(), assistant.ToolCall{Name: "task_review", MachineID: "server", SessionID: "m1",
+				Arguments: json.RawMessage(`{"todo_id":"` + e.todoID + `","verdict":"rework","note":"Narrow the fix to the refresh path."}`)}); res.IsError {
+				t.Fatalf("rework: %+v", res)
+			}
 			round2Card, _ := e.raiseDecision(decisionSeed{recommend: grantWritableChoice})
 			if round1Card == round2Card {
 				t.Fatalf("expected distinct card IDs across rounds: %q", round1Card)

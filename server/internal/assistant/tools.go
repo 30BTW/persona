@@ -2042,10 +2042,13 @@ type questions struct {
 	cards    decisionbrief.Book
 }
 
-func (s *Service) reserveDecision(ctx context.Context, id, todo string, i decisionbrief.Intent) (func(), error) {
+func (s *Service) reserveDecision(ctx context.Context, id, todo string, i *decisionbrief.Intent) (func(), error) {
 	s.loadAskLater(ctx)
+	t, _ := s.todoNow(todo)
+	v := cmp.Or(t.Supervision, &Supervision{})
+	*i = i.In(ctx, v.Round)
 	s.questions.mu.Lock()
-	err := s.questions.cards.Reserve(id, i, time.Now())
+	err := s.questions.cards.Reserve(id, *i, time.Now())
 	s.questions.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -2057,14 +2060,6 @@ func (s *Service) reserveDecision(ctx context.Context, id, todo string, i decisi
 		}
 		s.questions.mu.Unlock()
 	}
-	if todo == "" {
-		return release, nil
-	}
-	t, ok := s.todoNow(todo)
-	if !ok || t.Supervision == nil {
-		return release, nil
-	}
-	v := t.Supervision
 	err = i.History(len(v.Reviews), v.State == reviewNeedsUser, time.Now(), func(j int) decisionbrief.Round {
 		r := v.Reviews[j]
 		return decisionbrief.ReviewRound(r.DecisionKey, r.At, r.OwnerResponseAt, r.RecheckAt, r.RestateAt,
@@ -2109,7 +2104,8 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 		if ix.TodoID == "" {
 			ix = s.bindInteractionTodo(ctx, ix)
 		}
-		release, err := s.reserveDecision(ctx, ix.ID, string(ix.TodoID), decisionbrief.AskIntent(ix))
+		intent := decisionbrief.AskIntent(ix)
+		release, err := s.reserveDecision(ctx, ix.ID, string(ix.TodoID), &intent)
 		if err != nil {
 			return "", err
 		}
