@@ -359,7 +359,7 @@ func (e *BrowserEngine) Preview(req proto.MachineFilePreviewRequest) (*proto.Mac
 
 		text := buf
 		if more {
-			text = machinefile.TrimLeadingPartialRune(text)
+			text = machinefile.TrimTrailingPartialRune(text)
 			if idx := bytes.LastIndexByte(text, '\n'); idx >= 0 {
 				text = text[:idx+1]
 			}
