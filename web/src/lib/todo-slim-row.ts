@@ -5,7 +5,7 @@ import { t } from "../i18n";
 import { primaryWaitMatchesPR } from "../features/tasks/primary-wait";
 import { shouldShowRowRepoGate } from "../features/tasks/repo-gate";
 import { serverWaitReason, waitName, waitSummary } from "./state-labels";
-import { parkedLine } from "./supervision";
+import { parkedLine } from "./supervision-more";
 import { cancellationReason, supersededSummary } from "./todo-details";
 import { isAgentTask } from "./todo-list-filter";
 import { isRawTodoId } from "./todo-shared-blockers";
