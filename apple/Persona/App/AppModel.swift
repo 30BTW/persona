@@ -26,6 +26,9 @@ final class AppModel {
     /// Every hub paired and the groups they form (HubStore, docs/protocol/multi-hub.md). Changed only through the group
     /// functions (HubLinks.swift), which save it (`saveRegistry`).
     var registry: HubRegistry
+    #if os(iOS)
+    @ObservationIgnored lazy var workoutReports = WorkoutReports.shared
+    #endif
     /// The keychain could not be read at launch (before the first unlock after boot): `registry` is empty because it is
     /// unknown, not because nothing is paired. Nothing is written until it reads (`retryRegistry`).
     @ObservationIgnored private(set) var registryUnreadable = false
@@ -2005,6 +2008,7 @@ final class AppModel {
         registry = HubRegistry()
         syncCountsPairings()
         #if os(iOS)
+        workoutReports.forgetAll()
         refreshStarred(reset: true)
         refreshAssistantNotifications(reset: true)
         #endif
@@ -5174,7 +5178,10 @@ final class AppModel {
             agentSwitch.updateHubFeatures(group, features: Set(hello.features))
             if isHub { RecordingModule.tellSurfaces() } // the watch, the widgets and the control follow the recording module too (#15214)
             #if os(iOS)
-            if isHub { Task { await HealthIntakeSync.shared.refresh(model: self) } }
+            if isHub {
+                workoutReports.handleHello(model: self)
+                Task { await HealthIntakeSync.shared.refresh(model: self) }
+            }
             #endif
             refoldSides() // this hub may fold side sessions now, or no longer (#7944)
             if let link = link(group), !link.isDemo { hydrateSessionListAfterHello(link) }
@@ -7660,6 +7667,7 @@ final class AppModel {
         TodoOutbox.forgetHubs(gone) // the To-dos list's writes on those hubs: never sent, and off the disk
         #if os(iOS)
         LarkMeetingJoinModel.shared.forget(groups: gone, in: stateFolder)
+        workoutReports.forgetGroups(gone, model: self)
         #endif
         if let k = openChat, gone.contains(k.group) { openChat = nil }
         if let k = assistantCurrent, gone.contains(k.group) { assistantCurrent = nil }
@@ -7712,6 +7720,7 @@ final class AppModel {
         SavedPromptStore.shared.forget()
         #if os(iOS)
         LarkMeetingJoinModel.shared.syncHubState()
+        workoutReports.handleHubChanged(model: self)
         refreshSavedPromptPlacements()
         #endif
         SavedPromptStore.shared.reload()
