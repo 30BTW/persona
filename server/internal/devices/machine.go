@@ -1559,7 +1559,11 @@ func (m *Machine) onRequest(ctx context.Context, method string, params json.RawM
 				return nil, err
 			}
 		}
-		answer := map[string]any{"sessions": out}
+		slSnap, slErr := m.d.stopLossSnapshotForMachine(bgCtx, m.cfg.ID)
+		if slErr != nil {
+			return nil, slErr
+		}
+		answer := map[string]any{"sessions": out, "stop_loss": slSnap}
 		var request struct {
 			AgyIdleQuotas bool `json:"agy_idle_quotas"`
 		}

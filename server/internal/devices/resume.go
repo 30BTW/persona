@@ -151,6 +151,7 @@ func (m *Machine) resumeSucceeded(c *nodeConn, lostAt time.Time, try int) {
 	if f := m.d.opts.OnResumed; f != nil && m.nodeConnected(c.peer) {
 		go f(m.cfg.ID)
 	}
+	m.syncStopLossOnResume(c)
 }
 
 // tryResumePath tries a newly better path's transports in the same order establish would. If it moves the route,

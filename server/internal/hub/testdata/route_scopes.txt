@@ -90,6 +90,7 @@ agents.control       DELETE /api/v1/assistant/live-calls/{id}
 spaces               DELETE /api/v1/assistant/spaces/{slug}/supervisor
 -                    DELETE /api/v1/assistant/standing-authorizations/{id}
 -                    DELETE /api/v1/assistant/starred/{id}
+-                    DELETE /api/v1/assistant/stoploss/{id}
 -                    DELETE /api/v1/assistant/tasks/{id}
 -                    DELETE /api/v1/assistant/tasks/{id}/skip-next
 -                    DELETE /api/v1/assistant/tasks/{id}/start-grant
@@ -348,6 +349,7 @@ assistant.ask        GET /api/v1/assistant/reporters
 -                    GET /api/v1/assistant/starred
 -                    GET /api/v1/assistant/starred/import
 assistant.start_defaults GET /api/v1/assistant/start-defaults
+-                    GET /api/v1/assistant/stoploss
 -                    GET /api/v1/assistant/tasks
 -                    GET /api/v1/assistant/tasks/cron
 -                    GET /api/v1/assistant/tool-visibility
@@ -953,6 +955,7 @@ tasks.schedule       POST /api/v1/assistant/placement/{todo_id}/defer
 -                    POST /api/v1/assistant/starred/import
 -                    POST /api/v1/assistant/starred/import/preview
 assistant.start_defaults POST /api/v1/assistant/start-defaults/preview
+-                    POST /api/v1/assistant/stoploss
 -                    POST /api/v1/assistant/tasks
 -                    POST /api/v1/assistant/tasks/input-context
 -                    POST /api/v1/assistant/tasks/{id}/fresh
