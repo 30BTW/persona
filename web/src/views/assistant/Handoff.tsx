@@ -432,13 +432,15 @@ export function isSettledDispatchedTodo(todo: Todo | undefined): boolean {
   return todo ? todoStatus(todo) === "done" : false;
 }
 
-/** One plan task is settled only when its work is terminal: deliberately skipped, or its own/covering to-do is closed
- *  without a start failure. An unresolved id or an open covering to-do fails closed. */
+/** One plan task is settled only when its work is terminal. A server auto-cover persists both `skipped: true` and
+ *  `covered_by` (#plan_overlap), so the covering to-do is authoritative and must be checked first; a bare `skipped`
+ *  with no covering id is a pure manual skip and is terminal on its own. An unresolved id or an open covering to-do
+ *  fails closed (#36137). */
 function isSettledPlanTask(plan: TaskPlan, index: number, todos: readonly Todo[]): boolean {
   const task = plan.tasks[index];
   if (!task) return false;
-  if (task.skipped === true) return true;
   if (task.covered_by?.todo_id) return isSettledDispatchedTodo(todos.find((todo) => todo.id === task.covered_by!.todo_id));
+  if (task.skipped === true) return true;
   const todoId = planTaskTodo(plan, index, todos);
   return isSettledDispatchedTodo(todoId ? todos.find((todo) => todo.id === todoId) : undefined);
 }

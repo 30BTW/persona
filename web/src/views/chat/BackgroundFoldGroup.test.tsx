@@ -908,6 +908,48 @@ describe("groupAssistantLines Plan A settled dispatched task/plan coalescing (#3
     expect(isSettledDispatchedFeed(planItem("po", open), undefined, [])).toBe(false);
   });
 
+  it("auto-covered tasks persist both skipped and covered_by, so the covering to-do decides settlement (#36137 rework)", () => {
+    // Server plan_overlap.go marks a confirmed overlap with Skipped=true AND CoveredBy{TodoID,Auto:true}. The
+    // covered_by check must win over the skipped short-circuit.
+    const autoCover = startedPlan("plan-auto", [{ title: "Auto covered", skipped: true, covered_by: { todo_id: "cover-auto", auto: true } }]);
+    const coverOpen = mkTodo("cover-auto", { agents: [{ machine_id: "m1", session_id: "s9", linked_at: ts }] });
+    const coverFailed = mkTodo("cover-auto", { start_error: "launcher unavailable", done_at: ts });
+    const coverDone = mkTodo("cover-auto", { done_at: ts });
+
+    expect(isSettledDispatchedFeed(planItem("pa-open", autoCover), undefined, [coverOpen])).toBe(false);
+    expect(isSettledDispatchedFeed(planItem("pa-failed", autoCover), undefined, [coverFailed])).toBe(false);
+    // Covering row not loaded / absent cannot be proven terminal.
+    expect(isSettledDispatchedFeed(planItem("pa-missing", autoCover), undefined, [])).toBe(false);
+    expect(isSettledDispatchedFeed(planItem("pa-done", autoCover), undefined, [coverDone])).toBe(true);
+
+    // A pure manual skip (no covered_by todo id) is terminal on its own even with no rows.
+    const manualSkip = startedPlan("plan-manual", [{ title: "Manual skip", skipped: true }]);
+    expect(isSettledDispatchedFeed(planItem("pm", manualSkip), undefined, [])).toBe(true);
+
+    // Integration: an open covering to-do keeps the plan strip visible and splits the two adjacent background rounds;
+    // a closed covering to-do lets all three coalesce into one group.
+    const bgItems: Item[] = [
+      supervisionInput("bg1#0", 1, at("2026-12-10T09:10:00Z")),
+      answer("bg1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1"),
+      relayInput("bg2#0", 3, at("2026-12-10T09:20:00Z")),
+      answer("bg2-a#0", 4, at("2026-12-10T09:20:05Z"), "Bg 2"),
+    ];
+    const bgLines = chatLines(bgItems, { background: true, main: true, pushGrading: true });
+    const midPlan: FeedItem = {
+      id: "plan-auto-mid", conversation: "s1", at: at("2026-12-10T09:15:00Z"),
+      kind: "plan", ref: "plan-auto", body: { plan: autoCover },
+    };
+
+    const openGrouped = groupAssistantLines(displayLines(bgLines, [midPlan]), { coalesceBackground: true, todos: [coverOpen] });
+    expect(openGrouped.filter((g) => g.kind === "background_group")).toHaveLength(2);
+    expect(openGrouped.some((g) => g.kind === "feed" && g.item.id === "plan-auto-mid")).toBe(true);
+
+    const doneGrouped = groupAssistantLines(displayLines(bgLines, [midPlan]), { coalesceBackground: true, todos: [coverDone] });
+    const doneGroups = doneGrouped.filter((g) => g.kind === "background_group");
+    expect(doneGroups).toHaveLength(1);
+    expect(doneGroups[0]!.entries?.map((e) => e.id)).toContain("feed-plan-auto-mid");
+  });
+
   it("splits adjacent background folds around an active/failed task but absorbs a terminal one (#36137)", () => {
     const bgItems: Item[] = [
       supervisionInput("bg1#0", 1, at("2026-12-10T09:10:00Z")),

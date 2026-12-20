@@ -3,6 +3,7 @@ import { injectedOf, parseInjected } from "./injected";
 import { lineOfItem } from "./chat-search";
 import { displayLines } from "./feed";
 import { chatLines, mergeItems, segments, stripToolResultTimestampHeaders } from "./turns";
+import { splitBackgroundActivity } from "./quiet-activity";
 import type { Item } from "./types";
 
 // i18n-ignore: the fixed supervision header and marker are protocol data.
@@ -264,6 +265,41 @@ describe("supervision rounds", () => {
     expect(chatLines([user(1), ownerUse, result(3, ownerUse, '{"background":true}')])[0].kind).toBe("segment");
     const autonomousUse = call(2, "mcp__persona__task_review", { verdict: "accepted" });
     expect(chatLines([user(1), autonomousUse, result(3, autonomousUse, "{}")])[0].kind).toBe("supervision");
+  });
+
+  it("keeps an unpaired/truncated task_review on the main triage timeline instead of the legacy activity fold (#36137 rework)", () => {
+    // `user(1)` is the unsourced supervision injection, so triage = opts.main && !round.source is true. roundSignal
+    // returning "owner" only removes foldCategory; the old disposition undefined path still tagged the round
+    // activity:true and splitBackgroundActivity stripped it. supervisionDisposition must return "user" first.
+    const fullFold = { background: true, main: true, pushGrading: true } as const;
+    const noResultUse = call(2, "mcp__persona__task_review", { verdict: "accepted" });
+    const cutResultUse = call(2, "mcp__persona__task_review", { verdict: "accepted" });
+    const cutResult = { ...result(3, cutResultUse, '{"ok":true'), stored: { complete: false } };
+    const fullSizeUse = call(2, "mcp__persona__task_review", { verdict: "accepted" });
+    const fullSizeResult = { ...result(3, fullSizeUse, "{}"), full_size: 123456 };
+    const cutErrorUse = call(2, "mcp__persona__task_review", { verdict: "accepted" });
+    const cutError = { ...result(3, cutErrorUse, "boom", true), stored: { complete: false } };
+    const cutUse = { ...call(2, "mcp__persona__task_review", { verdict: "accepted" }), stored: { complete: false } };
+
+    const cases: { name: string; items: Item[] }[] = [
+      { name: "missing result", items: [user(1), noResultUse] },
+      { name: "truncated result stored.complete=false", items: [user(1), cutResultUse, cutResult] },
+      { name: "full_size result", items: [user(1), fullSizeUse, fullSizeResult] },
+      { name: "truncated error result", items: [user(1), cutErrorUse, cutError] },
+      { name: "truncated use", items: [user(1), cutUse, result(3, cutUse, "{}")] },
+    ];
+    for (const testCase of cases) {
+      const lines = chatLines(testCase.items, fullFold);
+      const split = splitBackgroundActivity(lines, []);
+      expect(split.activity, testCase.name).toEqual([]);
+      expect(split.timeline.length, testCase.name).toBeGreaterThan(0);
+      expect(lines.some((l) => l.kind === "supervision" && (l.activity === true || l.foldCategory !== undefined)), testCase.name).toBe(false);
+    }
+
+    // Control: a complete non-error autonomous acceptance still folds under Plan A in the same triage round.
+    const completeUse = call(2, "mcp__persona__task_review", { verdict: "accepted" });
+    const completeSplit = splitBackgroundActivity(chatLines([user(1), completeUse, result(3, completeUse, "{}")], fullFold), []);
+    expect(completeSplit.activity).toHaveLength(1);
   });
 
   it("associates a late result with its call rather than the next real user's turn", () => {

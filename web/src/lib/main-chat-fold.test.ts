@@ -324,6 +324,40 @@ describe("backgroundFoldCategory", () => {
     expect(backgroundFoldCategory({ items: [relayed(1), strictAccepted, answer(4)], source }, { strictDetach: true })).toBeUndefined();
   });
 
+  it("keeps an unsourced main-triage task_review visible through the legacy activity path when unpaired/truncated (#36137 rework)", () => {
+    // No `source` on the supervision injection => triage=true in turns.ts. roundSignal alone removes foldCategory but
+    // the legacy else branch could still tag the round activity:true and strip it via splitBackgroundActivity.
+    const triage = item(1, "user", "text", {
+      text: "📋 督办：你派出去的任务有 1 个要你处理\n<persona-supervision level=\"triage\" />\n这是 Persona 的督办消息\nCheck the fictional task.", // i18n-ignore: fixed protocol input
+    });
+    const noResult = call(2, "task_review", { verdict: "accepted" });
+    const cutResultUse = call(2, "task_review", { verdict: "accepted" });
+    const cutResult = { ...result(3, cutResultUse, '{"ok":true'), stored: { complete: false } };
+    const fullSizeUse = call(2, "task_review", { verdict: "accepted" });
+    const fullSizeResult = { ...result(3, fullSizeUse, "{}"), full_size: 999 };
+    const cutErrorUse = call(2, "task_review", { verdict: "accepted" });
+    const cutError = { ...result(3, cutErrorUse, "boom", true), stored: { complete: false } };
+    const cutUse = { ...call(2, "task_review", { verdict: "accepted" }), stored: { complete: false } };
+
+    const cases: [string, Item[]][] = [
+      ["missing result", [triage, noResult]],
+      ["truncated result", [triage, cutResultUse, cutResult]],
+      ["full_size result", [triage, fullSizeUse, fullSizeResult]],
+      ["truncated error result", [triage, cutErrorUse, cutError]],
+      ["truncated use", [triage, cutUse, result(3, cutUse, "{}")]],
+    ];
+    for (const [name, items] of cases) {
+      const split = splitBackgroundActivity(chatLines(items, on), []);
+      expect(split.activity, name).toEqual([]);
+      expect(split.timeline.length, name).toBeGreaterThan(0);
+    }
+
+    // A complete autonomous acceptance is still folded in the same unsourced triage round.
+    const complete = call(2, "task_review", { verdict: "accepted" });
+    const folded = splitBackgroundActivity(chatLines([triage, complete, result(3, complete, "{}")], on), []);
+    expect(folded.activity).toHaveLength(1);
+  });
+
   it.each(["notice", "conversation", "patrol", "followup", "extension"])(
     "compacts a promoted %s input unless the owner asked to see that source",
     (kind) => {
