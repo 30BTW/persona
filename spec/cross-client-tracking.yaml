@@ -2884,8 +2884,8 @@ items:
         status: shipped
         note: Plan card confirm button, confirmed state and Undo (#36342).
       ios:
-        status: gap
-        note: Plan card confirm button follows in its own PR (#36342).
+        status: shipped
+        note: Plan card confirm button, confirmed state and Undo (#36342).
       android:
         status: gap
         note: Only the generated wire type has `ownerConfirmable`; the plan card still shows the row as blocked (#36342).
@@ -2900,3 +2900,4 @@ items:
         - schema/wire/plan-permissions.schema.json
         - web/src/views/assistant/PlanPermissionPreview.tsx
         - web/src/views/assistant/AssistantPlanCard.tsx
+        - apple/Persona/Views/Assistant/Tasks/TaskViews.swift
