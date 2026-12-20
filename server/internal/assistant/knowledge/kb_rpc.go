@@ -383,21 +383,17 @@ func (s *Component) kbRecentRPC(ctx context.Context, recent assistantwire.KBRece
 
 func (c *Component) kbGetRPC(ctx context.Context, get assistantwire.KBGetParams) (*assistantwire.KBGetResult, error) {
 	const method = assistantwire.MethodKBGet
-	if !get.Kind.Valid() || strings.TrimSpace(get.ID.String()) == "" {
-		return nil, kbInvalidParams(method, "kind and id are required")
-	}
-	if get.RecentChars == nil {
-		n := 12000
-		get.RecentChars = &n
-	}
-	if *get.RecentChars < 0 || *get.RecentChars > 20000 {
-		return nil, kbInvalidParams(method, "recent_chars must be between 0 and 20000")
+	if problem := get.Validate(); problem != "" {
+		return nil, kbInvalidParams(method, problem)
 	}
 	e, err := c.Get(ctx)
 	if err != nil {
 		return nil, kbRPCError(err)
 	}
 	grant := c.kbRPCReaderGrant(ctx)
+	if get.IDs != nil {
+		return e.Store.GetDocuments(ctx, get, (&grantHider{grant: grant}).entryHidden)
+	}
 	if kbEntityHiddenForGrant(e, grant, get.Kind.String(), get.ID.String()) {
 		return nil, kbRPCError(kb.ErrNotFound)
 	}

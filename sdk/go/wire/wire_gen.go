@@ -8721,16 +8721,27 @@ type KBRecentResult struct {
 	NextOffset *int      `json:"next_offset,omitempty"`
 }
 
-// KBGetParams: kb.get: one entity, with its most recent messages (recent_chars, none is 12000; 0 leaves them out).
-// Live agents are not in it.
+// KBGetParams: kb.get: ordered document batches by ids with optional bodies, or one entity, with its most recent
+// messages (recent_chars, none is 12000; 0 leaves them out). Live agents are not in it.
 type KBGetParams struct {
-	Kind        string `json:"kind"`
-	ID          string `json:"id"`
-	RecentChars *int   `json:"recent_chars,omitempty"`
+	Kind        string    `json:"kind"`
+	ID          string    `json:"id,omitempty"`
+	IDs         []KBDocID `json:"ids,omitempty"`
+	IncludeBody bool      `json:"include_body,omitempty"`
+	RecentChars *int      `json:"recent_chars,omitempty"`
 }
 
 type KBGetResult struct {
-	Detail KBDetail `json:"detail"`
+	Detail    KBDetail        `json:"detail"`
+	Documents []KBGetDocument `json:"documents,omitempty"`
+}
+
+type KBGetDocument struct {
+	ID       KBDocID `json:"id"`
+	Status   string  `json:"status"`
+	Title    string  `json:"title,omitempty"`
+	Revision int64   `json:"revision,omitempty"`
+	Body     string  `json:"body,omitempty"`
 }
 
 type KBDetail struct {
@@ -9616,6 +9627,7 @@ type KBRegenerateRecapResult struct {
 // The same params again change nothing; a recording the user deleted is not made again (deleted). A recording with
 // minutes is kept past recording_days, its minutes until minutes_days.
 type KBPutRecordingParams struct {
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 	// A UUID the extension picks; one derived from its own source id makes a retry land on the same recording.
 	ID    KBRecordingID `json:"id"`
 	Title string        `json:"title,omitempty"`
@@ -16237,6 +16249,7 @@ var newDef = map[string]func() any{
 	"KBRecentResult":                      func() any { return new(KBRecentResult) },
 	"KBGetParams":                         func() any { return new(KBGetParams) },
 	"KBGetResult":                         func() any { return new(KBGetResult) },
+	"KBGetDocument":                       func() any { return new(KBGetDocument) },
 	"KBDetail":                            func() any { return new(KBDetail) },
 	"KBDetailSpeakers":                    func() any { return new(KBDetailSpeakers) },
 	"KBDetailSpeakerPerson":               func() any { return new(KBDetailSpeakerPerson) },

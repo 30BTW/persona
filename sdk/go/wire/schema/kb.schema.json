@@ -201,22 +201,37 @@
       "required": ["items", "total"]
     },
     "KBGetParams": {
-      "description": "kb.get: one entity, with its most recent messages (recent_chars, none is 12000; 0 leaves them out). Live agents are not in it.",
+      "description": "kb.get: ordered document batches by ids with optional bodies, or one entity, with its most recent messages (recent_chars, none is 12000; 0 leaves them out). Live agents are not in it.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "kind": {"$ref": "#/$defs/KBKind"},
         "id": {"type": "string", "minLength": 1},
+        "ids": {"type": "array", "x-go-name": "IDs", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/KBDocID", "minLength": 1, "maxLength": 256}},
+        "include_body": {"type": "boolean"},
         "recent_chars": {"type": "integer", "minimum": 0, "maximum": 20000, "x-go-pointer": true}
       },
-      "required": ["kind", "id"]
+      "required": ["kind"],
+      "oneOf": [{"required": ["id"]}, {"required": ["ids"]}]
     },
     "KBGetResult": {
       "type": "object",
       "properties": {
-        "detail": {"$ref": "#/$defs/KBDetail"}
+        "detail": {"$ref": "#/$defs/KBDetail"},
+        "documents": {"type": "array", "items": {"$ref": "#/$defs/KBGetDocument"}}
       },
       "required": ["detail"]
+    },
+    "KBGetDocument": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/KBDocID"},
+        "status": {"type": "string", "enum": ["ok", "not_found", "too_large"]},
+        "title": {"type": "string"},
+        "revision": {"type": "integer", "x-go-type": "int64"},
+        "body": {"type": "string"}
+      },
+      "required": ["id", "status"]
     },
     "KBDetail": {
       "type": "object",
@@ -876,6 +891,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "idempotency_key": {"type": "string", "maxLength": 256},
         "id": {"type": "string", "x-id": "KBRecordingID", "description": "A UUID the extension picks; one derived from its own source id makes a retry land on the same recording."},
         "title": {"type": "string"},
         "started_at": {"type": "string", "format": "date-time", "description": "An RFC 3339 time."},

@@ -919,12 +919,12 @@ so the extension does not need to read the hub's or the manager's data directory
 | --- | --- | --- | --- |
 | `kb.list` | `{kind?,tag?,limit?,offset?,since?,bodyless_only?,observed_since?,exclude_source?}` | `{items,tags,total,next_offset?,bodyless_only?}`: one kind's ranked entities; with `bodyless_only: true`, `kind` may be empty for docs and meetings or name docs/meetings/events, untitled link-only stubs are included, hidden sensitive entries are omitted before paging, `limit` defaults to 500 and may be up to 2000, `observed_since` filters on `max(at, seen)` inclusively, and `exclude_source` optionally skips a source; `bodyless_only` cannot be combined with `body_state`, `tag` or `since`, and `exclude_source` is valid only with `bodyless_only` | `kb.read` |
 | `kb.recent` | `{since,until?,kinds?,limit?,offset?,by_modified?}` | `{items,total,next_offset?}`: what came in from every source, newest first (`by_modified: true` filters and sorts by `modified_at`, falling back to `updated`) | `kb.read` |
-| `kb.get` | `{kind,id,recent_chars?}` | `{detail}` | `kb.read` |
+| `kb.get` | `{kind,id,recent_chars?}` or `{kind:"docs",ids,include_body?}` | `{detail,documents?}` | `kb.read` |
 | `kb.day` | `{id,day}`, day is `YYYY-MM-DD` | `{day,messages,prev,next,sent_origin}`; `messages[].n` is the 1-based line number in the source file | `kb.read`; `sent.read` adds origin marks |
 | `kb.search` | `{query,messages?,limit?}` | `{hits}` | `kb.read` |
 | `kb.update` | `{kind,id,...fields to update,evidence?,unlock?}`; a topic's organizing edits instead: `{kind:"topics",id,expected_fingerprint,parent?,move_points?,rename_path?,fold_path?,dry_run?,pending?,batch?}`, `{kind:"topics",id,expected_fingerprint,merge_into,dry_run?}` (a proposal only), `{kind:"topics",id,new_group:{name,note?},parent?,why?,dry_run?,pending?,batch?}` (makes the topic `id` as a group: no fingerprint, the topic is not there yet) or `{kind:"topics",id,undo_batch}` (docs/assistant/knowledge.md "Organizing topics") | `{id,before?,ignored?,organize?}` | `kb.write` |
 | `kb.owner` | `{}` | `{name,aliases,handles:[{kind,value}]}` | `kb.read` |
-| `kb.put_recording` | `{id,started_at,title?,ended_at?,language?,minutes?,transcript?,projects?,meeting?}` | `{id,revision,created?,unchanged?,minutes_version?}`: the extension's own recording ("Writing recordings and minutes" below) | `kb.write` |
+| `kb.put_recording` | `{id,started_at,idempotency_key?,title?,ended_at?,language?,minutes?,transcript?,projects?,meeting?}` | `{id,revision,created?,unchanged?,minutes_version?}`: the extension's own recording ("Writing recordings and minutes" below) | `kb.write` |
 | `kb.put_doc` | `{id,title,body,summary?,category?,tags?,sensitive?,at?,projects?,expected_revision?}` | `{id,revision,created?,unchanged?,sensitive?,category?,modified_at?}`: the extension's own controlled document under `docs/` | `kb.write` |
 | `kb.put_speaker_turns` | `{id,run,engine,covered?,turns:[[start,end,cluster],…]}` | `{id,changed}`: imports a generic speaker timeline through the existing numbering, alignment and recap-invalidation rules; an exact retry is unchanged | `kb.put_speaker_turns` |
 | `kb.ack_recording_audio` | `{id,held}` | `{id}` after deleting all temporary day audio. Echo the full held list. A stale snapshot returns `invalid_params`. | `kb.ack_recording_audio` |
@@ -934,6 +934,13 @@ so the extension does not need to read the hub's or the manager's data directory
 | `kb.sent_markers` | `{day,approval,after?}` | `{markers:[{n,sent_by,recalled_at?,authored?,tone_card?,tone_card_version?}],next_after?}`: up to 100 marked line numbers of that chat's day, with no message text; while the driver is the in-tree module it also requires that module's importer seam (K3–K5 move the driver to an installed provider) | `kb.import_status` and `sent.read` |
 
 The params, answers, error codes and events are described in `schema/extension/kb.schema.json`; the Go SDK has them as `ext.Hub`'s `KBList`, `KBRecent`, `KBGet`, `KBDay`, `KBSearch`, `KBUpdate`, `KBPutRecording`, `KBPutDoc`, `KBPutSpeakerTurns`, `KBReadRecordingAudio`, `KBAckRecordingAudio`, `KBRegenerateRecap`, `KBOwner`, `KBImportCheckpoint` and `KBSentMarkers`.
+
+For a document batch, pass 1–32 nonblank IDs of up to 256 characters each. Omit `id` and `recent_chars`.
+Read `documents` in request order, including duplicates. The required `detail` is empty apart from its kind.
+Each row carries the requested ID and a status. An `ok` row includes title and revision when available, and nonempty body text only with `include_body: true`.
+Missing, hidden and unreadable items (including stored files over 4 MiB) all return `not_found`.
+A row that would exceed the 1 MiB JSON result budget returns `too_large` without content. Later rows can still fit.
+Use the single form with older servers that reject batch fields.
 
 kind is `projects`, `chats`, `people`, `docs`, `meetings`, `events`, `recordings` or `topics` (knowledge points by subject; `kb.get` adds `points`, `docs/assistant/knowledge.md` "Topics"). list returns 30 by default, at most 200, with offset starting at 0;
 if not finished, continue with next_offset. Paging is not a snapshot when things change between requests, so extensions should deduplicate and re-read when needed. search searches messages by default, 40 by default, at most 200;
@@ -979,10 +986,13 @@ An extension that takes meeting notes elsewhere (a minutes service, an imported 
 instead of writing the hub's data directory. The manager forwards it as the calling extension's (internally `kb.extension_put_recording`, which an extension cannot call), and the knowledge base
 (`server/internal/kb/recording_extension.go`) writes it through the same commit as a phone's upload:
 
-- **Whose it is**: the recording keeps `writer: {by: "ext:<id>", sum, at}` in its `meta.json`. Only that extension may write it again. A recording the phone uploaded (no `writer`) or another extension's
+- **Whose it is**: the recording keeps `writer: {by: "ext:<id>", sum, key_sum?, at}` in its `meta.json`. Only that extension may write it again. A recording the phone uploaded (no `writer`) or another extension's
   answers `permission_denied` and nothing is written. One the user deleted keeps its tombstone and answers `deleted`: it is not made again. The user can rename, tag or delete it like any recording.
 - **The id** is a UUID the extension picks: derive it from its own source id (a UUID v5, say) so a retry or a rerun lands on the same recording. The hub keeps `revision`: 1 when created, one more for each
   write that changed something. The same params again answer `unchanged: true` and write nothing (`sum` is the digest of the normalized params), so retries are safe.
+- An optional `idempotency_key` (up to 256 characters, trimmed) binds the last material write to its normalized payload.
+  Only its digest is stored. Reusing that key with different content returns `invalid_params`. Equal content with any key or no key
+  keeps both versions and the stored key unchanged and emits no changes. Restoring a trimmed transcript within retention is a material change.
 - **The minutes** (`minutes: {markdown, title?, where?, attendees?, points?, decisions?, actions?, open?, language?}`) become `minutes.json` (`recordingwire.Minutes`; the hub sets `version`, `revision`,
   `generated_at`, `when`, `start` and `end`) and `minutes.md` (the Markdown as given: what searches and `kb.get` read). Each action needs an `id` (at most 64 characters) that stays the same across writes:
   a to-do the user made of an action keeps its `todo_id` when the minutes are written again. `meta.minutes_rev` is the revision written, so `minutes_state` is `ready` and the recording module makes no
