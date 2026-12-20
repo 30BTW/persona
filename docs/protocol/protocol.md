@@ -9383,8 +9383,11 @@ the current Manager cannot serve the contract.
   right-hand workspace's New tab, `core/shell.side-workspace-new-tab`: its +, its page of what the conversation can
   open and the New tab left when the last tab closes (Settings › Labs › Right-hand workspace, `docs/web/web.md`).
   These entries bind only Web. The remaining entries default to `pinned` at both widths.
-  `core/message.process-blocks` recommends thinking, work steps, the answer body, turn sources and changed files in
-  that order. All five default to `pinned` at both widths. Web has all five blocks. iOS and iPadOS have thinking,
+  `core/message.process-blocks` recommends the background-activity fold switch, thinking, work steps, the answer body, turn sources and changed files in
+  that order. The background-activity leaf (`core/message.background-activity`, #36137) defaults to `hidden` at both widths on every host
+  (Web, iOS, macOS, Android, HarmonyOS) and accepts only `hidden` (folded by default) or `pinned` (fully expanded); it is bridged to
+  `assistant.main_background_folded` as the single source of truth, see `docs/assistant/assistant.md` "Background rounds". All five
+  vertical blocks default to `pinned` at both widths. Web has all five blocks. iOS and iPadOS have thinking,
   work steps, the answer body and changed files. The native macOS transcript has the answer body.
   Clients use the answer body's placement for ordering and keep the reply visible under host protection. They keep
   tool execution collapsed by default and apply the existing Changed files after each reply setting.
