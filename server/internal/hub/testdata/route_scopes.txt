@@ -522,6 +522,7 @@ machines.read        GET /api/v1/machines/{id}/usage
 -                    GET /api/v1/machines/{mid}/computer/apps
 -                    GET /api/v1/machines/{mid}/computer/clipboard
 -                    GET /api/v1/machines/{mid}/desktop
+-                    GET /api/v1/machines/{mid}/desktop/helper
 -                    GET /api/v1/machines/{mid}/diagnosis
 -                    GET /api/v1/machines/{mid}/dirs
 -                    GET /api/v1/machines/{mid}/doctor
@@ -1117,6 +1118,7 @@ agents.control       POST /api/v1/interactions/{id}/resolve
 -                    POST /api/v1/machines/{mid}/computer/phone-screen
 -                    POST /api/v1/machines/{mid}/computer/{action}
 -                    POST /api/v1/machines/{mid}/deploy
+-                    POST /api/v1/machines/{mid}/desktop/helper
 -                    POST /api/v1/machines/{mid}/doctor/fix
 -                    POST /api/v1/machines/{mid}/files
 -                    POST /api/v1/machines/{mid}/files/chmod

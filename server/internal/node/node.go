@@ -3942,10 +3942,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return fc, readMissing(err)
 	case "port.dial":
 		return n.portDial(ctx, params)
-	case "screen.dial": // live-screen video channel (#3954): start the capture helper for a signed-in pair (screen.go)
-		return n.screenDial(ctx, params)
-	case "screen.phone": // Phone Screen (#9314): the virtual display and its window, for a signed-in pair (phonescreen.go)
-		return n.screenPhone(ctx, params)
+	case "screen.dial", "screen.phone": // the screen-share module's per-node methods (screenport.ScreenMethod)
+		return n.screenMethod(ctx, method, params)
 	case "port.probe":
 		return n.portProbeRPC(ctx, params)
 	case methodPreviewServers: // a session folder's dev servers, from its .claude/launch.json (preview_launch.go)
