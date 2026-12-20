@@ -993,6 +993,13 @@ instead of writing the hub's data directory. The manager forwards it as the call
 - An optional `idempotency_key` (up to 256 characters, trimmed) binds the last material write to its normalized payload.
   Only its digest is stored. Reusing that key with different content returns `invalid_params`. Equal content with any key or no key
   keeps both versions and the stored key unchanged and emits no changes. Restoring a trimmed transcript within retention is a material change.
+- **Date-only minutes** use the source date at exactly UTC midnight with no end or timed transcript. The hub keeps the date in `when` and detail metadata `date_only`,
+  omits the minutes span and excludes the recording from clock matches. A recent query must cover the whole archive day to select it by occurrence.
+  Send `YYYY-MM-DDT00:00:00Z` (or offset `+00:00`). Local midnight with a nonzero offset converts to a different UTC time.
+  Never invent an end time or a positive segment length for an unknown time. Either makes the import appear timed.
+  The hub stores `minutes.markdown` verbatim, so write the date there without a projected clock time.
+  For a real midnight meeting, supply its later `ended_at`. To correct a date later, reuse the recording ID with the actual times and a fresh idempotency key.
+  Supply `meeting` when the corresponding calendar item is known. The link alone does not establish a start time.
 - **The minutes** (`minutes: {markdown, title?, where?, attendees?, points?, decisions?, actions?, open?, language?}`) become `minutes.json` (`recordingwire.Minutes`; the hub sets `version`, `revision`,
   `generated_at`, `when`, `start` and `end`) and `minutes.md` (the Markdown as given: what searches and `kb.get` read). Each action needs an `id` (at most 64 characters) that stays the same across writes:
   a to-do the user made of an action keeps its `todo_id` when the minutes are written again. `meta.minutes_rev` is the revision written, so `minutes_state` is `ready` and the recording module makes no
