@@ -101,6 +101,7 @@ internal class SpatialConnectionCoordinator(
     private val agentLifecycleCoordinator: SpatialAgentLifecycleCoordinator,
     private val agentModesCoordinator: SpatialAgentModesCoordinator,
     private val terminalPanesCoordinator: SpatialTerminalPanesCoordinator,
+    private val worktreesCoordinator: SpatialWorktreesCoordinator? = null,
     private val swarmBoardCoordinator: SpatialSwarmBoardCoordinator,
     private val machineMetricsCoordinator: SpatialMachineMetricsCoordinator,
     private val serverSettingsCoordinator: SpatialServerSettingsCoordinator,
@@ -1502,6 +1503,7 @@ internal class SpatialConnectionCoordinator(
         agentLifecycleCoordinator.clearLocked()
         agentModesCoordinator.clearLocked()
         terminalPanesCoordinator.clearLocked()
+        worktreesCoordinator?.clearLocked()
         swarmBoardCoordinator.clearLocked()
         machineMetricsCoordinator.clearLocked()
         serverSettingsCoordinator.clearLocked()
@@ -1537,6 +1539,7 @@ internal class SpatialConnectionCoordinator(
                 agentLifecycle = SpatialAgentLifecycleState(),
                 agentModes = SpatialAgentModesState(),
                 terminalPanes = SpatialTerminalPanesState(),
+                worktrees = SpatialWorktreesState(),
                 swarmBoard = SpatialSwarmBoardState(hubGeneration = runtime.lifecycleGen),
                 machineTelemetry = SpatialMachineTelemetryState(hubGeneration = runtime.lifecycleGen),
                 activeDeskPreset = null,

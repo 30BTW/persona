@@ -13,6 +13,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.SessionReviewStateResponse
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoState
+import persona.core.contracts.api.AgentWorkspace
 import persona.core.contracts.api.ComputerOs
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.HubExtension
@@ -34,6 +35,12 @@ import persona.core.contracts.api.SubscriptionSummaryLine
 import persona.core.contracts.api.UsageDay
 import persona.core.contracts.api.UsageHours
 import persona.core.contracts.api.UsageProjects
+import persona.core.contracts.api.WorktreeCreateRequest
+import persona.core.contracts.api.WorktreeCreated
+import persona.core.contracts.api.WorktreeDeletionPreview
+import persona.core.contracts.api.WorktreeDeletionResult
+import persona.core.contracts.api.WorktreePrepare
+import persona.core.contracts.api.WorktreeSource
 import persona.core.contracts.parseTime
 import persona.core.contracts.state
 import persona.spacepro.photo.PendingPhoto
@@ -607,6 +614,164 @@ data class SpatialSessionFilesState(
     val gitPullRequestError: SpatialGitWriteFeedback? = null,
 )
 
+/** Whether this headset holds full-device worktree mutation access on a given computer. */
+enum class SpatialWorktreeAccess {
+    Checking,
+    Full,
+    ReadOnly,
+}
+
+/** Structured outcome notices for Wave 31 native Worktree Manager actions. */
+enum class SpatialWorktreeNoticeKind {
+    Created,
+    Renamed,
+    Removed,
+    PresetSaved,
+}
+
+data class SpatialWorktreeFeedback(
+    val noticeKind: SpatialWorktreeNoticeKind? = null,
+    val detail: String? = null,
+    val isError: Boolean = false,
+)
+
+/** Stable identity of a single engine worktree on a computer (folders and labels are never identities). */
+data class SpatialWorktreeTarget(
+    val machineId: String,
+    val workspaceId: String,
+    val kind: String,
+    val cwd: String,
+    val label: String,
+) {
+    val key: String get() = "$machineId\u0000$kind\u0000$workspaceId\u0000$cwd"
+}
+
+enum class SpatialWorktreeCreatePhase {
+    Preparing,
+    Ready,
+    PrepareFailed,
+    Sending,
+    Pending,
+    Unknown,
+    Refused,
+    Created,
+}
+
+data class SpatialWorktreeDraft(
+    val name: String = "",
+    val branch: String = "",
+    val path: String = "",
+    val pathEdited: Boolean = false,
+    val automaticName: Boolean = false,
+    val note: String = "",
+    val baseRef: String = "",
+    val presetId: String = "",
+    val source: WorktreeSource? = null,
+    val basicMode: Boolean = false,
+) {
+    val hasAdvancedComposerFields: Boolean
+        get() = name.isNotBlank() || note.isNotBlank() || baseRef.isNotEmpty() || presetId.isNotEmpty() || source != null
+}
+
+/** Localized client-side or protocol-guard error kinds for Worktree Manager surfaces. */
+enum class SpatialWorktreeErrorKind {
+    BranchRequired,
+    BranchLeadingDash,
+    BranchInvalidChars,
+    BranchInvalidPattern,
+    BranchInvalidEdges,
+    BranchInvalidPart,
+    PathRequired,
+    BaseRefMissing,
+    Unsupported,
+    PreviewMismatch,
+    RenameUncertain,
+    DeleteUncertain,
+    Unavailable,
+}
+
+data class SpatialWorktreeCreateSession(
+    val target: SpatialWorktreeTarget,
+    val phase: SpatialWorktreeCreatePhase = SpatialWorktreeCreatePhase.Preparing,
+    val prepare: WorktreePrepare? = null,
+    val prepareError: String? = null,
+    val prepareOutdated: Boolean = false,
+    val basicFallbackAvailable: Boolean = false,
+    val draft: SpatialWorktreeDraft = SpatialWorktreeDraft(),
+    val operationId: String? = null,
+    val lockedRequest: WorktreeCreateRequest? = null,
+    val created: WorktreeCreated? = null,
+    val errorKind: SpatialWorktreeErrorKind? = null,
+    val error: String? = null,
+    val searchQuery: String = "",
+    val searchingSources: Boolean = false,
+    val sources: List<WorktreeSource> = emptyList(),
+    val sourcesMessage: String? = null,
+    val savingPreset: Boolean = false,
+) {
+    val locked: Boolean
+        get() = operationId != null && phase in setOf(
+            SpatialWorktreeCreatePhase.Sending,
+            SpatialWorktreeCreatePhase.Pending,
+            SpatialWorktreeCreatePhase.Unknown,
+            SpatialWorktreeCreatePhase.Created,
+        )
+    val sending: Boolean get() = phase == SpatialWorktreeCreatePhase.Sending
+}
+
+enum class SpatialWorktreeMutationPhase {
+    Idle,
+    Renaming,
+    Previewing,
+    Ready,
+    Deleting,
+    Checking,
+    Uncertain,
+    Removed,
+}
+
+data class SpatialWorktreeMutationSession(
+    val target: SpatialWorktreeTarget,
+    val phase: SpatialWorktreeMutationPhase = SpatialWorktreeMutationPhase.Idle,
+    val preview: WorktreeDeletionPreview? = null,
+    val result: WorktreeDeletionResult? = null,
+    val errorKind: SpatialWorktreeErrorKind? = null,
+    val error: String? = null,
+    val dispatched: Boolean = false,
+) {
+    val busy: Boolean
+        get() = phase in setOf(
+            SpatialWorktreeMutationPhase.Renaming,
+            SpatialWorktreeMutationPhase.Previewing,
+            SpatialWorktreeMutationPhase.Deleting,
+            SpatialWorktreeMutationPhase.Checking,
+        )
+}
+
+data class SpatialWorktreeMachineState(
+    val loading: Boolean = false,
+    val loaded: Boolean = false,
+    val complete: Boolean = true,
+    val failedSources: Set<String> = emptySet(),
+    val workspaces: List<AgentWorkspace> = emptyList(),
+    val access: SpatialWorktreeAccess = SpatialWorktreeAccess.Checking,
+    val accessProbeFailed: Boolean = false,
+    val error: String? = null,
+    val feedback: SpatialWorktreeFeedback? = null,
+)
+
+data class SpatialWorktreesState(
+    val byMachine: Map<String, SpatialWorktreeMachineState> = emptyMap(),
+    val createBySourceKey: Map<String, SpatialWorktreeCreateSession> = emptyMap(),
+    val mutationByTargetKey: Map<String, SpatialWorktreeMutationSession> = emptyMap(),
+    val activeCreateSourceKey: String? = null,
+    val activeRenameTargetKey: String? = null,
+    val activeDeleteTargetKey: String? = null,
+) {
+    fun machine(machineId: String): SpatialWorktreeMachineState =
+        byMachine[machineId] ?: SpatialWorktreeMachineState()
+}
+
 /** Surface that owns the active inline dictation capture, preventing cross-window shortcut interruption. */
 enum class SpatialDictationOwner {
     Cockpit,
@@ -662,6 +827,7 @@ data class SpatialUiState(
     val highlightedMessageTarget: HighlightedMessageTarget? = null,
     val agentLifecycle: SpatialAgentLifecycleState = SpatialAgentLifecycleState(),
     val terminalPanes: SpatialTerminalPanesState = SpatialTerminalPanesState(),
+    val worktrees: SpatialWorktreesState = SpatialWorktreesState(),
     val drafts: Map<SessionKey, String> = emptyMap(),
     /** Monotonic per-session composer generation bumped on programmatic send, restore, receipt-clear, and photo attach/remove. */
     val composerGenerations: Map<SessionKey, Long> = emptyMap(),

@@ -231,6 +231,19 @@ class SpatialAppController(
         isCurrentHubGen = runtime::isCurrentHubGen,
     )
 
+    private val worktreesCoordinator: SpatialWorktreesCoordinator = SpatialWorktreesCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        activeHubScopeLocked = { runtime.activeHubId },
+        activeTokenLocked = { runtime.activeToken },
+        activeHubUrlLocked = { runtime.activeHubUrl },
+    )
+
     private val starredMessagesCoordinator = SpatialStarredMessagesCoordinator(
         hubStorageLock = runtime.hubStorageLock,
         state = _state,
@@ -694,6 +707,7 @@ class SpatialAppController(
         agentLifecycleCoordinator = agentLifecycleCoordinator,
         agentModesCoordinator = agentModesCoordinator,
         terminalPanesCoordinator = terminalPanesCoordinator,
+        worktreesCoordinator = worktreesCoordinator,
         swarmBoardCoordinator = swarmBoardCoordinator,
         machineMetricsCoordinator = machineMetricsCoordinator,
         serverSettingsCoordinator = serverSettingsCoordinator,
@@ -1851,7 +1865,17 @@ class SpatialAppController(
         cwd: String? = null,
         launcherName: String? = null,
         expectedHubGen: Long? = null,
-    ) = messageSendCoordinator.startQuickAgentSession(machineId, agent, cwd, launcherName, expectedHubGen)
+        workspaceId: String? = null,
+        host: String? = null,
+    ) = messageSendCoordinator.startQuickAgentSession(
+        machineId = machineId,
+        agent = agent,
+        cwd = cwd,
+        launcherName = launcherName,
+        expectedHubGen = expectedHubGen,
+        workspaceId = workspaceId,
+        host = host,
+    )
     fun interruptSession(sessionKey: SessionKey, expectedHubGen: Long? = null) =
         messageSendCoordinator.interruptSession(sessionKey, expectedHubGen)
 
@@ -1888,6 +1912,73 @@ class SpatialAppController(
         agentLifecycleCoordinator.dismissError(sessionKey)
 
     // ---- Native Standalone Terminal Panes & Home Shell (Wave 16) ----
+
+    // ---- Native Worktree Manager (Wave 31) ----
+
+    fun refreshMachineWorktrees(machineId: String, expectedHubGen: Long? = null) =
+        worktreesCoordinator.refreshMachineWorktrees(machineId, expectedHubGen)
+
+    fun dismissWorktreeMachineFeedback(machineId: String, expectedHubGen: Long? = null) =
+        worktreesCoordinator.dismissMachineFeedback(machineId, expectedHubGen)
+
+    fun openCreateWorktree(target: SpatialWorktreeTarget, expectedHubGen: Long? = null) =
+        worktreesCoordinator.openCreateWorktree(target, expectedHubGen)
+
+    fun closeCreateWorktree(expectedHubGen: Long? = null) =
+        worktreesCoordinator.closeCreateWorktree(expectedHubGen)
+
+    fun prepareCreateWorktree(sourceKey: String, force: Boolean = true, expectedHubGen: Long? = null) =
+        worktreesCoordinator.prepareCreateWorktree(sourceKey, force, expectedHubGen)
+
+    fun switchToBasicCreateWorktree(sourceKey: String, expectedHubGen: Long? = null) =
+        worktreesCoordinator.switchToBasicCreate(sourceKey, expectedHubGen)
+
+    fun updateCreateWorktreeDraft(
+        sourceKey: String,
+        expectedHubGen: Long? = null,
+        transform: (SpatialWorktreeDraft, persona.core.contracts.api.WorktreePrepare?) -> SpatialWorktreeDraft,
+    ) = worktreesCoordinator.updateCreateDraft(sourceKey, expectedHubGen, transform)
+
+    fun searchWorktreeSources(sourceKey: String, query: String, expectedHubGen: Long? = null) =
+        worktreesCoordinator.searchWorktreeSources(sourceKey, query, expectedHubGen)
+
+    fun saveWorktreePreset(
+        sourceKey: String,
+        name: String,
+        directories: String,
+        expectedHubGen: Long? = null,
+    ) = worktreesCoordinator.saveWorktreePreset(sourceKey, name, directories, expectedHubGen)
+
+    fun submitCreateWorktree(sourceKey: String, expectedHubGen: Long? = null) =
+        worktreesCoordinator.submitCreateWorktree(sourceKey, expectedHubGen)
+
+    fun resetCreatedWorktree(sourceKey: String, expectedHubGen: Long? = null) =
+        worktreesCoordinator.resetCreatedWorktree(sourceKey, expectedHubGen)
+
+    fun openRenameWorktree(target: SpatialWorktreeTarget, expectedHubGen: Long? = null) =
+        worktreesCoordinator.openRenameWorktree(target, expectedHubGen)
+
+    fun closeRenameWorktree(expectedHubGen: Long? = null) =
+        worktreesCoordinator.closeRenameWorktree(expectedHubGen)
+
+    fun renameWorktree(target: SpatialWorktreeTarget, newName: String, expectedHubGen: Long? = null) =
+        worktreesCoordinator.renameWorktree(target, newName, expectedHubGen)
+
+    fun openAndPreviewDeleteWorktree(target: SpatialWorktreeTarget, expectedHubGen: Long? = null) =
+        worktreesCoordinator.openAndPreviewDeleteWorktree(target, expectedHubGen)
+
+    fun closeDeleteWorktree(expectedHubGen: Long? = null) =
+        worktreesCoordinator.closeDeleteWorktree(expectedHubGen)
+
+    fun confirmDeleteWorktree(
+        target: SpatialWorktreeTarget,
+        discardChanges: Boolean,
+        deleteBranch: Boolean,
+        expectedHubGen: Long? = null,
+    ) = worktreesCoordinator.confirmDeleteWorktree(target, discardChanges, deleteBranch, expectedHubGen)
+
+    fun reconcileDeleteWorktree(target: SpatialWorktreeTarget, expectedHubGen: Long? = null) =
+        worktreesCoordinator.reconcileDeleteWorktree(target, expectedHubGen)
 
     internal var terminalPanesOverrideForTest: persona.core.contracts.api.TerminalPanes?
         get() = terminalPanesCoordinator.terminalPanesOverride

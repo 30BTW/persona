@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
@@ -79,8 +80,18 @@ internal fun SpatialGitPillButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     tone: SpatialGitButtonTone = SpatialGitButtonTone.Neutral,
+    selected: Boolean? = null,
 ) {
     val palette = LocalSpatialPalette.current
+    val selectedStateLabel = stringResource(R.string.spacepro_state_selected)
+    val selectionSemantics = if (selected != null) {
+        Modifier.semantics {
+            this.selected = selected
+            if (selected) stateDescription = selectedStateLabel
+        }
+    } else {
+        Modifier
+    }
     if (enabled) {
         val containerColor = when (tone) {
             SpatialGitButtonTone.Neutral -> palette.controlFill
@@ -97,7 +108,7 @@ internal fun SpatialGitPillButton(
         Button(
             onClick = onClick,
             size = ButtonDefaults.Regular,
-            modifier = modifier.spatialCompactHitTarget(),
+            modifier = modifier.spatialCompactHitTarget().then(selectionSemantics),
             colors = ButtonDefaults.buttonColors(
                 containerColor = containerColor,
                 contentColor = contentColor,
@@ -115,6 +126,10 @@ internal fun SpatialGitPillButton(
                 .semantics(mergeDescendants = true) {
                     role = Role.Button
                     disabled()
+                    if (selected != null) {
+                        this.selected = selected
+                        if (selected) stateDescription = selectedStateLabel
+                    }
                 }
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center,
@@ -613,9 +628,10 @@ internal fun SpatialGitBranchesAndStashesCard(
                         }
                     }
                     if (!branch.current) {
+                        val switchTarget = SpatialGitWriteModel.switchBranchTarget(branch.name, branch.remote)
                         SpatialGitPillButton(
                             label = stringResource(R.string.spacepro_git_branch_switch),
-                            onClick = { actions.onSwitchOrCreateBranch(sessionKey, branch.name, false) },
+                            onClick = { actions.onSwitchOrCreateBranch(sessionKey, switchTarget, false) },
                             enabled = !busy,
                         )
                     }
@@ -645,7 +661,7 @@ internal fun SpatialGitBranchesAndStashesCard(
                 color = palette.primaryInk,
                 modifier = Modifier.weight(1f),
             )
-            val canPushStash = !busy && status.files.isNotEmpty()
+            val canPushStash = !busy && !filesState.gitStashesLoading && status.files.isNotEmpty()
             SpatialGitPillButton(
                 label = stringResource(R.string.spacepro_git_stash_save),
                 onClick = { actions.onPushStash(sessionKey, null) },
@@ -669,7 +685,7 @@ internal fun SpatialGitBranchesAndStashesCard(
             visibleStashes.forEach { entry ->
                 val stashKey = "${entry.index}:${entry.oid.orEmpty()}"
                 val isDropArmed = armedDropOid == stashKey
-                val canMutate = !busy && entry.hasIdentity
+                val canMutate = !busy && !filesState.gitStashesLoading && entry.hasIdentity
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -831,27 +847,29 @@ internal fun SpatialGitPullRequestCard(
             return
         }
 
-        if (pr == null) {
-            val prErr = filesState.gitPullRequestError
-            if (prErr != null) {
-                val prErrTitle = localizedGitWriteError(prErr)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val prErr = filesState.gitPullRequestError
+        if (prErr != null) {
+            val prErrTitle = localizedGitWriteError(prErr)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = prErrTitle,
+                    style = spatialMetaStyle(),
+                    color = palette.dangerAccent,
+                )
+                if (!prErr.detail.isNullOrBlank() && prErr.detail != prErrTitle) {
                     Text(
-                        text = prErrTitle,
-                        style = spatialMetaStyle(),
-                        color = palette.dangerAccent,
+                        text = prErr.detail,
+                        style = spatialMetaStyle().copy(fontFamily = FontFamily.Monospace),
+                        color = palette.secondaryInk,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    if (!prErr.detail.isNullOrBlank() && prErr.detail != prErrTitle) {
-                        Text(
-                            text = prErr.detail,
-                            style = spatialMetaStyle().copy(fontFamily = FontFamily.Monospace),
-                            color = palette.secondaryInk,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                 }
-            } else {
+            }
+        }
+
+        if (pr == null) {
+            if (prErr == null) {
                 Text(
                     text = stringResource(R.string.spacepro_git_pr_none),
                     style = spatialMetaStyle(),

@@ -171,6 +171,45 @@ private fun CockpitContent(
             onOpenSnapshot = { snapshot -> controller.openStarredSnapshot(snapshot, expectedHubGen = hubGen) },
         )
     }
+    val worktreeCallbacks = remember(controller, hubGen) {
+        WorktreeManagerCallbacks(
+            onRefreshMachine = { machineId -> controller.refreshMachineWorktrees(machineId, expectedHubGen = hubGen) },
+            onDismissFeedback = { machineId -> controller.dismissWorktreeMachineFeedback(machineId, expectedHubGen = hubGen) },
+            onLaunchAgentInWorktree = { machineId, ws ->
+                controller.startQuickAgentSession(
+                    machineId = machineId,
+                    cwd = ws.cwd,
+                    workspaceId = ws.sourceId,
+                    host = ws.source,
+                    expectedHubGen = hubGen,
+                )
+            },
+            onOpenCreate = { target -> controller.openCreateWorktree(target, expectedHubGen = hubGen) },
+            onCloseCreate = { controller.closeCreateWorktree(expectedHubGen = hubGen) },
+            onRetryPrepare = { sourceKey -> controller.prepareCreateWorktree(sourceKey, force = true, expectedHubGen = hubGen) },
+            onUseBasicCreate = { sourceKey -> controller.switchToBasicCreateWorktree(sourceKey, expectedHubGen = hubGen) },
+            onUpdateCreateDraft = { sourceKey, transform ->
+                controller.updateCreateWorktreeDraft(sourceKey, expectedHubGen = hubGen, transform = transform)
+            },
+            onSearchSources = { sourceKey, query ->
+                controller.searchWorktreeSources(sourceKey, query, expectedHubGen = hubGen)
+            },
+            onSavePreset = { sourceKey, name, dirs ->
+                controller.saveWorktreePreset(sourceKey, name, dirs, expectedHubGen = hubGen)
+            },
+            onSubmitCreate = { sourceKey -> controller.submitCreateWorktree(sourceKey, expectedHubGen = hubGen) },
+            onResetCreated = { sourceKey -> controller.resetCreatedWorktree(sourceKey, expectedHubGen = hubGen) },
+            onOpenRename = { target -> controller.openRenameWorktree(target, expectedHubGen = hubGen) },
+            onCloseRename = { controller.closeRenameWorktree(expectedHubGen = hubGen) },
+            onConfirmRename = { target, newName -> controller.renameWorktree(target, newName, expectedHubGen = hubGen) },
+            onOpenDelete = { target -> controller.openAndPreviewDeleteWorktree(target, expectedHubGen = hubGen) },
+            onCloseDelete = { controller.closeDeleteWorktree(expectedHubGen = hubGen) },
+            onConfirmDelete = { target, discard, delBranch ->
+                controller.confirmDeleteWorktree(target, discard, delBranch, expectedHubGen = hubGen)
+            },
+            onReconcileDelete = { target -> controller.reconcileDeleteWorktree(target, expectedHubGen = hubGen) },
+        )
+    }
     val terminalPaneCallbacks = remember(controller, hubGen) {
         TerminalPaneCallbacks(
             onRefreshPanes = { machineId -> controller.refreshMachineTerminalPanes(machineId, expectedHubGen = hubGen) },
@@ -628,6 +667,7 @@ private fun CockpitContent(
                                             controller.requestSecondOpinion(targetKey, req)
                                         },
                                         terminalPaneCallbacks = terminalPaneCallbacks,
+                                        worktreeCallbacks = worktreeCallbacks,
                                         onLoadMachineHistory = { machineId, range, hubGen ->
                                             controller.loadMachineMetricsHistory(machineId, range, hubGen)
                                         },
