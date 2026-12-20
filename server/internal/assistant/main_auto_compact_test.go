@@ -453,7 +453,7 @@ func TestMainAutoCompactTokensSettingToolAndAPI(t *testing.T) {
 	if got, _ := tool(`{"action":"get","key":"assistant.main_auto_compact_tokens"}`); got != "250000" {
 		t.Fatalf("after set 250000: get=%q", got)
 	}
-	if got := s.idleAutoCompactTokens(ctx); got != defaultIdleAutoCompactTokens {
+	if got := s.idleAutoCompactTokens(ctx); got != assistantwire.DefaultAssistantIdleAutoCompactTokens {
 		t.Fatalf("idle_auto_compact_tokens mutated to %d", got)
 	}
 	if policy := s.idleCompactionPolicy(ctx); policy.ReleaseTokens != 0 {
