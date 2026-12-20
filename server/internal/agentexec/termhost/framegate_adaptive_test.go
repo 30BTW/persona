@@ -1,4 +1,4 @@
-package node
+package termhost
 
 import (
 	"bytes"
@@ -44,10 +44,10 @@ func TestFrameGateProfileCadence(t *testing.T) {
 		t.Run(string(tc.pace), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				sent := make(chan time.Time, 5)
-				g := &frameGate{minGap: tc.pace.Gap(), send: func(host.Frame) { sent <- time.Now() }}
-				defer g.close()
+				g := &FrameGate{minGap: tc.pace.Gap(), send: func(host.Frame) { sent <- time.Now() }}
+				defer g.Close()
 				last := time.Now()
-				g.put(gateFrame("initial", true))
+				g.Put(gateFrame("initial", true))
 				synctest.Wait()
 				select {
 				case first := <-sent:
@@ -58,7 +58,7 @@ func TestFrameGateProfileCadence(t *testing.T) {
 					t.Fatal("first frame was not sent immediately")
 				}
 				for i := 2; i <= 5; i++ {
-					g.put(gateFrame("diff", false))
+					g.Put(gateFrame("diff", false))
 					<-time.After(tc.gap - time.Nanosecond)
 					synctest.Wait()
 					if len(sent) != 0 {
@@ -84,27 +84,27 @@ func TestFrameGateProfileCadence(t *testing.T) {
 func TestFrameGateQuietEchoAfterCongestion(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var sent []time.Time
-		g := &frameGate{minGap: 8 * time.Millisecond, send: func(host.Frame) {
+		g := &FrameGate{minGap: 8 * time.Millisecond, send: func(host.Frame) {
 			sent = append(sent, time.Now())
 			if len(sent) == 1 {
 				<-time.After(20 * time.Millisecond)
 			}
 		}}
-		defer g.close()
-		g.put(gateFrame("screen", true))
-		g.put(gateFrame("queued", false))
+		defer g.Close()
+		g.Put(gateFrame("screen", true))
+		g.Put(gateFrame("queued", false))
 		<-time.After(200 * time.Millisecond)
 		synctest.Wait()
 		if len(sent) != 2 {
 			t.Fatalf("expected two writes and no idle traffic, got %v", sent)
 		}
 		echoAt := time.Now()
-		g.put(gateFrame("echo", false))
+		g.Put(gateFrame("echo", false))
 		synctest.Wait()
 		if len(sent) != 3 || !sent[2].Equal(echoAt) {
 			t.Fatalf("typing echo after idle waited: %v, want %v", sent, echoAt)
 		}
-		g.put(gateFrame("next", false))
+		g.Put(gateFrame("next", false))
 		<-time.After(8 * time.Millisecond)
 		synctest.Wait()
 		if len(sent) != 4 || sent[3].Sub(echoAt) != 8*time.Millisecond {
@@ -116,16 +116,16 @@ func TestFrameGateQuietEchoAfterCongestion(t *testing.T) {
 func TestFrameGateWidensAndRecoversUnderSlowWrites(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sent := make(chan time.Time, 1)
-		g := &frameGate{minGap: 8 * time.Millisecond, send: func(f host.Frame) {
+		g := &FrameGate{minGap: 8 * time.Millisecond, send: func(f host.Frame) {
 			sent <- time.Now()
 			if f.Full {
 				<-time.After(40 * time.Millisecond)
 			}
 		}}
-		defer g.close()
-		g.put(gateFrame("first, slow write", true))
+		defer g.Close()
+		g.Put(gateFrame("first, slow write", true))
 		last := <-sent
-		g.put(gateFrame("queued during the write", false))
+		g.Put(gateFrame("queued during the write", false))
 		<-time.After(59 * time.Millisecond)
 		synctest.Wait()
 		if len(sent) != 0 {
@@ -138,7 +138,7 @@ func TestFrameGateWidensAndRecoversUnderSlowWrites(t *testing.T) {
 		}
 		for range 9 {
 			synctest.Wait()
-			g.put(gateFrame("fast write", false))
+			g.Put(gateFrame("fast write", false))
 			next := <-sent
 			if diff := next.Sub(at); diff > gap || diff < 8*time.Millisecond {
 				t.Fatalf("recovery gap %v following %v", diff, gap)
@@ -161,13 +161,13 @@ func TestFrameGateBurstRefreshConvergesOnFinalScreen(t *testing.T) {
 		defer unblock()
 		redraw := make(chan struct{}, paints)
 		var sent []host.Frame
-		g := &frameGate{minGap: 8 * time.Millisecond, refresh: func() { redraw <- struct{}{} }, send: func(frame host.Frame) {
+		g := &FrameGate{minGap: 8 * time.Millisecond, refresh: func() { redraw <- struct{}{} }, send: func(frame host.Frame) {
 			sent = append(sent, frame)
 			if len(sent) == 1 {
 				<-release
 			}
 		}}
-		g.put(gateFrame(initial, true))
+		g.Put(gateFrame(initial, true))
 		var reference strings.Builder
 		reference.WriteString(initial)
 		for i := range paints {
@@ -175,21 +175,21 @@ func TestFrameGateBurstRefreshConvergesOnFinalScreen(t *testing.T) {
 			// Repeat an attribute toggle to exercise a burst above the redraw budget without changing the screen.
 			paint += strings.Repeat("\x1b[0m", 10)
 			reference.WriteString(paint)
-			g.put(gateFrame(paint, false))
+			g.Put(gateFrame(paint, false))
 		}
 		synctest.Wait()
 		if len(redraw) != 1 {
 			t.Fatalf("redraw requests = %d, want one", len(redraw))
 		}
-		g.put(gateFrame(fmt.Sprintf("\x1b[2J\x1b[Hscreen %03d", paints-1), true))
-		g.put(gateFrame(tail, false))
+		g.Put(gateFrame(fmt.Sprintf("\x1b[2J\x1b[Hscreen %03d", paints-1), true))
+		g.Put(gateFrame(tail, false))
 		reference.WriteString(tail)
 		unblock()
 		synctest.Wait()
 		<-time.After(8 * time.Millisecond)
 		synctest.Wait()
-		g.close()
-		if len(sent) != 2 || !sent[1].Full || len(sent[1].Data) >= gateBudget {
+		g.Close()
+		if len(sent) != 2 || !sent[1].Full || len(sent[1].Data) >= GateBudget {
 			t.Fatalf("expected two compact full frames, got %d frames", len(sent))
 		}
 		actual, expected := vt.NewEmulator(40, 2), vt.NewEmulator(40, 2)
@@ -211,17 +211,17 @@ func TestFrameGateBoundsBacklogWithoutRedraw(t *testing.T) {
 		unblock := sync.OnceFunc(func() { close(release) })
 		defer unblock()
 		var sent []host.Frame
-		g := &frameGate{minGap: 8 * time.Millisecond, send: func(f host.Frame) {
+		g := &FrameGate{minGap: 8 * time.Millisecond, send: func(f host.Frame) {
 			sent = append(sent, f)
 			if f.Full {
 				<-release
 			}
 		}}
-		g.put(gateFrame("full", true))
+		g.Put(gateFrame("full", true))
 		go func() {
 			defer close(produced)
 			for i := range chunks {
-				g.put(gateFrame(strings.Repeat(string(rune('a'+i%26)), chunkSize), false))
+				g.Put(gateFrame(strings.Repeat(string(rune('a'+i%26)), chunkSize), false))
 			}
 		}()
 		synctest.Wait()
@@ -231,12 +231,12 @@ func TestFrameGateBoundsBacklogWithoutRedraw(t *testing.T) {
 		default:
 		}
 		waiting := g.pending.size()
-		if waiting < termReplayLimit || waiting > termReplayLimit+base64.StdEncoding.EncodedLen(chunkSize) {
+		if waiting < ReplayLimit || waiting > ReplayLimit+base64.StdEncoding.EncodedLen(chunkSize) {
 			t.Fatalf("queued bytes = %d, want the backlog cap plus at most one chunk", waiting)
 		}
 		unblock()
 		<-produced
-		g.close()
+		g.Close()
 		var expected strings.Builder
 		expected.WriteString("full")
 		for i := range chunks {
@@ -252,16 +252,16 @@ func TestFrameGateMergesEveryByteBoundary(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const stream = "\u754c\U0001f680\x1b[1;38;5;42m\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\\x1b[0m"
 		var sent []host.Frame
-		g := &frameGate{minGap: 8 * time.Millisecond, send: func(f host.Frame) { sent = append(sent, f) }}
-		g.put(gateFrame("full", true))
+		g := &FrameGate{minGap: 8 * time.Millisecond, send: func(f host.Frame) { sent = append(sent, f) }}
+		g.Put(gateFrame("full", true))
 		for i := 0; i < len(stream); i++ {
 			f := gateFrame(stream[i:i+1], false)
 			f.Width += i
-			g.put(f)
+			g.Put(f)
 		}
 		<-time.After(8 * time.Millisecond)
 		synctest.Wait()
-		g.close()
+		g.Close()
 		if len(sent) != 2 || sent[1].Full || sent[1].Width != 40+len(stream)-1 {
 			t.Fatalf("expected one merged diff with the latest width, got %v", sent)
 		}
@@ -277,16 +277,16 @@ func TestFrameGateDiscardReleasesBackpressuredProducer(t *testing.T) {
 		unblock := sync.OnceFunc(func() { close(release) })
 		defer unblock()
 		var sent int
-		g := &frameGate{send: func(host.Frame) {
+		g := &FrameGate{send: func(host.Frame) {
 			sent++
 			if sent == 1 {
 				<-release
 			}
 		}}
-		g.put(gateFrame("first", true))
-		g.put(gateFrame(strings.Repeat("X", termReplayLimit), false))
+		g.Put(gateFrame("first", true))
+		g.Put(gateFrame(strings.Repeat("X", ReplayLimit), false))
 		go func() {
-			g.put(gateFrame("waiting for room", false))
+			g.Put(gateFrame("waiting for room", false))
 			close(produced)
 		}()
 		synctest.Wait()
@@ -294,7 +294,7 @@ func TestFrameGateDiscardReleasesBackpressuredProducer(t *testing.T) {
 			t.Fatal("producer was not waiting for room")
 		}
 		go func() {
-			g.discard()
+			g.Discard()
 			close(discarded)
 		}()
 		synctest.Wait()
@@ -316,15 +316,15 @@ func TestFrameGateCloseWaitsForRedrawBeforePaneRelease(t *testing.T) {
 		started, release, closed := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		unblock := sync.OnceFunc(func() { close(release) })
 		defer unblock()
-		g := &frameGate{send: func(host.Frame) {}, refresh: func() {
+		g := &FrameGate{send: func(host.Frame) {}, refresh: func() {
 			close(started)
 			<-release
 		}}
-		g.put(gateFrame("screen", true))
+		g.Put(gateFrame("screen", true))
 		synctest.Wait()
-		g.put(gateFrame(strings.Repeat("X", gateBudget), false))
+		g.Put(gateFrame(strings.Repeat("X", GateBudget), false))
 		synctest.Wait()
-		if g.pending == nil || g.pending.size() != base64.StdEncoding.EncodedLen(gateBudget) {
+		if g.pending == nil || g.pending.size() != base64.StdEncoding.EncodedLen(GateBudget) {
 			t.Fatal("expected the diff to be waiting behind the pacing timer")
 		}
 		select {
@@ -333,7 +333,7 @@ func TestFrameGateCloseWaitsForRedrawBeforePaneRelease(t *testing.T) {
 			t.Fatal("redraw did not start")
 		}
 		go func() {
-			g.close() // controlLoop calls letGo, which restores the pane's size, after close returns.
+			g.Close() // controlLoop calls letGo, which restores the pane's size, after close returns.
 			close(closed)
 		}()
 		synctest.Wait()

@@ -890,7 +890,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 		if closer, ok := r.(io.Closer); ok {
 			_ = closer.Close()
 		}
-	}, n.termOutput.revokeAll)
+	}, n.termOutput.RevokeAll)
 	defer n.reload.peer(n.peer, nil)
 	// A tool call whose caller went away (the assistant's turn stopped, a hook killed) ends on the hub too: an
 	// approval it was waiting on is withdrawn, not left to run the call when allowed later (#2597).
@@ -982,7 +982,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	defer n.switches().leave(n) // the records of a switch still running go to the next connection's Node
 	// First once the connection ended: the hook events it never sent are in the spool before the next one replays it.
 	defer n.hookOut.Wait(5 * time.Second)
-	defer n.termOutput.revokeAll()
+	defer n.termOutput.RevokeAll()
 	err := n.peer.Serve(ctx, r)
 	cancel() // accepted local calls stay with this session as it ends
 	return err
@@ -2172,7 +2172,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if c.MachineID != "" {
 			n.mu.Lock()
 			if n.machineID != c.MachineID {
-				n.termOutput.revokeAll()
+				n.termOutput.RevokeAll()
 				n.machineID = c.MachineID
 			}
 			n.mu.Unlock()
@@ -3417,7 +3417,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, err
 		}
 		if s := n.termStreamOf(string(a.SessionID)); s != nil {
-			s.setPace(a.Pace)
+			s.SetPace(a.Pace.Gap())
 		}
 		return map[string]bool{"ok": true}, nil
 	case "panes.list": // the terminal browser: every workspace, tab and pane, agent or shell (panes.go)
