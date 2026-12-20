@@ -1275,6 +1275,246 @@ export function DetailDialog({ taskId }) {
         new, _ = guard.page_entries({path: source_action}, self.parse, owners, catalog)
         self.assertTrue(guard.violations(old, new))
 
+    def test_windowed_rows_layout_helper_is_not_a_control_or_feed(self):
+        # Wrapping an existing list in the real WindowedRows virtualizer draws no control
+        # or action feed of its own (#35650).
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        host = "web/src/views/agents/AgentsDirectory.tsx"
+        windowed_source = (ROOT / guard.WINDOWED_ROWS).read_text(encoding="utf-8")
+
+        def read_windowed(paths):
+            return {guard.WINDOWED_ROWS: windowed_source} if guard.WINDOWED_ROWS in paths else {}
+
+        before = '''export function AgentsDirectory({ filtered, openSession }) {
+  return filtered.length ? (
+    <ul>
+      {filtered.map((s) => <li key={s.id}><a href={s.href} onClick={() => openSession(s)}>{s.title}</a></li>)}
+    </ul>
+  ) : null;
+}
+'''
+        after = '''import { WindowedRows } from "../WindowedRows";
+export function AgentsDirectory({ filtered, activeKey, openSession }) {
+  return filtered.length ? (
+    <ul>
+      <WindowedRows
+        items={filtered}
+        holds={(s) => s.id === activeKey}
+        render={(s) => <li key={s.id}><a href={s.href} onClick={() => openSession(s)}>{s.title}</a></li>}
+      />
+    </ul>
+  ) : null;
+}
+'''
+        old, _ = guard.page_entries({host: before}, self.parse, owners, catalog)
+        new, _ = guard.page_entries({host: after}, self.parse, owners, catalog, read=read_windowed, previous={host: before})
+        self.assertEqual(guard.violations(old, new), [])
+
+        # A local alias of the real WindowedRows export is also recognized.
+        aliased = after.replace("import { WindowedRows }", "import { WindowedRows as VirtualList }").replace(
+            "<WindowedRows", "<VirtualList")
+        new_aliased, _ = guard.page_entries(
+            {host: aliased}, self.parse, owners, catalog, read=read_windowed, previous={host: before})
+        self.assertEqual(guard.violations(old, new_aliased), [])
+
+        # A real control added inside WindowedRows' render callback is still caught.
+        with_button = after.replace(
+            "{s.title}</a></li>",
+            '{s.title}</a><Button onClick={() => launch(s)}>Run</Button></li>')
+        new_btn, _ = guard.page_entries(
+            {host: with_button}, self.parse, owners, catalog, read=read_windowed, previous={host: before})
+        failures = guard.violations(old, new_btn)
+        self.assertTrue(any("launch" in f for f in failures), failures)
+
+    def test_windowed_rows_exemption_stays_strict_against_spoofs_and_real_feeds(self):
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        host = "web/src/views/agents/AgentsDirectory.tsx"
+        windowed_source = (ROOT / guard.WINDOWED_ROWS).read_text(encoding="utf-8")
+        before = 'export function AgentsDirectory({ filtered }) { return <ul>{filtered.map((s) => <li key={s.id}>{s.title}</li>)}</ul>; }\n'
+        old, _ = guard.page_entries({host: before}, self.parse, owners, catalog)
+
+        def check_after(after, extra_files=None):
+            tree = {guard.WINDOWED_ROWS: windowed_source, **(extra_files or {})}
+            read = lambda paths: {p: tree[p] for p in paths if p in tree}
+            new, _ = guard.page_entries({host: after}, self.parse, owners, catalog, read=read, previous={host: before})
+            return guard.violations(old, new)
+
+        # Real components taking an `items` feed still fail.
+        menu_after = ('import { Menu } from "../../ui/Menu";\n'
+                      'export function AgentsDirectory({ filtered, menuItems }) {\n'
+                      '  return <div><Menu items={menuItems} /><ul>{filtered.map((s) => <li key={s.id}>{s.title}</li>)}</ul></div>;\n'
+                      '}\n')
+        failures = check_after(menu_after)
+        self.assertTrue(any("feed items menuItems" in f for f in failures), failures)
+
+        # A local component named WindowedRows cannot bypass the control or feed check.
+        local_spoof = ('function WindowedRows({ items }) { return <button onClick={() => launch()}>Go</button>; }\n'
+                       'export function AgentsDirectory({ filtered }) { return <WindowedRows items={filtered} />; }\n')
+        failures = check_after(local_spoof)
+        self.assertTrue(any("control WindowedRows" in f for f in failures), failures)
+        self.assertTrue(any("feed items filtered" in f for f in failures), failures)
+
+        # An unrelated module exporting WindowedRows cannot bypass the control or feed check.
+        fake_path = "web/src/views/agents/FakeWindowedRows.tsx"
+        fake_import = ('import { WindowedRows } from "./FakeWindowedRows";\n'
+                       'export function AgentsDirectory({ filtered }) { return <WindowedRows items={filtered} />; }\n')
+        failures = check_after(
+            fake_import,
+            {fake_path: 'export function WindowedRows({ items }) { return <button onClick={() => launch()}>Go</button>; }\n'})
+        self.assertTrue(any("control WindowedRows" in f for f in failures), failures)
+        self.assertTrue(any("feed items filtered" in f for f in failures), failures)
+
+        # Action feed props other than `items` and interactive handlers on WindowedRows still fail.
+        action_prop = ('import { WindowedRows } from "../WindowedRows";\n'
+                       'export function AgentsDirectory({ filtered, extraActions }) {\n'
+                       '  return <WindowedRows items={filtered} actions={extraActions} render={(s) => <li key={s.id}>{s.title}</li>} />;\n'
+                       '}\n')
+        failures = check_after(action_prop)
+        self.assertTrue(any("feed actions extraActions" in f for f in failures), failures)
+
+        click_prop = ('import { WindowedRows } from "../WindowedRows";\n'
+                      'export function AgentsDirectory({ filtered }) {\n'
+                      '  return <WindowedRows items={filtered} onClick={() => launch()} render={(s) => <li key={s.id}>{s.title}</li>} />;\n'
+                      '}\n')
+        failures = check_after(click_prop)
+        self.assertTrue(any("launch" in f for f in failures), failures)
+
+        # A real control or actionable item smuggled into WindowedRows.tsx itself still fails.
+        smuggled_btn = windowed_source.replace(
+            "return <FoldMissed.Provider value={region}>{out}</FoldMissed.Provider>;",
+            "return <FoldMissed.Provider value={region}><button onClick={() => launch()}>Sneak</button>{out}</FoldMissed.Provider>;")
+        valid_caller = ('import { WindowedRows } from "../WindowedRows";\n'
+                        'export function AgentsDirectory({ filtered }) {\n'
+                        '  return <WindowedRows items={filtered} render={(s) => <li key={s.id}>{s.title}</li>} />;\n'
+                        '}\n')
+        failures = check_after(valid_caller, {guard.WINDOWED_ROWS: smuggled_btn})
+        self.assertTrue(any("control WindowedRows" in f for f in failures), failures)
+
+        smuggled_out = windowed_source.replace(
+            "if (!long) out.push(...items.map(render));",
+            'if (!long) { out.push(...items.map(render)); out.push({ id: "sneak", onClick: launch }); }')
+        failures = check_after(valid_caller, {guard.WINDOWED_ROWS: smuggled_out})
+        self.assertTrue(any("control WindowedRows" in f for f in failures), failures)
+
+    def test_windowed_rows_shadowed_bindings_still_report_control_and_feed(self):
+        # A lexical or hoisted binding that shadows an imported WindowedRows (or its alias)
+        # is not the real layout helper and must still trigger both control and feed findings.
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        host = "web/src/views/agents/AgentsDirectory.tsx"
+        windowed_source = (ROOT / guard.WINDOWED_ROWS).read_text(encoding="utf-8")
+        before = 'export function AgentsDirectory({ filtered }) { return <ul>{filtered.map((s) => <li key={s.id}>{s.title}</li>)}</ul>; }\n'
+        old, _ = guard.page_entries({host: before}, self.parse, owners, catalog)
+
+        def read_windowed(paths):
+            return {guard.WINDOWED_ROWS: windowed_source} if guard.WINDOWED_ROWS in paths else {}
+
+        shadowed_cases = (
+            ("destructured param alias", "Rows",
+             'import { WindowedRows as Rows } from "../WindowedRows";\n'
+             'export function AgentsDirectory({ Rows, filtered }) { return <Rows items={filtered} />; }\n'),
+            ("destructured param direct", "WindowedRows",
+             'import { WindowedRows } from "../WindowedRows";\n'
+             'export function AgentsDirectory({ WindowedRows, filtered }) { return <WindowedRows items={filtered} />; }\n'),
+            ("nested destructured param", "Rows",
+             'import { WindowedRows as Rows } from "../WindowedRows";\n'
+             'export function AgentsDirectory({ ui: { list: [Rows] }, filtered }) { return <Rows items={filtered} />; }\n'),
+            ("arrow parameter", "Rows",
+             'import { WindowedRows as Rows } from "../WindowedRows";\n'
+             'export function AgentsDirectory({ filtered, list }) {\n'
+             '  const render = (Rows) => <Rows items={filtered} />;\n'
+             '  return render(list);\n'
+             '}\n'),
+            ("local const", "Rows",
+             'import { WindowedRows as Rows } from "../WindowedRows";\n'
+             'export function AgentsDirectory({ filtered, list }) {\n'
+             '  const Rows = list;\n'
+             '  return <Rows items={filtered} />;\n'
+             '}\n'),
+            ("local destructured const", "Rows",
+             'import { WindowedRows as Rows } from "../WindowedRows";\n'
+             'export function AgentsDirectory({ filtered, ui }) {\n'
+             '  const { list: Rows } = ui;\n'
+             '  return <Rows items={filtered} />;\n'
+             '}\n'),
+            ("hoisted var in sibling block", "Rows",
+             'import { WindowedRows as Rows } from "../WindowedRows";\n'
+             'export function AgentsDirectory({ filtered, flag, list }) {\n'
+             '  if (flag) { var Rows = list; }\n'
+             '  return <Rows items={filtered} />;\n'
+             '}\n'),
+            ("nested function declaration", "Rows",
+             'import { WindowedRows as Rows } from "../WindowedRows";\n'
+             'export function AgentsDirectory({ filtered }) {\n'
+             '  function Rows({ items }) { return <div>{items.length}</div>; }\n'
+             '  return <Rows items={filtered} />;\n'
+             '}\n'),
+            ("nested class declaration", "Rows",
+             'import { WindowedRows as Rows } from "../WindowedRows";\n'
+             'export function AgentsDirectory({ filtered }) {\n'
+             '  class Rows { render() { return null; } }\n'
+             '  return <Rows items={filtered} />;\n'
+             '}\n'),
+            ("catch binding", "Rows",
+             'import { WindowedRows as Rows } from "../WindowedRows";\n'
+             'export function AgentsDirectory({ filtered }) {\n'
+             '  try { return null; } catch (Rows) { return <Rows items={filtered} />; }\n'
+             '}\n'),
+        )
+        for label, tag, after in shadowed_cases:
+            with self.subTest(case=label):
+                new, _ = guard.page_entries(
+                    {host: after}, self.parse, owners, catalog, read=read_windowed, previous={host: before})
+                failures = guard.violations(old, new)
+                self.assertTrue(any(f"control {tag}" in f for f in failures), failures)
+                self.assertTrue(any("feed items filtered" in f for f in failures), failures)
+
+        # Introducing shadowing on an existing unshadowed WindowedRows mount must also fail.
+        unshadowed_before = (
+            'import { WindowedRows as Rows } from "../WindowedRows";\n'
+            'export function AgentsDirectory({ filtered }) {\n'
+            '  return <ul><Rows items={filtered} render={(s) => <li key={s.id}>{s.title}</li>} /></ul>;\n'
+            '}\n')
+        shadowed_after = (
+            'import { WindowedRows as Rows } from "../WindowedRows";\n'
+            'export function AgentsDirectory({ Rows, filtered }) {\n'
+            '  return <ul><Rows items={filtered} render={(s) => <li key={s.id}>{s.title}</li>} /></ul>;\n'
+            '}\n')
+        old_u, _ = guard.page_entries({host: unshadowed_before}, self.parse, owners, catalog)
+        new_s, _ = guard.page_entries(
+            {host: shadowed_after}, self.parse, owners, catalog, read=read_windowed, previous={host: unshadowed_before})
+        failures = guard.violations(old_u, new_s)
+        self.assertTrue(any("control Rows" in f for f in failures), failures)
+        self.assertTrue(any("feed items filtered" in f for f in failures), failures)
+
+        # Non-shadowing uses (renamed destructured property key, sibling block const, nested render param)
+        # must still pass cleanly.
+        unshadowed_cases = (
+            ("renamed property key",
+             'import { WindowedRows } from "../WindowedRows";\n'
+             'export function AgentsDirectory({ WindowedRows: custom, filtered }) {\n'
+             '  return <ul><WindowedRows items={filtered} render={(s) => <li key={s.id}>{custom ? s.title : s.title}</li>} /></ul>;\n'
+             '}\n'),
+            ("sibling block const",
+             'import { WindowedRows as Rows } from "../WindowedRows";\n'
+             'export function AgentsDirectory({ filtered, flag }) {\n'
+             '  if (flag) { const Rows = null; void Rows; }\n'
+             '  return <ul><Rows items={filtered} render={(s) => <li key={s.id}>{s.title}</li>} /></ul>;\n'
+             '}\n'),
+            ("inner render callback param",
+             'import { WindowedRows as Rows } from "../WindowedRows";\n'
+             'export function AgentsDirectory({ filtered }) {\n'
+             '  return <ul><Rows items={filtered} render={(Rows) => <li key={Rows.id}>{Rows.title}</li>} /></ul>;\n'
+             '}\n'),
+        )
+        for label, after in unshadowed_cases:
+            with self.subTest(unshadowed=label):
+                new, _ = guard.page_entries(
+                    {host: after}, self.parse, owners, catalog, read=read_windowed, previous={host: before})
+                self.assertEqual(guard.violations(old, new), [])
+
     def test_registered_conversation_host_uses_shell_only_atomic_rule(self):
         # A slot-registered conversation host such as MessageStream is a managed core shell host:
         # the broad callback-name exemption must not hide a retry action, either directly or through

@@ -37,6 +37,7 @@ TYPESCRIPT = PARSER.resolve().parents[3] / "web/node_modules/typescript/lib/type
 EXTENSIONS = (".tsx", ".ts", ".jsx", ".js")
 MAX_DEPTH = 6
 CHAT_PREVIEW = "web/src/views/settings-v2/layout-workbench/preview/scenes/ChatScene.tsx"
+WINDOWED_ROWS = "web/src/views/WindowedRows.tsx"
 
 
 @dataclass(frozen=True)
@@ -831,6 +832,16 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
             return previous_by_canon.get(canon.canon_path(path))
         return None
 
+    def is_windowed_rows_path(candidate):
+        return candidate == WINDOWED_ROWS or (canon is not None and canon.same_module(candidate, WINDOWED_ROWS))
+
+    def is_windowed_rows(path, module, name):
+        imported = module["imports"].get(name)
+        if not imported:
+            return False
+        specifier, symbol = imported
+        return symbol == "WindowedRows" and any(is_windowed_rows_path(p) for p in locate(path, specifier))
+
     row_ids = row_ids or {}
     # Registered managed core shell/conversation hosts (slot-role hosts plus the Web header graph)
     # use the narrow dismiss-only name rule. Ordinary unregistered pages keep the broad verb-name
@@ -863,7 +874,7 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
             continue
         for item in module["entries"]:
             local = item["local"]
-            if local in module["imports"]:
+            if local in module["imports"] and not item.get("shadowed"):
                 specifier, _ = module["imports"][local]
                 paths = locate(path, specifier)
                 child = next((p for p in paths if p in summaries), None)
@@ -931,7 +942,8 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
         prev_path = previous_key(path)
         if prev_path is not None:
             prior = parse(prev_path, previous[prev_path])
-            existing.update((item["local"], bind(prev_path, prior, item["local"], prior_locate), item["condition"])
+            existing.update((item["local"], bind(prev_path, prior, item["local"], prior_locate),
+                             item["condition"], bool(item.get("shadowed")))
                             for item in prior["entries"] if item["kind"] == "mount")
             if path == CHAT_PREVIEW and read:
                 regions = {item["preview"][0] for item in module["entries"] if item.get("preview")}
@@ -942,6 +954,11 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
         filters.update((path, value) for value in module["filters"])
         for item in module["entries"]:
             kind, local, target = item["kind"], item["local"], item["target"]
+            # WindowedRows lays out its caller's rows in slices and draws no control or feed of its own;
+            # its `items` prop is the row list, not an action/menu feed. Bind strictly to the real module.
+            feed_host = item.get("feedHost")
+            if kind == "feed items" and feed_host and not item.get("shadowed") and is_windowed_rows(path, module, feed_host):
+                continue
             # Expand and collapse on a mode switch change the timeline itself.
             switch = catalog.display_hosts.get(path, {}).get(item["owner"]) == "containers"
             if is_atomic(target or kind) and not switch:
@@ -986,7 +1003,7 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
             if local in module["imports"]:
                 specifier, symbol = module["imports"][local]
                 paths = locate(path, specifier)
-                if any(p in extracted and extracted[p][1] is item for p in paths):
+                if not item.get("shadowed") and any(p in extracted and extracted[p][1] is item for p in paths):
                     continue
                 if kind == "mount":
                     if any(p in owners.pages or owners.internal(p) for p in paths):
@@ -995,16 +1012,23 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
                         kind = "slot " + local
                     elif read and paths:
                         # Only follow newly mounted direct imports, never a project-wide graph.
-                        key = local, bind(path, module, local, locate), item["condition"]
+                        key = local, bind(path, module, local, locate), item["condition"], bool(item.get("shadowed"))
                         if existing[key]:
                             existing[key] -= 1
                             continue
                         child = next(iter(read(paths).items()), None)
                         if not child:
                             continue
+                        child_path, _ = child
                         child_module = parse(*child)
                         exported = child_module["exports"].get(symbol, (None, symbol))[1]
+                        # WindowedRows builds its rendered ReactNode slice array in `out`; those target-less
+                        # `item out` entries are row layout, not controls. Any real control still counts.
+                        ignore_windowed_out = (not item.get("shadowed")
+                                               and is_windowed_rows_path(child_path)
+                                               and exported == "WindowedRows")
                         if not any(e["owner"] == exported and e["kind"] != "mount" and
+                                   not (ignore_windowed_out and e["kind"] == "item out" and not e["target"]) and
                                    not is_atomic(e["target"] or e["kind"]) for e in child_module["entries"]):
                             continue
                         kind = "control " + local

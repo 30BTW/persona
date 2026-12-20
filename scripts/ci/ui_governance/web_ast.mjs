@@ -11,6 +11,10 @@ const ts = createRequire(import.meta.url)(compiler);
 // disk read would both miss seam modules and mix base/merged contents. All repo paths are posix-style.
 
 const functionNode = node => ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node);
+const valueFunctionLike = node =>
+  functionNode(node) || ts.isMethodDeclaration(node) ||
+  ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node) ||
+  ts.isConstructorDeclaration(node);
 const jsx = node => ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node);
 const opening = node => node.openingElement ?? node;
 const independent = name => /(?:Dialog|Modal|Form)$|^(form|dialog)$/.test(name);
@@ -27,6 +31,80 @@ function unwrap(node) {
   while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) ||
          ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node) || ts.isJsxExpression(node))) node = node.expression;
   return node;
+}
+
+function bindsName(binding, name) {
+  if (!binding) return false;
+  if (ts.isIdentifier(binding)) return binding.text === name;
+  if (ts.isObjectBindingPattern(binding) || ts.isArrayBindingPattern(binding)) {
+    return binding.elements.some(element => !ts.isOmittedExpression(element) && bindsName(element.name, name));
+  }
+  return false;
+}
+
+function statementsBindName(statements, name) {
+  for (const statement of statements) {
+    if (ts.isVariableStatement(statement)) {
+      if (statement.declarationList.declarations.some(decl => bindsName(decl.name, name))) return true;
+    } else if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) ||
+                ts.isEnumDeclaration(statement)) && statement.name?.text === name) {
+      return true;
+    } else if (ts.isModuleDeclaration(statement) && ts.isIdentifier(statement.name) && statement.name.text === name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hoistedVarBindsName(root, name) {
+  let found = false;
+  function scan(node) {
+    if (found) return;
+    if (node !== root && (valueFunctionLike(node) || ts.isClassLike(node))) return;
+    if (ts.isVariableDeclarationList(node) && !(node.flags & ts.NodeFlags.BlockScoped)) {
+      if (node.declarations.some(decl => bindsName(decl.name, name))) {
+        found = true;
+        return;
+      }
+    }
+    ts.forEachChild(node, scan);
+  }
+  scan(root);
+  return found;
+}
+
+// True when `local` is bound by a lexical or hoisted value declaration in an enclosing scope
+// between `node` and the `SourceFile`, shadowing any file-level import of the same name.
+function isShadowed(node, local) {
+  const name = local.split(".")[0];
+  if (!name) return false;
+  for (let child = node, parent = node.parent; parent; child = parent, parent = parent.parent) {
+    if (ts.isBlock(parent) || ts.isModuleBlock(parent) || ts.isSourceFile(parent)) {
+      if (statementsBindName(parent.statements, name)) return true;
+      if (ts.isSourceFile(parent) && hoistedVarBindsName(parent, name)) return true;
+    } else if (ts.isCaseBlock(parent)) {
+      if (parent.clauses.some(clause => statementsBindName(clause.statements, name))) return true;
+    } else if (ts.isCatchClause(parent)) {
+      if (parent.variableDeclaration && bindsName(parent.variableDeclaration.name, name)) return true;
+    } else if ((ts.isForStatement(parent) || ts.isForInStatement(parent) || ts.isForOfStatement(parent)) &&
+               parent.initializer && ts.isVariableDeclarationList(parent.initializer)) {
+      if (parent.initializer.declarations.some(decl => bindsName(decl.name, name))) return true;
+    } else if (valueFunctionLike(parent)) {
+      if ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) &&
+          child !== parent.name && parent.name?.text === name) {
+        return true;
+      }
+      if (parent.parameters?.some(param => bindsName(param.name, name))) return true;
+      if (parent.body && ts.isBlock(parent.body) && hoistedVarBindsName(parent.body, name)) return true;
+    } else if (ts.isClassLike(parent)) {
+      if (child !== parent.name && parent.name?.text === name) return true;
+    } else if (ts.isClassStaticBlockDeclaration(parent)) {
+      if (hoistedVarBindsName(parent.body, name)) return true;
+    } else if (ts.isModuleDeclaration(parent)) {
+      if (child !== parent.name && ts.isIdentifier(parent.name) && parent.name.text === name) return true;
+    }
+  }
+  return false;
 }
 
 function ref(node) {
@@ -1203,6 +1281,7 @@ function discover(source, imports, line, offers, config, facts = {}) {
         ts.isBinaryExpression(node) && ts.isStringLiteralLike(node.right) && node.right.text === "hidden")) messageAction(node);
     if (jsx(node)) {
       const local = ref(opening(node).tagName), fields = props(node);
+      const shadowed = Boolean(imports[local]) && isShadowed(node, local);
       const imported = imports[local]?.[1];
       const name = imported && imported !== "default" ? imported : local;
       if (essential) {
@@ -1222,13 +1301,18 @@ function discover(source, imports, line, offers, config, facts = {}) {
             ts.isJsxExpression(child) && child.expression && ref(child.expression) !== "children" &&
               !branch(child.expression) && !jsx(child.expression))) &&
         bannerOwner(node, banners);
-      if (control || banner || /^[A-Z]/.test(local) || rows && (name === "img" || name === "svg"))
+      if (control || banner || /^[A-Z]/.test(local) || rows && (name === "img" || name === "svg")) {
         add(node, control ? name : "mount", fields, "", local, "", banner);
+        if (shadowed) entries.at(-1).shadowed = true;
+      }
       const placement = fields["data-ui-placement"];
       if (banner && placement && ts.isIdentifier(placement)) entries.at(-1).bannerImport = imports[placement.text];
       for (const prop of ["items", "actions", "more", "toolbar", "overflow"]) {
         const feed = fields[prop];
-        if (feed && ref(feed)) add(node, "feed " + prop, {}, ref(feed));
+        if (feed && ref(feed)) {
+          add(node, "feed " + prop, {}, ref(feed));
+          if (!shadowed) entries.at(-1).feedHost = local;
+        }
       }
     } else if (ts.isObjectLiteralExpression(node) && !offers.has(node)) {
       const fields = props(node), list = collection(node);
