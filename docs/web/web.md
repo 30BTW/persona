@@ -3359,6 +3359,19 @@ spans and sends them as `spans` in the same `POST /api/v1/telemetry/web`, at mos
   before the answer.
 - **Error reports** get a `ui.op` breadcrumb per operation (`<name> <status>`) and, while one runs, the tags `op` and,
   when sampled, `trace` (the trace id's first 16 characters).
+- **The link** (`lib/rum/link.ts`, #36371): every operation and page view carries the connection as it was when it
+  started: `net.state` (`online` / `offline`, `navigator.onLine`), and where the browser has `navigator.connection`
+  (Chrome and Edge; `type` only on Android) `net.type`, `net.effective_type`, `net.rtt` (ms), `net.downlink_kbps` and
+  `net.save_data` (`on` / `off`); Safari and Firefox say only `net.state`. An operation also counts `retries`, its
+  requests that were sent again, and waits for such a try (a failed GET `lib/api.ts` sends again within 2 s, a write
+  `lib/ops.ts` sends again with the same `X-Persona-Op-Id` within 10 s) instead of ending failed before it. Spans of
+  their own, kind `net`, each in a trace of its own and sampled at the same ratio: `net.change` (the connection's type,
+  effective type or Save-Data changed, once it has settled for 2 s), `net.offline` (from the browser's `offline` to its
+  `online`), `ws.drop` (from the app's socket going down to its next hello: `attempts`, `cause` `restart` / `offline` /
+  `hidden` / `other`, and `hidden_ms` / `offline_ms` of it) and `http.retry` (a request sent again, from its first try to
+  its last answer: `route`, `method`, `attempts`, the last `status_code`, `status` `ok` / `failed` / `cancelled`). A
+  link span covers at most its last 8 minutes, so its start stays in the manager's window; `down_ms` is its whole
+  length. A drop or an offline stretch the page closes during is not sent; each also leaves a breadcrumb.
 - **Never collected**: input or draft text, element text, labels, titles and class names, URL queries, fragments and
   ids, names of conversations, Agents, machines and workspaces, extension ids, the variable part of a `data-testid`,
   request and response bodies. No session replay or DOM capture.
@@ -3378,7 +3391,8 @@ While the Persona server also sends traces and its sampler keeps any, the manage
 - **Taken**: only from the user's own full devices, at most 30 spans a request within the same 16 KB, and at most 600
   a minute per device (the rest are dropped and the answer says `throttled`). A span that breaks a rule is dropped:
   ids in lowercase hex that are not all zeros, a parent for a request and a long frame, a kind (`page`, `op`, `http`,
-  `long_frame`) and a name of that kind's shape, a status from its set, a start from 10 minutes before to a minute
+  `long_frame`, `net`) and a name of that kind's shape (a `net` span one of `net.change`, `net.offline`, `ws.drop`,
+  `http.retry`), a status from its set, a start from 10 minutes before to a minute
   after, at most 10 minutes long. An attribute stays only on the kinds of span that carry it and only when its value
   fits (`server/internal/telemetry/testdata/allowlist.txt` lists each with its kind of value).
 - **Sent**: with the page's own trace, span and parent ids and its times, under `service.name` `persona-web` and the
@@ -3420,14 +3434,28 @@ when a hello no longer says it. The first screen and the early catalogs carry no
   page's type (`lib/rum/names.ts` `pageType`); each request to the app's own API (`http.client`, named
   `<METHOD> /api/v1/<pattern>`) with `traceparent`, so the server continues the same trace
   ([server.md](../server/server.md) "Operations"); Web Vitals; interactions (INP), named by their kind only; long tasks
-  and long animation frames, with the script's path and function name but never its `invoker`; script and style
-  resources. Release health sessions too.
+  and long animation frames, with the script's path and function name but never its `invoker`; every resource the
+  page loads (scripts, styles, images, media and others, each by its URL's template); user timing marks and measures;
+  element timing; back/forward cache restores (`bfcacheMetricsIntegration`, a `trace_metric`; it sees only a restore,
+  since the SDK starts after the first screen); a streamed response until its body is in. Release health sessions too.
+- **The link on spans** (`lib/sentry/net.ts`, #36371): each request span and each trace's root span carries the
+  connection when it started (`network.online`, and where the browser has them `network.connection.type`,
+  `effective_type`, `rtt`, `downlink` and `save_data`); each request span its sizes from the browser's resource timing
+  (`http.response.size` on the wire, `http.response.body.size` as sent, gzipped when it was,
+  `http.response.body.decoded_size`, `http.response_delivery_type`), since the SDK itself reads only `Content-Length`,
+  which a gzipped answer lacks; and two response headers, `http.response.header.content_encoding` and
+  `http.response.header.x_request_id` (the server's own id for the request, the one its log lines carry).
+- **Failed requests and the browser's reports**: an API request the server answered with a 5xx becomes an event
+  (`httpClientIntegration`) with its route template, method, status, response size and listed headers; the browser's
+  own reports (deprecations, interventions, crashes; `reportingObserverIntegration`) become events too.
 - **Errors**: the page's own listeners (`lib/error-hook.ts`) catch them as before, and `lib/error-reports.ts` hands
   them, the boundaries' errors and the operations' breadcrumbs to the SDK while it runs, so each is reported once, in
   the backend's project the DSN names, and none goes to `/api/v1/error-reports`. A frozen page (`anr`) is still an
   error report: the SDK has none. An error before the SDK has loaded is an error report, as before.
 - **What leaves** (`lib/sentry/scrub.ts`, in `beforeSend`, `beforeSendSpan` and `beforeBreadcrumb`): no user, IP, user
-  agent, cookies, headers, bodies or queries (`dataCollection` all off); every URL as its route template (an API path as
+  agent, cookies, bodies or queries; of a request's and a response's headers only those `scrub.ts` lists
+  (`REQUEST_HEADERS`: `accept`, `content-type`, `content-length`, `content-encoding`; `RESPONSE_HEADERS`: those and
+  `cache-control`, `retry-after`, `vary`, `x-request-id`), in `dataCollection` and again in the scrubbing; every URL as its route template (an API path as
   its pattern, a page by its type, another origin `other`), never a host; a click or a key press only by its control's
   listed `data-testid` operation or its region, never a selector, label or text; no console breadcrumbs; messages,
   exception values and component stacks scrubbed like the error reports; stack frames only by the app's own file path.
@@ -3446,7 +3474,8 @@ when a hello no longer says it. The first screen and the early catalogs carry no
   (the SDK's ceiling) or 15 minutes without activity, and the next activity starts another; after 5 idle minutes it
   pauses until the next activity. Every text and input is masked, every image, video, audio and SVG blocked, and the
   attributes that can carry a name, a label, a link or an id (`title`, `aria-label`, `alt`, `href`, `src`, `id`,
-  `data-testid`, …) are masked too; no request or response detail is kept. Only the app's own page is recorded. The recorder resolves links, sources and styles to absolute URLs before any mask
+  `data-testid`, …) are masked too. Of the app's own API requests it keeps each one's sizes, status and listed headers
+  (`networkDetailAllowUrls`), never a body; of any other request only its timing. Only the app's own page is recorded. The recorder resolves links, sources and styles to absolute URLs before any mask
   and hands its snapshots to the SDK without a hook, so it records uncompressed and the transport scrubs each recording
   before it leaves (`scrub.ts` `scrubEnvelope`: every URL in an attribute, a style or a text as its template, no
   host, the page's address as its type, no console breadcrumbs, no clicked element's text); a recording it cannot read
