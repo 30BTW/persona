@@ -227,6 +227,7 @@ import { forgetReveals, undoReveals, useRevealTarget } from "../../chat/search-r
 import type { VirtualRowSizeChange } from "../../chat/virtual/VirtualTranscriptRows";
 import type { VirtualTranscriptController, VirtualTranscriptRow } from "../../chat/virtual/types";
 import { useWidthBucket } from "../../chat/virtual/useWidthBucket";
+import { useFlowRowHeights } from "../../chat/virtual/use-flow-row-heights";
 import { chatLineRow, captureSemanticAnchor, restoreSemanticAnchor, type SemanticAnchor } from "../../chat/virtual/anchors";
 import { openForward, peekJump, takeJump, type ForwardChat, type ForwardPick } from "../../../lib/forward";
 import { pickParts } from "../../chat/picking-parts";
@@ -4511,14 +4512,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const flowWatched = useRef(new Map<HTMLElement, () => void>());
   // Hand only the last bounded preview to the window. Its module owns the persistent fold-aware cache.
   const preview = useMemo(() => ({ sessionKey, widthBucket, heights: new Map<string, number>() }), [sessionKey, widthBucket]);
-  useLayoutEffect(() => {
-    if (!scrollEl || virtualRef.current) return;
-    preview.heights.clear();
-    for (const wrapper of scrollEl.querySelectorAll<HTMLElement>("[data-flow-row]")) {
-      const height = wrapper.firstElementChild?.getBoundingClientRect().height;
-      if (height && height > 0) preview.heights.set(wrapper.dataset.flowRow!, height);
-    }
-  });
+  useFlowRowHeights(scrollEl, preview.heights, virtualRef);
   useLayoutEffect(() => {
     const sc = scrollEl;
     if (!sc || virtualRef.current) return;
