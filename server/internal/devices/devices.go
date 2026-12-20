@@ -171,6 +171,14 @@ type Options struct {
 	// SpendCap overrides the global spending cap limiter used for Agent run
 	// admission and node usage accounting (nil uses spendcap.Default()).
 	SpendCap *spendcap.Limiter
+	// WriterEpoch returns the manager's current writer lease epoch (0 when unleased).
+	// Propagated on node.info handshakes and outbound RPC frames (W5-1 Hook #8).
+	WriterEpoch func() int64
+	// SideEffectGate fences outbound side-effecting node calls/notifications when the
+	// manager's writer lease is fenced, frozen, or in probation. Nil disables gating.
+	SideEffectGate *rpc.SideEffectGate
+	// OnStaleManagerEpoch is called when a node rejects an RPC with CodeStaleManagerEpoch.
+	OnStaleManagerEpoch func()
 }
 
 // Devices is every computer the manager carries.

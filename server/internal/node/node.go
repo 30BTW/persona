@@ -488,6 +488,7 @@ type Node struct {
 	autoCompanions bool
 	// resident is the process-long L1 kernel shared by every Node generation (nil on standalone/test Nodes).
 	resident *resident.Resident
+	mgrEpoch resident.ConnEpoch
 	// keeperState is the compat view of the process-long conversation state; read via keeper() (W6-2 moves it).
 	keeperState *assistantKeeper
 	// Resuming (attach_resume.go): a resident node keeps a connection whose transport ended resumeWindow for the
@@ -857,6 +858,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	n.peer = rpc.New("n", w)
 	runtimeextras.ApplyNodeLimits(n.peer, n.logger.Printf)
 	n.peer.AcceptTrace = true // the hub's trace, passed on by the manager: a send's span starts under it (assistantSend)
+	n.peer.AcceptEpoch = true
 	// Every outbound line hides values handed to Agent starts (secretenv.go).
 	// Terminal frames have already been scrubbed for both output paths.
 	n.peer.LineFilter = n.scrubRPCLine
@@ -904,8 +906,9 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	defer n.archiveStreams.closeAll()
 	defer n.closeFulls()           // none of the web's full herdr clients outlives this hub connection (fullclient.go)
 	defer n.closeAgyModelRunPool() // tear down any warm agy acp model.run worker before Serve exits (modelrun_agy_pool.go)
-	n.peer.OnEvent = func(event string, params json.RawMessage) {
-		if !n.receipts.Signal(event, params) && !n.onMCPWait(event, params) && !n.streams.Event(event, params) && !n.onFullEvent(event, params) && !n.onRouteFenceEvent(event, params) &&
+	n.peer.OnEventContext = func(ctx context.Context, event string, params json.RawMessage) {
+		if n.resident.ManagerEpochs().CheckRPC(ctx, &n.mgrEpoch, event) == nil &&
+			!n.receipts.Signal(event, params) && !n.onMCPWait(event, params) && !n.streams.Event(event, params) && !n.onFullEvent(event, params) && !n.onRouteFenceEvent(event, params) &&
 			!n.onSessionsResync(event) {
 			n.onTerminalEvent(event, params)
 		}
@@ -1176,8 +1179,11 @@ func (n *Node) recoveryExecution(ctx context.Context, id string) (string, modelE
 func (n *Node) handle(ctx context.Context, method string, params json.RawMessage) (result any, resultErr error) {
 	ctx, endSpan := runtimeextras.StartNodeSpan(ctx, method)
 	defer func() { endSpan(resultErr) }()
+	if err := n.resident.ManagerEpochs().CheckRPC(ctx, &n.mgrEpoch, method); err != nil {
+		return nil, err
+	}
 	if n.reload != nil {
-		if method == "assistant.send" || method == "assistant.segment.prepare" || method == "assistant.warm" || method == assistantwire.DeviceChannelStart {
+		if resident.IsHeadlessReloadMethod(method) {
 			if err := n.reload.enterHeadless(); err != nil {
 				return nil, err
 			}
@@ -1996,15 +2002,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			// Source evidence is opt-in on the very first handshake. An empty
 			// feature list cannot be upgraded by a subsequent info probe.
 			n.sourceSend.CompareAndSwap(nil, new(slices.Contains(q.ManagerFeatures, nodeproto.SourcePermissions)))
-			if len(q.ManagerFeatures) > 0 {
-				n.managerInfoOnce.Do(func() {
-					n.managerToolVisibility.Store(slices.Contains(q.ManagerFeatures, nodeproto.ToolVisibility))
-					n.managerNetTunnel.Store(slices.Contains(q.ManagerFeatures, nodeproto.NetTunnel))
-					n.managerRouteLeases.Store(slices.Contains(q.ManagerFeatures, nodeproto.SessionRouteLeases))
-					n.managerListPatch.Store(slices.Contains(q.ManagerFeatures, nodeproto.SessionListPatch))
-					n.managerGoalWait.Store(slices.Contains(q.ManagerFeatures, assistantwire.NodeGoalWait))
-				})
-			}
+			resident.ApplyManagerFeatures(q.ManagerFeatures, &n.managerInfoOnce, &n.managerToolVisibility, &n.managerNetTunnel, &n.managerRouteLeases, &n.managerListPatch, &n.managerGoalWait)
+			n.resident.ManagerEpochs().NoteHandshake(&n.mgrEpoch, q.ManagerScope, q.ManagerEpoch, rpc.CallerEpoch(ctx))
 			if q.RouteEpochPrefix != "" {
 				n.execution().Routes().NotePrefix(q.RouteEpochPrefix)
 			}

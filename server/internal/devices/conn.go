@@ -340,11 +340,22 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 
 	ictx, icancel := context.WithTimeout(cctx, wait)
 	if err = m.useEngine(ictx, peer); !handshakeInterrupted(err) {
+		peer.CallEpoch = m.d.opts.WriterEpoch
+		var mgrEpoch int64
+		var mgrScope string
+		if m.d.opts.WriterEpoch != nil {
+			mgrEpoch = m.d.opts.WriterEpoch()
+			if mgrEpoch > 0 {
+				mgrScope = cmp.Or(m.d.opts.ManagerID, assistantwire.AssistantID)
+			}
+		}
 		replay := m.d.takeReplay(ictx, m.cfg.ID)
 		c.info, err = buswire.Call(ictx, peer, devicewire.NodeInfoMethod, nodeproto.NodeInfoQuery{
 			ManagerFeatures:  []string{nodeproto.SourcePermissions, nodeproto.ToolVisibility, nodeproto.NetTunnel, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing, nodeproto.SessionListPatch, assistantwire.NodeGoalWait, assistantwire.ManagerFeatureGoalSync},
 			RouteEpochPrefix: m.d.routeEpochs.prefixID(),
 			Replay:           replay,
+			ManagerEpoch:     mgrEpoch,
+			ManagerScope:     mgrScope,
 		})
 		if err != nil {
 			m.d.putBackReplay(m.cfg.ID, replay) // the node may never have seen it: the next connection asks again

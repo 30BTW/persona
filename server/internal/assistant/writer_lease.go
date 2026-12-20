@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,16 +20,7 @@ const (
 	defaultShutdownDrainTimeout      = 5 * time.Second
 )
 
-// managerWriterLeaseStore is the subset of *db.DB used to coordinate a single active manager writer epoch.
-type managerWriterLeaseStore interface {
-	AcquireManagerWriterLease(ctx context.Context, holder string, ttl time.Duration) (*db.ManagerWriterLease, error)
-	TakeoverManagerWriterLease(ctx context.Context, holder string, ttl time.Duration) (*db.ManagerWriterLease, error)
-	RenewManagerWriterLease(ctx context.Context, lease *db.ManagerWriterLease, ttl time.Duration) error
-	ReclaimManagerWriterLease(ctx context.Context, lease *db.ManagerWriterLease, ttl time.Duration) error
-	ReleaseManagerWriterLease(ctx context.Context, lease *db.ManagerWriterLease) error
-	SetWriterLease(lease *db.ManagerWriterLease)
-	WriterLease() *db.ManagerWriterLease
-}
+type managerWriterLeaseStore = dbpools.WriterLeaseStore
 
 // settingRevisionCAS is the row-revision compare-and-set interface exposed by *db.DB and repositorystore.Store.
 type settingRevisionCAS interface {
@@ -37,55 +29,23 @@ type settingRevisionCAS interface {
 }
 
 func writerLeaseHolderID(managerID string) string {
-	if managerID == "" {
-		managerID = "assistant"
-	}
-	return fmt.Sprintf("%s-%s", managerID, randomHex(8))
+	return fmt.Sprintf("%s-%s", cmp.Or(managerID, "assistant"), randomHex(8))
 }
 
-// acquireManagerWriterLease waits until no other live manager holds the writer lease, acquires a strictly
-// increasing epoch, and binds it on store so subsequent writes are atomically fenced.
 func acquireManagerWriterLease(ctx context.Context, store managerWriterLeaseStore, holder string, ttl, retry time.Duration, logf func(string, ...any)) (*db.ManagerWriterLease, error) {
-	if ttl <= 0 {
-		ttl = defaultWriterLeaseTTL
-	}
-	if retry <= 0 {
-		retry = defaultWriterLeaseRetry
-	}
-	lease, err := dbpools.AcquireWriterLease(db.Control(ctx), store.AcquireManagerWriterLease, holder, ttl, retry, logf)
+	lease, err := dbpools.AcquireWriterLease(db.Control(ctx), store.AcquireManagerWriterLease, holder, cmp.Or(ttl, defaultWriterLeaseTTL), cmp.Or(retry, defaultWriterLeaseRetry), logf)
 	if err == nil {
 		store.SetWriterLease(lease)
 	}
 	return lease, err
 }
 
-// startWriterLeaseRenewal keeps lease extended until stop is called, for at most dbpools.WriterLeaseStopHold after ctx
-// ends, and returns the fence of the manager's outward sends (dbpools.RenewWriterLease).
 func startWriterLeaseRenewal(ctx context.Context, store managerWriterLeaseStore, lease *db.ManagerWriterLease, ttl time.Duration, onLost func(), logf func(string, ...any)) (func(), *dbpools.WriterLeaseFence) {
-	if ttl <= 0 {
-		ttl = defaultWriterLeaseTTL
-	}
-	return dbpools.RenewWriterLease(ctx, store.RenewManagerWriterLease, store.ReclaimManagerWriterLease, lease, ttl, onLost, logf)
+	return dbpools.RenewWriterLease(ctx, store.RenewManagerWriterLease, store.ReclaimManagerWriterLease, lease, cmp.Or(ttl, defaultWriterLeaseTTL), onLost, logf)
 }
 
-func reclaimWriterLease(ctx context.Context, store managerWriterLeaseStore, lease *db.ManagerWriterLease, ttl, timeout time.Duration, logf func(string, ...any)) error {
-	return dbpools.ReclaimWriterLease(ctx, store.ReclaimManagerWriterLease, lease, ttl, timeout, logf)
-}
-
-// releaseManagerWriterLease marks lease as released in Postgres (preserving epoch monotonicity) and clears the pool fence.
 func releaseManagerWriterLease(store managerWriterLeaseStore, lease *db.ManagerWriterLease, logf func(string, ...any)) {
-	if store == nil || lease == nil {
-		return
-	}
-	var timing db.WriterLeaseTiming
-	ctx := db.WithWriterLeaseTiming(db.Control(context.Background()), &timing)
-	relCtx, cancel := context.WithTimeout(ctx, defaultWriterLeaseReleaseTimeout)
-	defer cancel()
-	start := time.Now()
-	if err := store.ReleaseManagerWriterLease(relCtx, lease); err != nil && logf != nil {
-		logf("writer lease release (epoch %d, %s): %v", lease.Epoch, dbpools.WriterLeaseDiag(&timing, err, time.Since(start)), err)
-	}
-	store.SetWriterLease(nil)
+	dbpools.ReleaseWriterLease(store, lease, defaultWriterLeaseReleaseTimeout, logf)
 }
 
 func (s *Service) setWriterLeaseLostHandler(fn func()) { s.writerLease.SetOnLost(fn) }
@@ -98,7 +58,6 @@ func (s *Service) boundWriterLease() *db.ManagerWriterLease {
 	return nil
 }
 
-// sameWriterLease: a and b are the same binding (holder, token and epoch; a renewal or reclaim keeps it). nil is none.
 func sameWriterLease(a, b *db.ManagerWriterLease) bool {
 	return a != nil && b != nil && a.Holder == b.Holder && a.Token == b.Token && a.Epoch == b.Epoch
 }
@@ -121,7 +80,7 @@ func (s *Service) observeStoreWriteErr(err error) {
 	// reports and check the lease on a separate goroutine so those writes can return immediately.
 	go func() {
 		defer s.writerLease.EndReclaim()
-		err := reclaimWriterLease(ctx, store, lease, defaultWriterLeaseTTL, writerLeaseWriteReclaimTimeout, s.logf)
+		err := dbpools.ReclaimWriterLease(ctx, store.ReclaimManagerWriterLease, lease, defaultWriterLeaseTTL, writerLeaseWriteReclaimTimeout, s.logf)
 		if err == nil || ctx.Err() != nil {
 			return
 		}
@@ -141,10 +100,7 @@ func (s *Service) observeStoreWriteErr(err error) {
 }
 
 func (s *Service) shutdownDrainBudget() time.Duration {
-	if s.shutdownDrain > 0 {
-		return s.shutdownDrain
-	}
-	return defaultShutdownDrainTimeout
+	return cmp.Or(s.shutdownDrain, defaultShutdownDrainTimeout)
 }
 
 // drainInflight marks stopping, disarms relay/supervise timers, and waits up to timeout for tracked work.
@@ -166,9 +122,7 @@ func (s *Service) drainInflight(timeout time.Duration) bool {
 		s.supervise.timer, s.supervise.timerAt = nil, time.Time{}
 	}
 	s.supervise.mu.Unlock()
-	if timeout <= 0 {
-		timeout = defaultShutdownDrainTimeout
-	}
+	timeout = cmp.Or(timeout, defaultShutdownDrainTimeout)
 	done := make(chan struct{})
 	go func() {
 		var wg sync.WaitGroup
