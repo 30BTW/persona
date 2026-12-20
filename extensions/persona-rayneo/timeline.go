@@ -276,6 +276,11 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 		v.Tabs = weekTabs(d, today)
 		dayTitle += "  ·  " + utcLabel(d)
 		dayStream(v, groups, z, &st, dayTitle, d.Format(time.DateOnly))
+		if s.cfg.Gateway {
+			if ts := s.recordDigestTimelineSections(r, z, d.Format(time.DateOnly), groups); len(ts) > 0 {
+				v.Sections = append(v.Sections, ts...)
+			}
+		}
 		if r.Platform == "android" {
 			v.Sections[0].Title = "时间线  ·  " + utcLabel(d)
 		}
