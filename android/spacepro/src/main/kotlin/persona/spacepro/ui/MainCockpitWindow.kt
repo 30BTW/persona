@@ -1216,6 +1216,47 @@ private fun CockpitDetail(
                 onInsertQuoteToDraft = { key, quote ->
                     controller.insertQuoteIntoDraft(key, quote, expectedHubGen = detailHubGen)
                 },
+                onLoadOlderTranscript = { key ->
+                    controller.loadOlderSessionItems(key, expectedHubGen = detailHubGen)
+                },
+                onLoadExportVisualizationMeta = { key, items ->
+                    controller.loadExportVisualizationMeta(key, items, expectedHubGen = detailHubGen)
+                },
+                transcriptMutations = TranscriptMutationActions(
+                    onRemoveQueued = { key, index ->
+                        controller.removeQueuedMessage(key, index, expectedHubGen = detailHubGen)
+                    },
+                    onSendQueuedNow = { key ->
+                        controller.sendQueuedNow(key, expectedHubGen = detailHubGen)
+                    },
+                    onRetryUndelivered = { key, id ->
+                        controller.retryUndeliveredMessage(key, id, expectedHubGen = detailHubGen)
+                    },
+                    onDeleteUndelivered = { key, id ->
+                        controller.deleteUndeliveredMessage(key, id, expectedHubGen = detailHubGen)
+                    },
+                    onStopBackgroundAndSendUndelivered = { key, id ->
+                        controller.stopBackgroundAndSendUndelivered(key, id, expectedHubGen = detailHubGen)
+                    },
+                    onForkAtItem = { key, itemId ->
+                        controller.forkSessionAtItem(key, itemId, expectedHubGen = detailHubGen)
+                    },
+                    onRewindToMessage = { key, row, restore ->
+                        controller.rewindSessionToMessage(key, row, restore, expectedHubGen = detailHubGen)
+                    },
+                    onEditMessageInPlace = { key, row, newText ->
+                        controller.editSessionMessageInPlace(key, row, newText, expectedHubGen = detailHubGen)
+                    },
+                    onRetryPendingEditedSend = { key ->
+                        controller.retryPendingEditedMessageSend(key, expectedHubGen = detailHubGen)
+                    },
+                    onDismissFeedback = { key ->
+                        controller.dismissTranscriptMutationFeedback(key, expectedHubGen = detailHubGen)
+                    },
+                    onDismissPendingEditedSend = { key ->
+                        controller.dismissPendingEditedMessageSend(key, expectedHubGen = detailHubGen)
+                    },
+                ),
                 gitWrite = SessionGitWriteActions(
                     onDismissFeedback = { key ->
                         controller.dismissSessionGitWriteFeedback(key, expectedHubGen = detailHubGen)

@@ -1234,6 +1234,7 @@ data class SpatialUiState(
     val extensionMarkets: SpatialExtensionMarketsState = SpatialExtensionMarketsState(),
     val todosWorkbench: SpatialTodosWorkbenchState = SpatialTodosWorkbenchState(),
     val sessionFilesBySession: Map<SessionKey, SpatialSessionFilesState> = emptyMap(),
+    val transcriptMutationsBySession: Map<SessionKey, SpatialTranscriptMutationState> = emptyMap(),
     val secondOpinions: Map<String, SpatialSecondOpinionState> = emptyMap(),
     val savedPrompts: SpatialSavedPromptsState = SpatialSavedPromptsState(),
     val starredMessages: SpatialStarredMessagesState = SpatialStarredMessagesState(),

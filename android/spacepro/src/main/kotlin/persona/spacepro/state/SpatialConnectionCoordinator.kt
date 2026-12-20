@@ -107,6 +107,7 @@ internal class SpatialConnectionCoordinator(
     private val todosCoordinator: SpatialTodosCoordinator? = null,
     private val inboxCoordinator: SpatialInboxCoordinator? = null,
     private val sessionGitWriteCoordinator: SpatialSessionGitWriteCoordinator? = null,
+    private val transcriptMutationsCoordinator: SpatialTranscriptMutationsCoordinator? = null,
     private val savedPromptsCoordinator: SpatialSavedPromptsCoordinator,
     private val starredMessagesCoordinator: SpatialStarredMessagesCoordinator,
     private val agentLifecycleCoordinator: SpatialAgentLifecycleCoordinator,
@@ -484,6 +485,7 @@ internal class SpatialConnectionCoordinator(
                 delegate = demo,
                 hubStorageLock = runtime.hubStorageLock,
                 syntheticItems = runtime.demoSyntheticItems,
+                demoSessionOverrides = runtime.demoSessionOverrides,
                 state = state,
                 replyText = demoReplyText,
             )
@@ -512,10 +514,55 @@ internal class SpatialConnectionCoordinator(
             val assistantInfo = runCatching { demo.assistant() }.getOrNull()
             val mainId = (assistantInfo?.get("main") as? JsonPrimitive)?.contentOrNull
             val machines = runCatching { demo.machines() }.getOrDefault(emptyList())
-            val sessions = runCatching { demo.sessions() }.getOrDefault(emptyList())
+            val rawSessions = runCatching { demo.sessions() }.getOrDefault(emptyList())
+            val demoNow = Instant.now()
+            val demoEnrichedOverrides = LinkedHashMap<SessionKey, Session>()
+            val sessions = rawSessions.map { s ->
+                val baseCaps = s.capabilities ?: persona.core.contracts.SessionCapabilities(
+                    read = true,
+                    send = true,
+                    interrupt = true,
+                    approve = true,
+                    terminal = true,
+                    attach = true,
+                )
+                when {
+                    !s.assistant && s.sessionId == "a1f3c2d4-0000-4000-8000-000000000002" -> {
+                        val enriched = s.copy(
+                            capabilities = baseCaps.copy(queueEdit = true, queueSendNow = true),
+                            queued = listOf(localizedContext.getString(R.string.spacepro_demo_queued_prompt)),
+                            undelivered = listOf(
+                                persona.core.contracts.HeldAgentMessage(
+                                    id = "demo-kept-1",
+                                    text = localizedContext.getString(R.string.spacepro_demo_undelivered_prompt),
+                                    state = "failed",
+                                    error = localizedContext.getString(R.string.spacepro_demo_undelivered_error),
+                                    at = demoNow.minusSeconds(240L).toString(),
+                                ),
+                            ),
+                        )
+                        demoEnrichedOverrides[enriched.key] = enriched
+                        enriched
+                    }
+                    !s.assistant && (
+                        s.sessionId == "a1f3c2d4-0000-4000-8000-000000000006" ||
+                            s.sessionId == "a1f3c2d4-0000-4000-8000-00000000000a"
+                        ) -> {
+                        val enriched = s.copy(
+                            capabilities = baseCaps.copy(
+                                rewind = true,
+                                rewindCode = true,
+                                editInPlace = true,
+                            ),
+                        )
+                        demoEnrichedOverrides[enriched.key] = enriched
+                        enriched
+                    }
+                    else -> s
+                }
+            }
             val interactions = runCatching { demo.interactions() }.getOrDefault(emptyList())
             val rawDemoInbox = runCatching { SpatialParityCodecs.parseInboxItems(demo.inbox()) }.getOrDefault(emptyList())
-            val demoNow = Instant.now()
             val demoInbox = enrichDemoInboxItems(rawDemoInbox, localizedContext, demoNow)
             val demoZone = ZoneId.systemDefault()
             val demoToday = demoNow.atZone(demoZone).toLocalDate()
@@ -671,6 +718,8 @@ internal class SpatialConnectionCoordinator(
             }.orEmpty()
             synchronized(runtime.hubStorageLock) {
                 if (runtime.lifecycleGen != demoGen || runtime.activeDemoHub !== demo) return@launch
+                runtime.demoSessionOverrides.clear()
+                runtime.demoSessionOverrides.putAll(demoEnrichedOverrides)
                 val survivingKeys = sessions.mapTo(HashSet()) { it.key }
                 val pendingDemoDrafts = runtime.pendingRelocalizedDemoDrafts
                 val restoredDemoPreset = runtime.pendingRelocalizedDemoPreset
@@ -1632,6 +1681,7 @@ internal class SpatialConnectionCoordinator(
         todosCoordinator?.clearLocked()
         inboxCoordinator?.clearLocked()
         sessionGitWriteCoordinator?.clearLocked()
+        transcriptMutationsCoordinator?.clearLocked()
         savedPromptsCoordinator.clearLocked()
         starredMessagesCoordinator.clearLocked()
         agentLifecycleCoordinator.clearLocked()
@@ -1689,6 +1739,7 @@ internal class SpatialConnectionCoordinator(
                 extensionMarkets = SpatialExtensionMarketsState(),
                 todosWorkbench = SpatialTodosWorkbenchState(),
                 sessionFilesBySession = emptyMap(),
+                transcriptMutationsBySession = emptyMap(),
                 resolvingInteractionIds = emptySet(),
                 interactionAckResetGenerations = emptyMap(),
             )
@@ -1830,6 +1881,7 @@ internal class SpaceProDemoTransport(
     private val delegate: DemoHub,
     private val hubStorageLock: Any,
     private val syntheticItems: MutableMap<SessionKey, MutableList<Item>>,
+    private val demoSessionOverrides: MutableMap<SessionKey, Session> = HashMap(),
     private val state: MutableStateFlow<SpatialUiState>,
     private val replyText: String,
 ) : ChatTransport by delegate, MessageTransport by delegate {
@@ -1840,6 +1892,17 @@ internal class SpaceProDemoTransport(
 
     private val seenClientMessageIds = HashMap<String, Unit>()
     private val olderOverlays = HashMap<SessionKey, DemoOlderOverlay>()
+
+    override suspend fun sessions(): List<Session> {
+        val base = delegate.sessions()
+        return synchronized(hubStorageLock) {
+            if (demoSessionOverrides.isEmpty()) return@synchronized base
+            val byKey = LinkedHashMap<SessionKey, Session>(base.size + demoSessionOverrides.size)
+            for (row in base) byKey[row.key] = row
+            for ((key, row) in demoSessionOverrides) byKey[key] = row
+            byKey.values.toList()
+        }
+    }
 
     fun registerOlderOverlay(
         sessionKey: SessionKey,
