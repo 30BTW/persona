@@ -192,7 +192,7 @@ func NewBusHub(o BusOptions) *BusHub {
 		// The hub's own manager (its child, or the built-in one's service dialing the hub's local address) is on the
 		// hub's machine: compressing its messages saves no network, and costs both ends the compressor's state.
 		Uncompressed: o.Deploy == "child" || o.Deploy == DeployService && id == assistantwire.AssistantID && bus.IsLoopbackHub(o.Hub),
-		HelloMethod:  assistantwire.MethodHello, ManagerLanes: true,
+		HelloMethod:  assistantwire.MethodHello, ManagerLanes: true, QueryNodeTraces: bus.NodeTraceQuerierFrom(func() any { return b.opts.Devices }),
 		HelloParams: func() any {
 			status := b.status.Hello()
 			params := map[string]any{"id": id, "host": host, "os": runtime.GOOS, "arch": runtime.GOARCH,

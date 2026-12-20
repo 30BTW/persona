@@ -698,6 +698,7 @@ go server/internal/buswire core
 go server/internal/cachewarm core
 go server/internal/captureswire core
 go server/internal/carrier core
+go server/internal/causaltrace core
 go server/internal/changelogwire core
 go server/internal/channel core
 go server/internal/channel/conformance core
