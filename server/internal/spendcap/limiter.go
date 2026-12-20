@@ -156,8 +156,10 @@ func (l *Limiter) Configure(opts ...Option) {
 			opt(l)
 		}
 	}
+	// Avoid rolloverLocked here: invoking l.loc() during constructor wiring
+	// can read host configuration before startup or tests seed it. Active
+	// read, write, policy, and non-nil-store hydration paths roll over on use.
 	now := l.now()
-	l.rolloverLocked(now)
 	l.refreshBreachStateLocked()
 	l.evalSafetyDailyLocked(now)
 	l.publishBreakerLocked()

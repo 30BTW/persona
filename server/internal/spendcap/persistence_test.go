@@ -587,3 +587,139 @@ func TestSpendCapSafetyEnvParsingConfigureReevalAndWarnOnlyNoticePersist(t *test
 		}
 	}
 }
+
+func TestSpendCapLazyLocationInConfigureAndNilStoreHydrate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tokyo := time.FixedZone("UTC+9", 9*3600)
+	// 2026-12-20 16:30 UTC is 2026-12-21 01:30 UTC+9, so daily bounds differ across timezones.
+	now := time.Date(2026, 12, 20, 16, 30, 0, 0, time.UTC)
+	wantTokyoStart := time.Date(2026, 12, 21, 0, 0, 0, 0, tokyo)
+	pricer := func(string) *proto.ModelPrice { return &proto.ModelPrice{Input: 10.0} }
+
+	t.Run("configure and nil-store hydrate defer location callback until active use", func(t *testing.T) {
+		var locCalls atomic.Int32
+		lim := spendcap.New(spendcap.WithClock(func() time.Time { return now }), spendcap.WithPricer(pricer))
+		lim.Configure(
+			spendcap.WithLocation(func() *time.Location {
+				locCalls.Add(1)
+				return tokyo
+			}),
+			spendcap.WithWindowStore(nil),
+			spendcap.WithSafetyDailyCap(assistantwire.BudgetModeEnforce, 5.0),
+		)
+		if got := locCalls.Load(); got != 0 {
+			t.Fatalf("Configure invoked location callback %d times, want 0", got)
+		}
+		if err := lim.HydrateWindows(ctx); err != nil {
+			t.Fatalf("nil-store HydrateWindows: %v", err)
+		}
+		if got := locCalls.Load(); got != 0 {
+			t.Fatalf("nil-store HydrateWindows invoked location callback %d times, want 0", got)
+		}
+
+		// First active read triggers location resolution and rolls over to UTC+9 day boundary.
+		snap := lim.Snapshot()
+		if locCalls.Load() == 0 {
+			t.Fatal("Snapshot did not invoke location callback")
+		}
+		if !snap.Daily.PeriodStart.Equal(wantTokyoStart) {
+			t.Fatalf("Snapshot daily PeriodStart = %v, want %v", snap.Daily.PeriodStart, wantTokyoStart)
+		}
+
+		// CheckModelCall and RecordModelCall continue to resolve location normally.
+		beforeCheck := locCalls.Load()
+		if err := lim.CheckModelCall(ctx, "m1", "api"); err != nil {
+			t.Fatalf("CheckModelCall: %v", err)
+		}
+		if locCalls.Load() <= beforeCheck {
+			t.Fatal("CheckModelCall did not invoke location callback")
+		}
+		beforeRecord := locCalls.Load()
+		lim.RecordModelCall(ctx, "m1", "api", aiwire.Usage{InputTokens: 100_000}, false)
+		if locCalls.Load() <= beforeRecord {
+			t.Fatal("RecordModelCall did not invoke location callback")
+		}
+		if !lim.Snapshot().Daily.PeriodStart.Equal(wantTokyoStart) {
+			t.Fatalf("RecordModelCall daily PeriodStart = %v, want %v", lim.Snapshot().Daily.PeriodStart, wantTokyoStart)
+		}
+	})
+
+	t.Run("zero-value limiter configure skips location and publishes closed breaker", func(t *testing.T) {
+		var locCalls atomic.Int32
+		var lim spendcap.Limiter
+		lim.Configure(
+			spendcap.WithClock(func() time.Time { return now }),
+			spendcap.WithLocation(func() *time.Location {
+				locCalls.Add(1)
+				return tokyo
+			}),
+			spendcap.WithSafetyDailyCap(assistantwire.BudgetModeEnforce, 5.0),
+		)
+		if got := locCalls.Load(); got != 0 {
+			t.Fatalf("zero-value Configure invoked location callback %d times, want 0", got)
+		}
+		if bs := lim.BreakerSnapshots(now); len(bs) != 1 || bs[0].State() != breakerreg.StateClosed {
+			t.Fatalf("zero-value breaker = %+v, want StateClosed", bs)
+		}
+	})
+
+	t.Run("configure reevaluates safety breach without invoking location callback", func(t *testing.T) {
+		var locCalls atomic.Int32
+		lim := spendcap.New(spendcap.WithClock(func() time.Time { return now }), spendcap.WithPricer(pricer))
+		lim.RecordModelCall(ctx, "m1", "api", aiwire.Usage{InputTokens: 600_000}, false) // $6
+		lim.Configure(
+			spendcap.WithLocation(func() *time.Location {
+				locCalls.Add(1)
+				return tokyo
+			}),
+			spendcap.WithSafetyDailyCap(assistantwire.BudgetModeEnforce, 5.0),
+		)
+		if got := locCalls.Load(); got != 0 {
+			t.Fatalf("Configure with existing usage invoked location callback %d times, want 0", got)
+		}
+		if bs := lim.BreakerSnapshots(now); len(bs) != 1 || bs[0].State() != breakerreg.StateOpen {
+			t.Fatalf("breaker after Configure = %+v, want StateOpen", bs)
+		}
+	})
+
+	t.Run("non-nil store hydrate resolves location and rolls over before loading", func(t *testing.T) {
+		var locCalls atomic.Int32
+		ws := &memWindowStore{rows: map[string]assistantwire.SpendingCapWindowUsage{}}
+		ws.rows[ws.key(assistantwire.SpendingCapWindowDaily, wantTokyoStart)] = assistantwire.SpendingCapWindowUsage{
+			Window:           assistantwire.SpendingCapWindowDaily,
+			PeriodStart:      wantTokyoStart,
+			ResetsAt:         wantTokyoStart.AddDate(0, 0, 1),
+			Calls:            3,
+			EstimatedCostUSD: 6.0,
+		}
+		lim := spendcap.New(spendcap.WithClock(func() time.Time { return now }), spendcap.WithPricer(pricer))
+		lim.Configure(
+			spendcap.WithLocation(func() *time.Location {
+				locCalls.Add(1)
+				return tokyo
+			}),
+			spendcap.WithWindowStore(ws),
+			spendcap.WithSafetyDailyCap(assistantwire.BudgetModeEnforce, 5.0),
+		)
+		if got := locCalls.Load(); got != 0 {
+			t.Fatalf("Configure with WindowStore invoked location callback %d times, want 0", got)
+		}
+		if err := lim.HydrateWindows(ctx); err != nil {
+			t.Fatalf("HydrateWindows: %v", err)
+		}
+		if got := locCalls.Load(); got == 0 {
+			t.Fatal("non-nil store HydrateWindows did not invoke location callback")
+		}
+		if ws.loads.Load() != 2 {
+			t.Fatalf("HydrateWindows loads = %d, want 2 (daily+monthly)", ws.loads.Load())
+		}
+		snap := lim.Snapshot()
+		if !snap.Daily.PeriodStart.Equal(wantTokyoStart) || snap.Daily.Calls != 3 || snap.Daily.EstimatedCostUSD < 5.99 {
+			t.Fatalf("hydrated UTC+9 daily window mismatch: %+v", snap.Daily)
+		}
+		if bs := lim.BreakerSnapshots(now); len(bs) != 1 || bs[0].State() != breakerreg.StateOpen {
+			t.Fatalf("post-hydrate breaker = %+v, want StateOpen", bs)
+		}
+	})
+}
