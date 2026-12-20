@@ -21,6 +21,8 @@ import persona.core.contracts.api.KnowledgeDetailResponse
 import persona.core.contracts.api.KnowledgeEntry
 import persona.core.contracts.api.KnowledgeHit
 import persona.core.contracts.api.KnowledgeKind
+import persona.core.contracts.api.SessionDirectory
+import persona.core.contracts.api.SessionFileContent
 import persona.core.contracts.api.SessionGitCommit
 import persona.core.contracts.api.SessionGitDiff
 import persona.core.contracts.api.SessionGitStatus
@@ -527,7 +529,10 @@ data class SpatialKnowledgeState(
     val error: String? = null,
 )
 
+enum class SpatialSessionFilesTab { Changes, Browse }
+
 data class SpatialSessionFilesState(
+    val activeTab: SpatialSessionFilesTab = SpatialSessionFilesTab.Changes,
     val status: SessionGitStatus? = null,
     val commits: List<SessionGitCommit> = emptyList(),
     val selectedDiffPath: String? = null,
@@ -536,6 +541,25 @@ data class SpatialSessionFilesState(
     val loading: Boolean = false,
     val diffLoading: Boolean = false,
     val error: String? = null,
+    val browseRootPath: String? = null,
+    val browsePath: String? = null,
+    val directory: SessionDirectory? = null,
+    val dirLoading: Boolean = false,
+    val dirError: String? = null,
+    val browseUnavailable: Boolean = false,
+    val findQuery: String = "",
+    val findRootPath: String? = null,
+    val findResults: List<String> = emptyList(),
+    val findLoading: Boolean = false,
+    val findTruncated: Boolean = false,
+    val findFallbackLocalOnly: Boolean = false,
+    val findError: String? = null,
+    val previewPath: String? = null,
+    val previewContent: SessionFileContent? = null,
+    val previewLoading: Boolean = false,
+    val previewError: String? = null,
+    val previewTooLarge: Boolean = false,
+    val previewBinary: Boolean = false,
 )
 
 /** Surface that owns the active inline dictation capture, preventing cross-window shortcut interruption. */

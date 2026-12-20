@@ -794,9 +794,26 @@ class SpatialAppController(
     fun updateKnowledgeSearch(query: String) = knowledgeAndFilesCoordinator.updateKnowledgeSearch(query)
     fun openKnowledgeEntry(kind: KnowledgeKind, id: String) = knowledgeAndFilesCoordinator.openKnowledgeEntry(kind, id)
     fun closeKnowledgeEntry() = knowledgeAndFilesCoordinator.closeKnowledgeEntry()
-    fun refreshSessionFiles(sessionKey: SessionKey) = knowledgeAndFilesCoordinator.refreshSessionFiles(sessionKey)
-    fun toggleSessionFileDiff(sessionKey: SessionKey, path: String, staged: Boolean) =
-        knowledgeAndFilesCoordinator.toggleSessionFileDiff(sessionKey, path, staged)
+    fun refreshSessionFiles(sessionKey: SessionKey, expectedHubGen: Long? = null) =
+        knowledgeAndFilesCoordinator.refreshSessionFiles(sessionKey, expectedHubGen)
+    fun toggleSessionFileDiff(sessionKey: SessionKey, path: String, staged: Boolean, expectedHubGen: Long? = null) =
+        knowledgeAndFilesCoordinator.toggleSessionFileDiff(sessionKey, path, staged, expectedHubGen)
+    fun selectSessionFilesTab(sessionKey: SessionKey, tab: SpatialSessionFilesTab, expectedHubGen: Long? = null) =
+        knowledgeAndFilesCoordinator.selectSessionFilesTab(sessionKey, tab, expectedHubGen)
+    fun browseSessionDirectory(
+        sessionKey: SessionKey,
+        path: String? = null,
+        forceRefresh: Boolean = false,
+        expectedHubGen: Long? = null,
+    ) = knowledgeAndFilesCoordinator.browseSessionDirectory(sessionKey, path, forceRefresh, expectedHubGen)
+    fun navigateSessionDirectoryUp(sessionKey: SessionKey, expectedHubGen: Long? = null) =
+        knowledgeAndFilesCoordinator.navigateSessionDirectoryUp(sessionKey, expectedHubGen)
+    fun updateSessionFileSearch(sessionKey: SessionKey, query: String, expectedHubGen: Long? = null) =
+        knowledgeAndFilesCoordinator.updateSessionFileSearch(sessionKey, query, expectedHubGen)
+    fun openSessionFilePreview(sessionKey: SessionKey, path: String, expectedHubGen: Long? = null) =
+        knowledgeAndFilesCoordinator.openSessionFilePreview(sessionKey, path, expectedHubGen)
+    fun closeSessionFilePreview(sessionKey: SessionKey, expectedHubGen: Long? = null) =
+        knowledgeAndFilesCoordinator.closeSessionFilePreview(sessionKey, expectedHubGen)
 
     fun refreshHubParity(automatic: Boolean = false) {
         parityCoordinator.refreshHubParity(coalesceIfActive = automatic)

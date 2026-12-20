@@ -1,9 +1,14 @@
 package persona.spacepro.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -15,17 +20,28 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.Button
@@ -33,38 +49,66 @@ import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
+import kotlinx.coroutines.delay
 import persona.core.contracts.SessionKey
+import persona.core.contracts.api.SessionFileEntry
 import persona.core.contracts.api.SessionGitFile
 import persona.spacepro.R
 import persona.spacepro.state.SpatialKnowledgeFilesModel
 import persona.spacepro.state.SpatialSessionFilesState
+import persona.spacepro.state.SpatialSessionFilesTab
+import java.util.Locale
+
+@Immutable
+data class SessionFilesActions(
+    val onRefreshChanges: (SessionKey) -> Unit,
+    val onToggleDiff: (SessionKey, String, Boolean) -> Unit,
+    val onSelectTab: (SessionKey, SpatialSessionFilesTab) -> Unit,
+    val onBrowseDirectory: (SessionKey, String?, Boolean) -> Unit,
+    val onNavigateUp: (SessionKey) -> Unit,
+    val onUpdateFileSearch: (SessionKey, String) -> Unit,
+    val onOpenFilePreview: (SessionKey, String) -> Unit,
+    val onCloseFilePreview: (SessionKey) -> Unit,
+)
 
 /**
- * Read-only Cloud Crystal Git Changes & Unified Diff inspector inside the Agent inspector subwindow (Wave 7).
- * Uses atomic `retry` and `toggleExpanded` actions for strict Core UI Governance compliance and renders
- * diffs via `SpatialMarkdownText` (inheriting credential-redacted clipboard Copy and syntax coloring).
+ * Cloud Crystal Session Files inspector inside the Agent inspector subwindow:
+ * pairs Git Changes & Unified Diff inspection (Wave 7) with a native repository File Browser,
+ * folder search, and bounded code/Markdown preview viewer (Wave 29).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SpatialSessionFilesPane(
     sessionKey: SessionKey,
     filesState: SpatialSessionFilesState?,
-    onRefresh: () -> Unit,
-    onToggleDiff: (path: String, staged: Boolean) -> Unit,
+    actions: SessionFilesActions?,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalSpatialPalette.current
-    LaunchedEffect(sessionKey) {
-        if (filesState == null || (filesState.status == null && !filesState.loading && filesState.error == null)) {
-            onRefresh()
+    val activeTab = filesState?.activeTab ?: SpatialSessionFilesTab.Changes
+
+    LaunchedEffect(sessionKey, activeTab) {
+        when (activeTab) {
+            SpatialSessionFilesTab.Changes -> {
+                if (filesState == null || (filesState.status == null && !filesState.loading && filesState.error == null)) {
+                    actions?.onRefreshChanges?.invoke(sessionKey)
+                }
+            }
+            SpatialSessionFilesTab.Browse -> {
+                if (filesState == null ||
+                    (filesState.directory == null && !filesState.dirLoading && filesState.dirError == null && !filesState.browseUnavailable)
+                ) {
+                    actions?.onBrowseDirectory?.invoke(sessionKey, null, false)
+                }
+            }
         }
     }
 
-    val status = filesState?.status
-    val sortedFiles = remember(status?.files) {
-        SpatialKnowledgeFilesModel.sortChangedFiles(status?.files.orEmpty())
+    val refreshBusy = when (activeTab) {
+        SpatialSessionFilesTab.Changes -> filesState?.loading == true
+        SpatialSessionFilesTab.Browse ->
+            if (filesState?.previewPath != null) filesState.previewLoading else filesState?.dirLoading == true
     }
-    val commits = filesState?.commits.orEmpty()
 
     Column(
         modifier = modifier
@@ -77,16 +121,101 @@ internal fun SpatialSessionFilesPane(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
         ) {
+            Row(
+                modifier = Modifier
+                    .adaptiveGlassSurface(fill = palette.controlFill, rim = palette.rimLight, radius = SpatialTokens.PillRadius)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                SpatialSegment(
+                    label = stringResource(R.string.spacepro_files_tab_changes),
+                    selected = activeTab == SpatialSessionFilesTab.Changes,
+                    onClick = { actions?.onSelectTab?.invoke(sessionKey, SpatialSessionFilesTab.Changes) },
+                )
+                SpatialSegment(
+                    label = stringResource(R.string.spacepro_files_tab_browse),
+                    selected = activeTab == SpatialSessionFilesTab.Browse,
+                    onClick = { actions?.onSelectTab?.invoke(sessionKey, SpatialSessionFilesTab.Browse) },
+                )
+            }
+            Box(modifier = Modifier.weight(1f))
+            Button(
+                onClick = {
+                    when (activeTab) {
+                        SpatialSessionFilesTab.Changes -> actions?.onRefreshChanges?.invoke(sessionKey)
+                        SpatialSessionFilesTab.Browse -> {
+                            val openPreview = filesState?.previewPath
+                            if (openPreview != null) {
+                                actions?.onOpenFilePreview?.invoke(sessionKey, openPreview)
+                            } else {
+                                actions?.onBrowseDirectory?.invoke(sessionKey, filesState?.browsePath, true)
+                            }
+                        }
+                    }
+                },
+                enabled = !refreshBusy,
+                size = ButtonDefaults.Regular,
+                modifier = Modifier.spatialCompactHitTarget(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (!refreshBusy) palette.controlFill else palette.controlFill.copy(alpha = 0.45f),
+                    contentColor = if (!refreshBusy) palette.primaryInk else palette.tertiaryInk,
+                ),
+            ) {
+                Text(
+                    text = stringResource(R.string.spacepro_workbench_refresh),
+                    style = spatialMetaStyle(),
+                    maxLines = 1,
+                )
+            }
+        }
+
+        when (activeTab) {
+            SpatialSessionFilesTab.Changes -> SpatialGitChangesBody(
+                sessionKey = sessionKey,
+                filesState = filesState,
+                onToggleDiff = { path, staged -> actions?.onToggleDiff?.invoke(sessionKey, path, staged) },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+            SpatialSessionFilesTab.Browse -> SpatialSessionBrowseBody(
+                sessionKey = sessionKey,
+                filesState = filesState,
+                actions = actions,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpatialGitChangesBody(
+    sessionKey: SessionKey,
+    filesState: SpatialSessionFilesState?,
+    onToggleDiff: (path: String, staged: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalSpatialPalette.current
+    val status = filesState?.status
+    val sortedFiles = remember(status?.files) {
+        SpatialKnowledgeFilesModel.sortChangedFiles(status?.files.orEmpty())
+    }
+    val commits = filesState?.commits.orEmpty()
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+    ) {
+        val branch = status?.branch?.takeIf(String::isNotBlank)
+        if (status != null && (branch != null || status.isRepo)) {
             FlowRow(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                val branch = status?.branch?.takeIf(String::isNotBlank)
                 if (branch != null) {
                     WorkbenchTag(label = branch, accent = palette.accent)
                 }
-                if (status != null && status.isRepo) {
+                if (status.isRepo) {
                     if (status.ahead > 0) {
                         WorkbenchTag(label = "↑${status.ahead}", accent = palette.unreadText)
                     }
@@ -98,23 +227,6 @@ internal fun SpatialSessionFilesPane(
                         accent = PicoTheme.colorScheme.labelSecondary,
                     )
                 }
-            }
-            val retry: () -> Unit = onRefresh
-            Button(
-                onClick = retry,
-                enabled = filesState?.loading != true,
-                size = ButtonDefaults.Regular,
-                modifier = Modifier.spatialCompactHitTarget(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.controlFill,
-                    contentColor = palette.primaryInk,
-                ),
-            ) {
-                Text(
-                    text = stringResource(R.string.spacepro_workbench_refresh),
-                    style = spatialMetaStyle(),
-                    maxLines = 1,
-                )
             }
         }
 
@@ -137,10 +249,10 @@ internal fun SpatialSessionFilesPane(
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
-            contentPadding = PaddingValues(bottom = 72.dp),
+            contentPadding = PaddingValues(bottom = 112.dp),
         ) {
             if (sortedFiles.isEmpty()) {
-                item(key = "git_clean") {
+                item(key = "git_clean:${sessionKey.sessionId}") {
                     WorkbenchEmptyCard(message = stringResource(R.string.spacepro_files_working_tree_clean))
                 }
             } else {
@@ -210,6 +322,724 @@ internal fun SpatialSessionFilesPane(
                                     color = PicoTheme.colorScheme.labelTertiary,
                                     maxLines = 1,
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpatialSessionBrowseBody(
+    sessionKey: SessionKey,
+    filesState: SpatialSessionFilesState?,
+    actions: SessionFilesActions?,
+    modifier: Modifier = Modifier,
+) {
+    val openPreviewPath = filesState?.previewPath
+    if (openPreviewPath != null) {
+        SpatialFilePreviewPane(
+            sessionKey = sessionKey,
+            previewPath = openPreviewPath,
+            filesState = filesState,
+            onBack = { actions?.onCloseFilePreview?.invoke(sessionKey) },
+            onRetry = { actions?.onOpenFilePreview?.invoke(sessionKey, openPreviewPath) },
+            modifier = modifier,
+        )
+        return
+    }
+
+    val palette = LocalSpatialPalette.current
+    val directory = filesState?.directory
+    val currentPath = directory?.path?.takeIf(String::isNotBlank) ?: filesState?.browsePath.orEmpty()
+    val browseRoot = filesState?.browseRootPath.orEmpty()
+    val crumbs = remember(browseRoot, currentPath) {
+        SpatialKnowledgeFilesModel.breadcrumbSegments(browseRoot, currentPath)
+    }
+    val parentPath = remember(currentPath) {
+        SpatialKnowledgeFilesModel.parentRemotePath(currentPath)
+    }
+    val outsideSessionRoot = remember(browseRoot, currentPath) {
+        browseRoot.isNotEmpty() && currentPath.isNotEmpty() &&
+            !SpatialKnowledgeFilesModel.isWithinRemotePath(currentPath, browseRoot)
+    }
+    val sortedEntries = remember(directory?.entries) {
+        SpatialKnowledgeFilesModel.sortDirectoryEntries(directory?.entries.orEmpty())
+    }
+    val crumbScrollState = rememberScrollState()
+    LaunchedEffect(crumbs.size, currentPath) {
+        crumbScrollState.scrollTo(crumbScrollState.maxValue)
+    }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+    ) {
+        // Breadcrumb bar + Up button
+        if (crumbs.isNotEmpty() || parentPath != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(crumbScrollState),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (outsideSessionRoot) {
+                        BreadcrumbChip(
+                            label = stringResource(R.string.spacepro_files_browse_root),
+                            isLeaf = false,
+                            onClick = { actions?.onBrowseDirectory?.invoke(sessionKey, browseRoot, false) },
+                        )
+                        Text(
+                            text = "·",
+                            style = spatialMetaStyle(),
+                            color = palette.tertiaryInk,
+                        )
+                    }
+                    crumbs.forEachIndexed { index, (label, crumbPath) ->
+                        if (index > 0) {
+                            Text(
+                                text = "/",
+                                style = spatialMetaStyle(),
+                                color = palette.tertiaryInk,
+                            )
+                        }
+                        val isLeaf = index == crumbs.lastIndex
+                        BreadcrumbChip(
+                            label = label,
+                            isLeaf = isLeaf,
+                            onClick = {
+                                if (!isLeaf) {
+                                    actions?.onBrowseDirectory?.invoke(sessionKey, crumbPath, false)
+                                }
+                            },
+                        )
+                    }
+                }
+                val canNavigateUp = parentPath != null && filesState?.dirLoading != true
+                Button(
+                    onClick = { actions?.onNavigateUp?.invoke(sessionKey) },
+                    enabled = canNavigateUp,
+                    size = ButtonDefaults.Regular,
+                    modifier = Modifier.spatialCompactHitTarget(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (canNavigateUp) palette.controlFill else palette.controlFill.copy(alpha = 0.45f),
+                        contentColor = if (canNavigateUp) palette.primaryInk else palette.tertiaryInk,
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(R.string.spacepro_files_browse_up),
+                        style = spatialMetaStyle(),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        // Spatial file search bar (zero autoFocus)
+        val findQuery = filesState?.findQuery.orEmpty()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = SpatialTokens.CompactHitMin)
+                .readingSurface(fill = palette.readingInset)
+                .border(1.dp, palette.subtleBorder, RoundedCornerShape(SpatialTokens.CardRadius))
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                if (findQuery.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.spacepro_files_browse_search_placeholder),
+                        style = spatialBodyStyle(),
+                        color = palette.secondaryInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = findQuery,
+                    onValueChange = { actions?.onUpdateFileSearch?.invoke(sessionKey, it) },
+                    singleLine = true,
+                    textStyle = spatialBodyStyle().copy(color = palette.primaryInk),
+                    cursorBrush = SolidColor(palette.accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (findQuery.isNotEmpty()) {
+                Button(
+                    onClick = { actions?.onUpdateFileSearch?.invoke(sessionKey, "") },
+                    size = ButtonDefaults.Regular,
+                    modifier = Modifier.spatialCompactHitTarget(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.controlFill,
+                        contentColor = palette.primaryInk,
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(R.string.spacepro_files_browse_search_clear),
+                        style = spatialMetaStyle(),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        // Search results mode vs Directory listing mode
+        if (findQuery.isNotBlank()) {
+            val findResults = filesState?.findResults.orEmpty()
+            val findRoot = filesState?.findRootPath?.takeIf(String::isNotBlank) ?: currentPath
+            val localDirNames = remember(filesState?.findFallbackLocalOnly, directory?.entries) {
+                if (filesState?.findFallbackLocalOnly == true) {
+                    directory?.entries.orEmpty().filter { it.dir }.mapTo(hashSetOf()) { it.name }
+                } else {
+                    emptySet()
+                }
+            }
+
+            if (filesState?.findLoading == true && findResults.isEmpty()) {
+                WorkbenchEmptyCard(message = stringResource(R.string.spacepro_files_browse_searching))
+                return
+            }
+            val findErr = filesState?.findError
+            if (!findErr.isNullOrBlank()) {
+                WorkbenchEmptyCard(message = findErr)
+                return
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                WorkbenchTag(
+                    label = pluralStringResource(
+                        R.plurals.spacepro_files_browse_search_matches,
+                        findResults.size,
+                        findResults.size,
+                    ),
+                    accent = palette.accent,
+                )
+                if (filesState?.findFallbackLocalOnly == true) {
+                    WorkbenchTag(
+                        label = stringResource(R.string.spacepro_files_browse_search_local_only),
+                        accent = palette.workingText,
+                    )
+                }
+                if (filesState?.findTruncated == true) {
+                    WorkbenchTag(
+                        label = stringResource(R.string.spacepro_files_browse_search_truncated),
+                        accent = palette.workingText,
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
+                contentPadding = PaddingValues(bottom = 112.dp),
+            ) {
+                if (findResults.isEmpty()) {
+                    item(key = "find_empty") {
+                        WorkbenchEmptyCard(message = stringResource(R.string.spacepro_files_browse_search_empty))
+                    }
+                } else {
+                    items(findResults, key = { "find:$it" }) { relPath ->
+                        val isLocalDir = relPath in localDirNames
+                        val resolved = SpatialKnowledgeFilesModel.resolveRelativeFindPath(findRoot, relPath)
+                        SearchFileResultRow(
+                            relativePath = relPath,
+                            isDir = isLocalDir,
+                            enabled = resolved != null,
+                            onClick = {
+                                if (resolved != null) {
+                                    if (isLocalDir) {
+                                        actions?.onBrowseDirectory?.invoke(sessionKey, resolved, false)
+                                    } else {
+                                        actions?.onOpenFilePreview?.invoke(sessionKey, resolved)
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        if (filesState?.dirLoading == true && directory == null) {
+            WorkbenchEmptyCard(message = stringResource(R.string.spacepro_files_browse_loading))
+            return
+        }
+
+        val dirErr = filesState?.dirError
+        if (!dirErr.isNullOrBlank()) {
+            Column(verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy)) {
+                WorkbenchEmptyCard(message = dirErr)
+                Button(
+                    onClick = { actions?.onBrowseDirectory?.invoke(sessionKey, filesState.browsePath, true) },
+                    size = ButtonDefaults.Regular,
+                    modifier = Modifier.spatialCompactHitTarget(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.controlFill,
+                        contentColor = palette.primaryInk,
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(R.string.spacepro_retry),
+                        style = spatialMetaStyle(),
+                        maxLines = 1,
+                    )
+                }
+            }
+            return
+        }
+
+        if (filesState?.browseUnavailable == true || directory == null) {
+            WorkbenchEmptyCard(message = stringResource(R.string.spacepro_files_browse_unavailable))
+            return
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
+            contentPadding = PaddingValues(bottom = 112.dp),
+        ) {
+            if (sortedEntries.isEmpty()) {
+                item(key = "dir_empty") {
+                    WorkbenchEmptyCard(message = stringResource(R.string.spacepro_files_browse_empty))
+                }
+            } else {
+                items(sortedEntries, key = { "entry:${it.name}" }) { entry ->
+                    val resolved = SpatialKnowledgeFilesModel.resolveEntryPath(currentPath, entry.name)
+                    DirectoryEntryRow(
+                        entry = entry,
+                        enabled = !entry.linkBroken && resolved != null,
+                        onClick = {
+                            if (resolved != null && !entry.linkBroken) {
+                                if (entry.dir) {
+                                    actions?.onBrowseDirectory?.invoke(sessionKey, resolved, false)
+                                } else {
+                                    actions?.onOpenFilePreview?.invoke(sessionKey, resolved)
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+
+            if (directory.truncated) {
+                item(key = "dir_truncated") {
+                    Text(
+                        text = stringResource(R.string.spacepro_files_browse_truncated),
+                        style = spatialMetaStyle(),
+                        color = palette.workingText,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BreadcrumbChip(
+    label: String,
+    isLeaf: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = LocalSpatialPalette.current
+    val fill = if (isLeaf) palette.accent.copy(alpha = if (palette.isDark) 0.22f else 0.14f) else palette.controlFill
+    val textColor = if (isLeaf) palette.strongAccentInk else palette.primaryInk
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(SpatialTokens.PillRadius))
+            .background(fill)
+            .spatialControlFocus(SpatialTokens.PillRadius)
+            .spatialHoverEffect()
+            .clickable(enabled = !isLeaf, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = spatialMetaStyle().copy(
+                fontFamily = FontFamily.Monospace,
+                fontWeight = if (isLeaf) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun DirectoryEntryRow(
+    entry: SessionFileEntry,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = LocalSpatialPalette.current
+    val badgeText = when {
+        entry.dir -> stringResource(R.string.spacepro_files_browse_dir_badge)
+        entry.symlink -> stringResource(R.string.spacepro_files_browse_link_badge)
+        else -> {
+            val ext = entry.name.substringAfterLast('.', "").uppercase(Locale.ROOT)
+            if (ext.isNotEmpty() && ext != entry.name.uppercase(Locale.ROOT) && ext.length <= 5) ext else "FILE"
+        }
+    }
+    val badgeColor = when {
+        entry.linkBroken -> palette.dangerAccent
+        entry.dir -> palette.accent
+        entry.symlink -> palette.workingText
+        else -> palette.secondaryInk
+    }
+    val badgeFill = when {
+        entry.dir -> palette.accent.copy(alpha = if (palette.isDark) 0.22f else 0.14f)
+        else -> palette.controlFill
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = SpatialTokens.CompactHitMin)
+            .readingSurface(fill = palette.readingInset)
+            .border(1.dp, palette.subtleBorder, RoundedCornerShape(SpatialTokens.CardRadius))
+            .spatialControlFocus(SpatialTokens.CardRadius)
+            .spatialHoverEffect()
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = badgeText,
+            style = spatialMetaStyle().copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+            color = badgeColor,
+            maxLines = 1,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(badgeFill)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = entry.name,
+                style = spatialBodyStyle().copy(
+                    fontFamily = if (entry.dir) FontFamily.Default else FontFamily.Monospace,
+                    fontWeight = if (entry.dir) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                color = if (entry.linkBroken) palette.dangerAccent else palette.primaryInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (entry.linkBroken) {
+                Text(
+                    text = stringResource(R.string.spacepro_files_browse_broken_link),
+                    style = spatialMetaStyle(),
+                    color = palette.dangerAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else if (entry.symlink && !entry.linkTarget.isNullOrBlank()) {
+                Text(
+                    text = "→ ${entry.linkTarget}",
+                    style = spatialMetaStyle().copy(fontFamily = FontFamily.Monospace),
+                    color = palette.secondaryInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Text(
+            text = if (entry.dir) "›" else SpatialKnowledgeFilesModel.formatFileSize(entry.size),
+            style = spatialMetaStyle().copy(fontFamily = FontFamily.Monospace),
+            color = palette.secondaryInk,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SearchFileResultRow(
+    relativePath: String,
+    isDir: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = LocalSpatialPalette.current
+    val base = relativePath.substringAfterLast('/').substringAfterLast('\\')
+    val parent = relativePath.removeSuffix(base).trimEnd('/', '\\')
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = SpatialTokens.CompactHitMin)
+            .readingSurface(fill = palette.readingInset)
+            .border(1.dp, palette.subtleBorder, RoundedCornerShape(SpatialTokens.CardRadius))
+            .spatialControlFocus(SpatialTokens.CardRadius)
+            .spatialHoverEffect()
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (isDir) {
+            Text(
+                text = stringResource(R.string.spacepro_files_browse_dir_badge),
+                style = spatialMetaStyle().copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+                color = palette.accent,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(palette.accent.copy(alpha = if (palette.isDark) 0.22f else 0.14f))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = base.ifEmpty { relativePath },
+                style = spatialBodyStyle().copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+                color = palette.primaryInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (parent.isNotEmpty()) {
+                Text(
+                    text = parent,
+                    style = spatialMetaStyle().copy(fontFamily = FontFamily.Monospace),
+                    color = palette.secondaryInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpatialFilePreviewPane(
+    sessionKey: SessionKey,
+    previewPath: String,
+    filesState: SpatialSessionFilesState,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalSpatialPalette.current
+    val context = LocalContext.current
+    val confirmHaptic = rememberSpatialConfirmHaptic()
+    val playSound = rememberSpatialAudioFeedback()
+    val content = filesState.previewContent
+    val rawText = content?.text
+    val isMarkdown = remember(previewPath) { SpatialKnowledgeFilesModel.isMarkdownPath(previewPath) }
+    val canCopy = isMarkdown &&
+        !filesState.previewLoading &&
+        !filesState.previewBinary &&
+        !filesState.previewTooLarge &&
+        !rawText.isNullOrEmpty()
+    var copied by remember(sessionKey, previewPath) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1_800L)
+            copied = false
+        }
+    }
+
+    val renderedPreview = remember(previewPath, rawText, filesState.previewBinary) {
+        if (rawText != null && !filesState.previewBinary) {
+            SpatialKnowledgeFilesModel.wrapFilePreviewAsMarkdown(previewPath, rawText)
+        } else {
+            null
+        }
+    }
+    val displayName = content?.name?.takeIf(String::isNotBlank)
+        ?: SpatialKnowledgeFilesModel.pathBasename(previewPath).ifBlank { previewPath }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+        ) {
+            Button(
+                onClick = onBack,
+                size = ButtonDefaults.Regular,
+                modifier = Modifier.spatialCompactHitTarget(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.controlFill,
+                    contentColor = palette.primaryInk,
+                ),
+            ) {
+                Text(
+                    text = stringResource(R.string.spacepro_web_back),
+                    style = spatialMetaStyle(),
+                    maxLines = 1,
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = displayName,
+                    style = spatialSubtitleStyle(),
+                    color = palette.primaryInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = previewPath,
+                    style = spatialMetaStyle().copy(fontFamily = FontFamily.Monospace),
+                    color = palette.secondaryInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (canCopy) {
+                val textToCopy = rawText.orEmpty()
+                Button(
+                    onClick = {
+                        val plain = SpatialKnowledgeFilesModel.formatPreviewCopyText(textToCopy)
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText(displayName, plain))
+                        confirmHaptic()
+                        playSound(SpatialSoundCue.Success)
+                        copied = true
+                    },
+                    size = ButtonDefaults.Regular,
+                    modifier = Modifier.spatialCompactHitTarget(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.controlFill,
+                        contentColor = palette.primaryInk,
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(if (copied) R.string.spacepro_code_copied else R.string.spacepro_code_copy),
+                        style = spatialMetaStyle(),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        if (content != null) {
+            val truncated = content.truncated || renderedPreview?.second == true
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                WorkbenchTag(
+                    label = SpatialKnowledgeFilesModel.formatFileSize(content.size),
+                    accent = palette.secondaryInk,
+                )
+                content.mime?.takeIf(String::isNotBlank)?.let { mime ->
+                    WorkbenchTag(label = mime, accent = palette.accent)
+                }
+                if (truncated) {
+                    WorkbenchTag(
+                        label = stringResource(R.string.spacepro_files_preview_truncated),
+                        accent = palette.workingText,
+                    )
+                }
+            }
+        }
+
+        when {
+            filesState.previewLoading -> {
+                WorkbenchEmptyCard(message = stringResource(R.string.spacepro_files_preview_loading))
+            }
+            filesState.previewTooLarge -> {
+                WorkbenchEmptyCard(message = stringResource(R.string.spacepro_files_preview_too_large))
+            }
+            !filesState.previewError.isNullOrBlank() -> {
+                Column(verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy)) {
+                    WorkbenchEmptyCard(message = filesState.previewError)
+                    Button(
+                        onClick = onRetry,
+                        size = ButtonDefaults.Regular,
+                        modifier = Modifier.spatialCompactHitTarget(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.controlFill,
+                            contentColor = palette.primaryInk,
+                        ),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.spacepro_retry),
+                            style = spatialMetaStyle(),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            filesState.previewBinary -> {
+                WorkbenchEmptyCard(message = stringResource(R.string.spacepro_files_preview_binary))
+            }
+            rawText.isNullOrEmpty() -> {
+                WorkbenchEmptyCard(message = stringResource(R.string.spacepro_files_preview_empty))
+            }
+            renderedPreview != null -> {
+                val (markdownBody, clipped) = renderedPreview
+                val truncated = content.truncated || clipped
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+                    contentPadding = PaddingValues(bottom = 112.dp),
+                ) {
+                    item(key = "preview_body:$previewPath") {
+                        if (isMarkdown) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .readingSurface(fill = palette.readingInset)
+                                    .border(1.dp, palette.subtleBorder, RoundedCornerShape(SpatialTokens.CardRadius))
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+                            ) {
+                                SpatialMarkdownText(markdown = markdownBody)
+                                if (truncated) {
+                                    Text(
+                                        text = stringResource(R.string.spacepro_files_preview_truncated),
+                                        style = spatialMetaStyle(),
+                                        color = palette.workingText,
+                                    )
+                                }
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
+                            ) {
+                                SpatialMarkdownText(markdown = markdownBody)
+                                if (truncated) {
+                                    Text(
+                                        text = stringResource(R.string.spacepro_files_preview_truncated),
+                                        style = spatialMetaStyle(),
+                                        color = palette.workingText,
+                                    )
+                                }
                             }
                         }
                     }

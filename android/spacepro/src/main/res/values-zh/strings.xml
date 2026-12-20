@@ -399,7 +399,7 @@
     <string name="spacepro_remote_screen_key_right">→</string>
     <string name="spacepro_remote_screen_sessions">会话</string>
 
-    <string name="spacepro_subwindow_changes_tab">变更</string>
+    <string name="spacepro_subwindow_changes_tab">文件</string>
     <string name="spacepro_knowledge_kind_projects">项目</string>
     <string name="spacepro_knowledge_kind_people">人物</string>
     <string name="spacepro_knowledge_kind_topics">主题</string>
@@ -469,6 +469,31 @@
     <string name="spacepro_state_collapsed">已收起</string>
     <string name="spacepro_files_diff_unstaged">未暂存</string>
     <string name="spacepro_files_diff_staged">已暂存</string>
+    <string name="spacepro_files_tab_changes">变更</string>
+    <string name="spacepro_files_tab_browse">浏览</string>
+    <string name="spacepro_files_browse_up">上级</string>
+    <string name="spacepro_files_browse_root">根目录</string>
+    <string name="spacepro_files_browse_search_placeholder">搜索当前目录中的文件…</string>
+    <string name="spacepro_files_browse_search_clear">清除</string>
+    <string name="spacepro_files_browse_searching">正在搜索文件…</string>
+    <string name="spacepro_files_browse_search_empty">未找到匹配的文件。</string>
+    <plurals name="spacepro_files_browse_search_matches">
+        <item quantity="other">%1$d 个匹配</item>
+    </plurals>
+    <string name="spacepro_files_browse_search_local_only">仅限当前目录</string>
+    <string name="spacepro_files_browse_search_truncated">文件索引已截断，请细化关键词以缩小范围。</string>
+    <string name="spacepro_files_browse_loading">正在加载目录…</string>
+    <string name="spacepro_files_browse_unavailable">当前会话工作目录不可用。</string>
+    <string name="spacepro_files_browse_empty">当前目录为空。</string>
+    <string name="spacepro_files_browse_truncated">目录项较多，已截断部分结果。</string>
+    <string name="spacepro_files_browse_dir_badge">目录</string>
+    <string name="spacepro_files_browse_link_badge">链接</string>
+    <string name="spacepro_files_browse_broken_link">失效软链接</string>
+    <string name="spacepro_files_preview_loading">正在加载文件预览…</string>
+    <string name="spacepro_files_preview_too_large">文件超过 512 KB 内联预览上限。</string>
+    <string name="spacepro_files_preview_binary">二进制或流式媒体文件暂不支持文本内联预览。</string>
+    <string name="spacepro_files_preview_empty">该文件内容为空。</string>
+    <string name="spacepro_files_preview_truncated">预览内容较长，已截断显示。</string>
     <string name="spacepro_usage_cache_hit_unavailable">缓存命中 —</string>
     <string name="spacepro_usage_agent_historical">早期记录（未分 Agent）</string>
     <string name="spacepro_usage_project_home">主目录</string>

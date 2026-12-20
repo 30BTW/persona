@@ -399,7 +399,7 @@
     <string name="spacepro_remote_screen_key_right">→</string>
     <string name="spacepro_remote_screen_sessions">エージェント</string>
 
-    <string name="spacepro_subwindow_changes_tab">変更</string>
+    <string name="spacepro_subwindow_changes_tab">ファイル</string>
     <string name="spacepro_knowledge_kind_projects">プロジェクト</string>
     <string name="spacepro_knowledge_kind_people">人物</string>
     <string name="spacepro_knowledge_kind_topics">トピック</string>
@@ -469,6 +469,31 @@
     <string name="spacepro_state_collapsed">折りたたみ中</string>
     <string name="spacepro_files_diff_unstaged">未ステージ</string>
     <string name="spacepro_files_diff_staged">ステージ済み</string>
+    <string name="spacepro_files_tab_changes">変更</string>
+    <string name="spacepro_files_tab_browse">閲覧</string>
+    <string name="spacepro_files_browse_up">上へ</string>
+    <string name="spacepro_files_browse_root">ルート</string>
+    <string name="spacepro_files_browse_search_placeholder">フォルダ内のファイルを検索…</string>
+    <string name="spacepro_files_browse_search_clear">クリア</string>
+    <string name="spacepro_files_browse_searching">ファイルを検索中…</string>
+    <string name="spacepro_files_browse_search_empty">一致するファイルが見つかりません。</string>
+    <plurals name="spacepro_files_browse_search_matches">
+        <item quantity="other">%1$d 件一致</item>
+    </plurals>
+    <string name="spacepro_files_browse_search_local_only">現在のフォルダのみ</string>
+    <string name="spacepro_files_browse_search_truncated">検索インデックスが省略されました。キーワードを絞り込んでください。</string>
+    <string name="spacepro_files_browse_loading">フォルダを読み込み中…</string>
+    <string name="spacepro_files_browse_unavailable">このセッションの作業ディレクトリを利用できません。</string>
+    <string name="spacepro_files_browse_empty">このフォルダは空です。</string>
+    <string name="spacepro_files_browse_truncated">フォルダ項目が多いため一部のみ表示しています。</string>
+    <string name="spacepro_files_browse_dir_badge">フォルダ</string>
+    <string name="spacepro_files_browse_link_badge">リンク</string>
+    <string name="spacepro_files_browse_broken_link">リンク切れ</string>
+    <string name="spacepro_files_preview_loading">ファイルプレビューを読み込み中…</string>
+    <string name="spacepro_files_preview_too_large">ファイルが 512 KB のインラインプレビュー上限を超えています。</string>
+    <string name="spacepro_files_preview_binary">バイナリまたはストリームメディアはテキストとしてインライン表示できません。</string>
+    <string name="spacepro_files_preview_empty">このファイルは空です。</string>
+    <string name="spacepro_files_preview_truncated">プレビューが長いため一部を省略して表示しています。</string>
     <string name="spacepro_usage_cache_hit_unavailable">キャッシュヒット —</string>
     <string name="spacepro_usage_agent_historical">以前（未分類）</string>
     <string name="spacepro_usage_project_home">ホームフォルダ</string>

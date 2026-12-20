@@ -417,7 +417,7 @@
     <string name="spacepro_remote_screen_key_right">→</string>
     <string name="spacepro_remote_screen_sessions">Agents</string>
 
-    <string name="spacepro_subwindow_changes_tab">Changes</string>
+    <string name="spacepro_subwindow_changes_tab">Files</string>
     <string name="spacepro_knowledge_kind_projects">Projects</string>
     <string name="spacepro_knowledge_kind_people">People</string>
     <string name="spacepro_knowledge_kind_topics">Topics</string>
@@ -487,6 +487,32 @@
     <string name="spacepro_state_collapsed">Collapsed</string>
     <string name="spacepro_files_diff_unstaged">Unstaged</string>
     <string name="spacepro_files_diff_staged">Staged</string>
+    <string name="spacepro_files_tab_changes">Changes</string>
+    <string name="spacepro_files_tab_browse">Browse</string>
+    <string name="spacepro_files_browse_up">Up</string>
+    <string name="spacepro_files_browse_root">Root</string>
+    <string name="spacepro_files_browse_search_placeholder">Search files in folder…</string>
+    <string name="spacepro_files_browse_search_clear">Clear</string>
+    <string name="spacepro_files_browse_searching">Searching files…</string>
+    <string name="spacepro_files_browse_search_empty">No matching files found.</string>
+    <plurals name="spacepro_files_browse_search_matches">
+        <item quantity="one">%1$d match</item>
+        <item quantity="other">%1$d matches</item>
+    </plurals>
+    <string name="spacepro_files_browse_search_local_only">Current folder only</string>
+    <string name="spacepro_files_browse_search_truncated">Index truncated — refine search to narrow results.</string>
+    <string name="spacepro_files_browse_loading">Loading folder…</string>
+    <string name="spacepro_files_browse_unavailable">Session working directory is unavailable.</string>
+    <string name="spacepro_files_browse_empty">This folder is empty.</string>
+    <string name="spacepro_files_browse_truncated">Showing partial directory listing.</string>
+    <string name="spacepro_files_browse_dir_badge">DIR</string>
+    <string name="spacepro_files_browse_link_badge">LINK</string>
+    <string name="spacepro_files_browse_broken_link">Broken symlink</string>
+    <string name="spacepro_files_preview_loading">Loading file preview…</string>
+    <string name="spacepro_files_preview_too_large">File exceeds the 512 KB inline preview limit.</string>
+    <string name="spacepro_files_preview_binary">Binary or streamed media cannot be rendered as inline text.</string>
+    <string name="spacepro_files_preview_empty">This file is empty.</string>
+    <string name="spacepro_files_preview_truncated">Preview truncated for display.</string>
     <string name="spacepro_usage_cache_hit_unavailable">Cache hit —</string>
     <string name="spacepro_usage_agent_historical">Earlier (unsplit)</string>
     <string name="spacepro_usage_project_home">Home folder</string>

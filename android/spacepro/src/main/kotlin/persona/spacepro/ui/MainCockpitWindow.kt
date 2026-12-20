@@ -972,8 +972,32 @@ private fun CockpitDetail(
         onRefreshSessionReview = { key -> controller.refreshSessionReview(key, expectedHubGen = detailHubGen) },
         onStartSessionReview = { key, req -> controller.startSessionReview(key, req, expectedHubGen = detailHubGen) },
         onCloseSessionReviewPicker = { key -> controller.closeSessionReviewPicker(key, expectedHubGen = detailHubGen) },
-        onRefreshSessionFiles = controller::refreshSessionFiles,
-        onToggleSessionFileDiff = controller::toggleSessionFileDiff,
+        sessionFilesActions = remember(controller, detailHubGen) {
+            SessionFilesActions(
+                onRefreshChanges = { key -> controller.refreshSessionFiles(key, expectedHubGen = detailHubGen) },
+                onToggleDiff = { key, path, staged ->
+                    controller.toggleSessionFileDiff(key, path, staged, expectedHubGen = detailHubGen)
+                },
+                onSelectTab = { key, tab ->
+                    controller.selectSessionFilesTab(key, tab, expectedHubGen = detailHubGen)
+                },
+                onBrowseDirectory = { key, path, force ->
+                    controller.browseSessionDirectory(key, path, forceRefresh = force, expectedHubGen = detailHubGen)
+                },
+                onNavigateUp = { key ->
+                    controller.navigateSessionDirectoryUp(key, expectedHubGen = detailHubGen)
+                },
+                onUpdateFileSearch = { key, query ->
+                    controller.updateSessionFileSearch(key, query, expectedHubGen = detailHubGen)
+                },
+                onOpenFilePreview = { key, path ->
+                    controller.openSessionFilePreview(key, path, expectedHubGen = detailHubGen)
+                },
+                onCloseFilePreview = { key ->
+                    controller.closeSessionFilePreview(key, expectedHubGen = detailHubGen)
+                },
+            )
+        },
         agentLifecycleActions = remember(controller, detailHubGen) {
             AgentLifecycleActions(
                 onTogglePin = { key -> controller.toggleAgentPin(key, expectedHubGen = detailHubGen) },
