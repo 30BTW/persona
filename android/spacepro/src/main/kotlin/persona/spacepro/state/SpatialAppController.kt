@@ -283,6 +283,20 @@ class SpatialAppController(
         },
     )
 
+    private val todosCoordinator: SpatialTodosCoordinator = SpatialTodosCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        activeTasksApiLocked = { runtime.activeTasksApi },
+        onTodosChanged = { hubGen ->
+            if (runtime.isCurrentHubGen(hubGen)) refreshHubParity()
+        },
+    )
+
     private val worktreesCoordinator: SpatialWorktreesCoordinator = SpatialWorktreesCoordinator(
         hubStorageLock = runtime.hubStorageLock,
         state = _state,
@@ -756,6 +770,7 @@ class SpatialAppController(
         knowledgeCoordinator = knowledgeCoordinator,
         extensionsCoordinator = extensionsCoordinator,
         extensionMarketsCoordinator = extensionMarketsCoordinator,
+        todosCoordinator = todosCoordinator,
         sessionGitWriteCoordinator = sessionGitWriteCoordinator,
         savedPromptsCoordinator = savedPromptsCoordinator,
         starredMessagesCoordinator = starredMessagesCoordinator,
@@ -1056,6 +1071,47 @@ class SpatialAppController(
         extensionMarketsCoordinator.dismissUninstallPrompt(expectedHubGen)
     fun confirmExtensionUninstall(cascade: Boolean = false, expectedHubGen: Long? = null) =
         extensionMarketsCoordinator.confirmUninstall(cascade, expectedHubGen)
+
+    // ---- Native Deep Todos Workbench (Wave 35) ----
+
+    fun dismissTodosFeedback(expectedHubGen: Long? = null) =
+        todosCoordinator.dismissFeedback(expectedHubGen)
+    fun updateTodoDetails(todoId: String, title: String, notes: String, expectedHubGen: Long? = null) =
+        todosCoordinator.updateTodoDetails(todoId, title, notes, expectedHubGen)
+    fun setTodoPriority(todoId: String, priority: String, expectedHubGen: Long? = null) =
+        todosCoordinator.setTodoPriority(todoId, priority, expectedHubGen)
+    fun setTodoDueDay(todoId: String, day: java.time.LocalDate, expectedHubGen: Long? = null) =
+        todosCoordinator.setTodoDueDay(todoId, day, expectedHubGen)
+    fun clearTodoDue(todoId: String, expectedHubGen: Long? = null) =
+        todosCoordinator.clearTodoDue(todoId, expectedHubGen)
+    fun setTodoSeen(todoId: String, seen: Boolean, expectedHubGen: Long? = null) =
+        todosCoordinator.setTodoSeen(todoId, seen, expectedHubGen)
+    fun deleteTodo(todoId: String, expectedHubGen: Long? = null) =
+        todosCoordinator.deleteTodo(todoId, expectedHubGen)
+    fun loadMoreDoneTodoHistory(expectedHubGen: Long? = null) =
+        todosCoordinator.loadMoreDoneHistory(expectedHubGen)
+    fun loadTodoDecisions(todoId: String, force: Boolean = false, expectedHubGen: Long? = null) =
+        todosCoordinator.loadTodoDecisions(todoId, force, expectedHubGen)
+    fun addTodoDecision(
+        todoId: String,
+        question: String,
+        choice: String,
+        reason: String = "",
+        supersedesId: String = "",
+        expectedHubGen: Long? = null,
+    ) = todosCoordinator.addTodoDecision(todoId, question, choice, reason, supersedesId, expectedHubGen)
+    fun setTodoBatchQueueOpen(open: Boolean, expectedHubGen: Long? = null) =
+        todosCoordinator.setBatchQueueOpen(open, expectedHubGen)
+    fun stageTodoBatchDecisionOption(roundKey: String, option: String?, expectedHubGen: Long? = null) =
+        todosCoordinator.stageBatchDecisionOption(roundKey, option, expectedHubGen)
+    fun stageTodoBatchDecisionReply(roundKey: String, reply: String, expectedHubGen: Long? = null) =
+        todosCoordinator.stageBatchDecisionReply(roundKey, reply, expectedHubGen)
+    fun submitStagedTodoBatchDecisions(expectedHubGen: Long? = null) =
+        todosCoordinator.submitStagedBatchDecisions(expectedHubGen)
+    fun checkTaskWatch(todoId: String, parkAt: String, expectedHubGen: Long? = null) =
+        todosCoordinator.checkTaskWatch(todoId, parkAt, expectedHubGen)
+    fun stopTaskWatch(todoId: String, parkAt: String, expectedHubGen: Long? = null) =
+        todosCoordinator.stopTaskWatch(todoId, parkAt, expectedHubGen)
     fun refreshSessionFiles(sessionKey: SessionKey, expectedHubGen: Long? = null) =
         knowledgeAndFilesCoordinator.refreshSessionFiles(sessionKey, expectedHubGen)
     fun toggleSessionFileDiff(sessionKey: SessionKey, path: String, staged: Boolean, expectedHubGen: Long? = null) =

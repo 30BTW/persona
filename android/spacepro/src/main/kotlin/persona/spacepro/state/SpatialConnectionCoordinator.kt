@@ -98,6 +98,7 @@ internal class SpatialConnectionCoordinator(
     private val knowledgeCoordinator: SpatialKnowledgeCoordinator? = null,
     private val extensionsCoordinator: SpatialExtensionsCoordinator? = null,
     private val extensionMarketsCoordinator: SpatialExtensionMarketsCoordinator? = null,
+    private val todosCoordinator: SpatialTodosCoordinator? = null,
     private val sessionGitWriteCoordinator: SpatialSessionGitWriteCoordinator? = null,
     private val savedPromptsCoordinator: SpatialSavedPromptsCoordinator,
     private val starredMessagesCoordinator: SpatialStarredMessagesCoordinator,
@@ -514,19 +515,79 @@ internal class SpatialConnectionCoordinator(
                 Todo(
                     id = "demo-todo-1",
                     title = localizedContext.getString(R.string.spacepro_demo_todo_review_pr),
+                    notes = localizedContext.getString(R.string.spacepro_demo_todo_review_pr_notes),
                     dueDate = demoToday.toString(),
                     priority = "high",
                     stage = "review",
+                    ask = persona.core.contracts.TodoAsk(
+                        outcome = "decide",
+                        askedAt = demoNow.minusSeconds(1_800L).toString(),
+                        question = localizedContext.getString(R.string.spacepro_demo_todo_review_pr_ask),
+                        options = listOf(
+                            persona.core.contracts.generated.TodoDecisionOption(
+                                label = localizedContext.getString(R.string.spacepro_demo_todo_opt_approve_merge),
+                            ),
+                            persona.core.contracts.generated.TodoDecisionOption(
+                                label = localizedContext.getString(R.string.spacepro_demo_todo_opt_request_bench),
+                            ),
+                        ),
+                    ),
                     createdAt = demoNow.minusSeconds(3_600L).toString(),
                     updatedAt = demoNow.minusSeconds(1_200L).toString(),
                 ),
                 Todo(
                     id = "demo-todo-2",
                     title = localizedContext.getString(R.string.spacepro_demo_todo_verify_build),
+                    notes = localizedContext.getString(R.string.spacepro_demo_todo_verify_build_notes),
                     dueDate = demoToday.plusDays(1).toString(),
                     stage = "verify",
+                    ask = persona.core.contracts.TodoAsk(
+                        outcome = "decide",
+                        askedAt = demoNow.minusSeconds(2_400L).toString(),
+                        question = localizedContext.getString(R.string.spacepro_demo_todo_verify_build_ask),
+                        options = listOf(
+                            persona.core.contracts.generated.TodoDecisionOption(
+                                label = localizedContext.getString(R.string.spacepro_demo_todo_opt_ship_beta),
+                            ),
+                            persona.core.contracts.generated.TodoDecisionOption(
+                                label = localizedContext.getString(R.string.spacepro_demo_todo_opt_hold_ci),
+                            ),
+                        ),
+                    ),
                     createdAt = demoNow.minusSeconds(7_200L).toString(),
                     updatedAt = demoNow.minusSeconds(3_600L).toString(),
+                ),
+                Todo(
+                    id = "demo-todo-4",
+                    title = localizedContext.getString(R.string.spacepro_demo_todo_watch_release),
+                    notes = localizedContext.getString(R.string.spacepro_demo_todo_watch_release_notes),
+                    dueDate = demoToday.plusDays(2).toString(),
+                    priority = "low",
+                    wait = persona.core.contracts.generated.TodoWait(
+                        kind = persona.core.contracts.generated.TodoWaitKind.ExternalEvent,
+                        waitingOn = "release-ci",
+                        reason = localizedContext.getString(R.string.spacepro_demo_todo_watch_release_reason),
+                        watch = persona.core.contracts.generated.TodoWaitWatch(
+                            parkAt = demoNow.minusSeconds(900L).toString(),
+                            machine = "mac-studio",
+                            command = "gh run watch --exit-status",
+                            intervalS = 300,
+                            timeoutS = 60,
+                            trigger = persona.core.contracts.generated.TodoWaitWatchTrigger.ExitCode,
+                            exitCode = 0,
+                            risk = persona.core.contracts.generated.TodoWaitWatchRisk.Low,
+                            observation = persona.core.contracts.generated.TodoWaitWatchObservation(
+                                checkedAt = demoNow.minusSeconds(300L).toString(),
+                                result = persona.core.contracts.generated.TodoWaitWatchResult(
+                                    exitCode = 1,
+                                    summary = "2/3 workflows green",
+                                ),
+                                hit = false,
+                            ),
+                        ),
+                    ),
+                    createdAt = demoNow.minusSeconds(5_400L).toString(),
+                    updatedAt = demoNow.minusSeconds(600L).toString(),
                 ),
                 Todo(
                     id = "demo-todo-3",
@@ -617,6 +678,9 @@ internal class SpatialConnectionCoordinator(
                         hubParity = HubParitySnapshot(
                             inboxItems = demoInbox,
                             todos = demoTodos,
+                            todoClosedCursors = listOf(
+                                persona.core.contracts.api.TodoHistoryCursor(manager = null, cursor = "demo-page-1"),
+                            ),
                             tokenUsage = SpatialParityCodecs.demoTokenUsage(demoToday),
                             extensions = SpatialParityCodecs.demoExtensions(localizedContext),
                             extensionsCanInstall = true,
@@ -1508,6 +1572,7 @@ internal class SpatialConnectionCoordinator(
         knowledgeCoordinator?.clearLocked()
         extensionsCoordinator?.clearLocked()
         extensionMarketsCoordinator?.clearLocked()
+        todosCoordinator?.clearLocked()
         sessionGitWriteCoordinator?.clearLocked()
         savedPromptsCoordinator.clearLocked()
         starredMessagesCoordinator.clearLocked()
@@ -1563,6 +1628,7 @@ internal class SpatialConnectionCoordinator(
                 knowledge = SpatialKnowledgeState(),
                 extensions = SpatialExtensionsState(),
                 extensionMarkets = SpatialExtensionMarketsState(),
+                todosWorkbench = SpatialTodosWorkbenchState(),
                 sessionFilesBySession = emptyMap(),
                 resolvingInteractionIds = emptySet(),
                 interactionAckResetGenerations = emptyMap(),

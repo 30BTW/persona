@@ -319,6 +319,34 @@ private fun CockpitContent(
             onConfirmUninstall = { cascade -> controller.confirmExtensionUninstall(cascade, expectedHubGen = hubGen) },
         )
     }
+    val todosDeepCallbacks = remember(controller, hubGen) {
+        TodosDeepCallbacks(
+            onDismissFeedback = { controller.dismissTodosFeedback(expectedHubGen = hubGen) },
+            onUpdateDetails = { id, title, notes ->
+                controller.updateTodoDetails(id, title, notes, expectedHubGen = hubGen)
+            },
+            onSetPriority = { id, priority ->
+                controller.setTodoPriority(id, priority, expectedHubGen = hubGen)
+            },
+            onSetDueDay = { id, day ->
+                controller.setTodoDueDay(id, day, expectedHubGen = hubGen)
+            },
+            onClearDue = { id -> controller.clearTodoDue(id, expectedHubGen = hubGen) },
+            onSetSeen = { id, seen -> controller.setTodoSeen(id, seen, expectedHubGen = hubGen) },
+            onDeleteTodo = { id -> controller.deleteTodo(id, expectedHubGen = hubGen) },
+            onLoadMoreHistory = { controller.loadMoreDoneTodoHistory(expectedHubGen = hubGen) },
+            onLoadDecisions = { id, force -> controller.loadTodoDecisions(id, force, expectedHubGen = hubGen) },
+            onAddDecision = { id, q, c, r, sup ->
+                controller.addTodoDecision(id, q, c, r, sup, expectedHubGen = hubGen)
+            },
+            onSetBatchQueueOpen = { open -> controller.setTodoBatchQueueOpen(open, expectedHubGen = hubGen) },
+            onStageBatchOption = { key, opt -> controller.stageTodoBatchDecisionOption(key, opt, expectedHubGen = hubGen) },
+            onStageBatchReply = { key, reply -> controller.stageTodoBatchDecisionReply(key, reply, expectedHubGen = hubGen) },
+            onSubmitBatch = { controller.submitStagedTodoBatchDecisions(expectedHubGen = hubGen) },
+            onCheckWatch = { id, parkAt -> controller.checkTaskWatch(id, parkAt, expectedHubGen = hubGen) },
+            onStopWatch = { id, parkAt -> controller.stopTaskWatch(id, parkAt, expectedHubGen = hubGen) },
+        )
+    }
     val terminalPaneCallbacks = remember(controller, hubGen) {
         TerminalPaneCallbacks(
             onRefreshPanes = { machineId -> controller.refreshMachineTerminalPanes(machineId, expectedHubGen = hubGen) },
@@ -775,6 +803,7 @@ private fun CockpitContent(
                                         knowledgeCallbacks = knowledgeCallbacks,
                                         extensionsCallbacks = extensionsCallbacks,
                                         extensionMarketsCallbacks = extensionMarketsCallbacks,
+                                        todosDeepCallbacks = todosDeepCallbacks,
                                         onLoadMachineHistory = { machineId, range, hubGen ->
                                             controller.loadMachineMetricsHistory(machineId, range, hubGen)
                                         },

@@ -14,8 +14,11 @@ import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.SessionReviewStateResponse
 import persona.core.contracts.Todo
+import persona.core.contracts.TodoDecision
+import persona.core.contracts.TodoDecisionBatchResult
 import persona.core.contracts.TodoState
 import persona.core.contracts.api.AgentWorkspace
+import persona.core.contracts.api.TodoHistoryCursor
 import persona.core.contracts.api.ComputerOs
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.ExtensionCatalog
@@ -390,6 +393,7 @@ data class TokenUsageSummary(
 data class HubParitySnapshot(
     val inboxItems: List<InboxItemSummary> = emptyList(),
     val todos: List<Todo> = emptyList(),
+    val todoClosedCursors: List<TodoHistoryCursor> = emptyList(),
     val directions: List<DirectionSummary> = emptyList(),
     val tokenUsage: TokenUsageSummary = TokenUsageSummary(),
     val extensions: List<HubExtension> = emptyList(),
@@ -751,6 +755,68 @@ data class SpatialExtensionMarketsState(
     val feedback: SpatialMarketFeedback? = null,
 )
 
+/** Structured outcome notices for Wave 35 Deep Todos Workbench. */
+enum class SpatialTodoNoticeKind {
+    Saved,
+    PriorityUpdated,
+    DueUpdated,
+    DueCleared,
+    SeenUpdated,
+    Deleted,
+    HistoryLoaded,
+    HistoryUpToDate,
+    DecisionRecorded,
+    BatchSubmitted,
+    BatchPartial,
+    WatchChecked,
+    WatchStopped,
+    Unsupported,
+}
+
+data class SpatialTodoFeedback(
+    val noticeKind: SpatialTodoNoticeKind? = null,
+    val detail: String? = null,
+    val count: Int = 0,
+    val failedCount: Int = 0,
+    val isError: Boolean = false,
+)
+
+/** Per-to-do decision log state (`GET /api/v1/todos/{id}/decisions?all=1`). */
+data class SpatialTodoDecisionsEntry(
+    val loading: Boolean = false,
+    val loaded: Boolean = false,
+    val supported: Boolean = true,
+    val items: List<TodoDecision> = emptyList(),
+    val error: String? = null,
+    val adding: Boolean = false,
+    val saveEpoch: Long = 0L,
+)
+
+/** Staged explicit option or custom reply for one round in the Batch Pending Decisions queue. */
+data class SpatialBatchDecisionDraft(
+    val option: String? = null,
+    val reply: String? = null,
+) {
+    val isReady: Boolean get() = !option.isNullOrBlank() || !reply.isNullOrBlank()
+}
+
+/** State for Wave 35 Deep Todos Workbench (edit, priority, due, seen, delete, Done history, decisions, batch queue & watch controls). */
+data class SpatialTodosWorkbenchState(
+    val mutatingTodoIds: Set<String> = emptySet(),
+    val editSaveEpoch: Long = 0L,
+    val historyTodos: List<Todo> = emptyList(),
+    /** Client-side paging progress per manager key (`""` for default manager); `null` value means exhausted. */
+    val historyCursorProgress: Map<String, TodoHistoryCursor?> = emptyMap(),
+    val historyLoading: Boolean = false,
+    val historyError: String? = null,
+    val decisionsByTodoId: Map<String, SpatialTodoDecisionsEntry> = emptyMap(),
+    val batchQueueOpen: Boolean = false,
+    val batchDraftsByRoundKey: Map<String, SpatialBatchDecisionDraft> = emptyMap(),
+    val submittingBatch: Boolean = false,
+    val batchResultsByRoundKey: Map<String, TodoDecisionBatchResult> = emptyMap(),
+    val feedback: SpatialTodoFeedback? = null,
+)
+
 enum class SpatialSessionFilesTab { Changes, Browse }
 
 enum class SpatialGitWriteNoticeKind {
@@ -1034,6 +1100,7 @@ data class SpatialUiState(
     val knowledge: SpatialKnowledgeState = SpatialKnowledgeState(),
     val extensions: SpatialExtensionsState = SpatialExtensionsState(),
     val extensionMarkets: SpatialExtensionMarketsState = SpatialExtensionMarketsState(),
+    val todosWorkbench: SpatialTodosWorkbenchState = SpatialTodosWorkbenchState(),
     val sessionFilesBySession: Map<SessionKey, SpatialSessionFilesState> = emptyMap(),
     val secondOpinions: Map<String, SpatialSecondOpinionState> = emptyMap(),
     val savedPrompts: SpatialSavedPromptsState = SpatialSavedPromptsState(),
