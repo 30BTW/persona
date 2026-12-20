@@ -51,7 +51,7 @@ import { NO_LINK, RESTARTING_MS, type ConnLink } from "./connection";
 import { unreachable } from "./shell";
 import { setOfflineProbe } from "./feedback";
 import { isExternalDirection, readDirectionTree } from "./direction-names";
-import { heldChatCount, rowBelongsToAssistant, unlistedConversations } from "./conversation-origins";
+import { heldChatCount, rowBelongsToAssistant, unlistedConversations } from "./conversation-origin-reads";
 import { directionTreeAwaitsHello } from "./direction-tree";
 import { configureMessageFeedback, resetMessageFeedback } from "./message-send";
 import { afterEvent, afterHello, graceUntil, isResumed, NO_CURSOR, refusedDelay, RESTART_FAST_MS, retryDelay, shownConn, wsQuery, type Drop, type EventCursor } from "./reconnect";

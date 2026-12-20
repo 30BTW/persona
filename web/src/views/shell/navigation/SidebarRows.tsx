@@ -37,7 +37,7 @@ import { ultracodeMarkShown } from "../../../lib/ultracode-reads";
 import { Rolling } from "../../../ui/Rolling";
 import { BrandMark } from "../../../ui/BrandMark";
 import { OriginMark } from "../../../ui/ChannelMark";
-import { autoOrigin, type TaskChatFallback } from "../../../lib/conversation-origins";
+import { autoOrigin, type TaskChatFallback } from "../../../lib/conversation-origin-reads";
 import { InfoTip } from "../../../ui/InfoTip";
 import { Icon, type IconName } from "../../../ui/icons";
 import { UltraMark } from "../../chat/Ultracode";
