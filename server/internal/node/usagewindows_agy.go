@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/nwverse/persona/server/internal/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/agentexec/agy/profile"
 	"github.com/nwverse/persona/server/internal/agentexec/agy/quota"
 	"github.com/nwverse/persona/server/internal/agentexec/agy/usagedir"
 	"github.com/nwverse/persona/server/internal/agentexec/usagequota"
@@ -240,21 +241,19 @@ func (n *Node) probeAgyProfileUsage(ctx context.Context, launcher agyUsageLaunch
 	if err != nil {
 		return empty
 	}
-	launcher.path, launcher.profileEnv = n.builtinAgyExecutable(), env
-	launcher.gemini = filepath.Join(env["HOME"], ".gemini")
+	launcher.path, launcher.profileEnv, launcher.gemini = n.builtinAgyExecutable(), env, filepath.Join(env["HOME"], ".gemini")
 	if launcher.path == "" {
 		return empty
 	}
-	before, signedIn, err := readAgyProfileSignIn(n.home, launcher.profileID)
+	before, email, signedIn, err := profile.ReadSignInAccount(n.home, launcher.profileID)
 	if err != nil || !signedIn {
 		return empty
 	}
 	account, result := agyUsageCLIProbe(ctx, launcher)
-	after, _, err := readAgyProfileSignIn(n.home, launcher.profileID)
-	if !result.read || err != nil || before != after {
+	if after, _, _, err := profile.ReadSignInAccount(n.home, launcher.profileID); !result.read || err != nil || before != after {
 		return empty
 	}
-	account.AccountKey = agy.SignInDigest(before)
+	account.AccountKey, account.AccountLabel = profile.UsageAccount(before, email)
 	return account
 }
 
