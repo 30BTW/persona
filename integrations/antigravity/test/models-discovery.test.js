@@ -642,11 +642,13 @@ test('failed discovery does not trigger recycleForModel worker replacement', { t
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const fake = join(dir, 'agy.mjs')
   const pids = join(dir, 'pids')
+  const modelCalls = join(dir, 'model-calls')
   writeFileSync(fake, `
     import { appendFileSync } from 'node:fs'
     import { createInterface } from 'node:readline'
     const args = process.argv.slice(2)
     if (args[0] === 'models') {
+      appendFileSync(${JSON.stringify(modelCalls)}, '1\\n')
       console.error('Error: Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location.')
       process.exit(1)
     }
@@ -698,14 +700,27 @@ test('failed discovery does not trigger recycleForModel worker replacement', { t
   t.after(async () => { await runtime.stop(); peer.close() })
   runtime.start()
   await hello
+  await assert.rejects(peer.call('launchers.models', {}), /Eligibility check failed/)
+  const callsBeforeBusy = readFileSync(modelCalls, 'utf8').trim().split('\n').length
   const other = mkdtempSync(join(tmpdir(), 'agy-recycle-other-'))
   t.after(() => rmSync(other, { recursive: true, force: true }))
-  const acp = runtime._debugAcp()
-  acp.permissionRequests = 1
-  t.after(() => { acp.permissionRequests = 0 })
+  // Keep the idle default worker holding a permission request (separate from the cwd: other worker)
+  // so target acpBusy(target, 1) stays false while global turnsBusy() is true.
+  const idleDefault = runtime._debugAcp()
+  idleDefault.permissionRequests = 1
+  t.after(() => { idleDefault.permissionRequests = 0 })
   await assert.rejects(peer.call('session.start', { cwd: other, model: 'gemini-4-neon-xhigh' }), /Unknown model ID/)
   const spawned = readFileSync(pids, 'utf8').trim().split('\n')
-  assert.equal(spawned.length, 1, 'fallback must not cause recycleForModel to replace the ACP worker')
+  assert.equal(spawned.length, 1, 'deferred ACP-only catalog must not trigger recycleForModel replacement')
+  const callsAfterBusy = existsSync(modelCalls) ? readFileSync(modelCalls, 'utf8').trim().split('\n').length : 0
+  assert.equal(callsAfterBusy, callsBeforeBusy, 'strict discovery must defer agy models while turnsBusy() is true')
+
+  // Even once global turnsBusy() clears, strict discovery refuses ACP fallback and does not replace the worker.
+  idleDefault.permissionRequests = 0
+  await assert.rejects(peer.call('session.start', { cwd: other, model: 'gemini-4-neon-xhigh' }), /Unknown model ID/)
+  assert.equal(readFileSync(pids, 'utf8').trim().split('\n').length, 1, 'strict discovery fallback failure must not replace the ACP worker')
+  const callsAfterIdle = existsSync(modelCalls) ? readFileSync(modelCalls, 'utf8').trim().split('\n').length : 0
+  assert.ok(callsAfterIdle > callsAfterBusy, 'idle strict discovery must run agy models once turnsBusy() clears')
 })
 
 test('ACP-only replacement catalog never reuses prior CLI timestamp after sign-out or concurrent proxy check', { timeout: 5000 }, async (t) => {
