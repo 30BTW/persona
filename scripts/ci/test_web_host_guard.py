@@ -976,27 +976,6 @@ export function TaskOutcomesProbe({{ p, setFilter }}) {{
         new, _ = guard.page_entries(files, self.parse, owners, catalog, projection_facts=facts)
         self.assertTrue(guard.violations(old, new))
 
-    def test_projection_credit_takes_an_approved_default_only_when_both_sides_declare_it(self):
-        catalog = slots.local()
-        owners = guard.discovery.Ownership("")
-        button = ('<button type="button" data-ui-placement={TASK_OUTCOMES_FILTERS} '
-                  'onClick={() => setFilter("all")}>All</button>')
-        for binding, default, approved, credited in (
-            ("pinned", "pinned", "pinned", True),
-            ("pinned", "pinned", None, False),     # not in the approved-defaults table
-            ("pinned", "more", "pinned", False),   # the Go catalog declares another value
-            ("hidden", "pinned", "pinned", False),  # the typed binding disagrees
-            ("more", "more", "pinned", False),     # both agree, but not on the approved value
-        ):
-            with self.subTest(binding=binding, default=default, approved=approved):
-                facts = {self.PROJECTION_ENTRY: {"hidden": default == "hidden", "default": default, "approved": approved,
-                                                 "hosts": frozenset({self.PROJECTION_HOST}),
-                                                 "region": "core/usage.task-outcomes"}}
-                files = self._projection_files(button, binding_default=binding)
-                old, _ = guard.page_entries({}, self.parse, owners, catalog, projection_facts=facts)
-                new, _ = guard.page_entries(files, self.parse, owners, catalog, projection_facts=facts)
-                self.assertEqual(not guard.violations(old, new), credited)
-
     def test_projection_credit_takes_a_trusted_parent_gate_default_when_both_sides_declare_it(self):
         catalog = slots.local()
         owners = guard.discovery.Ownership("")
@@ -1012,7 +991,7 @@ export function TaskOutcomesProbe({{ p, setFilter }}) {{
         ):
             with self.subTest(binding=binding, default=default, gate=gate):
                 facts = {self.PROJECTION_ENTRY: {"hidden": default == "hidden", "default": default,
-                                                 "approved": None, "gate": gate,
+                                                 "gate": gate,
                                                  "hosts": frozenset({self.PROJECTION_HOST}),
                                                  "region": "core/usage.task-outcomes"}}
                 files = self._projection_files(button, binding_default=binding)
@@ -1025,7 +1004,7 @@ export function TaskOutcomesProbe({{ p, setFilter }}) {{
         owners = guard.discovery.Ownership("")
         button = ('<button type="button" data-ui-placement={TASK_OUTCOMES_FILTERS} '
                   'onClick={() => setFilter("all")}>All</button>')
-        # A budget-covered pinned entry is credited exactly like an approved/gated one; an uncovered pinned fact is not.
+        # A budget-covered pinned entry is credited exactly like a gated one; an uncovered pinned fact is not.
         for binding, default, budget, credited in (
             ("pinned", "pinned", True, True),
             ("pinned", "pinned", False, False),       # no trusted-base budget covers it
@@ -1034,7 +1013,7 @@ export function TaskOutcomesProbe({{ p, setFilter }}) {{
         ):
             with self.subTest(binding=binding, default=default, budget=budget):
                 facts = {self.PROJECTION_ENTRY: {"hidden": default == "hidden", "default": default,
-                                                 "approved": None, "gate": None, "budget": budget,
+                                                 "gate": None, "budget": budget,
                                                  "hosts": frozenset({self.PROJECTION_HOST}),
                                                  "region": "core/usage.task-outcomes"}}
                 files = self._projection_files(button, binding_default=binding)
@@ -1055,7 +1034,7 @@ export function TaskOutcomesProbe({{ p, setFilter }}) {{
 } as const;'''
         go = {("core/usage.task-outcomes", "core/usage.task-outcomes.filters"): Default(True, "pinned")}
         budget_entries = frozenset({("core/usage.task-outcomes", "core/usage.task-outcomes.filters")})
-        facts = guard.projection_facts(registry, go, None, None, budget_entries)
+        facts = guard.projection_facts(registry, go, budget_entries=budget_entries)
         self.assertTrue(facts[self.PROJECTION_ENTRY]["budget"])
         self.assertEqual(facts[self.PROJECTION_ENTRY]["default"], "pinned")
         # Without the covered-pair set the fact carries no budget credit.
@@ -1092,7 +1071,7 @@ export function TaskOutcomesProbe({{ p, setFilter }}) {{
         evaluation = gates.Evaluation(
             frozenset({"core/usage.task-outcomes"}), frozenset(), [], [],
             {("core/usage.task-outcomes", ""): "feature:gate_lab"})
-        facts = guard.projection_facts(registry, go, None, evaluation)
+        facts = guard.projection_facts(registry, go, gated=evaluation)
         self.assertEqual(facts[self.PROJECTION_ENTRY]["gate"], "feature:gate_lab")
         self.assertEqual(facts[self.PROJECTION_ENTRY]["default"], "pinned")
         # A graduating evaluation withholds the gate label even though the binding still exists.
@@ -1100,7 +1079,7 @@ export function TaskOutcomesProbe({{ p, setFilter }}) {{
             frozenset(), frozenset(), [],
             [gates.Graduation(binding, "feature gate_lab graduated")],
             {("core/usage.task-outcomes", ""): "feature:gate_lab"})
-        facts = guard.projection_facts(registry, go, None, graduating)
+        facts = guard.projection_facts(registry, go, gated=graduating)
         self.assertIsNone(facts[self.PROJECTION_ENTRY]["gate"])
         # An on/unknown gate resolves to no gate label (and a problem) through evaluate(): fail closed.
         on_binding = gates.Binding("core/usage.task-outcomes", None, gates.Gate("feature", "gate_on"))
@@ -1108,7 +1087,7 @@ export function TaskOutcomesProbe({{ p, setFilter }}) {{
                                       frozenset(), frozenset())
         self.assertTrue(on_evaluation.problems)
         self.assertNotIn("core/usage.task-outcomes", on_evaluation.regions)
-        facts = guard.projection_facts(registry, go, None, on_evaluation)
+        facts = guard.projection_facts(registry, go, gated=on_evaluation)
         self.assertIsNone(facts[self.PROJECTION_ENTRY]["gate"])
 
     def test_two_credentialed_entries_cannot_offset_eight_raw_controls(self):
@@ -1366,22 +1345,15 @@ export function TypeSelect({ types, value, onChange }) {
         self.assertEqual(facts["core/usage.task-outcomes.filters"]["hidden"], True)
         self.assertIn("web/src/views/assistant/TokenUsagePage.tsx",
                       facts["core/usage.task-outcomes.filters"]["hosts"])
-        self.assertIsNone(facts["core/usage.task-outcomes.filters"]["approved"])
-        # An approval counts for an entry only when every Web scope it names agrees on one value.
-        from ui_governance.approvals import Approval
+        self.assertNotIn("approved", facts["core/usage.task-outcomes.filters"])
+        # A pinned default the trusted budget covers is labeled budget-covered; the fact map has no approval channel.
         from ui_governance.parity import Key
-        region, filters, detail = ("core/usage.task-outcomes", "core/usage.task-outcomes.filters",
-                                   "core/usage.task-outcomes.open-detail")
-        approved = {Key(region, filters, "web", "compact"): Approval("pinned", "#1", "2026-12-20"),
-                    Key(region, filters, "web", "regular"): Approval("pinned", "#1", "2026-12-20"),
-                    Key(region, detail, "web", "compact"): Approval("pinned", "#1", "2026-12-20"),
-                    Key(region, detail, "web", "regular"): Approval("more", "#1", "2026-12-20"),
-                    Key(region, detail, "ios", "compact"): Approval("pinned", "#1", "2026-12-20")}
+        region, filters = ("core/usage.task-outcomes", "core/usage.task-outcomes.filters")
         go[(region, filters)] = Default(True, "pinned")
-        facts = guard.projection_facts(registry, go, approved)
-        self.assertEqual((facts[filters]["hidden"], facts[filters]["default"], facts[filters]["approved"]),
-                         (False, "pinned", "pinned"))
-        self.assertIsNone(facts[detail]["approved"])
+        budget_entries = frozenset({(region, filters)})
+        facts = guard.projection_facts(registry, go, None, budget_entries)
+        self.assertEqual((facts[filters]["hidden"], facts[filters]["default"], facts[filters]["budget"]),
+                         (False, "pinned", True))
 
     def test_declared_script_owners_have_live_actions(self):
         from test_ui_binding_anchors import NON_SURFACE_BINDING_ANCHORS, binding_anchor_is_live

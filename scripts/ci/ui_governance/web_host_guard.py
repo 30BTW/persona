@@ -24,7 +24,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import ui_placement_parity as parity
-from ui_governance import approvals, budgets, discovery, gates, slots
+from ui_governance import budgets, discovery, gates, slots
 from ui_governance.slots import web_paths as web_graph_paths
 from ui_governance.lexical import source_without_comments
 
@@ -609,9 +609,7 @@ def projection_credit(item, path, module, summaries, parse, locate, read, facts)
     maps the exact projection field the control's positive gate reads from the same
     entry constant; the project function is imported from that same binding; and the
     trusted facts (Go catalog + Web registry) confirm the entry is hidden and the host
-    is an approved consumer. An entry in the trusted approved-defaults table
-    (approvals.py) may start at its approved value instead of hidden, when the Go
-    catalog and the typed binding both declare that value. An entry covered by a
+    is a recognized consumer. An entry covered by a
     trusted-base region pinned budget (budgets.py) may start at its pinned value on the
     same terms. An entry covered by a parent gate proven off by default in the trusted
     base (gates.py) may likewise start
@@ -648,8 +646,6 @@ def projection_credit(item, path, module, summaries, parse, locate, read, facts)
         return None
     if fact.get("hidden"):
         expected = "hidden"
-    elif fact.get("approved") and fact.get("approved") == fact.get("default"):
-        expected = fact["approved"]
     elif fact.get("gate") and fact.get("default") in ("more", "pinned"):
         # The parent gate is proven default-off by the trusted base; the catalog value it declares is the expected one.
         expected = fact["default"]
@@ -666,7 +662,7 @@ def projection_credit(item, path, module, summaries, parse, locate, read, facts)
     if not declared:
         return None
     entry_decl = next(e for e in declared["entries"] if e["const"] == const_name)
-    # The typed binding and the trusted Go/registry facts must both say hidden (or the approved value).
+    # The typed binding and the trusted Go/registry facts must both say hidden or the objectively authorized value.
     if entry_decl.get("defaultVisibility") != expected:
         return None
     gate = ref.get("gate") or {}
@@ -684,12 +680,10 @@ def projection_credit(item, path, module, summaries, parse, locate, read, facts)
     return entry_id
 
 
-def projection_facts(registry_text, go_defaults, approved=None, gated=None, budget_entries=None):
-    """Build entry -> {hidden, default, approved, gate, budget, hosts, region} from the Web registry and trusted Go defaults.
+def projection_facts(registry_text, go_defaults, gated=None, budget_entries=None):
+    """Build entry -> {hidden, default, gate, budget, hosts, region} from the Web registry and trusted Go defaults.
 
-    ``go_defaults`` maps ``(region, entry)`` to a parity ``Default``. ``approved`` is the
-    trusted approved-defaults table ({Key: approvals.Approval}); an entry's ``approved``
-    value is set only when every Web scope it names agrees on one value. ``gated`` is a
+    ``go_defaults`` maps ``(region, entry)`` to a parity ``Default``. ``gated`` is a
     ``gates.Evaluation`` whose trusted-off region/entry bindings authorize the declared
     non-hidden default. ``budget_entries`` is the frozenset of ``(region, entry)`` pairs
     that ``budgets.covered_entries`` proves the trusted-base pinned budget covers. Hosts are the
@@ -725,10 +719,6 @@ def projection_facts(registry_text, go_defaults, approved=None, gated=None, budg
         # A malformed registry is already reported by the parity registry check; the
         # correspondence check simply grants no credit.
         return facts
-    approved_web = {}
-    for key, approval in (approved or {}).items():
-        if key.host == "web":
-            approved_web.setdefault((key.region, key.entry_id), set()).add(approval.default)
     # A gate that graduates in this same change must not keep crediting its non-hidden controls; the graduation gate
     # in changed_ratchets reports the exposure, and the host guard withholds the projection credit too.
     graduating_pairs = set()
@@ -736,7 +726,6 @@ def projection_facts(registry_text, go_defaults, approved=None, gated=None, budg
         graduating_pairs.add(event.binding.pair)
     for region, entry_id in parity.web_registry(registry, set()):
         default = go_defaults.get((region, entry_id))
-        values = approved_web.get((region, entry_id), set())
         gate_name = None
         if gated is not None:
             name = gated.gate_name(region, entry_id) or gated.gate_name(region, None)
@@ -746,7 +735,6 @@ def projection_facts(registry_text, go_defaults, approved=None, gated=None, budg
         facts[entry_id] = {
             "hidden": bool(default is not None and default.default_visibility == "hidden"),
             "default": default.default_visibility if default is not None else None,
-            "approved": next(iter(values)) if len(values) == 1 else None,
             "gate": gate_name,
             "budget": (region, entry_id) in (budget_entries or frozenset()),
             "hosts": hosts_by_region.get(region, frozenset()),
@@ -1146,9 +1134,7 @@ def check(change, config, discover=(), owners=None, catalog=None, *, exact=True,
                 for key, default in projection.items():
                     if key.host == "web":
                         go_defaults[(key.region, key.entry_id)] = default
-            # Approved defaults are read from the trusted base only, like the base registry above.
-            approved = approvals.parse(read([approvals.PATH]).get(approvals.PATH))
-            # Region pinned budgets are likewise trusted-base only; they credit the pinned controls the capacity
+            # Region pinned budgets are trusted-base only; they credit the pinned controls the capacity
             # contract objectively admits (a free low-density slot or a high-density swap).
             budget_table = budgets.parse(read([budgets.PATH]).get(budgets.PATH))
             budget_entries = budgets.covered_entries(budget_table, web_projection)
@@ -1159,8 +1145,8 @@ def check(change, config, discover=(), owners=None, catalog=None, *, exact=True,
                 gate_evaluation = gates.evaluate(*gates.context_from_change(change))
             except (ValueError, KeyError, TypeError, AttributeError) as error:
                 raise ValueError(f"parent gate input cannot be verified ({error})") from error
-            facts_before = projection_facts(base_registry, go_defaults, approved, gate_evaluation, budget_entries)
-            facts_after = projection_facts(merged_registry, go_defaults, approved, gate_evaluation, budget_entries)
+            facts_before = projection_facts(base_registry, go_defaults, gate_evaluation, budget_entries)
+            facts_after = projection_facts(merged_registry, go_defaults, gate_evaluation, budget_entries)
             prior = read(discover)
             rows = catalog.row_hosts.keys() & set(discover)
             banners = catalog.banner_hosts.keys() & set(discover)
