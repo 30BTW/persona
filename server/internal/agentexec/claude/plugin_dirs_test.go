@@ -1,10 +1,12 @@
-package node
+package claude
 
 import (
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/agentexec/claude/desktop"
 )
 
 // The plugin goes into the user's ~/.claude and the directory the node's environment names, never a profile of
@@ -13,6 +15,7 @@ func TestClaudePluginDirs(t *testing.T) {
 	home := filepath.Join(string(filepath.Separator), "home", "me")
 	data := filepath.Join(home, ".persona")
 	def := filepath.Join(home, ".claude")
+	notTemp := func(string) bool { return false }
 	for _, c := range []struct {
 		env  string
 		want []string
@@ -23,7 +26,7 @@ func TestClaudePluginDirs(t *testing.T) {
 		{filepath.Join(data, "profiles", "x"), []string{def}},
 		{data, []string{def}},
 	} {
-		if got := claudePluginDirs(home, data, c.env); !slices.Equal(got, c.want) {
+		if got := PluginDirs(home, data, c.env, notTemp); !slices.Equal(got, c.want) {
 			t.Errorf("env %q: %v, want %v", c.env, got, c.want)
 		}
 	}
@@ -32,7 +35,7 @@ func TestClaudePluginDirs(t *testing.T) {
 // The desktop app's own CLIs, newest version first, in both layouts.
 func TestClaudeDesktopCLIs(t *testing.T) {
 	home := t.TempDir()
-	dirs := desktopDataDirs("windows", home)
+	dirs := desktop.DataDirs("windows", home)
 	for _, p := range []string{
 		filepath.Join(dirs[1], "claude-code", "2.1.299", "f0584be0fbaf", "claude.exe"),
 		filepath.Join(dirs[1], "claude-code", "2.1.308", "c17a819afb40", "claude.exe"),
@@ -46,15 +49,15 @@ func TestClaudeDesktopCLIs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got := claudeDesktopCLIs("windows", home)
+	got := DesktopCLIsIn("windows", desktop.DataDirs("windows", home))
 	var versions []string
 	for _, p := range got {
-		versions = append(versions, desktopCLIVersion(p))
+		versions = append(versions, DesktopCLIVersion(p))
 	}
 	if want := []string{"2.1.308", "2.1.300", "2.1.299"}; !slices.Equal(versions, want) {
 		t.Fatalf("versions %v (%v), want %v", versions, got, want)
 	}
-	if got := claudeDesktopCLIs("linux", home); len(got) != 0 {
+	if got := DesktopCLIsIn("linux", desktop.DataDirs("linux", home)); len(got) != 0 {
 		t.Fatalf("linux: %v", got)
 	}
 }
@@ -69,15 +72,15 @@ func TestClaudeConfigDirInUse(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	procs := map[int]procEnv{}
+	procs := map[int]string{}
 	answered := map[int]bool{}
-	inUse := claudeConfigDirInUse(home, func() map[int]procEnv { return procs }, func(pid int) bool { return answered[pid] })
+	inUse := ConfigDirInUse(home, func() map[int]string { return procs }, func(pid int) bool { return answered[pid] })
 	if inUse(def) || inUse(profile) {
 		t.Fatal("in use with no Claude Code running")
 	}
-	procs[10] = procEnv{Cmd: true}                                      // the default directory
-	procs[11] = procEnv{Cmd: true, ConfigDir: "~/profiles/work"}        // a profile named from home
-	procs[12] = procEnv{Cmd: true, ConfigDir: filepath.Join(home, "x")} // a directory not managed here
+	procs[10] = ""                       // the default directory
+	procs[11] = "~/profiles/work"        // a profile named from home
+	procs[12] = filepath.Join(home, "x") // a directory not managed here
 	if !inUse(def) || !inUse(profile) || inUse(idle) {
 		t.Fatalf("in use: default %v, profile %v, idle %v", inUse(def), inUse(profile), inUse(idle))
 	}
@@ -87,7 +90,7 @@ func TestClaudeConfigDirInUse(t *testing.T) {
 	if inUse(profile) {
 		t.Fatal("the profile's only session is answered by the node, yet the install waits")
 	}
-	procs[13] = procEnv{Cmd: true, ConfigDir: profile} // another session there, in a terminal the node does not drive
+	procs[13] = profile // another session there, in a terminal the node does not drive
 	if !inUse(profile) {
 		t.Fatal("a session the node cannot answer no longer holds the install back")
 	}
@@ -95,7 +98,7 @@ func TestClaudeConfigDirInUse(t *testing.T) {
 	if inUse(profile) || !inUse(def) {
 		t.Fatalf("all answered: profile %v; default (not answered) %v", inUse(profile), inUse(def))
 	}
-	if !claudeConfigDirInUse(home, func() map[int]procEnv { return procs }, nil)(profile) {
+	if !ConfigDirInUse(home, func() map[int]string { return procs }, nil)(profile) {
 		t.Fatal("without the node every session holds the install back")
 	}
 }

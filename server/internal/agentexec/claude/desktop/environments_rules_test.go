@@ -1,4 +1,4 @@
-package node
+package desktop
 
 import (
 	"encoding/json"
@@ -38,11 +38,11 @@ func TestReadClaudeDesktopEnvironmentsNativeCatalog(t *testing.T) {
 		"account-a": map[string]any{"presets": []any{first, claudeEnvironmentFixture("shared-id", "Duplicate", cwd)},
 			"builtIns": map[string]any{"local": map[string]any{}}, "seededFromDraft": true},
 	}})
-	got, err := readClaudeDesktopEnvironments(dir)
+	got, err := ReadEnvironments(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []claudeDesktopEnvironment{
+	want := []ClaudeDesktopEnvironment{
 		{ID: "shared-id", Name: "Named project 中文", AccountID: "account-a", Cwd: cwd, AdditionalFolders: []string{extra}},
 		{ID: "shared-id", Name: "Other account", AccountID: "account-b", Cwd: cwd},
 	}
@@ -80,11 +80,11 @@ func TestReadClaudeDesktopEnvironmentsSkipsUnsupportedAndMalformedRows(t *testin
 			claudeEnvironmentFixture("valid", "Saved name", cwd),
 		}},
 	}})
-	got, err := readClaudeDesktopEnvironments(dir)
+	got, err := ReadEnvironments(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []claudeDesktopEnvironment{{ID: "valid", Name: "Saved name", AccountID: "account", Cwd: cwd}}
+	want := []ClaudeDesktopEnvironment{{ID: "valid", Name: "Saved name", AccountID: "account", Cwd: cwd}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("valid local environments = %#v, want %#v", got, want)
 	}
@@ -105,7 +105,7 @@ func TestReadClaudeDesktopEnvironmentsDistinguishesMissingEmptyAndInvalid(t *tes
 		{name: "null", body: `null`, wantErr: true},
 		{name: "wrong map type", body: `{"byAccount":[]}`, wantErr: true},
 		{name: "renderer version envelope", body: `{"state":{"presets":[]},"version":4}`, wantErr: true},
-		{name: "oversized", body: strings.Repeat(" ", maxClaudeDesktopEnvironmentBytes+1), wantErr: true},
+		{name: "oversized", body: strings.Repeat(" ", MaxEnvironmentBytes+1), wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -114,7 +114,7 @@ func TestReadClaudeDesktopEnvironmentsDistinguishesMissingEmptyAndInvalid(t *tes
 					t.Fatal(err)
 				}
 			}
-			got, err := readClaudeDesktopEnvironments(dir)
+			got, err := ReadEnvironments(dir)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("error = %v, wantErr %v", err, tc.wantErr)
 			}
@@ -123,7 +123,7 @@ func TestReadClaudeDesktopEnvironmentsDistinguishesMissingEmptyAndInvalid(t *tes
 			}
 		})
 	}
-	if _, err := readClaudeDesktopEnvironments("relative"); err == nil {
+	if _, err := ReadEnvironments("relative"); err == nil {
 		t.Fatal("relative profile directory was accepted")
 	}
 }
