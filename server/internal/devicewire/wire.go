@@ -178,6 +178,7 @@ var readCallMethodList = []string{
 	"storage.list",
 	"network.list",
 	"skills.list",
+	proto.MethodMachineCapabilityManifest,
 }
 
 // IsReadCallMethod reports whether a node RPC method is a side-effect-free read that is safe to

@@ -92,8 +92,9 @@ type Machine struct {
 	ctx   context.Context
 	stop  context.CancelFunc
 
-	spooled   spoolSeen        // spool_ids of what a resident node replayed (spooldedupe.go)
-	readSched readPriorityGate // per-machine foreground read/watch priority over bulk backfill
+	spooled     spoolSeen        // spool_ids of what a resident node replayed (spooldedupe.go)
+	readSched   readPriorityGate // per-machine foreground read/watch priority over bulk backfill
+	capManifest capManifestState // cached read-only capability manifest (capability_manifest.go)
 
 	mu   sync.Mutex
 	peer *rpc.Peer
