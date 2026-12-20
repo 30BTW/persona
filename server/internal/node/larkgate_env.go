@@ -116,8 +116,8 @@ func (n *Node) assistantLarkEnvWithLease(cwd, session string, sessionScoped bool
 		if !safeCommandName(g.Command) || g.Script == "" {
 			continue
 		}
-		script := filepath.Join(skills, filepath.FromSlash(g.Script))
-		if !fileExists(script) || !strings.HasPrefix(filepath.Clean(script), filepath.Clean(skills)+string(os.PathSeparator)) {
+		script := n.gateScript(cwd, &g)
+		if script == "" {
 			continue
 		}
 		wrapper := gateCommandWrapper(g, script)

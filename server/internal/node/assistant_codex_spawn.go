@@ -31,7 +31,7 @@ func (n *Node) codexAssistantArgs(key string, boundary bool) []string {
 // An absolute executable bypasses the shell function that forwards the subcommand and configuration.
 func (n *Node) codexAppServerScript(name string) string {
 	if argv, ok := n.codexArgv(name); ok && len(argv) == 1 && filepath.IsAbs(argv[0]) {
-		return scriptPath(argv[0]) + ` app-server "$@"`
+		return codexstart.AssistantPathPrelude + scriptPath(argv[0]) + ` app-server "$@"`
 	}
 	return codexShell(n.launcherForScript(name))
 }
@@ -50,22 +50,17 @@ func (n *Node) codexAssistantCommand(shell, launcher string, args []string) *exe
 	env := identity.Environment(withoutEnv(os.Environ(), []string{categoriesEnv}), "PERSONA_ASSISTANT=1")
 	if runtime.GOOS == "windows" {
 		command := n.launcherForScript(launcher) + " app-server"
+		routeCodex := launcher == "codex"
 		if provider, ok := n.managedLauncher(launcher); ok && provider.AgentType() == "codex" {
 			catalog, _ := n.codexCatalogFor(provider)
 			managed := managedEnv(provider)
 			prefix := launchArgv("codex", nil, provider.Args, launcherDefaultEffort(provider), provider.Model, managed, catalog)
 			args = append(append(prefix[1:], args...), "app-server")
 			env = identity.Environment(withoutEnv(env, envClearFor(provider)), managed...)
-			command = "& 'codex'"
+			command, routeCodex = "& 'codex'", true
 			env = append(env, powerShellManagedEnvironment(managed))
 		}
-		line := command + localShellArgs(args)
-		if launcher == "codex" {
-			line = powerShellCodexCommand(command, args)
-		}
-		if provider, ok := n.managedLauncher(launcher); ok && provider.AgentType() == "codex" {
-			line = powerShellCodexCommand(command, args)
-		}
+		line := powerShellCodexCommand(command, args, routeCodex)
 		cmd := exec.Command(shell, "-NoLogo", "-NonInteractive", "-Command", powerShellProcessScript(line))
 		cmd.Env = withOpGuardEnv(env, n.dir)
 		return cmd
@@ -78,7 +73,7 @@ func (n *Node) codexAssistantCommand(shell, launcher string, args []string) *exe
 		// Keep the assistant's process and provider flags before app-server. Running
 		// personad launch here bypasses the shell's codex wrapper and starts a TUI.
 		args = append(append(prefix[1:], args...), "app-server")
-		script = `if [[ -n "${PERSONA_MODEL_SOURCE_BIN-}" && -n "${PERSONA_MODEL_SOURCE_HOSTS-}" ]]; then "${PERSONA_MODEL_SOURCE_BIN}" model-source codex "$@"; else builtin command codex "$@"; fi`
+		script = codexstart.AssistantPathPrelude + `if [[ -n "${PERSONA_MODEL_SOURCE_BIN-}" && -n "${PERSONA_MODEL_SOURCE_HOSTS-}" ]]; then "${PERSONA_MODEL_SOURCE_BIN}" model-source codex "$@"; else builtin command codex "$@"; fi`
 		env = identity.Environment(withoutEnv(env, envClearFor(provider)), managed...)
 		var proxies []string
 		for _, assignment := range managed {

@@ -247,3 +247,40 @@ func TestLarkGateFullAccessBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestLarkGateScriptedReadsNeverCreateCards(t *testing.T) {
+	n, fh, _, work := newBypassScriptPolicyTestNode(t, proto.CommandGatePolicy{}, proto.ModeDefault, false)
+	for want, commands := range map[string][]string{
+		"deny": {
+			`$OL GET "/items/$(python3 date_part.py)"`, `ol HEAD "/items/$id"`,
+			`bash -c 'ol GET /me'`, `env bash -c 'ol GET "/items/$id"'`, `env -S 'ol GET /me'`,
+		},
+		"allow": {
+			`ol GET /me | sed -n '1,20p'`, `ol GET /me | awk '{print $1}'`,
+			`ol GET /me | cat`, `ol GET /me | yq '.items'`, `ol HEAD /me | nl`,
+		},
+	} {
+		for _, command := range commands {
+			res := autoApproveCheck(t, n, work, command)
+			if res.decision != want || len(fh.interactions()) != 0 || want == "deny" && !strings.Contains(res.reason, "ol GET <") {
+				t.Errorf("%s: decision %q, reason %q, cards %d", command, res.decision, res.reason, len(fh.interactions()))
+			}
+		}
+	}
+}
+
+func TestAssistantLarkSpaceRuntimeSkillPath(t *testing.T) {
+	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
+	n, _, _, _ := newBypassScriptPolicyTestNode(t, proto.CommandGatePolicy{}, proto.ModeDefault, false)
+	cwd := filepath.Join(n.dir, identity.SpaceHealth)
+	writeFile(t, filepath.Join(cwd, ".agents", "skills", "example", "scripts", "ol.sh"), "echo example\n")
+	env, release := n.assistantLarkEnv(cwd, testThread)
+	defer release()
+	bin := n.assistantBin(cwd)
+	if envValue(env, "PERSONA_ASSISTANT_BIN") != bin || !strings.HasPrefix(envValue(env, "PATH"), bin+string(os.PathListSeparator)) {
+		t.Fatal("Space process did not inherit the managed bin first")
+	}
+	if !n.hasGateUsageWrapper(cwd, n.assistantLark(t.Context()).Gates[0]) {
+		t.Fatal("Space runtime skill did not produce a usable ol wrapper")
+	}
+}

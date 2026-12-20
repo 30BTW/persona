@@ -17,6 +17,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/larkgate"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
 	"github.com/nwverse/persona/server/internal/node/secgate/cmdrules"
@@ -313,6 +314,9 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 				reason:   cmdrules.FormatAllowReason(lang, verdict.Rule()),
 			}, nil
 		}
+	}
+	if reason := larkgate.ScriptedQueryDenial(command, v, cfg, write, bypass || remote || guest || origin == originInbox, i18n.From(ctx)); reason != "" {
+		return larkCheckOutcome{decision: "deny", reason: reason}, nil
 	}
 	// This exception is deliberately default-only. Check it before both the mixed-command and ordinary read paths:
 	// plan and bypass retain their normal permission flow even when every filter is already known to classifyLark.

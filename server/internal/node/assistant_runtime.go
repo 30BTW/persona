@@ -1284,18 +1284,12 @@ func (n *Node) restoreAssistantInstructionFallback(cwd string) {
 	}
 }
 
-// gateScript is a command gate's script in the assistant's directory, "" when its skill is not there.
+// gateScript finds a command gate's skill in this runtime view, the owner's skills, or the main assistant.
 func (n *Node) gateScript(cwd string, g *proto.CommandGate) string {
-	if g == nil || g.Script == "" {
+	if g == nil {
 		return ""
 	}
-	for _, dir := range []string{filepath.Join(cwd, ".agents", "skills"), filepath.Join(cwd, ".claude", "skills")} {
-		p := filepath.Join(dir, filepath.FromSlash(g.Script))
-		if strings.HasPrefix(filepath.Clean(p), filepath.Clean(dir)+string(os.PathSeparator)) && fileExists(p) {
-			return p
-		}
-	}
-	return ""
+	return assistantskills.GateScript(cwd, n.assistantDirOf(".persona/assistant"), assistantskills.UserDir(), g.Script)
 }
 
 // gateTool is the command gate offering the runtime tool name, nil when none does.
@@ -1320,7 +1314,7 @@ func (n *Node) gateTools() []proto.Tool {
 		if g.Tool == nil || g.Tool.Name == "" {
 			continue
 		}
-		if !fileExists(filepath.Join(assistantskills.UserDir(), filepath.FromSlash(g.Script))) && n.gateScript(identity.AssistantDir(n.home), &g) == "" {
+		if n.gateScript(identity.AssistantDir(n.home), &g) == "" {
 			continue
 		}
 		out = append(out, proto.Tool{Name: g.Tool.Name, Description: g.Tool.Description, InputSchema: gateToolSchema(g),
