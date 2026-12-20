@@ -1491,6 +1491,11 @@ func servePageLocked(e *entry, q Query) (Page, bool) {
 		if !e.foldBackground || q.turns <= 0 {
 			return Page{}, false
 		}
+		// A background page is cached with one exact fold_work identity: fold_work=0 and fold_work=1 pages must
+		// never reuse each other (the latter additionally carries nested in-turn work folds).
+		if e.folded != q.foldWork {
+			return Page{}, false
+		}
 		if e.foldTurns != q.turns {
 			return Page{}, false
 		}

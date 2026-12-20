@@ -106,18 +106,36 @@ func TestFoldBackgroundCompresses29PatrolRounds(t *testing.T) {
 }
 
 func TestFoldBackgroundHeterogeneousCategories(t *testing.T) {
+	// Each background round ends on a paired tool call/result, so its one-line paragraph is intermediate rather
+	// than a substantive final reply (which the fail-closed rule keeps visible, #35466 review #4).
+	toolTail := func(seq int, id string) []proto.Item {
+		return []proto.Item{
+			bgCall(seq, id, "Bash", `{"command":"ok"}`),
+			bgResult(seq+1, id, "ok"),
+		}
+	}
 	items := []proto.Item{
 		bgUser(1, "q1", nil), bgAssistantText(2, "a1"),
 		bgUser(10, "supervise me", &proto.MessageSource{Kind: proto.SourceSupervision}),
 		bgAssistantText(11, "supervised"),
+	}
+	items = append(items, toolTail(12, "sup-1")...)
+	items = append(items,
 		bgUser(20, "relay from peer", &proto.MessageSource{Kind: proto.SourceConversation}),
 		bgAssistantText(21, "relayed"),
+	)
+	items = append(items, toolTail(22, "relay-1")...)
+	items = append(items,
 		bgUser(30, "scheduled", &proto.MessageSource{Kind: proto.SourceScheduledTask}),
 		bgAssistantText(31, "done"),
+	)
+	items = append(items, toolTail(32, "sched-1")...)
+	items = append(items,
 		bgUser(40, "patrol", &proto.MessageSource{Kind: proto.SourcePatrol, Title: "p"}),
 		bgAssistantText(41, "patrolled"),
-		bgUser(50, "q2", nil), bgAssistantText(51, "a2"),
-	}
+	)
+	items = append(items, toolTail(42, "patrol-1")...)
+	items = append(items, bgUser(50, "q2", nil), bgAssistantText(51, "a2"))
 	got := FoldBackground(items, BackgroundFoldOptions{})
 	if len(got) != 5 { // q1,a1 + fold + q2,a2
 		t.Fatalf("want 5 items (2 exchanges + 1 fold), got %d: %+v", len(got), got)
@@ -258,15 +276,17 @@ func TestFoldBackgroundSettledApprovalFolds(t *testing.T) {
 }
 
 func TestFoldBackgroundMergesAdjacentFoldableRunsButKeepsRealTurns(t *testing.T) {
+	// Background rounds end on a paired tool call/result so the earlier one-line paragraph is intermediate; a bare
+	// non-narration final answer is a protected owner-visible reply (#35466 review #4).
 	items := []proto.Item{
 		bgUser(1, "real one", nil), bgAssistantText(2, "answer"),
 		bgUser(10, "p1", &proto.MessageSource{Kind: proto.SourcePatrol, Title: "p"}),
-		bgAssistantText(11, "x"),
+		bgAssistantText(11, "x"), bgCall(12, "p1c", "Bash", `{"command":"a"}`), bgResult(13, "p1c", "ok"),
 		bgUser(20, "p2", &proto.MessageSource{Kind: proto.SourceFollowup, Title: "follow"}),
-		bgAssistantText(21, "y"),
+		bgAssistantText(21, "y"), bgCall(22, "p2c", "Bash", `{"command":"b"}`), bgResult(23, "p2c", "ok"),
 		bgUser(30, "real two", nil), bgAssistantText(31, "answer2"),
 		bgUser(40, "p3", &proto.MessageSource{Kind: proto.SourceConversation}),
-		bgAssistantText(41, "z"),
+		bgAssistantText(41, "z"), bgCall(42, "p3c", "Bash", `{"command":"c"}`), bgResult(43, "p3c", "ok"),
 	}
 	got := FoldBackground(items, BackgroundFoldOptions{})
 	// real1, answer, fold(p1,p2), real2, answer2, fold(p3)
@@ -369,7 +389,8 @@ func TestFoldNodePageReadsRawParamsAndComposesWork(t *testing.T) {
 	}
 	items := []proto.Item{
 		bgUser(1, "real q", nil), bgAssistantText(2, "real a"), close(3),
-		bgUser(10, "p", &proto.MessageSource{Kind: proto.SourcePatrol, Title: "p"}), bgAssistantText(11, "x"), close(12),
+		bgUser(10, "p", &proto.MessageSource{Kind: proto.SourcePatrol, Title: "p"}),
+		bgAssistantText(11, "x"), bgCall(12, "np", "Bash", `{"command":"date"}`), bgResult(13, "np", "ok"), close(14),
 	}
 	raw := json.RawMessage(`{"turns":2,"fold_background":true,"fold_work":true}`)
 	got := FoldNodePage(NewFile(""), items, raw, true, 0, nil)
@@ -401,8 +422,12 @@ func TestFoldBackgroundJSONShape(t *testing.T) {
 	items := []proto.Item{
 		bgUser(10, "p", &proto.MessageSource{Kind: proto.SourcePatrol, Title: "p"}),
 		bgAssistantText(11, "x"),
+		bgCall(12, "j1", "Bash", `{"command":"date"}`), bgResult(13, "j1", "ok"),
 	}
 	got := FoldBackground(items, BackgroundFoldOptions{})
+	if len(got) != 1 || got[0].Kind != proto.KindFold {
+		t.Fatalf("tool-terminated patrol round should fold to one placeholder: %+v", got)
+	}
 	raw, err := json.Marshal(got[0])
 	if err != nil {
 		t.Fatal(err)
