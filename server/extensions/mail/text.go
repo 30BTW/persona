@@ -37,7 +37,8 @@ func Snippet(header, body []byte, cut bool, maxRunes int) string {
 	if err != nil && !gomessage.IsUnknownCharset(err) {
 		return ""
 	}
-	text := textFromEntity(e, 0, cut)
+	scanLeft := min(len(body), maxBodyBytes)
+	text := textFromEntity(e, 0, cut, &scanLeft)
 	if cut {
 		text = dropSplitRune(text)
 	}
@@ -100,7 +101,8 @@ func TextFromRaw(raw []byte) string {
 	if e == nil || (err != nil && !gomessage.IsUnknownCharset(err)) {
 		return ""
 	}
-	return textFromEntity(e, 0, false)
+	scanLeft := min(len(raw), maxBodyBytes)
+	return textFromEntity(e, 0, false, &scanLeft)
 }
 
 // Require both a delimiter line (RFC 2046 section 5.1.1) and a part
@@ -110,7 +112,7 @@ var partStart = lazyRegexp(`(?i)^--([a-z0-9'()+_,./:=? -]{1,70})[ \t]*\r?\n(?:co
 // recoverMultipart gives both body walkers the same view of a part whose
 // enclosing Content-Type is missing, mislabeled or has a broken boundary.
 // Leave transfer decoding, charset conversion and nesting to go-message.
-func recoverMultipart(e *gomessage.Entity) *gomessage.Entity {
+func recoverMultipart(e *gomessage.Entity, scanLeft *int, cut bool) *gomessage.Entity {
 	mt := headerToken(e.Header.Get("Content-Type"))
 	if mt != "" && !strings.HasPrefix(mt, "multipart/") && mt != "text/plain" && mt != "text/html" {
 		return e
@@ -137,10 +139,18 @@ func recoverMultipart(e *gomessage.Entity) *gomessage.Entity {
 			if declared == boundary {
 				return e
 			}
-			// A different delimiter might just be preamble. Prefer the
-			// declared one unless the buffered body proves it is absent.
-			body, err := r.Peek(r.Size())
-			if err != io.EOF || bytes.Contains(body, []byte("\n--"+declared)) {
+			// The observed part may be a preamble. Check complete delimiter
+			// lines, then replay every byte to the chosen parser. Share the
+			// scan budget across nested entities and keep the declared type
+			// on an incomplete read.
+			if *scanLeft <= 0 {
+				return e
+			}
+			body, err := io.ReadAll(io.LimitReader(r, int64(*scanLeft)+1))
+			e.Body = io.MultiReader(bytes.NewReader(body), r)
+			*scanLeft -= len(body)
+			if err != nil || *scanLeft < 0 || hasDelimiter(body, declared, false) ||
+				(cut && !hasDelimiter(body, boundary, true)) {
 				return e
 			}
 		}
@@ -150,8 +160,20 @@ func recoverMultipart(e *gomessage.Entity) *gomessage.Entity {
 	}
 	var h gomessage.Header
 	h.SetContentType(mt, map[string]string{"boundary": boundary})
-	recovered, _ := gomessage.New(h, r)
+	recovered, _ := gomessage.New(h, e.Body)
 	return recovered
+}
+
+// A longer boundary sharing a prefix is a different delimiter.
+func hasDelimiter(body []byte, boundary string, closingOnly bool) bool {
+	open, closeLine := []byte("--"+boundary), []byte("--"+boundary+"--")
+	for line := range bytes.Lines(body) {
+		line = bytes.TrimRight(line, " \t\r\n")
+		if bytes.Equal(line, closeLine) || (!closingOnly && bytes.Equal(line, open)) {
+			return true
+		}
+	}
+	return false
 }
 
 // TextFromEntityMaxDepth bounds MIME nesting for previews and full messages.
@@ -159,11 +181,11 @@ const TextFromEntityMaxDepth = 20
 
 // textFromEntity returns the first non-empty text/* part, depth-first; multipart parts (e.g. alternative inside mixed)
 // are descended into.
-func textFromEntity(e *gomessage.Entity, depth int, cut bool) string {
+func textFromEntity(e *gomessage.Entity, depth int, cut bool, scanLeft *int) string {
 	if depth > TextFromEntityMaxDepth || isFilePart(e.Header) {
 		return ""
 	}
-	e = recoverMultipart(e)
+	e = recoverMultipart(e, scanLeft, cut)
 	if mr := e.MultipartReader(); mr != nil {
 		for {
 			p, err := mr.NextPart()
@@ -174,7 +196,7 @@ func textFromEntity(e *gomessage.Entity, depth int, cut bool) string {
 			if p == nil || (err != nil && !gomessage.IsUnknownCharset(err)) {
 				return "" // end of this multipart (or a truncated tail)
 			}
-			if text := textFromEntity(p, depth+1, cut); strings.TrimSpace(text) != "" {
+			if text := textFromEntity(p, depth+1, cut, scanLeft); strings.TrimSpace(text) != "" {
 				return text
 			}
 		}

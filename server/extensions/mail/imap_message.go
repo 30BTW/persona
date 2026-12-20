@@ -185,7 +185,7 @@ func messageBody(raw []byte) (mailBody, bool) {
 	if e == nil || (err != nil && !gomessage.IsUnknownCharset(err)) {
 		return mailBody{}, true // what gomail.CreateReader gives up on, as the attachment walk does
 	}
-	w := bodyWalk{left: maxBodyBytes, degraded: err != nil}
+	w := bodyWalk{left: maxBodyBytes, scanLeft: min(len(raw), maxBodyBytes), degraded: err != nil}
 	body := w.entity(e, 0)
 	if body.text == "" {
 		body.text = w.namedText
@@ -199,6 +199,7 @@ func messageBody(raw []byte) (mailBody, bool) {
 // bodyWalk is one walk of messageBody.
 type bodyWalk struct {
 	degraded             bool
+	scanLeft             int    // shared lookahead for conflicting multipart declarations
 	left                 int    // bytes the body may still take
 	namedText, namedHTML string // the first named inline text/plain and text/html part, the body only when no other is
 }
@@ -209,7 +210,7 @@ func (w *bodyWalk) entity(e *gomessage.Entity, depth int) mailBody {
 	if isFilePart(e.Header) {
 		return mailBody{}
 	}
-	e = recoverMultipart(e)
+	e = recoverMultipart(e, &w.scanLeft, false)
 	if mr := e.MultipartReader(); mr != nil {
 		if depth >= TextFromEntityMaxDepth {
 			w.degraded = true

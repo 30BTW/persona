@@ -296,17 +296,18 @@ func (m InboxMail) item(thread string, first uint32) *InboxItem {
 		Account: m.AccountID, Mail: &m}
 }
 
-// filterMailPreviews operates only on the response copy. listedChain has
-// copied the entries, but their message slices still belong to the item.
-func (c *InboxItem) filterMailPreviews() {
-	c.Preview = inboxview.MailPreviewText(c.Preview)
-	for i := range c.Chain {
-		e := &c.Chain[i]
-		if e.Kind != ChainReceived || (e.Via != "" && e.Via != "mail") {
-			continue
-		}
-		e.Messages = inboxview.CleanMailMessages(e.Messages)
+// A newer member can supply the preview even when the surviving row is a chat.
+func (it *InboxItem) sourcePreview() string {
+	clean := inboxview.MailPreviewText(it.Preview)
+	if clean == it.Preview || it.Mail != nil || it.Source == "mail" {
+		return clean
 	}
+	for _, e := range it.Chain {
+		if e.Kind == ChainReceived && e.Via == "mail" && !e.At.IsZero() && e.At.Equal(it.UpdatedAt) {
+			return clean
+		}
+	}
+	return it.Preview
 }
 
 // fillMail sets what a mail item shows and holds from its mails (oldest first, at least one).
@@ -318,7 +319,7 @@ func fillMail(it *InboxItem, a assistantwire.InboxMailAccount, msgs []assistantw
 	it.Sender = cmp.Or(newest.From.Name, newest.From.Email)
 	// Older unread messages can fall off the page without changing Last.
 	// collectMail won't read that body again, so keep its readable preview.
-	if it.Last != last || it.BodyOf != last || it.MailBodyTruncated == nil || inboxview.MailPreviewText(it.Preview) == "" {
+	if it.Last != last || it.BodyOf != last || strings.TrimSpace(inboxview.MailPreviewText(it.Preview)) == "" {
 		it.Preview = clip(oneLine(inboxview.MailPreviewText(newest.Snippet)), 200)
 	}
 	it.Count = len(msgs)
@@ -327,12 +328,9 @@ func fillMail(it *InboxItem, a assistantwire.InboxMailAccount, msgs []assistantw
 	it.Mail.UIDs, it.MailReceipts = inboxreconcile.RememberMail(it.MailReceipts, it.Mail.MessageID, msgs)
 	it.Mail.MessageID, it.Mail.From = newest.MessageID, newest.From
 	setInboxExternalPath(it, "", connector.InboxThing{})
-	it.Mail.Direct = false
-	for _, to := range newest.To {
-		if strings.EqualFold(to.Email, a.Email) {
-			it.Mail.Direct = true
-		}
-	}
+	it.Mail.Direct = slices.ContainsFunc(newest.To, func(to assistantwire.MailAddress) bool {
+		return strings.EqualFold(to.Email, a.Email)
+	})
 }
 
 // mailReadOnArrival files a thread's mail that was already read when the inbox first saw it (read in another client,

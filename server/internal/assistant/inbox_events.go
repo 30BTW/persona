@@ -168,6 +168,9 @@ func listedChain(it *InboxItem) []InboxChainEntry {
 	}
 	return inboxcontext.CloneSanitizedChain(it.Chain, func(e *InboxChainEntry) {
 		e.TurnAt = nil // node-side dedup bookkeeping, never sent to the apps
+		if e.Kind == ChainReceived && (e.Via == "mail" || e.Via == "" && it.Mail != nil) {
+			e.Messages = inboxview.CleanMailMessages(e.Messages)
+		}
 		if e.Kind == ChainConcluded {
 			e.Link = nil
 		}

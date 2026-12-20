@@ -3,6 +3,8 @@ package mail
 import (
 	"strings"
 	"testing"
+
+	gomessage "github.com/emersion/go-message"
 )
 
 func TestMultipartPreview(t *testing.T) {
@@ -75,5 +77,54 @@ func TestMultipartPreviewCutBeforeReadableText(t *testing.T) {
 	}
 	if got := Snippet([]byte(header), []byte(body), false, SnippetRunes); got != "Later" {
 		t.Errorf("complete preview = %q, want Later", got)
+	}
+}
+
+func TestMultipartPreviewLongBoundaryMismatch(t *testing.T) {
+	const header = "Content-Type: multipart/mixed; boundary=declared\r\n\r\n"
+	const actual = "--observed\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+	const declared = "--declared\r\nContent-Type: text/plain\r\n\r\nFrom declared\r\n--declared--\r\n"
+	for _, size := range []int{512, 5000} {
+		padding := strings.Repeat(" ", size)
+		for _, tc := range []struct{ name, body, want string }{
+			{"different boundary", actual + "From=20observed" + padding + "\r\n--observed--\r\n", "From observed"},
+			{"real boundary after preamble", actual + strings.Repeat("Preamble\r\n", size/8) + declared, "From declared"},
+			{"only a similar delimiter", actual + "From=20observed\r\n--observed--\r\n" + padding + "\r\n--declared-extra\r\n", "From observed"},
+			{"attachment", "--observed\r\nContent-Disposition: attachment; filename=notes.txt\r\nContent-Type: text/plain\r\n\r\nPrivate" + padding + "\r\n--observed--\r\n", ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				raw := []byte(header + tc.body)
+				if got := strings.TrimSpace(TextFromRaw(raw)); got != tc.want {
+					t.Errorf("raw preview = %q, want %q", got, tc.want)
+				}
+				if got := Snippet([]byte(header), []byte(tc.body), false, SnippetRunes); got != tc.want {
+					t.Errorf("snippet = %q, want %q", got, tc.want)
+				}
+				var msg MailMessage
+				ParseMessage(raw, &msg)
+				if got := strings.TrimSpace(msg.Text); got != tc.want {
+					t.Errorf("full message = %q, want %q", got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestMultipartPreviewDoesNotPromoteAnIncompletePreamble(t *testing.T) {
+	const header = "Content-Type: multipart/mixed; boundary=declared\r\n\r\n"
+	const prefix = "--other\r\nContent-Type: text/plain\r\n\r\nPreamble\r\n"
+	if got := Snippet([]byte(header), []byte(prefix), true, SnippetRunes); got != "" {
+		t.Fatalf("truncated preamble became preview: %q", got)
+	}
+	// A budget smaller than the preamble must leave the declared parser
+	// in charge, including the bytes the conflicting-prefix check consumed.
+	body := prefix + strings.Repeat("preamble line\r\n", 64) + "--declared\r\nContent-Type: text/plain\r\n\r\nMessage\r\n--declared--\r\n"
+	e, err := gomessage.Read(strings.NewReader(header + body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := 300
+	if got := strings.TrimSpace(textFromEntity(e, 0, false, &left)); got != "Message" || left > 0 {
+		t.Fatalf("replayed message=%q, budget remaining=%d", got, left)
 	}
 }

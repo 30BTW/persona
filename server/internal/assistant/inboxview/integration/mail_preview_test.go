@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/mailwire"
 	"github.com/nwverse/persona/server/internal/assistant"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -33,6 +34,7 @@ func TestInboxMailStoredMultipartPreview(t *testing.T) {
 			t.Error("listing changed stored mail")
 		}
 		it.Source, it.Kind, it.Mail = "chat", assistant.KindDM, nil
+		it.Chain[0].Via = "chat"
 		if c := it.Listed(); c.Preview != tc.preview || c.Chain[0].Messages[0].Text != tc.preview {
 			t.Error("listing changed a non-mail preview")
 		}
@@ -133,4 +135,95 @@ func TestInboxMailMultipartPreviewCollection(t *testing.T) {
 	if it.Preview != "New summary" || it.MailBodyTruncated != nil || !strings.Contains(it.Context, it.Preview) || len(h.reads) != 2 || h.reads[1] != 3 {
 		t.Errorf("malformed body displaced the new summary: preview=%q reads=%v", it.Preview, h.reads)
 	}
+}
+
+// A chat can be the surviving row, and a mail member can supply its current preview.
+func TestInboxMailMergedPreview(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	it := assistant.InboxItem{ID: "chat:current", Source: "chat", Kind: assistant.KindDM, Preview: rawMailPreview, UpdatedAt: now,
+		MergedFrom: []assistant.InboxMergeRef{{ID: "mail:member", Source: "mail"}},
+		Chain: []assistant.InboxChainEntry{
+			{Kind: assistant.ChainReceived, Via: "chat", At: now.Add(-time.Minute), Messages: []assistant.InboxChainMessage{{Text: rawMailPreview}}},
+			{Kind: assistant.ChainReceived, Via: "mail", At: now, Messages: []assistant.InboxChainMessage{{Text: rawMailPreview}, {Text: "Readable"}}},
+		}}
+	check := func(t *testing.T, got assistant.InboxItem) {
+		t.Helper()
+		if got.Preview != "" || len(got.Chain) != 2 || got.Chain[1].Messages[0].Text != "" || got.Chain[1].Messages[1].Text != "Readable" || got.Chain[0].Messages[0].Text != rawMailPreview {
+			t.Errorf("wrong source filtering: preview=%q chain=%+v", got.Preview, got.Chain)
+		}
+	}
+	check(t, it.Listed())
+	if it.Chain[1].Messages[0].Text != rawMailPreview || it.Preview != rawMailPreview {
+		t.Fatal("changed stored messages")
+	}
+	// A later chat message is not part of the mail even if it quotes a MIME example.
+	current := it
+	current.UpdatedAt = now.Add(time.Minute)
+	current.Chain = append(current.Chain, assistant.InboxChainEntry{Kind: assistant.ChainReceived, Via: "chat", At: current.UpdatedAt})
+	if listed := current.Listed(); listed.Preview != rawMailPreview || listed.Chain[1].Messages[0].Text != "" {
+		t.Error("lost chat text or exposed older mail")
+	}
+	t.Run("stored row through HTTP", func(t *testing.T) {
+		st := openStore(t)
+		it.StartedAt = now.Add(-time.Hour)
+		seedItems(t, st, it)
+		s := newService(st)
+		got := request[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/"+it.ID, "", "", 200)
+		check(t, got)
+	})
+}
+
+func TestInboxMailLegacyPreviewOnUnreadChange(t *testing.T) {
+	st := openStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	it := assistant.InboxItem{ID: "mail:legacy", Source: "mail", Kind: assistant.KindMail, Title: "Notice", Account: "a1",
+		Mail:  &assistant.InboxMail{AccountID: "a1", Mailbox: "INBOX", Thread: mailwire.ThreadKey("Notice", "sender@example.com"), UIDs: []uint32{1, 2}},
+		Count: 2, Preview: "Previously fetched", Context: "Previously fetched body", Last: "2", BodyOf: "2",
+		StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Minute)}
+	seedItems(t, st, it)
+	h := &mailPreviewHub{}
+	s := assistant.New(assistant.Options{Hub: h, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}})
+	latest := w.InboxMailSummary{Mailbox: "INBOX", UID: 2, Subject: "Notice", Date: it.UpdatedAt.Format(time.RFC3339), From: w.MailAddress{Email: "sender@example.com"}, Snippet: rawMailPreview}
+	a := w.InboxMailAccount{ID: "a1", Email: "me@example.com", Messages: []w.InboxMailSummary{latest}}
+	collect := func() assistant.InboxItem {
+		t.Helper()
+		collectInbox(t, s, w.InboxRound{Round: w.RoundFull, Mail: &w.InboxMailRead{Accounts: []w.InboxMailAccount{a}}})
+		return request[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/"+it.ID, "", "", 200)
+	}
+	got := collect()
+	if got.Count != 1 || got.Preview != it.Preview || got.MailBodyTruncated != nil || len(h.reads) != 0 {
+		t.Errorf("same UID changed previous body preview: count=%d preview=%q reads=%v", got.Count, got.Preview, h.reads)
+	}
+	next := latest
+	next.UID, next.Snippet, next.Date = 3, "Updated summary", now.Format(time.RFC3339)
+	a.Messages = []w.InboxMailSummary{next}
+	got = collect()
+	if got.Preview != next.Snippet || len(h.reads) != 1 || h.reads[0] != 3 {
+		t.Errorf("new UID did not replace previous body: preview=%q reads=%v", got.Preview, h.reads)
+	}
+}
+
+func TestInboxMailManualMergeKeepsChatAndCleansReceivedMail(t *testing.T) {
+	st := openStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	chat := assistant.InboxItem{ID: "chat:one", Source: "chat", Kind: assistant.KindDM, StartedAt: now, UpdatedAt: now, Last: "1", Title: "Discussion", Preview: "Keep this"}
+	earlier := now.Add(-time.Minute)
+	mail := assistant.InboxItem{ID: "mail:one", Source: "mail", Kind: assistant.KindMail, Mail: &assistant.InboxMail{UIDs: []uint32{1}},
+		StartedAt: earlier, UpdatedAt: earlier, Last: "1", Title: "Notice", Preview: rawMailPreview,
+		Chain: []assistant.InboxChainEntry{{Kind: assistant.ChainReceived, At: earlier, Via: "mail", Messages: []assistant.InboxChainMessage{{Text: rawMailPreview}, {Text: "Readable"}}}}}
+	seedItems(t, st, chat, mail)
+	s := newService(st)
+	got := request[struct{ Item assistant.InboxItem }](t, s, "POST", "/api/v1/inbox/merge", `{"items":[{"id":"chat:one"},{"id":"mail:one"}]}`, "", 200)
+	if got.Item.ID != chat.ID || got.Item.Preview != chat.Preview || len(got.Item.MergedFrom) != 1 {
+		t.Fatalf("wrong survivor: %q preview=%q", got.Item.ID, got.Item.Preview)
+	}
+	for _, e := range got.Item.Chain {
+		if e.Kind == assistant.ChainReceived && e.Via == "mail" {
+			if len(e.Messages) != 2 || e.Messages[0].Text != "" || e.Messages[1].Text != "Readable" {
+				t.Fatalf("received mail on chat: %+v", e.Messages)
+			}
+			return
+		}
+	}
+	t.Fatal("mail entry lost during merge")
 }

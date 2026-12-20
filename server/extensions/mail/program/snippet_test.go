@@ -260,3 +260,21 @@ func TestSnippetOfDropsTheReferenceTheCutSplits(t *testing.T) {
 		t.Errorf("uncut: snippet = %q", got)
 	}
 }
+
+// The in-memory server refuses to construct BODYSTRUCTURE for a malformed
+// multipart. Exercise the actual IMAP section adapters with the fetched bytes.
+func TestIMAPWrongBoundaryWithLongBody(t *testing.T) {
+	const header = "Content-Type: multipart/alternative; boundary=declared\r\n\r\n"
+	body := "--real\r\nContent-Type: text/plain\r\n\r\nStatus update\r\n--real--\r\n" + strings.Repeat("padding\r\n", 720)
+	if got := snippetOf(listSections(header, body)); got != "Status update" {
+		t.Errorf("list snippet = %q", got)
+	}
+	msg := messageFrom(&MailAccount{}, "INBOX", &imapclient.FetchMessageBuffer{
+		Envelope: &imap.Envelope{}, UID: 1, BodySection: []imapclient.FetchBodySectionBuffer{{
+			Section: &imap.FetchItemBodySection{}, Bytes: []byte(header + body),
+		}},
+	})
+	if msg.Snippet != "Status update" || strings.TrimSpace(msg.Text) != "Status update" {
+		t.Errorf("full snippet=%q body=%q", msg.Snippet, msg.Text)
+	}
+}
