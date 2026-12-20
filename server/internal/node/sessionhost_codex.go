@@ -38,8 +38,6 @@ import (
 //     the handover replays reaches the app-server twice.
 
 // Runtime name of a runner-hosted Codex app-server conversation (runnerProcess.runtime, the runner's metadata).
-// TRAE's runner-hosted entry was retired with the private traex launch path; active TRAE runs on the runtime/
-// remote-driver extension. The closed "traex" identity and its read-only history stay in traex_history.go.
 const runnerRuntimeCodex = "codex"
 
 // codexHandoverVersion is the version of codexHandover; a node refuses adapter state of a version it does not know.
@@ -47,6 +45,8 @@ const codexHandoverVersion = 1
 
 func init() {
 	runnerRuntimes[runnerRuntimeCodex] = codexRunner{agent: runnerRuntimeCodex}
+	// traex: hand over old live sessions only; assistant_start.go and assistant_codex_spawn.go still refuse new starts.
+	runnerRuntimes[traexAgent] = codexRunner{agent: traexAgent}
 }
 
 // codexPendingAsk is one request of the app-server's own (an approval, a question) the node has not answered yet.

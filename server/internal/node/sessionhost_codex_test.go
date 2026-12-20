@@ -22,8 +22,8 @@ func TestCodexRuntimesRegistered(t *testing.T) {
 	if !ok || rt.agent != runnerRuntimeCodex {
 		t.Fatalf("runnerRuntimes[%q] = %#v, want the app-server adapter for it", runnerRuntimeCodex, runnerRuntimes[runnerRuntimeCodex])
 	}
-	if _, ok := runnerRuntimes[traexAgent]; ok {
-		t.Fatal("the retired TRAE runner registration must not come back: active TRAE is the runtime extension's")
+	if rt, ok := runnerRuntimeOf(traexAgent).(codexRunner); !ok || rt.agent != traexAgent {
+		t.Fatalf("traex must stay a handover-only codexRunner for pre-upgrade sessions, got %#v", runnerRuntimeOf(traexAgent))
 	}
 	if _, ok := runnerRuntimes[runnerRuntimeClaude].(claudeRunner); !ok {
 		t.Fatal("the Claude runtime adapter was replaced")
