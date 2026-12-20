@@ -204,16 +204,11 @@ func TestDailyRefusedThenFormatSplitsAndFinishes(t *testing.T) {
 			mu.Lock()
 			dailyChains = append(dailyChains, slices.Clone(models))
 			mu.Unlock()
-			var in schema.DailyInput
-			_ = json.Unmarshal([]byte(userText), &in)
 			if strings.Contains(userText, bakeryMarker) {
 				return synthChainOutcome{refusedThenFormat: true}
 			}
 			if strings.Contains(userText, kilnMarker) {
-				if len(in.Lines) > 4 {
-					return synthChainOutcome{refusedThenFormat: true}
-				}
-				// Once split to <=4 lines, fallback produces a compact valid JSON reply.
+				// Fallback answers the kiln unit cleanly while bakery is skipped on refusal.
 				outObj := schema.DailyOutput{
 					Summary: []schema.Point{},
 					Observations: []schema.Observation{{
@@ -260,8 +255,8 @@ func TestDailyRefusedThenFormatSplitsAndFinishes(t *testing.T) {
 	if run.Counts["digest_errors"] != 0 {
 		t.Fatalf("digest_errors = %d, want 0", run.Counts["digest_errors"])
 	}
-	if run.Counts["daily_refused_skipped"] != 1 || run.Counts["daily_refused_lines"] != 4 {
-		t.Fatalf("refusal skip counts = %v, want daily_refused_skipped=1 daily_refused_lines=4", run.Counts)
+	if run.Counts["daily_refused_skipped"] != 1 || run.Counts["daily_refused_lines"] != 16 {
+		t.Fatalf("refusal skip counts = %v, want daily_refused_skipped=1 daily_refused_lines=16", run.Counts)
 	}
 	if run.Counts["digested"] == 0 {
 		t.Fatalf("digested = 0, want non-zero digested parts: %v", run.Counts)
@@ -278,8 +273,8 @@ func TestDailyRefusedThenFormatSplitsAndFinishes(t *testing.T) {
 	if len(skipped) != 1 {
 		t.Fatalf("skipped refusals = %+v, want exactly 1", skipped)
 	}
-	if skipped[0].Unit != "chats/synth-bakery" || skipped[0].From != 13 || skipped[0].To != 16 || skipped[0].Reason != "synth-primary: refused; synth-fallback: format" {
-		t.Fatalf("skipped refusal = %+v, want chats/synth-bakery 13-16 reason %q", skipped[0], "synth-primary: refused; synth-fallback: format")
+	if skipped[0].Unit != "chats/synth-bakery" || skipped[0].From != 1 || skipped[0].To != 16 || skipped[0].Reason != "synth-primary: refused; synth-fallback: format" {
+		t.Fatalf("skipped refusal = %+v, want chats/synth-bakery 1-16 reason %q", skipped[0], "synth-primary: refused; synth-fallback: format")
 	}
 	mu.Lock()
 	gotChains := slices.Clone(dailyChains)
@@ -359,14 +354,14 @@ func TestConsolidateRefusedThenFormatSplitsToStandalone(t *testing.T) {
 	if err := c.Consolidate(context.Background(), hub, "2026-11-04", run); err != nil {
 		t.Fatalf("Consolidate returned error: %v", err)
 	}
-	if run.Counts["consolidate_refused"] != 2 {
-		t.Fatalf("consolidate_refused = %d, want 2 (batch of 2 + leaf of 1)", run.Counts["consolidate_refused"])
+	if run.Counts["consolidate_refused"] != 1 {
+		t.Fatalf("consolidate_refused = %d, want 1 (refusal skips batch without splitting)", run.Counts["consolidate_refused"])
 	}
 	if run.Counts["consolidate_errors"] != 0 {
 		t.Fatalf("consolidate_errors = %d, want 0", run.Counts["consolidate_errors"])
 	}
-	if run.Counts["consolidate_standalone"] != 1 {
-		t.Fatalf("consolidate_standalone = %d, want 1", run.Counts["consolidate_standalone"])
+	if run.Counts["consolidate_standalone"] != 2 {
+		t.Fatalf("consolidate_standalone = %d, want 2", run.Counts["consolidate_standalone"])
 	}
 }
 
@@ -391,8 +386,8 @@ func TestCardsRefusedThenFormatSplitsToStandalone(t *testing.T) {
 		})
 		run := newRunT()
 		c.RunCards(context.Background(), hub, "2026-11-08", run)
-		if run.Counts["cards_refused"] != 2 {
-			t.Fatalf("cards_refused = %d, want 2", run.Counts["cards_refused"])
+		if run.Counts["cards_refused"] != 1 {
+			t.Fatalf("cards_refused = %d, want 1 (refusal skips batch without splitting)", run.Counts["cards_refused"])
 		}
 		if run.Counts["cards_errors"] != 0 {
 			t.Fatalf("cards_errors = %d, want 0", run.Counts["cards_errors"])
@@ -424,8 +419,8 @@ func TestCardsRefusedThenFormatSplitsToStandalone(t *testing.T) {
 		if err := c.cardCallUnlocked(context.Background(), hub, pA, []string{pA}, []string{id1, id2}, "2026-11-08", run); err != nil {
 			t.Fatalf("cardCallUnlocked returned error: %v", err)
 		}
-		if run.Counts["cards_refused"] != 2 {
-			t.Fatalf("cards_refused = %d, want 2", run.Counts["cards_refused"])
+		if run.Counts["cards_refused"] != 1 {
+			t.Fatalf("cards_refused = %d, want 1 (refusal skips batch without splitting)", run.Counts["cards_refused"])
 		}
 	})
 }

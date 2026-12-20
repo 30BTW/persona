@@ -27,20 +27,18 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-// TestConfigModelFallbackBaselineAndRoute pins the pre-change default route (empty ModelFallback)
+// TestConfigModelFallbackBaselineAndRoute pins the default route (empty models, nil Route)
 // and verifies model_fallback parsing and slice isolation.
 func TestConfigModelFallbackBaselineAndRoute(t *testing.T) {
 	d := Defaults()
-	if len(d.ModelFallback) != 0 {
-		t.Fatalf("Defaults().ModelFallback = %v, want empty", d.ModelFallback)
+	if len(d.ModelFallback) != 0 || d.ModelLong != "" || d.ModelShort != "" {
+		t.Fatalf("Defaults() model fields = long:%q short:%q fallback:%v, want all empty", d.ModelLong, d.ModelShort, d.ModelFallback)
 	}
-	rt := d.Route()
-	if rt == nil || len(rt.Primary) != 0 || rt.Long != "claude-sonnet-5-5" ||
-		rt.Short != "claude-haiku-5-5" || len(rt.Fallback) != 0 || rt.LongAbove != 16000 || rt.Timeout != 180 {
-		t.Fatalf("default route mismatch: %+v", rt)
+	if rt := d.Route(); rt != nil {
+		t.Fatalf("default route with empty models = %+v, want nil", rt)
 	}
 
-	c, err := ParseConfig([]byte(`{"model_fallback":["synth-fb-1","synth-fb-2"]}`))
+	c, err := ParseConfig([]byte(`{"model_long":"synth-long","model_short":"synth-short","model_fallback":["synth-fb-1","synth-fb-2"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +46,9 @@ func TestConfigModelFallbackBaselineAndRoute(t *testing.T) {
 		t.Fatalf("ModelFallback = %v", c.ModelFallback)
 	}
 	rt2 := c.Route()
-	if rt2 == nil || !slices.Equal(rt2.Fallback, []string{"synth-fb-1", "synth-fb-2"}) {
-		t.Fatalf("Route().Fallback = %+v", rt2)
+	if rt2 == nil || rt2.Long != "synth-long" || rt2.Short != "synth-short" ||
+		!slices.Equal(rt2.Fallback, []string{"synth-fb-1", "synth-fb-2"}) || rt2.LongAbove != 16000 || rt2.Timeout != 180 {
+		t.Fatalf("Route() = %+v", rt2)
 	}
 	// Mutating Config after Route() must not affect the built immutable Route.
 	c.ModelFallback[0] = "mutated"
@@ -189,6 +188,8 @@ func buildBackfillFixture(t *testing.T, fallback []string) (*Curator, *model.Rou
 	cfg.Language = "zh-Hans"
 	cfg.AdmitAllBelowTokens = 0
 	cfg.Graph = false
+	cfg.ModelLong = "claude-sonnet-5-5"
+	cfg.ModelShort = "claude-haiku-5-5"
 	cfg.ModelFallback = slices.Clone(fallback)
 
 	now := time.Date(2026, 5, 20, 5, 0, 0, 0, time.UTC)
@@ -399,10 +400,26 @@ func buildBackfillFixture(t *testing.T, fallback []string) (*Curator, *model.Rou
 	seedPriorDone("synth-beta", betaMsgs, 1, 8, "1-8", emptyAnswer)
 	seedPriorDone("synth-beta", betaMsgs, 9, 12, "9-12", emptyAnswer)
 
-	// Seed prior signals pass using a refusing single-candidate model so:
+	// Seed prior signals state so:
 	// - seq 2 is already kept in st.Corrections
-	// - seq 4 is refused and leaves a content-free RefusedCandidate in signals.json.
+	// - seq 4 is refused on its own single-item call and leaves a content-free RefusedCandidate in signals.json.
 	priorRoute := &model.Route{Short: "claude-haiku-5-5"}
+	keptOnlyHub := &synthSignalsHub{
+		sessions: sigHub.sessions,
+		items: map[string][]hubapi.Item{
+			"synth-sess": sigHub.items["synth-sess"][:2],
+		},
+	}
+	if _, err := signals.Run(context.Background(), st.S, rerunDay, signals.Options{
+		Hub:   keptOnlyHub,
+		Model: model.Hub{Route: priorRoute, TestCall: wireCall},
+		Lang:  "zh-Hans",
+		Loc:   time.UTC,
+		Now:   func() time.Time { return dayBase.Add(time.Hour) },
+		Dir:   dir,
+	}); err != nil {
+		t.Fatalf("seed prior kept signals.Run: %v", err)
+	}
 	priorRes, err := signals.Run(context.Background(), st.S, rerunDay, signals.Options{
 		Hub:   sigHub,
 		Model: model.Hub{Route: priorRoute, TestCall: wireCall},
@@ -414,7 +431,7 @@ func buildBackfillFixture(t *testing.T, fallback []string) (*Curator, *model.Rou
 	if err != nil {
 		t.Fatalf("seed prior signals.Run: %v", err)
 	}
-	if priorRes.Corrections != 1 || priorRes.RefusedSkipped != 1 || len(st.S.Corrections) != 1 {
+	if priorRes.RefusedSkipped != 1 || len(st.S.Corrections) != 1 {
 		t.Fatalf("prior signals seed unexpected: res=%+v corrections=%d", priorRes, len(st.S.Corrections))
 	}
 	if err := st.Save(); err != nil {
@@ -537,10 +554,10 @@ func TestForcedRerunCrossPromptBackfillOnlyRefusedLeafAndSignals(t *testing.T) {
 		mu.Lock()
 		gotDaily := slices.Clone(*dailyCalls)
 		mu.Unlock()
-		// Prefetch calls the refused leaf once (fails), then sequential c.batch calls it once (refused & skipped).
-		// Pin exact call count = 2, both ONLY for the missing leaf [13 14 15 16] with exact single baseline model.
-		if len(gotDaily) != 2 {
-			t.Fatalf("control daily calls = %d (%+v), want exactly 2 (prefetch + sequential batch)", len(gotDaily), gotDaily)
+		// Prefetch calls the refused leaf once and returns ErrRefused directly to the consumer without re-sending.
+		// Pin exact call count = 1, ONLY for the missing leaf [13 14 15 16] with exact single baseline model.
+		if len(gotDaily) != 1 {
+			t.Fatalf("control daily calls = %d (%+v), want exactly 1 (prefetch refusal must not retry)", len(gotDaily), gotDaily)
 		}
 		for _, dc := range gotDaily {
 			if dc.chat != "chats/synth-beta" || !slices.Equal(dc.lines, []int{13, 14, 15, 16}) {
@@ -572,8 +589,8 @@ func TestForcedRerunCrossPromptBackfillOnlyRefusedLeafAndSignals(t *testing.T) {
 			t.Fatalf("run.Refusals missing signals_correct skipped record: %+v", run.Refusals)
 		}
 		snap := rt.Stats.Snapshot()
-		if dc := snap.Days["2026-05-20"]; dc == nil || dc.Refusals["daily"] != 2 || dc.Refusals["signals_correct"] != 1 {
-			t.Fatalf("control day refusals = %+v, want daily=2 signals_correct=1", dc)
+		if dc := snap.Days["2026-05-20"]; dc == nil || dc.Refusals["daily"] != 1 || dc.Refusals["signals_correct"] != 1 {
+			t.Fatalf("control day refusals = %+v, want daily=1 signals_correct=1", dc)
 		}
 	})
 
@@ -779,6 +796,8 @@ func TestForcedRerunCrossPromptBackfillOnlyRefusedLeafAndSignals(t *testing.T) {
 		cfg.Language = "zh-Hans"
 		cfg.AdmitAllBelowTokens = 0
 		cfg.Graph = false
+		cfg.ModelLong = "synth-long"
+		cfg.ModelShort = "synth-short"
 		now := time.Date(2026, 5, 20, 5, 0, 0, 0, time.UTC)
 		rt := cfg.Route()
 		rt.Stats = model.OpenStats(dir, now)
