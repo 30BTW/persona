@@ -65,7 +65,7 @@ func (p personalTodoPort) List(ctx context.Context) ([]modapi.PersonalTodo, erro
 	}
 	if modapi.PersonalTodoExtensionScope(ctx) {
 		vs, storeErr := p.s.todoVerdictsRead(ctx, modapi.PersonalTodoVerdictIDs(items), nil, nil)
-		blocked := p.s.unshownConversations(ctx, modapi.PersonalTodoHandoffRefs(items))
+		blocked := modapi.PersonalTodoHandoffBlocked(ctx, items, p.s.unshownConversations)
 		return modapi.FilterExtensionList(items, personalTodoVisibilities(vs), storeErr, blocked)
 	}
 	return items, nil

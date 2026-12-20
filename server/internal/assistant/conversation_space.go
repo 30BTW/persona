@@ -26,6 +26,7 @@ type conversationDeletionsStore interface {
 
 var (
 	_ conversationSpaceStore     = (*db.DB)(nil)
+	_ spacework.RefNoteReader    = (*db.DB)(nil)
 	_ conversationDeletionsStore = (*db.DB)(nil)
 )
 
@@ -362,6 +363,16 @@ func (s *Service) readNotedSpaces(ctx context.Context, ids []string) (map[string
 	return out, nil
 }
 
+// notedRefSpaces reads exact (machine, session) notes: the pair book first, one batch DB read for misses.
+func (s *Service) notedRefSpaces(ctx context.Context, refs [][2]string) map[[2]string]string {
+	reader, _ := s.store().(spacework.RefNoteReader)
+	out, err := spacework.RefNotes(ctx, refs, &s.convSpaces.noted, &s.convSpaces.mu, reader)
+	if err != nil {
+		s.logf("conversation spaces: read %d refs: %v", len(refs), err)
+	}
+	return out
+}
+
 type spaceTold struct {
 	space  string
 	known  bool
@@ -371,6 +382,7 @@ type spaceTold struct {
 func (s *Service) conversationSpaces(ctx context.Context, ids []string) map[string]spaceTold {
 	out := make(map[string]spaceTold, len(ids))
 	plain := map[string]bool{}
+	handoffs := map[string][2]string{}
 	for _, c := range ids {
 		if _, ok := out[c]; ok || plain[c] {
 			continue
@@ -380,11 +392,13 @@ func (s *Service) conversationSpaces(ctx context.Context, ids []string) map[stri
 			continue
 		}
 		if machine, sid, ok := parseLeaderRef(c); ok { // resolve the composite ref on its own machine
-			spaces, known := s.leaderSpaces(ctx, s.canonical(machine), sid)
-			out[c] = spaceTold{space: spaces[0], known: known, spaces: spaces}
+			handoffs[c] = [2]string{s.canonical(machine), sid}
 			continue
 		}
 		plain[c] = true
+	}
+	for c, h := range spacework.ResolveHandoffs(ctx, handoffs, s.notedRefSpaces, s.leaderSpaces) {
+		out[c] = spaceTold{space: h.Space(), known: h.Known(), spaces: h.Spaces()}
 	}
 	if len(plain) == 0 {
 		return out

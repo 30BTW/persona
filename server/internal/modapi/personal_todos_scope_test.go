@@ -41,9 +41,24 @@ func TestPersonalTodoIDs(t *testing.T) {
 	}
 }
 
-func TestPersonalTodoRefKey(t *testing.T) {
-	if got, want := PersonalTodoRefKey("server", "h0"), "server/h0"; got != want {
-		t.Fatalf("ref key = %q, want %q", got, want)
+func TestPersonalTodoHandoffRef(t *testing.T) {
+	ref, ok := NewPersonalTodoHandoffRef("server", "h0")
+	if !ok {
+		t.Fatal("a complete ref must build")
+	}
+	if ref.MachineID() != "server" || ref.SessionID() != "h0" || ref.String() != "server/h0" {
+		t.Fatalf("ref = %+v, want server/h0", ref)
+	}
+	for _, pair := range [][2]string{{"", "h0"}, {"server", ""}, {"", ""}} {
+		if _, ok := NewPersonalTodoHandoffRef(pair[0], pair[1]); ok {
+			t.Fatalf("empty half %q/%q must not build a ref", pair[0], pair[1])
+		}
+	}
+	// The typed value is comparable and keys maps, and two same halves compare equal.
+	other, _ := NewPersonalTodoHandoffRef("server", "h0")
+	set := map[PersonalTodoHandoffRef]bool{ref: true}
+	if !set[other] || ref != other {
+		t.Fatal("equal refs must share a map key")
 	}
 }
 
@@ -219,7 +234,8 @@ func TestFilterPersonalTodoHandoffs(t *testing.T) {
 		handoff("studio", "ghost", "Never listed"),
 		handoff("", "main", "No machine"),
 	}
-	visible := map[string]bool{PersonalTodoRefKey("server", "conv1"): true}
+	conv1, _ := NewPersonalTodoHandoffRef("server", "conv1")
+	visible := map[PersonalTodoHandoffRef]bool{conv1: true}
 
 	got := FilterPersonalTodoHandoffs(handoffs, visible)
 	if len(got) != 1 {
@@ -257,19 +273,30 @@ func TestPersonalTodoHandoffsUseMachineSessionIdentity(t *testing.T) {
 	}}}
 
 	refs := PersonalTodoHandoffRefs(items)
-	wantRefs := map[string]bool{"server/shared": true, "box/shared": true, "box/unknown": true}
+	wantRefs := map[PersonalTodoHandoffRef]bool{}
+	for _, pair := range [][2]string{{"server", "shared"}, {"box", "shared"}, {"box", "unknown"}} {
+		r, _ := NewPersonalTodoHandoffRef(pair[0], pair[1])
+		wantRefs[r] = true
+	}
 	if len(refs) != len(wantRefs) {
-		t.Fatalf("refs=%v, want composite keys %v", refs, wantRefs)
+		t.Fatalf("refs=%v, want typed composite refs %v", refs, wantRefs)
 	}
 	for _, key := range refs {
 		if !wantRefs[key] {
-			t.Fatalf("unexpected ref key %q in %v", key, refs)
+			t.Fatalf("unexpected ref %+v in %v", key, refs)
 		}
 	}
 
 	// box/shared is known hidden (true); box/unknown is undecidable (false); server/shared is absent
-	// and therefore proven visible. A bare "shared" key must never be consulted.
-	blocked := map[string]bool{"box/shared": true, "box/unknown": false, "shared": true}
+	// and therefore proven visible. The typed ref can never be confused with a bare "shared" key.
+	blocked := map[PersonalTodoHandoffRef]bool{}
+	for _, pair := range []struct {
+		machine, session string
+		hidden           bool
+	}{{"box", "shared", true}, {"box", "unknown", false}} {
+		r, _ := NewPersonalTodoHandoffRef(pair.machine, pair.session)
+		blocked[r] = pair.hidden
+	}
 	visible := VisiblePersonalTodoHandoffRefs(items, blocked)
 	kept := FilterPersonalTodoHandoffs(items[0].Handoffs, visible)
 	if len(kept) != 1 {
@@ -309,8 +336,15 @@ func TestFilterExtensionListComposition(t *testing.T) {
 		"t-hidden-parent": PersonalTodoHidden,
 	}
 	// h0 is known hidden (true); ghost is undecidable (false) and must be blocked by key presence;
-	// conv1 is absent -> proven visible. Keys are the machine/session composite.
-	blocked := map[string]bool{"server/h0": true, "server/ghost": false}
+	// conv1 is absent -> proven visible. Keys are the typed machine/session composite.
+	blocked := map[PersonalTodoHandoffRef]bool{}
+	for _, pair := range []struct {
+		sid    string
+		hidden bool
+	}{{"h0", true}, {"ghost", false}} {
+		r, _ := NewPersonalTodoHandoffRef("server", pair.sid)
+		blocked[r] = pair.hidden
+	}
 
 	got, err := FilterExtensionList(items, verdicts, nil, blocked)
 	if err != nil {

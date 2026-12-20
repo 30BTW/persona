@@ -33,11 +33,32 @@ func PersonalTodoIDs(items []PersonalTodo) []string {
 	return ids
 }
 
-// PersonalTodoRefKey names one hand-off destination (a session on one machine) for visibility
-// sets. It is the same machine/session composite the ledger uses elsewhere.
-func PersonalTodoRefKey(machineID, sessionID string) string {
-	return machineID + "/" + sessionID
+// PersonalTodoHandoffRef is the precise identity of one hand-off destination: a session on one computer. A bare
+// session id is not unique across machines, so the machine half is part of the type rather than a concatenated string
+// a caller could confuse with a bare id. The value is comparable and keys maps; the zero value names no ref.
+type PersonalTodoHandoffRef struct {
+	machine string
+	session string
 }
+
+// NewPersonalTodoHandoffRef builds a ref from both identity halves. It returns false when either half is empty; such a
+// receipt cannot be proven visible and is removed fail-closed.
+func NewPersonalTodoHandoffRef(machineID, sessionID string) (PersonalTodoHandoffRef, bool) {
+	if machineID == "" || sessionID == "" {
+		return PersonalTodoHandoffRef{}, false
+	}
+	return PersonalTodoHandoffRef{machine: machineID, session: sessionID}, true
+}
+
+// MachineID is the computer the destination session runs on.
+func (r PersonalTodoHandoffRef) MachineID() string { return r.machine }
+
+// SessionID is the destination session on that computer.
+func (r PersonalTodoHandoffRef) SessionID() string { return r.session }
+
+// String is the machine/session composite the core's conversation-space engine keys. It is the only place the two
+// halves are joined; callers outside the core boundary keep the typed value.
+func (r PersonalTodoHandoffRef) String() string { return r.machine + "/" + r.session }
 
 // PersonalTodoVisibility is the HideFromExtensions verdict the canonical to-do ledger told for one
 // personal item. The core adapts its own closed verdict set to this type through an explicit switch;
@@ -123,21 +144,20 @@ func FilterLinkedTasksForExtension(tasks []PersonalTodoLinkedTask, verdicts map[
 }
 
 // FilterPersonalTodoHandoffs keeps only hand-off receipts whose destination was positively told as
-// outside a space hidden from extensions. visible is keyed by PersonalTodoRefKey and contains
+// outside a space hidden from extensions. visible is keyed by PersonalTodoHandoffRef and contains
 // exactly the refs the core could prove visible; a hidden destination, a destination whose space
 // cannot be told, or one with no machine/session ref is removed fail-closed. Handoff receipts carry
 // the target conversation's machine id, session id and title, so nothing of an unproven target may
 // reach an extension. The owner/full-role path does not call this filter.
-func FilterPersonalTodoHandoffs(handoffs []PersonalTodoHandoff, visible map[string]bool) []PersonalTodoHandoff {
+func FilterPersonalTodoHandoffs(handoffs []PersonalTodoHandoff, visible map[PersonalTodoHandoffRef]bool) []PersonalTodoHandoff {
 	if len(handoffs) == 0 {
 		return handoffs
 	}
 	out := make([]PersonalTodoHandoff, 0, len(handoffs))
 	for _, handoff := range handoffs {
-		// A session id is only unique on one computer, so the proof key is the machine/session
+		// A session id is only unique on one computer, so the proof key is the typed machine/session
 		// composite; a receipt missing either half cannot be proven and is removed fail-closed.
-		if handoff.MachineID != "" && handoff.SessionID != "" &&
-			visible[PersonalTodoRefKey(handoff.MachineID, handoff.SessionID)] {
+		if ref, ok := NewPersonalTodoHandoffRef(handoff.MachineID, handoff.SessionID); ok && visible[ref] {
 			out = append(out, handoff)
 		}
 	}
@@ -151,7 +171,7 @@ func FilterPersonalTodoHandoffs(handoffs []PersonalTodoHandoff, visible map[stri
 // set and blocked is the conversation-space engine's hidden/undecidable session map. An untold,
 // unknown or missing verdict, or a verdict-store error, fails the read closed with
 // ErrPersonalTodoUnavailable; hidden associations and unproven hand-off targets are dropped.
-func FilterExtensionList(items []PersonalTodo, verdicts map[string]PersonalTodoVisibility, storeErr error, blocked map[string]bool) ([]PersonalTodo, error) {
+func FilterExtensionList(items []PersonalTodo, verdicts map[string]PersonalTodoVisibility, storeErr error, blocked map[PersonalTodoHandoffRef]bool) ([]PersonalTodo, error) {
 	items, err := FilterPersonalTodosForExtension(items, verdicts, storeErr)
 	if err != nil {
 		return nil, err
@@ -206,44 +226,66 @@ func PersonalTodoVerdictIDs(items []PersonalTodo) []string {
 	return ids
 }
 
-// PersonalTodoHandoffRefs returns the distinct machine/session composite keys of the items'
-// hand-off destinations, the precise identity the core classifies with its conversation-space
-// engine. A bare session id is not unique across computers, so the machine half is mandatory and
-// the key is PersonalTodoRefKey.
-func PersonalTodoHandoffRefs(items []PersonalTodo) []string {
-	seen := map[string]bool{}
-	var out []string
+// PersonalTodoHandoffRefs returns the distinct machine/session refs of the items' hand-off destinations, the precise
+// identity the core classifies with its conversation-space engine. A bare session id is not unique across computers,
+// so the machine half is mandatory and the result is the typed PersonalTodoHandoffRef.
+func PersonalTodoHandoffRefs(items []PersonalTodo) []PersonalTodoHandoffRef {
+	seen := map[PersonalTodoHandoffRef]bool{}
+	var out []PersonalTodoHandoffRef
 	for _, item := range items {
 		for _, h := range item.Handoffs {
-			if h.MachineID == "" || h.SessionID == "" {
-				continue
-			}
-			key := PersonalTodoRefKey(h.MachineID, h.SessionID)
-			if !seen[key] {
-				seen[key] = true
-				out = append(out, key)
+			ref, ok := NewPersonalTodoHandoffRef(h.MachineID, h.SessionID)
+			if ok && !seen[ref] {
+				seen[ref] = true
+				out = append(out, ref)
 			}
 		}
 	}
 	return out
 }
 
-// VisiblePersonalTodoHandoffRefs builds the machine/session ref set that is positively visible from
-// the core's conversation-space verdict map, itself keyed by the same machine/session composite.
-// The map keys every ref the engine could not prove visible: a known-hidden space carries true and
-// an unknowable space carries false. Either way the key's presence blocks the receipt (the bool
-// value is the hidden/untold distinction only); only a ref absent from the map is proven outside a
-// hidden space and is kept. A receipt without both identity halves is never proven and is omitted.
-func VisiblePersonalTodoHandoffRefs(items []PersonalTodo, unshown map[string]bool) map[string]bool {
-	visible := map[string]bool{}
+// PersonalTodoHandoffKeys renders refs as the engine's "machine/session" composite keys, in order.
+func PersonalTodoHandoffKeys(refs []PersonalTodoHandoffRef) []string {
+	keys := make([]string, len(refs))
+	for i, ref := range refs {
+		keys[i] = ref.String()
+	}
+	return keys
+}
+
+// HandoffBlockedRefs adapts the engine's composite-string verdict map to the typed ref set. The engine keys each ref
+// by PersonalTodoHandoffRef.String; presence (true hidden, false untold) blocks, so only matching keys are carried.
+func HandoffBlockedRefs(refs []PersonalTodoHandoffRef, unshown map[string]bool) map[PersonalTodoHandoffRef]bool {
+	out := make(map[PersonalTodoHandoffRef]bool, len(unshown))
+	for _, ref := range refs {
+		if hidden, ok := unshown[ref.String()]; ok {
+			out[ref] = hidden
+		}
+	}
+	return out
+}
+
+// PersonalTodoHandoffBlocked resolves an extension list's typed refs through the engine's composite-key verdict.
+func PersonalTodoHandoffBlocked(ctx context.Context, items []PersonalTodo, unshown func(context.Context, []string) map[string]bool) map[PersonalTodoHandoffRef]bool {
+	refs := PersonalTodoHandoffRefs(items)
+	return HandoffBlockedRefs(refs, unshown(ctx, PersonalTodoHandoffKeys(refs)))
+}
+
+// VisiblePersonalTodoHandoffRefs builds the machine/session ref set that is positively visible from the core's
+// conversation-space verdict map, itself keyed by the same typed ref. The map keys every ref the engine could not
+// prove visible: a known-hidden space carries true and an unknowable space carries false. Either way the key's
+// presence blocks the receipt (the bool value is the hidden/untold distinction only); only a ref absent from the map
+// is proven outside a hidden space and is kept. A receipt without both identity halves is never proven and is omitted.
+func VisiblePersonalTodoHandoffRefs(items []PersonalTodo, unshown map[PersonalTodoHandoffRef]bool) map[PersonalTodoHandoffRef]bool {
+	visible := map[PersonalTodoHandoffRef]bool{}
 	for _, item := range items {
 		for _, h := range item.Handoffs {
-			if h.MachineID == "" || h.SessionID == "" {
+			ref, ok := NewPersonalTodoHandoffRef(h.MachineID, h.SessionID)
+			if !ok {
 				continue
 			}
-			key := PersonalTodoRefKey(h.MachineID, h.SessionID)
-			if _, blocked := unshown[key]; !blocked {
-				visible[key] = true
+			if _, blocked := unshown[ref]; !blocked {
+				visible[ref] = true
 			}
 		}
 	}

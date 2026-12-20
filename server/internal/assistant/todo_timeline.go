@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/spacework"
 	"github.com/nwverse/persona/server/internal/assistant/task/rounds"
 	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/history"
 	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/timelinewire"
@@ -139,35 +140,27 @@ func (s *Service) conversationSpace(ctx context.Context, id string) (string, boo
 // the slice is always non-empty, and [0] is the deterministic representative for single-space consumers.
 func (s *Service) leaderSpaces(ctx context.Context, machine, sid string) ([]string, bool) {
 	s.todos.mu.RLock()
-	spaces, kept := []string{}, false
+	var cwd []string
+	kept := false
 	for _, t := range s.todos.todos {
 		for _, a := range t.Agents {
 			if a.MachineID == machine && a.SessionID == sid && a.Cwd != "" {
 				kept = true
 				if sp := identity.SpaceAt(a.Cwd); sp != "" {
-					spaces = append(spaces, sp)
+					cwd = append(cwd, sp)
 				}
 			}
 		}
 	}
 	s.todos.mu.RUnlock()
-	if len(spaces) > 0 {
-		slices.Sort(spaces)
-		return spaces, true
-	}
-	if kept {
-		return []string{""}, true
-	}
-	list, err := s.todoRunSessions(ctx, machine, map[string]bool{sid: true})
-	if err != nil {
-		return []string{""}, false
-	}
-	for _, c := range list {
-		if c.SessionID == sid {
-			return []string{runSpace(c)}, true
+	return spacework.LeaderSpaces(cwd, kept, func() (string, bool, error) {
+		list, err := s.todoRunSessions(ctx, machine, map[string]bool{sid: true})
+		if err != nil {
+			return "", false, err
 		}
-	}
-	return []string{""}, false
+		sp, found := spacework.RunSessionSpace(list, sid)
+		return sp, found, nil
+	})
 }
 
 // todoItemDetail is what GET /api/v1/todos/{id} answers beside to-do t's row raw, whose active runs' sessions are

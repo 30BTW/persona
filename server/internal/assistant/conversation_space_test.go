@@ -113,8 +113,7 @@ func TestQuietConversationsTasksStayShown(t *testing.T) {
 			{"GET", "/api/v1/assistant/conversations/conv_lead/feed", ""},
 		}
 		if database != nil { // decisions are kept in the database only
-			writes = append(writes, struct{ method, path, body string }{"POST", "/api/v1/todos/" + q.chat.ID + "/decisions",
-				`{"question":"Which day?","choice":"Saturday"}`})
+			writes = append(writes, struct{ method, path, body string }{"POST", "/api/v1/todos/" + q.chat.ID + "/decisions", `{"question":"Which day?","choice":"Saturday"}`})
 		}
 		for _, w := range writes {
 			if got := extensionDo(e, w.method, w.path, w.body); got.Code != http.StatusOK {
@@ -339,6 +338,23 @@ func TestConversationSpaceHealthNoteWins(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Composite hand-off refs read notes by exact (machine,session) pair (#34745): a health note blocks with an
+// empty/out-of-track leader dir (server/a), and the same id on another machine never crosses (box/b hidden, server/b open).
+func TestConversationSpaceHandoffNotedRef(t *testing.T) {
+	e := newTodoEnv(t, nil)
+	ctx := context.Background()
+	e.s.noteConversationSpaces(ctx, []db.ConversationSpace{{MachineID: "server", SessionID: "a", Space: SpaceHealth}, {MachineID: "box", SessionID: "b", Space: SpaceHealth}})
+	at := time.Now().UTC()
+	e.s.todos.todos = map[string]*Todo{
+		"server/a": {ID: "server/a", CreatedAt: at, UpdatedAt: at, Agents: []TodoAgent{{MachineID: "server", SessionID: "a", Cwd: "/home/owner/code/app", Source: sourceLeader}}},
+		"server/b": {ID: "server/b", CreatedAt: at, UpdatedAt: at, Agents: []TodoAgent{{MachineID: "server", SessionID: "b", Cwd: "/home/owner/code/app", Source: sourceLeader}}},
+	}
+	got := e.s.unshownConversations(ctx, []string{"server/a", "box/b", "server/b"})
+	if !got["server/a"] || !got["box/b"] || got["server/b"] {
+		t.Fatalf("exact-pair health note must block only its machine: %v", got)
+	}
 }
 
 // backfillTimers is a clock the test moves for s's backfill (conversation_space_backfill.go), and its checks, which the
