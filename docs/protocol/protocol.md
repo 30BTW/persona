@@ -3715,7 +3715,10 @@ boolean only when it is absent. An unreadable policy leaves both fields absent, 
 For a compact Main or Leader loading projection, `budget_projection` identifies the byte unit (`weighted_bytes`), the client
 profiles, and whether they use a recent session's negotiation (`session`) or reference limits (`reference`). The server
 adds 256 bytes per portable tool declaration, including the search and compatibility tools, and uses the MCP selector
-for each scene's own core. Startup uses at most 20,000 weighted bytes. The full client limit applies to discovery. Both limits and the default
+for each scene's own core. Startup uses at most 20,000 weighted bytes. The full client limit applies to discovery, except
+for Antigravity: its prompt cache keys on the exact tool list, so a search there returns its matches (called through
+`persona_tool_call`) without promoting them, and its `tools/list` stays the startup list with no
+`notifications/tools/list_changed` for the whole session (#36669). Both limits and the default
 for clients that declare none (40,000 for Claude Code; 20,000 for other undeclared clients; the Antigravity proxy
 declares 26,000) can be adjusted with `assistant.tool_startup_budget_bytes` (1024–128000, default 20000) and
 `assistant.tool_discovery_budget_bytes` (1024–128000, default 40000); a saved startup budget caps startup, and a
