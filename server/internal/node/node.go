@@ -881,7 +881,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 		n.peer.EnableResume(n.resumeWindow)
 		n.peer.OnLost = func(err error) {
 			n.revokeLostTerminalOutput()
-			runtimeextras.LogNodeConnectionLost(n.logger.Printf, err, n.resumeWindow)
+			runtimeextras.LogNodeConnectionLostForHandover(n.logger.Printf, err, n.resumeWindow, n.resident.HandoverHold().IsConnPlannedDisconnect(&n.mgrEpoch))
 		}
 	}
 	if n.onPeer != nil {
@@ -892,7 +892,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 		n.external.SetOnChange(func() { _ = peer.Notify("launchers.changed", map[string]any{}) })
 		defer n.external.Close()
 	}
-	n.peer.TrackReplies = n.reload != nil
+	n.peer.TrackReplies = n.reload != nil || assistantwire.HotHandoverEnabled()
 	n.reload.peer(n.peer, func() {
 		cancel()
 		if closer, ok := r.(io.Closer); ok {
@@ -904,6 +904,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	// approval it was waiting on is withdrawn, not left to run the call when allowed later (#2597).
 	n.peer.Cancels = map[string]bool{"mcp.call": true, "state.load": true, assistantwire.NodeInTurn: true}
 	n.peer.OnRequest = n.handle
+	n.peer.BufferNotify = n.resident.HandoverHold().BufferNotifyFunc(&n.mgrEpoch)
 	n.streams = streams.New(n.peer.Notify)
 	n.netTunnels.reset()
 	defer n.netTunnels.reset()
@@ -915,6 +916,9 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	defer n.closeFulls()           // none of the web's full herdr clients outlives this hub connection (fullclient.go)
 	defer n.closeAgyModelRunPool() // tear down any warm agy acp model.run worker before Serve exits (modelrun_agy_pool.go)
 	n.peer.OnEventContext = func(ctx context.Context, event string, params json.RawMessage) {
+		if n.resident.HandoverHold().HandleEvent(ctx, n.resident.ManagerEpochs(), &n.mgrEpoch, n.peer, event, params) {
+			return
+		}
 		if n.resident.ManagerEpochs().CheckRPC(ctx, &n.mgrEpoch, event) == nil &&
 			!n.receipts.Signal(event, params) && !n.onMCPWait(event, params) && !n.streams.Event(event, params) && !n.onFullEvent(event, params) && !n.onRouteFenceEvent(event, params) &&
 			!n.onSessionsResync(event) && !n.stopLoss.HandleEvent(event, params, func() { n.stopLoss.ScheduleInterrupt(ctx, func() { _ = n.interruptStopLossMatches() }) }) {
@@ -1204,6 +1208,9 @@ func (n *Node) handle(ctx context.Context, method string, params json.RawMessage
 	}
 	ctx, endSpan := runtimeextras.StartNodeSpan(ctx, method)
 	defer func() { endSpan(resultErr) }()
+	if method == assistantwire.MethodManagerHandover {
+		return n.resident.HandoverHold().HandleMethod(ctx, n.resident.ManagerEpochs(), &n.mgrEpoch, n.peer, params)
+	}
 	if err := n.resident.ManagerEpochs().CheckRPC(ctx, &n.mgrEpoch, method); err != nil {
 		return nil, err
 	}
@@ -2054,6 +2061,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			n.sourceSend.CompareAndSwap(nil, new(slices.Contains(q.ManagerFeatures, nodeproto.SourcePermissions)))
 			resident.ApplyManagerFeatures(q.ManagerFeatures, &n.managerInfoOnce, &n.managerToolVisibility, &n.managerNetTunnel, &n.managerRouteLeases, &n.managerListPatch, &n.managerGoalWait)
 			n.resident.ManagerEpochs().NoteHandshake(&n.mgrEpoch, q.ManagerScope, q.ManagerEpoch, rpc.CallerEpoch(ctx))
+			n.resident.HandoverHold().ObserveHandshake(ctx, &n.mgrEpoch, n.peer, q.ManagerEpoch, rpc.CallerEpoch(ctx), q.Probation)
 			if q.RouteEpochPrefix != "" {
 				n.execution().Routes().NotePrefix(q.RouteEpochPrefix)
 			}
