@@ -3250,7 +3250,7 @@
   },
   {
     "name": "conversation_read",
-    "description": "Read by id or 8-char prefix. 2 turns (max 10). Page by offset.",
+    "description": "Read or search.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3276,6 +3276,12 @@
         },
         "include_segments": {
           "type": "boolean"
+        },
+        "segment": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
         },
         "max_bytes": {
           "type": "integer"

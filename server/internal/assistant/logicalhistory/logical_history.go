@@ -23,27 +23,39 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-// ReadConversation reads the authorized conversation's usual transcript window.
+// ReadConversation reads the authorized conversation's usual window or its persisted history.
 // Keep optional segment metadata separate so paging never clips it or shifts the transcript.
-func (s *Component) ReadConversation(ctx context.Context, c proto.Session, turns int, includeSegments bool) ([]proto.Item, string, error) {
+func (s *Component) ReadConversation(ctx context.Context, c proto.Session, turns int, includeSegments bool, segment, query string) ([]proto.Item, string, error) {
 	if turns <= 0 {
 		turns = 2
 	}
 	var res struct {
 		Items []proto.Item `json:"items"`
 	}
-	if err := s.host.Call(ctx, c.MachineID, assistantwire.DeviceSessionItems, map[string]any{"session_id": c.SessionID, "turns": min(turns, 10), "lazy_images": true}, &res); err != nil {
-		return nil, "", err
-	}
-	if !includeSegments {
-		return res.Items, "", nil
+	segment, query = strings.TrimSpace(segment), strings.TrimSpace(query)
+	persisted := segment != "" || query != ""
+	if !persisted {
+		if err := s.host.Call(ctx, c.MachineID, assistantwire.DeviceSessionItems, map[string]any{"session_id": c.SessionID, "turns": min(turns, 10), "lazy_images": true}, &res); err != nil {
+			return nil, "", err
+		}
+		if !includeSegments {
+			return res.Items, "", nil
+		}
 	}
 	var logical *db.LogicalConversation
-	if st, ok := s.host.Store().(ports.LogicalConversationStore); ok {
+	st, ok := s.host.Store().(ports.LogicalConversationStore)
+	if ok {
 		var err error
 		logical, err = s.host.LogicalConversation(ctx, st, c.MachineID, c.SessionID)
 		if err != nil {
 			return nil, "", err
+		}
+	}
+	if persisted {
+		var err error
+		res.Items, err = s.persistedItems(ctx, st, c, logical, turns, segment, query)
+		if err != nil || !includeSegments {
+			return res.Items, "", err
 		}
 	}
 	metadata, err := segmentList(c, logical)
@@ -618,16 +630,7 @@ func (s *Component) page(ctx context.Context, st ports.LogicalConversationStore,
 		}
 	}
 	if p.Turns > 0 && !forward {
-		first, seen := len(page.Items), 0
-		for first > 0 && seen < min(p.Turns, 10) {
-			first--
-			if transcript.IsPagePrompt(page.Items[first]) {
-				seen++
-			}
-		}
-		for first > 0 && page.Items[first].Seq == page.Items[first-1].Seq {
-			first--
-		}
+		first := turnStart(page.Items, p.Turns)
 		if first > 0 {
 			trimmedFront = true
 		}
