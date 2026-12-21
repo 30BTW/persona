@@ -1345,6 +1345,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return n.claudeTakeoverCall(ctx, method, params)
 	}
 	type callParams struct {
+		CheckStopped            bool                           `json:"check_stopped"`
 		Path                    string                         `json:"path"`
 		SessionID               string                         `json:"session_id"`
 		CreationID              string                         `json:"creation_id"`
@@ -1983,6 +1984,13 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if res, err, handled := n.workAgentCalls(ctx, method, p.SessionID, a, params, paneMessage{Text: p.Text, Images: p.Images, Source: p.MessageSource}); handled {
 			return res, err
 		}
+	} else if method == "session.info" && p.CheckStopped && !hasRoute && validID(p.SessionID) && n.knownSession(p.SessionID) {
+		// A retained native launch can outlive its transcript. Never ask arbitrary
+		// runtime peers to claim that ID just to inspect its current ownership.
+		if h, label, owned := n.runtimes.belongs(p.SessionID); owned && h == nil {
+			return nil, n.runtimeAway(ctx, label)
+		}
+		return n.sessionStopCheck(ctx, p.SessionID)
 	} else if h, gen, memRev, err := n.runtimeForGen(ctx, method, p.SessionID); err != nil {
 		return nil, err
 	} else if h != nil {
@@ -4321,6 +4329,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		return map[string]any{"cwd": dir, "plugin_skills_need": need}, nil
 	case "session.info":
+		if p.CheckStopped && !hasRoute && validID(p.SessionID) {
+			return n.sessionStopCheck(ctx, p.SessionID)
+		}
 		return n.sessionInfo(ctx, p.SessionID)
 	case proto.MethodSessionSwarm:
 		return n.sessionSwarm(ctx, p.SessionID, params)
