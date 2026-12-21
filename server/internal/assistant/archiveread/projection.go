@@ -112,6 +112,17 @@ func RowRecord(machine string, s *proto.Session, records map[string]Record, list
 	return rec, ok
 }
 
+// Archived reads the current archive publication without exposing its map to callers.
+func (p *Publication) Archived(machine string, row proto.Session) bool {
+	if records := p.Load(); records != nil {
+		defer p.Read()()
+		if rec, ok := RowRecord(machine, &row, *records, nil); ok {
+			return rec.Archived
+		}
+	}
+	return row.Archived
+}
+
 // TailKeys are the keys of machine's records that are not among listed (MarkSessions's newline-joined keys), sorted:
 // stable inventories avoid needless delta/list revisions.
 func TailKeys(machine string, records map[string]Record, listed string) []string {
