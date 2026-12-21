@@ -779,6 +779,21 @@ func TestEvaluateAgentCardGatedCommandUserMessageSendGuard(t *testing.T) {
 				GatedCommand: &proto.GatedCommandSummary{Risk: proto.GatedCommandWrite, References: []string{"lark-cli docs +update"}},
 			},
 		},
+		{
+			name: "read_risk_outward_write_with_im_send_tool_input_still_blocked",
+			ix: proto.Interaction{
+				Kind: proto.IxPermission, ToolName: "Sheets CLI", OutwardWrite: true,
+				GatedCommand: &proto.GatedCommandSummary{Risk: proto.GatedCommandRead, References: []string{"lark-cli sheets +cells-get"}},
+				ToolInput:    json.RawMessage(`{"command":"lark-cli im +messages-send --chat-id oc_1 --text hi"}`),
+			},
+		},
+		{
+			name: "read_risk_outward_write_script_still_blocked",
+			ix: proto.Interaction{
+				Kind: proto.IxPermission, ToolName: "Sheets CLI", OutwardWrite: true,
+				GatedCommand: &proto.GatedCommandSummary{Risk: proto.GatedCommandRead, Script: true, References: []string{"lark-cli sheets +cells-get"}},
+			},
+		},
 	}
 	for _, tc := range blocked {
 		t.Run("block_"+tc.name, func(t *testing.T) {
@@ -850,6 +865,26 @@ func TestEvaluateAgentCardGatedCommandUserMessageSendGuard(t *testing.T) {
 				ToolName:     "mcp__feishu__send_message",
 				OutwardWrite: true,
 				ToolInput:    json.RawMessage(`{"chat_id":"oc_team","text":"hello"}`),
+			},
+		},
+		{
+			name: "gated_command_verified_readonly_non_im_not_outward_write",
+			ix: proto.Interaction{
+				Kind:         proto.IxPermission,
+				ToolName:     "Sheets CLI",
+				OutwardWrite: false,
+				GatedCommand: &proto.GatedCommandSummary{Risk: proto.GatedCommandRead, References: []string{"lark-cli sheets +cells-get"}},
+				ToolInput:    json.RawMessage(`{"command":"lark-cli sheets +cells-get --spreadsheet-token sht1 --range A1:B5"}`),
+			},
+		},
+		{
+			name: "gated_command_verified_readonly_non_im_clean_invocation",
+			ix: proto.Interaction{
+				Kind:         proto.IxPermission,
+				ToolName:     "Sheets CLI",
+				OutwardWrite: true,
+				GatedCommand: &proto.GatedCommandSummary{Risk: proto.GatedCommandRead, References: []string{"lark-cli sheets +cells-get"}},
+				ToolInput:    json.RawMessage(`{"command":"lark-cli sheets +cells-get --spreadsheet-token sht1 --range A1:B5"}`),
 			},
 		},
 		{
