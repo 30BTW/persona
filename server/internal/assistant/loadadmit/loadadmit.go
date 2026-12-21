@@ -488,21 +488,102 @@ func NormalizeRemote(remote string) string {
 	if r == "" {
 		return ""
 	}
-	if i := strings.Index(r, "://"); i >= 0 {
-		r = r[i+3:]
-		if at := strings.LastIndex(r, "@"); at >= 0 {
-			r = r[at+1:]
+	if scheme, rest, ok := strings.Cut(r, "://"); ok {
+		auth, path, hasSlash := strings.Cut(rest, "/")
+		if at := strings.LastIndex(auth, "@"); at >= 0 {
+			auth = auth[at+1:]
 		}
-	} else if at := strings.Index(r, "@"); at >= 0 {
-		r = r[at+1:]
-	}
-	if i := strings.Index(r, ":"); i > 0 && !strings.Contains(r[:i], "/") {
-		// scp-style SSH remote: host:owner/repo.
-		r = r[:i] + "/" + r[i+1:]
+		auth = stripDefaultRemotePort(scheme, auth)
+		if hasSlash {
+			r = auth + "/" + path
+		} else {
+			r = auth
+		}
+	} else {
+		r = normalizeSchemelessRemote(r)
 	}
 	r = strings.TrimRight(r, "/")
 	r = strings.TrimSuffix(r, ".git")
 	return strings.TrimRight(r, "/")
+}
+
+func normalizeSchemelessRemote(r string) string {
+	first, rest, hasSlash := strings.Cut(r, "/")
+	hasAt := false
+	if open := strings.Index(first, "["); open >= 0 && (open == 0 || first[open-1] == '@') {
+		if closeRel := strings.Index(first[open:], "]"); closeRel > 1 {
+			if open > 0 {
+				first = first[open:]
+				hasAt = true
+			}
+			end := closeRel
+			if end+1 < len(first) && first[end+1] == ':' {
+				after := first[end+2:]
+				if hasAt || !hasSlash || !isAllDigits(after) {
+					if after == "" && hasSlash {
+						first = first[:end+1]
+					} else {
+						first = first[:end+1] + "/" + after
+					}
+				}
+			}
+		}
+	} else if colon := strings.Index(first, ":"); colon > 0 {
+		host, after := first[:colon], first[colon+1:]
+		if at := strings.LastIndex(host, "@"); at > 0 {
+			host = host[at+1:]
+			hasAt = true
+		}
+		if hasAt || !hasSlash || !isAllDigits(after) {
+			if after == "" && hasSlash {
+				first = host
+			} else {
+				first = host + "/" + after
+			}
+		}
+	} else if at := strings.LastIndex(first, "@"); at > 0 {
+		first = first[at+1:]
+	}
+	if hasSlash {
+		return first + "/" + rest
+	}
+	return first
+}
+
+func stripDefaultRemotePort(scheme, auth string) string {
+	var def string
+	switch scheme {
+	case "http":
+		def = ":80"
+	case "https":
+		def = ":443"
+	case "ssh":
+		def = ":22"
+	default:
+		return auth
+	}
+	if strings.HasPrefix(auth, "[") {
+		if end := strings.Index(auth, "]"); end > 0 && auth[end+1:] == def {
+			return auth[:end+1]
+		}
+		return auth
+	}
+	if strings.Count(auth, ":") == 1 {
+		return strings.TrimSuffix(auth, def)
+	}
+	return auth
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // remoteHasHost reports whether the first path segment is a DNS name, IP address or localhost.

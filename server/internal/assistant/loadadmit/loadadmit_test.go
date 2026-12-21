@@ -367,6 +367,53 @@ func TestRepoPathMapping(t *testing.T) {
 	}
 }
 
+func TestNormalizeRemotePortsAndAtInPath(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"ssh://git@" + "github.com:22/example/app.git", "github.com/example/app"},
+		{"https://github.com:443/example/app.git", "github.com/example/app"},
+		{"http://github.com:80/example/app.git", "github.com/example/app"},
+		{"https://git.example.test:8443/example/app.git", "git.example.test:8443/example/app"},
+		{"ssh://git@" + "git.example.test:2222/example/app.git", "git.example.test:2222/example/app"},
+		{"ssh://git@" + "[2001:db8::1]:22/example/app.git", "[2001:db8::1]/example/app"},
+		{"ssh://git@" + "[2001:db8::1]:2222/example/app.git", "[2001:db8::1]:2222/example/app"},
+		{"https://github.com/org/@team/repo.git", "github.com/org/@team/repo"},
+		{"https://user:p@ss@" + "github.com/org/@team/repo.git", "github.com/org/@team/repo"},
+		{"github.com/org/@team/repo.git", "github.com/org/@team/repo"},
+		{"git@" + "github.com:org/@team/repo.git", "github.com/org/@team/repo"},
+		{"git@" + "github.com:@team/repo.git", "github.com/@team/repo"},
+		{"github.com:@team/repo.git", "github.com/@team/repo"},
+		{"git@" + "[2001:db8::1]:@team/repo.git", "[2001:db8::1]/@team/repo"},
+		{"[2001:db8::1]:@team/repo.git", "[2001:db8::1]/@team/repo"},
+		{"org/@team/repo", "org/@team/repo"},
+	}
+	for _, tc := range cases {
+		got := NormalizeRemote(tc.raw)
+		if got != tc.want {
+			t.Errorf("NormalizeRemote(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+		if again := NormalizeRemote(got); again != got {
+			t.Errorf("NormalizeRemote(%q) not idempotent: %q -> %q", tc.raw, got, again)
+		}
+	}
+	paths := RepoPaths{
+		"https://github.com/example/app.git":            {"gpu-box": "/srv/repos/app"},
+		"https://git.example.test:8443/example/app.git": {"gpu-box": "/srv/repos/port-app"},
+		"https://github.com/org/@team/repo.git":         {"gpu-box": "/srv/repos/at-app"},
+	}
+	if got, ok := RepoPath(paths, "ssh://git@"+"github.com:22/example/app.git", "gpu-box"); !ok || got != "/srv/repos/app" {
+		t.Fatalf("ssh default-port remote RepoPath = %q,%v, want /srv/repos/app", got, ok)
+	}
+	if got, ok := RepoPath(paths, "ssh://git@"+"git.example.test:8443/example/app.git", "gpu-box"); !ok || got != "/srv/repos/port-app" {
+		t.Fatalf("explicit-port remote RepoPath = %q,%v, want /srv/repos/port-app", got, ok)
+	}
+	if got, ok := RepoPath(paths, "org/@team/repo", "gpu-box"); !ok || got != "/srv/repos/at-app" {
+		t.Fatalf("path-only @ remote RepoPath = %q,%v, want /srv/repos/at-app", got, ok)
+	}
+}
+
 func TestLoadHistoryRejectsOutOfOrderSamples(t *testing.T) {
 	var history LoadHistory
 	history.Observe("box", 100, 1)
