@@ -24,6 +24,7 @@ type turnTracker struct {
 	signals    map[string]*turnSignal
 	nextGen    uint64
 	closedGens map[uint64]struct{}
+	threadGen  map[string]uint64
 	activeApp  *apprun.Server
 	activeGen  uint64
 }
@@ -39,6 +40,7 @@ func newTurnTracker() *turnTracker {
 	return &turnTracker{
 		signals:    map[string]*turnSignal{},
 		closedGens: map[uint64]struct{}{},
+		threadGen:  map[string]uint64{},
 	}
 }
 
@@ -71,6 +73,48 @@ func (t *turnTracker) activeGeneration(app *apprun.Server) uint64 {
 		return t.activeGen
 	}
 	return 0
+}
+
+// markThreadLoaded records that threadID has been created or resumed in
+// app-server generation gen so subsequent sends on the same subprocess can
+// skip thread/resume while a replacement subprocess re-attaches it.
+func (t *turnTracker) markThreadLoaded(gen uint64, threadID string) {
+	if t == nil || gen == 0 || threadID == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, dead := t.closedGens[gen]; dead {
+		return
+	}
+	if t.threadGen == nil {
+		t.threadGen = map[string]uint64{}
+	}
+	t.threadGen[threadID] = gen
+}
+
+// isThreadLoaded reports whether threadID is currently loaded in live
+// app-server generation gen.
+func (t *turnTracker) isThreadLoaded(gen uint64, threadID string) bool {
+	if t == nil || gen == 0 || threadID == "" {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, dead := t.closedGens[gen]; dead {
+		return false
+	}
+	return t.threadGen[threadID] == gen
+}
+
+// forgetThread removes threadID from the loaded-thread set (e.g. on close).
+func (t *turnTracker) forgetThread(threadID string) {
+	if t == nil || threadID == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.threadGen, threadID)
 }
 
 // register creates the completion signal for a turn scoped to the currently
@@ -148,6 +192,11 @@ func (t *turnTracker) closeGeneration(gen uint64) {
 			delete(t.signals, id)
 		}
 	}
+	for tid, g := range t.threadGen {
+		if g == gen {
+			delete(t.threadGen, tid)
+		}
+	}
 }
 
 // completeAll closes every currently registered turn signal. Used on full
@@ -166,6 +215,7 @@ func (t *turnTracker) completeAll() {
 		sig.close(now)
 		delete(t.signals, id)
 	}
+	clear(t.threadGen)
 }
 
 func (s *turnSignal) close(now time.Time) {

@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/integrations/codex-sdk-go/appserver"
 	runtimesdk "github.com/nwverse/persona/integrations/runtime-sdk-go"
 
+	"github.com/nwverse/persona/integrations/traex/internal/apprun"
 	"github.com/nwverse/persona/integrations/traex/internal/traexhome"
 	"github.com/nwverse/persona/integrations/traex/internal/traexstore"
 )
@@ -107,7 +108,7 @@ func (d *Driver) handleStart(ctx context.Context, _ string, raw json.RawMessage)
 	mode := p.PermissionMode
 	spec := policyForMode(mode)
 
-	app, err := d.ensureApp(ctx)
+	app, gen, err := d.ensureAppGen(ctx)
 	if err != nil {
 		return nil, runtimesdk.NewRPCError(runtimesdk.ErrCodeInternal, err.Error(), nil)
 	}
@@ -133,6 +134,7 @@ func (d *Driver) handleStart(ctx context.Context, _ string, raw json.RawMessage)
 		}
 		threadID = res.Thread.ID
 	}
+	d.turns.markThreadLoaded(gen, threadID)
 
 	sid := p.SessionID
 	if sid == "" {
@@ -194,7 +196,7 @@ func (d *Driver) handleStart(ctx context.Context, _ string, raw json.RawMessage)
 		first = p.Text
 	}
 	if first != "" || len(p.Images) > 0 {
-		if err := d.startTurn(ctx, sid, threadID, turnOptions{
+		if err := d.startTurnWithApp(ctx, app, gen, sid, threadID, turnOptions{
 			Text:   first,
 			Images: p.Images,
 			Model:  p.Model,
@@ -238,6 +240,11 @@ func (d *Driver) handleSend(ctx context.Context, req runtimesdk.SendRequest) (ru
 	sid := req.SessionID
 	threadID := d.identity.ResolveThread(sid)
 
+	app, gen, err := d.ensureAppGen(ctx)
+	if err != nil {
+		return runtimesdk.SendResult{}, err
+	}
+
 	st := d.resolveState(sid)
 	var owned bool
 	if st != nil {
@@ -248,21 +255,19 @@ func (d *Driver) handleSend(ctx context.Context, req runtimesdk.SendRequest) (ru
 		}
 		d.mu.Unlock()
 	}
-	if st == nil || !owned {
+	if st == nil || !owned || !d.turns.isThreadLoaded(gen, threadID) {
 		// A send may target a discovered on-disk session (including one whose
-		// unowned sessionState was created by tailDisk or handleModes) or a
-		// persisted session after a driver restart: attach it lazily via resume
-		// so the message continues the thread, and mark Persona ownership.
-		app, err := d.ensureApp(ctx)
-		if err != nil {
-			return runtimesdk.SendResult{}, err
-		}
+		// unowned sessionState was created by tailDisk or handleModes), a
+		// persisted session after a driver restart, or an owned session after
+		// the app-server subprocess crashed and restarted: attach it to the
+		// active app-server generation via resume before starting the turn.
 		res, err := app.Client().ResumeThread(ctx, appserver.ThreadResumeParams{ThreadID: threadID})
 		if err != nil {
 			return runtimesdk.SendResult{}, runtimesdk.NewRPCError(runtimesdk.ErrCodeNotConnected,
 				"session not resumable: "+err.Error(), nil)
 		}
 		threadID = res.Thread.ID
+		d.turns.markThreadLoaded(gen, threadID)
 		nodeSID := sid
 		if st != nil && st.ID != "" {
 			nodeSID = st.ID
@@ -278,7 +283,7 @@ func (d *Driver) handleSend(ctx context.Context, req runtimesdk.SendRequest) (ru
 		_ = d.seedStateFromDisk(st, threadID)
 	}
 
-	if err := d.startTurn(ctx, sid, threadID, turnOptions{
+	if err := d.startTurnWithApp(ctx, app, gen, sid, threadID, turnOptions{
 		Text:   req.Text,
 		Images: req.Images,
 		Model:  req.Model,
@@ -304,6 +309,10 @@ func (d *Driver) startTurn(ctx context.Context, sid, threadID string, opts turnO
 	if err != nil {
 		return err
 	}
+	return d.startTurnWithApp(ctx, app, gen, sid, threadID, opts)
+}
+
+func (d *Driver) startTurnWithApp(ctx context.Context, app *apprun.Server, gen uint64, sid, threadID string, opts turnOptions) error {
 
 	images, err := d.materializeImages(opts.Images)
 	if err != nil {
@@ -413,6 +422,7 @@ func (d *Driver) handleClose(ctx context.Context, _ string, raw json.RawMessage)
 	}
 	d.watchMu.Unlock()
 	if threadID != "" {
+		d.turns.forgetThread(threadID)
 		if app := d.currentApp(); app != nil {
 			_ = app.Client().Notify(appserver.MethodThreadClose, map[string]any{"threadId": threadID})
 		}

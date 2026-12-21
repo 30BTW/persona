@@ -616,3 +616,183 @@ func TestHandleStartFreshThreadPushesFirstTurnRolloutItems(t *testing.T) {
 		t.Fatalf("resumed session unexpectedly re-pushed historical items: %+v", resumedPushed)
 	}
 }
+
+func TestHandleSendResumesThreadAfterAppServerRestart(t *testing.T) {
+	home := t.TempDir()
+	auditDir := t.TempDir()
+	audit1 := filepath.Join(auditDir, "app1.jsonl")
+	audit2 := filepath.Join(auditDir, "app2.jsonl")
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+
+	var (
+		spawnMu    sync.Mutex
+		spawnCount int
+		firstApp   *apprun.Server
+	)
+	d, err := New(Config{
+		Home: home,
+		NewAppServer: func(ctx context.Context, events appserver.EventHandler, approval appserver.ApprovalHandler) (*apprun.Server, error) {
+			spawnMu.Lock()
+			spawnCount++
+			n := spawnCount
+			spawnMu.Unlock()
+
+			audit := audit1
+			if n >= 2 {
+				audit = audit2
+			}
+			app, err := apprun.Start(ctx, apprun.Config{
+				Bin:          exe,
+				Args:         []string{"-test.run=^TestAppBridgeFakeAppHelper$"},
+				Home:         home,
+				Env:          []string{driverFakeAppEnv + "=1", "TRAEX_FAKE_AUDIT=" + audit},
+				Stderr:       io.Discard,
+				StartTimeout: 10 * time.Second,
+				NewClient: func(tr appserver.Transport) *appserver.Client {
+					return appserver.NewClient(tr,
+						appserver.WithEventHandler(events),
+						appserver.WithApprovalHandler(approval))
+				},
+			})
+			if err == nil && n == 1 {
+				spawnMu.Lock()
+				firstApp = app
+				spawnMu.Unlock()
+			}
+			return app, err
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	const nodeSID = "node-restart-session"
+	if _, err := d.handleStart(ctx, runtimesdk.MethodSessionStart, mustJSON(map[string]any{
+		"session_id":      nodeSID,
+		"cwd":             home,
+		"permission_mode": "plan",
+	})); err != nil {
+		t.Fatalf("handleStart: %v", err)
+	}
+
+	st := d.resolveState(nodeSID)
+	if st == nil || st.AppThread == "" {
+		t.Fatalf("expected started session state with AppThread, got %+v", st)
+	}
+	threadID := st.AppThread
+
+	if _, err := d.handleSend(ctx, runtimesdk.SendRequest{
+		SessionID: nodeSID,
+		Text:      "turn 1 on first app-server",
+	}); err != nil {
+		t.Fatalf("turn 1 handleSend: %v", err)
+	}
+
+	// Simulate app-server crash/exit before the next send.
+	spawnMu.Lock()
+	app1 := firstApp
+	spawnMu.Unlock()
+	if app1 == nil {
+		t.Fatal("first app-server was not recorded")
+	}
+	if err := app1.Close(); err != nil {
+		t.Fatalf("close first app-server: %v", err)
+	}
+	if err := app1.WaitExit(5 * time.Second); err != nil {
+		t.Fatalf("first app-server did not exit: %v", err)
+	}
+
+	// Next two sends run on the replacement app-server subprocess.
+	if _, err := d.handleSend(ctx, runtimesdk.SendRequest{
+		SessionID: nodeSID,
+		Text:      "turn 2 after restart",
+	}); err != nil {
+		t.Fatalf("turn 2 handleSend after restart: %v", err)
+	}
+	if _, err := d.handleSend(ctx, runtimesdk.SendRequest{
+		SessionID: nodeSID,
+		Text:      "turn 3 on same replacement app-server",
+	}); err != nil {
+		t.Fatalf("turn 3 handleSend after restart: %v", err)
+	}
+
+	spawnMu.Lock()
+	gotSpawns := spawnCount
+	spawnMu.Unlock()
+	if gotSpawns != 2 {
+		t.Fatalf("app-server spawn count = %d, want 2", gotSpawns)
+	}
+
+	raw, err := os.ReadFile(audit2)
+	if err != nil {
+		t.Fatalf("read second app-server audit: %v", err)
+	}
+	type auditRec struct {
+		Dir    string          `json:"dir"`
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	var methods []string
+	var resumeCount int
+	var resumedThreadID string
+	var firstTurnSandbox string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec auditRec
+		if err := json.Unmarshal([]byte(line), &rec); err != nil || rec.Dir != "in" {
+			continue
+		}
+		methods = append(methods, rec.Method)
+		if rec.Method == "thread/resume" {
+			resumeCount++
+			var p struct {
+				ThreadID string `json:"threadId"`
+			}
+			_ = json.Unmarshal(rec.Params, &p)
+			resumedThreadID = p.ThreadID
+		}
+		if rec.Method == "turn/start" && firstTurnSandbox == "" {
+			var p struct {
+				SandboxPolicy *struct {
+					Type string `json:"type"`
+				} `json:"sandboxPolicy"`
+			}
+			_ = json.Unmarshal(rec.Params, &p)
+			if p.SandboxPolicy != nil {
+				firstTurnSandbox = p.SandboxPolicy.Type
+			}
+		}
+	}
+
+	if resumeCount != 1 {
+		t.Fatalf("replacement app-server thread/resume count = %d, want 1 (methods=%v)", resumeCount, methods)
+	}
+	if resumedThreadID != threadID {
+		t.Fatalf("replacement app-server resumed threadId = %q, want %q", resumedThreadID, threadID)
+	}
+	resumeIdx, turnIdx := -1, -1
+	for i, m := range methods {
+		if m == "thread/resume" && resumeIdx < 0 {
+			resumeIdx = i
+		}
+		if m == "turn/start" && turnIdx < 0 {
+			turnIdx = i
+		}
+	}
+	if resumeIdx < 0 || turnIdx < 0 || resumeIdx > turnIdx {
+		t.Fatalf("expected thread/resume before first turn/start on replacement app-server; methods=%v", methods)
+	}
+	if firstTurnSandbox != "readOnly" {
+		t.Fatalf("post-restart turn sandboxPolicy = %q, want readOnly", firstTurnSandbox)
+	}
+}
