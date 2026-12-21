@@ -1489,10 +1489,28 @@ export function createPaseoBridge(deps = {}, options = {}) {
   }
 
   /**
+   * Stamp a history row with its real persisted time: active_at and updated_at from updatedAt when parseable,
+   * else updated_at from started_at for created-only rows (so node normalization never fills a zero UpdatedAt with
+   * time.Now()), else omit updated_at so rt.history drops completely undated rows.
+   */
+  function stampHistoryTime(row, agent) {
+    const at = Date.parse(agent?.updatedAt)
+    if (Number.isFinite(at)) {
+      const iso = new Date(at).toISOString()
+      row.active_at = iso
+      row.updated_at = iso
+    } else if (row.started_at) {
+      row.updated_at = row.started_at
+    } else {
+      delete row.updated_at
+    }
+  }
+
+  /**
    * One history row from an agent snapshot through the same mapping the live list uses. Archived rows carry the
    * archived mark the history contract asks for (agentRow only narrows their status/capabilities). active_at is the
-   * snapshot's real last-update time, so the window and the order never use the read moment; a record without a
-   * parseable time gets no active_at and rt.history leaves it out of the window rather than stamping now().
+   * snapshot's real last-update time, so the window and the order never use the read moment; a created-only record
+   * falls back updated_at to started_at, and a completely undated record gets no timestamp so rt.history omits it.
    */
   function historyRow(agent, project, archived, s) {
     if (!agent?.id || deleted.has(agent.id) || agent.labels?.[CHECK_LABEL]) return undefined
@@ -1500,9 +1518,7 @@ export function createPaseoBridge(deps = {}, options = {}) {
     const row = agentRow(agent, { project, roots, labels, spaceId, spaceName: s.names.get(spaceId), canon, archived })
     if (!row) return undefined
     if (archived) row.archived = true
-    const at = Date.parse(agent?.updatedAt)
-    if (Number.isFinite(at)) row.active_at = new Date(at).toISOString()
-    else delete row.updated_at
+    stampHistoryTime(row, agent)
     return row
   }
 
@@ -1576,9 +1592,7 @@ export function createPaseoBridge(deps = {}, options = {}) {
         if (!a || deleted.has(agentId) || a.agent?.labels?.[CHECK_LABEL]) continue
         const row = agentRow(a.agent, rowOptions(agentId, s, fam))
         if (row && row.session_id === sid) {
-          const at = Date.parse(a.agent?.updatedAt)
-          if (Number.isFinite(at)) row.active_at = new Date(at).toISOString()
-          else delete row.updated_at
+          stampHistoryTime(row, a.agent)
           addRow(row)
         }
       }
