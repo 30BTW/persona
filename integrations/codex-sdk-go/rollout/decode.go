@@ -134,6 +134,9 @@ func hydrateItem(it *Item) {
 	if it.Text == "" && len(it.Output) > 0 {
 		it.Text = extractOutputText(it.Output)
 	}
+	if !it.IsError && len(it.Output) > 0 && outputIndicatesError(it.Output) {
+		it.IsError = true
+	}
 }
 
 // SessionID returns the event's best-known session/thread id across the

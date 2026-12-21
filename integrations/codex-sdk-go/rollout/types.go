@@ -301,6 +301,32 @@ func extractOutputText(raw json.RawMessage) string {
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return ""
 	}
+	if text := extractTextOrParts(trimmed); text != "" {
+		return text
+	}
+	if trimmed[0] == '{' {
+		var obj struct {
+			Content json.RawMessage `json:"content"`
+			Text    string          `json:"text"`
+		}
+		if json.Unmarshal(trimmed, &obj) == nil {
+			if len(obj.Content) > 0 {
+				if text := extractTextOrParts(bytes.TrimSpace(obj.Content)); text != "" {
+					return text
+				}
+			}
+			if obj.Text != "" {
+				return obj.Text
+			}
+		}
+	}
+	return ""
+}
+
+func extractTextOrParts(trimmed []byte) string {
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
 	switch trimmed[0] {
 	case '"':
 		var s string
@@ -314,4 +340,19 @@ func extractOutputText(raw json.RawMessage) string {
 		}
 	}
 	return ""
+}
+
+func outputIndicatesError(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	var obj struct {
+		Success *bool `json:"success"`
+		IsError bool  `json:"isError"`
+	}
+	if json.Unmarshal(trimmed, &obj) != nil {
+		return false
+	}
+	return obj.IsError || (obj.Success != nil && !*obj.Success)
 }

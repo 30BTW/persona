@@ -220,4 +220,53 @@ func TestDecodeToolCallOutputHydratesText(t *testing.T) {
 			t.Fatalf("ev.Item = %+v, want non-nil item with empty Text", ev.Item)
 		}
 	})
+
+	t.Run("object output with string content and success true", func(t *testing.T) {
+		line := `{"timestamp":"2026-01-01T22:49:44.000Z","type":"response_item","payload":{"type":"function_call_output","id":"out-5","call_id":"call-5","output":{"content":"Plan updated","success":true}}}`
+		ev, err := Decode([]byte(line), 0)
+		if err != nil {
+			t.Fatalf("Decode: %v", err)
+		}
+		if ev.Item == nil || ev.Item.Text != "Plan updated" || ev.Item.TextContent() != "Plan updated" || ev.Item.IsError {
+			t.Fatalf("ev.Item = %+v, want Text=%q IsError=false", ev.Item, "Plan updated")
+		}
+		direct := &Item{Output: json.RawMessage(`{"content":"Plan updated","success":true}`)}
+		if got := direct.TextContent(); got != "Plan updated" {
+			t.Fatalf("direct.TextContent() = %q, want %q", got, "Plan updated")
+		}
+	})
+
+	t.Run("object output with success false sets IsError and keeps text", func(t *testing.T) {
+		line := `{"timestamp":"2026-01-01T22:49:45.000Z","type":"response_item","payload":{"type":"function_call_output","id":"out-6","call_id":"call-6","output":{"content":"Invalid request","success":false}}}`
+		ev, err := Decode([]byte(line), 0)
+		if err != nil {
+			t.Fatalf("Decode: %v", err)
+		}
+		if ev.Item == nil || ev.Item.Text != "Invalid request" || !ev.Item.IsError {
+			t.Fatalf("ev.Item = %+v, want Text=%q IsError=true", ev.Item, "Invalid request")
+		}
+	})
+
+	t.Run("object output with content parts array and isError true", func(t *testing.T) {
+		line := `{"timestamp":"2026-01-01T22:49:46.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","id":"out-7","call_id":"call-7","output":{"content":[{"type":"text","text":"permission denied"},{"type":"input_text","text":"retry"}],"isError":true}}}`
+		ev, err := Decode([]byte(line), 0)
+		if err != nil {
+			t.Fatalf("Decode: %v", err)
+		}
+		want := "permission denied\nretry"
+		if ev.Item == nil || ev.Item.Text != want || !ev.Item.IsError {
+			t.Fatalf("ev.Item = %+v, want Text=%q IsError=true", ev.Item, want)
+		}
+	})
+
+	t.Run("object output with text field", func(t *testing.T) {
+		line := `{"timestamp":"2026-01-01T22:49:47.000Z","type":"response_item","payload":{"type":"function_call_output","id":"out-8","call_id":"call-8","output":{"text":"done"}}}`
+		ev, err := Decode([]byte(line), 0)
+		if err != nil {
+			t.Fatalf("Decode: %v", err)
+		}
+		if ev.Item == nil || ev.Item.Text != "done" || ev.Item.IsError {
+			t.Fatalf("ev.Item = %+v, want Text=%q IsError=false", ev.Item, "done")
+		}
+	})
 }
