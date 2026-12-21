@@ -6,6 +6,7 @@ vi.mock("../../../lib/use-fs-live", () => ({ useFsLive: () => {} }));
 import { setToken } from "../../../lib/api";
 import { t } from "../../../i18n";
 import { keepOpen, keptOpen } from "../../../lib/panel-memory";
+import type { FileActivity } from "../../../lib/file-activity";
 import { FilesTree } from "./FilesTree";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -222,7 +223,7 @@ describe("FilesTree", () => {
       }
       return Response.json({ path: p, entries: [], truncated: false });
     }));
-    const activityByPath = new Map([
+    const activityByPath = new Map<string, FileActivity>([
       ["/work/demo/notes.md", { path: "/work/demo/notes.md", shown: "notes.md", kinds: ["read"], read: 1, write: 0, commit: 0, lastSeq: 3, lastKind: "read" as const }],
       ["/work/demo/src/main.ts", { path: "/work/demo/src/main.ts", shown: "src/main.ts", kinds: ["write"], read: 0, write: 1, commit: 0, lastSeq: 7, lastKind: "write" as const }],
     ]);
