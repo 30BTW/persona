@@ -33,15 +33,15 @@ Contributors and Core reviewers use these questions to decide where a feature be
 The implementation surface follows this ladder; take the first rung that fits and do not skip to Core. The rungs are
 bullets on purpose so the numbered questions that follow stay their own list and restart at 1:
 
-- **Rung 1 — Official marketplace extension (`nwverse/persona-extensions`), default first choice.** Every new vertical business feature ships here as an external package using the existing extension points and granted scopes. The main repository is not the default home for new plugins.
-- **Rung 2 — Thin Core seam + marketplace extension.** When no extension point covers the need, Core adds the smallest domain-neutral hook (a single-domain hook is allowed only under the controlled *experimental thin seam* rules in the "Is a public capability missing?" question below), and the business rules, data and vendor specifics stay in the marketplace extension.
+- **Rung 1 — Standalone extension under top-level `extensions/<id>/` (published to `github:nwverse/persona-extensions`), default first choice.** Every new vertical business feature ships here as an isolated extension package using the existing extension points and granted scopes (zero root dependencies; no imports of `server/internal/**` or sibling extensions). Persona Core (`server/`, client core) is not the default home for new plugins.
+- **Rung 2 — Thin Core seam + standalone extension.** When no extension point covers the need, Core adds the smallest domain-neutral hook (a single-domain hook is allowed only under the controlled *experimental thin seam* rules in the "Is a public capability missing?" question below), and the business rules, data and vendor specifics stay in `extensions/<id>/`.
 - **Rung 3 — Bundled extension (`server/extensions/<id>`), exception only.** Permitted solely for a hard requirement an external package cannot meet, such as offline first use, startup before installation is possible, or migration of an existing installation. Bundling needs Core approval and an entry on the `builtin_standard` allowlist. It is not the default place for a new plugin.
 - **Rung 4 — Persona Core change, last resort.** Only when rungs 1–3 cannot work. The PR carries `core-change` and answers the three falsifiable questions in the PR template (`## Why this must change the core`).
 
 The questions below are the detailed version of the same decision; answer them in order.
 
-1. **Can an external package deliver the feature?** Develop new vertical features in the
-   [official external extension repository](#official-marketplace) (`nwverse/persona-extensions`) by default.
+1. **Can a standalone extension deliver the feature?** Develop new vertical features under top-level `extensions/<id>/`
+   (distributed via the [official marketplace](#official-marketplace) `github:nwverse/persona-extensions`) by default.
    Use existing extension points and granted scopes. Keep business rules in the extension.
 2. **Must it ship with Persona?** Document why an external package cannot meet a hard requirement such as
    offline first use, startup before installation is possible, or migration of an existing installation.
