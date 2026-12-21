@@ -620,6 +620,39 @@ test('plan reviews and questions go to the phone; a timed question answered late
   assert.deepEqual(answered[0], { callId: 'call_q', answer: { answers: [{ id: 'q1', selected: ['pg'] }] } })
 })
 
+test('non-timeout abort of a timed question in phone mode withdraws the phone card and ignores late answers', async (t) => {
+  const { n, ctl, ev, rt, answered } = await setup(t, { interactions: 'phone' })
+  ctl.add('session-q-cancel', {})
+  rt.start()
+  await n.ready
+  await until('listed', () => n.last('runtime.sessions'))
+  const agent = { session: { id: 'session-q-cancel' } }
+  const q = { id: 'q1', question: 'Which db?', options: [{ label: 'pg' }, { label: 'sqlite' }] }
+
+  const phone = deferred()
+  n.resolve = () => phone.promise
+  const wait = new AbortController()
+  const pending = ev.waterfall(
+    'user-questions/request',
+    { agent, questions: [q], signal: wait.signal, wait: { callId: 'call_cancel_phone', timed: true } },
+    () => { throw new Error('no answerer') },
+  )
+  await until('question card opened', () => n.asked.length === 1)
+
+  wait.abort(new Error('ASK_CANCELLED'))
+  await assert.rejects(pending, /ASK_CANCELLED/)
+  try {
+    await until('non-timeout abort withdraws the timed question card', () => n.last('interaction.cancel')?.id === n.asked[0].id, 1000)
+
+    phone.resolve({ answers: { 'Which db?': 'sqlite' } })
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(answered.length, 0, 'cancelled timed question must not deliver a late answer')
+  } finally {
+    phone.resolve({ dismiss: true })
+    await until('pending ask settled', () => !rt.busy(), 500).catch(() => {})
+  }
+})
+
 test('both mode lets the phone win an approval, aborts Web, and keeps fallback behavior (#10176)', async (t) => {
   const { n, ctl, ev, rt } = await setup(t, { interactions: 'both' })
   ctl.add('session-both-a', {})
