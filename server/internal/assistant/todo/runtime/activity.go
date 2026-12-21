@@ -179,21 +179,21 @@ func AgentsListRowHeld(c proto.Session, totalCards int, hasUserCard bool) bool {
 func AgentsListLabel(c proto.Session, heldBySupervisor bool, stateNames map[string]string) string {
 	switch {
 	case UpstreamRow(c):
-		return "上游不可用"
+		return "上游不可用" // i18n-ignore: agents_list output for the model
 	case heldBySupervisor:
-		return "工作中（督办审核中）"
+		return "工作中（督办审核中）" // i18n-ignore: agents_list output for the model
 	case !SilentRow(c):
 		return stateNames[AgentsListState(c)]
 	case c.TurnErrorKind == proto.TurnErrorStopped:
-		return "被停下了，没做完"
+		return "被停下了，没做完" // i18n-ignore: agents_list output for the model
 	}
-	return "中断了，没做完"
+	return "中断了，没做完" // i18n-ignore: agents_list output for the model
 }
 
 // AgentsListCardLine formats a pending card line under a session row, distinguishing supervisor-held cards from user waits.
 func AgentsListCardLine(delegating bool, text string) string {
 	if delegating {
-		return "    由督办审核中（非等你）：" + text + "\n"
+		return "    由督办审核中（非等你）：" + text + "\n" // i18n-ignore: agents_list output for the model
 	}
-	return "    等你：" + text + "\n"
+	return "    等你：" + text + "\n" // i18n-ignore: agents_list output for the model
 }
