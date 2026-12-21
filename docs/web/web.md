@@ -2202,7 +2202,7 @@ Two-column pages (Inbox, Knowledge) switch to one column according to their own 
     Terminal settings › Mouse › Local selection restores the original drag-selection / context-menu behavior, with Shift passing to the program. ⌘ and touch remain local. No hover events sent. Feature `terminal_mouse`.
   - **Mac line-editing keys** (while in control, in xterm's custom key handler, `lineEdit`): ⌘⌫ → ^U, ⌘← → ^A, ⌘→ → ^E, alongside existing Shift+Enter (ESC CR); combinations with extra modifiers are unchanged.
   - **New terminal settings**: cursor style (Block / Bar / Underline) and cursor blink, stored as `persona.terminal.cursorStyle` / `cursorBlink`; defaults (block, no blink) write no keys and leave default appearance pixel-identical. Cursor style only affects xterm's cursor; the page-drawn cursor in Wrap mode is unchanged.
-    Both terminal views use WebGL by default. Terminal settings shows which renderer is active and links to the Standard fallback in Settings › Labs ([Terminal renderer](#labs), #9877).
+    Both terminal views draw with WebGL and fall back to the standard renderer when WebGL is unavailable. Terminal settings shows which renderer is active ([Terminal renderer](#labs), #9877, #36568).
   - **Focus policy**: while in control, clicking anywhere in the panel or regaining window focus returns the keyboard to the terminal, unless text is selected, a dialog / menu / overlay is open, focus is in another input (including search), focus is on a control outside the panel, or this terminal is covered by another (`shouldRefocus` in `lib/terminal-details.ts`; page facts in `terminal/focus.ts`). View only never steals focus.
   - **Search** (`terminal/FindBar.tsx`, `@xterm/addon-search`): with terminal focus, ⌘F (Mac) / Ctrl+Shift+F (other OS; Ctrl+F also works when not in control, while ^F belongs to the program in control) opens a find bar at the top of the panel: search as you type, Enter next, Shift+Enter previous, Aa case-sensitive, Esc or × closes (Esc not sent to the program).
     A selected line becomes the initial query. The find bar only acts within the panel and registers no global shortcut. Search scope is in `docs/integrations/terminal.md` section 20.
@@ -2801,7 +2801,7 @@ reader gets there and stays after they leave). The selected assistant's `labs_se
 assistant's settings omit the field. The renderer choice itself is still per browser. The Labs category reads the
 lightweight `web/src/lib/labs-catalog.ts` and assistant state. The configuration forms load only when needed.
 
-The selected assistant shares **Keep the sidebar in place**, **New To verify drawer**, **New to-do details**,
+The selected assistant shares **Keep the sidebar in place**, **New To verify drawer**,
 **Clearer task reviews**, **Code projects**, **Focus on active directions**, **Tabs in task details**,
 **RPG pixel role icons** and the main chat context menu preference across Web and desktop. Older hubs omit the fields and Web keeps
 the browser's existing choices. An upgraded hub sends null until a choice is saved. Web honors an existing browser
@@ -2832,7 +2832,8 @@ Before / After miniature beside the switch. Off, the graph is drawn as every gra
 default for every graph: the arrowheads, the narrow node below a 600 px canvas, and top to bottom `web/src/lib/graph-route.ts`'s
 lines and labels (an edge into the next row ends at its own point along its target's top, an edge that skips rows or goes back up
 runs in a lane outside the nodes, a label sits on one line beside its own edge, the row gap 20 px taller when the graph has
-labels). Graduation or removal of the rest is tracked in #30400.
+labels). Graduation or removal of the rest is tracked in #30400. The plan (#36568): check #30400's exit conditions on
+2026-12-26 and, if they hold, make the rest the default on 2027-01-16, the first date the 30-day beta rule allows.
 
 **Menu for selected words** (#31799, `web/src/lib/labs-selection-menu.ts`) is a browser-local experiment outside the
 seen-tracking catalog, stored under `persona.labs.selection_menu`, off by default. On, a right click on words selected in a
@@ -2853,9 +2854,8 @@ panels"), at once. Turning it off goes back to one panel at a time; nothing open
 Turning it on immediately gives the main chat's To verify drawer more room, puts the selected task's summary and
 deliverables first, and keeps the review actions in reach. Turning it off restores the original drawer.
 
-**New to-do details** (#24096, `web/src/lib/labs-todo-detail-layout.ts`) is off by default.
-It changes the layout of open and newly opened to-dos immediately. Turning it off restores the previous layout while
-preserving the same saved to-do data. The trial can use the existing task view or the classic to-do list.
+**New to-do details** (#24096) was withdrawn in #36568: nothing read the switch after the legacy to-do shell went
+(#27863). The manager still decodes and ignores a stored `todo_detail_layout`.
 
 **Health chat and dashboard** (#30935, `web/src/lib/labs-health-workspace.ts`) is a browser-local trial and starts off.
 It applies to the Web Health module as soon as it changes, including an open Health page. Turning it on keeps the dashboard
@@ -2875,7 +2875,7 @@ See [PRINCIPLES.md](../design/PRINCIPLES.md#reversible-rollout-for-existing-ui-i
 
 1. **dev — Being built**: on only for an assistant on the `dev` channel, which only a device with Developing Persona on can choose.
 2. **beta — Opt-in trial**: the trial validates stability or usability for a real feature, or lets the user try a new implementation of the same capability alongside the stable one. On the `stable` channel the familiar path remains the default and opt-in is explicit: one trial in Labs, or every beta trial by choosing the `beta` channel. Switching back is lossless with no irreversible migration. A linked tracking issue defines how the trial will graduate or be removed and stays open until exit.
-3. **stable — Shipped**: after at least 30 days in beta and a stable release, on for every channel and announced in release notes. An assistant that existed before and never chose a trial that changes something familiar (`kind: replaces`) keeps the previous behavior, and Labs offers the new one. Labs keeps a lossless opt-out for at least one stable published release (the WebGL renderer is an example). Explicit user opt-out remains distinct from unset (surviving partial updates), and both paths preserve mixed-version and saved-data compatibility.
+3. **stable — Shipped**: after at least 30 days in beta and a stable release, on for every channel and announced in release notes. An assistant that existed before and never chose a trial that changes something familiar (`kind: replaces`) keeps the previous behavior, and Labs offers the new one. Labs keeps a lossless opt-out for at least one stable published release (the WebGL terminal renderer kept its Standard opt-out from v0.14.0 until it graduated in #36568). Explicit user opt-out remains distinct from unset (surviving partial updates), and both paths preserve mixed-version and saved-data compatibility.
 4. **removed — Graduation cleanup**: retiring the Labs switch and legacy path happens once that window completes, tracked by the linked issue. The switch's id is never reused.
 
 Put permanent switches for shipped optional modules such as Health, Voice chat and Meeting recordings in Settings ›
@@ -2976,19 +2976,11 @@ picker and transcript layout, model profile tiers, inherited child launches, and
 workflow. It keeps saved roles, profiles, tasks and conversation history. #26447 tracks graduation or removal after
 verification of role selection, legible transcript grouping and a lossless return to the previous behavior.
 
-**Terminal renderer** (#9877, #14468, `web/src/lib/labs-terminal.ts` over `web/src/lib/labs.ts`). WebGL now draws both
-Single pane and Full view terminals by default. The addon loads when a visible terminal needs it. During Stage 2, choose
-**Standard** in Settings › Labs to use xterm's DOM renderer. Keep this opt-out in Labs for at least one stable release
-that ships the new default. The choice stays in this browser because GPU support varies by browser and computer.
-- The browser keeps the override under `persona.terminal.webgl`. A saved `1` still selects WebGL, an explicit `0` selects
-  Standard, and Reset removes the key so the default applies. Older web builds draw in Standard for `0` and leave the
-  value in place on read. A storage value this version cannot read or recognize shows the default with a notice. A write
-  that throws or fails to read back reports an unconfirmed save. The revision follows the stored value and the form
-  follows changes in other browser tabs.
-- A new terminal reads the choice at creation. Reload the page to apply a change to an open terminal. The Renderer row
-  in Terminal settings opens the same Labs form over the page, so the chat beside the terminal keeps its unsent draft.
-- If WebGL is unavailable or recovery fails, the affected terminal draws the same buffer with Standard and continues to
-  accept input. The saved renderer choice remains available to newly opened terminals.
+**Terminal renderer** (#9877, #14468) graduated in #36568. WebGL draws both Single pane and Full view terminals; the
+addon loads when a visible terminal needs it. The Standard opt-out stayed in Labs from v0.14.0 through v0.23.0 and is
+gone: a saved `persona.terminal.webgl` is no longer read, so a browser that chose Standard draws with WebGL too. If WebGL
+is unavailable or recovery fails, the affected terminal draws the same buffer with the standard renderer and continues to
+accept input. Terminal settings' Renderer row says which one draws that terminal.
 
 **Agents Highlights tab** (#18803, #18806, #18807, `web/src/lib/labs-agents-highlights.ts`,
 `web/src/lib/agent-highlights.ts`, `web/src/views/agents/HighlightsList.tsx`). This assistant-scoped switch applies across
