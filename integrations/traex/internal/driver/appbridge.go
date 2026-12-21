@@ -34,6 +34,7 @@ func (d *Driver) ensureApp(ctx context.Context) (*apprun.Server, error) {
 			// Dead handle: detach and reap it before restarting.
 			d.app = nil
 			d.appMu.Unlock()
+			d.turns.completeAll()
 			_ = app.Close()
 		} else {
 			d.appMu.Unlock()
@@ -78,8 +79,32 @@ func (d *Driver) ensureApp(ctx context.Context) (*apprun.Server, error) {
 		}
 		d.app = app
 		d.appMu.Unlock()
+		d.watchAppExit(app)
 		return app, nil
 	}
+}
+
+// watchAppExit settles orphaned turn signals as soon as the installed
+// app-server client shuts down or crashes without emitting turn/completed.
+func (d *Driver) watchAppExit(app *apprun.Server) {
+	client := app.Client()
+	if client == nil {
+		return
+	}
+	done := client.Done()
+	go func() {
+		select {
+		case <-done:
+			d.appMu.Lock()
+			stillCurrent := d.app == app
+			d.appMu.Unlock()
+			if stillCurrent {
+				d.turns.completeAll()
+			}
+		case <-d.closed:
+			d.turns.completeAll()
+		}
+	}()
 }
 
 func (d *Driver) currentApp() *apprun.Server {

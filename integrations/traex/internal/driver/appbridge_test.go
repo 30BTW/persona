@@ -264,3 +264,65 @@ func TestHandleAppEventItemCompletedFiltersNonAssistantItems(t *testing.T) {
 		t.Fatal("reasoning item ID was erroneously claimed in seqBook")
 	}
 }
+
+func TestAppCrashSettlesOrphanedTurnsAndRestoresQuiet(t *testing.T) {
+	home := t.TempDir()
+	d, err := New(Config{
+		Home: home,
+		NewAppServer: func(ctx context.Context, events appserver.EventHandler, approval appserver.ApprovalHandler) (*apprun.Server, error) {
+			return startTestFakeApp(t, ctx, home, events, approval)
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+
+	app1, err := d.ensureApp(context.Background())
+	if err != nil {
+		t.Fatalf("ensureApp 1: %v", err)
+	}
+
+	// Simulate an in-flight turn registered by startTurn before app-server exits
+	// without emitting turn/completed.
+	d.turns.register("turn-mid-crash")
+	if d.turns.quiet() {
+		t.Fatal("expected turnTracker to be non-quiet while turn is active")
+	}
+
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer waitCancel()
+	settled := make(chan bool, 1)
+	go func() {
+		settled <- d.turns.wait(waitCtx, "turn-mid-crash")
+	}()
+
+	// Subprocess dies without sending turn/completed.
+	if err := app1.Close(); err != nil {
+		t.Fatalf("app1.Close: %v", err)
+	}
+
+	if !<-settled {
+		t.Fatal("in-flight turn waiter timed out instead of settling on app-server exit")
+	}
+	if !d.turns.quiet() {
+		t.Fatal("turnTracker remained non-quiet after app-server exited")
+	}
+
+	// Restarting a fresh replacement app-server must track new turns normally.
+	app2, err := d.ensureApp(context.Background())
+	if err != nil {
+		t.Fatalf("ensureApp 2: %v", err)
+	}
+	if app2 == app1 {
+		t.Fatal("expected a new replacement app-server after crash")
+	}
+	d.turns.register("turn-after-restart")
+	if d.turns.quiet() {
+		t.Fatal("new turn on replacement app-server was unexpectedly marked quiet")
+	}
+	d.turns.complete("turn-after-restart")
+	if !d.turns.quiet() {
+		t.Fatal("turnTracker should be quiet after replacement turn completes")
+	}
+}
