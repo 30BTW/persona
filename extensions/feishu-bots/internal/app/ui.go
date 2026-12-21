@@ -34,6 +34,19 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		if v := strings.TrimSpace(r.Values["app_secret"]); v != "" {
 			cfg.AppSecret = v
 		}
+		if v := strings.TrimSpace(r.Values["meeting_calendar_user_token"]); v != "" {
+			cfg.Meeting.CalendarUserToken = v
+		}
+		if (cfg.AppSecret != "" || cfg.Meeting.CalendarUserToken != "") && !s.store.HasKeyRing() {
+			s.mu.Lock()
+			eh := s.extHub
+			s.mu.Unlock()
+			if eh != nil {
+				if kr, kerr := store.EnsureKeyRing(ctx, hubSecretAdapter{secrets: eh.Secrets()}, ""); kerr == nil && kr != nil {
+					_ = s.store.SetKeyRing(kr)
+				}
+			}
+		}
 		if v := strings.TrimSpace(r.Values["owner_open_id"]); v != "" {
 			cfg.OwnerOpenID = v
 		}
@@ -157,6 +170,7 @@ func (s *Service) buildView() *wire.View {
 			},
 		},
 		{Type: wire.ComponentField, Kind: wire.FieldKindText, Name: "meeting_keywords", Label: "自动入会标题关键词（逗号分隔，可选）", Placeholder: "例如 评审,复盘,周会"},
+		{Type: wire.ComponentField, Kind: wire.FieldKindSecret, Name: "meeting_calendar_user_token", Label: "飞书日历 User Token（自动入会可选）", Placeholder: "留空则保留原令牌（加密保存）"},
 		{Type: wire.ComponentButton, Title: "保存并启动机器人", Role: "normal", Action: &wire.Action{ID: "save_bot"}},
 	}
 

@@ -287,9 +287,10 @@ type stateFile struct {
 
 // Store provides thread-safe atomic persistence in the extension's private data directory (0600).
 type Store struct {
-	mu   sync.RWMutex
-	path string
-	data stateFile
+	mu      sync.RWMutex
+	path    string
+	keyring *KeyRing
+	data    stateFile
 }
 
 // Open loads or initializes the state file under dir.
@@ -353,7 +354,7 @@ func ensureMaps(st *stateFile) {
 }
 
 func (s *Store) saveLocked() error {
-	raw, err := json.MarshalIndent(s.data, "", "  ")
+	raw, err := s.marshalSealedStateLocked()
 	if err != nil {
 		return err
 	}

@@ -32,14 +32,38 @@ type Service struct {
 	manifest json.RawMessage
 	logf     func(string, ...any)
 
-	mu      sync.Mutex
-	ctx     context.Context
-	store   *store.Store
-	hub     *hub.Client
-	tracker *proactive.Tracker
-	meeting *meeting.Manager
-	runners map[string]*botRunner
-	seenMsg map[string]time.Time
+	mu       sync.Mutex
+	ctx      context.Context
+	extHub   *ext.Hub
+	store    *store.Store
+	hub      *hub.Client
+	tracker  *proactive.Tracker
+	meeting  *meeting.Manager
+	runners  map[string]*botRunner
+	seenMsg  map[string]time.Time
+	receipts map[string]writeReceipt
+}
+
+type writeReceipt struct {
+	key    string
+	result wire.MCPToolCallResult
+}
+
+type hubSecretAdapter struct {
+	secrets ext.Secrets
+}
+
+func (a hubSecretAdapter) Get(ctx context.Context, key string) (bool, string, error) {
+	res, err := a.secrets.Get(ctx, key)
+	if err != nil {
+		return false, "", err
+	}
+	return res.Exists, res.Value, nil
+}
+
+func (a hubSecretAdapter) PutIfAbsent(ctx context.Context, key, value string) error {
+	_, err := a.secrets.PutIfAbsent(ctx, key, value)
+	return err
 }
 
 type botRunner struct {
@@ -67,6 +91,7 @@ func New(version string, manifest json.RawMessage) *Service {
 		tracker:  proactive.NewTracker(),
 		runners:  map[string]*botRunner{},
 		seenMsg:  map[string]time.Time{},
+		receipts: map[string]writeReceipt{},
 	}
 }
 
@@ -92,7 +117,7 @@ func (s *Service) Program() ext.Program {
 	}
 }
 
-func (s *Service) init(ctx context.Context, in *ext.Init, _ *ext.Hub) (map[string]any, error) {
+func (s *Service) init(ctx context.Context, in *ext.Init, extHub *ext.Hub) (map[string]any, error) {
 	dataDir := in.Info().DataDir
 	if strings.TrimSpace(dataDir) == "" {
 		dataDir = ext.Env().Data
@@ -103,6 +128,29 @@ func (s *Service) init(ctx context.Context, in *ext.Init, _ *ext.Hub) (map[strin
 	st, err := store.Open(dataDir)
 	if err != nil {
 		return nil, err
+	}
+
+	fallbackKey := ""
+	if in != nil && in.Secrets != nil {
+		fallbackKey = in.Secrets[store.SecretKeyName]
+	}
+	if fallbackKey == "" {
+		fallbackKey = ext.Env().Secrets[store.SecretKeyName]
+	}
+	if fallbackKey != "" {
+		if kr, kerr := store.NewKeyRing(fallbackKey); kerr == nil {
+			if serr := st.SetKeyRing(kr); serr != nil {
+				s.logf("feishu-bots: keyring setup warning: %v", serr)
+			}
+		} else {
+			s.logf("feishu-bots: invalid bot_secrets_key: %v", kerr)
+		}
+	} else if st.HasSealedSecrets() && extHub != nil {
+		if kr, kerr := store.EnsureKeyRing(ctx, hubSecretAdapter{secrets: extHub.Secrets()}, ""); kerr == nil && kr != nil {
+			if serr := st.SetKeyRing(kr); serr != nil {
+				s.logf("feishu-bots: keyring setup warning: %v", serr)
+			}
+		}
 	}
 
 	hubURL, hubToken := in.Hub.URL, in.Hub.Token
@@ -119,6 +167,7 @@ func (s *Service) init(ctx context.Context, in *ext.Init, _ *ext.Hub) (map[strin
 
 	s.mu.Lock()
 	s.ctx = ctx
+	s.extHub = extHub
 	s.store = st
 	s.hub = hc
 	s.meeting = meeting.NewManager(st, hc, s.logf)
