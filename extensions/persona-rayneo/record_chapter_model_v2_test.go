@@ -112,6 +112,45 @@ func TestAnalyzeRecordChaptersRejectsCrossRangeAndUnsafeClaims(t *testing.T) {
 	}
 }
 
+func TestAnalyzeRecordChaptersActionAndCancellationScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, correction, summary string
+		reject                            bool
+	}{
+		{"neutral resolved topic", "报销问题已经解决，成本统计数据已核对。", "", "主要讨论报销问题与成本统计数据。", false},
+		{"neutral cancelled topic", "讨论航班交通信息。", "航班已经取消。", "主要讨论航班交通信息。", false},
+		{"unrelated cancellation", "需要提交验收报告。", "航班已经取消。", "需要提交验收报告。", false},
+		{"unrelated reschedule", "计划跟进采购合同。", "航班改到明天。", "计划跟进采购合同。", false},
+		{"same topic cancelled", "需要提交验收报告。", "验收报告取消了。", "需要提交验收报告。", true},
+		{"same topic rescheduled", "计划跟进采购合同。", "采购合同改到明天。", "计划跟进采购合同。", true},
+		{"resolved made active", "报销问题已经解决。", "", "需要跟进报销问题。", true},
+		{"correction reported", "需要提交验收报告。", "验收报告取消了。", "提交验收报告的安排已取消。", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := []digestLine{{ID: "clip-a", At: 1, End: 2, Text: tc.source}}
+			if tc.correction != "" {
+				lines = append(lines, digestLine{ID: "clip-b", At: 3, End: 4, Text: tc.correction})
+			}
+			evidence := []string{"clip-a"}
+			if tc.correction != "" && recordModelHasCancellationCue(tc.summary) {
+				evidence = append(evidence, "clip-b")
+			}
+			response, err := json.Marshal(recordChapterWireDigest{Title: "记录回顾", Chapters: []recordChapterWire{{
+				Title: "话题回顾", StartID: "clip-a", EndID: lines[len(lines)-1].ID, Summary: tc.summary, Evidence: evidence,
+			}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = analyzeRecordChapters(t.Context(), lines, func(context.Context, string) (string, error) {
+				return string(response), nil
+			})
+			if tc.reject && !errors.Is(err, errRecordModelV2Output) || !tc.reject && err != nil {
+				t.Fatalf("reject=%t, err=%v", tc.reject, err)
+			}
+		})
+	}
+}
+
 func TestAnalyzeRecordChaptersRejectsCredentialEvidenceAndMalformedShape(t *testing.T) {
 	lines := chapterFixture()
 	lines[1].Text = "门禁密码是 BluePond987。"

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -272,22 +273,26 @@ func recordModelV2ValidateGrounding(summary string, evidence []string, item reco
 	if resolvedOnly && active && !recordModelResolutionRe.MatchString(summary) && !recordModelCompletionRe.MatchString(summary) {
 		return errRecordModelV2Output
 	}
-	// A later cancellation or reschedule must be represented by the chapter
-	// summary and evidence before an earlier plan can survive validation.
-	for i := start; i <= end; i++ {
-		if !recordModelHasCancellationCue(source[i].text) {
-			continue
-		}
-		if active && !recordModelHasCancellationCue(summary) {
-			return errRecordModelV2Output
+	// One chapter can cover several topics. A cancellation only invalidates
+	// an active plan when it concerns the subject of the summary.
+	if active && !recordModelHasCancellationCue(summary) {
+		for i := start; i <= end; i++ {
+			text := recordModelStripMetaNotes(source[i].text)
+			if recordModelHasCancellationCue(text) && recordModelTermIntersects(summaryTerms, recordModelSalientTerms(text)) {
+				return errRecordModelV2Output
+			}
 		}
 	}
 	_ = original // retained in the signature to make source/range provenance explicit
 	return nil
 }
 
+// Match action phrases, not individual characters in neutral words such as
+// 主要, 统计 or 交通.
+var recordChapterActionRe = regexp.MustCompile(`需要|必须|应当|应该|务必|将要|将于|将会|计划|安排|提交|交付|完成|跟进|处理|待办`)
+
 func regexpContainsChapterAction(s string) bool {
-	return strings.ContainsAny(s, "要将需计划安排提交交付完成跟进处理") || strings.Contains(s, "需要") || strings.Contains(s, "待办")
+	return recordChapterActionRe.MatchString(s)
 }
 
 // recordModelValidateIntegratedChapters reuses the strict v2 chapter contract

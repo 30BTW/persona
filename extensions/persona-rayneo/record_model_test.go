@@ -773,11 +773,14 @@ func TestAnalyzeRecordChunkEvidenceMustStayInChunk(t *testing.T) {
 }
 
 func TestRecordModelChapterPromptScopeAndChunkFallback(t *testing.T) {
-	if !strings.Contains(recordModelInstructions, "mode=record") || !strings.Contains(recordModelInstructions, "chapters") {
-		t.Fatal("single-record instructions do not describe the optional chapters field")
+	if !strings.Contains(recordModelInstructions, "mode=record") || !strings.Contains(recordModelInstructions, "应当输出 chapters") || !strings.Contains(recordModelInstructions, "12 条及以上") {
+		t.Fatal("single-record instructions do not request chapters for longer records")
 	}
-	if !strings.Contains(recordModelSynthesisInstructions, "mode=synthesis") || !strings.Contains(recordModelSynthesisInstructions, "chapters") {
-		t.Fatal("synthesis instructions do not allow chapters")
+	if !strings.Contains(recordModelSynthesisInstructions, "mode=synthesis") || !strings.Contains(recordModelSynthesisInstructions, "最终汇总应当输出 chapters") {
+		t.Fatal("synthesis instructions do not request chapters")
+	}
+	if !strings.Contains(recordModelOutputRules, "1–4 个最具代表性的真实片段 ID") {
+		t.Fatal("missing concise evidence guidance")
 	}
 	chunkPrompt := recordModelChunkInstructions(1, 2)
 	if !strings.Contains(chunkPrompt, "mode=chunk") || !strings.Contains(chunkPrompt, "严禁输出 chapters") {

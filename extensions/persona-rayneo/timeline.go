@@ -312,6 +312,13 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 		v.Filter = calendar(d, today)
 		v.Tabs = weekTabs(d, today)
 		dayTitle += "  ·  " + utcLabel(d)
+		if s.cfg.Gateway && s.digest.enabled.Load() {
+			for i := range groups {
+				if in, ok := s.recordDigestDisplayInputFor(groups[i].Key); ok && in.Digest.Title != "" {
+					groups[i].Recap = &digestNote{Title: in.Digest.Title, Summary: in.Digest.Summary.Text, Coverage: "本地模型推导"}
+				}
+			}
+		}
 		dayStream(v, groups, z, &st, dayTitle, d.Format(time.DateOnly))
 		if r.Platform == "android" {
 			v.Sections[0].Title = "时间线  ·  " + utcLabel(d)
@@ -319,6 +326,9 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 		if s.cfg.Gateway {
 			v.Title = "智记 · 官方转写"
 			v.Sections[0].Title = "官方转写 · " + dayTitle
+			if ts := s.recordDigestTimelineSections(r, z, d.Format(time.DateOnly), groups); len(ts) > 0 {
+				v.Sections = append(v.Sections, ts...)
+			}
 		}
 		manage := part("", wire.Component{Key: "t-manage", Type: "row", Title: "时间线管理", Icon: "settings", Action: nav("manage", "时间线管理", readerState{Mode: "manage", Binding: hashID(base)})})
 		manage.Key = "manage"

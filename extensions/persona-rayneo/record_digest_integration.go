@@ -45,9 +45,9 @@ const (
 	recordDigestLedgerBytes   = 16 << 20
 
 	recordDigestModelLabel       = "rayneo-digest"
-	recordDigestModelMaxTokens   = 2400
-	recordDigestModelCallTimeout = 45 * time.Second
-	recordDigestOverallTimeout   = 90 * time.Second
+	recordDigestModelMaxTokens   = 8192
+	recordDigestModelCallTimeout = 90 * time.Second
+	recordDigestOverallTimeout   = 240 * time.Second
 
 	recordDigestTrialTimeout  = 30 * time.Second
 	recordDigestTrialMaxLines = 64
@@ -1421,11 +1421,15 @@ type recordDigestLocalPhrase struct {
 // number of chapters is a limit, never a partition formula, so a quiet or
 // repetitive Session can remain one coherent chapter.
 func recordDigestHistoricalFallback(lines []digestLine) (recordDigest, bool) {
+	return recordDigestHistoricalFallbackWithSecrets(lines, nil)
+}
+
+func recordDigestHistoricalFallbackWithSecrets(lines []digestLine, secrets []string) (recordDigest, bool) {
 	display, ok := recordDigestSafeDisplayLines(lines)
 	if !ok || len(display) == 0 {
 		return recordDigest{}, false
 	}
-	chapters := recordDigestLocalSemanticChapters(display)
+	chapters := recordDigestLocalSemanticChapters(display, secrets)
 	if len(chapters) == 0 {
 		return recordDigest{}, false
 	}
@@ -1440,12 +1444,13 @@ func recordDigestHistoricalFallback(lines []digestLine) (recordDigest, bool) {
 		labels = labels[:3]
 	}
 	title := strings.Join(labels, "、")
-	if title == "" {
-		title = "全天智记回顾"
-	}
 	summaryText := "记录围绕" + strings.Join(labels, "、") + "展开，已按话题和时间整理，章节内保留对应原文。"
 	if len(labels) == 1 {
 		summaryText = "记录主要围绕" + labels[0] + "展开，章节内保留对应原文。"
+	}
+	title, summaryText, ok = recordDigestFallbackText(title, summaryText, "全天智记回顾", "记录已按时间整理，原文可展开查看。", secrets)
+	if !ok {
+		return recordDigest{}, false
 	}
 	evidence = recordDigestUniqueStrings(evidence)
 	if len(evidence) > 8 {
@@ -1456,6 +1461,20 @@ func recordDigestHistoricalFallback(lines []digestLine) (recordDigest, bool) {
 		Summary:  digestFact{Text: summaryText, Evidence: evidence},
 		Chapters: chapters,
 	}, true
+}
+
+// Local labels also come from untrusted transcripts. Replace the pair together
+// because summaries can repeat the title, and check the replacement as well.
+func recordDigestFallbackText(title, summary, neutralTitle, neutralSummary string, secrets []string) (string, string, bool) {
+	check := func(title, summary string) (string, string, bool) {
+		t, titleErr := recordModelCheckOutputText(title, recordModelMaxTitleRunes, true, secrets)
+		s, summaryErr := recordModelCheckOutputText(summary, recordModelMaxFactRunes, false, secrets)
+		return t, s, titleErr == nil && summaryErr == nil
+	}
+	if t, s, ok := check(title, summary); ok {
+		return t, s, true
+	}
+	return check(neutralTitle, neutralSummary)
 }
 
 func recordDigestFallbackEligibleError(err error) bool {
@@ -1569,12 +1588,9 @@ func recordDigestLocalBoundaryScore(lines []digestLine, index int) float64 {
 	return gapScore + shift*3
 }
 
-func recordDigestLocalSemanticChapters(lines []digestLine) []recordChapter {
+func recordDigestLocalSemanticChapters(lines []digestLine, secrets []string) []recordChapter {
 	if len(lines) == 0 {
 		return nil
-	}
-	if len(lines) == 1 {
-		return []recordChapter{recordDigestLocalChapter(lines, 0, 1)}
 	}
 	// This scales with record length but is only a cap on strong boundaries.
 	// It never determines the ranges themselves.
@@ -1621,13 +1637,17 @@ func recordDigestLocalSemanticChapters(lines []digestLine) []recordChapter {
 		if end <= start {
 			continue
 		}
-		chapters = append(chapters, recordDigestLocalChapter(lines, start, end))
+		chapter, ok := recordDigestLocalChapter(lines, start, end, secrets)
+		if !ok {
+			return nil
+		}
+		chapters = append(chapters, chapter)
 		start = end
 	}
 	return chapters
 }
 
-func recordDigestLocalChapter(lines []digestLine, from, to int) recordChapter {
+func recordDigestLocalChapter(lines []digestLine, from, to int, secrets []string) (recordChapter, bool) {
 	phrases := make(map[string]*recordDigestLocalPhrase)
 	lineScore := make([]int, to-from)
 	for i := from; i < to; i++ {
@@ -1707,9 +1727,6 @@ func recordDigestLocalChapter(lines []digestLine, from, to int) recordChapter {
 				title = recordDigestLocalClip(phrases[0], 20)
 			}
 		}
-		if title == "" {
-			title = "片段回顾 · " + time.UnixMilli(lines[from].At).UTC().Format("15:04")
-		}
 	}
 	if len([]rune(title)) > 28 {
 		title = recordDigestLocalClip(title, 28)
@@ -1717,10 +1734,11 @@ func recordDigestLocalChapter(lines []digestLine, from, to int) recordChapter {
 	start := time.UnixMilli(lines[from].At).UTC().Format("15:04")
 	end := time.UnixMilli(lines[to-1].End).UTC().Format("15:04")
 	summary := fmt.Sprintf("%s时段提到%s，覆盖 %s 至 %s，原文可展开查看。", start, title, start, end)
-	if len(labels) == 0 {
-		summary = fmt.Sprintf("该时段覆盖 %s 至 %s，原文可展开查看。", start, end)
+	title, summary, ok := recordDigestFallbackText(title, summary, "片段回顾 · "+start, "该时段覆盖 "+start+" 至 "+end+"，原文可展开查看。", secrets)
+	if !ok {
+		return recordChapter{}, false
 	}
-	return recordChapter{Title: title, StartID: lines[from].ID, EndID: lines[to-1].ID, Summary: summary, Evidence: evidence}
+	return recordChapter{Title: title, StartID: lines[from].ID, EndID: lines[to-1].ID, Summary: summary, Evidence: evidence}, true
 }
 
 func recordDigestUniqueStrings(in []string) []string {
@@ -2243,8 +2261,13 @@ func (s *importer) recordDigestRunScoped(ctx context.Context, modelHub hub, poll
 		current := rt.store == store && rt.generation == gen && rt.enabled.Load() && !rt.fault && store.Active()
 		rt.Unlock()
 		if current && claim.Attempt >= store.cfg.MaxAttempts && recordDigestFallbackEligibleError(aerr) && len(inspection.Safe) > 0 {
-			fallback, ok := recordDigestHistoricalFallback(inspection.Safe)
+			fallback, ok := recordDigestHistoricalFallbackWithSecrets(inspection.Safe, inspection.Secrets)
 			if ok {
+				// Chapters must cover the full claim, including any forbidden
+				// boundary clips. Only keep facts grounded in the safe subset.
+				if len(inspection.Safe) < len(inspection.Eligible) {
+					fallback.Chapters = nil
+				}
 				fallback, ok = recordDigestSanitizeDigest(fallback, inspection)
 				if ok {
 					digest = fallback
@@ -2376,7 +2399,8 @@ func (s *importer) recordDigestSection(req *ext.UIRequest) (wire.Section, bool) 
 		items = append(items, reset)
 	case active:
 		items = append(items, prose(fmt.Sprintf("已独立同意整份记录摘要（与旧收件箱开关无关）。当前可用摘要 %d 条。分析结果可在「智记」单独展示；写入收件箱还必须同时满足当前有效带标签放行、入箱同意及同步前提，暂停后立即停投，恢复不补发未授权内容。仅分析同意界线后首次观察或变更的片段；同意前记录不发送。每记录一张稳定主卡；生成后仍需你在「智记」逐句原文核对来源。", count)))
-		items = append(items, prose("调度与限额：全局单飞 1 个任务；内容稳定 15 分钟或持续变化满 60 分钟可生成；失败按 1 分钟、2 分钟退避，最多 3 次；租约 10 分钟。模型单次调用超时 45 秒、单次整体上限 90 秒；输入每段 ≤32 KiB 且 ≤1024 片段，最多 128 段后合成；模型输出 MaxTokens=2400、Label=rayneo-digest；本地单记录 ≤4 MiB 且调度 ≤4096 片段；摘要状态 ≤16 MiB、单摘要 ≤64 KiB；模型标题 ≤80 字、事实 ≤2000 字、每类 ≤64 条。"))
+		items = append(items, prose(fmt.Sprintf("调度与限额：全局单飞 1 个任务；内容稳定 15 分钟或持续变化满 60 分钟可生成；失败按 1 分钟、2 分钟退避，最多 3 次；租约 10 分钟。模型单次调用超时 %d 秒、单次整体上限 %d 秒；输入每段 ≤32 KiB 且 ≤1024 片段，最多 128 段后合成；模型输出 MaxTokens=%d、Label=%s；本地单记录 ≤4 MiB 且调度 ≤4096 片段；摘要状态 ≤16 MiB、单摘要 ≤64 KiB；模型标题 ≤80 字、事实 ≤2000 字、每类 ≤64 条。",
+			recordDigestModelCallTimeout/time.Second, recordDigestOverallTimeout/time.Second, recordDigestModelMaxTokens, recordDigestModelLabel)))
 		run := tap("record_digest_run", "生成一份整份记录摘要")
 		run.Key = "record-digest-run"
 		run.Action.Confirm = "将把同意界线后新观察到的完整记录片段（凭据先替换为占位符）交给已配置的模型用途分析，可能产生云端处理与费用；结果仅供核对，不代表属实或构成授权，不会创建待办或执行操作。每次最多处理一个到时的记录。"

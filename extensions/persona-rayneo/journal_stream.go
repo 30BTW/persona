@@ -204,11 +204,18 @@ func fitJournal(v *wire.View, platform string) {
 		sec := &v.Sections[i]
 		// Standard hosts have no time column. Place the time at the left
 		// of each tappable topic instead of stacking two full-height rows.
-		if (platform == "ios" || platform == "web" || platform == "mac") && v.Filter != nil && len(sec.Items) == 2 && sec.Items[1].Action != nil && sec.Items[1].Action.ID == "detail" {
+		// Only dayStream topics fold their time into the title. Digest cards
+		// also open "detail" but keep their own time heading and row.
+		if (platform == "ios" || platform == "web" || platform == "mac") && v.Filter != nil && len(sec.Items) == 2 &&
+			sec.Items[0].Type == "text" && strings.HasSuffix(sec.Items[0].Key, "-time") &&
+			sec.Items[1].Type == "row" && strings.HasSuffix(sec.Items[1].Key, "-topic") &&
+			sec.Items[1].Action != nil && sec.Items[1].Action.ID == "detail" {
 			row := sec.Items[1]
 			row.Title = sec.Items[0].Text + "    " + row.Title
 			row.Icon, row.IconColor = "", ""
-			row.Subtitle = strings.TrimSuffix(row.Subtitle, "  ·  "+row.Badge.Text)
+			if row.Badge != nil && row.Badge.Text != "" {
+				row.Subtitle = strings.TrimSuffix(row.Subtitle, "  ·  "+row.Badge.Text)
+			}
 			sec.Items = []wire.Component{row}
 		}
 		for j := range sec.Items {
