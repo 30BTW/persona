@@ -114,10 +114,10 @@ type Driver struct {
 	watches map[string]watchState
 
 	// imageDir holds materialized inbound images for the app-server. It is
-	// created lazily with 0700 and removed on Close.
-	imageDirOnce sync.Once
-	imageDir     string
-	imageDirErr  error
+	// created lazily with 0700 and removed on Close under imageDirMu.
+	imageDirMu     sync.Mutex
+	imageDir       string
+	imageDirClosed bool
 
 	closeOnce sync.Once
 	closed    chan struct{}
@@ -292,8 +292,13 @@ func (d *Driver) Close() error {
 	if app != nil {
 		_ = app.Close()
 	}
-	if d.imageDir != "" {
-		_ = os.RemoveAll(d.imageDir)
+	d.imageDirMu.Lock()
+	d.imageDirClosed = true
+	imageDir := d.imageDir
+	d.imageDir = ""
+	d.imageDirMu.Unlock()
+	if imageDir != "" {
+		_ = os.RemoveAll(imageDir)
 	}
 	d.wg.Wait()
 	return nil
