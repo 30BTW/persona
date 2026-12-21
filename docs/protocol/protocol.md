@@ -9398,6 +9398,9 @@ the current Manager cannot serve the contract.
   controls, pinned accounts bar, reset timeline and unconnected providers. `core/shell.side-workspace` has the
   right-hand workspace's New tab, `core/shell.side-workspace-new-tab`: its +, its page of what the conversation can
   open and the New tab left when the last tab closes (Settings › Labs › Right-hand workspace, `docs/web/web.md`).
+  `core/media.health-starter` has Health's starter on the trial layout (#36574, Settings › Labs › Health conversations
+  and dashboard): `module/health/starter-prompts`, its prompts and the report upload, and `module/health/starter-retry`,
+  Retry when the earlier health chats could not be read. Both are `pinned` under the default-off `health_workspace`.
   These entries bind only Web. The remaining entries default to `pinned` at both widths.
   `core/message.process-blocks` recommends the background-activity fold switch, thinking, work steps, the answer body, turn sources and changed files in
   that order. The background-activity leaf (`core/message.background-activity`, #36137) defaults to `hidden` at both widths on every host

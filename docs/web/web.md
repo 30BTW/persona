@@ -580,6 +580,11 @@ use it only on the intranet / VPN, and put an HTTPS reverse proxy in front befor
   for the previous entry rule and why it changed. On a hub that keeps what Health tracks, the home's Today shows only the
   items added there and its header can change them; on a hub with strength training, that includes the hub's strength
   training card and its pages, which a chat card's **Adjust** also opens ("Health Today" below, #14716).
+  Both layouts open a new health chat on Health's starter (#36574): the main chat's new-conversation head with Health's
+  prompts, the report upload and where sleep, steps and heart rate come from; a prompt fills the box and is not sent.
+  On the trial layout (Settings › Labs › Health conversations and dashboard) the prompts with the upload, and Retry
+  for a chat list that could not be read, are placements of `core/media.health-starter`, shown by default while the
+  trial is on (`src/views/health-starter-placements.ts`).
 
 - **Workflow board** (`/workspace-board`, #1646): off by default, turned on in Settings › hub › Agents (the switch is stored on the hub, the same for every browser, #2475). When off, the sidebar has no entry; opening the URL directly shows **Workflow board is off** with a button to Settings, and it neither reads the board nor polls the discovery API. When on, enter from the sidebar, bind an existing workspace or a real directory on an online machine, and manage columns, card order, pinning and archiving by hand; the detail view links Agents in the same directory and opens files, Git, or explicitly creates a new Agent. Cards and column state are stored in Postgres; Agent state does not move cards between columns, and cards stay when offline. Operations, permissions, upgrades and sources: see [Workspace board](workspace-board.md).
 
