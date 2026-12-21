@@ -228,7 +228,7 @@ def main(argv=None):
         print(f"ci-pkg: {error}", file=sys.stderr)
         return 64
 
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     if not valid_ext_id(ext_id):
         print(
             f"ci-pkg: invalid extension id {ext_id!r}; expected ^[a-z0-9][a-z0-9._-]{{0,63}}$ "
@@ -250,11 +250,11 @@ def main(argv=None):
     if decision.mode == "all":
         print(f"ci-pkg: full-gate fallback required: {decision.reason}", flush=True)
         print("== pkg fallback all", flush=True)
-        command = ["bash", "scripts/ci.sh"]
+        command = ["bash", "scripts/extensions/ci.sh"]
     else:
         print(f"ci-pkg: {decision.reason}", flush=True)
         print("ci-pkg: running repository-wide checks and this extension's complete checks", flush=True)
-        command = ["bash", "scripts/ci.sh", "pkg", ext_id]
+        command = ["bash", "scripts/extensions/ci.sh", "pkg", ext_id]
 
     os.chdir(root)
     try:

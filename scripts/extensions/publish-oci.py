@@ -415,7 +415,7 @@ def push(args):
         else:
             package = reuse_version(registry, entry)
             if package is None:
-                subprocess.run([str(catalog.ROOT / "scripts/package.sh"), m["id"]], check=True, timeout=900,
+                subprocess.run([str(catalog.ROOT / "scripts/extensions/package.sh"), m["id"]], check=True, timeout=900,
                                env={k: v for k, v in os.environ.items() if k not in ("GHCR_TOKEN", "GH_TOKEN", "EXTENSION_MARKET_SIGNING_KEY")})
                 archive = (catalog.ROOT / "dist" / oci.filename(m["id"], m["version"])).read_bytes()
                 check_entry_archive(archive, entry, strict=True)

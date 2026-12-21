@@ -11,7 +11,7 @@ import tempfile
 
 import config_form
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 CATALOG = ROOT / "persona-extensions.json"
 # Approved cleaned repository key; embedding a signature does not rotate this pin.
 APPROVED_PUBLIC_KEY = "ed25519:+J+9FsfWHflg/wLLB3FYK32UGGNBUDPwSb64LtprtZ4="

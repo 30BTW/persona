@@ -14,8 +14,8 @@ import unittest
 from unittest import mock
 import zlib
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location('manifest', REPO / 'scripts/manifest.py')
+REPO = pathlib.Path(__file__).resolve().parent.parent.parent
+spec = importlib.util.spec_from_file_location('manifest', REPO / 'scripts/extensions/manifest.py')
 manifest = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(manifest)
 icons = manifest.icons
@@ -158,12 +158,12 @@ class IconTests(unittest.TestCase):
             self.assertEqual(icons.valid_path(value), len(value) <= schema['maxLength'] and bool(re.fullmatch(schema['pattern'], value)), value)
 
     def test_package_keeps_assets_but_not_runtime_icon(self):
-        (self.root / 'scripts').mkdir()
+        (self.root / 'scripts/extensions').mkdir(parents=True)
         for name in ('package.sh', 'manifest.py', 'catalog.py', 'config_form.py', 'icons.py'):
-            shutil.copy2(REPO / 'scripts' / name, self.root / 'scripts' / name)
+            shutil.copy2(REPO / 'scripts/extensions' / name, self.root / 'scripts/extensions' / name)
         nav_icon = png(256, 256)
         (self.ext / 'assets/nav-icon.png').write_bytes(nav_icon)
-        r = subprocess.run(['bash', 'scripts/package.sh', 'example'], cwd=self.root, capture_output=True, text=True)
+        r = subprocess.run(['bash', 'scripts/extensions/package.sh', 'example'], cwd=self.root, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         with tarfile.open(self.root / 'dist/example-0.1.0.tar.gz') as archive:
             for name in (manifest.NEW, manifest.OLD):

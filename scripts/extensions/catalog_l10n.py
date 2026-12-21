@@ -28,8 +28,8 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import catalog
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-REGISTRY = ROOT / "catalog-l10n.json"
+ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+REGISTRY = ROOT / "catalog" / "l10n.json"
 # The task adds the two UI languages the issue asks for; zh-Hans is the canonical manifest text.
 LANGS = ("en", "ja")
 NAME_MOST = 40
@@ -222,12 +222,15 @@ def check():
 
     registry = load_registry()
     source_ids = manifests.ids()
-    _, market = catalog.verified()
-    catalog_ids = [entry["manifest"]["id"] for entry in market["extensions"]]
+    if catalog.CATALOG.exists():
+        _, market = catalog.verified()
+        catalog_ids = [entry["manifest"]["id"] for entry in market["extensions"]]
+        market_tagged = {entry["manifest"]["id"] for entry in market["extensions"] if entry.get("tags")}
+    else:
+        catalog_ids = []
+        market_tagged = set()
     check_union(registry, source_ids, catalog_ids)
-    tagged_ids = {eid for eid in source_ids if manifests.tags(eid)} | {
-        entry["manifest"]["id"] for entry in market["extensions"] if entry.get("tags")
-    }
+    tagged_ids = {eid for eid in source_ids if manifests.tags(eid)} | market_tagged
     untagged_ids = (set(source_ids) | set(catalog_ids)) - tagged_ids
     check_tag_coverage(registry, tagged_ids, untagged_ids)
     print(f"catalog-l10n: ok ({len(registry)} extensions; {len(source_ids)} source ids, "

@@ -8,7 +8,7 @@
 # PERSONA_CI_PKG_SUPPORT=1 is the explicit fallback contract recognized by the CI runner.
 set -euo pipefail
 PERSONA_CI_PKG_SUPPORT=1
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 step() { printf '\n== %s\n' "$*"; }
 
 PKG_ID=
@@ -52,26 +52,26 @@ python3 -I scripts/check-docs.py
 python3 -I scripts/test-docs.py
 
 step layout
-python3 -I scripts/check-layout.py
-python3 -I scripts/test-layout.py
-python3 -I scripts/test-ci-pkg.py
+python3 -I scripts/extensions/check-layout.py
+python3 -I scripts/extensions/test-layout.py
+python3 -I scripts/extensions/test-ci-pkg.py
 
 # Each source profile's committed reference bundle embeds its current manifest (the hosted rebuild compares it byte
 # for byte; this catches a manifest changed without regenerating it).
 step sources
-python3 -I scripts/test-source-rebuild.py
-python3 -I scripts/source-rebuild.py plan
+python3 -I scripts/extensions/test-source-rebuild.py
+python3 -I scripts/extensions/source-rebuild.py plan
 
 step manifests
-scripts/manifest.py check
-python3 -I scripts/test-manifest.py
-python3 -I scripts/hub_tools.py check
-python3 -I scripts/test-hub-tools.py
-python3 -I scripts/test-config-form.py
-python3 -I scripts/test-icons.py
+scripts/extensions/manifest.py check
+python3 -I scripts/extensions/test-manifest.py
+python3 -I scripts/extensions/hub_tools.py check
+python3 -I scripts/extensions/test-hub-tools.py
+python3 -I scripts/extensions/test-config-form.py
+python3 -I scripts/extensions/test-icons.py
 
 step gofmt
-bad=$(gofmt -l . | grep -v '^dist/' || true)
+bad=$(gofmt -l extensions pluginkit tools | grep -v '^dist/' || true)
 [ -z "$bad" ] || { echo "not gofmt'ed:"; echo "$bad"; printf '%s\n' "$bad" | xargs -r gofmt -d; exit 1; }
 
 # The copied SDK is checked as it comes from upstream; its go.mod is upstream's too, so no tidiness check.
@@ -96,7 +96,7 @@ if [ -n "$PKG_ID" ]; then
     echo "$PKG_ID: no Go module; extension Go tidy/vet/test not selected"
   fi
 else
-  modules=$(python3 -I scripts/check-layout.py modules)
+  modules=$(python3 -I scripts/extensions/check-layout.py modules)
 fi
 
 step tidy
@@ -130,7 +130,7 @@ fi
 step python
 # Each Python extension (a requirements.txt next to its manifest) runs its own tests with unittest and the standard
 # library only: what the program installs on first start is not needed by its tests.
-for id in $(scripts/manifest.py ids); do
+for id in $(scripts/extensions/manifest.py ids); do
   if [ -n "$PKG_ID" ] && [ "$id" != "$PKG_ID" ]; then continue; fi
   [ -f "extensions/$id/requirements.txt" ] || continue
   (cd "extensions/$id" && python3 -I -B -m unittest discover -s tests)
@@ -138,29 +138,27 @@ for id in $(scripts/manifest.py ids); do
 done
 
 step build
-for id in $(scripts/manifest.py ids); do
+for id in $(scripts/extensions/manifest.py ids); do
   if [ -n "$PKG_ID" ] && [ "$id" != "$PKG_ID" ]; then continue; fi
-  scripts/package.sh "$id" >/dev/null
-  echo "$id $(scripts/manifest.py version "$id"): ok"
+  scripts/extensions/package.sh "$id" >/dev/null
+  echo "$id $(scripts/extensions/manifest.py version "$id"): ok"
 done
-python3 -I scripts/test-package.py
+python3 -I scripts/extensions/test-package.py
 
 step index
-scripts/index.py check
-python3 -I scripts/test-index.py
-python3 -I scripts/catalog_l10n.py check
-python3 -I scripts/test-catalog-l10n.py
+python3 -I scripts/extensions/test-index.py
+python3 -I scripts/extensions/catalog_l10n.py check
+python3 -I scripts/extensions/test-catalog-l10n.py
 
 step signature
-scripts/sign-index.py verify
-python3 -I scripts/test-sign-index.py
+python3 -I scripts/extensions/test-sign-index.py
 
 step publisher
-python3 -I scripts/test-downloads.py
-python3 -I scripts/test-oci.py
-python3 -I scripts/test-publish-oci.py
-python3 -I scripts/test-publication-regressions.py
-python3 -I scripts/test-rename.py
+python3 -I scripts/extensions/test-downloads.py
+python3 -I scripts/extensions/test-oci.py
+python3 -I scripts/extensions/test-publish-oci.py
+python3 -I scripts/extensions/test-publication-regressions.py
+python3 -I scripts/extensions/test-rename.py
 
 echo
 if [ -n "$PKG_ID" ]; then

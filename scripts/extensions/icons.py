@@ -188,7 +188,9 @@ def validate_icon(root, path):
 def validate_registry(root, manifests):
     """Optional during migration; once icons are declared, every one needs provenance."""
     root = pathlib.Path(root)
-    registry = root / "icon-sources.json"
+    registry = root / "catalog" / "icon-sources.json"
+    if not registry.exists() and (root / "icon-sources.json").exists():
+        registry = root / "icon-sources.json"
     declared = {m["id"]: m["icon"] for m in manifests if "icon" in m}
     if not registry.exists():
         if declared:

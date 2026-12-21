@@ -28,8 +28,8 @@ import re
 import subprocess
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PATH = os.path.join(ROOT, "scripts", "hub-tools.json")
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PATH = os.path.join(ROOT, "scripts", "extensions", "hub-tools.json")
 SOURCE = "nwverse/persona server/internal/prompts/mcp/<scene>/<name>.md (prompts.ToolNames), reserved under " \
          "mcp_tools by server/internal/extmgr/extensions.go"
 # What the hub takes as a tool name (server/internal/extension/mcp_tools.go mcpToolID); its own names follow it too,

@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Names a package manager or its lockfile uses, for any language. Exact names, plus the patterns below.
 FORBIDDEN = {
@@ -134,19 +134,25 @@ def problems(root):
         if compiled(os.path.join(root, name)):
             out.append(f"{name}: a compiled program; the release builds it from source, "
                        "so it does not go in the repository (go build -o elsewhere, or delete it)")
-    # Go code outside a module: only the official standalone SDK oracle has an explicit file runner.
-    for top, dirs, files in os.walk(root):
-        dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
-        go_files = [f for f in files if f.endswith(".go")
-                    and os.path.relpath(os.path.join(top, f), root).replace(os.sep, "/") not in SDK_STANDALONE_GO]
-        if not go_files:
-            continue
-        d = top
-        while d != root and not os.path.isfile(os.path.join(d, "go.mod")):
-            d = os.path.dirname(d)
-        if d == root:
-            out.append(f"{os.path.relpath(top, root)}: Go code that belongs to no module")
-            dirs[:] = []
+    # Go code outside a module: scan extension-ecosystem trees (and standalone test roots) only,
+    # leaving unrelated monorepo platform trees (server/, integrations/, etc.) to their own checks.
+    scan_roots = [os.path.join(root, d) for d in ("extensions", "pluginkit", "tools", "sdk/go")
+                  if os.path.isdir(os.path.join(root, d))]
+    if not scan_roots:
+        scan_roots = [root]
+    for scan_root in scan_roots:
+        for top, dirs, files in os.walk(scan_root):
+            dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
+            go_files = [f for f in files if f.endswith(".go")
+                        and os.path.relpath(os.path.join(top, f), root).replace(os.sep, "/") not in SDK_STANDALONE_GO]
+            if not go_files:
+                continue
+            d = top
+            while d != root and not os.path.isfile(os.path.join(d, "go.mod")):
+                d = os.path.dirname(d)
+            if d == root:
+                out.append(f"{os.path.relpath(top, root)}: Go code that belongs to no module")
+                dirs[:] = []
     return out
 
 

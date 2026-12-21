@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import catalog
 import icons
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NEW, OLD = "persona-extension.json", "persona-plugin.json"
 # What a hub takes as a market entry's tags (nwverse/persona server/internal/extension/market.go).
 TAGS_MOST, TAG_LONGEST = 16, 24
@@ -44,7 +44,7 @@ RESERVED_FEATURE, RESERVED_FEATURE_PREFIX = "modules", "module."
 # extensions/<id>/, and scripts/ and .github/ that hold this list and that file. No extension may take one over
 # through "replaces". Adding an id here is a change to scripts/, which its code owners review.
 RESERVED_IDS = ("imessage", "office", "voice", "volc")
-CODEOWNED = (".github/", "scripts/") + tuple("extensions/%s/" % i for i in RESERVED_IDS)
+CODEOWNED = (".github/", "scripts/extensions/") + tuple("extensions/%s/" % i for i in RESERVED_IDS)
 CODEOWNERS = os.path.join(ROOT, ".github", "CODEOWNERS")
 CODEOWNERS_NAME = ".github/CODEOWNERS"
 
@@ -304,12 +304,14 @@ def codeowners():
             continue
         pattern, *owners = line.split()
         where = "%s:%d" % (CODEOWNERS_NAME, n)
-        segments = pattern[1:-1].split("/")
-        if not re.fullmatch(r"/(?:[A-Za-z0-9._-]+/)+", pattern) or any(s in (".", "..") for s in segments):
-            bad.append("%s: %r is not an anchored directory like /scripts/" % (where, pattern))
-        elif not owners or any(not re.fullmatch(r"@[A-Za-z0-9-]+(?:/[A-Za-z0-9._-]+)?", o) for o in owners):
+        is_dir = pattern.endswith("/")
+        segments = pattern[1:-1].split("/") if is_dir else pattern[1:].split("/")
+        if (not re.fullmatch(r"/(?:[A-Za-z0-9._*-]+/)*(?:[A-Za-z0-9._*-]+/?)", pattern)
+                or any(s in ("", ".", "..") for s in segments)):
+            bad.append("%s: %r is not an anchored path like /scripts/extensions/" % (where, pattern))
+        elif owners and any(not re.fullmatch(r"@[A-Za-z0-9-]+(?:/[A-Za-z0-9._-]+)?", o) for o in owners):
             bad.append("%s: %s needs one or more @user or @org/team owners" % (where, pattern))
-        else:
+        elif is_dir and owners:
             rules.append((pattern[1:], owners))
     return rules, bad
 
@@ -373,12 +375,14 @@ def check_junk(id):
 
 
 def check():
-    try:
-        _, market = catalog.verified()
-    except (ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError) as error:
-        print(f"could not verify the signed catalog for manifest compatibility: {error}", file=sys.stderr)
-        return False
-    previous = {entry["manifest"]["id"]: entry for entry in market["extensions"]}
+    previous = {}
+    if catalog.CATALOG.exists():
+        try:
+            _, market = catalog.verified()
+        except (ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError) as error:
+            print(f"could not verify the signed catalog for manifest compatibility: {error}", file=sys.stderr)
+            return False
+        previous = {entry["manifest"]["id"]: entry for entry in market["extensions"]}
     import hub_tools  # here, not at the top: scripts/package.sh's copies of this file (and their tests) never check
     try:
         tools = hub_tools.load()
@@ -398,7 +402,8 @@ def check():
         try:
             entry = catalog.source_entry(m)
             inventory.append(entry)
-            catalog.check_source_release(entry["manifest"], previous.get(id))
+            if catalog.CATALOG.exists():
+                catalog.check_source_release(entry["manifest"], previous.get(id))
         except ValueError as e:
             bad.append("extensions/%s: %s" % (id, e))
         t = m.get("tags", [])

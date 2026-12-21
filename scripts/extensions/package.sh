@@ -3,20 +3,20 @@
 #   ./scripts/package.sh <id>          the extension is extensions/<id>/
 # Install on the hub's machine: personad extension install file:/path/to/<id>-<version>.tar.gz
 set -euo pipefail
-cd "$(dirname "$0")/.."
-id="${1:?usage: scripts/package.sh <extension id>}"
+cd "$(dirname "$0")/../.."
+id="${1:?usage: scripts/extensions/package.sh <extension id>}"
 id="${id%/}"; id="${id#extensions/}"
 src="extensions/$id"
-manifest=$(scripts/manifest.py path "$id")
-version=$(scripts/manifest.py version "$id")
+manifest=$(scripts/extensions/manifest.py path "$id")
+version=$(scripts/extensions/manifest.py version "$id")
 out="dist/$id"
 rm -rf "${out:?}" && mkdir -p "$out/bin"
-# The manifest goes in under both names, without source-only tags/replaces/icon (scripts/manifest.py packaged).
+# The manifest goes in under both names, without source-only tags/replaces/icon (scripts/extensions/manifest.py packaged).
 # Hubs from before the rename to extensions (nwverse/persona#1844) read only persona-plugin.json, newer ones
 # prefer persona-extension.json, and
 # hubs from before tags (nwverse/persona#2424) refuse a manifest with them. Only persona-extension.json is committed;
 # stop writing persona-plugin.json once the compatibility period ends (docs/reference.md, "Compatibility").
-scripts/manifest.py packaged "$id" >"$out/persona-extension.json"
+scripts/extensions/manifest.py packaged "$id" >"$out/persona-extension.json"
 cp "$out/persona-extension.json" "$out/persona-plugin.json"
 # Package source-owned assets (icons and their licenses) alongside skills, instructions, looks and translations.
 for extra in skills assistant looks assets l10n; do
