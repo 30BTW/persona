@@ -81,8 +81,19 @@ function sessionPlanTodos(info: PlanInfo): Todo[] {
   }));
 }
 
-function activeDuringFollowUp(plan: LatestPlan, working: boolean): LatestPlan {
+function isSupervisionSegment(seg: Segment | undefined): boolean {
+  if (!seg) return false;
+  return Boolean(seg.supervision || seg.user?.source?.kind === "supervision" || seg.user?.injected?.state === "supervise");
+}
+
+function segmentStartMs(seg: Segment): number {
+  const raw = seg.user?.ts ?? seg.start ?? seg.answer?.ts ?? "";
+  return raw ? Date.parse(raw) : NaN;
+}
+
+function activeDuringFollowUp(plan: LatestPlan, working: boolean, segs?: Segment[]): LatestPlan {
   if (!working || !plan.superseded || plan.done >= plan.total) return plan;
+  if (segs?.length && isSupervisionSegment(segs[segs.length - 1])) return plan;
   if (plan.todos.some((todo) => todo.status === "in_progress") || plan.done > 0) {
     return { ...plan, superseded: false };
   }
@@ -93,7 +104,7 @@ function activeDuringFollowUp(plan: LatestPlan, working: boolean): LatestPlan {
  *  sent no list (`session`), or where no plan call appears in the loaded tail window while earlier history exists or
  *  the turn is actively working; none when the session has no plan of two or more items or when the loaded segments
  *  explicitly cleared the plan. Its items are the hub's window of at most twelve around the step in progress, so the
- *  step comes from the counts. While a follow-up turn is actively working, an unfinished plan with progress or an
+ *  step comes from the counts. While a user follow-up turn is actively working, an unfinished plan with progress or an
  *  in-progress step stays un-superseded so the floating pill does not disappear mid-task. */
 export function withSessionPlan(
   plan: LatestPlan | undefined,
@@ -101,7 +112,7 @@ export function withSessionPlan(
   opts?: SessionPlanFallbackOptions,
 ): LatestPlan | undefined {
   const working = Boolean(opts?.working);
-  if (plan && !plan.session) return activeDuringFollowUp(plan, working);
+  if (plan && !plan.session) return activeDuringFollowUp(plan, working, opts?.segs);
   if (!plan) {
     if (!info || !opts || !(opts.hasMore || working)) return undefined;
     if (opts.segs && hasPlanCallInSegments(opts.segs)) return undefined;
@@ -109,15 +120,20 @@ export function withSessionPlan(
     const todos = sessionPlanTodos(info);
     const list = { todos, done: info.done, total: info.total, step: Math.min(info.done + 1, info.total) };
     if (!isPlanOfTwo(list)) return undefined;
-    // If earlier unloaded turns exist and the loaded tail includes a user turn, treat the fallback plan as belonging
-    // to an earlier turn so it stays visible only while actively executing, not when idle/abandoned.
-    const superseded = Boolean(opts.hasMore && opts.segs?.some(startsTurn));
-    return activeDuringFollowUp({ id: "session-plan", ...list, superseded, session: true }, working);
+    // If earlier unloaded turns exist and the loaded tail shows a user turn, a supervision round, or a later
+    // non-user segment timestamp past `info.at`, treat the fallback plan as superseded rather than single-turn tail.
+    const plannedAt = info.at ? Date.parse(info.at) : NaN;
+    const tailHasLaterRound = Boolean(opts.segs?.some((seg) => {
+      if (startsTurn(seg) || isSupervisionSegment(seg)) return true;
+      return Boolean(seg.user) && Number.isFinite(plannedAt) && segmentStartMs(seg) > plannedAt;
+    }));
+    const superseded = Boolean(opts.hasMore && tailHasLaterRound);
+    return activeDuringFollowUp({ id: "session-plan", ...list, superseded, session: true }, working, opts.segs);
   }
   if (!info) return undefined;
   const todos = sessionPlanTodos(info);
   const list = { todos, done: info.done, total: info.total, step: Math.min(info.done + 1, info.total) };
-  return isPlanOfTwo(list) ? activeDuringFollowUp({ ...plan, ...list }, working) : undefined;
+  return isPlanOfTwo(list) ? activeDuringFollowUp({ ...plan, ...list }, working, opts?.segs) : undefined;
 }
 
 /** A message the user wrote starts a turn of their own; what Persona typed in, another session sent, a supervision round

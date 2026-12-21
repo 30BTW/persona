@@ -534,6 +534,19 @@ describe("latestPlan", () => {
       expect(sup?.superseded).toBe(true);
       expect(withSessionPlan(sup, undefined, { working: true })?.superseded).toBe(false);
       expect(withSessionPlan(sup, undefined, { working: false })?.superseded).toBe(true);
+
+      // 7. Supervision rounds filling the loaded tail window must keep an old off-window Session.plan superseded both at rest and while waking.
+      const supTail = [plain("sup", user("s1", { source: { kind: "supervision" }, ts: "2026-12-21T05:53:00Z" }))];
+      const timedInfo: PlanInfo = { ...info, at: "2026-12-18T20:51:49Z" };
+      expect(withSessionPlan(latestPlan(supTail), timedInfo, { segs: supTail, hasMore: true, working: false }))
+        .toMatchObject({ id: "session-plan", superseded: true });
+      expect(withSessionPlan(latestPlan(supTail), timedInfo, { segs: supTail, hasMore: true, working: true }))
+        .toMatchObject({ id: "session-plan", superseded: true });
+
+      // 8. A synthetic sourced segment newer than info.at also supersedes the scrolled-off Session.plan.
+      const laterRelayTail = [plain("relay", user("r1", { source: { kind: "conversation" }, ts: "2026-12-21T04:20:25Z" }))];
+      expect(withSessionPlan(latestPlan(laterRelayTail), timedInfo, { segs: laterRelayTail, hasMore: true, working: false }))
+        .toMatchObject({ id: "session-plan", superseded: true });
     });
   });
 });
