@@ -96,6 +96,7 @@ export function restoreFailures(state, failures) {
     copied = end
   }
   state.items.slice(copied).forEach(copy)
+  restored.fallbackTs = undefined
   return restored
 }
 
@@ -147,6 +148,9 @@ export function insertCreditNotices(state, turns) {
 }
 
 export function reconcileReplay(previous, next) {
+  // Replay ends once reconciled into live session content; clear fallbackTs so
+  // subsequent live prompts and replies stamp the current observation time.
+  if (next) next.fallbackTs = undefined
   if (!previous) return next
   const oldInputs = previous.items.filter(isUserText)
   const newInputs = next.items.filter(isUserText)
