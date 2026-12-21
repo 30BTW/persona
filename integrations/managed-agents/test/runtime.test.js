@@ -1484,4 +1484,80 @@ test('refreshList skips extra getSession requests when a profile is removed whil
   assert.equal(extraGets, 0, 'refreshList must not continue fetching extra sessions for a profile removed during listSessions')
 })
 
+test('unwatching or reloading config clears buffered SSE deltas so restarted streams do not duplicate live text', async (t) => {
+  const ma = await startFakeMA()
+  t.after(() => ma.close())
+  const s = ma.create({ title: 'Delta reset stream' })
+  ma.emit(s.id, { type: 'session.status_running' })
+  const node = await startFakeNode(t, { strict: true })
+  const dir = await mkdtemp(join(tmpdir(), 'ma-delta-reset-'))
+  const configPath = join(dir, 'managed-agents.json')
+
+  const writeCfg = ({ name = 'Managed Agents A', rev = 'v1', stream = true } = {}) => writeFile(configPath, JSON.stringify({
+    name,
+    profiles: [{ id: 'cloud', mode: 'self', base_url: ma.url, api_key: 'env:MA_KEY', headers: { 'X-Rev': rev }, poll_seconds: 60, stream }],
+  }), { mode: 0o600 })
+
+  const streams = []
+  const customFetch = async (url, init) => {
+    if (String(url).includes('/events/stream')) {
+      let pushFrame
+      let closeStream
+      const body = new ReadableStream({
+        start(controller) {
+          pushFrame = (obj) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(obj)}\n\n`))
+          closeStream = () => { try { controller.close() } catch {} }
+          init?.signal?.addEventListener('abort', closeStream, { once: true })
+        },
+      })
+      streams.push({ signal: init?.signal, pushFrame, closeStream })
+      return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+    }
+    return fetch(url, init)
+  }
+
+  await writeCfg()
+  const rt = createManagedAgentsRuntime({
+    configPath,
+    statePath: join(dir, 'state.json'),
+    env: { MA_KEY: ma.key },
+    fetch: customFetch,
+    pollScale: 0.05,
+    runtimeOptions: { socketPath: node.path, retryMs: 50, pushDelayMs: 10 },
+  })
+  await rt.start()
+  t.after(() => rt.stop())
+  await node.ready
+
+  const sid = `cloud.${s.id}`
+  await until('session listed', () => node.last('runtime.sessions')?.sessions?.some((r) => r.session_id === sid), 3000)
+  await node.peer.call('session.watch', { session_id: sid, since_seq: 0 })
+  await until('initial SSE stream opened', () => streams.length === 1, 3000)
+  streams[0].pushFrame({ type: 'event_delta', event_id: 'ev-1', delta: { text: 'Hello ' } })
+  const sess = rt.sessions.get(sid)
+  await until('initial delta emitted', () => node.all('session.delta').some((d) => d.session_id === sid && d.text === 'Hello '), 3000)
+
+  // Case 1: unwatch + re-watch must clear s.deltas so a fresh stream replaying ev-1 does not produce "Hello Hello world".
+  await node.peer.call('session.unwatch', { session_id: sid })
+  assert.equal(sess.deltas.size, 0, 'unwatching must clear buffered SSE deltas')
+
+  await node.peer.call('session.watch', { session_id: sid, since_seq: 0 })
+  await until('second SSE stream opened', () => streams.length === 2, 3000)
+  streams[1].pushFrame({ type: 'event_delta', event_id: 'ev-1', delta: { text: 'Hello world' } })
+  await until('second stream delta emitted', () => node.all('session.delta').at(-1)?.text === 'Hello world', 3000)
+
+  // Case 2: config reload restarting the SSE stream (header update) must also clear buffered deltas.
+  await writeCfg({ rev: 'v2' })
+  await rt.reload()
+  assert.equal(sess.deltas.size, 0, 'restarting SSE stream on config reload must clear buffered deltas')
+  await until('third SSE stream opened', () => streams.length === 3, 3000)
+  streams[2].pushFrame({ type: 'event_delta', event_id: 'ev-1', delta: { text: 'Hello again' } })
+  await until('third stream delta emitted', () => node.all('session.delta').at(-1)?.text === 'Hello again', 3000)
+
+  // Case 3: identity reload (stopping/replacing rt) must leave buffered deltas cleared.
+  await writeCfg({ name: 'Managed Agents B', rev: 'v2' })
+  await rt.reload()
+  assert.equal(sess.deltas.size, 0, 'identity reload must clear buffered streaming deltas')
+})
+
 

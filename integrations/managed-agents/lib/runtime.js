@@ -141,6 +141,10 @@ export function createManagedAgentsRuntime(o = {}) {
             s.stream.abort()
             s.stream = undefined
           }
+          if (s.deltas.size > 0) {
+            s.deltas.clear()
+            if (!p.stream) rt?.streamEnd(s.key)
+          }
           if (s.watched && p.stream && !stopped && !(rtStarted && identityChanged)) openStream(s)
         }
       }
@@ -546,6 +550,8 @@ export function createManagedAgentsRuntime(o = {}) {
           }
           warnOnce(`streamerr:${s.key}`, `${s.key}: ${err.message}`)
           backoff = Math.min(backoff * 2, 30_000)
+        } finally {
+          if (s.stream === ctl) s.deltas.clear()
         }
         if (!s.watched || ctl.signal.aborted || stopped) break
         await sleepAbortable(backoff, ctl.signal)
@@ -787,6 +793,7 @@ export function createManagedAgentsRuntime(o = {}) {
       } else {
         s.stream?.abort()
         s.stream = undefined
+        s.deltas.clear()
       }
     },
   }
