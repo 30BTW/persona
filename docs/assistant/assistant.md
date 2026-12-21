@@ -5,8 +5,8 @@ Persona in the "Persona" tab is Claude Code running **headlessly** in `~/.person
 
 ## Scoped outward messages (#9762)
 
-Web Settings > Persona > **Outward messages** selects **Bot** or **Me** for Lark
-via lark-cli. The default remains Bot; automatic sending remains off. Other
+Web Settings > Persona > **Outward messages** selects **Bot** or **Me** for Lark.
+The default remains Bot and automatic sending remains off. Other
 connectors and direct CLI writes retain their existing behavior and approval
 rules. The sender selector does not grant account permissions.
 
@@ -40,6 +40,17 @@ handed-off conversations' suggestions, document changes, tasks, or conclusions.
 Changing the default sender cannot broaden a grant bound to another identity.
 A pending send card is also bound to its displayed sender, recipient, and text.
 Changing the default before that card's send begins refuses the old approval.
+
+When the lark-cli connector is absent or switched off, `message_send` can offer
+the paired bot for a group enabled under **Topic groups**. The bot must be
+connected, in the group and allowed to see and send to it. Persona checks
+these conditions again before sending. A reply must belong to the same group.
+An existing `larkcli` grant for that exact `oc_` group, `assistant_message`
+and `bot` works without installing the CLI when Bot is the selected identity.
+An all-chats grant does not enable this fallback. A private chat, a blocked
+group or an explicit source account cannot use it. If verification fails,
+other available senders still require a decision. Persona never switches to
+your account or redirects the message to a private chat.
 
 Before a controlled send, the manager persists its complete attempted text,
 recipient, identity, scenario, and approval/grant ID in the existing Sent ledger.
