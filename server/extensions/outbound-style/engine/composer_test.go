@@ -381,3 +381,99 @@ func TestComposerMutatedOrHallucinatedURLFailsGuard(t *testing.T) {
 		}
 	})
 }
+
+func TestComposerCanonicalEquivalentURLsPassGuard(t *testing.T) {
+	acceptCases := []struct {
+		name  string
+		draft string
+		cand  string
+	}{
+		{
+			name:  "trailing slash added to bare host",
+			draft: "Please check https://example.com before the release review.",
+			cand:  "Could you check https://example.com/ before the release review?",
+		},
+		{
+			name:  "trailing slash removed from path",
+			draft: "Please check https://example.com/docs/ before the release review.",
+			cand:  "Could you check https://example.com/docs before the release review?",
+		},
+		{
+			name:  "scheme and host case normalized with trailing slash",
+			draft: "Please check HTTPS://Example.COM/Docs/ReleaseNotes before Friday.",
+			cand:  "Could you check https://example.com/Docs/ReleaseNotes/ before Friday?",
+		},
+		{
+			name:  "parenthesized URL escaped for Markdown link",
+			draft: "Reference background at https://en.wikipedia.org/wiki/Go_(programming_language) before the sync.",
+			cand:  "Background reference: [Go](https://en.wikipedia.org/wiki/Go_%28programming_language%29) before the sync.",
+		},
+		{
+			name:  "parenthesized URL kept verbatim inside Markdown link",
+			draft: "Reference background at https://en.wikipedia.org/wiki/Go_(programming_language).",
+			cand:  "Background reference: [Go](https://en.wikipedia.org/wiki/Go_(programming_language)).",
+		},
+		{
+			name:  "Markdown-escaped draft URL rendered with raw balanced parens",
+			draft: "Background reference: [Go](https://en.wikipedia.org/wiki/Go_%28programming_language%29).",
+			cand:  "Reference background at https://en.wikipedia.org/wiki/Go_(programming_language) before the sync.",
+		},
+		{
+			name:  "parenthesized URL wrapped in outer prose parens with trailing punctuation",
+			draft: "Reference background (see https://en.wikipedia.org/wiki/Go_(programming_language).) before the sync.",
+			cand:  "Background reference: [Go](https://en.wikipedia.org/wiki/Go_%28programming_language%29/).",
+		},
+	}
+	for _, tc := range acceptCases {
+		t.Run(tc.name, func(t *testing.T) {
+			comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+				return NewCompletionResponse(tc.cand, "m", 10, 10), nil
+			}})
+			res := comp.Compose(context.Background(), externalMessage(tc.draft), ContextPack{})
+			if !res.Composed() {
+				t.Fatalf("equivalent URL %q should pass guard: reason=%s guards=%v", tc.cand, res.Outcome().FallbackReason(), res.Outcome().GuardCodes())
+			}
+		})
+	}
+
+	rejectCases := []struct {
+		name  string
+		draft string
+		cand  string
+	}{
+		{
+			name:  "bare host mutated with extra path segment",
+			draft: "Please check https://example.com before the release review.",
+			cand:  "Could you check https://example.com/evil before the release review?",
+		},
+		{
+			name:  "parenthesized URL truncated before paren suffix",
+			draft: "Reference background at https://en.wikipedia.org/wiki/Go_(programming_language).",
+			cand:  "Reference background at https://en.wikipedia.org/wiki/Go_.",
+		},
+		{
+			name:  "parenthesized URL mutated inside parens",
+			draft: "Reference background at https://en.wikipedia.org/wiki/Go_(programming_language).",
+			cand:  "Reference background at [Go](https://en.wikipedia.org/wiki/Go_%28game%29).",
+		},
+		{
+			name:  "path case mutated",
+			draft: "Please check https://example.com/Docs/ReleaseNotes before Friday.",
+			cand:  "Please check https://example.com/docs/releasenotes before Friday.",
+		},
+	}
+	for _, tc := range rejectCases {
+		t.Run(tc.name, func(t *testing.T) {
+			comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+				return NewCompletionResponse(tc.cand, "m", 10, 10), nil
+			}})
+			res := comp.Compose(context.Background(), externalMessage(tc.draft), ContextPack{})
+			if res.Composed() {
+				t.Fatalf("mutated URL %q must not be accepted", tc.cand)
+			}
+			if res.Outcome().FallbackReason() != FallbackGuard {
+				t.Fatalf("reason=%s want %s", res.Outcome().FallbackReason(), FallbackGuard)
+			}
+		})
+	}
+}
