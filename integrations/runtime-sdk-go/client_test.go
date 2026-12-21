@@ -1134,3 +1134,256 @@ func TestClientPushSessionsConcurrentOrderMatchesCache(t *testing.T) {
 		}
 	}
 }
+
+type blockingDeltaConn struct {
+	net.Conn
+	match        []byte
+	blockOnce    sync.Once
+	writeStarted chan struct{}
+	allowWrite   <-chan struct{}
+}
+
+func (c *blockingDeltaConn) Write(p []byte) (int, error) {
+	if bytes.Contains(p, c.match) {
+		c.blockOnce.Do(func() {
+			close(c.writeStarted)
+			<-c.allowWrite
+		})
+	}
+	return c.Conn.Write(p)
+}
+
+type signalingDeltaParams struct {
+	payload   SessionDeltaEvent
+	marshaled chan struct{}
+	once      sync.Once
+}
+
+func (p *signalingDeltaParams) MarshalJSON() ([]byte, error) {
+	p.once.Do(func() { close(p.marshaled) })
+	return json.Marshal(p.payload)
+}
+
+type gatedErrorParams struct {
+	started chan struct{}
+	allow   <-chan struct{}
+	err     error
+	once    sync.Once
+}
+
+func (p *gatedErrorParams) MarshalJSON() ([]byte, error) {
+	p.once.Do(func() { close(p.started) })
+	<-p.allow
+	return nil, p.err
+}
+
+func TestClientNotifyDedupConcurrentCoalesces(t *testing.T) {
+	ctx := testCtx(t)
+	node := startFakeNode(t, fakeNodeOptions{})
+
+	writeStarted := make(chan struct{})
+	allowWrite := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseWrite := func() { releaseOnce.Do(func() { close(allowWrite) }) }
+
+	client, err := NewClient(Config{
+		Runtime:    "notify-dedup-race",
+		SocketPath: node.socketPath,
+		Dial: func(dialCtx context.Context, addr string) (net.Conn, error) {
+			raw, err := (&net.Dialer{}).DialContext(dialCtx, "unix", addr)
+			if err != nil {
+				return nil, err
+			}
+			return &blockingDeltaConn{
+				Conn:         raw,
+				match:        []byte(`"dedup-payload"`),
+				writeStarted: writeStarted,
+				allowWrite:   allowWrite,
+			}, nil
+		},
+		BaseRetry: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(releaseWrite)
+
+	if err := client.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if _, err := client.WaitReady(ctx); err != nil {
+		t.Fatalf("WaitReady: %v", err)
+	}
+
+	type notifyRes struct {
+		sent bool
+		err  error
+	}
+	g1Ch := make(chan notifyRes, 1)
+	go func() {
+		sent, err := client.NotifyDedup("ev-concurrent", EventSessionDelta, SessionDeltaEvent{
+			SessionID: "s1",
+			Text:      "dedup-payload",
+		})
+		g1Ch <- notifyRes{sent: sent, err: err}
+	}()
+
+	select {
+	case <-writeStarted:
+	case <-ctx.Done():
+		t.Fatal("first NotifyDedup did not reach socket Write")
+	}
+
+	g2Marshaled := make(chan struct{})
+	g2Ch := make(chan notifyRes, 1)
+	go func() {
+		sent, err := client.NotifyDedup("ev-concurrent", EventSessionDelta, &signalingDeltaParams{
+			payload:   SessionDeltaEvent{SessionID: "s1", Text: "dedup-payload"},
+			marshaled: g2Marshaled,
+		})
+		g2Ch <- notifyRes{sent: sent, err: err}
+	}()
+
+	duplicateStarted := false
+	select {
+	case <-g2Marshaled:
+		duplicateStarted = true
+	case <-time.After(50 * time.Millisecond):
+	}
+	releaseWrite()
+
+	r1 := <-g1Ch
+	r2 := <-g2Ch
+	if r1.err != nil || !r1.sent {
+		t.Fatalf("first NotifyDedup: sent=%v err=%v, want true/nil", r1.sent, r1.err)
+	}
+	if duplicateStarted {
+		t.Fatal("concurrent NotifyDedup with same key entered Notify while first send was in flight")
+	}
+	if r2.err != nil || r2.sent {
+		t.Fatalf("concurrent duplicate NotifyDedup: sent=%v err=%v, want false/nil", r2.sent, r2.err)
+	}
+
+	// Emit a sentinel event after both calls finish and verify only one "dedup-payload" frame reached the node.
+	if err := client.PushSessionDelta("s1", "sentinel"); err != nil {
+		t.Fatalf("PushSessionDelta sentinel: %v", err)
+	}
+	ev1, err := node.WaitEvent(ctx, EventSessionDelta)
+	if err != nil {
+		t.Fatalf("WaitEvent 1: %v", err)
+	}
+	var d1 SessionDeltaEvent
+	if err := json.Unmarshal(ev1.Params, &d1); err != nil {
+		t.Fatalf("unmarshal ev1: %v", err)
+	}
+	if d1.Text != "dedup-payload" {
+		t.Fatalf("first event text = %q, want dedup-payload", d1.Text)
+	}
+
+	ev2, err := node.WaitEvent(ctx, EventSessionDelta)
+	if err != nil {
+		t.Fatalf("WaitEvent 2: %v", err)
+	}
+	var d2 SessionDeltaEvent
+	if err := json.Unmarshal(ev2.Params, &d2); err != nil {
+		t.Fatalf("unmarshal ev2: %v", err)
+	}
+	if d2.Text != "sentinel" {
+		t.Fatalf("second event text = %q, want sentinel (duplicate NotifyDedup emitted extra frame)", d2.Text)
+	}
+}
+
+func TestClientNotifyDedupConcurrentRetriesAfterFirstFailure(t *testing.T) {
+	ctx := testCtx(t)
+	node := startFakeNode(t, fakeNodeOptions{})
+
+	client, err := NewClient(Config{
+		Runtime:    "notify-dedup-retry",
+		SocketPath: node.socketPath,
+		BaseRetry:  20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	if err := client.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if _, err := client.WaitReady(ctx); err != nil {
+		t.Fatalf("WaitReady: %v", err)
+	}
+
+	firstStarted := make(chan struct{})
+	allowFirst := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFirst := func() { releaseOnce.Do(func() { close(allowFirst) }) }
+	t.Cleanup(releaseFirst)
+
+	type notifyRes struct {
+		sent bool
+		err  error
+	}
+	g1Ch := make(chan notifyRes, 1)
+	go func() {
+		sent, err := client.NotifyDedup("ev-retry", EventSessionDelta, &gatedErrorParams{
+			started: firstStarted,
+			allow:   allowFirst,
+			err:     errors.New("encode failed"),
+		})
+		g1Ch <- notifyRes{sent: sent, err: err}
+	}()
+
+	select {
+	case <-firstStarted:
+	case <-ctx.Done():
+		t.Fatal("first NotifyDedup did not start")
+	}
+
+	g2Ch := make(chan notifyRes, 1)
+	go func() {
+		sent, err := client.NotifyDedup("ev-retry", EventSessionDelta, SessionDeltaEvent{
+			SessionID: "s1",
+			Text:      "retry-ok",
+		})
+		g2Ch <- notifyRes{sent: sent, err: err}
+	}()
+
+	earlyReturn := false
+	select {
+	case r2 := <-g2Ch:
+		earlyReturn = true
+		t.Logf("second NotifyDedup returned before first settled: sent=%v err=%v", r2.sent, r2.err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	releaseFirst()
+
+	r1 := <-g1Ch
+	if r1.err == nil || r1.sent {
+		t.Fatalf("first failing NotifyDedup: sent=%v err=%v, want false/non-nil", r1.sent, r1.err)
+	}
+	if earlyReturn {
+		t.Fatal("second NotifyDedup ran concurrently instead of waiting for in-flight first call")
+	}
+	r2 := <-g2Ch
+	if r2.err != nil || !r2.sent {
+		t.Fatalf("second NotifyDedup after first failure: sent=%v err=%v, want true/nil", r2.sent, r2.err)
+	}
+
+	ev, err := node.WaitEvent(ctx, EventSessionDelta)
+	if err != nil {
+		t.Fatalf("WaitEvent: %v", err)
+	}
+	var delta SessionDeltaEvent
+	if err := json.Unmarshal(ev.Params, &delta); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if delta.Text != "retry-ok" {
+		t.Fatalf("event text = %q, want retry-ok", delta.Text)
+	}
+
+	if sent, err := client.NotifyDedup("ev-retry", EventSessionDelta, SessionDeltaEvent{SessionID: "s1", Text: "dup"}); err != nil || sent {
+		t.Fatalf("post-success duplicate NotifyDedup: sent=%v err=%v, want false/nil", sent, err)
+	}
+}

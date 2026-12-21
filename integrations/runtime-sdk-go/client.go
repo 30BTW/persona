@@ -382,18 +382,12 @@ func (c *Client) Notify(event string, params any) error {
 }
 
 // NotifyDedup sends event unless dedupKey was already successfully sent within
-// EventDedupTTL. It returns sent=false, err=nil when suppressed as a duplicate.
+// EventDedupTTL, coalescing concurrent calls for the same key while a send is
+// in flight. It returns sent=false, err=nil when suppressed as a duplicate.
 func (c *Client) NotifyDedup(dedupKey, event string, params any) (bool, error) {
-	if dedupKey != "" && c.eventDedup.seen(dedupKey) {
-		return false, nil
-	}
-	if err := c.Notify(event, params); err != nil {
-		return false, err
-	}
-	if dedupKey != "" {
-		c.eventDedup.mark(dedupKey)
-	}
-	return true, nil
+	return c.eventDedup.do(dedupKey, func() error {
+		return c.Notify(event, params)
+	})
 }
 
 // PushSessions pushes a runtime.sessions snapshot, suppressing consecutive
