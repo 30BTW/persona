@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addItem, applyUpdate, eventTs, flush, transcript } from '../lib/items.js'
+import { addItem, applyUpdate, eventTs, flush, insertCreditNotices, restoreFailures, transcript } from '../lib/items.js'
 
 // Synthetic, fully sanitized fixtures: fixed ancient instants and generic placeholder text.
 const ANCIENT_ISO = '2025-01-01T00:00:00.000Z'
@@ -125,4 +125,47 @@ test('live chunked messages without persisted times stamp the observation moment
   flush(state)
   assert.equal(state.items[0].text, 'live reply')
   assert.ok(Date.parse(state.items[0].ts) >= before - 1000)
+})
+
+test('insertCreditNotices stamps replayed credit notices with turn or fallback timestamps, never the read moment', () => {
+  const state = transcript()
+  state.fallbackTs = ANCIENT_MS
+  applyUpdate(state, textUpdate('user_message_chunk', 'turn one'), true)
+  flush(state)
+  applyUpdate(state, textUpdate('agent_message_chunk', 'reply one'), true)
+  flush(state)
+  applyUpdate(state, textUpdate('user_message_chunk', 'turn two', { timestamp: '2025-03-01T08:00:00Z' }), true)
+  flush(state)
+  applyUpdate(state, textUpdate('agent_message_chunk', 'reply two', { timestamp: '2025-03-01T08:00:05Z' }), true)
+  flush(state)
+
+  assert.equal(insertCreditNotices(state, [0.5, 0.25]), true)
+  const notices = state.items.filter((item) => item.kind === 'notice')
+  assert.equal(notices.length, 2)
+  assert.equal(notices[0].ts, ANCIENT_ISO)
+  assert.equal(notices[1].ts, '2025-03-01T08:00:05.000Z')
+  for (const notice of notices) {
+    assert.ok(Date.now() - Date.parse(notice.ts) > DAY_MS, 'replayed credit notice must never be stamped with read time')
+  }
+})
+
+test('restoreFailures preserves replay fallbackTs instead of stamping restored items with the read moment', () => {
+  const state = transcript()
+  state.fallbackTs = ANCIENT_MS
+  addItem(state, { role: 'user', kind: 'text', text: 'first prompt' })
+  addItem(state, { role: 'assistant', kind: 'text', text: 'first reply' })
+
+  const restored = restoreFailures(state, [{
+    userIndex: 1,
+    items: [
+      { role: 'user', kind: 'text', text: 'lost prompt' },
+      { role: 'system', kind: 'notice', text: '出错了' },
+    ],
+  }])
+
+  assert.equal(restored.fallbackTs, ANCIENT_MS)
+  for (const item of restored.items) {
+    assert.equal(item.ts, ANCIENT_ISO)
+    assert.ok(Date.now() - Date.parse(item.ts) > DAY_MS)
+  }
 })
