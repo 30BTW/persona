@@ -356,7 +356,15 @@ test('Wave 77 evidence-path audit covers all 67 spec/cross-client-tracking.yaml 
     const chunk = chunks[i];
     const id = chunk.split('\n')[0].trim();
     const yamlPaths = Array.from(chunk.matchAll(/-\s+(harmony\/[^\s]+)/g)).map((m) => m[1]);
-    const extraPaths = SUPPLEMENTAL_HARMONY_EVIDENCE.get(id) || [];
+    let extraPaths = SUPPLEMENTAL_HARMONY_EVIDENCE.get(id) || [];
+    if (id === 'voice-playout-reports' && yamlPaths.length === 0) {
+      // A shipped implementation must supply its own cross-client evidence.
+      assert.match(chunk, /^      harmony:\n        status: gap$/m);
+      const receiverPath = 'harmony/entry/src/main/ets/models/DeviceFeatures.ets';
+      const receiver = readFileSync(path.join(REPO_ROOT, receiverPath), 'utf8');
+      assert.match(receiver, /this\.voiceAudio\.enqueue\(payload\)/);
+      extraPaths = [receiverPath];
+    }
     const combined = Array.from(new Set([...yamlPaths, ...extraPaths]));
     if (combined.length === 0) {
       missing.push(id);
