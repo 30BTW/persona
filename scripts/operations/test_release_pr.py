@@ -77,7 +77,7 @@ class ReleasePRTests(unittest.TestCase):
             root = Path(directory)
             artifacts = root / "artifacts"
             artifacts.mkdir()
-            (artifacts / "latest.json").write_text('{"version":"0.9.1-beta.3"}')
+            (artifacts / "latest.json").write_text('{"version":"0.9.1-beta.3"}', encoding="utf-8")
             (artifacts / "Persona-test.apk").write_bytes(b"signed fixture")
             plan = root / "release.json"
             release.write_plan(plan, "nwverse/persona", "beta", "0.9.1-beta.3", COMMIT, 12, COMMIT, build=202611191200)
@@ -124,9 +124,9 @@ class ReleasePRTests(unittest.TestCase):
                 else:
                     manifest[group].setdefault("persona-node", {})["windows-amd64"] = entry
                 (downloads / name).write_bytes(packed)
-            (downloads / "latest.json").write_text(json.dumps(manifest))
+            (downloads / "latest.json").write_text(json.dumps(manifest), encoding="utf-8")
             for name in ("install.sh", "VERSION", "SHA256SUMS"):
-                (downloads / name).write_text(name)
+                (downloads / name).write_text(name, encoding="utf-8")
             for name in ("install.sh", "VERSION", "SHA256SUMS", "latest.json"):
                 path = downloads / name
                 content = path.read_bytes()
@@ -149,7 +149,7 @@ class ReleasePRTests(unittest.TestCase):
             android = root / "android"
             android.mkdir()
             (android / "Persona-test.apk").write_bytes(b"signed fixture")
-            (android / "android.json").write_text('{"version":"0.9.1-beta.3"}')
+            (android / "android.json").write_text('{"version":"0.9.1-beta.3"}', encoding="utf-8")
             data = release.verify_artifacts(plan_path, "nwverse/persona", "beta", COMMIT, (android,))
             self.assertEqual(len(data["artifacts"]), 9)
             self.assertIn("android.json", {item["name"] for item in data["artifacts"]})
@@ -162,10 +162,10 @@ class ReleasePRTests(unittest.TestCase):
                 target.write_bytes(Path(item["path"]).read_bytes())
             count = len(data["artifacts"])
             self.assertEqual(len(release.verify_artifacts(plan_path, "nwverse/persona", "beta", COMMIT, (repeated,))["artifacts"]), count)
-            (repeated / "install.sh").write_text("different bytes")
+            (repeated / "install.sh").write_text("different bytes", encoding="utf-8")
             with self.assertRaises(release.ReleaseError):
                 release.verify_artifacts(plan_path, "nwverse/persona", "beta", COMMIT, (repeated,))
-            (repeated / "install.sh").write_text("install.sh")
+            (repeated / "install.sh").write_text("install.sh", encoding="utf-8")
             self.assertEqual(len(release.verify_artifacts(plan_path, "nwverse/persona", "beta", COMMIT, (repeated,))["artifacts"]), count)
             (downloads / "personad-linux-amd64.gz").write_bytes(b"changed")
             with self.assertRaises(release.ReleaseError):
@@ -321,10 +321,10 @@ class ReleasePRTests(unittest.TestCase):
             subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
 
             def commit(name):
-                (repo / "f.txt").write_text(name + "\n")
+                (repo / "f.txt").write_text(name + "\n", encoding="utf-8")
                 subprocess.run(["git", "add", "f.txt"], cwd=repo, check=True)
                 subprocess.run(["git", "commit", "-m", name], cwd=repo, env=env, check=True, capture_output=True)
-                return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+                return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True, encoding="utf-8").strip()
 
             green = commit("green")
             merge = commit("merge")
@@ -343,7 +343,7 @@ class ReleasePRTests(unittest.TestCase):
                 "commit": green,
                 "ci_run_id": 123456,
                 "channel": "beta",
-            }))
+            }), encoding="utf-8")
             self.assertEqual(
                 release.resolve_target_commit(plan_dir, "0.9.1-beta.3", "beta", merge, cwd=repo),
                 green,
@@ -355,7 +355,7 @@ class ReleasePRTests(unittest.TestCase):
                 "commit": merge,
                 "ci_run_id": 123456,
                 "channel": "beta",
-            }))
+            }), encoding="utf-8")
             with self.assertRaises(release.ReleaseError):
                 release.resolve_target_commit(plan_dir, "0.9.1-beta.3", "beta", green, cwd=repo)
 
@@ -367,7 +367,7 @@ class ReleasePRTests(unittest.TestCase):
                 {"version": "0.9.1-beta.3", "commit": green, "channel": "beta", "ci_run_id": 0},
                 {"version": "0.9.1-beta.3", "commit": green, "channel": "beta", "ci_run_id": "123"},
             ):
-                descriptor.write_text(json.dumps(bad))
+                descriptor.write_text(json.dumps(bad), encoding="utf-8")
                 with self.subTest(bad=bad), self.assertRaises(release.ReleaseError):
                     release.resolve_target_commit(plan_dir, "0.9.1-beta.3", "beta", merge, cwd=repo)
 
@@ -384,7 +384,7 @@ class ReleasePRTests(unittest.TestCase):
                 "--build", "202612151000", "--out", str(output), "--commit"]
         for target, wrong in ((OTHER, COMMIT), (COMMIT, OTHER)):
             if target == COMMIT:
-                descriptor.write_text(json.dumps(dict(version="0.9.2-beta.1", channel="beta", commit=target)))
+                descriptor.write_text(json.dumps(dict(version="0.9.2-beta.1", channel="beta", commit=target)), encoding="utf-8")
             with self.subTest(target=target), patch.object(release, "snapshot", return_value=b"policy") as snapshot:
                 with self.assertRaises(release.ReleaseError):
                     release.main(args + [wrong])
@@ -408,7 +408,7 @@ class ReleasePRTests(unittest.TestCase):
             invalid_roles = [json.dumps(dict(version="0.9.2", channel="release", commit=OTHER, bridge=value))
                              for value in ("", None, "auto", "unknown")]
             for raw in ("", "null", "[]", "{", *invalid_roles):
-                path.write_text(raw)
+                path.write_text(raw, encoding="utf-8")
                 with self.subTest(raw=raw), self.assertRaises(ValueError):
                     release.resolve_target_commit(*args)
             with patch.object(Path, "lstat", side_effect=PermissionError), self.assertRaises(PermissionError):
@@ -419,7 +419,7 @@ class ReleasePRTests(unittest.TestCase):
             root = Path(directory)
             artifacts = root / "artifacts"
             artifacts.mkdir()
-            (artifacts / "latest.json").write_text('{"version":"0.9.1-beta.3"}')
+            (artifacts / "latest.json").write_text('{"version":"0.9.1-beta.3"}', encoding="utf-8")
             plan = root / "plan.json"
             release.write_plan(plan, "nwverse/persona", "beta", "0.9.1-beta.3", COMMIT, 12, OTHER, build=202611191200)
             # Without merge_commit, mismatch fails closed (backward-compatible default).
@@ -532,7 +532,7 @@ class ReleasePRTests(unittest.TestCase):
             path, state = root / "plan.json", root / "resume.json"
             owner = root / ".github/release-prs/1.2.0.json"
             owner.parent.mkdir(parents=True)
-            owner.write_text(json.dumps(dict(version="1.2.0", channel="release", bridge="self", notes="Changes")))
+            owner.write_text(json.dumps(dict(version="1.2.0", channel="release", bridge="self", notes="Changes")), encoding="utf-8")
             manifest = json.dumps(dict(commit=COMMIT, build=202612151000, version="1.2.0", channel="release",
                                        notes="Instructions\n\n升级说明\n\nChanges")).encode()  # i18n-ignore
             args = ("example/project", "v1.2.0")
@@ -651,7 +651,7 @@ class ReleasePRTests(unittest.TestCase):
             build_manifest(signed_raw)
             manifest_path = downloads / "latest.json"
             signed = manifest_path.read_bytes()
-            manifest_path.write_text(json.dumps(dict(json.loads(signed), notes="Changes")))
+            manifest_path.write_text(json.dumps(dict(json.loads(signed), notes="Changes")), encoding="utf-8")
             with self.assertRaisesRegex(release.ReleaseError, "changed the verified release notes"):
                 release.rebind_signed_darwin(plan_path, downloads, "nwverse/persona", "release", COMMIT, OTHER)
             manifest_path.write_bytes(signed)
