@@ -650,3 +650,37 @@ test('MathMarkdown encodes parentheses in persona-math URIs, handles lone surrog
   assert.equal(spansTrailingBreak.length, 1);
   assert.equal(spansTrailingBreak[0].tex, 'a \\\\');
 });
+
+test('MarkdownRenderCache blocks percent-encoded/query rawfile traversals, validates matte buffer bounds, and encodes lone surrogates as U+FFFD in sha256Hex', async () => {
+  const { createHash } = await import('node:crypto');
+
+  const unsafeRawfileUrls = [
+    'resource://rawfile/render/%2e%2e/secret',
+    'resource://rawfile/render/%252e%252e/secret',
+    'resource://rawfile/render/100%25%2f%252e%252e/secret',
+    'resource://rawfile/render/katex.min.js%2f..%2fsecret',
+    'resource://rawfile/render/%5c..%5csecret',
+    'resource://rawfile/render/x%00.js',
+    'resource://rawfile/render/..?x=1',
+    'resource://rawfile/render/..#frag',
+    'resource://rawfile/render/bad%zz.js',
+    'resource://rawfile/render/has space.js'
+  ];
+  for (const bad of unsafeRawfileUrls) {
+    assert.equal(isAllowedMarkdownRenderUrl(bad), false, `expected rejected rawfile URL: ${bad}`);
+  }
+  assert.equal(isAllowedMarkdownRenderUrl('resource://rawfile/render/render.html'), true);
+  assert.equal(isAllowedMarkdownRenderUrl('resource://rawfile/render/katex.min.js'), true);
+  assert.equal(isAllowedMarkdownRenderUrl('about:blank'), true);
+  assert.equal(isAllowedMarkdownRenderUrl('data:font/woff2;base64,AAA'), true);
+
+  const lone = 'a\uD800b\uDC00c';
+  const expected = createHash('sha256').update(new TextEncoder().encode(lone)).digest('hex');
+  assert.equal(sha256Hex(lone), expected);
+
+  assert.equal(extractMathAlphaFromWhiteMatte(new Uint8Array(8), 2, 2, 4, false).length, 0);
+  assert.equal(extractMathAlphaFromWhiteMatte(new Uint8Array(8), 2, 2, 8, false).length, 0);
+  assert.equal(extractRgbaFromWhiteBlackMatte(new Uint8Array(8), new Uint8Array(16), 2, 2, 8, false).length, 0);
+  assert.equal(extractRgbaFromWhiteBlackMatte(new Uint8Array(16), new Uint8Array(8), 2, 2, 8, false).length, 0);
+  assert.equal(extractRgbaFromWhiteBlackMatte(new Uint8Array(16), new Uint8Array(16), 2, 2, 4, false).length, 0);
+});
