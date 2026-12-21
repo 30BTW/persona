@@ -16,11 +16,12 @@ func packedJS(rel string, data []byte) []byte {
 	if ext := path.Ext(rel); ext != ".js" && ext != ".mjs" {
 		return data
 	}
-	// Keep the indentation pass local to the large bridge and SDK scripts.
+	// Keep the indentation pass local to the large bridge, proxy and SDK scripts.
 	// Preserve line numbers, literal contents and the parser equivalence check.
 	compact := false
 	switch rel {
-	case "antigravity/lib/runtime.js", "antigravity/lib/map.js", "runtime-sdk/lib/runtime.js", "runtime-sdk/lib/shell-gates.js", "runtime-sdk/lib/package.js", "runtime-sdk/lib/queue-journal.js":
+	case "antigravity/lib/runtime.js", "antigravity/lib/map.js", "antigravity/mcp-proxy.mjs",
+		"runtime-sdk/lib/runtime.js", "runtime-sdk/lib/shell-gates.js", "runtime-sdk/lib/package.js", "runtime-sdk/lib/queue-journal.js":
 		compact = true
 	}
 	if out, ok := stripJSComments(data, compact); ok {
