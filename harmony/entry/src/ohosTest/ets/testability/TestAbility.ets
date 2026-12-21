@@ -30,6 +30,7 @@ import planOwnerConfirmE2ETests from '../test/PlanOwnerConfirmE2E.test';
 import chatQueueSteerE2ETests from '../test/ChatQueueSteerE2E.test';
 import approvalsDecisionsE2ETests from '../test/ApprovalsDecisionsE2E.test';
 import coreTasksBoardReviewE2ETests from '../test/CoreTasksBoardReviewE2E.test';
+import shareHubAddressStarterCallE2ETests from '../test/ShareHubAddressStarterCallE2E.test';
 import { registerMockHubSmoke, registerMockHubSuite } from '../testrunner/OpenHarmonyTestRunner';
 
 function rewriteClassFilter(parameters: Record<string, string>, targetSuite: string): void {
@@ -99,7 +100,7 @@ export default class TestAbility extends UIAbility {
     }
     Hypium.hypiumTest(abilityDelegatorRegistry.getAbilityDelegator(), testArguments, (): void => {
       if (registerMockHubSuite(classArg, planOwnerConfirmE2ETests, chatQueueSteerE2ETests, approvalsDecisionsE2ETests,
-        modelCatalogSwitchAllE2ETests, coreTasksBoardReviewE2ETests)) return;
+        modelCatalogSwitchAllE2ETests, coreTasksBoardReviewE2ETests, shareHubAddressStarterCallE2ETests)) return;
       if (registerMockHubSmoke(classArg)) return;
       if (fixtureArgument('coreReplay') || classArg === 'NativePersonaCore' || classArg === 'NativeCoreTest') nativeCoreTests();
       else if (fixtureArgument('ipv6FixturePort')) nativeIPv6TransportTests();
