@@ -41,9 +41,7 @@ func (s *Service) PutRecording(ctx context.Context, req PutRecordingRequest) (*W
 		if err != nil {
 			return kbdoc.Commit{}, err
 		}
-		if attempt == 1 {
-			out.Created = !exists
-		}
+		out.Created = !exists
 		// Legacy kind guard: a record is fixed as all-day or not at its first
 		// upload; a later PUT cannot switch sides (putRecording).
 		if exists && (cur.Kind == KindDay) != (u.Kind == materialalgo.KindDay) {
