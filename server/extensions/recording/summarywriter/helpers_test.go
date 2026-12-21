@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,5 +175,113 @@ func TestSetMinutesTodosCASRetryMergesConcurrentTodoUpdate(t *testing.T) {
 	}
 	if doc.Actions[0].TodoID != "todo-a1" || doc.Actions[1].TodoID != "todo-a2" {
 		t.Fatalf("actions after CAS retry = %+v, want a1=todo-a1 and a2=todo-a2", doc.Actions)
+	}
+}
+
+func TestMergeMinutesModernTopicsAndPartDebates(t *testing.T) {
+	ctx := context.Background()
+	st := newFakeStore()
+	model := newFakeModel()
+
+	const id = "00000000-0000-4000-8000-000000000053"
+	start := time.Date(2026, 11, 10, 14, 0, 0, 0, time.UTC)
+	const totalLines = 180
+	segs := make([]map[string]any, 0, totalLines)
+	pad := strings.Repeat("x", 70)
+	for i := 1; i <= totalLines; i++ {
+		segs = append(segs, map[string]any{
+			"start": float64((i - 1) * 10),
+			"end":   float64(i * 10),
+			"text":  fmt.Sprintf("Line %d Ada and Bo discuss the release scope %s", i, pad),
+			"n":     i,
+		})
+	}
+	meta := map[string]any{
+		"id": id, "name": "Long release review", "title": "Long release review", "revision": float64(1),
+		"started_at": start.Format(time.RFC3339Nano), "ended_at": start.Add(totalLines * 10 * time.Second).Format(time.RFC3339Nano),
+		"duration": float64(totalLines * 10), "language": "en-US", "device": "phone", "complete": true,
+		"segments": totalLines, "chars": totalLines * 110, "kind": "meeting", "updated": fixedNow.Format(time.RFC3339Nano),
+	}
+	rawMeta, _ := json.MarshalIndent(meta, "", "  ")
+	rawSegs, _ := json.MarshalIndent(segs, "", "  ")
+	if _, err := st.Commit(ctx, kbdoc.Commit{
+		DomainID:     kbdoc.DomainID(id),
+		BaseRevision: 0,
+		Docs: []kbdoc.DocPart{
+			{Kind: kbdoc.DocMeta, Content: append(rawMeta, '\n')},
+			{Kind: kbdoc.DocSegments, Content: append(rawSegs, '\n')},
+		},
+	}); err != nil {
+		t.Fatalf("seed long meeting: %v", err)
+	}
+
+	const part1Answer = `{
+  "title": "Long release review",
+  "topics": [{
+    "title": "Release scope",
+    "points": [{"text": "Keep the v1 schema frozen", "line": 1, "who": "Ada"}]
+  }],
+  "debates": [{
+    "question": "Should we ship the cache rewrite this sprint?",
+    "topic": "Release scope",
+    "status": "open",
+    "positions": [{"stance": "Ship it now to cut latency", "line": 5, "who": "Ada"}]
+  }]
+}`
+	const part2Answer = `{
+  "title": "Long release review",
+  "topics": [{
+    "title": "Rollout plan",
+    "points": [{"text": "Roll out to canary first", "line": 150, "who": "Bo"}]
+  }],
+  "debates": [{
+    "question": "Should we ship the cache rewrite this sprint?",
+    "topic": "Rollout plan",
+    "status": "open",
+    "positions": [{"stance": "Defer until next sprint for soak testing", "line": 155, "who": "Bo"}]
+  }]
+}`
+	// Modern topic-only merge answer with empty top-level points/decisions/actions/open.
+	const mergeAnswer = `{
+  "title": "Long release review",
+  "headline": "Freeze v1 schema and roll out via canary",
+  "topics": [
+    {"title": "Release scope", "points": [{"text": "Keep the v1 schema frozen", "line": 1, "who": "Ada"}]},
+    {"title": "Rollout plan", "points": [{"text": "Roll out to canary first", "line": 150, "who": "Bo"}]}
+  ],
+  "debates": [{
+    "question": "Should we ship the cache rewrite this sprint?",
+    "topic": "Release scope",
+    "status": "open",
+    "positions": [
+      {"stance": "Ship it now to cut latency", "line": 5, "who": "Ada"},
+      {"stance": "Defer until next sprint for soak testing", "line": 155, "who": "Bo"}
+    ]
+  }]
+}`
+	model.setResponse(sw.PurposeMeetingMinutes, part1Answer)
+	model.setResponse(sw.PurposeMeetingMinutes, part2Answer)
+	model.setResponse(sw.PurposeMeetingMinutes, mergeAnswer)
+
+	svc := newTestService(t, st, model, nil)
+	n, err := svc.WriteMinutes(ctx, 5)
+	if err != nil {
+		t.Fatalf("WriteMinutes on multi-chunk meeting: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("WriteMinutes wrote %d, want 1 (meta=%+v)", n, st.meta(kbdoc.DomainID(id)))
+	}
+	raw := st.partBytes(kbdoc.DomainID(id), kbdoc.DocMinutes)
+	var doc struct {
+		Debates []struct {
+			Question  string `json:"question"`
+			Positions []any  `json:"positions"`
+		} `json:"debates"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode minutes: %v", err)
+	}
+	if len(doc.Debates) != 1 || len(doc.Debates[0].Positions) != 2 {
+		t.Fatalf("debates = %+v, want 1 debate with 2 positions preserved across merge", doc.Debates)
 	}
 }

@@ -251,60 +251,11 @@ func (s *Service) mergeMinutes(
 		return minutesalgo.Answer{}, nil, err
 	}
 	// Zero citations in the merge means unusable.
-	if at, _ := timesOf(mergedRead).cited(merged); len(at) == 0 {
+	if at, _ := minutesalgo.TimesOf(mergedRead).Cited(merged); len(at) == 0 {
 		return minutesalgo.Answer{}, nil, minutesalgo.ErrMinutesUnusable
 	}
 	merged, mergedRead, _ = minutesalgo.CoverParts(merged, mergedRead, algoParts(collected))
 	return merged, mergedRead, nil
-}
-
-// timesOf/cited is a small citation checker over lines and an answer.
-type citationIndex struct{ lines map[int]minutesalgo.Line }
-
-func timesOf(lines []minutesalgo.Line) citationIndex {
-	idx := citationIndex{lines: map[int]minutesalgo.Line{}}
-	for _, l := range lines {
-		idx.lines[l.N] = l
-	}
-	return idx
-}
-
-func (c citationIndex) cited(a minutesalgo.Answer) (map[int]bool, error) {
-	out := map[int]bool{}
-	check := func(line, photo, art int) {
-		if line > 0 {
-			if _, ok := c.lines[line]; ok {
-				out[line] = true
-			}
-		}
-		if photo > 0 {
-			for _, l := range c.lines {
-				if l.Photo == photo {
-					out[photo] = true
-				}
-			}
-		}
-		if art > 0 {
-			for _, l := range c.lines {
-				if l.Artifact == art {
-					out[art] = true
-				}
-			}
-		}
-	}
-	for _, p := range a.Points {
-		check(p.Line, p.Photo, p.Artifact)
-	}
-	for _, d := range a.Decisions {
-		check(d.Line, d.Photo, d.Artifact)
-	}
-	for _, ac := range a.Actions {
-		check(ac.Line, ac.Photo, ac.Artifact)
-	}
-	for _, o := range a.Open {
-		check(o.Line, o.Photo, o.Artifact)
-	}
-	return out, nil
 }
 
 func mergePartToPrompt(p minutesalgo.MergePart) swprompt.MinutesPart {
@@ -365,6 +316,17 @@ func mergePartsToAlgo(parts []swprompt.MinutesPart) []minutesalgo.NotedPart {
 		}
 		for _, n := range p.Open {
 			add(n)
+		}
+		for _, d := range p.Debates {
+			nd := minutesalgo.NotedDebate{OutcomeLine: d.OutcomeLine}
+			for _, pos := range d.Positions {
+				npos := minutesalgo.NotedPosition{Line: pos.Line}
+				for _, al := range pos.Also {
+					npos.Also = append(npos.Also, minutesalgo.NotedAlso{Line: al.Line})
+				}
+				nd.Positions = append(nd.Positions, npos)
+			}
+			np.Debates = append(np.Debates, nd)
 		}
 		out = append(out, np)
 	}
