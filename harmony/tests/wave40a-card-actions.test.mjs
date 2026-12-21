@@ -478,6 +478,7 @@ test('UI source guards: zero hex literals, zero JSON.stringify ForEach keys, D4 
     'components/InteractionDecisionForm.ets',
     'components/AgentPendingCards.ets',
     'components/AssistantCards.ets',
+    'components/AssistantPlanCard.ets',
     'components/AssistantBriefCard.ets',
     'models/AssistantFeed.ets',
     'components/ShellNeedsYou.ets',
