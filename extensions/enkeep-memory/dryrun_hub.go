@@ -70,14 +70,32 @@ func (a *app) dryRunDaily(ctx context.Context, day string) (string, error) {
 // startTrial runs dryRunDaily in the background, one run of any kind at a time.
 func (a *app) startTrial(ctx context.Context, day string) bool {
 	a.mu.Lock()
-	if a.running != "" {
+	if a.runClosed || a.draining || a.isDraining() || a.running != "" {
 		a.mu.Unlock()
 		return false
 	}
+	runCtx, runCancel := context.WithCancel(ctx)
+	a.runGen++
+	myGen := a.runGen
 	a.running = "trial " + day
+	a.runCancel = runCancel
+	a.runWG.Add(1)
+	a.drain.activeRunKind.Store(int32(drainRunOther))
+	a.drain.activeRun.Add(1)
 	a.mu.Unlock()
 	go func() {
-		summary, err := a.dryRunDaily(ctx, day)
+		defer func() {
+			runCancel()
+			a.mu.Lock()
+			if a.runGen == myGen {
+				a.runCancel = nil
+				a.drain.activeRunKind.Store(int32(drainRunNone))
+			}
+			a.mu.Unlock()
+			a.drain.activeRun.Add(-1)
+			a.runWG.Done()
+		}()
+		summary, err := a.dryRunDaily(runCtx, day)
 		a.finishRun(func() {
 			a.lastErr, a.lastTrial = "", summary
 			if err != nil {
@@ -85,7 +103,7 @@ func (a *app) startTrial(ctx context.Context, day string) bool {
 				log.Printf("enkeep-memory trial %s: %v", day, err)
 			}
 		})
-		if a.hub != nil {
+		if !a.isClosed() && a.hub != nil {
 			_ = a.hub.Invalidate("enkeep-memory-health")
 		}
 	}()

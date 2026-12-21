@@ -790,6 +790,13 @@ type Store struct {
 	lastSavedSeq            uint64
 	split                   *splitRuntime
 	splitOn                 atomic.Bool
+	// inFlightSaves and splitSwapping expose lock-free write-critical-section probes for
+	// graceful extension drain status polling without ever acquiring mu or saveMu.
+	// stateFileBytes caches the last observed on-disk byte size of state.json so
+	// drain status probes perform zero disk syscalls.
+	inFlightSaves  atomic.Int32
+	splitSwapping  atomic.Bool
+	stateFileBytes atomic.Int64
 	// stagedKBCache is the daily pass's project-cache update, consumed once by the Stage 5 ledger write.
 	// Guarded by saveMu, like split.
 	stagedKBCache *KBProjectsCache
@@ -953,9 +960,13 @@ func (s *Store) loadStateLocked() error {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		s.S = &State{Version: Version}
+		s.stateFileBytes.Store(0)
 	case err != nil:
 		return err
 	default:
+		if fi, serr := f.Stat(); serr == nil {
+			s.stateFileBytes.Store(fi.Size())
+		}
 		s.S = &State{}
 		br := bufio.NewReaderSize(f, stateStreamBufSize)
 		decErr := decodeStateStream(br, s.S)
@@ -1325,6 +1336,8 @@ func (s *Store) saveStateFileLocked() error {
 	if s.fenced() {
 		return nil
 	}
+	s.inFlightSaves.Add(1)
+	defer s.inFlightSaves.Add(-1)
 	p, err := s.prepareSaveLocked(false)
 	if err != nil {
 		return err
@@ -1336,6 +1349,37 @@ func (s *Store) saveStateFileLocked() error {
 		return err
 	}
 	return s.finishSaveLocked(p)
+}
+
+// InFlightSaves reports the number of active disk persistence critical sections in progress.
+// Lock-free and safe to poll concurrently while mu or saveMu is held.
+func (s *Store) InFlightSaves() int32 {
+	if s == nil {
+		return 0
+	}
+	return s.inFlightSaves.Load()
+}
+
+// SplitSwapping reports whether MigrateToSplit is inside its uninterruptible atomic swap section.
+// Lock-free and safe to poll concurrently while mu or saveMu is held.
+func (s *Store) SplitSwapping() bool {
+	if s == nil {
+		return false
+	}
+	return s.splitSwapping.Load()
+}
+
+// BeginInFlightSave increments the lock-free in-flight save counter and returns an idempotent
+// release function so multi-step persistence paths (such as detached saves and history flushes)
+// keep committing=true across lock handoffs with zero risk of counter leaks.
+func (s *Store) BeginInFlightSave() func() {
+	if s == nil {
+		return func() {}
+	}
+	s.inFlightSaves.Add(1)
+	return sync.OnceFunc(func() {
+		s.inFlightSaves.Add(-1)
+	})
 }
 
 // EditBackups applies edit to the raw JSON of every automatic state backup and atomically writes changed results.
@@ -1411,9 +1455,22 @@ func (s *Store) StateFileBytes() int64 {
 	}
 	fi, err := os.Stat(filepath.Join(s.Dir, "state.json"))
 	if err != nil {
+		s.stateFileBytes.Store(0)
 		return 0
 	}
-	return fi.Size()
+	sz := fi.Size()
+	s.stateFileBytes.Store(sz)
+	return sz
+}
+
+// CachedStateFileBytes returns the last observed byte size of state.json without acquiring
+// any lock or performing disk syscalls (0 if absent/unknown). Updated on open, reload, save,
+// split migration, and rehydrate.
+func (s *Store) CachedStateFileBytes() int64 {
+	if s == nil {
+		return 0
+	}
+	return s.stateFileBytes.Load()
 }
 
 // WriteJSONAtomic streams v as JSON into a temporary file, flushes, fsyncs, and atomically renames over path.

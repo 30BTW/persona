@@ -423,6 +423,9 @@ func (s *Store) writeSnapshotSaveMuLocked(p *SaveSnapshot) error {
 	p.committed = true
 	s.lastSavedSeq = p.seq
 	s.stateSaveCount.Add(1)
+	if fi, serr := os.Stat(path); serr == nil {
+		s.stateFileBytes.Store(fi.Size())
+	}
 	if p.split != nil {
 		p.split.ev.finishCommit()
 		p.split.hot.finishCommit()
@@ -503,6 +506,8 @@ func (s *Store) PrepareDetachedSave() (*SaveSnapshot, error) {
 	if s == nil || s.S == nil || s.Dir == "" || s.fenced() {
 		return nil, nil
 	}
+	s.inFlightSaves.Add(1)
+	defer s.inFlightSaves.Add(-1)
 	if !s.detachedSaveSafeLocked() {
 		return nil, s.Save()
 	}
@@ -531,6 +536,11 @@ func (s *Store) PrepareDetachedSave() (*SaveSnapshot, error) {
 // no entry obtained before the save is mutated afterwards (the snapshot froze them; MutateEntry clones them again).
 // When it returns nil the snapshot is on disk (or superseded by a newer one that is).
 func (s *Store) SaveReleasingLock() error {
+	if s == nil {
+		return nil
+	}
+	done := s.BeginInFlightSave()
+	defer done()
 	p, err := s.PrepareDetachedSave()
 	if err != nil || p == nil {
 		return err
@@ -553,6 +563,8 @@ func (p *SaveSnapshot) Write() error {
 		return nil
 	}
 	s := p.st
+	s.inFlightSaves.Add(1)
+	defer s.inFlightSaves.Add(-1)
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
 	return s.writeSnapshotSaveMuLocked(p)

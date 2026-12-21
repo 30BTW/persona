@@ -262,6 +262,8 @@ func (c *Curator) RunCards(ctx context.Context, m model.Model, today string, run
 		}
 		err := c.cardCall(ctx, m, key, persons, items, today, run, cacheCards)
 		switch {
+		case err != nil && (errors.Is(err, context.Canceled) || ctx.Err() != nil):
+			return
 		case errors.Is(err, model.ErrUnavailable):
 			run.Notes = append(run.Notes, "画像卡：模型不可用，留到下次整理")
 			return
@@ -270,6 +272,9 @@ func (c *Curator) RunCards(ctx context.Context, m model.Model, today string, run
 			run.Counts["cards_errors"]++
 		default:
 			run.Counts["cards_people"]++
+			if ctx.Err() != nil {
+				return
+			}
 		}
 	}
 }
@@ -525,6 +530,12 @@ func (c *Curator) runCardsUnlocked(ctx context.Context, m model.Model, today str
 		c.St.Unlock()
 
 		err := c.cardCallUnlocked(ctx, m, g.key, g.persons, ids, today, run, cacheCards)
+		if err != nil && (errors.Is(err, context.Canceled) || ctx.Err() != nil) {
+			if cerr := ctx.Err(); cerr != nil {
+				return cerr
+			}
+			return err
+		}
 
 		c.St.Lock()
 		stopUnavailable := false
@@ -541,6 +552,10 @@ func (c *Curator) runCardsUnlocked(ctx context.Context, m model.Model, today str
 				cp.AddPeoplePerson(g.key)
 			}
 			sinceCommit++
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			c.St.Unlock()
+			return cerr
 		}
 		var commitErr error
 		if w != nil && sinceCommit >= cardCommitEvery {

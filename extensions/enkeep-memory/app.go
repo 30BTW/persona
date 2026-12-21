@@ -113,8 +113,10 @@ type app struct {
 	deltaHooksOnce         sync.Once           // binds LiveDelta callbacks onto a.c once
 	deltaDrainMu           sync.Mutex          // protects singleflight background LiveDelta drainer & Close() wakeup
 	deltaDrainActive       bool                // true while runLiveDeltaDrainWorker is running
+	deltaDrainPaused       bool                // temporary drain pause (cleared on resume; never closes deltaCloseCh)
 	deltaDrainClosed       bool                // set by Close() before closing deltaCloseCh
 	deltaCloseCh           chan struct{}       // closed by Close() to unblock waiting LiveDelta drainer
+	deltaPauseCh           chan struct{}       // closed by drain to pause LiveDelta drainer without closing deltaCloseCh
 	deltaDrainWG           sync.WaitGroup      // tracks active runLiveDeltaDrainWorker goroutine
 	readOnly               bool                // the page subcommand draws views without changing state
 	serveLock              *os.File            // shared process flock (enkeep-memory.serve.lock) held while writable service is running
@@ -174,6 +176,8 @@ type app struct {
 	rbJobsMu               sync.Mutex         // protects rulebook-jobs worker lifecycle
 	rbJobsExecMu           sync.Mutex         // serializes rulebook-jobs pending directory execution
 	rbJobsClosed           bool               // set by Close() before waiting on rbJobsWG
+	rbJobsCtx              context.Context    // parent lifecycle ctx saved for restarting after drain resume
+	rbJobsGen              uint64             // monotonic generation guarding worker exit cleanup of rbJobsCancel
 	rbJobsCancel           context.CancelFunc // cancels active rulebook-jobs polling goroutine
 	rbJobsWG               sync.WaitGroup     // tracks active rulebook-jobs polling goroutine
 	rbJobsInterval         time.Duration      // defaults to rulebookJobPollInterval (5s); overridable in tests
@@ -199,7 +203,9 @@ type app struct {
 	// histLastDiscover throttles the scheduled discovery reconciliation.
 	histRunning      bool
 	histClosed       bool
+	histCancel       context.CancelFunc
 	histWG           sync.WaitGroup
+	histFlushMu      sync.Mutex
 	histNightKey     string
 	histNightCalls   int
 	histLastDiscover time.Time
@@ -234,11 +240,21 @@ type app struct {
 	splitMigWG     sync.WaitGroup
 	// Shutdown coordination for active background curation passes (daily/weekly/backfill/synth/overview).
 	closeOnce       sync.Once
-	runClosed       bool               // protected by a.mu; rejects new passes once Close begins
-	runCancel       context.CancelFunc // protected by a.mu; cancels active pass started by start()
-	runWG           sync.WaitGroup     // tracks active pass goroutine started by start()
-	shutdownWait    time.Duration      // total Close() deadline; defaults to shutdownTotalWaitDefault in prod
-	shutdownRunWait time.Duration      // active-run slice of Close() deadline; defaults to shutdownRunWaitDefault
+	closing         atomic.Bool                   // lock-free mirror of runClosed for status/resume probes
+	runClosed       bool                          // protected by a.mu; rejects new passes once Close begins
+	runGen          uint64                        // protected by a.mu; guards exit cleanup of runCancel & activeRunKind
+	runCancel       context.CancelFunc            // protected by a.mu; cancels active pass started by start()
+	tickGen         uint64                        // protected by a.mu; tracks active tick() executions
+	tickCancels     map[uint64]context.CancelFunc // protected by a.mu; cancels in-flight tick() Hub RPCs on drain/close
+	runWG           sync.WaitGroup                // tracks active pass goroutine started by start()
+	bootMu          sync.Mutex                    // protects startup one-shot goroutine tracking & cancellation
+	bootClosed      bool
+	bootCancel      context.CancelFunc
+	bootWG          sync.WaitGroup
+	schedWakeCh     chan struct{} // buffered(1) wakeup nudged on drain resume so schedule() ticks promptly
+	drain           drainController
+	shutdownWait    time.Duration // total Close() deadline; defaults to shutdownTotalWaitDefault in prod
+	shutdownRunWait time.Duration // active-run slice of Close() deadline; defaults to shutdownRunWaitDefault
 }
 
 type claimsLogHealthSnapshot struct {
@@ -283,7 +299,7 @@ const (
 	shutdownRunWaitDefault = 6 * time.Second
 )
 
-func newApp() *app { return &app{} }
+func newApp() *app { return &app{schedWakeCh: make(chan struct{}, 1)} }
 
 func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
 	cfg, err := parseAppConfig(in.InitializeParams.Config)
@@ -435,11 +451,19 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 			a.startStateSplitMigration(ctx, st, dir)
 		}
 		a.scheduleWirePlacesRefresh("startup", false)
-		go a.applyMarks(context.WithoutCancel(ctx)) // marks a pass's run left queued when the process stopped
-		a.scheduleLiveDeltaDrain()                  // replay any un-drained live-delta.jsonl left by a prior crash
-		go a.applyReruns()                          // rerun requests a pass's run left queued when the process stopped
-		go a.recover(ctx)
-		go a.migrate(ctx)
+		bootCtx, bootCancel := context.WithCancel(ctx)
+		a.bootMu.Lock()
+		if !a.bootClosed {
+			a.bootCancel = bootCancel
+		} else {
+			bootCancel()
+		}
+		a.bootMu.Unlock()
+		a.launchBootWorker(func() { a.applyMarks(context.WithoutCancel(ctx)) }) // marks a pass's run left queued when the process stopped
+		a.scheduleLiveDeltaDrain()                                              // replay any un-drained live-delta.jsonl left by a prior crash
+		a.launchBootWorker(func() { a.applyReruns() })                          // rerun requests a pass's run left queued when the process stopped
+		a.launchBootWorker(func() { a.recover(bootCtx) })
+		a.launchBootWorker(func() { a.migrate(bootCtx) })
 		if !a.member {
 			go a.schedule(ctx)
 			a.startRulebookJobWorker(ctx)
@@ -451,6 +475,25 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 	}()
 	// The connector the manifest declares (the rerun tools, tools.go), said back to the hub as the program's own.
 	return map[string]any{"connectors": manifestConnectors()}, nil
+}
+
+func (a *app) launchBootWorker(fn func()) {
+	if a == nil || fn == nil {
+		return
+	}
+	a.bootMu.Lock()
+	if a.bootClosed || a.isDraining() {
+		a.bootMu.Unlock()
+		return
+	}
+	a.bootWG.Add(1)
+	a.drain.activeBoot.Add(1)
+	a.bootMu.Unlock()
+	go func() {
+		defer a.drain.activeBoot.Add(-1)
+		defer a.bootWG.Done()
+		fn()
+	}()
 }
 
 func (a *app) isClosed() bool {
@@ -525,18 +568,50 @@ func (a *app) Close() {
 
 		a.mu.Lock()
 		a.runClosed = true
+		a.closing.Store(true)
 		cancelRun := a.runCancel
 		a.runCancel = nil
+		var tickCancels []context.CancelFunc
+		for k, fn := range a.tickCancels {
+			if fn != nil {
+				tickCancels = append(tickCancels, fn)
+			}
+			delete(a.tickCancels, k)
+		}
 		a.mu.Unlock()
+
+		a.drain.mu.Lock()
+		a.drain.closed = true
+		a.drain.epoch.Add(1)
+		a.drain.mu.Unlock()
+
 		if cancelRun != nil {
 			cancelRun()
 		}
+		for _, fn := range tickCancels {
+			fn()
+		}
 		a.cancelFast()
-		// Stop new scheduled history rounds before waiting for the already-running one.
+
+		a.bootMu.Lock()
+		a.bootClosed = true
+		cancelBoot := a.bootCancel
+		a.bootCancel = nil
+		a.bootMu.Unlock()
+		if cancelBoot != nil {
+			cancelBoot()
+		}
+
+		// Stop new scheduled history rounds and cancel any active round before waiting.
 		// histWG.Add and this flag are serialized by histMu, so Wait cannot race an Add.
 		a.histMu.Lock()
 		a.histClosed = true
+		cancelHist := a.histCancel
+		a.histCancel = nil
 		a.histMu.Unlock()
+		if cancelHist != nil {
+			cancelHist()
+		}
 
 		a.pubMu.Lock()
 		a.pubClosed = true
@@ -580,6 +655,10 @@ func (a *app) Close() {
 			close(a.deltaCloseCh)
 			a.deltaCloseCh = nil
 		}
+		if a.deltaPauseCh != nil {
+			close(a.deltaPauseCh)
+			a.deltaPauseCh = nil
+		}
 		a.deltaDrainMu.Unlock()
 
 		a.beginCloseWirePlaces()
@@ -613,8 +692,10 @@ func (a *app) Close() {
 			a.idleReclaimWG.Wait()
 			a.rbJobsWG.Wait()
 			a.deltaDrainWG.Wait()
+			a.bootWG.Wait()
 			a.waitWirePlacesSaveBarrier()
 			a.waitWirePlaces()
+			a.drain.flushWG.Wait()
 		}, time.Until(deadline)) {
 			log.Printf("enkeep-memory: shutdown timed out waiting for background workers within %s total deadline; skipping store close", totalWait)
 			return
@@ -682,6 +763,10 @@ func (a *app) cancelStateSplitMigration() {
 		return
 	}
 	a.splitMigMu.Lock()
+	if !a.isDraining() && !a.closing.Load() {
+		a.splitMigMu.Unlock()
+		return
+	}
 	cancel := a.splitMigCancel
 	a.splitMigCancel = nil
 	a.splitMigMu.Unlock()
@@ -694,7 +779,7 @@ func (a *app) startStateSplitMigration(ctx context.Context, st *store.Store, dir
 	migCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	a.splitMigMu.Lock()
-	if a.splitMigClosed {
+	if a.splitMigClosed || a.isDraining() {
 		a.splitMigMu.Unlock()
 		cancel()
 		close(done)
@@ -756,11 +841,11 @@ func (a *app) cancelIdleReclaim() {
 // reclaimOrScheduleIdle attempts an immediate memguard.Reclaim; if skipped by cooldown, it arms a single
 // one-shot timer (default 30s) that runs memguard.Reclaim("idle") once without spinning or repeating.
 func (a *app) reclaimOrScheduleIdle(phase string) {
-	if a == nil || a.isClosed() {
+	if a == nil || a.isClosed() || a.isDraining() {
 		return
 	}
 	a.idleReclaimMu.Lock()
-	if a.idleReclaimClosed {
+	if a.idleReclaimClosed || a.isDraining() {
 		a.idleReclaimMu.Unlock()
 		return
 	}
@@ -782,7 +867,7 @@ func (a *app) reclaimOrScheduleIdle(phase string) {
 		return
 	}
 	a.idleReclaimMu.Lock()
-	if a.idleReclaimClosed || a.isClosed() {
+	if a.idleReclaimClosed || a.isClosed() || a.isDraining() {
 		a.idleReclaimMu.Unlock()
 		return
 	}
@@ -796,7 +881,7 @@ func (a *app) reclaimOrScheduleIdle(phase string) {
 func (a *app) runIdleReclaim() {
 	a.idleReclaimMu.Lock()
 	a.idleReclaimTimer = nil
-	if a.idleReclaimClosed || a.isClosed() {
+	if a.idleReclaimClosed || a.isClosed() || a.isDraining() {
 		a.idleReclaimMu.Unlock()
 		return
 	}
@@ -805,7 +890,9 @@ func (a *app) runIdleReclaim() {
 		fn = memguard.Reclaim
 	}
 	a.idleReclaimWG.Add(1)
+	a.drain.activeReclaim.Add(1)
 	a.idleReclaimMu.Unlock()
+	defer a.drain.activeReclaim.Add(-1)
 	defer a.idleReclaimWG.Done()
 
 	if a.runningNow() != "" {
@@ -850,6 +937,7 @@ func (a *app) schedule(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-a.schedWakeCh:
 		}
 	}
 }
@@ -906,7 +994,7 @@ func (a *app) scheduleFast(ctx context.Context, delay time.Duration) {
 	}
 	fctx, cancel := context.WithCancel(ctx)
 	a.mu.Lock()
-	if a.runClosed || a.draining || a.fastScheduled || a.fastRunning {
+	if a.runClosed || a.draining || a.isDraining() || a.fastScheduled || a.fastRunning {
 		a.mu.Unlock()
 		cancel()
 		return
@@ -914,9 +1002,11 @@ func (a *app) scheduleFast(ctx context.Context, delay time.Duration) {
 	a.fastScheduled = true
 	a.fastCancel = cancel
 	a.fastWG.Add(1)
+	a.drain.activeFast.Add(1)
 	a.mu.Unlock()
 
 	go func() {
+		defer a.drain.activeFast.Add(-1)
 		defer a.fastWG.Done()
 		defer cancel()
 		defer func() {
@@ -953,6 +1043,10 @@ func (a *app) cancelFast() {
 		return
 	}
 	a.mu.Lock()
+	if !a.isDraining() && !a.closing.Load() {
+		a.mu.Unlock()
+		return
+	}
 	cancel := a.fastCancel
 	a.mu.Unlock()
 	if cancel != nil {
@@ -1235,32 +1329,21 @@ func (a *app) committedDailyCheckpointDays() []string {
 	return curate.CommittedDailyCheckpointDays(a.c.St.Dir)
 }
 
-// DrainBackground is the graceful drain a cutover asks for (the reserved extension.drain event): no new pass starts,
-// the running one is cancelled, and it returns once that pass has written its checkpoint and stopped, or when ctx
-// ends first. A daily pass stops in about dailyDrainBudget; its next start resumes from the checkpoint.
+// DrainBackground is the graceful drain helper shared by tests and legacy callers: no new
+// background pass starts, active long-running passes are cancelled, and it waits until all
+// managed workers and in-flight disk critical sections settle, or until ctx ends first.
 func (a *app) DrainBackground(ctx context.Context) (bool, error) {
 	if a == nil {
 		return true, nil
 	}
-	a.mu.Lock()
-	a.draining = true
-	cancel := a.runCancel
-	a.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	waitCh := a.beginDrain("drain_background")
+	if waitCh == nil {
+		snap := a.drainStatusSnapshot()
+		return snap.SafeToCutover, nil
 	}
-	a.cancelFast()
-	a.cancelStateSplitMigration()
-	done := make(chan struct{})
-	go func() {
-		a.runWG.Wait()
-		a.fastWG.Wait()
-		a.splitMigWG.Wait()
-		close(done)
-	}()
 	select {
-	case <-done:
-		return true, nil
+	case <-waitCh:
+		return a.drainStatusSnapshot().SafeToCutover, nil
 	case <-ctx.Done():
 		return false, ctx.Err()
 	}
@@ -1268,9 +1351,10 @@ func (a *app) DrainBackground(ctx context.Context) (bool, error) {
 
 // resumeBackground lets passes start again after DrainBackground (a cutover that did not happen).
 func (a *app) resumeBackground() {
-	a.mu.Lock()
-	a.draining = false
-	a.mu.Unlock()
+	if a == nil {
+		return
+	}
+	_, _ = a.handleDrainResume()
 }
 
 func (a *app) weeklyCheckpoint() *curate.WeeklyCheckpoint {
@@ -1311,6 +1395,31 @@ func (a *app) tick(ctx context.Context) {
 	if c == nil || a.backgroundPaused() {
 		return
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	a.mu.Lock()
+	if a.runClosed || a.draining || a.isDraining() || a.closing.Load() {
+		a.mu.Unlock()
+		return
+	}
+	tickCtx, tickCancel := context.WithCancel(ctx)
+	a.tickGen++
+	myTickGen := a.tickGen
+	if a.tickCancels == nil {
+		a.tickCancels = map[uint64]context.CancelFunc{}
+	}
+	a.tickCancels[myTickGen] = tickCancel
+	a.drain.activeTick.Add(1)
+	a.mu.Unlock()
+	defer func() {
+		tickCancel()
+		a.mu.Lock()
+		delete(a.tickCancels, myTickGen)
+		a.mu.Unlock()
+		a.drain.activeTick.Add(-1)
+	}()
+
 	nowFn := c.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -1322,6 +1431,9 @@ func (a *app) tick(ctx context.Context) {
 	if _, wait := a.modelWaitNonBlocking(nowFn()); wait {
 		return
 	}
+	if a.isDraining() || a.closing.Load() || tickCtx.Err() != nil {
+		return
+	}
 	a.mu.Lock()
 	firstTick := !a.firstTickDone
 	if firstTick {
@@ -1329,13 +1441,16 @@ func (a *app) tick(ctx context.Context) {
 	}
 	draining := a.draining
 	a.mu.Unlock()
+	if draining || a.isDraining() || a.closing.Load() || tickCtx.Err() != nil {
+		return
+	}
 	startupYield := firstTick && a.startupDailyShouldYield(now, yesterday)
 	a.retryAfterPause()
 	// Fast-Path runs lock-free via LiveDelta / fast-seen.json and MUST NOT be blocked by Daily/Weekly/Backfill.
 	if every := time.Duration(c.Config().FastMinutes) * time.Minute; every > 0 {
 		a.mu.Lock()
 		due := false
-		if !draining && !a.draining && !a.runClosed {
+		if !draining && !a.draining && !a.isDraining() && !a.runClosed {
 			due = nowFn().Sub(a.lastFast) >= every
 			if due {
 				a.lastFast = nowFn()
@@ -1358,10 +1473,19 @@ func (a *app) tick(ctx context.Context) {
 	if a.runningNow() != "" {
 		return
 	}
-	a.releaseProfiles(ctx)
+	if a.isDraining() || a.closing.Load() || tickCtx.Err() != nil {
+		return
+	}
+	a.releaseProfiles(tickCtx)
+	if a.isDraining() || a.closing.Load() || tickCtx.Err() != nil {
+		return
+	}
 	// The first-run replay of the history (4.1) goes first, a day at a time, oldest first; a day that failed is
 	// tried again on the next start.
 	c.TryStartBackfill(now.Format("2006-01-02"))
+	if a.isDraining() || a.closing.Load() || tickCtx.Err() != nil {
+		return
+	}
 	if next := a.backfillNext(); next != "" && !a.attempted("backfill@"+next) {
 		a.startPass(ctx, "backfill", next)
 		return
@@ -1406,13 +1530,22 @@ func (a *app) tick(ctx context.Context) {
 			return
 		}
 	}
+	if a.isDraining() || a.closing.Load() || tickCtx.Err() != nil {
+		return
+	}
 	// The weekly report to the user, once the week's pass has run (weekly_report.go): not held back by reruns either.
-	if err := a.weeklyTick(ctx, time.Now()); err != nil {
+	if err := a.weeklyTick(tickCtx, time.Now()); err != nil {
 		log.Printf("enkeep-memory: weekly report: %v", err)
+	}
+	if a.isDraining() || a.closing.Load() || tickCtx.Err() != nil {
+		return
 	}
 	// Merge any enkeep_rerun requests persisted while a previous pass held the lock before choosing the next day
 	// (so force-queued days jump ahead before the next normal day starts).
 	a.applyReruns()
+	if a.isDraining() || a.closing.Load() || tickCtx.Err() != nil {
+		return
+	}
 	// rerun_range: only completed local days are rerun, one at a time with the current daily prompt. An early daily
 	// must not suppress the formal pass after the day ends. Each day runs only once per prompt.
 	// The days asked for by the enkeep_rerun tool (State.RerunQueue) run the same way.
@@ -1452,6 +1585,9 @@ func (a *app) tick(ctx context.Context) {
 		return
 	}
 	if len(days) > 0 && a.reran(days[len(days)-1]) && a.synthAfterDaily(days[len(days)-1]) {
+		if a.isDraining() || a.closing.Load() || tickCtx.Err() != nil {
+			return
+		}
 		a.pruneRerunQueue()
 	}
 }
@@ -1460,6 +1596,9 @@ func (a *app) tick(ctx context.Context) {
 // digested and filed (the synth after the last one ran). Their markers in State.Reruns stay, so asking for them
 // again still skips them; enkeep_rerun_status then lists only rerun_range's days and what is still waiting.
 func (a *app) pruneRerunQueue() {
+	if a.isDraining() || a.closing.Load() {
+		return
+	}
 	if a.c.DailyInFlight() {
 		return // pruned on a later tick, once the daily pass committed
 	}
@@ -1476,15 +1615,18 @@ func (a *app) pruneRerunQueue() {
 		return
 	}
 	a.c.St.Lock()
-	if a.c.DailyInFlight() {
+	if a.c.DailyInFlight() || a.isDraining() || a.closing.Load() {
 		a.c.St.Unlock()
-		return // a daily pass began meanwhile: pruned on a later tick
+		return // a daily pass or drain began meanwhile: pruned on a later tick
 	}
 	a.c.St.S.RerunQueue = slices.DeleteFunc(a.c.St.S.RerunQueue, func(d string) bool { return slices.Contains(done, d) })
 	if err := a.c.St.Save(); err != nil {
 		log.Printf("enkeep-memory: rerun queue: %v", err)
 	}
 	a.c.St.Unlock()
+	if a.isDraining() || a.closing.Load() {
+		return
+	}
 	// Days were read again: every entry's status is settled again as of today, counting only the days really
 	// read (resettle after the reruns, not only at the end of the batch, so the long
 	// backfill never leaves entries dormant on days still waiting); what enkeep_resettle applies. Idempotent.
@@ -1819,14 +1961,18 @@ func (a *app) start(ctx context.Context, kind, period string) bool {
 		return false
 	}
 	a.mu.Lock()
-	if a.runClosed || a.draining || a.running != "" {
+	if a.runClosed || a.draining || a.isDraining() || a.running != "" {
 		a.mu.Unlock()
 		return false
 	}
 	runCtx, runCancel := context.WithCancel(ctx)
+	a.runGen++
+	myGen := a.runGen
 	a.running = kind + " " + period
 	a.runCancel = runCancel
 	a.runWG.Add(1)
+	a.drain.activeRunKind.Store(int32(drainRunKindFrom(kind)))
+	a.drain.activeRun.Add(1)
 	if kind == "daily" {
 		a.tried = append(a.tried, period)
 	}
@@ -1860,11 +2006,17 @@ func (a *app) start(ctx context.Context, kind, period string) bool {
 		kindOverview: overview.Prompt, kindOverviewMonth: overview.Prompt, kindBacktest: overview.Prompt, kindAudit: overview.Prompt}[kind]
 	log.Printf("enkeep-memory: %s %s starts (prompt=%s ruleset=%s)", kind, period, prompt, schema.Ruleset)
 	go func() {
-		defer a.runWG.Done()
+		defer func() {
+			a.drain.activeRun.Add(-1)
+			a.runWG.Done()
+		}()
 		defer func() {
 			runCancel()
 			a.mu.Lock()
-			a.runCancel = nil
+			if a.runGen == myGen {
+				a.runCancel = nil
+				a.drain.activeRunKind.Store(int32(drainRunNone))
+			}
 			a.mu.Unlock()
 		}()
 		var err error
@@ -2061,21 +2213,23 @@ func (a *app) markShown(ids []string) {
 	for _, id := range queued {
 		a.pendingShown[id] = struct{}{}
 	}
-	if a.running != "" || a.flushingShown {
+	if a.running != "" || a.flushingShown || a.isDraining() || a.runClosed {
 		a.mu.Unlock()
 		return
 	}
 	a.flushingShown = true
 	a.shownWG.Add(1)
+	a.drain.activeShown.Add(1)
 	a.mu.Unlock()
 	go a.flushPendingShown()
 }
 
 func (a *app) flushPendingShown() {
+	defer a.drain.activeShown.Add(-1)
 	defer a.shownWG.Done()
 	for {
 		a.mu.Lock()
-		if len(a.pendingShown) == 0 || a.running != "" {
+		if len(a.pendingShown) == 0 || a.running != "" || a.isDraining() || a.runClosed {
 			a.flushingShown = false
 			a.mu.Unlock()
 			return
@@ -2178,12 +2332,13 @@ func (a *app) markRecordingDirty(id, reason string) {
 	for k, v := range dirty {
 		a.pendingDirtyRecordings[k] = v
 	}
-	if a.running != "" || a.flushingDirty {
+	if a.running != "" || a.flushingDirty || a.isDraining() || a.runClosed {
 		a.mu.Unlock()
 		return
 	}
 	a.flushingDirty = true
 	a.dirtyWG.Add(1)
+	a.drain.activeDirty.Add(1)
 	a.mu.Unlock()
 	go a.flushPendingDirtyRecordings()
 }
@@ -2244,10 +2399,11 @@ func (a *app) deferDirtyRecordings(dirty map[string]string) {
 }
 
 func (a *app) flushPendingDirtyRecordings() {
+	defer a.drain.activeDirty.Add(-1)
 	defer a.dirtyWG.Done()
 	for {
 		a.mu.Lock()
-		if len(a.pendingDirtyRecordings) == 0 || a.running != "" {
+		if len(a.pendingDirtyRecordings) == 0 || a.running != "" || a.isDraining() || a.runClosed {
 			a.flushingDirty = false
 			a.mu.Unlock()
 			return
@@ -2260,6 +2416,37 @@ func (a *app) flushPendingDirtyRecordings() {
 			a.mu.Unlock()
 			return
 		}
+	}
+}
+
+// resumePendingShownAndDirtyAfterDrain restarts deferred shown-proposal and dirty-recording
+// flush workers after a drain resume if items were queued while draining.
+func (a *app) resumePendingShownAndDirtyAfterDrain() {
+	if a == nil || a.readOnly || a.c == nil || a.c.St == nil || a.closing.Load() {
+		return
+	}
+	var startShown, startDirty bool
+	a.mu.Lock()
+	if !a.runClosed && !a.isDraining() && a.running == "" {
+		if len(a.pendingShown) > 0 && !a.flushingShown {
+			a.flushingShown = true
+			a.shownWG.Add(1)
+			a.drain.activeShown.Add(1)
+			startShown = true
+		}
+		if len(a.pendingDirtyRecordings) > 0 && !a.flushingDirty {
+			a.flushingDirty = true
+			a.dirtyWG.Add(1)
+			a.drain.activeDirty.Add(1)
+			startDirty = true
+		}
+	}
+	a.mu.Unlock()
+	if startShown {
+		go a.flushPendingShown()
+	}
+	if startDirty {
+		go a.flushPendingDirtyRecordings()
 	}
 }
 
@@ -2279,33 +2466,53 @@ func (a *app) badge() {
 func (a *app) event(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	switch method {
 	case "extension.drain":
-		// Reserved for a cutover that drains before stopping the process: the running pass writes its checkpoint and
-		// stops; {"resume":true} lets passes start again. SIGTERM takes the same path through Close.
+		// Deprecated compatibility delegate for legacy callers that still invoke event("extension.drain").
+		// New hosts call the top-level "drain" RPC routed to Program.Drain (handleDrain).
+		// Compatibility boundaries: timeout_ms > 2000 is capped at the bounded 2s initial wait window
+		// (matching Program.Drain's non-blocking poll contract), and timeout_ms < 0 returns invalid_params.
+		log.Printf("enkeep-memory: deprecated event extension.drain invoked; delegating to top-level drain controller")
 		var p struct {
-			Resume    bool `json:"resume"`
-			TimeoutMS int  `json:"timeout_ms"`
+			Resume    bool   `json:"resume"`
+			TimeoutMS int    `json:"timeout_ms"`
+			Reason    string `json:"reason"`
 		}
 		if len(params) > 0 {
 			_ = json.Unmarshal(params, &p)
 		}
 		if p.Resume {
-			a.resumeBackground()
-			return map[string]any{"drained": false, "resumed": true}, nil
+			res, err := a.handleDrain(ctx, wire.DrainParams{Action: wire.DrainActionResume, Reason: p.Reason})
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{
+				"drained":         res.Drained,
+				"resumed":         res.Resumed,
+				"safe_to_cutover": res.SafeToCutover,
+				"detail":          res.Detail,
+			}, nil
 		}
-		wait := 2 * time.Second
-		if p.TimeoutMS > 0 && p.TimeoutMS < 60000 {
-			wait = time.Duration(p.TimeoutMS) * time.Millisecond
+		reason := p.Reason
+		if reason == "" {
+			reason = "legacy_event"
 		}
-		dctx, cancel := context.WithTimeout(ctx, wait)
-		defer cancel()
-		drained, _ := a.DrainBackground(dctx)
-		out := map[string]any{"drained": drained}
-		if a.c != nil && a.c.St != nil && a.c.St.Dir != "" {
-			probe := curate.ReadDailyProbe(a.c.St.Dir)
-			out["safe_to_cutover"], out["estimated_drain_ms"] = probe.SafeToCutover, probe.EstimatedDrainMS
+		res, err := a.handleDrain(ctx, wire.DrainParams{
+			Action:    wire.DrainActionDrain,
+			TimeoutMS: p.TimeoutMS,
+			Reason:    reason,
+		})
+		if err != nil {
+			return nil, err
 		}
-		return out, nil
+		return map[string]any{
+			"drained":            res.Drained,
+			"safe_to_cutover":    res.SafeToCutover,
+			"committing":         res.Committing,
+			"estimated_drain_ms": res.EstimatedDrainMS,
+			"detail":             res.Detail,
+		}, nil
 	case "kb.forgotten":
+		doneWrite := a.beginWrite()
+		defer doneWrite()
 		var e wire.KBForgottenEvent
 		if err := json.Unmarshal(params, &e); err != nil {
 			return nil, err
@@ -2313,6 +2520,8 @@ func (a *app) event(ctx context.Context, method string, params json.RawMessage) 
 		a.enqueueForget(e.Source)
 		return nil, nil
 	case "config.changed", "extension.config.changed":
+		doneWrite := a.beginWrite()
+		defer doneWrite()
 		var env struct {
 			Config json.RawMessage `json:"config"`
 		}
@@ -2324,6 +2533,8 @@ func (a *app) event(ctx context.Context, method string, params json.RawMessage) 
 		}
 		return nil, nil
 	case "kb.changed":
+		doneWrite := a.beginWrite()
+		defer doneWrite()
 		a.mu.Lock()
 		a.changed++
 		a.mu.Unlock()
@@ -2357,6 +2568,8 @@ func (a *app) event(ctx context.Context, method string, params json.RawMessage) 
 			a.noteHistoryDirty(e.KBChangedEvent, e.Source)
 		}
 	case hubapi.LedgerChanged:
+		doneWrite := a.beginWrite()
+		defer doneWrite()
 		// An owner's "wrong" mark or managed rulebook update on a ledger entry: forget cached ledger reads and
 		// immediately invalidate the in-memory rulebook short cache so subsequent reads reflect the Hub SSOT.
 		if a.c != nil {
@@ -2442,6 +2655,10 @@ func (a *app) enqueueForget(source string) {
 		a.pendingForget = map[string]struct{}{}
 	}
 	a.pendingForget[source] = struct{}{}
+	if a.isDraining() || a.closing.Load() {
+		a.forgetMu.Unlock()
+		return
+	}
 	delay := a.forgetDebounce
 	if delay <= 0 {
 		delay = kbForgottenDebounceDefault
@@ -2455,8 +2672,8 @@ func (a *app) enqueueForget(source string) {
 
 func (a *app) flushForgottenSources() {
 	a.forgetMu.Lock()
-	if a.flushingForget {
-		// Active flusher will pick up remaining sources once its pass finishes.
+	if a.flushingForget || a.isDraining() || a.closing.Load() {
+		// Active flusher will pick up remaining sources once its pass finishes, or drain will defer until resume.
 		a.forgetTimer = nil
 		a.forgetMu.Unlock()
 		return
@@ -2464,11 +2681,13 @@ func (a *app) flushForgottenSources() {
 	a.flushingForget = true
 	a.forgetTimer = nil
 	a.forgetWG.Add(1)
+	a.drain.activeForget.Add(1)
 	a.forgetMu.Unlock()
+	defer a.drain.activeForget.Add(-1)
 	defer a.forgetWG.Done()
 	for {
 		a.forgetMu.Lock()
-		if len(a.pendingForget) == 0 || a.forgetTimer != nil {
+		if len(a.pendingForget) == 0 || a.forgetTimer != nil || a.isDraining() || a.closing.Load() {
 			a.flushingForget = false
 			a.forgetMu.Unlock()
 			return
@@ -2529,13 +2748,19 @@ func (a *app) migrate(ctx context.Context) {
 // releaseProfiles asks the hub whether it takes person profiles (at most once a day, only while a card waits;
 // curate.TryCheckProfileCapability writes nothing to anyone) and lets the waiting cards through when it does.
 func (a *app) releaseProfiles(ctx context.Context) {
+	if a.isDraining() || a.closing.Load() || ctx.Err() != nil {
+		return
+	}
 	a.c.TryCheckProfileCapability(ctx)
+	if a.isDraining() || a.closing.Load() || ctx.Err() != nil {
+		return
+	}
 	if a.c.DailyInFlight() || !a.c.St.TryLock() {
 		return // a run holds the state: the next tick
 	}
 	defer a.c.St.Unlock()
-	if a.c.DailyInFlight() {
-		return // a daily pass's transaction keeps the state off the disk: the next tick
+	if a.c.DailyInFlight() || a.isDraining() || a.closing.Load() || ctx.Err() != nil {
+		return // a daily pass or drain began meanwhile: the next tick
 	}
 	if a.c.ReleaseProfiles() > 0 {
 		if err := a.c.St.Save(); err != nil {
