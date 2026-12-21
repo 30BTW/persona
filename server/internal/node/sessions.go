@@ -968,13 +968,18 @@ func (n *Node) decorateIn(s *proto.Session, pass *codexListPass) {
 		classifyTaskTurnFailure(s)
 	}
 	ps := s.PendingSwitchValue()
-	if hasState {
+	flight := s.Starting && ps != nil // a switch under way (switch_share.go listed): its own, as old as it is, until it ends
+	if hasState && !flight {
 		ps = st.PendingSwitch
 	}
+	late := n.switches().lateOf(s.SessionID) // its thread looked for still: under way, as old as it is, until the look ends
 	if ps == nil {
 		ps = n.unrecordedSwitch(s.SessionID)
 	}
-	if ps != nil && time.Since(ps.At) > switchMaxAge {
+	if late != nil && (ps == nil || ps.Agent == "") {
+		ps = late // a launcher of its engine picked meanwhile does not hide it
+	}
+	if ps != nil && !flight && late == nil && !n.switches().busy(s.SessionID) && time.Since(ps.At) > switchMaxAge {
 		ps = nil // dropped by the next message that would carry it out: not shown as waiting meanwhile
 	}
 	var model *proto.QueuedModel
