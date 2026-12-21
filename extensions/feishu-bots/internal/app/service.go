@@ -61,9 +61,12 @@ func (a hubSecretAdapter) Get(ctx context.Context, key string) (bool, string, er
 	return res.Exists, res.Value, nil
 }
 
-func (a hubSecretAdapter) PutIfAbsent(ctx context.Context, key, value string) error {
-	_, err := a.secrets.PutIfAbsent(ctx, key, value)
-	return err
+func (a hubSecretAdapter) PutIfAbsent(ctx context.Context, key, value string) (bool, error) {
+	res, err := a.secrets.PutIfAbsent(ctx, key, value)
+	if err != nil {
+		return false, err
+	}
+	return res.Created, nil
 }
 
 type botRunner struct {
@@ -186,7 +189,7 @@ func (s *Service) syncAllRunners() {
 	bots := s.store.ListBots()
 	want := map[string]store.BotConfig{}
 	for _, b := range bots {
-		if b.Enabled && b.AppID != "" && b.AppSecret != "" {
+		if b.Enabled && b.AppID != "" && b.AppSecret != "" && !store.IsSealed(b.AppSecret) && s.store.BotSecretError(b.ID) == "" {
 			want[b.ID] = b
 		}
 	}
@@ -249,7 +252,10 @@ func (s *Service) clientFor(bot store.BotConfig) *feishu.Client {
 	if r := s.currentRunner(bot.ID); r != nil {
 		return r.client
 	}
-	if bot.AppID == "" || bot.AppSecret == "" {
+	if bot.AppID == "" || bot.AppSecret == "" || store.IsSealed(bot.AppSecret) {
+		return nil
+	}
+	if s.store != nil && s.store.BotSecretError(bot.ID) != "" {
 		return nil
 	}
 	return feishu.NewClient(bot.AppID, bot.AppSecret, bot.Domain)

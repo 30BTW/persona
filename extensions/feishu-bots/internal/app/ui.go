@@ -83,13 +83,21 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 			return &wire.ActionResult{Toast: "未找到机器人"}, nil
 		}
 		cfg.Enabled = !cfg.Enabled
-		_, _ = s.store.UpsertBot(cfg)
+		if _, err := s.store.UpsertBot(cfg); err != nil {
+			return &wire.ActionResult{Toast: "切换失败：" + err.Error()}, nil
+		}
 		s.syncAllRunners()
 		return &wire.ActionResult{View: s.buildView()}, nil
 
 	case "delete_bot":
 		botID := strings.TrimSpace(r.Values["bot_id"])
-		_, _ = s.store.DeleteBot(botID)
+		deleted, err := s.store.DeleteBot(botID)
+		if err != nil {
+			return &wire.ActionResult{Toast: "删除失败：" + err.Error()}, nil
+		}
+		if !deleted {
+			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView()}, nil
+		}
 		s.syncAllRunners()
 		return &wire.ActionResult{Toast: "已删除机器人 " + botID, View: s.buildView()}, nil
 
@@ -114,7 +122,13 @@ func (s *Service) buildView() *wire.View {
 	for _, b := range bots {
 		statusText := "已停用"
 		tone := "neutral"
-		if b.Enabled {
+		if secErr := s.store.BotSecretError(b.ID); secErr != "" {
+			statusText = "密钥错误"
+			tone = "negative"
+		} else if store.IsSealed(b.AppSecret) || store.IsSealed(b.Meeting.CalendarUserToken) {
+			statusText = "凭据已锁定"
+			tone = "negative"
+		} else if b.Enabled {
 			statusText = "连接中"
 			tone = "warning"
 			if r := s.currentRunner(b.ID); r != nil {

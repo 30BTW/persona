@@ -217,7 +217,11 @@ func (s *Service) toolList(args json.RawMessage) (wire.MCPToolCallResult, error)
 		}
 		hasSecret := b.AppSecret != ""
 		row := botRow{BotConfig: b.Redacted(), HasSecret: hasSecret}
-		if r := s.currentRunner(b.ID); r != nil {
+		if secErr := s.store.BotSecretError(b.ID); secErr != "" {
+			row.LastError = "credentials locked: " + secErr
+		} else if store.IsSealed(b.AppSecret) || store.IsSealed(b.Meeting.CalendarUserToken) {
+			row.LastError = "credentials locked: bot_secrets_key unavailable"
+		} else if r := s.currentRunner(b.ID); r != nil {
 			st := r.conn.State()
 			row.Connected = st.Connected
 			row.LastError = st.Error
