@@ -464,7 +464,7 @@ func (h larkHost) StartAgent(ctx context.Context, machine string, params map[str
 // startChatAgent starts the coding agent the owner asked for on the Lark bot's /start card.
 func (s *Service) startChatAgent(ctx context.Context, machine string, params map[string]any) (proto.Session, error) {
 	str := func(k string) string { v, _ := params[k].(string); return strings.TrimSpace(v) }
-	resolved, _, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
+	resolved, _, err := s.models().ResolveLaunch(models.WithPersonStart(ctx), models.LaunchResolveReq{
 		Draft: assistantwire.LaunchDraftInput{
 			Machine: machine, Workdir: str("cwd"), Host: str("host"), Preset: str("tier"),
 			Runtime: str("runtime"), Channel: str("channel"), Launcher: str("launcher"),

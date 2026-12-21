@@ -336,7 +336,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 		}
 		out.DefaultCodingAgent = s.models().DefaultCodingAgentSummary(ctx)
 	}
-	out.Quota = livesnapshot.Quota(usage, usageKnown, out.Now, out.Now.Location()) // the model allowance line (#34143)
+	out.Quota = livesnapshot.Quota(usage, usageKnown, out.Now, out.Now.Location(), s.logicalHistory().PhysicalDevices()) // the model allowance line and coarse guardrails (#34143)
 	if background {
 		out = livesnapshot.Background(out)
 	} else if !main && scope == "" && self != "" && (cfg.Main != "" || s.runsScheduledTask(ctx, self)) {

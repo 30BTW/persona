@@ -53,9 +53,12 @@ type TierFacts struct {
 	// ExcludeFamilies are model families (CandidateFamily) this start must not run on: a review names the family
 	// that did the work, so another one reads it. A candidate of such a family is passed over; when no other
 	// candidate can start, the pick waits for one or is refused, and never falls back to an excluded family.
-	ExcludeFamilies                  []string
-	TaskDispatch                     bool `json:"-"`
-	ScheduledChat                    bool `json:"-"`
+	ExcludeFamilies []string
+	TaskDispatch    bool `json:"-"`
+	ScheduledChat   bool `json:"-"`
+	// Manual marks a person-triggered scheduled run. It keeps ScheduledChat's catalog rules while classifying the
+	// work as interactive for soft guardrails.
+	Manual                           bool `json:"-"`
 	RequireTaskCatalog               bool `json:"-"`
 	legacyLaunch                     bool
 	effectiveDefault                 bool // unnamed launch with collaboration roles enabled
@@ -98,6 +101,14 @@ type TierPick struct {
 	shadowAuto []autoQuotaCandidate
 	// routing is quota routing's reading of the decision (ModelRoutingDetail.Routing); nil when it is off.
 	routing *tierRouting
+	// workload is the guardrail class derived for this start. snaps are the checked quota documents of the decision.
+	workload string
+	snaps    []quotaSnapshot
+	// guardrailBlocked marks the selected candidate's own soft or hard pause. Schedule callers use it to skip or
+	// hold work without counting a failure; it never changes launcher health.
+	guardrailBlocked bool
+	guardrailLevel   string
+	guardrailRetry   time.Time
 }
 
 // TierCandidateCheck is one candidate as the pick judged it (several candidates only).
@@ -119,6 +130,8 @@ type TierCandidateCheck struct {
 	// scope, source and whether it is the assistant's own): quota routing reads the candidate's usage accounts by it,
 	// as the earlier headroom does.
 	target proto.Launcher
+	// guardrailLevel is the source's normalized level when a guardrail applied to this candidate.
+	guardrailLevel string
 }
 
 // TierRankInput is what a ranker is given: the tier, the computer, and every candidate as judged, the usable ones
@@ -146,6 +159,8 @@ type TierRankInput struct {
 	shadowChecks []TierCandidateCheck
 	// preview: a view asks, not a dispatch, so nothing is recorded (no quality hold starts).
 	preview bool
+	// workload is the derived guardrail class; empty means interactive_main.
+	workload string
 }
 
 // tierRanker picks among the usable candidates: the index of one of them with its reason, or false to keep the
@@ -226,7 +241,8 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 	list := slices.Clone(configured)
 	pick := TierPick{Profile: p.ID, Active: active, Name: name, description: t.Description, Policy: t.Policy(),
 		Balanced: t.Balanced && t.Policy() == CandidatePolicyPace, Of: len(list), Reason: TierReasonOnly,
-		launchRejected: facts.launchRejected, quotaClass: t.QuotaClassFor(name), excludeFamilies: facts.ExcludeFamilies}
+		launchRejected: facts.launchRejected, quotaClass: t.QuotaClassFor(name), excludeFamilies: facts.ExcludeFamilies,
+		workload: guardrailWorkload(ctx, facts)}
 	if !rolesEnabled && facts.Launcher != "" && facts.Launcher != list[0].Launcher {
 		pick.Candidate, pick.Bypass = -1, true
 		return pick, nil
@@ -261,11 +277,12 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 		}
 	}
 	avail := s.dispatchAvailability(ctx, facts.Machine, facts.TaskDispatch)
+	pick.snaps = s.quotaSnapshots(avail.now)
 	if facts.Launcher == "" && facts.Model == "" && !explicitExecution && len(facts.launchRejected) == 0 {
 		// An execution tier may draw on healthy unlimited pools next to its own candidates (quota_routing.go). With
 		// quota routing on they join this pick's list; in shadow mode they are only read, for a tier that is scored.
 		cfg := s.quotaRoutingConfig(ctx)
-		autos := s.autoQuotaCandidates(ctx, cfg, pick.quotaClass, pick.Policy, facts.Machine, list, avail.now)
+		autos := s.autoQuotaCandidates(ctx, cfg, pick.quotaClass, pick.Policy, facts.Machine, pick.workload, list, avail.now)
 		switch {
 		case cfg.Mode() != quotaroute.ModeOn:
 			if len(list) > 1 {
@@ -323,12 +340,34 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 		h := headroomView(snapshot)
 		pick.headroom = &h
 	}
-	pick.QuotaNote, pick.QuotaBlocked = pick.QuotaExplanation(s.host.Lang(ctx), avail.now)
+	if pick.Candidate >= 0 && pick.Candidate < len(list) {
+		c := list[pick.Candidate]
+		reading := s.guardrailFor(ctx, pick.snaps, facts.Machine, c.Launcher, c.Model, pick.workload, avail.now)
+		pick.guardrailLevel = reading.level
+		if reading.blocked() {
+			pick.guardrailBlocked, pick.guardrailRetry = true, guardrailRetryAt(avail.now)
+			if pick.Candidate < len(pick.Checks) {
+				markGuardrailBlocked(&pick.Checks[pick.Candidate], pick.guardrailRetry)
+			} else if len(pick.Checks) == 0 {
+				check := TierCandidateCheck{Index: pick.Candidate, Launcher: c.Launcher, Model: c.Model}
+				markGuardrailBlocked(&check, pick.guardrailRetry)
+				pick.Checks = append(pick.Checks, check)
+			}
+			pick.QuotaNote, pick.QuotaBlocked = quotaRefusal(s.host.Lang(ctx), avail.now, pick.guardrailRetry), true
+		}
+	}
+	if !pick.guardrailBlocked {
+		pick.QuotaNote, pick.QuotaBlocked = pick.QuotaExplanation(s.host.Lang(ctx), avail.now)
+	}
 	if pick.QuotaBlocked {
 		if pick.Args == nil {
 			pick.Args = map[string]any{}
 		}
-		pick.Args["recovers_at"] = pick.quotaRecovery(avail.now).UTC().Format(time.RFC3339)
+		recoversAt := pick.quotaRecovery(avail.now)
+		if pick.guardrailBlocked {
+			recoversAt = pick.guardrailRetry
+		}
+		pick.Args["recovers_at"] = recoversAt.UTC().Format(time.RFC3339)
 		if pick.AllCapacityCooldown(avail.now) {
 			pick.Args["capacity_queued"] = true
 		}
@@ -386,7 +425,7 @@ func (p *TierPick) matchesExecution(index int) bool {
 // judged unusable for this pick.
 func (s *Component) chooseTierCandidate(ctx context.Context, avail *launcherAvailability, pick *TierPick, list []TierCandidate, exclude int) bool {
 	machine := avail.machine
-	usable := -1
+	usable, paused := -1, -1
 	for i, c := range list {
 		check := TierCandidateCheck{Index: i, Launcher: c.Launcher, Model: c.Model}
 		if err := pick.launchRejected[i]; IsEffortRefusal(err) {
@@ -426,6 +465,18 @@ func (s *Component) chooseTierCandidate(ctx context.Context, avail *launcherAvai
 				check.Reason = i18n.T(s.host.Lang(ctx), "assistant-start.candidate_family_excluded",
 					i18n.Args{"candidate": i18n.Verbatim(cmp.Or(list[i].Model, list[i].Launcher)), "family": i18n.Verbatim(family)})
 			}
+			if !check.ModelRejected && !check.familyExcluded {
+				reading := s.guardrailFor(ctx, pick.snaps, machine, c.Launcher, list[i].Model, pick.workload, avail.now)
+				check.guardrailLevel = reading.level
+				if reading.blocked() {
+					if check.Available && paused < 0 && pick.auto[i] == "" {
+						paused = i
+					}
+					markGuardrailBlocked(&check, guardrailRetryAt(avail.now))
+					check.Reason = i18n.T(s.host.Lang(ctx), "assistant-start.model_quota_unavailable",
+						i18n.Args{"model": i18n.Verbatim(cmp.Or(list[i].Model, c.Launcher))})
+				}
+			}
 		}
 		pick.Checks = append(pick.Checks, check)
 		if check.Available && usable < 0 {
@@ -437,7 +488,9 @@ func (s *Component) chooseTierCandidate(ctx context.Context, avail *launcherAvai
 		// Never fall back to a model a non-empty catalog refused. If another candidate is only unhealthy, keep the
 		// existing first-candidate path so the start's own health detour says why; when every candidate is refused by
 		// a catalog, the caller turns this into the tier diagnostic.
-		pick.Candidate, pick.Reason = -1, TierReasonFirst
+		// Prefer a bounded quota wait for an otherwise usable candidate over an unhealthy launcher,
+		// regardless of their order. Schedulers must see the same pause as the tier picker.
+		pick.Candidate, pick.Reason = paused, TierReasonFirst
 		// A candidate passed over for its model family, or one added from an unlimited pool, is never the fallback:
 		// with no other candidate left the caller refuses the start, or waits for one that recovers.
 		excluded := false
@@ -458,7 +511,7 @@ func (s *Component) chooseTierCandidate(ctx context.Context, avail *launcherAvai
 	}
 	in := TierRankInput{Profile: pick.Profile, Active: pick.Active, Tier: pick.Name, Description: pick.description,
 		Machine: machine, Policy: pick.Policy, Balanced: pick.Balanced, Exclude: exclude, List: list, Checks: pick.Checks,
-		QuotaClass: pick.quotaClass, ExcludeFamilies: pick.excludeFamilies, auto: pick.auto}
+		QuotaClass: pick.quotaClass, ExcludeFamilies: pick.excludeFamilies, auto: pick.auto, workload: pick.workload}
 	if s.tierRank == nil || pick.Policy == CandidatePolicyOrdered {
 		for _, a := range pick.shadowAuto {
 			c := TierCandidate{Launcher: a.launcher}

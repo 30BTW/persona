@@ -142,6 +142,12 @@ func (s *Component) keepTierCandidate(ctx context.Context, p *ModelProfile, avai
 			list[i] = c
 		}
 	}
+	if len(list) > 1 {
+		reading := s.guardrailFor(ctx, pick.snaps, avail.machine, c.Launcher, c.Model, pick.workload, avail.now)
+		if reading.blocked() {
+			return false // re-pick among the other candidates instead of keeping a paused one
+		}
+	}
 	if len(pick.excludeFamilies) > 0 {
 		// A candidate of a model family this start must not run on is not kept, whatever it ran before: the usual
 		// choice passes it over.
