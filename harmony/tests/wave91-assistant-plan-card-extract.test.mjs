@@ -4,6 +4,7 @@ import test from 'node:test';
 
 const read = path => readFileSync(new URL(`../entry/src/main/ets/${path}.ets`, import.meta.url), 'utf8');
 const cards = read('components/AssistantCards');
+const tray = read('components/AssistantTrayPanel');
 const plan = read('components/AssistantPlanCard');
 
 function section(source, start, end) {
@@ -26,7 +27,7 @@ test('Wave 91: the feed and tray delegate Plan rendering without growing the she
   assert.match(cards, /@Builder renderPlan\([^)]*\)\s*\{\s*AssistantPlanCard\(\{/);
   assert.match(cards, /'kind'\) === 'plan'\) \{\s*if \(this\.detailOnly\) this\.renderPlan\(item, false, false\)\s*else this\.renderPlan\(item, true, false\)/);
   assert.match(cards, /summary: summary, actionsPinned: actionsPinned/);
-  assert.match(cards, /entry\.kind === 'plan'\) this\.renderPlan\(entry\.data, false, this\.pinnedTrayPlan\?\.id === entry\.id\)/);
+  assert.match(tray, /entry\.kind === 'plan'\) this\.renderPlan\(entry\.data, false, this\.pinnedTrayPlan\?\.id === entry\.id\)/);
   assert.doesNotMatch(cards, /@Builder (?:planCard|planSummary|plannedTask|editTask)\(|this\.feed\.startPlan\(/);
 });
 
@@ -45,17 +46,19 @@ test('Wave 91: each Plan hook has one owner, including Wave 82 confirmation, und
   ];
   for (const hook of [...cardHooks, ...hostHooks, 'action-tray.open-task.']) {
     const count = source => source.split(`.id('${hook}'`).length - 1;
+    assert.equal(count(tray), 0, `${hook} must not be duplicated by the panel`);
     assert.equal(count(plan), cardHooks.includes(hook) ? 1 : 0, `${hook} in AssistantPlanCard`);
     assert.equal(count(cards), hook === 'action-tray.open-task.' ? 2 : Number(hostHooks.includes(hook)), `${hook} in AssistantCards`);
   }
-  for (const builder of ['trayOpenTaskButton', 'trayTodoExpanded']) {
+  for (const builder of ['trayOpenTaskButton', 'expandedTaskButtons']) {
     assert.match(section(cards, `@Builder ${builder}(`, '\n  }'), /\.id\('action-tray\.open-task\.' \+ entry\.id\)/);
   }
   for (const slot of ['detailButton', 'editButton', 'startButton', 'overlapAction', 'permissionModes', 'coveredTaskButton',
     'settledTaskButton', 'trayButtons', 'subtaskButton', 'openTaskButton', 'startEditedPlanButton']) {
     assert.match(plan, new RegExp(`@BuilderParam ${slot}\\??:`));
     assert.match(plan, new RegExp(`this\\.${slot}\\(`));
-    assert.match(cards, new RegExp(`\\b${slot}: `));
+    const owner = ['subtaskButton', 'openTaskButton'].includes(slot) ? tray : cards;
+    assert.match(owner, new RegExp(`\\b${slot}: `));
   }
   assert.match(cards, /\.onClick\(\(\) => this\.feed\.editPlan\(this\.planId\(item\)\)\)/);
   assert.match(cards, /\.onClick\(\(\) => trayPlanAction\('edit'\)\)/);
