@@ -22,11 +22,13 @@ func TestOfflinePreserveHostFailsClosedWhenIncomplete(t *testing.T) {
 }
 
 func TestOfflinePreserveLogicalIndexError(t *testing.T) {
+	useLastGood := true
 	host := NewOfflinePreserveHost(nil, nil, nil, nil, nil).WithOfflineLedgers(
 		func(context.Context, []string) ([]PreservedDeletion, error) { return nil, nil },
 		func(context.Context) (map[string]bool, error) { return nil, nil },
 		func(context.Context, []string) (map[string]string, error) { return nil, nil },
-		func(bool, ...bool) ([]db.LogicalConversation, map[[2]string]*db.LogicalConversation, error) {
+		func(lastGood bool, _ ...bool) ([]db.LogicalConversation, map[[2]string]*db.LogicalConversation, error) {
+			useLastGood = lastGood
 			return nil, nil, errors.New("index unavailable")
 		},
 		func(context.Context, string, string) ([]string, bool, error) { return nil, false, nil },
@@ -46,5 +48,8 @@ func TestOfflinePreserveLogicalIndexError(t *testing.T) {
 	pins := []assistantwire.ConversationPin{{ConversationID: wireids.ConversationID("retired-segment"), MachineID: wireids.MachineID("host")}}
 	if got := PreserveOffline(t.Context(), "", "host", "", "", pins, nil, host); len(got) != 0 {
 		t.Fatalf("logical index error emitted an offline placeholder: %+v", got)
+	}
+	if useLastGood {
+		t.Fatal("offline preservation accepted a stale logical index")
 	}
 }

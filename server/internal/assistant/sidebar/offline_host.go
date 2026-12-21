@@ -160,7 +160,7 @@ func (h OfflinePreserveHost) bind(ctx context.Context, p *OfflinePreserver, miss
 	if err != nil {
 		return false
 	}
-	logical, _, err := h.logical(true)
+	logical, _, err := h.logical(false)
 	if err != nil {
 		return false
 	}
