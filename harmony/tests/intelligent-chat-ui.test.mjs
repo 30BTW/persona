@@ -1191,3 +1191,59 @@ test('Phase 2: ViewExpr fmt performs single-pass substitution, caps fmt/concat a
   assert.equal(expr.evalExprNode({ $expr: ['ne', ['get', 'metaA'], ['get', 'metaB']] }, model).value, false);
   assert.equal(expr.evalExprNode({ $expr: ['eq', ['get', 'metaA'], ['get', 'metaDiff']] }, model).value, false);
 });
+
+test('Phase 3: McpAppsBridge sanitizes credentials inside tool-arg arrays, strips partial <script tags while streaming, and enforces availableDisplayModes', () => {
+  const nonce = 'nonce-mcp-sec';
+  const lightTheme = htmlCard.resolveHTMLCardThemeTokens(false);
+  const inlineOnlyBridge = new mcpBridge.McpAppsHostBridge(nonce, {
+    dark: false,
+    theme: lightTheme,
+    locale: 'en-US',
+    containerWidth: 360,
+    displayMode: 'inline',
+    availableDisplayModes: ['inline']
+  });
+
+  // 1. Credentials nested inside arrays (and nested arrays) must be stripped
+  const payload = JSON.parse(JSON.stringify({
+    query: 'ok',
+    requests: [
+      { url: 'https://example.com', authorization: 'Bearer leak', token: 'secret-1', api_key: 'sk-leak' },
+      [{ cookie: 'sid=leak', access_token: 'tok', safe: 42 }]
+    ],
+    client_secret: 'shh'
+  }));
+  const note = inlineOnlyBridge.buildToolInputNotification(payload);
+  assert.deepEqual(note.params.arguments, {
+    query: 'ok',
+    requests: [
+      { url: 'https://example.com' },
+      [{ safe: 42 }]
+    ]
+  });
+
+  // 2. Partial opening <script tags split across streaming chunks must be stripped & deferred
+  assert.equal(mcpBridge.stripScriptsForStreaming('<div>1</div><script type="module"'), '<div>1</div>');
+  assert.equal(mcpBridge.stripScriptsForStreaming('<div>1</div><script'), '<div>1</div>');
+  assert.equal(mcpBridge.stripScriptsForStreaming('<div>1</div><script>x()</script foo><p>after</p>'), '<div>1</div><p>after</p>');
+  assert.equal(mcpBridge.stripScriptsForStreaming('<scripture>keep</scripture>'), '<scripture>keep</scripture>');
+
+  const morphBuf = new mcpBridge.StreamingHTMLMorphBuffer(50);
+  const partialFrame = morphBuf.pushChunk('<div>1</div><script type="module"', 1000);
+  assert.ok(partialFrame);
+  assert.equal(partialFrame.html, '<div>1</div>');
+  assert.equal(partialFrame.scriptsDeferred, true);
+
+  // 3. ui/request-display-mode must not grant fullscreen/pip when fullscreen is not in availableDisplayModes
+  const post = (p) => inlineOnlyBridge.handleGuestEnvelope(
+    JSON.stringify({ instance: nonce, kind: 'rpc', payload: p }),
+    true,
+    () => true
+  );
+  const fsRes = post({ jsonrpc: '2.0', id: 1, method: 'ui/request-display-mode', params: { mode: 'fullscreen' } });
+  assert.equal(fsRes.displayMode, 'inline');
+  assert.equal(fsRes.response.result.mode, 'inline');
+  const pipRes = post({ jsonrpc: '2.0', id: 2, method: 'ui/request-display-mode', params: { mode: 'pip' } });
+  assert.equal(pipRes.displayMode, 'inline');
+  assert.equal(pipRes.response.result.mode, 'inline');
+});
