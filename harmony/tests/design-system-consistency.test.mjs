@@ -574,8 +574,8 @@ test('Wave 15 architecture guards: zero JSON.stringify in ForEach keys, cachedCo
     }
   }
 
-  assert.match(readEts('components/Conversation.ets'), /\.cachedCount\((?:6|this\.model\.listCachedCount\('transcript',\s*this\.environment\.activePaneCount\))\)/);
-  assert.match(readEts('components/Conversation.ets'), /reusable:\s*true/);
+  assert.match(readEts('components/ConversationTranscriptList.ets'), /\.cachedCount\((?:6|this\.model\.listCachedCount\('transcript',\s*this\.environment\.activePaneCount\))\)/);
+  assert.match(readEts('components/ConversationTranscriptList.ets'), /reusable:\s*true/);
   for (const rel of [
     'components/AgentListPage.ets',
     'components/TodoWorkspacePage.ets',

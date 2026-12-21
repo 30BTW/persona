@@ -110,7 +110,7 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   assert.doesNotMatch(markdown, /#2EFFFFFF/);
 
   // Conversation MessageSurface aligns with iOS ChatBox.persona (#F0F0F3 / #2A2A2E via Colors.messageSurfaceOwn) and borderless/shadowless Glass bubbles.
-  const surface = conversation.slice(conversation.indexOf('struct MessageSurface'), conversation.indexOf('struct ChatSendStatus'));
+  const surface = conversation.slice(conversation.indexOf('struct MessageSurface'), conversation.indexOf('struct RunningTurnLabel'));
   assert.doesNotMatch(surface, /Colors\.control/);
   assert.ok(surface.includes('Colors.messageSurfaceOwn'));
   assert.ok(surface.includes('PhoneStyle.cardBorder'));
