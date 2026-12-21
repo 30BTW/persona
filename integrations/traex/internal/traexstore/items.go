@@ -75,24 +75,49 @@ func eventToItems(ev *rollout.Event, seq int64) []runtimesdk.SessionItem {
 		}}
 	}
 
+	if ev.PayloadType == rollout.PayloadItemStarted {
+		return nil
+	}
+
 	// Structured response item: user/assistant messages and tool calls.
 	if ev.Item != nil {
 		it := ev.Item
+		if it.Status == "in_progress" || it.Status == "inProgress" {
+			return nil
+		}
 		switch it.Type {
 		case "message":
-			text := strings.TrimSpace(it.TextContent())
+			role := it.Role
+			if role == "developer" || role == "system" {
+				return nil
+			}
+			text := strings.TrimSpace(itemText(it))
 			if text == "" {
 				return nil
 			}
-			role := it.Role
 			if role == "" {
 				role = "assistant"
 			}
-			kind := "text"
 			return []runtimesdk.SessionItem{{
-				ID: it.ID, Seq: seq, Kind: kind, Role: role, Text: text, Timestamp: ts,
+				ID: it.ID, Seq: seq, Kind: "text", Role: role, Text: text, Timestamp: ts,
 			}}
-		case "reasoning":
+		case "UserMessage", "userMessage":
+			text := strings.TrimSpace(itemText(it))
+			if text == "" {
+				return nil
+			}
+			return []runtimesdk.SessionItem{{
+				ID: it.ID, Seq: seq, Kind: "text", Role: "user", Text: text, Timestamp: ts,
+			}}
+		case "AgentMessage", "agentMessage":
+			text := strings.TrimSpace(itemText(it))
+			if text == "" {
+				return nil
+			}
+			return []runtimesdk.SessionItem{{
+				ID: it.ID, Seq: seq, Kind: "text", Role: "assistant", Text: text, Timestamp: ts,
+			}}
+		case "reasoning", "Reasoning":
 			text := strings.TrimSpace(it.Text)
 			if text == "" && len(it.SummaryText) > 0 {
 				text = strings.Join(it.SummaryText, "\n")
@@ -137,30 +162,70 @@ func eventToItems(ev *rollout.Event, seq int64) []runtimesdk.SessionItem {
 				ID: it.ID, Seq: seq, Kind: "tool_result", Role: "tool",
 				ToolUseID: it.CallID, Text: text, IsError: it.IsError, Timestamp: ts,
 			}}
-		case "command_execution":
-			text := strings.TrimSpace(it.AggregatedOutput)
-			if text == "" {
-				text = strings.TrimSpace(it.Stdout)
+		case "command_execution", "CommandExecution", "commandExecution":
+			text := commandOutputText(it)
+			isErr := it.IsError || (it.ExitCode != nil && *it.ExitCode != 0)
+			toolUseID := it.CallID
+			if toolUseID == "" {
+				toolUseID = it.ID
 			}
 			toolInput, _ := json.Marshal(map[string]any{"command": it.Command})
 			item := runtimesdk.SessionItem{
 				ID: it.ID, Seq: seq, Kind: "tool_call", Role: "assistant",
-				ToolName: "shell", ToolUseID: it.CallID, ToolInput: toolInput, Timestamp: ts,
+				ToolName: "shell", ToolUseID: toolUseID, ToolInput: toolInput, Timestamp: ts,
 			}
 			out := []runtimesdk.SessionItem{item}
-			if text != "" {
+			if text != "" || isErr {
+				resultID := ""
+				if it.ID != "" {
+					resultID = it.ID + ":result"
+				}
 				out = append(out, runtimesdk.SessionItem{
-					Seq: seq + 1, Kind: "tool_result", Role: "tool",
-					ToolUseID: it.CallID, Text: text, Timestamp: ts,
+					ID: resultID, Seq: seq + 1, Kind: "tool_result", Role: "tool",
+					ToolUseID: toolUseID, Text: text, IsError: isErr, Timestamp: ts,
 				})
 			}
 			return out
-		case "file_change":
+		case "file_change", "FileChange", "fileChange":
 			toolInput, _ := json.Marshal(it.Changes)
 			return []runtimesdk.SessionItem{{
 				ID: it.ID, Seq: seq, Kind: "tool_call", Role: "assistant",
 				ToolName: "file_change", ToolInput: toolInput, Timestamp: ts,
 			}}
+		case "mcp_tool_call", "McpToolCall", "mcpToolCall":
+			name := it.Tool
+			if it.Server != "" && name != "" {
+				name = it.Server + ":" + name
+			} else if name == "" {
+				name = it.Name
+			}
+			toolUseID := it.CallID
+			if toolUseID == "" {
+				toolUseID = it.ID
+			}
+			var toolInput json.RawMessage
+			if len(it.Arguments) > 0 && string(it.Arguments) != "null" {
+				toolInput = it.Arguments
+			}
+			out := []runtimesdk.SessionItem{{
+				ID: it.ID, Seq: seq, Kind: "tool_call", Role: "assistant",
+				ToolName: name, ToolUseID: toolUseID, ToolInput: toolInput, Timestamp: ts,
+			}}
+			resText := strings.TrimSpace(it.Text)
+			if resText == "" && len(it.Result) > 0 && string(it.Result) != "null" {
+				resText = strings.TrimSpace(string(it.Result))
+			}
+			if resText != "" || it.IsError {
+				resultID := ""
+				if it.ID != "" {
+					resultID = it.ID + ":result"
+				}
+				out = append(out, runtimesdk.SessionItem{
+					ID: resultID, Seq: seq + 1, Kind: "tool_result", Role: "tool",
+					ToolUseID: toolUseID, Text: resText, IsError: it.IsError, Timestamp: ts,
+				})
+			}
+			return out
 		}
 	}
 
@@ -189,4 +254,42 @@ func eventToItems(ev *rollout.Event, seq int64) []runtimesdk.SessionItem {
 		}
 	}
 	return nil
+}
+
+// itemText extracts text from an Item, supporting both lowercase ("text",
+// "input_text", "output_text") and capitalized ("Text") content blocks emitted
+// by Codex/traex event_msg/item_completed records.
+func itemText(it *rollout.Item) string {
+	if it == nil {
+		return ""
+	}
+	if it.Text != "" {
+		return it.Text
+	}
+	var parts []string
+	for _, c := range it.Content {
+		switch strings.ToLower(c.Type) {
+		case "text", "input_text", "output_text":
+			if c.Text != "" {
+				parts = append(parts, c.Text)
+			}
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func commandOutputText(it *rollout.Item) string {
+	if text := strings.TrimSpace(it.AggregatedOutput); text != "" {
+		return text
+	}
+	stdout := strings.TrimSpace(it.Stdout)
+	stderr := strings.TrimSpace(it.Stderr)
+	switch {
+	case stdout != "" && stderr != "":
+		return stdout + "\n" + stderr
+	case stdout != "":
+		return stdout
+	default:
+		return stderr
+	}
 }
