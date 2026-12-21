@@ -20,7 +20,7 @@ import (
 // with them.
 
 // ErrChanged refuses a yes given to another revision of a draft than the one stored.
-var ErrChanged = errors.New("预览已经变了，请先看一遍新的再确认")
+var ErrChanged = model.Conflictf("预览已经变了，请先看一遍新的再确认")
 
 // Finish confirms (ok) or takes back a change recorded as pending, after the records were saved or not.
 type Finish func(ok bool) error
@@ -89,10 +89,10 @@ func Discard(imp *Store, id string, byUser bool) (Draft, error) {
 }
 
 // errOnPage refuses the assistant a draft the user made on the page.
-var errOnPage = errors.New("这份是用户在家庭管家页面上粘贴的清单，只能由用户在页面上回答、修改、确认或放弃；请让用户去页面上处理")
+var errOnPage = model.Conflictf("这份是用户在家庭管家页面上粘贴的清单，只能由用户在页面上回答、修改、确认或放弃；请让用户去页面上处理")
 
 // errUnknown refuses a draft whose earlier write was interrupted and could not be decided.
-var errUnknown = errors.New("这份导入上次写入时被打断，说不清写进去没有，不能再写一次；请在家庭管家页面上核对库存后放弃这份，需要的话重新导入")
+var errUnknown = model.Conflictf("这份导入上次写入时被打断，说不清写进去没有，不能再写一次；请在家庭管家页面上核对库存后放弃这份，需要的话重新导入")
 
 // Blocked reports whether the draft's earlier write could not be decided.
 func (s *State) Blocked(id string) bool {
@@ -100,7 +100,7 @@ func (s *State) Blocked(id string) bool {
 }
 
 func missing(id string) error {
-	return fmt.Errorf("没有草稿「%s」：它可能已经写入、放弃，或者过了 24 小时作废了", id)
+	return model.NotFoundf("没有草稿「%s」：它可能已经写入、放弃，或者过了 24 小时作废了", id)
 }
 
 // Apply writes revision rev of a draft into b (see Prepare and Write) and records the import as pending; the draft
@@ -181,10 +181,10 @@ func UndoLast(b *kernel.Base, imp *Store, want string, now time.Time) (Applied, 
 		st.Settle(b)
 		last, ok := st.Last()
 		if !ok {
-			return errors.New("还没有导入过东西，没有可以撤销的")
+			return model.NotFoundf("还没有导入过东西，没有可以撤销的")
 		}
 		if want != "" && last.Draft != want {
-			return fmt.Errorf("最近一次导入是「%s」，不是「%s」；只能撤销最近一次", last.Draft, want)
+			return model.Conflictf("最近一次导入是「%s」，不是「%s」；只能撤销最近一次", last.Draft, want)
 		}
 		if err := Undo(b, last, now); err != nil {
 			return err

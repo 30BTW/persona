@@ -1,6 +1,7 @@
 // Command household is the household extension program (docs/extensions/household.md). The hub runs it through ext.Main:
-// it draws the 家庭管家 page and the overview card, keeps the badge on the navigation entry up to date and sends the
-// daily reminder, over the data directory the hub gives. The assistant runs `household mcp` on the same data.
+// it draws the 家庭管家 page and the overview card, serves the fifteen assistant tools over the mcp_tools namespace,
+// keeps the badge on the navigation entry up to date, and sends the daily reminder over the data directory the hub gives.
+// `household mcp` remains available as a standalone stdio MCP server over the same data directory.
 package main
 
 import (
@@ -51,7 +52,7 @@ const (
 	remindEvery = 10 * time.Minute
 )
 
-// usage is the help text. It must name every word of the manifest's mcp_servers requires list.
+// usage is the help text for the standalone CLI commands.
 const usage = `household: the 家庭管家 extension program.
 
 Usage:
@@ -63,8 +64,8 @@ The data directory is --data, then PERSONA_HOUSEHOLD_DATA, then the directory th
 then the default one under the user's configuration directory.
 `
 
-// errNotInitialized answers a UI request that arrives before the hub initialized the program.
-var errNotInitialized = errors.New("家庭管家：扩展还没有初始化")
+// errNotInitialized answers a UI or mcp_tools request that arrives before the hub initialized the program.
+var errNotInitialized = &ext.Error{Code: "not_initialized", Message: "家庭管家：扩展还没有初始化"}
 
 // config is the extension's configuration (the manifest's form, defaults filled in by the hub).
 type config struct {
@@ -118,9 +119,11 @@ func runMCP(args []string, in io.Reader, out io.Writer) error {
 	return mcp.ServeImports(context.Background(), in, out, store.Open(dir), imports.Open(dir), datadir.Zone(dir))
 }
 
-// extension holds the app that Init creates. Requests are handled concurrently, so the pointer is atomic.
+// extension holds the app and mcp_tools handler that Init creates. Requests are handled concurrently, so the pointers
+// are atomic.
 type extension struct {
-	app atomic.Pointer[ui.App]
+	app   atomic.Pointer[ui.App]
+	tools atomic.Pointer[mcp.ExtHandler]
 }
 
 // current returns the app, or an error when Init has not run.
@@ -129,6 +132,14 @@ func (x *extension) current() (*ui.App, error) {
 		return a, nil
 	}
 	return nil, errNotInitialized
+}
+
+func (x *extension) handleMCPTools(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	h := x.tools.Load()
+	if h == nil {
+		return nil, errNotInitialized
+	}
+	return h.Handle(ctx, method, params)
 }
 
 func (x *extension) renderPage(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
@@ -156,7 +167,7 @@ func (x *extension) renderCard(ctx context.Context, r *ext.UIRequest) (*wire.Vie
 }
 
 // program is the extension for ext.Main. Init opens the store in the data directory the hub gives, records that
-// directory for `household mcp`, and starts the background work; the UI handlers draw through the app of Init.
+// directory for standalone `household mcp`, registers the UI and mcp_tools handlers, and starts the background work.
 func program() ext.Program {
 	var m struct{ ID, Version string }
 	_ = json.Unmarshal(manifest, &m)
@@ -167,6 +178,9 @@ func program() ext.Program {
 		UI: map[string]ext.Page{
 			pageUI: {Render: x.renderPage, Action: x.actPage},
 			cardUI: {Render: x.renderCard},
+		},
+		Namespaces: map[string]ext.Handler{
+			ext.MCPToolsNamespace: x.handleMCPTools,
 		},
 	}
 }
@@ -216,6 +230,7 @@ func (x *extension) start(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[
 		}
 	}
 	x.app.Store(ui.New(st, func() *time.Location { return loc }, changed).UseImports(imp))
+	x.tools.Store(mcp.NewExtHandler(dir, st, imp, loc, changed))
 	go run(ctx, watched{Storage: st, imp: imp}, hub, rem, loc, kick, firstRoundAfter, checkEvery, remindEvery)
 	return nil, nil
 }

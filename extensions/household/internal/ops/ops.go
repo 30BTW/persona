@@ -4,8 +4,6 @@
 package ops
 
 import (
-	"errors"
-	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -46,13 +44,13 @@ func tx(b *kernel.Base, now time.Time, loc *time.Location, f func(nb *kernel.Bas
 func find(nb *kernel.Base, id, typ string) (*kernel.Entity, error) {
 	sp, e, err := nb.Find(id)
 	if err != nil {
-		return nil, err
+		return nil, model.NotFound(err)
 	}
 	if sp.ID != model.SpaceID {
-		return nil, fmt.Errorf("没有记录「%s」", id)
+		return nil, model.NotFoundf("没有记录「%s」", id)
 	}
 	if e.Type != typ {
-		return nil, fmt.Errorf("「%s」不是%s", e.Title, typeNames[typ])
+		return nil, model.InvalidParamsf("「%s」不是%s", e.Title, typeNames[typ])
 	}
 	return e, nil
 }
@@ -87,11 +85,16 @@ func Save(b *kernel.Base, in kernel.EntityInput, now time.Time, loc *time.Locati
 // save is Save inside a transaction.
 func save(sp *kernel.Space, nb *kernel.Base, in kernel.EntityInput, now time.Time, today model.Day) (*kernel.Entity, error) {
 	typ := in.Type
+	var old *kernel.Entity
 	if in.ID != "" {
-		_, e, err := nb.Find(in.ID)
+		foundSp, e, err := nb.Find(in.ID)
 		if err != nil {
-			return nil, err
+			return nil, model.NotFound(err)
 		}
+		if foundSp.ID != model.SpaceID {
+			return nil, model.NotFoundf("没有记录「%s」", in.ID)
+		}
+		old = e
 		typ = e.Type
 	}
 	vals := make(map[string]any, len(in.Values)+1)
@@ -113,13 +116,56 @@ func save(sp *kernel.Space, nb *kernel.Base, in kernel.EntityInput, now time.Tim
 		}
 	}
 	in.Values = vals
-	return sp.PutEntity(nb, in, now)
+	ent, err := sp.PutEntity(nb, in, now)
+	if err != nil {
+		return nil, classifyPutEntityError(sp, old, in, err)
+	}
+	return ent, nil
+}
+
+// classifyPutEntityError maps kernel.Space.PutEntity validation failures to explicit domain error types.
+func classifyPutEntityError(sp *kernel.Space, old *kernel.Entity, in kernel.EntityInput, err error) error {
+	if isStatusTransitionConflict(sp, old, in) {
+		return model.Conflict(err)
+	}
+	if in.ID == "" && len(sp.Entities) >= kernel.MaxEntities {
+		return model.Conflict(err)
+	}
+	return model.InvalidParams(err)
+}
+
+func isStatusTransitionConflict(sp *kernel.Space, old *kernel.Entity, in kernel.EntityInput) bool {
+	if old == nil || in.Status == nil || *in.Status == old.Status {
+		return false
+	}
+	if in.Type != "" && in.Type != old.Type {
+		return false
+	}
+	var t *kernel.Type
+	for _, cand := range sp.Types {
+		if cand != nil && cand.Key == old.Type {
+			t = cand
+			break
+		}
+	}
+	if t == nil {
+		return false
+	}
+	for key := range in.Values {
+		if !slices.ContainsFunc(t.Props, func(p kernel.Prop) bool { return p.Key == key }) {
+			return false
+		}
+	}
+	if _, ok := t.Stage(*in.Status); !ok {
+		return false
+	}
+	return !slices.Contains(t.Moves(old.Status), *in.Status)
 }
 
 // Use takes n off the estimated quantity of an item and counts it today. The item must have a quantity.
 func Use(b *kernel.Base, itemID string, n float64, now time.Time, loc *time.Location) (*kernel.Entity, error) {
 	if !(n > 0) {
-		return nil, errors.New("用掉的数量需要大于 0")
+		return nil, model.InvalidParamsf("用掉的数量需要大于 0")
 	}
 	var out *kernel.Entity
 	err := tx(b, now, loc, func(nb *kernel.Base, sp *kernel.Space, today model.Day) error {
@@ -128,12 +174,15 @@ func Use(b *kernel.Base, itemID string, n float64, now time.Time, loc *time.Loca
 			return err
 		}
 		if !it.HasQty {
-			return fmt.Errorf("「%s」没有数量，不能用掉", it.Title)
+			return model.Conflictf("「%s」没有数量，不能用掉", it.Title)
 		}
 		left := max(0, rules.Estimate(it, today)-n)
 		out, err = sp.PutEntity(nb, kernel.EntityInput{ID: itemID,
 			Values: map[string]any{"qty": left, "counted": string(today)}}, now)
-		return err
+		if err != nil {
+			return model.InvalidParams(err)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -191,7 +240,7 @@ func Purchase(b *kernel.Base, buyID string, bought bool, now time.Time, loc *tim
 			return err
 		}
 		if e.Status != model.BuyTodo {
-			return fmt.Errorf("「%s」已经是「%s」，只能关闭待买的采购", e.Title, e.Status)
+			return model.Conflictf("「%s」已经是「%s」，只能关闭待买的采购", e.Title, e.Status)
 		}
 		status := model.BuySkip
 		if bought {
@@ -214,7 +263,7 @@ func stock(nb *kernel.Base, sp *kernel.Space, buyID string, now time.Time, loc *
 	h := model.Load(sp, loc)
 	i := slices.IndexFunc(h.Buys, func(b model.Buy) bool { return b.ID == buyID })
 	if i < 0 {
-		return fmt.Errorf("没有记录「%s」", buyID)
+		return model.NotFoundf("没有记录「%s」", buyID)
 	}
 	buy := h.Buys[i]
 	if buy.ItemID == "" {
@@ -222,7 +271,7 @@ func stock(nb *kernel.Base, sp *kernel.Space, buyID string, now time.Time, loc *
 	}
 	it, ok := h.Item(buy.ItemID)
 	if !ok {
-		return fmt.Errorf("没有记录「%s」", buy.ItemID)
+		return model.NotFoundf("没有记录「%s」", buy.ItemID)
 	}
 	amount := buy.Amount
 	if amount == 0 {
@@ -266,7 +315,7 @@ func stockValues(it model.Item, amount float64, track bool, today model.Day) map
 // amount. The amount must be above zero.
 func AddStock(b *kernel.Base, itemID string, amount float64, now time.Time, loc *time.Location) (*kernel.Entity, error) {
 	if !(amount > 0) {
-		return nil, errors.New("放进去的数量需要大于 0")
+		return nil, model.InvalidParamsf("放进去的数量需要大于 0")
 	}
 	var out *kernel.Entity
 	err := tx(b, now, loc, func(nb *kernel.Base, sp *kernel.Space, today model.Day) error {
@@ -275,7 +324,10 @@ func AddStock(b *kernel.Base, itemID string, amount float64, now time.Time, loc 
 			return err
 		}
 		out, err = sp.PutEntity(nb, kernel.EntityInput{ID: itemID, Values: stockValues(it, amount, true, today)}, now)
-		return err
+		if err != nil {
+			return model.InvalidParams(err)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -323,7 +375,7 @@ func ChoreDone(b *kernel.Base, choreID string, now time.Time, loc *time.Location
 		h := model.Load(sp, loc)
 		i := slices.IndexFunc(h.Chores, func(c model.Chore) bool { return c.ID == choreID })
 		if i < 0 {
-			return fmt.Errorf("没有记录「%s」", choreID)
+			return model.NotFoundf("没有记录「%s」", choreID)
 		}
 		vals := map[string]any{"last": string(today), "next": nil}
 		if every := h.Chores[i].Every; every > 0 {
@@ -348,7 +400,7 @@ func MealClose(b *kernel.Base, mealID string, done bool, now time.Time, loc *tim
 			return err
 		}
 		if e.Status != model.MealPlan {
-			return fmt.Errorf("「%s」已经是「%s」，只能关闭计划中的餐食", e.Title, e.Status)
+			return model.Conflictf("「%s」已经是「%s」，只能关闭计划中的餐食", e.Title, e.Status)
 		}
 		status := model.MealCancel
 		if done {
@@ -366,6 +418,9 @@ func MealClose(b *kernel.Base, mealID string, done bool, now time.Time, loc *tim
 // Remove deletes a record of the household space. Relations that pointed to it lose the id.
 func Remove(b *kernel.Base, id string, now time.Time) error {
 	return tx(b, now, nil, func(_ *kernel.Base, sp *kernel.Space, _ model.Day) error {
+		if !slices.ContainsFunc(sp.Entities, func(e *kernel.Entity) bool { return e != nil && e.ID == id }) {
+			return model.NotFoundf("没有记录「%s」", id)
+		}
 		_, err := sp.Drop(id)
 		return err
 	})

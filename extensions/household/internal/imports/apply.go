@@ -3,7 +3,6 @@ package imports
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -25,7 +24,7 @@ func Prepare(h *model.Home, d Draft, today model.Day) (Plan, error) {
 	shown := d.Plan.Sigs()
 	var stale []string
 	if len(shown) != len(plan.Steps) {
-		return Plan{}, fmt.Errorf("预览之后家里的记录变了，为了不写错，这次没写入。请重新预览（household_import_preview 带 draft_id）" +
+		return Plan{}, model.Conflictf("预览之后家里的记录变了，为了不写错，这次没写入。请重新预览（household_import_preview 带 draft_id）" +
 			"或在页面上点「重新算一遍」，再让用户确认")
 	}
 	for _, s := range plan.Steps {
@@ -34,7 +33,7 @@ func Prepare(h *model.Home, d Draft, today model.Day) (Plan, error) {
 		}
 	}
 	if len(stale) > 0 {
-		return Plan{}, fmt.Errorf("预览之后家里的记录变了（%s），为了不写错，这次没写入。请重新预览（household_import_preview）"+
+		return Plan{}, model.Conflictf("预览之后家里的记录变了（%s），为了不写错，这次没写入。请重新预览（household_import_preview）"+
 			"或在页面上点「重新算一遍」，再让用户确认", strings.Join(stale, "、"))
 	}
 	if asks := plan.Asks(); len(asks) > 0 {
@@ -42,11 +41,11 @@ func Prepare(h *model.Home, d Draft, today model.Day) (Plan, error) {
 		for _, s := range asks {
 			parts = append(parts, fmt.Sprintf("第 %d 行「%s」：%s", s.Line, s.Title, s.Ask.Text))
 		}
-		return Plan{}, fmt.Errorf("还有要用户定的地方，这次没写入：%s。把用户的回答用 household_import_preview 带 draft_id 和 edits"+
+		return Plan{}, model.Conflictf("还有要用户定的地方，这次没写入：%s。把用户的回答用 household_import_preview 带 draft_id 和 edits"+
 			"（match 填编号或 new，或改 qty、unit，或 skip）交给预览，念新的预览给用户，再按新的 revision 写入", strings.Join(parts, "；"))
 	}
 	if plan.Totals.Changes == 0 {
-		return Plan{}, errors.New("这次导入没有要写入的东西：每一行都已经记着、已经在采购清单上或被跳过了")
+		return Plan{}, model.Conflictf("这次导入没有要写入的东西：每一行都已经记着、已经在采购清单上或被跳过了")
 	}
 	return plan, nil
 }
@@ -99,7 +98,7 @@ func (w *writer) touch(id string) error {
 	}
 	e, ok := entity(w.b, id)
 	if !ok {
-		return fmt.Errorf("没有记录「%s」", id)
+		return model.NotFoundf("没有记录「%s」", id)
 	}
 	raw, err := json.Marshal(e)
 	if err != nil {
@@ -304,10 +303,10 @@ func (e *Blocked) Error() string {
 // it, and nothing else has come to point at a record it created. Otherwise it is a *Blocked saying what is in the way.
 func CheckUndo(b *kernel.Base, a *Applied) error {
 	if a.Unknown == UnknownUndo {
-		return errors.New("上次撤销时被打断，说不清撤销了没有，所以不再提供撤销；请在页面上核对这几样的数量")
+		return model.Conflictf("上次撤销时被打断，说不清撤销了没有，所以不再提供撤销；请在页面上核对这几样的数量")
 	}
 	if !a.Undone.IsZero() {
-		return errors.New("最近一次导入已经撤销过了")
+		return model.Conflictf("最近一次导入已经撤销过了")
 	}
 	var reasons []string
 	created := map[string]bool{}

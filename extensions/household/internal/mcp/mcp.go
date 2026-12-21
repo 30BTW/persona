@@ -269,8 +269,8 @@ func (s *server) run(t Tool, raw json.RawMessage) ([]byte, error) {
 	return out, err
 }
 
-// decode reads the arguments of a tool call. A property the schema does not list, or a value of the wrong type, is
-// refused. Missing arguments decode to nothing.
+// decode reads the arguments of a tool call. A property the schema does not list, trailing JSON, or a value of the
+// wrong type is refused. Missing arguments decode to nothing.
 func decode(raw json.RawMessage, v any) error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || string(trimmed) == "null" {
@@ -279,7 +279,11 @@ func decode(raw json.RawMessage, v any) error {
 	d := json.NewDecoder(bytes.NewReader(trimmed))
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
-		return fmt.Errorf("参数不对：%w", err)
+		return invalidParams(fmt.Sprintf("参数不对：%v", err))
+	}
+	var trailing any
+	if err := d.Decode(&trailing); err != io.EOF {
+		return invalidParams("参数不对：有多余的 JSON 内容")
 	}
 	return nil
 }

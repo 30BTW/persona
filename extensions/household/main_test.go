@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,12 +45,19 @@ func TestMain(m *testing.M) {
 
 // manifestDoc is the part of the manifest the tests compare with the program.
 type manifestDoc struct {
+	Version string `json:"version"`
+	Engines struct {
+		ExtensionProtocol int    `json:"extension_protocol"`
+		Persona           string `json:"persona"`
+	} `json:"engines"`
 	Contributes struct {
-		MCP []struct {
-			ID       string   `json:"id"`
-			Requires []string `json:"requires"`
-			Allow    []string `json:"allow"`
-		} `json:"mcp_servers"`
+		MCPServers []json.RawMessage `json:"mcp_servers"`
+		MCPTools   []struct {
+			ID          string          `json:"id"`
+			Description string          `json:"description"`
+			Access      string          `json:"access"`
+			InputSchema json.RawMessage `json:"input_schema"`
+		} `json:"mcp_tools"`
 	} `json:"contributes"`
 }
 
@@ -66,42 +75,84 @@ func TestConformance(t *testing.T) {
 	exttest.Check(t, manifest, exttest.Serve(t, program()))
 }
 
+func TestMCPToolsConformance(t *testing.T) {
+	h := exttest.CheckMCPTools(t, manifest, exttest.Serve(t, program()))
+	// Verify exttest.CheckMCPTools's empty-object probe created no import drafts.
+	var listRes wire.MCPToolCallResult
+	if err := h.Call("mcp_tools.call", wire.MCPToolCallParams{
+		Contribution: "household_import_list",
+		Args:         wire.MCPToolArguments(json.RawMessage(`{}`)),
+	}, &listRes); err != nil {
+		t.Fatalf("household_import_list after CheckMCPTools: %v", err)
+	}
+	var out struct {
+		Drafts []any `json:"drafts"`
+	}
+	if err := json.Unmarshal([]byte(listRes.Text), &out); err != nil {
+		t.Fatalf("parse household_import_list: %v", err)
+	}
+	if len(out.Drafts) != 0 {
+		t.Fatalf("CheckMCPTools empty probe left %d import drafts, want 0", len(out.Drafts))
+	}
+}
+
 func TestManifest(t *testing.T) {
 	if err := wire.ValidateJSON("Manifest", manifest); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestReadOnlyToolsAreAllowed(t *testing.T) {
+func TestManifestMCPToolsMatchesCode(t *testing.T) {
 	d := parseManifest(t)
-	if len(d.Contributes.MCP) != 1 {
-		t.Fatalf("want one mcp server, got %d", len(d.Contributes.MCP))
+	if d.Version != "0.3.0" {
+		t.Fatalf("version = %q, want 0.3.0", d.Version)
 	}
-	var read []string
-	for _, tool := range mcp.Tools() {
-		if tool.Read {
-			read = append(read, tool.Name)
+	if d.Engines.ExtensionProtocol != 1 || d.Engines.Persona != ">=202612060546" {
+		t.Fatalf("engines = %+v, want extension_protocol=1 persona=>=202612060546", d.Engines)
+	}
+	if len(d.Contributes.MCPServers) != 0 {
+		t.Fatalf("contributes.mcp_servers must be removed, got %d entries", len(d.Contributes.MCPServers))
+	}
+	codeTools := mcp.Tools()
+	if len(d.Contributes.MCPTools) != len(codeTools) {
+		t.Fatalf("manifest mcp_tools count = %d, want %d", len(d.Contributes.MCPTools), len(codeTools))
+	}
+	var readCount, writeCount int
+	for i, ct := range codeTools {
+		mt := d.Contributes.MCPTools[i]
+		if mt.ID != ct.Name {
+			t.Errorf("tool[%d].id = %q, want %q", i, mt.ID, ct.Name)
+		}
+		if mt.Description != ct.About {
+			t.Errorf("%s: manifest description differs from mcp.Tools()", ct.Name)
+		}
+		wantAccess := wire.MCPToolAccessWrite
+		if ct.Read {
+			wantAccess = wire.MCPToolAccessRead
+			readCount++
+		} else {
+			writeCount++
+		}
+		if mt.Access != wantAccess {
+			t.Errorf("%s: access = %q, want %q", ct.Name, mt.Access, wantAccess)
+		}
+		codeSchemaBytes, err := json.Marshal(ct.Input())
+		if err != nil {
+			t.Fatalf("%s: marshal code schema: %v", ct.Name, err)
+		}
+		var wantSchema, gotSchema any
+		if err := json.Unmarshal(codeSchemaBytes, &wantSchema); err != nil {
+			t.Fatalf("%s: unmarshal code schema: %v", ct.Name, err)
+		}
+		if err := json.Unmarshal(mt.InputSchema, &gotSchema); err != nil {
+			t.Fatalf("%s: unmarshal manifest schema: %v", ct.Name, err)
+		}
+		if !reflect.DeepEqual(gotSchema, wantSchema) {
+			t.Errorf("%s: manifest input_schema differs from mcp.Tools():\ngot:  %s\nwant: %s", ct.Name, mt.InputSchema, codeSchemaBytes)
 		}
 	}
-	allow := slices.Clone(d.Contributes.MCP[0].Allow)
-	slices.Sort(read)
-	slices.Sort(allow)
-	if !slices.Equal(read, allow) {
-		t.Fatalf("read-only tools %v, manifest allow %v", read, allow)
-	}
-}
-
-func TestUsageNamesEveryRequirement(t *testing.T) {
-	d := parseManifest(t)
-	for _, s := range d.Contributes.MCP {
-		if len(s.Requires) == 0 {
-			t.Fatalf("server %q has no requires words", s.ID)
-		}
-		for _, word := range s.Requires {
-			if !strings.Contains(usage, word) {
-				t.Errorf("usage does not contain %q", word)
-			}
-		}
+	if readCount != 6 || writeCount != 9 {
+		t.Fatalf("access split = %d read / %d write, want 6 read / 9 write", readCount, writeCount)
 	}
 }
 
@@ -456,6 +507,123 @@ func TestProgramBeforeInit(t *testing.T) {
 	if _, err := p.UI[cardUI].Render(context.Background(), r); err != errNotInitialized {
 		t.Fatalf("card before init: %v", err)
 	}
+	h := p.Namespaces[ext.MCPToolsNamespace]
+	if h == nil {
+		t.Fatal("mcp_tools namespace is not registered")
+	}
+	for _, method := range []string{"call", "describe", "do"} {
+		_, err := h(context.Background(), method, json.RawMessage(`{"contribution":"household_status"}`))
+		var ee *ext.Error
+		if !errors.As(err, &ee) || ee.Code != "not_initialized" || ee.Message == "" {
+			t.Fatalf("mcp_tools.%s before init = %v, want coded not_initialized", method, err)
+		}
+	}
+}
+
+// countEvents returns how many events with name the host recorded.
+func countEvents(events []exttest.Event, name string) int {
+	n := 0
+	for _, e := range events {
+		if e.Name == name {
+			n++
+		}
+	}
+	return n
+}
+
+// TestHostMCPToolsEndToEndAndUIRefresh drives mcp_tools over the real extension protocol and verifies that writes and
+// valid import previews immediately trigger ui.invalidate + badge refresh, while replays do not duplicate writes.
+func TestHostMCPToolsEndToEndAndUIRefresh(t *testing.T) {
+	h := exttest.Start(t, manifest, exttest.Serve(t, program()))
+	waitFor(t, "the first badge", func() bool { _, ok := findBadge(h.Events()); return ok })
+
+	// Read tool: household_status succeeds on empty store.
+	var statusRes wire.MCPToolCallResult
+	if err := h.Call("mcp_tools.call", wire.MCPToolCallParams{
+		Contribution: "household_status",
+		Args:         wire.MCPToolArguments(json.RawMessage(`{}`)),
+	}, &statusRes); err != nil {
+		t.Fatalf("household_status: %v", err)
+	}
+	if !strings.Contains(statusRes.Text, `"alerts":0`) {
+		t.Fatalf("unexpected status text: %s", statusRes.Text)
+	}
+
+	// Write tool: describe then do an expired item so badge updates to "1" and ui.invalidate fires.
+	saveArgs := wire.MCPToolArguments(json.RawMessage(`{"type":"item","title":"纯牛奶","values":{"qty":1,"unit":"盒","expires":"2020-01-01"}}`))
+	var desc wire.MCPToolDescribeResult
+	if err := h.Call("mcp_tools.describe", wire.MCPToolCallParams{
+		Contribution: "household_save",
+		Args:         saveArgs,
+	}, &desc); err != nil {
+		t.Fatalf("describe household_save: %v", err)
+	}
+	if !strings.Contains(desc.Summary, "纯牛奶") {
+		t.Fatalf("unexpected describe summary: %q", desc.Summary)
+	}
+
+	invBefore := countEvents(h.Events(), "ui.invalidate")
+	var doRes wire.MCPToolCallResult
+	if err := h.Call("mcp_tools.do", wire.MCPToolDoParams{
+		Contribution: "household_save",
+		Args:         saveArgs,
+		RequestID:    "req-save-milk-1",
+	}, &doRes); err != nil {
+		t.Fatalf("do household_save: %v", err)
+	}
+	if !strings.Contains(doRes.Text, `"title":"纯牛奶"`) {
+		t.Fatalf("unexpected save result: %s", doRes.Text)
+	}
+	waitFor(t, "ui.invalidate after mcp_tools.do", func() bool {
+		return countEvents(h.Events(), "ui.invalidate") > invBefore
+	})
+	waitFor(t, "badge updated to 1", func() bool {
+		b, ok := findBadge(h.Events())
+		return ok && b.Text == "1" && b.Tone == "danger"
+	})
+
+	// Replay with the same request_id returns identical result and does not create a second item.
+	var replayRes wire.MCPToolCallResult
+	if err := h.Call("mcp_tools.do", wire.MCPToolDoParams{
+		Contribution: "household_save",
+		Args:         saveArgs,
+		RequestID:    "req-save-milk-1",
+	}, &replayRes); err != nil {
+		t.Fatalf("replay household_save: %v", err)
+	}
+	if replayRes.Text != doRes.Text {
+		t.Fatalf("replay text = %s, want %s", replayRes.Text, doRes.Text)
+	}
+
+	var listRes wire.MCPToolCallResult
+	if err := h.Call("mcp_tools.call", wire.MCPToolCallParams{
+		Contribution: "household_list",
+		Args:         wire.MCPToolArguments(json.RawMessage(`{"type":"item"}`)),
+	}, &listRes); err != nil {
+		t.Fatalf("household_list: %v", err)
+	}
+	var listOut struct {
+		Records []any `json:"records"`
+	}
+	if err := json.Unmarshal([]byte(listRes.Text), &listOut); err != nil || len(listOut.Records) != 1 {
+		t.Fatalf("expected 1 item after idempotent replay, got %s (err=%v)", listRes.Text, err)
+	}
+
+	// Valid household_import_preview creates a draft and immediately wakes ui.invalidate so the page shows it.
+	invBeforePreview := countEvents(h.Events(), "ui.invalidate")
+	var preRes wire.MCPToolCallResult
+	if err := h.Call("mcp_tools.call", wire.MCPToolCallParams{
+		Contribution: "household_import_preview",
+		Args:         wire.MCPToolArguments(json.RawMessage(`{"source":"text","lines":[{"title":"香蕉","qty":1,"unit":"把"}]}`)),
+	}, &preRes); err != nil {
+		t.Fatalf("household_import_preview: %v", err)
+	}
+	if !strings.Contains(preRes.Text, `"draft_id"`) {
+		t.Fatalf("unexpected preview text: %s", preRes.Text)
+	}
+	waitFor(t, "ui.invalidate after household_import_preview", func() bool {
+		return countEvents(h.Events(), "ui.invalidate") > invBeforePreview
+	})
 }
 
 // findBadge returns the last badge the program sent to the hub, if any.

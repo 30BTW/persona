@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,8 +12,8 @@ import (
 )
 
 // The import tools: the assistant reads a receipt, a photo or a text itself and passes the lines; the extension plans
-// them against the records as a draft (read-only, allowed), and writes, undoes or drops a draft only when the user said
-// yes (the hub asks for every call of those).
+// them against the records as a 24h temporary draft (access: "read", never modifies formal records), and writes,
+// undoes or discards a draft only after owner confirmation (access: "write").
 
 const aboutPreview = "把从小票、冰箱或柜子的照片、订单截图或一段文字里读到的东西做成一份导入草稿：只存一份草稿、给出预览，不改任何物品、采购等记录。" +
 	"图片和文字由你自己读：每样东西一行，title 写名称；qty（数量）、unit（单位）、expires（过期日）、bought_on（购买日）、" +
@@ -235,11 +234,11 @@ func runImportPreview(e env, raw json.RawMessage) (any, error) {
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
-	h := model.Load(space(e.b), e.loc)
 	if a.DraftID != "" {
 		if a.Source != "" || len(a.Lines) > 0 || a.Target != "" || a.Mode != "" || a.Note != "" {
-			return nil, errors.New("重新预览草稿时只带 draft_id 和 edits；要记新的东西，不带 draft_id 另做一份")
+			return nil, invalidParams("重新预览草稿时只带 draft_id 和 edits；要记新的东西，不带 draft_id 另做一份")
 		}
+		h := model.Load(space(e.b), e.loc)
 		d, err := imports.Replan(e.imp, h, a.DraftID, 0, a.Edits, e.loc, false)
 		if err != nil {
 			return nil, err
@@ -247,14 +246,22 @@ func runImportPreview(e env, raw json.RawMessage) (any, error) {
 		return newPreview(d), nil
 	}
 	if len(a.Edits) > 0 {
-		return nil, errors.New("edits 只用于重新预览已有的草稿：带 draft_id 和 edits 调用 household_import_preview")
+		return nil, invalidParams("edits 只用于重新预览已有的草稿：带 draft_id 和 edits 调用 household_import_preview")
 	}
 	if a.Source == "" || !slices.Contains(imports.Sources, a.Source) {
-		return nil, fmt.Errorf("source 需要是 %s 之一", strings.Join(imports.Sources, "、"))
+		return nil, invalidParams(fmt.Sprintf("source 需要是 %s 之一", strings.Join(imports.Sources, "、")))
 	}
-	d, err := imports.Preview(e.imp, h, imports.Input{
+	if len(a.Lines) == 0 {
+		return nil, invalidParams("需要至少一行要导入的内容（lines）")
+	}
+	in := imports.Input{
 		Source: a.Source, Note: strings.TrimSpace(a.Note), Target: a.Target, Mode: a.Mode, Lines: a.Lines,
-	}, e.loc, false)
+	}
+	if err := imports.Check(in); err != nil {
+		return nil, err
+	}
+	h := model.Load(space(e.b), e.loc)
+	d, err := imports.Preview(e.imp, h, in, e.loc, false)
 	if err != nil {
 		return nil, err
 	}
@@ -302,10 +309,10 @@ func runImportApply(e env, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	if a.DraftID == "" {
-		return nil, errors.New("需要草稿编号 draft_id")
+		return nil, invalidParams("需要草稿编号 draft_id")
 	}
-	if a.Revision == 0 {
-		return nil, errors.New("需要 revision：用户同意的那一版预览的编号（预览结果里有）")
+	if a.Revision <= 0 {
+		return nil, invalidParams("需要 revision：用户同意的那一版预览的编号（预览结果里有）")
 	}
 	done, finish, err := imports.Apply(e.b, e.imp, a.DraftID, a.Revision, false, e.now, e.loc)
 	if err != nil {
@@ -349,7 +356,7 @@ func runImportDiscard(e env, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	if a.DraftID == "" {
-		return nil, errors.New("需要草稿编号 draft_id")
+		return nil, invalidParams("需要草稿编号 draft_id")
 	}
 	d, err := imports.Discard(e.imp, a.DraftID, false)
 	if err != nil {

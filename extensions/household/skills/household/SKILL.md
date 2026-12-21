@@ -7,7 +7,7 @@ description: 用户的家庭管家：家里的库存（食材、调味、日用�
 
 家里的东西分四块：库存（物品放在哪个位置、还剩多少、什么时候过期）、采购（待买的东西）、家务（谁什么时候做）和餐食（菜谱和排好的几顿饭）。页面和总览卡片读的是同一份记录，你改的东西用户在页面上马上能看到。
 
-工具有十五个。`household_status`、`household_list`、`household_meal_suggest`、`household_import_preview`、`household_import_list`、`household_advise` 不改记录，可以直接调用；其余会改数据，每次调用 Persona 都会先问用户。
+工具有十五个，安装扩展后直接可用，无需额外配置外部命令。`household_status`、`household_list`、`household_meal_suggest`、`household_import_preview`、`household_import_list`、`household_advise` 为只读工具，可以直接调用（其中 `household_import_preview` 只写入 24 小时临时导入草稿、不改正式记录，页面上会即时显示待确认草稿）；其余九个会改动数据，每次调用 Persona 都会先展示确认卡，用户确认后才执行。
 
 ## 工作顺序
 

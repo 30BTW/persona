@@ -640,8 +640,14 @@ func TestMealSuggest(t *testing.T) {
 		get(t, last, "total") != float64(2) {
 		t.Errorf("番茄炒蛋 = %v", last)
 	}
+	if got := asList(t, get(t, s.done("household_meal_suggest", `{"limit":0}`), "ideas")); len(got) != 3 {
+		t.Errorf("limit 0 gave %d ideas, want 3", len(got))
+	}
 	if got := asList(t, get(t, s.done("household_meal_suggest", `{"limit":1}`), "ideas")); len(got) != 1 {
 		t.Errorf("limit 1 gave %d ideas", len(got))
+	}
+	if msg := s.failed("household_meal_suggest", `{"limit":-1}`); msg == "" {
+		t.Error("a negative limit has no message")
 	}
 	if msg := s.failed("household_meal_suggest", `{"limit":"two"}`); msg == "" {
 		t.Error("a limit that is not a number has no message")

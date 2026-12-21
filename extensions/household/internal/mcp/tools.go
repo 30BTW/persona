@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -33,8 +32,11 @@ var destructive = map[string]bool{
 	"household_import_apply": true, "household_import_undo": true,
 }
 
-// table is the one list of tools, in the order the server lists them. The manifest allows exactly the read-only ones:
-// the hub asks the user before every other call. The import tools are in imports.go.
+// table is the single source of truth for all fifteen tools, in the order the stdio server and manifest declare them.
+// Tools with Read == true map to access: "read" in contributes.mcp_tools; the remaining nine map to access: "write"
+// and require owner approval via mcp_tools.describe + mcp_tools.do. household_import_preview stays access: "read"
+// because it only writes a 24h temporary draft in imports.json and never modifies formal household records; empty
+// arguments {} fail validation with invalid_params before touching imports.Store. The import tools are in imports.go.
 var table = []Tool{
 	{Name: "household_status", Read: true, Input: statusInput, Run: runStatus,
 		About: "家庭管家总览：需要处理的物品（已过期、已用完、低库存、用量预警、即将过期）、待买的采购、到期的家务、今天和明天计划的餐食，以及汇总数字。"},
@@ -117,7 +119,7 @@ func (e env) one(typ, id string) (any, error) {
 			return oneOut{Type: typ, Record: en.View}, nil
 		}
 	}
-	return nil, fmt.Errorf("没有记录「%s」", id)
+	return nil, model.NotFoundf("没有记录「%s」", id)
 }
 
 // many answers a write with the records it changed, in the order of ids.
@@ -428,7 +430,7 @@ func (b board) entries(typ string) ([]entry, error) {
 			out = append(out, entry{m.ID, m.Title, b.meal(m)})
 		}
 	default:
-		return nil, fmt.Errorf("没有类型「%s」，可用的有 %s", typ, strings.Join(typeKeys, "、"))
+		return nil, model.InvalidParamsf("没有类型「%s」，可用的有 %s", typ, strings.Join(typeKeys, "、"))
 	}
 	return out, nil
 }
@@ -581,7 +583,7 @@ func runList(e env, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	if a.Type == "" {
-		return nil, fmt.Errorf("需要指定类型，可用的有 %s", strings.Join(typeKeys, "、"))
+		return nil, invalidParams(fmt.Sprintf("需要指定类型，可用的有 %s", strings.Join(typeKeys, "、")))
 	}
 	ents, err := e.board().entries(a.Type)
 	if err != nil {
@@ -606,6 +608,9 @@ func runSuggest(e env, raw json.RawMessage) (any, error) {
 	}
 	if err := decode(raw, &a); err != nil {
 		return nil, err
+	}
+	if a.Limit < 0 {
+		return nil, invalidParams("limit 不能为负数")
 	}
 	b := e.board()
 	out := suggestOut{Ideas: []ideaOut{}}
@@ -644,7 +649,7 @@ func runUse(e env, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	if a.ID == "" {
-		return nil, errors.New("需要物品的编号")
+		return nil, invalidParams("需要物品的编号")
 	}
 	ent, err := ops.Use(e.b, a.ID, a.Amount, e.now, e.loc)
 	if err != nil {
@@ -673,7 +678,7 @@ func runPurchase(e env, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	if len(a.IDs) == 0 {
-		return nil, errors.New("需要至少一条采购的编号")
+		return nil, invalidParams("需要至少一条采购的编号")
 	}
 	bought := a.Bought == nil || *a.Bought
 	// Each id is processed once, in first-seen order; a repeated id would otherwise close its purchase twice.
@@ -699,7 +704,7 @@ func runChoreDone(e env, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	if a.ID == "" {
-		return nil, errors.New("需要家务的编号")
+		return nil, invalidParams("需要家务的编号")
 	}
 	ent, err := ops.ChoreDone(e.b, a.ID, e.now, e.loc)
 	if err != nil {
@@ -716,11 +721,11 @@ func runRemove(e env, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	if a.ID == "" {
-		return nil, errors.New("需要记录的编号")
+		return nil, invalidParams("需要记录的编号")
 	}
 	ent := entityIn(space(e.b), a.ID)
 	if ent == nil {
-		return nil, fmt.Errorf("没有记录「%s」", a.ID)
+		return nil, model.NotFoundf("没有记录「%s」", a.ID)
 	}
 	if err := ops.Remove(e.b, a.ID, e.now); err != nil {
 		return nil, err

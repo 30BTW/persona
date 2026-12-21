@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/nwverse/persona-extensions/extensions/household/internal/model"
 )
 
 // Limits of what is kept: drafts live a day and at most DraftsMost are kept (a new one pushes the oldest out); the
@@ -94,7 +96,7 @@ func (s *State) Put(d Draft, now time.Time, byUser bool) (Draft, error) {
 	if len(s.Drafts) >= DraftsMost {
 		i := slices.IndexFunc(s.Drafts, func(x Draft) bool { return byUser || !x.ByUser })
 		if i < 0 {
-			return Draft{}, fmt.Errorf("已经有 %d 份用户在页面上粘贴、还没确认的导入，请先让用户在家庭管家页面上确认或放弃", len(s.Drafts))
+			return Draft{}, model.Conflictf("已经有 %d 份用户在页面上粘贴、还没确认的导入，请先让用户在家庭管家页面上确认或放弃", len(s.Drafts))
 		}
 		s.Drafts = slices.Delete(s.Drafts, i, i+1)
 	}

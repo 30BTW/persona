@@ -302,22 +302,22 @@ func (p Plan) Asks() []Step {
 // date that is not a date, an unknown source, target or mode. The error names the line.
 func Check(in Input) error {
 	if in.Source != SrcPaste && !slices.Contains(Sources, in.Source) {
-		return fmt.Errorf("来源「%s」不认识，可用的有 %s", in.Source, strings.Join(Sources, "、"))
+		return model.InvalidParamsf("来源「%s」不认识，可用的有 %s", in.Source, strings.Join(Sources, "、"))
 	}
 	if in.Target != "" && in.Target != ToStock && in.Target != ToShopping {
-		return fmt.Errorf("default_target 只能是 stock 或 shopping")
+		return model.InvalidParamsf("default_target 只能是 stock 或 shopping")
 	}
 	if in.Mode != "" && in.Mode != ModeAdd && in.Mode != ModeCount {
-		return fmt.Errorf("mode 只能是 add 或 count")
+		return model.InvalidParamsf("mode 只能是 add 或 count")
 	}
 	if len([]rune(in.Note)) > NoteMost {
-		return fmt.Errorf("备注太长（最多 %d 个字）", NoteMost)
+		return model.InvalidParamsf("备注太长（最多 %d 个字）", NoteMost)
 	}
 	if len(in.Lines) == 0 && len(in.Unread) == 0 {
-		return fmt.Errorf("没有要记的东西：lines 是空的")
+		return model.InvalidParamsf("没有要记的东西：lines 是空的")
 	}
 	if len(in.Lines) > MaxLines {
-		return fmt.Errorf("一次最多 %d 行，这次有 %d 行；请分几次记", MaxLines, len(in.Lines))
+		return model.InvalidParamsf("一次最多 %d 行，这次有 %d 行；请分几次记", MaxLines, len(in.Lines))
 	}
 	for i, l := range in.Lines {
 		if err := checkLine(l); err != nil {
@@ -343,36 +343,36 @@ const (
 func checkLine(l Line) error {
 	t := cleanTitle(l.Title)
 	if t == "" {
-		return fmt.Errorf("没有名称")
+		return model.InvalidParamsf("没有名称")
 	}
 	if len([]rune(t)) > titleMost {
-		return fmt.Errorf("名称太长（最多 %d 个字）", titleMost)
+		return model.InvalidParamsf("名称太长（最多 %d 个字）", titleMost)
 	}
 	if l.Qty != nil && !(*l.Qty >= qtyLeast && *l.Qty < qtyMost) {
-		return fmt.Errorf("数量需要在 %s 到 %s 之间", num(qtyLeast), num(qtyMost))
+		return model.InvalidParamsf("数量需要在 %s 到 %s 之间", num(qtyLeast), num(qtyMost))
 	}
 	if len([]rune(strings.TrimSpace(l.Unit))) > unitMost {
-		return fmt.Errorf("单位太长（最多 %d 个字）", unitMost)
+		return model.InvalidParamsf("单位太长（最多 %d 个字）", unitMost)
 	}
 	if len([]rune(cleanTitle(l.Place))) > placeMost {
-		return fmt.Errorf("位置名称太长（最多 %d 个字）", placeMost)
+		return model.InvalidParamsf("位置名称太长（最多 %d 个字）", placeMost)
 	}
 	if len([]rune(l.Category)) > 20 {
-		return fmt.Errorf("分类太长")
+		return model.InvalidParamsf("分类太长")
 	}
 	if l.Price != nil && !(*l.Price >= 0 && *l.Price < 1e7) {
-		return fmt.Errorf("价格不对")
+		return model.InvalidParamsf("价格不对")
 	}
 	for name, d := range map[string]string{"expires": l.Expires, "bought_on": l.BoughtOn} {
 		if d == "" {
 			continue
 		}
 		if _, ok := model.ParseDay(d); !ok {
-			return fmt.Errorf("%s「%s」不是 YYYY-MM-DD 的日期", name, d)
+			return model.InvalidParamsf("%s「%s」不是 YYYY-MM-DD 的日期", name, d)
 		}
 	}
 	if l.Target != "" && l.Target != ToStock && l.Target != ToShopping {
-		return fmt.Errorf("target 只能是 stock 或 shopping")
+		return model.InvalidParamsf("target 只能是 stock 或 shopping")
 	}
 	return nil
 }
@@ -385,7 +385,7 @@ func withEdits(lines []Line, edits []Edit) ([]Line, map[int]string, map[int]bool
 	skip := map[int]bool{}
 	for _, e := range edits {
 		if e.Line < 1 || e.Line > len(out) {
-			return nil, nil, nil, fmt.Errorf("没有第 %d 行", e.Line)
+			return nil, nil, nil, model.InvalidParamsf("没有第 %d 行", e.Line)
 		}
 		l := &out[e.Line-1]
 		if e.Title != nil {
