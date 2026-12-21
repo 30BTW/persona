@@ -115,7 +115,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 			}) // after the items that came before it
 		case wasWorking && (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle || taskapp.ProvenStoppedRow(sess)) && (reconnectStop || taskapp.ProvenStoppedRow(sess)):
 			unsure = append(unsure, sess) // reconnectedTurnEnd, once the list is kept
-		case wasWorking && (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle):
+		case wasWorking && fleetstate.TurnEnded(&sess):
 			// After its finished push is decided against the mark; held while its background work runs.
 			defer s.justMeEnded(machine, sess.SessionID, backgroundRunning(sess))
 			s.clearDeliveryFollowupTurn(sess.SessionID)
@@ -127,7 +127,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 			ref := SessionRef{MachineID: machine, SessionID: sess.SessionID}
 			s.inOrder(func() { s.scheduleTaskTurnSettle(context.Background(), ref.MachineID, ref.SessionID) })
 		}
-		if !wasWorking && prev != "" && (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle) && !was.LateRecovery && lateRecovery {
+		if !wasWorking && prev != "" && fleetstate.TurnEnded(&sess) && !was.LateRecovery && lateRecovery {
 			ref := SessionRef{MachineID: machine, SessionID: sess.SessionID}
 			s.inOrder(func() { go s.workTurnEnded(context.Background(), ref.MachineID, ref.SessionID) })
 		}
@@ -148,7 +148,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 				})
 			}
 		}
-		if sess.Status != prev && sess.Status != proto.StatusWorking && !(wasWorking && (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle)) {
+		if sess.Status != prev && sess.Status != proto.StatusWorking && !(wasWorking && fleetstate.TurnEnded(&sess)) {
 			// An interruption can stop the node without a done edge.
 			if wasWorking && sess.Status == proto.StatusInterrupted {
 				s.endSupervisionTurn(context.Background(), sess.SessionID, now, false)
@@ -385,7 +385,7 @@ func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time
 		p := turnPrev{Status: sess.Status, NativeLoop: sess.Loop != nil, GoalTurn: sess.GoalTurn(), WokeByTask: sess.WokeByTask, Rev: sess.Rev, CapacityTurn: models.SessionTurnOutcomeOf(sess),
 			LastText: sess.LastText, UpdatedAt: sess.UpdatedAt, Launcher: sess.Launcher, LastNonPlanMode: lastNonPlan, ReadOnly: ro, A2AIdle: a2aIdle(*sess),
 			LateRecovery: models.TurnErrorTransient(*sess) || models.UpstreamInvalidArgument(*sess) || sess.TurnErrorKind == proto.TurnErrorUsageLimit}
-		if sess.Status == proto.StatusUnknown {
+		if sess.Status == proto.StatusUnknown && !fleetstate.TurnEnded(sess) {
 			if was := before[sess.SessionID]; was.Status == proto.StatusWorking || was.WorkingBeforeUnknown {
 				p.WorkingBeforeUnknown = true
 				p.ReconnectedBeforeUnknown = reconnected || was.ReconnectedBeforeUnknown

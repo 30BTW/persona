@@ -35,7 +35,7 @@ func packedJS(rel string, data []byte) []byte {
 // line stays, and so do `/*!` comments, comments naming @license or @preserve, and HTML-like comments (`<!--`,
 // `-->`), which are code in a module. ok is false, and the caller packs src as it is, when src does not lex or parse,
 // or when the stripped text does not parse to the same syntax tree as src. trimIndent also removes leading
-// horizontal indentation outside literals while keeping the line breaks.
+// horizontal indentation and spaces after delimiters outside literals. Line breaks are preserved.
 func stripJSComments(src []byte, trimIndent bool) (out []byte, ok bool) {
 	head, body := splitHashbang(src)
 	stripped, changed, ok := withoutComments(body, trimIndent)
@@ -116,7 +116,9 @@ func withoutComments(src []byte, trimIndent bool) (out []byte, changed, ok bool)
 			continue
 		case js.WhitespaceToken:
 			data := b.Bytes()
-			if trimIndent && (len(data) == 0 || data[len(data)-1] == '\n' || data[len(data)-1] == '\r') {
+			// These delimiters already separate tokens. Keep line terminators for ASI and the
+			// original stack trace locations. sameSyntax still validates every packed file.
+			if trimIndent && (len(data) == 0 || bytes.IndexByte([]byte("\r\n,;:([{"), data[len(data)-1]) >= 0) {
 				trimmed := bytes.TrimLeft(text, " \t")
 				changed = changed || len(trimmed) != len(text)
 				text = trimmed

@@ -130,3 +130,11 @@ func TestPackedRuntimeIndentation(t *testing.T) {
 		}
 	}
 }
+
+func TestPackedRuntimeSeparatorsPreserveSyntax(t *testing.T) {
+	src := []byte("const x = { a: [ 1, 2], b: 'a, b' }; f( x, /, /.test('a, '))\nfunction g() { return\n  [ 1 ] }\n")
+	got := packedJS("antigravity/lib/runtime.js", src)
+	if !sameSyntax(src, got) || bytes.Count(src, []byte("\n")) != bytes.Count(got, []byte("\n")) || !bytes.Contains(got, []byte("{a:[1,2],b:'a, b'")) || !bytes.Contains(got, []byte("return\n[")) {
+		t.Fatalf("unexpected packed runtime: %s", got)
+	}
+}

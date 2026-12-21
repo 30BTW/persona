@@ -777,29 +777,53 @@ function markMetaDirty(pid,seqs,from){let entry=metaDirtySeqs.get(pid);entry||me
 function liveOverlay(pid){const turn=liveTurnOf(pid);return turn?.liveSteps.length&&!turn.yielded&&!(turn.bgSettledIndex!==void 0&&turn.compactionCheckpoint!==void 0)?turn:null}
 function stampProjectedIdentities(proj,branch=""){for(const s of proj)s&&typeof s=="object"&&s[STEP_IDENTITY]===void 0&&Object.defineProperty(s,STEP_IDENTITY,{value:stepIdentity(s,branch)})}
 function transcriptOf(rawId,native,transcript,rawTranscript){const pid=toPersonaId(rawId),turn=liveOverlay(pid);if(turn){const proj=[...turn.priorPending,...turn.liveSteps],steps=[...turn.base.steps,...proj];return stampProjectedIdentities(proj,turn.base.branch||""),{steps,history:projectedHistory(rawId,turn.base.history,proj,!0,steps,turn.base.steps.length),synthetic:!0,active:!0,live:turn,immutablePrefix:turn.base.steps.length,baseSteps:turn.base.steps}}const origRaw=rawTranscript;rawTranscript??=transcript?void 0:readTranscript(brainDirOf(rawId),!0),transcript??=exportedTranscriptOf(rawId,rawTranscript);const curMax=maxStepIndex(transcript.steps),pending=unexportedTurns.get(rawId);if(pending)if(pendingReplaced(rawId,pending,transcript,curMax))unexportedTurns.delete(rawId);else{const steps=[...pending.base.steps,...pending.steps];return stampProjectedIdentities(pending.steps,pending.base.branch||""),{...transcript,steps,history:projectedHistory(rawId,pending.base.history,pending.steps,!0,steps,pending.base.steps.length),synthetic:!0,active:!0,immutablePrefix:pending.base.steps.length,baseSteps:pending.base.steps}}const history=projectedHistory(rawId,transcript.history,transcript.steps,!1,transcript.steps,0,transcript.branch||"",()=>{rawTranscript&&exportedProjections.delete(rawTranscript),origRaw&&exportedProjections.delete(origRaw);const nextRaw=readTranscript(brainDirOf(rawId),!0);exportedProjections.delete(nextRaw),transcript=exportedTranscriptOf(rawId,nextRaw)});const effNative=withoutStaleWorking(rawId,native===void 0?readConversationStates().get(rawId):native),running=hasLiveWork(pid)||nativeWorking(effNative),tail=nativeTails.get(rawId);if(tail?.history===transcript.history){const exported=new Set(transcript.steps.map((step,index)=>step.step_index??index)),count=effNative?.step_count,failed=tail.key===tailKey(transcript,effNative)&&tail.failed,extra=[...tail.found.values(),failed].filter(step=>step&&!exported.has(step.step_index)&&!(step.step_index>=count)).sort((a,b)=>a.step_index-b.step_index);if(extra.length){const steps=[...transcript.steps];for(const step of extra){const at=steps.findIndex(other=>other.step_index>step.step_index);steps.splice(at<0?steps.length:at,0,step)}const turnEnded2=sessionTurnState(rawId,effNative,transcript,{steps},running,summaryReadFailure.count>0,rawTranscript).status==="done";return{...transcript,history,steps,immutablePrefix:steps.length,turnEnded:turnEnded2,active:running}}}const turnEnded=sessionTurnState(rawId,effNative,transcript,transcript,running,summaryReadFailure.count>0,rawTranscript).status==="done";return{...transcript,history,immutablePrefix:transcript.steps.length,turnEnded,active:running}}function withModeNotice(rawId,transcript){const notice=modeNotices.get(rawId);if(!notice)return transcript;const cached=modeNoticeCache.get(transcript.steps);if(cached&&cached.notice===notice)return{...transcript,steps:cached.steps,history:transcript.history,immutablePrefix:cached.immutablePrefix,baseSteps:void 0};const steps=[];let inserted=!1,insertedAt=-1;for(let i=0;i<transcript.steps.length;i++){const step=transcript.steps[i],index=typeof step?.step_index=="number"?step.step_index:i;!inserted&&index>=notice.at&&(steps.push({step_index:notice.at,type:MODE_NOTICE_STEP,status:"DONE",created_at:notice.created_at,content:AUTO_REFUSAL_NOTICE}),inserted=!0,insertedAt=i),steps.push(index>=notice.at?copyStepSymbols(step,{...step,step_index:index+1,native_step_index:step.native_step_index??index}):step)}inserted||(insertedAt=transcript.steps.length,steps.push({step_index:notice.at,type:MODE_NOTICE_STEP,status:"DONE",created_at:notice.created_at,content:AUTO_REFUSAL_NOTICE}));const basePrefix=Number.isInteger(transcript.immutablePrefix)?transcript.immutablePrefix:transcript.steps.length,immutablePrefix=insertedAt<=basePrefix?basePrefix+1:basePrefix;return modeNoticeCache.set(transcript.steps,{notice,steps,immutablePrefix}),{...transcript,steps,history:transcript.history,immutablePrefix,baseSteps:void 0}}function rememberAutoRefusalNotice(rawId){modeNotices.has(rawId)||(modeNotices.set(rawId,{at:maxStepIndex(transcriptOf(rawId).steps)+1,created_at:new Date().toISOString()}),markMetaDirty(toPersonaId(rawId),[],modeNotices.get(rawId).at+1),clearSessionReadFlights(rawId),syncTranscriptAppend(rawId))}const maskNativeIdle = native => ({ ...native, status: "CASCADE_RUN_STATUS_IDLE", not_fully_idle: false });
+const staleWorkingCrash = new Map();
 const readStaleWorking = rawId => fileVersions.text(join(brainDirOf(rawId), STALE_WORKING), parseStaleWorking);
 const writeStaleWorking = (rawId, value) => writePrivate(brainDirOf(rawId), STALE_WORKING, value);
-function markStaleWorking(rawId, count = nativeStateOf(rawId)?.step_count) {
+function markStaleWorking(rawId, count = nativeStateOf(rawId)?.step_count, opts) {
   const mark = Number.isInteger(count) ? count : -1;
-  staleWorkingAt.set(rawId, mark), writeStaleWorking(rawId, String(mark));
+  staleWorkingAt.set(rawId, mark);
+  if (opts?.crashed) {
+    staleWorkingCrash.set(rawId, {
+      crashed: true,
+      childPid: Number.isSafeInteger(opts.childPid) && opts.childPid > 0 ? opts.childPid : 0,
+      absorbedFlush: false,
+    });
+  } else {
+    staleWorkingCrash.delete(rawId);
+  }
+  writeStaleWorking(rawId, String(mark));
 }
 function markLiveOwner(rawId, childPid) {
   return Number.isSafeInteger(childPid) && childPid > 0
-    ? (staleWorkingAt.delete(rawId), writeStaleWorking(rawId, `p:${process.pid}:${childPid}`))
+    ? (staleWorkingAt.delete(rawId), staleWorkingCrash.delete(rawId), writeStaleWorking(rawId, `p:${process.pid}:${childPid}`))
     : false;
 }
 function clearStaleWorking(rawId) {
   const had = staleWorkingAt.delete(rawId);
+  staleWorkingCrash.delete(rawId);
   if (had || readStaleWorking(rawId) !== void 0) writeStaleWorking(rawId, "");
 }
-function isDeadOwner(rec) {
-  return rec?.kind === "owner" && rec.pid !== process.pid && pidDead(rec.pid) && pidDead(rec.childPid);
+function isDeadOwner(rec, rawId) {
+  if (rec?.kind !== "owner") return false;
+  if (rec.pid === process.pid) {
+    if (!(rec.childPid > 0 && pidDead(rec.childPid))) return false;
+    if (rawId) {
+      const pid = toPersonaId(rawId);
+      if (hasLiveWork(pid)) return false;
+      const acp = acpOf(rawId);
+      if (acp?.proc?.pid && acp.proc.pid !== rec.childPid && !pidDead(acp.proc.pid) && acp.isSessionLoaded(rawId)) return false;
+    }
+    return true;
+  }
+  return pidDead(rec.pid) && pidDead(rec.childPid);
 }
 function reconcileStaleOwner(rawId) {
-  if (hasLiveWork(toPersonaId(rawId)) || !isDeadOwner(readStaleWorking(rawId))) return;
+  const rec = readStaleWorking(rawId);
+  if (hasLiveWork(toPersonaId(rawId)) || !isDeadOwner(rec, rawId)) return;
   let raw;
   try { raw = summaryDb(rawId).get(rawId); } catch { return; }
-  nativeWorking(raw) ? markStaleWorking(rawId, raw.step_count) : clearStaleWorking(rawId);
+  nativeWorking(raw) ? markStaleWorking(rawId, raw.step_count, { crashed: true, childPid: rec.childPid }) : clearStaleWorking(rawId);
 }
 function liveIdleWorker(rawId, native) {
   const acp = native.status === "CASCADE_RUN_STATUS_IDLE" ? acpOf(rawId) : null;
@@ -814,7 +838,7 @@ function isPersonaManaged(rawId, native) {
 function isAbandonedNativeWorking(rawId, native, now = Date.now()) {
   if (!nativeWorking(native) || hasLiveWork(toPersonaId(rawId)) || liveIdleWorker(rawId, native)) return false;
   const rec = readStaleWorking(rawId);
-  if (rec?.kind === "owner") return isDeadOwner(rec) ? (markStaleWorking(rawId, native.step_count), true) : false;
+  if (rec?.kind === "owner") return isDeadOwner(rec, rawId) ? (markStaleWorking(rawId, native.step_count, { crashed: true, childPid: rec.childPid }), true) : false;
   if (!(staleNativeWorkingMs > 0)) return false;
   const at = work.activityAt(rawId, parseValidMs(native.last_modified_time), conversationDir(rawId), staleNativeWorkingMs, now);
   return at > 0 && now - at >= staleNativeWorkingMs;
@@ -829,12 +853,23 @@ function withoutStaleWorking(rawId, native) {
       mark = rec.mark;
       if (!(Number.isInteger(native.step_count) && native.step_count > mark)) staleWorkingAt.set(rawId, mark);
     } else if (rec?.kind === "owner") {
-      return isDeadOwner(rec) ? (markStaleWorking(rawId, native.step_count), maskNativeIdle(native)) : native;
+      return isDeadOwner(rec, rawId) ? (markStaleWorking(rawId, native.step_count, { crashed: true, childPid: rec.childPid }), maskNativeIdle(native)) : native;
     } else {
       return isPersonaManaged(rawId, native) && isAbandonedNativeWorking(rawId, native) ? maskNativeIdle(native) : native;
     }
   }
-  return Number.isInteger(native.step_count) && native.step_count > mark ? (clearStaleWorking(rawId), native) : nativeWorking(native) ? maskNativeIdle(native) : native;
+  if (Number.isInteger(native.step_count) && native.step_count > mark) {
+    const crash = staleWorkingCrash.get(rawId), pid = toPersonaId(rawId), acp = acpOf(rawId);
+    if (crash?.crashed && !crash.absorbedFlush && nativeWorking(native) && !hasLiveWork(pid) &&
+        !(acp?.proc && acp.isSessionLoaded(rawId)) && !(crash.childPid > 0 && !pidDead(crash.childPid))) {
+      staleWorkingAt.set(rawId, native.step_count);
+      crash.absorbedFlush = true;
+      writeStaleWorking(rawId, String(native.step_count));
+      return maskNativeIdle(native);
+    }
+    return clearStaleWorking(rawId), native;
+  }
+  return nativeWorking(native) ? maskNativeIdle(native) : native;
 }
 function isNativeBusy(rawId) { const native = nativeStateOf(rawId); return nativeWorking(native) && !isAbandonedNativeWorking(rawId, native); }
 function nativeStateOf(rawId){let native;try{native=summaryDb(rawId).get(rawId),noteSummaryReadFor(rawId)}catch(error){noteSummaryReadFor(rawId,error)}return withoutStaleWorking(rawId,native)}function nativeHistoryWorker(rawId) {
@@ -909,6 +944,12 @@ function resolvedSessionStatus(rawId, native, state, statesFailed, evidence) {
     // Preserve done status through an in-flight cut check.
     if (settled === "done" || (!cutChecks.has(rawId) && settled)) return settled;
   }
+  if (promptFailures.has(rawId) && !hasLiveWork(pid) &&
+      (state.reason === "no_summary" || state.reason === "no_relevant_step" ||
+       state.reason === "summary_behind" ||
+       state.reason === "summary_not_idle" && isUnspecifiedSummaryStatus(native?.status))) {
+    return "idle";
+  }
   if (cutChecks.has(rawId)) return state.status;
   if (state.reason === "summary_behind" && !evidence.synthetic) {
     const verified = verifiedNoCutSteps(rawId, evidence.cutKey(), native);
@@ -944,6 +985,19 @@ function relevantStepEvidence(step) {
   return step && { index: step.step_index, completed: completedReply(step) };
 }
 
+function isSameFailedTurnInput(rawId, failure) {
+  if (!failure || !Number.isInteger(failure.inputCount) || failure.inputCount <= 0) return false;
+  const steps = exportedTranscriptOf(rawId).steps;
+  if (explicitInputs(steps) !== failure.inputCount) return false;
+  const lastInput = steps.findLast(explicitInput);
+  if (!lastInput) return false;
+  const lastIdx = lastInput.step_index;
+  if (Number.isInteger(lastIdx) && steps.some(step => (step.step_index ?? -1) > lastIdx && completedReply(step))) return false;
+  if (failure.clientMsgId && lastInput.client_msg_id) return lastInput.client_msg_id === failure.clientMsgId;
+  const ts = Date.parse(lastInput.created_at || "");
+  if (Number.isFinite(ts) && Number.isFinite(failure.startedAt) && !atOrAfter(ts, failure.startedAt)) return false;
+  return comparableInput(cleanUserText(lastInput.content)) === failure.userText;
+}
 function inputStamp(history, input) {
   return [history, input?.step_index, input?.created_at].join("|");
 }
@@ -4501,7 +4555,7 @@ const appendPollStamps=new Map,appendPollStats={checks:0,skips:0};function appen
       saved ??= savedInventory(forIdle)
       if (savedReply(rawId, (await saved)?.get(rawId), versionMtimeMs, stateEvidence.last.index)) status = "done"
     }
-    if(status==="unknown"){const reason=statesFailed?"read_failed":state.reason;unknown.set(reason,(unknown.get(reason)||0)+1),!statesFailed&&reason==="summary_not_idle"&&native?.status&&noteUnrecognizedSummaryStatus(native.status)}const given=sessionTitles.get(rawId)||native?.title||summary?.Title,prompted=!given&&previewTitle(summary?.Preview),title=given||prompted||(cwd?basename(cwd):displayName),modeInfo=sessionModes.get(rawId),foreground=activeTurns.get(pid)?.turn,failure=promptFailures.get(rawId);failure&&!foreground?.yielded&&failure.input!==listedInputKey&&promptFailures.delete(rawId);const usage=parsed.usage,activeModel=sessionModels.get(rawId),recordedWindow=!activeModel||!usage?.model||activeModel.toLowerCase()===usage.model.toLowerCase()?usage?.contextWindow:0,acp=acpOf(rawId)??pooledAcp(rawId),reportedWindow=acp?.loadedSessions.get(rawId)?.contextWindow||sessionWindows.get(rawId),effectiveMeta=options.remoteAgent===!0||recordedWindow>0||!(reportedWindow>0||effectiveContextTokens>0)?void 0:summaryDb(rawId).contextMeta(rawId),contextWindow=recordedWindow||resolveEffectiveContextWindow(reportedWindow,effectiveMeta,activeModel,usage?.model),parentRaw0=personaSessions.has(rawId)?"":nativeParentId(rawId,native,lineage),subagent=isNativeSubagent(rawId,native,meta,subHead,cwd,lineage),agentIntro=isAgentIntro(rawId,native,meta,subHead,cwd,lineage)||orcaWorker,parentRaw=subagent?parentRaw0:"",rootRaw=subagent&&lineage?.rootId&&lineage.rootId.toLowerCase()!==rawId.toLowerCase()&&lineage.rootId.toLowerCase()!==parentRaw.toLowerCase()?lineage.rootId:"";subagent&&assistants.delete(pid);const row={session_id:pid,starting:deferredStarts.has(rawId)||void 0,...personaSessions.has(rawId)?{started_by_persona:!0}:{},...nativeConversation(rawId,cwd)?{agy_native:!0}:{},
+    if(status==="unknown"){const reason=statesFailed?"read_failed":state.reason;unknown.set(reason,(unknown.get(reason)||0)+1),!statesFailed&&reason==="summary_not_idle"&&native?.status&&noteUnrecognizedSummaryStatus(native.status)}const given=sessionTitles.get(rawId)||native?.title||summary?.Title,prompted=!given&&previewTitle(summary?.Preview),title=given||prompted||(cwd?basename(cwd):displayName),modeInfo=sessionModes.get(rawId),foreground=activeTurns.get(pid)?.turn,failure=promptFailures.get(rawId);if(failure&&!foreground?.yielded&&failure.input!==listedInputKey){isSameFailedTurnInput(rawId,failure)?failure.input=listedInputKey:promptFailures.delete(rawId)}const usage=parsed.usage,activeModel=sessionModels.get(rawId),recordedWindow=!activeModel||!usage?.model||activeModel.toLowerCase()===usage.model.toLowerCase()?usage?.contextWindow:0,acp=acpOf(rawId)??pooledAcp(rawId),reportedWindow=acp?.loadedSessions.get(rawId)?.contextWindow||sessionWindows.get(rawId),effectiveMeta=options.remoteAgent===!0||recordedWindow>0||!(reportedWindow>0||effectiveContextTokens>0)?void 0:summaryDb(rawId).contextMeta(rawId),contextWindow=recordedWindow||resolveEffectiveContextWindow(reportedWindow,effectiveMeta,activeModel,usage?.model),parentRaw0=personaSessions.has(rawId)?"":nativeParentId(rawId,native,lineage),subagent=isNativeSubagent(rawId,native,meta,subHead,cwd,lineage),agentIntro=isAgentIntro(rawId,native,meta,subHead,cwd,lineage)||orcaWorker,parentRaw=subagent?parentRaw0:"",rootRaw=subagent&&lineage?.rootId&&lineage.rootId.toLowerCase()!==rawId.toLowerCase()&&lineage.rootId.toLowerCase()!==parentRaw.toLowerCase()?lineage.rootId:"";subagent&&assistants.delete(pid);const row={session_id:pid,starting:deferredStarts.has(rawId)||void 0,...personaSessions.has(rawId)?{started_by_persona:!0}:{},...nativeConversation(rawId,cwd)?{agy_native:!0}:{},
       agy_acp_active:hasLiveWork(pid)||!!(acp?.proc&&acp.isSessionLoaded(rawId)),title,...manualTitles.has(rawId)?{title_manual:!0,title_source:"manual"}:prompted?{title_source:"prompt"}:{},cwd:cwd||home,status,compaction:foreground?.compaction,updated_at:new Date(effectiveMtimeMs).toISOString(),rev:Math.max(1,parsed.toSeq),last_text:hasTranscript||hasSteps?parsed.lastText:snippet(summary?.Preview||""),model:activeModel||usage?.model||void 0,launcher:launcherName,agent_label:displayName,...parsed.plan?{plan:parsed.plan}:{},...sessionBackground(rawId,bg,native,status),...effectiveContextTokens>0?{context_tokens:effectiveContextTokens}:{},...contextWindow>0?{context_window:contextWindow}:{},...usage?.outputTokens>0?{output_tokens:usage.outputTokens}:{},...agentIntro?{agent_introduced:!0}:{},...orcaWorker||subagent?{is_subagent:!0,...parentRaw?{parent_session_id:toPersonaId(parentRaw)}:{},...rootRaw?{root_session_id:toPersonaId(rootRaw)}:{}}:{},...foreground?.yielded?failure?.fields:!running&&(parsed.turnError||promptFailures.get(rawId)?.fields)};cwd&&(row.space_id=cwd,row.space_name=basename(cwd));const effMode=effectiveModeOf(rawId),observedMode=modeInfo?.mode;effMode&&effMode!=="default"&&(row.permission_mode=effMode),observedMode&&(row.observed_mode=observedMode),modeInfo?.effort&&(row.effort=modeInfo.effort);const caps=sessionCapabilitiesOf(rawId,!subagent&&isAssistant(rawId,void 0,cwd));unsendable?(row.capabilities={...caps||{},read:!0,send:!1},row.read_only_reason="session_unreadable"):caps&&(row.capabilities=caps);
     if (queueChecks.has(rawId)) await queueChecks.get(rawId);
     const queued = queuedTurns.get(pid);
@@ -5272,7 +5326,7 @@ const invalidateMcpForTurn = () => {
 };
 const finish = () => {try{    wasCancelled=turn.cancelled||cancelling.has(rawId);
     if (compactPrompted) invalidateMcpForTurn();
-    const finishNative=turn.exportedBaseMax!==void 0?nativeStateOf(rawId):void 0;if(clearTimeout(turn.thoughtTimer),turn.thoughtTimer=void 0,clearInterval(turn.pollTimer),wasCancelled=turn.cancelled||cancelling.has(rawId),(promptTurns.get(pid)===turn||activeTurns.get(pid)?.turn===turn)&&cancelling.delete(rawId),((wasCancelled||turn.gateStopped||nativeWorking(finishNative)&&(turn.failed||finishNative.status!=="CASCADE_RUN_STATUS_IDLE"))&&turn.exportedBaseMax!==void 0||turn.signInReplaced)){markStaleWorking(rawId,finishNative?.step_count)}else if(turn.ownerMarked&&!staleWorkingAt.has(rawId)){clearStaleWorking(rawId)}withdrawPermissionAsks(rawId,"the turn ended");const missingSteers=!stopped&&!archived.has(rawId)&&finishSteerInputs(rawId,pid,turn);const expectReply=!!turn.streamingText.trim(),rollbackEarly=earlyPrepared&&!prepared||entry.input&&!continuation&&!turn.written;rollbackEarly&&(turn.liveSteps.length=0,turn.clientMsgId&&sentMsgIds.get(`${rawId}:${turn.inputCount}`)?.clientMsgId===turn.clientMsgId&&(sentMsgIds.delete(`${rawId}:${turn.inputCount}`),bumpSentMsgVersion(rawId)));let awaitExport=!1;if(!rollbackEarly&&!stopped&&!archived.has(rawId)&&turn.exportedBaseMax!==void 0){
+    const finishNative=turn.exportedBaseMax!==void 0||turn.failed?nativeStateOf(rawId):void 0;if(clearTimeout(turn.thoughtTimer),turn.thoughtTimer=void 0,clearInterval(turn.pollTimer),wasCancelled=turn.cancelled||cancelling.has(rawId),(promptTurns.get(pid)===turn||activeTurns.get(pid)?.turn===turn)&&cancelling.delete(rawId),turn.failed||((wasCancelled||turn.gateStopped||nativeWorking(finishNative)&&finishNative.status!=="CASCADE_RUN_STATUS_IDLE")&&turn.exportedBaseMax!==void 0||turn.signInReplaced)){const crashedChild=turn.childPid||acp?.proc?.pid,isCrash=turn.failed&&(!acp?.proc||!acp.isSessionLoaded(rawId)||crashedChild>0&&pidDead(crashedChild));markStaleWorking(rawId,finishNative?.step_count,isCrash?{crashed:!0,childPid:crashedChild}:void 0)}else if(turn.ownerMarked&&!staleWorkingAt.has(rawId)){clearStaleWorking(rawId)}withdrawPermissionAsks(rawId,"the turn ended");const missingSteers=!stopped&&!archived.has(rawId)&&finishSteerInputs(rawId,pid,turn);const expectReply=!!turn.streamingText.trim(),rollbackEarly=earlyPrepared&&!prepared||entry.input&&!continuation&&!turn.written;rollbackEarly&&(turn.liveSteps.length=0,turn.clientMsgId&&sentMsgIds.get(`${rawId}:${turn.inputCount}`)?.clientMsgId===turn.clientMsgId&&(sentMsgIds.delete(`${rawId}:${turn.inputCount}`),bumpSentMsgVersion(rawId)));let awaitExport=!1;if(!rollbackEarly&&!stopped&&!archived.has(rawId)&&turn.exportedBaseMax!==void 0){
         const exported = exportedTranscriptOf(rawId);
         reconcileTurnInput(rawId, turn, exported);
         const notice=turn.streamedError?`API Error: ${turn.streamedError.turn_error}`:wasCancelled&&!expectReply&&!turn.pendingDetach&&!turn.cancelUnconfirmed?"\u5DF2\u4E2D\u65AD":turn.emptyResponse?`API Error: ${EMPTY_RESPONSE}`:!wasCancelled&&!turn.pendingDetach&&!turn.failed&&turn.gateRuleDenials?.length&&(entry.policyFollowUpCount||0)>=MAX_GATE_RULE_FOLLOW_UPS&&!turn.repliedAfterGateRule?formatGateRuleNotice(turn.gateRuleDenials):"",recorded=notice&&rememberPromptNotice(rawId,turn,notice,turn.streamedError),keepPartial=wasCancelled&&expectReply&&!turn.pendingDetach,keepFailedWork=turn.failed&&!wasCancelled&&!turn.pendingDetach&&promptWork(turn,[]),keepPrior=!recorded&&!keepPartial&&!keepFailedWork&&(wasCancelled||turn.failed)&&turn.priorPending.length>0;if(recorded||keepPartial||keepFailedWork||!wasCancelled&&!turn.failed&&!turn.yielded){
@@ -5380,6 +5434,7 @@ if(!continuation){prepare();if(!entry.input)readyResolve?.(sendTiming(entry));}
 runner.activeModel=sessionModels.get(rawId)||runner.activeModel;runner.activeMode=effectiveModeOf(rawId);runner.activeEffort=params.effort||readStoredMode(rawId)?.effort||"";
 if(!continuation)runner.activeOrchestrator=validateOrchestratorParam(params.orchestrator);
 const nativePrompt = runner.nativePrompt = continuation ?? new PromptSession(acp, rawId);
+turn.childPid = acp.proc?.pid || turn.childPid;
 const current = acp.loadedSessions.get(rawId), storedMode = readStoredMode(rawId);
 rejectedOptions = {
   proc: acp.proc, model: sessionModels.get(rawId) || current?.acpModel, nativeModel: current?.acpModel,
@@ -5395,7 +5450,8 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
       // Capture the input cursor before agy can append the native input.
       if (!turn.startedIso) prepareLiveTurn(rawId, turn);
       recordDispatch(rawId, entry, turn);
-      turn.ownerMarked = markLiveOwner(rawId, acp.proc?.pid);
+      turn.childPid = acp.proc?.pid || turn.childPid;
+      turn.ownerMarked = markLiveOwner(rawId, turn.childPid);
     },
     onSent: () => {
       replaySent = true;
@@ -5511,9 +5567,10 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
 }
 })}catch(err){if(retireUnreadable&&acp?.isAsst)try{await retireAssistantAcp(acp,void 0,"session_unreadable")}catch{}if(markedUnreadable&&!stopped)rt.sessionsChanged();if(isCompact&&(compactErr=err?.message||"Compaction failed"),readyReject?.(continuation && turn.written
   ? queueRejected(pid, "send", "continuation_written", new RpcError(err.message, "echo_unconfirmed", { delivered: "unknown" }))
-  : !prepared && !turn.written ? preExecAuthError(err) : err),!prepared&&hasPolicy&&nextPolicy!==prevPolicy)try{syncPolicy(policyRoot,rawId,prevPolicy)}catch{}turn.failed=!0,turn.signInReplaced=err?.signInReplaced===!0,turn.signInReplaced||noteAccountTrouble(acp,turn.streamedError||err),err.code!=="echo_unconfirmed"&&(prepared||!readyResolve)&&!stopped&&!turn.cancelled&&!turn.pendingDetach&&!cancelling.has(rawId)&&!isInterruptedErrorText(err.message)&&promptFailures.set(rawId,{input:inputKey(rawId),fields:{
+  : !prepared && !turn.written ? preExecAuthError(err) : err),!prepared&&hasPolicy&&nextPolicy!==prevPolicy)try{syncPolicy(policyRoot,rawId,prevPolicy)}catch{}turn.failed=!0,turn.signInReplaced=err?.signInReplaced===!0,turn.signInReplaced||noteAccountTrouble(acp,turn.streamedError||err),err.code!=="echo_unconfirmed"&&(prepared||!readyResolve)&&!stopped&&!turn.cancelled&&!turn.pendingDetach&&!cancelling.has(rawId)&&!isInterruptedErrorText(err.message)&&promptFailures.set(rawId,{input:inputKey(rawId),clientMsgId:turn.clientMsgId,inputCount:turn.inputCount,userText:comparableInput(turn.userText),startedAt:Date.parse(turn.startedIso)||turn.startedAt,fields:{
   ...turn.signInReplaced || /^agy acp exited \((?:0|SIGTERM|SIGKILL)\)$/.test(err.message || "")
     ? { turn_error_kind: "stopped" }
+    : /^agy acp exited \([^)]+\)$/.test(err.message || "") ? { turn_error_kind: "transient" }
     : err.code === "orchestrator_override_unsupported" || err.code === "invalid_orchestrator_model"
       ? { turn_error_kind: "user", turn_error_code: err.code }
     : err.resourceError ? { turn_error_kind: "user" } : turn.streamedError || (isInlineMediaBudgetError(err.message) ? { turn_error_kind: "user", turn_error_code: "media_budget_exceeded" } : void 0),
