@@ -122,6 +122,7 @@ func (s *Store) Scan() ([]Session, error) {
 	owners := traexhome.WriterOwners(s.home)
 
 	byID := map[string]*Session{}
+	fileMod := map[string]time.Time{}
 	liveFiles := make(map[string]struct{}, len(files))
 	for _, f := range files {
 		if isCompressedRollout(f) {
@@ -138,9 +139,10 @@ func (s *Store) Scan() ([]Session, error) {
 		}
 		// Fork files share the root thread id; keep the newest rollout as the
 		// canonical transcript for this conversation.
-		if cur, ok := byID[id]; ok && cur.Size >= st.Size() && !st.ModTime().After(cur.UpdatedAt) {
+		if cur, ok := byID[id]; ok && !isPreferredRollout(f, st.ModTime(), st.Size(), cur.Path, fileMod[id], cur.Size) {
 			continue
 		}
+		fileMod[id] = st.ModTime()
 		sess := &Session{
 			ID:        id,
 			Path:      f,
@@ -569,6 +571,23 @@ func (s *Store) CurrentCursor(sessionID string) (offset int64, seq int64, err er
 	return r.Offset(), count, nil
 }
 
+// isPreferredRollout reports whether a candidate rollout file should replace
+// the currently selected rollout for the same session id. Selection is total
+// and walk-order-independent: newer ModTime wins, ties break by larger Size,
+// then lexicographically later path.
+func isPreferredRollout(candPath string, candMod time.Time, candSize int64, curPath string, curMod time.Time, curSize int64) bool {
+	if curPath == "" {
+		return true
+	}
+	if !candMod.Equal(curMod) {
+		return candMod.After(curMod)
+	}
+	if candSize != curSize {
+		return candSize > curSize
+	}
+	return candPath > curPath
+}
+
 // PathFor resolves a session id to its canonical rollout path.
 func (s *Store) PathFor(sessionID string) (string, error) {
 	if !codexpaths.IsUUID(sessionID) {
@@ -579,6 +598,7 @@ func (s *Store) PathFor(sessionID string) (string, error) {
 		return "", err
 	}
 	var match string
+	var matchMod time.Time
 	var matchSize int64
 	for _, f := range files {
 		if isCompressedRollout(f) {
@@ -591,8 +611,8 @@ func (s *Store) PathFor(sessionID string) (string, error) {
 		if err != nil {
 			continue
 		}
-		if st.Size() > matchSize {
-			match, matchSize = f, st.Size()
+		if isPreferredRollout(f, st.ModTime(), st.Size(), match, matchMod, matchSize) {
+			match, matchMod, matchSize = f, st.ModTime(), st.Size()
 		}
 	}
 	if match == "" {
