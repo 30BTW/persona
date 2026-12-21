@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/extensions/recording/transcribeport"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension/host"
 )
 
@@ -532,6 +535,56 @@ func serveC2CFloodProviderForTest() {
 	_ = http.Serve(ln, mux)
 }
 
+// serveC2CCloseWatchProviderForTest holds its transcription WebSocket open
+// until the host closes it, then signals once. /wait-closed blocks (event
+// driven) until that happens, so an upgrade-failure regression can assert the
+// upstream connection is torn down immediately without a fixed delay.
+func serveC2CCloseWatchProviderForTest() {
+	ln, err := net.Listen("unix", os.Getenv("PERSONA_PLUGIN_SOCKET"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	cid := os.Getenv("C2C_CID")
+	if cid == "" {
+		cid = "cw"
+	}
+	var closeOnce sync.Once
+	closed := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET /transcription/{cid}/info", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("cid") != cid {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(wire.TranscriptionInfo{Protocol: wire.TranscriptionProtocol, Features: []string{wire.TranscriptionLive}})
+	})
+	mux.HandleFunc("GET /transcription/{cid}/ws", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("cid") != cid {
+			http.NotFound(w, r)
+			return
+		}
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		// Hold the provider session until the bridge closes the upstream.
+		_, _, _ = c.Read(r.Context())
+		closeOnce.Do(func() { close(closed) })
+	})
+	mux.HandleFunc("GET /wait-closed", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-closed:
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+			w.WriteHeader(http.StatusGatewayTimeout)
+		}
+	})
+	_ = http.Serve(ln, mux)
+}
+
 // ---- Gate 3: cancel / ext exit / generation change all reclaim the stream. ----
 
 func TestTranscriptionBridgeLifecycleReclaim(t *testing.T) {
@@ -843,4 +896,219 @@ func floatSliceEqual(a, b []float64) bool {
 		}
 	}
 	return true
+}
+
+// ---- C2c.1 P2 regressions: revocation window, upgrade-failure upstream close, default pin. ----
+
+// c2cWSPair returns a server-side and a client-side WebSocket over an in-process
+// loopback server. The server conn is the one a handler owns; the client conn
+// lets a test observe that the peer was closed.
+func c2cWSPair(t *testing.T) (srv, cli *websocket.Conn) {
+	t.Helper()
+	accepted := make(chan *websocket.Conn, 1)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		accepted <- c
+		_, _, _ = c.Read(r.Context())
+	}))
+	t.Cleanup(s.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws://"+s.Listener.Addr().String(), nil)
+	if err != nil {
+		t.Fatalf("dial websocket pair: %v", err)
+	}
+	t.Cleanup(func() { _ = c.CloseNow() })
+	select {
+	case sc := <-accepted:
+		t.Cleanup(func() { _ = sc.CloseNow() })
+		return sc, c
+	case <-ctx.Done():
+		t.Fatal("websocket pair server did not accept")
+		return nil, nil
+	}
+}
+
+// TestTranscriptionBridgeRevokedAddRejects closes the revocation window between
+// authentication and session publication: add must report a grant revoked
+// before registration, and the handler's rejection teardown must cancel and
+// close both sockets exactly once and release the upstream dial.
+func TestTranscriptionBridgeRevokedAddRejects(t *testing.T) {
+	down, peerDown := c2cWSPair(t)
+	up, peerUp := c2cWSPair(t)
+
+	g := &bridgeGrant{}
+	g.revoke() // revoked before the session is registered
+
+	sessCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	doneCalls := 0
+	sess := &bridgeSession{
+		grant:  g,
+		down:   down,
+		up:     up,
+		cancel: cancel,
+		doneUp: func() { doneCalls++ },
+	}
+	if g.add(sess) {
+		t.Fatal("add on a revoked grant must return false")
+	}
+
+	// Mirror handleWS's rejected-registration branch.
+	sess.fail()
+	if sess.doneUp != nil {
+		sess.doneUp()
+	}
+
+	if got := sessCtx.Err(); !errors.Is(got, context.Canceled) {
+		t.Fatalf("session context error = %v, want context.Canceled", got)
+	}
+	if doneCalls != 1 {
+		t.Fatalf("doneUp calls = %d, want exactly 1", doneCalls)
+	}
+	g.mu.Lock()
+	n := len(g.sessions)
+	revoked := g.revoked
+	g.mu.Unlock()
+	if n != 0 || !revoked {
+		t.Fatalf("grant after rejected add: sessions=%d revoked=%v, want 0/true", n, revoked)
+	}
+
+	peerClosed := func(name string, c *websocket.Conn) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, _, err := c.Read(ctx); err == nil {
+			t.Fatalf("%s peer read after rejection: expected a close error", name)
+		}
+	}
+	peerClosed("down", peerDown)
+	peerClosed("up", peerUp)
+}
+
+// c2cPlainStatus performs a plain (non-upgrade) GET on the bridge's Unix socket
+// and returns its status code.
+func c2cPlainStatus(t *testing.T, socket, auth, path string) int {
+	t.Helper()
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, "unix", socket)
+	}}
+	cl := &http.Client{Transport: tr}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://bridge"+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	res, err := cl.Do(req)
+	if err != nil {
+		t.Fatalf("plain GET %s: %v", path, err)
+	}
+	defer res.Body.Close()
+	return res.StatusCode
+}
+
+// TestTranscriptionBridgeUpgradeFailureClosesUpstream proves that when the
+// client upgrade fails after the upstream job is dialed, the bridge closes the
+// upstream connection immediately (not only releases dial accounting).
+func TestTranscriptionBridgeUpgradeFailureClosesUpstream(t *testing.T) {
+	x := newC2CHarness(t, c2cScriptConfig("c2cclosewatch", "cw", "cw"))
+	x.waitReady("cw")
+	x.setTarget("cw/cw", "")
+	token := x.grant("recording")
+
+	// A plain GET carries no WebSocket upgrade headers, so Accept fails after the
+	// upstream provider session has been dialed. coder answers 426.
+	if code := c2cPlainStatus(t, x.b.path, "Bearer "+token, "/transcription/ws"); code != http.StatusUpgradeRequired {
+		t.Fatalf("plain /ws status = %d, want %d", code, http.StatusUpgradeRequired)
+	}
+
+	hp := x.h.extensions.get("cw")
+	if hp == nil || hp.socket == "" {
+		t.Fatal("close-watch provider socket unavailable")
+	}
+	// The provider's WS handler exits when the bridge closes the upstream. This
+	// long-poll is signaled by that exit, so it is event-driven (no fixed wait).
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, "unix", hp.socket)
+	}}
+	cl := &http.Client{Transport: tr}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://plugin/wait-closed", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := cl.Do(req)
+	if err != nil {
+		t.Fatalf("wait-closed: %v", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("upstream provider still open after client-upgrade failure (wait-closed status %d)", res.StatusCode)
+	}
+	x.waitProcIdle("cw")
+}
+
+// TestTranscriptionBridgeDefaultTargetPinsInstall proves the nil-injected
+// resolver path no longer returns an empty pin for a non-empty external ref: it
+// derives the real installation identity from the same registry storage the
+// assistant pins against, and fails closed when the ref is not installed.
+func TestTranscriptionBridgeDefaultTargetPinsInstall(t *testing.T) {
+	x := newC2CHarness(t, c2cEchoConfig("tx"))
+	x.waitReady("tx")
+	// Force the default resolver; the harness normally injects a target hook.
+	x.h.opts.TranscriptionBridgeTarget = nil
+
+	choice := func(ext string) func(context.Context, string, json.RawMessage) (json.RawMessage, error) {
+		return func(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, error) {
+			if method != assistantwire.MethodMeetingTranscriptionChoice {
+				return nil, fmt.Errorf("unexpected assistant method %q", method)
+			}
+			return json.Marshal(assistantwire.MeetingTranscriptionChoice{Extension: ext})
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	x.h.opts.Assistant = choice("tx/tx")
+	ref, pin, err := x.b.resolveTarget(ctx)
+	if err != nil {
+		t.Fatalf("resolve tx/tx: %v", err)
+	}
+	if ref != "tx/tx" {
+		t.Fatalf("ref = %q, want tx/tx", ref)
+	}
+	wantPin := x.h.TranscriptionInstall("tx/tx")
+	if wantPin == "" {
+		t.Fatal("test setup: TranscriptionInstall(tx/tx) is empty")
+	}
+	if pin == "" || pin != wantPin {
+		t.Fatalf("default pin = %q, want the real install identity %q", pin, wantPin)
+	}
+
+	// The empty ref is the built-in/device-default choice and stays unpinned.
+	x.h.opts.Assistant = choice("")
+	ref, pin, err = x.b.resolveTarget(ctx)
+	if err != nil || ref != "" || pin != "" {
+		t.Fatalf("built-in default resolved as ref=%q pin=%q err=%v, want empty/empty/nil", ref, pin, err)
+	}
+
+	// A non-empty ref that names no installed contribution must fail closed
+	// rather than hand back the empty pin checkInstall treats as unpinned.
+	x.h.opts.Assistant = choice("ghost/ghost")
+	if _, pin, err = x.b.resolveTarget(ctx); !errors.Is(err, ErrBridgeTargetUnavailable) {
+		t.Fatalf("uninstalled external ref err = %v, want ErrBridgeTargetUnavailable", err)
+	} else if pin != "" {
+		t.Fatalf("uninstalled external ref pin = %q, want empty", pin)
+	}
 }

@@ -104,13 +104,20 @@ type bridgeGrant struct {
 	sessions map[*bridgeSession]struct{}
 }
 
-func (g *bridgeGrant) add(s *bridgeSession) {
+// add registers a live session. It returns false when the grant was revoked
+// before registration, closing the revocation window between authentication
+// and publication; the caller must tear the fresh session down in that case.
+func (g *bridgeGrant) add(s *bridgeSession) bool {
 	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.revoked {
+		return false
+	}
 	if g.sessions == nil {
 		g.sessions = map[*bridgeSession]struct{}{}
 	}
 	g.sessions[s] = struct{}{}
-	g.mu.Unlock()
+	return true
 }
 
 func (g *bridgeGrant) remove(s *bridgeSession) {
@@ -342,9 +349,16 @@ func (o *bridgeRunObserver) Log(source, line string) {
 }
 
 // resolveTarget returns the owner's chosen ref and its pinned install. The
-// injected resolver is the production seam to the assistant; the default asks
-// the assistant over the bus and cannot supply the pin, so it only applies to
-// the unpinned built-in choice.
+// injected resolver is the production seam to the assistant, which supplies the
+// installation identity the owner's choice is stored against. The default asks
+// the assistant over the bus; that wire choice carries the ref but not the
+// stored pin, so for a non-empty ref it resolves the current installation
+// identity from the same registry storage the assistant pins against
+// (assistant.transcriptionRefOf -> Manager.TranscriptionInstall). It must never
+// hand back the empty pin for an external ref: checkInstall treats an empty pin
+// as the unpinned choice and would accept any reinstall. A ref that no longer
+// names an installed transcription contribution fails closed. The empty ref is
+// the built-in/device-default choice and stays unpinned.
 func (b *transcriptionBridge) resolveTarget(ctx context.Context) (ref, pinnedInstall string, err error) {
 	if b.h.opts.TranscriptionBridgeTarget != nil {
 		return b.h.opts.TranscriptionBridgeTarget(ctx)
@@ -353,7 +367,15 @@ func (b *transcriptionBridge) resolveTarget(ctx context.Context) (ref, pinnedIns
 	if !ok {
 		return "", "", ErrBridgeTargetUnavailable
 	}
-	return choice.Extension, "", nil
+	ref = choice.Extension
+	if ref == "" {
+		return "", "", nil
+	}
+	pinnedInstall = b.h.TranscriptionInstall(ref)
+	if pinnedInstall == "" {
+		return ref, "", fmt.Errorf("%w: %q is not an installed transcription contribution", ErrBridgeTargetUnavailable, ref)
+	}
+	return ref, pinnedInstall, nil
 }
 
 // checkInstall enforces the pinned installation identity. An empty pin means
@@ -423,6 +445,10 @@ func (b *transcriptionBridge) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	down, err := websocket.Accept(w, r, &websocket.AcceptOptions{})
 	if err != nil {
+		// The client upgrade failed, but the upstream job is already dialed: close
+		// it immediately so the provider does not hold the transcription session
+		// open until its own timeout, then release the dial accounting.
+		_ = up.CloseNow()
 		doneUp()
 		return
 	}
@@ -437,7 +463,14 @@ func (b *transcriptionBridge) handleWS(w http.ResponseWriter, r *http.Request) {
 		bridge: b, grant: g, down: down, up: up, doneUp: doneUp,
 		cancel: sessCancel,
 	}
-	g.add(sess)
+	// Revocation can land between authenticate and add. add reports it
+	// atomically; tear the fresh session down and release the upstream dial
+	// without ever counting it as active or running its pumps.
+	if !g.add(sess) {
+		sess.fail()
+		doneUp()
+		return
+	}
 	b.addActive()
 	sess.run(sessCtx)
 }
