@@ -414,6 +414,47 @@ func TestNormalizeRemotePortsAndAtInPath(t *testing.T) {
 	}
 }
 
+func TestNormalizeRemoteCanonicalAccountPortAndNumericSCPPath(t *testing.T) {
+	const principal = "account-0123456789abcdef0123456789abcdef"
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		// CanonicalGitOrigin output for custom SSH account on a non-default port preserves the port.
+		{principal + "@" + "git.example.test:2222/org/repo", "git.example.test:2222/org/repo"},
+		{principal + "@" + "[2001:db8::1]:2222/org/repo", "[2001:db8::1]:2222/org/repo"},
+		{principal + "@" + "git.example.test/org/repo", "git.example.test/org/repo"},
+		// Ordinary SCP remotes with numeric first path segment rewrite ':' to '/'.
+		{"git@" + "git.example.test:2222/org/repo.git", "git.example.test/2222/org/repo"},
+		{"alice@" + "git.example.test:2222/org/repo.git", "git.example.test/2222/org/repo"},
+		{"git@" + "[2001:db8::1]:2222/org/repo.git", "[2001:db8::1]/2222/org/repo"},
+		// Numeric segments outside valid TCP port range (leading zero or >65535) are paths, not ports.
+		{"git.example.test:0022/org/repo.git", "git.example.test/0022/org/repo"},
+		{"git.example.test:99999/org/repo.git", "git.example.test/99999/org/repo"},
+		{"[2001:db8::1]:99999/org/repo.git", "[2001:db8::1]/99999/org/repo"},
+	}
+	for _, tc := range cases {
+		got := NormalizeRemote(tc.raw)
+		if got != tc.want {
+			t.Errorf("NormalizeRemote(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+		if again := NormalizeRemote(got); again != got {
+			t.Errorf("NormalizeRemote(%q) not idempotent: %q -> %q", tc.raw, got, again)
+		}
+	}
+
+	paths := RepoPaths{
+		"https://git.example.test:2222/org/repo.git": {"gpu-box": "/srv/repos/custom-port"},
+		"https://[2001:db8::1]:2222/org/repo.git":    {"gpu-box": "/srv/repos/ipv6-port"},
+	}
+	if got, ok := RepoPath(paths, principal+"@"+"git.example.test:2222/org/repo", "gpu-box"); !ok || got != "/srv/repos/custom-port" {
+		t.Fatalf("RepoPath canonical account host:port = %q,%v, want /srv/repos/custom-port", got, ok)
+	}
+	if got, ok := RepoPath(paths, principal+"@"+"[2001:db8::1]:2222/org/repo", "gpu-box"); !ok || got != "/srv/repos/ipv6-port" {
+		t.Fatalf("RepoPath canonical account ipv6:port = %q,%v, want /srv/repos/ipv6-port", got, ok)
+	}
+}
+
 func TestLoadHistoryRejectsOutOfOrderSamples(t *testing.T) {
 	var history LoadHistory
 	history.Observe("box", 100, 1)

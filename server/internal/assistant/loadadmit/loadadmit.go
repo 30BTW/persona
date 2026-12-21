@@ -509,17 +509,18 @@ func NormalizeRemote(remote string) string {
 
 func normalizeSchemelessRemote(r string) string {
 	first, rest, hasSlash := strings.Cut(r, "/")
-	hasAt := false
 	if open := strings.Index(first, "["); open >= 0 && (open == 0 || first[open-1] == '@') {
 		if closeRel := strings.Index(first[open:], "]"); closeRel > 1 {
+			scpUser := false
 			if open > 0 {
+				user := first[:open-1]
+				scpUser = !isCanonicalAccountPrincipal(user)
 				first = first[open:]
-				hasAt = true
 			}
 			end := closeRel
 			if end+1 < len(first) && first[end+1] == ':' {
 				after := first[end+2:]
-				if hasAt || !hasSlash || !isAllDigits(after) {
+				if scpUser || !hasSlash || !isPortNumber(after) {
 					if after == "" && hasSlash {
 						first = first[:end+1]
 					} else {
@@ -530,16 +531,20 @@ func normalizeSchemelessRemote(r string) string {
 		}
 	} else if colon := strings.Index(first, ":"); colon > 0 {
 		host, after := first[:colon], first[colon+1:]
+		scpUser := false
 		if at := strings.LastIndex(host, "@"); at > 0 {
+			user := host[:at]
 			host = host[at+1:]
-			hasAt = true
+			scpUser = !isCanonicalAccountPrincipal(user)
 		}
-		if hasAt || !hasSlash || !isAllDigits(after) {
+		if scpUser || !hasSlash || !isPortNumber(after) {
 			if after == "" && hasSlash {
 				first = host
 			} else {
 				first = host + "/" + after
 			}
+		} else {
+			first = host + ":" + after
 		}
 	} else if at := strings.LastIndex(first, "@"); at > 0 {
 		first = first[at+1:]
@@ -574,16 +579,34 @@ func stripDefaultRemotePort(scheme, auth string) string {
 	return auth
 }
 
-func isAllDigits(s string) bool {
-	if s == "" {
+// isCanonicalAccountPrincipal matches the principal digest emitted by
+// workspace.GitNetworkOrigin ("account-" followed by 32 lowercase hex chars).
+func isCanonicalAccountPrincipal(user string) bool {
+	const prefix = "account-"
+	if len(user) != len(prefix)+32 || !strings.HasPrefix(user, prefix) {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
+	for i := len(prefix); i < len(user); i++ {
+		c := user[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
 			return false
 		}
 	}
 	return true
+}
+
+func isPortNumber(s string) bool {
+	if len(s) == 0 || len(s) > 5 || s[0] == '0' {
+		return false
+	}
+	port := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+		port = port*10 + int(s[i]-'0')
+	}
+	return port >= 1 && port <= 65535
 }
 
 // remoteHasHost reports whether the first path segment is a DNS name, IP address or localhost.
