@@ -1518,3 +1518,41 @@ func TestDirectionTreeBurstDuringSync(t *testing.T) {
 		t.Fatal("pending comparison did not publish the final tree exactly once")
 	}
 }
+
+func TestDirectionsStopStopsPendingTimer(t *testing.T) {
+	e := directionEnv(t, &memStore{})
+	e.s.directions.after = nil
+	e.s.directionsSoon()
+	b := &e.s.directions
+	b.mu.Lock()
+	if b.timer == nil || !b.armed {
+		b.mu.Unlock()
+		t.Fatal("directionsSoon did not arm the real-clock timer")
+	}
+	b.mu.Unlock()
+	e.s.directionsStop()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.timer != nil || b.armed {
+		t.Fatalf("after directionsStop: timer=%v armed=%v, want nil/false", b.timer != nil, b.armed)
+	}
+}
+
+func TestDirectionTreeStopStopsPendingTimer(t *testing.T) {
+	e := directionEnv(t, &memStore{})
+	e.s.dtree.after = nil
+	e.s.directionTreeSoon()
+	b := &e.s.dtree
+	b.mu.Lock()
+	if b.timer == nil || !b.armed {
+		b.mu.Unlock()
+		t.Fatal("directionTreeSoon did not arm the real-clock timer")
+	}
+	b.mu.Unlock()
+	e.s.directionTreeStop()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.timer != nil || b.armed {
+		t.Fatalf("after directionTreeStop: timer=%v armed=%v, want nil/false", b.timer != nil, b.armed)
+	}
+}
