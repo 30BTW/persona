@@ -92,6 +92,79 @@ func TestEventToItemsProjectsItemCompletedAndSkipsStartedAndDeveloper(t *testing
 	}
 }
 
+func TestEventToItemsMcpToolCallErrorDetection(t *testing.T) {
+	cases := []struct {
+		name       string
+		line       string
+		wantResult bool
+		wantErr    bool
+		wantText   string
+	}{
+		{
+			name:       "failed status with nested result.isError",
+			line:       `{"timestamp":"2026-12-21T10:00:00Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"mcp-failed-res","server":"cua","tool":"js","arguments":{"code":"1"},"status":"failed","result":{"content":[{"type":"text","text":"denied"}],"isError":true}}}}`,
+			wantResult: true,
+			wantErr:    true,
+			wantText:   `{"content":[{"type":"text","text":"denied"}],"isError":true}`,
+		},
+		{
+			name:       "completed status with nested result.isError",
+			line:       `{"timestamp":"2026-12-21T10:00:01Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"mcp-res-err","server":"docs","tool":"get","arguments":{},"status":"completed","result":{"content":[{"type":"text","text":"not found"}],"isError":true}}}}`,
+			wantResult: true,
+			wantErr:    true,
+			wantText:   `{"content":[{"type":"text","text":"not found"}],"isError":true}`,
+		},
+		{
+			name:       "failed status with item error and no result",
+			line:       `{"timestamp":"2026-12-21T10:00:02Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"mcp-err-obj","server":"docs","tool":"get","arguments":{},"status":"failed","error":{"message":"boom"}}}}`,
+			wantResult: true,
+			wantErr:    true,
+			wantText:   `{"message":"boom"}`,
+		},
+		{
+			name:       "failed status with empty result and no error payload",
+			line:       `{"timestamp":"2026-12-21T10:00:03Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"mcp-empty-fail","server":"docs","tool":"get","arguments":{},"status":"failed"}}}`,
+			wantResult: true,
+			wantErr:    true,
+			wantText:   "",
+		},
+		{
+			name:       "top-level isError remains supported",
+			line:       `{"timestamp":"2026-12-21T10:00:04Z","type":"response_item","payload":{"type":"mcp_tool_call","id":"mcp-top-err","server":"docs","tool":"get","arguments":{},"isError":true}}`,
+			wantResult: true,
+			wantErr:    true,
+			wantText:   "",
+		},
+		{
+			name:       "completed non-error stays IsError false",
+			line:       `{"timestamp":"2026-12-21T10:00:05Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"mcp-ok","server":"docs","tool":"get","arguments":{},"status":"completed","result":{"content":[{"type":"text","text":"ok"}],"isError":false}}}}`,
+			wantResult: true,
+			wantErr:    false,
+			wantText:   `{"content":[{"type":"text","text":"ok"}],"isError":false}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			items := eventToItems(decodeRolloutLine(t, tc.line), 1)
+			wantLen := 1
+			if tc.wantResult {
+				wantLen = 2
+			}
+			if len(items) != wantLen {
+				t.Fatalf("got %d items, want %d: %+v", len(items), wantLen, items)
+			}
+			if !tc.wantResult {
+				return
+			}
+			res := items[1]
+			if res.Kind != "tool_result" || res.IsError != tc.wantErr || res.Text != tc.wantText {
+				t.Fatalf("tool_result = %+v, want IsError=%v Text=%q", res, tc.wantErr, tc.wantText)
+			}
+		})
+	}
+}
+
 func agentEvent(turnID string, offset int64, text string) *rollout.Event {
 	return &rollout.Event{Offset: offset, PayloadType: rollout.PayloadAgentMessage,
 		Message: &rollout.MessageEvent{Type: rollout.PayloadAgentMessage, TurnID: turnID, Message: text}}

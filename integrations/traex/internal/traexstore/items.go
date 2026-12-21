@@ -212,17 +212,24 @@ func eventToItems(ev *rollout.Event, seq int64) []runtimesdk.SessionItem {
 				ToolName: name, ToolUseID: toolUseID, ToolInput: toolInput, Timestamp: ts,
 			}}
 			resText := strings.TrimSpace(it.Text)
-			if resText == "" && len(it.Result) > 0 && string(it.Result) != "null" {
-				resText = strings.TrimSpace(string(it.Result))
+			if resText == "" {
+				if rawRes := strings.TrimSpace(string(it.Result)); rawRes != "" && rawRes != "null" {
+					resText = rawRes
+				}
 			}
-			if resText != "" || it.IsError {
+			itemErr := mcpItemError(ev)
+			isErr := it.IsError || strings.EqualFold(it.Status, "failed") || mcpResultIsError(it.Result) || itemErr != ""
+			if resText == "" && itemErr != "" {
+				resText = itemErr
+			}
+			if resText != "" || isErr {
 				resultID := ""
 				if it.ID != "" {
 					resultID = it.ID + ":result"
 				}
 				out = append(out, runtimesdk.SessionItem{
 					ID: resultID, Seq: seq + 1, Kind: "tool_result", Role: "tool",
-					ToolUseID: toolUseID, Text: resText, IsError: it.IsError, Timestamp: ts,
+					ToolUseID: toolUseID, Text: resText, IsError: isErr, Timestamp: ts,
 				})
 			}
 			return out
@@ -292,4 +299,46 @@ func commandOutputText(it *rollout.Item) string {
 	default:
 		return stderr
 	}
+}
+
+func mcpResultIsError(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var res struct {
+		IsError bool `json:"isError"`
+	}
+	return json.Unmarshal(raw, &res) == nil && res.IsError
+}
+
+// mcpItemError extracts a non-null "error" field from the raw rollout payload
+// of an MCP tool call, matching codex.go when rollout.Item omits the field.
+func mcpItemError(ev *rollout.Event) string {
+	if ev == nil || len(ev.Payload) == 0 {
+		return ""
+	}
+	var raw json.RawMessage
+	switch ev.Type {
+	case rollout.TypeResponseItem:
+		var item struct {
+			Error json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal(ev.Payload, &item) == nil {
+			raw = item.Error
+		}
+	case rollout.TypeEventMsg:
+		var msg struct {
+			Item struct {
+				Error json.RawMessage `json:"error"`
+			} `json:"item"`
+		}
+		if json.Unmarshal(ev.Payload, &msg) == nil {
+			raw = msg.Item.Error
+		}
+	}
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return ""
+	}
+	return s
 }
