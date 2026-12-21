@@ -773,6 +773,38 @@ linked into every shard. The declarations move rather than copy (an AST diff of 
 None of the W10-1e4 helpers is Unix-only, so the Windows cross-compiles of the empty, session and launcher
 shards pass without adding anything to `testkit_node_shard_unix_test.go`.
 
+W10-1e5 adds the `codex` cluster for the `codex*_test.go` prefix: 134 files / 40,616 lines at the W10-1e5
+merge base, of which 129 carry the `node_codex` clause (36,814 lines in the tagged files after the shared
+declarations below move out). Five stay untagged. Three are left byte-for-byte untouched for in-flight changes
+that edit them (#36489: `codex_desktop_test.go`, `codex_desktop_windows_test.go`; #36051:
+`codex_global_state_sqlite_test.go`). `codex_start_test.go` stays universal because it defines
+`TestCodexStartHelper`, the `-test.run=^TestCodexStartHelper$` child entry reached from the launcher
+(`engine_switch_test.go`), runtime (`model_source_codex_test.go`) and untagged Windows
+(`readonly_launch_windows_test.go`) tests plus its own re-exec parents. `codex_start_effort_cli_test.go` stays
+universal as a pinned hand-written fake-tool fixture: it defines the cross-cluster `writeExecutable` writer
+(used by the assistant, larkgate, launcher, managed and usage-windows clusters) whose `strings.HasPrefix(body,
+"#!")` detection token is one of the six `#!` scripts the baseline pins to that exact file name, so the writer
+and its token cannot move into the zero-`#!` universal testkit. The other cross-cluster codex-app fixture,
+`codexAppNode`, is consumed by the untagged `desktop_start_test.go`, so it moves whole into
+`testkit_node_shard_test.go`; its one inline `#!/bin/sh` CLI stub now goes through the sanctioned
+`writeExecutable` writer instead of a hand-written `os.WriteFile`, which routes the literal through
+`fakeexe.Write` and lowers the `codexapp_new_test.go` baseline from 4 to 3 (the ratchet only goes down). At the
+W10-1e5 merge base the prior eleven clusters cover 592/1,362 files (179,467 lines, 44.1% of test lines); after
+this wave the twelve clusters cover 721/1,363 files (216,281 lines, 53.1% of test lines).
+
+The codex wave adds 102 top-level declaration nodes (functions, methods, types and grouped constants; 121
+named symbols once grouped blocks are expanded) to the universal `testkit_node_shard_test.go`, which grows from
+8,033 to 9,276 lines, including the `remoteFixture` remote-server harness with its methods, the codex app/bus and
+catalog fixtures, and the rollout/seed helpers the other clusters and the empty shard link. The Unix-only
+`listenFakeCodexBus`/`noFakeCodexBus` pair (32 lines with imports) joins
+`testkit_node_shard_unix_test.go` (`!windows`, 112 to 144 lines), and the Windows-only live-console rig
+(`liveConsole` with `openLiveArgv` and its `screen`/`keys`/`wait`/`alive`/`close` methods, plus `envBlock` and
+`liveKeys`) moves to a new `testkit_node_shard_windows_test.go` (`//go:build windows`, 171 lines) so the
+Windows build never sees the Unix bus twins and vice versa. As in the earlier waves, the declarations move, not
+copy; an AST reconciliation of every `Test*`/`Benchmark*`/`Fuzz*` function against the merge base reports the
+same 7,220 functions with zero added, missing or body-modified. Both the empty and the codex shard cross-compile
+for `GOOS=windows GOARCH=amd64 CGO_ENABLED=0`.
+
 Four pure platform-variant helper files, `herdrcorefake_{other,windows}_test.go` and
 `claudepeer_fake_{other,windows}_test.go`, keep their native `!windows` / `_windows` platform constraint and no
 shard clause: they define the platform-specific `listenHCTest` / `listenFakeInbox` socket implementations that
@@ -824,12 +856,13 @@ go test -tags node_shard,node_extgate -run 'TestGateProxy' ./internal/node
 go test -tags node_shard,node_assistant -run 'Test(Assistant|Guest)' ./internal/node
 go test -tags node_shard,node_session -run 'Test(Session|Sessions|Task|Inbox)' ./internal/node
 go test -tags node_shard,node_launcher -run 'Test(Launcher|Launchers|UsageWindows|Engine)' ./internal/node
+go test -tags node_shard,node_codex -run 'TestCodex' ./internal/node
 ```
 
 Every shard is compile-checked together with the empty shard (`-tags node_shard`) and the default build:
 
 ```sh
-for s in node_cursoracp node_t3codebridge node_agy node_claude node_larkgate node_host node_runtime node_extgate node_assistant node_session node_launcher; do
+for s in node_cursoracp node_t3codebridge node_agy node_claude node_larkgate node_host node_runtime node_extgate node_assistant node_session node_launcher node_codex; do
   go test -tags "node_shard,$s" -c -o /dev/null ./internal/node
 done
 ```
@@ -872,7 +905,11 @@ untagged cursor launcher check). W10-1e4 hits the same rule for two session-clus
 from the universal `idleTerminalTestProcess` helper) and `TestAgyInboxWorkerHelper` in
 `inbox_agy_attestation_test.go` (reached via `-test.run=^TestAgyInboxWorkerHelper$` from the universal
 `spawnTestWorkerChild` helper and from parent tests in the same file). Both files therefore keep no shard clause
-and carry a one-line `Universal re-exec child entry ...` comment above `package node`. `TestNodeShardTags` scans every string literal for `-test.run=^?Test...` and
+and carry a one-line `Universal re-exec child entry ...` comment above `package node`. W10-1e5 hits the same rule
+for the codex cluster: `TestCodexStartHelper` in `codex_start_test.go` is reached by `-test.run=^TestCodexStartHelper$`
+from codex parents in the same universal file, from the launcher `engine_switch_test.go` and the runtime
+`model_source_codex_test.go`, and from the untagged Windows `readonly_launch_windows_test.go`, so
+`codex_start_test.go` keeps no shard clause and stays linked into every shard binary. `TestNodeShardTags` scans every string literal for `-test.run=^?Test...` and
 reports when an untagged or different-cluster caller points at a shard-tagged entry; `TestNodeShardReexecRunPlanted`
 and the `TestNodeShardTagsPlanted` re-exec cases pin the red (cross-shard/testkit reference) and green (universal
 helper) shapes (Refs #33387).
