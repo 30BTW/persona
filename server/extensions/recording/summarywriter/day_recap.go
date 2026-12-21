@@ -334,6 +334,9 @@ func (s *Service) runDayRecap(ctx context.Context, did kbdoc.DomainID) (*dayReca
 		cur.RecapVersion = nextVersion
 		cur.RecapRev = cur.Revision
 		cur.RecapText = m.TextRev
+		if cur.RecapNotedText < m.TextRev {
+			cur.RecapNotedText = m.TextRev
+		}
 		cur.RecapFinal = final
 		cur.RecapState = stateReady
 		cur.RecapDue = nil
