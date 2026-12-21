@@ -8,6 +8,7 @@ import type {
 } from "../../spec/desktop-bridge.js";
 import { allowPinnedSessionRequest } from "./tls-pin.js";
 import type { HubPin } from "./tls-pin.js";
+import { parseDeepLink } from "./urls.js";
 
 /** Mode advertised over DesktopBridge.htmlSandbox when Electron Tier 1 guards are active. */
 export const HTML_SANDBOX_MODE = "electron-webrequest" as const;
@@ -132,7 +133,7 @@ export function isSandboxedFrame(
     }
     current = current.parent;
   }
-  return false;
+  return Boolean(current && current.parent !== null);
 }
 
 /**
@@ -356,7 +357,9 @@ export function isAllowedBridgeOpenURL(raw: string): boolean {
     return false;
   }
   if (parsed.username || parsed.password) return false;
-  return parsed.protocol === "https:" || parsed.protocol === "persona:";
+  if (parsed.protocol === "https:") return true;
+  if (parsed.protocol === "persona:") return parseDeepLink(raw)?.kind === "open";
+  return false;
 }
 
 function parseBounds(value: unknown): DesktopHtmlSandboxBounds | undefined {
