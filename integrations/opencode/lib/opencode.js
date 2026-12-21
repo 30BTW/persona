@@ -966,6 +966,7 @@ export function createOpencodeHost(deps, options = {}) {
     onSessionId?.(id)
 
     const s = st(id)
+    if (s.lastSeq === undefined) s.lastSeq = 0
     s.startedByPersona = true
     if (chosenModel) s.model = chosenModel.id
     if (reqEffort) s.effort = reqEffort
