@@ -481,6 +481,7 @@ type Snapshot struct {
 	UnstartedHidden int                // unstarted tasks in this scope without a displayed row
 	Plans           []SnapshotPlan     // plan cards in the main conversation waiting for "Start", newest first (at most five)
 	PlansTotal      int
+	RecentPlans     []SnapshotRecentPlan // plans in this conversation recently started or dismissed (live-read)
 
 	FollowingEnabled bool                // Inbox is enabled and available; false leaves the whole section out
 	Following        []SnapshotFollowing // open inbox matters being followed, earliest check first (at most five)

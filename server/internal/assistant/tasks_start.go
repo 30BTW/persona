@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -650,6 +651,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 	} else {
 		s.signalPlannedWriteConflicts(ctx, p)
 	}
+	s.snapshotStale()
 	s.broadcastEvent(ctx, assistantwire.TaskPlanEvent[*TaskPlan]{Type: assistantwire.TaskPlanChanged, Plan: s.planWithSpace(ctx, p)})
 	s.issuePlanShareGrants(ctx, p, ownerStarts(ctx) && automatic == nil, opts.excluded)
 	for i := range p.Tasks {
@@ -1428,8 +1430,20 @@ func (s *Service) startPlanTask(planID, conversation string, i int, t PlanTask, 
 // goroutine is scheduled, and the manager must not see that gap as idle. Keep the reservation through cleanup.
 func (s *Service) startPlanTaskAsync(planID, conversation string, i int, t PlanTask, retry bool, after func()) {
 	s.taskStarting.Add(1)
+	if t.TodoID != "" {
+		s.tasks.mu.Lock()
+		livesnapshot.TrackInFlight(&s.tasks.planTaskStarting, t.TodoID)
+		s.tasks.mu.Unlock()
+	}
 	go func() {
 		defer s.taskStarting.Add(-1)
+		if t.TodoID != "" {
+			defer func() {
+				s.tasks.mu.Lock()
+				livesnapshot.ReleaseInFlight(s.tasks.planTaskStarting, t.TodoID)
+				s.tasks.mu.Unlock()
+			}()
+		}
 		s.runPlanTaskStart(planID, conversation, i, t, retry, func(PlanTask) {
 			if after != nil {
 				after()
@@ -1863,6 +1877,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 					pt.Queue = nil
 				}
 			})
+			s.snapshotStale()
 		}
 	}
 	if err == nil && t.deferredStart != nil {
