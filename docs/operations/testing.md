@@ -990,6 +990,33 @@ cross-package test needs internal diagnostic state, prefer a production read-onl
 pattern: each fixture gets a throw-away `HOME` and a controlled `PATH`, and cleanup cancels the RPC context, closes both
 pipe ends and waits for the node and manager Serve goroutines before the environment is restored.
 
+### Shard tags for the hub root package's tests (#34788)
+
+The `server/internal/hub` root package uses the same opt-in mechanism for its first three clusters. At the first
+cut, 46 `push*_test.go` files carry `hub_push`, 36 update files (34 `selfupdate*` files plus
+`update_failure_delivery_test.go` and `hello_shutdown_test.go`, whose controlled-shutdown test uses the update
+recovery fixture) carry `hub_update`, and nine artifact files (`artifacts*` and
+`config_artifacts_test.go`) carry `hub_artifacts`. A tagged file starts with `!hub_shard || hub_<cluster>` or keeps
+its existing platform constraint as `<constraint> && (!hub_shard || hub_<cluster>)`. The default build still compiles
+every test; `-tags hub_shard` compiles only the untagged universal tests, and `-tags hub_shard,hub_<cluster>` adds
+one cluster.
+
+Shared fixtures move (not copied) into the untagged, helper-only `hub_shard_helpers_test.go`. Its name deliberately
+does not start with `testkit_`: the hub's `testkit_lines` budget is already at its 191-line cap, so this pure move
+stays in the ordinary `test_lines` total where those declarations were counted before; deleting the emptied
+`push_helpers_test.go` offsets the added file in `test_files`. The Hub shard guard still requires this file to be
+untagged and helper-only. `push_relay_test.go` and `push_mac_test.go` stay untagged because their shared wait helpers
+contain `time.Sleep` calls pinned to those file names by `scripts/ci/sleep_baseline.json`, and
+`selfupdate_cutover_reference_test.go` stays untagged because `TestMain` calls `runCutoverFixture`.
+Helpers that import `internal/upgrade` stay in a `selfupdate_*` update file: the upgrade-import guard does not
+exempt the shared helper file, and an untagged caller of such a helper (such as `hello_shutdown_test.go`) joins
+`hub_update`.
+`TestHubShardTags` and `TestHubShardRefs` (`server/internal/archguard/hub_shard_test.go`,
+`hub_shard_refs_test.go`), including planted red/green cases, enforce the clause form and cluster list, the
+helper-only shared file, process-wide hooks, exported methods on shared types, `-test.run=` child entries and
+cross-shard symbol references. CI does not run the three shards separately yet; the default suite remains the
+authoritative full run while the clusters and universal-test share are being measured.
+
 ## Go build cache across worktrees
 
 Unless `-trimpath` is set, Go's build cache key for a package includes the package's absolute directory. The same
