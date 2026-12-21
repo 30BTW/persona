@@ -53,6 +53,8 @@ type searchKey struct{ machine, session string }
 type searchCursor struct {
 	history  string
 	afterSeq int
+	// reconcilePending keeps a verified history/raw-tail change dirty until a page write persists it.
+	reconcilePending bool
 }
 
 // searchRefusal is one conversation's deterministic visibility-refusal backoff and log throttle.
