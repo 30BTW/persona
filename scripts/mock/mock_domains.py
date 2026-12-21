@@ -180,6 +180,7 @@ DOMAINS = [
     "plan_unverified_mock",  # an unverified plan task and the owner's own confirmation (#35900 follow-up), MOCK_PLAN_UNVERIFIED
     "approvals_mock",  # card submission counts and a blocked task decision, MOCK_APPROVALS
     "sharing_mock",  # first-use conversation links and document reviews, MOCK_SHARING
+    "swarm_mock",  # main Assistant and widget worker Live Swarm Board, MOCK_SWARM
 ]
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
