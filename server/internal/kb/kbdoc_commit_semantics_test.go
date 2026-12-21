@@ -173,7 +173,7 @@ func TestKBDocCommitGroupCrashRecoveryOnReopen(t *testing.T) {
 	c2aSeed(t, e)
 	st := e.Store
 
-	group, err := beginKBDocCommitGroup(st, recID)
+	group, err := beginKBDocCommitGroup(st, recID, []string{"summary.md", "minutes.json"})
 	if err != nil {
 		t.Fatal(err)
 	}

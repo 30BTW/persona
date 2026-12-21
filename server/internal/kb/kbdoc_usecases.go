@@ -278,7 +278,7 @@ func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (receipt kbdoc
 	// From here on every mutation is covered by the group journal: any error
 	// rolls the whole commit back to the pre-commit snapshot. The journal is
 	// removed only after the idempotency record and every file are durable.
-	group, err := beginKBDocCommitGroup(st, rid)
+	group, err := beginKBDocCommitGroup(st, rid, kbdocCommitTouchedFiles(c, coreChanged))
 	if err != nil {
 		return kbdoc.CommitReceipt{}, kbdocStoreError(err)
 	}
@@ -365,14 +365,19 @@ func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (receipt kbdoc
 
 	// Whole-part deletions are part of the same journaled group. Removing an
 	// absent file is a no-op, matching the legacy writer's os.Remove semantics.
+	deletedAny := false
 	for _, kind := range c.DeleteDocs {
 		files, ok := kbdocDeleteFiles(kind)
 		if !ok {
 			return kbdoc.CommitReceipt{}, kbdocInvalid("delete_docs", "kind "+string(kind)+" cannot be deleted through a commit")
 		}
 		for _, name := range files {
-			if err := k.deleteDomainPart(rid, name); err != nil {
+			removed, err := k.deleteDomainPart(rid, name)
+			if err != nil {
 				return kbdoc.CommitReceipt{}, err
+			}
+			if removed {
+				deletedAny = true
 			}
 			changed = true
 		}
@@ -470,6 +475,11 @@ func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (receipt kbdoc
 		st.notify(KindRecording, rid, string(recordingwire.ChangeMessages))
 		k.e.index(KindRecording, rid, core.Name, core.Tagging, core.OneLine, core.StartedAt)
 		st.SearchIndexPurge()
+	} else if deletedAny {
+		// A delete-only commit does not bump the core revision, so the block
+		// above does not run; stale search entries for the removed document
+		// still have to be purged rather than lingering until periodic cleanup.
+		st.SearchIndexPurge()
 	}
 	if len(bookParts) > 0 {
 		k.e.meetingChanged(rid, bookParts)
@@ -506,19 +516,24 @@ func (k *KBDoc) writeDomainPart(rid, name string, content []byte) error {
 }
 
 // deleteDomainPart removes one auxiliary part file under the files lock. A
-// missing file is success: deletion is idempotent and the commit group journal
-// restores it if a later write fails.
-func (k *KBDoc) deleteDomainPart(rid, name string) error {
+// missing file is success with removed=false: deletion is idempotent and the
+// commit group journal restores it if a later write fails. The bool reports
+// whether an existing file was actually removed, so a delete-only commit can
+// purge the search index only when something really disappeared.
+func (k *KBDoc) deleteDomainPart(rid, name string) (bool, error) {
 	st := k.e.Store
 	st.recFilesMu.Lock()
 	defer st.recFilesMu.Unlock()
 	if _, gone := st.tombstones()[rid]; gone {
-		return kbdocNotFound("domain_id", "domain was deleted")
+		return false, kbdocNotFound("domain_id", "domain was deleted")
 	}
-	if err := os.Remove(st.path(KindRecording, rid, name)); err != nil && !os.IsNotExist(err) {
-		return kbdocStoreError(err)
+	if err := os.Remove(st.path(KindRecording, rid, name)); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, kbdocStoreError(err)
 	}
-	return nil
+	return true, nil
 }
 
 func mapKBDocCommitError(err error) error {
@@ -550,11 +565,20 @@ func (k *KBDoc) UpdateBook(ctx context.Context, id kbdoc.DomainID, p kbdoc.BookP
 	if err != nil {
 		return 0, err
 	}
+	st := k.e.Store
+	// Serialize the read-CAS-write against CommitDomain's snapshot/rollback
+	// group and the legacy recording writers on the canonical
+	// recMu -> meetMu -> recFilesMu order. The internal apply helpers take the
+	// lower locks only; recMu is not re-taken here (CommitDomain calls them
+	// directly while already holding it).
+	st.recMu.Lock()
 	newRev, parts, err := k.applyBookPatch(rid, r.StartedAt, p)
+	st.recMu.Unlock()
 	if err != nil {
 		return 0, err
 	}
-	st := k.e.Store
+	// Callbacks run after recMu is released so a listener can re-enter the
+	// store locks without self-deadlocking.
 	switch p.Book {
 	case kbdoc.BookPhotos:
 		st.notify(KindRecording, rid, string(recordingwire.ChangeMetadata))
@@ -1060,6 +1084,13 @@ func (k *KBDoc) PutAsset(ctx context.Context, id kbdoc.DomainID, a kbdoc.AssetPu
 	if err != nil {
 		return kbdoc.AssetRef{}, err
 	}
+	st := k.e.Store
+	// Hold recMu across the manifest read-modify-write so PutAsset is serialized
+	// with CommitDomain's group snapshot/rollback (order recMu -> recFilesMu).
+	// CommitDomain calls the internal putAsset directly while holding recMu,
+	// so it never re-enters this public entry.
+	st.recMu.Lock()
+	defer st.recMu.Unlock()
 	if _, _, err := k.requireDomain(id); err != nil {
 		return kbdoc.AssetRef{}, err
 	}

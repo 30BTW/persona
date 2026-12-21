@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
@@ -45,26 +46,76 @@ const (
 	kbdocIdempotencyLimit = 64
 )
 
-// kbdocGroupFiles is the fixed superset of top-level files a CommitDomain can
-// mutate. Snapshotting unchanged companions too keeps rollback simple and
-// independent of which helper wrote a pair (minutes.json/minutes.md,
-// photos.json/photos.md, artifacts.json/artifacts.md).
-var kbdocGroupFiles = []string{
-	"meta.json",
-	"segments.json",
-	"transcript.md",
-	"summary.md",
-	"minutes.json",
-	"minutes.md",
-	"recap.json",
-	"recap.md",
-	meetingFile,
-	photosFile,
-	photosText,
-	artifactsFile,
-	artifactsText,
-	kbdocAssetManifestName,
-	kbdocIdempotencyFile,
+// kbdocCommitTouchedFiles returns exactly the top-level files one CommitDomain
+// can mutate. The undo group snapshots only this set: rollback must restore
+// neither files the commit never touched nor an independent writer's successful
+// update that landed after the snapshot. Companion files a writer always
+// replaces together (minutes.json/minutes.md, photos.json/photos.md,
+// artifacts.json/artifacts.md, recap.json/recap.md on delete) are listed as a
+// pair. The caller holds recMu and has resolved coreChanged.
+func kbdocCommitTouchedFiles(c kbdoc.Commit, coreChanged bool) []string {
+	seen := map[string]struct{}{}
+	add := func(name string) { seen[name] = struct{}{} }
+
+	// The core meta/segments/transcript triple is written as one unit by
+	// commitRecording whenever the core changed or the domain is created.
+	if coreChanged {
+		add("meta.json")
+		add("segments.json")
+		add("transcript.md")
+	}
+	for _, p := range c.Docs {
+		switch p.Kind {
+		case kbdoc.DocMinutes:
+			add("minutes.json")
+			add("minutes.md")
+		case kbdoc.DocMeeting:
+			add(meetingFile)
+		case kbdoc.DocTranscript:
+			add("transcript.md")
+		case kbdoc.DocSummary:
+			add("summary.md")
+		case kbdoc.DocRecap:
+			// A DocRecap part writes recap.json only; recap.md is the module
+			// day-recap writer's companion and is removed with the DocRecap
+			// delete set below.
+			add("recap.json")
+		}
+	}
+	for _, kind := range c.DeleteDocs {
+		if files, ok := kbdocDeleteFiles(kind); ok {
+			for _, name := range files {
+				add(name)
+			}
+		}
+	}
+	for _, b := range c.ReplaceBooks {
+		switch b.Book {
+		case kbdoc.BookPhotos:
+			add(photosFile)
+			add(photosText)
+		case kbdoc.BookArtifacts:
+			add(artifactsFile)
+			add(artifactsText)
+		case kbdoc.BookMeeting:
+			add(meetingFile)
+		}
+	}
+	// Content-addressed blobs are immutable and not journaled; only the
+	// manifest that references them is.
+	if len(c.Assets) > 0 {
+		add(kbdocAssetManifestName)
+	}
+	if c.IdempotencyKey != "" {
+		add(kbdocIdempotencyFile)
+	}
+
+	files := make([]string, 0, len(seen))
+	for name := range seen {
+		files = append(files, name)
+	}
+	sort.Strings(files)
+	return files
 }
 
 // kbdocCommitUndo is the durable before-image set for one KBDoc commit group.
@@ -82,10 +133,13 @@ type kbdocCommitGroup struct {
 	undo kbdocCommitUndo
 }
 
-// beginKBDocCommitGroup snapshots the group files and durably writes the undo
+// beginKBDocCommitGroup snapshots exactly files and durably writes the undo
 // journal before the first mutation. The caller holds recMu; the snapshot and
 // journal write take recFilesMu to serialize against every other file writer.
-func beginKBDocCommitGroup(st *Store, rid string) (*kbdocCommitGroup, error) {
+// An empty file set means the commit mutates nothing: no journal is written and
+// rollback/finish are no-ops (an empty journal would fail recovery's shape
+// check).
+func beginKBDocCommitGroup(st *Store, rid string, files []string) (*kbdocCommitGroup, error) {
 	g := &kbdocCommitGroup{
 		st:   st,
 		rid:  rid,
@@ -93,7 +147,7 @@ func beginKBDocCommitGroup(st *Store, rid string) (*kbdocCommitGroup, error) {
 	}
 	st.recFilesMu.Lock()
 	defer st.recFilesMu.Unlock()
-	for _, name := range kbdocGroupFiles {
+	for _, name := range files {
 		raw, err := os.ReadFile(st.path(KindRecording, rid, name))
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -103,6 +157,9 @@ func beginKBDocCommitGroup(st *Store, rid string) (*kbdocCommitGroup, error) {
 			return nil, err
 		}
 		g.undo.Files[name] = raw
+	}
+	if len(g.undo.Files) == 0 {
+		return g, nil
 	}
 	raw, err := json.Marshal(&g.undo)
 	if err != nil {
@@ -114,15 +171,21 @@ func beginKBDocCommitGroup(st *Store, rid string) (*kbdocCommitGroup, error) {
 	return g, nil
 }
 
-// rollback restores every journaled file to its before-image and removes the
-// journal. Recovery deliberately uses archiveWrite and bypasses candidate fault
-// injection, matching recoverRecordingLocked. The caller holds recMu; meeting
-// writers serialize on meetMu, which the caller ensures is held or re-taken
-// around the call.
+// rollback restores every journaled file to its before-image. Recovery uses
+// archiveWrite (or the test-only kbdocRollbackWrite seam) and bypasses candidate
+// fault injection, matching recoverRecordingLocked. The caller holds recMu;
+// meeting writers serialize on meetMu, which the caller ensures is held or
+// re-taken around the call. The journal is removed only when every restore
+// succeeded: on a restore failure it stays on disk as the sole recovery
+// voucher for a later reopen or commit.
 func (g *kbdocCommitGroup) rollback() error {
 	st := g.st
 	st.recFilesMu.Lock()
 	defer st.recFilesMu.Unlock()
+	write := st.kbdocRollbackWrite
+	if write == nil {
+		write = archiveWrite
+	}
 	var rollbackErr error
 	for name, raw := range g.undo.Files {
 		path := st.path(KindRecording, g.rid, name)
@@ -132,12 +195,14 @@ func (g *kbdocCommitGroup) rollback() error {
 			}
 			continue
 		}
-		if err := archiveWrite(path, raw); err != nil {
+		if err := write(path, raw); err != nil {
 			rollbackErr = errors.Join(rollbackErr, err)
 		}
 	}
-	if err := os.Remove(st.path(KindRecording, g.rid, kbdocCommitJournalFile)); err != nil && !os.IsNotExist(err) {
-		rollbackErr = errors.Join(rollbackErr, err)
+	if rollbackErr == nil {
+		if err := os.Remove(st.path(KindRecording, g.rid, kbdocCommitJournalFile)); err != nil && !os.IsNotExist(err) {
+			rollbackErr = errors.Join(rollbackErr, err)
+		}
 	}
 	syncRecordingDir(st.path(KindRecording, g.rid))
 	return rollbackErr
@@ -202,8 +267,10 @@ func kbdocDeleteFiles(kind kbdoc.DocKind) ([]string, bool) {
 		// putExtensionMinutes writes the json+md pair together.
 		return []string{"minutes.json", "minutes.md"}, true
 	case kbdoc.DocRecap:
-		// CommitDomain's DocRecap owns recap.json (recordingwire.RecapFile).
-		return []string{"recap.json"}, true
+		// The day-recap writer produces recap.json and the searchable recap.md
+		// pair; deleting only the JSON would leave the Markdown discoverable.
+		// summary.md is a separate user-facing document and is never touched.
+		return []string{"recap.json", "recap.md"}, true
 	default:
 		return nil, false
 	}
