@@ -31,6 +31,7 @@ import {
   eventFiltersIntegration,
   fetchStreamPerformanceIntegration,
   functionToStringIntegration,
+  getActiveSpan,
   getClient,
   getRootSpan,
   httpClientIntegration,
@@ -49,7 +50,7 @@ import { BASE, stripBase } from "../base";
 import { parse } from "../router";
 import { entryBuild, pageType, regionOf, testidOp } from "../rum/names";
 import { connectionAttributes, ResourceSizes, responseHeaderAttributes } from "./net";
-import { REQUEST_HEADERS, RESPONSE_HEADERS, scrubBreadcrumb, scrubEnvelope, scrubEvent, scrubSpan, type Scrubbers } from "./scrub";
+import { FOREIGN_USER_TIMING, REQUEST_HEADERS, RESPONSE_HEADERS, scrubBreadcrumb, scrubEnvelope, scrubEvent, scrubSpan, type Scrubbers } from "./scrub";
 
 export const SDK_FEATURE = "telemetry_sdk";
 /** The forwarding route, under the API (api() adds /api/v1). */
@@ -226,7 +227,8 @@ export async function startSentry(deps: SentryDeps): Promise<SentryHandle | null
         httpContextIntegration(),
         fetchStreamPerformanceIntegration(),
         bfcacheMetricsIntegration(),
-        userTimingIntegration(),
+        // the app's own marks and measures only (scrub.ts)
+        userTimingIntegration({ ignore: [FOREIGN_USER_TIMING] }),
         elementTimingIntegration(),
       ],
       // every error; traces at the server's own ratio
@@ -253,6 +255,9 @@ export async function startSentry(deps: SentryDeps): Promise<SentryHandle | null
     getClient()?.on("spanStart", (span) => {
       if (getRootSpan(span) === span) span.setAttributes(connectionAttributes());
     });
+    // the page load's began with init, before that hook was there
+    const loading = getActiveSpan();
+    if (loading) getRootSpan(loading).setAttributes(connectionAttributes());
     uiProfiler.startProfiler();
     if (typeof (globalThis as { Profiler?: unknown }).Profiler === "function") {
       // stopping sends the chunk so far; starting at once begins the next under the same profiler id

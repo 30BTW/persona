@@ -3447,19 +3447,26 @@ when a hello no longer says it. The first screen and the early catalogs carry no
   `<METHOD> /api/v1/<pattern>`) with `traceparent`, so the server continues the same trace
   ([server.md](../server/server.md) "Operations"); Web Vitals; interactions (INP), named by their kind only; long tasks
   and long animation frames, with the script's path and function name but never its `invoker`; every resource the
-  page loads (scripts, styles, images, media and others, each by its URL's template); user timing marks and measures;
-  element timing; back/forward cache restores (`bfcacheMetricsIntegration`, a `trace_metric`; it sees only a restore,
+  page loads (scripts, styles, images, media and others, each by its URL's template); user timing marks and measures,
+  the app's own only (named `persona.`, such as the Inbox's), since a page's others come from its browser extensions
+  and would say which the person has installed (#36508); element timing; back/forward cache restores (`bfcacheMetricsIntegration`, a `trace_metric`; it sees only a restore,
   since the SDK starts after the first screen); a streamed response until its body is in. Release health sessions too.
-- **The link on spans** (`lib/sentry/net.ts`, #36371): each request span and each trace's root span carries the
-  connection when it started (`network.online`, and where the browser has them `network.connection.type`,
-  `effective_type`, `rtt`, `downlink` and `save_data`); each request span its sizes from the browser's resource timing
+- **The link on spans** (`lib/sentry/net.ts`, #36371, #36508): each request span and each trace's root span (the page
+  load's too, which begins before the hook that adds it) carries the connection when it started (`network.online`,
+  and where the browser has them `network.connection.type`, `effective_type`, `rtt`, `downlink` and `save_data`); each
+  request span its sizes from the browser's resource timing
   (`http.response.size` on the wire, `http.response.body.size` as sent, gzipped when it was,
   `http.response.body.decoded_size`, `http.response_delivery_type`), since the SDK itself reads only `Content-Length`,
   which a gzipped answer lacks; and two response headers, `http.response.header.content_encoding` and
-  `http.response.header.x_request_id` (the server's own id for the request, the one its log lines carry).
+  `http.response.header.x_request_id` (the server's own id for the request, the one its log lines carry). A request
+  is matched to its entry by its URL without the query, which the SDK drops from `url.full` while the entry keeps it;
+  the SDK's own match is exact, so for a request with a query it finds no entry, and `net.ts` adds that request's
+  timings too (`http.request.*` and `network.protocol.*`, under the SDK's names).
 - **Failed requests and the browser's reports**: an API request the server answered with a 5xx becomes an event
   (`httpClientIntegration`) with its route template, method, status, response size and listed headers; the browser's
-  own reports (deprecations, interventions, crashes; `reportingObserverIntegration`) become events too.
+  own reports (deprecations, interventions, crashes; `reportingObserverIntegration`) become events too. Every event's
+  transaction is the page's type, as a page load's span is named: the SDK names it by the page's path, which holds a
+  machine's name and a session's id (#36508).
 - **Errors**: the page's own listeners (`lib/error-hook.ts`) catch them as before, and `lib/error-reports.ts` hands
   them, the boundaries' errors and the operations' breadcrumbs to the SDK while it runs, so each is reported once, in
   the backend's project the DSN names, and none goes to `/api/v1/error-reports`. A frozen page (`anr`) is still an
