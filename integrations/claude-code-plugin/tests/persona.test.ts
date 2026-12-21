@@ -673,6 +673,33 @@ describe('persona plugin', () => {
     })
   })
 
+  test('preserves model and effort override across a transient session.id outage in turn.step', async ($, on) => {
+    const w = world(on, [
+      { status: 200, body: { messages: [], settings: { id: 's-keep', model: 'gateway-opus-5-5', effort: 'high' }, retry_ms: 60_000 } },
+    ])
+    await $.session.start(start)
+    await w.clock.settle()
+
+    // Both turn.start and step 0 observe a transient session.id failure: override must not be wiped.
+    w.setFailSessionId(true)
+    await $.turn.start({ text: 'task', turnId: 't-outage' })
+    const gen0 = $.turn.step({ turnId: 't-outage', index: 0, model: 'claude-sonnet-5-5', effort: 'low', messageCount: 1 })
+    while (!(await gen0.next()).done) { /* drain step 0 */ }
+
+    // Once session.id recovers on the next step, the user's override still applies.
+    w.setFailSessionId(false)
+    const gen1 = $.turn.step({ turnId: 't-outage', index: 1, model: 'claude-sonnet-5-5', effort: 'low', messageCount: 2 })
+    while (!(await gen1.next()).done) { /* drain step 1 */ }
+    expect(w.steps.at(-1)).toEqual({ model: 'gateway-opus-5-5', effort: 'high' })
+
+    // A genuine switch to a different session ID still clears the old session's override.
+    w.setSessionId('other-session')
+    await $.turn.start({ text: 'new chat', turnId: 't-other' })
+    const genOther = $.turn.step({ turnId: 't-other', index: 0, model: 'claude-sonnet-5-5', effort: 'low', messageCount: 1 })
+    while (!(await genOther.next()).done) { /* drain other session step */ }
+    expect(w.steps.at(-1)).toEqual({ model: 'claude-sonnet-5-5', effort: 'low' })
+  })
+
   test('polls with the effective main-loop effort only for the session that ran the step', async ($, on) => {
     const reply = { status: 200, body: { messages: [], retry_ms: 100 } }
     const w = world(on, Array(10).fill(reply))

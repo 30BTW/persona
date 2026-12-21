@@ -155,7 +155,7 @@ export const register: Register = on => {
           ? activeTurn.session
           : await $.session.id().catch(() => '')
       if (session !== '') activeTurn = { session, turnId: e.turnId }
-      if (override !== undefined) {
+      if (override !== undefined && session !== '') {
         const sessionModel = override.model !== undefined ? await $.session.model().catch(() => undefined) : undefined
         const applied = applyStepOverride(e, override, session, sessionModel)
         override = applied.nextOverride
