@@ -2726,7 +2726,8 @@ request: the phone, the web; not the watch, pairing tokens or extension tokens; 
   before it is compressed. On the repository's mock data a page load's span batch was 448,630 bytes (20,121 gzipped)
   and a first replay segment 617,422 bytes (82,951 gzipped).
 - **Items forwarded**: `event`, `transaction`, `span`, `session`, `sessions`, `client_report`, `profile`,
-  `profile_chunk`, a replay's `replay_event` and `replay_recording` (masked and scrubbed by the app), and
+  `profile_chunk`, a session replay (the web SDK's `replay_event` and `replay_recording`, the iPhone SDK's one
+  `replay_video` item holding its event, its recording and its video; masked and scrubbed by the app, #36584), and
   `trace_metric`, the SDK's own metrics (a name, a number and the few attributes the SDK
   sets, such as the web SDK's back/forward cache restores; #36371). Any other item (attachments such as screenshots or
   view hierarchies, feedback, logs, check-ins) is dropped without an error; an envelope with nothing left is answered as forwarded. The
