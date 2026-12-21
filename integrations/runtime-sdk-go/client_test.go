@@ -1387,3 +1387,179 @@ func TestClientNotifyDedupConcurrentRetriesAfterFirstFailure(t *testing.T) {
 		t.Fatalf("post-success duplicate NotifyDedup: sent=%v err=%v, want false/nil", sent, err)
 	}
 }
+
+type blockingHelloReadConn struct {
+	net.Conn
+	blockOnce   sync.Once
+	readBlocked chan struct{}
+	allowRead   <-chan struct{}
+}
+
+func (c *blockingHelloReadConn) Read(p []byte) (int, error) {
+	c.blockOnce.Do(func() {
+		close(c.readBlocked)
+		<-c.allowRead
+	})
+	return c.Conn.Read(p)
+}
+
+func TestClientPublishDescriptorDuringInFlightHelloSyncsAfterHandshake(t *testing.T) {
+	ctx := testCtx(t)
+	node := startFakeNode(t, fakeNodeOptions{
+		Features: []string{FeaturePreferRunning, FeatureDriverSPI},
+	})
+
+	readBlocked := make(chan struct{})
+	allowRead := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseRead := func() { releaseOnce.Do(func() { close(allowRead) }) }
+	t.Cleanup(releaseRead)
+
+	v1 := sampleDescriptor()
+	v1.DisplayName = "v1-initial"
+
+	client, err := NewClient(Config{
+		Runtime:    "desc-hello-race",
+		SocketPath: node.socketPath,
+		Descriptor: &v1,
+		Dial: func(dialCtx context.Context, addr string) (net.Conn, error) {
+			raw, err := (&net.Dialer{}).DialContext(dialCtx, "unix", addr)
+			if err != nil {
+				return nil, err
+			}
+			return &blockingHelloReadConn{
+				Conn:        raw,
+				readBlocked: readBlocked,
+				allowRead:   allowRead,
+			}, nil
+		},
+		BaseRetry: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	if err := client.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	helloReq, err := node.WaitHello(ctx)
+	if err != nil {
+		t.Fatalf("WaitHello: %v", err)
+	}
+	if helloReq.Driver == nil || helloReq.Driver.DisplayName != "v1-initial" {
+		t.Fatalf("hello descriptor = %+v, want v1-initial", helloReq.Driver)
+	}
+	select {
+	case <-readBlocked:
+	case <-ctx.Done():
+		t.Fatal("hello read did not block")
+	}
+
+	// Update descriptor while runtime.hello is still in flight on the client side.
+	v2 := sampleDescriptor()
+	v2.DisplayName = "v2-during-hello"
+	if err := client.PublishDescriptor(v2); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("PublishDescriptor during hello = %v, want ErrNotConnected", err)
+	}
+
+	releaseRead()
+
+	if _, err := client.WaitReady(ctx); err != nil {
+		t.Fatalf("WaitReady: %v", err)
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	ev, err := node.WaitEvent(waitCtx, EventDriverDescriptorChanged)
+	if err != nil {
+		t.Fatalf("expected driver.descriptor.changed sync after hello, got %v", err)
+	}
+	var payload DriverDescriptorChangedEvent
+	if err := json.Unmarshal(ev.Params, &payload); err != nil {
+		t.Fatalf("unmarshal descriptor event: %v", err)
+	}
+	if payload.Descriptor.DisplayName != "v2-during-hello" {
+		t.Fatalf("synced descriptor = %q, want v2-during-hello", payload.Descriptor.DisplayName)
+	}
+}
+
+func TestClientPublishDescriptorConcurrentMatchesFinalWireOrder(t *testing.T) {
+	ctx := testCtx(t)
+	node := startFakeNode(t, fakeNodeOptions{
+		Features: []string{FeaturePreferRunning, FeatureDriverSPI},
+	})
+
+	initial := sampleDescriptor()
+	client, err := NewClient(Config{
+		Runtime:    "desc-order-race",
+		SocketPath: node.socketPath,
+		Descriptor: &initial,
+		BaseRetry:  20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	if err := client.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if _, err := client.WaitReady(ctx); err != nil {
+		t.Fatalf("WaitReady: %v", err)
+	}
+
+	manyAliases := make([]string, 400)
+	for i := range manyAliases {
+		manyAliases[i] = fmt.Sprintf("alias-%03d-%s", i, strings.Repeat("x", 32))
+	}
+
+	for round := range 25 {
+		big := sampleDescriptor()
+		big.DisplayName = fmt.Sprintf("big-%d", round)
+		big.Aliases = manyAliases
+
+		small := sampleDescriptor()
+		small.DisplayName = fmt.Sprintf("small-%d", round)
+		small.Aliases = []string{"s"}
+
+		start := make(chan struct{})
+		errCh := make(chan error, 2)
+		go func() {
+			<-start
+			errCh <- client.PublishDescriptor(big)
+		}()
+		go func() {
+			<-start
+			errCh <- client.PublishDescriptor(small)
+		}()
+		close(start)
+
+		for range 2 {
+			if err := <-errCh; err != nil {
+				t.Fatalf("round %d PublishDescriptor: %v", round, err)
+			}
+		}
+
+		var lastEvent DriverDescriptorChangedEvent
+		for range 2 {
+			ev, err := node.WaitEvent(ctx, EventDriverDescriptorChanged)
+			if err != nil {
+				t.Fatalf("round %d WaitEvent: %v", round, err)
+			}
+			if err := json.Unmarshal(ev.Params, &lastEvent); err != nil {
+				t.Fatalf("round %d unmarshal: %v", round, err)
+			}
+		}
+
+		var got DriverDescriptorResult
+		if err := node.CallClient(ctx, MethodDriverDescriptor, nil, &got); err != nil {
+			t.Fatalf("round %d driver.descriptor: %v", round, err)
+		}
+		if lastEvent.Descriptor.DisplayName != got.Descriptor.DisplayName {
+			t.Fatalf("round %d wire/state mismatch: last driver.descriptor.changed=%q, driver.descriptor=%q",
+				round, lastEvent.Descriptor.DisplayName, got.Descriptor.DisplayName)
+		}
+	}
+}
