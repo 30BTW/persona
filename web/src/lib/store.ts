@@ -2745,7 +2745,12 @@ export function patchAssistant(patch: Partial<Omit<AssistantInfo, "conversations
 }
 
 /** Optimistically updates `listed_in_agents` across assistant and session rows (#37843). */
-export function patchConversationPlacement(machineId: string, sessionId: string, listedInAgents: boolean) {
+export function patchConversationPlacement(
+  machineId: string,
+  sessionId: string,
+  listedInAgents: boolean,
+  restorePin?: { pin: ConversationPin; index: number },
+) {
   const patchRow = (row: Session): Session =>
     row.session_id === sessionId && (!machineId || !row.machine_id || row.machine_id === machineId)
       ? { ...row, listed_in_agents: listedInAgents || undefined }
@@ -2754,9 +2759,16 @@ export function patchConversationPlacement(machineId: string, sessionId: string,
   const a = state.assistant;
   if (a) {
     const convs = a.conversations.map(patchRow);
-    const pins = listedInAgents && a.pinned_conversations
+    let pins = listedInAgents && a.pinned_conversations
       ? a.pinned_conversations.filter((p) => p.conversation_id !== sessionId)
       : a.pinned_conversations;
+    if (!listedInAgents && restorePin) {
+      const cur = pins ?? [];
+      if (!cur.some((p) => p.conversation_id === restorePin.pin.conversation_id)) {
+        const idx = Math.max(0, Math.min(restorePin.index, cur.length));
+        pins = [...cur.slice(0, idx), restorePin.pin, ...cur.slice(idx)];
+      }
+    }
     const assistant = { ...a, conversations: convs, ...(pins !== undefined ? { pinned_conversations: pins } : {}) };
     cacheAssistant(assistant.manager || cacheKey(), assistant);
     next.assistant = assistant;
