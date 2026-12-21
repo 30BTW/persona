@@ -1092,6 +1092,27 @@ Which of the owner's devices is on a call, so another one shows it ("On a call o
 - **A review meeting call** (`docs/assistant/weekly-review.md`) has no voice socket: the device that answered it is registered by its `answered` report and taken out by `ended` (or 11 minutes after it was answered, its 10-minute cap and one more). An urgent call answered on a phone is a voice call, so it is listed once, by this extension.
 - **Tests**: `voice/live_call_test.go` (the start and heartbeats with the same id, device and conversation, the end; the `live_calls` message's `end` and a report's `ending` end the call with `ended_elsewhere`, another call's id does not; no device, dictation and another extension's call report nothing), `assistant/livecalls/live_calls_test.go` (the list, the device's name from the hub, one message per change and none on a heartbeat, who may report and end, a call over after 60 s), `assistant/live_calls_test.go` (the review call, and the `live_calls` message naming the calls to end), `hub/devices_describe_test.go`.
 
+### 4.21 Latency and routes: measurement definitions (#38006)
+
+How long the user waits on a call, and whether the routes the model chooses work (#33179 "Measurement"), measured without any content: only times, counts, failure codes and run states, never audio, what was said or typed, the model's replies, a task, a tool's arguments or result, nor an id.
+
+**Status.** These are the definitions only. The extension does not report them yet. `GET /info` and the call's last log line (4.14) gain them once the voice code may grow again: this module is at its `internal_temp` size cap (`server/internal/archguard/testdata/internal_temp_size.txt`), and new voice features wait for #34440. The implementation is tracked in #38006.
+
+**The intervals.** Each starts and stops at a frame the extension handles, so each includes the upstream service, the hub and the extension's own scheduling, and excludes the device's capture and playout, the network to the app and human perception. #34873 measures the synthetic loopback side of the same intervals.
+
+| Name | Starts | Stops |
+| --- | --- | --- |
+| `pause_to_first_audio` | The last voiced microphone frame heard while no model speech played | The first reply audio frame queued for the app after it. Not sampled past 30 s: that audio answered something else. |
+| `barge_in_to_clear` | The first voiced frame of a stretch heard over the model's playing speech | The `clear` frame queued for the app, whoever decided it (the energy rule, the service's own interruption or the app's `interrupt`). There is no sample for a stretch that ends without a clear (a gap over 120 ms), for a clear more than 2 s after the stretch's last voice, or for a clear nobody talked over (`remain_silent`). |
+| `tool_round_trip` | A hub tool's function call read from the upstream | Its result sent back on the call. Handovers, the bound conversation's controls and `remain_silent` are not hub tools. |
+| `first_useful_result` | The user's last pause before the model chose a route | The first useful result of the route handed to the model: a hub tool's result without a failure code, or the first agent answer of a handover's run. There is one sample per pause, and none past 10 minutes. |
+
+**Route outcomes** are a proxy. The extension never reads what was asked, so it cannot judge intent. A route is ok when the hub tool it called answered without a failure code, or when the handover's run did not end `refused`, `failed` or `unknown`. A function call of a tool the session did not declare is never ok.
+
+**Figures.** Each interval reports p50 and p95 by nearest rank (the rule #34873 uses), always with its sample count. Routes are reported as a count and an ok count.
+
+**Tests.** `voice/latency_definitions_test.go` pins these definitions on the offline synthetic timelines in `voice/testdata/latency_timelines.json`. Each timeline holds only times, event kinds, failure codes and run states. The test checks every interval's start and stop, the route proxy, and the nearest-rank aggregate. It fails if the fixture gains a content or id field.
+
 ## 5. Configurable GPT-Live upstream
 
 ### 5.1 Choice
