@@ -477,9 +477,15 @@ function channelState(key){let s=channelCatalogs.get(key);return s||channelCatal
 const isSignedOutErr=err=>!!(err&&err.code!==SIGNIN_TIMEOUT&&(err.authRequired||isAuthenticationRequired(err)||SIGNED_OUT.test(err.message||"")||/\b(?:401|UNAUTHENTICATED)\b/i.test(err.message||"")));
 async function models(params={},automatic=!1,strict=!1){
 catalogAbort.signal.throwIfAborted();
-const spec=params.channel?resolveChannel(params.channel,{markLatest:!1}):defaultChannel,isDefault=spec.key===defaultChannel.key,provider=isDefault?keyMode():spec.keyMode,proxy=provider?void 0:isDefault?options.nativeProxy:proxyFor(spec),state=isDefault?defaultCatalog:channelState(spec.key),ts=!provider&&isNativeOAuthChannel(spec),isAuth=s=>typeof s=="string"&&s.startsWith("account:"),cs=ts?await oauthAccount(spec).readStamp():void 0,SC="Antigravity sign-in changed";
-catalogAbort.signal.throwIfAborted();
+const spec=params.channel?resolveChannel(params.channel,{markLatest:!1}):defaultChannel,isDefault=spec.key===defaultChannel.key,provider=isDefault?keyMode():spec.keyMode,proxy=provider?void 0:isDefault?options.nativeProxy:proxyFor(spec),state=isDefault?defaultCatalog:channelState(spec.key),ts=!provider&&isNativeOAuthChannel(spec),isAuth=s=>typeof s=="string"&&s.startsWith("account:");
+// Reading the current sign-in may yield to another discovery. Its new
+// failure owns the next retry, even if the waiting lookup saw a change.
+const previousFailure = state.errorStamp
+const cs = ts ? await oauthAccount(spec).readStamp() : undefined, SC = "Antigravity sign-in changed"
+catalogAbort.signal.throwIfAborted()
 const bsOf=()=>state.st!==void 0?state.st:state.aw?.credential?state.aw.credential.stamp??null:void 0,bs=bsOf();
+if (ts && bs !== cs && (!params.refresh || automatic) && state.errorStamp && state.errorStamp !== previousFailure &&
+    Date.now() < state.retryAt) throw state.error
 if(ts&&bs!==void 0&&bs!==cs){isDefault?(catalog=[],publishLaunchers()):state.models=void 0;state.at=state.retryAt=state.failures=0,state.acp=!1,state.aw=state.error=state.errorStamp=state.st=void 0}
 if(ts&&isAuth(cs)&&state.os!=null&&cs!==state.os){isDefault?signedOut=!1:state.signedOut=!1;state.os=state.error=state.errorStamp=void 0,state.retryAt=state.failures=0}
 const lastGood=()=>isDefault?catalog:state.models,result=()=>({agent:RUNTIME,models:lastGood()}),isOut=()=>isDefault?signedOut:!!state.signedOut,usable=()=>lastGood()?.length&&(!isOut()||!!state.at&&!state.acp)&&(!ts||!state.acp||!state.aw?.credential||state.aw.credential.stamp!=null&&cs!=null&&state.aw.credential.stamp===cs),check=async()=>{if(proxy)await proxy.check();catalogAbort.signal.throwIfAborted()},cached=async()=>{if(await check(),!usable())throw state.error??new Error("Sign-in required");if(ts){const ns=await oauthAccount(spec).readStamp();if(catalogAbort.signal.throwIfAborted(),!usable())throw state.error??new Error("Sign-in required");const cb=bsOf();if(ns!==cs||cb!==void 0&&cb!==ns){if(!params._r)return models({...params,refresh:!0,_r:!0},automatic,strict);throw new Error(SC)}}return strict&&state.acp?{agent:RUNTIME,models:[]}:(isDefault&&publishModels(),result())},live=(ws=cs)=>{if(stopped||isOut())return;let b;for(const a of clients)a.ready&&a.proc&&!a.closed&&!a.recycling&&!staleReason(a)&&!acpPool.isAuthSuperseded(a)&&a.channelSpec.key===spec.key&&isNativeOAuthChannel(a.channelSpec)&&(!ts||!a.credential||a.credential.stamp!=null&&ws!=null&&a.credential.stamp===ws)&&a.availableModels?.length&&(!b||a.sequence>b.sequence)&&(b=a);return b},fail=async err=>{if(!strict&&err&&!provider&&isNativeOAuthChannel(spec)&&err.code!==SIGNIN_TIMEOUT&&!isSignedOutErr(err)&&live()){await check();const ls=ts?await oauthAccount(spec).readStamp():void 0;if(catalogAbort.signal.throwIfAborted(),ts&&ls!==cs)throw err;const best=live(ls),raw=best?.availableModels,mapped=Array.isArray(raw)?mapModels(raw,readAgySettings().model):[];if(mapped.length){const cb=bsOf();if(ts&&cb!==void 0&&cb!==ls){isDefault?catalog=[]:state.models=void 0;state.at=0,state.st=void 0}const rep=isDefault?!catalog.length||best.sequence>discoveredGeneration:!state.models?.length;return rep&&(state.acp=!0,state.aw=best,state.st=best.credential?best.credential.stamp??null:ls??null),isDefault?publishModels(rep?raw:void 0):rep&&(state.models=mapped),result()}}throw err},now=Date.now();
@@ -488,8 +494,15 @@ if((!params.refresh||automatic)&&now<(state.retryAt??0)){
 if(!params.refresh&&usable())return cached();
 const stamp=state.errorStamp,error=state.error;
 if(!stamp||provider)return fail(error);
-const changed=await signInChangedSince(spec,stamp);
-if(catalogAbort.signal.throwIfAborted(),state.errorStamp===stamp){if(!changed)throw error;state.retryAt=state.failures=0}else{if(!params.refresh&&usable())return cached();if(!state.flight&&Date.now()<(state.retryAt??0))return fail(state.error??error)}}
+const was = await stamp
+catalogAbort.signal.throwIfAborted()
+if (state.errorStamp === stamp) {
+  if (was == null || cs == null || was === cs) throw error
+  state.retryAt = state.failures = 0
+} else {
+  if (!params.refresh && usable()) return cached()
+  if (!state.flight && Date.now() < (state.retryAt ?? 0)) return fail(state.error ?? error)
+}}
 if(!state.flight&&usable()&&turnsBusy())return deferCatalog(spec.key,params,automatic||!params.refresh),strict&&state.acp?{agent:RUNTIME,models:[]}:cached();
 const bg=currentBinaryGen;
 if(!state.flight||ts&&state.fs!==cs){
@@ -587,7 +600,6 @@ function noteAcpDefaultModel(acp,rawId){
 function warnUnknownSettingsModel(model,refreshed=!1){log(`agy: unknown settings.json model "${model}"${refreshed?" after catalog refresh":""}; falling back to the ACP default model`)}
 function resolveSettingsModel(acp,spec,rawId){const value=readAgySettings().model;if(typeof value!="string"||!value.trim())return{};const model=value.trim(),entries=sessionModelEntries(acp,spec),match=findModelEntry(entries,model);return match?{model:match.id}:entries.length?(warnUnknownSettingsModel(model),noteAcpDefaultModel(acp,rawId),{unknown:!0}):{model}}
 function isSignInError(err){return!!(err&&(err.code===SIGNIN_TIMEOUT||err.authRequired||SIGNED_OUT.test(`${err.message||""}`)))}
-async function signInChangedSince(spec,before){const[was,now]=await Promise.all([before,oauthAccount(spec).readStamp()]);return was!=null&&now!=null&&was!==now}
 async function refreshSettingsModel(acp,model){const spec=acp.channelSpec,isDefault=!spec||spec.key===defaultChannel.key,channel=isDefault?{}:{channel:spec},lastError=(isDefault?defaultCatalog:channelCatalogs.get(spec.key))?.error;try{const result=await models(catalogFor(spec).length||isSignInError(lastError)?{...channel,refresh:!0}:channel);return findModelEntry(result?.models?.length?result.models:catalogFor(spec),model)?.id}catch(err){if(log(`agy model discovery error: ${err.message}`),isSignInError(err))throw err}}
 async function settingsCatalogModel(acp,rawId,model){const listed=findModelEntry(sessionModelEntries(acp,acp.channelSpec),model)?.id;if(listed)return listed;const resolved=await refreshSettingsModel(acp,model);return resolved||(warnUnknownSettingsModel(model,!0),noteAcpDefaultModel(acp,rawId)),resolved}
 async function applySettingsModel(acp,rawId,model,apply,signal){const listed=findModelEntry(sessionModelEntries(acp,acp.channelSpec),model)?.id;if(listed)try{return await apply(listed),listed}catch(err){if(signal?.aborted||!isUnknownModelError(err))throw err}const resolved=await refreshSettingsModel(acp,model);if(resolved&&resolved!==listed)try{return await apply(resolved),resolved}catch(again){if(signal?.aborted||!isUnknownModelError(again))throw again}warnUnknownSettingsModel(model,!0),noteAcpDefaultModel(acp,rawId)}function configuredMode(){const cfg=readAgySettings();return cfg.toolPermission==="always-proceed"||cfg.agentMode==="bypassPermissions"?"bypassPermissions":cfg.agentMode==="auto"?"auto":cfg.agentMode==="accept-edits"?"acceptEdits":cfg.agentMode==="plan"?"plan":"default"}function shouldBypassPermission(rawId){return!isReadonlySession(rawId)&&effectiveModeOf(rawId)==="bypassPermissions"}function permissionCommandCwd(tc,baseCwd){for(const raw of[tc?.rawInput?.Cwd,tc?.rawInput?.cwd,tc?.input?.Cwd,tc?.input?.cwd]){if(typeof raw!="string")continue;const s=raw.trim();if(s)return s.startsWith("~")?s==="~"?home:s.startsWith("~/")||s.startsWith("~\\")?resolve(home,s.slice(2)):"":resolve(baseCwd,s)}return""}function rawPermissionCommand(tc,fallback){for(const raw of[tc?.rawInput?.CommandLine,tc?.rawInput?.command,tc?.input?.CommandLine,tc?.input?.command,fallback])if(typeof raw=="string"&&raw)return raw;return""}

@@ -607,6 +607,35 @@ test('concurrent lookups after a sign-in change keep the backoff a failed retry 
   assert.equal(f.discoveries(), 2, 'the second lookup does not clear the new backoff and run agy models again')
 })
 
+test('a waiting lookup can still use the same catalog after a concurrent refresh timeout', async (t) => {
+  let pause, release
+  const stamp = 'account:alpha'
+  const f = await fixture(t, NEON_CATALOG, OLD_NEON_NAME, {
+    modelsTimeoutMs: 1200,
+    readCredentialStamp: async () => {
+      const pending = pause
+      pause = undefined
+      if (pending) await pending
+      return stamp
+    },
+  })
+  pause = new Promise(resolve => { release = resolve })
+  const lookup = params => f.n.peer.call('launchers.models', params)
+  const waiting = lookup({}).catch(error => error)
+  try {
+    await until('lookup awaiting its sign-in snapshot', () => !pause)
+    f.holdDiscovery(true)
+    await assert.rejects(lookup({ refresh: true }), /did not answer within/i)
+  } finally {
+    f.holdDiscovery(false)
+    release()
+  }
+  const result = await waiting
+  assert.ifError(result instanceof Error ? result : undefined)
+  assert.deepEqual(result.models.map(m => m.id), NEON_CATALOG.map(m => m.modelId))
+  assert.equal(f.discoveries(), 2, 'the waiting lookup must not retry discovery')
+})
+
 test('lookups waiting on their sign-in check never lift a backoff another lookup renewed (#35881)', async (t) => {
   const signedOut = async (t, readCredentialStamp) => {
     const f = await fixture(t, NEON_CATALOG, OLD_NEON_NAME, { waitForCatalog: false, modelsFail: 'Please sign in', readCredentialStamp })
@@ -649,6 +678,7 @@ test('lookups waiting on their sign-in check never lift a backoff another lookup
       assert.match((await wave[i]).message, /Please sign in/)
     }
     assert.equal(f.discoveries(), 2, 'one retry for the whole wave')
+    assert.equal(reads, 4, 'each waiting lookup uses its one sign-in snapshot for the retry decision')
   })
 
   await t.test('two lookups with the sign-in flipping back', async (t) => {

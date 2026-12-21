@@ -113,15 +113,17 @@ func TestRuntimePackagesStripCleanly(t *testing.T) {
 	}
 }
 
-func TestPackedAntigravityRuntimeIndentation(t *testing.T) {
+func TestPackedRuntimeIndentation(t *testing.T) {
 	src := []byte("/*! keep */\n  const value = `a\n  b`\n\tread(value) // drop\n")
 	want := "/*! keep */\nconst value = `a\n  b`\nread(value)\n"
-	for _, rel := range []string{"antigravity/lib/runtime.js", "antigravity/lib/map.js"} {
+	for _, rel := range []string{"antigravity/lib/runtime.js", "antigravity/lib/map.js", "runtime-sdk/lib/runtime.js", "runtime-sdk/lib/shell-gates.js", "runtime-sdk/lib/package.js", "runtime-sdk/lib/queue-journal.js"} {
 		if got := packedJS(rel, src); string(got) != want {
 			t.Fatalf("packed %s = %q, want %q", rel, got, want)
 		}
 	}
-	if got := packedJS("antigravity/lib/other.js", src); !bytes.Contains(got, []byte("\n  const value")) {
-		t.Fatalf("another script lost its indentation: %q", got)
+	for _, rel := range []string{"antigravity/lib/other.js", "runtime-sdk/lib/other.js", "other/lib/runtime.js"} {
+		if got := packedJS(rel, src); !bytes.Contains(got, []byte("\n  const value")) {
+			t.Fatalf("another script %s lost its indentation: %q", rel, got)
+		}
 	}
 }

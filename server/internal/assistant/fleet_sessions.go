@@ -464,11 +464,12 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) ([]p
 		mark = fixed[0]
 	}
 	generation := logicalhistory.PublicationGeneration(s.devs, machine)
-	list, known, complete, sourceComplete := publicationSnapshot(s, machine, nil, true)
+	segments := make(logicalhistory.SegmentGenerations)
+	list, known, complete, sourceComplete := logicalhistory.ReadSnapshot(s.devs, machine, nil, true, segments)
 	if !known || logicalhistory.PublicationGeneration(s.devs, machine) != generation {
 		return nil, false
 	}
-	delivery, ready := f.sent.Delivery(machine, generation, sourceComplete)
+	delivery, ready := f.sent.Delivery(machine, generation, sourceComplete, segments)
 	if !ready {
 		return nil, false
 	}
@@ -503,7 +504,7 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) ([]p
 	}
 	list = fleetinventory.FilterVisibleSessions(machine, list, hide, reviewWorktrees)
 	// Decoration can overlap a replacement of the device connection.
-	if !delivery.Begin(logicalhistory.PublicationGeneration(s.devs, machine)) {
+	if !segments.Current(s.devs) || !delivery.Begin(logicalhistory.PublicationGeneration(s.devs, machine)) {
 		return nil, false
 	}
 	archivedOK := !apart || f.sent.TellArchived(machine, archived, hide, s.attachArchivedViews, s.hub.Tell)
