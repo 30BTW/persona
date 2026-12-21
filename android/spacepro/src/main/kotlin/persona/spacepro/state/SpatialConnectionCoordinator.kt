@@ -111,6 +111,7 @@ internal class SpatialConnectionCoordinator(
     private val assistantThreadsCoordinator: SpatialAssistantThreadsCoordinator? = null,
     private val assistantMemoryCoordinator: SpatialAssistantMemoryCoordinator? = null,
     private val assistantRoutinesCoordinator: SpatialAssistantRoutinesCoordinator? = null,
+    private val assistantModelsCoordinator: SpatialAssistantModelsCoordinator? = null,
     private val savedPromptsCoordinator: SpatialSavedPromptsCoordinator,
     private val starredMessagesCoordinator: SpatialStarredMessagesCoordinator,
     private val agentLifecycleCoordinator: SpatialAgentLifecycleCoordinator,
@@ -807,6 +808,24 @@ internal class SpatialConnectionCoordinator(
             val demoLoads = demoMachineMetrics.mapNotNull { (id, metrics) -> metrics.latest?.let { id to it } }.toMap()
             val initialAssistant = sessions.firstOrNull { it.assistant && it.sessionId == mainId }
                 ?: sessions.firstOrNull { it.assistant }
+            val demoAssistantModels = SpatialAssistantModelsModel.demoInitialState(
+                hubGeneration = demoGen,
+                activeSession = initialAssistant,
+                copy = SpatialAssistantModelsModel.DemoCopy(
+                    unavailableReason = localizedContext.getString(R.string.spacepro_models_demo_unavailable_reason),
+                    superviseName = localizedContext.getString(R.string.spacepro_models_demo_supervise_name),
+                    superviseDesc = localizedContext.getString(R.string.spacepro_models_demo_supervise_desc),
+                    writeName = localizedContext.getString(R.string.spacepro_models_demo_write_name),
+                    writeDesc = localizedContext.getString(R.string.spacepro_models_demo_write_desc),
+                    reviewName = localizedContext.getString(R.string.spacepro_models_demo_review_name),
+                    reviewDesc = localizedContext.getString(R.string.spacepro_models_demo_review_desc),
+                    stepComputerTitle = localizedContext.getString(R.string.spacepro_models_demo_step_computer_title),
+                    stepComputerDetail = localizedContext.getString(R.string.spacepro_models_demo_step_computer_detail),
+                    stepLauncherTitle = localizedContext.getString(R.string.spacepro_models_demo_step_launcher_title),
+                    stepModelTitle = localizedContext.getString(R.string.spacepro_models_demo_step_model_title),
+                    stepFirstChatTitle = localizedContext.getString(R.string.spacepro_models_demo_step_first_chat_title),
+                ),
+            )
             val demoAssistantItems = initialAssistant?.key?.let { key ->
                 runCatching { demo.items(key, persona.core.contracts.api.ItemsQuery()).items }.getOrNull()
             }.orEmpty()
@@ -922,6 +941,7 @@ internal class SpatialConnectionCoordinator(
                         assistantThreads = demoAssistantThreads,
                         assistantMemory = demoAssistantMemorySeed.state,
                         assistantRoutines = demoAssistantRoutines,
+                        assistantModels = demoAssistantModels,
                         hubParity = HubParitySnapshot(
                             inboxItems = demoInbox,
                             todos = demoTodos,
@@ -1030,6 +1050,7 @@ internal class SpatialConnectionCoordinator(
                     assistantThreads = SpatialAssistantThreadsState(hubGeneration = runtime.lifecycleGen),
                     assistantMemory = SpatialAssistantMemoryState(hubGeneration = runtime.lifecycleGen),
                     assistantRoutines = SpatialAssistantRoutinesState(hubGeneration = runtime.lifecycleGen),
+                    assistantModels = SpatialAssistantModelsState(hubGeneration = runtime.lifecycleGen),
                 )
             }
             resources
@@ -1287,6 +1308,7 @@ internal class SpatialConnectionCoordinator(
                     assistantThreads = SpatialAssistantThreadsState(hubGeneration = runtime.lifecycleGen),
                     assistantMemory = SpatialAssistantMemoryState(hubGeneration = runtime.lifecycleGen),
                     assistantRoutines = SpatialAssistantRoutinesState(hubGeneration = runtime.lifecycleGen),
+                    assistantModels = SpatialAssistantModelsState(hubGeneration = runtime.lifecycleGen),
                 )
             }
             resources
@@ -1848,6 +1870,7 @@ internal class SpatialConnectionCoordinator(
         assistantThreadsCoordinator?.clearLocked()
         assistantMemoryCoordinator?.clearLocked()
         assistantRoutinesCoordinator?.clearLocked()
+        assistantModelsCoordinator?.clearLocked()
         savedPromptsCoordinator.clearLocked()
         starredMessagesCoordinator.clearLocked()
         agentLifecycleCoordinator.clearLocked()
@@ -1899,6 +1922,7 @@ internal class SpatialConnectionCoordinator(
                 assistantThreads = SpatialAssistantThreadsState(hubGeneration = runtime.lifecycleGen),
                 assistantMemory = SpatialAssistantMemoryState(hubGeneration = runtime.lifecycleGen),
                 assistantRoutines = SpatialAssistantRoutinesState(hubGeneration = runtime.lifecycleGen),
+                assistantModels = SpatialAssistantModelsState(hubGeneration = runtime.lifecycleGen),
                 inboxThreads = emptyMap(),
                 inboxDoneHistory = emptyList(),
                 inboxDoneHistoryLoading = false,

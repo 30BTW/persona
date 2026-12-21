@@ -1286,6 +1286,7 @@ data class SpatialUiState(
     val assistantThreads: SpatialAssistantThreadsState = SpatialAssistantThreadsState(),
     val assistantMemory: SpatialAssistantMemoryState = SpatialAssistantMemoryState(),
     val assistantRoutines: SpatialAssistantRoutinesState = SpatialAssistantRoutinesState(),
+    val assistantModels: SpatialAssistantModelsState = SpatialAssistantModelsState(),
     /**
      * Value-transparent cross-copy memo preserving derived session/machine/interaction projections
      * across high-frequency `copy(...)` mutations (`terminalSnapshots`, `drafts`, `voiceState`, notices).

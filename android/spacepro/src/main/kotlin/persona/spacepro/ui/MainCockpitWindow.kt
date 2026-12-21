@@ -892,6 +892,59 @@ private fun CockpitContent(
                                                 controller.deleteAssistantWatch(watchId, expectedHubGen = gen)
                                             },
                                         ),
+                                        assistantModels = AssistantModelsActions(
+                                            onRefresh = { gen, refreshLaunchers ->
+                                                controller.refreshAssistantModels(
+                                                    expectedHubGen = gen,
+                                                    refreshLaunchers = refreshLaunchers,
+                                                )
+                                            },
+                                            onSelectLauncher = { launcher, refresh, gen ->
+                                                controller.selectAssistantLauncher(
+                                                    launcherName = launcher,
+                                                    refresh = refresh,
+                                                    expectedHubGen = gen,
+                                                )
+                                            },
+                                            onApplyModelPick = { launcher, model, effort, gen ->
+                                                controller.applyAssistantModelPick(
+                                                    launcher = launcher,
+                                                    model = model,
+                                                    effort = effort,
+                                                    expectedHubGen = gen,
+                                                )
+                                            },
+                                            onConfirmPendingSwitch = { gen ->
+                                                controller.confirmPendingAssistantSwitch(expectedHubGen = gen)
+                                            },
+                                            onCancelPendingSwitch = { gen ->
+                                                controller.cancelPendingAssistantSwitch(expectedHubGen = gen)
+                                            },
+                                            onToggleModelPickPinned = { pinned, gen ->
+                                                controller.toggleAssistantModelPickPinned(pinned, expectedHubGen = gen)
+                                            },
+                                            onClearModelPick = { gen ->
+                                                controller.clearAssistantModelPick(expectedHubGen = gen)
+                                            },
+                                            onRestoreLastGood = { gen ->
+                                                controller.restoreLastGoodAssistantModel(expectedHubGen = gen)
+                                            },
+                                            onSaveModelRole = { existingId, draft, gen ->
+                                                controller.saveAssistantModelRole(existingId, draft, expectedHubGen = gen)
+                                            },
+                                            onDeleteModelRole = { roleId, gen ->
+                                                controller.deleteAssistantModelRole(roleId, expectedHubGen = gen)
+                                            },
+                                            onProbeReadiness = { gen ->
+                                                controller.probeAssistantReadiness(expectedHubGen = gen)
+                                            },
+                                            onSetReadinessDismissed = { dismissed, gen ->
+                                                controller.setAssistantReadinessDismissed(dismissed, expectedHubGen = gen)
+                                            },
+                                            onDismissFeedback = { gen ->
+                                                controller.dismissAssistantModelsFeedback(expectedHubGen = gen)
+                                            },
+                                        ),
                                     )
                                 }
                                 SettingsPane(

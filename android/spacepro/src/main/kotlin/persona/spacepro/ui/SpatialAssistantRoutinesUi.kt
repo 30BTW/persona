@@ -449,6 +449,7 @@ internal fun SpatialAssistantRoutinesSection(
                         createDraft = SpatialRoutineDraft()
                         confirmingDeleteTaskId = null
                         confirmingRevokeGrantTaskId = null
+                        actions.onClearCronPreview(hubGen)
                     },
                     onEditingTaskIdChange = { editingTaskId = it },
                     onEditDraftChange = { editDraft = it },

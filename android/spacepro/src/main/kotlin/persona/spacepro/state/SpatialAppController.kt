@@ -294,6 +294,18 @@ class SpatialAppController(
         onOpenRunSession = { key, gen -> openAssistantThread(key, expectedHubGen = gen) },
     )
 
+    private val assistantModelsCoordinator = SpatialAssistantModelsCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeTokenLocked = { runtime.activeToken },
+        activeHubUrlLocked = { runtime.activeHubUrl },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+    )
+
     private val savedPromptsCoordinator = SpatialSavedPromptsCoordinator(
         hubStorageLock = runtime.hubStorageLock,
         state = _state,
@@ -869,6 +881,7 @@ class SpatialAppController(
         assistantThreadsCoordinator = assistantThreadsCoordinator,
         assistantMemoryCoordinator = assistantMemoryCoordinator,
         assistantRoutinesCoordinator = assistantRoutinesCoordinator,
+        assistantModelsCoordinator = assistantModelsCoordinator,
         savedPromptsCoordinator = savedPromptsCoordinator,
         starredMessagesCoordinator = starredMessagesCoordinator,
         agentLifecycleCoordinator = agentLifecycleCoordinator,
@@ -1758,6 +1771,7 @@ class SpatialAppController(
             assistantThreadsCoordinator.assistantManagementOverride = value
             assistantMemoryCoordinator.assistantManagementOverride = value
             assistantRoutinesCoordinator.assistantManagementOverride = value
+            assistantModelsCoordinator.assistantManagementOverride = value
         }
 
     fun refreshAssistantThreads(includeArchived: Boolean = true, expectedHubGen: Long? = null) =
@@ -1970,6 +1984,54 @@ class SpatialAppController(
 
     fun deleteAssistantWatch(watchId: String, expectedHubGen: Long? = null) =
         assistantRoutinesCoordinator.deleteWatch(watchId, expectedHubGen)
+
+    // ---- Wave 43: Native Assistant Model Picker, Collaboration Model Roles & Readiness Probe ----
+
+    fun refreshAssistantModels(expectedHubGen: Long? = null, refreshLaunchers: Boolean = false) =
+        assistantModelsCoordinator.refresh(expectedHubGen = expectedHubGen, refreshLaunchers = refreshLaunchers)
+
+    fun selectAssistantLauncher(launcherName: String, refresh: Boolean = false, expectedHubGen: Long? = null) =
+        assistantModelsCoordinator.selectLauncher(launcherName = launcherName, refresh = refresh, expectedHubGen = expectedHubGen)
+
+    fun applyAssistantModelPick(
+        launcher: String,
+        model: String?,
+        effort: String?,
+        expectedHubGen: Long? = null,
+    ) = assistantModelsCoordinator.applyModelPick(launcher, model, effort, expectedHubGen)
+
+    fun confirmPendingAssistantSwitch(expectedHubGen: Long? = null) =
+        assistantModelsCoordinator.confirmPendingSwitch(expectedHubGen)
+
+    fun cancelPendingAssistantSwitch(expectedHubGen: Long? = null) =
+        assistantModelsCoordinator.cancelPendingSwitch(expectedHubGen)
+
+    fun toggleAssistantModelPickPinned(pinned: Boolean, expectedHubGen: Long? = null) =
+        assistantModelsCoordinator.toggleModelPickPinned(pinned, expectedHubGen)
+
+    fun clearAssistantModelPick(expectedHubGen: Long? = null) =
+        assistantModelsCoordinator.clearModelPick(expectedHubGen)
+
+    fun restoreLastGoodAssistantModel(expectedHubGen: Long? = null) =
+        assistantModelsCoordinator.restoreLastGoodModel(expectedHubGen)
+
+    fun saveAssistantModelRole(
+        existingId: String?,
+        draft: SpatialModelRoleDraft,
+        expectedHubGen: Long? = null,
+    ) = assistantModelsCoordinator.saveModelRole(existingId, draft, expectedHubGen)
+
+    fun deleteAssistantModelRole(roleId: String, expectedHubGen: Long? = null) =
+        assistantModelsCoordinator.deleteModelRole(roleId, expectedHubGen)
+
+    fun probeAssistantReadiness(expectedHubGen: Long? = null) =
+        assistantModelsCoordinator.probeReadiness(expectedHubGen)
+
+    fun setAssistantReadinessDismissed(dismissed: Boolean, expectedHubGen: Long? = null) =
+        assistantModelsCoordinator.setReadinessDismissed(dismissed, expectedHubGen)
+
+    fun dismissAssistantModelsFeedback(expectedHubGen: Long? = null) =
+        assistantModelsCoordinator.dismissFeedback(expectedHubGen)
 
     fun openQuickSwitcher() {
         var opened = false
