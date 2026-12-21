@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 )
 
@@ -139,8 +140,8 @@ func TestSubmissionPendingClientIDAndPaginationBounds(t *testing.T) {
 			return json.Unmarshal([]byte(`{"data":[],"nextCursor":"stuck"}`), result)
 		}
 		found, err := SubmissionPending(t.Context(), call, "thread", "wanted")
-		if found || err == nil || errors.Is(err, errLoop) || pages != 2 {
-			t.Fatalf("repeated cursor = (%v, %v) after %d pages, want (false, bounded error) after 2 pages", found, err, pages)
+		if found || !errors.Is(err, ErrQueuePaginationIncomplete) || errors.Is(err, errLoop) || pages != 2 {
+			t.Fatalf("repeated cursor = (%v, %v) after %d pages, want (false, ErrQueuePaginationIncomplete) after 2 pages", found, err, pages)
 		}
 	})
 
@@ -159,9 +160,118 @@ func TestSubmissionPendingClientIDAndPaginationBounds(t *testing.T) {
 			return json.Unmarshal([]byte(reply), result)
 		}
 		found, err := SubmissionPending(t.Context(), call, "thread", "wanted")
-		if found || err == nil || errors.Is(err, errLoop) || pages != codexQueueMaxPages {
-			t.Fatalf("page limit = (%v, %v) after %d pages, want (false, limit error) after %d pages",
+		if found || !errors.Is(err, ErrQueuePaginationIncomplete) || errors.Is(err, errLoop) || pages != codexQueueMaxPages {
+			t.Fatalf("page limit = (%v, %v) after %d pages, want (false, ErrQueuePaginationIncomplete) after %d pages",
 				found, err, pages, codexQueueMaxPages)
 		}
 	})
+}
+
+func TestEnqueueCodexDesktopNoFallbackOnIncompletePagination(t *testing.T) {
+	home := t.TempDir()
+	const threadID = "11111111-2222-4333-8444-555555555555"
+
+	origPaginated := CodexPaginatedThreadOf
+	origWithoutGone := WithoutGoneRollout
+	origAppThread := CodexAppThreadOf
+	origStamp := CodexSQLiteStamp
+	origQuery := QuerySQLite
+	origBundled := BundledCodexCLIs
+	origStart := StartCodexStdio
+	origOpen := OpenCodexQueueThread
+	t.Cleanup(func() {
+		CodexPaginatedThreadOf = origPaginated
+		WithoutGoneRollout = origWithoutGone
+		CodexAppThreadOf = origAppThread
+		CodexSQLiteStamp = origStamp
+		QuerySQLite = origQuery
+		BundledCodexCLIs = origBundled
+		StartCodexStdio = origStart
+		OpenCodexQueueThread = origOpen
+	})
+
+	CodexPaginatedThreadOf = func(Source) (AppThread, bool) { return AppThread{}, false }
+	WithoutGoneRollout = func(src Source, _ *CodexListPass) Source { return src }
+	CodexAppThreadOf = func(Source) (AppThread, bool) { return AppThread{}, false }
+	CodexSQLiteStamp = func() string { return "" }
+	QuerySQLite = func(context.Context, string, string, any) error { return errors.New("no db") }
+	BundledCodexCLIs = func() []string { return nil }
+
+	cases := []struct {
+		name         string
+		callFn       func(pages *int) func(ctx context.Context, method string, params any, out any) error
+		wantFallback bool
+		wantUncert   bool
+	}{
+		{
+			name: "repeated nextCursor does not fall back to blind CLI enqueue",
+			callFn: func(pages *int) func(context.Context, string, any, any) error {
+				return func(_ context.Context, method string, _ any, out any) error {
+					if method != "thread/queue/list" {
+						t.Fatalf("unexpected RPC method %q", method)
+					}
+					*pages++
+					return json.Unmarshal([]byte(`{"data":[],"nextCursor":"stuck"}`), out)
+				}
+			},
+			wantFallback: false,
+			wantUncert:   true,
+		},
+		{
+			name: "exhausted codexQueueMaxPages does not fall back to blind CLI enqueue",
+			callFn: func(pages *int) func(context.Context, string, any, any) error {
+				return func(_ context.Context, method string, _ any, out any) error {
+					if method != "thread/queue/list" {
+						t.Fatalf("unexpected RPC method %q", method)
+					}
+					*pages++
+					reply := fmt.Sprintf(`{"data":[],"nextCursor":"cursor-%d"}`, *pages)
+					return json.Unmarshal([]byte(reply), out)
+				}
+			},
+			wantFallback: false,
+			wantUncert:   true,
+		},
+		{
+			name: "unsupported method error still falls back to CLI enqueue",
+			callFn: func(pages *int) func(context.Context, string, any, any) error {
+				return func(_ context.Context, method string, _ any, _ any) error {
+					if method != "thread/queue/list" {
+						t.Fatalf("unexpected RPC method %q", method)
+					}
+					*pages++
+					return errors.New("method not found")
+				}
+			},
+			wantFallback: true,
+			wantUncert:   false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pages := 0
+			fallbackOpened := false
+			StartCodexStdio = func(context.Context, string, string, string) (*CodexStdio, error) {
+				return NewCodexStdio(tc.callFn(&pages), func() {}), nil
+			}
+			OpenCodexQueueThread = func(context.Context, string, Source) error {
+				fallbackOpened = true
+				return errors.New("fallback stop")
+			}
+
+			d := NewDriver(NewDeps(nil, &sync.Mutex{}, home, newQueueFakeCache(), queueFakeWithdrawals{}, nil, nil, nil, nil))
+			ctx := d.withSendTrace(t.Context(), "client-msg-1")
+			err := d.EnqueueCodexDesktop(ctx, "/usr/local/bin/codex", Source{home: home, thread: threadID}, []TurnInput{turnTextInput{Type: "text", Text: "hello"}})
+			if err == nil {
+				t.Fatal("EnqueueCodexDesktop succeeded unexpectedly")
+			}
+			if fallbackOpened != tc.wantFallback {
+				t.Fatalf("fallbackOpened = %v, want %v (err=%v)", fallbackOpened, tc.wantFallback, err)
+			}
+			if gotUncert := MaybeDelivered(err); gotUncert != tc.wantUncert {
+				t.Fatalf("MaybeDelivered(err) = %v, want %v (err=%v)", gotUncert, tc.wantUncert, err)
+			}
+		})
+	}
 }

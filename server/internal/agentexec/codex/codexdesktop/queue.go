@@ -255,6 +255,11 @@ type queueListParams struct {
 	ThreadID string `json:"threadId"`
 }
 
+// ErrQueuePaginationIncomplete reports that thread/queue/list stopped before
+// reaching the end of the queue (repeated cursor or page cap), so an existing
+// submission matching the target client ID cannot be ruled out.
+var ErrQueuePaginationIncomplete = errors.New("Codex queue pagination incomplete")
+
 // SubmissionPending searches up to codexQueueMaxPages pages for an earlier
 // submission matching id (accepting both clientUserMessageId and client_id).
 // An empty id still probes the first page to verify queue RPC support without
@@ -283,10 +288,10 @@ func SubmissionPending(ctx context.Context, call codex.ModelCall, thread, id str
 			return false, nil
 		}
 		if seen[page.Next] {
-			return false, errors.New("Codex queue pagination did not advance")
+			return false, fmt.Errorf("%w: cursor did not advance", ErrQueuePaginationIncomplete)
 		}
 		seen[page.Next] = true
 		params.Cursor = page.Next
 	}
-	return false, errors.New("Codex queue exceeded pagination limit")
+	return false, fmt.Errorf("%w: exceeded pagination limit", ErrQueuePaginationIncomplete)
 }
