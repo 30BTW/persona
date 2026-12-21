@@ -3250,7 +3250,7 @@
   },
   {
     "name": "conversation_read",
-    "description": "Read messages (`id` from conversations_list or 8-char prefix; `turns` 2, max 10). If cut, page by `offset`.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "Read by id or 8-char prefix. 2 turns (max 10). Page by offset.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3272,6 +3272,9 @@
           ]
         },
         "include_tools": {
+          "type": "boolean"
+        },
+        "include_segments": {
           "type": "boolean"
         },
         "max_bytes": {
