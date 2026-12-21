@@ -1012,3 +1012,144 @@ func TestHandleModesDoesNotMutateOrLeakStateOnRPCFailure(t *testing.T) {
 		t.Fatalf("failed handleModes mutated session state to (mode=%q model=%q effort=%q), want (plan, old-model, low)", gotMode, gotModel, gotEffort)
 	}
 }
+
+func TestHandleWatchResetsOnHistoryChangeAndSkipsEmptyIdleBatch(t *testing.T) {
+	home := t.TempDir()
+	sockDir, err := os.MkdirTemp("/tmp", "traex-watch-hist-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	node := fakenode.Start(t, fakenode.Options{Dir: sockDir})
+
+	const (
+		threadID = "12121212-3434-4567-89ab-cdef01234567"
+		nodeSID  = "node-watch-history"
+	)
+	day := filepath.Join(home, "sessions", "2026", "12", "21")
+	if err := os.MkdirAll(day, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rolloutPath := filepath.Join(day, "rollout-2026-12-21T10-00-00-"+threadID+".jsonl")
+	origBody := metaLine(threadID) + "\n" +
+		`{"timestamp":"2026-12-21T10:00:01Z","type":"response_item","payload":{"type":"message","id":"orig-1","role":"user","content":[{"type":"input_text","text":"first"}]}}` + "\n" +
+		`{"timestamp":"2026-12-21T10:00:02Z","type":"response_item","payload":{"type":"message","id":"orig-2","role":"assistant","content":[{"type":"output_text","text":"second"}]}}` + "\n"
+	if err := os.WriteFile(rolloutPath, []byte(origBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := New(Config{
+		Home:         home,
+		SocketPath:   node.SocketPath,
+		PollInterval: time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		cancel()
+		_ = d.Close()
+	})
+	if err := d.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	readyCtx, readyCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer readyCancel()
+	if _, err := d.WaitReady(readyCtx); err != nil {
+		t.Fatalf("WaitReady: %v", err)
+	}
+	d.identity.Bind(nodeSID, threadID, true, ownedStarted)
+
+	collectEvents := func() []watchItemsEvent {
+		t.Helper()
+		flushCtx, flushCancel := context.WithTimeout(ctx, 5*time.Second)
+		defer flushCancel()
+		if err := node.Call(flushCtx, "session.list", map[string]any{}, nil); err != nil {
+			t.Fatalf("session.list flush: %v", err)
+		}
+		var out []watchItemsEvent
+		for _, ev := range node.EventsNamed(runtimesdk.EventSessionItems) {
+			var parsed watchItemsEvent
+			if json.Unmarshal(ev.Params, &parsed) == nil && parsed.SessionID == nodeSID {
+				out = append(out, parsed)
+			}
+		}
+		return out
+	}
+
+	h0 := traexstore.HistoryToken(rolloutPath)
+	if h0 == "" {
+		t.Fatal("initial history token is empty")
+	}
+
+	// 1. Unchanged idle watch (since_seq == to_seq == 2, same history) must emit no empty batch.
+	callCtx, callCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer callCancel()
+	if err := node.Call(callCtx, runtimesdk.MethodSessionWatch, map[string]any{
+		"session_id": nodeSID,
+		"since_seq":  2,
+		"history":    h0,
+	}, nil); err != nil {
+		t.Fatalf("idle session.watch: %v", err)
+	}
+	if evs := collectEvents(); len(evs) != 0 {
+		t.Fatalf("idle watch emitted %d empty session.items batch(es), want 0: %+v", len(evs), evs)
+	}
+
+	// 2. Atomically rewrite the rollout to a same-length new generation (2 items).
+	// Reconnecting watch with the old history token must reset from from_seq:0.
+	rewrittenBody := metaLine(threadID) + "\n" +
+		`{"timestamp":"2026-12-21T10:05:01Z","type":"response_item","payload":{"type":"message","id":"rewritten-1","role":"user","content":[{"type":"input_text","text":"fresh prompt"}]}}` + "\n" +
+		`{"timestamp":"2026-12-21T10:05:02Z","type":"response_item","payload":{"type":"message","id":"rewritten-2","role":"assistant","content":[{"type":"output_text","text":"fresh reply"}]}}` + "\n"
+	tmpPath := rolloutPath + ".tmp"
+	if err := os.WriteFile(tmpPath, []byte(rewrittenBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmpPath, rolloutPath); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := node.Call(callCtx, runtimesdk.MethodSessionWatch, map[string]any{
+		"session_id": nodeSID,
+		"since_seq":  2,
+		"history":    h0,
+	}, nil); err != nil {
+		t.Fatalf("post-rewrite session.watch: %v", err)
+	}
+	evs := collectEvents()
+	if len(evs) != 1 {
+		t.Fatalf("post-rewrite watch emitted %d batches, want 1: %+v", len(evs), evs)
+	}
+	reset := evs[0]
+	if reset.History == "" || reset.History == h0 {
+		t.Fatalf("reset history = %q, want distinct from %q", reset.History, h0)
+	}
+	if reset.FromSeq == nil || *reset.FromSeq != 0 {
+		t.Fatalf("reset from_seq = %v, want 0", reset.FromSeq)
+	}
+	if reset.ToSeq != 2 || len(reset.Items) != 2 ||
+		reset.Items[0].ID != "rewritten-1" || reset.Items[0].Seq != 1 ||
+		reset.Items[1].ID != "rewritten-2" || reset.Items[1].Seq != 2 {
+		t.Fatalf("reset batch = %+v, want [(rewritten-1,1), (rewritten-2,2)] with ToSeq=2", reset)
+	}
+
+	// 3. Rewind with same history (since_seq=5 > to_seq=2) must still emit an
+	// empty rewind notification keeping positive from_seq=5 and to_seq=2.
+	h1 := reset.History
+	if err := node.Call(callCtx, runtimesdk.MethodSessionWatch, map[string]any{
+		"session_id": nodeSID,
+		"since_seq":  5,
+		"history":    h1,
+	}, nil); err != nil {
+		t.Fatalf("rewind session.watch: %v", err)
+	}
+	evs = collectEvents()
+	if len(evs) != 2 {
+		t.Fatalf("after rewind watch emitted %d total batches, want 2: %+v", len(evs), evs)
+	}
+	rewind := evs[1]
+	if rewind.History != h1 || rewind.FromSeq == nil || *rewind.FromSeq != 5 || rewind.ToSeq != 2 || len(rewind.Items) != 0 {
+		t.Fatalf("rewind batch = %+v, want empty items with history=%q from_seq=5 to_seq=2", rewind, h1)
+	}
+}

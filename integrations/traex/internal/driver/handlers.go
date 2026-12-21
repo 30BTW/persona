@@ -566,11 +566,16 @@ func (d *Driver) handleWatch(ctx context.Context, _ string, raw json.RawMessage)
 		return nil, runtimesdk.NewRPCError(runtimesdk.ErrCodeInvalidParams, "session_id required", nil)
 	}
 	d.watchMu.Lock()
-	d.watches[p.SessionID] = watchState{SinceSeq: p.SinceSeq, History: p.History, Transcript: p.Transcript}
+	prev := d.watches[p.SessionID]
+	knownHistory := p.History
+	if knownHistory == "" {
+		knownHistory = prev.History
+	}
+	d.watches[p.SessionID] = watchState{SinceSeq: p.SinceSeq, History: knownHistory, Transcript: p.Transcript}
 	d.watchMu.Unlock()
 
 	if p.SinceSeq > 0 && !p.Transcript {
-		d.backfillWatch(ctx, p.SessionID, p.SinceSeq)
+		d.backfillWatch(ctx, p.SessionID, p.SinceSeq, knownHistory)
 	}
 	return map[string]any{"ok": true}, nil
 }
@@ -584,13 +589,17 @@ type watchItemsEvent struct {
 	FromSeq        *int                     `json:"from_seq,omitempty"`
 	ToSeq          int64                    `json:"to_seq"`
 	CommittedToSeq *int64                   `json:"committed_to_seq,omitempty"`
+	BatchMore      bool                     `json:"batch_more,omitempty"`
 	MoreAfter      bool                     `json:"more_after,omitempty"`
 }
 
 // backfillWatch pages items after since_seq and pushes each window as a
 // session.items notification, bounded to the same eight-page catch-up loop
-// the canonical JS SDK uses.
-func (d *Driver) backfillWatch(ctx context.Context, sid string, since int64) {
+// the canonical JS SDK uses. When the rollout's current history token differs
+// from knownHistory, backfill restarts from from_seq:0 so rewritten
+// generations (including same-length rewrites) replace stale rows cleanly; an
+// unchanged idle watch sends no empty batch.
+func (d *Driver) backfillWatch(ctx context.Context, sid string, since int64, knownHistory string) {
 	after := since
 	for i := 0; i < 8; i++ {
 		if ctx.Err() != nil {
@@ -600,21 +609,41 @@ func (d *Driver) backfillWatch(ctx context.Context, sid string, since int64) {
 		if err != nil {
 			return
 		}
+		historyChanged := history != "" && knownHistory != "" && history != knownHistory
+		if i == 0 && historyChanged && after > 0 {
+			after = 0
+			page, history, committedToSeq, err = d.readSessionPage(sid, traexstore.PageParams{AfterSeq: &after, Limit: traexstore.MaxForwardLimit})
+			if err != nil {
+				return
+			}
+		}
+		if history != "" {
+			knownHistory = history
+			d.watchMu.Lock()
+			if w, ok := d.watches[sid]; ok {
+				w.History = history
+				d.watches[sid] = w
+			}
+			d.watchMu.Unlock()
+		}
 		items := page.Items
 		if items == nil {
 			items = []runtimesdk.SessionItem{}
 		}
-		from := int(after)
-		ev := watchItemsEvent{
-			SessionID:      sid,
-			Items:          items,
-			History:        history,
-			FromSeq:        &from,
-			ToSeq:          page.ToSeq,
-			CommittedToSeq: committedToSeq,
-			MoreAfter:      page.MoreAfter,
+		if len(items) > 0 || page.ToSeq != after || historyChanged || after == 0 {
+			from := int(after)
+			ev := watchItemsEvent{
+				SessionID:      sid,
+				Items:          items,
+				History:        history,
+				FromSeq:        &from,
+				ToSeq:          page.ToSeq,
+				CommittedToSeq: committedToSeq,
+				BatchMore:      page.MoreAfter,
+				MoreAfter:      i == 7 && page.MoreAfter,
+			}
+			_ = d.rt.Notify(runtimesdk.EventSessionItems, ev)
 		}
-		_ = d.rt.Notify(runtimesdk.EventSessionItems, ev)
 		if !page.MoreAfter {
 			return
 		}
