@@ -1746,6 +1746,18 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			}()
 		}
 	}
+	const codexNoTerminal = "这个会话没有终端或启动器控制能力，请在原 app-server 中操作" // i18n-ignore
+	dl, err := runtimeextras.ParseDialogAnswer(method, params)
+	if err != nil {
+		return nil, err
+	}
+	if dl.CodexPane != "" {
+		expected := proto.SessionRouteRef{Kind: proto.SessionRouteTerminal, ID: terminalRouteID(dl.CodexPane)}
+		if !dl.AllowsTerminal(route, expected) || !n.confirmCodexPane(ctx, p.SessionID, dl.CodexPane, expected) {
+			return nil, refusal("codex_read_only", codexNoTerminal, nil)
+		}
+		route, hasRoute = expected, true
+	}
 	if hasRoute {
 		if route.Kind == proto.SessionRouteAppServer {
 			if terminal := n.codexTerminalControlRoute(method, p.SessionID); terminal.Valid() {
@@ -1775,10 +1787,10 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	if forceAppServer || (!hasRoute && func() bool { h, _, _ := n.runtimes.belongs(p.SessionID); return h == nil }() && n.externalCodex(p.SessionID)) {
 		switch method {
 		case "session.keys", "session.screen", "session.screen.before", "terminal.watch", "session.close", "session.rename", "assistant.send":
-			return nil, refusal("codex_read_only", "这个会话没有终端或启动器控制能力，请在原 app-server 中操作", nil)
+			return nil, refusal("codex_read_only", codexNoTerminal, nil)
 		case "session.queue.edit":
 			if !forceAppServer {
-				return nil, refusal("codex_read_only", "这个会话没有终端或启动器控制能力，请在原 app-server 中操作", nil)
+				return nil, refusal("codex_read_only", codexNoTerminal, nil)
 			}
 			var edit struct {
 				Keep          []int    `json:"keep"`
@@ -1797,7 +1809,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			// app_server lease so app-server-only sessions without a pane agent work too; only the un-routed
 			// external/read-only Codex stays refused here.
 			if !forceAppServer {
-				return nil, refusal("codex_read_only", "这个会话没有终端或启动器控制能力，请在原 app-server 中操作", nil)
+				return nil, refusal("codex_read_only", codexNoTerminal, nil)
 			}
 			if err := n.sendCodexQueuedNow(ctx, p.SessionID); err != nil {
 				return nil, err
@@ -1824,7 +1836,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			if src, found := n.codexSource(p.SessionID); found && codexDesktopChat(src) {
 				return ok(n.codexDesktopModes(ctx, p.SessionID, src, p.Model, p.PermissionMode, p.Effort))
 			}
-			return nil, refusal("codex_read_only", "这个会话没有终端或启动器控制能力，请在原 app-server 中操作", nil)
+			return nil, refusal("codex_read_only", codexNoTerminal, nil)
 		case "session.interrupt":
 			return ok(n.interruptCodex(ctx, p.SessionID))
 		}
@@ -3358,15 +3370,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if a, ok := n.agent(p.SessionID); ok {
 			defer n.forgetDialog(a.PaneID) // the dialog it showed may be gone (dialogstatus.go)
 		}
-		var dl struct {
-			Rev    string `json:"rev"`
-			Option string `json:"option"`
-			// A multi-select question (dialogmulti.go): the options to have checked, the free-text field's text.
-			Multi    bool     `json:"multi"`
-			Options  []string `json:"options"`
-			FreeText string   `json:"free_text"`
-		}
-		_ = json.Unmarshal(params, &dl)
 		if dl.Multi {
 			return ok(n.dialogMulti(ctx, p.SessionID, dl.Rev, dl.Options, dl.FreeText))
 		}

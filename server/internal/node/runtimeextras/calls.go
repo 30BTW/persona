@@ -15,6 +15,30 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
+// A Codex answer can pin the pane that showed a particular revision. The
+// optional constraint is separate from the generic pane argument on panes.*.
+type dialogAnswer struct {
+	CodexPane string   `json:"codex_pane"`
+	Rev       string   `json:"rev"`
+	Option    string   `json:"option"`
+	Multi     bool     `json:"multi"`
+	Options   []string `json:"options"`
+	FreeText  string   `json:"free_text"`
+}
+
+// ParseDialogAnswer decodes only session.keys. Other calls use rev differently.
+func ParseDialogAnswer(method string, params json.RawMessage) (d dialogAnswer, err error) {
+	if method == "session.keys" {
+		err = json.Unmarshal(params, &d)
+	}
+	return d, err
+}
+
+// AllowsTerminal keeps a conflicting lease from being redirected to the card.
+func (d dialogAnswer) AllowsTerminal(lease, terminal proto.SessionRouteRef) bool {
+	return d.Rev != "" && (!lease.Valid() || lease.Kind == proto.SessionRouteAppServer || lease == terminal)
+}
+
 type runtimeDispatchCtxKey struct{}
 
 // RuntimeDispatchCtx carries pinned generation, lease, handover, and Desktop membership metadata across dispatch boundaries.
