@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -319,17 +320,84 @@ func (d *Driver) emitLiveItem(sid string, item runtimesdk.SessionItem) {
 
 // handleApproval is the strict fail-closed approval bridge. With no Approver
 // configured it returns an error, which the app-server client sends as a JSON-RPC
-// error; it never auto-allows. With an Approver it maps the decision to the
-// explicit app-server decision object. A rejected/timeout decision returns an
-// explicit decline result.
+// error; it never auto-allows. With an Approver it dispatches by app-server
+// request method so permissions, user-input, elicitation, and legacy requests
+// receive their required wire shapes.
 func (d *Driver) handleApproval(ctx context.Context, req *appserver.ServerRequest, p *appserver.ApprovalRequest) (any, error) {
 	d.approverMu.RLock()
 	approver := d.approver
+	useNode := d.useNodeApproval
 	d.approverMu.RUnlock()
 	if approver == nil {
 		return nil, errors.New("traex: no approval handler configured; failing closed")
 	}
+	if p == nil {
+		p = &appserver.ApprovalRequest{}
+	}
+	method := ""
+	if req != nil {
+		method = req.Method
+	}
 	sid := p.ThreadID
+
+	switch method {
+	case appserver.RequestUserInput:
+		if useNode {
+			return d.nodeUserInput(ctx, sid, p), nil
+		}
+		_, _, _ = approver(ctx, sid, p)
+		return appserver.NewUserInputAnswer(nil), nil
+
+	case appserver.RequestPermissions:
+		decision, _, err := approver(ctx, sid, p)
+		if err != nil {
+			return denyPermissionsReply(), nil
+		}
+		switch decision {
+		case DecisionAccept:
+			return permissionsReply{Permissions: grantedPermissions(p.Permissions), Scope: "turn"}, nil
+		case DecisionAcceptSession:
+			return permissionsReply{Permissions: grantedPermissions(p.Permissions), Scope: "session"}, nil
+		default:
+			return denyPermissionsReply(), nil
+		}
+
+	case requestElicitationMethod:
+		if p.Meta.Kind != "mcp_tool_call" {
+			return elicitationReply{Action: "decline"}, nil
+		}
+		decision, _, err := approver(ctx, sid, p)
+		if err != nil {
+			return elicitationReply{Action: "decline"}, nil
+		}
+		switch decision {
+		case DecisionAccept, DecisionAcceptSession:
+			return elicitationReply{Action: "accept", Content: json.RawMessage(`{}`)}, nil
+		case DecisionCancel:
+			return elicitationReply{Action: "cancel"}, nil
+		default:
+			return elicitationReply{Action: "decline"}, nil
+		}
+
+	case appserver.RequestExecCommandApproval, appserver.RequestApplyPatchApproval:
+		decision, reason, err := approver(ctx, sid, p)
+		if err != nil {
+			return legacyDecline("approval unavailable: " + err.Error()), nil
+		}
+		switch decision {
+		case DecisionAccept:
+			return appserver.LegacyApproved(), nil
+		case DecisionAcceptSession:
+			return appserver.ApprovalDecision{Decision: map[string]any{"decision": appserver.DecisionApprovedForSession}}, nil
+		case DecisionCancel:
+			return appserver.LegacyAbort(), nil
+		case DecisionDecline:
+			return legacyDecline(reason), nil
+		default:
+			return legacyDecline(fmt.Sprintf("unknown decision %d", decision)), nil
+		}
+	}
+
 	decision, reason, err := approver(ctx, sid, p)
 	if err != nil {
 		// Transport/timeout failure: explicit decline, never allow.

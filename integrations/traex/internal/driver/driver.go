@@ -100,8 +100,9 @@ type Driver struct {
 	descMu sync.RWMutex
 	desc   runtimesdk.DriverDescriptor
 
-	approverMu sync.RWMutex
-	approver   Approver
+	approverMu      sync.RWMutex
+	approver        Approver
+	useNodeApproval bool
 
 	appMu     sync.Mutex
 	app       *apprun.Server
@@ -248,6 +249,7 @@ func New(cfg Config) (*Driver, error) {
 func (d *Driver) SetApprover(a Approver) {
 	d.approverMu.Lock()
 	d.approver = a
+	d.useNodeApproval = false
 	d.approverMu.Unlock()
 }
 

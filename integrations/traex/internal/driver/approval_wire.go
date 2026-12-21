@@ -16,11 +16,27 @@ import (
 // server module owns the authoritative Interaction/Resolution shapes; this
 // standalone plugin mirrors only the fields it needs to present a command
 // permission card and interpret the answer.
-const interactionCreateMethod = "interaction.create"
+const (
+	interactionCreateMethod  = "interaction.create"
+	requestElicitationMethod = "mcpServer/elicitation/request"
+)
 
-// wireInteraction is the minimal permission Interaction the plugin presents.
-// Field tags mirror server/internal/proto.Interaction; unknown node fields are
-// ignored on decode.
+// wireQuestion mirrors server/internal/proto.Question for question cards.
+type wireQuestion struct {
+	Question    string               `json:"question"`
+	Header      string               `json:"header,omitempty"`
+	MultiSelect bool                 `json:"multi_select"`
+	Options     []wireQuestionOption `json:"options"`
+}
+
+type wireQuestionOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
+// wireInteraction is the minimal Interaction the plugin presents for
+// permission and question cards. Field tags mirror
+// server/internal/proto.Interaction; unknown node fields are ignored on decode.
 type wireInteraction struct {
 	ID        string          `json:"id"`
 	Kind      string          `json:"kind"`
@@ -30,6 +46,8 @@ type wireInteraction struct {
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Summary   string          `json:"summary,omitempty"`
 	ToolInput json.RawMessage `json:"tool_input,omitempty"`
+	CanCancel bool            `json:"can_cancel,omitempty"`
+	Questions []wireQuestion  `json:"questions,omitempty"`
 }
 
 type interactionCreateParams struct {
@@ -39,17 +57,20 @@ type interactionCreateParams struct {
 
 // wireResolution mirrors the decision fields of server/internal/proto.Resolution.
 type wireResolution struct {
-	Allow          *bool           `json:"allow,omitempty"`
-	Approve        *bool           `json:"approve,omitempty"`
-	Always         bool            `json:"always,omitempty"`
-	AlwaysAllow    json.RawMessage `json:"always_allow,omitempty"`
-	Cancel         bool            `json:"cancel,omitempty"`
-	Dismiss        bool            `json:"dismiss,omitempty"`
-	Action         string          `json:"action,omitempty"`
-	Message        string          `json:"message,omitempty"`
-	Feedback       string          `json:"feedback,omitempty"`
-	ReceiptMessage string          `json:"receipt_message,omitempty"`
-	Reason         string          `json:"reason,omitempty"`
+	Allow          *bool             `json:"allow,omitempty"`
+	Approve        *bool             `json:"approve,omitempty"`
+	Always         bool              `json:"always,omitempty"`
+	AlwaysAllow    json.RawMessage   `json:"always_allow,omitempty"`
+	Cancel         bool              `json:"cancel,omitempty"`
+	Dismiss        bool              `json:"dismiss,omitempty"`
+	Action         string            `json:"action,omitempty"`
+	Message        string            `json:"message,omitempty"`
+	Feedback       string            `json:"feedback,omitempty"`
+	ReceiptMessage string            `json:"receipt_message,omitempty"`
+	Reason         string            `json:"reason,omitempty"`
+	Answers        map[string]string `json:"answers,omitempty"`
+	Values         map[string]string `json:"values,omitempty"`
+	Options        []string          `json:"options,omitempty"`
 }
 
 // UseNodeApproval installs the socket-mediated approver that forwards every
@@ -57,7 +78,10 @@ type wireResolution struct {
 // production wiring for the standalone binary; in-process tests inject their
 // own Approver. It is safe to call before Start.
 func (d *Driver) UseNodeApproval() {
-	d.SetApprover(d.nodeApprover)
+	d.approverMu.Lock()
+	d.approver = d.nodeApprover
+	d.useNodeApproval = true
+	d.approverMu.Unlock()
 }
 
 // nodeApprover asks the connected node/owner for a decision. A transport or
@@ -242,7 +266,206 @@ func approvalToolInput(req *appserver.ApprovalRequest) json.RawMessage {
 	if rawPerm := strings.TrimSpace(string(req.Permissions)); rawPerm != "" && rawPerm != "null" {
 		return json.RawMessage(rawPerm)
 	}
+	if rawTool := strings.TrimSpace(string(req.Meta.ToolParams)); rawTool != "" && rawTool != "null" {
+		return json.RawMessage(rawTool)
+	}
 	return nil
+}
+
+// permissionsReply matches the item/permissions/requestApproval wire contract.
+type permissionsReply struct {
+	Permissions map[string]json.RawMessage `json:"permissions"`
+	Scope       string                     `json:"scope"`
+}
+
+func denyPermissionsReply() permissionsReply {
+	return permissionsReply{
+		Permissions: map[string]json.RawMessage{},
+		Scope:       "turn",
+	}
+}
+
+func grantedPermissions(raw json.RawMessage) map[string]json.RawMessage {
+	granted := map[string]json.RawMessage{}
+	if len(raw) == 0 {
+		return granted
+	}
+	if err := json.Unmarshal(raw, &granted); err != nil || granted == nil {
+		return map[string]json.RawMessage{}
+	}
+	for k, v := range granted {
+		if strings.TrimSpace(string(v)) == "null" {
+			delete(granted, k)
+		}
+	}
+	return granted
+}
+
+// elicitationReply matches the mcpServer/elicitation/request wire contract.
+type elicitationReply struct {
+	Meta    any             `json:"_meta"`
+	Action  string          `json:"action"`
+	Content json.RawMessage `json:"content"`
+}
+
+type legacyDenyBody struct {
+	Rejection string `json:"rejection"`
+}
+
+type legacyDenyDecision struct {
+	Denied legacyDenyBody `json:"denied"`
+}
+
+func legacyDecline(reason string) appserver.ApprovalDecision {
+	return appserver.ApprovalDecision{Decision: map[string]any{
+		"decision": legacyDenyDecision{Denied: legacyDenyBody{Rejection: reason}},
+	}}
+}
+
+type parsedUserQuestion struct {
+	ID          string
+	Header      string
+	Question    string
+	MultiSelect bool
+	IsSecret    bool
+	Options     []appserver.ApprovalOption
+}
+
+func parseUserInputQuestions(req *appserver.ApprovalRequest) []parsedUserQuestion {
+	if req == nil {
+		return nil
+	}
+	if len(req.Raw) > 0 {
+		var raw struct {
+			Questions []struct {
+				ID          string                     `json:"id"`
+				Header      string                     `json:"header"`
+				Question    string                     `json:"question"`
+				MultiSelect bool                       `json:"multiSelect"`
+				MultiSnake  bool                       `json:"multi_select"`
+				IsSecret    bool                       `json:"isSecret"`
+				Options     []appserver.ApprovalOption `json:"options"`
+			} `json:"questions"`
+		}
+		if json.Unmarshal(req.Raw, &raw) == nil && len(raw.Questions) > 0 {
+			out := make([]parsedUserQuestion, 0, len(raw.Questions))
+			for _, q := range raw.Questions {
+				out = append(out, parsedUserQuestion{
+					ID:          q.ID,
+					Header:      q.Header,
+					Question:    q.Question,
+					MultiSelect: q.MultiSelect || q.MultiSnake,
+					IsSecret:    q.IsSecret,
+					Options:     q.Options,
+				})
+			}
+			return out
+		}
+	}
+	out := make([]parsedUserQuestion, 0, len(req.Questions))
+	for _, q := range req.Questions {
+		out = append(out, parsedUserQuestion{
+			ID:       q.ID,
+			Header:   q.Header,
+			Question: q.Question,
+			Options:  q.Options,
+		})
+	}
+	return out
+}
+
+func (d *Driver) nodeUserInput(ctx context.Context, threadID string, req *appserver.ApprovalRequest) appserver.UserInputAnswer {
+	questions := parseUserInputQuestions(req)
+	if len(questions) == 0 {
+		return appserver.NewUserInputAnswer(nil)
+	}
+	nodeSID := d.identity.ResolveNodeID(threadID)
+	_ = d.PushSnapshot(ctx)
+
+	wireQs := make([]wireQuestion, 0, len(questions))
+	for _, q := range questions {
+		if q.IsSecret || strings.TrimSpace(q.ID) == "" || strings.TrimSpace(q.Question) == "" {
+			// Secret prompts must never be downgraded to plaintext question cards.
+			return appserver.NewUserInputAnswer(nil)
+		}
+		opts := make([]wireQuestionOption, 0, len(q.Options))
+		for _, o := range q.Options {
+			opts = append(opts, wireQuestionOption{
+				Label:       o.Label,
+				Description: o.Description,
+			})
+		}
+		wireQs = append(wireQs, wireQuestion{
+			Question:    q.Question,
+			Header:      q.Header,
+			MultiSelect: q.MultiSelect,
+			Options:     opts,
+		})
+	}
+
+	ix := wireInteraction{
+		ID:        approvalInteractionID(req),
+		Kind:      "question",
+		SessionID: nodeSID,
+		Cwd:       req.Cwd,
+		ToolName:  "request_user_input",
+		ToolUseID: req.ItemID,
+		CanCancel: true,
+		Questions: wireQs,
+	}
+	var res wireResolution
+	if err := d.rt.Call(ctx, interactionCreateMethod, interactionCreateParams{
+		Interaction:    ix,
+		TimeoutSeconds: 300,
+	}, &res); err != nil {
+		return appserver.NewUserInputAnswer(nil)
+	}
+	return mapUserInputResolution(questions, res)
+}
+
+func mapUserInputResolution(questions []parsedUserQuestion, res wireResolution) appserver.UserInputAnswer {
+	action := strings.ToLower(strings.TrimSpace(res.Action))
+	if res.Cancel || res.Dismiss || action == "cancel" || action == "decline" || (res.Allow != nil && !*res.Allow) {
+		return appserver.NewUserInputAnswer(nil)
+	}
+	answers := make(map[string][]string, len(questions))
+	for _, q := range questions {
+		if strings.TrimSpace(q.ID) == "" {
+			continue
+		}
+		if len(questions) == 1 && len(q.Options) > 0 && len(res.Options) > 0 {
+			answers[q.ID] = append([]string(nil), res.Options...)
+			continue
+		}
+		a := firstNonEmpty(res.Values[q.ID], res.Answers[q.ID], res.Answers[q.Question])
+		if a == "" {
+			continue
+		}
+		if q.MultiSelect && !hasExactOptionLabel(q.Options, a) {
+			parts := strings.FieldsFunc(a, func(r rune) bool { return r == ',' || r == '\n' })
+			var vals []string
+			for _, part := range parts {
+				if trimmed := strings.TrimSpace(part); trimmed != "" {
+					vals = append(vals, trimmed)
+				}
+			}
+			if len(vals) > 0 {
+				answers[q.ID] = vals
+				continue
+			}
+		}
+		answers[q.ID] = []string{a}
+	}
+	return appserver.NewUserInputAnswer(answers)
+}
+
+func hasExactOptionLabel(opts []appserver.ApprovalOption, label string) bool {
+	for _, o := range opts {
+		if o.Label == label {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedFileChangePaths(req *appserver.ApprovalRequest) []string {
