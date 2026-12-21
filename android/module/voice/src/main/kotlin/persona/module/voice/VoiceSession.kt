@@ -87,6 +87,11 @@ internal class VoiceSession(
     @Volatile private var stopped = false
     @Volatile private var muted = false
     private var tools = OpenTools()
+    /** What the speaker played of the reply arriving now, for the extension (`playout`, #33179); under [lock]. */
+    private val playout = VoicePlayoutReport()
+    private var playoutJob: Job? = null
+    @Volatile private var playoutFeature = false
+    @Volatile private var outputRate = 24_000
 
     private val posterLoader = VoiceAvatarPosterLoader(
         scope = scope,
@@ -136,7 +141,11 @@ internal class VoiceSession(
         override fun onBinary(bytes: ByteArray) {
             if (!current() || !synchronized(lock) { audible && readyGeneration == gen }) return
             if (!avatarNegotiated) {
-                if (!cutting()) audio.play(bytes)
+                if (!cutting()) {
+                    audio.play(bytes)
+                    synchronized(lock) { playout.add(bytes.size / 2.0 / outputRate) }
+                    watchPlayout()
+                }
                 return
             }
             when (val frame = VoiceAvatarWire.parseAudioFrame(bytes)) {
@@ -272,6 +281,7 @@ internal class VoiceSession(
             end(failure ?: text.restarted)
             return
         }
+        stopPlayout() // the reply the old connection was playing is not reported to the next one
         if (synchronized(lock) { audible }) {
             audio.clear()
             opusDecoder?.reset()
@@ -294,6 +304,8 @@ internal class VoiceSession(
         when (event) {
             is VoiceEvent.Ready -> begin(event, gen)
             is VoiceEvent.Clear -> {
+                reportPlayout(force = true) // what was heard of the reply the extension cut off
+                stopPlayout()
                 if (synchronized(lock) { audible }) {
                     audio.clear()
                     opusDecoder?.reset()
@@ -303,7 +315,16 @@ internal class VoiceSession(
                 cutUntil = 0L // what comes after the extension's clear is not the reply that was cut
             }
             is VoiceEvent.Avatar -> avatarController.onAvatarStatus(event.status)
-            is VoiceEvent.Reply -> if (event.started) cutUntil = 0L else avatarController.onReplyEnded()
+            is VoiceEvent.Reply -> {
+                if (event.started) {
+                    cutUntil = 0L
+                    stopPlayout()
+                    // The avatar's voice plays on its own clock, which its pictures follow: not reported.
+                    synchronized(lock) { playout.begin(event.id.takeIf { playoutFeature && !avatarNegotiated }) }
+                } else {
+                    avatarController.onReplyEnded()
+                }
+            }
             is VoiceEvent.Transcript -> mutable.update { it.copy(lines = it.lines.with(event)) }
             is VoiceEvent.Tool -> {
                 tools = tools.with(event, text.working)
@@ -330,6 +351,8 @@ internal class VoiceSession(
             val first = !audible
             audible = true
             avatarNegotiated = hasAvatar
+            playoutFeature = PlayoutFeature in ready.features
+            outputRate = ready.outputRate
             first
         }
         if (first) {
@@ -391,6 +414,8 @@ internal class VoiceSession(
      */
     fun interrupt() {
         if (stopped) return
+        reportPlayout(force = true) // what was heard of the reply, before it is cut off
+        stopPlayout()
         if (synchronized(lock) { audible }) {
             audio.clear()
             opusDecoder?.reset()
@@ -401,7 +426,35 @@ internal class VoiceSession(
         socket?.send(InterruptFrame)
     }
 
+    /** Sends what the speaker played of the reply arriving now, when it moved ([force]: before an interrupt or a clear). */
+    private fun reportPlayout(force: Boolean = false) {
+        val pending = audio.pending() ?: return
+        val frame = synchronized(lock) { if (audible) playout.report(pending, force) else null } ?: return
+        if (!stopped) socket?.send(frame)
+    }
+
+    /** Reports the reply's playout every [PlayoutReportMs] while it has voice left to play, and once it played out. */
+    private fun watchPlayout() {
+        synchronized(lock) {
+            if (!playout.active || playoutJob?.isActive == true) return
+            playoutJob = scope.launch {
+                do {
+                    delay(PlayoutReportMs)
+                    reportPlayout()
+                } while (!stopped && (audio.pending() ?: 0.0) > 0.0 && synchronized(lock) { playout.active })
+            }
+        }
+    }
+
+    /** Nothing more is reported of the reply (cut off, or the call ended). */
+    private fun stopPlayout() = synchronized(lock) {
+        playoutJob?.cancel()
+        playoutJob = null
+        playout.reset()
+    }
+
     fun stop() {
+        stopPlayout()
         val (targetSocket, playing, decoderToClose) = synchronized(lock) {
             if (stopped) return
             stopped = true
@@ -436,3 +489,6 @@ internal class VoiceSession(
         const val PcmCutMaxMs = 2_000L
     }
 }
+
+/** How often a call reports what it played of a reply while that reply plays (`playout`, docs/assistant/voice.md 3.2). */
+private const val PlayoutReportMs = 500L
