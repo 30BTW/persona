@@ -5,7 +5,6 @@ import (
 	"context"
 	"math"
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
@@ -489,7 +488,7 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) ([]p
 	// A review's reviewer is no agent of the user's (supervise_autoreview.go): its result is on the task it reviewed. Forked background supervisor round branches and shadowed cross-machine copies are hidden from the published list.
 	pubCtx := context.Background()
 	pubCfg := s.settings(pubCtx)
-	hide := s.reviewerSessions()
+	hide := logicalrow.CloneHiddenKeys(s.reviewerSessions())
 	hide = logicalrow.MergeHiddenKeys(hide, s.hiddenBackgroundRoundForks(pubCtx, machine, list))
 	hide = logicalrow.MergeHiddenKeys(hide, s.shadowedAssistantKeys(pubCfg, machine, list))
 	if apart {
@@ -586,47 +585,9 @@ func (s *Service) decorateSessionSnapshot(machine string, list []proto.Session, 
 
 // addHeldRows keeps held messages reachable when their Agent is absent from a complete node list. It only changes the displayed inventory: a real listed row always wins, and the placeholder goes when no message is held for it.
 func (s *Service) addHeldRows(machine string, list []proto.Session, held map[string][]proto.UndeliveredMessage) []proto.Session {
-	f := &s.fleet
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(held) == 0 {
-		delete(f.heldRows, machine)
-		return list
-	}
-	previous := f.heldRows[machine]
-	next := make(map[string]proto.Session, len(held))
-	listed := make(map[string]bool, len(list))
-	for i := range list {
-		sid := list[i].SessionID
-		listed[sid] = true
-		if len(held[sid]) > 0 {
-			next[sid] = archiveSnapshot(list[i])
-		}
-	}
-	missing := make([]string, 0, len(held))
-	for sid, messages := range held {
-		if len(messages) > 0 && !listed[sid] {
-			missing = append(missing, sid)
-		}
-	}
-	sort.Strings(missing)
-	for _, sid := range missing {
-		if row, ok := previous[sid]; ok {
-			next[sid] = row
-			list = append(list, archiveSnapshot(row)) // a fresh copy: decoration must not change the cache
-		} else {
-			list = append(list, proto.Session{MachineID: machine, SessionID: sid, Status: proto.StatusOffline})
-		}
-	}
-	if len(next) == 0 {
-		delete(f.heldRows, machine)
-	} else {
-		if f.heldRows == nil {
-			f.heldRows = map[string]map[string]proto.Session{}
-		}
-		f.heldRows[machine] = next
-	}
-	return list
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	return fleetinventory.AddHeldRows(&s.fleet.heldRows, machine, list, held, archiveSnapshot)
 }
 
 type inventoryOption struct {
@@ -973,27 +934,46 @@ func todoWorkSource(todos map[string]*Todo) convworkapply.TodoSource {
 	}
 }
 
-// todoOriginsByID maps todo ids to the conversation that opened them for fold-time child deduplication.
-func (s *Service) todoOriginsByID() map[string]string {
+func (s *Service) withTodoWorkSource(fn func(uint64, convworkapply.TodoSource)) {
 	s.todos.mu.RLock()
 	defer s.todos.mu.RUnlock()
-	out := map[string]string{}
+	fn(s.todos.gen.Load(), todoWorkSource(s.todos.todos))
+}
+
+func (s *Service) buildTodoIndexSnapshotLocked() fleetinventory.TodoIndexSnapshot {
+	var b fleetinventory.TodoIndexBuilder
 	for _, t := range s.todos.todos {
-		if t != nil && t.Origin != "" {
-			out[t.ID] = t.Origin
+		if t == nil {
+			continue
+		}
+		openOrFailed := t.DoneAt == nil || t.StartError != ""
+		b.AddTodo(t.ID, t.Origin, openOrFailed)
+		for _, a := range t.Agents {
+			b.AddAgent(t.ID, a.MachineID, a.SessionID, a.Source == sourceReview, a.Source == sourceLeader, !openOrFailed)
 		}
 	}
-	return out
+	return b.Build()
 }
+
+func (s *Service) withTodoIndexSnapshot(fn func(uint64, func() fleetinventory.TodoIndexSnapshot)) {
+	s.todos.mu.RLock()
+	defer s.todos.mu.RUnlock()
+	fn(s.todos.gen.Load(), s.buildTodoIndexSnapshotLocked)
+}
+
+func (s *Service) todoIndexSnapshot() fleetinventory.TodoIndexSnapshot {
+	return s.todos.indexCache.Snapshot(s.todos.gen.Load(), s.withTodoIndexSnapshot)
+}
+
+// todoOriginsByID maps todo ids to the conversation that opened them for fold-time child deduplication.
+func (s *Service) todoOriginsByID() map[string]string { return s.todoIndexSnapshot().Origins() }
 
 // decorateConversationWork runs after folding, so Hierarchy.Children and Fold.TodoLinked are the single source for child sessions (cross-machine, multi-level and archive/hide filtered).
 func (s *Service) decorateConversationWork(mid string, list []proto.Session) {
 	s.fleet.foldMu.Lock()
 	fold := s.fleet.folds[mid]
 	s.fleet.foldMu.Unlock()
-	s.todos.mu.RLock()
-	convworkapply.Decorate(list, todoWorkSource(s.todos.todos), fold.TodoLinked())
-	s.todos.mu.RUnlock()
+	s.todos.workCache.DecorateCached(list, time.Now(), s.todos.gen.Load(), s.withTodoWorkSource, fold.TodoLinked())
 }
 
 func (s *Service) supervisedQuietUnreadEnabled() bool {
