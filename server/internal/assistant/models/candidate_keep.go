@@ -121,6 +121,9 @@ func (s *Component) keepTierCandidate(ctx context.Context, p *ModelProfile, avai
 		return false
 	}
 	c := list[i]
+	if _, unlisted := s.unlistedTierCandidate(ctx, c); unlisted {
+		return false
+	}
 	var status launcherAvailabilityResult
 	if len(list) > 1 {
 		status = avail.CheckQuota(ctx, c.Launcher, c.Model)

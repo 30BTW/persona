@@ -306,6 +306,18 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 	}
 	machine := c.TaskMachine(ctx, t)
 	binding := model.effective
+	if t.SessionID == "" && t.Tier == "" && model.override == (assistantwire.ModelBinding{}) {
+		// Recover only an inherited default at dispatch, never an explicit task model or a source conversation.
+		resolved, err := c.recoverUnlistedTaskDefault(ctx, machine, binding)
+		if err != nil {
+			return taskAttemptResult{task: t, run: run, err: err}
+		}
+		if resolved != binding {
+			// A substitute is temporary and must not use the grant or legacy compatibility of the usual route.
+			clean, legacyExecution, t.RunGrantBasis = false, false, ""
+		}
+		binding = resolved
+	}
 	if machine != "" && machine == c.host.SettingsMachineID(ctx) && t.SessionID == "" && t.Tier == "" && model.override == (assistantwire.ModelBinding{}) {
 		// Recover only an inherited launcher at dispatch, not when reading settings or continuing a source chat.
 		resolved, err := c.recoverTaskLauncher(ctx, machine, binding)

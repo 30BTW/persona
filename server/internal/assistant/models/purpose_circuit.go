@@ -1029,7 +1029,8 @@ func (c *Component) resolveHealthyPurposeFallback(ctx context.Context, purpose s
 	}
 
 	hidden := c.HiddenLaunchers(ctx)
-	candidates = fallback.ExpandBindings(managedLaunchersOf(c.StoredLaunchers(ctx)), candidates)
+	stored := c.StoredLaunchers(ctx)
+	candidates = fallback.ExpandBindings(managedLaunchersOf(stored), candidates)
 	primaryModel := cmp.Or(primaryCfg.Model, primary.Model)
 	seen := map[PurposeHealthKey]bool{}
 
@@ -1041,6 +1042,9 @@ func (c *Component) resolveHealthyPurposeFallback(ctx context.Context, purpose s
 		}
 		launcherName, isLauncher := strings.CutPrefix(cand.Provider, "launcher.")
 		if isLauncher && (proto.IsExternalLauncher(launcherName) || slices.Contains(hidden, launcherName)) {
+			continue
+		}
+		if _, unlisted := unlistedFallbackTarget(stored, proto.FallbackTarget{Provider: cand.Provider, Model: cand.Model}, ""); unlisted {
 			continue
 		}
 		cfg, err := c.ApiConfig(ctx, cand)
@@ -1103,6 +1107,9 @@ func (s *Component) resolveFallbackProviderClient(ctx context.Context, id, opera
 	var ready []resolvedTarget
 	for _, t := range rawTargets {
 		if t.Provider == "" {
+			continue
+		}
+		if _, unlisted := unlistedFallbackTarget(stored, t, b.Model); unlisted {
 			continue
 		}
 		if ln, ok := strings.CutPrefix(t.Provider, "launcher."); ok && (proto.IsExternalLauncher(ln) || slices.Contains(hidden, ln)) {

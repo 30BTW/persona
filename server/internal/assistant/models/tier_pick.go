@@ -299,8 +299,12 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 	}
 	// A tier with one candidate is usually not chosen among. It is when a start refused a launch, when quota routing
 	// added candidates, or when the start names families it must not run on: the one candidate may be of them.
+	catalogChoice := slices.ContainsFunc(list, func(c TierCandidate) bool {
+		_, unlisted := s.unlistedTierCandidate(ctx, c)
+		return unlisted
+	})
 	if !s.keepTierCandidate(ctx, p, avail, facts.Keep, &pick, list) &&
-		(len(t.List()) > 1 || len(facts.launchRejected) > 0 || len(pick.auto) > 0 || len(pick.excludeFamilies) > 0) {
+		(len(t.List()) > 1 || len(facts.launchRejected) > 0 || len(pick.auto) > 0 || len(pick.excludeFamilies) > 0 || catalogChoice) {
 		usable := s.chooseTierCandidate(ctx, avail, &pick, list, -1)
 		if !usable && (allTierModelsRejected(pick.Checks) || pick.Candidate < 0) {
 			return TierPick{}, s.tierCandidatesRejected(ctx, name, pick.Checks)
@@ -419,6 +423,16 @@ func (p *TierPick) matchesExecution(index int) bool {
 	return p.launchRejected[index] == nil && (p.executionMatches == nil || p.executionMatches[index])
 }
 
+// unlistedTierCandidate applies the same last-complete-catalog rule to a candidate and to an empty candidate's
+// provider default. Other launchers and unavailable catalogs stay unknown and preserve the existing health path.
+func (s *Component) unlistedTierCandidate(ctx context.Context, candidate TierCandidate) (string, bool) {
+	l, ok := s.ManagedNamed(ctx, candidate.Launcher)
+	if !ok {
+		return "", false
+	}
+	return UnlistedGatewayModel(l, candidate.Model)
+}
+
 // chooseTierCandidate judges every candidate of a tier with several on machine and takes the first usable one in
 // order (the scorer, or tierRank when set, may take another usable one); with none usable, the first one no catalog
 // refused, so a health detour can explain it. exclude (-1: none) is a candidate a continuation switched away from,
@@ -437,18 +451,25 @@ func (s *Component) chooseTierCandidate(ctx context.Context, avail *launcherAvai
 		} else if i == exclude {
 			check.Reason = "the previous Agent's candidate, switched away from"
 		} else {
-			status := avail.CheckQuota(ctx, c.Launcher, c.Model)
-			if status.Available && strings.TrimSpace(c.Model) != "" {
-				resolved, offered := s.ResolveCandidateModel(ctx, machine, c.Launcher, c.Model)
-				if offered {
-					list[i].Model = resolved
-					if !strings.EqualFold(resolved, strings.TrimSpace(c.Model)) {
-						status = avail.CheckQuota(ctx, c.Launcher, resolved)
+			var status launcherAvailabilityResult
+			if model, unlisted := s.unlistedTierCandidate(ctx, c); unlisted {
+				check.Model, check.ModelRejected = model, true
+				check.Reason = i18n.T(s.host.Lang(ctx), "assistant-model_profiles.err_tier_model_not_listed",
+					i18n.Args{"launcher": i18n.Verbatim(c.Launcher), "model": i18n.Verbatim(model)})
+			} else {
+				status = avail.CheckQuota(ctx, c.Launcher, c.Model)
+				if status.Available && strings.TrimSpace(c.Model) != "" {
+					resolved, offered := s.ResolveCandidateModel(ctx, machine, c.Launcher, c.Model)
+					if offered {
+						list[i].Model = resolved
+						if !strings.EqualFold(resolved, strings.TrimSpace(c.Model)) {
+							status = avail.CheckQuota(ctx, c.Launcher, resolved)
+						}
+					} else {
+						check.Available, check.ModelRejected = false, true
+						check.Reason = i18n.T(s.host.Lang(ctx), "assistant-model_profiles.err_tier_model_not_listed",
+							i18n.Args{"launcher": i18n.Verbatim(c.Launcher), "model": i18n.Verbatim(c.Model)})
 					}
-				} else {
-					check.Available, check.ModelRejected = false, true
-					check.Reason = i18n.T(s.host.Lang(ctx), "assistant-model_profiles.err_tier_model_not_listed",
-						i18n.Args{"launcher": i18n.Verbatim(c.Launcher), "model": i18n.Verbatim(c.Model)})
 				}
 			}
 			if !check.ModelRejected {
