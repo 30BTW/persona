@@ -874,3 +874,19 @@ func TestResolvedDelegateObservesOnlyLeafConfig(t *testing.T) {
 		t.Fatalf("observed %v, err %v", calls, err)
 	}
 }
+
+func TestFilteredOffPreservesOmissionOnRetry(t *testing.T) {
+	for _, api := range []string{"chat", "responses"} {
+		cfg := Config{API: api, Model: "leaf", ModelEfforts: []string{"low", "high"}}
+		for _, requested := range []string{"off", "none", "disabled"} {
+			req := Request{}.WithRequestedEffort(requested, "")
+			if effortForRequest(cfg, req) != "" || req.TryLowEffort(cfg) || effortForRequest(cfg, req) != "" {
+				t.Errorf("%s: filtered %q must not request reasoning", api, requested)
+			}
+		}
+		var unset Request
+		if !unset.TryLowEffort(cfg) || effortForRequest(cfg, unset) != "low" {
+			t.Errorf("%s: an unset default should allow a low effort retry", api)
+		}
+	}
+}

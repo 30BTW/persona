@@ -286,6 +286,7 @@ type Request struct {
 	// request only; protocols and models that cannot express "off" keep ApplyReasoningEffort's compatibility rules.
 	DisableThinking bool
 	lowEffortRetry  bool
+	filteredEffort  bool
 	// Temperature optionally overrides sampling temperature when non-nil and finite. Nil omits the field
 	// for full backwards compatibility; Anthropic Messages and OpenAI Responses also omit it whenever
 	// extended thinking or non-off reasoning is active.
@@ -344,10 +345,18 @@ func effectiveTurnParts(m Message, parts []ContentPart) []ContentPart {
 	return parts
 }
 
+// WithRequestedEffort preserves an explicit choice omitted by capability filtering.
+// In particular, an unsupported off must stay omitted even on a schema retry.
+func (r Request) WithRequestedEffort(requested, resolved string) Request {
+	r.filteredEffort = requested != "" && resolved == ""
+	r.DisableThinking = ChatNoThinking(requested) && !r.filteredEffort
+	return r
+}
+
 // TryLowEffort limits a structured retry to low without changing the connection
 // or requesting thinking.disabled. Unknown catalogs use the usual API negotiation.
 func (r *Request) TryLowEffort(cfg Config) bool {
-	r.lowEffortRetry = !r.DisableThinking && canLowerEffort(cfg)
+	r.lowEffortRetry = !r.DisableThinking && !r.filteredEffort && canLowerEffort(cfg)
 	return r.lowEffortRetry
 }
 
@@ -377,6 +386,9 @@ func canLowerEffort(cfg Config) bool {
 func effortForRequest(cfg Config, r Request) string {
 	if r.DisableThinking {
 		return "off"
+	}
+	if r.filteredEffort {
+		return ""
 	}
 	// A retry can reach a different leaf after failover.
 	if r.lowEffortRetry && canLowerEffort(cfg) {
