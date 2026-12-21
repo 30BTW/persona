@@ -601,3 +601,152 @@ func TestHandleApprovalRequestUserInputThroughNode(t *testing.T) {
 		t.Fatalf("custom approver user input = %s, want {\"answers\":{}}", gotJSON)
 	}
 }
+
+func TestHandleApprovalFileChangeUsesItemStartedPaths(t *testing.T) {
+	home := t.TempDir()
+	sockDir, err := os.MkdirTemp("/tmp", "traex-fc-paths-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+
+	var captured []map[string]any
+	node := fakenode.Start(t, fakenode.Options{
+		Dir: sockDir,
+		OnRequest: func(method string, params json.RawMessage) (any, error) {
+			if method != interactionCreateMethod {
+				return nil, fmt.Errorf("unexpected method %s", method)
+			}
+			var body struct {
+				Interaction map[string]any `json:"interaction"`
+			}
+			if err := json.Unmarshal(params, &body); err != nil {
+				return nil, err
+			}
+			captured = append(captured, body.Interaction)
+			return map[string]any{"allow": true}, nil
+		},
+	})
+
+	d, err := New(Config{
+		Home:         home,
+		SocketPath:   node.SocketPath,
+		PollInterval: time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	d.UseNodeApproval()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		cancel()
+		_ = d.Close()
+	})
+	if err := d.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	readyCtx, readyCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer readyCancel()
+	if _, err := d.WaitReady(readyCtx); err != nil {
+		t.Fatalf("WaitReady: %v", err)
+	}
+
+	const (
+		nodeSID  = "node-fc"
+		threadID = "thread-fc"
+	)
+	d.identity.Bind(nodeSID, threadID, true, ownedStarted)
+	st := d.stateFor(nodeSID)
+	d.mu.Lock()
+	st.AppThread = threadID
+	st.CWD = "/work/repo"
+	st.owned = true
+	d.mu.Unlock()
+
+	// Preceding item/started carries changed paths; modern fileChange approval omits fileChanges and grantRoot.
+	d.handleAppEvent(appserver.NotifyItemStarted, &appserver.EventParams{
+		ThreadID: threadID,
+		Item: &appserver.EventItem{
+			Type: "fileChange",
+			ID:   "fc-1",
+			Changes: []struct {
+				Path string `json:"path"`
+			}{
+				{Path: "internal/a.go"},
+				{Path: "internal/b.go"},
+			},
+		},
+	})
+
+	callCtx, callCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer callCancel()
+	got, err := d.handleApproval(
+		callCtx,
+		&appserver.ServerRequest{Method: appserver.RequestFileApproval},
+		&appserver.ApprovalRequest{
+			ThreadID: threadID,
+			TurnID:   "turn-1",
+			ItemID:   "fc-1",
+			Reason:   "apply refactor",
+		},
+	)
+	if err != nil {
+		t.Fatalf("handleApproval(fileChange) err: %v", err)
+	}
+	if gotJSON := marshalJSONString(t, got); gotJSON != `{"decision":"accept"}` {
+		t.Fatalf("decision = %s, want accept", gotJSON)
+	}
+	if len(captured) != 1 {
+		t.Fatalf("captured %d interactions, want 1", len(captured))
+	}
+	card := captured[0]
+	if card["tool_name"] != "Edit" {
+		t.Fatalf("tool_name = %v, want Edit", card["tool_name"])
+	}
+	if sum, _ := card["summary"].(string); !strings.Contains(sum, "internal/a.go") || !strings.Contains(sum, "internal/b.go") || !strings.Contains(sum, "apply refactor") {
+		t.Fatalf("summary = %q, want both changed paths and reason", sum)
+	}
+	input, _ := card["tool_input"].(map[string]any)
+	if input == nil || input["file_path"] != "internal/a.go" {
+		t.Fatalf("tool_input = %#v, want file_path=internal/a.go", card["tool_input"])
+	}
+	rawPaths, _ := input["paths"].([]any)
+	if len(rawPaths) != 2 || rawPaths[0] != "internal/a.go" || rawPaths[1] != "internal/b.go" {
+		t.Fatalf("tool_input.paths = %#v, want [internal/a.go internal/b.go]", input["paths"])
+	}
+
+	// item/completed clears cached paths so completed items neither leak nor pollute later requests.
+	d.handleAppEvent(appserver.NotifyItemCompleted, &appserver.EventParams{
+		ThreadID: threadID,
+		Item: &appserver.EventItem{
+			Type: "fileChange",
+			ID:   "fc-1",
+		},
+	})
+	_, err = d.handleApproval(
+		callCtx,
+		&appserver.ServerRequest{Method: appserver.RequestFileApproval},
+		&appserver.ApprovalRequest{
+			ThreadID: threadID,
+			TurnID:   "turn-2",
+			ItemID:   "fc-1",
+		},
+	)
+	if err != nil {
+		t.Fatalf("second handleApproval(fileChange) err: %v", err)
+	}
+	if len(captured) != 2 {
+		t.Fatalf("captured %d interactions, want 2", len(captured))
+	}
+	card2 := captured[1]
+	if card2["tool_name"] != "Edit" {
+		t.Fatalf("second tool_name = %v, want Edit even without paths", card2["tool_name"])
+	}
+	if card2["tool_input"] != nil {
+		t.Fatalf("second tool_input = %#v, want nil after item/completed cleared cached paths", card2["tool_input"])
+	}
+	if sum, _ := card2["summary"].(string); strings.Contains(sum, "internal/a.go") {
+		t.Fatalf("second summary leaked stale path: %q", sum)
+	}
+}

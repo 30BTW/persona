@@ -108,8 +108,9 @@ type Driver struct {
 	app       *apprun.Server
 	appClosed bool
 
-	mu       sync.Mutex
-	sessions map[string]*sessionState
+	mu           sync.Mutex
+	sessions     map[string]*sessionState
+	pendingFiles map[pendingFileKey][]string
 
 	watchMu sync.Mutex
 	watches map[string]watchState
@@ -125,6 +126,13 @@ type Driver struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	wg        sync.WaitGroup
+}
+
+// pendingFileKey scopes an in-flight item/started fileChange path list to its
+// thread and item id.
+type pendingFileKey struct {
+	threadID string
+	itemID   string
 }
 
 // watchState is the idempotent session.watch registration for one node
@@ -191,15 +199,16 @@ func New(cfg Config) (*Driver, error) {
 	store.SetOwnership(identity.IsOwned)
 
 	d := &Driver{
-		cfg:      cfg,
-		home:     home,
-		store:    store,
-		identity: identity,
-		turns:    newTurnTracker(),
-		sessions: map[string]*sessionState{},
-		watches:  map[string]watchState{},
-		closed:   make(chan struct{}),
-		approver: cfg.Approver,
+		cfg:          cfg,
+		home:         home,
+		store:        store,
+		identity:     identity,
+		turns:        newTurnTracker(),
+		sessions:     map[string]*sessionState{},
+		pendingFiles: map[pendingFileKey][]string{},
+		watches:      map[string]watchState{},
+		closed:       make(chan struct{}),
+		approver:     cfg.Approver,
 	}
 	d.desc = descriptor.Build(descriptor.Options{Version: cfg.Version, CLIVersion: cfg.CLIVersion, Available: cfg.CLIVersion != ""})
 
@@ -302,6 +311,9 @@ func (d *Driver) Close() error {
 	if imageDir != "" {
 		_ = os.RemoveAll(imageDir)
 	}
+	d.mu.Lock()
+	clear(d.pendingFiles)
+	d.mu.Unlock()
 	d.wg.Wait()
 	return nil
 }

@@ -88,6 +88,10 @@ func (d *Driver) UseNodeApproval() {
 // protocol failure returns an error so handleApproval fails closed (explicit
 // decline) rather than ever auto-allowing.
 func (d *Driver) nodeApprover(ctx context.Context, threadID string, req *appserver.ApprovalRequest) (ApprovalDecision, string, error) {
+	return d.nodeApproverForMethod(ctx, threadID, "", req)
+}
+
+func (d *Driver) nodeApproverForMethod(ctx context.Context, threadID, method string, req *appserver.ApprovalRequest) (ApprovalDecision, string, error) {
 	if req == nil {
 		return DecisionDecline, "", fmt.Errorf("empty approval request")
 	}
@@ -96,15 +100,17 @@ func (d *Driver) nodeApprover(ctx context.Context, threadID string, req *appserv
 	// node's runtime inventory owns nodeSID even during a fresh session's
 	// first turn before handleStart's trailing push or the periodic poll tick.
 	_ = d.PushSnapshot(ctx)
-	toolInput := approvalToolInput(req)
+	paths := fileChangePaths(req, d.pendingFileChanges(threadID, req.ItemID))
+	isFileApproval := isFileApprovalMethod(method) || len(paths) > 0 || req.GrantRoot != ""
+	toolInput := approvalToolInput(req, paths)
 	ix := wireInteraction{
 		ID:        approvalInteractionID(req),
 		Kind:      "permission",
 		SessionID: nodeSID,
 		Cwd:       req.Cwd,
-		ToolName:  approvalToolName(req),
+		ToolName:  approvalToolName(req, isFileApproval),
 		ToolUseID: req.ItemID,
-		Summary:   approvalSummary(req),
+		Summary:   approvalSummary(req, paths, isFileApproval),
 		ToolInput: toolInput,
 	}
 	var res wireResolution
@@ -184,14 +190,18 @@ func approvalInteractionID(req *appserver.ApprovalRequest) string {
 	return strings.Join(parts, "-")
 }
 
-func approvalToolName(req *appserver.ApprovalRequest) string {
+func isFileApprovalMethod(method string) bool {
+	return method == appserver.RequestFileApproval || method == appserver.RequestApplyPatchApproval
+}
+
+func approvalToolName(req *appserver.ApprovalRequest, isFileApproval bool) string {
 	if req.Kind != "" {
 		return req.Kind
 	}
 	if req.ServerName != "" {
 		return req.ServerName
 	}
-	if len(req.FileChanges) > 0 || req.GrantRoot != "" {
+	if isFileApproval {
 		return "Edit"
 	}
 	if rawPerm := strings.TrimSpace(string(req.Permissions)); rawPerm != "" && rawPerm != "null" {
@@ -200,14 +210,14 @@ func approvalToolName(req *appserver.ApprovalRequest) string {
 	return "command"
 }
 
-func approvalSummary(req *appserver.ApprovalRequest) string {
+func approvalSummary(req *appserver.ApprovalRequest, paths []string, isFileApproval bool) string {
 	base := ""
 	if cmd, ok := req.CommandString(); ok && cmd != "" {
 		base = cmd
 	} else if argv, ok := req.CommandArgv(); ok && len(argv) > 0 {
 		base = strings.Join(argv, " ")
-	} else if len(req.FileChanges) > 0 || req.GrantRoot != "" {
-		if paths := sortedFileChangePaths(req); len(paths) > 0 {
+	} else if len(paths) > 0 || req.GrantRoot != "" {
+		if len(paths) > 0 {
 			base = strings.Join(paths, "\n")
 		} else {
 			base = req.GrantRoot
@@ -225,6 +235,8 @@ func approvalSummary(req *appserver.ApprovalRequest) string {
 		return base
 	case reason != "":
 		return reason
+	case isFileApproval:
+		return "File change approval"
 	default:
 		return "TRAE command approval"
 	}
@@ -232,7 +244,7 @@ func approvalSummary(req *appserver.ApprovalRequest) string {
 
 // approvalToolInput preserves the action payload so the node card can render
 // command, file-change, and permission approval requests accurately.
-func approvalToolInput(req *appserver.ApprovalRequest) json.RawMessage {
+func approvalToolInput(req *appserver.ApprovalRequest, paths []string) json.RawMessage {
 	if rawCmd := strings.TrimSpace(string(req.Command)); rawCmd != "" && rawCmd != "null" {
 		raw, err := json.Marshal(struct {
 			Command json.RawMessage `json:"command"`
@@ -242,8 +254,7 @@ func approvalToolInput(req *appserver.ApprovalRequest) json.RawMessage {
 		}
 		return raw
 	}
-	if len(req.FileChanges) > 0 || req.GrantRoot != "" {
-		paths := sortedFileChangePaths(req)
+	if len(paths) > 0 || req.GrantRoot != "" {
 		payload := map[string]any{}
 		if len(paths) > 0 {
 			payload["paths"] = paths
@@ -466,6 +477,45 @@ func hasExactOptionLabel(opts []appserver.ApprovalOption, label string) bool {
 		}
 	}
 	return false
+}
+
+func fileChangePaths(req *appserver.ApprovalRequest, cached []string) []string {
+	inline := sortedFileChangePaths(req)
+	if len(cached) == 0 {
+		return inline
+	}
+	if len(inline) == 0 {
+		out := make([]string, 0, len(cached))
+		seen := make(map[string]struct{}, len(cached))
+		for _, p := range cached {
+			if p == "" {
+				continue
+			}
+			if _, ok := seen[p]; ok {
+				continue
+			}
+			seen[p] = struct{}{}
+			out = append(out, p)
+		}
+		return out
+	}
+	out := make([]string, 0, len(inline)+len(cached))
+	seen := make(map[string]struct{}, len(inline)+len(cached))
+	for _, p := range inline {
+		seen[p] = struct{}{}
+		out = append(out, p)
+	}
+	for _, p := range cached {
+		if p == "" {
+			continue
+		}
+		if _, ok := seen[p]; ok {
+			continue
+		}
+		seen[p] = struct{}{}
+		out = append(out, p)
+	}
+	return out
 }
 
 func sortedFileChangePaths(req *appserver.ApprovalRequest) []string {
