@@ -350,11 +350,10 @@
         },
         "delivery": {
           "type": "object",
-          "description": "Feishu result thread (ids from context); omit=DM",
+          "description": "Opted-in Feishu group (oc_). Omit thread_id for a new card or reply to an omt_ thread or om_ root.",
           "required": [
             "channel",
-            "chat_id",
-            "thread_id"
+            "chat_id"
           ],
           "properties": {
             "channel": {
@@ -364,12 +363,10 @@
               ]
             },
             "chat_id": {
-              "type": "string",
-              "description": "oc_ chat id"
+              "type": "string"
             },
             "thread_id": {
-              "type": "string",
-              "description": "omt_ thread or om_ root"
+              "type": "string"
             }
           }
         },
@@ -499,11 +496,10 @@
             "object",
             "null"
           ],
-          "description": "Feishu result thread from context (oc_ chat_id; omt_ or om_ root thread_id); omit=DM",
+          "description": "Opted-in Feishu group (oc_). Omit thread_id for a new card or reply to an omt_ thread or om_ root.",
           "required": [
             "channel",
-            "chat_id",
-            "thread_id"
+            "chat_id"
           ],
           "properties": {
             "channel": {
@@ -3440,13 +3436,17 @@
   },
   {
     "name": "conversation_new",
-    "description": "Open a requested chat; get ID and preset. Reports via conversation_send; failure or silence leaves one notice. Honor read-only refusals.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Open a requested chat; get ID and preset. For an explicitly requested new independent task, set task: true: its own managed task is bound before execution and it retains applicable shared memory. Reports via conversation_send; failure or silence leaves one notice. Honor read-only refusals.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
         "text"
       ],
       "properties": {
+        "task": {
+          "type": "boolean",
+          "description": "Create a managed task with independent working history and scoped shared memory; default false"
+        },
         "text": {
           "type": "string",
           "description": "Self-contained first message"
