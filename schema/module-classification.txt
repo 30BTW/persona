@@ -1115,6 +1115,8 @@ go server/internal/update/updatetest core
 go server/internal/updatelayers core
 go server/internal/upgrade core
 go server/internal/upgrade/cutovertrace core
+go server/internal/usageattrib core
+go server/internal/usageattribwire core
 go server/internal/usagemeter core
 go server/internal/usagemeter/local core
 go server/internal/usagesource core
