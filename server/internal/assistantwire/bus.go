@@ -381,6 +381,9 @@ const (
 	CodeConversationCompacting = "compacting"
 	// CodeAssistantStartFailed means the assistant could not start before its input was sent.
 	CodeAssistantStartFailed = "assistant_start_failed"
+	// Keep the retryable start code for older managers. The reason distinguishes an unattested resume.
+	ReasonOriginUnavailable  = "origin_attestation_unavailable"
+	OriginUnavailableMessage = "manager origin attestation unavailable; resume refused"
 	// CodeCodexWriterBusy means Codex refused to open a thread that has a writer. No input was delivered.
 	CodeCodexWriterBusy = "codex_writer_busy"
 	// CodeTaskDirectoryMissing distinguishes a missing directory from permission and validation failures.
