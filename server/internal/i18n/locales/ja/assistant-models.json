@@ -172,6 +172,7 @@
   "err_extension_model": "拡張機能にこのモデルはありません",
   "err_launcher_not_on_machine": "この用途を実行するコンピューターにこのランチャーはありません",
   "err_check_model": "ランチャーのモデルを確認できませんでした: {error}",
+  "err_orchestrator_role": "計画用と実行用に有効なモデルを選んでください。どちらにも別の Orchestrator は指定できません。",
   "err_agent_launcher": "エージェントの起動はClaude CodeかCodexのランチャーにのみ対応しています",
   "err_codex_effort": "新しいCodexの思考レベルはランチャーで管理されます。継承に戻してください",
   "err_revision_required": "設定のリビジョンが必要です",

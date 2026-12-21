@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -70,8 +71,10 @@ func relayPermanentRPCError(err error) (string, bool) { return supervisequeue.Pe
 // approvalResultFrom starts the From of an approval result's relay message (approval_journal.go), which is otherwise a
 const approvalResultFrom = "approval-result-"
 
-// relayRefused is what becomes of message msg once conversation to refused it for good with err, by the message's
-func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (stays bool, then func(context.Context)) {
+// relayRefused handles a permanent refusal. A retained review receipt travels
+// with the queued message until the task ledger can store it.
+func (s *Service) relayRefused(machine, to string, head *relayMsg, err error) (stays bool, then func(context.Context)) {
+	msg := *head
 	code, _ := relayErrCode(err)
 	ctx := context.Background()
 	what := "it leaves the queue; the owner is told"
@@ -83,13 +86,24 @@ func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (sta
 		what = "the card can return to the app when its hold ends"
 		return false, nil
 	case msg.Tool == superviseTool:
-		// One try and the owner's push; the task stays open for review. Whether it should move to the main
 		what = "delivery stopped; the owner is told"
-		return false, func(ctx context.Context) {
-			outcome := taskResultRetryable
-			if !msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero() {
-				outcome = taskResultUnconfirmed
+		outcome := taskapp.ResultRetryable
+		if !supervisequeue.ReviewRefusalRetryable(code, !msg.TriedAt.IsZero(), !msg.DoubtedAt.IsZero(), msg.DeliveryQueued, sendNotTaken(err)) {
+			outcome = taskapp.ResultUnconfirmed
+		}
+		if code == proto.CodeOrchestratorOverrideUnsupported {
+			// Commit the receipt before retiring the outbox item.
+			if !s.saveReviewRefusal(ctx, to, msg, outcome) {
+				what = "the task receipt is pending"
+				head.ReviewRefusal = outcome
+				if head.TriedAt.IsZero() {
+					head.TriedAt = msg.At // keep the attempted payload out of digest replacement
+				}
+				return true, nil
 			}
+			return false, push
+		}
+		return false, func(ctx context.Context) {
 			s.markRelayTaskResultOutcome(ctx, msg, outcome)
 			push(ctx)
 		}
@@ -343,6 +357,10 @@ func (s *Service) newestUnroutedTaskCard(t Todo) (proto.Interaction, bool) {
 
 // refusedDirect: a direct try of msg into conversation to failed with err. A refusal for good is handled by msg's kind
 func (s *Service) refusedDirect(ctx context.Context, machine, to string, msg relayMsg, err error) bool {
+	return s.refusedDirectRelay(ctx, machine, to, &msg, err)
+}
+
+func (s *Service) refusedDirectRelay(ctx context.Context, machine, to string, msg *relayMsg, err error) bool {
 	if !refusedForGood(err) {
 		return false
 	}

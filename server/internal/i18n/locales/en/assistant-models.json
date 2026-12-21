@@ -172,6 +172,7 @@
   "err_extension_model": "The extension doesn’t have this model",
   "err_launcher_not_on_machine": "The computer this use runs on doesn’t have this launcher",
   "err_check_model": "Couldn’t verify the launcher’s model: {error}",
+  "err_orchestrator_role": "Choose a valid planning and execution model. Neither role can use another Orchestrator.",
   "err_agent_launcher": "Agents can only start with a Claude Code or Codex launcher",
   "err_codex_effort": "A new Codex’s reasoning effort is set by its launcher. Switch back to inherited",
   "err_revision_required": "A config revision is required",

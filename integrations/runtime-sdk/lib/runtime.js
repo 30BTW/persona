@@ -287,6 +287,9 @@ async function request(source, method, params, signal) {
       Array.isArray(rows) && rows.every(quiet) && ![...pending.values()].some(n => n > 0) &&
       (!driver.checkIdle || driver.checkIdle() === true) }
   }
+  if (method === "launchers.orchestrator.check" && typeof driver.checkOrchestrator === "function") {
+    return driver.checkOrchestrator(params)
+  }
   if (method === "session.check_resume" && typeof driver.checkResume === "function") {
     return driver.checkResume(params, signal)
   }

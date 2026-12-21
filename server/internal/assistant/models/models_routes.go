@@ -626,6 +626,10 @@ func (c *Component) refuseModelEdit(ctx context.Context, w http.ResponseWriter, 
 		}
 	case b != (assistantwire.ModelBinding{}):
 		if err = c.ValidateModel(ctx, p, effective, providers); err != nil {
+			if errors.Is(err, errOrchestratorOverride) {
+				apierr.WriteCode(w, http.StatusBadRequest, proto.CodeOrchestratorOverrideUnsupported, err)
+				return true
+			}
 			apierr.Write(w, 400, err)
 			return true
 		}

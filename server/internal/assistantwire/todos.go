@@ -20,6 +20,39 @@ const (
 	CodeInvalidTodoFields = "invalid_todo_fields"
 )
 
+// TaskResultID identifies one judged result across delivery attempts.
+type TaskResultID string
+
+// DeferredTaskAction belongs to the judgment for one stopped stretch of one run.
+// Legacy reporting tasks have only a pending auto-close. For supervised tasks the
+// result can be released without authorizing any close or retirement.
+type DeferredTaskAction struct {
+	DeferUntil time.Time    `json:"defer_until,omitzero"`
+	Parent     string       `json:"parent,omitempty"`
+	Close      bool         `json:"close,omitempty"`
+	ResultID   TaskResultID `json:"result_id,omitempty"`
+	Released   bool         `json:"released,omitempty"`
+	Round      int          `json:"round,omitempty"`
+	Attempt    uint64       `json:"attempt,omitempty"`
+	Outcome    string       `json:"outcome,omitempty"`
+	// A refused ordinary review reuses the existing result release protocol.
+	// Bind it to the pending round so an old retry can never reopen another one.
+	ReviewSince          time.Time `json:"review_since,omitzero"`
+	OrchestratorConflict bool      `json:"orchestrator_conflict,omitempty"`
+}
+
+// TaskResultState describes the delivery state shown to the task owner.
+type TaskResultState string
+
+// TaskResultReport describes the result of a supervised Agent turn for the task owner.
+type TaskResultReport struct {
+	ID           TaskResultID    `json:"id"`
+	State        TaskResultState `json:"state"`
+	CanSend      bool            `json:"can_send,omitempty"`
+	Reason       string          `json:"reason,omitempty"`
+	Conversation string          `json:"conversation,omitempty"`
+}
+
 // todoRoutes are the to-dos' relayed routes listed since the central Routes literal (bus.go) closed; the hub relays
 // them like Routes.
 var todoRoutes = []string{

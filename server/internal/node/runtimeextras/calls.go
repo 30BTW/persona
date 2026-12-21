@@ -514,13 +514,21 @@ func ValidateRuntimeModesCaps(capsModes, capsModel bool, label, agent, agyAgent,
 	if !orch.Empty() && agent != agyAgent {
 		return unsupported(label, "Orchestrator")
 	}
+	if err := ValidateRuntimeOrchestratorModel(model, orch, refusalFn); err != nil {
+		return err
+	}
+	return validModes(permMode, effort)
+}
+
+// ValidateRuntimeOrchestratorModel checks role IDs and any explicit base model.
+func ValidateRuntimeOrchestratorModel(model string, orch *proto.OrchestratorConfig, refusalFn func(string, string, map[string]any) error) error {
 	if err := orch.Validate(); err != nil {
 		return refusalFn("invalid_orchestrator_model", err.Error(), nil)
 	}
 	if !orch.Empty() && model != "" && !proto.IsOrchestratorModelID(model) {
 		return refusalFn("orchestrator_requires_orchestrator_model", "Orchestrator planner and executor settings require an Orchestrator model", nil)
 	}
-	return validModes(permMode, effort)
+	return nil
 }
 
 // ValidateRuntimeModesOrigin enforces guest and inbox restrictions for session.modes.
