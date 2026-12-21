@@ -1565,6 +1565,7 @@ func tolerantFirstObject(s string) (string, error) {
 	}
 	data := []byte(s)
 	var stack []jsonFrame
+	var arrayMemo []int8
 	inStr, inKey, esc := false, false, false
 	for i := start; i < len(data); i++ {
 		ch := data[i]
@@ -1577,7 +1578,7 @@ func tolerantFirstObject(s string) (string, error) {
 				esc = true
 				continue
 			}
-			if ch == '"' && closesJSONString(data, i, inKey, stack) {
+			if ch == '"' && closesJSONString(data, i, inKey, stack, &arrayMemo) {
 				inStr = false
 				finishJSONString(&stack, inKey)
 				inKey = false
@@ -1721,35 +1722,54 @@ func looksLikeObjectKeyAt(data []byte, k int) bool {
 // valid remainder of a JSON array (one or more complete values separated by commas
 // and terminated by `]`), preventing quoted comma-separated prose inside a
 // single element (such as `"a", "b" 说明`) from splitting into separate items.
-func looksLikeArrayValueOrClose(data []byte, k int) bool {
+// Memo caches validated positions across the array so fixEscapes stays O(N).
+func looksLikeArrayValueOrClose(data []byte, k int, memo *[]int8) bool {
 	if k >= len(data) {
 		return false
 	}
 	if data[k] == ']' {
 		return true
 	}
+	if *memo == nil {
+		*memo = make([]int8, len(data)+1)
+	}
+	var visited []int
+	mark := func(valid bool) bool {
+		val := int8(-1)
+		if valid {
+			val = 1
+		}
+		for _, pos := range visited {
+			(*memo)[pos] = val
+		}
+		return valid
+	}
 	for {
+		if state := (*memo)[k]; state != 0 {
+			return mark(state > 0)
+		}
+		visited = append(visited, k)
 		end, ok := scanJSONValueEnd(data, k)
 		if !ok {
-			return false
+			return mark(false)
 		}
 		next := skipJSONSpace(data, end)
 		if next >= len(data) {
-			return false
+			return mark(false)
 		}
 		switch data[next] {
 		case ']':
-			return true
+			return mark(true)
 		case ',':
 			k = skipJSONSpace(data, next+1)
 			if k >= len(data) {
-				return false
+				return mark(false)
 			}
 			if data[k] == ']' {
-				return true
+				return mark(true)
 			}
 		default:
-			return false
+			return mark(false)
 		}
 	}
 }
@@ -1760,7 +1780,7 @@ func scanJSONValueEnd(data []byte, k int) (int, bool) {
 	}
 	switch ch := data[k]; ch {
 	case '"':
-		return scanJSONStringEnd(data, k)
+		return scanJSONStringEnd(data, k, ",]")
 	case '{', '[':
 		return scanJSONContainerEnd(data, k)
 	case 't':
@@ -1786,8 +1806,9 @@ func scanJSONValueEnd(data []byte, k int) (int, bool) {
 	}
 }
 
-func scanJSONStringEnd(data []byte, k int) (int, bool) {
+func scanJSONStringEnd(data []byte, k int, delims string) (int, bool) {
 	esc := false
+	interior := 0
 	for i := k + 1; i < len(data); i++ {
 		if esc {
 			esc = false
@@ -1796,10 +1817,15 @@ func scanJSONStringEnd(data []byte, k int) (int, bool) {
 		switch data[i] {
 		case '\\':
 			esc = true
-		case '\n', '\r':
-			return 0, false
 		case '"':
-			return i + 1, true
+			next := skipJSONSpace(data, i+1)
+			if next < len(data) && strings.IndexByte(delims, data[next]) >= 0 {
+				if delims != ":" && interior%2 == 1 {
+					return 0, false
+				}
+				return i + 1, true
+			}
+			interior++
 		}
 	}
 	return 0, false
@@ -1848,21 +1874,40 @@ func scanJSONNumberEnd(data []byte, k int) (int, bool) {
 
 func scanJSONContainerEnd(data []byte, k int) (int, bool) {
 	var stack [32]byte
+	var expectKey [32]bool
 	depth := 1
 	stack[0] = data[k]
+	expectKey[0] = data[k] == '{'
 	for i := k + 1; i < len(data); i++ {
 		switch data[i] {
 		case '"':
-			end, ok := scanJSONStringEnd(data, i)
+			delims := ",]"
+			if stack[depth-1] == '{' {
+				if expectKey[depth-1] {
+					delims = ":"
+				} else {
+					delims = ",}"
+				}
+			}
+			end, ok := scanJSONStringEnd(data, i, delims)
 			if !ok {
 				return 0, false
 			}
 			i = end - 1
+		case ':':
+			if stack[depth-1] == '{' {
+				expectKey[depth-1] = false
+			}
+		case ',':
+			if stack[depth-1] == '{' {
+				expectKey[depth-1] = true
+			}
 		case '{', '[':
 			if depth >= len(stack) {
 				return 0, false
 			}
 			stack[depth] = data[i]
+			expectKey[depth] = data[i] == '{'
 			depth++
 		case '}':
 			if depth == 0 || stack[depth-1] != '{' {
@@ -1885,7 +1930,7 @@ func scanJSONContainerEnd(data []byte, k int) (int, bool) {
 	return 0, false
 }
 
-func closesJSONString(data []byte, quoteAt int, inKey bool, stack []jsonFrame) bool {
+func closesJSONString(data []byte, quoteAt int, inKey bool, stack []jsonFrame, arrayMemo *[]int8) bool {
 	j := skipJSONSpace(data, quoteAt+1)
 	if inKey {
 		return j < len(data) && data[j] == ':'
@@ -1911,7 +1956,7 @@ func closesJSONString(data []byte, quoteAt int, inKey bool, stack []jsonFrame) b
 			return true
 		}
 		if data[j] == ',' {
-			return looksLikeArrayValueOrClose(data, skipJSONSpace(data, j+1))
+			return looksLikeArrayValueOrClose(data, skipJSONSpace(data, j+1), arrayMemo)
 		}
 		return false
 	}
@@ -1944,6 +1989,7 @@ func fixEscapes(data []byte) ([]byte, bool) {
 	var b bytes.Buffer
 	b.Grow(len(data) + 16)
 	var stack []jsonFrame
+	var arrayMemo []int8
 	changed, inStr, inKey := false, false, false
 	for i := 0; i < len(data); i++ {
 		ch := data[i]
@@ -1971,7 +2017,7 @@ func fixEscapes(data []byte) ([]byte, bool) {
 		}
 		switch {
 		case ch == '"':
-			if closesJSONString(data, i, inKey, stack) {
+			if closesJSONString(data, i, inKey, stack, &arrayMemo) {
 				inStr = false
 				finishJSONString(&stack, inKey)
 				inKey = false
