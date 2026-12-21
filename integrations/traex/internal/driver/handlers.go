@@ -300,7 +300,7 @@ type turnOptions struct {
 }
 
 func (d *Driver) startTurn(ctx context.Context, sid, threadID string, opts turnOptions) error {
-	app, err := d.ensureApp(ctx)
+	app, gen, err := d.ensureAppGen(ctx)
 	if err != nil {
 		return err
 	}
@@ -333,7 +333,7 @@ func (d *Driver) startTurn(ctx context.Context, sid, threadID string, opts turnO
 		return fmt.Errorf("turn/start: %w", err)
 	}
 	turnID := res.Turn.ID
-	d.turns.register(turnID)
+	d.turns.registerGen(gen, turnID)
 	d.mu.Lock()
 	if st := d.resolveStateLocked(sid); st != nil {
 		st.turnID = turnID
