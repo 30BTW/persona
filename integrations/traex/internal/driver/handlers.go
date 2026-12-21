@@ -155,12 +155,21 @@ func (d *Driver) handleStart(ctx context.Context, _ string, raw json.RawMessage)
 	if st.book == nil {
 		st.book = newSeqBook()
 	}
+	if p.Resume == "" {
+		// A freshly started thread has no pre-existing rollout history to skip:
+		// seed the cursor at offset 0 so the first syncDisk pushes first-turn
+		// rollout items live instead of advancing past them silently.
+		st.cursor = 0
+		st.cursorSeeded = true
+	}
 	d.mu.Unlock()
 
 	// A resumed thread already has a rollout projection; seed the book before
-	// the first turn so live seqs continue the canonical disk sequence. A new
-	// thread's file may not exist yet; the watcher seeds it when it appears.
-	_ = d.seedStateFromDisk(st, threadID)
+	// the first turn so live seqs continue the canonical disk sequence without
+	// re-pushing historical items.
+	if p.Resume != "" {
+		_ = d.seedStateFromDisk(st, threadID)
+	}
 
 	row := runtimesdk.SessionRow{
 		SessionID:        sid,
