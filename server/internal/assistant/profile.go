@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
+	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"net/http"
@@ -784,16 +785,16 @@ var (
 	todosV2DigestWindowOptions     = []int{0, 30, 60, 120}
 	// memoryExtensionStandingOptions are the standing budgets the owner may choose, in bytes: 4 KB (the default),
 	// 8 KB, 16 KB and 32 KB remain valid settings for older hubs.
-	memoryExtensionStandingOptions = []int{memoryExtensionStandingDefault, 8192, 16384, 32768}
+	memoryExtensionStandingOptions = []int{memoryapp.StandingDefault, 8192, 16384, 32768}
 )
 
 // memoryExtensionStandingBytes is the owner's choice of the memory extension's standing budget (Settings.
-// MemoryExtensionStandingBytes); an unset or unknown value is memoryExtensionStandingDefault.
+// MemoryExtensionStandingBytes); an unset or unknown value is memoryapp.StandingDefault.
 func (v Settings) memoryExtensionStandingBytes() int {
 	if v.MemoryExtensionStandingBytes != nil && slices.Contains(memoryExtensionStandingOptions, *v.MemoryExtensionStandingBytes) {
 		return *v.MemoryExtensionStandingBytes
 	}
-	return memoryExtensionStandingDefault
+	return memoryapp.StandingDefault
 }
 
 // memoryExtensionStandingBytes is the owner's choice as saved now (settingsLastGood: a failed read keeps the last one
@@ -1423,7 +1424,8 @@ type assistantView struct {
 	AgentBackgroundSearch         bool     `json:"agent_background_search"`
 	ConversationTopicsContext     bool     `json:"conversation_topics_context"`
 	ConversationTopicsAuto        bool     `json:"conversation_topics_auto"`
-	TasksKernel                   bool     `json:"tasks_kernel"` // Deprecated: Keep for clients that still check assistant.tasks-kernel.
+	TasksKernel                   bool     `json:"tasks_kernel"`       // Deprecated: Keep for clients that still check assistant.tasks-kernel.
+	TaskConversations             bool     `json:"task_conversations"` // explicit independent task starts are supported
 	TodosV2AutoSeen               string   `json:"todos_v2_auto_seen"`
 	TodosV2PendingReviewSLAHours  int      `json:"todos_v2_pending_review_sla_hours"`
 	TodosV2CanWaitSLAHours        int      `json:"todos_v2_can_wait_sla_hours"`
@@ -1652,6 +1654,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ConversationTopicsAuto:          settings.BoolOn(v.ConversationTopicsAuto),
 		AutoApproveReversibleSettings:   s.autoApproveReversibleSettings(ctx, v),
 		TasksKernel:                     true,
+		TaskConversations:               true,
 		TodosV2AutoSeen:                 v.todosV2AutoSeenMode(),
 		TodosV2PendingReviewSLAHours:    v.todosV2PendingReviewSLAHours(),
 		TodosV2CanWaitSLAHours:          v.todosV2CanWaitSLAHours(),

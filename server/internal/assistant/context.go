@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	assistantsettings "github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/taskconversation"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -47,6 +48,9 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 		s.live.standing.Reset(p.MachineID, p.SessionID)
 	} else if p.RecoveryID != "" && s.canReadPersonalMemory(ctx, p.MachineID, p.SessionID) {
 		s.live.standing.Open(p.MachineID, p.SessionID, p.RecoveryID)
+	}
+	if taskContext, found := s.taskConversationContext(ctx, p); found {
+		return taskContext
 	}
 	if p.RecoveryOnly {
 		if firstAfterClear {
@@ -736,4 +740,23 @@ func (s *Service) snapshotUsage(ctx context.Context) []proto.UsageAccount {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	return cs.usage
+}
+
+func (s *Service) taskConversationContext(ctx context.Context, p ContextParams) (ContextResult, bool) {
+	task, found, err := s.taskConversationOf(ctx, p.MachineID, p.SessionID)
+	if err != nil {
+		s.logf("task context: %v", err)
+		return ContextResult{}, true // never replace an unreadable task context with the global snapshot
+	}
+	if !found {
+		return ContextResult{}, false
+	}
+	space, _ := s.conversationSpace(ctx, p.SessionID)
+	ctx = memoryapp.WithTurn(ctx, space, p.Query)
+	text := taskconversation.Context(answerLanguage(s.hello(ctx).Locale), task.ID, task.Title, task.Notes, task.DoneAt != nil || task.CancelledAt != nil)
+	dedup := memrecall.NewTurnDedup()
+	text = s.withStandingMemoryWith(ctx, p.MachineID, p.SessionID, text, dedup)
+	text = appendSnapshotSection(text, s.entityMemorySectionWith(ctx, p.MachineID, p.SessionID, p.Query, dedup))
+	s.live.turnRecall.BeginTurnWithContext(p.SessionID, dedup, p.Query, p.Cwd)
+	return s.contextResult(ctx, p, text, "", true), true
 }
