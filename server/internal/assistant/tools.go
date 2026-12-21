@@ -786,8 +786,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			} else if err := s.resumeAllowed(ctx, self, am, c, resume, a.Task, review); err != nil {
 				return "", err
 			}
-		} else if strings.TrimSpace(a.ResumeTodoID) != "" {
-			return "", errors.New("todo_id on agent_send is for a stopped agent: this one is running, send it without todo_id")
+		} else if cur, _ := s.todoOfSession(ctx, am.ID, c.SessionID); strings.TrimSpace(a.ResumeTodoID) != "" && cur.ID != strings.TrimSpace(a.ResumeTodoID) { // its own to-do: send (#36517)
+			return "", errors.New("todo_id on agent_send is for a stopped agent: this one is running, not on that to-do; send it without todo_id")
 		}
 		atts, err := cleanAttachments(a.Attachments)
 		if err == nil {
