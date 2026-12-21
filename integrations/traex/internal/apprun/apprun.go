@@ -39,14 +39,24 @@ type Config struct {
 type Server struct {
 	cfg Config
 
-	mu       sync.Mutex
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	client   *appserver.Client
-	exitErr  error
-	exitDone chan struct{}
-	runDone  chan struct{}
-	closed   bool
+	mu              sync.Mutex
+	cmd             *exec.Cmd
+	stdin           io.WriteCloser
+	stdout          *os.File
+	closeStdoutOnce sync.Once
+	client          *appserver.Client
+	exitErr         error
+	exitDone        chan struct{}
+	runDone         chan struct{}
+	closed          bool
+}
+
+func (s *Server) closeStdout() {
+	s.closeStdoutOnce.Do(func() {
+		if s.stdout != nil {
+			_ = s.stdout.Close()
+		}
+	})
 }
 
 // Start launches the subprocess, runs the read loop and performs the
@@ -70,21 +80,36 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	// Own the child's stdout pipe explicitly instead of cmd.StdoutPipe so
+	// cmd.Wait reaping the child never closes the read end before client.Run
+	// drains buffered trailing frames.
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
 		_ = stdin.Close()
 		return nil, err
 	}
+	cmd.Stdout = stdoutW
 	stderr := cfg.Stderr
 	if stderr == nil {
 		stderr = os.Stderr
 	}
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = stdoutW.Close()
+		_ = stdoutR.Close()
 		return nil, fmt.Errorf("apprun: start %s: %w", cfg.Bin, err)
 	}
+	_ = stdoutW.Close()
 
-	s := &Server{cfg: cfg, cmd: cmd, stdin: stdin, exitDone: make(chan struct{}), runDone: make(chan struct{})}
+	s := &Server{
+		cfg:      cfg,
+		cmd:      cmd,
+		stdin:    stdin,
+		stdout:   stdoutR,
+		exitDone: make(chan struct{}),
+		runDone:  make(chan struct{}),
+	}
 	go func() {
 		err := cmd.Wait()
 		s.mu.Lock()
@@ -93,17 +118,22 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 		close(s.exitDone)
 	}()
 
-	tr := appserver.NewStdioTransport(stdout, stdin)
+	tr := appserver.NewStdioTransport(stdoutR, stdin)
 	client := cfg.NewClient(tr)
 	if client == nil {
+		_ = stdin.Close()
+		s.closeStdout()
 		killProcessGroupForce(cmd)
 		<-s.exitDone
 		return nil, errors.New("apprun: NewClient returned nil")
 	}
 	s.client = client
 	go func() {
+		defer func() {
+			s.closeStdout()
+			close(s.runDone)
+		}()
 		_ = client.Run()
-		close(s.runDone)
 	}()
 
 	handshakeCtx, cancel := context.WithTimeout(ctx, cfg.StartTimeout)
@@ -188,6 +218,10 @@ func (s *Server) Close() error {
 			killProcessGroupForce(cmd)
 			<-s.exitDone
 		}
+	}
+	s.closeStdout()
+	if client != nil {
+		<-s.runDone
 	}
 	return nil
 }
