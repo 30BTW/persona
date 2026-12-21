@@ -3502,7 +3502,9 @@ when a hello no longer says it. The first screen and the early catalogs carry no
   `http.response.header.x_request_id` (the server's own id for the request, the one its log lines carry). A request
   is matched to its entry by its URL without the query, which the SDK drops from `url.full` while the entry keeps it;
   the SDK's own match is exact, so for a request with a query it finds no entry, and `net.ts` adds that request's
-  timings too (`http.request.*` and `network.protocol.*`, under the SDK's names).
+  timings too (`http.request.*` and `network.protocol.*`, under the SDK's names). An entry's times are placed in Unix
+  time with the origin as it is when the entry comes (`Date.now() - performance.now()`), as the SDK corrects its own
+  after the computer sleeps; with `performance.timeOrigin` no request matched after the first sleep (#36708).
 - **Failed requests and the browser's reports**: an API request the server answered with a 5xx becomes an event
   (`httpClientIntegration`) with its route template, method, status, response size and listed headers; the browser's
   own reports (deprecations, interventions, crashes; `reportingObserverIntegration`) become events too. Every event's
