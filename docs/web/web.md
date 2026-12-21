@@ -3491,7 +3491,11 @@ when a hello no longer says it. The first screen and the early catalogs carry no
 - **Session replay** (`lib/sentry/sentry-replay.ts`, its own lazy chunk of about 41 kB gzip, added once the SDK runs):
   the recorder records the whole session and sends what changed about every 5 seconds. A replay ends after an hour
   (the SDK's ceiling) or 15 minutes without activity, and the next activity starts another; after 5 idle minutes it
-  pauses until the next activity. Every text and input is masked, every image, video, audio and SVG blocked, and the
+  pauses until the next activity. The SDK ends a replay for good when a segment cannot be sent (any status but 2xx:
+  it sends again only when there is no answer) or the recording passes its limits, so the transport takes the
+  Persona server's 502 (it could not reach its backend) as no answer, which the SDK sends again after 5, 10 and 30
+  seconds; and `keepRecording` starts a new replay at the next activity after any such end, 30 seconds on, the wait
+  doubling to at most 10 minutes while each new one ends within 2 minutes (#36531). Every text and input is masked, every image, video, audio and SVG blocked, and the
   attributes that can carry a name, a label, a link or an id (`title`, `aria-label`, `alt`, `href`, `src`, `id`,
   `data-testid`, …) are masked too. Of the app's own API requests it keeps each one's sizes, status and listed headers
   (`networkDetailAllowUrls`), never a body; of any other request only its timing. Only the app's own page is recorded. The recorder resolves links, sources and styles to absolute URLs before any mask

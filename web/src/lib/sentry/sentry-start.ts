@@ -137,6 +137,9 @@ function apiTransport(off: () => void, s: Scrubbers): NonNullable<BrowserOptions
         return { statusCode: 200 };
       } catch (e) {
         if (!(e instanceof ApiError)) throw e; // no answer: the SDK counts it as a network error
+        // the Persona server could not reach its backend: no answer either, which a replay sends again (after 5, 10 and
+        // 30 s), where for a status it ends for good (extmgr/sdk_envelope.go: 502 is for an SDK to try again)
+        if (e.status === 502) throw e;
         return { statusCode: e.status, headers: { "retry-after": e.retryAfter === undefined ? null : String(e.retryAfter), "x-sentry-rate-limits": null } };
       }
     });
