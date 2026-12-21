@@ -58,7 +58,7 @@ func parseFamilyAlias(model string) (familyAlias, bool) {
 	return a, true
 }
 
-func (a familyAlias) matches(m proto.ProviderModel) bool {
+func (a familyAlias) matches(m proto.ProviderModel, vocab []string) bool {
 	key := catalogGenerationKey(m.ID)
 	if key != a.family {
 		rest, ok := strings.CutPrefix(key, a.family)
@@ -73,7 +73,8 @@ func (a familyAlias) matches(m proto.ProviderModel) bool {
 	if a.effort == "" {
 		return true
 	}
-	if slices.ContainsFunc(enriched.Efforts, func(effort string) bool { return strings.EqualFold(effort, a.effort) }) {
+	if slices.ContainsFunc(enriched.Efforts, func(effort string) bool { return strings.EqualFold(effort, a.effort) }) ||
+		slices.ContainsFunc(proto.ProjectEfforts(enriched.AllEfforts, vocab), func(effort string) bool { return strings.EqualFold(effort, a.effort) }) {
 		return true
 	}
 	// Some gateways expose effort variants as separate model IDs rather than metadata.
@@ -131,9 +132,10 @@ func resolveFamilyAlias(l StoredLauncher, model string) (string, bool, error) {
 		return "", true, i18n.Err("assistant-models.err_family_alias_invalid", i18n.Args{"model": model})
 	}
 	var best *familyAliasCandidate
+	vocab := ProviderEffortVocab(l.Kind, l.AgentType())
 	if l.GatewayCatalog != nil {
 		for _, m := range l.GatewayCatalog.Models {
-			if m.ID == "" || !a.matches(m) {
+			if m.ID == "" || !a.matches(m, vocab) {
 				continue
 			}
 			candidate := newFamilyAliasCandidate(m)
@@ -147,6 +149,23 @@ func resolveFamilyAlias(l StoredLauncher, model string) (string, bool, error) {
 		return "", true, i18n.Err("assistant-models.err_family_alias_unresolved", i18n.Args{"model": model, "provider": l.Name})
 	}
 	return best.model.ID, true, nil
+}
+
+// resolveLauncherFamilyAliases resolves every model field a node can put in its environment. Other fields, including
+// legacy tier names and concrete IDs, keep their exact spelling; the stored launcher is only copied, never rewritten.
+func resolveLauncherFamilyAliases(l StoredLauncher) (StoredLauncher, error) {
+	for _, field := range []*string{&l.Model, &l.SmallModel, &l.SubagentModel, &l.CustomModel,
+		&l.OpusModel, &l.SonnetModel, &l.HaikuModel, &l.FableModel} {
+		if !isFamilyAlias(*field) {
+			continue
+		}
+		resolved, _, err := resolveFamilyAlias(l, *field)
+		if err != nil {
+			return l, err
+		}
+		*field = resolved
+	}
+	return l, nil
 }
 
 // familyAliasTarget reports whether resolving model would reach a logical alias, directly or through a legacy tier.
@@ -170,6 +189,9 @@ func (c *Component) resolveConfiguredFamilyAlias(ctx context.Context, b assistan
 	for _, l := range c.StoredLaunchers(ctx) {
 		if l.Name != name {
 			continue
+		}
+		if _, err := resolveLauncherFamilyAliases(l); err != nil {
+			return b, err
 		}
 		model := b.Model
 		if model == "" {

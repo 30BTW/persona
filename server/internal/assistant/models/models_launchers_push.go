@@ -94,6 +94,12 @@ func (c *Component) ManagedForNodes(ctx context.Context) ([]proto.ManagedLaunche
 	if err != nil {
 		return nil, err
 	}
+	for i, l := range stored {
+		stored[i], err = resolveLauncherFamilyAliases(l)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return c.NodeLaunchers(stored)
 }
 

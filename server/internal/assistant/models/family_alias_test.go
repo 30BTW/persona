@@ -196,3 +196,71 @@ func TestAPIConfigResolvesFamilyAlias(t *testing.T) {
 		t.Fatalf("ApiConfig() model = %q, %v; want claude-sonnet-5-6", config.Model, err)
 	}
 }
+
+func TestFamilyAliasUsesRuntimeEffortVocabulary(t *testing.T) {
+	l := familyAliasLauncher(proto.ProviderModel{ID: "gpt-5.2", Efforts: []string{"low", "max"}, AllEfforts: []string{"low", "ultra"}})
+	l.Kind, l.Agent = "launcher", "codex"
+	got, err := resolveAPITierAlias(l, "family:gpt:effort.ultra")
+	if err != nil || got != "gpt-5.2" {
+		t.Fatalf("Codex effort resolution = %q, %v; want gpt-5.2", got, err)
+	}
+	l.Agent = "claude"
+	_, err = resolveAPITierAlias(l, "family:gpt:effort.ultra")
+	var message *i18n.Message
+	if !errors.As(err, &message) || message.Key != "assistant-models.err_family_alias_unresolved" {
+		t.Fatalf("Claude-only effort resolution error = %v; want an unresolved alias", err)
+	}
+}
+
+func TestNodeConfigurationResolvesFamilyAliases(t *testing.T) {
+	s, _, _ := modelService(t)
+	ctx := context.Background()
+	l := familyAliasLauncher(
+		proto.ProviderModel{ID: "claude-sonnet-5-5"},
+		proto.ProviderModel{ID: "claude-sonnet-5-6"},
+	)
+	l.Kind = "launcher"
+	const configured = "family:claude-sonnet"
+	l.Model, l.SmallModel, l.SubagentModel, l.CustomModel = configured, configured, configured, configured
+	l.OpusModel, l.SonnetModel, l.HaikuModel, l.FableModel = configured, configured, configured, configured
+	putLaunchers(t, s, l)
+
+	check := func(label string, got proto.ManagedLauncher) {
+		t.Helper()
+		fields := map[string]string{
+			"default": got.Model, "small": got.SmallModel, "subagent": got.SubagentModel, "custom": got.CustomModel,
+			"opus": got.OpusModel, "sonnet": got.SonnetModel, "haiku": got.HaikuModel, "fable": got.FableModel,
+		}
+		for field, value := range fields {
+			if value != "claude-sonnet-5-6" {
+				t.Errorf("%s %s model = %q; want claude-sonnet-5-6", label, field, value)
+			}
+		}
+	}
+	catalog, legacy, err := s.NodeLaunchersFor(ctx, []StoredLauncher{l}, nil, "node")
+	if err != nil || len(catalog) != 1 || len(legacy) != 1 {
+		t.Fatalf("NodeLaunchersFor() = %+v, %+v, %v", catalog, legacy, err)
+	}
+	check("catalog", catalog[0])
+	check("legacy", legacy[0])
+	managed, err := s.ManagedForNodes(ctx)
+	if err != nil || len(managed) != 1 {
+		t.Fatalf("ManagedForNodes() = %+v, %v", managed, err)
+	}
+	check("unscoped", managed[0])
+	stored := s.StoredLaunchers(ctx)[0]
+	if stored.Model != configured || stored.SonnetModel != configured || stored.SubagentModel != configured {
+		t.Fatalf("node resolution rewrote stored fields: %+v", stored)
+	}
+}
+
+func TestNodeConfigurationOmitsUnresolvedFamilyAlias(t *testing.T) {
+	s, _, _ := modelService(t)
+	l := familyAliasLauncher(proto.ProviderModel{ID: "claude-sonnet-5-6"})
+	l.Kind = "launcher"
+	l.SubagentModel = "family:claude-missing"
+	catalog, legacy, err := s.NodeLaunchersFor(context.Background(), []StoredLauncher{l}, nil, "node")
+	if err == nil || len(catalog) != 0 || len(legacy) != 0 {
+		t.Fatalf("NodeLaunchersFor() = %+v, %+v, %v; want no raw alias and a diagnostic", catalog, legacy, err)
+	}
+}
