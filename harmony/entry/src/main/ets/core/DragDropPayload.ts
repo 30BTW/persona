@@ -19,6 +19,19 @@ export interface SanitizedDropPayload {
 }
 
 const ALLOWED_URI_SCHEMES: readonly string[] = ['file://', 'datashare://', 'dataability://'];
+const ROOT_FORBIDDEN_SYSTEM_PATH_RE: RegExp =
+  /^\/+(?:etc|proc|sys|dev|root|system|vendor)(?:\/|$)|^\/+data\/(?:local|system)(?:\/|$)/i;
+
+function clipUtf16Boundary(value: string, maxUnits: number): string {
+  const cap = Math.max(0, Math.floor(maxUnits));
+  if (cap === 0 || !value) return '';
+  if (value.length <= cap) return value;
+  const lastCode = value.charCodeAt(cap - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    return value.slice(0, cap - 1);
+  }
+  return value.slice(0, cap);
+}
 
 export function sanitizeDropText(raw: string | undefined | null, limit: number = MAX_DROP_TEXT_CHARS): string {
   if (typeof raw !== 'string' || !raw) return '';
@@ -32,6 +45,15 @@ export function sanitizeDropText(raw: string | undefined | null, limit: number =
       out += '\n';
       continue;
     }
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < raw.length) {
+      const nextCode = raw.charCodeAt(i + 1);
+      if (nextCode >= 0xdc00 && nextCode <= 0xdfff) {
+        if (out.length + 2 > cap) break;
+        out += ch + raw.charAt(i + 1);
+        i++;
+        continue;
+      }
+    }
     if (ch === '\n' || ch === '\t' || (code >= 0x20 && code !== 0x7f)) {
       out += ch;
     }
@@ -39,24 +61,57 @@ export function sanitizeDropText(raw: string | undefined | null, limit: number =
   return out;
 }
 
-function hasTraversalSegment(candidate: string): boolean {
-  if (/%2e%2e/i.test(candidate)) return true;
-  const check = (value: string): boolean => {
-    const normalized = value.replace(/\\/g, '/');
-    const parts = normalized.split('/');
-    for (const part of parts) {
-      if (part === '..') return true;
-    }
-    return false;
-  };
-  if (check(candidate)) return true;
-  try {
-    const decoded = decodeURIComponent(candidate);
-    if (check(decoded)) return true;
-  } catch (_) {
-    return true;
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
   }
   return false;
+}
+
+function hasDotDotSegment(value: string): boolean {
+  const normalized = value.replace(/\\/g, '/');
+  const parts = normalized.split('/');
+  for (const part of parts) {
+    if (part === '..') return true;
+  }
+  return false;
+}
+
+function decodeUriLayers(candidate: string): string | undefined {
+  let current = candidate;
+  for (let pass = 0; pass < 4; pass++) {
+    if (hasControlChars(current) || hasDotDotSegment(current)) return undefined;
+    let next = current;
+    try {
+      next = decodeURIComponent(current);
+    } catch (_) {
+      return undefined;
+    }
+    if (next === current) return current;
+    current = next;
+  }
+  if (hasControlChars(current) || hasDotDotSegment(current)) return undefined;
+  try {
+    return decodeURIComponent(current) === current ? current : undefined;
+  } catch (_) {
+    return undefined;
+  }
+}
+
+function hasTraversalSegment(candidate: string): boolean {
+  if (/%2e%2e/i.test(candidate)) return true;
+  return decodeUriLayers(candidate) === undefined;
+}
+
+function extractAuthorityPart(remainder: string): string {
+  for (let i = 0; i < remainder.length; i++) {
+    const ch = remainder.charAt(i);
+    if (ch === '/' || ch === '?' || ch === '#') {
+      return remainder.slice(0, i);
+    }
+  }
+  return remainder;
 }
 
 export function isSafeDropUri(rawUri: string | undefined | null): boolean {
@@ -68,19 +123,27 @@ export function isSafeDropUri(rawUri: string | undefined | null): boolean {
     if (code <= 0x1f || code === 0x7f || code === 0x20) return false;
   }
   const lower = trimmed.toLowerCase();
-  let schemeMatched = false;
-  let schemeLen = 0;
+  let matchedScheme = '';
   for (const scheme of ALLOWED_URI_SCHEMES) {
     if (lower.startsWith(scheme)) {
-      schemeMatched = true;
-      schemeLen = scheme.length;
+      matchedScheme = scheme;
       break;
     }
   }
-  if (!schemeMatched) return false;
-  const remainder = trimmed.slice(schemeLen);
+  if (!matchedScheme) return false;
+  const remainder = trimmed.slice(matchedScheme.length);
   if (!remainder) return false;
-  if (hasTraversalSegment(remainder)) return false;
+  if (extractAuthorityPart(remainder).includes('@')) return false;
+  if (/%2e%2e/i.test(remainder)) return false;
+  const decodedRemainder = decodeUriLayers(remainder);
+  if (decodedRemainder === undefined) return false;
+  if (decodedRemainder.includes('\\')) return false;
+  if (extractAuthorityPart(decodedRemainder).includes('@')) return false;
+  if (matchedScheme === 'file://') {
+    const slashIdx = decodedRemainder.indexOf('/');
+    const pathPart = slashIdx >= 0 ? decodedRemainder.slice(slashIdx).split(/[?#]/)[0] : '';
+    if (pathPart && ROOT_FORBIDDEN_SYSTEM_PATH_RE.test(pathPart)) return false;
+  }
   return true;
 }
 
@@ -146,12 +209,12 @@ export function mergeDroppedTextIntoDraft(
   const cleanDrop = sanitizeDropText(droppedText, MAX_DROP_TEXT_CHARS).trim();
   if (!cleanDrop) return currentDraft;
   if (!currentDraft) {
-    return cleanDrop.slice(0, maxLength);
+    return clipUtf16Boundary(cleanDrop, maxLength);
   }
   const needsGap = !/\s$/.test(currentDraft);
   const separator = needsGap ? '\n' : '';
   const combined = currentDraft + separator + cleanDrop;
-  return combined.length <= maxLength ? combined : combined.slice(0, maxLength);
+  return combined.length <= maxLength ? combined : clipUtf16Boundary(combined, maxLength);
 }
 
 export const CROSS_PANE_ENVELOPE_PREFIX: string = 'persona-dnd:v1:';
