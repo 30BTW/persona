@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -70,5 +71,15 @@ func TestCheckModelProfileEffortVocabulary(t *testing.T) {
 				t.Fatal("accepted an effort the launcher does not take")
 			}
 		})
+	}
+}
+
+func TestCheckModelProfileQuotedCategory(t *testing.T) {
+	p := ModelProfile{ID: "work", Name: "Work", Purposes: map[string]assistantwire.ModelBinding{`"inbox.triage"`: {}}}
+	err := CheckModelProfile(&p, nil)
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		if got := i18n.Localize(err, lang); !strings.Contains(got, `"\"inbox.triage\""`) || !strings.Contains(got, ", inbox.triage,") {
+			t.Errorf("%s: %s", lang, got)
+		}
 	}
 }
