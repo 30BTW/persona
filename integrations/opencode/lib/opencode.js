@@ -1049,9 +1049,8 @@ export function createOpencodeHost(deps, options = {}) {
     if (isAsst) {
       await ensureGateRules()
       const prev = assistants.get(id) ?? { cwd: await directoryOf(id), mode: 'default', memoryDir: '' }
-      const nextMode = params.mode || params.permission_mode || prev.mode || 'default'
       const nextMemoryDir = typeof params.memory_dir === 'string' && params.memory_dir ? params.memory_dir : prev.memoryDir
-      assistants.set(id, { cwd: prev.cwd, mode: nextMode, memoryDir: nextMemoryDir, activeAt: now() })
+      assistants.set(id, { cwd: prev.cwd, mode: prev.mode || 'default', memoryDir: nextMemoryDir, activeAt: now() })
       if (typeof params.context === 'string' && params.context.trim()) {
         text = promptWithContext(rawText, params.context)
       }
