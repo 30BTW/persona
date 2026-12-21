@@ -1795,7 +1795,7 @@ func (s *Service) preserveOfflineConversations(ctx context.Context, v Settings, 
 		s.store(),
 		s.supervisors,
 		func(ctx context.Context, id string) (sidebar.PreservedDirectionSnapshot, bool, bool) {
-			d, loaded, found := s.directionSnapshot(ctx, id)
+			d, found, loaded := s.directionSnapshot(ctx, id)
 			fallback := ""
 			if d.Told != nil {
 				fallback = d.Told.Name
