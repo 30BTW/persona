@@ -108,3 +108,55 @@ func TestItemTextContentIncludesCapitalizedTextBlocks(t *testing.T) {
 		t.Fatalf("TextContent() = %q, want %q", got, want)
 	}
 }
+
+func TestDecodeHistoryMutationDisplayCompletions(t *testing.T) {
+	t.Run("decodes display_completions, inherits turn_id, hydrates reasoning summary, ignores raw items context", func(t *testing.T) {
+		line := `{"timestamp":"2026-10-28T08:43:40.492Z","ordinal":8,"type":"history_mutation","payload":{"version":1,"turn_id":"t1","operation":"append","items":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"huge context"}]}],"display_completions":[{"item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"build the proxy"}]}},{"turn_id":"t1-override","item":{"type":"AgentMessage","id":"m1","content":[{"type":"Text","text":"Checking the repo first."}],"phase":"commentary"}},{"item":{"type":"Reasoning","id":"r1","summary":[{"type":"summary_text","text":"Inspecting layout"}]}}]}}`
+		ev, err := Decode([]byte(line), 64)
+		if err != nil {
+			t.Fatalf("Decode: %v", err)
+		}
+		if ev.Type != TypeHistoryMutation {
+			t.Fatalf("Type = %q, want %q", ev.Type, TypeHistoryMutation)
+		}
+		if ev.HistoryMutation == nil {
+			t.Fatal("HistoryMutation is nil")
+		}
+		if ev.HistoryMutation.TurnID != "t1" {
+			t.Fatalf("TurnID = %q, want t1", ev.HistoryMutation.TurnID)
+		}
+		got := ev.HistoryMutation.DisplayCompletions
+		if len(got) != 3 {
+			t.Fatalf("DisplayCompletions len = %d, want 3", len(got))
+		}
+		if got[0].TurnID != "t1" || got[0].Item == nil || got[0].Item.Type != "UserMessage" || got[0].Item.TextContent() != "build the proxy" {
+			t.Fatalf("completion[0] = %+v, want inherited turn t1 UserMessage", got[0])
+		}
+		if got[1].TurnID != "t1-override" || got[1].Item == nil || got[1].Item.Type != "AgentMessage" || got[1].Item.TextContent() != "Checking the repo first." {
+			t.Fatalf("completion[1] = %+v, want override turn AgentMessage", got[1])
+		}
+		if got[2].TurnID != "t1" || got[2].Item == nil || len(got[2].Item.SummaryText) != 1 || got[2].Item.SummaryText[0] != "Inspecting layout" {
+			t.Fatalf("completion[2] = %+v, want hydrated reasoning SummaryText", got[2])
+		}
+	})
+
+	t.Run("history_mutation without display_completions yields empty completions and does not surface model items", func(t *testing.T) {
+		line := `{"timestamp":"2026-10-28T08:42:48.752Z","ordinal":2,"type":"history_mutation","payload":{"version":1,"turn_id":"t1","operation":"append","items":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"system prompt"}]}]}}`
+		ev, err := Decode([]byte(line), 12)
+		if err != nil {
+			t.Fatalf("Decode: %v", err)
+		}
+		if ev.HistoryMutation == nil {
+			t.Fatal("HistoryMutation is nil")
+		}
+		if ev.HistoryMutation.TurnID != "t1" {
+			t.Fatalf("TurnID = %q, want t1", ev.HistoryMutation.TurnID)
+		}
+		if len(ev.HistoryMutation.DisplayCompletions) != 0 {
+			t.Fatalf("DisplayCompletions = %+v, want empty", ev.HistoryMutation.DisplayCompletions)
+		}
+		if ev.Item != nil {
+			t.Fatalf("ev.Item = %+v, want nil for history_mutation", ev.Item)
+		}
+	})
+}
