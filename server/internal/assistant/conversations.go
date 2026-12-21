@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/a2ahop"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/convproject"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
@@ -1260,80 +1261,28 @@ func (s *Service) conversationLookupMachines(ctx context.Context, cfg Settings, 
 func (s *Service) spaceConversationOnMachine(ctx context.Context, machine, id string, in *string) (proto.Session, error) {
 	return s.lookupConversationOnMachines(ctx, []string{machine}, id, func(c proto.Session) bool { return in == nil || spaceOf(c) == *in })
 }
-func (s *Service) lookupConversationOnMachines(ctx context.Context, machines []string, id string, allow func(proto.Session) bool) (proto.Session, error) {
+func (s *Service) lookupConversationOnMachines(ctx context.Context, machines []string, id string, allow func(proto.Session) bool, readPrefix ...bool) (proto.Session, error) {
 	if len(machines) == 0 {
 		return proto.Session{}, errors.New("the assistant's machine is not configured")
-	}
-	primary, err := s.sessions(ctx, machines[0])
-	var listErr error
-	if err != nil {
-		listErr = err
-		if errors.Is(err, ErrNoDevice) {
-			listErr = errors.New("the assistant's machine is not configured")
-		}
-		primary = nil // a registered durable row may still be recoverable below
 	}
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return proto.Session{}, errors.New("id is required")
 	}
-	seen := map[[2]string]bool{}
-	var found []proto.Session
-	scan := func(machine string, list []proto.Session) (proto.Session, bool) {
-		for _, c := range list {
-			mid := cmp.Or(c.MachineID, machine)
-			key := [2]string{s.canonical(mid), c.SessionID}
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			if !c.Assistant || allow != nil && !allow(c) {
-				continue
-			}
-			c.MachineID = mid
-			if c.SessionID == id {
-				return c, true
-			}
-			if len(id) >= 8 && strings.HasPrefix(c.SessionID, id) {
-				found = append(found, c)
-			}
-		}
-		return proto.Session{}, false
+	registered := func(prefix string) []proto.Session {
+		return slices.DeleteFunc(s.lookupRegisteredConversations(ctx, prefix), func(c proto.Session) bool {
+			return !slices.ContainsFunc(machines, func(machine string) bool { return s.sameMachine(c.MachineID, machine) })
+		})
 	}
-	if c, ok := scan(machines[0], primary); ok {
-		return c, nil
+	c, err := conversationhistory.Lookup(machines, id, len(readPrefix) > 0 && readPrefix[0], allow,
+		func(machine string) ([]proto.Session, error) { return s.sessions(ctx, machine) }, registered, s.canonical,
+		func(rows []proto.Session) []proto.Session {
+			return s.dedupeAssistantConversations(s.settings(ctx), rows)
+		})
+	if errors.Is(err, ErrNoDevice) {
+		return proto.Session{}, errors.New("the assistant's machine is not configured")
 	}
-	for _, m := range machines[1:] {
-		extra, err := s.sessions(ctx, m)
-		if err != nil {
-			continue
-		}
-		if c, ok := scan(m, extra); ok {
-			return c, nil
-		}
-	}
-	if len(found) == 0 {
-		for _, c := range s.lookupRegisteredConversations(ctx, id) {
-			if !slices.ContainsFunc(machines, func(machine string) bool { return s.sameMachine(c.MachineID, machine) }) || !c.Assistant || allow != nil && !allow(c) {
-				continue
-			}
-			if c.SessionID == id {
-				return c, nil
-			}
-			found = append(found, c)
-		}
-	}
-	found = s.dedupeAssistantConversations(s.settings(ctx), found)
-	switch len(found) {
-	case 1:
-		return found[0], nil
-	case 0:
-		if listErr != nil {
-			return proto.Session{}, listErr
-		}
-		return proto.Session{}, fmt.Errorf("no conversation %q (conversations_list has the ids)", id)
-	}
-	return proto.Session{}, fmt.Errorf("%q is the start of %d conversations: give more of the id", id, len(found))
+	return c, err
 }
 func (s *Service) conversations(ctx context.Context, withArchived bool, space string) ([]proto.Session, string) {
 	return s.conversationsInScope(ctx, withArchived, space, spaceprofileadapt.DefaultScope(space))
@@ -1550,7 +1499,7 @@ func (s *Service) toolConversationRead(ctx context.Context, self string, args js
 	if _, err := textfmt.NormalizeTranscriptMode(a.Mode); err != nil {
 		return "", err
 	}
-	c, err := s.accessibleConversation(ctx, self, a.ID)
+	c, err := s.accessibleConversationOnMachine(ctx, "", self, a.ID, true)
 	if err != nil {
 		return "", err
 	}
@@ -2132,7 +2081,7 @@ func (h borrowHost) Ask(ctx context.Context, ix proto.Interaction) (proto.Resolu
 func (s *Service) accessibleConversation(ctx context.Context, self, id string) (proto.Session, error) {
 	return s.accessibleConversationOnMachine(ctx, "", self, id)
 }
-func (s *Service) accessibleConversationOnMachine(ctx context.Context, machine, self, id string) (proto.Session, error) {
+func (s *Service) accessibleConversationOnMachine(ctx context.Context, machine, self, id string, readPrefix ...bool) (proto.Session, error) {
 	callerSpace, _ := s.knownSpace(ctx, self)
 	machines := []string{machine}
 	if machine == "" {
@@ -2145,7 +2094,7 @@ func (s *Service) accessibleConversationOnMachine(ctx context.Context, machine, 
 			return proto.Session{}, s.conversationAvailable(ctx, row.Machine, id)
 		}
 	}
-	return s.lookupConversationOnMachines(ctx, machines, id, func(c proto.Session) bool { return !s.crossSpaceDenied(ctx, callerSpace, spaceOf(c)) })
+	return s.lookupConversationOnMachines(ctx, machines, id, func(c proto.Session) bool { return !s.crossSpaceDenied(ctx, callerSpace, spaceOf(c)) }, readPrefix...)
 }
 
 // taskConversationHost adapts existing task persistence and conversation delivery; it keeps no additional state.

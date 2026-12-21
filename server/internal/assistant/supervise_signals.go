@@ -1990,6 +1990,18 @@ func SetSuperviseTimings(gather, every, urgent time.Duration) (restore func()) {
 func sameJobWake(a, b superviseSignal) bool {
 	return a.BgJob == b.BgJob || a.BgJob != nil && b.BgJob != nil && *a.BgJob == *b.BgJob
 }
+
+// A sweep may have read its tasks before the park committed. Recheck the
+// live ledger both when queuing its result and when rendering a queued wake.
+func (s *Service) parkedMatter(id string, now time.Time) bool {
+	t, ok := s.todoNow(id)
+	if !ok {
+		return false
+	}
+	p := t.Supervision.parking()
+	return p != nil && (now.Before(p.Until) || s.matterReviewActive(t, now))
+}
+
 func (s *Service) sweepMatters(ctx context.Context, now time.Time, lists machineSessions) {
 	st, ok := s.store().(truth.MatterWriter)
 	if !ok || !s.autoSupervisionOn(ctx) || !s.todosLoaded() {
@@ -2069,6 +2081,9 @@ taskLoop:
 		sweep.Observe(t.ID, working, until, t.WaitState, t.After)
 	}
 	if err := sweep.Apply(ctx, st, cfg.Main, func(id, kind, key, to string) {
+		if kind == truth.Unattended && s.parkedMatter(id, now) {
+			return
+		}
 		s.signal(superviseSignal{Todo: id, Kind: kind, Key: key, To: to, At: now})
 	}); err != nil {
 		s.logf("matter watch: %v", err)

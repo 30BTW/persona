@@ -597,7 +597,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			Turns     int    `json:"turns"`
 			transcriptReadOptions
 		}
-		_ = json.Unmarshal(args, &a)
+		if err := reqbody.DecodeAgentReadArgs(args, &a); err != nil {
+			return "", err
+		}
 		return s.toolAgentReadFor(ctx, machine, self, a.Machine, a.SessionID, a.Turns, a.transcriptReadOptions)
 	case "agent_send":
 		wait, waitErr := agentwait.WaitDuration(args)
