@@ -321,10 +321,20 @@ func (d *Driver) startTurnWithApp(ctx context.Context, app *apprun.Server, gen u
 	input := buildTurnInput(opts.Text, images)
 
 	mode := opts.Mode
-	if mode == "" {
+	model := opts.Model
+	effort := opts.Effort
+	if mode == "" || model == "" || effort == "" {
 		if st := d.resolveState(sid); st != nil {
 			d.mu.Lock()
-			mode = st.Mode
+			if mode == "" {
+				mode = st.Mode
+			}
+			if model == "" {
+				model = st.Model
+			}
+			if effort == "" {
+				effort = st.Effort
+			}
 			d.mu.Unlock()
 		}
 	}
@@ -333,8 +343,8 @@ func (d *Driver) startTurnWithApp(ctx context.Context, app *apprun.Server, gen u
 	res, err := app.Client().StartTurn(ctx, appserver.TurnStartParams{
 		ThreadID:       threadID,
 		Input:          input,
-		Model:          opts.Model,
-		Effort:         opts.Effort,
+		Model:          model,
+		Effort:         effort,
 		ApprovalPolicy: spec.approval,
 		SandboxPolicy:  spec.sandbox,
 	})
@@ -485,14 +495,49 @@ func (d *Driver) handleModes(ctx context.Context, _ string, raw json.RawMessage)
 		return nil, runtimesdk.NewRPCError(runtimesdk.ErrCodeInvalidParams, "session_id required", nil)
 	}
 	st := d.resolveState(p.SessionID)
+	var threadID, model, effort string
+	if st != nil {
+		d.mu.Lock()
+		threadID = st.AppThread
+		model = st.Model
+		effort = st.Effort
+		d.mu.Unlock()
+	}
+	if threadID == "" {
+		threadID = d.identity.ResolveThread(p.SessionID)
+	}
+	if p.Model != "" {
+		model = p.Model
+	}
+	if p.Effort != "" {
+		effort = p.Effort
+	}
+
+	if threadID != "" && (p.Model != "" || p.Effort != "") {
+		app, gen, err := d.ensureAppGen(ctx)
+		if err != nil {
+			return nil, runtimesdk.NewRPCError(runtimesdk.ErrCodeInternal, err.Error(), nil)
+		}
+		if !d.turns.isThreadLoaded(gen, threadID) {
+			res, err := app.Client().ResumeThread(ctx, appserver.ThreadResumeParams{ThreadID: threadID})
+			if err != nil {
+				return nil, runtimesdk.NewRPCError(runtimesdk.ErrCodeInternal, "resume thread: "+err.Error(), nil)
+			}
+			threadID = res.Thread.ID
+			d.turns.markThreadLoaded(gen, threadID)
+		}
+		if err := app.Client().UpdateThreadSettings(ctx, threadID, model, effort); err != nil {
+			return nil, runtimesdk.NewRPCError(runtimesdk.ErrCodeInternal, "thread/settings/update: "+err.Error(), nil)
+		}
+	}
+
 	if st == nil {
 		st = d.stateFor(p.SessionID)
 	}
 	d.mu.Lock()
-	if st.AppThread == "" {
-		st.AppThread = d.identity.ResolveThread(p.SessionID)
+	if threadID != "" {
+		st.AppThread = threadID
 	}
-	threadID := st.AppThread
 	if p.PermissionMode != "" {
 		st.Mode = modeString(p.PermissionMode)
 	}
@@ -503,18 +548,8 @@ func (d *Driver) handleModes(ctx context.Context, _ string, raw json.RawMessage)
 		st.Model = p.Model
 	}
 	mode := st.Mode
-	model, effort := st.Model, st.Effort
 	d.mu.Unlock()
 
-	if threadID != "" {
-		app, err := d.ensureApp(ctx)
-		if err != nil {
-			return nil, runtimesdk.NewRPCError(runtimesdk.ErrCodeInternal, err.Error(), nil)
-		}
-		if err := app.Client().UpdateThreadSettings(ctx, threadID, model, effort); err != nil {
-			return nil, runtimesdk.NewRPCError(runtimesdk.ErrCodeInternal, "thread/settings/update: "+err.Error(), nil)
-		}
-	}
 	_ = d.PushSnapshot(context.Background())
 	return map[string]any{"ok": true, "permission_mode": mode}, nil
 }

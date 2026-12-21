@@ -796,3 +796,219 @@ func TestHandleSendResumesThreadAfterAppServerRestart(t *testing.T) {
 		t.Fatalf("post-restart turn sandboxPolicy = %q, want readOnly", firstTurnSandbox)
 	}
 }
+
+func TestHandleModesResumesUnloadedThreadAndInheritsSettingsOnSend(t *testing.T) {
+	home := t.TempDir()
+	auditDir := t.TempDir()
+	audit1 := filepath.Join(auditDir, "app1.jsonl")
+	audit2 := filepath.Join(auditDir, "app2.jsonl")
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+
+	var (
+		spawnMu    sync.Mutex
+		spawnCount int
+		firstApp   *apprun.Server
+	)
+	d, err := New(Config{
+		Home: home,
+		NewAppServer: func(ctx context.Context, events appserver.EventHandler, approval appserver.ApprovalHandler) (*apprun.Server, error) {
+			spawnMu.Lock()
+			spawnCount++
+			n := spawnCount
+			spawnMu.Unlock()
+
+			audit := audit1
+			if n >= 2 {
+				audit = audit2
+			}
+			app, err := apprun.Start(ctx, apprun.Config{
+				Bin:          exe,
+				Args:         []string{"-test.run=^TestAppBridgeFakeAppHelper$"},
+				Home:         home,
+				Env:          []string{driverFakeAppEnv + "=1", "TRAEX_FAKE_AUDIT=" + audit},
+				Stderr:       io.Discard,
+				StartTimeout: 10 * time.Second,
+				NewClient: func(tr appserver.Transport) *appserver.Client {
+					return appserver.NewClient(tr,
+						appserver.WithEventHandler(events),
+						appserver.WithApprovalHandler(approval))
+				},
+			})
+			if err == nil && n == 1 {
+				spawnMu.Lock()
+				firstApp = app
+				spawnMu.Unlock()
+			}
+			return app, err
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	const nodeSID = "node-modes-restart"
+	if _, err := d.handleStart(ctx, runtimesdk.MethodSessionStart, mustJSON(map[string]any{
+		"session_id":      nodeSID,
+		"cwd":             home,
+		"permission_mode": "plan",
+	})); err != nil {
+		t.Fatalf("handleStart: %v", err)
+	}
+
+	// Simulate app-server crash/exit before session.modes runs.
+	spawnMu.Lock()
+	app1 := firstApp
+	spawnMu.Unlock()
+	if app1 == nil {
+		t.Fatal("first app-server not recorded")
+	}
+	if err := app1.Close(); err != nil {
+		t.Fatalf("close first app-server: %v", err)
+	}
+	if err := app1.WaitExit(5 * time.Second); err != nil {
+		t.Fatalf("first app-server did not exit: %v", err)
+	}
+
+	// Switching model/effort after restart must resume the thread on app2 before thread/settings/update.
+	if _, err := d.handleModes(ctx, runtimesdk.MethodSessionModes, mustJSON(map[string]any{
+		"session_id":      nodeSID,
+		"permission_mode": "auto",
+		"model":           "gpt-5-codex",
+		"effort":          "high",
+	})); err != nil {
+		t.Fatalf("handleModes model+effort: %v", err)
+	}
+
+	// Switching only permission_mode must not emit another thread/settings/update.
+	if _, err := d.handleModes(ctx, runtimesdk.MethodSessionModes, mustJSON(map[string]any{
+		"session_id":      nodeSID,
+		"permission_mode": "plan",
+	})); err != nil {
+		t.Fatalf("handleModes permission_mode only: %v", err)
+	}
+
+	// Subsequent send without explicit model/effort must inherit st.Model and st.Effort.
+	if _, err := d.handleSend(ctx, runtimesdk.SendRequest{
+		SessionID: nodeSID,
+		Text:      "turn inheriting model and effort",
+	}); err != nil {
+		t.Fatalf("handleSend: %v", err)
+	}
+
+	raw, err := os.ReadFile(audit2)
+	if err != nil {
+		t.Fatalf("read audit2: %v", err)
+	}
+	type auditRec struct {
+		Dir    string          `json:"dir"`
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	var methods []string
+	var resumeIdx, settingsIdx, settingsCount int
+	resumeIdx, settingsIdx = -1, -1
+	var turnModel, turnEffort, turnSandbox string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec auditRec
+		if err := json.Unmarshal([]byte(line), &rec); err != nil || rec.Dir != "in" {
+			continue
+		}
+		methods = append(methods, rec.Method)
+		switch rec.Method {
+		case "thread/resume":
+			if resumeIdx < 0 {
+				resumeIdx = len(methods) - 1
+			}
+		case "thread/settings/update":
+			settingsCount++
+			if settingsIdx < 0 {
+				settingsIdx = len(methods) - 1
+			}
+		case "turn/start":
+			var p struct {
+				Model         string `json:"model"`
+				Effort        string `json:"effort"`
+				SandboxPolicy *struct {
+					Type string `json:"type"`
+				} `json:"sandboxPolicy"`
+			}
+			_ = json.Unmarshal(rec.Params, &p)
+			turnModel = p.Model
+			turnEffort = p.Effort
+			if p.SandboxPolicy != nil {
+				turnSandbox = p.SandboxPolicy.Type
+			}
+		}
+	}
+
+	if resumeIdx < 0 || settingsIdx < 0 || resumeIdx > settingsIdx {
+		t.Fatalf("expected thread/resume before thread/settings/update on replacement app-server; methods=%v", methods)
+	}
+	if settingsCount != 1 {
+		t.Fatalf("thread/settings/update count = %d, want 1 (permission_mode-only call should not emit settings update); methods=%v", settingsCount, methods)
+	}
+	if turnModel != "gpt-5-codex" || turnEffort != "high" || turnSandbox != "readOnly" {
+		t.Fatalf("turn/start params = (model=%q effort=%q sandbox=%q), want (gpt-5-codex, high, readOnly)", turnModel, turnEffort, turnSandbox)
+	}
+}
+
+func TestHandleModesDoesNotMutateOrLeakStateOnRPCFailure(t *testing.T) {
+	home := t.TempDir()
+	d, err := New(Config{
+		Home: home,
+		NewAppServer: func(context.Context, appserver.EventHandler, appserver.ApprovalHandler) (*apprun.Server, error) {
+			return nil, io.ErrUnexpectedEOF
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+
+	// 1. Failing handleModes for an unknown session must not leak a phantom sessionState.
+	if _, err := d.handleModes(context.Background(), runtimesdk.MethodSessionModes, mustJSON(map[string]any{
+		"session_id": "ghost-session",
+		"model":      "gpt-5",
+		"effort":     "high",
+	})); err == nil {
+		t.Fatal("expected handleModes error when app-server is unavailable")
+	}
+	if st := d.resolveState("ghost-session"); st != nil {
+		t.Fatalf("failed handleModes leaked phantom sessionState: %+v", st)
+	}
+
+	// 2. Failing handleModes for an existing session must preserve previous Mode/Model/Effort.
+	st := d.stateFor("existing-session")
+	d.mu.Lock()
+	st.AppThread = "thread-existing"
+	st.Mode = "plan"
+	st.Model = "old-model"
+	st.Effort = "low"
+	d.mu.Unlock()
+
+	if _, err := d.handleModes(context.Background(), runtimesdk.MethodSessionModes, mustJSON(map[string]any{
+		"session_id":      "existing-session",
+		"permission_mode": "auto",
+		"model":           "new-model",
+		"effort":          "high",
+	})); err == nil {
+		t.Fatal("expected handleModes error when app-server is unavailable")
+	}
+	d.mu.Lock()
+	gotMode, gotModel, gotEffort := st.Mode, st.Model, st.Effort
+	d.mu.Unlock()
+	if gotMode != "plan" || gotModel != "old-model" || gotEffort != "low" {
+		t.Fatalf("failed handleModes mutated session state to (mode=%q model=%q effort=%q), want (plan, old-model, low)", gotMode, gotModel, gotEffort)
+	}
+}
