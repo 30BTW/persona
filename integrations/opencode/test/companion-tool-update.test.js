@@ -86,6 +86,19 @@ test('live ACP tool_call_update preserves tool_input on empty rawInput and refin
     update({ sessionUpdate: 'tool_call', toolCallId: 'tc_title_keep', title: 'grep', rawInput: { pattern: 'needle' } })
     update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc_title_keep', status: 'completed', title: 'Found 3 matches', rawOutput: { output: '3 matches' } })
 
+    // 5. WebSearch tool_call followed by late kind='search' must stay WebSearch and preserve query.
+    update({ sessionUpdate: 'tool_call', toolCallId: 'tc_websearch_late_kind', title: 'WebSearch', rawInput: { query: 'persona runtime contract' } })
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc_websearch_late_kind', kind: 'search', status: 'in_progress' })
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc_websearch_late_kind', status: 'completed', rawInput: {}, rawOutput: { output: 'docs' } })
+
+    // 6. Single-frame or late-input kind='search' with WebSearch title or query-only payload maps to WebSearch.
+    update({ sessionUpdate: 'tool_call', toolCallId: 'tc_websearch_late_input', kind: 'search', title: 'WebSearch', rawInput: {} })
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc_websearch_late_input', rawInput: { query: 'latest release' } })
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc_websearch_late_input', status: 'completed', rawOutput: { output: 'v1' } })
+
+    update({ sessionUpdate: 'tool_call', toolCallId: 'tc_websearch_query_kind', kind: 'search', title: 'Searching web', rawInput: { query: 'node 24' } })
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc_websearch_query_kind', status: 'completed', rawOutput: { output: 'ok' } })
+
     update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'All done.' } })
     return { stopReason: 'end_turn' }
   }
@@ -110,4 +123,13 @@ test('live ACP tool_call_update preserves tool_input on empty rawInput and refin
 
   assert.equal(uses.get('tc_title_keep')?.tool_name, 'Grep')
   assert.deepEqual(uses.get('tc_title_keep')?.tool_input, { pattern: 'needle' })
+
+  assert.equal(uses.get('tc_websearch_late_kind')?.tool_name, 'WebSearch')
+  assert.deepEqual(uses.get('tc_websearch_late_kind')?.tool_input, { query: 'persona runtime contract' })
+
+  assert.equal(uses.get('tc_websearch_late_input')?.tool_name, 'WebSearch')
+  assert.deepEqual(uses.get('tc_websearch_late_input')?.tool_input, { query: 'latest release' })
+
+  assert.equal(uses.get('tc_websearch_query_kind')?.tool_name, 'WebSearch')
+  assert.deepEqual(uses.get('tc_websearch_query_kind')?.tool_input, { query: 'node 24' })
 })
