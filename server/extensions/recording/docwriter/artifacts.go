@@ -51,7 +51,30 @@ func (s *Service) AddArtifact(ctx context.Context, id string, in ArtifactInput) 
 
 	now := s.clock().UTC()
 	putImage := len(in.ImageData) > 0
-	if putImage {
+
+	// Resolve the book decision before writing the image asset. A full book
+	// must be refused before any asset bytes are written, and an upsert that
+	// already carries an image does not replace it (the legacy merge only
+	// attaches an image when the stored artifact has none). The CAS mutate
+	// re-reads and re-validates under the book revision for concurrent writers.
+	pre, err := s.store.ReadBook(ctx, did, kbdoc.BookArtifacts)
+	if err != nil && !isNotFound(err) {
+		return nil, err
+	}
+	preBook := materialalgo.ArtifactBook{Artifacts: []materialalgo.StoredArtifact{}}
+	if err := decodeBook(pre.Data, &preBook); err != nil {
+		return nil, err
+	}
+	if preBook.Artifacts == nil {
+		preBook.Artifacts = []materialalgo.StoredArtifact{}
+	}
+	normalizeArtifactNext(&preBook)
+	preIdx := materialalgo.FindExistingArtifact(preBook.Artifacts, in)
+	if preIdx < 0 && len(preBook.Artifacts) >= materialalgo.MaxArtifacts {
+		return nil, ErrArtifactsFull
+	}
+	assetNeeded := putImage && (preIdx < 0 || !preBook.Artifacts[preIdx].HasImage)
+	if assetNeeded {
 		sum := sha256.Sum256(in.ImageData)
 		if _, err := s.store.PutAsset(ctx, did, kbdoc.AssetPut{
 			ID:     artifactAssetID(in.ID),

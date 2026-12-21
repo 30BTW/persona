@@ -44,6 +44,11 @@ func (s *Service) PutRecording(ctx context.Context, req PutRecordingRequest) (*W
 		if attempt == 1 {
 			out.Created = !exists
 		}
+		// Legacy kind guard: a record is fixed as all-day or not at its first
+		// upload; a later PUT cannot switch sides (putRecording).
+		if exists && (cur.Kind == KindDay) != (u.Kind == materialalgo.KindDay) {
+			return kbdoc.Commit{}, ErrKindChanged
+		}
 		// Legacy stale guard: a newer client revision is already stored.
 		if exists && cur.Revision > u.Revision {
 			out.Status = StatusStale
@@ -52,6 +57,13 @@ func (s *Service) PutRecording(ctx context.Context, req PutRecordingRequest) (*W
 			out.Next = cur.Next
 			out.Stopped = cur.Stopped()
 			return kbdoc.Commit{}, errUploadStale
+		}
+		// A day upload over the position/text caps is day_full, not a stored
+		// oversized record: the client splits it into the next part. Next is the
+		// held position count (zero for a brand-new record), as putRecording
+		// reports put.Next.
+		if u.DayFull {
+			return kbdoc.Commit{}, DayFullError{Next: cur.Next}
 		}
 
 		m := buildUploadMeta(cur, exists, did, u, req, endedAt, now)
@@ -129,6 +141,13 @@ func buildUploadMeta(cur *Meta, exists bool, did kbdoc.DomainID, u materialalgo.
 	m.Duration = req.Duration
 	m.Language = u.Language
 	m.Device = u.Device
+	// The phone renamed it since the web did: the newer phone title wins and
+	// the stale web rename must stop masking it (#8877, legacy putRecording).
+	// Compare against the title carried by the stored record before replacing.
+	if m.Renamed != "" && u.Title != m.Title {
+		m.Renamed = ""
+		m.RenamedAt = time.Time{}
+	}
 	m.Title = u.Title
 	m.Bookmarks = mapBookmarks(u.Bookmarks)
 	m.Complete = req.Complete

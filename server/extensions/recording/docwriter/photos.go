@@ -50,6 +50,38 @@ func (s *Service) AddPhoto(ctx context.Context, id string, in PhotoInput, queue 
 		return nil, ErrTranscriptExpired
 	}
 
+	// Resolve the book decision before touching the asset store: a reused id
+	// with a different digest, a deleted id or a full book must reject without
+	// ever writing the deterministic asset id (which would overwrite the
+	// existing bytes and desynchronize the book's Digest). The CAS mutate below
+	// re-validates under the book revision for concurrent writers.
+	pre, err := s.store.ReadBook(ctx, did, kbdoc.BookPhotos)
+	if err != nil && !isNotFound(err) {
+		return nil, err
+	}
+	preBook := materialalgo.PhotoBook{Photos: []materialalgo.StoredPhoto{}}
+	if err := decodeBook(pre.Data, &preBook); err != nil {
+		return nil, err
+	}
+	if preBook.Photos == nil {
+		preBook.Photos = []materialalgo.StoredPhoto{}
+	}
+	normalizePhotoNext(&preBook)
+	if i := photoIndexByID(preBook.Photos, in.ID); i >= 0 {
+		if preBook.Photos[i].Digest != in.Digest {
+			return nil, ErrOpIDReused
+		}
+		// Same id and digest: fall through to the idempotent PutAsset (a
+		// no-op for identical bytes on the Core store) and the CAS skip.
+	} else {
+		if deletedContainsID(preBook.Deleted, in.ID) {
+			return nil, ErrPhotoDeleted
+		}
+		if len(preBook.Photos) >= materialalgo.MaxPhotos {
+			return nil, ErrPhotosFull
+		}
+	}
+
 	sum := sha256.Sum256(in.Data)
 	if _, err := s.store.PutAsset(ctx, did, kbdoc.AssetPut{
 		ID:     photoAssetID(in.ID),
