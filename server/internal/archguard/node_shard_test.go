@@ -26,7 +26,8 @@ var nodeShardClusters = []string{
 	"cursoracp", "t3codebridge", // W10-1e0 pilot
 	"agy", "claude", "larkgate", "host", // W10-1e1 re-integrated C-class clusters
 	"runtime", "extgate", // W10-1e2 re-integrated C-class clusters
-	"assistant", // W10-1e3 assistant*/guest* cluster
+	"assistant",           // W10-1e3 assistant*/guest* cluster
+	"session", "launcher", // W10-1e4 session*/sessions*/task*/inbox* and launcher*/launchers*/usagewindows*/engine* clusters
 }
 
 var (
