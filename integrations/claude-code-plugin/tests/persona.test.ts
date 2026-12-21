@@ -1523,6 +1523,84 @@ describe('persona plugin', () => {
       await w.clock.settle()
     }
   })
+
+  test('does not stall the poll loop with backoff when a superseded long poll fails or is refused after wakePoll', async ($, on) => {
+    const held: { waitMs: number; resolve: (ans: Answer) => void }[] = []
+    const pollCalls: { waitMs: number; classicPassedOver: unknown }[] = []
+    let longPollCount = 0
+    const w = world(
+      on,
+      [],
+      { HOME: '/home/me' },
+      {
+        stepToolUses: [{ tool_use_id: 'toolu_wake', tool: 'Bash', input: { command: 'echo hi' } }],
+        onPoll: async e => {
+          const rawBody = typeof e.init?.body === 'string' ? e.init.body : '{}'
+          const body = JSON.parse(rawBody) as Record<string, unknown>
+          const waitMs = Number(body.wait_ms ?? 0)
+          pollCalls.push({ waitMs, classicPassedOver: body.classic_passed_over })
+          if (waitMs === 1) {
+            return { status: 200, body: { messages: [], permissions: body.classic_passed_over !== true } }
+          }
+          longPollCount++
+          if (longPollCount <= 2) {
+            return new Promise<Answer>(resolve => {
+              held.push({ waitMs, resolve })
+            })
+          }
+          if (longPollCount === 3) {
+            return {
+              status: 200,
+              body: {
+                messages: [{ id: 'm-fast', text: 'immediate after wake', deadline_ms: 99_000 }],
+                permissions: true,
+                retry_ms: 60_000,
+              },
+            }
+          }
+          return { status: 200, body: { messages: [], retry_ms: 60_000 } }
+        },
+      },
+    )
+    const sessionEnd = ($.session as unknown as { end?: (e: Record<string, unknown>) => Promise<unknown> }).end
+    try {
+      await $.session.start(start)
+      await w.clock.settle()
+      expect(longPollCount).toBe(1)
+
+      // Trigger classicHooks.passedOver so wakePoll() issues a fresh wait_ms:1 poll while long poll #1 is still in flight.
+      for (const turnId of ['t-miss-1', 't-miss-2']) {
+        await $.turn.start({ text: 'run', turnId } as never)
+        const step = $.turn.step({ turnId, index: 0, model: 'claude-sonnet-5-5', messageCount: 1 })
+        while (!(await step.next()).done) { /* drain */ }
+        await $.turn.complete({ turnId, answer: 'done' } as never)
+      }
+      await w.clock.settle()
+      expect(pollCalls.filter(c => c.waitMs === 1)).toHaveLength(1)
+
+      // Superseded long poll #1 resolves with 403 refused (300 s retry_ms): must NOT stall the main loop.
+      held.shift()?.resolve({ status: 403, body: { error: 'stale', retry_ms: 300_000 } })
+      await w.clock.settle()
+      expect(longPollCount).toBe(2)
+
+      // Restore classic hooks so wakePoll() issues another wait_ms:1 poll while long poll #2 is in flight.
+      await $.tool.call({ tool: 'Bash', tool_use_id: 'toolu_restore', command: 'echo ok' } as never)
+      await w.clock.settle()
+      expect(pollCalls.filter(c => c.waitMs === 1)).toHaveLength(2)
+
+      // Superseded long poll #2 fails with a transport error: must NOT trigger backoff sleep; long poll #3 runs immediately.
+      held.shift()?.resolve({ fail: true })
+      await w.clock.settle()
+      expect(longPollCount).toBe(3)
+      expect(w.submitted).toEqual([
+        { text: 'immediate after wake', origin: { kind: 'plugin', name: 'persona', asUser: true } },
+      ])
+    } finally {
+      await sessionEnd?.call($.session, { reason: 'other', sessionId: SESSION, resume: { id: SESSION } })
+      while (held.length > 0) held.shift()?.resolve({ status: 200, body: { messages: [] } })
+      await w.clock.settle()
+    }
+  })
 })
 
 describe('protocol helpers', () => {
