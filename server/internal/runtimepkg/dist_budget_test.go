@@ -806,7 +806,10 @@ func TestDistBudget(t *testing.T) {
 	// Hardening OpenCode companion permission shell gates, abort checks, and the gate epoch
 	// (`integrations/opencode/lib/companion.js`, #37178) adds 224 B packed (555,386 B -> 555,610 B, exact measured
 	// size with Go 1.27.1); it is the only packed-package change after de45022edf.
-	const budget = 555_610
+	// Short-circuiting Antigravity silent supervision_finish turns and folding trailing empty-reply/generation-error
+	// noise in `integrations/antigravity/lib/{map,runtime}.js` brings the merged packed size to 559,356 B
+	// on latest origin/main (exact measured size).
+	const budget = 559_356
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

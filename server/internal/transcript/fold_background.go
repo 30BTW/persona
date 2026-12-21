@@ -432,11 +432,18 @@ func roundHasHardBoundary(group []proto.Item, pending, plans map[string]bool) bo
 			return true
 		}
 	}
-	for _, it := range group {
+	silentFinishIdx := -1
+	if CompletedSilentSupervisionRound(group) {
+		silentFinishIdx = silentSupervisionFinishIndex(group, pairedToolUses(group))
+	}
+	for i, it := range group {
 		if it.ModelRefusal != nil {
 			return true
 		}
 		if terminalInterruptOrAPIError(it) {
+			if silentFinishIdx >= 0 && i > silentFinishIdx && silentFinishTailNoiseItem(it) {
+				continue
+			}
 			return true
 		}
 		if it.SupervisionUser || it.Fold != nil && it.Fold.SupervisionUser {
