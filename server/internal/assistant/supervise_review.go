@@ -1215,7 +1215,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			s.clearPlaceholderState(ctx, t.ID, false)
 			if cur, ok := s.todoNow(t.ID); ok {
 				ag := lastAgent(cur)
-				s.askAcceptanceRound(cur, ag.MachineID, ag.SessionID, taskapp.ReviewReply(note, checks), true)
+				s.askAcceptanceRound(ctx, cur, ag.MachineID, ag.SessionID, taskapp.ReviewReply(note, checks), true)
 			}
 			// Delivered advisory (#29998): ordinary after dependents may learn the work is delivered and awaiting
 			// owner verification now; this never resolves blockers or auto-starts anything.
