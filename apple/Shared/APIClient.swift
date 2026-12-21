@@ -694,17 +694,20 @@ nonisolated struct APIClient: Sendable {
         return (status, data)
     }
 
-    /// POSTs a Sentry SDK envelope as it is (`application/x-sentry-envelope`, #35649, `SDKTelemetry`) and returns the
-    /// status and the headers the SDK reads (`Retry-After`, `X-Sentry-Rate-Limits`), whatever the status. It carries no
-    /// `traceparent`: sending a trace is not part of one. The fake transport's answer is a 200, or its `APIError`'s status.
-    nonisolated(nonsending) func postEnvelope(_ path: String, body: Data, timeout: TimeInterval = 30) async throws
+    /// POSTs a Sentry SDK envelope as it is (`application/x-sentry-envelope`, #35649, `SDKTelemetry`), with
+    /// `Content-Encoding: gzip` when `gzipped` (#38013), and returns the status and the headers the SDK reads
+    /// (`Retry-After`, `X-Sentry-Rate-Limits`), whatever the status. It carries no `traceparent`: sending a trace is not
+    /// part of one. The fake transport's answer is a 200, or its `APIError`'s status.
+    nonisolated(nonsending) func postEnvelope(_ path: String, body: Data, gzipped: Bool = false, timeout: TimeInterval = 30) async throws
         -> (status: Int, headers: [String: String]) {
         let routed = try await preparedForRequest()
-        return try await routed.sendEnvelope(path, body: body, timeout: timeout)
+        return try await routed.sendEnvelope(path, body: body, gzipped: gzipped, timeout: timeout)
     }
 
-    private func sendEnvelope(_ path: String, body: Data, timeout: TimeInterval) async throws -> (status: Int, headers: [String: String]) {
-        let headers = clientMetadata.headers.merging(routing(path, [:])) { _, manager in manager }
+    private func sendEnvelope(_ path: String, body: Data, gzipped: Bool, timeout: TimeInterval) async throws
+        -> (status: Int, headers: [String: String]) {
+        var headers = clientMetadata.headers.merging(routing(path, [:])) { _, manager in manager }
+        if gzipped { headers["Content-Encoding"] = "gzip" }
         if let answer = transport ?? (config.isDemo ? Self.local : nil) {
             do {
                 _ = try await answer(LocalRequest(method: "POST", path: path, query: [:], body: body, headers: headers, timeout: timeout))
