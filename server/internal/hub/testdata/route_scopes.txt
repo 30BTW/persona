@@ -330,6 +330,9 @@ machines.read        GET /api/v1/assistant/machine-resources
 tasks.schedule       GET /api/v1/assistant/placement/audit
 tasks.schedule       GET /api/v1/assistant/placement/pending
 -                    GET /api/v1/assistant/places
+-                    GET /api/v1/assistant/provenance
+-                    GET /api/v1/assistant/provenance/staged
+-                    GET /api/v1/assistant/provenance/{id}/history
 -                    GET /api/v1/assistant/readiness
 assistant.ask        GET /api/v1/assistant/reporters
 -                    GET /api/v1/assistant/repositories
@@ -942,6 +945,9 @@ machines.read        POST /api/v1/assistant/placement/recommend
 tasks.schedule       POST /api/v1/assistant/placement/{todo_id}/assign
 tasks.schedule       POST /api/v1/assistant/placement/{todo_id}/defer
 -                    POST /api/v1/assistant/places
+-                    POST /api/v1/assistant/provenance/staged/{id}/approve
+-                    POST /api/v1/assistant/provenance/staged/{id}/reject
+-                    POST /api/v1/assistant/provenance/{id}/rollback
 -                    POST /api/v1/assistant/readiness/dismiss
 -                    POST /api/v1/assistant/repositories
 -                    POST /api/v1/assistant/repositories/preview
