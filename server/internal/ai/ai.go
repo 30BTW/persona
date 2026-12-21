@@ -1662,33 +1662,172 @@ func looksLikeObjectKeyAt(data []byte, k int) bool {
 	return false
 }
 
+// looksLikeArrayValueOrClose reports whether data[k:] starts either `]` or a
+// valid remainder of a JSON array (one or more complete values separated by commas
+// and terminated by `]`), preventing quoted comma-separated prose inside a
+// single element (such as `"a", "b" 说明`) from splitting into separate items.
 func looksLikeArrayValueOrClose(data []byte, k int) bool {
 	if k >= len(data) {
 		return false
 	}
-	switch ch := data[k]; ch {
-	case ']', '"', '{', '[', '-':
+	if data[k] == ']' {
 		return true
-	case 't':
-		return bytes.HasPrefix(data[k:], []byte("true")) && isJSONTokenEnd(data, k+4)
-	case 'f':
-		return bytes.HasPrefix(data[k:], []byte("false")) && isJSONTokenEnd(data, k+5)
-	case 'n':
-		return bytes.HasPrefix(data[k:], []byte("null")) && isJSONTokenEnd(data, k+4)
-	default:
-		return ch >= '0' && ch <= '9'
+	}
+	for {
+		end, ok := scanJSONValueEnd(data, k)
+		if !ok {
+			return false
+		}
+		next := skipJSONSpace(data, end)
+		if next >= len(data) {
+			return false
+		}
+		switch data[next] {
+		case ']':
+			return true
+		case ',':
+			k = skipJSONSpace(data, next+1)
+			if k >= len(data) {
+				return false
+			}
+			if data[k] == ']' {
+				return true
+			}
+		default:
+			return false
+		}
 	}
 }
 
-func isJSONTokenEnd(data []byte, pos int) bool {
-	if pos >= len(data) {
-		return true
+func scanJSONValueEnd(data []byte, k int) (int, bool) {
+	if k >= len(data) {
+		return 0, false
 	}
-	switch data[pos] {
-	case ' ', '\t', '\r', '\n', ',', ']':
-		return true
+	switch ch := data[k]; ch {
+	case '"':
+		return scanJSONStringEnd(data, k)
+	case '{', '[':
+		return scanJSONContainerEnd(data, k)
+	case 't':
+		if bytes.HasPrefix(data[k:], []byte("true")) {
+			return k + 4, true
+		}
+		return 0, false
+	case 'f':
+		if bytes.HasPrefix(data[k:], []byte("false")) {
+			return k + 5, true
+		}
+		return 0, false
+	case 'n':
+		if bytes.HasPrefix(data[k:], []byte("null")) {
+			return k + 4, true
+		}
+		return 0, false
+	default:
+		if ch == '-' || (ch >= '0' && ch <= '9') {
+			return scanJSONNumberEnd(data, k)
+		}
+		return 0, false
 	}
-	return false
+}
+
+func scanJSONStringEnd(data []byte, k int) (int, bool) {
+	esc := false
+	for i := k + 1; i < len(data); i++ {
+		if esc {
+			esc = false
+			continue
+		}
+		switch data[i] {
+		case '\\':
+			esc = true
+		case '\n', '\r':
+			return 0, false
+		case '"':
+			return i + 1, true
+		}
+	}
+	return 0, false
+}
+
+func scanJSONNumberEnd(data []byte, k int) (int, bool) {
+	i := k
+	if data[i] == '-' {
+		i++
+	}
+	if i >= len(data) {
+		return 0, false
+	}
+	if data[i] == '0' {
+		i++
+	} else if data[i] >= '1' && data[i] <= '9' {
+		for i < len(data) && data[i] >= '0' && data[i] <= '9' {
+			i++
+		}
+	} else {
+		return 0, false
+	}
+	if i < len(data) && data[i] == '.' {
+		i++
+		if i >= len(data) || data[i] < '0' || data[i] > '9' {
+			return 0, false
+		}
+		for i < len(data) && data[i] >= '0' && data[i] <= '9' {
+			i++
+		}
+	}
+	if i < len(data) && (data[i] == 'e' || data[i] == 'E') {
+		i++
+		if i < len(data) && (data[i] == '+' || data[i] == '-') {
+			i++
+		}
+		if i >= len(data) || data[i] < '0' || data[i] > '9' {
+			return 0, false
+		}
+		for i < len(data) && data[i] >= '0' && data[i] <= '9' {
+			i++
+		}
+	}
+	return i, true
+}
+
+func scanJSONContainerEnd(data []byte, k int) (int, bool) {
+	var stack [32]byte
+	depth := 1
+	stack[0] = data[k]
+	for i := k + 1; i < len(data); i++ {
+		switch data[i] {
+		case '"':
+			end, ok := scanJSONStringEnd(data, i)
+			if !ok {
+				return 0, false
+			}
+			i = end - 1
+		case '{', '[':
+			if depth >= len(stack) {
+				return 0, false
+			}
+			stack[depth] = data[i]
+			depth++
+		case '}':
+			if depth == 0 || stack[depth-1] != '{' {
+				return 0, false
+			}
+			depth--
+			if depth == 0 {
+				return i + 1, true
+			}
+		case ']':
+			if depth == 0 || stack[depth-1] != '[' {
+				return 0, false
+			}
+			depth--
+			if depth == 0 {
+				return i + 1, true
+			}
+		}
+	}
+	return 0, false
 }
 
 func closesJSONString(data []byte, quoteAt int, inKey bool, stack []jsonFrame) bool {

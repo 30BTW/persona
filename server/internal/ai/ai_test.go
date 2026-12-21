@@ -494,11 +494,53 @@ func TestUnmarshalReplyRepairsUnescapedInteriorQuotes(t *testing.T) {
 	var arrOut struct {
 		Items []string `json:"items"`
 	}
-	arrJSON := `{"items":["第一条 "测试", 继续","第二条"]}`
-	if err := unmarshalReply([]byte(arrJSON), &arrOut); err != nil || len(arrOut.Items) != 2 ||
-		arrOut.Items[0] != `第一条 "测试", 继续` || arrOut.Items[1] != "第二条" {
-		t.Fatalf("array unmarshalReply = %+v, %v", arrOut, err)
+	for _, tc := range []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{
+			name: "repair followed by valid second element",
+			in:   `{"items":["第一条 "测试", 继续","第二条"]}`,
+			want: []string{`第一条 "测试", 继续`, `第二条`},
+		},
+		{
+			name: "quoted comma list in prose stays single item",
+			in:   `{"items":["包含 "a", "b" 说明"]}`,
+			want: []string{`包含 "a", "b" 说明`},
+		},
+		{
+			name: "multi-item quoted comma list in prose stays single item",
+			in:   `{"items":["包含 "a", "b", "c" 说明","第二条"]}`,
+			want: []string{`包含 "a", "b", "c" 说明`, `第二条`},
+		},
+		{
+			name: "prose keyword or number unit stays single item",
+			in:   `{"items":["等待 "alpha", true story 20ms"]}`,
+			want: []string{`等待 "alpha", true story 20ms`},
+		},
+		{
+			name: "prose numeric suffix stays single item",
+			in:   `{"items":["等待 "alpha", 20ms 结束"]}`,
+			want: []string{`等待 "alpha", 20ms 结束`},
+		},
+	} {
+		if err := unmarshalReply([]byte(tc.in), &arrOut); err != nil || !equalStrings(arrOut.Items, tc.want) {
+			t.Fatalf("%s: array unmarshalReply = %+v, %v; want %+v", tc.name, arrOut.Items, err, tc.want)
+		}
 	}
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func TestJSONRequestToleratesInteriorQuotesWrappingBraces(t *testing.T) {
