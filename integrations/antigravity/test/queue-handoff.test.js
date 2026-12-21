@@ -5411,6 +5411,68 @@ test('preserves accepted setup-window steer when acpFor throws before runTurn en
   }, SLOW)
 })
 
+test('an input queued behind a turn refused for good with channel_required leaves the queue instead of parking it (#36759)', async (t) => {
+  const savedChannel = { id: 'custom-provider', auth_mode: 'oauth', rev: 'r1', env: { EXAMPLE_EXTENSION_CREDENTIAL: 'example-credential' } }
+  const warmupRaw = '33333333-4444-4444-8555-888888888888'
+  const first = await startFixture(t)
+  await first.n.peer.call('session.start', { cwd: first.dir, assistant: true, channel: savedChannel })
+  await first.runtime.stop()
+
+  mkdirSync(join(first.agyDir, 'brain', warmupRaw, '.system_generated', 'logs'), { recursive: true })
+  let blockStamp = false
+  let stampEnteredResolve
+  let releaseStamp
+  const stampEntered = new Promise((r) => { stampEnteredResolve = r })
+  const n2 = await startFakeNode(t, { features: ['prefer_running', 'resume_argv', 'handover', 'input', 'session_live', 'assistant_pids', 'a2a_mcp'] })
+  const rt2 = createAgyRuntime({
+    agyBin: first.agyBin,
+    agyDir: first.agyDir,
+    personadBin: first.personadBin,
+    home: first.dir,
+    socketPath: n2.path,
+    exportPollMs: 50,
+    readCredentialStamp: async () => {
+      if (!blockStamp) return 'stamp-1'
+      stampEnteredResolve?.()
+      await new Promise((r) => { releaseStamp = r })
+      return 'stamp-1'
+    },
+    log: () => {},
+  })
+  t.after(() => rt2.stop())
+  rt2.start()
+  await n2.ready
+
+  first.setControl({ nextSessionId: warmupRaw })
+  await n2.peer.call('session.start', { cwd: first.dir, assistant: false, prompt: 'warm up oauth worker' })
+  await until('warmup prompt reached ACP', () => first.calls().some((c) => c.method === 'session/prompt' && c.params?.sessionId === warmupRaw), SLOW)
+  first.pushUpdate({ sessionId: warmupRaw, sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'warmed' } })
+  first.pushUpdate({ sessionId: warmupRaw, end: true })
+  await until('warmup settled', () => n2.last('runtime.sessions')?.sessions.find((s) => s.session_id === toPersonaId(warmupRaw))?.status !== 'working', SLOW)
+
+  // The first send waits in setup, so the second one queues behind it; then both meet the missing channel.
+  blockStamp = true
+  const credGate = rt2._checkCredentials(true)
+  await stampEntered
+  const send1 = n2.peer.call('session.send', { session_id: first.pid, text: 'first, no channel', assistant: true, client_msg_id: 'cmsg-refused-1' })
+  const send2 = n2.peer.call('session.send', { session_id: first.pid, text: 'second, no channel', assistant: true, client_msg_id: 'cmsg-refused-2' })
+    .then((value) => value, (error) => error)
+  blockStamp = false
+  releaseStamp()
+  await credGate
+  const refused = (error) => error?.code === 'channel_required' && error.data?.delivered === 'none' && error.data?.retryable === false
+  await assert.rejects(send1, refused)
+  const second = await send2
+  assert.ok(second?.queued === true || refused(second), `the second send is queued or refused for good, got ${JSON.stringify(second)}`)
+
+  // Nothing stays held: the queue is empty (not paused behind a parked head) and the row says why it stopped.
+  await until('the refused input left the queue', () => {
+    const row = n2.last('runtime.sessions')?.sessions.find((s) => s.session_id === first.pid)
+    return row && row.status !== 'working' && !(row.queued?.length) && /channel/i.test(row.turn_error || '')
+  }, SLOW)
+  assert.equal(first.calls().some((c) => c.method === 'session/prompt' && c.params?.sessionId === SESSION), false)
+})
+
 test('steered mid-turn USER_INPUT persists .persona-steered-inputs before brain dir exists and keeps queued:true across settle and cold restart', async (t) => {
   const fx = await startFixture(t)
   // Delete brain/<rawId> beforehand to verify persistSteeredInputs creates it when steering a brand-new conversation.

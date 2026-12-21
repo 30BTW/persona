@@ -975,6 +975,29 @@ function savedChannelKey(rawId) {
   const { id, auth_mode: authMode, rev } = personaSessions.get(rawId).channel;
   return channelKey({ id, authMode, rev });
 }
+// A conversation keeps the channel it was made on and is never moved to another account or sign-in by itself (#36259).
+// Refusing it happens before anything reaches Antigravity, and sending again does not help until that channel is back,
+// so the refusal says both (delivered "none", retryable false): the node forgets the attempt and the hub stops retrying
+// it as possibly delivered (#36759). sign_in_changed is native Antigravity on this computer having switched between
+// OAuth and an API key since the conversation was made.
+function channelRequired(saved) {
+  const signInChanged = !!saved && saved.id === defaultChannel.id && typeof saved.auth_mode === "string" &&
+    saved.auth_mode !== defaultChannel.authMode;
+  const data = { delivered: "none", retryable: false, reason: signInChanged ? "sign_in_changed" : "channel_missing" };
+  if (!signInChanged) {
+    return new RpcError("The node must supply the session channel to resume this conversation", "channel_required", data);
+  }
+  const signIn = mode => mode === "oauth" ? "a Google account sign-in" : mode === API_KEY_METHOD ? "an API key" : "another sign-in";
+  return new RpcError(
+    `This conversation was started while Antigravity on this computer used ${signIn(saved.auth_mode)}. ` +
+    `It now uses ${signIn(defaultChannel.authMode)}, so the conversation cannot continue. Continue in a new conversation.`,
+    "channel_required",
+    { ...data, saved_auth_mode: saved.auth_mode, current_auth_mode: defaultChannel.authMode },
+  );
+}
+function definiteRefusal(error) {
+  return error?.data?.delivered === "none" && error.data.retryable === false;
+}
 function sessionChannel(rawId, channel, { markLatest = true } = {}) {
   const saved = (personaSessions.get(rawId) ?? personaSessionStore.read(rawId))?.channel;
   const owner = profileIdOf(saved?.id) ? saved.id : profileChannelOf(rawId);
@@ -984,9 +1007,7 @@ function sessionChannel(rawId, channel, { markLatest = true } = {}) {
   }
   if (owner || profileIdOf(spec?.id)) {
     const current = spec ?? profileSpecs.get(owner) ?? acpOf(rawId)?.channelSpec;
-    if (!saved || !profileIdOf(current?.id)) {
-      throw new RpcError("The node must supply the session channel to resume this conversation", "channel_required");
-    }
+    if (!saved || !profileIdOf(current?.id)) throw channelRequired(saved);
     assertProfileOwner(saved, current);
   }
   if (spec) {
@@ -996,11 +1017,11 @@ function sessionChannel(rawId, channel, { markLatest = true } = {}) {
   if (owner && !assistantAcps.has(rawId) && !acpPool.sessionPools.has(rawId)) {
     const current = profileSpecs.get(owner);
     if (current) return current;
-    throw new RpcError("The node must supply the session channel to resume this conversation", "channel_required");
+    throw channelRequired(saved);
   }
   if (saved && !assistantAcps.has(rawId) && !acpPool.sessionPools.has(rawId) &&
       (saved.id !== defaultChannel.id || saved.auth_mode !== defaultChannel.authMode || saved.rev !== defaultChannel.rev)) {
-    throw new RpcError("The node must supply the session channel to resume this conversation", "channel_required");
+    throw channelRequired(saved);
   }
   return null;
 }
@@ -5136,18 +5157,25 @@ async function runQueue(rawId, pid, runner, entry) {
   const abandoned = () => stopped || runner.parkQueue || archived.has(rawId) || unreadableSessions.has(rawId);
   try {
     while (entry) {
+      let refused = false;
       try {
         await runTurn(rawId, pid, runner, entry);
       } catch (error) {
         entry.reject?.(error);
         if (!error.acpFailureLogged) log(`agy prompt setup failed (${pid})`);
+        refused = definiteRefusal(error);
       }
       // A synthetic echo can precede setup. Park an unacknowledged head ahead of
       // the tail, even if the write failed after reaching ACP.
       if (entry.input && !entry.continuation && !runner.turn?.written && !stopped &&
           !archived.has(rawId) && queuedInputs.contains(rawId, entry.input)) {
-        queuedTurns.set(pid, [entry, ...(queuedTurns.get(pid) ?? [])]);
-        break;
+        const rest = queuedTurns.get(pid) ?? [];
+        queuedTurns.set(pid, [entry, ...rest]);
+        if (!refused) break;
+        // Refused for good before anything reached Antigravity (#36759): holding it would stall the queue behind it
+        // and could deliver it later behind the hub's back. It leaves; its row shows why (promptFailures).
+        replaceQueue(pid, rest);
+        log(`agy queued input refused for good (${pid})`);
       }
       if (abandoned()) break;
       if (queueHead(pid) && repeatedStreamTimeout(exportedTranscriptOf(rawId).steps, runner.turn?.exportedBaseMax)) {
