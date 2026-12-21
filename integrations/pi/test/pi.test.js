@@ -1668,3 +1668,47 @@ test('session.start forwards attached images for standard and assistant pi-web s
     },
   ])
 })
+
+test('piWebOf parses --port/--hostname, equals syntax, last-flag overrides, -- terminator, and valid port bounds', () => {
+  const base = ['node', '/x/@agegr/pi-web/node_modules/next/dist/bin/next', 'start']
+  assert.deepEqual(
+    piWebOf([...base, '--port', '30200', '--hostname', '127.0.0.2'], {}),
+    { port: 30200, host: '127.0.0.2', password: undefined },
+  )
+  assert.deepEqual(
+    piWebOf([...base, '--port=30201', '--hostname=::1'], {}),
+    { port: 30201, host: '::1', password: undefined },
+  )
+  assert.deepEqual(
+    piWebOf([...base, '-p=30202', '-H=127.0.0.3'], {}),
+    { port: 30202, host: '127.0.0.3', password: undefined },
+  )
+  // Wrapper scripts often append overrides after defaults; last flag must win.
+  assert.deepEqual(
+    piWebOf([...base, '-p', '30141', '--port', '30203', '-H', '127.0.0.1', '--hostname=127.0.0.4'], {}),
+    { port: 30203, host: '127.0.0.4', password: undefined },
+  )
+  // Stop parsing flags at --.
+  assert.deepEqual(
+    piWebOf([...base, '-p', '30204', '--', '--port', '39999', '--hostname', '127.0.0.9'], {}),
+    { port: 30204, host: '127.0.0.1', password: undefined },
+  )
+  // A flag without a value must not swallow the next flag as its value.
+  assert.deepEqual(
+    piWebOf([...base, '-H', '-p', '30205'], {}),
+    { port: 30205, host: '127.0.0.1', password: undefined },
+  )
+  assert.deepEqual(
+    piWebOf([...base, '-p', '-H', '127.0.0.5'], {}),
+    { port: 30141, host: '127.0.0.5', password: undefined },
+  )
+  // Out-of-range or non-integer ports fall back to valid PORT env or 30141.
+  assert.deepEqual(
+    piWebOf([...base, '--port', '70000', '--hostname', '0.0.0.0'], { PORT: '30206' }),
+    { port: 30206, host: '127.0.0.1', password: undefined },
+  )
+  assert.deepEqual(
+    piWebOf([...base, '--port=0'], { PORT: '99999' }),
+    { port: 30141, host: '127.0.0.1', password: undefined },
+  )
+})

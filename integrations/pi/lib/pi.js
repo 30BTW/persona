@@ -1094,18 +1094,51 @@ function webOrigin(web) {
   return `http://${host}:${web.port}`
 }
 
+function parseWebPort(raw) {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return undefined
+  const s = String(raw).trim()
+  if (!/^\d{1,5}$/.test(s)) return undefined
+  const n = Number(s)
+  return n >= 1 && n <= 65535 ? n : undefined
+}
+
 /**
  * Where pi-web's server listens, read from its process (`next start -p <port> -H <host>`, PORT, PI_WEB_HOSTNAME);
  * undefined when this process is not pi-web's server.
  */
 export function piWebOf(argv = process.argv, env = process.env) {
   const hostKind = piHostKind(env)
-  const isWeb = hostKind === 'web' || (hostKind !== 'cli' && argv.some((a) => a.includes('pi-web')) && argv.includes('start'))
+  const isWeb = hostKind === 'web' || (hostKind !== 'cli' && argv.some((a) => typeof a === 'string' && a.includes('pi-web')) && argv.includes('start'))
   if (!isWeb) return undefined
-  const i = argv.indexOf('-p')
-  const port = Number(i >= 0 ? argv[i + 1] : env.PORT) || 30141
-  const hi = argv.indexOf('-H')
-  let host = (hi >= 0 && argv[hi + 1]) || env.PI_WEB_HOSTNAME || '127.0.0.1'
+  let cliPort
+  let cliHost
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (typeof a !== 'string') continue
+    if (a === '--') break
+    if (a === '-p' || a === '--port') {
+      const next = argv[i + 1]
+      if (typeof next === 'string' && !next.startsWith('-')) {
+        const parsed = parseWebPort(next)
+        if (parsed !== undefined) cliPort = parsed
+        i++
+      }
+    } else if (a.startsWith('-p=') || a.startsWith('--port=')) {
+      const parsed = parseWebPort(a.slice(a.indexOf('=') + 1))
+      if (parsed !== undefined) cliPort = parsed
+    } else if (a === '-H' || a === '--hostname') {
+      const next = argv[i + 1]
+      if (typeof next === 'string' && next.trim() && !next.startsWith('-')) {
+        cliHost = next.trim()
+        i++
+      }
+    } else if (a.startsWith('-H=') || a.startsWith('--hostname=')) {
+      const val = a.slice(a.indexOf('=') + 1).trim()
+      if (val && !val.startsWith('-')) cliHost = val
+    }
+  }
+  const port = cliPort ?? parseWebPort(env.PORT) ?? 30141
+  let host = cliHost || (typeof env.PI_WEB_HOSTNAME === 'string' ? env.PI_WEB_HOSTNAME.trim() : '') || '127.0.0.1'
   if (host === '0.0.0.0' || host === '::' || host === '[::]') host = '127.0.0.1'
   return { port, host, password: env.PI_WEB_PASSWORD || undefined }
 }
