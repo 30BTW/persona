@@ -2088,6 +2088,29 @@ test('subagents started before the plugin are named from the parent\'s catalog; 
   assert.deepEqual(row.background.map((b) => [b.id, b.kind, b.command]), [['workflow-old', 'agent', undefined], ['bash-old', 'shell', 'sleep 600']])
 })
 
+test('failed learnChildren lookup does not lock out retries for 5 minutes', async (t) => {
+  const { n, ctl, ev, rt } = await setup(t)
+  ctl.add('session-retry', { cwd: '/w/app' }, [toolResult(0, 'call_retry', 'started subagent child-retry')],
+    { subagentCatalog: [{ childId: 'child-retry', childCreatedAt: 1_700_000_000_000, mode: 'continuable', label: 'Recovered label' }] })
+  ctl.add('child-retry', { cwd: '/w/app', origin: 'subagent', parentSessionId: 'session-retry', running: true })
+  const origProjections = ctl.projections.bind(ctl)
+  let projectionCalls = 0
+  ctl.projections = async (req, signal) => {
+    projectionCalls++
+    if (projectionCalls === 1) throw new Error('transient projections timeout')
+    return origProjections(req, signal)
+  }
+  rt.start()
+  await n.ready
+  await until('first failed learnChildren attempt', () => projectionCalls >= 1 && rowOf(n, 'session-retry')?.subagents?.[0]?.description === '子 Agent')
+
+  // Trigger another inventory refresh right away: the failed lookup must be retried instead of locked out for LEARN_EVERY.
+  ev.emit('api-session/activity', 'session-retry')
+  await until('subagent named after retry', () => rowOf(n, 'session-retry')?.subagents?.[0]?.description === 'Recovered label', 1500)
+  assert.equal(rowOf(n, 'session-retry').subagents[0].tool_use_id, 'call_retry')
+  assert.equal(projectionCalls, 2)
+})
+
 test('an approval card offers 本会话总是同意; always still answers DSH with allowed-once, a refusal still rejects (#3974)', async (t) => {
   const { n, ctl, ev, rt } = await setup(t, { liveClient: false })
   ctl.add('session-al', {})
