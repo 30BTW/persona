@@ -120,3 +120,15 @@ func AdvanceOwnerProfilePlan(ctx context.Context, revision *int64, afterProfiles
 	plan.Profiles.Revision = *revision + 1
 	return nil
 }
+
+// LockBatchWrites keeps a batch out of the gap between a profile switch's
+// binding check and its unconditional write. The caller defers the returned unlock.
+func (c *Component) LockBatchWrites(values map[string]any) func() {
+	for key := range values {
+		if key == ModelProfilesKey || strings.HasPrefix(key, ModelKeyPrefix) {
+			c.LockModels()
+			return c.UnlockModels
+		}
+	}
+	return func() {}
+}

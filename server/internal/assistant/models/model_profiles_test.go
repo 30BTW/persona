@@ -83,3 +83,25 @@ func TestCheckModelProfileQuotedCategory(t *testing.T) {
 		}
 	}
 }
+
+func TestModelBatchWriteLock(t *testing.T) {
+	for _, key := range []string{ModelProfilesKey, ModelRecordKey("inbox.triage"), ModelRecordKey("assistant"), ModelRecordKey(PurposeLarkAgent), "assistant"} {
+		t.Run(key, func(t *testing.T) {
+			c := &Component{}
+			unlock := c.LockBatchWrites(map[string]any{key: 1, "tasks.trust": []string{}})
+			// The switch holds this mutex from its last validation through PutSettings.
+			free := c.models.Mu.TryLock()
+			if free {
+				c.models.Mu.Unlock()
+			}
+			unlock()
+			if free != (key == "assistant") {
+				t.Errorf("switch mutex free during %s write: %v", key, free)
+			}
+			if !c.models.Mu.TryLock() {
+				t.Fatal("switch mutex stayed locked after commit")
+			}
+			c.models.Mu.Unlock()
+		})
+	}
+}

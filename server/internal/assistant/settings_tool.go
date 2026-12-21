@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -930,11 +931,8 @@ func (s *Service) batchSettingsHooks(call ToolCall) settings.BatchHooks {
 // Keep the ordinary writers out of their read-modify-write sections during
 // the comparison. The database checks concurrent writers on other managers.
 func (s *Service) guardBatchWrite(values map[string]any, write func() error) error {
-	if values[models.ModelProfilesKey] != nil {
-		component := s.models()
-		component.LockModels()
-		defer component.UnlockModels()
-	}
+	unlock := s.models().LockBatchWrites(values)
+	defer unlock()
 	if values[trustSetting] != nil {
 		s.tasks.trustMu.Lock()
 		defer s.tasks.trustMu.Unlock()
@@ -997,13 +995,8 @@ func (s *Service) prepareManagedSettingForBatch(ctx context.Context, action, key
 	if ch.modelProfileWrite {
 		ch.stage = s.models().StageProfiles(ctx, ch.profileAfter)
 	}
-	edit := ch.batchProfile
-	if edit == nil {
-		edit = ch.reversible
-	}
-	if edit == nil || edit.customSave != nil {
-		edit = &reversibleSetting{}
-	}
+	// A custom single-item save can also provide a checked batch assignment.
+	edit := cmp.Or(ch.batchProfile, ch.reversible, &reversibleSetting{})
 	settings.BatchFrom[Settings, storedSettings](ctx).Stage(o.Key, ch.stage, edit.assign, edit.applied, edit.afterSave, edit.menu != nil)
 	if ch.modelProfileWrite {
 		if err := models.AdvanceOwnerProfilePlan(ctx, ch.revision, ch.profileAfter, false); err != nil {
@@ -1486,20 +1479,19 @@ func (s *Service) setNotes(ctx context.Context, v json.RawMessage) (*ownChange, 
 		return nil, errors.New("no database on this hub")
 	}
 	shownBefore, shownAfter := settings.ChangedExcerpt(before, text)
+	assign := func(v *Settings) error {
+		current := s.hello(ctx).OwnerNotes
+		if v.Notes != nil {
+			current = *v.Notes
+		}
+		if strings.TrimSpace(current) != before {
+			return fmt.Errorf("%w: assistant.notes changed concurrently", approvalops.ErrStale)
+		}
+		v.Notes = &text
+		return nil
+	}
 	applyFn := func(ctx context.Context) (string, error) {
-		if _, err := s.updateSettingsChecked(ctx, func(v *Settings) error {
-			v.Notes = &text
-			return nil
-		}, func(v Settings) error {
-			current := strings.TrimSpace(s.hello(ctx).OwnerNotes)
-			if v.Notes != nil {
-				current = strings.TrimSpace(*v.Notes)
-			}
-			if current != before {
-				return fmt.Errorf("%w: assistant.notes changed concurrently", approvalops.ErrStale)
-			}
-			return nil
-		}); err != nil {
+		if _, err := s.updateSettings(ctx, assign); err != nil {
 			return "", err
 		}
 		s.settingsChanged(ctx)
@@ -1515,6 +1507,7 @@ func (s *Service) setNotes(ctx context.Context, v json.RawMessage) (*ownChange, 
 		reversible: &reversibleSetting{
 			before:     reversibleSettingJSON(before),
 			after:      reversibleSettingJSON(text),
+			assign:     assign,
 			customSave: applyFn,
 		},
 	}, nil
@@ -2442,11 +2435,16 @@ func (s *Service) setChatReplyRelay(ctx context.Context, v json.RawMessage) (*ow
 	if err != nil || ch == nil || ch.apply == nil {
 		return ch, err
 	}
+	ch.reversible.afterSave = func(ctx context.Context) {
+		if !relaypriority.ChatReplyRelayOn(s.settings(ctx).ChatReplyRelay) {
+			s.dropQueuedChatReplies(ctx, "", time.Time{})
+		}
+	}
 	apply := ch.apply
 	ch.apply = func(ctx context.Context) (string, error) {
 		out, err := apply(ctx)
-		if err == nil && !relaypriority.ChatReplyRelayOn(s.settings(ctx).ChatReplyRelay) {
-			s.dropQueuedChatReplies(ctx, "", time.Time{})
+		if err == nil {
+			ch.reversible.afterSave(ctx)
 		}
 		return out, err
 	}
