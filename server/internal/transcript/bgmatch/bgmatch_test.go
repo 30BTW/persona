@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/node/bgmatch"
+	"github.com/nwverse/persona/server/internal/transcript/bgmatch"
 )
 
 func TestMatcherGroups(t *testing.T) {

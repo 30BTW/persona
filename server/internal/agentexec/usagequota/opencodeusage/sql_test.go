@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/opencodeusage"
+	"github.com/nwverse/persona/server/internal/agentexec/usagequota/opencodeusage"
 )
 
 func TestSQLQueryPlansAvoidFullTableScans(t *testing.T) {

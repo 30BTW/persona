@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
-	"github.com/nwverse/persona/server/internal/node/machinesexec"
+	"github.com/nwverse/persona/server/internal/machineops/machinesexec"
 )
 
 func TestMachinesExecArgvAndCommand(t *testing.T) {

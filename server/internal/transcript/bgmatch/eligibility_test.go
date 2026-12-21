@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/node/bgmatch"
+	"github.com/nwverse/persona/server/internal/transcript/bgmatch"
 )
 
 func TestParseEligible(t *testing.T) {

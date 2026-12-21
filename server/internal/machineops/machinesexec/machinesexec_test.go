@@ -9,7 +9,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/extwire"
-	"github.com/nwverse/persona/server/internal/node/machinesexec"
+	"github.com/nwverse/persona/server/internal/machineops/machinesexec"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
