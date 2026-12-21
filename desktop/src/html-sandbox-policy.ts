@@ -288,7 +288,10 @@ function matchOpenTagEnd(html: string, start: number, tagName: string): number {
     } else if (state === "name") {
       if (ch === 0x3e) return i + 1;
       if (ch === 0x3d) state = "before_value";
-      else if (isHtmlWhitespace(ch) || ch === 0x2f) state = "after_name";
+      else if (isHtmlWhitespace(ch)) state = "after_name";
+      // HTML5 §13.2.5.33 -> §13.2.5.40: '/' enters self-closing start tag state, so any
+      // following non-'>' character (including '=') reconsumes in before_attribute_name.
+      else if (ch === 0x2f) state = "before_name";
     } else if (state === "after_name") {
       if (isHtmlWhitespace(ch)) continue;
       if (ch === 0x3d) state = "before_value";

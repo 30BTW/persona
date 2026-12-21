@@ -785,4 +785,33 @@ test("prepareDetachedHtmlDocument always injects strict CSP into the real head d
     prepareDetachedHtmlDocument(bomDoc).startsWith(`\uFEFF<!DOCTYPE html><html lang="en"><head>${hostCspNeedle}`),
     "leading BOM + DOCTYPE must still inject CSP into real <head>",
   );
+
+  // Per HTML5 attribute tokenization (§13.2.5.33 -> §13.2.5.40), '/' inside an attribute name
+  // switches to self-closing start tag state, so a following '=' begins a new attribute name
+  // rather than an attribute value and cannot open a quoted value that swallows the real '>'.
+  const headSolidusEquals = `<head a/="><script>eval('1')</script></head><body><!--">`;
+  assert.ok(
+    prepareDetachedHtmlDocument(headSolidusEquals).startsWith(`<head a/=">${hostCspNeedle}`),
+    "solidus before '=\"' in <head> must not skip past '>' into <body>",
+  );
+
+  const headSecondAttrSolidus = `<head a="1" b/="><script>eval('1')</script></head><body><!--">`;
+  assert.ok(
+    prepareDetachedHtmlDocument(headSecondAttrSolidus).startsWith(`<head a="1" b/=">${hostCspNeedle}`),
+    "solidus before '=\"' on a later attribute in <head> must close at the real '>'",
+  );
+
+  const htmlSolidusEquals = `<html a/="><body><script>eval('1')</script><!--">`;
+  assert.ok(
+    prepareDetachedHtmlDocument(htmlSolidusEquals).startsWith(`<html a/="><head>${hostCspNeedle}`),
+    "solidus before '=\"' in <html> must not skip past '>' into <body>",
+  );
+
+  // When a second '=' follows '/=' (attribute name '=', then value delimiter '='), HTML5 DOES
+  // enter a quoted attribute value, so '>' inside quotes stays part of the opening tag.
+  const headSolidusDoubleEquals = `<head a/==">"><title>t</title></head>`;
+  assert.ok(
+    prepareDetachedHtmlDocument(headSolidusDoubleEquals).startsWith(`<head a/==">">${hostCspNeedle}`),
+    "double '=' after solidus still opens a quoted attribute value per HTML5",
+  );
 });
