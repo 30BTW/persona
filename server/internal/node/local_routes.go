@@ -271,7 +271,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 				resp = assistantwire.MCPLocalToolsReply{MCPToolsReply: assistantwire.MCPToolsReply{Tools: []proto.Tool{}}, HideWorkSearch: true}
 				break
 			}
-			if req.MCPScope == nodeclient.MCPScopeAgyAgent && !n.authorizeAgyAgentMCP(c, peerLine, req, isDesktop) {
+			if req.MCPScope == nodeclient.MCPScopeAgyAgent && !n.authorizeAgyAgentMCP(ctx, c, peerLine, req, isDesktop) {
 				resp = assistantwire.MCPLocalToolsReply{MCPToolsReply: assistantwire.MCPToolsReply{Tools: []proto.Tool{}}, HideWorkSearch: true}
 				break
 			}
@@ -405,7 +405,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 				desktopAuth = n.authorizeDesktopCaller(ctx, peerLine, req, req.SessionID, "mcp")
 			}
 			if req.MCPScope == nodeclient.MCPScopeAgyAgent {
-				if !n.authorizeAgyAgentMCP(c, peerLine, req, desktopAuth.isDesktop) {
+				if !n.authorizeAgyAgentMCP(ctx, c, peerLine, req, desktopAuth.isDesktop) {
 					resp = proto.TextResult("Persona Agent tools are only available in Persona-started Antigravity CLI sessions.", true)
 					break
 				}

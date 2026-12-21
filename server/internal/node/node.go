@@ -284,6 +284,7 @@ type Node struct {
 	agyScreenErrs   transcriptindex.AgyScreenErrorBook // conversation -> errors agy showed only on its screen (agyscreenerror.go)
 	agyParentSubs   *lru[string, agyParentSubagentInfo]
 	agyReports      map[string]agyHookReport      // pane -> what its agy hook last said (agyhooks.go)
+	agyStarting     runtimeextras.AgyStartPanes   // panes with an in-flight Persona-started interactive agy launch (workagent.go)
 	agyBound        map[string]agyPaneBinding     // herdr pane -> last accepted non-subagent agy conversation (agypane.go)
 	agyCleared      map[string]map[string]bool    // pane -> previous conversations excluded after session.clear
 	hostAgyRaw      map[string]map[string]string  // host kind -> pane -> pre-enrichment host-reported agy conversation
