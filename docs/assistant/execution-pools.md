@@ -74,6 +74,12 @@ matches it) and the start stays on the pool's computer when its launcher fails t
 `max_concurrent_tasks > 0` also enforce their concurrency cap through the admission gate (`withPoolLimit`), queueing
 saturated plan tasks until a slot frees up. Explicit pools (`member_mode: "explicit"`) count concurrency only on their
 member computers (matching `GET /api/v1/execution/pools`), whereas `auto_matching` pools count across all computers.
+A pool's cap counts the work that pool started, never work another pool started on the same launcher
+(`pool_owners.go`): a plan task or `agent_start` admitted through a pool owns its to-do (rebuilt from the plan task's
+saved `pool` after a manager restart), and an HTTP start owns its session once the hub names it in
+`execution.pool_release`. The admission group, autopull and the module's `active_tasks` all leave out work another pool
+owns; work no pool started still counts against every pool whose launchers and computers it matches, so a forgotten
+owner only makes a pool more careful. Global launcher groups count every owner, as before.
 Pool caps stack alongside any global `assistant.admission.launcher_groups` entry rather than being shadowed by it, and
 assistant starts claim both counters atomically. The launcher a pool chose is never swapped for another of the same kind
 (`require_launcher`, also sent to the node): a computer without it refuses the start. The assistant's pool starts hold a
