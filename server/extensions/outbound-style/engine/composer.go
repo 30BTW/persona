@@ -801,9 +801,24 @@ func validateSlotAndLinkRetention(prep PreparedMessage, candidate string) []Diag
 	if candDanglingOpen > draftDanglingOpen || candDanglingClose > draftDanglingClose {
 		diags = append(diags, NewDiagnostic(DiagUnauthorizedSlot, "delimiter", "unmatched slot delimiter emitted by composed output"))
 	}
-	for _, rawURL := range extractDraftHTTPURLs(draft) {
-		if !strings.Contains(candidate, rawURL) {
-			diags = append(diags, NewDiagnostic(DiagUnresolvedReference, "link", "authorized draft URL dropped from composed output"))
+	draftURLs := extractDraftHTTPURLs(draft)
+	candURLs := extractDraftHTTPURLs(candidate)
+	if len(draftURLs) > 0 || len(candURLs) > 0 {
+		candURLSet := make(map[string]struct{}, len(candURLs))
+		for _, u := range candURLs {
+			candURLSet[u] = struct{}{}
+		}
+		draftURLSet := make(map[string]struct{}, len(draftURLs))
+		for _, u := range draftURLs {
+			draftURLSet[u] = struct{}{}
+			if _, ok := candURLSet[u]; !ok {
+				diags = append(diags, NewDiagnostic(DiagUnresolvedReference, "link", "authorized draft URL dropped from composed output"))
+			}
+		}
+		for _, u := range candURLs {
+			if _, ok := draftURLSet[u]; !ok {
+				diags = append(diags, NewDiagnostic(DiagUnauthorizedSlot, "link", "unauthorized URL emitted by composed output"))
+			}
 		}
 	}
 	return diags

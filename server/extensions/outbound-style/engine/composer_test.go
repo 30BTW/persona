@@ -312,3 +312,72 @@ func TestComposerMintedUndeclaredSlotFailsGuard(t *testing.T) {
 		})
 	}
 }
+
+func TestComposerMutatedOrHallucinatedURLFailsGuard(t *testing.T) {
+	rejectCases := []struct {
+		name     string
+		draft    string
+		cand     string
+		wantCode DiagCode
+	}{
+		{
+			name:     "mutated PR number prefix match",
+			draft:    "Please review https://github.com/org/repo/pull/12 before Friday.",
+			cand:     "Please review https://github.com/org/repo/pull/123 before Friday.",
+			wantCode: DiagUnresolvedReference,
+		},
+		{
+			name:     "appended unexpected path suffix",
+			draft:    "Release notes are at https://example.com/docs/v1.",
+			cand:     "Release notes are at https://example.com/docs/v1/internal.",
+			wantCode: DiagUnresolvedReference,
+		},
+		{
+			name:     "hallucinated extra URL added",
+			draft:    "Please confirm the rollout window and migration checklist before Friday afternoon so the team can proceed.",
+			cand:     "Please confirm the rollout window before Friday: https://docs.example.com/rollout",
+			wantCode: DiagUnauthorizedSlot,
+		},
+		{
+			name:     "hallucinated second URL alongside valid URL",
+			draft:    "The release pull request is ready for your review and signoff before tomorrow: https://github.com/org/repo/pull/12",
+			cand:     "PR is ready: https://github.com/org/repo/pull/12 (see https://evil.example.com/docs)",
+			wantCode: DiagUnauthorizedSlot,
+		},
+	}
+	for _, tc := range rejectCases {
+		t.Run(tc.name, func(t *testing.T) {
+			comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+				return NewCompletionResponse(tc.cand, "m", 10, 10), nil
+			}})
+			res := comp.Compose(context.Background(), externalMessage(tc.draft), ContextPack{})
+			if res.Composed() {
+				t.Fatalf("mutated/hallucinated URL in %q must not be accepted", tc.cand)
+			}
+			if res.Outcome().FallbackReason() != FallbackGuard {
+				t.Fatalf("reason=%s want %s", res.Outcome().FallbackReason(), FallbackGuard)
+			}
+			found := false
+			for _, code := range res.Outcome().GuardCodes() {
+				if code == tc.wantCode.String() {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("guard codes=%v want %q", res.Outcome().GuardCodes(), tc.wantCode.String())
+			}
+		})
+	}
+
+	t.Run("exact URL preserved with surrounding punctuation still passes", func(t *testing.T) {
+		draft := "Please review https://github.com/org/repo/pull/12."
+		cand := "Could you review [PR 12](https://github.com/org/repo/pull/12) before EOD?"
+		comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+			return NewCompletionResponse(cand, "m", 10, 10), nil
+		}})
+		res := comp.Compose(context.Background(), externalMessage(draft), ContextPack{})
+		if !res.Composed() {
+			t.Fatalf("valid URL preservation failed: reason=%s guards=%v", res.Outcome().FallbackReason(), res.Outcome().GuardCodes())
+		}
+	})
+}
