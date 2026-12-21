@@ -160,3 +160,64 @@ func TestDecodeHistoryMutationDisplayCompletions(t *testing.T) {
 		}
 	})
 }
+
+func TestDecodeToolCallOutputHydratesText(t *testing.T) {
+	t.Run("custom_tool_call_output with input_text array", func(t *testing.T) {
+		line := `{"timestamp":"2026-01-01T00:00:09.804Z","type":"response_item","payload":{"type":"custom_tool_call_output","id":"out-1","call_id":"call-1","output":[{"type":"input_text","text":"Command completed"},{"type":"input_text","text":"ok"}]}}`
+		ev, err := Decode([]byte(line), 0)
+		if err != nil {
+			t.Fatalf("Decode: %v", err)
+		}
+		if ev.Item == nil {
+			t.Fatal("ev.Item is nil")
+		}
+		want := "Command completed\nok"
+		if ev.Item.Text != want {
+			t.Fatalf("Item.Text = %q, want %q", ev.Item.Text, want)
+		}
+		if got := ev.Item.TextContent(); got != want {
+			t.Fatalf("Item.TextContent() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("function_call_output with mixed content array", func(t *testing.T) {
+		line := `{"timestamp":"2026-01-01T22:49:41.317Z","type":"response_item","payload":{"type":"function_call_output","id":"out-2","call_id":"call-2","output":[{"type":"input_text","text":"Wall time: 0.8s"},{"type":"input_image","path":"/tmp/pic.png"},{"type":"Text","text":"done"}]}}`
+		ev, err := Decode([]byte(line), 0)
+		if err != nil {
+			t.Fatalf("Decode: %v", err)
+		}
+		if ev.Item == nil {
+			t.Fatal("ev.Item is nil")
+		}
+		want := "Wall time: 0.8s\ndone"
+		if ev.Item.Text != want {
+			t.Fatalf("Item.Text = %q, want %q", ev.Item.Text, want)
+		}
+	})
+
+	t.Run("function_call_output with legacy string output", func(t *testing.T) {
+		line := `{"timestamp":"2026-01-01T22:49:42.000Z","type":"response_item","payload":{"type":"function_call_output","id":"out-3","call_id":"call-3","output":"exit code 0\nall passed"}}`
+		ev, err := Decode([]byte(line), 0)
+		if err != nil {
+			t.Fatalf("Decode: %v", err)
+		}
+		if ev.Item == nil {
+			t.Fatal("ev.Item is nil")
+		}
+		want := "exit code 0\nall passed"
+		if ev.Item.Text != want {
+			t.Fatalf("Item.Text = %q, want %q", ev.Item.Text, want)
+		}
+	})
+
+	t.Run("null output leaves text empty", func(t *testing.T) {
+		line := `{"timestamp":"2026-01-01T22:49:43.000Z","type":"response_item","payload":{"type":"function_call_output","id":"out-4","call_id":"call-4","output":null}}`
+		ev, err := Decode([]byte(line), 0)
+		if err != nil {
+			t.Fatalf("Decode: %v", err)
+		}
+		if ev.Item == nil || ev.Item.Text != "" {
+			t.Fatalf("ev.Item = %+v, want non-nil item with empty Text", ev.Item)
+		}
+	})
+}
