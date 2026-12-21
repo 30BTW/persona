@@ -21,7 +21,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
-	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/writerlease"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -305,7 +304,7 @@ type relayMsg struct {
 	DeliveryQueued bool `json:"delivery_queued,omitempty"`
 	// ReviewRefusal retains a terminal refusal while its task receipt cannot
 	// be written. A drain retries only the ledger write, never the send.
-	ReviewRefusal string `json:"review_refusal,omitempty"`
+	ReviewRefusal assistantwire.TaskResultState `json:"review_refusal,omitempty"`
 	// Quote: the owner's message the sender carried (conversation_send / conversation_new quote), as the hub verified
 	Quote *relayRequest `json:"quote,omitempty"`
 	// Chat: what a chat_reply tells (chat_reply.go, #10777), so a later batch of the same chat merges into it. A version
@@ -1275,7 +1274,7 @@ func (s *Service) relayDelivered(ctx context.Context, to string, msg relayMsg) {
 		s.askRelayDelivered(to, msg)
 		if signals, ok := decodeDigestSignals(msg.Signals); ok {
 			s.noteStuckWakeReceived(ctx, to, msg, signals)
-			s.markTaskResultOutcome(ctx, signals, taskapp.ResultDelivered)
+			s.markTaskResultOutcome(ctx, signals, assistantwire.TaskResultDelivered)
 			s.prMergeWakeTold(ctx, signals)
 			s.parkedDueDelivered(ctx, signals)
 			s.todoReadyTold(ctx, signals)

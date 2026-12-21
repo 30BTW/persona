@@ -52,7 +52,7 @@ func (c *Component) ResultHandler(
 			c.host.Logf("task result: release: %v", err)
 			apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("assistant-tasks.result_retryable"))
 		default:
-			if out.State == taskapp.ResultSending {
+			if out.State == assistantwire.TaskResultSending {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusAccepted)
 				_ = json.NewEncoder(w).Encode(out)

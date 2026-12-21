@@ -178,7 +178,7 @@ func (s *Service) resumeDeferredTaskAction(ctx context.Context, t Todo, expected
 		return false // stopped for good while the run was read: the next service releases it (stopTasks)
 	}
 	d := *e.deferredAction()
-	if e.Signal != nil || d.Outcome != "" {
+	if e.Signal != nil || d.Outcome != assistantwire.TaskResultPending {
 		return true // the durable review signal or its final outcome owns delivery
 	}
 	if !d.Released {
@@ -294,7 +294,7 @@ func (s *Service) taskResultReviewSignal(ctx context.Context, g superviseSignal)
 	if d == nil || d.ResultID == "" || !e.resultReviewCurrent(t.Supervision) {
 		return g, true
 	}
-	if !d.Released || d.Outcome != "" {
+	if !d.Released || d.Outcome != assistantwire.TaskResultPending {
 		return g, false
 	}
 	g.Key, g.TaskResultID, g.To = taskapp.ResultSignalKey(d), string(d.ResultID), d.Parent
@@ -321,17 +321,17 @@ func (s *Service) taskResultSignalCurrent(ctx context.Context, g superviseSignal
 		return d == nil || d.ReviewSince.IsZero() || !e.resultReviewCurrent(t.Supervision), nil
 	}
 	if d == nil || string(d.ResultID) != g.TaskResultID || taskapp.ResultSignalKey(d) != g.Key ||
-		d.Outcome != "" || !s.taskResultStillCurrent(t, e) {
+		d.Outcome != assistantwire.TaskResultPending || !s.taskResultStillCurrent(t, e) {
 		return false, nil
 	}
 	return s.taskResultRunCurrent(ctx, t.ID, e)
 }
 
-func (s *Service) markTaskResultOutcome(ctx context.Context, signals []superviseSignal, outcome string) {
+func (s *Service) markTaskResultOutcome(ctx context.Context, signals []superviseSignal, outcome assistantwire.TaskResultState) {
 	s.recordTaskResultOutcome(ctx, signals, outcome, "")
 }
 
-func (s *Service) saveReviewRefusal(ctx context.Context, to string, msg relayMsg, outcome string) bool {
+func (s *Service) saveReviewRefusal(ctx context.Context, to string, msg relayMsg, outcome assistantwire.TaskResultState) bool {
 	signals, ok := decodeDigestSignals(msg.Signals)
 	if !ok {
 		return true // legacy unstructured supervision has no result identity
@@ -362,7 +362,7 @@ func (s *Service) refusedReviewResult(g superviseSignal, e taskTurn, to string) 
 	return d, s.taskResultStillCurrent(t, e)
 }
 
-func (s *Service) recordTaskResultOutcome(ctx context.Context, signals []superviseSignal, outcome, refusedTo string) bool {
+func (s *Service) recordTaskResultOutcome(ctx context.Context, signals []superviseSignal, outcome assistantwire.TaskResultState, refusedTo string) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), relayWriteTimeout)
 	defer cancel()
 	for _, g := range signals {
@@ -391,7 +391,7 @@ func (s *Service) recordTaskResultOutcome(ctx context.Context, signals []supervi
 	return true
 }
 
-func (s *Service) markRelayTaskResultOutcome(ctx context.Context, msg relayMsg, outcome string) {
+func (s *Service) markRelayTaskResultOutcome(ctx context.Context, msg relayMsg, outcome assistantwire.TaskResultState) {
 	if signals, ok := decodeDigestSignals(msg.Signals); ok {
 		s.markTaskResultOutcome(ctx, signals, outcome)
 	}

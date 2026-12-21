@@ -10,14 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-const (
-	ResultWaiting     = "waiting"
-	ResultSending     = "sending"
-	ResultDelivered   = "delivered"
-	ResultRetryable   = "retryable"
-	ResultUnconfirmed = "unconfirmed"
-)
-
 // ErrTaskResultChanged rejects a stale result release or ledger update.
 var ErrTaskResultChanged = errors.New("the task result has changed")
 
@@ -38,18 +30,25 @@ func ResultReviewMatches(d *assistantwire.DeferredTaskAction, supervisor string,
 
 // DescribeResult projects a stored receipt using the language of the current request.
 func DescribeResult(lang i18n.Lang, d *assistantwire.DeferredTaskAction) *assistantwire.TaskResultReport {
-	report := &assistantwire.TaskResultReport{ID: d.ResultID, State: assistantwire.TaskResultState(d.Outcome), Conversation: d.Parent}
-	if report.State == "" {
+	report := &assistantwire.TaskResultReport{ID: d.ResultID, State: d.Outcome.StoredOutcome(), Conversation: d.Parent}
+	switch report.State {
+	case assistantwire.TaskResultPending:
 		if d.Released {
-			report.State = ResultSending
+			report.State = assistantwire.TaskResultSending
 		} else {
-			report.State = ResultWaiting
+			report.State = assistantwire.TaskResultWaiting
 			report.Reason = i18n.T(lang, "assistant-tasks.result_waiting")
+			report.CanSend = true
 		}
-	}
-	report.CanSend = report.State == ResultWaiting || report.State == ResultRetryable
-	if report.State == ResultRetryable && d.OrchestratorConflict {
-		report.Reason = i18n.T(lang, "assistant-tasks.result_model_conflict")
+	case assistantwire.TaskResultRetryable:
+		report.CanSend = true
+		if d.OrchestratorConflict {
+			report.Reason = i18n.T(lang, "assistant-tasks.result_model_conflict")
+		}
+	case assistantwire.TaskResultDelivered, assistantwire.TaskResultUnconfirmed:
+		// The recorded state stands and the result cannot be released again.
+	case assistantwire.TaskResultUnknown:
+		report.State = assistantwire.TaskResultUnconfirmed
 	}
 	return report
 }
@@ -58,10 +57,13 @@ func DescribeResult(lang i18n.Lang, d *assistantwire.DeferredTaskAction) *assist
 // asks the ledger to discard the previous signal and its recovery cursor.
 func ReleaseResult(d *assistantwire.DeferredTaskAction) (assistantwire.DeferredTaskAction, bool) {
 	next := *d
+	retry := next.Outcome == assistantwire.TaskResultRetryable
+	if next.Outcome != assistantwire.TaskResultPending && !retry {
+		return next, false
+	}
 	next.Released = true
-	retry := next.Outcome == ResultRetryable
 	if retry {
-		next.Outcome = ""
+		next.Outcome = assistantwire.TaskResultPending
 		next.OrchestratorConflict = false
 		next.Attempt++
 	}
@@ -72,23 +74,33 @@ func ReleaseResult(d *assistantwire.DeferredTaskAction) (assistantwire.DeferredT
 // concurrent write wins, re-read and revalidate the same attempt. An empty
 // result ID denotes an ordinary review whose first receipt is supplied by
 // action only while that review still owns the current turn.
-func RecordResultOutcome[T any](ctx context.Context, todo string, id assistantwire.TaskResultID, key, outcome string, modelRefusal bool,
+func RecordResultOutcome[T any](ctx context.Context, todo string, id assistantwire.TaskResultID, key string, outcome assistantwire.TaskResultState, modelRefusal bool,
 	read func(context.Context, string) (T, bool),
 	action func(T) *assistantwire.DeferredTaskAction,
 	replace func(context.Context, string, T, assistantwire.DeferredTaskAction, bool) (T, error)) (bool, error) {
+	if modelRefusal && outcome != assistantwire.TaskResultRetryable {
+		outcome = assistantwire.TaskResultUnconfirmed // a refusal never proves delivery
+	}
+	if !outcome.IsOutcome() {
+		return false, errors.New("invalid task result outcome")
+	}
 	for {
 		e, loaded := read(ctx, todo)
 		if !loaded {
 			return false, errors.New("the task turn ledger is unavailable")
 		}
 		d := action(e)
-		if d == nil || id != "" && (d.ResultID != id || ResultSignalKey(d) != key) ||
-			d.Outcome == ResultDelivered || d.Outcome == outcome || d.Outcome == ResultUnconfirmed && outcome != ResultDelivered {
+		if d == nil || id != "" && (d.ResultID != id || ResultSignalKey(d) != key) {
+			return false, nil
+		}
+		current := d.Outcome.StoredOutcome()
+		if current == assistantwire.TaskResultDelivered || current == outcome ||
+			(current == assistantwire.TaskResultUnconfirmed || current == assistantwire.TaskResultUnknown) && outcome != assistantwire.TaskResultDelivered {
 			return false, nil
 		}
 		next := *d
 		next.Outcome = outcome
-		next.OrchestratorConflict = modelRefusal && outcome == ResultRetryable
+		next.OrchestratorConflict = modelRefusal && outcome == assistantwire.TaskResultRetryable
 		_, err := replace(ctx, todo, e, next, false)
 		if !errors.Is(err, ErrTaskResultChanged) {
 			return err == nil, err

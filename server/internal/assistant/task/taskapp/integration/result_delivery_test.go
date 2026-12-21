@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
-	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -106,7 +105,7 @@ func TestTaskResultOrdinaryReviewModelRefusal(t *testing.T) {
 	s := resultService(t, h, database)
 	finishReviewTask(t, s, h, worker)
 	waitSettleUntil(t, "retryable model conflict", 7*time.Second, func() bool {
-		return readResult(t, s, id).State == taskapp.ResultRetryable
+		return readResult(t, s, id).State == assistantwire.TaskResultRetryable
 	})
 	result := readResult(t, s, id)
 	if !result.CanSend || result.ID == "" || !strings.Contains(result.Reason, "Antigravity") || result.Conversation != "main0001" {
@@ -123,7 +122,7 @@ func TestTaskResultOrdinaryReviewModelRefusal(t *testing.T) {
 		}
 	}
 	waitSettleUntil(t, "the parent to receive the result", 7*time.Second, func() bool {
-		return readResult(t, s, id).State == taskapp.ResultDelivered
+		return readResult(t, s, id).State == assistantwire.TaskResultDelivered
 	})
 	if h.judgeCalls.Load() != 1 || h.attempts.Load() != 2 {
 		t.Fatalf("retry repeated work: judgments=%d sends=%d", h.judgeCalls.Load(), h.attempts.Load())
@@ -150,23 +149,33 @@ func queuedResult(t *testing.T, database *db.DB) map[string]any {
 
 func TestTaskResultModelRefusalRecoversWriteAfterRestart(t *testing.T) {
 	t.Cleanup(assistant.SetSuperviseTimings(10*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond))
-	for _, mode := range []string{"direct", "queued"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, refusal string
+		queued        bool
+		state         assistantwire.TaskResultState
+	}{
+		{name: "direct", state: assistantwire.TaskResultRetryable},
+		{name: "queued", queued: true, state: assistantwire.TaskResultRetryable},
+		{name: "unknown refusal", refusal: "from-newer-manager", queued: true, state: assistantwire.TaskResultUnconfirmed},
+		{name: "invalid delivered refusal", refusal: "delivered", queued: true, state: assistantwire.TaskResultUnconfirmed},
+		{name: "empty refusal", queued: true, state: assistantwire.TaskResultUnconfirmed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			first, hub, database, id, worker := setupRRTaskWithDB(t, false)
 			first.Close()
 			h := &resultHub{rrHub: hub}
-			reviewParent(h, mode == "queued")
+			reviewParent(h, tc.queued)
 			s := resultService(t, h, refusalStore{database})
 			finishReviewTask(t, s, h, worker)
-			if mode == "queued" {
+			if tc.queued {
 				waitSettleUntil(t, "queued review", 7*time.Second, func() bool { return queuedResult(t, database) != nil })
 				s.SessionsChanged(t.Context(), assistant.DeviceSessions{MachineID: "server", Sessions: []proto.Session{reviewParent(h, false)}})
 			}
 			waitSettleUntil(t, "durable refusal receipt", 7*time.Second, func() bool {
-				return queuedResult(t, database)["review_refusal"] == taskapp.ResultRetryable
+				return queuedResult(t, database)["review_refusal"] == string(assistantwire.TaskResultRetryable)
 			})
 			s.Close()
-			if mode == "queued" {
+			if tc.queued {
 				// A concurrent withdrawal or exhausted confirmation count cannot
 				// erase a pending ledger write or restore the refused text.
 				var state map[string]any
@@ -175,6 +184,9 @@ func TestTaskResultModelRefusalRecoversWriteAfterRestart(t *testing.T) {
 				}
 				msg := state["queue"].(map[string]any)["main0001"].([]any)[0].(map[string]any)
 				msg["withdrawn"], msg["confirm_fails"] = true, 3
+				if tc.state == assistantwire.TaskResultUnconfirmed {
+					msg["review_refusal"] = tc.refusal
+				}
 				if err := database.PutSetting(t.Context(), "assistant.relay", state); err != nil {
 					t.Fatal(err)
 				}
@@ -183,11 +195,16 @@ func TestTaskResultModelRefusalRecoversWriteAfterRestart(t *testing.T) {
 			next := resultService(t, h, database)
 			next.SessionsChanged(t.Context(), assistant.DeviceSessions{MachineID: "server", Sessions: []proto.Session{reviewParent(h, false)}})
 			waitSettleUntil(t, "ledger receipt after restart", 7*time.Second, func() bool {
-				return queuedResult(t, database) == nil && readResult(t, next, id).State == taskapp.ResultRetryable
+				return queuedResult(t, database) == nil && readResult(t, next, id).State == tc.state
 			})
 			result := readResult(t, next, id)
-			if !result.CanSend || result.ID == "" || h.attempts.Load() != 1 {
+			if result.CanSend != (tc.state == assistantwire.TaskResultRetryable) || result.ID == "" || h.attempts.Load() != 1 {
 				t.Fatalf("restart replayed a refusal: %+v attempts=%d", result, h.attempts.Load())
+			}
+			if !result.CanSend {
+				if status := postResult(t, next, id, result.ID); status != http.StatusOK || h.attempts.Load() != 1 {
+					t.Fatalf("unknown refusal became retryable: HTTP %d attempts=%d", status, h.attempts.Load())
+				}
 			}
 			next.TurnStarted(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: worker})
 			waitSettleUntil(t, "new work invalidates old result", 4*time.Second, func() bool { return readResult(t, next, id).ID == "" })

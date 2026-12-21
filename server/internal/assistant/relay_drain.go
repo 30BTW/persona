@@ -8,7 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
-	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -635,7 +635,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			// A needs notice may have been answered on the phone after it queued while the agent's node still
 			// A pending refusal owns only a receipt. Withdrawal and transcript
 			// reconciliation cannot retire or resend it before that write.
-			receiptOnly := msg.ReviewRefusal != ""
+			receiptOnly := msg.ReviewRefusal != assistantwire.TaskResultPending
 			stale, keep := !receiptOnly && (msg.Withdrawn || s.chatReplyStale(ctx, msg)), receiptOnly
 			if !stale && msg.Tool == noticeTool && msg.Signals != "" {
 				// A resolved association retires its notice even when a previous send is in doubt.
@@ -774,7 +774,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			} else if confirmExhausted {
 				s.logf("relay to %s: supervision send unconfirmed after %d confirmation cycle(s); retiring stuck queue head", short(id), msg.ConfirmFails)
 				then = func(ctx context.Context) {
-					s.markRelayTaskResultOutcome(ctx, msg, taskapp.ResultUnconfirmed)
+					s.markRelayTaskResultOutcome(ctx, msg, assistantwire.TaskResultUnconfirmed)
 					s.reportSupervisionUnconfirmed(ctx, machine, id)
 				}
 			}
@@ -801,7 +801,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 						retry = max(retry, delay)
 					}
 				}
-				if stays && msg.ReviewRefusal != "" {
+				if stays && msg.ReviewRefusal != assistantwire.TaskResultPending {
 					retry = relayWriteBackoff
 				}
 			}
@@ -826,7 +826,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 				case msg.Tool == "conversation_send" || msg.Tool == "conversation_new":
 					then = func(ctx context.Context) { s.tellRelayRefused(ctx, machine, id, msg, handoverGone) }
 				case msg.Tool == superviseTool:
-					then = func(ctx context.Context) { s.markRelayTaskResultOutcome(ctx, msg, taskapp.ResultUnconfirmed) }
+					then = func(ctx context.Context) { s.markRelayTaskResultOutcome(ctx, msg, assistantwire.TaskResultUnconfirmed) }
 				case msg.Tool == askAnswerTool && !strings.HasPrefix(msg.From, approvalResultFrom):
 					// Preserve an owner's card answer when a side conversation is gone by moving it to the main conversation,
 					here := s.settings(context.Background())

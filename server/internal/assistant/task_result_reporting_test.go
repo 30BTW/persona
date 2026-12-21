@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -282,13 +281,13 @@ func TestMainBackgroundHoldsTurnExemptsTaskResultDigest(t *testing.T) {
 	e := takeReportingTurn(t, s, f, todo, "held-result", 10)
 	s.autoFinishTask(todo, e.Work, true)
 	res := readTestResult(t, s, todo.ID)
-	if res.State != taskapp.ResultWaiting || res.ID == "" {
+	if res.State != assistantwire.TaskResultWaiting || res.ID == "" {
 		t.Fatalf("held result = %+v, want waiting with id", res)
 	}
 	if rec := postTestResult(s, todo.ID, res.ID); rec.Code != http.StatusAccepted && rec.Code != http.StatusOK {
 		t.Fatalf("send result now: %d %s", rec.Code, rec.Body.String())
 	}
-	waitFor(t, "confirmed task-result delivery", func() bool { return readTestResult(t, s, todo.ID).State == taskapp.ResultDelivered })
+	waitFor(t, "confirmed task-result delivery", func() bool { return readTestResult(t, s, todo.ID).State == assistantwire.TaskResultDelivered })
 	if len(laterFor(s, "conv1")) != 0 || len(f.notices()) != 1 {
 		t.Fatalf("later=%d notices=%d, want 0 and 1", len(laterFor(s, "conv1")), len(f.notices()))
 	}

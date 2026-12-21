@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"path"
 	"slices"
 	"strings"
@@ -10,7 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
-	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -87,9 +87,9 @@ func (s *Service) relayRefused(machine, to string, head *relayMsg, err error) (s
 		return false, nil
 	case msg.Tool == superviseTool:
 		what = "delivery stopped; the owner is told"
-		outcome := taskapp.ResultRetryable
+		outcome := assistantwire.TaskResultRetryable
 		if !supervisequeue.ReviewRefusalRetryable(code, !msg.TriedAt.IsZero(), !msg.DoubtedAt.IsZero(), msg.DeliveryQueued, sendNotTaken(err)) {
-			outcome = taskapp.ResultUnconfirmed
+			outcome = assistantwire.TaskResultUnconfirmed
 		}
 		if code == proto.CodeOrchestratorOverrideUnsupported {
 			// Commit the receipt before retiring the outbox item.

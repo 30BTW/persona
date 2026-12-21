@@ -36,8 +36,8 @@ func TestResultHandlerKeepsBothOwnerRoutes(t *testing.T) {
 				{name: "no task", releaseErr: db.ErrTodoNotFound, status: http.StatusNotFound, calls: 1},
 				{name: "stale result", releaseErr: taskapp.ErrTaskResultChanged, status: http.StatusConflict, calls: 1},
 				{name: "unavailable receipt", releaseErr: errUnavailable, status: http.StatusServiceUnavailable, calls: 1},
-				{name: "sending", state: taskapp.ResultSending, status: http.StatusAccepted, calls: 1},
-				{name: "already sent", state: taskapp.ResultDelivered, status: http.StatusOK, calls: 1},
+				{name: "sending", state: assistantwire.TaskResultSending, status: http.StatusAccepted, calls: 1},
+				{name: "already sent", state: assistantwire.TaskResultDelivered, status: http.StatusOK, calls: 1},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					h := newHost(t)

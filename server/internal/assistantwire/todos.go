@@ -1,6 +1,7 @@
 package assistantwire
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/buswire"
@@ -27,22 +28,59 @@ type TaskResultID string
 // Legacy reporting tasks have only a pending auto-close. For supervised tasks the
 // result can be released without authorizing any close or retirement.
 type DeferredTaskAction struct {
-	DeferUntil time.Time    `json:"defer_until,omitzero"`
-	Parent     string       `json:"parent,omitempty"`
-	Close      bool         `json:"close,omitempty"`
-	ResultID   TaskResultID `json:"result_id,omitempty"`
-	Released   bool         `json:"released,omitempty"`
-	Round      int          `json:"round,omitempty"`
-	Attempt    uint64       `json:"attempt,omitempty"`
-	Outcome    string       `json:"outcome,omitempty"`
+	DeferUntil time.Time       `json:"defer_until,omitzero"`
+	Parent     string          `json:"parent,omitempty"`
+	Close      bool            `json:"close,omitempty"`
+	ResultID   TaskResultID    `json:"result_id,omitempty"`
+	Released   bool            `json:"released,omitempty"`
+	Round      int             `json:"round,omitempty"`
+	Attempt    uint64          `json:"attempt,omitempty"`
+	Outcome    TaskResultState `json:"outcome,omitempty"`
 	// A refused ordinary review reuses the existing result release protocol.
 	// Bind it to the pending round so an old retry can never reopen another one.
 	ReviewSince          time.Time `json:"review_since,omitzero"`
 	OrchestratorConflict bool      `json:"orchestrator_conflict,omitempty"`
 }
 
-// TaskResultState describes the delivery state shown to the task owner.
+// TaskResultState describes the task result delivery lifecycle.
 type TaskResultState string
+
+const (
+	TaskResultPending     TaskResultState = ""
+	TaskResultWaiting     TaskResultState = "waiting"
+	TaskResultSending     TaskResultState = "sending"
+	TaskResultDelivered   TaskResultState = "delivered"
+	TaskResultRetryable   TaskResultState = "retryable"
+	TaskResultUnconfirmed TaskResultState = "unconfirmed"
+	TaskResultUnknown     TaskResultState = "unknown"
+)
+
+// UnmarshalJSON confines an unrecognized state to its own record. A missing
+// field still has the pending zero value used by older task ledgers.
+func (s *TaskResultState) UnmarshalJSON(data []byte) error {
+	var raw *string
+	*s = TaskResultUnknown
+	if err := json.Unmarshal(data, &raw); err == nil && raw != nil {
+		switch value := TaskResultState(*raw); value {
+		case TaskResultWaiting, TaskResultSending, TaskResultDelivered, TaskResultRetryable, TaskResultUnconfirmed:
+			*s = value
+		}
+	}
+	return nil
+}
+
+// IsOutcome reports whether a state may be written by a delivery attempt.
+func (s TaskResultState) IsOutcome() bool {
+	return s == TaskResultDelivered || s == TaskResultRetryable || s == TaskResultUnconfirmed
+}
+
+// StoredOutcome excludes presentation-only states from the turn ledger.
+func (s TaskResultState) StoredOutcome() TaskResultState {
+	if s == TaskResultPending || s.IsOutcome() {
+		return s
+	}
+	return TaskResultUnknown
+}
 
 // TaskResultReport describes the result of a supervised Agent turn for the task owner.
 type TaskResultReport struct {
