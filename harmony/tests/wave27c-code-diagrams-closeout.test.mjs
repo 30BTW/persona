@@ -684,3 +684,26 @@ test('MarkdownRenderCache blocks percent-encoded/query rawfile traversals, valid
   assert.equal(extractRgbaFromWhiteBlackMatte(new Uint8Array(16), new Uint8Array(8), 2, 2, 8, false).length, 0);
   assert.equal(extractRgbaFromWhiteBlackMatte(new Uint8Array(16), new Uint8Array(16), 2, 2, 4, false).length, 0);
 });
+
+test('Closeout workArtifactLink rejects backslashes, Unicode whitespace, malformed hosts/IPv6, and invalid TCP ports', () => {
+  const unsafeRefs = [
+    'https://evil.example\\@good.example/pull/1',
+    'https://example.com/a\\b',
+    'https://example.com/pull\u00a0/1',
+    'https://example.com:0/pull/1',
+    'https://example.com:65536/pull/1',
+    'https://example.com:abc/pull/1',
+    'https://example.com:1:2/pull/1',
+    'https://a..b/pull/1',
+    'https://host%20name/pull/1',
+    'https://[bad]/pull/1',
+    'https://[2001:db8::1/pull/1',
+    'https://[2001:db8::1]:99999/pull/1'
+  ];
+  for (const ref of unsafeRefs) {
+    assert.equal(workArtifactLink(ref), undefined, `expected rejected artifact link: ${ref}`);
+  }
+  assert.equal(workArtifactLink('https://example.com:8443/org/repo/pull/42'), 'https://example.com:8443/org/repo/pull/42');
+  assert.equal(workArtifactLink('https://[2001:db8::1]:8443/org/repo/pull/42'), 'https://[2001:db8::1]:8443/org/repo/pull/42');
+  assert.equal(workArtifactLabel('pr', 'https://example.com:8443/org/repo/pull/42'), 'PR #42');
+});
