@@ -378,11 +378,7 @@ func (s *Component) runCandidates(ctx context.Context, purpose, who string, c Ch
 			}
 			if termDecision == PurposeRouteProbe {
 				client := s.countedClientWithHealth(purpose, "", cand.id, cand.config, candKey, false, 0, false, true, termToken)
-				out, outcome, err = s.attemptModel(callCtx, client, c, cand.request(&effort), min(c.Timeout, left), &usage)
-				if err == nil && c.schema == nil && strings.TrimSpace(out.Text) == "" {
-					outcome = "empty"
-					err = &rpc.Error{Code: assistantwire.CodeModelFailed, Message: "model.complete: the reply was empty"}
-				}
+				out, outcome, err = s.attemptModel(callCtx, client, &c, cand.request(&effort), min(c.Timeout, left), &usage)
 			} else if termDecision == purposeRouteFallback {
 				outcome = "terminal_cooldown"
 				cdErr := s.terminalCooldown.CooldownError(termKey)
@@ -418,11 +414,11 @@ func (s *Component) runCandidates(ctx context.Context, purpose, who string, c Ch
 					s.purposeHealth.clearActiveFallback(candKey)
 				}
 				client := s.countedClientWithHealth(purpose, "", cand.id, cand.config, candKey, isProbe, probeToken, degraded, false, 0)
-				out, outcome, err = s.attemptModel(callCtx, client, c, cand.request(&effort), min(c.Timeout, left), &usage)
-				if err == nil && c.schema == nil && strings.TrimSpace(out.Text) == "" {
-					outcome = "empty"
-					err = &rpc.Error{Code: assistantwire.CodeModelFailed, Message: "model.complete: the reply was empty"}
-				}
+				out, outcome, err = s.attemptModel(callCtx, client, &c, cand.request(&effort), min(c.Timeout, left), &usage)
+			}
+			if err == nil && c.schema == nil && strings.TrimSpace(out.Text) == "" {
+				outcome = "empty"
+				err = &rpc.Error{Code: assistantwire.CodeModelFailed, Message: "model.complete: the reply was empty"}
 			}
 		}
 		s.host.Logf("assistant: %s model call%s candidate %d/%d %s via %s: %s in %s, %d request(s), %d input + %d output tokens",
@@ -455,7 +451,7 @@ func (s *Component) runCandidates(ctx context.Context, purpose, who string, c Ch
 				usage.Requests, usage.InputTokens, usage.OutputTokens)
 			return assistantwire.ModelCompleteResult{}, err
 		}
-		if len(chain) == 1 { // one candidate fails as a call without candidates would: its own code and data
+		if c.emptyTruncation || len(chain) == 1 { // one candidate fails as a call without candidates would: its own code and data
 			return assistantwire.ModelCompleteResult{}, err
 		}
 	}
