@@ -6093,6 +6093,12 @@ the video shows as a card above the input box (reading → compressing if needed
 
 ### Continuity of items
 
+An assistant text or tool-use item from the Claude transcript parser may carry `assistant_round`, an opaque
+digest of the source assistant message ID. Within one session all blocks of that message share this value,
+including parallel tool calls in separate JSONL entries. The field is optional. Missing values supply no evidence
+of independent rounds. Do not substitute a timestamp, item ID or tool-use ID. Results still join to calls through
+`tool_use_id`. The digest conveys no usage, authorization or model-serving evidence.
+
 Assistant history pages can come from the manager's durable store (#11936). A database response preserves the
 source `history` and source sequence numbers; top-level `partial:true` means coverage is missing or the end is uncertain
 (including offline freshness). Truncated payloads alone do not make a page partial: each incomplete stored item carries
