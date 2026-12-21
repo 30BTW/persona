@@ -875,7 +875,8 @@ func (s *Service) admitRelay(to string, msg relayMsg, durable bool) (int, error)
 	applyAdmit := func(rs *relayState) {
 		item := msg
 		item.QueuedAt, item.Depth = now, len(rs.Queue[to])+1
-		rs.Queue[to] = reconcile.AdmitWakeIntoQueue(rs.Queue[to], item, b.draining[to], metaOf,
+		pinHead := b.draining[to] || len(rs.Queue[to]) > 0 && isRelayHeadPinned(rs.Queue[to][0])
+		queue := reconcile.AdmitWakeIntoQueue(rs.Queue[to], item, b.draining[to], metaOf,
 			func(cur, inc relayMsg) relayMsg {
 				if cur.OnceID == "" {
 					cur.OnceID = relayMsgID(to, cur)
@@ -899,6 +900,7 @@ func (s *Service) admitRelay(to string, msg relayMsg, durable bool) (int, error)
 				}
 				return inc
 			})
+		rs.Queue[to] = supervisequeue.OrderQueued(queue, pinHead, relayQueueTier)
 		if signals, structured := decodeDigestSignals(item.Signals); item.Tool == superviseTool && structured {
 			ackSupervisePendingLocked(rs.SupervisePending, signals)
 			if len(rs.SupervisePending) == 0 {
@@ -1691,7 +1693,7 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 	if err != nil {
 		return "", err
 	}
-	event := s.relaySystemEvent(sctx, relayMsgID(relayNewKey, msg), msg)
+	event := s.conversationOpeningEvent(sctx, msg)
 	c, err := s.startSystemEvent(sctx, targetMachine, event, func(machine, body string) (proto.Session, error) {
 		delivery := msg
 		delivery.Text, speed = body, s.models().AssistantStartSpeedOf(sctx, cmp.Or(machine, s.settings(sctx).MachineID), preset)
@@ -1851,7 +1853,7 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	var fanoutPrev time.Time
 	var fanoutHadPrev bool
 	fanoutAt := time.Now()
-	if quote == nil && !effectiveUrgent {
+	if quote == nil && (!cfg.UrgentRelay || !effectiveUrgent) {
 		admitted, prev, hadPrev := s.admitFanout(ctx, self, c.SessionID, fanoutAt)
 		if !admitted {
 			n, ok := s.keepRelayLater(c.SessionID, relayMsg{From: self, FromTitle: from, Tool: "conversation_send", Text: a.Text, At: fanoutAt.UTC(), DeferredWake: true, ContentTaint: ct})
