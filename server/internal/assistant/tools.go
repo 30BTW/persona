@@ -2628,10 +2628,11 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 	}
 	_ = s.call(ctx, DeviceAll, DeviceInteractionsList, map[string]any{}, &res)
 	type pendingCard struct {
-		id     string
-		text   string
-		folded bool
-		source [2]string
+		id         string
+		text       string
+		folded     bool
+		delegating bool
+		source     [2]string
 	}
 	pendingOwn := map[[2]string][]pendingCard{}
 	pendingFolded := map[[2]string][]pendingCard{}
@@ -2667,16 +2668,12 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 		// The id goes after the clip: a long request must not cut it off, or interaction_answer has nothing to answer.
 		id := " (interaction_id=" + ix.ID + ")"
 		cardText := clip(what, max(400-utf8.RuneCountInString(id), 1)) + id
-		pendingOwn[source] = append(pendingOwn[source], pendingCard{id: ix.ID, text: cardText, source: source})
+		pendingOwn[source] = append(pendingOwn[source], pendingCard{id: ix.ID, text: cardText, delegating: ix.Delegating, source: source})
 		isFolded := ix.FoldedUnder != "" && (ix.FoldedUnder != ix.SessionID || (ix.FoldedUnderMachineID != "" && ix.FoldedUnderMachineID != ix.MachineID))
 		if isFolded {
 			folded[source] = false // include a folded card on its parent only after checking its own session
-			targetMachine := ix.MachineID
-			if ix.FoldedUnderMachineID != "" {
-				targetMachine = ix.FoldedUnderMachineID
-			}
-			k := [2]string{targetMachine, ix.FoldedUnder}
-			pendingFolded[k] = append(pendingFolded[k], pendingCard{id: ix.ID, text: cardText, folded: true, source: source})
+			k := [2]string{cmp.Or(ix.FoldedUnderMachineID, ix.MachineID), ix.FoldedUnder}
+			pendingFolded[k] = append(pendingFolded[k], pendingCard{id: ix.ID, text: cardText, folded: true, delegating: ix.Delegating, source: source})
 		}
 	}
 	type row struct {
@@ -2864,7 +2861,21 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 	for _, r := range rows {
 		var b strings.Builder
 		c := r.c
-		fmt.Fprintf(&b, "- [%s] %s · machine=%s session_id=%s · %s", agentsListLabel(c), agentLabel(c), r.m.ID, c.SessionID, c.Cwd)
+		rowKey, hasUserCard := [2]string{r.m.ID, c.SessionID}, false
+		cards := append([]pendingCard(nil), pendingOwn[rowKey]...)
+		for _, p := range pendingFolded[rowKey] {
+			if (!p.folded || folded[p.source]) && !listedSet[p.source] {
+				cards = append(cards, p)
+			}
+		}
+		for _, p := range cards {
+			if !p.delegating {
+				hasUserCard = true
+				break
+			}
+		}
+		held := todoruntime.AgentsListRowHeld(c, len(cards), hasUserCard)
+		fmt.Fprintf(&b, "- [%s] %s · machine=%s session_id=%s · %s", todoruntime.AgentsListLabel(c, held, stateNames), agentLabel(c), r.m.ID, c.SessionID, c.Cwd)
 		if c.SourceKind != "" {
 			fmt.Fprintf(&b, " · source=%s instance=%s", c.SourceKind, c.SourceInstanceID)
 			if c.Capabilities == nil || !c.Capabilities.Send {
@@ -2933,19 +2944,11 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 		for _, w := range taskapp.SnapshotRunningWorkflows(c, now) { // its turn ended to wait for them: not done (#2935)
 			fmt.Fprintf(&b, "    后台 workflow 在跑（在等它的结果，没做完）：%s\n", prompts.RenderSnapshotWorkflow(w))
 		}
-		rowKey := [2]string{r.m.ID, c.SessionID}
 		seenCards := map[string]bool{}
-		cards := make([]pendingCard, 0, len(pendingOwn[rowKey])+len(pendingFolded[rowKey]))
-		cards = append(cards, pendingOwn[rowKey]...)
-		for _, p := range pendingFolded[rowKey] {
-			if (!p.folded || folded[p.source]) && !listedSet[p.source] {
-				cards = append(cards, p)
-			}
-		}
 		for _, p := range cards {
 			if !seenCards[p.id] {
 				seenCards[p.id] = true
-				fmt.Fprintf(&b, "    等你：%s\n", p.text)
+				b.WriteString(todoruntime.AgentsListCardLine(p.delegating, p.text))
 			}
 		}
 		if c.AwaitsReply && c.Asks != "" {
@@ -2955,7 +2958,7 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 			fmt.Fprintf(&b, "    上游异常：%s\n", clip(oneLine(c.TurnError), 300)) // i18n-ignore: agents_list output for the model, as the lines around it
 		}
 		// Why it waits, while it does (a dialog's first line, a host's reason), as the apps' rows show it; else its last words.
-		if last := c.LastText; c.State == proto.StateNeedsYou && strings.TrimSpace(c.AttentionReason) != "" {
+		if last := c.LastText; !held && c.State == proto.StateNeedsYou && strings.TrimSpace(c.AttentionReason) != "" {
 			fmt.Fprintf(&b, "    最后说：%s\n", clip(oneLine(c.AttentionReason), 200))
 		} else if last != "" {
 			fmt.Fprintf(&b, "    最后说：%s\n", clip(oneLine(last), 200))
@@ -3005,7 +3008,9 @@ func (s *Service) toolAgentReadFor(ctx context.Context, callerMachine, self, mac
 	state := stateNames[c.State]
 	if agyTerminalSession(c) {
 		c.State = c.FoldedState()
-		state = agentsListLabel(c)
+		state = todoruntime.AgentsListLabel(c, todoruntime.AgentsListRowHeld(c, 0, false), stateNames)
+	} else if todoruntime.AgentsListRowHeld(c, 0, false) {
+		state = todoruntime.AgentsListLabel(c, true, stateNames)
 	}
 	head := fmt.Sprintf("%s on %s (%s, %s)", agentLabel(c), m.Name, state, c.Cwd)
 	if c.Archived {
@@ -3084,18 +3089,8 @@ func upstreamRow(c proto.Session) bool        { return todoruntime.UpstreamRow(c
 func agentsListState(c proto.Session) string  { return todoruntime.AgentsListState(c) }
 func agyTerminalSession(c proto.Session) bool { return todoruntime.AgyTerminalSession(c) }
 func unverifiedAgyTurn(c proto.Session) bool  { return todoruntime.UnverifiedAgyTurn(c) }
-
-// agentsListLabel is how agents_list names c's state: as the apps' rows do, a silentRow or upstreamRow as what it is.
 func agentsListLabel(c proto.Session) string {
-	switch {
-	case upstreamRow(c):
-		return "上游不可用" // i18n-ignore: agents_list output for the model, as the lines around it
-	case !silentRow(c):
-		return stateNames[agentsListState(c)]
-	case c.TurnErrorKind == proto.TurnErrorStopped:
-		return "被停下了，没做完" // i18n-ignore: agents_list output for the model, as the lines around it
-	}
-	return "中断了，没做完" // i18n-ignore: agents_list output for the model, as the lines around it
+	return todoruntime.AgentsListLabel(c, false, stateNames)
 }
 
 var healthToolNames = []string{healthhost.Tool, healthhost.StrengthTool}
