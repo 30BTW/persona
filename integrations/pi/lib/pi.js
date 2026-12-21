@@ -1,4 +1,4 @@
-import { assistantState, recordAssistant, assistantBeforeTurn } from './assistant.js'
+import { ASSISTANT_ENTRY, assistantState, recordAssistant, assistantBeforeTurn } from './assistant.js'
 import { extractShellGates, matchShellGate } from '../../runtime-sdk/lib/shell-gates.js'
 import { wirePackageName } from '../../runtime-sdk/lib/compat.js'
 import { customTypeMatches, legacyCustomType, LEGACY_RELOAD, piHostKind } from './compat.js'
@@ -306,26 +306,36 @@ export function createPiHost(deps, options = {}) {
     rt.sessionsChanged()
   }
 
-  /** Where the session in file last ran (its last host entry), read once per change of the file. */
-  function hostOfFile(path) {
+  /** Where the session in file last ran and whether an assistant session was closed, read once per file change. */
+  function fileMeta(path) {
     try {
-      const mtime = statSync(path).mtimeMs
+      const st = statSync(path)
+      const stamp = `${st.mtimeMs}:${st.size}`
       const c = hosts.get(path)
-      if (c?.mtime === mtime) return c.host
+      if (c?.stamp === stamp) return c
       let host
+      let closed = false
+      const markers = [HOST_ENTRY, legacyCustomType(HOST_ENTRY), ASSISTANT_ENTRY]
       for (const line of readFileSync(path, 'utf8').split('\n')) {
-        if (![HOST_ENTRY, legacyCustomType(HOST_ENTRY)].some((type) => line.includes(`"${type}"`))) continue
+        if (!markers.some((type) => line.includes(`"${type}"`))) continue
         try {
           const e = JSON.parse(line)
-          if (e.type === 'custom' && customTypeMatches(e.customType, HOST_ENTRY) && typeof e.data?.host === 'string') host = e.data.host
+          if (e.type !== 'custom' || !e.data || typeof e.data !== 'object' || Array.isArray(e.data)) continue
+          if (customTypeMatches(e.customType, HOST_ENTRY) && typeof e.data.host === 'string') host = e.data.host
+          if (e.customType === ASSISTANT_ENTRY) closed = e.data.closed === true
         } catch {}
       }
-      hosts.set(path, { mtime, host })
+      const meta = { stamp, host, closed }
+      hosts.set(path, meta)
       if (hosts.size > 500) hosts.delete(hosts.keys().next().value)
-      return host
+      return meta
     } catch {
-      return undefined
+      return { host: undefined, closed: false }
     }
+  }
+
+  function hostOfFile(path) {
+    return fileMeta(path).host
   }
 
   function modifiedMs(value) {
@@ -338,7 +348,7 @@ export function createPiHost(deps, options = {}) {
     if (listDisk) {
       await refreshDisk()
       // The running ones always; on disk, those the phone touched and the recent ones (the SDK's rule).
-      const off = rt.recent(disk.rows.filter((d) => !live.has(d.id)), { days: listDays, max: Math.max(0, maxSessions - rows.length),
+      const off = rt.recent(disk.rows.filter((d) => !live.has(d.id) && !fileMeta(d.path).closed), { days: listDays, max: Math.max(0, maxSessions - rows.length),
         id: (d) => d.id, updatedAt: (d) => modifiedMs(d.modified) })
       for (const d of off) {
         const mod = modifiedMs(d.modified)
