@@ -254,7 +254,7 @@ func (it *Item) TextContent() string {
 	}
 	var parts []string
 	for _, c := range it.Content {
-		if c.Type == "text" || c.Type == "input_text" || c.Type == "output_text" {
+		if c.Type == "text" || c.Type == "Text" || c.Type == "input_text" || c.Type == "output_text" {
 			if c.Text != "" {
 				parts = append(parts, c.Text)
 			}

@@ -93,3 +93,18 @@ func TestTurnContextSandboxPolicyFromRolloutLine(t *testing.T) {
 		t.Fatalf("turn context sandbox = %+v, want explicit network_access=false", envelope.Payload.SandboxPolicy)
 	}
 }
+
+func TestItemTextContentIncludesCapitalizedTextBlocks(t *testing.T) {
+	line := `{"timestamp":"2026-01-01T00:00:02Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"msg_1","content":[{"type":"Text","text":"First line."},{"type":"local_image","path":"/tmp/a.png"},{"type":"Text","text":"Second line."}],"phase":"final_answer"}}}`
+	ev, err := Decode([]byte(line), 0)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if ev.Item == nil {
+		t.Fatal("decoded AgentMessage item is nil")
+	}
+	want := "First line.\nSecond line."
+	if got := ev.Item.TextContent(); got != want {
+		t.Fatalf("TextContent() = %q, want %q", got, want)
+	}
+}
