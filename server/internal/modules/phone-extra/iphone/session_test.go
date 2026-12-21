@@ -294,6 +294,52 @@ func TestReadOnlyRetriedOnceAfterDrop(t *testing.T) {
 	}
 }
 
+func TestReadOnlyReconnectsAfterBridgeDisconnectedAnswer(t *testing.T) {
+	m, p := testManager(t, Record{Address: "192.0.2.5"})
+	var firstLink *fakeLink
+	p.handler = func(l *fakeLink, r request) {
+		if firstLink == nil {
+			firstLink = l
+		}
+		if l == firstLink {
+			// The real bridge writes the disconnected JSON error reply before closing stdout;
+			// even if the link is still open when call() receives the reply, the retry must
+			// close this link, wait it down, and reconnect on a new link rather than reusing it.
+			l.fail(r, bridgeDisconnected)
+			return
+		}
+		l.answer(r, `{"png":"ok"}`)
+	}
+	res, err := call(t, m, "screenshot", time.Second)
+	if err != nil || string(res) != `{"png":"ok"}` {
+		t.Fatalf("Call = %s, %v; want reconnect and success", res, err)
+	}
+	if p.dialCount() != 2 {
+		t.Fatalf("dials = %d, want 2 (must reconnect after bridgeDisconnected)", p.dialCount())
+	}
+
+	// A mutating op that gets bridgeDisconnected must also close the dead link immediately
+	// so the next call reconnects instead of hitting the same broken link.
+	secondLink := p.lastLink()
+	p.handler = func(l *fakeLink, r request) {
+		if l == secondLink {
+			l.fail(r, bridgeDisconnected)
+			return
+		}
+		l.answer(r, `{"ok":true}`)
+	}
+	if _, err := call(t, m, "tap", time.Second); Code(err) != CodeUncertain {
+		t.Fatalf("tap after bridgeDisconnected: want uncertain, got %v", err)
+	}
+	res, err = call(t, m, "device_info", time.Second)
+	if err != nil || string(res) != `{"ok":true}` {
+		t.Fatalf("next call after tap bridgeDisconnected = %s, %v", res, err)
+	}
+	if p.dialCount() != 3 {
+		t.Fatalf("dials = %d, want 3 (tap's bridgeDisconnected must tear down the link)", p.dialCount())
+	}
+}
+
 func TestDeadlineAfterSendIsUncertainForInputOnly(t *testing.T) {
 	m, p := testManager(t, Record{Address: "192.0.2.5"})
 	// The link first: a call's 100 ms below is for its answer, not for bringing a link up, which under a full parallel

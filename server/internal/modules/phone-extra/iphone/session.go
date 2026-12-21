@@ -783,8 +783,14 @@ func (s *session) call(ctx context.Context, op string, args json.RawMessage) (js
 			continue
 		}
 		lost := errors.Is(err, errLinkLost) || Code(err) == bridgeDisconnected
+		if Code(err) == bridgeDisconnected {
+			c.link.Close()
+		}
 		switch {
 		case readOnly && lost && retries < readOnlyRetry:
+			if !waitDown(ctx, c) {
+				return nil, &Error{Code: bridgeDisconnected, Message: "the link to the phone dropped"}
+			}
 			retries++
 			continue
 		case readOnly && errors.Is(err, errLinkLost):
@@ -808,6 +814,9 @@ func (s *session) call(ctx context.Context, op string, args json.RawMessage) (js
 func (s *session) refreshInfo(ctx context.Context, c *conn) {
 	info, err := s.roundTrip(ctx, c, "device_info", nil)
 	if err != nil {
+		if Code(err) == bridgeDisconnected {
+			c.link.Close()
+		}
 		return
 	}
 	s.mu.Lock()
