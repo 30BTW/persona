@@ -112,6 +112,52 @@ class UIPlacementPresetPlanTest {
         )
     }
 
+    /**
+     * Isolated preset state where every Android-applicable leaf already matches except the global background-activity
+     * entry, whose accepted layout binding is a legacy web-only binding ([bgVisibility] is its projected value). The
+     * current recommendation binding still hosts Android, so the leaf is applicable and must be adopted.
+     */
+    private fun legacyWebOnlyGlobalSnapshot(bgVisibility: UIPlacementVisibility): UIPlacementSnapshot {
+        val recommendationBaseline = listOf(
+            persona.core.contracts.generated.UIPlacementBucket(
+                global, headerRegion, limit = 2,
+                entries = listOf(
+                    entry(filesId, UIPlacementVisibility.More),
+                    entry(newChatId, UIPlacementVisibility.More),
+                ),
+            ),
+            persona.core.contracts.generated.UIPlacementBucket(
+                global, chromeRegion,
+                entries = listOf(entry(relationBarId, UIPlacementVisibility.Pinned, hosts = listOf("web"))),
+            ),
+            persona.core.contracts.generated.UIPlacementBucket(
+                global, processRegion,
+                entries = listOf(entry(bgActivityId, UIPlacementVisibility.Hidden, hosts = listOf("web", "android"))),
+            ),
+            persona.core.contracts.generated.UIPlacementBucket(global, convListRegion, limit = 3),
+        )
+        val layoutBaseline = listOf(
+            persona.core.contracts.generated.UIPlacementBucket(
+                global, headerRegion, limit = 2,
+                entries = listOf(
+                    entry(filesId, UIPlacementVisibility.More),
+                    entry(newChatId, UIPlacementVisibility.More),
+                ),
+            ),
+            persona.core.contracts.generated.UIPlacementBucket(
+                global, processRegion,
+                entries = listOf(entry(bgActivityId, bgVisibility, hosts = listOf("web"))),
+            ),
+            persona.core.contracts.generated.UIPlacementBucket(global, convListRegion, limit = 3),
+        )
+        return UIPlacementSnapshot(
+            layout = UIPlacementLayout(owner, UIPlacementRevision("rev-1"), baseline = layoutBaseline, overrides = emptyList()),
+            recommendation = UIPlacementRecommendation(
+                digest = "digest-1", baseline = recommendationBaseline, presets = listOf(compactFocusPreset),
+            ),
+        )
+    }
+
     @Test fun oldHubWithoutPresetsUnknownPresetOrNullSnapshotAreUnavailableWithoutOperations() {
         val oldHub = snapshot(presets = null)
         val oldPlan = planCompactFocusPreset(oldHub, androidCompact)
@@ -202,6 +248,56 @@ class UIPlacementPresetPlanTest {
         assertEquals(androidRegular, clear.target.scope)
         assertEquals(bgActivityId, clear.target.id)
         assertFalse(plan.isEmpty)
+    }
+
+    @Test fun legacyWebOnlyGlobalBindingAtTargetVisibilityStillAdoptsAndroidBinding() {
+        // Regression for the round-1 P2: a legacy global background-activity entry whose binding lists only web
+        // carries the hidden visibility, but Android has no adopted binding. The old GlobalScope host check treated
+        // the non-empty web-only hosts as adopted and early-returned, emitting no adoption at all.
+        val plan = planCompactFocusPreset(
+            legacyWebOnlyGlobalSnapshot(UIPlacementVisibility.Hidden),
+            androidCompact,
+        )
+        assertTrue(plan.available)
+        assertFalse(plan.isEmpty)
+
+        val bgChange = plan.changes.single { it.entryId == bgActivityId }
+        assertTrue(bgChange.requiresBindingAdoption)
+        assertEquals("hidden", bgChange.currentValue)
+        assertEquals("hidden", bgChange.targetValue)
+
+        val adopt = plan.operations.filterIsInstance<UIPlacementAdoptRecommendation>().single()
+        val confirmation = adopt.confirmed.single { it.target.id == bgActivityId }
+        assertEquals(global, confirmation.target.scope)
+        assertEquals(UIPlacementLeaf.Binding, confirmation.leaf)
+        // The legacy value is already hidden, so adoption is the only operation: no redundant visibility write.
+        assertTrue(plan.operations.none {
+            it is UIPlacementSetVisibility && it.target.id == bgActivityId
+        })
+    }
+
+    @Test fun legacyWebOnlyGlobalBindingWithPinnedVisibilityAdoptsAndWritesHidden() {
+        val plan = planCompactFocusPreset(
+            legacyWebOnlyGlobalSnapshot(UIPlacementVisibility.Pinned),
+            androidCompact,
+        )
+        assertTrue(plan.available)
+        assertFalse(plan.isEmpty)
+
+        val bgChange = plan.changes.single { it.entryId == bgActivityId }
+        assertTrue(bgChange.requiresBindingAdoption)
+        assertEquals("pinned", bgChange.currentValue)
+        assertEquals("hidden", bgChange.targetValue)
+
+        val adopt = plan.operations.filterIsInstance<UIPlacementAdoptRecommendation>().single()
+        assertTrue(adopt.confirmed.any {
+            it.target.id == bgActivityId && it.target.scope == global &&
+                it.leaf == UIPlacementLeaf.Binding
+        })
+        val write = plan.operations.filterIsInstance<UIPlacementSetVisibility>()
+            .single { it.target.id == bgActivityId }
+        assertEquals(global, write.target.scope)
+        assertEquals(UIPlacementVisibility.Hidden, write.visibility)
     }
 
     @Test fun alreadyMatchingLayoutPlansNoOperations() {

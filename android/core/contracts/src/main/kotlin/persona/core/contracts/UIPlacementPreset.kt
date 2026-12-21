@@ -161,18 +161,23 @@ fun planCompactFocusPreset(
             val entryId = presetEntry.id
             val globalSwitch = entryId in GlobalProductSwitchEntryIds
             val leafScope = if (globalSwitch) GlobalScope else targetScope
+            // Binding adoption is per host. The global switch's recommendation binding must actually host Android;
+            // matching a bare "global" scope only checks that the binding has any host, which would accept a
+            // legacy web-only global binding as already adopted on Android.
+            val hostScope = if (globalSwitch) targetScope else leafScope
             val leafLayers = presetScopeLayers(leafScope)
             val rec = recommendation(leafScope, regionId)
             if (!rec.defined) continue
             val recEntry = rec.entries[entryId]
             val recBinding = recEntry?.binding
-            if (recBinding == null || !hostsMatchScope(leafScope, recBinding.hosts)) continue
+            if (recBinding == null || !hostsMatchScope(hostScope, recBinding.hosts)) continue
             val allowedVisibilities = combinedEntryChoiceVisibilities(snapshot, regionId, leafLayers, entryId)
             if (allowedVisibilities != null && targetVisibility !in allowedVisibilities) continue
 
             if (globalSwitch) {
                 planGlobalSwitchLeaf(
                     snapshot = snapshot,
+                    targetScope = targetScope,
                     currentLayers = targetLayers,
                     regionId = regionId,
                     entryId = entryId,
@@ -246,6 +251,7 @@ fun planCompactFocusPreset(
  */
 private fun planGlobalSwitchLeaf(
     snapshot: UIPlacementSnapshot,
+    targetScope: UIPlacementScope,
     currentLayers: List<UIPlacementScope>,
     regionId: UIPlacementRegionID,
     entryId: UIPlacementID,
@@ -255,16 +261,22 @@ private fun planGlobalSwitchLeaf(
     leafOps: MutableList<UIPlacementOp>,
 ) {
     val globalBucket = mergeLayoutBuckets(snapshot, listOf(GlobalScope), regionId)
-    val globalEntry = globalBucket.entries[entryId]?.takeIf {
-        it.binding != null && hostsMatchScope(GlobalScope, it.binding.hosts)
+    // A global bucket has no host prefix, so its raw entry visibility projects to every host; but binding
+    // adoption is host-specific. A legacy global binding that lists only web therefore still carries the
+    // effective value while not counting as an adopted Android binding.
+    val rawGlobalEntry = globalBucket.entries[entryId]
+    val globalEntry = rawGlobalEntry?.takeIf {
+        it.binding != null && hostsMatchScope(targetScope, it.binding.hosts)
     }
-    val globalVisibility = globalEntry?.visibility?.takeIf { it in UIPlacementVisibility.ALL }
+    val globalVisibility = rawGlobalEntry?.visibility?.takeIf { it in UIPlacementVisibility.ALL }
     val shadows = legacyNarrowVisibilityTargets(snapshot, regionId, entryId)
 
     val globalDiffers = globalVisibility != targetVisibility
-    if (!globalDiffers && shadows.isEmpty()) return
-
     val needsAdoption = globalEntry == null
+    // A missing Android binding must still produce the adoption even when the legacy visibility already matches
+    // and there are no shadows; skipping here would silently leave Android without its own binding adoption.
+    if (!needsAdoption && !globalDiffers && shadows.isEmpty()) return
+
     if (needsAdoption) {
         adoptionConfirmations += UIPlacementConfirmation(
             target = UIPlacementTarget(scope = GlobalScope, regionId = regionId, id = entryId),

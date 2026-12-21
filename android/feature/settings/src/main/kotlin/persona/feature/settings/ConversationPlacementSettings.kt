@@ -278,6 +278,17 @@ fun CompactFocusPresetItem(editor: UIPlacementEditor) {
             onDismiss = { if (!saving) confirmOpen = false },
             title = stringResource(R.string.settings_layout_preset_compact_focus_confirm_title),
             text = stringResource(R.string.settings_layout_preset_compact_focus_confirm_body),
+            content = {
+                // The background-activity leaf is a product-wide switch, so disclose its cross-client reach and the
+                // legacy narrow-scope cleanup only when this batch actually carries a global change.
+                if (plan.globalChangeCount > 0) {
+                    Text(
+                        stringResource(R.string.settings_layout_preset_compact_focus_confirm_global),
+                        style = PersonaTheme.type.callout,
+                        color = PersonaTheme.palette.ink2,
+                    )
+                }
+            },
             confirm = stringResource(R.string.settings_layout_preset_compact_focus_apply) to {
                 val preview = editor.state.value.snapshot
                 if (preview != null && !plan.isEmpty && !saving) {

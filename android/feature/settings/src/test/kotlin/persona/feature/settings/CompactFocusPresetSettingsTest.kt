@@ -71,14 +71,18 @@ class CompactFocusPresetSettingsTest {
         ),
     )
 
-    private fun snapshot(withPreset: Boolean, withPresetUndo: Boolean = false): UIPlacementSnapshot {
+    private fun snapshot(
+        withPreset: Boolean,
+        withPresetUndo: Boolean = false,
+        bgVisibility: UIPlacementVisibility = UIPlacementVisibility.Pinned,
+    ): UIPlacementSnapshot {
         val baseline = listOf(
             UIPlacementBucket(
                 global, headerRegion, limit = 4,
                 entries = listOf(entry(filesId, UIPlacementVisibility.Pinned), entry(newChatId, UIPlacementVisibility.Pinned)),
             ),
             UIPlacementBucket(
-                global, processRegion, entries = listOf(entry(bgId, UIPlacementVisibility.Pinned)),
+                global, processRegion, entries = listOf(entry(bgId, bgVisibility)),
             ),
         )
         return UIPlacementSnapshot(
@@ -166,5 +170,33 @@ class CompactFocusPresetSettingsTest {
         val patch = patches.single()
         assertNull(patch.presetId)
         assertEquals("undo_grouped_adoption", patch.operations.single().op)
+    }
+
+    @Config(sdk = [35], qualifiers = "en-w360dp-h960dp-xhdpi")
+    @Test fun confirmationDisclosesSameSizeAndroidScopeAndGlobalReachWhenGlobalChange() {
+        val patches = mutableListOf<UIPlacementPatch>()
+        render(editorFor(snapshot(withPreset = true), patches))
+
+        rule.onNodeWithText("Compact Focus").performClick()
+        rule.onNodeWithText("Apply Compact Focus?").assertExists()
+
+        // The copy must not claim the change is local to this device; it reaches every Android device of the same
+        // layout size on the Hub.
+        rule.onNodeWithText("every Android device using this layout size", substring = true).assertExists()
+        // The background-activity leaf differs (pinned -> hidden), so the global cross-client disclosure is shown.
+        rule.onNodeWithText("Background Activity is a global switch", substring = true).assertExists()
+    }
+
+    @Config(sdk = [35], qualifiers = "en-w360dp-h960dp-xhdpi")
+    @Test fun confirmationKeepsSameSizeScopeButOmitsGlobalDisclosureWhenNoGlobalChange() {
+        val patches = mutableListOf<UIPlacementPatch>()
+        // The global switch already matches (hidden + adopted); only header leaves differ, so globalChangeCount == 0.
+        render(editorFor(snapshot(withPreset = true, bgVisibility = UIPlacementVisibility.Hidden), patches))
+
+        rule.onNodeWithText("Compact Focus").performClick()
+        rule.onNodeWithText("Apply Compact Focus?").assertExists()
+
+        rule.onNodeWithText("every Android device using this layout size", substring = true).assertExists()
+        rule.onNodeWithText("Background Activity is a global switch", substring = true).assertDoesNotExist()
     }
 }
