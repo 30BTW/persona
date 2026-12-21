@@ -295,7 +295,7 @@ func regexpContainsChapterAction(s string) bool {
 // Prepared lines contain redacted text, so any clip carrying the redaction
 // marker is forbidden as chapter evidence.
 func recordModelValidateIntegratedChapters(w []recordChapterWire, ids map[string]bool, secrets []string, source []recordModelPrepared) ([]recordChapter, error) {
-	if len(source) == 0 || len(source) != len(ids) {
+	if len(source) == 0 || len(ids) == 0 {
 		return nil, errRecordModelOutput
 	}
 	original := make([]digestLine, len(source))

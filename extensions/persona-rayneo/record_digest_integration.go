@@ -1458,6 +1458,16 @@ func recordDigestHistoricalFallback(lines []digestLine) (recordDigest, bool) {
 	}, true
 }
 
+func recordDigestFallbackEligibleError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, errRecordModelCredential) || errors.Is(err, errRecordModelInput) {
+		return false
+	}
+	return errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, errRecordModelCall) ||
+		errors.Is(err, errRecordModelBudget) ||
+		errors.Is(err, errRecordModelOutput)
+}
+
 func recordDigestLocalClip(text string, limit int) string {
 	text = strings.TrimSpace(text)
 	r := []rune(text)
@@ -2226,21 +2236,38 @@ func (s *importer) recordDigestRunScoped(ctx context.Context, modelHub hub, poll
 	}
 	guardedCtx := recordDigestGuardContext{Context: runCtx, check: guard}
 	digest, aerr := analyzeRecord(guardedCtx, inspection.ModelLines, newRecordDigestCall(modelHub))
+	fallbackUsed := false
 	if aerr != nil {
 		rt.commitMu.Lock()
 		rt.Lock()
 		current := rt.store == store && rt.generation == gen && rt.enabled.Load() && !rt.fault && store.Active()
 		rt.Unlock()
-		if current {
-			_ = store.Fail(claim)
+		if current && claim.Attempt >= store.cfg.MaxAttempts && recordDigestFallbackEligibleError(aerr) && len(inspection.Safe) > 0 {
+			fallback, ok := recordDigestHistoricalFallback(inspection.Safe)
+			if ok {
+				fallback, ok = recordDigestSanitizeDigest(fallback, inspection)
+				if ok {
+					digest = fallback
+					fallbackUsed = true
+				}
+			}
+		}
+		if !fallbackUsed {
+			if current {
+				_ = store.Fail(claim)
+			}
+			rt.commitMu.Unlock()
+			if !current {
+				return false, "本次摘要已取消或失效，未展示。"
+			}
+			return false, "本次未能生成摘要，原文已保留；稍后按有界退避重试。"
 		}
 		rt.commitMu.Unlock()
-		if !current {
-			return false, "本次摘要已取消或失效，未展示。"
-		}
-		return false, "本次未能生成摘要，原文已保留；稍后按有界退避重试。"
 	}
-	digest, sanitized := recordDigestSanitizeDigest(digest, inspection)
+	sanitized := fallbackUsed
+	if !fallbackUsed {
+		digest, sanitized = recordDigestSanitizeDigest(digest, inspection)
+	}
 	if !sanitized {
 		rt.commitMu.Lock()
 		rt.Lock()
@@ -2282,6 +2309,9 @@ func (s *importer) recordDigestRunScoped(ctx context.Context, modelHub hub, poll
 		if hc, ok := s.host.(interface{ ConnectorChanged(string, string) error }); ok {
 			_ = hc.ConnectorChanged("rayneo", "inbox")
 		}
+	}
+	if fallbackUsed {
+		return true, "模型重试耗尽，已生成本地分段摘要。"
 	}
 	return true, "已生成一份记录摘要。"
 }

@@ -76,7 +76,7 @@ var (
 	errRecordModelCredential = errors.New("record digest: credential context cannot be safely redacted")
 )
 
-const recordModelOutputRules = `只输出一个 JSON 对象，不要 Markdown 代码围栏、注释或额外说明。字段固定为小写英文键：title、summary、topics、decisions、followups；在需要生成记录级章节时可额外输出 chapters，禁止任何其他字段。
+const recordModelOutputRules = `只输出一个 JSON 对象，不要 Markdown 代码围栏、注释或额外说明。字段固定为小写英文键：title、summary、topics、decisions、followups；chapters 仅可用于整份记录的单次调用（mode=record）或最终汇总（mode=synthesis），中间分块（mode=chunk）禁止输出 chapters，禁止任何其他字段。
 - title：字符串，中性简短中文标题，不超过 30 字。
 - summary：对象 {"text":"中文摘要","evidence":["片段ID",...]}，概括整份记录。
 - topics：主题数组；decisions：明确决定数组；followups：待跟进事项数组。每项都是 {"text":"中文事实","evidence":["片段ID",...]}。
@@ -95,7 +95,7 @@ const recordModelSynthesisInstructions = recordModelInstructions + `
 
 func recordModelChunkInstructions(index, total int) string {
 	return recordModelInstructions + fmt.Sprintf(`
-当前输入是整份记录按原始顺序切分的第 %d/%d 段（共 %d 段，无截断、无跳过）。只整理本段，输出同样的 JSON 结构；evidence 只能引用输入中真实出现的片段 ID。后面分段可能包含对前面内容的更正，后续合并时会覆盖早先说法。`, index, total, total)
+当前输入是整份记录按原始顺序切分的第 %d/%d 段（共 %d 段，无截断、无跳过，mode=chunk）。只整理本段，只输出 title、summary、topics、decisions、followups 五类字段，严禁输出 chapters；evidence 只能引用输入中真实出现的片段 ID。后面分段可能包含对前面内容的更正，后续合并时会覆盖早先说法。`, index, total, total)
 }
 
 type recordModelWireFact struct {
@@ -265,11 +265,6 @@ func recordModelEvidenceUnion(partials []recordModelWireDigest) map[string]bool 
 		for _, f := range part.Followups {
 			addFact(f)
 		}
-		for _, chapter := range part.Chapters {
-			for _, id := range chapter.Evidence {
-				allowed[id] = true
-			}
-		}
 	}
 	return allowed
 }
@@ -279,6 +274,9 @@ func recordModelEvidenceUnion(partials []recordModelWireDigest) map[string]bool 
 // generic failure, and the context cancellation/deadline categories so callers
 // can still distinguish shutdown/timeout from a malformed model answer.
 func recordModelCallError(ctx context.Context, err error) error {
+	if errors.Is(err, errRecordModelCredential) {
+		return fmt.Errorf("record digest: %w", errRecordModelCredential)
+	}
 	if errors.Is(err, context.Canceled) {
 		return fmt.Errorf("record digest: %w", context.Canceled)
 	}
@@ -1060,13 +1058,23 @@ func recordModelValidateWireDigest(w recordModelWireDigest, ids map[string]bool,
 	digest := recordDigest{Title: title, Summary: summary, Topics: topics, Decisions: decisions, Followups: followups}
 	if len(w.Chapters) > 0 {
 		if !final {
-			return recordDigest{}, errRecordModelOutput
+			// Intermediate chunks do not retain chapters. Still inspect their
+			// title and summary before dropping them so a model cannot bypass
+			// credential checks through this ignored field.
+			for _, chapter := range w.Chapters {
+				if recordModelHasCredential(chapter.Title, secrets) || recordModelHasCredential(chapter.Summary, secrets) {
+					return recordDigest{}, errRecordModelOutput
+				}
+			}
+			w.Chapters = nil
 		}
-		chapters, err := recordModelValidateIntegratedChapters(w.Chapters, ids, secrets, source)
-		if err != nil {
-			return recordDigest{}, err
+		if final {
+			chapters, err := recordModelValidateIntegratedChapters(w.Chapters, ids, secrets, source)
+			if err != nil {
+				return recordDigest{}, err
+			}
+			digest.Chapters = chapters
 		}
-		digest.Chapters = chapters
 	}
 	if encoded, err := json.Marshal(digest); err != nil || len(encoded) > recordModelMaxDigestBytes {
 		return recordDigest{}, errRecordModelOutput

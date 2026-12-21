@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 type rmTestFact struct {
@@ -768,6 +769,67 @@ func TestAnalyzeRecordChunkEvidenceMustStayInChunk(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "clip-3") {
 		t.Fatal("chunk provenance error leaked evidence ID")
+	}
+}
+
+func TestRecordModelChapterPromptScopeAndChunkFallback(t *testing.T) {
+	if !strings.Contains(recordModelInstructions, "mode=record") || !strings.Contains(recordModelInstructions, "chapters") {
+		t.Fatal("single-record instructions do not describe the optional chapters field")
+	}
+	if !strings.Contains(recordModelSynthesisInstructions, "mode=synthesis") || !strings.Contains(recordModelSynthesisInstructions, "chapters") {
+		t.Fatal("synthesis instructions do not allow chapters")
+	}
+	chunkPrompt := recordModelChunkInstructions(1, 2)
+	if !strings.Contains(chunkPrompt, "mode=chunk") || !strings.Contains(chunkPrompt, "严禁输出 chapters") {
+		t.Fatalf("chunk instructions do not prohibit chapters: %q", chunkPrompt)
+	}
+
+	lines := integratedV2Lines(time.UnixMilli(1700000000000), recordModelMaxLinesPerChunk+1)
+	chunkHeads := make([]string, 0, 3)
+	var calls int
+	got, err := analyzeRecord(context.Background(), lines, func(_ context.Context, prompt string) (string, error) {
+		calls++
+		_, _, payload := rmTestSplitPrompt(t, prompt)
+		switch payload.Mode {
+		case "chunk":
+			chunkLines := rmTestLines(t, payload)
+			chunkHeads = append(chunkHeads, chunkLines[0].ID)
+			return fmt.Sprintf(`{"title":"分段","summary":{"text":"分段摘要。","evidence":[%q]},"chapters":[{"title":"分段章节","summary":"合法的中间章节提示。","start_id":%q,"end_id":%q,"evidence":[%q]}]}`,
+				chunkLines[0].ID, chunkLines[0].ID, chunkLines[len(chunkLines)-1].ID, chunkLines[0].ID), nil
+		case "synthesis":
+			if len(chunkHeads) == 0 {
+				t.Fatal("no intermediate evidence heads")
+			}
+			response := map[string]any{
+				"title":    "整份记录总览",
+				"summary":  map[string]any{"text": "记录项目立项、测试计划、发布包和收尾验收。", "evidence": chunkHeads},
+				"chapters": []map[string]any{{"title": "整份记录", "start_id": lines[0].ID, "end_id": lines[len(lines)-1].ID, "summary": "记录项目立项、测试计划、发布包和收尾验收。", "evidence": chunkHeads}},
+			}
+			raw, marshalErr := json.Marshal(response)
+			return string(raw), marshalErr
+		default:
+			t.Fatalf("unexpected mode %q", payload.Mode)
+			return "", nil
+		}
+	})
+	if err != nil || calls < 3 || len(got.Chapters) != 1 {
+		t.Fatalf("chunk chapters were not safely ignored before synthesis: calls=%d chapters=%d err=%v", calls, len(got.Chapters), err)
+	}
+}
+
+func TestRecordModelIntermediateChapterCredentialFailsClosed(t *testing.T) {
+	ids := map[string]bool{"clip-a": true}
+	base := recordModelWireDigest{
+		Title:    "分段",
+		Summary:  recordModelWireFact{Text: "合法摘要", Evidence: []string{"clip-a"}},
+		Chapters: []recordChapterWire{{Title: "章节", Summary: "包含 secret-value", Evidence: []string{"clip-a"}}},
+	}
+	if _, err := recordModelValidateWireDigest(base, ids, []string{"secret-value"}, []recordModelPrepared{{id: "clip-a", text: "记录"}}, false); !errors.Is(err, errRecordModelOutput) {
+		t.Fatalf("intermediate chapter credential was accepted: %v", err)
+	}
+	base.Chapters[0].Summary = "合法章节摘要"
+	if _, err := recordModelValidateWireDigest(base, ids, []string{"secret-value"}, []recordModelPrepared{{id: "clip-a", text: "记录"}}, false); err != nil {
+		t.Fatalf("legal intermediate chapter should be discarded safely: %v", err)
 	}
 }
 

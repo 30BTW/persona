@@ -894,6 +894,77 @@ func TestRecordDigestIntegrationModelFailureRecoveryAndTrialIsolation(t *testing
 	_ = smallID
 }
 
+func TestRecordDigestIntegrationHistoricalFallbackAfterFinalModelFailure(t *testing.T) {
+	s, hub, clock := rdDigestEnv(t)
+	at := clock.now().Add(-20 * time.Minute)
+	rdActivate(t, s)
+	clock.add(time.Second)
+	_, clips := rdNewRecord(t, s, "historical-fallback", []string{
+		"讨论项目立项和范围。",
+		"记录测试计划与离线回归。",
+		"安排发布包和校验文件。",
+		"记录收尾验收和章节顺序。",
+	}, at)
+	rdObserve(t, s)
+	clock.add(16 * time.Minute)
+	hub.reply = func(int, wire.ModelCompleteParams) (string, error) {
+		return "", errors.New("synthetic final model timeout")
+	}
+	for attempt := 1; attempt <= 3; attempt++ {
+		res := rdRunAction(t, s)
+		if attempt < 3 {
+			if !strings.Contains(res.Toast, "未能生成摘要") || len(s.digest.store.EligibleResults()) != 0 {
+				t.Fatalf("attempt %d did not remain fail-closed: toast=%q results=%d", attempt, res.Toast, len(s.digest.store.EligibleResults()))
+			}
+			clock.add(2 * time.Minute)
+			continue
+		}
+		if !strings.Contains(res.Toast, "本地分段摘要") {
+			t.Fatalf("final attempt did not use local fallback: %q", res.Toast)
+		}
+	}
+	if hub.callCount() != 3 {
+		t.Fatalf("model calls=%d want 3 bounded attempts", hub.callCount())
+	}
+	results := s.digest.store.EligibleResults()
+	if len(results) != 1 {
+		t.Fatalf("fallback result count=%d want 1", len(results))
+	}
+	d := results[0].Digest
+	if d.Title == "" || d.Summary.Text == "" || len(d.Chapters) == 0 || len(d.Decisions) != 0 || len(d.Followups) != 0 {
+		t.Fatalf("fallback digest shape is unsafe: %+v", d)
+	}
+	if len(d.Chapters[0].Evidence) == 0 || d.Chapters[0].StartID != clips[0].Key || d.Chapters[len(d.Chapters)-1].EndID != clips[len(clips)-1].Key {
+		t.Fatalf("fallback chapters do not cover the safe record: %+v", d.Chapters)
+	}
+	serialized, err := json.Marshal(d)
+	if err != nil || strings.Contains(string(serialized), "密码") || strings.Contains(string(serialized), "令牌") || strings.Contains(string(serialized), "synthetic") {
+		t.Fatalf("fallback digest contains unsafe content: %s", serialized)
+	}
+}
+
+func TestRecordDigestFallbackErrorCategoriesRemainFailClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "deadline", err: context.DeadlineExceeded, want: true},
+		{name: "model call", err: errRecordModelCall, want: true},
+		{name: "budget", err: errRecordModelBudget, want: true},
+		{name: "output", err: errRecordModelOutput, want: true},
+		{name: "canceled", err: context.Canceled, want: false},
+		{name: "credential", err: errRecordModelCredential, want: false},
+		{name: "input", err: errRecordModelInput, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := recordDigestFallbackEligibleError(tc.err); got != tc.want {
+				t.Fatalf("eligible=%v want %v for %v", got, tc.want, tc.err)
+			}
+		})
+	}
+}
+
 func TestRecordDigestIntegrationInboxStabilityMonotonicAndDuplicateSuppression(t *testing.T) {
 	s, hub, clock := rdDigestEnv(t)
 	at := clock.now().Add(-30 * time.Minute)
@@ -1189,7 +1260,7 @@ func TestRecordDigestIntegrationManifestDisclosureAndGates(t *testing.T) {
 		t.Fatalf("version=%q", meta.Version)
 	}
 	// The configuration schema stays exactly the original 16 keys: rollback to
-	// 0.7.36 must remain usable with the same saved config (unknown keys would
+	// 0.7.37 must remain usable with the same saved config (unknown keys would
 	// be rejected by the older binary).
 	if len(meta.Configuration.Properties) != 16 {
 		t.Fatalf("configuration keys=%d want 16", len(meta.Configuration.Properties))
