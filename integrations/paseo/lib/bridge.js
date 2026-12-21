@@ -1778,10 +1778,19 @@ export function createPaseoBridge(deps = {}, options = {}) {
     const res = page(t.tl.items, params, { history: t.history, toSeq: t.tl.toSeq })
     const w = watches.get(params.session_id)
     if (w && !w.transcript && params.after_seq !== undefined && typeof res.to_seq === 'number') {
-      // The SDK catching a watch up: live pushes go on from here.
-      w.last = Math.max(w.last, res.to_seq)
-      w.safe = Math.min(w.safe ?? Infinity, t.tl.safeSeq, w.last)
-      w.epoch = t.epoch
+      // The SDK catching a watch up: live pushes go on from here. When the timeline crossed into a new epoch
+      // (a rewind), reset the watch cursor to the new epoch instead of keeping the pre-rewind high-water mark,
+      // and notify active watchers of the history replacement (the SDK deduplicates this during watch catch-up).
+      if (w.epoch !== undefined && w.epoch !== t.epoch) {
+        w.last = res.to_seq
+        w.safe = Math.min(t.tl.safeSeq, w.last)
+        w.epoch = t.epoch
+        rt.append(params.session_id, { items: [], toSeq: res.to_seq, history: t.history })
+      } else {
+        w.last = Math.max(w.last, res.to_seq)
+        w.safe = Math.min(w.safe ?? Infinity, t.tl.safeSeq, w.last)
+        w.epoch = t.epoch
+      }
     }
     return res
   }
