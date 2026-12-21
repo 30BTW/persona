@@ -701,6 +701,81 @@ test('MeetingTapes supports 1x/1.5x/2x/4x speeds, 4x mute, scrubbing, remote dis
   }
 });
 
+test('MeetingTapes blocks remote listing path traversal, guards rolling-erase NaN/accounting, and clamps advanceTapePosition', () => {
+  // 1. Remote directory listing must reject path separators, NUL bytes, and traversal names.
+  const listed = parseRemoteTapeListing({
+    path: '~/.persona/meeting-tapes',
+    entries: [
+      { name: 'valid-tape', dir: true, mtime: '2026-11-27T09:00:00Z' },
+      { name: 'foo/../../etc', dir: true, mtime: '2026-11-27T10:00:00Z' },
+      { name: 'nested/sub', dir: true, mtime: '2026-11-27T10:00:00Z' },
+      { name: 'win\\sub', dir: true, mtime: '2026-11-27T10:00:00Z' },
+      { name: 'nul\0dir', dir: true, mtime: '2026-11-27T10:00:00Z' },
+      { name: '..', dir: true, mtime: '2026-11-27T10:00:00Z' }
+    ]
+  }, 'm1', 'My Mac');
+  assert.deepEqual(listed.map((e) => e.name), ['valid-tape']);
+
+  // 2. Rolling erase must not wipe the buffer on non-finite nowMs/eraseWindowMs, must account full dropped duration, and must preserve lastErasedAtMs on no-op.
+  const now = Date.UTC(2026, 10, 27, 12, 0, 0);
+  const prevErasedAt = now - 60000;
+  const baseState = {
+    enabled: true,
+    startedAtMs: now - 30 * 60000,
+    windowMs: ROLLING_WINDOW_MS,
+    segments: [
+      { id: 'old-keep', index: 1, startedAtMs: now - 25 * 60000, endedAtMs: now - 20 * 60000, audioBytes: 300000, text: 'keep', kept: false, filePath: '/rec/keep.pcm' }
+    ],
+    erasedCount: 1,
+    lastErasedAtMs: prevErasedAt
+  };
+
+  const nanNow = eraseTrailingRollingWindow(baseState, Number.NaN, ROLLING_ERASE_MS);
+  assert.equal(nanNow.state.segments.length, 1);
+  assert.equal(nanNow.removedSegments.length, 0);
+  assert.equal(nanNow.trimmedBytes, 0);
+  assert.equal(nanNow.erasedDurationSec, 0);
+  assert.equal(nanNow.state.lastErasedAtMs, prevErasedAt);
+
+  const nanWindow = eraseTrailingRollingWindow(baseState, now, Number.NaN);
+  assert.equal(nanWindow.state.segments.length, 1);
+  assert.equal(nanWindow.removedSegments.length, 0);
+  assert.equal(nanWindow.trimmedBytes, 0);
+  assert.equal(nanWindow.state.lastErasedAtMs, prevErasedAt);
+
+  const infWindow = eraseTrailingRollingWindow(baseState, now, Number.POSITIVE_INFINITY);
+  assert.equal(infWindow.state.segments.length, 1);
+  assert.equal(infWindow.removedSegments.length, 0);
+  assert.equal(infWindow.state.lastErasedAtMs, prevErasedAt);
+
+  // Straddling segment dropped entirely (keptBytes=0, keptSpan=900ms < 1000ms) must count full 2000ms dropped duration (2s), not just 1100ms (1s).
+  const cutoff = now - ROLLING_ERASE_MS;
+  const dropState = {
+    enabled: true,
+    startedAtMs: cutoff - 900,
+    windowMs: ROLLING_WINDOW_MS,
+    segments: [
+      { id: 'tiny-straddle', index: 1, startedAtMs: cutoff - 900, endedAtMs: cutoff + 1100, audioBytes: 2, text: 'short', kept: false, filePath: '/rec/short.pcm' }
+    ],
+    erasedCount: 0,
+    lastErasedAtMs: 0
+  };
+  const dropped = eraseTrailingRollingWindow(dropState, now, ROLLING_ERASE_MS);
+  assert.equal(dropped.removedSegments.length, 1);
+  assert.equal(dropped.state.segments.length, 0);
+  assert.equal(dropped.trimmedBytes, 2);
+  assert.equal(dropped.erasedDurationSec, 2);
+
+  // 3. advanceTapePosition must clamp non-finite currentSec / deltaSec instead of propagating NaN.
+  const sample = createBundledSampleMeetingTape();
+  const nanCurrent = advanceTapePosition(sample, Number.NaN, 5, 1);
+  assert.equal(nanCurrent.position, 5);
+  assert.equal(nanCurrent.ended, false);
+  const nanDelta = advanceTapePosition(sample, 10, Number.NaN, 1);
+  assert.equal(nanDelta.position, 10);
+  assert.equal(nanDelta.ended, false);
+});
+
 // ============================================================================
 // 7. DemoRepository end-to-end Wave 29D routes
 // ============================================================================
