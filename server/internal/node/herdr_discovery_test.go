@@ -553,7 +553,7 @@ func TestHerdrActiveClaudeRetainedWhenAgentFlaps(t *testing.T) {
 	check("unknown", proto.StatusWorking, "w1:p1", report(sidA, proto.StatusUnknown))
 	check("offline", proto.StatusWorking, "w1:p1", report(sidA, proto.StatusOffline))
 	s := check("stale binding", proto.StatusWorking, "", report(sidB, proto.StatusUnknown))
-	if s.SourceKind != proto.SourceClaudeTerminal || !strings.Contains(s.ReadOnlyReason, "terminal pane") ||
+	if s.SourceKind != proto.SourceClaudeTerminal || s.ReadOnlyReason != proto.ReadOnlyClaudeUnbound ||
 		s.Capabilities == nil || !s.Capabilities.Read || s.Capabilities.Send || s.Capabilities.Terminal || n.isOutsideListed(sidA) {
 		t.Fatalf("unconfirmed pane must remain read-only: %+v", s.Capabilities)
 	}

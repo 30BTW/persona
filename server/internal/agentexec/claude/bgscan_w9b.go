@@ -533,7 +533,7 @@ func (f *BgFlow) SessionsIn(procs []BgProc, rows []proto.Session, seen map[strin
 		if source == "" {
 			// An empty source denotes a writable legacy terminal to consumers.
 			s.SourceKind = proto.SourceClaudeTerminal
-			s.ReadOnlyReason = "This session is read-only until Persona can confirm its terminal pane."
+			s.ReadOnlyReason = proto.ReadOnlyClaudeUnbound
 			s.Capabilities = &proto.SessionCapabilities{Read: true, Modes: proto.CanModes(false), QueueEdit: proto.Bool(false), QueueSendNow: proto.Bool(false)}
 			f.h.DecorateIn(&s)
 			out = append(out, s)
