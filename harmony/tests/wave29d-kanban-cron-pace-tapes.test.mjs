@@ -398,6 +398,59 @@ test('TodoKanban builds Status (read-only) and Directions (movable) boards with 
   assert.equal(releaseCol.doneCount, 1);
 });
 
+test('TodoKanban enforces allowedTodoIds in local fallback, merges aliased status groups, and avoids surrogate splits in notes', () => {
+  const visibleOrder = TODO_BOARD_SECTION_KEYS.slice(0, 8);
+  const emojiNote = 'a'.repeat(94) + '🚀tail\r\nsecond line';
+  const lookups = [
+    { id: 't1', title: 'Work open', notes: emojiNote, done: false, statusKey: 'in_progress', directionId: 'dir_a', directionName: 'Dir A', partOf: '', priority: '', dueLabel: '', updatedAt: '', hasPendingDecision: false },
+    { id: 't2', title: 'Personal open', notes: 'private note', done: false, statusKey: 'todo', directionId: 'dir_b', directionName: 'Dir B', partOf: '', priority: '', dueLabel: '', updatedAt: '', hasPendingDecision: false },
+    { id: 't3', title: 'Personal done', notes: '', done: true, statusKey: 'done', directionId: 'dir_b', directionName: 'Dir B', partOf: '', priority: '', dueLabel: '', updatedAt: '', hasPendingDecision: false }
+  ];
+
+  // 1. Local fallback (rawBoard = null) must honor allowedTodoIds scope filter
+  const fallbackScoped = buildKanbanBoardData(
+    null,
+    visibleOrder,
+    lookups,
+    new Map([['dir_a', 'Dir A'], ['dir_b', 'Dir B']]),
+    {},
+    'Unassigned',
+    (k) => kanbanStatusLabelKey(k),
+    new Set(['t1'])
+  );
+  assert.equal(fallbackScoped.fromServerBoard, false);
+  assert.equal(fallbackScoped.counts.openTotal, 1);
+  assert.equal(fallbackScoped.counts.done, 0);
+  const dirBCol = fallbackScoped.directionColumns.find((c) => c.directionId === 'dir_b');
+  assert.equal(dirBCol.cards.length, 0);
+  assert.equal(dirBCol.doneCount, 0);
+  const inProgCard = fallbackScoped.statusColumns.find((c) => c.key === 'in_progress').cards[0];
+  assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(inProgCard.notesPreview), false);
+  assert.equal(inProgCard.notesPreview.includes('\r'), false);
+
+  // 2. Aliased server status_groups normalizing to the same column must merge instead of overwriting
+  const aliasedBoard = {
+    status_groups: [
+      { key: 'working', total_count: 1, visible_count: 1, entries: [{ todo_id: 't1' }] },
+      { key: 'in_progress', total_count: 1, visible_count: 1, entries: [{ todo_id: 't2' }] }
+    ],
+    direction_groups: []
+  };
+  const merged = buildKanbanBoardData(
+    aliasedBoard,
+    visibleOrder,
+    lookups,
+    new Map(),
+    {},
+    'Unassigned',
+    (k) => kanbanStatusLabelKey(k)
+  );
+  const inProgCol = merged.statusColumns.find((c) => c.key === 'in_progress');
+  assert.deepEqual(inProgCol.cards.map((c) => c.id), ['t1', 't2']);
+  assert.equal(inProgCol.totalCount, 2);
+  assert.equal(inProgCol.visibleCount, 2);
+});
+
 // ============================================================================
 // 3. Domain Spaces Home Composer & Auto-Resume
 // ============================================================================
