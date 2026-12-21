@@ -287,6 +287,37 @@ test('DragDropPayload blocks double-encoded traversal, decoded control bytes, us
   assert.equal(mergedAppend, 'hi\n');
 });
 
+test('DragDropPayload accepts encoded literal percents and blocks uncanonicalized protected file:// paths', () => {
+  // Valid filenames containing percent-encoded literal % (%25) must stay accepted
+  for (const goodUri of [
+    'file:///data/report%25.pdf',
+    'file:///data/100%25_done.png',
+    'file:///data/save-10%25aa.pdf'
+  ]) {
+    assert.equal(isSafeDropUri(goodUri), true, `expected valid percent-encoded URI to pass: ${goodUri}`);
+  }
+  assert.equal(isSafeCodeFilePath('/repo/report%25.md'), true);
+
+  // Malformed raw percent escapes, nested traversal, and nested control bytes must still be rejected
+  for (const badUri of [
+    'file:///data/report%.pdf',
+    'file:///data/%ZZ.pdf',
+    'file:///data/%252e%252e/secret',
+    'file:///data/%252e%252e/%25ff',
+    'file:///data/%2500.png',
+    'file:///data/%2500%25ff.png',
+    // Uncanonicalized protected system paths (duplicate slashes / dot segments)
+    'file:///data//local/tmp/x',
+    'file:///data/./local/tmp/x',
+    'file:///./etc/passwd',
+    'file:///data/./system/users/0',
+    'file:///data//system/x',
+    'file://localhost/./etc/hosts'
+  ]) {
+    assert.equal(isSafeDropUri(badUri), false, `expected rejected URI: ${badUri}`);
+  }
+});
+
 test('HealthKitBridge normalizes summaries, water/protein/workout payloads, and localization keys', () => {
   const summary = buildHealthKitDailySummary({
     date: '2026-12-01',

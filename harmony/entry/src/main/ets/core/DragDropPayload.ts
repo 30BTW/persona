@@ -78,25 +78,48 @@ function hasDotDotSegment(value: string): boolean {
   return false;
 }
 
+function decodeNextPercentLayer(value: string): string {
+  return value.replace(/(?:%[0-9a-fA-F]{2})+/g, (seq: string): string => {
+    try {
+      return decodeURIComponent(seq);
+    } catch (_) {
+      return seq.replace(/%[0-7][0-9a-fA-F]/g, (asciiHex: string): string => {
+        return String.fromCharCode(parseInt(asciiHex.slice(1), 16));
+      });
+    }
+  });
+}
+
 function decodeUriLayers(candidate: string): string | undefined {
   let current = candidate;
   for (let pass = 0; pass < 4; pass++) {
     if (hasControlChars(current) || hasDotDotSegment(current)) return undefined;
     let next = current;
-    try {
-      next = decodeURIComponent(current);
-    } catch (_) {
-      return undefined;
+    if (pass === 0) {
+      try {
+        next = decodeURIComponent(current);
+      } catch (_) {
+        return undefined;
+      }
+    } else {
+      next = decodeNextPercentLayer(current);
     }
     if (next === current) return current;
     current = next;
   }
   if (hasControlChars(current) || hasDotDotSegment(current)) return undefined;
-  try {
-    return decodeURIComponent(current) === current ? current : undefined;
-  } catch (_) {
-    return undefined;
+  return decodeNextPercentLayer(current) === current ? current : undefined;
+}
+
+function canonicalizeFileUriPath(rawPath: string): string {
+  const segments = rawPath.split('/');
+  const kept: string[] = [];
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (!seg || seg === '.') continue;
+    kept.push(seg);
   }
+  return '/' + kept.join('/');
 }
 
 function hasTraversalSegment(candidate: string): boolean {
@@ -141,8 +164,11 @@ export function isSafeDropUri(rawUri: string | undefined | null): boolean {
   if (extractAuthorityPart(decodedRemainder).includes('@')) return false;
   if (matchedScheme === 'file://') {
     const slashIdx = decodedRemainder.indexOf('/');
-    const pathPart = slashIdx >= 0 ? decodedRemainder.slice(slashIdx).split(/[?#]/)[0] : '';
-    if (pathPart && ROOT_FORBIDDEN_SYSTEM_PATH_RE.test(pathPart)) return false;
+    const rawPathPart = slashIdx >= 0 ? decodedRemainder.slice(slashIdx).split(/[?#]/)[0] : '';
+    if (rawPathPart) {
+      const canonicalPath = canonicalizeFileUriPath(rawPathPart);
+      if (ROOT_FORBIDDEN_SYSTEM_PATH_RE.test(canonicalPath)) return false;
+    }
   }
   return true;
 }
