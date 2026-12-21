@@ -835,9 +835,10 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 		s.showInteractiveOwnerPermission(ix)
 		return true
 	}
-	// Interactive side-chat approvals stay immediately owner-answerable (#17771) without a reviewer or phone push
+	// Interactive side-chat approvals stay immediately owner-answerable (#17771) without a reviewer or phone push, also a
+	// conversation this manager started that no computer lists yet, whatever its folder (#20844)
 	if src == cardAgentPermission && ix.Kind == proto.IxPermission && !s.supervisorConversation(ctx, ix.SessionID) && !unattended {
-		if c, err := s.assistantConversation(ctx, ix.SessionID); err == nil && c.Assistant {
+		if c, err := s.assistantConversation(ctx, ix.SessionID); err == nil && c.Assistant || err != nil && s.startedAssistantOn(ctx, ix.MachineID, ix.SessionID) {
 			s.showInteractiveOwnerPermission(ix)
 			return true
 		}
