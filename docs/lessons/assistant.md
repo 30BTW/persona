@@ -193,6 +193,9 @@
   panicked dozens of unrelated tests. Read what the constructor needs where the manager starts (`main.go`, next to the
   real store) and pass it in through `Options` (`ModulesOff`, `docs/architecture/core-and-modules.md` "The switch").
 
+- Carry the capability alongside plan mode when replacing a worker (#36723). A bare plan mode requests read-only
+  execution. The same mode with an explicit workspace or full capability starts a plan that can proceed after approval.
+  Test both the node request and the saved capability. Checking only the initial mode misses a silent downgrade.
 - Check the final worker after a task handoff (#36579). The first start can carry the approved mode while a later
   role dispatch silently starts another worker with its own defaults and an old worktree. Test the final task binding,
   outgoing permission mode and directory together, including rework after a read-only review.

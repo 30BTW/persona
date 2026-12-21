@@ -47,6 +47,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
+	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -1359,7 +1360,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				return "", err
 			}
 			if confirmed != nil && string(a.TodoID) == targetTodo.ID && draftIn.Capability == "" && draftIn.LegacyPermissionMode == "" {
-				draftIn.LegacyPermissionMode = confirmed.Permission
+				draftIn.LegacyPermissionMode, draftIn.Capability = confirmed.replacementPermission()
 			}
 		}
 		callerCeiling, callerCeilingSource := s.callerCapabilityCeiling(ctx, machine, self, true)
@@ -1728,6 +1729,19 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			err = start()
 		}
 		values.wipe()
+		recovered := err != nil && confirmed != nil && startResultUnknown(err)
+		if recovered {
+			// A retry shares its task ID with older workers. Only the exact
+			// operation or allocated session can receive the approved launch.
+			if st, ok := s.queryStartOpStatus(ctx, am.ID, params["op_id"].(string)); ok && st.State == proto.StartStatusStarted {
+				expectID, _, _ = s.checkStartStatus(ctx, am.ID, task.ID, st)
+			}
+			sess, ok := s.adoptStartedSession(ctx, am, launcher, finalCwd, expectID, nil)
+			if !ok || !sessionMatchesTaskDir(s.taskDirKey(ctx, am.ID), sess, finalCwd) {
+				return s.pendingAgentStart(ctx, task, am, finalCwd, note) + dups, nil
+			}
+			res.Session, err = sess, nil
+		}
 		if err != nil {
 			s.models().RecordStartFailure(ctx, am.ID, launcher, err)
 			if startResultUnknown(err) {
@@ -1751,7 +1765,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		s.recordCustodyResolvedLaunch(sctx, am.ID, res.Session.SessionID, resolved, launchCustodyMeta{
 			ParentKind: db.CustodyParentConversation, ParentSession: self, Origin: "assistant_start", TodoID: task.ID,
 		})
-		if err := s.checkStartedPermission(sctx, confirmed, am.ID, res.Session); err != nil {
+		if err := s.checkStartedPermission(sctx, confirmed, am.ID, res.Session, recovered); err != nil {
 			return "", err
 		}
 		if tierChoice != nil {
@@ -1767,7 +1781,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		s.inboxAgentStarted(ctx, self, am.ID, res.Session.SessionID, a.Prompt, task.ID) // an inbox event's conversation: its chain
 		closedDuringStart, linkErr := s.linkStartedAgentTask(ctx, task, am, a.Cwd, res.Session.SessionID, cmp.Or(res.Session.Agent, fit.Snapshot), startRun)
-		warning := agentStartTaskWarning(closedDuringStart, linkErr)
+		warning := startfailure.AgentStartTaskWarning(closedDuringStart, linkErr)
 		note += dispatchcap.EchoLaunchPermission(params, resolved.Capability, resolved.LegacyMode)
 		if rolePipeline != nil && linkErr == nil {
 			// The Agent already runs on the first stage's prompt (a.Prompt above), so write the document without
@@ -1892,17 +1906,6 @@ func (s *Service) linkStartedAgentTask(ctx context.Context, task Todo, m Device,
 	return true, nil
 }
 
-func agentStartTaskWarning(closed bool, linkErr error) string {
-	if linkErr != nil {
-		return fmt.Sprintf(" Warning: the Agent started, but its task link could not be recorded: %v. "+
-			"Do NOT start it again; use the existing session.", linkErr)
-	}
-	if closed {
-		return " Warning: the task closed while the Agent started; it remains linked to that task for cleanup. Do NOT start it again."
-	}
-	return ""
-}
-
 // sendUnknown reports whether a failed node write may have taken effect. An explicit delivery result takes
 // precedence over the transport's words. An uncoded error relayed across the bus keeps only its message.
 func sendUnknown(err error) bool {
@@ -1973,11 +1976,8 @@ func nodeDelivered(err error) string { return callerror.Delivered(err) }
 // owner's message on a task's card: its node types it in at once. A var so tests shorten it.
 var liveSendWait = 90 * time.Second
 
-// startedWithoutAnswer answers an agent_start whose result is unknown. A list showing the new session the node
-// built links it to the task made before the request, by creation_id or the hub-issued session id when available,
-// and by the older bounded adoption heuristic otherwise. A failed pre-start list disables only the heuristic, not an
-// exact expectID match. Otherwise the pending task stays visible for a later sessions.changed to complete the link.
-// The confirmed session's Agent kind wins, with the explicitly resolved launcher kind as fallback (#11545).
+// Unconfirmed starts can use the legacy adoption heuristic. Confirmed
+// replacements require an exact session match before reaching this fallback.
 func (s *Service) startedWithoutAnswer(ctx context.Context, decision *placement, m Device, launcher, launcherKind, cwd, note, expectID string, knownIDs map[string]bool, task Todo, told, requestedName, nameFrom string, run *db.TodoRun) string {
 	confirmed := func(sess proto.Session, source string) string {
 		// The machine confirmed this identity even if linking its task fails.
@@ -1988,7 +1988,7 @@ func (s *Service) startedWithoutAnswer(ctx context.Context, decision *placement,
 		closed, linkErr := s.linkStartedAgentTask(ctx, task, m, cwd, sess.SessionID, cmp.Or(sess.Agent, launcherKind), run)
 		return fmt.Sprintf("Started on %s in %s: session %s (the start took longer than the wait; the session was "+
 			"confirmed %s), a task of this conversation (its card is in the conversation; %s).%s",
-			m.Name, cwd, sess.SessionID, source, told, note) + agentStartTaskWarning(closed, linkErr)
+			m.Name, cwd, sess.SessionID, source, told, note) + startfailure.AgentStartTaskWarning(closed, linkErr)
 	}
 	if list, err := s.sessions(ctx, m.ID); err == nil {
 		for _, sess := range list {
@@ -2000,18 +2000,16 @@ func (s *Service) startedWithoutAnswer(ctx context.Context, decision *placement,
 	if sess, ok := s.adoptStartedSession(ctx, m, launcher, cwd, expectID, knownIDs); ok {
 		return confirmed(sess, "from the machine's own list")
 	}
-	result := fmt.Sprintf("The agent may already be starting on %s in %s, but the machine did not answer within the wait, "+
-		"so the result is unknown. ", m.Name, cwd)
-	if current, ok := s.todoNow(task.ID); ok && current.DoneAt != nil {
-		return result + fmt.Sprintf("Task %s closed while the start was in flight; the node's creation-id confirmation can "+
-			"still link the Agent to that task for cleanup. Do NOT start it again: check the app's Agents tab (or call "+
-			"agents_list) for the new session there.%s", task.ID, note)
+	return s.pendingAgentStart(ctx, task, m, cwd, note)
+}
+
+func (s *Service) pendingAgentStart(ctx context.Context, task Todo, m Device, cwd, note string) string {
+	current, ok := s.todoNow(task.ID)
+	closed := ok && current.DoneAt != nil
+	if !closed {
+		s.signal(superviseSignal{Todo: task.ID, Kind: sigUnjudged, Key: "start-unknown@" + task.ID, Detail: startUnknownDetail})
 	}
-	s.signal(superviseSignal{Todo: task.ID, Kind: sigUnjudged, Key: "start-unknown@" + task.ID,
-		Detail: startUnknownDetail})
-	return result + fmt.Sprintf("Task %s stays open for the node's creation-id confirmation. Do NOT start it again: "+
-		"check the app's Agents tab (or call agents_list) for a new session there, and only start again if no new session appears.%s",
-		task.ID, note)
+	return startfailure.PendingAgentStart(m.Name, cwd, task.ID, note, closed)
 }
 
 // knownSessionIDs is the machine's session ids before a start, with the list read; nil ids when the list could not be
