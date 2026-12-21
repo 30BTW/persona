@@ -1441,6 +1441,7 @@ todos.write          POST /api/v1/todos/{id}/workspace-naming/preview
 spaces               PUT /api/v1/assistant/conversations/{id}/categories
 -                    PUT /api/v1/assistant/conversations/{id}/group
 -                    PUT /api/v1/assistant/conversations/{id}/model
+-                    PUT /api/v1/assistant/conversations/{id}/placement
 -                    PUT /api/v1/assistant/conversations/{id}/project
 -                    PUT /api/v1/assistant/conversations/{id}/tags
 -                    PUT /api/v1/assistant/directions/{id}/auto-review-policy
