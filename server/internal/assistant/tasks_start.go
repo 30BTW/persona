@@ -2205,6 +2205,16 @@ func (s *Service) currentPlanAssignment(ctx context.Context, todo Todo) (*TaskPl
 // currentPlanAssignmentIn can use a sweep's shared history for the global check. With no shared history it queries
 // the to-do's exact binding.
 func (s *Service) currentPlanAssignmentIn(ctx context.Context, todo Todo, history func(context.Context) ([]*TaskPlan, error)) (*TaskPlan, int, error) {
+	p, i, err := s.findPlanAssignment(ctx, todo, history)
+	if p == nil && err == nil {
+		return nil, 0, errTaskNotInPlan
+	}
+	return p, i, err
+}
+
+// A standalone task can have no assignment. Ambiguous bindings are always
+// errors, even when the caller can start a standalone worker.
+func (s *Service) findPlanAssignment(ctx context.Context, todo Todo, history func(context.Context) ([]*TaskPlan, error)) (*TaskPlan, int, error) {
 	if todo.PlanID != "" {
 		p, loadErr := s.loadPlan(ctx, todo.PlanID)
 		if loadErr != nil && !errors.Is(loadErr, errPlanNotFound) {
@@ -2242,9 +2252,6 @@ func (s *Service) currentPlanAssignmentIn(ctx context.Context, todo Todo, histor
 			}
 			found, foundAt = candidate, i
 		}
-	}
-	if found == nil {
-		return nil, 0, errTaskNotInPlan
 	}
 	return found, foundAt, nil
 }
