@@ -180,6 +180,16 @@ describe('native conversation service', () => {
     assert.deepEqual(calls.map((c) => [c.method, c.params.cascadeId]), NATIVE_METHODS.map((method) => [method, PROBE_CASCADE]))
   })
 
+  it('passes when trajectory methods answer permission_denied for the probe id', async (t) => {
+    const { port, calls } = await service(t, (req, res) => res.writeHead(403).end(JSON.stringify({
+      code: 'permission_denied',
+      message: 'Your location is not eligible for this service at this time. Detected location: ZZ.',
+    })))
+    const { acp } = client(t, line(port))
+    assert.deepEqual(await probeNative(acp, { waitMs: 0 }), { surface: 'native', state: 'ok', detail: '' })
+    assert.deepEqual(calls.map((c) => [c.method, c.params.cascadeId]), NATIVE_METHODS.map((method) => [method, PROBE_CASCADE]))
+  })
+
   it('names a method agy no longer serves (a plain 404) and fails native requests with the same reason', async (t) => {
     const { port } = await service(t, (req, res) => res.writeHead(404, { 'Content-Type': 'text/plain' }).end('404 page not found\n'))
     const { acp } = client(t, line(port))
