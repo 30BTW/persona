@@ -10,6 +10,7 @@ import (
 	runtimesdk "github.com/nwverse/persona/integrations/runtime-sdk-go"
 
 	"github.com/nwverse/persona/integrations/traex/internal/apprun"
+	"github.com/nwverse/persona/integrations/traex/internal/traexstore"
 )
 
 var errDriverClosed = errors.New("driver: closed")
@@ -287,7 +288,19 @@ func (d *Driver) emitLiveItem(sid string, item runtimesdk.SessionItem) {
 		return
 	}
 	item.Seq = seq
+	curHistory := ""
+	if canonical != "" {
+		if path, err := d.store.PathFor(canonical); err == nil {
+			curHistory = traexstore.HistoryToken(path)
+		}
+	}
 	d.mu.Lock()
+	if curHistory != "" {
+		if st.logHistory != "" && st.logHistory != curHistory {
+			st.log = nil
+		}
+		st.logHistory = curHistory
+	}
 	st.log = append(st.log, item)
 	d.mu.Unlock()
 	_ = d.rt.PushSessionItems(runtimesdk.SessionItemsEvent{
