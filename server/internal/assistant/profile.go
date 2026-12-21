@@ -1396,11 +1396,12 @@ type assistantView struct {
 	CoveredByTask                   bool   `json:"covered_by_task"`
 	// RecordingDays, DeliveryGate and DoneNeedsDelivery are in effect, like MainTasksQuiet. RecordingDays is the old
 	// name of RecordingAudioDays, for clients from before #16412 (0: forever).
-	RecordingDays      int    `json:"recording_days"`
-	RecordingAudioDays int    `json:"recording_audio_days"`
-	RecordingTextDays  int    `json:"recording_text_days"`
-	DeliveryGate       string `json:"delivery_gate"`
-	DoneNeedsDelivery  bool   `json:"done_needs_delivery"`
+	RecordingDays      int                            `json:"recording_days"`
+	RecordingAudioDays int                            `json:"recording_audio_days"`
+	RecordingTextDays  int                            `json:"recording_text_days"`
+	DeliveryGate       string                         `json:"delivery_gate"`
+	DoneNeedsDelivery  bool                           `json:"done_needs_delivery"`
+	GitHubAuthStatus   assistantwire.GitHubAuthStatus `json:"github_auth_status"`
 	// MinutesDays is in effect: 0 means forever (the default); otherwise never fewer than RecordingTextDays.
 	MinutesDays int `json:"minutes_days"`
 	// KBTopics is in effect, like MainTasksQuiet.
@@ -1678,6 +1679,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		DeliveryGate:                    deliveryGateOf(v),
 		DoneNeedsDelivery:               deliveryGateOf(v) == deliveryGateLive, IdleCloseHours: int(idleclose.IdleAfter(v.IdleCloseHours) / time.Hour),
 		DoneCloseMinutes:               int(idleclose.DoneAfter(v.DoneCloseMinutes) / time.Minute),
+		GitHubAuthStatus:               s.githubAuthStatus(ctx),
 		ArchiveClosedDays:              int(s.archiveClosedAfter(ctx) / (24 * time.Hour)),
 		ReviewSamplePercent:            s.reviewSamplePercent(ctx),
 		InterjectBackground:            v.InterjectBackground != nil && *v.InterjectBackground,

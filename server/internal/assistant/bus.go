@@ -1089,6 +1089,11 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			func(ctx context.Context, _ buswire.None) (assistantwire.HealthDeepReport, error) {
 				return dbpools.HealthDeepWithDevices(ctx, s.store(), b.opts.Extensions, s.devs, dbpools.ManagerBreakerProbe(ctx, s.modelsComponent.Load(), s.cardBurstTracker(), b.opts.Extensions, s.background.rounds.breakerSnapshots, s.softFailTracker().BreakerSnapshots, s.autonomyEngine().TaintExecPolicyBreakerSnapshots, stopLossCtrl(s).BreakerSnapshots)), nil
 			})
+	case assistantwire.MethodGitHubAuthStatus:
+		return handleBusRequest(ctx, assistantwire.GitHubAuthStatusMethod, decode,
+			func(ctx context.Context, _ buswire.None) (assistantwire.GitHubAuthStatus, error) {
+				return s.githubAuthStatus(ctx), nil
+			})
 	}
 	if out, ok, err := s.conversationsRequest(ctx, method, params); ok { // extensions' assistant.read (conversations_rpc.go)
 		return out, err
