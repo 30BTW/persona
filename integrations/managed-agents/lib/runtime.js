@@ -225,7 +225,7 @@ export function createManagedAgentsRuntime(o = {}) {
       const pr = profiles.get(pid)
       if (!pr) return undefined
       s = { key, pid, maId, client: pr.client, meta: undefined, events: [], ids: new Set(), items: [], images: new Map(), loaded: false,
-        chain: Promise.resolve(), asking: new Map(), dismissed: new Set(), watched: false, stream: undefined, deltas: new Map(), active: 0, failed: '' }
+        chain: Promise.resolve(), asking: new Map(), dismissed: new Set(), watched: false, stream: undefined, deltas: new Map(), dropCtl: new AbortController(), active: 0, failed: '' }
       sessions.set(key, s)
     }
     return s
@@ -235,8 +235,10 @@ export function createManagedAgentsRuntime(o = {}) {
     const s = sessions.get(key)
     if (!s) return
     s.watched = false
+    s.dropCtl?.abort()
     s.stream?.abort()
     s.stream = undefined
+    s.deltas.clear()
     for (const a of s.asking.values()) a.abort()
     s.asking.clear()
     sessions.delete(key)
@@ -564,11 +566,14 @@ export function createManagedAgentsRuntime(o = {}) {
   function onFrame(s, frame) {
     if (frame?.type === 'event_start') return
     if (frame?.type === 'event_delta') {
-      const id = frame.event_id ?? frame.id
-      const text = (s.deltas.get(id) ?? '') + deltaText(frame)
-      s.deltas.set(id, text)
       // Only the reply goes live: thinking deltas belong to their own item once it lands.
-      if (frame.event_type !== 'agent.thinking' && frame.delta?.type !== 'thinking') rt.stream(s.key, text)
+      if (frame.event_type === 'agent.thinking' || frame.delta?.type === 'thinking') return
+      const id = frame.event_id ?? frame.id
+      const chunk = deltaText(frame)
+      if (!id || !chunk) return
+      const text = (s.deltas.get(id) ?? '') + chunk
+      s.deltas.set(id, text)
+      rt.stream(s.key, text)
       return
     }
     if (typeof frame?.type === 'string' && typeof frame.id === 'string' && !s.ids.has(frame.id)) {
@@ -587,6 +592,7 @@ export function createManagedAgentsRuntime(o = {}) {
    * that honestly instead of pretending the cached subset is the whole history.
    */
   async function historyProfileCatalog(pr) {
+    if (stopped || profiles.get(pr.profile.id) !== pr) return null
     const cached = historyCatalogs.get(pr.profile.id)
     if (cached && Date.now() - cached.at < HISTORY_CATALOG_TTL_MS) return cached
     const p = pr.profile
@@ -596,10 +602,12 @@ export function createManagedAgentsRuntime(o = {}) {
     if (p.listEnabled && !pr.listUnsupported) {
       try {
         const res = await pr.client.listAllSessions()
+        if (stopped || profiles.get(p.id) !== pr) return null
         metas = res.sessions
         complete = res.complete
         listed = true
       } catch (err) {
+        if (stopped || profiles.get(p.id) !== pr) return null
         if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
           pr.listUnsupported = true
           warnOnce(`list:${p.id}`, `${p.id}: the server has no session list at ${p.prefix}${p.listPath}; history lists only the sessions in "sessions" and those started from Persona`)
@@ -609,6 +617,7 @@ export function createManagedAgentsRuntime(o = {}) {
         complete = false
       }
     }
+    if (stopped || profiles.get(p.id) !== pr) return null
     if (!listed) {
       // The maintained catalog holds the last successful list (refreshList) plus configured/started extras.
       metas = [...pr.rows.values()]
@@ -618,13 +627,16 @@ export function createManagedAgentsRuntime(o = {}) {
     const extraIds = [...new Set([...p.sessions, ...started.filter((x) => x.profile === p.id).map((x) => x.id)])]
       .filter((id) => !known.has(id))
     await Promise.all(extraIds.map(async (id) => {
+      if (stopped || profiles.get(p.id) !== pr) return
       try {
         const meta = await pr.client.getSession(id)
+        if (stopped || profiles.get(p.id) !== pr) return
         if (meta && !known.has(meta.id)) {
           known.add(meta.id)
           metas.push(meta)
         }
       } catch (err) {
+        if (stopped || profiles.get(p.id) !== pr) return
         warnOnce(`histget:${p.id}:${id}:${err.code}`, `${p.id}: history session ${id}: ${err.message}`)
         if (err instanceof ApiError && err.status === 404) return
         complete = false
@@ -635,8 +647,9 @@ export function createManagedAgentsRuntime(o = {}) {
         }
       }
     }))
+    if (stopped || profiles.get(p.id) !== pr) return null
     const entry = { at: Date.now(), metas, complete }
-    if (profiles.get(p.id) === pr) historyCatalogs.set(p.id, entry)
+    historyCatalogs.set(p.id, entry)
     return entry
   }
 
@@ -667,8 +680,10 @@ export function createManagedAgentsRuntime(o = {}) {
     async listHistory(params) {
       const rows = []
       let complete = true
-      for (const pr of profiles.values()) {
+      for (const pr of [...profiles.values()]) {
+        if (stopped || profiles.get(pr.profile.id) !== pr) continue
         const catalog = await historyProfileCatalog(pr)
+        if (!catalog || stopped || profiles.get(pr.profile.id) !== pr) continue
         const agents = pr.profile.agents
         for (const meta of catalog.metas) {
           // The configured agent allowlist is a scope choice (one endpoint may host many agents); archived rows stay.
@@ -741,14 +756,16 @@ export function createManagedAgentsRuntime(o = {}) {
       }
       s.active = Date.now()
       const until = Date.now() + 10_000 * pollScale
-      while (Date.now() < until && !stopped) {
+      const waitSignal = AbortSignal.any([stopCtl.signal, s.dropCtl.signal])
+      while (Date.now() < until && !stopped && sessions.get(s.key) === s) {
         await sync(s).catch(() => {})
+        if (stopped || sessions.get(s.key) !== s) break
         const st = s.loaded ? logStatus(s.events) : 'unknown'
         if (st === 'done' || st === 'terminated') {
           rt.streamEnd(s.key)
           return { settled: true }
         }
-        await sleepAbortable(500 * pollScale, stopCtl.signal)
+        await sleepAbortable(500 * pollScale, waitSignal)
       }
       return {}
     },
