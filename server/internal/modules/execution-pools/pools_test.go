@@ -1189,3 +1189,89 @@ func TestCountPoolActiveTasksLeavesOutAnotherPoolsSessions(t *testing.T) {
 		t.Fatalf("general active = %d, want 2", got)
 	}
 }
+
+func TestResolveProjectPlacementSegmentBoundariesAndWindowsPaths(t *testing.T) {
+	h := newFakeHost(t)
+	svc := New(h)
+	ctx := context.Background()
+
+	if code, body := callRoute(t, svc, http.MethodPut, "/api/v1/execution/pools/coding", `{"spec":{"runtime":"codex","channel":"gw","model":"m1"}}`, "full"); code != http.StatusOK {
+		t.Fatalf("PUT pool = %d %s", code, body)
+	}
+	if code, body := callRoute(t, svc, http.MethodPut, "/api/v1/execution/topology", `{
+		"revision": 0,
+		"zones": [
+			{"id": "general", "name": "General", "machines": ["m1"]},
+			{"id": "secure", "name": "Secure", "machines": ["m2"]}
+		],
+		"project_routes": [
+			{"id": "work-secret", "name": "Work Secret", "match": "/repo/work/secret/", "zone": "secure"},
+			{"id": "work", "name": "Work", "match": "/repo/work", "zone": "general"},
+			{"id": "api", "name": "API", "zone": "secure"}
+		]
+	}`, "full"); code != http.StatusOK {
+		t.Fatalf("PUT topology = %d %s", code, body)
+	}
+
+	for _, tc := range []struct {
+		name        string
+		project     string
+		wantMatched proto.ProjectRouteID
+		wantMachine string
+	}{
+		{
+			name:        "sibling_directory_does_not_match_prefix_route",
+			project:     "/repo/work-personal/app",
+			wantMatched: "",
+		},
+		{
+			name:        "numeric_suffix_directory_does_not_match_prefix_route",
+			project:     "/repo/work2/app",
+			wantMatched: "",
+		},
+		{
+			name:        "route_id_does_not_match_mid_word_substring",
+			project:     "/Users/dev/rapid-prototype",
+			wantMatched: "",
+		},
+		{
+			name:        "route_id_matches_whole_segment_after_mid_word_occurrence",
+			project:     "/Users/dev/rapid/api/service",
+			wantMatched: "api",
+			wantMachine: "m2",
+		},
+		{
+			name:        "windows_backslash_path_matches_posix_route",
+			project:     `C:\repo\work\secret\service`,
+			wantMatched: "work-secret",
+			wantMachine: "m2",
+		},
+		{
+			name:        "windows_sibling_path_does_not_match_prefix_route",
+			project:     `C:\repo\work-personal\app`,
+			wantMatched: "",
+		},
+		{
+			name:        "trailing_slash_on_route_still_matches_exact_dir",
+			project:     "/repo/work/secret",
+			wantMatched: "work-secret",
+			wantMachine: "m2",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := svc.resolveExecutionPool(ctx, proto.ExecutionPoolResolveRequest{
+				Pool:    "coding",
+				Project: tc.project,
+			}, i18n.En)
+			if err != nil {
+				t.Fatalf("resolveExecutionPool(%q): %v", tc.project, err)
+			}
+			if res.MatchedProject != tc.wantMatched {
+				t.Fatalf("Project=%q MatchedProject=%q (Machine=%q), want MatchedProject=%q", tc.project, res.MatchedProject, res.Machine, tc.wantMatched)
+			}
+			if tc.wantMachine != "" && res.Machine != tc.wantMachine {
+				t.Fatalf("Project=%q Machine=%q, want %q", tc.project, res.Machine, tc.wantMachine)
+			}
+		})
+	}
+}
