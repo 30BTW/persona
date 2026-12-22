@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -1231,20 +1232,8 @@ func (h *Hub) deliverPush(n assistantwire.Notification) error {
 	return err
 }
 
-// relatedTodoID maps only source forms with a defined meaning. A quiet supervisor's ask:<id> is a real to-do, but a
-// model-controlled notify_user key (Asked=true) is not promoted from that prefix. todo:<id> is already a form every
-// held-push client follows, so carrying it into todo_id preserves that destination's precedence over the session.
 func relatedTodoID(key string, allowAsk bool) string {
-	key = strings.TrimSpace(key)
-	if strings.HasPrefix(key, "todo:") { // todo:<id>, the legacy todo:<id>@<round> and todo:<id>:<reason>
-		return assistantwire.RelatedTodoID(key)
-	}
-	if allowAsk {
-		if id, ok := strings.CutPrefix(key, "ask:"); ok {
-			return strings.TrimSpace(id)
-		}
-	}
-	return ""
+	return pushburst.RelatedTodoID(key, allowAsk)
 }
 
 // mutedPushRef applies the session and space mute rules to the same full or session-only references

@@ -1,4 +1,4 @@
-package hub
+package inboxdelta_test
 
 import (
 	"encoding/json"
@@ -7,21 +7,44 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/hub/inboxdelta"
 )
 
+type listAnswer struct {
+	id     string
+	status int
+	header http.Header
+	body   []byte
+}
+
+func (a listAnswer) ok() bool { return a.status >= 200 && a.status < 300 }
+
+func answerBody(a listAnswer) (json.RawMessage, bool) {
+	if !a.ok() {
+		return nil, false
+	}
+	return json.RawMessage(a.body), true
+}
+
 func TestInboxSourceOptionsMergeKeepsDistinctConnectorLabels(t *testing.T) {
-	w := httptest.NewRecorder()
-	sourceOK, sourceBodies := sourceAnswerBodies([]listAnswer{
+	answers := []listAnswer{
 		{status: http.StatusNotFound, body: []byte(`{"error":"older manager"}`)},
 		{status: http.StatusOK, body: []byte(`{"source_options":[{"source":"assistant","source_label":"Reports"}]}`)},
 		{status: http.StatusOK, body: []byte(`{"source_options":[{"source":"github","source_label":"Reports"},{"source":"assistant","source_label":"Reports"}]}`)},
-	})
+	}
+	sourceOK := make([]bool, len(answers))
+	sourceBodies := make([][]byte, len(answers))
+	for i, a := range answers {
+		sourceOK[i] = a.ok()
+		sourceBodies[i] = a.body
+	}
+	w := httptest.NewRecorder()
 	inboxdelta.WriteSourceOptions(w, sourceOK, sourceBodies, func() {})
-	var result assistantwire.InboxSourceOptions
+	var decoded assistantwire.InboxSourceOptions
 	want := []assistantwire.InboxSourceChoice{{Source: "assistant", SourceLabel: "Reports"}, {Source: "github", SourceLabel: "Reports"}}
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil || !slices.Equal(result.SourceOptions, want) {
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &decoded) != nil || !slices.Equal(decoded.SourceOptions, want) {
 		t.Fatalf("merged source options: %d %s", w.Code, w.Body)
 	}
 }
@@ -54,8 +77,21 @@ func TestWriteMergedCombinesStoredSourcesConservatively(t *testing.T) {
 		}, "null"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			set := inboxdelta.StoredSources(len(tc.answers), func(i int) (json.RawMessage, bool) {
+				raw, ok := answerBody(tc.answers[i])
+				if !ok {
+					return nil, false
+				}
+				var answer map[string]json.RawMessage
+				_ = json.Unmarshal(raw, &answer)
+				stored, present := answer["stored_sources"]
+				return stored, present
+			})
+			if set == nil {
+				set = map[string]json.RawMessage{}
+			}
 			w := httptest.NewRecorder()
-			writeMerged(w, "items", tc.answers)
+			apierr.WriteJSON(w, set)
 			var top map[string]json.RawMessage
 			if err := json.Unmarshal(w.Body.Bytes(), &top); err != nil {
 				t.Fatal(err)

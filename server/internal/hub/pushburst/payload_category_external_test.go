@@ -1,16 +1,14 @@
-//go:build !hub_shard || hub_push
-
-package hub
+package pushburst_test
 
 import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/hub/pushburst"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The app registers exactly these categories (apple/Persona/App/NotificationActions.swift); a different spelling would
-// silently drop the buttons from every notification.
 func TestInteractionPayloadCategory(t *testing.T) {
 	want := map[string]string{
 		proto.IxPermission: "INTERACTION_PERMISSION", proto.IxPlan: "INTERACTION_PLAN",
@@ -18,7 +16,7 @@ func TestInteractionPayloadCategory(t *testing.T) {
 	}
 	for kind, cat := range want {
 		occurrence := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
-		p := interactionPayload(proto.Interaction{ID: "ix1", Kind: kind, MachineID: "m", SessionID: "s", SessionTitle: "t", CreatedAt: occurrence}, "box")
+		p := pushburst.InteractionPayloadIn(i18n.Default, proto.Interaction{ID: "ix1", Kind: kind, MachineID: "m", SessionID: "s", SessionTitle: "t", CreatedAt: occurrence}, "box")
 		aps := p["aps"].(map[string]any)
 		if aps["category"] != cat {
 			t.Errorf("%s: category %v, want %s", kind, aps["category"], cat)

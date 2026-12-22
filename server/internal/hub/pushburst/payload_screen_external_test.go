@@ -1,11 +1,10 @@
-//go:build !hub_shard || hub_push
-
-package hub
+package pushburst_test
 
 import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -25,7 +24,7 @@ const permissionScreenForPush = ` Bash command
 // only "open Persona to see the screen".
 func TestScreenPushSaysWhatItAsks(t *testing.T) {
 	body := func(ix proto.Interaction) string {
-		return interactionPayloadIn(i18n.ZhHans, ix, "box")["aps"].(map[string]any)["alert"].(map[string]any)["body"].(string)
+		return pushburst.InteractionPayloadIn(i18n.ZhHans, ix, "box")["aps"].(map[string]any)["alert"].(map[string]any)["body"].(string)
 	}
 	generic := i18n.T(i18n.ZhHans, "push.screen_body")
 	d := screen.ParseDialog(permissionScreenForPush)

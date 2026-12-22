@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -28,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub/extterminal"
+	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -1016,21 +1016,8 @@ func (h *Hub) pushPayloadAllowed(from string, payload map[string]any) error {
 	return nil
 }
 
-// localizedPayload is the payload of an extension's push.localized for a device in lang. One it left lang out of
-// gets the one its text would fall back to (i18n.T: the fallback language, then the default), else the first by
-// language code, so the pick does not change between pushes. nil: no language has one.
 func localizedPayload(payloads map[string]map[string]any, lang i18n.Lang) map[string]any {
-	for _, l := range []i18n.Lang{lang, i18n.Fallback, i18n.Default} {
-		if pl := payloads[string(l)]; len(pl) > 0 {
-			return pl
-		}
-	}
-	for _, l := range slices.Sorted(maps.Keys(payloads)) {
-		if pl := payloads[l]; len(pl) > 0 {
-			return pl
-		}
-	}
-	return nil
+	return pushburst.LocalizedPayload(payloads, lang)
 }
 
 // ---- an extension's token on the hub's own routes ----
