@@ -959,9 +959,11 @@ func extractInlineCode(prog string, args []string) (string, bool) {
 					parts = append(parts, strings.TrimPrefix(a, "--eval="))
 				case strings.HasPrefix(a, "--print="):
 					parts = append(parts, strings.TrimPrefix(a, "--print="))
-				case slices.Contains([]string{"--require", "--import", "--loader", "--input-type", "--conditions", "--env-file"}, a):
+				case slices.Contains([]string{"--require", "--import", "--loader", "--experimental-loader", "--input-type", "--conditions", "--env-file", "--env-file-if-exists"}, a):
 					i++
 				}
+			} else if strings.HasPrefix(prog, "python") && a == "--check-hash-based-pycs" {
+				i++
 			}
 			continue
 		}
