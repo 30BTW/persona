@@ -362,6 +362,16 @@ describe("PendingCards", () => {
     expect(html).toContain("1 / 3");
   });
 
+  it("leaves a card its task's supervisor holds out of the position, listed all the same (#38758)", () => {
+    const held = { ...three[2], delegating: true };
+    const html = cards({ narrow: false, interactions: [three[0], three[1], held] });
+    expect(html).toContain("1 / 2");
+    expect(html).not.toContain("1 / 3");
+    // every card held: no number at all
+    const all = cards({ narrow: false, interactions: [held, { ...held, id: "d" }] });
+    expect(all).not.toMatch(/\d+ \/ \d+/);
+  });
+
   it("scrolls them in a box of their own on a narrow one, the first open and its position chip for the rest", () => {
     const html = cards({ narrow: true });
     expect(html).toMatch(/data-chat-cards[^>]*overflow-y-auto/);
