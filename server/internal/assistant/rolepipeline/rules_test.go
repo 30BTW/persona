@@ -347,9 +347,19 @@ func TestHandoffDraftPreservesBypassAcrossReadonlyRework(t *testing.T) {
 			wantCap: "full", wantMod: "bypassPermissions", wantCmp: false,
 		},
 		{
-			name:    "reused workspace configured bypassPermissions preserved on rework",
+			name:    "reused workspace configured winning preset bypassPermissions preserved on rework",
 			workdir: "/code/reused-prior-task", source: "preset", cap: "full", mode: "bypassPermissions", cfgMode: "bypassPermissions",
 			wantCap: "full", wantMod: "bypassPermissions", wantCmp: false,
+		},
+		{
+			name:    "explicit plan overriding lower-layer bypass default never escalates on rework",
+			workdir: "/code/task-1", source: "explicit", cap: "full", mode: "plan", cfgMode: "bypassPermissions",
+			wantCap: "workspace", wantMod: "", wantCmp: true,
+		},
+		{
+			name:    "launcher_default full with only lower-layer bypass cfgMode fails closed on rework",
+			workdir: "/code/task-1", source: "launcher_default", cap: "full", mode: "plan", cfgMode: "bypassPermissions",
+			wantCap: "workspace", wantMod: "", wantCmp: true,
 		},
 		{
 			name:    "explicit acceptEdits writer keeps workspace capability without empty cap",

@@ -780,7 +780,7 @@ func HandoffDraft(p *assistantwire.RolePipeline, stage assistantwire.RolePipelin
 					!ss.ReadOnly && r.Todo == string(p.TodoID) && string(r.Machine) == string(ss.MachineID) &&
 					r.Capability == "full" {
 					liveBypass := len(observedMode) > 0 && observedMode[0] != nil && observedMode[0](string(ss.MachineID), string(ss.SessionID)) == proto.ModeBypass
-					if r.EffectiveLegacyMode() == proto.ModeBypass || r.ConfiguredLegacyMode() == proto.ModeBypass || liveBypass {
+					if r.EffectiveLegacyMode() == proto.ModeBypass || liveBypass {
 						mode, planCap = proto.ModeBypass, "full"
 					}
 				}
