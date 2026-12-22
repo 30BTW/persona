@@ -88,6 +88,7 @@ export function visibleForBar(
   items: readonly ResolvedWorkbenchItem[],
   showHidden: boolean,
   limit?: number,
+  exemptFromLimit?: ReadonlySet<string>,
 ): { exposed: ResolvedWorkbenchItem[]; overflow: ResolvedWorkbenchItem[] } {
   const effectiveLimit = limit !== undefined && limit >= 0 ? limit : undefined;
   const exposed: ResolvedWorkbenchItem[] = [];
@@ -97,6 +98,12 @@ export function visibleForBar(
   for (const entry of items) {
     if (entry.item.id === "protected/header.more" || entry.item.id === "protected/header.back") continue;
     if (entry.visibility === "pinned") {
+      // Exempt tail controls keep their own visibility and do not spend the budget, matching
+      // runtime projections such as the FileView header's independent download/filter actions.
+      if (exemptFromLimit?.has(entry.item.id)) {
+        exposed.push(entry);
+        continue;
+      }
       if (effectiveLimit === undefined || pinnedSeen < effectiveLimit) {
         exposed.push(entry);
       } else {
