@@ -260,6 +260,7 @@ test('3. Runtime EntryAbility.onContinue and IndexRouteHelpers enforce isolation
             export const KnowledgeRecording={}; export const activeRecordingsStore={}; export const toastCenter={};
             export const NativeRecording={}; export const HttpFailure=Error; export const HubTransport={};
             export const packTranscriptSnapshot=async()=>'{}'; export const nativeNetResilience={}; export const nativeBackgroundContinuity={};
+            export const harmonyNetworkTelemetry={onBackground(){},onForeground(){}};
             export const nativePushKit={}; export const deviceLook={}; export const NativeDictation={}; export const nativeEnvironment={};
             export const nativeHomeShortcuts={}; export const clearHomeShortcutsOnForget=async()=>{};
             export const readCachedRecentChatShortcutsSync=()=>[]; export const syncHomeShortcutsFromModel=()=>{};

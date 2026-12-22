@@ -183,6 +183,10 @@ export interface ClientConnectionHost {
 }
 
 export class ClientConnectionController {
+  // A reconnect replaces the transport, not the logical event subscription.
+  // Never use a profile ID, credential or endpoint as the telemetry key.
+  private static nextConnectionKey: number = 0;
+  private connectionKey: number = ++ClientConnectionController.nextConnectionKey;
   private readonly model: ClientModel;
   private readonly host: ClientConnectionHost;
   private readonly sessions: ClientSessionStore;
@@ -813,6 +817,7 @@ export class ClientConnectionController {
     this.model.ssh.stop(); this.host.stopReconnect(); this.host.cancelDraftTimer(); this.host.clearPendingSeen(); const keep = preserve && profile.id === this.model.profile.id && profile.manager === this.model.profile.manager;
     const routeProfileKey = JSON.stringify([profile.id, profile.hubId, profile.pin]);
     if (this.routeProfileKey !== routeProfileKey) {
+      this.connectionKey = ++ClientConnectionController.nextConnectionKey;
       this.routeProfileKey = routeProfileKey;
       this.routePreferences = new HubRoutePreferences();
     }
@@ -1211,7 +1216,7 @@ export class ClientConnectionController {
         if (state === 'offline' || state === 'closed') failed(cause || new Error('offline'));
         else if (state === 'connecting' && owns() && !closed) chatTrace.noteLink(this.host.transcriptKey() || this.model.target(), 'connecting');
         else if (confirmed && (state === 'ready' || state === 'online')) ready();
-      }).catch((error: Error): void => failed(error));
+      }, undefined, this.connectionKey).catch((error: Error): void => failed(error));
     });
   }
   private hubSocketReady(): void {

@@ -85,6 +85,7 @@ registerHooks({
    export class HttpFailure extends Error { constructor(status = 0, code = '') { super(code || 'failed'); this.status = status; this.code = code; } }
    export const HubTransport={setSessionPathPreference(){}};
    export const nativeNetResilience={subscribe(){return()=>{};},start(){},stop(){}};
+   export const harmonyNetworkTelemetry={onBackground(){s.telemetry.push('background');},onForeground(){s.telemetry.push('foreground');}};
    export const nativeBackgroundContinuity={initialize(){},onTaskCancelled(){return()=>{};},hasActiveMode(){return false;},async acquireContinuousTask(){return false;},async releaseContinuousTask(){},async runWithSuspendDelay(_r,fn){s.suspendDelays=(s.suspendDelays||0)+1;await fn();},async stopAll(){}};
    export const nativePushKit={async initialize(){return false;},shutdown(){}};
    export const deviceLook={async initialize(){},async bind(owner){if(owner===undefined)s.lookUnbinds++;}};
@@ -103,7 +104,7 @@ registerHooks({
 const {default:EntryAbility}=await import('../entry/src/main/ets/entryability/EntryAbility.ets');
 const turn=()=>new Promise(resolve=>setTimeout(resolve,0));
 function reset(){Object.assign(state,{
- foreground:true,initializations:0,shortcutSyncs:0,floatSyncs:0,mockAnnouncements:0,keepTransport:undefined,requestingPermission:false,
+ foreground:true,telemetry:[],initializations:0,shortcutSyncs:0,floatSyncs:0,mockAnnouncements:0,keepTransport:undefined,requestingPermission:false,
  deviceBackgrounds:[],deviceForegrounds:0,clipboardStops:0,clipboardStarts:0,scanStops:0,handStops:0,handStarts:0,
  ready:true,connected:false,profile:{id:'',manager:''},profiles:[],stopCalls:[],toastErrors:[],stopFailure:null,foregrounded:0,background:0,activated:0,recordingStops:0,dictationStops:0,lookUnbinds:0,localeAnnouncements:0,language:'default',notifications:[],xiaoYiRoutes:[],scheduledSuggestions:[],suggestionsScheduleReset:0,harmonyShareSuspended:0,harmonyShareResumed:0,harmonyShareUnregistered:0,forgetHooks:[],statusHooks:[],modelSyncHooks:[],query:Promise.resolve(),init:Promise.resolve()});}
 test('fresh mock Wants replace the window without stale callbacks or paired startup taking it back', async () => {
@@ -182,6 +183,20 @@ test('normal initialization finishing under a mock replays sync and pending rout
  assert.deepEqual([state.initializations, state.shortcutSyncs, state.floatSyncs], [1, 1, 1]);
  assert.deepEqual(state.notifications, [target, next]);
  ability.onDestroy();
+});
+
+test('only normal windows forward visibility changes to network telemetry', () => {
+ reset();
+ const ability = new EntryAbility();
+ ability.mockWindow = {};
+ ability.onBackground();
+ ability.onForeground();
+ assert.deepEqual(state.telemetry, []);
+ ability.mockWindow = undefined;
+ state.ready = false;
+ ability.onBackground();
+ ability.onForeground();
+ assert.deepEqual(state.telemetry, ['background', 'foreground']);
 });
 
 test('background mock exit preserves both the deferred startup notification and the exit notification in order', async () => {

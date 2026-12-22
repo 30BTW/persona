@@ -44,6 +44,7 @@ import {
   parseMeetingGuardOpenRequest
 } from '../core/MeetingGuard';
 import { packTranscriptSnapshot } from '../platform/TranscriptSnapshotWorker';
+import { harmonyNetworkTelemetry } from '../platform/HarmonyNetworkTelemetry';
 import { nativeNetResilience } from '../platform/NativeNetResilience';
 import type { NetResilienceEvent } from '../platform/NativeNetResilience';
 import { nativeBackgroundContinuity } from '../platform/NativeBackgroundContinuity';
@@ -907,6 +908,7 @@ export default class EntryAbility extends UIAbility {
     try { perf.harmonyPerfMonitor.onBackground(); } catch (_) {}
     nativeEnvironment.foreground = false;
     if (this.mockWindow) return;
+    try { harmonyNetworkTelemetry.onBackground(); } catch (_) {}
     this.suspendNormalInputs();
     if (client.ready && !client.demo && client.profile.id) {
       if (typeof nativeWorkScheduler.scheduleAdaptiveRefresh === 'function') {
@@ -934,6 +936,7 @@ export default class EntryAbility extends UIAbility {
     try { perf.harmonyPerfMonitor.onForeground(this.stage); } catch (_) {}
     nativeEnvironment.foreground = true;
     if (this.mockWindow) return;
+    try { harmonyNetworkTelemetry.onForeground(); } catch (_) {}
     this.resumeNormalInputs();
     nativeMeetingServices.initialize(this.context).catch(() => {});
     nativeEnvironment.update(this.context.config);
