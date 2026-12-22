@@ -42,10 +42,13 @@ data class AssistantConversation(
             val roundOf = mutableMapOf<String, String>()
             val rounds = mutableMapOf<String, Pair<MessageSource, MutableList<Item>>>()
             // A supervision round absorbed into an unanswered owner exchange must not hide that exchange's final reply.
-            val absorbedRounds = mutableSetOf<String>()
+            val answeredAbsorbedRounds = mutableSetOf<String>()
+            val absorbedOwnerByRound = mutableMapOf<String, String>()
             var ownerAwaitingReply = false
             var ownerReplyCandidate = false
             var inOwnerExchange = false
+            var ownerMessageId: String? = null
+            var absorbedRound: String? = null
             var round: String? = null
             items.sortedBy { it.seq }.forEach { item ->
                 val ownInput = !item.withdrawn && (item.kind == "text" || item.kind == "image") &&
@@ -54,6 +57,8 @@ data class AssistantConversation(
                     ownerAwaitingReply = true
                     ownerReplyCandidate = false
                     inOwnerExchange = true
+                    ownerMessageId = item.id
+                    absorbedRound = null
                 }
                 if (item.kind == "text" && item.role == "user") {
                     val injected = item.injected
@@ -72,6 +77,7 @@ data class AssistantConversation(
                             if (ownerReplyCandidate) ownerAwaitingReply = false
                             ownerReplyCandidate = false
                             inOwnerExchange = false
+                            absorbedRound = null
                         }
                         val isSupervision = source?.kind == "supervision" || injected?.kind == "supervision"
                         val isScheduledOrFollowup = injected?.kind != "limit_continue" &&
@@ -83,7 +89,11 @@ data class AssistantConversation(
                         val ownerVisible = source?.ownerVisible == true
                         val roleActivity = collaborationRoles && isSupervision
                         val absorbed = ownerAwaitingReply && isSupervision
-                        if (absorbed) inOwnerExchange = true
+                        if (absorbed) {
+                            inOwnerExchange = true
+                            absorbedRound = item.id
+                            ownerMessageId?.let { absorbedOwnerByRound[item.id] = it }
+                        }
                         val quietCandidate = !ownerVisible && !inline && (isSupervision || (supervisingConversation && isScheduledOrFollowup))
                         // A round lasts until the next genuine input, a queued one included; a folded one is drawn, not moved.
                         // A routed internal card review (web #22683) folds whatever the background rounds switch says.
@@ -94,12 +104,10 @@ data class AssistantConversation(
                                 ?: BackgroundFolding.sourceOf(item)?.takeIf { f.rounds }
                         }?.let { folded ->
                             rounds[item.id] = folded to mutableListOf()
-                            if (absorbed) absorbedRounds += item.id
                             item.id
                         }
                         quietRound = if (round == null && quietCandidate) {
                             quietRounds[item.id] = mutableListOf()
-                            if (absorbed) absorbedRounds += item.id
                             item.id
                         } else null
                     }
@@ -108,6 +116,7 @@ data class AssistantConversation(
                         if (ownerReplyCandidate) ownerAwaitingReply = false
                         ownerReplyCandidate = false
                         inOwnerExchange = false
+                        absorbedRound = null
                     }
                     quietRound = null
                     round = null
@@ -132,8 +141,14 @@ data class AssistantConversation(
                     else if (item.kind in setOf("text", "image", "visualization", "tool_use", "thinking", "fold")) {
                         ownerReplyCandidate = false
                     }
+                    absorbedRound?.let { id ->
+                        if (ownerReplyCandidate) answeredAbsorbedRounds += id else answeredAbsorbedRounds -= id
+                    }
                 }
             }
+            // ChatLines closes a tool-only owner turn at a non-queued supervision input and may emit EmptyResponse.
+            // An absorbed final reply resolves that owner's fallback only; unrelated unanswered owners keep theirs.
+            val resolvedEmptyResponseOwners = answeredAbsorbedRounds.mapNotNullTo(mutableSetOf()) { absorbedOwnerByRound[it] }
             if (quietRounds.isNotEmpty()) {
                 val results = items.filter { it.kind == "tool_result" && it.toolUseId != null }.associateBy { it.toolUseId!! }
                 for ((id, ordered) in quietRounds) {
@@ -144,7 +159,7 @@ data class AssistantConversation(
                                 line.steps.any { quietRoundOf[it.originalId()] == id }
                             )
                     }
-                    if (id !in absorbedRounds && !supervisionVisible(ordered, results, live)) ordered.mapTo(quiet) { it.id }
+                    if (id !in answeredAbsorbedRounds && !supervisionVisible(ordered, results, live)) ordered.mapTo(quiet) { it.id }
                 }
             }
             val quietGroups = lines.filterIsInstance<ChatLine.Work>().filter { line ->
@@ -153,6 +168,7 @@ data class AssistantConversation(
             if (quietRound != null && quietRound in quiet) quietGroups += persona.core.domain.lines.LiveWorkId
             val record = mutableListOf<ChatLine>()
             val visible = lines.mapNotNull { line ->
+                if (line is ChatLine.EmptyResponse && line.user.id in resolvedEmptyResponseOwners) return@mapNotNull null
                 val hidden = when (line) {
                     is ChatLine.Row -> line.id in quiet || line.id in hints
                     is ChatLine.UserImages -> line.images.all { it.id in quiet }
@@ -181,7 +197,7 @@ data class AssistantConversation(
                 items.any { it.kind == "fold" && it.fold?.scope == "background" }
             if (rounds.isEmpty() && !hasUnifiedServerFolds) return AssistantConversation(visible, record)
             val activities = mutableMapOf<String, SupervisionActivity>()
-            val foreground = fold(visible, items, folding, roundOf, rounds, absorbedRounds, liveRound = round,
+            val foreground = fold(visible, items, folding, roundOf, rounds, answeredAbsorbedRounds, liveRound = round,
                 activities = activities.takeIf { collaborationRoles })
             return AssistantConversation(foreground, record, activities)
         }
@@ -193,7 +209,7 @@ data class AssistantConversation(
          */
         private fun fold(
             lines: List<ChatLine>, items: List<Item>, folding: BackgroundFolding, roundOf: Map<String, String>,
-            rounds: Map<String, Pair<MessageSource, List<Item>>>, absorbedRounds: Set<String>, liveRound: String?,
+            rounds: Map<String, Pair<MessageSource, List<Item>>>, answeredAbsorbedRounds: Set<String>, liveRound: String?,
             activities: MutableMap<String, SupervisionActivity>?,
         ): List<ChatLine> {
             val workRound = mutableMapOf<String, String>()
@@ -316,7 +332,7 @@ data class AssistantConversation(
                 val category = if (folding.unified) {
                     unifiedRoundCategory(ordered, results, source, folding.active, folding.leaderFocused)
                 } else null
-                val promoted = !isReview && (id in absorbedRounds ||
+                val promoted = !isReview && (id in answeredAbsorbedRounds ||
                     if (folding.unified) category == null else legacyPromoted)
                 val lineId = BackgroundFolding.lineId(id)
                 val disclosureId = if (promoted) id else lineId
