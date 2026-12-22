@@ -84,6 +84,14 @@ var commandProgressEnd = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?:^|[^\s?？])\s*[\[(]\s*\d{1,3}(?:\.\d+)?\s*%\s*[\])]$|\d\s*%\s*\(\d+/\d+\)$`)
 })
 
+// commandTestName is a line that is only the name of a parametrized pytest test (#39026): "tests/test_b.py::TestX::test_c[small]",
+// where pytest -v rests while the test runs, or pytest-xdist's result before it ("[gw1] [ 50%] PASSED tests/..."). pytest puts a
+// space after the name, so what the test itself asks (pytest -s) follows a "] ": a name with "] " inside its parameters reads
+// the same and stays a prompt.
+var commandTestName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:\[gw\d+\] \[ *\d{1,3}%\] [A-Z]+ )?[^\s:]+\.py(?:::[^\s:\[]+)+\[(?:[^\]]|\]+[^\]\s])*\]+$`)
+})
+
 // commandPromptSecret are the words that make a prompt read as secret (masked by default), in English and in the
 // prompts' own words in Chinese and Japanese (data matched as written).
 var commandPromptSecret = sync.OnceValue(func() *regexp.Regexp {
@@ -96,11 +104,12 @@ func CommandPromptMasked(line string) bool { return commandPromptSecret().MatchS
 
 // CommandPrompt says whether line, a command's last output line that no newline ended, reads as a prompt waiting
 // for input, and whether it reads as secret. line has its escapes removed already. A prompt is at most
-// CommandInputMaxPrompt characters and ends like one (commandPromptEnd), not like a progress line (commandProgressEnd).
+// CommandInputMaxPrompt characters and ends like one (commandPromptEnd), not like a progress line (commandProgressEnd), and is
+// not just a test's name (commandTestName).
 func CommandPrompt(line string) (prompt string, secret, ok bool) {
 	prompt = strings.TrimSpace(line)
 	if prompt == "" || utf8.RuneCountInString(prompt) > CommandInputMaxPrompt || !commandPromptEnd().MatchString(prompt) ||
-		commandProgressEnd().MatchString(prompt) {
+		commandProgressEnd().MatchString(prompt) || commandTestName().MatchString(prompt) {
 		return "", false, false
 	}
 	return prompt, CommandPromptMasked(prompt), true

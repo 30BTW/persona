@@ -17,6 +17,10 @@ func TestLogPrompt(t *testing.T) {
 		"progress bar":          {"Downloading model\r\n 45% |#####     | 1.2 GB/2.7 GB", ""},
 		"pytest progress":       {"collected 8 items\r\n\r\ntests/test_a.py ........   \x1b[32m [100%]\x1b[0m", ""},
 		"git progress":          {"Receiving objects:  44% (440/1000)\rReceiving objects:  45% (450/1000)", ""},
+		"pytest test name":      {"tests/test_b.py::test_a \x1b[32mPASSED\x1b[0m\x1b[32m [ 50%]\x1b[0m\r\ntests/test_b.py::TestX::test_c[two words] ", ""},
+		"pytest-xdist result":   {"\r\n[gw1]\x1b[36m [ 50%] \x1b[0m\x1b[32mPASSED\x1b[0m tests/test_b.py::test_c[small] ", ""},
+		"pytest test asks":      {"collected 1 item\r\n\r\ntests/test_b.py::test_c[small] Continue? [y/N] ", "tests/test_b.py::test_c[small] Continue? [y/N]"},
+		"pytest test's secret":  {"collected 1 item\r\n\r\ntests/test_b.py::test_c[small] Password: ", "tests/test_b.py::test_c[small] Password:"},
 		"too long for a prompt": {strings.Repeat("x", proto.CommandInputMaxPrompt+1) + ":", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
