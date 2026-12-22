@@ -342,6 +342,7 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 			func(v *Settings) **bool { return &v.ApprovalPlainExplain }),
 		s.offByDefaultBoolSetting("assistant.cross_space_borrow_enabled", "assistant-settings_tool.change_cross_space_borrow", getSet,
 			func(v *Settings) **bool { return &v.CrossSpaceBorrow }),
+		s.offByDefaultBoolSetting(settings.RequireOwnerAcceptanceKey, "assistant-settings_tool.change_require_owner_acceptance", getSet, func(v *Settings) **bool { return &v.RequireOwnerAcceptance }),
 		sidebarDerivedNavSetting(s, getSet),
 		// New key is absent from autonomy's autonomousOn map, so offByDefault stays off even under autonomous.
 		s.offByDefaultBoolSetting(settings.VisualEvidenceAnyPathKey, "assistant-settings_tool.change_visual_evidence_any_path", getSet,
