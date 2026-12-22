@@ -181,6 +181,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	add(account, advanced, high, "policy:profile_binding_inheritance", "model_profiles.bindings")
 	add(account, advanced, high, "policy:live_role_defaults", "model_profiles.tiers")
 	add(device, advanced, high, off, settings.DiscoveredOptInKey)
+	add(account, advanced, high, "empty:list", settings.LaunchersHiddenKey)
 	add(followAccount, advanced, high, "policy:platform_admission_limits", "assistant.admission")
 	assistant(basic, low, "choice:all_autonomous", "todos_v2_auto_seen")
 	assistant(advanced, medium, "int:24", "todos_v2_pending_review_sla_hours")
