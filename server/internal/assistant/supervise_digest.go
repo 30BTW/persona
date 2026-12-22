@@ -929,7 +929,7 @@ func (s *Service) queueDigest(to string, msg relayMsg, kept []superviseSignal, a
 			continue // a newer one of its kind went out meanwhile
 		}
 		delete(b.sent, id)
-		if !s.agentSendReplyWakeCurrent(g) {
+		if _, valid := s.agentSendReplyStillValid(g, false); !valid {
 			continue
 		}
 		if cur, ok := b.pending[id]; !ok {

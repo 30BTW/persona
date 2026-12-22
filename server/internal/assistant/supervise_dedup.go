@@ -592,7 +592,7 @@ func (s *Service) retractSuperviseSignal(g superviseSignal) {
 	cur, pending := b.pending[id]
 	if g.Key == "" {
 		if pending {
-			if s.agentSendReplyWakeCurrent(cur) {
+			if _, valid := s.agentSendReplyStillValid(cur, false); valid {
 				return
 			}
 			g.Key = cur.Key
@@ -625,7 +625,7 @@ func (s *Service) retractStaleSupervisePending(id string) (superviseSignal, bool
 		return superviseSignal{}, false, false
 	}
 	cur, ok := r.st.SupervisePending[id]
-	if !ok || s.agentSendReplyWakeCurrent(cur) {
+	if _, valid := s.agentSendReplyStillValid(cur, false); !ok || valid {
 		return superviseSignal{}, false, true
 	}
 	previous := maps.Clone(r.st.SupervisePending)
@@ -686,7 +686,7 @@ func (s *Service) restoreDigest(signals []superviseSignal, at, prev time.Time) {
 	}
 	for _, g := range signals {
 		b.forgetToldLocked(g) // put back untold: neither the key last told nor one a digest still holds (#17838)
-		if !s.agentSendReplyWakeCurrent(g) {
+		if _, valid := s.agentSendReplyStillValid(g, false); !valid {
 			continue
 		}
 		cur, newer := b.pending[g.id()]

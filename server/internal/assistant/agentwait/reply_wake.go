@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -18,6 +19,39 @@ func ShouldTrackReplyWake(exit bool, attachments int, obs *Result) bool {
 
 // ReplySendIsOlder reports whether a late send must not replace a newer tracked send.
 func ReplySendIsOlder(sentAt, trackedSentAt time.Time) bool { return sentAt.Before(trackedSentAt) }
+
+// LegacyReplyWakeID removes the retired policy suffix from an agent_send_replies storage ID.
+func LegacyReplyWakeID(id string) (string, bool) {
+	if !strings.Contains(id, "|agent_send_replies@") {
+		return id, false
+	}
+	for _, suffix := range []string{":deferred", ":none"} {
+		if strings.HasSuffix(id, suffix) {
+			return strings.TrimSuffix(id, suffix), true
+		}
+	}
+	return id, false
+}
+
+// MigrateLegacyReplyWakeIDs rekeys retired suffix IDs and merges each collision without losing its wake key.
+func MigrateLegacyReplyWakeIDs[T any](pending map[string]T, access func(T) (id, key, policy string), merge func(legacy, canonical T) T) map[string]string {
+	legacyKeys := map[string]string{}
+	for id, g := range pending {
+		canonical, legacy := LegacyReplyWakeID(id)
+		idOfG, keyOfG, policyOfG := access(g)
+		if !legacy || id == idOfG || canonical != idOfG || canonical+":"+policyOfG != id {
+			continue
+		}
+		legacyKeys[keyOfG] = keyOfG
+		if current, exists := pending[canonical]; exists {
+			pending[canonical] = merge(g, current)
+		} else {
+			pending[canonical] = g
+		}
+		delete(pending, id)
+	}
+	return legacyKeys
+}
 
 // ReplyWakeMode is the closed set of ordinary agent_send reply wake policies.
 // Its zero value is immediate so existing callers and persisted signals keep their behavior.
@@ -208,6 +242,12 @@ func (w *ReplyWakeWindow) Deadline() time.Time { return w.due }
 
 // Reset clears only the deadline; the per-send policy remains unchanged.
 func (w *ReplyWakeWindow) Reset() { w.due = time.Time{} }
+
+// ShouldRetireMergedReplyWake reports whether a merge may clean up the superseded batch.
+// Same-policy merges and identical keys must never retract their own live batch.
+func ShouldRetireMergedReplyWake(cur, next ReplyWakeMode, curKey, nextKey string) bool {
+	return cur != next && curKey != "" && curKey != nextKey
+}
 
 // MergeReplyWakeTiming keeps the earliest delivery time and the interval that produced it.
 // A zero deadline means immediate delivery and always wins over a deferred deadline.
