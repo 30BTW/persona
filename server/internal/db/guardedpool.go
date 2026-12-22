@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -296,6 +297,54 @@ func WithRolePool(role PoolRole, maxConns int32) OpenOption {
 		if role != PoolPrimary && maxConns > 0 {
 			c.extra = append(c.extra, rolePoolSpec{role: role, maxConns: maxConns})
 		}
+	}
+}
+
+const (
+	hubDefaultPrimaryConns int32 = 8
+	hubMaxPrimaryConns     int32 = 64
+	hubDefaultControlConns int32 = 2
+	hubMaxControlConns     int32 = 16
+)
+
+// HubPoolLimitsFromEnv parses and clamps the hub's primary and control connection pool limits from
+// PERSONA_HUB_DB_MAX_CONNS (default 8, ceiling 64) and PERSONA_HUB_DB_CONTROL_CONNS (default 2, ceiling 16).
+// Empty, unparseable, or non-positive values keep the defaults; values above the ceiling are clamped.
+func HubPoolLimitsFromEnv() (primary, control int32) {
+	return hubPoolLimitsFromLookup(os.Getenv)
+}
+
+func hubPoolLimitsFromLookup(getenv func(string) string) (primary, control int32) {
+	primary = parseClampedPoolLimit(getenv("PERSONA_HUB_DB_MAX_CONNS"), hubDefaultPrimaryConns, 1, hubMaxPrimaryConns)
+	control = parseClampedPoolLimit(getenv("PERSONA_HUB_DB_CONTROL_CONNS"), hubDefaultControlConns, 1, hubMaxControlConns)
+	return primary, control
+}
+
+func parseClampedPoolLimit(raw string, def, minVal, maxVal int32) int32 {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n <= 0 {
+		return def
+	}
+	if n < int64(minVal) {
+		return minVal
+	}
+	if n > int64(maxVal) {
+		return maxVal
+	}
+	return int32(n)
+}
+
+// WithHubPoolLimitsFromEnv sizes the hub's primary pool and control-plane bulkhead from
+// PERSONA_HUB_DB_MAX_CONNS and PERSONA_HUB_DB_CONTROL_CONNS, clamping values to safe bounds.
+func WithHubPoolLimitsFromEnv() OpenOption {
+	return func(c *openConfig) {
+		primary, control := HubPoolLimitsFromEnv()
+		WithMaxConns(primary)(c)
+		WithRolePool(PoolControl, control)(c)
 	}
 }
 
