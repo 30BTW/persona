@@ -1265,6 +1265,11 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 	if needsOwn && t.SessionID != "" { // it would run on that conversation's launcher, not its own
 		return "", errTaskModelNeedsOwnConversation
 	}
+	if hasTaskModel(a.Launcher, a.Model, a.Effort) {
+		if err := c.validateDraftTaskModel(ctx, c.TaskMachine(ctx, t), a.Launcher, a.Model); err != nil {
+			return "", err
+		}
+	}
 	commitNew := func(applyCtx context.Context, fromCard bool) (string, error) {
 		applyNow := time.Now()
 		task := t
@@ -2209,6 +2214,11 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		candidate, err = applyRoutineArgs(ctx, base, true, now, mayBeMain)
 		sc.Mu.Unlock()
 		if err != nil {
+			return "", err
+		}
+	}
+	if !hasOld && hasTaskModel(a.Launcher, a.Model, a.Effort) {
+		if err := s.validateDraftTaskModel(ctx, s.TaskMachine(ctx, candidate), a.Launcher, a.Model); err != nil {
 			return "", err
 		}
 	}
