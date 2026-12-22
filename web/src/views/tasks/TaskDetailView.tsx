@@ -2642,7 +2642,7 @@ export function TaskDetailView({
               </div>
             )}
             blockers={<>
-              {tabbed && !activeGates.length && waitKey === "dependency" && task.wait?.blocked_by?.length !== 1 && (
+              {tabbed && !activeGates.length && waitKey === "dependency" && (
                 <div className="task-hint">
                   {task.wait?.blocked_by?.length ? <>
                     {t("tasks-core.section_active_gates")}

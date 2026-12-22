@@ -1332,6 +1332,23 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     expect((byId("task-notes-input") as HTMLTextAreaElement).value).toBe("Draft in progress");
   });
 
+  it("links the one task it waits for from the tabbed overview, under the card that names it", async () => {
+    const manager = "team-mgr", base = makeRichDetail({ images: [], ask: null, start_error: "", notes: "" });
+    const detail = { ...base, gates: [], task: { ...base.task, phase: "waiting", agents: [], wait: { kind: "dependency", blocked_by: [{ id: "todo_before", title: "Prepare the data" }] } } };
+    chooseManager(manager);
+    applyCompleteSessions([{ machine_id: "mac-studio", session_id: "sess_other", title: "Another", cwd: "/", status: "idle", state: "idle", updated_at: "2026-12-01T10:30:00Z" }], [], {
+      features: [], assistant: { machine_id: "example", manager, conversations: [], task_detail_tabs: true },
+    });
+    vi.stubGlobal("fetch", vi.fn((input: string) => json(/\/(timeline|rounds)/.test(String(input)) ? { events: [], rounds: [] } : detail)));
+    act(() => root.render(<TaskDetailView taskId={detail.task.id} manager={manager} />));
+    await flush();
+    expect(host.querySelector('[role="tablist"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="task-glance-status"]')?.textContent).toContain("Prepare the data");
+    const link = host.querySelector<HTMLElement>(".task-hint a, .task-hint button");
+    expect(link?.textContent).toContain("Prepare the data");
+    act(() => patchAssistant({ task_detail_tabs: false }));
+  });
+
   it.each(["pending_review", "done", "cancelled"])("keeps the review and lifecycle actions for %s", async (phase) => {
     const pending = phase === "pending_review";
     const at = "2026-12-01T10:30:00Z";
