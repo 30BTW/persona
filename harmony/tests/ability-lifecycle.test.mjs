@@ -137,6 +137,30 @@ test('fresh mock Wants replace the window without stale callbacks or paired star
 
 const mockWant = { parameters: { mockHubUrl: 'http://127.0.0.1:18088' } };
 
+test('a late load error cannot fail restored content on the same model or a destroyed stage', t => {
+  reset();
+  const ability = new EntryAbility(), loads = [];
+  const stage = { getMainWindowSync() {}, loadContent(_page, done) { loads.push(done); } };
+  ability.onCreate(mockWant, {});
+  t.after(() => ability.onDestroy());
+  const model = ability.mockWindow;
+  model.error = '';
+  ability.onWindowStageCreate(stage);
+  ability.onWindowStageRestore(stage);
+  loads[1]({ code: 0 });
+  loads[0]({ code: 1 });
+  assert.equal(model.error, '');
+
+  ability.onWindowStageRestore(stage);
+  ability.onWindowStageDestroy();
+  loads[2]({ code: 1 });
+  assert.equal(model.error, '');
+
+  ability.onWindowStageCreate(stage);
+  loads[3]({ code: 1 });
+  assert.equal(model.error, 'failed');
+});
+
 test('normal initialization finishing under a mock replays sync and pending routes exactly once', async () => {
  reset(); state.ready = false;
  let release; state.init = new Promise(resolve => release = resolve);
