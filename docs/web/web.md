@@ -3561,6 +3561,15 @@ when a hello no longer says it. The first screen and the early catalogs carry no
   before it leaves (`scrub.ts` `scrubEnvelope`: every URL in an attribute, a style or a text as its template, no
   host, the page's address as its type, no console breadcrumbs, no clicked element's text); a recording it cannot read
   is not sent. The transport gzips any envelope over 16 KB (`Content-Encoding: gzip`).
+  **After the frame** (`lib/sentry/replay-defer.ts`, #39011): the recorder does not work through each batch of DOM
+  changes before the frame that shows them, as the SDK has it, but at the browser's next idle moment, within a second
+  (`WAIT_MS`), with the batches since as one. Its own listeners for scrolls, focus moves, the selection and media wait
+  behind the changes before them, or they would name elements it has not written down yet. A click, a tap or an input
+  sends the changes waiting first, and so do hiding and leaving the page; a batch never grows past `MOST_WAITING`, under
+  the SDK's `mutationLimit`. What is lost: states of the page that came and went between two idle moments, and the
+  element under some mouse positions on content just drawn (never the position). It takes over the `startRecording` of
+  the SDK's replay container, for that call only, so no other observer or listener is touched; an SDK without it
+  records as before, and `sentry-replay.recorder.test.ts`, which runs the SDK's own recorder, fails.
 - **Cost** (measured on the mock data with the production build in headless Chromium, the CPU slowed 4×, four
   alternating runs each of: 60 key presses in a long chat, 60 more while a reply streams, 20 chat switches, sidebar
   scrolling, then idle to three minutes): a key press in a quiet chat took the same with the SDK off, with the SDK as
