@@ -57,6 +57,15 @@ class PublishPolicyTests(unittest.TestCase):
         # A main push is already reviewed and must not require a manual boolean.
         self.assertNotIn('GITHUB_EVENT_NAME" = "push"', gate)
 
+    def test_gate_requires_current_main_tip_to_block_stale_reruns(self):
+        gate = job(self.text, "gate")
+        self.assertIn("GH_TOKEN: ${{ github.token }}", gate)
+        self.assertIn("gh api repos/nwverse/persona/git/ref/heads/main --jq .object.sha", gate)
+        self.assertIn("grep -Eq '^[0-9a-f]{40}$'", gate)
+        self.assertIn('[ "$GITHUB_SHA" != "$main_sha" ]', gate)
+        tip_check = gate.split("Require the checked-out commit to be the current main tip", 1)[1]
+        self.assertIn("exit 1", tip_check)
+
     def test_packages_job_runs_for_push_or_manual_packages_phase(self):
         packages = job(self.text, "packages")
         self.assertIn("needs: [gate]", packages)
@@ -128,6 +137,25 @@ class PublishPolicyTests(unittest.TestCase):
         # Non-ruleset failures must not be silently converted into a PR fallback.
         self.assertIn("non-ruleset reason", mirror)
         self.assertIn('exit "$push_status"', mirror)
+
+    def test_mirror_verifies_distribution_catalog_matches_signed_predecessor(self):
+        mirror = job(self.text, "anonymous").split("Mirror signed catalog", 1)[1]
+        self.assertIn('if [ ! -f "$RUNNER_TEMP/dist-repo/persona-extensions.json" ]', mirror)
+        self.assertIn(
+            'if ! cmp -s "$GITHUB_WORKSPACE/persona-extensions.json" '
+            '"$RUNNER_TEMP/dist-repo/persona-extensions.json"',
+            mirror,
+        )
+        clone = mirror.index('git clone --depth 1 "ssh://git@github.com/nwverse/persona-extensions.git"')
+        existence = mirror.index('if [ ! -f "$RUNNER_TEMP/dist-repo/persona-extensions.json" ]')
+        comparison = mirror.index("cmp -s")
+        copy = mirror.index('cp "$RUNNER_TEMP/signed/persona-extensions.json"')
+        self.assertLess(clone, existence)
+        self.assertLess(existence, comparison)
+        self.assertLess(comparison, copy)
+        guard = mirror[existence:copy]
+        self.assertEqual(guard.count("exit 1"), 2)
+        self.assertIn("refusing to overwrite a concurrent update", guard)
 
 
 class ExtensionsCiWiringTests(unittest.TestCase):

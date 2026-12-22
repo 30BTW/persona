@@ -72,6 +72,20 @@ jobs:
             echo "Manual publication requires confirm_cutover=true." >&2
             exit 1
           fi
+      - name: Require the checked-out commit to be the current main tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          main_sha="$(gh api repos/nwverse/persona/git/ref/heads/main --jq .object.sha)"
+          if ! printf '%s\n' "$main_sha" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "Unexpected refs/heads/main tip SHA: '$main_sha'." >&2
+            exit 1
+          fi
+          if [ "$GITHUB_SHA" != "$main_sha" ]; then
+            echo "Publication must run from the current refs/heads/main tip ($main_sha), got $GITHUB_SHA." >&2
+            exit 1
+          fi
 
   packages:
     name: Build and push OCI packages
@@ -274,6 +288,14 @@ jobs:
           chmod 600 "$key_file"
           export GIT_SSH_COMMAND="ssh -i $key_file -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
           git clone --depth 1 "ssh://git@github.com/nwverse/persona-extensions.git" "$RUNNER_TEMP/dist-repo"
+          if [ ! -f "$RUNNER_TEMP/dist-repo/persona-extensions.json" ]; then
+            echo "Distribution repository has no persona-extensions.json; refusing to overwrite." >&2
+            exit 1
+          fi
+          if ! cmp -s "$GITHUB_WORKSPACE/persona-extensions.json" "$RUNNER_TEMP/dist-repo/persona-extensions.json"; then
+            echo "Distribution repository catalog changed since signing; refusing to overwrite a concurrent update." >&2
+            exit 1
+          fi
           cd "$RUNNER_TEMP/dist-repo"
           cp "$RUNNER_TEMP/signed/persona-extensions.json" persona-extensions.json
           git config user.name "github-actions[bot]"

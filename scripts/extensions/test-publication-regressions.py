@@ -481,6 +481,9 @@ class WorkflowRegressions(unittest.TestCase):
         text = (catalog.ROOT / ".github/workflows/extensions-publish.yml").read_text()
         gate = text.split("\n  gate:\n", 1)[1].split("\n  packages:\n", 1)[0]
         script = gate.split("        run: |\n", 1)[1]
+        next_step = script.find("\n      - ")
+        if next_step != -1:
+            script = script[:next_step]
         script = "\n".join(line[10:] if line.startswith(" " * 10) else line
                            for line in script.splitlines())
         main = "refs/heads/main"
