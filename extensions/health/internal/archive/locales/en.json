@@ -13,6 +13,7 @@
   "action.disable.confirm": "New samples will stop arriving. Your existing archive stays available.",
   "types.title": "Data types",
   "type.counts": "{live} live · {deleted} deleted",
+  "types.more": "Showing {shown} of {total} types; {remaining} more are listed in Recent changes.",
   "samples.title": "Samples",
   "samples.choose": "Choose a data type to browse its samples.",
   "samples.empty": "No samples in this view.",

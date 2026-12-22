@@ -13,6 +13,7 @@
   "action.disable.confirm": "新样本将停止送达，已有归档仍可查看。",
   "types.title": "数据类型",
   "type.counts": "{live} 条有效 · {deleted} 条已删除",
+  "types.more": "共 {total} 类，当前显示 {shown} 类；其余 {remaining} 类可在“最近变更”中查看。",
   "samples.title": "样本",
   "samples.choose": "选择一种数据类型以浏览样本。",
   "samples.empty": "当前视图没有样本。",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"regexp"
 	"slices"
@@ -250,6 +251,55 @@ func TestBatchLookupActionIsReadOnlyAndValidatesID(t *testing.T) {
 	var wireErr *ext.Error
 	if !errors.As(err, &wireErr) || wireErr.Code != "invalid_params" {
 		t.Fatalf("invalid batch id: %v", err)
+	}
+}
+
+func TestOverviewTypeListIsBounded(t *testing.T) {
+	service, store, _ := newTestArchive(t)
+	const typeCount = 320
+	for i := 0; i < typeCount; i++ {
+		batch := testBatch(fmt.Sprintf("type-batch-%d", i), i, 1)
+		batch.Of = SampleType(fmt.Sprintf("type_%03d", i))
+		commitTestBatch(t, store, batch, testNow)
+	}
+
+	accessModes := []struct {
+		name   string
+		access healthapi.Access
+	}{
+		{"read-only", healthapi.NoAccess},
+		{"writable", healthtest.Allow(healthapi.CapabilityArchiveWrite)},
+	}
+	for _, mode := range accessModes {
+		for _, lang := range []string{"en", "ja", "zh-Hans"} {
+			t.Run(mode.name+"/"+lang, func(t *testing.T) {
+				view, err := service.Render(context.Background(), pageRequest(
+					lang, healthapi.StateForArea(healthapi.AreaArchive), "", mode.access))
+				if err != nil {
+					t.Fatal(err)
+				}
+				requireValidView(t, view)
+				raw, err := json.Marshal(view)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := exttest.CheckView(raw, false); err != nil {
+					t.Fatalf("exttest view contract: %v", err)
+				}
+				typeRows := 0
+				for _, id := range actionIDs(view) {
+					if id == "samples.open" {
+						typeRows++
+					}
+				}
+				if typeRows != maxOverviewTypes {
+					t.Fatalf("type rows = %d, want %d", typeRows, maxOverviewTypes)
+				}
+				if !strings.Contains(viewText(view), "220") {
+					t.Fatalf("overview does not summarize the remaining types: %s", viewText(view))
+				}
+			})
+		}
 	}
 }
 

@@ -13,6 +13,7 @@
   "action.disable.confirm": "新しいサンプルは届かなくなります。既存のアーカイブは引き続き利用できます。",
   "types.title": "データの種類",
   "type.counts": "有効 {live} · 削除済み {deleted}",
+  "types.more": "全 {total} 種類のうち {shown} 種類を表示しています。残り {remaining} 種類は「最近の変更」で確認できます。",
   "samples.title": "サンプル",
   "samples.choose": "データの種類を選ぶとサンプルを閲覧できます。",
   "samples.empty": "この表示にはサンプルがありません。",

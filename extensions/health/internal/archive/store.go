@@ -226,7 +226,10 @@ func (m *MemoryStore) applyDeletionLocked(batch Batch, id SampleUUID, now time.T
 		result.Deleted++
 		return
 	}
-	if prior.sample.Op == OpDelete {
+	if prior.sample.Op == OpDelete && prior.sample.Reason == DeletedByHealthKit {
+		// Repeating an observed HealthKit deletion is idempotent. A reconcile
+		// tombstone still upgrades to the permanent reason and gets a new
+		// change sequence, so a later upload cannot revive this UUID.
 		return
 	}
 	prior.sample.Seq = m.nextSeqLocked()

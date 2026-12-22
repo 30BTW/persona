@@ -105,6 +105,72 @@ func TestTombstonesArePermanentForHealthKitDeletes(t *testing.T) {
 	}
 }
 
+func TestExplicitHealthKitDeleteUpgradesReconcileTombstone(t *testing.T) {
+	store := NewMemoryStore()
+	initial := testBatch("b1", 1, 4)
+	initial.Phase, initial.Complete = PhaseBackfill, true
+	commitTestBatch(t, store, initial, testNow)
+
+	// Two of four rows are seen: the guard allows the sweep and UUIDs 3 and 4
+	// become reconcile tombstones.
+	second := testBatch("b2", 1, 2)
+	second.Stream.Install = "install-b"
+	second.Phase, second.Complete = PhaseBackfill, true
+	swept := commitTestBatch(t, store, second, testNow)
+	if swept.Reconcile != ReconcileSwept || swept.Swept != 2 {
+		t.Fatalf("sweep: %+v", swept)
+	}
+
+	// A reconcile tombstone is not permanent: a later upload revives UUID 3.
+	revive := testBatch("b3", 3, 1)
+	revive.Stream.Install = "install-b"
+	reappeared := commitTestBatch(t, store, revive, testNow)
+	if reappeared.Revived != 1 {
+		t.Fatalf("reconcile tombstone should be revivable: %+v", reappeared)
+	}
+
+	// An explicit HealthKit deletion of UUID 4 upgrades the reason and emits a
+	// new deletion change even though the row was already a tombstone.
+	beforeDelete := reappeared.SeqMax
+	del := testBatch("b4", 0, 0)
+	del.Deleted = []SampleUUID{testUUID(4)}
+	permanent := commitTestBatch(t, store, del, testNow)
+	if permanent.Deleted != 1 || permanent.SeqMax != beforeDelete+1 {
+		t.Fatalf("upgrade deletion: %+v, before seq %d", permanent, beforeDelete)
+	}
+	row := sampleByUUID(t, store, testUUID(4))
+	if row.Op != OpDelete || row.Reason != DeletedByHealthKit || row.Seq != permanent.SeqMax {
+		t.Fatalf("upgraded tombstone: %+v", row)
+	}
+	changePage, err := store.Changes(context.Background(), beforeDelete, 10, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changePage.Changes) != 1 || changePage.Changes[0].UUID != testUUID(4) ||
+		changePage.Changes[0].Reason != DeletedByHealthKit || changePage.Changes[0].Seq != permanent.SeqMax {
+		t.Fatalf("deletion change: %+v", changePage)
+	}
+
+	// A later upload cannot revive the now-permanent UUID.
+	later := commitTestBatch(t, store, testBatch("b5", 4, 1), testNow)
+	if later.Inserted != 0 || later.Revived != 0 || later.Revised != 0 ||
+		later.Unchanged != 1 || later.SeqMax != permanent.SeqMax {
+		t.Fatalf("permanent deletion revived: %+v", later)
+	}
+	row = sampleByUUID(t, store, testUUID(4))
+	if row.Op != OpDelete || row.Reason != DeletedByHealthKit || row.Seq != permanent.SeqMax {
+		t.Fatalf("row changed after suppressed upload: %+v", row)
+	}
+
+	// Repeating the same HealthKit deletion stays idempotent.
+	repeat := testBatch("b6", 0, 0)
+	repeat.Deleted = []SampleUUID{testUUID(4)}
+	again := commitTestBatch(t, store, repeat, testNow)
+	if again.Deleted != 0 || again.SeqMax != permanent.SeqMax {
+		t.Fatalf("repeat deletion: %+v", again)
+	}
+}
+
 func TestReconcileSweepsOnlyUnseenRowsAndAllowsRevive(t *testing.T) {
 	store := NewMemoryStore()
 	firstBatch := testBatch("b1", 0, 10)

@@ -16,6 +16,11 @@ import (
 
 const uiPageSize = 20
 
+// maxOverviewTypes keeps the home overview comfortably below wire.ItemsMost
+// even with its header, settings and navigation components. The change feed
+// remains the way to reach types omitted from this list.
+const maxOverviewTypes = 100
+
 const (
 	actionEnable  = "settings.enable"
 	actionDisable = "settings.disable"
@@ -260,8 +265,9 @@ func (a *Archive) overviewSection(status Status, canWrite bool, lang string) wir
 }
 
 func (a *Archive) typesSection(totals []TypeTotal, lang string) wire.Section {
-	items := make([]wire.Component, 0, len(totals))
-	for _, total := range totals {
+	shown := min(len(totals), maxOverviewTypes)
+	items := make([]wire.Component, 0, shown+1)
+	for _, total := range totals[:shown] {
 		items = append(items, wire.Component{
 			Type:     "row",
 			Key:      string(total.Of),
@@ -272,6 +278,14 @@ func (a *Archive) typesSection(totals []TypeTotal, lang string) wire.Section {
 				ID:     "samples.open",
 				Values: map[string]string{"type": string(total.Of)},
 			},
+		})
+	}
+	if remaining := len(totals) - shown; remaining > 0 {
+		items = append(items, wire.Component{
+			Type:  "text",
+			Style: "caption",
+			Text: tr(lang, "types.more",
+				"shown", shown, "total", len(totals), "remaining", remaining),
 		})
 	}
 	return wire.Section{Key: "types", Title: tr(lang, "types.title"), Items: items}
