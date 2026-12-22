@@ -923,7 +923,8 @@ A runtime that advertises `caps.models` also handles `launchers.models` for live
 `capabilities.close` says whether the session can be closed independently of terminal access. Runtime rows report their declared `caps.close`. Web, iOS and Android use this value for the existing close action and confirmation (#6294). When it is absent, clients retain terminal-only closing for older nodes. An explicit false refuses closing even when terminal access is available.
 `capabilities.rename` (#6294) says whether the session's title can be changed (`POST …/rename` with `title`) independently of terminal access. Runtime rows report their declared `caps.rename`, excluding sub-Agent rows (`is_subagent`, or a `<session>@<id>` id); a pointer in `proto.SessionCapabilities` like `close`, so the hub forwards it as the node sent it and an older node's row stays without it. Web, iOS and Android show Rename from it when it is a boolean, renaming the title alone (such a session has no tab); when it is absent they keep their earlier rule (the web: a row that can send and is the user's own Agent or a Persona conversation; iOS and Android: a terminal). An explicit false hides Rename even on a terminal session.
 
-`capabilities.model_queue: true` opts a Claude Code terminal session into picking a model during a turn. Clients keep
+`capabilities.model_queue: true` opts a session into picking a model during a turn: a Claude Code terminal session, or a
+runtime row that says so itself where it can switch models (`capabilities.model`; Antigravity, #38181). Clients keep
 the busy picker disabled when the capability is absent or false. See "Queuing a model change".
 
 `capabilities.queue_edit` and `capabilities.queue_send_now` advertise queue controls on runtime sessions. Runtime subagents do not support them. If a field is absent, clients keep their previous queue-control rules. A Claude Code session outside Persona's terminals reports both, false unless it runs in a tmux pane: its queue is on its own screen (`docs/integrations/claude-integration.md`, "Queue controls (#12789)").
@@ -1112,6 +1113,15 @@ does not carry over to a resumed Claude Code process. Picks for sessions with a 
 reconnect. Other picks live in node memory. Queuing a launcher switch clears the model pick, and queuing a model
 clears `pending_switch`. The hub forwards both requests to `session.modes` and returns `409 node_outdated` if the
 node has not announced `model_queue`.
+
+A runtime session queues its own (Antigravity, #38181): the node passes `queue` and `cancel_queued_model` on to the
+runtime's `session.modes` instead of the Claude terminal queue. While the conversation replies, the runtime keeps a
+model change (on Antigravity also a thinking effort, each being a model variant) as `pending_model`, also when the
+request has no `queue`, and applies it once the conversation rests or before its next turn; a message that names its
+own model supersedes it. Picking the model the conversation runs, or cancelling, drops it. A stopped or failed reply
+keeps it; it survives a runtime restart, expires after 24 hours, and a change the agent refuses sets
+`pending_model.error` while the conversation goes on with its model. A change while the conversation rests applies at
+once; an effort alone still applies to the running turn.
 
 ## Switching a running Agent to another provider (`launcher_switch`, #5035)
 
