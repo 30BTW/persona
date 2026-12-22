@@ -1,6 +1,6 @@
-//go:build linux && (!hub_shard || hub_update)
+//go:build linux
 
-package hub
+package updateprogram_test
 
 import (
 	"os"

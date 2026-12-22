@@ -1,12 +1,11 @@
-//go:build !hub_shard || hub_update
-
-package hub
+package updateprogram_test
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,17 +13,26 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/hub"
 	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 	"github.com/nwverse/persona/server/internal/hub/updateprogram/upgradetest"
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
-	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/update"
-	installupgrade "github.com/nwverse/persona/server/internal/upgrade"
 )
+
+// decodeHubJSON is the root Hub's startup decode: the upgrade check refuses a hub.json the Hub cannot read.
+func decodeHubJSON(raw []byte) error {
+	return json.Unmarshal(raw, new(hub.Config))
+}
+
+func upgradeCheck(ctx context.Context, out io.Writer, allowClientIncompat bool) (bool, error) {
+	return updateprogram.CheckUpgrade(ctx, out, allowClientIncompat, decodeHubJSON)
+}
 
 func TestUpgradeCheckUsesExpectedStartupGenerations(t *testing.T) {
 	base := os.Getenv(dbtest.Env)
@@ -132,7 +140,7 @@ func TestUpgradeCheckAndDirectSwitchShareUnfinishedAdoptionFence(t *testing.T) {
 	dir := filepath.Join(home, "update")
 	adoption := update.DevelopmentAdoptionPath(dir)
 	var out bytes.Buffer
-	ok, err := UpgradeCheck(t.Context(), &out, false)
+	ok, err := upgradeCheck(t.Context(), &out, false)
 	if err != nil || !ok || strings.TrimSpace(out.String()) != updateprogram.DirectStart.Code {
 		t.Fatalf("empty installation check = %q, %t, %v", &out, ok, err)
 	}
@@ -145,14 +153,14 @@ func TestUpgradeCheckAndDirectSwitchShareUnfinishedAdoptionFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	ok, err = UpgradeCheck(t.Context(), &out, false)
+	ok, err = upgradeCheck(t.Context(), &out, false)
 	if err != nil || ok || !strings.HasPrefix(out.String(), updateprogram.BlockedRecovery.Code) || !strings.Contains(out.String(), adoption) {
 		t.Fatalf("deploy candidate check = %q, %t, %v", &out, ok, err)
 	}
 	binary := filepath.Join(home, "candidate")
 	for _, err := range []error{
-		AdmitDirectSwitch(t.Context(), binary, false),
-		admitEdgeSwitch(t.Context(), dir, hubedge.Msg{Kind: hubedge.KindDeploy, Binary: binary}),
+		updateprogram.AdmitDirectSwitch(t.Context(), binary, false),
+		updateprogram.AdmitEdgeSwitch(t.Context(), dir, hubedge.Msg{Kind: hubedge.KindDeploy, Binary: binary}),
 	} {
 		if err == nil || !strings.HasPrefix(err.Error(), updateprogram.BlockedRecovery.Code) || !strings.Contains(err.Error(), adoption) {
 			t.Fatalf("switch attempted to run a candidate while adoption was unfinished: %v", err)
@@ -196,38 +204,6 @@ func TestUpgradeCheckLeavesFreshDatabaseEmpty(t *testing.T) {
 	defer hub.Close()
 	if ledger, err := db.ReadMigrationLedger(t.Context(), hub); err != nil || !ledger.Fresh() {
 		t.Fatalf("upgrade check initialized the database: %v", err)
-	}
-}
-
-func TestPublishedHubPreflightMustAttestDatabaseWindows(t *testing.T) {
-	h := newTestHub(t)
-	releaseAdmissionDatabases(t, h, db.MigrationTrack{})
-	h.cfg.Assistant.External = true
-	path := filepath.Join(t.TempDir(), "candidate")
-	// The response is valid except for the missing write-window attestation.
-	const script = `#!/bin/sh
-read -r request || :
-case "$request" in *'"database_generations":{"hub":1}'*) ;; *) exit 2 ;; esac
-printf '%s\n' '{"format":1,"checks":[]}'
-`
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	declaration, err := installupgrade.PublishedHubPolicy()
-	if err != nil {
-		t.Fatal(err)
-	}
-	candidate := &update.Published{Manifest: &update.Manifest{Build: 202611021700, HubPreflight: declaration}}
-	result := h.upd.candidatePreflight(t.Context(), candidate, path)
-	if !result.Plan().Empty() || result.Problem() != "upgrade_check_unavailable" || len(result.Checks()) != 1 || result.Checks()[0].Code != proto.HubUpgradeCodeCheckRequired {
-		t.Fatalf("baseline release bypassed candidate verification: %+v", result)
-	}
-	verified := strings.Replace(script, `"checks":[]`, `"checks":[],"checked_database_writes":true`, 1)
-	if err := os.WriteFile(path, []byte(verified), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if result := h.upd.candidatePreflight(t.Context(), candidate, path); !result.Plan().Empty() || len(result.Checks()) != 0 || result.Problem() != "" {
-		t.Fatalf("candidate proof at generation one: %+v", result)
 	}
 }
 

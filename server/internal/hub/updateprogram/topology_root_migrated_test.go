@@ -1,6 +1,4 @@
-//go:build !hub_shard || hub_update
-
-package hub
+package updateprogram_test
 
 import (
 	"bufio"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/hub"
 	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/managerconf"
@@ -48,10 +47,10 @@ func TestControlledTopologyRecognizesLegacyAndMissingDumpInInstallation(t *testi
 		t.Fatal(err)
 	}
 	d.Close()
-	h := newTestHub(t)
-	h.cfg.DatabaseURL = hubURL
-	h.upd.services = serviceFinder{}
-	h.upd.target = func() (string, error) { return filepath.Join(h.cfg.dir, "personad"), nil }
+	configDir := t.TempDir()
+	services := updateprogram.Finder{}
+	target := func() (string, error) { return filepath.Join(configDir, "personad"), nil }
+	var edgeStatus func() (hubedge.Msg, error)
 	policy, err := installupgrade.ParseHubPolicy([]byte(`{"format":1,"hub_from_generation":1}`))
 	if err != nil {
 		t.Fatal(err)
@@ -62,11 +61,17 @@ func TestControlledTopologyRecognizesLegacyAndMissingDumpInInstallation(t *testi
 	}
 	defer active.Close()
 	inspect := func() (installupgrade.CutoverPlan, string) {
-		databases, err := updateprogram.InspectHubDatabases(t.Context(), databaseConfig(h.cfg), active, policy)
+		databases, err := updateprogram.InspectHubDatabases(t.Context(), &updateprogram.DatabaseConfig{
+			Dir: configDir, DatabaseURL: hubURL, AssistantStartsBuiltin: true,
+		}, active, policy)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return databases.Plan(), h.upd.breakingTopology(t.Context(), databases.Plan(), databases.Split())
+		return databases.Plan(), updateprogram.BreakingTopology(t.Context(), databases.Plan(), databases.Split(), updateprogram.TopologyDeps{
+			EdgeStatus: edgeStatus, Target: target, Services: services,
+			InstallRoot: filepath.Join(configDir, "update"), DatabaseURL: hubURL, ConfigDir: configDir,
+			Assistant: updateprogram.AssistantTopologyConfig{StartsBuiltin: true},
+		})
 	}
 	if plan, why := inspect(); plan.Empty() || why != "upgrade_split_database" {
 		t.Fatalf("legacy installation: matched=%t reason=%q", !plan.Empty(), why)
@@ -76,7 +81,7 @@ func TestControlledTopologyRecognizesLegacyAndMissingDumpInInstallation(t *testi
 		t.Fatal(err)
 	}
 	manager := managerconf.OwnDatabase{URL: managerURL, Name: parsed.Path[1:], Moved: time.Now()}
-	if err := managerconf.WriteOwnDatabase(h.cfg.dir, manager); err != nil {
+	if err := managerconf.WriteOwnDatabase(configDir, manager); err != nil {
 		t.Fatal(err)
 	}
 	d, err = db.Open(t.Context(), managerURL, db.ManagerSet)
@@ -92,12 +97,12 @@ func TestControlledTopologyRecognizesLegacyAndMissingDumpInInstallation(t *testi
 	if plan, why := inspect(); plan.Empty() || why != "upgrade_install_pg_dump" {
 		t.Fatalf("missing dump tool: matched=%t reason=%q", !plan.Empty(), why)
 	}
-	h.slot = &hubedge.Slot{}
-	t.Setenv("PERSONA_HOME", shortTempDir(t))
-	if err := os.MkdirAll(filepath.Dir(ControlPath()), 0700); err != nil {
+	edgeStatus = func() (hubedge.Msg, error) { return hubedge.Status(hub.ControlPath()) }
+	t.Setenv("PERSONA_HOME", topologyShortTempDir(t))
+	if err := os.MkdirAll(filepath.Dir(hub.ControlPath()), 0700); err != nil {
 		t.Fatal(err)
 	}
-	edge, err := net.Listen("unix", ControlPath())
+	edge, err := net.Listen("unix", hub.ControlPath())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +163,7 @@ func TestControlledTopologyRefusesServiceSharingHubProgram(t *testing.T) {
 			t.Fatalf("%s %s, exclusive = %t", test.program, test.command, got)
 		}
 	}
-	writeService(t, root, "node.plist", fmt.Sprintf(`<plist><dict><key>ProgramArguments</key><array>
+	writeTopologyService(t, root, "node.plist", fmt.Sprintf(`<plist><dict><key>ProgramArguments</key><array>
 		<string>%s</string><string>node</string><string>--attach</string></array></dict></plist>`, target))
 	if updateprogram.ExclusiveHubProgram(t.Context(), updateprogram.NewFinder(root, nil, []string{root}), target) {
 		t.Fatal("launchd node shares the Hub program")
@@ -169,7 +174,7 @@ func TestControlledTopologyRunningNode(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("Edge-supported hosts")
 	}
-	target := resolvedPath(updatetest.ProgramSource(t, "personad", "", "", `package main
+	target := updateprogram.ResolvePath(updatetest.ProgramSource(t, "personad", "", "", `package main
 import ("fmt"; "io"; "os"; "os/exec")
 func main() {
 	if os.Args[1] == "assistant" {
@@ -224,9 +229,33 @@ func main() {
 			if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "ready\n" {
 				t.Fatalf("node readiness: %q, %v", line, err)
 			}
-			if got := updateprogram.ExclusiveHubProgram(ctx, serviceFinder{}, target); got != test.exclusive {
+			if got := updateprogram.ExclusiveHubProgram(ctx, updateprogram.Finder{}, target); got != test.exclusive {
 				t.Fatalf("exclusive = %t, want %t", got, test.exclusive)
 			}
 		})
 	}
+}
+
+func writeTopologyService(t *testing.T, dir, name, content string) {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func topologyShortTempDir(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return t.TempDir()
+	}
+	dir, err := os.MkdirTemp("/tmp", "ph")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
 }
