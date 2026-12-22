@@ -2924,5 +2924,15 @@
       "name": "ヘルス",
       "description": "健康の摂取、筋力トレーニング、保存済み記録、許可されたスマートフォン同期のためのホーム。"
     }
+  },
+  "mail": {
+    "en": {
+      "name": "Mail",
+      "description": "Connect Gmail, Outlook and other IMAP/SMTP accounts. Ask Persona to search, read, organize and move messages, or draft and send email with a preview and your approval before sending. New mail is checked every six minutes."
+    },
+    "ja": {
+      "name": "メール",
+      "description": "Gmail、Outlook、その他の IMAP/SMTP メールアカウントを接続します。メッセージの検索・閲覧・整理・移動や、下書き・送信を Persona に頼めます。送信前には内容をプレビューして承認できます。新着メールは約6分ごとに確認されます。"
+    }
   }
 }
