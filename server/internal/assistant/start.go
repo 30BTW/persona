@@ -30,7 +30,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
-	"github.com/nwverse/persona/server/internal/assistant/taskconversation"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -923,7 +923,7 @@ func (s *Service) Start(ctx context.Context, p StartParams) (proto.Session, erro
 
 func (s *Service) startUserWith(ctx context.Context, p StartParams, start func(context.Context, StartParams) (proto.Session, error)) (proto.Session, error) {
 	if p.Task {
-		return taskconversation.Start(ctx, taskConversationHost{s}, p, start)
+		return taskapp.StartConversation(ctx, taskConversationHost{s}, p, start)
 	}
 	if p.Origin == "" || p.Origin == OriginUser {
 		p.Text = prompts.ProtectUserMessage(p.Text)
@@ -1486,7 +1486,7 @@ func (s *Service) launchAppConversation(ctx context.Context, app appConversation
 	sess, err := s.Start(ctx, p)
 	if err != nil {
 		if p.Task && sess.SessionID != "" {
-			return appConversationStarted{Session: sess, TaskID: taskconversation.ID(sess)}, err
+			return appConversationStarted{Session: sess, TaskID: taskapp.ConversationID(sess)}, err
 		}
 		return appConversationStarted{}, err
 	}
@@ -1525,7 +1525,7 @@ func (s *Service) launchAppConversation(ctx context.Context, app appConversation
 	}
 	result := appConversationStarted{Session: sess, LauncherNote: *note}
 	if p.Task {
-		result.TaskID = taskconversation.ID(sess)
+		result.TaskID = taskapp.ConversationID(sess)
 	}
 	return result, nil
 }
@@ -1543,7 +1543,7 @@ func (s *Service) reconcileAppConversationStart(ctx context.Context, lang i18n.L
 			s.setConversationOriginDevice(sess.SessionID, string(app.Device))
 			if app.Start.Task {
 				taskSession = sess
-				taskErr = taskconversation.Ensure(cctx, taskConversationHost{s}, app.Start, sess)
+				taskErr = taskapp.EnsureConversation(cctx, taskConversationHost{s}, app.Start, sess)
 			}
 			if app.ownerStart() {
 				s.availStartedBy(sess.MachineID, sess.SessionID, availability.RoundOwner, time.Now())
@@ -1571,12 +1571,12 @@ func (s *Service) reconcileAppConversationStart(ctx context.Context, lang i18n.L
 		}, func(sess proto.Session) any {
 			result := appConversationStarted{Session: sess}
 			if app.Start.Task {
-				result.TaskID = taskconversation.ID(sess)
+				result.TaskID = taskapp.ConversationID(sess)
 			}
 			return result
 		})
 	if taskErr != nil {
-		return taskconversation.Failure(lang, taskSession, taskErr), true
+		return taskapp.ConversationFailure(lang, taskSession, taskErr), true
 	}
 	return outcome, found
 }
@@ -1671,7 +1671,7 @@ func (s *Service) startRoutes() {
 			execCtx, attempt := startops.Track(execCtx, store)
 			result, err := s.launchAppConversation(execCtx, launch)
 			if launch.Start.Task && result.Session.SessionID != "" && err != nil {
-				return taskconversation.Failure(lang, result.Session, err)
+				return taskapp.ConversationFailure(lang, result.Session, err)
 			}
 			if refused, ok := errors.AsType[*models.PickError](err); ok {
 				return attempt.EncodeResult(lang, nil, refused.Status, refused.Err)

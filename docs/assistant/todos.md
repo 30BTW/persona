@@ -10,15 +10,18 @@ The existing conversation-start API accepts `task: true`; `conversation_new` acc
 creation remains unchanged. A successful task start includes `task_id` beside `session`.
 
 The manager starts an empty conversation, creates the managed task and saves its session link before delivering the
-first instruction. The existing task links retain that identity after a manager restart or a worker release. The task
+first instruction. Its origin records the task conversation; main supervision and overview follow the source space's
+privacy policy. Private tasks do not gain a main supervisor or publish a task feed there. The existing task links
+retain that identity after a manager restart, a worker release or a normal membership update. The task
 ID and first-message delivery key are deterministic for that conversation, so an uncertain start can be reconciled
 without creating another task. Follow up through that conversation; a missing task execution does not fall back to
 the main conversation.
 
 Automatic task context contains only that task's request and state. It reuses the existing shared-memory assembler
 with the task and project coordinates, including applicability, provenance and byte budgets. General published rules
-can serve several tasks; unrelated task histories and global work snapshots are not automatically copied. Ordinary
-memory settings and other conversation types keep their existing behavior. The main conversation's existing task
+can serve several tasks; unrelated task histories and global work snapshots are not automatically copied. A
+space configured with `context: none` receives no automatic task or memory context. Ordinary memory settings and
+other conversation types keep their existing behavior. The main conversation's existing task
 and workbench projections provide the overview; a delivery topic is optional.
 
 ## Proposing a priority change
