@@ -160,6 +160,34 @@ func TestGuardedPoolReentrantDefaultModeCountsOnly(t *testing.T) {
 	}
 }
 
+// A re-entry is logged once a minute per pool method the caller used, not once for every method: two re-entries
+// through QueryRow log one line, a third through Exec its own. (A wrapper frame around acquire once made every
+// re-entry share one site.)
+func TestGuardedPoolReentrantLogsOncePerMethod(t *testing.T) {
+	d, sink := guardedTestDB(t, AllSets, WithMaxConns(2))
+	err := d.TransactionContext(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1`); err != nil {
+			return err
+		}
+		for range 2 {
+			if err := readPoolInsideTransaction(ctx, d); err != nil {
+				return err
+			}
+		}
+		_, err := d.pool.Exec(ctx, `SELECT 3`)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("default mode refused a re-entrant acquire: %v", err)
+	}
+	if got := d.PoolStats().ReentrantAcquireTotal; got != 3 {
+		t.Fatalf("db_pool_reentrant_acquire_total = %d, want 3", got)
+	}
+	if got := strings.Count(sink.text(), "re-entrant acquire:"); got != 2 {
+		t.Fatalf("%d re-entry log lines, want 2 (QueryRow once, Exec once):\n%s", got, sink.text())
+	}
+}
+
 // holdTheOnlyConnection borrows the pool's one connection until release is closed.
 func holdTheOnlyConnection(t *testing.T, d *DB, release <-chan struct{}) <-chan struct{} {
 	t.Helper()

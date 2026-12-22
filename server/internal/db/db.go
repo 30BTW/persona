@@ -321,9 +321,7 @@ func connectPool(ctx context.Context, url, app string, role PoolRole, maxConns i
 	applySessionTimeouts(cfg.ConnConfig.RuntimeParams, role, openCfg)
 	cfg.MaxConns = maxConns
 	cfg.MaxConnIdleTime = 5 * time.Minute
-	if rp != nil {
-		cfg.ConnConfig.Tracer = releaseTracer{rp: rp}
-	}
+	cfg.ConnConfig.Tracer = poolTracer{rp: rp}
 	cfg.AfterConnect = func(_ context.Context, c *pgx.Conn) error {
 		utcTimes(c.TypeMap())
 		if pids != nil {
