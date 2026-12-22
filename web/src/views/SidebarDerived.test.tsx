@@ -482,7 +482,7 @@ describe("SidebarDerived pinned directions and expansion", () => {
     await settle();
 
     expect(expandBtn.getAttribute("aria-expanded")).toBe("true");
-    expect(dir.querySelector('a[href="/todos?id=todo-1"]')).not.toBeNull();
+    expect(dir.querySelector('a[href^="/todos?id=todo-1"]')?.getAttribute("href")).toBe("/todos?id=todo-1&standalone=1");
     expect(document.body.querySelector('[aria-haspopup="dialog"][aria-expanded="true"]')).toBeNull();
 
     const taskExpandBtn = dir.querySelector<HTMLButtonElement>(`button[aria-label="${t("sidebar.task_agents", { name: "Rebalance ETFs" })}"]`)!;
