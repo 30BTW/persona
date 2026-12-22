@@ -1504,6 +1504,11 @@ func (s *Service) pushResult(ctx context.Context, n Notification) (NotifyResult,
 	if n.Asked { // the conversation pushed what matters itself: its own finished push is left out (fleet_push.go)
 		s.noteAsked(n.SessionID)
 	}
+	ctx = withCardLedger(ctx, src, n.SessionID)
+	if held, ok := pushgrade.LocalUnverifiedP0Hold(n, s.hello(ctx).UnverifiedP0Held); ok {
+		s.noteCardResult(ctx, src, n, held)
+		return held, nil
+	}
 	res, err := s.hub.NotifyRequest(ctx, NotifyRequest{Notification: n})
 	if err != nil {
 		s.logf("assistant: push: %v", err)

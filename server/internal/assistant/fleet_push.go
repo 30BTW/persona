@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -511,7 +512,9 @@ func (s *Service) deliverCardThen(source string, n Notification, after func(ctx 
 		defer cancel()
 		s.notifyGate().CapPush(ctx, &n) // a track's push_cap; never a card's
 		n.GateClass = cardGateClass(source, n)
-		res, err := s.hub.NotifyRequest(ctx, NotifyRequest{Notification: n})
+		owner := s.supervisingOwner(ctx, n)
+		notifyCtx := withCardLedger(ctx, cmp.Or(source, cardUntagged), owner)
+		res, err := s.hub.NotifyRequest(notifyCtx, NotifyRequest{Notification: n})
 		if n.Interaction != nil && n.Interaction.ToolName == proto.SecretHandoffTool {
 			s.noteHandoffPush(n.Interaction.ID, res, err) // what an expired hand-off says (secret_handoff.go)
 		}
@@ -519,7 +522,7 @@ func (s *Service) deliverCardThen(source string, n Notification, after func(ctx 
 			s.logf("assistant: push: %v", err)
 		} else {
 			// Off the caller's way, no lock of theirs is held: the owner may be read from the to-dos.
-			s.noteCardOwnerResult(ctx, source, s.supervisingOwner(ctx, n), res)
+			s.noteCardOwnerResult(notifyCtx, source, owner, n.ID, res)
 		}
 		if after != nil {
 			after(ctx, res, err)
