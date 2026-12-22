@@ -945,7 +945,7 @@ function heldDeleteView(model, translate = key => key) {
   assert.ok(method);
   const View = new Function('tr','return '+stripTypeScriptTypes('class HeldView { '+method[0]+' }'))(translate);
   const view = new View();
-  view.model=model; view.sendCurrent=()=>true; view.revisionVisibilityRevision=1;
+  view.model=model; view.sendCurrent=()=>true; view.messages={revisionVisibilityRevision:1};
   view.getUIContext=()=>({showAlertDialog:dialog=>{view.dialog=dialog;}});
   return view;
 }
@@ -976,7 +976,7 @@ test('held Agent native delete confirmation rechecks manager state, ownership an
     if(change==='row')update([held('x','failed','Not sent.')]);
     if(change==='removed')update([]);
     if(change==='reconnect')model.generation++;
-    if(change==='hidden-and-shown')view.revisionVisibilityRevision++;
+    if(change==='hidden-and-shown')view.messages.revisionVisibilityRevision++;
     if(change==='route')view.sendCurrent=()=>false;
     if(change==='read-only')update([entry],{read_only:true});
     if(change==='model')view.model=heldFixture().model;
