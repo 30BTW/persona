@@ -205,6 +205,8 @@ registerHooks({
           const s = globalThis.__wave29c;
           export const workScheduler = {
             NetworkType: { NETWORK_TYPE_ANY: 0, NETWORK_TYPE_WIFI: 2 },
+            ChargingType: { CHARGING_PLUGGED_ANY: 0 },
+            async obtainAllWorks() { return s.startedWorks; },
             startWork(info) { s.startedWorks.push(info); },
             stopWork(info, cancel) { s.stoppedWorks.push({ info, cancel }); },
             stopAndClearWorks() { s.clearedWorks++; }
@@ -693,7 +695,7 @@ test('B2+B3+P2+P3: WorkScheduler counts unknown + crashed pending mutations, pre
 
   const ctx = { applicationInfo: { name: 'com.example.persona.harmony' } };
   const scheduler = new NativeWorkSchedulerController();
-  assert.equal(scheduler.schedulePeriodicRefresh(ctx, 60_000), true);
+  assert.equal(await scheduler.schedulePeriodicRefresh(ctx, 60_000), true);
   assert.equal(w29cState.startedWorks[0].workId, WIDGET_REFRESH_WORK_ID);
   assert.equal(w29cState.startedWorks[0].repeatCycleTime, MIN_WORK_SCHEDULER_CYCLE_MS);
 

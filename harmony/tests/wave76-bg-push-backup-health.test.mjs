@@ -98,9 +98,11 @@ const moduleMap = new Map([
     const s = globalThis.__w76;
     export class WorkSchedulerExtensionAbility {}
     export const workScheduler = {
-      NetworkType: { NETWORK_TYPE_ANY: 0 },
+      NetworkType: { NETWORK_TYPE_ANY: 0, NETWORK_TYPE_WIFI: 2 },
+      ChargingType: { CHARGING_PLUGGED_ANY: 0 },
       BatteryStatus: { BATTERY_STATUS_LOW: 0, BATTERY_STATUS_OKAY: 1, BATTERY_STATUS_LOW_OR_OKAY: 2 },
       StorageRequest: { STORAGE_LEVEL_LOW: 0, STORAGE_LEVEL_OKAY: 1, STORAGE_LEVEL_LOW_OR_OKAY: 2 },
+      async obtainAllWorks() { return s.workStarted; },
       startWork(info) { s.workStarted.push(structuredClone(info)); },
       stopWork(info, cancel) { s.workStopped.push({ info: structuredClone(info), cancel }); },
       stopAndClearWorks() { s.workStopped.push({ clearAll: true }); }
@@ -203,7 +205,12 @@ const moduleMap = new Map([
         const m = getMap(name);
         return {
           async get(k, def) { return m.has(k) ? m.get(k) : def; },
+          putSync(k, v) { m.set(k, v); },
           async put(k, v) { m.set(k, v); },
+          getAllSync() {
+            if (s.prefGetAllErrStores.has(name)) throw new Error('pref_read_err');
+            return Object.fromEntries(m.entries());
+          },
           async getAll() {
             if (s.prefGetAllErrStores.has(name)) throw new Error('pref_read_err');
             return Object.fromEntries(m.entries());
@@ -1473,7 +1480,7 @@ test('BackupMigrationPolicy & EntryBackupAbility verify config, real versionCode
   assert.equal(w76.prefStores.get('persona_dictation')?.get('lastLocale'), '中文-简体');
   assert.equal(w76.prefStores.has('persona_health_kit_sync'), false);
 
-  // Oversized manifest reports manifest_too_large; partial flush reports partial_restore
+  // Oversized manifest reports manifest_too_large; persistent flush failure prevents durable rollback
   w76.fsFiles.set(manifestPath, 'x'.repeat(BACKUP_MANIFEST_MAX_BYTES + 10));
   assert.equal(JSON.parse(await backupAbility.onRestoreEx({ code: 150 }, ''))[0].errorInfo, 'manifest_too_large');
   w76.fsFiles.set(manifestPath, JSON.stringify({
@@ -1481,7 +1488,7 @@ test('BackupMigrationPolicy & EntryBackupAbility verify config, real versionCode
     stores: { persona_phone_text_size: { choice: 'large' }, persona_inbox: { grouping: 'time' } }
   }));
   w76.prefFlushErrStores.add('persona_inbox');
-  assert.equal(JSON.parse(await backupAbility.onRestoreEx({ code: 150 }, ''))[0].errorInfo, 'partial_restore');
+  assert.equal(JSON.parse(await backupAbility.onRestoreEx({ code: 150 }, ''))[0].errorInfo, 'restore_rollback_failed');
   await backupAbility.onRelease(1);
 });
 

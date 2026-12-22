@@ -22,11 +22,16 @@ import {
 } from '../core/WidgetCards';
 import type { WidgetCardsSnapshot, WidgetFormName } from '../core/WidgetCards';
 import {
+  WIDGET_REFRESH_WORK_ID,
   WIDGET_STORE_BG_HEALTH_KEY,
+  WORK_SCHEDULER_ABILITY_NAME,
+  WORK_SCHEDULER_DEADLINE_MS,
   WORK_SCHEDULER_MAX_MUTATION_SCAN,
+  isWidgetRefreshWork,
   parseWorkSchedulerHealth,
   recordWorkSchedulerOutcome,
   serializeWorkSchedulerHealth,
+  shouldBackOffWork,
   shouldSkipBackgroundRefresh
 } from '../core/WorkSchedulerPolicy';
 import type { WorkSchedulerHealthState } from '../core/WorkSchedulerPolicy';
@@ -98,18 +103,73 @@ interface BackgroundMaintenanceSnapshot {
  */
 export default class PersonaWorkSchedulerAbility extends WorkSchedulerExtensionAbility {
   private runGeneration: number = 0;
+  private deadlineMs: number = 0;
+  private cancelRun?: () => void;
 
   private isStaleRun(generation: number): boolean {
-    return generation !== this.runGeneration;
+    return generation !== this.runGeneration || Date.now() >= this.deadlineMs;
   }
 
-  onWorkStart(_work: workScheduler.WorkInfo): void {
-    const generation = ++this.runGeneration;
-    void this.runBackgroundMaintenance(generation);
+  private belongsToApp(work: workScheduler.WorkInfo): boolean {
+    try {
+      const bundle = this.context?.applicationInfo?.name;
+      return !bundle || !work.bundleName || bundle === work.bundleName;
+    } catch (_) {
+      return false;
+    }
   }
 
-  onWorkStop(_work: workScheduler.WorkInfo): void {
-    ++this.runGeneration;
+  onWorkStart(work: workScheduler.WorkInfo): void {
+    if (!work || !isWidgetRefreshWork(work.workId, work.abilityName) || !this.belongsToApp(work)) return;
+    void this.runBackgroundMaintenance(undefined, work);
+  }
+
+  onWorkStop(work: workScheduler.WorkInfo): void {
+    // A stop without metadata still revokes our sole in-flight execution.
+    if (work?.workId !== undefined && work.workId !== WIDGET_REFRESH_WORK_ID) return;
+    if (work?.abilityName && work.abilityName !== WORK_SCHEDULER_ABILITY_NAME) return;
+    this.cancelRun?.();
+  }
+
+  private releaseWork(work?: workScheduler.WorkInfo): void {
+    // Release this execution, not its periodic registration. A platform stop already did this.
+    if (!work) return;
+    try { workScheduler.stopWork(work, false); } catch (_) {}
+  }
+
+  async runBackgroundMaintenance(expectedGeneration?: number, work?: workScheduler.WorkInfo): Promise<number> {
+    if (this.cancelRun !== undefined) return 0;
+    const generation = expectedGeneration !== undefined ? expectedGeneration : ++this.runGeneration;
+    if (generation !== this.runGeneration) return 0;
+    this.deadlineMs = Date.now() + WORK_SCHEDULER_DEADLINE_MS;
+    let timer = -1;
+    // Native IPC cannot always be aborted. Release the caller immediately, then fence the
+    // continuation at every dispatch and inside queued transactions, even after a restart.
+    const stopped = new Promise<number>((resolve) => {
+      const cancel = (): void => {
+        if (generation !== this.runGeneration) return;
+        ++this.runGeneration;
+        this.cancelRun = undefined;
+        clearTimeout(timer);
+        resolve(0);
+      };
+      this.cancelRun = cancel;
+      timer = setTimeout((): void => {
+        if (this.cancelRun !== cancel) return;
+        cancel();
+        this.releaseWork(work);
+      }, WORK_SCHEDULER_DEADLINE_MS);
+    });
+    try {
+      const count = await Promise.race([this.performMaintenance(generation), stopped]);
+      return this.isStaleRun(generation) ? 0 : count;
+    } finally {
+      clearTimeout(timer);
+      if (generation === this.runGeneration) {
+        this.cancelRun = undefined;
+        this.releaseWork(work);
+      }
+    }
   }
 
   private async countStaleUnknownMutations(generation: number): Promise<MutationScanResult> {
@@ -197,14 +257,14 @@ export default class PersonaWorkSchedulerAbility extends WorkSchedulerExtensionA
     } catch (_) {}
   }
 
-  async runBackgroundMaintenance(expectedGeneration?: number): Promise<number> {
-    const generation = expectedGeneration !== undefined ? expectedGeneration : ++this.runGeneration;
-    if (this.isStaleRun(generation)) return 0;
+  private async performMaintenance(generation: number): Promise<number> {
     const nowMs = Date.now();
     let refreshedForms = 0;
     let transientFailures = 0;
     let permanentFailures = 0;
     try {
+      const health = await widgetSharedStore.get(this.context, WIDGET_STORE_BG_HEALTH_KEY, WIDGET_STORE_NAME);
+      if (this.isStaleRun(generation) || shouldBackOffWork(parseWorkSchedulerHealth(health), nowMs)) return 0;
       const scanResult = await this.countStaleUnknownMutations(generation);
       if (this.isStaleRun(generation)) return 0;
       const unknownMutationsCount = scanResult.count;
@@ -224,12 +284,13 @@ export default class PersonaWorkSchedulerAbility extends WorkSchedulerExtensionA
         readKeys,
         (current: Record<string, string>): WidgetStoreMutation<BackgroundMaintenanceSnapshot> => {
           // Transaction-level generation check prevents queued stale runs from writing (Astra P2-R2-01).
-          if (this.isStaleRun(generation)) {
+          const prevHealth = parseWorkSchedulerHealth(current[WIDGET_STORE_BG_HEALTH_KEY] || '');
+          if (this.isStaleRun(generation) || shouldBackOffWork(prevHealth, nowMs)) {
             return {
               writes: {},
               result: {
                 skipped: true,
-                health: parseWorkSchedulerHealth(current[WIDGET_STORE_BG_HEALTH_KEY] || ''),
+                health: prevHealth,
                 legacyRaw: '',
                 updatedCards: parseWidgetCardsSnapshot(current[WIDGET_STORE_CARDS_KEY] || ''),
                 formIds: [],
@@ -241,7 +302,6 @@ export default class PersonaWorkSchedulerAbility extends WorkSchedulerExtensionA
           }
           const cardsSnapshot = parseWidgetCardsSnapshot(current[WIDGET_STORE_CARDS_KEY] || '');
           const pendingToggles = parsePendingTodoToggles(current[WIDGET_STORE_PENDING_TOGGLES_KEY] || '');
-          const prevHealth = parseWorkSchedulerHealth(current[WIDGET_STORE_BG_HEALTH_KEY] || '');
           const rolledCards = reconcileWidgetMeetingAtTime(cardsSnapshot, nowMs);
           // Occurrence-aware rollover detection (Astra P2-R2-04).
           const meetingNeedsRollover = rolledCards !== cardsSnapshot && (
