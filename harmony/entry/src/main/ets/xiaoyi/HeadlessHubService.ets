@@ -77,7 +77,7 @@ import { XiaoYiRoute, buildXiaoYiRouteUri, createXiaoYiRoute, sanitizeHttpUrl } 
 import { loadAgentSetups, RecentAgentSetup } from '../models/AgentLaunchChoices';
 import { intakeAmount, intakeRoute } from '../models/HealthIntake';
 import { HubProfile, Wire } from '../models/Wire';
-import { taskAckRow, isRouteAbsenceFailure } from '../models/TaskRouteCompat';
+import { taskAckRow, domainDetailRow, isRouteAbsenceFailure } from '../models/TaskRouteCompat';
 import type { RouteAbsenceEvidence } from '../models/TaskRouteCompat';
 import { CredentialVault } from '../platform/CredentialVault';
 import { Pairing } from '../platform/Pairing';
@@ -1413,12 +1413,14 @@ export class HeadlessHubService implements A2AReplayStore {
       const cleanNotes = notes.trim();
       if (cleanNotes) body['notes'] = cleanNotes;
       const opId = operation?.id ?? util.generateRandomUUID().toLowerCase();
-      // Wave 1 (#34278): POST /tasks is the canonical Core create twin. It answers {"task":…}
-      // instead of the wide {"todo":…}; accept both. On an N-1 Hub whose /tasks route is absent,
-      // retry the legacy /todos create once, but never after a handler business refusal.
+      // H1 (#34745): "remember a to-do" is an owner personal reminder, so the primary write is
+      // the personal-todos module collection answering {"item":…}. On an explicit, verifiable
+      // pre-handler route absence (module not loaded / N-1 Hub) retry the identical create once at
+      // the legacy wide /todos collection with the SAME op id. Business 404/403/timeout and every
+      // handler refusal never replays, so the to-do cannot be created twice.
       let res: Record<string, Object>;
       try {
-        res = await this.requestJson(conn, '/api/v1/tasks', 'POST', body, opId);
+        res = await this.requestJson(conn, '/api/v1/modules/personal-todos/items', 'POST', body, opId);
       } catch (error) {
         // requestJson normally maps HttpFailure to HeadlessHubFailure but preserves status/rawBody;
         // accept either shape (and duck-typed test doubles) for the strict absence classification.
@@ -1437,11 +1439,11 @@ export class HeadlessHubService implements A2AReplayStore {
         }
         res = await this.requestJson(conn, '/api/v1/todos', 'POST', body, opId);
       }
-      // Wire.object(missingKey) returns {} which is truthy, so a `||` fallback would never reach
-      // the Core {"task":…} envelope. taskAckRow checks the actual key first.
-      const todoObj = taskAckRow(res) || Wire.payload([], []);
-      const id = Wire.text(todoObj, 'id', Wire.text(res, 'id'));
-      const savedTitle = Wire.text(todoObj, 'title', cleanTitle);
+      // Decode {"item":…} (personal module), then {"task":…}/{"todo":…} (legacy fallback).
+      // Wire.object(missingKey) returns {} which is truthy, so key-presence helpers are required.
+      const itemObj = domainDetailRow(res) || taskAckRow(res) || Wire.payload([], []);
+      const id = Wire.text(itemObj, 'id', Wire.text(res, 'id'));
+      const savedTitle = Wire.text(itemObj, 'title', cleanTitle);
       return {
         id: id,
         title: savedTitle,

@@ -10,7 +10,7 @@ import { stopClientTimers, testFixture, waitForRequest } from './support/test-re
 // Keep Wave 99's client platform mocks, but load the real feed and its dependencies.
 registerHooks({
   resolve(specifier, context, next) {
-    if (/\/(Assistant(Feed|FeedActions|PlanController|TodoController|Receipt)|BriefRowActions)\.ets$/.test(context.parentURL) && specifier.startsWith('.')) {
+    if (/\/(Assistant(Feed|FeedActions|PlanController|TodoController|Receipt)|BriefRowActions|TodoDomainRead)\.ets$/.test(context.parentURL) && specifier.startsWith('.')) {
       return resolveArkTSImport(specifier, context.parentURL);
     }
     return next(specifier, context);
@@ -53,7 +53,7 @@ test('Wave 100: observable façades retain their trace, public API and export fi
   ]);
   assert.deepEqual(declarations(feed), [
     [77, '33a3352fa725f2f033306238c231c3683ac39f6aa4e97b3e8726d900398ca762'],
-    [114, '2c8dfc2eae6041778285f374b5804657a9bc65bad228b423e3f6624736f0f617'],
+    [114, '1152ae960dbd557d2c5eeeb9565981d79303f706e3591f352680a6356f079ad7'],
     [13, 'a5d7a8a35124685a8fbedbc8481b8deb79f654c8da65fc5adfbd31281f4998ea']
   ]);
 });

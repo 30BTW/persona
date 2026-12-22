@@ -1842,6 +1842,7 @@ export class ClientConnectionController {
           this.host.todoRead().change++;
           this.repository?.invalidateInFlightGets?.('/api/v1/todos');
           this.repository?.invalidateInFlightGets?.('/api/v1/tasks');
+          this.repository?.invalidateInFlightGets?.('/api/v1/modules/personal-todos/items');
         }
         this.host.queueRefresh(['session','sessions','sessions_delta','session_delta','machines','managers','todo','todos','task','tasks','inbox'].includes(type));
       }

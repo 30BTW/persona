@@ -36,7 +36,7 @@ function ark(path, exports, dependencies = {}) {
 }
 const { Wire, HubProfile } = ark('models/Wire', 'Wire, HubProfile');
 const { intakeRoute, intakeAmount } = ark('models/HealthIntake', 'intakeRoute, intakeAmount', { Wire });
-const compat = ark('models/TaskRouteCompat', 'taskAckRow, isRouteAbsenceFailure');
+const compat = ark('models/TaskRouteCompat', 'taskAckRow, domainDetailRow, isRouteAbsenceFailure');
 const screenLock = {};
 class HttpFailure extends Error {
   constructor(status) { super('http_error'); this.status = status; }

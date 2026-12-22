@@ -106,7 +106,7 @@ import type { HeldBlockerMeta, UndeliveredBackgroundTask } from '../core/HeldMes
 import { tr, Strings } from '../design/Strings';
 import { withSourceContext, messageDisplay } from './Compatibility';
 import { MutationRecord } from './MutationStore';
-import { canonicalMutationPath } from './TaskRouteCompat';
+import { mutationItemKey } from './TaskRouteCompat';
 import { TranscriptModel } from './TranscriptModel';
 import type { TranscriptLoadState } from './TranscriptModel';
 import type { ItemsErrorKind } from '../core/ItemsLoadRecovery';
@@ -1394,13 +1394,15 @@ export class ClientModel {
   isForegroundChat(): boolean { return !this.retired && this.foreground && this.chatVisible && this.isChat(); }
   reportError(error: Error | HttpFailure): void { this.failure(error as Error); }
   operationBlocked(path: string): boolean {
-    // Compare through canonicalMutationPath so a journal record persisted under /todos before the
-    // prefix upgrade still blocks the equivalent /tasks write afterwards (#34278). The active
-    // profile manager is the journal scope manager, so a redundant ?manager=<self> is folded with
-    // a legacy no-query record while an explicit other-manager query stays distinct.
+    // Compare through the domain-independent item key so a journal record persisted under /todos
+    // before the prefix upgrade blocks the equivalent /tasks or personal-module write afterwards
+    // (#34278/#34745 H1). The active profile manager is the journal scope manager, so a redundant
+    // ?manager=<self> is folded with a legacy no-query record while an explicit other-manager query
+    // stays distinct.
     const scopeManager = (this.profile?.manager || '').trim();
-    const canonical = canonicalMutationPath(path, '', scopeManager);
-    return this.unresolvedWrites.some((record: MutationRecord): boolean => canonicalMutationPath(record.path, record.method, scopeManager) === canonical);
+    const canonical = mutationItemKey(path, scopeManager);
+    return this.unresolvedWrites.some((record: MutationRecord): boolean =>
+      mutationItemKey(record.path, scopeManager) === canonical);
   }
   private failure(error: Error): void { this.connection.failure(error); }
   private saveProfiles(): Promise<void> { return this.connection.saveProfiles(); }
