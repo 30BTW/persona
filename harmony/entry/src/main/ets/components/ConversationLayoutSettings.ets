@@ -17,6 +17,7 @@ import { ButtonStyles, SelectStyles } from '../design/Controls';
 import { PhoneSettingsRow } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
+import { isSingularCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { DeviceLook, deviceLook } from '../models/DeviceLook';
 import { ClientModel } from '../models/ClientModel';
@@ -578,7 +579,9 @@ export struct ConversationLayoutSettings {
       if (undo) {
         this.detail('conversation_layout_compact_restore')
       } else {
-        Text(tr('conversation_layout_compact_preview').replace('{count}', String(plan.changes.length))
+        Text(tr(isSingularCount(plan.overrideCount)
+          ? 'conversation_layout_compact_preview_one' : 'conversation_layout_compact_preview')
+          .replace('{count}', String(plan.changes.length))
           .replace('{custom}', String(plan.overrideCount)))
           .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
