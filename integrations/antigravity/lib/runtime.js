@@ -5167,7 +5167,9 @@ function clearMemory(rawId) {
 }
 function applyMemory(acp, rawId, params, dirs) {
   const previous = memorySessions.get(rawId);
-  const eligible = acp.isAsst && !acp.guest && !acp.inbox && !options.remoteAgent &&
+  // Standing memory is optional on older CLIs. Supervision still requires
+  // directory support at both call sites, before reaching this function.
+  const eligible = acp.supportsAdditionalDirectories && acp.isAsst && !acp.guest && !acp.inbox && !options.remoteAgent &&
     !params.guest_policy && params.origin !== INBOX_ORIGIN && params.assistant !== false &&
     !isGuestSession(rawId) && !isInboxSession(rawId);
   const memory = params.memory_dir === undefined ? previous : params.assistant === true &&
@@ -5175,9 +5177,9 @@ function applyMemory(acp, rawId, params, dirs) {
   const text = eligible && memory && memoryPrompt(memory.dir, memory.instructions, AGY_RULE_MAX_BYTES);
   if (!text) {
     if (previous || params.memory_dir === "") clearMemory(rawId);
+    if (previous && !acp.supportsAdditionalDirectories) acp.evictSession(rawId);
     return;
   }
-  requireAdditionalDirectories(acp);
   dirs.push(syncPolicy(memoryRoot, rawId, text));
   // ACP caches session/resume by directory names. Refresh the cached rules when
   // the index changes in place, even if the policy and directory list are stable.
