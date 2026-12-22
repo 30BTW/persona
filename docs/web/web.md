@@ -3015,7 +3015,16 @@ away from the current grouping automatically; selecting it remembers the choice 
 the server-ranked projection (`GET /api/v1/agents/highlights`) with three mutually exclusive tiers (`needs_you`, `focused`,
 and `recent_quiet`), row-order locking while hovered or focused, and zero cold first-screen bundle growth. Turning the switch
 off—or connecting to an older hub that omits `agents_highlights` or answers 404—hides the tab and falls back cleanly to the
-previous ordinary grouping while preserving all session engagement data. Graduation or removal is tracked in #18803.
+hub's shared grouping, else the previous ordinary one, while preserving all session engagement data. Graduation or removal is
+tracked in #18803.
+
+The hub's shared `grouping` (#18750) wins over an ordinary one kept in the browser, but has no word for Highlights. So
+Highlights, once chosen, stays in that browser until it chooses another grouping, also when another device changes the shared
+one (#38983). `shownGrouping` in `web/src/lib/sidebar-api.ts` is the only place that decides this: the sidebar, the local
+Agents tab and the command palette read it through `useShownGrouping` (`web/src/lib/agents-grouping.ts`), and the
+switch-grouping shortcut starts from it. A choice in the menu or by the shortcut goes through `chooseAgentGrouping`, which
+shares all but Highlights. Leaving Highlights by **View all Agents** or a 404 (`leaveHighlights`), and opening a workspace in
+the tree (`setAgentGrouping`), change this browser alone and save nothing to the hub.
 
 ### Adding, graduating and removing an entry
 
