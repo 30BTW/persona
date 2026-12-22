@@ -651,7 +651,7 @@ func (n *Node) confirmLark(ctx context.Context, session string, ix proto.Interac
 			approvalID: res.ApprovalID,
 			reasonCode: res.Reason,
 		}
-		if ok && res.UserDenied() && !res.Pending {
+		if ok && res.UserDenied() && res.Reason == "" && !res.Pending {
 			out.userDenied = true
 			out.userNote = strings.TrimSpace(res.Message)
 		}
