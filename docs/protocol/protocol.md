@@ -475,6 +475,12 @@ approval. Older nodes keep their ordinary per-command confirmations. No approval
     resource stays V1. Both views share one revision and the owner's invalidations; adoption uses the selected
     view's recommendation digest. The private route does not take the view: the Manager rejects it as an invalid
     operation, and the Hub answers 503 `ui_placements_unavailable` to a `view` request the owner cannot serve.
+  - `ui_placements_timeline_v1` only beside `ui_placements_v1`, while the same live connection of the public layout
+    owner names it in its `manager.hello` capabilities; the default Manager's list and extension reports cannot add
+    it. Clients send `?timeline=1` on public GET and PATCH of `/api/v1/navigation/placements`; older requests omit
+    timeline from layout and recommendation, and the Hub answers 503 `ui_placements_unavailable` when the owner
+    cannot serve it. It shares the revision and invalidations with `ui_placements_v1`, and adoption uses the
+    selected view's recommendation digest.
   - `health_intake` only while the default manager is connected and names it in its `manager.hello` capabilities (an extension's report cannot add it): built-in water and protein records, daily totals, undo markers and the changes feed (see "Health intake"). Clients check this feature before offering intake controls; an older hub may refuse a watch request with 403 rather than 404.
   - `health_strength` only while the default manager names it in its `manager.hello`: strength exercises, sets, drafts, managed cards and pages under the reserved `-health-intake` id (see "Strength training"). Extension reports cannot enable it. It follows the Health module, independently of whether the owner added strength training.
   - `starred_messages` means the hub relays the starred-message routes. Clients load the index only after seeing the feature. A selected assistant from before those routes answers 404.
