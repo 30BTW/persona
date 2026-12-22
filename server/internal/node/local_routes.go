@@ -374,7 +374,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 				}
 				res.ToolVisibility = nil // decision metadata stays between the manager and node
 				resp = assistantwire.MCPLocalToolsReply{
-					MCPToolsReply: res, Session: wireids.SessionID(session), HideWorkSearch: !visibility.Allows(assistantwire.MCPWorkSearchTool),
+					MCPToolsReply: res, Session: wireids.SessionID(session), HideWorkSearch: !visibility.Allows(assistantwire.MCPWorkSearchTool), Space: assistant && !guest && assistantSpace(callerCwd) != spaceMain,
 				}
 			}
 		case nodeclient.ReportSubmit:
