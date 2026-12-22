@@ -313,7 +313,9 @@ go server/internal/assistant/decisionbrief core
 go server/internal/assistant/decisionformat core
 go server/internal/assistant/delivered core
 go server/internal/assistant/deliveryverify core
-go server/internal/assistant/deploymentwake core
+go server/internal/assistant/deployverify core
+go server/internal/assistant/deployverify/deploymentwake core
+go server/internal/assistant/deployverify/ledger core
 go server/internal/assistant/devicelist core
 go server/internal/assistant/devicelist/integration core
 go server/internal/assistant/devupdate core

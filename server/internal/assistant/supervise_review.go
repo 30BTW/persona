@@ -287,7 +287,7 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 			if r := parkMisrouteRefusal(a); r != "" {
 				return taskReviewCall{}, errors.New(r)
 			}
-			p, err := readParkInput(a.Reason, a.Until, a.WaitingOn, a.Evidence, now, true)
+			p, err := readParkInput(a.Reason, a.Until, a.WaitingOn, a.Evidence, now, true, parkDeploymentAdmission{})
 			if err != nil {
 				return taskReviewCall{}, err
 			}
