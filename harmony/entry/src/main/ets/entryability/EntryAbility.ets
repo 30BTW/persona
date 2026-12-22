@@ -83,7 +83,7 @@ import { nativeDesktopStatusBar } from '../platform/NativeDesktopStatusBar';
 import { nativeFloatWindow } from '../platform/NativeFloatWindow';
 import type { DesktopQuickMenuActionId } from '../core/MultiWindowState';
 import { extractShareHandoffTokenFromWant } from '../core/ShareExtensionFlow';
-import { consumePendingShareHandoff, purgeShareHandoffsForHub } from '../platform/ShareHandoffStore';
+import { claimPendingShareHandoff, purgeShareHandoffsForHub } from '../platform/ShareHandoffStore';
 
 class WidgetCallParcelable implements rpc.Parcelable {
   marshalling(_dataOut: rpc.MessageSequence): boolean { return true; }
@@ -117,6 +117,7 @@ export default class EntryAbility extends UIAbility {
   private pendingXiaoYiRoute: string = '';
   private pendingShareHandoffToken: string = '';
   private consumingShareHandoff: boolean = false;
+  private shareLeaseTimer: number = -1;
   private pendingShareHandoffRecheck: boolean = false;
   private drainingWidgetToggles: boolean = false;
   private reconcilingBackgroundFlag: boolean = false;
@@ -640,15 +641,27 @@ export default class EntryAbility extends UIAbility {
       this.pendingShareHandoffRecheck = true;
       return;
     }
-    if (typeof consumePendingShareHandoff !== 'function') return;
+    if (typeof claimPendingShareHandoff !== 'function') return;
     this.consumingShareHandoff = true;
     const expected = this.pendingShareHandoffToken;
     this.pendingShareHandoffToken = '';
-    consumePendingShareHandoff(this.context, expected).then((envelope): void => {
-      if (this.destroyed) return;
-      if (envelope && typeof client.receiveShareHandoff === 'function') {
-        client.receiveShareHandoff(envelope);
+    const paired = !client.demo && !client.profile.debugMock && !!client.profile.id &&
+      client.profiles.some(profile => profile.id === client.profile.id) &&
+      client.workspaceStatus(client.profile) !== 'workspace_pair_again';
+    claimPendingShareHandoff(this.context, expected, {
+      profileId: paired ? client.profile.id : '',
+      managerId: client.profile.manager,
+      retryAt: (deadline: number): void => {
+        if (this.destroyed || !this.visible) return;
+        clearTimeout(this.shareLeaseTimer);
+        this.shareLeaseTimer = setTimeout((): void => {
+          this.shareLeaseTimer = -1;
+          this.consumeShareHandoffOnResume();
+        }, Math.max(1, deadline - Date.now()));
       }
+    }).then(async (claim): Promise<void> => {
+      if (!claim) return;
+      if (this.destroyed || !client.receiveShareHandoff(claim)) await claim.release();
     }).catch(() => {}).finally((): void => {
       this.consumingShareHandoff = false;
       if (this.pendingShareHandoffRecheck) {
@@ -918,6 +931,8 @@ export default class EntryAbility extends UIAbility {
       }
     }
     this.visible = false;
+    clearTimeout(this.shareLeaseTimer);
+    this.shareLeaseTimer = -1;
     this.lifecycle++;
     const keepRecordingAlive = KnowledgeRecording.hasActiveCapture() && nativeBackgroundContinuity.hasActiveMode('audio_recording');
     const keepVoiceAlive = (deviceFeatures.voiceActive || urgentCallCenter.hasActiveCall()) && nativeBackgroundContinuity.hasActiveMode('voip');
@@ -994,6 +1009,8 @@ export default class EntryAbility extends UIAbility {
     nativeDesktopStatusBar.shutdown().catch(() => {});
     nativeFloatWindow.shutdown().catch(() => {});
     this.visible = false;
+    clearTimeout(this.shareLeaseTimer);
+    this.shareLeaseTimer = -1;
     this.lifecycle++;
     this.pendingNotification = undefined;
     this.pendingMeetingGuardEnd = undefined;

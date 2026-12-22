@@ -21,9 +21,9 @@ import { nativeVoipCall } from '../platform/NativeVoipCall';
 import { toastCenter } from '../models/ToastCenter';
 import { Haptics } from '../platform/Haptics';
 import { tr, trError } from '../design/Strings';
-import { decodeContinuationState } from '../core/ContinuationState';
+import { CONTINUATION_STATE_VERSION, decodeContinuationState, restoreContinuationScroll } from '../core/ContinuationState';
 import { formatSharedDraftText } from '../core/XiaoYiRoutes';
-import type { ShareHandoffEnvelope } from '../core/ShareExtensionFlow';
+import type { ShareHandoffClaim, ShareHandoffEnvelope } from '../core/ShareExtensionFlow';
 import { formatSharedMediaUrisSummary } from '../core/ShareExtensionFlow';
 import type { StarredSnapshot } from '../core/StarredMessages';
 import type { ExtensionUINavigationEffect } from '../models/ExtensionUI';
@@ -321,43 +321,22 @@ export interface IndexContinuationHost {
 export function dispatchPendingContinuation(host: IndexContinuationHost): void {
   const model = host.model;
   if (!model.pendingContinuation || !model.ready) return;
+  restoreContinuationScroll();
   const state = decodeContinuationState(model.pendingContinuation);
-  if (!state) {
+  if (!state || state.version !== CONTINUATION_STATE_VERSION || (state.demoMode !== model.demo && (model.demo || !!model.profile.id))) {
     model.pendingContinuation = '';
     model.clearPendingContinuationDraft();
     return;
   }
-  const isDemo = model.demo;
-  const isMultiManager = Array.isArray(model.managers) && model.managers.length > 1;
-  if (state.demoMode) {
-    if (!isDemo && !!model.profile.id) {
-      model.pendingContinuation = '';
-      model.clearPendingContinuationDraft();
-      return;
-    }
-    if (!isDemo && !model.profile.id) model.useDemo();
-  } else {
-    const mismatchProfile = !state.profileScope || (!!model.profile.id && model.profile.id !== state.profileScope);
-    const mismatchManager = state.version >= 2
-      ? (!!model.profile.id && state.managerId !== model.profile.manager)
-      : ((!!state.managerId && !!model.profile.id && model.profile.manager !== state.managerId) ||
-        (!state.managerId && isMultiManager));
-    if (isDemo || mismatchProfile || mismatchManager) {
-      model.pendingContinuation = '';
-      model.clearPendingContinuationDraft();
-      return;
-    }
-  }
-  if (!model.profile.id || host.navigationRestoredScope !== model.scope()) return;
+  if (state.demoMode && !model.demo) model.useDemo();
   const currentScope = model.demo ? 'demo' : model.profile.id;
   const currentManager = model.demo ? '' : model.profile.manager;
-  if (!state.demoMode &&
-    (currentScope !== state.profileScope ||
-      (state.version >= 2 ? state.managerId !== currentManager : (!state.managerId && isMultiManager) || (!!state.managerId && state.managerId !== currentManager)))) {
+  if (model.profile.id && (state.demoMode !== model.demo || state.profileScope !== currentScope || state.managerId !== currentManager)) {
     model.pendingContinuation = '';
     model.clearPendingContinuationDraft();
     return;
   }
+  if (!model.profile.id || host.navigationRestoredScope !== model.scope()) return;
   model.pendingContinuation = '';
   host.closeOverlays();
   const sectionSpaces: readonly string[] = ['persona', 'agents', 'inbox', 'settings', 'projects', 'todo', 'knowledge', 'health', 'devices', 'schedules', 'recordings', 'applications', 'overview', 'resources'];
@@ -377,6 +356,7 @@ export function dispatchPendingContinuation(host: IndexContinuationHost): void {
     matchedTarget = pool.find((item: ResourceRow) => item.machine === state.machineId && (item.session || item.id) === state.sessionId);
   }
   if (matchedTarget) {
+    restoreContinuationScroll(state);
     const targetSid = matchedTarget.session || matchedTarget.id;
     const alreadySelected = model.selected.machine === matchedTarget.machine &&
       (model.selected.session || model.selected.id) === targetSid;
@@ -805,44 +785,50 @@ export interface IndexShareHandoffHost {
 
 export async function runIndexApplyShareHandoff(
   host: IndexShareHandoffHost,
-  handoff: ShareHandoffEnvelope
+  claim: ShareHandoffClaim
 ): Promise<void> {
-  if (!handoff || handoff.autoSend !== false) return;
-  if (handoff.targetManagerId && !handoff.targetProfileId) return;
-  const initialOwner = host.currentModel();
-  if (handoff.targetProfileId) {
-    const switched = await initialOwner.prepareShareHandoffTarget(handoff.targetProfileId, handoff.targetManagerId).catch(() => false);
-    if (!switched) return;
+  const handoff = claim.envelope;
+  let transferred = false;
+  try {
+    if (handoff.autoSend !== false || handoff.mode !== 'draft' || claim.until <= Date.now()) return;
+    if (!handoff.targetProfileId) return;
+    const initialOwner = host.currentModel();
+    if (!await initialOwner.prepareShareHandoffTarget(
+      handoff.targetProfileId, handoff.targetManagerId).catch(() => false)) return;
+    const targetOwner = host.currentModel();
+    if (claim.until <= Date.now() || targetOwner !== initialOwner) return;
+    if (targetOwner.demo || targetOwner.profile.id !== handoff.targetProfileId) return;
+    if (targetOwner.profile.manager !== handoff.targetManagerId) return;
+    const stagedText = handoff.draftText ||
+      formatSharedDraftText(handoff.title, handoff.text, handoff.url) ||
+      formatSharedMediaUrisSummary(handoff.mediaUris);
+    if (!stagedText) return;
+    const result = await targetOwner.setPendingShareDraft(claim, stagedText);
+    if (result === 'delivered') {
+      transferred = true;
+      await claim.acknowledge();
+      return;
+    }
+    if (result !== 'staged') return;
+    transferred = true;
+    if (host.currentModel() !== targetOwner || targetOwner.profile.id !== handoff.targetProfileId ||
+      targetOwner.profile.manager !== handoff.targetManagerId || targetOwner.demo) {
+      targetOwner.clearPendingShareDraft();
+      return;
+    }
+    host.closeDrawerOverlays();
+    await openShareDestination(host, targetOwner, handoff);
+  } catch (_) {
+    host.currentModel().error = transferred ? 'request_updated' : 'cache_unavailable';
+  } finally {
+    // Once staged, the model owns the claim until the matching chat saves the draft.
+    if (!transferred) await claim.release();
   }
-  const targetOwner = host.currentModel();
-  if (handoff.targetProfileId && (targetOwner.demo || targetOwner.profile.id !== handoff.targetProfileId)) return;
-  if (handoff.targetManagerId && (targetOwner.demo || targetOwner.profile.manager !== handoff.targetManagerId)) return;
+}
+
+async function openShareDestination(host: IndexShareHandoffHost, targetOwner: ClientModel, handoff: ShareHandoffEnvelope): Promise<void> {
   const scope = targetOwner.scope();
   const generation = targetOwner.connectionGeneration();
-  const profileScope = targetOwner.demo ? 'demo' : targetOwner.profile.id;
-  const currentManager = targetOwner.demo ? '' : targetOwner.profile.manager;
-  host.closeDrawerOverlays();
-  if (handoff.mode === 'todo' && (handoff.todoTitle || handoff.draftText)) {
-    if (targetOwner.connected || targetOwner.demo) {
-      await targetOwner.createTodoFromText(
-        handoff.todoTitle || handoff.draftText,
-        handoff.title,
-        handoff.todoDueDate,
-        handoff.todoDueAt,
-        handoff.todoLocation,
-        tr('nlp_detected_location')
-      ).catch(() => {});
-    } else {
-      targetOwner.setPendingShareTodo(handoff, tr('nlp_detected_location'));
-    }
-    host.openSpace(targetOwner.todosPageVisible() ? 'todo' : 'persona');
-    return;
-  }
-  const stagedText = handoff.draftText ||
-    formatSharedDraftText(handoff.title, handoff.text, handoff.url) ||
-    formatSharedMediaUrisSummary(handoff.mediaUris);
-  if (!stagedText) return;
-  targetOwner.setPendingShareDraft(profileScope, handoff.targetMachineId, handoff.targetSessionId, stagedText, currentManager);
   if (handoff.targetMachineId && handoff.targetSessionId) {
     const targetProfile = handoff.targetProfileId || targetOwner.profile.id;
     const targetManager = handoff.targetManagerId || targetOwner.profile.manager;

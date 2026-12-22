@@ -1,7 +1,7 @@
 import { phoneWhenText } from '../core/PhoneDate';
 import { compactWorkspaceMenu } from '../components/WorkspacePlacementTabs';
 import { compactWorkspacePlacementID, ShellPlacements, showDirectionBadges } from '../core/ShellHosts';
-import type { ShareHandoffEnvelope } from '../core/ShareExtensionFlow';
+import type { ShareHandoffClaim } from '../core/ShareExtensionFlow';
 import { PhoneChatForward } from '../models/PhoneChatForward';
 import { PhoneForwardNewTray } from '../components/PhoneChatForward';
 import { PhoneMessageLiftHost } from '../components/PhoneMessageLift';
@@ -1475,7 +1475,7 @@ struct Index {
     const handoff = this.model.consumePendingShareHandoff();
     if (handoff) void this.applyShareHandoff(handoff);
   }
-  private async applyShareHandoff(handoff: ShareHandoffEnvelope): Promise<void> {
+  private async applyShareHandoff(handoff: ShareHandoffClaim): Promise<void> {
     await runIndexApplyShareHandoff({
       currentModel: (): ClientModel => this.model,
       closeDrawerOverlays: (): void => { this.spacesShown = false; this.phoneSettingsShown = false; },

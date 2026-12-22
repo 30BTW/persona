@@ -133,6 +133,19 @@ export class ChatDraftStore {
   async save(target: string, draft: ChatDraft): Promise<void> {
     const key = 'draft:' + target, raw = JSON.stringify(draft); return this.transaction(key, async (epoch: number): Promise<void> => this.local.put(key, raw, epoch));
   }
+  // The extension has one outstanding WAL slot. Keep its last receipt outside the draft:
+  // a crash between the two databases must not reinsert text after an edit, send or clear.
+  async acceptedShare(scope: string, token: string): Promise<boolean> {
+    return await this.local.get('share-receipt:' + scope) === token;
+  }
+  async saveShare(target: string, draft: ChatDraft, scope: string, token: string, until: number): Promise<void> {
+    const key = 'draft:' + target;
+    const values = new Map<string, string>();
+    values.set(key, JSON.stringify(draft));
+    values.set('share-receipt:' + scope, token);
+    await this.transaction(key, (epoch: number): Promise<void> =>
+      this.local.updateRecords(key, epoch, values, [], (): boolean => Date.now() < until));
+  }
   async appendForwards(target:string,references:Record<string,Object>[],images:DraftForwardImage[],revision:string,
     current:()=>boolean):Promise<ChatDraft> {
     const key='draft:'+target;

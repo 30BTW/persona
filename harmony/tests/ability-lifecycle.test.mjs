@@ -44,7 +44,7 @@ registerHooks({
    export const nativeReadAloud={async shutdown(){s.readAloudShutdowns=(s.readAloudShutdowns||0)+1;}};
    export const nativeHarmonyShare={suspend(){s.harmonyShareSuspended=(s.harmonyShareSuspended||0)+1;},resume(){s.harmonyShareResumed=(s.harmonyShareResumed||0)+1;},unregisterAll(){s.harmonyShareUnregistered=(s.harmonyShareUnregistered||0)+1;}};
    export const refreshWidgetFromModelNow=async()=>{s.widgetRefreshes=(s.widgetRefreshes||0)+1;};export const drainPendingWidgetTodoToggles=async()=>0;export const prunePendingWidgetTogglesForHub=async()=>{};
-   export const consumePendingShareHandoff=async()=>undefined;
+   export const claimPendingShareHandoff=async(...args)=>s.claimHandoff?.(...args);
    export const purgeShareHandoffsForHub=async()=>{};
    export const clipboardOfferWatcher={onBackground(){s.clipboardStops++;},async onForeground(){s.clipboardStarts++;}};
    export const documentScanBridge={cancelActive(){s.scanStops++;}};
@@ -94,7 +94,7 @@ registerHooks({
    export const nativeFloatWindow={bindAbilityContext(){},bindWindowStage(){},unbindWindowStage(){},setRestoreActionHandler(){},updatePulseSummary(){},syncFromModel(){s.floatSyncs++;},async focusMainWindow(){},async closeAllSubWindows(){},async forgetProfile(){},async shutdown(){s.floatWindowShutdowns=(s.floatWindowShutdowns||0)+1;}};
    export const AgentViewCore={fallback:null};export function nativeAgentViews(input){return input;}export function clearAgentListSortCaches(){}
    export const ClientModel={registerForgetHook(fn){s.forgetHooks=s.forgetHooks||[];s.forgetHooks.push(fn);s.forgetHook=async(id,ctx)=>{for(const h of s.forgetHooks)await h(id,ctx);};},registerStatusHook(fn){s.statusHooks=s.statusHooks||[];s.statusHooks.push(fn);s.statusHook=(p,w,ctx)=>{for(const h of s.statusHooks)h(p,w,ctx);};},registerMemoryTrimHook(fn){s.memoryTrimHooks=s.memoryTrimHooks||[];s.memoryTrimHooks.push(fn);},registerModelSyncHook(fn){s.modelSyncHooks=s.modelSyncHooks||[];s.modelSyncHooks.push(fn);s.notifyModelSyncHooks=()=>{for(const h of s.modelSyncHooks)h(client,{});};}};
-   export const client={section:12,connectDebugMockHub:(_context,spec)=>({appearance:spec.appearance,language:spec.language||'default',announceLanguage(){s.mockAnnouncements++;}}),closeDebugMockHub(){s.mockClosed=true;},
+   export const client={section:12,workspaceStatus(){return s.workspaceStatus || 'offline';},connectDebugMockHub:(_context,spec)=>({appearance:spec.appearance,language:spec.language||'default',announceLanguage(){s.mockAnnouncements++;}}),closeDebugMockHub(){s.mockClosed=true;},
     get ready(){return s.ready;},set ready(value){s.ready=value;},get connected(){return !!s.connected;},set connected(value){s.connected=value;},appearance:0,get language(){return s.language;},announceLanguage(){s.localeAnnouncements++;},error:'',demo:false,get profile(){return s.profile||{id:'',manager:''};},get profiles(){return s.profiles||[];},initialize:()=>{s.initializations++;return s.init;},activateForeground(){s.activated++;},async foregrounded(){s.foregrounded++;},async background(keep){s.background++;s.keepTransport=keep;},suspendBackgroundTransport(){},async shutdown(){s.background++;},async openNotification(target){s.notifications.push(target);},openXiaoYiRoute(route){s.xiaoYiRoutes.push(route);},receiveShareHandoff(env){s.shareHandoffs=(s.shareHandoffs||[]);s.shareHandoffs.push(env);return true;},async reconcileWrites(){},queueContinuation(){},setPushRouteRegistered(){},handleNetworkResilienceEvent(){},trimMemory(level){s.trimmedMemory=(s.trimmedMemory||[]);s.trimmedMemory.push(level);}};
   `};
   if(url.endsWith('.ets')||url.endsWith('.ts'))return {format:'module',shortCircuit:true,source:stripTypeScriptTypes(readFileSync(new URL(url),'utf8').replace(/@ObservedV2\s*/g,'').replace(/@Trace\s+/g,''))};
@@ -337,6 +337,48 @@ test('a pairing link still routes to pairing and never enters the XiaoYi deep-li
  const ability = new EntryAbility();
  ability.onNewWant({ uri: 'persona://pair?host=example.com&code=123456' }, {});
  assert.equal(state.xiaoYiRoutes.length, 0);
+});
+
+test('default share binding needs a paired profile, not a live network connection', async t => {
+ reset();
+ t.after(() => { delete state.claimHandoff; delete state.workspaceStatus; });
+ const ability = new EntryAbility(), owners = [];
+ state.claimHandoff = (_context, _token, reader) => { owners.push(reader.profileId); };
+ state.profile = { id: 'hub', manager: 'personal' };
+ const check = async () => {
+  ability.consumeShareHandoffOnResume();
+  await new Promise(setImmediate);
+ };
+ await check();
+ state.profiles = [state.profile];
+ state.workspaceStatus = 'workspace_pair_again';
+ await check();
+ state.workspaceStatus = 'offline';
+ await check();
+ assert.deepEqual(owners, ['', '', 'hub']);
+});
+
+test('a foreground reader waits for a crashed handoff lease, and backgrounding cancels the recheck', async t => {
+ reset();
+ t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+ t.after(() => { delete state.claimHandoff; });
+ const ability = new EntryAbility();
+ let attempts = 0;
+ state.claimHandoff = (_context, _token, reader) => {
+  attempts++;
+  reader.retryAt(Date.now() + 500);
+ };
+ ability.consumeShareHandoffOnResume();
+ await new Promise(setImmediate);
+ t.mock.timers.tick(499);
+ assert.equal(attempts, 1);
+ t.mock.timers.tick(1);
+ await new Promise(setImmediate);
+ assert.equal(attempts, 2);
+ ability.onBackground();
+ t.mock.timers.tick(1000);
+ assert.equal(attempts, 2);
+ assert.equal(ability.shareLeaseTimer, -1);
 });
 
 test('an incoming system share Want survives cold onCreate -> onForeground transition without being dropped', async () => {

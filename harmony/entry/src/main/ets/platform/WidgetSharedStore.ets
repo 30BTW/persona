@@ -221,9 +221,13 @@ class WidgetSharedStoreController {
     readKeys: readonly string[],
     mutator: (current: Record<string, string>) => WidgetStoreMutation<T>,
     prefsMirrorName: string = WIDGET_STORE_NAME,
-    dbName: string = WIDGET_SHARED_DB_NAME
+    dbName: string = WIDGET_SHARED_DB_NAME,
+    requireTransaction: boolean = false
   ): Promise<T> {
     return this.queue(dbName, async (): Promise<T> => {
+      if (requireTransaction && !canIUse('SystemCapability.DistributedDataManager.RelationalStore.Core')) {
+        throw new Error('transaction_unavailable');
+      }
       const db = await this.openDb(context, dbName);
       if (db) {
         let mutation: WidgetStoreMutation<T>;
@@ -254,12 +258,14 @@ class WidgetSharedStoreController {
           try { db.rollBack(); } catch (_) {}
           throw err as Error;
         }
-        if (writeKeys.length > 0) {
+        if (!requireTransaction && writeKeys.length > 0) {
           await this.mirrorToPreferences(context, prefsMirrorName, mutation.writes);
         }
         return mutation.result;
       }
 
+      // A consumable payload cannot safely use a second, independently cached copy.
+      if (requireTransaction) throw new Error('transaction_unavailable');
       // Fallback for host unit tests without relationalStore stub
       const current: Record<string, string> = {};
       for (let i = 0; i < readKeys.length; i++) {

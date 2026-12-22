@@ -15,7 +15,7 @@ import {
 import type { FollowUpDeliveryOptions, FollowUpSendPlan } from '../core/FollowUpDelivery';
 import { turnChangesFromWork } from '../core/WorkPresentation';
 import type { HarmonyManagerCapabilitiesEntry } from '../core/IntegrationsV2';
-import type { ShareHandoffEnvelope } from '../core/ShareExtensionFlow';
+import type { ShareHandoffClaim, ShareHandoffEnvelope } from '../core/ShareExtensionFlow';
 import { PendingContinuationDraft, matchesPendingContinuationDraft, matchesPendingShareDraft, PhoneListRead, defaultClientTodosV2Prefs, emptyColdStartMetrics, formatColdStartMetricsSummary, managerHeaderMap, parseAssistantLabsSeen, resolveClientTodosV2Prefs } from './ClientBootstrap';
 import type { CachedComputerStatus, ClientTodosV2AttentionPrefs, ClientViewLease, ColdStartMetrics, DevicePreferenceChange, ExpandedAttachmentList, SidebarChatTotal, WidgetTodoToggleResult } from './ClientBootstrap';
 import type { BotmuxAttachmentMeta, BotmuxDisplayMode, BotmuxMessage } from '../core/BotmuxPresentation';
@@ -203,6 +203,11 @@ export interface LocalAiDiagnosticsSnapshot {
   readonly vault: ConfidentialVaultStatus;
 }
 
+interface PendingShareDraft {
+  target: PendingContinuationDraft;
+  claim: ShareHandoffClaim;
+}
+
 interface ComposerSessionSnapshot {
   row: ResourceRow;
   raw: string;
@@ -299,12 +304,11 @@ export class ClientModel {
   @Trace pendingContinuation: string = '';
   @Trace continuationWorkbenchTab: number = 0;
   @Trace continuationInspectorOpen: boolean = false;
-  private pendingShareHandoff: ShareHandoffEnvelope | undefined = undefined;
-  private pendingShareDraft: PendingContinuationDraft | undefined = undefined;
+  private pendingShareHandoff: ShareHandoffClaim | undefined = undefined;
+  private pendingShareDraft: PendingShareDraft | undefined = undefined;
   private pendingShareTodo: ShareHandoffEnvelope | undefined = undefined;
   private pendingShareTodoLocationPrefix: string = '';
   private flushingShareTodo: boolean = false;
-  private consumedShareHandoffTokens: Set<string> = new Set();
   private pendingContinuationDraft: PendingContinuationDraft | undefined = undefined;
   @Trace rememberedHubModules: string[] | null = null;
   @Trace publicPlacementRead: UIPlacementRead | undefined = undefined;
@@ -462,61 +466,95 @@ export class ClientModel {
     if (!routeJson || routeJson.length > 16384) return;
     this.pendingXiaoYiRoute = routeJson;
   }
-  receiveShareHandoff(envelope: ShareHandoffEnvelope | undefined): boolean {
-    if (!envelope || !envelope.token || envelope.autoSend !== false) return false;
-    if (this.consumedShareHandoffTokens.has(envelope.token)) return false;
-    this.consumedShareHandoffTokens.add(envelope.token);
-    if (this.consumedShareHandoffTokens.size > 64) {
-      const oldest = Array.from(this.consumedShareHandoffTokens)[0];
-      if (oldest !== undefined) this.consumedShareHandoffTokens.delete(oldest);
-    }
-    this.pendingShareHandoff = envelope;
+  receiveShareHandoff(claim: ShareHandoffClaim): boolean {
+    if (!claim.envelope.token || claim.envelope.autoSend !== false || claim.until <= Date.now()) return false;
+    this.pendingShareHandoff = claim;
     this.pendingShareHandoffRevision++;
     return true;
   }
   hasPendingShareHandoff(): boolean {
     return !!this.pendingShareHandoff;
   }
-  consumePendingShareHandoff(): ShareHandoffEnvelope | undefined {
+  consumePendingShareHandoff(): ShareHandoffClaim | undefined {
     const current = this.pendingShareHandoff;
     this.pendingShareHandoff = undefined;
     return current;
   }
-  setPendingShareDraft(profileScope: string, machineId: string, sessionId: string, draft: string, managerId?: string): void {
-    if (!draft) {
-      this.pendingShareDraft = undefined;
-      return;
-    }
-    const resolvedManager = managerId !== undefined ? managerId : (this.demo ? '' : this.profile.manager);
-    this.pendingShareDraft = new PendingContinuationDraft(profileScope, machineId, sessionId, draft, resolvedManager);
+  async setPendingShareDraft(claim: ShareHandoffClaim, draft: string): Promise<'staged' | 'delivered' | 'retry'> {
+    const envelope = claim.envelope;
+    const scope = this.scope();
+    if (await new ChatDraftStore(this.local).acceptedShare(scope, envelope.token)) return 'delivered';
+    if (this.demo || this.scope() !== scope || claim.until <= Date.now() || this.profile.id !== envelope.targetProfileId ||
+      this.profile.manager !== envelope.targetManagerId) return 'retry';
+    const target = new PendingContinuationDraft(this.profile.id, envelope.targetMachineId,
+      envelope.targetSessionId, draft, this.profile.manager);
+    this.pendingShareDraft = { target: target, claim: claim };
+    return 'staged';
   }
   clearPendingShareDraft(): void {
+    if (this.pendingShareDraft) void this.pendingShareDraft.claim.release();
     this.pendingShareDraft = undefined;
   }
   hasPendingShareDraft(): boolean {
-    return !!this.pendingShareDraft;
+    return !!this.pendingShareDraft && this.pendingShareDraft.claim.until > Date.now();
   }
-  consumePendingShareDraftNow(): boolean {
+  private applyPendingShareDraft(): Promise<void> | undefined {
     const pending = this.pendingShareDraft;
-    if (!pending) return false;
-    const currentScope = this.demo ? 'demo' : this.profile.id;
-    const currentManager = this.demo ? '' : this.profile.manager;
-    const rowSid = this.selected.session || this.selected.id;
-    if (this.draftLoading || !matchesPendingShareDraft(
-      pending, currentScope, currentManager, this.selected.kind, this.selected.machine, this.selected.id, rowSid, this.mainId
-    )) {
-      return false;
+    if (!pending || this.draftLoading || !this.profile.id || !this.selected.id) return undefined;
+    if (pending.claim.until <= Date.now()) {
+      this.clearPendingShareDraft();
+      return undefined;
+    }
+    if (!matchesPendingShareDraft(pending.target, this.demo ? 'demo' : this.profile.id, this.demo ? '' : this.profile.manager,
+      this.selected.kind, this.selected.machine, this.selected.id, this.selected.session || this.selected.id, this.mainId)) {
+      return undefined;
+    }
+    const text = pending.target.draft;
+    const existing = this.draft.trim();
+    const merged = !existing ? text : existing.includes(text) ? this.draft : this.draft.trimEnd() + '\n\n' + text;
+    if (!text || utf8Bytes(merged) > 100000) {
+      this.error = 'chat_attachment_text_too_large';
+      this.clearPendingShareDraft();
+      return undefined;
     }
     this.pendingShareDraft = undefined;
-    if (!pending.draft || utf8Bytes(pending.draft) > 100000) return false;
-    const existing = this.draft.trim();
-    this.draft = !existing ? pending.draft : existing.includes(pending.draft) ? this.draft : this.draft.trimEnd() + '\n\n' + pending.draft;
-    this.draftRevision = util.generateRandomUUID();
-    this.persistDraft().catch((): void => {});
-    return true;
+    return this.persistShareDraft(pending.claim, merged);
+  }
+  private async persistShareDraft(claim: ShareHandoffClaim, merged: string): Promise<void> {
+    const scope = this.scope(), target = this.target(), selection = this.selectionGeneration;
+    const revision = this.draftRevision, pairing = this.pairingRevision();
+    // A reconnect may advance the selection counter while retaining the very same draft.
+    const current = (): boolean => this.scope() === scope && this.target() === target && this.pairingRevision() === pairing;
+    // Keep edits, sends and autosaves off the old revision during the local transaction.
+    this.draftLoading = true;
+    try {
+      const draft = new ChatDraft();
+      draft.text = merged;
+      draft.context = this.sourceContext;
+      draft.revision = util.generateRandomUUID();
+      await new ChatDraftStore(this.local).saveShare(target, draft, scope, claim.envelope.token, claim.until);
+      if (current() && this.draftRevision === revision && (selection === this.selectionGeneration || !this.draftLoading)) {
+        this.draft = draft.text;
+        this.draftRevision = draft.revision;
+      }
+    } catch (_) {
+      if (current() && claim.until > Date.now()) this.error = 'cache_unavailable';
+      await claim.release();
+      return;
+    } finally {
+      if (current() && selection === this.selectionGeneration) {
+        this.draftLoading = false;
+        this.messaging.flushDeferredWithdrawnRestore();
+      }
+    }
+    // A failed acknowledgement cannot undo the committed draft and receipt.
+    await claim.acknowledge();
+  }
+  consumePendingShareDraftNow(): boolean {
+    return !!this.applyPendingShareDraft();
   }
   setPendingShareTodo(envelope: ShareHandoffEnvelope | undefined, locationPrefix: string = ''): void {
-    if (!envelope || envelope.mode !== 'todo' || envelope.autoSend !== false) {
+    if (!envelope || String(envelope.mode) !== 'todo' || envelope.autoSend !== false) {
       this.pendingShareTodo = undefined;
       this.pendingShareTodoLocationPrefix = '';
       return;
@@ -2694,32 +2732,17 @@ export class ClientModel {
           }
         }
       }
-      if (this.pendingShareDraft) {
-        const pendingShare = this.pendingShareDraft;
-        const currentScope = this.demo ? 'demo' : this.profile.id;
-        const currentManager = this.demo ? '' : this.profile.manager;
-        const rowSid = row.session || row.id;
-        if (matchesPendingShareDraft(pendingShare, currentScope, currentManager, row.kind, row.machine, row.id, rowSid, this.mainId)) {
-          this.pendingShareDraft = undefined;
-          if (pendingShare.draft && utf8Bytes(pendingShare.draft) <= 100000) {
-            const existing = this.draft.trim();
-            this.draft = !existing
-              ? pendingShare.draft
-              : existing.includes(pendingShare.draft)
-                ? this.draft
-                : this.draft.trimEnd() + '\n\n' + pendingShare.draft;
-            this.draftRevision = util.generateRandomUUID();
-            continuationApplied = true;
-          }
-        }
-      }
       await this.restoreOutbox(generation, scope);
       await this.loadOfflineQueueForCurrentChat(generation, scope, this.target());
     } finally { if (this.owns(generation, scope) && selection === this.selectionGeneration) this.draftLoading = false; }
     if (!this.owns(generation, scope) || selection !== this.selectionGeneration) return;
     this.messaging.flushDeferredWithdrawnRestore();
     if (admit && !admit()) return;
-    if (continuationApplied) {
+    const shareSave = this.applyPendingShareDraft();
+    if (shareSave) {
+      await shareSave;
+      if (!this.owns(generation, scope) || selection !== this.selectionGeneration || (admit && !admit())) return;
+    } else if (continuationApplied) {
       await this.persistDraft().catch((): void => {});
     }
     if (opened) { await opened; return; }
@@ -4809,7 +4832,7 @@ export class ClientModel {
     this.labsSeen = null; this.todosV2Saving = false; this.todosV2Error = ''; this.assistantSettingsRevision++; this.assistantLabsRevision++;
     this.sendAttempts.clear(); this.feedbackChanged();
     this.demoRepository = new DemoRepository(this.local); this.repository = this.demoRepository;
-    this.selected = new ResourceRow(); this.messages = []; this.publishedSource = undefined; this.revisionItems = []; this.revisionItemsVersion++; this.clearPendingDecisions(); this.clearDelegatedState(); this.pendingContinuationDraft = undefined; this.pendingShareDraft = undefined; this.pendingShareTodo = undefined; this.pendingShareTodoLocationPrefix = ''; this.draft = ''; this.sourceContext = ''; this.draftRevision = ''; this.draftLoading = false;
+    this.selected = new ResourceRow(); this.messages = []; this.publishedSource = undefined; this.revisionItems = []; this.revisionItemsVersion++; this.clearPendingDecisions(); this.clearDelegatedState(); this.pendingContinuationDraft = undefined; this.clearPendingShareDraft(); this.pendingShareTodo = undefined; this.pendingShareTodoLocationPrefix = ''; this.draft = ''; this.sourceContext = ''; this.draftRevision = ''; this.draftLoading = false;
     this.localMessages = []; this.renderedMessages = []; this.echoedMessages.clear(); this.offlineQueueItems = []; this.offlineQueueOptIn = false; this.offlineQueueBusy = false; this.unresolvedWrites = []; this.operationState = ''; this.resourceRows = []; this.detail = ''; this.reply = '';
     this.knowledgeKind = 'projects';
     void this.clearOnDemo(true);
@@ -5293,8 +5316,8 @@ export class ClientModel {
   private pruneShareTargets(keep: boolean, profile: HubProfile): void {
     if (!keep) this.pendingContinuationDraft = undefined;
     const targetScope = this.demo ? 'demo' : profile.id;
-    if (this.pendingShareDraft && this.pendingShareDraft.profileScope !== targetScope) {
-      this.pendingShareDraft = undefined;
+    if (this.pendingShareDraft && this.pendingShareDraft.target.profileScope !== targetScope) {
+      this.clearPendingShareDraft();
     }
     if (this.pendingShareTodo && this.pendingShareTodo.targetProfileId && this.pendingShareTodo.targetProfileId !== profile.id) {
       this.pendingShareTodo = undefined;
@@ -5304,20 +5327,18 @@ export class ClientModel {
 
   private forgetShareTargets(id: string): void {
     const remainingOtherHubs = this.profiles.filter((item: HubProfile): boolean => item.id !== id).length;
-    if (this.pendingShareHandoff && (this.pendingShareHandoff.targetProfileId === id || this.profile.id === id || (!this.pendingShareHandoff.targetProfileId && remainingOtherHubs === 0))) {
+    if (this.pendingShareHandoff && (this.pendingShareHandoff.envelope.targetProfileId === id || this.profile.id === id || (!this.pendingShareHandoff.envelope.targetProfileId && remainingOtherHubs === 0))) {
+      void this.pendingShareHandoff.release();
       this.pendingShareHandoff = undefined;
       this.pendingShareHandoffRevision++;
     }
-    if (this.pendingShareDraft && (this.pendingShareDraft.profileScope === id || this.profile.id === id || (!this.pendingShareDraft.profileScope && remainingOtherHubs === 0))) {
-      this.pendingShareDraft = undefined;
+    if (this.pendingShareDraft && (this.pendingShareDraft.target.profileScope === id || this.profile.id === id || (!this.pendingShareDraft.target.profileScope && remainingOtherHubs === 0))) {
+      this.clearPendingShareDraft();
     }
     if (this.pendingShareTodo && (this.pendingShareTodo.targetProfileId === id || this.profile.id === id || (!this.pendingShareTodo.targetProfileId && remainingOtherHubs === 0))) {
       this.pendingShareTodo = undefined;
       this.pendingShareTodoLocationPrefix = '';
       this.pendingShareTodoRevision++;
-    }
-    if (this.profile.id === id || remainingOtherHubs === 0) {
-      this.consumedShareHandoffTokens.clear();
     }
   }
 
