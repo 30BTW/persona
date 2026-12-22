@@ -863,6 +863,14 @@ func ContextMCPServers(tools []string, lazy bool) []proto.ContextMCPServer {
 	return out
 }
 
+// DeferredMCPTools returns a copy of the cached names for on-demand inspection.
+func (s ContextStats) DeferredMCPTools() []string {
+	if s.inventory == nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(s.inventory.deferred))
+}
+
 func (s ContextStats) withInventory(b *proto.ContextBreakdown) *proto.ContextBreakdown {
 	if s.inventory == nil {
 		return b

@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -38,7 +40,7 @@ type localMCPConfigEntry struct {
 func ReadCLIServers(out *assistantwire.CLICapabilities, files []string, cwd string) {
 	var disabled []string
 	for _, file := range files {
-		config, status := readCLIConfig(file, 8<<20)
+		config, status := readCLIConfig[localMCPConfig](file, 8<<20)
 		if status == assistantwire.CLIConfigRead {
 			project := config.Projects[filepath.Clean(cwd)]
 			disabled = append(disabled, project.Disabled...)
@@ -70,7 +72,7 @@ func ReadCLIServers(out *assistantwire.CLICapabilities, files []string, cwd stri
 	}
 }
 
-func readCLIConfig(file string, maxConfigBytes int64) (*localMCPConfig, assistantwire.CLIConfigStatus) {
+func readCLIConfig[T any](file string, maxConfigBytes int64) (*T, assistantwire.CLIConfigStatus) {
 	info, err := os.Stat(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, assistantwire.CLIConfigMissing
@@ -87,7 +89,7 @@ func readCLIConfig(file string, maxConfigBytes int64) (*localMCPConfig, assistan
 	if err != nil || int64(len(data)) > maxConfigBytes {
 		return nil, assistantwire.CLIConfigUnreadable
 	}
-	config := new(localMCPConfig)
+	config := new(T)
 	if filepath.Ext(file) == ".toml" {
 		err = toml.Unmarshal(data, config)
 	} else {
@@ -129,4 +131,32 @@ func localMCPEntry(name, file string, entry localMCPConfigEntry, disabled []stri
 	slices.Sort(server.EnvKeys)
 	server.EnvKeys = slices.Compact(server.EnvKeys)
 	return server, name != ""
+}
+
+// CLICapabilities reads the settings inventory for one launcher.
+func CLICapabilities(in assistantwire.CLICapabilitiesRequest, engine assistantwire.CLIEngine, home string, codexHome func() string, selection assistantskills.Selection) assistantwire.CLICapabilities {
+	out := assistantwire.CLICapabilities{Launcher: in.Launcher, Engine: engine, Tools: assistantwire.CLIBuiltins(engine),
+		Status: assistantwire.CLICapabilitiesNoConfig, Servers: []assistantwire.LocalMCPServer{}, Files: []assistantwire.CLIConfigFile{}}
+	lang := i18n.Resolve(in.Language)
+	for i, tool := range out.Tools {
+		out.Tools[i].Description = i18n.T(lang, tool.DescriptionKey())
+	}
+	_, out.SkillSummaries = assistantskills.PinnedSection(in.PinnedSkills, selection)
+	var files []string
+	switch engine {
+	case assistantwire.CLIClaude:
+		files = append(files, filepath.Join(home, ".claude.json"))
+		if filepath.IsAbs(in.Cwd) {
+			files = append(files, filepath.Join(in.Cwd, ".mcp.json"))
+		}
+	case assistantwire.CLICodex:
+		files = append(files, filepath.Join(codexHome(), "config.toml"))
+	case assistantwire.CLIAgy:
+		files = append(files, filepath.Join(home, ".gemini", "config", "mcp_config.json"))
+	default:
+		out.Status = assistantwire.CLICapabilitiesUnsupported
+		out.Tools = []assistantwire.CLIBuiltinTool{}
+	}
+	ReadCLIServers(&out, files, in.Cwd)
+	return out
 }

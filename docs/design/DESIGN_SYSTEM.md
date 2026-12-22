@@ -2266,6 +2266,9 @@ chat (#5033), where the panel only offers models and says plainly which one the 
   (2026-11-17, updated #16792). A group of the user's own rules (Settings › Models › Connections › Model groups,
   `docs/web/web.md` "The user's own groups") is drawn exactly as a series: the same header, its name as typed, its own
   fold; a rule naming a built-in series adds to that series' block rather than drawing a second header.
+- Web context inspector (#38437): the meter opens a compact overview. Selecting a category or expanding the overview
+  opens a searchable tree and reader over the chat pane. Rules, skills, tools and injections start open. Messages and
+  tool outputs start collapsed. Narrow panes show one column at a time. Back or Escape returns to the same chat.
 - Usage placement (#5056): the Agent's context meter is a separate, right-aligned row below the composer card, not part of
   the header or the model-pill container. The composer, Session Insights and enabled sidebar details use the same
   context share and progress bar. When only the current context size is available, the composer and Session Insights

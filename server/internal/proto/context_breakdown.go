@@ -6,6 +6,10 @@ import (
 	"unicode"
 )
 
+// Session context details travel only on this single-session read.
+const MethodSessionContextDetail = "session.context_detail"
+const ContextDetailLimit = 512 << 10
+
 // ContextInventoryLimit bounds each optional inventory on a session row.
 const ContextInventoryLimit = 32
 
@@ -26,7 +30,7 @@ type ContextRuleSource struct {
 }
 
 // Only short display identifiers belong here, never paths, URLs, arguments or prompts.
-func contextIdentifier(s string) bool {
+func ValidContextIdentifier(s string) bool {
 	if len(s) == 0 || len(s) > 80 || strings.Contains(s, "..") || strings.HasPrefix(s, ".") {
 		return false
 	}
@@ -182,13 +186,13 @@ func (b *ContextBreakdown) Sanitized() *ContextBreakdown {
 		return nil
 	}
 	for _, server := range b.MCPServers[:min(len(b.MCPServers), ContextInventoryLimit)] {
-		if contextIdentifier(server.Name) && server.EagerTools >= 0 && server.LazyTools >= 0 && server.EstimatedTokens >= 0 {
+		if ValidContextIdentifier(server.Name) && server.EagerTools >= 0 && server.LazyTools >= 0 && server.EstimatedTokens >= 0 {
 			out.MCPServers = append(out.MCPServers, server)
 		}
 	}
 	for _, source := range b.RuleSources[:min(len(b.RuleSources), ContextInventoryLimit)] {
 		// Validate the identifier separately so a scope cannot hide a credential prefix.
-		if len(source.Label) <= 80 && contextIdentifier(strings.TrimPrefix(source.Label, "global ")) && source.EstimatedTokens >= 0 {
+		if len(source.Label) <= 80 && ValidContextIdentifier(strings.TrimPrefix(source.Label, "global ")) && source.EstimatedTokens >= 0 {
 			out.RuleSources = append(out.RuleSources, source)
 		}
 	}
