@@ -10,6 +10,8 @@ import { setOutlineOpen } from "./outline-pin";
 /** Anchors already in each direction's outline, read once per direction and kept current by adds from this page. */
 const anchors = new Map<string, Set<string>>();
 const loading = new Map<string, Promise<void>>();
+/** Directions whose read has finished, read or failed: a failed read leaves the message addable. */
+const settled = new Set<string>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -25,7 +27,11 @@ function loadAnchors(client: OutlineClient, direction: string): void {
     for (const s of a.sections) for (const n of outlineLeaves(s.nodes)) if (n.sourceMessageAnchor) set.add(n.sourceMessageAnchor);
     anchors.set(direction, set);
     changed();
-  }, () => undefined).finally(() => loading.delete(direction));
+  }, () => undefined).finally(() => {
+    loading.delete(direction);
+    settled.add(direction);
+    changed();
+  });
   loading.set(direction, p);
 }
 
@@ -40,20 +46,28 @@ function markInOutline(direction: string, anchor: string) {
   changed();
 }
 
-/** Whether a message is in its direction's outline (it reads the direction once). */
-export function useInOutline(direction: string, anchor: string, client: OutlineClient = outlineClient): boolean {
-  useEffect(() => loadAnchors(client, direction), [client, direction]);
+/** Whether a message is in its direction's outline (it reads the direction once; undefined reads nothing). */
+export function useInOutline(direction: string | undefined, anchor: string, client: OutlineClient = outlineClient): boolean {
+  useEffect(() => {
+    if (direction !== undefined) loadAnchors(client, direction);
+  }, [client, direction]);
   useSyncExternalStore((fn) => {
     listeners.add(fn);
     return () => listeners.delete(fn);
   }, () => version, () => 0);
-  return isInOutline(direction, anchor);
+  return direction !== undefined && isInOutline(direction, anchor);
+}
+
+/** Whether a direction's read has finished, so "not in the outline" is known rather than not yet read. */
+export function outlineAnchorsRead(direction: string): boolean {
+  return anchors.has(direction) || settled.has(direction);
 }
 
 /** Tests only. */
 export function resetOutlineAnchorsForTest(): void {
   anchors.clear();
   loading.clear();
+  settled.clear();
   changed();
 }
 
@@ -72,11 +86,13 @@ export interface AddToOutlineFormProps {
   /** The message text the title is drafted from. */
   text: string;
   onDone: () => void;
+  /** The placement the form is opened from (`core/message.add-to-outline` in the message footer). */
+  placementId?: string;
   client?: OutlineClient;
 }
 
 /** The small form "+ Add to outline" opens: the drafted title and an optional group, then Add. */
-export function AddToOutlineForm({ direction, conversation, anchor, text, onDone, client = outlineClient }: AddToOutlineFormProps) {
+export function AddToOutlineForm({ direction, conversation, anchor, text, onDone, placementId, client = outlineClient }: AddToOutlineFormProps) {
   const [title, setTitle] = useState(() => draftOutlineTitle(text));
   const [group, setGroup] = useState("");
   const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
@@ -92,7 +108,7 @@ export function AddToOutlineForm({ direction, conversation, anchor, text, onDone
     }
   };
   return (
-    <form data-outline-add="" onSubmit={(e) => { e.preventDefault(); void add(); }} className="flex flex-wrap items-center gap-1.5 rounded-control bg-inset p-1.5">
+    <form data-outline-add="" data-ui-placement={placementId} onSubmit={(e) => { e.preventDefault(); void add(); }} className="flex flex-wrap items-center gap-1.5 rounded-control bg-inset p-1.5">
       <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} aria-label={t("direction-outline.add_title")} placeholder={t("direction-outline.add_title")}
         onKeyDown={(e) => e.key === "Escape" && onDone()} className="min-w-0 flex-[2] rounded-control bg-field px-1.5 py-0.5 text-submeta text-ink outline-none" />
       <input value={group} onChange={(e) => setGroup(e.target.value)} aria-label={t("direction-outline.add_group")} placeholder={t("direction-outline.add_group")}
@@ -119,7 +135,7 @@ export interface MessageOutlineActionProps {
 export function MessageOutlineAction({ conversation, anchor, text, client = outlineClient }: MessageOutlineActionProps) {
   const direction = useOutlineDirection(conversation);
   const [adding, setAdding] = useState(false);
-  const inOutline = useInOutline(direction ?? "", anchor ?? "", client);
+  const inOutline = useInOutline(direction, anchor ?? "", client);
   if (direction === undefined || !conversation || !anchor || !text.trim()) return null;
   if (adding) return <div className="mt-1"><AddToOutlineForm direction={direction} conversation={conversation} anchor={anchor} text={text} onDone={() => setAdding(false)} client={client} /></div>;
   return (
