@@ -26710,6 +26710,30 @@
         }
       }
     },
+    "After this reply: %@": {
+      "comment": "The model picked while an Agent works, which it switches to once its reply ends (#38346)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After this reply: %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この返信の後：%1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这次回复结束后：%1$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "After Triage": {
       "localizations": {
         "en": {
@@ -74790,6 +74814,30 @@
         }
       }
     },
+    "Couldn't switch to %@; still using %@": {
+      "comment": "A model picked while an Agent worked could not be switched to: the picked model, then the one it still runs (#38346)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't switch to %1$@; still using %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ に切り替えられませんでした。%2$@ のままです"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没能换成 %1$@，还在用 %2$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Couldn't switch to Persona Link. %@ It's back on SSH.": {
       "localizations": {
         "en": {
@@ -119828,6 +119876,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "保留当前思考强度"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Keep Current Model": {
+      "comment": "Drops the model picked while an Agent works, which waited for its reply to end (#38346)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Current Model"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のモデルを維持"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留当前模型"
           }
         }
       },
@@ -232460,6 +232532,30 @@
         }
       }
     },
+    "Takes effect after this reply": {
+      "comment": "Toast: the model picked while an Agent works waits for its reply to end (#38346)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Takes effect after this reply"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この返信が終わると反映されます"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这次回复结束后生效"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Takes effect from the next message": {
       "extractionState": "manual",
       "localizations": {
@@ -280931,6 +281027,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "等待回传"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Waiting to switch": {
+      "comment": "A model or thinking effort picked while an Agent works, waiting for its reply to end (#38346)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting to switch"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切り替え待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待切换"
           }
         }
       },
