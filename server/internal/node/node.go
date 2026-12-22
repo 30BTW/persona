@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec"
-	"github.com/nwverse/persona/server/internal/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/agentexec/codex/focusbox"
 	"github.com/nwverse/persona/server/internal/assistantskills"
@@ -38,6 +37,7 @@ import (
 	filelocal "github.com/nwverse/persona/server/internal/machineops/local"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/actionbatchgate"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/node/clipshare"

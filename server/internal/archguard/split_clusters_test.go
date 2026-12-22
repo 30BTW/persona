@@ -59,7 +59,7 @@ var movedClusters = []struct {
 	// Registry and the orthogonal capability interfaces (ModelInvoker, Starter, Sender, Discoverer, HistoryReader,
 	// UsageReader, HookInstaller, Checkpointer, Restorer, …). node root consumes them through eleven files (modelrun.go
 	// wires the registry) and keeps the *Node-coupled dispatch; the contract names must not be re-declared in the root.
-	// The adapter families live below this package (agentexec/codex, node/agentexec/claude, agentexec/agy, …) and are locked
+	// The adapter families live below this package (agentexec/codex, node/agentexec/claude, node/agentexec/agy, …) and are locked
 	// by their own rows where the root no longer declares their exports.
 	{"node", "agentexec", nil, nil},
 	// The flat remote-driver bridge over the runtime relay (W7-2b #34718/#34738): Conn, Driver, Cap* capability
@@ -129,11 +129,11 @@ var movedClusters = []struct {
 	// stems are not prefixes; the exact moved names and the claudepeer_ family are.
 	{"node", "node/agentexec/claude", []string{"claude_desktop_envs.go", "claudepeer_other.go",
 		"claudepeer_windows.go", "claudepeer_"}, nil},
-	// The AGY transcript file and the model-run account-stat platform files moved into agentexec/agy (#34235, #34336).
+	// The AGY transcript file and the model-run account-stat platform files moved into node/agentexec/agy (#34235, #34336).
 	// The root keeps modelrun_agy_pool.go and agyaliases.go as wiring; W6-5 (#33387) deleted the
 	// modelrun_agy_account.go pure-alias shell and call sites bind the leaf directly (agy.X), with the node GOOS
 	// composition agyEffectiveSignInStamp retained in launchercheck.go. The exact moved basenames are the prefixes.
-	{"node", "agentexec/agy", []string{"agytranscript.go", "modelrun_agy_stat_unix.go",
+	{"node", "node/agentexec/agy", []string{"agytranscript.go", "modelrun_agy_stat_unix.go",
 		"modelrun_agy_stat_other.go"}, nil},
 	// The Hermdr/ORCA terminal host stream/launch/layout/sessions/watch and the orca close platform files moved into
 	// agentexec/termhost (#34375, #34250). The root keeps hostherdr.go, hostherdrcore*.go, herdrinstall.go,
@@ -272,8 +272,8 @@ var movedClusters = []struct {
 	{"node", "node/localext", nil, nil},
 	// Terminal /model pick (#34244) and Claude session discovery (#32762) extracted from the retained claude root files.
 	// The discovery helpers now share node/mcpcatalog with the startup Persona-MCP recovery state (#35329). W8-2c
-	// (#33387) folded node/claudemodelpick into agentexec/modelswitch/claudemodelpick.
-	{"node", "agentexec/modelswitch/claudemodelpick", nil, nil},
+	// (#33387) folded node/claudemodelpick into node/agentexec/modelswitch/claudemodelpick.
+	{"node", "node/agentexec/modelswitch/claudemodelpick", nil, nil},
 	{"node", "node/mcpcatalog", nil, nil},
 	// Codex Desktop queue/Windows pipe (#32992), in-place rewrite (#32987) and recycled spare (#32756) extracted while the
 	// many retained codex_desktop*.go / codex root files and assistant.go stay as wiring. W8-2c (#33387) deleted the
