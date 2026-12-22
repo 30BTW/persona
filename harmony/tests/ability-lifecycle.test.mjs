@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { widgetRouteParams } from '../entry/src/main/ets/core/CardRoutes.ts';
 import assert from 'node:assert/strict';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { readFileSync } from 'node:fs';
@@ -38,7 +39,8 @@ registerHooks({
    export const window={};export const Strings={bind(){},refresh(){}};export const tr=(k)=>k;
    export const XiaoYiRuntimeContext={bind(){s.contextBound=(s.contextBound||0)+1;}};
    export const IntentSuggestionsService={async clearAll(){s.suggestionsCleared=(s.suggestionsCleared||0)+1;},scheduleStatusShare(ctx,p,w){s.scheduledSuggestions=s.scheduledSuggestions||[];s.scheduledSuggestions.push({ctx,p,w});},resetSchedule(){s.suggestionsScheduleReset=(s.suggestionsScheduleReset||0)+1;}};
-   export const clearHomeShortcutsOnForget=async()=>{};export const readCachedRecentChatShortcutsSync=()=>[];export const syncHomeShortcutsFromModel=()=>{s.shortcutSyncs++;};export const nativeHomeShortcuts={async loadRecentChats(){return [];}};
+   export const clearHomeShortcutsOnForget=async()=>{};export const readCachedRecentChatShortcutsSync=()=>[];export const syncHomeShortcutsFromModel=()=>{s.shortcutSyncs++;};export const nativeHomeShortcuts={async loadRecentChats(){return [];},
+     verifiedQuickRecordLaunch(_ctx,uri,params){return !uri && params.testVerified === true;}};
    export const cancelWorkSchedulerOnForget=async()=>{};export const nativeWorkScheduler={schedulePeriodicRefresh(){return true;},cancelPeriodicRefresh(){return true;},async peekReconcileNeededOnResume(){return undefined;},async clearReconcileNeededOnResume(){},async consumeReconcileNeededOnResume(){return undefined;}};
    export const nativeHandPreference={async attach(){},detach(){},onBackground(){s.handStops++;},onForeground(){s.handStarts++;}};
    export const nativeReadAloud={async shutdown(){s.readAloudShutdowns=(s.readAloudShutdowns||0)+1;}};
@@ -330,6 +332,33 @@ test('a XiaoYi deep link arriving during cold initialization is retained and dis
  assert.equal(parsed.dest, 'session');
  assert.equal(parsed.machine, 'm1');
  assert.equal(parsed.session, 's1');
+});
+
+test('a legacy shortcut cannot bypass conflicting card aliases on cold or warm launch', async () => {
+ reset();
+ const parameters = { personaShortcut: 'quick_search', personaCardUri: 'persona://open/liveview?dest=agents',
+   personaXiaoYiUri: 'persona://open/widget/PersonaWidgetCard?dest=meetings' };
+ const ability = new EntryAbility();
+ ability.onCreate({ parameters }, {});
+ await turn();
+ ability.onNewWant({ parameters }, {});
+ assert.deepEqual(state.xiaoYiRoutes, []);
+ ability.onNewWant({ parameters: { personaShortcut: 'quick_search' } }, {});
+ assert.equal(JSON.parse(state.xiaoYiRoutes[0]).dest, 'search');
+});
+
+test('Quick Record checks native launch provenance before dispatch on cold and warm starts', async () => {
+ reset();
+ const params = widgetRouteParams('QuickRecordWidget', 'recording', 'hub', '', '', '', '', true);
+ const ability = new EntryAbility();
+ ability.onCreate({ parameters: params }, {});
+ await turn();
+ ability.onNewWant({ uri: params.personaCardUri, parameters: { ...params, testVerified: true } }, {});
+ ability.onNewWant({ parameters: { ...params, testVerified: true } }, {});
+ assert.deepEqual(state.xiaoYiRoutes.map(raw => {
+   const route = JSON.parse(raw);
+   return [route.dest, Boolean(route.autoStart)];
+ }), [['recording', false], ['recording', false], ['recording', true]]);
 });
 
 test('a pairing link still routes to pairing and never enters the XiaoYi deep-link queue', () => {

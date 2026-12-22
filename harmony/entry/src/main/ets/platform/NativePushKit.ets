@@ -1,6 +1,7 @@
 import { pushService } from '@kit.PushKit';
 import type { pushCommon } from '@kit.PushKit';
 import type { UIAbility } from '@kit.AbilityKit';
+import { requiresLockRedaction } from '../core/LockScreenLiveFormState';
 import { buildPushKitDiagnosticsSnapshot } from '../core/PushKitDiagnostics';
 import type { PushKitDiagnosticsSnapshot } from '../core/PushKitDiagnostics';
 import {
@@ -86,6 +87,7 @@ export function parsePushPayload(channel: PushChannelType, payload: pushCommon.P
   const nestedData = readObjectField(parsed, 'data') || parsed;
   const aps = readObjectField(parsed, 'aps') || readObjectField(nestedData, 'aps');
   const fleet = readObjectField(parsed, 'fleet') || readObjectField(nestedData, 'fleet');
+  if (fleet && (requiresLockRedaction(parsed) || requiresLockRedaction(nestedData))) fleet['lockScreenRedacted'] = true;
   const kind = readStringField(parsed, 'type') || readStringField(nestedData, 'type') || (fleet ? 'fleet' : channel.toLowerCase());
   const category = sanitizePushRouteField(extractPushNotificationCategory(parsed), 64);
   const recordingId = sanitizePushRouteField(extractMeetingGuardRecordingId(parsed), 64);

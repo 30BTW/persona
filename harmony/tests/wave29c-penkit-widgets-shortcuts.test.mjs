@@ -811,7 +811,8 @@ test('B3+B6: HomeShortcuts enforces <=4 simultaneous visible shortcuts, scopes f
   assert.equal(openSlot0?.dest, 'session');
   assert.equal(JSON.parse(encodeHomeShortcutRoute(openSlot0)).session, 'c-newest');
   assert.equal(parseHomeLaunchWant(SHORTCUT_ACTION_NEW_CHAT, {})?.dest, 'new_chat');
-  assert.equal(parseHomeLaunchWant(SHORTCUT_ACTION_QUICK_RECORD, {})?.autoStart, true);
+  assert.equal(parseHomeLaunchWant(SHORTCUT_ACTION_QUICK_RECORD, {})?.autoStart, false);
+  assert.equal(parseHomeLaunchWant(SHORTCUT_ACTION_QUICK_RECORD, {}, [], () => true)?.autoStart, true);
   assert.equal(parseHomeLaunchWant(SHORTCUT_ACTION_OPEN_TODOS, { personaTodoId: 'todo-42' })?.todoId, 'todo-42');
   assert.equal(parseHomeLaunchWant(SHORTCUT_ACTION_NEEDS_YOU, {})?.dest, 'agents');
   assert.equal(parseHomeLaunchWant(SHORTCUT_ACTION_OPEN_MACHINES, {})?.dest, 'machines');
@@ -901,8 +902,7 @@ test('B5+B6+P5+P6+P7+P8 guards, 4-locale parity, and PackingCheck schema validat
   const agentsCardSrc = readFileSync(new URL('../entry/src/main/ets/widget/pages/AgentsPulseWidget.ets', import.meta.url), 'utf8');
   assert.match(agentsCardSrc, /\.padding\(12\)/);
   assert.match(agentsCardSrc, /Column\(\{ space: 6 \}\)/);
-  assert.match(agentsCardSrc, /params\['profile'\] = this\.topAgentProfile/);
-  assert.match(agentsCardSrc, /params\['manager'\] = this\.topAgentManager/);
+  assert.match(agentsCardSrc, /widgetRouteParams\('AgentsPulseWidget', 'session', this\.topAgentProfile, this\.topAgentManager/);
   const usageCardSrc = readFileSync(new URL('../entry/src/main/ets/widget/pages/UsageComputersWidget.ets', import.meta.url), 'utf8');
   assert.match(usageCardSrc, /\.padding\(12\)/);
   assert.match(usageCardSrc, /Column\(\{ space: 6 \}\)/);

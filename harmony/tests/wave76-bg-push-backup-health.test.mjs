@@ -62,17 +62,20 @@ const moduleMap = new Map([
         if (s.liveStartErr) throw s.liveStartErr;
         s.liveStarted.push(structuredClone(view));
         s.liveViews.set(view.id, structuredClone(view));
+        return { resultCode: 0 };
       },
       async updateLiveView(view) {
         if (s.liveUpdateHook) await s.liveUpdateHook(view);
         if (s.liveUpdateErr) throw s.liveUpdateErr;
         s.liveUpdated.push(structuredClone(view));
         s.liveViews.set(view.id, structuredClone(view));
+        return { resultCode: 0 };
       },
       async stopLiveView(view) {
         if (s.liveStopErr) throw s.liveStopErr;
         s.liveStopped.push(structuredClone(view));
         s.liveViews.delete(view.id);
+        return { resultCode: 0 };
       }
     };
   `],
@@ -204,6 +207,7 @@ const moduleMap = new Map([
       async getPreferences(_ctx, name) {
         const m = getMap(name);
         return {
+          getSync(k, def) { return m.has(k) ? m.get(k) : def; },
           async get(k, def) { return m.has(k) ? m.get(k) : def; },
           putSync(k, v) { m.set(k, v); },
           async put(k, v) { m.set(k, v); },
@@ -368,6 +372,7 @@ const {
 } = await import('../entry/src/main/ets/core/FleetLiveState.ts');
 const { NativeLiveView } = await import('../entry/src/main/ets/platform/NativeLiveView.ets');
 const {
+  WIDGET_FORM_LIMIT,
   WIDGET_MAX_UPCOMING_MEETINGS,
   WIDGET_STORE_CARDS_KEY,
   WIDGET_STORE_FORM_DIMS_KEY,
@@ -865,6 +870,39 @@ test('WidgetCards suppresses secrets, reserves nearest future meeting, and rolls
 // ---------------------------------------------------------------------------
 // 2. WorkScheduler 2.0
 // ---------------------------------------------------------------------------
+test('WorkScheduler bounds form metadata on delivery and permanent-error pruning', async () => {
+  resetW76();
+  const ctx = { applicationInfo: { name: 'com.example.persona.harmony' } };
+  const dims = { gone: '2*2', 'bad key': '4*4', invalid: 'bogus' };
+  const names = { gone: 'QuickRecordWidget', 'bad key': 'QuickRecordWidget', invalid: 'bogus' };
+  for (let i = 0; i < WIDGET_FORM_LIMIT; i++) {
+    dims[`form${i}`] = '4*4';
+    names[`form${i}`] = 'QuickRecordWidget';
+  }
+  const overflow = `form${WIDGET_FORM_LIMIT - 1}`;
+  await widgetSharedStore.putMany(ctx, {
+    [WIDGET_STORE_CARDS_KEY]: serializeWidgetCardsSnapshot(buildWidgetCardsSnapshot({ profileId: 'hub' })),
+    [WIDGET_STORE_FORM_IDS_KEY]: JSON.stringify(['gone', overflow]),
+    [WIDGET_STORE_FORM_DIMS_KEY]: JSON.stringify(dims),
+    [WIDGET_STORE_FORM_NAMES_KEY]: JSON.stringify(names)
+  });
+  w76.formErrorsById.set('gone', { code: 16501001 });
+  const ability = new PersonaWorkSchedulerAbility();
+  ability.context = ctx;
+  assert.equal(await ability.runBackgroundMaintenance(), 1);
+  assert.equal(w76.formUpdates[0].data.dimension, '2*4');
+  assert.equal(w76.formUpdates[0].data.recordingElapsedMs, undefined);
+  const wal = w76.walTables.get(WIDGET_SHARED_DB_NAME);
+  for (const key of [WIDGET_STORE_FORM_DIMS_KEY, WIDGET_STORE_FORM_NAMES_KEY]) {
+    const record = JSON.parse(wal.get(key));
+    assert.ok(Object.keys(record).length <= WIDGET_FORM_LIMIT);
+    for (const id of ['gone', 'bad key', overflow]) assert.equal(record[id], undefined);
+    assert.ok(record.form0);
+  }
+  assert.equal(JSON.parse(wal.get(WIDGET_STORE_FORM_DIMS_KEY)).invalid, undefined);
+  assert.equal(JSON.parse(wal.get(WIDGET_STORE_FORM_NAMES_KEY)).invalid, 'PersonaWidgetCard');
+});
+
 test('WorkScheduler 2.0 enforces truncated scan safety, occurrence rollover, cancel-safe adaptive scheduling & real stop/restart race', async () => {
   resetW76();
   const ctx = { applicationInfo: { name: 'com.example.persona.harmony' } };
