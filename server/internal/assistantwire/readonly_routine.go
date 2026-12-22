@@ -9,6 +9,6 @@ const CodexReadonlyRoutineEnv = "PERSONA_CODEX_READONLY_ROUTINE"
 func CodexReadonlyRoutineTools() []string {
 	return []string{
 		"persona_tools_search", "kb_list", "kb_search", "kb_get",
-		"schedule_state_set", "schedule_run_quiet", "inbox_post", "kb_update",
+		"schedule_state_set", "schedule_run_quiet", "inbox_post", "notify_user", "kb_update",
 	}
 }

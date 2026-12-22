@@ -81,26 +81,33 @@ func (e *Engine) ApplyUser(kind, id string, u UserUpdate) (string, error) {
 	}
 	e.Store.applyMu.Lock()
 	defer e.Store.applyMu.Unlock()
-	// A timeline-only caller can explicitly forbid the implicit project
-	// creation that an ordinary update permits. Check before replay binding
-	// as well as unkeyed updates, within the same write lock.
-	if kind == KindProject && u.Create != nil && !*u.Create {
-		project, err := e.findReplayProject(id)
-		if err != nil {
-			return "", err
-		}
-		if project == nil || !project.Live() {
-			return "", ErrNotFound
-		}
-		u.projectTarget = &replayProjectTarget{Slug: project.Slug, MustExist: true}
-	}
 	if u.AckTimelineThrough != nil || u.AckTimelineHash != "" {
 		return e.ackStandaloneLocked(kind, id, u)
 	}
 	if u.OpID != "" {
 		return e.replayUserUpdate(kind, id, u)
 	}
+	if err := e.pinExistingProject(kind, id, &u); err != nil {
+		return "", err
+	}
 	return e.applyUserLocked(kind, id, u)
+}
+
+// Check a new update under applyMu. A replay already has a durable target
+// and must not resolve the name again after a rename or merge.
+func (e *Engine) pinExistingProject(kind, id string, u *UserUpdate) error {
+	if kind != KindProject || u.Create == nil || *u.Create {
+		return nil
+	}
+	project, err := e.findReplayProject(id)
+	if err != nil {
+		return err
+	}
+	if project == nil || !project.Live() {
+		return ErrNotFound
+	}
+	u.projectTarget = &replayProjectTarget{Slug: project.Slug, MustExist: true}
+	return nil
 }
 
 func (e *Engine) applyUserLocked(kind, id string, u UserUpdate) (string, error) {

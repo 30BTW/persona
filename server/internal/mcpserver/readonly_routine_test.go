@@ -8,17 +8,21 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/compat"
 )
 
 func TestReadonlyRoutineDirectCatalog(t *testing.T) {
 	t.Setenv("PERSONA_ASSISTANT", "1")
 	t.Setenv(assistantwire.CodexReadonlyRoutineEnv, "1")
-	for _, mode := range []string{"plain", "folded", "compact"} {
+	for _, mode := range []string{"plain", "folded", "compact", "compatibility"} {
 		t.Run(mode, func(t *testing.T) {
+			if mode == "compatibility" {
+				t.Setenv(compat.FoldAliasEnv, "1")
+			}
 			body, err := json.Marshal(map[string]any{
 				"folding": mode != "plain", "sota_surface": mode == "compact",
 				"tools": []foldNodeTool{
-					{Name: "kb_get"}, {Name: "schedule_state_set", DeferLoading: true},
+					{Name: "kb_get"}, {Name: "schedule_state_set", DeferLoading: true}, {Name: "notify_user", DeferLoading: true},
 					{Name: "kb_list", DeferLoading: true}, {Name: "mail_send"}, {Name: "secret_run", DeferLoading: true},
 				},
 			})
@@ -35,7 +39,7 @@ func TestReadonlyRoutineDirectCatalog(t *testing.T) {
 			for _, tool := range snapshot.Tools {
 				names = append(names, tool["name"].(string))
 			}
-			want := []string{"kb_get", "kb_list", "schedule_state_set"}
+			want := []string{"kb_get", "kb_list", "notify_user", "schedule_state_set"}
 			if mode != "plain" {
 				want = append(want, foldSearchTool)
 			}
@@ -54,7 +58,7 @@ func TestReadonlyRoutineDirectCatalog(t *testing.T) {
 					t.Fatalf("unexpected search result: %s", text)
 				}
 			}
-			for _, name := range []string{"kb_list", "schedule_state_set"} {
+			for _, name := range []string{"kb_list", "schedule_state_set", "notify_user"} {
 				if _, e := handle(ctx, "test", foldCallRequest(t, name, map[string]any{})); e != nil {
 					t.Fatal(e)
 				}
@@ -64,7 +68,7 @@ func TestReadonlyRoutineDirectCatalog(t *testing.T) {
 					t.Fatalf("accepted %q", name)
 				}
 			}
-			if calls := rec.callRequests(); len(calls) != 2 {
+			if calls := rec.callRequests(); len(calls) != 3 {
 				t.Fatalf("forwarded %d calls", len(calls))
 			}
 		})

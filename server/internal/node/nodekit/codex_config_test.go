@@ -132,11 +132,11 @@ func TestCodexRoutineScopeAndToolPolicy(t *testing.T) {
 				t.Fatalf("scope=%q", scope)
 			}
 			env := AssistantMCPEnv("thread", "home")
-			servers := CodexAssistantServers(false)
+			servers := append(CodexAssistantServers(false), "other")
 			config := CodexAssistantConfig(CodexThreadConfig(0, ""), servers, "/example/personad", env, 86400, scope)
 			for _, server := range servers {
 				e := config["mcp_servers."+server+".env"].(map[string]string)
-				if (e[assistantwire.CodexReadonlyRoutineEnv] == "1") != (tc.want && server == "persona") || e["PERSONA_SESSION_ID"] != "thread" || e["PERSONA_HOME"] != "home" {
+				if (e[assistantwire.CodexReadonlyRoutineEnv] == "1") != (tc.want && server != "other") || e["PERSONA_SESSION_ID"] != "thread" || e["PERSONA_HOME"] != "home" {
 					t.Fatalf("unexpected scope for %s", server)
 				}
 			}
@@ -145,8 +145,10 @@ func TestCodexRoutineScopeAndToolPolicy(t *testing.T) {
 			}
 			want, got := map[string]any{}, map[string]any{}
 			if tc.want {
-				for _, name := range []string{"persona_tools_search", "kb_get", "kb_list", "kb_search", "kb_update", "inbox_post", "schedule_run_quiet", "schedule_state_set"} {
-					want["mcp_servers.persona.tools."+name+".approval_mode"] = "approve"
+				for _, server := range CodexAssistantServers(false) {
+					for _, name := range []string{"persona_tools_search", "kb_get", "kb_list", "kb_search", "kb_update", "inbox_post", "notify_user", "schedule_run_quiet", "schedule_state_set"} {
+						want["mcp_servers."+server+".tools."+name+".approval_mode"] = "approve"
+					}
 				}
 			}
 			for key, value := range config {

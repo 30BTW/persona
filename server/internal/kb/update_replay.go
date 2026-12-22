@@ -243,6 +243,9 @@ func (e *Engine) replayUserUpdate(kind, id string, update UserUpdate) (string, e
 			return "", ErrReplayCorruptReceipt
 		}
 	} else {
+		if err := e.pinExistingProject(kind, id, &update); err != nil {
+			return "", err
+		}
 		receipt.Version, receipt.Payload = opReplayVersion, payload
 		if kind == KindProject {
 			receipt.ProjectTarget, updateErr = e.bindReplayProject(id, update)
@@ -301,9 +304,13 @@ func (e *Engine) bindReplayProject(id string, update UserUpdate) (*replayProject
 	if err := validateEntityInit(KindProject, id, update); err != nil {
 		return nil, err
 	}
-	target, err := e.resolveReplayProject(id, update.Name)
-	if err != nil {
-		return nil, err
+	target := update.projectTarget
+	if target == nil {
+		var err error
+		target, err = e.resolveReplayProject(id, update.Name)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if update.Parent != nil {
 		want := strings.TrimSpace(*update.Parent)
