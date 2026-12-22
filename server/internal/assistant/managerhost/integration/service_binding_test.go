@@ -1,4 +1,4 @@
-package assistant
+package integration_test
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/managerhost"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/update"
@@ -23,7 +25,7 @@ func TestServiceModeNeedsABinding(t *testing.T) {
 	t.Setenv("PERSONA_HOME", data)
 	t.Setenv("PERSONA_DATABASE_URL", "")
 	t.Setenv("PERSONA_ASSISTANT_TOKEN", "from-the-environment")
-	t.Setenv("PERSONA_ASSISTANT_DEPLOY", DeployService)
+	t.Setenv("PERSONA_ASSISTANT_DEPLOY", assistant.DeployService)
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +33,7 @@ func TestServiceModeNeedsABinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	stdin := &readCounter{}
-	err := Main(context.Background(), update.Build{}, stdin)
+	err := assistant.Main(context.Background(), update.Build{}, stdin)
 	if !errors.Is(err, managerconf.ErrNotBound) || stdin.reads > 0 {
 		t.Fatalf("err %v, stdin read %d times", err, stdin.reads)
 	}
@@ -53,7 +55,7 @@ func TestTokenTaken(t *testing.T) {
 	}))
 	defer plain.Close()
 	logf := func(string, ...any) {}
-	if err := tokenTaken(context.Background(), plain.URL, "jb_x", nil, logf); !errors.Is(err, bus.ErrRevoked) {
+	if err := managerhost.TokenTaken(context.Background(), plain.URL, "jb_x", nil, logf); !errors.Is(err, bus.ErrRevoked) {
 		t.Fatalf("plain 401: %v", err)
 	}
 	revoked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -61,12 +63,12 @@ func TestTokenTaken(t *testing.T) {
 		_, _ = w.Write([]byte(`{"code":"` + bus.CodeTokenRevoked + `"}`))
 	}))
 	defer revoked.Close()
-	if err := tokenTaken(context.Background(), revoked.URL, "jb_x", nil, logf); !errors.Is(err, bus.ErrRevoked) {
+	if err := managerhost.TokenTaken(context.Background(), revoked.URL, "jb_x", nil, logf); !errors.Is(err, bus.ErrRevoked) {
 		t.Fatalf("revoked: %v", err)
 	}
 	away := plain.URL
 	plain.Close()
-	if err := tokenTaken(context.Background(), away, "jb_x", nil, logf); err != nil {
+	if err := managerhost.TokenTaken(context.Background(), away, "jb_x", nil, logf); err != nil {
 		t.Fatalf("hub away: %v", err)
 	}
 }

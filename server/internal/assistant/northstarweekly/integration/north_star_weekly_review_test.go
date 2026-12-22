@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_schedule
-
-package assistant
+package integration_test
 
 import (
 	"context"
@@ -10,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -142,7 +141,7 @@ func TestNorthStarWeeklyIndependentReviewNotEnabled(t *testing.T) {
 func TestNorthStarWeeklyUsesRequestedZoneForDailyReads(t *testing.T) {
 	ctx := context.Background()
 	s, database, hub, _ := northStarWeeklyDB(t)
-	setSettings(t, s, func(v *Settings) { v.Timezone = "UTC" })
+	setSettings(t, s, func(v *assistant.Settings) { v.Timezone = "UTC" })
 	loc, err := time.LoadLocation("America/New_York")
 	mustDo(t, err)
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, loc)

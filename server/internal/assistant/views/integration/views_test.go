@@ -1,6 +1,6 @@
 //go:build !assistant_shard || assistant_cards_views
 
-package assistant
+package integration
 
 import (
 	"context"
@@ -11,22 +11,12 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/prompts"
-	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func newViewService(t *testing.T) (*Service, *fakeHub, *fakeViewsStore) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.setSessions("server", proto.Session{SessionID: "conversation-a", Assistant: true}, proto.Session{SessionID: "conversation-b", Assistant: true}, proto.Session{SessionID: "ordinary", Assistant: false})
-	st := &fakeViewsStore{}
-	s := newServiceOn(t, f, st)
-	return s, f, st
-}
 
 func TestViewToolsPersistAndScope(t *testing.T) {
 	s, f, st := newViewService(t)
 	ctx := context.Background()
-	out, err := s.viewsComp().ToolView(ctx, "server", "conversation-a", "view_show", json.RawMessage(`{"view":{"fallback":"Progress","sections":[{"items":[{"type":"progress","label":"Build","ratio":0.2}]}]}}`))
+	out, err := toolView(ctx, s, testMachine, "conversation-a", "view_show", json.RawMessage(`{"view":{"fallback":"Progress","sections":[{"items":[{"type":"progress","label":"Build","ratio":0.2}]}]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,20 +36,20 @@ func TestViewToolsPersistAndScope(t *testing.T) {
 		t.Fatal("no feed event")
 	}
 	args := json.RawMessage(`{"id":"` + made.ID + `"}`)
-	if _, err := s.viewsComp().ToolView(ctx, "server", "conversation-b", "view_get", args); err == nil || !strings.Contains(err.Error(), "forbidden") {
+	if _, err := toolView(ctx, s, testMachine, "conversation-b", "view_get", args); err == nil || !strings.Contains(err.Error(), "forbidden") {
 		t.Fatalf("foreign read: %v", err)
 	}
 	update := json.RawMessage(`{"id":"` + made.ID + `","version":1,"view":{"fallback":"Done","sections":[]}}`)
-	if _, err := s.viewsComp().ToolView(ctx, "server", "conversation-b", "view_update", update); err == nil {
+	if _, err := toolView(ctx, s, testMachine, "conversation-b", "view_update", update); err == nil {
 		t.Fatal("foreign update accepted")
 	}
-	if _, err := s.viewsComp().ToolView(ctx, "server", "conversation-a", "view_update", update); err != nil {
+	if _, err := toolView(ctx, s, testMachine, "conversation-a", "view_update", update); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.viewsComp().ToolView(ctx, "server", "conversation-a", "view_update", update); err == nil || !strings.Contains(err.Error(), "conflict") {
+	if _, err := toolView(ctx, s, testMachine, "conversation-a", "view_update", update); err == nil || !strings.Contains(err.Error(), "conflict") {
 		t.Fatalf("stale update: %v", err)
 	}
-	read, err := s.viewsComp().ToolView(ctx, "server", "conversation-a", "view_get", args)
+	read, err := toolView(ctx, s, testMachine, "conversation-a", "view_get", args)
 	if err != nil || !strings.Contains(read, `"version":2`) {
 		t.Fatalf("%s %v", read, err)
 	}
@@ -77,20 +67,18 @@ func TestViewToolsRejectInvalidAndNonAssistant(t *testing.T) {
 	s, f, _ := newViewService(t)
 	ctx := context.Background()
 	valid := json.RawMessage(`{"view":{"fallback":"Example","sections":[]}}`)
-	if _, err := s.viewsComp().ToolView(ctx, "server", "ordinary", "view_show", valid); err == nil {
+	if _, err := toolView(ctx, s, testMachine, "ordinary", "view_show", valid); err == nil {
 		t.Fatal("ordinary agent created a card")
 	}
-	if _, err := s.viewsComp().ToolView(ctx, "server", "missing", "view_show", valid); err == nil {
+	if _, err := toolView(ctx, s, testMachine, "missing", "view_show", valid); err == nil {
 		t.Fatal("unknown conversation created a card")
 	}
-	if _, err := s.viewsComp().ToolView(ctx, "server", "conversation-a", "view_show", json.RawMessage(`{"view":{"sections":[]}}`)); err == nil || !strings.Contains(err.Error(), "fallback") {
+	if _, err := toolView(ctx, s, testMachine, "conversation-a", "view_show", json.RawMessage(`{"view":{"sections":[]}}`)); err == nil || !strings.Contains(err.Error(), "fallback") {
 		t.Fatalf("bad view: %v", err)
 	}
 	// An older hub's persona_view false is not read: the tools are always there and work (#5509).
-	f.mu.Lock()
-	f.hello.PersonaView = false
-	f.mu.Unlock()
-	if _, err := s.viewsComp().ToolView(ctx, "server", "conversation-a", "view_show", valid); err != nil {
+	f.setPersonaView(false)
+	if _, err := toolView(ctx, s, testMachine, "conversation-a", "view_show", valid); err != nil {
 		t.Fatalf("view_show with an older hub's switch off: %v", err)
 	}
 	n := 0
@@ -105,8 +93,8 @@ func TestViewToolsRejectInvalidAndNonAssistant(t *testing.T) {
 	if n != 3 {
 		t.Fatalf("view tools %d", n)
 	}
-	storeless := newStorelessService(t, f)
-	if _, err := storeless.viewsComp().ToolView(ctx, "server", "conversation-a", "view_show", valid); err == nil || !strings.Contains(err.Error(), "durable") {
+	storeless := newService(t, f, nil)
+	if _, err := toolView(ctx, storeless, testMachine, "conversation-a", "view_show", valid); err == nil || !strings.Contains(err.Error(), "durable") {
 		t.Fatalf("storeless: %v", err)
 	}
 }

@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_schedule
-
-package assistant
+package integration_test
 
 import (
 	"context"

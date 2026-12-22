@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_channels_ext
-
-package assistant
+package integration_test
 
 import (
 	"net/http"
@@ -8,8 +6,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/managerhost"
 	"github.com/nwverse/persona/server/internal/link"
 )
+
+func externalHub(deploy, listen string) (hub, fingerprint string, err error) {
+	hub, fingerprint, _, err = managerhost.ExternalHub(deploy, listen)
+	return hub, fingerprint, err
+}
+
+func pinnedHTTPClient(fp string) *http.Client { return link.Pinned(fp) }
 
 // An assistant run elsewhere (assistant.external) pins a hub with its own self-signed certificate through
 // PERSONA_ASSISTANT_FINGERPRINT, and still trusts the system's CAs without it (#1255).

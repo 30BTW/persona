@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_schedule
-
-package assistant
+package integration_test
 
 import (
 	"context"
@@ -55,7 +53,6 @@ func TestNorthStarWeeklyContractAndReadOnly(t *testing.T) {
 }
 
 func TestNorthStarWeeklyMissingSchemaIsUnknown(t *testing.T) {
-	freshDatabases(t) // drops tables and columns
 	for _, fixture := range []struct {
 		name, sql, config, row string
 	}{
@@ -66,7 +63,7 @@ func TestNorthStarWeeklyMissingSchemaIsUnknown(t *testing.T) {
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			ctx := context.Background()
-			_, database, hub, dsn := northStarWeeklyDB(t)
+			_, database, hub, dsn := northStarWeeklyFreshDB(t)
 			setNorthStarWeeklyOwnConfig(t, fixture.config)
 			conn, err := pgx.Connect(ctx, dsn)
 			mustDo(t, err)

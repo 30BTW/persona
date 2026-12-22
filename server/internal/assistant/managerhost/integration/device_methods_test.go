@@ -1,4 +1,4 @@
-package assistant
+package integration_test
 
 import (
 	"go/ast"
@@ -19,7 +19,7 @@ import (
 func wireConstants(t *testing.T) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	for _, f := range parseDir(t, "../assistantwire") {
+	for _, f := range parseDir(t, filepath.Join("..", "..", "..", "assistantwire")) {
 		for _, d := range f.Decls {
 			g, ok := d.(*ast.GenDecl)
 			if !ok || g.Tok != token.CONST {
@@ -100,8 +100,8 @@ func methodsNamed(t *testing.T, dir string, consts map[string]string, funcs ...s
 // lists the apps read are answered by both, since either may hold the fleet (docs/lessons/agents.md, #12918).
 func TestHubDeviceMethodsAreAnswered(t *testing.T) {
 	consts := wireConstants(t)
-	hub := methodsNamed(t, "../hub", consts, "deviceCallFrom", "channelsDeviceCall")
-	manager := methodsNamed(t, ".", consts, "localFleetDeviceCall")
+	hub := methodsNamed(t, filepath.Join("..", "..", "..", "hub"), consts, "deviceCallFrom", "channelsDeviceCall")
+	manager := methodsNamed(t, filepath.Join("..", ".."), consts, "localFleetDeviceCall")
 	var missing []string
 	for m := range assistantwire.HubDeviceMethods {
 		if !hub[m] && !manager[m] {
@@ -112,7 +112,7 @@ func TestHubDeviceMethodsAreAnswered(t *testing.T) {
 	if len(missing) > 0 {
 		t.Errorf("HubDeviceMethods %v are answered by neither hub.deviceCallFrom nor localFleetDeviceCall", missing)
 	}
-	for _, m := range []string{DeviceInteractionsList, DeviceSessionsList, DeviceSessionGet} {
+	for _, m := range []string{assistantwire.DeviceInteractionsList, assistantwire.DeviceSessionsList, assistantwire.DeviceSessionGet} {
 		if !hub[m] || !manager[m] {
 			t.Errorf("%s must be answered by both hub.deviceCallFrom (%v) and localFleetDeviceCall (%v)", m, hub[m], manager[m])
 		}

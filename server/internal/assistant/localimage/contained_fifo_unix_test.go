@@ -1,11 +1,13 @@
-//go:build unix && (!assistant_shard || assistant_repo_pr)
+//go:build unix
 
-package assistant
+package localimage_test
 
 import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/localimage"
 )
 
 // TestVisualEvidenceLocalFIFONeverBlocks verifies that a named pipe (FIFO) placed inside
@@ -16,8 +18,8 @@ func TestVisualEvidenceLocalFIFONeverBlocks(t *testing.T) {
 	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
 		t.Fatalf("mkfifo: %v", err)
 	}
-	_, _, code, err := readContainedLocalImage(root, "hang-pipe.png")
+	_, _, code, err := localimage.ReadContainedNamed(root, "hang-pipe.png")
 	if err == nil || code != "invalid_path" {
-		t.Fatalf("readContainedLocalImage(FIFO) = (code=%q, err=%v), want (invalid_path, non-nil)", code, err)
+		t.Fatalf("localimage.ReadContainedNamed(FIFO) = (code=%q, err=%v), want (invalid_path, non-nil)", code, err)
 	}
 }

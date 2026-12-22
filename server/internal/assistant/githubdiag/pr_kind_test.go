@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_repo_pr
-
-package assistant
+package githubdiag_test
 
 import (
 	"context"
@@ -8,8 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/githubdiag"
 )
 
 func TestGitHubForgeIsPR(t *testing.T) {
@@ -73,8 +74,10 @@ func TestGitHubForgeIsPR(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			g := githubForge{base: srv.URL, client: srv.Client()}
-			got, err := g.IsPR(context.Background(), "o/r", 7)
+			get := func(ctx context.Context, path string, out any) error {
+				return githubdiag.GetWithConfig(ctx, srv.URL, srv.Client(), nil, "", path, out)
+			}
+			got, err := githubdiag.IsPR(context.Background(), get, "o/r", 7)
 			if got != tt.wantPR || (err != nil) != tt.wantErr {
 				t.Errorf("IsPR() = (%v, %v), want (%v, error=%v)", got, err, tt.wantPR, tt.wantErr)
 			}
@@ -123,31 +126,30 @@ func TestGitHubForgeIsPRViaConnector(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var paths []string
-			g := githubForge{
-				base:   "http://127.0.0.1:1",
-				client: http.DefaultClient,
-				via: func(_ context.Context, path string, out any) (bool, error) {
-					paths = append(paths, path)
-					err, ok := tt.responses[path]
-					if !ok {
-						return false, nil
-					}
-					if err != nil {
+			via := func(_ context.Context, path string, out any) (bool, error) {
+				paths = append(paths, path)
+				err, ok := tt.responses[path]
+				if !ok {
+					return false, nil
+				}
+				if err != nil {
+					return true, err
+				}
+				if path == "/repos/o/r/issues/7" {
+					if err := json.Unmarshal([]byte(`{"pull_request":{"url":"pull"}}`), out); err != nil {
 						return true, err
 					}
-					if path == "/repos/o/r/issues/7" {
-						if err := json.Unmarshal([]byte(`{"pull_request":{"url":"pull"}}`), out); err != nil {
-							return true, err
-						}
-					} else if path == "/repos/o/r/pulls?state=all&per_page=1" {
-						if err := json.Unmarshal([]byte(`[]`), out); err != nil {
-							return true, err
-						}
+				} else if path == "/repos/o/r/pulls?state=all&per_page=1" {
+					if err := json.Unmarshal([]byte(`[]`), out); err != nil {
+						return true, err
 					}
-					return true, nil
-				},
+				}
+				return true, nil
 			}
-			got, err := g.IsPR(context.Background(), "o/r", 7)
+			get := func(ctx context.Context, path string, out any) error {
+				return githubdiag.GetWithConfig(ctx, "https://api.github.com", http.DefaultClient, via, filepath.Join(t.TempDir(), "missing-config.json"), path, out)
+			}
+			got, err := githubdiag.IsPR(context.Background(), get, "o/r", 7)
 			if got != tt.wantPR || (err != nil) != tt.wantErr {
 				t.Errorf("IsPR() = (%v, %v), want (%v, error=%v)", got, err, tt.wantPR, tt.wantErr)
 			}
