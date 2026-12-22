@@ -13,6 +13,13 @@ const BODY = "text-tree-row leading-relaxed text-ink-2";
 const noNames: ReadonlyMap<string, string> = new Map();
 const noMembers: ReadonlyMap<string, InstalledPackMember> = new Map();
 
+export interface InstalledMembersState {
+  members: ReadonlyMap<string, InstalledPackMember>;
+  loaded: boolean;
+}
+
+const unloadedMembers: InstalledMembersState = { members: noMembers, loaded: false };
+
 const PACK_MEMBER_STATUS_META: Record<PackMemberStatus, { key: string; tone?: "accent" | "green" }> = {
   install: { key: "settings-extensionmarket.pack_member_install", tone: "accent" },
   upgrade: { key: "settings-extensionmarket.pack_member_upgrade", tone: "accent" },
@@ -21,27 +28,37 @@ const PACK_MEMBER_STATUS_META: Record<PackMemberStatus, { key: string; tone?: "a
 };
 
 /** Resolve a pack's installed members (name, enabled, status) within the assistant that owns the page or dialog. */
-export function useInstalledMembers(active: boolean, client: ScopedAssistantClient): ReadonlyMap<string, InstalledPackMember> {
+export function useInstalledMembers(active: boolean, client: ScopedAssistantClient): InstalledMembersState {
   const [result, setResult] = useState<{ key: string; members: ReadonlyMap<string, InstalledPackMember> }>();
   useEffect(() => {
     if (!active) return;
     let current = true;
-    void listExtensionsInfo(undefined, client).then(({ extensions }) => {
-      if (current) {
-        setResult({
-          key: client.key,
-          members: new Map(extensions.map(({ id, name, enabled, status }) => [id, { id, name, enabled, status }])),
-        });
-      }
-    }, () => {});
+    void listExtensionsInfo(undefined, client).then(
+      ({ extensions }) => {
+        if (current) {
+          setResult({
+            key: client.key,
+            members: new Map(extensions.map(({ id, name, enabled, status }) => [id, { id, name, enabled, status }])),
+          });
+        }
+      },
+      () => {
+        if (current) {
+          setResult((prev) => (prev?.key === client.key ? undefined : prev));
+        }
+      },
+    );
     return () => { current = false; };
   }, [active, client]);
-  return active && result?.key === client.key ? result.members : noMembers;
+  return useMemo(
+    () => (active && result?.key === client.key ? { members: result.members, loaded: true } : unloadedMembers),
+    [active, client.key, result],
+  );
 }
 
 /** Resolve a pack's installed names within the assistant that owns the page or dialog. */
 export function useInstalledNames(active: boolean, client: ScopedAssistantClient): ReadonlyMap<string, string> {
-  const members = useInstalledMembers(active, client);
+  const { members } = useInstalledMembers(active, client);
   return useMemo(() => {
     if (members.size === 0) return noNames;
     return new Map([...members.entries()].map(([id, member]) => [id, member.name]));

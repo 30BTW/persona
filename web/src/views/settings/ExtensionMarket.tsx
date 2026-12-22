@@ -855,7 +855,7 @@ function PermissionRow({ p, tone }: { p: ExtensionPermission; tone?: "orange" })
  *  consent, so it is agreed to for that one). */
 export function PreviewDialog({ pv, offer, client, managerName, onClose, onAgree }: { pv: MarketPreview; offer?: TaskOffer | null; client: ScopedAssistantClient; managerName?: string; onClose: () => void; onAgree: () => Promise<void> }) {
   // A pack's members named (#4122): the ones installed with it by their manifests, the ones already here by the installed list.
-  const installedMembers = useInstalledMembers(!!pv.manifest.extension_pack?.length, client);
+  const { members: installedMembers, loaded: installedLoaded } = useInstalledMembers(!!pv.manifest.extension_pack?.length, client);
   const memberNames = new Map<string, string>();
   for (const [id, info] of installedMembers) memberNames.set(id, info.name);
   const bundleById = new Map<string, MarketPreview>();
@@ -866,7 +866,7 @@ export function PreviewDialog({ pv, offer, client, managerName, onClose, onAgree
   const memberStatuses = new Map(
     (pv.manifest.extension_pack ?? []).map((member) => [
       member.id,
-      resolvePackMemberStatus(member, installedMembers, bundleById, pv.pack_member_states),
+      resolvePackMemberStatus(member, installedLoaded ? installedMembers : undefined, bundleById, pv.pack_member_states),
     ]),
   );
   const showPreservedNotice = hasPreservedMembers(memberStatuses.values());

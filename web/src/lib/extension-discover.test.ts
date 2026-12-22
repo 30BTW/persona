@@ -404,10 +404,37 @@ describe("resolvePackMemberStatus and hasPreservedMembers", () => {
     ).toBe("install");
   });
 
+  it("returns undefined for omitted bundle members when installed state is unknown", () => {
+    const bundleById = new Map<string, Pick<MarketPreview, "upgrade">>([
+      ["fresh", pv(false)],
+      ["up-me", pv(true)],
+    ]);
+    const serverStates: Record<string, PackMemberStatus> = {
+      "kept-on": "installed",
+      "kept-off": "disabled",
+    };
+
+    for (const unknownInstalled of [undefined, null] as const) {
+      expect(resolvePackMemberStatus({ id: "fresh" }, unknownInstalled, bundleById)).toBe("install");
+      expect(resolvePackMemberStatus({ id: "up-me" }, unknownInstalled, bundleById)).toBe("upgrade");
+      expect(resolvePackMemberStatus({ id: "omitted" }, unknownInstalled, bundleById)).toBeUndefined();
+      expect(
+        resolvePackMemberStatus(
+          { id: "omitted" },
+          unknownInstalled,
+          bundleById,
+          { omitted: "invalid" as unknown as PackMemberStatus },
+        ),
+      ).toBeUndefined();
+      expect(resolvePackMemberStatus({ id: "kept-on" }, unknownInstalled, bundleById, serverStates)).toBe("installed");
+      expect(resolvePackMemberStatus({ id: "kept-off" }, unknownInstalled, bundleById, serverStates)).toBe("disabled");
+    }
+  });
+
   it("detects preserved installed or disabled members", () => {
     expect(hasPreservedMembers([])).toBe(false);
-    expect(hasPreservedMembers(["install", "upgrade"])).toBe(false);
+    expect(hasPreservedMembers([undefined, "install", "upgrade"])).toBe(false);
     expect(hasPreservedMembers(["install", "installed"])).toBe(true);
-    expect(hasPreservedMembers(["install", "disabled"])).toBe(true);
+    expect(hasPreservedMembers([undefined, "disabled"])).toBe(true);
   });
 });

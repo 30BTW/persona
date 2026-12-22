@@ -390,22 +390,28 @@ export interface InstalledPackMember {
 /**
  * Resolve one pack member's effective preview status:
  * - prefers explicit `serverStates[member.id]` when valid;
- * - otherwise derives `"install" | "upgrade" | "installed" | "disabled"` from installed state and bundle previews.
+ * - when the member appears in `bundleById`, derives `"upgrade"` or `"install"`;
+ * - when the member is omitted from `bundleById` and `installedMap` is unknown (`null`/`undefined`),
+ *   returns `undefined` so rows do not show a misleading `"install"` pill while loading or on error;
+ * - once `installedMap` is loaded, derives `"install" | "upgrade" | "installed" | "disabled"`.
  */
 export function resolvePackMemberStatus(
   member: Pick<PackMember, "id">,
-  installedMap: ReadonlyMap<string, Pick<InstalledPackMember, "enabled" | "status">>,
+  installedMap: ReadonlyMap<string, Pick<InstalledPackMember, "enabled" | "status">> | null | undefined,
   bundleById: ReadonlyMap<string, Pick<MarketPreview, "upgrade">>,
   serverStates?: Record<string, PackMemberStatus>,
-): PackMemberStatus {
+): PackMemberStatus | undefined {
   const serverState = serverStates?.[member.id];
   if (serverState && VALID_PACK_MEMBER_STATUS.has(serverState)) {
     return serverState;
   }
-  const installed = installedMap.get(member.id);
+  const installed = installedMap?.get(member.id);
   const bundled = bundleById.get(member.id);
   if (bundled) {
     return bundled.upgrade || installed ? "upgrade" : "install";
+  }
+  if (!installedMap) {
+    return undefined;
   }
   if (installed) {
     return installed.enabled === false || installed.status === "disabled" ? "disabled" : "installed";
@@ -414,7 +420,7 @@ export function resolvePackMemberStatus(
 }
 
 /** True when at least one pack member is already installed or disabled and will be preserved as is. */
-export function hasPreservedMembers(statuses: Iterable<PackMemberStatus>): boolean {
+export function hasPreservedMembers(statuses: Iterable<PackMemberStatus | undefined>): boolean {
   for (const status of statuses) {
     if (status === "installed" || status === "disabled") return true;
   }
