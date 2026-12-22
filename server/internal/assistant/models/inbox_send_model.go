@@ -258,7 +258,7 @@ func (c *Component) applyInboxPickParams(ctx context.Context, machine string, pa
 	} else if machine != "" {
 		p["machine_id"] = machine
 	}
-	err := preservePermissionMode(p, func() error {
+	err := PreservePermissionMode(p, func() error {
 		return c.ApplyPickFor(ctx, PurposeAgent, p, pick)
 	})
 	if err != nil {
@@ -280,7 +280,7 @@ func (c *Component) applyInboxDefaultParams(ctx context.Context, machine string,
 	} else if machine != "" {
 		p["machine_id"] = machine
 	}
-	err := preservePermissionMode(p, func() error {
+	err := PreservePermissionMode(p, func() error {
 		return def.Apply(ctx, p)
 	})
 	if err != nil {
