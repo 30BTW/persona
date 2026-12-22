@@ -446,7 +446,6 @@ internal/kbwire legacy
 internal/knowledgeuihost legacy
 internal/lark legacy
 internal/larkcommentwire legacy
-internal/larkgate legacy
 internal/larkhost legacy
 internal/larkmeetingwire legacy
 internal/larksyncwire legacy
@@ -502,6 +501,7 @@ internal/node/execpolicy refactor-split Wave 10 W10-2a (#33387) re-home device-p
 internal/node/hubwatch legacy
 internal/node/imessageport legacy
 internal/node/iphoneport legacy
+internal/node/larkgate refactor-split mechanically re-homed the Lark gate engine from internal/larkgate under the W10-2 device-plane namespace (#33387 W10-2c)
 internal/node/larkgateport legacy
 internal/node/launchhook legacy
 internal/node/localext refactor-split coarse Node local-extension domain (#33387 W8-1b) absorbing the former node/mcpcatalog MCP discovery catalog and node/memoryselect guest memory selector, plus the node root skill/memory/MCP/plugin pure cores

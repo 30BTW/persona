@@ -175,11 +175,11 @@ var (
 	legacyExecutionDomains = []string{"internal/agentexec", "internal/sessionexec", "internal/hooks", "internal/execpolicy"}
 	// nodeExecutionDomainRoots are the new internal/node/<domain> homes Plan C sinks
 	// to in W10-1 (new clusters land directly) and W10-2 (the rest git-move). The
-	// machineops/larkgate homes are recognized now even though their moves land in
-	// W10-2, so the hybrid window never loses the edge.
+	// machineops home is recognized now even though its move lands in W10-2, so the
+	// hybrid window never loses the edge.
 	nodeExecutionDomainRoots = []string{
 		"internal/node/agentexec", "internal/node/sessionexec", "internal/node/hooks", "internal/node/execpolicy",
-		"internal/node/machineops", "internal/node/larkgate",
+		"internal/node/machineops",
 	}
 	// executionDomains recognizes BOTH the legacy top-level paths and the new node
 	// namespace during the W10-1/W10-2 hybrid window.
