@@ -396,6 +396,7 @@ go server/internal/assistant/kbtools core
 go server/internal/assistant/keptwatch core
 go server/internal/assistant/keptwatch/integration core
 go server/internal/assistant/kernel core
+go server/internal/assistant/kernel/assembly core
 go server/internal/assistant/kernel/seam core
 go server/internal/assistant/knowledge core
 go server/internal/assistant/knowledge/recordingview core
