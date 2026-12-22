@@ -305,6 +305,72 @@ func TestHandoffDraftConfirmedPlan(t *testing.T) {
 	}
 }
 
+func TestHandoffDraftPreservesBypassAcrossReadonlyRework(t *testing.T) {
+	p := testPipeline(t, 1)
+	p.Current = 1
+	p.State = assistantwire.RolePipelineStateRework
+	p.StageSessions = []assistantwire.RolePipelineStageSession{
+		{StageIndex: 1, MachineID: "box", SessionID: "writer-1", Cwd: "/code/task-1", ReadOnly: false},
+		{StageIndex: 2, MachineID: "box", SessionID: "review-1", Cwd: "/code/task-1", ReadOnly: true},
+	}
+	prev := p.StageSessions[1]
+	for _, tc := range []struct {
+		name    string
+		workdir string
+		source  string
+		cap     string
+		mode    string
+		wantCap string
+		wantMod string
+		wantCmp bool
+	}{
+		{
+			name:    "launcher_default full bypassPermissions preserved on rework",
+			workdir: "/code/task-1", source: "launcher_default", cap: "full", mode: "bypassPermissions",
+			wantCap: "full", wantMod: "bypassPermissions", wantCmp: false,
+		},
+		{
+			name:    "reused workspace full bypassPermissions preserved on rework",
+			workdir: "/code/reused-prior-task", source: "launcher_default", cap: "full", mode: "bypassPermissions",
+			wantCap: "full", wantMod: "bypassPermissions", wantCmp: false,
+		},
+		{
+			name:    "explicit acceptEdits writer keeps workspace capability without empty cap",
+			workdir: "/code/task-1", source: "explicit", cap: "workspace", mode: "acceptEdits",
+			wantCap: "workspace", wantMod: "acceptEdits", wantCmp: false,
+		},
+		{
+			name:    "workspace launcher_default never escalates to full",
+			workdir: "/code/task-1", source: "launcher_default", cap: "workspace", mode: "acceptEdits",
+			wantCap: "workspace", wantMod: "", wantCmp: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookup := func(machine, session string) (assistantwire.ResolvedLaunchWire, bool) {
+				if session == "writer-1" {
+					w := assistantwire.ResolvedLaunchWire{
+						Machine: "box", Runtime: "claude", Todo: string(p.TodoID), Workdir: tc.workdir,
+						Capability: tc.cap, LegacyMode: tc.mode,
+					}
+					w.Sources.Capability = tc.source
+					return w, true
+				}
+				return assistantwire.ResolvedLaunchWire{
+					Machine: "box", Runtime: "claude", Todo: string(p.TodoID), Workdir: "/code/task-1",
+					Capability: "readonly", LegacyMode: "plan",
+				}, true
+			}
+			d, _, compatible := HandoffDraft(p, p.Stages[1], prev, "", "", lookup)
+			if compatible != tc.wantCmp {
+				t.Fatalf("compatible = %t, want %t", compatible, tc.wantCmp)
+			}
+			if d.Capability != tc.wantCap || d.LegacyPermissionMode != tc.wantMod {
+				t.Fatalf("draft = %+v, want capability=%q legacy_permission_mode=%q", d, tc.wantCap, tc.wantMod)
+			}
+		})
+	}
+}
+
 func TestIsReleasedReadonlyStageCandidate(t *testing.T) {
 	p := testPipeline(t, 2)
 	p.StageSessions = []assistantwire.RolePipelineStageSession{

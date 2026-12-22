@@ -742,10 +742,25 @@ func HandoffDraft(p *assistantwire.RolePipeline, stage assistantwire.RolePipelin
 		if !prev.ReadOnly {
 			mode = WriterMode(prior)
 		} else if ss, ok := WriterFor(p, prev); ok {
-			mode = WriterMode(launchFor(ss))
+			writerLaunch := launchFor(ss)
+			mode = WriterMode(writerLaunch)
+			// When a read-only review sends rework back to a writable producing stage whose
+			// earlier writer started on this todo with full/bypassPermissions (including
+			// launcher_default or reused-workspace launches), preserve that authority instead
+			// of silently downgrading the rework worker to workspace/acceptEdits.
+			if mode == "" {
+				if r, ok := lookup(string(ss.MachineID), string(ss.SessionID)); ok &&
+					!ss.ReadOnly && r.Todo == string(p.TodoID) && string(r.Machine) == string(ss.MachineID) &&
+					r.Capability == "full" && r.LegacyMode == proto.ModeBypass {
+					mode, planCap = proto.ModeBypass, "full"
+				}
+			}
 		}
 	}
 	if mode != "" {
+		if planCap == "" {
+			planCap = dispatchcap.ModeRequiredCeiling(mode)
+		}
 		d.Capability, d.LegacyPermissionMode = planCap, mode
 		if stage.Worktree && (confirmed != "" || !prev.ReadOnly && prev.At.IsZero() && len(p.StageSessions) > 0) {
 			prev.Worktree = true
