@@ -63,7 +63,7 @@ func PlanTaskReview(p *assistantwire.RolePipeline, verdict, note string, checks 
 		plan.Refusal = "the collaboration pipeline has reached its rework round limit (" + strconv.Itoa(p.MaxReworkRounds) + "); ask the user with needs_user instead; nothing was recorded"
 		return plan
 	}
-	if (p.State == assistantwire.RolePipelineRunning || p.State == assistantwire.RolePipelineStateRework) &&
+	if verdict == "rework" && (p.State == assistantwire.RolePipelineRunning || p.State == assistantwire.RolePipelineStateRework) &&
 		ReadOnlyStageActive(p) && !sync.Rerouted {
 		plan.Refusal = "the collaboration pipeline's read-only stage cannot receive rework; nothing was recorded"
 		return plan
