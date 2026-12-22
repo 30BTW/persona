@@ -83,8 +83,7 @@ export function directUserWaiting(items: NeedsYouItem[], deferred: Record<string
         openSupervisorNeedsUser(item.todo) ||
         taskAwaitsDecision(item.todo) ||
         heldDelivery(item.todo)?.unblock === "user" ||
-        item.todo.view?.reason === "owner_decides" ||
-        item.todo.view?.reason === "delivery_ok"
+        item.todo.view?.reason === "owner_decides"
       );
       const quietOwnerAsk = item.todo.quiet && item.todo.view?.section === "needs_you" && quietOwnerDecision;
       if (hub || quietOwnerAsk) {

@@ -393,7 +393,7 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     const quietOwnerDecision = !ownerActionDeferred && (
       reviewState(todo) === "user_check" ||
       openSupervisorNeedsUser(todo) ||
-      (todo.view?.section === "needs_you" && (decision || deliveryApproval || todo.view.reason === "owner_decides" || todo.view.reason === "delivery_ok"))
+      (todo.view?.section === "needs_you" && (decision || deliveryApproval || todo.view.reason === "owner_decides"))
     );
     const quietOwnerAskHere = Boolean(todo.quiet && ownsHere && quietOwnerDecision);
     // The hub's view decides when there is one, so this tray, the To-dos badge and the hub's needs_you agree.
