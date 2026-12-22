@@ -1083,6 +1083,9 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
           chats={listedChats}
           background={background}
           taskChats={taskChats}
+          counts={counts}
+          mainWaiting={mainChat.badge}
+          mainBackground={mainChat.background}
           activeKey={activeKey}
           routeOf={chatRoute}
           originFilters

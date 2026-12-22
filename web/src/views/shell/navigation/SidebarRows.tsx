@@ -435,10 +435,12 @@ export function LocalSessionBadge() {
   return <span className="shrink-0 rounded bg-hover px-1 text-submeta text-ink-3">{t("sidebar.local_session")}</span>;
 }
 
-/** A row's line under its title (rowLine, or draftLine): the red lead, then the words. */
-function SecondLine({ line, draft }: { line: { lead?: string; text: string; tone?: "needs" | "reply" }; draft: boolean }) {
+/** A row's line under its title (rowLine, or draftLine): the red lead, then the words. Every list that names Persona
+ *  chats draws a draft with it (#38161): All Persona chats is these rows, and the All chats page and ⌘K put it in place
+ *  of a chat's last message, each in its own line's size (`className`). */
+export function SecondLine({ line, draft, className = "truncate text-[11.5px] leading-4 text-ink-3" }: { line: { lead?: string; text: string; tone?: "needs" | "reply" }; draft: boolean; className?: string }) {
   return (
-    <span data-row-line data-draft={draft ? "" : undefined} className="truncate text-[11.5px] leading-4 text-ink-3">
+    <span data-row-line data-draft={draft ? "" : undefined} className={className}>
       {line.lead && <span className={cx("font-medium", line.tone === "reply" ? "text-green" : "text-status-needs-ink")}>{line.lead}</span>}
       {line.text}
     </span>
@@ -543,7 +545,10 @@ type SessionRowProps = { spawned?: boolean; menuLabel?: string; /** The mark at 
   /** Align trailing metadata with a parent pinned direction row's end slot (`sidebar-direction-end`). */
   alignDirectionEnd?: boolean;
   /** Allow dragging this eligible Lark-originated conversation from Persona chats into Agents (#37843). */
-  moveToAgents?: boolean };
+  moveToAgents?: boolean;
+  /** What waits on you here when the list counts it itself, in place of the row's own cards: the main chat's count also
+   *  takes in what is asked of you outside it, as on its sidebar row (PersonaRow `badge`). */
+  waiting?: number };
 
 // Every sessions push re-renders the sidebar and the Agents list, while lib/sessions-delta.ts keeps the object of each
 // session that did not change: a row renders again only when one of its props did. The props compare by identity
@@ -589,7 +594,7 @@ function RowTitleEditor({ session, title, onDone }: { session: Session; title: s
   );
 }
 
-export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, hover, active, to: rawTo, go, tab, tabFallback, label, prefix, prefixClass, arrangeId, hint, hintFull, host, showState = true, showTodoTag, onMenu, menuLabel = t("sidebar.agent_actions"), endRoom, icon = "chat", workingMark = false, keepTrailing = false, hideTitleDetail, leading, directionId, subline, onRowClick, hasPopover = false, popoverOpen = false, hintAction, pinned = false, isDirection = false, noNativeDrag = false, background, taskChats, alignDirectionEnd = false, moveToAgents = false }: SessionRowProps) {
+export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, hover, active, to: rawTo, go, tab, tabFallback, label, prefix, prefixClass, arrangeId, hint, hintFull, host, showState = true, showTodoTag, onMenu, menuLabel = t("sidebar.agent_actions"), endRoom, icon = "chat", workingMark = false, keepTrailing = false, hideTitleDetail, leading, directionId, subline, onRowClick, hasPopover = false, popoverOpen = false, hintAction, pinned = false, isDirection = false, noNativeDrag = false, background, taskChats, alignDirectionEnd = false, moveToAgents = false, waiting }: SessionRowProps) {
   // a parent of child sessions in its folded state (#5120): one of them waiting makes it need you, one working makes it
   // work; the rows of the paged list come as the hub sends them, the other lists' folded already (lib/folded-rows.ts)
   // its side sessions' part from their rows when an open chat holds them (#7944): a side seen here shows at once
@@ -599,7 +604,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
   // its own card first, else what one of its child sessions asks (the card's home is this row's page). Cards a task's
   // supervisor holds (lib/supervisor-held.ts) are not the user's yet: left out of the line, the count and the dot.
   const { ix, kidCount, ownHeld, heldOnly } = useStore((st) => rowCards(st.interactions, given.machine_id, given.session_id));
-  const pendingCount = Math.max(0, (given.pending_interactions ?? 0) - ownHeld) + kidCount;
+  const pendingCount = waiting ?? Math.max(0, (given.pending_interactions ?? 0) - ownHeld) + kidCount;
   // a card answered here takes its red dot and "Has a question" line away at once, not at the hub's next push (#4286)
   const justAnswered = useStore((st) => lastAnsweredAt(st.answered, given.machine_id, given.session_id));
   const pending = useStore((st) => answerPending(st.answered, given.machine_id, given.session_id));
@@ -816,7 +821,8 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
   const RowTag = to && !editing ? "a" : "div";
   const inFill = useContext(InGroupFill);
   const destination = to ? {
-    href: href(to),
+    // the main chat as All Persona chats lists it: `/` would open the Start page in a new tab
+    href: to.name === "persona" && !to.sid ? mainChatHref() : href(to),
     onPointerDown: (event: React.PointerEvent) => {
       if (event.button === 0 && !active && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
         prefetchSessionItems(row.machine_id, row.session_id);
