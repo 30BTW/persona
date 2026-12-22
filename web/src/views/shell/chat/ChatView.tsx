@@ -56,7 +56,7 @@ import { lazyPage } from "../../../lib/lazy-page";
 import { acceptOutgoing, discardOutbox, FAILED_RETENTION_MS, forgetOutgoing, inSendOrder, keepFailed, keepOutgoing, noteWritten, outboxKey, outboxSent, outboxWhileLoading, placeFailed, pruneOutboxBefore, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, settleOutbox, type DeliveryReply } from "../../../lib/outbox";
 import { effectiveRequestedModel } from "../../../lib/model-change";
 import { apiOp } from "../../../lib/ops";
-import { beginMessageSend, markMessageQueued, observeMessageItems, resumeMessageHandoff, settleMessageEcho, settleMessageWithdrawn, useMessageFeedback } from "../../../lib/message-send";
+import { beginMessageSend, markMessageQueued, messageWentIn, observeMessageItems, resumeMessageHandoff, settleMessageEcho, settleMessageWithdrawn, useMessageFeedback } from "../../../lib/message-send";
 import { claimRestore, noteOwnSend, withdrawnOwnSend } from "../../../lib/own-sends";
 import { conversationKey, pickedLauncher, pickedModel, usePickedLauncher, usePickedModel } from "../../../lib/assistant-chat";
 import { splitSkillDraft } from "../../../lib/skill-mentions";
@@ -1017,7 +1017,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [pending, outbox, withdrawnQueuedIds]);
   // the owner's messages the assistant keeps after they could not go in, from the row: on every device (#10194)
   // (not one this page still draws as sending: the row can come before the send's answer)
-  const keptUndelivered = shownUndelivered(session, live.items, pending.map((p) => p.id));
+  const keptUndelivered = shownUndelivered(session, live.items, pending.map((p) => p.id), (id) => messageWentIn(mid, sid, id));
   const outgoing = shownPending.length + visibleOutbox.filter((e) => e.state !== "failed").length;
   const newestPending = shownPending.at(-1);
   const newestOutbox = visibleOutbox.findLast((entry) => entry.state !== "failed");
