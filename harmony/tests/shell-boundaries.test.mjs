@@ -6,7 +6,7 @@ import test from 'node:test';
 const scripts = fileURLToPath(new URL('../scripts/', import.meta.url));
 const python = (args, input) => execFileSync('python3', ['-IB', ...args], { cwd: scripts, encoding: 'utf8', input });
 
-function checkTrees(files, before) {
+function checkTrees(files, before = {}) {
   return JSON.parse(python(['-c', `
 import json, sys
 sys.path.insert(0, '.')
@@ -15,8 +15,63 @@ print(json.dumps(list(check(*json.load(sys.stdin)))))
 `], JSON.stringify([files, before])));
 }
 
+const index = 'pages/Index.ets';
+const nav = 'components/ShellNavigationHost.ets';
+const banner = 'components/ShellBannerOverlayHost.ets';
+const sheets = 'components/ShellTransientSheets.ets';
+const models = {
+  'models/ShellNavigationCommands.ets': 'executeShellQuickCommand',
+  'models/ShellPhoneNavigation.ets': 'ShellPhoneNavigation',
+  'models/ShellWorkstation.ets': 'ShellWorkstation'
+};
+const components = {
+  [nav]: {
+    ShellNavigationHost: 'primaryContent', ShellPhonePlaces: 'themedPhonePlaces', ShellPeerTitle: 'peerTitle',
+    ShellPeerSegment: 'compactPlaces', ShellDrawerLabel: 'spaceRowLabel', ShellAssistantLabel: 'assistantHeading',
+    ShellTopScrim: 'phoneTopScrollScrim', ShellDrawerBackdrop: 'build'
+  },
+  [banner]: { ShellBannerOverlayHost: 'build' }, [sheets]: { ShellTransientSheets: 'build' }
+};
+const slots = {
+  ShellNavigationHost: {
+    railShell: ['personaButton', 'agentsButton', 'expandButton', 'palette', 'agentsList'],
+    personaRail: ['railEntries'], personaList: ['connectionState', 'mainEntry', 'sidebarChats', 'widePlaces'],
+    build: ['projectRoot', 'agentsList']
+  },
+  ShellPeerTitle: { build: ['shellMenu'] }, ShellPhonePlaces: { build: ['compactPlaces', 'compactPlaces'] },
+  ShellPeerSegment: { build: ['persona', 'agents'] }, ShellBannerOverlayHost: { build: ['demo', 'activeRecording'] },
+  ShellTransientSheets: { autoChatsSheetContent: ['autoChats'], build: [] }, TransientSheetTheme: { build: ['content'] }
+};
+function leaf(name) {
+  const methods = slots[name] ?? { build: [] };
+  const fields = [...new Set(Object.values(methods).flat())].map(slot => `@BuilderParam ${slot}: () => void;`);
+  const builders = Object.entries(methods).map(([method, calls]) =>
+    `${method === 'build' ? '' : '@Builder '}${method}() {${calls.map(slot => `this.${slot}()`).join('; ')}}`);
+  return `struct ${name} { ${[...fields, ...builders].join(' ')} }`;
+}
+const leaves = Object.fromEntries(Object.entries(components).map(([path, entries]) =>
+  [path, Object.keys(entries).map(name => `export ${leaf(name)}`).join('\n')]));
+leaves[sheets] += leaf('TransientSheetTheme');
+for (const path of Object.keys(models)) leaves[path] = '';
+
+function wireIndex(source) {
+  const imports = Object.entries(models).map(([path, name]) => `import { ${name} } from '../${path.slice(0, -4)}';`);
+  const calls = new Map();
+  for (const [path, entries] of Object.entries(components)) {
+    imports.push(`import { ${Object.keys(entries).join(', ')} } from '../${path.slice(0, -4)}';`);
+    for (const [name, builder] of Object.entries(entries)) {
+      calls.set(builder, [...(calls.get(builder) ?? []), `${name}({})`]);
+    }
+  }
+  const builders = [...calls].map(([builder, sites]) =>
+    `${builder === 'build' ? '' : '@Builder '}${builder}() { ${sites.join('; ')} }`);
+  return imports.join('\n') + source.replace('struct Index {', `struct Index {\n${builders.join('\n')}\n`);
+}
+
 function check(path, current, before = '') {
-  return checkTrees({ [path]: current }, { [path]: before });
+  return path === index
+    ? checkTrees({ ...leaves, [path]: wireIndex(current) }, { ...leaves, [path]: wireIndex(before) })
+    : checkTrees({ [path]: current }, { [path]: before });
 }
 
 test('all production ArkUI imports and shell mounts respect the shared slot catalog', () => {
@@ -261,4 +316,144 @@ for shallow, base in [(b'false', None), (b'true', 'explicit')]:
         continue
     raise AssertionError('unexpected fallback')
 `]);
+});
+
+const legacyImport = "import { ExistingSheet } from '../components/ExistingSheet';";
+const legacy = `${legacyImport} struct Index { @Builder existingSheet() { ExistingSheet({}) } }`;
+const movedSheet = leaves[sheets].replace('build() {}', '@Builder existingSheet() { Moved({}) } build() {}');
+const extractedIndex = { ...leaves, [index]: wireIndex('struct Index {}'),
+  [sheets]: `import { ExistingSheet as Moved } from './ExistingSheet'; ${movedSheet}` };
+
+test('only a real transfer from the original Index builder funds a fragment', () => {
+  const compare = tree => checkTrees(tree, { [index]: legacy });
+  assert.deepEqual(compare(extractedIndex), []);
+  for (const [tree, reason] of [
+    [{ ...extractedIndex, [index]: wireIndex(legacy) }, /not transferred|new mount/],
+    [{ ...extractedIndex, [sheets]: extractedIndex[sheets].replace('Moved({})', 'Moved({}); Moved({})') }, /new mount/],
+    [{ ...extractedIndex, [sheets]: extractedIndex[sheets].replace('existingSheet()', 'otherSheet()') }, /new mount/],
+    [{ ...extractedIndex, [sheets]: extractedIndex[sheets].replace('Moved({})', 'const Other = Moved; Other({})') }, /indirect mounts/],
+    [{ ...extractedIndex, [banner]: extractedIndex[banner] + extractedIndex[sheets] }, /not transferred|new mount/],
+    [{ ...extractedIndex, [sheets]: extractedIndex[sheets].replace('ExistingSheet as', 'OtherExport as') }, /new import/],
+    [{ ...extractedIndex, [sheets]: extractedIndex[sheets].replace("'./ExistingSheet'", "'./OtherSheet'") }, /new import/],
+    [{ ...extractedIndex, [sheets]: extractedIndex[sheets].replace("'./ExistingSheet'", "'components/ExistingSheet'") }, /new import/],
+    [{ ...extractedIndex, [nav]: extractedIndex[nav] + "import { Foreign } from '../models/Foreign';" }, /new import/],
+    [{ ...extractedIndex, [nav]: extractedIndex[nav] + "import { Other } from '@kit.Other';" }, /new import/],
+    [{ ...extractedIndex, [nav]: extractedIndex[nav] + "import * as S from './ExistingSheet';" }, /explicit named imports/],
+    [{ ...extractedIndex, [nav]: extractedIndex[nav] + 'const lazy = import(prefix + suffix);' }, /computed module/]
+  ]) assert.match(compare(tree).join('\n'), reason);
+});
+
+test('imported ArkUI controls retain their original mount budget; types do not grant runtime imports', () => {
+  const kit = "import { CapsuleSegmentButtonV2 } from '@kit.ArkUI';";
+  const type = "import type { State } from '../models/State';";
+  const base = { [index]: kit + type + 'struct Index { @Builder peerTitle() { CapsuleSegmentButtonV2({}) } }' };
+  const moved = kit + type + leaves[nav].replace('this.shellMenu()', 'CapsuleSegmentButtonV2({}); this.shellMenu()');
+  const tree = { ...leaves, [index]: extractedIndex[index], [nav]: moved };
+  assert.deepEqual(checkTrees(tree, base), []);
+  assert.match(checkTrees({ ...tree, [nav]: moved.replace('({})', '({}); CapsuleSegmentButtonV2({})') }, base).join(), /new mount/);
+  assert.match(checkTrees({ ...tree, [nav]: moved.replace('import type', 'import') }, base).join(), /new import.*State/);
+  for (const alias of ['const Alt = CapsuleSegmentButtonV2; Alt({})',
+    'const controls = { Alt: CapsuleSegmentButtonV2 }; controls.Alt({})',
+    'const Alt = flag ? fallback() : CapsuleSegmentButtonV2; Alt({})']) {
+    const indirect = moved.replace('CapsuleSegmentButtonV2({})', alias);
+    for (const before of [base, tree]) {
+      assert.match(checkTrees({ ...tree, [nav]: indirect }, before).join(), /CapsuleSegmentButtonV2 directly; indirect mounts/);
+    }
+  }
+  const typed = moved + 'function accept(control: CapsuleSegmentButtonV2): void {} class Derived extends Base { make(): CapsuleSegmentButtonV2 { return x; } }';
+  assert.deepEqual(checkTrees({ ...tree, [nav]: typed }, base), []);
+  const context = "import type { UIContext } from '@kit.ArkUI'; function show(ui: UIContext): void {}";
+  assert.deepEqual(checkTrees({ ...tree, [banner]: context + leaves[banner] }, base), []);
+});
+
+test('builder slots keep exact per-builder counts, even when the fragment is already in HEAD', () => {
+  for (const [path, from, to, error] of [
+    [nav, 'this.expandButton()', 'this.expandButton(); this.expandButton()', /expandButton in railShell: expected 1 calls, got 2/],
+    [banner, 'this.activeRecording()', '/* this.activeRecording() */', /activeRecording in build: expected 1 calls, got 0/],
+    [nav, 'this.compactPlaces()', '', /compactPlaces in ShellPhonePlaces.build: expected 2/],
+    [sheets, 'autoChatsSheetContent()', 'wrongBuilder()', /autoChats in autoChatsSheetContent/],
+    [sheets, 'this.content()', 'const again = this.content; again()', /invoke builder slot content directly/]
+  ]) {
+    const changed = { ...extractedIndex, [path]: extractedIndex[path].replace(from, to) };
+    for (const before of [{ [index]: legacy }, changed]) assert.match(checkTrees(changed, before).join(), error);
+  }
+  const moved = leaves[nav].replace('this.agentsList()', '').replace('this.projectRoot()', 'this.projectRoot(); this.agentsList()');
+  assert.match(checkTrees({ ...extractedIndex, [nav]: moved }, extractedIndex).join(), /agentsList in railShell/);
+});
+
+test('non-UI model fragments cannot take UI dependencies or mount native or local components', () => {
+  for (const path of Object.keys(models)) {
+    for (const [code, error] of [
+      ["import { ExistingSheet } from '../components/ExistingSheet';", /non-UI fragment cannot import components\/ExistingSheet/],
+      ["import { sidebarGroupColor } from '../components/SidebarConversationGroups';", /cannot import components\/SidebarConversationGroups/],
+      ["import type { Page } from '../pages/Page';", /non-UI fragment cannot import pages\/Page/],
+      ["import { CapsuleSegmentButtonV2 } from '@kit.ArkUI';", /non-UI fragment cannot import runtime symbols from package:@kit\.ArkUI/],
+      ["function render() { Text('extra') }", /non-UI fragment cannot mount Text/],
+      ['function render() { ExistingSheet({}) }', /non-UI fragment cannot mount ExistingSheet/]
+    ]) {
+      const changed = { ...extractedIndex, [path]: code };
+      for (const before of [{ [index]: legacy }, changed]) assert.match(checkTrees(changed, before).join(), error);
+    }
+  }
+});
+
+test('model imports come from Index only at extraction, then ratchet against each model alone', () => {
+  const [commands, phone] = Object.keys(models);
+  const dep = "import { ResourceRow } from './Wire';";
+  const base = { [index]: dep.replace('./Wire', '../models/Wire') + legacy };
+  const tree = { ...extractedIndex, [commands]: dep };
+  assert.deepEqual(checkTrees(tree, base), []);
+  assert.deepEqual(checkTrees(tree, tree), []);
+  assert.match(checkTrees(tree, { [index]: legacy }).join(), /ShellNavigationCommands.*new import models\/Wire.ResourceRow/);
+  assert.match(checkTrees({ ...tree, [commands]: '', [phone]: dep }, tree).join(), /ShellPhoneNavigation.*new import models\/Wire.ResourceRow/);
+  assert.match(checkTrees(tree, { ...tree, [commands]: dep.replace('import', 'import type') }).join(), /new import models\/Wire.ResourceRow/);
+});
+
+test('not even a shared helper permits a new component or a fragment to import a host', () => {
+  const shared = "import { sidebarGroupColor } from './SidebarConversationGroups';";
+  const fromHost = "export { Conversation } from './Conversation';";
+  for (const path of [nav, banner, sheets, 'components/New.ets']) {
+    for (const dep of [shared, fromHost]) {
+      assert.match(checkTrees({ ...extractedIndex, [path]: (extractedIndex[path] ?? '') + dep }, { [index]: legacy }).join(),
+        /cannot acquire a shell host dependency/);
+    }
+  }
+  for (const path of ['pages/Report.ets', 'components/ShellOverlayHost.ets', 'core/Route.ts']) {
+    assert.match(check(path, "export * from '../components/ShellBannerOverlayHost';").join(), /private Index fragment/);
+  }
+});
+
+test('all ten fragment mounts are required exactly once in their own Index builders', () => {
+  const edit = fn => checkTrees({ ...extractedIndex, [index]: fn(extractedIndex[index]) }, extractedIndex).join('\n');
+  for (const entries of Object.values(components)) {
+    for (const name of Object.keys(entries)) {
+      assert.match(edit(src => src.replace(`${name}({})`, `/* ${name}({}) */`)), new RegExp(`mount .*${name} exactly once`));
+    }
+  }
+  for (const [from, to] of [
+    ['ShellDrawerBackdrop({})', 'ShellDrawerBackdrop({}); ShellDrawerBackdrop({})'],
+    ['ShellDrawerBackdrop({})', 'ShellDrawerBackdrop({}); const again = ShellDrawerBackdrop; again({})'],
+    ['peerTitle()', 'otherTitle()'],
+    ["from '../components/ShellNavigationHost'", "from '../components/Other'"],
+    ['import { ShellBannerOverlayHost }', 'import { ShellBannerOverlayHost, Foreign }'],
+    ['import { ShellTransientSheets }', 'import type { ShellTransientSheets }']
+  ]) assert.match(edit(src => src.replace(from, to)), /exactly once|private Index fragment/);
+  assert.equal(edit(src => src.replace('ShellPeerTitle,', 'ShellPeerTitle as Title,').replace('ShellPeerTitle({})', 'Title({})')), '');
+  const missing = { ...extractedIndex };
+  delete missing[nav];
+  assert.match(checkTrees(missing, extractedIndex).join(), /missing fragment file/);
+});
+
+test('landed fragments ratchet independently and cannot publish new actions anywhere', () => {
+  assert.deepEqual(checkTrees(extractedIndex, extractedIndex), []);
+  assert.match(checkTrees({ ...extractedIndex, [sheets]: leaves[sheets], [banner]: extractedIndex[banner] + extractedIndex[sheets] }, extractedIndex).join(),
+    /new import|new mount/);
+  for (const [path, delta, reason] of [
+    [nav, 'function extra() { MenuItem({}).onClick(() => this.openReport()) }', /openReport/],
+    [sheets, 'struct Extra { build() { Button().onClick(() => this.onConfirm()) } }', /onConfirm/],
+    [banner, 'struct Extra { build() { Row().onTouch(() => this.openReport()) } }', /onTouch/],
+    [banner, 'function extra() { MenuRow({ action: () => this.openReport() }) }', /openReport/],
+    [nav, 'struct Extra { build() { ShellDrawerLabel({}) } }', /only Index can mount/],
+    [banner, "import { ShellTopScrim } from './ShellNavigationHost';", /private Index fragment/]
+  ]) assert.match(checkTrees({ ...extractedIndex, [path]: extractedIndex[path] + delta }, extractedIndex).join(), reason);
 });

@@ -360,17 +360,20 @@ test('Wave43D Area 2: Tab order #26012, Peer pan sign guard, Narrow fullscreen #
   const indexSrc = readEts('pages/Index.ets');
   const indexLines = indexSrc.split('\n').length;
   assert.ok(indexLines < 7450, `Index.ets line count ${indexLines} must stay < 7450`);
-  assert.match(indexSrc, /completesPhonePeerPan\(/);
+  const phone = readEts('models/ShellPhoneNavigation.ets');
+  assert.match(indexSrc, /this\.phone\.endPhonePan\(event\.offsetX,event\.velocityX\)/);
+  assert.match(phone, /completesPhonePeerPan\(/);
   assert.match(indexSrc, /shouldShowNarrowSidebarFullscreen\(/);
   assert.match(indexSrc, /environment\.setComputerImmersive\(/);
   assert.match(indexSrc, /spaces\.narrow_fullscreen/);
   assert.match(indexSrc, /filterSidebarConversationRows\(/);
   assert.match(indexSrc, /resolveSettingsRouteTarget\(/);
-  assert.match(indexSrc, /if \(plan\.clearNarrowFullscreen\)/);
+  assert.match(readEts('models/ShellWorkstation.ets'), /if \(plan\.clearNarrowFullscreen\)[^]*?this\.host\.clearNarrowFullscreen\(\)/);
+  assert.match(indexSrc, /clearNarrowFullscreen: \(\): void => \{ this\.narrowFullscreen = false; this\.environment\.setComputerImmersive\(false\)/);
   assert.match(readEts('core/TriFoldCockpit.ts'), /clearNarrowFullscreen:\s*input\.nextWide\s*&&\s*input\.narrowFullscreen/);
   assert.match(indexSrc + '\n' + readEts('pages/IndexRouteHelpers.ets'), /type === 'conversation_deleted'/);
   assert.match(indexSrc, /\.accessibilityText\(tr\(this\.narrowFullscreen \? 'sidebar_exit_fullscreen' : 'sidebar_enter_fullscreen'\)\)\.onClick\(\(\) => this\.toggleNarrowFullscreen\(scope\)\)\.id\('spaces\.narrow_fullscreen'\)/);
-  assert.doesNotMatch(indexSrc, /this\.look\?\.phoneNavigation === 'tabs' \? 1 : -1/);
+  assert.doesNotMatch(indexSrc + '\n' + phone, /this\.(?:host\.)?look\?\.phoneNavigation === 'tabs' \? 1 : -1/);
 
   // ClientModel viewKey per-device filter keys
   const clientSrc = readEts('models/ClientModel.ets');

@@ -387,7 +387,8 @@ test('Wave 29A UI components wire dual shadows, smoothstep EdgeFade, skeletons, 
   assert.match(decision, /PhoneStyle\.usesBlurMaterial\(\)/);
 
   const index = readEts('pages/Index.ets');
-  assert.match(index, /smoothstepLinearColors\(/);
+  assert.match(index, /ShellTopScrim\(\{ canvas: topScrimUsesCanvas\(surface, this\.compactHeaderUsesCanvas\(\)\), dark: this\.environment\.dark/);
+  assert.match(readEts('components/ShellNavigationHost.ets'), /smoothstepLinearColors\(/);
 
   for (const rel of ['components/InboxWorkspacePage.ets', 'components/TodoWorkspacePage.ets']) {
     const src = readEts(rel);
@@ -537,7 +538,8 @@ test('PR #22380 review regressions (#1–#8) and polish invariants stay enforced
   assert.match(edgeFade, /smoothstepLinearColors\(this\.fadeColor,\s*true,\s*0,\s*8,\s*this\.env\.dark\)/);
 
   const index = readEts('pages/Index.ets');
-  assert.match(index, /smoothstepLinearColors\(this\.topScrimUsesCanvas\(surface\)[\s\S]{0,80}this\.environment\.dark\)/);
+  assert.match(index, /ShellTopScrim\(\{ canvas: topScrimUsesCanvas\(surface, this\.compactHeaderUsesCanvas\(\)\), dark: this\.environment\.dark/);
+  assert.match(readEts('components/ShellNavigationHost.ets'), /smoothstepLinearColors\(this\.canvas[\s\S]{0,80}this\.dark\)/);
 
   // #5 ConversationWork keeps disclosure header for fold / non-thinking narration / providerRetry in BeautifulUI
   const work = readEts('components/ConversationWork.ets');
