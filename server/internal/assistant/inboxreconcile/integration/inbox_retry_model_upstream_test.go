@@ -34,6 +34,7 @@ type inboxModelTestHub struct {
 	sentParams      []map[string]any
 	startParams     []map[string]any
 	startErr        error
+	startErrFn      func(map[string]any) error
 	startCalls      int
 	sessionGetCalls int
 	nextID          int
@@ -124,7 +125,11 @@ func (h *inboxModelTestHub) DeviceCall(_ context.Context, call assistant.DeviceC
 		_ = json.Unmarshal(call.Params, &raw)
 		h.startCalls++
 		h.startParams = append(h.startParams, raw)
-		if h.startErr != nil {
+		if h.startErrFn != nil {
+			if err := h.startErrFn(raw); err != nil {
+				return nil, err
+			}
+		} else if h.startErr != nil {
 			return nil, h.startErr
 		}
 		h.nextID++
@@ -154,7 +159,7 @@ func (h *inboxModelTestHub) DeviceCall(_ context.Context, call assistant.DeviceC
 			"launchers": []proto.Launcher{
 				{Name: "claude", Agent: "claude", Assistant: true},
 				{Name: "codex", Agent: "codex", Assistant: true},
-				{Name: "agy", Agent: "agy", Assistant: true, BuiltinCompanion: true, InboxPolicy: true},
+				{Name: "agy", Agent: "agy", Source: proto.HostAgy, Assistant: true, BuiltinCompanion: true, InboxPolicy: true},
 			},
 		})
 	default:
@@ -1430,4 +1435,105 @@ func TestServiceInboxModelPickReadOutageFailsClosedAndRecovers(t *testing.T) {
 			t.Fatalf("StartFailureDecision(err_unreadable, 3/3) key = %q, want start_gave_up (transient non-upstream)", exhaustedKey)
 		}
 	})
+}
+
+func TestServiceInboxStartBackupChainFailoverProgression(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now().UTC()
+	st := &failingReconcileStore{}
+	hub := newInboxModelTestHub()
+	hub.startErrFn = func(raw map[string]any) error {
+		switch raw["launcher"] {
+		case "claude":
+			return errors.New("API Error: 503 no_account")
+		case "codex":
+			return errors.New("API Error: 529 overloaded_error")
+		default:
+			return nil
+		}
+	}
+	fallbacks := []w.PurposeFallbackBinding{
+		{Provider: "launcher.codex", Model: "gpt-5.4"},
+		{Provider: "launcher.agy", Model: "gemini-4-neon-high"},
+	}
+	if err := st.PutSetting(ctx, models.ModelRecordKey(models.PurposeAgent), models.ModelRecord{
+		Revision:  1,
+		Binding:   w.ModelBinding{Provider: "launcher.claude", Model: "claude-opus-4-6"},
+		Fallbacks: &fallbacks,
+	}); err != nil {
+		t.Fatalf("PutSetting inbox.agent: %v", err)
+	}
+
+	for i, id := range []string{"lark:f-fb:1", "lark:f-fb:2", "lark:f-fb:3"} {
+		at := now.Add(time.Duration(i-2) * time.Second)
+		seedInboxItemJSON(t, st, map[string]any{
+			"id": id, "source": "lark", "kind": "dm", "title": "Failover " + id,
+			"context": "Needs reply", "tier": assistant.TierAction, "last": "m1",
+			"updated_at": at, "arrived_at": at,
+			"agent": map[string]any{"state": assistant.AgentQueued, "of": "m1", "attempts": 2},
+		})
+	}
+
+	svc := assistant.New(assistant.Options{
+		Hub: hub, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}, Logf: safeTestLogf(t),
+	})
+	disarmInboxModelDeliveryWake(t, hub, svc)
+
+	// One pass dispatches all 3 queued items sequentially through startInboxAgentAuthorized:
+	//  1. Primary (claude/claude-opus-4-6) fails 503 no_account -> enters cooldown.
+	//  2. Backup 1 (codex/gpt-5.4) fails 529 overloaded -> attributes to Backup 1, NOT Primary.
+	//  3. Backup 2 (agy/gemini-4-neon-high) succeeds.
+	triggerInboxPass(t, ctx, svc, 1)
+
+	waitUntil(t, 5*time.Second, "all 3 sequential start attempts finish with backup 2 succeeding", func() bool {
+		hub.mu.Lock()
+		calls := hub.startCalls
+		hub.mu.Unlock()
+		if calls < 3 {
+			return false
+		}
+		var failedCount, runningCount int
+		for _, id := range []string{"lark:f-fb:1", "lark:f-fb:2", "lark:f-fb:3"} {
+			it := readStoredInboxItem(t, st, id)
+			if it.Handling != nil && it.Handling.State == assistant.HandlingFailed {
+				failedCount++
+			}
+			if it.Agent != nil && it.Agent.State == assistant.AgentRunning && it.Agent.SessionID != "" {
+				runningCount++
+			}
+		}
+		return failedCount == 2 && runningCount == 1
+	})
+
+	hub.mu.Lock()
+	starts := slices.Clone(hub.startParams)
+	hub.mu.Unlock()
+	if len(starts) != 3 {
+		t.Fatalf("expected 3 start attempts, got %d: %v", len(starts), starts)
+	}
+	wantChain := []struct{ launcher, model string }{
+		{"claude", "claude-opus-4-6"},
+		{"codex", "gpt-5.4"},
+		{"agy", "gemini-4-neon-high"},
+	}
+	for i, want := range wantChain {
+		if starts[i]["launcher"] != want.launcher || starts[i]["model"] != want.model {
+			t.Fatalf("attempt %d started (%v, %v), want (%q, %q)", i+1, starts[i]["launcher"], starts[i]["model"], want.launcher, want.model)
+		}
+	}
+
+	recs := inboxAgentPurposeHealthRecords(t, svc)
+	byTarget := map[string]w.PurposeModelHealth{}
+	for _, r := range recs {
+		byTarget[r.Provider+"/"+r.Model] = r
+	}
+	if r, ok := byTarget["launcher.claude/claude-opus-4-6"]; !ok || r.TotalFailures != 1 || r.LastFailureKind != w.PurposeFailureUpstream {
+		t.Fatalf("expected primary claude/claude-opus-4-6 with 1 upstream failure, got %+v (all=%+v)", r, recs)
+	}
+	if r, ok := byTarget["launcher.codex/gpt-5.4"]; !ok || r.TotalFailures != 1 || r.LastFailureKind != w.PurposeFailureRateLimit {
+		t.Fatalf("expected backup 1 codex/gpt-5.4 with 1 rate_limit failure, got %+v (all=%+v)", r, recs)
+	}
+	if r, ok := byTarget["launcher.agy/gemini-4-neon-high"]; ok && r.TotalFailures > 0 {
+		t.Fatalf("healthy backup 2 agy/gemini-4-neon-high must have 0 failures, got %+v", r)
+	}
 }

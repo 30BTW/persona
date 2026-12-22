@@ -651,9 +651,6 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 			restoreReservation(j)
 			continue
 		}
-		if err != nil && !definiteStartError(err) {
-			s.models().RecordInboxStartUpstreamFailure(ctx, machineID, j.it.ID+":"+j.turn, err, time.Now().UTC())
-		}
 		b.lockAfterClosure(j.it)
 		a = j.it.Agent
 		// A note that asks for work while the start was on its way queued the event again (tell, no conversation yet):
@@ -796,9 +793,10 @@ func (s *Service) startInboxAgentAuthorized(ctx context.Context, cfg InboxAgentC
 	if !authorized {
 		return "", "", errInboxStartAuthorization
 	}
-	sess, err := s.Start(ctx, StartParams{Text: prompt, Purpose: models.PurposeAgent, MachineID: machine, Untitled: true, Origin: OriginInbox,
-		OriginRef: it.ID})
+	startCtx, attempt := s.models().BeginInboxStart(ctx, machine)
+	sess, err := s.Start(startCtx, StartParams{Text: prompt, Purpose: models.PurposeAgent, MachineID: machine, Untitled: true, Origin: OriginInbox, OriginRef: it.ID})
 	if err != nil {
+		s.models().FinishInboxStartFailure(context.WithoutCancel(ctx), machine, it.ID+":"+turn, attempt, definiteStartError(err), err, time.Now().UTC())
 		return machine, "", err
 	}
 	// "MMDD | Inbox | the item's title" from the start, not its prompt's first line (#3264).
