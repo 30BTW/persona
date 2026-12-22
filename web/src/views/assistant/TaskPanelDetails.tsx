@@ -54,7 +54,7 @@ export default function TaskPanelDetails({ todo, verification = false, hideOrigi
   const toggleDone = useTodoCompletion(owner);
   const wait = todo.primary_wait ?? todo.wait;
   const legacyWait = wait == null && placed.section === "parked";
-  const waits = (wait || legacyWait) && wait?.kind !== "todo_handoff";
+  const waits = wait || legacyWait;
   const legacyPR = prLink(todo.pr_url);
   const notes = todo.notes ?? todo.notes_preview;
 
@@ -85,7 +85,7 @@ export default function TaskPanelDetails({ todo, verification = false, hideOrigi
       {!verification && <ReviewChecklist todo={todo} lookup={lookup} compact hideWaitInfo />}
       {(waits || todo.brief) && (
         <div className="divide-y divide-line border-y border-line">
-          {/* the card says what it waits for; who was asked, when it looks again and the links are here */}
+          {/* the card says what it waits for; the task it waits for, who was asked, when it looks again and the links are here */}
           {waits && (
             <DisclosureSection testId="task-panel-wait" lazy headerClassName={FOLD} header={t("task-wait.details")} bodyClassName="pb-2 pl-5">
               <TaskWaitInfo todo={wait ? { ...todo, wait } : todo} merges={legacyWait ? openMergePRs(todo, Date.now()) : undefined} expanded />

@@ -185,6 +185,21 @@ it("renders notes, acceptance criteria, links, a deadline and quick actions with
   expect(vi.mocked(fetch).mock.calls.some(([url, init]) => String(url).endsWith(`/tasks/${todo.id}`) && init?.method === "PATCH")).toBe(true);
 });
 
+it("keeps the task it waits for, what is asked of it and the deadline of a hand-off wait", async () => {
+  const todo: Todo = {
+    ...task([]), id: "waits-for-another",
+    wait: { kind: "todo_handoff", handoff_todo_id: "prepare-data" as never, waiting_on: "Prepare the data", wake_condition: "The table has every month", until: at },
+  };
+  await open({ kind: "task", todo: todo.id }, todo, []);
+  expect(glanceState()).toBe("prerequisite");
+  const fold = () => host.querySelector('[data-testid="task-panel-wait"]');
+  await expect.poll(fold, { timeout: 5_000 }).not.toBeNull();
+  await act(async () => fold()!.querySelector("button")!.click());
+  await expect.poll(() => fold()?.querySelector<HTMLAnchorElement>("a[data-wait-target]")?.textContent, { timeout: 5_000 }).toBe("Prepare the data");
+  expect(fold()!.querySelector<HTMLAnchorElement>("a[data-wait-target]")!.getAttribute("href")).toContain("prepare-data");
+  expect(fold()!.textContent).toContain("The table has every month");
+});
+
 it("scopes duplicate task ids and detail reads to the panel's manager", async () => {
   const other = { ...task([]), manager: "mgr-a", title: "Assistant A task" };
   const owned = { ...task([]), manager: "mgr-b", title: "Assistant B task" };

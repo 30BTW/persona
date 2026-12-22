@@ -108,6 +108,17 @@ describe("a side panel's row built from a Core task", () => {
 });
 
 describe("what the card leaves out rather than guess", () => {
+  it("says a review is under way only when a report is under review, not whenever Persona works on it", () => {
+    const own = panel({ agents: [agent], ...view("persona_working") }, { status: "waiting", ...live });
+    expect(own.state).toBe("working");
+    expect(own.status.text).toBe(page({ phase: "working", working: { reason: "running" }, agents: [agent] }, live).status.text);
+    expect(panel({ agents: [agent], supervision: supervision({ state: "pending_review" }), ...view("persona_working") }, live).state).toBe("reviewing");
+  });
+  it.each([
+    ["C:\\Users\\me\\code\\app", "app"], ["\\\\share\\work\\app\\", "app"], ["/srv/order-service/", "order-service"], ["/srv/a\\b", "a\\b"],
+  ])("names the folder of %s", (cwd, folder) => {
+    expect(page({ phase: "working", agents: [{ ...agent, cwd }] }).who?.folder).toBe(folder);
+  });
   it("names nobody to come on a closed task, though its plan did", () => {
     expect(panel({ done_at: iso(5) }, { planned }).who).toBeUndefined();
     expect(panel({ cancelled_at: iso(5) }, { planned }).who).toBeUndefined();
