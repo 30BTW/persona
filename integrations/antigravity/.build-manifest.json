@@ -10,9 +10,9 @@
   },
   "files": {
     "src/acp.js": {
-      "srcSha256": "3a81e127be9dadd78f71274a1a8b339e02d416dd3b0b7092ea26c9775cd2322f",
+      "srcSha256": "b5ecda42ee9c2f7a1cdeccb1d040a69705ecc73402f83ebf21a5dfd2dd1728ec",
       "out": "lib/acp.js",
-      "outSha256": "79157ca5ff0812f2e3ae7b11c6da8fd88d67d1d7891c21b1315dd987f567383d"
+      "outSha256": "aca186050d8e1db5016d2e5a76553834cca56bbc195c0c43f519bdcaea7e4257"
     },
     "src/background.js": {
       "srcSha256": "aff826d6aae304938df42901117187e6f8a760016347da1440666148a113f7af",
@@ -95,9 +95,9 @@
       "outSha256": "b3a6f32c3f3480823152f8b392483aa18b09b12f6fba314fc318356265894444"
     },
     "src/pool.js": {
-      "srcSha256": "6c0a4365a12b71c3a1a2068de8405e78255b862d0427d8c4cd2b7311d74baed4",
+      "srcSha256": "59d4cba871fe103eac774628cc249cb9da0909d113cd261672901dc09166e92b",
       "out": "lib/pool.js",
-      "outSha256": "792d472c732f231aec742eee0d5ae4556266902c7dc3c503c61b8c4fc0a13aa7"
+      "outSha256": "b3b37407fb5604d374e45980abf137dbda6c08a296b58a9085b5142941dc5938"
     },
     "src/probe.js": {
       "srcSha256": "b39e107ac08347fde5b846f3019ea9c023169bcd81c3acbafac651f902ddf9e6",

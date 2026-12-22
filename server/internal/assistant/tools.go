@@ -1681,7 +1681,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		// The to-do is there before the start, so the Agent's model requests name it from their first one: the headers are
 		// fixed when the Agent starts, and linking it to the to-do afterwards does not reach them.
-		params["model_source"] = planModelSource(PlanTask{TodoID: task.ID})
+		params["model_source"] = models.PlanModelSource(task.ID, "")
 		if startRun != nil {
 			if _, err := s.updateTaskRuntime(sctx, task.ID, func(_ Todo, st *todoStage) (bool, error) {
 				st.CreationRun = startRun
