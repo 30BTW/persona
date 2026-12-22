@@ -2374,9 +2374,9 @@ freezes and the rolling-upgrade gates — is recorded in
   the replay command and the hand edits). The component's `Call` already took both methods but handed them back to the
   root through its `Host`; it now answers them itself, so the `Host` loses those two methods and gains none: the reads
   ask for a missing transcript and an unwritten segment through the answers it already had (`logical_devices.go`'s,
-  not copied). No wire file, `Service` field or forwarder comes with it. The root's `logical_navigation_test.go` reads
-  across segments through a whole `Service`; the component's own test holds the requests' refusals to a
-  `platformtest.FakeBase`.
+  not copied). No wire file, `Service` field or forwarder comes with it. The former root `logical_navigation_test.go`
+  now runs beside the component as `navigation_root_test.go`, with a narrow node-read Host and the real
+  logical-conversation rows; the component's own test holds the requests' refusals to a `platformtest.FakeBase`.
 - **The BotMux Owner Union ID** is `assistant/botmuxowner` (#7891): the id the computers' botmux sends speak for when
   botmux takes actor "owner" (Settings › Agents, `docs/integrations/engines.md` "botmux"), kept with the other Agents
   display settings: its read and save, the hub-wide read for a manager that is not the default one, `node.configure`

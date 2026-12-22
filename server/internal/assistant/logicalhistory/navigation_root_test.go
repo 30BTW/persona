@@ -1,14 +1,20 @@
 //go:build !assistant_shard || assistant_fleet
 
-package assistant
+package logicalhistory
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -26,7 +32,7 @@ func TestLogicalNavigationProjectsCompactIndexAndScopedPreviews(t *testing.T) {
 		{ID: "reply#0", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "I can see the photo."},
 	}
 	f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
-		var p historyParams
+		var p durablehistory.Params
 		if json.Unmarshal(raw, &p) != nil || !p.UserInputs || !p.MetaOnly {
 			t.Fatalf("missing compact request: %s", raw)
 		}
@@ -151,12 +157,12 @@ func TestLogicalNavigationWindowContinuationFromRetiredSource(t *testing.T) {
 	s, f, d, _ := logicalPair(t, "pi")
 	c := activatePair(t, d)
 	ctx := t.Context()
-	if err := d.PutSetting(ctx, conversationHistoryKey, map[string]bool{"enabled": false}); err != nil {
+	if err := d.PutSetting(ctx, durablehistory.SettingKey, map[string]bool{"enabled": false}); err != nil {
 		t.Fatal(err)
 	}
 	more := false
 	f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
-		var p historyParams
+		var p durablehistory.Params
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, err
 		}
@@ -164,10 +170,10 @@ func TestLogicalNavigationWindowContinuationFromRetiredSource(t *testing.T) {
 			if intValue(p.From) != 5 || intValue(p.Through) != 6 {
 				t.Fatalf("legacy range crosses the frozen end: %s", raw)
 			}
-			return historyPage{Items: []proto.Item{}, More: false}, nil
+			return durablehistory.Page{Items: []proto.Item{}, More: false}, nil
 		}
 		from, to := 0, 1
-		return historyPage{History: "h2", FromSeq: &from, ToSeq: &to, Items: []proto.Item{
+		return durablehistory.Page{History: "h2", FromSeq: &from, ToSeq: &to, Items: []proto.Item{
 			{ID: "next", Seq: 1, Role: "user", Kind: proto.KindText, Text: "Next segment"},
 		}, HasMore: &more}, nil
 	})
@@ -186,7 +192,7 @@ func TestLogicalNavigationWindowContinuationFromRetiredSource(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &window) != nil || window.ToSeq != 4 || !window.MoreAfter {
 		t.Fatalf("targeted window: %s, %v", raw, err)
 	}
-	page, err := s.logicalHistory().Page(ctx, d, c, historyParams{After: &window.ToSeq, LazyImages: true})
+	page, err := s.logicalHistory().Page(ctx, d, c, durablehistory.Params{After: &window.ToSeq, LazyImages: true})
 	if err != nil || page.Partial || page.MoreAfter || intValue(page.FromSeq) != 4 || intValue(page.ToSeq) != 7 ||
 		len(page.Items) != 2 || page.Items[0].Seq != 6 || page.Items[1].Seq != 7 ||
 		!slices.Equal(bounds, [][2]int{{3, 4}, {5, 6}}) {
@@ -261,4 +267,117 @@ func TestLogicalNavigationRejectsReadThatRacesPreparingFreeze(t *testing.T) {
 	if err != nil || after.History != before.History || after.Epoch != before.Epoch || after.Segments[0].FrozenEnd == nil {
 		t.Fatalf("expected the bound to move within the same history and epoch: %+v, %v", after, err)
 	}
+}
+
+// Navigation uses the real logical-conversation rows: its freeze and epoch checks are the behavior under test.
+
+func navigationDB(t *testing.T) *db.DB {
+	t.Helper()
+	url := os.Getenv("PERSONA_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("PERSONA_TEST_DATABASE_URL not set")
+	}
+	database, err := db.Open(context.Background(), url, db.ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	if err := database.TruncateForTest(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return database
+}
+
+type logicalSwitchRequest struct {
+	OperationID   string `json:"operation_id"`
+	ExpectedEpoch int64  `json:"expected_epoch"`
+	MachineID     string `json:"machine_id"`
+	Launcher      string `json:"launcher"`
+}
+
+func logicalFixtureTarget(engine string) logwire.Segment {
+	return logwire.Segment{ID: "two", MachineID: "server", SessionID: "target-chat", Engine: engine,
+		SourceHistory: "h2", Launcher: engine}
+}
+
+func logicalPair(t *testing.T, engine string, source ...string) (*Service, *pageHub, *db.DB, *db.LogicalConversation) {
+	t.Helper()
+	d := navigationDB(t)
+	f := newFakeHub()
+	s := newPageService(Options{Hub: f, Store: func() Store { return d }, Logf: testLogf(t)})
+	src := "claude"
+	if len(source) > 0 {
+		src = source[0]
+	}
+	ctx := t.Context()
+	if err := d.AdoptConversation(ctx, "server", "side-chat", "one", src, "h1"); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := json.Marshal(logicalSwitchRequest{OperationID: "operation", ExpectedEpoch: 1, MachineID: "server", Launcher: engine})
+	if err := d.BeginConversationSwitch(ctx, "server", "side-chat", db.ConversationSwitch{
+		OperationID: "operation", ExpectedEpoch: 1, SourceSegment: "one", Request: p,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PutConversationHandoff(ctx, "server", "side-chat", "operation", json.RawMessage(`{"summary":"fake source summary","recent":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PrepareConversationSegment(ctx, "server", "side-chat", "operation", logicalFixtureTarget(engine), db.SegmentRoute{}, 6); err != nil {
+		t.Fatal(err)
+	}
+	c, err := d.LogicalConversation(ctx, "server", "side-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, f, d, c
+}
+
+func activatePair(t *testing.T, d *db.DB) *db.LogicalConversation {
+	t.Helper()
+	if err := d.ActivateConversationSegment(t.Context(), "server", "side-chat", "operation", 1); err != nil {
+		t.Fatal(err)
+	}
+	c, err := d.LogicalConversation(t.Context(), "server", "side-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func historyFixture(t *testing.T) (*Service, *pageHub, *db.DB, any) {
+	t.Helper()
+	d := navigationDB(t)
+	f := newFakeHub()
+	s := newPageService(Options{Hub: f, Store: func() Store { return d }, Logf: testLogf(t)})
+	return s, f, d, nil
+}
+
+func rpcCode(err error) string {
+	var re *rpc.Error
+	if errors.As(err, &re) {
+		return re.Code
+	}
+	return ""
+}
+
+func (s *Service) logicalCall(ctx context.Context, machine, method string, raw json.RawMessage) (json.RawMessage, bool, error) {
+	if s.store == nil {
+		return nil, false, nil
+	}
+	var p struct {
+		SessionID string `json:"session_id"`
+	}
+	if json.Unmarshal(raw, &p) != nil || p.SessionID == "" {
+		return nil, false, nil
+	}
+	c, err := s.store.LogicalConversation(ctx, machine, p.SessionID)
+	if err != nil || c == nil {
+		return nil, true, err
+	}
+	out, err := s.history.Call(ctx, s.store, c, method, raw)
+	if errors.Is(err, db.ErrConversationHistoryChanged) &&
+		(method == proto.MethodSessionInputPreviews || method == proto.MethodSessionItemsWindow) {
+		err = &rpc.Error{Code: proto.CodeNavigationChanged, Message: "navigation history changed"}
+	}
+	return out, true, err
 }

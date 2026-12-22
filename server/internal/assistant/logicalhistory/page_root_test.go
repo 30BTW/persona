@@ -1,12 +1,19 @@
 //go:build !assistant_shard || assistant_fleet
 
-package assistant
+package logicalhistory
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/ports"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -37,16 +44,15 @@ func TestLogicalHistoryPageForwardCatchUpAndFromSeqContract(t *testing.T) {
 		Segments:  []logwire.Segment{singleSeg},
 	}
 	st := &memLogicalStore{
-		Store: newMemHistoryStore(),
 		convs: map[[2]string]*db.LogicalConversation{
 			{"server", "main-chat"}:   conv,
 			{"server", "single-chat"}: singleConv,
 		},
 	}
-	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
+	s := withSettings(t, f, newPageService(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
 
 	f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
-		var p historyParams
+		var p durablehistory.Params
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, err
 		}
@@ -86,7 +92,7 @@ func TestLogicalHistoryPageForwardCatchUpAndFromSeqContract(t *testing.T) {
 
 	t.Run("forward catch-up ignores Turns and keeps from_seq across non-item gap", func(t *testing.T) {
 		after := 1
-		page, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{
+		page, err := s.logicalHistory().Page(t.Context(), st, conv, durablehistory.Params{
 			SessionID: "main-chat",
 			After:     &after,
 			Turns:     2,
@@ -120,7 +126,7 @@ func TestLogicalHistoryPageForwardCatchUpAndFromSeqContract(t *testing.T) {
 				},
 			}, nil
 		})
-		page, err := s.logicalHistory().Page(t.Context(), st, singleConv, historyParams{
+		page, err := s.logicalHistory().Page(t.Context(), st, singleConv, durablehistory.Params{
 			SessionID: "single-chat",
 			Turns:     2,
 		})
@@ -149,7 +155,7 @@ func TestLogicalHistoryPageForwardCatchUpAndFromSeqContract(t *testing.T) {
 				},
 			}, nil
 		})
-		page, err := s.logicalHistory().Page(t.Context(), st, singleConv, historyParams{
+		page, err := s.logicalHistory().Page(t.Context(), st, singleConv, durablehistory.Params{
 			SessionID: "single-chat",
 			Turns:     2,
 		})
@@ -180,7 +186,7 @@ func TestLogicalHistoryPageForwardCatchUpAndFromSeqContract(t *testing.T) {
 				},
 			}, nil
 		})
-		page, err := s.logicalHistory().Page(t.Context(), st, singleConv, historyParams{
+		page, err := s.logicalHistory().Page(t.Context(), st, singleConv, durablehistory.Params{
 			SessionID: "single-chat",
 			Turns:     2,
 			Strict:    true,
@@ -195,7 +201,7 @@ func TestLogicalHistoryPageForwardCatchUpAndFromSeqContract(t *testing.T) {
 
 	t.Run("newest turns page stops at truncated active segment instead of skipping its unread prefix", func(t *testing.T) {
 		f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
-			var p historyParams
+			var p durablehistory.Params
 			if err := json.Unmarshal(raw, &p); err != nil {
 				return nil, err
 			}
@@ -215,7 +221,7 @@ func TestLogicalHistoryPageForwardCatchUpAndFromSeqContract(t *testing.T) {
 			}
 			return nil, errors.New("unexpected session read")
 		})
-		page, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{
+		page, err := s.logicalHistory().Page(t.Context(), st, conv, durablehistory.Params{
 			SessionID: "main-chat",
 			Turns:     2,
 		})
@@ -254,7 +260,6 @@ func TestLogicalHistoryPagePartialFallbackGuardsSourceGeneration(t *testing.T) {
 	newStore := func() *trackingLogicalStore {
 		return &trackingLogicalStore{
 			memLogicalStore: &memLogicalStore{
-				Store: newMemHistoryStore(),
 				convs: map[[2]string]*db.LogicalConversation{
 					{"server", "single-chat"}: conv,
 				},
@@ -264,7 +269,7 @@ func TestLogicalHistoryPagePartialFallbackGuardsSourceGeneration(t *testing.T) {
 
 	t.Run("refuses mismatched-generation partial fallback without mutating observed source history", func(t *testing.T) {
 		st := newStore()
-		s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
+		s := withSettings(t, f, newPageService(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
 		f.answerNode(DeviceSessionItems, func(_ string, _ json.RawMessage) (any, error) {
 			return map[string]any{
 				"history":  "h1",
@@ -278,7 +283,7 @@ func TestLogicalHistoryPagePartialFallbackGuardsSourceGeneration(t *testing.T) {
 			}, nil
 		})
 
-		_, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "single-chat", Turns: 2})
+		_, err := s.logicalHistory().Page(t.Context(), st, conv, durablehistory.Params{SessionID: "single-chat", Turns: 2})
 		if err == nil {
 			t.Fatal("expected mismatched-generation partial fallback to be refused")
 		}
@@ -292,7 +297,7 @@ func TestLogicalHistoryPagePartialFallbackGuardsSourceGeneration(t *testing.T) {
 
 	t.Run("serves matching-generation partial fallback without calling ObserveConversationSource", func(t *testing.T) {
 		st := newStore()
-		s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
+		s := withSettings(t, f, newPageService(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
 		f.answerNode(DeviceSessionItems, func(_ string, _ json.RawMessage) (any, error) {
 			return map[string]any{
 				"history":  "h2",
@@ -307,7 +312,7 @@ func TestLogicalHistoryPagePartialFallbackGuardsSourceGeneration(t *testing.T) {
 			}, nil
 		})
 
-		page, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "single-chat", Turns: 2})
+		page, err := s.logicalHistory().Page(t.Context(), st, conv, durablehistory.Params{SessionID: "single-chat", Turns: 2})
 		if err != nil {
 			t.Fatalf("matching-generation partial fallback failed: %v", err)
 		}
@@ -342,12 +347,11 @@ func TestLogicalHistoryProjectsCommittedToSeqAcrossGraduationAndRewind(t *testin
 		Segments:  []logwire.Segment{seg1, seg2},
 	}
 	st := &memLogicalStore{
-		Store: newMemHistoryStore(),
 		convs: map[[2]string]*db.LogicalConversation{
 			{"server", "main-chat"}: conv,
 		},
 	}
-	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
+	s := withSettings(t, f, newPageService(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
 
 	var sourcePage map[string]any
 	f.answerNode(DeviceSessionItems, func(_ string, _ json.RawMessage) (any, error) {
@@ -366,7 +370,7 @@ func TestLogicalHistoryProjectsCommittedToSeqAcrossGraduationAndRewind(t *testin
 			{ID: "syn", Seq: 10, Role: "assistant", Kind: proto.KindText, Text: "live reply"},
 		},
 	}
-	livePage, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "main-chat", Turns: 2})
+	livePage, err := s.logicalHistory().Page(t.Context(), st, conv, durablehistory.Params{SessionID: "main-chat", Turns: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +380,7 @@ func TestLogicalHistoryProjectsCommittedToSeqAcrossGraduationAndRewind(t *testin
 	prevCommitted := *livePage.CommittedToSeq
 	// A forward catch-up that reaches the active tail carries the same watermark (the frozen segment before it is skipped).
 	after := 10
-	forwardPage, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "main-chat", After: &after})
+	forwardPage, err := s.logicalHistory().Page(t.Context(), st, conv, durablehistory.Params{SessionID: "main-chat", After: &after})
 	if err != nil || forwardPage.CommittedToSeq == nil || *forwardPage.CommittedToSeq != 11 || len(forwardPage.Items) != 3 {
 		t.Fatalf("expected forward committed_to_seq=11 with 3 items after seq 10, got %+v (%v)", forwardPage, err)
 	}
@@ -392,7 +396,7 @@ func TestLogicalHistoryProjectsCommittedToSeqAcrossGraduationAndRewind(t *testin
 			{ID: "a5", Seq: 8, Role: "assistant", Kind: proto.KindText, Text: "exported reply"},
 		},
 	}
-	graduatedPage, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "main-chat", Turns: 2})
+	graduatedPage, err := s.logicalHistory().Page(t.Context(), st, conv, durablehistory.Params{SessionID: "main-chat", Turns: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,11 +413,141 @@ func TestLogicalHistoryProjectsCommittedToSeqAcrossGraduationAndRewind(t *testin
 			{ID: "a3", Seq: 3, Role: "assistant", Kind: proto.KindText, Text: "earlier a"},
 		},
 	}
-	rewoundPage, err := s.logicalHistory().Page(t.Context(), st, conv, historyParams{SessionID: "main-chat", Turns: 2})
+	rewoundPage, err := s.logicalHistory().Page(t.Context(), st, conv, durablehistory.Params{SessionID: "main-chat", Turns: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rewoundPage.CommittedToSeq != nil || rewoundPage.ToSeq == nil || *rewoundPage.ToSeq != 9 || *rewoundPage.ToSeq >= prevCommitted {
 		t.Fatalf("expected no committed_to_seq and to_seq=9 < %d on rewind, got %v, %v", prevCommitted, rewoundPage.CommittedToSeq, rewoundPage.ToSeq)
 	}
+}
+
+// The root suite's narrow harness: a node-read function, the logical-conversation rows the page store needs, and the
+// real history Component. It deliberately contains no assistant Service or fleet state machine.
+
+const DeviceSessionItems = assistantwire.DeviceSessionItems
+
+type pageAnswer func(context.Context, json.RawMessage) (any, error)
+
+type pageHub struct {
+	mu      sync.Mutex
+	answers map[string]pageAnswer
+}
+
+func newFakeHub() *pageHub { return &pageHub{answers: map[string]pageAnswer{}} }
+
+func (h *pageHub) withMachine() *pageHub { return h }
+
+func (h *pageHub) setSessions(string, ...proto.Session) {}
+
+func (h *pageHub) answerNode(method string, fn func(_ string, raw json.RawMessage) (any, error)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.answers[method] = func(_ context.Context, raw json.RawMessage) (any, error) { return fn(method, raw) }
+}
+
+type pageHost struct {
+	fakeHost
+	hub *pageHub
+}
+
+func (h pageHost) ReadPhysical(ctx context.Context, _ string, method string, params any) (json.RawMessage, error) {
+	h.hub.mu.Lock()
+	answer := h.hub.answers[method]
+	h.hub.mu.Unlock()
+	if answer == nil {
+		return nil, errors.New("unexpected physical read: " + method)
+	}
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+	out, err := answer(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(out)
+}
+
+type Store = ports.LogicalConversationStore
+
+type Options struct {
+	Hub   *pageHub
+	Store func() Store
+	Logf  func(format string, args ...any)
+}
+
+type Service struct {
+	history *Component
+	store   Store
+}
+
+func newPageService(o Options) *Service {
+	base := &platformtest.FakeBase{}
+	var st Store
+	if o.Store != nil {
+		st = o.Store()
+		if ps, ok := st.(platform.Store); ok {
+			base.SetStore(ps)
+		}
+	}
+	h := pageHost{fakeHost: fakeHost{FakeBase: base}, hub: o.Hub}
+	return &Service{history: New(h, nil), store: st}
+}
+
+func withSettings(_ *testing.T, _ *pageHub, s *Service) *Service { return s }
+
+func testLogf(t *testing.T) func(string, ...any) { return t.Logf }
+
+func (s *Service) logicalHistory() *Component { return s.history }
+
+type memLogicalStore struct {
+	ports.LogicalConversationStore
+	mu    sync.Mutex
+	convs map[[2]string]*db.LogicalConversation
+}
+
+func (m *memLogicalStore) LogicalConversation(_ context.Context, machine, session string) (*db.LogicalConversation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.convs[[2]string{machine, session}]
+	if c == nil {
+		return nil, nil
+	}
+	cp := *c
+	cp.Segments = append([]logwire.Segment(nil), c.Segments...)
+	return &cp, nil
+}
+
+func (m *memLogicalStore) LogicalConversations(context.Context) ([]db.LogicalConversation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]db.LogicalConversation, 0, len(m.convs))
+	for _, c := range m.convs {
+		cp := *c
+		cp.Segments = append([]logwire.Segment(nil), c.Segments...)
+		out = append(out, cp)
+	}
+	return out, nil
+}
+
+func (m *memLogicalStore) ObserveConversationSource(context.Context, string, string, string) error {
+	return nil
+}
+
+type trackingLogicalStore struct {
+	*memLogicalStore
+	mu       sync.Mutex
+	observed []string
+}
+
+func (m *trackingLogicalStore) ObserveConversationSource(_ context.Context, _, _, history string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.observed = append(m.observed, history)
+	return nil
+}
+
+func reloadSegment(id string, ordinal int, session, engine, launcher, state string) logwire.Segment {
+	return logwire.Segment{ID: id, Ordinal: ordinal, MachineID: "server", SessionID: session, Engine: engine, Launcher: launcher, State: state}
 }
