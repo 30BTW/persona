@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import { t } from "../../i18n";
-import { ASSISTANT_MODEL_PICK_FEATURE, assistantModelHost, mainChatAgentMismatch } from "../../lib/assistant-models";
+import { ASSISTANT_MODEL_PICK_FEATURE, assistantModelHost, mainChatAgentMismatch, type MainChatAgentMismatch } from "../../lib/assistant-models";
 import { requestModelPicker } from "../../lib/model-switch";
 import { launcherTitle } from "../../lib/provider-titles";
 import { executionMachineId } from "../../lib/mesh";
@@ -50,8 +50,10 @@ export function MainChatAgentNotice({ session, isMain, onNewMain }: { session: S
     if (mid && scope) void readAssistantLaunchers(mid);
   }, [mid, scope]);
   const chat = { session, isMain, followsDefault: true, kept, config: assistant?.launcher };
-  const mismatch = mainChatAgentMismatch(chat, info);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  // A tentative pick can still turn into a switch confirmation after the server replies.
+  const [pendingMismatch, setPendingMismatch] = useState<MainChatAgentMismatch>();
+  const mismatch = mainChatAgentMismatch(chat, info) ?? (anchor && !isMain ? pendingMismatch : undefined);
   const canRecover = !isMain && Boolean(mismatch);
   useEffect(() => setAnchor(null), [canRecover, scope, mid, session.machine_id, session.session_id]);
   const storageKey = dismissStorageKey(session);
@@ -95,7 +97,8 @@ export function MainChatAgentNotice({ session, isMain, onNewMain }: { session: S
         onClick={dismiss}
       />
       {canRecover && anchor && (
-        <AssistantModelPanel chat={chat} mid={mid} anchor={anchor} onClose={() => setAnchor(null)} />
+        <AssistantModelPanel chat={chat} mid={mid} anchor={anchor} onClose={() => setAnchor(null)}
+          onSavingPick={(saving) => setPendingMismatch(saving ? mismatch : undefined)} />
       )}
     </div>
   );
