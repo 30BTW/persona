@@ -619,7 +619,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			})
 		}
 	}
-	if _, blocked := s.models().ModelQuotaUnavailable(ctx, m.ID, t.Launcher, t.Model); blocked {
+	if _, blocked := s.models().ModelQuotaUnavailableNow(ctx, m.ID, t.Launcher, t.Model); blocked {
 		return "", "", i18n.Err("assistant-start.model_quota_unavailable", i18n.Args{"model": t.Model})
 	}
 	if err := s.checkRequestStart(ctx, *t); err != nil {
