@@ -37,6 +37,9 @@ func TestControlledTopologyRecognizesLegacyAndMissingDumpInInstallation(t *testi
 		t.Fatal(err)
 	}
 	t.Cleanup(dropHub)
+	if hubURL == base {
+		t.Skip("requires permission to create disposable databases")
+	}
 	managerURL, dropManager, err := dbtest.Own(t.Context(), base)
 	if err != nil {
 		t.Fatal(err)
