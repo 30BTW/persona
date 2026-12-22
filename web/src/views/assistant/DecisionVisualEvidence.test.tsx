@@ -217,8 +217,8 @@ describe("DecisionVisualEvidence rejected screenshots (#28548)", () => {
     root.unmount();
   });
 
-  it("does not refetch a deterministically rejected image on later same-identity polls", async () => {
-    blobMock.mockRejectedValue(new ApiError(404, "not found", { code: "not_found" }));
+  it("does not refetch a permanently rejected image (410) on later same-identity polls", async () => {
+    blobMock.mockRejectedValue(new ApiError(410, "gone", { code: "gone" }));
     const imageUrl = "/api/v1/todos/todo-1/images/decision-2026-01-01T00:00:00Z-0";
     const makeAsk = () =>
       ({
@@ -242,7 +242,7 @@ describe("DecisionVisualEvidence rejected screenshots (#28548)", () => {
       await flush();
     }
 
-    // A 404 is terminal: repeated polling must not become an unbounded request stream.
+    // A permanent status is terminal immediately: repeated polling must not become a request stream.
     expect(blobMock).toHaveBeenCalledTimes(1);
     expect(host.querySelector('[data-image-unavailable="true"]')).not.toBeNull();
     root.unmount();
@@ -335,5 +335,190 @@ describe("DecisionVisualEvidence rejected screenshots (#28548)", () => {
     expect(host.querySelector("img")).toBeNull();
     expect(host.querySelector('[data-image-unavailable="true"]')).not.toBeNull();
     root.unmount();
+  });
+});
+
+describe("DecisionVisualEvidence 304-safe backoff retry (post-#34591 review)", () => {
+  const imageUrl = "/api/v1/todos/todo-1/images/decision-2026-01-01T00:00:00Z-0";
+  const blob = new Blob(["png"], { type: "image/png" });
+
+  beforeEach(() => {
+    blobMock.mockReset();
+    URL.createObjectURL = vi.fn(() => "blob:mock-url");
+    URL.revokeObjectURL = vi.fn();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+  });
+
+  async function settleMicrotasks() {
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
+  function mountWith(ask: TodoAsk) {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() => {
+      root.render(<DecisionVisualEvidence ask={ask} todo={todo} />);
+    });
+    return { host, root };
+  }
+
+  function stableAsk() {
+    // A 304 poll keeps the exact same row/ask/screenshots references (store.applyTodos returns early).
+    return {
+      visual_evidence: { screenshots: [{ label: "A", image_url: imageUrl }] },
+    } as unknown as TodoAsk;
+  }
+
+  it("F1: retries a transient failure on the backoff timer even when polls keep the same shots reference", async () => {
+    let attempts = 0;
+    blobMock.mockImplementation(() => {
+      attempts += 1;
+      return attempts === 1 ? Promise.reject(new Error("network")) : Promise.resolve(blob);
+    });
+    const ask = stableAsk();
+    const { host, root } = mountWith(ask);
+    await settleMicrotasks();
+
+    expect(blobMock).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[data-image-unavailable="true"]')).not.toBeNull();
+
+    // An unchanged 304 poll re-renders with the identical `shots` reference: the effect does not rerun.
+    act(() => {
+      root.render(<DecisionVisualEvidence ask={ask} todo={todo} />);
+    });
+    expect(blobMock).toHaveBeenCalledTimes(1);
+    expect(host.querySelector("img")).toBeNull();
+
+    // The component's own backoff timer performs the retry and recovers.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(blobMock).toHaveBeenCalledTimes(2);
+    expect(host.querySelectorAll("img")).toHaveLength(1);
+    expect(host.querySelector('[data-image-unavailable="true"]')).toBeNull();
+    root.unmount();
+  });
+
+  it("F2: retries a collapsed 404 through backoff and recovers when the legacy source outage clears", async () => {
+    let attempts = 0;
+    blobMock.mockImplementation(() => {
+      attempts += 1;
+      // The hub maps a temporarily unreachable legacy source node to 404; it clears on attempt 3.
+      return attempts < 3 ? Promise.reject(new ApiError(404, "not found", { code: "not_found" })) : Promise.resolve(blob);
+    });
+    const { host, root } = mountWith(stableAsk());
+    await settleMicrotasks();
+    expect(blobMock).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[data-image-unavailable="true"]')).not.toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(blobMock).toHaveBeenCalledTimes(2);
+    expect(host.querySelector("img")).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(blobMock).toHaveBeenCalledTimes(3);
+    expect(host.querySelectorAll("img")).toHaveLength(1);
+    expect(host.querySelector('[data-image-unavailable="true"]')).toBeNull();
+    root.unmount();
+  });
+
+  it("F2: bounds 404 retries to the budget and then stays terminal across fresh same-identity polls", async () => {
+    blobMock.mockRejectedValue(new ApiError(404, "not found", { code: "not_found" }));
+    const { host, root } = mountWith(stableAsk());
+    await settleMicrotasks();
+
+    // Initial attempt plus the three backoff retries (1s + 3s + 8s).
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12_000);
+    });
+    expect(blobMock).toHaveBeenCalledTimes(4);
+    expect(host.querySelector('[data-image-unavailable="true"]')).not.toBeNull();
+
+    // Fresh JSON references from later 200 polls must not restart the bounded budget.
+    for (let i = 0; i < 5; i += 1) {
+      act(() => {
+        root.render(<DecisionVisualEvidence ask={stableAsk()} todo={todo} />);
+      });
+      await settleMicrotasks();
+    }
+    expect(blobMock).toHaveBeenCalledTimes(4);
+    expect(host.querySelector('[data-image-unavailable="true"]')).not.toBeNull();
+    root.unmount();
+  });
+
+  it("F3: drops the stale failed marker when a transiently failed path leaves and is re-added while retrying", async () => {
+    let rejectFirst: (() => void) | undefined;
+    let resolveReadd: ((b: Blob) => void) | undefined;
+    blobMock.mockImplementation((path: string) => {
+      if (!path.endsWith("-0")) return Promise.resolve(blob);
+      if (!rejectFirst) {
+        return new Promise<Blob>((_resolve, reject) => {
+          rejectFirst = () => reject(new Error("network"));
+        });
+      }
+      return new Promise<Blob>((resolve) => {
+        resolveReadd = resolve;
+      });
+    });
+
+    const failedAsk = stableAsk();
+    const emptyAsk = { visual_evidence: { screenshots: [] } } as unknown as TodoAsk;
+    const { host, root } = mountWith(failedAsk);
+    await act(async () => {
+      rejectFirst?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[data-image-unavailable="true"]')).not.toBeNull();
+
+    // The failed path leaves the list: reclaim clears its timer and its failed marker.
+    act(() => {
+      root.render(<DecisionVisualEvidence ask={emptyAsk} todo={todo} />);
+    });
+    await settleMicrotasks();
+    expect(host.querySelector("[data-decision-visual-evidence]")).toBeNull();
+
+    // Re-add the same URL; its immediate retry is still pending, so no stale unavailable marker may show.
+    act(() => {
+      root.render(<DecisionVisualEvidence ask={failedAsk} todo={todo} />);
+    });
+    await settleMicrotasks();
+    expect(blobMock).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[data-image-unavailable="true"]')).toBeNull();
+
+    await act(async () => {
+      resolveReadd?.(blob);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.querySelectorAll("img")).toHaveLength(1);
+    root.unmount();
+  });
+
+  it("cancels the pending backoff timer on unmount so it cannot refetch afterward", async () => {
+    blobMock.mockRejectedValue(new Error("network"));
+    const { root } = mountWith(stableAsk());
+    await settleMicrotasks();
+    expect(blobMock).toHaveBeenCalledTimes(1);
+
+    root.unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(blobMock).toHaveBeenCalledTimes(1);
   });
 });
