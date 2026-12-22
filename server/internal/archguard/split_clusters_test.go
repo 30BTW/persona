@@ -1293,7 +1293,18 @@ var movedClusters = []struct {
 		// are locked here; the moved standalone TestIsPublicArtifactStateRoute moved to state_route_test.go.
 		"artifactStateItemOf", "artifactStateListOf", "injectArtifactBanner", "artifactBannerHTML",
 		"isLoopbackArtifactHost",
-	}},
+	}}, {
+		// Phase 2 Hub artifact state convergence (#34788): the pending-confirmation dual index, page-state commands,
+		// blob/upload storage, view-count recovery, assistant draft submission, owner draft lifecycle, version and
+		// restore orchestration, owner projections and conversation listing moved into hub/artifacts/app. The root
+		// keeps HTTP decoding, owner admission, bus/mesh transport and narrow dependency adapters; the old file stems
+		// remain as those adapters, so only the moved entry-point names are locked against flowing back.
+		"hub", "hub/artifacts/app", nil, []string{
+			"SubmitDraft", "ListConversations", "MatchesCallerSession",
+			"ListOwnerDrafts", "GetOwnerDraft", "CreateOwnerDraft", "PublishOwnerDraft",
+			"NewOwnerPages", "OwnerPages", "UpdateInput", "VersionDTO",
+			"NewPresenter", "Presenter", "Pending", "Operation", "Blobs", "Uploads", "Views", "NewPage",
+		}},
 	// The Feishu/Lark liaison's stateless rules (#34788, Lane M2 Wave 1) moved from the three
 	// collab_lark*.go manager files into the existing collabport neutral port as Lark* rules
 	// (command/interjection parsing, mention/seat/roster selection, pair/digest fingerprints,
