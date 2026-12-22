@@ -730,7 +730,6 @@ func New(o Options) *Service {
 	s.trackRoutes()
 	s.captureRoutes()      // captures/captures.go: quick capture
 	s.notifyLog().Routes() // notifylog/notifications_log.go: unified notification log
-	s.healthTell().Routes()
 	s.keptMessages().Routes()
 	s.standingAuthorizationRoutes()
 	s.outboundMessageRoutes()
@@ -776,8 +775,11 @@ func New(o Options) *Service {
 	s.interactiveTurnWake = make(chan struct{}, 2)
 	s.startRoutes()
 	s.capabilityInventory().InventoryRoutes(s.handle)
-	s.workouts().Routes()
 	s.healthRoutes(o.HealthCatalogDir) // the Health module (health_layer.go)
+	if s.healthOn() {
+		s.healthTell().Routes()
+		s.workouts().Routes()
+	}
 	s.schedule().ScheduleRoutes()
 	s.schedule().ScheduleGrantRoutes()
 	s.overviewDigestRoutes()        // PR-D2: server-owned overview digest (overviewdigest component)

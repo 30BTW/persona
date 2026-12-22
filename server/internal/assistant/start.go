@@ -399,7 +399,10 @@ func (s *Service) refreshInstructions(ctx context.Context) {
 	if !ok || !d.Online || d.Home == "" {
 		return
 	}
-	spaces := []string{"", SpaceHealth}
+	spaces := []string{""}
+	if s.healthOn() {
+		spaces = append(spaces, SpaceHealth)
+	}
 	if s.trackSpaceNode(machine) {
 		spaces = append(spaces, s.spaceTracks(ctx)...) // a node that keeps no track directory gets none (prepareSpaceIf)
 	}
@@ -787,6 +790,9 @@ func (s *Service) start(ctx context.Context, p StartParams) (proto.Session, erro
 	if p.GuestTools != nil && (p.Main || p.Space != "") {
 		return proto.Session{}, badRequest(errors.New("a guest conversation is neither the main one nor in a space"))
 	}
+	if p.Space == SpaceHealth && !s.healthOn() {
+		return proto.Session{}, badRequest(errHealthDisabled)
+	}
 	if p.Main {
 		return s.startMain(ctx, p)
 	}
@@ -794,6 +800,9 @@ func (s *Service) start(ctx context.Context, p StartParams) (proto.Session, erro
 }
 
 func (s *Service) startConversationOn(ctx context.Context, p StartParams, main bool) (sess proto.Session, err error) {
+	if p.Space == SpaceHealth && !s.healthOn() {
+		return proto.Session{}, badRequest(errHealthDisabled)
+	}
 	machine := p.MachineID
 	if machine == "" {
 		machine = s.settings(ctx).MachineID
@@ -1486,7 +1495,9 @@ func (s *Service) launchAppConversation(ctx context.Context, app appConversation
 		// The node runs the first message with the start, and no owner message is seen for it (AvailOwnerSpoke): without
 		// this its round would be RoundOther, and a usage limit or gateway failure on it would wait instead of falling back.
 		s.availStartedBy(sess.MachineID, sess.SessionID, availability.RoundOwner, time.Now())
-		s.healthTell().KeepManualMainChat(ctx, p, sess)
+		if s.healthOn() {
+			s.healthTell().KeepManualMainChat(ctx, p, sess)
+		}
 	}
 	if !app.Guest && app.Via == "" && (app.HumanStart || app.ReplyInput) && (p.Origin == "" || p.Origin == OriginUser) {
 		sharedelegation.RecordAssistantOwnerText(ctx, s.store(), sess.MachineID, sess.SessionID, p.ClientMsgID, ownerText)
@@ -1536,7 +1547,9 @@ func (s *Service) reconcileAppConversationStart(ctx context.Context, lang i18n.L
 			}
 			if app.ownerStart() {
 				s.availStartedBy(sess.MachineID, sess.SessionID, availability.RoundOwner, time.Now())
-				s.healthTell().KeepManualMainChat(cctx, app.Start, sess)
+				if s.healthOn() {
+					s.healthTell().KeepManualMainChat(cctx, app.Start, sess)
+				}
 			}
 			if !app.Start.Untitled {
 				s.titleNew(sess.MachineID, sess.SessionID, time.Now())
@@ -1756,6 +1769,9 @@ func (s *Service) SendParams(ctx context.Context, p SendParams) (map[string]any,
 // place (a channel's "answer again"), which preempts nothing.
 func (s *Service) messageParams(ctx context.Context, p SendParams, owner bool) (map[string]any, error) {
 	received := time.Now()
+	if s.healthWriteDisabled(ctx, p.MachineID, p.SessionID) {
+		return nil, badRequest(errHealthDisabled)
+	}
 	available := func() error { return s.conversationAvailable(ctx, p.MachineID, p.SessionID) }
 	if text, _ := p.Params["text"].(string); sharedelegation.HasOwnerMessageContent(text, p.Params["images"]) {
 		leave, err := s.admitConversationWrite(ctx, map[string]any{"session_id": p.SessionID}, available)
