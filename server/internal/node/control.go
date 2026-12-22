@@ -585,6 +585,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		return nil, b.CwdMismatch()
 	}
 	n.bindPane(pane, id)
+	n.state.confirmPaneRun(id, pane, n.bootAt)
 	n.starts.recovered(id)
 	_ = launch.NameAgent(ctx, created.Pane, "j-"+id[:6])
 	spec.Mode, spec.PlanThen, spec.DispatchReadonly = resumeMode, planThen, enforceReadonly // it resumes in the mode it started in (claudeResumeArgv, #18250)
@@ -1027,7 +1028,7 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 		}
 	}
 	if ref.Kind == host.Herdr {
-		if err := n.saveFinishedTerminalTail(ctx, n.hosts.Get(host.Herdr), ref, id); err != nil {
+		if err := nodekit.SaveTerminalTail(ctx, n.hosts.Get(host.Herdr), ref, id, n.dir, writeFileAtomic); err != nil {
 			if herdr.IsPaneNotFound(err) {
 				return confirmGone()
 			}
