@@ -382,6 +382,24 @@ test('an unresolved settings model after refresh logs ACP default fallback attri
   }, true)
 })
 
+test('an empty model catalog at start is unresolved when no model selection was attempted', async (t) => {
+  const logs = []
+  const { n, home, settings, calls } = await fixture(t, {
+    noStart: true, initialCatalog: { models: [] }, log: (line) => logs.push(line),
+  })
+  const requested = 'missing-at-start'
+  settings({ model: requested, agentMode: 'default' })
+  const { session } = await n.peer.call('session.start', { cwd: home })
+  assert.equal(calls().some(c => c.method === 'session/set_model'), false)
+  assertFallbackAttribution(logs, {
+    conversation_id: session.session_id,
+    channel_id: 'native',
+    requested_model: requested,
+    actual_model: 'gemini-future',
+    reason: 'unresolved_after_refresh',
+  }, true)
+})
+
 test('a settings model rejected after refresh logs ACP default fallback attribution', async (t) => {
   const logs = []
   const { n, home, catalog, settings, calls, modelsCalls } = await fixture(t, { noStart: true, log: (line) => logs.push(line) })
