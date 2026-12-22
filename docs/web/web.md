@@ -4751,6 +4751,11 @@ the work; the page says so, and the first meeting on a computer asks once, `pers
   too); while it is off, the page is as before. Mock: `MOCK_MEETINGS=1`
   (`scripts/mock/meetings_mock.py`); shots at 390 and 1280 px, light and dark: `node web/e2e/meetings-join.mjs <web
   origin> <mock hub origin> <out directory> [en|zh-Hans|ja]` (its header has the commands that start both).
+- **Extension sections** (`meetings/MeetingsExtensionSections.tsx`, placement `meetings_section`;
+  docs/extensions/extensions.md "UI slots"): declarative views contributed by installed extensions (such as live ongoing
+  meetings and calls) appear above the quick start. Empty views (`sections: []`) and `unsupported` responses keep the
+  section hidden with zero layout footprint while keeping `ExtensionUI` mounted so `ui.invalidate` and `refresh_after`
+  show new items automatically and hide them once ended. Links follow the declarative UI HTTPS-only check.
 - Not yet: continuing the same meeting after a closed tab, Persona attending a web meeting (its role, asking the room),
   and a meeting recorded elsewhere shown on every page.
 
