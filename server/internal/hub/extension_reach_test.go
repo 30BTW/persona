@@ -524,6 +524,7 @@ func TestEveryExtensionRouteIsBounded(t *testing.T) {
 		"POST /api/v1/assistant/placement/{todo_id}/assign": "manager",
 		"POST /api/v1/assistant/placement/{todo_id}/defer":  "manager",
 		"GET /api/v1/todos":                                 "manager", "GET /api/v1/todos/{id}/decisions": "manager", "GET /api/v1/modules/personal-todos/items": "manager", // W2-S4 items read shares todos.read and is relayed to the token's selected manager
+		"POST /api/v1/modules/personal-todos/items": "manager", "PATCH /api/v1/modules/personal-todos/items/{id}": "manager", "POST /api/v1/modules/personal-todos/from-source": "manager", // item writes and source creation use the token's own manager; the idempotency scope comes from its authenticated extension identity
 		"GET /api/v1/todos/{id}": "manager", "GET /api/v1/todos/places": "manager", // TestTodoViewRoutesStayOnTheirManager
 		"GET /api/v1/todos/{id}/timeline": "manager", // TestTodoViewRoutesStayOnTheirManager
 		assistantwire.RouteTaskList:       "manager", // TestCoreTaskReadsRouteAndMergeByManager

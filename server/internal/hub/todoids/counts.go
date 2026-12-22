@@ -1,11 +1,8 @@
-// Package todocounts sums the raw JSON count objects of several managers' to-do and task reads.
+// Sum adds the raw JSON count objects of several managers' to-do and task reads.
 //
 // The merge keeps members it does not know: an integer is summed across answers, an object is summed member by
-// member, and any other value stays as the first manager sent it. Living outside the hub root keeps the root's size
-// ratchet from growing with the federation's merge helpers.
-//
-//persona:layer library
-package todocounts
+// member, and any other value stays as the first manager sent it.
+package todoids
 
 import (
 	"bytes"

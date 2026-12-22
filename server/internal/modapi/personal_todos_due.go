@@ -1,4 +1,4 @@
-package personaltodos
+package modapi
 
 import (
 	"cmp"
@@ -6,14 +6,13 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 // dueMember is one active item as the buckets read it: where it stands in the list (its tie-break), when it falls
 // due and the start of the owner's day that is.
 type dueMember struct {
 	index   int
-	id      modapi.PersonalTodoID
+	id      PersonalTodoID
 	at, day time.Time
 	allDay  bool
 	dated   bool
@@ -22,10 +21,10 @@ type dueMember struct {
 // somedayNoDate matches db.SomedayNoDate: Someday with no wake-up date, which never returns to a bucket on its own.
 var somedayNoDate = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
 
-// dueGroups splits items (in the list's order) at now, in loc into the To-dos board's `due` contract
+// PersonalTodoDueGroups splits items (in the list's order) at now, in loc into the To-dos board's `due` contract
 // (assistantwire.TodoBoardDue, #19376, assistant/todo/duegroups), so a client reads both alike and the same item
-// lands in the same bucket everywhere. The module cannot import duegroups (modules reach the core through modapi),
-// so the rule is written again here; spec/fixtures/due-groups holds the cases both pass.
+// lands in the same bucket everywhere. The rule lives in modapi because modules reach the core through this
+// contract package; spec/fixtures/due-groups holds the cases both pass.
 //
 // Each active item goes in exactly one bucket:
 //
@@ -35,8 +34,8 @@ var somedayNoDate = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
 //   - later: due on a later day, by day (all-day first, then by time), then the ones without a due date.
 //
 // Ties keep the list's order, and every bucket is listed, an empty one too.
-func dueGroups(items []modapi.PersonalTodo, now time.Time, loc *time.Location) assistantwire.TodoBoardDue {
-	today := modapi.DayStart(now.In(loc))
+func PersonalTodoDueGroups(items []PersonalTodo, now time.Time, loc *time.Location) assistantwire.TodoBoardDue {
+	today := DayStart(now.In(loc))
 	var overdue, dueToday, later []dueMember
 	var next time.Time
 	soonest := func(at time.Time) {
@@ -91,10 +90,10 @@ func dueGroups(items []modapi.PersonalTodo, now time.Time, loc *time.Location) a
 // dueMoments is when item falls due (its due_at, or the midnight in loc that ends its due date) and the midnight in
 // loc that starts that day; allDay says it is due on a day rather than at a moment. Undated (or an unreadable date)
 // leaves dated false.
-func dueMoments(item modapi.PersonalTodo, loc *time.Location) dueMember {
+func dueMoments(item PersonalTodo, loc *time.Location) dueMember {
 	if !item.DueAt.IsZero() {
 		at := item.DueAt.Time()
-		return dueMember{at: at, day: modapi.DayStart(at.In(loc)), dated: true}
+		return dueMember{at: at, day: DayStart(at.In(loc)), dated: true}
 	}
 	if item.DueDate == "" {
 		return dueMember{}
@@ -104,7 +103,7 @@ func dueMoments(item modapi.PersonalTodo, loc *time.Location) dueMember {
 		return dueMember{}
 	}
 	y, m, d := date.Date()
-	return dueMember{at: modapi.DayStartOf(y, m, d+1, loc), day: modapi.DayStartOf(y, m, d, loc), allDay: true, dated: true}
+	return dueMember{at: DayStartOf(y, m, d+1, loc), day: DayStartOf(y, m, d, loc), allDay: true, dated: true}
 }
 
 // dueSoonestFirst orders dated items by their day, all-day before timed on the same day, then by time; the undated
@@ -129,7 +128,7 @@ func dueSoonestFirst(a, b dueMember) int {
 }
 
 func dueGroupOf(key assistantwire.TodoBoardDueKey, members []dueMember) assistantwire.TodoBoardDueGroup {
-	ids := make([]modapi.PersonalTodoID, len(members))
+	ids := make([]PersonalTodoID, len(members))
 	for i, m := range members {
 		ids[i] = m.id
 	}
