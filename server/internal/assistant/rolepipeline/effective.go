@@ -176,6 +176,59 @@ func BaseEffectiveState(p *assistantwire.RolePipeline) assistantwire.RolePipelin
 	return EffectiveState(p, TaskFacts{}, "")
 }
 
+// OpenDecision reports whether an undecided owner action still awaits the user. Dismissed or deferred rounds
+// and ordinary user_check verification prompts are excluded so needs_user matches the authoritative Needs-you surface.
+func OpenDecision(done, hidden, supNeedsUser, supUserCheck bool, ask *assistantwire.TodoDecisionAsk) bool {
+	if done || hidden {
+		return false
+	}
+	if supNeedsUser {
+		return true
+	}
+	if ask == nil {
+		return false
+	}
+	if supUserCheck {
+		return ask.Outcome == "decide" || ask.Outcome == "cannot"
+	}
+	return true
+}
+
+// SummaryWithFacts projects the stored pipeline document together with task facts and live bound sessions.
+func SummaryWithFacts(p *assistantwire.RolePipeline, agents []proto.Session, now time.Time, facts TaskFacts) *assistantwire.RolePipelineSummary {
+	sum := SummaryOf(p)
+	if sum == nil {
+		return nil
+	}
+	facts.SessionActive = HasActiveSession(p, agents, now)
+	sum.EffectiveState = EffectiveState(p, facts, ObserveSessions(p, agents, now))
+	NormalizeSummarySeats(sum)
+	return sum
+}
+
+// ReconcileProjectedSummary aligns a hydrated pipeline summary with the task's final To-dos view and wait projection
+// so PR gates, prerequisite blockers, or view-level waiting states do not stay masked as needs_user or blocked.
+func ReconcileProjectedSummary(sum *assistantwire.RolePipelineSummary, view assistantwire.TodoSummary, wait *assistantwire.TodoWait) {
+	if sum == nil {
+		return
+	}
+	switch sum.EffectiveState {
+	case assistantwire.RolePipelineEffectiveStateCompleted,
+		assistantwire.RolePipelineEffectiveStateClosed,
+		assistantwire.RolePipelineEffectiveStateCancelled,
+		assistantwire.RolePipelineEffectiveStateFailed,
+		assistantwire.RolePipelineEffectiveStateUsageLimit:
+		return
+	}
+	if view.Reason == assistantwire.TodoReasonUsageLimit {
+		return
+	}
+	if view.Section == assistantwire.TodoListSectionWaiting || (wait != nil && view.Section != assistantwire.TodoListSectionNeedsYou) {
+		sum.EffectiveState = assistantwire.RolePipelineEffectiveStateTaskWaiting
+		NormalizeSummarySeats(sum)
+	}
+}
+
 // CloseForTask settles an active pipeline out of its active states for reason, preserving every attempt and accepted
 // receipt as recorded. A completed or already cancelled pipeline is unchanged.
 func CloseForTask(p *assistantwire.RolePipeline, reason string, now time.Time) bool {

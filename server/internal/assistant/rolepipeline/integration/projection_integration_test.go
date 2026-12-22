@@ -478,6 +478,9 @@ func TestTodoListProjectsNeedsUserOnlyForOpenDecisions(t *testing.T) {
 			session: proto.Session{State: proto.StateIdle, Status: "idle"}},
 		{id: "t_needs_done", want: "closed", todo: db.TodoRow{DoneAt: &doneAt},
 			session: proto.Session{State: proto.StateIdle, Status: "idle"}},
+		{id: "t_needs_user_check", want: "blocked",
+			sup:     &db.TodoSupervisionRow{TodoID: "t_needs_user_check", Supervisor: "conv1", State: "user_check", Reviews: json.RawMessage("[]"), UpdatedAt: now},
+			session: proto.Session{State: proto.StateIdle, Status: "idle"}},
 	}
 	todos := make([]db.TodoRow, 0, len(seeds))
 	agents := make([]db.TodoAgentRow, 0, len(seeds))
