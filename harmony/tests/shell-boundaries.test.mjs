@@ -6,13 +6,25 @@ import test from 'node:test';
 const scripts = fileURLToPath(new URL('../scripts/', import.meta.url));
 const python = (args, input) => execFileSync('python3', ['-IB', ...args], { cwd: scripts, encoding: 'utf8', input });
 
-function checkTrees(files, before = {}) {
+function checkCases(cases) {
   return JSON.parse(python(['-c', `
 import json, sys
 sys.path.insert(0, '.')
 from shell_boundaries import check
-print(json.dumps(list(check(*json.load(sys.stdin)))))
-`], JSON.stringify([files, before])));
+print(json.dumps([list(check(*case)) for case in json.load(sys.stdin)]))
+`], JSON.stringify(cases)));
+}
+
+function checkTrees(files, before = {}) {
+  return checkCases([[files, before]])[0];
+}
+
+// Exercise multiple independent negative cases without launching an interpreter for each.
+function assertRejected(cases) {
+  const results = checkCases(cases.map(([files, before]) => [files, before]));
+  for (const [i, [, , error, label]] of cases.entries()) {
+    assert.match(results[i].join('\n'), error, label);
+  }
 }
 
 const index = 'pages/Index.ets';
@@ -153,13 +165,34 @@ const newHost = `${wire} ${welcome} ${rows}
   struct Conversation {
     @LocalBuilder transcriptWelcomeSlot() { AssistantWelcome() }
     @LocalBuilder transcriptList() { Button('More').onClick(() => this.loadMore()) }
-    @Builder readingPane() { ConversationTranscriptList() }
+    @Builder readingPane() { ConversationTranscriptList().bindSheet(this.shown, this.questionContent()) }
     @Builder messageBody() { Card() }
+  }
+  struct MessageTimeTarget {
+    @BuilderParam content: () => void;
+    build() { if (this.hint) { Column() { this.content() } } else { this.content() } }
   }`;
 const newChild = `${rows} ${edge}
   struct ConversationTranscriptList {
-    @Builder transcriptList() { Card() Card() }
-    @Builder readingContent() { ChatEdgeScrubOverlay() }
+    @BuilderParam notice: () => void;
+    @BuilderParam welcome: () => void;
+    @BuilderParam history: () => void;
+    @BuilderParam latest: () => void;
+    @BuilderParam unreadSeparatorRow: () => void;
+    @BuilderParam message: (entry: Entry) => void;
+    @BuilderParam questionCard: (entry: Entry) => void;
+    @BuilderParam processHeader: (entry: Entry) => void;
+    @BuilderParam workBody: (entry: Entry) => void;
+    @Builder transcriptList() {
+      Card() Card()
+      this.notice() this.welcome() this.history() this.unreadSeparatorRow()
+      this.message(entry) this.message(entry) this.message(entry)
+      this.message(entry) this.message(entry) this.message(entry)
+      this.questionCard(entry) this.questionCard(entry)
+      this.processHeader(entry) this.processHeader(entry)
+      this.workBody(entry) this.workBody(entry)
+    }
+    @Builder readingContent() { ChatEdgeScrubOverlay() this.latest() }
   }`;
 const baseline = { [host]: oldHost };
 const extracted = { [host]: newHost, [child]: newChild };
@@ -293,6 +326,203 @@ test('inline type specifiers share a declaration but never supply a runtime moun
   const original = { [host]: oldHost.replace(rows, typed) };
   const split = { [host]: newHost.replace(rows, typed), [child]: newChild.replace(rows, '').replace('Card() Card()', '') };
   assert.deepEqual(checkTrees(split, original), []);
+});
+
+const row = 'components/ConversationMessageRow.ets';
+const stream = 'components/ConversationStreamOverlay.ets';
+const rowWire = "import { ConversationMessageRow, ConversationMessageBubble, ConversationReplyAttribution } from './ConversationMessageRow';";
+const streamWire = "import { ConversationStreamOverlay, ConversationLatestOverlay, ConversationStreamActivity } from './ConversationStreamOverlay';";
+const cards = "import { WorkflowCallCard, WorkflowSection, ChildSessionCard } from './WorkflowSubagentCards';";
+const markdown = "import { MarkdownText } from './MarkdownText';";
+const label = "import { ReplyModelLabel } from './ReplyModelLabel';";
+const prior = { ...extracted, [host]: cards + markdown + label + newHost.replace('@Builder messageBody() { Card() }', `
+    @Builder messageBody() { WorkflowCallCard() ChildSessionCard() MarkdownText() Button('More').onClick(() => this.more()) }
+    @Builder replyAttribution() { ReplyModelLabel() }
+    @LocalBuilder readingContent() { WorkflowSection() }
+  `).replace(rows, '') };
+const messageSplit = {
+  [child]: newChild,
+  [host]: rowWire + streamWire + cards.replace('WorkflowCallCard, WorkflowSection, ', '') + newHost.replace(rows, '')
+    .replace('@Builder messageBody() { Card() }', `
+      @LocalBuilder messageRow(entry: RepeatItem<ConversationLine>) { ConversationMessageRow() }
+      @Builder messageBody() { ConversationStreamActivity() ConversationMessageBubble() ConversationReplyAttribution() ChildSessionCard() Button('More').onClick(() => this.more()) }
+      @LocalBuilder readingContent() { ConversationStreamOverlay() }
+      @LocalBuilder readingLatestSlot() { ConversationLatestOverlay() }
+    `),
+  [row]: markdown + label + cards.replace(', WorkflowSection, ChildSessionCard', '') + `
+    struct MessageSurface { @BuilderParam content: () => void; build() { this.content() } }
+    struct ConversationMessageRow {
+      @BuilderParam inlineEdit: () => void;
+      @Builder messageBody() { WorkflowCallCard() this.inlineEdit() }
+    }
+    struct ConversationMessageBubble { @Builder messageBody() { MarkdownText() } }
+    struct ConversationReplyAttribution { build() { ReplyModelLabel() } }`,
+  [stream]: cards.replace('WorkflowCallCard, ', '').replace(', ChildSessionCard', '') + `
+    struct ConversationStreamOverlay {
+      @BuilderParam navigation: () => void;
+      @Builder readingContent() { WorkflowSection() this.navigation() }
+    }
+    struct ConversationLatestOverlay { @BuilderParam latestControl: () => void; build() { this.latestControl() } }
+    struct ConversationStreamActivity { build() {} }`,
+};
+
+test('message and stream splits conserve each provider, nested builder, shared declaration and host action', () => {
+  assert.deepEqual(checkTrees(messageSplit, prior), []);
+  const cases = [];
+  for (const [path, from, to, error] of [
+    [host, 'ChildSessionCard()', '', /split loses .*ChildSessionCard in messageBody/],
+    [host, 'ConversationStreamActivity()', '', /split loses .*ConversationStreamActivity in messageBody/],
+    [host, "Button('More').onClick(() => this.more())", '', /migration loses Button more/],
+    [row, 'ReplyModelLabel()', '', /split loses .*ReplyModelLabel in ConversationReplyAttribution.build/],
+    [stream, 'WorkflowSection()', '', /split loses .*WorkflowSection in readingContent/],
+    [row, 'WorkflowCallCard()', 'WorkflowCallCard() WorkflowCallCard()', /new .*WorkflowCallCard in messageBody/],
+    [row, 'MarkdownText()', 'MarkdownText() MarkdownText()', /new .*MarkdownText in ConversationMessageBubble.messageBody/],
+    [row, 'ConversationMessageBubble {', 'Other {', /new .*MarkdownText in Other.messageBody/],
+    [stream, 'readingContent()', 'build()', /new .*WorkflowSection in build/],
+    [stream, '{ WorkflowSection }', '{ WorkflowSection, WorkflowCallCard }', /new .*WorkflowCallCard in import/],
+    [row, markdown, markdown + markdown, /new .*MarkdownText.named in import declaration/],
+    [child, 'Card() Card()', 'Card() Card() Card()', /new .*RowCard in transcriptList/],
+  ]) {
+    const changed = { ...messageSplit, [path]: messageSplit[path].replace(from, to) };
+    cases.push([changed, prior, error, from]);
+  }
+  // After the split, the shared provider cannot be transferred between fragments.
+  const switched = { ...messageSplit, [row]: messageSplit[row].replaceAll('WorkflowCallCard', 'WorkflowSection'),
+    [stream]: messageSplit[stream].replaceAll('WorkflowSection', 'WorkflowCallCard') };
+  cases.push([switched, messageSplit, /ConversationMessageRow\.ets: new .*WorkflowSection in messageBody/, 'row ownership'],
+    [switched, messageSplit, /ConversationStreamOverlay\.ets: new .*WorkflowCallCard in readingContent/, 'stream ownership']);
+  assertRejected(cases);
+});
+
+test('message and stream wiring remains exact, private and action-free even against a shallow HEAD', () => {
+  const cases = [];
+  for (const path of [row, stream]) {
+    const name = path.slice('components/'.length, -4);
+    const mount = `${name}()`;
+    const direct = path === row ? rowWire : streamWire;
+    const changedHost = code => ({ ...messageSplit, [host]: code });
+    for (const [from, to, error] of [
+      [direct, direct.replace(name, `${name} as Alias`), /only Conversation may directly import/],
+      [direct, direct.replace('import', 'export'), /only Conversation may directly import/],
+      [mount, mount + ' ' + mount, /expected one direct/],
+      [mount, '', /expected one direct/],
+      [path === row ? 'messageRow(' : 'readingLatestSlot(', 'other(', /expected one direct/],
+      [path === row ? mount : 'ConversationLatestOverlay()', '$& Menu() {}', /not a shell action Menu/],
+    ]) {
+      const changed = changedHost(messageSplit[host].replace(from, to));
+      cases.push([changed, changed, error, from]);
+    }
+    cases.push([{ 'components/Other.ets': direct }, {}, /only Conversation may directly import/, direct]);
+    const missing = { ...messageSplit };
+    delete missing[path];
+    cases.push([missing, messageSplit, /missing governed fragment/, path]);
+    for (const [code, error] of [
+      ["import { Conversation } from './Conversation';", /is a shell implementation/],
+      ["import { sidebarGroupColor } from './SidebarConversationGroups';", /is a shell implementation/],
+      ["export * from '../pages/Index';", /is a shell implementation/],
+      ["Button('Close').onClick(() => this.onDismiss())", /keep Button/],
+      ['Text().onClick(() => this.openReport())', /page action onClick/],
+      ['Menu() { Text() }', /shell action Menu/],
+      ["this.menuItems.push('report')", /shell display rule menuItems/],
+    ]) {
+      const changed = { ...messageSplit, [path]: messageSplit[path] + code };
+      cases.push([changed, changed, error, code]);
+    }
+  }
+  assertRejected(cases);
+});
+
+test('slots cannot be removed, repeated or moved to a namesake builder, even against HEAD', () => {
+  const cases = [];
+  for (const [path, slots] of [
+    [host, ['content', 'questionContent']],
+    [child, ['notice', 'welcome', 'history', 'latest', 'unreadSeparatorRow', 'message', 'questionCard', 'workBody', 'processHeader']],
+    [row, ['inlineEdit', 'content']], [stream, ['navigation', 'latestControl']]
+  ]) {
+    for (const slot of slots) {
+      const source = messageSplit[path];
+      const call = source.match(new RegExp(`this\\.${slot}\\([^)]*\\)`))[0];
+      const scope = slot === 'inlineEdit' ? 'messageBody' : 'build';
+      for (const code of [source.replace(call, ''), source.replace(call, `${call} ${call}`),
+        source.replace(call, '') + ` struct Other { @Builder ${scope}() { ${call} } }`]) {
+        const files = { ...messageSplit, [path]: code };
+        cases.push([files, files, new RegExp(`calls to slot ${slot} in `), call]);
+      }
+    }
+  }
+  const misplaced = { ...messageSplit, [stream]: messageSplit[stream].replace('this.navigation()', '')
+    .replace('WorkflowSection()', 'WorkflowSection() } @Builder elsewhere() { this.navigation()') };
+  cases.push([misplaced, prior, /expected 1 calls to slot navigation in readingContent/, 'wrong builder']);
+  const missing = { ...messageSplit, [row]: messageSplit[row].replace('@BuilderParam inlineEdit', '@Event inlineEdit') };
+  cases.push([missing, missing, /missing @BuilderParam ConversationMessageRow.inlineEdit/, 'missing slot declaration']);
+  assertRejected(cases);
+});
+
+test('the message model allows measurement and platform APIs, never UI dependencies or mounts', () => {
+  const path = 'models/ConversationMessages.ets';
+  const model = `import type { UIContext } from '@kit.ArkUI';
+    import { LengthMetrics } from '@kit.ArkUI';
+    import { i18n } from '@kit.LocalizationKit';
+    @ObservedV2 class ConversationMessages {
+      @Trace lines: Line[] = [];
+      measure(ui: UIContext) { return LengthMetrics.vp(ui.px2vp(1)); }
+      language() { return i18n.getSystemLanguage(); }
+    }`;
+  assert.deepEqual(check(path, model), []);
+  const cases = [];
+  for (const [code, error] of [
+    [markdown.replace('./MarkdownText', '../components/MarkdownText'), /cannot import UI/],
+    ["import { sidebarGroupColor } from '../components/SidebarConversationGroups';", /cannot import UI/],
+    ["import type { View } from '../pages/View';", /cannot import UI/],
+    ["export * from '../modules/Feature';", /cannot import UI/],
+    ["const page = import('../features/Feature');", /cannot import UI/],
+    ["import { ToolGlyph as glyph } from '../design/ToolGlyph'; glyph({});", /cannot import UI/],
+    ["import { Button as Tap } from '@kit.ArkUI';", /only permits .*@kit.ArkUI/],
+    ["import { ComposeListItem } from '@ohos.arkui.advanced.ComposeListItem';", /cannot import ArkUI module @ohos\.arkui/],
+    ["import * as ui from '@kit.ArkUI';", /only permits .*@kit.ArkUI/],
+    ['@Builder function extra() {}', /cannot declare @Builder/],
+    ['@LocalBuilder extra() {}', /cannot declare @LocalBuilder/],
+    ['@ComponentV2 struct Extra { build() {} }', /cannot declare @ComponentV2/],
+    ['Column() { Text("extra") }', /cannot mount Text/],
+    ['MarkdownText({})', /cannot mount MarkdownText/],
+    ['Button("Close").onClick(() => this.onDismiss())', /keep Button/]
+  ]) {
+    const files = { [path]: model + code };
+    cases.push([files, files, error, code]);
+  }
+  assertRejected(cases);
+});
+
+test('a local value alias cannot bypass unchanged UI mount budgets', () => {
+  const cases = [];
+  for (const [path, name] of [[row, 'MarkdownText'], [child, 'Card'], [host, 'ConversationMessageRow'], [stream, 'WorkflowSection']]) {
+    const source = messageSplit[path];
+    const typed = `function typed(value: ${name}): ${name} { return value; }
+      function list(): ${name}[] { return []; } let maybe: undefined | ${name};
+      function check(candidate: Object): boolean { if (${name} === candidate) return true; return false; }`;
+    assert.deepEqual(checkTrees({ ...messageSplit, [path]: source + typed }, messageSplit), []);
+    for (const assignment of [`Body = ${name}`, `Body = (${name})`, `Body = identity(${name})`,
+      `Body = flag ? ${name} : foo()`, `Body = flag ? foo() : ${name}`, `{ Body } = { Body: ${name} }`]) {
+      const files = { ...messageSplit, [path]: source + ` const ${assignment}; Body({});` };
+      cases.push([files, files, new RegExp(`do not alias imported control ${name}`), assignment]);
+    }
+  }
+  const toolGlyphSource = "import { ToolGlyph } from '../design/ToolGlyph';\n" + messageSplit[stream];
+  const toolGlyphAlias = toolGlyphSource + ' const Glyph = ToolGlyph; Glyph({});';
+  cases.push([{ ...messageSplit, [stream]: toolGlyphAlias }, { ...messageSplit, [stream]: toolGlyphSource },
+    /do not alias imported control ToolGlyph/, 'ToolGlyph alias']);
+  assertRejected(cases);
+});
+
+test('only the host can bind presentations, including action-free menus and sheets', () => {
+  const cases = [];
+  for (const path of [child, row, stream, 'models/ConversationMessages.ets']) {
+    for (const modifier of ['bindSheet', 'bindContextMenu', 'bindMenu', 'bindPopup', 'bindSelectionMenu', 'showAlertDialog']) {
+      const files = { ...messageSplit, [path]: (messageSplit[path] || '') + ` Text('x').${modifier}({});` };
+      cases.push([files, files, new RegExp(`keep ${modifier} in Conversation`), `${path}: ${modifier}`]);
+    }
+  }
+  assertRejected(cases);
 });
 
 test('shallow fallback depends on a reachable merge base, never on the ref alone', () => {

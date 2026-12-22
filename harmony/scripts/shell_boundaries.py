@@ -36,7 +36,7 @@ PHONE = 'models/ShellPhoneNavigation'
 WORKSTATION = 'models/ShellWorkstation'
 MODELS = {PHONE: 'ShellPhoneNavigation', WORKSTATION: 'ShellWorkstation',
           'models/ShellNavigationCommands': 'executeShellQuickCommand'}
-FRAGMENTS = {
+INDEX_FRAGMENTS = {
     **{model: {} for model in MODELS},
     NAV: {'ShellNavigationHost': 'primaryContent', 'ShellPhonePlaces': 'themedPhonePlaces',
           'ShellPeerTitle': 'peerTitle', 'ShellPeerSegment': 'compactPlaces',
@@ -53,8 +53,16 @@ INPUTS = {NAV: {(PHONE, MODELS[PHONE])}, BANNER: {(WORKSTATION, MODELS[WORKSTATI
 ARKUI = 'package:@kit.ArkUI'
 TYPE_INPUTS = {owner: {(ARKUI, 'UIContext')} for owner in (BANNER, PHONE, WORKSTATION)}
 
-# These calls render Index-owned controls without importing them. Keep the two
-# branches of compactPlaces and the two distinct agentsList owners explicit.
+CONVERSATION = 'components/Conversation.ets'
+TRANSCRIPT = 'components/ConversationTranscriptList'
+ROW = 'components/ConversationMessageRow'
+STREAM = 'components/ConversationStreamOverlay'
+MESSAGES = 'models/ConversationMessages.ets'
+UI_PATHS = ('components/', 'pages/', 'modules/', 'features/')
+PRESENTATIONS = {'bindSheet', 'bindContextMenu', 'bindMenu', 'bindPopup', 'bindSelectionMenu', 'showAlertDialog'}
+
+# Slots render host-owned controls without importing them. Count calls per builder,
+# including both compactPlaces branches and the two distinct agentsList owners.
 SLOT_CALLS = {
     NAV: {'railShell': ('personaButton', 'agentsButton', 'expandButton', 'palette', 'agentsList'),
           'build': ('projectRoot', 'agentsList'), 'personaRail': ('railEntries',),
@@ -63,16 +71,37 @@ SLOT_CALLS = {
           'ShellPeerSegment.build': ('persona', 'agents')},
     BANNER: {'build': ('demo', 'activeRecording')},
     SHEETS: {'autoChatsSheetContent': ('autoChats',), 'TransientSheetTheme.build': ('content',)},
+    # Include the fallback item generator and each specialized Repeat template.
+    TRANSCRIPT: {'transcriptList': ('notice', 'welcome', 'history', 'unreadSeparatorRow',
+                                    *('message',) * 6, 'questionCard', 'questionCard',
+                                    'workBody', 'workBody', 'processHeader', 'processHeader'),
+                 'readingContent': ('latest',)},
+    ROW: {'messageBody': ('inlineEdit',), 'MessageSurface.build': ('content',)},
+    STREAM: {'readingContent': ('navigation',), 'ConversationLatestOverlay.build': ('latestControl',)},
+    CONVERSATION.removesuffix('.ets'): {'MessageTimeTarget.build': ('content', 'content')},
 }
 
-CONVERSATION = 'components/Conversation.ets'
-FRAGMENT_NAME = 'ConversationTranscriptList'
-FRAGMENT = 'components/' + FRAGMENT_NAME
-TRANSCRIPT = FRAGMENT + '.ets'
-# The fragment inherits shell restrictions and budgets, never host import privileges.
-TRACKED = HOSTS | {FRAGMENT}
-WIRING = Counter({('import declaration', FRAGMENT, 'named'): 1, ('import', FRAGMENT, FRAGMENT_NAME): 1,
-                  ('readingPane', FRAGMENT, FRAGMENT_NAME): 1})
+# Only Conversation may wire these exports. Each is imported and mounted exactly
+# once in its owning builder. Fragments inherit budgets, not host privileges.
+CONVERSATION_FRAGMENTS = {
+    TRANSCRIPT: {'ConversationTranscriptList': 'readingPane'},
+    ROW: {'ConversationMessageRow': 'messageRow', 'ConversationMessageBubble': 'messageBody',
+          'ConversationReplyAttribution': 'messageBody'},
+    STREAM: {'ConversationStreamOverlay': 'readingContent', 'ConversationLatestOverlay': 'readingLatestSlot',
+             'ConversationStreamActivity': 'messageBody'},
+}
+TRACKED = HOSTS | CONVERSATION_FRAGMENTS.keys()
+CONVERSATION_FILES = {CONVERSATION} | {target + '.ets' for target in CONVERSATION_FRAGMENTS}
+# Index fragments share shell import restrictions but have their own transfer budget.
+GOVERNED = TRACKED | INDEX_FRAGMENTS.keys()
+
+
+def conversation_wiring(target):
+    yield 'import declaration', target, 'named'
+    for name, scope in CONVERSATION_FRAGMENTS[target].items():
+        yield 'import', target, name
+        yield scope, target, name
+
 
 # Mixed files also export ordinary controls and helpers. A named import of these
 # never grants access to the menu builders or the sidebar itself.
@@ -156,38 +185,46 @@ def violations(path, source, new_component):
         elif owner in MODELS and target == ARKUI and (
                 declaration[:2] != ['import', 'type'] and (not bindings or any(not b.type_only for b in bindings.values()))):
             yield f'{path}: non-UI fragment cannot import runtime symbols from {target}'
-        elif target in FRAGMENTS:
-            allowed = ({MODELS[target]} if target in MODELS else FRAGMENTS[target].keys() | HELPERS.get(target, set()))
+        elif target in INDEX_FRAGMENTS:
+            allowed = ({MODELS[target]} if target in MODELS else INDEX_FRAGMENTS[target].keys() | HELPERS.get(target, set()))
             if path != INDEX:
                 allowed = {name for provider, name in INPUTS.get(owner, set()) if provider == target}
             if not named_import(declaration, bindings) or not names <= allowed:
                 yield f'{path}: {target} is a private Index fragment; use only its named inputs'
-        elif target in HOSTS and (owner in FRAGMENTS or new_component) and owner != FRAGMENT:
+        elif target in CONVERSATION_FRAGMENTS:
+            module = target.split('/')[-1]
+            specifiers = [token for name in CONVERSATION_FRAGMENTS[target] for token in (name, ',')][:-1]
+            if (path != CONVERSATION or declaration[:-1] != ['import', '{', *specifiers, '}', 'from']
+                    or native.literal(declaration[-1:]) != './' + module):
+                yield f'{path}: only Conversation may directly import the named {module} fragment'
+        elif target in HOSTS and (owner in INDEX_FRAGMENTS or new_component) and owner not in CONVERSATION_FRAGMENTS:
             yield f'{path}: components cannot acquire a shell host dependency on {target}'
-        elif target == FRAGMENT and (path != CONVERSATION or declaration[:-1] != [
-                'import', '{', FRAGMENT_NAME, '}', 'from'] or native.literal(declaration[-1:]) != './' + FRAGMENT_NAME):
-            yield f'{path}: only Conversation may directly import the named ConversationTranscriptList fragment'
-        elif owner.startswith('core/') and target.startswith(('components/', 'pages/', 'modules/', 'features/')):
+        elif owner.startswith('core/') and target.startswith(UI_PATHS):
             yield f'{path}: Core cannot import UI from {target}'
         elif owner not in HOSTS and target in HOSTS:
-            if owner == FRAGMENT or not names or not names <= SHARED.get(target, set()):
+            if owner in CONVERSATION_FRAGMENTS or not names or not names <= SHARED.get(target, set()):
                 yield f'{path}: {target} is a shell implementation. Use a Core contract or a callback.'
-        elif (owner in TRACKED or owner in FRAGMENTS) and target not in HOSTS and target.startswith(('pages/', 'features/', 'modules/')):
+        elif owner in GOVERNED and target not in HOSTS and target.startswith(('pages/', 'features/', 'modules/')):
             yield f'{path}: route {target} through Core instead of importing a feature into the shell'
-        elif (owner in TRACKED or owner in FRAGMENTS) and target in ('core/ConversationPlacements', 'core/SecondaryPlacements', 'core/UIPlacementProjection'):
+        elif owner in GOVERNED and target in ('core/ConversationPlacements', 'core/SecondaryPlacements', 'core/UIPlacementProjection'):
             if not names or names & {'conversationHeaderLayout', 'conversationActionLayout',
                                                   'secondaryPlacementLayout', 'projectUIPlacements', 'nativePlacementActions'}:
                 yield f'{path}: use ShellHosts for the owner and window placement projection'
+
+
+def structs(source):
+    w = source.words
+    for i, word in enumerate(w[:-2]):
+        if word == 'struct' and w[i + 2] == '{':
+            yield w[i + 1], i + 2
 
 
 def builder_regions(path, source):
     """Real ArkUI declarations, not calls to a builder or methods with the same spelling."""
     w = source.words
     owner = Path(path).stem
-    for i, word in enumerate(w[:-2]):
-        if word != 'struct' or w[i + 2] != '{':
-            continue
-        for j in source.direct(i + 2):
+    for struct, start in structs(source):
+        for j in source.direct(start):
             if w[j + 1:j + 2] != ['(']:
                 continue
             decorator = j - 1
@@ -197,8 +234,47 @@ def builder_regions(path, source):
                 continue
             body = source.body(j)
             if body is not None:
-                scope = w[j] if w[i + 1] == owner else f'{w[i + 1]}.{w[j]}'
+                scope = w[j] if struct == owner else f'{struct}.{w[j]}'
                 yield body + 1, source.ends[body], scope
+
+
+def slot_violations(path, source):
+    """Check both ends of every slot even when the comparison tree is HEAD."""
+    w = source.words
+    contract = SLOT_CALLS[path.removesuffix('.ets')]
+    expected = Counter((scope, slot) for scope, slots in contract.items() for slot in slots)
+    fields = {(scope.rpartition('.')[0] or Path(path).stem, slot) for scope, slot in expected}
+    declared = Counter((owner, w[i + 2]) for owner, start in structs(source) for i in source.direct(start)
+                       if w[i:i + 2] == ['@', 'BuilderParam'])
+    for owner, name in fields | declared.keys():
+        if declared[owner, name] != int((owner, name) in fields):
+            yield f'{path}: unexpected or missing @BuilderParam {owner}.{name}'
+
+    # The question sheet now binds directly on the transcript mount, not inside the fragment.
+    if path == CONVERSATION:
+        expected['readingPane', 'questionContent'] = 1
+    slots = {name for _, name in expected}
+    regions = list(builder_regions(path, source))
+    calls = Counter()
+    for i, name in enumerate(w):
+        if name not in slots or w[i - 2:i] != ['this', '.']:
+            continue
+        scope = next((s for a, b, s in regions if a <= i < b), '<outside builder>')
+        if path in CONVERSATION_FILES:
+            # Transcript slots may take an entry; Index slots are always nullary.
+            if w[i + 1:i + 2] != ['(']:
+                yield f'{path}: invoke slot {name} directly in its builder'
+                continue
+        elif w[i + 1:i + 3] != ['(', ')']:
+            yield f'{path}: invoke builder slot {name} directly'
+        calls[scope, name] += 1
+    for scope, name in expected.keys() | calls.keys():
+        count, actual = expected[scope, name], calls[scope, name]
+        if actual != count:
+            if path in CONVERSATION_FILES:
+                yield f'{path}: expected {count} calls to slot {name} in {scope}, found {actual}'
+            else:
+                yield f'{path}: builder slot {name} in {scope}: expected {count} calls, got {actual}'
 
 
 def component_imports(path, source):
@@ -214,11 +290,74 @@ def import_budget(kind, target, names):
         yield kind + (' type' if binding.type_only else ''), target, binding.name
 
 
-def component_calls(path, source, declarations):
+def component_providers(declarations):
     """Only value imports introduce local component bindings, never re-exports or type imports."""
-    providers = {local: (target, binding.name) for kind, target, names in declarations if kind == 'import'
-                 for local, binding in names.items() if not binding.type_only}
-    split_host = path in (CONVERSATION, TRANSCRIPT)
+    return {local: (target, binding.name) for kind, target, names in declarations if kind == 'import'
+            for local, binding in names.items() if not binding.type_only}
+
+
+def component_annotation(source, index):
+    """Recognize declarations, not object initializers or the false arm of a ternary."""
+    w = source.words
+    j = index - 1
+    while j >= 2 and w[j] in ('|', '&') and w[j - 1].isidentifier():
+        j -= 2
+    if w[j] == '=':
+        return j >= 2 and w[j - 2] == 'type'
+    if j < 2 or w[j] != ':':
+        return False
+    if w[j - 1] == ')':
+        # `flag ? foo() : Control` also has a ')' before the colon. A method
+        # return type must lead into its body (or an arrow), not a value.
+        end = index + 1
+        while w[end:end + 2] == ['[', ']']:
+            end += 2
+        return w[end:end + 1] in (['{'], ['=>'], ['|'], ['&'])
+    if w[j - 2] in ('const', 'let', 'var', 'private', 'public', 'protected', 'readonly', '(') or w[j - 3:j - 2] == ['@']:
+        return True
+    if w[j - 2] in ('{', ';', ','):
+        # A parameter or field may follow a comma or brace just like `{ Body: Control }`.
+        start = max((a for a, b in source.ends.items() if a < j < b), default=0)
+        return w[start] == '(' or (start >= 2 and w[start - 2] in ('class', 'struct', 'interface', 'type'))
+    return False
+
+
+def component_aliases(path, source):
+    """A local alias bypasses call counting even when every budgeted mount remains."""
+    providers = component_providers(component_imports(path, source))
+    for target, bindings, declaration in dependencies(path, source):
+        if declaration[0] == 'import' and declaration[1] != 'type' and target.startswith('design/') and target not in {
+                'design/Tokens', 'design/Strings', 'design/Motion', 'design/Colors', 'design/PhoneStyle',
+                'design/Controls', 'design/IconActions', 'design/Symbols'}:
+            for local, binding in bindings.items():
+                if not binding.type_only:
+                    providers[local] = (target, binding.name)
+    controls = {local for local, (_, name) in providers.items() if name[0].isupper()}
+    w = source.words
+    imported = {i for _, _, a, b in imports(source) for i in range(a, b)}
+    for i, name in enumerate(w):
+        if name not in controls or i in imported or w[i + 1:i + 2] == ['('] or not i:
+            continue
+        # Look through grouping parentheses, and also catch call-argument aliasing (`identity(Control)`).
+        j = i - 1
+        while j and w[j] == '(':
+            j -= 1
+        call_arg = False
+        if w[i - 1] == '(' and i >= 2 and (w[i - 2].isidentifier() or w[i - 2] in (')', ']')) and w[i - 2] not in (
+                'if', 'while', 'for', 'switch', 'catch', 'return', 'typeof'):
+            call_arg = path != CONVERSATION or (i >= 3 and w[i - 3] in ('=', '=>', 'return', '?', ':', '[', '|', '&'))
+        elif w[j] == ',' and path == CONVERSATION:
+            open_call = max((a for a, b in source.ends.items() if a < i < b), default=None)
+            if open_call is not None and w[open_call] == '(' and open_call >= 1 and w[open_call - 1].isidentifier():
+                if open_call < 2 or w[open_call - 2] not in ('=', '=>', 'return', '?', ':', '[', '|', '&'):
+                    continue
+        if (w[j] in ('=', '=>', 'return', '?', ':', '[', '|', '&', ',') or call_arg) and not component_annotation(source, i):
+            yield f'{path}: do not alias imported control {name}; mount it directly'
+
+
+def component_calls(path, source, declarations):
+    providers = component_providers(declarations)
+    split_host = path in CONVERSATION_FILES
     scopes = CATALOG.builders.get(ETS + path, set())
     regions = list(builder_regions(path, source) if split_host else native.regions(ETS + path, source, scopes))
     words = source.words
@@ -233,65 +372,146 @@ def mounts(path, source):
     """Count calls by provider and slot, separately from declaration and symbol budgets."""
     declarations = list(component_imports(path, source))
     for kind, target, names in declarations:
-        if path == INDEX and target in FRAGMENTS:
-            continue  # Checked by fragment_wiring.
-        if path in (CONVERSATION, TRANSCRIPT):
+        if path == INDEX and target in INDEX_FRAGMENTS:
+            continue  # Checked by index_wiring.
+        if path in CONVERSATION_FILES:
             yield from import_budget(kind, target, names)
         else:
             yield 'import', target, 'named' if names else '*'
     for _, scope, target, name in component_calls(path, source, declarations):
-        if path != INDEX or name not in FRAGMENTS.get(target, {}):
+        if path != INDEX or name not in INDEX_FRAGMENTS.get(target, {}):
             yield scope, target, name
 
 
-def split_baselines(source):
+def destination(scope, target, name):
+    """Map an original mount to the fragment and builder that inherit it, never a pooled budget."""
+    if target in HOSTS or target in CONVERSATION_FRAGMENTS:
+        return None
+    if scope == 'transcriptList' or (scope, target, name) == (
+            'readingContent', 'components/ChatEdgeScrubOverlay', 'ChatEdgeScrubOverlay'):
+        return TRANSCRIPT, scope
+    if scope == 'readingContent':
+        return STREAM, scope
+    if scope == 'replyAttribution':
+        return ROW, 'ConversationReplyAttribution.build'
+    if scope in ('workImages', 'userImages', 'workBody', 'taskInstructions'):
+        return ROW, scope
+    if scope == 'messageBody':
+        # Disclosure, attached replies and child session navigation remain in the host.
+        if name in ('Disclosure', 'CardReplyAttachedList', 'ChildSessionCard'):
+            return None
+        if name in ('AssistantMessage', 'MarkdownText'):
+            return ROW, 'ConversationMessageBubble.messageBody'
+        return ROW, scope
+    return None
+
+
+def split_baselines(source, splitting):
     """Partition the original host's inventory without taking any credit from the new files."""
-    host, fragment = Counter(), Counter()
+    host = Counter()
+    children = {target: Counter() for target in splitting}
     declarations = list(component_imports(CONVERSATION, source))
     excluded = {i for _, _, start, end in imports(source) for i in range(start, end)}
-    moved = set()
-    overlay = ('readingContent', 'components/ChatEdgeScrubOverlay', 'ChatEdgeScrubOverlay')
+    moved = {target: set() for target in splitting}
     for i, scope, target, name in component_calls(CONVERSATION, source, declarations):
-        key = scope, target, name
-        if key == overlay or (scope == 'transcriptList' and target not in HOSTS):
-            fragment[key] += 1
+        route = destination(scope, target, name)
+        if route and route[0] in splitting:
+            child, builder = route
+            children[child][builder, target, name] += 1
             excluded.add(i)
-            moved.add(source.words[i])
-        elif key == ('transcriptList', 'components/AssistantWelcome', 'AssistantWelcome'):
+            moved[child].add(source.words[i])
+        elif TRANSCRIPT in splitting and (scope, target, name) == (
+                'transcriptList', 'components/AssistantWelcome', 'AssistantWelcome'):
             host['transcriptWelcomeSlot', target, name] += 1
         else:
-            host[key] += 1
+            host[scope, target, name] += 1
 
-    # Declarations and moved calls are not uses in the host. A remaining call or
-    # value reference keeps its binding, including aliases passed as callbacks.
+    # One declaration can supply multiple owners, but only once per owner, with
+    # only the symbols used there. Keep non-call references in the host too.
     remaining = {word for i, word in enumerate(source.words) if i not in excluded}
     for kind, target, names in declarations:
-        child = {local: binding for local, binding in names.items()
-                 if kind == 'import' and not binding.type_only and local in moved}
-        if child:
-            # One original declaration may supply both files, but never two declarations in either.
-            fragment.update(import_budget(kind, target, child))
-            names = {local: binding for local, binding in names.items() if local not in child or local in remaining}
-            if not names:
-                continue
-        host.update(import_budget(kind, target, names))
-    return {CONVERSATION: host + WIRING, TRANSCRIPT: fragment}
+        transferred = set()
+        for child, locals_ in moved.items():
+            bindings = {local: binding for local, binding in names.items()
+                        if kind == 'import' and not binding.type_only and local in locals_}
+            if bindings:
+                children[child].update(import_budget(kind, target, bindings))
+                transferred.update(bindings)
+        retained = {local: binding for local, binding in names.items() if local not in transferred or local in remaining}
+        if retained or not transferred:
+            host.update(import_budget(kind, target, retained))
+    for child in splitting:
+        host.update(conversation_wiring(child))
+    return {CONVERSATION: host, **{child + '.ets': budget for child, budget in children.items()}}
 
 
-def transcript_controls(source):
-    # No action budget migrates with the mounts. Check even an unchanged child:
-    # a shallow checkout must not grandfather a button (including dismiss-only).
+def message_model_imports(path, source):
+    """Presentation state may measure and scroll, but cannot import a UI surface."""
+    for provider, names, declaration in dependencies(path, source):
+        specifier = provider.removeprefix('package:')
+        target = posixpath.normpath(specifier).removesuffix('.ets').removesuffix('.ts')
+        if (target.startswith(UI_PATHS) or target in HOSTS or
+                (target.startswith('design/') and target not in {'design/Tokens', 'design/Strings', 'design/Motion'})):
+            yield f'{path}: message model cannot import UI from {target}'
+        if specifier.startswith('@ohos.arkui'):
+            yield f'{path}: message model cannot import ArkUI module {specifier}'
+        if specifier == '@kit.ArkUI':
+            allowed = all(binding.name == 'LengthMetrics' or
+                          (binding.name == 'UIContext' and (binding.type_only or declaration[1] == 'type'))
+                          for binding in names.values())
+            if declaration[0] != 'import' or not names or not allowed:
+                yield f'{path}: message model only permits LengthMetrics and type UIContext from @kit.ArkUI'
+
+
+def model_ui(path, source):
+    """Reject passive mounts and local components even when comparing against HEAD."""
+    message = path == MESSAGES
+    label = 'message model' if message else 'non-UI fragment'
+    decorators = {'Builder', 'LocalBuilder', 'BuilderParam', 'Component', 'ComponentV2'}
+    conversions = {'Number', 'String', 'Boolean'}
+    if message:
+        decorators.update({'Entry', 'CustomDialog', 'Styles', 'Extend'})
+        conversions.update({'Date', 'Array'})
     w = source.words
     for i, word in enumerate(w[:-1]):
+        if word == '@' and w[i + 1] in decorators:
+            content = '@' + w[i + 1] if message else 'ArkUI content'
+            yield f'{path}: {label} cannot declare {content}'
+        if word == 'struct' or (message and word == 'build' and w[i + 1] == '(' and w[i - 1] != '.'):
+            content = 'a UI ' + word if message else 'ArkUI content'
+            yield f'{path}: {label} cannot declare {content}'
+        if not word[0].isupper() or word in conversions or w[i - 1] == 'new':
+            continue
+        if not message and (w[i - 1] == '.' or native.in_type_position(w, i)):
+            continue
+        if w[i + 1] == '(' or (message and word == 'Repeat' and w[i + 1] == '<'):
+            yield f'{path}: {label} cannot mount {word}'
+
+
+def fragment_controls(path, source):
+    # Check even an unchanged child: a shallow checkout must not grandfather actions.
+    conversation = path == MESSAGES or path in CONVERSATION_FILES
+    for _, kind, name, _ in native.page_actions(source, set(), strict=True):
+        if conversation:
+            yield f'{path}: keep page action {kind} {name} in Conversation'
+        else:
+            yield f'{path}: fragment cannot publish {kind} {name}'
+    for kind, name in native.display_edges(source):
+        if conversation:
+            yield f'{path}: keep shell display rule {kind} {name} in Conversation'
+        else:
+            yield f'{path}: fragment cannot publish display edge {kind} {name}'
+    if not conversation:
+        return
+    w = source.words
+    for i, word in enumerate(w[:-1]):
+        if word in PRESENTATIONS and (w[i + 1] == '(' or w[i + 1:i + 4] == ['?', '.', '(']):
+            yield f'{path}: keep {word} in Conversation'
         if (w[i + 1] in ('(', '{') and (word in native.CONTROLS or native.extra_control(word))
                 and not native.in_type_position(w, i) and native.control(source, i, strict=True)[1] is None):
-            yield f'{TRANSCRIPT}: keep {word} in Conversation'
-    for _, kind, name, _ in native.page_actions(source, set(), strict=True):
-        yield f'{TRANSCRIPT}: keep page action {kind} {name} in Conversation'
-    for kind, name in native.display_edges(source):
-        yield f'{TRANSCRIPT}: keep shell display rule {kind} {name} in Conversation'
-    for _, kind, name, _ in native.actions(ETS + TRANSCRIPT, source, 0, len(w), 'fragment', strict=True):
-        yield f'{TRANSCRIPT}: keep shell action {kind} {name} in Conversation'
+            yield f'{path}: keep {word} in Conversation'
+    for _, kind, name, _ in native.actions(ETS + path, source, 0, len(w), 'fragment', strict=True):
+        yield f'{path}: keep shell action {kind} {name} in Conversation'
 
 
 def fragment_dependencies(path, source):
@@ -311,11 +531,11 @@ def direct_calls(source, local):
     return [i for i, word in enumerate(w[:-1]) if word == local and w[i + 1] == '(' and w[i - 1] not in ('.', 'new')]
 
 
-def fragment_wiring(source, files):
+def index_wiring(source, files):
     deps = list(fragment_dependencies(INDEX, source))
     regions = list(builder_regions(INDEX, source))
     w = source.words
-    for target, components in FRAGMENTS.items():
+    for target, components in INDEX_FRAGMENTS.items():
         if target + '.ets' not in files:
             yield f'{INDEX}: missing fragment file {target}.ets'
         imports = [names for provider, names, _ in deps if provider == target]
@@ -339,35 +559,6 @@ def fragment_wiring(source, files):
                     not any(a <= sites[0] < b and method == builder
                             for a, b, method in regions)):
                 yield f'{INDEX}: mount {target}.{name} exactly once in Index.{builder}'
-
-
-def fragment_slots(path, source):
-    """Require exact declarations and direct calls, including private nested sheet content."""
-    contract = SLOT_CALLS[path.removesuffix('.ets')]
-    expected = Counter((scope, slot) for scope, slots in contract.items() for slot in slots)
-    fields = {(scope.rpartition('.')[0] or Path(path).stem, slot) for scope, slot in expected}
-    regions = list(builder_regions(path, source))
-    declarations, calls = Counter(), Counter()
-    w = source.words
-    for i, word in enumerate(w[:-2]):
-        if word == 'struct' and w[i + 2] == '{':
-            for j in source.direct(i + 2):
-                if w[j:j + 2] == ['@', 'BuilderParam']:
-                    declarations[w[i + 1], w[j + 2]] += 1
-    for owner, slot in fields | declarations.keys():
-        if declarations[owner, slot] != int((owner, slot) in fields):
-            yield f'{path}: unexpected or missing @BuilderParam {owner}.{slot}'
-    slots = {slot for _, slot in fields}
-    for i, word in enumerate(w):
-        if word in slots and w[i - 2:i] == ['this', '.']:
-            if w[i + 1:i + 3] != ['(', ')']:
-                yield f'{path}: invoke builder slot {word} directly'
-            scope = next((s for a, b, s in regions if a <= i < b), '<outside builder>')
-            calls[scope, word] += 1
-    for key in expected.keys() | calls.keys():
-        if calls[key] != expected[key]:
-            scope, slot = key
-            yield f'{path}: builder slot {slot} in {scope}: expected {expected[key]} calls, got {calls[key]}'
 
 
 def imported_names(path, source, *, runtime_only=False):
@@ -446,26 +637,14 @@ def indirect_mounts(path, source):
         yield f'{path}: use imported {target}.{name} directly; indirect mounts cannot be verified'
 
 
-def model_ui(path, source):
-    # Even a shallow checkout must reject native controls and local components
-    # with no import or click handler. Constructors and scalar conversions are not mounts.
-    w = source.words
-    for i, word in enumerate(w[:-1]):
-        if word == 'struct' or (word == '@' and w[i + 1] in ('Builder', 'LocalBuilder', 'BuilderParam', 'Component', 'ComponentV2')):
-            yield f'{path}: non-UI fragment cannot declare ArkUI content'
-        if (word[0].isupper() and w[i + 1] == '(' and w[i - 1] not in ('.', 'new')
-                and word not in ('Number', 'String', 'Boolean') and not native.in_type_position(w, i)):
-            yield f'{path}: non-UI fragment cannot mount {word}'
-
-
 def extracted_edges(path, source, *, landed=False):
     """Keep the original builder as the accounting unit even if its body became build()."""
     fragment = path.removesuffix('.ets')
     scopes = []
     for a, b, scope in builder_regions(path, source):
-        if not landed and fragment in FRAGMENTS:
+        if not landed and fragment in INDEX_FRAGMENTS:
             owner, _, method = scope.rpartition('.')
-            scope = FRAGMENTS[fragment].get(owner or Path(path).stem, method) if method == 'build' else method
+            scope = INDEX_FRAGMENTS[fragment].get(owner or Path(path).stem, method) if method == 'build' else method
         scopes.append((a, b, scope))
     providers = mount_bindings(path, source)
     # Include free helpers and local structs: moving a new menu outside build()
@@ -482,8 +661,8 @@ def extracted_edges(path, source, *, landed=False):
         end = b
 
 
-def check_fragments(files, before):
-    paths = [p + '.ets' for p in FRAGMENTS if p + '.ets' in files]
+def check_index_fragments(files, before):
+    paths = [p + '.ets' for p in INDEX_FRAGMENTS if p + '.ets' in files]
     if not paths:
         return
     old_index, index = (native.Source(tree.get(INDEX, ''), 'ets') for tree in (before, files))
@@ -507,13 +686,11 @@ def check_fragments(files, before):
             runtime = inherited_runtime + inputs
         if fragment in MODELS:
             yield from model_ui(path, source)
-        else:
-            yield from fragment_slots(path, source)
         yield from indirect_mounts(path, source)
         exported = {source.words[i + 2] for i, w in enumerate(source.words[:-2])
                     if w == 'export' and source.words[i + 1] == 'struct'}
-        if exported != FRAGMENTS[fragment].keys():
-            yield f'{path}: unexpected or missing exported fragments: {sorted(exported ^ FRAGMENTS[fragment].keys())}'
+        if exported != INDEX_FRAGMENTS[fragment].keys():
+            yield f'{path}: unexpected or missing exported fragments: {sorted(exported ^ INDEX_FRAGMENTS[fragment].keys())}'
         for target, names, form in fragment_dependencies(path, source):
             if form not in ('import', 'type') or not names or 'default' in names.values():
                 yield f'{path}: only explicit named imports are allowed from {target}'
@@ -537,12 +714,9 @@ def check_fragments(files, before):
                 yield f'{path}: new {" ".join(edge)} outside the original owner'
         # The page owns interactive controls. Inspect even unregistered helpers
         # and controls nested inside another control's closure.
-        for _, kind, name, _ in native.page_actions(source, set(), strict=True):
-            yield f'{path}: fragment cannot publish {kind} {name}'
-        for kind, name in native.display_edges(source):
-            yield f'{path}: fragment cannot publish display edge {kind} {name}'
+        yield from fragment_controls(path, source)
         for i, word in enumerate(source.words[:-1]):
-            if word in FRAGMENTS[fragment] and source.words[i - 1] != 'struct':
+            if word in INDEX_FRAGMENTS[fragment] and source.words[i - 1] != 'struct':
                 yield f'{path}: only Index can mount {word}'
             if (word.startswith('on') and source.words[i + 1] == '(' and source.words[i - 1] == '.'
                     and source.words[i - 2] != 'this'):
@@ -552,37 +726,51 @@ def check_fragments(files, before):
 def check(files, before):
     if INDEX in before and INDEX not in files:
         yield f'{INDEX}: missing fragment owner'
-    yield from check_fragments(files, before)
-    split = TRANSCRIPT in files and TRANSCRIPT not in before
-    baselines = {}
-    if split:
-        if CONVERSATION not in before:
-            yield f'{TRANSCRIPT}: missing original Conversation for split comparison'
-        old = native.Source(before.get(CONVERSATION, ''), 'ets')
-        baselines = split_baselines(old)
-    if TRANSCRIPT in files and CONVERSATION not in files:
-        yield f'{TRANSCRIPT}: missing Conversation host'
-    if TRANSCRIPT in before and TRANSCRIPT not in files:
-        yield f'{TRANSCRIPT}: missing governed fragment'
+    yield from check_index_fragments(files, before)
+    splitting = set()
+    for target in CONVERSATION_FRAGMENTS:
+        path = target + '.ets'
+        if path in files:
+            if CONVERSATION not in files:
+                yield f'{path}: missing Conversation host'
+            if path not in before:
+                splitting.add(target)
+                if CONVERSATION not in before:
+                    yield f'{path}: missing original Conversation for split comparison'
+        elif path in before:
+            yield f'{path}: missing governed fragment'
+    baselines = split_baselines(native.Source(before.get(CONVERSATION, ''), 'ets'), splitting) if splitting else {}
     for path, text in files.items():
         source = native.Source(text, path.rsplit('.', 1)[1])
         yield from violations(path, source, path.startswith('components/') and path not in before)
         if path == INDEX:
-            yield from fragment_wiring(source, files)
-        if path == TRANSCRIPT:
-            yield from transcript_controls(source)
+            yield from index_wiring(source, files)
+        if path in CONVERSATION_FILES:
+            yield from component_aliases(path, source)
+        if path.removesuffix('.ets') in SLOT_CALLS:
+            yield from slot_violations(path, source)
+        if path == MESSAGES:
+            yield from message_model_imports(path, source)
+            yield from model_ui(path, source)
+        if path == MESSAGES or path.removesuffix('.ets') in CONVERSATION_FRAGMENTS:
+            yield from fragment_controls(path, source)
         if path.removesuffix('.ets') not in TRACKED:
             continue
         current = Counter(mounts(path, source))
         if path == CONVERSATION:
-            wiring = Counter({key: count for key, count in current.items() if key[1] == FRAGMENT})
-            if wiring != (WIRING if TRANSCRIPT in files else Counter()):
-                yield f'{path}: expected one direct ConversationTranscriptList import and one mount in readingPane with its fragment'
-            if TRANSCRIPT in files:
-                for start, end, scope in builder_regions(path, source):
-                    if scope == 'readingPane':
-                        for _, kind, name, _ in native.actions(ETS + path, source, start, end, scope, strict=True):
-                            yield f'{path}: readingPane wires the fragment, not a shell action {kind} {name}'
+            for target, exports in CONVERSATION_FRAGMENTS.items():
+                actual = Counter({key: count for key, count in current.items() if key[1] == target})
+                present = target + '.ets' in files
+                if actual != (Counter(conversation_wiring(target)) if present else Counter()):
+                    scopes = ', '.join(exports.values())
+                    yield f'{path}: expected one direct {Path(target).name} import and one mount in {scopes} with its fragment'
+            # Only these new adapter builders are action-free. Existing registered
+            # messageBody and readingContent retain their native action inventories.
+            adapters = {'readingPane': TRANSCRIPT, 'messageRow': ROW, 'readingLatestSlot': STREAM}
+            for start, end, scope in builder_regions(path, source):
+                if scope in adapters and adapters[scope] + '.ets' in files:
+                    for _, kind, name, _ in native.actions(ETS + path, source, start, end, scope, strict=True):
+                        yield f'{path}: {scope} wires the fragment, not a shell action {kind} {name}'
         if path not in baselines and text == before.get(path):
             continue
         if path in baselines:
@@ -603,7 +791,7 @@ def check(files, before):
             yield f'{path}: new {target}.{name} in {scope}. Supply shell entries through Core.'
         full = ETS + path
         yield from native.compare({full: before.get(path, '')}, {full: text}, CATALOG,
-                                  moved=(full,) if split and path == CONVERSATION else ())
+                                  moved=(full,) if splitting and path == CONVERSATION else ())
 
 
 def comparison_base(repo, base):
@@ -623,7 +811,7 @@ def main():
     args = parser.parse_args()
     repo = Repository(ROOT)
     base = comparison_base(repo, args.base)
-    parent = repo.blobs(base, [ETS + name + '.ets' for name in TRACKED | FRAGMENTS.keys()])
+    parent = repo.blobs(base, [ETS + name + '.ets' for name in GOVERNED])
     before = {path.removeprefix(ETS): data.decode() for path, data in parent.items()}
     # Existing ordinary components may still import the named SHARED helpers.
     for path in repo.tree_entries(base, ETS + 'components/'):

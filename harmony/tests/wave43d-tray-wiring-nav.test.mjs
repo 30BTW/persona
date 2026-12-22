@@ -530,15 +530,17 @@ test('Wave43D Area 4: BotMux timestamp wiring + remaining 5.8 TimeRule call site
   const convSrc = readEts('components/Conversation.ets');
   const convLines = convSrc.split('\n').length;
   assert.ok(convLines < 7050, `Conversation.ets line count ${convLines} must stay < 7050`);
-  const botmuxCalls = convSrc.match(/BotmuxMessagesView\(\{[\s\S]*?\}\)/g) || [];
-  assert.equal(botmuxCalls.length, 2, 'Expected exactly 2 BotmuxMessagesView callsites in Conversation.ets');
+  const rowSrc = readEts('components/ConversationMessageRow.ets');
+  assert.doesNotMatch(convSrc, /BotmuxMessagesView\(/);
+  const botmuxCalls = rowSrc.match(/BotmuxMessagesView\(\{[\s\S]*?\}\)/g) || [];
+  assert.equal(botmuxCalls.length, 2, 'Expected exactly 2 BotmuxMessagesView callsites in ConversationMessageRow.ets');
   for (const call of botmuxCalls) {
     assert.match(call, /\bat:/);
     assert.match(call, /\blocale:/);
   }
   const convWorkSrc = readEts('components/ConversationWork.ets');
   assert.equal(convWorkSrc.includes("id('chat.provider.retry')"), true);
-  assert.equal(convSrc.includes("id('chat.provider.retry')"), false);
+  assert.equal((convSrc + rowSrc).includes("id('chat.provider.retry')"), false);
 
   const ownedTimeFiles = [
     'components/AssistantBriefCard.ets',
@@ -568,6 +570,9 @@ test('Wave43D Area 4: BotMux timestamp wiring + remaining 5.8 TimeRule call site
     'models/ClientModel.ets',
     'models/SessionArchive.ets',
     'components/Conversation.ets',
+    'components/ConversationMessageRow.ets',
+    'components/ConversationStreamOverlay.ets',
+    'models/ConversationMessages.ets',
     'pages/Index.ets',
     'models/TodoWorkspace.ets',
     'components/TodoWorkspacePage.ets',

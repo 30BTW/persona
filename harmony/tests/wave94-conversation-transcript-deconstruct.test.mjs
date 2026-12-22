@@ -55,8 +55,8 @@ test('both process header paths pass the live Repeat item through to the owning 
   assert.equal(list.match(/this\.processHeader\(entry\)/g)?.length, 2);
   assert.match(host, /processHeader: this\.processHeader\b/);
   const header = host.match(/@LocalBuilder processHeader\(entry: RepeatItem<ConversationLine>\) \{[\s\S]*?\n  \}/)[0];
-  assert.match(header, /this\.processLabel\(entry\.item\.processReply!\)/);
-  assert.match(header, /this\.toggleProcess\(entry\.item\.processReply!\)/);
+  assert.match(header, /this\.messages\.processLabel\(entry\.item\.processReply!\)/);
+  assert.match(header, /this\.messages\.toggleProcess\(entry\.item\.processReply!\)/);
   assert.match(header, /'chat\.turn\.process\.' \+ entry\.item\.processReply!\.itemId/);
 });
 
@@ -71,7 +71,7 @@ const queueSend = read('components/ConversationControllers.ets').match(/async fu
 const sendMethods = ['sendCurrent', 'sendAnchor', 'sendDraft', 'sendQueuedNow'].map(name =>
   host.match(new RegExp(`^  private (?:async )?${name}\\(.*?(?=\\n  private )`, 'ms'))[0]);
 const Composer = new Function(stripTypeScriptTypes(`${queueSend}\nclass Composer {\n${sendMethods.join('\n')}\n}`) + '\nreturn Composer;')();
-const latestVisible = new Function('return ' + host.match(/if \((this\.jumpAvailable \|\| this\.unseenLatest .*?)\) \{/)[1]);
+const latestVisible = new Function('return ' + host.match(/if \((this\.reading\.jumpAvailable \|\| this\.reading\.unseenLatest .*?)\) \{/)[1]);
 
 function fixture(kind = 'session', diameter = 54) {
   const frames = [], scrolls = [];
@@ -98,7 +98,7 @@ function fixture(kind = 'session', diameter = 54) {
     reading, model, active: true, mounted: true, admission: () => true, attachments: { attachments: [] },
     tryHandleSlashSubmit: () => false, queueSendNowKey: () => 'chat'
   });
-  return { reading, composer, model, scrolls, visible: () => latestVisible.call(reading),
+  return { reading, composer, model, scrolls, visible: () => latestVisible.call({ reading, lines }),
     flush() { for (const frame of frames.splice(0)) frame.onFrame(0); },
     resize(height) {
       atNativeEnd = false;
