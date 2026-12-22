@@ -543,9 +543,9 @@ var movedClusters = []struct {
 		"expandDreamStylePeopleSiblingsStrict", "verifyDreamStyleProposalRecord", "listMemoryDreamProposals",
 		"approveMemoryDreamProposal", "rejectMemoryDreamProposal", "dreamStyleCheckpointKey", "dreamStyleMaxEntities"}},
 	// The memory merge report (#7891, #9440): the loop that asks the assistant's computer for its memory-merge runs,
-	// writes memory-merge.md and pushes once. memorymerge_wire.go (the Host, the push with its card source and the
-	// forwarder service_run.go calls) matches no prefix. The names are the set's own top-level ones (the check skips
-	// methods), which the component keeps unexported under the same names, so the root may not declare them again.
+	// writes memory-merge.md and pushes once. kernel/assembly supplies the Host and registers the loop through the
+	// kernel; no root wire file or Service.Run line names it. The names are the set's own top-level ones (the check
+	// skips methods), which the component keeps unexported under the same names, so the root may not declare them again.
 	{"assistant", "assistant/memorymerge", []string{"memory_merge"}, []string{
 		"memoryMergeKey", "memoryMergeReportName", "memoryMergeEvery", "memoryMergeProgress", "memoryMergeConflict",
 		"memoryMergeRun", "memoryMergeReport", "memoryMergeFence"}},
@@ -599,9 +599,9 @@ var movedClusters = []struct {
 	// development build and stages its manager program, a leaf package with no Host; main.go calls devupdate.Follow.
 	{"assistant", "assistant/devupdate", []string{"development_update"}, nil},
 	// The entity graph (#7891): the peer resources and links with the parent links' cycle check, the routes under
-	// /api/v1/entities/ and the links a session start asks for. entitylinks_wire.go (the accessor whose routes
-	// service.go binds, the Host, with the session lists' rule for hiding a session, and the forwarders bus.go calls)
-	// matches no prefix; the root's integration tests keep their file's name.
+	// /api/v1/entities/ and the links a session start asks for. kernel/assembly supplies the Host, registers the
+	// routes and the entities.session_links bus method, and keeps the session lists' hiding rule behind a narrow root
+	// function; the root's integration tests keep their file's name.
 	{"assistant", "assistant/entitylinks", []string{"entity_links"}, nil},
 	// The Task Workspace board's projection (#7891; step 2 of the move plan on #19908): the status groups with goal
 	// folding, the direction groups, the sidebar tree and counts, the project groups and a to-do's effective direction.
@@ -668,8 +668,8 @@ var movedClusters = []struct {
 		"todoCategoryQueueLimit", "todoCategoryStoreWait", "todoCategoryTimeout", "errTodoCategoriesStale",
 		"errTodoCategoriesUnavailable", "errTodoCategoryRuleGone", "errTodoCategoryUnknown"}},
 	// manager.json's reader (#7891): the sections of the manager's manager.json that the hub's hello used to carry,
-	// read, checked and laid over the hello, with the project review's section. managerjson_wire.go (the root's names
-	// that main.go, service.go, bus.go and the root's tests read it by) matches no prefix; the root's tests that go
+	// read, checked and laid over the hello, with the project review's section. main.go, service.go, bus.go, the other
+	// callers and the root's tests call ownconfig.Read and ReadCommandGatePolicy directly; the root's tests that go
 	// through BusHub or the Service keep ownconfig_test.go.
 	{"assistant", "assistant/ownconfig", []string{"ownconfig"}, nil},
 	// The transcription for extensions (#7891, #8485): an extension's own audio on the chosen contribution's replay,
@@ -783,10 +783,10 @@ var movedClusters = []struct {
 			"agentsHideAgentIntroducedUnreadKey", "agentsDisplay", "readAgentsListView", "hideAgentIntroSharedTTL",
 			"hubDeletedEqual"}},
 	// The question rail's read marks (#7891, #13021): GET and POST /api/v1/sessions/{mid}/{sid}/question-reads, a
-	// component on platform.Base. The root keeps the file's name, question_reads.go, for its side (the question cancel's
-	// error, the accessor, the Host adapter and the routes' forwarder), so the row has no prefix. It lists the set's own
-	// top-level names that left, which the package keeps unexported; the rest were Service methods, which the check
-	// does not read.
+	// component on platform.Base. kernel/assembly supplies the Host and registers the routes; the question cancel's
+	// root callers use cardanswer.ErrInvalidQuestionCancel directly. The row has no prefix because the root's test file
+	// keeps its name. It lists the set's own top-level names that left, which the package keeps unexported; the rest
+	// were Service methods, which the check does not read.
 	{"assistant", "assistant/questionreads", nil, []string{"questionReadsPerPost", "questionReadMaxLen",
 		"questionReadStore", "errNoQuestionReads", "validQuestionReads"}},
 	// The missing reply recovery (#7891): an Assistant conversation whose turn settled with no written answer is asked

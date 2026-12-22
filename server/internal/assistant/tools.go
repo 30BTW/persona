@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/askvalidation"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/assistant/checkpointfork"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
@@ -2394,7 +2395,7 @@ func (s *Service) Action(ctx context.Context, a Action) (ActionResult, error) {
 		return ActionResult{}, errGone(a.InteractionID)
 	}
 	if r.Cancel && (q.ix.Kind != proto.IxQuestion || !q.ix.CanCancel || !r.IsQuestionCancel()) {
-		return ActionResult{}, errInvalidQuestionCancel
+		return ActionResult{}, cardanswer.ErrInvalidQuestionCancel
 	}
 	if !editedAnswerAllowed(q.ix, r) {
 		return ActionResult{}, errInvalidEditedAnswer

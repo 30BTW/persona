@@ -59,6 +59,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/phonetools"
@@ -682,7 +683,7 @@ func New(o Options) *Service {
 	} else if b, ok := o.Hub.(*BusHub); ok && b.speakerTurnsImport {
 		s.speakerTurnsImport.Store(true)
 	} else if o.RepositoryConfig != "" {
-		if own, err := readOwnConfig(o.RepositoryConfig); err == nil && own.KB != nil && own.KB.SpeakerTurnsImport {
+		if own, err := ownconfig.Read(o.RepositoryConfig, maxSupervisionBatchMinutes); err == nil && own.KB != nil && own.KB.SpeakerTurnsImport {
 			s.speakerTurnsImport.Store(true)
 		}
 	}
@@ -722,12 +723,10 @@ func New(o Options) *Service {
 	s.models().LastGoodRoutes()  // execution_lastgood.go
 	s.models().ExecutionRoutes() // execution_routes.go
 	s.executionPoolRoutes()      // execpool_layer.go
-	s.entityLinks().Routes()     // entitylinks/entity_links.go
 	s.agentArchiveRoutes()
 	s.spaceCloseRoutes()
 	s.idleArchiveRoutes()
 	s.agentNaming().Routes()
-	s.questionReadRoutes() // question_reads.go
 	s.alwaysRoutes()
 	s.infoAccessRoutes()
 	s.trackRoutes()
@@ -785,9 +784,15 @@ func New(o Options) *Service {
 	}
 	s.schedule().ScheduleRoutes()
 	s.schedule().ScheduleGrantRoutes()
-	reg := s.newRegistry()          // the typed seam the modules register through (seam_ports.go)
-	defer reg.Seal()                // New returns it sealed: registering later is a defect
-	assembly.Register(reg, s.store) // the core components, before optional modules load (kernel/assembly)
+	reg := s.newRegistry() // the typed seam the modules register through (seam_ports.go)
+	defer reg.Seal()       // New returns it sealed: registering later is a defect
+	assembly.Register(reg, s.store, s,
+		func(id string) (string, bool) { m, ok := s.fleetMachine(id); return m.ID, ok },
+		s.extensionReaderRequest,
+		s.entityHidesSession,
+		todoWriter,
+		func(ctx context.Context) (string, string) { cfg := s.settings(ctx); return cfg.MachineID, cfg.Main },
+		s.spaceCwd)
 	// saved's legacy untyped ports, until #15222 types them; a new module takes typed ports through its NewModule.
 	reg.Register(saved.NewModule(func() any { return s.store() }, s.event))
 	reg.Register(s.externalSources().SourceRoutes())

@@ -80,7 +80,7 @@ const (
 	cardScheduleLimitRetry = "schedule_limit_retry"              // schedule_limit_retry.go
 	cardStaleTodoOwner     = "stale_todo_owner"                  // stale_todo_owner.go: the configurable stale-to-do owner escalation (#25944)
 	cardOwnerAccepted      = "owner_accepted"                    // supervise_review.go pushOwnerAccepted: work the owner asked for is accepted (#27015)
-	cardMemoryMerge        = "memory_merge"                      // memorymerge_wire.go TellMerged (memorymerge/memory_merge.go)
+	cardMemoryMerge        = platform.CardSourceMemoryMerge      // kernel/assembly memoryMergeHost.TellMerged (memorymerge/memory_merge.go)
 	cardCaptureSorted      = "capture_sorted"                    // capture_sort.go
 	cardKBHistory          = "kb_history"                        // kbhistory_service.go
 	cardKBOutage           = "kb_outage"                         // knowledge_wire.go: a prolonged knowledge base outage

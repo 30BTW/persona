@@ -470,14 +470,14 @@ func TestPhoneNotifyMainChatGateWhenPushGradingOn(t *testing.T) {
 	}
 }
 
-// Suppressed non-Asked category-0 pushes (e.g. housekeeping memory_merge via memorymerge_wire.go) also land in assistant.notifications with held=true and their decision-gate held_reason.
+// Suppressed non-Asked category-0 pushes (e.g. housekeeping memory_merge from its kernel-assembled loop) also land in assistant.notifications with held=true and their decision-gate held_reason.
 func TestSuppressedCategoryZeroPushRecordedInNotificationsLog(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeHub().withMachine()
 	zero := 0
 	f.notifyResult = NotifyResult{OK: true, Held: true, Reason: assistantwire.PushHeldDecisionGate, Devices: &zero}
 	s := newTestService(t, f)
-	memoryMergeHost{s, s}.TellMerged(ctx, Notification{Subtitle: "Persona", DeviceID: "mac", SessionID: "main-conv", Title: "Memory merged", Body: "Merged 2 entries.", Level: assistantwire.LevelP1})
+	s.push(withCard(ctx, cardMemoryMerge), Notification{Subtitle: "Persona", DeviceID: "mac", SessionID: "main-conv", Title: "Memory merged", Body: "Merged 2 entries.", Level: assistantwire.LevelP1})
 	items := getTestNotifications(t, s)
 	if len(items) != 1 || !items[0].Held || items[0].HeldReason != assistantwire.PushHeldDecisionGate || items[0].Source != cardMemoryMerge {
 		t.Fatalf("suppressed housekeeping notification = %+v, want Held=true HeldReason=%q Source=%q", items, assistantwire.PushHeldDecisionGate, cardMemoryMerge)
