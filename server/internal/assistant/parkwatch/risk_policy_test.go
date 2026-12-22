@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_fleet
-
-package assistant
+package parkwatch
 
 import (
 	"os"
@@ -8,22 +6,21 @@ import (
 	"testing"
 )
 
-func TestParkWatchPrivatePolicyReadAndRevocation(t *testing.T) {
+func TestFileRiskReadsAndRevokesPrivatePolicy(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "manager.json")
-	s := withKnowledge(&Service{repositoryConfig: file})
-	w := parkWatch{Command: "custom-cli jobs get 42", Risk: "low"}
+	command := "custom-cli jobs get 42"
 	if err := os.WriteFile(file, []byte(`{"park_watch":{"read_only_commands":[["custom-cli","jobs","get","42"]]}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s.parkWatchApprovedRisk(&w)
-	if w.Risk != "low" {
+	risk, _ := FileRisk(command, file)
+	if risk != "low" {
 		t.Fatal("private entry not read")
 	}
 	if err := os.WriteFile(file, []byte(`{}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s.parkWatchApprovedRisk(&w)
-	if w.Risk != "high" {
+	risk, _ = FileRisk(command, file)
+	if risk != "high" {
 		t.Fatal("removed policy did not revoke automatic grant")
 	}
 }

@@ -413,7 +413,7 @@
 5. **Exit bar**: Task-review and escalated cards retain every labeled destination, pass compatibility and remove-implementation regression checks, and receive native plus deployed visual acceptance.
 6. **Evidence**:
    - Issues: [#22595](https://github.com/nwverse/persona/issues/22595), [#24259](https://github.com/nwverse/persona/issues/24259)
-   - Paths: `schema/wire/card-links.schema.json`, `server/internal/assistant/card_links.go`, `web/src/views/assistant/EvidenceLink.tsx`, `apple/Persona/Views/Interactions/DelegateViews.swift`, `harmony/entry/src/main/ets/core/CardLinks.ts`, `harmony/entry/src/main/ets/components/CardLinksView.ets`
+   - Paths: `schema/wire/card-links.schema.json`, `server/internal/assistant/cardreport/view.go`, `web/src/views/assistant/EvidenceLink.tsx`, `apple/Persona/Views/Interactions/DelegateViews.swift`, `harmony/entry/src/main/ets/core/CardLinks.ts`, `harmony/entry/src/main/ets/components/CardLinksView.ets`
 
 ### settings-v2
 

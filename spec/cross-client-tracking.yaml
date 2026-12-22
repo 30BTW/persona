@@ -636,7 +636,7 @@ items:
       issues: [22595, 24259]
       paths:
         - schema/wire/card-links.schema.json
-        - server/internal/assistant/card_links.go
+        - server/internal/assistant/cardreport/view.go
         - web/src/views/assistant/EvidenceLink.tsx
         - apple/Persona/Views/Interactions/DelegateViews.swift
         - harmony/entry/src/main/ets/core/CardLinks.ts
