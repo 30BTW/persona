@@ -8532,7 +8532,7 @@ adds an Android reader adds it to the schema's `x-out` (dropping it from `x-guar
 | Method | Path | Answer |
 | --- | --- | --- |
 | GET | `/api/v1/meetings/upcoming?days=&from=` | 200 `MeetingsUpcoming {providers, events, until}` |
-| POST | `/api/v1/meetings/calendar-grant` | `MeetingCalendarGrantRequest {provider}` → 200 `MeetingCalendarGrant {link}` |
+| POST | `/api/v1/meetings/calendar-grant` | `MeetingCalendarGrantRequest {provider, redirect_uri?}` → 200 `MeetingCalendarGrant {link}` |
 | POST | `/api/v1/meetings/join` | `MeetingJoinRequest {provider?, event_id?, input?, passcode?}` → 200 `MeetingJoin` |
 | GET | `/api/v1/meetings/joins/{id}` | 200 `MeetingJoin` |
 | DELETE | `/api/v1/meetings/joins/{id}` | 200 `MeetingJoin`: where the join is then (`cancelled`, or `joined` when the meeting began first) |
@@ -8829,7 +8829,7 @@ never maps a Feishu code or a reason to an affordance itself.
 | POST | `/api/v1/meetings/lark/join` | `LarkMeetingJoinRequest {meeting_no, password?, event_id?}` → 200 `LarkMeetingJoin {recording_id?, state, reason?, message?, give_up_at?, retryable?, action?}` |
 | GET | `/api/v1/meetings/lark/join/{id}` | 200 `LarkMeetingJoin`: where the join `id` (a `recording_id` a join answered) is now |
 | GET | `/api/v1/meetings/lark/upcoming` | 200 `LarkUpcomingMeetings {calendar, events, grant_pending?, grant_link?}` |
-| POST | `/api/v1/meetings/lark/calendar-grant` | 200 `LarkCalendarGrant {link}` |
+| POST | `/api/v1/meetings/lark/calendar-grant` | `LarkCalendarGrantRequest {redirect_uri?}` (optional) → 200 `LarkCalendarGrant {link}` |
 
 **Refusals.** Every refusal is `LarkMeetingJoinError {error, code}`: `error` is the reason in the owner's words, `code`
 one of a closed set (an unknown code reads as a failed request):
@@ -8840,10 +8840,10 @@ one of a closed set (an unknown code reads as a failed request):
   meetings off, a member's hub).
 - `invalid_meeting_no` (400, join): `meeting_no` is not a meeting number or link, the password is longer than 64
   characters (its own words), or the body is not JSON.
+- `invalid_request` (400, calendar-grant): the request body is not valid JSON or `redirect_uri` is not a valid `/lark-oauth` URL.
 - `join_not_found` (404, status): the hub does not follow that join (below).
 - `lark_calendar_failed` (502, upcoming): Feishu's calendar could not be read; the number field still works.
-- `lark_calendar_grant_unavailable` (503, calendar-grant): the one-tap authorization is not offered here (the app's
-  tokens come from an extension, or the user authorization is not offered); the client says to type the number.
+- `lark_calendar_grant_unavailable` (503, calendar-grant): neither the one-tap device flow nor browser OAuth is offered here (for example, tokens come from an extension and `public_url` is unset, or user authorization is unavailable); the client says to type the number.
 
 A client hides the Feishu meeting option on `forbidden` and `lark_meeting_join_off`, and when hello lacks the feature.
 Every `message` and `error` is in the language of the request's `Accept-Language` ([i18n.md](i18n.md)).
@@ -8990,10 +8990,12 @@ in the next 12 hours, those going on first, then by start, at most 5. `calendar`
 `private: true` marks an event private in the owner's calendar. Its title may be shown on the owner's own screens in
 the app, but never in a notification, a lock-screen or widget surface, a Live Activity or anything shared with others.
 
-`calendar-grant` starts, or joins, the owner's one-tap device authorization of `calendar:calendar:readonly` on the
-bot's app, and answers its page. Send it only when the owner taps Allow and `upcoming` says `needs_grant` without
-`grant_pending`. The client opens the link from the owner's tap: a page opened after an await is blocked by Safari and
-iOS, so render it as a link or button.
+`calendar-grant` starts, or joins, the owner's authorization of `calendar:calendar:readonly` on the bot's app (one-tap
+device flow when the hub holds the app secret, or browser OAuth completing at `/lark-oauth` when tokens come from an
+extension), and answers its page. `redirect_uri` is optional on the request (used for browser OAuth; when omitted, the
+hub derives `public_url + /lark-oauth`). Send it only when the owner taps Allow and `upcoming` says `needs_grant`
+without `grant_pending`. The client opens the link from the owner's tap: a page opened after an await is blocked by
+Safari and iOS, so render it as a link or button.
 
 The calendar is read with the owner's user access token for the bot's app (`POST
 /open-apis/calendar/v4/calendars/primary`, then `GET …/calendars/{id}/events/instance_view`, repeating events
