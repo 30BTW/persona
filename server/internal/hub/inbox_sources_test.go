@@ -8,15 +8,17 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/hub/inboxdelta"
 )
 
 func TestInboxSourceOptionsMergeKeepsDistinctConnectorLabels(t *testing.T) {
 	w := httptest.NewRecorder()
-	writeInboxSourceOptions(w, []listAnswer{
+	sourceOK, sourceBodies := sourceAnswerBodies([]listAnswer{
 		{status: http.StatusNotFound, body: []byte(`{"error":"older manager"}`)},
 		{status: http.StatusOK, body: []byte(`{"source_options":[{"source":"assistant","source_label":"Reports"}]}`)},
 		{status: http.StatusOK, body: []byte(`{"source_options":[{"source":"github","source_label":"Reports"},{"source":"assistant","source_label":"Reports"}]}`)},
 	})
+	inboxdelta.WriteSourceOptions(w, sourceOK, sourceBodies, func() {})
 	var result assistantwire.InboxSourceOptions
 	want := []assistantwire.InboxSourceChoice{{Source: "assistant", SourceLabel: "Reports"}, {Source: "github", SourceLabel: "Reports"}}
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil || !slices.Equal(result.SourceOptions, want) {

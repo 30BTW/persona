@@ -1,4 +1,4 @@
-package hub
+package update
 
 import (
 	"context"
@@ -13,7 +13,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/update"
 )
 
 const (
@@ -23,25 +22,25 @@ const (
 	changelogRetryKeys      = 64
 )
 
-type changelogSummaryCache struct {
+type ChangelogSummaryCache struct {
 	mu      sync.Mutex
 	running map[string]bool
 	retry   map[string]time.Time
 }
 
-func changelogSummaryPath(dir, since, head string, lang i18n.Lang) string {
+func ChangelogSummaryPath(dir, since, head string, lang i18n.Lang) string {
 	key := sha256.Sum256([]byte(strings.Join([]string{"1", since, head, string(lang)}, "\x00")))
 	return filepath.Join(dir, "cache", "changelog", hex.EncodeToString(key[:])+".json")
 }
 
 // lookup never waits for a model. The running entry reserves the cache key until the atomic write completes.
-func (c *changelogSummaryCache) lookup(path string, changes int, start bool, ctx context.Context,
+func (c *ChangelogSummaryCache) Lookup(path string, changes int, start bool, ctx context.Context,
 	summarize func(context.Context) (assistantwire.ChangelogSummaryDraft, error)) (assistantwire.ChangelogSummaryDraft, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var draft assistantwire.ChangelogSummaryDraft
 	if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() && st.Size() <= 64<<10 {
-		if _, err := update.Load(path, &draft); err == nil && validChangelogDraft(draft, changes) {
+		if _, err := Load(path, &draft); err == nil && validChangelogDraft(draft, changes) {
 			return draft, false
 		}
 	}
@@ -59,11 +58,11 @@ func (c *changelogSummaryCache) lookup(path string, changes int, start bool, ctx
 	return assistantwire.ChangelogSummaryDraft{}, true
 }
 
-func (c *changelogSummaryCache) generate(ctx context.Context, path string, changes int, summarize func(context.Context) (assistantwire.ChangelogSummaryDraft, error)) {
+func (c *ChangelogSummaryCache) generate(ctx context.Context, path string, changes int, summarize func(context.Context) (assistantwire.ChangelogSummaryDraft, error)) {
 	ctx, cancel := context.WithTimeout(ctx, changelogSummaryTimeout)
 	defer cancel()
 	draft, err := summarize(ctx)
-	saved := err == nil && ctx.Err() == nil && validChangelogDraft(draft, changes) && update.Save(path, draft) == nil
+	saved := err == nil && ctx.Err() == nil && validChangelogDraft(draft, changes) && Save(path, draft) == nil
 
 	c.mu.Lock()
 	defer c.mu.Unlock()

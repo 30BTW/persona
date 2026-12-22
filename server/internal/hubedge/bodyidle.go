@@ -1,4 +1,4 @@
-package hub
+package hubedge
 
 import (
 	"errors"
@@ -13,29 +13,29 @@ import (
 // net/http's discard of what the handler left unread, and the connection forever, before any auth: even a 401 was
 // never sent.
 //
-// bodyIdle is how long a read of a request body may wait for the client. bodyDrain bounds that discard, which HTTP/1
+// BodyIdle is how long a read of a request body may wait for the client. BodyDrain bounds that discard, which HTTP/1
 // runs (up to 256 KB) right before the response's head goes out and again after the handler. Variables for the tests.
 var (
-	bodyIdle  = 2 * time.Minute
-	bodyDrain = 5 * time.Second
+	BodyIdle  = 2 * time.Minute
+	BodyDrain = 5 * time.Second
 )
 
-// idleBodies bounds the waits for a request body, not the request: the read deadline runs only while a read waits
+// IdleBodies bounds the waits for a request body, not the request: the read deadline runs only while a read waits
 // for the client, so an upload that keeps moving however slowly, and a handler that pauses between reads (a node
 // stream's window, long work after reading its JSON), are never cut. Upgrades and CONNECT tunnels are streams, not
 // bodies. It is the outermost layer of both servers (serveHTTP).
-func idleBodies(next http.Handler) http.Handler {
+func IdleBodies(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 || r.Method == http.MethodConnect ||
 			r.Header.Get("Upgrade") != "" {
 			next.ServeHTTP(w, r)
 			return
 		}
-		b := &idleBody{ReadCloser: r.Body, rc: http.NewResponseController(w), idle: bodyIdle}
+		b := &idleBody{ReadCloser: r.Body, rc: http.NewResponseController(w), idle: BodyIdle}
 		r.Body = b
 		defer b.handlerDone()
 		if r.ProtoMajor == 1 { // HTTP/2 discards nothing: it resets the stream instead
-			b.drain = bodyDrain
+			b.drain = BodyDrain
 			w = &idleWriter{ResponseWriter: w, body: b}
 		}
 		next.ServeHTTP(w, r)
@@ -99,7 +99,7 @@ func (b *idleBody) settle(over, clear bool) {
 	b.over = b.over || over
 }
 
-// handlerDone: what the handler left unread is discarded before the connection's next request, under bodyDrain
+// handlerDone: what the handler left unread is discarded before the connection's next request, under BodyDrain
 // unless a write since the last read set it already.
 func (b *idleBody) handlerDone() {
 	b.mu.Lock()
