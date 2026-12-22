@@ -2231,12 +2231,12 @@
   },
   "voice": {
     "en": {
-      "name": "Real-time Voice",
-      "description": "Have real-time voice conversations with Persona in the app through a GPT-Live-compatible realtime service. Enter the service URL and key in settings to enable it."
+      "name": "Realtime voice",
+      "description": "Talk with Persona by voice in the app through a realtime service compatible with the GPT-Live protocol. Enter the service address and key, then turn the extension on; upstreams configured in manager.json keep working."
     },
     "ja": {
       "name": "リアルタイム音声",
-      "description": "GPT-Live 互換のリアルタイムサービスを通じて、アプリ内で Persona とリアルタイム音声会話ができます。設定でサービスアドレスと Key を入力して有効化します。"
+      "description": "アプリで Persona とリアルタイム音声で会話できます。音声は GPT-Live 互換のリアルタイムサービスから届きます。サービスのアドレスとキーを入力して拡張機能をオンにすると、manager.json に書いた上流もそのまま使えます。"
     }
   },
   "cloud-hosts": {
