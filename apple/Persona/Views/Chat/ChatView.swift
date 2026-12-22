@@ -8057,7 +8057,8 @@ struct Composer: View, Equatable {
     }
 
     private var allowsSend: Bool {
-        guard let session = model.session(key), session.canSend, offlineManager == nil else { return false }
+        guard let session = model.session(key), session.canSend, offlineManager == nil,
+              !session.isHealth || model.link(key.group)?.loadsHealth == true else { return false }
         return model.offlineAgent(session)?.canHold != false
     }
     /// The manager whose conversation this is, while a hub with several has it offline: nothing goes to it until it is
