@@ -146,6 +146,34 @@ test('picking the running model or cancel_queued_model drops the pending one', a
   assert.deepEqual(s.modelCalls(), ['gemini-base'], 'a dropped pick never applies')
 })
 
+test('a pick of the running model during a reply still applies the permission mode sent with it', async (t) => {
+  const s = await setup(t, { promptPlan: [held('release-1')] })
+  await s.node.peer.call('session.modes', { session_id: SESSION, model: 'gemini-base' })
+  await s.replying('release-1')
+  assert.equal((await s.node.peer.call('session.modes', { session_id: SESSION, model: 'gemini-a' })).queued, true)
+  const reply = await s.node.peer.call('session.modes', { session_id: SESSION, model: 'gemini-base', permission_mode: 'plan' })
+  assert.equal(reply.cancelled, true)
+  assert.equal(reply.permission_mode, 'plan')
+  assert.ok(s.calls().some((c) => c.method === 'session/set_mode' && c.params?.modeId === 'plan'), 'the mode reached agy')
+  assert.deepEqual(s.modelCalls(), ['gemini-base'], 'and the model did not change')
+  s.release('release-1')
+  await until('reply ends', () => s.runtime.idle(), SLOW)
+})
+
+test('cancelling a change while it is being applied answers applied', async (t) => {
+  const s = await setup(t, { promptPlan: [held('release-1')], snapshotExtra: { holdModels: { 'gemini-a': 'model-a-done' } } })
+  await s.node.peer.call('session.modes', { session_id: SESSION, model: 'gemini-base' })
+  await s.replying('release-1')
+  assert.equal((await s.node.peer.call('session.modes', { session_id: SESSION, model: 'gemini-a' })).queued, true)
+  s.release('release-1')
+  await until('the change is being applied', () => s.modelCalls().includes('gemini-a'), SLOW)
+  const reply = await s.node.peer.call('session.modes', { session_id: SESSION, cancel_queued_model: true })
+  assert.equal(reply.applied, true)
+  assert.equal(reply.cancelled, undefined)
+  s.release('model-a-done')
+  await until('applied and cleared', () => s.row() && !s.row().pending_model && s.row().model === 'gemini-a', SLOW)
+})
+
 test('a stopped reply still applies the change', async (t) => {
   const s = await setup(t, { promptPlan: [{ holdForCancel: true, export: true, stopReason: 'cancelled' }] })
   await s.replying('cancel')

@@ -190,6 +190,13 @@ input.on('line', (line) => {
     send({ id: req.id, error: { code: -32000, message: `Unknown model ID: ${req.params.modelId}` } })
     return
   }
+  if (req.method === 'session/set_model' && snapshot.holdModels?.[req.params?.modelId]) {
+    // a model change that takes until the test lets it finish (holdModels: { modelId: file })
+    const file = `${directory}/${snapshot.holdModels[req.params.modelId]}`
+    const wait = () => existsSync(file) ? send({ id: req.id, result: {} }) : setTimeout(wait, 20)
+    setTimeout(wait, 20)
+    return
+  }
   if (req.method === 'session/set_mode' && snapshot.rejectAutoMode && req.params?.modeId === 'auto') {
     send({ id: req.id, error: { code: -32602, message: 'Auto mode is not available' } })
     return
