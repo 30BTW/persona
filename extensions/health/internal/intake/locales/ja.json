@@ -28,6 +28,7 @@
   "action.down": "下へ",
   "action.add": "追加",
   "action.remove": "削除",
+  "confirm.remove_item": "{item} をヘルスホームから削除しますか？",
   "action.confirm_import": "引き継ぎ、旧水分拡張を停止する",
   "action.cancel": "キャンセル",
   "field.amount": "量",

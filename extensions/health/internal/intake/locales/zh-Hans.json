@@ -28,6 +28,7 @@
   "action.down": "下移",
   "action.add": "添加",
   "action.remove": "移除",
+  "confirm.remove_item": "确定从健康首页移除“{item}”吗？",
   "action.confirm_import": "导入并停用旧饮水扩展",
   "action.cancel": "取消",
   "field.amount": "数量",

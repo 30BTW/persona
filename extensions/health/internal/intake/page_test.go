@@ -15,7 +15,7 @@ import (
 func TestWriteCapabilityDistinguishesNavigationAndMutations(t *testing.T) {
 	mutations := []string{
 		"drink", "log", "undo", "undo:entry-1", "save", "settings.save", "snooze",
-		"reminder.snooze", "reminder.drink", "reminder.log", "reminder.drink", "reminder.log", "items.save", "item.move", "item.add", "item.remove", "import.water",
+		"reminder.snooze", "reminder.drink", "reminder.log", "items.save", "item.move", "item.add", "item.remove", "import.water",
 	}
 	readOnly := []string{"", "settings", "items", "import", "close", "back", "range", "older", "latest", "kind.water"}
 	in := &Intake{}
@@ -151,6 +151,82 @@ func TestLegacyPageStateAndInvalidState(t *testing.T) {
 	}
 	if _, err := parsePageState(strings.Repeat(" ", healthapi.MaxStateBytes+1)); !errors.Is(err, healthapi.ErrInvalidState) {
 		t.Fatalf("oversized state error = %v", err)
+	}
+}
+
+func TestEveryRenderedModePassesWireCheckView(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, loc)
+	modes := []struct {
+		name  string
+		state string
+	}{
+		{name: "today", state: ""},
+		{name: "protein", state: `{"kind":"protein","days":30}`},
+		{name: "items", state: `{"panel":"items"}`},
+		{name: "settings", state: `{"edit":true}`},
+		{name: "legacy-edit", state: `{"kind":"water","days":7,"edit":true}`},
+		{name: "import", state: `{"panel":"import"}`},
+		{name: "legacy-water", state: `{"kind":"water","days":7,"offset":0,"edit":false}`},
+	}
+	languages := []string{"en", "zh-Hans", "ja"}
+	scenarios := []string{"empty", "populated", "no-items"}
+
+	for _, scenario := range scenarios {
+		env := newTestEnv(t, now, loc)
+		ctx := t.Context()
+		if scenario == "populated" {
+			for _, entry := range []struct {
+				op     OperationID
+				kind   Kind
+				amount int64
+			}{
+				{op: "op-view-water", kind: KindWater, amount: 2500},
+				{op: "op-view-protein", kind: KindProtein, amount: 200},
+			} {
+				if _, _, err := env.intake.Log(ctx, AddEntry{
+					Operation: entry.op, Kind: entry.kind, Amount: AmountFromTenths(entry.amount), At: now.Add(-time.Hour),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := env.intake.SaveItems(ctx, 0, []ItemID{
+				ItemWater, ItemProtein, ItemStrength, ItemActivity, ItemTrends,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if scenario == "no-items" {
+			if _, err := env.intake.SaveItems(ctx, 0, []ItemID{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		for _, mode := range modes {
+			for _, lang := range languages {
+				for _, writable := range []bool{false, true} {
+					name := scenario + "/" + mode.name + "/" + lang + "/readonly"
+					access := healthapi.NoAccess
+					if writable {
+						name = scenario + "/" + mode.name + "/" + lang + "/write"
+						access = importAccess()
+					}
+					t.Run(name, func(t *testing.T) {
+						req := healthapi.PageRequest{
+							UIRequest: &ext.UIRequest{UIParams: wire.UIParams{State: mode.state, Locale: lang}},
+							Access:    access,
+						}
+						view, err := env.intake.Render(ctx, req)
+						if err != nil {
+							t.Fatalf("Render: %v", err)
+						}
+						if err := wire.CheckView(view); err != nil {
+							t.Fatalf("CheckView: %v\nview=%+v", err, view)
+						}
+					})
+				}
+			}
+		}
 	}
 }
 

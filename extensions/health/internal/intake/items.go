@@ -41,7 +41,7 @@ func normalizeLoadedItems(state ItemState, defaults []ItemID) (ItemState, error)
 		if state.Revision != 0 {
 			return ItemState{}, ErrInvalidItems
 		}
-		return ItemState{Items: slices.Clone(defaults)}, nil
+		return ItemState{Items: cloneIDs(defaults)}, nil
 	}
 	if state.Revision < 1 || state.Items == nil {
 		return ItemState{}, ErrInvalidItems
@@ -120,7 +120,7 @@ func (in *Intake) SaveItems(ctx context.Context, expected int64, requested []Ite
 		return ItemState{}, &RevisionConflict{Current: current}
 	}
 	next := current
-	next.Items = slices.Clone(requested)
+	next.Items = cloneIDs(requested)
 	next.Saved = true
 	saved, err := in.store.SaveItems(ctx, expected, next)
 	if errors.Is(err, ErrRevisionConflict) {
@@ -147,7 +147,7 @@ func (in *Intake) SaveItems(ctx context.Context, expected int64, requested []Ite
 }
 
 func moveItem(items []ItemID, id ItemID, delta int) []ItemID {
-	out := slices.Clone(items)
+	out := cloneIDs(items)
 	i := slices.Index(out, id)
 	if i < 0 {
 		return out

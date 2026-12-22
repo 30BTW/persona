@@ -197,8 +197,8 @@ func (in *Intake) render(ctx context.Context, req healthapi.PageRequest, state p
 	sections := make([]wire.Section, 0, 5)
 
 	summary := []wire.Component{
-		{Type: "row", Key: "water", Title: tr(lang, "water"), Value: tr(lang, "status.water", "today", dashboard.Water.Today.String(), "goal", settings.Water.Goal)},
-		{Type: "row", Key: "protein", Title: tr(lang, "protein"), Value: tr(lang, "status.protein", "today", dashboard.Protein.Today.String(), "goal", settings.Protein.Goal)},
+		{Type: "row", Key: "summary-water", Title: tr(lang, "water"), Value: tr(lang, "status.water", "today", dashboard.Water.Today.String(), "goal", settings.Water.Goal)},
+		{Type: "row", Key: "summary-protein", Title: tr(lang, "protein"), Value: tr(lang, "status.protein", "today", dashboard.Protein.Today.String(), "goal", settings.Protein.Goal)},
 	}
 	sections = append(sections, wire.Section{Key: "today", Title: tr(lang, "today"), Items: summary})
 
@@ -361,7 +361,7 @@ func (in *Intake) settingsSection(lang string, settings Settings, canWrite bool)
 	}
 	sw := func(name, label string, on bool) wire.Component {
 		return wire.Component{
-			Type: "row", Title: tr(lang, label),
+			Type: "row", Key: "setting-" + name, Title: tr(lang, label),
 			Control: &wire.RowControl{Kind: "switch", Name: name, On: on, Action: wire.Action{ID: "save", Submit: true}},
 		}
 	}
@@ -385,12 +385,12 @@ func (in *Intake) itemsSection(lang string, items ItemState, canWrite bool) wire
 		out = append(out, wire.Component{Type: "text", Text: tr(lang, "items.empty")})
 	}
 	for i, id := range items.Items {
-		row := wire.Component{Type: "row", Key: string(id), Title: itemTitle(lang, id), Value: strconv.Itoa(i + 1)}
+		row := wire.Component{Type: "row", Key: "item-" + string(id), Title: itemTitle(lang, id), Value: strconv.Itoa(i + 1)}
 		if canWrite {
 			row.Actions = []wire.RowAction{
 				{Title: tr(lang, "action.up"), Action: wire.Action{ID: "item.move", Values: map[string]string{"id": string(id), "direction": "up"}}},
 				{Title: tr(lang, "action.down"), Action: wire.Action{ID: "item.move", Values: map[string]string{"id": string(id), "direction": "down"}}},
-				{Title: tr(lang, "action.remove"), Role: "destructive", Action: wire.Action{ID: "item.remove", Values: map[string]string{"id": string(id)}}},
+				{Title: tr(lang, "action.remove"), Role: "destructive", Action: wire.Action{ID: "item.remove", Confirm: tr(lang, "confirm.remove_item", "item", itemTitle(lang, id)), Values: map[string]string{"id": string(id)}}},
 			}
 		}
 		out = append(out, row)

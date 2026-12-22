@@ -28,6 +28,7 @@
   "action.down": "Move down",
   "action.add": "Add",
   "action.remove": "Remove",
+  "confirm.remove_item": "Remove {item} from Health home?",
   "action.confirm_import": "Import and stop the old water extension",
   "action.cancel": "Cancel",
   "field.amount": "Amount",

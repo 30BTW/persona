@@ -281,7 +281,12 @@ func (in *Intake) wakeScheduler() {
 }
 
 func cloneIDs(ids []ItemID) []ItemID {
-	return append([]ItemID(nil), ids...)
+	if ids == nil {
+		return nil
+	}
+	out := make([]ItemID, len(ids))
+	copy(out, ids)
+	return out
 }
 
 func normalizeLocale(value string) string {
