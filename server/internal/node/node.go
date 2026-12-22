@@ -3545,7 +3545,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		n.dropSuggestion(p.SessionID)
 		if err == nil {
+			n.logf("session %s: sending Esc source=session.interrupt at_ms=%d", p.SessionID, time.Now().UnixMilli())
 			err = n.sendKeys(ctx, pane, "esc")
+			if err == nil {
+				n.withdraws.rearm(p.SessionID)
+			}
 		}
 		if err == nil && qPath != "" {
 			n.forgetMeta(qPath)
