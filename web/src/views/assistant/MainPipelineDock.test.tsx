@@ -257,6 +257,23 @@ describe("MainPipelineDock", () => {
     expect(host.querySelectorAll("[data-role-pipeline-mini]").length).toBe(4);
   });
 
+  it("excludes parked or waiting pipelines from needsCount when supervision already parked them", () => {
+    Object.assign(getState(), {
+      todos: [
+        makeTodo("t-run-1", "Running pipeline 1", makeSummary({ state: "running", current: 1 })),
+        makeTodo("t-run-2", "Running pipeline 2", makeSummary({ state: "running", current: 0 })),
+        makeTodo("t-parked-needs", "Parked child takeover", makeSummary({ state: "needs_user", current: 1 }), {
+          supervision: { state: "parked", supervisor: "conv-main", parked: { summary: "waiting on child", until: "2026-12-23T00:00:00Z" } },
+          view: { section: "can_wait", reason: "parked", phase: "waiting" },
+        } as unknown as Partial<Todo>),
+      ],
+    });
+    renderDock({ mode: "capsule" });
+    const label = host.querySelector("[data-pipeline-dock-label]")?.textContent ?? "";
+    expect(label).toContain("3 条流水线");
+    expect(label).not.toContain("1 项待处理");
+  });
+
   it("lingers briefly on completed pipelines before retiring", () => {
     vi.useFakeTimers();
     const onHasItems = vi.fn();

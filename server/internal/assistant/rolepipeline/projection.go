@@ -224,7 +224,7 @@ func IsReleasedReadonlyStageCandidate(p *assistantwire.RolePipeline, machine, se
 		if !ro {
 			return false
 		}
-		return p.State == assistantwire.RolePipelineNeedsUser || p.State == assistantwire.RolePipelineCompleted || ss.StageIndex != p.Current
+		return p.State == assistantwire.RolePipelineNeedsUser || p.State == assistantwire.RolePipelinePendingReview || p.State == assistantwire.RolePipelineCompleted || ss.StageIndex != p.Current
 	}
 	return false
 }
@@ -577,18 +577,46 @@ func collectManualReworkFindings(p *assistantwire.RolePipeline, fromStage int, n
 	if trimmed := strings.TrimSpace(note); trimmed != "" {
 		add(clipWithMarker(trimmed, manualReworkNoteMaxRunes, " ...[note truncated]"))
 	}
+	if p == nil {
+		return findings
+	}
+	if fromStage >= 0 && fromStage < len(p.Stages) && len(p.Stages[fromStage].VerifySeats) > 0 {
+		if merged, _ := MergeVerifyRework(p.Stages[fromStage].VerifySeats); len(merged) > 0 {
+			for _, f := range merged {
+				add(f)
+			}
+			return findings
+		}
+	}
+	round := -1
+	var roundAttempts []assistantwire.RolePipelineAttempt
 	for i := len(p.Attempts) - 1; i >= 0; i-- {
 		att := p.Attempts[i]
 		if att.StageIndex != fromStage {
 			continue
 		}
+		if round < 0 {
+			round = att.Round
+		} else if att.Round != round {
+			break
+		}
+		roundAttempts = append(roundAttempts, att)
+	}
+	slices.Reverse(roundAttempts)
+	hasNonPass := false
+	for _, att := range roundAttempts {
+		if att.Verdict != assistantwire.RoleVerdictPass {
+			hasNonPass = true
+			break
+		}
+	}
+	for _, att := range roundAttempts {
 		for _, f := range att.Findings {
 			add(f)
 		}
-		if len(att.Findings) == 0 && att.Summary != "" {
+		if len(att.Findings) == 0 && att.Summary != "" && (!hasNonPass || att.Verdict != assistantwire.RoleVerdictPass) {
 			add(clipWithMarker(att.Summary, reworkFallbackSummaryMax, " ...[summary truncated]"))
 		}
-		break
 	}
 	return findings
 }
