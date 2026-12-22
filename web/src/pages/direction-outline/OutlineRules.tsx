@@ -8,6 +8,8 @@ import { OUTLINE_GLOBAL_SCOPE, type OutlineClient, type OutlinePromptConfig } fr
 
 export interface OutlineRulesProps {
   client: OutlineClient;
+  /** The manager whose outline the rules are for; left out, the switcher's pick. */
+  manager?: string;
   /** The direction the outline shows ("" the main conversation); undefined when it shows every direction. */
   direction?: string;
   /** Directions offered for their own rules when the outline shows every direction. */
@@ -15,7 +17,7 @@ export interface OutlineRulesProps {
   onDone: () => void;
 }
 
-export function OutlineRules({ client, direction, directions = [], onDone }: OutlineRulesProps) {
+export function OutlineRules({ client, manager, direction, directions = [], onDone }: OutlineRulesProps) {
   const [scope, setScope] = useState(direction !== undefined && direction !== "" ? direction : OUTLINE_GLOBAL_SCOPE);
   const [config, setConfig] = useState<OutlinePromptConfig | null>(null);
   const [draft, setDraft] = useState("");
@@ -29,21 +31,28 @@ export function OutlineRules({ client, direction, directions = [], onDone }: Out
     setSubject(c.requireExplicitSubject);
   };
 
+  // Every read and write of a scope takes a number; an answer for an older one (another scope or manager since) is
+  // dropped, so it never fills the form of the scope now shown.
   useEffect(() => {
     const mine = ++seq.current;
     setConfig(null);
-    client.prompt(scope).then((c) => mine === seq.current && show(c), () => mine === seq.current && setState("failed"));
-  }, [client, scope]);
+    setState("idle");
+    client.prompt(scope, manager).then((c) => mine === seq.current && show(c), () => mine === seq.current && setState("failed"));
+  }, [client, scope, manager]);
 
   const write = async (work: () => Promise<OutlinePromptConfig>) => {
+    const mine = ++seq.current;
     setState("saving");
     try {
-      show(await work());
+      const c = await work();
+      if (mine !== seq.current) return;
+      show(c);
       setState("saved");
     } catch {
-      setState("failed");
+      if (mine === seq.current) setState("failed");
     }
   };
+  const saving = state === "saving";
 
   const scopes = [{ id: OUTLINE_GLOBAL_SCOPE, label: t("direction-outline.rules_global") }];
   if (direction) scopes.push({ id: direction, label: t("direction-outline.rules_this_direction") });
@@ -54,7 +63,7 @@ export function OutlineRules({ client, direction, directions = [], onDone }: Out
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1.5 text-submeta text-ink-2">
           {t("direction-outline.rules_scope")}
-          <select value={scope} onChange={(e) => setScope(e.target.value)} className="rounded-control bg-field px-1.5 py-0.5 text-submeta text-ink">
+          <select value={scope} disabled={saving} onChange={(e) => setScope(e.target.value)} className="rounded-control bg-field px-1.5 py-0.5 text-submeta text-ink">
             {scopes.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </select>
         </label>
@@ -78,11 +87,11 @@ export function OutlineRules({ client, direction, directions = [], onDone }: Out
         </DisclosureSection>
       )}
       <div className="flex items-center gap-2">
-        <button type="button" disabled={!config || state === "saving"} onClick={() => void write(() => client.putPrompt(scope, draft, subject))}
+        <button type="button" disabled={!config || saving} onClick={() => void write(() => client.putPrompt(scope, draft, subject, manager))}
           className="rounded-control bg-accent px-2 py-0.5 text-submeta text-white disabled:opacity-60">
           {t("direction-outline.rules_save")}
         </button>
-        <button type="button" disabled={!config || config.inherited || state === "saving"} onClick={() => void write(() => client.resetPrompt(scope))}
+        <button type="button" disabled={!config || config.inherited || saving} onClick={() => void write(() => client.resetPrompt(scope, manager))}
           className="rounded-control px-2 py-0.5 text-submeta text-ink-2 hover:bg-hover disabled:opacity-60">
           {t("direction-outline.rules_reset")}
         </button>

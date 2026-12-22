@@ -160,7 +160,8 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
           </div>
           <div className="grid gap-x-10 gap-y-10 lg:grid-cols-5">
             <div className="flex min-w-0 flex-col gap-10 lg:col-span-3">
-              {(needs > 0 || loading || error) && (
+              {/* drawn for Follow all too: with nothing waiting it still leads to every to-do */}
+              {(needs > 0 || loading || error || overviewHeaderPlacement.showFollowAll) && (
                 <Suspense fallback={<Loading />}>
                   <OverviewRequests overview={overview} showFollowAll={overviewHeaderPlacement.showFollowAll}>
                     {current.length > 0 && <OverviewNeedsYouDecisions todos={current} interactions={interactions} />}

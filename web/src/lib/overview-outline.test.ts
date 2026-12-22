@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const apiMock = vi.hoisted(() => vi.fn());
 vi.mock("./api", () => ({ api: apiMock }));
-vi.mock("./manager-choice", () => ({ chosenManager: () => null, stampedHeaders: () => undefined }));
+const chosen = vi.hoisted(() => ({ id: null as string | null }));
+vi.mock("./manager-choice", () => ({
+  chosenManager: () => chosen.id,
+  stampedHeaders: (m: string | undefined) => (m ? { "X-Persona-Manager": m } : undefined),
+}));
 
 import {
   outlineClient,
@@ -18,7 +22,10 @@ import {
   withoutOutlineNodes,
 } from "./overview-outline";
 
-afterEach(() => apiMock.mockReset());
+afterEach(() => {
+  apiMock.mockReset();
+  chosen.id = null;
+});
 
 const leaf = { id: "n1", direction_id: "d1", kind: "question", source_kind: "chat", title: "A", status: "concluded", revision: 2, read: false, user_added: false, user_locked: false };
 
@@ -117,6 +124,34 @@ describe("client", () => {
     ]);
     expect(apiMock.mock.calls[1][1].json).toEqual({ scope: "d1", custom_instructions: "rules", require_explicit_subject: false });
     expect(apiMock.mock.calls[2][1].query).toEqual({ scope: "d1" });
+  });
+});
+
+describe("manager scoping", () => {
+  const managerOf = (i: number) => apiMock.mock.calls[i][1].headers?.["X-Persona-Manager"];
+
+  it("names the shown manager on every route, over the switcher's pick", async () => {
+    chosen.id = "picked";
+    apiMock.mockResolvedValue({ changed: 1 });
+    await outlineClient.list({ tz: "UTC" }, "m2");
+    await outlineClient.add({ directionId: "d1", title: "T" }, "m2");
+    await outlineClient.edit("x", { title: "T" }, "m2");
+    await outlineClient.ack("x", true, "m2");
+    await outlineClient.clear("x", "m2");
+    await outlineClient.restore("x", "m2");
+    await outlineClient.clearRead(undefined, "m2");
+    await outlineClient.prompt("global", "m2");
+    await outlineClient.putPrompt("global", "", true, "m2");
+    await outlineClient.resetPrompt("global", "m2");
+    expect(apiMock.mock.calls.map((_, i) => managerOf(i))).toEqual(Array(10).fill("m2"));
+  });
+
+  it("falls back to the switcher's pick, and sends none for the default", async () => {
+    apiMock.mockResolvedValue({ sections: [] });
+    await outlineClient.list({ tz: "UTC" });
+    chosen.id = "picked";
+    await outlineClient.list({ tz: "UTC" });
+    expect([managerOf(0), managerOf(1)]).toEqual([undefined, "picked"]);
   });
 });
 
