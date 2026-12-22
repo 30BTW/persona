@@ -732,3 +732,105 @@ func TestHistoryFallbackAndSyncPositionsDoneClearsZeroYieldRetries(t *testing.T)
 		}
 	})
 }
+
+// Slow empty deferred responses that answered() hard-defers without scheduling a per-chat retry
+// (retry: false, or deferred_reason: "visibility_excluded") must never be isolated from global
+// remotePacer slow backoff, whereas retryable single-chat slow empty deferred pages stay isolated.
+func TestHistorySlowHardDeferralKeepsGlobalBackoff(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		page         history.HistoryPage
+		wantMult     float64
+		wantSlowCode string
+		wantReason   string
+		wantIsolated bool
+	}{
+		{
+			name: "retry_false_hard_deferral",
+			page: history.HistoryPage{
+				Deferred:       true,
+				Retry:          false,
+				DeferredReason: "local_gap",
+			},
+			wantMult:     2,
+			wantSlowCode: "slow",
+			wantReason:   "local_gap",
+			wantIsolated: false,
+		},
+		{
+			name: "visibility_excluded_hard_deferral",
+			page: history.HistoryPage{
+				Deferred:       true,
+				Retry:          true,
+				DeferredReason: "visibility_excluded",
+			},
+			wantMult:     2,
+			wantSlowCode: "slow",
+			wantReason:   "visibility_excluded",
+			wantIsolated: false,
+		},
+		{
+			name: "visibility_excluded_trimmed_hard_deferral",
+			page: history.HistoryPage{
+				Deferred:       true,
+				Retry:          true,
+				DeferredReason: "  visibility_excluded  ",
+			},
+			wantMult:     2,
+			wantSlowCode: "slow",
+			wantReason:   "visibility_excluded",
+			wantIsolated: false,
+		},
+		{
+			name: "retryable_single_chat_stays_isolated",
+			page: history.HistoryPage{
+				Deferred:       true,
+				Retry:          true,
+				DeferredReason: "incomplete",
+				Remaining:      42,
+			},
+			wantMult:     1,
+			wantSlowCode: "slow_deferred_chat",
+			wantReason:   "stalled:incomplete",
+			wantIsolated: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &fakeHistory{
+				chats: []history.HistoryChat{{ID: "target-chat", Kind: "dm"}},
+			}
+			calls := 0
+			src.hook = func(_ int, _ history.HistoryQuery) (history.HistoryPage, error, bool) {
+				calls++
+				src.clock.Advance(3 * time.Second) // > 2s careful SlowFloor, < 5s VerySlow
+				p := tc.page
+				if tc.wantIsolated && p.Remaining > 0 {
+					p.Remaining = max(int64(1), p.Remaining-int64(calls))
+				}
+				return p, nil, true
+			}
+			ht := newHistoryTest(t, src)
+			ht.cfg.Sources[0].Profile = historyProfileCareful
+			ht.plan(true, nil)
+			ht.run()
+
+			st := ht.state("target-chat")
+			if st.State != history.HistoryDeferred || st.DeferredReason != tc.wantReason {
+				t.Fatalf("state=%+v want deferred reason=%q", st, tc.wantReason)
+			}
+			if !tc.wantIsolated && (calls != 1 || st.Retries != 0 || !st.RetryAt.IsZero()) {
+				t.Fatalf("hard deferral should not schedule retry: calls=%d st=%+v", calls, st)
+			}
+			if tc.wantIsolated && calls != historyZeroYieldLimit {
+				t.Fatalf("retryable single chat calls=%d want %d", calls, historyZeroYieldLimit)
+			}
+			ss := readStatus(ht.data)[testSource]
+			if ss.Pace == nil || ss.Pace.Mult != tc.wantMult {
+				t.Fatalf("pace=%+v want mult=%v", ss.Pace, tc.wantMult)
+			}
+			if ss.RemoteLastSlow == nil || ss.RemoteLastSlow.Code != tc.wantSlowCode {
+				t.Fatalf("RemoteLastSlow=%+v want code=%q", ss.RemoteLastSlow, tc.wantSlowCode)
+			}
+		})
+	}
+}

@@ -486,16 +486,17 @@ func (d *historyDriver) callWithDetails(ctx context.Context, pc *historyPacer, m
 }
 
 // canIsolateDeferredSlow reports whether a history response will actually enter the per-chat
-// deferred/retry cooldown path rather than continuing immediately or handling a call error.
-// Call errors (even with wire code "deferred"), advancing history_cursor_unknown pages (which
-// page() clears back to non-deferred), and certified around-proof pages (which stepPositionalMode
+// retry cooldown path in answered() rather than continuing immediately, hard-deferring, or
+// handling a call error. Call errors (even with wire code "deferred"), non-retryable or
+// visibility_excluded hard-deferrals, advancing history_cursor_unknown pages (which page()
+// clears back to non-deferred), and certified around-proof pages (which stepPositionalMode
 // covers without calling answered()) keep full global pacing protection.
 func canIsolateDeferredSlow(method string, err error, details callDetails) bool {
 	if err != nil || method != "history" || details.page == nil {
 		return false
 	}
 	p := details.page
-	if !p.Deferred || p.Pace != nil || p.Unreadable || len(p.Messages) != 0 {
+	if !isRetryableDeferredPage(*p) || p.Pace != nil || p.Unreadable || len(p.Messages) != 0 {
 		return false
 	}
 	if details.query != nil {
