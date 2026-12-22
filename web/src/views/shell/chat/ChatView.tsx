@@ -34,7 +34,7 @@ import { detectAutoClassifierFailure } from "../../../lib/auto-classifier-failur
 import { canMarkAgentSeen } from "../../../lib/seen-outbox";
 import { interruptAgent } from "../../../lib/interrupt-agent";
 import { isPinned } from "../../../lib/pins";
-import { acknowledgeLaunch } from "../../../lib/new-agent";
+import { acknowledgeLaunch } from "../../../lib/new-agent-open";
 import { useRuntimeSession } from "../../../lib/runtime-session";
 import { asBackgroundSupervisorCard, isBackgroundSupervisor, isBackgroundSupervisorInteraction } from "../../../lib/background-supervisor";
 import { channelChoice } from "../../../lib/labs-catalog";

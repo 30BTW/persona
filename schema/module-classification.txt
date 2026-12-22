@@ -1290,6 +1290,7 @@ web web/src/lib/testdata core
 web web/src/modules core
 web web/src/pages core
 web web/src/pages/background-ai core
+web web/src/pages/staged-new-agent core
 web web/src/sharing core
 web web/src/showcase core
 web web/src/showcase/images core
