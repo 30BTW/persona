@@ -40,11 +40,11 @@ export function ConversationTasksPanel({ sid, manager, onClose }: { sid: string;
   const interactions = useStore((s) => s.interactions);
   const deferred = useFeed((s) => s.later);
   const needsYou = useMemo(() => assistantEntries({
-    conversation: sid, main, todos, sessions: [], interactions, plans, feed: [], lookup, deferred,
+    conversation: sid, main, manager, todos, sessions: [], interactions, plans, feed: [], lookup, deferred,
     cards: todos.map((todo) => ({
       id: `task:${todo.id}`, todo_id: todo.id, at: todo.created_at, updated_at: todo.updated_at, state: "not_started",
     })),
-  }).needsYou, [sid, main, todos, interactions, plans, lookup, deferred]);
+  }).needsYou, [sid, main, manager, todos, interactions, plans, lookup, deferred]);
   const rows = useMemo(() => {
     const waiting = new Set(needsYou.flatMap((item) => item.kind === "task" ? [item.todo.id] : []));
     return todos.filter((todo) => !waiting.has(todo.id))
