@@ -584,6 +584,21 @@ describe("QueuePanel (#5327, cindy's pending queue)", () => {
     // no own rows: no own list and no hairline on the relayed group
     expect(onlyRelayed).not.toContain("px-1.5 pt-1.5 pb-1.5");
     expect(onlyRelayed).not.toMatch(/data-queue-relayed-group="true" class="[^"]*border-t/);
+
+    const quiet = panel({
+      session: { ...persona, queued: ["来自「日报」（不唤醒）：备忘"], queued_relayed: 1 },
+      persona: "Nova",
+    });
+    expect(quiet).toContain("1 条静默留档来自其他对话");
+    expect(quiet).toContain("免唤醒 · 下次对话自动带入");
+    expect(quiet).toMatch(/data-queue-deliver-now[^>]*class="[^"]*text-ink-2/);
+
+    const deferred = panel({
+      session: { ...persona, queued: ["来自「日程」（稍后唤醒）：提醒"], queued_relayed: 1 },
+      persona: "Nova",
+    });
+    expect(deferred).toContain("1 条消息来自其他对话");
+    expect(deferred).toContain("随下一轮消息或按时送达");
   });
 
   it("marks the photos a Persona chat's queued message went with when this browser sent it (#4342)", () => {
