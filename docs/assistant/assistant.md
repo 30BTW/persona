@@ -3685,6 +3685,13 @@ It preserves an explicit Codex setting and leaves the runtime unchanged if its e
 This affects what the model sees. Shell pipelines still receive their full input. Across runtimes the shared instructions
 ask for focused excerpts first and more ranges when needed for evidence.
 
+For a read-only scheduled run, the node uses its own routine identity to limit the built-in Persona
+server to discovery, knowledge lookups and routine results. Codex 0.177.3 can otherwise reject even
+discovery before sending an approval request. Both start and resume configure these tools by their direct
+names. The generic dispatcher receives no grant. The server limits project updates to a timeline append.
+The manager still checks visibility, confirmations and the active run key. Shell and file approvals stay
+disabled and the filesystem stays read-only.
+
 Snapshots accompany each message as Claude does (first `turn/start` / `turn/steer` input); `developerInstructions` holds memory, any split instruction remainder and the authorized supervision policy.
 
 | Capability | Claude (`claude -p`) | Codex (`codex app-server`) |
