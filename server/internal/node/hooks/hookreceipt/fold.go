@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 )
 
 // Fold only results with a durable source. PostToolUse can replace the

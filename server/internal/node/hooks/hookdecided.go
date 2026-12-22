@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/hooks/hookreceipt"
-	"github.com/nwverse/persona/server/internal/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/hooks/hookreceipt"
+	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 )
 
 // Another PermissionRequest hook's answer (#2648). Claude Code runs every PermissionRequest hook at once and goes

@@ -812,11 +812,6 @@ go server/internal/imessagewire core
 go server/internal/healthhost core
 go server/internal/herdr core
 go server/internal/herdrcore core
-go server/internal/hooks core
-go server/internal/hooks/hookreceipt core
-go server/internal/hooks/hookwire core
-go server/internal/hooks/readonlyguard core
-go server/internal/hooks/reportindex core
 go server/internal/host core
 go server/internal/hub core
 go server/internal/hub/artifactrules core
@@ -960,6 +955,11 @@ go server/internal/node/computerport core
 go server/internal/node/echomatch core
 go server/internal/node/engineport core
 go server/internal/node/execpolicy core
+go server/internal/node/hooks core
+go server/internal/node/hooks/hookreceipt core
+go server/internal/node/hooks/hookwire core
+go server/internal/node/hooks/readonlyguard core
+go server/internal/node/hooks/reportindex core
 go server/internal/node/hubwatch core
 go server/internal/node/imessageport core
 go server/internal/node/iphoneport core

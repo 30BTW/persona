@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 )
 
 const decidedSession = "33333333-3333-4333-8333-333333333333"
