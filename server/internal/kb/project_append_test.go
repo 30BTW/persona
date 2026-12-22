@@ -80,3 +80,87 @@ func TestProjectAppendReplaysAfterMerge(t *testing.T) {
 		t.Fatalf("merged timeline has %d copies", got)
 	}
 }
+
+func TestProjectAppendReservedBeforeMerge(t *testing.T) {
+	t.Run("existing project only", func(t *testing.T) { testReservedAppend(t, new(false), false) })
+	t.Run("implicit existing target", func(t *testing.T) { testReservedAppend(t, nil, false) })
+	t.Run("contradictory binding", func(t *testing.T) { testReservedAppend(t, new(false), true) })
+}
+
+func testReservedAppend(t *testing.T, create *bool, corrupt bool) {
+	e := testEngine(t, nil)
+	for _, slug := range []string{"source", "middle", "target"} {
+		if err := e.Store.PutProject(&Project{Slug: slug, Name: slug, Kind: "short", Status: "active"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u := UserUpdate{OpID: "interrupted", Create: create, LockLists: new(false), Update: Update{Log: "routine finished", Source: "fixture"}}
+	sum, err := replayPayload(KindProject, "source", u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := e.bindReplayProject("source", u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := e.Store.replayPath(u.OpID)
+	if corrupt {
+		target.MustExist = false
+	}
+	receipt := opReplayEntry{Version: opReplayVersion, Payload: sum, ProjectTarget: target}
+	if err := e.Store.saveInitialReplay(path, KindProject, "source", "", &receipt); err != nil {
+		t.Fatal(err)
+	}
+	// The process exits before the first append. Both merges precede recovery.
+	for _, pair := range [][2]string{{"middle", "source"}, {"target", "middle"}} {
+		if err := e.MergeProjects(pair[0], pair[1], "fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopenReplayStore(t, e)
+	if corrupt {
+		if _, err := e.ApplyUser(KindProject, "source", u); !errors.Is(err, ErrReplayCorruptReceipt) {
+			t.Fatalf("contradictory binding: %v", err)
+		}
+		if strings.Contains(strings.Join(e.Store.Log("target", 20), "\n"), u.Log) {
+			t.Fatal("an invalid receipt wrote to the surviving project")
+		}
+		return
+	}
+	for range 2 {
+		if id, err := e.ApplyUser(KindProject, "source", u); err != nil || id != "source" {
+			t.Fatalf("replay %q: %v", id, err)
+		}
+	}
+	for slug, want := range map[string]int{"source": 0, "middle": 0, "target": 1} {
+		if got := strings.Count(strings.Join(e.Store.Log(slug, 20), "\n"), u.Log); got != want {
+			t.Errorf("%s got %d appends, want %d", slug, got, want)
+		}
+	}
+}
+
+func TestPendingProjectAppendScope(t *testing.T) {
+	u := UserUpdate{OpID: "receipt", Create: new(false), Update: Update{Log: "note"}}
+	for _, change := range []func(*UserUpdate){
+		func(u *UserUpdate) { u.Create = new(true) },
+		func(u *UserUpdate) { u.Goal = "new goal" },
+		func(u *UserUpdate) { u.Tags = []string{} },
+		func(u *UserUpdate) { u.Chats = []string{"chat"} },
+		func(u *UserUpdate) { u.Parent = new("parent") },
+	} {
+		mixed := u
+		change(&mixed)
+		if mixed.projectLogOnly() {
+			t.Fatalf("mixed update accepted: %+v", mixed)
+		}
+	}
+	e := testEngine(t, nil)
+	for _, next := range []string{"", "missing", "../outside", "source"} {
+		if err := e.Store.PutProject(&Project{Slug: "source", Name: "old", Status: "merged", MergedInto: next}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.Store.liveReplayTarget(&replayProjectTarget{Slug: "source", MustExist: true}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("unsafe link %q: %v", next, err)
+		}
+	}
+}
