@@ -37,6 +37,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistant/todo/radar"
+	"github.com/nwverse/persona/server/internal/assistant/topics"
 	"github.com/nwverse/persona/server/internal/assistant/watchstall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -1751,7 +1752,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		topicsErr       error
 	)
 	if includeTopicSummaries {
-		topicsAvailable, topicsErr = s.attachConversationTopicSummaries(ctx, v.MachineID, sp, out.Conversations)
+		topicsAvailable, topicsErr = s.topics().AttachSummaries(ctx, v.MachineID, sp, out.Conversations)
 		if topicsErr != nil {
 			s.logf("conversation topics: list summary projection failed: %v", topicsErr)
 		}
@@ -1909,8 +1910,8 @@ func (s *Service) profileRoutes() {
 				apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-model_pick.err_role"))
 				return
 			}
-			if topicsFilter != conversationTopicsFilterNeedsAction {
-				writeConversationTopicError(w, errors.New("invalid conversation topics filter"))
+			if topicsFilter != topics.FilterNeedsAction {
+				topics.WriteError(w, errors.New("invalid conversation topics filter"))
 				return
 			}
 		}
@@ -1936,10 +1937,10 @@ func (s *Service) profileRoutes() {
 		membership.Apply(out.Conversations, out.Manager, s.sameMachine)
 		if topicsFilter != "" {
 			if !topicsAvailable || topicsErr != nil {
-				writeConversationTopicError(w, errConversationTopicsUnavailable)
+				topics.WriteError(w, topics.ErrUnavailable)
 				return
 			}
-			out.Conversations = filterConversationsByTopics(out.Conversations, topicsFilter)
+			out.Conversations = topics.FilterConversations(out.Conversations, topicsFilter)
 		}
 		if tag := strings.TrimSpace(r.URL.Query().Get("tag")); tag != "" {
 			out.Conversations = slices.DeleteFunc(out.Conversations, func(c proto.Session) bool { return !convtags.HasTag(c, tag) })
