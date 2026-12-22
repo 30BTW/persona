@@ -47,6 +47,7 @@ type opReplayEntry struct {
 type replayProjectTarget struct {
 	Slug               string       `json:"slug"`
 	MustExist          bool         `json:"must_exist,omitempty"`
+	AppendSlug         string       `json:"append_slug,omitempty"`
 	Parent             *string      `json:"parent,omitempty"`
 	MilestoneID        string       `json:"milestone_id,omitempty"`
 	RemovedMilestoneID string       `json:"removed_milestone_id,omitempty"`
@@ -138,16 +139,27 @@ func withoutReplayLogMarker(line string) string {
 	return line[:index] + line[len(content):]
 }
 
+func keyedProjectLogRecord(source, line, opID string) string {
+	return fmt.Sprintf(" · %s · %s%s%s -->", oneLine(source), oneLine(line), replayLogMarker, opIDReceiptSum(opID))
+}
+
+func hasKeyedProjectLog(raw []byte, record string) bool {
+	tail := []byte(record)
+	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
+		if len(line) > 18 && bytes.HasPrefix(line, []byte("- ")) && bytes.Equal(bytes.TrimSuffix(line[18:], []byte{'\r'}), tail) {
+			return true
+		}
+	}
+	return false
+}
+
 func appendKeyedProjectLog(path, header, timestamp, record string) (bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
-	tail := []byte(record)
-	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
-		if len(line) > 18 && bytes.HasPrefix(line, []byte("- ")) && bytes.Equal(bytes.TrimSuffix(line[18:], []byte{'\r'}), tail) {
-			return false, nil
-		}
+	if hasKeyedProjectLog(raw, record) {
+		return false, nil
 	}
 	if len(raw) == 0 {
 		raw = []byte(header)
@@ -268,20 +280,27 @@ func (e *Engine) replayUserUpdate(kind, id string, update UserUpdate) (string, e
 		update.projectTarget = receipt.ProjectTarget
 		if target := receipt.ProjectTarget; target != nil {
 			update.Parent, update.Milestones = target.Parent, target.Milestones
+			if recoverLog && target.AppendSlug != "" {
+				update.projectTarget = &replayProjectTarget{Slug: target.AppendSlug, MustExist: true}
+			}
 		}
 		if links := receipt.ProjectLinks; links != nil {
 			update.Projects, update.RemoveProjects, update.AllowProjects = links.Add, links.Remove, links.Allow
 		}
 		update.replayPrimaryApplied, updateErr = e.Store.primaryReplayApplied(kind, id, update)
 		if recoverLog && updateErr == nil && !update.replayPrimaryApplied {
-			// Merging already copied earlier log entries, including their
-			// operation markers. A missing append belongs on the surviving
-			// timeline. Keep the receipt bound to its original project.
-			target, err := e.Store.liveReplayTarget(receipt.ProjectTarget)
+			target, err := e.Store.pendingAppendTarget(update)
 			if err != nil {
 				return "", err
 			}
-			if target.Slug != receipt.ProjectTarget.Slug {
+			if target.Slug != update.projectTarget.Slug {
+				// A split can remove the route to the log before the final
+				// receipt is saved. Reserve the destination before writing
+				// there, retaining the original slug as the operation result.
+				receipt.ProjectTarget.AppendSlug = target.Slug
+				if err := saveOpReplay(path, receipt); err != nil {
+					return "", fmt.Errorf("reserve project log destination: %w", err)
+				}
 				update.projectTarget = target
 				update.replayPrimaryApplied, updateErr = e.Store.primaryReplayApplied(kind, id, update)
 			}
@@ -317,10 +336,84 @@ func (u UserUpdate) projectLogOnly() bool {
 	return reflect.ValueOf(u).IsZero()
 }
 
+// A crash can leave the line durable before its project metadata. Merging
+// copies the line, but a split removes the copy. Finish the metadata on the
+// project that owns the line rather than moving the reservation to a copy.
+func (s *Store) pendingAppendTarget(update UserUpdate) (*replayProjectTarget, error) {
+	from := update.projectTarget
+	chain, err := s.replayMergeChain(from)
+	if err != nil || len(chain) == 1 {
+		return from, err
+	}
+	record := keyedProjectLogRecord(cmp.Or(update.Source, "Persona"), update.Log, update.OpID)
+	owned, err := s.hasReplayLine(from.Slug, record)
+	if err != nil {
+		return nil, err
+	}
+	if !owned {
+		return &replayProjectTarget{Slug: chain[len(chain)-1], MustExist: true}, nil
+	}
+	// Merge could only copy categories already present in the metadata.
+	// Mark the live copy first, then intermediate copies, before finishing
+	// the original operation. A failed write leaves the receipt pending.
+	if cats := normalizeSensitiveCategories(update.SensitiveCategories); len(cats) > 0 {
+		for i := len(chain) - 1; i > 0; i-- {
+			if err := s.protectReplayCopy(chain[i], record, cats); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return from, nil
+}
+
+func (s *Store) hasReplayLine(slug, record string) (bool, error) {
+	s.lockArchive()
+	defer s.unlockArchive()
+	raw, _, err := readRegularFileStrict(s.path(KindProject, slug, "log.md"))
+	return hasKeyedProjectLog(raw, record), err
+}
+
+func (s *Store) protectReplayCopy(slug, record string, cats []string) (err error) {
+	found, err := s.hasReplayLine(slug, record)
+	if err != nil || !found {
+		return err
+	}
+	// Preserve other fields, including pending operation markers.
+	s.metaMu.Lock()
+	changed := false
+	defer func() {
+		s.metaMu.Unlock()
+		if changed && err == nil {
+			s.notify(KindProject, slug, "metadata")
+		}
+	}()
+	path := s.entityPath(KindProject, slug)
+	var fields map[string]json.RawMessage
+	ok, err := readRegularJSONStrict(path, &fields)
+	if err != nil {
+		return err
+	}
+	var id string
+	var current []string
+	if !ok || json.Unmarshal(fields["slug"], &id) != nil || id != slug ||
+		fields["sensitive_categories"] != nil && json.Unmarshal(fields["sensitive_categories"], &current) != nil {
+		return ErrReplayCorruptReceipt
+	}
+	merged := addUnique(current, cats...)
+	if len(merged) == len(current) {
+		return nil
+	}
+	slices.Sort(merged)
+	fields["sensitive_categories"], _ = json.Marshal(merged)
+	changed = true
+	return writeJSON(path, fields)
+}
+
 // Follow only stored merge links under applyMu. Looking up a name or alias
 // could select an unrelated project. Leave broken chains pending.
-func (s *Store) liveReplayTarget(original *replayProjectTarget) (*replayProjectTarget, error) {
+func (s *Store) replayMergeChain(original *replayProjectTarget) ([]string, error) {
 	seen := make(map[string]bool)
+	var chain []string
 	for slug := original.Slug; slug != "" && !seen[slug] && SafeID(slug) == slug; {
 		seen[slug] = true
 		p, found, err := s.ProjectStrict(slug)
@@ -330,8 +423,9 @@ func (s *Store) liveReplayTarget(original *replayProjectTarget) (*replayProjectT
 		if !found || p.Slug != slug {
 			return nil, ErrNotFound
 		}
+		chain = append(chain, slug)
 		if p.Live() {
-			return &replayProjectTarget{Slug: slug, MustExist: true}, nil
+			return chain, nil
 		}
 		slug = p.MergedInto
 	}
@@ -473,6 +567,11 @@ func replayCreatesMilestone(update UserUpdate) bool {
 }
 
 func (receipt opReplayEntry) hasReplayBindings(kind string, update UserUpdate) bool {
+	if target := receipt.ProjectTarget; target != nil && target.AppendSlug != "" {
+		if kind != KindProject || !target.MustExist || SafeID(target.AppendSlug) != target.AppendSlug || !update.projectLogOnly() {
+			return false
+		}
+	}
 	if kind != KindProject {
 		return (receipt.ProjectLinks != nil) == hasReplayProjectLinks(update)
 	}
