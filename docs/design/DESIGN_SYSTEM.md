@@ -494,6 +494,8 @@ For every component: use the design-system one, not a lookalike. Counts are appr
 
 ### 3.1 Composer
 
+People composing a message in Assistant or Agents on the web can check subscription limits beside the model picker. The ring shows the lowest remaining percentage across the selected account’s applicable windows. The ring and individual windows use the Resources colors, including the protection reserve and the user’s alert level. Hover over the ring or click it to see accounts and reset times. Hide the ring when the selection has no unambiguous reading.
+
 The web model panel's current Codex row keeps the session's recorded thinking effort, independently of whether it can
 change the model. When only effort can change, tapping the row opens its existing setup flyout instead of presenting
 a grey, inert choice. Unsupported effort has a visible reason (offline, read-only, parent-controlled, terminal-only,
