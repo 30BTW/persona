@@ -95,6 +95,24 @@ func (d *DB) InsertTrack(ctx context.Context, t Track) error {
 	return nil
 }
 
+// BackfillUnboundTracksForKind binds only legacy tracks of kind that never received an installation pin. Rows with
+// either binding column set, built-in tracks and the health space are never touched. The generation is the manager's
+// stable storage identity plus installation time, so a later same-name reinstallation cannot inherit them.
+func (d *DB) BackfillUnboundTracksForKind(ctx context.Context, kind, boundExtension, boundInstallation string) (int64, error) {
+	if kind == "" || boundExtension == "" || boundInstallation == "" {
+		return 0, errors.New("track binding backfill needs a kind, extension and installation generation")
+	}
+	tag, err := d.pool.Exec(ctx, `UPDATE assistant_tracks
+		SET bound_extension = $2, bound_installation = $3
+		WHERE kind = $1 AND NOT builtin AND slug <> 'health'
+		  AND bound_extension = '' AND bound_installation = ''`,
+		kind, boundExtension, boundInstallation)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 // UpdateTrack writes t's changeable fields (title, icon, description, default categories, template, config override,
 // archived) over the row of its slug, if that row is still at revision; the row's revision goes up by one, and the
 // new one is returned.
