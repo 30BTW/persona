@@ -10,8 +10,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/taskworkspace/local/managedworkspace"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
-	"github.com/nwverse/persona/server/internal/taskworkspace/local/managedworkspace"
 )
 
 const (

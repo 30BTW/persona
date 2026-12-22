@@ -4,9 +4,9 @@ import (
 	"context"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/node/taskworkspace/local/managedworkspace"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
-	"github.com/nwverse/persona/server/internal/taskworkspace/local/managedworkspace"
 )
 
 func storageReclaimReason(code string) string {

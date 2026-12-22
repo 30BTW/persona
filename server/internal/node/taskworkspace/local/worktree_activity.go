@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/taskworkspace/local/managedworkspace"
+	"github.com/nwverse/persona/server/internal/node/taskworkspace/local/managedworkspace"
 )
 
 // ProcessCwdInside: some process other than this one has its working directory at dir or under it. macOS asks lsof,

@@ -9,9 +9,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/taskworkspace/local/managedworkspace"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
-	"github.com/nwverse/persona/server/internal/taskworkspace/local/managedworkspace"
 )
 
 func (e *Executor) sourceFetchTimeout(transport string, createdCommonDir bool) time.Duration {

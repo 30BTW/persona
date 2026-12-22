@@ -986,6 +986,8 @@ go server/internal/node/startreceipt core
 go server/internal/node/steerrest core
 go server/internal/node/subagentlife core
 go server/internal/node/subagentlife/integration core
+go server/internal/node/taskworkspace/local core
+go server/internal/node/taskworkspace/local/managedworkspace core
 go server/internal/node/transcriptindex core
 go server/internal/node/tuisubmit core
 go server/internal/node/turnresume core
@@ -1089,8 +1091,6 @@ go server/internal/supervise core
 go server/internal/supervise/liveness core
 go server/internal/sysmon core
 go server/internal/taskworkspace core
-go server/internal/taskworkspace/local core
-go server/internal/taskworkspace/local/managedworkspace core
 go server/internal/teamdocs core
 go server/internal/telemetry core
 go server/internal/telemetry/webindex core
