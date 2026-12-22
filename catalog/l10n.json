@@ -2914,5 +2914,15 @@
       "name": "チャット履歴の読み込み",
       "description": "選んだ過去の会話をナレッジベースに読み込みます。"
     }
+  },
+  "health": {
+    "en": {
+      "name": "Health",
+      "description": "A home for health intake, strength training, archived records and authorized phone sync."
+    },
+    "ja": {
+      "name": "ヘルス",
+      "description": "健康の摂取、筋力トレーニング、保存済み記録、許可されたスマートフォン同期のためのホーム。"
+    }
   }
 }
