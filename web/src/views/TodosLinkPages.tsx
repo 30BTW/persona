@@ -135,7 +135,7 @@ function TodoLinkList({ route, manager, onToggleSidebar }: SidebarProps & { rout
   if (conversation && !calendar) {
     return (
       <Suspense fallback={<PageLoading />}>
-        <RelatedTasksPage route={{ ...route, conversation }} manager={manager} rows={rows} onToggleSidebar={onToggleSidebar} />
+        <RelatedTasksPage route={{ ...route, conversation }} manager={manager} rows={rows} reread={read} onToggleSidebar={onToggleSidebar} />
       </Suspense>
     );
   }
