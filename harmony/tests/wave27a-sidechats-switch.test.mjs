@@ -686,9 +686,9 @@ test('Track 27A resources match across 4 locales and ArkTS UI files satisfy hygi
     assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(src), false, `hardcoded hex color in ${rel}`);
   }
   // ClientModel advertises all 6 feature flags and NativeNotifications uses helloFeaturesList
-  const cmSrc = readFileSync(new URL('../entry/src/main/ets/models/ClientModel.ets', import.meta.url), 'utf8');
+  const connectionSrc = readFileSync(new URL('../entry/src/main/ets/models/ClientConnectionController.ets', import.meta.url), 'utf8');
   for (const flag of ['assistant_aside', 'session_side', 'sessions_side_fold', 'assistant_model_pick', 'launcher_switch', 'engine_switch']) {
-    assert.ok(cmSrc.includes(`'${flag}'`), `ClientModel missing flag ${flag}`);
+    assert.ok(connectionSrc.includes(`'${flag}'`), `Connection missing flag ${flag}`);
   }
   const notifSrc = readFileSync(new URL('../entry/src/main/ets/platform/NativeNotifications.ets', import.meta.url), 'utf8');
   assert.ok(notifSrc.includes('model.helloFeaturesList(enabled)'));

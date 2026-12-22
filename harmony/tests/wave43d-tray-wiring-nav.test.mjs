@@ -296,11 +296,13 @@ test('Wave43D Area 1: Live ConversationTray wiring in AssistantFeed, AssistantCa
   assert.match(cardsSrc, /\.id\('tray\.plan\.edit'\)/);
 
   const clientSrc = readEts('models/ClientModel.ets');
-  assert.match(clientSrc, /parseConversationTrayRecord\(/);
-  assert.match(clientSrc, /acceptConversationTrayRecord\(/);
-  assert.match(clientSrc, /reconcileOptimisticArchiveSnapshot\(/);
-  assert.match(clientSrc, /type === 'assistant_tray' \|\| type === 'conversation_tray'/);
-  assert.match(clientSrc, /!eventManager \|\| eventManager === this\.profile\.manager/);
+  const storeSrc = readEts('models/ClientSessionStore.ets');
+  const connectionSrc = readEts('models/ClientConnectionController.ets');
+  assert.match(storeSrc, /parseConversationTrayRecord\(/);
+  assert.match(storeSrc, /acceptConversationTrayRecord\(/);
+  assert.match(storeSrc, /reconcileOptimisticArchiveSnapshot\(/);
+  assert.match(connectionSrc, /type === 'assistant_tray' \|\| type === 'conversation_tray'/);
+  assert.match(connectionSrc, /!eventManager \|\| eventManager === this\.model\.profile\.manager/);
   assert.match(clientSrc, /supportsAssistantTray\(\)/);
 });
 
@@ -424,11 +426,12 @@ test('Wave43D Area 3: Blocked claude_bg archive/delete (#26069), optimistic arch
   assert.equal(noop.changed, false);
 
   const clientSrc = readEts('models/ClientModel.ets');
+  const storeSrc = readEts('models/ClientSessionStore.ets');
   assert.match(clientSrc, /setConversationArchived\(/);
-  assert.match(clientSrc, /applyOptimisticArchiveState\(/);
-  assert.match(clientSrc, /reconcileOptimisticArchiveSnapshot\(/);
+  assert.match(storeSrc, /applyOptimisticArchiveState\(/);
+  assert.match(storeSrc, /reconcileOptimisticArchiveSnapshot\(/);
   assert.match(clientSrc, /canDeleteSessionRow\(/);
-  assert.doesNotMatch(clientSrc, /isUnanswerableClaudeBgRow/);
+  assert.doesNotMatch([clientSrc, storeSrc, readEts('models/ClientConnectionController.ets')].join('\n'), /isUnanswerableClaudeBgRow/);
 
   // Optimistic archive/unarchive across ArchivedConversationsSheet, AutoConversationsSheet, AllChatActions & AgentWorkspace
   const archivedSheetSrc = readEts('components/ArchivedConversationsSheet.ets');
