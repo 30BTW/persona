@@ -103,6 +103,8 @@ export interface ClientConnectionHost {
   sideViews: () => Set<ClientModel>;
   peerConnection: (view: ClientModel) => ClientConnectionController;
   vault: () => CredentialVault | undefined;
+  setSessionToken: (token: string) => void;
+  sessionMatches: (token: string) => boolean;
   repository: (view?: ClientModel) => HubRepository | undefined;
   connectHubSocket: (transport: HubTransport, hubId: string, owns: () => boolean, confirm: (() => boolean) | undefined, dialFailure: (cause: Error) => void) => Promise<boolean>;
   clearPendingDecisions: () => void;
@@ -139,7 +141,7 @@ export interface ClientConnectionHost {
   countsViewsKey: (hubId: string) => string;
   agentsDisplayKey: (hubId: string) => string;
   restoreSnapshot: (generation: number, scope: string) => Promise<void>;
-  connectionFailure: (error: Error) => void;
+  connectionFailure: (error: Error, anonymousProbe?: boolean) => void;
   applyCountsRosterReconcile: (hub: string) => void;
   flushNotification: () => Promise<void>;
   transcriptKey: () => string;
@@ -415,7 +417,7 @@ export class ClientConnectionController {
       if (candidates.length < 2 || !candidates.some((candidate: MeshRouteCandidate): boolean => canonicalUrlKey(candidate.url) === active)) return false;
       let access: HubAccess | undefined;
       const token = await this.vault?.get(targetProfile.id, (value: HubAccess | undefined): void => { access = value; });
-      if (!current() || this.hasInFlightRouteWrites() || !token) return false;
+      if (!current() || this.hasInFlightRouteWrites() || !token || !this.host.sessionMatches(token)) return false;
       const attempts = await Pairing.measureRoutes(candidates, targetProfile.hubId, current, access);
       if (!current()) return false;
       if (this.hasInFlightRouteWrites()) { this.routePreferences.resetRecheck(); return false; }
@@ -584,6 +586,8 @@ export class ClientConnectionController {
         return;
       }
       this.model.error = 'hub_identity_error';
+    } else if (code === 'cloudflare_access_required' || code === 'cloudflare_access_rejected') {
+      this.model.error = code;
     } else if (error instanceof HttpFailure && (error.status === 401 || error.status === 403)) {
       this.pairingRequired = error.status === 401;
       this.model.error = this.pairingRequired ? 'workspace_pair_again' : 'permission_denied';
@@ -680,6 +684,7 @@ export class ClientConnectionController {
     try {
       await this.model.retryCleanup();
       const active = Wire.text(saved, 'active');
+      if (active === 'demo') { await this.model.useDemo(true); return; }
       const profile = this.model.profiles.find((item: HubProfile): boolean => item.id === active) || this.model.profiles.find((item: HubProfile): boolean => !this.host.cleanupProfiles().has(item.id));
       if (profile) { if (this.foreground) await this.model.selectProfile(profile); else this.model.profile = profile; }
     } finally {
@@ -1121,12 +1126,14 @@ export class ClientConnectionController {
       this.model.activeUrl = activeAddress;
       this.model.activeRouteVia = activeIsVia;
       this.activeRouteProxied = !!proxy;
-    } catch (error) { if (current()) this.host.connectionFailure(error as Error); return; }
+    } catch (error) { if (current()) this.host.connectionFailure(error as Error, true); return; }
     if (!current()) return;
     const routeKey = canonicalUrlKey(activeAddress);
     const dialFailure = (error: Error): void => {
       const compatCode = error instanceof HttpFailure ? hubCompatFromErrorCode(error.code) : hubCompatFromErrorCode(error.message);
-      if (compatCode || this.model.hubCompat === 'appTooOld') {
+      if (compatCode || this.model.hubCompat === 'appTooOld' ||
+        (error instanceof HttpFailure && (error.status === 401 || error.status === 403 ||
+          error.code === 'cloudflare_access_required' || error.code === 'cloudflare_access_rejected'))) {
         this.host.connectionFailure(error);
         return;
       }
@@ -1142,6 +1149,7 @@ export class ClientConnectionController {
       this.host.connectionFailure(error);
     };
     let defaultOwner = '';
+    this.host.setSessionToken(token);
     const probe = new HubTransport(new EndpointConfig(activeAddress, profile.hubId, token, activePin, '', [], proxy, access));
     try {
       const roster = Wire.parse(await probe.request('/api/v1/managers'));
