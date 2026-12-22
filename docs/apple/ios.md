@@ -1205,7 +1205,9 @@ Merged as before, and the folded Duo keeps the side rail it was given (#4231).
 - **More** (`MoreTab`, `MorePage`): every page of the owner's navigation as two columns of cards, in their saved order
   (`SidebarNavigationCatalog`), each its name over its page's symbol in the web's sidebar color
   (`DESIGN_SYSTEM.md` "Sidebar icon colors"); a page this app does not have is passed over, and the pages put away on
-  the web come last under **Put Away**, so none is lost on the phone. Search sits over the bar and Settings at the top
+  the web come last under **Put Away**, so none is lost on the phone. The two cards of a row are one height, the taller
+  one's (`ExtensionColumnsLayout`), and neither a symbol nor a count makes a card taller, so with one-line names every
+  card is one height (#38461). Search sits over the bar and Settings at the top
   right. It keeps a stack of its own: a page opened from the cards is a place's root, so it carries ☰ and no Back
   (`ShellPlaceRoot`, as the same page does on the other tabs), and choosing More again while one is open goes back to
   the cards.
