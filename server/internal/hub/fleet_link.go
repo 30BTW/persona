@@ -1091,7 +1091,7 @@ func (h *Hub) fleetRoutesRelayed(api *http.ServeMux) {
 			}
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		h.forwardOwned(w, h.captureOwnerAnswer(r), h.byInteraction)
+		h.forwardOwned(w, h.sharing().CaptureOwnerAnswer(r), h.byInteraction)
 	}))))
 	// A clarification is an owner's free-text message to the originating
 	// conversation, not a card answer. Restricted answer-only devices and
@@ -1117,7 +1117,7 @@ func (h *Hub) fleetRoutesRelayed(api *http.ServeMux) {
 			question := assistantwire.ClarificationProof{InteractionID: r.PathValue("id"), MachineID: ix.MachineID,
 				SessionID: ix.SessionID, Text: in.Text, ClientMsgID: clientID}
 			if pending && ix.CanClarify && utf8.RuneCountInString(strings.TrimSpace(in.Text)) <= 1000 {
-				admitted := h.captureHumanSubmission(r, in.Text)
+				admitted := h.sharing().CaptureHumanSubmission(r, in.Text)
 				if _, verified := admitted.Context().Value(trustedSubmissionKey{}).(devicewire.Submission); verified {
 					if clientID == "" {
 						clientID = "approval-question-" + ix.ID + "-" + randomHex(6)

@@ -324,7 +324,7 @@ func startPostgresDevicesManager(t *testing.T, primary *realTunnelHub, pg *db.DB
 		}
 	})
 	eventually(t, 10*time.Second, "sharing-capable manager connected on primary", func() bool {
-		conn, cap := primary.h.shareManagerState(devicesOwner)
+		conn, cap := primary.h.sharing().ShareManagerState(devicesOwner)
 		return conn && cap
 	})
 }

@@ -1220,17 +1220,17 @@ var movedClusters = []struct {
 	// stay in the root for the HTTP handlers, *Hub state/Store/locks, routing and origin-target orchestration, and
 	// call the package through its exported CanonicalOrigin/IsPublicOrigin/ShareHeaders/InjectPageMeta/... entry
 	// points. The shared public-IP classifier moved with the origin rule as PublicIP; private_network.go calls it.
-	// The wire prefix stays as the root publicSharePrefix alias of publicshare.AgentSharePrefix, so it is not in
-	// the locked name list. The row lists the top-level names that left under their old names.
+	// The wire prefix is publicshare.AgentSharePrefix at every root use site; the old root alias is gone, so it is
+	// not in the locked name list. The row lists the top-level names that left under their old names.
 	//
 	// SHARE-1 (#34788, Stage 2 stateful single-writer takeover) then moved the stateful sharing/site/admin/caller
 	// cores of sharing_http.go, sharing_site.go, sharing_admin_assistant.go, sharing_caller.go and
 	// sharing_authority.go into this same package as the publicshare.Sharing service behind a leaf-only Host port.
-	// The root keeps thin same-name forwarders (sharing_shell.go), the shared ingress/slots runtime
-	// (sharing_runtime.go, also used by review_shares.go), the root store interfaces/fakes and the literal route
-	// registrations the route guards read; those root-held names (sharingSiteView alias, managerOwnerStore,
-	// shareRoutingStore, hashToken, publicSharePrefix, ...) are therefore intentionally not listed here. The names
-	// below are the free DTOs/state/helpers that no longer exist at the root and must not flow back.
+	// The root keeps the lazy service constructor and root store interfaces (sharing_host.go), the shared
+	// ingress/slots runtime (sharing_runtime.go, also used by review_shares.go) and the root store fakes; the
+	// frozen route patterns are registered by the subpackage's own registrars, which mountedRouteSourceDirs
+	// scans. Those root-held names (shareRoutingStore, hashToken, ...) are therefore intentionally not listed
+	// here. The names below are the free DTOs/state/helpers that no longer exist at the root and must not flow back.
 	{"hub", "hub/publicshare", nil, []string{
 		"canonicalShareOrigin", "isPublicShareOrigin", "originFromPublicURL", "shareOriginRank",
 		"normalizeSharingSite", "matchesShareOriginHost", "isSharePath", "exactPublicShare",
