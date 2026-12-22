@@ -8982,29 +8982,40 @@ in the next 12 hours, those going on first, then by start, at most 5. `calendar`
 - `needs_grant`: the owner has not let the bot's app read their calendar. `events` is empty. While an authorization
   they were asked for is still open, `grant_pending` is true and `grant_link` is its page: show that Persona waits for
   them to allow it, with that page to open again. A reload or another device reads the page here and never sends
-  `calendar-grant` for it: near its end that would start a new authorization and stop following the page the owner
-  may be on.
+  `calendar-grant` for it: that can start a new authorization and stop following the page the owner may be on.
 - `unavailable`: it cannot be asked for here.
 - `ready`: `events` lists the meetings.
 
 `private: true` marks an event private in the owner's calendar. Its title may be shown on the owner's own screens in
 the app, but never in a notification, a lock-screen or widget surface, a Live Activity or anything shared with others.
 
-`calendar-grant` starts, or joins, the owner's authorization of `calendar:calendar:readonly` on the bot's app (one-tap
-device flow when the hub holds the app secret, or browser OAuth completing at `/lark-oauth` when tokens come from an
-extension), and answers its page. `redirect_uri` is optional on the request (used for browser OAuth; when omitted, the
-hub derives `public_url + /lark-oauth`). Send it only when the owner taps Allow and `upcoming` says `needs_grant`
-without `grant_pending`. The client opens the link from the owner's tap: a page opened after an await is blocked by
-Safari and iOS, so render it as a link or button.
+`calendar-grant` starts or joins the owner's calendar authorization on the bot's app and answers with its page.
+The page uses the device flow when the hub holds the app secret, or browser OAuth completing at `/lark-oauth` when
+an extension supplies tokens. An open page requesting `calendar:calendar:readonly` or both `calendar:calendar:read`
+and `calendar:calendar.event:read` can satisfy a calendar request, including after a restart. A fresh device request
+starts a new page when the existing one has two minutes or less left. An explicit calendar authorization request
+also replaces a pending coarse page when the owner has yet to grant that scope and the app has opened only the
+fine-grained set. The replacement keeps the other scopes on the previous page, including any meeting scope.
+For browser OAuth, `redirect_uri` is optional and defaults to `public_url + /lark-oauth`. Send the request when the
+owner taps Allow and `upcoming` says `needs_grant` without `grant_pending`. The client opens the link from the
+owner's tap: a page opened after an await is blocked by Safari and iOS, so render it as a link or button.
+
+When starting a new page, Persona preserves the owner's existing scopes and prefers a calendar set the owner already
+holds or can complete with the app's granted user permissions. Otherwise it prefers the fine-grained pair when both
+are open, then the coarse scope. If the app's scope list is unavailable, Persona falls back to the coarse scope.
+If neither set is open, the device flow also falls back to the coarse scope and an admin may need to open a set by hand.
+In browser OAuth, app configuration attempts to add and publish the fine-grained pair. Scopes that require admin
+approval become usable after approval.
 
 The calendar is read with the owner's user access token for the bot's app (`POST
 /open-apis/calendar/v4/calendars/primary`, then `GET …/calendars/{id}/events/instance_view`, repeating events
 expanded). This is the grant the daily sync uses, under its one refresh lock (`larksync` `OwnerToken`), never
 lark-cli's. A token Feishu refused is refreshed only for the owner the read began for, while they are still the one
-paired with Join online meetings on; otherwise the read fails and nobody's token is used. A grant holding `calendar:calendar:readonly`, or `calendar:calendar:read` with
-`calendar:calendar.event:read` or `calendar:calendar`, reads it. An authorization under way is shared only by callers
-whose scope it asks for. A newer one that covers an older one replaces it: the older one's callers wait for the newer
-one, and its page no longer completes anything.
+paired with Join online meetings on; otherwise the read fails and nobody's token is used.
+A grant holding `calendar:calendar:readonly`, or `calendar:calendar:read` with `calendar:calendar.event:read` or
+`calendar:calendar`, reads it. A pending device authorization is shared when it asks for a full set the caller can use.
+If a newer device authorization covers the older page's scope requirements, its waiters move to the newer page,
+and the older page no longer completes anything.
 
 The meeting number is the last 9 digits of the event's `vchat.meeting_url`, as the open platform defines a meeting
 number. That a calendar's links always have that shape is still to be confirmed against a live calendar.
