@@ -6054,7 +6054,7 @@
   },
   {
     "name": "kb_history_resume",
-    "description": "Approve the selected plan and start or resume, clearing a stop. Only after the user saw kb_history_plan and explicitly asked; after a stop, check kb_history_status first. `slow` is the slowest pace for two hours. `requeue_deferred` retries deferred chats from saved positions when the source read mode changes or the user asks.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "Approve the plan and resume, clearing a stop. Only after kb_history_plan and the user asked; after a stop, check kb_history_status. `slow:true` means the slowest pace for two hours; `slow:false` clears slow-response backoff; omitted preserves it. `requeue_deferred` retries deferred chats after a read-mode change or request.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "required": [
