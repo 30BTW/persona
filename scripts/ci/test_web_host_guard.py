@@ -2091,7 +2091,8 @@ export function TypeSelect({ types, value, onChange }) {
         seam_sources = {"web/src/views/chat/chat-surface.tsx"}
         # ChatView statically mounts SwarmBoardSlot, which lazy-mounts SwarmBoardBar; the lazy edge is resolved
         # from the same snapshot and both modules are part of the real header reachability graph (#34453).
-        lazy_sources = {CHAT + "SwarmBoardSlot.tsx", CHAT + "SwarmBoardBar.tsx"}
+        # MessageActions lazy-mounts MessageOutlineSlot the same way, once its placement is visible (#39086).
+        lazy_sources = {CHAT + "SwarmBoardSlot.tsx", CHAT + "SwarmBoardBar.tsx", CHAT + "MessageOutlineSlot.tsx"}
         self.assertEqual(loaded - set(WEB["builders"]["callers"]) - {HOST, BINDING, guard.parity.WEB},
                          WEB["bindings"]["renderers"].keys() | set(WEB["bindings"]["children"]) |
                          WEB["builders"]["arrays"].keys() |
