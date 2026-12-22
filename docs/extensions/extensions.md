@@ -1193,16 +1193,17 @@ An extension granted `device.relay:<channel>` in `permissions.hub` can discover 
 
 | Method | Parameters | Returns | Scope |
 | --- | --- | --- | --- |
-| `device.relay.devices` | `{channel}` | `{devices: [{device_id, credential_id?, name, platform, app_version?, online, primary, channel, protocol_version, meta?, connected_since?, last_seen?}]}` | `device.relay:<channel>` |
-| `device.relay.call` | `{device_id, channel, call_id?, timeout_ms?, payload?}` | `{call_id, device_id, channel, ok, result?, error?}` | `device.relay:<channel>` |
-| `device.relay.cancel` | `{device_id, channel, call_id, reason?}` | `{cancelled}` | `device.relay:<channel>` |
+| `device.relay.devices` | `{channel}` | `{devices: [{device_id, credential_id?, name, platform, app_version?, online, primary, channel, protocol_version, origin_binding?, meta?, connected_since?, last_seen?}]}` | `device.relay:<channel>` |
+| `device.relay.call` | `{device_id, channel, call_id?, timeout_ms?, origin_binding?, payload?}` | `{call_id, device_id, channel, ok, result?, error?}` | `device.relay:<channel>` |
+| `device.relay.cancel` | `{device_id, channel, call_id, origin_binding?, reason?}` | `{cancelled}` | `device.relay:<channel>` |
 
 The schema is `schema/extension/device_relay.schema.json`; the Go SDK exposes `ext.Hub.DeviceRelayDevices`, `ext.Hub.DeviceRelayCall`, and `ext.Hub.DeviceRelayCancel`.
 
 - **Targeted single-device routing**: the hub forwards `device_relay_call` only to the requested online `device_id` on `channel` (never broadcasts, never falls back to another device). Disconnecting mid-call fails immediately with `device_disconnected`; unregistering the channel fails in-flight calls on that channel with `channel_unavailable`.
+- **Verified installation origin**: a device channel may register `origin_binding: {version: 1, required?: true}` (or advertise `protocol_version >= 2`, which negotiates version 1 without making it mandatory), and discovery reports the same object. A call or cancel may request `origin_binding: {version: 1}`. The manager derives an anonymous installation pseudonym and its install generation from the live installation record, signs the exact manager, extension, channel, target device, operation and named grant, and the hub verifies that proof and its expiry against the authenticated manager session. The device frame then carries the host-issued `origin_binding`; identity fields in the extension params or opaque payload are never read. A required channel without that proof, an old phone that did not negotiate support, a stale install generation, or a mismatched target fails closed. Calls without the request on an optional channel keep the legacy behavior.
 - **Bounds and isolation**: channel registrations stay strictly in memory (up to 16 channels per connection, `meta` <= 16 KiB) and never enter `register_phone` tools. Requests enforce `payload` <= 512 KiB, `result` <= 4 MiB, `timeout_ms` in `[1000, 60000]` (default 15000), and concurrency caps of 8 in-flight calls per device, 16 per extension, and 128 globally (`busy`).
-- **Ownership**: only the manager/extension pair that initiated `call_id` may cancel it via `device.relay.cancel`; another caller receives `permission_denied`.
-- **Errors**: `permission_denied` (`{scope}`), `invalid_params`, `assistant_offline`, `device_not_found`, `device_offline`, `channel_unavailable`, `device_disconnected`, `response_too_large`, `busy`, `timeout`, `cancelled`.
+- **Ownership**: only the manager/extension/installation pair that initiated `call_id` may cancel it via `device.relay.cancel`; another caller or install generation receives `permission_denied` or `origin_binding_stale`.
+- **Errors**: `permission_denied` (`{scope}`), `invalid_params`, `assistant_offline`, `device_not_found`, `device_offline`, `channel_unavailable`, `device_disconnected`, `response_too_large`, `busy`, `timeout`, `cancelled`, `origin_binding_unavailable`, `origin_binding_required`, `origin_binding_unsupported`, `origin_binding_invalid`, `origin_binding_expired`, `origin_binding_stale`.
 
 ```json
 {"permissions":{"hub":["transcription"]}}
