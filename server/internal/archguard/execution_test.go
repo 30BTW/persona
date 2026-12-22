@@ -39,11 +39,15 @@ func taskWorkspaceLocalExecutor(pkg string) bool {
 }
 
 // executionImportAllowed keeps a root's own subtree out of the forbidden node
-// predicate. Registered node-home local executors are also shared device-local
-// leaves: legacy execution domains still link them while W10-2 moves their own
-// homes. Sibling execution domains remain forbidden.
+// predicate. A legacy domain may also link a registered node execution domain:
+// those are the new paths of the same top-level cross-domain imports it already
+// had during W10. Registered node-home local executors are shared device-local
+// leaves. Node-home sibling execution domains remain forbidden.
 func executionImportAllowed(dep, ownRoot string) bool {
 	if ownRoot != "" && under(dep, ownRoot) {
+		return true
+	}
+	if ownRoot != "" && !strings.HasPrefix(ownRoot, "internal/node/") && executionDomain(dep) {
 		return true
 	}
 	return slices.ContainsFunc(localExecutors, func(root string) bool {
@@ -71,9 +75,8 @@ func executionImportProblems(files []goFile) []string {
 
 	forbidden := slices.Concat([]string{"internal/node", "internal/nodecmd"}, hubPart, managerPart)
 	var problems []string
-	seen := make(map[string]bool)
-	var visit func(string, string, string)
-	visit = func(pkg, path, ownRoot string) {
+	var visit func(string, string, string, map[string]bool)
+	visit = func(pkg, path, ownRoot string, seen map[string]bool) {
 		if seen[pkg] {
 			return
 		}
@@ -86,11 +89,13 @@ func executionImportProblems(files []goFile) []string {
 				problems = append(problems, next)
 				continue
 			}
-			visit(dep, next, ownRoot)
+			visit(dep, next, ownRoot, seen)
 		}
 	}
 	for _, root := range roots {
-		visit(root, root, executionRoot(root))
+		// A shared dependency must be evaluated with each root's own domain and path;
+		// a single visited set could suppress the second root's forbidden edge.
+		visit(root, root, executionRoot(root), make(map[string]bool))
 	}
 	return problems
 }
@@ -141,6 +146,34 @@ func TestExecutionNodeHomeAllowsOnlyItsOwnSubtree(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A legacy domain keeps its pre-W10 cross-domain edges when the dependency's new
+// home moves under internal/node; the node prefix alone must not make that edge illegal.
+func TestExecutionLegacyDomainAllowsMovedExecutionHome(t *testing.T) {
+	files := []goFile{{
+		pkg:     "internal/agentexec/modelswitch",
+		imports: []string{modulePath + "internal/node/agentexec/claude"},
+	}}
+	if got := executionImportProblems(files); len(got) != 0 {
+		t.Fatalf("legacy domain to moved node home = %v, want none", got)
+	}
+}
+
+// The visited set belongs to one root: reaching a shared package from a domain
+// that may import a subtree must not hide the edge from a sibling domain that may not.
+func TestExecutionVisitedSetIsPerRoot(t *testing.T) {
+	const shared = "internal/shared"
+	files := []goFile{
+		{pkg: "internal/node/execpolicy", imports: []string{modulePath + shared}},
+		{pkg: "internal/node/sessionexec", imports: []string{modulePath + shared}},
+		{pkg: shared, imports: []string{modulePath + "internal/node/execpolicy/records"}},
+	}
+	got := executionImportProblems(files)
+	want := []string{"internal/node/sessionexec -> " + shared + " -> internal/node/execpolicy/records"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("problems = %v, want %v", got, want)
 	}
 }
 

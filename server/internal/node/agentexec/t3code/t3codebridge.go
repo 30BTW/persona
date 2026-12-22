@@ -21,8 +21,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/agentexec/t3code/status"
-	"github.com/nwverse/persona/server/internal/agentexec/t3code/visit"
+	"github.com/nwverse/persona/server/internal/node/agentexec/t3code/status"
+	"github.com/nwverse/persona/server/internal/node/agentexec/t3code/visit"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"

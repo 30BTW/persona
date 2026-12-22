@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/t3code/visit/t3codevisittest"
+	"github.com/nwverse/persona/server/internal/node/agentexec/t3code/visit/t3codevisittest"
 )
 
 // standIn is a stand-in T3 Code server on a loopback port, a Visitor for it, and what the Visitor logged.

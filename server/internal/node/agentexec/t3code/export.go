@@ -5,7 +5,7 @@ import (
 	"net"
 	"path/filepath"
 
-	visit "github.com/nwverse/persona/server/internal/agentexec/t3code/visit"
+	visit "github.com/nwverse/persona/server/internal/node/agentexec/t3code/visit"
 )
 
 // Bridge is the in-process T3 Code bridge over one end of a net.Pipe.

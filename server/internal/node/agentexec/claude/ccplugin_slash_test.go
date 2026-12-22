@@ -7,7 +7,7 @@ import (
 )
 
 func TestCCPluginSlashPolicyParity(t *testing.T) {
-	source, err := os.ReadFile("../../../../integrations/claude-code-plugin/hooks/slash-commands.ts")
+	source, err := os.ReadFile("../../../../../integrations/claude-code-plugin/hooks/slash-commands.ts")
 	if err != nil {
 		t.Fatal(err)
 	}

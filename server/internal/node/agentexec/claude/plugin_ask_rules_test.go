@@ -46,7 +46,7 @@ func pluginScreenFixtureText(string) string {
 
 func pluginScreenFixture(t *testing.T, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "screen", "testdata", name))
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "screen", "testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}

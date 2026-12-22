@@ -11,10 +11,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/claudeplugin"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/localpath"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

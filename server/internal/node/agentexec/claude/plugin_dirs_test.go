@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 )
 
 // The plugin goes into the user's ~/.claude and the directory the node's environment names, never a profile of
