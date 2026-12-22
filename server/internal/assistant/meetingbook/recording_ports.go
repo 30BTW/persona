@@ -1,13 +1,9 @@
-// Package recordingbridge exposes the Assistant's current knowledge, resident meeting-session and transcription
-// choices to the Manager's controlled recording transports. It owns no second store and retains no engine across
-// requests.
-//
-//persona:layer application
-package recordingbridge
+package meetingbook
 
 import (
 	"context"
 	"errors"
+	"net/http"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/kb"
@@ -39,8 +35,8 @@ type Ports struct {
 	transcribers Transcriptions
 }
 
-// New binds the bridge to the Assistant's existing lazy accessors.
-func New(knowledge Knowledge, runCtx func() context.Context, sessions func() *meetingsessionapp.Service,
+// newRecordingPorts binds the bridge to the Assistant's existing lazy accessors.
+func newRecordingPorts(knowledge Knowledge, runCtx func() context.Context, sessions func() *meetingsessionapp.Service,
 	roomTools func() []string, target func(context.Context) (string, string, error), transcribers Transcriptions) *Ports {
 	return &Ports{knowledge: knowledge, runCtx: runCtx, sessions: sessions, roomTools: roomTools, target: target, transcribers: transcribers}
 }
@@ -64,9 +60,15 @@ func (p *Ports) RecordingCore(ctx context.Context) (any, error) {
 	return e.RecordingCore(), nil
 }
 
-// RecordingAudioStore resolves the current PCM store. The inherited audio methods carry no context, so this uses the
+// HostSessionHandler returns the narrow document and day-audio routes mounted behind the Manager's session-bridge
+// authentication. The route table and recording semantics stay in the Assistant meeting package, not extmgr.
+func (p *Ports) HostSessionHandler() (string, http.Handler) {
+	return RecordingSessionPrefix, NewSessionHandler(p.RecordingKBDocStore, p.RecordingCore)
+}
+
+// HostAudioStore resolves the current PCM store. The inherited audio methods carry no context, so this uses the
 // Assistant's run context rather than retaining an engine at Manager startup.
-func (p *Ports) RecordingAudioStore() (any, error) {
+func (p *Ports) HostAudioStore() (any, error) {
 	ctx := context.Background()
 	if p.runCtx != nil {
 		ctx = p.runCtx()
@@ -81,14 +83,14 @@ func (p *Ports) RecordingAudioStore() (any, error) {
 	return e.Store, nil
 }
 
-// RecordingSessionPort binds the bridge to the one resident meeting-session Service, never a second book.
-func (p *Ports) RecordingSessionPort() any {
+// HostSessionPort binds the bridge to the one resident meeting-session Service, never a second book.
+func (p *Ports) HostSessionPort() any {
 	return meetingsessionapp.NewPortAdapter(p.sessions(), p.roomTools)
 }
 
-// RecordingTranscriptionBridgeTarget returns the selected contribution and its current installation identity. The
+// HostTranscriptionTarget returns the selected contribution and its current installation identity. The
 // legacy choice string also contains the reference and must never be used as the installation pin.
-func (p *Ports) RecordingTranscriptionBridgeTarget(ctx context.Context) (ref, pinnedInstall string, err error) {
+func (p *Ports) HostTranscriptionTarget(ctx context.Context) (ref, pinnedInstall string, err error) {
 	ref, _, err = p.target(ctx)
 	if err != nil || ref == "" {
 		return ref, "", err
@@ -101,14 +103,6 @@ func (p *Ports) RecordingTranscriptionBridgeTarget(ctx context.Context) (ref, pi
 		return ref, "", errors.New("the selected transcription installation is not available")
 	}
 	return ref, pinnedInstall, nil
-}
-
-type captureCaptionAsker interface {
-	AskFromCaptions(ctx context.Context, id, askID string, at float64) (recordingwire.LiveAsk, error)
-}
-
-type captureOwnerMarker interface {
-	MarkCaptureOwnerAsked(ctx context.Context, id string, at time.Time) error
 }
 
 type captureWithPorts struct {
@@ -148,9 +142,9 @@ func (c *captureAskMark) MarkCaptureOwnerAsked(ctx context.Context, id string, a
 	return c.marker.MarkCaptureOwnerAsked(ctx, id, at)
 }
 
-// Wrap adds bridge providers without hiding optional Lark capabilities. A capability is exposed only when inner
+// wrapRecordingCapture adds bridge providers without hiding optional Lark capabilities. A capability is exposed only when inner
 // implements it, preserving ProjectCapture's truthful method set.
-func Wrap(inner recordinghost.Capture, ports *Ports) recordinghost.Capture {
+func wrapRecordingCapture(inner recordinghost.Capture, ports *Ports) recordinghost.Capture {
 	if inner == nil {
 		return nil
 	}

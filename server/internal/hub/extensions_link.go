@@ -604,7 +604,7 @@ func (h *Hub) extensionAPIs(next http.Handler, mux *http.ServeMux) http.Handler 
 			h.relayToManager(w, r, false)
 		}
 		if route, ok := assistantwire.MeetingReceiptRoute(r.Method, path); ok {
-			h.withBodyIDReceipt(meetingReceiptRoutes[route], relay)(w, r)
+			h.withBodyIDReceipt(meetingReceiptRoutes[route], relay)(w, withManager(r, ownerID))
 			return
 		}
 		for _, rc := range api.Receipts {

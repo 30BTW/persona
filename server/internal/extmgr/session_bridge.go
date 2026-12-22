@@ -74,7 +74,7 @@ type sessionBridge struct {
 	ln        net.Listener
 	srv       *http.Server
 	port      sessionBridgeBackend
-	docs      recordingBridgeProvider
+	mux       *http.ServeMux
 	logf      func(string, ...any)
 	consumers bridgeConsumers
 
@@ -130,6 +130,7 @@ func startSessionBridge(path string, port sessionBridgeBackend, logf func(string
 		marks:     map[string]sessionMark{},
 	}
 	mux := http.NewServeMux()
+	b.mux = mux
 	// These are the bridge's own Unix-socket endpoints, not Hub HTTP routes.
 	// A table keeps the independent listener's surface in one place and keeps
 	// the Hub route inventory from listing paths the Hub never serves.
@@ -150,7 +151,6 @@ func startSessionBridge(path string, port sessionBridgeBackend, logf func(string
 	} {
 		mux.HandleFunc(path, handle)
 	}
-	b.registerRecordingKBDocRoutes(mux)
 	b.srv = &http.Server{Handler: mux}
 	go func() {
 		if err := b.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && b.logf != nil {

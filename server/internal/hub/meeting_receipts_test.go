@@ -70,30 +70,30 @@ func TestExtensionMeetingReceiptsStayWithSelectedManager(t *testing.T) {
 	h.keepExtReport(assistantwire.AssistantID, report)
 	h.keepExtReport(otherID, report)
 	path := "/api/v1/recordings/0f8fad5b-d9cb-469f-a165-70867728950e/just-me"
-	type answer struct{ who, code string }
-	send := func(manager, body string) (int, answer) {
-		path := path
-		if manager != "" {
-			path += "?manager=" + manager
-		}
-		status, raw := call(t, mux, http.MethodPost, path, h.cfg.Token, body)
-		out := answer{}
-		out.who, _ = raw["who"].(string)
-		out.code, _ = raw["code"].(string)
-		return status, out
+	type answer struct{ Who, Code string }
+	send := func(manager, body string, viaHeader ...bool) (int, answer) {
+		return clientoptest.PostManagerJSON[answer](t, mux, h.cfg.Token, path, body, manager, len(viaHeader) > 0 && viaHeader[0])
 	}
 	bodyA := `{"id":"a0000000-0000-4000-8000-000000000011","text":"hello"}`
-	if code, out := send("", bodyA); code != http.StatusOK || out.who != assistantwire.AssistantID || assistant.accepts.Load() != 1 {
+	if code, out := send("", bodyA); code != http.StatusOK || out.Who != assistantwire.AssistantID || assistant.accepts.Load() != 1 {
 		t.Fatalf("assistant first: %d %v, calls=%d", code, out, assistant.accepts.Load())
 	}
 	if code, _ := send("", bodyA); code != http.StatusOK || assistant.accepts.Load() != 1 {
 		t.Fatalf("assistant retry: %d, calls=%d", code, assistant.accepts.Load())
 	}
-	if code, out := send("", `{"id":"a0000000-0000-4000-8000-000000000011","text":"changed"}`); code != http.StatusConflict || out.code != "op_id_reused" || assistant.accepts.Load() != 1 {
+	if code, out := send("", `{"id":"a0000000-0000-4000-8000-000000000011","text":"changed"}`); code != http.StatusConflict || out.Code != "op_id_reused" || assistant.accepts.Load() != 1 {
 		t.Fatalf("assistant conflicting body: %d %v, calls=%d", code, out, assistant.accepts.Load())
 	}
+	for _, viaHeader := range []bool{true, false} {
+		if code, out := send(otherID, bodyA, viaHeader); code != http.StatusConflict || out.Code != "op_id_reused" {
+			t.Fatalf("same body id on another manager (header=%v): %d %v", viaHeader, code, out)
+		}
+	}
+	if other.accepts.Load() != 0 || assistant.accepts.Load() != 1 {
+		t.Fatalf("cross-manager replay ran a manager: assistant=%d other=%d", assistant.accepts.Load(), other.accepts.Load())
+	}
 	bodyB := `{"id":"b0000000-0000-4000-8000-000000000011","text":"hello"}`
-	if code, out := send(otherID, bodyB); code != http.StatusOK || out.who != otherID || other.accepts.Load() != 1 {
+	if code, out := send(otherID, bodyB); code != http.StatusOK || out.Who != otherID || other.accepts.Load() != 1 {
 		t.Fatalf("other first: %d %v, calls=%d", code, out, other.accepts.Load())
 	}
 	if code, _ := send(otherID, bodyB); code != http.StatusOK || other.accepts.Load() != 1 || assistant.accepts.Load() != 1 {

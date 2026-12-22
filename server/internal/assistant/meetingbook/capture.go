@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/recordingbridge"
 	"github.com/nwverse/persona/server/internal/meetingsession/meetingsessionapp"
 	"github.com/nwverse/persona/server/internal/meetingsessionwire"
 	"github.com/nwverse/persona/server/internal/recordinghost"
@@ -46,10 +45,10 @@ func ProjectCapture(inner recordinghost.Capture, sessionFn func() *meetingsessio
 // ProjectCaptureWithBridge composes lifecycle projection with the current-knowledge and resident-session providers
 // used by the Manager's recording transports.
 func ProjectCaptureWithBridge(inner recordinghost.Capture, sessions func() *meetingsessionapp.Service,
-	knowledge recordingbridge.Knowledge, runCtx func() context.Context, roomTools func() []string,
-	target func(context.Context) (string, string, error), transcribers recordingbridge.Transcriptions) recordinghost.Capture {
-	ports := recordingbridge.New(knowledge, runCtx, sessions, roomTools, target, transcribers)
-	return recordingbridge.Wrap(ProjectCapture(inner, sessions), ports)
+	knowledge Knowledge, runCtx func() context.Context, roomTools func() []string,
+	target func(context.Context) (string, string, error), transcribers Transcriptions) recordinghost.Capture {
+	ports := newRecordingPorts(knowledge, runCtx, sessions, roomTools, target, transcribers)
+	return wrapRecordingCapture(ProjectCapture(inner, sessions), ports)
 }
 
 // captureCaptionAsker is the structural signature of the Lark meeting bot's local captionAsker

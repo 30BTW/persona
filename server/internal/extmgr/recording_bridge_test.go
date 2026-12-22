@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
+	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/meetingsession/meetingsessionapp"
 	"github.com/nwverse/persona/server/internal/recordinghost"
@@ -99,7 +100,7 @@ func (f *recordingKBDocStoreFake) List(_ context.Context, q kbdoc.ListQuery) (kb
 }
 
 type recordingBridgeProviderFake struct {
-	recordingBridgeProvider
+	captureHostProvider
 	mu        sync.Mutex
 	docs      []recordingwire.KBDocStore
 	docCalls  int
@@ -127,9 +128,9 @@ func (p *recordingBridgeProviderFake) RecordingCore(context.Context) (any, error
 	return p.core, nil
 }
 
-func (p *recordingBridgeProviderFake) RecordingSessionPort() any { return p.session }
+func (p *recordingBridgeProviderFake) HostSessionPort() any { return p.session }
 
-func (p *recordingBridgeProviderFake) RecordingTranscriptionBridgeTarget(context.Context) (string, string, error) {
+func (p *recordingBridgeProviderFake) HostTranscriptionTarget(context.Context) (string, string, error) {
 	return p.targetRef, p.targetPin, nil
 }
 
@@ -155,7 +156,7 @@ func recordingBridgeHTTP(t *testing.T, socketPath, token, endpoint string, body 
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, recordingKBDocBodyMost+2))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, (16<<20)+2))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +167,8 @@ func TestRecordingKBDocTransportForwardsAllEightMethods(t *testing.T) {
 	h := newSessionBridgeHarness(t)
 	store := &recordingKBDocStoreFake{}
 	provider := &recordingBridgeProviderFake{docs: []recordingwire.KBDocStore{store}}
-	h.bridge.setKBDocProvider(provider)
+	h.bridge.mountAuthenticated(meetingbook.RecordingSessionPrefix,
+		meetingbook.NewSessionHandler(provider.RecordingKBDocStore, provider.RecordingCore))
 
 	const id = "00000000-0000-4000-8000-000000000001"
 	tests := []struct {
@@ -216,7 +218,8 @@ func TestRecordingKBDocTransportResolvesCurrentStoreAndAssetLimit(t *testing.T) 
 	first := &recordingKBDocStoreFake{}
 	second := &recordingKBDocStoreFake{}
 	provider := &recordingBridgeProviderFake{docs: []recordingwire.KBDocStore{first, second}}
-	h.bridge.setKBDocProvider(provider)
+	h.bridge.mountAuthenticated(meetingbook.RecordingSessionPrefix,
+		meetingbook.NewSessionHandler(provider.RecordingKBDocStore, provider.RecordingCore))
 
 	for i := 0; i < 2; i++ {
 		status, raw := recordingBridgeHTTP(t, h.path, h.token, "/recording/kbdoc/read-part",
@@ -235,6 +238,12 @@ func TestRecordingKBDocTransportResolvesCurrentStoreAndAssetLimit(t *testing.T) 
 	if status != http.StatusBadRequest || !bytes.Contains(raw, []byte(`"field":"data"`)) {
 		t.Fatalf("oversized asset status=%d body=%s", status, raw)
 	}
+}
+
+type recordingAuxReadResponse struct {
+	Found  bool   `json:"found"`
+	Data   []byte `json:"data,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 type recordingAuxCoreFake struct {
@@ -293,7 +302,8 @@ func TestRecordingNarrowFilesAndDayAudioUseCASAndSameGrants(t *testing.T) {
 	core.meta.Until = core.now.Add(time.Hour)
 	core.held = [][2]float64{{0, 1.5}, {2, 3}}
 	provider := &recordingBridgeProviderFake{core: core}
-	h.bridge.setKBDocProvider(provider)
+	h.bridge.mountAuthenticated(meetingbook.RecordingSessionPrefix,
+		meetingbook.NewSessionHandler(provider.RecordingKBDocStore, provider.RecordingCore))
 
 	const id = "00000000-0000-4000-8000-000000000001"
 	for _, file := range []string{"live.json", "hub_segments.json", "speaker_turns.json"} {
@@ -420,13 +430,13 @@ func stringPointer(v string) *string { return &v }
 
 type recordingStartupCapture struct {
 	recordinghost.Capture
-	recordingBridgeProvider
+	captureHostProvider
 }
 
 func TestRecordingBridgesStartAndCloseWithManager(t *testing.T) {
 	adapter := meetingsessionapp.NewPortAdapter(nil, nil)
 	provider := &recordingBridgeProviderFake{session: adapter, targetRef: "transcribe.test", targetPin: "install-1"}
-	capture := &recordingStartupCapture{recordingBridgeProvider: provider}
+	capture := &recordingStartupCapture{captureHostProvider: provider}
 	manager := New(Options{
 		Dir:              t.TempDir(),
 		RecordingCapture: func() recordinghost.Capture { return capture },

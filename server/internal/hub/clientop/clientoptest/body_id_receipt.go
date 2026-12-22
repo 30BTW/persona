@@ -1,15 +1,39 @@
 package clientoptest
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // BodyIDWrapper is the Hub's receipt wrapper for routes whose body names the operation.
 type BodyIDWrapper func(kind string, next http.HandlerFunc) http.HandlerFunc
+
+// PostManagerJSON sends an authenticated app request with manager selection by header or query and decodes its
+// JSON response for receipt assertions.
+func PostManagerJSON[T any](t *testing.T, h http.Handler, token, path, body, manager string, viaHeader bool) (int, T) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
+	if manager != "" && viaHeader {
+		req.Header.Set(assistantwire.ManagerHeader, manager)
+	} else if manager != "" {
+		query := req.URL.Query()
+		query.Set(assistantwire.ManagerQuery, manager)
+		req.URL.RawQuery = query.Encode()
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	var out T
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
+}
 
 // CheckBodyIDReceipts exercises same-id replay, conflicting bodies, passthrough without an id, and reclaim of an
 // unknown follow-up. markFollowupUnknown changes the saved follow-up operation to unknown as a restart does.
