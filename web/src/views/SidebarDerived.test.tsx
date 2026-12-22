@@ -715,6 +715,7 @@ describe("SidebarDerived View all chats footer", () => {
     unarchivedCount?: number;
     onNavigate?: () => void;
     route?: Parameters<typeof Sidebar>[0]["route"];
+    classic?: boolean;
   }) => {
     const conversations = opts?.conversations ?? [
       conv("main", "Main"),
@@ -742,7 +743,7 @@ describe("SidebarDerived View all chats footer", () => {
     );
     localStorage.setItem("persona.sidebarPrimaryTab", "chats");
     await refreshAssistant();
-    writeSidebarDerivedNav(true);
+    writeSidebarDerivedNav(!opts?.classic);
     const route = opts?.route ?? { name: "persona" as const };
     await act(async () => {
       root.render(<Sidebar route={route} onSearch={() => {}} onNewAgent={() => {}} onNavigate={opts?.onNavigate} />);
@@ -773,6 +774,26 @@ describe("SidebarDerived View all chats footer", () => {
     reset();
     resetDirectionNames();
     resetDirectionTree();
+  });
+
+  it.each([
+    { classic: true, ordinary: false },
+    { classic: true, ordinary: true },
+    { classic: false, ordinary: false },
+    { classic: false, ordinary: true },
+  ])("lists every chat the View all chats count includes, the main chat once and first: %j", async ({ classic, ordinary }) => {
+    const conversations = [
+      conv("main", "Main", { updated_at: "2026-12-09T09:00:00Z" }),
+      ...(ordinary ? [conv("notes", "Project notes")] : []),
+    ];
+    await mountDerived({ classic, conversations, unarchivedCount: conversations.length });
+    const viewAll = host.querySelector<HTMLAnchorElement>(`[data-ui-placement="${NAV_CONVERSATION_VIEW_ALL}"]`)!;
+    expect(viewAll.textContent).toContain(String(conversations.length));
+    act(() => { viewAll.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, detail: 1 })); });
+    await settle();
+
+    const titles = [...document.body.querySelectorAll('[data-all-chats] [role="option"] .truncate')].map((el) => el.textContent);
+    expect(titles).toEqual([t("sidebar.main_chat"), ...(ordinary ? ["Project notes"] : [])]);
   });
 
   it("renders View all chats with unarchived count across chat sub-tabs and when Mine is empty", async () => {

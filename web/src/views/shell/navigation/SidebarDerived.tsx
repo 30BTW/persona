@@ -1060,6 +1060,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
           open={allChatsOpen}
           onClose={closeAllChats}
           anchor={allChats?.anchor ?? null}
+          main={mainChat.main}
           chats={listedChats}
           background={background}
           taskChats={taskChats}
