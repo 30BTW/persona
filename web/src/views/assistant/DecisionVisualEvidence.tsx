@@ -8,6 +8,122 @@ import type { Todo, TodoAsk } from "../../lib/todos";
 
 const ImageViewer = lazyPage(() => import("../chat/ImageViewer").then((m) => m.ImageViewer));
 
+/**
+ * Strict grammar for the task id segment shared by the `/tasks` and legacy `/todos` image domains.
+ * Canonical ids are `todo_<hex>`; the suffix set also covers the `todo-…` fixtures and other safe
+ * ids, while excluding dots, slashes and any decoded separator so an encoded traversal cannot pass.
+ */
+const DECISION_IMAGE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** Hub manager ids match the server's `busManagerID` (`^[a-z][a-z0-9-]{0,31}$`). */
+const DECISION_IMAGE_MANAGER_RE = /^[a-z][a-z0-9-]{0,31}$/;
+/**
+ * The decision image key after `decision-`: the server stamps `AskedAt.UTC().Format(RFC3339Nano)`
+ * (an optional 1–9 digit fraction, always `Z` for UTC) followed by `-<non-negative index>`.
+ */
+const DECISION_IMAGE_KEY_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?Z-(\d+)$/;
+
+export interface ParsedDecisionImagePath {
+  /** The domain the URL targets: the new Core `/tasks` read path or the legacy `/todos` twin. */
+  domain: "tasks" | "todos";
+  /** Decoded, grammar-checked task id segment. */
+  id: string;
+  /** The full key after the `decision-` prefix (timestamp-index). */
+  key: string;
+  /** Validated optional `?manager=` selector; undefined when absent. */
+  manager?: string;
+  /** The validated absolute API path (identity key for the blob cache). */
+  path: string;
+}
+
+/**
+ * Validates a decision-evidence image URL against both legal domains
+ * (`/api/v1/tasks/{id}/images/decision-…` and `/api/v1/todos/{id}/images/decision-…`).
+ *
+ * The task id is checked against a strict grammar and, when `expectedId` is supplied (the row this
+ * evidence belongs to), must equal it after decoding. The image key must be a real RFC3339Nano UTC
+ * stamp plus a safe non-negative index. An optional `?manager=` parameter is the only query key
+ * accepted and its value must be a legal manager id. Anything else — traversal, encoded separators,
+ * protocol-relative URLs, extra/duplicate query params, malformed keys — returns `null`.
+ */
+export function parseDecisionImagePath(raw: unknown, expectedId?: string): ParsedDecisionImagePath | null {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 2048) return null;
+  // Only same-origin absolute API paths. Reject protocol-relative (`//host`), full URLs, backslashes
+  // and fragments before the structural match.
+  if (!raw.startsWith("/api/v1/") || raw.includes("//") || raw.includes("\\") || raw.includes("#") || /\s/.test(raw)) {
+    return null;
+  }
+  const queryIndex = raw.indexOf("?");
+  const pathPart = queryIndex >= 0 ? raw.slice(0, queryIndex) : raw;
+  const queryPart = queryIndex >= 0 ? raw.slice(queryIndex + 1) : "";
+  const match = /^\/api\/v1\/(tasks|todos)\/([^/]+)\/images\/(decision-[^/]+)$/.exec(pathPart);
+  if (!match) return null;
+  const [, domain, idSegment, imageSegment] = match;
+
+  let id: string;
+  try {
+    id = decodeURIComponent(idSegment);
+  } catch {
+    return null;
+  }
+  if (!DECISION_IMAGE_ID_RE.test(id)) return null;
+  if (expectedId !== undefined) {
+    let expected = expectedId;
+    try {
+      expected = decodeURIComponent(expectedId);
+    } catch {
+      expected = expectedId;
+    }
+    if (id !== expected || !DECISION_IMAGE_ID_RE.test(expected)) return null;
+  }
+
+  const key = imageSegment.slice("decision-".length);
+  const keyMatch = DECISION_IMAGE_KEY_RE.exec(key);
+  if (!keyMatch) return null;
+  // Structural digits are not enough: reject calendar rollover (e.g. month 13, Feb 30 or hour 99) that a loose
+  // Date.parse would normalize, and reject unsafe/negative indexes.
+  const [, yearS, monthS, dayS, hourS, minuteS, secondS, indexS] = keyMatch;
+  const year = Number(yearS);
+  const month = Number(monthS);
+  const day = Number(dayS);
+  const hour = Number(hourS);
+  const minute = Number(minuteS);
+  const second = Number(secondS);
+  const index = Number(indexS);
+  if (
+    month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59
+    || !Number.isSafeInteger(index) || index < 0
+  ) {
+    return null;
+  }
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (day > daysInMonth) return null;
+
+  let manager: string | undefined;
+  if (queryPart) {
+    let managerOccurrences = 0;
+    for (const pair of queryPart.split("&")) {
+      const equals = pair.indexOf("=");
+      const rawKey = equals < 0 ? pair : pair.slice(0, equals);
+      const rawValue = equals < 0 ? "" : pair.slice(equals + 1);
+      let queryKey: string;
+      let queryValue: string;
+      try {
+        queryKey = decodeURIComponent(rawKey);
+        queryValue = decodeURIComponent(rawValue);
+      } catch {
+        return null;
+      }
+      if (queryKey !== "manager") return null; // this route carries only the manager selector
+      managerOccurrences += 1;
+      if (managerOccurrences > 1 || !DECISION_IMAGE_MANAGER_RE.test(queryValue)) return null;
+      manager = queryValue;
+    }
+  }
+
+  return { domain: domain as "tasks" | "todos", id, key, manager, path: raw };
+}
+
 // Bounded retries for a failed image. The hub flattens some transient legacy source-read
 // failures (a node briefly unreachable or a read timeout) into a 404, so a 404 is not treated
 // as permanently gone until this budget is spent. Unchanged 304 polls keep the same `shots`
@@ -26,7 +142,7 @@ export function DecisionVisualEvidence({ ask, todo }: { ask: TodoAsk; todo: Pick
   const [failed, setFailed] = useState<Record<string, boolean>>({});
   const manager = todo.manager ?? defaultManager();
   const owner = credentialOwner();
-  const prefix = `/api/v1/todos/${encodeURIComponent(todo.id)}/images/decision-`;
+  const todoId = todo.id;
   const shots = ask.visual_evidence?.screenshots;
   // Per-path blob registry: a loaded image stays mounted across polling refreshes (which re-parse
   // the JSON into fresh array/object references) instead of being revoked and refetched. Failed
@@ -42,7 +158,7 @@ export function DecisionVisualEvidence({ ask, todo }: { ask: TodoAsk; todo: Pick
   const timersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   function isLoadablePath(path: string | undefined): path is string {
-    return Boolean(path?.startsWith(prefix) && /^[-0-9T:.Z]+$/.test(path.slice(prefix.length)));
+    return parseDecisionImagePath(path, todoId) !== null;
   }
 
   function isPermanentBlobError(error: unknown): boolean {
@@ -68,7 +184,7 @@ export function DecisionVisualEvidence({ ask, todo }: { ask: TodoAsk; todo: Pick
     blobUrlsRef.current.clear();
     setFiles({});
     setFailed({});
-  }, [prefix, manager, owner]);
+  }, [todoId, manager, owner]);
 
   // Revoke every blob and cancel every retry on unmount.
   useEffect(() => {
@@ -204,7 +320,7 @@ export function DecisionVisualEvidence({ ask, todo }: { ask: TodoAsk; todo: Pick
     }
     // `isLoadablePath` and the refs are stable; `shots` is the per-refresh retry trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shots, prefix, manager, owner]);
+  }, [shots, todoId, manager, owner]);
   const screenshots = (ask.visual_evidence?.screenshots ?? []).slice(0, 4);
   const images = screenshots.flatMap((shot, index) => {
     const url = files[shot.image_url ?? ""] || safeWebURL(shot.preview_url);
