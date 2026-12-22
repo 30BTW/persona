@@ -3406,6 +3406,12 @@ spans and sends them as `spans` in the same `POST /api/v1/telemetry/web`, at mos
 - **Sampling**: the manager's reply says `trace_ratio`, the ratio of the Persona server's own trace sampler; each
   operation and page view is sampled at it. The page asks with an empty `spans` as it starts, and samples nothing
   before the answer.
+- **Times**: a span's start is the page's clock (`performance.now()`) from an origin that moves to `Date.now() -
+  performance.now()` once the two have drifted more than 1 s apart (`CLOCK_DRIFT_MS`), as the Sentry SDK moves its own:
+  the page's clock stands still while the computer sleeps, on some systems. With the origin fixed, each sleep put the
+  page's spans further in the past, and the manager takes none that started more than ten minutes before it arrives,
+  so a tab left open across a sleep sent nothing more: on one day a tab posted 15 to 55 batches an hour all night,
+  every one accepted and none recorded (#38414).
 - **Error reports** get a `ui.op` breadcrumb per operation (`<name> <status>`) and, while one runs, the tags `op` and,
   when sampled, `trace` (the trace id's first 16 characters).
 - **The link** (`lib/rum/link.ts`, #36371): every operation and page view carries the connection as it was when it
@@ -3414,13 +3420,17 @@ spans and sends them as `spans` in the same `POST /api/v1/telemetry/web`, at mos
   `net.save_data` (`on` / `off`); Safari and Firefox say only `net.state`. An operation also counts `retries`, its
   requests that were sent again, and waits for such a try (a failed GET `lib/api.ts` sends again within 2 s, a write
   `lib/ops.ts` sends again with the same `X-Persona-Op-Id` within 10 s) instead of ending failed before it. Spans of
-  their own, kind `net`, each in a trace of its own and sampled at the same ratio: `net.change` (the connection's type,
+  their own, kind `net`, each in a trace of its own and not sampled: they are few and counted, so every one is sent
+  unless the server said it takes none (#38414): `net.change` (the connection's type,
   effective type or Save-Data changed, once it has settled for 2 s), `net.offline` (from the browser's `offline` to its
   `online`), `ws.drop` (from the app's socket going down to its next hello: `attempts`, `cause` `restart` / `offline` /
-  `hidden` / `other`, and `hidden_ms` / `offline_ms` of it) and `http.retry` (a request sent again, from its first try to
+  `hidden` / `other`, the socket's `close_code`, `hidden_ms` / `offline_ms` of it, and `frozen_ms` / `slept_ms`: how long
+  of it the browser froze the page and the computer slept, from `lib/rum/page-life.ts`) and `http.retry` (a request
+  sent again, from its first try to
   its last answer: `route`, `method`, `attempts`, the last `status_code`, `status` `ok` / `failed` / `cancelled`). A
   link span covers at most its last 8 minutes, so its start stays in the manager's window; `down_ms` is its whole
-  length. A drop or an offline stretch the page closes during is not sent; each also leaves a breadcrumb.
+  length. An offline stretch the page closes during is not sent; a drop still open when the page goes away is sent on
+  `pagehide`, `cancelled`, and the queue goes out with keepalive. Each also leaves a breadcrumb.
 - **Never collected**: input or draft text, element text, labels, titles and class names, URL queries, fragments and
   ids, names of conversations, Agents, machines and workspaces, extension ids, the variable part of a `data-testid`,
   request and response bodies. No session replay or DOM capture.
@@ -3472,6 +3482,14 @@ when a hello no longer says it. The first screen and the early catalogs carry no
   credentials; the server forwards it. The page has a placeholder DSN only: the backend's address and key stay on the
   server. The SDK's `tunnel` is that same URL, so it never traces or breadcrumbs its own posts. A `429` and its
   `Retry-After` back it off; `{"enabled": false}` stops it.
+- **Away time** (#38414): each request span (`http.client`) says how much of it the page was hidden
+  (`persona.page.hidden_ms`), frozen by the browser (`persona.page.frozen_ms`, Chrome's document `freeze` / `resume`)
+  and on a computer that slept (`persona.page.slept_ms`: the wall clock got more than 2 s ahead of the page's own between
+  two looks). `lib/rum/page-life.ts` keeps those stretches from the SDK's start, on the page's clock
+  (`performance.now()`), and the request's start and end are taken on that clock by `onRequestSpanStart` and
+  `onRequestSpanEnd`: the SDK moves its own time origin when the clocks drift apart, so a span's Unix times do not
+  place it on the page's clock. A request of a background tab that waited minutes is then told from one the network
+  held up.
 - **Spans in batches** (#38015): the SDK streams spans (`traceLifecycle: "stream"`, its default), and left as it is
   sends a trace's spans 500 ms after each segment ends. A request the page makes outside a page load or a navigation is
   a segment of its own, so busy minutes ran into the server's 120 envelopes per device. `spanStreaming()`
