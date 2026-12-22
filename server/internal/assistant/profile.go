@@ -1667,7 +1667,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		VisualAnswersLane2B:             v.on(featurechannel.FeatureVisualAnswersLane2B()),
 		WorktreeBuildCache:              v.on(featurechannel.FeatureWorktreeBuildCache()),
 		HealthStrengthAtlas:             s.healthStrengthAtlasView(v),
-		SidebarDerivedNav:               v.on(featurechannel.FeatureSidebarDerivedNav()),
+		SidebarDerivedNav:               settings.BoolDefaultOn(v.SidebarDerivedNav),
 		MemoryExtensionStandingBytes:    v.memoryExtensionStandingBytes(),
 		MemoryEntityNonMain:             s.memoryEntityNonMainOn(ctx),
 		MemoryApplicability:             s.memoryApplicabilityOn(ctx),

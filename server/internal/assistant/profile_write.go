@@ -612,7 +612,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			settings.BoolLock("visual_answers_lane2b", in.VisualAnswersLane2B, in.ExpectedVisualAnswersLane2B, v.on(featurechannel.FeatureVisualAnswersLane2B())),
 			settings.BoolLock("health_strength_atlas", in.HealthStrengthAtlas, in.ExpectedHealthStrengthAtlas, v.on(featurechannel.FeatureHealthStrengthAtlas())),
 			settings.BoolLock("worktree_build_cache", in.WorktreeBuildCache, in.ExpectedWorktreeBuildCache, v.on(featurechannel.FeatureWorktreeBuildCache())),
-			settings.BoolLock("sidebar_derived_nav", in.SidebarDerivedNav, in.ExpectedSidebarDerivedNav, v.on(featurechannel.FeatureSidebarDerivedNav()))); err != nil {
+			settings.BoolLock("sidebar_derived_nav", in.SidebarDerivedNav, in.ExpectedSidebarDerivedNav, settings.BoolDefaultOn(v.SidebarDerivedNav))); err != nil {
 			return err
 		}
 		if len(in.WorkspaceRulesPatch) > 0 {
@@ -1076,7 +1076,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		saved.collaborationRolesOn() != beforeTodoSettings.collaborationRolesOn() ||
 		settings.VisualAnswersChanged(beforeTodoSettings.VisualAnswersDensity, saved.VisualAnswersDensity, beforeTodoSettings.IntelligentUIV1, saved.IntelligentUIV1, beforeTodoSettings.VisualAnswersLane2B, saved.VisualAnswersLane2B) ||
 		settings.BoolOn(saved.WorktreeBuildCache) != settings.BoolOn(beforeTodoSettings.WorktreeBuildCache) ||
-		settings.BoolOn(saved.SidebarDerivedNav) != settings.BoolOn(beforeTodoSettings.SidebarDerivedNav) ||
+		settings.BoolDefaultOn(saved.SidebarDerivedNav) != settings.BoolDefaultOn(beforeTodoSettings.SidebarDerivedNav) ||
 		saved.supervisedTasksQuietUnreadOn() != beforeTodoSettings.supervisedTasksQuietUnreadOn() || saved.FeatureChannel != beforeTodoSettings.FeatureChannel {
 		broadcastSettingsChanged(ctx, s)
 	}
@@ -1086,8 +1086,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if settings.BoolOn(beforeTodoSettings.WorktreeBuildCache) != settings.BoolOn(saved.WorktreeBuildCache) {
 		s.logf("assistant: worktree_build_cache changed: %t -> %t (route=PUT /api/v1/assistant client=%q)", settings.BoolOn(beforeTodoSettings.WorktreeBuildCache), settings.BoolOn(saved.WorktreeBuildCache), r.Header.Get("X-Persona-Client"))
 	}
-	if settings.BoolOn(beforeTodoSettings.SidebarDerivedNav) != settings.BoolOn(saved.SidebarDerivedNav) {
-		s.logf("assistant: sidebar_derived_nav changed: %t -> %t (route=PUT /api/v1/assistant client=%q)", settings.BoolOn(beforeTodoSettings.SidebarDerivedNav), settings.BoolOn(saved.SidebarDerivedNav), r.Header.Get("X-Persona-Client"))
+	if settings.BoolDefaultOn(beforeTodoSettings.SidebarDerivedNav) != settings.BoolDefaultOn(saved.SidebarDerivedNav) {
+		s.logf("assistant: sidebar_derived_nav changed: %t -> %t (route=PUT /api/v1/assistant client=%q)", settings.BoolDefaultOn(beforeTodoSettings.SidebarDerivedNav), settings.BoolDefaultOn(saved.SidebarDerivedNav), r.Header.Get("X-Persona-Client"))
 	}
 	s.settingsChanged(ctx)
 	if schedulesPausedOf(beforeTodoSettings) != schedulesPausedOf(saved) {

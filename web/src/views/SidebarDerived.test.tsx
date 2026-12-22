@@ -206,19 +206,12 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     expect(recent.querySelectorAll("[data-arrange-row]")).toHaveLength(1);
   });
 
-  it("defaults to off and toggles cleanly between classic Sidebar and 3-tab SidebarDerived", async () => {
+  it("defaults to on and toggles cleanly between 3-tab SidebarDerived and classic Sidebar", async () => {
     await refreshAssistant();
-    expect(sidebarDerivedNav()).toBe(false);
+    expect(sidebarDerivedNav()).toBe(true);
 
     await act(async () => {
       root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
-    });
-    await flush();
-
-    expect(host.querySelectorAll("[data-primary-tab]").length).toBe(0);
-
-    await act(async () => {
-      writeSidebarDerivedNav(true);
     });
     await flush();
 
@@ -233,6 +226,15 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     await flush();
 
     expect(host.querySelectorAll("[data-primary-tab]").length).toBe(0);
+
+    await act(async () => {
+      writeSidebarDerivedNav(true);
+    });
+    await flush();
+
+    expect([...host.querySelectorAll<HTMLElement>("[data-primary-tab]")].map((el) => el.getAttribute("data-primary-tab"))).toEqual([
+      "chats", "dispatched", "local",
+    ]);
   });
 
   it("follows assistant.sidebar_derived_nav from the server over stale localStorage", async () => {
