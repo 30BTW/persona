@@ -168,7 +168,8 @@ import {
   projectSidebarHeader,
   type ProjectedSidebarAgents,
 } from "../../sidebar-placements";
-import { SIDEBAR_HEADER_BTN, SIDEBAR_HEADER_LABELED, SidebarFullscreenButton, SidebarThemeButton } from "../../SidebarFullscreenButton";
+import { SidebarFullscreenButton, SidebarThemeButton } from "../../SidebarFullscreenButton";
+import { SIDEBAR_HEADER_BTN_BASE as SIDEBAR_HEADER_BTN, SIDEBAR_HEADER_LABELED_BASE as SIDEBAR_HEADER_LABELED } from "../../SidebarAtoms";
 // Declared in the files split out of this one; re-exported so the files that import them from here stay as they are.
 export { useNavPages, type NavPage } from "../../SidebarParts";
 export { AgentRow, PersonaRow, SessionRow, ShellRow } from "./SidebarRows";
@@ -565,18 +566,14 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   );
   const directionIds = useMemo(() => directions.map((d) => d.id), [directions]);
   const onReorderDirections = useCallback((visibleOrder: string[]) => {
-    void import("../../../lib/leader-order-save").then((m) => {
-      const merged = m.mergeHiddenLeaders(visibleOrder, getState().assistant?.leaders);
-      return m.saveLeaderOrder(merged);
-    }).catch(() => {});
+    void import("../../../lib/leader-order-save").then((m) => m.saveLeaderOrder(m.mergeHiddenLeaders(visibleOrder, getState().assistant?.leaders))).catch(() => {});
   }, []);
   const onReorderOrthogonalPins = useCallback((visibleOrder: string[]) => {
     void import("../../../lib/leader-order-save").then((m) => {
       m.savePinnedOrder(manager, visibleOrder);
       const dirOnly = visibleOrder.filter((id) => leaders.includes(id));
       if (directionsOrder === "manual" && dirOnly.length > 1) {
-        const merged = m.mergeHiddenLeaders(dirOnly, getState().assistant?.leaders);
-        return m.saveLeaderOrder(merged);
+        return m.saveLeaderOrder(m.mergeHiddenLeaders(dirOnly, getState().assistant?.leaders));
       }
     }).catch(() => {});
   }, [manager, leaders, directionsOrder]);
@@ -1583,9 +1580,6 @@ type EmptyWorkspacesOption = { show: boolean; onToggle: () => void };
 /** The ⋯'s items, the paged list's as the complete list's (#6662), after the Filter and Collapse all / Expand all rows
  *  each list puts first (#6447, 2026-12-02). The order and the row style are the hub's where it keeps them (#18750, #18851); the compact Filter is always available. */
 function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces, grouping }: { archives: boolean; hover: (k: string | null) => void; onNavigate?: () => void; display: ListDisplay; emptyWorkspaces?: EmptyWorkspacesOption; grouping?: GroupingChoice }): MenuItem[] {
-  // the order (#18750): on the hub where it keeps one, so every device follows; this browser's own on an older hub
-  const sortable = true;
-  const hasDisplay = sortable || Boolean(emptyWorkspaces);
   const items: MenuItem[] = [
     // the grouping, first among the ways the list is laid out (the owner, 2026-12-04: off the title row, into the ⋯)
     ...(grouping && grouping.groupings.length > 1 ? [
@@ -1604,7 +1598,7 @@ function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces,
       { key: "show-empty-workspaces", label: t("sidebar.show_empty_workspaces"), icon: "folder" as const, checked: emptyWorkspaces.show, keepOpen: true, divider: true, onSelect: () => { emptyWorkspaces.onToggle(); hover(null); } },
     ] : []),
     ...(archives ? [
-      { key: "archived", label: t("agentmenus.archived_agents"), icon: "archive" as const, divider: hasDisplay, onSelect: () => { navigate({ name: "agent-archives" }); onNavigate?.(); hover(null); } },
+      { key: "archived", label: t("agentmenus.archived_agents"), icon: "archive" as const, divider: true, onSelect: () => { navigate({ name: "agent-archives" }); onNavigate?.(); hover(null); } },
     ] : []),
   ];
   return items;
@@ -2069,7 +2063,12 @@ function useAgentReposModule(enabled: boolean): { mod: AgentReposMod | null; err
     let live = true;
     const req = (loadingAgentRepos ??= agentReposLoader().then((m) => { loadedAgentRepos = m; return m; }));
     req.then(
-      (m) => { if (live) { setError(null); setMod(m); } },
+      (m) => {
+        if (live) {
+          setError(null);
+          setMod(m);
+        }
+      },
       (err: unknown) => {
         if (loadingAgentRepos === req) loadingAgentRepos = null;
         if (reloadForStaleChunk(err)) return;
@@ -2112,10 +2111,10 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const locateCtx = useSidebarLocateContext();
   const locateReq = locateCtx.request;
   const botmuxHidden = useBotmuxHidden();
-  const locateQuickTarget = locateReq?.session ? getSession(locateReq.session.machineId, locateReq.session.sessionId) : undefined;
+  const locateTarget = locateReq?.session ? getSession(locateReq.session.machineId, locateReq.session.sessionId) : undefined;
   const quickHidden = Boolean(
     locateReq?.session && (
-      (botmuxHidden && locateQuickTarget && isBotmux(locateQuickTarget))
+      (botmuxHidden && locateTarget && isBotmux(locateTarget))
       || (dimFilters.machines.length > 0 && !dimFilters.machines.includes(locateReq.session.machineId))
     ),
   );

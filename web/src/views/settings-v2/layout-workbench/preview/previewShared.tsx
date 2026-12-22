@@ -89,21 +89,26 @@ export function visibleForBar(
   showHidden: boolean,
   limit?: number,
 ): { exposed: ResolvedWorkbenchItem[]; overflow: ResolvedWorkbenchItem[] } {
-  const pinned: ResolvedWorkbenchItem[] = [];
+  const effectiveLimit = limit !== undefined && limit >= 0 ? limit : undefined;
+  const exposed: ResolvedWorkbenchItem[] = [];
+  const spilled: ResolvedWorkbenchItem[] = [];
   const more: ResolvedWorkbenchItem[] = [];
+  let pinnedSeen = 0;
   for (const entry of items) {
     if (entry.item.id === "protected/header.more" || entry.item.id === "protected/header.back") continue;
     if (entry.visibility === "pinned") {
-      pinned.push(entry);
+      if (effectiveLimit === undefined || pinnedSeen < effectiveLimit) {
+        exposed.push(entry);
+      } else {
+        spilled.push(entry);
+      }
+      pinnedSeen += 1;
     } else if (entry.visibility === "more") {
       more.push(entry);
     } else if (showHidden) {
-      pinned.push(entry);
+      exposed.push(entry);
     }
   }
-  const effectiveLimit = limit !== undefined && limit > 0 ? limit : undefined;
-  const exposed = effectiveLimit !== undefined ? pinned.slice(0, effectiveLimit) : pinned;
-  const spilled = effectiveLimit !== undefined ? pinned.slice(effectiveLimit) : [];
   return { exposed, overflow: [...spilled, ...more] };
 }
 
