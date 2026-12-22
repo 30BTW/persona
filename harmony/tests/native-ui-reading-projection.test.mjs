@@ -500,11 +500,12 @@ test('the dock fits long translated headings before a separate source button and
 
 test('the main plan budgets fixed siblings independently of its own rendered edge', () => {
   const read = file => readFileSync(new URL('../entry/src/main/ets/components/' + file, import.meta.url), 'utf8');
-  const conversation = read('Conversation.ets'), cards = read('AssistantCards.ets');
+  const conversation = read('Conversation.ets');
+  const dockSource = read('AssistantApprovalCard.ets');
   const tokens = { compactStatusInset: 62, gap: 8, page: 16, fine: 4, footer: 4, touch: 44 };
   const harness = (name, file) => new Function('Tokens',
     'return ' + stripTypeScriptTypes('class Layout {' + method(name, file) + '}'))(tokens);
-  const Main = harness('mainDockSpace', conversation), Dock = harness('measuredMainPlanRoom', cards);
+  const Main = harness('mainDockSpace', conversation), Dock = harness('measuredMainPlanRoom', dockSource);
   const main = new Main(), dock = new Dock();
   const env = { isFullScreen: true, nativeHoverAvailable: false, keyboardHeightPx: 0, windowWidthPx: 1206,
     windowHeightPx: 2622, safeBottomPx: 2538, safeTopPx: 117 };
@@ -535,7 +536,7 @@ test('the main plan budgets fixed siblings independently of its own rendered edg
   const phone = room(403, 183, 98);
   // Wave 14: compact slab phones (<680vp) cap auto-expanded main Plan Card at 44% of dockRoom so transcript remains visible.
   assert.ok(Math.abs(phone - Math.round(dock.dockRoom * 0.44)) < 0.5 && phone < 433.72);
-  assert.doesNotMatch(method('measuredMainPlanRoom', cards), /cardBottom|measuredDockHeight/);
+  assert.doesNotMatch(method('measuredMainPlanRoom', dockSource), /cardBottom|measuredDockHeight/);
   assert.doesNotMatch(method('mainDockSpace', conversation), /controlsHeight|editorHeight/);
   main.model.decision = { kind: 'plan' };
   main.showContextMenu = false;
@@ -552,8 +553,8 @@ test('the main plan budgets fixed siblings independently of its own rendered edg
   main.model.selected.kind = 'session'; assert.equal(main.mainDockSpace(), -1); main.model.selected.kind = 'conversation';
   env.windowWidthPx = 2800; assert.equal(main.mainDockSpace(), -1);
   dock.shownDecisions = [{ kind: 'permission' }]; assert.equal(dock.measuredMainPlanRoom(), 0);
-  const limit = method('dockHeightLimit', cards);
-  assert.ok(limit.indexOf('this.dragHeight') < limit.indexOf('this.measuredMainPlanRoom()'));
+  const limit = method('dockHeightLimit', dockSource);
+  assert.match(limit, /this\.dragHeight[^]*?this\.measuredMainPlanRoom\(\)/);
   assert.match(limit, /share<0 \? this\.measuredMainPlanRoom\(\) \|\| fallback : shortest\+share/);
 });
 

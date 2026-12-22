@@ -88,6 +88,7 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   for (const [name, src] of [
     ['Conversation.ets', conversation],
     ['AssistantCards.ets', cards],
+    ['AssistantApprovalCard.ets', read('components/AssistantApprovalCard.ets')],
     ['AssistantTrayPanel.ets', tray],
     ['AssistantTaskBoard.ets', read('components/AssistantTaskBoard.ets')],
     ['AssistantPlanCard.ets', read('components/AssistantPlanCard.ets')],
@@ -129,7 +130,8 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   assert.match(composerBlock, /if \(this\.model\.demo\) Haptics\.tap\(\); this\.openAttachmentChooser\(event\)/);
 
   // AssistantCards tray chips are borderless/shadowless in Glass with colored status dots, press scale, and haptics; trayList floats with Liquid Glass.
-  const dock = cards.slice(cards.indexOf('@Builder decisionEntry()'), cards.indexOf('private receiptTodo('));
+  const dock = cards.match(/^  @Builder taskDock\(\) \{[^]*?^  }/m)?.[0];
+  assert.ok(dock, 'missing task dock builder');
   assert.ok(dock.includes('trayDotColor'));
   assert.ok(dock.includes('PhoneStyle.cardBorder'));
   assert.ok(dock.includes('PhoneStyle.cardElevation'));

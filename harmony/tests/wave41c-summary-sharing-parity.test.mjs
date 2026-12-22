@@ -260,6 +260,10 @@ test('Wave41C Part1: UI sources replace sticky top card with Summary capsule ent
   const cardsSrc = readEts('components/AssistantCards.ets') + '\n' + readEts('components/AssistantTrayPanel.ets');
   assert.match(cardsSrc, /if \(this\.hasSummaryEntry\(\)\) this\.summaryEntry\(\)/);
   assert.match(cardsSrc, /\.id\('chat\.tasks\.summary'\)/);
+  const chip = readEts('components/AssistantApprovalCard.ets');
+  assert.match(cardsSrc, /summaryEntryContent\(this\.environment,/);
+  assert.match(chip, /\.id\('chat\.tasks\.summary\.new'\)/);
+  assert.match(chip, /Colors\.ai/);
   assert.match(cardsSrc, /SUMMARY_BORDER_MEDIUM/);
   assert.match(cardsSrc, /Colors\.ai/);
   assert.match(cardsSrc, /tr\('summary_entry_new'\)/);

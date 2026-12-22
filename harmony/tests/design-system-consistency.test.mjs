@@ -103,6 +103,7 @@ test('normalized surfaces and PhoneStyle contain zero hardcoded hex color litera
     'components/AssistantSearchSheet.ets',
     'components/AutoConversationsSheet.ets',
     'components/AssistantCards.ets',
+    'components/AssistantApprovalCard.ets',
     'components/AssistantPlanCard.ets',
     'components/AssistantTrayPanel.ets',
     'components/AssistantTaskBoard.ets',
