@@ -333916,6 +333916,28 @@
           }
         }
       }
+    },
+    "Personal To-dos is turned off on this server.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personal To-dos is turned off on this server."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此服务器上的个人待办已关闭。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このサーバーでは個人の To-Do がオフになっています。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

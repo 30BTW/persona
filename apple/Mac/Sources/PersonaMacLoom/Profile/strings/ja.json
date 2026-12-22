@@ -86,6 +86,7 @@
   "Error.missing_token": "リンクにトークンがありません。",
   "Error.missing_url": "リンクにハブのアドレスがありません。",
   "Error.not_a_pair_link": "ペアリングリンクではありません。",
+  "Error.personal_todos_module_off": "このサーバーでは個人の To-Do がオフになっています。",
   "Error.pin_mismatch": "ハブの証明書がリンクと一致しません。",
   "Error.store": "サインイン情報をキーチェーンに保存できませんでした。",
   "Error.unauthorized": "この Mac はハブからサインアウトされています。",

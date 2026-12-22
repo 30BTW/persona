@@ -86,6 +86,7 @@
   "Error.missing_token": "链接中没有令牌。",
   "Error.missing_url": "链接中没有中枢地址。",
   "Error.not_a_pair_link": "这不是配对链接。",
+  "Error.personal_todos_module_off": "此服务器上的个人待办已关闭。",
   "Error.pin_mismatch": "中枢的证书与链接不匹配。",
   "Error.store": "无法将登录信息保存到钥匙串。",
   "Error.unauthorized": "这台 Mac 已从中枢退出登录。",

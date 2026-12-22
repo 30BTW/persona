@@ -86,6 +86,7 @@
   "Error.missing_token": "The link has no token.",
   "Error.missing_url": "The link has no hub address.",
   "Error.not_a_pair_link": "That isn't a pairing link.",
+  "Error.personal_todos_module_off": "Personal To-dos is turned off on this server.",
   "Error.pin_mismatch": "The hub's certificate doesn't match the link.",
   "Error.store": "Couldn't save the sign-in to the keychain.",
   "Error.unauthorized": "This Mac is signed out of the hub.",
