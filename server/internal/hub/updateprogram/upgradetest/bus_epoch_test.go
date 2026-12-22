@@ -15,11 +15,14 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub"
-	"github.com/nwverse/persona/server/internal/hub/upgradetest"
+	"github.com/nwverse/persona/server/internal/hub/updateprogram/upgradetest"
 	"github.com/nwverse/persona/server/internal/update"
 )
+
+func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
 
 func sha256Hex(s string) string {
 	sum := sha256.Sum256([]byte(s))

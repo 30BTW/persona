@@ -398,10 +398,10 @@ go server/internal/assistant/memoryquality core
 go server/internal/assistant/memoryread core
 go server/internal/assistant/memrecall core
 go server/internal/assistant/missingreply core
-go server/internal/assistant/modeleval core
 go server/internal/assistant/models core
 go server/internal/assistant/models/fallback core
 go server/internal/assistant/models/headroom core
+go server/internal/assistant/models/modeleval core
 go server/internal/assistant/models/pace core
 go server/internal/assistant/models/probeutil core
 go server/internal/assistant/models/staleread core
@@ -772,6 +772,7 @@ go server/internal/hub/extterminal/extsocket core
 go server/internal/hub/extterminal/extsocket/extsockettest core
 go server/internal/hub/federation core
 go server/internal/hub/federation/integration core
+go server/internal/hub/federation/tunneltest core
 go server/internal/hub/httpauth core
 go server/internal/hub/httpauth/healthstatus core
 go server/internal/hub/hubttft core
@@ -794,7 +795,7 @@ go server/internal/hub/rewind core
 go server/internal/hub/routeowner core
 go server/internal/hub/routeowner/routeownertest core
 go server/internal/hub/sessioncache core
-go server/internal/hub/setuproutestest core
+go server/internal/hub/routeowner/setuproutestest core
 go server/internal/hub/startplan core
 go server/internal/hub/startplan/startplantest core
 go server/internal/hub/storeguard core
@@ -804,9 +805,8 @@ go server/internal/hub/taskcaps core
 go server/internal/hub/todocreate core
 go server/internal/hub/todoids core
 go server/internal/hub/transcripttext core
-go server/internal/hub/tunneltest core
 go server/internal/hub/updateprogram core
-go server/internal/hub/upgradetest core
+go server/internal/hub/updateprogram/upgradetest core
 go server/internal/hubcli core
 go server/internal/hubclient core
 go server/internal/hubedge core

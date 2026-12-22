@@ -219,7 +219,6 @@ internal/assistant/memoryquality legacy
 internal/assistant/memoryread legacy
 internal/assistant/memrecall legacy
 internal/assistant/missingreply legacy
-internal/assistant/modeleval legacy
 internal/assistant/models legacy
 internal/assistant/modruntime legacy
 internal/assistant/nativearchive legacy

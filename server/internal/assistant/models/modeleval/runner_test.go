@@ -15,7 +15,7 @@ import (
 // call answered with the case's canned result under the call's id, and the calls returned in order once the model
 // stops calling tools.
 func TestRunPlaysACaseAgainstTheMessagesAPI(t *testing.T) {
-	tools := Tools(t, filepath.Join("..", "..", "hub"))
+	tools := Tools(t, filepath.Join("..", "..", "..", "hub"))
 	var mu sync.Mutex
 	var bodies []map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

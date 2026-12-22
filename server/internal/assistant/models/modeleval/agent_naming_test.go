@@ -16,7 +16,7 @@ import (
 // Opt-in synthetic model acceptance. Supply the resolved sorting ai.Config in a
 // private file; this test never reads real conversations or writes hub state:
 //
-//	PERSONA_AGENT_NAMING_EVAL_CONFIG=<file> go test -run AgentNameLiveSynthetic -v -count=1 ./internal/assistant/modeleval
+//	PERSONA_AGENT_NAMING_EVAL_CONFIG=<file> go test -run AgentNameLiveSynthetic -v -count=1 ./internal/assistant/models/modeleval
 func TestAgentNameLiveSynthetic(t *testing.T) {
 	file := os.Getenv("PERSONA_AGENT_NAMING_EVAL_CONFIG")
 	if file == "" {

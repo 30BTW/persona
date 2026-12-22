@@ -898,7 +898,7 @@ const visualSkillRoot = ".claude/skills/persona-views"
 
 func visualSkillFiles(t *testing.T) map[string]string {
 	t.Helper()
-	root := filepath.Join("..", "..", "assistantskills", "builtin", "persona-views")
+	root := filepath.Join("..", "..", "..", "assistantskills", "builtin", "persona-views")
 	files := map[string]string{}
 	read := func(rel string) {
 		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
@@ -1015,7 +1015,7 @@ func (s visualToolSimulation) call(call Call) string {
 
 func visualTools(t *testing.T) []map[string]any {
 	t.Helper()
-	return append(Tools(t, filepath.Join("..", "..", "hub")), map[string]any{
+	return append(Tools(t, filepath.Join("..", "..", "..", "hub")), map[string]any{
 		"name": "Read", "description": "Read a file from the installed skill. Resolve references relative to its SKILL.md.",
 		"input_schema": map[string]any{
 			"type": "object", "required": []string{"file_path"},
@@ -1278,7 +1278,7 @@ func TestVisualAnswersRunnerCapturesInlineReply(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	tools := Tools(t, filepath.Join("..", "..", "hub"))
+	tools := Tools(t, filepath.Join("..", "..", "..", "hub"))
 	trace, spent, err := runModel(ai.Config{BaseURL: server.URL, APIKey: "test", Model: "test"}, "system", "prompt", tools, nil)
 	if err != nil {
 		t.Fatal(err)

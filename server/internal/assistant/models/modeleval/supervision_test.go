@@ -23,7 +23,7 @@ import (
 // TestSupervisionBehaviourCasesAreWellFormed runs with the other tests and needs no model. TestSupervisionBehaviourLive
 // asks a real model and runs only when PERSONA_LIVE_AI is set, never in CI:
 //
-//	PERSONA_LIVE_AI='{"base_url":"…","api_key_file":"…","model":"…"}' go test -run SupervisionBehaviourLive -v -count=1 ./internal/assistant/modeleval
+//	PERSONA_LIVE_AI='{"base_url":"…","api_key_file":"…","model":"…"}' go test -run SupervisionBehaviourLive -v -count=1 ./internal/assistant/models/modeleval
 //
 // It runs every case PERSONA_LIVE_RUNS times (default 5, PERSONA_LIVE_PARALLEL at a time, default 4) and prints passes
 // per case and what the runs spent. Run it before and after a change
@@ -67,7 +67,7 @@ func loadBehaviourCases(t *testing.T) []behaviourCase {
 
 func behaviourGolden(t *testing.T, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "testdata", "prompts", name+".golden"))
+	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "prompts", name+".golden"))
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
@@ -76,7 +76,7 @@ func behaviourGolden(t *testing.T, name string) string {
 
 func TestSupervisionBehaviourCasesAreWellFormed(t *testing.T) {
 	props := map[string]map[string]any{}
-	for _, tool := range Tools(t, filepath.Join("..", "..", "hub")) {
+	for _, tool := range Tools(t, filepath.Join("..", "..", "..", "hub")) {
 		schema, _ := tool["input_schema"].(map[string]any)
 		p, _ := schema["properties"].(map[string]any)
 		props[tool["name"].(string)] = p
@@ -276,7 +276,7 @@ func TestSupervisionBehaviourLive(t *testing.T) {
 		parallel = n
 	}
 	only := os.Getenv("PERSONA_LIVE_CASE")
-	tools := Tools(t, filepath.Join("..", "..", "hub"))
+	tools := Tools(t, filepath.Join("..", "..", "..", "hub"))
 	var cases []behaviourCase
 	for _, c := range loadBehaviourCases(t) {
 		if only == "" || c.Name == only {
