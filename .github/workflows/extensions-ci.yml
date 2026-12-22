@@ -14,6 +14,7 @@ on:
       - 'sdk/go/**'
       - 'sdk/ts/**'
       - '.github/workflows/extensions-ci.yml'
+      - '.github/workflows/extensions-publish.yml'
   workflow_dispatch:
     inputs:
       extension:
@@ -88,6 +89,7 @@ jobs:
                       "sdk/ts/",
                       "schema/extension/author.schema.json",
                       ".github/workflows/extensions-ci.yml",
+                      ".github/workflows/extensions-publish.yml",
                   )):
                       shared = True
 
@@ -128,6 +130,13 @@ jobs:
           python3 -I scripts/extensions/test-config-form.py
           python3 -I scripts/extensions/test-downloads.py
           python3 -I scripts/extensions/test-oci.py
+          python3 -I scripts/extensions/test-index.py
+          python3 -I scripts/extensions/test-sign-index.py
+          python3 -I scripts/extensions/test-publish-oci.py
+          python3 -I scripts/extensions/test-publication-regressions.py
+          python3 -I scripts/extensions/test-rename.py
+          python3 -I scripts/extensions/test-ci-policy.py
+          python3 -I scripts/extensions/test-ci-pkg.py
       - name: Validate tools and pluginkit Go modules
         run: |
           go -C tools vet ./...
