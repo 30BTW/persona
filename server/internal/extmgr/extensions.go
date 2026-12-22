@@ -2349,7 +2349,7 @@ func (h *Manager) startMail() {
 
 func (ps *extensions) mailStoreCall(ctx context.Context, hp *hubExtension, p *extension.Extension, method string, raw json.RawMessage) (any, error) {
 	h := ps.h
-	db, ok := h.store.(mailStore)
+	store, ok := h.store.(mailStore)
 	if !ok || h.mail == nil || !h.trustedMail(ctx, p) {
 		return nil, extension.ErrIdentity
 	}
@@ -2365,7 +2365,21 @@ func (ps *extensions) mailStoreCall(ctx context.Context, hp *hubExtension, p *ex
 		MicrosoftClientID: sdkmail.OAuthClientID(h.cfg.Microsoft.ClientID),
 		MicrosoftRedirect: h.cfg.Microsoft.RedirectURI,
 	}
-	return mailhost.StoreCall(ctx, h.cfg.dir, db, h.secret, cfg, method, raw)
+	// Only the compiled built-in and a verified same-install predecessor keep the legacy global rows. A fresh
+	// marketplace package gets its own host-derived scope: its empty replacement can never wipe those accounts.
+	if !p.Record.TrustedBuiltin() {
+		provider, ok := store.(installationScopeStore)
+		if !ok || p.Record.InstalledAt.IsZero() {
+			return nil, extension.ErrIdentity
+		}
+		scope := db.ExtensionInstallationScope(p.Record.StorageKey(), p.Record.InstalledAt)
+		scoped, err := provider.ForInstallation(scope)
+		if err != nil {
+			return nil, err
+		}
+		return mailhost.StoreCall(ctx, "", scoped, h.secret, cfg, method, raw, scope)
+	}
+	return mailhost.StoreCall(ctx, h.cfg.dir, store, h.secret, cfg, method, raw)
 }
 
 func (h *Manager) syncMailConnector() bool {
