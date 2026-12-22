@@ -87,9 +87,17 @@ export interface OutlineNodeAdd {
   sourceTodoId?: string;
 }
 
+/** One PATCH /nodes/:id. Every edit locks the node (user_locked), so automatic summaries never undo it. parentId moves
+ *  it under another group or subgroup of its direction; moveToRoot puts it at its direction's top level; sortOrder
+ *  places it among its new siblings (lower first; ties fall back to creation order); kind turns a group into a
+ *  subgroup or back (an item and a group never change into each other). */
 export interface OutlineNodeEdit {
   title?: string;
   summary?: string;
+  parentId?: string;
+  moveToRoot?: boolean;
+  sortOrder?: number;
+  kind?: OutlineKind;
 }
 
 /** The prompt scope of the global default; any other scope is a direction id. */
@@ -240,6 +248,10 @@ export const outlineClient = {
     const json: Json = {};
     if (edit.title !== undefined) json.title = edit.title;
     if (edit.summary !== undefined) json.summary = edit.summary;
+    if (edit.parentId) json.parent_id = edit.parentId;
+    if (edit.moveToRoot) json.move_to_root = true;
+    if (edit.sortOrder !== undefined) json.sort_order = Math.trunc(edit.sortOrder);
+    if (edit.kind) json.kind = edit.kind;
     return parseOutlineNode(await api<unknown>(nodePath(id), { method: "PATCH", headers: headers(manager), json }));
   },
   async ack(id: string, on: boolean, manager?: string): Promise<OutlineNode> {
