@@ -247,9 +247,23 @@ func TestProjectAppendReservesDestinationBeforeWriting(t *testing.T) {
 		t.Fatalf("expected append failure, got %v", err)
 	}
 	var saved opReplayEntry
-	if ok, err := readRegularJSONStrict(path, &saved); err != nil || !ok || saved.Completed ||
+	if ok, err := readRegularJSONStrict(path, &saved); err != nil || !ok || saved.Completed || saved.Version != 4 ||
 		saved.ProjectTarget == nil || saved.ProjectTarget.Slug != "source" || saved.ProjectTarget.AppendSlug != "target" {
 		t.Fatalf("missing pending reservation: %+v, %v", saved, err)
+	}
+	// An earlier build could leave a v3 reservation with the same route.
+	// Even a failed retry must put it beyond the reach of older readers.
+	saved.Version = 3
+	if err := saveOpReplay(path, saved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ApplyUser(KindProject, "source", u); !isReplayIOError(err) {
+		t.Fatalf("expected retry failure, got %v", err)
+	}
+	var upgraded opReplayEntry
+	if ok, err := readRegularJSONStrict(path, &upgraded); err != nil || !ok || upgraded.Version != 4 || upgraded.Completed ||
+		upgraded.ProjectTarget == nil || upgraded.ProjectTarget.AppendSlug != "target" {
+		t.Fatalf("unprotected redirect: %+v, %v", upgraded, err)
 	}
 	if err := os.Remove(blocked); err != nil {
 		t.Fatal(err)
@@ -267,9 +281,32 @@ func TestProjectAppendReservesDestinationBeforeWriting(t *testing.T) {
 	if id, err := e.ApplyUser(KindProject, "source", u); err != nil || id != "source" {
 		t.Fatalf("replay %q: %v", id, err)
 	}
+	var completed opReplayEntry
+	if ok, err := readRegularJSONStrict(path, &completed); err != nil || !ok || !completed.Completed ||
+		completed.Version != 3 || completed.Result != "source" {
+		t.Fatalf("completed result incompatible with prior readers: %+v, %v", completed, err)
+	}
 	for slug, want := range map[string]int{"source": 0, "target": 0, "later": 1} {
 		if got := strings.Count(strings.Join(e.Store.Log(slug, 20), "\n"), u.Log); got != want {
 			t.Errorf("%s got %d appends, want %d", slug, got, want)
+		}
+	}
+}
+
+func TestPendingRedirectRequiresDestination(t *testing.T) {
+	e := testEngine(t, nil)
+	u := UserUpdate{OpID: "incomplete", Create: new(false), Update: Update{Log: "note"}}
+	sum, err := replayPayload(KindProject, "source", u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := e.Store.replayPath(u.OpID)
+	for _, target := range []*replayProjectTarget{nil, {Slug: "source", MustExist: true}} {
+		if err := saveOpReplay(path, opReplayEntry{Version: 4, Payload: sum, ProjectTarget: target}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.ApplyUser(KindProject, "source", u); !errors.Is(err, ErrReplayCorruptReceipt) {
+			t.Fatalf("missing destination: %v", err)
 		}
 	}
 }

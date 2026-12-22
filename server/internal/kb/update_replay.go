@@ -29,6 +29,8 @@ const opReplayDir = "replay"
 const (
 	opReplayVersionWithBindings = 2
 	opReplayVersion             = 3
+	// Only a pending redirect needs a reader that understands AppendSlug.
+	opReplayPendingRedirect = 4
 )
 const replayLogMarker = " <!-- kb-op:"
 
@@ -242,7 +244,13 @@ func (e *Engine) replayUserUpdate(kind, id string, update UserUpdate) (string, e
 		if receipt.Version == 0 {
 			return "", errReplayLegacyReceipt
 		}
-		if receipt.Version != opReplayVersion && receipt.Version != opReplayVersionWithBindings {
+		switch receipt.Version {
+		case opReplayVersion, opReplayVersionWithBindings:
+		case opReplayPendingRedirect:
+			if receipt.Completed || receipt.ProjectTarget == nil || receipt.ProjectTarget.AppendSlug == "" {
+				return "", ErrReplayCorruptReceipt
+			}
+		default:
 			return "", ErrReplayCorruptReceipt
 		}
 		if receipt.Payload != payload {
@@ -256,6 +264,14 @@ func (e *Engine) replayUserUpdate(kind, id string, update UserUpdate) (string, e
 		}
 		if kind == KindProject && update.Create != nil && !*update.Create && !receipt.ProjectTarget.MustExist {
 			return "", ErrReplayCorruptReceipt
+		}
+		// Upgrade a prior writer's pending redirect before attempting any
+		// further work. Older readers ignore AppendSlug on version 3.
+		if kind == KindProject && receipt.ProjectTarget.AppendSlug != "" && receipt.Version != opReplayPendingRedirect {
+			receipt.Version = opReplayPendingRedirect
+			if err := saveOpReplay(path, receipt); err != nil {
+				return "", fmt.Errorf("upgrade pending project log destination: %w", err)
+			}
 		}
 	} else {
 		if err := e.pinExistingProject(kind, id, &update); err != nil {
@@ -298,6 +314,7 @@ func (e *Engine) replayUserUpdate(kind, id string, update UserUpdate) (string, e
 				// receipt is saved. Reserve the destination before writing
 				// there, retaining the original slug as the operation result.
 				receipt.ProjectTarget.AppendSlug = target.Slug
+				receipt.Version = opReplayPendingRedirect
 				if err := saveOpReplay(path, receipt); err != nil {
 					return "", fmt.Errorf("reserve project log destination: %w", err)
 				}
@@ -316,6 +333,10 @@ func (e *Engine) replayUserUpdate(kind, id string, update UserUpdate) (string, e
 		return result, updateErr
 	}
 	receipt.Completed, receipt.Result = true, result
+	if receipt.Version == opReplayPendingRedirect {
+		// All readers can return the completed result without routing a write.
+		receipt.Version = opReplayVersion
+	}
 	if updateErr != nil {
 		receipt.Error = updateErr.Error()
 		receipt.ErrorCode = opReplayErrorCode(updateErr)
