@@ -1085,7 +1085,7 @@ test('Review regressions (Blocking #1-#6 & Hygiene #7-#9): logical switch runtim
   }
   assert.ok(convSrc.includes('nextTarget !== this.sideContextTarget'), 'Conversation must clear side overlay state on target switch');
   assert.ok(convSrc.includes("!this.model.features.includes('sessions_side_fold')"), 'Conversation must gate Agent sideSessionsState on sessions_side_fold');
-  const indexSrc = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+  const indexSrc = readFileSync(new URL('../entry/src/main/ets/models/ShellRoutes.ets', import.meta.url), 'utf8');
   assert.ok(indexSrc.includes('this.model.viewFor(resolvedParent)') && indexSrc.includes('if (sameActiveOwner)'), 'openUnreadSideSession must resolve viewFor(parent) and skip duplicate push');
 
   // #7: No legacy wire literals in Track 27A core files

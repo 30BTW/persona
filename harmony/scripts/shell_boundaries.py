@@ -32,9 +32,19 @@ INDEX = 'pages/Index.ets'
 NAV = 'components/ShellNavigationHost'
 BANNER = 'components/ShellBannerOverlayHost'
 SHEETS = 'components/ShellTransientSheets'
+FOLD = 'components/ShellFoldWorkbenchHost'
+MODALS = 'components/ShellModalSheetsHost'
+# The scanner is generation-keyed in Index. Only these existing modal anchors
+# cross the split; a new presentation isn't a layout-only change.
+MODAL_CONTENT = ('quickPaletteSheet', 'groupEditorSheet', 'topicsSheetContent', 'phoneSettings',
+                 'directionPermissionsSheet', 'backgroundActivitySheet', 'forwardPickerContent', 'inChatScreenSheetSystem')
+
+ROUTES = 'models/ShellRoutes'
+LAUNCH = 'models/ShellAgentLaunch'
 PHONE = 'models/ShellPhoneNavigation'
 WORKSTATION = 'models/ShellWorkstation'
 MODELS = {PHONE: 'ShellPhoneNavigation', WORKSTATION: 'ShellWorkstation',
+          ROUTES: 'ShellRoutes', LAUNCH: 'ShellAgentLaunch',
           'models/ShellNavigationCommands': 'executeShellQuickCommand'}
 INDEX_FRAGMENTS = {
     **{model: {} for model in MODELS},
@@ -42,6 +52,8 @@ INDEX_FRAGMENTS = {
           'ShellPeerTitle': 'peerTitle', 'ShellPeerSegment': 'compactPlaces',
           'ShellDrawerLabel': 'spaceRowLabel', 'ShellAssistantLabel': 'assistantHeading',
           'ShellTopScrim': 'phoneTopScrollScrim', 'ShellDrawerBackdrop': 'build'},
+    FOLD: {'ShellFoldWorkbenchHost': 'build', 'ShellFoldTopPane': 'build', 'ShellFoldScreenPane': 'build'},
+    MODALS: {'ShellModalSheetsHost': 'build'},
     BANNER: {'ShellBannerOverlayHost': 'build'}, SHEETS: {'ShellTransientSheets': 'build'},
 }
 HELPERS = {BANNER: {'activeVoiceTarget', 'isViewingActiveVoiceChat', 'toastBottomOffset',
@@ -49,7 +61,8 @@ HELPERS = {BANNER: {'activeVoiceTarget', 'isViewingActiveVoiceChat', 'toastBotto
            SHEETS: {'ShellSheetState'}}
 # Typed inputs introduced by the split (not a license to import other symbols
 # from these modules). Every other dependency must come from the Git owner.
-INPUTS = {NAV: {(PHONE, MODELS[PHONE])}, BANNER: {(WORKSTATION, MODELS[WORKSTATION])}}
+INPUTS = {NAV: {(PHONE, MODELS[PHONE])}, BANNER: {(WORKSTATION, MODELS[WORKSTATION])},
+          FOLD: {(WORKSTATION, MODELS[WORKSTATION])}, MODALS: {(ROUTES, MODELS[ROUTES])}}
 ARKUI = 'package:@kit.ArkUI'
 TYPE_INPUTS = {owner: {(ARKUI, 'UIContext')} for owner in (BANNER, PHONE, WORKSTATION)}
 
@@ -80,6 +93,10 @@ SLOT_CALLS = {
           'personaList': ('connectionState', 'mainEntry', 'sidebarChats', 'widePlaces'),
           'ShellPeerTitle.build': ('shellMenu',), 'ShellPhonePlaces.build': ('compactPlaces', 'compactPlaces'),
           'ShellPeerSegment.build': ('persona', 'agents')},
+    FOLD: {'build': ('panes',), 'ShellFoldTopPane.build': ('navigation',), 'ShellFoldScreenPane.build': ('screen',)},
+    MODALS: {'quickPaletteSheet': ('palette',), 'groupEditorSheet': ('editor',), 'topicsSheetContent': ('topics',),
+             'phoneSettings': ('settings',), 'directionPermissionsSheet': ('permissions',),
+             'inChatScreenSheetSystem': ('screen',)},
     BANNER: {'build': ('demo', 'activeRecording')},
     SHEETS: {'autoChatsSheetContent': ('autoChats',), 'TransientSheetTheme.build': ('content',)},
     # Include the fallback item generator and each specialized Repeat template.
@@ -195,7 +212,7 @@ def violations(path, source, new_component):
             yield f'{path}: cannot verify ownership of an escaped module specifier'
         elif owner in MODELS and (target in HOSTS or target.startswith(('components/', 'pages/'))):
             yield f'{path}: non-UI fragment cannot import {target}'
-        elif owner in MODELS and target == ARKUI and (
+        elif owner in MODELS and (target == ARKUI or target.startswith('package:@ohos.arkui.')) and (
                 declaration[:2] != ['import', 'type'] and (not bindings or any(not b.type_only for b in bindings.values()))):
             yield f'{path}: non-UI fragment cannot import runtime symbols from {target}'
         elif target in INDEX_FRAGMENTS:
@@ -533,7 +550,7 @@ def fragment_controls(path, source):
                                       or word == 'CustomDialogController' and i and w[i - 1] == 'new'):
             if conversation:
                 yield f'{path}: keep {name} in Conversation'
-            elif (path, name) not in {(SHEETS + '.ets', 'bindSheet'), (BANNER + '.ets', 'showAlertDialog')}:
+            elif (path, name) not in {(SHEETS + '.ets', 'bindSheet'), (MODALS + '.ets', 'bindSheet'), (BANNER + '.ets', 'showAlertDialog')}:
                 yield f'{path}: keep {name} in Index'
     if not conversation:
         return
@@ -601,6 +618,35 @@ def mount_bindings(path, source):
     return {local: (target, name) for target, names, form in fragment_dependencies(path, source)
             if form == 'import' and (target.startswith(('components/', 'pages/')) or target == ARKUI)
             for local, name in names.items()}
+
+
+def presentation_slots(path, source):
+    fragment = path.removesuffix('.ets')
+    expected = Counter(MODAL_CONTENT) if fragment == MODALS else Counter()
+    regions = list(builder_regions(path, source))
+    actual = Counter()
+    w = source.words
+    for i, name in enumerate(w[:-1]):
+        # Dismiss-only controls have no page action, but still belong to Index.
+        if (w[i + 1] in ('(', '{') and (name in native.CONTROLS or native.extra_control(name))
+                and not native.in_type_position(w, i) and native.control(source, i, strict=True)[1] is None):
+            yield f'{path}: keep {name} in Index'
+        if name not in PRESENTATIONS:
+            continue
+        if w[i + 1:i + 4] == ['?', '.', '(']:
+            yield f'{path}: unexpected optional presentation {name}'
+        if w[i + 1] != '(':
+            continue
+        args = list(source.arguments(i + 1))
+        if name == 'bindSheet' and len(args) >= 2 and any(a <= i < b and scope == 'build' for a, b, scope in regions):
+            start, stop = args[1]
+            if w[start:start + 2] == ['this', '.'] and w[start + 3:stop] == ['(', ')']:
+                actual[w[start + 2]] += 1
+                continue
+        yield f'{path}: unexpected presentation {name}'
+    for slot in expected.keys() | actual.keys():
+        if actual[slot] != expected[slot]:
+            yield f'{path}: sheet {slot}: expected {expected[slot]} anchors, got {actual[slot]}'
 
 
 def arkui_type_reference(source, i):
@@ -707,6 +753,8 @@ def check_index_fragments(files, before):
     for path in paths:
         fragment = path.removesuffix('.ets')
         source = native.Source(files[path], 'ets')
+        if fragment in (MODALS, FOLD) or fragment in MODELS:
+            yield from presentation_slots(path, source)
         previous = native.Source(before[path], 'ets') if path in before else None
         if previous is not None:
             allowed = imported_names(path, previous)
@@ -740,6 +788,10 @@ def check_index_fragments(files, before):
         else:
             budget = Counter(extracted_edges(path, previous, landed=True)) if previous else transferred
         for edge, count in Counter(extracted_edges(path, source, landed=previous is not None)).items():
+            # These leaves have no action allowance, even against their own landed blobs.
+            if fragment in (FOLD, MODALS) and edge[0] == 'action':
+                yield f'{path}: new {" ".join(edge)} must remain in Index'
+                continue
             budget[edge] -= count
             if budget[edge] < 0:
                 yield f'{path}: new {" ".join(edge)} outside the original owner'

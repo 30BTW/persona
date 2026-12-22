@@ -203,6 +203,32 @@ export class ChatDraftStore {
       return true;
     });
   }
+  async removeForwardTransfer(target: string, transfer: string): Promise<ChatDraft | undefined> {
+    if (!transfer) return undefined;
+    const key = 'draft:' + target;
+    return this.transaction(key, async (epoch: number): Promise<ChatDraft | undefined> => {
+      const current = this.decodeDraft(await this.local.get(key));
+      const refs = draftRows(current.context);
+      const kept = refs.filter((ref: Record<string, Object>): boolean => Wire.text(ref, 'local_transfer') !== transfer);
+      if (kept.length === refs.length) return undefined;
+      const next = new ChatDraft();
+      next.text = current.text;
+      next.context = kept.length ? JSON.stringify(Wire.payload(['contexts'], [kept])) : '';
+      next.revision = current.revision === transfer
+        ? (next.text || next.context ? transfer + ':settled' : '')
+        : current.revision;
+      const serialized = JSON.stringify(next);
+      const remove = removedMedia(target, current.context, next.context);
+      if (remove.length) {
+        const values = new Map<string, string>();
+        values.set(key, serialized);
+        await this.local.updateRecords(key, epoch, values, remove, (): boolean => true);
+      } else {
+        await this.local.put(key, serialized, epoch);
+      }
+      return next;
+    });
+  }
   private decodeEntry(data: Record<string, Object>): ChatOutboxEntry {
     const entry = new ChatOutboxEntry(); entry.id = Wire.text(data, 'id'); entry.target = Wire.text(data, 'target');
     entry.revision = Wire.text(data, 'revision'); entry.text = Wire.text(data, 'text'); entry.context = Wire.text(data, 'context');

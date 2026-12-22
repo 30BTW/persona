@@ -603,7 +603,7 @@ test('PR #22380 review regressions (#1–#8) and polish invariants stay enforced
   assert.match(settingsDir, /else if \(action === 'first_chat'\) this\.onStartFirstChat\(\);/);
   assert.match(settingsDir, /refreshRevision:\s*this\.checklistRefreshRev/);
   assert.match(index, /onStartFirstChat:\s*\(\)\s*=>\s*\{\s*this\.phoneSettingsShown = false;\s*this\.openSpace\('persona'\);\s*\}/);
-  assert.match(index, /else if \(kind === 'notification_settings'\) \{\s*this\.openSettings\('notifications'\);\s*\}/);
+  assert.match(readEts('models/ShellRoutes.ets'), /else if \(kind === 'notification_settings'\) \{\s*this\.openSettings\('notifications'\);\s*\}/);
 
   const needsYou = readEts('components/ShellNeedsYou.ets');
   assert.match(needsYou, /Wire\.bool\(data,\s*'archived'\)\s*\|\|\s*Wire\.bool\(data,\s*'deleted'\)\s*\|\|\s*Wire\.bool\(data,\s*'assistant'\)/);

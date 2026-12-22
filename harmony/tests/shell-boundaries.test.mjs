@@ -31,10 +31,15 @@ const index = 'pages/Index.ets';
 const nav = 'components/ShellNavigationHost.ets';
 const banner = 'components/ShellBannerOverlayHost.ets';
 const sheets = 'components/ShellTransientSheets.ets';
+const fold = 'components/ShellFoldWorkbenchHost.ets';
+const modals = 'components/ShellModalSheetsHost.ets';
+const routes = 'models/ShellRoutes.ets';
+const launch = 'models/ShellAgentLaunch.ets';
 const models = {
   'models/ShellNavigationCommands.ets': 'executeShellQuickCommand',
   'models/ShellPhoneNavigation.ets': 'ShellPhoneNavigation',
-  'models/ShellWorkstation.ets': 'ShellWorkstation'
+  'models/ShellWorkstation.ets': 'ShellWorkstation',
+  [routes]: 'ShellRoutes', [launch]: 'ShellAgentLaunch'
 };
 const components = {
   [nav]: {
@@ -42,6 +47,8 @@ const components = {
     ShellPeerSegment: 'compactPlaces', ShellDrawerLabel: 'spaceRowLabel', ShellAssistantLabel: 'assistantHeading',
     ShellTopScrim: 'phoneTopScrollScrim', ShellDrawerBackdrop: 'build'
   },
+  [fold]: { ShellFoldWorkbenchHost: 'build', ShellFoldTopPane: 'build', ShellFoldScreenPane: 'build' },
+  [modals]: { ShellModalSheetsHost: 'build' },
   [banner]: { ShellBannerOverlayHost: 'build' }, [sheets]: { ShellTransientSheets: 'build' }
 };
 const slots = {
@@ -52,6 +59,12 @@ const slots = {
   },
   ShellPeerTitle: { build: ['shellMenu'] }, ShellPhonePlaces: { build: ['compactPlaces', 'compactPlaces'] },
   ShellPeerSegment: { build: ['persona', 'agents'] }, ShellBannerOverlayHost: { build: ['demo', 'activeRecording'] },
+  ShellFoldWorkbenchHost: { build: ['panes'] }, ShellFoldTopPane: { build: ['navigation'] },
+  ShellFoldScreenPane: { build: ['screen'] },
+  ShellModalSheetsHost: {
+    quickPaletteSheet: ['palette'], groupEditorSheet: ['editor'], topicsSheetContent: ['topics'],
+    phoneSettings: ['settings'], directionPermissionsSheet: ['permissions'], inChatScreenSheetSystem: ['screen'], build: []
+  },
   ShellTransientSheets: { autoChatsSheetContent: ['autoChats'], build: [] }, TransientSheetTheme: { build: ['content'] }
 };
 function leaf(name) {
@@ -64,6 +77,10 @@ function leaf(name) {
 const leaves = Object.fromEntries(Object.entries(components).map(([path, entries]) =>
   [path, Object.keys(entries).map(name => `export ${leaf(name)}`).join('\n')]));
 leaves[sheets] += leaf('TransientSheetTheme');
+const anchors = ['quickPaletteSheet', 'groupEditorSheet', 'topicsSheetContent', 'phoneSettings',
+  'directionPermissionsSheet', 'backgroundActivitySheet', 'forwardPickerContent', 'inChatScreenSheetSystem'];
+leaves[modals] = leaves[modals].replace('build() {}',
+  `build() { ${anchors.map(name => `Column().bindSheet(true, this.${name}(), {})`).join('; ')} }`);
 for (const path of Object.keys(models)) leaves[path] = '';
 
 function wireIndex(source) {
@@ -598,6 +615,12 @@ test('imported ArkUI controls retain their original mount budget; types do not g
 
 test('builder slots keep exact per-builder counts, even when the fragment is already in HEAD', () => {
   for (const [path, from, to, error] of [
+    [modals, 'this.quickPaletteSheet()', 'this.phoneSettings()', /sheet phoneSettings: expected 1 anchors, got 2/],
+    [fold, 'this.panes()', 'this.panes(); Row().bindSheet(true, this.screen(), {})', /sheet screen: expected 0 anchors/],
+    [fold, 'this.panes()', 'this.panes(); this.panes()', /panes in build: expected 1 calls, got 2/],
+    [fold, 'this.navigation()', 'this.screen()', /navigation in ShellFoldTopPane.build/],
+    [modals, 'this.settings()', 'this.editor()', /settings in phoneSettings/],
+    [modals, 'this.palette()', 'const show = this.palette; show()', /invoke builder slot palette directly/],
     [nav, 'this.expandButton()', 'this.expandButton(); this.expandButton()', /expandButton in railShell: expected 1 calls, got 2/],
     [banner, 'this.activeRecording()', '/* this.activeRecording() */', /activeRecording in build: expected 1 calls, got 0/],
     [nav, 'this.compactPlaces()', '', /compactPlaces in ShellPhonePlaces.build: expected 2/],
@@ -618,6 +641,7 @@ test('non-UI model fragments cannot take UI dependencies or mount native or loca
       ["import { sidebarGroupColor } from '../components/SidebarConversationGroups';", /cannot import components\/SidebarConversationGroups/],
       ["import type { Page } from '../pages/Page';", /non-UI fragment cannot import pages\/Page/],
       ["import { CapsuleSegmentButtonV2 } from '@kit.ArkUI';", /non-UI fragment cannot import runtime symbols from package:@kit\.ArkUI/],
+      ["import { Button as Item } from '@ohos.arkui.component';", /non-UI fragment cannot import runtime symbols/],
       ["function render() { Text('extra') }", /non-UI fragment cannot mount Text/],
       ['function render() { ExistingSheet({}) }', /non-UI fragment cannot mount ExistingSheet/]
     ]) {
@@ -642,7 +666,7 @@ test('model imports come from Index only at extraction, then ratchet against eac
 test('not even a shared helper permits a new component or a fragment to import a host', () => {
   const shared = "import { sidebarGroupColor } from './SidebarConversationGroups';";
   const fromHost = "export { Conversation } from './Conversation';";
-  for (const path of [nav, banner, sheets, 'components/New.ets']) {
+  for (const path of [nav, banner, sheets, fold, modals, 'components/New.ets']) {
     for (const dep of [shared, fromHost]) {
       assert.match(checkTrees({ ...extractedIndex, [path]: (extractedIndex[path] ?? '') + dep }, { [index]: legacy }).join(),
         /cannot acquire a shell host dependency/);
@@ -653,7 +677,7 @@ test('not even a shared helper permits a new component or a fragment to import a
   }
 });
 
-test('all ten fragment mounts are required exactly once in their own Index builders', () => {
+test('all fragment mounts are required exactly once in their own Index builders', () => {
   const edit = fn => checkTrees({ ...extractedIndex, [index]: fn(extractedIndex[index]) }, extractedIndex).join('\n');
   for (const entries of Object.values(components)) {
     for (const name of Object.keys(entries)) {
@@ -806,4 +830,45 @@ test('a landed dock and model reject UI aliases, new inputs, controls and presen
     cases.push([after, after, error, code]);
   }
   assertRejected(cases);
+});
+
+test('governed fragments reject content covers, dialogs and action menus before and after extraction', () => {
+  const cases = [];
+  for (const path of [fold, modals, routes, launch]) {
+    for (const api of ['bindContentCover', 'openCustomDialog', 'showDialog', 'showActionMenu']) {
+      const receiver = api === 'bindContentCover' ? 'Row()' : 'promptAction';
+      const files = { ...extractedIndex, [path]: extractedIndex[path] + ` function extra() { ${receiver}.${api}({}) }` };
+      // Even a landed copy containing the call must not grandfather it.
+      for (const before of [{ [index]: legacy }, extractedIndex, files]) {
+        cases.push([files, before, new RegExp(`unexpected presentation ${api}`), `${path}: ${api}`]);
+      }
+    }
+  }
+  assertRejected(cases);
+});
+
+test('workbench and modal inputs are private and new model budgets are independent', () => {
+  const dep = "import { ResourceRow } from './Wire';";
+  const base = { [index]: dep.replace('./Wire', '../models/Wire') + legacy };
+  const tree = { ...extractedIndex, [launch]: dep,
+    [fold]: "import { ShellWorkstation } from '../models/ShellWorkstation';" + leaves[fold],
+    [modals]: "import { ShellRoutes } from '../models/ShellRoutes';" + leaves[modals] };
+  assert.deepEqual(checkTrees(tree, base), []);
+  assert.deepEqual(checkTrees(tree, tree), []);
+  assert.match(checkTrees({ ...tree, [launch]: '', [routes]: dep }, tree).join(), /ShellRoutes.*new import models\/Wire.ResourceRow/);
+  for (const [path, code, failure] of [
+    [fold, "import { ShellRoutes } from '../models/ShellRoutes';", /private Index fragment/],
+    [modals, "import { ShellWorkstation } from '../models/ShellWorkstation';", /private Index fragment/],
+    [fold, "function add() { Button('extra').onClick(() => this.openNew()) }", /fragment cannot publish/],
+    [modals, 'function add() { Menu() {} }', /new action/],
+    [modals, 'function extra() { Row().bindPopup(true, {}) }', /unexpected presentation bindPopup/],
+    [modals, 'function extra() { Row().bindSheet?.(true, content) }', /unexpected optional presentation bindSheet/],
+    [fold, "function extra() { Button('Close') }", /fragment cannot publish Button/],
+    [fold, "function extra() { Button('Close').onClick(() => this.dismiss()) }", /keep Button in Index/],
+    [fold, "import { Panel } from './Panel'; const Alt = enabled ? other() : Panel;", /indirect mounts/],
+    [modals, "import { Sheet } from '@kit.ArkUI'; const Alt = enabled ? other() : Sheet;", /indirect mounts/]
+  ]) {
+    const changed = { ...tree, [path]: code + tree[path] };
+    for (const before of [base, changed]) assert.match(checkTrees(changed, before).join(), failure);
+  }
 });

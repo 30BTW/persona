@@ -626,9 +626,9 @@ test('Localization parity: 13 new Wave 64 keys and reused UI keys exist across a
 });
 
 test('Index.ets launch discard callbacks preserve unsent content on Close and reject stale snapshots or live blocked ops', () => {
-  const indexSrc = readText('entry/src/main/ets/pages/Index.ets');
+  const indexSrc = readText('entry/src/main/ets/models/ShellAgentLaunch.ets');
   const extract = (name) => {
-    const m = indexSrc.match(new RegExp(`  private ${name}\\([^\\n]*`));
+    const m = indexSrc.match(new RegExp(`  ${name}\\([^\\n]*`));
     assert.ok(m, `missing ${name}`);
     const start = m.index;
     const open = indexSrc.indexOf('{', start);

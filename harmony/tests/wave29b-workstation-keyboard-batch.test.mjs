@@ -567,7 +567,7 @@ test('Wave 29B review regressions B1-B7 & P1-P8: text focus guard, hover safety,
 
   const index = readEts('pages/Index.ets');
   assert.match(index, /this\.environment\.hasActiveTextInput/);
-  const listCtxFn = index.slice(index.indexOf('private isListShortcutContextActive('), index.indexOf("@Monitor('detailModel', 'detailModel.selected', 'detailModel.draftLoading'"));
+  const listCtxFn = index.slice(index.indexOf('private isListShortcutContextActive('), index.indexOf("@Monitor('routes.detailModel', 'routes.detailModel.selected', 'routes.detailModel.draftLoading'"));
   assert.match(listCtxFn, /this\.hasCompetingModalOverlay\(\)/);
   assert.match(listCtxFn, /this\.model\.section === 5/);
   assert.doesNotMatch(listCtxFn, /this\.model\.section === 3/);

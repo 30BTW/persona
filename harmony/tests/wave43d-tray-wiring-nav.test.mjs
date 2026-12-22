@@ -368,7 +368,7 @@ test('Wave43D Area 2: Tab order #26012, Peer pan sign guard, Narrow fullscreen #
   assert.match(indexSrc, /environment\.setComputerImmersive\(/);
   assert.match(indexSrc, /spaces\.narrow_fullscreen/);
   assert.match(indexSrc, /filterSidebarConversationRows\(/);
-  assert.match(indexSrc, /resolveSettingsRouteTarget\(/);
+  assert.match(readEts('models/ShellRoutes.ets'), /resolveSettingsRouteTarget\(/);
   assert.match(readEts('models/ShellWorkstation.ets'), /if \(plan\.clearNarrowFullscreen\)[^]*?this\.host\.clearNarrowFullscreen\(\)/);
   assert.match(indexSrc, /clearNarrowFullscreen: \(\): void => \{ this\.narrowFullscreen = false; this\.environment\.setComputerImmersive\(false\)/);
   assert.match(readEts('core/TriFoldCockpit.ts'), /clearNarrowFullscreen:\s*input\.nextWide\s*&&\s*input\.narrowFullscreen/);

@@ -47,7 +47,7 @@ test('Wave 100: observable façades retain every Wave 99 trace, public declarati
   assert.match(feed, /@ObservedV2\s+export class AssistantFeedModel/);
   assert.deepEqual(declarations(client), [
     [213, '0b49cecb71fa7f7ebd01a292e1c012cd4f54b085effcda4b5aa385b18e00f3d7'],
-    [446, '5fb40ae6d3c7c0cfc4c556d5a5f258c100f34fccdb9c5a83efd46a319e7db6ee'],
+    [446, '70d0305171e0acb2e2064d4f1e8fc8c3e6020530ae28daf5b1ccb60480f057a2'],
     [6, '2cb024e78ef1fae85bdba27cc4d2f9522e75a6e7942e7b4a2f61d5d91799966f']
   ]);
   assert.deepEqual(declarations(feed), [

@@ -2576,7 +2576,7 @@ export class ClientModel {
   isNewConversation(): boolean {
     return this.newConversationSelection === this.selectionGeneration && !this.messages.length && this.selected.id !== this.mainId;
   }
-  async newConversation(machineId: string = ''): Promise<ResourceRow> {
+  async newConversation(machineId: string = '', wanted?: () => boolean): Promise<ResourceRow> {
     const generation = this.generation, scope = this.scope(), repository = this.repo();
     const token = this.startGate.tryAcquire(scope, 'typed');
     if (token === 0) throw new Error('start_in_progress');
@@ -2589,7 +2589,8 @@ export class ClientModel {
       this.startGate.release(scope, token);
     }
     if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
-    await this.select(row);
+    if (wanted && !wanted()) return row;
+    await this.select(row, true, wanted);
     if (!this.owns(generation, scope) || this.selected.key() !== row.key()) throw new Error('request_updated');
     this.newConversationSelection = this.selectionGeneration;
     return row;
@@ -3637,7 +3638,7 @@ export class ClientModel {
     const machine=endpoints.machines.find((m:ResourceRow): boolean => m.id===row.machine && (!m.group || m.group===this.profile.id));
     return !!machine && Wire.bool(machine.data(),'online') && (ended || current.state.toLowerCase()!=='offline');
   }
-  async receiveForward(target:ResourceRow,refs:Record<string,Object>[],images:DraftForwardImage[],transfer:string,admit:()=>boolean,allowSelected:boolean=false):Promise<void> {
+  async receiveForward(target:ResourceRow,refs:Record<string,Object>[],images:DraftForwardImage[],transfer:string,admit:()=>boolean,allowSelected:boolean=false):Promise<(() => Promise<boolean>) | undefined> {
     const generation=this.connectionGeneration(),scope=this.scope();
     const key=JSON.stringify([scopeKey({groupId:this.profile.id,managerId:target.manager || this.profile.manager}),target.kind,target.machine,target.id]);
     const current=():boolean=>admit() && this.owns(generation,scope) && this.canForwardTo(target,true,allowSelected);
@@ -3658,6 +3659,23 @@ export class ClientModel {
       if(!current() || v.target()!==key || v.retired)continue;
       v.draft=merged.text;v.sourceContext=merged.context;v.draftRevision=merged.revision;
     }
+    // A detached first send bypasses the outbox. Remove only this transfer on success, preserving unrelated draft text or forwards.
+    return async (): Promise<boolean> => {
+      const updated = await store.removeForwardTransfer(key, transfer);
+      let pruned = !!updated;
+      const live: ClientModel[] = [root, ...Array.from(root.views.values())];
+      for (const v of live) {
+        if (v.target() !== key || v.retired || v.draftLoading) continue;
+        const currentRefs = v.draftContexts(v.sourceContext);
+        const remaining = currentRefs.filter((ref: Record<string, Object>): boolean =>
+          Wire.text(ref, 'local_transfer') !== transfer);
+        if (remaining.length === currentRefs.length) continue;
+        pruned = true;
+        v.sourceContext = remaining.length ? JSON.stringify(Wire.payload(['contexts'], [remaining])) : '';
+        if (updated && v.draftRevision === transfer) v.draftRevision = updated.revision;
+      }
+      return pruned;
+    };
   }
   async removeForward(item:string,url:string):Promise<void> {
     const before=this.sourceContext,key=this.target(),old=this.draftRevision;

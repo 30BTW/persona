@@ -1123,16 +1123,16 @@ test('extension compose opens only a fresh editable draft and leaves the main dr
   client.updateDraft('Keep writing here');
   await client.persistDraft();
 
-  const source = readEts('pages/Index.ets');
+  const source = readEts('models/ShellRoutes.ets');
   const methods = ['handoffComposeToAssistant', 'newConversation'].map(name => {
-    const start = source.search(new RegExp(`  private (?:async )?${name}\\(`));
+    const start = source.search(new RegExp(`  (?:async )?${name}\\(`));
     assert.notEqual(start, -1);
     return source.slice(start, source.indexOf('\n  }', start) + 4);
   });
   const Shell = new Function('return ' + stripTypeScriptTypes(`class Shell { ${methods.join('\n')} }`))();
   const shell = Object.assign(new Shell(), {
     model: client, detailModel: client, shownName: 'conversation', navigationIntent: 0,
-    creatingConversations: new Map(), stack: { clear() {} }, savePath() {},
+    creatingConversations: new Set(), stack: { clear() {} }, savePath() {},
     pushChat: row => opened.push(row.id)
   });
   await shell.handoffComposeToAssistant(client, 'What happened?');
@@ -1244,7 +1244,7 @@ test('Review fixes: sessions_lookup gate, navStartPendingUpload reset preserve, 
   // 7. AgentStartPicker wraps badge & Index touch targets + loadingLaunchers guard
   assert.match(readEts('components/AgentStartPicker.ets'), /Flex\(\{\s*wrap:\s*FlexWrap\.Wrap/);
   const idxSrc = readEts('pages/Index.ets');
-  assert.match(idxSrc, /@Local private loadingLaunchers: boolean = false;/);
+  assert.match(readEts('models/ShellAgentLaunch.ets'), /@Trace loadingLaunchers: boolean = false;/);
   assert.match(idxSrc, /ButtonStyles\.touchRegion\(18\)/);
   assert.match(idxSrc, /ButtonStyles\.touchRegion\(24\)/);
 });
