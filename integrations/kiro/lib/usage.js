@@ -61,26 +61,32 @@ function monthly(entry, cycleReset) {
 }
 
 // Kiro may grant several bonuses that expire on the same day; the hub deduplicates windows by
-// length, so entries sharing an expiry day become one window with their totals added.
+// length, so entries sharing a window length become one window with their totals added.
+// Entries group by the clamped day count that also sets window_minutes: a negative
+// daysUntilExpiry has already expired and is skipped, while 0..1 day and 1..2 days both fall
+// into the same 1-day (1440 minute) window. Each entry's used amount is clamped to
+// [0, total] before summing so one malformed entry cannot skew the group's percentage.
 function allowances(data, now) {
   const groups = new Map()
   for (const key of ['bonusCredits', 'addOnCredits']) {
     for (const entry of Array.isArray(data[key]) ? data[key] : []) {
       if (!entry || typeof entry.name !== 'string' || !entry.name.trim()) continue
       if (!finite(entry.total) || entry.total <= 0 || !finite(entry.used) || !finite(entry.daysUntilExpiry)) continue
-      const days = Math.floor(entry.daysUntilExpiry)
-      const minutes = Math.max(1, days) * 1_440
+      if (entry.daysUntilExpiry < 0) continue
+      const days = Math.max(1, Math.floor(entry.daysUntilExpiry))
+      const minutes = days * 1_440
       if (!Number.isSafeInteger(minutes)) continue
       const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
       const reset = new Date(start + days * DAY_MS)
       if (!Number.isFinite(reset.getTime())) continue
+      const used = Math.min(entry.total, Math.max(0, entry.used))
       const group = groups.get(days)
       if (group) {
-        group.used += entry.used
+        group.used += used
         group.total += entry.total
         group.count++
       } else {
-        groups.set(days, { name: entry.name.trim(), minutes, reset, used: entry.used, total: entry.total, count: 1 })
+        groups.set(days, { name: entry.name.trim(), minutes, reset, used, total: entry.total, count: 1 })
       }
     }
   }

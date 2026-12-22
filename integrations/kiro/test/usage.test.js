@@ -85,6 +85,45 @@ test('usageReport merges allowances by expiry day and keeps different days apart
   assert.equal(report.windows.every((window) => Buffer.byteLength(window.label) <= 32), true)
 })
 
+test('usageReport groups fractional expiry days by their clamped window length', () => {
+  const data = sample()
+  data.usageBreakdowns = [{ hasLimit: true, limit: 1000, used: 100, percentage: 10 }]
+  data.bonusCredits = [
+    { name: 'Short bonus', used: 100, total: 1000, daysUntilExpiry: 0.4 },
+    { name: 'Next-day bonus', used: 50, total: 500, daysUntilExpiry: 1.5 },
+  ]
+  data.addOnCredits = []
+  const report = usageReport(data, NOW)
+  assert.deepEqual(report.windows, [
+    { label: 'Monthly 1000', window_minutes: 44_640, used_percent: 10, resets_at: '2027-01-01T00:00:00.000Z' },
+    { label: 'Bonus 1500', window_minutes: 1_440, used_percent: 10, resets_at: '2026-12-12T00:00:00.000Z' },
+  ])
+})
+
+test('usageReport skips allowances that have already expired', () => {
+  const data = sample()
+  data.bonusCredits = [
+    { name: 'Fractional expired bonus', used: 0, total: 1000, daysUntilExpiry: -0.1 },
+    { name: 'Whole expired bonus', used: 0, total: 1000, daysUntilExpiry: -1 },
+  ]
+  data.addOnCredits = []
+  assert.deepEqual(usageReport(data, NOW).windows.map((window) => window.label), ['Monthly 1000'])
+})
+
+test('usageReport clamps each allowance before merging its group', () => {
+  const data = sample()
+  data.usageBreakdowns = []
+  data.bonusCredits = [
+    { name: 'Over-used bonus', used: 5000, total: 1000, daysUntilExpiry: 10 },
+    { name: 'Negative-used bonus', used: -400, total: 1000, daysUntilExpiry: 10.5 },
+    { name: 'Normal bonus', used: 500, total: 1000, daysUntilExpiry: 10.9 },
+  ]
+  data.addOnCredits = []
+  assert.deepEqual(usageReport(data, NOW).windows, [
+    { label: 'Bonus 3000', window_minutes: 14_400, used_percent: 50, resets_at: '2026-12-21T00:00:00.000Z' },
+  ])
+})
+
 test('usageReport hides a full monthly window while an allowance is unused', () => {
   const data = sample()
   data.usageBreakdowns = [{ hasLimit: true, limit: 1000, used: 1000 }]
