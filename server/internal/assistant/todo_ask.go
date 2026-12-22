@@ -288,13 +288,29 @@ func askRisk(a *acceptAsk, agents []TodoAgent) string {
 	return assistantwire.OwnerAskRiskSafe
 }
 
+// waitsForBriefing reports whether task id's decision is held for a briefing at the current Can wait SLA and when
+// that hold ends (zero when aging is disabled).
+func (s *Service) waitsForBriefing(id string) (bool, time.Time) {
+	a, ok := s.askCopy(id)
+	if !ok || !heldForBriefing(&a) {
+		return false, time.Time{}
+	}
+	cfg, _ := s.cachedSettingsRead()
+	h := cfg.todosV2CanWaitSLAHours()
+	return projection.CanWaitHeld(a.AskedAt, time.Now(), h, h == 0)
+}
+
 // askChanged: a to-do's ask came up, was taken or ended: the apps read the to-dos again ({"type":"todos"}) and the board
 // follows.
-func (s *Service) askChanged(context.Context) {
+func (s *Service) askChanged(ctx context.Context) {
+	s.todos.workCache.Invalidate()
 	s.trevision.changed()
 	s.todosPushSoon() // with the rest of the write that changed it
 	s.boardChanged()
 	s.directionTreeSoon()
+	if s.todosLoaded() && s.originWorkChanged() {
+		s.publish(context.WithoutCancel(ctx))
+	}
 }
 
 // pushDecision pushes task id's decision that waits for the owner and recommends an option (a "decide" push): what is to
