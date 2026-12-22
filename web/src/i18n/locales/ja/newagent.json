@@ -145,7 +145,7 @@
   "machine_rec_manual_hint": "自動おすすめ：{name}",
   "machine_rec_unavailable": "リアルタイムの余力を取得できませんでした。コンピューターはそのまま選べます。",
   "machine_rec_switch": "{name} に切り替え",
-  "staged_subtitle": "コンピューターとフォルダーを選び、タスクを送るか空のセッションを開きます。",
+  "staged_subtitle": "メッセージを送ると、Agent が作業を始めます。",
   "choose_folder_pill": "フォルダーを選択",
   "more_options": "オプション",
   "quick_empty_start": "空のまま開く",

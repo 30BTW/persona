@@ -344,7 +344,7 @@
   "online_meetings_loading": "Waiting for the Persona server layout to load.",
   "online_meetings_unsupported": "Requires a Persona server that supports the Online meetings card.",
   "staged_new_agent_title": "Full-page New Agent composer",
-  "staged_new_agent_hint": "Opens New Agent as a full-page staged conversation canvas instead of a modal dialog, with a pre-session computer and folder bar above the composer. No session is created until you send a message or start an empty session.",
+  "staged_new_agent_hint": "The Agents + opens a new conversation directly, without a terminal menu or setup dialog. Choose a computer and folder below the message.",
   "staged_new_agent_activation": "Applies immediately the next time you click New Agent in this browser.",
   "staged_new_agent_rollback": "Turn this off anytime to return to the classic New Agent modal dialog. Your draft and recent setups are kept."
 }

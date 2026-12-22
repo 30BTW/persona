@@ -189,6 +189,21 @@ describe("Staged /agents/new page, quick empty start, and sidebar preset handoff
     });
   });
 
+  it("puts the message before configuration and sends the draft once", async () => {
+    localStorage.setItem("draft:new-agent", "Review the latest changes");
+    act(() => root.render(<StagedNewAgentPage open />));
+    await flush();
+    const input = q<HTMLTextAreaElement>("textarea[data-composer-input]")!;
+    const strip = q('[data-testid="new-agent-config-strip"]')!;
+    expect(input.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(q('[data-testid="new-agent-quick-start"]')).toBeNull();
+    expect(posts).toHaveLength(0);
+    const send = q<HTMLButtonElement>('[data-testid="new-agent-start"]')!;
+    act(() => { send.click(); send.click(); });
+    expect(launched).toMatchObject([{ text: "Review the latest changes" }]);
+    expect(localStorage.getItem("draft:new-agent")).toBeNull();
+  });
+
   it("hides Quick Empty Start when the launcher requires a first message", async () => {
     launchers = [{ name: "codex", agent: "codex", prompt_optional: false }];
     act(() => root.render(<StagedNewAgentPage open onClose={() => {}} />));

@@ -1357,10 +1357,16 @@ export function StagedNewAgentPage({
     && (dispatchState.status === "loading" || dispatchState.status === "error" || dispatchData !== null),
   );
 
+  const clearSentPrompt = (revision: number) => {
+    if (promptRevision.current !== revision) return;
+    // Navigating to the new conversation can unmount the page before the persistence effect runs.
+    safeDraftRemove("draft:new-agent");
+    setPrompt("");
+  };
   const start = (opts?: { empty?: boolean }) => {
     const emptyLaunch = Boolean(opts?.empty);
     if (!active || submitted.current || startBlocker || !online.some((m) => m.id === mid)) return;
-    if (emptyLaunch && (needsFirst || runCount > 1)) return;
+    if (emptyLaunch ? needsFirst || runCount > 1 : !hasComposerContent) return;
     if (!emptyLaunch && (documentBlocked || (projectDocument && (projectDocument.owner !== credentialOwner()
       || projectDocument.manager !== (getState().machines.find((m) => m.id === mid)?.manager || defaultManager()))))) return;
     if (workspace && (workspace.owner !== credentialOwner()
@@ -1444,7 +1450,7 @@ export function StagedNewAgentPage({
         releaseAttachments(attachmentsRef.current.filter((a) => ids.has(a.id)));
         attachmentsRef.current = attachmentsRef.current.filter((a) => !ids.has(a.id));
         setAttachments(attachmentsRef.current);
-        if (promptRevision.current === revision) setPrompt("");
+        clearSentPrompt(revision);
         setForwards([]);
       }
       dismiss();
@@ -1461,7 +1467,7 @@ export function StagedNewAgentPage({
         releaseAttachments(attachmentsRef.current);
         attachmentsRef.current = [];
         setAttachments([]);
-        if (promptRevision.current === revision) setPrompt("");
+        clearSentPrompt(revision);
         setForwards([]);
         dismiss();
         navigate({ name: "compare", id });
@@ -1526,7 +1532,7 @@ export function StagedNewAgentPage({
 
   const workspaceLocked = Boolean(workspace && !workspacePicked);
   const hasComposerContent = Boolean(prompt.trim() || attachments.length > 0 || forwards.length > 0 || projectDocument);
-  const showQuickEmptyStart = !needsFirst && !startBlocker && runCount === 1;
+  const showQuickEmptyStart = !hasComposerContent && !needsFirst && !startBlocker && runCount === 1;
   const hasStagedHeader = forwards.length > 0 || Boolean(continuationTodo) || attachments.length > 0 || Boolean(projectDocument);
 
   // Fail-closed reachability overrides: hiding a launch-bar control in the UI Console must never
@@ -1857,7 +1863,7 @@ export function StagedNewAgentPage({
         {/* Centered scrollable empty-state stage */}
         <div ref={stageScrollRef} data-new-agent-scroll className="flex min-h-0 flex-1 flex-col overflow-y-auto [overflow-anchor:none]">
           <div
-            className="mx-auto flex w-full composing flex-1 flex-col items-center justify-center gap-6 px-4 py-6 sm:px-7"
+            className="mx-auto my-auto flex w-full max-w-168 shrink-0 flex-col items-center gap-6 px-4 pt-6 pb-[10vh]"
             style={{ animation: `fade-up 160ms ${EASE} backwards` }}
           >
             <div className="flex flex-col items-center text-center">
@@ -1872,112 +1878,7 @@ export function StagedNewAgentPage({
               </p>
             </div>
 
-            {launchBar.showRecentSetups && cards.length > 0 && !presetFolder && (
-              <RecentSetupsGrid
-                names={names}
-                cards={cards}
-                machines={machines}
-                picked={pickedShown}
-                onPick={pickSetup}
-                onForget={(setup) => setRecents(forgetSetup(setup))}
-                onClear={() => {
-                  setRecents(clearRecentSetups());
-                  setPickedSetup("");
-                }}
-              />
-            )}
-          </div>
-        </div>
-
-        {/* Bottom docked Pre-session Config Strip + Unified Composer */}
-        <div className="mx-auto flex w-full shrink-0 composing flex-col gap-2 px-4 pt-2 pb-4 sm:px-7">
-          {showMachineRecommendation && (
-            <MachineRecommendationStrip
-              dispatchState={dispatchState}
-              showAutoChoice={showAutoChoice}
-              autoMachine={autoMachine}
-              autoTargetId={autoTargetId}
-              autoTargetName={autoTargetName}
-              mid={mid}
-              activeAutoSummary={activeAutoSummary}
-              selectedRec={selectedRec}
-              selectedRecSummary={selectedRecSummary}
-              workspaceLocked={workspaceLocked}
-              onSelectAuto={() => {
-                if (workspacePicked) clearWorkspace();
-                resetDriveChoices();
-                setMid(AUTO_MACHINE);
-              }}
-            />
-          )}
-
-          {/* Pre-session Config Strip governed by core/agents.launch-bar */}
-          <div
-            data-testid="new-agent-config-strip"
-            className="flex flex-wrap items-center gap-1.5"
-          >
-            {effectivePinned.filter((id) => id !== AGENTS_LAUNCH_EMPTY_START).map((id) => (
-              <Fragment key={id}>{renderPinnedControl(id)}</Fragment>
-            ))}
-
-            {/* Keep Machine/Folder popovers mounted when moved to `more` so clicking them from More opens their popover */}
-            {!machinePinned && openPopover === "machine" && machineSelectorEl}
-            {!workspacePinned && openPopover === "folder" && folderSelectorEl}
-
-            <MoreOptionsSelector
-              open={openPopover === "more"}
-              anchor={moreTriggerRef.current}
-              triggerRef={moreTriggerRef}
-              onToggle={() => setOpenPopover((p) => (p === "more" ? null : "more"))}
-              onClose={() => setOpenPopover(null)}
-              moreOrder={moreOrderForPopover}
-              pinnedSet={pinnedSet}
-              picked={picked}
-              machineLabel={machineLabel}
-              folderLabel={folderLabel}
-              onOpenMachine={() => setOpenPopover("machine")}
-              onOpenFolder={() => setOpenPopover("folder")}
-              showQuickEmptyStart={showQuickEmptyStart}
-              wtBusy={wtBusy}
-              onQuickEmptyStart={() => start({ empty: true })}
-              prompt={prompt}
-              cwd={cwd}
-              desktopStart={desktopStart}
-              desktopScratch={desktopScratch}
-              workspace={workspace}
-              worktreeOffered={worktreeOffered}
-              inWorktree={inWorktree}
-              setInWorktree={setInWorktree}
-              wtBranch={wtBranch}
-              setWtBranch={setWtBranch}
-              wtError={wtError}
-              clearWtError={() => setWtError("")}
-              worktreeHighlighted={worktreeHighlighted}
-              worktreeBranchRef={worktreeBranchRef}
-              repo={repo}
-              runsOffered={runsOffered}
-              runTimes={runTimes}
-              setRunTimes={setRunTimes}
-              runCount={runCount}
-              hosts={hosts}
-              host={host}
-              hostDefault={hostDefault}
-              setHost={setHost}
-              efforts={efforts}
-              effort={effort}
-              onEffortChange={(nextEffort) => pickModel({ launcher, model, effort: nextEffort, ...(explicitRoute ? executionRoute : {}) })}
-              attachedDocument={projectDocument?.snapshot ?? null}
-              hasDocumentScope={Boolean(displayedDocumentScope)}
-              extensionSlot={newAgentSlots.slot}
-            />
-
-            {pinnedSet.has(AGENTS_LAUNCH_EMPTY_START) && showQuickEmptyStart && (
-              <div className="ml-auto flex shrink-0 items-center">
-                {renderPinnedControl(AGENTS_LAUNCH_EMPTY_START)}
-              </div>
-            )}
-          </div>
-
+            <div className="flex w-full min-w-0 flex-col gap-2">
           {/* Unified Composer Card aligned with ChatView Composer & core/composer.actions */}
           <div
             data-composer-surface
@@ -2048,7 +1949,7 @@ export function StagedNewAgentPage({
               onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); } }}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                if (e.key === "Enter" && !e.shiftKey && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault();
                   start();
                   return;
@@ -2060,7 +1961,7 @@ export function StagedNewAgentPage({
               }}
               rows={2}
               aria-label={t("newagent.first_message")}
-              placeholder={t(needsFirst ? "newagent.first_message" : "newagent.first_message_optional")}
+              placeholder={t("newagent.prompt_placeholder")}
               className="min-h-12 max-h-56 w-full resize-none overflow-y-auto bg-transparent px-2 pt-1 text-sm leading-relaxed text-ink outline-none placeholder:text-ink-3"
             />
 
@@ -2181,7 +2082,7 @@ export function StagedNewAgentPage({
                     title={keys ? `${t("newagent.start")} (${keys})` : t("newagent.start")}
                     aria-busy={wtBusy || undefined}
                     aria-describedby={startBlocker ? "new-agent-start-reason" : undefined}
-                    disabled={Boolean(startBlocker) || wtBusy}
+                    disabled={!hasComposerContent || Boolean(startBlocker) || wtBusy}
                     onClick={() => start()}
                     className="button-press touch-hit flex size-8 shrink-0 items-center justify-center rounded-full bg-ink text-surface enabled:hover:opacity-90 enabled:active:scale-[0.94] disabled:opacity-40 dark:disabled:bg-hover-2 dark:disabled:text-ink-3"
                   >
@@ -2190,6 +2091,93 @@ export function StagedNewAgentPage({
                 )}
               </div>
             </div>
+          </div>
+
+          {showMachineRecommendation && (
+            <MachineRecommendationStrip
+              dispatchState={dispatchState}
+              showAutoChoice={showAutoChoice}
+              autoMachine={autoMachine}
+              autoTargetId={autoTargetId}
+              autoTargetName={autoTargetName}
+              mid={mid}
+              activeAutoSummary={activeAutoSummary}
+              selectedRec={selectedRec}
+              selectedRecSummary={selectedRecSummary}
+              workspaceLocked={workspaceLocked}
+              onSelectAuto={() => {
+                if (workspacePicked) clearWorkspace();
+                resetDriveChoices();
+                setMid(AUTO_MACHINE);
+              }}
+            />
+          )}
+
+          {/* Pre-session Config Strip governed by core/agents.launch-bar */}
+          <div
+            data-testid="new-agent-config-strip"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {effectivePinned.filter((id) => id !== AGENTS_LAUNCH_EMPTY_START).map((id) => (
+              <Fragment key={id}>{renderPinnedControl(id)}</Fragment>
+            ))}
+
+            {/* Keep Machine/Folder popovers mounted when moved to `more` so clicking them from More opens their popover */}
+            {!machinePinned && openPopover === "machine" && machineSelectorEl}
+            {!workspacePinned && openPopover === "folder" && folderSelectorEl}
+
+            <MoreOptionsSelector
+              open={openPopover === "more"}
+              anchor={moreTriggerRef.current}
+              triggerRef={moreTriggerRef}
+              onToggle={() => setOpenPopover((p) => (p === "more" ? null : "more"))}
+              onClose={() => setOpenPopover(null)}
+              moreOrder={moreOrderForPopover}
+              pinnedSet={pinnedSet}
+              picked={picked}
+              machineLabel={machineLabel}
+              folderLabel={folderLabel}
+              onOpenMachine={() => setOpenPopover("machine")}
+              onOpenFolder={() => setOpenPopover("folder")}
+              showQuickEmptyStart={showQuickEmptyStart}
+              wtBusy={wtBusy}
+              onQuickEmptyStart={() => start({ empty: true })}
+              prompt={prompt}
+              cwd={cwd}
+              desktopStart={desktopStart}
+              desktopScratch={desktopScratch}
+              workspace={workspace}
+              worktreeOffered={worktreeOffered}
+              inWorktree={inWorktree}
+              setInWorktree={setInWorktree}
+              wtBranch={wtBranch}
+              setWtBranch={setWtBranch}
+              wtError={wtError}
+              clearWtError={() => setWtError("")}
+              worktreeHighlighted={worktreeHighlighted}
+              worktreeBranchRef={worktreeBranchRef}
+              repo={repo}
+              runsOffered={runsOffered}
+              runTimes={runTimes}
+              setRunTimes={setRunTimes}
+              runCount={runCount}
+              hosts={hosts}
+              host={host}
+              hostDefault={hostDefault}
+              setHost={setHost}
+              efforts={efforts}
+              effort={effort}
+              onEffortChange={(nextEffort) => pickModel({ launcher, model, effort: nextEffort, ...(explicitRoute ? executionRoute : {}) })}
+              attachedDocument={projectDocument?.snapshot ?? null}
+              hasDocumentScope={Boolean(displayedDocumentScope)}
+              extensionSlot={newAgentSlots.slot}
+            />
+
+            {pinnedSet.has(AGENTS_LAUNCH_EMPTY_START) && showQuickEmptyStart && (
+              <div className="ml-auto flex shrink-0 items-center">
+                {renderPinnedControl(AGENTS_LAUNCH_EMPTY_START)}
+              </div>
+            )}
           </div>
 
           {/* Below-composer status, notes, orchestrator pickers, and execution checks */}
@@ -2332,6 +2320,22 @@ export function StagedNewAgentPage({
               onClose={() => setHelpFor("")}
             />
           )}
+            </div>
+            {launchBar.showRecentSetups && cards.length > 0 && !presetFolder && (
+              <RecentSetupsGrid
+                names={names}
+                cards={cards}
+                machines={machines}
+                picked={pickedShown}
+                onPick={pickSetup}
+                onForget={(setup) => setRecents(forgetSetup(setup))}
+                onClear={() => {
+                  setRecents(clearRecentSetups());
+                  setPickedSetup("");
+                }}
+              />
+            )}
+          </div>
         </div>
       </div>
       {adding.dialog}

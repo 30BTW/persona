@@ -145,7 +145,7 @@
   "machine_rec_manual_hint": "自动推荐 {name}",
   "machine_rec_unavailable": "暂时未获取到实时余量，仍可正常选机。",
   "machine_rec_switch": "切换到 {name}",
-  "staged_subtitle": "选择电脑与目录，输入任务或直接打开空会话。",
+  "staged_subtitle": "从一条消息开始，发送后 Agent 就会开始工作。",
   "choose_folder_pill": "选择目录",
   "more_options": "更多选项",
   "quick_empty_start": "直接打开",

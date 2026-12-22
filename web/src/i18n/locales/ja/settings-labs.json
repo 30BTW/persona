@@ -344,7 +344,7 @@
   "online_meetings_loading": "Persona サーバーからレイアウト設定を読み込んでいます。",
   "online_meetings_unsupported": "オンライン会議カードに対応する Persona サーバーが必要です。",
   "staged_new_agent_title": "フルページの新規 Agent 作成画面",
-  "staged_new_agent_hint": "新規 Agent をモーダルではなくフルページの待機会話画面として開き、入力欄の上部バーでコンピューターやフォルダーを設定できます。最初のメッセージを送信するか空のまま開始するまでセッションは作成されません。",
+  "staged_new_agent_hint": "Agents の + で、ターミナルのメニューや設定ダイアログを介さずに新しい会話を開きます。入力欄の下でコンピューターとフォルダーを選べます。",
   "staged_new_agent_activation": "このブラウザーですぐに有効になり、次回「新規 Agent」を開いたときから適用されます。",
   "staged_new_agent_rollback": "いつでもオフにして従来のモーダル画面に戻せます。下書きや最近の設定は保持されます。"
 }
