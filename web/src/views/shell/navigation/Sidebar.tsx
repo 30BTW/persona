@@ -56,6 +56,7 @@ import { activeDirectionId, applyPinnedOrder, useOrderedSidebarDirections, usePi
 import { useDirectionsOrder } from "../../../lib/sidebar-time-sort";
 import { useTagGroupFolds } from "../../../lib/use-tag-group-folds";
 import { countsLabel, conversationDirectionCounts, directionHint, directionLabel, useDirectionNames, useLeaderCounts, userCheckLabel, visibleSectionCounts } from "../../../lib/direction-names";
+import { useDirectionSessionsOn } from "../../../lib/direction-sessions-gate";
 import { conversationDirections, hasConversationHomes, hasDirectionChildren, secretaryDirection, useDirectionTree } from "../../../lib/direction-tree";
 import { useSidebarConversationTreeEnabled } from "../../../lib/sidebar-conversation-tree";
 import { sidebarConversations, SidebarConversationRow, SidebarDirectionRow, SidebarDirectionsSection, SidebarMainChatTasks, type DirectionDragHeaderProps, type SidebarDirectionEntry } from "../../SidebarDirections";
@@ -410,10 +411,14 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const canArrangeRecent = !heldChats.compare;
   const taskChats = useTaskChatFallback(allConversations, assistant?.main, assistant?.background_supervisor);
   useReorderGlide(personaBlock, chatsHeld);
+  // A pinned direction's disclosure lists its filed chats when Direction to-dos is on and the hub serves them
+  // (SidebarDirections.tsx); those chats then leave Recent instead of showing twice.
+  const directionSessionsOn = useDirectionSessionsOn();
+  const filedShown = convPlacement.showDirectionTodos && directionSessionsOn;
   const chatOrder = useMemo(
-    () => personaChatOrder({ assistant, conversations: heldChats.conversations, preview, recentCount, mutes, alwaysOpen, codeProjects, treeRunningIds, treeNeedsYouIds, sections: convPlacement, timeOf: heldChats.timeOf, kindOf: heldChats.kindOf, compareRecent: heldChats.compare, taskChats }),
+    () => personaChatOrder({ assistant, conversations: heldChats.conversations, preview, recentCount, mutes, alwaysOpen, codeProjects, treeRunningIds, treeNeedsYouIds, sections: convPlacement, timeOf: heldChats.timeOf, kindOf: heldChats.kindOf, compareRecent: heldChats.compare, taskChats, directionTree, filedShown }),
     // directionNames and baseCounts re-run when direction tree / leaders metadata refreshes directionExternal.
-    [assistant, heldChats, preview, recentCount, mutes, alwaysOpen, codeProjects, directionNames, baseCounts, treeRunningIds, treeNeedsYouIds, convPlacement, taskChats],
+    [assistant, heldChats, preview, recentCount, mutes, alwaysOpen, codeProjects, directionNames, baseCounts, treeRunningIds, treeNeedsYouIds, convPlacement, taskChats, directionTree, filedShown],
   );
   const { directions: rawDirections, displayedPins: rawPinnedChats, own: ownChats, groupableChats, groupList, tagGroups: pinnedTagGroups, ungrouped: ungroupedChats, plan } = chatOrder;
   const savedPinOrder = usePinnedOrder(manager, orthogonal);
