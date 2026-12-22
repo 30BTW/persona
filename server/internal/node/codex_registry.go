@@ -163,9 +163,8 @@ func (n *Node) configureCodex(c proto.CodexConfig) {
 			r.config.BlockedIDs = append(r.config.BlockedIDs, id)
 		}
 	}
-	if c.Discovery != nil {
-		v := *c.Discovery
-		r.config.Discovery = &v
+	if r.writers.ConfigureDiscovery(&r.writerScan, &r.config, c.Discovery, r.liveEndpoints, r.liveCanQuit) {
+		r.byPane, r.byPanePID, r.byPanePIDStart = nil, nil, nil
 	}
 	if c.LegacyHome != "" && len(r.threads) == 0 {
 		r.config.LegacyHome = canonicalCodexHome(c.LegacyHome, n.home)
