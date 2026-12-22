@@ -871,6 +871,17 @@ func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (toolSnapsho
 		previous.Revision, previous.Session, previous.OpIDDedup = res.Revision, res.Session.String(), res.OpIDDedup
 		return previous, nil
 	}
+	readonlyReports := toolSet() == assistantwire.ReadonlyReportsToolSet
+	if readonlyReports {
+		// The reporting helper always advertises the allowlisted catalog whole,
+		// even when talking to an older Manager that marks it folded.
+		res.Tools = assistantwire.ReadonlyReportTools(res.Tools, compat.MCPToolIdentity)
+		res.Folding = false
+		res.SOTASurface = false
+		res.SOTAScene = ""
+		res.SOTALoading = nil
+		res.ReadHints = nil
+	}
 	routine := codexReadonlyRoutine()
 	if routine {
 		narrowRoutineCatalog(&res)
@@ -883,9 +894,9 @@ func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (toolSnapsho
 	// Its advertisement is exactly the two meta-tools; every permitted tool is kept
 	// in the local fold snapshot (regardless of the manager's folding flag) so
 	// search and persona_tool_call dispatch by the original name still work.
-	// Read-only routine grants use only direct names, including on the
+	// Read-only routine grants and reporting helpers use only direct names, including on the
 	// compatibility registration. An alias-only dispatcher cannot run them.
-	aliasMode := foldAliasMode() && !routine
+	aliasMode := foldAliasMode() && !routine && !readonlyReports
 	compact := res.Folding && res.SOTASurface && !aliasMode
 	scene := toolfold.SceneMain // Compact replies from older managers were main-only.
 	if res.SOTAScene != "" {

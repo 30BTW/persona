@@ -981,6 +981,7 @@ go server/internal/node/screenport core
 go server/internal/node/secgate core
 go server/internal/node/secgate/cmdrules core
 go server/internal/node/secgate/inboxpolicy core
+go server/internal/node/secgate/readonlyreport core
 go server/internal/node/sessionsearch core
 go server/internal/node/startreceipt core
 go server/internal/node/steerrest core

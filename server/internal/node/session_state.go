@@ -971,101 +971,114 @@ func (s *stateFile) forgetPane(pane string) {
 	}
 }
 
+// preserveLocked applies state.put's rules for an existing record to v (mu held).
+func (s *stateFile) preserveLocked(id string, v sessionState) (sessionState, bool) {
+	if _, revoked := s.revokedGuests[id]; revoked {
+		return v, false
+	}
+	if !v.contentTaintCleared {
+		s.pendingTaint.Reconcile(id, &v.ContentTaint, &v.contentTaintCleared)
+	}
+	if old, ok := s.Sessions[id]; ok {
+		v.mergeExisting(old)
+	} else if len(v.SegmentInputs) > 0 {
+		v.SegmentInputs = assistant.Merge(nil, v.SegmentInputs)
+	}
+	return v, true
+}
+
+func (v *sessionState) mergeExisting(old sessionState) {
+	if old.contentTaintCleared && !v.ContentTaint.Active() {
+		v.contentTaintCleared = true
+	}
+	v.keepLaunchMetadata(old)
+	v.ExternalResume = old.ExternalResume
+	if old.LaunchTranscript != "" {
+		v.LaunchTranscript = old.LaunchTranscript
+	}
+	v.SegmentRetired = old.SegmentRetired
+	v.RetiredAtEpoch = max(v.RetiredAtEpoch, old.RetiredAtEpoch)
+	v.MinSegmentEpoch = max(v.MinSegmentEpoch, old.MinSegmentEpoch)
+	if old.SegmentOperation != "" {
+		v.SegmentOperation = old.SegmentOperation
+	}
+	if len(old.SegmentInputs) > 0 {
+		v.SegmentInputs = old.SegmentInputs
+	} else if len(v.SegmentInputs) > 0 {
+		v.SegmentInputs = assistant.Merge(nil, v.SegmentInputs)
+	}
+	// Owned by state.update: older process snapshots cannot replace the
+	// idle clock, the latest compaction result, or the compaction latches.
+	v.IdleCompaction, v.Compaction = old.IdleCompaction, old.Compaction
+	v.AutomaticCompacts = old.AutomaticCompacts
+	v.DiscussionLedger = old.DiscussionLedger
+	v.CodexGoalPause = old.CodexGoalPause
+	v.AgyIdleUncompactable = old.AgyIdleUncompactable
+	v.AgyIdleCompacted = old.AgyIdleCompacted
+	if old.IsSubagent && !v.IsSubagent {
+		v.IsSubagent = true
+		v.ParentSessionID = cmp.Or(v.ParentSessionID, old.ParentSessionID)
+		v.ParentMachineID = cmp.Or(v.ParentMachineID, old.ParentMachineID)
+		v.SubagentOrigin = cmp.Or(v.SubagentOrigin, old.SubagentOrigin)
+	}
+	if v.OrcaTerminal == nil && v.Pane == old.Pane {
+		v.OrcaTerminal = old.OrcaTerminal
+	}
+	if v.Pane == old.Pane {
+		v.OrcaBackendWorkspace = v.OrcaBackendWorkspace || old.OrcaBackendWorkspace
+	}
+	if old.CreationID != "" {
+		v.CreationID, v.Incarnation = old.CreationID, old.Incarnation
+	}
+	if old.TodoCreationID != "" {
+		v.TodoCreationID = old.TodoCreationID
+	}
+	// A send can save its metadata after an interrupt recorded a newer Stop.
+	if v.StopCauseAt < old.StopCauseAt {
+		v.StopCause, v.StopCauseAt = old.StopCause, old.StopCauseAt
+	}
+	if v.RanAt == 0 {
+		v.RanAt = old.RanAt // owned by recordRunning
+	}
+	if v.StartOpID == "" && old.StartOpID != "" {
+		v.StartOpID = old.StartOpID
+	}
+	if old.RemoteAgent {
+		v.RemoteAgent = true // latch-only security posture: never cleared by later writes
+	}
+	if old.RuntimeAssistant && v.Pane == "" {
+		v.RuntimeAssistant = true // latch-only runtime assistant identity unless replaced by a terminal pane
+	}
+	if old.Guest != nil {
+		v.Guest = slices.Clone(old.Guest) // latch-only security posture: never cleared or altered by later writes
+	}
+	if k := specificGuestKind(old.GuestKind, v.GuestKind); k != "" {
+		v.GuestKind = k
+	} else if old.GuestKind != "" {
+		v.GuestKind = old.GuestKind
+	}
+	if old.GuestWebRead != nil {
+		wr := *old.GuestWebRead
+		v.GuestWebRead = &wr
+	}
+	if old.GuestRoomID != "" {
+		v.GuestRoomID = old.GuestRoomID
+	}
+	if old.RevokedGuestRoomID != "" {
+		v.RevokedGuestRoomID = old.RevokedGuestRoomID
+	}
+}
+
 // put reports only whether its persistence callback was invoked, not whether the
 // one-way notification reached durable storage.
 func (s *stateFile) put(id string, v sessionState) bool {
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 	s.mu.Lock()
-	if _, revoked := s.revokedGuests[id]; revoked {
+	v, ok := s.preserveLocked(id, v)
+	if !ok {
 		s.mu.Unlock()
 		return false
-	}
-	if !v.contentTaintCleared {
-		s.pendingTaint.Reconcile(id, &v.ContentTaint, &v.contentTaintCleared)
-	}
-	if old, ok := s.Sessions[id]; ok {
-		if old.contentTaintCleared && !v.ContentTaint.Active() {
-			v.contentTaintCleared = true
-		}
-		v.keepLaunchMetadata(old)
-		v.ExternalResume = old.ExternalResume
-		if old.LaunchTranscript != "" {
-			v.LaunchTranscript = old.LaunchTranscript
-		}
-		v.SegmentRetired = old.SegmentRetired
-		v.RetiredAtEpoch = max(v.RetiredAtEpoch, old.RetiredAtEpoch)
-		v.MinSegmentEpoch = max(v.MinSegmentEpoch, old.MinSegmentEpoch)
-		if old.SegmentOperation != "" {
-			v.SegmentOperation = old.SegmentOperation
-		}
-		if len(old.SegmentInputs) > 0 {
-			v.SegmentInputs = old.SegmentInputs
-		} else if len(v.SegmentInputs) > 0 {
-			v.SegmentInputs = assistant.Merge(nil, v.SegmentInputs)
-		}
-		// Owned by state.update: older process snapshots cannot replace the
-		// idle clock, the latest compaction result, or the compaction latches.
-		v.IdleCompaction, v.Compaction = old.IdleCompaction, old.Compaction
-		v.AutomaticCompacts = old.AutomaticCompacts
-		v.DiscussionLedger = old.DiscussionLedger
-		v.CodexGoalPause = old.CodexGoalPause
-		v.AgyIdleUncompactable = old.AgyIdleUncompactable
-		v.AgyIdleCompacted = old.AgyIdleCompacted
-		if old.IsSubagent && !v.IsSubagent {
-			v.IsSubagent = true
-			v.ParentSessionID = cmp.Or(v.ParentSessionID, old.ParentSessionID)
-			v.ParentMachineID = cmp.Or(v.ParentMachineID, old.ParentMachineID)
-			v.SubagentOrigin = cmp.Or(v.SubagentOrigin, old.SubagentOrigin)
-		}
-		if v.OrcaTerminal == nil && v.Pane == old.Pane {
-			v.OrcaTerminal = old.OrcaTerminal
-		}
-		if v.Pane == old.Pane {
-			v.OrcaBackendWorkspace = v.OrcaBackendWorkspace || old.OrcaBackendWorkspace
-		}
-		if old.CreationID != "" {
-			v.CreationID, v.Incarnation = old.CreationID, old.Incarnation
-		}
-		if old.TodoCreationID != "" {
-			v.TodoCreationID = old.TodoCreationID
-		}
-		// A send can save its metadata after an interrupt recorded a newer Stop.
-		if v.StopCauseAt < old.StopCauseAt {
-			v.StopCause, v.StopCauseAt = old.StopCause, old.StopCauseAt
-		}
-		if v.RanAt == 0 {
-			v.RanAt = old.RanAt // owned by recordRunning
-		}
-		if v.StartOpID == "" && old.StartOpID != "" {
-			v.StartOpID = old.StartOpID
-		}
-		if old.RemoteAgent {
-			v.RemoteAgent = true // latch-only security posture: never cleared by later writes
-		}
-		if old.RuntimeAssistant && v.Pane == "" {
-			v.RuntimeAssistant = true // latch-only runtime assistant identity unless replaced by a terminal pane
-		}
-		if old.Guest != nil {
-			v.Guest = slices.Clone(old.Guest) // latch-only security posture: never cleared or altered by later writes
-		}
-		if k := specificGuestKind(old.GuestKind, v.GuestKind); k != "" {
-			v.GuestKind = k
-		} else if old.GuestKind != "" {
-			v.GuestKind = old.GuestKind
-		}
-		if old.GuestWebRead != nil {
-			wr := *old.GuestWebRead
-			v.GuestWebRead = &wr
-		}
-		if old.GuestRoomID != "" {
-			v.GuestRoomID = old.GuestRoomID
-		}
-		if old.RevokedGuestRoomID != "" {
-			v.RevokedGuestRoomID = old.RevokedGuestRoomID
-		}
-	} else if len(v.SegmentInputs) > 0 {
-		v.SegmentInputs = assistant.Merge(nil, v.SegmentInputs)
 	}
 	s.indexStartAlias(id, v.LaunchTranscript)
 	s.storeLocked(id, v)

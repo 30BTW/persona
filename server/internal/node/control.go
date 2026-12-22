@@ -1010,6 +1010,9 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 	if !live {
 		if mine {
 			_, err := n.closeAfterExit(ctx, id, st, before)
+			if err == nil {
+				n.readonlyRegistry().RevokeSession(id)
+			}
 			return err
 		}
 		return failure("close_not_in_terminal", i18n.T(i18n.From(ctx), "rpc-errors.close_not_in_terminal"), nil)
@@ -1020,7 +1023,11 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 	}
 	confirmGone := func() error {
 		paneGone = true
-		return n.confirmHerdrPaneGone(ctx, id, a.PaneID)
+		if err := n.confirmHerdrPaneGone(ctx, id, a.PaneID); err != nil {
+			return err
+		}
+		n.readonlyRegistry().RevokeSession(id)
+		return nil
 	}
 	if before != nil {
 		if err := before(); err != nil {
@@ -1062,6 +1069,9 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 	if herdr.IsPaneNotFound(err) {
 		return confirmGone()
 	}
+	if err == nil {
+		n.readonlyRegistry().RevokeSession(id)
+	}
 	return err
 }
 
@@ -1086,8 +1096,12 @@ func (n *Node) exitAgent(ctx context.Context, id string) error {
 	defer n.state.stopped(id, proto.StopExit)
 	a, ok := n.agent(id)
 	if !ok {
+		n.readonlyRegistry().RevokeSession(id)
 		return nil
 	}
 	_, err := n.quitAgent(ctx, id, a.PaneID)
+	if err == nil {
+		n.readonlyRegistry().RevokeSession(id)
+	}
 	return err
 }

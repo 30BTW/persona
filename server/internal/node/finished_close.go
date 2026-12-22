@@ -500,7 +500,7 @@ func (n *Node) closeFinishedPane(ctx context.Context, c finishedPane, screen [32
 			v.Pane, v.ReclaimedHerdr, v.PersonaTab = "", true, false
 			if owner == c.id {
 				delete(n.panes, p.PaneID)
-				n.revokePaneReportsLocked(p.PaneID)
+				n.readonlyRegistryLocked().RevokePane(p.PaneID)
 			}
 			return true
 		})
