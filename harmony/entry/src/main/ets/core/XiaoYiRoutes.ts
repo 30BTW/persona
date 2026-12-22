@@ -123,7 +123,7 @@ function isValidHttpAuthority(authority: string): boolean {
     /^[a-zA-Z0-9.-]+$/.test(host);
 }
 
-function sanitizeHttpUrl(raw: string): string {
+export function sanitizeHttpUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > MAX_URL_LENGTH || hasAnyControlChars(trimmed) || /\s/.test(trimmed) || trimmed.includes('\\')) {
     return '';
@@ -185,7 +185,8 @@ function parseQueryParams(query: string): Map<string, string> | undefined {
     const key = decodeQueryValue(rawKey);
     const value = decodeQueryValue(rawValue);
     if (key === undefined || value === undefined) return undefined;
-    if (!params.has(key)) params.set(key, value);
+    if (params.has(key)) return undefined;
+    params.set(key, value);
   }
   return params;
 }

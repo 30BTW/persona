@@ -223,13 +223,17 @@ export function dispatchXiaoYiRoute(host: IndexXiaoYiRouteHost): void {
   if (!dest) { model.pendingXiaoYiRoute = ''; return; }
   if (dest !== 'settings_xiaoyi' && (!model.profile.id || host.navigationRestoredScope !== model.scope())) return;
   model.pendingXiaoYiRoute = '';
-  // Never resolve an old widget's to-do or action in a different owner. Sessions and meetings
-  // have their own verified handoff; other card destinations require the restored owner.
+  // Session and meetings resolve the addressed owner below. Other destinations operate on
+  // the current model only: neither a delayed XiaoYi receipt nor an old widget card may open
+  // another workspace or manager.
   const card = Wire.bool(parsed, 'cardRoute');
-  const profile = Wire.text(parsed, 'profile'), manager = Wire.text(parsed, 'manager');
-  if (card && (profile || manager)) {
-    if (!profile) return;
-    if (dest !== 'session' && dest !== 'meetings' && (model.profile.id !== profile || (model.profile.manager || '') !== manager)) return;
+  const profile = Wire.text(parsed, 'profile');
+  const manager = Wire.text(parsed, 'manager');
+  if (card && (profile || manager) && !profile) return;
+  if (dest !== 'session' && dest !== 'meetings') {
+    if ((profile && profile !== model.profile.id) ||
+      (manager && (!profile || manager !== (model.profile.manager || '')))) return;
+    if (card && profile && (model.profile.manager || '') !== manager) return;
   }
   host.closeOverlays();
   if (dest === 'usage') { host.openTokenUsage(); return; }
