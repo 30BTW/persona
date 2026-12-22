@@ -783,7 +783,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
         {chats && (
           // a rule over each top-level section (Persona chats, Agents) parts them from what is above
           <PlacementDropZone target="chats" className="mt-2 border-t border-line pt-2">
-          <div ref={personaBlock}>
+          <div ref={personaBlock} data-conv-variant={convPlacement.variant}>
           <Section
             top
             // the rule above gives the room: no section gap over it

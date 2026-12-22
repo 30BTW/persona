@@ -880,6 +880,10 @@ body {
 /* Align branch-scoped footer links inside an expanded direction body with direction and task titles (24px + 20px + 8px = 52px). */
 @utility sidebar-branch-start { padding-inline-start: calc(--spacing(6) + --spacing(5) + --spacing(2)); }
 @utility sidebar-row { min-height: var(--sidebar-row); padding-block: var(--sidebar-row-pad); line-height: 18px; }
+[data-conv-variant="compact"] { --sidebar-row: 26px; --sidebar-row-pad: 2px; }
+@media (pointer: coarse) {
+  [data-conv-variant="compact"] { --sidebar-row: 44px; --sidebar-row-pad: 2px; }
+}
 :root { --sidebar-inline-menu-size: --spacing(5); }
 @media (hover: none) { :root { --sidebar-inline-menu-size: --spacing(11); } }
 /* Keep the narrow drawer's text clear of the overflow icon. Its touch-hit extension still covers 44px. */

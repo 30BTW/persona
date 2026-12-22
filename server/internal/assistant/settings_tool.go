@@ -1527,7 +1527,7 @@ func (s *Service) setNotes(ctx context.Context, v json.RawMessage) (*ownChange, 
 
 func sidebarDerivedNavSetting(s *Service, actions []string) ownSetting {
 	base := s.offByDefaultBoolSetting("assistant.sidebar_derived_nav", "assistant-settings_tool.change_sidebar_derived_nav", actions,
-		func(v *Settings) **bool { return &v.SidebarDerivedNav }, func(v Settings) bool { return settings.BoolDefaultOn(v.SidebarDerivedNav) })
+		func(v *Settings) **bool { return &v.SidebarDerivedNav })
 	origSet := base.set
 	base.set = func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 		ch, err := origSet(ctx, raw)
@@ -1720,10 +1720,10 @@ func (s *Service) setExtensionInstructionsMode(ctx context.Context, raw json.Raw
 	}, nil
 }
 
-func (s *Service) offByDefaultBoolSetting(key, changeKey string, actions []string, field func(*Settings) **bool, readers ...func(Settings) bool) ownSetting {
+func (s *Service) offByDefaultBoolSetting(key, changeKey string, actions []string, field func(*Settings) **bool) ownSetting {
 	current := func(ctx context.Context) bool {
 		v := s.settings(ctx)
-		return (len(readers) > 0 && readers[0](v)) || (len(readers) == 0 && autonomy.BoolSetting(v.OrchestrationPolicy, key, *field(&v)))
+		return autonomy.BoolSetting(v.OrchestrationPolicy, key, *field(&v))
 	}
 	return ownSetting{
 		Setting: dispatchcatalog.ManagerEntry(key, actions),
