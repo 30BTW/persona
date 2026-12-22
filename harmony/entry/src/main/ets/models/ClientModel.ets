@@ -89,9 +89,9 @@ import { HubRepository, segment } from './HubRepository';
 import { backgroundActivityFolded, backgroundActivityFoldPatch, backgroundActivityPlacementVisibility, composerModelVariantPatch, conversationHeaderPatch, conversationPlacementPatch, conversationPlacementReset } from '../core/ConversationPlacements';
 import type { ComposerModelChoice, ConversationHeaderAction, ConversationPlacementSection } from '../core/ConversationPlacements';
 import { savedPromptPlacementPatch, savedPromptPlacementReset } from '../core/SavedPromptPlacements';
-import type { UIPlacementChoice, UIPlacementFormFactor } from '../core/UIPlacementProjection';
+import type { OverallAdoptionIdentity, UIPlacementChoice, UIPlacementFormFactor, UIPlacementRegion } from '../core/UIPlacementProjection';
 import { UIPlacementReads } from '../core/UIPlacementReads';
-import type { UIPlacementEditorStatus } from '../core/UIPlacementReads';
+import type { UIPlacementEditorStatus, UIPlacementOverallOutcome, UIPlacementUndoOutcome } from '../core/UIPlacementReads';
 import { publicPlacementAccess, UI_PLACEMENTS_FEATURE } from '../core/UIPlacementsLegacyCompat';
 import { secondaryPlacementPatch, secondaryPlacementReset } from '../core/SecondaryPlacements';
 import type { SecondaryPlacementGroup, SecondaryPlacementSection } from '../core/SecondaryPlacements';
@@ -1854,6 +1854,17 @@ export class ClientModel {
 
   async retryPublicPlacements(): Promise<void> {
     await this.placementReads.retry();
+  }
+
+  async applyOverallRecommendation(formFactor: UIPlacementFormFactor, selectedKeys: string[],
+    regions?: UIPlacementRegion[], expected?: OverallAdoptionIdentity): Promise<UIPlacementOverallOutcome> {
+    if (!this.connected || this.viewerRole !== 'full') return 'unavailable';
+    return this.placementReads.applyRecommendationAdoption(formFactor, selectedKeys, regions, expected);
+  }
+
+  async undoPublicProtectedPlacement(): Promise<UIPlacementUndoOutcome> {
+    if (!this.connected || this.viewerRole !== 'full') return 'unavailable';
+    return this.placementReads.undoProtected();
   }
 
   async editSecondaryPlacement(formFactor: UIPlacementFormFactor, section: SecondaryPlacementSection,
