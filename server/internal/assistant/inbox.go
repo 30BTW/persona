@@ -378,7 +378,7 @@ func (it *InboxItem) listed() InboxItem {
 	}
 	c.Chain, c.Preview = listedChain(it), it.sourcePreview()
 	c.Related = slices.Clone(it.Related)
-	c.Handoffs = listedHandoffs(it.Handoffs)
+	c.Handoffs = inboxreconcile.ListedHandoffs(it.Handoffs)
 	if it.Handling != nil {
 		h := *it.Handling
 		c.Handling = &h
