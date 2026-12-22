@@ -217,7 +217,7 @@ func (s *Service) todoAsksInZone(ctx context.Context, loc *time.Location, ids ma
 					for i := range a.VisualEvidence.Screenshots {
 						shot := &a.VisualEvidence.Screenshots[i]
 						if shot.FileIndex > 0 {
-							shot.ImageURL = "/api/v1/todos/" + url.PathEscape(w.todo) + "/images/decision-" +
+							shot.ImageURL = "/api/v1/tasks/" + url.PathEscape(w.todo) + "/images/decision-" +
 								w.ask.AskedAt.UTC().Format(time.RFC3339Nano) + "-" + strconv.Itoa(shot.FileIndex-1)
 						}
 					}
