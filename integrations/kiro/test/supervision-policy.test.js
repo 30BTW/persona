@@ -130,14 +130,19 @@ test('acpArgs passes --agent next to --effort', () => {
   assert.deepEqual(acpArgs(undefined, 'persona-sup-x'), ['acp', '--agent-engine', 'v2', '--agent', 'persona-sup-x'])
 })
 
-test('a supervised start runs on a full copy of the default agent and never puts the policy in the message', async (t) => {
+test('a supervised start runs on a copy of the default agent that asks before every command, and never puts the policy in the message', async (t) => {
   const f = await setup(t)
   const id = await startSupervised(f, 'RULE-ALPHA')
   const raw = await f.rawOf(id)
   const name = policyAgentName(raw)
   const config = JSON.parse(readFileSync(f.agentPath(raw), 'utf8'))
   assert.equal(config.name, name)
-  assert.deepEqual(config.toolsSettings, GUARDED.toolsSettings, 'shell allow list copied')
+  // The allow list became a deny rule for every other command form; nothing is auto-approved.
+  assert.equal(config.toolsSettings.shell.allowedCommands, undefined)
+  assert.equal(config.toolsSettings.shell.denyByDefault, false)
+  assert.equal(config.toolsSettings.shell.autoAllowReadonly, undefined)
+  assert.equal(config.toolsSettings.shell.deniedCommands.length, 1)
+  assert.deepEqual(config.allowedTools, [])
   assert.deepEqual(config.tools, GUARDED.tools)
   assert.equal(config.includeMcpJson, true)
   assert.equal(config.prompt, `${POLICY_HEADING}\n\nRULE-ALPHA`)
@@ -145,9 +150,9 @@ test('a supervised start runs on a full copy of the default agent and never puts
   assert.equal(meta.session_id, raw)
   assert.equal(meta.base, 'guarded')
   assert.match(meta.hash, /^[0-9a-f]{64}$/)
-  // session/new ran on the default agent; the session was then loaded on its policy agent.
+  // session/new ran on the assistant agent; the session was then loaded on its policy agent.
   const started = await f.calls()
-  assert.equal(agentArg(started.find((c) => c.type === 'new')), '')
+  assert.equal(agentArg(started.find((c) => c.type === 'new')), 'persona-assistant')
   assert.equal(agentArg(started.find((c) => c.type === 'load')), name)
 
   await ask(f, id, 'which policy', 'RULE-ALPHA', 'policy: RULE-ALPHA')
@@ -189,7 +194,7 @@ test('a changed policy restarts the idle worker on the new rules and keeps the h
   assert.equal(existsSync(f.agentPath(raw)), false)
   assert.equal(existsSync(join(f.agentsDir, policyAgentName(raw) + '.meta')), false)
   const last = (await f.calls()).filter((c) => c.type === 'load').at(-1)
-  assert.equal(agentArg(last), '', 'cleared conversation loads on the default agent')
+  assert.equal(agentArg(last), 'persona-assistant', 'cleared conversation loads on the assistant agent')
   // An input without the field keeps the current (cleared) policy.
   await ask(f, id, 'which policy', undefined, 'policy: none')
 })
@@ -213,7 +218,7 @@ test('a policy change during a running turn is refused with busy and changes not
 })
 
 test('a start whose policy agent Kiro does not load is refused before any prompt', async (t) => {
-  const f = await setup(t, { env: { KIRO_TEST_IGNORE_AGENT: '1' } })
+  const f = await setup(t, { env: { KIRO_TEST_IGNORE_AGENT: 'persona-sup-' } })
   await assert.rejects(startSupervised(f, 'RULE-ALPHA'), { code: 'assistant_supervision_runtime' })
   assert.equal((await f.calls()).filter((c) => c.type === 'prompt').length, 0)
   assert.deepEqual(readdirSync(f.agentsDir).filter((n) => n.startsWith('persona-sup-')), [], 'no policy agent left behind')
@@ -224,24 +229,36 @@ test('a start whose policy agent Kiro does not load is refused before any prompt
 test('a policy that cannot be written fails closed without sending the message', async (t) => {
   const f = await setup(t, { kiro: { defaultAgent: 'missing', agents: {} } })
   await assert.rejects(startSupervised(f, 'RULE-ALPHA'), { code: 'assistant_supervision_runtime' })
+  // Without a readable default agent no assistant conversation starts: its agent is a copy of it.
+  await assert.rejects(startSupervised(f), { code: 'assistant_supervision_runtime' })
   // A conversation that started without a policy refuses an input whose policy cannot be applied,
   // and keeps refusing inputs until one is.
+  const settings = join(f.home, '.kiro', 'settings', 'cli.json')
+  await writeFile(settings, JSON.stringify({ 'chat.defaultAgent': 'kiro_default' }))
   const id = await startSupervised(f)
+  await writeFile(settings, JSON.stringify({ 'chat.defaultAgent': 'missing' }))
   await assert.rejects(f.call('session.send', { session_id: id, text: 'hello', assistant: true, supervision_instructions: 'RULE-ALPHA' }), { code: 'assistant_supervision_runtime' })
   await assert.rejects(f.call('session.send', { session_id: id, text: 'hello', assistant: true }), { code: 'assistant_supervision_runtime' })
   assert.equal((await f.calls()).filter((c) => c.type === 'prompt').length, 0)
+  await writeFile(settings, JSON.stringify({ 'chat.defaultAgent': 'kiro_default' }))
   await ask(f, id, 'hello', '', 'echo: hello')
 })
 
 
-// Kiro restores a session's saved agent on session/load whatever --agent says; a conversation that
-// already has turns on the default agent is moved with session/set_mode.
+// Kiro restores a session's saved agent on session/load whatever --agent says; a conversation saved on
+// the user's own agent (one an older companion started) is moved with session/set_mode.
 test('an existing conversation saved on the default agent gets, changes and clears a policy', async (t) => {
   const f = await setup(t)
   const id = await startSupervised(f)
   const raw = await f.rawOf(id)
   await ask(f, id, 'remember banana', '', 'echo: remember banana')
   await ask(f, id, 'which policy', undefined, 'policy: none')
+  await f.restart()
+  // As if an older companion had run it: Kiro has the session saved on guarded.
+  const file = join(f.storage, raw + '.json')
+  const native = JSON.parse(readFileSync(file, 'utf8'))
+  native.session_state.agent_name = 'guarded'
+  await writeFile(file, JSON.stringify(native))
   // Make sure the next load comes from a fresh process that restores the saved agent.
   await f.restart()
 
@@ -259,12 +276,29 @@ test('an existing conversation saved on the default agent gets, changes and clea
   await ask(f, id, 'which policy', '', 'policy: none')
   all = await f.calls()
   load = all.filter((c) => c.type === 'load').at(-1)
-  assert.equal(agentArg(load), '')
+  assert.equal(agentArg(load), 'persona-assistant')
   assert.equal(load.mode, 'kiro_default', 'the deleted policy agent falls back to the built-in default')
-  assert.equal(all.filter((c) => c.type === 'set_mode').at(-1)?.modeId, 'guarded', 'moved back to the configured default agent')
+  assert.equal(all.filter((c) => c.type === 'set_mode').at(-1)?.modeId, 'persona-assistant', 'moved to the assistant agent')
   assert.equal(existsSync(f.agentPath(raw)), false)
   const texts = (await f.items(id)).filter((i) => i.kind === 'text').map((i) => i.text)
   assert.ok(texts.includes('remember banana'), 'history kept throughout')
+})
+
+test('a conversation an older companion left on the default agent moves to the asking agent without a policy', async (t) => {
+  const f = await setup(t)
+  const id = await startSupervised(f)
+  const raw = await f.rawOf(id)
+  await ask(f, id, 'hello', undefined, 'echo: hello')
+  await f.restart()
+  const file = join(f.storage, raw + '.json')
+  const native = JSON.parse(readFileSync(file, 'utf8'))
+  native.session_state.agent_name = 'guarded'
+  await writeFile(file, JSON.stringify(native))
+  await ask(f, id, 'which agent', undefined, 'agent: persona-assistant')
+  const all = await f.calls()
+  assert.equal(all.filter((c) => c.type === 'load').at(-1).mode, 'guarded')
+  assert.equal(all.filter((c) => c.type === 'set_mode').at(-1)?.modeId, 'persona-assistant')
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).session_state.agent_name, 'persona-assistant')
 })
 
 test('an existing conversation whose agent cannot be switched refuses the prompt', async (t) => {
@@ -305,9 +339,9 @@ test('a clear that is the first input after a companion restart removes the poli
   assert.equal(existsSync(join(f.agentsDir, policyAgentName(raw) + '.meta')), false)
   const all = await f.calls()
   const load = all.filter((c) => c.type === 'load').at(-1)
-  assert.equal(agentArg(load), '')
-  assert.equal(all.filter((c) => c.type === 'set_mode').at(-1)?.modeId, 'guarded', 'moved back to the configured default agent')
-  // Once cleared, later clears and inputs without the field stay on the default agent.
+  assert.equal(agentArg(load), 'persona-assistant')
+  assert.equal(all.filter((c) => c.type === 'set_mode').at(-1)?.modeId, 'persona-assistant', 'moved to the assistant agent')
+  // Once cleared, later clears and inputs without the field stay on the assistant agent.
   await ask(f, id, 'which policy', '', 'policy: none')
   await ask(f, id, 'which policy', undefined, 'policy: none')
 })
@@ -327,12 +361,12 @@ test('a clear whose default agent cannot be read fails closed without sending th
   assert.equal(existsSync(f.agentPath(raw)), false)
   await writeFile(settings, good)
   await ask(f, id, 'which policy', '', 'policy: none')
-  assert.equal((await f.calls()).filter((c) => c.type === 'set_mode').at(-1)?.modeId, 'guarded')
+  assert.equal((await f.calls()).filter((c) => c.type === 'set_mode').at(-1)?.modeId, 'persona-assistant')
 })
 
 // Kiro loads a session whose saved agent no longer exists on kiro_default but keeps the saved name
-// (`session_state.agent_name`, kiro-cli 3.14.0). Whatever removed the policy agent, the session goes
-// back to the configured default agent before the next prompt (#39783 review).
+// (`session_state.agent_name`, kiro-cli 3.14.0). Whatever removed the policy agent, an assistant
+// conversation goes to persona-assistant before the next prompt (#39783 review).
 test('a clear interrupted after the policy files were removed is finished on the next ""', async (t) => {
   const f = await setup(t)
   const id = await startSupervised(f, 'RULE-ALPHA')
@@ -341,9 +375,9 @@ test('a clear interrupted after the policy files were removed is finished on the
   await f.restart()
   // The companion exited after removePolicyAgent and before session/set_mode.
   assert.ok(removePolicyAgent({ env: f.env, rawId: raw }))
-  await ask(f, id, 'which agent', '', 'agent: guarded')
+  await ask(f, id, 'which agent', '', 'agent: persona-assistant')
   assert.equal(existsSync(f.agentPath(raw)), false)
-  await ask(f, id, 'which agent', undefined, 'agent: guarded')
+  await ask(f, id, 'which agent', undefined, 'agent: persona-assistant')
 })
 
 test('a policy agent removed some other way does not leave the session on the built-in default', async (t) => {
@@ -354,9 +388,9 @@ test('a policy agent removed some other way does not leave the session on the bu
   await f.restart()
   // The expiry sweep or a rollback script deleted the files; the next input carries no policy field.
   assert.ok(removePolicyAgent({ env: f.env, rawId: raw }))
-  await ask(f, id, 'which agent', undefined, 'agent: guarded')
+  await ask(f, id, 'which agent', undefined, 'agent: persona-assistant')
   const saved = JSON.parse(readFileSync(join(f.storage, raw + '.json'), 'utf8')).session_state.agent_name
-  assert.equal(saved, 'guarded', 'Kiro now has the session saved on the default agent')
+  assert.equal(saved, 'persona-assistant', 'Kiro now has the session saved on the assistant agent')
 })
 
 test('a session left on a removed policy agent refuses the prompt when it cannot be moved back', async (t) => {
@@ -368,10 +402,10 @@ test('a session left on a removed policy agent refuses the prompt when it cannot
   assert.ok(removePolicyAgent({ env: f.env, rawId: raw }))
   f.env.KIRO_TEST_SET_MODE_FAIL = '1'
   const prompts = (await f.calls()).filter((c) => c.type === 'prompt').length
-  await assert.rejects(f.call('session.send', { session_id: id, text: 'which agent', assistant: true }), { code: 'assistant_supervision_runtime' })
+  await assert.rejects(f.call('session.send', { session_id: id, text: 'which agent', assistant: true }), { code: 'unsupported' })
   assert.equal((await f.calls()).filter((c) => c.type === 'prompt').length, prompts)
   delete f.env.KIRO_TEST_SET_MODE_FAIL
-  await ask(f, id, 'which agent', undefined, 'agent: guarded')
+  await ask(f, id, 'which agent', undefined, 'agent: persona-assistant')
 })
 
 test('policies of concurrent conversations stay apart', async (t) => {
