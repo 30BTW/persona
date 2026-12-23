@@ -657,6 +657,8 @@ struct AssistantTopBar: View {
     nonisolated static func canPickDirectly(_ launcher: Launcher, for session: Session?) -> Bool {
         guard let session else { return true }
         if AssistantModelChoice.switchNeeded(session: session, target: launcher) { return false }
+        // This menu is for hubs that keep no pick, and those do not check another local Antigravity command either.
+        if session.sourceInstanceID == "agy", AssistantModelChoice.sessionActualLauncher(session) != launcher.name { return false }
         return !AssistantModelChoice.isOtherEngine(
             sessionAgent: AssistantModelChoice.sessionEngine(session),
             launcherAgent: AssistantModelChoice.launcherEngine(launcher)

@@ -1185,6 +1185,27 @@ struct AssistantModelPanelModelTests {
         #expect(ConversationModelKeep.refused(URLError(.notConnectedToInternet), canSwitch: true) == .failed)
     }
 
+    /// Another local Antigravity command is kept in place, as on the web; only when the hub can't take the conversation
+    /// there does the switch confirmation come up.
+    @Test(arguments: [false, true])
+    func anotherLocalAntigravityCommandIsTriedInPlaceFirst(refused: Bool) async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        recorder.keepError = refused ? switchRequired() : nil
+        var catalog = response
+        catalog.launchers.append(Launcher(name: "agy-acct-a", agent: "agy", assistant: true, source: "path"))
+        recorder.launcherResponse = catalog
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        await panel.load()
+        let session = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"s1","launcher":"agy","agent":"agy","source_kind":"runtime","source_instance_id":"agy"}"#.utf8))
+
+        #expect(await panel.choose(launcher: "agy-acct-a", model: nil, session: session) == !refused)
+
+        #expect(recorder.kept?.launcher == "agy-acct-a" && recorder.keepCanSwitch == [true])
+        #expect(panel.switchConfirmationPresented == refused && recorder.switchRequests.isEmpty && recorder.shownErrors.isEmpty)
+    }
+
     @Test(arguments: ["launcher", "route"])
     func anExplicitSwitchRefusalOpensTheSwitchConfirmationWithoutAnError(entrance: String) async throws {
         let recorder = Recorder()

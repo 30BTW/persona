@@ -10,6 +10,9 @@ nonisolated struct AgyAccountChoice: Hashable, Sendable {
         name == "agy" || (name.hasPrefix("agy@") && name.count > 4)
     }
 
+    /// An account Persona signed in: its conversations stay with that sign-in.
+    static func isManaged(_ name: String?) -> Bool { name?.hasPrefix("agy@") == true }
+
     static func products(_ launchers: [Launcher]) -> [Launcher] {
         var included = false
         return launchers.filter { launcher in

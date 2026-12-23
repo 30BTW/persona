@@ -94,7 +94,9 @@ nonisolated enum AssistantModelChoice {
     ) -> Bool {
         if let actual = sessionActualLauncher(session), actual == defaultLauncher { return false }
         if let target = response?.launchers.first(where: { $0.name == defaultLauncher }) {
-            return switchNeeded(session: session, target: target)
+            // Another local Antigravity command as the default is not what the conversation runs on: it stays on its own
+            // command until the hub moves it, on a later message if at all.
+            return session.sourceInstanceID == "agy" || switchNeeded(session: session, target: target)
         }
         if let unavailable = response?.unavailable?.first(where: { $0.name == defaultLauncher }) {
             let targetAgent = providerAgent(unavailable.agent, provider: unavailable.name) ?? unavailable.name
@@ -245,20 +247,16 @@ nonisolated enum AssistantModelChoice {
     /// identity needs staging even when both sides happen to run the same engine kind.
     static func switchNeeded(session: Session, target: Launcher) -> Bool {
         if session.launcher == target.name { return false }
-        if AgyAccountChoice.matches(target.name), let source = sessionActualLauncher(session),
-           AgyAccountChoice.matches(source) { return source != target.name }
+        if AgyAccountChoice.isManaged(session.launcher) || AgyAccountChoice.isManaged(target.name) { return true }
         if agentID(sessionEngine(session)) != agentID(launcherEngine(target)) { return true }
         let extensionPrefix = "persona_ext_"
         if session.launcher?.hasPrefix(extensionPrefix) == true || target.name.hasPrefix(extensionPrefix) { return true }
         let runtimeTarget = isRuntimeLauncher(target)
         if session.sourceKind == "runtime" {
-            if !runtimeTarget || session.sourceInstanceID != target.source { return true }
-            if session.sourceInstanceID == "agy",
-               let launcher = session.launcher?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !launcher.isEmpty {
-                return launcher != target.name
-            }
-            return false
+            // Local Antigravity commands share one companion. The hub checks that it can take the conversation before it
+            // keeps the pick, and asks for a switch when it can't. It checks only a session it knows to be Antigravity.
+            if session.sourceInstanceID == "agy", !runtimeTarget, agentID(session.agent) == "agy" { return false }
+            return !runtimeTarget || session.sourceInstanceID != target.source
         }
         return runtimeTarget
     }
@@ -372,6 +370,9 @@ nonisolated enum AssistantModelChoice {
         }
         if session.launcher?.hasPrefix("persona_ext_") == true { return true }
         if session.sourceKind == "runtime", (pick.runtime?.emptyAsNil != nil || pick.channel?.emptyAsNil != nil) {
+            if session.sourceInstanceID == "agy", agentID(engine) == "agy", agentID(session.agent) == "agy",
+               !AgyAccountChoice.isManaged(session.launcher),
+               pick.channel?.hasPrefix("shell:agy@") != true { return false }
             if let channel = pick.channel?.emptyAsNil, channel != session.sourceInstanceID {
                 return true
             }

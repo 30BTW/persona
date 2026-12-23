@@ -174,6 +174,7 @@ struct AssistantTopBarTests {
         #expect(!AssistantTopBar.canPickDirectly(claudeLauncher, for: agy))
         #expect(!AssistantTopBar.canPickDirectly(codexLauncher, for: agy))
         #expect(AssistantTopBar.canPickDirectly(agyLauncher, for: agy))
+        #expect(!AssistantTopBar.canPickDirectly(Launcher(name: "agy-acct-a", agent: "agy", assistant: true, source: "path"), for: agy))
         #expect(AssistantTopBar.canPickDirectly(claudeAlias, for: claude))
         #expect(!AssistantTopBar.canPickDirectly(codexLauncher, for: claude))
         #expect(!AssistantTopBar.canPickDirectly(agyLauncher, for: claude))

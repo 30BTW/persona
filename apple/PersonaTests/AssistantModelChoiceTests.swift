@@ -377,15 +377,52 @@ struct AssistantModelChoiceTests {
         #expect(!AssistantModelChoice.switchNeeded(session: agyNameless, target: agyTarget))
         #expect(AssistantModelChoice.switchNeeded(session: agyNameless, target: claudeTarget))
 
-        // Cross-account AGY wrappers require an explicit switch in both directions.
+        // Local commands share the companion, so the hub is asked first; a managed account needs an explicit switch.
         let agyWrapper = try JSON.decoder.decode(Session.self, from: Data(
             #"{"machine_id":"box","session_id":"s-agy-w","launcher":"agy-acct-a","agent":"agy","source_kind":"runtime","source_instance_id":"agy"}"#.utf8))
         let wrapperA = Launcher(name: "agy-acct-a", model: nil, agent: "agy", assistant: true, source: "path")
         let wrapperB = Launcher(name: "agy-acct-b", model: nil, agent: "agy", assistant: true, source: "path")
         #expect(!AssistantModelChoice.switchNeeded(session: agyWrapper, target: wrapperA))
-        #expect(AssistantModelChoice.switchNeeded(session: agyWrapper, target: wrapperB))
-        #expect(AssistantModelChoice.switchNeeded(session: agyWrapper, target: agyTarget))
-        #expect(AssistantModelChoice.switchNeeded(session: agyNameless, target: wrapperA))
+        #expect(!AssistantModelChoice.switchNeeded(session: agyWrapper, target: wrapperB))
+        #expect(!AssistantModelChoice.switchNeeded(session: agyWrapper, target: agyTarget))
+        #expect(!AssistantModelChoice.switchNeeded(session: agyNameless, target: wrapperA))
+        #expect(!AssistantModelChoice.switchNeeded(
+            session: agyWrapper, target: Launcher(name: "managed", model: nil, agent: "agy", assistant: true, source: "persona")))
+        #expect(AssistantModelChoice.switchNeeded(
+            session: agyWrapper, target: Launcher(name: "other", model: nil, agent: "agy", assistant: true, source: "remote")))
+        let account = Launcher(name: "agy@work", model: nil, agent: "agy", assistant: true, source: "agy")
+        #expect(AssistantModelChoice.switchNeeded(session: agyWrapper, target: account))
+        #expect(AssistantModelChoice.switchNeeded(session: agyNameless, target: account))
+        let onAccount = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"s-agy-m","launcher":"agy@work","agent":"agy","source_kind":"runtime","source_instance_id":"agy"}"#.utf8))
+        #expect(!AssistantModelChoice.switchNeeded(session: onAccount, target: account))
+        #expect(AssistantModelChoice.switchNeeded(session: onAccount, target: wrapperA))
+        #expect(AssistantModelChoice.switchNeeded(session: onAccount, target: agyTarget))
+
+        // A default on another local command moves a running conversation on a later message if at all, so the sheet shows
+        // what it runs on, and the default can still be picked or followed.
+        for (session, runs) in [(agyWrapper, "agy-acct-a"), (agyNameless, "agy")] {
+            let defaults = response(launchers: [agyTarget, wrapperA, wrapperB], default: def(launcher: "agy-acct-b", model: nil, effort: nil))
+            let shown = AssistantModelChoice.effective(session: session, response: defaults, rule: .assistant)
+            #expect(shown.launcher == runs && shown.source == .own)
+            #expect(AssistantModelChoice.pick(launcher: "agy-acct-b", model: nil, effort: nil, current: shown)?.launcher == "agy-acct-b")
+            #expect(AssistantModelChoice.reachableDefaultLauncher(
+                session: session, effective: shown, response: defaults, rule: .assistant, canSwitch: true, supervisionRequired: false)?.name == "agy-acct-b")
+        }
+
+        // The same for a route, which names no launcher.
+        func routeNeedsSwitch(_ session: Session, channel: String, runtime: String = "agy") -> Bool {
+            AssistantModelChoice.specSwitchNeeded(
+                session: session, pick: ModelPick(launcher: "", runtime: runtime, channel: channel), target: nil, targetEngine: runtime)
+        }
+        #expect(!routeNeedsSwitch(agyWrapper, channel: "shell:work"))
+        #expect(routeNeedsSwitch(agyWrapper, channel: "shell:agy@work"))
+        #expect(routeNeedsSwitch(onAccount, channel: "shell:work"))
+        #expect(routeNeedsSwitch(agyWrapper, channel: "gw", runtime: "claude"))
+        let unknownAgent = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"s-agy-u","source_kind":"runtime","source_instance_id":"agy"}"#.utf8))
+        #expect(AssistantModelChoice.switchNeeded(session: unknownAgent, target: wrapperA))
+        #expect(routeNeedsSwitch(unknownAgent, channel: "shell:work"))
 
         // Main Chat default is Claude, but the running conversation is on AGY: effective stays on AGY (.own).
         let catalog = response(
