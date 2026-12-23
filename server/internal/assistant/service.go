@@ -44,6 +44,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/livecalls"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
+	"github.com/nwverse/persona/server/internal/assistant/machinehandoff"
 	"github.com/nwverse/persona/server/internal/assistant/machineresources"
 	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/mcpwaitreport"
@@ -643,6 +644,55 @@ type Service struct {
 	// topicsComponent is the conversation topics component (topics_wire.go: topics() reads it, and makes it for a
 	// Service a test builds as a literal).
 	topicsComponent atomic.Pointer[topics.Component]
+}
+
+// machineHandoff moves the owner's agents to another computer as one background job. It holds no state, so the root
+// makes one on each use; the to-do book, the main conversation and the to-do handoff stay here behind typed ports.
+type machineHandoffStore = machinehandoff.Store
+
+func (s *Service) machineHandoff() *machinehandoff.Component {
+	return assembly.NewMachineHandoff(newMachineHandoffPorts(s))
+}
+
+func (s *Service) machineHandoffRoutes() { s.machineHandoff().Routes() }
+
+func (s *Service) machineHandoffsLoop(ctx context.Context) { s.machineHandoff().Loop(ctx) }
+
+func newMachineHandoffPorts(s *Service) assembly.MachineHandoffPorts {
+	return assembly.MachineHandoffPorts{
+		Store:             s.store,
+		Logf:              func(format string, args ...any) { s.logf(format, args...) },
+		Device:            s.device,
+		DeviceList:        s.devices,
+		SameMachine:       s.sameMachine,
+		Handle:            s.handle,
+		Wake:              func() chan struct{} { return s.machineHandoffWake },
+		FeedItem:          s.feedItem,
+		DecoratedSession:  s.decoratedSession,
+		AppendFeedItem:    s.appendFeedItem,
+		BroadcastFeedItem: s.broadcastFeedItem,
+		EnsureTodosLoaded: func(ctx context.Context) error {
+			if err := s.ensureTodosLoaded(ctx); err != nil {
+				return errTodosUnavailable
+			}
+			return nil
+		},
+		HandoffTodo: func(machine, session string) (id, title string, ok bool) {
+			t, ok := s.openTodoOfAgent(machine, session)
+			if !ok || !machineHandoffOwnsAgent(t, machine, session) {
+				return "", "", false
+			}
+			return t.ID, t.Title, true
+		},
+		HandoffByOp: s.getTodoContextHandoffByOp,
+		ExecuteHandoff: func(ctx context.Context, todoID, opID, target string, source SessionRef) (*TodoContextHandoff, string, error) {
+			hd, _, code, err := s.executeOwnerTodoHandoff(ownerStart(ctx), todoID, todoHandoffPostRequest{
+				OperationID: opID, Machine: target, expectedSource: source,
+			})
+			return hd, code, err
+		},
+		Main: s.handoffMain,
+	}
 }
 
 var _ Handler = (*Service)(nil)

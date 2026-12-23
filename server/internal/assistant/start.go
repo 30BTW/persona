@@ -1094,6 +1094,26 @@ func (s *Service) commitMain(ctx context.Context, sess proto.Session, op proto.S
 	return err
 }
 
+// handoffMain keeps its name in the root: archguard's start paths opt it out by that name.
+func (s *Service) handoffMain(ctx context.Context) (string, error) {
+	if main := s.settings(ctx).Main; main != "" {
+		return main, nil
+	}
+	s.main.mu.Lock()
+	defer s.main.mu.Unlock()
+	if main := s.settings(ctx).Main; main != "" {
+		return main, nil
+	}
+	// Reserve the main chat on a fresh installation without sending a turn to its model.
+	if _, err := s.startMainLocked(ctx, StartParams{}); err != nil {
+		return "", err
+	}
+	if main := s.settings(ctx).Main; main != "" {
+		return main, nil
+	}
+	return "", errors.New("main conversation was not saved")
+}
+
 func (s *Service) startMainLocked(ctx context.Context, p StartParams) (proto.Session, error) {
 	before, ok := s.savedSettings(ctx)
 	if !ok {

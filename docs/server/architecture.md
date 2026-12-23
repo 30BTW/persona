@@ -2692,11 +2692,13 @@ freezes and the rolling-upgrade gates — is recorded in
   codemod (`server/scripts/assistant_extract/machinehandoff.map` has the replay command, which runs after the commit
   that put the job's root reads behind methods of their own, and the hand edits). It holds no state, so the root makes
   it at each use through `s.machineHandoff()` and the `Service` gains no field; the loop's wake channel stays the
-  `Service`'s, reached through `Host.Wake`. The root's `machinehandoff_wire.go` has the accessor, the `Host` adapter,
-  the forwarders `machineHandoffRoutes` and `machineHandoffsLoop` (which keep `service.go` and `service_run.go`
-  unchanged), the alias `machineHandoffStore` for `profile.go`, and what stays in the root: the to-do an agent works on
-  (`machineHandoffOwnsAgent`, which `todo_continuation.go` calls too) and the main conversation's reservation under
-  the main book's lock (`handoffMain`, the name archguard's start paths opt out). Its `Host` embeds nothing: it names
+  `Service`'s, reached through `Host.Wake`. `kernel/assembly/machinehandoff.go` owns the typed function ports and
+  `Host` adapter; `service.go` supplies the root's closures and keeps the accessor, the forwarders
+  `machineHandoffRoutes` and `machineHandoffsLoop` (which keep `service.go` and `service_run.go` unchanged), and the
+  alias `machineHandoffStore` for `profile.go`. What stays in the root is the to-do an agent works on
+  (`machineHandoffOwnsAgent` in `agent_control.go`, which `todo_continuation.go` calls too) and the main conversation's
+  reservation under the main book's lock (`handoffMain` in `start.go`, the name archguard's start paths opt out). Its
+  `Host` embeds nothing: it names
   the `platform.Base` methods it uses rather than the whole base, the routes, a session row, the main conversation's
   feed, and the to-do handoff's run and record. The root's machine handoff tests move agents through a whole
   `Service` and reach the component through `hooks.go`; the request's checks, the route, the job, the loop's passes

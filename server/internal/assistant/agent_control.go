@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
+	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/matter/gate"
@@ -952,6 +953,12 @@ func (s *Service) dropAdoption(ctx context.Context, id string, why error) {
 	if err := s.failTodo(ctx, id, i18n.T(s.lang(ctx), "assistant-tasks.adopt_failed", i18n.Args{"reason": why.Error()})); err != nil {
 		s.logf("adopt: close task %s: %v", id, err)
 	}
+}
+
+// The single-Agent handoff stops every active predecessor of a to-do. A batch selection authorizes moving only
+// the Agent named by that row, so a missing, closed or newly shared binding requires a fresh choice.
+func machineHandoffOwnsAgent(todo Todo, machine, session string) bool {
+	return dc.OwnsAgent(todo.DoneAt != nil, settledTodoView(todo).Agents(), machine, session)
 }
 
 // openTodoOfAgent is the open todo agent mid/sid is active on, whoever opened it (taskOf: only an assistant

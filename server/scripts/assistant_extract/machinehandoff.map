@@ -1,8 +1,11 @@
+# C10 shell removal: the Host adapter now lives in kernel/assembly/machinehandoff.go, while service.go supplies the
+# root ports and keeps the accessor and forwarders. References below to the original root shell describe the
+# historical replay.
 # The machine handoff's mappings (internal/assistant/machinehandoff, #7891): POST /api/v1/assistant/machine-handoffs,
 # which queues a request to move the owner's agents to another computer as a feed item of the main conversation, and
 # the loop that moves each agent with the owner's to-do handoff. Replay it from server/ on the commit before the move,
 # after its preparation commit (the job's reads of the to-do book, the main conversation, the to-do handoff and the
-# wake channel move into machinehandoff_wire.go behind handoffTodo, handoffTodosLoaded, executeHandoff,
+# wake channel move into the root handoff bridge behind handoffTodo, handoffTodosLoaded, executeHandoff,
 # machineHandoffWakeup and handoffMain, with machineHandoffOwnsAgent):
 #   go run ./scripts/assistant_extract -tests -export-members -set machine_handoff.go -field zzmachinehandoff \
 #     -to internal/assistant/machinehandoff \
@@ -12,8 +15,8 @@
 # delivery with assistantwire's TodoHandoffDeliveryAccepted and TodoHandoffDeliveryRejected (the same bytes as the
 # root's handoffDelivery constants, which stay in todo_context_handoff.go). Then the hand edits, which the move's
 # commit lists:
-# - The generated zzmachinehandoff_wire.go goes, and service.go, service_run.go and profile.go come back from the
-#   commit before the move. The root's machinehandoff_wire.go gets the accessor s.machineHandoff() (the component holds
+# - The generated forwarding file goes, and service.go, service_run.go and profile.go come back from the
+#   commit before the move. The original root handoff bridge gets the accessor s.machineHandoff() (the component holds
 #   no state, so it is made on each use and the Service gains no field), the forwarders machineHandoffRoutes
 #   (service.go's New) and machineHandoffsLoop (service_run.go), the alias machineHandoffStore (profile.go), and the
 #   adapter machineHandoffHost with the Service in a field. The preparation's handoffTodo, handoffTodosLoaded,
