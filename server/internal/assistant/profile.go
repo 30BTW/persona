@@ -1330,6 +1330,7 @@ func (s *Service) settingsChanged(ctx context.Context) {
 	s.ProfileChanged(ctx)
 	s.syncAgyIdleCompactionToNodes(ctx)
 	s.revalidateFailedStartDeferrals(ctx)
+	s.todos.workCache.Invalidate() // the Can wait SLA may have changed how long held decisions stay held (#39237)
 	s.publish(ctx)
 }
 
