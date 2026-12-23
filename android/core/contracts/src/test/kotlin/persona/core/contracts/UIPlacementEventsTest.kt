@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import persona.core.contracts.generated.UIPlacementInvalidation
 import persona.core.contracts.generated.UIPlacementPatch
@@ -31,7 +32,9 @@ class UIPlacementEventsTest {
         val recommendation = JsonCodec.decodeFromJsonElement(UIPlacementRecommendation.serializer(), input.getValue("recommendation"))
         val patch = JsonCodec.decodeFromJsonElement(UIPlacementPatch.serializer(), input.getValue("patch"))
         val choice = requireNotNull(recommendation.entryChoices).first()
-        assertEquals(choice.slots?.first(), patch.operations.filterIsInstance<UIPlacementSetSlot>().single().slot)
+        val slot = patch.operations.filterIsInstance<UIPlacementSetSlot>().single().slot
+        assertEquals("in-composer-right", slot.raw)
+        assertTrue(slot in requireNotNull(choice.slots))
         assertEquals(choice.variants?.last(), patch.operations.filterIsInstance<UIPlacementSetEntryVariant>().single().variant)
         assertEquals(input["recommendation"], JsonCodec.encodeToJsonElement(UIPlacementRecommendation.serializer(), recommendation))
         assertEquals(input["patch"], JsonCodec.encodeToJsonElement(UIPlacementPatch.serializer(), patch))
