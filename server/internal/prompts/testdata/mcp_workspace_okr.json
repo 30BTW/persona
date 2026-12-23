@@ -1,0 +1,1118 @@
+{
+  "workspace_okr_controls_set/en": {
+    "Name": "workspace_okr_controls_set",
+    "Description": "Update one or more of a direction tenure's four independent controls. ui_visible, target_accepted, collection_authorized and alerts_subscribed never imply one another. Omit fields that must stay unchanged. Supplying expected_revision enables optimistic concurrency checking.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ui_visible": {
+          "type": "boolean"
+        },
+        "target_accepted": {
+          "type": "boolean"
+        },
+        "collection_authorized": {
+          "type": "boolean"
+        },
+        "alerts_subscribed": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "workspace_okr_controls_set/ja": {
+    "Name": "workspace_okr_controls_set",
+    "Description": "方向任期の四つの権限を個別に更新します。ui_visible、target_accepted、collection_authorized、alerts_subscribed は独立で、一つを変更しても他の値は変わりません。変更しないフィールドは省略してください。expected_revision を指定すると楽観的同時実行制御になります。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ui_visible": {
+          "type": "boolean"
+        },
+        "target_accepted": {
+          "type": "boolean"
+        },
+        "collection_authorized": {
+          "type": "boolean"
+        },
+        "alerts_subscribed": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "workspace_okr_controls_set/zh-Hans": {
+    "Name": "workspace_okr_controls_set",
+    "Description": "独立更新方向任期的四项权限。ui_visible、target_accepted、collection_authorized、alerts_subscribed 互不联动；不需要修改的字段请省略。传入 expected_revision 时启用乐观并发校验。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ui_visible": {
+          "type": "boolean"
+        },
+        "target_accepted": {
+          "type": "boolean"
+        },
+        "collection_authorized": {
+          "type": "boolean"
+        },
+        "alerts_subscribed": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "workspace_okr_cycle_save/en": {
+    "Name": "workspace_okr_cycle_save",
+    "Description": "Create or update a direction OKR cycle and its metric and environment-series definitions. Use expected_revision 0 to create and the current revision to update. Activating a cycle requires target_accepted. Give each metric its baseline, target and definition_version, and each series its env_fingerprint and role. Producer-supplied attribution state or delta values are not accepted.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id",
+        "cycle",
+        "metrics"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cycle": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "title",
+            "phase",
+            "status",
+            "period_start",
+            "period_end"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "objective": {
+              "type": "string"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "planning",
+                "tracking",
+                "review",
+                "closed"
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "active",
+                "paused",
+                "completed",
+                "archived"
+              ]
+            },
+            "period_start": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "period_end": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "previous_cycle_id": {
+              "type": "string"
+            }
+          }
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "direction",
+              "definition_version"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              },
+              "statistic": {
+                "type": "string"
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "lower_is_better",
+                  "higher_is_better"
+                ]
+              },
+              "baseline": {
+                "type": "number"
+              },
+              "target": {
+                "type": "number"
+              },
+              "budget_limit": {
+                "type": "number"
+              },
+              "definition_version": {
+                "type": "string"
+              },
+              "ratio_scope": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "numerator_id",
+                  "denominator_id"
+                ],
+                "properties": {
+                  "numerator_id": {
+                    "type": "string"
+                  },
+                  "denominator_id": {
+                    "type": "string"
+                  },
+                  "population_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              "noise_policy": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "absolute_threshold": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "relative_threshold": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "min_sample_count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "confirmation_windows": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "metric_id",
+              "env_fingerprint",
+              "role"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "metric_id": {
+                "type": "string"
+              },
+              "env_fingerprint": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "control",
+                  "history"
+                ]
+              },
+              "baseline_observation_id": {
+                "type": "string"
+              },
+              "expected_cadence": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "workspace_okr_cycle_save/ja": {
+    "Name": "workspace_okr_cycle_save",
+    "Description": "方向の OKR 周期と指標・環境系列の定義を作成または更新します。新規作成では expected_revision を 0 にし、更新では現在の revision を指定してください。status を active にするには target_accepted が必要です。指標の baseline、target、definition_version と、系列の env_fingerprint、role を明示します。归因結果や delta を送信しても受け付けられません。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id",
+        "cycle",
+        "metrics"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cycle": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "title",
+            "phase",
+            "status",
+            "period_start",
+            "period_end"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "objective": {
+              "type": "string"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "planning",
+                "tracking",
+                "review",
+                "closed"
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "active",
+                "paused",
+                "completed",
+                "archived"
+              ]
+            },
+            "period_start": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "period_end": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "previous_cycle_id": {
+              "type": "string"
+            }
+          }
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "direction",
+              "definition_version"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              },
+              "statistic": {
+                "type": "string"
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "lower_is_better",
+                  "higher_is_better"
+                ]
+              },
+              "baseline": {
+                "type": "number"
+              },
+              "target": {
+                "type": "number"
+              },
+              "budget_limit": {
+                "type": "number"
+              },
+              "definition_version": {
+                "type": "string"
+              },
+              "ratio_scope": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "numerator_id",
+                  "denominator_id"
+                ],
+                "properties": {
+                  "numerator_id": {
+                    "type": "string"
+                  },
+                  "denominator_id": {
+                    "type": "string"
+                  },
+                  "population_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              "noise_policy": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "absolute_threshold": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "relative_threshold": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "min_sample_count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "confirmation_windows": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "metric_id",
+              "env_fingerprint",
+              "role"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "metric_id": {
+                "type": "string"
+              },
+              "env_fingerprint": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "control",
+                  "history"
+                ]
+              },
+              "baseline_observation_id": {
+                "type": "string"
+              },
+              "expected_cadence": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "workspace_okr_cycle_save/zh-Hans": {
+    "Name": "workspace_okr_cycle_save",
+    "Description": "创建或更新方向 OKR 周期及其指标、环境序列定义。新建时 expected_revision 为 0，更新时传入当前 revision。激活周期需要 target_accepted。请明确指标的 baseline、target、definition_version，以及序列的 env_fingerprint 和 role。不接受上报方自报的归因状态或 delta。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id",
+        "cycle",
+        "metrics"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cycle": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "title",
+            "phase",
+            "status",
+            "period_start",
+            "period_end"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "objective": {
+              "type": "string"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "planning",
+                "tracking",
+                "review",
+                "closed"
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "active",
+                "paused",
+                "completed",
+                "archived"
+              ]
+            },
+            "period_start": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "period_end": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "previous_cycle_id": {
+              "type": "string"
+            }
+          }
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "direction",
+              "definition_version"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              },
+              "statistic": {
+                "type": "string"
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "lower_is_better",
+                  "higher_is_better"
+                ]
+              },
+              "baseline": {
+                "type": "number"
+              },
+              "target": {
+                "type": "number"
+              },
+              "budget_limit": {
+                "type": "number"
+              },
+              "definition_version": {
+                "type": "string"
+              },
+              "ratio_scope": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "numerator_id",
+                  "denominator_id"
+                ],
+                "properties": {
+                  "numerator_id": {
+                    "type": "string"
+                  },
+                  "denominator_id": {
+                    "type": "string"
+                  },
+                  "population_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              "noise_policy": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "absolute_threshold": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "relative_threshold": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "min_sample_count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "confirmation_windows": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "metric_id",
+              "env_fingerprint",
+              "role"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "metric_id": {
+                "type": "string"
+              },
+              "env_fingerprint": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "control",
+                  "history"
+                ]
+              },
+              "baseline_observation_id": {
+                "type": "string"
+              },
+              "expected_cadence": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "workspace_okr_get/en": {
+    "Name": "workspace_okr_get",
+    "Description": "Read a direction's current OKR cycle, the latest reconciliation for every metric, the four independent controls and recent attribution changes. If tenure_id is omitted, the direction's current tenure is used. This is read-only: it never starts collection, proposals or notifications.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "workspace_okr_get/ja": {
+    "Name": "workspace_okr_get",
+    "Description": "方向の現在の OKR 周期、指標ごとの最新の対帳結果、独立した四つの権限、最近の归因変化を読みます。tenure_id を省略すると、その方向の現在の任期を使います。読み取りだけで、採集や提案、通知を開始しません。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "workspace_okr_get/zh-Hans": {
+    "Name": "workspace_okr_get",
+    "Description": "读取方向当前的 OKR 周期、各指标的最新对账结果、四项独立权限和近期归因变化。省略 tenure_id 时使用该方向的当前任期。该工具只读，不会启动采集、提案或通知。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "workspace_okr_observation_record/en": {
+    "Name": "workspace_okr_observation_record",
+    "Description": "Record one measured fact and let the server recompute reconciliation and attribution. Repeating the same idempotency_key with identical content returns the earlier success; different content conflicts. Collection authorization is required. Do not send verified_self, verified_external, delta or other attribution claims: pass measurement time, series, value, sample count and artifact references only.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id",
+        "tenure_id",
+        "cycle_id",
+        "observation"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        },
+        "cycle_id": {
+          "type": "string"
+        },
+        "observation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "series_id",
+            "value"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "series_id": {
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            },
+            "measured_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "env_fingerprint": {
+              "type": "string"
+            },
+            "sample_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dispersion": {
+              "type": "number",
+              "minimum": 0
+            },
+            "main_commit": {
+              "type": "string"
+            },
+            "mainline_order": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "branch_ref_delta": {
+              "type": "number"
+            },
+            "idempotency_key": {
+              "type": "string"
+            },
+            "quality": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "provisional",
+                "suspect",
+                "invalid"
+              ]
+            },
+            "definition_version": {
+              "type": "string"
+            },
+            "missing_before": {
+              "type": "boolean"
+            },
+            "artifact_ref": {
+              "type": "string"
+            },
+            "ratio": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "numerator",
+                "denominator"
+              ],
+              "properties": {
+                "numerator": {
+                  "type": "number"
+                },
+                "denominator": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "denominator_id": {
+                  "type": "string"
+                },
+                "population_id": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "workspace_okr_observation_record/ja": {
+    "Name": "workspace_okr_observation_record",
+    "Description": "検証済みの測定値を一つ記録し、サーバーに対帳と归因を再計算させます。同じ idempotency_key と同じ内容の再送は既存の成功結果を返し、内容が違えば競合します。collection_authorized が必要です。verified_self、verified_external、delta などの归因値は送信せず、測定時刻、系列、値、標本数、証拠参照だけを渡してください。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id",
+        "tenure_id",
+        "cycle_id",
+        "observation"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        },
+        "cycle_id": {
+          "type": "string"
+        },
+        "observation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "series_id",
+            "value"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "series_id": {
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            },
+            "measured_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "env_fingerprint": {
+              "type": "string"
+            },
+            "sample_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dispersion": {
+              "type": "number",
+              "minimum": 0
+            },
+            "main_commit": {
+              "type": "string"
+            },
+            "mainline_order": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "branch_ref_delta": {
+              "type": "number"
+            },
+            "idempotency_key": {
+              "type": "string"
+            },
+            "quality": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "provisional",
+                "suspect",
+                "invalid"
+              ]
+            },
+            "definition_version": {
+              "type": "string"
+            },
+            "missing_before": {
+              "type": "boolean"
+            },
+            "artifact_ref": {
+              "type": "string"
+            },
+            "ratio": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "numerator",
+                "denominator"
+              ],
+              "properties": {
+                "numerator": {
+                  "type": "number"
+                },
+                "denominator": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "denominator_id": {
+                  "type": "string"
+                },
+                "population_id": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "workspace_okr_observation_record/zh-Hans": {
+    "Name": "workspace_okr_observation_record",
+    "Description": "记录一条已核验观测，并由服务端重新计算对账与归因。相同 idempotency_key 和相同内容的重放返回已有成功结果，同键不同内容返回冲突。需要 collection_authorized。不要提交 verified_self、verified_external、delta 等归因声明，只传测量时间、序列、数值、样本数和产物引用。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id",
+        "tenure_id",
+        "cycle_id",
+        "observation"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        },
+        "cycle_id": {
+          "type": "string"
+        },
+        "observation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "series_id",
+            "value"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "series_id": {
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            },
+            "measured_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "env_fingerprint": {
+              "type": "string"
+            },
+            "sample_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dispersion": {
+              "type": "number",
+              "minimum": 0
+            },
+            "main_commit": {
+              "type": "string"
+            },
+            "mainline_order": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "branch_ref_delta": {
+              "type": "number"
+            },
+            "idempotency_key": {
+              "type": "string"
+            },
+            "quality": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "provisional",
+                "suspect",
+                "invalid"
+              ]
+            },
+            "definition_version": {
+              "type": "string"
+            },
+            "missing_before": {
+              "type": "boolean"
+            },
+            "artifact_ref": {
+              "type": "string"
+            },
+            "ratio": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "numerator",
+                "denominator"
+              ],
+              "properties": {
+                "numerator": {
+                  "type": "number"
+                },
+                "denominator": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "denominator_id": {
+                  "type": "string"
+                },
+                "population_id": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
