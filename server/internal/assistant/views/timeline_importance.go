@@ -440,7 +440,7 @@ func (c *Component) executeTimelineImportanceJob(ctx context.Context, job timeli
 	}
 	valid := timelineCacheRows(turns, cached, modelFP)
 	cut := job.first != "" && !slices.ContainsFunc(items, func(it proto.Item) bool { return it.ID == string(job.first) })
-	lent := c.takeOverTimelineJudgments(ctx, jst, job, history, modelFP, turns, startIdx, cut, cached, valid)
+	lent, failed := c.takeOverTimelineJudgments(ctx, jst, job, history, modelFP, turns, startIdx, cut, cached, valid)
 	matches := func(i int) bool {
 		r, ok := valid[turns[i].item]
 		return ok && timelineContextMatches(turns, i, valid, r.ContentHash)
@@ -537,7 +537,7 @@ func (c *Component) executeTimelineImportanceJob(ctx context.Context, job timeli
 		slices.Sort(todo)
 	}
 	newlySkipped := false
-	if batchErr == nil && len(job.missingIDs) > 0 {
+	if batchErr == nil && !failed && len(job.missingIDs) > 0 {
 		// Any requested ID still absent from cached (outside the bounded read window, empty/image-only,
 		// silent supervision round, or omitted by the model) is marked skipped for this history so
 		// highlights=1 reads do not re-enqueue backfill in an infinite refresh loop.

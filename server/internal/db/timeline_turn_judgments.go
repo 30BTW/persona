@@ -124,8 +124,8 @@ func (d *DB) UpsertTimelineTurnJudgments(ctx context.Context, rows []TimelineTur
 
 // EarlierTimelineTurnJudgments returns, by item, the newest judgment each turn of want has under another history token of
 // its conversation than want's (#39845). want is one row per turn, all of one conversation and token: its item and, as
-// ContentHash, only the turn's source hash (a stored hash up to its first colon; "" for any), with the prompt version and
-// the model the judgment must be of. The summaries it was judged with are the caller's to compare.
+// ContentHash, one source hash of the turn (a part of a stored hash, which are separated by colons), with the prompt
+// version and the model the judgment must be of. The summaries it was judged with are the caller's to compare.
 func (d *DB) EarlierTimelineTurnJudgments(ctx context.Context, want []TimelineTurnJudgment) (map[proto.UserInputItemID]TimelineTurnJudgment, error) {
 	if d.sets&ManagerSet == 0 || len(want) == 0 || want[0].History == "" || want[0].ModelFP == "" {
 		return nil, nil
@@ -136,7 +136,7 @@ func (d *DB) EarlierTimelineTurnJudgments(ctx context.Context, want []TimelineTu
 	}
 	rows, err := d.pool.Query(ctx, `SELECT DISTINCT ON (j.item_id) `+timelineTurnJudgmentCols+`
 		FROM timeline_turn_judgments j
-		JOIN unnest($6::text[], $7::text[]) AS w(id, source) ON j.item_id = w.id AND w.source IN ('', split_part(j.content_hash, ':', 1))
+		JOIN unnest($6::text[], $7::text[]) AS w(id, source) ON j.item_id = w.id AND w.source = ANY (string_to_array(j.content_hash, ':'))
 		WHERE j.machine_id = $1 AND j.session_id = $2 AND j.history <> $3 AND j.prompt_version = $4 AND j.model_fp = $5
 		ORDER BY j.item_id, j.judged_at DESC`,
 		string(of.MachineID), string(of.SessionID), of.History, int16(of.PromptVersion), of.ModelFP, items, sources)
