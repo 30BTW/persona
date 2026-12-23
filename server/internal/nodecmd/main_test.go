@@ -15,6 +15,9 @@ func TestMain(m *testing.M) {
 	if code, handled := runNodeCmdTestChild(); handled {
 		os.Exit(code)
 	}
+	if code, handled := runStdioSIGPIPETestChild(); handled {
+		os.Exit(code)
+	}
 	os.Exit(testhome.Main(m.Run))
 }
 
