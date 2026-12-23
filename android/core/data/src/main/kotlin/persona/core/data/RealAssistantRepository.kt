@@ -70,11 +70,16 @@ class RealAssistantRepository(
     private val appliedVersions = mutableMapOf<String, Long>()
     private val settingsVersions = mutableMapOf<String, Long>()
     private val sidebarVersions = mutableMapOf<String, Long>()
-    private var pendingReconnectVersion: Long? = null
+    private var pendingReconnect: Reconnect? = null
+    private var lastFullRefresh = 0L
     private val activeRefreshes = mutableMapOf<Long, ActiveRefresh>()
     private var archiveIntentVersion = 0L
     private val pendingArchives = mutableMapOf<String, MutableMap<SessionKey, PendingArchive>>()
     private val detailRefreshes = Channel<Unit>(Channel.CONFLATED)
+
+    private class Reconnect(val version: Long) {
+        val finished = CompletableDeferred<Unit>()
+    }
 
     private data class ActiveRefresh(
         val key: String,
@@ -212,7 +217,8 @@ class RealAssistantRepository(
         // The selected page changes before disk or network work, so old conversations cannot stay actionable.
         restoredScope = request.key
         restoredGeneration = request.choice.generation
-        pendingReconnectVersion = null
+        pendingReconnect?.finished?.cancel()
+        pendingReconnect = null
         // Never treat cached capability flags as live write authorization until the current connection confirms them.
         // Keep cached chats, but the total may have changed while this manager's pushes were ignored.
         val restored = cached[request.key]?.copy(
@@ -264,24 +270,26 @@ class RealAssistantRepository(
         scope.launch {
             for (ignored in detailRefreshes) {
                 delay(DETAIL_REFRESH_DEBOUNCE_MILLIS)
-                val (req, sidebarSince) = lock.withLock {
+                val (req, reconnect) = lock.withLock {
                     detailRefreshes.tryReceive()
                     val transport = connection.current.value ?: return@withLock null
                     val choice = AssistantManagerChoice.current.value
                     val candidate = Request(transport, choice)
                     if (restoredScope != candidate.key || current.value.managerId != candidate.owner) return@withLock null
-                    val since = pendingReconnectVersion
-                    pendingReconnectVersion = null
-                    candidate to since
+                    val pending = pendingReconnect
+                    pendingReconnect = null
+                    candidate to pending
                 } ?: continue
                 try {
-                    refresh(req, sidebarSince)
+                    refresh(req, reconnect?.version)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     Logger.getLogger(RealAssistantRepository::class.java.name).log(
                         Level.WARNING, "Assistant detail refresh failed; the list stands", e,
                     )
+                } finally {
+                    reconnect?.finished?.complete(Unit)
                 }
             }
         }
@@ -304,23 +312,22 @@ class RealAssistantRepository(
                 }
         }
         scope.launch {
-            // A slow direction read must not block Hello or live sidebar events. Hello already queues a full read.
-            events.filter { it === DirectionsEvent || it is Hello }.collectLatest { event ->
-                refreshDirections(refreshMissing = event !is Hello)
-            }
-        }
-        scope.launch {
+            // Bind each tree to its own Hello without blocking later socket events on a slow read.
+            var directionJob: Job? = null
             events.collect { event ->
                 when (event) {
-                    is Hello -> {
-                        lock.withLock {
-                            restoredScope?.let { key ->
+                    DirectionsEvent, is Hello -> {
+                        val reconnect = if (event is Hello) lock.withLock {
+                            pendingReconnect = restoredScope?.let { key ->
                                 // The socket can reconnect without replacing the transport. Fence even a null total.
                                 setSidebarTotal(key, null)
-                                pendingReconnectVersion = refreshVersion
+                                Reconnect(refreshVersion)
                             }
                             detailRefreshes.trySend(Unit)
-                        }
+                            pendingReconnect
+                        } else null
+                        directionJob?.cancel()
+                        directionJob = launch { refreshDirections(reconnect) }
                     }
                     is AssistantSettingsChangedEvent -> if (event.isSidebarUpdate) applySidebarTotal(event)
                     is SessionRowEvent -> applyCompleteRow(event.session)
@@ -514,9 +521,9 @@ class RealAssistantRepository(
         }
     }
 
-    private suspend fun refreshDirections(refreshMissing: Boolean = true) {
+    private suspend fun refreshDirections(reconnect: Reconnect? = null) {
         try {
-            applyDirections(refreshMissing)
+            applyDirections(reconnect)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -524,7 +531,7 @@ class RealAssistantRepository(
         }
     }
 
-    private suspend fun applyDirections(refreshMissing: Boolean) {
+    private suspend fun applyDirections(reconnect: Reconnect?) {
         val request = lock.withLock {
             val transport = connection.current.value ?: return
             val choice = AssistantManagerChoice.current.value
@@ -560,7 +567,10 @@ class RealAssistantRepository(
             tree.leaders.any { it.id != main && it.id !in known && it.external == null } ||
                 tree.conversations.any { it.id !in known }
         }
-        if (missing && refreshMissing) refresh(request)
+        if (!missing) return
+        // A missing row needs one recovery read if the debounced list failed, whichever finished first.
+        reconnect?.finished?.await()
+        refresh(request, reconnect?.version, recoverMissing = reconnect != null)
     }
 
     override suspend fun refresh() = refresh(request())
@@ -722,6 +732,9 @@ class RealAssistantRepository(
             val owner = event.manager?.takeIf(String::isNotBlank)
             val matches = if (owner == null) request.manager == null else request.owner == owner
             if (!matches) return
+            // A fast round trip can return to the same key before the selection collector runs.
+            restore(request)
+            if (!selected(request)) return
             setSidebarTotal(request.key, count)
         }
     }
@@ -977,11 +990,15 @@ class RealAssistantRepository(
             else snapshot.copy(conversations = updated, conversationPins = updatedPins)
     }
 
-    private suspend fun refresh(request: Request, sidebarSince: Long? = null) {
+    private suspend fun refresh(request: Request, sidebarSince: Long? = null, recoverMissing: Boolean = false) {
         val done = CompletableDeferred<Unit>()
         val version = lock.withLock {
             if (!selected(request)) return
             restore(request)
+            if (recoverMissing && sidebarSince != null) {
+                if (lastFullRefresh > sidebarSince) return
+                if (activeRefreshes.any { (v, read) -> v > sidebarSince && read.key == request.key }) return
+            }
             val next = ++refreshVersion
             activeRefreshes[next] = ActiveRefresh(request.key, done)
             next
@@ -1021,9 +1038,11 @@ class RealAssistantRepository(
                             newer
                         } else {
                             updateAssistantArchiveConvergence(request.key, fresh.conversations)
-                            val newerSettings = (settingsVersions[request.key] ?: 0L) > version
-                            // A push during the reconnect debounce already supersedes that reconnect's snapshot.
-                            val newerSidebar = newerSettings || (sidebarVersions[request.key] ?: 0L) > (sidebarSince ?: version)
+                            val settingsAt = settingsVersions[request.key] ?: 0L
+                            val newerSettings = settingsAt > version
+                            // Only a push that still owns the count can supersede a delayed reconnect snapshot.
+                            val newerSidebar = newerSettings || (sidebarVersions[request.key] ?: 0L) >
+                                maxOf(sidebarSince ?: version, settingsAt, lastFullRefresh)
                             val directionInfo = if (info.read?.canApply() == false) {
                                 LeaderInfo(base.leaders, base.directionNames, base.directionTree, base.externalDirections)
                             } else {
@@ -1067,6 +1086,7 @@ class RealAssistantRepository(
                             val snapshot = applyPendingArchives(request.key, rawSnapshot)
                             pruneConvergedArchives(request.key)
                             appliedVersions[request.key] = maxOf(appliedAt, version)
+                            lastFullRefresh = version
                             cached[request.key] = snapshot
                             publish(snapshot)
                             currentPins.value = pins

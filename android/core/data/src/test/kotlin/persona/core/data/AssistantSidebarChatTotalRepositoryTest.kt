@@ -84,9 +84,11 @@ class AssistantSidebarChatTotalRepositoryTest {
     private inner class FixedConnection(scope: TestScope) : InboxAssistantConnection {
         private val reads = ArrayDeque<Pair<String?, CompletableDeferred<JsonObject>>>()
         var directionsGate: CompletableDeferred<Unit>? = null
+        var directions: JsonObject? = null
+        val pendingReads get() = reads.size
         private val transport = FakeTransport(onDirections = {
             directionsGate?.await()
-            throw UnsupportedOperationException("Direction tree unavailable")
+            directions ?: throw UnsupportedOperationException("Direction tree unavailable")
         }) { manager ->
             val reply = CompletableDeferred<JsonObject>()
             reads.addLast(manager to reply)
@@ -144,6 +146,19 @@ class AssistantSidebarChatTotalRepositoryTest {
         connection.nextRead().complete(assistantJson(13))
         runCurrent()
         assertEquals(13, connection.total)
+    }
+
+    @Test fun pushBeforeRapidReturnRestoreSurvivesFailedRefresh() = runTest {
+        val connection = connected()
+        AssistantManagerChoice.pick("work")
+        AssistantManagerChoice.pick(null)
+        // Do not yield to the selection collector before delivering the new visit's push.
+        connection.events.emit(AssistantSettingsChangedEvent("assistant", sidebarUnarchivedChatCount = 9))
+        runCurrent()
+        connection.nextRead().completeExceptionally(IllegalStateException("offline"))
+        runCurrent()
+        assertEquals(listOf("cached"), connection.chats)
+        assertEquals(9, connection.total)
     }
 
     @Test fun failedReturnDoesNotResurrectCachedTotal() = runTest {
@@ -236,6 +251,62 @@ class AssistantSidebarChatTotalRepositoryTest {
         connection.nextRead().complete(assistantJson(11))
         runCurrent()
         assertEquals(11, connection.total)
+    }
+
+    @Test fun settingsReplacingAPushLetsTheLaterReconnectSnapshotWin() = runTest {
+        val connection = connected()
+        connection.events.emit(Hello(hubId = "hub-a"))
+        connection.events.emit(AssistantSettingsChangedEvent("assistant", sidebarUnarchivedChatCount = 8))
+        runCurrent()
+        assertEquals(8, connection.total)
+        connection.events.emit(AssistantSettingsChangedEvent("assistant"))
+        runCurrent()
+        connection.nextRead().complete(assistantJson(9))
+        runCurrent()
+        assertEquals(9, connection.total)
+        advanceTimeBy(300)
+        connection.nextRead().complete(assistantJson(8))
+        runCurrent()
+        assertEquals(8, connection.total)
+    }
+
+    private fun treeWithMissingChat() = buildJsonObject {
+        put("directions", buildJsonArray { add(buildJsonObject { put("id", "new-chat") }) })
+    }
+
+    @Test fun earlyMissingDirectionSharesTheSuccessfulReconnectRead() = runTest {
+        val connection = connected()
+        connection.directions = treeWithMissingChat()
+        connection.events.emit(Hello(hubId = "hub-a"))
+        runCurrent()
+        assertEquals(listOf("new-chat"), connection.repo.assistant.value.leaders)
+        assertEquals(0, connection.pendingReads)
+        advanceTimeBy(300)
+        connection.nextRead().complete(assistantJson(6, "new-chat"))
+        runCurrent()
+        assertEquals(listOf("new-chat"), connection.chats)
+        assertEquals(0, connection.pendingReads)
+    }
+
+    @Test fun lateMissingDirectionRecoversAfterTheReconnectReadFails() = runTest {
+        val connection = connected()
+        val tree = CompletableDeferred<Unit>()
+        connection.directionsGate = tree
+        connection.directions = treeWithMissingChat()
+        connection.events.emit(Hello(hubId = "hub-a"))
+        advanceTimeBy(260)
+        connection.nextRead().completeExceptionally(IllegalStateException("offline"))
+        advanceTimeBy(40)
+        assertEquals(0, connection.pendingReads)
+        tree.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("new-chat"), connection.repo.assistant.value.leaders)
+        assertEquals(1, connection.pendingReads)
+        connection.nextRead().complete(assistantJson(6, "new-chat"))
+        runCurrent()
+        assertEquals(listOf("new-chat"), connection.chats)
+        assertEquals(6, connection.total)
+        assertEquals(0, connection.pendingReads)
     }
 
     @Test fun creationDuringColdStartCannotRestoreAPreHelloConfigTotal() = runTest {
