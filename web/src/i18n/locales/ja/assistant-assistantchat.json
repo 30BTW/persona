@@ -1,5 +1,5 @@
 {
-  "fresh_section_notice": "自動で {number} 番目の区切りに進みました",
+  "fresh_section_notice": "自動で {number} 番目のセッションを開始しました",
   "main_rotated": "前のメインチャットを自動でアーカイブしました。",
   "open_rotated_main": "前のチャットを開く",
   "details": "詳細",

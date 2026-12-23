@@ -1,5 +1,5 @@
 {
-  "fresh_section_notice": "Section {number} started automatically",
+  "fresh_section_notice": "Session {number} started automatically",
   "main_rotated": "Your previous main chat was automatically archived.",
   "open_rotated_main": "Open previous chat",
   "details": "Details",
@@ -19,8 +19,8 @@
   "segment_collapse": "Hide",
   "segment_collapse_earlier": "Hide earlier sessions",
   "segment_starting": "Starting a new session…",
-  "segment_continued": "Segment #{number} · Previous context carried over",
-  "segment_fresh": "Segment #{number} · Started fresh",
+  "segment_continued": "Session #{number} · Previous context carried over",
+  "segment_fresh": "Session #{number} · Started fresh",
   "segment_empty_continued_title": "Continuing with previous context",
   "segment_empty_fresh_title": "Starting completely fresh",
   "segment_empty_direction_body": "Earlier messages are folded above. Your direction notes, memory, skills and to-dos stay intact.",
