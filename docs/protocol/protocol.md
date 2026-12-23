@@ -4759,11 +4759,15 @@ Client → server:
 
 ### Live device preferences
 
-With Settings v2 generally available, `persona_settings` with `action: "list", scope: "device"` lists supported keys
+With Settings v2 generally available, `persona_settings` with `action: "list", scope: "device"` (plus an optional `query` filter) lists supported `device.*` and `device.labs.*` keys
 and live browser and desktop targets on hubs that advertise `device_prefs_v1`. A subsequent `get`, `set` or one-key `reset` names the
 selected `target` and `key`. `set` accepts one of the values listed for that key. `reset` takes the default read from
 the client. The owner's existing private phone card names the target and previews the change. After explicit approval,
 the client applies the change only if it still reads the value shown on the card.
+
+For owner CLI and Agent workflows, the hub also exposes full-credential owner-only routes `GET /api/v1/settings/device-prefs`
+(optional `?query=` filter, returning `{settings, targets}`) and `POST /api/v1/settings/device-prefs` (`{action: "get"|"set"|"reset", target, key, before?, value?}`,
+refusing protected safety keys such as `device.confirm_outward_actions` with HTTP 403 and returning `user_gesture_required` for gesture-only keys).
 
 The assistant uses `app.call` on `settings` with `settings.device_pref_targets` or `settings.device_pref`. The hub
 keeps a live address per registered socket and relays the typed frames from `schema/wire/device-prefs.schema.json`.
@@ -4772,7 +4776,8 @@ receipt only from that socket. Requests have no event sequence, and reconnect do
 target address. A confirmed read or write returns `ok` with the client's effective choice. `offline` means no
 dispatch, `user_gesture_required` means the owner needs to install the app or change notification permission on
 that device, and `conflict` means the previewed value changed. `unconfirmed` means the result could not be verified.
-Read back before retrying an unconfirmed write. Credentials, standing authorizations and paths are outside the device
+Read back before retrying an unconfirmed write. Older clients that do not recognize a newly added key return `invalid`
+without crashing (rolling-upgrade compatible). Credentials, standing authorizations and paths are outside the device
 allowlist.
 
 ### Event resume (`event_seq`, 2026-11-04)

@@ -3,49 +3,44 @@ package hub
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// persona_settings notifications.low_distraction: the push grading switch (push_grading.go), the one Settings › Notifications
-// shows on every client and GET / PUT /api/v1/push/ln-mode reads and writes. get answers what the route's GET answers;
-// set is a card on the phone and changes the switch only once the owner approves it, like every hub setting here.
-const pushGradingSelfSettingKey = "notifications.low_distraction"
+const pushGradingSelfSettingKey = httpauth.PushGradingKey
 
-func (h *Hub) pushGradingSelfSetting() selfSetting {
-	return selfSetting{key: pushGradingSelfSettingKey, title: i18n.T(h.userLang(), "hub-self_settings_lnmode.title"),
-		about: "low-distraction mode for every device of the owner (Settings › Notifications; the hub's push grading switch, " +
-			"GET /api/v1/push/ln-mode). On (the default): only what needs the owner rings " +
-			"(questions, plan and tool approvals, decisions only they can make, owner-subscribed or owner-requested reminders, " +
-			"and P0 alerts); routine progress/work updates (including unrequested main-conversation notify_user), task results, " +
-			"\"Please verify\" asks, and failures wait in the notification list / briefing / Held pushes, and finished Agent " +
-			"turns are silent. Off: only the decision-rights gate runs for notify_user/phone_notify while other pushes deliver " +
-			"without grading. Ask the owner before proposing a change; never toggle it just to quiet one task",
-		value: "true or false",
-		get:   func(context.Context) (string, error) { return fmt.Sprint(h.push.pushGradingOn()), nil },
-		set:   h.setPushGradingSelf}
+func (h *Hub) makeSelfSetting(key, title, about, value string, get func(context.Context) (string, error), fn func(context.Context, json.RawMessage) (string, func(context.Context) (string, error), error)) selfSetting {
+	return selfSetting{key: key, title: title, about: about, value: value, get: get, set: func(ctx context.Context, raw json.RawMessage) (*selfChange, error) {
+		summary, apply, err := fn(ctx, raw)
+		if err != nil {
+			return nil, err
+		}
+		sc := &selfChange{summary: summary}
+		if apply != nil {
+			sc.apply = func(ctx context.Context, _ map[string]string) (string, error) { return apply(ctx) }
+		}
+		return sc, nil
+	}}
 }
 
-func (h *Hub) setPushGradingSelf(_ context.Context, v json.RawMessage) (*selfChange, error) {
-	var on bool
-	if err := json.Unmarshal(v, &on); err != nil {
-		return nil, errors.New("value must be true or false")
+func (h *Hub) pushGradingSelfSetting() selfSetting {
+	t, a, v := httpauth.PushGradingMeta(h.userLang())
+	return h.makeSelfSetting(pushGradingSelfSettingKey, t, a, v, func(context.Context) (string, error) { return fmt.Sprint(h.push.pushGradingOn()), nil }, httpauth.PushGradingSet(h.userLang, h.push.pushGradingOn, h.setPushGrading))
+}
+
+func (h *Hub) accountLanguageSelfSetting() selfSetting {
+	t, a, v := httpauth.AccountLanguageMeta(h.userLang())
+	rd := func(ctx context.Context) (i18n.Lang, error) { st, err := h.accountLanguage(ctx); return st.Locale, err }
+	wr := func(ctx context.Context, l i18n.Lang) (bool, error) {
+		_, c, err := h.setAccountLanguage(ctx, l)
+		return c, err
 	}
-	l := h.userLang()
-	before := h.push.pushGradingOn()
-	if on == before {
-		return &selfChange{summary: fmt.Sprintf("%s is already %v: nothing changed.", pushGradingSelfSettingKey, on)}, nil
-	}
-	word := map[bool]string{true: "hub-self_settings_lnmode.on", false: "hub-self_settings_lnmode.off"}
-	what := map[bool]string{true: "hub-self_settings_lnmode.when_on", false: "hub-self_settings_lnmode.when_off"}
-	return &selfChange{summary: i18n.T(l, "hub-self_settings_lnmode.change",
-		i18n.Args{"before": i18n.T(l, word[before]), "after": i18n.T(l, word[on]), "what": i18n.T(l, what[on])}),
-		apply: func(ctx context.Context, _ map[string]string) (string, error) {
-			if err := h.setPushGrading(ctx, on); err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("%s is %v for every device from now on (Settings › Notifications shows it).", pushGradingSelfSettingKey, on), nil
-		}}, nil
+	return h.makeSelfSetting("account.language", t, a, v, httpauth.AccountLanguageGet(rd), httpauth.AccountLanguageSet(h.userLang, rd, wr, h.assistantUpdated))
+}
+
+func (h *Hub) manualReadSelfSetting() selfSetting {
+	t, a, v := httpauth.ManualReadMeta(h.userLang())
+	return h.makeSelfSetting("sessions.manual_read", t, a, v, httpauth.ManualReadGet(h.manualRead), httpauth.ManualReadSet(h.userLang, h.manualRead, h.saveManualRead))
 }

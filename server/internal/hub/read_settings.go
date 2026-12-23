@@ -53,6 +53,14 @@ func (h *Hub) getReadSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, proto.ReadSettingsResponse{Manual: manual, CanWrite: principalOf(r.Context()).Role == roleFull})
 }
 
+func (h *Hub) saveManualRead(ctx context.Context, manual bool) error {
+	if err := h.store.PutSetting(ctx, readSettingsKey, readSettings{Manual: manual}); err != nil {
+		return err
+	}
+	h.broadcast(proto.NewReadSettingsEvent(manual))
+	return nil
+}
+
 func (h *Hub) putReadSettings(w http.ResponseWriter, r *http.Request) {
 	if principalOf(r.Context()).Role != roleFull {
 		writeErr(w, http.StatusForbidden, errors.New("a device that may only answer cannot change how items are marked read"))
@@ -69,11 +77,10 @@ func (h *Hub) putReadSettings(w http.ResponseWriter, r *http.Request) {
 		writeBodyErr(w, err, errors.New("manual is required"))
 		return
 	}
-	if err := h.store.PutSetting(r.Context(), readSettingsKey, readSettings{Manual: *body.Manual}); err != nil {
+	if err := h.saveManualRead(r.Context(), *body.Manual); err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	h.broadcast(proto.NewReadSettingsEvent(*body.Manual))
 	writeJSON(w, proto.ReadSettingsResponse{Manual: *body.Manual, CanWrite: true})
 }
 

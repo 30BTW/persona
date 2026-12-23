@@ -23,10 +23,15 @@ import (
 
 const fontSettingsPath = "/api/v1/settings/web-fonts"
 
-// Settings dispatches shared font and assistant settings.
+// Settings dispatches shared font, device-local, and assistant/hub settings.
 func Settings(ctx context.Context, args []string, out io.Writer) error {
-	if len(args) > 0 && args[0] == "fonts" {
-		return fonts(ctx, args[1:], out)
+	if len(args) > 0 {
+		switch args[0] {
+		case "fonts":
+			return fonts(ctx, args[1:], out)
+		case "device":
+			return deviceSettings(ctx, args[1:], out)
+		}
 	}
 	return assistantSettings(ctx, args, out)
 }

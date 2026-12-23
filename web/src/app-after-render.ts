@@ -6,7 +6,25 @@ import { DEVICE_PREFS_FEATURE, devicePrefReceiver } from "./lib/settings/device-
 import type { DevicePrefReady } from "./lib/settings/device-prefs-wire";
 import { appSocketReady, getState, onAppSocket, onHubEvent, send } from "./lib/store";
 import { toast } from "./ui/atoms";
-import { setTextSize, textSize } from "./ui/look";
+import {
+  accentChoice,
+  CHAT_COMPOSER_WIDTH_KEY,
+  CHAT_WIDTH_KEY,
+  chatWidths,
+  replyHighlight,
+  saveLook,
+  setAccentChoice,
+  setReplyHighlight,
+  setSurfaceStyle,
+  setTextSize,
+  setTrayHeight,
+  setUiPreset,
+  surfaceStyle,
+  textSize,
+  trayHeight,
+  uiPreset,
+} from "./ui/look";
+import { setTone, tone } from "./ui/tone";
 import { setTheme, themePreference } from "./views/theme";
 import { startWhatsNew } from "./views/settings/open-whats-new";
 
@@ -34,6 +52,18 @@ startWhatsNew();
 const receiveDevicePref = devicePrefReceiver({
   theme: { read: themePreference, write: setTheme },
   textSize: { read: textSize, write: setTextSize },
+  accent: { read: accentChoice, write: setAccentChoice },
+  replyHighlight: { read: replyHighlight, write: setReplyHighlight },
+  surfaceStyle: { read: surfaceStyle, write: setSurfaceStyle },
+  uiPreset: { read: uiPreset, write: setUiPreset },
+  lightTone: { read: () => tone("light"), write: (value) => setTone("light", value) },
+  darkTone: { read: () => tone("dark"), write: (value) => setTone("dark", value) },
+  chatWidth: { read: () => chatWidths()[0], write: (value) => saveLook(CHAT_WIDTH_KEY, value === "comfort" ? null : value) },
+  chatComposerWidth: { read: () => chatWidths()[1], write: (value) => saveLook(CHAT_COMPOSER_WIDTH_KEY, value === "match" ? null : value) },
+  trayHeight: {
+    read: () => `pct${trayHeight()}`,
+    write: (value) => setTrayHeight(value.slice(3) as "50" | "60" | "70" | "80" | "90"),
+  },
   followLanguage: () => location.reload(),
 }, (receipt) => send({ ...receipt }));
 

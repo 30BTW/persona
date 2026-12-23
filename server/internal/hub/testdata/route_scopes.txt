@@ -713,6 +713,7 @@ agents.read          GET /api/v1/sessions/{mid}/{sid}/swarm
 -                    GET /api/v1/settings/account-language
 -                    GET /api/v1/settings/collab
 -                    GET /api/v1/settings/collab/lark
+-                    GET /api/v1/settings/device-prefs
 -                    GET /api/v1/settings/fleet-autonomy
 -                    GET /api/v1/settings/inbox-twin
 -                    GET /api/v1/settings/spending-cap
@@ -1322,6 +1323,7 @@ agents.control       POST /api/v1/sessions/{mid}/{sid}/seen
 -                    POST /api/v1/sessions/{mid}/{sid}/unarchive
 -                    POST /api/v1/sessions/{mid}/{sid}/unread-delivery
 agents.control       POST /api/v1/sessions/{mid}/{sid}/unread-promote
+-                    POST /api/v1/settings/device-prefs
 -                    POST /api/v1/settings/spending-cap/reset
 -                    POST /api/v1/skills/import
 -                    POST /api/v1/subscriptions

@@ -38,5 +38,9 @@
   "servers_feishu": "飞书邮箱的服务器",
   "auto": "自动",
   "add_mail": "添加邮箱 {email}（{servers}），填上密码后先连一遍再保存",
-  "remove_mail": "删除邮箱 {email}（Persona 不再收它的邮件，邮箱里的邮件不受影响）"
+  "remove_mail": "删除邮箱 {email}（Persona 不再收它的邮件，邮箱里的邮件不受影响）",
+  "title_account_language": "账号语言",
+  "change_account_language": "更改账号语言（用于助手回复和服务端通知）：{before} → {after}",
+  "title_manual_read": "手动标记已读",
+  "change_manual_read": "会话手动标记已读：{before} → {after}"
 }

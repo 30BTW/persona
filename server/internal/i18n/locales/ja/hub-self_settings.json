@@ -38,5 +38,9 @@
   "servers_feishu": "Larkメールのサーバー",
   "auto": "自動",
   "add_mail": "メールアカウント{email}を追加（{servers}）。パスワードを入力すると、保存前に一度接続を確認します",
-  "remove_mail": "メールアカウント{email}を削除（Personaはこのアカウントのメールを受信しなくなります。メールボックス内のメールには影響しません）"
+  "remove_mail": "メールアカウント{email}を削除（Personaはこのアカウントのメールを受信しなくなります。メールボックス内のメールには影響しません）",
+  "title_account_language": "アカウント言語",
+  "change_account_language": "アカウント言語を変更（アシスタントおよびサーバー通知に適用）：{before} → {after}",
+  "title_manual_read": "手動で既読にする",
+  "change_manual_read": "セッションの手動既読：{before} → {after}"
 }

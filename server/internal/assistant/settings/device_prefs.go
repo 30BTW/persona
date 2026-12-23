@@ -19,28 +19,10 @@ import (
 
 type devicePrefInput struct {
 	Scope  string                        `json:"scope"`
+	Query  string                        `json:"query"`
 	Key    devicewire.DevicePrefKey      `json:"key"`
 	Target devicewire.DevicePrefTargetID `json:"target"`
 	Value  json.RawMessage               `json:"value"`
-}
-
-type devicePrefOption struct {
-	Key     devicewire.DevicePrefKey     `json:"key"`
-	Values  []devicewire.DevicePrefValue `json:"values,omitempty"`
-	Gesture bool                         `json:"user_gesture_required,omitempty"`
-}
-
-var devicePrefOptions = []devicePrefOption{
-	{Key: devicewire.DevicePrefKeyDeviceTheme, Values: []devicewire.DevicePrefValue{
-		devicewire.DevicePrefValueSystem, devicewire.DevicePrefValueLight, devicewire.DevicePrefValueDark}},
-	{Key: devicewire.DevicePrefKeyDeviceLanguage, Values: []devicewire.DevicePrefValue{
-		devicewire.DevicePrefValueSystem, devicewire.DevicePrefValueEn, devicewire.DevicePrefValueZhHans, devicewire.DevicePrefValueJa}},
-	{Key: devicewire.DevicePrefKeyDeviceTextSize, Values: []devicewire.DevicePrefValue{
-		devicewire.DevicePrefValueSmall, devicewire.DevicePrefValueStandard, devicewire.DevicePrefValueLarge}},
-	{Key: devicewire.DevicePrefKeyDeviceSettingsScrollMode, Values: []devicewire.DevicePrefValue{
-		devicewire.DevicePrefValueOn, devicewire.DevicePrefValueOff}},
-	{Key: devicewire.DevicePrefKeyDevicePwaInstall, Gesture: true},
-	{Key: devicewire.DevicePrefKeyDeviceNotificationPermission, Gesture: true},
 }
 
 func devicePrefsTool(ctx context.Context, h toolHost, call assistantwire.ToolCall, action string) (proto.ToolResult, bool) {
@@ -56,7 +38,7 @@ func devicePrefsTool(ctx context.Context, h toolHost, call assistantwire.ToolCal
 		return out(devicewire.DevicePrefStatusInvalid), true
 	}
 	if (action == "" || action == "list") && in.Key == "" && in.Target == "" && len(in.Value) == 0 {
-		return listDevicePrefs(ctx, h), true
+		return listDevicePrefs(ctx, h, in.Query), true
 	}
 	return devicePrefToolResult(runDevicePref(ctx, h, call, in, action)), true
 }
@@ -66,7 +48,7 @@ func devicePrefToolResult(res devicewire.DevicePrefResult) proto.ToolResult {
 	return proto.TextResult(string(raw), res.Status != devicewire.DevicePrefStatusOk)
 }
 
-func listDevicePrefs(ctx context.Context, h toolHost) proto.ToolResult {
+func listDevicePrefs(ctx context.Context, h toolHost, query string) proto.ToolResult {
 	ctx, cancel := context.WithTimeout(ctx, listOwnerTimeout)
 	defer cancel()
 	var clients assistantwire.DevicePrefTargets
@@ -74,9 +56,9 @@ func listDevicePrefs(ctx context.Context, h toolHost) proto.ToolResult {
 		return devicePrefToolResult(devicewire.DevicePrefResult{Status: devicewire.DevicePrefStatusUnconfirmed})
 	}
 	raw, _ := json.Marshal(struct {
-		Settings []devicePrefOption               `json:"settings"`
+		Settings []devicewire.DevicePrefOption    `json:"settings"`
 		Targets  []assistantwire.DevicePrefTarget `json:"targets"`
-	}{Settings: devicePrefOptions, Targets: clients.Targets})
+	}{Settings: devicewire.FilterDevicePrefOptions(query), Targets: clients.Targets})
 	return proto.TextResult(string(raw), false)
 }
 
@@ -84,14 +66,13 @@ func runDevicePref(ctx context.Context, h toolHost, call assistantwire.ToolCall,
 	fail := func(status devicewire.DevicePrefStatus) devicewire.DevicePrefResult {
 		return devicewire.DevicePrefResult{Status: status}
 	}
-	index := slices.IndexFunc(devicePrefOptions, func(p devicePrefOption) bool { return p.Key == in.Key })
-	if index < 0 || len(in.Target) != 24 {
+	option, ok := devicewire.LookupDevicePrefOption(in.Key)
+	if !ok || len(in.Target) != 24 {
 		return fail(devicewire.DevicePrefStatusInvalid)
 	}
 	if _, err := hex.DecodeString(string(in.Target)); err != nil {
 		return fail(devicewire.DevicePrefStatusInvalid)
 	}
-	option := devicePrefOptions[index]
 	var desired devicewire.DevicePrefValue
 	switch action {
 	case "get", "reset":
@@ -118,7 +99,7 @@ func runDevicePref(ctx context.Context, h toolHost, call assistantwire.ToolCall,
 		return before.DevicePrefResult
 	}
 	card := devicePrefCard(h.Lang(ctx), call, in.Key, action, before, desired)
-	if !option.Gesture && InternalFleetDevicePrefAllowed(in.Key) && h.Hello(ctx).Assistant.InternalFleetAutonomy {
+	if !option.Gesture && !option.Protected && InternalFleetDevicePrefAllowed(in.Key) && h.Hello(ctx).Assistant.InternalFleetAutonomy {
 		if fa, ok := h.(devicePrefFleetAutonomy); ok {
 			var res assistantwire.DevicePrefReply
 			handled, err := fa.FleetAutonomyDevicePref(ctx, call, card, string(in.Key), action, before.Value, desired, in.Target, func(saveCtx context.Context) error {
@@ -152,7 +133,7 @@ func runDevicePref(ctx context.Context, h toolHost, call assistantwire.ToolCall,
 	return callDevicePref(approvalCtx, h, req, option).DevicePrefResult
 }
 
-func callDevicePref(ctx context.Context, h toolHost, req assistantwire.DevicePrefCall, option devicePrefOption) assistantwire.DevicePrefReply {
+func callDevicePref(ctx context.Context, h toolHost, req assistantwire.DevicePrefCall, option devicewire.DevicePrefOption) assistantwire.DevicePrefReply {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var reply assistantwire.DevicePrefReply
@@ -168,10 +149,10 @@ func callDevicePref(ctx context.Context, h toolHost, req assistantwire.DevicePre
 				return reply
 			}
 		case devicewire.DevicePrefStatusUserGestureRequired:
-			if option.Gesture {
+			if option.Gesture || option.Key == devicewire.DevicePrefKeyDeviceSystemNotify {
 				return assistantwire.DevicePrefReply{DevicePrefResult: devicewire.DevicePrefResult{Status: reply.Status}}
 			}
-		case devicewire.DevicePrefStatusOffline, devicewire.DevicePrefStatusConflict:
+		case devicewire.DevicePrefStatusOffline, devicewire.DevicePrefStatusConflict, devicewire.DevicePrefStatusInvalid:
 			return assistantwire.DevicePrefReply{DevicePrefResult: devicewire.DevicePrefResult{Status: reply.Status}}
 		}
 	}

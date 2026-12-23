@@ -159,6 +159,7 @@ func (h *Hub) registerAPIRoutes(api *http.ServeMux) {
 	push.RegisterWebPushRoutes(api, h.webPushDeps())
 	register(h.live.routes, h.metricsRoutesRelayed, h.lockTestRoutes)
 	register(h.assistantRoutes, h.readSettingsRoutes, h.pinRoutes, h.notifyRoutes, h.pushGradingRoutes, h.accountLanguageRoutes, h.fleetAutonomyRoutes)
+	httpauth.RegisterDevicePrefRoutes(api, devicePrefsHubHost{h})
 	personas.RegisterRoutes(api, h.personaDeps())
 	register(h.lookRoutes)
 	lookupload.RegisterRoutes(api, h.lookUploadDeps())

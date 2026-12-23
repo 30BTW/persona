@@ -38,5 +38,9 @@
   "servers_feishu": "Lark Mail’s servers",
   "auto": "auto",
   "add_mail": "Add mail account {email} ({servers}). After you enter the password it connects once before saving",
-  "remove_mail": "Remove mail account {email} (Persona stops receiving its mail; the mail in the mailbox isn’t affected)"
+  "remove_mail": "Remove mail account {email} (Persona stops receiving its mail; the mail in the mailbox isn’t affected)",
+  "title_account_language": "Account language",
+  "change_account_language": "Change account language for Persona assistant and server notices: {before} → {after}",
+  "title_manual_read": "Manual mark-as-read",
+  "change_manual_read": "Manual mark-as-read across sessions: {before} → {after}"
 }

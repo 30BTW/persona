@@ -34,8 +34,9 @@ func assistantSettings(ctx context.Context, args []string, out io.Writer) (resul
        personad settings get <key>
        personad settings set <key> <value> [--apply]
        personad settings enable|disable|unset <key> [--apply]
+       personad settings device ls|get|set|reset -h
        personad settings fonts -h
-Assistant commands accept --json and default to the local hub. Use --hub URL --token-file PATH for another hub.
+Assistant and Hub commands accept --json and default to the local hub. Use --hub URL --token-file PATH for another hub.
 Changes are previews unless you pass --apply. Protected settings are read-only (exit 3).`)
 	bad := clitext.UsageError(usage)
 	if len(args) == 0 {
@@ -128,6 +129,15 @@ Changes are previews unless you pass --apply. Protected settings are read-only (
 	client, err := settingsClient(*hub, *file)
 	if err != nil {
 		return err
+	}
+	if op != "ls" && op != "labs" {
+		rawArg := ""
+		if op == "set" && len(pos) > 1 {
+			rawArg = pos[1]
+		}
+		if handled, err := hubSettingCommand(ctx, client, op, key, rawArg, apply, *machine, out); handled {
+			return err
+		}
 	}
 	data, err := readSettings(ctx, client)
 	if err != nil {

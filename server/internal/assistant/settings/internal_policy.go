@@ -22,17 +22,21 @@ func IsOrphanTaskModelKey(key string) bool {
 	return ok && strings.TrimSpace(rest) != ""
 }
 
-// InternalFleetDevicePrefAllowed reports whether key is a non-gesture client display preference eligible for
-// audited cardless updates under assistant.internal_fleet_autonomy.
+// InternalFleetDevicePrefAllowed reports whether key is a non-gesture, non-safety-critical client display or lab
+// preference eligible for audited cardless updates under assistant.internal_fleet_autonomy.
+// Safety confirmation switches (device.confirm_outward_actions), browser permission switches (device.system_notify),
+// and gesture-only entries always require explicit owner confirmation.
 func InternalFleetDevicePrefAllowed(key devicewire.DevicePrefKey) bool {
-	switch key {
-	case devicewire.DevicePrefKeyDeviceTheme,
-		devicewire.DevicePrefKeyDeviceLanguage,
-		devicewire.DevicePrefKeyDeviceTextSize,
-		devicewire.DevicePrefKeyDeviceSettingsScrollMode:
-		return true
-	default:
+	opt, ok := devicewire.LookupDevicePrefOption(key)
+	if !ok || opt.Gesture || opt.Protected {
 		return false
+	}
+	switch key {
+	case devicewire.DevicePrefKeyDeviceConfirmOutwardActions,
+		devicewire.DevicePrefKeyDeviceSystemNotify:
+		return false
+	default:
+		return true
 	}
 }
 

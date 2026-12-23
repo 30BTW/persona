@@ -13,7 +13,14 @@ const MORE_KEY = "persona.sidebar-recent.more";
 const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => {
   listeners.add(l);
-  return () => void listeners.delete(l);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === COUNT_KEY || event.key === MORE_KEY) l();
+  };
+  if (typeof window !== "undefined") window.addEventListener("storage", onStorage);
+  return () => {
+    listeners.delete(l);
+    if (typeof window !== "undefined") window.removeEventListener("storage", onStorage);
+  };
 };
 
 function read(key: string): number {

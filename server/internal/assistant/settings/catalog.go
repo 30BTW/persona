@@ -1277,6 +1277,96 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"other conversations are unchanged. Applies from the next dispatched task; off is the one-step rollback.",
 			Value: "true or false (default false; requires assistant.memory_applicability)",
 		},
+		FeatureChannelKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_feature_channel"),
+			About: "Feature update channel for this assistant: stable (default), beta, or dev. Switching to beta or dev may enable trial features and requires owner confirmation.",
+			Value: `"stable", "beta", or "dev"`,
+		},
+		TimezoneKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_timezone"),
+			About: "IANA time zone name used for routines and time display (for example Asia/Shanghai or UTC). Empty string restores automatic device sync.",
+			Value: "IANA time zone string or empty string",
+		},
+		NextSuggestionsKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_next_suggestions"),
+			About: "Show AI-generated next-step reply suggestions at the end of assistant turns (default false).",
+			Value: "true or false",
+		},
+		WorkGuideKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_work_guide"),
+			About: "Enable the on-demand work guide and helper tools (default true).",
+			Value: "true or false",
+		},
+		RestartAutoResumeKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_restart_auto_resume"),
+			About: "Automatically resume supervised sessions interrupted by a manager or node restart (default false).",
+			Value: "true or false",
+		},
+		IdleCloseHoursKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_idle_close_hours"),
+			About: "Hours an idle Persona-started Agent waits before closing automatically (0 turns idle close off, default 24).",
+			Value: "integer 0 to 720",
+		},
+		ArchiveClosedDaysKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_archive_closed_days"),
+			About: "Days a closed session waits before automatic archiving (0 turns auto-archive off, default 7).",
+			Value: "integer 0 to 365",
+		},
+		StaleTodoUnstartedAfterMinutesKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_stale_todo_unstarted_after_minutes"),
+			About: "Minutes an unstarted to-do without a due date waits before the early stalled reminder (default 360).",
+			Value: "integer 15 to 10080",
+		},
+		ApprovalInlinePreviewKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_approval_inline_preview"),
+			About: "Show an inline content preview inside permission approval cards (default true).",
+			Value: "true or false",
+		},
+		ApprovalInlinePreviewMaxCharsKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_approval_inline_preview_max_chars"),
+			About: "Maximum characters shown in an approval card inline preview.",
+			Value: "integer 80 to 4000",
+		},
+		AgentAutoNamingKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_agent_auto_naming"),
+			About: "Automatically replace placeholder Agent session names with descriptive titles while keeping manual titles untouched (default true).",
+			Value: "true or false",
+		},
+		InboxTriageEnabledKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_inbox_triage_enabled"),
+			About: "Enable automatic Inbox AI sorting, judging, and recheck passes (default true).",
+			Value: "true or false",
+		},
+		InboxTranslateEnabledKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_inbox_translate_enabled"),
+			About: "Enable automatic Inbox translation passes; manual translation is unaffected (default true).",
+			Value: "true or false",
+		},
+		SchedulesPausedKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_schedules_paused"),
+			About: "Pause automatic due scheduled-task dispatches while keeping saved schedules intact (default false).",
+			Value: "true or false",
+		},
+		SupervisionDigestEnabledKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_supervision_digest_enabled"),
+			About: "Enable the unified routine supervision digest (default false).",
+			Value: "true or false",
+		},
+		SupervisionDirectionDenoiseKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_supervision_direction_denoise"),
+			About: "Fold duplicate routine notices across parallel tasks in one direction (default false).",
+			Value: "true or false",
+		},
+		SpendingCapSettingToolKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_spending_cap"),
+			About: "Global daily and monthly API spending limits and actions (Settings › Usage / Spending cap). Money-impacting hard red line: every change requires explicit owner confirmation.",
+			Value: "JSON SpendingCapPolicy object",
+		},
+		WorkflowBudgetSettingToolKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_workflow_budget"),
+			About: "Per-workflow turn, wall-clock, and cost budget limits (Settings › Automation / Workflow budget). Money/runaway hard red line: every change requires explicit owner confirmation.",
+			Value: "JSON WorkflowBudgetPolicy object",
+		},
 	}
 })
 

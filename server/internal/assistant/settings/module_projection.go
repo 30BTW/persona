@@ -46,8 +46,15 @@ type moduleSwitchHost interface {
 }
 
 func ManagerKey(key string) string {
-	if key == "assistant.modules" {
+	switch key {
+	case "assistant.modules":
 		return db.ModulesSettingKey
+	case "labs.sidebar_derived_nav":
+		return "assistant.sidebar_derived_nav"
+	case "labs.memory_dreaming":
+		return "assistant.memory_dreaming"
+	case "labs.sota_tool_surface":
+		return ToolSurfaceKey
 	}
 	return key
 }

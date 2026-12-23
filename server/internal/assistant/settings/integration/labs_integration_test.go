@@ -81,7 +81,8 @@ func TestLabsToolCatalogAndReversibleRestore(t *testing.T) {
 	list := callSettingsTool(ctx, s, "conv1", map[string]string{"action": "list", "category": "labs"})
 	catalog := labResultText(list)
 	all := append(settings.UILabIDs(), "timeline_highlights", "agents_highlights", "visual_answers_density",
-		"intelligent_ui_v1", "visual_answers_lane2b", "workspace_checkpoint_rewind")
+		"intelligent_ui_v1", "visual_answers_lane2b", "workspace_checkpoint_rewind",
+		"collaboration_roles", "worktree_build_cache", "readable_work_rows", "covered_by_task", "health_strength_atlas")
 	if list.IsError || strings.Count(catalog, "- labs.") != len(all) ||
 		strings.Contains(catalog, "terminal_renderer") || strings.Contains(catalog, settings.AutoApproveReversibleSettingsKey) {
 		t.Fatalf("Labs catalog: %s", catalog)
@@ -95,7 +96,7 @@ func TestLabsToolCatalogAndReversibleRestore(t *testing.T) {
 		switch id {
 		case "visual_answers_density":
 			value, before, effective = `"compact"`, `""`, `"auto"`
-		case "visual_answers_lane2b", "workspace_checkpoint_rewind", "health_main_chat":
+		case "visual_answers_lane2b", "workspace_checkpoint_rewind", "health_main_chat", "collaboration_roles", "worktree_build_cache":
 			tier, reversible = 2, false
 		case "sidebar_derived_click_popover":
 			// Unset keeps the historical click-to-popover behavior, so the effective default is on.

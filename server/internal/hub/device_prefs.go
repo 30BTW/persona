@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -10,6 +11,17 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 )
+
+type devicePrefsHubHost struct{ h *Hub }
+
+func (d devicePrefsHubHost) IsFull(r *http.Request) bool {
+	return principalOf(r.Context()).Role == roleFull
+}
+func (d devicePrefsHubHost) Targets() assistantwire.DevicePrefTargets { return d.h.devicePrefTargets() }
+func (d devicePrefsHubHost) Relay(c context.Context, r json.RawMessage) (assistantwire.DevicePrefReply, error) {
+	return d.h.relayDevicePref(c, r)
+}
+func (d devicePrefsHubHost) Logf(f string, a ...any) { d.h.logf(f, a...) }
 
 const featureDevicePrefs = "device_prefs_v1"
 

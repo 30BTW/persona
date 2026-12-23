@@ -106,7 +106,23 @@ Use `personad settings fonts -h` for available presets. Only `custom` takes a fa
 In the default Assistant, use `persona_settings` with `action: "list", query: "web.fonts"`, then `get` on
 `web.fonts.sans` or `web.fonts.mono`. For example, `{"action":"set","key":"web.fonts.sans","value":{"preset":"jetbrains"}}`
 asks the owner to approve the shared change. The card expires if the choice has changed. Read it again before proposing another change.
-Use `scope: "device"` for per-device theme, language and text size. No device token is needed in an assistant conversation.
+Use `scope: "device"` for per-device preferences and browser-local Labs. No device token is needed in an assistant conversation.
+
+## Device-local preferences and Hub settings
+
+An owner or coding Agent with a full credential can also list connected browser/desktop targets and preview, apply, or reset
+device-local preferences (including browser-local Labs such as `device.labs.staged_new_agent`) and Hub settings (`account.language`,
+`sessions.manual_read`). All writes preview by default unless `--apply` is passed, verify the applied value via read-back, and
+refuse protected safety settings (`device.confirm_outward_actions`, red-line manager switches) and gesture-only browser controls:
+
+```sh
+personad settings device ls [query] [--json]
+personad settings device get device.labs.staged_new_agent --target <target-id> [--json]
+personad settings device set device.labs.staged_new_agent on --target <target-id> [--apply] [--json]
+personad settings device reset device.theme --target <target-id> [--apply] [--json]
+personad settings get account.language
+personad settings set account.language zh-Hans [--apply]
+```
 
 ## Commands and exit codes
 

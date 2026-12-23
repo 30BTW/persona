@@ -29,7 +29,14 @@ const listeners = new Set<() => void>();
 
 export function subscribeAppearance(l: () => void): () => void {
   listeners.add(l);
-  return () => void listeners.delete(l);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === APPEARANCE_KEY) l();
+  };
+  if (typeof window !== "undefined") window.addEventListener("storage", onStorage);
+  return () => {
+    listeners.delete(l);
+    if (typeof window !== "undefined") window.removeEventListener("storage", onStorage);
+  };
 }
 
 export function setTerminalAppearance(a: TerminalAppearance) {
