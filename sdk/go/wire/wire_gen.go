@@ -1823,15 +1823,66 @@ type EventsItem struct {
 }
 
 // ShortcutItem: an action of the extension the system runs (docs "System placements"): Shortcuts and Siri on iPhone,
-// Mac and Apple Watch. The hub asks the extension shortcut.run with the values.
+// Mac and Apple Watch. The hub asks the extension shortcut.run with the values. `quick` opts this action into the
+// scoped quick-action contract: calls must carry the typed `quick` request and an owner approval bound to this
+// declaration; the legacy string `values` form is then refused.
 type ShortcutItem struct {
 	ID          string          `json:"id"`
 	Title       string          `json:"title"`
 	Description string          `json:"description,omitempty"`
 	Params      []ShortcutParam `json:"params,omitempty"`
 	// A whole page of the same extension (nav_page or extension_page) the app opens to show more of the result.
-	UI string `json:"ui,omitempty"`
+	UI    string           `json:"ui,omitempty"`
+	Quick *QuickActionSpec `json:"quick,omitempty"`
 }
+
+// QuickActionSpec: the narrow declaration of one quick action. `audience=answer` allows approved answer devices and
+// full devices; `full` allows full devices only. `sources` lists the entry surfaces that may run it. `min`/`max`
+// bound an integer input and `max_text_bytes` bounds UTF-8 text; the extension still applies its own business
+// validation. `requires_occurrence` demands a live, single-choice notification occurrence for notification-source
+// calls.
+type QuickActionSpec struct {
+	InputKind string   `json:"input_kind"`
+	Audience  string   `json:"audience"`
+	Sources   []string `json:"sources"`
+	// integer input only; inclusive.
+	Min *int `json:"min,omitempty"`
+	// integer input only; inclusive.
+	Max *int `json:"max,omitempty"`
+	// text input only; maximum UTF-8 bytes.
+	MaxTextBytes       int  `json:"max_text_bytes,omitempty"`
+	RequiresOccurrence bool `json:"requires_occurrence,omitempty"`
+}
+
+// Values of QuickInputKind.
+const (
+	QuickInputKindNone    = "none"
+	QuickInputKindOption  = "option"
+	QuickInputKindInteger = "integer"
+	QuickInputKindText    = "text"
+)
+
+// QuickInputKinds are the values of QuickInputKind, in order.
+var QuickInputKinds = []string{"none", "option", "integer", "text"}
+
+// Values of QuickAudience.
+const (
+	QuickAudienceFull   = "full"
+	QuickAudienceAnswer = "answer"
+)
+
+// QuickAudiences are the values of QuickAudience, in order.
+var QuickAudiences = []string{"full", "answer"}
+
+// Values of QuickSource.
+const (
+	QuickSourceWatch        = "watch"
+	QuickSourceShortcut     = "shortcut"
+	QuickSourceNotification = "notification"
+)
+
+// QuickSources are the values of QuickSource, in order.
+var QuickSources = []string{"watch", "shortcut", "notification"}
 
 // ShortcutParam: A value the shortcut asks for; it reaches the extension as a string (a toggle's "true" / "false").
 type ShortcutParam struct {
@@ -2310,10 +2361,11 @@ const (
 	HubCapabilityAppointmentCalls              = "appointment_calls"
 	HubCapabilityModelCacheSystem              = "model_cache_system"
 	HubCapabilityExtensionDrain                = "extension_drain"
+	HubCapabilityQuickActions                  = "quick_actions"
 )
 
 // HubCapabilities are the values of HubCapability, in order.
-var HubCapabilities = []string{"inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system", "extension_drain"}
+var HubCapabilities = []string{"inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system", "extension_drain", "quick_actions"}
 
 // InitializeParams: what the hub sends first. The extension is under extension; hubs before the rename (#1844) send
 // it as plugin, newer hubs send both.
@@ -2620,13 +2672,14 @@ type WidgetPush struct {
 
 // ShortcutPlace: an extension's action the system runs (GET …/extensions/-/shortcuts).
 type ShortcutPlace struct {
-	Extension     string          `json:"extension"`
-	ExtensionName string          `json:"extension_name,omitempty"`
-	ID            string          `json:"id"`
-	Title         string          `json:"title"`
-	Description   string          `json:"description,omitempty"`
-	Params        []ShortcutParam `json:"params,omitempty"`
-	UI            string          `json:"ui,omitempty"`
+	Extension     string           `json:"extension"`
+	ExtensionName string           `json:"extension_name,omitempty"`
+	ID            string           `json:"id"`
+	Title         string           `json:"title"`
+	Description   string           `json:"description,omitempty"`
+	Params        []ShortcutParam  `json:"params,omitempty"`
+	UI            string           `json:"ui,omitempty"`
+	Quick         *QuickActionSpec `json:"quick,omitempty"`
 }
 
 type ShortcutPlaces struct {
@@ -2634,9 +2687,11 @@ type ShortcutPlaces struct {
 }
 
 // ShortcutRequest: an app's POST …/extensions/{id}/-/shortcut/{sid}: the params' values (strings) and the context
-// (tz, locale, platform, ui_version).
+// (tz, locale, platform, ui_version). A shortcut declared `quick` must send `quick` instead of `values`; the manager
+// replaces any caller-supplied identity or source inside it with the authenticated truth.
 type ShortcutRequest struct {
 	Values  map[string]string `json:"values,omitempty"`
+	Quick   *QuickRequest     `json:"quick,omitempty"`
 	Context *UIContext        `json:"context,omitempty"`
 }
 
@@ -2644,6 +2699,7 @@ type ShortcutRequest struct {
 type ShortcutRunParams struct {
 	Contribution string            `json:"contribution"`
 	Values       map[string]string `json:"values"`
+	Quick        *QuickRequest     `json:"quick,omitempty"`
 	UIVersion    int               `json:"ui_version"`
 	TZ           string            `json:"tz,omitempty"`
 	Locale       string            `json:"locale,omitempty"`
@@ -2651,10 +2707,127 @@ type ShortcutRunParams struct {
 }
 
 // ShortcutResult: what shortcut.run answers (and the app gets): a sentence Siri says or shows, and a view held to the
-// large widget's subset (the result card).
+// large widget's subset (the result card). A quick action answers only `quick` (a bounded snapshot, ticket or
+// receipt), never a page or navigation.
 type ShortcutResult struct {
-	Text string `json:"text,omitempty"`
-	View *View  `json:"view,omitempty"`
+	Text  string       `json:"text,omitempty"`
+	View  *View        `json:"view,omitempty"`
+	Quick *QuickResult `json:"quick,omitempty"`
+}
+
+// QuickOperationID: A client-generated idempotency key for one intended operation; reused unchanged across retries
+// and lost responses.
+type QuickOperationID string
+
+// String returns the ID as it is on the wire.
+func (v QuickOperationID) String() string { return string(v) }
+
+// QuickRequest: one typed call to a quick action. `snapshot` reads bounded current metrics/options, `prepare`
+// validates the intended input and issues a short-lived ticket, `execute` commits it (with the ticket or a
+// notification occurrence), and `receipt` looks up the original outcome by operation id. Each mode allows only its
+// documented fields. `caller` is populated by the manager from authenticated context and is ignored from clients.
+type QuickRequest struct {
+	Mode          string           `json:"mode"`
+	OperationID   QuickOperationID `json:"operation_id,omitempty"`
+	Ticket        string           `json:"ticket,omitempty"`
+	OccurrenceRef string           `json:"occurrence_ref,omitempty"`
+	Input         *QuickInput      `json:"input,omitempty"`
+	Caller        *QuickCaller     `json:"caller,omitempty"`
+}
+
+// Values of QuickMode.
+const (
+	QuickModeSnapshot = "snapshot"
+	QuickModePrepare  = "prepare"
+	QuickModeExecute  = "execute"
+	QuickModeReceipt  = "receipt"
+)
+
+// QuickModes are the values of QuickMode, in order.
+var QuickModes = []string{"snapshot", "prepare", "execute", "receipt"}
+
+// QuickInput: exactly one value, matching the declaration's input_kind: option_id for `option`, integer for
+// `integer`, text for `text`; none sends no input.
+type QuickInput struct {
+	OptionID string `json:"option_id,omitempty"`
+	Integer  *int64 `json:"integer,omitempty"`
+	Text     string `json:"text,omitempty"`
+}
+
+// QuickCaller: authenticated execution truth filled by the manager and never accepted from a client: the device
+// identity, its role and the derived entry source. Extensions may use it for ownership and audit, never for choosing
+// a conversation, space or manager.
+type QuickCaller struct {
+	DeviceID string `json:"device_id"`
+	Role     string `json:"role"`
+	Source   string `json:"source"`
+	// Opaque current extension installation generation resolved by the manager; a reinstall changes it.
+	Installation string `json:"installation"`
+	// The authenticated hub/owner partition resolved by the manager.
+	Owner string `json:"owner"`
+}
+
+// QuickSnapshot: A bounded, machine-readable read: numeric metrics and selectable options only. The extension owns
+// their meaning, units, goals and default amounts; no records, notes, pages or navigation.
+type QuickSnapshot struct {
+	ObservedAt time.Time     `json:"observed_at"`
+	ValidUntil time.Time     `json:"valid_until"`
+	DayEnd     time.Time     `json:"day_end,omitzero"`
+	Timezone   string        `json:"timezone,omitempty"`
+	Metrics    []QuickMetric `json:"metrics"`
+	Options    []QuickOption `json:"options"`
+}
+
+type QuickMetric struct {
+	ID    string `json:"id"`
+	Value int64  `json:"value"`
+	Scale int    `json:"scale"`
+	Goal  *int64 `json:"goal,omitempty"`
+	Unit  string `json:"unit"`
+}
+
+type QuickOption struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// QuickTicket: A short-lived manager-issued execution permit bound to this device, action, operation id and prepared
+// input. It is not the business idempotency key.
+type QuickTicket struct {
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// QuickReceipt: the durable outcome of one operation. `received` means persistently accepted (for example a tell),
+// `committed` means the business change and receipt committed, `delivered` and `executed` require their own evidence.
+// A retry with the same operation and input returns the original receipt with duplicate=true; different input
+// conflicts.
+type QuickReceipt struct {
+	OperationID QuickOperationID `json:"operation_id"`
+	ReceiptID   string           `json:"receipt_id"`
+	Status      string           `json:"status"`
+	Duplicate   bool             `json:"duplicate"`
+	ConfirmedAt time.Time        `json:"confirmed_at"`
+	Message     string           `json:"message,omitempty"`
+}
+
+// Values of QuickReceiptStatus.
+const (
+	QuickReceiptStatusReceived  = "received"
+	QuickReceiptStatusCommitted = "committed"
+	QuickReceiptStatusDelivered = "delivered"
+	QuickReceiptStatusExecuted  = "executed"
+)
+
+// QuickReceiptStatuses are the values of QuickReceiptStatus, in order.
+var QuickReceiptStatuses = []string{"received", "committed", "delivered", "executed"}
+
+// QuickResult: exactly the field for the requested mode: snapshot for snapshot, ticket for prepare, receipt for
+// execute/receipt.
+type QuickResult struct {
+	Snapshot *QuickSnapshot `json:"snapshot,omitempty"`
+	Ticket   *QuickTicket   `json:"ticket,omitempty"`
+	Receipt  *QuickReceipt  `json:"receipt,omitempty"`
 }
 
 // NotifyOccurrenceKey: one durable acceptance per installation and key. Independent of notification replacement IDs.
@@ -2678,8 +2851,10 @@ type NotifyResult struct {
 	Duplicate bool   `json:"duplicate,omitempty"`
 }
 
-// NotifyAction: A button on an extension's notification (POST /api/v1/notify actions, at most 3). A tap runs
-// ui.action on the notification's ui with this id; input asks for a line of text first (values.text).
+// NotifyAction: A button on an extension's notification (POST /api/v1/notify actions, at most 3). A traditional
+// button runs ui.action on the notification's ui with this id and input asks for a line of text first (values.text).
+// A button with `quick` instead runs only the declared scoped shortcut: it never falls through to ui.action and
+// cannot use the legacy free-text `input` prompt.
 type NotifyAction struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
@@ -2687,6 +2862,17 @@ type NotifyAction struct {
 	// Open the app to run it; otherwise it runs in the background and its toast is shown as a notification.
 	Foreground bool               `json:"foreground,omitempty"`
 	Input      *NotifyActionInput `json:"input,omitempty"`
+	Quick      *NotifyQuickAction `json:"quick,omitempty"`
+}
+
+// NotifyQuickAction: A restricted notification button target. `shortcut` must be a declared quick action whose
+// sources include notification; `occurrence_ref` is the unguessable, plugin-issued notification instance that the
+// action consumes once. The hub validates the reference shape and installation at send time; the Manager rechecks
+// declaration and approval on the call, and the plugin validates occurrence state, expiry, revision and the allowed
+// action/input.
+type NotifyQuickAction struct {
+	Shortcut      string `json:"shortcut"`
+	OccurrenceRef string `json:"occurrence_ref,omitempty"`
 }
 
 type NotifyActionInput struct {
@@ -16539,6 +16725,7 @@ var newDef = map[string]func() any{
 	"ChannelCapabilities":                 func() any { return new(ChannelCapabilities) },
 	"EventsItem":                          func() any { return new(EventsItem) },
 	"ShortcutItem":                        func() any { return new(ShortcutItem) },
+	"QuickActionSpec":                     func() any { return new(QuickActionSpec) },
 	"ShortcutParam":                       func() any { return new(ShortcutParam) },
 	"ActivityReadParams":                  func() any { return new(ActivityReadParams) },
 	"ActivityReadResult":                  func() any { return new(ActivityReadResult) },
@@ -16593,9 +16780,19 @@ var newDef = map[string]func() any{
 	"ShortcutRequest":                     func() any { return new(ShortcutRequest) },
 	"ShortcutRunParams":                   func() any { return new(ShortcutRunParams) },
 	"ShortcutResult":                      func() any { return new(ShortcutResult) },
+	"QuickRequest":                        func() any { return new(QuickRequest) },
+	"QuickInput":                          func() any { return new(QuickInput) },
+	"QuickCaller":                         func() any { return new(QuickCaller) },
+	"QuickSnapshot":                       func() any { return new(QuickSnapshot) },
+	"QuickMetric":                         func() any { return new(QuickMetric) },
+	"QuickOption":                         func() any { return new(QuickOption) },
+	"QuickTicket":                         func() any { return new(QuickTicket) },
+	"QuickReceipt":                        func() any { return new(QuickReceipt) },
+	"QuickResult":                         func() any { return new(QuickResult) },
 	"NotifyDestination":                   func() any { return new(NotifyDestination) },
 	"NotifyResult":                        func() any { return new(NotifyResult) },
 	"NotifyAction":                        func() any { return new(NotifyAction) },
+	"NotifyQuickAction":                   func() any { return new(NotifyQuickAction) },
 	"NotifyActionInput":                   func() any { return new(NotifyActionInput) },
 	"ErrorFrame":                          func() any { return new(ErrorFrame) },
 	"ErrorImage":                          func() any { return new(ErrorImage) },

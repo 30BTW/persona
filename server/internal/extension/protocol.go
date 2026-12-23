@@ -193,12 +193,14 @@ const (
 	// HubModelCacheSystem accepts cache_system on model.complete.
 	HubModelCacheSystem = "model_cache_system"
 	HubExtensionDrain   = "extension_drain"
+	// HubQuickActions advertises scoped shortcut declarations, manager-issued tickets and typed receipts.
+	HubQuickActions = "quick_actions"
 )
 
 // HubCapabilities are this hub's.
 func HubCapabilities() []string {
 	return []string{HubInboxGroup, HubInboxGroupState, HubToolImages, HubToolViews, HubReleaseEntities,
-		HubMemoryApplicability, HubMemoryApplicabilityReincluded, HubAssistantSessionPlaces, HubStyleCards, HubAppointments, HubModelCandidateEffort, HubAppointmentCalls, HubModelCacheSystem, HubExtensionDrain}
+		HubMemoryApplicability, HubMemoryApplicabilityReincluded, HubAssistantSessionPlaces, HubStyleCards, HubAppointments, HubModelCandidateEffort, HubAppointmentCalls, HubModelCacheSystem, HubExtensionDrain, HubQuickActions}
 }
 
 // Drain is optional in protocol v1. Keep the process contract identical to the SDK.

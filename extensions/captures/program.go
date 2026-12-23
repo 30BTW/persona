@@ -24,8 +24,12 @@ func programWithService(service *Service) ext.Program {
 		ID:       "captures",
 		Version:  version,
 		Manifest: manifest,
-		Init: func(ctx context.Context, _ *ext.Init, _ *ext.Hub) (map[string]any, error) {
+		Init: func(ctx context.Context, init *ext.Init, _ *ext.Hub) (map[string]any, error) {
 			if service != nil {
+				if init != nil {
+					service.quickKnown.Store(true)
+					service.quickSupported.Store(quickCapabilitySupported(init.Hub.Capabilities))
+				}
 				go service.Run(ctx)
 			}
 			return nil, nil
@@ -34,6 +38,7 @@ func programWithService(service *Service) ext.Program {
 			InboxPage:  {Render: ui.renderInbox, Action: ui.actionInbox},
 			ActiveCard: {Render: ui.renderCard},
 		},
+		Shortcuts: quickCaptureShortcuts(service),
 	}
 }
 

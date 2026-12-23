@@ -1901,7 +1901,9 @@ export interface EventsItem {
 
 /**
  * An action of the extension the system runs (docs "System placements"): Shortcuts and Siri on iPhone, Mac and Apple
- * Watch. The hub asks the extension shortcut.run with the values.
+ * Watch. The hub asks the extension shortcut.run with the values. `quick` opts this action into the scoped
+ * quick-action contract: calls must carry the typed `quick` request and an owner approval bound to this declaration;
+ * the legacy string `values` form is then refused.
  */
 export interface ShortcutItem {
   id: string;
@@ -1910,7 +1912,36 @@ export interface ShortcutItem {
   params?: ShortcutParam[];
   /** A whole page of the same extension (nav_page or extension_page) the app opens to show more of the result. */
   ui?: string;
+  quick?: QuickActionSpec;
 }
+
+/**
+ * The narrow declaration of one quick action. `audience=answer` allows approved answer devices and full devices;
+ * `full` allows full devices only. `sources` lists the entry surfaces that may run it. `min`/`max` bound an integer
+ * input and `max_text_bytes` bounds UTF-8 text; the extension still applies its own business validation.
+ * `requires_occurrence` demands a live, single-choice notification occurrence for notification-source calls.
+ */
+export interface QuickActionSpec {
+  input_kind: QuickInputKind;
+  audience: QuickAudience;
+  sources: QuickSource[];
+  /** integer input only; inclusive. */
+  min?: number;
+  /** integer input only; inclusive. */
+  max?: number;
+  /** text input only; maximum UTF-8 bytes. */
+  max_text_bytes?: number;
+  requires_occurrence?: boolean;
+}
+
+export type QuickInputKind = "none" | "option" | "integer" | "text" | (string & {});
+export const QUICK_INPUT_KINDS = ["none", "option", "integer", "text"] as const;
+
+export type QuickAudience = "full" | "answer" | (string & {});
+export const QUICK_AUDIENCES = ["full", "answer"] as const;
+
+export type QuickSource = "watch" | "shortcut" | "notification" | (string & {});
+export const QUICK_SOURCES = ["watch", "shortcut", "notification"] as const;
 
 /**
  * A value the shortcut asks for; it reaches the extension as a string (a toggle's "true" / "false").
@@ -2073,8 +2104,8 @@ export interface SettingsCheckResult {
 export type HubRole = "center" | "member" | (string & {});
 export const HUB_ROLES = ["center", "member"] as const;
 
-export type HubCapability = "inbox_group" | "inbox_group_state" | "tool_images" | "tool_views" | "release_entities" | "memory_applicability" | "memory_applicability_reincluded" | "assistant_session_places" | "style_cards" | "appointments" | "model_candidate_effort" | "appointment_calls" | "model_cache_system" | (string & {});
-export const HUB_CAPABILITIES = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system"] as const;
+export type HubCapability = "inbox_group" | "inbox_group_state" | "tool_images" | "tool_views" | "release_entities" | "memory_applicability" | "memory_applicability_reincluded" | "assistant_session_places" | "style_cards" | "appointments" | "model_candidate_effort" | "appointment_calls" | "model_cache_system" | "quick_actions" | (string & {});
+export const HUB_CAPABILITIES = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system", "quick_actions"] as const;
 
 /**
  * What the hub sends first. The extension is under extension; hubs before the rename (#1844) send it as plugin, newer
@@ -2441,6 +2472,7 @@ export interface ShortcutPlace {
   description?: string;
   params?: ShortcutParam[];
   ui?: string;
+  quick?: QuickActionSpec;
 }
 
 export interface ShortcutPlaces {
@@ -2449,10 +2481,12 @@ export interface ShortcutPlaces {
 
 /**
  * An app's POST …/extensions/{id}/-/shortcut/{sid}: the params' values (strings) and the context (tz, locale,
- * platform, ui_version).
+ * platform, ui_version). A shortcut declared `quick` must send `quick` instead of `values`; the manager replaces any
+ * caller-supplied identity or source inside it with the authenticated truth.
  */
 export interface ShortcutRequest {
   values?: Record<string, string>;
+  quick?: QuickRequest;
   context?: UIContext;
 }
 
@@ -2462,6 +2496,7 @@ export interface ShortcutRequest {
 export interface ShortcutRunParams {
   contribution: string;
   values: Record<string, string>;
+  quick?: QuickRequest;
   ui_version: number;
   tz?: string;
   locale?: string;
@@ -2470,11 +2505,126 @@ export interface ShortcutRunParams {
 
 /**
  * What shortcut.run answers (and the app gets): a sentence Siri says or shows, and a view held to the large widget's
- * subset (the result card).
+ * subset (the result card). A quick action answers only `quick` (a bounded snapshot, ticket or receipt), never a page
+ * or navigation.
  */
 export interface ShortcutResult {
   text?: string;
   view?: View;
+  quick?: QuickResult;
+}
+
+/**
+ * A client-generated idempotency key for one intended operation; reused unchanged across retries and lost responses.
+ */
+export type QuickOperationID = string & { readonly __brand: "QuickOperationID" };
+/** A QuickOperationID from its raw string. */
+export function quickOperationID(raw: string): QuickOperationID {
+  return raw as QuickOperationID;
+}
+
+/**
+ * One typed call to a quick action. `snapshot` reads bounded current metrics/options, `prepare` validates the
+ * intended input and issues a short-lived ticket, `execute` commits it (with the ticket or a notification
+ * occurrence), and `receipt` looks up the original outcome by operation id. Each mode allows only its documented
+ * fields. `caller` is populated by the manager from authenticated context and is ignored from clients.
+ */
+export interface QuickRequest {
+  mode: QuickMode;
+  operation_id?: QuickOperationID;
+  ticket?: string;
+  occurrence_ref?: string;
+  input?: QuickInput;
+  caller?: QuickCaller;
+}
+
+export type QuickMode = "snapshot" | "prepare" | "execute" | "receipt" | (string & {});
+export const QUICK_MODES = ["snapshot", "prepare", "execute", "receipt"] as const;
+
+/**
+ * Exactly one value, matching the declaration's input_kind: option_id for `option`, integer for `integer`, text for
+ * `text`; none sends no input.
+ */
+export interface QuickInput {
+  option_id?: string;
+  integer?: number;
+  text?: string;
+}
+
+/**
+ * Authenticated execution truth filled by the manager and never accepted from a client: the device identity, its role
+ * and the derived entry source. Extensions may use it for ownership and audit, never for choosing a conversation,
+ * space or manager.
+ */
+export interface QuickCaller {
+  device_id: string;
+  role: QuickAudience;
+  source: QuickSource;
+  /** Opaque current extension installation generation resolved by the manager; a reinstall changes it. */
+  installation: string;
+  /** The authenticated hub/owner partition resolved by the manager. */
+  owner: string;
+}
+
+/**
+ * A bounded, machine-readable read: numeric metrics and selectable options only. The extension owns their meaning,
+ * units, goals and default amounts; no records, notes, pages or navigation.
+ */
+export interface QuickSnapshot {
+  observed_at: string;
+  valid_until: string;
+  day_end?: string;
+  timezone?: string;
+  metrics: QuickMetric[];
+  options: QuickOption[];
+}
+
+export interface QuickMetric {
+  id: string;
+  value: number;
+  scale: number;
+  goal?: number;
+  unit: string;
+}
+
+export interface QuickOption {
+  id: string;
+  label: string;
+}
+
+/**
+ * A short-lived manager-issued execution permit bound to this device, action, operation id and prepared input. It is
+ * not the business idempotency key.
+ */
+export interface QuickTicket {
+  token: string;
+  expires_at: string;
+}
+
+/**
+ * The durable outcome of one operation. `received` means persistently accepted (for example a tell), `committed`
+ * means the business change and receipt committed, `delivered` and `executed` require their own evidence. A retry
+ * with the same operation and input returns the original receipt with duplicate=true; different input conflicts.
+ */
+export interface QuickReceipt {
+  operation_id: QuickOperationID;
+  receipt_id: string;
+  status: QuickReceiptStatus;
+  duplicate: boolean;
+  confirmed_at: string;
+  message?: string;
+}
+
+export type QuickReceiptStatus = "received" | "committed" | "delivered" | "executed" | (string & {});
+export const QUICK_RECEIPT_STATUSES = ["received", "committed", "delivered", "executed"] as const;
+
+/**
+ * Exactly the field for the requested mode: snapshot for snapshot, ticket for prepare, receipt for execute/receipt.
+ */
+export interface QuickResult {
+  snapshot?: QuickSnapshot;
+  ticket?: QuickTicket;
+  receipt?: QuickReceipt;
 }
 
 /**
@@ -2504,8 +2654,10 @@ export interface NotifyResult {
 }
 
 /**
- * A button on an extension's notification (POST /api/v1/notify actions, at most 3). A tap runs ui.action on the
- * notification's ui with this id; input asks for a line of text first (values.text).
+ * A button on an extension's notification (POST /api/v1/notify actions, at most 3). A traditional button runs
+ * ui.action on the notification's ui with this id and input asks for a line of text first (values.text). A button
+ * with `quick` instead runs only the declared scoped shortcut: it never falls through to ui.action and cannot use the
+ * legacy free-text `input` prompt.
  */
 export interface NotifyAction {
   id: string;
@@ -2514,6 +2666,18 @@ export interface NotifyAction {
   /** Open the app to run it; otherwise it runs in the background and its toast is shown as a notification. */
   foreground?: boolean;
   input?: NotifyActionInput;
+  quick?: NotifyQuickAction;
+}
+
+/**
+ * A restricted notification button target. `shortcut` must be a declared quick action whose sources include
+ * notification; `occurrence_ref` is the unguessable, plugin-issued notification instance that the action consumes
+ * once. The hub validates the reference shape and installation at send time; the Manager rechecks declaration and
+ * approval on the call, and the plugin validates occurrence state, expiry, revision and the allowed action/input.
+ */
+export interface NotifyQuickAction {
+  shortcut: string;
+  occurrence_ref?: string;
 }
 
 export interface NotifyActionInput {

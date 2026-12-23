@@ -29,6 +29,9 @@ type Filter struct {
 type RecordStore interface {
 	// Insert atomically creates one capture for a new operation ID or returns the existing capture for that ID.
 	Insert(ctx context.Context, scope Scope, capture Capture) (stored Capture, created bool, err error)
+	// GetByOperation returns the committed capture behind a stable operation id. It is the read-only receipt path
+	// after a lost execute response or a process restart.
+	GetByOperation(ctx context.Context, scope Scope, operation OperationID) (Capture, bool, error)
 	// List returns matching captures newest first, bounded by Filter.Limit.
 	List(ctx context.Context, scope Scope, filter Filter) ([]Capture, error)
 	// Pending returns new captures with fewer than maxSortAttempts attempts, oldest first.

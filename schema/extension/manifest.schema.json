@@ -1745,7 +1745,7 @@
       "required": ["id", "subscribe"]
     },
     "ShortcutItem": {
-      "description": "An action of the extension the system runs (docs \"System placements\"): Shortcuts and Siri on iPhone, Mac and Apple Watch. The hub asks the extension shortcut.run with the values.",
+      "description": "An action of the extension the system runs (docs \"System placements\"): Shortcuts and Siri on iPhone, Mac and Apple Watch. The hub asks the extension shortcut.run with the values. `quick` opts this action into the scoped quick-action contract: calls must carry the typed `quick` request and an owner approval bound to this declaration; the legacy string `values` form is then refused.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -1753,10 +1753,29 @@
         "title": {"type": "string", "minLength": 1, "maxLength": 40},
         "description": {"type": "string", "maxLength": 200},
         "params": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/ShortcutParam"}},
-        "ui": {"type": "string", "description": "A whole page of the same extension (nav_page or extension_page) the app opens to show more of the result."}
+        "ui": {"type": "string", "description": "A whole page of the same extension (nav_page or extension_page) the app opens to show more of the result."},
+        "quick": {"$ref": "#/$defs/QuickActionSpec"}
       },
       "required": ["id", "title"]
     },
+    "QuickActionSpec": {
+      "description": "The narrow declaration of one quick action. `audience=answer` allows approved answer devices and full devices; `full` allows full devices only. `sources` lists the entry surfaces that may run it. `min`/`max` bound an integer input and `max_text_bytes` bounds UTF-8 text; the extension still applies its own business validation. `requires_occurrence` demands a live, single-choice notification occurrence for notification-source calls.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "input_kind": {"$ref": "#/$defs/QuickInputKind"},
+        "audience": {"$ref": "#/$defs/QuickAudience"},
+        "sources": {"type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": {"$ref": "#/$defs/QuickSource"}},
+        "min": {"type": "integer", "x-go-pointer": true, "description": "integer input only; inclusive."},
+        "max": {"type": "integer", "x-go-pointer": true, "description": "integer input only; inclusive."},
+        "max_text_bytes": {"type": "integer", "minimum": 1, "maximum": 8192, "description": "text input only; maximum UTF-8 bytes."},
+        "requires_occurrence": {"type": "boolean"}
+      },
+      "required": ["input_kind", "audience", "sources"]
+    },
+    "QuickInputKind": {"type": "string", "enum": ["none", "option", "integer", "text"]},
+    "QuickAudience": {"type": "string", "enum": ["full", "answer"]},
+    "QuickSource": {"type": "string", "enum": ["watch", "shortcut", "notification"]},
     "ShortcutParam": {
       "description": "A value the shortcut asks for; it reaches the extension as a string (a toggle's \"true\" / \"false\").",
       "type": "object",

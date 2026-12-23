@@ -24,8 +24,8 @@ func TestManifestIsReadOnlyAndDeclaresOnlyTheHomePage(t *testing.T) {
 		t.Fatalf("package root requests permissions: %+v", permissions)
 	}
 	contributes, _ := source["contributes"].(map[string]any)
-	if len(contributes) != 1 {
-		t.Fatalf("contributions = %+v, want only ui.home", contributes)
+	if len(contributes) != 2 {
+		t.Fatalf("contributions = %+v, want ui.home and scoped shortcuts", contributes)
 	}
 	ui, _ := contributes["ui"].([]any)
 	if len(ui) != 1 {
@@ -35,7 +35,11 @@ func TestManifestIsReadOnlyAndDeclaresOnlyTheHomePage(t *testing.T) {
 	if page["id"] != homeUI || page["placement"] != "nav_page" {
 		t.Fatalf("home contribution = %+v", page)
 	}
-	for _, point := range []string{"mcp_tools", "shortcuts", "schedules", "tools", "device_relay", "app_endpoints"} {
+	shortcuts, _ := contributes["shortcuts"].([]any)
+	if len(shortcuts) != 7 {
+		t.Fatalf("shortcut contributions = %+v", shortcuts)
+	}
+	for _, point := range []string{"mcp_tools", "schedules", "tools", "device_relay", "app_endpoints"} {
 		if _, exists := contributes[point]; exists {
 			t.Fatalf("package root declares executable contribution %q", point)
 		}

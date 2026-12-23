@@ -32,6 +32,47 @@
         "icon": "heart",
         "icon_color": "pink"
       }
+    ],
+    "shortcuts": [
+      {
+        "id": "water_today",
+        "title": "Today's water",
+        "description": "A safe summary of today's water progress.",
+        "quick": {"input_kind": "none", "audience": "answer", "sources": ["watch", "shortcut"]}
+      },
+      {
+        "id": "water_drink",
+        "title": "Log a glass of water",
+        "description": "Log the cup amount currently set in Health.",
+        "quick": {"input_kind": "option", "audience": "answer", "sources": ["watch", "shortcut"]}
+      },
+      {
+        "id": "water_amount",
+        "title": "Log water amount",
+        "description": "Log an explicit amount from 1 to 3000 millilitres.",
+        "quick": {"input_kind": "integer", "audience": "answer", "sources": ["watch", "shortcut"], "min": 1, "max": 3000}
+      },
+      {
+        "id": "health_tell",
+        "title": "Tell Health",
+        "description": "Send a sentence to your Health inbox and receive a received receipt.",
+        "quick": {"input_kind": "text", "audience": "answer", "sources": ["watch", "shortcut"], "max_text_bytes": 8192}
+      },
+      {
+        "id": "reminder_drink",
+        "title": "Drink a glass",
+        "quick": {"input_kind": "none", "audience": "full", "sources": ["notification"], "requires_occurrence": true}
+      },
+      {
+        "id": "reminder_log",
+        "title": "Log water",
+        "quick": {"input_kind": "integer", "audience": "full", "sources": ["notification"], "min": 1, "max": 3000, "requires_occurrence": true}
+      },
+      {
+        "id": "reminder_snooze",
+        "title": "Remind me later",
+        "quick": {"input_kind": "none", "audience": "full", "sources": ["notification"], "requires_occurrence": true}
+      }
     ]
   }
 }

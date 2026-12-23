@@ -261,6 +261,8 @@ type extensions struct {
 	dir        string      // the hub's data directory
 	root       string      // where the extensions are kept: <dir>/extensions (extensionsRoot)
 	reg        *extension.Registry
+	// quickTickets are the short-lived scoped-action permits issued by this manager process.
+	quickTickets quickTicketVault
 	// loadFailed records that reg.Load failed at startup so installed extension settings cannot be trusted.
 	loadFailed atomic.Bool
 	// logf is the hub's log, each line about an extension kept with its log too; journal only the hub's (the host's
