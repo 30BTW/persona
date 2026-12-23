@@ -114,6 +114,14 @@ environment variable with the reference its value comes from (`{"GITHUB_TOKEN": 
   sign-in, #24268); it has no resident node (install Persona Link there, or on a Mac the hub reaches over ssh run
   `scripts/deploy/node-launchd.sh install`, then reconnect it); or its resident node is older (update it). Browser and app
   fills answer the same way, and `machines_list` gives each computer `secret_fill`: `true`, or `false` with that reason.
+  For the manager's own computer (`kind` `local`) no Persona Link is involved, so the refusal and the reason differ:
+  - `no_resident_node_install_local_node`: no resident node. Run `personad manager node install --builtin` there for the
+    hub's built-in manager, or `personad manager node install --dir <directory>` for a manager with its own directory
+    ([managers.md](../assistant/managers.md) "Commands"). Pairing the computer with Persona Link as well is not needed; it
+    would list the computer twice.
+  - `resident_node_not_reached_yet`: the connection moves to the resident node by itself; `personad manager node status` says
+    whether it runs.
+  - `resident_node_older_than_secret_fill`: update the resident node.
 - **A one-time ticket**: the node keeps the values in memory for at most 2 minutes under a random ticket; the start carries
   only the ticket (`session.start`'s `secret_ticket`, [protocol.md](../protocol/protocol.md) "hub ↔ node"). The first start
   that names it takes it (another is refused with `secret_env_gone`), only that start's fetch gets the values, and the first

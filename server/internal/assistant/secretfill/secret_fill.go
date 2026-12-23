@@ -25,6 +25,8 @@ import (
 // (only an approval the hub relayed with the device it vouched for counts) and the same rule for Always: it spares the
 // card only in a turn the user sent themselves.
 
+const localKind = "local"
+
 // Ready is why machine cannot take a browser fill now, nil when it can: the hub vouches for who approves hand-off
 // cards, this manager connects the computer, and its node announced browser_secret_fill (a resident one).
 func (c *Component) Ready(ctx context.Context, machine string) error {
@@ -51,6 +53,8 @@ func (c *Component) NodeMissing(ctx context.Context, machine string, nodes Nodes
 	switch {
 	case !known || !d.Reachable:
 		return fmt.Errorf("%s is not connected right now, so no secret can be %s there: try again once it is back online", name, done)
+	case d.Kind == localKind:
+		return localNodeMissing(name, machine, nodes, done)
 	case nodes.NodeAnnounced(machine, nodeproto.ResidentPending):
 		return fmt.Errorf("%s has a resident node (Persona Link's) the hub's connection has not reached yet, so no secret can be %s "+
 			"there now. Nothing needs installing: the connection moves to it by itself once it runs and nothing there is busy (on "+
@@ -62,6 +66,23 @@ func (c *Component) NodeMissing(ctx context.Context, machine string, nodes Nodes
 			"install, run on that Mac), then reconnect it on the Machines page", name, done, name)
 	}
 	return fmt.Errorf("%s runs a Persona Link older than this, so no secret can be %s there: update Persona on it (the "+
+		"Machines page offers the update), then try again", name, done)
+}
+
+func localNodeMissing(name, machine string, nodes Nodes, done string) error {
+	switch {
+	case nodes.NodeAnnounced(machine, nodeproto.ResidentPending):
+		return fmt.Errorf("%s has a resident node this manager's connection has not reached yet, so no secret can be %s there now. "+
+			"Nothing needs installing: the connection moves to it by itself once it runs and nothing there is busy. Try again in a "+
+			"minute; if this does not change, run `personad manager node status` on %s (with --builtin for the hub's built-in "+
+			"manager) to see whether it runs", name, done, name)
+	case !nodes.NodeAnnounced(machine, nodeproto.NodeResume):
+		return fmt.Errorf("%s has no resident node, so no secret can be %s there: this manager starts a node of its own for each "+
+			"connection, and only a resident node keeps the values hidden after the call. To fix it, run `personad manager node "+
+			"install --builtin` on %s for the hub's built-in manager, or `personad manager node install --dir <the manager's "+
+			"directory>` for a manager with its own directory (Linux and macOS). The connection then moves to it by itself", name, done, name)
+	}
+	return fmt.Errorf("%s runs a resident node older than this, so no secret can be %s there: update the node on it (the "+
 		"Machines page offers the update), then try again", name, done)
 }
 
@@ -77,6 +98,10 @@ func (c *Component) Fact(d assistantwire.Device) placement.MachineFact {
 		return placement.KnownFact(true)
 	case nodes.NodeAnnounced(d.ID, nodeproto.ResidentPending):
 		return placement.ExplainedFact(false, "resident_node_not_reached_yet")
+	case d.Kind == localKind && !nodes.NodeAnnounced(d.ID, nodeproto.NodeResume):
+		return placement.ExplainedFact(false, "no_resident_node_install_local_node")
+	case d.Kind == localKind:
+		return placement.ExplainedFact(false, "resident_node_older_than_secret_fill")
 	case !nodes.NodeAnnounced(d.ID, nodeproto.NodeResume):
 		return placement.ExplainedFact(false, "no_resident_node_install_persona_link")
 	}

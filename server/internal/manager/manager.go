@@ -62,6 +62,8 @@ func Main(ctx context.Context, build update.Build, args []string, stdout io.Writ
 		return cmdUninstall(ctx, e, args[1:])
 	case "status":
 		return cmdStatus(ctx, e, args[1:])
+	case "node":
+		return cmdNode(ctx, e, args[1:])
 	case "search-reindex":
 		return cmdSearchReindex(ctx, e, args[1:])
 	case "-h", "--help", "help":

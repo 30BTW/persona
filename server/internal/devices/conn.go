@@ -522,7 +522,7 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 		m.d.logf("[%s] node %s speaks node protocol %d (min manager %d, missing %v): this manager speaks %d (min node %d), %s: update it",
 			m.cfg.ID, info.Version, info.Protocol, info.ProtocolMin, compat.Missing, nodeproto.Version, nodeproto.MinVersion, compat.Incompatible)
 	} else if v := m.d.nodeTarget(info); buildDiffers(v, info.Version) {
-		m.d.logf("[%s] node %s is not build %s (node protocol %d): %s", m.cfg.ID, info.Version, v, info.Protocol, nodeVersionMismatchLog(m.cfg.Kind, info))
+		m.d.logf("[%s] node %s is not build %s (node protocol %d): %s", m.cfg.ID, info.Version, v, info.Protocol, nodeVersionMismatchLog(m.cfg.Kind, m.d.opts.ManagerID, info))
 	}
 	m.d.reportNow()
 	m.d.learnUID(p, info.MachineUID)
@@ -614,12 +614,20 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 	return err
 }
 
-func nodeVersionMismatchLog(kind string, info proto.NodeInfo) string {
+func nodeVersionMismatchLog(kind, managerID string, info proto.NodeInfo) string {
 	if isMacBundleManaged(info) {
 		return "managed by Persona Link.app; hub node update skipped"
 	}
 	if kind == "local" && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
-		return "the resident node has not switched; the hub retries the idle restart while this executable is still running"
+		resident := slices.Contains(info.Capabilities, nodeproto.NodeResume) || info.NodeUpdate && nodeHas(info, nodeproto.NodeUpdate)
+		switch {
+		case !resident:
+			return "no resident node serves this connection; the manager starts this node from its own program, so it changes when the manager is updated"
+		case managerID == "" || managerID == assistantwire.AssistantID:
+			return "the resident node has not switched; the hub retries the idle restart while this executable is still running"
+		case !(info.NodeUpdate && nodeHas(info, nodeproto.NodeUpdate)):
+			return "this resident node has no automatic updates, as when it was started by hand; restart it with the new program"
+		}
 	}
 	return "an update is offered"
 }

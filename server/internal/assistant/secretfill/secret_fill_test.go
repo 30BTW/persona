@@ -213,6 +213,72 @@ func TestNodeMissingSaysWhatIsNotDone(t *testing.T) {
 	}
 }
 
+func TestLocalComputerIsPointedToItsOwnResidentNode(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		capabilities map[string]bool
+		want, fact   string
+	}{
+		{"none installed", nil, "personad manager node install --builtin", "no_resident_node_install_local_node"},
+		{"not reached yet", map[string]bool{nodeproto.ResidentPending: true}, "has not reached yet", "resident_node_not_reached_yet"},
+		{"older", map[string]bool{nodeproto.NodeResume: true}, "runs a resident node older than this", "resident_node_older_than_secret_fill"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newFakeHost(t)
+			nodes := fakeNodes{"box": c.capabilities}
+			h.nodes = nodes
+			d := assistantwire.Device{ID: "box", Name: "Box", Kind: "local", Online: true, Reachable: true}
+			h.SetDevices(d)
+			for _, done := range []string{"filled", "handed to an Agent"} {
+				got := errText(New(h).NodeMissing(context.Background(), "box", nodes, done))
+				if !strings.Contains(got, c.want) || !strings.Contains(got, "no secret can be "+done+" there") {
+					t.Errorf("NodeMissing = %q, want %q", got, c.want)
+				}
+				if strings.Contains(got, "ssh") || strings.Contains(got, "Persona Link") {
+					t.Errorf("a local computer is told about ssh or Persona Link: %q", got)
+				}
+			}
+			if got, want := errText(New(h).Ready(context.Background(), "box")), errText(New(h).NodeMissing(context.Background(), "box", nodes, "filled")); got != want {
+				t.Errorf("Ready = %q, want %q", got, want)
+			}
+			if got, want := New(h).Fact(d), placement.ExplainedFact(false, c.fact); !reflect.DeepEqual(got, want) {
+				t.Errorf("Fact = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestOtherComputersKeepTheirWordsAndReasons(t *testing.T) {
+	for _, kind := range []string{"", "ssh", "link", "tailcat"} {
+		for _, c := range []struct {
+			capabilities map[string]bool
+			want, fact   string
+		}{
+			{map[string]bool{nodeproto.ResidentPending: true}, "Box has a resident node (Persona Link's) the hub's connection has not reached yet, so no secret can be filled " +
+				"there now. Nothing needs installing: the connection moves to it by itself once it runs and nothing there is busy (on " +
+				"a Mac it runs once someone has signed in to the desktop since the Mac started). Try again in a minute", "resident_node_not_reached_yet"},
+			{nil, "Box has no resident node, so no secret can be filled there: the hub starts its node over ssh for each " +
+				"connection, and only a resident node (Persona Link's) keeps the values hidden after the call. To fix it, install " +
+				"Persona Link on Box (on a Mac the hub reaches over ssh, its resident node is enough: scripts/deploy/node-launchd.sh " +
+				"install, run on that Mac), then reconnect it on the Machines page", "no_resident_node_install_persona_link"},
+			{map[string]bool{nodeproto.NodeResume: true}, "Box runs a Persona Link older than this, so no secret can be filled there: update Persona on it (the " +
+				"Machines page offers the update), then try again", "persona_link_older_than_secret_fill"},
+		} {
+			h := newFakeHost(t)
+			nodes := fakeNodes{"box": c.capabilities}
+			h.nodes = nodes
+			d := assistantwire.Device{ID: "box", Name: "Box", Kind: kind, Online: true, Reachable: true}
+			h.SetDevices(d)
+			if got := errText(New(h).NodeMissing(context.Background(), "box", nodes, "filled")); got != c.want {
+				t.Errorf("kind %q: NodeMissing = %q, want %q", kind, got, c.want)
+			}
+			if got, want := New(h).Fact(d), placement.ExplainedFact(false, c.fact); !reflect.DeepEqual(got, want) {
+				t.Errorf("kind %q: Fact = %+v, want %+v", kind, got, want)
+			}
+		}
+	}
+}
+
 func TestFactSaysWhyAComputerCannotTakeAFill(t *testing.T) {
 	reachable := assistantwire.Device{ID: "box", Name: "Box", Online: true, Reachable: true}
 	for _, c := range []struct {

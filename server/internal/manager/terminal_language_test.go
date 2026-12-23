@@ -370,11 +370,11 @@ func managerInstallGolden(language, dir string) string {
 func managerStatusGolden(language, dir string) string {
 	switch language {
 	case "zh-Hans":
-		return fmt.Sprintf("管理者「Work」（m-0a1b2c）\n  目录：%s\n  hub：http://[fd00::20]:18660\n  数据库：它自己的 Postgres（Docker 容器 persona-mgr-m-0a1b2c-pg，数据卷 persona-mgr-m-0a1b2c-data），在运行\n  服务：persona-manager-m-0a1b2c.service active\n", dir)
+		return fmt.Sprintf("管理者「Work」（m-0a1b2c）\n  目录：%s\n  hub：http://[fd00::20]:18660\n  数据库：它自己的 Postgres（Docker 容器 persona-mgr-m-0a1b2c-pg，数据卷 persona-mgr-m-0a1b2c-data），在运行\n  服务：persona-manager-m-0a1b2c.service active\n  常驻 node：没装（personad manager node install --dir %s）\n", dir, dir)
 	case "ja":
-		return fmt.Sprintf("マネージャー「Work」（m-0a1b2c）\n  ディレクトリー：%s\n  ハブ：http://[fd00::20]:18660\n  データベース：専用のPostgres（Dockerコンテナーpersona-mgr-m-0a1b2c-pg、データボリュームpersona-mgr-m-0a1b2c-data）、実行中\n  サービス：persona-manager-m-0a1b2c.service active\n", dir)
+		return fmt.Sprintf("マネージャー「Work」（m-0a1b2c）\n  ディレクトリー：%s\n  ハブ：http://[fd00::20]:18660\n  データベース：専用のPostgres（Dockerコンテナーpersona-mgr-m-0a1b2c-pg、データボリュームpersona-mgr-m-0a1b2c-data）、実行中\n  サービス：persona-manager-m-0a1b2c.service active\n  常駐ノード：未インストール（personad manager node install --dir %s）\n", dir, dir)
 	default:
-		return fmt.Sprintf("Manager \"Work\" (m-0a1b2c)\n  Directory: %s\n  Hub: http://[fd00::20]:18660\n  Database: its own Postgres (Docker container persona-mgr-m-0a1b2c-pg, data volume persona-mgr-m-0a1b2c-data), running\n  Service: persona-manager-m-0a1b2c.service active\n", dir)
+		return fmt.Sprintf("Manager \"Work\" (m-0a1b2c)\n  Directory: %s\n  Hub: http://[fd00::20]:18660\n  Database: its own Postgres (Docker container persona-mgr-m-0a1b2c-pg, data volume persona-mgr-m-0a1b2c-data), running\n  Service: persona-manager-m-0a1b2c.service active\n  Resident node: not installed (personad manager node install --dir %s)\n", dir, dir)
 	}
 }
 
@@ -655,6 +655,9 @@ func managerUsageGolden(language string) string {
                        works (persona-hub setup does this); --check: only say whether it can be installed here
   personad manager uninstall --builtin    stop and remove that service; its binding and data stay
   personad manager status --builtin       the built-in manager's binding and service
+  personad manager node install|uninstall|status [--builtin | --dir 目录]
+                       安装、卸载或查看这台电脑的常驻 node（personad node --attach；Linux：systemd 用户服务，Mac：launchd），
+                       在这台电脑上使用 secret_env 和填写密钥需要它；--builtin：hub 内置管理者的，否则是 --dir 那个管理者的
 `
 	case "ja":
 		return `usage:
@@ -687,6 +690,10 @@ func managerUsageGolden(language string) string {
                        （persona-hub setupでも実行）。--check：インストール可能かどうかだけを確認します
   personad manager uninstall --builtin    サービスを停止して削除します。バインドとデータは保持します
   personad manager status --builtin       内蔵マネージャーのバインドとサービスを表示します
+  personad manager node install|uninstall|status [--builtin | --dir ディレクトリー]
+                       このコンピューターの常駐ノード（personad node --attach。Linux：systemdユーザーサービス、Mac：launchd）を
+                       インストール、削除、または表示します。このコンピューターでsecret_envやシークレットの入力を使うために必要です。
+                       --builtin：ハブの内蔵マネージャー用。指定しない場合は--dirのマネージャー用
 `
 	default:
 		return `usage:
@@ -720,6 +727,10 @@ func managerUsageGolden(language string) string {
                        works (persona-hub setup does this); --check: only say whether it can be installed here
   personad manager uninstall --builtin    stop and remove that service; its binding and data stay
   personad manager status --builtin       the built-in manager's binding and service
+  personad manager node install|uninstall|status [--builtin | --dir directory]
+                       this computer's resident node (personad node --attach; Linux: systemd user service, Mac: launchd),
+                       which secret_env and secret fills on this computer need; --builtin: the hub's built-in manager's,
+                       else the one of the manager in --dir
 `
 	}
 }

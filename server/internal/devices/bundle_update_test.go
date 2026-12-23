@@ -3,6 +3,8 @@ package devices
 import (
 	"context"
 	"encoding/json"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -106,13 +108,42 @@ func TestDevicesTriggerBundleUpdate(t *testing.T) {
 
 func TestNodeVersionMismatchLogForBundleManagedNode(t *testing.T) {
 	wantSkipped := "managed by Persona Link.app; hub node update skipped"
-	if got := nodeVersionMismatchLog(kindLink, proto.NodeInfo{UpdateManagedBy: proto.UpdateManagedByPersonaLinkApp}); got != wantSkipped {
+	if got := nodeVersionMismatchLog(kindLink, "", proto.NodeInfo{UpdateManagedBy: proto.UpdateManagedByPersonaLinkApp}); got != wantSkipped {
 		t.Fatalf("UpdateManagedBy log = %q, want %q", got, wantSkipped)
 	}
-	if got := nodeVersionMismatchLog(kindLink, proto.NodeInfo{Protocol: nodeproto.Version, Capabilities: []string{nodeproto.MacBundleUpdate}}); got != wantSkipped {
+	if got := nodeVersionMismatchLog(kindLink, "", proto.NodeInfo{Protocol: nodeproto.Version, Capabilities: []string{nodeproto.MacBundleUpdate}}); got != wantSkipped {
 		t.Fatalf("MacBundleUpdate capability log = %q, want %q", got, wantSkipped)
 	}
-	if got := nodeVersionMismatchLog(kindLink, proto.NodeInfo{}); got != "an update is offered" {
+	if got := nodeVersionMismatchLog(kindLink, "", proto.NodeInfo{}); got != "an update is offered" {
 		t.Fatalf("standalone link node log = %q, want %q", got, "an update is offered")
+	}
+}
+
+func TestNodeVersionMismatchLogForThisComputer(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("a resident node of this computer runs on Linux and macOS")
+	}
+	resident := proto.NodeInfo{Protocol: nodeproto.Version, Capabilities: []string{nodeproto.NodeResume}}
+	updatable := proto.NodeInfo{Protocol: nodeproto.Version, NodeUpdate: true, Capabilities: []string{nodeproto.NodeUpdate}}
+	perConnection := proto.NodeInfo{Protocol: nodeproto.Version, Capabilities: []string{nodeproto.NodeUpdate}}
+	pending := proto.NodeInfo{Protocol: nodeproto.Version, Capabilities: []string{nodeproto.NodeUpdate, nodeproto.ResidentPending}}
+	for _, c := range []struct {
+		name, manager string
+		info          proto.NodeInfo
+		want          string
+	}{
+		{"the hub's resident node", "", resident, "the resident node has not switched"},
+		{"the hub's resident node by its manager id", "assistant", updatable, "the resident node has not switched"},
+		{"another manager's resident node", "m-one", updatable, "an update is offered"},
+		{"another manager's resident node started by hand", "m-one", resident, "this resident node has no automatic updates"},
+		{"the hub's resident node started by hand", "assistant", resident, "the resident node has not switched"},
+		{"no resident node", "", perConnection, "no resident node serves this connection"},
+		{"a resident node not reached yet", "", pending, "no resident node serves this connection"},
+		{"a node that announced nothing", "", proto.NodeInfo{}, "no resident node serves this connection"},
+		{"no resident node of another manager", "m-one", perConnection, "no resident node serves this connection"},
+	} {
+		if got := nodeVersionMismatchLog("local", c.manager, c.info); !strings.HasPrefix(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
 }

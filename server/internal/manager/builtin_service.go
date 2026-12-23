@@ -546,6 +546,9 @@ func cmdUninstallBuiltin(ctx context.Context, e *env, args []string) error {
 	fmt.Fprintf(e.stdout, "Its binding and its data stay (%s). While the hub has assistant.mode service nothing runs the "+
 		"built-in manager now: %s manager install --builtin puts the service back, or the hub starts it itself again "+
 		"after persona-hub manager-mode child and persona-hub switch.\n", managerconf.DefaultDir(dataDir()), e.self())
+	if n := e.builtinNode(); n.file != "" && fileExists(n.file) {
+		fmt.Fprint(e.stdout, i18n.T(e.l(), "manager-cli.node_kept", i18n.Args{"service": n.service}))
+	}
 	return nil
 }
 
@@ -571,6 +574,7 @@ func (e *env) builtinStatus(ctx context.Context, always bool) {
 	}
 	fmt.Fprintf(e.stdout, "Built-in manager (%s)\n  Directory: %s\n  Binding: %s\n  Service: %s\n", id,
 		managerconf.DefaultDir(home), binding, service)
+	fmt.Fprint(e.stdout, i18n.T(e.l(), "manager-cli.status_node", i18n.Args{"state": e.nodeState(ctx, e.builtinNode())}))
 }
 
 // --- a new binary ---------------------------------------------------------------------------------------------------

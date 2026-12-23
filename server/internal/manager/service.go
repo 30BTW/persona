@@ -181,20 +181,24 @@ func dirFlag(e *env, name string, args []string) (string, *managerconf.ManagerCo
 	if len(pos) != 0 {
 		return "", nil, errUsage
 	}
-	d := *dir
-	if d == "" {
-		if d, err = onlyManager(e.l()); err != nil {
+	return e.managerAt(*dir)
+}
+
+func (e *env) managerAt(dir string) (string, *managerconf.ManagerConfig, error) {
+	var err error
+	if dir == "" {
+		if dir, err = onlyManager(e.l()); err != nil {
 			return "", nil, err
 		}
 	}
-	if d, err = filepath.Abs(d); err != nil {
+	if dir, err = filepath.Abs(dir); err != nil {
 		return "", nil, err
 	}
-	c, err := managerconf.ReadManagerConfig(d)
+	c, err := managerconf.ReadManagerConfig(dir)
 	if err != nil {
-		return "", nil, withTerminalCause(i18n.T(e.l(), "manager-cli.dir_invalid", i18n.Args{"directory": d, "error": err}), err)
+		return "", nil, withTerminalCause(i18n.T(e.l(), "manager-cli.dir_invalid", i18n.Args{"directory": dir, "error": err}), err)
 	}
-	return d, c, nil
+	return dir, c, nil
 }
 
 func (e *env) systemctl(ctx context.Context, args ...string) (string, error) {
@@ -221,6 +225,9 @@ func cmdInstall(ctx context.Context, e *env, args []string) error {
 		return err
 	}
 	if err := admitManagerChanges(dir, e.l()); err != nil {
+		return err
+	}
+	if err := e.refuseResidentNodeUnit(c.ID); err != nil {
 		return err
 	}
 	if err := e.checkCompatibleService(c.ID); err != nil {
@@ -294,6 +301,9 @@ func cmdUninstall(ctx context.Context, e *env, args []string) error {
 	if err := e.removeService(ctx, c); err != nil {
 		return err
 	}
+	if err := e.removeManagerNode(ctx, e.managerNode(dir, c.ID)); err != nil {
+		return err
+	}
 	fmt.Fprintf(e.stdout, "%s\n", e.uninstallDatabase(ctx, dir, c, purge))
 	fmt.Fprint(e.stdout, i18n.T(e.l(), "manager-cli.uninstall_directory_kept", i18n.Args{"directory": dir}))
 	return nil
@@ -327,6 +337,9 @@ func (e *env) uninstallDatabase(ctx context.Context, dir string, c *managerconf.
 
 // removeService stops and removes the manager's service; one that was never installed is fine.
 func (e *env) removeService(ctx context.Context, c *managerconf.ManagerConfig) error {
+	if err := e.refuseResidentNodeUnit(c.ID); err != nil {
+		return err
+	}
 	if err := e.checkCompatibleService(c.ID); err != nil {
 		return err
 	}
@@ -396,6 +409,7 @@ func cmdStatus(ctx context.Context, e *env, args []string) error {
 			database = i18n.T(e.l(), "manager-cli.status_database_container", i18n.Args{"database": database, "state": e.containerState(ctx, c.DatabaseContainer)})
 		}
 		fmt.Fprint(e.stdout, i18n.T(e.l(), "manager-cli.status_manager", i18n.Args{"name": c.Name, "id": c.ID, "directory": d, "hub": c.Hub, "database": database, "service": e.serviceState(ctx, c.ID)}))
+		fmt.Fprint(e.stdout, i18n.T(e.l(), "manager-cli.status_node", i18n.Args{"state": e.nodeState(ctx, e.managerNode(d, c.ID))}))
 	}
 	return nil
 }
@@ -425,6 +439,9 @@ func (e *env) containerState(ctx context.Context, name string) string {
 func (e *env) serviceState(ctx context.Context, id string) string {
 	switch e.goos {
 	case "linux":
+		if err := e.refuseResidentNodeUnit(id); err != nil {
+			return err.Error()
+		}
 		if !fileExists(e.unitPath(id)) {
 			return i18n.T(e.l(), "manager-cli.service_not_installed_hint", i18n.Args{"command": "personad manager install"})
 		}
