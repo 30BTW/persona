@@ -11,22 +11,26 @@ import (
 
 // Decision describes the current owner decision when a supervision digest is delivered.
 type Decision struct {
-	AskedAt time.Time
-	Pending bool
-	Posted  bool
-	Held    bool
+	askedAt time.Time
+	pending bool
+	posted  bool
+	held    bool
+}
+
+func NewDecision(askedAt time.Time, pending bool, messageID string, held bool) Decision {
+	return Decision{askedAt: askedAt, pending: pending, posted: messageID != "", held: held}
 }
 
 // NeedsMain matches the queued escalation to the same pending, cardless decision.
 // Older relays have only a queue timestamp. A newer decision supersedes their snapshot.
 func (d Decision) NeedsMain(askedAt, queuedAt time.Time, held bool) bool {
-	if !d.Pending || d.Posted || d.Held != held {
+	if !d.pending || d.posted || d.held != held {
 		return false
 	}
 	if !askedAt.IsZero() {
-		return d.AskedAt.Equal(askedAt)
+		return d.askedAt.Equal(askedAt)
 	}
-	return queuedAt.IsZero() || !d.AskedAt.After(queuedAt)
+	return queuedAt.IsZero() || !d.askedAt.After(queuedAt)
 }
 
 type heldAsk struct {

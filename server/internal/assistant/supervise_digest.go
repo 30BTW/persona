@@ -1454,10 +1454,8 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			return prompts.SuperviseEntry{}, false, false
 		}
 		a, readable, found := s.askCopyReadable(t.ID)
-		decision := supervisequeue.Decision{
-			AskedAt: a.AskedAt, Held: a.ForBriefing, Posted: a.MessageID != "",
-			Pending: found && decisionOpen(&a, t) && a.AgentReply == nil && a.RecheckAt.IsZero(),
-		}
+		pending := found && decisionOpen(&a, t) && a.AgentReply == nil && a.RecheckAt.IsZero()
+		decision := supervisequeue.NewDecision(a.AskedAt, pending, a.MessageID, a.ForBriefing)
 		if !readable || !decision.NeedsMain(g.DecisionAskedAt, g.At, g.Held) {
 			return prompts.SuperviseEntry{}, false, !readable
 		}

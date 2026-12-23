@@ -15,12 +15,12 @@ func TestQueuedDecisionNeedsMain(t *testing.T) {
 		live Decision
 		want bool
 	}{
-		{"pending", Decision{AskedAt: asked, Pending: true}, true},
-		{"answered", Decision{AskedAt: asked}, false},
+		{"pending", NewDecision(asked, true, "", false), true},
+		{"answered", NewDecision(asked, false, "", false), false},
 		{"withdrawn", Decision{}, false},
-		{"replaced", Decision{AskedAt: now.Add(-time.Second), Pending: true}, false},
-		{"card posted", Decision{AskedAt: asked, Pending: true, Posted: true}, false},
-		{"held for briefing", Decision{AskedAt: asked, Pending: true, Held: true}, false},
+		{"replaced", NewDecision(now.Add(-time.Second), true, "", false), false},
+		{"card posted", NewDecision(asked, true, "card", false), false},
+		{"held for briefing", NewDecision(asked, true, "", true), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := tc.live.NeedsMain(asked, now, false); got != tc.want {
@@ -28,11 +28,11 @@ func TestQueuedDecisionNeedsMain(t *testing.T) {
 			}
 		})
 	}
-	live := Decision{AskedAt: asked, Pending: true}
+	live := NewDecision(asked, true, "", false)
 	if !live.NeedsMain(time.Time{}, now, false) || live.NeedsMain(time.Time{}, asked.Add(-time.Second), false) {
 		t.Fatal("legacy escalation did not respect the queue timestamp")
 	}
-	live.Held = true
+	live = NewDecision(asked, true, "", true)
 	if !live.NeedsMain(asked, now, true) {
 		t.Fatal("a pending held fallback lost its wake")
 	}
