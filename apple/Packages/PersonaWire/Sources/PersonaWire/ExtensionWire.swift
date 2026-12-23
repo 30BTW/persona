@@ -8621,6 +8621,8 @@ public nonisolated struct ExtensionView: Codable, Hashable, Sendable {
     /// `opened`) or nothing is left for them on it, so every device shows the same. Clients only read it. Absent for
     /// false. The card's root only: a detail page carries none, and extension views leave it out.
     public var needsLook: Bool?
+    /// Client-local bindings participate in view equality and stay off the wire.
+    public var v14Bindings: ExtensionV14BindingMap = .empty
 
     public init(title: String? = nil, sections: [ExtensionSection] = [], state: String? = nil, noCache: Bool? = nil, refreshAfter: Int? = nil, search: ExtensionSearch? = nil, filter: ExtensionFilter? = nil, tabs: ExtensionTabs? = nil, layout: String? = nil, review: ExtensionReview? = nil, fallback: String? = nil, pages: [String: ExtensionView]? = nil, model: ExtensionDataModel? = nil, displayMode: String? = nil, counts: [ExtensionViewCount]? = nil, entryCount: Int? = nil, needsLook: Bool? = nil) {
         self.title = title
