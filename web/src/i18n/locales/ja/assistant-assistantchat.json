@@ -23,6 +23,8 @@
   "segment_done": "新しいセッションを開始しました",
   "segment_busy": "現在の処理が終わるまでお待ちください。",
   "segment_active_ready": "これはすでに新しいセッションです。メッセージを送ると開始されます。",
+  "segment_active_replaceable": "最初のメッセージ待ちの新しいセッションです。送信前ならモードを変更できます。",
+  "segment_active_replaceable_mode": "最初のメッセージ待ちの新しいセッションです（現在：{mode}）。送信前ならモードを変更できます。",
   "segment_unavailable": "このチャットでは現在、新しいセッションを開始できません。",
   "compact": "コンテキストを圧縮",
   "new_main_ellipsis": "メインチャットを切り替える…",
