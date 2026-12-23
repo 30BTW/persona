@@ -488,11 +488,11 @@ var (
 
 // CardMarkdown turns GitHub Markdown (a model's answer) into what a card shows as written: outside code, "<" is
 // escaped, since cards read <at>, <font>, <link>… as their own tags (and drop what they do not know); an autolink
-// (<https://…>, <mailto:…>) becomes a card link first; GitHub blockquote alerts become bold labels; and a list is
-// nested the way cards nest it (listIndent). The assistant's persona-card charts are written as numbers first
-// (PersonaCards).
+// (<https://…>, <mailto:…>) becomes a card link first; GitHub blockquote alerts become bold labels; CJK strong-emphasis
+// flanking failures are repaired and special bare/explicit HTTP(S) URLs are protected; and a list is nested the way
+// cards nest it (listIndent). The assistant's persona-card charts are written as numbers first (PersonaCards).
 func CardMarkdown(s string) string {
-	s = listIndent(rewriteAlerts(PersonaCards(s)))
+	s = listIndent(repairStrongPunctuation(protectMarkdownURLs(rewriteAlerts(PersonaCards(s)))))
 	var b strings.Builder
 	last := 0
 	for _, loc := range fenceRe.FindAllStringIndex(s, -1) {
