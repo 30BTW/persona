@@ -17,6 +17,9 @@ func TestPlannedRunNamesAResolvedLaunchOnly(t *testing.T) {
 		{"no engine", &assistantwire.ResolvedLaunchWire{Machine: "example-computer", LegacyLauncher: "work"}, nil},
 		{"no model", &assistantwire.ResolvedLaunchWire{Machine: "example-computer", Runtime: "codex"},
 			&assistantwire.TaskPlannedRun{MachineID: "example-computer", Runtime: "codex"}},
+		{"the launcher's own model", &assistantwire.ResolvedLaunchWire{Machine: "example-computer", Runtime: "claude", Model: "example-model",
+			Sources: assistantwire.LaunchSourcesWire{Model: "launcher_default"}},
+			&assistantwire.TaskPlannedRun{MachineID: "example-computer", Runtime: "claude"}},
 		{"all three", &assistantwire.ResolvedLaunchWire{Machine: "example-computer", Runtime: "claude", Model: "example-model"},
 			&assistantwire.TaskPlannedRun{MachineID: "example-computer", Runtime: "claude", Model: "example-model"}},
 	} {
