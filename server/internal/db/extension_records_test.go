@@ -954,7 +954,9 @@ func TestExtensionRecordsLifecycleRestrictionAndExplicitClear(t *testing.T) {
 
 	_, err := d.pool.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE id=$1`, fixture.spaceID)
 	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
+	// PostgreSQL 18 changed the SQLSTATE for a RESTRICT delete from 23503 to 23001.
+	if !errors.As(err, &pgErr) || (pgErr.Code != "23001" && pgErr.Code != "23503") ||
+		pgErr.ConstraintName != "extension_record_heads_space_id_fkey" {
 		t.Fatalf("old delete path was not restricted: %v", err)
 	}
 	tx, err := d.beginStorage(ctx)
