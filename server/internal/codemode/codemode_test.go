@@ -282,13 +282,12 @@ func TestMetaToolAndRecursionGuard(t *testing.T) {
 
 	for _, name := range metaNames {
 		code := fmt.Sprintf(`
-			let c1 = "", c2 = "", c3 = "";
+			let c1 = "", c2 = "";
 			try { tools.call(%q, {}); } catch (e) { c1 = e.code; }
 			const b = batch([{tool: %q, params: {}}]);
 			c2 = b[0].code;
-			try { requestWrite(%q, {}, "nope"); } catch (e) { c3 = e.code; }
-			return { c1, c2, c3, directMissing: typeof tools[%q] === "undefined" };
-		`, name, name, name, name)
+			return { c1, c2, directMissing: typeof tools[%q] === "undefined" };
+		`, name, name, name)
 
 		out, err := exec.Execute(context.Background(), NewRequest(code))
 		if err != nil || !out.OK() {
@@ -298,15 +297,29 @@ func TestMetaToolAndRecursionGuard(t *testing.T) {
 			Result struct {
 				C1            string `json:"c1"`
 				C2            string `json:"c2"`
-				C3            string `json:"c3"`
 				DirectMissing bool   `json:"directMissing"`
 			} `json:"result"`
 		}
 		if err := json.Unmarshal(out.JSON(), &env); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		if env.Result.C1 != "recursion_blocked" || env.Result.C2 != "recursion_blocked" || env.Result.C3 != "recursion_blocked" || !env.Result.DirectMissing {
+		if env.Result.C1 != "recursion_blocked" || env.Result.C2 != "recursion_blocked" || !env.Result.DirectMissing {
 			t.Fatalf("name=%q: expected all recursion_blocked and directMissing=true, got %+v", name, env.Result)
+		}
+
+		out, err = exec.Execute(context.Background(), NewRequest(fmt.Sprintf(`
+			try { requestWrite(%q, {}, "nope"); } catch (_) {}
+			return tools.kb_search({});
+		`, name)))
+		if err != nil || out.OK() || out.Calls() != 0 || out.WriteCalls() != 0 {
+			t.Fatalf("name=%q: expected write refusal with zero calls: err=%v calls=%d writeCalls=%d out=%s", name, err, out.Calls(), out.WriteCalls(), out.JSON())
+		}
+		var writeEnv execResponse
+		if err := json.Unmarshal(out.JSON(), &writeEnv); err != nil {
+			t.Fatalf("name=%q: unmarshal write response: %v", name, err)
+		}
+		if len(writeEnv.Errors) != 1 || writeEnv.Errors[0].Code != "recursion_blocked" {
+			t.Fatalf("name=%q: expected one recursion_blocked error, got %+v", name, writeEnv.Errors)
 		}
 	}
 	if called.Load() != 0 {
