@@ -233,6 +233,52 @@ test('a policy that cannot be written fails closed without sending the message',
   await ask(f, id, 'hello', '', 'echo: hello')
 })
 
+
+// Kiro restores a session's saved agent on session/load whatever --agent says; a conversation that
+// already has turns on the default agent is moved with session/set_mode.
+test('an existing conversation saved on the default agent gets, changes and clears a policy', async (t) => {
+  const f = await setup(t)
+  const id = await startSupervised(f)
+  const raw = await f.rawOf(id)
+  await ask(f, id, 'remember banana', '', 'echo: remember banana')
+  await ask(f, id, 'which policy', undefined, 'policy: none')
+  // Make sure the next load comes from a fresh process that restores the saved agent.
+  await f.restart()
+
+  await ask(f, id, 'which policy', 'RULE-ALPHA', 'policy: RULE-ALPHA')
+  let all = await f.calls()
+  let load = all.filter((c) => c.type === 'load').at(-1)
+  assert.equal(agentArg(load), policyAgentName(raw))
+  assert.equal(load.mode, 'guarded', 'Kiro restored the saved agent on load')
+  assert.equal(all.filter((c) => c.type === 'set_mode').at(-1)?.modeId, policyAgentName(raw))
+
+  await ask(f, id, 'which policy', 'RULE-BRAVO', 'policy: RULE-BRAVO')
+  load = (await f.calls()).filter((c) => c.type === 'load').at(-1)
+  assert.equal(load.mode, policyAgentName(raw), 'the moved agent is remembered by later loads')
+
+  await ask(f, id, 'which policy', '', 'policy: none')
+  all = await f.calls()
+  load = all.filter((c) => c.type === 'load').at(-1)
+  assert.equal(agentArg(load), '')
+  assert.equal(load.mode, 'kiro_default', 'the deleted policy agent falls back to the built-in default')
+  assert.equal(all.filter((c) => c.type === 'set_mode').at(-1)?.modeId, 'guarded', 'moved back to the configured default agent')
+  assert.equal(existsSync(f.agentPath(raw)), false)
+  const texts = (await f.items(id)).filter((i) => i.kind === 'text').map((i) => i.text)
+  assert.ok(texts.includes('remember banana'), 'history kept throughout')
+})
+
+test('an existing conversation whose agent cannot be switched refuses the prompt', async (t) => {
+  const f = await setup(t)
+  const id = await startSupervised(f)
+  await ask(f, id, 'hello', '', 'echo: hello')
+  await f.restart()
+  f.env.KIRO_TEST_SET_MODE_FAIL = '1'
+  await assert.rejects(f.call('session.send', { session_id: id, text: 'which policy', assistant: true, supervision_instructions: 'RULE-ALPHA' }), { code: 'assistant_supervision_runtime' })
+  assert.equal((await f.calls()).filter((c) => c.type === 'prompt').length, 1)
+  delete f.env.KIRO_TEST_SET_MODE_FAIL
+  await ask(f, id, 'which policy', 'RULE-ALPHA', 'policy: RULE-ALPHA')
+})
+
 test('a mismatched agent on resume refuses the prompt', async (t) => {
   const f = await setup(t)
   const id = await startSupervised(f)

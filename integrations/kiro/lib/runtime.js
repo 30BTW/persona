@@ -10,7 +10,7 @@ import { assistantMcpServers, hasCommandField, isAssistantCwd, isMemoryWrite, is
 import { effortsFor, listModels, listNativeSessions } from './catalog.js'
 import { identities, nativeID, personaID, stateHome } from './identity.js'
 import { addItem, applyUpdate, creditNotice, flush, insertCreditNotices, isUserText, reconcileReplay, restoreFailures, toolInput, toolName, transcript } from './items.js'
-import { failClosed, policyAgentCurrent, policyDigest, removePolicyAgent, sweepPolicyAgents, touchPolicyAgent, writePolicyAgent } from './policy.js'
+import { failClosed, policyAgentCurrent, policyDigest, readDefaultAgent, removePolicyAgent, sweepPolicyAgents, touchPolicyAgent, writePolicyAgent } from './policy.js'
 import { usageReport } from './usage.js'
 
 const RUNTIME = 'kiro'
@@ -363,7 +363,7 @@ export function createKiroRuntime({
       seen: new Set(), failures: [], startedHere: false, persisted: false, stale: false, model: '',
       mode: 'default', effort: '', available: new Set(), wantedModel: '',
       assistant: false, memoryDir: '', pendingPermissions: 0,
-      policyText: '', policyHash: '', policyName: '', policyFailed: false,
+      policyText: '', policyHash: '', policyName: '', policyFailed: false, policyCleared: false,
     }
   }
 
@@ -505,6 +505,52 @@ export function createKiroRuntime({
     return !s.policyFailed && acp?.policyHash === s.policyHash && acp.modeVerified === true
   }
 
+  // `--agent` only picks the agent of a session that has none saved yet: Kiro restores a session's
+  // saved agent on session/load (kiro-cli 3.14.0). A worker started with `--agent` lists the policy
+  // agent among its modes, so a session saved on another agent is moved with session/set_mode, which
+  // Kiro remembers for later loads. set_mode fails for a mode the process does not know, so its
+  // success is the confirmation; Kiro has no call that reads the current agent back.
+  // A session whose policy was cleared would otherwise fall back to Kiro's built-in default when its
+  // saved policy agent is gone, losing the user's agent (and its shell allow list), so it is moved
+  // back to the configured default agent.
+  async function settleAgent(s, acp, modes) {
+    const current = typeof modes?.currentModeId === 'string' ? modes.currentModeId : ''
+    const available = new Set((Array.isArray(modes?.availableModes) ? modes.availableModes : [])
+      .map((mode) => mode?.id).filter((id) => typeof id === 'string'))
+    let target = acp.agent
+    if (!target) {
+      if (!s.policyCleared) return
+      try { target = readDefaultAgent({ env, cwd: s.cwd }).source } catch { target = '' }
+      if (!target || target === current) {
+        s.policyCleared = false
+        return
+      }
+    }
+    if (current === target) {
+      acp.modeVerified = true
+      if (!acp.agent) s.policyCleared = false
+      return
+    }
+    let moved = false
+    if (available.has(target)) {
+      try {
+        await acp.call('session/set_mode', { sessionId: s.raw, modeId: target })
+        moved = true
+      } catch (error) {
+        log(`Kiro could not move session ${s.raw} to agent ${target}: ${errorDetail(error) || 'unknown error'}`)
+      }
+    } else {
+      log(`Kiro does not offer agent ${target} for session ${s.raw}`)
+    }
+    if (acp.agent) {
+      acp.modeVerified = moved
+      if (!moved) log(`Kiro loaded a supervised session on agent ${current.slice(0, 80) || 'unknown'} instead of its policy agent`)
+      return
+    }
+    if (moved) s.policyCleared = false
+    else if (s.policyCleared) throw failClosed('Kiro could not return this conversation to its default agent after its supervision policy was cleared')
+  }
+
   // Applies `supervision_instructions` from session.start / session.send (docs/integrations/runtimes.md,
   // "Optional supervision policy channel"). Absent keeps the current policy; "" clears it. A change
   // rewrites the session's agent and retires an idle worker so the next one starts on it; while a
@@ -533,6 +579,7 @@ export function createKiroRuntime({
           s.policyName = name
         } else {
           if (!removePolicyAgent({ env, rawId: s.raw })) throw failClosed('Kiro could not remove the supervision policy agent')
+          if (s.policyHash) s.policyCleared = true
           s.policyText = ''
           s.policyHash = ''
           s.policyName = ''
@@ -638,11 +685,9 @@ export function createKiroRuntime({
           throw error
         }
         adoptModels(s, result.models)
-        if (acp.agent) {
-          const modeId = result.modes?.currentModeId
-          acp.modeVerified = modeId === acp.agent
-          if (!acp.modeVerified) log(`Kiro loaded a supervised session on agent ${typeof modeId === 'string' ? modeId.slice(0, 80) : 'unknown'} instead of its policy agent`)
-        }
+        await settleAgent(s, acp, result.modes)
+        if (stopped) throw new Error('Kiro runtime has stopped')
+        if (!acp.writable || s.acp !== acp) throw new Error('Kiro ACP disconnected')
         restoreContextUsage(s, await savedContextUsage(s.raw))
         flush(s.replay)
         const credits = await turnCredits(s.raw)
