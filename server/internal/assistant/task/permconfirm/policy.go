@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -206,12 +207,17 @@ func BuildExecutionOffer(preview assistantwire.TaskPermissionPreview, sessionID 
 	return offer
 }
 
-// RefreshAskOptionOffers re-evaluates pending decision option permission offers against live settings.
-func RefreshAskOptionOffers(options []assistantwire.TodoDecisionOption, fetchOffer func() *assistantwire.TodoExecutionPermission) []assistantwire.TodoDecisionOption {
+// RefreshAskOptionOffers re-evaluates pending decision option permission offers against live settings. A list that works
+// out the offer of to-do todo to check what it kept does not work it out again for its new answer (todolist.Once).
+func RefreshAskOptionOffers(ctx context.Context, todo string, options []assistantwire.TodoDecisionOption, fetchOffer func() *assistantwire.TodoExecutionPermission) []assistantwire.TodoDecisionOption {
 	if !slices.ContainsFunc(options, func(o assistantwire.TodoDecisionOption) bool { return o.ExecutionPermission != nil }) {
 		return options
 	}
-	offer := fetchOffer()
+	offer := todolist.Once(ctx, "execution offer of "+todo, func() (*assistantwire.TodoExecutionPermission, bool) {
+		offer := fetchOffer()
+		// None may be a failed read, and "device" is a launch that could not be checked: the new answer tries again.
+		return offer, offer != nil && offer.Source != "device"
+	})
 	cloned := slices.Clone(options)
 	for i, o := range cloned {
 		if o.ExecutionPermission != nil {

@@ -108,6 +108,7 @@ func (s Source) Serve(w http.ResponseWriter, r *http.Request, role string, tag b
 		}
 		return
 	}
+	ctx = s.withSharedWork(ctx)
 	looked := telemetry.ListLookup(ctx, telemetry.ListTodos)
 	cached, finish := begin(ctx)
 	if finish == nil {
@@ -186,6 +187,7 @@ func (cache *Projection[T]) Read(ctx context.Context, s Source, query string, bu
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
+	ctx = s.withSharedWork(ctx)
 	lang := i18n.From(ctx)
 	if cache.query == query && cache.language == lang && s.current(ctx, cache.guard) == LookupHit {
 		return cache.value, nil

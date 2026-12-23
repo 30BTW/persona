@@ -223,7 +223,7 @@ func (s *Service) todoAsksInZone(ctx context.Context, loc *time.Location, ids ma
 				}
 			}
 			if w.ask.Answer == nil {
-				a.Options = permconfirm.RefreshAskOptionOffers(a.Options, func() *assistantwire.TodoExecutionPermission {
+				a.Options = permconfirm.RefreshAskOptionOffers(ctx, w.todo, a.Options, func() *assistantwire.TodoExecutionPermission {
 					task, _ := s.todoNow(w.todo)
 					return s.executionOffer(ctx, task)
 				})
