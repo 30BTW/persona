@@ -37,13 +37,31 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
 
 ## Session behavior
 
+- **Assistant conversations ask Persona before every write and command.** Kiro's v2 engine runs a command that
+  matches an agent's `toolsSettings.shell.allowedCommands`, a tool in `allowedTools` or a path in `allowedPaths`
+  without asking, so Persona's gates, read-only checks and phone confirmations would never see it. An assistant
+  conversation therefore runs on `~/.kiro/agents/persona-assistant.json` (or its supervision policy agent), a copy
+  of `chat.defaultAgent` without those auto-approvals (`lib/agentcopy.js`). v2 has no "ask" rule: an
+  `allowedCommands` list with `denyByDefault: true` whose patterns share one literal prefix (such as a guard
+  wrapper `D:\Tools\guard\run.ps1 …`) becomes a `deniedCommands` pattern refusing every command that does not start
+  with that prefix, and the ones that do are asked about. A list that cannot be reduced that way leaves the shell
+  refused (logged once), never more open. The user's deny rules stay. A conversation saved on another agent is
+  moved with `session/set_mode`, and the start or prompt is refused (`unsupported`) when Kiro does not run it on
+  that agent. The user's agent files are never changed.
+- **Assistant environment (`caps.assistant_environment`).** The `env` the node sends on `session.start`,
+  `session.send` and `session.modes` (an object of names to strings, checked before use) is set on that
+  conversation's dedicated `kiro-cli` worker when it starts, replacing a variable of the same name in any case;
+  a running worker keeps its environment, and the newest snapshot goes to the next one. Ordinary Agent sessions
+  and the companion's own processes never get it, and its values are never logged. When the node offers
+  `assistant_command_gate`, an assistant shell request is never approved locally: its card goes to the node's
+  command gate in every mode. A local shell wrapper that starts commands in a fresh environment has to pass these
+  variables on itself.
 - **"Always allow" is remembered by the hub (`caps.keep_always`).** The companion never grants Kiro's own
   **Allow always**, so Kiro stores no rule and a revoked hub rule applies at once. Kiro names a written file
   `path`; a card for a write to exactly one absolute file also carries it as `file_path`, the field the node
   scopes a file rule by (`tool:Edit(//dir/**)`). A relative path, a patch, or a second path field leaves the
-  card without one. The node computes those scoped keys only for runtimes that also declare
-  `caps.assistant_environment`, which Kiro does not yet, and otherwise only for cards that carry an
-  `always_label`, which Kiro's cards never do; until then the declaration changes no card.
+  card without one. The node computes those scoped keys for assistant conversations, since Kiro declares
+  `caps.assistant_environment`.
 - **Read-only starts (`caps.readonly`).** A `session.start` of an Agent with `permission_mode: "plan"` (a read-only
   task, or a plan start) runs on its own agent `~/.kiro/agents/persona-ro-<Persona session id>.json` from the first
   worker on. That agent offers only `read`, `grep`, `glob`, `web_fetch`, `web_search`, `introspect` and `thinking`,
@@ -60,7 +78,8 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
   `supervision_instructions` gets its own agent `~/.kiro/agents/persona-sup-<native session id>.json`: a full copy
   of Kiro's `chat.defaultAgent` (looked up in the worker's `.kiro/agents` first, then globally; Kiro's built-in
   default when none is set), with `name` changed and the policy appended to `prompt` after
-  `# Persona supervision policy`. Tool settings such as `toolsSettings.shell.allowedCommands` are kept. A
+  `# Persona supervision policy`. Like the assistant agent, the copy keeps the user's restrictions but none of its
+  auto-approvals (see above); a file written by an older companion is rewritten before its next worker. A
   configured default agent that cannot be read, or one written in Markdown, fails the conversation closed rather
   than running it with fewer restrictions. The file is written atomically beside a `persona-sup-<id>.meta` digest
   record. The conversation's dedicated worker starts with `--agent persona-sup-<id>` (next to `--effort`); a new
@@ -71,11 +90,12 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
   remembers the move). A prompt runs only once `currentModeId` is the policy agent or `set_mode` to it succeeded.
   A different policy on an idle conversation rewrites the file, stops the worker and
   loads the session in a new one (history stays); while a turn runs it is refused with `busy`; `""` deletes the
-  file and moves the conversation back to the default agent (Kiro would otherwise fall back to its built-in
+  file and moves the conversation back to `persona-assistant` (Kiro would otherwise fall back to its built-in
   default). A session whose saved agent (`session_state.agent_name` in Kiro's session file) is a
   `persona-sup-` agent that no longer exists, after an interrupted clear, the expiry sweep or a manual delete, is
-  moved back the same way on its next load. Any failure answers `assistant_supervision_runtime` without sending the
-  message. The policy is never put into a message or into `~/.persona/assistant`. Kiro has no session close, so
+  moved back the same way on its next load. A policy that cannot be applied or removed answers
+  `assistant_supervision_runtime`, and a conversation that cannot be moved to `persona-assistant` is refused with
+  `unsupported`, both without sending the message. The policy is never put into a message or into `~/.persona/assistant`. Kiro has no session close, so
   policy agents no live conversation uses are removed after 7 days without use (checked at start and hourly).
   Verified with `kiro-cli` 3.14.0: a 48 KB policy applies in full and is still followed after `/compact`.
 - Start and send text in an existing workspace, follow streamed output and inspect tool calls and results.

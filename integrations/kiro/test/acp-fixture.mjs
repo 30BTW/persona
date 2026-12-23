@@ -84,7 +84,8 @@ async function acp() {
     for (const file of await readdir(join(home, '.kiro', 'agents'))) {
       if (!file.endsWith('.json')) continue
       const name = file.slice(0, -5)
-      if (name === agentName && process.env.KIRO_TEST_IGNORE_AGENT) continue
+      if (name === agentName && process.env.KIRO_TEST_IGNORE_AGENT &&
+          (process.env.KIRO_TEST_IGNORE_AGENT === '1' || name.startsWith(process.env.KIRO_TEST_IGNORE_AGENT))) continue
       try { agentConfigs.set(name, JSON.parse(await readFile(join(home, '.kiro', 'agents', file), 'utf8'))) } catch {}
     }
   } catch {}
@@ -319,6 +320,8 @@ async function acp() {
           } })
         } else if (text === 'which agent') {
           await finish([agent('agent: ' + modeId)])
+        } else if (text.startsWith('which env ')) {
+          await finish([agent('env: ' + (process.env[text.slice('which env '.length)] ?? 'unset'))])
         } else if (text === 'which policy') {
           await finish([agent('policy: ' + policyText())])
         } else if (text === 'which engine') {

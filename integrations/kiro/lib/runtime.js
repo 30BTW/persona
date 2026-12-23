@@ -10,9 +10,10 @@ import { assistantMcpServers, hasCommandField, isAssistantCwd, isMemoryWrite, is
 import { effortsFor, listModels, listNativeSessions } from './catalog.js'
 import { identities, nativeID, personaID, stateHome } from './identity.js'
 import { addItem, applyUpdate, creditNotice, flush, insertCreditNotices, isUserText, reconcileReplay, restoreFailures, toolInput, toolName, transcript, withFilePath } from './items.js'
-import { failClosed, POLICY_AGENT_PREFIX, policyAgentCurrent, policyAgentExists, policyDigest, readDefaultAgent, removePolicyAgent, sweepPolicyAgents, touchPolicyAgent, writePolicyAgent } from './policy.js'
+import { ASSISTANT_AGENT, failClosed, POLICY_AGENT_PREFIX, policyAgentCurrent, policyAgentExists, policyDigest, readDefaultAgent, removePolicyAgent, sweepPolicyAgents, touchPolicyAgent, writeAssistantAgent, writePolicyAgent } from './policy.js'
 import { ensureReadonlyAgent, READONLY_AGENT_PREFIX, readonlyAgentName, readonlyUnsupported, removeReadonlyAgent, sweepReadonlyAgents } from './readonly.js'
 import { usageReport } from './usage.js'
+import { assistantEnv, mergeEnv } from './env.js'
 
 const RUNTIME = 'kiro'
 const LABEL = 'Kiro CLI'
@@ -113,6 +114,7 @@ export function createKiroRuntime({
   let usageFlight
   let usageAt = 0
   let warnedPersonad = false
+  let warnedShell = false
   // Assistant shell gates: the hub's tools with a `shell` declaration. The list is
   // cached, dropped when the hub reconnects, and fetched again after a failure.
   const gates = { shell: [], ready: false, epoch: 0, promise: undefined }
@@ -174,7 +176,7 @@ export function createKiroRuntime({
   const rt = createRuntime({ listSessions, listHistory, items, item, image, cursor, start, send, interrupt, modes, models }, {
     runtime: RUNTIME, name: LABEL, launcher: RUNTIME,
     launchers: launcherList(catalog),
-    modelSwitch: true, assistant: true, supervisionPolicy: true, readonly: true, keepAlways: true, socketPath, retryMs, log, instance,
+    modelSwitch: true, assistant: true, supervisionPolicy: true, readonly: true, keepAlways: true, assistantEnvironment: true, socketPath, retryMs, log, instance,
     onHub: (connected) => {
       resetShellGates()
       if (!connected || stopped) return
@@ -337,14 +339,24 @@ export function createKiroRuntime({
     // write it fails the start closed.
     // A read-only session always starts on its read-only agent. The file is written again if it went
     // missing: without it Kiro would load the session on its built-in default, which can write.
-    const agent = s.readonlyAgent || (s.policyHash ? s.policyName : '')
+    // An assistant conversation runs on a generated copy of the default agent that auto-approves
+    // nothing (its policy agent when it has one), so every write and command reaches Persona.
+    const agent = s.readonlyAgent || (s.policyHash ? s.policyName : s.assistant ? ASSISTANT_AGENT : '')
     if (s.readonlyAgent) {
       ensureReadonlyAgent({ env, name: s.readonlyAgent })
-    } else if (agent && !policyAgentCurrent({ env, rawId: s.raw, hash: s.policyHash })) {
-      writePolicyAgent({ env, cwd: s.cwd, rawId: s.raw, policy: s.policyText })
+    } else if (s.policyHash) {
+      if (!policyAgentCurrent({ env, rawId: s.raw, hash: s.policyHash })) {
+        writePolicyAgent({ env, cwd: s.cwd, rawId: s.raw, policy: s.policyText })
+      }
+    } else if (s.assistant) {
+      const { shell } = writeAssistantAgent({ env, cwd: s.cwd })
+      if (shell === 'denied' && !warnedShell) {
+        warnedShell = true
+        log('Kiro assistant conversations cannot run shell commands: the default agent allows commands Persona cannot turn into questions')
+      }
     }
     const acp = new KiroAcp({
-      bin: executable, args: acpArgs(effort, agent), cwd, env: childEnv(env),
+      bin: executable, args: acpArgs(effort, agent), cwd, env: childEnv(s.assistant ? mergeEnv(env, s.env) : env),
       onUpdate: (params) => {
         if (s.acp === acp && params?.sessionId === s.raw && params.update) onUpdate(s, params.update, params)
       },
@@ -403,6 +415,8 @@ export function createKiroRuntime({
       policyKnown: false,
       // A read-only session (caps.readonly): the agent it runs on; '' for every other session.
       readonlyAgent: '',
+      // The assistant environment for this conversation's next dedicated worker (caps.assistant_environment).
+      env: undefined,
     }
   }
 
@@ -583,7 +597,7 @@ export function createKiroRuntime({
     }
     if (current === target) {
       acp.modeVerified = true
-      if (!acp.agent) s.policyCleared = false
+      if (!acp.agent || !s.policyHash) s.policyCleared = false
       return
     }
     let moved = false
@@ -599,7 +613,8 @@ export function createKiroRuntime({
     }
     if (acp.agent) {
       acp.modeVerified = moved
-      if (!moved) log(`Kiro loaded a supervised session on agent ${current.slice(0, 80) || 'unknown'} instead of its policy agent`)
+      if (moved && !s.policyHash) s.policyCleared = false
+      if (!moved) log(`Kiro loaded a session on agent ${current.slice(0, 80) || 'unknown'} instead of ${acp.agent.slice(0, 80)}`)
       return
     }
     if (moved) s.policyCleared = false
@@ -985,9 +1000,12 @@ export function createKiroRuntime({
     if (isMemoryWrite(kind, input, s.memoryDir, s.cwd)) return allowOnce(options)
     if (s.mode === 'acceptEdits' && isWriteKind(kind)) return allowOnce(options)
     if (s.mode === 'auto' || s.mode === 'bypassPermissions') {
+      // A node offering its command gate (assistant_command_gate) decides every shell command itself,
+      // allowing an ungated one in bypassPermissions, as for Antigravity; the card goes to it.
+      const nodeGate = rt.nodeHas('assistant_command_gate') && (shell || hasCommandField(input))
       // A shell tool, or any tool whose input carries a command, is auto-approved only when
       // that command could be checked against a loaded gate list.
-      if (!(shell || hasCommandField(input)) || (command && gates.ready)) return allowOnce(options)
+      if (!nodeGate && (!(shell || hasCommandField(input)) || (command && gates.ready))) return allowOnce(options)
     }
     return askPermission(s, turn, named, call, input, options)
   }
@@ -1038,6 +1056,8 @@ export function createKiroRuntime({
     if (assistant && ASSISTANT_MODES.includes(requestedMode)) s.mode = requestedMode
     else if (!assistant && !readonly && requestedMode === 'bypassPermissions') s.mode = 'bypassPermissions'
     if (assistant && typeof params.memory_dir === 'string' && params.memory_dir) s.memoryDir = params.memory_dir
+    // Applied to this conversation's dedicated workers only; validated before anything starts.
+    if (assistant) s.env = assistantEnv(params.env)
     // Resolved before the worker exists: a missing personad fails the start clearly.
     const mcpServers = mcpServersFor(s)
     const acp = worker(cwd, s, s.effort)
@@ -1052,6 +1072,12 @@ export function createKiroRuntime({
       if (readonly) {
         if (result.modes?.currentModeId !== s.readonlyAgent) {
           throw readonlyUnsupported('Kiro did not start this session on its read-only agent')
+        }
+        acp.modeVerified = true
+      }
+      if (assistant) {
+        if (result.modes?.currentModeId !== ASSISTANT_AGENT) {
+          throw new RpcError('Kiro did not start this conversation on the agent that asks Persona before writes', 'unsupported', { delivered: 'none' })
         }
         acp.modeVerified = true
       }
@@ -1150,9 +1176,13 @@ export function createKiroRuntime({
   // The chat switches permission mode and model on a session that already
   // exists. Reasoning effort is chosen when the session starts, so a request to
   // change it in a running chat is refused rather than silently ignored.
-  async function modes({ session_id, permission_mode, model, effort }) {
+  async function modes({ session_id, permission_mode, model, effort, env: snapshot }) {
     const s = await requireSession(session_id)
     if (stopped) throw new Error('Kiro runtime has stopped')
+    if (s.assistant) {
+      const next = assistantEnv(snapshot)
+      if (next) s.env = next
+    }
     if (s.turn) throw new RpcError('Kiro is processing a message', 'turn_running')
     // Validate everything before changing anything, so a refused request leaves the session as it was.
     if (effort && effort !== sessionEffort(s)) {
@@ -1233,6 +1263,9 @@ export function createKiroRuntime({
         mode = requested
       }
       if (typeof params.memory_dir === 'string' && params.memory_dir) memoryDir = params.memory_dir
+      // The newest snapshot is used by the next worker; a running one keeps its environment.
+      const next = assistantEnv(params.env)
+      if (next) s.env = next
     }
     // The policy goes on the session's own agent, never into the message.
     await applyPolicy(s, params)
@@ -1289,6 +1322,9 @@ export function createKiroRuntime({
         // Retire the worker so the next input starts over on the current policy.
         discardWorker(s, turn.acp)
         if (s.readonlyAgent) throw readonlyUnsupported('Kiro could not run this session on its read-only agent')
+        if (!s.policyHash && !s.policyFailed && turn.acp.agent === ASSISTANT_AGENT) {
+          throw new RpcError('Kiro could not run this conversation on the agent that asks Persona before writes', 'unsupported', { delivered: 'none' })
+        }
         throw failClosed('Kiro could not run this conversation on its supervision policy')
       }
       // Loading may have restored the ID from a previously failed turn.

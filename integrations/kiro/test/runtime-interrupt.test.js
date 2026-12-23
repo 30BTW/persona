@@ -34,7 +34,9 @@ if (process.argv.includes('--list-models')) {
     if (method === 'initialize') {
       write({ id, result: { protocolVersion: 1, agentInfo: { name: 'Mock Kiro' }, agentCapabilities: { loadSession: true, sessionCapabilities: {} } } })
     } else if (method === 'session/new') {
-      write({ id, result: { sessionId: sid, models: { currentModelId: 'auto', availableModels: [{ modelId: 'auto', name: 'auto' }] } } })
+      const at = process.argv.indexOf('--agent')
+      const mode = at >= 0 ? process.argv[at + 1] : 'kiro_default'
+      write({ id, result: { sessionId: sid, models: { currentModelId: 'auto', availableModels: [{ modelId: 'auto', name: 'auto' }] }, modes: { currentModeId: mode, availableModes: [{ id: mode, name: mode }] } } })
     } else if (method === 'session/prompt') {
       promptId = id
       write({ method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'tool_call', toolCallId: 'tool-1', title: 'Run command', kind: 'execute', rawInput: { command: 'printf hi' } } } })
