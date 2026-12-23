@@ -789,6 +789,24 @@ changes: merge it, keep its note, and append yours with a new pair.
 - Skip the read when it cannot change anything: while the box holds one line, keep the line's room (font and width, read right after a measurement, when the page is already laid out) and measure the words on a canvas, which lays nothing out. And give derived lists the same identity when their entries are the same: `CommentMarks` rebuilt its marks from the quote list on every key and measured every mark's range again, though none had moved.
 - Measure with the dev server and a trace with JS stacks (`disabled-by-default-devtools.timeline.stack`): count the `Layout` events that carry a stack, per key, by the source line on top.
 
+## A chat's live items go on its end, not through all of it (#39416)
+
+- `mergeItems` went through the whole conversation for each batch: a map of it, two sorts, the folds and the messages
+  that bound them, and a comparison with the list before. One item in a chat of 2,500 took 1 to 2 ms, on every version
+  since at least 2026-12-15, and nobody saw it with one chat open.
+- It runs in a state updater, so React does it while it draws, and again for each waiting update when a draw is
+  interrupted. With three such chats in the split stage the merges took longer than the items took to come. The waiting
+  ones piled up, each draw had more to do than the last, and one frame reached 26 s.
+- A chat the page follows is cut to about its newest 128 items, but kept whole once an older item started a subagent or
+  is queued. The chats that do the most are the ones that only grow.
+- `appendLive` (`web/src/lib/turns.ts`) now puts a batch at the end, or renews its items in place, and gives up for the
+  whole merge when the batch may do anything else. `turns.live-merge.test.ts` holds both to the same result over
+  thousands of made-up conversations, has one case for each condition, and counts how much of the chat is read.
+- Cutting the oldest items off keeps this only through `withoutOldest`: a plain `slice` is a list `mergeItems` does not
+  know, and the next item goes the long way.
+- Measure a page that stays open for minutes: `web/e2e/split-stream-long-tasks.mjs`. In its first half minute the page
+  was fine.
+
 ## A merge that changes nothing returns what it was given (#36534)
 
 - `mergeItems` built a new array on every call, so a batch that only repeated what the chat had still gave React new items. Every line was then recomputed, every effect keyed on the items ran again, and the scroll effect read `scrollHeight` (a forced page layout). In production, after a switch into some chats, the page did this eight to ten times a second for over a minute: React's scheduler ran each round, with no input, request or socket message behind it.

@@ -7,7 +7,7 @@ import { isProgramError } from "../../lib/network-failure";
 import { sessionLoadError } from "../../lib/session-link";
 import { getState, listenSession, markConversationDeleted, send, type ItemsEvent } from "../../lib/store";
 import { afterPull, afterPush, FRESH_TALLY, newestItemAt, notLive as tallyNotLive, RevWatch, shouldPull, type StaleTally } from "../../lib/stale-page";
-import { foldsNeedingBoundaryRecovery, insideFold, isAnswerText as isAssistantAnswer, isUserInput, mergeItems, replyTailItem as tailItem, savedReply, segments, viewFeedbackOnly, withoutFolded } from "../../lib/turns";
+import { foldsNeedingBoundaryRecovery, insideFold, isAnswerText as isAssistantAnswer, isUserInput, mergeItems, replyTailItem as tailItem, savedReply, segments, viewFeedbackOnly, withoutFolded, withoutOldest } from "../../lib/turns";
 import { sameValue } from "../../lib/stable-lines";
 import { isEcho, type Sent } from "../../lib/echo";
 import { chosenManager } from "../../lib/manager-choice";
@@ -934,7 +934,7 @@ export function useTranscript(mid: string, sid: string, opts: {
       let start = latest.length - FEED_CACHE_MAX_SESSION_ITEMS;
       while (start < latest.length && start > 0 && latest[start].seq === latest[start - 1].seq) start++;
       if (start > 0 && start < latest.length) {
-        latest = latest.slice(start);
+        latest = withoutOldest(latest, start);
         latestMore = true;
       }
     };
@@ -1021,7 +1021,7 @@ export function useTranscript(mid: string, sid: string, opts: {
           !following.current?.() || pendingGapFill || gapTimer.current !== undefined || pageHub.reading.size) return;
       const start = followingWindowStart(rows, expanded.current);
       if (!start) return;
-      const tail = rows.slice(start);
+      const tail = withoutOldest(rows, start);
       const first = tail[0].seq;
       trimmedSequence.current = rows[start - 1].seq === first ? first : undefined;
       setItems(have => have === rows ? tail : have);
