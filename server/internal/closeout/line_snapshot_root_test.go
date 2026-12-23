@@ -17,13 +17,15 @@ func TestCloseoutLine(t *testing.T) {
 		c    proto.Closeout
 		want string
 	}{
-		"missing":      {proto.Closeout{Status: proto.CloseoutNotDone, Missing: "the staging key", Did: []string{"x"}}, "Not finished: the staging key"},
-		"waiting":      {proto.Closeout{Status: proto.CloseoutBlocked, Waiting: "review"}, "Not finished: review"},
-		"did":          {proto.Closeout{Status: proto.CloseoutNotDone, Did: []string{"moved the cache", "y"}}, "Not finished: moved the cache"},
-		"nothing":      {proto.Closeout{Status: proto.CloseoutNotDone}, "Not finished"},
-		"not merged":   {proto.Closeout{Status: proto.CloseoutDone, Merged: "yes", Deployed: "yes", Checked: &proto.CloseoutChecked{Merged: "no", Deployed: "no"}}, "Says merged, but the pull request is not merged"},
-		"not deployed": {proto.Closeout{Status: proto.CloseoutDone, Merged: "yes", Deployed: "yes", Checked: &proto.CloseoutChecked{Merged: "yes", Deployed: "no"}}, "Says deployed, but the running version does not have it"},
-		"confirmed":    {proto.Closeout{Status: proto.CloseoutNotDone, Merged: "yes", Missing: "a deploy", Checked: &proto.CloseoutChecked{Merged: "yes"}}, "Not finished: a deploy"},
+		"missing":                   {proto.Closeout{Status: proto.CloseoutNotDone, Missing: "the staging key", Did: []string{"x"}}, "Not finished: the staging key"},
+		"waiting":                   {proto.Closeout{Status: proto.CloseoutBlocked, Waiting: "review"}, "Not finished: review"},
+		"did":                       {proto.Closeout{Status: proto.CloseoutNotDone, Did: []string{"moved the cache", "y"}}, "Not finished: moved the cache"},
+		"blank missing":             {proto.Closeout{Status: proto.CloseoutNotDone, Missing: " \n\t", Waiting: "review"}, "Not finished: review"},
+		"blank missing and waiting": {proto.Closeout{Status: proto.CloseoutNotDone, Missing: " \n", Waiting: "\t", Did: []string{"moved the cache", "y"}}, "Not finished: moved the cache"},
+		"nothing":                   {proto.Closeout{Status: proto.CloseoutNotDone}, "Not finished"},
+		"not merged":                {proto.Closeout{Status: proto.CloseoutDone, Merged: "yes", Deployed: "yes", Checked: &proto.CloseoutChecked{Merged: "no", Deployed: "no"}}, "Says merged, but the pull request is not merged"},
+		"not deployed":              {proto.Closeout{Status: proto.CloseoutDone, Merged: "yes", Deployed: "yes", Checked: &proto.CloseoutChecked{Merged: "yes", Deployed: "no"}}, "Says deployed, but the running version does not have it"},
+		"confirmed":                 {proto.Closeout{Status: proto.CloseoutNotDone, Merged: "yes", Missing: "a deploy", Checked: &proto.CloseoutChecked{Merged: "yes"}}, "Not finished: a deploy"},
 	} {
 		if got := closeout.Line(tc.c, i18n.En); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)

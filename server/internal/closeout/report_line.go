@@ -1,8 +1,6 @@
 package closeout
 
 import (
-	"cmp"
-
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -20,9 +18,9 @@ func Line(c proto.Closeout, lang i18n.Lang) string {
 			return i18n.T(lang, "assistant-agents_triage.closeout_not_deployed")
 		}
 	}
-	text := cmp.Or(c.Missing, c.Waiting)
-	if text == "" && len(c.Did) > 0 {
-		text = c.Did[0]
+	text := textfmt.CmpOr(c.Missing, c.Waiting)
+	if len(c.Did) > 0 {
+		text = textfmt.CmpOr(text, c.Did[0])
 	}
 	if text = textfmt.OneLine(text); text == "" {
 		return i18n.T(lang, "assistant-agents_triage.closeout_not_finished")
