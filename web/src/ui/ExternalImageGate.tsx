@@ -7,6 +7,7 @@ import { hubHas, useStore } from "../lib/store";
 import { Icon } from "./icons";
 import { ReplyPicturesContext } from "./reply-pictures-context";
 import { SignedImg } from "./SignedImg";
+import { ChatPicture } from "../views/chat/ChatPicture";
 
 type GateState = "idle" | "loading" | "failed";
 
@@ -28,11 +29,15 @@ const INLINE: CSSProperties = { display: "inline", height: "1.2em", width: "auto
 // With the hub's remote image route (`remote_images`, #9475) the host sees the hub, never the reader: a web picture
 // inside a line of text the user's own Agents or assistant wrote loads through it at once, as tall as the line (block
 // pictures are runs, ReplyImages.tsx); in what other people wrote (`askImages`) the gate stays, and loads through it.
+// One through the hub that does not come is tried again (ChatPicture.tsx) and then is the gate's retry button, never
+// the browser's broken icon (#39424); its click loads it inline again.
 export function ExternalImageGate({ node: _node, src = "", alt = "", ...rest }: ComponentProps<"img"> & { node?: unknown }) {
-  const through = useStore((s) => hubHas(s.features, REMOTE_IMAGES_FEATURE)) && isWebImage(src);
-  const { ask } = useContext(ReplyPicturesContext);
   const [gate, setGate] = useState<GateState>("idle");
-  if (through && !ask) return <SignedImg src={remoteImageURL(src, INLINE_SIZE)} alt={alt} decoding="async" loading="lazy" style={INLINE} />;
+  // through the hub, unless that just failed: then the gate's retry button below, whose click goes through it again
+  const through = useStore((s) => hubHas(s.features, REMOTE_IMAGES_FEATURE)) && isWebImage(src) && gate !== "failed";
+  const { ask } = useContext(ReplyPicturesContext);
+  const inline = <ChatPicture key={gate} kind="web" sources={[{ url: remoteImageURL(src, INLINE_SIZE), stage: "preview" }]} alt={alt} decoding="async" loading="lazy" style={INLINE} fallback={null} onGiveUp={() => setGate("failed")} />;
+  if (through && !ask) return inline;
   if (gate !== "loading") {
     const host = hostOf(src);
     return (
@@ -50,5 +55,5 @@ export function ExternalImageGate({ node: _node, src = "", alt = "", ...rest }: 
   }
   // The src reaches an <img> only after the tap, and the request carries no Referer header.
   const load = through ? remoteImageURL(src, VIEWER_SIZE) : src;
-  return <SignedImg {...rest} src={load} alt={alt} referrerPolicy="no-referrer" onError={() => setGate("failed")} data-external-image="loading" />;
+  return <SignedImg {...rest} src={load} alt={alt} referrerPolicy="no-referrer" onError={() => setGate("failed")} errorOnSignFailure data-external-image="loading" />;
 }

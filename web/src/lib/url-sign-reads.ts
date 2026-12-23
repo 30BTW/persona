@@ -416,9 +416,12 @@ export function signURL(
  * (#29512): going back to the first one it signed would put an expired URL into `src`, and since signed answers are
  * no-store the browser would fetch it again and get 401 (a picture on screen for minutes, such as the assistant's face
  * in the sidebar, then fell back to its placeholder until the page reloaded).
+ * `onFailed` hears of a sign that failed (SignedImg's errorOnSignFailure, #39424); the URL then stays unsigned.
  */
-export function useSignedURL(url: string | undefined): string | undefined {
+export function useSignedURL(url: string | undefined, onFailed?: () => void): string | undefined {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, () => "");
+  const failed = useRef(onFailed);
+  failed.current = onFailed;
   const immediate = peekSignedURL(url);
   const [resolved, setResolved] = useState<{ key: string; signed: string } | null>(null);
   const shown = useRef<{ key: string; signed: string } | null>(null);
@@ -434,6 +437,7 @@ export function useSignedURL(url: string | undefined): string | undefined {
       })
       .catch(() => {
         // Callers handle missing/failed loads cleanly; never fall back to device tokens in URLs.
+        if (!ac.signal.aborted) failed.current?.();
       });
     return () => ac.abort();
   }, [url, owner, key]);

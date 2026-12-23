@@ -2354,7 +2354,10 @@ event at all. Every chat picture from the hub goes through `views/chat/ChatPictu
 failed one signed afresh once, a failed sign counted as a failed load, a probe for the status, rounds with growing
 delays for passing failures, its own placeholder only for a picture that is gone. Image loads do not pass through
 `lib/api.ts`, so they leave no breadcrumb of their own; the component records them itself. Reproduce such a failure in
-real Chromium (`web/e2e/ui/chat-picture-retry.spec.ts`): jsdom draws no broken icon.
+real Chromium (`web/e2e/ui/chat-picture-retry.spec.ts`): jsdom draws no broken icon. A `SignedImg` whose caller has a
+failure path of its own (a file card, a glyph, a tile whose click retries) passes `errorOnSignFailure`, so a failed sign
+fires the `<img>`'s `error` event and that path runs (#39424). It is opt-in: an `onError` that tries the same URL again at
+once would sign in a loop.
 
 ## Scan what the card shows, not the addresses the app made (#31897)
 

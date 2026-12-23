@@ -299,6 +299,7 @@ function Tile({
             decoding="async"
             loading="lazy"
             referrerPolicy={picture.local ? undefined : "no-referrer"}
+            errorOnSignFailure
             onLoad={(e) => {
               if (failureKey) localFailureCache.delete(failureKey);
               setState("loaded");

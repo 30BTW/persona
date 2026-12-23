@@ -326,6 +326,7 @@ function DocumentCard({
             decoding="async"
             onLoad={(e) => isDarkPage(e.currentTarget) && setFailed(true)}
             onError={() => setFailed(true)}
+            errorOnSignFailure
             className="max-h-full max-w-full rounded-[4px] bg-white object-contain shadow-hairline"
           />
         )}

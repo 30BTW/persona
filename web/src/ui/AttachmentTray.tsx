@@ -41,7 +41,7 @@ export function AttachmentTiles({ attachments, onRemove, onOpen, openLabel, acti
     // A long picture's tile: its preview, then the slice count beside it; the remove button keeps the corner past it.
     const parts = !preparing && a.url && a.parts ? t("ui-attachmenttray.split_into", { count: a.parts }) : undefined;
     const still = a.url && (
-      <SignedImg src={a.url} alt={a.name} onError={onError && (() => onError(a.id))} className={cx("rounded-[7px] object-cover", parts ? "size-12.5 shrink-0" : "size-full")} />
+      <SignedImg src={a.url} alt={a.name} onError={onError && (() => onError(a.id))} errorOnSignFailure={Boolean(onError)} className={cx("rounded-[7px] object-cover", parts ? "size-12.5 shrink-0" : "size-full")} />
     );
     return (
       <span
@@ -95,7 +95,7 @@ export function AttachmentTiles({ attachments, onRemove, onOpen, openLabel, acti
               onClick={() => onOpen(a.id)}
               className={cx("block cursor-pointer rounded-[7px]", parts ? "size-12.5 shrink-0" : "size-full")}
             >
-              <SignedImg src={a.url} alt={a.name} onError={onError && (() => onError(a.id))} className="size-full rounded-[7px] object-cover" />
+              <SignedImg src={a.url} alt={a.name} onError={onError && (() => onError(a.id))} errorOnSignFailure={Boolean(onError)} className="size-full rounded-[7px] object-cover" />
             </button>
           ) : still
         ) : <><Icon name="read" size={16} className="shrink-0 text-ink-3" /><span className="min-w-0 truncate text-label text-ink-2">{a.name}</span></>}
