@@ -427,7 +427,7 @@ function BatchCloseConfirmDialog({
   const title = plan.runnable.length === 0
     ? t("agentmenus.batch_close_none_title")
     : plan.runnable.length === 1
-      ? t("agentmenus.batch_close_confirm_title_one")
+      ? t("agentmenus.batch_close_confirm_title_single")
       : t("agentmenus.batch_close_confirm_title", { count: plan.runnable.length });
 
   return (
