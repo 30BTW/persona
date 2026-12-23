@@ -36,16 +36,22 @@ async function startWorker(t, opts = {}) {
     try {
       await Promise.race([worker.stop(), new Promise((r) => setTimeout(r, 200).unref())])
     } catch {}
-    try {
-      if (worker.child.pid) {
-        if (worker.processGroup) process.kill(-worker.child.pid, 'SIGKILL')
-        else worker.child.kill('SIGKILL')
+    if (worker.child.pid) {
+      let killed = false
+      if (process.platform !== 'win32' && worker.processGroup) {
+        try {
+          process.kill(-worker.child.pid, 'SIGKILL')
+          killed = true
+        } catch {}
       }
-    } catch {}
+      if (!killed) {
+        try { worker.child.kill('SIGKILL') } catch {}
+      }
+    }
     worker.child.stdin?.destroy()
     worker.child.stdout?.destroy()
     worker.child.stderr?.destroy()
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   })
   await worker.initialize()
   return worker
