@@ -74,7 +74,10 @@ internal class SpatialSessionStreamCoordinator(
     private val onSavedPromptsEvent: (manager: String?, hubGen: Long) -> Unit = { _, _ -> },
     private val onStarredMessagesEvent: (manager: String?, hubGen: Long) -> Unit = { _, _ -> },
     private val onHubUpdateEvent: (update: persona.core.contracts.api.HubUpdateStatus, redacted: Boolean, hubGen: Long) -> Unit = { _, _, _ -> },
+    private val onManagersEvent: (hubGen: Long) -> Unit = {},
+    private val onExtensionOperationEvent: (event: persona.core.contracts.ExtensionOperationEvent, hubGen: Long) -> Unit = { _, _ -> },
     private val onReconcileSessionsLocked: (incoming: List<Session>, complete: Boolean, machineId: String?) -> List<SessionKey> = { _, _, _ -> emptyList() },
+    private val onReconcileModelsAfterSessionsMergedLocked: (incoming: List<Session>, removedKeys: List<SessionKey>) -> Unit = { _, _ -> },
     private val onVisibilityChanged: () -> Unit = {},
     private val onLiveSessionActivity: (hubGen: Long) -> Unit = {},
     private val onInvalidateReadOnlyStubLocked: (SessionKey) -> Unit = {},
@@ -141,7 +144,10 @@ internal class SpatialSessionStreamCoordinator(
         onSavedPromptsEvent = onSavedPromptsEvent,
         onStarredMessagesEvent = onStarredMessagesEvent,
         onHubUpdateEvent = onHubUpdateEvent,
+        onManagersEvent = onManagersEvent,
+        onExtensionOperationEvent = onExtensionOperationEvent,
         onReconcileSessionsLocked = onReconcileSessionsLocked,
+        onReconcileModelsAfterSessionsMergedLocked = onReconcileModelsAfterSessionsMergedLocked,
         onVisibilityChanged = onVisibilityChanged,
         onLiveSessionActivity = onLiveSessionActivity,
         onMessageDeliveredOrKeptLocked = onMessageDeliveredOrKeptLocked,
@@ -583,13 +589,17 @@ internal class SpatialSessionStreamCoordinator(
                 if (current.sessions.any { it.key == sessionKey }) {
                     current.copy(primaryDestination = PrimaryDestination.Assistant)
                 } else {
+                    val resolvedManager = SpatialAssistantGovernanceModel.normalizeManager(manager)
+                        ?: current.machines.firstOrNull { it.id == sessionKey.machineId }
+                            ?.manager
+                            ?.let(SpatialAssistantGovernanceModel::normalizeManager)
                     val stub = Session(
                         machineId = sessionKey.machineId,
                         sessionId = sessionKey.sessionId,
                         title = title,
                         status = "idle",
                         assistant = true,
-                        manager = manager,
+                        manager = resolvedManager,
                         updatedAt = updatedAt,
                     )
                     runtime.searchOpenedSessions[sessionKey] = stub

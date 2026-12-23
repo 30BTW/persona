@@ -427,9 +427,13 @@ data class HubParitySnapshot(
     val directions: List<DirectionSummary> = emptyList(),
     val tokenUsage: TokenUsageSummary = TokenUsageSummary(),
     val extensions: List<HubExtension> = emptyList(),
+    // R30-P1-1: Default false until a live listing (or Demo seed) explicitly establishes installed-extension authority.
+    val extensionsAuthoritative: Boolean = false,
     val extensionsCanInstall: Boolean = false,
     val extensionsMarketsEnabled: Boolean = false,
     val subscriptions: List<SubscriptionSummaryLine> = emptyList(),
+    val subscriptionsOwner: String? = null,
+    val subscriptionsByManager: Map<String, List<SubscriptionSummaryLine>> = emptyMap(),
     val machineLoads: Map<String, MetricSample> = emptyMap(),
     val machineMetrics: Map<String, persona.core.contracts.MachineMetrics> = emptyMap(),
     val loading: Boolean = false,
@@ -659,6 +663,7 @@ enum class SpatialExtensionNoticeKind {
     ContributionSaved,
     ConfigSaved,
     ConfigConflict,
+    ReadOnly,
     SecretSaved,
     SecretCleared,
     HandoffRuleRemoved,
@@ -677,6 +682,10 @@ data class SpatialExtensionCascadePrompt(
     val extensionName: String,
     val dependents: List<ExtensionDependent>,
     val isPack: Boolean = false,
+    val promptToken: Long = 0L,
+    val packMembersFollow: Boolean = false,
+    val packMemberIds: Set<String> = emptySet(),
+    val baselineOwnerExtensionIds: Set<String> = emptySet(),
 )
 
 /** Preserved extension configuration conflict state after `409 settings_moved` or dirty refresh divergence. */
@@ -692,10 +701,13 @@ data class SpatialExtensionConfigConflict(
 /** State for Wave 33 Native Extensions Manager (detail inspection, lifecycle, schema config, write-only secrets, contributions, schedules, handoff rules). */
 data class SpatialExtensionsState(
     val selectedExtensionId: String? = null,
+    val selectedExtensionManager: String? = null,
     val selectedDetail: ExtensionDetail? = null,
     val detailLoading: Boolean = false,
     val detailError: String? = null,
     val draftConfig: JsonObject = JsonObject(emptyMap()),
+    /** R59-P2-5: Effective acknowledged saved config when a pre-reconnect save succeeded before detail reload finished. */
+    val acknowledgedSavedConfig: JsonObject? = null,
     val numberInputs: Map<String, String> = emptyMap(),
     val numberErrors: Map<String, String> = emptyMap(),
     val fieldErrors: Map<String, String> = emptyMap(),
@@ -704,6 +716,9 @@ data class SpatialExtensionsState(
     val globalAutoUpgradesSupported: Boolean = true,
     val globalAutoUpgradesLoaded: Boolean = false,
     val globalAutoUpgrades: Boolean? = null,
+    val globalAutoUpgradesOwner: String? = null,
+    val globalAutoUpgradesOwnerEpoch: Long = 0L,
+    val globalAutoUpgradesLegacyAllowed: Boolean = false,
     val togglingGlobalAutoUpgrades: Boolean = false,
     val mutatingExtension: Boolean = false,
     val savingConfig: Boolean = false,
@@ -712,6 +727,7 @@ data class SpatialExtensionsState(
     val removingHandoffIds: Set<String> = emptySet(),
     val secretSaveEpoch: Long = 0L,
     val configSaveEpoch: Long = 0L,
+    val renamedAliases: Map<Pair<String?, String>, String> = emptyMap(),
     val feedback: SpatialExtensionFeedback? = null,
 )
 
@@ -732,6 +748,10 @@ enum class SpatialMarketNoticeKind {
     OperationCanceled,
     OperationRetried,
     Unsupported,
+    OwnerUnresolved,
+    CatalogOwnerChanged,
+    TargetExtensionNotInstalled,
+    UninstallHasDependents,
 }
 
 data class SpatialMarketFeedback(
@@ -744,12 +764,35 @@ data class SpatialMarketFeedback(
 data class SpatialUninstallPrompt(
     val extensionId: String,
     val extensionName: String,
+    val targetOwner: String? = null,
+    val legacyOwnerAllowed: Boolean = false,
+    val fromMarketCatalog: Boolean = false,
+    val openedFromDetail: Boolean = false,
     val isPack: Boolean = false,
     val resolvingPack: Boolean = false,
     val keepData: Boolean = true,
     val includeMembers: Boolean = false,
     val cascadeDependents: List<ExtensionDependent> = emptyList(),
     val awaitingCascade: Boolean = false,
+    val catalogDestinationId: String? = null,
+    val knownDestinationIds: Set<String> = emptySet(),
+    val declaredPackMemberIds: Set<String> = emptySet(),
+    val installedPackMemberIds: Set<String> = emptySet(),
+    val baselineOwnerInstalledIds: Set<String> = emptySet(),
+    val initialCanonicalId: String = extensionId,
+    val probedCanonicalId: String? = null,
+    val probedCanonicalObsSeq: Long = 0L,
+    val promptToken: Long = 0L,
+)
+
+/** Consent binding captured at render time for confirming a Market install/upgrade preview (R59-P1-3). */
+data class SpatialPreviewConsent(
+    val consentToken: Long,
+    val previewId: String,
+    val operationId: String? = null,
+    val extensionId: String,
+    val targetOwner: String? = null,
+    val upgradeOf: String? = null,
 )
 
 /** Structured report for `409 partial_uninstall` when some pack members could not be removed. */
@@ -770,6 +813,8 @@ data class SpatialRemovalWarningsNotice(
 data class SpatialExtensionMarketsState(
     val activeTab: SpatialExtensionsTab = SpatialExtensionsTab.Installed,
     val catalog: ExtensionCatalog? = null,
+    val catalogOwner: String? = null,
+    val catalogLegacyAllowed: Boolean = false,
     val catalogLoading: Boolean = false,
     val catalogError: String? = null,
     val searchQuery: String = "",
@@ -778,19 +823,63 @@ data class SpatialExtensionMarketsState(
     val marketActionBusy: Boolean = false,
     val marketAddEpoch: Long = 0L,
     val marketTokenEpoch: Long = 0L,
+    val marketOwnerEpoch: Long = 0L,
     val previewTargetMarket: String? = null,
     val previewTargetId: String? = null,
     val previewUpgradeOf: String? = null,
+    val previewTargetOwner: String? = null,
+    val previewLegacyAllowed: Boolean = false,
     val previewing: Boolean = false,
     val activePreview: ExtensionPreview? = null,
+    val previewConsentToken: Long = 0L,
     val committingPreview: Boolean = false,
+    val cancelingOperation: Boolean = false,
     val activeOperation: ExtensionOperation? = null,
+    val activeOperationOwner: String? = null,
     val uninstallPrompt: SpatialUninstallPrompt? = null,
     val uninstalling: Boolean = false,
     val partialUninstall: SpatialPartialUninstallReport? = null,
     val removalWarnings: SpatialRemovalWarningsNotice? = null,
     val feedback: SpatialMarketFeedback? = null,
-)
+) {
+    /** Canonical render-time consent binding for [activePreview] (R59-P1-3 / R60-P1-3). */
+    val activePreviewConsent: SpatialPreviewConsent?
+        get() {
+            val preview = activePreview ?: return null
+            if (previewConsentToken <= 0L) return null
+            val activeOp = activeOperation
+            if (activeOp != null) {
+                if (activeOp.state != ExtensionOperation.NeedsConsent) return null
+                val opPreviewId = activeOp.previewId?.trim()?.takeIf(String::isNotEmpty)
+                val nestedPreviewId = activeOp.preview?.previewId?.trim()?.takeIf(String::isNotEmpty)
+                val renderedPreviewId = preview.previewId.trim()
+                if (opPreviewId != null && renderedPreviewId != opPreviewId) {
+                    return null
+                }
+                if (opPreviewId != null && activeOp.preview != null && nestedPreviewId != opPreviewId) {
+                    return null
+                }
+                if (activeOp.preview != null && nestedPreviewId != renderedPreviewId) {
+                    return null
+                }
+            }
+            val owner = SpatialAssistantGovernanceModel.normalizeManager(
+                activeOperationOwner ?: activeOp?.manager ?: previewTargetOwner,
+            )
+            val extId = preview.manifest?.id?.trim()?.takeIf(String::isNotEmpty)
+                ?: previewTargetId?.trim().orEmpty()
+            val upgOf = previewUpgradeOf?.trim()?.takeIf(String::isNotEmpty)
+                ?: if (preview.upgrade) preview.manifest?.id?.trim()?.takeIf(String::isNotEmpty) else null
+            return SpatialPreviewConsent(
+                consentToken = previewConsentToken,
+                previewId = preview.previewId,
+                operationId = activeOp?.id?.trim()?.takeIf(String::isNotEmpty),
+                extensionId = extId,
+                targetOwner = owner,
+                upgradeOf = upgOf,
+            )
+        }
+}
 
 /** Structured outcome notices for Wave 35 Deep Todos Workbench. */
 enum class SpatialTodoNoticeKind {
@@ -1287,6 +1376,10 @@ data class SpatialUiState(
     val assistantMemory: SpatialAssistantMemoryState = SpatialAssistantMemoryState(),
     val assistantRoutines: SpatialAssistantRoutinesState = SpatialAssistantRoutinesState(),
     val assistantModels: SpatialAssistantModelsState = SpatialAssistantModelsState(),
+    val assistantGovernance: SpatialAssistantGovernanceState = SpatialAssistantGovernanceState(),
+    val observedDefaultManagerGen: Long = -1L,
+    val observedDefaultManagerId: String? = null,
+    val observedDefaultManagerEpoch: Long = 0L,
     /**
      * Value-transparent cross-copy memo preserving derived session/machine/interaction projections
      * across high-frequency `copy(...)` mutations (`terminalSnapshots`, `drafts`, `voiceState`, notices).

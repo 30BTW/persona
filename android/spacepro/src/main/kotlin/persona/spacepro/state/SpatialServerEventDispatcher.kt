@@ -63,7 +63,10 @@ internal class SpatialServerEventDispatcher(
     private val onSavedPromptsEvent: (manager: String?, hubGen: Long) -> Unit,
     private val onStarredMessagesEvent: (manager: String?, hubGen: Long) -> Unit,
     private val onHubUpdateEvent: (update: persona.core.contracts.api.HubUpdateStatus, redacted: Boolean, hubGen: Long) -> Unit,
+    private val onManagersEvent: (hubGen: Long) -> Unit = {},
+    private val onExtensionOperationEvent: (event: persona.core.contracts.ExtensionOperationEvent, hubGen: Long) -> Unit = { _, _ -> },
     private val onReconcileSessionsLocked: (incoming: List<Session>, complete: Boolean, machineId: String?) -> List<SessionKey>,
+    private val onReconcileModelsAfterSessionsMergedLocked: (incoming: List<Session>, removedKeys: List<SessionKey>) -> Unit = { _, _ -> },
     private val onVisibilityChanged: () -> Unit,
     private val onLiveSessionActivity: (hubGen: Long) -> Unit,
     private val onMessageDeliveredOrKeptLocked: (SessionKey, String) -> Unit,
@@ -196,6 +199,9 @@ internal class SpatialServerEventDispatcher(
                         val combined = runtime.mergeMachineSessionsEventLocked(current.sessions, event.machineId, effectiveSessions)
                         current.copy(sessions = combined)
                     }
+                    // R54-P2-9: Reconcile assistant models AFTER merging incoming machine rows into `state.sessions`
+                    // so a temporarily absent session returning after TTL sees the updated `activeAssistantSession`!
+                    onReconcileModelsAfterSessionsMergedLocked(effectiveSessions, confirmedRemovals)
                     promotedTerminalKeys = onFindPromotedStubTerminalsLocked(previousSessions)
                     val nextManager = SpatialServerEventProjection.normalizeManager(state.value.activeAssistantSession?.manager)
                     assistantManagerChanged = prevManager != nextManager
@@ -223,6 +229,7 @@ internal class SpatialServerEventDispatcher(
                         if (nextSessions === current.sessions) current else current.copy(sessions = nextSessions)
                     }
                     confirmedRemovals = onReconcileSessionsLocked(listOf(event.session), false, null)
+                    onReconcileModelsAfterSessionsMergedLocked(listOf(event.session), confirmedRemovals)
                     promotedTerminalKeys = onFindPromotedStubTerminalsLocked(previousSessions)
                     val nextManager = SpatialServerEventProjection.normalizeManager(state.value.activeAssistantSession?.manager)
                     assistantManagerChanged = prevManager != nextManager
@@ -329,6 +336,8 @@ internal class SpatialServerEventDispatcher(
             is SavedPromptsEvent -> onSavedPromptsEvent(event.manager, hubGen)
             is StarredMessagesEvent -> onStarredMessagesEvent(event.manager, hubGen)
             is persona.core.contracts.HubUpdateEvent -> onHubUpdateEvent(event.update, event.redacted, hubGen)
+            is persona.core.contracts.ManagersEvent -> onManagersEvent(hubGen)
+            is persona.core.contracts.ExtensionOperationEvent -> onExtensionOperationEvent(event, hubGen)
             else -> {
                 if (liveConnection == null) return
                 when (SpatialServerEventProjection.classifyRefreshSignal(event)) {

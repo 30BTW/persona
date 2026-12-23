@@ -75,14 +75,14 @@ import persona.spacepro.state.SpatialExtensionsState
 /** Callbacks for Wave 33 Native Extensions Manager. */
 @Immutable
 data class ExtensionsWorkbenchCallbacks(
-    val onOpenExtension: (String) -> Unit = {},
+    val onOpenExtension: (id: String, manager: String?) -> Unit = { _, _ -> },
     val onReloadExtension: () -> Unit = {},
     val onCloseExtension: () -> Unit = {},
     val onDismissFeedback: () -> Unit = {},
     val onDismissCascade: () -> Unit = {},
     val onRefreshGlobalAutoUpgrades: () -> Unit = {},
-    val onSetGlobalAutoUpgrades: (Boolean) -> Unit = {},
-    val onSetEnabled: (id: String, enabled: Boolean, cascade: Boolean, packConfirmed: Boolean) -> Unit = { _, _, _, _ -> },
+    val onSetGlobalAutoUpgrades: (auto: Boolean, expectedOwner: String?, expectedOwnerEpoch: Long?) -> Unit = { _, _, _ -> },
+    val onSetEnabled: (id: String, enabled: Boolean, cascade: Boolean, packConfirmed: Boolean, expectedCascadeToken: Long?) -> Unit = { _, _, _, _, _ -> },
     val onSetAutoUpgrade: (id: String, auto: Boolean) -> Unit = { _, _ -> },
     val onSetContribution: (id: String, point: String, contributionId: String, enabled: Boolean) -> Unit = { _, _, _, _ -> },
     val onUpdateDraftField: (path: List<String>, value: JsonElement?) -> Unit = { _, _ -> },
@@ -111,6 +111,7 @@ internal fun SpatialExtensionFeedbackBanner(
         SpatialExtensionNoticeKind.ContributionSaved -> stringResource(R.string.spacepro_ext_notice_contribution_saved)
         SpatialExtensionNoticeKind.ConfigSaved -> stringResource(R.string.spacepro_ext_notice_config_saved)
         SpatialExtensionNoticeKind.ConfigConflict -> stringResource(R.string.spacepro_ext_notice_config_conflict)
+        SpatialExtensionNoticeKind.ReadOnly -> stringResource(R.string.spacepro_ext_readonly_note)
         SpatialExtensionNoticeKind.SecretSaved -> stringResource(R.string.spacepro_ext_notice_secret_saved)
         SpatialExtensionNoticeKind.SecretCleared -> stringResource(R.string.spacepro_ext_notice_secret_cleared)
         SpatialExtensionNoticeKind.HandoffRuleRemoved -> stringResource(R.string.spacepro_ext_notice_handoff_removed)
@@ -200,11 +201,28 @@ internal fun SpatialExtensionDetailPane(
     val palette = LocalSpatialPalette.current
     val detail = extensionsState.selectedDetail
     val secretRefsSupported = remember(hubFeatures) { supportsExtensionSecretReferences(hubFeatures) }
-    val anyMarketBusy = marketsState.previewing ||
+    val detailOwner = persona.spacepro.state.SpatialAssistantGovernanceModel.normalizeManager(
+        detail?.extension?.manager ?: extensionsState.selectedExtensionManager,
+    )
+    val activeOpOwner = persona.spacepro.state.SpatialAssistantGovernanceModel.normalizeManager(
+        marketsState.activeOperationOwner ?: marketsState.activeOperation?.manager ?: marketsState.previewTargetOwner,
+    )
+    val activeUninstallOwner = persona.spacepro.state.SpatialAssistantGovernanceModel.normalizeManager(
+        marketsState.uninstallPrompt?.targetOwner,
+    )
+    // R41-P2-2: Only let a Market operation/preview/uninstall on the SAME manager (or unknown owner) disable
+    // detail mutations so a pending NeedsConsent preview on manager A never locks out manager B's detail view!
+    val opBlocksDetail = (marketsState.previewing || marketsState.committingPreview || marketsState.activeOperation?.active == true) &&
+        (detailOwner == null || activeOpOwner == null || activeOpOwner == detailOwner)
+    val uninstallBlocksDetail = marketsState.uninstalling &&
+        (detailOwner == null || activeUninstallOwner == null || activeUninstallOwner == detailOwner)
+    val anyGlobalMarketBusy = marketsState.previewing ||
         marketsState.committingPreview ||
         marketsState.uninstalling ||
         marketsState.activeOperation?.active == true
-    val anyMutationBusy = extensionsState.mutatingExtension ||
+    val anyMarketBusy = opBlocksDetail || uninstallBlocksDetail
+    val anyMutationBusy = extensionsState.detailLoading ||
+        extensionsState.mutatingExtension ||
         extensionsState.savingConfig ||
         extensionsState.mutatingContributionKeys.isNotEmpty() ||
         extensionsState.mutatingSecretNames.isNotEmpty() ||
@@ -275,49 +293,87 @@ internal fun SpatialExtensionDetailPane(
             )
         }
 
-        marketsState.uninstallPrompt?.takeIf { it.extensionId == extensionId }?.let { prompt ->
-            SpatialUninstallCard(
-                prompt = prompt,
-                uninstalling = marketsState.uninstalling,
-                onUpdateOptions = marketsCallbacks.onUpdateUninstallOptions,
-                onCancel = marketsCallbacks.onDismissUninstallPrompt,
-                onConfirm = marketsCallbacks.onConfirmUninstall,
-            )
+        val selectedOwner = persona.spacepro.state.SpatialAssistantGovernanceModel.normalizeManager(
+            detail?.extension?.manager ?: extensionsState.selectedExtensionManager,
+        )
+        // R39-P1-2 / R49-P2-7: Scope pending uninstall & preview cards strictly to BOTH (extensionId, manager) so
+        // navigating from A/X to B/X NEVER displays A's prompt inside B's pane, AND suppress actionable uninstall
+        // confirmation when detail was cleared by HTTP 404 (unless an uninstall request is already in flight)!
+        if (detail != null || marketsState.uninstalling) {
+            marketsState.uninstallPrompt?.takeIf { prompt ->
+                val promptOwner = persona.spacepro.state.SpatialAssistantGovernanceModel.normalizeManager(prompt.targetOwner)
+                prompt.extensionId == extensionId &&
+                    (promptOwner == selectedOwner || (prompt.legacyOwnerAllowed && selectedOwner == null))
+            }?.let { prompt ->
+                SpatialUninstallCard(
+                    prompt = prompt,
+                    uninstalling = marketsState.uninstalling,
+                    onUpdateOptions = marketsCallbacks.onUpdateUninstallOptions,
+                    onCancel = marketsCallbacks.onDismissUninstallPrompt,
+                    onConfirm = marketsCallbacks.onConfirmUninstall,
+                )
+            }
         }
 
-        val matchesActivePreview = marketsState.previewUpgradeOf == extensionId ||
-            marketsState.previewTargetId == extensionId ||
-            marketsState.activePreview?.manifest?.id == extensionId ||
-            marketsState.activeOperation?.extension == extensionId
+        val activePreviewOwner = persona.spacepro.state.SpatialAssistantGovernanceModel.normalizeManager(
+            marketsState.activeOperationOwner ?: marketsState.activeOperation?.manager ?: marketsState.previewTargetOwner,
+        )
+        // R46-P2-1: An ownerless legacy detail (`selectedOwner == null`) MUST NOT accept a concrete-owner preview
+        // (e.g. manager B) as owner-matched!
+        val previewOwnerMatches = when {
+            selectedOwner == null -> activePreviewOwner == null
+            activePreviewOwner == null -> !marketsState.previewLegacyAllowed
+            else -> activePreviewOwner == selectedOwner
+        }
+        val matchesActivePreview = previewOwnerMatches && (
+            marketsState.previewUpgradeOf == extensionId ||
+                marketsState.previewTargetId == extensionId ||
+                marketsState.activePreview?.manifest?.id == extensionId ||
+                marketsState.activeOperation?.extension == extensionId
+            )
+        // R41-P2-2 / R42-P2-4: Surface ANY blocking active/NeedsConsent operation or preview (whether cross-manager
+        // OR same-manager on another extension!) with its explicit manager tag and enabled Cancel button so detail
+        // controls are never disabled by a hidden operation!
+        val anyOtherBlockingOp = !matchesActivePreview && (
+            marketsState.activeOperation?.active == true || marketsState.activePreview != null
+            )
 
-        if (matchesActivePreview) {
+        if (matchesActivePreview || anyOtherBlockingOp) {
+            val cardOwnerMismatched = !previewOwnerMatches || anyOtherBlockingOp
             marketsState.activeOperation?.takeIf { marketsState.activePreview == null }?.let { op ->
                 SpatialMarketOperationCard(
                     operation = op,
-                    busy = marketsState.committingPreview,
+                    busy = marketsState.committingPreview || marketsState.cancelingOperation || marketsState.uninstalling,
                     onRetry = marketsCallbacks.onRetryOperation,
                     onCancel = marketsCallbacks.onCancelOperation,
+                    targetOwner = activePreviewOwner,
+                    ownerMismatched = cardOwnerMismatched,
                 )
             }
             marketsState.activePreview?.let { preview ->
+                val previewConsent = marketsState.activePreviewConsent
                 SpatialMarketPreviewCard(
                     preview = preview,
-                    committing = marketsState.committingPreview,
+                    committing = marketsState.committingPreview || marketsState.cancelingOperation || marketsState.previewing,
                     onCancel = marketsCallbacks.onDismissPreview,
-                    onConfirm = marketsCallbacks.onConfirmPreview,
+                    onConfirm = { previewConsent?.let(marketsCallbacks.onConfirmPreview) },
+                    targetOwner = activePreviewOwner,
+                    ownerMismatched = cardOwnerMismatched,
                 )
             }
         }
 
-        extensionsState.pendingCascade?.takeIf { it.extensionId == extensionId }?.let { cascade ->
-            SpatialExtensionCascadeCard(
-                prompt = cascade,
-                busy = anyMutationBusy,
-                onCancel = callbacks.onDismissCascade,
-                // Pack prompt sends cascade=false with packConfirmed=true so the hub can still raise
-                // 409 has_dependents if unrelated extensions depend on the pack or its members.
-                onConfirm = { callbacks.onSetEnabled(extensionId, false, !cascade.isPack, true) },
-            )
+        if (detail != null) {
+            extensionsState.pendingCascade?.takeIf { it.extensionId == extensionId }?.let { cascade ->
+                SpatialExtensionCascadeCard(
+                    prompt = cascade,
+                    busy = anyMutationBusy,
+                    onCancel = callbacks.onDismissCascade,
+                    // Pack prompt sends cascade=false with packConfirmed=true so the hub can still raise
+                    // 409 has_dependents if unrelated extensions depend on the pack or its members.
+                    onConfirm = { callbacks.onSetEnabled(extensionId, false, !cascade.isPack, true, cascade.promptToken) },
+                )
+            }
         }
 
         if (extensionsState.detailLoading && detail == null) {
@@ -356,17 +412,30 @@ internal fun SpatialExtensionDetailPane(
                 SpatialExtensionOverviewCard(
                     detail = detail,
                     mutating = anyMutationBusy,
+                    marketActionBusy = anyGlobalMarketBusy || extensionsState.detailLoading,
                     canInstall = canInstall,
-                    onSetEnabled = { next -> callbacks.onSetEnabled(extensionId, next, false, false) },
+                    onSetEnabled = { next -> callbacks.onSetEnabled(extensionId, next, false, false, null) },
                     onSetAutoUpgrade = { next -> callbacks.onSetAutoUpgrade(extensionId, next) },
                     onUpgrade = { market, marketExtId ->
-                        marketsCallbacks.onStartPreview(market, marketExtId, extensionId)
+                        val detailOwner = detail.extension.manager ?: extensionsState.selectedExtensionManager
+                        marketsCallbacks.onStartPreview(
+                            market,
+                            marketExtId,
+                            extensionId,
+                            detailOwner,
+                            false,
+                            if (detailOwner.isNullOrBlank()) marketsState.marketOwnerEpoch else null,
+                        )
                     },
                     onUninstall = {
+                        val detailOwner = detail.extension.manager ?: extensionsState.selectedExtensionManager
                         marketsCallbacks.onOpenUninstallPrompt(
                             extensionId,
                             detail.extension.name.ifBlank { extensionId },
                             detail.extensionPack.isNotEmpty(),
+                            detailOwner,
+                            false,
+                            if (detailOwner.isNullOrBlank()) marketsState.marketOwnerEpoch else null,
                         )
                     },
                 )
@@ -522,6 +591,7 @@ private fun SpatialExtensionCascadeCard(
 private fun SpatialExtensionOverviewCard(
     detail: ExtensionDetail,
     mutating: Boolean,
+    marketActionBusy: Boolean = false,
     canInstall: Boolean,
     onSetEnabled: (Boolean) -> Unit,
     onSetAutoUpgrade: (Boolean) -> Unit,
@@ -653,14 +723,14 @@ private fun SpatialExtensionOverviewCard(
                         SpatialGitPillButton(
                             label = stringResource(R.string.spacepro_mkt_upgrade_to_cta, upgrade.to),
                             onClick = { onUpgrade(upgrade.market, upgrade.marketId.ifBlank { ext.id }) },
-                            enabled = !mutating,
+                            enabled = !mutating && !marketActionBusy,
                             tone = SpatialGitButtonTone.Primary,
                         )
                     }
                     SpatialGitPillButton(
                         label = stringResource(R.string.spacepro_mkt_uninstall_cta),
                         onClick = onUninstall,
-                        enabled = !mutating,
+                        enabled = !mutating && !marketActionBusy,
                         tone = SpatialGitButtonTone.DangerSubtle,
                     )
                 }
@@ -755,8 +825,19 @@ private fun SpatialExtensionConfigCard(
     onDiscardConflict: () -> Unit,
 ) {
     val palette = LocalSpatialPalette.current
-    val dirty = remember(detail, extensionsState.draftConfig, extensionsState.numberErrors) {
-        SpatialExtensionsModel.isDirty(detail, extensionsState.draftConfig, extensionsState.numberErrors)
+    val effectiveBaselineDetail = remember(
+        detail,
+        extensionsState.acknowledgedSavedConfig,
+        extensionsState.configConflict,
+    ) {
+        val ack = extensionsState.acknowledgedSavedConfig
+            ?: extensionsState.configConflict
+                ?.takeIf { it.extensionId == detail.extension.id && it.latestLoaded && it.latestConfig != null }
+                ?.latestConfig
+        if (ack != null) detail.copy(config = ack) else detail
+    }
+    val dirty = remember(effectiveBaselineDetail, extensionsState.draftConfig, extensionsState.numberErrors) {
+        SpatialExtensionsModel.isDirty(effectiveBaselineDetail, extensionsState.draftConfig, extensionsState.numberErrors)
     }
     val conflict: SpatialExtensionConfigConflict? =
         extensionsState.configConflict?.takeIf { it.extensionId == extensionId }

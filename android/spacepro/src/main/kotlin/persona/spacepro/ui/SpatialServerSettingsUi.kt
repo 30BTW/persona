@@ -79,6 +79,7 @@ class ServerSettingsActions(
     val assistantThreads: AssistantThreadsActions? = null,
     val assistantRoutines: AssistantRoutinesActions? = null,
     val assistantModels: AssistantModelsActions? = null,
+    val assistantGovernance: AssistantGovernanceActions? = null,
 )
 
 /**
@@ -109,6 +110,9 @@ fun SpatialServerSettingsSection(
         }
         actions.assistantModels?.let { modelsActions ->
             SpatialAssistantModelsSection(state = state, actions = modelsActions)
+        }
+        actions.assistantGovernance?.let { govActions ->
+            SpatialAssistantGovernanceSection(state = state, actions = govActions)
         }
         ServerUpdatesCard(serverSettings = serverSettings, actions = actions)
         PairedDevicesCard(serverSettings = serverSettings, actions = actions)

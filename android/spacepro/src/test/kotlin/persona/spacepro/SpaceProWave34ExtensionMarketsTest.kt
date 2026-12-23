@@ -456,7 +456,7 @@ class SpaceProWave34ExtensionMarketsTest {
             returnExpiredPreview = true
             coordinator.startPreview("official", "feishu-v2", upgradeOf = "feishu-connector", expectedHubGen = 1L)
             awaitCondition { !state.value.extensionMarkets.previewing && state.value.extensionMarkets.activePreview != null }
-            coordinator.confirmPreview(expectedHubGen = 1L)
+            coordinator.confirmPreview(expectedHubGen = 1L, expectedConsent = state.value.extensionMarkets.activePreviewConsent)
             assertNull(state.value.extensionMarkets.activePreview)
             assertEquals(SpatialMarketNoticeKind.PreviewExpired, state.value.extensionMarkets.feedback?.noticeKind)
             assertTrue(upgradeCalls.isEmpty())
@@ -464,7 +464,7 @@ class SpaceProWave34ExtensionMarketsTest {
             returnExpiredPreview = false
             coordinator.startPreview("official", "feishu-v2", upgradeOf = "feishu-connector", expectedHubGen = 1L)
             awaitCondition { !state.value.extensionMarkets.previewing && state.value.extensionMarkets.activePreview != null }
-            coordinator.confirmPreview(expectedHubGen = 1L)
+            coordinator.confirmPreview(expectedHubGen = 1L, expectedConsent = state.value.extensionMarkets.activePreviewConsent)
             awaitCondition { !state.value.extensionMarkets.committingPreview && state.value.extensionMarkets.activePreview == null }
             assertEquals(listOf("feishu-connector"), upgradeCalls)
             assertEquals(SpatialMarketNoticeKind.Upgraded, state.value.extensionMarkets.feedback?.noticeKind)
@@ -473,12 +473,12 @@ class SpaceProWave34ExtensionMarketsTest {
 
             // 4. Uninstall with 409 cascade escalation -> cleanup warnings notice, plus 409 partial_uninstall report.
             coordinator.openUninstallPrompt("feishu-connector", "Feishu Connector", isPack = true, expectedHubGen = 1L)
-            coordinator.updateUninstallOptions(keepData = false, includeMembers = true, expectedHubGen = 1L)
-            coordinator.confirmUninstall(cascade = false, expectedHubGen = 1L)
+            coordinator.updateUninstallOptions(keepData = false, includeMembers = true, expectedHubGen = 1L, expectedPromptToken = state.value.extensionMarkets.uninstallPrompt?.promptToken)
+            coordinator.confirmUninstall(cascade = false, expectedHubGen = 1L, expectedPromptToken = state.value.extensionMarkets.uninstallPrompt?.promptToken)
             awaitCondition { !state.value.extensionMarkets.uninstalling && state.value.extensionMarkets.uninstallPrompt?.awaitingCascade == true }
             assertEquals("github-connector", state.value.extensionMarkets.uninstallPrompt!!.cascadeDependents.single().id)
 
-            coordinator.confirmUninstall(cascade = true, expectedHubGen = 1L)
+            coordinator.confirmUninstall(cascade = true, expectedHubGen = 1L, expectedPromptToken = state.value.extensionMarkets.uninstallPrompt?.promptToken)
             awaitCondition { !state.value.extensionMarkets.uninstalling && state.value.extensionMarkets.uninstallPrompt == null }
             assertEquals(listOf("feishu-connector", false, true, true), uninstallCalls.last())
             assertNotNull(state.value.extensionMarkets.removalWarnings)
@@ -488,7 +488,7 @@ class SpaceProWave34ExtensionMarketsTest {
             uninstallMode = "partial"
             val catalogBeforePartial = synchronized(catalogCalls) { catalogCalls.size }
             coordinator.openUninstallPrompt("pack-x", "Pack X", isPack = true, expectedHubGen = 1L)
-            coordinator.confirmUninstall(cascade = false, expectedHubGen = 1L)
+            coordinator.confirmUninstall(cascade = false, expectedHubGen = 1L, expectedPromptToken = state.value.extensionMarkets.uninstallPrompt?.promptToken)
             awaitCondition { !state.value.extensionMarkets.uninstalling && state.value.extensionMarkets.partialUninstall != null }
             awaitCondition { synchronized(catalogCalls) { catalogCalls.size } > catalogBeforePartial }
             val partial = state.value.extensionMarkets.partialUninstall!!
@@ -596,7 +596,7 @@ class SpaceProWave34ExtensionMarketsTest {
             }
 
             // 2. Agree -> fails retryably -> retryActiveOperation succeeds!
-            coordinator.confirmPreview(expectedHubGen = 1L)
+            coordinator.confirmPreview(expectedHubGen = 1L, expectedConsent = state.value.extensionMarkets.activePreviewConsent)
             awaitCondition {
                 !state.value.extensionMarkets.committingPreview &&
                     state.value.extensionMarkets.activeOperation?.state == ExtensionOperation.Failed
@@ -615,10 +615,16 @@ class SpaceProWave34ExtensionMarketsTest {
             coordinator.startPreview("official", "linear-sync", expectedHubGen = 1L)
             awaitCondition { state.value.extensionMarkets.activeOperation?.state == ExtensionOperation.NeedsConsent }
             coordinator.cancelActiveOperation(expectedHubGen = 1L)
+            awaitCondition {
+                canceledOps.contains("op-1") &&
+                    !state.value.extensionMarkets.cancelingOperation &&
+                    state.value.extensionMarkets.activeOperation == null
+            }
             assertNull(state.value.extensionMarkets.activeOperation)
             assertNull(state.value.extensionMarkets.activePreview)
-            assertEquals(SpatialMarketNoticeKind.OperationCanceled, state.value.extensionMarkets.feedback?.noticeKind)
-            awaitCondition { canceledOps.contains("op-1") }
+            // R43-P2-6: Go's DELETE 204 also deletes already-terminal operations, so cancel uses neutral dismissal
+            // (not falsely claiming OperationCanceled) and reconciles installation state!
+            assertNull(state.value.extensionMarkets.feedback)
         } finally {
             synchronized(lock) { coordinator.clearLocked() }
             scope.cancel()
@@ -676,7 +682,7 @@ class SpaceProWave34ExtensionMarketsTest {
             // Preview + install linear-sync.
             coordinator.startPreview("official", "linear-sync")
             assertNotNull(state.value.extensionMarkets.activePreview)
-            coordinator.confirmPreview()
+            coordinator.confirmPreview(expectedConsent = state.value.extensionMarkets.activePreviewConsent)
             assertEquals(SpatialMarketNoticeKind.Installed, state.value.extensionMarkets.feedback?.noticeKind)
             assertTrue(state.value.hubParity.extensions.any { it.id == "linear-sync" })
 
@@ -685,7 +691,7 @@ class SpaceProWave34ExtensionMarketsTest {
             val upPreview = state.value.extensionMarkets.activePreview
             assertNotNull(upPreview)
             assertTrue(SpatialExtensionMarketsModel.asksForMorePermissions(upPreview!!))
-            coordinator.confirmPreview()
+            coordinator.confirmPreview(expectedConsent = state.value.extensionMarkets.activePreviewConsent)
             assertEquals(SpatialMarketNoticeKind.Upgraded, state.value.extensionMarkets.feedback?.noticeKind)
             val upgraded = state.value.hubParity.extensions.first { it.id == "feishu-connector" }
             assertEquals("2.2.0", upgraded.version)
@@ -693,10 +699,10 @@ class SpaceProWave34ExtensionMarketsTest {
 
             // Cascade uninstall feishu-connector while github-connector is enabled.
             coordinator.openUninstallPrompt("feishu-connector", "Feishu Connector", isPack = false)
-            coordinator.confirmUninstall(cascade = false)
+            coordinator.confirmUninstall(cascade = false, expectedPromptToken = state.value.extensionMarkets.uninstallPrompt?.promptToken)
             assertTrue(state.value.extensionMarkets.uninstallPrompt!!.awaitingCascade)
             assertEquals("github-connector", state.value.extensionMarkets.uninstallPrompt!!.cascadeDependents.single().id)
-            coordinator.confirmUninstall(cascade = true)
+            coordinator.confirmUninstall(cascade = true, expectedPromptToken = state.value.extensionMarkets.uninstallPrompt?.promptToken)
             assertNull(state.value.extensionMarkets.uninstallPrompt)
             assertFalse(state.value.hubParity.extensions.any { it.id == "feishu-connector" })
             assertEquals("disabled", state.value.hubParity.extensions.first { it.id == "github-connector" }.status)
@@ -809,8 +815,8 @@ class SpaceProWave34ExtensionMarketsTest {
             coordinator.openUninstallPrompt("feishu-connector", "Feishu Pack", isPack = null, expectedHubGen = 1L)
             awaitCondition { state.value.extensionMarkets.uninstallPrompt?.resolvingPack == false }
             assertTrue(state.value.extensionMarkets.uninstallPrompt!!.isPack)
-            coordinator.updateUninstallOptions(keepData = true, includeMembers = true, expectedHubGen = 1L)
-            coordinator.confirmUninstall(cascade = false, expectedHubGen = 1L)
+            coordinator.updateUninstallOptions(keepData = true, includeMembers = true, expectedHubGen = 1L, expectedPromptToken = state.value.extensionMarkets.uninstallPrompt?.promptToken)
+            coordinator.confirmUninstall(cascade = false, expectedHubGen = 1L, expectedPromptToken = state.value.extensionMarkets.uninstallPrompt?.promptToken)
             awaitCondition { !state.value.extensionMarkets.uninstalling && state.value.extensionMarkets.uninstallPrompt == null }
             assertEquals(listOf("feishu-connector", true, false, true), uninstallCalls.last())
 
@@ -819,7 +825,7 @@ class SpaceProWave34ExtensionMarketsTest {
             coordinator.openUninstallPrompt("feishu-connector", "Feishu", isPack = null, expectedHubGen = 1L)
             awaitCondition { state.value.extensionMarkets.uninstallPrompt?.resolvingPack == false }
             assertFalse(state.value.extensionMarkets.uninstallPrompt!!.isPack)
-            coordinator.dismissUninstallPrompt(expectedHubGen = 1L)
+            coordinator.dismissUninstallPrompt(expectedHubGen = 1L, expectedPromptToken = state.value.extensionMarkets.uninstallPrompt?.promptToken)
 
             // 2. P2-2: Fetch failure when re-reading previewless needs_consent op surfaces redacted error feedback.
             failConsentRead = true
@@ -828,18 +834,20 @@ class SpaceProWave34ExtensionMarketsTest {
             assertNull(state.value.extensionMarkets.activePreview)
             assertFalse(state.value.extensionMarkets.feedback!!.detail.orEmpty().contains("secret-op-token"))
             coordinator.cancelActiveOperation(expectedHubGen = 1L)
+            awaitCondition { !state.value.extensionMarkets.cancelingOperation && state.value.extensionMarkets.activeOperation == null }
 
             // 3. P2-3: Poll-budget exhaustion clears activePreview so confirmPreview can NEVER issue a duplicate sync install!
             failConsentRead = false
             coordinator.startPreview("official", "linear-sync", expectedHubGen = 1L)
             awaitCondition { !state.value.extensionMarkets.previewing && state.value.extensionMarkets.activePreview != null }
-            coordinator.confirmPreview(expectedHubGen = 1L)
+            val consentForBudgetTest = state.value.extensionMarkets.activePreviewConsent
+            coordinator.confirmPreview(expectedHubGen = 1L, expectedConsent = consentForBudgetTest)
             awaitCondition {
                 !state.value.extensionMarkets.committingPreview &&
                     state.value.extensionMarkets.activeOperation?.state == ExtensionOperation.Running
             }
             assertNull("Poll-budget exhaustion must clear stale activePreview", state.value.extensionMarkets.activePreview)
-            coordinator.confirmPreview(expectedHubGen = 1L)
+            coordinator.confirmPreview(expectedHubGen = 1L, expectedConsent = consentForBudgetTest)
             assertEquals("confirmPreview must never fall back to sync install while stepped op is active", 0, syncInstallCalls.get())
         } finally {
             synchronized(lock) { coordinator.clearLocked() }

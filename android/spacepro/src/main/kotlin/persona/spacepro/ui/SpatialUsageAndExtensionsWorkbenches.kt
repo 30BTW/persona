@@ -700,6 +700,9 @@ private fun UsageShareListCard(
 internal fun SpatialExtensionsWorkbench(
     extensions: List<HubExtension>,
     subscriptions: List<SubscriptionSummaryLine>,
+    subscriptionsOwner: String? = null,
+    subscriptionsByManager: Map<String, List<SubscriptionSummaryLine>> = emptyMap(),
+    observedDefaultManagerId: String? = null,
     extensionsState: SpatialExtensionsState = SpatialExtensionsState(),
     marketsState: SpatialExtensionMarketsState = SpatialExtensionMarketsState(),
     canInstall: Boolean = false,
@@ -766,6 +769,7 @@ internal fun SpatialExtensionsWorkbench(
                 marketsState = marketsState,
                 canInstall = canInstall,
                 callbacks = marketsCallbacks,
+                observedDefaultManagerId = observedDefaultManagerId,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
             return
@@ -829,7 +833,13 @@ internal fun SpatialExtensionsWorkbench(
             SpatialGlobalAutoUpgradesCard(
                 enabled = extensionsState.globalAutoUpgrades,
                 toggling = extensionsState.togglingGlobalAutoUpgrades,
-                onToggle = callbacks.onSetGlobalAutoUpgrades,
+                onToggle = { next ->
+                    callbacks.onSetGlobalAutoUpgrades(
+                        next,
+                        extensionsState.globalAutoUpgradesOwner,
+                        extensionsState.globalAutoUpgradesOwnerEpoch,
+                    )
+                },
             )
         }
 
@@ -852,7 +862,22 @@ internal fun SpatialExtensionsWorkbench(
                         label = stringResource(R.string.spacepro_extensions_summary_active, activeCount, extensions.size),
                         accent = palette.unreadText,
                     )
-                    val totalSubCounts = remember(subscriptions) { subscriptions.subscriptionCounts { true } }
+                    // R43-P2-10 / R44-P2-7: Aggregate subscription summaries across ALL distinct managers (avoiding
+                    // double-counting subscriptionsOwner OR appending an unknown-owner legacy summary on top of explicit
+                    // per-manager summaries)!
+                    val allSummarySubscriptions = remember(subscriptions, subscriptionsByManager, subscriptionsOwner) {
+                        if (subscriptionsByManager.isNotEmpty()) {
+                            val combined = ArrayList<SubscriptionSummaryLine>()
+                            subscriptionsByManager.values.forEach { combined.addAll(it) }
+                            if (subscriptions.isNotEmpty() && subscriptionsOwner != null && subscriptionsOwner !in subscriptionsByManager) {
+                                combined.addAll(subscriptions)
+                            }
+                            combined
+                        } else {
+                            subscriptions
+                        }
+                    }
+                    val totalSubCounts = remember(allSummarySubscriptions) { allSummarySubscriptions.subscriptionCounts { true } }
                     if (totalSubCounts != null) {
                         val (activeSubs, failingSubs) = totalSubCounts
                         WorkbenchTag(
@@ -872,9 +897,25 @@ internal fun SpatialExtensionsWorkbench(
                     WorkbenchEmptyCard(message = stringResource(R.string.spacepro_extensions_filter_empty))
                 }
             } else {
-                items(visible, key = { it.id.ifBlank { it.name } }) { ext ->
+                // R38-P2-3 / R40-P2-3: Key rows uniquely by (manager, id), show explicit manager badges whenever
+                // multiple managers or duplicate IDs exist, and match subscription counts ONLY for that row's manager!
+                // R38-P2-3 / R40-P2-3 / R41-P2-3: Compute manager diversity & duplicate IDs from the full unfiltered
+                // `extensions` list so Active/Inactive filters never strip manager badges from duplicate IDs!
+                val distinctManagers = extensions.mapNotNull { it.manager?.trim()?.takeIf(String::isNotEmpty) }.toSet()
+                val duplicateIds = extensions.groupingBy { it.id }.eachCount().filterValues { it > 1 }.keys
+                val keyedVisible = run {
+                    val seen = HashMap<String, Int>(visible.size)
+                    visible.map { ext ->
+                        val baseKey = "${ext.manager.orEmpty()}::${ext.id.ifBlank { ext.name }}"
+                        val count = seen.getOrDefault(baseKey, 0)
+                        seen[baseKey] = count + 1
+                        val uniqueKey = if (count == 0) baseKey else "$baseKey#$count"
+                        uniqueKey to ext
+                    }
+                }
+                items(keyedVisible, key = { it.first }) { (_, ext) ->
                     val extId = ext.id.ifBlank { ext.name }
-                    val openDetail: () -> Unit = { callbacks.onOpenExtension(extId) }
+                    val openDetail: () -> Unit = { callbacks.onOpenExtension(extId, ext.manager) }
                     val tone = SpatialUsageExtensionsModel.extensionStatusTone(ext.status)
                     val statusDot = when (tone) {
                         ExtensionStatusTone.Healthy -> palette.unreadDot
@@ -888,8 +929,15 @@ internal fun SpatialExtensionsWorkbench(
                         ExtensionStatusTone.Danger -> palette.dangerAccent
                         ExtensionStatusTone.Muted -> PicoTheme.colorScheme.labelTertiary
                     }
-                    val extSubCounts = remember(subscriptions, ext.id) {
-                        subscriptions.subscriptionCounts { it.extension == ext.id }
+                    val rowManager = ext.manager?.trim()?.takeIf(String::isNotEmpty)
+                    val managerSubs = when {
+                        rowManager != null -> subscriptionsByManager[rowManager]
+                            ?: subscriptions.takeIf { rowManager == subscriptionsOwner }
+                            ?: emptyList()
+                        else -> subscriptions
+                    }
+                    val extSubCounts = remember(managerSubs, ext.id) {
+                        managerSubs.subscriptionCounts { it.extension == ext.id }
                     }
 
                     Column(
@@ -930,6 +978,9 @@ internal fun SpatialExtensionsWorkbench(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
+                            if (rowManager != null && (distinctManagers.size > 1 || ext.id in duplicateIds)) {
+                                WorkbenchTag(label = rowManager, accent = palette.accent)
+                            }
                             if (ext.kind.isNotBlank()) {
                                 WorkbenchTag(label = extensionKindLabel(ext.kind), accent = palette.accent)
                             }

@@ -283,15 +283,31 @@ private fun CockpitContent(
     }
     val extensionsCallbacks = remember(controller, hubGen) {
         ExtensionsWorkbenchCallbacks(
-            onOpenExtension = { id -> controller.openExtensionDetail(id, expectedHubGen = hubGen) },
+            onOpenExtension = { id, manager ->
+                controller.openExtensionDetail(id, expectedHubGen = hubGen, manager = manager)
+            },
             onReloadExtension = { controller.reloadExtensionDetail(expectedHubGen = hubGen) },
             onCloseExtension = { controller.closeExtensionDetail(expectedHubGen = hubGen) },
             onDismissFeedback = { controller.dismissExtensionFeedback(expectedHubGen = hubGen) },
             onDismissCascade = { controller.dismissExtensionCascadePrompt(expectedHubGen = hubGen) },
             onRefreshGlobalAutoUpgrades = { controller.refreshGlobalExtensionAutoUpgrades(expectedHubGen = hubGen) },
-            onSetGlobalAutoUpgrades = { auto -> controller.setGlobalExtensionAutoUpgrades(auto, expectedHubGen = hubGen) },
-            onSetEnabled = { id, enabled, cascade, packConfirmed ->
-                controller.setExtensionEnabled(id, enabled, cascade, packConfirmed, expectedHubGen = hubGen)
+            onSetGlobalAutoUpgrades = { auto, owner, ownerEpoch ->
+                controller.setGlobalExtensionAutoUpgrades(
+                    auto = auto,
+                    expectedHubGen = hubGen,
+                    expectedOwner = owner,
+                    expectedOwnerEpoch = ownerEpoch,
+                )
+            },
+            onSetEnabled = { id, enabled, cascade, packConfirmed, expectedCascadeToken ->
+                controller.setExtensionEnabled(
+                    id = id,
+                    enabled = enabled,
+                    cascade = cascade,
+                    packConfirmed = packConfirmed,
+                    expectedHubGen = hubGen,
+                    expectedCascadeToken = expectedCascadeToken,
+                )
             },
             onSetAutoUpgrade = { id, auto -> controller.setExtensionAutoUpgrade(id, auto, expectedHubGen = hubGen) },
             onSetContribution = { id, point, contribId, enabled ->
@@ -330,25 +346,55 @@ private fun CockpitContent(
             onUpdateSearchQuery = { query -> controller.updateExtensionCatalogQuery(query, expectedHubGen = hubGen) },
             onSelectMarket = { marketId -> controller.selectExtensionCatalogMarket(marketId, expectedHubGen = hubGen) },
             onRefreshCatalog = { force -> controller.refreshExtensionCatalog(forceRefresh = force, expectedHubGen = hubGen) },
-            onAddMarket = { spec, token -> controller.addExtensionMarket(spec, token, expectedHubGen = hubGen) },
-            onRefreshMarket = { id -> controller.refreshExtensionMarket(id, expectedHubGen = hubGen) },
-            onSetMarketToken = { id, token -> controller.setExtensionMarketToken(id, token, expectedHubGen = hubGen) },
-            onRemoveMarket = { id -> controller.removeExtensionMarket(id, expectedHubGen = hubGen) },
-            onStartPreview = { market, extId, upgradeOf ->
-                controller.startExtensionMarketPreview(market, extId, upgradeOf, expectedHubGen = hubGen)
+            onAddMarket = { spec, token, owner, ownerEpoch ->
+                controller.addExtensionMarket(spec, token, expectedHubGen = hubGen, expectedOwner = owner, expectedOwnerEpoch = ownerEpoch)
             },
-            onConfirmPreview = { controller.confirmExtensionMarketPreview(expectedHubGen = hubGen) },
+            onRefreshMarket = { id, owner, ownerEpoch ->
+                controller.refreshExtensionMarket(id, expectedHubGen = hubGen, expectedOwner = owner, expectedOwnerEpoch = ownerEpoch)
+            },
+            onSetMarketToken = { id, token, owner, ownerEpoch ->
+                controller.setExtensionMarketToken(id, token, expectedHubGen = hubGen, expectedOwner = owner, expectedOwnerEpoch = ownerEpoch)
+            },
+            onRemoveMarket = { id, owner, ownerEpoch ->
+                controller.removeExtensionMarket(id, expectedHubGen = hubGen, expectedOwner = owner, expectedOwnerEpoch = ownerEpoch)
+            },
+            onStartPreview = { market, extId, upgradeOf, owner, defaultOnly, ownerEpoch ->
+                controller.startExtensionMarketPreview(
+                    market = market,
+                    extensionId = extId,
+                    upgradeOf = upgradeOf,
+                    expectedHubGen = hubGen,
+                    targetOwner = owner,
+                    defaultManagerOnly = defaultOnly,
+                    expectedOwnerEpoch = ownerEpoch,
+                )
+            },
+            onConfirmPreview = { consent ->
+                controller.confirmExtensionMarketPreview(expectedHubGen = hubGen, expectedConsent = consent)
+            },
             onDismissPreview = { controller.dismissExtensionMarketPreview(expectedHubGen = hubGen) },
             onRetryOperation = { controller.retryExtensionMarketOperation(expectedHubGen = hubGen) },
             onCancelOperation = { controller.cancelExtensionMarketOperation(expectedHubGen = hubGen) },
-            onOpenUninstallPrompt = { id, name, isPack ->
-                controller.openExtensionUninstallPrompt(id, name, isPack, expectedHubGen = hubGen)
+            onOpenUninstallPrompt = { id, name, isPack, owner, defaultOnly, ownerEpoch ->
+                controller.openExtensionUninstallPrompt(
+                    extensionId = id,
+                    extensionName = name,
+                    isPack = isPack,
+                    expectedHubGen = hubGen,
+                    targetOwner = owner,
+                    defaultManagerOnly = defaultOnly,
+                    expectedOwnerEpoch = ownerEpoch,
+                )
             },
-            onUpdateUninstallOptions = { keepData, includeMembers ->
-                controller.updateExtensionUninstallOptions(keepData, includeMembers, expectedHubGen = hubGen)
+            onUpdateUninstallOptions = { keepData, includeMembers, promptToken ->
+                controller.updateExtensionUninstallOptions(keepData, includeMembers, expectedHubGen = hubGen, expectedPromptToken = promptToken)
             },
-            onDismissUninstallPrompt = { controller.dismissExtensionUninstallPrompt(expectedHubGen = hubGen) },
-            onConfirmUninstall = { cascade -> controller.confirmExtensionUninstall(cascade, expectedHubGen = hubGen) },
+            onDismissUninstallPrompt = { promptToken ->
+                controller.dismissExtensionUninstallPrompt(expectedHubGen = hubGen, expectedPromptToken = promptToken)
+            },
+            onConfirmUninstall = { cascade, promptToken ->
+                controller.confirmExtensionUninstall(cascade, expectedHubGen = hubGen, expectedPromptToken = promptToken)
+            },
         )
     }
     val todosDeepCallbacks = remember(controller, hubGen) {
@@ -893,56 +939,211 @@ private fun CockpitContent(
                                             },
                                         ),
                                         assistantModels = AssistantModelsActions(
+                                            onSyncScope = { gen ->
+                                                controller.syncAssistantModelsScope(expectedHubGen = gen)
+                                            },
                                             onRefresh = { gen, refreshLaunchers ->
                                                 controller.refreshAssistantModels(
                                                     expectedHubGen = gen,
                                                     refreshLaunchers = refreshLaunchers,
                                                 )
                                             },
-                                            onSelectLauncher = { launcher, refresh, gen ->
+                                            onSelectLauncher = { launcher, refresh, scopeToken, gen ->
                                                 controller.selectAssistantLauncher(
                                                     launcherName = launcher,
                                                     refresh = refresh,
+                                                    expectedScope = scopeToken,
                                                     expectedHubGen = gen,
                                                 )
                                             },
-                                            onApplyModelPick = { launcher, model, effort, gen ->
+                                            onApplyModelPick = { launcher, model, effort, scopeToken, gen ->
                                                 controller.applyAssistantModelPick(
                                                     launcher = launcher,
                                                     model = model,
                                                     effort = effort,
+                                                    expectedScope = scopeToken,
                                                     expectedHubGen = gen,
                                                 )
                                             },
-                                            onConfirmPendingSwitch = { gen ->
-                                                controller.confirmPendingAssistantSwitch(expectedHubGen = gen)
+                                            onConfirmPendingSwitch = { opId, scopeToken, gen ->
+                                                controller.confirmPendingAssistantSwitch(
+                                                    expectedOperationId = opId,
+                                                    expectedScope = scopeToken,
+                                                    expectedHubGen = gen,
+                                                )
                                             },
-                                            onCancelPendingSwitch = { gen ->
-                                                controller.cancelPendingAssistantSwitch(expectedHubGen = gen)
+                                            onCancelPendingSwitch = { opId, gen ->
+                                                controller.cancelPendingAssistantSwitch(
+                                                    expectedOperationId = opId,
+                                                    expectedHubGen = gen,
+                                                )
                                             },
-                                            onToggleModelPickPinned = { pinned, gen ->
-                                                controller.toggleAssistantModelPickPinned(pinned, expectedHubGen = gen)
+                                            onToggleModelPickPinned = { pinned, scopeToken, gen ->
+                                                controller.toggleAssistantModelPickPinned(pinned, expectedScope = scopeToken, expectedHubGen = gen)
                                             },
-                                            onClearModelPick = { gen ->
-                                                controller.clearAssistantModelPick(expectedHubGen = gen)
+                                            onClearModelPick = { scopeToken, gen ->
+                                                controller.clearAssistantModelPick(expectedScope = scopeToken, expectedHubGen = gen)
                                             },
-                                            onRestoreLastGood = { gen ->
-                                                controller.restoreLastGoodAssistantModel(expectedHubGen = gen)
+                                            onRestoreLastGood = { scopeToken, gen ->
+                                                controller.restoreLastGoodAssistantModel(expectedScope = scopeToken, expectedHubGen = gen)
                                             },
-                                            onSaveModelRole = { existingId, draft, gen ->
-                                                controller.saveAssistantModelRole(existingId, draft, expectedHubGen = gen)
+                                            onSaveModelRole = { existingId, draft, scopeToken, gen ->
+                                                controller.saveAssistantModelRole(existingId, draft, expectedScope = scopeToken, expectedHubGen = gen)
                                             },
-                                            onDeleteModelRole = { roleId, gen ->
-                                                controller.deleteAssistantModelRole(roleId, expectedHubGen = gen)
+                                            onDeleteModelRole = { roleId, rev, scopeToken, gen ->
+                                                controller.deleteAssistantModelRole(
+                                                    roleId,
+                                                    expectedRevision = rev,
+                                                    expectedScope = scopeToken,
+                                                    expectedHubGen = gen,
+                                                )
                                             },
-                                            onProbeReadiness = { gen ->
-                                                controller.probeAssistantReadiness(expectedHubGen = gen)
+                                            onProbeReadiness = { scopeToken, gen ->
+                                                controller.probeAssistantReadiness(expectedScope = scopeToken, expectedHubGen = gen)
                                             },
-                                            onSetReadinessDismissed = { dismissed, gen ->
-                                                controller.setAssistantReadinessDismissed(dismissed, expectedHubGen = gen)
+                                            onSetReadinessDismissed = { dismissed, scopeToken, gen ->
+                                                controller.setAssistantReadinessDismissed(dismissed, expectedScope = scopeToken, expectedHubGen = gen)
                                             },
                                             onDismissFeedback = { gen ->
                                                 controller.dismissAssistantModelsFeedback(expectedHubGen = gen)
+                                            },
+                                        ),
+                                        assistantGovernance = AssistantGovernanceActions(
+                                            onSyncScope = { gen ->
+                                                controller.syncAssistantGovernanceScope(expectedHubGen = gen)
+                                            },
+                                            onReopenSection = { gen ->
+                                                controller.onAssistantGovernanceReopened(expectedHubGen = gen)
+                                            },
+                                            onRefresh = { gen ->
+                                                controller.refreshAssistantGovernance(expectedHubGen = gen)
+                                            },
+                                            onRevokeAlwaysGrant = { hash, expectedGrant, scopeToken, gen ->
+                                                controller.revokeAssistantAlwaysGrant(
+                                                    hash,
+                                                    expectedGrant = expectedGrant,
+                                                    expectedScope = scopeToken,
+                                                    expectedHubGen = gen,
+                                                )
+                                            },
+                                            onRevokeStandingAuthorization = { id, expectedStanding, scopeToken, gen ->
+                                                controller.revokeAssistantStandingAuthorization(
+                                                    id,
+                                                    expectedStanding = expectedStanding,
+                                                    expectedScope = scopeToken,
+                                                    expectedHubGen = gen,
+                                                )
+                                            },
+                                            onRevokeTaskTrust = { key, expectedTaskTrust, scopeToken, gen ->
+                                                controller.revokeAssistantTaskTrust(
+                                                    key,
+                                                    expectedTaskTrust = expectedTaskTrust,
+                                                    expectedScope = scopeToken,
+                                                    expectedHubGen = gen,
+                                                )
+                                            },
+                                            onSetAgentCommunication = { enabled, scopeToken, gen ->
+                                                controller.setAssistantAgentCommunication(enabled, expectedScope = scopeToken, expectedHubGen = gen)
+                                            },
+                                            onCheckOutboundApproval = { scopeToken, gen ->
+                                                controller.checkAssistantOutboundApprovalStatus(expectedScope = scopeToken, expectedHubGen = gen)
+                                            },
+                                            onChangeConversationCategory = { cat, add, scopeToken, gen ->
+                                                controller.changeAssistantConversationCategory(cat, add, expectedScope = scopeToken, expectedHubGen = gen)
+                                            },
+                                            onToggleExtensionCategory = { extId, cat, grant, rev, owner, scopeToken, gen, installFp ->
+                                                controller.toggleAssistantExtensionCategory(
+                                                    extId,
+                                                    cat,
+                                                    grant,
+                                                    expectedRevision = rev,
+                                                    expectedOwner = owner,
+                                                    expectedScope = scopeToken,
+                                                    expectedHubGen = gen,
+                                                    expectedInstallFingerprint = installFp,
+                                                )
+                                            },
+                                            onSetExtensionTrustLevel = { extId, trust, rev, owner, scopeToken, gen, installFp ->
+                                                controller.setAssistantExtensionTrustLevel(
+                                                    extId,
+                                                    trust,
+                                                    rev,
+                                                    expectedOwner = owner,
+                                                    expectedScope = scopeToken,
+                                                    expectedHubGen = gen,
+                                                    expectedInstallFingerprint = installFp,
+                                                )
+                                            },
+                                            onSaveExtensionTrust = { extId, trust, cats, rev, owner, scopeToken, gen, installFp ->
+                                                controller.saveAssistantExtensionTrust(
+                                                    extId,
+                                                    trust,
+                                                    cats,
+                                                    rev,
+                                                    expectedOwner = owner,
+                                                    expectedScope = scopeToken,
+                                                    expectedHubGen = gen,
+                                                    expectedInstallFingerprint = installFp,
+                                                )
+                                            },
+                                            onSelectSkillsFilter = { filter, gen ->
+                                                controller.selectAssistantSkillsFilter(filter, expectedHubGen = gen)
+                                            },
+                                            onSetSkillsQuery = { query, gen ->
+                                                controller.setAssistantSkillsQuery(query, expectedHubGen = gen)
+                                            },
+                                            onLoadSkillDetail = { name, file, scopeToken, machineId, gen ->
+                                                controller.loadAssistantSkillDetail(
+                                                    name,
+                                                    file,
+                                                    expectedScope = scopeToken,
+                                                    expectedMachineId = machineId,
+                                                    expectedHubGen = gen,
+                                                )
+                                            },
+                                            onCloseSkillDetail = { scopeToken, machineId, gen ->
+                                                controller.closeAssistantSkillDetail(
+                                                    expectedScope = scopeToken,
+                                                    expectedMachineId = machineId,
+                                                    expectedHubGen = gen,
+                                                )
+                                            },
+                                            onDismissFeedback = { gen ->
+                                                controller.dismissAssistantGovernanceFeedback(expectedHubGen = gen)
+                                            },
+                                            onAcknowledgeRestartWarning = { scopeToken, gen ->
+                                                controller.acknowledgeAssistantAlwaysGrantRestartWarning(
+                                                    expectedScope = scopeToken,
+                                                    expectedHubGen = gen,
+                                                )
+                                            },
+                                            onAcknowledgeResetWarning = { hash, scopeToken, gen ->
+                                                controller.acknowledgeAssistantAlwaysGrantResetWarning(
+                                                    keyHash = hash,
+                                                    expectedScope = scopeToken,
+                                                    expectedHubGen = gen,
+                                                )
+                                            },
+                                            onRetryAlwaysGrantReset = { hash, scopeToken, gen ->
+                                                controller.retryAssistantAlwaysGrantReset(
+                                                    keyHash = hash,
+                                                    expectedScope = scopeToken,
+                                                    expectedHubGen = gen,
+                                                )
+                                            },
+                                            onPrepareOwnerConfirmation = { extId, configured, rev, owner, scopeToken, gen, installFp ->
+                                                controller.prepareAssistantOwnerConfirmation(
+                                                    extensionId = extId,
+                                                    configured = configured,
+                                                    expectedRevision = rev,
+                                                    expectedOwner = owner,
+                                                    expectedScope = scopeToken,
+                                                    expectedHubGen = gen,
+                                                    expectedInstallFingerprint = installFp,
+                                                )
+                                            },
+                                            onCancelOwnerConfirmation = { gen ->
+                                                controller.cancelAssistantOwnerConfirmation(expectedHubGen = gen)
                                             },
                                         ),
                                     )

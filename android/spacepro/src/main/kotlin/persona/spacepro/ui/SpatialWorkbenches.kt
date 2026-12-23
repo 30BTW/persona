@@ -315,6 +315,9 @@ fun SpatialWorkbenchPane(
             HubWebDestination.Extensions -> SpatialExtensionsWorkbench(
                 extensions = state.hubParity.extensions,
                 subscriptions = state.hubParity.subscriptions,
+                subscriptionsOwner = state.hubParity.subscriptionsOwner,
+                subscriptionsByManager = state.hubParity.subscriptionsByManager,
+                observedDefaultManagerId = state.observedDefaultManagerId,
                 extensionsState = state.extensions,
                 marketsState = state.extensionMarkets,
                 canInstall = state.hubParity.extensionsCanInstall,

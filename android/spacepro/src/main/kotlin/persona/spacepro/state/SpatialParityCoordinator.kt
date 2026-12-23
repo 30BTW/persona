@@ -12,7 +12,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
@@ -74,8 +82,32 @@ internal class SpatialParityCoordinator(
         nonEmptyHourUpdatedIds: Set<String>,
         omittedKnownIds: Set<String>,
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    private val onBeginExtensionsParityFetchLocked: (hubGen: Long) -> Long = { 0L },
+    private val onNextLiveObservationSeqLocked: (hubGen: Long) -> Long = { 0L },
+    private val onAuthoritativeExtensionsSyncedLocked: (
+        hubGen: Long,
+        installed: List<persona.core.contracts.api.HubExtension>,
+        fetchStartSeq: Long,
+        liveManagers: Set<String>?,
+        liveObsSeq: Long,
+        listingObsSeq: Long,
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    private val onLegacyExtensionsSyncedLocked: (
+        hubGen: Long,
+        installed: List<persona.core.contracts.api.HubExtension>,
+        liveObsSeq: Long,
+    ) -> Unit = { _, _, _ -> },
+    private val onConcreteParityObservedLocked: (hubGen: Long) -> Unit = {},
+    private val defaultManagerDiscovery: SpatialDefaultManagerDiscovery? = null,
 ) {
     private var paritySyncJob: Job? = null
+    // R35-P2-3: Remember coalesced recovery requests arriving while a parity refresh is in flight so invalidations
+    // (e.g. ManagersEvent / ExtensionOperationEvent) automatically schedule a fresh replacement listing!
+    private var parityRefreshQueuedAfterInFlight: Boolean = false
+    @Volatile
+    internal var liveManagersProbeOverrideForTest: (suspend () -> LiveManagersProbeOutcome)? = null
+    @Volatile
+    internal var extensionsListingOverrideForTest: (suspend () -> persona.core.contracts.api.ExtensionListing?)? = null
     private var metricsCacheHubGen: Long = -1L
     private var metricsCache: HttpMachineMetricsApi.Cache = HttpMachineMetricsApi.Cache()
     /**
@@ -123,16 +155,203 @@ internal class SpatialParityCoordinator(
         val freshlyDecodedIds: Set<String>,
     )
 
+    internal data class LiveManagersProbeOutcome(
+        val confirmed: Boolean,
+        val defaultManagerOnline: Boolean,
+        val defaultManagerId: String? = null,
+        val liveManagerIds: Set<String>?,
+        val onlineSinceById: Map<String, String> = emptyMap(),
+        val segmentsByManager: Map<String, Boolean> = emptyMap(),
+        val legacyUnsupported: Boolean = false,
+    )
+
+    private data class ExtensionsListingOutcome(
+        val startExtAuthGen: Long,
+        val startExtRowMutGen: Long = 0L,
+        val listing: persona.core.contracts.api.ExtensionListing?,
+        val liveConfirmed: Boolean,
+        val liveManagerIds: Set<String>?,
+        val liveObsSeq: Long = 0L,
+        val listingObsSeq: Long = 0L,
+        val discoverySeq: Long = 0L,
+        val confirmedDefaultManagerId: String? = null,
+        val segmentsByManager: Map<String, Boolean> = emptyMap(),
+        val legacyManagersUnsupported: Boolean = false,
+    )
+
+    internal fun parseLiveManagersProbe(obj: JsonObject): LiveManagersProbeOutcome {
+        val unconfirmed = LiveManagersProbeOutcome(confirmed = false, defaultManagerOnline = false, liveManagerIds = null)
+        // R38-P2-4: Enforce the same strict ambiguity/malformed roster rejection as Governance & Models!
+        val hasTopDefault = obj.containsKey("default")
+        val defaultId = if (hasTopDefault) {
+            val defEl = obj["default"]
+            if (defEl !is JsonPrimitive || !defEl.isString || defEl.content.isBlank()) {
+                return unconfirmed
+            }
+            defEl.content
+        } else {
+            null
+        }
+        val managersArr = obj["managers"] as? JsonArray ?: return unconfirmed
+        val onlineIds = HashSet<String>()
+        val onlineSince = HashMap<String, String>()
+        val seenIds = HashSet<String>()
+        val segmentsByManager = LinkedHashMap<String, Boolean>()
+        var defaultCount = 0
+        var defaultOnline = false
+        var resolvedDefaultId = defaultId
+        for (el in managersArr) {
+            val mObj = el as? JsonObject ?: return unconfirmed
+            val id = (mObj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(String::isNotBlank)
+            if (id != null && !seenIds.add(id)) return unconfirmed
+            if (id != null) {
+                (mObj["assistant_segments"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull?.let { segFlag ->
+                    segmentsByManager[id] = segFlag
+                }
+            }
+            // R34-P2-1: Require actual JSON booleans (never quoted "true") per server/internal/hub/managers.go:74-75!
+            val onlineEl = mObj["online"]
+            val online = when (onlineEl) {
+                null -> false
+                is JsonPrimitive -> if (onlineEl.isString || onlineEl.booleanOrNull == null) return unconfirmed else onlineEl.booleanOrNull == true
+                else -> return unconfirmed
+            }
+            val rowDefaultEl = mObj["default"]
+            val rowDefaultFlag = when (rowDefaultEl) {
+                null -> false
+                is JsonPrimitive -> if (rowDefaultEl.isString || rowDefaultEl.booleanOrNull == null) return unconfirmed else rowDefaultEl.booleanOrNull == true
+                else -> return unconfirmed
+            }
+            val isDefault = if (defaultId != null) {
+                id == defaultId
+            } else {
+                rowDefaultFlag
+            }
+            val since = (mObj["since"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(String::isNotBlank)
+            if (id != null && online && since != null) {
+                onlineIds.add(id)
+                onlineSince[id] = since
+            }
+            if (isDefault) {
+                if (id == null) return unconfirmed
+                defaultCount++
+                if (defaultCount > 1) return unconfirmed
+                defaultOnline = online && since != null
+                if (resolvedDefaultId == null) resolvedDefaultId = id
+            }
+        }
+        val confirmed = defaultCount == 1 && defaultOnline && resolvedDefaultId != null && onlineSince[resolvedDefaultId] != null
+        return LiveManagersProbeOutcome(
+            confirmed = confirmed,
+            defaultManagerOnline = confirmed,
+            defaultManagerId = resolvedDefaultId.takeIf { confirmed },
+            liveManagerIds = if (confirmed) onlineIds else null,
+            onlineSinceById = if (confirmed) onlineSince else emptyMap(),
+            segmentsByManager = if (confirmed) segmentsByManager else emptyMap(),
+        )
+    }
+
+    internal fun resolveBracketedLiveManagers(
+        preProbe: LiveManagersProbeOutcome,
+        postProbe: LiveManagersProbeOutcome?,
+    ): Set<String>? {
+        if (!preProbe.confirmed || postProbe == null || !postProbe.confirmed) return null
+        val defId = preProbe.defaultManagerId ?: return null
+        if (defId != postProbe.defaultManagerId) return null
+        val stableOnlineIds = preProbe.onlineSinceById.entries
+            .filter { (id, preSince) -> postProbe.onlineSinceById[id] == preSince }
+            .mapTo(HashSet()) { it.key }
+        return if (defId in stableOnlineIds) stableOnlineIds else null
+    }
+
+    /**
+     * R32-P1-2 / R34-P1-1: `GET /api/v1/extensions` is a hub-retained route (`extwire/wire.go:121-125`), so a 200 OK
+     * can come from cached hub state while a manager is offline. Verify live manager online status and bus connection
+     * identity (`since`) via non-kept `GET /api/v1/managers` BOTH before and after fetching extensions!
+     */
+    private fun fetchLiveManagersProbeSync(
+        connection: OkHttpHubConnection,
+        baseUrl: String?,
+        token: String?,
+    ): LiveManagersProbeOutcome {
+        val root = baseUrl?.trimEnd('/')?.toHttpUrlOrNull()
+            ?: return LiveManagersProbeOutcome(confirmed = false, defaultManagerOnline = false, liveManagerIds = null)
+        val bearer = token?.takeIf(String::isNotBlank)
+            ?: return LiveManagersProbeOutcome(confirmed = false, defaultManagerOnline = false, liveManagerIds = null)
+        val url = root.newBuilder()
+            .addPathSegment("api")
+            .addPathSegment("v1")
+            .addPathSegment("managers")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $bearer")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        return try {
+            connection.http.client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) {
+                    val legacy = res.code == 404 || res.code == 405 || res.code == 501
+                    return LiveManagersProbeOutcome(
+                        confirmed = false,
+                        defaultManagerOnline = false,
+                        liveManagerIds = null,
+                        legacyUnsupported = legacy,
+                    )
+                }
+                val text = res.body?.string().orEmpty()
+                val obj = JsonCodec.parseToJsonElement(text).jsonObject
+                parseLiveManagersProbe(obj)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            LiveManagersProbeOutcome(confirmed = false, defaultManagerOnline = false, liveManagerIds = null)
+        }
+    }
+
     private var paritySyncSeq: Long = 0L
+    /** R31-P1-1: Monotonic listing authority generation bumped on connection loss/reconnect/teardown so a pre-disconnect listing never restores extensionsAuthoritative=true! */
+    private var extensionsAuthorityGen: Long = 0L
+    /** R42-P2-10: Monotonic counter bumped on confirmed extension detail mutations so older Parity listings cannot clobber them! */
+    private var extensionsRowMutationGen: Long = 0L
     /** Non-null from lock reservation until coroutine completion so concurrent automatic refreshes coalesce atomically. */
     private var paritySyncInFlightSeq: Long? = null
     private val inboxThreadJobs = mutableMapOf<String, Job>()
     private val inboxThreadSeq = mutableMapOf<String, Long>()
 
+    /** Advances [extensionsAuthorityGen] and marks installed-extension authority unverified; caller MUST hold [hubStorageLock]. */
+    fun invalidateExtensionsAuthorityLocked() {
+        extensionsAuthorityGen += 1L
+        state.update { cur ->
+            if (cur.hubParity.extensionsAuthoritative) {
+                cur.copy(hubParity = cur.hubParity.copy(extensionsAuthoritative = false))
+            } else {
+                cur
+            }
+        }
+    }
+
+    /** Advances [extensionsRowMutationGen] when a confirmed extension detail mutation updates Parity; caller MUST hold [hubStorageLock]. */
+    fun recordExtensionRowMutationLocked() {
+        extensionsRowMutationGen += 1L
+    }
+
+    /** Returns the current extensions-listing authority generation; caller MUST hold [hubStorageLock]. */
+    internal fun currentExtensionsAuthorityGenLocked(): Long = extensionsAuthorityGen
+
+    /** Returns whether a listing started at [startExtAuthGen] may still publish authoritative extension membership. */
+    internal fun canPublishExtensionsListingLocked(startExtAuthGen: Long?): Boolean =
+        startExtAuthGen != null && extensionsAuthorityGen == startExtAuthGen
+
     /** Cancels any in-flight parity refresh and inbox thread loads; caller MUST hold [hubStorageLock]. */
     fun clearLocked() {
         paritySyncSeq += 1L
+        extensionsAuthorityGen += 1L
+        extensionsRowMutationGen += 1L
         paritySyncInFlightSeq = null
+        parityRefreshQueuedAfterInFlight = false
         paritySyncJob?.cancel()
         paritySyncJob = null
         inboxThreadJobs.values.forEach { it.cancel() }
@@ -199,14 +418,20 @@ internal class SpatialParityCoordinator(
         val baseUrl: String?
         val hubMetricsCache: HttpMachineMetricsApi.Cache
         val dashboardOrderSeq: Long
+        val extensionsFetchSeq: Long
         synchronized(hubStorageLock) {
             if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection) return
-            if (coalesceIfActive && (paritySyncInFlightSeq != null || paritySyncJob?.isActive == true)) return
+            if (coalesceIfActive && (paritySyncInFlightSeq != null || paritySyncJob?.isActive == true)) {
+                parityRefreshQueuedAfterInFlight = true
+                return
+            }
+            parityRefreshQueuedAfterInFlight = false
             paritySyncSeq += 1L
             seq = paritySyncSeq
             paritySyncInFlightSeq = seq
             paritySyncJob?.cancel()
             paritySyncJob = null
+            extensionsFetchSeq = onBeginExtensionsParityFetchLocked(hubGen)
             inbox = activeInboxTransportLocked()
             tasks = activeTasksApiLocked()
             extMgmt = activeExtensionManagementLocked()
@@ -252,12 +477,102 @@ internal class SpatialParityCoordinator(
                     }.getOrNull()
                 }
                 val extensionsListingDeferred = async {
-                    if (extMgmt == null) null
-                    else runCatching { extMgmt.listing() }.getOrNull()
+                    val listingOverride = extensionsListingOverrideForTest
+                    if (extMgmt == null && listingOverride == null) {
+                        null
+                    } else {
+                        // R31-P1-1 / R42-P2-10: Capture listing authority & row-mutation generations right before dispatch
+                        // so a disconnect/reconnect OR a confirmed extension detail mutation fences older listings!
+                        var startExtRowMutGen = 0L
+                        val (startExtAuthGen, liveObsSeq, parityDiscoverySeq) = synchronized(hubStorageLock) {
+                            if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection) {
+                                Triple(-1L, 0L, 0L)
+                            } else {
+                                startExtRowMutGen = extensionsRowMutationGen
+                                Triple(
+                                    extensionsAuthorityGen,
+                                    onNextLiveObservationSeqLocked(hubGen),
+                                    defaultManagerDiscovery?.nextSeqLocked() ?: 0L,
+                                )
+                            }
+                        }
+                        if (startExtAuthGen < 0L) return@async null
+                        // R32-P1-2 / R34-P1-1: Bracket kept GET /api/v1/extensions with pre AND post GET /api/v1/managers
+                        // probes and require the exact same live connection `since` identity across the entire fetch!
+                        val probeOverride = liveManagersProbeOverrideForTest
+                        val preProbe = probeOverride?.invoke() ?: fetchLiveManagersProbeSync(connection, baseUrl, token)
+                        // R53-P2-3: Allocate `listingObsSeq` immediately BEFORE `extMgmt.listing()` (AFTER `/managers`
+                        // pre-probe completes!) so a listing started after a delayed pack-probe 404 + reinstall carries
+                        // a strictly newer observation sequence than that 404 probe, while preserving pre-probe
+                        // `liveObsSeq` ordering for Governance's negative-probe fencing!
+                        val listingObsSeq = synchronized(hubStorageLock) {
+                            if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection) {
+                                -1L
+                            } else {
+                                onNextLiveObservationSeqLocked(hubGen)
+                            }
+                        }
+                        if (listingObsSeq < 0L) return@async null
+                        val listing = runCatching {
+                            if (listingOverride != null) listingOverride.invoke() else extMgmt?.listing()
+                        }
+                            .onFailure { if (it is CancellationException) throw it }
+                            .getOrNull()
+                        val postProbe = if (listing != null && preProbe.confirmed) {
+                            probeOverride?.invoke() ?: fetchLiveManagersProbeSync(connection, baseUrl, token)
+                        } else {
+                            null
+                        }
+                        val stableOnlineIds = if (listing != null) {
+                            resolveBracketedLiveManagers(preProbe, postProbe)
+                        } else {
+                            null
+                        }
+                        val liveConfirmed = listing != null && stableOnlineIds != null
+                        if (!liveConfirmed) {
+                            // R30-P1-1 / R32-P1-2: Immediately publish loss of installed-extension authority under the
+                            // current parity sequence without waiting for unrelated parity requests to finish!
+                            synchronized(hubStorageLock) {
+                                if (currentGenLocked() == hubGen &&
+                                    activeLiveConnectionLocked() === connection &&
+                                    paritySyncSeq == seq &&
+                                    extensionsAuthorityGen == startExtAuthGen
+                                ) {
+                                    state.update { cur ->
+                                        if (cur.hubParity.extensionsAuthoritative) {
+                                            cur.copy(hubParity = cur.hubParity.copy(extensionsAuthoritative = false))
+                                        } else {
+                                            cur
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        ExtensionsListingOutcome(
+                            startExtAuthGen = startExtAuthGen,
+                            startExtRowMutGen = startExtRowMutGen,
+                            listing = listing,
+                            liveConfirmed = liveConfirmed,
+                            liveManagerIds = stableOnlineIds,
+                            liveObsSeq = liveObsSeq,
+                            listingObsSeq = listingObsSeq,
+                            discoverySeq = parityDiscoverySeq,
+                            confirmedDefaultManagerId = if (liveConfirmed) preProbe.defaultManagerId else null,
+                            segmentsByManager = if (liveConfirmed) {
+                                postProbe?.segmentsByManager?.ifEmpty { preProbe.segmentsByManager } ?: preProbe.segmentsByManager
+                            } else {
+                                emptyMap()
+                            },
+                            legacyManagersUnsupported = preProbe.legacyUnsupported,
+                        )
+                    }
                 }
                 val subscriptionsDeferred = async {
-                    if (extMgmt == null) null
-                    else runCatching { extMgmt.subscriptionSummary() }.getOrNull()
+                    if (extMgmt == null) {
+                        null
+                    } else {
+                        runCatching { extMgmt.subscriptionSummary() }.getOrNull()
+                    }
                 }
                 val metricsDeferred = async {
                     if (token == null || baseUrl == null) null
@@ -288,8 +603,54 @@ internal class SpatialParityCoordinator(
                 val inboxItems = inboxDeferred.await()
                 val todoSnapshot = todoListDeferred.await()
                 val usage = usageDeferred.await()
-                val extensionsListing = extensionsListingDeferred.await()
+                val extensionsOutcome = extensionsListingDeferred.await()
+                val extensionsAuthorityStartGen = extensionsOutcome?.startExtAuthGen
+                val extensionsListing = extensionsOutcome?.listing
+                val extensionsLiveConfirmed = extensionsOutcome?.liveConfirmed == true
+                val extensionsLiveManagers = extensionsOutcome?.liveManagerIds
+                val extensionsLiveObsSeq = extensionsOutcome?.liveObsSeq ?: 0L
+                val extensionsListingObsSeq = extensionsOutcome?.listingObsSeq ?: extensionsLiveObsSeq
                 val subscriptions = subscriptionsDeferred.await()
+                // R40-P2-3: Fetch manager-pinned subscription summaries when multiple managers own extensions so
+                // same-ID installations on manager B never display manager A's default-manager subscription counts!
+                val subscriptionsOwner = extensionsOutcome?.confirmedDefaultManagerId
+                val subscriptionsByManager: Map<String, List<persona.core.contracts.api.SubscriptionSummaryLine>>? = if (extMgmt != null) {
+                    val managerIds = linkedSetOf<String>()
+                    extensionsListing?.extensions?.forEach { ext ->
+                        ext.manager?.trim()?.takeIf(String::isNotEmpty)?.let { managerIds += it }
+                    }
+                    extensionsOutcome?.liveManagerIds?.forEach { id ->
+                        id.trim().takeIf(String::isNotEmpty)?.let { managerIds += it }
+                    }
+                    subscriptionsOwner?.trim()?.takeIf(String::isNotEmpty)?.let { managerIds += it }
+                    if (managerIds.isEmpty()) {
+                        null
+                    } else {
+                        coroutineScope {
+                            managerIds.map { mgr ->
+                                async {
+                                    mgr to runCatching {
+                                        kotlinx.coroutines.withContext(persona.core.contracts.api.RequestManager(mgr)) {
+                                            extMgmt.subscriptionSummary()
+                                        }
+                                    }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+                                }
+                            }.mapNotNull { def ->
+                                val (mgr, list) = def.await()
+                                list?.let { mgr to it }
+                            }.toMap()
+                        }
+                    }
+                } else {
+                    null
+                }
+                // R41-P2-4 / R42-P2-9: Prefer the manager-pinned summary for the confirmed default manager; restrict
+                // unpinned fallback strictly to established legacy single-manager hubs (never transient /managers errors)!
+                val resolvedDefaultSubscriptions = when {
+                    subscriptionsOwner != null -> subscriptionsByManager?.get(subscriptionsOwner)
+                    extensionsOutcome?.legacyManagersUnsupported == true && subscriptionsByManager == null -> subscriptions
+                    else -> null
+                }
                 val metricsResult = metricsDeferred.await()
                 val metricsOutcome = metricsResult?.getOrNull()
                 val fullMetrics = metricsOutcome?.machines
@@ -301,6 +662,48 @@ internal class SpatialParityCoordinator(
                         activeLiveConnectionLocked() !== connection ||
                         paritySyncSeq != seq
                     ) return@coroutineScope
+                    val extGenMatches = canPublishExtensionsListingLocked(extensionsAuthorityStartGen)
+                    val extRowsUnmutated = extensionsOutcome != null &&
+                        extensionsOutcome.startExtRowMutGen == extensionsRowMutationGen
+                    val canPublishExtensionsRows = extGenMatches && extRowsUnmutated
+                    // R39-P2-1 / R48-P1-1: Publish confirmed default manager & live assistant_segments from bracketed
+                    // parity probes, OR record a confirmed legacy-null observation when `/managers` returns 404/405/501
+                    // on a single-manager legacy hub so initial `onReady` ownership invalidation clears cleanly!
+                    var legacyConfirmedNoConcrete = false
+                    if (extGenMatches && extensionsLiveConfirmed) {
+                        val confirmedDef = extensionsOutcome.confirmedDefaultManagerId
+                        val discoverySeq = extensionsOutcome.discoverySeq
+                        if (confirmedDef != null && discoverySeq > 0L) {
+                            defaultManagerDiscovery?.recordLocked(hubGen, discoverySeq, confirmedDef)
+                        }
+                        val segs = extensionsOutcome.segmentsByManager
+                        if (segs.isNotEmpty() && discoverySeq > 0L) {
+                            defaultManagerDiscovery?.recordManagerSegmentsLocked(
+                                currentHubGen = hubGen,
+                                discoverySeq = discoverySeq,
+                                segmentsByManager = segs,
+                            )
+                        }
+                    } else if (extGenMatches &&
+                        extensionsOutcome?.legacyManagersUnsupported == true &&
+                        extensionsOutcome.discoverySeq > 0L
+                    ) {
+                        val curState = state.value
+                        val hasConcreteSignal = curState.hubParity.extensions.any { !it.manager.isNullOrBlank() } ||
+                            extensionsOutcome.listing?.extensions?.any { !it.manager.isNullOrBlank() } == true ||
+                            curState.sessions.any { !it.manager.isNullOrBlank() } ||
+                            curState.machines.any { !it.manager.isNullOrBlank() } ||
+                            defaultManagerDiscovery?.hasObservedConcreteManagerLocked(hubGen) == true
+                        if (!hasConcreteSignal) {
+                            legacyConfirmedNoConcrete = true
+                            defaultManagerDiscovery?.recordLocked(hubGen, extensionsOutcome.discoverySeq, null)
+                        }
+                    }
+                    // R37-P2-9 / R42-P2-10: Queue one follow-up parity refresh when an older listing was discarded due
+                    // to authority invalidation OR an intervening confirmed extension mutation!
+                    if (extensionsOutcome != null && ((!extGenMatches && !state.value.hubParity.extensionsAuthoritative) || (extGenMatches && !extRowsUnmutated))) {
+                        parityRefreshQueuedAfterInFlight = true
+                    }
                     applyParityResultLocked(
                         hubGen = hubGen,
                         dashboardOrderSeq = dashboardOrderSeq,
@@ -308,24 +711,46 @@ internal class SpatialParityCoordinator(
                         todos = todoSnapshot?.todos,
                         todoClosedCursors = todoSnapshot?.closedCursors,
                         usage = usage,
-                        extensions = extensionsListing?.extensions,
-                        extensionsCanInstall = extensionsListing?.canInstall,
-                        extensionsMarketsEnabled = extensionsListing?.markets,
-                        subscriptions = subscriptions,
+                        extensions = if (canPublishExtensionsRows) extensionsListing?.extensions else null,
+                        extensionsFetchSeq = extensionsFetchSeq,
+                        extensionsAttempted = (extMgmt != null || extensionsListingOverrideForTest != null) && canPublishExtensionsRows,
+                        extensionsLiveConfirmed = canPublishExtensionsRows && extensionsLiveConfirmed,
+                        extensionsLiveManagers = if (canPublishExtensionsRows) extensionsLiveManagers else null,
+                        extensionsLiveObsSeq = if (canPublishExtensionsRows) extensionsLiveObsSeq else 0L,
+                        extensionsListingObsSeq = if (canPublishExtensionsRows) extensionsListingObsSeq else 0L,
+                        extensionsCanInstall = if (extGenMatches) extensionsListing?.canInstall else null,
+                        extensionsMarketsEnabled = if (extGenMatches) extensionsListing?.markets else null,
+                        subscriptions = if (extGenMatches) resolvedDefaultSubscriptions else null,
+                        subscriptionsOwner = if (extGenMatches) subscriptionsOwner else null,
+                        subscriptionsByManager = if (extGenMatches) subscriptionsByManager else null,
                         fullMetrics = fullMetrics,
                         freshlyDecodedIds = freshlyDecodedIds,
                         metricsUnsupported = metricsUnsupported,
                     )
+                    if (canPublishExtensionsRows && legacyConfirmedNoConcrete && extensionsListing != null) {
+                        onLegacyExtensionsSyncedLocked(hubGen, extensionsListing.extensions, extensionsListingObsSeq)
+                    }
                 }
                 }
             } finally {
+                var runQueuedFollowUp = false
                 synchronized(hubStorageLock) {
                     if (paritySyncInFlightSeq == seq) {
                         paritySyncInFlightSeq = null
                     }
                     if (paritySyncSeq == seq) {
                         paritySyncJob = null
+                        if (parityRefreshQueuedAfterInFlight &&
+                            currentGenLocked() == hubGen &&
+                            activeLiveConnectionLocked() === connection
+                        ) {
+                            parityRefreshQueuedAfterInFlight = false
+                            runQueuedFollowUp = true
+                        }
                     }
+                }
+                if (runQueuedFollowUp) {
+                    refreshHubParityFor(hubGen, connection, childScope, coalesceIfActive = false)
                 }
             }
         }
@@ -358,14 +783,23 @@ internal class SpatialParityCoordinator(
         todoClosedCursors: List<TodoHistoryCursor>? = null,
         usage: TokenUsageSummary? = null,
         extensions: List<persona.core.contracts.api.HubExtension>? = null,
+        extensionsFetchSeq: Long = 0L,
+        extensionsAttempted: Boolean = extensions != null,
+        extensionsLiveConfirmed: Boolean = extensions != null,
+        extensionsLiveManagers: Set<String>? = null,
+        extensionsLiveObsSeq: Long = 0L,
+        extensionsListingObsSeq: Long = extensionsLiveObsSeq,
         extensionsCanInstall: Boolean? = null,
         extensionsMarketsEnabled: Boolean? = null,
         subscriptions: List<persona.core.contracts.api.SubscriptionSummaryLine>? = null,
+        subscriptionsOwner: String? = null,
+        subscriptionsByManager: Map<String, List<persona.core.contracts.api.SubscriptionSummaryLine>>? = null,
         fullMetrics: Map<String, persona.core.contracts.MachineMetrics>? = null,
         freshlyDecodedIds: Set<String>? = null,
         metricsUnsupported: Boolean = false,
     ) {
         metricsCacheForHubLocked(hubGen)
+        val hadConcreteParityBefore = state.value.hubParity.extensions.any { !it.manager.isNullOrBlank() }
         val applyGlobalUnsupported = metricsUnsupported && onCanApplyGlobalMetricsUnsupportedLocked(dashboardOrderSeq)
         val decodedIds = if (!metricsUnsupported && fullMetrics != null) {
             freshlyDecodedIds ?: classifyAndRecordDashboardFetchLocked(hubGen, fullMetrics)
@@ -643,9 +1077,35 @@ internal class SpatialParityCoordinator(
                     directions = prev.directions,
                     tokenUsage = usage ?: prev.tokenUsage,
                     extensions = extensions ?: prev.extensions,
+                    // R29-P1-8 / R32-P1-2: Require BOTH a successful listing AND live non-kept manager online
+                    // verification before setting extensionsAuthoritative=true!
+                    extensionsAuthoritative = when {
+                        extensions != null && extensionsLiveConfirmed -> true
+                        extensionsAttempted -> false
+                        else -> prev.extensionsAuthoritative
+                    },
                     extensionsCanInstall = extensionsCanInstall ?: prev.extensionsCanInstall,
                     extensionsMarketsEnabled = extensionsMarketsEnabled ?: prev.extensionsMarketsEnabled,
-                    subscriptions = subscriptions ?: prev.subscriptions,
+                    // R41-P2-4 / R42-P2-9 / R44-P2-7: Keep (subscriptions, subscriptionsOwner) atomically paired! Never
+                    // relabel retained manager A subscriptions as manager B when B's summary fails, AND evict stale
+                    // unknown-owner legacy summaries once explicit per-manager summaries arrive!
+                    subscriptions = when {
+                        subscriptions != null -> subscriptions
+                        subscriptionsOwner != null && subscriptionsOwner != prev.subscriptionsOwner ->
+                            emptyList()
+                        subscriptionsByManager != null && subscriptionsByManager.isNotEmpty() && prev.subscriptionsOwner == null ->
+                            emptyList()
+                        else -> prev.subscriptions
+                    },
+                    subscriptionsOwner = when {
+                        subscriptions != null -> subscriptionsOwner
+                        subscriptionsOwner != null && subscriptionsOwner != prev.subscriptionsOwner ->
+                            null
+                        subscriptionsByManager != null && subscriptionsByManager.isNotEmpty() && prev.subscriptionsOwner == null ->
+                            null
+                        else -> prev.subscriptionsOwner
+                    },
+                    subscriptionsByManager = subscriptionsByManager ?: prev.subscriptionsByManager,
                     machineLoads = mergedLoads,
                     machineMetrics = mergedMetrics,
                     loading = false,
@@ -656,6 +1116,21 @@ internal class SpatialParityCoordinator(
                     current.todosWorkbench
                 },
                 machineTelemetry = nextTelemetry,
+            )
+        }
+        if (extensions != null && extensions.any { !it.manager.isNullOrBlank() } && !hadConcreteParityBefore) {
+            // R50-P2-2: Notify Markets to bump `marketOwnerEpoch` the first time concrete-owner extension rows arrive
+            // via parity (even when `/managers` discovery is unavailable!) so captured ownerless callbacks are fenced!
+            onConcreteParityObservedLocked(hubGen)
+        }
+        if (extensions != null && extensionsLiveConfirmed) {
+            onAuthoritativeExtensionsSyncedLocked(
+                hubGen,
+                extensions,
+                extensionsFetchSeq,
+                extensionsLiveManagers,
+                extensionsLiveObsSeq,
+                extensionsListingObsSeq,
             )
         }
     }

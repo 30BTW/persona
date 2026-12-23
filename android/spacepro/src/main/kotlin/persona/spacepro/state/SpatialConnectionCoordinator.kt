@@ -3,6 +3,7 @@ package persona.spacepro.state
 import android.content.Context
 import android.net.Network
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -112,6 +114,8 @@ internal class SpatialConnectionCoordinator(
     private val assistantMemoryCoordinator: SpatialAssistantMemoryCoordinator? = null,
     private val assistantRoutinesCoordinator: SpatialAssistantRoutinesCoordinator? = null,
     private val assistantModelsCoordinator: SpatialAssistantModelsCoordinator? = null,
+    private val assistantGovernanceCoordinator: SpatialAssistantGovernanceCoordinator? = null,
+    private val defaultManagerDiscovery: SpatialDefaultManagerDiscovery? = null,
     private val savedPromptsCoordinator: SpatialSavedPromptsCoordinator,
     private val starredMessagesCoordinator: SpatialStarredMessagesCoordinator,
     private val agentLifecycleCoordinator: SpatialAgentLifecycleCoordinator,
@@ -138,7 +142,81 @@ internal class SpatialConnectionCoordinator(
     private var featureStateJob: Job? = null
     private var tunnelStatusJob: Job? = null
     private var snapshotRefreshJob: Job? = null
+    private var beforeImageRecheckJob: Job? = null
+    private var deferredClearGuardRecheckJob: Job? = null
+    private var deferredClearGuardInFlight: Boolean = false
+    private var deferredClearGuardRetryCount: Int = 0
+    private var deferredClearGuardTrackedEpoch: Long = -1L
     private var snapshotSeq: Long = 0L
+    @Volatile
+    internal var beforeImageRecheckDelayMsForTest: Long = SpatialHubRuntime.BEFORE_IMAGE_GUARD_TTL_MS + 50L
+    @Volatile
+    internal var deferredClearGuardRetryDelaysMsForTest: List<Long> = listOf(0L, 2_000L, 8_000L)
+    @Volatile
+    internal var onDeferredClearGuardRecheckForTest: ((Long) -> Unit)? = null
+    @Volatile
+    internal var liveSnapshotRefreshOverrideForTest: (suspend (Long) -> Boolean)? = null
+
+    init {
+        // R50-P2-10 / R51-P2-8 / R52-P1-4: When default-manager ownership re-establishes for a manager with a
+        // deferred ownerless clear guard, schedule a bounded, deduplicated snapshot refresh with backoff WITHOUT
+        // consuming the deferred marker until a matching non-invalidated snapshot commits (preventing infinite loops
+        // if /sessions fails repeatedly with HTTP 500 while parity discovery succeeds!).
+        defaultManagerDiscovery?.addOwnershipObservedObserver { observedGen, observedMgr ->
+            if (runtime.lifecycleGen != observedGen) return@addOwnershipObservedObserver
+            if (runtime.activeLiveConnection == null &&
+                onDeferredClearGuardRecheckForTest == null &&
+                liveSnapshotRefreshOverrideForTest == null
+            ) return@addOwnershipObservedObserver
+            if (!runtime.hasDeferredInvalidatedClearGuardForManagerLocked(observedMgr)) return@addOwnershipObservedObserver
+            val epoch = runtime.deferredInvalidatedClearGuardEpochLocked()
+            if (deferredClearGuardTrackedEpoch != epoch) {
+                deferredClearGuardTrackedEpoch = epoch
+                deferredClearGuardRetryCount = 0
+            }
+            if (deferredClearGuardInFlight || deferredClearGuardRecheckJob?.isActive == true) {
+                return@addOwnershipObservedObserver
+            }
+            val delays = deferredClearGuardRetryDelaysMsForTest
+            if (deferredClearGuardRetryCount >= delays.size) {
+                return@addOwnershipObservedObserver
+            }
+            val delayMs = delays[deferredClearGuardRetryCount]
+            deferredClearGuardRetryCount += 1
+            val hook = onDeferredClearGuardRecheckForTest
+            if (hook != null) {
+                hook(observedGen)
+            } else {
+                deferredClearGuardInFlight = true
+                deferredClearGuardRecheckJob?.cancel()
+                val recheckJob = (runtime.hubCoroutineScope ?: defaultScope).launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                    if (delayMs > 0L) delay(delayMs)
+                    val shouldRun = synchronized(runtime.hubStorageLock) {
+                        runtime.lifecycleGen == observedGen &&
+                            (runtime.activeLiveConnection != null || liveSnapshotRefreshOverrideForTest != null) &&
+                            runtime.hasDeferredInvalidatedClearGuardForManagerLocked(observedMgr)
+                    }
+                    if (shouldRun) {
+                        val done = CompletableDeferred<Boolean>()
+                        requestLiveSnapshotRefresh(expectedHubGen = observedGen) { ok ->
+                            done.complete(ok)
+                        }
+                        done.await()
+                    }
+                }
+                deferredClearGuardRecheckJob = recheckJob
+                recheckJob.invokeOnCompletion {
+                    synchronized(runtime.hubStorageLock) {
+                        if (deferredClearGuardRecheckJob === recheckJob) {
+                            deferredClearGuardRecheckJob = null
+                            deferredClearGuardInFlight = false
+                        }
+                    }
+                }
+                recheckJob.start()
+            }
+        }
+    }
     // Dedicated leaf locks/mutex keep main-thread lifecycle & connectivity callbacks completely off hubStorageLock.
     // Strict acyclic lock order: networkApplyMutex -> hubStorageLock -> networkRefreshLock; foregroundApplyLock is leaf.
     private val foregroundApplyLock = Any()
@@ -171,6 +249,16 @@ internal class SpatialConnectionCoordinator(
     }
 
     private data class Quadruple<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
+    private data class SessionsFetchBaselines(
+        val fullSnapshotOrderSeq: Long,
+        val startEventSeq: Long,
+        val startLocalPickSeqs: Map<SessionKey, Long>,
+        val startMs: Long,
+        val startObservedDefaultManager: String?,
+        val startObservedDefaultEpoch: Long,
+        val startDefaultOwnershipInvalidated: Boolean,
+    )
 
     internal data class TeardownResources(
         val demoHub: DemoHub?,
@@ -281,42 +369,101 @@ internal class SpatialConnectionCoordinator(
         runtime.lifecycleGen
     }
 
+    /**
+     * R53-P2-14: Resets bounded deferred clear-guard retry state on WebSocket reconnect so a previously exhausted
+     * retry window never suppresses post-reconnect ownership recovery. Caller MUST hold [runtime.hubStorageLock].
+     */
+    internal fun resetDeferredClearGuardRetryOnReconnectLocked(hubGen: Long) {
+        if (runtime.lifecycleGen != hubGen) return
+        deferredClearGuardRecheckJob?.cancel()
+        deferredClearGuardRecheckJob = null
+        deferredClearGuardInFlight = false
+        deferredClearGuardRetryCount = 0
+        deferredClearGuardTrackedEpoch = -1L
+    }
+
+    /**
+     * R53-P2-15: Ensures a bounded post-TTL snapshot refresh is armed when a temporarily absent session returns via
+     * WebSocket before [SpatialHubRuntime.BEFORE_IMAGE_GUARD_TTL_MS] with a stale pre-clear pick. Caller MUST hold
+     * [runtime.hubStorageLock].
+     */
+    internal fun scheduleBeforeImageRecheckIfNeededLocked(hubGen: Long) {
+        if (runtime.lifecycleGen != hubGen || runtime.activeLiveConnection == null) return
+        if (beforeImageRecheckJob?.isActive == true) return
+        val childScope = runtime.hubCoroutineScope ?: defaultScope
+        val delayMs = beforeImageRecheckDelayMsForTest
+        beforeImageRecheckJob = childScope.launch {
+            delay(delayMs)
+            requestLiveSnapshotRefresh(expectedHubGen = hubGen)
+        }
+    }
+
     fun requestLiveSnapshotRefresh(
         expectedHubGen: Long? = null,
         onComplete: ((Boolean) -> Unit)? = null,
     ) {
+        val completedOnce = AtomicBoolean(false)
+        val notifyOnce: (Boolean) -> Unit = { ok ->
+            if (completedOnce.compareAndSet(false, true)) {
+                onComplete?.invoke(ok)
+            }
+        }
         val launched = synchronized(runtime.hubStorageLock) {
             if (expectedHubGen != null && runtime.lifecycleGen != expectedHubGen) return@synchronized false
             val hubGen = runtime.lifecycleGen
-            val connection = runtime.activeLiveConnection ?: return@synchronized false
-            val hubScope = runtime.activeHubScope ?: return@synchronized false
             val childScope = runtime.hubCoroutineScope ?: defaultScope
-            val chatTransport = runtime.activeChatTransport ?: return@synchronized false
-            val messageTransport = runtime.activeMessageTransport as? HttpMessageTransport ?: return@synchronized false
-            val terminalTransport = runtime.activeTerminalTransport as? HubTerminalTransport ?: return@synchronized false
-            val inboxTransport = runtime.activeInboxTransport as? HttpInboxAssistantTransport ?: return@synchronized false
+            val overrideRefresh = liveSnapshotRefreshOverrideForTest
+            val connection = runtime.activeLiveConnection
+            val hubScope = runtime.activeHubScope
+            val chatTransport = runtime.activeChatTransport
+            val messageTransport = runtime.activeMessageTransport as? HttpMessageTransport
+            val terminalTransport = runtime.activeTerminalTransport as? HubTerminalTransport
+            val inboxTransport = runtime.activeInboxTransport as? HttpInboxAssistantTransport
+            if (overrideRefresh == null && (
+                    connection == null ||
+                        hubScope == null ||
+                        chatTransport == null ||
+                        messageTransport == null ||
+                        terminalTransport == null ||
+                        inboxTransport == null
+                    )
+            ) {
+                return@synchronized false
+            }
             snapshotRefreshJob?.cancel()
-            snapshotRefreshJob = childScope.launch {
+            // R54-P2-10: Share the single production coroutine launcher and `invokeOnCompletion` guard across both
+            // live transport fetches and test-injected fetch overrides!
+            val job = childScope.launch {
                 var succeeded = false
                 try {
-                    succeeded = refreshLiveSnapshot(
-                        hubGen = hubGen,
-                        connection = connection,
-                        hubScope = hubScope,
-                        childScope = childScope,
-                        chatTransport = chatTransport,
-                        messageTransport = messageTransport,
-                        terminalTransport = terminalTransport,
-                        inboxTransport = inboxTransport,
-                    )
+                    succeeded = if (overrideRefresh != null) {
+                        overrideRefresh(hubGen)
+                    } else {
+                        refreshLiveSnapshot(
+                            hubGen = hubGen,
+                            connection = connection!!,
+                            hubScope = hubScope!!,
+                            childScope = childScope,
+                            chatTransport = chatTransport!!,
+                            messageTransport = messageTransport!!,
+                            terminalTransport = terminalTransport!!,
+                            inboxTransport = inboxTransport!!,
+                        )
+                    }
                 } finally {
-                    onComplete?.invoke(succeeded)
+                    notifyOnce(succeeded)
                 }
             }
+            // R53-P2-13: Guarantee `onComplete` fires even if `job` is canceled BEFORE entering its coroutine body,
+            // so `deferredClearGuardRecheckJob`'s `done.await()` can never hang and wedge `deferredClearGuardInFlight`!
+            job.invokeOnCompletion {
+                notifyOnce(false)
+            }
+            snapshotRefreshJob = job
             true
         }
         if (!launched) {
-            onComplete?.invoke(false)
+            notifyOnce(false)
         }
     }
 
@@ -811,6 +958,7 @@ internal class SpatialConnectionCoordinator(
             val demoAssistantModels = SpatialAssistantModelsModel.demoInitialState(
                 hubGeneration = demoGen,
                 activeSession = initialAssistant,
+                isMainSession = initialAssistant == null || initialAssistant.sessionId == mainId,
                 copy = SpatialAssistantModelsModel.DemoCopy(
                     unavailableReason = localizedContext.getString(R.string.spacepro_models_demo_unavailable_reason),
                     superviseName = localizedContext.getString(R.string.spacepro_models_demo_supervise_name),
@@ -824,6 +972,20 @@ internal class SpatialConnectionCoordinator(
                     stepLauncherTitle = localizedContext.getString(R.string.spacepro_models_demo_step_launcher_title),
                     stepModelTitle = localizedContext.getString(R.string.spacepro_models_demo_step_model_title),
                     stepFirstChatTitle = localizedContext.getString(R.string.spacepro_models_demo_step_first_chat_title),
+                ),
+            )
+            val demoAssistantGovernance = SpatialAssistantGovernanceModel.demoInitialState(
+                hubGeneration = demoGen,
+                activeSession = initialAssistant,
+                copy = SpatialAssistantGovernanceModel.DemoCopy(
+                    standing1Quote = localizedContext.getString(R.string.spacepro_gov_demo_standing1_quote),
+                    standing2Quote = localizedContext.getString(R.string.spacepro_gov_demo_standing2_quote),
+                    standing2Topic = localizedContext.getString(R.string.spacepro_gov_demo_standing2_topic),
+                    skill1Desc = localizedContext.getString(R.string.spacepro_gov_demo_skill1_desc),
+                    skill2Desc = localizedContext.getString(R.string.spacepro_gov_demo_skill2_desc),
+                    skill3Desc = localizedContext.getString(R.string.spacepro_gov_demo_skill3_desc),
+                    demoSkillBodyFmt = localizedContext.getString(R.string.spacepro_gov_demo_skill_body_fmt),
+                    demoSkillRefFmt = localizedContext.getString(R.string.spacepro_gov_demo_skill_ref_fmt),
                 ),
             )
             val demoAssistantItems = initialAssistant?.key?.let { key ->
@@ -942,6 +1104,7 @@ internal class SpatialConnectionCoordinator(
                         assistantMemory = demoAssistantMemorySeed.state,
                         assistantRoutines = demoAssistantRoutines,
                         assistantModels = demoAssistantModels,
+                        assistantGovernance = demoAssistantGovernance,
                         hubParity = HubParitySnapshot(
                             inboxItems = demoInbox,
                             todos = demoTodos,
@@ -950,6 +1113,7 @@ internal class SpatialConnectionCoordinator(
                             ),
                             tokenUsage = SpatialParityCodecs.demoTokenUsage(demoToday),
                             extensions = SpatialParityCodecs.demoExtensions(localizedContext),
+                            extensionsAuthoritative = true,
                             extensionsCanInstall = true,
                             extensionsMarketsEnabled = true,
                             subscriptions = SpatialParityCodecs.demoSubscriptions(),
@@ -1051,6 +1215,7 @@ internal class SpatialConnectionCoordinator(
                     assistantMemory = SpatialAssistantMemoryState(hubGeneration = runtime.lifecycleGen),
                     assistantRoutines = SpatialAssistantRoutinesState(hubGeneration = runtime.lifecycleGen),
                     assistantModels = SpatialAssistantModelsState(hubGeneration = runtime.lifecycleGen),
+                    assistantGovernance = SpatialAssistantGovernanceState(hubGeneration = runtime.lifecycleGen),
                 )
             }
             resources
@@ -1309,6 +1474,7 @@ internal class SpatialConnectionCoordinator(
                     assistantMemory = SpatialAssistantMemoryState(hubGeneration = runtime.lifecycleGen),
                     assistantRoutines = SpatialAssistantRoutinesState(hubGeneration = runtime.lifecycleGen),
                     assistantModels = SpatialAssistantModelsState(hubGeneration = runtime.lifecycleGen),
+                    assistantGovernance = SpatialAssistantGovernanceState(hubGeneration = runtime.lifecycleGen),
                 )
             }
             resources
@@ -1349,6 +1515,9 @@ internal class SpatialConnectionCoordinator(
             version = BuildConfig.VERSION_NAME,
             systemOrigins = systemOrigins,
             deviceId = deviceId,
+            // R21-P1-7 / R34-P1-2: Subscribe to hub `managers` roster pushes and `extension_operations` lifecycle
+            // events so remote default-manager changes or remote uninstalls immediately invalidate local trust authority!
+            clientFeatures = setOf("managers", "extension_operations"),
             tunnels = sshTunnel.tunnelsFor(hubId, activeAddress),
         )
         lateinit var chatTransport: HubChatTransport
@@ -1376,6 +1545,34 @@ internal class SpatialConnectionCoordinator(
                     )
                 }
                 swarmBoardCoordinator.onHubReconnected(hubGen)
+                // R21-P1-7 / R30-P1-1 / R31-P1-1: Advance extension listing authority generation on reconnect so any
+                // pre-disconnect listing completing later cannot restore extensionsAuthoritative=true!
+                synchronized(runtime.hubStorageLock) {
+                    if (runtime.isCurrentLiveConnection(hubGen, conn)) {
+                        parityCoordinator.invalidateExtensionsAuthorityLocked()
+                        // R50-P1-2: Extension operation events are not replayed across reconnects; clear historical
+                        // alias mappings on reconnect so missed uninstall+reinstall cannot misclassify a new package!
+                        extensionsCoordinator?.clearRenamedAliasesOnReconnectLocked(hubGen)
+                        // R56-P1-5: Invalidate undispatched uninstall consent (including concrete detail prompts!)
+                        // on actual socket reconnect so missed operation events cannot let stale consent delete a
+                        // replaced installation, while keeping ordinary ManagersEvent roster notifications distinct!
+                        extensionMarketsCoordinator?.onSocketReconnectedLocked(hubGen)
+                        // R53-P2-14: Reset bounded deferred clear-guard retry budget across WebSocket reconnect!
+                        resetDeferredClearGuardRetryOnReconnectLocked(hubGen)
+                    }
+                }
+                assistantGovernanceCoordinator?.onManagersRosterInvalidated(hubGen)
+                assistantModelsCoordinator?.onManagersRosterInvalidated(hubGen)
+                extensionMarketsCoordinator?.onManagersRosterInvalidated(hubGen)
+                extensionsCoordinator?.onManagersRosterInvalidated(hubGen)
+                // R55-P1-1 / R56-P1-2: Publish socket readiness to extension coordinators ONLY AFTER reconnect and
+                // roster invalidation have completed so detail writes and uninstalls cannot start in the startup window!
+                synchronized(runtime.hubStorageLock) {
+                    if (runtime.isCurrentLiveConnection(hubGen, conn) && conn.currentHello.value?.generation == readySockGen) {
+                        extensionsCoordinator?.markSocketReadyLocked(hubGen, conn, readySockGen)
+                        extensionMarketsCoordinator?.markSocketReadyLocked(hubGen, conn, readySockGen)
+                    }
+                }
                 refreshLiveSnapshot(
                     hubGen = hubGen,
                     connection = conn,
@@ -1483,6 +1680,11 @@ internal class SpatialConnectionCoordinator(
                     if (revoked) {
                         serverSettingsCoordinator.clearLocked()
                     }
+                    // R31-P1-1: Advance listing-specific authority generation on connection loss so any in-flight
+                    // pre-disconnect listing cannot restore extensionsAuthoritative=true when it later finishes!
+                    if (connState != ConnectionState.Online) {
+                        parityCoordinator.invalidateExtensionsAuthorityLocked()
+                    }
                     val refreshedWeb = runtime.resolveHubWebAccessLocked()
                     state.update { current ->
                         val mode = current.workspaceMode as? WorkspaceMode.Live ?: return@update current
@@ -1509,6 +1711,12 @@ internal class SpatialConnectionCoordinator(
                             remoteScreenCredentials = updatedCreds,
                             remoteScreenTargets = updatedTargets,
                             remoteScreenRouteEpoch = runtime.remoteScreenRouteEpoch,
+                            // R30-P1-1: Invalidate installed-extension authority whenever the hub connection drops or reconnects.
+                            hubParity = if (connState != ConnectionState.Online && current.hubParity.extensionsAuthoritative) {
+                                current.hubParity.copy(extensionsAuthoritative = false)
+                            } else {
+                                current.hubParity
+                            },
                             serverSettings = if (revoked) SpatialServerSettingsState(hubGeneration = hubGen) else current.serverSettings,
                         )
                     }
@@ -1542,6 +1750,12 @@ internal class SpatialConnectionCoordinator(
         socketHelloJob?.cancel()
         socketHelloJob = childScope.launch {
             connection.currentHello.collect { hello ->
+                synchronized(runtime.hubStorageLock) {
+                    if (runtime.isCurrentLiveConnection(hubGen, connection)) {
+                        extensionsCoordinator?.onSocketHelloChangedLocked(hubGen, connection, hello?.generation)
+                        extensionMarketsCoordinator?.onSocketHelloChangedLocked(hubGen, connection, hello?.generation)
+                    }
+                }
                 // Reset terminal grants ONLY when the underlying socket actually drops (`hello == null`),
                 // never on temporary slow-ping `Connecting` degradation of the same live socket.
                 if (hello == null) {
@@ -1676,28 +1890,60 @@ internal class SpatialConnectionCoordinator(
     ): Boolean {
         val fetchSnapshotSeq: Long
         val startMachinesSeq: Long
-        val startEventSeq: Long
         val startInteractionsSeq: Long
         synchronized(runtime.hubStorageLock) {
             if (runtime.lifecycleGen != hubGen || runtime.activeLiveConnection !== connection) return false
             snapshotSeq += 1L
             fetchSnapshotSeq = snapshotSeq
             startMachinesSeq = runtime.machinesEventSeq
-            startEventSeq = runtime.sessionsEventSeq
             startInteractionsSeq = runtime.interactionsEventSeq
         }
         // Parallel snapshot hydration cuts reconnect latency up to 4x vs sequential fetches.
-        val (machines, sessions, interactions, assistantInfo) = coroutineScope {
+        // R30-P2-8: Capture full-session fetch order & baselines INSIDE the sessions child immediately before dispatch!
+        val (machines, sessionsFetch, interactions, assistantInfo) = coroutineScope {
             val m = async { runCatching { chatTransport.machines() }.onFailure { if (it is CancellationException) throw it }.getOrNull() }
-            val s = async { runCatching { chatTransport.sessions() }.onFailure { if (it is CancellationException) throw it }.getOrNull() }
+            val s = async {
+                val baselines = synchronized(runtime.hubStorageLock) {
+                    if (runtime.lifecycleGen != hubGen || runtime.activeLiveConnection !== connection || snapshotSeq != fetchSnapshotSeq) {
+                        null
+                    } else {
+                        val discovery = defaultManagerDiscovery
+                        val startHasObserved = discovery == null || discovery.hasObservedLocked(hubGen)
+                        val startInvalidated = discovery != null && (!startHasObserved || discovery.isOwnershipInvalidatedLocked(hubGen))
+                        val startObservedMgr = if (!startInvalidated) discovery?.observedManagerLocked(hubGen) else null
+                        val startObservedEpoch = discovery?.ownerEstablishedSeqLocked(hubGen) ?: 0L
+                        SessionsFetchBaselines(
+                            fullSnapshotOrderSeq = runtime.nextFullSessionsSnapshotStartSeqLocked(),
+                            startEventSeq = runtime.sessionsEventSeq,
+                            startLocalPickSeqs = runtime.snapshotLocalCommittedPickSeqsLocked(),
+                            startMs = runtime.nowMs(),
+                            startObservedDefaultManager = startObservedMgr,
+                            startObservedDefaultEpoch = startObservedEpoch,
+                            startDefaultOwnershipInvalidated = startInvalidated,
+                        )
+                    }
+                } ?: return@async null
+                val raw = runCatching { chatTransport.sessions() }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+                Pair(baselines, raw)
+            }
             val i = async { runCatching { chatTransport.interactions() }.onFailure { if (it is CancellationException) throw it }.getOrNull() }
             val a = async { runCatching { inboxTransport.assistant() }.onFailure { if (it is CancellationException) throw it }.getOrNull() }
             Quadruple(m.await(), s.await(), i.await(), a.await())
         }
+        val sessions = sessionsFetch?.second
+        val sessionBaselines = sessionsFetch?.first
+        val startFullSessionsOrderSeq = sessionBaselines?.fullSnapshotOrderSeq ?: 0L
+        val startEventSeq = sessionBaselines?.startEventSeq ?: 0L
+        val startLocalPickSeqs = sessionBaselines?.startLocalPickSeqs ?: emptyMap()
+        val startFullSessionsMs = sessionBaselines?.startMs ?: runtime.nowMs()
+        val startObservedDefaultMgr = sessionBaselines?.startObservedDefaultManager
+        val startObservedDefaultEpoch = sessionBaselines?.startObservedDefaultEpoch ?: 0L
+        val startDefaultInvalidated = sessionBaselines?.startDefaultOwnershipInvalidated ?: false
         val mainAssistantId: String? = (assistantInfo?.get("main") as? JsonPrimitive)?.contentOrNull
         val dictationSettings: HubDictationSettings? = assistantInfo?.let(SpatialParityCodecs::parseHubDictationSettings)
         var needDriftRetry = false
         var sessionsReconciled = false
+        var scheduleBeforeImageRecheck = false
         val reconciled = synchronized(runtime.hubStorageLock) {
             if (runtime.lifecycleGen != hubGen || runtime.activeLiveConnection !== connection) return false
             // Drop stale overlapping snapshot fetch when a newer snapshot was already started.
@@ -1705,12 +1951,50 @@ internal class SpatialConnectionCoordinator(
             if (dictationSettings != null) {
                 state.update { it.copy(dictationSettings = dictationSettings) }
             }
-            // Replay any concurrent WebSocket session/interaction deltas onto the HTTP snapshot so neither
-            // newer live updates nor other machines' sessions/approvals are dropped.
+            // Replay any concurrent WebSocket session/interaction deltas onto the HTTP snapshot AND preserve
+            // any newer locally committed HTTP model-pick/restore writes not superseded by WS (R21-P2-7).
+            val protectedBeforeImageKeys = HashSet<SessionKey>()
+            val expiredClearGuardKeys = HashSet<SessionKey>()
+            val retainedClearGuardKeys = HashSet<SessionKey>()
+            val wsOnlyConvergedClearKeys = HashSet<SessionKey>()
             val authoritativeSessions = sessions?.let { raw ->
                 val replayed = runtime.replaySessionsSinceLocked(raw, startEventSeq)
-                if (replayed == null) needDriftRetry = true
-                replayed
+                if (replayed == null) {
+                    needDriftRetry = true
+                    null
+                } else {
+                    val discovery = defaultManagerDiscovery
+                    val hasObservedDefault = discovery == null || discovery.hasObservedLocked(hubGen)
+                    val observedDefaultMgr = if (hasObservedDefault) discovery?.observedManagerLocked(hubGen) else null
+                    val observedDefaultEpoch = discovery?.ownerEstablishedSeqLocked(hubGen) ?: 0L
+                    val defaultInvalidated = discovery != null && (!hasObservedDefault || discovery.isOwnershipInvalidatedLocked(hubGen))
+                    runtime.overlayUnreplayedLocalModelPicksLocked(
+                        replayed = replayed,
+                        startLocalPickSeqs = startLocalPickSeqs,
+                        observedDefaultManager = observedDefaultMgr,
+                        observedDefaultEpoch = observedDefaultEpoch,
+                        defaultOwnershipInvalidated = defaultInvalidated,
+                        fullSnapshotStartSeq = startFullSessionsOrderSeq,
+                        protectedBeforeImageKeysOut = protectedBeforeImageKeys,
+                        fullSnapshotStartMs = startFullSessionsMs,
+                        expiredClearGuardKeysOut = expiredClearGuardKeys,
+                        retainedClearGuardKeysOut = retainedClearGuardKeys,
+                        rawSnapshot = raw,
+                        wsOnlyConvergedClearKeysOut = wsOnlyConvergedClearKeys,
+                        rawFetchStartObservedDefaultManager = startObservedDefaultMgr,
+                        rawFetchStartObservedDefaultEpoch = startObservedDefaultEpoch,
+                        rawFetchStartDefaultOwnershipInvalidated = startDefaultInvalidated,
+                        fullSnapshotStartEventSeq = startEventSeq,
+                    )
+                }
+            }
+            if (authoritativeSessions != null) {
+                if (protectedBeforeImageKeys.isNotEmpty() || retainedClearGuardKeys.isNotEmpty()) {
+                    scheduleBeforeImageRecheck = true
+                } else {
+                    beforeImageRecheckJob?.cancel()
+                    beforeImageRecheckJob = null
+                }
             }
             val authoritativeInteractions = interactions?.let { raw ->
                 val replayed = runtime.replayInteractionsSinceLocked(raw, startInteractionsSeq)
@@ -1720,12 +2004,45 @@ internal class SpatialConnectionCoordinator(
             sessionsReconciled = authoritativeSessions != null
             // Skip older HTTP machines list if a newer live MachinesEvent already arrived while the fetch was in flight.
             val authoritativeMachines = if (runtime.machinesEventSeq == startMachinesSeq) machines else null
-            reconcileLiveSnapshotLocked(
+            val previousSessionKeys = state.value.sessions.mapTo(HashSet(state.value.sessions.size)) { it.key }
+            val result = reconcileLiveSnapshotLocked(
                 machines = authoritativeMachines,
                 sessions = authoritativeSessions,
                 interactions = authoritativeInteractions,
                 mainAssistantId = mainAssistantId,
             )
+            // R31-P2-13 / R37-P2-15: Record per-session full-snapshot coverage ONLY for sessions actually converged in
+            // authoritativeSessions OR confirmed removed (excluding stale before-image rows protected locally)!
+            if (authoritativeSessions != null) {
+                val postReconcileKeys = state.value.sessions.mapTo(HashSet(state.value.sessions.size)) { it.key }
+                val coveredKeys = HashSet<SessionKey>(authoritativeSessions.size + result.confirmedRemovalKeys.size + previousSessionKeys.size)
+                authoritativeSessions.forEach {
+                    if (it.key !in protectedBeforeImageKeys) coveredKeys += it.key
+                }
+                coveredKeys.addAll(result.confirmedRemovalKeys)
+                previousSessionKeys.forEach { prevKey ->
+                    if (prevKey !in postReconcileKeys) coveredKeys += prevKey
+                }
+                runtime.recordFullSessionsSnapshotCommittedLocked(startFullSessionsOrderSeq, coveredKeys)
+                runtime.observeAuthoritativeSessionsSnapshotLocked(authoritativeSessions, coveredKeys)
+                assistantModelsCoordinator?.onAuthoritativeSessionsSnapshotCommittedLocked(
+                    hubGen = hubGen,
+                    sessions = authoritativeSessions,
+                    coveredKeys = coveredKeys,
+                    isStaleRetiredPreClearPick = runtime::isPickStaleAgainstClearLocked,
+                    onClearConvergedLocked = { key ->
+                        // R56-P2-7: When a full snapshot only converged via WS replay over a still-stale raw HTTP
+                        // row within TTL, retain the clear guard + retired picks until raw HTTP itself converges!
+                        if (key in wsOnlyConvergedClearKeys) {
+                            runtime.clearRetiredBeforeImagePicksForWsConvergenceLocked(key)
+                        } else {
+                            runtime.clearRetiredBeforeImagePicksLocked(key)
+                        }
+                    },
+                    expiredClearGuardKeys = expiredClearGuardKeys,
+                )
+            }
+            result
         }
         if (!runtime.isCurrentLiveConnection(hubGen, connection)) return false
         reconciled.confirmedRemovalKeys.forEach { key ->
@@ -1810,6 +2127,22 @@ internal class SpatialConnectionCoordinator(
                 driftRetryAttempt = driftRetryAttempt + 1,
             )
         }
+        if (scheduleBeforeImageRecheck) {
+            // R40-P2-14: Schedule one coalesced post-TTL snapshot re-check whenever a before-image guard suppressed
+            // an HTTP row so genuine coalesced remote reversals (`unpinned A -> pin A -> remote unpin A`) converge!
+            synchronized(runtime.hubStorageLock) {
+                if (runtime.lifecycleGen == hubGen &&
+                    runtime.activeLiveConnection === connection &&
+                    beforeImageRecheckJob?.isActive != true
+                ) {
+                    val delayMs = beforeImageRecheckDelayMsForTest.coerceAtLeast(1L)
+                    beforeImageRecheckJob = childScope.launch {
+                        delay(delayMs)
+                        requestLiveSnapshotRefresh(expectedHubGen = hubGen)
+                    }
+                }
+            }
+        }
         return sessionsReconciled
     }
 
@@ -1837,6 +2170,13 @@ internal class SpatialConnectionCoordinator(
         tunnelStatusJob?.cancel()
         snapshotRefreshJob?.cancel()
         snapshotRefreshJob = null
+        beforeImageRecheckJob?.cancel()
+        beforeImageRecheckJob = null
+        deferredClearGuardRecheckJob?.cancel()
+        deferredClearGuardRecheckJob = null
+        deferredClearGuardInFlight = false
+        deferredClearGuardRetryCount = 0
+        deferredClearGuardTrackedEpoch = -1L
         snapshotSeq += 1L
         synchronized(networkRefreshLock) {
             networkRefreshJob?.cancel()
@@ -1871,6 +2211,7 @@ internal class SpatialConnectionCoordinator(
         assistantMemoryCoordinator?.clearLocked()
         assistantRoutinesCoordinator?.clearLocked()
         assistantModelsCoordinator?.clearLocked()
+        assistantGovernanceCoordinator?.clearLocked()
         savedPromptsCoordinator.clearLocked()
         starredMessagesCoordinator.clearLocked()
         agentLifecycleCoordinator.clearLocked()
@@ -1898,7 +2239,7 @@ internal class SpatialConnectionCoordinator(
                 subwindowMode = SubwindowMode.None,
                 poppedAgentWindowKey = null,
                 savedWorkspace = null,
-                hubParity = HubParitySnapshot(),
+                hubParity = HubParitySnapshot(extensionsAuthoritative = false),
                 remoteScreenTargets = emptyMap(),
                 remoteScreenCredentials = null,
                 activeRemoteScreenMachineId = null,
@@ -1923,6 +2264,7 @@ internal class SpatialConnectionCoordinator(
                 assistantMemory = SpatialAssistantMemoryState(hubGeneration = runtime.lifecycleGen),
                 assistantRoutines = SpatialAssistantRoutinesState(hubGeneration = runtime.lifecycleGen),
                 assistantModels = SpatialAssistantModelsState(hubGeneration = runtime.lifecycleGen),
+                assistantGovernance = SpatialAssistantGovernanceState(hubGeneration = runtime.lifecycleGen),
                 inboxThreads = emptyMap(),
                 inboxDoneHistory = emptyList(),
                 inboxDoneHistoryLoading = false,

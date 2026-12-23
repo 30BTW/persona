@@ -41,6 +41,7 @@ import persona.core.contracts.api.ExtensionOpStep
 import persona.core.contracts.api.ExtensionOperation
 import persona.core.contracts.api.ExtensionPreview
 import persona.spacepro.R
+import persona.spacepro.state.SpatialAssistantGovernanceModel
 import persona.spacepro.state.SpatialExtensionMarketsModel
 import persona.spacepro.state.SpatialExtensionMarketsState
 import persona.spacepro.state.SpatialExtensionsTab
@@ -61,19 +62,33 @@ data class ExtensionMarketsCallbacks(
     val onUpdateSearchQuery: (String) -> Unit = {},
     val onSelectMarket: (String?) -> Unit = {},
     val onRefreshCatalog: (forceRefresh: Boolean) -> Unit = {},
-    val onAddMarket: (spec: String, token: String?) -> Unit = { _, _ -> },
-    val onRefreshMarket: (marketId: String) -> Unit = {},
-    val onSetMarketToken: (marketId: String, token: String) -> Unit = { _, _ -> },
-    val onRemoveMarket: (marketId: String) -> Unit = {},
-    val onStartPreview: (market: String, extensionId: String, upgradeOf: String?) -> Unit = { _, _, _ -> },
-    val onConfirmPreview: () -> Unit = {},
+    val onAddMarket: (spec: String, token: String?, expectedOwner: String?, expectedOwnerEpoch: Long?) -> Unit = { _, _, _, _ -> },
+    val onRefreshMarket: (marketId: String, expectedOwner: String?, expectedOwnerEpoch: Long?) -> Unit = { _, _, _ -> },
+    val onSetMarketToken: (marketId: String, token: String, expectedOwner: String?, expectedOwnerEpoch: Long?) -> Unit = { _, _, _, _ -> },
+    val onRemoveMarket: (marketId: String, expectedOwner: String?, expectedOwnerEpoch: Long?) -> Unit = { _, _, _ -> },
+    val onStartPreview: (
+        market: String,
+        extensionId: String,
+        upgradeOf: String?,
+        targetOwner: String?,
+        defaultManagerOnly: Boolean,
+        expectedOwnerEpoch: Long?,
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    val onConfirmPreview: (persona.spacepro.state.SpatialPreviewConsent) -> Unit = {},
     val onDismissPreview: () -> Unit = {},
     val onRetryOperation: () -> Unit = {},
     val onCancelOperation: () -> Unit = {},
-    val onOpenUninstallPrompt: (extensionId: String, extensionName: String, isPack: Boolean?) -> Unit = { _, _, _ -> },
-    val onUpdateUninstallOptions: (keepData: Boolean, includeMembers: Boolean) -> Unit = { _, _ -> },
-    val onDismissUninstallPrompt: () -> Unit = {},
-    val onConfirmUninstall: (cascade: Boolean) -> Unit = {},
+    val onOpenUninstallPrompt: (
+        extensionId: String,
+        extensionName: String,
+        isPack: Boolean?,
+        targetOwner: String?,
+        defaultManagerOnly: Boolean,
+        expectedOwnerEpoch: Long?,
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    val onUpdateUninstallOptions: (keepData: Boolean, includeMembers: Boolean, promptToken: Long) -> Unit = { _, _, _ -> },
+    val onDismissUninstallPrompt: (promptToken: Long) -> Unit = {},
+    val onConfirmUninstall: (cascade: Boolean, promptToken: Long) -> Unit = { _, _ -> },
 )
 
 @Composable
@@ -95,6 +110,10 @@ internal fun SpatialMarketFeedbackBanner(
         SpatialMarketNoticeKind.OperationCanceled -> stringResource(R.string.spacepro_mkt_notice_op_canceled)
         SpatialMarketNoticeKind.OperationRetried -> stringResource(R.string.spacepro_mkt_notice_op_retried)
         SpatialMarketNoticeKind.Unsupported -> stringResource(R.string.spacepro_ext_err_unsupported)
+        SpatialMarketNoticeKind.OwnerUnresolved -> stringResource(R.string.spacepro_mkt_err_owner_unresolved)
+        SpatialMarketNoticeKind.CatalogOwnerChanged -> stringResource(R.string.spacepro_mkt_err_catalog_owner_changed)
+        SpatialMarketNoticeKind.TargetExtensionNotInstalled -> stringResource(R.string.spacepro_mkt_err_not_installed_on_target)
+        SpatialMarketNoticeKind.UninstallHasDependents -> stringResource(R.string.spacepro_mkt_err_uninstall_has_dependents)
         null -> stringResource(R.string.spacepro_mkt_err_failed)
     }
     val fill = if (feedback.isError) palette.dangerContainer else palette.readingInset
@@ -140,13 +159,15 @@ internal fun SpatialMarketPreviewCard(
     committing: Boolean,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
+    targetOwner: String? = null,
+    ownerMismatched: Boolean = false,
 ) {
     val palette = LocalSpatialPalette.current
     val manifest = preview.manifest
     val title = manifest?.name?.takeIf(String::isNotBlank) ?: manifest?.id?.takeIf(String::isNotBlank) ?: preview.previewId
     val version = manifest?.version?.takeIf(String::isNotBlank)
     val expired = SpatialExtensionMarketsModel.isPreviewExpired(preview)
-    val canConfirm = SpatialExtensionMarketsModel.canConfirmPreview(preview) && !committing
+    val canConfirm = SpatialExtensionMarketsModel.canConfirmPreview(preview) && !committing && !ownerMismatched
     val morePerms = SpatialExtensionMarketsModel.asksForMorePermissions(preview)
 
     Column(
@@ -177,6 +198,12 @@ internal fun SpatialMarketPreviewCard(
             }
             manifest?.publisher?.takeIf(String::isNotBlank)?.let { publisher ->
                 WorkbenchTag(label = publisher, accent = palette.secondaryInk)
+            }
+            targetOwner?.takeIf(String::isNotBlank)?.let { owner ->
+                WorkbenchTag(
+                    label = owner,
+                    accent = if (ownerMismatched) palette.dangerAccent else palette.secondaryInk,
+                )
             }
         }
 
@@ -312,6 +339,8 @@ internal fun SpatialMarketOperationCard(
     busy: Boolean,
     onRetry: () -> Unit,
     onCancel: () -> Unit,
+    targetOwner: String? = null,
+    ownerMismatched: Boolean = false,
 ) {
     val palette = LocalSpatialPalette.current
     val isFailed = operation.failed
@@ -347,6 +376,12 @@ internal fun SpatialMarketOperationCard(
                 label = operationStateLabel(operation.state),
                 accent = if (isFailed) palette.dangerAccent else palette.accent,
             )
+            targetOwner?.takeIf(String::isNotBlank)?.let { owner ->
+                WorkbenchTag(
+                    label = owner,
+                    accent = if (ownerMismatched) palette.dangerAccent else palette.secondaryInk,
+                )
+            }
         }
 
         if (operation.steps.isNotEmpty()) {
@@ -369,7 +404,7 @@ internal fun SpatialMarketOperationCard(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy)) {
-            if (isFailed && operation.retryable) {
+            if (isFailed && operation.retryable && !ownerMismatched) {
                 SpatialGitPillButton(
                     label = stringResource(R.string.spacepro_retry),
                     onClick = onRetry,
@@ -429,9 +464,9 @@ private fun operationStateLabel(state: String): String = stringResource(
 internal fun SpatialUninstallCard(
     prompt: SpatialUninstallPrompt,
     uninstalling: Boolean,
-    onUpdateOptions: (keepData: Boolean, includeMembers: Boolean) -> Unit,
-    onCancel: () -> Unit,
-    onConfirm: (cascade: Boolean) -> Unit,
+    onUpdateOptions: (keepData: Boolean, includeMembers: Boolean, promptToken: Long) -> Unit,
+    onCancel: (promptToken: Long) -> Unit,
+    onConfirm: (cascade: Boolean, promptToken: Long) -> Unit,
 ) {
     val palette = LocalSpatialPalette.current
     val depNames = remember(prompt.cascadeDependents) {
@@ -445,15 +480,23 @@ internal fun SpatialUninstallCard(
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
     ) {
-        Text(
-            text = stringResource(
-                if (prompt.awaitingCascade) R.string.spacepro_mkt_uninstall_cascade_title
-                else R.string.spacepro_mkt_uninstall_title,
-                prompt.extensionName,
-            ),
-            style = spatialSubtitleStyle(),
-            color = palette.dangerAccent,
-        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    if (prompt.awaitingCascade) R.string.spacepro_mkt_uninstall_cascade_title
+                    else R.string.spacepro_mkt_uninstall_title,
+                    prompt.extensionName,
+                ),
+                style = spatialSubtitleStyle(),
+                color = palette.dangerAccent,
+            )
+            prompt.targetOwner?.takeIf(String::isNotBlank)?.let { ownerLabel ->
+                WorkbenchTag(label = ownerLabel, accent = palette.dangerAccent)
+            }
+        }
         if (prompt.awaitingCascade) {
             Text(
                 text = if (depNames.isNotEmpty()) {
@@ -477,14 +520,14 @@ internal fun SpatialUninstallCard(
                 SpatialWorktreeSwitchPill(
                     label = stringResource(R.string.spacepro_mkt_uninstall_keep_data),
                     checked = prompt.keepData,
-                    onCheckedChange = { next -> onUpdateOptions(next, prompt.includeMembers) },
+                    onCheckedChange = { next -> onUpdateOptions(next, prompt.includeMembers, prompt.promptToken) },
                     enabled = !uninstalling,
                 )
                 if (prompt.isPack) {
                     SpatialWorktreeSwitchPill(
                         label = stringResource(R.string.spacepro_mkt_uninstall_include_members),
                         checked = prompt.includeMembers,
-                        onCheckedChange = { next -> onUpdateOptions(prompt.keepData, next) },
+                        onCheckedChange = { next -> onUpdateOptions(prompt.keepData, next, prompt.promptToken) },
                         enabled = !uninstalling,
                     )
                 }
@@ -493,7 +536,7 @@ internal fun SpatialUninstallCard(
         Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.DestructiveGap)) {
             SpatialGitPillButton(
                 label = stringResource(R.string.spacepro_cancel),
-                onClick = onCancel,
+                onClick = { onCancel(prompt.promptToken) },
                 enabled = !uninstalling,
             )
             SpatialGitPillButton(
@@ -504,7 +547,7 @@ internal fun SpatialUninstallCard(
                         else -> R.string.spacepro_mkt_uninstall_confirm
                     },
                 ),
-                onClick = { onConfirm(prompt.awaitingCascade) },
+                onClick = { onConfirm(prompt.awaitingCascade, prompt.promptToken) },
                 enabled = !uninstalling && !prompt.resolvingPack,
                 tone = SpatialGitButtonTone.DangerSolid,
             )
@@ -598,15 +641,18 @@ internal fun SpatialExtensionMarketPane(
     marketsState: SpatialExtensionMarketsState,
     canInstall: Boolean,
     callbacks: ExtensionMarketsCallbacks,
+    observedDefaultManagerId: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalSpatialPalette.current
     val catalog = marketsState.catalog
     val markets = catalog?.markets.orEmpty()
     val items = catalog?.extensions.orEmpty()
+    val marketOwner = SpatialAssistantGovernanceModel.normalizeManager(marketsState.catalogOwner ?: observedDefaultManagerId)
     val anyInstallBusy = marketsState.previewing ||
         marketsState.committingPreview ||
         marketsState.uninstalling ||
+        marketsState.catalogLoading ||
         marketsState.activeOperation?.active == true
 
     Column(
@@ -634,7 +680,16 @@ internal fun SpatialExtensionMarketPane(
             )
         }
 
-        marketsState.uninstallPrompt?.let { prompt ->
+        // R40-P1-2: Owner-scope Market prompts, active operations, and consent previews so an in-flight detail
+        // action belonging to another manager A can NEVER render or become actionable inside manager B's Market!
+        marketsState.uninstallPrompt?.takeIf { prompt ->
+            val promptOwner = SpatialAssistantGovernanceModel.normalizeManager(prompt.targetOwner)
+            prompt.fromMarketCatalog && (
+                prompt.resolvingPack ||
+                    (prompt.legacyOwnerAllowed && marketOwner == null) ||
+                    (promptOwner != null && promptOwner == marketOwner)
+                )
+        }?.let { prompt ->
             SpatialUninstallCard(
                 prompt = prompt,
                 uninstalling = marketsState.uninstalling,
@@ -644,21 +699,38 @@ internal fun SpatialExtensionMarketPane(
             )
         }
 
+        // R41-P2-2: Always surface any active/pending operation or consent preview with its explicit manager
+        // badge so switching default managers NEVER hides a blocking `NeedsConsent` card (disabling Confirm/Retry
+        // when ownerMismatched while keeping Cancel immediately actionable to unblock the current manager!).
         marketsState.activeOperation?.takeIf { marketsState.activePreview == null }?.let { op ->
+            val opOwner = SpatialAssistantGovernanceModel.normalizeManager(
+                marketsState.activeOperationOwner ?: op.manager ?: marketsState.previewTargetOwner,
+            )
+            val opOwnerMismatched = opOwner != null && marketOwner != null && opOwner != marketOwner
             SpatialMarketOperationCard(
                 operation = op,
-                busy = marketsState.committingPreview,
+                busy = marketsState.committingPreview || marketsState.cancelingOperation || marketsState.uninstalling,
                 onRetry = callbacks.onRetryOperation,
                 onCancel = callbacks.onCancelOperation,
+                targetOwner = opOwner,
+                ownerMismatched = opOwnerMismatched,
             )
         }
 
         marketsState.activePreview?.let { preview ->
+            val previewConsent = marketsState.activePreviewConsent
+            val previewOwner = SpatialAssistantGovernanceModel.normalizeManager(
+                marketsState.activeOperationOwner ?: marketsState.activeOperation?.manager ?: marketsState.previewTargetOwner,
+            )
+            val previewOwnerMismatched = (previewOwner != null && marketOwner != null && previewOwner != marketOwner) ||
+                (previewOwner == null && marketsState.previewLegacyAllowed && marketOwner != null)
             SpatialMarketPreviewCard(
                 preview = preview,
-                committing = marketsState.committingPreview,
+                committing = marketsState.committingPreview || marketsState.cancelingOperation || marketsState.previewing,
                 onCancel = callbacks.onDismissPreview,
-                onConfirm = callbacks.onConfirmPreview,
+                onConfirm = { previewConsent?.let(callbacks.onConfirmPreview) },
+                targetOwner = previewOwner,
+                ownerMismatched = previewOwnerMismatched,
             )
         }
 
@@ -725,6 +797,9 @@ internal fun SpatialExtensionMarketPane(
                     busy = marketsState.marketActionBusy,
                     addEpoch = marketsState.marketAddEpoch,
                     tokenEpoch = marketsState.marketTokenEpoch,
+                    catalogOwner = marketsState.catalogOwner,
+                    canSubmitOwnerless = marketsState.catalogLegacyAllowed,
+                    ownerEpoch = marketsState.marketOwnerEpoch,
                     callbacks = callbacks,
                 )
             }
@@ -799,12 +874,24 @@ internal fun SpatialExtensionMarketPane(
                         isPreviewTarget = marketsState.previewing &&
                             marketsState.previewTargetMarket == ext.market &&
                             marketsState.previewTargetId == ext.id,
-                        onInstall = { callbacks.onStartPreview(ext.market, ext.id, null) },
+                        onInstall = {
+                            callbacks.onStartPreview(
+                                ext.market,
+                                ext.id,
+                                null,
+                                marketsState.catalogOwner,
+                                true,
+                                marketsState.marketOwnerEpoch,
+                            )
+                        },
                         onUpgrade = {
                             callbacks.onStartPreview(
                                 ext.market,
                                 ext.id,
                                 SpatialExtensionMarketsModel.installedExtensionId(ext),
+                                marketsState.catalogOwner,
+                                true,
+                                marketsState.marketOwnerEpoch,
                             )
                         },
                         onUninstall = {
@@ -812,6 +899,9 @@ internal fun SpatialExtensionMarketPane(
                                 SpatialExtensionMarketsModel.installedExtensionId(ext),
                                 ext.label,
                                 null,
+                                marketsState.catalogOwner,
+                                true,
+                                marketsState.marketOwnerEpoch,
                             )
                         },
                     )
@@ -830,8 +920,12 @@ private fun SpatialMarketsRegistryCard(
     busy: Boolean,
     addEpoch: Long,
     tokenEpoch: Long,
+    catalogOwner: String?,
+    canSubmitOwnerless: Boolean = false,
+    ownerEpoch: Long,
     callbacks: ExtensionMarketsCallbacks,
 ) {
+    val ownerReady = catalogOwner != null || canSubmitOwnerless
     val palette = LocalSpatialPalette.current
     val expandedState = stringResource(
         if (open) R.string.spacepro_state_expanded else R.string.spacepro_state_collapsed,
@@ -846,6 +940,18 @@ private fun SpatialMarketsRegistryCard(
     var confirmingRemoveId by remember { mutableStateOf<String?>(null) }
     var lastAddEpoch by remember { mutableStateOf(addEpoch) }
     var lastTokenEpoch by remember { mutableStateOf(tokenEpoch) }
+
+    // R40-P1-3: Reset local credential editor & removal confirmation whenever Market ownership changes or invalidates
+    // so credentials or removal confirmations entered for manager A can NEVER leak onto manager B!
+    LaunchedEffect(catalogOwner, ownerEpoch) {
+        editingTokenMarketId = null
+        tokenInput = ""
+        revealToken = false
+        confirmingRemoveId = null
+        addingMarket = false
+        specInput = ""
+        addTokenInput = ""
+    }
 
     LaunchedEffect(addEpoch) {
         if (addEpoch > lastAddEpoch) {
@@ -903,7 +1009,7 @@ private fun SpatialMarketsRegistryCard(
                         editingTokenMarketId = null
                         tokenInput = ""
                     },
-                    enabled = !busy,
+                    enabled = !busy && ownerReady,
                     tone = SpatialGitButtonTone.Primary,
                 )
             }
@@ -954,8 +1060,8 @@ private fun SpatialMarketsRegistryCard(
                     )
                     SpatialGitPillButton(
                         label = stringResource(R.string.spacepro_mkt_add_submit),
-                        onClick = { callbacks.onAddMarket(specInput, addTokenInput.ifBlank { null }) },
-                        enabled = !busy && specInput.trim().isNotEmpty(),
+                        onClick = { callbacks.onAddMarket(specInput, addTokenInput.ifBlank { null }, catalogOwner, ownerEpoch) },
+                        enabled = !busy && ownerReady && specInput.trim().isNotEmpty(),
                         tone = SpatialGitButtonTone.Primary,
                     )
                 }
@@ -1056,15 +1162,15 @@ private fun SpatialMarketsRegistryCard(
                             )
                             SpatialGitPillButton(
                                 label = stringResource(R.string.spacepro_mkt_token_save_cta),
-                                onClick = { callbacks.onSetMarketToken(mkt.id, tokenInput) },
-                                enabled = !busy && tokenInput.trim().isNotEmpty(),
+                                onClick = { callbacks.onSetMarketToken(mkt.id, tokenInput, catalogOwner, ownerEpoch) },
+                                enabled = !busy && ownerReady && tokenInput.trim().isNotEmpty(),
                                 tone = SpatialGitButtonTone.Primary,
                             )
                             if (mkt.hasToken) {
                                 SpatialGitPillButton(
                                     label = stringResource(R.string.spacepro_mkt_token_clear_cta),
-                                    onClick = { callbacks.onSetMarketToken(mkt.id, "") },
-                                    enabled = !busy,
+                                    onClick = { callbacks.onSetMarketToken(mkt.id, "", catalogOwner, ownerEpoch) },
+                                    enabled = !busy && ownerReady,
                                     tone = SpatialGitButtonTone.DangerSubtle,
                                 )
                             }
@@ -1080,9 +1186,9 @@ private fun SpatialMarketsRegistryCard(
                                 label = stringResource(R.string.spacepro_mkt_remove_confirm),
                                 onClick = {
                                     confirmingRemoveId = null
-                                    callbacks.onRemoveMarket(mkt.id)
+                                    callbacks.onRemoveMarket(mkt.id, catalogOwner, ownerEpoch)
                                 },
-                                enabled = !busy,
+                                enabled = !busy && ownerReady,
                                 tone = SpatialGitButtonTone.DangerSolid,
                             )
                         }
@@ -1093,8 +1199,8 @@ private fun SpatialMarketsRegistryCard(
                         ) {
                             SpatialGitPillButton(
                                 label = stringResource(R.string.spacepro_workbench_refresh),
-                                onClick = { callbacks.onRefreshMarket(mkt.id) },
-                                enabled = !busy,
+                                onClick = { callbacks.onRefreshMarket(mkt.id, catalogOwner, ownerEpoch) },
+                                enabled = !busy && ownerReady,
                             )
                             if (!mkt.official || mkt.hasToken) {
                                 SpatialGitPillButton(

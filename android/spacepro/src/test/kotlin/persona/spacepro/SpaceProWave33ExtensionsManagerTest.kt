@@ -362,8 +362,14 @@ class SpaceProWave33ExtensionsManagerTest {
             awaitCondition { !state.value.extensions.mutatingExtension && state.value.extensions.pendingCascade != null }
             assertEquals("github-connector", state.value.extensions.pendingCascade!!.dependents.single().id)
 
-            coordinator.requestSetEnabled("feishu-connector", enabled = false, cascade = true, expectedHubGen = 1L)
-            awaitCondition { !state.value.extensions.mutatingExtension && state.value.extensions.selectedDetail?.extension?.enabled == false }
+            coordinator.requestSetEnabled(
+                "feishu-connector",
+                enabled = false,
+                cascade = true,
+                expectedHubGen = 1L,
+                expectedCascadeToken = state.value.extensions.pendingCascade?.promptToken,
+            )
+            awaitCondition { !state.value.extensions.mutatingExtension && state.value.extensions.selectedDetail?.extension?.enabled == false && refreshListCalls.get() == 1 }
             assertEquals(SpatialExtensionNoticeKind.CascadeDisabled, state.value.extensions.feedback?.noticeKind)
             assertEquals(1, refreshListCalls.get())
             assertEquals("disabled", state.value.hubParity.extensions.first { it.id == "feishu-connector" }.status)
@@ -557,14 +563,33 @@ class SpaceProWave33ExtensionsManagerTest {
             assertNotNull("Unrelated contribution response must never erase pendingCascade", state.value.extensions.pendingCascade)
             assertTrue(state.value.extensions.pendingCascade!!.isPack)
 
-            // Confirming the pack prompt sends packConfirmed=true, cascade=false -> hub returns 409 has_dependents!
+            // Tokenless pack confirmation MUST be rejected (R56-P2-1)!
             coordinator.requestSetEnabled("feishu-connector", enabled = false, cascade = false, packConfirmed = true, expectedHubGen = 1L)
+            assertTrue("Tokenless packConfirmed=true must not hit wire", setEnabledCalls.isEmpty())
+            assertNotNull("Tokenless packConfirmed=true must not clear pendingCascade", state.value.extensions.pendingCascade)
+
+            // Confirming the pack prompt with its matching promptToken sends packConfirmed=true, cascade=false -> hub returns 409 has_dependents!
+            coordinator.requestSetEnabled(
+                "feishu-connector",
+                enabled = false,
+                cascade = false,
+                packConfirmed = true,
+                expectedHubGen = 1L,
+                expectedCascadeToken = state.value.extensions.pendingCascade?.promptToken,
+            )
             awaitCondition { !state.value.extensions.mutatingExtension && state.value.extensions.pendingCascade?.isPack == false }
             assertEquals(listOf(false to false), setEnabledCalls)
             assertEquals("ext-dep", state.value.extensions.pendingCascade!!.dependents.single().id)
 
             // Confirming the second (dependents) prompt sends cascade=true and disables cleanly.
-            coordinator.requestSetEnabled("feishu-connector", enabled = false, cascade = true, packConfirmed = true, expectedHubGen = 1L)
+            coordinator.requestSetEnabled(
+                "feishu-connector",
+                enabled = false,
+                cascade = true,
+                packConfirmed = true,
+                expectedHubGen = 1L,
+                expectedCascadeToken = state.value.extensions.pendingCascade?.promptToken,
+            )
             awaitCondition { !state.value.extensions.mutatingExtension && state.value.extensions.selectedDetail?.extension?.enabled == false }
             assertEquals(listOf(false to false, false to true), setEnabledCalls)
             assertNull(state.value.extensions.pendingCascade)
@@ -634,7 +659,12 @@ class SpaceProWave33ExtensionsManagerTest {
             coordinator.requestSetEnabled("feishu-connector", enabled = false, cascade = false)
             assertNotNull(state.value.extensions.pendingCascade)
             assertEquals("github-connector", state.value.extensions.pendingCascade!!.dependents.single().id)
-            coordinator.requestSetEnabled("feishu-connector", enabled = false, cascade = true)
+            coordinator.requestSetEnabled(
+                "feishu-connector",
+                enabled = false,
+                cascade = true,
+                expectedCascadeToken = state.value.extensions.pendingCascade?.promptToken,
+            )
             assertNull(state.value.extensions.pendingCascade)
             assertEquals("disabled", state.value.hubParity.extensions.first { it.id == "feishu-connector" }.status)
             assertEquals("disabled", state.value.hubParity.extensions.first { it.id == "github-connector" }.status)
