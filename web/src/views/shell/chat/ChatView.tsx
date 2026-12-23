@@ -877,7 +877,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const timelinePolicy: TimelineReadPolicy | undefined = timelineEffective && timelineReadPolicyCache
     ? timelineReadPolicyCache(timelineEffective, phoneViewport ? "compact" : "regular", publicPlacements?.layout.owner, publicPlacements?.effective !== undefined)
     : undefined;
-  const adoptedPolicy = foldSurface ? timelinePolicy : undefined;
+  const adoptedPolicy = (foldSurface || (assistant && !fullLog && !detachBackground)) ? timelinePolicy : undefined;
   // Adoption ends the legacy fold_background path, including the first load while the lazy chunk is pending; an
   // all-outside policy stays un-folded too.
   const requestFoldBackground = timelineEffective
@@ -3287,10 +3287,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const stabilized = stabilizeLines(lastLines.current, lines);
     return {
       allLines: stabilized,
-      inlineBackgroundFold: folded || (!detachBackground && stabilized.some((line) => line.kind === "background_fold")),
+      inlineBackgroundFold: folded || (!detachBackground && !fullLog && (Boolean(adoptedPolicy?.foldClasses) || stabilized.some((line) => line.kind === "background_fold"))),
     };
   }, [displayItems, viewingHistory, lastLive, outgoing, liveStreamingOwner, foldBackground, isMain, fullLog, collaborationRoles,
-    detachBackground, pushGrading, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown,
+    detachBackground, pushGrading, adoptedPolicy, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown,
     compactingTail, activePending, askedModel, replyModelAgent, activeModelFallback]);
   lastLines.current = allLines;
   // The timeline split and the assistant display use the same history boundary: one feed walk per items change.
