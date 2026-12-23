@@ -66,7 +66,7 @@ spec/
     review/           what the node's git.review answers (empty fields left out), written by the node and decoded by iOS
     look-colors/      automatic theme color seed extraction from avatar pixels, checked by the hub (Go), web (TypeScript) and Apple (Swift)
     markdown/         shared Markdown dialect fixtures (double-tilde-only strikethrough across web, Apple, Android, Go and Harmony)
-    html-preview-reads/ which files beside an HTML page its preview reads with scripts and network on, checked by the apps
+    html-preview-reads/ which files beside an HTML page its preview reads with scripts and network on, checked by iOS and the web
     tokens/           设计 token 的校验夹具（如该领域提供）
   tokens/             设计 token 的来源文件，见 D7
 ```

@@ -2,7 +2,7 @@
 
 Which files beside an `.html` page its preview reads when the page's scripts and network are both on
 (`docs/apple/ios.md` "File viewer", `docs/web/web.md` "HTML preview"). With either switch off the previews read as before.
-The iPhone replays `reads.json` (`HTMLReadScopeTests`).
+The iPhone (`HTMLReadScope`) and the web (`web/src/lib/html-read-scope.ts`) replay `reads.json`.
 
 ## Rules
 
@@ -33,6 +33,7 @@ these cases cover only what the apps decide from paths.
 ## Verification
 
 - iPhone: `swift test --package-path apple/Packages/PersonaKit --filter HTMLReadScopeTests`
+- Web: `cd web && npx vitest run src/lib/html-read-scope.test.ts`
 
 ## Adding a case
 
