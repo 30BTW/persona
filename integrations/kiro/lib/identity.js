@@ -31,7 +31,7 @@ export function identities(home, log) {
           const value = JSON.parse(await readFile(join(dir, file), 'utf8'))
           if (value?.version === 1 && typeof value.id === 'string' && personaID.test(value.id)) {
             // Older records are `{version: 1, id}`; the assistant flag was added later and is optional.
-            records.set(raw, { id: value.id, assistant: value.assistant === true })
+            records.set(raw, { id: value.id, assistant: value.assistant === true, readonly: value.readonly === true })
           } else {
             log('Ignored an invalid Kiro session identity record')
           }
@@ -40,21 +40,23 @@ export function identities(home, log) {
         }
       }
     },
-    async save(raw, id, { assistant = false } = {}) {
+    async save(raw, id, { assistant = false, readonly = false } = {}) {
       await mkdir(dir, { recursive: true, mode: 0o700 })
       const destination = join(dir, raw + '.json')
       const temporary = destination + '.' + randomUUID() + '.tmp'
       try {
         // Keeping version 1 means an older companion still reads the record; the assistant
         // flag is additive and only written when it is true.
-        await writeFile(temporary, JSON.stringify({ version: 1, id, ...(assistant ? { assistant: true } : {}) }), {
+        await writeFile(temporary, JSON.stringify({
+          version: 1, id, ...(assistant ? { assistant: true } : {}), ...(readonly ? { readonly: true } : {}),
+        }), {
           mode: 0o600, flag: 'wx',
         })
         await rename(temporary, destination)
       } finally {
         await rm(temporary, { force: true })
       }
-      records.set(raw, { id, assistant: assistant === true })
+      records.set(raw, { id, assistant: assistant === true, readonly: readonly === true })
     },
   }
 }

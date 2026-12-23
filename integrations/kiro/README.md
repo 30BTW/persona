@@ -37,6 +37,17 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
 
 ## Session behavior
 
+- **Read-only starts (`caps.readonly`).** A `session.start` of an Agent with `permission_mode: "plan"` (a read-only
+  task, or a plan start) runs on its own agent `~/.kiro/agents/persona-ro-<Persona session id>.json` from the first
+  worker on. That agent offers only `read`, `grep`, `glob`, `web_fetch`, `web_search`, `introspect` and `thinking`,
+  sets `includeMcpJson: false` with no MCP servers, and copies nothing from the user's agents, so no local
+  auto-approval rule (`allowedCommands`, `allowedTools`) applies. The start is refused with `readonly_unsupported`
+  unless `session/new` reports that agent as `currentModeId`. Kiro saves the agent with the session, so later loads
+  restore it; the companion rewrites a missing file before every worker and also recognizes the session from
+  Kiro's saved agent name when its identity record is gone. Should Kiro still ask to run anything but a read, the
+  companion answers Reject once without a card; an MCP call (no tool kind) counts as a write. The session stays in
+  plan mode: `session.modes` to another mode is refused. An assistant conversation keeps its switchable plan mode
+  (permission checks only). Unused read-only agents are removed after 30 days.
 - **Assistant supervision (`caps.supervision_policy`).** Kiro's ACP has no system-prompt field, but it reads
   agent configs (its ACP modes) once when a process starts. A conversation that receives nonempty
   `supervision_instructions` gets its own agent `~/.kiro/agents/persona-sup-<native session id>.json`: a full copy
