@@ -1,5 +1,12 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- A cache keyed by a published snapshot's identity keeps every snapshot it still holds alive (#39834). The
+  archive publishes a new `*map` on every write, so a cache of eight entries held eight record maps and eight
+  projections of every machine's rows. Keep only the current snapshot and key entries by what callers share:
+  machines taking turns on one snapshot had kept replacing each other's single cached tail.
+  Measure retained heap across several generations with a fresh identity each time; one reused `&variable`
+  hides the leak.
+
 - Check quota against the model the relay will actually run (#38746). A refusal before the node write
   must preserve the reset time in both the relay queue and the pending signals that need revalidation.
   Match family limits against the launcher's cached aliases in both the last turn and shared health.
