@@ -7120,7 +7120,7 @@ export const Header = memo(function Header({
         )}
         {!editing && groups.group && (
           <span data-chat-title-group title={groups.group.tag} style={tagGroupCapsuleStyle(groups.group.color)}
-            className="ml-1 max-w-36 shrink-0 truncate rounded-full px-2 py-0.5 text-meta font-medium text-ink @max-sm:max-w-20">
+            className="ml-1 max-w-36 shrink-0 truncate rounded-chip px-2 py-0.5 text-meta font-medium text-ink @max-sm:max-w-20">
             <span className="sr-only">{t("chat-chatview.tag_group")} </span>{groups.group.tag}
           </span>
         )}

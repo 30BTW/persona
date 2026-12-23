@@ -4844,7 +4844,7 @@ when it moves down), and the release saves the whole order; Escape or a release 
 press that moves sooner is an ordinary click or drag (in the sidebar with groups, a drag into one: "Conversation groups
 in the sidebar"), and the click that ends a move never opens the row
 (`web/src/views/assistant/hold-arrange.ts`, loaded on the first pointer over the list; a press that comes before it is in
-goes on once it is, if the pointer is still down, and is an ordinary click otherwise). A finger's long press keeps
+goes on once it is in, if the pointer is still down, and is an ordinary click otherwise). A finger's long press keeps
 opening the row's menu, where **Move up / Move down** (with "Or press and hold a row, then drag it" as their tooltip)
 do the same for touch and keyboard users, and **Use activity time** (Reset with Undo) appears once the order is the
 user's own: in the row menu in Recent, in the display options in All chats. The main conversation, the built-in
@@ -4870,19 +4870,21 @@ the tag "planning". A chat is in one group at a time, which the hub keeps on eve
 "Conversation tags"): moving it replaces its group tag and keeps its other tags. The list, its order and its colors are the hub's
 `conversation_groups`, separate from All chats' filter entries (#12018), which stand in until it is set.
 
-- **A group** is a capsule (`rounded-full`, the group's `--hue-*` at 18 % over the sidebar, `text-label` semibold in
-  `--ink`) that folds the group, followed by its count and, folded, the same state tally as the other groups. Its chats
-  sit a level in with a 2 px bar of its color on their left; the rows are Recent's rows. An empty group stays, saying
-  "Drag chats here". The colors are eight of the existing `--hue-*` (gray, blue, green, amber, orange, pink, purple,
+- **A group** is a label (`rounded-chip`, a step tighter than the rows' own corner; the group's `--hue-*` at 18 % over
+  the sidebar, `text-label` semibold in `--ink`) that folds the group, followed by its count and, folded, the same state
+  tally as the other groups. A 2 px bar of its color runs down the left of its chats, whole at all times: a row's fill
+  (open, hover), its focus ring and the drop line start 3 px or more right of the bar, while marks and titles stay in line
+  with the rows outside a group (`tagGroupRowsStyle`, `sidebar-row-start`). The open
+  chat's header carries the same label, without the arrow. An empty group stays, saying "Drag chats here". The colors are eight of the existing `--hue-*` (gray, blue, green, amber, orange, pink, purple,
   teal); red is left for errors, and white text on a solid color would be under 4.5:1 for seven of them.
 - **On a group**: ✎ at the end of its row on hover (always on a touch screen) edits its name and color in place; a right
   click (a long press) opens Edit group…, Move up, Move down and Ungroup. Ungroup removes only the group: its chats keep
-  the tag and go back to Recent, and the toast's Undo puts it back. A capsule is dragged to reorder the groups, with the
+  the tag and go back to Recent, and the toast's Undo puts it back. A label is dragged to reorder the groups, with the
   directions' 2 px accent drop line.
 - **On a chat** (Recent's or a group's; not the main chat, a direction lead or the built-in supervisor): its menu starts
   with **New group…**, **Move to group ›** (each group with its color dot, the current one checked, New group… last) and
   **Remove from group** while it is in one. A chat dragged onto another group's
-  capsule, its rows or its empty line goes into it, and onto Recent leaves its group; the capsule takes a 2 px accent ring.
+  label, its rows or its empty line goes into it, and onto Recent leaves its group; the label takes a 2 px accent ring.
   As with a browser's tab, no hold is needed (#39557): a press that moves more than 5 px lifts the row at once, for the
   groups alone. Changing the order still takes the 300 ms hold of "Arranging conversations in place", so a hand that slips
   never changes it. Released anywhere else, a direct drag changes nothing and does not open the chat. It also works while

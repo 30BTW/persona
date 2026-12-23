@@ -986,7 +986,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
         "relative z-10 flex w-full gap-2 rounded-row sidebar-row duration-150 active:scale-[0.98] [@media(pointer:coarse)]:min-h-11",
         // inside a group's fill the hover fill fades in (150 ms) with the press, instead of snapping
         inFill ? "transition-[background-color,transform]" : "transition-transform",
-        unified ? (leading ? "pl-1" : "pl-0") : alignDirectionEnd ? "pl-2" : "px-2",
+        unified ? (leading ? "pl-1" : "pl-0") : alignDirectionEnd ? "pl-2" : "px-2 sidebar-row-start",
         style === "list" ? "items-center" : "items-start py-1.5",
         style === "cards" && "rounded-[9px] pl-3.5 shadow-hairline",
         style === "cards" && !active && "bg-surface",
@@ -1251,7 +1251,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
         onFocus={() => hover(k)}
         onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hover(null); }}
         className={cx(
-          "group/row relative z-10 flex items-center rounded-row pl-2 pr-2",
+          "group/row relative z-10 flex items-center rounded-row sidebar-row-start pr-2",
           !leading && "w-full",
           onMenu && "[@media(hover:none)]:pr-11",
           active && CURRENT_ROW,
