@@ -209,6 +209,14 @@ features:
     stored: {field: readable_work_rows}
     beta_since: 2026-12-17
     refs: [30031, 30034]
+  - id: switch_reference_handoff
+    summary: Continue with recent messages and session references when switching tools, computers or accounts.
+    stage: dev
+    audience: assistant
+    scope: manager
+    clients: [server, web]
+    stored: {setting: assistant.switch_reference_handoff}
+    refs: [39818]
   - id: covered_by_task
     summary: Mark a task as covered by another running task.
     stage: beta

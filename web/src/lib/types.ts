@@ -1894,6 +1894,8 @@ export interface AssistantInfo extends TodoReadMetadata {
   workspace_checkpoint_rewind?: boolean;
   /** Covered-by task relation (#31238); off by default and absent from older hubs. */
   covered_by_task?: boolean;
+  /** Off by default. Older assistants omit the field. */
+  switch_reference_handoff?: boolean;
   /** Experimental Agents Highlights tab Labs toggle (#18803, #18807); off by default and absent from older hubs. */
   agents_highlights?: boolean;
   /** null until saved, absent on managers without this UI lab. */

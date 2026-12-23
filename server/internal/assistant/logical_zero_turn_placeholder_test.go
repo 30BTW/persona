@@ -264,9 +264,13 @@ func (r *zeroTurnPlaceholderRig) sentTo(sid string) []map[string]any {
 	return out
 }
 func TestZeroTurnPlaceholderSwitchRecoversWithoutDeadlock(t *testing.T) {
-	for _, mode := range []string{"not_found", "empty"} {
-		t.Run(mode, func(t *testing.T) {
-			rig := setupZeroTurnPlaceholderRig(t, 6, mode, false)
+	for _, tc := range []struct {
+		mode      string
+		reference bool
+	}{{"not_found", false}, {"empty", false}, {"empty", true}} {
+		t.Run(fmt.Sprintf("%s/reference=%t", tc.mode, tc.reference), func(t *testing.T) {
+			rig := setupZeroTurnPlaceholderRig(t, 6, tc.mode, false)
+			setSettings(t, rig.s, func(v *Settings) { v.SwitchReferenceHandoff = new(tc.reference) })
 			ctx := t.Context()
 			placeholder, known := rig.s.nodeSession("server", "side-chat")
 			if !known || !placeholder.LogicalPlaceholder || !placeholder.Assistant {
@@ -291,8 +295,8 @@ func TestZeroTurnPlaceholderSwitchRecoversWithoutDeadlock(t *testing.T) {
 				t.Fatalf("zero-turn source segment was not cleanly retired at frozen_end=0: %+v", c.Segments)
 			}
 			handoff, err := rig.d.ConversationPendingHandoff(ctx, "server", "side-chat", active.ID)
-			if err != nil || !strings.Contains(string(handoff), "earlier handoff summary") {
-				t.Fatalf("switch lost pending handoff from earlier segment: %s err=%v", handoff, err)
+			if err != nil || len(handoff) == 0 || strings.Contains(string(handoff), "earlier handoff summary") == tc.reference {
+				t.Fatalf("unexpected pending handoff after switching: %s err=%v", handoff, err)
 			}
 			// History remains readable across seg1 (retired, 6) -> seg2 (retired, 0) -> seg3 (active, 0-turn).
 			read, err := rig.s.toolConversationRead(ctx, "main-chat", []byte(`{"id":"side-chat","turns":10}`))

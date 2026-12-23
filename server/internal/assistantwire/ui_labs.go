@@ -39,3 +39,23 @@ type UILabs struct {
 	// navigates only and leaves the count entry as the popover's keyboard-accessible opener.
 	SidebarDerivedClickPopover LabChoice `json:"sidebar_derived_click_popover"`
 }
+
+// LabExpectations contains the optional compare-and-swap values for a partial assistant settings update.
+type LabExpectations struct {
+	ExpectedUILabs                 map[string]*bool `json:"expected_ui_labs"`
+	ExpectedWorkGuide              *bool            `json:"expected_work_guide"`
+	ExpectedTasksKernel            *bool            `json:"expected_tasks_kernel"` // Deprecated: Legacy write check (assistant.tasks-kernel).
+	ExpectedAgentsHighlights       *bool            `json:"expected_agents_highlights"`
+	ExpectedTimelineHighlights     *bool            `json:"expected_timeline_highlights"`
+	ExpectedReadableWorkRows       *bool            `json:"expected_readable_work_rows"`
+	ExpectedCheckpointRewind       *bool            `json:"expected_workspace_checkpoint_rewind"`
+	ExpectedCollaborationRoles     *bool            `json:"expected_collaboration_roles"`
+	ExpectedCoveredByTask          *bool            `json:"expected_covered_by_task"`
+	ExpectedVisualAnswersDensity   *string          `json:"expected_visual_answers_density"`
+	ExpectedIntelligentUIV1        *bool            `json:"expected_intelligent_ui_v1"`
+	ExpectedVisualAnswersLane2B    *bool            `json:"expected_visual_answers_lane2b"`
+	ExpectedWorktreeBuildCache     *bool            `json:"expected_worktree_build_cache"`
+	ExpectedHealthStrengthAtlas    *bool            `json:"expected_health_strength_atlas"`
+	ExpectedSidebarDerivedNav      *bool            `json:"expected_sidebar_derived_nav"`
+	ExpectedSwitchReferenceHandoff *bool            `json:"expected_switch_reference_handoff"`
+}

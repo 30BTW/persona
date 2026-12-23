@@ -116,6 +116,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "Code font in Appearance. Browser-specific overrides take precedence. Reopen terminals for the new font.",
 			Value: `{"preset":"jetbrains"} (choose one of ` + strings.Join(assistantwire.WebFontPresets("mono"), ", ") + `) or {"preset":"custom","family":"installed name"}`,
 		},
+		"assistant.switch_reference_handoff": {
+			Title: "Lightweight handoff when switching",
+			About: "When switching tools, computers or accounts without an explicit handoff choice, use recent conversation turns, open to-dos, workflow instructions and links to previous sessions. Skip saved summaries and summary generation. Turn off to restore the usual handoff without losing history.",
+			Value: "true or false (default false)",
+		},
 		"assistant.wait_until": {
 			Title: "Let Agents wait for external results",
 			About: "off (the default): execution Agents keep their existing report and polling behavior. on: a verified Agent bound to its own open supervised task may call wait_until for a command watch, PR event or deployment containment; the hub checks without a model, resumes that exact session on a hit or timeout, and suppresses ordinary supervisor nudges while the wait is active. Command watches keep the existing exact-command approval rules",
@@ -1479,6 +1484,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.tui_submit_confirm":                  "title_tui_submit_confirm",
 	"assistant.follow_defaults_across_agents":       "title_follow_defaults_across_agents",
 	"assistant.agent_tasks":                         "title_agent_tasks",
+	"assistant.switch_reference_handoff":            "title_switch_reference_handoff",
 	"assistant.wait_until":                          "title_wait_until",
 	"assistant.watch_stall_guard":                   "title_watch_stall_guard",
 	"assistant.watch_max_wait_minutes":              "title_watch_max_wait_minutes",

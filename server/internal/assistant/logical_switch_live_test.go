@@ -317,7 +317,9 @@ func TestLogicalPreparationCarriesCurrentDirectionNotes(t *testing.T) {
 			ctx := t.Context()
 			todo, err := s.createTodo(ctx, "Choose herbs", "", "side-chat", "")
 			mustDo(t, err)
-			setSettings(t, s, func(cfg *Settings) { cfg.Notes = new("Use metric units.") })
+			setSettings(t, s, func(cfg *Settings) {
+				cfg.Notes, cfg.SwitchReferenceHandoff = new("Use metric units."), new(true)
+			})
 			skills := newSkillsNode(f, "current")
 			skills.sent = skills.digest // the node has lost a previously sent skill
 			pinned := s.live.standing.Open("server", "side-chat", "")

@@ -80,3 +80,21 @@ func ReferenceSource(t *testing.T, d *db.DB, source proto.HandoffSummarySource) 
 		return map[string]string{"summary": live, "native_session_id": "previous", "transcript_path": "/previous.jsonl"}, nil
 	}
 }
+
+// PendingHandoff reads the handoff awaiting the first input on the newly activated segment.
+func PendingHandoff(t *testing.T, d *db.DB) json.RawMessage {
+	t.Helper()
+	c, err := d.LogicalConversation(t.Context(), "server", "agy-chat")
+	if err != nil || c == nil {
+		t.Fatalf("logical conversation: %+v %v", c, err)
+	}
+	active, ok := c.Active()
+	if !ok {
+		t.Fatalf("no active segment: %+v", c)
+	}
+	raw, err := d.ConversationPendingHandoff(t.Context(), "server", "agy-chat", active.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}

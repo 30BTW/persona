@@ -95,6 +95,12 @@ func FeatureReadableWorkRows() Feature {
 	return Feature{feature: "readable_work_rows"}
 }
 
+// FeatureSwitchReferenceHandoff is switch_reference_handoff: Continue with recent messages and session references
+// when switching tools, computers or accounts.
+func FeatureSwitchReferenceHandoff() Feature {
+	return Feature{feature: "switch_reference_handoff"}
+}
+
 // FeatureCoveredByTask is covered_by_task: Mark a task as covered by another running task.
 func FeatureCoveredByTask() Feature {
 	return Feature{feature: "covered_by_task"}
@@ -250,6 +256,7 @@ func RegistryAll() Registry {
 	r = r.With(NewEntry(FeatureWorkspaceCheckpointRewind(), StageBeta()))
 	r = r.With(NewEntry(FeatureWorktreeBuildCache(), StageBeta()))
 	r = r.With(NewEntry(FeatureReadableWorkRows(), StageBeta()))
+	r = r.With(NewEntry(FeatureSwitchReferenceHandoff(), StageDev()))
 	r = r.With(NewEntry(FeatureCoveredByTask(), StageBeta()))
 	r = r.With(NewEntry(FeatureHealthStrengthAtlas(), StageBeta()).NeedingModule(ModuleHealth()))
 	r = r.With(NewEntry(FeatureSidebarDerivedNav(), StageBeta()))

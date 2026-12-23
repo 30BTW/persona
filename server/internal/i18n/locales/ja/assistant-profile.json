@@ -39,6 +39,7 @@
   "bad_autopull_idle_directions": "autopull_idle_directions は true または false を指定してください。",
   "bad_autopull_replenish_idle_directions": "autopull_replenish_idle_directions は true または false を指定してください。",
   "bad_prioritize_owner_requests": "prioritize_owner_requests は true または false を指定してください。",
+  "bad_switch_reference_handoff": "switch_reference_handoff は true または false を指定してください。",
   "bad_covered_by_task": "covered_by_task は true または false を指定してください。",
   "unknown_feature_channel": "機能チャンネルは stable、beta、dev のいずれかにしてください。",
   "unknown_feature": "このアシスタントでは機能 {id} を認識できません。",
