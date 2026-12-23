@@ -16,6 +16,7 @@
   "api_permanent": "対応が必要です。再試行しても解決しません。",
   "reply_failed": "返信を完了できませんでした",
   "retry": "再試行",
+  "resend": "再送",
   "retry_title": "現在のタスクを続行",
   "compact_and_resend": "圧縮して再送信",
   "compacting_to_resend": "圧縮中…",

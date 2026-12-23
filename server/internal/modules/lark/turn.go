@@ -368,6 +368,9 @@ func (f feishuSink) answer(ctx context.Context, r *channel.Run, answer, note str
 				fallback.AppendToLinks(s.openButton(ctx, r.MachineID, r.SessionID))
 			}
 		}
+		if i == len(cards)-1 && !quiet {
+			s.addRefusalChoices(ctx, l, r, end, c, fallback)
+		}
 		if i == 0 {
 			endHeader(l, c, end)
 			if fallback != nil {

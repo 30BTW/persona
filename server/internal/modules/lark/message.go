@@ -213,6 +213,12 @@ func (s core) botSendIn(ctx context.Context, ev *botcard.MessageEvent, content b
 }
 
 func (s core) sendResolved(ctx context.Context, ev *botcard.MessageEvent, content botcard.Content, t botTarget, topic *feishuTopic, rt resolvedTarget, start *proto.ExecutionSpec) error {
+	return s.sendResolvedAs(ctx, "", ev, content, t, topic, rt, start)
+}
+
+// sendResolvedAs is sendResolved under another ID ("": the message's own): a message sent again (botcard/refusal.go) needs
+// a new one to be delivered, while its media, its reaction and its answer stay with the owner's message.
+func (s core) sendResolvedAs(ctx context.Context, as string, ev *botcard.MessageEvent, content botcard.Content, t botTarget, topic *feishuTopic, rt resolvedTarget, start *proto.ExecutionSpec) error {
 	msg := ev.Message
 	reaction, err := s.botReact(ctx, msg.MessageID, "OnIt")
 	if err != nil {
@@ -348,7 +354,10 @@ func (s core) sendResolved(ctx context.Context, ev *botcard.MessageEvent, conten
 		}()
 	}
 
-	ext := map[string]string{}
+	ext, runID := map[string]string{}, msg.MessageID
+	if as != "" {
+		runID, ext[botcard.PVactReplyToExt] = as, msg.MessageID
+	}
 	if topic != nil {
 		ext["chat"], ext["thread"] = topic.Chat, topic.Thread
 		if in.TopicMessageID != "" {
@@ -359,7 +368,7 @@ func (s core) sendResolved(ctx context.Context, ev *botcard.MessageEvent, conten
 		if t.Task {
 			t.TaskText = in.Text
 		}
-		return s.h.StartRun(ctx, rt, t, msg.MessageID, text, images, botProbe(in.Text, in), reaction, ext, start)
+		return s.h.StartRun(ctx, rt, t, runID, text, images, botProbe(in.Text, in), reaction, ext, start)
 	}); err != nil {
 		return err
 	}

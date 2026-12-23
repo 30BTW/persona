@@ -202,8 +202,15 @@ export function agyQuotaLimit(text?: string): { resetsInMs?: number } | undefine
   return { resetsInMs: ((h * 60 + min) * 60 + sec) * 1000 };
 }
 
+/** A turn the model's safeguards declined: "… safeguards flagged this message" or "… this session", whatever the
+ *  category it names (the hub's safetyrefusal.Text). */
+export function safeguardsError(text?: string): boolean {
+  const s = (text ?? "").toLowerCase();
+  return s.includes("safeguards flagged") || s.includes("[frontier_llm]");
+}
+
 function fixCode(s: string): string | undefined {
-  if (s.includes("safeguards flagged this message") || s.includes("[frontier_llm]")) return "safeguards";
+  if (safeguardsError(s)) return "safeguards";
   if ((STATUS_400.test(s) || s.includes("not representable")) && TOOL_SEARCH.some((m) => s.includes(m))) return "tool_search_unsupported";
   if (inlineMediaBudgetError(s)) return MEDIA_BUDGET_CODE;
   if (imageLimitError(s)) return IMAGE_LIMIT_CODE;

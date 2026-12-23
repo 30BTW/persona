@@ -2,8 +2,6 @@ package lark
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"fmt"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"slices"
 	"strings"
@@ -43,14 +41,6 @@ func reservedModelWord(word string) bool {
 }
 
 // A stable selector lets the user choose a connection without publishing its internal key.
-func channelSelector(id string) string {
-	if id == "" {
-		return "–"
-	}
-	sum := sha256.Sum256([]byte(id))
-	return fmt.Sprintf("@%x", sum[:4])
-}
-
 func modelWord(word string) string {
 	if rest, ok := strings.CutPrefix(word, "/／"); ok { // i18n-ignore: user input prefix with full-width slash
 		return "/" + rest
@@ -157,7 +147,7 @@ func (c *modelCommand) consume(key string, cat assistantwire.ChatModelCatalog) b
 		var match string
 		for _, v := range cat.Choices {
 			ch := v.Spec.Channel
-			if ch != "" && (strings.EqualFold(ch, id) || channelSelector(ch) == "@"+id) {
+			if ch != "" && (strings.EqualFold(ch, id) || botcard.ChannelSelector(ch) == "@"+id) {
 				if match != "" && match != ch {
 					c.problem = conflictingModel
 					return true

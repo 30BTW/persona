@@ -141,6 +141,8 @@ func (s core) botCardAction(ctx context.Context, a *botcard.CardAction, action s
 			}
 		}()
 		return toast("info", i18n.T(l, "assistant-feishu_cards.starting"))
+	case "refusal": // another model for a turn the safeguards refused
+		return s.refusalAction(ctx, a)
 	case "nav": // a workbench button (workbench.go)
 		return s.workbenchNav(ctx, a)
 	case "ib": // an Inbox button of the workbench's /inbox card

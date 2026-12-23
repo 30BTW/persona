@@ -315,6 +315,21 @@ either way: `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=` (empty) or `CLAUDE_CODE_DISA
 Claude Code's fallback on a gateway, and `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` turns it off on Anthropic's own API; the next process start
 picks it up. Plain `claude` and direct official Anthropic API endpoints keep their own environment.
 
+### Going on after a refusal (#38992)
+
+A turn that ends on a safeguards refusal, whether of the first model or of the fallback Claude Code moved to, stays
+stopped: nothing replays it. In a Persona conversation only the owner's own press goes on:
+
+- **Web**: the error over the composer has "Switch model" (the chat's own picker) and "Send again".
+- **Lark**: the failed answer's card, in the owner's private chat only, has up to three "Use … and resend" buttons. A
+  press switches the conversation's model and sends the message again, at most once per card.
+
+The models come from the conversation's own launcher; the ones that took part in the refusal are left out on the Lark
+card. No model ID is written into this path, so it holds whichever model a later Claude Code falls back to. A fallback
+that answers leaves no turn error, and nothing is offered. The message is sent again, not "continue", because the node
+cuts the refused turn (its prompt included) before the next one (`claude_refusal_prune.go`). A turn that had already
+done some work only gets the model switch: sending it again could do that work twice.
+
 ## Tool search behind a gateway (#10365)
 
 Claude Code decides tool search from `ENABLE_TOOL_SEARCH` (read in the 2.1.291 binary): `false` (or `0`, `no`, `off`)

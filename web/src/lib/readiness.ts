@@ -262,6 +262,8 @@ export interface TurnFix {
   label?: string;
   /** Retry stays offered beside the action: the error may pass on another try as well as on another model. */
   retry?: boolean;
+  /** Retry sends the failed message again, not "continue": the refused turn is cut from the conversation. */
+  resend?: boolean;
   onPickModel?: () => boolean;
   back?: { label: string; run: () => void };
   /** Back to the last setup the chat finished a turn on (…/model/restore): a Persona chat whose pick the hub keeps. */
@@ -292,11 +294,16 @@ export function turnErrorFix(code: string | undefined, launcher?: string): TurnF
       return { title: title("lib-readiness.turn_model_route"), detail: t("lib-readiness.turn_model_route_detail"), action: "pick_model", launcher: name };
     case "tool_search_unsupported":
       return { title: t("lib-readiness.turn_tool_search_unsupported"), detail: t("lib-readiness.turn_tool_search_unsupported_detail"), action: "retry" };
-    case "upstream_invalid_argument":
+    case "safeguards":
+    case "upstream_invalid_argument": {
       // The model service refused one request with its bare generic 400: nothing to set up, and no tier continues it by
       // itself. Another model for this chat (its own panel), or simply another try; never model_route's card.
-      return { title: title("lib-readiness.turn_upstream_invalid_argument"), detail: t("lib-readiness.turn_upstream_invalid_argument_detail"),
-        action: "pick_model", launcher: name, label: t("lib-readiness.turn_upstream_invalid_argument_switch"), retry: true };
+      // A safeguards refusal (#38992) is the same choice, but its other try sends the message again. No model is named.
+      const resend = code === "safeguards";
+      return { title: title(resend ? "lib-api-errors.safeguards" : "lib-readiness.turn_upstream_invalid_argument"),
+        detail: t(resend ? "lib-readiness.turn_safeguards_detail" : "lib-readiness.turn_upstream_invalid_argument_detail"),
+        action: "pick_model", launcher: name, label: t("lib-readiness.turn_upstream_invalid_argument_switch"), retry: true, resend };
+    }
   }
   return null;
 }

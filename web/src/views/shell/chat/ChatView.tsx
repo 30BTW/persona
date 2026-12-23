@@ -117,7 +117,7 @@ import { CollapsedComposerModel } from "../../chat/CollapsedComposerModel";
 import { agentCommands, canClearTerminalSession, canRequestTerminalClear } from "../../../lib/composer-commands";
 import { compactResendKind } from "../../../lib/api-errors";
 import { canStartFreshSession, ASSISTANT_SEGMENTS_FEATURE, COMPACT_FEATURE } from "../../../lib/compaction";
-import { canResendFailedTurn, compactResendSupport, failedTurnToResend, resolveFailedTurnPayload, type OutgoingPayload } from "../../../lib/compact-resend";
+import { canResendFailedTurn, compactResendSupport, failedTurnHasCompletedWork, failedTurnToResend, resolveFailedTurnPayload, type OutgoingPayload } from "../../../lib/compact-resend";
 import { CLEAR_MAIN_FEATURE, clearMainContext, isClearCommand, mainCommands } from "../../../lib/main-clear";
 import { splitTurnAsks } from "../../../lib/turn-asks";
 import { focusedCardKey, focusedFirst } from "../../../lib/card-focus";
@@ -4610,11 +4610,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     if (fine) composerBox.current?.querySelector<HTMLElement>(COMPOSER_INPUT)?.focus({ preventScroll: true });
   };
   // gone at once; a retry that did not go brings it back, as nothing else on the page could retry then
-  const retryError = () => {
+  const retryError = (send = retry) => {
     const key = tailKey;
     if (key) setErrorRetried(key);
     backToComposer();
-    return retry().then((went) => {
+    return send().then((went) => {
       if (!went && key) setErrorRetried((k) => (k === key ? undefined : k));
       return went;
     });
@@ -5255,19 +5255,28 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     stopped: Boolean(stoppedLine),
   });
   const isBannerCompactResend = bannerCompactKind !== null;
+  // the owner's message a safeguards refusal stopped (#38992), sent again only on their press and only while the turn had
+  // done nothing yet: work already done must not be done twice
+  const resendsRefused = Boolean(turnFix?.resend && bannerError?.info.code === "safeguards" && canRetry && !failedTurnHasCompletedWork(lines, bannerError.id, session));
   const failedTurnCandidate = useMemo(
     () =>
-      isBannerCompactResend && bannerError
+      (isBannerCompactResend || resendsRefused) && bannerError
         ? failedTurnToResend(lines, bannerError.id, {
             internalCompactIds: internalCompactIds.current,
             captured: deliveredPayloads.current,
           })
         : null,
-    [isBannerCompactResend, bannerError, lines],
+    [isBannerCompactResend, resendsRefused, bannerError, lines],
   );
   const canOfferCompactResend = Boolean(
     isBannerCompactResend && compactResend.supported && (compactResend.mode === "assistant-fresh-segment" || canResendFailedTurn(failedTurnCandidate)),
   );
+  const canResendRefused = resendsRefused && canResendFailedTurn(failedTurnCandidate);
+  const resendRefused = async () => {
+    const resolved = await resolveFailedTurnPayload(failedTurnCandidate, mid, sid);
+    if (chatNow.current !== `${mid}/${sid}`) return true;
+    return resolved.ok && deliver(resolved.payload, uuid());
+  };
   const bannerKeyNow = useRef("");
   bannerKeyNow.current = bannerError ? tailKey : "";
   const compactAndResend = useCallback(async () => {
@@ -5929,7 +5938,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             exhausted={exhausted}
             fix={turnFix}
             turnErrorCode={session?.turn_error_code}
-            onRetry={canRetry ? () => void retryError() : undefined}
+            onRetry={turnFix?.resend ? (canResendRefused ? () => void retryError(resendRefused) : undefined) : canRetry ? () => void retryError() : undefined}
             onEditLastMessage={onEditLastMessage}
             onCompactAndResend={canOfferCompactResend ? () => void compactAndResend() : undefined}
             compactingToResend={compactingToResend || (isAssistant && compacting)}

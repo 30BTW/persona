@@ -16,6 +16,7 @@
   "api_permanent": "需要你手动处理，重试无法解决。",
   "reply_failed": "回复未完成",
   "retry": "重试",
+  "resend": "重新发送",
   "retry_title": "继续当前任务",
   "compact_and_resend": "压缩并重发",
   "compacting_to_resend": "正在压缩…",

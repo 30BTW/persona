@@ -34,8 +34,8 @@ func TestModelCommand(t *testing.T) {
 	for _, text := range []string{
 		"／模型 ULTRA @connection-one m1 Claude -- high  value\nnext", // i18n-ignore: command input
 		"/model claude m1 via:connection-one ultra\nhigh  value\nnext",
-		"/fable ultra claude " + channelSelector(want.Channel) + " -- high  value\nnext",
-		"/model ultra opus channel:" + channelSelector(want.Channel) + " -- high  value\nnext",
+		"/fable ultra claude " + botcard.ChannelSelector(want.Channel) + " -- high  value\nnext",
+		"/model ultra opus channel:" + botcard.ChannelSelector(want.Channel) + " -- high  value\nnext",
 	} {
 		c, ok := modelCommandFor(text, cat)
 		if !ok || c.problem != "" || c.patch != want || c.body != "high  value\nnext" {

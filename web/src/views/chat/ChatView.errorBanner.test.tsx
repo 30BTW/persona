@@ -892,3 +892,46 @@ describe("clean-context recovery for stalled or oversized conversations", () => 
     expect(bodies.map((b) => b.text)).toEqual(["继续整理结论"]);
   });
 });
+
+// A safeguards refusal (#38992): nothing goes on by itself. Another model from the chat's picker, then the owner's own
+// press sends the refused message again, not "continue": the hub cuts the refused turn from the conversation.
+describe("a turn the safeguards refused in a Persona chat", () => {
+  const REFUSED = "API Error: Sample's safeguards flagged this session. Details: [some_category]";
+  const refused = (over: Partial<Session> = {}) => {
+    captured.session = { ...IDLE, assistant: true, launcher: "claude", turn_error: REFUSED, ...over } as Session;
+    transcript.items = [msg("u1", 1, "user", "原来的问题"), msg("e1", 2, "assistant", REFUSED)];
+  };
+
+  it("opens the chat's model picker and sends the refused message again on a press", async () => {
+    refused();
+    await draw(true);
+    await waitFor(() => expect(banner()).not.toBeNull());
+    expect(banner()!.textContent).toContain("模型的安全检查拦截了这条消息");
+    expect(button(banner(), "重试")).toBeUndefined();
+    const opened = vi.fn();
+    const off = onModelPicker("assistant:hub/c1", opened);
+    act(() => button(banner(), "换个模型")!.click());
+    off();
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(bodies).toHaveLength(0);
+    act(() => button(banner(), "重新发送")!.click());
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0].text).toBe("原来的问题");
+    expect(banner()).toBeNull();
+  });
+
+  it("does not offer to send it again once the turn had done some work", async () => {
+    refused({ turn_error_after_work: true });
+    await draw(true);
+    await waitFor(() => expect(button(banner(), "换个模型")).toBeDefined());
+    expect(button(banner(), "重新发送")).toBeUndefined();
+  });
+
+  it("keeps an Agent's chat as it was", async () => {
+    refused({ assistant: false });
+    await draw();
+    await waitFor(() => expect(banner()).not.toBeNull());
+    expect(button(banner(), "换个模型")).toBeUndefined();
+    expect(button(banner(), "重新发送")).toBeUndefined();
+  });
+});

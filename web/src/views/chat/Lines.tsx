@@ -366,7 +366,8 @@ export function ErrorBanner({ line, assistant, launcher, limit, fix, turnErrorCo
   /** An exhausted recovery chain (#7824): Retry stays offered even for a parsed non-transient error such as a
    *  safeguards refusal, as long as the caller says the session is idle and can send. */
   exhausted?: RecoveryExhaustedView | null;
-  /** Sends "continue"; offered only for an error that may pass by itself and needs no fix. */
+  /** Sends "continue", or the failed message again for a fix that says so (TurnFix.resend); offered only for an error
+   *  that may pass by itself and needs no fix. */
   onRetry?: () => void;
   onEditLastMessage?: () => void;
   /** Compacts the conversation and resends the failed turn (#13045); offered only when the session supports compaction. */
@@ -383,7 +384,8 @@ export function ErrorBanner({ line, assistant, launcher, limit, fix, turnErrorCo
   // the text-derived fix points at Persona's model settings: only for Persona's own conversations
   const f = !compactKind && assistant ? (fix ?? turnErrorFix(line.info.code, launcher)) : null;
   // A fix-type error (sign-in, model route) keeps its own fix card: an exhausted marker never overrides it (#7824).
-  const shownExhausted = f || compactKind ? null : exhausted;
+  // A safeguards refusal is no such error: why the other models failed too stays on its card.
+  const shownExhausted = f && !f.resend || compactKind ? null : exhausted;
   return (
     <APIErrorCard
       info={line.info}
@@ -478,8 +480,8 @@ function APIErrorCard({ info, count, at, onRetry, onEditLastMessage, onCompactAn
             </Button>
           )}
           {onRetry && (
-            <Button icon="retry" size="sm" className="touch-hit" title={t("chat-lines.retry_title")} onClick={onRetry}>
-              {t("chat-lines.retry")}
+            <Button icon="retry" size="sm" className="touch-hit" title={fix?.resend ? undefined : t("chat-lines.retry_title")} onClick={onRetry}>
+              {t(fix?.resend ? "chat-lines.resend" : "chat-lines.retry")}
             </Button>
           )}
           {onEditLastMessage && (

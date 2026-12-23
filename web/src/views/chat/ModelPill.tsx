@@ -14,6 +14,7 @@
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { ComposerLayout } from "../shell/chat/composer-layout/host";
 import { catalogSnapshot, subscribeCatalogs, t } from "../../i18n";
+import { safeguardsError } from "../../lib/api-errors";
 import { agentName } from "../../lib/agent-kind";
 import { onModelPicker, requestModelPicker, sessionLauncher, type ModelPickerIntent } from "../../lib/model-switch";
 import { effortVariantBase, withoutEffortQualifier } from "../../lib/launcher-model-reads";
@@ -347,11 +348,12 @@ function followsDefaultOf(assistant: AssistantInfo | null, session: Session): bo
 export function useAssistantTurnFix(session: Session | undefined, on: boolean): TurnFix | null {
   const assistant = useStore((s) => s.assistant);
   const kept = useStore((s) => hubHas(s.features, ASSISTANT_MODEL_PICK_FEATURE));
-  const fix = on ? turnErrorFix(session?.turn_error_code, session?.launcher) : null;
+  // the hub has no code for a safeguards refusal: its words say it (#38992)
+  const fix = on ? turnErrorFix(session?.turn_error_code || (safeguardsError(session?.turn_error) ? "safeguards" : undefined), session?.launcher) : null;
   if (!fix || !session || fix.action !== "pick_model") return fix;
   const { machine_id: mid, session_id: sid } = session;
   fix.onPickModel = () => requestModelPicker(assistantPickerKey(mid, sid));
-  if (fix.retry) return fix; // a refusal that may pass (upstream_invalid_argument): Switch model and Retry, nothing to undo
+  if (fix.retry) return fix; // one refused request (upstream_invalid_argument, safeguards): Switch model and Retry, nothing to undo
   if (kept) {
     // the four dimensions' last working setup (#17368); the hub says when it keeps none
     fix.restore = {

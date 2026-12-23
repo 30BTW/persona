@@ -19,6 +19,7 @@
   "api_permanent": "Needs your action. Retrying won't help.",
   "reply_failed": "Could not complete the reply",
   "retry": "Retry",
+  "resend": "Send again",
   "retry_title": "Continue the current task",
   "compact_and_resend": "Compact and send again",
   "compacting_to_resend": "Compacting…",
