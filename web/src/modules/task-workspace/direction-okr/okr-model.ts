@@ -392,15 +392,22 @@ export function deriveThreeAxisStatus(
   const cadenceNs = seriesState.series.expected_cadence ?? 0;
   const cadenceMs = cadenceNs > 0 ? cadenceNs / 1_000_000 : 0;
 
-  // Measurement time is authoritative and separate from the record's updated_at. Older servers
-  // may omit both last_measured_at and freshness_state; in that case trust tells us whether the
-  // reading is usable, but its age must not be inferred from a record update timestamp.
+  // Measurement time is authoritative and separate from the record's updated_at. Only an older Hub that omits
+  // both last_measured_at and freshness_state uses the legacy updated_at/2x-cadence staleness fallback.
   const lastMeasuredAt = seriesState.last_measured_at || undefined;
   const lastMeasuredMs = lastMeasuredAt ? Date.parse(lastMeasuredAt) : NaN;
   const measuredAgeMs = Number.isFinite(lastMeasuredMs)
     ? Math.max(0, nowMs - lastMeasuredMs)
     : undefined;
   const serverFreshness = seriesState.freshness_state;
+  const updatedMs = seriesState.updated_at ? Date.parse(seriesState.updated_at) : NaN;
+  const updatedAgeMs = Number.isFinite(updatedMs) ? Math.max(0, nowMs - updatedMs) : undefined;
+  const legacyOverdue =
+    serverFreshness === undefined &&
+    lastMeasuredAt === undefined &&
+    cadenceMs > 0 &&
+    updatedAgeMs !== undefined &&
+    updatedAgeMs > cadenceMs * 2;
 
   let freshness: OkrDataFreshness;
   if (seriesState.measurement_trust === "definition_changed" || seriesState.migration) {
@@ -409,7 +416,7 @@ export function deriveThreeAxisStatus(
     freshness = "missing";
   } else if (seriesState.measurement_trust === "untrusted") {
     freshness = "untrusted";
-  } else if (serverFreshness === "stale") {
+  } else if (serverFreshness === "stale" || legacyOverdue) {
     freshness = "stale";
   } else if (seriesState.measurement_trust === "provisional") {
     freshness = "provisional";
@@ -426,6 +433,8 @@ export function deriveThreeAxisStatus(
     collection = "unconfigured";
   } else if (seriesState.collection_state === "active") {
     collection = "active";
+  } else if (legacyOverdue) {
+    collection = "offline";
   } else if (seriesState.measurement_trust === "missing" && cadenceMs === 0) {
     collection = "unconfigured";
   } else {
@@ -438,7 +447,8 @@ export function deriveThreeAxisStatus(
     freshness,
     collection,
     lastMeasuredAt,
-    staleAgeMs: freshness === "stale" ? measuredAgeMs : undefined,
+    staleAgeMs:
+      freshness === "stale" ? (measuredAgeMs ?? (legacyOverdue ? updatedAgeMs : undefined)) : undefined,
   };
 }
 

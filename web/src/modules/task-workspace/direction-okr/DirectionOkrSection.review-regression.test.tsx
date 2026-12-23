@@ -579,10 +579,43 @@ describe("DirectionOkrSection review regressions", () => {
       CONTROLS,
       NOW_MS,
     );
-    expect(legacy.freshness).toBe("fresh");
-    expect(legacy.collection).toBe("active");
+    expect(legacy.freshness).toBe("stale");
+    expect(legacy.collection).toBe("offline");
     expect(legacy.lastMeasuredAt).toBeUndefined();
-    expect(legacy.staleAgeMs).toBeUndefined();
+    expect(legacy.staleAgeMs).toBeGreaterThan(2 * 60 * 60 * 1000);
+
+    const freshnessFieldDisablesLegacyAge = deriveThreeAxisStatus(
+      metric,
+      {
+        ...series,
+        updated_at: new Date(NOW_MS - 100 * 60 * 60 * 1000).toISOString(),
+        last_measured_at: undefined,
+        freshness_state: "fresh",
+        collection_state: "active",
+      },
+      CONTROLS,
+      NOW_MS,
+    );
+    expect(freshnessFieldDisablesLegacyAge.freshness).toBe("fresh");
+    expect(freshnessFieldDisablesLegacyAge.collection).toBe("active");
+    expect(freshnessFieldDisablesLegacyAge.staleAgeMs).toBeUndefined();
+
+    const measurementFieldDisablesLegacyAge = deriveThreeAxisStatus(
+      metric,
+      {
+        ...series,
+        updated_at: new Date(NOW_MS - 100 * 60 * 60 * 1000).toISOString(),
+        last_measured_at: NOW_ISO,
+        freshness_state: undefined,
+        collection_state: undefined,
+      },
+      CONTROLS,
+      NOW_MS,
+    );
+    expect(measurementFieldDisablesLegacyAge.freshness).toBe("fresh");
+    expect(measurementFieldDisablesLegacyAge.collection).toBe("active");
+    expect(measurementFieldDisablesLegacyAge.lastMeasuredAt).toBe(NOW_ISO);
+    expect(measurementFieldDisablesLegacyAge.staleAgeMs).toBeUndefined();
   });
 
   it("5: selected window delta and attribution sums come from full-ledger server windows", async () => {

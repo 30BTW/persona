@@ -599,6 +599,7 @@ func migrationBetween(spec MetricSpec, from, to Observation) *DefinitionMigratio
 	changed := fromVersion != "" && toVersion != "" && fromVersion != toVersion
 	changed = changed || (fromDen != "" && toDen != "" && fromDen != toDen)
 	changed = changed || (fromPop != "" && toPop != "" && fromPop != toPop)
+	changed = changed || (from.MeasurementScope != "" && to.MeasurementScope != "" && from.MeasurementScope != to.MeasurementScope)
 	if spec.RatioScope != nil && to.Ratio != nil {
 		if spec.RatioScope.DenominatorID != "" && toDen != "" && toDen != spec.RatioScope.DenominatorID {
 			changed = true

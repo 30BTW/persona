@@ -116,6 +116,10 @@ func (s *okrStore) reconcileSeries(snapshot okrwire.CycleSnapshot, series okrwir
 	if len(recent) > okrRecentEntries {
 		recent = recent[len(recent)-okrRecentEntries:]
 	}
+	breakpoints := result.Breakpoints
+	if len(breakpoints) > okrRollupBreakpointLimit {
+		breakpoints = breakpoints[len(breakpoints)-okrRollupBreakpointLimit:]
+	}
 	lastMeasuredAt := okrLatestMeasuredAt(series, observations)
 	hasTimestamps, windows := okrWindowSummaries(result.Entries, lastMeasuredAt, now)
 	state := okrwire.SeriesState{
@@ -123,7 +127,7 @@ func (s *okrStore) reconcileSeries(snapshot okrwire.CycleSnapshot, series okrwir
 		Reconciliation: result.Reconciliation,
 		Noise:          result.Noise,
 		Migration:      result.Migration,
-		Breakpoints:    append([]okrwire.Breakpoint(nil), result.Breakpoints...),
+		Breakpoints:    append([]okrwire.Breakpoint(nil), breakpoints...),
 		RecentEntries:  append([]okrwire.AttributionEntry(nil), recent...),
 		LastMeasuredAt: lastMeasuredAt,
 		HasTimestamps:  hasTimestamps,
@@ -144,6 +148,35 @@ func (s *okrStore) reconcileAll(snapshot okrwire.CycleSnapshot, observations []o
 			return nil, err
 		}
 		states = append(states, state)
+	}
+	return states, nil
+}
+
+// reconcileAllRead recomputes current freshness and windows for a board or history response, but keeps the
+// persisted rollup timestamp. Older web clients still infer staleness from updated_at, so a read must not make a
+// stale collector look fresh. Only a rollup write advances that timestamp.
+func (s *okrStore) reconcileAllRead(ctx context.Context, direction, tenure, cycle string, snapshot okrwire.CycleSnapshot, observations []okrwire.Observation, changes []okrwire.Change, now time.Time) ([]okrwire.SeriesState, error) {
+	states, err := s.reconcileAll(snapshot, observations, changes, now)
+	if err != nil {
+		return nil, err
+	}
+	records, err := s.scanAll(ctx, okrRollupCollection, modapi.RecordScanSortAsc, okrRollupPrefix(direction, tenure, cycle), okrPrefixEnd(okrRollupPrefix(direction, tenure, cycle)))
+	if err != nil {
+		return nil, err
+	}
+	updatedAt := make(map[okrwire.SeriesID]time.Time, len(records))
+	for i := range records {
+		rollup, err := okrDecode[okrwire.SeriesState](&records[i])
+		if err != nil {
+			return nil, err
+		}
+		updatedAt[rollup.Series.ID] = rollup.UpdatedAt
+	}
+	for i := range states {
+		states[i].UpdatedAt = snapshot.UpdatedAt
+		if persisted := updatedAt[states[i].Series.ID]; !persisted.IsZero() {
+			states[i].UpdatedAt = persisted
+		}
 	}
 	return states, nil
 }
@@ -482,9 +515,9 @@ func (s *okrStore) board(ctx context.Context, query okrwire.DirectionQuery) (okr
 	if err != nil {
 		return okrwire.Board{}, err
 	}
-	// Recompute at read time so freshness and sliding windows use the current clock and the complete ledger,
-	// rather than the last write's UpdatedAt or a capped recent-entry list.
-	states, err := s.reconcileAll(snapshot, observations, changes, now)
+	// Recompute freshness and sliding windows at read time from the complete ledger, while retaining the last
+	// persisted rollup's UpdatedAt for legacy clients.
+	states, err := s.reconcileAllRead(ctx, direction, tenure, string(snapshot.Cycle.ID), snapshot, observations, changes, now)
 	if err != nil {
 		return okrwire.Board{}, err
 	}
@@ -564,7 +597,7 @@ func (s *okrStore) history(ctx context.Context, direction, tenure, cycleID, seri
 		if err != nil {
 			return okrwire.HistoryPage{}, err
 		}
-		states, err := s.reconcileAll(snapshot, observations, changes, now)
+		states, err := s.reconcileAllRead(ctx, direction, tenure, cycleID, snapshot, observations, changes, now)
 		if err != nil {
 			return okrwire.HistoryPage{}, err
 		}
@@ -623,7 +656,7 @@ func (s *okrStore) history(ctx context.Context, direction, tenure, cycleID, seri
 		if err != nil {
 			return okrwire.HistoryPage{}, err
 		}
-		states, err := s.reconcileAll(snapshot, observations, changes, now)
+		states, err := s.reconcileAllRead(ctx, direction, tenure, cycleID, snapshot, observations, changes, now)
 		if err != nil {
 			return okrwire.HistoryPage{}, err
 		}

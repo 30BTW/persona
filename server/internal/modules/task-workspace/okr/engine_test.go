@@ -3,6 +3,7 @@ package okr
 import (
 	"errors"
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -449,6 +450,58 @@ func TestEnvironmentFingerprintIsolation(t *testing.T) {
 	}
 }
 
+func TestBudgetConfirmationRequiresMinimumSamples(t *testing.T) {
+	spec := testSpec()
+	spec.Baseline = nil
+	spec.BudgetLimit = floatPtr(1000)
+	spec.NoisePolicy = NoisePolicy{MinSampleCount: 20, ConfirmationWindows: 1}
+	baseline := testObservation("baseline", 870, 100)
+	baseline.SampleCount = 120
+	current := testObservation("current", 1040, 101)
+	current.SampleCount = 5
+
+	result := reconcileOrFail(t, spec, testSeries(), []Observation{baseline, current}, nil)
+	if result.BudgetAnomaly != BudgetAnomalyPendingRetest {
+		t.Fatalf("under-sample over-budget reading = %q, want %q", result.BudgetAnomaly, BudgetAnomalyPendingRetest)
+	}
+
+	// With no interval windows, the sole reading is still the frozen baseline/current observation.
+	baselineOnly := testObservation("only", 1040, 100)
+	baselineOnly.SampleCount = 5
+	result = reconcileOrFail(t, spec, testSeries(), []Observation{baselineOnly}, nil)
+	if result.BudgetAnomaly != BudgetAnomalyPersistentExceeded {
+		t.Fatalf("baseline-only over-budget reading = %q, want %q", result.BudgetAnomaly, BudgetAnomalyPersistentExceeded)
+	}
+}
+
+func TestMeasurementScopeChangeIsDefinitionMigration(t *testing.T) {
+	baseline := testObservation("baseline", 100, 100)
+	baseline.MeasurementScope = "scope-a"
+	current := testObservation("current", 80, 101)
+	current.MeasurementScope = "scope-b"
+
+	result := reconcileOrFail(t, testSpec(), testSeries(), []Observation{baseline, current}, nil)
+	if result.Migration == nil {
+		t.Fatal("measurement scope change was not treated as a definition migration")
+	}
+	if len(result.Entries) != 0 {
+		t.Fatalf("entries across a scope migration = %d, want 0", len(result.Entries))
+	}
+	if result.MeasurementTrust != MeasurementDefinitionChanged {
+		t.Fatalf("measurement trust = %q, want definition changed", result.MeasurementTrust)
+	}
+
+	// Missing scope on an older observation remains comparable with a newly reported scope.
+	current.MeasurementScope = ""
+	result = reconcileOrFail(t, testSpec(), testSeries(), []Observation{baseline, current}, nil)
+	if result.Migration != nil {
+		t.Fatalf("one-sided legacy scope was treated as a migration: %+v", result.Migration)
+	}
+	if len(result.Entries) != 1 {
+		t.Fatalf("entries with one-sided legacy scope = %d, want 1", len(result.Entries))
+	}
+}
+
 func TestBudgetIsIndependentFromAttribution(t *testing.T) {
 	t.Run("unverified over-budget regression still exceeds budget", func(t *testing.T) {
 		spec := testSpec()
@@ -658,5 +711,14 @@ func TestDefinitionValidation(t *testing.T) {
 	invalidRatio.Ratio = &RatioSnapshot{Numerator: 1, Denominator: 0}
 	if err := invalidRatio.Validate(); err == nil {
 		t.Fatalf("zero ratio denominator passed validation")
+	}
+
+	series := testSeries()
+	if err := series.Validate(); err != nil {
+		t.Fatalf("valid series: %v", err)
+	}
+	series.StaleAfter = -time.Second
+	if err := series.Validate(); err == nil || !strings.Contains(err.Error(), "stale after") {
+		t.Fatalf("negative stale_after validation error = %v, want a clear stale-after rejection", err)
 	}
 }

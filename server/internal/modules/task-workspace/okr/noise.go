@@ -147,8 +147,10 @@ func evaluateBudgetAnomaly(
 			break
 		}
 	}
-	// The current value can be the frozen baseline observation before any interval exists.
-	if count == 0 {
+	// With no interval windows the current value can be the frozen baseline observation. Once windows exist, a
+	// zero count means the latest window failed the sample requirement or was not over budget; do not manufacture
+	// a confirmation for it.
+	if count == 0 && len(windows) == 0 {
 		count = 1
 	}
 	if count < required {

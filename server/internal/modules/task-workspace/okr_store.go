@@ -21,6 +21,7 @@ const (
 	okrRollupCollection      = "okr_rollups"
 	okrInitialTenure         = "current"
 	okrRecentEntries         = 8
+	okrRollupBreakpointLimit = 64
 	okrHistoryDefaultLimit   = 20
 	okrHistoryMaxLimit       = 100
 	okrObservationBodyLimit  = 512 << 10

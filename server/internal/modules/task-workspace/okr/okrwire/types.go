@@ -247,6 +247,9 @@ func (s MetricSeries) Validate() error {
 	if s.ExpectedCadence < 0 {
 		return fmt.Errorf("okr: series %q expected cadence must not be negative", s.ID)
 	}
+	if s.StaleAfter < 0 {
+		return fmt.Errorf("okr: series %q stale after must not be negative", s.ID)
+	}
 	return nil
 }
 
