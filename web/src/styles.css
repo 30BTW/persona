@@ -924,6 +924,8 @@ body {
    language and script. 32px is the desktop sidebar row (macOS medium 28 + the web's larger 13px text); fingers get 44
    (touch-hit / min-h-11). */
 :root { --sidebar-row: 32px; --sidebar-row-pad: 4px; --space-indent-unit: 4px; --sidebar-indent: calc(var(--space-indent-unit) * 3); --sidebar-branch-chevron: 9px; --sidebar-branch-gap: --spacing(1.5); }
+/* A greyed menu row that explains itself (ui/atoms.tsx MenuRow): the mark and the name fade, the words under it do not. */
+.menu-why:disabled > :not(.flex-1), .menu-why:disabled > .flex-1 > :first-child { opacity: .4; }
 @utility sidebar-guide { border-color: var(--tree-guide, var(--line)); }
 @utility sidebar-indent { padding-inline-start: var(--sidebar-indent); }
 /* Align branch-scoped footer links inside an expanded direction body with direction and task titles (24px + 20px + 8px = 52px). */

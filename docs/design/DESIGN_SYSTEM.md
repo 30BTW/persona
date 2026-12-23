@@ -613,6 +613,8 @@ on-demand model panel, not the everyday Assistant home (#6887).
   chevron; Full access at rest stays neutral, a pending change or failure uses `red`, Auto-review `mode-acts`; under a 300 px composer (a 320 px phone) only
   the symbol. A mode not reported yet is named by no value: the raised hand and "Permission mode", no tooltip (#5756). Its menu is the shared `Menu` (300 px) with each mode's symbol, name and check; descriptions are tooltips
   (`MenuItem.tip`), except a disabled row's reason and a row asking again, which stay under the name.
+- A menu row that cannot be chosen fades its mark and its name to 40 % (#39579). The line under the name, often the reason,
+  keeps the ordinary `ink-3` in every web menu, so it can be read and is never stronger than another row's.
 - Permission mode names on every client (#10363) come from `spec/fixtures/permission-modes/names.json`: Default
   permissions, Auto accept edits, Plan mode, Auto-review and Full access in en, zh-Hans and ja. Pickers, settings,
   planned tasks, answered-plan labels and confirmations use those names; approval-action phrases, launcher-default
