@@ -119,7 +119,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 					rows = nil
 				}
 				out = n.receipts.Observe(in, rows, out)
-				if events, noRef := larkgateport.PostToolDocWriteEvents(in.ToolName, toolInput, []byte(in.ToolResponse), sid); n.peer != nil {
+				if events, noRef := larkgateport.PostToolLarkWriteEvents(in.ToolName, toolInput, []byte(in.ToolResponse), sid); n.peer != nil {
 					if len(events) > 0 {
 						gp := n.gates()
 						for _, sent := range events {
