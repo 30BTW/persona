@@ -435,16 +435,20 @@ func (d *DB) requireAuthorityLease(ctx context.Context, tx pgx.Tx) error {
 // after a lost response returns the already-frozen successor epoch. Freeze does not advance the data generation: an
 // abort can return to LEGACY without making older binaries incompatible.
 func (d *DB) FreezeHealthAuthority(ctx context.Context, expectedEpoch int64) (HealthAuthority, error) {
-	return d.freezeHealthAuthority(ctx, expectedEpoch, nil)
+	out, _, err := d.freezeHealthAuthority(ctx, expectedEpoch, nil)
+	return out, err
 }
 
 // FreezeHealthMigration freezes and pins the exact target in the same transaction. The RecordStore/JSON write fence
-// can therefore reject lazy target restarts before the migration run row is inserted.
-func (d *DB) FreezeHealthMigration(ctx context.Context, expectedEpoch int64, target HealthMigrationTarget) (HealthAuthority, error) {
+// can therefore reject lazy target restarts before the migration run row is inserted. created reports whether this
+// call performed the LEGACY -> FROZEN transition; a repeated observation of a concurrent freeze returns false.
+func (d *DB) FreezeHealthMigration(ctx context.Context, expectedEpoch int64, target HealthMigrationTarget) (
+	HealthAuthority, bool, error) {
 	return d.freezeHealthAuthority(ctx, expectedEpoch, &target)
 }
 
-func (d *DB) freezeHealthAuthority(ctx context.Context, expectedEpoch int64, target *HealthMigrationTarget) (out HealthAuthority, err error) {
+func (d *DB) freezeHealthAuthority(ctx context.Context, expectedEpoch int64, target *HealthMigrationTarget) (
+	out HealthAuthority, created bool, err error) {
 	d.CloseHealthAdmission()
 	defer func() {
 		if err == nil {
@@ -495,9 +499,10 @@ func (d *DB) freezeHealthAuthority(ctx context.Context, expectedEpoch int64, tar
 			}
 		}
 		out.Epoch, out.State = epoch+1, HealthAuthorityFrozen
+		created = true
 		return nil
 	})
-	return out, err
+	return out, created, err
 }
 
 // AbortHealthAuthority returns an unclaimed FROZEN database to LEGACY. It is forbidden after CLAIMED. The epoch
@@ -520,6 +525,61 @@ func (d *DB) AbortHealthAuthority(ctx context.Context, expectedEpoch int64) (Hea
 			return ErrHealthAuthorityConflict
 		}
 		return tx.QueryRow(ctx, `SELECT state, epoch FROM health_authority WHERE singleton = 1`).Scan(&out.State, &out.Epoch)
+	})
+	if err == nil {
+		d.healthAuthority.mu.Lock()
+		d.healthAuthority.gate = &healthAdmissionGate{}
+		d.healthAuthority.mu.Unlock()
+	}
+	return out, err
+}
+
+// AbortHealthMigrationBegin rolls back a failed pre-Begin attempt. createdFreeze proves this call performed the
+// LEGACY -> FROZEN transition; once a run has checkpointed its migration id, only that run may abort the freeze.
+// The authority row lock makes the ownership check and transition atomic against a concurrent Begin.
+func (d *DB) AbortHealthMigrationBegin(ctx context.Context, expectedEpoch int64, migrationID string,
+	createdFreeze bool) (HealthAuthority, error) {
+	var out HealthAuthority
+	err := pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if err := d.requireAuthorityLease(ctx, tx); err != nil {
+			return err
+		}
+		var state, checkpointMigrationID string
+		var epoch int64
+		if err := tx.QueryRow(ctx, `SELECT state, epoch, coalesce(migration_checkpoint->>'migration_id', '')
+			FROM health_authority WHERE singleton = 1 FOR UPDATE`).
+			Scan(&state, &epoch, &checkpointMigrationID); err != nil {
+			return err
+		}
+		if state != HealthAuthorityFrozen || epoch != expectedEpoch {
+			return ErrHealthAuthorityConflict
+		}
+		ownsRun := checkpointMigrationID == migrationID
+		if checkpointMigrationID != "" && !ownsRun {
+			return fmt.Errorf("%w: another migration owns this freeze", ErrHealthMigrationConflict)
+		}
+		if checkpointMigrationID == "" && !createdFreeze {
+			return fmt.Errorf("%w: this attempt did not create the freeze", ErrHealthMigrationConflict)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE health_authority SET state = 'LEGACY', epoch = epoch + 1,
+			target_extension='', target_storage_key='', target_space_id='', installation_generation=0,
+			claim_evidence='{}'::jsonb, migration_checkpoint='{}'::jsonb,
+			failure_stage = '', error_class = '', updated_at = now()
+			WHERE singleton = 1 AND state = 'FROZEN' AND epoch = $1`, expectedEpoch); err != nil {
+			return err
+		}
+		if ownsRun {
+			tag, err := tx.Exec(ctx, `UPDATE health_migration_runs SET phase = 'ABORTED', updated_at = now()
+				WHERE migration_id = $1 AND epoch = $2 AND phase = 'FROZEN'`, migrationID, expectedEpoch)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return ErrHealthMigrationConflict
+			}
+		}
+		return tx.QueryRow(ctx, `SELECT state, epoch FROM health_authority WHERE singleton = 1`).
+			Scan(&out.State, &out.Epoch)
 	})
 	if err == nil {
 		d.healthAuthority.mu.Lock()

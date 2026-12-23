@@ -118,7 +118,7 @@ type HealthMigrationRun struct {
 }
 
 const healthMigrationRunColumns = `migration_id, manager_id, epoch, phase,
-	target_extension, target_storage_key, target_space_id, plugin_id, public_id, installation_id,
+	target_extension, target_storage_key, coalesce(target_space_id, ''), plugin_id, public_id, installation_id,
 	installed_at, installation_updated_at, installation_generation, package_version, package_digest,
 	grant_digest, runtime_pinned, approved_collections, confirmation_digest, preflight_digest,
 	backup_id, backup_digest, source_watermarks, snapshot, snapshot_digest, conversion, conversion_digest,
@@ -409,7 +409,7 @@ func lockHealthMigrationRunTx(ctx context.Context, d *DB, tx pgx.Tx, migrationID
 	// Read the immutable target without locking so the first lock can be plugins, matching ordinary RecordStore
 	// commits. The run row is locked only after authority and rechecked below.
 	var target HealthMigrationTarget
-	if err := tx.QueryRow(ctx, `SELECT plugin_id, target_space_id, installation_id, installed_at, installation_updated_at,
+	if err := tx.QueryRow(ctx, `SELECT plugin_id, coalesce(target_space_id, ''), installation_id, installed_at, installation_updated_at,
 		installation_generation, runtime_pinned FROM health_migration_runs WHERE migration_id=$1`,
 		migrationID).Scan(&target.PluginID, &target.SpaceID, &target.InstallationID, &target.InstalledAt,
 		&target.UpdatedAt, &target.InstallationGeneration, &target.Runtime); err != nil {
@@ -449,6 +449,17 @@ func lockHealthMigrationRunTx(ctx context.Context, d *DB, tx pgx.Tx, migrationID
 		return nil, nil, err
 	}
 	return run, heads, nil
+}
+
+// detachFinishedHealthMigrationRunsTx preserves redacted terminal history when its owner explicitly purges the
+// space. Active runs are deliberately left bound: the existing RESTRICT foreign key then rejects the space delete.
+func detachFinishedHealthMigrationRunsTx(ctx context.Context, tx pgx.Tx, spaceIDs []string) error {
+	if len(spaceIDs) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE health_migration_runs SET target_space_id = NULL, updated_at = now()
+		WHERE target_space_id = ANY($1::text[]) AND phase IN ('CLAIMED', 'ABORTED')`, spaceIDs)
+	return err
 }
 
 // BeginHealthMigration pins the exact target and stores the owner/preflight binding. The target must be pristine: no

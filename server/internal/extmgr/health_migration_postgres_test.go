@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,12 +40,28 @@ func (i e2eInspector) InspectHealthMigrationTarget(context.Context) (healthhost.
 }
 
 type e2eDrain struct {
+	mu                        sync.Mutex
 	drained, resumed, started int
 }
 
-func (d *e2eDrain) DrainLegacyHealth(context.Context) error  { d.drained++; return nil }
-func (d *e2eDrain) ResumeLegacyHealth(context.Context) error { d.resumed++; return nil }
-func (d *e2eDrain) StartClaimedHealth(context.Context) error { d.started++; return nil }
+func (d *e2eDrain) DrainLegacyHealth(context.Context) error {
+	d.mu.Lock()
+	d.drained++
+	d.mu.Unlock()
+	return nil
+}
+func (d *e2eDrain) ResumeLegacyHealth(context.Context) error {
+	d.mu.Lock()
+	d.resumed++
+	d.mu.Unlock()
+	return nil
+}
+func (d *e2eDrain) StartClaimedHealth(context.Context) error {
+	d.mu.Lock()
+	d.started++
+	d.mu.Unlock()
+	return nil
+}
 
 type e2eConverter struct {
 	process *OfflineMigrationProcess
@@ -117,9 +134,8 @@ func newE2EFixture(t *testing.T) *e2eFixture {
 		t.Fatal(err)
 	}
 	insertE2ELegacyRows(t, database)
-	binary, dir := buildE2EHealthBinary(t)
 	f := &e2eFixture{t: t, ctx: ctx, database: database, target: target, grants: grants,
-		drain: &e2eDrain{}, binary: binary, dir: dir}
+		drain: &e2eDrain{}}
 	t.Cleanup(resetHealthMigrationE2EBestEffort(database))
 	return f
 }
@@ -213,6 +229,7 @@ func insertE2ELegacyRows(t *testing.T, database *db.DB) {
 		if _, err := tx.Exec(ctx, `DELETE FROM settings WHERE key='health.intake' OR key='health.items'
 			OR key='health.intake.water_reminder' OR key='health.intake.water_import' OR key='health.archive'
 			OR key='health.training_chat' OR key='health.main_chat'
+			OR key IN ('assistant.tasks', 'assistant.runs')
 			OR left(key,length('health.workout.receipt.'))='health.workout.receipt.'`); err != nil {
 			return err
 		}
@@ -303,6 +320,9 @@ func (f *e2eFixture) service(converter healthhost.MigrationConverter, limit int)
 
 func (f *e2eFixture) startConverter() *OfflineMigrationProcess {
 	f.t.Helper()
+	if f.binary == "" {
+		f.binary, f.dir = buildE2EHealthBinary(f.t)
+	}
 	manager := &Manager{}
 	process, err := manager.StartOfflineMigrationConverter(f.ctx, f.target, f.binary, f.dir)
 	if err != nil {
@@ -334,6 +354,152 @@ func e2eConfirmation(report healthhost.MigrationPreflightReport) healthhost.Migr
 		InstallationGeneration: report.Target.InstallationGeneration, PackageDigest: report.Target.PackageDigest,
 		GrantsDigest: report.GrantsDigest, FormatVersion: healthhost.MigrationFormatVersion,
 		PreflightDigest: report.Digest,
+	}
+}
+
+func TestHealthMigrationConcurrentDistinctBeginPreservesWinner(t *testing.T) {
+	f := newE2EFixture(t)
+	service := f.service(nil, 0)
+	report := f.preflight(service)
+	confirmation := e2eConfirmation(report)
+	type beginResult struct {
+		id  string
+		run *db.HealthMigrationRun
+		err error
+	}
+	start := make(chan struct{})
+	results := make(chan beginResult, 2)
+	for range 2 {
+		migrationID, err := healthhost.NewMigrationID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			<-start
+			run, err := service.FreezeAndBegin(f.ctx, report, confirmation, migrationID)
+			results <- beginResult{id: migrationID, run: run, err: err}
+		}()
+	}
+	close(start)
+
+	var winnerID, loserID string
+	successes := 0
+	for range 2 {
+		result := <-results
+		if result.err == nil {
+			successes++
+			winnerID = result.id
+			if result.run == nil || result.run.MigrationID != winnerID {
+				t.Fatalf("winner run = %+v", result.run)
+			}
+			continue
+		}
+		loserID = result.id
+		if !errors.Is(result.err, db.ErrHealthAuthorityConflict) {
+			t.Fatalf("loser begin error = %v, want authority conflict", result.err)
+		}
+	}
+	if successes != 1 || winnerID == "" || loserID == "" {
+		t.Fatalf("successful begins=%d winner=%q loser=%q", successes, winnerID, loserID)
+	}
+	authority, err := f.database.HealthAuthoritySnapshot(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if authority.State != db.HealthAuthorityFrozen || authority.Epoch != 2 ||
+		authority.Migration.MigrationID != winnerID || authority.Target.SpaceID != e2eSpaceID {
+		t.Fatalf("winner authority changed after loser: %+v", authority)
+	}
+	run, err := f.database.HealthMigrationRun(f.ctx, winnerID)
+	if err != nil || run.Phase != db.HealthMigrationImporting || run.SnapshotDigest == [32]byte{} {
+		t.Fatalf("winner run after loser = %+v, %v", run, err)
+	}
+	if _, err := f.database.HealthMigrationRun(f.ctx, loserID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("loser run exists or unexpected error: %v", err)
+	}
+	if f.drain.resumed != 0 {
+		t.Fatalf("loser resumed legacy %d times, want 0", f.drain.resumed)
+	}
+	if _, err := f.database.AbortHealthMigrationBegin(f.ctx, authority.Epoch, loserID, true); !errors.Is(err, db.ErrHealthMigrationConflict) {
+		t.Fatalf("forced loser abort error = %v, want conflict", err)
+	}
+	unchanged, err := f.database.HealthAuthoritySnapshot(f.ctx)
+	if err != nil || unchanged.State != db.HealthAuthorityFrozen || unchanged.Epoch != authority.Epoch ||
+		unchanged.Migration.MigrationID != winnerID {
+		t.Fatalf("forced loser abort changed authority: %+v, %v", unchanged, err)
+	}
+	if _, err := f.database.AbortHealthMigration(f.ctx, winnerID, authority.Epoch); err != nil {
+		t.Fatalf("cleanup winner abort: %v", err)
+	}
+}
+
+func TestHealthMigrationRealPluginTaskOnlyWorkout(t *testing.T) {
+	f := newE2EFixture(t)
+	const workoutID = "bbbbbbbb-bbbb-5bbb-8bbb-bbbbbbbbbbbb"
+	report := `{"id":"` + workoutID + `","activity":"Running","duration":321}`
+	tasks, _ := json.Marshal([]map[string]any{{
+		"id": "workout-" + workoutID, "workout_id": workoutID, "space": "health",
+		"created_at": "2026-12-23T12:00:00Z",
+		"prompt":     "Workout measurements:\n" + report,
+	}})
+	runs, _ := json.Marshal([]map[string]any{{
+		"id": "run-task-only", "ref_id": "workout-" + workoutID,
+		"at": "2026-12-23T12:01:00Z", "summary": "run evidence only",
+	}})
+	if err := f.database.Transaction(f.ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(f.ctx, `INSERT INTO settings(key,value) VALUES('assistant.tasks',$1::jsonb)`, tasks); err != nil {
+			return err
+		}
+		_, err := tx.Exec(f.ctx, `INSERT INTO settings(key,value) VALUES('assistant.runs',$1::jsonb)`, runs)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	process := f.startConverter()
+	service := f.service(&e2eConverter{process: process}, 0)
+	preflight := f.preflight(service)
+	migrationID, _ := healthhost.NewMigrationID()
+	if _, err := service.FreezeAndBegin(f.ctx, preflight, e2eConfirmation(preflight), migrationID); err != nil {
+		t.Fatalf("freeze/begin: %v", err)
+	}
+	if err := service.Import(f.ctx, migrationID); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	verified, err := service.Verify(f.ctx, migrationID)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	for _, domain := range verified.Domains {
+		if !domain.Match {
+			t.Fatalf("domain %s did not match: %+v", domain.Domain, domain)
+		}
+	}
+	var raw []byte
+	if err := f.database.Transaction(f.ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(f.ctx, `SELECT value_bytes FROM extension_records
+			WHERE space_id=$1 AND collection='devices_workouts' AND record_key=$2`,
+			e2eSpaceID, "workout:"+workoutID).Scan(&raw)
+	}); err != nil {
+		t.Fatalf("read task-only workout record: %v", err)
+	}
+	var record struct {
+		TaskID         string          `json:"task_id"`
+		AcceptedAt     time.Time       `json:"accepted_at"`
+		TaskEvidence   bool            `json:"task_evidence"`
+		LegacyAccepted bool            `json:"legacy_accepted"`
+		LegacyReport   json.RawMessage `json:"legacy_report"`
+	}
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.TaskID != "workout-"+workoutID || !record.TaskEvidence || record.LegacyAccepted ||
+		!record.AcceptedAt.Equal(time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)) {
+		t.Fatalf("task-only record evidence = %+v", record)
+	}
+	var reportValue map[string]any
+	if err := json.Unmarshal(record.LegacyReport, &reportValue); err != nil || reportValue["activity"] != "Running" {
+		t.Fatalf("task-only record report = %s, %v", record.LegacyReport, err)
 	}
 }
 

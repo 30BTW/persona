@@ -314,21 +314,30 @@ func (s *MigrationService) FreezeAndBegin(ctx context.Context, report MigrationP
 		_ = s.cfg.drain.ResumeLegacyHealth(context.WithoutCancel(ctx))
 		return nil, fmt.Errorf("health drain did not quiesce: %w", err)
 	}
-	frozen, err := s.cfg.store.FreezeHealthMigration(ctx, report.Epoch, report.Target)
+	frozen, freezeCreated, err := s.cfg.store.FreezeHealthMigration(ctx, report.Epoch, report.Target)
 	if err != nil {
 		_ = s.cfg.drain.ResumeLegacyHealth(context.WithoutCancel(ctx))
 		return nil, err
 	}
 	frozenEpoch := frozen.Epoch
+	rollbackBegin := func() {
+		// The authority row decides ownership: a non-creator cannot roll back an unbound concurrent freeze, and no
+		// attempt can abort once a different migration has checkpointed its run. Resume only after LEGACY is restored.
+		if _, err := s.cfg.store.AbortHealthMigrationBegin(context.WithoutCancel(ctx), frozenEpoch,
+			migrationID, freezeCreated); err != nil {
+			return
+		}
+		_ = s.cfg.drain.ResumeLegacyHealth(context.WithoutCancel(ctx))
+	}
 	source, err := s.cfg.store.SnapshotHealthLegacySource(ctx, frozenEpoch)
 	if err != nil {
+		rollbackBegin()
 		return nil, err
 	}
 	if hex.EncodeToString(source.Digest[:]) != report.SourceDigest {
 		// No target writes exist yet. Restore LEGACY and require a new owner-confirmed preflight rather than silently
 		// migrating a source snapshot different from the one confirmed.
-		_, _ = s.cfg.store.AbortHealthAuthority(context.WithoutCancel(ctx), frozenEpoch)
-		_ = s.cfg.drain.ResumeLegacyHealth(context.WithoutCancel(ctx))
+		rollbackBegin()
 		return nil, fmt.Errorf("%w: source changed between confirmation and freeze", ErrMigrationConfirmation)
 	}
 	run, err := s.cfg.store.BeginHealthMigration(ctx, db.HealthMigrationBegin{
@@ -338,8 +347,7 @@ func (s *MigrationService) FreezeAndBegin(ctx context.Context, report MigrationP
 		BackupID: report.Backup.ID, BackupDigest: report.Backup.Digest,
 	})
 	if err != nil {
-		_, _ = s.cfg.store.AbortHealthAuthority(context.WithoutCancel(ctx), frozenEpoch)
-		_ = s.cfg.drain.ResumeLegacyHealth(context.WithoutCancel(ctx))
+		rollbackBegin()
 		return nil, err
 	}
 	if err := s.cfg.store.SaveHealthMigrationSnapshot(ctx, migrationID, frozenEpoch,

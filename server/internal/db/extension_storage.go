@@ -610,6 +610,9 @@ func (d *DB) PurgeRetainedSpace(ctx context.Context, scope extension.StorageScop
 		if err = clearExtensionRecordsTx(ctx, tx, spaceID); err != nil {
 			return false, err
 		}
+		if err = detachFinishedHealthMigrationRunsTx(ctx, tx, []string{spaceID}); err != nil {
+			return false, err
+		}
 		if _, err = tx.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE id=$1`, spaceID); err != nil {
 			return false, err
 		}
@@ -733,6 +736,9 @@ func (d *DB) PurgeExtensionRetention(ctx context.Context, id string, install []e
 		return false, err
 	}
 	if err := clearExtensionRecordSpacesTx(ctx, tx, spaceIDs); err != nil {
+		return false, err
+	}
+	if err := detachFinishedHealthMigrationRunsTx(ctx, tx, spaceIDs); err != nil {
 		return false, err
 	}
 	removed, err := tx.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE retained AND extension_key=$1`, id)
@@ -883,6 +889,9 @@ func (d *DB) uninstallExtension(ctx context.Context, row extension.Record, keepD
 			return err
 		}
 		if err := clearExtensionRecordSpacesTx(ctx, tx, spaceIDs); err != nil {
+			return err
+		}
+		if err := detachFinishedHealthMigrationRunsTx(ctx, tx, spaceIDs); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE plugin=$1 OR retained AND extension_key=$2`, row.StorageKey(), row.ID); err != nil {

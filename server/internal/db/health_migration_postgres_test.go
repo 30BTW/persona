@@ -301,6 +301,114 @@ func TestHealthMigrationAbortProofAndAtomicLegacyRestore(t *testing.T) {
 	_ = source
 }
 
+func TestAbortHealthMigrationBeginOwnsOnlyItsFreeze(t *testing.T) {
+	f := newHealthMigrationFixture(t)
+	frozen, created, err := f.db.FreezeHealthMigration(f.ctx, 1, f.target)
+	if err != nil || !created || frozen.Epoch != 2 {
+		t.Fatalf("creator freeze = %+v created=%v err=%v", frozen, created, err)
+	}
+	repeated, created, err := f.db.FreezeHealthMigration(f.ctx, 1, f.target)
+	if err != nil || created || repeated.Epoch != 2 {
+		t.Fatalf("concurrent freeze = %+v created=%v err=%v", repeated, created, err)
+	}
+	if _, err := f.db.AbortHealthMigrationBegin(f.ctx, 2, "health-migration-loser", false); !errors.Is(err, ErrHealthMigrationConflict) {
+		t.Fatalf("non-creator abort error = %v", err)
+	}
+	authority, err := f.db.HealthAuthoritySnapshot(f.ctx)
+	if err != nil || authority.State != HealthAuthorityFrozen || authority.Epoch != 2 {
+		t.Fatalf("winner freeze after loser abort = %+v, %v", authority, err)
+	}
+	if _, err := f.db.AbortHealthMigrationBegin(f.ctx, 2, "health-migration-creator", true); err != nil {
+		t.Fatalf("creator abort: %v", err)
+	}
+	authority, err = f.db.HealthAuthoritySnapshot(f.ctx)
+	if err != nil || authority.State != HealthAuthorityLegacy || authority.Epoch != 3 {
+		t.Fatalf("authority after creator abort = %+v, %v", authority, err)
+	}
+}
+
+func TestAbortHealthMigrationBeginCannotAbortCheckpointedWinner(t *testing.T) {
+	f := newHealthMigrationFixture(t)
+	f.freeze(t)
+	const winnerID = "health-migration-winner-0001"
+	f.begin(t, winnerID)
+	if _, err := f.db.AbortHealthMigrationBegin(f.ctx, f.epoch, "health-migration-loser-0001", true); !errors.Is(err, ErrHealthMigrationConflict) {
+		t.Fatalf("loser abort after winner checkpoint error = %v", err)
+	}
+	authority, err := f.db.HealthAuthoritySnapshot(f.ctx)
+	if err != nil || authority.State != HealthAuthorityFrozen || authority.Epoch != f.epoch ||
+		authority.Migration.MigrationID != winnerID {
+		t.Fatalf("winner authority changed = %+v, %v", authority, err)
+	}
+	run, err := f.db.HealthMigrationRun(f.ctx, winnerID)
+	if err != nil || run.Phase != HealthMigrationFrozen {
+		t.Fatalf("winner run = %+v, %v", run, err)
+	}
+	if _, err := f.db.AbortHealthMigration(f.ctx, winnerID, f.epoch); err != nil {
+		t.Fatalf("cleanup abort: %v", err)
+	}
+}
+
+func TestHealthMigrationAbortedHistoryAllowsRetainedSpacePurge(t *testing.T) {
+	f := newHealthMigrationFixture(t)
+	f.freeze(t)
+	const migrationID = "health-migration-purge-0001"
+	f.begin(t, migrationID)
+	if _, err := f.db.AbortHealthMigration(f.ctx, migrationID, f.epoch); err != nil {
+		t.Fatalf("abort migration: %v", err)
+	}
+	row := extension.Record{ID: "health", Version: "0.1.0", InstalledAt: f.target.InstalledAt,
+		Source: extension.SourceInstalled}
+	if err := f.db.DeleteExtensionRecordRetainingData(f.ctx, row, true); err != nil {
+		t.Fatalf("uninstall with retained data: %v", err)
+	}
+	scope := extension.StorageScope{PublicID: "health", Owner: true, InstalledAt: f.target.InstalledAt}
+	removed, err := f.db.PurgeRetainedSpace(f.ctx, scope, testHealthMigrationSpace, func(string) error { return nil })
+	if err != nil || !removed {
+		t.Fatalf("explicit purge after aborted migration: removed=%v err=%v", removed, err)
+	}
+	var spaceRows int
+	if err := f.db.pool.QueryRow(f.ctx, `SELECT count(*) FROM extension_storage_spaces WHERE id=$1`,
+		testHealthMigrationSpace).Scan(&spaceRows); err != nil || spaceRows != 0 {
+		t.Fatalf("space rows=%d err=%v, want 0", spaceRows, err)
+	}
+	history, err := f.db.HealthMigrationRun(f.ctx, migrationID)
+	if err != nil || history.Phase != HealthMigrationAborted || history.Target.SpaceID != "" {
+		t.Fatalf("redacted history = %+v, %v", history, err)
+	}
+	var rawSpaceID *string
+	if err := f.db.pool.QueryRow(f.ctx, `SELECT target_space_id FROM health_migration_runs WHERE migration_id=$1`,
+		migrationID).Scan(&rawSpaceID); err != nil || rawSpaceID != nil {
+		t.Fatalf("raw target_space_id=%v err=%v, want NULL", rawSpaceID, err)
+	}
+}
+
+func TestHealthMigrationActiveRunBlocksRetainedSpacePurge(t *testing.T) {
+	f := newHealthMigrationFixture(t)
+	f.freeze(t)
+	const migrationID = "health-migration-active-purge-0001"
+	f.begin(t, migrationID)
+	row := extension.Record{ID: "health", Version: "0.1.0", InstalledAt: f.target.InstalledAt,
+		Source: extension.SourceInstalled}
+	if err := f.db.DeleteExtensionRecordRetainingData(f.ctx, row, true); err != nil {
+		t.Fatalf("uninstall with retained data: %v", err)
+	}
+	scope := extension.StorageScope{PublicID: "health", Owner: true, InstalledAt: f.target.InstalledAt}
+	if removed, err := f.db.PurgeRetainedSpace(f.ctx, scope, testHealthMigrationSpace, func(string) error { return nil }); err == nil {
+		t.Fatalf("active migration purge succeeded (removed=%v)", removed)
+	}
+	var spaceRows, runRows int
+	if err := f.db.pool.QueryRow(f.ctx, `SELECT
+		(SELECT count(*) FROM extension_storage_spaces WHERE id=$1),
+		(SELECT count(*) FROM health_migration_runs WHERE migration_id=$2 AND target_space_id=$1 AND phase='FROZEN')`,
+		testHealthMigrationSpace, migrationID).Scan(&spaceRows, &runRows); err != nil {
+		t.Fatal(err)
+	}
+	if spaceRows != 1 || runRows != 1 {
+		t.Fatalf("active purge changed ownership: spaces=%d runs=%d", spaceRows, runRows)
+	}
+}
+
 func TestHealthMigrationRejectsChangedInstallationAndStaleEpoch(t *testing.T) {
 	f := newHealthMigrationFixture(t)
 	f.freeze(t)
@@ -419,5 +527,207 @@ func TestHealthMigrationSnapshotKeysetAcrossAllTables(t *testing.T) {
 	}
 	if fmt.Sprint(read.Manifest.Watermarks) == "" {
 		t.Fatal("missing watermarks")
+	}
+}
+
+func setHealthMigrationSetting(t *testing.T, f *healthMigrationFixture, key, value string) {
+	t.Helper()
+	if _, err := f.db.pool.Exec(f.ctx, `INSERT INTO settings(key,value) VALUES($1,$2::jsonb)
+		ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, key, value); err != nil {
+		t.Fatalf("set %s: %v", key, err)
+	}
+}
+
+func TestHealthMigrationWorkoutTaskAndRunEvidence(t *testing.T) {
+	f := newHealthMigrationFixture(t)
+	const (
+		workoutA = "aaaaaaaa-aaaa-5aaa-8aaa-aaaaaaaaaaaa"
+		workoutB = "bbbbbbbb-bbbb-5bbb-8bbb-bbbbbbbbbbbb"
+		taskA    = "task-a-health"
+		taskB    = "workout-" + workoutB
+	)
+	reportA := `{"id":"` + workoutA + `","activity":"Running","duration":123}`
+	reportB := `{"id":"` + workoutB + `","activity":"Strength training","duration":456}`
+	tasks := []map[string]any{
+		{"id": taskA, "workout_id": "AAAAAAAA-AAAA-5AAA-8AAA-AAAAAAAAAAAA", "created_at": "2026-12-23T10:11:12Z",
+			"prompt": "the prompt has no measurement JSON", "space": "health"},
+		{"id": taskB, "created_at": "2026-12-23T11:12:13Z",
+			"prompt": "Workout measurements:\n" + reportB, "space": "health"},
+		{"id": "unrelated-health-task", "space": "health", "prompt": "daily briefing"},
+	}
+	runs := []map[string]any{
+		{"id": "run-a", "ref_id": taskA, "summary": "not the workout report", "at": "2026-12-23T10:12:00Z"},
+		{"id": "run-b", "ref_id": taskB, "summary": "another run summary", "at": "2026-12-23T11:13:00Z"},
+		{"id": "run-unrelated", "ref_id": "unrelated-health-task", "summary": "exclude me"},
+	}
+	taskJSON, _ := json.Marshal(tasks)
+	runJSON, _ := json.Marshal(runs)
+	setHealthMigrationSetting(t, f, "assistant.tasks", string(taskJSON))
+	setHealthMigrationSetting(t, f, "assistant.runs", string(runJSON))
+	setHealthMigrationSetting(t, f, "health.workout.receipt."+workoutA, `true`)
+	if _, err := f.db.pool.Exec(f.ctx, `INSERT INTO health_strength_workouts(id,start_at,end_at,report,created_at)
+		VALUES($1::uuid,'2026-12-23T10:00:00Z','2026-12-23T11:00:00Z',$2::jsonb,'2026-12-23T10:00:00Z')`,
+		workoutA, reportA); err != nil {
+		t.Fatalf("insert strength report: %v", err)
+	}
+
+	first, err := f.db.PreflightHealthLegacyManifest(f.ctx, 1)
+	if err != nil {
+		t.Fatalf("first preflight: %v", err)
+	}
+	tasks[0], tasks[1] = tasks[1], tasks[0]
+	runs[0], runs[1] = runs[1], runs[0]
+	taskJSON, _ = json.Marshal(tasks)
+	runJSON, _ = json.Marshal(runs)
+	setHealthMigrationSetting(t, f, "assistant.tasks", string(taskJSON))
+	setHealthMigrationSetting(t, f, "assistant.runs", string(runJSON))
+	second, err := f.db.PreflightHealthLegacyManifest(f.ctx, 1)
+	if err != nil {
+		t.Fatalf("reordered preflight: %v", err)
+	}
+	if first.Digest != second.Digest {
+		t.Fatal("assistant evidence order changed the source digest")
+	}
+
+	f.freeze(t)
+	snapshot, err := f.db.SnapshotHealthLegacySource(f.ctx, f.epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Digest != second.Digest {
+		t.Fatal("frozen source digest differs from preflight with unchanged evidence")
+	}
+	read, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, snapshot.Digest, "health")
+	if err != nil {
+		t.Fatalf("read domains: %v", err)
+	}
+	var devices struct {
+		Workouts []struct {
+			WorkoutID  string          `json:"workout_id"`
+			Accepted   *bool           `json:"accepted"`
+			TaskID     string          `json:"task_id"`
+			TaskExists bool            `json:"task_exists"`
+			AcceptedAt *string         `json:"accepted_at"`
+			Report     json.RawMessage `json:"report"`
+		} `json:"workouts"`
+		HostPointers struct {
+			Tasks json.RawMessage `json:"tasks"`
+			Runs  json.RawMessage `json:"runs"`
+		} `json:"host_pointers"`
+	}
+	if err := json.Unmarshal(read.Domains["devices"], &devices); err != nil {
+		t.Fatal(err)
+	}
+	if len(devices.Workouts) != 2 {
+		t.Fatalf("workouts = %d, want receipted plus task-only: %s", len(devices.Workouts), read.Domains["devices"])
+	}
+	byID := map[string]int{}
+	for i, workout := range devices.Workouts {
+		byID[workout.WorkoutID] = i
+	}
+	a := devices.Workouts[byID[workoutA]]
+	if a.Accepted == nil || !*a.Accepted || a.TaskID != taskA || !a.TaskExists ||
+		a.AcceptedAt == nil || *a.AcceptedAt != "2026-12-23T10:11:12Z" {
+		t.Fatalf("receipted workout evidence = %+v", a)
+	}
+	var reportAValue map[string]any
+	if err := json.Unmarshal(a.Report, &reportAValue); err != nil || reportAValue["activity"] != "Running" {
+		t.Fatalf("receipted workout report = %s, %v", a.Report, err)
+	}
+	b := devices.Workouts[byID[workoutB]]
+	if b.Accepted != nil || b.TaskID != taskB || !b.TaskExists || b.AcceptedAt == nil ||
+		*b.AcceptedAt != "2026-12-23T11:12:13Z" {
+		t.Fatalf("task-only workout evidence = %+v", b)
+	}
+	var reportBValue map[string]any
+	if err := json.Unmarshal(b.Report, &reportBValue); err != nil || reportBValue["activity"] != "Strength training" {
+		t.Fatalf("task-only workout report = %s, %v", b.Report, err)
+	}
+	if _, ok := reportBValue["summary"]; ok {
+		t.Fatalf("run summary was used as workout report: %s", b.Report)
+	}
+	if len(devices.HostPointers.Tasks) == 0 || len(devices.HostPointers.Runs) == 0 {
+		t.Fatalf("missing scoped host pointers: %+v", devices.HostPointers)
+	}
+	for key, raw := range map[string]json.RawMessage{
+		"assistant.tasks": devices.HostPointers.Tasks,
+		"assistant.runs":  devices.HostPointers.Runs,
+	} {
+		sum := sha256.Sum256(raw)
+		if got := snapshot.Manifest.HostPointers[key]; got != fmt.Sprintf("%x", sum) {
+			t.Fatalf("%s manifest hash %s does not match converter input", key, got)
+		}
+	}
+	var hostTasks, hostRuns []json.RawMessage
+	if err := json.Unmarshal(devices.HostPointers.Tasks, &hostTasks); err != nil || len(hostTasks) != 2 {
+		t.Fatalf("scoped tasks = %s, %v", devices.HostPointers.Tasks, err)
+	}
+	if err := json.Unmarshal(devices.HostPointers.Runs, &hostRuns); err != nil || len(hostRuns) != 2 {
+		t.Fatalf("scoped runs = %s, %v", devices.HostPointers.Runs, err)
+	}
+
+	setHealthMigrationSetting(t, f, "assistant.runs", `[]`)
+	if _, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, snapshot.Digest, "health"); !errors.Is(err, ErrHealthMigrationConflict) {
+		t.Fatalf("assistant evidence mutation error = %v, want digest conflict", err)
+	}
+}
+
+func TestHealthMigrationWaterPendingDigestAndDefault(t *testing.T) {
+	f := newHealthMigrationFixture(t)
+	preflight := func() *HealthLegacySource {
+		t.Helper()
+		source, err := f.db.PreflightHealthLegacyManifest(f.ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return source
+	}
+	noWater := preflight()
+	if noWater.Manifest.Settings.WaterPending {
+		t.Fatal("water pending without an installed water extension")
+	}
+	setWaterEnabled := func(enabled bool) {
+		t.Helper()
+		at := f.target.InstalledAt
+		if _, err := f.db.pool.Exec(f.ctx, `INSERT INTO plugins(id,source,version,manifest,granted,granted_digest,
+			enabled,public_id,package_digest,installed_at,updated_at,remote)
+			VALUES('water','installed','0.1.0','{}'::jsonb,'{}'::jsonb,'',$1,'water','',$2,$2,NULL)
+			ON CONFLICT (id) DO UPDATE SET enabled=EXCLUDED.enabled`, enabled, at); err != nil {
+			t.Fatalf("set water enabled=%v: %v", enabled, err)
+		}
+	}
+	setWaterEnabled(false)
+	disabledNoReceipt := preflight()
+	if !disabledNoReceipt.Manifest.Settings.WaterPending || disabledNoReceipt.Digest == noWater.Digest {
+		t.Fatal("disabled water without import receipt was not bound as pending")
+	}
+	setHealthMigrationSetting(t, f, "health.intake.water_import", `{"at":"2026-12-23T00:00:00Z"}`)
+	disabledWithReceipt := preflight()
+	if disabledWithReceipt.Manifest.Settings.WaterPending || disabledWithReceipt.Digest == disabledNoReceipt.Digest {
+		t.Fatal("disabled water with import receipt should clear pending and change the settings digest")
+	}
+	setWaterEnabled(true)
+	enabledWithReceipt := preflight()
+	if !enabledWithReceipt.Manifest.Settings.WaterPending || enabledWithReceipt.Digest == disabledWithReceipt.Digest {
+		t.Fatal("enabled water must remain pending even with an import receipt")
+	}
+
+	f.freeze(t)
+	snapshot, err := f.db.SnapshotHealthLegacySource(f.ctx, f.epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, snapshot.Digest, "health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var intake struct {
+		WaterPending bool `json:"water_pending"`
+	}
+	if err := json.Unmarshal(read.Domains["intake"], &intake); err != nil {
+		t.Fatal(err)
+	}
+	if !intake.WaterPending {
+		t.Fatalf("intake input omitted water_pending: %s", read.Domains["intake"])
 	}
 }

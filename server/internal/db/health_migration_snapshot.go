@@ -34,6 +34,7 @@ type HealthMigrationTableFact struct {
 type HealthMigrationSettingsFact struct {
 	Rows            int64  `json:"rows"`
 	WorkoutReceipts int64  `json:"workout_receipts"`
+	WaterPending    bool   `json:"water_pending,omitempty"`
 	Digest          string `json:"digest"`
 }
 
@@ -246,6 +247,7 @@ func readHealthSourceSettings(ctx context.Context, tx pgx.Tx, collect bool,
 	fact := HealthMigrationSettingsFact{}
 	hash := sha256.New()
 	hostPointers := map[string]string{}
+	waterImportPresent := false
 	exactKeys := []string{
 		"health.intake", "health.items", "health.intake.water_reminder", "health.intake.water_import",
 		"health.archive", "health.training_chat", "health.main_chat",
@@ -282,6 +284,9 @@ func readHealthSourceSettings(ctx context.Context, tx pgx.Tx, collect bool,
 				digest := sha256.Sum256(compact)
 				hostPointers[row.Key] = hex.EncodeToString(digest[:])
 			}
+			if row.Key == "health.intake.water_import" {
+				waterImportPresent = true
+			}
 			if collect {
 				settingsByKey[row.Key] = append(json.RawMessage(nil), compact...)
 			}
@@ -298,11 +303,204 @@ func readHealthSourceSettings(ctx context.Context, tx pgx.Tx, collect bool,
 		}
 	}
 	fact.Digest = hex.EncodeToString(hash.Sum(nil))
+	var waterInstalled, waterEnabled bool
+	if err := tx.QueryRow(ctx, `SELECT
+		EXISTS(SELECT 1 FROM plugins WHERE id = 'water' OR public_id = 'water'),
+		EXISTS(SELECT 1 FROM plugins WHERE (id = 'water' OR public_id = 'water') AND enabled)`).
+		Scan(&waterInstalled, &waterEnabled); err != nil {
+		return fact, nil, err
+	}
+	// This is the read-only form of pendingWaterExtension: an enabled water provider is always pending; a disabled
+	// one is pending until its import receipt exists.
+	fact.WaterPending = waterInstalled && (waterEnabled || !waterImportPresent)
+	assistantPointers, err := readHealthAssistantEvidence(ctx, tx, collect, settingsByKey)
+	if err != nil {
+		return fact, nil, err
+	}
+	for key, digest := range assistantPointers {
+		hostPointers[key] = digest
+	}
 	return fact, hostPointers, nil
 }
 
+const (
+	healthAssistantTasksSetting = "assistant.tasks"
+	healthAssistantRunsSetting  = "assistant.runs"
+)
+
+type healthWorkoutTaskHeader struct {
+	ID        string `json:"id"`
+	WorkoutID string `json:"workout_id"`
+	CreatedAt string `json:"created_at"`
+	Prompt    string `json:"prompt"`
+}
+
+type healthScopedEvidenceRow struct {
+	id  string
+	raw json.RawMessage
+}
+
+// healthWorkoutIdentity correlates receipt suffixes and task ids without changing the receipt's original workout id.
+func healthWorkoutIdentity(id, workoutID string) (string, bool) {
+	if key := strings.ToLower(strings.TrimSpace(workoutID)); key != "" {
+		return key, true
+	}
+	key := strings.ToLower(strings.TrimSpace(id))
+	const prefix = "workout-"
+	if strings.HasPrefix(key, prefix) && len(key) > len(prefix) {
+		return strings.TrimPrefix(key, prefix), true
+	}
+	return "", false
+}
+
+func sortHealthScopedEvidence(rows []healthScopedEvidenceRow) {
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].id != rows[j].id {
+			return rows[i].id < rows[j].id
+		}
+		return bytes.Compare(rows[i].raw, rows[j].raw) < 0
+	})
+}
+
+func decodeHealthAssistantArray(setting string, raw json.RawMessage) ([]json.RawMessage, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, fmt.Errorf("%s is not a JSON array: %w", setting, err)
+	}
+	return items, nil
+}
+
+// readHealthAssistantEvidence selects only workout tasks and their runs. Full objects are preserved for the
+// converter's host-pointer evidence, but unrelated schedules and summaries never leave the settings row.
+func readHealthAssistantEvidence(ctx context.Context, tx pgx.Tx, collect bool,
+	settingsByKey map[string]json.RawMessage) (map[string]string, error) {
+	rows, err := tx.Query(ctx, `SELECT key, value FROM settings
+		WHERE key = ANY($1) ORDER BY key`, []string{healthAssistantTasksSetting, healthAssistantRunsSetting})
+	if err != nil {
+		return nil, err
+	}
+	values := map[string]json.RawMessage{}
+	for rows.Next() {
+		var key string
+		var value []byte
+		if err := rows.Scan(&key, &value); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		compact, err := compactHealthJSON(value)
+		if err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("setting %s is not JSON: %w", key, err)
+		}
+		values[key] = compact
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	tasks := make([]healthScopedEvidenceRow, 0)
+	taskIDs := map[string]struct{}{}
+	taskItems, err := decodeHealthAssistantArray(healthAssistantTasksSetting, values[healthAssistantTasksSetting])
+	if err != nil {
+		return nil, err
+	}
+	for i, item := range taskItems {
+		compact, err := compactHealthJSON(item)
+		if err != nil {
+			return nil, fmt.Errorf("%s item %d: %w", healthAssistantTasksSetting, i, err)
+		}
+		var task healthWorkoutTaskHeader
+		if err := json.Unmarshal(compact, &task); err != nil {
+			return nil, fmt.Errorf("%s item %d: %w", healthAssistantTasksSetting, i, err)
+		}
+		if _, ok := healthWorkoutIdentity(task.ID, task.WorkoutID); !ok {
+			continue
+		}
+		tasks = append(tasks, healthScopedEvidenceRow{id: task.ID, raw: compact})
+		if task.ID != "" {
+			taskIDs[task.ID] = struct{}{}
+		}
+	}
+	sortHealthScopedEvidence(tasks)
+
+	runs := make([]healthScopedEvidenceRow, 0)
+	runItems, err := decodeHealthAssistantArray(healthAssistantRunsSetting, values[healthAssistantRunsSetting])
+	if err != nil {
+		return nil, err
+	}
+	for i, item := range runItems {
+		compact, err := compactHealthJSON(item)
+		if err != nil {
+			return nil, fmt.Errorf("%s item %d: %w", healthAssistantRunsSetting, i, err)
+		}
+		var run struct {
+			ID    string `json:"id"`
+			RefID string `json:"ref_id"`
+		}
+		if err := json.Unmarshal(compact, &run); err != nil {
+			return nil, fmt.Errorf("%s item %d: %w", healthAssistantRunsSetting, i, err)
+		}
+		_, taskMatch := taskIDs[run.RefID]
+		_, workoutRef := healthWorkoutIdentity(run.RefID, "")
+		if !taskMatch && !workoutRef {
+			continue
+		}
+		runs = append(runs, healthScopedEvidenceRow{id: run.ID, raw: compact})
+	}
+	sortHealthScopedEvidence(runs)
+
+	pointers := map[string]string{}
+	for setting, evidence := range map[string][]healthScopedEvidenceRow{
+		healthAssistantTasksSetting: tasks,
+		healthAssistantRunsSetting:  runs,
+	} {
+		if len(evidence) == 0 {
+			continue
+		}
+		raws := make([]json.RawMessage, 0, len(evidence))
+		for _, row := range evidence {
+			raws = append(raws, row.raw)
+		}
+		raw, err := json.Marshal(raws)
+		if err != nil {
+			return nil, err
+		}
+		digest := sha256.Sum256(raw)
+		pointers[setting] = hex.EncodeToString(digest[:])
+		if collect && settingsByKey != nil {
+			settingsByKey[setting] = raw
+		}
+	}
+	return pointers, nil
+}
+
+func healthWorkoutReportFromPrompt(prompt, workoutKey string) json.RawMessage {
+	text := bytes.TrimSpace([]byte(prompt))
+	for {
+		index := bytes.LastIndex(text, []byte("\n{"))
+		if index < 0 {
+			return nil
+		}
+		candidate := bytes.TrimSpace(text[index+1:])
+		if json.Valid(candidate) {
+			var identity struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(candidate, &identity) == nil && strings.EqualFold(identity.ID, workoutKey) {
+				return append(json.RawMessage(nil), candidate...)
+			}
+		}
+		text = bytes.TrimSpace(text[:index])
+	}
+}
+
 func buildHealthLegacyDomains(installationID string, rows map[string][]json.RawMessage,
-	settings map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	settings map[string]json.RawMessage, waterPending bool) (map[string]json.RawMessage, error) {
 	domainRows := map[string]map[string]json.RawMessage{
 		"intake": {}, "strength": {}, "archive": {}, "devices": {},
 	}
@@ -329,15 +527,28 @@ func buildHealthLegacyDomains(installationID string, rows map[string][]json.RawM
 	setField("intake", "items", "health.items")
 	setField("intake", "reminder", "health.intake.water_reminder")
 	setField("intake", "water_import", "health.intake.water_import")
+	if waterPending {
+		domainRows["intake"]["water_pending"] = json.RawMessage("true")
+	}
 	setField("archive", "settings", "health.archive")
 
-	workouts := make([]json.RawMessage, 0)
-	for key, value := range settings {
+	type workoutInput struct {
+		WorkoutID  string          `json:"workout_id"`
+		Accepted   *bool           `json:"accepted,omitempty"`
+		TaskID     string          `json:"task_id,omitempty"`
+		TaskExists bool            `json:"task_exists,omitempty"`
+		AcceptedAt *string         `json:"accepted_at,omitempty"`
+		Report     json.RawMessage `json:"report,omitempty"`
+		key        string
+	}
+	workouts := make([]workoutInput, 0)
+	workoutIndex := map[string]int{}
+	for settingKey, value := range settings {
 		const prefix = "health.workout.receipt."
-		if !strings.HasPrefix(key, prefix) {
+		if !strings.HasPrefix(settingKey, prefix) {
 			continue
 		}
-		workoutID := strings.TrimPrefix(key, prefix)
+		workoutID := strings.TrimPrefix(settingKey, prefix)
 		if workoutID == "" {
 			continue
 		}
@@ -357,29 +568,84 @@ func buildHealthLegacyDomains(installationID string, rows map[string][]json.RawM
 		} else if err := json.Unmarshal(value, &accepted); err != nil {
 			return nil, fmt.Errorf("workout receipt %s: %w", workoutID, err)
 		}
-		input := struct {
-			WorkoutID  string          `json:"workout_id"`
-			Accepted   *bool           `json:"accepted,omitempty"`
-			TaskID     string          `json:"task_id,omitempty"`
-			TaskExists bool            `json:"task_exists,omitempty"`
-			AcceptedAt *string         `json:"accepted_at,omitempty"`
-			Report     json.RawMessage `json:"report,omitempty"`
-		}{WorkoutID: workoutID, Accepted: accepted, TaskID: object.TaskID, TaskExists: object.TaskExists,
-			AcceptedAt: object.AcceptedAt, Report: object.Report}
-		raw, err := json.Marshal(input)
-		if err != nil {
-			return nil, err
-		}
-		workouts = append(workouts, raw)
+		input := workoutInput{WorkoutID: workoutID, Accepted: accepted, TaskID: object.TaskID,
+			TaskExists: object.TaskExists, AcceptedAt: object.AcceptedAt, Report: object.Report,
+			key: strings.ToLower(workoutID)}
+		workoutIndex[input.key] = len(workouts)
+		workouts = append(workouts, input)
 	}
+
+	// A task saved before the final receipt write is the only durable acceptance evidence for that window. Match it
+	// to an existing receipt case-insensitively, and otherwise emit a task-only workout for the converter.
+	if rawTasks := settings[healthAssistantTasksSetting]; len(rawTasks) > 0 {
+		var tasks []json.RawMessage
+		if err := json.Unmarshal(rawTasks, &tasks); err != nil {
+			return nil, fmt.Errorf("assistant.tasks evidence: %w", err)
+		}
+		for i, raw := range tasks {
+			var task healthWorkoutTaskHeader
+			if err := json.Unmarshal(raw, &task); err != nil {
+				return nil, fmt.Errorf("assistant.tasks evidence item %d: %w", i, err)
+			}
+			workoutKey, ok := healthWorkoutIdentity(task.ID, task.WorkoutID)
+			if !ok {
+				continue
+			}
+			index, found := workoutIndex[workoutKey]
+			if !found {
+				index = len(workouts)
+				workoutIndex[workoutKey] = index
+				workouts = append(workouts, workoutInput{WorkoutID: workoutKey})
+			}
+			input := &workouts[index]
+			if input.TaskID == "" {
+				input.TaskID = task.ID
+			}
+			input.TaskExists = true
+			if input.AcceptedAt == nil && task.CreatedAt != "" {
+				acceptedAt := task.CreatedAt
+				input.AcceptedAt = &acceptedAt
+			}
+			if len(input.Report) == 0 || string(input.Report) == "null" {
+				input.Report = healthWorkoutReportFromPrompt(task.Prompt, workoutKey)
+			}
+		}
+	}
+
+	// Strength workouts stored their original report relationally before task creation. Use it when the task prompt
+	// is unavailable or was edited; never substitute a run summary for the measurement report.
+	for _, raw := range rows["workouts"] {
+		var row struct {
+			ID     string          `json:"id"`
+			Report json.RawMessage `json:"report"`
+		}
+		if err := json.Unmarshal(raw, &row); err != nil {
+			return nil, fmt.Errorf("strength workout report: %w", err)
+		}
+		workoutKey, ok := healthWorkoutIdentity("", row.ID)
+		if !ok {
+			continue
+		}
+		index, found := workoutIndex[workoutKey]
+		if !found {
+			continue
+		}
+		input := &workouts[index]
+		if (len(input.Report) == 0 || string(input.Report) == "null") && len(row.Report) > 0 &&
+			string(row.Report) != "null" {
+			if !json.Valid(row.Report) {
+				return nil, fmt.Errorf("strength workout %s report is not JSON", workoutKey)
+			}
+			input.Report = append(json.RawMessage(nil), row.Report...)
+		}
+	}
+
 	// Deterministic order is part of the source input for the converter.
 	sort.Slice(workouts, func(i, j int) bool {
-		var left, right struct {
-			WorkoutID string `json:"workout_id"`
+		if workouts[i].key != workouts[j].key {
+			return workouts[i].key < workouts[j].key
 		}
-		_ = json.Unmarshal(workouts[i], &left)
-		_ = json.Unmarshal(workouts[j], &right)
-		return left.WorkoutID < right.WorkoutID
+		return workouts[i].WorkoutID < workouts[j].WorkoutID
 	})
 	workoutsRaw, _ := json.Marshal(workouts)
 	domainRows["devices"]["workouts"] = workoutsRaw
@@ -388,8 +654,10 @@ func buildHealthLegacyDomains(installationID string, rows map[string][]json.RawM
 	}
 	hostPointers := map[string]json.RawMessage{}
 	for key, field := range map[string]string{
-		"health.training_chat": "training_chat",
-		"health.main_chat":     "main_chat",
+		"health.training_chat":      "training_chat",
+		"health.main_chat":          "main_chat",
+		healthAssistantTasksSetting: "tasks",
+		healthAssistantRunsSetting:  "runs",
 	} {
 		if value, ok := settings[key]; ok {
 			hostPointers[field] = value
@@ -476,7 +744,8 @@ func (d *DB) readHealthLegacySource(ctx context.Context, expected *[32]byte, ins
 	}
 	out := &HealthLegacySource{Manifest: manifest, Digest: digest}
 	if collect {
-		out.Domains, err = buildHealthLegacyDomains(installationID, rowsByField, settings)
+		out.Domains, err = buildHealthLegacyDomains(installationID, rowsByField, settings,
+			manifest.Settings.WaterPending)
 		if err != nil {
 			return nil, err
 		}
