@@ -80,12 +80,13 @@ type cotProgress struct {
 	// only once a call follows (until then they may be the answer), and thinking after them waits with them, so the
 	// process keeps the conversation's order.
 	words []proto.Item
-	calls map[string]bool // tool calls shown and not settled yet (their output goes under them); Ext "cot_calls"
+	calls map[string]string // open toolCallID -> inferred code language; Ext "cot_calls"
 	// queue is what was made of the items already taken and has not reached Feishu yet (sent 50 at a time, the rest
 	// next time): an append is never made twice.
 	queue []botcard.CotEvent
 	// The agent message as this run has it (the answer works on a copy of the run, and may be tried again).
 	cot, msg, para string
+	reasoning      bool // whether a REASONING_START span is currently open (Ext "cot_r")
 	done, off      bool
 	answered       bool // the answer's text was confirmed inside the agent message (Ext "cot_answer")
 }
@@ -97,15 +98,17 @@ const cotChunk = 50
 func (s core) loadCot(p *cotProgress, r *channel.Run) {
 	if p.cot == "" {
 		p.cot, p.msg, p.para = s.runExt(r, "cot"), s.runExt(r, "cot_msg"), s.runExt(r, "cot_para")
+		rFlag := s.runExt(r, "cot_r")
+		p.reasoning = rFlag == "1" || (rFlag == "" && p.para != "")
 		p.done = p.done || s.runExt(r, "cot_done") != ""
 		p.answered = p.answered || s.runExt(r, "cot_answer") != ""
 		if p.calls == nil && p.cot != "" {
 			for _, id := range strings.Split(s.runExt(r, "cot_calls"), ",") {
 				if id != "" {
 					if p.calls == nil {
-						p.calls = map[string]bool{}
+						p.calls = map[string]string{}
 					}
-					p.calls[id] = true
+					p.calls[id] = "plaintext"
 				}
 			}
 		}
@@ -213,24 +216,42 @@ func hasProcess(items []proto.Item) bool {
 }
 
 // cotEvents turns the new items of a run's process into events (words held back until a tool call follows them: the
-// words a turn ends with are its answer, which goes out on its own). para is the last paragraph so far.
+// words a turn ends with are its answer, which goes out on its own). para is the last emitted text or reasoning
+// message id so far. REASONING_START / REASONING_END open and close on demand so mid-turn narration (KindText) emits
+// TEXT_MESSAGE_* outside any reasoning span.
 // finish: the turn ended, and the thinking held with its last words goes in (the words are its answer).
-func (s core) cotEvents(l i18n.Lang, p *cotProgress, items []proto.Item, para string, start func(first string) []botcard.CotEvent, finish bool) ([]botcard.CotEvent, string) {
+func (s core) cotEvents(l i18n.Lang, p *cotProgress, items []proto.Item, para string, runStart func() botcard.CotEvent, finish bool) ([]botcard.CotEvent, string) {
 	var out []botcard.CotEvent
-	paragraph := func(id, text string) {
-		if para == "" {
-			out = append(out, start(id)...)
+	reasoning := p.reasoning
+	emit := func(id, text string, asReasoning bool) {
+		if !asReasoning && text == "" {
+			return
 		}
-		out = append(out, botcard.CotParagraph(id, text)...)
+		if para == "" {
+			out = append(out, runStart())
+		}
+		if asReasoning {
+			if !reasoning {
+				out = append(out, botcard.CotReasoningStart(id))
+				reasoning = true
+			}
+			out = append(out, botcard.CotParagraph(id, text)...)
+		} else {
+			if reasoning {
+				out = append(out, botcard.CotReasoningEnd(para))
+				reasoning = false
+			}
+			out = append(out, botcard.CotText(id, text)...)
+		}
 		para = id
 	}
 	// p changes only once the events are taken (an append that did not reach Feishu is made again from the same items).
 	words := slices.Clone(p.words)
 	calls := maps.Clone(p.calls)
 	if calls == nil {
-		calls = map[string]bool{}
+		calls = map[string]string{}
 	}
-	defer func() { p.words, p.calls = words, calls }()
+	defer func() { p.words, p.calls, p.reasoning = words, calls, reasoning }()
 	for _, it := range items {
 		switch it.Kind {
 		case proto.KindThinking:
@@ -238,16 +259,16 @@ func (s core) cotEvents(l i18n.Lang, p *cotProgress, items []proto.Item, para st
 				words = append(words, it) // after words that may be the answer: shown with them, in order
 				continue
 			}
-			paragraph("p-"+it.ID, strings.TrimSpace(it.Text))
+			emit("p-"+it.ID, strings.TrimSpace(it.Text), true)
 		case proto.KindText:
 			words = append(words, it)
 		case proto.KindToolUse:
 			for _, w := range words {
-				paragraph("p-"+w.ID, strings.TrimSpace(w.Text))
+				emit("p-"+w.ID, strings.TrimSpace(w.Text), w.Kind != proto.KindText)
 			}
 			words = nil
 			if para == "" { // a turn that starts with a tool call: a paragraph for its calls to hang under
-				paragraph("p-"+it.ID, i18n.T(l, "assistant-feishu.cot_tools_paragraph"))
+				emit("p-"+it.ID, i18n.T(l, "assistant-feishu.cot_tools_paragraph"), true)
 			}
 			id := it.ToolUseID
 			if id == "" {
@@ -259,9 +280,10 @@ func (s core) cotEvents(l i18n.Lang, p *cotProgress, items []proto.Item, para st
 				title += " · " + detail
 			}
 			out = append(out, botcard.CotToolCall(id, para, it.ToolName, title, cotIcon(it.ToolName))...)
-			calls[id] = true
+			calls[id] = botcard.InferCotToolLanguage(it.ToolName, it.ToolInput)
 		case proto.KindToolResult:
-			if !calls[it.ToolUseID] {
+			lang, ok := calls[it.ToolUseID]
+			if !ok {
 				continue // its call was before this run saw the conversation
 			}
 			delete(calls, it.ToolUseID)
@@ -273,13 +295,13 @@ func (s core) cotEvents(l i18n.Lang, p *cotProgress, items []proto.Item, para st
 			if r := []rune(text); len(r) > cotResultMost {
 				text = string(r[:cotResultMost]) + "\n…"
 			}
-			out = append(out, botcard.CotToolResult(it.ToolUseID, text, true))
+			out = append(out, botcard.CotToolResultWithLanguage(it.ToolUseID, text, true, lang))
 		}
 	}
 	if finish {
 		for _, w := range words {
 			if w.Kind == proto.KindThinking {
-				paragraph("p-"+w.ID, strings.TrimSpace(w.Text))
+				emit("p-"+w.ID, strings.TrimSpace(w.Text), true)
 			}
 		}
 		words = nil
@@ -312,12 +334,12 @@ func (f feishuSink) cotPush(ctx context.Context, r *channel.Run, p *runLive, ite
 	s := f.s
 	l := s.botLang(ctx)
 	cot, msg := p.cot.cot, p.cot.msg
-	start := func(first string) []botcard.CotEvent { return botcard.CotStart(r.SessionID, cot, first) }
+	runStart := func() botcard.CotEvent { return botcard.CotRunStarted(r.SessionID, cot) }
 	if p.cot.sent > len(items) {
 		p.cot.sent = len(items)
 	}
 	next := p.cot
-	events, para := s.cotEvents(l, &next, items[p.cot.sent:], p.cot.para, start, finish)
+	events, para := s.cotEvents(l, &next, items[p.cot.sent:], p.cot.para, runStart, finish)
 	events = append(slices.Clone(p.cot.queue), events...)
 	if finish {
 		for _, id := range slices.Sorted(maps.Keys(next.calls)) { // calls whose output never came: settled, not left spinning
@@ -326,16 +348,19 @@ func (f feishuSink) cotPush(ctx context.Context, r *channel.Run, p *runLive, ite
 		next.calls = nil
 		if para == "" { // nothing of the process: an empty one would not open
 			para = "p-" + r.ID + "-done"
-			events = append(events, start(para)...)
+			events = append(events, botcard.CotStart(r.SessionID, cot, para)...)
 			events = append(events, botcard.CotParagraph(para, i18n.T(l, "assistant-feishu.cot_done"))...)
+			next.reasoning = true
 		}
-		switch {
-		case fin.end != channel.EndDone:
+		if next.reasoning {
 			events = append(events, botcard.CotReasoningEnd(para))
-		case fin.answer != "":
-			events = append(events, botcard.CotFinishWithAnswer(r.SessionID, cot, para, "a-"+r.ID, fin.answer)...)
-		default:
-			events = append(events, botcard.CotFinish(r.SessionID, cot, para)...)
+			next.reasoning = false
+		}
+		if fin.end == channel.EndDone {
+			if fin.answer != "" {
+				events = append(events, botcard.CotText("a-"+r.ID, fin.answer)...)
+			}
+			events = append(events, botcard.CotRunFinished(r.SessionID, cot))
 		}
 	}
 	// The items are taken now; what of them does not reach Feishu waits in the queue.
@@ -349,6 +374,10 @@ func (f feishuSink) cotPush(ctx context.Context, r *channel.Run, p *runLive, ite
 		p.cot.para = para
 		s.setCotExt(r, &p.cot, "cot_para", para)
 	}
+	if next.reasoning != p.cot.reasoning || (para != "" && s.runExt(r, "cot_r") == "") {
+		p.cot.reasoning = next.reasoning
+		s.setCotExt(r, &p.cot, "cot_r", map[bool]string{false: "0", true: "1"}[next.reasoning])
+	}
 	for len(events) > 0 {
 		if ctx.Err() != nil {
 			p.cot.queue = events
@@ -356,6 +385,15 @@ func (f feishuSink) cotPush(ctx context.Context, r *channel.Run, p *runLive, ite
 		}
 		chunk := events[:min(cotChunk, len(events))]
 		if err := s.cotCall(ctx, assistantwire.FeishuCotAppend, map[string]any{"cot_id": cot, "message_id": msg, "events": chunk}); err != nil {
+			if botcard.IsCotAlreadyTerminal(err) {
+				p.cot.queue, p.cot.done = nil, true
+				if finish {
+					p.cot.calls = nil
+					s.setCotExt(r, &p.cot, "cot_calls", "")
+				}
+				s.setCotExt(r, &p.cot, "cot_done", "1")
+				return true
+			}
 			if s.cotNotSent(err) {
 				p.cot.queue = events
 				return true
@@ -420,6 +458,9 @@ func (f feishuSink) cotProgressNowItems(ctx context.Context, r *channel.Run, p *
 	f.s.loadCot(&p.cot, r)
 	if p.cot.off {
 		return false
+	}
+	if p.cot.done {
+		return !p.cot.owned()
 	}
 	if p.cot.cot == "" {
 		// Creation is the worker's: a legacy private run only continues the agent message it already has.
@@ -503,6 +544,9 @@ func (f feishuSink) cotEnd(ctx context.Context, cot, msg, reason string) error {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		err = f.s.cotCall(cctx, assistantwire.FeishuCotComplete, map[string]any{"cot_id": cot, "message_id": msg, "reason": reason})
 		cancel()
+		if botcard.IsCotAlreadyTerminal(err) {
+			return nil
+		}
 		if err == nil || !(f.s.cotNotSent(err) || f.s.h.Offline(err) || errors.Is(err, rpc.ErrClosed) || f.s.cotMaybeSent(err) || cotPassing(err)) {
 			return err
 		}

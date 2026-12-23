@@ -751,3 +751,51 @@ func TestFeishuTopicTerminalRefusalWithoutDeliveredAnswerStops(t *testing.T) {
 		t.Fatalf("undelivered answer produced extra visible cards: %v", *posts)
 	}
 }
+
+// Graceful shutdown (runCtx cancelled) stops cotWorker without calling cot_complete or setting cot_done=1,
+// preserving the open agent message for restart recovery.
+func TestFeishuCotWorkerGracefulShutdownPreservesOpenBubble(t *testing.T) {
+	s, _, _ := cotHub(t, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.ctx = ctx
+	r, p := topicCotRun(s)
+	f := s.hub.(*fakeHub)
+	topicCotProgress(t, s, r, time.Second, nil, "")
+	if r.Ext["cot"] == "" || r.Ext["cot_done"] != "" {
+		t.Fatalf("initial ext = %v, want open cot without cot_done", r.Ext)
+	}
+	w := p.native()
+	cancel()
+	select {
+	case <-w.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not exit on graceful shutdown")
+	}
+	if got := len(f.appParams(AppFeishu, FeishuCotComplete)); got != 0 {
+		t.Fatalf("graceful shutdown closed live bubble: cot_complete=%d", got)
+	}
+	if r.Ext["cot_done"] != "" {
+		t.Fatalf("graceful shutdown marked live bubble done: ext=%v", r.Ext)
+	}
+}
+
+// When an aborted worker closes an owned live bubble via cotEnd, cot_done=1 is persisted safely.
+func TestFeishuCotWorkerAbortPersistsCotDoneWhenOwned(t *testing.T) {
+	s, _, _ := cotHub(t, false)
+	r, p := topicCotRun(s)
+	f := s.hub.(*fakeHub)
+	topicCotProgress(t, s, r, time.Second, nil, "")
+	w := p.native()
+	w.abort()
+	select {
+	case <-w.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("aborted worker did not exit")
+	}
+	if got := len(f.appParams(AppFeishu, FeishuCotComplete)); got != 1 {
+		t.Fatalf("cot_complete calls = %d, want 1", got)
+	}
+	if r.Ext["cot_done"] != "1" {
+		t.Fatalf("owned run did not persist cot_done=1: ext=%v", r.Ext)
+	}
+}

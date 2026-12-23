@@ -19,21 +19,22 @@ type cotFallback struct {
 }
 
 type cotWorker struct {
-	answer                  chan *cotFallback
-	ownerDone               <-chan struct{}
-	mu                      sync.Mutex
-	wake                    chan struct{}
-	done                    chan struct{}
-	pending                 []proto.Item
-	queued, ending, aborted bool
-	answerAbandoned         bool
-	finished                bool
-	usable                  bool
-	cancel                  context.CancelFunc
-	run                     channel.Run
-	live                    runLive // worker-owned native cursor, never the card's runLive
-	final                   cotFinal
-	outcome                 cotOutcome
+	answer                                chan *cotFallback
+	ownerDone                             <-chan struct{}
+	mu                                    sync.Mutex
+	wake                                  chan struct{}
+	done                                  chan struct{}
+	pending                               []proto.Item
+	queued, ending, aborted, shuttingDown bool
+	answerAbandoned                       bool
+	finished                              bool
+	usable                                bool
+	cancel                                context.CancelFunc
+	persistDone                           func()
+	run                                   channel.Run
+	live                                  runLive // worker-owned native cursor, never the card's runLive
+	final                                 cotFinal
+	outcome                               cotOutcome
 }
 
 // cotQueue runs under the progress mutex, but never waits for native I/O. It owns the run's agent message for a
@@ -86,6 +87,18 @@ func (f feishuSink) cotQueue(r *channel.Run, fin *cotFinal) (bool, *cotWorker) {
 				s.h.SaveRuns()
 			}
 		}
+		w.persistDone = func() {
+			w.mu.Lock()
+			if w.run.Ext == nil {
+				w.run.Ext = map[string]string{}
+			}
+			w.run.Ext["cot_done"] = "1"
+			_, kept := s.h.PersistRunExt(r.ID, owner, func() bool { return owner.nativeIs(w) }, map[string]string{"cot_done": "1"})
+			w.mu.Unlock()
+			if kept {
+				s.h.SaveRuns()
+			}
+		}
 		s.t.workers.Add(1)
 		go func() { defer s.t.workers.Done(); w.work(f) }()
 		go func() {
@@ -93,7 +106,7 @@ func (f feishuSink) cotQueue(r *channel.Run, fin *cotFinal) (bool, *cotWorker) {
 			case <-ownerDone:
 				w.abort()
 			case <-s.runCtx().Done():
-				w.abort()
+				w.shutdown()
 			case <-w.done:
 			}
 		}()
@@ -103,7 +116,7 @@ func (f feishuSink) cotQueue(r *channel.Run, fin *cotFinal) (bool, *cotWorker) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	usable := w.usable
-	if w.ending || w.aborted {
+	if w.ending || w.aborted || w.shuttingDown {
 		return usable, w
 	}
 	w.pending, w.queued = items, true
@@ -128,14 +141,21 @@ func (p *runLive) nativeIs(w *cotWorker) bool {
 	return p.native == w
 }
 
-func (w *cotWorker) abort() {
+func (w *cotWorker) abort()    { w.stop(true) }
+func (w *cotWorker) shutdown() { w.stop(false) }
+
+func (w *cotWorker) stop(abort bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	// A terminal snapshot is already independent of the now-removed run.
-	if w.ending {
-		return
+	if abort && w.ending {
+		return // a terminal snapshot is already independent of the now-removed run
 	}
-	w.aborted, w.pending, w.queued = true, nil, false
+	if abort {
+		w.aborted = true
+	} else {
+		w.shuttingDown = true
+	}
+	w.pending, w.queued = nil, false
 	if w.cancel != nil {
 		w.cancel()
 	}
@@ -149,17 +169,23 @@ func (w *cotWorker) work(f feishuSink) {
 	defer close(w.done)
 	defer func() {
 		// A folded/removed run can receive a successful create after cancellation.
-		// Close that known message without publishing state into its successor.
+		// Close that known message without publishing state into its successor; graceful shutdown
+		// leaves a still-live recoverable bubble open for restart recovery.
 		w.mu.Lock()
-		aborted := w.aborted
+		aborted, shuttingDown := w.aborted, w.shuttingDown
 		w.mu.Unlock()
-		if aborted && w.live.cot.cot != "" && !w.live.cot.done && !w.live.cot.off {
-			_ = f.cotEnd(context.Background(), w.live.cot.cot, w.live.cot.msg, cotReasonDone)
+		if aborted && !shuttingDown && w.live.cot.cot != "" && !w.live.cot.done && !w.live.cot.off {
+			if err := f.cotEnd(context.Background(), w.live.cot.cot, w.live.cot.msg, cotReasonDone); err == nil {
+				w.live.cot.done = true
+				if w.persistDone != nil {
+					w.persistDone()
+				}
+			}
 		}
 	}()
 	for range w.wake {
 		w.mu.Lock()
-		if w.aborted {
+		if w.aborted || w.shuttingDown {
 			w.mu.Unlock()
 			return
 		}
@@ -199,7 +225,7 @@ func (w *cotWorker) work(f feishuSink) {
 			w.finished = true
 		}
 		unified := w.final.answer != "" || w.answerAbandoned
-		aborted := w.aborted
+		aborted, shuttingDown := w.aborted, w.shuttingDown
 		w.mu.Unlock()
 		// Unified mode already knows its outcome: the answer waits for it itself, so there is no card to repair.
 		if finish && !native && !unified {
@@ -224,7 +250,7 @@ func (w *cotWorker) work(f feishuSink) {
 				done()
 			}
 		}
-		if finish || aborted {
+		if finish || aborted || shuttingDown {
 			return
 		}
 	}

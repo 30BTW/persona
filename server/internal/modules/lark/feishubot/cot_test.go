@@ -1,7 +1,11 @@
 package feishubot
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -31,13 +35,37 @@ func TestCotToolEventsExposeIconSubjectAndOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output struct {
-		Type string `json:"type"`
-		Code string `json:"code"`
+		Type     string `json:"type"`
+		Code     string `json:"code"`
+		Language string `json:"language"`
 	}
 	if err := json.Unmarshal([]byte(body.Content), &output); err != nil {
 		t.Fatal(err)
 	}
-	if body.ToolCallID != "tu1" || output.Type != "code" || output.Code != "a.txt\n" {
+	if body.ToolCallID != "tu1" || output.Type != "code" || output.Code != "a.txt\n" || output.Language != "plaintext" {
 		t.Fatalf("TOOL_CALL_RESULT = %+v, output = %+v", body, output)
+	}
+}
+
+func TestCotCompleteTreatsAlreadyTerminalAsSuccess(t *testing.T) {
+	var msg string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "tenant_access_token") {
+			_, _ = w.Write([]byte(`{"code":0,"tenant_access_token":"t-1","expire":7200}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":230001,"msg":"` + msg + `"}`))
+	}))
+	defer srv.Close()
+
+	c := New("app", "sec", srv.URL).WithHTTP(srv.Client())
+	msg = "COT already in terminal state"
+	if err := c.CotComplete(context.Background(), "cot1", "om_1", "done"); err != nil {
+		t.Fatalf("CotComplete on already-terminal state returned error: %v", err)
+	}
+	msg = "invalid request param"
+	if err := c.CotComplete(context.Background(), "cot1", "om_1", "done"); err == nil {
+		t.Fatal("CotComplete masked unrelated API error")
 	}
 }

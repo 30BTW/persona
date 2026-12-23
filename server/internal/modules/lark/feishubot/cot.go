@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+
+	"github.com/nwverse/persona/server/internal/botcard"
 )
 
 // CotCreate starts an agent message in a chat, under the message replyTo answers (when given), in that
@@ -41,7 +43,12 @@ func (c *Client) CotAppend(ctx context.Context, cotID, messageID string, events 
 }
 
 // CotComplete ends an agent message that will not get its RUN_FINISHED (reason "done" or "error").
+// Feishu's explicit "COT already in terminal state" response is treated as an idempotent success.
 func (c *Client) CotComplete(ctx context.Context, cotID, messageID, reason string) error {
 	q := url.Values{"message_id": {messageID}, "reason": {reason}}
-	return c.call(ctx, "cot complete", http.MethodPost, "/open-apis/im/v1/message_cot/complete/"+url.PathEscape(cotID)+"?"+q.Encode(), nil, nil)
+	err := c.call(ctx, "cot complete", http.MethodPost, "/open-apis/im/v1/message_cot/complete/"+url.PathEscape(cotID)+"?"+q.Encode(), nil, nil)
+	if botcard.IsCotAlreadyTerminal(err) {
+		return nil
+	}
+	return err
 }
