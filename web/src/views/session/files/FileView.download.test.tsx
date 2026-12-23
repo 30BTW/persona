@@ -23,6 +23,7 @@ vi.mock("../../../lib/api", async (orig) => {
     getToken: () => "tok",
     api: (path: string, init?: { json?: unknown }) => {
       if (path === "/auth/url-sign") return Promise.resolve(mockUrlSignResponse(init));
+      if (path.startsWith("/machines/m1/stat?")) return Promise.resolve({ stats: [] }); // a drawn link asks about its file on its own
       requested.push(path);
       const next = pages.shift();
       return next ? next(path) : Promise.reject(new Error("unexpected request " + path));

@@ -19,7 +19,7 @@ import { fileName } from "../lib/files";
 import { observePageThemeTokens, readPageThemeTokens, type ThemeSnapshot } from "../lib/html-runtime/theme-tokens";
 import { openPanel } from "../lib/panel";
 import { Icon } from "./icons";
-import { ReplyStreaming } from "./ReplyBlocks";
+import { ReplyStreaming } from "./reply-streaming";
 
 const ALLOWED_HTML_MIMES = [
   "text/html",

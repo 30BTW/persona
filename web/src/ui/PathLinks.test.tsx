@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.fn();
 vi.mock("../lib/api", () => ({
@@ -18,6 +18,7 @@ vi.mock("../lib/api", () => ({
 import { askPaths, pathStat, resetPathPresence } from "../lib/path-presence";
 import { Markdown } from "./Markdown";
 import { getPanel, closePanel } from "../lib/panel";
+import { fileKinds } from "../views/session/files/file-glyph";
 import { openPathRef, PathText, textPaths, writtenText } from "./PathLinks";
 
 // lib/path-presence.ts batches what is shown together for WAIT (60 ms) before it asks; the fake timers run that out at
@@ -60,6 +61,13 @@ const there: Record<string, string> = {
   "/tmp/output/result.log": "file",
   "/tmp/gallery/photo.png": "file",
   "/tmp/gallery/archive.png": "dir",
+  "/tmp/gallery/复习课.mp4": "file",
+  "/tmp/gallery/my slides.pdf": "file",
+  "/tmp/gallery/50%.csv": "file",
+  "/tmp/gallery/old shots": "dir",
+  "/tmp/gallery": "dir",
+  [String.raw`C:\Work Tree\复习.md`]: "file",
+  "C:/Work Tree/复习.pdf": "file",
   "/tmp/reports/daily.html": "file",
   "/tmp/reports/archive.htm": "dir",
   [String.raw`C:\Work Tree\source\index.ts`]: "file",
@@ -67,6 +75,7 @@ const there: Record<string, string> = {
   "C:/workspace/src/example.cs": "file",
 };
 
+beforeAll(() => fileKinds.load()); // the icons are drawn from the start, whichever test runs first
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   resetPathPresence();
@@ -318,6 +327,75 @@ describe("links in messages", () => {
       expect(icons[0]?.innerHTML).not.toBe(icons[1]?.innerHTML);
       expect(host.textContent).toBe("Open photo.png and /tmp/gallery/archive.png.");
     }
+  });
+
+  /** Draws an answer and waits for what its links ask; the links with the glyph each has ("": none, "empty": a frame with no drawing). */
+  async function answerLinks(text: string, streaming = false) {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    try {
+      await act(async () => root.render(<Markdown text={text} mid="mac" cwd="/repo" streaming={streaming} />));
+      for (let i = 0; i < 2; i++) await act(settle); // the paths in the text, then those only a written link has
+      return [...host.querySelectorAll("a")].map((link) => {
+        const svg = link.querySelector("svg.path-link-glyph");
+        return { label: link.textContent, title: link.title, glyph: svg ? svg.innerHTML || "empty" : "" };
+      });
+    } finally {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  }
+  const bubbleGlyph = async (path: string) => {
+    askPaths("mac", "/repo", [path]);
+    await settle();
+    return rendered(renderToStaticMarkup(<PathText text={path} mid="mac" cwd="/repo" />)).querySelector("svg.path-link-glyph")!.innerHTML;
+  };
+
+  it("draws a Markdown file's glyph in an answer as in a message, however the file is named (#39882)", async () => {
+    const path = "/tmp/persona-tasks/1664-lark-test.md";
+    const glyph = await bubbleGlyph(path);
+    expect(glyph).not.toBe("");
+    const links = await answerLinks(`\`${path}\`\n\n${path} is there\n\n[the notes](${path})\n\n[\`notes\`](${path}#L3)`);
+    expect(links.map((link) => link.label)).toEqual(["1664-lark-test.md", "1664-lark-test.md", "the notes", "notes"]);
+    expect(links.map((link) => link.glyph)).toEqual([glyph, glyph, glyph, glyph]);
+  });
+
+  it("draws the glyph of a written link whose path is not ASCII or has a space, and says the path as it is (#39882)", async () => {
+    const links = await answerLinks("[video](/tmp/gallery/复习课.mp4)\n\n[slides](</tmp/gallery/my slides.pdf>)\n\n[half](/tmp/gallery/50%25.csv)\n\n[notes](</tmp/My Notes/meeting notes.md>)\n\n[all](/tmp/gallery/archive.png)");
+    expect(links.map((link) => [link.label, link.glyph !== "" && link.glyph !== "empty"])).toEqual([["video", true], ["slides", true], ["half", true], ["notes", true], ["all", true]]);
+    expect(links.slice(0, 3).map((link) => link.title)).toEqual(["/tmp/gallery/复习课.mp4", "/tmp/gallery/my slides.pdf", "/tmp/gallery/50%.csv"]);
+  });
+
+  const askedPaths = () => api.mock.calls.flatMap(([url]) => new URL(url, "http://x").searchParams.get("paths")!.split("\n"));
+
+  it("draws the glyph of a written link to a folder with a space and to a file on a Windows computer", async () => {
+    const links = await answerLinks(String.raw`[shots](</tmp/gallery/old shots>)` + "\n\n" + String.raw`[notes](<C:\Work Tree\复习.md>)` + "\n\n[pdf](file:///C:/Work%20Tree/%E5%A4%8D%E4%B9%A0.pdf)");
+    expect(links.map((link) => [link.label, link.glyph !== "" && link.glyph !== "empty"])).toEqual([["shots", true], ["notes", true], ["pdf", true]]);
+  });
+
+  it("asks nothing for a written link while the reply is being written, when its address may be half there", async () => {
+    const links = await answerLinks("See [ref][1].\n\n[1]: /tmp/gallery", true);
+    expect(links).toMatchObject([{ label: "ref", glyph: "" }]);
+    expect(askedPaths()).toEqual([]);
+  });
+
+  it("asks only about the computer's own paths", async () => {
+    const own = ["/tmp/gallery/复习课.mp4", String.raw`C:\Work Tree\复习.md`];
+    const elsewhere = [String.raw`\\files.example\team\a.ts`, "//files.example/team/a.ts", String.raw`/\files.example/team/a.ts`, String.raw`\/files.example/team/a.ts`, String.raw`\??\UNC\files.example\a.ts`];
+    const links = await answerLinks([...own, ...elsewhere].map((path) => `[x](${encodeURIComponent(path)})`).join("\n\n"));
+    expect(links.map((link) => link.glyph !== "")).toEqual([true, true, false, false, false, false, false]);
+    expect(askedPaths().sort()).toEqual(own.sort());
+  });
+
+  it("asks once about a written link's file when the text names it the same way", async () => {
+    await answerLinks("[a](/tmp/other/a.ts:3) [b](src/a.ts) [video](/tmp/gallery/复习课.mp4)");
+    expect(askedPaths().sort()).toEqual(["/tmp/gallery/复习课.mp4", "/tmp/other/a.ts", "src/a.ts"].sort());
+  });
+
+  it("leaves a written link without a glyph when its file is not there or kept from the computer", async () => {
+    const links = await answerLinks("[gone](/tmp/gone.md)\n\n[gone](/tmp/gallery/没有.pdf)\n\n[kept](/tmp/secret/a.ts)");
+    expect(links.map((link) => link.glyph)).toEqual(["", "", ""]);
   });
 
   it("links a path whose names are not ASCII whole, and leaves the words glued to it out", async () => {

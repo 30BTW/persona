@@ -1,12 +1,9 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { copyText, cx } from "./atoms";
 import { Icon } from "./icons";
+import { ReplyStreaming } from "./reply-streaming";
 import { clipboardHtml, copyRichClipboard } from "./richClipboard";
-
-/** The reply around these blocks is still being written: its quotes do not fold yet (they would fold and open as the
- *  words came). Markdown provides it. */
-export const ReplyStreaming = createContext(false);
 
 /** A code block's title bar, as Telegram draws it (#2984): the fence's language on the left (none when it names
  *  none), Copy on the right, which takes the whole block. Copy is 24 px drawn, 44 px to the finger (`touch-hit`). */

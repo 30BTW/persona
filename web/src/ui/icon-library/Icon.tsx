@@ -49,7 +49,7 @@ function LaterNodes({ icon }: { icon: CanonicalIconName }) {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const nodes = later?.[icon];
   useEffect(() => {
-    if (later) return;
+    if (later) return redraw(); // it came between this drawing and now
     waiting.add(redraw);
     void loadLaterIcons();
     return () => void waiting.delete(redraw);

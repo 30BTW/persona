@@ -21,6 +21,11 @@ describe("files panel parts", () => {
     expect(startup.filter((key) => key === "session-files-parts" || key.startsWith("session-files-parts."))).toEqual([]);
   });
 
+  it("keeps the table of file icons off the first screen, which draws file links (#39882)", () => {
+    expect(read("./file-glyph.tsx")).not.toMatch(runtimeImportOf("\\./file-kinds"));
+    expect(read("./file-glyph.tsx")).toContain('import("./file-kinds")');
+  });
+
   it("re-exports the same components from parts.tsx", () => {
     expect(parts.Empty).toBe(Empty);
     expect(parts.FileGlyph).toBe(FileGlyph);

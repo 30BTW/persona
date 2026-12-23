@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { standalonePages } from "../../startup-preload";
 
 /** The most names "later" may hold: lower it when the list shrinks, never raise it. */
-const LATER_MOST = 70;
+const LATER_MOST = 66;
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 const ROOTS = [

@@ -1,13 +1,15 @@
 // Paths in messages as links (docs/web/web.md "File paths in messages"): images open full screen, HTML reports in a tab,
 // and other paths in the file panel at their line. Plain text (a user's message) through PathText; Markdown (an answer) through
 // rehypePathLinks, which also links a code span that is a whole path (`src/a.ts:12`).
-import { Children, cloneElement, isValidElement, memo, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import { Children, cloneElement, isValidElement, memo, useContext, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { fileDownloadURL } from "../lib/api";
 import { BASE } from "../lib/base";
-import { isImagePath, resolveRef } from "../lib/files";
+import { isImagePath, resolveRef, windowsFilePath } from "../lib/files";
 import { htmlFileViewPath, isHtmlFilePath, machinePath } from "../lib/machine-route";
 import { openPanel, useReadOnlyFile, type Panel } from "../lib/panel";
+import { decodeURIComponentSafe } from "../lib/uri";
 import { fileOpenRoutePath } from "../lib/url-sign-reads";
+import { ReplyStreaming } from "./reply-streaming";
 import { useReviewSourceContext } from "./review-source-context";
 import { PATH_LINE_END, findPathRefs, splitAtRefs, uniquePaths, type PathRef } from "../lib/path-refs";
 import { pathStat, usePathLinks } from "../lib/path-presence";
@@ -58,6 +60,30 @@ export function pathHref(mid: string, cwd: string | undefined, path: string, lin
   return fileOpenRoutePath(fileDownloadURL(mid, resolved, cwd, { inline: true }));
 }
 
+/** A path that starts outside the computer's own folders and drives. */
+const ELSEWHERE = /^[\\/](?:[\\/]|\?\?)/;
+
+/** What a file link shows before and as its label, the same for every kind of file (MachinePathLink here, and Markdown.tsx's
+ *  MarkdownReviewLink): the file's glyph, once the computer says the file is there. `path` is the link's address.
+ *  A path found in the text was asked about before it became a link (`detected`). A written link asks for itself: its
+ *  address is percent-encoded and may hold spaces, so what the text's own paths were asked as need not match it (#39882).
+ *  It asks only about the computer's own paths, and not while the reply is being written, when the address may be half
+ *  there. */
+export function useFileLabel({ mid, cwd, path, detected, children }: { mid: string; cwd?: string; path: string; detected?: boolean; children: ReactNode }) {
+  const written = path.split(/[?#]/, 1)[0].replace(PATH_LINE_END, "");
+  const asked = detected ? path : windowsFilePath(written) || decodeURIComponentSafe(written);
+  const streaming = useContext(ReplyStreaming);
+  usePathLinks(detected || streaming || ELSEWHERE.test(asked) ? undefined : mid, cwd, [asked]);
+  const kind = pathStat(mid, cwd ?? "", asked)?.kind;
+  const marked = detected || kind === "file" || kind === "dir";
+  return {
+    asked,
+    kind,
+    marked,
+    label: marked ? prefixGlyph(children, <FileGlyph name={kind === "denied" ? "" : resolveRef(cwd ?? "", path) || path} dir={kind === "dir"} inline />) : children,
+  };
+}
+
 export function MachinePathLink({ mid, cwd, path, line, sid, readOnly, title, detected, children }: {
   mid: string;
   cwd?: string;
@@ -71,27 +97,24 @@ export function MachinePathLink({ mid, cwd, path, line, sid, readOnly, title, de
 }) {
   const [preview, setPreview] = useState<FilePanel | null>(null);
   const resolved = resolveRef(cwd ?? "", path) || path;
-  // Authored Markdown links keep their label and can use the same stat answer as a path named in the text.
-  const statPath = detected ? path : path.split(/[?#]/, 1)[0].replace(PATH_LINE_END, "");
-  const kind = pathStat(mid, cwd ?? "", statPath)?.kind;
+  const { asked, kind, marked, label } = useFileLabel({ mid, cwd, path, detected, children });
   const html = !line && (!kind || kind === "file") && isHtmlFilePath(resolved);
-  const showGlyph = detected || kind === "file" || kind === "dir";
   return (
     <>
       <a
         href={pathHref(mid, cwd, path, line, kind)}
-        title={title ?? (showGlyph ? path : undefined)}
+        title={title ?? (marked ? decodeURIComponentSafe(path) : undefined)}
         target="_blank"
         rel="noreferrer noopener"
         aria-label={detected ? title : undefined}
-        className={showGlyph ? "path-link" : undefined}
+        className={marked ? "path-link" : undefined}
         onClick={html ? undefined : (e) => openPathRef(e, mid, cwd, path, line, readOnly, sid, (file) => {
-          const kind = pathStat(mid, cwd ?? "", statPath)?.kind;
+          const kind = pathStat(mid, cwd ?? "", asked)?.kind;
           if (isImagePath(file.path) && (!kind || kind === "file")) setPreview(file);
           else openPanel(file, { playVideo: true });
         })}
       >
-        {showGlyph ? prefixGlyph(children, <FileGlyph name={kind === "denied" ? "" : resolved} dir={kind === "dir"} inline />) : children}
+        {label}
       </a>
       {preview && preview.path === resolved && (
         <FileImagePreview mid={preview.mid} cwd={preview.cwd} pictures={[{ path: preview.path }]} onClose={() => setPreview(null)} onOpenFile={() => openPanel(preview)} />
