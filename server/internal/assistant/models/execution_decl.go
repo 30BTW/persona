@@ -338,10 +338,9 @@ func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose stri
 	var seen []ZshrcLaunchers
 	var devs []assistantwire.Device
 	if computers {
-		seen, _ = s.ZshrcLaunchersLastSeen(ctx, preloaded...)
-		if len(preloaded) > 0 {
-			devs = preloaded
-		} else {
+		var haveInventory bool
+		seen, _, devs, haveInventory = s.zshrcLaunchersLastSeen(ctx, preloaded...)
+		if !haveInventory {
 			devs = s.host.DeviceList(ctx)
 		}
 	}
