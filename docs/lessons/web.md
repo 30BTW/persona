@@ -807,8 +807,10 @@ changes: merge it, keep its note, and append yours with a new pair.
 - It runs in a state updater, so React does it while it draws, and again for each waiting update when a draw is
   interrupted. With three such chats in the split stage the merges took longer than the items took to come. The waiting
   ones piled up, each draw had more to do than the last, and one frame reached 26 s.
-- A chat the page follows is cut to about its newest 128 items, but kept whole once an older item started a subagent or
-  is queued. The chats that do the most are the ones that only grow.
+- A chat the page follows is cut to about its newest 128 items, but was kept whole once an older item had started a
+  subagent or was queued. The chats that do the most were the ones that only grew. `followingWindowStart` now lets a
+  finished subagent go (#39468): what still needs its place keeps its own turn and all after it, never a hole, because
+  an older page is read from the window's first item.
 - `appendLive` (`web/src/lib/turns.ts`) now puts a batch at the end, or renews its items in place, and gives up for the
   whole merge when the batch may do anything else. `turns.live-merge.test.ts` holds both to the same result over
   thousands of made-up conversations, has one case for each condition, and counts how much of the chat is read.
