@@ -260,13 +260,17 @@ describe("DirectionOkrSection", () => {
     expect(host.querySelector('[data-testid="tw-okr-attr-unverified"]')?.textContent).toContain("0 LOC");
     expect(host.querySelector('[data-testid="tw-okr-attr-net"]')?.textContent).toContain("−18,800 LOC");
 
-    // Dimension 2: Window switcher changes window delta independently of cycle net change
+    // Dimension 2: order-only ledgers cannot invent timed windows; all remains available and
+    // uses the full-series reconciliation totals instead of an event-count tail.
     const win24h = host.querySelector<HTMLButtonElement>('[data-testid="tw-okr-window-24h"]')!;
+    expect(win24h.disabled).toBe(true);
+    expect(win24h.getAttribute("data-available")).toBe("false");
+    expect(host.querySelector('[data-testid="tw-okr-window-unavailable-note"]')).not.toBeNull();
     await act(async () => {
       win24h.click();
     });
     await flush();
-    expect(host.querySelector('[data-testid="tw-okr-window-delta"]')?.textContent).toContain("−6,800 LOC");
+    expect(host.querySelector('[data-testid="tw-okr-window-delta"]')?.textContent).toContain("−18,800 LOC");
 
     // Dimension 3 & 4: SVG trend chart & selected point bucket value + single-event delta
     expect(host.querySelector('[data-testid="tw-okr-trend-chart"] svg')).not.toBeNull();
@@ -525,7 +529,11 @@ describe("DirectionOkrSection", () => {
               change_significance: "no_change",
               attribution_status: "verified_self",
               noise: { state: "no_change", exceeds_band: false, consecutive_windows: 0, required_windows: 0 },
-              updated_at: STALE_ISO,
+              last_measured_at: STALE_ISO,
+              freshness_state: "stale",
+              collection_state: "offline",
+              // A record update must not make a stale measurement look fresh.
+              updated_at: NOW_ISO,
             },
           ],
         },

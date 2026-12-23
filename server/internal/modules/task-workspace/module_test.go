@@ -336,6 +336,7 @@ func TestOKRManifestMatchesRegisteredCollectionsRoutesAndTools(t *testing.T) {
 		"POST " + modapi.TaskWorkspacePath + "/okr/directions/{id}/cycles",
 		"PUT " + modapi.TaskWorkspacePath + "/okr/directions/{id}/controls",
 		"POST " + modapi.TaskWorkspacePath + "/okr/directions/{id}/observations",
+		"POST " + modapi.TaskWorkspacePath + "/okr/directions/{id}/artifacts",
 		"GET " + modapi.TaskWorkspacePath + "/okr/directions/{id}/history",
 		"GET " + modapi.TaskWorkspacePath + "/okr/directions/{id}/guidance",
 		"POST " + modapi.TaskWorkspacePath + "/okr/directions/{id}/proposals",
@@ -350,7 +351,7 @@ func TestOKRManifestMatchesRegisteredCollectionsRoutesAndTools(t *testing.T) {
 		}
 	}
 	wantTools := []string{
-		"workspace_okr_get", "workspace_okr_cycle_save", "workspace_okr_observation_record", "workspace_okr_controls_set",
+		"workspace_okr_get", "workspace_okr_cycle_save", "workspace_okr_observation_record", "workspace_okr_artifact_ingest", "workspace_okr_controls_set",
 		"workspace_okr_guidance_propose", "workspace_okr_proposal_decide", "workspace_okr_cycle_rollover",
 	}
 	registeredTools := make([]string, 0, len(h.tools))

@@ -44,6 +44,7 @@ type (
 	MeasurementTrust    = okrwire.MeasurementTrust
 	TargetStatus        = okrwire.TargetStatus
 	BudgetStatus        = okrwire.BudgetStatus
+	BudgetAnomalyState  = okrwire.BudgetAnomalyState
 	ChangeSignificance  = okrwire.ChangeSignificance
 	AttributionStatus   = okrwire.AttributionStatus
 	Reconciliation      = okrwire.Reconciliation
@@ -127,6 +128,12 @@ const (
 	BudgetUnknown       = okrwire.BudgetUnknown
 	BudgetWithin        = okrwire.BudgetWithin
 	BudgetExceeded      = okrwire.BudgetExceeded
+
+	BudgetAnomalyNotConfigured      = okrwire.BudgetAnomalyNotConfigured
+	BudgetAnomalyUnknown            = okrwire.BudgetAnomalyUnknown
+	BudgetAnomalyNone               = okrwire.BudgetAnomalyNone
+	BudgetAnomalyPendingRetest      = okrwire.BudgetAnomalyPendingRetest
+	BudgetAnomalyPersistentExceeded = okrwire.BudgetAnomalyPersistentExceeded
 
 	SignificanceObserving       = okrwire.SignificanceObserving
 	SignificanceNormalJitter    = okrwire.SignificanceNormalJitter

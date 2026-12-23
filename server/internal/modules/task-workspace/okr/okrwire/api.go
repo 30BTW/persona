@@ -120,9 +120,45 @@ func (r ObservationWriteRequest) Normalize() Observation {
 // persistent idempotency receipt returned the result of an earlier successful request.
 type ObservationWriteResult struct {
 	ObservationID ObservationID `json:"observation_id"`
+	SeriesID      SeriesID      `json:"series_id,omitempty"`
 	Replayed      bool          `json:"replayed,omitempty"`
 	Reconciliation
 	Noise NoiseReport `json:"noise"`
+}
+
+// FreshnessState is the server-computed age of the latest real observation.
+type FreshnessState string
+
+const (
+	FreshnessMissing FreshnessState = "missing"
+	FreshnessFresh   FreshnessState = "fresh"
+	FreshnessStale   FreshnessState = "stale"
+)
+
+// CollectionState describes whether measurements are authorized and arriving. It is independent of whether the
+// measured target or budget is healthy.
+type CollectionState string
+
+const (
+	CollectionActive       CollectionState = "active"
+	CollectionUnauthorized CollectionState = "unauthorized"
+	CollectionOffline      CollectionState = "offline"
+	CollectionUnconfigured CollectionState = "unconfigured"
+)
+
+// WindowSummary is the authoritative aggregation of the complete series ledger for one time window. NetChange is
+// the sum of interval deltas ending inside the window; the three attribution amounts use the same intervals.
+// Timed windows are unavailable when any ledger interval lacks a real measurement time. The all window remains
+// available for mainline-order-only observations.
+type WindowSummary struct {
+	Window           string  `json:"window"`
+	Available        bool    `json:"available"`
+	HasTimestamps    bool    `json:"has_timestamps"`
+	NetChange        float64 `json:"delta"`
+	VerifiedSelf     float64 `json:"verified_self"`
+	VerifiedExternal float64 `json:"verified_external"`
+	Unverified       float64 `json:"unverified"`
+	EventCount       int     `json:"event_count"`
 }
 
 // SeriesState is the latest derived result for one independently comparable series.
@@ -131,8 +167,15 @@ type SeriesState struct {
 	Reconciliation
 	Noise         NoiseReport          `json:"noise"`
 	Migration     *DefinitionMigration `json:"migration,omitempty"`
+	Breakpoints   []Breakpoint         `json:"breakpoints,omitempty"`
 	RecentEntries []AttributionEntry   `json:"recent_entries,omitempty"`
-	UpdatedAt     time.Time            `json:"updated_at"`
+	// LastMeasuredAt is the greatest real measured_at among usable observations, never the rollup UpdatedAt.
+	LastMeasuredAt  time.Time       `json:"last_measured_at,omitzero"`
+	FreshnessState  FreshnessState  `json:"freshness_state"`
+	CollectionState CollectionState `json:"collection_state"`
+	HasTimestamps   bool            `json:"has_timestamps"`
+	Windows         []WindowSummary `json:"windows,omitempty"`
+	UpdatedAt       time.Time       `json:"updated_at"`
 }
 
 // MetricBoard joins a metric definition with all of its current series results.

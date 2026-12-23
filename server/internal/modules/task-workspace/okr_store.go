@@ -185,6 +185,8 @@ type okrActivePointer struct {
 type okrObservationReceipt struct {
 	Fingerprint string                         `json:"fingerprint"`
 	Result      okrwire.ObservationWriteResult `json:"result"`
+	// Artifact is set for batch artifact receipts. Result remains the zero value in that case.
+	Artifact *okrwire.ArtifactIngestResult `json:"artifact,omitempty"`
 }
 
 func okrEncode(value any) ([]byte, error) {

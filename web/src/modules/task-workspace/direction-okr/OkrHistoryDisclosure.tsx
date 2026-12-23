@@ -26,6 +26,8 @@ export interface OkrHistoryDisclosureProps {
   pastCycles: readonly OkrCycleHistory[];
   historyLoaded: boolean;
   historyLoading: boolean;
+  archiveLoaded: boolean;
+  archiveLoading: boolean;
   onRequestHistory: () => void;
 }
 
@@ -47,6 +49,8 @@ export function OkrHistoryDisclosure({
   pastCycles,
   historyLoaded,
   historyLoading,
+  archiveLoaded,
+  archiveLoading,
   onRequestHistory,
 }: OkrHistoryDisclosureProps) {
   const [changesOpen, setChangesOpen] = useState(false);
@@ -64,7 +68,7 @@ export function OkrHistoryDisclosure({
   const toggleMilestones = () => {
     const next = !milestonesOpen;
     setMilestonesOpen(next);
-    if (next && !historyLoaded) onRequestHistory();
+    if (next && (!historyLoaded || !archiveLoaded)) onRequestHistory();
   };
 
   return (
@@ -141,7 +145,9 @@ export function OkrHistoryDisclosure({
         </button>
         <DisclosurePanel open={milestonesOpen}>
           <div className="tw-okr-disclosure-body" data-testid="tw-okr-milestones-list">
-            {historyLoading && milestones.length === 0 && pastCycles.length === 0 ? (
+            {(historyLoading || archiveLoading) &&
+            milestones.length === 0 &&
+            pastCycles.length === 0 ? (
               <p className="text-submeta text-ink-3">{t("task-workspace.okr_history_loading")}</p>
             ) : milestones.length === 0 && pastCycles.length === 0 ? (
               <p className="text-submeta text-ink-3">{t("task-workspace.okr_milestones_empty")}</p>

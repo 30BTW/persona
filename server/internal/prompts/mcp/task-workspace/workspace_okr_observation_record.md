@@ -29,6 +29,7 @@
         "definition_version": {"type": "string"},
         "missing_before": {"type": "boolean"},
         "artifact_ref": {"type": "string"},
+        "measurement_scope": {"type": "string"},
         "ratio": {
           "type": "object",
           "additionalProperties": false,

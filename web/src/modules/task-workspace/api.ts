@@ -1447,6 +1447,11 @@ export type OkrSeriesRole = "primary" | "control" | "history";
 export type OkrObservationQuality = "" | "verified" | "provisional" | "suspect" | "invalid";
 export type OkrAttributionState = "verified_self" | "verified_external" | "unverified";
 export type OkrMeasurementTrust = "missing" | "trusted" | "provisional" | "untrusted" | "definition_changed";
+export type OkrFreshnessState = "fresh" | "stale" | "missing";
+export type OkrCollectionState = "active" | "unauthorized" | "offline" | "unconfigured";
+export type OkrArtifactKind = "code_scale_report" | "benchmark_report";
+export type OkrBudgetAnomaly = "not_configured" | "unknown" | "none" | "pending_retest" | "persistent_exceeded";
+export type OkrWindowName = "24h" | "7d" | "30d" | "all";
 export type OkrTargetStatus =
   | "not_configured"
   | "no_baseline"
@@ -1521,6 +1526,7 @@ export interface OkrMetricSpec {
   target?: number;
   budget_limit?: number;
   definition_version: string;
+  measurement_scope?: string;
   ratio_scope?: OkrRatioScope;
   noise_policy?: OkrNoisePolicy;
 }
@@ -1533,6 +1539,8 @@ export interface OkrMetricSeries {
   baseline_observation_id?: string;
   /** Expected measurement interval in nanoseconds (Go time.Duration). */
   expected_cadence?: number;
+  /** Explicit staleness threshold in nanoseconds; zero falls back to twice the cadence. */
+  stale_after?: number;
 }
 
 export interface OkrRatioSnapshot {
@@ -1551,6 +1559,7 @@ export interface OkrObservation {
   sample_count?: number;
   dispersion?: number;
   main_commit?: string;
+  base_commit?: string;
   mainline_order?: number;
   branch_ref_delta?: number;
   idempotency_key?: string;
@@ -1559,6 +1568,8 @@ export interface OkrObservation {
   definition_version?: string;
   missing_before?: boolean;
   artifact_ref?: string;
+  artifact_kind?: OkrArtifactKind;
+  measurement_scope?: string;
 }
 
 export interface OkrChange {
@@ -1578,6 +1589,9 @@ export interface OkrAttributionEntry {
   id: string;
   from_obs_id: string;
   to_obs_id: string;
+  /** Real measured_at of the interval boundaries, when the ledger has them. */
+  from_measured_at?: string;
+  to_measured_at?: string;
   delta: number;
   state: OkrAttributionState;
   source_refs?: string[];
@@ -1598,6 +1612,7 @@ export interface OkrReconciliation {
   measurement_trust: OkrMeasurementTrust;
   target_status: OkrTargetStatus;
   budget_status: OkrBudgetStatus;
+  budget_anomaly?: OkrBudgetAnomaly;
   change_significance: OkrChangeSignificance;
   attribution_status: OkrAttributionStatus;
   baseline_observation_id?: string;
@@ -1687,11 +1702,32 @@ export interface OkrObservationWriteResult extends OkrReconciliation {
   noise: OkrNoiseReport;
 }
 
+export interface OkrWindowSummary {
+  window: OkrWindowName;
+  /** False for a timed window when measurement timestamps are incomplete. */
+  available: boolean;
+  has_timestamps: boolean;
+  /** Authoritative net change over the full ledger for this window. */
+  delta: number;
+  verified_self: number;
+  verified_external: number;
+  unverified: number;
+  event_count: number;
+}
+
 export interface OkrSeriesState extends OkrReconciliation {
   series: OkrMetricSeries;
   noise: OkrNoiseReport;
   migration?: OkrDefinitionMigration;
   recent_entries?: OkrAttributionEntry[];
+  /** Latest real observation measured_at; never the record's updated_at. */
+  last_measured_at?: string;
+  freshness_state?: OkrFreshnessState;
+  collection_state?: OkrCollectionState;
+  /** True when every ledger interval has a real measurement time. */
+  has_timestamps?: boolean;
+  /** Full-ledger window rollups, not the capped recent_entries list. */
+  windows?: OkrWindowSummary[];
   updated_at: string;
 }
 

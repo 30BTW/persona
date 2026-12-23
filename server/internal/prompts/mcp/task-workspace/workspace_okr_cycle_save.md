@@ -40,6 +40,7 @@
           "target": {"type": "number"},
           "budget_limit": {"type": "number"},
           "definition_version": {"type": "string"},
+          "measurement_scope": {"type": "string"},
           "ratio_scope": {
             "type": "object",
             "additionalProperties": false,
@@ -75,7 +76,8 @@
           "env_fingerprint": {"type": "string"},
           "role": {"type": "string", "enum": ["primary", "control", "history"]},
           "baseline_observation_id": {"type": "string"},
-          "expected_cadence": {"type": "integer", "minimum": 0}
+          "expected_cadence": {"type": "integer", "minimum": 0},
+          "stale_after": {"type": "integer", "minimum": 0}
         }
       }
     }

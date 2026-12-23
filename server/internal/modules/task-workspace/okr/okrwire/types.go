@@ -139,8 +139,10 @@ type MetricSpec struct {
 	Target            *float64        `json:"target,omitempty"`
 	BudgetLimit       *float64        `json:"budget_limit,omitempty"`
 	DefinitionVersion string          `json:"definition_version"`
-	RatioScope        *RatioScope     `json:"ratio_scope,omitempty"`
-	NoisePolicy       NoisePolicy     `json:"noise_policy,omitempty"`
+	// MeasurementScope optionally pins the deterministic file/package/population scope that artifacts must use.
+	MeasurementScope string      `json:"measurement_scope,omitempty"`
+	RatioScope       *RatioScope `json:"ratio_scope,omitempty"`
+	NoisePolicy      NoisePolicy `json:"noise_policy,omitempty"`
 }
 
 // Validate checks a metric definition at an external input boundary.
@@ -222,6 +224,9 @@ type MetricSeries struct {
 	Role                  SeriesRole    `json:"role"`
 	BaselineObservationID ObservationID `json:"baseline_observation_id,omitempty"`
 	ExpectedCadence       time.Duration `json:"expected_cadence,omitempty"`
+	// StaleAfter is the explicit maximum age of the latest real measurement. Zero falls back to twice
+	// ExpectedCadence; when both are zero the series has no configured expiry threshold.
+	StaleAfter time.Duration `json:"stale_after,omitempty"`
 }
 
 // Validate checks a series definition at an external input boundary.
@@ -280,6 +285,7 @@ type Observation struct {
 	SampleCount       int                `json:"sample_count,omitempty"`
 	Dispersion        *float64           `json:"dispersion,omitempty"`
 	MainCommit        string             `json:"main_commit,omitempty"`
+	BaseCommit        string             `json:"base_commit,omitempty"`
 	MainlineOrder     *uint64            `json:"mainline_order,omitempty"`
 	BranchRefDelta    *float64           `json:"branch_ref_delta,omitempty"`
 	IdempotencyKey    string             `json:"idempotency_key,omitempty"`
@@ -288,6 +294,10 @@ type Observation struct {
 	DefinitionVersion string             `json:"definition_version,omitempty"`
 	MissingBefore     bool               `json:"missing_before,omitempty"`
 	ArtifactRef       string             `json:"artifact_ref,omitempty"`
+	ArtifactKind      ArtifactKind       `json:"artifact_kind,omitempty"`
+	// MeasurementScope is the file, package or population definition used by a deterministic artifact. It is
+	// compared across observations so a scope migration cannot silently become a performance or LOC improvement.
+	MeasurementScope string `json:"measurement_scope,omitempty"`
 }
 
 // Validate checks one reported observation at the ingestion boundary.
@@ -365,6 +375,10 @@ type AttributionEntry struct {
 	SourceRefs     []string         `json:"source_refs,omitempty"`
 	ChangeIDs      []ChangeID       `json:"change_ids,omitempty"`
 	RevertsEntryID EntryID          `json:"reverts_entry_id,omitempty"`
+	// ToMeasuredAt is the real measurement time of the interval's ending observation. Timed windows aggregate by
+	// this value; it is never the rollup reconciliation time.
+	FromMeasuredAt time.Time `json:"from_measured_at,omitzero"`
+	ToMeasuredAt   time.Time `json:"to_measured_at,omitzero"`
 	// RevertsChangeIDs preserves the authoritative revert references even when the original entry is outside the
 	// retained reconciliation range and therefore has no RevertsEntryID here.
 	RevertsChangeIDs []ChangeID `json:"reverts_change_ids,omitempty"`
@@ -401,6 +415,19 @@ const (
 	BudgetUnknown       BudgetStatus = "unknown"
 	BudgetWithin        BudgetStatus = "within"
 	BudgetExceeded      BudgetStatus = "exceeded"
+)
+
+// BudgetAnomalyState is the sustained-retest state of an over-budget series. BudgetStatus reports the latest
+// measurement; BudgetAnomaly additionally requires the metric's confirmation window count before calling an
+// over-budget reading persistent. A reading at or below the limit clears the anomaly immediately.
+type BudgetAnomalyState string
+
+const (
+	BudgetAnomalyNotConfigured      BudgetAnomalyState = "not_configured"
+	BudgetAnomalyUnknown            BudgetAnomalyState = "unknown"
+	BudgetAnomalyNone               BudgetAnomalyState = "none"
+	BudgetAnomalyPendingRetest      BudgetAnomalyState = "pending_retest"
+	BudgetAnomalyPersistentExceeded BudgetAnomalyState = "persistent_exceeded"
 )
 
 // ChangeSignificance is the independent noise/retest state of the current movement.
@@ -444,6 +471,7 @@ type Reconciliation struct {
 	MeasurementTrust   MeasurementTrust   `json:"measurement_trust"`
 	TargetStatus       TargetStatus       `json:"target_status"`
 	BudgetStatus       BudgetStatus       `json:"budget_status"`
+	BudgetAnomaly      BudgetAnomalyState `json:"budget_anomaly"`
 	ChangeSignificance ChangeSignificance `json:"change_significance"`
 	AttributionStatus  AttributionStatus  `json:"attribution_status"`
 

@@ -46,6 +46,14 @@ func okrRoutes(store *okrStore) []workspaceRoute {
 			in.DirectionID = direction
 			return store.recordObservation(r.Context(), in)
 		})},
+		{"POST", "/okr/directions/{id}/artifacts", serveWorkspaceBody(store, okrObservationBodyLimit, func(r *http.Request, in okrwire.ArtifactIngestRequest) (okrwire.ArtifactIngestResult, error) {
+			direction, err := okrPathDirection(r, in.DirectionID)
+			if err != nil {
+				return okrwire.ArtifactIngestResult{}, err
+			}
+			in.DirectionID = direction
+			return store.ingestArtifact(r.Context(), in)
+		})},
 		{"GET", "/okr/directions/{id}/history", serveWorkspace(store, func(r *http.Request) (okrwire.HistoryPage, error) {
 			direction, err := okrPathDirection(r, "")
 			if err != nil {

@@ -18,6 +18,9 @@ func okrTools(store *okrStore, prompts modapi.PromptPort) []modapi.MCPTool {
 		workspaceTool(prompts, "workspace_okr_observation_record", func(ctx context.Context, _ modapi.ToolCall, _ string, in okrwire.ObservationWriteRequest) (modapi.ToolResult, error) {
 			return toolWorkspaceResult(store.recordObservation(ctx, in))
 		}),
+		workspaceTool(prompts, "workspace_okr_artifact_ingest", func(ctx context.Context, _ modapi.ToolCall, _ string, in okrwire.ArtifactIngestRequest) (modapi.ToolResult, error) {
+			return toolWorkspaceResult(store.ingestArtifact(ctx, in))
+		}),
 		workspaceTool(prompts, "workspace_okr_controls_set", func(ctx context.Context, _ modapi.ToolCall, _ string, in okrwire.ControlsPatch) (modapi.ToolResult, error) {
 			return toolWorkspaceResult(store.setControls(ctx, in))
 		}),

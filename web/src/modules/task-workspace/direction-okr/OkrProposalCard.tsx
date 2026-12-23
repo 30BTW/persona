@@ -23,7 +23,10 @@ export interface OkrProposalCardProps {
   review?: OkrCycleReview;
   canWrite: boolean;
   busyAction: string | null;
-  onDecide: (action: OkrDecisionAction, feedback?: string) => void;
+  onDecide: (
+    action: OkrDecisionAction,
+    feedback?: string,
+  ) => Promise<boolean | void> | boolean | void;
   onRollover: (action: OkrRolloverAction, nextTitle?: string) => void;
 }
 
@@ -260,12 +263,16 @@ export function OkrProposalCard({
               disabled={!feedback.trim() || disabledActions}
               busy={busyAction === "adjust"}
               testId="tw-okr-adjust-submit"
-              onClick={() => {
+              onClick={async () => {
                 const text = feedback.trim();
                 if (!text) return;
-                onDecide("adjust", text);
-                setAdjusting(false);
-                setFeedback("");
+                const result = await onDecide("adjust", text);
+                // undefined keeps compatibility with older/test handlers; only explicit false
+                // means the request failed and the draft must stay available for retry.
+                if (result !== false) {
+                  setAdjusting(false);
+                  setFeedback("");
+                }
               }}
             >
               {t("task-workspace.okr_adjust_submit")}

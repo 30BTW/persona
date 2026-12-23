@@ -108,3 +108,51 @@ func exceedsNoiseBand(policy NoisePolicy, baseline, current float64) bool {
 	}
 	return false
 }
+
+// evaluateBudgetAnomaly counts consecutive valid, same-environment windows above the configured limit. Unlike the
+// noise band around baseline, this answers "is the budget persistently exceeded?" and clears as soon as a usable
+// reading returns to the limit. A single over-limit reading with confirmation required remains pending_retest.
+func evaluateBudgetAnomaly(
+	spec MetricSpec,
+	currentAvailable bool,
+	latestRejected bool,
+	migrated bool,
+	current float64,
+	windows []noiseWindow,
+) BudgetAnomalyState {
+	if spec.BudgetLimit == nil {
+		return BudgetAnomalyNotConfigured
+	}
+	if !currentAvailable || latestRejected || migrated {
+		return BudgetAnomalyUnknown
+	}
+	if current <= *spec.BudgetLimit {
+		return BudgetAnomalyNone
+	}
+	required := spec.NoisePolicy.ConfirmationWindows
+	if required < 1 {
+		required = 1
+	}
+	count := 0
+	for i := len(windows) - 1; i >= 0; i-- {
+		window := windows[i]
+		if spec.NoisePolicy.MinSampleCount > 0 && window.observation.SampleCount < spec.NoisePolicy.MinSampleCount {
+			break
+		}
+		if window.observation.Value <= *spec.BudgetLimit {
+			break
+		}
+		count++
+		if window.gapBefore {
+			break
+		}
+	}
+	// The current value can be the frozen baseline observation before any interval exists.
+	if count == 0 {
+		count = 1
+	}
+	if count < required {
+		return BudgetAnomalyPendingRetest
+	}
+	return BudgetAnomalyPersistentExceeded
+}

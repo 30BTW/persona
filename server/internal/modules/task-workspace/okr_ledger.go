@@ -116,14 +116,24 @@ func (s *okrStore) reconcileSeries(snapshot okrwire.CycleSnapshot, series okrwir
 	if len(recent) > okrRecentEntries {
 		recent = recent[len(recent)-okrRecentEntries:]
 	}
-	return okrwire.SeriesState{
+	lastMeasuredAt := okrLatestMeasuredAt(series, observations)
+	hasTimestamps, windows := okrWindowSummaries(result.Entries, lastMeasuredAt, now)
+	state := okrwire.SeriesState{
 		Series:         series,
 		Reconciliation: result.Reconciliation,
 		Noise:          result.Noise,
 		Migration:      result.Migration,
+		Breakpoints:    append([]okrwire.Breakpoint(nil), result.Breakpoints...),
 		RecentEntries:  append([]okrwire.AttributionEntry(nil), recent...),
+		LastMeasuredAt: lastMeasuredAt,
+		HasTimestamps:  hasTimestamps,
+		Windows:        windows,
 		UpdatedAt:      now,
-	}, nil
+	}
+	// The writer has already checked collection authorization. Read paths replace this with the current control
+	// value, so revoking authorization takes effect without waiting for the next observation.
+	okrApplyFreshness(&state, true, now)
+	return state, nil
 }
 
 func (s *okrStore) reconcileAll(snapshot okrwire.CycleSnapshot, observations []okrwire.Observation, changes []okrwire.Change, now time.Time) ([]okrwire.SeriesState, error) {
@@ -281,6 +291,7 @@ func (s *okrStore) recordObservation(ctx context.Context, in okrwire.Observation
 		}
 		result := okrwire.ObservationWriteResult{
 			ObservationID:  observation.ID,
+			SeriesID:       observation.SeriesID,
 			Reconciliation: state.Reconciliation,
 			Noise:          state.Noise,
 		}
@@ -419,23 +430,6 @@ func (s *okrStore) refreshRollups(ctx context.Context, direction, tenure, cycleI
 	return okrConflictf("concurrent rollup update; retry the evidence write")
 }
 
-func (s *okrStore) seriesStates(ctx context.Context, direction, tenure, cycleID string) ([]okrwire.SeriesState, error) {
-	prefix := okrRollupPrefix(direction, tenure, cycleID)
-	records, err := s.scanAll(ctx, okrRollupCollection, modapi.RecordScanSortAsc, prefix, okrPrefixEnd(prefix))
-	if err != nil {
-		return nil, err
-	}
-	states := make([]okrwire.SeriesState, 0, len(records))
-	for i := range records {
-		state, err := okrDecode[okrwire.SeriesState](&records[i])
-		if err != nil {
-			return nil, err
-		}
-		states = append(states, state)
-	}
-	return states, nil
-}
-
 func (s *okrStore) board(ctx context.Context, query okrwire.DirectionQuery) (okrwire.Board, error) {
 	if err := s.ready(); err != nil {
 		return okrwire.Board{}, err
@@ -479,9 +473,23 @@ func (s *okrStore) board(ctx context.Context, query okrwire.DirectionQuery) (okr
 		return board, nil
 	}
 	board.Cycle = &snapshot
-	states, err := s.seriesStates(ctx, direction, tenure, string(snapshot.Cycle.ID))
+	now := s.now().UTC()
+	observations, err := s.loadObservations(ctx, direction, tenure, string(snapshot.Cycle.ID))
 	if err != nil {
 		return okrwire.Board{}, err
+	}
+	changes, err := s.loadChanges(ctx, direction, tenure, string(snapshot.Cycle.ID))
+	if err != nil {
+		return okrwire.Board{}, err
+	}
+	// Recompute at read time so freshness and sliding windows use the current clock and the complete ledger,
+	// rather than the last write's UpdatedAt or a capped recent-entry list.
+	states, err := s.reconcileAll(snapshot, observations, changes, now)
+	if err != nil {
+		return okrwire.Board{}, err
+	}
+	for i := range states {
+		okrApplyFreshness(&states[i], permissions.CollectionAuthorized, now)
 	}
 	bySeries := make(map[okrwire.SeriesID]okrwire.SeriesState, len(states))
 	for _, state := range states {
@@ -529,6 +537,11 @@ func (s *okrStore) history(ctx context.Context, direction, tenure, cycleID, seri
 		return okrwire.HistoryPage{}, err
 	}
 	tenure = resolvedTenure
+	permissions, _, err := s.controls(ctx, direction, tenure)
+	if err != nil {
+		return okrwire.HistoryPage{}, err
+	}
+	now := s.now().UTC()
 	page := okrwire.HistoryPage{
 		DirectionID: okrwire.DirectionID(direction),
 		TenureID:    okrwire.TenureID(tenure),
@@ -543,13 +556,6 @@ func (s *okrStore) history(ctx context.Context, direction, tenure, cycleID, seri
 		if snapshot.Cycle.ID == "" {
 			return okrwire.HistoryPage{}, okrNotFoundf("cycle %q does not exist", cycleID)
 		}
-		states, err := s.seriesStates(ctx, direction, tenure, cycleID)
-		if err != nil {
-			return okrwire.HistoryPage{}, err
-		}
-		historyCycle := okrwire.CycleHistory{CycleSnapshot: snapshot, Series: states}
-		page.Cycles = append(page.Cycles, historyCycle)
-
 		observations, err := s.loadObservations(ctx, direction, tenure, cycleID)
 		if err != nil {
 			return okrwire.HistoryPage{}, err
@@ -558,6 +564,16 @@ func (s *okrStore) history(ctx context.Context, direction, tenure, cycleID, seri
 		if err != nil {
 			return okrwire.HistoryPage{}, err
 		}
+		states, err := s.reconcileAll(snapshot, observations, changes, now)
+		if err != nil {
+			return okrwire.HistoryPage{}, err
+		}
+		for i := range states {
+			okrApplyFreshness(&states[i], permissions.CollectionAuthorized, now)
+		}
+		historyCycle := okrwire.CycleHistory{CycleSnapshot: snapshot, Series: states}
+		page.Cycles = append(page.Cycles, historyCycle)
+
 		page.Entries = []okrwire.AttributionEntry{}
 		for _, series := range snapshot.Series {
 			if seriesID != "" && string(series.ID) != seriesID {
@@ -598,9 +614,21 @@ func (s *okrStore) history(ctx context.Context, direction, tenure, cycleID, seri
 		if err != nil {
 			return okrwire.HistoryPage{}, err
 		}
-		states, err := s.seriesStates(ctx, direction, tenure, string(snapshot.Cycle.ID))
+		cycleID := string(snapshot.Cycle.ID)
+		observations, err := s.loadObservations(ctx, direction, tenure, cycleID)
 		if err != nil {
 			return okrwire.HistoryPage{}, err
+		}
+		changes, err := s.loadChanges(ctx, direction, tenure, cycleID)
+		if err != nil {
+			return okrwire.HistoryPage{}, err
+		}
+		states, err := s.reconcileAll(snapshot, observations, changes, now)
+		if err != nil {
+			return okrwire.HistoryPage{}, err
+		}
+		for i := range states {
+			okrApplyFreshness(&states[i], permissions.CollectionAuthorized, now)
 		}
 		page.Cycles = append(page.Cycles, okrwire.CycleHistory{CycleSnapshot: snapshot, Series: states})
 	}

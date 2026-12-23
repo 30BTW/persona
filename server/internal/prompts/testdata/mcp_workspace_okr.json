@@ -1,4 +1,364 @@
 {
+  "workspace_okr_artifact_ingest/en": {
+    "Name": "workspace_okr_artifact_ingest",
+    "Description": "Ingest one structured, verified code-scale or performance-benchmark report and let the server recompute reconciliation and attribution. No shell command or arbitrary script is executed. Repeating the same idempotency_key with identical content returns the earlier result; different content conflicts. Collection authorization is required. Do not send verified_self, verified_external, delta or other attribution claims: pass artifact facts, series IDs, values, measurement time, environment, sample count, commit range and file scope only.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id",
+        "tenure_id",
+        "cycle_id",
+        "artifact_id",
+        "source_ref",
+        "kind",
+        "measured_at"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        },
+        "cycle_id": {
+          "type": "string"
+        },
+        "artifact_id": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "idempotency_key": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "source_ref": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "code_scale_report",
+            "benchmark_report"
+          ]
+        },
+        "measured_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "main_commit": {
+          "type": "string"
+        },
+        "base_commit": {
+          "type": "string"
+        },
+        "mainline_order": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "definition_version": {
+          "type": "string"
+        },
+        "code_scale": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "file_scope",
+            "values"
+          ],
+          "properties": {
+            "file_scope": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "values": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "benchmark": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "env_fingerprint",
+            "sample_count"
+          ],
+          "properties": {
+            "env_fingerprint": {
+              "type": "string"
+            },
+            "sample_count": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "dispersion": {
+              "type": "number",
+              "minimum": 0
+            },
+            "p50": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "number"
+              }
+            },
+            "p95": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "workspace_okr_artifact_ingest/ja": {
+    "Name": "workspace_okr_artifact_ingest",
+    "Description": "構造化された検証済み測定レポート（コード規模または性能ベンチマーク）を取り込み、サーバーに対帳と归因を再計算させます。シェルコマンドや任意のスクリプトは実行されません。同じ idempotency_key と同じ内容の再送は既存結果を返し、内容が違えば競合します。collection_authorized が必要です。verified_self、verified_external、delta などの归因値は送信せず、成果物の事実、series_id、値、測定時刻、環境、標本数、コミット範囲とファイル範囲だけを渡してください。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id",
+        "tenure_id",
+        "cycle_id",
+        "artifact_id",
+        "source_ref",
+        "kind",
+        "measured_at"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        },
+        "cycle_id": {
+          "type": "string"
+        },
+        "artifact_id": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "idempotency_key": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "source_ref": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "code_scale_report",
+            "benchmark_report"
+          ]
+        },
+        "measured_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "main_commit": {
+          "type": "string"
+        },
+        "base_commit": {
+          "type": "string"
+        },
+        "mainline_order": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "definition_version": {
+          "type": "string"
+        },
+        "code_scale": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "file_scope",
+            "values"
+          ],
+          "properties": {
+            "file_scope": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "values": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "benchmark": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "env_fingerprint",
+            "sample_count"
+          ],
+          "properties": {
+            "env_fingerprint": {
+              "type": "string"
+            },
+            "sample_count": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "dispersion": {
+              "type": "number",
+              "minimum": 0
+            },
+            "p50": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "number"
+              }
+            },
+            "p95": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "workspace_okr_artifact_ingest/zh-Hans": {
+    "Name": "workspace_okr_artifact_ingest",
+    "Description": "摄入一份已核验的结构化代码规模或性能基准报告，并由服务端重新计算对账与归因。不会执行 Shell 命令或任意脚本。相同 idempotency_key 和相同内容的重放返回已有结果，同键不同内容返回冲突。需要 collection_authorized。不要提交 verified_self、verified_external、delta 等归因声明，只传产物事实、序列 ID、数值、测量时间、环境、样本数、提交区间和文件口径。",
+    "InputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction_id",
+        "tenure_id",
+        "cycle_id",
+        "artifact_id",
+        "source_ref",
+        "kind",
+        "measured_at"
+      ],
+      "properties": {
+        "direction_id": {
+          "type": "string"
+        },
+        "tenure_id": {
+          "type": "string"
+        },
+        "cycle_id": {
+          "type": "string"
+        },
+        "artifact_id": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "idempotency_key": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "source_ref": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "code_scale_report",
+            "benchmark_report"
+          ]
+        },
+        "measured_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "main_commit": {
+          "type": "string"
+        },
+        "base_commit": {
+          "type": "string"
+        },
+        "mainline_order": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "definition_version": {
+          "type": "string"
+        },
+        "code_scale": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "file_scope",
+            "values"
+          ],
+          "properties": {
+            "file_scope": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "values": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "benchmark": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "env_fingerprint",
+            "sample_count"
+          ],
+          "properties": {
+            "env_fingerprint": {
+              "type": "string"
+            },
+            "sample_count": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "dispersion": {
+              "type": "number",
+              "minimum": 0
+            },
+            "p50": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "number"
+              }
+            },
+            "p95": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "workspace_okr_controls_set/en": {
     "Name": "workspace_okr_controls_set",
     "Description": "Update one or more of a direction tenure's four independent controls. ui_visible, target_accepted, collection_authorized and alerts_subscribed never imply one another. Omit fields that must stay unchanged. Supplying expected_revision enables optimistic concurrency checking. unmute=true is not a fifth control; it is an explicit user-requested recovery from durable guidance mute.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
@@ -423,6 +783,9 @@
               "definition_version": {
                 "type": "string"
               },
+              "measurement_scope": {
+                "type": "string"
+              },
               "ratio_scope": {
                 "type": "object",
                 "additionalProperties": false,
@@ -500,6 +863,10 @@
                 "type": "string"
               },
               "expected_cadence": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "stale_after": {
                 "type": "integer",
                 "minimum": 0
               }
@@ -627,6 +994,9 @@
               "definition_version": {
                 "type": "string"
               },
+              "measurement_scope": {
+                "type": "string"
+              },
               "ratio_scope": {
                 "type": "object",
                 "additionalProperties": false,
@@ -704,6 +1074,10 @@
                 "type": "string"
               },
               "expected_cadence": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "stale_after": {
                 "type": "integer",
                 "minimum": 0
               }
@@ -831,6 +1205,9 @@
               "definition_version": {
                 "type": "string"
               },
+              "measurement_scope": {
+                "type": "string"
+              },
               "ratio_scope": {
                 "type": "object",
                 "additionalProperties": false,
@@ -908,6 +1285,10 @@
                 "type": "string"
               },
               "expected_cadence": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "stale_after": {
                 "type": "integer",
                 "minimum": 0
               }
@@ -1309,6 +1690,9 @@
             "artifact_ref": {
               "type": "string"
             },
+            "measurement_scope": {
+              "type": "string"
+            },
             "ratio": {
               "type": "object",
               "additionalProperties": false,
@@ -1423,6 +1807,9 @@
             "artifact_ref": {
               "type": "string"
             },
+            "measurement_scope": {
+              "type": "string"
+            },
             "ratio": {
               "type": "object",
               "additionalProperties": false,
@@ -1535,6 +1922,9 @@
               "type": "boolean"
             },
             "artifact_ref": {
+              "type": "string"
+            },
+            "measurement_scope": {
               "type": "string"
             },
             "ratio": {
