@@ -245,3 +245,50 @@ func TestTraceQueryCoverageOnMiss(t *testing.T) {
 		t.Fatalf("coverage: %+v", src)
 	}
 }
+
+type fakeNodeTraceQuerier struct {
+	spans   []assistantwire.TraceSpan
+	sources []assistantwire.TraceSourceStatus
+	trunc   bool
+}
+
+func (f *fakeNodeTraceQuerier) QueryNodeTraces(_ context.Context, _ assistantwire.TraceQuery) ([]assistantwire.TraceSpan, []assistantwire.TraceSourceStatus, bool) {
+	return f.spans, f.sources, f.trunc
+}
+
+func TestNodeTraceQuerierFrom(t *testing.T) {
+	q := assistantwire.TraceQuery{ID: "lin_q", Limit: 10, IncludeNodes: true}
+	if spans, sources, trunc := NodeTraceQuerierFrom(nil)(context.Background(), q); spans != nil || sources != nil || trunc {
+		t.Fatalf("nil getter returned (%+v, %+v, %v)", spans, sources, trunc)
+	}
+	if spans, sources, trunc := NodeTraceQuerierFrom(func() any { return struct{}{} })(context.Background(), q); spans != nil || sources != nil || trunc {
+		t.Fatalf("non-querier returned (%+v, %+v, %v)", spans, sources, trunc)
+	}
+
+	wantSources := []assistantwire.TraceSourceStatus{
+		{Process: assistantwire.TraceProcessNode, Instance: "node-a", Outcome: assistantwire.TraceSourceOffline},
+		{Process: assistantwire.TraceProcessNode, Instance: "node-b", Outcome: assistantwire.TraceSourceUnsupported},
+	}
+	var current any
+	fn := NodeTraceQuerierFrom(func() any { return current })
+	current = &fakeNodeTraceQuerier{sources: wantSources}
+	c := &Client{
+		TraceRing:       causaltrace.NewRing(8),
+		QueryNodeTraces: fn,
+	}
+	params, _ := json.Marshal(q)
+	res, err := c.handleTraceQuery(context.Background(), params)
+	if err != nil {
+		t.Fatalf("handleTraceQuery: %v", err)
+	}
+	if len(res.Sources) != 3 {
+		t.Fatalf("sources = %+v, want manager + 2 node sources", res.Sources)
+	}
+	outcomes := map[string]assistantwire.TraceSourceOutcome{}
+	for _, s := range res.Sources {
+		outcomes[string(s.Process)+":"+s.Instance] = s.Outcome
+	}
+	if outcomes["node:node-a"] != assistantwire.TraceSourceOffline || outcomes["node:node-b"] != assistantwire.TraceSourceUnsupported {
+		t.Fatalf("unexpected node source outcomes: %+v", outcomes)
+	}
+}
