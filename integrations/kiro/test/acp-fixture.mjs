@@ -70,6 +70,24 @@ if (process.argv.includes('--list-models')) {
 }
 
 async function acp() {
+  // Real Kiro reads agent configs once, when the process starts, and reports the agent a session
+  // runs on as the ACP mode. KIRO_TEST_IGNORE_AGENT makes it ignore --agent (a mismatch).
+  const agentAt = process.argv.indexOf('--agent')
+  const agentName = agentAt >= 0 ? process.argv[agentAt + 1] : ''
+  let agentConfig
+  if (agentName) {
+    try {
+      const home = process.env.USERPROFILE || process.env.HOME
+      agentConfig = JSON.parse(await readFile(join(home, '.kiro', 'agents', agentName + '.json'), 'utf8'))
+    } catch {}
+  }
+  const modeId = agentConfig && !process.env.KIRO_TEST_IGNORE_AGENT ? agentName : 'guarded'
+  const modes = () => ({ currentModeId: modeId, availableModes: [{ id: modeId, name: modeId }] })
+  const policyText = () => {
+    const prompt = typeof agentConfig?.prompt === 'string' ? agentConfig.prompt : ''
+    const at = modeId === agentName ? prompt.indexOf('# Persona supervision policy\n\n') : -1
+    return at >= 0 ? prompt.slice(at + '# Persona supervision policy\n\n'.length) : 'none'
+  }
   const write = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n')
   const reply = (id, result) => write({ id, result })
   const update = (sessionId, update) => write({ method: 'session/update', params: { sessionId, update } })
@@ -169,7 +187,9 @@ async function acp() {
         if (process.cwd() !== realpathSync(params.cwd)) throw new Error('wrong worker directory')
         session = { info: { sessionId: randomUUID(), cwd: params.cwd }, updates: [], model: 'auto' }
         await record({ type: 'new', cwd: params.cwd, mcpServers: params.mcpServers, args: process.argv.slice(2) })
-        reply(id, { sessionId: session.info.sessionId, models: models('auto') })
+        // Real Kiro saves a session file on session/new; most tests keep the older behaviour.
+        if (process.env.KIRO_TEST_SAVE_ON_NEW) await writeFile(join(root, session.info.sessionId + '.json'), JSON.stringify(session))
+        reply(id, { sessionId: session.info.sessionId, models: models('auto'), modes: modes() })
         break
       case 'session/set_model': {
         setModelCalls++
@@ -200,7 +220,7 @@ async function acp() {
         session.model = processModel || 'auto'
         await record({ type: 'load', cwd: params.cwd, mcpServers: params.mcpServers, args: process.argv.slice(2) })
         for (const event of session.updates) update(params.sessionId, event)
-        reply(id, { models: models(session.model) })
+        reply(id, { models: models(session.model), modes: modes() })
         break
       case 'session/prompt': {
         if (active || params.sessionId !== session.info.sessionId) throw new Error('worker session overlap')
@@ -249,6 +269,8 @@ async function acp() {
               { kind: 'reject_once', optionId: 'deny' }, { kind: 'reject_always', optionId: 'never' },
             ],
           } })
+        } else if (text === 'which policy') {
+          await finish([agent('policy: ' + policyText())])
         } else if (text === 'which engine') {
           const at = process.argv.indexOf('--agent-engine')
           await finish([agent('engine: ' + (at >= 0 ? process.argv[at + 1] : 'none'))])
