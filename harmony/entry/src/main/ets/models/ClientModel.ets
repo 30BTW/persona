@@ -767,6 +767,7 @@ export class ClientModel {
   private continuingNewChatTarget: string = '';
   private directoryParent: ClientModel | undefined;
   @Trace todos: ResourceRow[] = [];
+  @Trace taskChangeRevision: number = 0;
   @Trace knowledge: ResourceRow[] = [];
   @Trace knowledgeKind: string = 'projects';
   @Trace inbox: ResourceRow[] = [];
