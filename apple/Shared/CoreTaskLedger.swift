@@ -52,10 +52,12 @@ nonisolated extension TodoItem {
         out.rolePipeline = summary.rolePipeline
         out.effectiveDirectionID = summary.effectiveDirectionID
         out.corePhase = summary.corePhase ?? out.corePhase
+        out.coreIdle = summary.coreIdle
         // `ask_pending` is omitempty: on an authoritative Core summary its absence means no open decision.
         out.askPending = summary.askPending ?? false
         if out.askPending != true { out.ask = nil }
         out.itemType = .task
+        out.reconcileCoreSomeday(previous: self, phase: summary.corePhase)
         out.coreWriteReceipt = false
         out.applyTaskRouteFeatures(routes)
         return out
@@ -82,6 +84,7 @@ nonisolated extension TodoItem {
         out.manager = written.manager ?? out.manager
         out.quiet = written.quiet
         out.itemType = .task
+        out.reconcileCoreSomeday(previous: self, phase: nil)
         out.coreWriteReceipt = false
         out.keepListClassification(from: self)
         out.applyTaskRouteFeatures(routes)
@@ -124,9 +127,35 @@ nonisolated extension TodoItem {
         out.prerequisites = detail.prerequisites ?? prerequisites
         out.rolePipeline = detail.rolePipeline ?? rolePipeline
         out.effectiveDirectionID = detail.effectiveDirectionID ?? effectiveDirectionID
+        out.reconcileCoreSomeday(previous: self, phase: detail.corePhase)
         out.coreWriteReceipt = false
         out.applyTaskRouteFeatures(routes)
         return out
+    }
+
+    /// Core reads do not carry `someday_until`, so a legacy cache can outlive a deferral cleared on another device.
+    /// Non-idle execution phases and an idle reason are positive server evidence that the row is not in Someday.
+    /// A missing idle reason is ambiguous (Someday or an older Manager), and terminal rows keep the historical mark;
+    /// both cases preserve it until a later authoritative transition. A reopen also clears it on a narrow write receipt.
+    private mutating func reconcileCoreSomeday(previous: TodoItem, phase: String?) {
+        switch phase {
+        case "working", "waiting", "needs_you", "pending_review":
+            somedayUntil = nil
+        case "idle" where coreIdle != nil:
+            somedayUntil = nil
+        default:
+            break
+        }
+        if doneAt == nil && previous.doneAt != nil {
+            somedayUntil = nil
+        } else if let reopenedAt {
+            if let previousReopenedAt = previous.reopenedAt, reopenedAt != previousReopenedAt {
+                somedayUntil = nil
+            } else if previous.reopenedAt == nil, reopenedAt > (previous.updatedAt ?? .distantPast) {
+                // A narrow cached row may lack reopened_at; its older updated_at still proves this is a new transition.
+                somedayUntil = nil
+            }
+        }
     }
 }
 
@@ -320,8 +349,10 @@ nonisolated enum CoreTaskViewBuilder {
     /// link just as it does in the server's projection.
     private static func runtimeAsks(for item: TodoItem, interactions: [Interaction]) -> [OwnerAsk] {
         var out: [(date: Date, id: String, ask: OwnerAsk)] = []
-        for agent in item.agents where agent.releasedAt == nil && agent.dismissedAt == nil
-            && (agent.startError ?? "").isEmpty {
+        for agent in item.agents {
+            let parkedID = externalParkInteractionID(for: item, agent: agent)
+            let stopped = agent.releasedAt != nil || agent.dismissedAt != nil
+                || !(agent.startError ?? "").isEmpty
             let cards = interactions.filter { interaction in
                 guard !interaction.isDisplayMirror, interaction.answerableHere else { return false }
                 if interaction.machineID == agent.machineID && interaction.sessionID == agent.sessionID { return true }
@@ -330,11 +361,11 @@ nonisolated enum CoreTaskViewBuilder {
                     return true
                 }
                 return interaction.foldedSide == agent.sessionID && interaction.machineID == agent.machineID
-            }.sorted { a, b in
-                let ad = a.createdAt ?? .distantPast, bd = b.createdAt ?? .distantPast
-                return ad == bd ? a.id < b.id : ad < bd
-            }
-            guard let interaction = cards.first else { continue }
+            }.sorted(by: asksBefore)
+            let linked = parkedID.flatMap { id in cards.first { $0.id == id } }
+            // A released worker remains visible only for the exact card named by its current external-event park.
+            if stopped && linked == nil { continue }
+            guard let interaction = linked ?? cards.first else { continue }
             let secret = interaction.secret == true || interaction.isSecretRun
                 || (interaction.fields ?? []).contains { $0.secret == true }
             let kind: String
@@ -366,6 +397,26 @@ nonisolated enum CoreTaskViewBuilder {
             out.append((interaction.createdAt ?? .distantPast, interaction.id, ask))
         }
         return out.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }.map(\.ask)
+    }
+
+    /// The exact pending card an external-event park names for this worker. Dismissed and failed-start links never
+    /// qualify, matching `parkInteractionID` in the server's To-dos projection.
+    private static func externalParkInteractionID(for item: TodoItem, agent: TodoItem.Agent) -> String? {
+        guard agent.dismissedAt == nil, (agent.startError ?? "").isEmpty,
+              item.supervision?.state == "parked",
+              let evidence = item.supervision?.parked?.evidence,
+              evidence.kind == "external_event",
+              let id = evidence.interactionID, !id.isEmpty else { return nil }
+        return id
+    }
+
+    /// A session's own card before Persona's work card about its turn, then oldest and least id, matching `asksBefore`.
+    private static func asksBefore(_ a: Interaction, _ b: Interaction) -> Bool {
+        let aWork = a.toolName == "persona_triage"
+        let bWork = b.toolName == "persona_triage"
+        if aWork != bWork { return !aWork }
+        let ad = a.createdAt ?? .distantPast, bd = b.createdAt ?? .distantPast
+        return ad == bd ? a.id < b.id : ad < bd
     }
 
     private static func nonEmpty(_ text: String?) -> String? {
