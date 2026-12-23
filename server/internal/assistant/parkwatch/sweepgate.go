@@ -3,6 +3,7 @@ package parkwatch
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // SweepGate lets one watch sweep run at a time without dropping a request that comes while one runs: the request is
@@ -32,6 +33,20 @@ func (g *SweepGate) Next(stopping func() bool) bool {
 		if stopping() || !g.again.Load() || !g.run.TryLock() {
 			return false
 		}
+	}
+}
+
+// Run is the holder's loop after Request said true: each pass takes the pending request first and only then reads the
+// clock, so a pass never runs at a time earlier than a request it took (a request is written, with its own time, before
+// it is made; a later request finds the flag cleared and gets a pass of its own). asked, the time the first caller
+// gave, is a floor: no pass runs at an earlier time (a test may give a time of its own).
+func (g *SweepGate) Run(stopping func() bool, asked time.Time, clock func() time.Time, pass func(at time.Time)) {
+	for g.Next(stopping) {
+		at := clock()
+		if asked.After(at) {
+			at = asked
+		}
+		pass(at)
 	}
 }
 

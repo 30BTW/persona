@@ -406,19 +406,17 @@ func (s *Service) wakeParkWatch(ctx context.Context, row db.ParkWatchRow, o park
 }
 
 // startParkWatchSweep never holds up supervision while a node is offline. A request during a running sweep is not
-// dropped: that sweep goes round once more (parkwatch.SweepGate), at a fresh now so it claims what was queued since.
+// dropped: that sweep goes round once more (parkwatch.SweepGate), at a now read after it took the request.
 func (s *Service) startParkWatchSweep(ctx context.Context, now time.Time) {
 	stopping := func() bool { return s.stopping.Load() || ctx.Err() != nil }
 	if stopping() || !s.parkWatchSweep.Request() {
 		return
 	}
-	go func() {
-		for ; s.parkWatchSweep.Next(stopping); now = time.Now().UTC() {
-			bounded, cancel := context.WithTimeout(ctx, 150*time.Second)
-			s.sweepParkWatches(bounded, now)
-			cancel()
-		}
-	}()
+	go s.parkWatchSweep.Run(stopping, now, func() time.Time { return time.Now().UTC() }, func(at time.Time) {
+		bounded, cancel := context.WithTimeout(ctx, 150*time.Second)
+		defer cancel()
+		s.sweepParkWatches(bounded, at)
+	})
 }
 
 // agentParkWatchRequest admits a monitor only for the reporting agent's own task.
