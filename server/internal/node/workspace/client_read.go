@@ -71,10 +71,11 @@ func wideRoots(home string, real func(string) (string, error)) func(root, realRo
 	if home == "" {
 		return func(string, string) bool { return true }
 	}
-	spellings := []string{filepath.Clean(home)}
-	if h, err := real(home); err == nil {
-		spellings = append(spellings, h)
+	h, err := real(home)
+	if err != nil { // a home its links cannot be followed for is unknown: every root is wide
+		return func(string, string) bool { return true }
 	}
+	spellings := []string{filepath.Clean(home), h}
 	var above []os.FileInfo
 	for _, h := range spellings {
 		for p := h; ; p = filepath.Dir(p) {

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -197,5 +198,31 @@ func TestWideRootsByFileIdentity(t *testing.T) {
 		if got := wideFor(tc.home)(tc.root); got != tc.want {
 			t.Errorf("%s: wide(%s) with home %s = %v, want %v", tc.name, tc.root, tc.home, got, tc.want)
 		}
+	}
+}
+
+// A home folder whose links cannot be followed is as unknown as no home: every root is wide, though the home folder
+// itself can be looked at.
+func TestWideRootsWhenHomeCannotBeFollowed(t *testing.T) {
+	home := t.TempDir()
+	ordinary := filepath.Join(home, "proj")
+	if err := os.Mkdir(ordinary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	refuseHome := func(p string) (string, error) {
+		if p == home {
+			return "", errors.New("off limits")
+		}
+		return filepath.EvalSymlinks(p)
+	}
+	wide := wideRoots(home, refuseHome)
+	if !wide(ordinary, ordinary) {
+		t.Fatal("a folder below a home that cannot be followed was taken as narrow")
+	}
+	if above := filepath.Dir(home); !wide(above, above) {
+		t.Fatal("the folder above a home that cannot be followed was taken as narrow")
+	}
+	if wideRoots(home, filepath.EvalSymlinks)(ordinary, ordinary) {
+		t.Fatal("a folder below a followable home was taken as wide")
 	}
 }
