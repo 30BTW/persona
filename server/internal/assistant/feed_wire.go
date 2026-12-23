@@ -2,8 +2,8 @@ package assistant
 
 import (
 	"context"
+	"maps"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/feed"
@@ -76,25 +76,7 @@ func (s *Service) shownFeed(ctx context.Context, conversation string, items []Fe
 // extensionFeed is what of a feed's items and of the plans they name an extension's token is shown
 // (feed.ExtensionFeed), the plans as tasks.go keeps them.
 func (s *Service) extensionFeed(ctx context.Context, items []FeedItem, plans map[string]*TaskPlan) ([]FeedItem, map[string]*TaskPlan, func(TaskCard) bool) {
-	return feed.ExtensionFeed(feedOf(s), ctx, items, plans, planScope, func(p *TaskPlan, shown func(string) bool) *TaskPlan {
-		return p.naming(s.namesShown(ctx, shown))
-	})
-}
-
-// naming is p with its tasks naming the to-dos n lets them name (feed.ExtensionFeed).
-func (p *TaskPlan) naming(n taskview.Names) *TaskPlan {
-	if p == nil {
-		return nil
-	}
-	cp := *p
-	cp.Tasks = slices.Clone(p.Tasks)
-	for i := range cp.Tasks {
-		t := &cp.Tasks[i]
-		n.Keep(&t.PartOf, &t.RequestGate, &t.Parent, &t.Continues, &t.ReuseTodo)
-		t.After, t.Prerequisites, t.CoveredBy = n.List(t.After), n.Prerequisites(t.Prerequisites), n.CoveredBy(t.CoveredBy)
-		t.Brief, t.DistinctFrom = t.Brief.naming(n), slices.DeleteFunc(slices.Clone(t.DistinctFrom), func(d TaskDistinctFrom) bool { return n.Hides(d.TodoID) })
-	}
-	return &cp
+	return feed.ExtensionFeed(feedOf(s), ctx, items, plans, planScope, s.todosSaid)
 }
 
 // planScope is what an extension's scope reads of a plan (feed.ExtensionFeed): its tasks' to-dos and directories, in
@@ -265,4 +247,14 @@ func (h feedHost) TodoOpen(id string) bool {
 
 func (h feedHost) TodosHidden(ctx context.Context, ids []string) map[string]bool {
 	return h.s.todosHidden(ctx, ids, nil)
+}
+
+func (s *Service) todosSaid(texts []string) [][]string {
+	s.todos.mu.RLock()
+	titles := make(map[string]string, len(s.todos.todos))
+	for id, t := range s.todos.todos {
+		titles[id] = t.Title
+	}
+	s.todos.mu.RUnlock()
+	return taskview.Said(texts, maps.All(titles))
 }

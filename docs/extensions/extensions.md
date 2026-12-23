@@ -2217,11 +2217,23 @@ extensions configured in `manager.json`, and `trust: owner` extensions included 
   computer (#12216): 404 `machine_not_found` for a computer that is not one of the hub's, 503 `machine_offline` with
   `Retry-After` for one that is off now, and on one that is on 409 `agent_not_listed`, with `Retry-After` (an Agent
   just started is answered before its computer lists it, so try again). Every to-do it is shown reads as a device reads it,
-  naming another to-do only when it is shown that to-do too. The id of any other is left out (`part_of`, prerequisites and
-  blockers, `split_from`, `merged_into`, `covered_by`, a wait on another to-do's result, a review's follow-up, a brief's
-  `distinct_from`), and its title gives way to the words for a to-do that is not named, so a row still says that it waits
-  and a prerequisite is still counted. That holds in the list, the single to-do, the replies to its own writes, the Core
-  task reads and the plans of a chat's feed. The list's `counts` are a device's, which count, as numbers, the to-dos it is not shown too. What told a to-do's history stays: a run's link keeps a directory in the
+  naming another to-do only when it is shown that to-do too. The rule is applied once, to the finished answer,
+  whatever its fields are called (`routes.Unnamed`, `taskview.Names`): a field that holds the id of any other to-do is
+  left out, or empty where the field is always there (a prerequisite's `todo_id`, a wait's `target`), and its title
+  gives way to the words for a to-do that is not named ("Related to-do"), in a field and inside a sentence, the title
+  it had before and one a line cuts short included. An entry of a list that is about such a to-do is left out, unless
+  the list counts what a row waits for (`prerequisites`, `prerequisite_blockers`, `active_blockers`, a queue's
+  `blockers`, a plan's `overlaps`): there it stays, with an empty id, so an empty `prerequisite_blockers` still means
+  that the gate was passed. A row's own `title` and `notes` are the owner's words and are not reworded. A refusal
+  repeats the ids the request sent, so it reads the same for a to-do the token is not shown as for one that does not
+  exist. The rule holds for the answers the manager gives an extension's token about to-dos, tasks, plans and chats'
+  feeds, the replies to its own writes included, and for `todo.decision` and `leader.report`; an Inbox row keeps the
+  message's own words, and what the manager writes beside it follows the rule. A line the manager writes into a chat
+  about no single to-do is left out when it tells of such a to-do. A to-do that no longer exists is left out of the
+  fields that link a row to another to-do. Knowledge-base and space files are the owner's, read as they are kept. An
+  answer that names no such to-do leaves byte for byte as it was built. The list's `counts` are a device's, which
+  count, as numbers, the to-dos it is not shown too. What told a to-do's history stays: a run's link keeps a directory
+  in the
   space when the run's shell leaves it, and a space's unlink, move or void releases such a link rather than delete it.
   Such a task's outcome is not written into a knowledge-base project's timeline or worker memory (`memory.jsonl`) either, where `kb.read` would read it:
   one that only cannot be told yet waits, is written once the task is told outside the space and is

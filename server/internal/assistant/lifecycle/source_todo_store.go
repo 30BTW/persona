@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -33,5 +34,9 @@ func StoreSourceTodo(ctx context.Context, store SettingsReader, scope string, in
 	}
 	row := PlannedTodo("todo_"+hex.EncodeToString(id[:]), in.Title, in.Notes, db.TodoEdit{}, time.Now().UTC())
 	row = CreationDefaults(ctx, st, row, false)
-	return st.CreateSourceTodo(ctx, scope, in.Source, in.SourceKey, row)
+	row, created, err := st.CreateSourceTodo(ctx, scope, in.Source, in.SourceKey, row)
+	if err == nil && created {
+		taskview.Judge(ctx, row.ID, true) // the reply to its creator says which it is
+	}
+	return row, created, err
 }

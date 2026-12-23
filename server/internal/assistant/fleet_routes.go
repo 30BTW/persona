@@ -184,7 +184,13 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 		apierr.WriteJSON(w, map[string]any{"ok": true, "recorded": recorded})
 	})
 	mux.Handle("/", next)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/interactions/") {
+			s.serveTold(w, r, mux.ServeHTTP) // the rest is a run's own words, or next's, which does so itself
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // writeEnded answers a resolve of an ended interaction: 200 with already when already resolved (or same dismiss/cancel),

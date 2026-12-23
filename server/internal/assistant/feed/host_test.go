@@ -2,11 +2,13 @@ package feed
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -18,6 +20,7 @@ type fakeHost struct {
 	*platformtest.FakeBase
 	hiddenSpaces  map[string]bool   // the spaces extensions may not see
 	hiddenTodos   map[string]bool   // the to-dos judged, true for hidden
+	titles        map[string]string // to-do → its title
 	openTodos     map[string]bool   // the to-dos in memory and not done
 	noted         map[string]string // conversation → its noted space
 	spaces        map[string]string // conversation → its space as ConversationSpace tells it
@@ -50,6 +53,10 @@ func (h *fakeHost) ConversationMachine(_ context.Context, sid, machine string) s
 func (h *fakeHost) ConversationSpace(_ context.Context, id string) (string, bool) {
 	sp, ok := h.spaces[id]
 	return sp, ok
+}
+
+func (h *fakeHost) said(texts []string) [][]string {
+	return taskview.Said(texts, maps.All(h.titles))
 }
 
 func (h *fakeHost) EnsureTodosLoaded(context.Context) error { return nil }

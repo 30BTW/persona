@@ -55,7 +55,7 @@ func (s *Service) writeTodoTopology(ctx context.Context, prepare func() error, w
 		s.todos.mu.Lock()
 		defer s.todos.mu.Unlock()
 		for _, row := range w.created {
-			updated = append(updated, s.addTodoRowLocked(row))
+			updated = append(updated, s.addTodoRowLocked(ctx, row))
 			categoryChanges = append(categoryChanges, row.ID)
 		}
 		for _, row := range w.edited {

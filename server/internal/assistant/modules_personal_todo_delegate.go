@@ -63,7 +63,7 @@ func (p personalTodoPort) delegateLocked(ctx context.Context, store personalTodo
 	}
 	if created {
 		s.todos.mu.Lock()
-		s.addTodoRowLocked(task)
+		s.addTodoRowLocked(ctx, task)
 		s.todos.mu.Unlock()
 	}
 	return result, created, nil

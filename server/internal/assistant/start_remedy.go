@@ -515,7 +515,7 @@ func (s *Service) giveUpStart(ctx context.Context, id, by string, told bool) str
 // conversation supervises t: what the hub says itself when the supervision turn that saw the failure did not (#2570).
 func (s *Service) failedStartNotice(ctx context.Context, conversation string, t Todo, machine, reason string) {
 	text := i18n.T(s.lang(ctx), "assistant-tasks.start_remedy_notice", i18n.Args{"title": t.Title, "reason": reason})
-	if _, err := s.appendFeed(ctx, conversation, feedNotice, "", noticeBody{Text: text}); err != nil {
+	if _, err := s.appendFeedOnce(ctx, "feed_start_"+randomHex(4)+"_"+t.ID, conversation, feedNotice, "", noticeBody{Text: text}); err != nil { // the id: ExtensionFeed
 		s.logf("task %s: notice: %v", t.ID, err)
 	}
 	if t.Supervision != nil && t.Supervision.Supervisor != "" {

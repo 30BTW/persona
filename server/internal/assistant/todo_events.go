@@ -708,6 +708,7 @@ func (s *Service) todoSendEvents() {
 				e.heldTries = 0 // told: the next one held waits from todoRetryAfter again
 			}
 			e.qmu.Unlock()
+			n.params = s.toldEvent(n.params)
 		}
 		if publisher.TodoEvent(n.event, n.params) != nil {
 			s.logf("todos: %s could not be told to the extensions", n.event)

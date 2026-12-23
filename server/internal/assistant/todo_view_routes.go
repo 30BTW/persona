@@ -362,7 +362,7 @@ func (s *Service) viewedTodoRuns(ctx context.Context, id string, extension, lega
 			}
 			hierarchy = visible
 			*t.taskSummary = taskview.ShownTo(true, visible, func(row listedTodo) string { return row.ID })(*t.taskSummary)
-			t = t.forExtension(s.extensionNames(ctx, func(n taskview.Names) { t.forExtension(n) }))
+			t = t.forExtension()
 		} else {
 			populateTodoParentTitles(hierarchy)
 		}

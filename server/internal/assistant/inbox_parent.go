@@ -200,6 +200,12 @@ func (s *Service) inboxParentRoutes() {
 	s.handle("GET /api/v1/inbox/tree/{kind}/{id...}", func(w http.ResponseWriter, r *http.Request) {
 		inboxcontext.ServeInboxTree(inboxVisGate(s), w, r, s.inboxTree,
 			func(t InboxTree, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) (InboxTree, bool) {
+				unshown := false
+				if t.Node.Kind == ParentTodo {
+					_ = s.ensureTodosLoaded(r.Context()) // when they cannot be read, none is known to be shown
+					// One not kept is hidden too: what hangs under it says no more than under one the extension is not shown.
+					unshown = s.todosHidden(r.Context(), []string{t.Node.ID}, nil)[t.Node.ID]
+				}
 				b := &s.inbox
 				b.mu.Lock()
 				defer b.mu.Unlock()
@@ -210,6 +216,9 @@ func (s *Service) inboxParentRoutes() {
 						return up.Item == nil || inboxVisibilityAllowedLocked(b, up.Item, visCfg, allowed)
 					})
 				t.Children, t.Ancestors = children, ancestors
+				if unshown {
+					t.Children = []InboxItem{}
+				}
 				return t, ok
 			},
 			func(w http.ResponseWriter, r *http.Request, t InboxTree) bool {

@@ -164,7 +164,7 @@ func (s *Service) CommitInboxTask(ctx context.Context, row db.TodoRow, commit fu
 		return assistantwire.TaskWritten{}, err
 	}
 	s.todos.mu.Lock()
-	out := s.addTodoRowLocked(row)
+	out := s.addTodoRowLocked(ctx, row)
 	s.todos.mu.Unlock()
 	return s.taskWritten(out), nil
 }

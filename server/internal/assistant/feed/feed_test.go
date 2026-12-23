@@ -95,10 +95,9 @@ func TestOpenFeedAddsTheKeptCardsThatStillAsk(t *testing.T) {
 	}
 }
 
-// testPlan is a plan as a caller keeps it, read by planTasks and planParents.
+// testPlan is a plan as a caller keeps it, read by planTasks.
 type testPlan struct {
-	PartOf string `json:"part_of,omitempty"`
-	Tasks  []struct {
+	Tasks []struct {
 		TodoID string `json:"todo_id"`
 		Cwd    string `json:"cwd"`
 	} `json:"tasks"`
@@ -114,13 +113,6 @@ func planTasks(p *testPlan) (todos, dirs []string, ok bool) {
 	return todos, dirs, true
 }
 
-func planParents(p *testPlan, shown func(string) bool) *testPlan {
-	if p == nil || p.PartOf == "" || shown(p.PartOf) {
-		return p
-	}
-	return &testPlan{Tasks: p.Tasks}
-}
-
 func plan(tasks ...[2]string) *testPlan {
 	p := &testPlan{}
 	for _, t := range tasks {
@@ -132,26 +124,25 @@ func plan(tasks ...[2]string) *testPlan {
 	return p
 }
 
-// A plan, and the copy its card keeps, name a parent when the extension is shown it.
-func TestExtensionFeedPlansNameAShownParent(t *testing.T) {
-	h := memoryHost(t)
-	h.hiddenTodos = map[string]bool{"task": false, "open-parent": false, "other-parent": true}
-	at := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
-	for parent, want := range map[string]string{"open-parent": "open-parent", "other-parent": "", "unjudged": "", "": ""} {
-		p := plan([2]string{"task", "/work"})
-		p.PartOf = parent
-		items := []assistantwire.FeedItem{card("i-plan", feedPlan, "planA", at, map[string]any{"plan": p})}
-		out, plans, _ := ExtensionFeed(New(h), context.Background(), items, map[string]*testPlan{"planA": p}, planTasks, planParents)
-		var body struct{ Plan testPlan }
-		if len(out) != 1 || json.Unmarshal(out[0].Body, &body) != nil || plans["planA"] == nil {
-			t.Fatalf("parent %q: items %v, plans %v", parent, out, plans)
-		}
-		if plans["planA"].PartOf != want || body.Plan.PartOf != want || len(body.Plan.Tasks) != 1 {
-			t.Errorf("parent %q: the plan names %q, its card %q, want %q", parent, plans["planA"].PartOf, body.Plan.PartOf, want)
-		}
-		if p.PartOf != parent {
-			t.Errorf("parent %q: the caller's plan changed to %q", parent, p.PartOf)
-		}
+// A line the manager writes about no one to-do goes with the to-dos it tells of: it may list what each waits for.
+func TestExtensionFeedLeavesOutALineAboutATodoItIsNotShown(t *testing.T) {
+	h := &fakeHost{FakeBase: platformtest.NewBase(t), hiddenTodos: map[string]bool{"kept": true, "shown": false, "todo_0000000000000aaa": true},
+		titles: map[string]string{"kept": "Quarterly blood results", "shown": "Renew the passport", "todo_0000000000000aaa": "The name it has"}}
+	at := time.Now()
+	line := func(id, text string) assistantwire.FeedItem {
+		return card(id, feedNotice, "", at, map[string]any{"text": text})
+	}
+	items := []assistantwire.FeedItem{
+		line("own", "The computer is on again"),
+		line("of-shown", "Waiting for you:\n• Renew the passport — which form"),
+		line("of-both", "Waiting for you:\n• Renew the passport — which form\n• Quarterly blood results — which clinic"),
+		line("cut", "Didn’t start: Quarterly bl…"),
+		line("feed_start_1f2e_todo_0000000000000aaa", "Didn’t start: the name it had"),
+		line("feed_start_1f2e_todo_0000000000000bbb", "Didn’t start: one deleted since"),
+	}
+	out, _, _ := ExtensionFeed(New(h), context.Background(), items, map[string]*testPlan{}, planTasks, h.said)
+	if want := []string{"own", "of-shown", "feed_start_1f2e_todo_0000000000000bbb"}; !slices.Equal(ids(out), want) {
+		t.Errorf("lines %v, want %v", ids(out), want)
 	}
 }
 
@@ -189,7 +180,7 @@ func TestExtensionFeedFailsClosed(t *testing.T) {
 		"planB": plan([2]string{"hidden", ""}),
 		"planC": plan([2]string{"shown", healthDir}),
 	}
-	out, shownPlans, cardShown := ExtensionFeed(New(h), context.Background(), items, plans, planTasks, planParents)
+	out, shownPlans, cardShown := ExtensionFeed(New(h), context.Background(), items, plans, planTasks, h.said)
 	if want := []string{"i-shown", "i-notice", "i-message", "i-plan", "i-view"}; !slices.Equal(ids(out), want) {
 		t.Fatalf("items %v, want %v", ids(out), want)
 	}

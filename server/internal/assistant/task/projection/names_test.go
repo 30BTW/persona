@@ -1,114 +1,286 @@
 package projection
 
 import (
-	"slices"
+	"encoding/json"
+	"maps"
+	"reflect"
+	"strings"
 	"testing"
+)
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/wireids"
+const (
+	otherID    = "todo_00000000000000aa"
+	otherTitle = "Quarterly blood results"
+	shownID    = "todo_00000000000000bb"
+	goneID     = "todo_00000000000000cc"
 )
 
 func namesForTest() Names {
-	return NamesShown(func(id string) bool { return id == "todo_shown" }, "Related to-do")
+	return NamesWithout(map[string]string{otherID: otherTitle}, []string{goneID, "todo_handoff"}, nil, nil, "Related to-do")
 }
 
-func TestNamesKeepIDsAndTitlesTheReaderIsShown(t *testing.T) {
-	n := namesForTest()
-	shown, other, none, title := "todo_shown", "todo_other", "", "Other title"
-	n.Keep(&shown, &none)
-	n.Titled(&other, &title)
-	if shown != "todo_shown" || none != "" || other != "" || title != "Related to-do" {
-		t.Fatalf("shown %q, none %q, other %q, title %q", shown, none, other, title)
+// told is what the reader gets of answer, its keys sorted, with single quotes for double ones on both sides.
+func told(t *testing.T, n Names, answer string) string {
+	t.Helper()
+	raw, err := n.Answer([]byte(strings.ReplaceAll(answer, "'", `"`)))
+	if err != nil {
+		t.Fatalf("%s: %v", answer, err)
 	}
-	for _, tc := range []struct{ into, reason, wantInto, wantReason string }{
-		{"todo_shown", "merged into todo_shown", "todo_shown", "merged into todo_shown"},
-		{"todo_other", "merged into todo_other", "", ""},
-		{"todo_other", "The owner's own words", "", "The owner's own words"},
-		{"", "Done by hand", "", "Done by hand"},
-	} {
-		into, reason := tc.into, tc.reason
-		if n.Merged(&into, &reason); into != tc.wantInto || reason != tc.wantReason {
-			t.Errorf("merged into %q (%q) = %q (%q)", tc.into, tc.reason, into, reason)
-		}
+	var v any
+	d := json.NewDecoder(strings.NewReader(string(raw)))
+	d.UseNumber()
+	if err := d.Decode(&v); err != nil {
+		t.Fatalf("%s: %v", raw, err)
 	}
-	passed := []string{}
-	if got := n.List(passed); got == nil {
-		t.Error("an empty list, which says a gate was passed, became none")
-	}
-	if got := n.List([]string{"todo_other", "todo_shown"}); !slices.Equal(got, []string{"todo_shown"}) {
-		t.Errorf("list = %v", got)
-	}
-	if got := n.List([]string{"todo_other"}); got != nil {
-		t.Errorf("a list of none the reader is shown = %v, want none", got)
-	}
-	blockers := []assistantwire.TodoActiveBlocker{
-		{ID: "b1", Kind: assistantwire.TodoActiveBlockerKindTodoDone, TargetRef: "todo_other", TargetTitle: "Other title", TargetStatus: "open"},
-		{ID: "b2", Kind: assistantwire.TodoActiveBlockerKindExternalPr, TargetRef: "https://example.com/pull/1"},
-	}
-	got := n.Blockers(blockers)
-	if len(got) != 2 || got[0].TargetRef != "" || got[0].TargetTitle != "Related to-do" || got[1] != blockers[1] || blockers[0].TargetRef != "todo_other" {
-		t.Errorf("blockers = %+v", got)
+	sorted, _ := json.Marshal(v)
+	return strings.ReplaceAll(string(sorted), `"`, "'")
+}
+
+// What is left of an answer reads as it was built: its keys in their order, its numbers and its last line as they were.
+func TestAnswerKeepsTheRestAsItWas(t *testing.T) {
+	const answer = `{"z":1.50,"todo":{"b":"<x>","part_of":"` + otherID + `","after":["` + otherID + `"],"a":[],"n":12345678901234567890},"c":null}` + "\n"
+	const want = `{"z":1.50,"todo":{"b":"\u003cx\u003e","a":[],"n":12345678901234567890},"c":null}` + "\n"
+	if raw, err := namesForTest().Answer([]byte(answer)); err != nil || string(raw) != want {
+		t.Errorf("got %s, %v, want %s", raw, err, want)
 	}
 }
 
-func TestNamesRowSaysAWaitWithoutNamingIt(t *testing.T) {
-	n := namesForTest()
-	for _, tc := range []struct{ id, title, wantID, wantTitle string }{
-		{"todo_shown", "Shown title", "todo_shown", "Shown title"},
-		{"todo_other", "Other title", "", "Related to-do"},
-	} {
-		wait := &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindTodoHandoff, HandoffTodoID: wireids.TodoID(tc.id), WaitingOn: tc.title}
-		primary := &assistantwire.TodoPrimaryWait{TodoWait: *wait, TargetKind: assistantwire.TodoWaitTargetKindTodo, TodoID: wait.HandoffTodoID}
-		view := &assistantwire.TodoSummary{Line: &assistantwire.TodoLine{Key: string(assistantwire.TodoLineKeyParked), Args: map[string]string{"reason": tc.title, "until": "2026-12-23"}}}
-		v, w, p := n.Row(view, wait, primary)
-		if string(w.HandoffTodoID) != tc.wantID || w.WaitingOn != tc.wantTitle || string(p.TodoID) != tc.wantID ||
-			string(p.HandoffTodoID) != tc.wantID || p.WaitingOn != tc.wantTitle || v.Line.Args["reason"] != tc.wantTitle || v.Line.Args["until"] != "2026-12-23" {
-			t.Errorf("%s: wait %+v, primary %+v, line %+v", tc.id, w, p, v.Line)
-		}
-		if wait.WaitingOn != tc.title || view.Line.Args["reason"] != tc.title {
-			t.Errorf("%s: the caller's row changed", tc.id)
-		}
-	}
-	covered := func(id string) map[string]string {
-		v, _, _ := n.Row(&assistantwire.TodoSummary{Line: &assistantwire.TodoLine{Key: string(assistantwire.TodoLineKeySuperseded),
-			Args: map[string]string{"todo_id": id, "todo_title": "Title"}}}, nil, nil)
-		return v.Line.Args
-	}
-	if got := covered("todo_shown"); got["todo_id"] != "todo_shown" || got["todo_title"] != "Title" {
-		t.Errorf("the covering to-do it is shown = %v", got)
-	}
-	if got := covered("todo_other"); len(got) != 0 {
-		t.Errorf("a covering to-do it is not shown = %v, want the line alone", got)
-	}
-	if v, w, p := n.Row(nil, nil, nil); v != nil || w != nil || p != nil {
-		t.Error("a row with nothing to say gained something")
+// A row that names no such to-do keeps its bytes, whatever another gives up.
+func TestAnswerTouchesOnlyTheRowsThatNameOne(t *testing.T) {
+	const kept = `{"id":"` + shownID + `",  "title" : "Kept <as it is>","n":1.0}`
+	raw, err := namesForTest().Answer([]byte(`{"todos":[` + kept + `,{"id":"todo_00000000000000dd","part_of":"` + otherID + `","z":1,"a":2}],"counts":{"open":2}}` + "\n"))
+	if want := `{"todos":[` + kept + `,{"id":"todo_00000000000000dd","z":1,"a":2}],"counts":{"open":2}}` + "\n"; err != nil || string(raw) != want {
+		t.Errorf("got %s, %v, want %s", raw, err, want)
 	}
 }
 
-func TestNamesRuntimeWaitAndCoveredPlanTask(t *testing.T) {
-	n := namesForTest()
-	for _, tc := range []struct{ id, title, wantID, wantTitle string }{
-		{"todo_shown", "Shown title", "todo_shown", "Shown title"},
-		{"todo_other", "Other title", "", "Related to-do"},
+func TestAnswerLeavesOutTheTodosItsReaderIsNotShown(t *testing.T) {
+	for _, tc := range []struct{ what, answer, want string }{
+		{"an id a field holds", `{'part_of':'` + otherID + `','split_from':'` + shownID + `'}`, `{'split_from':'` + shownID + `'}`},
+		{"an id no to-do is kept under", `{'covered_by':'` + goneID + `','after':['` + goneID + `']}`, `{'after':[]}`},
+		{"a field added later", `{'x':{'new_field':'` + otherID + `','new_line':'after ` + otherTitle + `'}}`, `{'x':{'new_line':'after Related to-do'}}`},
+		{"a list of ids", `{'after':['` + otherID + `','` + shownID + `']}`, `{'after':['` + shownID + `']}`},
+		{"a list that counts", `{'prerequisite_blockers':['` + otherID + `','` + shownID + `']}`, `{'prerequisite_blockers':['','` + shownID + `']}`},
+		{"a gate that was passed", `{'a':'` + otherID + `','prerequisite_blockers':[]}`, `{'prerequisite_blockers':[]}`},
+		{"a queue with a pull request in it", `{'queue':{'blockers':['` + otherID + `','https://example.com/pull/1']}}`, `{'queue':{'blockers':['','https://example.com/pull/1']}}`},
+		{"a prerequisite", `{'prerequisites':[{'todo_id':'` + otherID + `','title':'` + otherTitle + `','done':false}]}`, `{'prerequisites':[{'done':false,'title':'Related to-do','todo_id':''}]}`},
+		{"a blocker", `{'active_blockers':[{'id':'b1','target_ref':'` + otherID + `','target_title':'Renamed','target_status':'open'}]}`,
+			`{'active_blockers':[{'id':'b1','target_ref':'','target_status':'','target_title':'Related to-do'}]}`},
+		{"work that may overlap", `{'overlaps':[{'task_index':0,'todo_id':'` + otherID + `','todo_title':'Renamed','todo_url':'https://hub.example/#/todos/` + otherID + `'}]}`,
+			`{'overlaps':[{'task_index':0,'todo_id':'','todo_title':'Related to-do','todo_url':''}]}`},
+		{"an entry about it", `{'log':[{'todo_id':'` + otherID + `','title_from':'Old name','change':'Words of its own'},{'todo_id':'` + shownID + `'}]}`, `{'log':[{'todo_id':'` + shownID + `'}]}`},
+		{"a to-do no longer kept, elsewhere", `{'log':[{'todo_id':'` + goneID + `','title_from':'Old name'}],'placement':{'task_id':'` + goneID + `'}}`, `{'log':[{'title_from':'Old name','todo_id':'` + goneID + `'}],'placement':{'task_id':'` + goneID + `'}}`},
+		{"a hand-off to a to-do no longer kept", `{'todo':{'parked':{'handoff':{'todo_id':'` + goneID + `','title':'Old name'},'reason':'Waiting for Old name to check it'}}}`,
+			`{'todo':{'parked':{'handoff':{'title':'Related to-do','todo_id':''},'reason':'Waiting for Old name to check it'}}}`},
+		{"a title it had before", `{'todo':{'parked':{'handoff':{'todo_id':'` + otherID + `','title':'Old name'},'reason':'Waiting for Old name to check it'}}}`,
+			`{'todo':{'parked':{'handoff':{'title':'Related to-do','todo_id':''},'reason':'Waiting for Related to-do to check it'}}}`},
+		{"what a wait was reported for", `{'todo':{'wait_state':{'wait_target':{'ref':'` + otherID + `','summary':'The old ledger'},'reason':'The old ledger is not done'}}}`,
+			`{'todo':{'wait_state':{'reason':'Related to-do is not done','wait_target':{'ref':'','summary':'Related to-do'}}}}`},
+		{"a word a wait was reported for", `{'todo':{'wait_state':{'wait_target':{'ref':'` + otherID + `','summary':'Review'},'reason':'Review the draft'}}}`,
+			`{'todo':{'wait_state':{'reason':'Review the draft','wait_target':{'ref':'','summary':'Related to-do'}}}}`},
+		{"a question of its own about it", `{'todo':{'question':{'id':'dec_1','todo_id':'` + otherID + `','title':'Which form?','background':'Which form? It is due'}}}`,
+			`{'todo':{'question':{'background':'Which form? It is due','id':'dec_1','title':'Which form?','todo_id':''}}}`},
+		{"a card about it", `{'interactions':[{'id':'ix_1','todo_id':'` + otherID + `','task_title':'` + otherTitle + `','summary':'Which form?'}]}`, `{'interactions':[{'id':'ix_1','summary':'Which form?','task_title':'Related to-do','todo_id':''}]}`},
+		{"how it ended", `{'brief':{'goal':'x','result':{'todo_id':'` + otherID + `','verdict':'accepted'}}}`, `{'brief':{'goal':'x'}}`},
+		{"a map by to-do", `{'by_todo':{'` + otherID + `':{'choice':'Yes'},'` + shownID + `':1}}`, `{'by_todo':{'` + shownID + `':1}}`},
+		{"a wait's target", `{'wait_state':{'target':{'ref':'` + otherID + `','summary':'Anything it says'}}}`, `{'wait_state':{'target':{'ref':'','summary':'Related to-do'}}}`},
+		{"who keeps a workspace", `{'workspace_wait':{'owner_id':'` + otherID + `','owner_title':'Renamed','path':'/work/` + otherID + `'}}`, `{'workspace_wait':{'owner_title':'Related to-do','path':'/work/Related to-do'}}`},
+		{"a line's words", `{'line':{'key':'superseded','args':{'todo_id':'` + otherID + `','todo_title':'` + otherTitle + `'}}}`, `{'line':{'args':{'todo_id':'','todo_title':'Related to-do'},'key':'superseded'}}`},
+		{"a sentence", `{'reason':'Waiting for ` + otherTitle + ` (` + otherID + `) to check it'}`, `{'reason':'Waiting for Related to-do (Related to-do) to check it'}`},
+		{"a sentence that cuts the title short", `{'part_of':'` + otherID + `','reason':'Waiting for Quarterly blo…, then the rest'}`, `{'reason':'Waiting for Related to-do…, then the rest'}`},
+		{"a longer word", `{'part_of':'` + otherID + `','reason':'Quarterly blood resultset'}`, `{'reason':'Quarterly blood resultset'}`},
+		{"what the owner wrote of the row", `{'a':'` + otherID + `','title':'After ` + otherTitle + `','notes':'See ` + otherID + `'}`, `{'notes':'See ` + otherID + `','title':'After ` + otherTitle + `'}`},
+		{"the title of a plan's task", `{'continues':'` + otherID + `','prompt':'Go on','title':'` + otherTitle + `'}`, `{'prompt':'Go on','title':'` + otherTitle + `'}`},
+		{"the title of something else", `{'todo':{'part_of':'` + otherID + `','links':[{'title':'` + otherTitle + `','url':'https://example.com'}]}}`, `{'todo':{'links':[{'title':'Related to-do','url':'https://example.com'}]}}`},
+		{"a report with a link in it", `{'text':'See https://example.com for ` + otherID + ` now'}`, `{'text':'See https://example.com for Related to-do now'}`},
+		{"the to-do a plan is to make", `{'placement':{'task_id':'` + goneID + `'},'reserved_todo_id':'` + goneID + `','x':'` + otherID + `'}`, `{'placement':{'task_id':'` + goneID + `'},'reserved_todo_id':'` + goneID + `'}`},
+		{"the to-do a plan takes up again", `{'reserved_todo_id':'` + otherID + `'}`, `{}`},
+		{"a kind that starts as an id does", `{'a':'` + otherID + `','kind':'todo_handoff'}`, `{'kind':'todo_handoff'}`},
+		{"numbers", `{'a':'` + otherID + `','n':12345678901234567890}`, `{'n':12345678901234567890}`},
 	} {
-		wait := &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitDependency,
-			Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetTodo, Ref: tc.id, Summary: tc.title}}
-		if got := n.RuntimeWait(wait).Target; got.Ref != tc.wantID || got.Summary != tc.wantTitle || got.Kind != assistantwire.WaitTargetTodo {
-			t.Errorf("%s: the reported wait's target = %+v", tc.id, got)
-		}
-		if wait.Target.Ref != tc.id || wait.Target.Summary != tc.title {
-			t.Errorf("%s: the caller's wait changed", tc.id)
-		}
-		covered := n.CoveredBy(&assistantwire.PlanTaskCoveredBy{TodoID: wireids.TodoID(tc.id), TodoTitle: tc.title, Auto: true})
-		if covered.TodoID.String() != tc.wantID || covered.TodoTitle != tc.wantTitle || !covered.Auto {
-			t.Errorf("%s: covered by = %+v", tc.id, covered)
+		if got := told(t, namesForTest(), tc.answer); got != tc.want {
+			t.Errorf("%s:\n got %s\nwant %s", tc.what, got, tc.want)
 		}
 	}
-	person := &assistantwire.TaskWaitState{Target: assistantwire.TaskWaitTarget{Ref: "todo_other", Summary: "A person's reply"}}
-	if got := n.RuntimeWait(person); got != person {
-		t.Errorf("a wait on something else than a to-do = %+v, want it as it was", got)
+}
+
+// A title that gives way in one row is an ordinary word in another; a feed's task cards repeat what its plans say.
+func TestAnswerTakesEachRowByItself(t *testing.T) {
+	n := NamesWithout(map[string]string{otherID: "Review"}, nil, nil, nil, "Related to-do")
+	if got, want := told(t, n, `{'todos':[{'after':['`+otherID+`'],'line':'After Review'},{'line':'Review the draft'}]}`),
+		`{'todos':[{'line':'After Related to-do'},{'line':'Review the draft'}]}`; got != want {
+		t.Errorf("rows = %s, want %s", got, want)
 	}
-	if n.RuntimeWait(nil) != nil || n.CoveredBy(nil) != nil {
-		t.Error("a row without either gained one")
+	if got, want := told(t, n, `{'plans':{'p':{'owner_id':'`+otherID+`'}},'task_cards':[{'reason':'Review has it'}]}`),
+		`{'plans':{'p':{}},'task_cards':[{'reason':'Related to-do has it'}]}`; got != want {
+		t.Errorf("cards = %s, want %s", got, want)
+	}
+	if got, want := told(t, n.Quoting(), `{'items':[{'id':'m1','preview':'Review this','agent':{'todo_id':'`+otherID+`'},'chain':[{'text':'Started a sub-session: Review'}]}],'messages':[{'text':'Review `+otherID+`'}]}`),
+		`{'items':[{'agent':{'todo_id':''},'chain':[{'text':'Started a sub-session: Related to-do'}],'id':'m1','preview':'Review this'}],'messages':[{'text':'Review `+otherID+`'}]}`; got != want {
+		t.Errorf("a message and what the manager says of it = %s, want %s", got, want)
+	}
+	if got, want := told(t, n.Quoting(), `{'items':[{'id':'m1','preview':'','body':'Review this please, it is `+otherID+`','task_id':'`+otherID+`','task_title':'Review','link':'https://hub.example/`+otherID+`'}]}`),
+		`{'items':[{'body':'Review this please, it is `+otherID+`','id':'m1','link':'','preview':'','task_title':'Related to-do'}]}`; got != want {
+		t.Errorf("messages = %s, want %s", got, want)
+	}
+}
+
+// A sentence may give a title away where the id is not said: what the row's record names, or the to-do's the answer is about.
+func TestAnswerKnowsWhatTheRecordsName(t *testing.T) {
+	titles := map[string]string{otherID: "Review"}
+	n := NamesWithout(titles, nil, map[string][]byte{shownID: []byte(`{"after":["` + otherID + `"]}`)}, nil, "Related to-do")
+	if got, want := told(t, n, `{'tasks':[{'id':'`+shownID+`','reason':'Waiting for Review'},{'id':'todo_00000000000000dd','reason':'Review it'}]}`),
+		`{'tasks':[{'id':'`+shownID+`','reason':'Waiting for Related to-do'},{'id':'todo_00000000000000dd','reason':'Review it'}]}`; got != want {
+		t.Errorf("rows = %s, want %s", got, want)
+	}
+	n = NamesWithout(titles, nil, map[string][]byte{shownID: []byte(`{"after":["` + otherID + `"]}`)}, []string{shownID}, "Related to-do")
+	if got, want := told(t, n, `{'rounds':[{'reason':'Waiting for Review'}]}`), `{'rounds':[{'reason':'Waiting for Related to-do'}]}`; got != want {
+		t.Errorf("history = %s, want %s", got, want)
+	}
+}
+
+// A list cuts its lines at a length: the start of a title may be the last thing a line says. A few letters any line may end
+// with are no title.
+func TestAnswerFindsATitleCutShort(t *testing.T) {
+	long, dense := strings.Repeat("x ", 60)+"waits for ", strings.Repeat("先看结果，", 24)+"等"
+	for _, tc := range []struct{ what, title, line, want string }{
+		{"the start of a title at the end of a long line", otherTitle, long + "Quarterly bl", long + "Related to-do"},
+		{"the shortest start that counts", otherTitle, long + "Quarterl", long + "Related to-do"},
+		{"a shorter one", otherTitle, long + "Quarter", long + "Quarter"},
+		{"a word that starts the same way", "Planning the trip", long + "a plan", long + "a plan"},
+		{"the start inside a longer word", "Quarterly blood results", long + "unQuarterly", long + "unQuarterly"},
+		{"the end of a line nothing cut", otherTitle, "Paid Quarterly bl", "Paid Quarterly bl"},
+		{"before an ellipsis, in a line of any length", otherTitle, "Paid Quarterly bl… yesterday", "Paid Related to-do… yesterday"},
+		{"too little before an ellipsis", otherTitle, "Paid Quar… yesterday", "Paid Quar… yesterday"},
+		{"four characters of a script without spaces", "季度体检报告", dense + "季度体检", dense + "Related to-do"},
+		{"three of them", "季度体检报告", dense + "季度体", dense + "季度体"},
+	} {
+		n := NamesWithout(map[string]string{otherID: tc.title}, nil, nil, nil, "Related to-do")
+		if got, want := told(t, n, `{'todo':{'after':['`+otherID+`'],'reason':'`+tc.line+`'}}`), `{'todo':{'reason':'`+tc.want+`'}}`; got != want {
+			t.Errorf("%s:\n got %s\nwant %s", tc.what, got, want)
+		}
+	}
+}
+
+// The route judged the to-do its answer is about: a second reading that cannot tell takes nothing of its own away.
+func TestAnswerKeepsTheTodoItIsAbout(t *testing.T) {
+	for _, answer := range []string{
+		`{'todo':{'id':'` + otherID + `','title':'` + otherTitle + `'}}`, `{'id':'` + otherID + `','title':'` + otherTitle + `'}`,
+		`{'id':'lrep_1','text':'` + otherTitle + ` is stuck','todo':'` + otherID + `'}`,
+	} {
+		if got := told(t, namesForTest(), answer); got != answer {
+			t.Errorf("got %s, want %s", got, answer)
+		}
+	}
+}
+
+// One row answered alone is told as it is in a list: what the manager wrote on it gives a title away, its id is beside.
+func TestAnswerTellsOneRowAsItDoesInAList(t *testing.T) {
+	const row, want = `{'id':'m1','preview':'Quarterly blood results are in','recap':'` + otherTitle + ` goes on','agent':{'todo_id':'` + otherID + `'},'chain':[{'text':'Started a sub-session: ` + otherTitle + `'}],'messages':[{'text':'` + otherTitle + `'}]}`,
+		`{'agent':{'todo_id':''},'chain':[{'text':'Started a sub-session: Related to-do'}],'id':'m1','messages':[{'text':'` + otherTitle + `'}],'preview':'Quarterly blood results are in','recap':'Related to-do goes on'}`
+	if got := told(t, namesForTest().Quoting(), row); got != want {
+		t.Errorf("alone:\n got %s\nwant %s", got, want)
+	}
+	if got := told(t, namesForTest().Quoting(), `{'items':[`+row+`]}`); got != `{'items':[`+want+`]}` {
+		t.Errorf("in a list:\n got %s\nwant %s", got, want)
+	}
+}
+
+// The reader named the to-do of the route itself: the answer keeps that id, as it does for one that does not exist.
+func TestAnswerKeepsTheIDTheReaderAskedFor(t *testing.T) {
+	n := NamesWithout(map[string]string{otherID: otherTitle}, nil, nil, []string{otherID}, "Related to-do")
+	if got, want := told(t, n, `{'node':{'kind':'todo','id':'`+otherID+`'},'note':'`+otherTitle+`'}`), `{'node':{'id':'`+otherID+`','kind':'todo'},'note':'Related to-do'}`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestSaidFindsTheTodosALineTellsOf(t *testing.T) {
+	todos := map[string]string{otherID: "Renew the passport", shownID: "Plan", goneID: "体检"}
+	got := Said([]string{"• Renew the pass… — which form", "Planning is done", "先等体检结果", "", "feed_1_" + shownID + "\nThe name it had"}, maps.All(todos))
+	if want := [][]string{{otherID}, nil, {goneID}, nil, {shownID}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("said %v, want %v", got, want)
+	}
+}
+
+func TestAnswerTellsATitleOfOneWordFromACode(t *testing.T) {
+	n := NamesWithout(map[string]string{otherID: "done"}, nil, nil, nil, "Related to-do")
+	if got, want := told(t, n, `{'todo':{'after':['`+otherID+`'],'waiting_on':'done','state':'done','cwd':'/work/done','line':{'key':'done','args':{'reason':'done'}}}}`),
+		`{'todo':{'cwd':'/work/done','line':{'args':{'reason':'Related to-do'},'key':'done'},'state':'done','waiting_on':'Related to-do'}}`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestAnswerFindsATitleInAScriptWithoutSpaces(t *testing.T) {
+	n := NamesWithout(map[string]string{otherID: "季度体检"}, nil, nil, nil, "关联待办")
+	if got, want := told(t, n, `{'part_of':'`+otherID+`','reason':'等「季度体检」回传结果，季度体检完成后继续'}`), `{'reason':'等「关联待办」回传结果，关联待办完成后继续'}`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestAnswerOfAReaderShownEveryTodoIsAsItWas(t *testing.T) {
+	const answer = `{"b":1, "a":"` + shownID + `"}`
+	if raw, err := NamesWithout(nil, nil, nil, nil, "Related to-do").Answer([]byte(answer)); err != nil || string(raw) != answer {
+		t.Errorf("got %s, %v", raw, err)
+	}
+	const spaced = `{"b":1, "a":"` + shownID + `"}` + "\n"
+	if raw, err := namesForTest().Answer([]byte(spaced)); err != nil || string(raw) != spaced {
+		t.Errorf("an answer with nothing to leave out = %q, %v, want it byte for byte", raw, err)
+	}
+	for _, broken := range []string{`{"a":`, `{} {}`} {
+		if raw, err := namesForTest().Answer([]byte(broken)); err == nil {
+			t.Errorf("%s: told %s, want an error", broken, raw)
+		}
+	}
+}
+
+// A refusal of a request that sent an id says of a to-do the reader is not shown what it says of none.
+func TestAnswerRefusesAnUnshownTodoAsAMissingOne(t *testing.T) {
+	n := namesForTest().Refusing([]string{otherID})
+	const refusal = `{"error": "no to-do ` + otherID + `", "todo_id": "` + otherID + `"}` + "\n"
+	if raw, err := n.Answer([]byte(refusal)); err != nil || string(raw) != refusal {
+		t.Errorf("got %q, %v, want it byte for byte", raw, err)
+	}
+	if got, want := told(t, namesForTest().Refusing(nil), `{'error':'`+otherTitle+` keeps it','todo_id':'`+otherID+`'}`), `{'error':'Related to-do keeps it','todo_id':''}`; got != want {
+		t.Errorf("a to-do the request did not send = %s, want %s", got, want)
+	}
+	about := NamesWithout(map[string]string{otherID: "to-do"}, nil, nil, []string{otherID}, "Related to-do").Refusing(nil)
+	const missing = `{"error":"This to-do no longer exists","todo_id":"` + otherID + `"}`
+	if raw, err := about.Answer([]byte(missing)); err != nil || string(raw) != missing {
+		t.Errorf("the refusal of a route of it = %s, %v, want it as for one that does not exist", raw, err)
+	}
+}
+
+func TestToldIsAnEventAsItWasUnlessItNamesAnother(t *testing.T) {
+	type event struct {
+		ID     string `json:"id"`
+		Choice string `json:"choice"`
+	}
+	names := func([]string) Names { return namesForTest() }
+	if own := (event{ID: shownID, Choice: "Yes"}); Told(own, names) != any(own) {
+		t.Errorf("an event that names no other to-do = %v", Told(own, names))
+	}
+	raw, _ := Told(event{ID: shownID, Choice: "After " + otherID}, names).(json.RawMessage)
+	if want := `{"id":"` + shownID + `","choice":"After Related to-do"}`; string(raw) != want {
+		t.Errorf("an event that names another = %s, want %s", raw, want)
+	}
+}
+
+// What a to-do the request sent is linked to is no more looked for in the refusal than what a missing one would be.
+func TestAnswerRefusesWithoutTheLinksOfWhatWasSent(t *testing.T) {
+	const next = "todo_00000000000000ee"
+	n := NamesWithout(map[string]string{otherID: otherTitle, next: "to-do"}, nil, map[string][]byte{otherID: []byte(`{"after":["` + next + `"]}`)}, []string{shownID}, "Related to-do")
+	const refusal = `{"error":"part_of: no to-do \"` + otherID + `\""}`
+	if raw, err := n.Refusing([]string{shownID, otherID}).Answer([]byte(refusal)); err != nil || string(raw) != refusal {
+		t.Errorf("got %s, %v, want it as for one that does not exist", raw, err)
+	}
+}
+
+func TestTodoTokens(t *testing.T) {
+	raw, err := json.Marshal(map[string]string{"a": otherID + " and <" + shownID + ">", "b": otherID, "kind": "todo_handoff"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(TodoTokens(raw), " "); got != otherID+" "+shownID+" todo_handoff" {
+		t.Errorf("tokens = %s", got)
 	}
 }

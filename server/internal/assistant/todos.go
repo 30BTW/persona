@@ -24,6 +24,7 @@ import (
 	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
+	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
@@ -870,7 +871,7 @@ func (s *Service) insertPiece(ctx context.Context, row db.TodoRow, bindings ...*
 			return Todo{}, err
 		}
 		s.todos.mu.Lock()
-		out := s.addTodoRowLocked(row)
+		out := s.addTodoRowLocked(ctx, row)
 		s.todos.mu.Unlock()
 		return out, nil
 	}
@@ -906,7 +907,7 @@ func (s *Service) putNewTodo(ctx context.Context, row db.TodoRow, bindings ...*r
 		}
 	}
 	s.todos.mu.Lock()
-	out := s.addTodoRowLocked(row)
+	out := s.addTodoRowLocked(ctx, row)
 	s.todos.mu.Unlock()
 	return out, nil
 }
@@ -937,8 +938,9 @@ func todoFromRow(tr db.TodoRow) *Todo {
 }
 
 // addTodoRowLocked puts a newly committed row into the book with todos.mu held.
-func (s *Service) addTodoRowLocked(row db.TodoRow) Todo {
+func (s *Service) addTodoRowLocked(ctx context.Context, row db.TodoRow) Todo {
 	id := row.ID
+	taskview.Judge(ctx, id, true) // the reply to its creator says which it is
 	t := todoFromRow(row)
 	s.todos.history.Promote(id)
 	s.todos.todos[id] = t
@@ -1872,7 +1874,6 @@ func (s *Service) todoRoutes() {
 		if fullRole(r) {
 			s.decorateTodoCategory(ctx, &resTodo)
 		}
-		resTodo = s.writtenTodo(r, resTodo)
 		reply := s.todoWriteReply(ctx, id, observation, &resTodo)
 		reply.StillRunning = stillRunning.stillRunning()
 		apierr.WriteJSON(w, reply)
