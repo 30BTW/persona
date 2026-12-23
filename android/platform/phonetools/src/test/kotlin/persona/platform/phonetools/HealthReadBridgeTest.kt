@@ -30,6 +30,9 @@ import persona.core.contracts.ServerEvent
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.DeviceRelayCall
 import persona.core.contracts.api.DeviceRelayCancel
+import persona.core.contracts.api.DeviceRelayDeviceID
+import persona.core.contracts.api.DeviceRelayInstallationID
+import persona.core.contracts.api.DeviceRelayManagerID
 import persona.core.contracts.api.DeviceRelayChannelRegistration
 import persona.core.contracts.api.DeviceRelayOriginBinding
 import persona.core.contracts.api.DeviceRelayResult
@@ -117,11 +120,11 @@ class HealthReadBridgeTest {
         channel: String = "health-read",
     ) = DeviceRelayOriginBinding(
         version = 1,
-        managerId = manager,
-        installationId = installationId,
+        managerId = DeviceRelayManagerID(manager),
+        installationId = DeviceRelayInstallationID(installationId),
         installationGeneration = generation,
         channel = channel,
-        deviceId = device,
+        deviceId = DeviceRelayDeviceID(device),
         operation = "device.relay.call",
         scope = "device.relay:$channel",
         issuedAt = now.minusSeconds(5),
@@ -210,15 +213,26 @@ class HealthReadBridgeTest {
         val bridge = bridge(gateway = gateway)
         val denied = bridge.handleCall(call(payload()))
         assertTrue(denied.ok)
-        assertEquals("denied", denied.json().getValue("permission").jsonPrimitive.content)
-        assertEquals("permission_denied", denied.json().getValue("availability").jsonPrimitive.content)
-
-        val records = bridge.handleCall(call(payload("records", types = listOf("steps"))))
-        assertEquals("permission_denied", records.code())
+        assertEquals("unknown", denied.json().getValue("permission").jsonPrimitive.content)
+        assertEquals("permission_required", denied.json().getValue("availability").jsonPrimitive.content)
 
         gateway.granted = setOf(HealthReadType.STEPS.readPermission)
-        val partial = bridge.handleCall(call(payload("records", types = listOf("steps", "distance"))))
-        assertEquals("permission_required", partial.code())
+        val partial = bridge.handleCall(call(payload(), id = "partial-capabilities"))
+        assertTrue(partial.ok)
+        assertEquals("granted", partial.json().getValue("permission").jsonPrimitive.content)
+        assertEquals("ready", partial.json().getValue("availability").jsonPrimitive.content)
+        val types = partial.json().getValue("types").jsonArray.associateBy {
+            it.jsonObject.getValue("type").jsonPrimitive.content
+        }
+        assertTrue(types.getValue("steps").jsonObject.getValue("read").jsonPrimitive.content.toBooleanStrict())
+        assertFalse(types.getValue("workout").jsonObject.getValue("read").jsonPrimitive.content.toBooleanStrict())
+        assertTrue("per-type permission belongs in read, not an undecoded extra",
+            "granted" !in types.getValue("steps").jsonObject)
+        val grantedRead = bridge.handleCall(call(payload("records", types = listOf("steps")), id = "partial-steps"))
+        assertTrue("a granted type must not be blocked by other denied types", grantedRead.ok)
+
+        val records = bridge.handleCall(call(payload("records", types = listOf("steps", "distance"))))
+        assertEquals("permission_required", records.code())
 
         gateway.service = HealthServiceState.MISSING
         val missing = bridge.handleCall(call(payload("records", types = listOf("steps"))))
@@ -285,7 +299,12 @@ class HealthReadBridgeTest {
         val cursor = first.json().getValue("next_cursor").jsonPrimitive.content
         assertEquals(6, gateway.summaryReads)
 
-        val second = bridge.handleCall(call(payload("summaries", limit = 2, cursor = cursor), id = "s2"))
+        // Go normalizeQuery sends fresh default start/end on a cursor-only continuation. They differ from the
+        // first page's frozen window by a few seconds and must not be treated as an illegal window change.
+        val normalizedStart = now.minusSeconds(30L * 86400L - 5L).toString()
+        val normalizedEnd = now.plusSeconds(5).toString()
+        val second = bridge.handleCall(call(payload("summaries", limit = 2, cursor = cursor,
+            start = normalizedStart, end = normalizedEnd), id = "s2"))
         assertTrue(second.ok)
         assertEquals(2, second.json().getValue("items").jsonArray.size)
         assertTrue(second.json().getValue("has_more").jsonPrimitive.content.toBooleanStrict())
@@ -358,6 +377,41 @@ class HealthReadBridgeTest {
         assertEquals(listOf("upsert", "delete"), items.map { it.jsonObject.getValue("op").jsonPrimitive.content })
         assertEquals("gone", items[1].jsonObject.getValue("record").jsonObject.getValue("id").jsonPrimitive.content)
         assertNotNull(changes.json()["next_cursor"])
+        bridge.close()
+    }
+
+    @Test fun changePollAcceptsUpsertsAfterTheOriginalQueryEnd() = runBlocking {
+        val gateway = FakeGateway()
+        val originalEnd = now
+        val futureModifiedAt = originalEnd.plusSeconds(3_600)
+        gateway.changeHandler = { type, _ ->
+            HealthChangeBatch(
+                items = listOf(
+                    HealthChangeItem(
+                        type = type,
+                        op = "upsert",
+                        record = record("later", type, futureModifiedAt),
+                        deletedRecordId = null,
+                        changedAt = futureModifiedAt,
+                    ),
+                ),
+                nextChangesToken = "next-token",
+                hasMore = false,
+            )
+        }
+        val bridge = bridge(gateway = gateway)
+        val baseline = bridge.handleCall(
+            call(payload("changes", types = listOf("steps"), end = originalEnd.toString()), id = "cf1"),
+        )
+        val cursor = baseline.json().getValue("next_cursor").jsonPrimitive.content
+
+        val polled = bridge.handleCall(
+            call(payload("changes", types = listOf("steps"), cursor = cursor), id = "cf2"),
+        )
+        assertTrue(polled.ok)
+        val items = polled.json().getValue("items").jsonArray
+        assertEquals(1, items.size)
+        assertEquals("later", items.single().jsonObject.getValue("record").jsonObject.getValue("id").jsonPrimitive.content)
         bridge.close()
     }
 

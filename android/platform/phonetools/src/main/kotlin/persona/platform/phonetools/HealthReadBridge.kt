@@ -194,7 +194,7 @@ class HealthReadBridge internal constructor(
         } catch (failure: HealthReadFailure) {
             return failure(failure.code, failure.message ?: "Invalid health query")
         }
-        if (request.deviceId != null && request.deviceId != deviceId) {
+        if (request.deviceId != null && request.deviceId != origin.deviceId.raw) {
             return failure("invalid_query", "device_id does not match this phone")
         }
 
@@ -231,10 +231,10 @@ class HealthReadBridge internal constructor(
     private fun validateOrigin(origin: DeviceRelayOriginBinding, call: DeviceRelayCall): DeviceRelayResult? {
         val valid = origin.version == 1 &&
             origin.installationGeneration > 0 &&
-            origin.managerId.length in 1..64 &&
-            origin.installationId.length in 32..64 &&
+            origin.managerId.raw.length in 1..64 &&
+            origin.installationId.raw.length in 32..64 &&
             origin.channel == CHANNEL &&
-            origin.deviceId == deviceId &&
+            origin.deviceId.raw == deviceId &&
             origin.operation == "device.relay.call" &&
             origin.scope == "device.relay:$CHANNEL" &&
             origin.issuedAt > Instant.EPOCH &&
@@ -252,11 +252,14 @@ class HealthReadBridge internal constructor(
             return failure("unavailable", "Health Connect is not available on this phone")
         }
         val granted = gateway.grantedPermissions()
-        val permissions = HealthReadType.all.map { it.readPermission }.toSet()
-        val (permission, availability) = when {
-            permissions.all { it in granted } -> "granted" to "ready"
-            permissions.none { it in granted } -> "denied" to "permission_denied"
-            else -> "unknown" to "permission_required"
+        // Go's Device.Availability treats any non-granted overall permission as unusable, which would block
+        // granted types when the person refused others. Keep the device usable whenever at least one type is
+        // readable; each requested type is authorized separately below.
+        val anyGranted = HealthReadType.all.any { it.readPermission in granted }
+        val (permission, availability) = if (anyGranted) {
+            "granted" to "ready"
+        } else {
+            "unknown" to "permission_required"
         }
         installation.permission = permission
         installation.availability = availability
@@ -438,10 +441,10 @@ class HealthReadBridge internal constructor(
             }
             state.token = batch.nextChangesToken
             state.lastHasMore = batch.hasMore
-            cursor.pending += batch.items.filter { change ->
-                val changedAt = change.changedAt
-                change.op == "delete" || changedAt == null || window.containsStart(changedAt)
-            }
+            // This is an active change-token stream: the checkpoint only moves forward, so filtering later
+            // upserts by the original page's fixed `end` would drop them forever. Tokens already bound the
+            // stream's start; deletions have no modification timestamp and are included as well.
+            cursor.pending += batch.items
         }
         val sorted = cursor.pending.sortedWith(
             compareBy<HealthChangeItem> { it.changedAt ?: Instant.MAX }
@@ -504,12 +507,8 @@ class HealthReadBridge internal constructor(
 
     private fun windowFor(request: HealthReadRequest, existing: CursorEntry?): HealthWindow {
         if (existing == null) return normalizeWindow(request.start, request.end, now())
-        if (request.start != null && request.start != existing.window.start) {
-            throw HealthReadFailure("invalid_query", "start cannot change while using a cursor")
-        }
-        if (request.end != null && request.end != existing.window.end) {
-            throw HealthReadFailure("invalid_query", "end cannot change while using a cursor")
-        }
+        // Go's normalizeQuery fills fresh default start/end on a cursor-only continuation. Those are not explicit
+        // window changes: the cursor belongs to the first page's frozen window, which continues to bound reads.
         return existing.window
     }
 

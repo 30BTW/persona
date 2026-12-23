@@ -17,6 +17,9 @@ import org.junit.Test
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.DeviceRelayChannelRegistration
+import persona.core.contracts.api.DeviceRelayDeviceID
+import persona.core.contracts.api.DeviceRelayInstallationID
+import persona.core.contracts.api.DeviceRelayManagerID
 import persona.core.contracts.api.DeviceRelayOriginSupport
 import persona.core.contracts.api.HubConnection
 import java.time.Instant
@@ -138,11 +141,11 @@ class HubDeviceRelayOriginBindingTest {
         val call = withTimeout(1_000) { transport.callsFor("health-read").first() }
         assertEquals(payload, call.payload)
         val origin = requireNotNull(call.origin)
-        assertEquals("mgr-a", origin.managerId)
-        assertEquals(installation, origin.installationId)
+        assertEquals("mgr-a", origin.managerId.raw)
+        assertEquals(installation, origin.installationId.raw)
         assertEquals(42L, origin.installationGeneration)
         assertEquals("health-read", origin.channel)
-        assertEquals("dev_phone", origin.deviceId)
+        assertEquals("dev_phone", origin.deviceId.raw)
         assertEquals("device.relay.call", origin.operation)
         assertEquals("device.relay:health-read", origin.scope)
         assertEquals(now.minusSeconds(5), origin.issuedAt)

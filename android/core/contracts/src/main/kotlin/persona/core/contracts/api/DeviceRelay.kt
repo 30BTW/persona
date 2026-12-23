@@ -1,11 +1,33 @@
 package persona.core.contracts.api
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.time.Instant
+
+/** Hub-authenticated manager identity (`DeviceRelayManagerID` in the extension schema). */
+@Serializable
+@JvmInline
+value class DeviceRelayManagerID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/** Anonymous per-installation pseudonym (`DeviceRelayInstallationID`). */
+@Serializable
+@JvmInline
+value class DeviceRelayInstallationID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/** Paired relay device identity (`DeviceRelayDeviceID`). */
+@Serializable
+@JvmInline
+value class DeviceRelayDeviceID(val raw: String) {
+    override fun toString(): String = raw
+}
 
 /**
  * One origin-binding version a relay channel supports. `required = true` means the phone accepts calls on that channel
@@ -27,11 +49,11 @@ data class DeviceRelayOriginSupport(
  */
 data class DeviceRelayOriginBinding(
     val version: Int,
-    val managerId: String,
-    val installationId: String,
+    val managerId: DeviceRelayManagerID,
+    val installationId: DeviceRelayInstallationID,
     val installationGeneration: Long,
     val channel: String,
-    val deviceId: String,
+    val deviceId: DeviceRelayDeviceID,
     val operation: String,
     val scope: String,
     val issuedAt: Instant,
@@ -42,8 +64,8 @@ data class DeviceRelayOriginBinding(
         get() = InstallationKey(managerId, installationId, installationGeneration)
 
     data class InstallationKey(
-        val managerId: String,
-        val installationId: String,
+        val managerId: DeviceRelayManagerID,
+        val installationId: DeviceRelayInstallationID,
         val installationGeneration: Long,
     )
 }

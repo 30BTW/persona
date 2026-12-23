@@ -4,6 +4,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
+import persona.core.contracts.api.DeviceRelayDeviceID
+import persona.core.contracts.api.DeviceRelayInstallationID
+import persona.core.contracts.api.DeviceRelayManagerID
 import persona.core.contracts.api.DeviceRelayOriginBinding
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -75,11 +78,11 @@ internal class DeviceRelayOriginVerifier(
         return Outcome.Valid(
             DeviceRelayOriginBinding(
                 version = version.toInt(),
-                managerId = managerId,
-                installationId = installationId,
+                managerId = DeviceRelayManagerID(managerId),
+                installationId = DeviceRelayInstallationID(installationId),
                 installationGeneration = generation,
                 channel = originChannel,
-                deviceId = deviceId,
+                deviceId = DeviceRelayDeviceID(deviceId),
                 operation = originOperation,
                 scope = scope,
                 issuedAt = issuedAt,

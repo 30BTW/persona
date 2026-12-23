@@ -273,9 +273,8 @@ internal fun capabilitiesJson(
             add(buildJsonObject {
                 put("type", type.wire)
                 put("unit", type.unit)
-                put("read", true)
+                put("read", type.readPermission in granted)
                 put("write", false)
-                put("granted", type.readPermission in granted)
             })
         }
     })

@@ -8,6 +8,7 @@ import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.SleepSessionRecord
+import androidx.health.connect.client.aggregate.AggregationResult
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ChangesTokenRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -40,10 +41,13 @@ internal interface HealthReadGateway {
 
 internal enum class HealthServiceState { AVAILABLE, MISSING, UPDATE_REQUIRED }
 
-internal class HealthConnectReadGateway(private val context: Context) : HealthReadGateway {
-    private suspend fun client(): HealthConnectClient = HealthConnectClient.getOrCreate(context)
+internal class HealthConnectReadGateway(private val context: Context?) : HealthReadGateway {
+    private suspend fun client(): HealthConnectClient =
+        HealthConnectClient.getOrCreate(checkNotNull(context) { "Health Connect client requires a Context" })
 
-    override suspend fun serviceState(): HealthServiceState = when (Health.status(context)) {
+    override suspend fun serviceState(): HealthServiceState = when (
+        Health.status(requireNotNull(context) { "Health Connect status requires a Context" })
+    ) {
         HealthConnectClient.SDK_AVAILABLE -> HealthServiceState.AVAILABLE
         HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED -> HealthServiceState.UPDATE_REQUIRED
         else -> HealthServiceState.MISSING
@@ -56,26 +60,39 @@ internal class HealthConnectReadGateway(private val context: Context) : HealthRe
         val client = client()
         val filter = TimeRangeFilter.between(start, end)
         return when (type) {
-            HealthReadType.STEPS -> client.aggregate(
+            HealthReadType.STEPS -> summaryValue(type, client.aggregate(
                 AggregateRequest(setOf(androidx.health.connect.client.records.StepsRecord.COUNT_TOTAL), filter),
-            )[androidx.health.connect.client.records.StepsRecord.COUNT_TOTAL]?.toDouble()
-            HealthReadType.HEART_RATE -> client.aggregate(
+            ))
+            HealthReadType.HEART_RATE -> summaryValue(type, client.aggregate(
                 AggregateRequest(setOf(HeartRateRecord.BPM_AVG), filter),
-            )[HeartRateRecord.BPM_AVG]?.toDouble()
-            HealthReadType.ACTIVE_ENERGY -> client.aggregate(
+            ))
+            HealthReadType.ACTIVE_ENERGY -> summaryValue(type, client.aggregate(
                 AggregateRequest(setOf(androidx.health.connect.client.records.ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL), filter),
-            )[androidx.health.connect.client.records.ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
-            HealthReadType.DISTANCE -> client.aggregate(
+            ))
+            HealthReadType.DISTANCE -> summaryValue(type, client.aggregate(
                 AggregateRequest(setOf(androidx.health.connect.client.records.DistanceRecord.DISTANCE_TOTAL), filter),
-            )[androidx.health.connect.client.records.DistanceRecord.DISTANCE_TOTAL]?.inMeters
-            HealthReadType.SLEEP -> client.aggregate(
+            ))
+            HealthReadType.SLEEP -> summaryValue(type, client.aggregate(
                 AggregateRequest(setOf(SleepSessionRecord.SLEEP_DURATION_TOTAL), filter),
-            )[SleepSessionRecord.SLEEP_DURATION_TOTAL]?.let { it.seconds / 60.0 }
-            HealthReadType.WORKOUT -> client.aggregate(
+            ))
+            HealthReadType.WORKOUT -> summaryValue(type, client.aggregate(
                 AggregateRequest(setOf(ExerciseSessionRecord.EXERCISE_DURATION_TOTAL), filter),
-            )[ExerciseSessionRecord.EXERCISE_DURATION_TOTAL]?.seconds?.toDouble()
+            ))
         }
     }
+
+    internal fun summaryValue(type: HealthReadType, result: AggregationResult): Double? = when (type) {
+        HealthReadType.STEPS -> result[androidx.health.connect.client.records.StepsRecord.COUNT_TOTAL]?.toDouble()
+        HealthReadType.HEART_RATE -> result[HeartRateRecord.BPM_AVG]?.toDouble()
+        HealthReadType.ACTIVE_ENERGY ->
+            result[androidx.health.connect.client.records.ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
+        HealthReadType.DISTANCE ->
+            result[androidx.health.connect.client.records.DistanceRecord.DISTANCE_TOTAL]?.inMeters
+        HealthReadType.SLEEP -> result[SleepSessionRecord.SLEEP_DURATION_TOTAL]?.let { it.seconds / 60.0 }
+        HealthReadType.WORKOUT -> result[ExerciseSessionRecord.EXERCISE_DURATION_TOTAL]?.let { exerciseMinutes(it) }
+    }
+
+    internal fun exerciseMinutes(duration: Duration): Double = duration.seconds / 60.0
 
     override suspend fun readRecords(
         type: HealthReadType,
@@ -142,7 +159,7 @@ internal class HealthConnectReadGateway(private val context: Context) : HealthRe
         )
     }
 
-    private fun mapRecord(type: HealthReadType, record: Record): HealthRecordItem? {
+    internal fun mapRecord(type: HealthReadType, record: Record): HealthRecordItem? {
         if (!type.recordClass.isInstance(record)) return null
         val (start, end) = HealthRecords.timeOf(record)
         val value = when (record) {
@@ -152,7 +169,7 @@ internal class HealthConnectReadGateway(private val context: Context) : HealthRe
             is androidx.health.connect.client.records.ActiveCaloriesBurnedRecord -> record.energy.inKilocalories
             is androidx.health.connect.client.records.DistanceRecord -> record.distance.inMeters
             is SleepSessionRecord -> sleepMinutes(record)
-            is ExerciseSessionRecord -> Duration.between(record.startTime, record.endTime).seconds.toDouble()
+            is ExerciseSessionRecord -> exerciseMinutes(Duration.between(record.startTime, record.endTime))
             else -> 0.0
         }
         val label = when (record) {
@@ -181,7 +198,7 @@ internal class HealthConnectReadGateway(private val context: Context) : HealthRe
         return seconds / 60.0
     }
 
-    private fun workoutJson(session: ExerciseSessionRecord): JsonObject {
+    internal fun workoutJson(session: ExerciseSessionRecord): JsonObject {
         val (start, end) = HealthRecords.timeOf(session)
         val activityKey = Workouts.activities.entries.firstOrNull { (_, types) -> session.exerciseType in types }?.key
         return buildJsonObject {
