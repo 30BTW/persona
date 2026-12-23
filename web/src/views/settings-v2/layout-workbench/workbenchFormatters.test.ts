@@ -79,6 +79,7 @@ describe("workbenchFormatters", () => {
       summary: {
         publicRegions: 0,
         publicOverrides: 0,
+        timelineOverrides: 0,
         regionIds: [],
         hasPrivateOverrides: false,
         hasSidebarCustom: false,
@@ -93,6 +94,7 @@ describe("workbenchFormatters", () => {
       summary: {
         publicRegions: 2,
         publicOverrides: 5,
+        timelineOverrides: 0,
         regionIds: ["core/conversation.header", "core/composer.actions"],
         hasPrivateOverrides: true,
         hasSidebarCustom: true,

@@ -836,7 +836,6 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
       if (!snapshot || !canWritePlacements) return;
       void runPlacementPatch(
         [{ op: "set_timeline_position", scope: effectiveScope, class_id: classId, position }],
-        { skipUndo: true },
       );
     },
     [canWritePlacements, effectiveScope, runPlacementPatch, snapshot],
@@ -852,7 +851,6 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
       if (patch.initial_disclosure === undefined && patch.grouping === undefined && patch.style === undefined) return;
       void runPlacementPatch(
         [{ op: "set_timeline_scene", scope: effectiveScope, ...patch }],
-        { skipUndo: true },
       );
     },
     [canWritePlacements, effectiveScope, runPlacementPatch, snapshot],
@@ -868,7 +866,6 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
           leaf,
           ...(leaf === "position" && classId ? { class_id: classId } : {}),
         }],
-        { skipUndo: true },
       );
     },
     [canWritePlacements, effectiveScope, runPlacementPatch, snapshot],
@@ -890,7 +887,6 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
     const ops = buildResetTimelineScopeOps(snapshot, effectiveScope);
     if (!ops.length) return;
     void runPlacementPatch(ops, {
-      skipUndo: true,
       successToast: t("settings-ui-layout.tl_reset_scope_done", { scope: scopeLabelFor(effectiveScope) }),
     });
   }, [canWritePlacements, effectiveScope, runPlacementPatch, snapshot]);

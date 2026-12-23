@@ -101,10 +101,11 @@ export function formatHistoryExactTime(createdAt: number, nowMs: number): { shor
 export function formatHistorySummary(entry: LayoutHistoryEntry): string {
   const parts: string[] = [];
   if (entry.summary.publicRegions > 0) {
-    parts.push(
-      t("settings-ui-layout.history_summary_regions", { count: entry.summary.publicRegions }),
-      t("settings-ui-layout.history_summary_overrides", { count: entry.summary.publicOverrides }),
-    );
+    parts.push(t("settings-ui-layout.history_summary_regions", { count: entry.summary.publicRegions }));
+  }
+  const overrideCount = entry.summary.publicOverrides + (entry.summary.timelineOverrides ?? 0);
+  if (overrideCount > 0) {
+    parts.push(t("settings-ui-layout.history_summary_overrides", { count: overrideCount }));
   }
   if (entry.summary.hasPrivateOverrides) {
     parts.push(t("settings-ui-layout.history_summary_private"));

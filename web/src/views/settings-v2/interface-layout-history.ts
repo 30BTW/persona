@@ -12,6 +12,7 @@ import { placementOrderEdits, type UIPlacementEdit } from "../../lib/ui-placemen
 import { effectiveUIPlacements } from "../../lib/ui-placements-effective";
 import { scopeLayers } from "../../lib/ui-placements-projection";
 import {
+  UIPLACEMENT_TIMELINE_POSITIONS,
   UIPLACEMENT_VISIBILITIES,
   uIPlacementEntryVariantID,
   uIPlacementID,
@@ -28,6 +29,11 @@ import {
   type UIPlacementRegionID,
   type UIPlacementScope,
   type UIPlacementSlotID,
+  type UIPlacementTimelineClassID,
+  type UIPlacementTimelineDisclosure,
+  type UIPlacementTimelineGrouping,
+  type UIPlacementTimelinePosition,
+  type UIPlacementTimelineStyle,
   type UIPlacementVariantID,
   type UIPlacementVisibility,
 } from "../../lib/ui-placements-wire";
@@ -69,9 +75,25 @@ export interface LayoutHistoryPrivateState {
   override: LayoutHistoryRegionState | null;
 }
 
+export interface LayoutHistoryTimelineClass {
+  class_id: UIPlacementTimelineClassID;
+  position: UIPlacementTimelinePosition;
+}
+
+/** Explicit timeline leaves at the entry's scope; absent when the scope has none (and in legacy entries). */
+export interface LayoutHistoryTimelineState {
+  classes?: LayoutHistoryTimelineClass[];
+  initial_disclosure?: UIPlacementTimelineDisclosure;
+  grouping?: UIPlacementTimelineGrouping;
+  style?: UIPlacementTimelineStyle;
+}
+
+export type LayoutTimelineSceneLeaf = "initial_disclosure" | "grouping" | "style";
+
 export interface LayoutHistoryPayload {
   publicManagerId?: string | null;
   publicOverrides: LayoutHistoryRegionState[];
+  timelineState?: LayoutHistoryTimelineState;
   privateSavedPrompts?: LayoutHistoryPrivateState;
   sidebarPrefs?: SidebarPrefs;
   overviewPrefs?: OverviewEntry[];
@@ -84,6 +106,7 @@ export type LayoutHistoryOwner =
 export interface LayoutHistorySummary {
   publicRegions: number;
   publicOverrides: number;
+  timelineOverrides: number;
   hasPrivateOverrides: boolean;
   hasSidebarCustom: boolean;
   hasOverviewCustom: boolean;
@@ -271,6 +294,39 @@ function canonicalizeRegionState(raw: LayoutHistoryRegionState | null | undefine
   return out;
 }
 
+function isNonemptyTimelineValue(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function canonicalizeTimelineState(
+  raw: LayoutHistoryTimelineState | null | undefined,
+): LayoutHistoryTimelineState | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const classes = new Map<string, LayoutHistoryTimelineClass>();
+  for (const item of Array.isArray(raw.classes) ? raw.classes : []) {
+    if (!item || !isNonemptyTimelineValue(item.class_id) || !isNonemptyTimelineValue(item.position)) continue;
+    classes.set(item.class_id, {
+      class_id: item.class_id as UIPlacementTimelineClassID,
+      position: item.position as UIPlacementTimelinePosition,
+    });
+  }
+
+  const out: LayoutHistoryTimelineState = {};
+  if (classes.size) {
+    out.classes = [...classes.values()].sort((a, b) => compareCodeUnits(a.class_id, b.class_id));
+  }
+  if (isNonemptyTimelineValue(raw.initial_disclosure)) {
+    out.initial_disclosure = raw.initial_disclosure as UIPlacementTimelineDisclosure;
+  }
+  if (isNonemptyTimelineValue(raw.grouping)) {
+    out.grouping = raw.grouping as UIPlacementTimelineGrouping;
+  }
+  if (isNonemptyTimelineValue(raw.style)) {
+    out.style = raw.style as UIPlacementTimelineStyle;
+  }
+  return out.classes || out.initial_disclosure || out.grouping || out.style ? out : undefined;
+}
+
 export function canonicalizeSidebarPrefs(prefs: SidebarPrefs | undefined): SidebarPrefs | undefined {
   if (!prefs) return undefined;
   const normalized = readPrefs(prefs);
@@ -337,6 +393,8 @@ export function canonicalizeLayoutPayload(payload: LayoutHistoryPayload): Layout
   if (typeof payload.publicManagerId === "string" || payload.publicManagerId === null) {
     out.publicManagerId = payload.publicManagerId;
   }
+  const timelineState = canonicalizeTimelineState(payload.timelineState);
+  if (timelineState) out.timelineState = timelineState;
 
   const saved = payload.privateSavedPrompts;
   if (typeof saved?.managerId === "string" && saved.managerId.trim() &&
@@ -377,6 +435,14 @@ function countRegionLeaves(region: LayoutHistoryRegionState): number {
   return count;
 }
 
+function countTimelineLeaves(state: LayoutHistoryTimelineState | undefined): number {
+  if (!state) return 0;
+  return (state.classes?.length ?? 0) +
+    (state.initial_disclosure !== undefined ? 1 : 0) +
+    (state.grouping !== undefined ? 1 : 0) +
+    (state.style !== undefined ? 1 : 0);
+}
+
 export function summarizeLayoutPayload(payload: LayoutHistoryPayload): LayoutHistorySummary {
   const canonical = canonicalizeLayoutPayload(payload);
   let publicOverrides = 0;
@@ -392,6 +458,7 @@ export function summarizeLayoutPayload(payload: LayoutHistoryPayload): LayoutHis
   return {
     publicRegions,
     publicOverrides,
+    timelineOverrides: countTimelineLeaves(canonical.timelineState),
     hasPrivateOverrides: Boolean(canonical.privateSavedPrompts?.override && countRegionLeaves(canonical.privateSavedPrompts.override)),
     hasSidebarCustom: Boolean(canonical.sidebarPrefs),
     hasOverviewCustom: Boolean(canonical.overviewPrefs?.length),
@@ -450,6 +517,28 @@ function captureOverrides(snapshot: PublicPlacements, scope: UIPlacementScope): 
   return [...byRegion.values()];
 }
 
+/** Explicit timeline overrides stored exactly at `scope`; inherited lower layers are not copied. */
+export function extractTimelineOverridesAtScope(
+  timeline: PublicPlacements["layout"]["timeline"],
+  scope: UIPlacementScope,
+): LayoutHistoryTimelineState | undefined {
+  const classes = new Map<string, LayoutHistoryTimelineClass>();
+  const scene: LayoutHistoryTimelineState = {};
+  for (const bucket of timeline?.overrides ?? []) {
+    if (bucket.scope !== scope) continue;
+    for (const entry of bucket.entries ?? []) {
+      if (entry.position !== undefined) classes.set(entry.class_id, { class_id: entry.class_id, position: entry.position });
+    }
+    if (bucket.initial_disclosure !== undefined) scene.initial_disclosure = bucket.initial_disclosure;
+    if (bucket.grouping !== undefined) scene.grouping = bucket.grouping;
+    if (bucket.style !== undefined) scene.style = bucket.style;
+  }
+  return canonicalizeTimelineState({
+    ...(classes.size ? { classes: [...classes.values()] } : {}),
+    ...scene,
+  });
+}
+
 interface LayoutCapture {
   publicSnapshot: PublicPlacements | undefined;
   privateSnapshot: PrivatePlacements | undefined;
@@ -468,6 +557,9 @@ export function captureLayoutHistoryPayload(opts: LayoutCapture): LayoutHistoryP
   return canonicalizeLayoutPayload({
     publicManagerId: publicSnapshot?.layout.owner.manager_id ?? null,
     publicOverrides: publicSnapshot ? captureOverrides(publicSnapshot, opts.scope) : [],
+    ...(publicSnapshot
+      ? { timelineState: extractTimelineOverridesAtScope(publicSnapshot.layout.timeline, opts.scope) }
+      : {}),
     ...(privateMatches
       ? {
           privateSavedPrompts: {
@@ -684,6 +776,73 @@ export function buildRollbackOps(
   return ops;
 }
 
+const TIMELINE_SCENE_LEAVES: readonly LayoutTimelineSceneLeaf[] = [
+  "initial_disclosure",
+  "grouping",
+  "style",
+];
+
+/**
+ * Build exact-scope timeline writes that turn the current explicit leaves into the historical target.
+ * Values no longer offered by the current catalog are left untouched rather than rejecting the whole batch.
+ */
+export function buildTimelineRollbackOps(
+  current: PublicPlacements,
+  scope: UIPlacementScope,
+  targetState: LayoutHistoryTimelineState | undefined,
+): UIPlacementEdit[] {
+  const rec = current.recommendation.timeline;
+  if (!rec || !current.layout.timeline) return [];
+  const currentState = extractTimelineOverridesAtScope(current.layout.timeline, scope);
+  const target = canonicalizeTimelineState(targetState);
+  const currentPositions = new Map(currentState?.classes?.map((item) => [item.class_id, item.position]));
+  const targetPositions = new Map(target?.classes?.map((item) => [item.class_id, item.position]));
+  const catalogIds = new Set(rec.catalog.map((entry) => entry.class_id));
+  const ops: UIPlacementEdit[] = [];
+
+  const classIds = [...new Set([...currentPositions.keys(), ...targetPositions.keys()])].sort(compareCodeUnits);
+  for (const classId of classIds) {
+    if (!catalogIds.has(classId as UIPlacementTimelineClassID)) continue;
+    const currentPosition = currentPositions.get(classId);
+    const targetPosition = targetPositions.get(classId);
+    if (currentPosition === targetPosition) continue;
+    if (targetPosition !== undefined) {
+      if (!(UIPLACEMENT_TIMELINE_POSITIONS as readonly string[]).includes(targetPosition)) continue;
+      ops.push({
+        op: "set_timeline_position",
+        class_id: classId as UIPlacementTimelineClassID,
+        position: targetPosition as UIPlacementTimelinePosition,
+      });
+    } else if (currentPosition !== undefined) {
+      ops.push({ op: "clear_timeline_override", leaf: "position", class_id: classId as UIPlacementTimelineClassID });
+    }
+  }
+
+  const offered: Record<LayoutTimelineSceneLeaf, readonly string[]> = {
+    initial_disclosure: rec.disclosures,
+    grouping: rec.groupings,
+    style: rec.styles,
+  };
+  for (const leaf of TIMELINE_SCENE_LEAVES) {
+    const currentValue = currentState?.[leaf];
+    const targetValue = target?.[leaf];
+    if (currentValue === targetValue) continue;
+    if (targetValue !== undefined) {
+      if (!offered[leaf].includes(targetValue)) continue;
+      if (leaf === "initial_disclosure") {
+        ops.push({ op: "set_timeline_scene", initial_disclosure: targetValue as UIPlacementTimelineDisclosure });
+      } else if (leaf === "grouping") {
+        ops.push({ op: "set_timeline_scene", grouping: targetValue as UIPlacementTimelineGrouping });
+      } else {
+        ops.push({ op: "set_timeline_scene", style: targetValue as UIPlacementTimelineStyle });
+      }
+    } else if (currentValue !== undefined) {
+      ops.push({ op: "clear_timeline_override", leaf });
+    }
+  }
+  return ops;
+}
+
 /** Build atomic rollback operations strictly for the active assistant's private saved prompts region. */
 export function buildPrivateRollbackOps(
   current: PrivatePlacements,
@@ -732,6 +891,7 @@ export function buildLayoutRollbackPlan(
   if (sources.includes("public") && publicSnapshot?.layout.owner.kind === "hub_public" &&
     (target.publicManagerId === undefined || target.publicManagerId === publicSnapshot.layout.owner.manager_id)) {
     plan.public = buildRollbackOps(publicSnapshot, scope, target.publicOverrides, current.allowedRegionIds);
+    plan.public.push(...buildTimelineRollbackOps(publicSnapshot, scope, target.timelineState));
   }
   if (sources.includes("private") && saved && saved.managerId === managerId &&
     privateSnapshot?.layout.owner.manager_id === managerId) {
@@ -762,6 +922,8 @@ export function retryFailedLayoutSources(
 
 type RegionTarget = { region_id: UIPlacementRegionID };
 type EntryTarget = RegionTarget & { id: UIPlacementID };
+type TimelinePositionTarget = { class_id: UIPlacementTimelineClassID };
+type TimelineSceneTarget = { field: LayoutTimelineSceneLeaf };
 type LeafChange<Leaf, Value, Target = EntryTarget> = {
   target: Target;
   leaf: Leaf;
@@ -776,7 +938,13 @@ export type LayoutLeafChange =
   | LeafChange<"limit", number, RegionTarget>
   | LeafChange<"variant", UIPlacementVariantID, RegionTarget>
   | LeafChange<"indent", UIPlacementIndent, RegionTarget>
-  | LeafChange<"order", readonly UIPlacementID[], RegionTarget>;
+  | LeafChange<"order", readonly UIPlacementID[], RegionTarget>
+  | LeafChange<"timeline_position", UIPlacementTimelinePosition, TimelinePositionTarget>
+  | LeafChange<
+      "timeline_scene",
+      UIPlacementTimelineDisclosure | UIPlacementTimelineGrouping | UIPlacementTimelineStyle,
+      TimelineSceneTarget
+    >;
 
 export function buildSingleEditUndo(scope: UIPlacementScope, owner: LayoutHistoryOwner, changes: readonly LayoutLeafChange[]) {
   const operations: UIPlacementEdit[] = [];
@@ -791,6 +959,31 @@ export function buildSingleEditUndo(scope: UIPlacementScope, owner: LayoutHistor
           operations.push({ op: "clear_override", target, leaf });
         }
         operations.push({ op: "set_indent", target, indent: { ...before } });
+      }
+      continue;
+    }
+    if (leaf === "timeline_position") {
+      if (before === after) continue;
+      if (before === null) {
+        operations.push({ op: "clear_timeline_override", leaf: "position", class_id: target.class_id });
+      } else {
+        operations.push({ op: "set_timeline_position", class_id: target.class_id, position: before });
+      }
+      continue;
+    }
+    if (leaf === "timeline_scene") {
+      if (before === after) continue;
+      if (before === null) {
+        operations.push({ op: "clear_timeline_override", leaf: target.field });
+      } else if (target.field === "initial_disclosure") {
+        operations.push({
+          op: "set_timeline_scene",
+          initial_disclosure: before as UIPlacementTimelineDisclosure,
+        });
+      } else if (target.field === "grouping") {
+        operations.push({ op: "set_timeline_scene", grouping: before as UIPlacementTimelineGrouping });
+      } else {
+        operations.push({ op: "set_timeline_scene", style: before as UIPlacementTimelineStyle });
       }
       continue;
     }

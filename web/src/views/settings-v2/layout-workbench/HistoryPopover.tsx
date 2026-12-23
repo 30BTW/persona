@@ -56,7 +56,12 @@ function outcomeLabel(outcome: SourceRollbackOutcome): string {
 
 function snapshotSourcesOf(entry: LayoutHistoryEntry): LayoutRollbackSource[] {
   const sources: LayoutRollbackSource[] = [];
-  if (entry.summary.publicRegions > 0 || entry.payload.publicOverrides.length > 0) {
+  if (
+    entry.summary.publicRegions > 0 ||
+    entry.payload.publicOverrides.length > 0 ||
+    (entry.summary.timelineOverrides ?? 0) > 0 ||
+    entry.payload.timelineState !== undefined
+  ) {
     sources.push("public");
   }
   if (entry.summary.hasPrivateOverrides || entry.payload.privateSavedPrompts) {

@@ -50,6 +50,27 @@ function snapshot(revision = "first"): client.PublicPlacements {
 let root: Root;
 let controller: WorkbenchController;
 
+function withTimeline(state: client.PublicPlacements): client.PublicPlacements {
+  state.layout.timeline = {
+    adopted: true,
+    baseline: [],
+    overrides: [{
+      scope: regular,
+      entries: [{ class_id: "patrol_followup", position: "inside" }],
+      grouping: "adjacent",
+      style: "compact",
+    }],
+  };
+  state.recommendation.timeline = {
+    catalog: [{ class_id: "patrol_followup", hosts: ["web"], default_position: "inside" }],
+    baseline: [],
+    disclosures: ["collapsed", "expanded"],
+    groupings: ["adjacent", "same_class", "single"],
+    styles: ["compact", "card"],
+  };
+  return state;
+}
+
 function Harness() {
   controller = useWorkbenchController();
   return null;
@@ -211,5 +232,53 @@ describe("layout workbench controller", () => {
     await act(() => controller.restore.handleConfirmRestoreAll());
     expect(getSidebarPrefs().order).toEqual([]);
     expect(controller.navigation.toolbar.restoreOpen).toBe(false);
+  });
+
+  it("offers single-step undo for timeline position, scene, clear, and scope reset but not protected adoption", async () => {
+    vi.mocked(client.usePublicUIPlacements).mockReturnValue(withTimeline(snapshot()));
+    const patch = vi.spyOn(client, "patchPublicUIPlacements")
+      .mockResolvedValue({ status: "saved", revision: uIPlacementRevision("next") });
+    act(() => root.render(<Harness />));
+    const flush = async () => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+
+    act(() => controller.edits.handleSetTimelinePosition("patrol_followup", "outside"));
+    await flush();
+    expect(controller.undo.pending?.changes).toMatchObject([
+      { leaf: "timeline_position", target: { class_id: "patrol_followup" }, before: "inside", after: "outside" },
+    ]);
+    await act(async () => { await controller.undo.execute(); });
+    expect(patch).toHaveBeenLastCalledWith(expect.objectContaining({
+      operations: [{ op: "set_timeline_position", class_id: "patrol_followup", position: "inside" }],
+    }));
+
+    act(() => controller.edits.handleSetTimelineScene({ grouping: "same_class" }));
+    await flush();
+    expect(controller.undo.pending?.changes).toMatchObject([
+      { leaf: "timeline_scene", target: { field: "grouping" }, before: "adjacent", after: "same_class" },
+    ]);
+
+    act(() => controller.edits.handleClearTimelineOverride("style"));
+    await flush();
+    expect(controller.undo.pending?.changes).toMatchObject([
+      { leaf: "timeline_scene", target: { field: "style" }, before: "compact", after: null },
+    ]);
+
+    act(() => controller.edits.handleResetTimelineScope());
+    await flush();
+    expect(controller.undo.pending?.changes).toHaveLength(3);
+    expect(controller.undo.pending?.changes?.map((change) => change.leaf)).toEqual([
+      "timeline_position",
+      "timeline_scene",
+      "timeline_scene",
+    ]);
+
+    act(() => controller.undo.dismiss());
+    act(() => controller.edits.handleAdoptTimelineBaseline());
+    await flush();
+    expect(controller.undo.pending).toBeNull();
   });
 });

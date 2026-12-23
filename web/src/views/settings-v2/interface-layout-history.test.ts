@@ -12,6 +12,8 @@ import {
   uIPlacementSlotID,
   uIPlacementVariantID,
   type UIPlacementOwnerRef,
+  type UIPlacementTimelineBucket,
+  type UIPlacementTimelineClassID,
   type UIPlacementVisibility,
 } from "../../lib/ui-placements-wire";
 import type { PrivatePlacements, PublicPlacements } from "../../lib/ui-placements-client";
@@ -24,6 +26,7 @@ import {
   buildPrivateRollbackOps,
   buildRollbackOps,
   buildSingleEditUndo,
+  buildTimelineRollbackOps,
   canonicalizeLayoutPayload,
   captureLayoutHistoryPayload,
   captureTargetBeforeCopy,
@@ -36,6 +39,7 @@ import {
   retryFailedLayoutSources,
   summarizeLayoutPayload,
   type LayoutHistoryPayload,
+  type LayoutHistoryTimelineState,
 } from "./interface-layout-history";
 import { buildScopeResetPlan } from "./interface-layout-model";
 import { WORKBENCH_REGIONS } from "./interface-layout-catalog";
@@ -817,6 +821,7 @@ describe("interface-layout-history store & anti-churn coalescing", () => {
     expect(summarizeLayoutPayload(captured)).toEqual({
       publicRegions: 2,
       publicOverrides: 5,
+      timelineOverrides: 0,
       hasPrivateOverrides: true,
       hasSidebarCustom: true,
       hasOverviewCustom: true,
@@ -873,5 +878,123 @@ describe("interface-layout-history store & anti-churn coalescing", () => {
     clearFeedCache();
     expect(localStorage.getItem(expectedKeyB!)).toBeNull();
     expect(layoutHistoryStore.getEntries("web:regular")).toEqual([]);
+  });
+});
+
+describe("timeline layout history state and rollback", () => {
+  const scope = uIPlacementScope("web:regular");
+  const managerId = "m-owner";
+  const captureOpts = {
+    scope,
+    managerId,
+    sidebarPrefs: { order: ["home"], shown: [], hidden: [] },
+    overviewPrefs: [],
+    privateSnapshot: undefined,
+  };
+
+  function timelineSnapshot(overrides: UIPlacementTimelineBucket[]): PublicPlacements {
+    const snapshot = makePublicSnapshot();
+    snapshot.layout.timeline = { adopted: true, baseline: [], overrides };
+    snapshot.recommendation.timeline = {
+      catalog: [
+        { class_id: "patrol_followup", hosts: ["web"], default_position: "inside" },
+        { class_id: "mode_change", hosts: ["web"], default_position: "outside" },
+      ],
+      baseline: [],
+      disclosures: ["collapsed", "expanded"],
+      groupings: ["adjacent", "same_class", "single"],
+      styles: ["compact", "card"],
+    };
+    return snapshot;
+  }
+
+  function historyEntry(payload: LayoutHistoryPayload) {
+    return {
+      scope,
+      payload,
+      owner: { kind: "hub_public" as const, managerId },
+    };
+  }
+
+  it("fingerprints and summarizes timeline-only edits and restores positions and scene leaves", () => {
+    const before = timelineSnapshot([]);
+    const after = timelineSnapshot([{
+      scope,
+      entries: [{ class_id: "patrol_followup", position: "outside" }],
+      initial_disclosure: "expanded",
+      grouping: "same_class",
+      style: "card",
+    }]);
+    const beforePayload = captureLayoutHistoryPayload({ ...captureOpts, publicSnapshot: before });
+    const afterPayload = captureLayoutHistoryPayload({ ...captureOpts, publicSnapshot: after });
+
+    expect(beforePayload.timelineState).toBeUndefined();
+    expect(afterPayload.timelineState).toEqual({
+      classes: [{ class_id: "patrol_followup", position: "outside" }],
+      initial_disclosure: "expanded",
+      grouping: "same_class",
+      style: "card",
+    });
+    expect(fingerprintLayoutPayload(beforePayload)).not.toBe(fingerprintLayoutPayload(afterPayload));
+    expect(summarizeLayoutPayload(afterPayload)).toMatchObject({
+      publicRegions: 0,
+      publicOverrides: 0,
+      timelineOverrides: 4,
+    });
+
+    const clearOps = buildLayoutRollbackPlan(historyEntry(beforePayload), {
+      ...captureOpts,
+      publicSnapshot: after,
+    }).public;
+    expect(clearOps).toEqual([
+      { op: "clear_timeline_override", leaf: "position", class_id: "patrol_followup" },
+      { op: "clear_timeline_override", leaf: "initial_disclosure" },
+      { op: "clear_timeline_override", leaf: "grouping" },
+      { op: "clear_timeline_override", leaf: "style" },
+    ]);
+
+    const restoreOps = buildLayoutRollbackPlan(historyEntry(afterPayload), {
+      ...captureOpts,
+      publicSnapshot: before,
+    }).public;
+    expect(restoreOps).toEqual([
+      { op: "set_timeline_position", class_id: "patrol_followup", position: "outside" },
+      { op: "set_timeline_scene", initial_disclosure: "expanded" },
+      { op: "set_timeline_scene", grouping: "same_class" },
+      { op: "set_timeline_scene", style: "card" },
+    ]);
+  });
+
+  it("skips timeline values the current catalog no longer offers", () => {
+    const retired = "retired_class" as UIPlacementTimelineClassID;
+    const current = timelineSnapshot([{
+      scope,
+      entries: [{ class_id: retired, position: "inside" }],
+      grouping: "adjacent",
+      style: "compact",
+    }]);
+    const target = {
+      classes: [{ class_id: retired, position: "outside" }],
+      grouping: "future_grouping",
+      style: "future_style",
+    } as unknown as LayoutHistoryTimelineState;
+    expect(buildTimelineRollbackOps(current, scope, target)).toEqual([]);
+  });
+
+  it("reads legacy history entries without timeline state and treats absent state as no explicit timeline leaves", () => {
+    const legacy: LayoutHistoryPayload = { publicManagerId: managerId, publicOverrides: [] };
+    const current = timelineSnapshot([{
+      scope,
+      entries: [{ class_id: "patrol_followup", position: "outside" }],
+      style: "compact",
+    }]);
+    expect(fingerprintLayoutPayload(legacy)).toBeTruthy();
+    expect(buildLayoutRollbackPlan(historyEntry(legacy), {
+      ...captureOpts,
+      publicSnapshot: current,
+    }).public).toEqual([
+      { op: "clear_timeline_override", leaf: "position", class_id: "patrol_followup" },
+      { op: "clear_timeline_override", leaf: "style" },
+    ]);
   });
 });

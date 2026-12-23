@@ -1,7 +1,7 @@
 // Named assistant behavior section inside the Background & Timeline workbench scene (#37328 Slice 3).
 // Strictly reads and writes the selected assistant's `/assistant` profile (delivery destination & turn rhythm),
 // completely isolated from the layout scope and public ui_placements resource above.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../../i18n";
 import { api, errorText } from "../../../lib/api";
 import { MANAGER_HEADER } from "../../../lib/manager-choice";
@@ -40,6 +40,9 @@ export function TimelineAssistantBehaviorSection({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyField, setBusyField] = useState<string | null>(null);
+  const managerIdRef = useRef(managerId);
+  managerIdRef.current = managerId;
+  const writeSeqRef = useRef(0);
 
   const scopedApi: typeof api = useCallback(
     (path, init) =>
@@ -52,6 +55,14 @@ export function TimelineAssistantBehaviorSection({
       }),
     [managerId],
   );
+
+  useLayoutEffect(() => {
+    writeSeqRef.current += 1;
+    setBusyField(null);
+    return () => {
+      writeSeqRef.current += 1;
+    };
+  }, [managerId, scopedApi]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -81,6 +92,10 @@ export function TimelineAssistantBehaviorSection({
     ) => {
       if (readOnlySession || busyField || !profile) return;
       const before = profile;
+      const requestManagerId = managerId;
+      const requestSeq = writeSeqRef.current;
+      const isCurrentWrite = () =>
+        managerIdRef.current === requestManagerId && writeSeqRef.current === requestSeq;
       setBusyField(field);
       if (!opts?.confirm) {
         setProfile((cur) => (cur ? { ...cur, [field]: value } : cur));
@@ -90,6 +105,7 @@ export function TimelineAssistantBehaviorSection({
           method: "PUT",
           json: { [field]: value },
         });
+        if (!isCurrentWrite()) return;
         if (opts?.confirm) {
           if ((managerId && res.manager && res.manager !== managerId) || res[field] !== value) {
             throw new Error(t(opts.unconfirmedKey ?? "settings-ui-layout.tl_behavior_save_failed"));
@@ -100,10 +116,11 @@ export function TimelineAssistantBehaviorSection({
           void Promise.resolve(refreshAssistant()).catch(() => {});
         }
       } catch (err) {
+        if (!isCurrentWrite()) return;
         setProfile(before);
         toast(t("settings-ui-layout.tl_behavior_save_failed_detail", { error: errorText(err) }), "error");
       } finally {
-        setBusyField(null);
+        if (isCurrentWrite()) setBusyField(null);
       }
     },
     [busyField, managerId, profile, readOnlySession, scopedApi],
