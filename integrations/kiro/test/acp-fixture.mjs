@@ -224,7 +224,8 @@ async function acp() {
           break
         }
         modeId = params.modeId
-        session.agent = modeId
+        session.session_state ??= {}
+        session.session_state.agent_name = modeId
         await record({ type: 'set_mode', modeId })
         await writeFile(join(root, session.info.sessionId + '.json'), JSON.stringify(session))
         reply(id, {})
@@ -244,7 +245,9 @@ async function acp() {
         }
         // Kiro does not carry the model across worker processes.
         session.model = processModel || 'auto'
-        modeId = !session.agent ? startAgent : agentConfigs.has(session.agent) || knownModes.includes(session.agent) ? session.agent : 'kiro_default'
+        // A saved agent that no longer exists loads on kiro_default; the saved name is kept.
+        const savedAgent = session.session_state?.agent_name
+        modeId = !savedAgent ? startAgent : knownModes.includes(savedAgent) ? savedAgent : 'kiro_default'
         await record({ type: 'load', cwd: params.cwd, mcpServers: params.mcpServers, args: process.argv.slice(2), mode: modeId })
         for (const event of session.updates) update(params.sessionId, event)
         reply(id, { models: models(session.model), modes: modes() })
@@ -296,6 +299,8 @@ async function acp() {
               { kind: 'reject_once', optionId: 'deny' }, { kind: 'reject_always', optionId: 'never' },
             ],
           } })
+        } else if (text === 'which agent') {
+          await finish([agent('agent: ' + modeId)])
         } else if (text === 'which policy') {
           await finish([agent('policy: ' + policyText())])
         } else if (text === 'which engine') {
@@ -363,7 +368,8 @@ async function acp() {
   async function save(events, credit, context) {
     session.info.updatedAt = new Date().toISOString()
     // The first saved turn records the agent the session runs on.
-    session.agent ??= modeId
+    session.session_state ??= {}
+    session.session_state.agent_name ??= modeId
     // Kiro saves the whole prompt as one user message, context block included.
     const userText = active.texts.length ? active.texts.join('\n') : ''
     session.updates.push(...active.images.map(userImage), ...(userText ? [user(userText)] : []), ...events)

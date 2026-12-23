@@ -330,6 +330,50 @@ test('a clear whose default agent cannot be read fails closed without sending th
   assert.equal((await f.calls()).filter((c) => c.type === 'set_mode').at(-1)?.modeId, 'guarded')
 })
 
+// Kiro loads a session whose saved agent no longer exists on kiro_default but keeps the saved name
+// (`session_state.agent_name`, kiro-cli 3.14.0). Whatever removed the policy agent, the session goes
+// back to the configured default agent before the next prompt (#39783 review).
+test('a clear interrupted after the policy files were removed is finished on the next ""', async (t) => {
+  const f = await setup(t)
+  const id = await startSupervised(f, 'RULE-ALPHA')
+  const raw = await f.rawOf(id)
+  await ask(f, id, 'which policy', 'RULE-ALPHA', 'policy: RULE-ALPHA')
+  await f.restart()
+  // The companion exited after removePolicyAgent and before session/set_mode.
+  assert.ok(removePolicyAgent({ env: f.env, rawId: raw }))
+  await ask(f, id, 'which agent', '', 'agent: guarded')
+  assert.equal(existsSync(f.agentPath(raw)), false)
+  await ask(f, id, 'which agent', undefined, 'agent: guarded')
+})
+
+test('a policy agent removed some other way does not leave the session on the built-in default', async (t) => {
+  const f = await setup(t)
+  const id = await startSupervised(f, 'RULE-ALPHA')
+  const raw = await f.rawOf(id)
+  await ask(f, id, 'which policy', 'RULE-ALPHA', 'policy: RULE-ALPHA')
+  await f.restart()
+  // The expiry sweep or a rollback script deleted the files; the next input carries no policy field.
+  assert.ok(removePolicyAgent({ env: f.env, rawId: raw }))
+  await ask(f, id, 'which agent', undefined, 'agent: guarded')
+  const saved = JSON.parse(readFileSync(join(f.storage, raw + '.json'), 'utf8')).session_state.agent_name
+  assert.equal(saved, 'guarded', 'Kiro now has the session saved on the default agent')
+})
+
+test('a session left on a removed policy agent refuses the prompt when it cannot be moved back', async (t) => {
+  const f = await setup(t)
+  const id = await startSupervised(f, 'RULE-ALPHA')
+  const raw = await f.rawOf(id)
+  await ask(f, id, 'which policy', 'RULE-ALPHA', 'policy: RULE-ALPHA')
+  await f.restart()
+  assert.ok(removePolicyAgent({ env: f.env, rawId: raw }))
+  f.env.KIRO_TEST_SET_MODE_FAIL = '1'
+  const prompts = (await f.calls()).filter((c) => c.type === 'prompt').length
+  await assert.rejects(f.call('session.send', { session_id: id, text: 'which agent', assistant: true }), { code: 'assistant_supervision_runtime' })
+  assert.equal((await f.calls()).filter((c) => c.type === 'prompt').length, prompts)
+  delete f.env.KIRO_TEST_SET_MODE_FAIL
+  await ask(f, id, 'which agent', undefined, 'agent: guarded')
+})
+
 test('policies of concurrent conversations stay apart', async (t) => {
   const f = await setup(t)
   const a = await startSupervised(f, 'RULE-ALPHA')
