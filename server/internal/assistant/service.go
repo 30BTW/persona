@@ -658,7 +658,7 @@ func New(o Options) *Service {
 		devicesList: devicelist.New[devicesListReply](time.Now), superviseTimes: *cmp.Or(newSuperviseTimes.Load(), new(superviseTimings))}
 	// The A2A engine owns its wake channel and shares the canonical wake/in-turn
 	// books below by pointer, so the Service and the engine are one writer per book.
-	s.a2aHop = a2ahop.New(newA2AHopDeps(s), &s.a2aWakes, &s.a2aInTurn)
+	s.a2aHop = assembly.NewA2AHop(s, s, &s.a2aWakes, &s.a2aInTurn, newA2AHopPorts(s))
 	if _, bus := o.Hub.(*BusHub); bus && !s.fleetOn() {
 		s.todoListResponses.sessions = new(todolist.SessionSnapshots)
 	}

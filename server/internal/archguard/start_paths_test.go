@@ -44,6 +44,9 @@ var startWrappers = map[string]string{
 	// startResolved with only the custody's origin (start_host.go, #23574), which the models component reaches as
 	// Host.StartResolvedFrom: its caller, the launcher repair, is the entry.
 	"startResolvedFrom": "the resolved launch executor named by its origin (start_host.go), called by the models' launcher repair",
+	// The A2A ports constructor carries the Host's StartResolved forward to startResolved; it only builds function
+	// values. The engine's A2ALaunch is the start entry and already says whose session starts it.
+	"newA2AHopPorts": "the A2A engine's StartResolved port forward (a2ahop_delegators.go), called by A2ALaunch",
 	// A scheduled task's run opens its conversation through the root (schedule_wire.go, #23799), which the schedule
 	// component reaches as Host.StartTaskConversation: its caller, runTaskOnce, is the entry.
 	"startTaskConversation": "a scheduled task's conversation start (schedule_wire.go), called by the schedule's runTaskOnce",

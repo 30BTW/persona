@@ -1,4 +1,8 @@
-// Package a2ahop decides whether a cold A2A hop refusal can be cleared by a fresh turn the owner typed directly into
+// Package a2ahop runs the stateful A2A delivery, wake, in-turn and hop-provenance engine. The root constructs it
+// through kernel/assembly on a narrow Deps port and keeps the shared relay lock and queue behind that port; the
+// engine never imports the root assistant package.
+//
+// Hop provenance decides whether a cold A2A hop refusal can be cleared by a fresh turn the owner typed directly into
 // an external Agent terminal. The transcript is evidence, not a model claim: every automated or routed input is
 // refused, an item can clear the hop only once, and a read that cannot prove the human turn leaves the refusal in
 // place. The package keeps the pure ordering and marking rules separate from the manager's RPC and lock handling.

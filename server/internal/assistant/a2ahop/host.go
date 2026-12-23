@@ -128,8 +128,9 @@ type CustodyMeta = custodyMeta
 type HopVerifier func(hp Hop, lastReset string) (itemID string, short bool, proven bool)
 
 // Deps is the composition of every root capability the stateful engine needs.
-// The root assistant package supplies one adapter over *Service; the engine
-// depends only on this port, never on the root package.
+// kernel/assembly supplies the adapter over platform ports and typed function
+// ports answered by the root; the engine depends only on this interface, never
+// on the root assistant package.
 type Deps interface {
 	Host
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/a2ahop"
 	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -135,5 +136,70 @@ func TestDurableHistoryHostAfterHistorySyncPort(t *testing.T) {
 	hook.AfterHistorySync(ctx, nil, "machine-1", proto.Session{SessionID: "side-1"})
 	if gotMachine != "machine-1" || gotSession != "side-1" {
 		t.Fatalf("AfterHistorySync saw %q/%q, want machine-1/side-1", gotMachine, gotSession)
+	}
+}
+
+// The A2A engine reaches the launch-budget, stop-loss and content-taint capabilities through optional assertions on
+// its Deps. Drive the real assembly adapter through all four methods so a future port deletion cannot silently
+// disable them.
+func TestA2AHopHostOptionalPorts(t *testing.T) {
+	ctx := t.Context()
+	from := a2ahop.Ref{Machine: "machine-1", Session: "session-1"}
+	to := a2ahop.Ref{Machine: "machine-2", Session: "session-2"}
+	var budgetTask string
+	var stopLossFrom, stopLossTo a2ahop.Ref
+	var launcher, model string
+	var propagateFrom a2ahop.Ref
+	var propagateText string
+	var sessionScoped bool
+	var recordMachine, recordSession string
+	var recordedTaint *proto.ContentTaint
+	wantTaint := &proto.ContentTaint{Origin: "origin-1"}
+	h := a2aHopHost{a2aHopPorts: a2aHopPorts{
+		AdmitA2ALaunchBudget: func(_ context.Context, got a2ahop.Ref, taskID string) error {
+			if got != from {
+				t.Fatalf("AdmitA2ALaunchBudget from = %+v, want %+v", got, from)
+			}
+			budgetTask = taskID
+			return nil
+		},
+		AdmitA2AStopLoss: func(_ context.Context, from, to a2ahop.Ref, gotLauncher, gotModel string) error {
+			stopLossFrom, stopLossTo = from, to
+			launcher, model = gotLauncher, gotModel
+			return nil
+		},
+		PropagateA2ATaint: func(_ context.Context, got a2ahop.Ref, extra *proto.ContentTaint, text string, gotScoped bool) *proto.ContentTaint {
+			propagateFrom, propagateText, sessionScoped = got, text, gotScoped
+			return wantTaint
+		},
+		RecordSessionContentTaint: func(machine, session string, ct *proto.ContentTaint) {
+			recordMachine, recordSession, recordedTaint = machine, session, ct
+		},
+	}}
+	anyHost := any(h)
+	anyHost.(interface {
+		AdmitA2ALaunchBudget(context.Context, a2ahop.Ref, string) error
+	}).AdmitA2ALaunchBudget(ctx, from, "task-1")
+	if budgetTask != "task-1" {
+		t.Fatalf("AdmitA2ALaunchBudget task = %q, want task-1", budgetTask)
+	}
+	anyHost.(interface {
+		AdmitA2AStopLoss(context.Context, a2ahop.Ref, a2ahop.Ref, string, string) error
+	}).AdmitA2AStopLoss(ctx, from, to, "launcher-1", "model-1")
+	if stopLossFrom != from || stopLossTo != to || launcher != "launcher-1" || model != "model-1" {
+		t.Fatalf("AdmitA2AStopLoss did not delegate: %+v %+v %q %q", stopLossFrom, stopLossTo, launcher, model)
+	}
+	gotTaint := anyHost.(interface {
+		PropagateA2ATaint(context.Context, a2ahop.Ref, *proto.ContentTaint, string, bool) *proto.ContentTaint
+	}).PropagateA2ATaint(ctx, from, nil, "untrusted", true)
+	if gotTaint != wantTaint || propagateFrom != from || propagateText != "untrusted" || !sessionScoped {
+		t.Fatalf("PropagateA2ATaint did not delegate: taint=%p from=%+v text=%q scoped=%v",
+			gotTaint, propagateFrom, propagateText, sessionScoped)
+	}
+	anyHost.(interface {
+		RecordSessionContentTaint(string, string, *proto.ContentTaint)
+	}).RecordSessionContentTaint("machine-1", "session-1", wantTaint)
+	if recordMachine != "machine-1" || recordSession != "session-1" || recordedTaint != wantTaint {
+		t.Fatalf("RecordSessionContentTaint did not delegate: %q/%q %p", recordMachine, recordSession, recordedTaint)
 	}
 }
