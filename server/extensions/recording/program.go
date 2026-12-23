@@ -54,8 +54,10 @@ func Program() ext.Program {
 				if app := gateway.app.Load(); app != nil {
 					app.background.wakeUp()
 					app.final.kick()
+					app.maintenance.kick()
 					var ev wire.KBChangedEvent
 					if json.Unmarshal(params, &ev) == nil && ev.Kind == "recordings" && ev.ID != "" {
+						app.queuePhotoForward(ev.ID)
 						checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hostEventWait)
 						app.checkPhoneStopped(checkCtx, ev.ID)
 						cancel()
@@ -88,6 +90,7 @@ func (g *recordingGateway) init(ctx context.Context, _ *ext.Init, hub *ext.Hub) 
 	g.app.Store(app)
 	app.background.start(ctx)
 	app.final.start(ctx)
+	app.maintenance.start(ctx)
 	return nil, nil
 }
 
@@ -212,16 +215,17 @@ func (g *recordingGateway) drainRPC(ctx context.Context, req wire.DrainParams) (
 			app.capture.BeginQuiesce()
 		}
 		app.gate.beginQuiesce()
-		var backgroundErr, finalErr, captureErr error
+		var backgroundErr, finalErr, maintenanceErr, captureErr error
 		if app.background != nil {
 			backgroundErr = app.background.drain(ctx)
 		}
 		finalErr = app.final.drain(ctx)
+		maintenanceErr = app.maintenance.drain(ctx)
 		gateErr := app.gate.drain(ctx)
 		if app.capture != nil {
 			captureErr = app.capture.Drain(ctx)
 		}
-		drainErr := errors.Join(backgroundErr, finalErr, gateErr, captureErr)
+		drainErr := errors.Join(backgroundErr, finalErr, maintenanceErr, gateErr, captureErr)
 		result := app.drainStatus()
 		if drainErr != nil || ctx.Err() != nil {
 			// A canceled or timed-out drain reopens admission on the same

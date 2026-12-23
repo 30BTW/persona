@@ -48,6 +48,7 @@ type runtimeApp struct {
 	capture        *capturelive.Service
 	background     *backgroundRunner
 	final          *finalCoordinator
+	maintenance    *maintenanceLoop
 	hub            *ext.Hub
 	apiBroadcast   func(context.Context, string, any) error
 	finalKick      func(context.Context, string)
@@ -64,6 +65,11 @@ type runtimeApp struct {
 	askMu      sync.Mutex
 	askRunning map[askRunKey]chan struct{}
 
+	// Photo forwarding retry bookkeeping.
+	photoMu      sync.Mutex
+	photoPending map[string]struct{}
+	photoRescan  bool
+
 	// Tunables (zero uses the production defaults; tests may shorten them).
 	ownerName    string
 	zone         *time.Location
@@ -74,6 +80,7 @@ type runtimeApp struct {
 	askLivePoll  time.Duration
 	guardKeep    time.Duration
 	guardAutoEnd time.Duration
+	guardEvery   time.Duration
 }
 
 // phoneIDLock is a reference-counted per-recording mutex serializing phone
@@ -201,6 +208,8 @@ func newRuntimeApp(hub *ext.Hub, token string) (*runtimeApp, error) {
 	finalTicker := time.NewTicker(finalEveryDefault)
 	app.final = newFinalCoordinator(app, finalTicker.C)
 	app.finalKick = func(context.Context, string) { app.final.kick() }
+	maintenanceTicker := time.NewTicker(app.guardEveryOr())
+	app.maintenance = newMaintenanceLoop(app, maintenanceTicker.C)
 	app.api = newRecordingAPI(app)
 	return app, nil
 }
@@ -216,13 +225,14 @@ func (a *runtimeApp) drainStatus() wire.DrainResult {
 		bgPaused, bgActive = a.background.status()
 	}
 	finPaused, finActive := a.final.status()
+	maintPaused, maintActive := a.maintenance.status()
 	gateQuiescing, gateActive := a.gate.status()
 	captureStatus := struct {
 		Quiescing bool
 		Active    int
 	}{captureQuiescing, captureActive}
-	totalActive := captureStatus.Active + bgActive + finActive + gateActive
-	quiescent := captureStatus.Quiescing && bgPaused && finPaused && gateQuiescing
+	totalActive := captureStatus.Active + bgActive + finActive + maintActive + gateActive
+	quiescent := captureStatus.Quiescing && bgPaused && finPaused && maintPaused && gateQuiescing
 	drained := quiescent && totalActive == 0
 	return wire.DrainResult{
 		Drained:       drained,
@@ -242,6 +252,7 @@ func (a *runtimeApp) resumeAdmission() {
 		a.background.resume()
 	}
 	a.final.resume()
+	a.maintenance.resume()
 	a.gate.resume()
 }
 

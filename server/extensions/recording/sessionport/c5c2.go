@@ -323,3 +323,6 @@ func (c *Client) Deliver(ctx context.Context, req DeliverRequest) (DeliverResult
 	err := c.call(ctx, pathDeliver, req, &out)
 	return out, err
 }
+
+// PolicyGuardSnapshot exposes the guard policy snapshot fields.
+type PolicyGuardSnapshot = policyGuardSnapshot

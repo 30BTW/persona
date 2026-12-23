@@ -185,24 +185,33 @@ func (f *finalCoordinator) markRunning(id string, running bool) {
 	f.mu.Unlock()
 }
 
+// beginFinalTry marks the final pass as started (first try) or advances the
+// try counter on every retry, returning the refreshed transcription state.
+func (f *finalCoordinator) beginFinalTry(ctx context.Context, id string) *docwriter.TranscriptionInfo {
+	now := time.Now().UTC()
+	_ = f.app.updateTranscription(ctx, id, func(tr *docwriter.TranscriptionInfo) (bool, error) {
+		if tr.Mode != "hub" || tr.State == "final" || tr.State == "failed" {
+			return false, nil
+		}
+		if tr.FinalFrom.IsZero() {
+			tr.FinalFrom = now
+		}
+		if tr.State == "" || tr.State == "live" {
+			tr.State = "finishing"
+		}
+		// Every try counts, not only the first one: the retry schedule and
+		// the final failed state depend on the attempt budget advancing.
+		tr.FinalTries++
+		return true, nil
+	})
+	t, _ := f.refreshTranscription(ctx, id)
+	return t
+}
+
 func (f *finalCoordinator) runPass(ctx context.Context, id string, state *docwriter.RecordingState) {
-	t := state.Transcription
-	if t.FinalFrom.IsZero() || t.State == "live" || t.State == "" {
-		now := time.Now().UTC()
-		_ = f.app.updateTranscription(ctx, id, func(tr *docwriter.TranscriptionInfo) (bool, error) {
-			if tr.Mode != "hub" || tr.State == "final" || tr.State == "failed" {
-				return false, nil
-			}
-			if tr.FinalFrom.IsZero() {
-				tr.FinalFrom = now
-			}
-			if tr.State == "" || tr.State == "live" {
-				tr.State = "finishing"
-			}
-			tr.FinalTries++
-			return true, nil
-		})
-		t, _ = f.refreshTranscription(ctx, id)
+	t := f.beginFinalTry(ctx, id)
+	if t != nil && (t.State == "final" || t.State == "failed") {
+		return
 	}
 	passCtx, cancel := context.WithTimeout(ctx, finalReplayJobWait)
 	defer cancel()

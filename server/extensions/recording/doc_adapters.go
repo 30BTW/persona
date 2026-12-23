@@ -138,3 +138,24 @@ func (a *runtimeApp) mediaRevs(ctx context.Context, id string) (photos, artifact
 	}
 	return reader.MediaRevs(ctx, id)
 }
+
+func (a *runtimeApp) transcriptOfRecord(ctx context.Context, id string) ([]docwriter.Segment, error) {
+	st, ok := a.docs.(interface {
+		TranscriptOfRecord(context.Context, string) ([]docwriter.Segment, error)
+	})
+	if !ok || st == nil {
+		segs, err := a.readSegments(ctx, id)
+		return segs, err
+	}
+	return st.TranscriptOfRecord(ctx, id)
+}
+
+func (a *runtimeApp) meetingPhotos(ctx context.Context, id string) ([]materialalgo.Photo, error) {
+	st, ok := a.docs.(interface {
+		MeetingPhotos(context.Context, string) ([]materialalgo.Photo, error)
+	})
+	if !ok || st == nil {
+		return nil, nil
+	}
+	return st.MeetingPhotos(ctx, id)
+}

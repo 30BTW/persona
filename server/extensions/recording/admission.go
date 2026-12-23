@@ -34,6 +34,16 @@ func (g *admissionGate) admit() (func(), error) {
 		g.mu.Unlock()
 		return nil, errDraining
 	}
+	g.mu.Unlock()
+	return g.admitFollowUp(), nil
+}
+
+// admitFollowUp registers a continuation of work already accepted (a held
+// ask answer, a stop grace timer). It always counts toward drain so a
+// quiesced extension waits for accepted side effects to settle instead of
+// reporting safe cutover early.
+func (g *admissionGate) admitFollowUp() func() {
+	g.mu.Lock()
 	g.active++
 	if g.active == 1 {
 		g.idle = make(chan struct{})
@@ -50,7 +60,7 @@ func (g *admissionGate) admit() (func(), error) {
 			}
 			g.mu.Unlock()
 		})
-	}, nil
+	}
 }
 
 func (g *admissionGate) beginQuiesce() {

@@ -145,3 +145,21 @@ func (s *Service) PhotoImage(ctx context.Context, id string, n int) (string, []b
 }
 
 const maxPhotoAssetRead = 2 << 20
+
+// MeetingPhotos returns the listed photos of recording id in book order
+// (oldest first), each with its caption, recognized text and room note.
+func (s *Service) MeetingPhotos(ctx context.Context, id string) ([]materialalgo.Photo, error) {
+	did, err := domainID(id)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	book, err := s.readPhotoBook(ctx, did)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]materialalgo.Photo, 0, len(book.Photos))
+	for _, p := range book.Photos {
+		out = append(out, materialalgo.PhotoOf(p, nil))
+	}
+	return out, nil
+}

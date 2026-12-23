@@ -3,6 +3,7 @@ package recordingext
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/extensions/recording/capturelive"
 	"github.com/nwverse/persona/server/extensions/recording/docwriter"
+	"github.com/nwverse/persona/server/extensions/recording/materialalgo"
 	"github.com/nwverse/persona/server/extensions/recording/sessionport"
 )
 
@@ -29,6 +31,15 @@ type fakeStateDocs struct {
 	revs           map[string]int64
 	children       []docwriter.LiveAsk
 	liveCalls      int
+	transcription  *docwriter.TranscriptionInfo
+	hub            bool
+	recordSegs     []docwriter.Segment
+	photos         []materialalgo.Photo
+	photoQueued    []materialalgo.Photo
+	photoWithdraw  []materialalgo.PhotoRef
+	photoSendErr   bool
+	photoImageData []byte
+	photoSendCalls int
 }
 
 func (f *fakeStateDocs) ReadRecordingState(_ context.Context, id string) (*docwriter.RecordingState, error) {
@@ -40,7 +51,7 @@ func (f *fakeStateDocs) ReadRecordingState(_ context.Context, id string) (*docwr
 	return &docwriter.RecordingState{
 		Meta: f.meta, AttendanceRole: f.attendanceRole, Room: f.room,
 		RoomMeeting: f.room != nil, Attending: f.attendanceRole != "off" && f.attendanceRole != "",
-		Private: f.private, Revs: f.revs,
+		Private: f.private, Revs: f.revs, Transcription: f.transcription, HubTranscribed: f.hub,
 	}, nil
 }
 
@@ -109,7 +120,85 @@ func (f *fakeStateDocs) ReadMeta(context.Context, string) (*docwriter.Meta, erro
 }
 
 func (f *fakeStateDocs) ReadSegments(context.Context, string) ([]docwriter.Segment, error) {
-	return nil, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]docwriter.Segment(nil), f.recordSegs...), nil
+}
+
+func (f *fakeStateDocs) TranscriptOfRecord(context.Context, string) ([]docwriter.Segment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]docwriter.Segment(nil), f.recordSegs...), nil
+}
+
+func (f *fakeStateDocs) MeetingPhotos(context.Context, string) ([]materialalgo.Photo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]materialalgo.Photo(nil), f.photos...), nil
+}
+
+func (f *fakeStateDocs) PhotosForRoom(context.Context, string) ([]materialalgo.Photo, []materialalgo.PhotoRef, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]materialalgo.Photo(nil), f.photoQueued...), append([]materialalgo.PhotoRef(nil), f.photoWithdraw...), nil
+}
+
+func (f *fakeStateDocs) PhotoSending(context.Context, string, int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.photoSendErr {
+		f.photoSendErr = false
+		return errors.New("transient photo book failure")
+	}
+	return nil
+}
+
+func (f *fakeStateDocs) PhotoForwarded(_ context.Context, _ string, n int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.photoQueued[:0]
+	for _, p := range f.photoQueued {
+		if p.N != n {
+			out = append(out, p)
+		}
+	}
+	f.photoQueued = out
+	return nil
+}
+
+func (f *fakeStateDocs) PhotoWithdrawn(_ context.Context, _ string, n int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.photoWithdraw[:0]
+	for _, w := range f.photoWithdraw {
+		if w.N != n {
+			out = append(out, w)
+		}
+	}
+	f.photoWithdraw = out
+	return nil
+}
+
+func (f *fakeStateDocs) PhotoImage(context.Context, string, int) (string, []byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	data := f.photoImageData
+	if len(data) == 0 {
+		data = []byte{1, 2, 3}
+	}
+	return "image/png", data, nil
+}
+
+func (f *fakeStateDocs) UpdateTranscription(_ context.Context, _ string, fn func(*docwriter.TranscriptionInfo) (bool, error)) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.transcription == nil {
+		f.transcription = &docwriter.TranscriptionInfo{Mode: "hub", State: "live"}
+	}
+	if _, err := fn(f.transcription); err != nil {
+		return err
+	}
+	return nil
 }
 
 type answerSessionServer struct {

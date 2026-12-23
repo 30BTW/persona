@@ -19,15 +19,22 @@ import (
 
 type followupFakeDocs struct {
 	fakeStateDocs
-	fuMu     sync.Mutex
-	followup *docwriter.MeetingFollowup
+	fuMu      sync.Mutex
+	followup  *docwriter.MeetingFollowup
+	stopCalls int
 }
 
 func (f *followupFakeDocs) Stop(context.Context, docwriter.StopRequest) (*docwriter.WriteOutcome, error) {
+	f.fuMu.Lock()
+	f.stopCalls++
+	f.fuMu.Unlock()
 	return &docwriter.WriteOutcome{}, nil
 }
 func (f *followupFakeDocs) Speakers(context.Context, docwriter.SpeakersRequest) (*docwriter.SpeakersOutcome, error) {
 	return &docwriter.SpeakersOutcome{}, nil
+}
+func (f *followupFakeDocs) AppendMeetingHandoff(_ context.Context, _ string, h docwriter.HandoffRecord) ([]docwriter.HandoffRecord, error) {
+	return []docwriter.HandoffRecord{h}, nil
 }
 func (f *followupFakeDocs) ReadMeetingFollowup(context.Context, string) (*docwriter.MeetingFollowup, error) {
 	f.fuMu.Lock()

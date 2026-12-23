@@ -182,6 +182,9 @@ func (a *recordingAPI) handlePut(w http.ResponseWriter, r *http.Request) {
 	if out.Complete {
 		a.app.kickFinal(r.Context(), r.PathValue("id"))
 	}
+	if out.Room {
+		a.app.queuePhotoForward(r.PathValue("id"))
+	}
 	response := putRecordingResponse{
 		ID: r.PathValue("id"), Revision: out.MetaRevision, Status: string(out.Status),
 		Attendance: out.Attendance, AttendanceProblem: out.AttendanceProblem,
@@ -1034,11 +1037,7 @@ func (a *recordingAPI) handleLiveGet(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "bad_from", "from must be a whole number from 0 through 2147483648")
 		return
 	}
-	if a.settleStaleAsks(r.Context(), id, &lc.Live) {
-		if l, lerr := a.app.setAsks(r.Context(), id, lc.Live.Asks); lerr == nil {
-			lc.Live = l
-		}
-	}
+	a.settleStaleAsks(r.Context(), id, &lc.Live)
 	asks := make([]askView, 0, len(lc.Live.Asks))
 	for _, ask := range lc.Live.Asks {
 		if ask.Captions && ask.State != "answered" {
