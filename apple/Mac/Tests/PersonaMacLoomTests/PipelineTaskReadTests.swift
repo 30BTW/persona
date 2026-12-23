@@ -367,6 +367,48 @@ final class PipelineTaskReadTests: XCTestCase {
     }
 
     @MainActor
+    func testLegacyRowsWithoutPhaseKeepPendingFallbackWithoutDetailFanOut() throws {
+        let updatedAt = PipelineTaskReadTests.updatedAt
+        let rows: [[String: Any]] = [
+            [
+                "id": "t-legacy-now",
+                "title": "Legacy immediate decision",
+                "origin": "main-1",
+                "updated_at": updatedAt,
+                "supervision": ["state": "needs_user"],
+                "ask": ["outcome": "decide", "for_briefing": false],
+            ],
+            [
+                "id": "t-legacy-held",
+                "title": "Legacy held decision",
+                "origin": "main-1",
+                "updated_at": updatedAt,
+                "supervision": ["state": "needs_user"],
+                "ask": ["outcome": "decide", "for_briefing": true],
+            ],
+            taskSummary(id: "reply"),
+        ]
+        let replyDetail = taskDetail(id: "reply")
+        let (runtime, transport) = try runPipelineRead(answers: [
+            assistantAnswer(),
+            taskListAnswer(rows),
+            detailAnswer(replyDetail),
+        ], expectedRows: rows.count, selectedChat: "main-1")
+        waitForDetails(["reply"], in: runtime)
+        _ = runtime.flush()
+
+        XCTAssertNotNil(node("pending-t-legacy-now", in: runtime))
+        XCTAssertNil(node("pending-t-legacy-held", in: runtime))
+        XCTAssertNil(node("pending-reply", in: runtime),
+                     "a Core awaits_reply row remains excluded after its detail read")
+        XCTAssertEqual(transport.requests.map { $0.url?.path }, [
+            "/api/v1/assistant",
+            "/api/v1/tasks",
+            "/api/v1/tasks/reply",
+        ], "rich legacy rows already carry their pending fields and need no detail fan-out")
+    }
+
+    @MainActor
     func testCoreDetailOwnershipKeepsAnotherConversationOutOfMainPendingStrip() throws {
         let ids = ["other-origin", "other-supervisor"]
         let summaries = ids.map {

@@ -73,13 +73,18 @@ func withTaskDetail(t, d) = [...t, ...d, "pipeline_detail_ready": true]
 // are row-2 urgent placements too, so they are not suppressed by a separately held owner decision.
 func pipelineRunAskPending(t) = t.needs != nil && t.needs?.kind != "" && t.needs?.kind != "decision"
 func pipelineOwnerAskPending(t) = t.ask?.outcome == "decide" || t.ask?.outcome == "cannot"
+func legacyPendingTask(t) = !legacyHeldForBriefing(t) &&
+    (t.supervision?.state == "needs_user" || pipelineOwnerAskPending(t) || t.delivery?.unblock == "user")
 func corePendingTask(t) = t.phase == "needs_you" && (
     pipelineRunAskPending(t) || (t.start_error ?? "") != "" || t.external_run?.status == "waiting" ||
     (!legacyHeldForBriefing(t) && (t.supervision?.state == "needs_user" || pipelineOwnerAskPending(t) ||
         t.delivery?.unblock == "user"))
 )
-func pendingTask(t) = taskClockOpen(t) && pipeMatchesManager(t) && pendingMatchesChat(t) &&
-    (t.view != nil ? t.view?.section == "needs_you" && t.view?.reason != "can_wait" : corePendingTask(t))
+func pendingTask(t) = taskClockOpen(t) && pipeMatchesManager(t) && pendingMatchesChat(t) && (
+    t.view != nil
+        ? t.view?.section == "needs_you" && t.view?.reason != "can_wait"
+        : ((t.phase ?? "") == "" ? legacyPendingTask(t) : corePendingTask(t))
+)
 func pendingTasks() = filter(todos, t => pendingTask(t))
 func firstPipe() = first(urgentPipes()) ?? first(reworkPipes()) ?? first(runningPipes()) ?? first(readyPipes()) ?? first(reviewPipes()) ?? first(scopedPipes())
 func activeSinglePipe() = count(scopedPipes()) == 1 ? firstPipe() : first(filter(scopedPipes(), t => t.id == selectedPipelineId))
