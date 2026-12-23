@@ -54,6 +54,11 @@ func quickCapabilitySupported(capabilities []string) bool {
 
 func (svc *service) quickCapabilityGuard(run ext.Shortcut) ext.Shortcut {
 	return func(ctx context.Context, r *ext.ShortcutRequest) (*wire.ShortcutResult, error) {
+		finish, admitted := svc.business.Begin()
+		if !admitted {
+			return nil, errHealthDraining
+		}
+		defer finish()
 		svc.mu.RLock()
 		known, supported := svc.quickKnown, svc.quickSupported
 		svc.mu.RUnlock()
@@ -92,10 +97,11 @@ func quickReceipt(operation string, id, status string, at time.Time, duplicate b
 }
 
 func (svc *service) bindIntake(ctx context.Context, caller *wire.QuickCaller) error {
-	if svc.intake == nil {
+	current := svc.currentIntake()
+	if current == nil {
 		return &ext.Error{Code: "invalid", Message: "intake is unavailable"}
 	}
-	if err := svc.intake.BindQuickInstallation(ctx, caller.Installation); err != nil {
+	if err := current.BindQuickInstallation(ctx, caller.Installation); err != nil {
 		return healthQuickError(err)
 	}
 	return nil
@@ -106,21 +112,22 @@ func (svc *service) quickWaterToday(ctx context.Context, r *ext.ShortcutRequest)
 	if err != nil {
 		return nil, err
 	}
-	if r.Quick.Mode != wire.QuickModeSnapshot || svc.intake == nil {
+	current := svc.currentIntake()
+	if r.Quick.Mode != wire.QuickModeSnapshot || current == nil {
 		return nil, &ext.Error{Code: "invalid", Message: "water_today answers snapshots only"}
 	}
-	if err := svc.bindIntake(ctx, caller); err != nil {
-		return nil, err
+	if err := current.BindQuickInstallation(ctx, caller.Installation); err != nil {
+		return nil, healthQuickError(err)
 	}
-	settings, err := svc.intake.Settings(ctx)
+	settings, err := current.Settings(ctx)
 	if err != nil {
 		return nil, healthQuickError(err)
 	}
-	dashboard, err := svc.intake.Dashboard(ctx, 1)
+	dashboard, err := current.Dashboard(ctx, 1)
 	if err != nil {
 		return nil, healthQuickError(err)
 	}
-	now := time.Now().UTC()
+	now := svc.clock.Now().UTC()
 	snapshot := &wire.QuickSnapshot{
 		ObservedAt: now, ValidUntil: now.Add(5 * time.Minute), DayEnd: dashboard.Until.UTC(),
 		Timezone: dashboard.Zone,
@@ -139,8 +146,12 @@ func (svc *service) quickWaterWrite(action string) ext.Shortcut {
 		if err != nil {
 			return nil, err
 		}
-		if err := svc.bindIntake(ctx, caller); err != nil {
-			return nil, err
+		current := svc.currentIntake()
+		if current == nil {
+			return nil, &ext.Error{Code: "invalid", Message: "intake is unavailable"}
+		}
+		if err := current.BindQuickInstallation(ctx, caller.Installation); err != nil {
+			return nil, healthQuickError(err)
 		}
 		operation := string(r.Quick.OperationID)
 		hash := quickInputHash(action, r.Quick.Input)
@@ -163,19 +174,20 @@ func (svc *service) quickWaterWrite(action string) ext.Shortcut {
 		}
 		switch r.Quick.Mode {
 		case wire.QuickModePrepare:
-			if err := svc.intake.PrepareQuickWater(ctx, command); err != nil {
+			if err := current.PrepareQuickWater(ctx, command); err != nil {
 				return nil, healthQuickError(err)
 			}
 			return &wire.ShortcutResult{Quick: &wire.QuickResult{}}, nil
 		case wire.QuickModeExecute:
-			rec, duplicate, err := svc.intake.LogQuickWater(ctx, command)
+			rec, duplicate, err := current.LogQuickWater(ctx, command)
 			if err != nil {
 				return nil, healthQuickError(err)
 			}
+			svc.invalidateHome()
 			return &wire.ShortcutResult{Quick: &wire.QuickResult{Receipt: quickReceipt(
 				rec.Operation, rec.ReceiptID, "committed", rec.ConfirmedAt, duplicate)}}, nil
 		case wire.QuickModeReceipt:
-			rec, err := svc.intake.QuickReceipt(ctx, operation, caller.DeviceID, caller.Installation)
+			rec, err := current.QuickReceipt(ctx, operation, caller.DeviceID, caller.Installation)
 			if err != nil {
 				return nil, healthQuickError(err)
 			}
@@ -192,16 +204,18 @@ func (svc *service) quickTellHealth(ctx context.Context, r *ext.ShortcutRequest)
 	if err != nil {
 		return nil, err
 	}
-	if svc.devices == nil || svc.devices.TellInbox() == nil {
+	current := svc.currentDevices()
+	if current == nil || current.TellInbox() == nil {
 		return nil, &ext.Error{Code: "invalid", Message: "tell inbox is unavailable"}
 	}
-	verified, err := svc.devices.QuickCaller(caller.Installation, caller.Source)
+	inbox := current.TellInbox()
+	verified, err := current.QuickCaller(caller.Installation, caller.Source)
 	if err != nil {
 		return nil, healthQuickError(err)
 	}
 	operation := string(r.Quick.OperationID)
 	if r.Quick.Mode == wire.QuickModeReceipt {
-		tell, err := svc.devices.TellInbox().QuickReceipt(ctx, verified, caller.DeviceID, operation)
+		tell, err := inbox.QuickReceipt(ctx, verified, caller.DeviceID, operation)
 		if err != nil {
 			return nil, healthQuickError(err)
 		}
@@ -215,7 +229,7 @@ func (svc *service) quickTellHealth(ctx context.Context, r *ext.ShortcutRequest)
 		return nil, healthQuickError(err)
 	}
 	if r.Quick.Mode == wire.QuickModePrepare {
-		if _, err := devices.MapTellRequest(verified, req, time.Now().UTC()); err != nil {
+		if _, err := devices.MapTellRequest(verified, req, svc.clock.Now().UTC()); err != nil {
 			return nil, healthQuickError(err)
 		}
 		return &wire.ShortcutResult{Quick: &wire.QuickResult{}}, nil
@@ -223,10 +237,12 @@ func (svc *service) quickTellHealth(ctx context.Context, r *ext.ShortcutRequest)
 	if r.Quick.Mode != wire.QuickModeExecute {
 		return nil, &ext.Error{Code: "invalid", Message: "unsupported tell mode"}
 	}
-	received, err := svc.devices.TellInbox().ReceiveQuick(ctx, verified, caller.DeviceID, req)
+	received, err := inbox.ReceiveQuick(ctx, verified, caller.DeviceID, req)
 	if err != nil {
 		return nil, healthQuickError(err)
 	}
+	svc.wakeTellLoop()
+	svc.invalidateHome()
 	return &wire.ShortcutResult{Quick: &wire.QuickResult{Receipt: tellQuickReceipt(operation, received.Tell, received.Duplicate)}}, nil
 }
 
@@ -247,15 +263,19 @@ func (svc *service) quickReminder(action string, reminderAction intake.ReminderA
 		if err != nil {
 			return nil, err
 		}
-		if err := svc.bindIntake(ctx, caller); err != nil {
-			return nil, err
+		current := svc.currentIntake()
+		if current == nil {
+			return nil, &ext.Error{Code: "invalid", Message: "intake is unavailable"}
+		}
+		if err := current.BindQuickInstallation(ctx, caller.Installation); err != nil {
+			return nil, healthQuickError(err)
 		}
 		operation := string(r.Quick.OperationID)
 		if r.Quick.Mode == wire.QuickModePrepare {
 			return &wire.ShortcutResult{Quick: &wire.QuickResult{}}, nil
 		}
 		if r.Quick.Mode == wire.QuickModeReceipt {
-			rec, err := svc.intake.QuickReceipt(ctx, operation, caller.DeviceID, caller.Installation)
+			rec, err := current.QuickReceipt(ctx, operation, caller.DeviceID, caller.Installation)
 			if err != nil {
 				return nil, healthQuickError(err)
 			}
@@ -272,7 +292,7 @@ func (svc *service) quickReminder(action string, reminderAction intake.ReminderA
 			}
 			amountML = int(*r.Quick.Input.Integer)
 		}
-		rec, duplicate, err := svc.intake.ConsumeReminderQuick(ctx, intake.ReminderQuickCommand{
+		rec, duplicate, err := current.ConsumeReminderQuick(ctx, intake.ReminderQuickCommand{
 			Ref: r.Quick.OccurrenceRef, Installation: caller.Installation, DeviceID: caller.DeviceID,
 			Operation: operation, InputHash: quickInputHash(action, r.Quick.Input),
 			Action: reminderAction, AmountML: amountML,
@@ -280,6 +300,7 @@ func (svc *service) quickReminder(action string, reminderAction intake.ReminderA
 		if err != nil {
 			return nil, healthQuickError(err)
 		}
+		svc.invalidateHome()
 		return &wire.ShortcutResult{Quick: &wire.QuickResult{Receipt: quickReceipt(
 			rec.Operation, rec.ReceiptID, rec.Status, rec.ConfirmedAt, duplicate)}}, nil
 	}

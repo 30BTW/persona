@@ -257,6 +257,17 @@ type WorkoutTaskPort interface {
 	EnsureWorkoutTask(ctx context.Context, task WorkoutTask) (WorkoutTaskConfirmation, error)
 }
 
+// WorkoutTaskFunc adapts a host task-creation function.
+type WorkoutTaskFunc func(ctx context.Context, task WorkoutTask) (WorkoutTaskConfirmation, error)
+
+// EnsureWorkoutTask calls f.
+func (f WorkoutTaskFunc) EnsureWorkoutTask(ctx context.Context, task WorkoutTask) (WorkoutTaskConfirmation, error) {
+	if f == nil {
+		return WorkoutTaskConfirmation{}, ErrUnavailable
+	}
+	return f(ctx, task)
+}
+
 // WorkoutReceiptQuery pages retained receipts.
 type WorkoutReceiptQuery struct {
 	Limit  int    `json:"limit,omitempty"`

@@ -33,8 +33,8 @@ func TestManifestIsReadOnlyAndDeclaresOnlyTheHomePage(t *testing.T) {
 		"devices_tells", "devices_clients", "devices_workouts",
 	}
 	hub, _ := permissions["hub"].([]any)
-	if len(permissions) != 2 || len(hub) != 1 || hub[0] != "device.relay:health-read" {
-		t.Fatalf("package permissions = %+v, want storage plus only device.relay:health-read", permissions)
+	if len(permissions) != 2 || len(hub) != 2 || hub[0] != "device.relay:health-read" || hub[1] != "notify" {
+		t.Fatalf("package permissions = %+v, want storage plus device.relay:health-read and notify", permissions)
 	}
 	if len(records) != len(wantRecords) {
 		t.Fatalf("record grants = %+v, want %v", records, wantRecords)

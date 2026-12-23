@@ -330,6 +330,11 @@ type Settings struct {
 var (
 	// ErrInvalidBatch reports a malformed or out-of-contract upload.
 	ErrInvalidBatch = errors.New("health archive: invalid batch")
+	// ErrBatchConflict reports a batch ID reused with different content while
+	// its oversized sweep is still being prepared. It also matches
+	// ErrInvalidBatch so callers that only understand batch validation fail
+	// closed without exposing the payload.
+	ErrBatchConflict = fmt.Errorf("%w: batch id reused with different content", ErrInvalidBatch)
 	// ErrPayloadTooLarge reports a compressed or decompressed batch over limit.
 	ErrPayloadTooLarge = fmt.Errorf("%w: payload too large", ErrInvalidBatch)
 	// ErrUnsupportedEncoding reports a Content-Encoding other than identity/gzip.

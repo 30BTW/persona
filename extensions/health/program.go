@@ -22,23 +22,47 @@ import (
 const homeUI = "home"
 
 // Options are the compile-time seams used by integration and tests. Production
-// leaves them empty until the real feature slices and host capability checks
-// are wired; in particular the default Access denies every write.
+// leaves host-specific conversation/task/card adapters nil; those ports fail
+// closed until their trusted Manager implementation is available.
 type Options struct {
 	Registry *healthapi.Registry
 	Access   healthapi.Access
 	Clock    healthapi.Clock
-	// Intake and Devices are the trusted feature slices the composition root registered. Nil fails closed with an
-	// unavailable result; the program never invents local storage or a default identity for a quick action.
-	Intake  *intake.Intake
-	Devices *devices.Devices
+
+	Intake   *intake.Intake
+	Strength *strength.Strength
+	Archive  *archive.Archive
+	Devices  *devices.Devices
+
+	Notifier     intake.ReminderNotifier
+	LegacyWater  intake.LegacyWater
+	DefaultItems []intake.ItemID
+
+	Catalog strength.Catalog
+	Media   strength.Media
+	Cards   strength.CardProjector
+
+	TellDelivery devices.TellDelivery
+	WorkoutTasks devices.WorkoutTaskPort
+	DeviceID     string
+
+	// Background enables the runtime-admission probe and the two resident
+	// loops. Program sets it; focused root tests can inject Qualify and short
+	// poll intervals without opening a real hub.
+	Background       bool
+	Qualify          func(context.Context) error
+	TellPollInterval time.Duration
 }
 
 type service struct {
+	options  Options
 	registry *healthapi.Registry
 	access   healthapi.Access
 	clock    healthapi.Clock
+
 	intake   *intake.Intake
+	strength *strength.Strength
+	archive  *archive.Archive
 	devices  *devices.Devices
 
 	migration     *migrationService
@@ -51,19 +75,47 @@ type service struct {
 	accessProvided bool
 	quickKnown     bool
 	quickSupported bool
+
+	lifecycleMu sync.Mutex
+	business    ext.DrainGate
+	runtimeMu   sync.RWMutex
+	runContext  context.Context
+	hub         *ext.Hub
+	httpClient  *ext.HubHTTPClient
+	loops       *loopGeneration
+	loopsPaused bool
+
+	assembly         uint64
+	runtimeEligible  bool
+	runtimeQualified bool
+	drainSupported   bool
+	background       bool
+	qualify          func(context.Context) error
+	tellPollInterval time.Duration
+
+	// Tests replace the worker bodies to observe generation joining without
+	// constructing a full record store. Production leaves them nil.
+	reminderWorker func(context.Context, <-chan struct{})
+	tellWorker     func(context.Context, <-chan struct{})
 }
 
 func newService(options Options) *service {
 	svc := &service{
+		options:  options,
 		registry: options.Registry,
 		access:   options.Access,
 		clock:    options.Clock,
 		intake:   options.Intake,
+		strength: options.Strength,
+		archive:  options.Archive,
 		devices:  options.Devices,
 
-		location:       time.UTC,
-		accessProvided: options.Access != nil,
-		migrationMode:  legacyMigrationProcess(os.Args[1:]),
+		location:         time.UTC,
+		accessProvided:   options.Access != nil,
+		migrationMode:    legacyMigrationProcess(os.Args[1:]),
+		background:       options.Background,
+		qualify:          options.Qualify,
+		tellPollInterval: options.TellPollInterval,
 	}
 	if svc.access == nil {
 		svc.access = healthapi.NoAccess
@@ -77,8 +129,9 @@ func newService(options Options) *service {
 	return svc
 }
 
-// Program builds the standalone Health program with only the home route.
-func Program() ext.Program { return newService(Options{}).program() }
+// Program builds the standalone Health program with its home page, features,
+// quick actions and generation-scoped background lifecycle.
+func Program() ext.Program { return newService(Options{Background: true}).program() }
 
 func (svc *service) program() ext.Program {
 	program := ext.Program{
@@ -86,8 +139,9 @@ func (svc *service) program() ext.Program {
 		Version:  about.Version,
 		Manifest: manifest,
 		Init:     svc.initialize,
+		Drain:    svc.handleDrain,
 		UI: map[string]ext.Page{
-			homeUI: {Render: svc.render, Action: svc.action},
+			homeUI: {Render: svc.admitRender(svc.render), Action: svc.admitAction(svc.action)},
 		},
 		Shortcuts: svc.quickShortcuts(),
 	}
@@ -104,7 +158,9 @@ func (svc *service) program() ext.Program {
 	return program
 }
 
-func (svc *service) initialize(_ context.Context, init *ext.Init, hub *ext.Hub) (map[string]any, error) {
+// initializeFeatures performs one declarative feature assembly. The wrapper
+// below serializes assemblies and owns their background generation.
+func (svc *service) initializeFeatures(_ context.Context, init *ext.Init, hub *ext.Hub) (map[string]any, error) {
 	migration, hasMigrationContext := legacyMigrationContextFromInit(init)
 	if svc.migrationMode {
 		if !hasMigrationContext {
@@ -133,23 +189,34 @@ func (svc *service) initialize(_ context.Context, init *ext.Init, hub *ext.Hub) 
 		slices.Contains(capabilities, wire.HubCapabilityStorageRecords) && granted != nil
 	allowedWrites := make(map[healthapi.Capability]bool)
 
-	if recordsReady && svc.intake == nil && hasRecordCollections(granted, "entries", "operations", "state") {
-		if existing, registered := svc.registry.Feature(healthapi.AreaIntake); registered {
+	notifier := svc.options.Notifier
+	notifyGranted := init != nil && slices.Contains(init.Granted.Hub, "notify")
+	if notifier == nil && notifyGranted {
+		if client, err := init.HubHTTPClient(); err == nil {
+			notifier = &hubReminderNotifier{client: client, locale: locale}
+		}
+	}
+
+	if recordsReady && hasRecordCollections(granted, "entries", "operations", "state") {
+		if svc.assembly == 0 && svc.options.Intake != nil {
+			current := svc.options.Intake
+			svc.registry.Replace(current.Feature())
+			svc.setIntake(current)
+		} else if existing, registered := svc.registry.Feature(healthapi.AreaIntake); registered {
 			if current, ok := existing.Status.(*intake.Intake); ok {
-				svc.intake = current
+				svc.setIntake(current)
 			}
 		} else {
 			store := intake.NewRecordStore(hub)
 			current, err := intake.New(intake.Options{
-				Store: store, Clock: svc.clock, Location: location, Locale: locale,
+				Store: store, Notifier: notifier, LegacyWater: svc.options.LegacyWater,
+				DefaultItems: svc.options.DefaultItems, Clock: svc.clock, Location: location, Locale: locale,
 			})
 			if err != nil {
 				return nil, err
 			}
-			if err := svc.registry.Register(current.Feature()); err != nil {
-				return nil, err
-			}
-			svc.intake = current
+			svc.registry.Replace(current.Feature())
+			svc.setIntake(current)
 		}
 		allowedWrites[healthapi.CapabilityIntakeWrite] = true
 	}
@@ -157,16 +224,23 @@ func (svc *service) initialize(_ context.Context, init *ext.Init, hub *ext.Hub) 
 	if recordsReady && hasRecordCollections(granted,
 		"archive_samples", "archive_observations", "archive_progress", "archive_batches",
 		"archive_settings", "archive_refs", "archive_parts", "archive_sweeps") {
-		if _, registered := svc.registry.Feature(healthapi.AreaArchive); !registered {
+		if svc.assembly == 0 && svc.options.Archive != nil {
+			current := svc.options.Archive
+			svc.registry.Replace(current.Feature())
+			svc.setArchive(current)
+		} else if existing, registered := svc.registry.Feature(healthapi.AreaArchive); registered {
+			if current, ok := existing.Page.(*archive.Archive); ok {
+				svc.setArchive(current)
+			}
+		} else {
 			current, err := archive.New(archive.Options{
 				Store: archive.NewRecordStore(hub), Clock: svc.clock, Locale: locale,
 			})
 			if err != nil {
 				return nil, err
 			}
-			if err := svc.registry.Register(current.Feature()); err != nil {
-				return nil, err
-			}
+			svc.registry.Replace(current.Feature())
+			svc.setArchive(current)
 		}
 		allowedWrites[healthapi.CapabilityArchiveWrite] = true
 	}
@@ -174,48 +248,74 @@ func (svc *service) initialize(_ context.Context, init *ext.Init, hub *ext.Hub) 
 	if recordsReady && hasRecordCollections(granted,
 		"strength_exercises", "strength_sets", "strength_workouts",
 		"strength_plans", "strength_drafts", "strength_receipts") {
-		if _, registered := svc.registry.Feature(healthapi.AreaStrength); !registered {
+		if svc.assembly == 0 && svc.options.Strength != nil {
+			current := svc.options.Strength
+			svc.registry.Replace(current.Feature())
+			svc.setStrength(current)
+		} else if existing, registered := svc.registry.Feature(healthapi.AreaStrength); registered {
+			if current, ok := existing.Page.(*strength.Strength); ok {
+				svc.setStrength(current)
+			}
+		} else {
+			catalog := svc.options.Catalog
+			if catalog == nil {
+				catalog = strength.NewStaticCatalog()
+			}
+			media := svc.options.Media
+			if media == nil {
+				// No separately licensed image pack ships in this package. The
+				// boundary still verifies catalog membership and denies image bytes.
+				media = strength.NewDiagramMedia(catalog, nil, nil)
+			}
 			current, err := strength.New(strength.Options{
-				Store: strength.NewRecordStore(hub), Clock: svc.clock,
-				Location: location, Locale: locale,
+				Store: strength.NewRecordStore(hub), Catalog: catalog,
+				Media: media, Cards: svc.options.Cards,
+				Clock: svc.clock, Location: location, Locale: locale,
 			})
 			if err != nil {
 				return nil, err
 			}
-			if err := svc.registry.Register(current.Feature()); err != nil {
-				return nil, err
-			}
+			svc.registry.Replace(current.Feature())
+			svc.setStrength(current)
 		}
 		allowedWrites[healthapi.CapabilityStrengthWrite] = true
 	}
 
-	if recordsReady && svc.devices == nil && hasRecordCollections(granted, "devices_tells", "devices_clients", "devices_workouts") {
-		if existing, registered := svc.registry.Feature(healthapi.AreaDevices); registered {
-			if current, ok := existing.Page.(*devices.Devices); ok && svc.devices == nil {
-				svc.devices = current
+	if recordsReady && hasRecordCollections(granted, "devices_tells", "devices_clients", "devices_workouts") {
+		if svc.assembly == 0 && svc.options.Devices != nil {
+			current := svc.options.Devices
+			svc.registry.Replace(current.Feature())
+			svc.setDevices(current)
+		} else if existing, registered := svc.registry.Feature(healthapi.AreaDevices); registered {
+			if current, ok := existing.Page.(*devices.Devices); ok {
+				svc.setDevices(current)
 			}
 		} else {
 			current, err := devices.New(devices.Options{
-				Store: devices.NewRecordStore(hub), Clock: svc.clock, Locale: locale,
-				InstallationID: installationRef, Transport: devices.NewRelayTransport(hub),
+				Store: devices.NewRecordStore(hub), Transport: devices.NewRelayTransport(hub),
+				Delivery: svc.options.TellDelivery, Tasks: svc.options.WorkoutTasks,
+				DeviceID: svc.options.DeviceID, UserTimezone: deviceTimezone(timezone),
+				Clock: svc.clock, Locale: locale, InstallationID: installationRef,
 			})
 			if err != nil {
 				return nil, err
 			}
-			if err := svc.registry.Register(current.Feature()); err != nil {
-				return nil, err
-			}
-			if svc.devices == nil {
-				svc.devices = current
-			}
+			svc.registry.Replace(current.Feature())
+			svc.setDevices(current)
 		}
 		allowedWrites[healthapi.CapabilityDeviceWrite] = true
 	}
 
-	if !svc.accessProvided && len(allowedWrites) > 0 {
-		svc.access = healthapi.AccessFunc(func(capability healthapi.Capability) bool {
-			return allowedWrites[capability]
-		})
+	if !svc.accessProvided {
+		nextAccess := healthapi.NoAccess
+		if len(allowedWrites) > 0 {
+			nextAccess = healthapi.AccessFunc(func(capability healthapi.Capability) bool {
+				return allowedWrites[capability]
+			})
+		}
+		svc.runtimeMu.Lock()
+		svc.access = nextAccess
+		svc.runtimeMu.Unlock()
 	}
 
 	svc.mu.Lock()
@@ -224,8 +324,21 @@ func (svc *service) initialize(_ context.Context, init *ext.Init, hub *ext.Hub) 
 	svc.quickKnown = init != nil
 	svc.quickSupported = quickCapabilitySupported(capabilities)
 	svc.mu.Unlock()
-	// No background loop, writer or hub call starts with this package root.
 	return nil, nil
+}
+
+func deviceTimezone(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" || strings.EqualFold(name, "Local") {
+		return ""
+	}
+	if _, err := time.LoadLocation(name); err == nil {
+		return name
+	}
+	if _, err := time.Parse("-07:00", name); err == nil {
+		return name
+	}
+	return ""
 }
 
 func hasRecordCollections(grant *wire.StoragePermission, collections ...string) bool {
@@ -250,10 +363,14 @@ func healthLocation(name string) *time.Location {
 		return time.UTC
 	}
 	location, err := time.LoadLocation(name)
-	if err != nil || location == time.Local {
-		return time.UTC
+	if err == nil && location != time.Local {
+		return location
 	}
-	return location
+	if parsed, err := time.Parse("-07:00", name); err == nil {
+		_, offset := parsed.Zone()
+		return time.FixedZone(name, offset)
+	}
+	return time.UTC
 }
 
 func (svc *service) hubLanguage() string {

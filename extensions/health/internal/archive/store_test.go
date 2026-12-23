@@ -515,3 +515,38 @@ func TestSubmissionRequiresExplicitEnableAndRevisionMatch(t *testing.T) {
 		t.Fatalf("missing settings port must fail closed: %v", err)
 	}
 }
+
+func TestArchiveLegacyCommandServiceShapes(t *testing.T) {
+	ctx := context.Background()
+	service, _, _ := newTestArchive(t)
+	batch := testBatch("b-command", 1, 2)
+	raw, err := json.Marshal(batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := service.SubmitPayload(ctx, raw, "identity")
+	if err != nil || result.Inserted != 2 {
+		t.Fatalf("submit payload: %#v %v", result, err)
+	}
+
+	settings, err := service.Settings(ctx)
+	if err != nil || !settings.Enabled || settings.Revision != 1 {
+		t.Fatalf("settings: %#v %v", settings, err)
+	}
+	status, err := service.Status(ctx)
+	if err != nil || !status.Enabled || status.Live != 2 {
+		t.Fatalf("status: %#v %v", status, err)
+	}
+	received, ok, err := service.Batch(ctx, batch.Batch)
+	if err != nil || !ok || received.Result != result {
+		t.Fatalf("batch receipt: %#v ok=%v err=%v", received, ok, err)
+	}
+	changes, err := service.Changes(ctx, 0, 10, []SampleType{batch.Of})
+	if err != nil || len(changes.Changes) != 2 {
+		t.Fatalf("changes: %#v %v", changes, err)
+	}
+	samples, err := service.Samples(ctx, SampleQuery{Of: batch.Of, Limit: 10})
+	if err != nil || len(samples.Samples) != 2 {
+		t.Fatalf("samples: %#v %v", samples, err)
+	}
+}

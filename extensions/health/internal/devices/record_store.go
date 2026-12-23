@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -23,8 +24,9 @@ type RecordStore struct{ hub *ext.Hub }
 func NewRecordStore(hub *ext.Hub) *RecordStore { return &RecordStore{hub: hub} }
 
 var (
-	_ TellStore    = (*RecordStore)(nil)
-	_ WorkoutStore = (*RecordStore)(nil)
+	_ TellStore            = (*RecordStore)(nil)
+	_ WorkoutStore         = (*RecordStore)(nil)
+	_ DeviceSelectionStore = (*RecordStore)(nil)
 )
 
 const (
@@ -35,6 +37,11 @@ const (
 	// tellOrderKey shares the tell collection but is never returned as an inbox
 	// row. Its compare-and-set allocates the stable oldest-first order.
 	tellOrderKey = "__tell_order__"
+
+	// selectedDeviceKey lives in the already-granted client-index collection.
+	// Tell index keys always have the tell_ prefix, so this reserved key cannot
+	// collide with a real idempotency entry.
+	selectedDeviceKey = "__selected_device__"
 
 	recordCreateAttempts = 12
 )
@@ -51,6 +58,7 @@ type tellDTO struct {
 	DeliveredAt    time.Time    `json:"delivered_at,omitempty"`
 	ExecutedAt     time.Time    `json:"executed_at,omitempty"`
 	Attempts       int          `json:"attempts"`
+	LastAttemptAt  time.Time    `json:"last_attempt_at,omitempty,omitzero"`
 	LastFailure    string       `json:"last_failure,omitempty"`
 	DeliveryID     string       `json:"delivery_id,omitempty"`
 	ExecutionID    string       `json:"execution_id,omitempty"`
@@ -61,6 +69,10 @@ type tellDTO struct {
 
 type tellClientDTO struct {
 	TellID string `json:"tell_id"`
+}
+
+type selectedDeviceDTO struct {
+	DeviceID string `json:"device_id"`
 }
 
 type tellOrderDTO struct {
@@ -80,8 +92,8 @@ func tellToDTO(tell Tell, order int64) tellDTO {
 		ID: tell.ID, InstallationID: tell.InstallationID, ClientID: tell.ClientID,
 		DeviceID: tell.DeviceID, Text: tell.Text, Source: tell.Source, State: tell.State,
 		ReceivedAt: tell.ReceivedAt, DeliveredAt: tell.DeliveredAt, ExecutedAt: tell.ExecutedAt,
-		Attempts: tell.Attempts, LastFailure: tell.LastFailure, DeliveryID: tell.DeliveryID,
-		ExecutionID: tell.ExecutionID, Order: order, ReconcileRequired: tell.ReconcileRequired,
+		Attempts: tell.Attempts, LastAttemptAt: tell.LastAttemptAt, LastFailure: tell.LastFailure,
+		DeliveryID: tell.DeliveryID, ExecutionID: tell.ExecutionID, Order: order, ReconcileRequired: tell.ReconcileRequired,
 	}
 }
 
@@ -90,8 +102,8 @@ func (d tellDTO) tell() Tell {
 		ID: d.ID, InstallationID: d.InstallationID, ClientID: d.ClientID, DeviceID: d.DeviceID,
 		Text: d.Text, Source: d.Source, State: d.State, ReceivedAt: d.ReceivedAt,
 		DeliveredAt: d.DeliveredAt, ExecutedAt: d.ExecutedAt, Attempts: d.Attempts,
-		LastFailure: d.LastFailure, DeliveryID: d.DeliveryID, ExecutionID: d.ExecutionID,
-		ReconcileRequired: d.ReconcileRequired,
+		LastAttemptAt: d.LastAttemptAt, LastFailure: d.LastFailure, DeliveryID: d.DeliveryID,
+		ExecutionID: d.ExecutionID, ReconcileRequired: d.ReconcileRequired,
 	}
 }
 
@@ -106,6 +118,63 @@ func (s *RecordStore) available() error {
 		return ErrUnavailable
 	}
 	return nil
+}
+
+// LoadSelectedDevice reads the reserved selection row from devices_clients.
+// A missing row means that no explicit selection has been saved.
+func (s *RecordStore) LoadSelectedDevice(ctx context.Context) (string, error) {
+	if err := s.available(); err != nil {
+		return "", err
+	}
+	record, found, err := recordio.Get(ctx, s.hub, recordCollectionClients, selectedDeviceKey)
+	if err != nil || !found {
+		return "", err
+	}
+	var dto selectedDeviceDTO
+	if err := json.Unmarshal(record.Data, &dto); err != nil {
+		return "", err
+	}
+	deviceID := strings.TrimSpace(dto.DeviceID)
+	if deviceID != "" && !validRoutingValue(deviceID, 128) {
+		return "", ErrInvalidQuery
+	}
+	return deviceID, nil
+}
+
+// SaveSelectedDevice compares and swaps the single selection row. Concurrent
+// owner actions retry against the latest revision; a failed commit does not
+// change the caller's in-memory routing selection.
+func (s *RecordStore) SaveSelectedDevice(ctx context.Context, deviceID string) error {
+	if err := s.available(); err != nil {
+		return err
+	}
+	deviceID = strings.TrimSpace(deviceID)
+	if deviceID != "" && !validRoutingValue(deviceID, 128) {
+		return ErrInvalidQuery
+	}
+	for attempt := 0; attempt < recordCreateAttempts; attempt++ {
+		record, found, err := recordio.Get(ctx, s.hub, recordCollectionClients, selectedDeviceKey)
+		if err != nil {
+			return err
+		}
+		expected := int64(0)
+		if found {
+			expected = record.Seq
+		}
+		op, err := recordio.PutJSON(recordCollectionClients, selectedDeviceKey, expected,
+			[]byte(selectedDeviceKey), selectedDeviceDTO{DeviceID: deviceID})
+		if err != nil {
+			return err
+		}
+		if err := recordio.Commit(ctx, s.hub, []wire.RecordOperation{op}); err != nil {
+			if recordio.IsConflict(err) {
+				continue
+			}
+			return err
+		}
+		return nil
+	}
+	return ErrConflict
 }
 
 func (s *RecordStore) CreateTell(ctx context.Context, tell Tell) (Tell, bool, error) {
@@ -398,14 +467,31 @@ func (s *RecordStore) MarkTellExecuted(ctx context.Context, id, executionID stri
 	})
 }
 
-func (s *RecordStore) RecordTellAttempt(ctx context.Context, id, failure string, _ time.Time) (Tell, error) {
+func (s *RecordStore) RecordTellAttempt(ctx context.Context, id, failure string, at time.Time) (Tell, error) {
 	return s.updateTell(ctx, id, func(tell *Tell) (bool, error) {
 		if tell.State != TellReceived {
 			return false, nil
 		}
 		tell.Attempts++
+		tell.LastAttemptAt = at
 		tell.LastFailure = failure
 		return true, nil
+	})
+}
+
+// MarkTellFailed terminally preserves an exhausted or expired received tell.
+func (s *RecordStore) MarkTellFailed(ctx context.Context, id, reason string, _ time.Time) (Tell, error) {
+	return s.updateTell(ctx, id, func(tell *Tell) (bool, error) {
+		switch tell.State {
+		case TellFailed:
+			return false, nil
+		case TellReceived:
+			tell.State = TellFailed
+			tell.LastFailure = reason
+			return true, nil
+		default:
+			return false, ErrInvalidTransition
+		}
 	})
 }
 

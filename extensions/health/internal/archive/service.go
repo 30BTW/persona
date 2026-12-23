@@ -161,6 +161,14 @@ func (a *Archive) Status(ctx context.Context) (Status, error) {
 	return status, nil
 }
 
+// Settings returns the owner's explicit archive switch and its revision.
+func (a *Archive) Settings(ctx context.Context) (Settings, error) {
+	if a.settings == nil {
+		return Settings{}, ErrUnavailable
+	}
+	return a.settings.ArchiveSettings(ctx)
+}
+
 // SetEnabled changes the owner's switch at the revision the caller read. Only
 // an explicit owner action should call this; nothing in the package invokes it
 // during construction, rendering or upload.

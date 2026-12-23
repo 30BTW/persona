@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -180,6 +181,7 @@ var ErrDuplicateArea = errors.New("health: area already registered")
 // Registry holds the features compiled into this process. It is safe for
 // concurrent reads after startup registration.
 type Registry struct {
+	mu       sync.RWMutex
 	features map[AreaID]Feature
 }
 
@@ -192,6 +194,8 @@ func (r *Registry) Register(feature Feature) error {
 	if !feature.Area.Known() {
 		return fmt.Errorf("health: unknown area %q", feature.Area)
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.features == nil {
 		r.features = make(map[AreaID]Feature)
 	}
@@ -202,11 +206,32 @@ func (r *Registry) Register(feature Feature) error {
 	return nil
 }
 
+// Replace installs one feature during a runtime reassembly, replacing the
+// previous instance of the same area. Callers must first stop the previous
+// generation's background workers so no old loop keeps using it.
+func (r *Registry) Replace(feature Feature) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.features == nil {
+		r.features = make(map[AreaID]Feature)
+	}
+	r.features[feature.Area] = feature
+}
+
+// Remove drops an area when its runtime qualification or grants disappear.
+func (r *Registry) Remove(area AreaID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.features, area)
+}
+
 // Feature returns the registered feature for area.
 func (r *Registry) Feature(area AreaID) (Feature, bool) {
 	if r == nil {
 		return Feature{}, false
 	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	feature, ok := r.features[area]
 	return feature, ok
 }

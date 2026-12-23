@@ -62,6 +62,12 @@ func TestLegacyOpenPlanSettlesOnceInOwnerCalendarDay(t *testing.T) {
 	if !set.At.Equal(workoutStart) {
 		t.Fatalf("set at = %s, want latest plan-day workout %s", set.At, workoutStart)
 	}
+	if set.WorkoutID != workout.ID {
+		t.Fatalf("set workout = %q, want selected latest plan-day workout %q", set.WorkoutID, workout.ID)
+	}
+	if first.Receipt.WorkoutID != workout.ID {
+		t.Fatalf("receipt workout = %q, want %q", first.Receipt.WorkoutID, workout.ID)
+	}
 	wantID := legacySettledSetID(draftID, 2, 0)
 	if set.ID != wantID {
 		t.Fatalf("set id = %s, want %s", set.ID, wantID)

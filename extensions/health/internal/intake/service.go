@@ -94,6 +94,27 @@ func NewFeature(options Options) (healthapi.Feature, error) {
 	return feature.Feature(), nil
 }
 
+// FreshRunInstance returns an independent instance with the same durable and
+// host dependencies but unused one-shot loop state. The root uses it when a
+// paused generation is resumed or reassembled; an ended Run cannot be restarted
+// through the original instance.
+func (in *Intake) FreshRunInstance() *Intake {
+	if in == nil {
+		return nil
+	}
+	return &Intake{
+		store:        in.store,
+		notifier:     in.notifier,
+		legacy:       in.legacy,
+		clock:        in.clock,
+		location:     in.location,
+		locale:       in.locale,
+		installation: in.installation,
+		defaultItems: cloneIDs(in.defaultItems),
+		wake:         make(chan struct{}, 1),
+	}
+}
+
 // Feature returns the registrable intake area.
 func (in *Intake) Feature() healthapi.Feature {
 	return healthapi.Feature{Area: healthapi.AreaIntake, Page: in, Status: in}
@@ -237,6 +258,19 @@ func (in *Intake) Undo(ctx context.Context, id EntryID) (*Entry, bool, error) {
 	}
 	in.wakeScheduler()
 	return saved, changed, nil
+}
+
+// ListEntries returns active entries in [from, until) for a legacy-compatible
+// list command. The range and timezone are chosen by the caller; no item
+// visibility filter is applied, matching the old direct HTTP list behavior.
+func (in *Intake) ListEntries(ctx context.Context, from, until time.Time) ([]Entry, error) {
+	if in.store == nil {
+		return nil, ErrUnavailable
+	}
+	if from.IsZero() || until.IsZero() || !until.After(from) {
+		return nil, ErrInvalidEntry
+	}
+	return in.store.EntriesBetween(ctx, from, until)
 }
 
 // Dashboard returns a bounded local-calendar view for the owner location.

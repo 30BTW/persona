@@ -266,6 +266,12 @@ func (s *Strength) Settle(ctx context.Context, command SettlementCommand) (Settl
 	if command.At.IsZero() {
 		command.At = s.clock.Now()
 	}
+	if command.LegacyClientMsgID != "" {
+		if len(command.LegacyClientMsgID) > 256 {
+			return SettlementResult{}, ErrInvalidCommand
+		}
+		command.CommandID = legacyReceiptCommandID(string(command.DraftID), command.LegacyClientMsgID)
+	}
 	if command.Location == nil {
 		command.Location = s.location
 	}

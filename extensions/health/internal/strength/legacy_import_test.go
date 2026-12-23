@@ -200,6 +200,10 @@ func TestCardReceiptOutcomeUsesLegacyFactsForMigratedRetry(t *testing.T) {
 	if got := cardReceiptOutcome(receipt, exactClick); got.Outcome != CardOutcomeDone {
 		t.Fatalf("exact pre-migration click = %q, want %q (result %+v)",
 			got.Outcome, CardOutcomeDone, got)
+	} else if got.CommandID != CommandID(receipt.LegacyClientMsgID) || got.Version != receipt.LegacyCardVersion {
+		t.Fatalf("legacy result facts = command %q version %d", got.CommandID, got.Version)
+	} else if got.Receipt == nil || got.Receipt.CommandID != receipt.CommandID || got.Receipt.CardVersion != receipt.CardVersion {
+		t.Fatalf("canonical receipt facts changed: %+v", got.Receipt)
 	}
 	wrongVersion := exactClick
 	wrongVersion.Version = 9

@@ -24,11 +24,14 @@ type MemoryStore struct {
 
 	workouts     map[string]WorkoutReceipt
 	workoutOrder []string
+
+	selectedDevice string
 }
 
 var (
-	_ TellStore    = (*MemoryStore)(nil)
-	_ WorkoutStore = (*MemoryStore)(nil)
+	_ TellStore            = (*MemoryStore)(nil)
+	_ WorkoutStore         = (*MemoryStore)(nil)
+	_ DeviceSelectionStore = (*MemoryStore)(nil)
 )
 
 // NewMemoryStore returns an empty reference store.
@@ -45,6 +48,32 @@ func contextErr(ctx context.Context) error {
 		return nil
 	}
 	return ctx.Err()
+}
+
+// LoadSelectedDevice returns the process-local durable-in-spirit binding used
+// by tests and standalone wiring.
+func (s *MemoryStore) LoadSelectedDevice(ctx context.Context) (string, error) {
+	if err := contextErr(ctx); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.selectedDevice, nil
+}
+
+// SaveSelectedDevice persists the explicit binding in this memory store.
+func (s *MemoryStore) SaveSelectedDevice(ctx context.Context, deviceID string) error {
+	if err := contextErr(ctx); err != nil {
+		return err
+	}
+	deviceID = strings.TrimSpace(deviceID)
+	if deviceID != "" && !validRoutingValue(deviceID, 128) {
+		return ErrInvalidQuery
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.selectedDevice = deviceID
+	return nil
 }
 
 // CreateTell persists a new received entry or returns the existing entry for
@@ -210,10 +239,37 @@ func (s *MemoryStore) RecordTellAttempt(ctx context.Context, id, failure string,
 	}
 	if tell.State == TellReceived {
 		tell.Attempts++
+		tell.LastAttemptAt = at
 		tell.LastFailure = failure
 		s.tells[id] = tell
 	}
 	return tell, nil
+}
+
+// MarkTellFailed terminally preserves an exhausted or expired received tell.
+// Repeating the terminal transition is idempotent; delivered and executed rows
+// never move backwards.
+func (s *MemoryStore) MarkTellFailed(ctx context.Context, id, reason string, _ time.Time) (Tell, error) {
+	if err := contextErr(ctx); err != nil {
+		return Tell{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tell, ok := s.tells[id]
+	if !ok {
+		return Tell{}, ErrNotFound
+	}
+	switch tell.State {
+	case TellFailed:
+		return tell, nil
+	case TellReceived:
+		tell.State = TellFailed
+		tell.LastFailure = reason
+		s.tells[id] = tell
+		return tell, nil
+	default:
+		return Tell{}, ErrInvalidTransition
+	}
 }
 
 // GetWorkoutReceipt returns one deterministic receipt.

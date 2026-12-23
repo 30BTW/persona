@@ -18,6 +18,14 @@ type Store interface {
 	WorkoutStore
 }
 
+// DeviceSelectionStore persists the owner's explicit phone binding. An empty
+// device ID means no selection; LoadSelectedDevice returns that value and a nil
+// error when no binding has been saved.
+type DeviceSelectionStore interface {
+	LoadSelectedDevice(ctx context.Context) (string, error)
+	SaveSelectedDevice(ctx context.Context, deviceID string) error
+}
+
 // Options are the trusted integration seams. Store is required for inbox and
 // receipt persistence; Transport is required for phone reads and write-back;
 // Delivery and Tasks connect to the host's normal conversation and task
@@ -26,6 +34,7 @@ type Options struct {
 	Store        Store
 	TellStore    TellStore
 	WorkoutStore WorkoutStore
+	Selection    DeviceSelectionStore
 	Transport    DeviceTransport
 	Delivery     TellDelivery
 	Tasks        WorkoutTaskPort
@@ -38,12 +47,16 @@ type Options struct {
 	InstallationID string
 	SpaceID        string
 
-	// DeviceID is the durable explicit phone binding. When empty, a page
-	// selection is kept in this process until restart; reads without one fail
-	// with AvailabilityNoDevice instead of choosing another phone.
+	// DeviceID is an explicit process override and initial in-memory seed. It
+	// takes precedence over a persisted selection and is not rewritten by a
+	// lazy load. When empty, Selection (or Store when it implements
+	// DeviceSelectionStore) is loaded on first use or by LoadSelection. Reads
+	// without one fail with AvailabilityNoDevice instead of choosing another
+	// phone.
 	DeviceID string
 
-	// UserTimezone is used only when a workout report has no record zone.
+	// UserTimezone is used when a report has no record zone and is included in
+	// tell delivery commands for daily conversation continuity.
 	UserTimezone string
 }
 
@@ -58,6 +71,10 @@ type Devices struct {
 
 	mu             sync.RWMutex
 	selectedDevice string
+
+	selectionMu     sync.Mutex
+	selection       DeviceSelectionStore
+	selectionLoaded bool
 }
 
 var (
@@ -88,16 +105,23 @@ func New(options Options) (*Devices, error) {
 	if err != nil {
 		return nil, err
 	}
-	tells := NewHealthTell(tellStore, options.Delivery, clock)
+	selection := options.Selection
+	if selection == nil && options.Store != nil {
+		selection, _ = options.Store.(DeviceSelectionStore)
+	}
+	deviceID := strings.TrimSpace(options.DeviceID)
+	tells := NewHealthTell(tellStore, options.Delivery, clock, workouts.userZone)
 	tells.bind(spaceID, options.InstallationID)
 	return &Devices{
-		transport:      options.Transport,
-		tells:          tells,
-		workouts:       workouts,
-		clock:          clock,
-		locale:         normalizeLocale(options.Locale),
-		spaceID:        spaceID,
-		selectedDevice: strings.TrimSpace(options.DeviceID),
+		transport:       options.Transport,
+		tells:           tells,
+		workouts:        workouts,
+		clock:           clock,
+		locale:          normalizeLocale(options.Locale),
+		spaceID:         spaceID,
+		selectedDevice:  deviceID,
+		selection:       selection,
+		selectionLoaded: deviceID != "" || selection == nil,
 	}, nil
 }
 
@@ -164,6 +188,46 @@ func (d *Devices) SelectedDevice() string {
 	return d.selectedDevice
 }
 
+// LoadSelection explicitly restores the persisted binding for host
+// initialization. Overview and device reads also call it lazily. A load or
+// validation error leaves the selection unset rather than choosing a phone.
+func (d *Devices) LoadSelection(ctx context.Context) error {
+	d.selectionMu.Lock()
+	defer d.selectionMu.Unlock()
+
+	d.mu.RLock()
+	loaded := d.selectionLoaded
+	d.mu.RUnlock()
+	if loaded {
+		return nil
+	}
+	deviceID, err := d.selection.LoadSelectedDevice(ctx)
+	if err != nil {
+		return err
+	}
+	deviceID = strings.TrimSpace(deviceID)
+	if deviceID != "" && !validRoutingValue(deviceID, 128) {
+		return ErrInvalidQuery
+	}
+	d.mu.Lock()
+	if !d.selectionLoaded {
+		d.selectedDevice = deviceID
+		d.selectionLoaded = true
+	}
+	d.mu.Unlock()
+	return nil
+}
+
+func (d *Devices) ensureSelection(ctx context.Context) error {
+	d.mu.RLock()
+	loaded := d.selectionLoaded
+	d.mu.RUnlock()
+	if loaded {
+		return nil
+	}
+	return d.LoadSelection(ctx)
+}
+
 // SelectDevice explicitly changes the phone binding after the owner's page
 // action. Access is checked here as well as in Action, so a direct caller
 // cannot bypass CapabilityDeviceWrite. The device may be offline; selecting it
@@ -181,8 +245,21 @@ func (d *Devices) SelectDevice(ctx context.Context, access healthapi.Access, dev
 	}
 	for _, device := range devices {
 		if device.ID == deviceID {
+			if err := d.ensureSelection(ctx); err != nil {
+				return Device{}, err
+			}
+			d.selectionMu.Lock()
+			defer d.selectionMu.Unlock()
+			// Persist first: if the save fails, the previous in-memory binding
+			// remains in effect and the action does not report success.
+			if d.selection != nil {
+				if err := d.selection.SaveSelectedDevice(ctx, deviceID); err != nil {
+					return Device{}, err
+				}
+			}
 			d.mu.Lock()
 			d.selectedDevice = deviceID
+			d.selectionLoaded = true
 			d.mu.Unlock()
 			return device, nil
 		}
@@ -205,6 +282,9 @@ type DeviceOverview struct {
 // Overview lists paired phones and classifies the selected one. With no
 // selection it reports AvailabilityNoDevice and does not choose the first.
 func (d *Devices) Overview(ctx context.Context) (DeviceOverview, error) {
+	if err := d.ensureSelection(ctx); err != nil {
+		return DeviceOverview{}, err
+	}
 	overview := DeviceOverview{SelectedID: d.SelectedDevice(), SnapshotAt: d.now()}
 	if d.transport == nil {
 		overview.Availability = AvailabilityUnknown
@@ -242,6 +322,9 @@ func (d *Devices) prepareRead(ctx context.Context, q Query) (Query, Device, erro
 	}
 	if d.transport == nil {
 		return Query{}, Device{}, &UnavailableError{Availability: AvailabilityUnknown}
+	}
+	if err := d.ensureSelection(ctx); err != nil {
+		return Query{}, Device{}, err
 	}
 	devices, err := d.transport.ListDevices(ctx)
 	if err != nil {

@@ -28,6 +28,8 @@ type fakeArchiveHost struct {
 
 	failNextSweepCommit error
 	commitHook          func(ops []wire.RecordOperation)
+	commitCalls         int
+	maxPartCount        int
 	scanCalls           int
 	scanPageLimit       int
 }
@@ -152,6 +154,10 @@ func (h *fakeArchiveHost) commit(raw json.RawMessage) (any, error) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.commitCalls++
+	if p.PartCount > h.maxPartCount {
+		h.maxPartCount = p.PartCount
+	}
 	if result, ok := h.done[p.RequestID]; ok {
 		return result, nil
 	}
@@ -482,9 +488,13 @@ func TestRecordStore5000Samples24MiBCommit(t *testing.T) {
 	}
 	host.mu.Lock()
 	refCount := len(host.records[colRefs])
+	partCount := host.maxPartCount
 	host.mu.Unlock()
 	if refCount != 2 {
 		t.Fatalf("shared source/device references were copied per sample: %d refs", refCount)
+	}
+	if partCount < 2 {
+		t.Fatalf("large batch was not split into transport parts: %d", partCount)
 	}
 	last, err := store.Changes(ctx, Seq(MaxItems-1), 10, nil)
 	if err != nil {
@@ -503,6 +513,9 @@ func TestRecordStoreOversizedSweepPreparesThenAtomicallyFinishes(t *testing.T) {
 
 	initial := archiveTestBatch("seed", 1, []int{1, 2, 3, 4, 5, 6})
 	if _, err := store.CommitBatch(ctx, initial, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mem.CommitBatch(ctx, initial, now); err != nil {
 		t.Fatal(err)
 	}
 	oldProgress, err := store.ArchiveStatus(ctx)
@@ -570,6 +583,176 @@ func TestRecordStoreOversizedSweepPreparesThenAtomicallyFinishes(t *testing.T) {
 	host.mu.Unlock()
 	if remainingPrep != 0 {
 		t.Fatalf("preparation record was not removed: %d", remainingPrep)
+	}
+
+	// The checkpointed record-store sweep must converge to the same result and
+	// read model as the atomic memory implementation, and its retained receipt
+	// must replay exactly like the memory receipt.
+	want, err := mem.CommitBatch(ctx, complete, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(want, result) {
+		t.Fatalf("resumed sweep result mismatch\nwant=%#v\ngot=%#v", want, result)
+	}
+	assertSameArchiveState(t, ctx, mem, store, 0)
+	wantReplay, err := mem.CommitBatch(ctx, complete, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotReplay, err := store.CommitBatch(ctx, complete, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(wantReplay, gotReplay) || !gotReplay.Duplicate {
+		t.Fatalf("swept batch replay mismatch\nwant=%#v\ngot=%#v", wantReplay, gotReplay)
+	}
+}
+
+func startInterruptedSweep(t *testing.T) (context.Context, *RecordStore, *fakeArchiveHost, Batch, time.Time, string) {
+	t.Helper()
+	ctx := context.Background()
+	store, mem, host := newArchiveTestStore(t)
+	enableArchive(t, ctx, mem, store)
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+
+	// Four rows are unseen in the completing batch, forcing more than one
+	// deletion chunk at the reduced test limits.
+	if _, err := store.CommitBatch(ctx, archiveTestBatch("seed-sweep", 1, []int{1, 2, 3, 4, 5, 6, 7, 8}), now); err != nil {
+		t.Fatal(err)
+	}
+	oldOps, oldBytes := archiveMaxBatchOps, archiveMaxBatchBytes
+	oldChunk := sweepChunkOps
+	archiveMaxBatchOps = 10
+	sweepChunkOps = 2
+	t.Cleanup(func() {
+		archiveMaxBatchOps, archiveMaxBatchBytes = oldOps, oldBytes
+		sweepChunkOps = oldChunk
+	})
+
+	complete := archiveTestBatch("complete-sweep", 2, []int{1, 2, 3, 4})
+	complete.Complete = true
+	complete.Phase = PhaseBackfill
+	complete.Anchor = "final-anchor"
+	host.failNextSweepCommit = errors.New("lost commit response")
+	if _, err := store.CommitBatch(ctx, complete, now); err == nil {
+		t.Fatal("expected injected unknown commit error")
+	}
+	prepKey := hashKey("sweep_", string(complete.Batch))
+	prep, _ := readSweepPrep(t, host, prepKey)
+	if prep.Swept != 2 || prep.PayloadHash == "" {
+		t.Fatalf("unexpected initial preparation: %#v", prep)
+	}
+	return ctx, store, host, complete, now, prepKey
+}
+
+func readSweepPrep(t *testing.T, host *fakeArchiveHost, prepKey string) (sweepPrepDTO, wire.StorageRecord) {
+	t.Helper()
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	record, ok := host.records[colSweeps][prepKey]
+	if !ok {
+		t.Fatal("sweep preparation record is missing")
+	}
+	raw, err := base64.StdEncoding.DecodeString(record.DataB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prep sweepPrepDTO
+	if err := json.Unmarshal(raw, &prep); err != nil {
+		t.Fatal(err)
+	}
+	return prep, record
+}
+
+func TestRecordStoreSweepPrepRejectsChangedBatchBeforeMoreWork(t *testing.T) {
+	ctx, store, host, complete, now, prepKey := startInterruptedSweep(t)
+	_, prepBefore := readSweepPrep(t, host, prepKey)
+
+	host.mu.Lock()
+	seqBefore := host.seq[colSamples]
+	commitsBefore := host.commitCalls
+	scansBefore := host.scanCalls
+	host.mu.Unlock()
+
+	changed := complete
+	changed.Samples = append([]UploadSample(nil), complete.Samples...)
+	changed.Samples[0].Metadata = Metadata(`{"marker":"raw-payload-must-not-leak"}`)
+	changed.Deleted = []SampleUUID{archiveUUID(6)}
+
+	_, err := store.CommitBatch(ctx, changed, now)
+	if !errors.Is(err, ErrBatchConflict) || !errors.Is(err, ErrInvalidBatch) {
+		t.Fatalf("expected safe batch conflict, got %v", err)
+	}
+	if strings.Contains(err.Error(), "raw-payload-must-not-leak") || strings.Contains(err.Error(), string(archiveUUID(6))) {
+		t.Fatalf("error leaked batch content: %v", err)
+	}
+
+	host.mu.Lock()
+	seqAfter := host.seq[colSamples]
+	commitsAfter := host.commitCalls
+	scansAfter := host.scanCalls
+	host.mu.Unlock()
+	if seqAfter != seqBefore || commitsAfter != commitsBefore || scansAfter != scansBefore {
+		t.Fatalf("conflicting retry did no work: seq %d->%d commits %d->%d scans %d->%d",
+			seqBefore, seqAfter, commitsBefore, commitsAfter, scansBefore, scansAfter)
+	}
+	_, prepAfter := readSweepPrep(t, host, prepKey)
+	if !reflect.DeepEqual(prepBefore, prepAfter) {
+		t.Fatalf("conflicting retry changed preparation\nbefore=%#v\nafter=%#v", prepBefore, prepAfter)
+	}
+
+	// Rejecting the changed payload does not poison the original retry.
+	result, err := store.CommitBatch(ctx, complete, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Reconcile != ReconcileSwept || result.Swept != 4 {
+		t.Fatalf("original batch did not resume: %#v", result)
+	}
+}
+
+func TestRecordStoreLegacySweepPrepWithoutHashBindsOnNextChunk(t *testing.T) {
+	ctx, store, host, complete, now, prepKey := startInterruptedSweep(t)
+	_, record := readSweepPrep(t, host, prepKey)
+
+	// Simulate a preparation committed by the previous extension version.
+	var legacy sweepPrepDTO
+	raw, err := base64.StdEncoding.DecodeString(record.DataB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &legacy); err != nil {
+		t.Fatal(err)
+	}
+	legacy.PayloadHash = ""
+	record.DataB64 = base64.StdEncoding.EncodeToString(mustJSON(legacy))
+	host.mu.Lock()
+	host.records[colSweeps][prepKey] = record
+	host.failNextSweepCommit = errors.New("lost another commit response")
+	host.mu.Unlock()
+
+	if _, err := store.CommitBatch(ctx, complete, now); err == nil {
+		t.Fatal("expected injected unknown commit error")
+	}
+	prep, _ := readSweepPrep(t, host, prepKey)
+	wantHash, err := sweepPayloadHash(complete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prep.PayloadHash != wantHash {
+		t.Fatalf("legacy preparation was not bound: got %q want %q", prep.PayloadHash, wantHash)
+	}
+	if prep.Swept != 4 {
+		t.Fatalf("legacy retry did not advance exactly one chunk: %#v", prep)
+	}
+
+	result, err := store.CommitBatch(ctx, complete, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Swept != 4 {
+		t.Fatalf("sweep did not finish after compatibility retry: %#v", result)
 	}
 }
 

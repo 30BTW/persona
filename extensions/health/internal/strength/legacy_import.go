@@ -525,6 +525,7 @@ func (s *RecordStore) settleLegacyDraft(
 	ops := make([]wire.RecordOperation, 0, len(draft.Body.Sets)+2)
 	created := make([]Set, 0, len(draft.Body.Sets))
 	planAt := now
+	var planWorkoutID WorkoutID
 	if command.Action == SettleSave {
 		if draft.IsLegacyOpenPlan() {
 			year, month, day, ok := draft.LegacyPlanDay()
@@ -541,6 +542,8 @@ func (s *RecordStore) settleLegacyDraft(
 				return SettlementResult{}, err
 			} else if latest != nil {
 				planAt = latest.Start
+				planWorkoutID = latest.ID
+				receipt.WorkoutID = latest.ID
 			}
 		}
 		exercises, err := s.ListExercises(ctx, true)
@@ -573,7 +576,7 @@ func (s *RecordStore) settleLegacyDraft(
 				ID: legacySettledSetID(draft.ID, draft.Revision, i), ExerciseID: row.ExerciseID,
 				WeightKg: row.WeightKg, WeightHundredths: row.WeightHundredths,
 				Reps: row.Reps, Warmup: row.Warmup, At: at,
-				DraftID: draft.ID, CreatedAt: now,
+				WorkoutID: planWorkoutID, DraftID: draft.ID, CreatedAt: now,
 			}
 			created = append(created, set)
 			receipt.SetIDs = append(receipt.SetIDs, set.ID)

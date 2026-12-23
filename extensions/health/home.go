@@ -50,7 +50,7 @@ func (svc *service) render(ctx context.Context, req *ext.UIRequest) (*wire.View,
 	if !ok || feature.Page == nil {
 		return svc.unavailableView(lang, false), nil
 	}
-	view, err := feature.Page.Render(ctx, healthapi.PageRequest{UIRequest: req, Access: svc.access})
+	view, err := feature.Page.Render(ctx, healthapi.PageRequest{UIRequest: req, Access: svc.accessHandle()})
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +93,7 @@ func (svc *service) action(ctx context.Context, req *ext.UIRequest) (*wire.Actio
 		target := *req
 		target.State = healthapi.StateForArea(area)
 		target.Action = ""
-		view, err := feature.Page.Render(ctx, healthapi.PageRequest{UIRequest: &target, Access: svc.access})
+		view, err := feature.Page.Render(ctx, healthapi.PageRequest{UIRequest: &target, Access: svc.accessHandle()})
 		if err != nil {
 			return nil, err
 		}
@@ -127,17 +127,26 @@ func (svc *service) action(ctx context.Context, req *ext.UIRequest) (*wire.Actio
 			Toast: text(lang, "toast.unavailable"),
 		}, nil
 	}
+	writeAction := false
 	if writer, ok := feature.Page.(healthapi.WritePage); ok {
-		if capability, write := writer.WriteCapability(req.Action); write && !svc.access.Allows(capability) {
-			return nil, &ext.Error{
-				Code:    wire.ErrorCodePermissionDenied,
-				Message: text(lang, "toast.unavailable"),
+		if capability, write := writer.WriteCapability(req.Action); write {
+			writeAction = true
+			if !svc.allows(capability) {
+				return nil, &ext.Error{
+					Code:    wire.ErrorCodePermissionDenied,
+					Message: text(lang, "toast.unavailable"),
+				}
 			}
 		}
 	}
-	result, err := feature.Page.Action(ctx, healthapi.PageRequest{UIRequest: req, Access: svc.access})
+	result, err := feature.Page.Action(ctx, healthapi.PageRequest{UIRequest: req, Access: svc.accessHandle()})
 	if err != nil {
 		return nil, err
+	}
+	if writeAction {
+		// The feature returns only after its durable commit/receipt (and any
+		// best-effort card projection). Invalidate other projections afterwards.
+		svc.invalidateHome()
 	}
 	if result == nil {
 		view, err := svc.render(ctx, req)
@@ -213,7 +222,7 @@ func (svc *service) homeView(ctx context.Context, lang string) *wire.View {
 		case feature.Status == nil:
 			row.Value = text(lang, "status.unavailable")
 		default:
-			status, err := feature.Status.HealthStatus(ctx, healthapi.StatusRequest{Locale: lang, Now: now, Location: svc.currentLocation(), Access: svc.access})
+			status, err := feature.Status.HealthStatus(ctx, healthapi.StatusRequest{Locale: lang, Now: now, Location: svc.currentLocation(), Access: svc.accessHandle()})
 			switch {
 			case err != nil:
 				row.Value = text(lang, "status.unavailable")

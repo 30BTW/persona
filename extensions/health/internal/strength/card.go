@@ -17,6 +17,14 @@ type CardProjector interface {
 	ProjectCard(context.Context, CardProjection) error
 }
 
+// CardProjectorFunc adapts a host projection function to CardProjector.
+type CardProjectorFunc func(context.Context, CardProjection) error
+
+// ProjectCard calls f.
+func (f CardProjectorFunc) ProjectCard(ctx context.Context, projection CardProjection) error {
+	return f(ctx, projection)
+}
+
 // CardProjection is the safe data given to the host card adapter.
 type CardProjection struct {
 	DraftID        DraftID
@@ -75,7 +83,7 @@ func (s *Strength) HandleCardAction(ctx context.Context, action CardAction) (Car
 	if s.store == nil {
 		return CardActionResult{}, ErrUnavailable
 	}
-	if !action.Declared || !action.Action.Valid() || !validCommandID(action.CommandID) ||
+	if !action.Declared || !action.Action.Valid() || action.CommandID == "" || len(action.CommandID) > 256 ||
 		!validRecordID(string(action.CardID), 128) || action.ConversationID == "" || action.Version <= 0 {
 		return CardActionResult{Outcome: CardOutcomeInvalid}, nil
 	}
@@ -86,17 +94,26 @@ func (s *Strength) HandleCardAction(ctx context.Context, action CardAction) (Car
 	if draft == nil || draft.Card.ConversationID != action.ConversationID {
 		return CardActionResult{Outcome: CardOutcomeNotFound}, nil
 	}
+	// Legacy client message identifiers are opaque and may predate the stricter
+	// canonical command-key alphabet. New card actions keep the strict form.
+	if draft.Legacy == nil && !validCommandID(action.CommandID) {
+		return CardActionResult{Outcome: CardOutcomeInvalid}, nil
+	}
 	if draft.Status.Settled() {
 		return s.settledCardResult(ctx, *draft, action)
 	}
 	if action.Version != draft.Card.Version || draft.Card.Revision != draft.Revision {
 		return CardActionResult{Outcome: CardOutcomeChanged}, nil
 	}
-	result, err := s.Settle(ctx, SettlementCommand{
+	command := SettlementCommand{
 		DraftID: draft.ID, CardID: draft.Card.ID, ConversationID: action.ConversationID,
 		CommandID: action.CommandID, Action: action.Action,
 		ExpectedRevision: draft.Revision, ExpectedCardVersion: draft.Card.Version, Lang: action.Lang,
-	})
+	}
+	if draft.IsLegacyOpenDraft() {
+		command.LegacyClientMsgID = string(action.CommandID)
+	}
+	result, err := s.Settle(ctx, command)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidSet), errors.Is(err, ErrInvalidPlan), errors.Is(err, ErrInvalidDraft):
@@ -147,9 +164,20 @@ func cardReceiptOutcome(receipt Receipt, action CardAction) CardActionResult {
 	if receipt.Action == action.Action && commandID == action.CommandID && cardVersion == action.Version {
 		outcome = CardOutcomeDone
 	}
+	return cardReceiptResult(outcome, receipt)
+}
+
+func cardReceiptResult(outcome string, receipt Receipt) CardActionResult {
+	commandID, cardVersion := receipt.CommandID, receipt.CardVersion
+	if receipt.LegacyClientMsgID != "" {
+		// The top-level result answers the original click with its old message
+		// id and card version; Receipt itself keeps canonical durable facts.
+		commandID = CommandID(receipt.LegacyClientMsgID)
+		cardVersion = receipt.LegacyCardVersion
+	}
 	return CardActionResult{
-		Outcome: outcome, Action: receipt.Action, CommandID: receipt.CommandID,
-		At: receipt.At, Version: receipt.CardVersion, Receipt: cloneReceipt(&receipt),
+		Outcome: outcome, Action: receipt.Action, CommandID: commandID,
+		At: receipt.At, Version: cardVersion, Receipt: cloneReceipt(&receipt),
 	}
 }
 
@@ -157,10 +185,7 @@ func doneCardResult(receipt *Receipt) CardActionResult {
 	if receipt == nil {
 		return CardActionResult{Outcome: CardOutcomeDone}
 	}
-	return CardActionResult{
-		Outcome: CardOutcomeDone, Action: receipt.Action, CommandID: receipt.CommandID,
-		At: receipt.At, Version: receipt.CardVersion, Receipt: cloneReceipt(receipt),
-	}
+	return cardReceiptResult(CardOutcomeDone, *receipt)
 }
 
 // CardView builds the only content new projections need: the current status

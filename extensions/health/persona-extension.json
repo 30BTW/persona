@@ -25,7 +25,8 @@
   ],
   "permissions": {
     "hub": [
-      "device.relay:health-read"
+      "device.relay:health-read",
+      "notify"
     ],
     "storage": {
       "records": [

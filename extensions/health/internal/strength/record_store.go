@@ -497,28 +497,48 @@ func (s *RecordStore) DeleteExercise(ctx context.Context, id ExerciseID, at time
 		if !found {
 			return Exercise{}, ErrNotFound
 		}
-		if current.DeletedAt != nil {
-			return current, nil
-		}
-		deleted := at
-		current.DeletedAt = &deleted
-		current.UpdatedAt = at
-		exerciseOp, err := recordio.PutJSON(colExercises, exerciseRecordKey(id), record.Seq, []byte(exerciseRecordKey(id)), exerciseToDTO(current))
+		sets, err := s.ListSets(ctx, SetFilter{ExerciseID: id})
 		if err != nil {
 			return Exercise{}, err
 		}
-		ops := []wire.RecordOperation{exerciseOp}
-		nameKey := exerciseNameKey(current.Name)
-		if index, ok, err := recordio.Get(ctx, s.hub, colExercises, nameKey); err != nil {
-			return Exercise{}, err
-		} else if ok && string(index.Data) == string(id) {
-			ops = append(ops, recordio.Remove(colExercises, nameKey, index.Seq))
+		deleted := at
+		ops := make([]wire.RecordOperation, 0, len(sets)+2)
+		if current.DeletedAt == nil {
+			current.DeletedAt = &deleted
+			current.UpdatedAt = at
+			exerciseOp, err := recordio.PutJSON(colExercises, exerciseRecordKey(id), record.Seq, []byte(exerciseRecordKey(id)), exerciseToDTO(current))
+			if err != nil {
+				return Exercise{}, err
+			}
+			ops = append(ops, exerciseOp)
+			nameKey := exerciseNameKey(current.Name)
+			if index, ok, err := recordio.Get(ctx, s.hub, colExercises, nameKey); err != nil {
+				return Exercise{}, err
+			} else if ok && string(index.Data) == string(id) {
+				ops = append(ops, recordio.Remove(colExercises, nameKey, index.Seq))
+			}
 		}
-		if err := recordio.Commit(ctx, s.hub, ops); err != nil {
-			if recordio.IsConflict(err) {
+		for _, set := range sets {
+			if set.DeletedAt != nil {
 				continue
 			}
-			return Exercise{}, err
+			set.DeletedAt = &deleted
+			op, err := recordio.PutJSON(colSets, setRecordKey(set.ID), set.Seq, []byte(setRecordKey(set.ID)), setToDTO(set))
+			if err != nil {
+				return Exercise{}, err
+			}
+			ops = append(ops, op)
+		}
+		if len(ops) > ext.RecordBatchOperations {
+			return Exercise{}, fmt.Errorf("strength: deleting exercise %s needs %d operations, above batch limit %d", id, len(ops), ext.RecordBatchOperations)
+		}
+		if len(ops) > 0 {
+			if err := recordio.Commit(ctx, s.hub, ops); err != nil {
+				if recordio.IsConflict(err) {
+					continue
+				}
+				return Exercise{}, err
+			}
 		}
 		return current, nil
 	}
