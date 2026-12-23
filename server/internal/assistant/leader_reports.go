@@ -504,12 +504,8 @@ func leaderReportText(l i18n.Lang, kind string, t Todo, note, section string) st
 func (s *Service) directionIdleSync(ctx context.Context, now time.Time) {
 	cfg := s.settings(ctx)
 	_, quiet := autopullInQuietHours(cfg, now)
-	h := &directionIdleHost{Base: s, s: s, names: map[string]string{}}
-	if leads, ok := s.directionLeadIDs(ctx); ok {
-		h.names = s.leaderNames(ctx, leads)
-	}
-	directionidle.Run(ctx, now, directionidle.NewConfig(cfg.DirectionIdleHours, quiet,
-		cfg.Main, cfg.BackgroundSupervisor), h)
+	h := &directionIdleHost{Base: s, s: s} // names are resolved by the first raise (Seat), not by every sweep (#39826)
+	directionidle.Run(ctx, now, directionidle.NewConfig(cfg.DirectionIdleHours, quiet, cfg.Main, cfg.BackgroundSupervisor), h)
 }
 
 type directionIdleHost struct {
@@ -554,6 +550,10 @@ func (h *directionIdleHost) LastTurnEnd(ctx context.Context, lead string) (time.
 func (h *directionIdleHost) Seat(ctx context.Context, lead string) (string, string) {
 	// A direction seat carries no space_slug (assistant_supervisors CHECK): its conversation's, as a caller's (#33595).
 	// None told is "", which the digest re-reads and takes as private when still unknown (noticePrivate, #34853).
+	if h.names == nil {
+		leads, _ := h.Leads(ctx) // unreadable: no names, so the sweep falls back to the id as before
+		h.names = h.s.leaderNames(ctx, leads)
+	}
 	return h.names[lead], h.s.agentCallerSpace(ctx, h.s.directionMachineNow(ctx, lead), lead)
 }
 

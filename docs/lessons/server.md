@@ -3462,8 +3462,10 @@ computer every 2 s): the manager allocated 555 MB and used about 2.1 s of CPU a 
   What makes that safe is stated in the code and pinned by tests: every row is overwritten whole before it is
   decorated, so no decoration carries over; rows a shorter list leaves behind are cleared; one goroutine owns the
   arrays; and nothing built from a round keeps a row (`TestLiveRoundsOverKeptListsAreFreshRounds` runs every round
-  both ways and marshals each round's results again after the arrays were rewritten). Give the arrays back on the
-  slow tick, or a fleet gone quiet holds a second copy of its lists for good.
+  both ways and marshals each round's results again after the arrays were rewritten). The slow tick keeps them too
+  (#39826): giving them back there made a quiet fleet copy every list into new arrays every 15 s, the loop's main
+  allocation while nothing changed. What bounds the copy a quiet fleet holds is `keepList`, which gives back an array
+  more than twice its list, so it never stays sized for a larger fleet than the one there is now.
 
 ## The manager read its own session lists through their JSON (2026-11-13, #3197)
 
