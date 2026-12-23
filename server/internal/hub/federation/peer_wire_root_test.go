@@ -1,4 +1,4 @@
-package hub
+package federation
 
 import (
 	"context"
@@ -84,4 +84,27 @@ func checkPeerJSON(t *testing.T, value any, want string) []byte {
 	meshNoError(t, err)
 	meshEqual(t, "wire JSON", string(raw), want)
 	return raw
+}
+
+// The root package keeps the same three assertion helpers for its mesh suites;
+// this copy serves the tests that moved here with the wire contract.
+func meshNoError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func meshEqual[T comparable](t *testing.T, what string, got, want T) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("%s: got %v, want %v", what, got, want)
+	}
+}
+
+func meshDecode[T any](t *testing.T, b []byte) T {
+	t.Helper()
+	var out T
+	meshNoError(t, json.Unmarshal(b, &out))
+	return out
 }
