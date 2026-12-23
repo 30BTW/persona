@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -433,7 +434,17 @@ func (d *DB) requireAuthorityLease(ctx context.Context, tx pgx.Tx) error {
 // trigger-locked writers, so a successful return means no earlier legacy write remains in flight. A repeated freeze
 // after a lost response returns the already-frozen successor epoch. Freeze does not advance the data generation: an
 // abort can return to LEGACY without making older binaries incompatible.
-func (d *DB) FreezeHealthAuthority(ctx context.Context, expectedEpoch int64) (out HealthAuthority, err error) {
+func (d *DB) FreezeHealthAuthority(ctx context.Context, expectedEpoch int64) (HealthAuthority, error) {
+	return d.freezeHealthAuthority(ctx, expectedEpoch, nil)
+}
+
+// FreezeHealthMigration freezes and pins the exact target in the same transaction. The RecordStore/JSON write fence
+// can therefore reject lazy target restarts before the migration run row is inserted.
+func (d *DB) FreezeHealthMigration(ctx context.Context, expectedEpoch int64, target HealthMigrationTarget) (HealthAuthority, error) {
+	return d.freezeHealthAuthority(ctx, expectedEpoch, &target)
+}
+
+func (d *DB) freezeHealthAuthority(ctx context.Context, expectedEpoch int64, target *HealthMigrationTarget) (out HealthAuthority, err error) {
 	d.CloseHealthAdmission()
 	defer func() {
 		if err == nil {
@@ -464,9 +475,24 @@ func (d *DB) FreezeHealthAuthority(ctx context.Context, expectedEpoch int64) (ou
 		if state != HealthAuthorityLegacy || epoch != expectedEpoch {
 			return ErrHealthAuthorityConflict
 		}
-		if _, err := tx.Exec(ctx, `UPDATE health_authority SET state = 'FROZEN', epoch = epoch + 1
-			WHERE singleton = 1 AND state = 'LEGACY' AND epoch = $1`, expectedEpoch); err != nil {
-			return err
+		if target == nil {
+			if _, err := tx.Exec(ctx, `UPDATE health_authority SET state = 'FROZEN', epoch = epoch + 1
+				WHERE singleton = 1 AND state = 'LEGACY' AND epoch = $1`, expectedEpoch); err != nil {
+				return err
+			}
+		} else {
+			evidence, _ := json.Marshal(HealthAuthorityEvidence{
+				Source: "owner-confirmed-migration", PackageVersion: target.PackageVersion,
+				PackageDigest:       target.PackageDigest,
+				AuthorizationDigest: hex.EncodeToString(target.GrantDigest[:]),
+			})
+			if _, err := tx.Exec(ctx, `UPDATE health_authority SET state='FROZEN', epoch=epoch+1,
+				target_extension=$2, target_storage_key=$3, target_space_id=$4, installation_generation=$5,
+				claim_evidence=$6, migration_checkpoint='{}'::jsonb
+				WHERE singleton=1 AND state='LEGACY' AND epoch=$1`, expectedEpoch, target.Extension,
+				target.StorageKey, target.SpaceID, target.InstallationGeneration, evidence); err != nil {
+				return err
+			}
 		}
 		out.Epoch, out.State = epoch+1, HealthAuthorityFrozen
 		return nil
@@ -483,6 +509,8 @@ func (d *DB) AbortHealthAuthority(ctx context.Context, expectedEpoch int64) (Hea
 			return err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE health_authority SET state = 'LEGACY', epoch = epoch + 1,
+			target_extension='', target_storage_key='', target_space_id='', installation_generation=0,
+			claim_evidence='{}'::jsonb, migration_checkpoint='{}'::jsonb,
 			failure_stage = '', error_class = '', updated_at = now()
 			WHERE singleton = 1 AND state = 'FROZEN' AND epoch = $1`, expectedEpoch)
 		if err != nil {

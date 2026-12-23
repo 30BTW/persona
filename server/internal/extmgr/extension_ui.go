@@ -110,7 +110,7 @@ func (ps *extensions) uiPlaces(placement, base, platform string, caps extwire.UI
 		}
 	}
 	for _, p := range ps.reg.Snapshots() {
-		if !p.Record.Enabled || p.Problem != "" {
+		if !p.Record.Enabled || p.Problem != "" || !ps.h.claimedModuleContributes(p.Record.ID) {
 			continue
 		}
 		hp := ps.get(p.Record.ID)

@@ -333,6 +333,9 @@ func (d *DB) ExtensionStorage(ctx context.Context, scope extension.StorageScope,
 	if err != nil {
 		return nil, err
 	}
+	if err := checkHealthMigrationWriteFenceTx(ctx, tx, id); err != nil {
+		return nil, err
+	}
 	if !scope.Start && previousRun != scope.Run {
 		return nil, extension.ErrStorageScope
 	}

@@ -124,6 +124,9 @@ func lockRecordSpace(ctx context.Context, tx pgx.Tx, scope extension.StorageScop
 	if run != scope.Run {
 		return "", extension.ErrStorageScope
 	}
+	if err := checkHealthMigrationWriteFenceTx(ctx, tx, spaceID); err != nil {
+		return "", err
+	}
 	return spaceID, nil
 }
 

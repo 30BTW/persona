@@ -359,7 +359,7 @@ func (ps *extensions) dataInstructions(ctx context.Context, base string) map[str
 		st.Base, dirty = base, true
 	}
 	for _, p := range ps.reg.List() {
-		if !p.Record.Enabled || p.Problem != "" {
+		if !p.Record.Enabled || p.Problem != "" || !ps.h.claimedModuleContributes(p.Record.ID) {
 			continue
 		}
 		_, adopted, d := ps.dataInstructionsOf(p, st, r)
@@ -394,7 +394,7 @@ func (ps *extensions) assistantDataStatus(ctx context.Context, id string, force 
 	if p == nil || p.Full == nil {
 		return nil
 	}
-	on := p.Record.Enabled && p.Problem == ""
+	on := p.Record.Enabled && p.Problem == "" && ps.h.claimedModuleContributes(p.Record.ID)
 	off := func(v AssistantDataView) AssistantDataView {
 		v.State, v.Reason = dataStateNone, dataSwitchedOff
 		if !on {

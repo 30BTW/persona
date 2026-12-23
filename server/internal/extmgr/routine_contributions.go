@@ -42,11 +42,15 @@ func routineAllowed(p *extension.Extension) bool {
 		p.Manifest.Permissions.RoutineFacts && p.Record.Granted.RoutineFacts
 }
 
+func (ps *extensions) routineAllowed(p *extension.Extension) bool {
+	return routineAllowed(p) && ps.h.claimedModuleContributes(p.Record.ID)
+}
+
 // routineTargets returns a deterministic, bounded prefix of enabled items that have a supervisor.
 func (ps *extensions) routineTargets() []routineTarget {
 	var targets []routineTarget
 	for _, p := range ps.reg.Snapshots() { // already ordered by extension id
-		if !routineAllowed(p) {
+		if !ps.routineAllowed(p) {
 			continue
 		}
 		hp := ps.get(p.Record.ID)
@@ -67,7 +71,7 @@ func (ps *extensions) routineTargets() []routineTarget {
 
 func (target routineTarget) current(ps *extensions) bool {
 	p := ps.reg.Snapshot(target.owner)
-	return routineAllowed(p) && p.Record.ID == target.owner && p.Manifest == target.manifest &&
+	return ps.routineAllowed(p) && p.Record.ID == target.owner && p.Manifest == target.manifest &&
 		ps.get(target.owner) == target.process
 }
 

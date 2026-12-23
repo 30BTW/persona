@@ -77,7 +77,8 @@ func (ps *extensions) projectContext(slugs []string) []assistantwire.ExtensionCo
 	}
 	for _, p := range ps.reg.List() {
 		// An extension that declares memory_sources gives its memory through the hub's filter (memory_sources.go).
-		if !p.Record.Enabled || p.Problem != "" || extension.DeclaresMemorySources(p) {
+		if !p.Record.Enabled || p.Problem != "" || extension.DeclaresMemorySources(p) ||
+			!ps.h.claimedModuleContributes(p.Record.ID) {
 			continue
 		}
 		dir := ps.reg.DataDir(p.Record.ID)
@@ -109,7 +110,7 @@ func (ps *extensions) inboxContext() assistantwire.ExtensionContextResult {
 	}
 	seen := map[string]bool{}
 	for _, p := range ps.reg.List() {
-		if !p.Record.Enabled || p.Problem != "" {
+		if !p.Record.Enabled || p.Problem != "" || !ps.h.claimedModuleContributes(p.Record.ID) {
 			continue
 		}
 		dir := ps.reg.DataDir(p.Record.ID)

@@ -440,7 +440,8 @@ func (s *scheduler) scheduleDeclaredJobs(p *extension.Extension, epoch uint64) (
 	if p == nil || p.Manifest == nil {
 		return nil, false
 	}
-	if !p.Record.Enabled || p.Problem != "" || !p.Manifest.Runtime.SpeaksRPC() {
+	if !p.Record.Enabled || p.Problem != "" || !p.Manifest.Runtime.SpeaksRPC() ||
+		!s.h.claimedModuleContributes(p.Record.ID) {
 		return nil, false
 	}
 	extID := p.Record.ID

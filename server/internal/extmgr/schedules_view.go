@@ -64,7 +64,7 @@ func (ps *extensions) scheduleViews(ctx context.Context, p *extension.Extension,
 			Durable:  item.Durable,
 		}
 		switch {
-		case !p.Record.Enabled || !active[id]:
+		case !p.Record.Enabled || !active[id] || !ps.h.claimedModuleContributes(p.Record.ID):
 			view.State = extwire.ExtensionScheduleStateOff
 		case held:
 			view.State = extwire.ExtensionScheduleStateHeld

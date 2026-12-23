@@ -9,7 +9,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
 const testClaimedID = "claimed-provider"
@@ -246,4 +249,77 @@ func TestClaimedModuleCallIsolationBeforeClaim(t *testing.T) {
 	if !manager.moduleCallAllowed(ctx, p, false) {
 		t.Fatal("an extension without a claimed-module policy lost ordinary behavior")
 	}
+}
+
+func TestClaimedModuleSwitchWithholdsContributionsWithoutDisablingRecord(t *testing.T) {
+	ctx := t.Context()
+	claimed := claimedTestExtension(t)
+	claimed.Full.ID = testClaimedID
+	contract := claimedTestContract(claimed)
+	policy := testClaimedPolicy{contract: contract, ownership: modapi.ModuleOwnership{
+		State: modapi.ModuleOwnershipLegacy, Epoch: 1,
+	}}
+	h := &Manager{opts: Options{ClaimedModule: policy}}
+	reg := extension.NewRegistry(t.TempDir(), nil, nil, 0)
+	ps := &extensions{h: h, reg: reg, byID: map[string]*hubExtension{}}
+	h.extensions = ps
+
+	otherID := "unrelated-extension"
+	for _, manifest := range []*extension.Manifest{claimed.Full, func() *extension.Manifest {
+		other := claimedTestExtension(t)
+		other.Full.ID = otherID
+		return other.Full
+	}()} {
+		if err := reg.AddHubJSON(manifest, nil, true); err != nil {
+			t.Fatal(err)
+		}
+		ps.byID[manifest.ID] = &hubExtension{id: manifest.ID, proc: &host.Proc{}}
+	}
+
+	hasUI := func(id string) bool {
+		return slices.ContainsFunc(ps.uiPlaces("", "", "web", ""), func(place UIPlace) bool {
+			return place.Extension == id && place.ID == "home"
+		})
+	}
+	hasShortcut := func(id string) bool {
+		return slices.ContainsFunc(ps.shortcutPlaces(i18n.En, roleAnswer, true), func(place ShortcutPlace) bool {
+			return place.Extension == id && place.ID == "water_today"
+		})
+	}
+	scheduler := &scheduler{h: h}
+	assertState := func(moduleOn bool) {
+		t.Helper()
+		if got := hasUI(testClaimedID); got != moduleOn {
+			t.Fatalf("claimed ui/home visible=%v, want %v", got, moduleOn)
+		}
+		if got := hasShortcut(testClaimedID); got != moduleOn {
+			t.Fatalf("claimed water_today shortcut visible=%v, want %v", got, moduleOn)
+		}
+		if !hasUI(otherID) || !hasShortcut(otherID) {
+			t.Fatal("switching the claimed module changed an unrelated extension's contributions")
+		}
+
+		p := reg.Snapshot(testClaimedID)
+		if p == nil {
+			t.Fatal("claimed installation registry row was removed")
+		}
+		if !p.Record.Enabled {
+			t.Fatal("module switch persisted or applied Record.Enabled=false")
+		}
+		if got := h.moduleCallAllowed(ctx, p, false); got != moduleOn {
+			t.Fatalf("moduleCallAllowed=%v while module on=%v", got, moduleOn)
+		}
+		_, gateOK := scheduler.scheduleDeclaredJobs(p, 1)
+		if gateOK != moduleOn {
+			t.Fatalf("schedule readiness gateOK=%v, want %v", gateOK, moduleOn)
+		}
+	}
+
+	assertState(true)
+	off := moduleswitch.Off(testClaimedID)
+	h.moduleSwitch.Store(&off)
+	assertState(false)
+	on := moduleswitch.Set{}
+	h.moduleSwitch.Store(&on)
+	assertState(true)
 }

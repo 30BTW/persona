@@ -69,7 +69,7 @@ func (ps *extensions) widgetPlaces(platform string) []WidgetPlace {
 		return out
 	}
 	for _, p := range ps.reg.List() {
-		if !p.Record.Enabled || p.Problem != "" {
+		if !p.Record.Enabled || p.Problem != "" || !ps.h.claimedModuleContributes(p.Record.ID) {
 			continue
 		}
 		if hp := ps.get(p.Record.ID); hp == nil || hp.proc == nil {
@@ -98,7 +98,7 @@ func (ps *extensions) shortcutPlaces(l i18n.Lang, role string, includeQuick bool
 		return out
 	}
 	for _, p := range ps.reg.List() {
-		if !p.Record.Enabled || p.Problem != "" {
+		if !p.Record.Enabled || p.Problem != "" || !ps.h.claimedModuleContributes(p.Record.ID) {
 			continue
 		}
 		if hp := ps.get(p.Record.ID); hp == nil || hp.proc == nil {

@@ -92,7 +92,8 @@ func (h *Manager) offeredTools(ctx context.Context) []offeredTool {
 	// that lock) cannot race this walk's reads of p.Record/p.Manifest. The returned per-p copy is private to the
 	// walk; the manifest it points at is published immutable.
 	for _, p := range ps.reg.Snapshots() {
-		if !p.Record.Enabled || p.Problem != "" || p.Manifest == nil || extension.DeclaresMemorySources(p) {
+		if !p.Record.Enabled || p.Problem != "" || p.Manifest == nil || extension.DeclaresMemorySources(p) ||
+			!h.claimedModuleContributes(p.Record.ID) {
 			continue
 		}
 		for _, item := range p.Manifest.MCPTools() {

@@ -24,6 +24,13 @@ func (h *Manager) claimedModuleFor(id string) modapi.ClaimedModulePolicy {
 	return h.opts.ClaimedModule
 }
 
+// claimedModuleContributes applies the module switch only to the configured ownership-protected module. Other
+// extensions keep their ordinary record and contribution visibility; the claimed record itself is never disabled.
+func (h *Manager) claimedModuleContributes(id string) bool {
+	policy := h.claimedModuleFor(id)
+	return policy == nil || h.modules().On(string(policy.Contract().ID))
+}
+
 // ModuleProviderStatus verifies the exact target named by the configured module policy. It does not add that module
 // to a generic provider list, and a running process is never proof of ownership.
 func (h *Manager) ModuleProviderStatus(ctx context.Context) (modapi.InstallationProviderStatus, error) {
@@ -151,6 +158,9 @@ func (h *Manager) moduleCallAllowed(ctx context.Context, p *extension.Extension,
 	policy := h.claimedModuleFor(p.Record.ID)
 	if policy == nil {
 		return true
+	}
+	if !h.modules().On(string(policy.Contract().ID)) {
+		return false
 	}
 	authority, err := policy.ModuleOwnershipSnapshot(ctx)
 	if err != nil {
