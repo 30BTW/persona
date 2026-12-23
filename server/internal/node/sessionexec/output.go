@@ -28,8 +28,10 @@ var ErrStaleGeneration = errors.New("output belongs to a replaced connection gen
 // session.items span watermark the watch path advances, Runner is the
 // noderunner event watermark a handover re-dials from. Both only move forward.
 type Output struct {
-	mu       sync.Mutex
-	sessions map[string]*outputSession
+	mu         sync.Mutex
+	sessions   map[string]*outputSession
+	deltas     map[string]string
+	deltaBytes int
 }
 
 type outputSession struct {
@@ -221,4 +223,33 @@ func (c *Cursor) advance(seq, generation uint64) bool {
 	c.applied = seq
 	c.generation = generation
 	return true
+}
+
+// Retain one cumulative preview per active turn across logical connections.
+// An empty or oversized replacement must invalidate the previous preview.
+const (
+	maxDeltaBytes   = 1 << 20
+	maxPreviewBytes = 8 << 20
+	maxPreviews     = 128
+)
+
+func (o *Output) RememberDelta(id, text string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.deltaBytes -= len(o.deltas[id])
+	delete(o.deltas, id)
+	if text == "" || len(text) > maxDeltaBytes || len(o.deltas) >= maxPreviews || o.deltaBytes+len(text) > maxPreviewBytes {
+		return
+	}
+	if o.deltas == nil {
+		o.deltas = make(map[string]string)
+	}
+	o.deltas[id] = text
+	o.deltaBytes += len(text)
+}
+
+func (o *Output) Delta(id string) string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.deltas[id]
 }

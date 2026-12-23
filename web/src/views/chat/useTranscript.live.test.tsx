@@ -8,6 +8,7 @@ import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Sent } from "../../lib/echo";
+import { reloadHeld } from "../../lib/new-version";
 import type { ItemsEvent, listenSession } from "../../lib/store";
 import type { Item, ItemsPage } from "../../lib/types";
 import type { Transcript } from "./useTranscript";
@@ -107,9 +108,11 @@ describe("an agent's live text", () => {
 
   it("keeps the final delta visible across the empty end marker until its transcript item lands", async () => {
     await delta("Closing words.");
+    expect(reloadHeld()).toBeTruthy();
     await delta("");
     expect(tr.streaming).toBe("Closing words.");
     expect(tr.streamEnded).toBe(true);
+    expect(reloadHeld()).toBeUndefined();
     expect(tr.streamEndedThrough).toBe(5);
     items([said(6, "Closing words.")], 5);
     expect(tr.streaming).toBe("");
@@ -195,6 +198,29 @@ describe("the assistant's live text", () => {
   beforeEach(async () => {
     assistant = true;
     await mount();
+  });
+
+  it("holds reload across full snapshots replayed on reconnect until the reply lands", async () => {
+    expect(reloadHeld()).toBeUndefined();
+    await delta("Checking");
+    expect(reloadHeld()).toBeTruthy();
+    await act(async () => { listener!.reconnected!(); });
+    await delta("Checking");
+    expect(tr.streaming).toBe("Checking");
+    await delta("Checking the draft");
+    expect(tr.streaming).toBe("Checking the draft");
+    expect(reloadHeld()).toBeTruthy();
+
+    items([said(6, "Checking the draft")], 5);
+    expect(tr.streaming).toBe("");
+    expect(reloadHeld()).toBeUndefined();
+  });
+
+  it("releases the reload hold when the chat unmounts mid-reply", async () => {
+    await delta("Checking");
+    expect(reloadHeld()).toBeTruthy();
+    act(() => root.render(null));
+    expect(reloadHeld()).toBeUndefined();
   });
 
   it("is its reply as it came, which any reply item ends", async () => {

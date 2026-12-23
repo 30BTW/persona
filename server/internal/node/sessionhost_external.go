@@ -469,6 +469,7 @@ func (rh *RuntimeHost) expectAgyCompanion() {
 		rh.agy().expected = string(e.Conv)
 		rh.agy().instance, rh.agy().pid, rh.agy().bin = state.Instance, e.ChildPID, state.AgyBin
 		rh.agy().hello = companionHello{}
+		rh.agy().childStart, rh.agy().reconnectBy = e.ChildStart, time.Now().Add(companionHelloGrace)
 		rh.agy().mu.Unlock()
 		return
 	}
@@ -505,7 +506,7 @@ func (rh *RuntimeHost) takeAdoptedAgy(ctx context.Context) (*agyCompanion, bool)
 			if expected != "" {
 				rh.agy().mu.Lock()
 				if rh.agy().expected == expected {
-					rh.agy().expected, rh.agy().instance, rh.agy().pid, rh.agy().bin = "", "", 0, ""
+					rh.agy().expected, rh.agy().instance, rh.agy().pid, rh.agy().bin, rh.agy().childStart = "", "", 0, "", ""
 				}
 				rh.agy().mu.Unlock()
 			}

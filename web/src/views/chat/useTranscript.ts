@@ -1,9 +1,11 @@
 import { conversationDeleted, onConversationDeleted } from "../../lib/conversation-deleted";
 // A session's items: the newest page over HTTP, then live over the WebSocket (docs/protocol/protocol.md "Continuity of items").
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { t } from "../../i18n";
 import { api, ApiError, credentialOwner, errorText, HubTimeoutError, isAbort, isNetworkFailure, READ_TIMEOUT_MS, sessionHistoryNotFound, sessionPath } from "../../lib/api";
 import { itemsPageQuery, noteItemsRead, takeEarlyItems, type ItemsTimelineQuery } from "../../lib/early-reads";
 import { isProgramError } from "../../lib/network-failure";
+import { holdReload } from "../../lib/new-version";
 import { sessionLoadError } from "../../lib/session-link";
 import { getState, listenSession, markConversationDeleted, send, type ItemsEvent } from "../../lib/store";
 import { afterPull, afterPush, FRESH_TALLY, newestItemAt, notLive as tallyNotLive, RevWatch, shouldPull, type StaleTally } from "../../lib/stale-page";
@@ -2486,6 +2488,12 @@ export function useTranscript(mid: string, sid: string, opts: {
     syncTurn(items);
     if (retiredRef.current.size && pruneRetiredMap(retiredRef.current, items)) publishRetired();
   }, [items, opts.idle, mid, sid]);
+
+  // The last preview can stay visible after the end marker while the saved reply catches up.
+  const isStreaming = Boolean(streaming) && streamEndedThrough === undefined;
+  useLayoutEffect(() => {
+    if (isStreaming) return holdReload(() => `${t("app.new_version")} · ${t("chat-runningstatusbar.replying")}`);
+  }, [isStreaming]);
 
   useLayoutEffect(() => {
     if (!opts.idle || !streaming || streamEndedThrough !== undefined) return;

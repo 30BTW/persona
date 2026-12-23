@@ -293,7 +293,7 @@ func TestAgyCompanionOutlivesTheNodeProcessAndIsTakenOver(t *testing.T) {
 	next.agy().mu.Lock()
 	expected, expectedInstance, expectedPID := next.agy().expected, next.agy().instance, next.agy().pid
 	next.agy().mu.Unlock()
-	if expected != conv || expectedInstance != instance || expectedPID != e.ChildPID {
+	if expected != conv || expectedInstance != instance || expectedPID != e.ChildPID || !next.reconnectingAgy([]int{e.ChildPID}) {
 		t.Fatalf("expected companion %q %q %d", expected, expectedInstance, expectedPID)
 	}
 	time.Sleep(10 * agyBridgeProbeEvery) // sleep-ok: proves no launch happens while the generation is being taken over

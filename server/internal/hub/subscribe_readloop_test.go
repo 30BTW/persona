@@ -84,9 +84,11 @@ func TestSubscribeWaitingForTheNodeLeavesTheConnectionRead(t *testing.T) {
 	mh, box, tok := subscribeBox(t)
 	release := holdAnswers(t, box, "session.watch")
 	a := dialApp(t, mh, tok)
+	mh.h.rememberLiveText("box", "s1", "partial reply")
 	a.send(t, map[string]any{"type": "subscribe", "machine_id": "box", "session_id": "s1"})
 	eventually(t, 10*time.Second, "the watch at the node", func() bool { return box.heldCalls("session.watch") == 1 })
 
+	a.wait(t, "live text before the watch answers", 0, typeIs("delta", "session_id", "s1", "text", "partial reply"))
 	// A phone tool's result that a turn of the assistant waits for comes in on this socket.
 	result := make(chan proto.ToolResult, 1)
 	mh.h.mu.Lock()

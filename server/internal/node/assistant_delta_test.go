@@ -87,3 +87,31 @@ func liveTexts(t *testing.T, all <-chan hubPush, want int, wait time.Duration) [
 	}
 	return out
 }
+
+func TestAssistantDeltaReplayAcrossWatches(t *testing.T) {
+	n, home := testNode(t)
+	const id = "11111111-2222-3333-4444-555555555555"
+	writeTranscript(t, home, home, id, time.Now(), "{}")
+	old := assistantNode(t)
+	n.share.Store(old.switches())
+	old.emitDelta(id, "one")
+	old.emitDelta(id, "one two")
+	all, pw := hubPushes(n)
+	defer pw.Close()
+	watch := func() {
+		t.Helper()
+		if err := n.watch(id, 0); err != nil {
+			t.Fatal(err)
+		}
+		n.unwatch(id)
+	}
+	watch()
+	watch()
+	n.readAssistant(&assistantProc{id: id, busy: true}, strings.NewReader(`{"type":"result","subtype":"success"}`+"\n"))
+	watch()
+	n.emitDelta(id, "next")
+	got := liveTexts(t, all, 4, time.Second)
+	if len(got) != 4 || got[0].text != "one two" || got[1].text != "one two" || got[2].text != "" || got[3].text != "next" {
+		t.Fatalf("replayed texts: %v", got)
+	}
+}

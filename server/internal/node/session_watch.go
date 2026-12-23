@@ -70,7 +70,14 @@ func (n *Node) watch(id string, since int) error {
 
 // watchFor is watch for the hub connection that owns parent: the transcript loop ends with that connection, so a
 // resident node that opens a new Node per reconnect is not left with a reader per watch from the one before.
-func (n *Node) watchFor(parent context.Context, id string, since int) error {
+func (n *Node) watchFor(parent context.Context, id string, since int) (err error) {
+	defer func() {
+		n.deltaMu.Lock()
+		defer n.deltaMu.Unlock()
+		if text := n.execution().Output().Delta(id); err == nil && text != "" {
+			n.sendDelta(id, text)
+		}
+	}()
 	_, dbHistory := n.codexSource(id)
 	if !dbHistory {
 		_, dbHistory = n.traexThread(id)

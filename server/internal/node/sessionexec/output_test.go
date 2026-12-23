@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -355,5 +356,25 @@ func TestOrderTryLockScopedByGeneration(t *testing.T) {
 	cur.Unlock()
 	if got := out.Lock(sid).OwnerGeneration(); got != 0 {
 		t.Fatalf("owner label after unlock = %d, want 0", got)
+	}
+}
+
+func TestDeltaBoundsAndClear(t *testing.T) {
+	var o Output
+	o.RememberDelta("one", "old")
+	o.RememberDelta("one", strings.Repeat("a", maxDeltaBytes+1))
+	if o.Delta("one") != "" || o.deltaBytes != 0 {
+		t.Fatal("oversized replacement retained a stale preview")
+	}
+	for i := range maxPreviews + 1 {
+		o.RememberDelta(fmt.Sprint(i), "text")
+	}
+	if len(o.deltas) != maxPreviews {
+		t.Fatalf("retained %d sessions", len(o.deltas))
+	}
+	o.RememberDelta("0", "")
+	o.RememberDelta("new", "current")
+	if o.Delta("0") != "" || o.Delta("new") != "current" || o.Delta("1") != "text" {
+		t.Fatal("clearing a preview did not release exactly its slot")
 	}
 }

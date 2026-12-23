@@ -58,6 +58,8 @@ type agyBridge struct {
 	pid         int
 	bin         string
 	hello       companionHello
+	childStart  string
+	reconnectBy time.Time
 	wakeCh      chan struct{}
 	yieldGrace  time.Duration
 	takeover    sync.Mutex
@@ -185,6 +187,15 @@ func (rh *RuntimeHost) noteAgyHello(instance string) {
 	}
 }
 
+// Only the inherited process may vouch for its MCP descendants before its first hello.
+func (rh *RuntimeHost) reconnectingAgy(line []int) bool {
+	b := rh.agy()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.cancel != nil && !b.hello.received && b.pid > 1 && b.childStart != "" &&
+		time.Now().Before(b.reconnectBy) && slices.Contains(line, b.pid) && procStartMarkOf(b.pid) == b.childStart
+}
+
 func (rh *RuntimeHost) builtinAgyPID() int {
 	rh.agy().mu.Lock()
 	defer rh.agy().mu.Unlock()
@@ -248,7 +259,7 @@ func (rh *RuntimeHost) setAgyBridge(on bool) {
 			}
 		default:
 		}
-		b.adopted, b.expected = nil, ""
+		b.adopted, b.expected, b.childStart = nil, "", ""
 		return
 	}
 	ctx, cancel := rh.bridgeContext()
@@ -523,7 +534,7 @@ func (rh *RuntimeHost) clearAgyCompanion(instance string) {
 	rh.agy().mu.Lock()
 	defer rh.agy().mu.Unlock()
 	if rh.agy().instance == instance {
-		rh.agy().instance, rh.agy().pid, rh.agy().bin = "", 0, ""
+		rh.agy().instance, rh.agy().pid, rh.agy().bin, rh.agy().childStart = "", 0, "", ""
 		rh.agy().hello = companionHello{}
 	}
 }

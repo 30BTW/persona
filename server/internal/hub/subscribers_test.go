@@ -228,6 +228,8 @@ func BenchmarkSessionDeltaEvent(b *testing.B) {
 func TestSendLiveTextIsTheDeltaPush(t *testing.T) {
 	h := &Hub{}
 	c := &client{out: make(chan []byte, 1)}
+	h.rememberLiveText("m1", "s1", "first")
+	h.rememberLiveText("m1", "s1", "")
 	h.sendLiveText(c, "m1", "s1")
 	if len(c.out) != 0 {
 		t.Fatal("sent live text for a session generating nothing")
@@ -265,14 +267,8 @@ func TestForgetLiveTextClearsSubscribers(t *testing.T) {
 		t.Errorf("follower1 got %s, want %s", got, want)
 	}
 
-	// m2/s1 is another machine, should not be forgotten or pushed
-	if len(followerOtherMachine.out) != 0 {
-		t.Fatalf("followerOtherMachine got unexpected message: %s", string(<-followerOtherMachine.out))
-	}
-
-	// m1/s2 had no delta in progress, should not receive anything
-	if len(followerOtherSession.out) != 0 {
-		t.Fatalf("followerOtherSession got unexpected message: %s", string(<-followerOtherSession.out))
+	if len(followerOtherMachine.out) != 0 || len(followerOtherSession.out) != 0 {
+		t.Fatal("sent a clear to a different machine or session")
 	}
 
 	// m1/s1 should be removed from h.deltas, m2/s1 should remain

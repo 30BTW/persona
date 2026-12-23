@@ -395,18 +395,19 @@ func (p *assistantProc) ownerOr(n *Node) *Node {
 func (n *Node) resumeAssistants(adopted []*assistantProc) {
 	n.persistAdoptedCodexTasks(adopted)
 	for _, p := range adopted {
+		n.deltaMu.Lock()
 		p.mu.Lock()
 		tasks := append([]string(nil), p.tasks...)
-		text := p.partial.String()
-		busy := p.busy
+		text, busy := p.partial.String(), p.busy
 		p.mu.Unlock()
+		if busy && text != "" {
+			n.notifyDelta(p.id, text)
+		}
+		n.deltaMu.Unlock()
 		if p.cx != nil {
 			p.cx.scheduleTaskSync(false)
 		} else {
 			n.rememberTasks(p.id, tasks)
-		}
-		if busy && text != "" {
-			n.emitDelta(p.id, text)
 		}
 	}
 	if len(adopted) > 0 {

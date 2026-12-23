@@ -2822,6 +2822,11 @@ func (n *Node) emitDelta(id, text string) {
 }
 
 func (n *Node) notifyDelta(id, text string) {
+	n.execution().Output().RememberDelta(id, text)
+	n.sendDelta(id, text)
+}
+
+func (n *Node) sendDelta(id, text string) {
 	if n.peer != nil {
 		_ = n.peer.Notify("session.delta", map[string]any{"session_id": id, "text": text})
 	}
