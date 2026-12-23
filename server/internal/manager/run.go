@@ -416,7 +416,7 @@ func runBuiltinBound(ctx context.Context, build update.Build, out io.Writer, hom
 		} else {
 			close(watched)
 		}
-		err = runAssistant(run, build, nil, assistant.MainHooks{
+		err = runAssistantSampled(run, build, home, assistant.MainHooks{
 			Ready:      func(p assistant.Idle) { idle.Store(&p) },
 			HubVersion: watch.setHubVersion,
 			Handover: func(fn func(context.Context, func(context.Context, string) error) (bool, bool, error)) {

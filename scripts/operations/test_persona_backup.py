@@ -94,6 +94,7 @@ class ExcludePatternTests(unittest.TestCase):
         lines = pb.exclude_patterns(home, [kb])
         self.assertIn("/h/.persona/bin", lines)
         self.assertIn("/h/.persona/*.log", lines)
+        self.assertIn("/h/.persona/.heavy-disk-pressure.json*", lines)
         self.assertIn("/h/.persona/managers/*/cache", lines)
         for name in ("bin", "run", "*.sock", "node-attach.*", "node-spool.jsonl*", "owner-lines.json*", "report-outbox",
                      "start-requests", "finished-terminal-tails"):

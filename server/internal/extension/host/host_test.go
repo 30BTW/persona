@@ -178,6 +178,10 @@ func demo() serve.Program {
 					return out, err
 				case "busy": // reports its params as host.busy (busy_test.go)
 					return nil, hub.Notify(extension.EventBusy, params)
+				case "pressure": // asks the host for host.pressure (pressure_test.go)
+					var out json.RawMessage
+					err := hub.Call(ctx, "host.pressure", struct{}{}, &out)
+					return out, err
 				}
 				return nil, &rpc.Error{Code: extension.CodeUnknownMethod, Message: method}
 			}},

@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/bgjobwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extension/hostpressure/pressurewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
@@ -202,6 +203,14 @@ func (h knowledgeUIHost) HostPressure(_ context.Context) (fgWaiting int64, fgUti
 		}
 	}
 	return fgWaiting, fgUtil, saturatedTotal, lockNotAvailTotal, fgActive
+}
+
+// hostPressureForeground is the same reading for the process's host pressure sampler, which grades it for
+// host.pressure and the local snapshot file (extension/hostpressure).
+func (c *Component) hostPressureForeground() pressurewire.Foreground {
+	waiting, util, saturated, lockRefused, active := knowledgeUIHost{c: c}.HostPressure(context.Background())
+	return pressurewire.Foreground{Active: active, DBWaiting: waiting, DBUtilizationPercent: util, DBSaturatedTotal: saturated,
+		DBLockNotAvailableTotal: lockRefused}
 }
 func (c *Component) JobWakes() <-chan string { return c.kb.history.jobWake }
 func (c *Component) JobSnapshots(ctx context.Context) []bgjobwire.JobSnapshot {

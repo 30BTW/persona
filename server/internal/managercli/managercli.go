@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/clitext"
+	"github.com/nwverse/persona/server/internal/extension/hostpressure"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -90,6 +91,11 @@ func Assistant(ctx context.Context, build update.Build, args []string, stdin io.
 			return err
 		}
 	}
+	// One graded reading of how busy this machine's foreground is, for background work that steps aside: the
+	// extensions' host.pressure and the runtime directory's snapshot file (docs/extensions/extensions.md, "Host
+	// pressure: host.pressure"). Only once admitted: a service of its own samples in manager.runAssistantSampled.
+	pressure := hostpressure.Start(ctx, identity.HomeDir(), identity.Getenv(hostpressure.EnvSnapshot), log.Printf)
+	defer pressure.Stop()
 	var stdinClosed <-chan struct{}
 	if stdin != nil && strings.TrimSpace(identity.Getenv("PERSONA_ASSISTANT_TOKEN")) == "" {
 		w := &eofNotifyReader{src: stdin, done: make(chan struct{})}
@@ -98,6 +104,7 @@ func Assistant(ctx context.Context, build update.Build, args []string, stdin io.
 	}
 	err := runAssistantMain(ctx, build, stdin)
 	if errors.Is(err, bus.ErrSuperseded) {
+		pressure.Stop() // a standby must not replace the snapshot the newer connection's sampler writes
 		log.Printf("assistant: superseded by a newer bus connection; standing by until stopped")
 		select {
 		case <-ctx.Done():

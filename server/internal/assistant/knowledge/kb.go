@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/extension/hostpressure"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -456,6 +457,8 @@ func (c *Component) loop(ctx context.Context) {
 	if c.kb.dir == "" {
 		return
 	}
+	// The foreground the process's host pressure sampler grades while the loop runs (extension/hostpressure).
+	defer hostpressure.ProvideForeground(c.hostPressureForeground)()
 	ctx = ai.Background(ctx)   // its model calls give their turn back when queued under a connection's cap (ai/limit.go)
 	go c.host.FinalPasses(ctx) // hub transcription's final passes (meeting_transcribe_final.go)
 	var r Rounds

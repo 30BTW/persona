@@ -180,6 +180,7 @@ CLASSIFICATION: dict[str, object] = {
     "manager_runtime_processes": Skip("managers/*/run/", PROCESS),
     "runtime_pipe": Skip("runtime.pipe", PROCESS),
     "runtime_pipe_staging": Skip("runtime.pipe.tmp-*", PROCESS),
+    "host_pressure_snapshot": Skip(".heavy-disk-pressure.json*", PROCESS),
     "hub_config_staging": Skip("hub.json.tmp-*", PROCESS),
     "container_config_staging": Skip("hub.json.new", PROCESS),
     "portable_backup_staging": Skip(".persona-backup-stage-*/", PROCESS),
