@@ -691,6 +691,7 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 	}
 	s.readiness().StartRefused(ctx, machine, used, err) // Claude Code or the launcher missing: the readiness's claude step
 	if err != nil {
+		s.models().NoteAssistantSignInRefusal(ctx, machine, used, params, err)
 		if d, ok := s.device(ctx, machine); ok {
 			err = apierr.OnMachine(err, d.Name) // claude_missing on a sample user's MacBook (docs/assistant/onboarding.md 4.6)
 		}
