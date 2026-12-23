@@ -13,6 +13,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
@@ -272,7 +274,13 @@ func Told(params any, names func(tokens []string) Names) any {
 
 // Said are, for each of texts, the to-dos of todos (id, title) it tells of: by their id, or by a title it gives away.
 func Said(texts []string, todos iter.Seq2[string, string]) [][]string {
-	out, all := make([][]string, len(texts)), strings.Join(texts, "\n")
+	out, lines := make([][]string, len(texts)), make([]text, len(texts))
+	var joined strings.Builder
+	for i, text := range texts {
+		lines[i] = written(text)
+		joined.WriteString(lines[i].line + "\n")
+	}
+	all := joined.String()
 	for id, title := range todos {
 		title = oneLine(title)
 		start := []rune(title)
@@ -281,7 +289,7 @@ func Said(texts []string, todos iter.Seq2[string, string]) [][]string {
 		}
 		n := Names{texts: []name{{title: title}}, other: "\x00"}
 		for i, text := range texts {
-			if strings.Contains(text, id) || title != "" && n.sentence("", text) != text {
+			if strings.Contains(text, id) || title != "" && n.untitled(lines[i]).s != text {
 				out[i] = append(out[i], id)
 			}
 		}
@@ -358,8 +366,57 @@ func titled(row *object, field, next string) bool {
 	return !own || field == "id" || next != "title"
 }
 
-// oneLine is a title as a sentence takes it.
-func oneLine(title string) string { return strings.Join(strings.Fields(title), " ") }
+// oneLine is a title as a sentence takes it: whatever white space it is typed with, and whichever way its letters are encoded.
+func oneLine(title string) string { return written(strings.TrimSpace(title)).line }
+
+// text is what titles are looked for in: s as it is, line as oneLine writes a title, and where in s each byte of line is; at is nil
+// when they are the same.
+type text struct {
+	s, line string
+	at      []int
+}
+
+// written is s with its line.
+func written(s string) text {
+	normal, blank := norm.NFC.IsNormalString(s), func(r rune) bool { return r != ' ' && unicode.IsSpace(r) }
+	if normal && !strings.Contains(s, "  ") && !strings.ContainsFunc(s, blank) {
+		return text{s: s, line: s}
+	}
+	line, at := make([]byte, 0, len(s)), make([]int, 0, len(s)+1)
+	for i, size := 0, 0; i < len(s); i += size {
+		r, width := utf8.DecodeRuneInString(s[i:])
+		size = width
+		switch {
+		case unicode.IsSpace(r):
+			if len(line) == 0 || line[len(line)-1] != ' ' {
+				line, at = append(line, ' '), append(at, i)
+			}
+		case normal:
+			for k := range width {
+				line, at = append(line, s[i+k]), append(at, i+k)
+			}
+		default: // a letter with its marks, which may be fewer bytes in one
+			size = norm.NFC.NextBoundaryInString(s[i:], true)
+			for _, b := range []byte(norm.NFC.String(s[i : i+size])) {
+				line, at = append(line, b), append(at, i)
+			}
+		}
+	}
+	return text{s: s, line: string(line), at: append(at, len(s))}
+}
+
+// inside reports whether the byte at i of line is within what is one letter in s.
+func (t text) inside(i int) bool {
+	return t.at != nil && i > 0 && t.at[i] == t.at[i-1]
+}
+
+// part is what s has where line has the bytes from start to end.
+func (t text) part(start, end int) string {
+	if t.at == nil {
+		return t.s[start:end]
+	}
+	return t.s[t.at[start]:t.at[end]]
+}
 
 // hides reports whether v, what field of the value of in holds, is the id of a to-do that is not named there.
 func (n Names) hides(in, field string, v any) bool {
@@ -542,38 +599,43 @@ func (n Names) sentence(key, s string) string {
 		if word && strings.Contains(s, "://") {
 			return "" // a link to it
 		}
-		out = n.replace(out, id)
+		out = n.replace(text{s: out, line: out}, id).s
 	}
-	if word && codes[key] {
+	if word && codes[key] || norm.NFC.IsNormalString(out) && !slices.ContainsFunc(n.texts, func(name name) bool { return strings.Contains(out, begins(name.title)) }) {
 		return out
 	}
-	for _, name := range n.texts {
-		out = n.uncut(n.replace(out, name.title), name.title)
-	}
-	return out
+	return n.untitled(written(out)).s
 }
 
-// replace is s with other for each word that is name: a name that ends in a letter is not looked for inside a longer
+// untitled is t with other for the titles of each to-do n does not name.
+func (n Names) untitled(t text) text {
+	for _, name := range n.texts {
+		t = n.uncut(n.replace(t, name.title), name.title)
+	}
+	return t
+}
+
+// replace is t with other for each word that is name: a name that ends in a letter is not looked for inside a longer
 // word. Scripts that write without spaces have no such words.
-func (n Names) replace(s, name string) string {
-	if name == "" || !strings.Contains(s, name) {
-		return s
+func (n Names) replace(t text, name string) text {
+	if name == "" || !strings.Contains(t.line, name) {
+		return t
 	}
 	var out strings.Builder
 	for at := 0; ; {
-		i := strings.Index(s[at:], name)
+		i := strings.Index(t.line[at:], name)
 		if i < 0 {
-			out.WriteString(s[at:])
-			return out.String()
+			out.WriteString(t.part(at, len(t.line)))
+			return written(out.String())
 		}
 		start, end := at+i, at+i+len(name)
-		before, _ := utf8.DecodeLastRuneInString(s[:start])
+		before, _ := utf8.DecodeLastRuneInString(t.line[:start])
 		first, _ := utf8.DecodeRuneInString(name)
 		last, _ := utf8.DecodeLastRuneInString(name)
-		after, _ := utf8.DecodeRuneInString(s[end:])
-		out.WriteString(s[at:start])
-		if spaced(before) && spaced(first) || spaced(last) && spaced(after) {
-			out.WriteString(name)
+		after, _ := utf8.DecodeRuneInString(t.line[end:])
+		out.WriteString(t.part(at, start))
+		if spaced(before) && spaced(first) || spaced(last) && spaced(after) || t.inside(start) || t.inside(end) {
+			out.WriteString(t.part(start, end))
 		} else {
 			out.WriteString(n.other)
 		}
@@ -609,28 +671,52 @@ func least(title string) int {
 	return leastDense
 }
 
-// uncut is s with other for title where s cuts it short: before an ellipsis, or at the end of a long text.
-func (n Names) uncut(s, title string) string {
+// begins is what a text with title in it, or with title cut short, has whatever white space it is written with.
+func begins(title string) string {
+	word, _, _ := strings.Cut(title, " ")
+	start := []rune(word)
+	return string(start[:min(len(start), least(title))])
+}
+
+// begun reports whether said is what a cut leaves of letter: the letter itself, unless the cut is only inside it (short), or its
+// beginning, as a letter may be written with its marks apart.
+func begun(letter, said rune, short bool) bool {
+	if letter == said {
+		return !short
+	}
+	whole, part := []rune(norm.NFD.String(string(letter))), []rune(norm.NFD.String(string(said)))
+	return whole[0] == part[0] && !slices.ContainsFunc(part, func(mark rune) bool { return !slices.Contains(whole, mark) }) // in any order
+}
+
+// uncut is t with other for title where t cuts it short: before an ellipsis, or at the end of a long text.
+func (n Names) uncut(t text, title string) text {
 	full, least := []rune(title), least(title)
-	if len(full) <= least || !strings.Contains(s, string(full[:least])) {
-		return s
+	if len(full) <= least || !strings.Contains(t.line, string(full[:least])) {
+		return t
 	}
 	cut := func(part string) string {
-		said := []rune(part)
-		for k := min(len(full)-1, len(said)); k >= least; k-- {
-			at := len(said) - k
-			if string(said[at:]) == string(full[:k]) && (at == 0 || !spaced(said[at-1]) || !spaced(full[0])) {
-				return string(said[:at]) + n.other
+		t := written(part)
+		said, starts := []rune(t.line), []int(nil)
+		for i := range t.line {
+			starts = append(starts, i)
+		}
+		for k := min(len(full), len(said)); k >= least; k-- {
+			at, last := len(said)-k, len(said)-1
+			if string(said[at:last]) == string(full[:k-1]) && begun(full[k-1], said[last], k == len(full)) && !t.inside(starts[at]) && (at == 0 || !spaced(said[at-1]) || !spaced(full[0])) {
+				return t.part(0, starts[at]) + n.other
 			}
 		}
 		return part
 	}
-	parts := strings.Split(s, ellipsis)
+	parts := strings.Split(t.s, ellipsis)
 	for i := range parts[:len(parts)-1] {
 		parts[i] = cut(parts[i])
 	}
-	if last := len(parts) - 1; utf8.RuneCountInString(s) >= leastLong {
+	if last := len(parts) - 1; utf8.RuneCountInString(t.s) >= leastLong {
 		parts[last] = cut(parts[last])
 	}
-	return strings.Join(parts, ellipsis)
+	if told := strings.Join(parts, ellipsis); told != t.s {
+		return written(told)
+	}
+	return t
 }

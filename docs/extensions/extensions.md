@@ -2226,7 +2226,7 @@ extensions configured in `manager.json`, and `trust: owner` extensions included 
   whatever its fields are called (`routes.Unnamed`, `taskview.Names`): a field that holds the id of any other to-do is
   left out, or empty where the field is always there (a prerequisite's `todo_id`, a wait's `target`), and its title
   gives way to the words for a to-do that is not named ("Related to-do"), in a field and inside a sentence, the title
-  it had before and one a line cuts short included. An entry of a list that is about such a to-do is left out, unless
+  it had before, one a line cuts short and one written with other white space or in another Unicode form included. An entry of a list that is about such a to-do is left out, unless
   the list counts what a row waits for (`prerequisites`, `prerequisite_blockers`, `active_blockers`, a queue's
   `blockers`, a plan's `overlaps`): there it stays, with an empty id, so an empty `prerequisite_blockers` still means
   that the gate was passed. A row's own `title` and `notes` are the owner's words and are not reworded. A refusal

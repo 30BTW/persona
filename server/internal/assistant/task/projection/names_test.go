@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -199,6 +200,63 @@ func TestSaidFindsTheTodosALineTellsOf(t *testing.T) {
 	got := Said([]string{"• Renew the pass… — which form", "Planning is done", "先等体检结果", "", "feed_1_" + shownID + "\nThe name it had"}, maps.All(todos))
 	if want := [][]string{{otherID}, nil, {goneID}, nil, {shownID}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("said %v, want %v", got, want)
+	}
+}
+
+// A title is one however it is written: with other white space, or with its letters encoded another way. What is beside it stays as it is.
+func TestATitleIsFoundHoweverItIsWritten(t *testing.T) {
+	const pass, visit, cafe, cafeInTwo = "Renew the passport", "季度 体检", "Café Zoë visit", "Cafe\u0301 Zoe\u0308 visit"
+	for _, tc := range []struct{ title, note, want string }{
+		{"Renew  the passport", "After  Renew  the passport,\nthen  rest", "After  Related to-do,\nthen  rest"},
+		{"Renew\nthe\tpassport", "After " + pass + " is done", "After Related to-do is done"},
+		{pass, "After Renew\u00a0the\npassport is done", "After Related to-do is done"},
+		{"季度\u3000体检", "等季度\u3000体检回传", "等Related to-do回传"},
+		{visit, "等季度\u3000 体检回传", "等Related to-do回传"},
+		{cafe, "After " + cafeInTwo + " is done", "After Related to-do is done"},
+		{cafeInTwo, "e\u0301 and " + cafe + " and e\u0301", "e\u0301 and Related to-do and e\u0301"},
+		{pass, "Renew \u3000the pass… — e\u0301", "Related to-do… — e\u0301"},
+		{pass, strings.Repeat("e\u0301 ", 60) + "Renew  the pass", strings.Repeat("e\u0301 ", 60) + "Related to-do"},
+		{pass, "Renew the\npassports and  Renew  the passport and Renew\tthe passport", "Renew the\npassports and  Related to-do and Related to-do"},
+		{"Renew the cafe\u0301 card", "After Renew the cafe…", "After Related to-do…"}, // cut between the letter and its mark
+		{"Renew the cafe\u0301", "After Renew the cafe…", "After Related to-do…"},
+		{"\u110b\u1167\u1100\u116f\u11ab \u1100\u1162\u11bc\u1109\u1175\u11ab \u1109\u1165\u1105\u1172 \u110c\u116e\u11ab\u1107\u1175", // 여권 갱신 서류 준비, its syllables in parts
+			"여권 갱신  서류 준비 전에", "Related to-do 전에"},
+		{"여권 갱신 서류 준비", "여권 갱신 서류 \u110c\u116e…", "Related to-do…"}, // cut inside the syllable 준
+		{"Fix a" + strings.Repeat("\u0300", 31) + " now", "Fix a" + strings.Repeat("\u0300", 31) + "  now", "Related to-do"},
+		{pass, "Renew the\npassports", "Renew the\npassports"},
+		{"\u0110i kh\u00e1m b\u00ea\u0323nh cho m\u1eb9", "After \u0110i kh\u00e1m b\u00ea…", "After Related to-do…"}, // cut between ê and the dot under it
+		{"\u0301b to", "Cafe\u0301, x\u0301b to", "Cafe\u0301, x\u0301b to"},
+		{"\u0301b to the sea side", "Cafe\u0301, x\u0301b to the sea…", "Cafe\u0301, x\u0301b to the sea…"},
+		{"Call Max", "Cafe\u0301: Call Max\u0301 today", "Cafe\u0301: Call Max\u0301 today"},
+		{cafe, "Cafe\u0301  Zoe visit", "Cafe\u0301  Zoe visit"},
+	} {
+		n := NamesWithout(map[string]string{otherID: tc.title}, nil, nil, nil, "Related to-do")
+		raw, _ := json.Marshal(map[string]string{"part_of": otherID, "note": tc.note})
+		var got struct{ Note string }
+		if out, err := n.Answer(raw); err != nil || json.Unmarshal(out, &got) != nil || got.Note != tc.want {
+			t.Errorf("%q in %q:\n got %q (%v)\nwant %q", tc.title, tc.note, got.Note, err, tc.want)
+		}
+		want := []string{otherID}
+		if tc.note == tc.want {
+			want = nil
+		}
+		if got := Said([]string{tc.note}, maps.All(map[string]string{otherID: tc.title})); !slices.Equal(got[0], want) {
+			t.Errorf("%q in %q: said %v, want %v", tc.title, tc.note, got[0], want)
+		}
+	}
+}
+
+// Of two titles in one text the longer goes first, and what is left is read again.
+func TestTitlesInOneTextAreFoundHoweverTheyAreWritten(t *testing.T) {
+	const third = "todo_00000000000000dd"
+	n := NamesWithout(map[string]string{otherID: "Plan  a trip", third: "Plan a trip to the sea"}, nil, nil, nil, "Related  to-do")
+	raw, _ := json.Marshal(map[string]any{"part_of": otherID, "after": third, "note": "Plan a  trip\nto the sea,  then Plan\ta trip,  then rest"})
+	var got struct{ Note string }
+	if out, err := n.Answer(raw); err != nil || json.Unmarshal(out, &got) != nil || got.Note != "Related  to-do,  then Related  to-do,  then rest" {
+		t.Errorf("got %q (%v)", got.Note, err)
+	}
+	if got := Said([]string{"\xff\xff\xff\xff\xff Renew  th…", "\xffRenew the pass…"}, maps.All(map[string]string{otherID: "Renew the passport"})); !reflect.DeepEqual(got, [][]string{{otherID}, {otherID}}) {
+		t.Errorf("in texts that are no UTF-8: said %v", got)
 	}
 }
 
