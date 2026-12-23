@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
 	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
@@ -149,6 +150,14 @@ type BusHub struct {
 	speakerTurnsImport bool
 	stageB             *dbpools.StageBGate
 	handover           atomic.Pointer[dbpools.HandoverController]
+}
+
+var _ urgentcall.CallRinger = (*BusHub)(nil) // Ringer's type assertion fails silently (nothing rings): checked here
+
+// CallRing is call.ring: the hub rings the owner's phones once.
+func (b *BusHub) CallRing(ctx context.Context, c assistantwire.CallRing) (assistantwire.CallRingResult, error) {
+	res, err := buswire.Call(ctx, b.client, assistantwire.CallRingMethod, assistantwire.CallRingRequest{Call: c})
+	return res, busError(err)
 }
 
 type busEvent struct {

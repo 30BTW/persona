@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
+	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -36,6 +37,27 @@ import (
 )
 
 // ---- the session lists ----
+
+// conversationAttentionScan bounds the pages of the main conversation's tail read by the silent-round scan; the
+// owner-result history check reads the same bound.
+const conversationAttentionScan = convattention.ScanPages
+
+// conversationAttention gets the main conversation's unread cache on first use, including for a zero-value Service
+// built by a test.
+func (s *Service) conversationAttention() *convattention.Component {
+	if c := s.convAttention.Load(); c != nil {
+		return c
+	}
+	s.convAttention.CompareAndSwap(nil, assembly.NewConvAttention(s, s, assembly.ConvAttentionPorts{
+		NodeLayer:       s.nodeLayer,
+		PublishSessions: s.publishSessions,
+		SettingsMainRoute: func(ctx context.Context) (session, machine string) {
+			cfg := s.settings(ctx)
+			return cfg.Main, cfg.mainRouteMachine()
+		},
+	}))
+	return s.convAttention.Load()
+}
 
 // setSessions takes a node's session list: the turns it shows starting and ending (the finished push, the assistant's own business), then the list the apps get.
 func (s *Service) setSessions(machine string, list []proto.Session) {
