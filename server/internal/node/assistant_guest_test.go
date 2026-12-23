@@ -996,30 +996,22 @@ func TestVisitorUnisolatedStartPathsMarkNewSession(t *testing.T) {
 			t.Fatalf("session %q missing visitor mark: ok=%v st=%+v", id, ok, st)
 		}
 	}
-	firstID := func(t *testing.T, res map[string]any, err error) string {
-		if err != nil {
-			return ""
-		}
-		return decodeSessions(t, []any{res["session"]})[0].SessionID
-	}
-	t.Run("codex_terminal_blank", func(t *testing.T) {
+	t.Run("codex_terminal_requires_binding_and_prompt", func(t *testing.T) {
 		n, _, _, _ := codexWaitHerdr(t)
-		res, err := request(t, n, "session.start", map[string]any{"cwd": "~/proj", "launcher": "codex", "visitor": true})
-		checkMarked(t, n, firstID(t, res, err), err)
+		for _, p := range []map[string]any{{"session_id": newUUID()}, {"prompt": "visitor work"}} {
+			p["cwd"], p["launcher"], p["visitor"] = "~/proj", "codex", true
+			if _, err := request(t, n, "session.start", p); refusalCode(err) != "visitor_session_mismatch" {
+				t.Fatalf("unbound visitor start: %v", err)
+			}
+		}
 	})
 	t.Run("codex_terminal_prompt", func(t *testing.T) {
-		n, f := stalledCodexNode(t)
-		withCodexWaits(t)
-		codexStartWait = 5 * time.Second
-		home, cwd := filepath.Dir(n.dir), filepath.Join(filepath.Dir(n.dir), "proj")
-		f.after(func(c herdrCall) {
-			if c.Method == "pane.send_input" && strings.Contains(str(c.Params["text"]), "codex-start") {
-				writeWaitRollout(t, home, cwd, startThread, time.Now(), "visitor work")
-				f.setScreen("w1:p2", cxReady)
-			}
-		})
-		res, err := request(t, n, "session.start", map[string]any{"cwd": cwd, "launcher": "codex", "prompt": "visitor work", "visitor": true})
-		checkMarked(t, n, firstID(t, res, err), err)
+		n, _, _, _ := codexStartHerdr(t, 200*time.Millisecond)
+		res, err := request(t, n, "session.start", map[string]any{"cwd": "~/proj", "launcher": "codex", "session_id": newUUID(), "prompt": "visitor work", "visitor": true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkMarked(t, n, decodeSessions(t, []any{res["session"]})[0].SessionID, nil)
 	})
 	t.Run("codex_app", func(t *testing.T) {
 		n, _, _, _ := codexAppNode(t)

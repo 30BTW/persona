@@ -88,6 +88,17 @@ func TestDevicesVisitorIsolationCapabilityGate(t *testing.T) {
 	m.mu.Lock()
 	m.info = with
 	m.mu.Unlock()
+	codex := json.RawMessage(`{"launcher":"codex","visitor":true}`)
+	var outdated *rpc.Error
+	if err := m.callOnce(t.Context(), "assistant.send", codex, nil, nil); !errors.As(err, &outdated) || outdated.Code != proto.CodeNodeOutdated {
+		t.Fatalf("visitor isolation alone allowed Codex: %v", err)
+	}
+	m.mu.Lock()
+	m.info.Capabilities = append(m.info.Capabilities, nodeproto.VisitorCodex)
+	m.mu.Unlock()
+	if err := m.callOnce(t.Context(), "assistant.send", codex, nil, nil); err != nil {
+		t.Fatal(err)
+	}
 	for _, method := range []string{"assistant.send", "session.start", "session.send"} {
 		if err := m.callOnce(context.Background(), method, map[string]any{"session_id": "s1", "visitor": true}, nil, nil); err != nil {
 			t.Fatalf("capable node %s(visitor=true) failed: %v", method, err)
@@ -95,7 +106,7 @@ func TestDevicesVisitorIsolationCapabilityGate(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(gotMethods) != 4 || gotVisitor[0] || !gotVisitor[1] || !gotVisitor[2] || !gotVisitor[3] {
+	if len(gotMethods) != 5 || !gotVisitor[4] || gotVisitor[0] || !gotVisitor[1] || !gotVisitor[2] || !gotVisitor[3] {
 		t.Fatalf("unexpected peer call sequence: methods=%v visitor=%v", gotMethods, gotVisitor)
 	}
 }

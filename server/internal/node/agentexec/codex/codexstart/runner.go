@@ -107,9 +107,30 @@ type startFile struct {
 	Argv                []string         `json:"argv"`
 	Prompt              string           `json:"prompt"`
 	Agent               string           `json:"agent,omitempty"`
+	Visitor             bool             `json:"visitor,omitempty"`
 	IsolateHooks        bool             `json:"isolate_hooks,omitempty"`
 	Dir                 string           `json:"dir,omitempty"`
 	ReadonlyReportToken string           `json:"readonly_report_token,omitempty"`
+}
+
+func visitorServerArgs(data []byte) ([]string, error) {
+	var servers []struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(data, &servers) != nil || servers == nil {
+		return nil, errors.New("cannot determine Codex visitor tools")
+	}
+	var args []string
+	for _, s := range servers {
+		if s.Name == "persona" {
+			continue
+		}
+		if s.Name == "" || strings.ContainsAny(s.Name, ".=") {
+			return nil, errors.New("cannot restrict Codex MCP server")
+		}
+		args = append(args, "-c", "mcp_servers."+s.Name+".enabled=false")
+	}
+	return args, nil
 }
 
 // StartWaitEnv is the env var bounding a fresh terminal start's wait.
@@ -340,6 +361,23 @@ func RunStartFile(f StartFile, codex bool, p RunnerPorts) error {
 		return fmt.Errorf("%s %v", StartErrorPrefix, err)
 	}
 	argv := slices.Clone(words)
+	if f.Visitor && codex {
+		// Resolve in this process, with the actual terminal environment and cwd.
+		// No prompt or credential is passed as an argument to the inventory call.
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, path, "mcp", "list", "--json")
+		cmd.Env = env
+		data, err := cmd.Output()
+		if err != nil {
+			return errors.New("cannot determine Codex visitor tools")
+		}
+		restrictions, err := visitorServerArgs(data)
+		if err != nil {
+			return err
+		}
+		argv = slices.Insert(argv, 1, restrictions...)
+	}
 	if codex {
 		argv = terminalArgs(argv)
 	}

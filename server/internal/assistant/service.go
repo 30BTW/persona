@@ -993,7 +993,13 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	if p := larkxComponent(s).StartRequest(params, agentnaming.StartsSession(method) || method == DeviceAssistantSend); agentnaming.StartsSession(method) || method == DeviceAssistantSend && p["session_id"] == nil || method == "assistant.aside" {
 		todo, _ := s.todoNow(cmp.Or(p["todo_creation_id"], p["creation_id"], ctx.Value(placementTaskKey{}), any("")).(string)) // the to-do it is for
 		from, _ := ctx.Value(startFromKey{}).(string)                                                                          // else what started it
-		root, known, err := larkxComponent(s).KeepStart(ctx, cmp.Or(requestrole.Visitor(ctx), s.visitor(ctx, "", cmp.Or(todo.Origin, from))), cmp.Or(todo.Origin, from), device, method, p, s.startRuns, s.knownBefore)
+		root, known, err := larkxComponent(s).KeepStart(ctx, cmp.Or(requestrole.Visitor(ctx), s.visitor(ctx, "", cmp.Or(todo.Origin, from))), cmp.Or(todo.Origin, from), device, method, p, s.startRuns, func(ctx context.Context, machine string) (func(string) (bool, error), error) {
+			given, _ := p["new_session_id"].(string)
+			if p["launcher"] != "codex" {
+				given = ""
+			}
+			return s.knownBefore(ctx, machine, given)
+		})
 		if kept, before = root, known; err != nil {
 			return beforeNodeWrite(method, rpc.NotSent(err)) // (outward_reader.go)
 		} else if root != "" {

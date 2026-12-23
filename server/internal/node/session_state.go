@@ -651,6 +651,21 @@ func (s *stateFile) update(id string, change func(v *sessionState) bool) bool {
 	return s.change(id, nil, change)
 }
 
+// claimVisitorThread installs the sticky mark before publishing a fresh
+// Codex thread. Never rewrite a record that appeared during startup.
+func (s *stateFile) claimVisitorThread(id, cwd, launcher string) bool {
+	if s == nil || id == "" {
+		return false
+	}
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	if _, exists := s.get(id); exists {
+		return false
+	}
+	initial := sessionState{Visitor: true, Cwd: cwd, Launcher: launcher}
+	return s.updateRecordPersistLocked(id, &initial, func(*sessionState) bool { return true })
+}
+
 func (s *stateFile) updateOrCreate(id string, initial sessionState, change func(v *sessionState) bool) {
 	s.change(id, &initial, change)
 }

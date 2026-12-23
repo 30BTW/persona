@@ -55,6 +55,22 @@ func KeyOfStart(params any) StartIdempotencyKey {
 	return ""
 }
 
+// VisitorCodexRequest identifies the built-in launcher at the final connection check,
+// including after a reconnect to a different node version.
+func VisitorCodexRequest(params any) bool {
+	if !ParamsHasVisitor(params) {
+		return false
+	}
+	if m, ok := params.(map[string]any); ok {
+		return m["launcher"] == "codex"
+	}
+	raw, _ := json.Marshal(params)
+	var p struct {
+		Launcher string `json:"launcher"`
+	}
+	return json.Unmarshal(raw, &p) == nil && p.Launcher == "codex"
+}
+
 // ParamsHasVisitor reports whether a node RPC params payload carries the manager-vouched visitor mark.
 func ParamsHasVisitor(params any) bool {
 	if params == nil {

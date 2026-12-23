@@ -125,8 +125,12 @@ func made[K comparable, V any](m *map[K]V) map[K]V {
 }
 
 // give notes id as given to a start now; gave says whether it was, within givenFor.
-func (b *visitorStarts) give(h Host, id string) {
-	b.owners(h, func(now time.Time) bool { return b.noteGiven(now, id) })
+func (b *visitorStarts) give(h Host, id string) (reserved bool) {
+	b.owners(h, func(now time.Time) bool {
+		reserved = now.Sub(b.Given[id]) <= givenFor || now.Sub(b.Stopped[id]) <= givenFor
+		return b.noteGiven(now, id)
+	})
+	return reserved
 }
 
 func (b *ownerBook) noteGiven(now time.Time, id string) bool {
@@ -212,11 +216,18 @@ func (b *ownerBook) hubStart(now time.Time, machine string, ref assistantwire.St
 	return map[bool]int{true: key}[n == 1 && (ref != "" || id == "" || !given || now.Sub(at) > givenFor)]
 }
 
+// Only fresh conversations and terminal Agents bind a Codex thread.
+// In particular, opening an aside does not use the visitor handshake.
+func codexStartMethod(method string) bool {
+	return method == assistantwire.DeviceAssistantSend || method == assistantwire.DeviceSessionStart || method == "session.start.work"
+}
+
 // KeepStart readies p, the request of method starting a session on machine (session.start; assistant.send of a new
 // conversation), when root's tree makes it ("" none): it names the id the hub gives the session (session_id,
 // new_session_id), kept as root's before the computer is asked, and answers the root it is kept under ("" none: no
 // visitor's start). Claude Code takes that id. Pi starts empty and takes its first input
-// only after the id it returns is kept too. Other launchers that may choose an id are refused.
+// only after the id it returns is kept too. Built-in Codex on a capable node uses the
+// assigned id for tools until KeepAnswer can also verify and keep the native thread.
 // A resume makes no session, and a guest's start is held by the guest's own record.
 //
 // While whose tree it is cannot be told (root Unsure: the books cannot be read), a start that comes from somewhere
@@ -233,8 +244,9 @@ func (s *Service) KeepStart(ctx context.Context, root, from, machine, method str
 	runs func(ctx context.Context, machine, launcher string) (agent, engine string, ownID bool),
 	before func(ctx context.Context, machine string) (func(id string) (bool, error), error)) (string, func(string) (bool, error), error) {
 	key := map[bool]string{true: "new_session_id", false: "session_id"}[method == assistantwire.DeviceAssistantSend]
+	reserved := false
 	if id, _ := p[key].(string); id != "" && (root == "" || !piLauncher(p)) {
-		s.starts.give(s.host, id)
+		reserved = s.starts.give(s.host, id)
 	}
 	if resume, _ := p["resume_session_id"].(string); resume != "" || p["guest"] != nil {
 		return "", nil, nil
@@ -252,17 +264,20 @@ func (s *Service) KeepStart(ctx context.Context, root, from, machine, method str
 		launcher, ownID = cmp.Or(host, engine), true
 	}
 	kind = cmp.Or(kind, agent, launcher, "claude")
+	codex := kind == "codex" && agent == "codex" && launcher == "codex" && !ownID &&
+		codexStartMethod(method)
+	needsBinding := kind != "claude" || ownID || agent == "codex" || launcher == "codex"
 	if piLauncher(p) || kind == "pi" || agent == "pi" {
 		if root == Unsure || kind != "pi" || agent != "pi" || !ownID || !piStartRoute(method, launcher) {
 			return "", nil, refused("this Pi route cannot prepare a visitor session safely; nothing was started")
 		}
-	} else if kind != "claude" || ownID {
+	} else if needsBinding && (!codex || root == Unsure) {
 		if root == Unsure {
 			return "", nil, refused("whose conversation this start is for cannot be told yet (what says so cannot be read), and %s "+
 				"picks its own session id, so it could not be kept before it starts; nothing was started, try again shortly", cmp.Or(launcher, kind))
 		}
 		return "", nil, refused("a visitor's conversations and Agents need a launcher that takes the hub's session id or prepares "+
-			"a fresh Pi session before its first input; %s picks its own, so nothing was started", cmp.Or(launcher, kind))
+			"a safely bound session before its first input; %s picks its own, so nothing was started", cmp.Or(launcher, kind))
 	}
 	known, err := before(ctx, machine)
 	if err != nil {
@@ -272,6 +287,22 @@ func (s *Service) KeepStart(ctx context.Context, root, from, machine, method str
 	id, _ := p[key].(string)
 	if id == "" {
 		id = s.nextSessionID()
+	}
+	if codex {
+		// A thread allocated later cannot be distinguished from an existing session if even
+		// one of the sources consulted at answer time is unavailable now.
+		if known == nil {
+			return "", nil, ErrOwnershipUnavailable
+		}
+		seen, missing := known(id)
+		kept, unread := s.VisitorKept(ctx, id)
+		_, owners := s.starts.gave(s.host, id)
+		if missing != nil || unread != nil || owners != nil {
+			return "", nil, ErrOwnershipUnavailable
+		}
+		if reserved || kept != "" && kept != root || seen {
+			return "", nil, refused("the assigned session is already known")
+		}
 	}
 	if agent == "pi" {
 		if known == nil {
@@ -356,6 +387,10 @@ func (s *Service) KeepAnswer(ctx context.Context, root, machine, method string, 
 	}
 	decodeErr := json.Unmarshal(res, &a)
 	id := cmp.Or(a.Session.ID, a.ID)
+	if p["launcher"] == "codex" && (decodeErr != nil || a.Existed || strings.TrimSpace(id) == "" || id != strings.TrimSpace(id) ||
+		a.ID != "" && a.Session.ID != "" && a.ID != a.Session.ID) {
+		return nil, refused("Codex did not answer with a unique fresh thread id")
+	}
 	if pi && (decodeErr != nil || a.Existed || given == "" || id == given || strings.TrimSpace(id) == "" || strings.TrimSpace(id) != id ||
 		method != assistantwire.DeviceAssistantSend && a.ID != "" || method == assistantwire.DeviceAssistantSend && a.Session.ID != "") {
 		return nil, refused("Pi did not return a fresh session")
@@ -807,6 +842,9 @@ func (s *Service) keepStart(ctx context.Context, root, session string) error {
 	defer b.mu.Unlock()
 	if err := b.load(ctx, s.host); err != nil || b.book[session] == root {
 		return err
+	}
+	if b.book[session] != "" {
+		return errors.New("session already belongs to a visitor")
 	}
 	return b.keep(ctx, s.host, root, session)
 }

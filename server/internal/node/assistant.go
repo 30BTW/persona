@@ -1348,7 +1348,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	if guest != nil && agent != "claude" {
 		return "", errGuestAgent
 	}
-	if visitor && agent != "claude" {
+	if visitor && agent != "claude" && agent != "codex" {
 		n.logVisitorWithoutIsolation(cmp.Or(id, newIDFrom(ctx)), cmp.Or(agent, launcher))
 	}
 	if resume && agent == "codex" {
@@ -1424,7 +1424,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		preStateWritten = true
 	} else if id == "" && (visitor || router) {
 		// Visitor and router sessions never adopt a warm spare.
-		id = cmp.Or(newIDFrom(ctx), newUUID())
+		if !visitor || agent != "codex" { // a visitor Codex thread has no native id yet
+			id = cmp.Or(newIDFrom(ctx), newUUID())
+		}
 	} else if id == "" && newIDFrom(ctx) != "" && agent == "claude" {
 		id = newIDFrom(ctx) // never the spare either: it has an id of its own
 	} else if id == "" {

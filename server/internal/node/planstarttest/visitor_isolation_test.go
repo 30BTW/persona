@@ -1790,6 +1790,8 @@ func runFakeCodexSpaceServer(record string) int {
 		switch m.Method {
 		case "initialize":
 			result = map[string]any{"codexHome": os.Getenv("CODEX_HOME")}
+		case "config/read":
+			result = map[string]any{"config": map[string]any{"mcp_servers": map[string]any{}}}
 		case "thread/resume", "thread/start":
 			if m.Params.ThreadID != "" {
 				thread = m.Params.ThreadID
@@ -1803,7 +1805,7 @@ func runFakeCodexSpaceServer(record string) int {
 					[]byte(`{"timestamp":"2026-12-22T00:00:00Z","type":"session_meta","payload":{"id":"`+thread+`","cwd":"/tmp","originator":"codex_cli_rs"}}`+"\n"), 0o600)
 				threadObj["path"] = rolloutPath
 			}
-			result = map[string]any{"thread": threadObj}
+			result = map[string]any{"thread": threadObj, "approvalPolicy": "never", "sandbox": map[string]any{"type": "readOnly"}}
 		case "thread/read":
 			result = map[string]any{"thread": map[string]any{"id": thread, "status": map[string]any{"type": "idle"}, "turns": []any{}}}
 		case "thread/backgroundTerminals/list":
@@ -2010,6 +2012,7 @@ func TestVisitorCodexSpaceToolsExemption(t *testing.T) {
 			p := map[string]any{"cwd": spaceDir, "launcher": "codex", "text": "one", "origin": "channel", "origin_known": true}
 			if visitor {
 				p["visitor"] = true
+				p["new_session_id"] = "00000000-0000-4000-8000-000000000022"
 			}
 			_, err = h.call("assistant.send", p)
 			b, _ := os.ReadFile(record)

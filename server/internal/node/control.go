@@ -129,7 +129,10 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 			return nil, nodekit.ErrVisitorSecret
 		}
 		execution.PlanThen = ""
-		if kind == "claude" {
+		if kind == "codex" {
+			mode, execution.Visitor = proto.ModePlan, true
+			ctx = withNewID(ctx, newID)
+		} else if kind == "claude" {
 			mode = proto.ModeDefault
 		}
 	}

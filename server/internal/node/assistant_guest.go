@@ -711,6 +711,11 @@ func (n *Node) sessionFlag(id string, fromState func(sessionState) bool, fromPro
 	if p := n.processes.Session(id); p != nil && fromProc(p) {
 		return true
 	}
+	for _, p := range n.processes.Keys() {
+		if p.cx != nil && p.cx.visitorID == id {
+			return true
+		}
+	}
 	p := n.processes.Provisional(id)
 	return p != nil && fromProc(p)
 }

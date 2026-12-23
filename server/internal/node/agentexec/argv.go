@@ -2,6 +2,7 @@ package agentexec
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -40,6 +41,14 @@ func CodexModelRunArgs(p proto.ModelRunParams) []string {
 		"exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check",
 		"-s", "read-only", "--color", "never", "--json",
 	}
+	args = withoutCodexTools(args)
+	if p.Model != "" {
+		args = append(args, "-m", p.Model)
+	}
+	return append(args, "-") // Read the prompt from stdin.
+}
+
+func withoutCodexTools(args []string) []string {
 	for _, feature := range []string{
 		"shell_tool", "unified_exec", "apps", "plugins", "hooks", "multi_agent_v2", "multi_agent",
 		"sleep_tool", "view_image", "goals", "code_mode_host", "browser_use", "computer_use", "image_generation", "memories",
@@ -47,10 +56,18 @@ func CodexModelRunArgs(p proto.ModelRunParams) []string {
 	} {
 		args = append(args, "--disable", feature)
 	}
-	if p.Model != "" {
-		args = append(args, "-m", p.Model)
+	return args
+}
+
+// VisitorCodexArgs pins the manager-scoped Persona MCP server. Each transport
+// also disables other servers discovered in the effective Codex configuration.
+func VisitorCodexArgs(bin, home, id string, assistant bool) []string {
+	flag := "0"
+	if assistant {
+		flag = "1"
 	}
-	return append(args, "-") // Read the prompt from stdin.
+	servers := fmt.Sprintf(`mcp_servers={persona={command=%q,args=["mcp"],env={PERSONA_HOME=%q,PERSONA_SESSION_ID=%q,PERSONA_ASSISTANT=%q}}}`, bin, home, id, flag)
+	return withoutCodexTools([]string{"-c", servers, "-c", "project_doc_max_bytes=0", "-c", "web_search=\"disabled\""})
 }
 
 // AgyModelRunArgs is the isolated Antigravity one-turn invocation: stream JSON

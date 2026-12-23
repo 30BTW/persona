@@ -1,6 +1,7 @@
 package larkxdm
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -39,6 +40,7 @@ type record struct {
 	SenderID      string `json:"sender_id"`
 	MachineID     string `json:"machine_id"`
 	SessionID     string `json:"session_id"`
+	ToolSession   string `json:"tool_session,omitempty"` // the original process can still ask under the prebound id
 	RequestID     string `json:"request_id"`
 	State         string `json:"state"`
 	Started       bool   `json:"started,omitempty"`
@@ -282,7 +284,7 @@ func (s *Service) Start(ctx context.Context, turn assistantwire.LarkxDMGuestTurn
 			freshID := s.nextSessionID()
 			b.mu.Lock()
 			if current := b.records[k]; current == rec && current.RequestID == requestID {
-				current.SessionID = freshID
+				current.SessionID, current.ToolSession = freshID, ""
 				current.MachineID = machine
 				current.Started = false
 				_ = b.save(ctx, h)
@@ -314,16 +316,30 @@ func (s *Service) Start(ctx context.Context, turn assistantwire.LarkxDMGuestTurn
 		}
 		return err
 	}
-	if actualSession != "" {
-		session = actualSession
-	}
 	b.mu.Lock()
-	if current := b.records[k]; current != nil && current.RequestID == requestID {
-		current.SessionID = session
+	// A prepared session can already have switched its reply target before the first turn.
+	changed := fullSession && actualSession != "" && actualSession != session && rec.SessionID != actualSession
+	if current := b.records[k]; current == rec && current.RequestID == requestID {
+		if changed {
+			current.ToolSession = session
+		}
+		current.SessionID = cmp.Or(actualSession, session)
 		current.Started = true
-		_ = b.save(ctx, h)
+		if err = b.save(ctx, h); err != nil && changed {
+			current.SessionID, current.ToolSession, current.MachineID, current.Started = session, "", "", false
+			current.State = "failed"
+		}
+	} else if changed {
+		err = errors.New("visitor start superseded before thread binding")
 	}
 	b.mu.Unlock()
+	if changed && err != nil {
+		if wh, ok := h.(WorkspaceHost); !ok || !wh.StopGuestSession(context.WithoutCancel(ctx), machine, actualSession) {
+			h.Logf("larkx dm: could not stop an unbound visitor thread: %v", err)
+		}
+		return err
+	}
+	session = cmp.Or(actualSession, session)
 	h.Audit(ctx, "triggered", "", turn, session)
 	return nil
 }
@@ -341,6 +357,11 @@ func (s *Service) HasFullSession(ctx context.Context, session string) bool {
 	return full
 }
 
+// fullSession matches only this DM's own two ids, never another member of its visitor tree.
+func (r *record) fullSession(id string) bool {
+	return r != nil && r.FullSession && id != "" && (id == r.SessionID || id == r.ToolSession)
+}
+
 // FullSession is HasFullSession, and the error when the book cannot be read: a caller keeping the owner's data from a
 // visitor takes the session for one then. Without a store there is no book, and no full session.
 func (s *Service) FullSession(ctx context.Context, session string) (bool, error) {
@@ -354,7 +375,7 @@ func (s *Service) FullSession(ctx context.Context, session string) (bool, error)
 		return false, err
 	}
 	for _, rec := range b.records {
-		if rec != nil && rec.FullSession && rec.SessionID == session {
+		if rec.fullSession(session) {
 			return true, nil
 		}
 	}

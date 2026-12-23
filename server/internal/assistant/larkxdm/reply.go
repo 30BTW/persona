@@ -30,7 +30,7 @@ func (s *Service) ReplyCallBySession(ctx context.Context, session, name string, 
 	}
 	var k string
 	for rk, rec := range b.records {
-		if rec != nil && rec.FullSession && rec.SessionID == session {
+		if rec.fullSession(session) {
 			k = rk
 			break
 		}
@@ -67,7 +67,7 @@ func (s *Service) ReplyCall(ctx context.Context, k, session, name string, args j
 		return proto.TextResult("reply unavailable", true)
 	}
 	rec := b.records[k]
-	if rec == nil || !h.KnowsSession(ctx, k, rec.SessionID, session) {
+	if rec == nil || !rec.fullSession(session) && !h.KnowsSession(ctx, k, rec.SessionID, session) {
 		b.mu.Unlock()
 		return proto.TextResult("no waiting private-chat request", true)
 	}

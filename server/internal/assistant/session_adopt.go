@@ -56,10 +56,8 @@ func (s *Service) knownTodoSessionIDs(ctx context.Context, machine string) (map[
 	return out, true
 }
 
-// knownBefore is what the hub knows of machine's sessions before a visitor's start is sent there (larkxdm KeepAnswer). An
-// error: its list (whole, as its node sent it on this connection) or the to-dos cannot be read, so it is not sent; an
-// id's: it is untold of (origins or custody unread, a list not whole, a switch to another engine listed then or now).
-func (s *Service) knownBefore(ctx context.Context, machine string) (func(id string) (bool, error), error) {
+// knownBefore snapshots ownership before a visitor start. Incomplete history blocks dispatch or adoption.
+func (s *Service) knownBefore(ctx context.Context, machine string, prebound string) (func(id string) (bool, error), error) {
 	m, at, cfg := s.canonical(machine), time.Now(), s.settings(ctx)
 	listed, read, whole := nodeSessionsSnapshot(s, m, nil, false) // not whole yet since a restart or reconnect: unread
 	todos, todosRead := s.knownTodoSessionIDs(ctx, m)
@@ -74,7 +72,8 @@ func (s *Service) knownBefore(ctx context.Context, machine string) (func(id stri
 	}
 	return func(id string) (bool, error) {
 		_, n := origins[id]
-		before, err := false, unnoted // a custody record of id from before (custody_ledger.go); else what is untold
+		n = n && !(prebound == id && s.origins.holds.Fresh(id)) // startConversationOn just wrote its own note
+		before, err := false, unnoted                           // a custody record of id from before (custody_ledger.go); else what is untold
 		if st := s.custodyStore(); st != nil {
 			r, e := st.Custody(ctx, m, id)
 			before, err = r != nil && r.UpdatedAt.Before(at), cmp.Or(e, err)
@@ -103,28 +102,18 @@ func sessionMatchesTaskDir(dirKey func(string) string, sess proto.Session, cwd s
 
 // adoptStartedSession finds the session an unanswered start created.
 //
-// First choice is expectID, the session id the hub itself put on this session.start: only the session that start
-// created can carry this random id, so it is an exact match with no other condition — a session the owner started by
-// hand and two workspace-none tasks in one directory can never be mistaken for each other. A node too old to honor
-// session_id simply never lists it, and the call falls back to the heuristic below.
-//
-// The heuristic takes a session not in the pre-start snapshot (knownIDs), hub-started, a non-assistant agent of the
-// same launcher and directory, with a fresh sign of life, that no open todo has linked yet; newest wins. It lists
-// twice, since the hub's held sessions can lag the node by a changed event. nil knownIDs (the pre-start list failed; a
-// visitor's start, larkxdm AdoptsOnlyByID) disables only this heuristic: the exact expectID above still runs (#7772).
-//
-// Limits of the fallback (only reachable on a node too old to honor session_id): two unanswered starts in the same
-// directory and launcher at the same instant cannot be told apart, so one could adopt the other's session (a
-// mislabeled card, never a duplicate agent); newest-wins is the best guess and the neutral fallback stays safe
-// otherwise. A session the owner started by hand is indistinguishable from a hub-started one once it is on no open
-// todo (both carry StartedByPersona), so such a session can still be adopted — the exact-id path on an up-to-date
-// node is what closes that risk. A session already on an open todo is never taken, so a task can never steal another
-// task's agent; and an unreadable todo book fails closed instead of guessing.
+// Match the assigned id first. A visitor's session can only be adopted this way.
+// For an owner on a node that assigns its own id, try two listings for one new,
+// unlinked Persona Agent matching the launcher and directory. Both snapshots
+// must be complete. An owner starting the same launcher in that directory by
+// hand is indistinguishable from a lost answer on older nodes (#7772).
 func (s *Service) adoptStartedSession(ctx context.Context, m Device, launcher, cwd, expectID string, knownIDs map[string]bool, todoID ...string) (proto.Session, bool) {
-	knownIDs = map[bool]map[string]bool{false: knownIDs}[larkxComponent(s).AdoptsOnlyByID(ctx, expectID)] // a visitor's: by its id alone
 	wantTodo := ""
 	if len(todoID) > 0 {
 		wantTodo = todoID[0]
+	}
+	if larkxComponent(s).AdoptsOnlyByID(ctx, expectID) || s.visitorTodo(ctx, wantTodo) != "" {
+		knownIDs = nil // never guess a visitor's thread from a directory, even if the answer was lost
 	}
 	if knownIDs == nil && expectID == "" {
 		return proto.Session{}, false

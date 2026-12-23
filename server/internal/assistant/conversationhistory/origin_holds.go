@@ -53,6 +53,15 @@ func (h *OriginHolds[T]) Noted(id string, fresh bool, n T) {
 	hold.wrote = true
 }
 
+// Fresh reports whether only this in-flight start created the note.
+// A pre-existing origin, a second write or an answered start cannot qualify.
+func (h *OriginHolds[T]) Fresh(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	hold := h.held[id]
+	return hold != nil && hold.starts == 1 && hold.noted != nil && !hold.kept
+}
+
 // Answered is told how the request of a start holding id ended, before its End: unsent says the answer proves its
 // computer never got the request. Any other answer, a success too, means a conversation may run under id, so the note
 // stays whatever the start does next. A start that fails before it asks has no answer.

@@ -76,35 +76,7 @@ func (n *Node) detachAssistantForRestart(p *assistantProc, tasksRevision *uint64
 	return true
 }
 
-// codexRequest is the union of the request params the node reads.
-type codexRequest struct {
-	ThreadID   string `json:"threadId"`
-	TurnID     string `json:"turnId"`
-	ItemID     string `json:"itemId"`
-	ApprovalID string `json:"approvalId"`
-	Kind       string `json:"kind"`
-	Reason     string `json:"reason"`
-	Command    string `json:"command"`
-	Cwd        string `json:"cwd"`
-	GrantRoot  string `json:"grantRoot"`
-	ServerName string `json:"serverName"`
-	Message    string `json:"message"`
-	Mode       string `json:"mode"`
-	Meta       struct {
-		Kind       string         `json:"codex_approval_kind"`
-		ToolParams map[string]any `json:"tool_params"`
-	} `json:"_meta"`
-	Questions []struct {
-		ID       string `json:"id"`
-		Header   string `json:"header"`
-		Question string `json:"question"`
-		Options  []struct {
-			Label       string `json:"label"`
-			Description string `json:"description"`
-		} `json:"options"`
-	} `json:"questions"`
-	Permissions json.RawMessage `json:"permissions"`
-}
+type codexRequest = nodekit.CodexRequest
 
 // decide works out the answer to one app-server request.
 func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessage) (any, error) {
@@ -132,6 +104,9 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 	}
 	switch method {
 	case "item/commandExecution/requestApproval":
+		if p.visitor {
+			return map[string]any{"decision": "decline"}, nil
+		}
 		command := r.Command
 		if c.hasBoundaryApprovals() && !codexModeIsReadOnly(mode) {
 			if policy, generation, known := n.currentWritePolicy(ctx); known && c.takeBoundaryApproval(r.ItemID, r.TurnID, cwd, unwrapShell(command), nil, policy, generation) {
@@ -161,6 +136,9 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 		return c.askPhone(ctx, ix, "accept", "accept", "decline"), nil
 
 	case "item/fileChange/requestApproval":
+		if p.visitor {
+			return map[string]any{"decision": "decline"}, nil
+		}
 		c.mu.Lock()
 		paths := append([]string{}, c.files[r.ItemID]...)
 		c.mu.Unlock()
@@ -212,7 +190,7 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 		return c.askPhone(ctx, ix, "accept", "accept", "decline"), nil
 
 	case "mcpServer/elicitation/request":
-		if r.Meta.Kind != "mcp_tool_call" {
+		if r.Meta.Kind != "mcp_tool_call" || p.visitor && !compat.IsMCPServer(r.ServerName) {
 			return map[string]any{"action": "decline", "content": nil, "_meta": nil}, nil // forms: nobody to fill them in
 		}
 		accept := map[string]any{"action": "accept", "content": map[string]any{}, "_meta": nil}
@@ -233,6 +211,9 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 
 	case "item/permissions/requestApproval":
 		deny := map[string]any{"permissions": map[string]any{}, "scope": "turn"}
+		if p.visitor {
+			return deny, nil
+		}
 		if _, main := n.writeBoundaryMain(p.id); (main || !p.writeLaunchPolicy.IsZero()) && n.codexBoundaryApplies(ctx, p.writeLaunchPolicy) {
 			return deny, nil
 		}

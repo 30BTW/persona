@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/node/startreceipt"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
@@ -216,6 +217,16 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 		}
 	}
 	waiting := strings.TrimSpace(prompt) == ""
+	if execution.Visitor {
+		given := newIDFrom(ctx)
+		if given == "" || waiting || codexOnRemote(argv) || !codexModeIsReadOnly(mode) || n.state == nil {
+			return nil, nodekit.ErrVisitorMismatch
+		}
+		argv = insertBeforeDashDash(argv, agentexec.VisitorCodexArgs(n.bin, n.dir, given, false))
+		// Discovery matches the first message. Distinguish even a simultaneous
+		// owner start in the same directory with identical user text.
+		prompt = "[Visitor task " + randHex(12) + "]\n" + prompt
+	}
 	if waiting {
 		prompt = ""
 	}
@@ -226,6 +237,9 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 		return nil, err
 	}
 	key := cwd + "\x00" + launcher
+	if execution.Visitor {
+		key += "\x00visitor"
+	}
 	if err := n.closeAbandonedCodex(ctx, key); err != nil {
 		return nil, err
 	}
@@ -234,7 +248,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	if reason != "" && codexModeIsReadOnly(mode) {
 		n.logf("codex %s: local read-only reporting channel unavailable: %s", launcher, reason)
 	}
-	localReports := reason == ""
+	localReports := !execution.Visitor && reason == ""
 	keep := false
 	reportKeep := false
 	var reportToken string
@@ -255,7 +269,9 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	// When an external launch-exec hook is active, skip prepared shared threads for the same reason.
 	hookActive := launchhook.Configured(os.Environ())
 	dedicatedInstructions := execution.TaskInstructions != "" && slices.Contains(argv, codexTaskConfig(execution.TaskInstructions))
-	if execution.CodexEffortFallback == proto.CodexFallbackAnnounced {
+	// A visitor must start with its own process configuration, never a
+	// thread prepared on the shared daemon.
+	if execution.Visitor || execution.CodexEffortFallback == proto.CodexFallbackAnnounced {
 		runs.Effort = execution.Effort
 	} else if !hookActive && !(runtime.GOOS == "windows" && codexModeIsReadOnly(mode) && !codexOnRemote(argv)) && (clearingSession(ctx) != nil || execution.CompactHandoffID != "" || shouldPrepareCodexThread(argv, cwd, runs, dedicatedInstructions)) {
 		var err error
@@ -330,7 +346,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	file := filepath.Join(dir, "start.json")
 	owner, _ := launch.(interface{ Kind() string })
 	isolateHooks := owner != nil && owner.Kind() == host.Orca
-	b, _ := json.Marshal(codexStartFile{Source: execution.Source, SourceHosts: sourceHostsFor(execution.Source), Argv: argv, Prompt: filePrompt, Agent: herdrAgentFor(launch, "codex"), IsolateHooks: isolateHooks, Dir: cwd, ReadonlyReportToken: fileReportToken})
+	b, _ := json.Marshal(codexStartFile{Visitor: execution.Visitor, Source: execution.Source, SourceHosts: sourceHostsFor(execution.Source), Argv: argv, Prompt: filePrompt, Agent: herdrAgentFor(launch, "codex"), IsolateHooks: isolateHooks, Dir: cwd, ReadonlyReportToken: fileReportToken})
 	if err := os.WriteFile(file, b, 0o600); err != nil {
 		return nil, err
 	}
@@ -476,9 +492,12 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	} else {
 		defer n.unclaimCodexThread(id)
 	}
+	if execution.Visitor && !n.state.claimVisitorThread(id, cwd, launcher) {
+		return nil, n.startTabFailed(ctx, launch, created, ws, "", nodekit.ErrVisitorMismatch)
+	}
 	n.bindPane(pane, id)
 	n.namePersonaTab(ctx, pane, id) // the tab was marked before the thread was known (personatab.go)
-	st := sessionState{ModelSource: execution.Source, Pane: pane, Launcher: launcher, Cwd: cwd, StartedAt: began.UTC(), Model: execution.Model, ModelEffort: execution.Effort, CodexStartTier: execution.ServiceTier, DispatchReadonly: execution.EnforceReadonly, TaskInstructions: execution.TaskInstructions}
+	st := sessionState{Visitor: execution.Visitor, ModelSource: execution.Source, Pane: pane, Launcher: launcher, Cwd: cwd, StartedAt: began.UTC(), Model: execution.Model, ModelEffort: execution.Effort, CodexStartTier: execution.ServiceTier, DispatchReadonly: execution.EnforceReadonly, TaskInstructions: execution.TaskInstructions}
 	if dedicatedInstructions {
 		st.TaskInstructionChannel = "codex"
 	}

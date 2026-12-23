@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -54,6 +55,42 @@ func (r ThreadReply[T]) SandboxType() string {
 	var sandbox struct{ Type string }
 	_ = json.Unmarshal(r.wire.Sandbox, &sandbox)
 	return sandbox.Type
+}
+
+// InheritedServers lists the MCP servers a visitor must disable individually. Codex
+// merges a table override with user and project settings instead of replacing it.
+func InheritedServers(ctx context.Context, call ModelCall, cwd string) ([]string, error) {
+	req := struct {
+		Cwd string `json:"cwd"`
+	}{cwd}
+	var r struct {
+		Config struct {
+			Servers map[string]json.RawMessage `json:"mcp_servers"`
+		} `json:"config"`
+	}
+	if err := call(ctx, "config/read", req, &r); err != nil {
+		return nil, err
+	}
+	if r.Config.Servers == nil {
+		return nil, errors.New("cannot determine Codex visitor tools")
+	}
+	var names []string
+	for name := range r.Config.Servers {
+		if name == "persona" {
+			continue
+		}
+		if name == "" || strings.Contains(name, ".") {
+			return nil, errors.New("cannot restrict Codex MCP server")
+		}
+		names = append(names, name)
+	}
+	return names, nil
+}
+
+// VisitorReadOnly checks the effective policy before delivering any visitor input.
+func (r ThreadReply[T]) VisitorReadOnly() bool {
+	var approval string
+	return json.Unmarshal(r.wire.ApprovalPolicy, &approval) == nil && approval == "never" && r.SandboxType() == "readOnly"
 }
 
 func (r ThreadReply[T]) CheckBoundary(workspaceRequested bool) error {

@@ -175,7 +175,9 @@ func (n *Node) localAssistantRoots() map[int]string {
 		if p == nil || p.cmd == nil || p.cmd.Process == nil || !p.attributable() {
 			return
 		}
-		if id == "" && p.cx != nil {
+		if p.cx != nil && p.cx.visitorID != "" {
+			id = p.cx.visitorID
+		} else if id == "" && p.cx != nil {
 			id = p.cx.key
 		}
 		if id != "" {

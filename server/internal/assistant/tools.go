@@ -2036,7 +2036,7 @@ func (s *Service) startedWithoutAnswer(ctx context.Context, decision *placement,
 			}
 		}
 	}
-	if sess, ok := s.adoptStartedSession(ctx, m, launcher, cwd, expectID, knownIDs); ok {
+	if sess, ok := s.adoptStartedSession(ctx, m, launcher, cwd, expectID, knownIDs, task.ID); ok {
 		return confirmed(sess, "from the machine's own list")
 	}
 	return s.pendingAgentStart(ctx, task, m, cwd, note)

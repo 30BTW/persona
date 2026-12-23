@@ -434,3 +434,31 @@ func RetryCodexResume(ctx context.Context, err error, conflict func(error) error
 	}
 	return busy
 }
+
+// CodexBackgroundTasks reads an explicit inventory. An absent list cannot attest that the thread is idle.
+func CodexBackgroundTasks(ctx context.Context, thread string, call func(context.Context, string, any, any) error) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if thread == "" {
+		return nil, errors.New("no Codex thread for background inventory")
+	}
+	var res struct {
+		Data *[]*struct {
+			Command string `json:"command"`
+		} `json:"data"`
+	}
+	if err := call(ctx, "thread/backgroundTerminals/list", map[string]any{"threadId": thread}, &res); err != nil {
+		return nil, err
+	}
+	if res.Data == nil {
+		return nil, errors.New("Codex background inventory is missing")
+	}
+	tasks := make([]string, 0, len(*res.Data))
+	for _, t := range *res.Data {
+		if t == nil {
+			return nil, errors.New("Codex background terminal entry is null")
+		}
+		tasks = append(tasks, "后台命令："+UnwrapShell(t.Command))
+	}
+	return tasks, nil
+}
