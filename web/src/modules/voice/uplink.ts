@@ -29,6 +29,11 @@ export class Uplink {
     if (this.held.length > HELD_FRAMES) this.held.splice(0, this.held.length - HELD_FRAMES);
   }
 
+  /** Mute unsent speech too, preserving the timing of the held frames. */
+  silencePending(): void {
+    for (const frame of this.held) frame.fill(0);
+  }
+
   /** The extension is ready for audio at `rate`: what was held goes first. */
   open(rate: number, send: (bytes: ArrayBuffer) => void): void {
     this.rate = rate;

@@ -11,6 +11,8 @@ export type CaptureCommand = { type: "mute"; on: boolean } | { type: "rate"; rat
  *  (a frame posted before a `rate` command arrived is still at the old one), its level 0…1 for the orb, and its RMS
  *  (0…1 of full scale, 0 while muted) for local barge-in (barge-in.ts). */
 export interface CaptureFrame {
+  /** Number of mute commands already processed on this ordered, page-local port. */
+  muteVersion: number;
   pcm: ArrayBuffer;
   rate: number;
   level: number;
@@ -27,6 +29,7 @@ const scope = globalThis as unknown as {
 class VoiceCapture extends scope.AudioWorkletProcessor {
   private resampler: Resampler;
   private muted = false;
+  private muteVersion = 0;
   private silence = new Float32Array(128);
 
   constructor(options?: { processorOptions?: { rate?: number; muted?: boolean } }) {
@@ -35,8 +38,11 @@ class VoiceCapture extends scope.AudioWorkletProcessor {
     this.muted = Boolean(options?.processorOptions?.muted);
     this.port.onmessage = (e: MessageEvent<CaptureCommand>) => {
       const c = e.data;
-      if (c.type === "mute") this.muted = c.on;
-      else if (c.type === "rate" && Number.isFinite(c.rate) && frameSamples(c.rate) >= 1 && c.rate !== this.resampler.to) {
+      if (c.type === "mute") {
+        this.muteVersion++;
+        this.muted = c.on;
+        if (c.on) this.resampler.silencePending();
+      } else if (c.type === "rate" && Number.isFinite(c.rate) && frameSamples(c.rate) >= 1 && c.rate !== this.resampler.to) {
         this.resampler = new Resampler(scope.sampleRate, c.rate);
       }
     };
@@ -52,7 +58,7 @@ class VoiceCapture extends scope.AudioWorkletProcessor {
     }
     for (const frame of this.resampler.push(input)) {
       const value = this.muted ? 0 : rms(frame);
-      const out: CaptureFrame = { pcm: frame.buffer as ArrayBuffer, rate: this.resampler.to, level: meterLevel(value), rms: value };
+      const out: CaptureFrame = { muteVersion: this.muteVersion, pcm: frame.buffer as ArrayBuffer, rate: this.resampler.to, level: meterLevel(value), rms: value };
       this.port.postMessage(out, [out.pcm]);
     }
     return true;

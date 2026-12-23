@@ -422,6 +422,7 @@ export class VoiceConversation {
     this.avatarNegotiated = false;
     this.audio?.stop();
     this.audio = null;
+    this.barge.reset();
     this.ready = false;
     this.playing = false;
     this.hearing = false;
@@ -528,7 +529,14 @@ export class VoiceConversation {
   setMuted(on: boolean): void {
     if (on === this.snap.muted) return;
     this.audio?.setMuted(on);
+    if (on) {
+      this.uplink.silencePending();
+      this.barge.reset();
+      this.hearing = false;
+      this.cancel("hearing");
+    }
     this.set({ muted: on });
+    this.refreshPhase();
   }
 
   /** Whether Resend / Clear and Send / Send Anyway can go for a run: refused, and reported by the connection that is up
@@ -804,7 +812,7 @@ export class VoiceConversation {
     const captions = mergeCaption(this.snap.captions, t, this.generation);
     this.lastActivity = this.deps.now();
     if (t.role === "user") {
-      this.hearing = !t.final;
+      this.hearing = !this.snap.muted && !t.final && !!t.text.trim();
       const tick = ++this.hearingTick;
       if (this.hearing) {
         this.after(HEARING_QUIET, "hearing", () => {
@@ -855,6 +863,7 @@ export class VoiceConversation {
     switch (e.kind) {
       case "playing":
         this.playing = e.on;
+        if (!e.on) this.barge.reset();
         this.avatar.onAudioPlaying(e.on);
         if (e.on) this.lastActivity = this.deps.now();
         this.refreshPhase();

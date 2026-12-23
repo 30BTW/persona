@@ -188,9 +188,61 @@ describe("BrowserVoiceAudio", () => {
     audio.setInputRate(24000);
     expect(nodes[0].port.sent).toContainEqual({ type: "rate", rate: 24000 });
     // posted before the worklet heard of the new rate, then after
-    nodes[0].port.onmessage!({ data: { pcm: new Int16Array(320).buffer, rate: 16000, level: 0.2, rms: 0 } });
-    nodes[0].port.onmessage!({ data: { pcm: new Int16Array(480).buffer, rate: 24000, level: 0.2, rms: 0 } });
+    nodes[0].port.onmessage!({ data: { muteVersion: 0, pcm: new Int16Array(320).buffer, rate: 16000, level: 0.2, rms: 0 } });
+    nodes[0].port.onmessage!({ data: { muteVersion: 0, pcm: new Int16Array(480).buffer, rate: 24000, level: 0.2, rms: 0 } });
     expect(frames.map(([f, r]) => [f.length, r])).toEqual([[320, 16000], [480, 24000]]);
+  });
+
+  it("silences partial capture frames at the mute boundary without resetting the sample clock", async () => {
+    const frames: CaptureFrame[] = [];
+    const port = {
+      onmessage: null as null | ((e: { data: { type: "mute"; on: boolean } }) => void),
+      postMessage: (f: CaptureFrame) => frames.push(f),
+    };
+    vi.stubGlobal("sampleRate", 16000);
+    vi.stubGlobal("AudioWorkletProcessor", class { port = port; });
+    const register = vi.fn();
+    vi.stubGlobal("registerProcessor", register);
+    await import("./capture.worklet");
+    const Capture = register.mock.calls[0][1] as new () => { process(inputs: Float32Array[][]): void };
+    const capture = new Capture();
+    const speak = () => capture.process([[new Float32Array(128).fill(0.5)]]);
+    speak(); // a partial 20 ms frame
+    port.onmessage!({ data: { type: "mute", on: true } });
+    speak();
+    speak();
+    expect(frames).toHaveLength(1);
+    expect(frames[0].muteVersion).toBe(1);
+    expect(new Int16Array(frames[0].pcm).every((v) => v === 0)).toBe(true);
+    port.onmessage!({ data: { type: "mute", on: false } });
+    speak();
+    speak();
+    speak();
+    expect(frames).toHaveLength(2);
+    expect(frames[1].muteVersion).toBe(2);
+    expect(new Int16Array(frames[1].pcm).some(Boolean)).toBe(true);
+  });
+
+  it("silences in-flight PCM on mute without dropping frames or silencing later speech", async () => {
+    const frames: [Int16Array, number][] = [];
+    const audio = owned(new BrowserVoiceAudio(24000));
+    const started = audio.start(opts(frames));
+    answer(fakeStream().stream);
+    await started;
+    const post = (muteVersion: number) => nodes[0].port.onmessage!({
+      data: { muteVersion, pcm: new Int16Array(320).fill(1234).buffer, rate: 16000, level: 0.5, rms: 0.04 },
+    });
+    audio.setMuted(true);
+    post(0); // posted by the worklet before it received the mute command
+    audio.setMuted(false);
+    post(0); // another queued frame crosses both clicks
+    expect(audio.levels().input).toBe(0);
+    post(2);
+    expect(audio.levels().input).toBe(0.5);
+    expect(frames.map(([f, rate]) => [f.length, rate])).toEqual([[320, 16000], [320, 16000], [320, 16000]]);
+    expect(frames[0][0].every((v) => v === 0)).toBe(true);
+    expect(frames[1][0].every((v) => v === 0)).toBe(true);
+    expect(frames[2][0].every((v) => v === 1234)).toBe(true);
   });
 
   it("reports no input level while muted", async () => {
@@ -198,11 +250,11 @@ describe("BrowserVoiceAudio", () => {
     const started = audio.start(opts());
     answer(fakeStream().stream);
     await started;
-    nodes[0].port.onmessage!({ data: { pcm: new Int16Array(320).buffer, rate: 16000, level: 0.5, rms: 0 } });
+    nodes[0].port.onmessage!({ data: { muteVersion: 0, pcm: new Int16Array(320).buffer, rate: 16000, level: 0.5, rms: 0 } });
     expect(audio.levels().input).toBe(0.5);
     audio.setMuted(true);
     expect(nodes[0].port.sent).toContainEqual({ type: "mute", on: true });
-    nodes[0].port.onmessage!({ data: { pcm: new Int16Array(320).buffer, rate: 16000, level: 0.5, rms: 0 } });
+    nodes[0].port.onmessage!({ data: { muteVersion: 0, pcm: new Int16Array(320).buffer, rate: 16000, level: 0.5, rms: 0 } });
     expect(audio.levels().input).toBe(0);
   });
 
@@ -245,7 +297,7 @@ describe("BrowserVoiceAudio", () => {
       answer(fakeStream().stream);
       await started;
       const capture = contexts[0];
-      const frame = () => nodes[0].port.onmessage!({ data: { pcm: new Int16Array(320).buffer, rate: 16000, level: 0, rms: 0 } });
+      const frame = () => nodes[0].port.onmessage!({ data: { muteVersion: 0, pcm: new Int16Array(320).buffer, rate: 16000, level: 0, rms: 0 } });
       // five seconds at 50 frames a second: quiet
       frame();
       for (let i = 0; i < 250; i++) {

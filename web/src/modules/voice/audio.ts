@@ -60,6 +60,8 @@ export class BrowserVoiceAudio implements VoiceAudio {
   private ownSuspend = false;
   /** Muted now: a mute tapped while the microphone's permission is being asked must reach the worklet made after it. */
   private muted = false;
+  /** Count commands on this worklet port only. Frames posted before a quick mute/unmute stay silent. */
+  private muteVersion = 0;
   /** The input rate asked for last (`ready` may name another one while the microphone is still being opened). */
   private rate = 0;
   private inputLevel = 0;
@@ -125,9 +127,12 @@ export class BrowserVoiceAudio implements VoiceAudio {
     node.port.onmessage = (e: MessageEvent<CaptureFrame>) => {
       if (this.stopped) return;
       this.pace.frame(performance.now(), this.capture.currentTime);
-      this.inputLevel = this.muted ? 0 : e.data.level;
+      const silent = this.muted || this.muteVersion !== e.data.muteVersion;
+      this.inputLevel = silent ? 0 : e.data.level;
       // the rate the worklet made it at: a frame already on its way when a new rate was asked for is still the old one
-      o.onFrame(new Int16Array(e.data.pcm), e.data.rate, this.muted ? 0 : e.data.rms);
+      const frame = new Int16Array(e.data.pcm);
+      if (silent) frame.fill(0);
+      o.onFrame(frame, e.data.rate, silent ? 0 : e.data.rms);
     };
     const source = this.capture.createMediaStreamSource(stream);
     // the microphone goes into the worklet and nowhere else: nothing of it is played back
@@ -162,7 +167,10 @@ export class BrowserVoiceAudio implements VoiceAudio {
 
   setMuted(on: boolean): void {
     this.muted = on;
-    this.node?.port.postMessage({ type: "mute", on } satisfies CaptureCommand);
+    if (this.node) {
+      this.muteVersion++;
+      this.node.port.postMessage({ type: "mute", on } satisfies CaptureCommand);
+    }
     if (on) this.inputLevel = 0;
   }
 

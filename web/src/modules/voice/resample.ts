@@ -108,6 +108,12 @@ export class Resampler {
     this.buf = new Float32Array(this.half);
   }
 
+  /** Silence both the partial frame and filter history without changing the sample clock. */
+  silencePending(): void {
+    this.buf.fill(0);
+    this.out.fill(0);
+  }
+
   /** Feed source samples; returns the whole 20 ms frames that are ready (possibly none). */
   push(input: Float32Array): Int16Array[] {
     const merged = new Float32Array(this.buf.length + input.length);
