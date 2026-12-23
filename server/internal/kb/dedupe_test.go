@@ -85,7 +85,7 @@ func TestDedupeMergesTheSameWork(t *testing.T) {
 			t.Fatal("a merged project is listed")
 		}
 	}
-	for _, k := range e.knownProjects() {
+	for _, k := range e.knownProjects("") {
 		if k.Name == "SS codex 方案" {
 			t.Fatal("a merged project is offered to the model")
 		}

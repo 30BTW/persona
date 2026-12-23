@@ -414,7 +414,8 @@ func (e *Engine) TagItems(ctx context.Context, max int) (more bool, err error) {
 		todo = todo[len(batch):]
 		byID := map[string]*Item{}
 		owner := e.knowledgeOwner()
-		in := prompts.KBItemsInput{Language: owner.Language, Projects: e.knownProjects(), Tags: e.TopTags(40)}
+		in := prompts.KBItemsInput{Language: owner.Language, Tags: e.TopTags(40)}
+		var text strings.Builder
 		for _, it := range batch {
 			key := it.Kind + "/" + it.ID
 			byID[key] = it
@@ -427,7 +428,9 @@ func (e *Engine) TagItems(ctx context.Context, max int) (more bool, err error) {
 				where = c.Name
 			}
 			in.Items = append(in.Items, prompts.KBItem{Pinned: it.Pinned, Key: key, Kind: it.Kind, Title: it.Title, At: at, Where: where})
+			text.WriteString(it.Title + "\n" + where + "\n" + it.Pinned + "\n")
 		}
+		in.Projects = e.knownProjects(text.String())
 		var out itemTags
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 		err := jsonMaxNoThinking(cctx, e.modelFor("kb.items"), prompts.RenderKBItems(owner), prompts.RenderKBItemsInput(in), 6000, &out)

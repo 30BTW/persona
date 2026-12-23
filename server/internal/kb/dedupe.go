@@ -225,7 +225,13 @@ func (e *Engine) judgeDuplicate(ctx context.Context, c dedupeCandidate) (same, k
 		return prompts.KBDedupeProject{Language: owner.Language, Key: key, Name: p.Name, Aliases: p.Aliases, OneLine: p.OneLine, Goal: p.Goal,
 			Summary: clip(e.Store.Summary(KindProject, p.Slug), 1500), Chats: chats, People: len(p.People)}
 	}
-	in := prompts.RenderKBDedupeInput(prompts.KBDedupeInput{Language: owner.Language, A: side("A", c.a), B: side("B", c.b), Shared: c.shared})
+	// A side lists the aliases the other side mentions, whole, before its latest ones: they are what says the two are one.
+	text := func(p prompts.KBDedupeProject) string {
+		return foldText(strings.Join(slices.Concat([]string{p.Name, p.OneLine, p.Goal, p.Summary}, p.Aliases, p.Chats), "\n"))
+	}
+	a, b := side("A", c.a), side("B", c.b)
+	a.Aliases, b.Aliases = promptAliases(c.a, text(b)), promptAliases(c.b, text(a))
+	in := prompts.RenderKBDedupeInput(prompts.KBDedupeInput{Language: owner.Language, A: a, B: b, Shared: c.shared})
 	var d struct {
 		Same   bool   `json:"same"`
 		Sure   bool   `json:"sure"`

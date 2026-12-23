@@ -376,8 +376,44 @@ func (e *Engine) PruneProjectAliases() int {
 	return removed
 }
 
-// knownProjects are the projects the models may name: not done or ignored.
-func (e *Engine) knownProjects() []prompts.KnownProject {
+// foldText is text as promptAliases looks for names in it: lowercase letters and digits only, so a name is found however
+// it is spaced or punctuated (as normName compares two names).
+func foldText(text string) string { return slugRe.ReplaceAllString(strings.ToLower(text), "") }
+
+// promptAliases are the aliases of p that a prompt about a text (folded: its foldText) lists, in p's order (#39846).
+// The names of the projects merged into p stay aliases beyond maxProjectAliases, so a project merged many times has far
+// more than a prompt needs. Every alias the text mentions is listed, then the ones added last until there are
+// maxProjectAliases; when an alias was last used is not recorded. The others are left out of the prompt only: a name the
+// model writes is looked up among all of them (FindProject).
+func promptAliases(p *Project, folded string) []string {
+	if len(p.Aliases) <= maxProjectAliases {
+		return p.Aliases
+	}
+	listed, n := make([]bool, len(p.Aliases)), 0
+	for i, a := range p.Aliases {
+		if a = foldText(a); a != "" && strings.Contains(folded, a) {
+			listed[i] = true
+			n++
+		}
+	}
+	for i := len(p.Aliases) - 1; i >= 0 && n < maxProjectAliases; i-- {
+		if !listed[i] {
+			listed[i] = true
+			n++
+		}
+	}
+	out := make([]string, 0, n)
+	for i, a := range p.Aliases {
+		if listed[i] {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// knownProjects are the projects the models may name in a prompt about text: not done or ignored.
+func (e *Engine) knownProjects(text string) []prompts.KnownProject {
+	text = foldText(text)
 	var out []prompts.KnownProject
 	for _, p := range e.Store.Projects() {
 		if p.Status == "done" || p.Status == "ignored" || !p.Live() {
@@ -385,7 +421,7 @@ func (e *Engine) knownProjects() []prompts.KnownProject {
 		}
 		// With its one line: names alone made the model start a second project for the same work under the name
 		// of the group it was reading (2026-11-01, two work groups about the same project).
-		known := prompts.KnownProject{Name: p.Name, Aliases: p.Aliases}
+		known := prompts.KnownProject{Name: p.Name, Aliases: promptAliases(p, text)}
 		if !p.referenceOnly() {
 			known.OneLine, known.Pinned = p.OneLine, p.Pinned
 		}

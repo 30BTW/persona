@@ -1063,6 +1063,10 @@ The same work often has different names in different groups. Previously the mode
 
 - **At the source**: "known projects" during compression includes each project's one-line description (`kb/known_projects`); prompts require recognizing the same work by that description, using its original name,
   and adding this group's name to aliases.
+- **Which aliases these prompts list** (#39846): the names of merged projects stay aliases beyond the bound of 12, so a project merged many times would make every known-projects list and duplicate check longer.
+  Both list all of a project's aliases up to 12; past that, every alias the prompt's text mentions (compared without case, spaces or punctuation; in a duplicate check, the other project's side is the text)
+  and then the ones added last, up to 12 (`promptAliases`). Nothing stored changes, and a name the model writes is looked up among all of them, so an old name still finds its project.
+  The prompts about one project (`kb/project`, `kb/moments_link`) list all of its aliases.
 - **The shown form is not a name** (#5824): known projects are listed as 「名字（别名、…）：一句话」 and models sometimes copied the whole line as the name, so lookups
   found nothing and a new project 「X（a、b）」 appeared; dedupe then merged the real X into it, and the copy's name was shown and copied again (2026-11-06: about 15 such projects in a day).
   The compression prompt now says the name is only the name; `FindProject` retries without the one line and trailing bracket groups (not when what is left is too generic, like 「无」);
