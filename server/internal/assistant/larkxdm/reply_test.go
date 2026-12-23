@@ -117,7 +117,8 @@ func (h *testHost) StartGuest(_ context.Context, machine, id, key, prompt string
 	}
 	return id, nil
 }
-func (h *testHost) SendOnce(_ context.Context, _, session, text, clientMessageID string) error {
+func (h *testHost) SendOnce(_ context.Context, _ string, p map[string]any) error {
+	text, _ := p["text"].(string)
 	h.starts = append(h.starts, text)
 	return h.sendErr
 }

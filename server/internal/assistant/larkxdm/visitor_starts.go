@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,8 +18,8 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// A start a visitor's tree makes (a conversation, an Agent, a scheduled run, a child of any of them) runs under the
-// session id the hub gives it, kept in a book of its own as that visitor's before its computer is asked; a start that
+// A start a visitor's tree makes (a conversation, an Agent, a scheduled run, a child of any of them) is given a
+// session id by the hub, kept in a book of its own as that visitor's before its computer is asked; a start that
 // cannot be kept so is not made (KeepStart), and one a node answers under another id is kept under that one too, or
 // stopped, unless that id names a session the hub knows, when the start is refused with nothing kept (KeepAnswer).
 // The book keeps each id for good: an id the hub gives names no other session, so nothing is guessed of the sessions a
@@ -213,33 +212,12 @@ func (b *ownerBook) hubStart(now time.Time, machine string, ref assistantwire.St
 	return map[bool]int{true: key}[n == 1 && (ref != "" || id == "" || !given || now.Sub(at) > givenFor)]
 }
 
-// ownerUnderWay says whether an owner's start sent to machine has not answered yet, or why that cannot be told.
-func (b *visitorStarts) ownerUnderWay(h Host, machine string) (bool, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	err := b.readOwners(h)
-	return slices.ContainsFunc(slices.Collect(maps.Values(b.Owners)), func(o ownerStart) bool {
-		return o.Machine == machine && time.Since(o.At) <= ownerStartingFor
-	}), err
-}
-
-// wasStopped notes session as stopped now, a visitor's start's answer that could not be told from an owner's start's.
-func (b *visitorStarts) wasStopped(h Host, session string) {
-	b.owners(h, func(now time.Time) bool {
-		maps.DeleteFunc(made(&b.Stopped), func(_ string, at time.Time) bool { return now.Sub(at) > givenFor })
-		b.Stopped[session] = now
-		return true
-	})
-}
-
 // KeepStart readies p, the request of method starting a session on machine (session.start; assistant.send of a new
 // conversation), when root's tree makes it ("" none): it names the id the hub gives the session (session_id,
 // new_session_id), kept as root's before the computer is asked, and answers the root it is kept under ("" none: no
-// visitor's start). Only a start that runs under that id is made: Claude Code in a terminal or a headless
-// conversation, on a node that says it takes the id (runs: the agent launcher runs on machine, the machine's engine,
-// and whether the launch picks its own id there: Claude's desktop app, an external or a runtime's launcher, a node
-// from before nodeproto.StartSessionID), never in a runtime engine. Another, or one whose record cannot be saved, is
-// refused with nothing started. A resume makes no session, and a guest's start is held by the guest's own record.
+// visitor's start). Claude Code takes that id. Pi starts empty and takes its first input
+// only after the id it returns is kept too. Other launchers that may choose an id are refused.
+// A resume makes no session, and a guest's start is held by the guest's own record.
 //
 // While whose tree it is cannot be told (root Unsure: the books cannot be read), a start that comes from somewhere
 // (from: its to-do's origin, or the session that started it, machine/session) is kept as come from there, and
@@ -255,7 +233,7 @@ func (s *Service) KeepStart(ctx context.Context, root, from, machine, method str
 	runs func(ctx context.Context, machine, launcher string) (agent, engine string, ownID bool),
 	before func(ctx context.Context, machine string) (func(id string) (bool, error), error)) (string, func(string) (bool, error), error) {
 	key := map[bool]string{true: "new_session_id", false: "session_id"}[method == assistantwire.DeviceAssistantSend]
-	if id, _ := p[key].(string); id != "" {
+	if id, _ := p[key].(string); id != "" && (root == "" || !piLauncher(p)) {
 		s.starts.give(s.host, id)
 	}
 	if resume, _ := p["resume_session_id"].(string); resume != "" || p["guest"] != nil {
@@ -273,13 +251,18 @@ func (s *Service) KeepStart(ctx context.Context, root, from, machine, method str
 	if host, _ := p["host"].(string); method != assistantwire.DeviceAssistantSend && proto.RuntimeEngine(cmp.Or(host, engine)) {
 		launcher, ownID = cmp.Or(host, engine), true
 	}
-	if kind = cmp.Or(kind, agent, launcher, "claude"); (kind != "claude" || ownID) && root == Unsure {
-		return "", nil, refused("whose conversation this start is for cannot be told yet (what says so cannot be read), and %s "+
-			"picks its own session id, so it could not be kept before it starts; nothing was started, try again shortly", cmp.Or(launcher, kind))
+	kind = cmp.Or(kind, agent, launcher, "claude")
+	if piLauncher(p) || kind == "pi" || agent == "pi" {
+		if root == Unsure || kind != "pi" || agent != "pi" || !ownID || !piStartRoute(method, launcher) {
+			return "", nil, refused("this Pi route cannot prepare a visitor session safely; nothing was started")
+		}
 	} else if kind != "claude" || ownID {
-		return "", nil, refused("a visitor's conversations and Agents start only where they run under the session id the hub gives "+
-			"them (Claude Code in a terminal, or a conversation, on a computer whose Persona takes it); %s picks its own, so "+
-			"nothing was started", cmp.Or(launcher, kind))
+		if root == Unsure {
+			return "", nil, refused("whose conversation this start is for cannot be told yet (what says so cannot be read), and %s "+
+				"picks its own session id, so it could not be kept before it starts; nothing was started, try again shortly", cmp.Or(launcher, kind))
+		}
+		return "", nil, refused("a visitor's conversations and Agents need a launcher that takes the hub's session id or prepares "+
+			"a fresh Pi session before its first input; %s picks its own, so nothing was started", cmp.Or(launcher, kind))
 	}
 	known, err := before(ctx, machine)
 	if err != nil {
@@ -289,8 +272,24 @@ func (s *Service) KeepStart(ctx context.Context, root, from, machine, method str
 	id, _ := p[key].(string)
 	if id == "" {
 		id = s.nextSessionID()
-		p[key] = id
 	}
+	if agent == "pi" {
+		if known == nil {
+			return "", nil, ErrOwnershipUnavailable
+		}
+		existing, unread := known(id)
+		kept, bookErr := s.VisitorKept(ctx, id)
+		// A full DM already reserved its own origin under this ID before calling us.
+		if unread != nil || bookErr != nil || kept != "" && kept != root || existing && !(method == assistantwire.DeviceAssistantSend && kept == id && id == root) {
+			return "", nil, ErrOwnershipUnavailable
+		}
+		if err := s.starts.reservePi(ctx, s.host, root, id); err != nil {
+			return "", nil, err
+		}
+		p[key] = id
+		return root, known, nil
+	}
+	p[key] = id
 	if root == Unsure {
 		root = startedFrom + from
 	}
@@ -320,6 +319,7 @@ func (s *Service) KeepAnswer(ctx context.Context, root, machine, method string, 
 	known func(id string) (bool, error)) (json.RawMessage, error) {
 	p, _ := params.(map[string]any)
 	var a struct {
+		Existed bool   `json:"existed"`
 		ID      string `json:"session_id"`
 		Session struct {
 			ID string `json:"session_id"`
@@ -345,37 +345,81 @@ func (s *Service) KeepAnswer(ctx context.Context, root, machine, method string, 
 		}
 		return res, err
 	}
-	if err != nil || json.Unmarshal(res, &a) != nil || cmp.Or(a.Session.ID, a.ID, given) == given {
+	pi := piLauncher(p)
+	if err != nil {
+		if pi {
+			// No input has been released. Never reconcile an empty prepare
+			// by looking for a recently created session in the same directory.
+			return nil, refused("Pi could not prepare the visitor session; no input was sent")
+		}
 		return res, err
 	}
+	decodeErr := json.Unmarshal(res, &a)
 	id := cmp.Or(a.Session.ID, a.ID)
+	if pi && (decodeErr != nil || a.Existed || given == "" || id == given || strings.TrimSpace(id) == "" || strings.TrimSpace(id) != id ||
+		method != assistantwire.DeviceAssistantSend && a.ID != "" || method == assistantwire.DeviceAssistantSend && a.Session.ID != "") {
+		return nil, refused("Pi did not return a fresh session")
+	}
+	if decodeErr != nil || id == "" || id == given {
+		return res, nil
+	}
 	kept, unread := s.VisitorKept(ctx, id)
 	knew := known == nil
 	if !knew {
-		k, err := known(id)
-		knew, unread = k, errors.Join(unread, err)
+		k, e := known(id)
+		knew, unread = k, errors.Join(unread, e)
 	}
-	gave, err := s.starts.gave(s.host, id)
-	if unread = errors.Join(unread, err); knew || kept != "" || gave {
+	taken, err := s.starts.claim(ctx, s.host, root, machine, id, knew || kept != "", unread)
+	if taken {
 		s.host.Logf("larkx dm: a visitor's start (%s) was answered as %s on %s, a session the hub knows; refused, nothing kept", root, id, machine)
 		return nil, refused("a visitor's start was answered under another session id than the one it was given, which names a " +
 			"session already known; nothing was kept as theirs or stopped")
 	}
-	under, err := s.starts.ownerUnderWay(s.host, machine)
-	if err = errors.Join(unread, err); err == nil && under { // it may be that one's (whose, the visitor is not told)
-		err = errors.New("another start there had not answered yet")
-	} else if err == nil {
-		err = s.keepStart(ctx, root, id)
+	if err == nil && pi {
+		err = s.sendPiInput(ctx, machine, method, root, given, id, p)
 	}
 	if err != nil {
-		s.starts.wasStopped(s.host, id) // an owner's start answered under it later is refused
-		if wh, ok := s.host.(WorkspaceHost); !ok || !wh.StopGuestSession(ctx, machine, id) {
-			s.host.Logf("larkx dm: a visitor's start answered as %s on %s, which could not be told of or kept, or stopped: %v", id, machine, err)
+		if wh, ok := s.host.(WorkspaceHost); !ok || !wh.StopGuestSession(context.WithoutCancel(ctx), machine, id) {
+			s.host.Logf("larkx dm: could not stop a failed visitor start on %s: %v", machine, err)
+		}
+		if pi {
+			return nil, refused("Pi could not confirm the visitor session or its first turn; its computer was asked to stop it")
 		}
 		return nil, refused("a visitor's start was answered under another session id than the one it was given, which could not be told of "+
 			"or kept as theirs (%v); it was not on its computer before the start, which was asked to stop it", err)
 	}
 	return res, nil
+}
+
+// claim checks and records an answer in the same critical section as ownerAnswered.
+// A concurrent start can neither take a settled ID nor miss a decision to stop it.
+func (b *visitorStarts) claim(ctx context.Context, h Host, root, machine, id string, taken bool, unread error) (bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	err := errors.Join(unread, b.load(ctx, h), b.readOwners(h))
+	now := time.Now()
+	if taken || b.book[id] != "" || now.Sub(b.Given[id]) <= givenFor || now.Sub(b.Stopped[id]) <= givenFor {
+		return true, nil
+	}
+	if err == nil {
+		for _, o := range b.Owners {
+			if o.Machine == machine && now.Sub(o.At) <= ownerStartingFor {
+				err = errors.New("another start there had not answered yet")
+				break
+			}
+		}
+	}
+	if err == nil {
+		err = b.keep(ctx, h, root, id)
+	}
+	if err != nil {
+		maps.DeleteFunc(made(&b.Stopped), func(_ string, at time.Time) bool { return now.Sub(at) > givenFor })
+		b.Stopped[id] = now
+		if b.read {
+			err = errors.Join(err, h.Store().PutSetting(context.WithoutCancel(ctx), ownersKey, b.ownerBook))
+		}
+	}
+	return false, err
 }
 
 // Carries is KeepAnswer's look at a computer's sessions as the hub lists them now (rows; read: whether they could be
@@ -764,9 +808,20 @@ func (s *Service) keepStart(ctx context.Context, root, session string) error {
 	if err := b.load(ctx, s.host); err != nil || b.book[session] == root {
 		return err
 	}
+	return b.keep(ctx, s.host, root, session)
+}
+
+// keep is called with the visitor book loaded and locked.
+func (b *visitorStarts) keep(ctx context.Context, h Host, root, session string) error {
+	previous := b.book[session]
 	b.book[session] = root
-	err := s.host.Store().PutSetting(context.WithoutCancel(ctx), startsKey, b.book)
+	err := h.Store().PutSetting(context.WithoutCancel(ctx), startsKey, b.book)
 	if err != nil {
+		if previous == "" {
+			delete(b.book, session)
+		} else {
+			b.book[session] = previous
+		}
 		b.loaded = false // read again
 	}
 	return err

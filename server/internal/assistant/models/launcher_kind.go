@@ -147,3 +147,24 @@ func (c *Component) LauncherRuntimeSource(ctx context.Context, machine, name str
 	}
 	return ""
 }
+
+// VisitorStartLauncher resolves the route for a visitor start. Only an announced
+// Pi installation on a node that can prepare it without input may choose its ID.
+func (c *Component) VisitorStartLauncher(ctx context.Context, machine, name, engine string, old, piStart bool) (string, string, bool) {
+	if name == "pi" || name == "pi-web" {
+		if piStart && !old {
+			picker, known, err := c.PickerLaunchersKnown(ctx, machine, "")
+			if err == nil && known {
+				for _, l := range picker {
+					if l.Name == name && !l.RemoteAgent && cmp.Or(l.AgentType, l.Agent) == "pi" &&
+						(name == "pi" && MachineSource(l.Source) || name == "pi-web" && l.Source == "pi-files" && l.Assistant) {
+						return "pi", engine, true
+					}
+				}
+			}
+		}
+		return "", engine, true
+	}
+	return c.LauncherAgent(ctx, machine, name), engine, old || name == ClaudeDesktopLauncher ||
+		proto.IsExternalLauncher(name) || c.LauncherRuntimeSource(ctx, machine, name) != ""
+}

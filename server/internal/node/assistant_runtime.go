@@ -335,6 +335,10 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	}
 	isGuest := ctxGuestTools != nil || len(guestTools) > 0 || guestKind != "" || isRoom || infoGuest
 	visitor := !isGuest && (nodekit.VisitorFrom(ctx) || n.isVisitorSession(id))
+	if visitor && id == "" && (launcher == "pi-web" || h.agent() == piAgent) &&
+		(!h.canPreparePiVisitor(launcher) || hasInput || n.state == nil || newIDFrom(ctx) == "") {
+		return "", nodekit.ErrVisitorMismatch
+	}
 	visitorIsolated := visitor && n.runtimeSupportsGuest(h)
 	useGuestPolicy := isGuest || visitorIsolated
 	noOwnerData := isGuest || visitor
@@ -575,12 +579,12 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 		requestedStartMode := mode
 		startAutoDegraded := false
-		s, routerIsolated, err := n.runtimeStartWithAck(ctx, h, startParams)
+		s, routerIsolated, err := n.runtimeStartWithAck(ctx, h, startParams, before)
 		if err != nil && origin != originInbox && !noOwnerData && !router && h.agent() == agyAgent && mode == "auto" && runtimeextras.IsAgyAutoModeUnavailableErr(err) {
 			mode = proto.ModeBypass
 			startAutoDegraded = true
 			startParams["permission_mode"] = mode
-			s, routerIsolated, err = n.runtimeStartWithAck(ctx, h, startParams)
+			s, routerIsolated, err = n.runtimeStartWithAck(ctx, h, startParams, nil)
 		}
 		if err != nil {
 			releaseEnv()
@@ -1224,11 +1228,11 @@ func (n *Node) closeUnattestedRuntimeSession(ctx context.Context, h *runtimeConn
 
 // runtimeStartWith starts a session on h with params (cwd and the rest) and lists it right away (runtimeStart).
 func (n *Node) runtimeStartWith(ctx context.Context, h *runtimeConn, params map[string]any) (*proto.Session, error) {
-	s, _, err := n.runtimeStartWithAck(ctx, h, params)
+	s, _, err := n.runtimeStartWithAck(ctx, h, params, nil)
 	return s, err
 }
 
-func (n *Node) runtimeStartWithAck(ctx context.Context, h *runtimeConn, params map[string]any) (*proto.Session, bool, error) {
+func (n *Node) runtimeStartWithAck(ctx context.Context, h *runtimeConn, params map[string]any, visitorBefore map[string]bool) (*proto.Session, bool, error) {
 	cctx, cancel := context.WithTimeout(ctx, runtimeStartBudget)
 	defer cancel()
 	callParams := maps.Clone(params)
@@ -1246,6 +1250,11 @@ func (n *Node) runtimeStartWithAck(ctx context.Context, h *runtimeConn, params m
 	sess, isolated, err := nodekit.DecodeRuntimeStartReply(raw)
 	if err != nil {
 		return nil, false, err
+	}
+	if visitorBefore != nil && h.agent() == piAgent {
+		if err := n.claimPiVisitor(visitorBefore, sess.SessionID); err != nil {
+			return nil, false, err
+		}
 	}
 	s, err := n.listStartedAtGen(h, startGen, sess, "")
 	return s, isolated, err

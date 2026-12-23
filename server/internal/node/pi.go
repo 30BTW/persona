@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -21,14 +22,30 @@ import (
 // A pi session that ran in a terminal and has stopped is resumed in the machine's engine, herdr or Orca (`pi --session`,
 // the runtime's resume_argv), never in pi-web.
 
+func (h *runtimeConn) canPreparePiVisitor(launcher string) bool {
+	return launcher == "pi-web" && h.agent() == piAgent && h.id() == "pi-files" && !h.remoteAgent() && !h.isDaemon()
+}
+
+// Reserve a fresh Pi ID under the state writer lock. Check both the initial
+// snapshot and any record written while Pi was preparing the empty session.
+func (n *Node) claimPiVisitor(before map[string]bool, id string) error {
+	if before == nil || before[id] || !runtimeIDRe.MatchString(id) || n.state == nil {
+		return nodekit.ErrVisitorMismatch
+	}
+	s := n.state
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	if _, exists := s.get(id); exists || !s.updateRecordPersistLocked(id, &sessionState{Visitor: true}, func(*sessionState) bool { return true }) {
+		return nodekit.ErrVisitorMismatch
+	}
+	return nil
+}
+
 // piResumeWait is how long a resume in the engine waits for the pi it started to list the session (its extension).
 var piResumeWait = 30 * time.Second
 
 // validPane: a pane id a runtime may name.
 func validPane(p string) bool { return light.ValidPane(p) }
-
-// piNoExtension is the notice a running pi without Persona's extension carries.
-const piNoExtension = light.PiNoExtension
 
 // piSession is the session the pi in pane a runs: what herdr's pi integration reported (its session file), else what
 // the extension in it said (the pane in its list), else the pane a resume of ours started it in.
@@ -44,44 +61,9 @@ func (n *Node) piSession(a host.Agent) string {
 	return n.panes[a.PaneID]
 }
 
-// mergePiRow completes a herdr row of the family (pi, omp) with what the extension serving it lists: the title, the
-// last thing said, the model, a revision that moves with the conversation, and "needs you" while it waits for the
-// phone. Without one the row says what is missing.
 func (n *Node) mergePiRow(s *proto.Session) {
 	r, _, ok := n.runtimes.rowOf(s.SessionID)
-	if !ok {
-		s.ReadOnlyReason = piFamilyNoExtension(s.Agent)
-		return
-	}
-	if r.Title != "" {
-		s.Title, s.TitleManual, s.TitleSource = r.Title, r.TitleManual, r.TitleSource
-	}
-	s.SetOutputTokens(int(r.OutputTokensValue()))
-	if r.ContextTokens > 0 {
-		s.ContextTokens = r.ContextTokens
-	}
-	if r.ContextWindow > 0 {
-		s.ContextWindow = r.ContextWindow
-	}
-	if bd := r.ContextBreakdown(); bd != nil {
-		s.SetContextBreakdown(bd)
-	}
-	if r.LastText != "" {
-		s.LastText = r.LastText
-	}
-	s.Model, s.UpdatedAt, s.Rev = r.Model, r.UpdatedAt, r.Rev
-	if r.Effort != "" {
-		s.Effort = r.Effort
-	}
-	if len(r.Efforts) > 0 {
-		s.Efforts = r.Efforts
-	}
-	if r.Launcher != "" && s.Launcher == "" {
-		s.Launcher = r.Launcher
-	}
-	if r.Status == proto.StatusBlocked {
-		s.Status = proto.StatusBlocked
-	}
+	light.MergePiRow(s, r, ok)
 }
 
 // resumeInEngine resumes a session its runtime lists offline with a resume_argv (a pi that ran in herdr) in a new tab
@@ -154,26 +136,23 @@ func (n *Node) resumeInTerminal(ctx context.Context, cwd string, argv []string, 
 		return nil, fmt.Errorf("run %s: %w", argv[0], err)
 	}
 	n.bindPane(pane, id) // the pane is this session's before herdr or the extension says so
-	deadline := time.Now().Add(piResumeWait)
-	for {
-		if r, owner, ok := n.runtimes.rowOf(id); ok && isNewOwner(owner) && r.Status != proto.StatusOffline {
-			_ = n.refreshHosts(ctx)
-			if params == nil { // started to be watched, not sent to
-				return nil, nil
-			}
-			res, err, _ := n.runtimeHandle(ctx, owner, "session.send", params)
-			return res, err
-		}
-		if time.Now().After(deadline) {
-			screen, _ := n.readPane(ctx, pane, "recent-unwrapped", 30)
-			seconds, tail := int(piResumeWait.Seconds()), lastLines(screen, 12)
-			return nil, refusal(notRunning, i18n.T(i18n.From(ctx), "rpc-errors.not_running_resume_timeout", i18n.Args{"seconds": seconds})+"\n"+tail,
-				map[string]any{"reason": notRunningResumeTimeout, "seconds": seconds, "detail": tail})
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(200 * time.Millisecond):
-		}
+	owner, err := light.WaitForExtension(ctx, piResumeWait, func() (*runtimeConn, bool) {
+		r, owner, ok := n.runtimes.rowOf(id)
+		return owner, ok && isNewOwner(owner) && r.Status != proto.StatusOffline
+	})
+	if err != nil {
+		return nil, err
 	}
+	if owner == nil {
+		screen, _ := n.readPane(ctx, pane, "recent-unwrapped", 30)
+		seconds, tail := int(piResumeWait.Seconds()), lastLines(screen, 12)
+		return nil, refusal(notRunning, i18n.T(i18n.From(ctx), "rpc-errors.not_running_resume_timeout", i18n.Args{"seconds": seconds})+"\n"+tail,
+			map[string]any{"reason": notRunningResumeTimeout, "seconds": seconds, "detail": tail})
+	}
+	_ = n.refreshHosts(ctx)
+	if params == nil {
+		return nil, nil
+	}
+	res, err, _ := n.runtimeHandle(ctx, owner, "session.send", params)
+	return res, err
 }

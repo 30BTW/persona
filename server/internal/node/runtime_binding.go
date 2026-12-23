@@ -198,7 +198,7 @@ func (n *Node) callRuntimeTool(ctx context.Context, reg *runtimeRegistry, h *run
 	}
 	assistant := p.Assistant && h.assistant() && owned && n.isAssistantSession(p.SessionID)
 	if isGuest && (!runtimeSessionID(p.SessionID) || !owned || !n.runtimeSupportsGuest(h) || checkGuestToolsForKind(guestKind, guestTools) != nil || !slices.Contains(guestTools, p.Name)) ||
-		!isGuest && !owned && p.SessionID != "" && n.isRouterSession(p.SessionID) {
+		!isGuest && !owned && p.SessionID != "" && (n.isRouterSession(p.SessionID) || h.agent() == piAgent && n.isVisitorSession(p.SessionID)) {
 		return toolVisibilityDenied(), nil
 	}
 	if !assistant && slices.Contains(callerTools, p.Name) && !owned {

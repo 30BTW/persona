@@ -273,7 +273,7 @@ func (s *Service) Start(ctx context.Context, turn assistantwire.LarkxDMGuestTurn
 		}
 		actualSession, err = h.StartGuest(ctx, machine, session, k, prompt, tools, purpose, fullSession)
 	} else {
-		err = h.SendOnce(ctx, machine, session, prompt, "larkxdm:"+requestID)
+		err = h.SendOnce(ctx, machine, map[string]any{"session_id": session, "text": prompt, "client_msg_id": "larkxdm:" + requestID})
 		var mismatch *rpc.Error
 		if fullSession && errors.As(err, &mismatch) && mismatch.Code == "visitor_session_mismatch" {
 			// Pre-upgrade visitor full session lacks the persisted visitor mark on the node; rotate once to a

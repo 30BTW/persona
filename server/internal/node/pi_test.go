@@ -276,6 +276,16 @@ func TestPiInHerdrFoundByTheExtensionsPane(t *testing.T) {
 // An async request for a launcher whose agent owns its session ID starts Pi synchronously, then sends the prompt once
 // through the extension's real session instead of returning a placeholder ID.
 func TestSessionStartPiWithoutAgentTypeUsesItsRealSessionForTheFirstMessage(t *testing.T) {
+	testPiFirstSend(t, false, true)
+}
+
+// A promptless Pi start returns the extension's session ID. Repeated sends with one client_msg_id reach it once.
+func TestSessionStartPiWithoutPromptReturnsItsRealSessionBeforeTheFirstSend(t *testing.T) {
+	t.Run("owner", func(t *testing.T) { testPiFirstSend(t, false, false) })
+	t.Run("visitor", func(t *testing.T) { testPiFirstSend(t, true, false) })
+}
+
+func testPiFirstSend(t *testing.T, visitor, initial bool) {
 	n, f, home, rh := piHerdrNode(t)
 	cwd := mkdir(t, filepath.Join(home, "proj"))
 	n.shellSettled = true // Keep shell settling outside this test; it exercises session identity and first-message routing.
@@ -294,75 +304,32 @@ func TestSessionStartPiWithoutAgentTypeUsesItsRealSessionForTheFirstMessage(t *t
 	})
 
 	const prompt = "Inspect the parser and report the issue."
-	result, err := request(t, n, "session.start", map[string]any{
-		"cwd": cwd, "workspace_id": "w1", "launcher": "pi", "prompt": prompt, "async": true,
-		// The Web request omits agent_type and session_id for this launcher.
-	})
+	params := map[string]any{"cwd": cwd, "workspace_id": "w1", "launcher": "pi", "async": true}
+	if visitor {
+		params["visitor"], params["session_id"] = true, "01a10000-0000-7000-8000-0000000000e2"
+	}
+	if initial {
+		params["prompt"] = prompt
+	}
+	result, err := request(t, n, "session.start", params)
 	if err != nil {
 		t.Fatalf("start: %v\nherdr calls:\n%s", err, strings.Join(f.trace(), "\n"))
 	}
 	s := decodeSessions(t, []any{result["session"]})[0]
-	if s.SessionID != piSID || s.Agent != piAgent || s.Starting {
-		t.Fatalf("returned session %+v, want Pi's reported session %s", s, piSID)
+	if s.SessionID != piSID || s.Agent != piAgent || s.Starting || n.isVisitorSession(piSID) != visitor {
+		t.Fatalf("returned session %+v, want ready Pi session %s, visitor=%v", s, piSID, visitor)
 	}
 	rt := <-runtimes
-	messages := rt.got("session.send")
-	if len(messages) != 1 {
-		t.Fatalf("Pi received %d first-message sends, want one: %s", len(messages), messages)
-	}
-	var sent struct {
-		SessionID string `json:"session_id"`
-		Text      string `json:"text"`
-	}
-	if err := json.Unmarshal(messages[0], &sent); err != nil {
-		t.Fatal(err)
-	}
-	if sent.SessionID != piSID || sent.Text != prompt {
-		t.Fatalf("first message routed to %q with text %q", sent.SessionID, sent.Text)
-	}
-}
-
-// A promptless Pi start returns the extension's session ID; repeated sends with one client_msg_id reach the extension once.
-func TestSessionStartPiWithoutPromptReturnsItsRealSessionBeforeTheFirstSend(t *testing.T) {
-	n, f, home, rh := piHerdrNode(t)
-	cwd := mkdir(t, filepath.Join(home, "proj"))
-	n.shellSettled = true // Keep shell settling outside this test; it exercises the two-stage Web flow.
-	f.reply("workspace.list", map[string]any{"workspaces": []any{map[string]any{"workspace_id": "w1", "label": "proj"}}})
-	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
-	f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": "w1:p2"}})
-	runtimes := make(chan *fakeRuntime, 1)
-	f.after(func(c herdrCall) {
-		if c.Method == "pane.send_input" && strings.Contains(c.String(), "HERDR_AGENT=pi") {
-			go func() {
-				runtimes <- piExtension(t, rh, "pi-promptless", map[string]any{
-					"session_id": piSID, "status": "idle", "pane_id": "w1:p2", "cwd": cwd,
-				})
-			}()
+	if !initial {
+		if sends := rt.got("session.send"); len(sends) != 0 {
+			t.Fatalf("promptless start sent a message: %s", sends)
 		}
-	})
-
-	result, err := request(t, n, "session.start", map[string]any{
-		"cwd": cwd, "workspace_id": "w1", "launcher": "pi", "async": true,
-		// This mirrors the first, promptless Web creation request: no agent_type, prompt or session_id.
-	})
-	if err != nil {
-		t.Fatalf("start: %v\nherdr calls:\n%s", err, strings.Join(f.trace(), "\n"))
-	}
-	s := decodeSessions(t, []any{result["session"]})[0]
-	if s.SessionID != piSID || s.Agent != piAgent || s.Starting {
-		t.Fatalf("returned session %+v, want ready Pi session %s", s, piSID)
-	}
-	rt := <-runtimes
-	if sends := rt.got("session.send"); len(sends) != 0 {
-		t.Fatalf("promptless start sent a message: %s", sends)
-	}
-
-	const prompt, clientMsgID = "Send the first task once.", "pi-first-message"
-	for range 2 {
-		if _, err := request(t, n, "session.send", map[string]any{
-			"session_id": piSID, "text": prompt, "client_msg_id": clientMsgID,
-		}); err != nil {
-			t.Fatalf("first send/retry: %v", err)
+		for range 2 {
+			if _, err := request(t, n, "session.send", map[string]any{
+				"session_id": piSID, "text": prompt, "client_msg_id": "pi-first-message", "visitor": visitor,
+			}); err != nil {
+				t.Fatalf("first send/retry: %v", err)
+			}
 		}
 	}
 	sends := rt.got("session.send")
@@ -388,7 +355,7 @@ func TestPiInHerdrWithoutTheExtension(t *testing.T) {
 	file := filepath.Join(home, "2026-11-02T04-51-17-356Z_"+piSID+".jsonl")
 	seedAgents(t, n, f, piPaneAgent("w1:p3", "/w", file))
 	s := onlyRow(t, listSessions(t, n), piSID)
-	if s.ReadOnlyReason != piNoExtension || s.PaneID != "w1:p3" {
+	if s.ReadOnlyReason != piFamilyNoExtension(piAgent) || s.PaneID != "w1:p3" {
 		t.Fatalf("%+v", s)
 	}
 	res, err := request(t, n, "session.items", map[string]any{"session_id": piSID, "turns": 2})
@@ -561,5 +528,24 @@ func TestResumeInTerminalPreLaunchFailureClosesTabAndLeavesNoBinding(t *testing.
 				t.Fatalf("state.panes()[w1:p2] = %q, want empty after failed resume", stored)
 			}
 		})
+	}
+}
+
+func TestPiVisitorRuntimeStartCollision(t *testing.T) {
+	n, _ := runtimeNode(t)
+	rt := dialRuntime(t, n, map[string]any{"runtime": "pi-files", "agent": "pi", "name": "Pi Web", "launcher": "pi-web", "caps": map[string]any{"start": true, "send": true}})
+	cwd := t.TempDir()
+	setRuntimeAnswer(rt, func(method string, raw json.RawMessage) (any, error) {
+		if method != "session.start" {
+			return nil, nil
+		}
+		// The owner acquired the ID after sessionsBefore, while the RPC was in flight.
+		n.state.put(piSID, sessionState{Launcher: "pi-web", Cwd: "owner"})
+		return map[string]any{"session": proto.Session{SessionID: piSID, Cwd: cwd, Status: proto.StatusIdle}}, nil
+	})
+	_, _, err, handled := n.runtimeStart(t.Context(), runtimeStartParams{Launcher: "pi-web", Cwd: cwd, Visitor: true})
+	st, ok := n.state.get(piSID)
+	if !handled || refusalCode(err) != "visitor_session_mismatch" || !ok || st.Visitor || st.Cwd != "owner" || len(rt.got("session.close")) > 0 {
+		t.Fatalf("owner collision: handled=%v err=%v exists=%v visitor=%v cwd=%q", handled, err, ok, st.Visitor, st.Cwd)
 	}
 }

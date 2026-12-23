@@ -219,3 +219,22 @@ The normal durable delivery path waits for idle, so the next `before_agent_start
 can apply the fresh snapshot and policy together. An answer to the current turn's
 own question may resolve that question without changing its role or permissions.
 Ordinary coding Agent steering is unchanged.
+
+### Visitor sessions
+
+With `guest_dm_full_session` enabled, the `pi-web` launcher can host a full
+visitor DM. Visitor Agents can use `pi-web` or the terminal `pi` launcher.
+Both require a node announcing `visitor_isolation_v1` and `visitor_pi_start.v1`.
+The separate narrow guest mode still requires a guest-isolated runtime.
+
+Pi chooses its own session ID. The disk companion prepares the web session
+with `ensure_session`, or the extension reports the ID of the new terminal
+pane. The node records the visitor mark and the manager checks the ID against
+existing sessions and concurrent starts. Only after saving the actual ID and
+binding the full DM's reply target does the manager send the first message.
+This also covers tool discovery on a different live Pi connection.
+A failed prepare releases no input. Descendants cannot reply as the DM.
+
+Persona restricts its own tools and omits owner memory. Pi retains its local
+file and shell permissions. Use a computer and working directory appropriate
+for the access you intend to grant.

@@ -40,7 +40,7 @@ type Host interface {
 	// StartGuest starts either an isolated visitor guest (fullSession=false) or an opt-in ordinary Persona
 	// conversation (fullSession=true), returning the runtime session id.
 	StartGuest(ctx context.Context, machine, id, key, prompt string, tools []string, purpose string, fullSession bool) (string, error)
-	SendOnce(ctx context.Context, machine, session, text, clientMessageID string) error
+	SendOnce(ctx context.Context, machine string, params map[string]any) error
 	// SessionReusable reports whether a previously bound conversation is still active (not archived, deleted, or
 	// confirmed missing on machine). Returning false causes the next visitor turn to start a fresh session.
 	SessionReusable(ctx context.Context, machine, session string) bool

@@ -106,6 +106,10 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 		return nil, nil, nodekit.ErrVisitorMismatch
 	}
 	visitor := (p.Resume == "" && p.Visitor) || n.isVisitorSession(p.Resume) || n.isVisitorSession(p.SessionID)
+	piStart := visitor && p.Resume == "" && (p.Launcher == "pi-web" || p.Launcher == piAgent || h.agent() == piAgent)
+	if piStart && (!h.canPreparePiVisitor(p.Launcher) || p.Prompt != "" || len(p.Images) > 0) {
+		return nil, nil, nodekit.ErrVisitorMismatch
+	}
 	visitorIsolated := visitor && n.runtimeSupportsGuest(h)
 	before := n.sessionsBefore(visitor)
 	if visitorIsolated {
@@ -281,6 +285,11 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	}
 	if visitorIsolated {
 		if err := n.verifyAttestedGuestStart(ctx, h, pendingGuest, s, ""); err != nil {
+			return nil, nil, err
+		}
+	}
+	if piStart {
+		if err := n.claimPiVisitor(before, s.SessionID); err != nil {
 			return nil, nil, err
 		}
 	}

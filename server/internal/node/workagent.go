@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
+	"github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -300,6 +301,7 @@ func (n *Node) startWorkAgentWithResume(ctx context.Context, launch host.Launche
 }
 
 func (n *Node) startWorkAgentWithConfig(ctx context.Context, launch host.Launcher, cwd, launcher, kind, model, effort, mode, prompt, ws, tabName, resumeConv string, orch *proto.OrchestratorConfig) (*proto.Session, error) {
+	before := n.sessionsBefore(kind == piAgent && nodekit.VisitorFrom(ctx))
 	herdrName, program, ok := workAgent(kind)
 	if !ok {
 		return nil, unsupportedAgentTypeError(kind)
@@ -421,7 +423,7 @@ func (n *Node) startWorkAgentWithConfig(ctx context.Context, launch host.Launche
 	done := typed.done
 	defer done()
 	if kind == piAgent {
-		return n.finishPiStart(ctx, launch, created, cwd, launcher, model, prompt, done)
+		return n.finishPiStart(ctx, launch, created, cwd, launcher, model, prompt, done, before)
 	}
 	exited := &paneStartExit{file: typed.path}
 	var welcome agyWelcomeWatch
@@ -489,40 +491,49 @@ func (n *Node) workAgentStartCommand(ctx context.Context, launch host.Launcher, 
 
 // finishPiStart waits for the extension in the pi just started to list its session, then sends the first message
 // through it. The agent is quit and its tab is kept when the extension never lists it: the message is not typed into pi.
-func (n *Node) finishPiStart(ctx context.Context, launch host.Launcher, created *host.Created, cwd, launcher, model, prompt string, done func()) (*proto.Session, error) {
+func (n *Node) finishPiStart(ctx context.Context, launch host.Launcher, created *host.Created, cwd, launcher, model, prompt string, done func(), before map[string]bool) (*proto.Session, error) {
 	pane := created.Pane.String()
-	deadline := time.Now().Add(piResumeWait)
-	for {
-		if id := n.runtimes.sessionInPane(pane, n.ownPane); id != "" {
-			if err := n.refreshHosts(ctx); err != nil {
-				return nil, err
-			}
-			n.noteWorkAgent(ctx, launch, pane, id, cwd, launcher, piAgent, model, "", "")
-			if prompt != "" {
-				if err := n.sendToPi(ctx, id, prompt); err != nil {
-					return nil, fmt.Errorf("send first message: %w", err)
-				}
-			}
-			a, _ := n.agent(id)
-			if a.Agent == "" {
-				a = host.Agent{Agent: piAgent, PaneID: pane}
-			}
-			session := n.sessionFor(id, a)
-			session.Agent = piAgent
-			return session, nil
-		}
-		if time.Now().After(deadline) {
+	id, err := light.WaitForExtension(ctx, piResumeWait, func() (string, bool) {
+		id := n.runtimes.sessionInPane(pane, n.ownPane)
+		return id, id != ""
+	})
+	if id == "" {
+		if err == nil {
 			screen, _ := n.readPane(ctx, pane, "recent-unwrapped", 30)
-			err := refusal("pi_no_extension", fmt.Sprintf("pi 起来了，但 %d 秒内没有 Persona 扩展报这个会话，首条消息没有发送。装上扩展（pi install）再开。\n%s",
+			err = refusal("pi_no_extension", fmt.Sprintf("pi 起来了，但 %d 秒内没有 Persona 扩展报这个会话，首条消息没有发送。装上扩展（pi install）再开。\n%s",
 				int(piResumeWait.Seconds()), lastLines(screen, 12)), nil)
-			return nil, n.abandonStartAfterDone(ctx, created, piAgent, done, err)
 		}
-		select {
-		case <-ctx.Done():
-			return nil, n.abandonStartAfterDone(ctx, created, piAgent, done, ctx.Err())
-		case <-time.After(200 * time.Millisecond):
+		return nil, n.abandonStartAfterDone(ctx, created, piAgent, done, err)
+	}
+	if err := n.refreshHosts(ctx); err != nil {
+		return nil, err
+	}
+	_, owner, live := n.runtimes.rowOf(id)
+	if before != nil {
+		if !live || owner.agent() != piAgent || owner.remoteAgent() || owner.isDaemon() {
+			return nil, nodekit.ErrVisitorMismatch
+		}
+		if err := n.claimPiVisitor(before, id); err != nil {
+			return nil, err
 		}
 	}
+	n.noteWorkAgent(ctx, launch, pane, id, cwd, launcher, piAgent, model, "", "")
+	if prompt != "" {
+		if !live {
+			return nil, refusal("pi_no_extension", light.PiNoExtension+"。这次没有发送。", nil)
+		}
+		params, _ := json.Marshal(map[string]any{"session_id": id, "text": prompt})
+		if _, err, _ := n.runtimeHandle(ctx, owner, "session.send", params); err != nil {
+			return nil, fmt.Errorf("send first message: %w", err)
+		}
+	}
+	a, _ := n.agent(id)
+	if a.Agent == "" {
+		a = host.Agent{Agent: piAgent, PaneID: pane}
+	}
+	session := n.sessionFor(id, a)
+	session.Agent = piAgent
+	return session, nil
 }
 
 // noteWorkAgent records the session as Persona's, bound to its pane, so herdr resumes it the way it was started. An agy's
@@ -540,21 +551,6 @@ func (n *Node) noteWorkAgent(ctx context.Context, launch host.Launcher, pane, id
 	n.bindPane(pane, id)
 	n.namePersonaTab(ctx, pane, id) // the tab was marked before the session was known (personatab.go)
 	n.holdResume(ctx, launch, pane, id, agentLaunch{Agent: kind, Launcher: launcher, Model: model, Effort: effort, Mode: mode, ID: id})
-}
-
-// sendToPi delivers text to a pi session through the extension that serves it. Refused, with nothing typed, when no
-// extension does.
-func (n *Node) sendToPi(ctx context.Context, id, text string) error {
-	if _, _, ok := n.runtimes.rowOf(id); !ok {
-		return refusal("pi_no_extension", piNoExtension+"。这次没有发送。", nil)
-	}
-	owner := n.runtimes.ownerOf(id)
-	if owner == nil {
-		return refusal("pi_no_extension", piNoExtension+"。这次没有发送。", nil)
-	}
-	params, _ := json.Marshal(map[string]any{"session_id": id, "text": text})
-	_, err, _ := n.runtimeHandle(ctx, owner, "session.send", params)
-	return err
 }
 
 // workAgentRegisterWait bounds how long a start waits for herdr to report the work agent in its pane. A slow Windows

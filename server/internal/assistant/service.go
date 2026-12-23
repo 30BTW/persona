@@ -1240,7 +1240,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	}
 	assignmentAt := time.Now().UTC()
 	ctx, wireParams := agyRelayWireParams(ctx, device, method, params)
-	raw, err := json.Marshal(wireParams)
+	raw, err := json.Marshal(larkxComponent(s).PrepareVisitorStart(kept, wireParams))
 	if err != nil {
 		return beforeNodeWrite(method, err)
 	}

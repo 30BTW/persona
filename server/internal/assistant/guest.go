@@ -261,8 +261,8 @@ func (h larkxDMHost) Owner(ctx context.Context) string     { return h.s.owner(ct
 func (h larkxDMHost) Locale(ctx context.Context) string    { return h.s.hello(ctx).Locale }
 func (h larkxDMHost) Lang(ctx context.Context) i18n.Lang   { return h.s.lang(ctx) }
 func (h larkxDMHost) Logf(f string, a ...any)              { h.s.logf(f, a...) }
-func (h larkxDMHost) SendOnce(ctx context.Context, m, s, text, id string) error {
-	return h.s.sendOnce(ctx, m, map[string]any{"session_id": s, "text": text, "client_msg_id": id})
+func (h larkxDMHost) SendOnce(ctx context.Context, machine string, params map[string]any) error {
+	return h.s.sendOnce(ctx, machine, params)
 }
 func (h larkxDMHost) AppCall(ctx context.Context, app, method string, p, out any) error {
 	return h.s.appCall(ctx, app, method, p, out)
