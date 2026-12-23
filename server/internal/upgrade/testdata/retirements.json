@@ -381,7 +381,7 @@
       "consumers": [{"match": "route", "value": "DELETE /api/v1/todos/{id}"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/35867"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38491"}
       ],
@@ -399,7 +399,7 @@
       "consumers": [{"match": "route", "value": "DELETE /api/v1/todos/{id}/agents/{mid}/{sid}"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34614"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34466"}
       ],
@@ -416,7 +416,7 @@
       "consumers": [{"match": "route", "value": "DELETE /api/v1/todos/{id}/blockers/{blockerId}"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/36169"}
       ],
       "state": "deprecated",
@@ -432,7 +432,7 @@
       "consumers": [{"match": "route", "value": "DELETE /api/v1/todos/{id}/decision-later"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/27853"}
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/05351430a533f9379ae4b0d5b1a88ff8cf9efb6d"}
       ],
       "state": "deprecated",
       "removed_in": ""
@@ -447,7 +447,7 @@
       "consumers": [{"match": "route", "value": "DELETE /api/v1/todos/{id}/external-run"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38724"}
       ],
       "state": "deprecated",
@@ -463,7 +463,7 @@
       "consumers": [{"match": "route", "value": "DELETE /api/v1/todos/{id}/seen"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/35867"}
       ],
       "state": "deprecated",
@@ -480,7 +480,7 @@
       "consumers": [{"match": "route", "value": "DELETE /api/v1/todos/{id}/someday"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20072"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/807b9bfef63aa67c9425ff9dccbfb83a17d864f5"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38491"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/39045"}
       ],
@@ -562,7 +562,7 @@
       "consumers": [{"match": "route", "value": "GET /api/v1/todos/decisions/groups"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20594"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/45efd9af95699aee2be5651e66ee9d8bd5189475"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38904"}
       ],
       "state": "deprecated",
@@ -579,10 +579,11 @@
       "consumers": [{"match": "route", "value": "GET /api/v1/todos/{id}"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20077"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/f1db907e58547fbc2dc8963af61ae9afd3d26537"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38908"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/39045"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/39202"}
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/39202"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/39327"}
       ],
       "state": "deprecated",
       "removed_in": ""
@@ -645,7 +646,7 @@
       "consumers": [{"match": "route", "value": "GET /api/v1/todos/{id}/decisions"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34614"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38724"}
       ],
@@ -680,7 +681,7 @@
       "consumers": [{"match": "route", "value": "GET /api/v1/todos/{id}/handoffs"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34614"}
       ],
       "state": "deprecated",
@@ -697,7 +698,7 @@
       "consumers": [{"match": "route", "value": "GET /api/v1/todos/{id}/images/{image}"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20077"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/f1db907e58547fbc2dc8963af61ae9afd3d26537"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/39142"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38904"}
       ],
@@ -814,7 +815,7 @@
       "consumers": [{"match": "route", "value": "GET /api/v1/todos/{id}/trace"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20594"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/45efd9af95699aee2be5651e66ee9d8bd5189475"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38519"}
       ],
       "state": "deprecated",
@@ -863,7 +864,7 @@
       "consumers": [{"match": "route", "value": "GET /api/v1/todos/mergetrain"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20466"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/3c32c3b8fb8086c14e2675dea388bb032dde2a36"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/36585"}
       ],
       "state": "deprecated",
@@ -917,7 +918,7 @@
       ],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20077"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/f1db907e58547fbc2dc8963af61ae9afd3d26537"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38519"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38491"}
       ],
@@ -935,7 +936,7 @@
       "consumers": [{"match": "route", "value": "PATCH /api/v1/todos/{id}"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/35867"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38491"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38904"},
@@ -955,7 +956,7 @@
       "consumers": [{"match": "route", "value": "PATCH /api/v1/todos/{id}/decisions/{did}"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34614"}
       ],
       "state": "deprecated",
@@ -999,7 +1000,7 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/decisions/batch"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20594"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/45efd9af95699aee2be5651e66ee9d8bd5189475"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38904"}
       ],
       "state": "deprecated",
@@ -1044,7 +1045,7 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/accept"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34614"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34481"}
       ],
@@ -1062,7 +1063,7 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/asks/{ask}/answer"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/36169"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34481"}
       ],
@@ -1143,7 +1144,7 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/blockers"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/36169"}
       ],
       "state": "deprecated",
@@ -1159,9 +1160,9 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/blockers/{blockerId}/satisfy"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20395"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/27157"}
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/943533e16098f59fda972106e5885e70c731938e"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/afcb03addbcb0c85125ee040d48330ed22ed977d"}
       ],
       "state": "deprecated",
       "removed_in": ""
@@ -1191,7 +1192,7 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/decision-dismiss"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/36169"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34466"}
       ],
@@ -1209,7 +1210,7 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/decisions"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34614"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38724"}
       ],
@@ -1226,7 +1227,7 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/decision-undo-dismiss"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/36169"}
       ],
       "state": "deprecated",
@@ -1243,7 +1244,7 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/done-check"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/35867"}
       ],
       "state": "deprecated",
@@ -1275,7 +1276,7 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/handoff"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34614"}
       ],
       "state": "deprecated",
@@ -1291,8 +1292,8 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/merge"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20466"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20920"}
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/3c32c3b8fb8086c14e2675dea388bb032dde2a36"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/4dd74f82e89c7724ee6a4fd34466ac92140ff302"}
       ],
       "state": "deprecated",
       "removed_in": ""
@@ -1433,7 +1434,7 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/retry"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34614"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34481"}
       ],
@@ -1466,8 +1467,8 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/split"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20466"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20920"}
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/3c32c3b8fb8086c14e2675dea388bb032dde2a36"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/4dd74f82e89c7724ee6a4fd34466ac92140ff302"}
       ],
       "state": "deprecated",
       "removed_in": ""
@@ -1483,7 +1484,7 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/start/answer"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34614"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34481"}
       ],
@@ -1578,7 +1579,7 @@
       ],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20072"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/807b9bfef63aa67c9425ff9dccbfb83a17d864f5"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34466"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38491"}
       ],
@@ -1595,7 +1596,7 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/reorganize"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20594"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/45efd9af95699aee2be5651e66ee9d8bd5189475"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/36585"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/36600"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38519"}
@@ -1614,8 +1615,8 @@
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/retitle"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20594"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20920"}
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/45efd9af95699aee2be5651e66ee9d8bd5189475"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/4dd74f82e89c7724ee6a4fd34466ac92140ff302"}
       ],
       "state": "deprecated",
       "removed_in": ""
@@ -1645,7 +1646,7 @@
       "consumers": [{"match": "route", "value": "PUT /api/v1/todos/{id}/agents/{mid}/{sid}"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34614"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34466"}
       ],
@@ -1705,7 +1706,7 @@
       "consumers": [{"match": "route", "value": "PUT /api/v1/todos/{id}/decision-later"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/27853"}
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/05351430a533f9379ae4b0d5b1a88ff8cf9efb6d"}
       ],
       "state": "deprecated",
       "removed_in": ""
@@ -1720,7 +1721,7 @@
       "consumers": [{"match": "route", "value": "PUT /api/v1/todos/{id}/external-run"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38724"}
       ],
       "state": "deprecated",
@@ -1772,7 +1773,7 @@
       "consumers": [{"match": "route", "value": "PUT /api/v1/todos/{id}/restored"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20072"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/807b9bfef63aa67c9425ff9dccbfb83a17d864f5"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38908"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/39202"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/39226"}
@@ -1790,7 +1791,7 @@
       "consumers": [{"match": "route", "value": "PUT /api/v1/todos/{id}/seen"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20112"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/1cfe6b8f30682503eba8a6e209558b8afc3b1f81"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/35867"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34571"}
       ],
@@ -1808,7 +1809,7 @@
       "consumers": [{"match": "route", "value": "PUT /api/v1/todos/{id}/someday"}],
       "evidence": [
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
-        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/20072"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/807b9bfef63aa67c9425ff9dccbfb83a17d864f5"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/38491"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/39045"}
       ],
