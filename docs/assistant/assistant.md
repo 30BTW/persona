@@ -3934,6 +3934,14 @@ Handoffs require both covered history and a verified summary checkpoint before b
 exports and user-input position projections still use the runtime. A stale source revision is checked before old
 coverage is reused. Database failures retain the runtime read path.
 
+A page asked for by `turns` costs what its turns hold, not what is stored behind them (#39833): the row limit (2,000, or
+10,000 for a background-folded read) only caps how far back the turns may reach. `logread.WithTurnWindow` tells the
+store how many page prompts the reader keeps, and `logread.ReadBatches` reads batches of 64, 128, then 256 rows from the
+newest end until those prompts and one older line are loaded. The older line proves that there is more to page to. A
+store that ignores the hint returns more rows and the same page. A logical conversation takes each segment's page as
+durable history built it (`durablehistory.WithPageTaker`) instead of decoding the JSON the same process has just
+encoded; the items are shared, so a reader copies one before changing it.
+
 A conversation being written is always a revision behind in the database, so its reads go to the source. Such a read
 waits at most 300 ms (`historyStoreWait`) for its page to be stored; a slower store (which may read cut items whole
 from the node, one by one) finishes after the answer, one store per conversation at a time, and a page arriving while
