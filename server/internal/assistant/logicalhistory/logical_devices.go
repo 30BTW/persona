@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -719,6 +720,68 @@ func IsMissingTranscriptErr(err error) bool {
 	}
 	code, coded := supervisequeue.ErrorCode(err)
 	return coded && code == codeSessionNotFound
+}
+
+// IdleSwitchTarget reports whether the target can be configured before its first input. The switch stays
+// open for first-turn rollback unless the owner explicitly chooses another target.
+func (s *Component) IdleSwitchTarget(ctx context.Context, c *db.LogicalConversation, book *convswitch.Component) bool {
+	active, ok := c.Active()
+	op := c.Switch
+	if !ok || op == nil || op.Phase != "active" || op.ExpectedEpoch+1 != c.Epoch || op.TargetSegment != active.ID ||
+		ClearIntent(op) != nil || !s.IsZeroTurnPreparedSegment(ctx, c, active) {
+		return false
+	}
+	// A batch owns its own settlement. In particular a usage-limit fallback
+	// must wait for the first real input, even on a pristine target.
+	state, _, err := book.Load(ctx)
+	if err != nil {
+		return false
+	}
+	for _, batch := range state.Batches {
+		for _, item := range batch.Items {
+			if item.Machine == c.MachineID && item.ConversationID == c.SessionID && item.OperationID == op.OperationID {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// CheckSwitchControl runs on the conversation read under the execution lease.
+// An idle mode change keeps the first-turn receipt and rollback path intact.
+func (s *Component) CheckSwitchControl(ctx context.Context, c *db.LogicalConversation, method string, book *convswitch.Component, busy func(string, string, proto.Session) bool) error {
+	switch method {
+	case "session.switch", "session.resume", assistantwire.DeviceAssistantWarm:
+		if c.Switch != nil {
+			return s.host.Refusal(ctx, "busy")
+		}
+	case "session.modes":
+		if c.Switch == nil {
+			return nil
+		}
+		row, known := s.host.Session(ctx, c.MachineID, c.SessionID)
+		queue, ok := s.host.Store().(LogicalSwitchStore)
+		if !ok || !known || busy(c.MachineID, c.SessionID, row) || !s.IdleSwitchTarget(ctx, c, book) {
+			return s.host.Refusal(ctx, "busy")
+		}
+		if pending, err := queue.ConversationInputPending(ctx, c.MachineID, c.SessionID); err != nil {
+			return err
+		} else if pending {
+			return s.host.Refusal(ctx, "busy")
+		}
+	case assistantwire.DeviceSessionRewind:
+		if c.Switch != nil && c.Switch.Phase != "active" {
+			return &rpc.Error{Code: "rewind_busy", Message: "Wait for the conversation switch to finish before rewinding."}
+		}
+		if queue, ok := s.host.Store().(LogicalSwitchStore); ok {
+			if pending, err := queue.ConversationInputPending(ctx, c.MachineID, c.SessionID); err != nil {
+				return err
+			} else if pending {
+				return &rpc.Error{Code: "rewind_busy", Message: "Wait for queued messages before rewinding."}
+			}
+		}
+	}
+	return nil
 }
 
 // Empty runtime generations are not model turns. Recovery needs explicit

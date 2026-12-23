@@ -3984,7 +3984,15 @@ through provider pauses. When knowledge processing has no usable model (`model_u
 the switch goes ahead without a new summary: the recent turns and any earlier summary carry over, marked partial.
 Bounded or incomplete history is marked partial.
 
-The source stays recoverable until the target accepts its first turn. A definite refusal restores the source at a
+An idle target can take a permission or effort change before its first message (#39295). The manager applies the
+change to that segment under the execution lease. The source stays recoverable until the target accepts its first
+turn or the owner explicitly switches again. In the latter case the manager confirms the unused target and starts
+the next switch in one transaction, retaining the handoff for the next preparation. The new request names only
+the current epoch as usual. The manager supplies the previous operation ID internally and checks it under the
+conversation lock. Queued or unresolved input, pending approvals and active execution still block a new switch.
+Batch operations keep their own settlement rules below.
+
+A definite first-turn refusal restores the source at a
 new epoch, invalidates the abandoned target's history projection and releases the unsent queue there; an ambiguous
 start/send requires a positive receipt and is never blindly
 repeated. Retired callers lose manager tool authority immediately. Physical approval/timer work must settle before
