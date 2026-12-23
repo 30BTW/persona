@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/managerhost"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/navprefs/navprefshttp"
+	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
 	"github.com/nwverse/persona/server/internal/assistant/reqbody"
@@ -1591,4 +1592,37 @@ func entryDeadline(ctx context.Context, err error) error { return managerhost.En
 // ServingBuild reads only the configured hub's public health identity, never a caller-supplied URL.
 func (b *BusHub) ServingBuild(ctx context.Context) (string, error) {
 	return managerhost.ServingBuild(ctx, b.opts.Hub, b.opts.HTTPClient)
+}
+
+// recordNotify keeps a notify_user call beside the other north-star records.
+func (s *Service) recordNotify(ctx context.Context, machine, session, missed string) {
+	s.northStar().RecordNotify(ctx, machine, session, missed)
+}
+
+// ConversationSent: how an app's message to one of the assistant's conversations went, as the hub sent it.
+func (s *Service) ConversationSent(ctx context.Context, r ConversationSent) {
+	outcome := northstar.OutcomeFailed
+	switch r.Outcome {
+	case assistantwire.ConversationDelivered:
+		outcome = northstar.OutcomeOK
+	case assistantwire.ConversationUnknown:
+		outcome = northstar.OutcomeUnknown
+	}
+	if outcome == northstar.OutcomeFailed {
+		s.availability().AvailOwnerFailed(r.MachineID, r.SessionID) // nothing was sent: no reply to wait for (availability/availability.go)
+	}
+	// A direction's notes block counts as given only once the node took the send (direction_notes.go).
+	s.notesOwnerOutcome(ctx, r.SessionID, r.ClientMsgID, outcome != northstar.OutcomeFailed)
+	// Quiet messages kept for this conversation leave only once the node accepted the send (relay_later.go).
+	s.relayLaterOwnerOutcome(ctx, r.SessionID, r.ClientMsgID, outcome == northstar.OutcomeOK)
+	// An exact decision choice typed in a supervisor conversation settles only once delivered (#13041).
+	s.supervisorSettleOutcome(ctx, r)
+	s.northStar().RecordSend(ctx, r, outcome)
+}
+
+// appSendRefused: the manager refused an app's message to one of its conversations before the hub sent it
+// (SendParams), so the hub never tells ConversationSent; it is a failed resume all the same.
+func (s *Service) appSendRefused(machine, session string, err error) {
+	s.availability().AvailOwnerFailed(machine, session) // availability/availability.go
+	s.northStar().RecordSendAsync(machine, session, "resume", northstar.OriginApp, false, northstar.OutcomeFailed, northstar.ErrCode(err), err.Error())
 }

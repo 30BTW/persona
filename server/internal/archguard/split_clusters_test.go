@@ -342,9 +342,9 @@ var movedClusters = []struct {
 		"schedule_push", "schedule_quiet", "schedule_skip_next", "schedule_space", "schedule_state", "schedule_streak",
 		"schedule_tier", "schedule_todo.go", "schedule_wake_on", "delayed_waits"}, nil},
 	// The availability component (#24055): the owner's wait for a reply, what the rounds are spent on, the queue
-	// waits, who answers the cards and what supervision costs. availability_wire.go is the root's side of that
-	// boundary (the acceptance book's answered cards, the open to-dos, the queued conversations, the window's work
-	// events and the rounds the manager saw) and matches neither of these names.
+	// waits, who answers the cards and what supervision costs. kernel/assembly supplies the Host and registers the
+	// route; the root's acceptance-book reads and round ledger stay in acceptance.go and conversations.go, matching
+	// neither of these names.
 	{"assistant", "assistant/availability", []string{"availability.go", "availability_supervision.go"}, nil},
 	// The outbound text checks: the @mention parsing and validation of a message_send, the display sanitizing and the
 	// size limits, a library with no Host. outbound_privacy.go stays in the root with the privacy screen's setting
@@ -416,7 +416,8 @@ var movedClusters = []struct {
 		"external_sources_tools", "external_watch_tools", "external_watches_routes"}, nil},
 	// The north star (#7891): what the manager records for it, the readout, its route, the briefing's opening lines
 	// and the north-star command. The weekly readout (north_star_weekly.go), which counts the to-do, task and
-	// supervise records in their own types, and northstar_wire.go are the root's side and match neither prefix.
+	// supervise records in their own types, and the send/weekly-command assembly stays in bus.go and
+	// north_star_weekly.go and matches neither prefix. kernel/assembly supplies the Host and registers the route.
 	{"assistant", "assistant/northstar", []string{"north_star.go", "north_star_cli"}, nil},
 	// The kept owner messages (#7891): an owner's message the hub could not hand a conversation, saved, sent once the
 	// conversation can start, looked for when its first attempt's outcome is unknown, and its retry and drop routes.
@@ -590,9 +591,9 @@ var movedClusters = []struct {
 	// their files' names.
 	{"assistant", "assistant/task/routes", []string{"task_writes", "task_links"}, nil},
 	// Tell Health (#7891, #14714): the receipt route, the training chat's pointer and the single worker that delivers
-	// the sentences in order. healthtell_wire.go (the accessor whose route service.go binds, the Host, and the failure
-	// push with its card source) matches no prefix, and health_layer.go (the Health module's adapter) stays in the
-	// root; the root's integration tests keep their files' names.
+	// the sentences in order. kernel/assembly supplies the Host, failure push and conditional route registration;
+	// health.go keeps the accessor and training-chat read, and health_layer.go the Health module's adapter. Neither
+	// matches the moved prefix; the root's integration tests keep their files' names.
 	{"assistant", "assistant/healthtell", []string{"health_tell"}, nil},
 	// The development update (#7891): the loop with which a manager that runs on its own follows its node's
 	// development build and stages its manager program, a leaf package with no Host; main.go calls devupdate.Follow.
@@ -865,7 +866,7 @@ var movedClusters = []struct {
 		"replaceAttachmentPaths", "isPicturePath"}},
 	// The skill import (#7891): a skill ZIP previewed, installed, cancelled, undone or looked up on the assistant's
 	// computer, from POST /api/v1/skills/import and the MCP tool skill_import, a component on platform.Base whose
-	// accessor, Host adapter and two forwarders are in skillimport_wire.go (which neither prefix matches). The root's
+	// construction and kernel registration are in kernel/assembly; skill_mentions.go keeps the root accessor. The root's
 	// skills_import*_test.go and skill_import_tool_test.go keep their names (the check does not read tests). The row
 	// lists the set's own top-level names that left, which the package keeps unexported (hooks.go gives the root's tool
 	// test the arguments and the answer under other names); the rest were Service methods, which the check does not

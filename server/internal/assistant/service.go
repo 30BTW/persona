@@ -41,6 +41,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/handoffstats"
+	"github.com/nwverse/persona/server/internal/assistant/healthtell"
 	"github.com/nwverse/persona/server/internal/assistant/hometerm"
 	"github.com/nwverse/persona/server/internal/assistant/infotagcap"
 	"github.com/nwverse/persona/server/internal/assistant/infotagwait"
@@ -262,8 +263,7 @@ type Service struct {
 	build string
 	// supRoles supplements direction role baselines for working legacy supervisors (supervision_roles.go).
 	supRoles supervisionRoleBook
-	// northstarComponent is the north star's component (northstar_wire.go: northStar() reads it, and makes it for a
-	// Service a test builds as a literal).
+	// northstarComponent holds the north star's component, made at first use for a Service a test builds as a literal.
 	northstarComponent atomic.Pointer[northstar.Component]
 	// nodeAnswering: the computers' requests being answered now, but the ones that wait on a person (idle.go).
 	nodeAnswering atomic.Int64
@@ -456,7 +456,7 @@ type Service struct {
 	undelivered      undeliveredSide                       // undelivered_wire.go: the owner's messages that could not go in (assistant/undelivered)
 	quotes           quoteBook                             // relay_quote.go: the owner's messages relays carried, verified
 	handovers        relayfold.HandoverBook                // the owner's words handed to and from a direction's lead
-	avail            availBook                             // availability_wire.go: the rounds the manager saw, and the component
+	avail            availBook                             // conversations.go: the rounds the manager saw, and the component
 	quiet            quietBook                             // quiet.go
 	supervise        superviseBook                         // supervise_signals.go
 	stuck            stuckBook                             // stuck_watch.go
@@ -478,7 +478,7 @@ type Service struct {
 	infoTags             infotagcap.Cache       // info_tag.go
 	infoTagWaiting       infotagwait.Book       // info_use.go
 	capturesMod          captureshost.Layer     // the optional captures write module, nil without it (capture_sort.go)
-	healthTells          healthTellRef
+	healthTells          atomic.Pointer[healthtell.Component]
 	spaceFill            spaceBackfill          // conversation_space_backfill.go
 	outcomeLines         outcomeLines           // todo_outcome.go
 	workerOutcomes       workerOutcomes         // worker_memory.go
@@ -740,7 +740,6 @@ func New(o Options) *Service {
 	s.ownerstyle().Routes()
 	outboundcomposeadapt.RegisterDocBriefRoute(s.handle, s.outboundComposers)
 	s.ruleSuggestionRoutes()
-	s.northStar().Routes()
 	s.selfCheckRoutes()
 	s.urgentcall().Routes()                                                                                             // urgentcall/urgent_call.go
 	livecalls.NewWired(s, s, s.broadcastLiveCalls, &s.calls, func() bool { return !s.writerLease.D3Closed() }).Routes() // livecalls/live_calls.go
@@ -771,16 +770,15 @@ func New(o Options) *Service {
 	s.asides().Routes()
 	s.profileRoutes()
 	s.entries().Routes()
-	s.skillImportRoutes()
 	setuproutes.Routes(s, s.managerIdentity(), s.settingsChanged)
-	s.availability().AvailabilityRoutes()
 	s.handle(assistantwire.RouteHandoffLatency, handoffstats.Handler(s.location, func() any { return s.workDB() }, s.handoffsPending))
 	s.interactiveTurnWake = make(chan struct{}, 2)
 	s.startRoutes()
 	s.capabilityInventory().InventoryRoutes(s.handle)
 	s.healthRoutes(o.HealthCatalogDir) // the Health module (health_layer.go)
+	var healthTell *healthtell.Component
 	if s.healthOn() {
-		s.healthTell().Routes()
+		healthTell = s.healthTell()
 		s.workouts().Routes()
 	}
 	s.schedule().ScheduleRoutes()
@@ -794,6 +792,7 @@ func New(o Options) *Service {
 		todoWriter,
 		func(ctx context.Context) (string, string) { cfg := s.settings(ctx); return cfg.MachineID, cfg.Main },
 		s.spaceCwd)
+	assembly.RegisterReporting(reg, s.availability(), s.northStar(), healthTell, s.skillImport())
 	// saved's legacy untyped ports, until #15222 types them; a new module takes typed ports through its NewModule.
 	reg.Register(saved.NewModule(func() any { return s.store() }, s.event))
 	reg.Register(s.externalSources().SourceRoutes())
