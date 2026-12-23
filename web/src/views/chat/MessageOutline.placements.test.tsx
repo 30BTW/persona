@@ -21,6 +21,8 @@ import {
 
 // The outline reads which conversations are the shown assistant's main one and its directions from the store.
 const roles = vi.hoisted(() => ({ current: { main: "main-1", leaders: ["dir-1"] } }));
+const navigateMock = vi.hoisted(() => vi.fn());
+vi.mock("../../lib/router", async (original) => ({ ...await original<typeof import("../../lib/router")>(), navigate: navigateMock }));
 vi.mock("../../lib/store", async (original) => {
   const m = await original<typeof import("../../lib/store")>();
   return {
@@ -32,7 +34,6 @@ vi.mock("../../lib/store", async (original) => {
 
 import { connect, reset as resetStore } from "../../lib/store";
 import { resetOutlineAnchorsForTest } from "../../pages/direction-outline/AddToOutline";
-import { isOutlineOpen, resetOutlinePinForTest, setOutlineOpen } from "../../pages/direction-outline/outline-pin";
 import { MessageActions } from "../shell/chat/MessageActions";
 import { ChatActionsContext, type ChatActions } from "./chat-actions";
 import { MESSAGE_FOOTER_DEFAULTS, MESSAGE_FOOTER_ENTRY_IDS, MESSAGE_FOOTER_REGION, resolveMessageFooterPlacements } from "./message-footer-placements";
@@ -137,7 +138,7 @@ beforeEach(async () => {
   localStorage.setItem(DIRECTION_OUTLINE_LAB_KEY, "1");
   resetStore();
   resetOutlineAnchorsForTest();
-  resetOutlinePinForTest();
+  navigateMock.mockReset();
   calls = [];
   inOutline = [];
   roles.current = { main: "main-1", leaders: ["dir-1"] };
@@ -204,7 +205,7 @@ describe("core/message.add-to-outline placement", () => {
     expect(outlineReads()).toHaveLength(0);
   });
 
-  it("pinned: adds the reply with its direction, exact ?at= anchor and drafted title, then shows ✓ In outline that reopens the outline", async () => {
+  it("pinned: adds the reply with its direction, exact ?at= anchor and drafted title, then shows ✓ In outline that opens the direction page", async () => {
     installFetch(snapshot("pinned"));
     await connectHub();
     await renderReply(chatOf("dir-1"));
@@ -219,9 +220,8 @@ describe("core/message.add-to-outline placement", () => {
     expect(post?.path).toBe("/api/v1/assistant/overview-outline/nodes");
     expect(post?.body).toMatchObject({ direction_id: "dir-1", title: "Why did the job stop?", source_conversation_id: "dir-1", source_message_anchor: "r7#0", source_kind: "chat" });
     expect(outlineRow()?.dataset.outlineMessage).toBe("in");
-    setOutlineOpen("dir-1", false);
     await act(async () => { button(t("direction-outline.in_outline"))!.click(); });
-    expect(isOutlineOpen("dir-1")).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith({ name: "tasks", direction: "dir-1" });
   });
 
   it("pinned: a message already in the main conversation's outline says ✓ In outline", async () => {
@@ -251,14 +251,13 @@ describe("core/message.add-to-outline placement", () => {
 
     resetOutlineAnchorsForTest();
     inOutline = ["r7#0"];
-    setOutlineOpen("dir-1", false);
     act(() => { host.querySelector("p")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 })); });
     await flush(3);
     const again = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.trim() === t("chat-messageactions.add_to_outline"));
     await act(async () => { again!.click(); });
     await flush(4);
     expect(host.querySelector("[data-outline-add]")).toBeNull();
-    expect(isOutlineOpen("dir-1")).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith({ name: "tasks", direction: "dir-1" });
   });
 
   const openMenu = async () => {

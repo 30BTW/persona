@@ -90,12 +90,10 @@ import { subscribe as subscribeLook } from "../../../ui/look";
 import { warmMarkdown } from "../../../ui/MarkdownOnDemand";
 import { CodeTerminal } from "../../../ui/code-terminal";
 import { chatAgents, chatTasks, workspaceSubjectOf } from "../../../lib/workspace-chat";
-import { useDirectionOutlineLab, workspaceLab } from "../../../lib/labs";
+import { workspaceLab } from "../../../lib/labs";
 import { locateInSidebar, sidebarLocateTarget, type SidebarLocateTarget } from "../../../lib/sidebar-api";
 import { HOME_FEATURE } from "../../../lib/shell-entry";
 const ArchivedNotice = lazy(() => import("../../../ui/ArchivedNotice"));
-// The direction question outline (#38708): pinned above a direction's (or the main) conversation; closed, a slim bar reopens it.
-const PinnedOutline = lazyPage(() => import("../../../pages/direction-outline/PinnedOutline").then((m) => m.PinnedOutline));
 const TakeoverAction = lazy(() => import("../../chat/TakeoverAction"));
 const ClosedTaskNotice = lazy(() => import("../../chat/ClosedTaskNotice"));
 // Put in terminal on a reply's shell code blocks (ui/code-terminal.ts): its own chunk, loaded once one is drawn
@@ -919,9 +917,6 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [mid, sid, sessionClearScope, clearPanelKind, live]);
   const isDirectionLeader = Boolean(assistant && !isMain && assistantInfo?.leaders?.includes(sid));
   const isPersistentAssistant = isMain || isDirectionLeader;
-  // With its Labs switch on, a direction's conversation and the main one carry the direction question outline (#38708).
-  const directionOutlineOn = useDirectionOutlineLab();
-  const outlineConversation = directionOutlineOn && isPersistentAssistant && !embedded && !inPanel ? sid : undefined;
   const freshSession = Boolean(assistant && !embedded && !chrome && !readOnlySession && !isMain &&
     hubHas(hubFeatures, "assistant_new_segment") && canStartFreshSession(assistantInfo, session));
   const clears = clearsMain ? "main" : freshSession ? "fresh" : undefined;
@@ -5371,7 +5366,6 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           extraActions={!inPanel && !embedded ? renderPinExtraActions : undefined}
         />
       )}
-      {outlineConversation && <Suspense fallback={null}><PinnedOutline conversation={outlineConversation} main={isMain} mainConversation={mainConversation} manager={session?.manager || assistantManager || activeManager} /></Suspense>}
       <div ref={setStageEl} data-chat-stage className="shrink-0 empty:hidden" />
       <div className="relative min-h-0 flex-1">
         <ChatActionsContext.Provider value={actions}>

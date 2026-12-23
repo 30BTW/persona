@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// The direction question outline (#38708) pinned above the main conversation follows Settings › Labs › Question
-// outline: off (the default) the conversation draws neither the outline nor its Open outline bar and reads nothing
-// about it; on, the pinned outline is back.
+// The direction question outline (#38708) is never pinned above a conversation: with its Labs switch off or on, the
+// chat draws neither the outline nor its Open outline bar and reads nothing about it. The switch still gates the
+// Overview, direction detail and message action elsewhere.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -111,7 +111,7 @@ const renderChat = async () => {
   await flush();
 };
 
-describe("ChatView pinned direction outline behind its Labs switch", () => {
+describe("ChatView without a pinned direction outline", () => {
   it("draws no outline and no Open outline bar, and reads no outline, while the switch is off", async () => {
     await renderChat();
     expect(host.textContent).toContain("Here is the plan.");
@@ -120,10 +120,12 @@ describe("ChatView pinned direction outline behind its Labs switch", () => {
     expect(outlineReads()).toHaveLength(0);
   });
 
-  it("pins the outline above the main conversation with the switch on", async () => {
+  it("still draws no outline and no Open outline bar, and reads no outline, with the switch on", async () => {
     localStorage.setItem(DIRECTION_OUTLINE_LAB_KEY, "1");
     await renderChat();
-    expect(host.querySelector("[data-pinned-outline]")).not.toBeNull();
-    expect(outlineReads().length).toBeGreaterThan(0);
+    expect(host.textContent).toContain("Here is the plan.");
+    expect(host.querySelector("[data-pinned-outline]")).toBeNull();
+    expect(host.querySelector("[data-open-outline]")).toBeNull();
+    expect(outlineReads()).toHaveLength(0);
   });
 });
