@@ -957,7 +957,12 @@ func sortNewestFirst(list []proto.Session) {
 		}
 	}
 }
-
+func (m quickMeta) claudeTurnOpen() bool { return m.claudeTurn && !m.turnClosed }
+func (n *Node) claudeTranscriptOpen(id, path string, pass *codexListPass) bool {
+	p := cmp.Or(path, n.transcriptPathIn(id, pass))
+	st, err := pass.stat(p)
+	return p != "" && err == nil && n.meta(p, st).claudeTurnOpen()
+}
 func (n *Node) decorate(s *proto.Session) { n.decorateIn(s, nil) }
 
 // decorateIn is decorate looking up through a list pass (codexListPass; nil: each time).
@@ -971,6 +976,8 @@ func (n *Node) decorateIn(s *proto.Session, pass *codexListPass) {
 		s.Compaction = st.Compaction
 		s.SetEngineHistory(st.EngineHistory) // engine_switch.go
 	}
+	pc, _ := n.ccPlugins.compaction(s.SessionID)
+	n.hooks.ApplyIdleCompaction(s, pc.Started, pc.Pid, pc.ProcStart, ccPluginCompactionTTL, func() { n.ccPlugins.endCompaction(s.SessionID, pc.Pid) }, func() bool { return n.claudeTranscriptOpen(s.SessionID, "", pass) }, processAlive, time.Now())
 	n.decorateModelRecovery(s) // node-owned recovery marker, and the shipped fallback-card projection (#7824)
 	n.decorateAssistantExitError(s)
 	if hasState && st.TaskExecution {
