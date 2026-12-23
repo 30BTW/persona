@@ -1,5 +1,15 @@
 # Lessons: web UI and interactions
 
+## Saving a chat copies what is new (#39469)
+
+- A chat at work is saved for switching back about once a second. The save sent all of it (up to 2,000 items) through
+  JSON and walked the result to measure it, in the page's main thread, and over 4 MiB it did so for about eleven tails to
+  find one that fits. In three chats side by side it became the most expensive thing the page did.
+- `cleanCacheItems` and the size counts now keep an item's copy and its size with the item (`WeakMap`), in memory and for
+  IndexedDB. That is safe because items and their copies are never written to: whoever changes one makes a new object.
+- An idle callback is no excuse for work that grows with the page: with a timeout it runs in the middle of typing, and
+  once it has begun nothing can interrupt it.
+
 ## An overlay over the macOS titlebar drags the window, whatever its z-index (#32694)
 
 Under the unified titlebar the window's top 44 px is a drag region (`-webkit-app-region: drag` on the sidebar's
