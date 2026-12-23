@@ -352,7 +352,11 @@ func (a *recordingAPI) askStart(ctx context.Context, id string, state *docwriter
 	a.app.askRunning[key] = ch
 	a.app.askMu.Unlock()
 	a.app.publishLiveEvent(id, []string{"asks"}, map[string]int64{"asks": live.AsksRev})
-	go a.answerAsk(id, ask, state, ch)
+	// Acquire the continuation admission while this request still holds its
+	// own admission so the active count never reaches zero before the answer
+	// worker is tracked by drain.
+	release := a.app.gate.admitFollowUp()
+	go a.answerAsk(id, ask, state, ch, release)
 	return ask, ch, nil
 }
 
@@ -393,6 +397,7 @@ func (a *recordingAPI) settleStaleAsks(ctx context.Context, id string, live *doc
 	}
 	a.app.askMu.Unlock()
 	changed := false
+	refresh := false
 	for _, c := range stale {
 		_, err := a.app.updateAsk(ctx, id, c.id, func(cur *docwriter.LiveAsk) error {
 			if !cur.AskedAt.Equal(c.askedAt) {
@@ -403,11 +408,18 @@ func (a *recordingAPI) settleStaleAsks(ctx context.Context, id string, live *doc
 			cur.AnsweredAt = nil
 			return nil
 		})
-		if err == nil {
+		switch {
+		case err == nil:
 			changed = true
+			refresh = true
+		case errors.Is(err, docwriter.ErrLiveStale):
+			// Another settlement, answer or retry won the CAS: the caller's
+			// snapshot must be refreshed so an existing failed ask can retry
+			// instead of reading as pending.
+			refresh = true
 		}
 	}
-	if changed {
+	if refresh {
 		if fresh, err := a.app.readLiveDoc(ctx, id); err == nil {
 			*live = fresh
 		}
@@ -425,8 +437,7 @@ func (a *recordingAPI) finishAskRun(id, askID string, ch chan struct{}) {
 	close(ch)
 }
 
-func (a *recordingAPI) answerAsk(id string, ask docwriter.LiveAsk, state *docwriter.RecordingState, done chan struct{}) {
-	release := a.app.gate.admitFollowUp()
+func (a *recordingAPI) answerAsk(id string, ask docwriter.LiveAsk, state *docwriter.RecordingState, done chan struct{}, release func()) {
 	defer release()
 	defer a.finishAskRun(id, ask.ID, done)
 	ctx, cancel := context.WithTimeout(context.Background(), a.app.askTimeoutOr())
@@ -561,9 +572,9 @@ func (a *recordingAPI) answerOneAsk(ctx context.Context, id string, ask docwrite
 		if err != nil || res.State != sessionport.BoundDeliverySent {
 			return failedAsk(ask, meetingroom.AskErrorModelError)
 		}
-		// Wait for the room turn to settle, then write the final answer back
-		// to the live log instead of leaving the ask pending forever.
-		return a.waitRoomTurn(ctx, id, ask, state)
+		// Wait for the room turn to settle, then read its real reply through
+		// the narrow result port and write it back to the live log.
+		return a.waitRoomTurn(ctx, id, ask, state, msgID)
 	}
 	out := a.answerAskFromMaterial(ctx, id, ask, state)
 	if state.RoomMeeting && out.Via == "" {
@@ -576,7 +587,7 @@ func (a *recordingAPI) answerOneAsk(ctx context.Context, id string, ask docwrite
 // writes the final answer into the live log. The session port exposes only the
 // turn-running state, so the meeting material answer is used once the room
 // turn has finished (or after the start grace when the turn never runs).
-func (a *recordingAPI) waitRoomTurn(ctx context.Context, id string, ask docwriter.LiveAsk, state *docwriter.RecordingState) docwriter.LiveAsk {
+func (a *recordingAPI) waitRoomTurn(ctx context.Context, id string, ask docwriter.LiveAsk, state *docwriter.RecordingState, msgID string) docwriter.LiveAsk {
 	if state == nil || state.Room == nil || a.app.sessions == nil {
 		return failedAsk(ask, meetingroom.AskErrorModelError)
 	}
@@ -599,11 +610,7 @@ func (a *recordingAPI) waitRoomTurn(ctx context.Context, id string, ask docwrite
 		settled := err != nil && time.Since(started) >= startGrace ||
 			err == nil && !running && (sawRunning || time.Since(started) >= startGrace)
 		if settled {
-			out := a.answerAskFromMaterial(ctx, id, ask, state)
-			if out.Via == "" {
-				out.Via = "room"
-			}
-			return out
+			return a.finishRoomAsk(ctx, id, ask, state, msgID)
 		}
 		if ctx.Err() != nil {
 			return failedAsk(ask, meetingroom.AskErrorModelTimeout)
@@ -617,6 +624,46 @@ func (a *recordingAPI) waitRoomTurn(ctx context.Context, id string, ask docwrite
 		}
 	}
 }
+
+// finishRoomAsk reads the room turn's final reply through the narrow result
+// port and settles the ask. The Core narrow port that exposes the room turn
+// reply text, turn_error and sources belongs to Wave C5d; until the host
+// exposes it this fails closed with no_answer and never fabricates a room
+// answer from meeting material or claims via: "room" for a material answer.
+func (a *recordingAPI) finishRoomAsk(ctx context.Context, id string, ask docwriter.LiveAsk, state *docwriter.RecordingState, msgID string) docwriter.LiveAsk {
+	if state == nil || state.Room == nil || a.app.sessions == nil {
+		return failedAsk(ask, meetingroom.AskErrorNoAnswer)
+	}
+	res, err := a.app.sessions.ReadRoomTurn(ctx, sessionport.RoomTurnRequest{
+		DomainRef:       sessionport.DomainRef{RecordingID: id},
+		Target:          sessionport.SessionRef{MachineID: state.Room.MachineID, SessionID: state.Room.SessionID},
+		ClientMessageID: msgID,
+	})
+	if err != nil {
+		// Fail closed while the host has no room turn result port.
+		return failedAsk(ask, meetingroom.AskErrorNoAnswer)
+	}
+	if strings.TrimSpace(res.TurnError) != "" {
+		return failedAsk(ask, meetingroom.AskErrorModelError)
+	}
+	answer := livealgo.PlainAnswer(livealgo.StripMarkdown(res.Text))
+	if answer == "" || ask.Captions && strings.Trim(strings.TrimSpace(answer), " .。") == roomNoAnswer {
+		return failedAsk(ask, meetingroom.AskErrorNoAnswer)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	ask.State, ask.Answer, ask.Error = "answered", answer, ""
+	ask.Sources = make([]docwriter.AskSource, 0, len(res.Sources))
+	for _, src := range res.Sources {
+		ask.Sources = append(ask.Sources, docwriter.AskSource{Kind: src.Kind, ID: src.ID, Name: src.Name, When: src.When})
+	}
+	ask.AnsweredAt = &now
+	if ask.Via == "" {
+		ask.Via = "room"
+	}
+	return ask
+}
+
+const roomNoAnswer = "NO_ANSWER"
 
 func (a *recordingAPI) answerAskFromMaterial(ctx context.Context, id string, ask docwriter.LiveAsk, state *docwriter.RecordingState) docwriter.LiveAsk {
 	failed := func(why string) docwriter.LiveAsk {

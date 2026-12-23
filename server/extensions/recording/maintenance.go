@@ -16,6 +16,12 @@ const (
 	guardEveryDefault = 5 * time.Second
 )
 
+// roomStateTerminal reports room states that can no longer accept photos:
+// retries would only re-read forever without any chance of delivery.
+func roomStateTerminal(state string) bool {
+	return state == "ended" || state == "deleted"
+}
+
 // maintenanceLoop runs the periodic production work that has no HTTP caller:
 // the per-recording meeting guard (quiet/long reminders and unanswered
 // auto-end) and retries of queued room photo forwarding. It pauses for drain,

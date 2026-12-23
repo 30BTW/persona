@@ -3,6 +3,8 @@ package recordingext
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -22,15 +24,19 @@ import (
 )
 
 type reviewSessionServer struct {
-	mu             sync.Mutex
-	reply          string
-	turnRunning    []bool
-	sendMsgIDs     []string
-	startRequest   string
-	sendRequest    string
-	deliverKinds   []string
-	deliverCount   int
-	modelInputUser string
+	mu                sync.Mutex
+	reply             string
+	turnRunning       []bool
+	sendMsgIDs        []string
+	startRequest      string
+	sendRequest       string
+	deliverKinds      []string
+	deliverCount      int
+	modelInputUser    string
+	roomTurnSupported bool
+	roomTurnText      string
+	roomTurnError     string
+	roomTurnCalls     int
 }
 
 func startReviewSessionServer(t *testing.T) (*sessionport.Client, *reviewSessionServer) {
@@ -64,20 +70,18 @@ func startReviewSessionServer(t *testing.T) (*sessionport.Client, *reviewSession
 			Text            string `json:"text"`
 			Mode            string `json:"mode"`
 		}
-		buf := new(strings.Builder)
-		_, _ = ioCopy(buf, r)
-		_ = json.Unmarshal([]byte(buf.String()), &body)
+		rawBody, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(rawBody, &body)
 		impl.mu.Lock()
 		impl.sendMsgIDs = append(impl.sendMsgIDs, body.ClientMessageID)
-		impl.sendRequest = buf.String()
+		impl.sendRequest = string(rawBody)
 		impl.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]string{"state": "sent"})
 	})
 	mux.HandleFunc("/session/bound/start", func(w http.ResponseWriter, r *http.Request) {
-		buf := new(strings.Builder)
-		_, _ = ioCopy(buf, r)
+		rawBody, _ := io.ReadAll(r.Body)
 		impl.mu.Lock()
-		impl.startRequest = buf.String()
+		impl.startRequest = string(rawBody)
 		impl.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]string{"machine_id": "m1", "session_id": "s-new"})
 	})
@@ -90,6 +94,22 @@ func startReviewSessionServer(t *testing.T) (*sessionport.Client, *reviewSession
 		}
 		impl.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]bool{"running": running})
+	})
+	mux.HandleFunc("/session/room/turn/result", func(w http.ResponseWriter, r *http.Request) {
+		impl.mu.Lock()
+		supported := impl.roomTurnSupported
+		text, turnErr := impl.roomTurnText, impl.roomTurnError
+		impl.roomTurnCalls++
+		impl.mu.Unlock()
+		if !supported {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_found","message":"room turn result port is not available"}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"text": text, "turn_error": turnErr,
+			"sources": []map[string]string{{"kind": "recordings", "id": "earlier-1", "name": "Earlier", "when": "Yesterday"}},
+		})
 	})
 	mux.HandleFunc("/session/deliver", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -119,30 +139,6 @@ func startReviewSessionServer(t *testing.T) (*sessionport.Client, *reviewSession
 	return c, impl
 }
 
-func ioCopy(dst *strings.Builder, r *http.Request) (int64, error) {
-	raw, err := ioReadAll(r)
-	if err != nil {
-		return 0, err
-	}
-	dst.Write(raw)
-	return int64(len(raw)), nil
-}
-
-func ioReadAll(r *http.Request) ([]byte, error) {
-	var buf []byte
-	tmp := make([]byte, 4096)
-	for {
-		n, err := r.Body.Read(tmp)
-		buf = append(buf, tmp[:n]...)
-		if err != nil {
-			if err.Error() == "EOF" {
-				return buf, nil
-			}
-			return buf, nil
-		}
-	}
-}
-
 func reviewRoomState(transcription *docwriter.TranscriptionInfo, hub bool, room *docwriter.RoomInfo) *fakeStateDocs {
 	return &fakeStateDocs{
 		meta: &docwriter.Meta{
@@ -154,7 +150,7 @@ func reviewRoomState(transcription *docwriter.TranscriptionInfo, hub bool, room 
 	}
 }
 
-func TestRoomAskListenerWritesAnswerAndRetryIncrementsAttempt(t *testing.T) {
+func TestRoomAskFailsClosedWithoutResultPortAndUsesResultWhenPresent(t *testing.T) {
 	ctx := context.Background()
 	client, srv := startReviewSessionServer(t)
 	room := &docwriter.RoomInfo{State: "ready", MachineID: "m1", SessionID: "s-room"}
@@ -167,7 +163,6 @@ func TestRoomAskListenerWritesAnswerAndRetryIncrementsAttempt(t *testing.T) {
 	srv.mu.Lock()
 	srv.turnRunning = []bool{true, false}
 	srv.mu.Unlock()
-	api := &recordingAPI{app: app}
 	askID := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	rec := postAsk(t, app, `{"id":"`+askID+`","question":"What did we decide?","at":5}`)
 	if rec.Code != http.StatusOK && rec.Code != http.StatusAccepted {
@@ -179,28 +174,36 @@ func TestRoomAskListenerWritesAnswerAndRetryIncrementsAttempt(t *testing.T) {
 		live, err := docs.ReadLiveDoc(ctx, httpContractID)
 		if err == nil {
 			got = findLiveAsk(live.Asks, askID)
-			if got != nil && got.State == "answered" {
+			if got != nil && got.State != "pending" {
 				break
 			}
 		}
 		<-time.After(5 * time.Millisecond)
 	}
-	if got == nil || got.State != "answered" || got.Answer == "" {
-		t.Fatalf("room ask = %+v, want answered", got)
+	if got == nil || got.State != "failed" || got.Error != meetingroom.AskErrorNoAnswer {
+		t.Fatalf("room ask without result port = %+v, want failed no_answer", got)
+	}
+	if got.Answer != "" {
+		t.Fatalf("fabricated room answer = %q, want empty", got.Answer)
 	}
 	srv.mu.Lock()
+	userCalls := srv.modelInputUser
 	msgIDs := append([]string(nil), srv.sendMsgIDs...)
 	srv.mu.Unlock()
+	if userCalls != "" {
+		t.Fatalf("room ask fell back to material model: %q", userCalls)
+	}
 	if len(msgIDs) != 1 || msgIDs[0] != "ask-"+askID+"-1" {
 		t.Fatalf("send msg ids = %v", msgIDs)
 	}
 
-	// A failed room ask retried under the same id uses the next attempt number.
-	docs.mu.Lock()
+	// Retry under the same id uses the next attempt number and reads the real result.
 	now := time.Now().UTC().Truncate(time.Second)
+	docs.mu.Lock()
 	for i := range docs.live.Asks {
 		if docs.live.Asks[i].ID == askID {
 			docs.live.Asks[i].State = "failed"
+			docs.live.Asks[i].Error = meetingroom.AskErrorNoAnswer
 			docs.live.Asks[i].Attempts = []docwriter.AskAttempt{{K: 1, MsgID: "ask-" + askID + "-1", SentAt: now}}
 			docs.live.Asks[i].AskedAt = now.Add(-time.Minute)
 		}
@@ -208,6 +211,8 @@ func TestRoomAskListenerWritesAnswerAndRetryIncrementsAttempt(t *testing.T) {
 	docs.mu.Unlock()
 	srv.mu.Lock()
 	srv.turnRunning = []bool{true, false}
+	srv.roomTurnSupported = true
+	srv.roomTurnText = "## Answer\n**We kept** the cap [link](https://example.invalid)."
 	srv.mu.Unlock()
 	rec = postAsk(t, app, `{"id":"`+askID+`","question":"What did we decide?","at":5}`)
 	if rec.Code != http.StatusOK && rec.Code != http.StatusAccepted {
@@ -221,13 +226,61 @@ func TestRoomAskListenerWritesAnswerAndRetryIncrementsAttempt(t *testing.T) {
 		}
 		<-time.After(5 * time.Millisecond)
 	}
+	if got == nil || got.State != "answered" || !strings.Contains(got.Answer, "We kept the cap") || strings.Contains(got.Answer, "#") {
+		t.Fatalf("room ask with result port = %+v", got)
+	}
+	if got.Via != "room" || len(got.Sources) != 1 || got.Sources[0].ID != "earlier-1" {
+		t.Fatalf("room answer via/sources = %q/%+v", got.Via, got.Sources)
+	}
 	srv.mu.Lock()
 	msgIDs = append([]string(nil), srv.sendMsgIDs...)
 	srv.mu.Unlock()
 	if len(msgIDs) != 2 || msgIDs[1] != "ask-"+askID+"-2" {
 		t.Fatalf("retry msg ids = %v, want second attempt ask-%s-2", msgIDs, askID)
 	}
-	_ = api
+
+	// A turn_error is a model_error, and an empty reply is no_answer.
+	other := "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	srv.mu.Lock()
+	srv.turnRunning = []bool{true, false}
+	srv.roomTurnError = "upstream failed"
+	srv.mu.Unlock()
+	rec = postAsk(t, app, `{"id":"`+other+`","question":"Again?","at":5}`)
+	if rec.Code != http.StatusOK && rec.Code != http.StatusAccepted {
+		t.Fatalf("turn error status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		live, _ := docs.ReadLiveDoc(ctx, httpContractID)
+		if got = findLiveAsk(live.Asks, other); got != nil && got.State != "pending" {
+			break
+		}
+		<-time.After(5 * time.Millisecond)
+	}
+	if got == nil || got.State != "failed" || got.Error != meetingroom.AskErrorModelError {
+		t.Fatalf("turn error ask = %+v, want failed model_error", got)
+	}
+	srv.mu.Lock()
+	srv.turnRunning = []bool{true, false}
+	srv.roomTurnError = ""
+	srv.roomTurnText = ""
+	srv.mu.Unlock()
+	emptyID := "ffffffff-ffff-4fff-8fff-ffffffffffff"
+	rec = postAsk(t, app, `{"id":"`+emptyID+`","question":"Empty?","at":5}`)
+	if rec.Code != http.StatusOK && rec.Code != http.StatusAccepted {
+		t.Fatalf("empty status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		live, _ := docs.ReadLiveDoc(ctx, httpContractID)
+		if got = findLiveAsk(live.Asks, emptyID); got != nil && got.State != "pending" {
+			break
+		}
+		<-time.After(5 * time.Millisecond)
+	}
+	if got == nil || got.State != "failed" || got.Error != meetingroom.AskErrorNoAnswer {
+		t.Fatalf("empty turn ask = %+v, want failed no_answer", got)
+	}
 }
 
 func TestSettleStaleAsksDoesNotOverwriteConcurrentAnswer(t *testing.T) {
@@ -366,10 +419,14 @@ func unescapeJSON(s string) string {
 // fakeListingStore exposes only List for maintenance guard scans.
 type fakeListingStore struct {
 	kbport.Store
-	ids []kbdoc.DomainID
+	ids     []kbdoc.DomainID
+	listErr error
 }
 
 func (s fakeListingStore) List(context.Context, kbdoc.ListQuery) (kbdoc.ListPage, error) {
+	if s.listErr != nil {
+		return kbdoc.ListPage{}, s.listErr
+	}
 	items := make([]kbdoc.Snapshot, 0, len(s.ids))
 	for _, id := range s.ids {
 		items = append(items, kbdoc.Snapshot{DomainID: id})
@@ -566,4 +623,199 @@ func TestAnsweredAskAndStopGraceAreTrackedByDrain(t *testing.T) {
 	if _, active := stopApp.gate.status(); active != 0 {
 		t.Fatalf("stop grace active after timer = %d, want 0", active)
 	}
+}
+
+func TestPhotoRetryKeepsPendingOnTransientReadAndTerminalRoomsStop(t *testing.T) {
+	ctx := context.Background()
+	client, srv := startReviewSessionServer(t)
+	room := &docwriter.RoomInfo{State: "ready", MachineID: "m1", SessionID: "s-room"}
+	docs := reviewRoomState(nil, false, room)
+	docs.photoQueued = []materialalgo.Photo{{N: 1, ID: "pid-1", At: 3, Caption: "cap", Text: "ocr"}}
+	app := &runtimeApp{docs: docs, sessions: client, zone: time.UTC}
+	app.queuePhotoForward(httpContractID)
+	// A transient KB read failure must keep the pending marker for retry.
+	docs.mu.Lock()
+	docs.stateErr = errors.New("kb temporarily unavailable")
+	docs.mu.Unlock()
+	app.retryPendingPhotos(ctx)
+	if got := len(app.pendingPhotoIDs()); got != 1 {
+		t.Fatalf("pending after transient read error = %d, want 1", got)
+	}
+	srv.mu.Lock()
+	if len(srv.sendMsgIDs) != 0 {
+		t.Fatalf("sent during transient failure: %v", srv.sendMsgIDs)
+	}
+	srv.mu.Unlock()
+	docs.mu.Lock()
+	docs.stateErr = nil
+	docs.mu.Unlock()
+	app.retryPendingPhotos(ctx)
+	if got := len(app.pendingPhotoIDs()); got != 0 {
+		t.Fatalf("pending after recovery = %d, want 0", got)
+	}
+
+	// An ended room drops the pending marker and is never retried again.
+	endedDocs := reviewRoomState(nil, false, &docwriter.RoomInfo{State: "ended", MachineID: "m1", SessionID: "s-room"})
+	endedDocs.photoQueued = []materialalgo.Photo{{N: 2, ID: "pid-2", At: 4, Caption: "cap", Text: "ocr"}}
+	endedApp := &runtimeApp{docs: endedDocs, sessions: client, zone: time.UTC}
+	endedApp.queuePhotoForward(httpContractID)
+	endedApp.retryPendingPhotos(ctx)
+	if got := len(endedApp.pendingPhotoIDs()); got != 0 {
+		t.Fatalf("pending for terminal room = %d, want 0", got)
+	}
+	srv.mu.Lock()
+	sent := len(srv.sendMsgIDs)
+	srv.mu.Unlock()
+	endedApp.retryPendingPhotos(ctx)
+	srv.mu.Lock()
+	after := len(srv.sendMsgIDs)
+	srv.mu.Unlock()
+	if after != sent {
+		t.Fatalf("terminal room retried sends: %d -> %d", sent, after)
+	}
+	// Terminal rooms are also filtered from the startup rescan.
+	rescanApp := &runtimeApp{docs: endedDocs, sessions: client, zone: time.UTC,
+		store: fakeListingStore{ids: []kbdoc.DomainID{kbdoc.DomainID(httpContractID)}}}
+	rescanApp.markPhotoRescan()
+	rescanApp.retryPendingPhotos(ctx)
+	if got := len(rescanApp.pendingPhotoIDs()); got != 0 {
+		t.Fatalf("startup rescan queued terminal room = %d", got)
+	}
+}
+
+func TestPhotoRescanFlagSurvivesListFailure(t *testing.T) {
+	ctx := context.Background()
+	client, srv := startReviewSessionServer(t)
+	room := &docwriter.RoomInfo{State: "ready", MachineID: "m1", SessionID: "s-room"}
+	docs := reviewRoomState(nil, false, room)
+	docs.photoQueued = []materialalgo.Photo{{N: 1, ID: "pid-1", At: 3, Caption: "cap", Text: "ocr"}}
+	app := &runtimeApp{
+		docs: docs, sessions: client, zone: time.UTC,
+		store: fakeListingStore{ids: []kbdoc.DomainID{kbdoc.DomainID(httpContractID)}, listErr: errors.New("list unavailable")},
+	}
+	app.markPhotoRescan()
+	app.retryPendingPhotos(ctx)
+	app.photoMu.Lock()
+	still := app.photoRescan
+	app.photoMu.Unlock()
+	if !still {
+		t.Fatal("rescan flag cleared after failed list")
+	}
+	app.store = fakeListingStore{ids: []kbdoc.DomainID{kbdoc.DomainID(httpContractID)}}
+	app.retryPendingPhotos(ctx)
+	app.photoMu.Lock()
+	cleared := !app.photoRescan
+	app.photoMu.Unlock()
+	if !cleared {
+		t.Fatal("rescan flag not cleared after successful list")
+	}
+	srv.mu.Lock()
+	sent := len(srv.sendMsgIDs)
+	srv.mu.Unlock()
+	if sent != 1 {
+		t.Fatalf("startup rescan sends = %d, want 1", sent)
+	}
+}
+
+func TestSettleStaleAsksRefreshesSnapshotOnConcurrentLiveStale(t *testing.T) {
+	ctx := context.Background()
+	old := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	docs := &fakeStateDocs{
+		meta:           &docwriter.Meta{ID: docwriter.RecordID(httpContractID), Kind: "meeting", StartedAt: old},
+		attendanceRole: "participant",
+		live: docwriter.Live{Asks: []docwriter.LiveAsk{
+			{ID: "ask-1", State: "pending", AskedAt: old, Sources: []docwriter.AskSource{}},
+		}},
+	}
+	api := &recordingAPI{app: &runtimeApp{docs: docs, zone: time.UTC}}
+	first := docwriter.Live{Asks: []docwriter.LiveAsk{{ID: "ask-1", State: "pending", AskedAt: old, Sources: []docwriter.AskSource{}}}}
+	second := docwriter.Live{Asks: []docwriter.LiveAsk{{ID: "ask-1", State: "pending", AskedAt: old, Sources: []docwriter.AskSource{}}}}
+	api.settleStaleAsks(ctx, httpContractID, &first)
+	// The second caller raced and its UpdateAsk loses the CAS (ErrLiveStale),
+	// but its snapshot must be refreshed to the now-failed ask.
+	api.settleStaleAsks(ctx, httpContractID, &second)
+	if second.Asks[0].State != "failed" || second.Asks[0].Error != "interrupted" {
+		t.Fatalf("loser snapshot = %+v, want refreshed failed ask", second.Asks[0])
+	}
+}
+
+func TestAdmissionCheckAndCountAreAtomicUnderQuiesce(t *testing.T) {
+	gate := &admissionGate{}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	admitDone := make(chan func(), 1)
+	go func() {
+		rel, err := gate.admitWithCheckpoint(func() {
+			close(entered)
+			<-release
+		})
+		if err == nil {
+			admitDone <- rel
+		} else {
+			admitDone <- nil
+		}
+	}()
+	<-entered
+	quiesceDone := make(chan struct{})
+	go func() {
+		gate.beginQuiesce()
+		close(quiesceDone)
+	}()
+	select {
+	case <-quiesceDone:
+		t.Fatal("beginQuiesce acquired the gate while an admission was mid-check")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(release)
+	rel := <-admitDone
+	if rel == nil {
+		t.Fatal("admit failed while not quiesced")
+	}
+	<-quiesceDone
+	if q, active := gate.status(); !q || active != 1 {
+		t.Fatalf("gate after concurrent quiesce = %v/%d, want true/1", q, active)
+	}
+	// Drain must not report safe cutover while the admitted unit is held.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if err := gate.drain(ctx); err == nil {
+		t.Fatal("drain reported safe cutover with an active admission")
+	}
+	rel()
+	if q, active := gate.status(); !q || active != 0 {
+		t.Fatalf("gate after release = %v/%d, want true/0", q, active)
+	}
+}
+
+func TestAskContinuationAdmittedBeforeRequestReturns(t *testing.T) {
+	client, srv := startAnswerSessionServer(t)
+	gateCh := make(chan struct{})
+	srv.mu.Lock()
+	srv.gate = gateCh
+	srv.mu.Unlock()
+	docs := &fakeStateDocs{
+		meta:           &docwriter.Meta{ID: docwriter.RecordID(httpContractID), Kind: "meeting", StartedAt: time.Now().Add(-time.Minute)},
+		attendanceRole: "participant",
+	}
+	app := newAskTestApp(docs, client)
+	app.askHold = time.Nanosecond
+	askID := "abababab-abab-4bab-8bab-abababababab"
+	rec := postAsk(t, app, `{"id":"`+askID+`","question":"Still there?","at":3}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	// The request admission has released; the answer continuation must
+	// already be counted so drain cannot observe active == 0.
+	if _, active := app.gate.status(); active < 1 {
+		t.Fatalf("active after HTTP hold returned = %d, want >=1", active)
+	}
+	close(gateCh)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, active := app.gate.status(); active == 0 {
+			return
+		}
+		<-time.After(5 * time.Millisecond)
+	}
+	t.Fatal("answer continuation never released its admission")
 }

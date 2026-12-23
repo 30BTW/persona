@@ -27,23 +27,42 @@ type admissionGate struct {
 	idle      chan struct{}
 }
 
-// admit registers one unit of work or fails while quiescing.
+// admit registers one unit of work or fails while quiescing. The check and
+// increment happen under the same lock: no drain can observe active == 0
+// between a successful admission check and its count.
 func (g *admissionGate) admit() (func(), error) {
+	return g.admitWithCheckpoint(nil)
+}
+
+// admitWithCheckpoint runs checkpoint after the quiesce decision and before
+// registration while still holding the gate lock, exposing the atomic
+// boundary to focused race tests (same pattern as capturelive.admitWithCheckpoint).
+func (g *admissionGate) admitWithCheckpoint(checkpoint func()) (func(), error) {
 	g.mu.Lock()
 	if g.quiescing {
 		g.mu.Unlock()
 		return nil, errDraining
 	}
-	g.mu.Unlock()
-	return g.admitFollowUp(), nil
+	if checkpoint != nil {
+		checkpoint()
+	}
+	return g.countLocked(), nil
 }
 
 // admitFollowUp registers a continuation of work already accepted (a held
-// ask answer, a stop grace timer). It always counts toward drain so a
-// quiesced extension waits for accepted side effects to settle instead of
-// reporting safe cutover early.
+// ask answer, a photo forward, a stop grace timer). It always counts toward
+// drain so a quiesced extension waits for accepted side effects to settle
+// instead of reporting safe cutover early. Callers acquire it synchronously
+// before starting the goroutine that will release it, so the active count
+// never drops to zero between the HTTP admission and the continuation.
 func (g *admissionGate) admitFollowUp() func() {
 	g.mu.Lock()
+	return g.countLocked()
+}
+
+// countLocked increments active with g.mu held and returns its release. The
+// caller must release g.mu afterwards through countLocked's unlock.
+func (g *admissionGate) countLocked() func() {
 	g.active++
 	if g.active == 1 {
 		g.idle = make(chan struct{})

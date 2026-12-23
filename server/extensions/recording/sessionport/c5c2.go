@@ -326,3 +326,56 @@ func (c *Client) Deliver(ctx context.Context, req DeliverRequest) (DeliverResult
 
 // PolicyGuardSnapshot exposes the guard policy snapshot fields.
 type PolicyGuardSnapshot = policyGuardSnapshot
+
+// pathRoomTurnResult is the narrow read-only result port for a room turn.
+// The Core side (Wave C5d) is the owner of this seam: it returns the room
+// conversation's final reply text, its turn error and validated sources for
+// one sent client message id. When the current host does not expose the port
+// the call fails closed and the extension records no_answer rather than
+// fabricating a room reply from meeting material.
+const pathRoomTurnResult = "/session/room/turn/result"
+
+type roomTurnRequest struct {
+	DomainRef       DomainRef  `json:"domain_ref"`
+	Target          SessionRef `json:"target"`
+	ClientMessageID string     `json:"client_message_id"`
+}
+
+// RoomTurnRequest asks the host for the settled result of one room turn.
+type RoomTurnRequest = roomTurnRequest
+
+type roomTurnSource struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	When string `json:"when,omitempty"`
+}
+
+// RoomTurnSource is one answer source returned by the room turn result.
+type RoomTurnSource = roomTurnSource
+
+type roomTurnResult struct {
+	Text      string           `json:"text"`
+	TurnError string           `json:"turn_error,omitempty"`
+	Sources   []RoomTurnSource `json:"sources,omitempty"`
+}
+
+// RoomTurnResult is the narrow room turn result contract.
+type RoomTurnResult = roomTurnResult
+
+// RoomTurnResultReader is the narrow read abstraction for a settled room turn.
+// The concrete *Client implements it against the Wave C5d Core port; tests and
+// future hosts may provide their own implementation.
+type RoomTurnResultReader interface {
+	ReadRoomTurn(ctx context.Context, req RoomTurnRequest) (RoomTurnResult, error)
+}
+
+var _ RoomTurnResultReader = (*Client)(nil)
+
+// ReadRoomTurn reads the final reply, turn error and sources of one room
+// turn. It is the extension-side abstraction for the Core Wave C5d port.
+func (c *Client) ReadRoomTurn(ctx context.Context, req RoomTurnRequest) (RoomTurnResult, error) {
+	var out RoomTurnResult
+	err := c.call(ctx, pathRoomTurnResult, req, &out)
+	return out, err
+}

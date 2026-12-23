@@ -20,8 +20,9 @@ func (a *runtimeApp) goPhotoForward(id string) {
 	if a == nil || a.docs == nil {
 		return
 	}
+	// Count the continuation before the caller releases its request admission.
+	release := a.gate.admitFollowUp()
 	go func() {
-		release := a.gate.admitFollowUp()
 		defer release()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -86,7 +87,6 @@ func (a *runtimeApp) retryPendingPhotos(ctx context.Context) {
 	}
 	a.photoMu.Lock()
 	rescan := a.photoRescan
-	a.photoRescan = false
 	a.photoMu.Unlock()
 	if rescan {
 		if ids, err := a.listRecordingIDs(ctx); err == nil {
@@ -95,10 +95,16 @@ func (a *runtimeApp) retryPendingPhotos(ctx context.Context) {
 					break
 				}
 				state, err := a.recordingState(ctx, id)
-				if err == nil && state != nil && state.Room != nil {
-					a.queuePhotoForward(id)
+				if err != nil || state == nil || state.Room == nil || roomStateTerminal(state.Room.State) {
+					continue
 				}
+				a.queuePhotoForward(id)
 			}
+			// Clear the startup rescan flag only after listing succeeds; a
+			// transient KB read failure retries on the next maintenance round.
+			a.photoMu.Lock()
+			a.photoRescan = false
+			a.photoMu.Unlock()
 		}
 	}
 	for _, id := range a.pendingPhotoIDs() {
@@ -106,7 +112,14 @@ func (a *runtimeApp) retryPendingPhotos(ctx context.Context) {
 			return
 		}
 		state, err := a.recordingState(ctx, id)
-		if err != nil || state == nil || state.Room == nil {
+		if err != nil {
+			if errors.Is(err, docwriter.ErrNotFound) || docwriter.IsRecordingDeleted(err) {
+				a.clearPhotoPending(id)
+			}
+			// A transient KB read failure keeps the pending id for retry.
+			continue
+		}
+		if state == nil || state.Room == nil || roomStateTerminal(state.Room.State) {
 			a.clearPhotoPending(id)
 			continue
 		}
@@ -124,8 +137,13 @@ func (a *runtimeApp) forwardRoomPhotos(ctx context.Context, id string) bool {
 		return false
 	}
 	state, err := a.recordingState(ctx, id)
-	if err != nil || state == nil || state.Room == nil || state.Room.State != "ready" ||
-		state.Room.SessionID == "" || state.Room.MachineID == "" {
+	if err != nil || state == nil || state.Room == nil {
+		return false
+	}
+	if roomStateTerminal(state.Room.State) {
+		return true // terminal room: stop retrying and drop the pending marker
+	}
+	if state.Room.State != "ready" || state.Room.SessionID == "" || state.Room.MachineID == "" {
 		return false
 	}
 	queued, withdraw, err := a.photosForRoom(ctx, id)

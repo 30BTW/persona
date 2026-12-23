@@ -32,6 +32,7 @@ type fakeStateDocs struct {
 	children       []docwriter.LiveAsk
 	liveCalls      int
 	transcription  *docwriter.TranscriptionInfo
+	stateErr       error
 	hub            bool
 	recordSegs     []docwriter.Segment
 	photos         []materialalgo.Photo
@@ -45,6 +46,9 @@ type fakeStateDocs struct {
 func (f *fakeStateDocs) ReadRecordingState(_ context.Context, id string) (*docwriter.RecordingState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.stateErr != nil {
+		return nil, f.stateErr
+	}
 	if f.meta == nil {
 		return nil, docwriter.ErrNotFound
 	}
