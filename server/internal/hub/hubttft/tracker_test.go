@@ -211,9 +211,9 @@ func TestSendTimingOutcomes(t *testing.T) {
 		dispatch()
 		tr.Annotate("m", "s", []proto.Item{{Role: "assistant", Kind: proto.KindText, TTFTMS: proto.Int64(42)}}, true)
 		dispatch()
-		time.Sleep(time.Millisecond)
+		<-time.After(time.Millisecond) // the bubble's clock
 		dispatch()
-		time.Sleep(10 * time.Minute)
+		<-time.After(10 * time.Minute) // the bubble's clock
 		synctest.Wait()
 		dispatch()
 		for i := range MaxSessions {
