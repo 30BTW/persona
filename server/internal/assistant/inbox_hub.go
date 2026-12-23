@@ -58,15 +58,15 @@ const (
 const inboxConfigFor = 30 * time.Second
 
 func (s *Service) queryInboxConfig(ctx context.Context) (assistantwire.InboxConfig, error) {
-	return s.fetchInboxConfig(ctx, false)
+	return s.fetchInboxConfig(ctx, assistantwire.InboxConfigParams{})
 }
 
 // Authorization requires an actual object, even when empty.
-func (s *Service) fetchInboxConfig(ctx context.Context, cached bool) (assistantwire.InboxConfig, error) {
+func (s *Service) fetchInboxConfig(ctx context.Context, options assistantwire.InboxConfigParams) (assistantwire.InboxConfig, error) {
 	if err := ctx.Err(); err != nil {
 		return assistantwire.InboxConfig{}, err
 	}
-	params, _ := json.Marshal(map[string]bool{"cached": cached})
+	params, _ := json.Marshal(options)
 	p := AppCall{AppID: AppInbox, Method: assistantwire.InboxConfigMethod, Params: params}
 	res, ok, err := s.localFleetAppCall(ctx, p)
 	if !ok {
@@ -104,7 +104,7 @@ func (s *Service) readInboxConfig(ctx context.Context, cached bool) (assistantwi
 	if cached && (ctx.Err() != nil || time.Since(at) < inboxConfigFor) {
 		return last, nil
 	}
-	cfg, err := s.fetchInboxConfig(ctx, cached)
+	cfg, err := s.fetchInboxConfig(ctx, assistantwire.InboxConfigParams{Cached: cached})
 	if err != nil && (!cached || !errors.Is(ctx.Err(), context.Canceled)) {
 		s.logf("inbox: configuration read failed (fresh=%t): %v", !cached, err)
 	}

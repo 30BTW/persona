@@ -64,41 +64,36 @@ func (s *Service) translateJobAllowed(ctx context.Context, j translateJob) (bool
 func (s *Service) translateInbox(ctx context.Context) {
 	// Like triageInbox: the pass outlives the caller, since a pull to refresh answers before it is done.
 	ctx = context.WithoutCancel(ctx)
-	if v, _ := s.settingsLastGood(ctx); !inboxTranslateEnabledOf(v) {
-		return
-	}
-	targets := s.inboxConfig(ctx).Translate
-	if len(targets) == 0 {
-		return
-	}
-	fingerprint, err := s.inboxtranslate().Fingerprint(ctx)
 	b := &s.inbox
-	if err != nil || !b.translating.TryLock() {
+	if v, _ := s.settingsLastGood(ctx); !inboxTranslateEnabledOf(v) || !b.translating.TryLock() {
 		return
 	}
-	b.mu.Lock()
-	var jobs []translateJob
-	for _, it := range b.items {
-		if it.Mail == nil || len(it.Mail.UIDs) == 0 {
-			continue
-		}
-		m := it.Mail
-		for _, t := range targets {
-			if !inboxtranslate.MailPassCandidate(true, it.open(), len(m.UIDs), it.BodyOf == it.Last,
-				it.Translations[t], it.Last, fingerprint, it.Title+"\n"+it.Preview, t) {
-				continue
-			}
-			jobs = append(jobs, translateJob{id: it.ID, source: it.Source, target: t, account: m.AccountID, mailbox: m.Mailbox, last: it.Last, updatedAt: it.UpdatedAt, generation: m.Generation, uid: m.UIDs[len(m.UIDs)-1]})
-		}
-	}
-	b.mu.Unlock()
-	if len(jobs) == 0 {
-		b.translating.Unlock()
-		return
-	}
-	sort.Slice(jobs, func(i, j int) bool { return jobs[i].updatedAt.After(jobs[j].updatedAt) }) // newest first
 	go func() {
 		defer b.translating.Unlock()
+		cfg, err := s.fetchInboxConfig(ctx, assistantwire.InboxConfigParams{Cached: true, Translate: true})
+		if err != nil || len(cfg.Translate) == 0 {
+			return
+		}
+		fingerprint, err := s.inboxtranslate().Fingerprint(ctx)
+		if err != nil {
+			return
+		}
+		b.mu.Lock()
+		var jobs []translateJob
+		for _, it := range b.items {
+			if it.Mail == nil || len(it.Mail.UIDs) == 0 {
+				continue
+			}
+			m := it.Mail
+			for _, t := range cfg.Translate {
+				if inboxtranslate.MailPassCandidate(true, it.open(), len(m.UIDs), it.BodyOf == it.Last,
+					it.Translations[t], it.Last, fingerprint, it.Title+"\n"+it.Preview, t) {
+					jobs = append(jobs, translateJob{id: it.ID, source: it.Source, target: t, account: m.AccountID, mailbox: m.Mailbox, last: it.Last, updatedAt: it.UpdatedAt, generation: m.Generation, uid: m.UIDs[len(m.UIDs)-1]})
+				}
+			}
+		}
+		b.mu.Unlock()
+		sort.Slice(jobs, func(i, j int) bool { return jobs[i].updatedAt.After(jobs[j].updatedAt) }) // newest first
 		for _, j := range jobs {
 			if ctx.Err() != nil {
 				return
