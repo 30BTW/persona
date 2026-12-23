@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
+	"github.com/nwverse/persona/server/extensions/recording/kbport"
 )
 
 // rawMeeting is one atomic read of a recording's meta.json and meeting.json.
@@ -27,11 +28,18 @@ type rawMeeting struct {
 func (s *Service) readRecord(ctx context.Context, did kbdoc.DomainID) (*rawMeeting, error) {
 	snap, err := s.store.ReadSnapshot(ctx, did, kbdoc.DocMeta, kbdoc.DocMeeting)
 	if err != nil {
+		if IsRecordingDeleted(err) {
+			return nil, ErrRecordingDeleted
+		}
 		if isNotFound(err) {
+			if _, ok := s.seen.Load(string(did)); ok {
+				return nil, ErrRecordingDeleted
+			}
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
+	s.seen.Store(string(did), struct{}{})
 	rec := &rawMeeting{baseRev: snap.Revision, meeting: map[string]json.RawMessage{}}
 	m := &Meta{ID: RecordID(did)}
 	for _, p := range snap.Parts {
@@ -348,3 +356,27 @@ type TimelineRole = timelineRoleInfo
 
 // SpokenSpan is the exported alias of one persisted speaking span.
 type SpokenSpan = spokenSpanInfo
+
+// IsRecordingDeleted reports whether err is the knowledge base's deletion
+// (tombstone) sentinel rather than an ordinary missing-record error.
+func IsRecordingDeleted(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrRecordingDeleted) {
+		return true
+	}
+	if ae := kbport.AsError(err); ae != nil && ae.Deleted() {
+		return true
+	}
+	var docErr *kbdoc.Error
+	if errors.As(err, &docErr) {
+		msg := strings.ToLower(docErr.Message)
+		if docErr.Code == kbdoc.CodeNotFound &&
+			(strings.Contains(msg, "domain was deleted") || strings.Contains(msg, "recording was deleted") ||
+				strings.Contains(msg, "recording deleted")) {
+			return true
+		}
+	}
+	return false
+}

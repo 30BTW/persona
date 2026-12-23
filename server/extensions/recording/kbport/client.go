@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
@@ -89,6 +90,20 @@ func (e *Error) Code() string { return e.code }
 
 // Field returns the offending request field when supplied.
 func (e *Error) Field() string { return e.field }
+
+// Message returns the bridge error message when supplied.
+func (e *Error) Message() string { return e.message }
+
+// Deleted reports that the host classified the failure as a deleted recording
+// (tombstone) rather than an ordinary missing one.
+func (e *Error) Deleted() bool {
+	if e.status == http.StatusGone || e.code == "deleted" || e.code == "recording_deleted" {
+		return true
+	}
+	msg := strings.ToLower(e.message)
+	return strings.Contains(msg, "domain was deleted") || strings.Contains(msg, "recording was deleted") ||
+		strings.Contains(msg, "recording deleted")
+}
 
 // AsError returns the typed bridge error in err's chain.
 func AsError(err error) *Error {

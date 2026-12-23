@@ -233,7 +233,15 @@ func (s *Service) ImportSpeakerTurns(ctx context.Context, id string, req Speaker
 		if err != nil {
 			return kbdoc.Commit{}, nil, err
 		}
-		spSegs := make([]spSegment, 0, len(segs))
+		hubSegs := make([]Segment, 0, len(hub.Segments))
+		for _, sg := range hub.Segments {
+			hubSegs = append(hubSegs, Segment{
+				Start: sg.Start, End: sg.End, Text: sg.Text, N: sg.N, Source: sg.Source,
+				Echo: sg.Echo, Speaker: SpeakerID(sg.Speaker), SpeakerUnsure: sg.SpeakerUnsure,
+			})
+		}
+		record := transcriptOfRecord(rec.hubTranscribed(), segs, hubSegs)
+		spSegs := make([]spSegment, 0, len(record))
 		addSegment := func(start, end float64, text, source string, echo bool) {
 			if math.IsNaN(start) || math.IsInf(start, 0) || start < 0 {
 				start = 0
@@ -247,14 +255,8 @@ func (s *Service) ImportSpeakerTurns(ctx context.Context, id string, req Speaker
 			}
 			spSegs = append(spSegs, spSegment{Start: start, End: end, Text: text, Source: src, Echo: echo})
 		}
-		if rec.hubTranscribed() && len(hub.Segments) > 0 {
-			for _, sg := range hub.Segments {
-				addSegment(sg.Start, sg.End, sg.Text, sg.Source, sg.Echo)
-			}
-		} else {
-			for _, sg := range segs {
-				addSegment(sg.Start, sg.End, sg.Text, sg.Source, sg.Echo)
-			}
+		for _, sg := range record {
+			addSegment(sg.Start, sg.End, sg.Text, sg.Source, sg.Echo)
 		}
 		timing := effectiveTiming(hub.Timing)
 		if !timingValid(timing) {
@@ -406,8 +408,16 @@ func (s *Service) SpeakerDetail(ctx context.Context, id string) (*SpeakerDetail,
 	if !timingValid(timing) {
 		timing = timingSpread
 	}
-	spSegs := make([]spSegment, 0, len(segs))
-	for _, sg := range segs {
+	hubSegs := make([]Segment, 0, len(hub.Segments))
+	for _, sg := range hub.Segments {
+		hubSegs = append(hubSegs, Segment{
+			Start: sg.Start, End: sg.End, Text: sg.Text, N: sg.N, Source: sg.Source,
+			Echo: sg.Echo, Speaker: SpeakerID(sg.Speaker), SpeakerUnsure: sg.SpeakerUnsure,
+		})
+	}
+	record := transcriptOfRecord(rec.hubTranscribed(), segs, hubSegs)
+	spSegs := make([]spSegment, 0, len(record))
+	for _, sg := range record {
 		start, end := sg.Start, sg.End
 		if math.IsNaN(start) || math.IsInf(start, 0) || start < 0 {
 			start = 0

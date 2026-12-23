@@ -1,9 +1,11 @@
 package sessionport
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -334,7 +336,19 @@ func TestClientPolicySnapshot(t *testing.T) {
 			writeSessionTestJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 			return
 		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		raw, _ := io.ReadAll(r.Body)
+		// Mirror the host's bare meetingbook.DomainRef decode: unknown fields
+		// (including a domain_ref wrapper) are rejected as invalid_request.
+		var domain struct {
+			RecordingID string `json:"recording_id"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&domain); err != nil {
+			writeSessionTestJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+			return
+		}
+		_ = json.Unmarshal(raw, &body)
 		writeSessionTestJSON(w, http.StatusOK, map[string]any{
 			"main":                 map[string]string{"machine_id": "m1", "session_id": "s1"},
 			"guard":                map[string]any{"quiet_seconds": 60, "limit_seconds": 3600, "auto_end": true},
@@ -357,8 +371,10 @@ func TestClientPolicySnapshot(t *testing.T) {
 		len(snap.Glossary) != 1 || snap.Glossary[0] != "Persona" {
 		t.Fatalf("snapshot = %+v", snap)
 	}
-	ref, _ := body["domain_ref"].(map[string]any)
-	if ref["recording_id"] != "rec-1" {
-		t.Fatalf("request body = %v", body)
+	if body["recording_id"] != "rec-1" {
+		t.Fatalf("request body = %v, want bare top-level recording_id", body)
+	}
+	if _, wrapped := body["domain_ref"]; wrapped {
+		t.Fatalf("request body must not wrap DomainRef: %v", body)
 	}
 }

@@ -67,6 +67,16 @@ func (f *fakeMediaDocs) AddPhoto(context.Context, string, docwriter.PhotoInput, 
 func (f *fakeMediaDocs) DeletePhoto(context.Context, string, int) (*docwriter.DeleteOutcome, error) {
 	return &docwriter.DeleteOutcome{}, nil
 }
+func (f *fakeMediaDocs) AddArtifact(context.Context, string, docwriter.ArtifactInput) (*docwriter.ArtifactOutcome, error) {
+	return &docwriter.ArtifactOutcome{}, nil
+}
+func (f *fakeMediaDocs) Stop(context.Context, docwriter.StopRequest) (*docwriter.WriteOutcome, error) {
+	f.mark("stop")
+	return &docwriter.WriteOutcome{Status: docwriter.StatusStored, Changed: true, Stopped: true, Complete: true}, nil
+}
+func (f *fakeMediaDocs) Speakers(context.Context, docwriter.SpeakersRequest) (*docwriter.SpeakersOutcome, error) {
+	return &docwriter.SpeakersOutcome{}, nil
+}
 
 func (f *fakeMediaDocs) ReadRecordingState(context.Context, string) (*docwriter.RecordingState, error) {
 	if f.stateErr != nil {

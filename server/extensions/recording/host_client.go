@@ -52,7 +52,40 @@ type runtimeApp struct {
 	policySnapshot func(context.Context, string) (sessionport.PolicySnapshot, error)
 	phoneMu        sync.Mutex
 	phones         map[string]*phoneAudioSocket
+	phoneLockMu    sync.Mutex
+	phoneLocks     map[string]*phoneIDLock
 	api            http.Handler
+}
+
+// phoneIDLock is a reference-counted per-recording mutex serializing phone
+// audio writes with stop-driven closure.
+type phoneIDLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (a *runtimeApp) lockPhoneID(id string) func() {
+	a.phoneLockMu.Lock()
+	if a.phoneLocks == nil {
+		a.phoneLocks = map[string]*phoneIDLock{}
+	}
+	l := a.phoneLocks[id]
+	if l == nil {
+		l = &phoneIDLock{}
+		a.phoneLocks[id] = l
+	}
+	l.refs++
+	a.phoneLockMu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		a.phoneLockMu.Lock()
+		l.refs--
+		if l.refs == 0 {
+			delete(a.phoneLocks, id)
+		}
+		a.phoneLockMu.Unlock()
+	}
 }
 
 // kickFinal wakes the final-pass coordinator for id (set by C5c2 PR C). The

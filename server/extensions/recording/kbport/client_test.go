@@ -168,3 +168,34 @@ func TestCommitWithAuxSendsFlattenedEnvelope(t *testing.T) {
 		t.Fatalf("empty aux sent an aux field: %v", got)
 	}
 }
+
+func TestDeletedClassificationDistinguishesTombstone(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"gone status", 410, `{"error":"deleted","message":"record was removed"}`, true},
+		{"deleted code", 404, `{"error":"deleted","message":"gone"}`, true},
+		{"domain deleted message", 404, `{"error":"not_found","message":"domain was deleted"}`, true},
+		{"ordinary missing", 404, `{"error":"not_found","message":"recording document was not found"}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client, _ := newTestBridge(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			_, err := client.ReadSnapshot(context.Background(), "rec-1")
+			ae := AsError(err)
+			if ae == nil {
+				t.Fatalf("error = %v, want *Error", err)
+			}
+			if ae.Deleted() != tc.want {
+				t.Fatalf("Deleted() = %v, want %v (status %d code %q message %q)", ae.Deleted(), tc.want, ae.Status(), ae.Code(), ae.Message())
+			}
+		})
+	}
+}

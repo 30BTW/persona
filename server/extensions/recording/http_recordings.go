@@ -381,6 +381,8 @@ func writeRecordingError(w http.ResponseWriter, err error) {
 		body := newRecordingAPIError("day_full", err.Error())
 		body.Next = full.Next
 		writeJSON(w, http.StatusRequestEntityTooLarge, body)
+	case errors.Is(err, docwriter.ErrRecordingDeleted), docwriter.IsRecordingDeleted(err):
+		writeAPIError(w, http.StatusGone, "recording_deleted", "recording was deleted")
 	case errors.Is(err, docwriter.ErrNotFound), kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound:
 		writeAPIError(w, http.StatusNotFound, "recording_not_found", "recording was not found")
 	case errors.Is(err, docwriter.ErrTranscriptExpired):
@@ -891,6 +893,8 @@ func writeMeetingRouteError(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, docwriter.ErrRecordingDeleted), docwriter.IsRecordingDeleted(err):
+		writeAPIError(w, http.StatusGone, "recording_deleted", "recording was deleted")
 	case errors.Is(err, docwriter.ErrNotFound), kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound:
 		writeAPIError(w, http.StatusNotFound, "recording_not_found", "recording was not found")
 	case errors.Is(err, docwriter.ErrTranscriptExpired):

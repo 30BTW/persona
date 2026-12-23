@@ -134,6 +134,10 @@ func audioTranscriptionFromDoc(t *docwriter.TranscriptionView, meta *docwriter.M
 	return &audioTranscription{Mode: t.Mode, State: t.State, Problem: t.Problem, Gaps: nil}
 }
 
+func (app *runtimeApp) readAudioRecord(ctx context.Context, id string) (*audioRecordState, error) {
+	return (&recordingAPI{app: app}).readAudioRecord(ctx, id)
+}
+
 // readAudioRecord loads meta.json, meeting.json's transcription block and the
 // hub-transcription fact. It prefers the document store and falls back to a
 // direct KB snapshot read.
@@ -164,6 +168,9 @@ func (a *recordingAPI) readAudioRecord(ctx context.Context, id string) (*audioRe
 	did := kbdoc.DomainID(id)
 	snap, err := a.app.kb.ReadSnapshot(ctx, did, kbdoc.DocMeta, kbdoc.DocMeeting)
 	if err != nil {
+		if docwriter.IsRecordingDeleted(err) {
+			return nil, docwriter.ErrRecordingDeleted
+		}
 		if kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound {
 			return nil, docwriter.ErrNotFound
 		}
@@ -500,8 +507,25 @@ type phoneAudioSocket struct {
 	cancel    context.CancelFunc
 	writeMu   sync.Mutex
 	closeOnce sync.Once
+	failOnce  sync.Once
 	closed    bool
+	stopMu    sync.Mutex
+	stopCode  string
 	lastHeard atomic.Int64
+}
+
+func (p *phoneAudioSocket) markStopped(code string) {
+	p.stopMu.Lock()
+	if p.stopCode == "" {
+		p.stopCode = code
+	}
+	p.stopMu.Unlock()
+}
+
+func (p *phoneAudioSocket) stoppedCode() string {
+	p.stopMu.Lock()
+	defer p.stopMu.Unlock()
+	return p.stopCode
 }
 
 func newPhoneAudioSocket(conn *websocket.Conn, ctx context.Context) *phoneAudioSocket {
@@ -529,18 +553,17 @@ func (p *phoneAudioSocket) writeJSON(v any) error {
 }
 
 func (p *phoneAudioSocket) fail(code string) {
-	_ = p.writeJSON(map[string]any{"type": "error", "code": code, "fatal": true})
-	status := websocket.StatusPolicyViolation
-	if code == "hub_failed" {
-		status = websocket.StatusInternalError
-	}
-	p.closeWith(status)
+	p.failOnce.Do(func() {
+		_ = p.writeJSON(map[string]any{"type": "error", "code": code, "fatal": true})
+		status := websocket.StatusPolicyViolation
+		if code == "hub_failed" {
+			status = websocket.StatusInternalError
+		}
+		p.closeWith(status)
+	})
 }
 
-func (p *phoneAudioSocket) failBadFrame() {
-	_ = p.writeJSON(map[string]any{"type": "error", "code": "bad_frame", "fatal": true})
-	p.closeWith(websocket.StatusPolicyViolation)
-}
+func (p *phoneAudioSocket) failBadFrame() { p.fail("bad_frame") }
 
 func (p *phoneAudioSocket) closeWith(status websocket.StatusCode) {
 	p.closeOnce.Do(func() {
@@ -606,6 +629,95 @@ func audioSocketWriteErrorCode(err error) string {
 	return audioSocketWriteCode(audioport.AsError(err))
 }
 
+// audioStateRefusalCode classifies the durable recording state into the phone
+// socket's fatal error code, or "" when audio may be accepted. stoppedFirst is
+// true for an already-connected socket, where a hub stop must win over other
+// later states.
+func audioStateRefusalCode(state *audioRecordState, err error, stoppedFirst bool) string {
+	if err != nil {
+		switch {
+		case errors.Is(err, docwriter.ErrRecordingDeleted):
+			return "recording_deleted"
+		case errors.Is(err, docwriter.ErrNotFound):
+			return "recording_not_found"
+		case errors.Is(err, docwriter.ErrReadOnly), strings.Contains(strings.ToLower(err.Error()), "read-only"):
+			return "kb_read_only"
+		}
+		return "hub_failed"
+	}
+	if state == nil {
+		return "recording_not_found"
+	}
+	if stoppedFirst && state.stopped {
+		return "recording_stopped"
+	}
+	switch {
+	case !state.hubTranscribed:
+		return "not_hub"
+	case state.trimmed:
+		return "transcript_expired"
+	case state.transcription != nil && state.transcription.audioClosed():
+		return "transcription_final"
+	case state.stopped:
+		return "recording_stopped"
+	}
+	return ""
+}
+
+// stopPhoneAudio closes the recording's current phone audio socket for a hub
+// stop and waits (through the per-recording guard) until any in-flight PCM
+// write finished, so no frame or live feed starts after stop returns.
+func (app *runtimeApp) stopPhoneAudio(id, code string) {
+	unlock := app.lockPhoneID(id)
+	app.phoneMu.Lock()
+	p := app.phones[id]
+	if p != nil {
+		delete(app.phones, id)
+	}
+	app.phoneMu.Unlock()
+	if p != nil {
+		p.markStopped(code)
+		if app.capture != nil {
+			app.capture.ClearInterim(id)
+		}
+	}
+	unlock()
+	if p != nil {
+		go p.fail(code)
+	}
+}
+
+// checkPhoneStopped re-reads the recording after a kb.changed event and stops
+// an attached phone socket if the recording reached a refusal state (for
+// example a stop written by the old writer or another process).
+func (app *runtimeApp) checkPhoneStopped(ctx context.Context, id string) {
+	unlock := app.lockPhoneID(id)
+	app.phoneMu.Lock()
+	p := app.phones[id]
+	app.phoneMu.Unlock()
+	if p == nil {
+		unlock()
+		return
+	}
+	state, err := app.readAudioRecord(ctx, id)
+	code := audioStateRefusalCode(state, err, true)
+	if code == "" {
+		unlock()
+		return
+	}
+	p.markStopped(code)
+	app.phoneMu.Lock()
+	if app.phones[id] == p {
+		delete(app.phones, id)
+	}
+	app.phoneMu.Unlock()
+	if app.capture != nil {
+		app.capture.ClearInterim(id)
+	}
+	unlock()
+	go p.fail(code)
+}
+
 func (a *recordingAPI) handleAudioSocket(w http.ResponseWriter, r *http.Request) {
 	if a.app.audio == nil {
 		writeAPIError(w, http.StatusServiceUnavailable, "kb_unavailable", "audio storage is unavailable")
@@ -633,8 +745,8 @@ func (a *recordingAPI) handleAudioSocket(w http.ResponseWriter, r *http.Request)
 	// Refusals are discovered after upgrade and reported as the first fatal
 	// error frame, matching the legacy phone socket.
 	state, err := a.readAudioRecord(ctx, id)
-	if err != nil {
-		if errors.Is(err, docwriter.ErrNotFound) {
+	if code := audioStateRefusalCode(state, err, false); code != "" {
+		if code == "recording_not_found" {
 			// The audio range store still distinguishes a tombstoned/deleted
 			// recording from one that never existed.
 			if _, serr := a.app.audio.State(ctx, id); serr != nil {
@@ -643,28 +755,8 @@ func (a *recordingAPI) handleAudioSocket(w http.ResponseWriter, r *http.Request)
 					return
 				}
 			}
-			p.fail("recording_not_found")
-			return
 		}
-		if errors.Is(err, docwriter.ErrReadOnly) || strings.Contains(strings.ToLower(err.Error()), "read-only") {
-			p.fail("kb_read_only")
-			return
-		}
-		p.fail("hub_failed")
-		return
-	}
-	switch {
-	case !state.hubTranscribed:
-		p.fail("not_hub")
-		return
-	case state.trimmed:
-		p.fail("transcript_expired")
-		return
-	case state.transcription != nil && state.transcription.audioClosed():
-		p.fail("transcription_final")
-		return
-	case state.stopped:
-		p.fail("recording_stopped")
+		p.fail(code)
 		return
 	}
 	// Attach: a newer valid socket replaces an older one with fatal "replaced".
@@ -804,12 +896,28 @@ func (a *recordingAPI) handleAudioSocket(w http.ResponseWriter, r *http.Request)
 			if len(raw) == 0 {
 				continue
 			}
+			// Serialize the stop check, durable write and live ingestion with
+			// the stop path: once stop returns, no further PCM is stored or fed.
+			unlock := a.app.lockPhoneID(id)
+			if code := p.stoppedCode(); code != "" {
+				unlock()
+				p.fail(code)
+				return
+			}
+			latest, rerr := a.app.readAudioRecord(ctx, id)
+			if code := audioStateRefusalCode(latest, rerr, true); code != "" {
+				unlock()
+				p.fail(code)
+				return
+			}
 			if _, err := a.app.audio.Append(ctx, id, pos, raw); err != nil {
+				unlock()
 				p.fail(audioSocketWriteErrorCode(err))
 				return
 			}
 			synced, err := a.app.audio.Sync(ctx, id)
 			if err != nil {
+				unlock()
 				p.fail(audioSocketWriteErrorCode(err))
 				return
 			}
@@ -827,8 +935,8 @@ func (a *recordingAPI) handleAudioSocket(w http.ResponseWriter, r *http.Request)
 			// sync changed held coverage (legacy refreshGaps on writer sync).
 			if writer, ok := a.app.docs.(audioTranscriptionWriter); ok && writer != nil {
 				end := 0.0
-				if state.transcription != nil {
-					end = state.transcription.End
+				if latest.transcription != nil {
+					end = latest.transcription.End
 				}
 				heldNow := spansToSeconds(synced.Spans())
 				gapsNow := gapsInAudioSpans(heldNow, 0, audioGapsTo(heldNow, end))
@@ -837,11 +945,12 @@ func (a *recordingAPI) handleAudioSocket(w http.ResponseWriter, r *http.Request)
 				}
 				_ = writer.SetTranscriptionGaps(ctx, id, gapsNow)
 			}
-			if err := p.writeJSON(map[string]any{"type": "ack", "at": sampleToSeconds(ackSamples)}); err != nil {
-				return
-			}
 			if a.app.capture != nil {
 				a.app.capture.IngestPhoneAudio(ctx, id, raw)
+			}
+			unlock()
+			if err := p.writeJSON(map[string]any{"type": "ack", "at": sampleToSeconds(ackSamples)}); err != nil {
+				return
 			}
 			continue
 		}
@@ -852,6 +961,10 @@ func (a *recordingAPI) handleAudioSocket(w http.ResponseWriter, r *http.Request)
 		var f audioPhoneFrame
 		if json.Unmarshal(raw, &f) != nil {
 			p.failBadFrame()
+			return
+		}
+		if code := p.stoppedCode(); code != "" {
+			p.fail(code)
 			return
 		}
 		at, hasAt := -1.0, f.At != nil && finiteAudioTime(*f.At)
@@ -918,8 +1031,14 @@ func (a *recordingAPI) attachPhone(id string, p *phoneAudioSocket) {
 	}
 	old := a.app.phones[id]
 	a.app.phones[id] = p
+	replaced := old != nil && old != p
+	if replaced && a.app.capture != nil {
+		// The new socket takes over the recording's caption state; the old
+		// socket's detach must not clear it.
+		a.app.capture.ClearInterim(id)
+	}
 	a.app.phoneMu.Unlock()
-	if old != nil && old != p {
+	if replaced {
 		// Closing a coder/websocket connection waits for the peer's close
 		// acknowledgement; never block the replacement socket's admission on
 		// the old peer draining its error frame.
@@ -931,11 +1050,11 @@ func (a *recordingAPI) detachPhone(id string, p *phoneAudioSocket) {
 	a.app.phoneMu.Lock()
 	if a.app.phones[id] == p {
 		delete(a.app.phones, id)
+		if a.app.capture != nil {
+			a.app.capture.ClearInterim(id)
+		}
 	}
 	a.app.phoneMu.Unlock()
-	if a.app.capture != nil {
-		a.app.capture.ClearInterim(id)
-	}
 }
 
 func (a *recordingAPI) liveSegmentsCount(ctx context.Context, id string) int {

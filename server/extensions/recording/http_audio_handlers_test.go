@@ -43,6 +43,9 @@ type fakeAudioServer struct {
 	}
 	syncCalls int
 
+	appendEntered chan struct{}
+	appendGate    chan struct{}
+
 	failAppends int
 	failSyncs   int
 	failPuts    int
@@ -122,6 +125,14 @@ func newFakeAudio(t *testing.T) (*fakeAudioServer, *audioport.Client) {
 		}
 		from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
 		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		entered, gate := f.appendEntered, f.appendGate
+		f.appendEntered, f.appendGate = nil, nil
+		f.mu.Unlock()
+		if entered != nil {
+			close(entered)
+			<-gate
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if f.failAppends > 0 {

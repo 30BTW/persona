@@ -281,10 +281,30 @@ func (s *Service) MergeTranscriptionTimeline(ctx context.Context, id string, t *
 	})
 }
 
+const (
+	// MaxTimelineRoles and MaxTimelineSpans bound the accumulated timeline
+	// stored in meeting.json (recordingwire.MaxTimelineRoles/Spans).
+	MaxTimelineRoles = 100
+	MaxTimelineSpans = 1000
+)
+
+// spokenJoin joins two overlapping speaking spans' texts as legacy spokenJoin
+// does: a text the other already holds counts once (every upload and socket
+// start resends the whole timeline), and the whole is cut to MaxLiveText bytes.
+func spokenJoin(a, b string) string {
+	switch {
+	case b == "" || strings.Contains(a, b):
+		return a
+	case a == "" || strings.Contains(b, a):
+		return cutBytes(b, MaxLiveText)
+	}
+	return cutBytes(a+" "+b, MaxLiveText)
+}
+
 func mergeTimeline(dst, add *timelineInfo) {
 	for _, r := range add.Roles {
 		role := normalizeTimelineRole(r.Attendance)
-		if role == "" {
+		if role == "" || !finiteFloat(r.At) || r.At < 0 {
 			continue
 		}
 		replaced := false
@@ -300,6 +320,9 @@ func mergeTimeline(dst, add *timelineInfo) {
 		}
 	}
 	sort.SliceStable(dst.Roles, func(i, j int) bool { return dst.Roles[i].At < dst.Roles[j].At })
+	if len(dst.Roles) > MaxTimelineRoles {
+		dst.Roles = dst.Roles[:MaxTimelineRoles]
+	}
 	for _, sp := range add.Speaking {
 		if !finiteFloat(sp.Start) || !finiteFloat(sp.End) || sp.Start < 0 || sp.End < sp.Start {
 			continue
@@ -307,19 +330,25 @@ func mergeTimeline(dst, add *timelineInfo) {
 		dst.Speaking = append(dst.Speaking, spokenSpanInfo{Start: sp.Start, End: sp.End, Text: cutBytes(sp.Text, MaxLiveText)})
 	}
 	if len(dst.Speaking) > 0 {
-		sort.SliceStable(dst.Speaking, func(i, j int) bool { return dst.Speaking[i].Start < dst.Speaking[j].Start })
+		sort.SliceStable(dst.Speaking, func(i, j int) bool {
+			if dst.Speaking[i].Start != dst.Speaking[j].Start {
+				return dst.Speaking[i].Start < dst.Speaking[j].Start
+			}
+			return dst.Speaking[i].End < dst.Speaking[j].End
+		})
 		merged := dst.Speaking[:0]
 		for _, sp := range dst.Speaking {
 			if n := len(merged); n > 0 && sp.Start <= merged[n-1].End {
 				merged[n-1].End = max(merged[n-1].End, sp.End)
-				if sp.Text != "" {
-					merged[n-1].Text = sp.Text
-				}
+				merged[n-1].Text = spokenJoin(merged[n-1].Text, sp.Text)
 				continue
 			}
 			merged = append(merged, sp)
 		}
 		dst.Speaking = merged
+		if len(dst.Speaking) > MaxTimelineSpans {
+			dst.Speaking = dst.Speaking[:MaxTimelineSpans]
+		}
 	}
 	if len(dst.Roles) == 0 && len(dst.Speaking) == 0 {
 		*dst = timelineInfo{}
@@ -488,7 +517,7 @@ func ParseTimeline(raw json.RawMessage) (MeetingTimeline, bool) {
 	if v := obj["speaking"]; len(v) > 0 && string(v) != "null" && json.Unmarshal(v, &speaking) != nil {
 		return MeetingTimeline{}, false
 	}
-	if len(roles) > 100 || len(speaking) > 1000 {
+	if len(roles) > MaxTimelineRoles || len(speaking) > MaxTimelineSpans {
 		return MeetingTimeline{}, false
 	}
 	var out MeetingTimeline

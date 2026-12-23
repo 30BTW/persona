@@ -36,6 +36,9 @@ var (
 	ErrSpeakersTooLarge = errors.New("too many speaker turns")
 	// ErrReadOnly reports a write refused because the knowledge base is read-only.
 	ErrReadOnly = errors.New("knowledge base is read-only")
+	// ErrRecordingDeleted reports that the recording was deleted (tombstoned)
+	// rather than never uploaded (ErrNotFound).
+	ErrRecordingDeleted = errors.New("recording was deleted")
 )
 
 // liveGapError is ErrLiveGap with the number of positions the hub holds.

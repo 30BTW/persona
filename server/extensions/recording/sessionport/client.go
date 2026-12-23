@@ -482,17 +482,16 @@ type PolicySnapshot = policySnapshot
 // PolicySessionRef is the main chat coordinate reported by the policy snapshot.
 type PolicySessionRef = policySessionRef
 
+// policySnapshotRequest is the bare host DomainRef (recording_id at the top
+// level); the host decoder rejects unknown fields such as a domain_ref wrapper.
 type policySnapshotRequest struct {
-	DomainRef struct {
-		RecordingID string `json:"recording_id"`
-	} `json:"domain_ref"`
+	RecordingID string `json:"recording_id"`
 }
 
 // PolicySnapshot reads one consistent policy snapshot for recording id over
 // the private session UDS.
 func (c *Client) PolicySnapshot(ctx context.Context, id string) (PolicySnapshot, error) {
-	var req policySnapshotRequest
-	req.DomainRef.RecordingID = id
+	req := policySnapshotRequest{RecordingID: id}
 	var out PolicySnapshot
 	err := c.call(ctx, pathPolicySnapshot, req, &out)
 	return out, err
