@@ -1903,6 +1903,7 @@ Plain-text prompts work independently of rich input and content references.
 
 `POST /assistant/tasks` and `PUT /assistant/tasks/{id}` accept sparse `launcher`, `model`, `effort`,
 `execution_machine_id` and `cwd` fields. Omission keeps a saved choice; an empty string restores inheritance.
+The `schedule_routine` tool also accepts `execution_machine_id`. Omit it to inherit on creation or keep the current choice on edit. Pass a computer ID to switch or `""` to resume inheritance. The selected computer must support the task’s launcher and model.
 `execution_machine_id` is the execution computer, distinct from `machine_id`, the source conversation's computer.
 Model overrides retain the existing `model_config.overrides.v1.task.<id>` record and `task.<id>` purpose. Saves that
 change both records use the existing settings transaction and publish neither on failure. `model_revision` is the
