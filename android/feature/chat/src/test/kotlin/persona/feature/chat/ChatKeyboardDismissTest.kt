@@ -310,30 +310,63 @@ class ChatKeyboardDismissTest {
         rule.onNodeWithTag("suggestion").assertExists()
     }
 
-    @Test fun compactAgentComposerCanHideTheKeyboardWithoutLosingTheDraft() {
+    @Test fun compactAgentComposerOmitsHideKeyboardButtonAndGesturesKeepDraft() {
         lateinit var composer: ChatComposerState
         rule.setContent {
             PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
-                composer = rememberChatComposerState()
-                probe.Around {
-                    ChatComposer(SessionKey("box", "s1"), composer, working = false, sending = false, canClear = false,
-                        service = null, onSend = {}, onCommand = {}, onNotice = {}, useShellSurface = true)
+                CompositionLocalProvider(LocalChatRowActions provides actions) {
+                    probe.Around {
+                        composer = rememberChatComposerState()
+                        JPage("对话", bottomBar = {
+                            ChatComposer(SessionKey("box", "s1"), composer, working = false, sending = false, canClear = false,
+                                service = null, onSend = {}, onCommand = {}, onNotice = {}, useShellSurface = true)
+                        }) { padding ->
+                            chatList = rememberChatListState()
+                            ChatListEffects(chatList, listOf("short") + (0 until 40).map { "older-$it" }, ready = true,
+                                onFreeze = {}, onFollow = {}, loadOlder = {})
+                            ChatList(chatList, Modifier.fillMaxSize().testTag("list"),
+                                contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding())) {
+                                item("short") { MessageContent(Item("short", role = "assistant", kind = "text", text = "好的"), user = false) }
+                                items(40, key = { "older-$it" }) { MessageContent(Item("older-$it", role = "assistant", kind = "text", text = "更早的回复 $it"), user = false) }
+                            }
+                        }
+                    }
                 }
             }
         }
         val hide = rule.onNodeWithContentDescription("收起键盘")
         hide.assertDoesNotExist()
         rule.onNodeWithTag("composer-expand").assertDoesNotExist()
+
         rule.onNode(hasSetTextAction()).performTouchInput { click() }
+        rule.waitForIdle()
+        assertTrue(composer.focused)
         rule.onNodeWithTag("composer-expand").assertExists()
+        hide.assertDoesNotExist()
+
         rule.onNode(hasSetTextAction()).performTextInput("Draft")
+        rule.waitForIdle()
+        hide.assertDoesNotExist()
+
+        // Tapping blank space dismisses the keyboard while keeping the draft intact.
         probe.reset()
-        hide.performClick()
-        rule.runOnIdle {
-            assertEquals(listOf(false), probe.focusClears)
-            assertEquals(1, probe.hides)
-            assertEquals("Draft", composer.value.text)
-        }
+        rule.onNodeWithText("好的").performTouchInput { click(centerRight.copy(x = centerRight.x + 200.dp.toPx())) }
+        rule.waitForIdle()
+        assertEquals(listOf(false), probe.focusClears)
+        assertEquals(1, probe.hides)
+        assertEquals("Draft", composer.value.text)
+
+        // Refocusing and dragging the conversation list also dismisses the keyboard while keeping the draft intact.
+        rule.onNode(hasSetTextAction()).performTouchInput { click() }
+        rule.waitForIdle()
+        assertTrue(composer.focused)
+        hide.assertDoesNotExist()
+        probe.reset()
+        rule.onNodeWithTag("list").performTouchInput { swipeDown() }
+        rule.waitForIdle()
+        assertTrue(probe.focusClears.isNotEmpty() && probe.focusClears.none { it })
+        assertTrue(probe.hides > 0)
+        assertEquals("Draft", composer.value.text)
     }
 
     @Test fun narrowCompactAgentComposerKeepsThePrimaryActionsTappable() {
@@ -376,26 +409,43 @@ class ChatKeyboardDismissTest {
         field.performTouchInput { click() }
         field.performTextInput("Draft")
 
+        hide.assertDoesNotExist()
         val viewport = rule.onNodeWithTag("narrow-composer").getBoundsInRoot()
         assertEquals(320.dp, viewport.right - viewport.left)
-        listOf(rule.onNodeWithContentDescription("添加附件和快捷指令"), hide, rule.onNodeWithTag("chat-mode"), dictate, send)
+        listOf(rule.onNodeWithContentDescription("添加附件和快捷指令"), rule.onNodeWithTag("chat-mode"), dictate, send)
             .forEach { action ->
                 val bounds = action.assertIsDisplayed().assertIsEnabled().assertHasClickAction().getBoundsInRoot()
                 assertEquals(action.getUnclippedBoundsInRoot(), bounds)
                 assertEquals(Tokens.MinTouch.android, bounds.right - bounds.left)
                 assertTrue(bounds.left >= viewport.left && bounds.right <= viewport.right)
             }
-        model.assertDoesNotExist()
-        send.performTouchInput { click() }
-        rule.runOnIdle { assertEquals(1, sends) }
-
-        // The model action comes back as soon as the toolbar can give it the full touch target.
-        rule.runOnIdle { composerWidth = 324.dp }
         model.assertIsDisplayed().performTouchInput { click() }
         rule.runOnIdle {
             assertEquals(1, modelOpens)
             assertEquals("Draft", composer.value.text)
-            composerWidth = 320.dp
+        }
+        send.performTouchInput { click() }
+        rule.runOnIdle { assertEquals(1, sends) }
+
+        // Below 48dp of leftover toolbar width, the model pill steps aside so primary actions stay unclipped.
+        rule.runOnIdle { composerWidth = 272.dp }
+        model.assertDoesNotExist()
+        val narrowViewport = rule.onNodeWithTag("narrow-composer").getBoundsInRoot()
+        listOf(rule.onNodeWithContentDescription("添加附件和快捷指令"), rule.onNodeWithTag("chat-mode"), dictate, send)
+            .forEach { action ->
+                val bounds = action.assertIsDisplayed().assertIsEnabled().assertHasClickAction().getBoundsInRoot()
+                assertEquals(action.getUnclippedBoundsInRoot(), bounds)
+                assertEquals(Tokens.MinTouch.android, bounds.right - bounds.left)
+                assertTrue(bounds.left >= narrowViewport.left && bounds.right <= narrowViewport.right)
+            }
+
+        // The model action comes back as soon as the toolbar can give it the full touch target.
+        rule.runOnIdle { composerWidth = 276.dp }
+        model.assertIsDisplayed().performTouchInput { click() }
+        rule.runOnIdle {
+            assertEquals(2, modelOpens)
+            assertEquals("Draft", composer.value.text)
+            composerWidth = 272.dp
         }
 
         model.assertDoesNotExist()

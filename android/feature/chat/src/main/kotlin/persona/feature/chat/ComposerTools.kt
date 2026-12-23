@@ -25,7 +25,6 @@ import persona.core.designsystem.JAction
 import persona.core.designsystem.JIconButton
 import persona.core.designsystem.Tokens
 import persona.core.designsystem.icons.PersonaIcons
-import persona.core.designsystem.icons.dismissKeyboard
 import persona.core.moduleapi.ConversationMenuSlots
 import persona.core.moduleapi.asMenuActions
 
@@ -146,16 +145,13 @@ internal fun PlacedComposerModel(
 @Composable
 internal fun RowScope.ComposerLeadingTools(
     tools: ComposerToolLayout, enabled: Boolean, sending: Boolean, compactShell: Boolean,
-    focused: Boolean, expanded: Boolean, mentionLabel: String?, onAdd: () -> Unit, onHideKeyboard: () -> Unit,
+    expanded: Boolean, mentionLabel: String?, onAdd: () -> Unit,
     onReference: (ComposerReference) -> Unit, leading: (@Composable RowScope.() -> Unit)?,
 ) {
     if (tools.showNativePlus) {
         JIconButton(PersonaIcons.add, stringResource(R.string.chat_composer_add), onAdd, enabled = !sending && enabled)
     } else if (tools.showOverflow) {
         JIconButton(PersonaIcons.more, stringResource(R.string.chat_layout_more_tools), onAdd, enabled = !sending && enabled)
-    }
-    if (compactShell && focused) {
-        JIconButton(PersonaIcons.dismissKeyboard, stringResource(R.string.chat_composer_hide_keyboard), onHideKeyboard, raised = false)
     }
     if (expanded) {
         val reference = tools.referenceShortcut

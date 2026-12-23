@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -156,7 +155,6 @@ fun ChatComposer(
     var confirmClear by remember { mutableStateOf(false) }
     var cameraDenied by remember { mutableStateOf(false) }
     val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
-    val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     // A photo in the draft being marked up (iOS editingIndex); [editOpening] while it is read for the editor.
     var editing by remember { mutableStateOf<ComposerPhotoEdit?>(null) }
@@ -557,9 +555,8 @@ fun ChatComposer(
         expanded = expanded,
         useShellSurface = useShellSurface,
         leading = {
-            ComposerLeadingTools(tools, enabled, sending, compactShell, state.focused, expanded, mentionLabel,
-                onAdd = { menu = ComposerToolsMenu.All }, onHideKeyboard = { focusManager.clearFocus(); keyboard?.hide() },
-                onReference = ::startMention, leading = leading)
+            ComposerLeadingTools(tools, enabled, sending, compactShell, expanded, mentionLabel,
+                onAdd = { menu = ComposerToolsMenu.All }, onReference = ::startMention, leading = leading)
         },
         toolbarEnd = if (tools.keepModelInToolbar) ({ accessModel(tools.showModel) }) else null,
         trailing = {

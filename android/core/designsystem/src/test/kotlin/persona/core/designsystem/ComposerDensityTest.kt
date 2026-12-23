@@ -87,7 +87,7 @@ class ComposerDensityTest {
                     accessory = {},
                     leading = {
                         JIconButton(PhIcons.Plus, null, {}, Modifier.testTag("attach"))
-                        if (expanded) JIconButton(PhIcons.Keyboard, null, {}, Modifier.testTag("keyboard"))
+                        if (expanded) JIconButton(PhIcons.SlidersHorizontal, null, {}, Modifier.testTag("mode"))
                     },
                 ) { Box(Modifier.size(40.dp)) }
             }
@@ -102,12 +102,12 @@ class ComposerDensityTest {
         rule.runOnIdle { expanded = true }
         val open = rule.onNodeWithTag("frame").getUnclippedBoundsInRoot()
         val openAttach = rule.onNodeWithTag("attach").getUnclippedBoundsInRoot()
-        val keyboard = rule.onNodeWithTag("keyboard").getUnclippedBoundsInRoot()
+        val mode = rule.onNodeWithTag("mode").getUnclippedBoundsInRoot()
         assertEquals(116f, (open.bottom - open.top).value, 0.5f)
         assertEquals(42f, ((openAttach.right + openAttach.left) / 2 - open.left).value, 0.5f)
-        assertEquals(48f, (keyboard.right - keyboard.left).value, 0.5f)
-        assertEquals(0f, (keyboard.left - openAttach.right).value, 0.5f)
-        assertEquals(36f, (open.bottom - (keyboard.bottom + keyboard.top) / 2).value, 0.5f)
+        assertEquals(48f, (mode.right - mode.left).value, 0.5f)
+        assertEquals(0f, (mode.left - openAttach.right).value, 0.5f)
+        assertEquals(36f, (open.bottom - (mode.bottom + mode.top) / 2).value, 0.5f)
     }
 
     @Test fun emptyAccessoryAddsNoExtraHeightInAnyStyle() {

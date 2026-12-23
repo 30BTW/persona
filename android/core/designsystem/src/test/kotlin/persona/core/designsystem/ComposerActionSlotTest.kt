@@ -132,7 +132,7 @@ class ComposerActionSlotTest {
                     expanded = true,
                     leading = {
                         JIconButton(PhIcons.Plus, "Add", {})
-                        JIconButton(PhIcons.Keyboard, "Hide keyboard", {})
+                        JIconButton(PhIcons.SlidersHorizontal, "Mode", {})
                         JIconButton(PhIcons.At, "Mention", {})
                         JIconButton(PhIcons.File, "Attach", {})
                     },
