@@ -25,7 +25,6 @@
   "needs_signin": "確認待ち：再ログイン",
   "needs_steps_proposed": "確認待ち：手順の確認",
   "needs_duplicate": "確認待ち：重複かどうかの確認",
-  "needs_other": "確認待ち",
   "asked": "{when}に依頼",
   "verify": "検収待ち",
   "start_failed": "起動できませんでした",

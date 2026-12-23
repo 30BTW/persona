@@ -10,6 +10,7 @@ import { modelDisplayName } from "./model-display";
 import { reviewState, type Supervision } from "./supervision";
 import { checklist } from "./supervision-more";
 import { waitSummary } from "./state-label-more";
+import { stateName } from "./state-labels";
 import type { CoreTaskNeedsKind, TaskPlannedRun } from "./task-core-wire";
 import { taskWait } from "./task-wait-info";
 import { isCancelled, todoDueBy, todoDueDay, type Todo, type TodoAgent, type TodoStatus } from "./todos";
@@ -138,7 +139,9 @@ const WORDED: Readonly<Record<CoreTaskNeedsKind, boolean>> = {
   question: true, plan: true, tool: true, secret: true, form: true, decision: true, signin: true, steps_proposed: true, duplicate: true, verify: false, retry: false,
 };
 
-const needsWords = (ask: GlanceAsk) => t(`task-glance.needs_${(ask && WORDED[ask] ? ask : "other") as Exclude<CoreTaskNeedsKind, "verify" | "retry"> | "other"}`);
+const needsWords = (ask: GlanceAsk) => ask && WORDED[ask]
+  ? t(`task-glance.needs_${ask as Exclude<CoreTaskNeedsKind, "verify" | "retry">}`)
+  : stateName("needs_you"); // the state's own name (lib/state-labels.ts), never a word of this card's
 
 /** The sentence and its small line. */
 export function glanceStatus(state: GlanceState, progress: GlanceProgress, now: number): GlanceStatus {

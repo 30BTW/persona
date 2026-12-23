@@ -25,7 +25,6 @@
   "needs_signin": "等你：重新登录",
   "needs_steps_proposed": "等你：确认怎么拆",
   "needs_duplicate": "等你：确认是不是重复任务",
-  "needs_other": "等你处理",
   "asked": "{when}提出",
   "verify": "等你验收",
   "start_failed": "没启动起来",

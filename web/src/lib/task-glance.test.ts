@@ -185,7 +185,7 @@ describe("what the card leaves out rather than guess", () => {
 
   it("an older manager's phase alone reads plainly", () => {
     expect(page({ phase: "working", agents: [agent] }).status.text).toBe("正在做");
-    expect(page({ phase: "needs_you", agents: [agent] }).status.text).toBe("等你处理");
+    expect(page({ phase: "needs_you", agents: [agent] }).status.text).toBe("需要你");
     expect(page({ phase: "waiting", agents: [agent] }).status.text).not.toContain("没开始");
   });
 });

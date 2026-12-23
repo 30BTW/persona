@@ -297,7 +297,7 @@
   "item_agents_wt_parent_desc": "跳转到所属父仓库工作区。",
   "item_agents_wt_rename": "重命名 Worktree",
   "item_agents_wt_rename_desc": "修改该 worktree 的显示名称。",
-  "item_background_mark_seen": "标为已读",
+  "item_background_mark_seen": "标为已看",
   "item_background_mark_seen_desc": "将未读的后台动态标记为已读。",
   "item_background_open_routines": "打开定时任务",
   "item_background_open_routines_desc": "跳转到自动化与定时任务页面。",

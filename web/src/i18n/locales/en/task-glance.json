@@ -25,7 +25,6 @@
   "needs_signin": "Needs you: sign in again",
   "needs_steps_proposed": "Needs you: confirm the steps",
   "needs_duplicate": "Needs you: is it a duplicate?",
-  "needs_other": "Needs you",
   "asked": "asked {when}",
   "verify": "Ready for you to check",
   "start_failed": "It did not start",
