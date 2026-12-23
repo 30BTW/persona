@@ -1751,13 +1751,13 @@ func (s *Service) UserSpoke(ctx context.Context, r SessionRef) {
 }
 
 func (s *Service) userSpokeText(ctx context.Context, r SessionRef, text string) {
-	s.userSpokeMessage(ctx, r, text, "", true)
+	s.UserSpokeMessage(ctx, r, text, "", true)
 }
 
-// userSpokeMessage is session.user_spoke as the hub tells it: the owner's text when a person's own app sent it, and
+// UserSpokeMessage is session.user_spoke as the hub tells it: the owner's text when a person's own app sent it, and
 // the send's client_msg_id ("" from an older hub or a client that names none), which its session.assistant_sent
-// carries too.
-func (s *Service) userSpokeMessage(ctx context.Context, r SessionRef, text, clientMsgID string, countEngagement bool) {
+// carries too. Exported for the integration tests (autonomy/integration), which have no bus to tell it over.
+func (s *Service) UserSpokeMessage(ctx context.Context, r SessionRef, text, clientMsgID string, countEngagement bool) {
 	s.noteOrdinaryTurnStarted(ctx, r.SessionID)
 	s.rememberTaskCloseExcerpt(r, text)
 	s.rememberSessionActivity(ctx, r.MachineID, r.SessionID)
