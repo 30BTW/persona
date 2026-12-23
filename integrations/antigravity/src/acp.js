@@ -463,10 +463,12 @@ _recordLoadedSession(id, proc, seq, started, patch) {
 }
 _mcpUnavailable(method, reason) {
   this.log(JSON.stringify({ event: "agy_mcp_preload", method, outcome: "failed", reason }));
+  const retryable = reason === "preload_timeout" || reason === "discovery_unconfirmed" || reason === "google_unreachable";
+  const data = reason ? { delivered: "none", retryable, reason } : { delivered: "none", retryable };
   // The hub words google_unreachable by its reason (apierr reasonKeys); this English is the fallback.
   return reason === "google_unreachable"
-    ? new RpcError("Antigravity can’t reach Google right now. Check the network connection, then try again.", "agy_mcp_unavailable", { delivered: "none", retryable: true, reason })
-    : new RpcError("Antigravity could not load Persona tools. Try again.", "agy_mcp_unavailable", { delivered: "none", retryable: true });
+    ? new RpcError("Antigravity can’t reach Google right now. Check the network connection, then try again.", "agy_mcp_unavailable", data)
+    : new RpcError("Antigravity could not load Persona tools. Try again.", "agy_mcp_unavailable", data);
 }
 _prepareMcp(params, child, probe) {
   // A retry re-prepares the same probe/receipt. Do not unlink it here: the reset at the receipt path truncates in

@@ -531,27 +531,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		if main && isAgy {
 			writeboundary.ApplyRuntimeProfile(startParams, writeProfile, h.supportsWriteProfiles())
 		}
-		if environment != nil {
-			startParams["env"] = environment
-		}
-		if agyChannel != nil {
-			startParams["channel"] = agyChannel
-		}
-		if pickedModel != "" {
-			startParams["model"] = pickedModel
-		}
-		if pickedEffort != "" {
-			startParams["effort"] = pickedEffort
-		}
-		if orch != nil {
-			startParams["orchestrator"] = orch
-		}
-		if mode != "" {
-			startParams["permission_mode"] = mode
-		}
-		if supportsPolicy && system != "" && !noOwnerData {
-			startParams["supervision_instructions"] = system
-		}
+		runtimeextras.CopyStartLaunchParams(startParams, turn, mode, system, supportsPolicy && !noOwnerData)
 		var pendingOrigin *pendingOriginStart
 		if (origin == originInbox || useGuestPolicy) && n.state != nil {
 			if err := n.awaitStateLoaded(ctx); err != nil {
@@ -1027,6 +1007,15 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 			if attestedID, attested := n.runtimes.abortOriginStartIfUnattested(resumePendingOrigin); attested && attestedID == id {
 				n.closeUnattestedRuntimeSession(ctx, h, id)
 			}
+		}
+		if runtimeextras.ReclaimFailedNewAgySession(startedNew && !known && isAgy, id, err, func(sid string) {
+			releaseEnv()
+			n.closeUnattestedRuntimeSession(ctx, h, sid)
+			if n.state != nil {
+				n.state.delete(sid)
+			}
+		}) {
+			h.writeSandboxed.Delete(id)
 		}
 		if !command && !maybeDelivered(err) {
 			n.ttft.disarmOwned(ttftKey, h.serial, ttftGen, sentAt)

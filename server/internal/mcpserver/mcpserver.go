@@ -832,6 +832,7 @@ func newOpID() string {
 
 // listTools asks the local node for the tools until ctx ends: the node may still be starting or reconnecting to the hub.
 func listTools(ctx context.Context) (toolSnapshot, error) {
+	var lastErr error
 	for {
 		tools, err := listToolsOnce(ctx, toolSnapshot{})
 		if err == nil {
@@ -840,12 +841,33 @@ func listTools(ctx context.Context) (toolSnapshot, error) {
 		if errors.Is(err, errSupersededCatalog) && ctx.Err() == nil {
 			continue
 		}
+		if !isDiscoveryContextError(err) {
+			lastErr = err
+		}
 		select {
 		case <-ctx.Done():
-			return toolSnapshot{}, err
+			return toolSnapshot{}, finishListToolsError(ctx, err, lastErr)
 		case <-time.After(retryEvery):
 		}
 	}
+}
+
+func isDiscoveryContextError(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, errDiscoveryTimeout) || errors.Is(err, errDiscoveryCanceled)
+}
+
+func finishListToolsError(ctx context.Context, err, lastErr error) error {
+	if lastErr == nil {
+		return err
+	}
+	base := err
+	if !isDiscoveryContextError(base) && ctx.Err() != nil {
+		base = describeDiscoveryError(ctx.Err())
+	} else {
+		base = describeDiscoveryError(base)
+	}
+	return fmt.Errorf("%w (last upstream error: %w)", base, lastErr)
 }
 
 func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, error) {
