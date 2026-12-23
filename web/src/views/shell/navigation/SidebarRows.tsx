@@ -416,7 +416,6 @@ function SourceTag({ s, className }: { s: Session; className?: string }) {
   const cls = cx("flex size-4 shrink-0 items-center justify-center", className);
   const ext = source === "feishu" ? externalLink(s) : undefined;
   if (ext) {
-    // a link inside the row's link: opened by hand, so the row does not navigate too
     const open = (e: React.SyntheticEvent) => {
       e.preventDefault();
       e.stopPropagation();
@@ -693,7 +692,8 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
   }, [row, go, to]);
   // Rows with a leading disclosure or trailing attention state share one highlight container so active and hover pills
   // cleanly wrap the chevron and row content together.
-  const unified = keepTrailing || Boolean(leading);
+  const linkedSource = source === "feishu" && pendingCount === 0 && Boolean(externalLink(s));
+  const unified = keepTrailing || Boolean(leading || hintAction) || linkedSource;
   // The title is what a row is read by, so it always keeps room for a few characters (ROW_TITLE_MIN): every other
   // item at the row's end gives way first (`asideItemsGiveWay` below), and the machine capsule shrinks. Without a floor
   // a title sized `flex-1 … min-w-0` (basis 0) was squeezed to 0px — a blank row — by the shrink-0 capsule, counts and
@@ -809,7 +809,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
   const renames = (e: React.MouseEvent) => e.detail > 1 && Boolean(onMenu) && hasFinePointer() && Boolean(titleRef.current?.contains(e.target as Node)) && renamesInPlace(row, displayTitle, preferTab);
   const RowTag = to && !editing ? "a" : "div";
   const inFill = useContext(InGroupFill);
-  const destination = to ? {
+  const linkProps = to ? {
     // the main chat as All Persona chats lists it: `/` would open the Start page in a new tab
     href: to.name === "persona" && !to.sid ? mainChatHref() : href(to),
     onPointerDown: (event: React.PointerEvent) => {
@@ -817,12 +817,15 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
         prefetchSessionItems(row.machine_id, row.session_id);
       }
     },
+    onDoubleClick: (event: React.MouseEvent) => {
+      if (renames(event)) setEditing(true);
+    },
+  } : {};
+  const destination = to ? {
     onClick: (event: React.MouseEvent) => {
       if (renames(event)) return event.preventDefault();
       const anchor = event.currentTarget as HTMLElement;
-      // When row clicks no longer open the derived popover, the trailing hint is the registered opener. Its activation
-      // is delegated here so the registered row link owns the action and the popover opens without navigating.
-      if (hintAction && (event.target as HTMLElement | null)?.closest?.("[data-derived-open]")) {
+      if (hintAction && anchor.hasAttribute("data-derived-open")) {
         event.preventDefault();
         event.stopPropagation();
         hintAction.onOpen(anchor);
@@ -851,9 +854,6 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
       go(to)(event);
       if (plainClick) onRowClick(row, anchor);
     },
-    onDoubleClick: (event: React.MouseEvent) => {
-      if (renames(event)) setEditing(true);
-    },
   } : {};
   const placeFrom = !noNativeDrag ? (movedLark ? "agents" : moveToAgents ? "chats" : null) : null;
   const splitDragProps = !noNativeDrag && !row.assistant && to ? {
@@ -876,12 +876,52 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
     },
     onDragEnd: endPlacementDrag,
   } : noNativeDrag ? { draggable: false } : {};
+  // Keep the registered row actions beside the chat link so they can take focus independently.
+  const secondaryHint = !editing && (
+    (!isConvRow || rowDisplay.secondaryHints) && tail && (
+      <span
+        {...(hintAction && destination)}
+        data-derived-open={hintAction ? "" : undefined}
+        data-conversation-hint={compactChatHint || undefined}
+        data-ui-placement={isConvRow ? NAV_CONVERSATION_ROW_SECONDARY_HINTS : undefined}
+        role={hintAction ? "button" : undefined}
+        tabIndex={hintAction ? 0 : undefined}
+        aria-haspopup={hintAction ? "dialog" : undefined}
+        aria-expanded={hintAction ? hintAction.open : undefined}
+        aria-label={hintAction?.label}
+        title={hintAction?.label}
+        onKeyDown={hintAction ? (event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          // Keep keyboard activation visible to the sidebar's click-detail tracking.
+          event.currentTarget.click();
+        } : undefined}
+        className={cx(
+          hintFull ? "min-w-0 shrink-[20] truncate tabular-nums" : "max-w-[72px] min-w-6 shrink-[20] truncate",
+          compactChatHint && "[@media(pointer:coarse)_and_(width<64rem)]:max-w-3/5 [@media(pointer:coarse)_and_(width<64rem)]:shrink-0",
+          "text-submeta text-ink-3",
+          hintAction && "ml-2 cursor-pointer rounded transition-colors hover:text-ink-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent",
+          hasUrgentTail ? (pendingCount === 0 ? urgentShift : undefined) : aside,
+          asideItemsGiveWay,
+        )}
+      >
+        {tail}
+      </span>
+    )
+  );
+  const sourceMark = !editing && (
+    source && source !== "terminal" && pendingCount === 0 && <SourceTag s={s} className={cx(linkedSource ? "ml-2" : aside, linkedSource && !endsInTime && urgentShift, asideItemsGiveWay)} />
+  );
+  const endTime = !editing && (
+    endsInTime && <When at={s.updated_at} className={cx("min-w-6 shrink-0 whitespace-nowrap text-right text-submeta text-ink-3", linkedSource && "ml-2", aside, timeGiveWay)} />
+  );
   const link = (
     <RowTag
       ref={unified ? undefined : regRow}
       // while its title is a field the row is not a link: pressing, dragging, holding, a right click or the pointer in
       // it does not open, move, menu or describe the row, and the keys stay in the field (a direction's row folds on ←, →)
       {...(editing ? { onKeyDown: (e: React.KeyboardEvent) => e.stopPropagation() } : {
+        ...linkProps,
         ...destination,
         ...splitDragProps,
         "data-arrange-row": arrangeId,
@@ -1074,44 +1114,14 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
               {execMachine}
             </span>
           )}
-          {/* the row's ⋯ takes the end on hover: urgent counts (#6214) glide left instead of disappearing. When the row
-              click no longer opens the derived popover, this registered secondary-hint node itself is the opener. */}
-          {(!isConvRow || rowDisplay.secondaryHints) && tail && (
-            <span
-              data-derived-open={hintAction ? "" : undefined}
-              data-conversation-hint={compactChatHint || undefined}
-              data-ui-placement={isConvRow ? NAV_CONVERSATION_ROW_SECONDARY_HINTS : undefined}
-              role={hintAction ? "button" : undefined}
-              tabIndex={hintAction ? 0 : undefined}
-              aria-haspopup={hintAction ? "dialog" : undefined}
-              aria-expanded={hintAction ? hintAction.open : undefined}
-              aria-label={hintAction?.label}
-              title={hintAction?.label}
-              onKeyDown={hintAction ? (event) => {
-                if (event.key !== "Enter" && event.key !== " ") return;
-                event.preventDefault();
-                // Route through the row link's delegated click so click-detail tracking marks keyboard activation.
-                event.currentTarget.click();
-              } : undefined}
-              className={cx(
-                hintFull ? "min-w-0 shrink-[20] truncate tabular-nums" : "max-w-[72px] min-w-6 shrink-[20] truncate",
-                compactChatHint && "[@media(pointer:coarse)_and_(width<64rem)]:max-w-3/5 [@media(pointer:coarse)_and_(width<64rem)]:shrink-0",
-                "text-[11px] text-ink-3",
-                hintAction && "cursor-pointer rounded transition-colors hover:text-ink-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent",
-                hasUrgentTail ? (pendingCount === 0 ? urgentShift : undefined) : aside,
-                asideItemsGiveWay,
-              )}
-            >
-              {tail}
-            </span>
-          )}
+          {!hintAction && secondaryHint}
           {/* the row's end says one thing (S-D4): what waits on you when something does (a count, or Awaiting reply, its mark the
               same green), else when it last moved, by the one time rule (<When>, DESIGN_SYSTEM.md "5.8 Times": "Just now",
               minutes, hours within today, the date before it; the exact time on hover), as the phone's list does;
               a Lark group or desktop app keeps its mark, which opens where it came from, while a terminal (most rows) needs none */}
-          {source && source !== "terminal" && pendingCount === 0 && <SourceTag s={s} className={cx(aside, asideItemsGiveWay)} />}
+          {!linkedSource && sourceMark}
           {thin && awaiting && pendingCount === 0 && <span className={cx("shrink-0 whitespace-nowrap text-submeta font-medium text-green", aside, asideItemsGiveWay)}>{stateName("awaits_reply")}</span>}
-          {endsInTime && <When at={s.updated_at} className={cx("min-w-6 shrink-0 whitespace-nowrap text-right text-submeta text-ink-3", aside, timeGiveWay)} />}
+          {!linkedSource && endTime}
           {!chatRow && result ? (
             <span className={cx("inline-flex shrink-0 items-center gap-1", urgentShift)}>
               <UnseenResultMark small />
@@ -1182,6 +1192,9 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
       >
         {leading}
         <span className="min-w-0 flex-1">{link}</span>
+        {hintAction && secondaryHint}
+        {linkedSource && sourceMark}
+        {linkedSource && endTime}
         {menuOverlay}
       </div>
     );

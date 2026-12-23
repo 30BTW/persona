@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decisionLaterKey, type NeedsYouItem } from "./assistant-entries";
-import { directUserInteraction, directUserWaiting, directWaitingCount } from "./direct-waiting";
+import { directUserInteraction, directUserWaiting, directWaitingCount, projectDirectWaiting } from "./direct-waiting";
 import type { FeedItem } from "./feed";
 import { hubNeedsYou } from "./todo-triage";
 import { interactionID } from "./ids-wire";
@@ -17,6 +17,22 @@ const message: Extract<NeedsYouItem, { kind: "message" }> = { kind: "message", k
 const plan: NeedsYouItem = { kind: "plan", key: "plan:unstarted", plan: { id: "unstarted", conversation: "main", tasks: [], state: "open" } };
 
 describe("main conversation direct-user waiting", () => {
+  it("coalesces mirrored requests within a manager, preserving the original card", () => {
+    const original = card("question", "question", { manager: "a" });
+    const mirror = card("copy", "question", { manager: "a", mirror_of: original.id, session_id: "main" });
+    const other = { ...original, manager: "b" };
+    expect(projectDirectWaiting([], [original, mirror, other])).toEqual({ ownAsks: [original, other], count: 2 });
+    expect(projectDirectWaiting([agent([original])], [mirror])).toEqual({ ownAsks: [], count: 1 });
+  });
+
+  it("keeps live direct questions while the hub still reports work in progress", () => {
+    const question = card("q", "question");
+    const row = task("lag", "working", [question, card("held", "question", { delegating: true }), card("p", "permission")], {
+      view: { phase: "working", section: "working", reason: "persona_working", rank: 0 },
+    });
+    expect(directUserWaiting([row])).toEqual([{ ...row, asks: [question] }]);
+  });
+
   it("keeps current direct questions and user-only authorization, not Agent permissions or terminal dialogs", () => {
     expect(directUserInteraction(card("question", "question"))).toBe(true);
     expect(directUserInteraction(card("form", "elicitation"))).toBe(true);

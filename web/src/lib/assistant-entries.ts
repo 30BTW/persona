@@ -110,6 +110,12 @@ export interface AssistantEntriesInput {
 /** Task states that wait on the user: an agent asks, or its turn broke off on an error (a failed start is below). */
 const WAITS_ON_YOU: ReadonlySet<TodoStatus> = new Set(["needs_you", "interrupted"]);
 
+/** A wrapper for carried steps has no request of its own just because its view includes theirs. */
+export function hasOwnWait(item: NeedsYouTask): boolean {
+  return item.asks.length > 0 || taskAwaitsDecision(item.todo) || heldDelivery(item.todo)?.unblock === "user" ||
+    WAITS_ON_YOU.has(item.status) || item.todo.view?.reason === "owner_decides";
+}
+
 const sessionKey = (mid: string, sid: string) => `${mid}/${sid}`;
 
 /** A task's status when some of its Agents ask under another task (`own`: its status from its own Agents alone): it
@@ -435,7 +441,8 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
       (decisionDismissed(todo) || later);
     const parentSteps = carried.get(todo.id);
     if (parentSteps) {
-      if (asks.length || (!hiddenDecision && (waits || decision || deliveryApproval || userCheck))) {
+      // The hub can project an owner decision before the detailed ask reaches the client.
+      if (asks.length || (!hiddenDecision && (waits || decision || deliveryApproval || userCheck || todo.view?.reason === "owner_decides"))) {
         parentSteps.push({ item, rank: todoRank(todo, status), at: card.at });
       }
     } else if (asks.length && !isClosedForHistory(todo)) asking.push(item);
@@ -578,8 +585,7 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     const steps = stepRows.get(item.todo.id);
     if (!steps) return true;
     item.steps = steps.map(({ item }) => item);
-    return steps.length > 0 || item.asks.length > 0 || taskAwaitsDecision(item.todo) ||
-      heldDelivery(item.todo)?.unblock === "user" || WAITS_ON_YOU.has(item.status);
+    return steps.length > 0 || hasOwnWait(item);
   });
   const running = [...open.sort(newest).map((row) => row.item), ...agentsRunning];
   const shelvedItems = shelved.sort(newest).map((row) => row.item);

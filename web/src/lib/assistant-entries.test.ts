@@ -4,7 +4,7 @@ import { assistantEntries, decisionLaterKey, needsYouBySupervisor, taskRequestRo
 import { buildRowSteps } from "./assistant-overview";
 import { parkedTaskRoots } from "./parked-task-roots";
 import { backgroundSupervisorTitle } from "./background-supervisor";
-import { directUserWaiting } from "./direct-waiting";
+import { directUserWaiting, projectDirectWaiting } from "./direct-waiting";
 import { ownerBadge, triageTodos } from "./todo-triage";
 import { isAgentTask, makeSessionLookup } from "./todos";
 import type { FeedItem, TaskPlan } from "./feed";
@@ -227,6 +227,33 @@ describe("steps carried by an open request", () => {
     conversation: "direction", main: "main", todos, sessions: [], interactions, plans: {}, feed: [], now: Date.parse(at), deferred,
   });
 
+  it.each(["main", "direction"])("counts a folded question from %s once under its parent", (origin) => {
+    const question = { ...interaction, kind: "question" as const, folded_under: "main" };
+    const result = assistantEntries({
+      conversation: "main", main: "main", conversationMachine: "box", todos: [parent, { ...confirmation, origin }],
+      sessions: [], interactions: [question], plans: {}, feed: [], now: Date.parse(at),
+    });
+    const waiting = directUserWaiting(result.needsYou);
+    expect(waiting).toMatchObject([{ key: "task:request", steps: [{ asks: [question] }] }]);
+    expect(projectDirectWaiting(waiting, [question])).toEqual({ ownAsks: [], count: 1 });
+  });
+
+  it("keeps a hub owner decision under its parent before details arrive", () => {
+    const step = { ...confirmation, agents: [], view: { ...view, reason: "owner_decides" as const } };
+    expect(directUserWaiting(entries([parent, step]).needsYou)).toMatchObject([
+      { key: "task:request", steps: [{ key: "task:confirm", asks: [] }] },
+    ]);
+  });
+
+  it("filters step permissions just like standalone requests and drops an empty wrapper", () => {
+    const quiet = { ...confirmation, quiet: true };
+    expect(directUserWaiting(entries([parent, quiet], [interaction]).needsYou)).toEqual([]);
+    const decision = { ...confirmation, view: { ...view, reason: "owner_decides" as const } };
+    expect(directUserWaiting(entries([parent, decision], [interaction]).needsYou)).toMatchObject([
+      { key: "task:request", steps: [{ key: "task:confirm", asks: [] }] },
+    ]);
+  });
+
   it("keeps a verification and a live confirmation under the same counted parent", () => {
     const result = entries([{ ...parent, view: { ...view, reason: "verify", steps: { done: 0, total: 2 } } }, verification, confirmation], [interaction]);
     expect(result.needsYou).toHaveLength(1);
@@ -411,6 +438,10 @@ describe("a parked external event linked to an existing owner prompt (#10527)", 
   const entries = (td: Todo, interactions: Interaction[]) => assistantEntries({
     conversation: "main", main: "main", todos: [td], sessions: [idle], interactions, plans: {}, feed: [], now: Date.parse("2026-11-10T09:00:00Z"),
     cards: [{ id: "plan:plan_1:0", todo_id: td.id, plan_id: "plan_1", index: 0, at, updated_at: at, state: "working" }],
+  });
+
+  it("does not surface a linked parked prompt held by a supervisor", () => {
+    expect(entries(todo(interactionID), [{ ...prompt, delegating: true }]).needsYou).toEqual([]);
   });
 
   it("shows the exact pending prompt once after its worker is released, without duplicating an active worker's card", () => {

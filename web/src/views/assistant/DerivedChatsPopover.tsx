@@ -346,6 +346,7 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();
+      if (anchor?.isConnected) anchor.focus({ preventScroll: true });
       return;
     }
     if ((e.target as HTMLElement).closest("button")) return;
