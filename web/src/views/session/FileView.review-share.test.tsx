@@ -3,8 +3,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
+import { registerModule, resetModulesForTest } from "../../core/module-host";
 import { setToken } from "../../lib/api";
+import { reset as resetStore } from "../../lib/store";
+import { externalReview } from "../../modules/external-review/module";
 import { resetReviewsUnreadForTest } from "../../sharing/review-unread";
+import { optInModules } from "../../test/opt-in-modules";
 import type { FileContent } from "../../lib/files";
 import { FileView } from "./files/FileView";
 
@@ -59,6 +63,10 @@ let root: Root;
 beforeEach(async () => {
   await initI18n("en");
   setToken("synthetic-token");
+  // External reviews are a default-off module since #39824: these tests are about its surfaces, so the hub serves it.
+  resetModulesForTest();
+  registerModule(externalReview);
+  optInModules("external-review");
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   host = document.createElement("div");
   document.body.append(host);
@@ -70,6 +78,8 @@ afterEach(async () => {
   host.remove();
   document.body.innerHTML = "";
   setToken("");
+  resetModulesForTest();
+  resetStore();
   resetReviewsUnreadForTest();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

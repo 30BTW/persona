@@ -105,9 +105,12 @@ let fetcher: ReturnType<typeof vi.fn<(url: string, init?: RequestInit) => Promis
 // An agent's header loads its compare menu lazily (ChatView: import("../../lib/compare-runs")) and finished replies
 // load their bar lazily (MessageActions: import("../shell/chat/ReplyBar")), each drawing again when it arrives. Loaded here first,
 // neither arrives mid-test under a full parallel run and counts as a render caused by pushes or turn transitions.
+// Stop sends its request through a lazily loaded module (ChatView: import("../../../lib/interrupt-agent"), #39367); loaded
+// here, the first Stop's POST goes out inside its own test, not into the next test's fetch.
 beforeAll(async () => {
   await import("../../lib/compare-runs");
   await import("../shell/chat/ReplyBar");
+  await import("../../lib/interrupt-agent");
 });
 
 beforeEach(() => {

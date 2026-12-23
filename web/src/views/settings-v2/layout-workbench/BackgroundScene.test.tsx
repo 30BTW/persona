@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -148,6 +148,12 @@ const flush = async (ticks = 8) => {
     });
   }
 };
+
+// InterfaceLayoutPage loads this scene lazily (import("./layout-workbench/BackgroundScene")). Loaded here first, picking the
+// Timeline scene in a test draws it without waiting on a cold module load, which can outlast vi.waitFor's default second.
+beforeAll(async () => {
+  await import("./BackgroundScene");
+});
 
 describe("Background & Timeline independent workbench scene (#37328 Slice 3)", () => {
   let host: HTMLDivElement;

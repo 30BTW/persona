@@ -716,7 +716,10 @@ describe("ChatView catches up when the main chat's live delivery goes quiet", ()
     const echo = await acceptSend();
     expect(host.textContent).toContain(sent);
     await settle(61_000);
-    expect(host.textContent).not.toContain(sent);
+    // Since #39326 a send the hub never confirmed stays, as an unconfirmed bubble (Check / Copy / Resend / Delete).
+    const unconfirmed = host.querySelector<HTMLElement>("[data-outbox]");
+    expect(unconfirmed?.textContent).toContain(sent);
+    expect(unconfirmed?.querySelector('[data-in-doubt="unknown"]')?.textContent).toContain(t("lib-outbox.delivery_unknown"));
     expect(newestReads).toHaveLength(6);
 
     const work = [...prefix, hub.tie(echo), ...narratedWork(14)];
@@ -726,6 +729,7 @@ describe("ChatView catches up when the main chat's live delivery goes quiet", ()
     expect(newestReads).toHaveLength(7);
     expect(store.getSession(MID, SID)?.state).toBe("idle");
     expect(host.querySelector('[data-user-bubble][data-items="u#13"]')?.textContent).toContain(sent);
+    expect(host.querySelector("[data-outbox]")).toBeNull(); // the tagged echo took the unconfirmed bubble's place
 
     const reply: Item = { ...answer, id: "a#16", seq: 16, text: "Today's run passed after checking the logs.", ts: echo.ts };
     expect(host.textContent).not.toContain(reply.text);

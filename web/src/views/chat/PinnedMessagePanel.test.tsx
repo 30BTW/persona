@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { registerModule, resetModulesForTest } from "../../core/module-host";
 import { initI18n, t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { anchorOf } from "../../lib/comment-marks";
@@ -19,7 +20,9 @@ import {
 import { closePanel, getPanel, getPanelHistory, openPanel, SidePanelHeaderContext } from "../../lib/panel";
 import { setStarredRows } from "../../lib/starred-rows";
 import { setStarredEnabled, setStarredSummary } from "../../lib/starred-summary";
-import { applyCompleteSessions } from "../../lib/store";
+import { applyCompleteSessions, getState } from "../../lib/store";
+import { externalReview } from "../../modules/external-review/module";
+import { optInModules } from "../../test/opt-in-modules";
 import { SidePanel } from "../shell/overlays/SidePanel";
 import {
   ChatActionsContext,
@@ -710,6 +713,15 @@ describe("PinnedMessagePanel", () => {
   });
 
   it("renders MessageActions bar with Copy/Fork/More (Quote/Forward/Share/Star/Publish), omits duplicate pin controls, and blocks left-pane pick checkboxes", async () => {
+    // Publish comes from external reviews, a default-off module since #39824: this test's hub serves it.
+    const { conn, features } = getState();
+    resetModulesForTest();
+    registerModule(externalReview);
+    optInModules("external-review");
+    onTestFinished(() => {
+      resetModulesForTest();
+      Object.assign(getState(), { conn, features });
+    });
     setToken("test-pinned-star-token");
     setStarredEnabled(true);
     setStarredSummary(0, true);

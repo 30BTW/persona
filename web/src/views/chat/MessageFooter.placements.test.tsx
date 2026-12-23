@@ -3,6 +3,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { registerModule, resetModulesForTest } from "../../core/module-host";
 import { initI18n, t } from "../../i18n";
 import { setPairedToken } from "../../lib/api";
 import { UI_PLACEMENTS_FEATURE } from "../../lib/early-contract";
@@ -11,6 +12,8 @@ import { resetMessagePinsForTests } from "../../lib/message-pins";
 import { setStarredEnabled, setStarredSummary } from "../../lib/starred-summary";
 import { setStarredRows } from "../../lib/starred-rows";
 import { connect, reset as resetStore } from "../../lib/store";
+import { externalReview } from "../../modules/external-review/module";
+import { optInModuleFeatures, optInModules } from "../../test/opt-in-modules";
 import { usageKey } from "../../lib/turn-usage";
 import type { PublicPlacements } from "../../lib/ui-placements-client";
 import {
@@ -142,7 +145,8 @@ async function connectHub(withPlacements = true) {
   FakeSocket.last.onopen?.();
   FakeSocket.last.push({
     type: "hello",
-    features: withPlacements ? [UI_PLACEMENTS_FEATURE] : [],
+    // The hub serves external reviews, a default-off module since #39824, so "Publish review snapshot…" is on offer.
+    features: [...(withPlacements ? [UI_PLACEMENTS_FEATURE] : []), ...optInModuleFeatures("external-review")],
     ...(withPlacements ? { ui_placements_owner: PUBLIC_OWNER } : {}),
   });
   await flush();
@@ -170,6 +174,9 @@ beforeEach(async () => {
   mediaListeners.clear();
   localStorage.clear();
   resetStore();
+  resetModulesForTest();
+  registerModule(externalReview);
+  optInModules("external-review");
   resetMessagePinsForTests();
   clearCheckpointSession("m/s");
   setStarredRows(new Map());
@@ -194,6 +201,7 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  resetModulesForTest();
   resetMessagePinsForTests();
   setStarredRows(new Map());
   setStarredSummary(undefined, false);
