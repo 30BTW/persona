@@ -8,14 +8,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/transcript"
+	"github.com/nwverse/persona/server/internal/turnerr"
 )
 
 const (
@@ -271,6 +274,10 @@ func (c *Component) RecoverOne(ctx context.Context, t db.TurnExecution) {
 		c.manual(ctx, t, "missing checkpoint identity", notifyChannel)
 		return
 	}
+	if turnEndedInSafetyRefusal(pageItems, boundary.OwnerSeq(), boundary.LastSeq()) {
+		c.manual(ctx, t, "turn ended with model safety refusal", false)
+		return
+	}
 	publicLastItemID := active.ItemID(boundary.LastItemID())
 	ref := fmt.Sprintf("%s#%d", publicLastItemID, boundary.LastSeq())
 	changed, err := ledger.MarkTurnCheckpoint(ctx, t, int64(boundary.LastSeq()), ref, db.TurnRecoverable, "")
@@ -432,6 +439,59 @@ func (c *Component) manual(ctx context.Context, t db.TurnExecution, reason strin
 	if notify {
 		c.notifyInterruptedChannel(ctx, t)
 	}
+}
+
+// turnEndedInSafetyRefusal reads how the owner's own segment ended: only its last model-facing item counts. A
+// model_refusal_fallback row is not an ending once the runtime's fallback model worked on the request (thinking, text,
+// tools) or failed for a reason of its own; it is one while nothing came after it, or when that fallback is not served.
+func turnEndedInSafetyRefusal(items []proto.Item, ownerSeq, lastSeq int) bool {
+	cutOff, sawCutOffReply, sawThinking := "", false, false
+	for i := len(items) - 1; i >= 0 && items[i].Seq > ownerSeq; i-- {
+		it := items[i]
+		switch {
+		case it.Seq > lastSeq:
+			continue
+		case it.ModelRefusal != nil:
+			if it.ModelRefusal.Subtype != "model_refusal_fallback" {
+				return true
+			}
+			if sawCutOffReply {
+				return refusalFallbackUnserved(cutOff, it.ModelRefusal.FallbackModel)
+			}
+			return !sawThinking
+		case it.Kind == proto.KindToolUse || it.Kind == proto.KindToolResult:
+			return false
+		case it.Role == "assistant" && it.Kind == proto.KindThinking:
+			sawThinking = true
+		case it.Kind == proto.KindNotice && it.IsError, it.Role == "assistant" && it.Kind == proto.KindText:
+			if sawCutOffReply {
+				return false
+			}
+			if (it.IsError || assistantwire.CutOff(it.Text)) && safetyrefusal.Text(it.Text) {
+				return true
+			}
+			if it.Role == "assistant" && it.Kind == proto.KindText && (it.IsError || assistantwire.CutOff(it.Text)) {
+				cutOff, sawCutOffReply = it.Text, true
+				continue
+			}
+			return false
+		}
+	}
+	return false
+}
+
+// refusalFallbackUnserved reports whether cutOff says the refusal fallback model is not served, matching
+// proto.TurnErrorModelFallbackUnavailable (never a transient 503/429 that happens to name the fallback model).
+func refusalFallbackUnserved(text, model string) bool {
+	if turnerr.TransientError(text) || turnerr.RateLimitTurnText(text) {
+		return false
+	}
+	if turnerr.TurnErrorCode(text) == proto.TurnErrorModelRoute {
+		return true
+	}
+	low := strings.ToLower(text)
+	return strings.Contains(low, "model_not_found") ||
+		model != "" && strings.Contains(low, strings.ToLower(model)) && strings.Contains(low, "404")
 }
 
 func randomTurnToken() string {

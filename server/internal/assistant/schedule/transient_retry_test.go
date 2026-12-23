@@ -69,6 +69,8 @@ func TestClassifyTransientErrorText(t *testing.T) {
 		{"permanent 422", "API Error: 422 unprocessable entity", ""},
 		{"permanent 501", "HTTP 501 Not Implemented", ""},
 		{"permanent safeguards wrapping 500", "API Error: 500 The model's safeguards flagged this request", ""},
+		{"permanent frontier refusal wrapping 500", "API Error: 500 Opus can't help with this. Start a new session to continue.", ""},
+		{"permanent safety classifier wrapping 503", "API Error: 503 safety classifier refused the request", ""},
 		{"permanent context length", "prompt is too long: context_length_exceeded", ""},
 		{"permanent user abort", "request was aborted by user", ""},
 		{"non-status digits 4010", "process 4010 exited cleanly", ""},
@@ -1130,6 +1132,159 @@ func TestWatchScheduledRunNonRetryableAndAlreadyNotifiedNeverRetry(t *testing.T)
 				}
 				cancel()
 				synctest.Wait()
+			})
+		})
+	}
+}
+
+type stubBriefingFallback struct {
+	fallbacks atomic.Int32
+}
+
+func (b *stubBriefingFallback) Prepare(context.Context, *Task, time.Time, func() bool) bool {
+	return false
+}
+func (b *stubBriefingFallback) InputsQuiet(context.Context, Task, time.Time) bool { return false }
+func (b *stubBriefingFallback) Sent(ScheduleRun, Task)                            {}
+func (b *stubBriefingFallback) Reached(string)                                    {}
+func (b *stubBriefingFallback) NotStarted(context.Context, Task, ScheduleRun, bool) {
+}
+func (b *stubBriefingFallback) Fallback(context.Context, ScheduleRun, Task, assistantwire.Device) {
+	b.fallbacks.Add(1)
+}
+
+func TestWatchScheduledRunRefusedBriefingDoesNotRetryAndKeepsFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		turnErr       string
+		turnKind      string
+		lastText      string
+		wantResends   int
+		wantFallbacks int32
+	}{
+		{
+			name:          "safeguards_flagged",
+			turnErr:       "API Error: Sample Model's safeguards flagged this message",
+			turnKind:      proto.TurnErrorUser,
+			wantResends:   0,
+			wantFallbacks: 1,
+		},
+		{
+			name:          "codex_cyber_policy",
+			turnErr:       "This request has been flagged for possible cybersecurity risk.",
+			turnKind:      proto.TurnErrorUser,
+			wantResends:   0,
+			wantFallbacks: 1,
+		},
+		{
+			name:          "codex_bio_policy",
+			turnErr:       "This content was flagged for possible biological risk.",
+			turnKind:      proto.TurnErrorUser,
+			wantResends:   0,
+			wantFallbacks: 1,
+		},
+		{
+			name:          "codex_invalid_prompt_safety",
+			turnErr:       "Invalid prompt: we've limited access to this content for safety reasons.",
+			turnKind:      proto.TurnErrorUser,
+			wantResends:   0,
+			wantFallbacks: 1,
+		},
+		{
+			name:          "claude_safeguards_sometimes_flag",
+			turnErr:       "Sample Model can't respond to your last message with this content. Safeguards sometimes flag harmless images.",
+			wantResends:   0,
+			wantFallbacks: 1,
+		},
+		{
+			name:          "transient_503_still_retries",
+			turnErr:       "API Error: 503 Service Unavailable",
+			turnKind:      proto.TurnErrorTransient,
+			wantResends:   1,
+			wantFallbacks: 1,
+		},
+		{
+			name:          "transient_429_still_retries",
+			turnErr:       "API Error: 429 too many requests",
+			turnKind:      proto.TurnErrorTransient,
+			wantResends:   1,
+			wantFallbacks: 1,
+		},
+		{
+			name:          "ordinary_reply_quoting_refusal_words_succeeds",
+			lastText:      "Summary: Codex docs mention 'This request has been flagged for possible cybersecurity risk.' and Claude mentions 'Safeguards sometimes flag harmless images.'",
+			wantResends:   0,
+			wantFallbacks: 0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				runCtx, cancel := context.WithCancel(context.Background())
+				defer func() { cancel(); synctest.Wait() }()
+				now := time.Now().UTC()
+				sess := proto.Session{
+					MachineID: "mac", SessionID: "chat-1", Assistant: true,
+					Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: now,
+				}
+				c, h, base := newTransientHarness(t, "brief", runCtx, sess)
+				c.SetTurnPoll(time.Second)
+				fb := &stubBriefingFallback{}
+				c.briefing = fb
+
+				task := Task{
+					ID: "brief", Title: "Morning briefing", Prompt: "Summarize today", Repeat: RepeatInterval,
+					EveryMinutes: 600, Enabled: true, MachineID: "mac", SessionID: "chat-1", LastRun: now,
+					Facts: true, PreparedBriefing: true,
+				}
+				c.sched.Tasks = []Task{task}
+				run := ScheduleRun{
+					ID: "run_0", Kind: "routine", RefID: task.ID, Title: task.Title,
+					Due: now, At: now, Of: now, Status: RunOK, MachineID: "mac", SessionID: "chat-1",
+				}
+				c.sched.Runs = []ScheduleRun{run}
+
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					c.WatchScheduledRun(run, task, assistantwire.Device{ID: "mac", Name: "mac", Online: true})
+				}()
+				synctest.Wait()
+				<-time.After(2 * time.Second)
+				synctest.Wait()
+
+				if tc.turnErr != "" {
+					h.setItems(proto.Item{ID: "err-1", Role: "assistant", Kind: proto.KindText, Text: tc.turnErr})
+					base.SetSessions("mac", proto.Session{
+						MachineID: "mac", SessionID: "chat-1", Assistant: true,
+						Status: proto.StatusDone, State: proto.StateIdle,
+						TurnError: tc.turnErr, TurnErrorKind: tc.turnKind, UpdatedAt: time.Now().UTC(),
+					})
+				} else {
+					doneAt := time.Now().UTC()
+					h.setItems(
+						proto.Item{ID: "u-1", Seq: 1, Role: "user", Kind: proto.KindText, Text: task.Prompt, TS: now},
+						proto.Item{ID: "ok-1", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: tc.lastText, TS: doneAt},
+					)
+					base.SetSessions("mac", proto.Session{
+						MachineID: "mac", SessionID: "chat-1", Assistant: true,
+						Status: proto.StatusDone, State: proto.StateIdle,
+						LastText: tc.lastText, Rev: 2, UpdatedAt: doneAt,
+					})
+				}
+				<-time.After(RunRetryDelay + time.Minute)
+				synctest.Wait()
+
+				select {
+				case <-done:
+				default:
+					t.Fatal("watcher did not finish after briefing turn ended")
+				}
+				if got := fb.fallbacks.Load(); got != tc.wantFallbacks {
+					t.Fatalf("briefing fixed-content fallback called %d times, want %d", got, tc.wantFallbacks)
+				}
+				if times, _ := h.sendRecords(); len(times) != tc.wantResends {
+					t.Fatalf("briefing resends = %d, want %d", len(times), tc.wantResends)
+				}
 			})
 		})
 	}

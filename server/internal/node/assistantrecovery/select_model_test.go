@@ -105,3 +105,109 @@ func TestCodexWindows(t *testing.T) {
 		t.Fatal("a Codex without the subcommand gave windows")
 	}
 }
+
+// Reproduces the managed gateway launcher catalog where every tier alias resolves to the same 1M model while
+// message_start reports the bare id without [1m]: NextModel must skip all same-model aliases and pick only a
+// genuinely distinct model (or stop if none exists).
+func TestNextModelSkipsEntriesResolvingToSameGatewayModel(t *testing.T) {
+	raw := proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{
+		{ID: "default", Default: true, Resolved: "claude-opus-5-5[1m]"},
+		{ID: "opus", Resolved: "claude-opus-5-5[1m]"},
+		{ID: "opus[1m]", Resolved: "claude-opus-5-5[1m]"},
+		{ID: "sonnet", Resolved: "claude-opus-5-5[1m]"},
+		{ID: "sonnet[1m]", Resolved: "claude-opus-5-5[1m]"},
+		{ID: "haiku", Resolved: "claude-opus-5-5[1m]"},
+		{ID: "opusplan"}, // empty Resolved, mapped by gateway claudeModelArg
+		{ID: "claude-sonnet-5", Resolved: "claude-sonnet-5"},
+	}}
+	list := ResolveListModels(raw, func(id string) string {
+		if IsTierAlias(id) {
+			return "claude-opus-5-5[1m]"
+		}
+		return id
+	})
+	// message_start recorded bare replyModel without [1m].
+	used := map[string]bool{"claude-opus-5-5": true}
+	got, ok := NextModel(list, "claude-opus-5-5", used, Fit{})
+	if !ok || got != "claude-sonnet-5" {
+		t.Fatalf("NextModel = %q %v, want claude-sonnet-5 (skipping all same-model tier aliases)", got, ok)
+	}
+	MarkUsed(used, list, got)
+	if again, ok := NextModel(list, got, used, Fit{}); ok {
+		t.Fatalf("expected catalog exhaustion after distinct fallback, got %q", again)
+	}
+
+	// Catalog with only aliases pointing to the same gateway model: exhausted at once.
+	sameOnly := proto.LauncherModels{Agent: "claude", Models: list.Models[:len(list.Models)-1]}
+	if got, ok := NextModel(sameOnly, "claude-opus-5-5", map[string]bool{"claude-opus-5-5": true}, Fit{}); ok {
+		t.Fatalf("same-model gateway catalog selected %q, want none", got)
+	}
+}
+
+func TestNextModelTrimsOnlyWindowSuffix(t *testing.T) {
+	m := func(id, res string) proto.AgentModel { return proto.AgentModel{ID: id, Resolved: res} }
+	chain := func(models []proto.AgentModel, start string) []string {
+		list := proto.LauncherModels{Models: models}
+		used := map[string]bool{start: true}
+		cur, got := start, []string{}
+		for range 10 {
+			next, ok := NextModel(list, cur, used, Fit{})
+			if !ok {
+				break
+			}
+			got = append(got, next)
+			MarkUsed(used, list, next)
+			cur = next
+		}
+		return got
+	}
+	for _, tc := range []struct {
+		name   string
+		start  string
+		models []proto.AgentModel
+		want   []string
+	}{
+		{
+			name:   "bracketed non-window variants stay distinct",
+			start:  "vendor/m[fast]",
+			models: []proto.AgentModel{m("vendor/m[fast]", ""), m("vendor/m[deep]", ""), m("vendor/m", "")},
+			want:   []string{"vendor/m[deep]", "vendor/m"},
+		},
+		{
+			name:   "case-distinct model ids stay distinct",
+			start:  "Model-A",
+			models: []proto.AgentModel{m("Model-A", ""), m("model-a", "")},
+			want:   []string{"model-a"},
+		},
+		{
+			name:   "1m window suffix and bare id collapse",
+			start:  "claude-x[1m]",
+			models: []proto.AgentModel{m("claude-x[1m]", ""), m("claude-x", ""), m("b", "")},
+			want:   []string{"b"},
+		},
+		{
+			name:   "aliases resolving to 1m and bare collapse",
+			start:  "opus",
+			models: []proto.AgentModel{m("opus", "g[1m]"), m("sonnet", "g"), m("haiku", "h")},
+			want:   []string{"haiku"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := chain(tc.models, tc.start)
+			if len(got) != len(tc.want) {
+				t.Fatalf("chain=%v, want %v", got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("chain=%v, want %v", got, tc.want)
+				}
+			}
+		})
+	}
+	if got := DeclaredModelID("vendor/m[fast]"); got != "vendor/m[fast]" {
+		t.Fatalf("DeclaredModelID stripped non-window bracket: %q", got)
+	}
+	if got := DeclaredModelID("Claude-Opus[1M]"); got != "claude-opus" {
+		t.Fatalf("DeclaredModelID did not normalize 1m suffix: %q", got)
+	}
+}

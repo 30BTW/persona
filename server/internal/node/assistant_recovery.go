@@ -164,7 +164,6 @@ func (n *Node) noteAssistantRecoveryProcess(ctx context.Context, p *assistantPro
 
 // The pure rules are the single source in assistantrecovery; these root aliases keep existing call sites and tests.
 var (
-	assistantSafeguardsRefusal     = assistantrecovery.SafeguardsRefusal
 	assistantModelRouteUnavailable = assistantrecovery.ModelRouteUnavailable
 	assistantRecoverable           = assistantrecovery.Recoverable
 	resolvedAssistantDefault       = assistantrecovery.ResolvedDefault
@@ -467,7 +466,7 @@ func (n *Node) recoverAssistantResultFor(p *assistantProc, expected *assistantTu
 		}()
 		return true
 	}
-	if !ordinary { // a refusal again, its one retry spent: the user's to see
+	if !ordinary { // tool-search retry already spent: the user's to see
 		n.mu.Unlock()
 		return false
 	}
@@ -477,9 +476,7 @@ func (n *Node) recoverAssistantResultFor(p *assistantProc, expected *assistantTu
 			n.noteUnavailable(launcher, replyModel)
 		}
 	}
-	if unavailable || p.agent == "claude" && assistantSafeguardsRefusal(result) {
-		// Claude Code continues a safeguards refusal once by itself ("continuing once with that noted"): a resend on the
-		// same model would be the third try at it (#4283).
+	if unavailable {
 		assistantrecovery.SpendRetry(r.retried, key)
 	}
 	same := assistantrecovery.SameModelRetry(r.retried, key)
@@ -574,6 +571,7 @@ func (n *Node) runAssistantRecovery(p *assistantProc, r *assistantTurnRecovery, 
 			n.finishAssistantRecovery(p, r)
 			return
 		}
+		list = assistantrecovery.ResolveListModels(list, func(id string) string { return n.claudeModelArg(launcher, id) })
 		if resolved := resolvedAssistantDefault(list, current); resolved != "" {
 			r.used[resolved] = true // the default that failed before naming its model: never selected again (#3495)
 		}
@@ -595,7 +593,7 @@ func (n *Node) runAssistantRecovery(p *assistantProc, r *assistantTurnRecovery, 
 		execution = assistantExecutionForModel(execution, list, next)
 		execution.PersistedModel = false
 		execution.FromRecovery = true
-		r.used[next] = true
+		assistantrecovery.MarkUsed(r.used, list, next)
 		r.triedOrder = append(r.triedOrder, next)
 		n.mu.Lock()
 		r.switched = true

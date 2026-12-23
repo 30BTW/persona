@@ -124,9 +124,62 @@ func TestBlocksAutoRetry(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "codex_cyber_policy_turn_error",
+			session: func() proto.Session {
+				return proto.Session{Status: proto.StatusDone, TurnError: "This request has been flagged for possible cybersecurity risk."}
+			},
+			want: true,
+		},
+		{
+			name: "codex_bio_policy_turn_error",
+			session: func() proto.Session {
+				return proto.Session{Status: proto.StatusDone, TurnError: "This content was flagged for possible biological risk."}
+			},
+			want: true,
+		},
+		{
+			name: "codex_invalid_prompt_safety_turn_error",
+			session: func() proto.Session {
+				return proto.Session{Status: proto.StatusDone, TurnError: "Invalid prompt: we've limited access to this content for safety reasons."}
+			},
+			want: true,
+		},
+		{
+			name: "claude_safeguards_sometimes_flag_turn_error",
+			session: func() proto.Session {
+				return proto.Session{Status: proto.StatusDone, TurnError: "Sample Model can't respond to your last message with this content. Safeguards sometimes flag harmless images."}
+			},
+			want: true,
+		},
+		{
+			name: "ordinary_reply_quoting_refusal_wording_without_turn_error",
+			session: func() proto.Session {
+				return proto.Session{
+					Status:   proto.StatusDone,
+					State:    proto.StateIdle,
+					LastText: "The error text is: This request has been flagged for possible cybersecurity risk. Safeguards sometimes flag harmless images.",
+				}
+			},
+			want: false,
+		},
+		{
 			name: "ordinary_transient_503",
 			session: func() proto.Session {
 				return proto.Session{Status: proto.StatusDone, TurnError: "API Error: 503 Service Unavailable"}
+			},
+			want: false,
+		},
+		{
+			name: "ordinary_rate_limit_429",
+			session: func() proto.Session {
+				return proto.Session{Status: proto.StatusDone, TurnError: "API Error: 429 too many requests"}
+			},
+			want: false,
+		},
+		{
+			name: "ordinary_model_not_found_without_refusal_fallback",
+			session: func() proto.Session {
+				return proto.Session{Status: proto.StatusDone, TurnError: "API Error: 404 model_not_found"}
 			},
 			want: false,
 		},
@@ -155,6 +208,10 @@ func TestText(t *testing.T) {
 		"safety_classifier",
 		"provider safety refusal",
 		"content_filter",
+		"This request has been flagged for possible cybersecurity risk.",
+		"This content was flagged for possible biological risk.",
+		"Invalid prompt: we've limited access to this content for safety reasons.",
+		"Sample Model can't respond to your last message with this content. Safeguards sometimes flag harmless images.",
 		`{"stop_reason":"refusal"}`,
 		`{"stop_reason": "refusal"}`,
 	} {
@@ -162,7 +219,14 @@ func TestText(t *testing.T) {
 			t.Errorf("Text(%q) = false, want true", sample)
 		}
 	}
-	for _, sample := range []string{"", "API Error: 503 Service Unavailable", "Done.", "can't help with this"} {
+	for _, sample := range []string{
+		"",
+		"API Error: 503 Service Unavailable",
+		"API Error: 429 too many requests",
+		"API Error: 404 model_not_found",
+		"Done.",
+		"can't help with this",
+	} {
 		if Text(sample) {
 			t.Errorf("Text(%q) = true, want false", sample)
 		}

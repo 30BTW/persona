@@ -57,6 +57,9 @@ func ClassifyFailure(failed, strict, executionProtected, switched, toolSearchFor
 	if failed && slices.Contains(kinds, proto.TurnErrorUsageLimit) {
 		return Verdict{stop: true}
 	}
+	if failed && SafeguardsRefusal(result) {
+		return Verdict{stop: true}
+	}
 	if failed && !strict && (assistantwire.GatewayQuotaText(result) || modelretry.RateLimited(result)) {
 		return Verdict{deferScheduler: true}
 	}
@@ -68,7 +71,7 @@ func ClassifyFailure(failed, strict, executionProtected, switched, toolSearchFor
 	v.deferScheduler = failed && (!strict || modelretry.Permanent(result) || modelretry.LocalNetworkFailure(result)) &&
 		(modelretry.Temporary(result) || modelretry.Permanent(result) || slices.Contains(kinds, ModelServiceFailure) ||
 			len(kinds) > 0 && kinds[0] == proto.TurnErrorTransient) &&
-		!SafeguardsRefusal(result) && !ModelRouteUnavailable(result) && !assistantwire.ToolSearchRefused(result) &&
+		!ModelRouteUnavailable(result) && !assistantwire.ToolSearchRefused(result) &&
 		Reason(result) != proto.ModelRecoveryReasonQuota
 	v.ordinary = v.unavailable || v.transient404 || Recoverable(failed, result, kinds)
 	v.toolSearch = failed && agent == "claude" && !toolSearchForceOff && assistantwire.ToolSearchRefused(result)

@@ -611,3 +611,137 @@ func TestRecordManagerCallSystemTurnsAndExclusions(t *testing.T) {
 		t.Fatalf("expected hydrated scheduled turn continuation, got %d sends", len(host.sentMethods))
 	}
 }
+
+func TestTurnResumeDoesNotContinueSafeguardsRefusal(t *testing.T) {
+	runParsed := func(t *testing.T, lines ...string) (sent int, state string) {
+		t.Helper()
+		conv := &db.LogicalConversation{
+			MachineID: "m1",
+			SessionID: "claude-main",
+			Epoch:     1,
+			Segments: []logwire.Segment{{
+				ID: "seg-1", MachineID: "m1", SessionID: "claude-main",
+				State: "active", Engine: "claude", Launcher: "claude",
+			}},
+		}
+		store := newFakeTurnStore(conv)
+		host := &fakeTurnHost{
+			store:     store,
+			execution: proto.AssistantExecution{State: proto.ExecutionStopped},
+		}
+		comp := New(host)
+		const ownerText = "please continue"
+		comp.RecordOwner(context.Background(), "m1", "claude-main", "msg-1", ownerText, nil)
+		items := []proto.Item{{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, ClientMsgID: "msg-1", Text: ownerText}}
+		var meta transcript.Meta
+		for i, line := range lines {
+			items = append(items, transcript.ParseLine(i+2, []byte(line), &meta)...)
+		}
+		host.items = items
+		comp.RecoverOne(context.Background(), *store.rows["msg-1"])
+		for _, m := range host.sentMethods {
+			if m == assistantwire.DeviceSessionSendOnce {
+				sent++
+			}
+		}
+		return sent, store.rows["msg-1"].State
+	}
+
+	const (
+		fallbackRow        = `{"type":"system","subtype":"model_refusal_fallback","uuid":"r1","parentUuid":"u1","timestamp":"2026-01-01T12:00:01Z","isSidechain":false,"trigger":"refusal","originalModel":"primary-model","fallbackModel":"fallback-model","scope":"session","apiRefusalCategory":"synthetic-policy","apiRefusalExplanation":"Upstream refused the request"}`
+		fallbackConcrete   = `{"type":"system","subtype":"model_refusal_fallback","uuid":"r1","parentUuid":"u1","timestamp":"2026-01-01T12:00:01Z","isSidechain":false,"trigger":"refusal","originalModel":"primary-model","fallbackModel":"claude-sonnet-4-6","scope":"session","apiRefusalCategory":"synthetic-policy","apiRefusalExplanation":"Upstream refused the request"}`
+		noFallbackRow      = `{"type":"system","subtype":"model_refusal_no_fallback","uuid":"r1","parentUuid":"u1","timestamp":"2026-01-01T12:00:01Z","isSidechain":false,"trigger":"refusal","originalModel":"primary-model","apiRefusalCategory":"synthetic-policy","apiRefusalExplanation":"Upstream refused the request"}`
+		thinking           = `{"type":"assistant","uuid":"a-th","timestamp":"2026-01-01T12:00:02Z","isSidechain":false,"message":{"id":"m-th","model":"fallback-model","role":"assistant","stop_reason":"end_turn","content":[{"type":"thinking","thinking":"working through the request","signature":"x"}]}}`
+		toolUse            = `{"type":"assistant","uuid":"a-t1","timestamp":"2026-01-01T12:00:02Z","isSidechain":false,"message":{"id":"m-t1","model":"fallback-model","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sample"}}]}}`
+		toolOK             = `{"type":"user","uuid":"tr-t1","timestamp":"2026-01-01T12:00:03Z","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok","is_error":false}]}}`
+		narrationWithQuote = `{"type":"assistant","uuid":"a-nq","timestamp":"2026-01-01T12:00:02Z","isSidechain":false,"message":{"id":"m-nq","model":"fallback-model","role":"assistant","stop_reason":"tool_use","content":[{"type":"text","text":"Checking why the doc mentions: This request has been flagged for possible cybersecurity risk. Safeguards sometimes flag harmless images."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sample"}}]}}`
+		claudeRefusal      = `{"type":"assistant","uuid":"a1","timestamp":"2026-01-01T12:00:04Z","isSidechain":false,"isApiErrorMessage":true,"message":{"id":"m1","model":"<synthetic>","role":"assistant","stop_reason":"refusal","content":[{"type":"text","text":"API Error: Opus 5.5's safeguards flagged this message"}]}}`
+		claudePolicy       = `{"type":"assistant","uuid":"a2","timestamp":"2026-01-01T12:00:04Z","isSidechain":false,"isApiErrorMessage":true,"message":{"id":"m2","model":"<synthetic>","role":"assistant","stop_reason":"refusal","content":[{"type":"text","text":"API Error: unable to respond to this request, which appears to violate our Usage Policy."}]}}`
+		claudeBusy         = `{"type":"assistant","uuid":"a-503","timestamp":"2026-01-01T12:00:04Z","isSidechain":false,"error":"server_error","apiErrorStatus":503,"isApiErrorMessage":true,"message":{"id":"m-503","model":"<synthetic>","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"API Error: 503 Service Unavailable"}]}}`
+		claudeBusyNamed    = `{"type":"assistant","uuid":"a-503m","timestamp":"2026-01-01T12:00:04Z","isSidechain":false,"error":"server_error","apiErrorStatus":503,"isApiErrorMessage":true,"message":{"id":"m-503m","model":"<synthetic>","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"API Error: 503 Service Unavailable for fallback-model"}]}}`
+		claude429Named     = `{"type":"assistant","uuid":"a-429m","timestamp":"2026-01-01T12:00:04Z","isSidechain":false,"error":"rate_limit","apiErrorStatus":429,"isApiErrorMessage":true,"message":{"id":"m-429m","model":"<synthetic>","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"API Error: 429 too many requests for fallback-model"}]}}`
+		fallback404Record  = `{"type":"assistant","uuid":"a-404r","timestamp":"2026-01-01T12:00:04Z","isSidechain":false,"error":"model_not_found","apiErrorStatus":404,"isApiErrorMessage":true,"message":{"id":"m-404r","model":"<synthetic>","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"API Error: 404 fallback-model is not available"}]}}`
+		fallback404Words   = `{"type":"assistant","uuid":"a-404w","timestamp":"2026-01-01T12:00:04Z","isSidechain":false,"isApiErrorMessage":true,"message":{"id":"m-404w","model":"<synthetic>","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"API Error: 404 model not found: fallback-model"}]}}`
+		fallback404Named   = `{"type":"assistant","uuid":"a-404n","timestamp":"2026-01-01T12:00:04Z","isSidechain":false,"error":"model_not_found","apiErrorStatus":404,"isApiErrorMessage":true,"message":{"id":"m-404n","model":"<synthetic>","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"API Error: 404 claude-sonnet-4-6 is not available"}]}}`
+		codexMeta          = `{"timestamp":"2026-01-01T12:00:00Z","type":"session_meta","payload":{"id":"01a19300-7e92-7073-9bb8-d2ad3126f328","cwd":"/work"}}`
+		codexRefusal       = `{"timestamp":"2026-01-01T12:00:02Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t","error":{"message":"The model's safeguards flagged this message","codex_error_info":"other"}}}`
+		codexCyberPolicy   = `{"timestamp":"2026-01-01T12:00:02Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t","error":{"message":"This request has been flagged for possible cybersecurity risk.","codex_error_info":"cyber_policy"}}}`
+		codexBioPolicy     = `{"timestamp":"2026-01-01T12:00:02Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t","error":{"message":"This content was flagged for possible biological risk.","codex_error_info":"bio_policy"}}}`
+		codexInvalidPrompt = `{"timestamp":"2026-01-01T12:00:02Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t","error":{"message":"Invalid prompt: we've limited access to this content for safety reasons.","codex_error_info":"bad_request"}}}`
+	)
+	toolErr := func(text string) string {
+		return `{"type":"user","uuid":"tr-e1","timestamp":"2026-01-01T12:00:03Z","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"` + text + `","is_error":true}]}}`
+	}
+
+	// Refused turns (parsed via real transcript.ParseLine) must not be resumed.
+	for _, tc := range []struct {
+		name  string
+		lines []string
+	}{
+		{"claude no-fallback row and refusal reply", []string{noFallbackRow, claudeRefusal}},
+		{"claude text-only safeguards refusal", []string{claudeRefusal}},
+		{"claude tool work followed by refusal", []string{toolUse, toolOK, noFallbackRow, claudeRefusal}},
+		{"claude no-fallback row and policy wording", []string{noFallbackRow, claudePolicy}},
+		{"claude fallback row then fallback 404 record", []string{fallbackRow, fallback404Record}},
+		{"claude fallback row then fallback 404 words", []string{fallbackRow, fallback404Words}},
+		{"claude fallback row, thinking, then fallback 404", []string{fallbackRow, thinking, fallback404Record}},
+		{"claude fallback row then concrete fallback 404", []string{fallbackConcrete, fallback404Named}},
+		{"codex safeguards refusal", []string{codexMeta, codexRefusal}},
+		{"codex cyber_policy refusal", []string{codexMeta, codexCyberPolicy}},
+		{"codex bio_policy refusal", []string{codexMeta, codexBioPolicy}},
+		{"codex invalid_prompt safety refusal", []string{codexMeta, codexInvalidPrompt}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sent, state := runParsed(t, tc.lines...)
+			if sent != 0 || state != db.TurnNeedsManual {
+				t.Fatalf("refused turn resumed or wrong state: sent=%d state=%q, want 0/%q", sent, state, db.TurnNeedsManual)
+			}
+		})
+	}
+
+	// Non-refusal interrupted turns (fallback model thinking/running tools/transient 503/429, or ordinary narration /
+	// failed tool quoting refusal wording) must still resume.
+	for _, tc := range []struct {
+		name  string
+		lines []string
+	}{
+		{"fallback model already called tools before crash", []string{fallbackRow, toolUse, toolOK}},
+		{"fallback model is thinking before crash", []string{fallbackRow, thinking}},
+		{"fallback model hit 503 before crash", []string{fallbackRow, claudeBusy}},
+		{"fallback model hit 503 naming fallback model", []string{fallbackRow, claudeBusyNamed}},
+		{"fallback model hit 429 naming fallback model", []string{fallbackRow, claude429Named}},
+		{"ordinary narration quoting refusal wording before tool call", []string{narrationWithQuote}},
+		{"failed tool quoting content_filter", []string{toolUse, toolErr("FAIL: want content_filter, got nil")}},
+		{"failed tool quoting safeguards flagged", []string{toolUse, toolErr("grep: safeguards flagged: No such file")}},
+		{"failed tool quoting safety refusal", []string{toolUse, toolErr("exit 1: provider safety refusal case failed")}},
+		{"failed tool quoting codex cyber_policy wording", []string{toolUse, toolErr("fixture: This request has been flagged for possible cybersecurity risk.")}},
+		{"failed tool quoting codex bio_policy wording", []string{toolUse, toolErr("fixture: This content was flagged for possible biological risk.")}},
+		{"failed tool quoting codex invalid_prompt wording", []string{toolUse, toolErr("fixture: Invalid prompt: we've limited access to this content for safety reasons.")}},
+		{"failed tool quoting claude safeguards sometimes flag wording", []string{toolUse, toolErr("fixture: Safeguards sometimes flag harmless images.")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sent, state := runParsed(t, tc.lines...)
+			if sent != 1 {
+				t.Fatalf("interrupted turn was not resumed: sent=%d state=%q, want sent=1", sent, state)
+			}
+		})
+	}
+
+	// Ordinary non-error assistant prose quoting refusal wording must never be classified as a safety refusal.
+	for _, quote := range []string{
+		"The doc notes: This request has been flagged for possible cybersecurity risk.",
+		"The doc notes: This content was flagged for possible biological risk.",
+		"Example message: Invalid prompt: we've limited access to this content for safety reasons.",
+		"Claude says: Safeguards sometimes flag harmless images.",
+		"Explanation: The model's safeguards flagged this message.",
+	} {
+		t.Run("ordinary assistant text quoting refusal/"+quote[:24], func(t *testing.T) {
+			line := `{"type":"assistant","uuid":"a-ord","timestamp":"2026-01-01T12:00:02Z","isSidechain":false,"message":{"id":"m-ord","model":"claude-sonnet-4-6","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"` + quote + `"}]}}`
+			var meta transcript.Meta
+			items := append([]proto.Item{{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, ClientMsgID: "msg-1", Text: "explain"}}, transcript.ParseLine(2, []byte(line), &meta)...)
+			if turnEndedInSafetyRefusal(items, 1, 2) {
+				t.Fatalf("ordinary assistant text %q was misclassified as a safety refusal", quote)
+			}
+		})
+	}
+}
