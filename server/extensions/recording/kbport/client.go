@@ -387,3 +387,58 @@ func (c *Client) DayAudioAck(ctx context.Context, id string, held [][2]float64) 
 	}
 	return c.call(ctx, pathDayAudioAck, dayAudioRequest{DomainID: id, Held: held}, &out)
 }
+
+// AuxKind and AuxMode are the closed set of host-owned auxiliary documents a
+// recording commit may change in the same journaled group as its documents.
+const (
+	AuxKindSpeakerTurns = "speaker_turns"
+	AuxModeReplace      = "replace"
+	AuxModeRemove       = "remove"
+)
+
+// auxChange is one compare-and-swap change to a host-owned auxiliary document.
+// ExpectedDigest is the lowercase SHA-256 hex of the current file (empty means
+// the file must be absent). Bytes carries the replacement content and must be
+// empty for AuxModeRemove.
+type auxChange struct {
+	Kind           string `json:"kind"`
+	Mode           string `json:"mode"`
+	ExpectedDigest string `json:"expected_digest,omitempty"`
+	Bytes          []byte `json:"bytes,omitempty"`
+}
+
+// AuxChange is the exported alias of one auxiliary document CAS change.
+type AuxChange = auxChange
+
+// AuxCommitter is the optional extended commit capability. *Client implements
+// it; the host's private commit route applies AuxChange entries in the same
+// journaled group as the public kbdoc.Commit fields.
+type AuxCommitter interface {
+	CommitWithAux(ctx context.Context, commit kbdoc.Commit, aux []AuxChange) (kbdoc.CommitReceipt, error)
+}
+
+var _ AuxCommitter = (*Client)(nil)
+
+// CommitWithAux applies one atomic document commit group together with
+// host-owned auxiliary document changes. Only speaker_turns replace/remove is
+// accepted by the host in this wave.
+func (c *Client) CommitWithAux(ctx context.Context, commit kbdoc.Commit, aux []AuxChange) (kbdoc.CommitReceipt, error) {
+	for i, asset := range commit.Assets {
+		if len(asset.Data) > kbdoc.MaxAssetBytes {
+			return kbdoc.CommitReceipt{}, &kbdoc.Error{
+				Code: kbdoc.CodeInvalidParams, Field: fmt.Sprintf("assets[%d].data", i),
+				Message: "exceeds the 1 MiB asset limit",
+			}
+		}
+	}
+	if len(aux) == 0 {
+		return c.Commit(ctx, commit)
+	}
+	envelope := struct {
+		kbdoc.Commit
+		Aux []AuxChange `json:"aux,omitempty"`
+	}{Commit: commit, Aux: aux}
+	var out kbdoc.CommitReceipt
+	err := c.call(ctx, pathCommit, envelope, &out)
+	return out, err
+}
