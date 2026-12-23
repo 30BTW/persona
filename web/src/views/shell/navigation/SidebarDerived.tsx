@@ -30,6 +30,8 @@ import { useTagGroupFolds } from "../../../lib/use-tag-group-folds";
 import { conversationPinsOrthogonal, isConversationPinned, matchesDisplayedPinnedConversation, resolveSidebarPinnedConversations } from "../../../lib/assistant-conversation-pins";
 import { alwaysKind, derivedChatTab, derivedRecent, sidebarLeaders, SIDEBAR_PRIMARY_TAB_KEY, visibleChatIds } from "../../sidebar-persona-order";
 import { conversationDirectionCounts, directionExternal, directionHint, directionLabel, useDirectionNames, useLeaderCounts } from "../../../lib/direction-names";
+import { mergeLeaderCountsWithSubtasks } from "../../../lib/conversation-subtask-status";
+import { useConversationSubtaskStatuses } from "../../use-conversation-subtask-status";
 import { conversationDirections, hasConversationHomes, hasDirectionChildren, secretaryDirection, useDirectionTree } from "../../../lib/direction-tree";
 import { useSidebarConversationTreeEnabled } from "../../../lib/sidebar-conversation-tree";
 import { resolveSidebarDirections, sidebarConversations, SidebarConversationRow, SidebarDirectionRow, SidebarDirectionsSection, SidebarMainChatTasks, type DirectionDragHeaderProps, type SidebarDirectionEntry } from "../../SidebarDirections";
@@ -426,13 +428,26 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
   const plans = useFeed((s) => s.plans);
   const scopedTodos = useScopedTodos();
   const agentSessions = useAgentSessions();
-  const counts = useMemo(() => {
+  const knownConversationIds = useMemo(() => {
     const owned = new Set(allConversations.map((c) => c.session_id));
+    for (const id of leaders) owned.add(id);
+    return owned;
+  }, [allConversations, leaders]);
+  const subtaskStatuses = useConversationSubtaskStatuses({
+    directionTree,
+    conversationNodes,
+    knownConversationIds,
+    mainId: assistant?.main,
+    backgroundSupervisor: background,
+    manager,
+  });
+  const counts = useMemo(() => {
+    const owned = new Set(knownConversationIds);
     if (assistant?.main) owned.add(assistant.main);
     const treeCounts = new Map(baseCounts);
     for (const node of conversationNodes) treeCounts.set(node.id, conversationDirectionCounts(node));
-    return pendingPlanCounts(treeCounts, plans, manager, owned);
-  }, [baseCounts, plans, allConversations, assistant?.main, manager, conversationNodes]);
+    return mergeLeaderCountsWithSubtasks(pendingPlanCounts(treeCounts, plans, manager, owned), subtaskStatuses);
+  }, [baseCounts, plans, knownConversationIds, assistant?.main, manager, conversationNodes, subtaskStatuses]);
   const derivedByConv = useMemo(
     () => indexDerivedByConversation(allConversations, agentSessions, scopedTodos),
     [allConversations, agentSessions, scopedTodos],
@@ -621,7 +636,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     const rowHint = rowOpensPopover ? hint : entryHint;
     return <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={chatRoute(c)} go={go}
       label={isDir && !opts?.label ? directionLabel(directionNames, c.session_id, title) : title} isDirection={orthogonal && isDir} arrangeId={!canArrangeRecent || isDir || isPin ? undefined : c.session_id} hint={rowHint} hintFull keepTrailing={isDir || Boolean(rowHint)}
-      showState={showState} directionId={isDir || conversationTrees.has(c.session_id) ? c.session_id : undefined} workingMark={Boolean(count?.running || (derived && derived.working > 0))} leading={opts?.leading} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} noNativeDrag={opts?.noNativeDrag}
+      showState={showState} directionId={isDir || conversationTrees.has(c.session_id) ? c.session_id : undefined} workingMark={Boolean(count?.running || (derived && derived.working > 0))} subtask={subtaskStatuses.get(c.session_id)} leading={opts?.leading} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} noNativeDrag={opts?.noNativeDrag}
       background={background} taskChats={taskChats}
       onRowClick={rowOpensPopover ? onChatRowClick : undefined} hasPopover={rowOpensPopover} popoverOpen={rowOpensPopover && popoverOpen}
       hintAction={!rowOpensPopover && !narrow && entryHint ? { label: derivedOpenLabel, open: popoverOpen, onOpen: (anchor) => onChatRowClick(c, anchor) } : undefined} />;
@@ -686,7 +701,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
       state: "idle",
       assistant: !mid || !sid,
     };
-    return <SessionRow key={d.id} s={s} k={key} reg={reg} hover={hover} active={activeKey === key} to={mid && sid ? { name: "session", mid, sid } : null} go={go} label={label} directionId={d.id} hint={directionHint(counts.get(d.id), t) || undefined} hintFull showState={false} workingMark={counts.get(d.id)?.running ?? false} keepTrailing leading={leading} noNativeDrag={canReorderDirections} />;
+    return <SessionRow key={d.id} s={s} k={key} reg={reg} hover={hover} active={activeKey === key} to={mid && sid ? { name: "session", mid, sid } : null} go={go} label={label} directionId={d.id} hint={directionHint(counts.get(d.id), t) || undefined} hintFull showState={false} workingMark={counts.get(d.id)?.running ?? false} subtask={subtaskStatuses.get(d.id)} keepTrailing leading={leading} noNativeDrag={canReorderDirections} />;
   };
 
   const visible = primaryTab !== "chats" ? new Set<string>()

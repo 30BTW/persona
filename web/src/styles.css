@@ -1495,6 +1495,7 @@ select:not([multiple], [size], .appearance-none) {
 .status-mark[data-shape="glow"], .status-mark[data-shape="alert"] { background: var(--mark-color); box-shadow: 0 0 var(--mark-glow) color-mix(in srgb, var(--mark-color) var(--mark-glow-mix), transparent); }
 .status-mark[data-shape="alert"] { outline: 1px solid color-mix(in srgb, var(--mark-color) var(--mark-ring-mix), transparent); outline-offset: var(--mark-ring-gap); }
 .status-mark[data-shape="ring"] { box-shadow: inset 0 0 0 var(--mark-hollow) var(--mark-color); }
+.status-mark[data-shape="ring"][data-state="starting"] { width: var(--mark-spin-size); height: var(--mark-spin-size); margin: calc((var(--mark-size) - var(--mark-spin-size)) / 2); }
 .status-mark[data-shape="wait"] { --mark-clock-size: var(--mark-clock); display: inline-flex; width: var(--mark-clock-size); height: var(--mark-clock-size); margin: calc((var(--mark-size) - var(--mark-clock-size)) / 2); color: var(--mark-color); border-radius: 0; }
 .status-mark[data-shape="wait"][data-size="sm"] { --mark-clock-size: var(--mark-clock-sm); }
 .status-mark[data-shape="wait"] > svg { width: 100%; height: 100%; }

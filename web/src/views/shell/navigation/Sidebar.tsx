@@ -57,6 +57,8 @@ import { useDirectionsOrder } from "../../../lib/sidebar-time-sort";
 import { useTagGroupFolds } from "../../../lib/use-tag-group-folds";
 import { countsLabel, conversationDirectionCounts, directionHint, directionLabel, useDirectionNames, useLeaderCounts, userCheckLabel, visibleSectionCounts } from "../../../lib/direction-names";
 import { useDirectionSessionsOn } from "../../../lib/direction-sessions-gate";
+import { mergeLeaderCountsWithSubtasks } from "../../../lib/conversation-subtask-status";
+import { useConversationSubtaskStatuses } from "../../use-conversation-subtask-status";
 import { conversationDirections, hasConversationHomes, hasDirectionChildren, secretaryDirection, useDirectionTree } from "../../../lib/direction-tree";
 import { useSidebarConversationTreeEnabled } from "../../../lib/sidebar-conversation-tree";
 import { sidebarConversations, SidebarConversationRow, SidebarDirectionRow, SidebarDirectionsSection, SidebarMainChatTasks, type DirectionDragHeaderProps, type SidebarDirectionEntry } from "../../SidebarDirections";
@@ -507,14 +509,27 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const { isFolded: isTagGroupFolded, toggle: toggleTagGroup } = useTagGroupFolds(pinnedTagGroups, revealKey, locate.locateGen);
   const channels = useChannels();
   const plans = useFeed((s) => s.plans);
-  const counts = useMemo(() => {
+  const knownConversationIds = useMemo(() => {
     const owned = new Set(allConversations.map((c) => c.session_id));
-    if (assistant?.main) owned.add(assistant.main);
+    for (const id of leaders) owned.add(id);
     if (activeOffWindowId) owned.add(activeOffWindowId);
+    return owned;
+  }, [allConversations, leaders, activeOffWindowId]);
+  const subtaskStatuses = useConversationSubtaskStatuses({
+    directionTree,
+    conversationNodes,
+    knownConversationIds,
+    mainId: assistant?.main,
+    backgroundSupervisor: assistant?.background_supervisor,
+    manager,
+  });
+  const counts = useMemo(() => {
+    const owned = new Set(knownConversationIds);
+    if (assistant?.main) owned.add(assistant.main);
     const treeCounts = new Map(baseCounts);
     for (const node of conversationNodes) treeCounts.set(node.id, conversationDirectionCounts(node));
-    return pendingPlanCounts(treeCounts, plans, manager, owned);
-  }, [baseCounts, plans, allConversations, assistant?.main, activeOffWindowId, manager, conversationNodes]);
+    return mergeLeaderCountsWithSubtasks(pendingPlanCounts(treeCounts, plans, manager, owned), subtaskStatuses);
+  }, [baseCounts, plans, knownConversationIds, assistant?.main, manager, conversationNodes, subtaskStatuses]);
   // the main row sits above the pages, so"Persona chats"waits for the assistant (a hub without it has none)
   const chats = !!assistant;
   // a conversation row's ⋯ / right click (iOS: its long press)
@@ -583,7 +598,8 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     const noDrag = dragOverride ?? (orthogonal ? orthogonalPinnedEntries.length > 1 : canReorderDirections);
     if (d.conversation) {
       const c = d.conversation;
-      return <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={toOverride ?? conversationPage(c.session_id, c.machine_id, c.manager)} go={go} label={directionName(d)} isDirection={orthogonal} directionId={d.id} hint={directionHint(counts.get(c.session_id), t) || undefined} hintFull showState={false} workingMark={counts.get(c.session_id)?.running ?? false} keepTrailing leading={leading} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} noNativeDrag={noDrag} background={assistant?.background_supervisor} taskChats={taskChats} />;
+      const subtask = subtaskStatuses.get(c.session_id);
+      return <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={toOverride ?? conversationPage(c.session_id, c.machine_id, c.manager)} go={go} label={directionName(d)} isDirection={orthogonal} directionId={d.id} hint={directionHint(counts.get(c.session_id), t) || undefined} hintFull showState={false} workingMark={counts.get(c.session_id)?.running ?? false} subtask={subtask} keepTrailing leading={leading} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} noNativeDrag={noDrag} background={assistant?.background_supervisor} taskChats={taskChats} />;
     }
     const { machine_id: mid, session_id: sid } = d.external ?? {};
     const key = mid && sid ? `s:${mid}/${sid}` : `j:${d.id}`;
@@ -597,7 +613,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
       state: "idle",
       assistant: !mid || !sid,
     };
-    return <SessionRow key={d.id} s={s} k={key} reg={reg} hover={hover} active={activeKey === key} to={mid && sid ? { name: "session", mid, sid } : null} go={go} label={label} isDirection={orthogonal} directionId={d.id} hint={directionHint(counts.get(d.id), t) || undefined} hintFull showState={false} workingMark={counts.get(d.id)?.running ?? false} keepTrailing leading={leading} noNativeDrag={noDrag} />;
+    return <SessionRow key={d.id} s={s} k={key} reg={reg} hover={hover} active={activeKey === key} to={mid && sid ? { name: "session", mid, sid } : null} go={go} label={label} isDirection={orthogonal} directionId={d.id} hint={directionHint(counts.get(d.id), t) || undefined} hintFull showState={false} workingMark={counts.get(d.id)?.running ?? false} subtask={subtaskStatuses.get(d.id)} keepTrailing leading={leading} noNativeDrag={noDrag} />;
   };
 
   // a chat's counts (in progress, waiting on you) stay beside its ⋯ (#6214); a plain chat's time gives way to it on hover
@@ -610,6 +626,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
       return <SidebarDirectionRow key={id} id={id} name={directionName(entry)} reserveSlot={reserveSlot} directionTree={directionTree ?? null} isHiddenFiledSession={isHiddenFiledSession} dragHeaderProps={dragHeaderProps} reg={reg} hover={hover} go={go} onNavigate={onNavigate} row={directionRow(entry, to, noNativeDrag)} />;
     }
     const node = conversationTrees.get(id);
+    const subtask = subtaskStatuses.get(id);
     const label = conversationTitle(c);
     const hint = directionHint(counts.get(id), t) || undefined;
     const movableToAgents = !isLeader(id) && canMoveConversationToAgents(c, assistant, readOnlySession, channels);
@@ -626,7 +643,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     } : dragHeaderProps;
     const draw = (leading?: React.ReactNode) => {
       const row = (
-        <SessionRow key={id} s={c} k={`j:${id}`} reg={reg} hover={hover} active={activeKey === `j:${id}`} to={to} go={go} label={label} arrangeId={!canArrangeRecent || waiting || temporary || pinned ? undefined : id} directionId={node?.id} workingMark={node?.running} hint={hint} hintFull keepTrailing={Boolean(hint)} showState={false} leading={leading} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} noNativeDrag={noNativeDrag} moveToAgents={movableToAgents} background={assistant?.background_supervisor} taskChats={taskChats} />
+        <SessionRow key={id} s={c} k={`j:${id}`} reg={reg} hover={hover} active={activeKey === `j:${id}`} to={to} go={go} label={label} arrangeId={!canArrangeRecent || waiting || temporary || pinned ? undefined : id} directionId={node?.id} workingMark={node?.running} subtask={subtask} hint={hint} hintFull keepTrailing={Boolean(hint)} showState={false} leading={leading} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} noNativeDrag={noNativeDrag} moveToAgents={movableToAgents} background={assistant?.background_supervisor} taskChats={taskChats} />
       );
       return wrappedDragHeader ? <div data-direction-drag-handle={id} {...wrappedDragHeader}>{row}</div> : row;
     };
@@ -806,9 +823,9 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
               <>
                 {/* folded, what the leaders have going stays: the working arc while anything under one runs, and their
                     tasks waiting on you (#6626: the arc, never "在做 N" as well) */}
-                {convPlacement.showStatusCounts && (countsLabel(leaderTotal, t) || userCheckLabel(leaderTotal, t) || (personaFolded && leaderTotal.running)) && (
-                  <span data-direction-counts data-ui-placement={NAV_CONVERSATION_STATUS_COUNTS} data-running={leaderTotal.running || undefined} className="flex min-w-0 items-center gap-1 text-[11px] tabular-nums text-ink-3">
-                    {leaderTotal.running && <StatusMark state="working" size="sm" />}
+                {convPlacement.showStatusCounts && (countsLabel(leaderTotal, t) || userCheckLabel(leaderTotal, t) || (personaFolded && (leaderTotal.running || leaderTotal.starting))) && (
+                  <span data-direction-counts data-ui-placement={NAV_CONVERSATION_STATUS_COUNTS} data-running={leaderTotal.running || undefined} data-starting={(!leaderTotal.running && leaderTotal.starting) || undefined} className="flex min-w-0 items-center gap-1 text-[11px] tabular-nums text-ink-3">
+                    {leaderTotal.running ? <StatusMark state="working" size="sm" /> : personaFolded && leaderTotal.starting ? <StatusMark state="working" starting size="sm" /> : null}
                     {countsLabel(leaderTotal, t) && <span className="truncate font-semibold text-status-needs-ink">{countsLabel(leaderTotal, t)}</span>}
                     {countsLabel(leaderTotal, t) && userCheckLabel(leaderTotal, t) && <span aria-hidden>·</span>}
                     {userCheckLabel(leaderTotal, t) && <span data-direction-user-check className="truncate">{userCheckLabel(leaderTotal, t)}</span>}
