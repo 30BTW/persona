@@ -539,12 +539,13 @@ func (c *Component) PrepareControlledDoc(ctx context.Context, req DocBriefReques
 	)
 	pack := c.AssembleContextPack(ctx, ctxReq)
 
-	// 5. Execution dispatch: ModeEnforce uses Core's single-clock CoreCompose primitive (zero
-	//    production IPC hook fallback); test-only legacyHookFallback preserves legacy hook tests.
+	// 5. Execution dispatch: both ModeEnforce and ModeShadow use Core's single-clock CoreCompose
+	//    primitive when a completer is configured (zero production IPC hook fallback); test-only
+	//    legacyHookFallback preserves legacy hook tests when completer is nil.
 	completer := c.resolveCoreCompleter(ctx)
 	var out ControlledDocResult
 	switch {
-	case mode == outboundcompose.ModeEnforce && completer != nil:
+	case (mode == outboundcompose.ModeEnforce || mode == outboundcompose.ModeShadow) && completer != nil:
 		out = c.composeDocCore(ctx, actionID, mode, env, req, pack, completer, effOrigin.String())
 	case mode == outboundcompose.ModeEnforce && hasExplicitIntent:
 		if c.actionLedger != nil && actionID != "" {
@@ -555,7 +556,7 @@ func (c *Component) PrepareControlledDoc(ctx context.Context, req DocBriefReques
 		prepMD := voicelint.PrepareMarkdown(degraded.Text())
 		finalDoc := prepMD.Text()
 		out = ControlledDocResult{
-			briefResult:     outboundcompose.NewCoreDocBriefResult(c.now, env, req.operation, req.rawBody, finalDoc, mode, degraded, false),
+			briefResult:     outboundcompose.NewCoreDocBriefResult(c.now, env, req.operation, req.rawBody, finalDoc, "", mode, degraded, false),
 			actionToken:     actionID,
 			degraded:        true,
 			preSendWarnings: mergeDocPreSendWarnings(degraded.PreSendWarnings(), prepMD.WarningCodes()),
@@ -569,7 +570,7 @@ func (c *Component) PrepareControlledDoc(ctx context.Context, req DocBriefReques
 		}
 	case mode == outboundcompose.ModeShadow:
 		if c.actionLedger != nil && actionID != "" && !existingAction {
-			c.actionLedger.UpdateEligibility(actionID, "doc", effOrigin.String(), outboundreceipt.AudienceExternalHuman, false, outboundreceipt.EligibilityEligible)
+			c.actionLedger.UpdateEligibility(actionID, "doc", effOrigin.String(), outboundreceipt.AudienceExternalHuman, false, outboundreceipt.EligibilitySkippedNoModel)
 		}
 		out = ControlledDocResult{
 			briefResult: skip(outboundcompose.OutcomeSkippedUnconfigured, outboundcompose.FallbackModelUnconfigured),
@@ -607,36 +608,98 @@ func (c *Component) composeDocCore(
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	isShadow := mode == outboundcompose.ModeShadow
 	intent := buildDocCoreIntent(req, env, pack)
 	budget := docCoreDeadline(req.deadline)
 
-	// Paid-gen-zero-render auto circuit breaker: skip paid LLM call when OPEN or probe slot busy.
-	if c.actionLedger != nil && !c.actionLedger.AllowPaidGeneration(actionID, nowFn()) {
-		c.actionLedger.UpdateEligibility(actionID, "doc", origin, outboundreceipt.AudienceExternalHuman, true, outboundreceipt.EligibilitySkippedBreakerOpen)
-		degraded := outboundcompose.CoreCompose(ctx, nil, intent, env, pack, budget, nowFn)
-		prepMD := voicelint.PrepareMarkdown(degraded.Text())
-		finalDoc := prepMD.Text()
-		return ControlledDocResult{
-			briefResult:     outboundcompose.NewDocBriefOutcomeResult(nowFn, env, req.operation, req.rawBody, finalDoc, mode, outboundcompose.OutcomeFallbackCircuitOpen, outboundcompose.FallbackCircuitOpen),
-			actionToken:     actionID,
-			degraded:        true,
-			preSendWarnings: mergeDocPreSendWarnings(degraded.PreSendWarnings(), prepMD.WarningCodes()),
+	// Paid-gen-zero-render auto circuit breaker:
+	// - ModeShadow: never call AllowPaidGeneration (must never steal/wedge an enforce HalfOpen
+	//   probe slot), and skip paid shadow generation whenever the breaker is not BreakerClosed.
+	// - ModeEnforce: gate through AllowPaidGeneration for normal cooldown/HalfOpen probe flow.
+	if c.actionLedger != nil {
+		if isShadow {
+			if c.actionLedger.BreakerState() != outboundreceipt.BreakerClosed {
+				if actionID != "" {
+					c.actionLedger.UpdateEligibility(actionID, "doc", origin, outboundreceipt.AudienceExternalHuman, false, outboundreceipt.EligibilitySkippedBreakerOpen)
+				}
+				res := ControlledDocResult{
+					briefResult: outboundcompose.NewDocBriefOutcomeResult(nowFn, env, req.operation, req.rawBody, req.rawBody, mode, outboundcompose.OutcomeFallbackCircuitOpen, outboundcompose.FallbackCircuitOpen),
+					actionToken: actionID,
+					degraded:    true,
+				}
+				c.sink.RecordDocBriefOutcome(res.Outcome())
+				return res
+			}
+		} else if !c.actionLedger.AllowPaidGeneration(actionID, nowFn()) {
+			if actionID != "" {
+				c.actionLedger.UpdateEligibility(actionID, "doc", origin, outboundreceipt.AudienceExternalHuman, true, outboundreceipt.EligibilitySkippedBreakerOpen)
+			}
+			degraded := outboundcompose.CoreCompose(ctx, nil, intent, env, pack, budget, nowFn)
+			prepMD := voicelint.PrepareMarkdown(degraded.Text())
+			finalDoc := prepMD.Text()
+			res := ControlledDocResult{
+				briefResult:     outboundcompose.NewDocBriefOutcomeResult(nowFn, env, req.operation, req.rawBody, finalDoc, mode, outboundcompose.OutcomeFallbackCircuitOpen, outboundcompose.FallbackCircuitOpen),
+				actionToken:     actionID,
+				degraded:        true,
+				preSendWarnings: mergeDocPreSendWarnings(degraded.PreSendWarnings(), prepMD.WarningCodes()),
+			}
+			c.sink.RecordDocBriefOutcome(res.Outcome())
+			return res
 		}
 	}
 
 	probeSettled := false
 	panicked := true
-	defer func() {
-		if !probeSettled && c.actionLedger != nil && actionID != "" {
-			c.actionLedger.ReleaseProbe(actionID, panicked)
-		}
-	}()
+	if !isShadow {
+		defer func() {
+			if !probeSettled && c.actionLedger != nil && actionID != "" {
+				c.actionLedger.ReleaseProbe(actionID, panicked)
+			}
+		}()
+	}
 
 	if c.actionLedger != nil && actionID != "" {
-		c.actionLedger.UpdateEligibility(actionID, "doc", origin, outboundreceipt.AudienceExternalHuman, true, outboundreceipt.EligibilityEligible)
+		c.actionLedger.UpdateEligibility(actionID, "doc", origin, outboundreceipt.AudienceExternalHuman, !isShadow, outboundreceipt.EligibilityEligible)
 	}
 	coreRes := outboundcompose.CoreCompose(ctx, completer, intent, env, pack, budget, nowFn)
 	panicked = false
+
+	if isShadow {
+		var shadowBrief string
+		var warnings []string
+		if coreRes.Adopted() {
+			prepMD := voicelint.PrepareMarkdown(coreRes.Text())
+			shadowBrief = prepMD.Text()
+			warnings = mergeDocPreSendWarnings(coreRes.PreSendWarnings(), prepMD.WarningCodes())
+		}
+		if c.actionLedger != nil && actionID != "" {
+			candHash := outboundreceipt.HashPayload(coreRes.CandidateText())
+			if coreRes.Adopted() {
+				candHash = outboundreceipt.HashPayload(shadowBrief)
+			}
+			callRec := outboundreceipt.NewModelCallRecord(
+				coreRes.ModelCalled(),
+				coreRes.ModelName(),
+				coreRes.InputTokens(),
+				coreRes.OutputTokens(),
+				coreRes.LatencyMS(),
+				mapCoreCallOutcome(coreRes),
+				candHash,
+				mapCoreAirlockOutcome(coreRes),
+				warnings...,
+			)
+			c.actionLedger.RecordShadowModelCall(actionID, callRec)
+		}
+		res := ControlledDocResult{
+			briefResult:     outboundcompose.NewCoreDocBriefResult(nowFn, env, req.operation, req.rawBody, req.rawBody, shadowBrief, mode, coreRes, false),
+			actionToken:     actionID,
+			composed:        false,
+			degraded:        !coreRes.Adopted(),
+			preSendWarnings: warnings,
+		}
+		c.sink.RecordDocBriefOutcome(res.Outcome())
+		return res
+	}
 
 	rawOut := coreRes.Text()
 	if strings.TrimSpace(rawOut) == "" {
@@ -673,13 +736,19 @@ func (c *Component) composeDocCore(
 	}
 
 	applied := coreRes.Adopted()
-	return ControlledDocResult{
-		briefResult:     outboundcompose.NewCoreDocBriefResult(nowFn, env, req.operation, req.rawBody, finalDoc, mode, coreRes, applied),
+	briefText := ""
+	if applied {
+		briefText = finalDoc
+	}
+	res := ControlledDocResult{
+		briefResult:     outboundcompose.NewCoreDocBriefResult(nowFn, env, req.operation, req.rawBody, finalDoc, briefText, mode, coreRes, applied),
 		actionToken:     actionID,
 		composed:        applied,
 		degraded:        coreRes.Degraded() || !applied,
 		preSendWarnings: warnings,
 	}
+	c.sink.RecordDocBriefOutcome(res.Outcome())
+	return res
 }
 
 const (

@@ -48,6 +48,31 @@ type docLinkStaleCheckWire struct {
 	StaleCount       int    `json:"stale_count"`
 }
 
+// RecordDocBriefOutcome logs strictly anonymous document-brief execution metrics (mode, operation,
+// outcome, fallback, hashed scopes, sanitized model id, latency, rune counts, inserted flag, and
+// closed guard codes — zero raw text, URLs, or bare IDs) without writing disk ledger files.
+func (s *LogAndFileSink) RecordDocBriefOutcome(o outboundcompose.DocBriefOutcome) {
+	if s == nil || s.logf == nil {
+		return
+	}
+	s.logf(
+		"outboundcompose: event=doc_brief mode=%s op=%s outcome=%s fallback=%s action_hash=%s account_hash=%s target_scope_hash=%s model=%s latency_ms=%d doc_runes=%d brief_runes=%d inserted=%t guards=%s",
+		o.Mode().String(),
+		o.Operation().String(),
+		o.Kind().String(),
+		o.FallbackReason().String(),
+		o.ActionHash(),
+		o.AccountScopeHash(),
+		o.TargetScopeHash(),
+		o.ModelID(),
+		o.LatencyMs(),
+		o.DocRunes(),
+		o.BriefRunes(),
+		o.Inserted(),
+		strings.Join(o.GuardCodes(), ","),
+	)
+}
+
 // RecordDocLinkStaleCheck logs strictly anonymous zero-RPC local doc-link staleness check metrics
 // (zero URLs, zero raw doc keys, zero raw account IDs).
 func (s *LogAndFileSink) RecordDocLinkStaleCheck(

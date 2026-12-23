@@ -771,3 +771,403 @@ func TestDocBriefPass1ReviewHardeningHTTPAndLedger(t *testing.T) {
 		}
 	}
 }
+
+func TestDocBriefProductionModeShadowCoreComposeBreakerAndTelemetry(t *testing.T) {
+	t.Run("production_shadow_runs_core_compose_direct_and_http_without_legacy_hook_fallback", func(t *testing.T) {
+		kbDir := t.TempDir()
+		now := time.Date(2026, 12, 23, 18, 0, 0, 0, time.UTC)
+		clock := func() time.Time { return now }
+		sh := newStubHost(t)
+		sh.telemetryDir = kbDir
+		host := &docBriefCaptureHost{docBriefStubHost: &docBriefStubHost{stubHost: sh, docBriefMode: outboundcompose.ModeShadow}}
+
+		var calls atomic.Int32
+		ledger := outboundreceipt.NewActionLedger(outboundreceipt.WithLedgerClock(clock))
+		completer := &funcCompleter{fn: func(_ context.Context, _ outboundcompose.CompletionRequest) (outboundcompose.CompletionResponse, error) {
+			calls.Add(1)
+			return outboundcompose.NewCompletionResponse(
+				`{"text":"## Shadow Summary\n\nP99 stays at 10~20ms across canary shards. See https://docs.example.com/plan.","pre_send_warnings":["Verify owner sign-off."]}`,
+				false, "shadow-core-v1", 90, 35,
+			), nil
+		}}
+		// Production setup: NO WithLegacyHookFallbackForTest().
+		comp := New(host, WithClock(clock), WithActionLedger(ledger), WithCompleter(completer))
+
+		docURL := "https://team.feishu.cn/docx/doxcnShadowProd1"
+		rawDraft := adaptProposalBody + "\nP99 stays at 10~20ms across canary shards. See https://docs.example.com/plan.\n"
+		req := NewDocBriefRequest(
+			"mac", "s1",
+			visiblewrite.PurposeProposalReview,
+			outboundcompose.DocOpNew,
+			rawDraft,
+			WithDocBriefDocTitle("Canary Shadow Plan"),
+			WithDocBriefDocKey(docURL),
+			WithDocBriefAsk("Confirm rollout window"),
+		)
+
+		// (a) Direct PrepareControlledDoc / RunProposalDecisionBrief in production ModeShadow.
+		res := comp.PrepareControlledDoc(context.Background(), req)
+		briefRes := res.DocBriefResult()
+		if calls.Load() != 1 {
+			t.Fatalf("production ModeShadow CoreCompose calls = %d, want 1", calls.Load())
+		}
+		if res.Applied() || res.Composed() || res.Degraded() || briefRes.Inserted() {
+			t.Fatalf("production ModeShadow flags mismatch: applied=%v composed=%v degraded=%v inserted=%v",
+				res.Applied(), res.Composed(), res.Degraded(), briefRes.Inserted())
+		}
+		if res.FinalDoc() != rawDraft || briefRes.FinalDoc() != rawDraft {
+			t.Fatal("production ModeShadow must keep FinalDoc byte-identical to rawDraft")
+		}
+		if !strings.Contains(briefRes.BriefText(), "10–20ms") || strings.Contains(briefRes.BriefText(), "10~20ms") {
+			t.Fatalf("production ModeShadow BriefText() missing tilde normalization: %q", briefRes.BriefText())
+		}
+		if oc := briefRes.Outcome(); oc.Mode() != outboundcompose.ModeShadow ||
+			oc.Kind() != outboundcompose.OutcomeComposed ||
+			oc.FallbackReason() != outboundcompose.FallbackNone ||
+			oc.BriefRunes() <= 0 || oc.Inserted() {
+			t.Fatalf("production ModeShadow outcome mismatch: mode=%s kind=%s fallback=%s briefRunes=%d inserted=%v",
+				oc.Mode(), oc.Kind(), oc.FallbackReason(), oc.BriefRunes(), oc.Inserted())
+		}
+		if _, found := comp.DocWriteLedger().Lookup(docURL, "", visiblewrite.PrivacyExternalShared); found {
+			t.Fatal("production ModeShadow must NOT mutate DocWriteLedger")
+		}
+		if entries, err := os.ReadDir(kbDir); err != nil || len(entries) != 0 {
+			t.Fatalf("production ModeShadow must write 0 files to disk, got entries=%v err=%v", entries, err)
+		}
+
+		// (b) ActionLedger accounting: ModelCalled=true, CoveredByPrimitive=false, ClaimCLIObserve refuses,
+		//     PaidModelCalls=1, PaidZeroRenderCount=0, BreakerState=BreakerClosed.
+		rec, ok := ledger.Get(res.ActionID())
+		if !ok || !rec.ModelCalled() || rec.CoveredByPrimitive() || rec.ComposedAdopted() ||
+			rec.EligibilityOutcome() != outboundreceipt.EligibilityEligible {
+			t.Fatalf("ModeShadow ActionReceipt mismatch: ok=%v called=%v covered=%v adopted=%v elig=%s",
+				ok, rec.ModelCalled(), rec.CoveredByPrimitive(), rec.ComposedAdopted(), rec.EligibilityOutcome())
+		}
+		if ledger.ClaimCLIObserve(res.ActionID(), true, func(ch string) bool { return ch == "doc" }) {
+			t.Fatal("ClaimCLIObserve must refuse to claim an uncovered ModeShadow receipt")
+		}
+		snap := ledger.CoverageSnapshot()
+		if snap.PaidModelCalls() != 1 || snap.PaidZeroRenderCount() != 0 || snap.BreakerState() != outboundreceipt.BreakerClosed {
+			t.Fatalf("ModeShadow ledger snapshot mismatch: paid=%d zeroRender=%d breaker=%s",
+				snap.PaidModelCalls(), snap.PaidZeroRenderCount(), snap.BreakerState())
+		}
+
+		// Anonymous telemetry log emitted with zero raw text/URL leakage.
+		host.mu.Lock()
+		logJoined := strings.Join(host.lines, "\n")
+		host.mu.Unlock()
+		if !strings.Contains(logJoined, "event=doc_brief") || !strings.Contains(logJoined, "mode=shadow") || !strings.Contains(logJoined, "outcome=composed") {
+			t.Fatalf("missing anonymous doc_brief telemetry log: %q", logJoined)
+		}
+		if strings.Contains(logJoined, "Shadow Summary") || strings.Contains(logJoined, "docs.example.com") || strings.Contains(logJoined, "doxcnShadowProd1") {
+			t.Fatalf("doc_brief telemetry log leaked raw prose/URL/docKey: %q", logJoined)
+		}
+
+		// (a2) HTTP POST /api/v1/assistant/outbound/doc-brief in production ModeShadow.
+		var handler http.HandlerFunc
+		RegisterDocBriefRoute(func(_ string, fn http.HandlerFunc) { handler = fn }, func() *Component { return comp })
+		httpPayload, _ := json.Marshal(assistantwire.OutboundDocBriefRequest{
+			Title:     "Canary Shadow Plan",
+			RawBody:   rawDraft,
+			Purpose:   "proposal_review",
+			Operation: "new",
+			DocKey:    docURL,
+			Ask:       "Confirm rollout window",
+		})
+		recHTTP := httptest.NewRecorder()
+		handler(recHTTP, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/outbound/doc-brief", bytes.NewReader(httpPayload)))
+		if recHTTP.Code != http.StatusOK {
+			t.Fatalf("HTTP ModeShadow status=%d body=%s", recHTTP.Code, recHTTP.Body.String())
+		}
+		var respHTTP assistantwire.OutboundDocBriefResponse
+		if err := json.Unmarshal(recHTTP.Body.Bytes(), &respHTTP); err != nil {
+			t.Fatal(err)
+		}
+		wantSHA := sha256HexString(rawDraft)
+		if respHTTP.Mode != "shadow" || respHTTP.Applied || respHTTP.FinalDoc != rawDraft ||
+			respHTTP.RawBodySHA256 != wantSHA || respHTTP.FinalDocSHA256 != wantSHA ||
+			respHTTP.Outcome != "composed" || respHTTP.Reason != outboundcompose.FallbackNone.String() ||
+			len(respHTTP.PreSendWarnings) != 1 || calls.Load() != 2 {
+			t.Fatalf("HTTP ModeShadow response mismatch: %+v calls=%d", respHTTP, calls.Load())
+		}
+		if entries, err := os.ReadDir(kbDir); err != nil || len(entries) != 0 {
+			t.Fatalf("HTTP ModeShadow must write 0 files to disk, got entries=%v err=%v", entries, err)
+		}
+	})
+
+	t.Run("shadow_respects_open_and_half_open_breaker_without_stealing_probe", func(t *testing.T) {
+		now := time.Date(2026, 12, 23, 19, 0, 0, 0, time.UTC)
+		clock := func() time.Time { return now }
+		sh := newStubHost(t)
+		host := &docBriefStubHost{stubHost: sh, docBriefMode: outboundcompose.ModeShadow}
+		ledger := outboundreceipt.NewActionLedger(
+			outboundreceipt.WithLedgerClock(clock),
+			outboundreceipt.WithBreakerThreshold(5),
+			outboundreceipt.WithBreakerWindow(15*time.Minute),
+			outboundreceipt.WithBreakerCooldown(10*time.Minute),
+		)
+		var calls atomic.Int32
+		comp := New(host, WithClock(clock), WithActionLedger(ledger), WithCompleter(&funcCompleter{
+			fn: func(_ context.Context, _ outboundcompose.CompletionRequest) (outboundcompose.CompletionResponse, error) {
+				calls.Add(1)
+				return outboundcompose.NewCompletionResponse(`{"text":"should never run"}`, false, "m", 10, 5), nil
+			},
+		}))
+		req := NewDocBriefRequest("mac", "s1", visiblewrite.PurposeProposalReview, outboundcompose.DocOpNew, adaptProposalBody)
+
+		// Trip breaker OPEN with 5 zero-render failures.
+		for range 5 {
+			id := ledger.BeginAction("", "doc", "main", outboundreceipt.AudienceExternalHuman, true, outboundreceipt.EligibilityEligible)
+			ledger.RecordModelCall(id, outboundreceipt.NewModelCallRecord(true, "m", 10, 5, 20, outboundreceipt.CallTimeout, "", outboundreceipt.AirlockDegradedPlain))
+			now = now.Add(5 * time.Second)
+		}
+		if ledger.BreakerState() != outboundreceipt.BreakerOpen {
+			t.Fatalf("expected BreakerOpen, got %s", ledger.BreakerState())
+		}
+
+		// 1. While BreakerOpen (even past cooldown): ModeShadow makes 0 calls and does NOT transition Open -> HalfOpen.
+		now = now.Add(11 * time.Minute)
+		resOpen := comp.PrepareControlledDoc(context.Background(), req)
+		if calls.Load() != 0 || !resOpen.Degraded() || resOpen.Applied() || resOpen.FinalDoc() != adaptProposalBody ||
+			resOpen.DocBriefResult().BriefText() != "" ||
+			resOpen.Outcome().Kind() != outboundcompose.OutcomeFallbackCircuitOpen ||
+			resOpen.Outcome().FallbackReason() != outboundcompose.FallbackCircuitOpen {
+			t.Fatalf("ModeShadow on BreakerOpen mismatch: calls=%d res=%+v", calls.Load(), resOpen)
+		}
+		if ledger.BreakerState() != outboundreceipt.BreakerOpen {
+			t.Fatalf("ModeShadow must NOT transition BreakerOpen -> %s", ledger.BreakerState())
+		}
+		if rOpen, ok := ledger.Get(resOpen.ActionID()); !ok || rOpen.CoveredByPrimitive() ||
+			rOpen.EligibilityOutcome() != outboundreceipt.EligibilitySkippedBreakerOpen {
+			t.Fatalf("ModeShadow BreakerOpen receipt mismatch: ok=%v covered=%v elig=%s",
+				ok, rOpen.CoveredByPrimitive(), rOpen.EligibilityOutcome())
+		}
+
+		// 2. While BreakerHalfOpen with active enforce probe: ModeShadow makes 0 calls and leaves probe intact.
+		enforceProbe1 := ledger.BeginAction("", "doc", "main", outboundreceipt.AudienceExternalHuman, true, outboundreceipt.EligibilityEligible)
+		if !ledger.AllowPaidGeneration(enforceProbe1, now) {
+			t.Fatal("enforce probe1 must be admitted into HalfOpen")
+		}
+		resHalfBusy := comp.PrepareControlledDoc(context.Background(), req)
+		if calls.Load() != 0 || !resHalfBusy.Degraded() || resHalfBusy.Outcome().Kind() != outboundcompose.OutcomeFallbackCircuitOpen {
+			t.Fatalf("ModeShadow on busy HalfOpen mismatch: calls=%d outcome=%s", calls.Load(), resHalfBusy.Outcome().Kind())
+		}
+		if ledger.BreakerState() != outboundreceipt.BreakerHalfOpen {
+			t.Fatalf("ModeShadow mutated busy HalfOpen state to %s", ledger.BreakerState())
+		}
+
+		// 3. While BreakerHalfOpen with UNBOUND slot (after ReleaseProbe(false)): ModeShadow makes 0 calls
+		//    and MUST NOT steal the unbound HalfOpen slot from the next enforce probe!
+		ledger.ReleaseProbe(enforceProbe1, false)
+		resHalfUnbound := comp.PrepareControlledDoc(context.Background(), req)
+		if calls.Load() != 0 || !resHalfUnbound.Degraded() || resHalfUnbound.Outcome().Kind() != outboundcompose.OutcomeFallbackCircuitOpen {
+			t.Fatalf("ModeShadow on unbound HalfOpen mismatch: calls=%d outcome=%s", calls.Load(), resHalfUnbound.Outcome().Kind())
+		}
+		if ledger.BreakerState() != outboundreceipt.BreakerHalfOpen {
+			t.Fatalf("ModeShadow altered unbound HalfOpen state to %s", ledger.BreakerState())
+		}
+		enforceProbe2 := ledger.BeginAction("", "doc", "main", outboundreceipt.AudienceExternalHuman, true, outboundreceipt.EligibilityEligible)
+		if !ledger.AllowPaidGeneration(enforceProbe2, now) {
+			t.Fatal("ModeShadow stole unbound HalfOpen slot from enforce probe2")
+		}
+	})
+
+	t.Run("production_shadow_nil_completer_and_airlock_reject", func(t *testing.T) {
+		sh := newStubHost(t)
+		host := &docBriefStubHost{stubHost: sh, docBriefMode: outboundcompose.ModeShadow}
+
+		// (d) Production ModeShadow with Completer == nil (no legacyHookFallback).
+		compNil := New(host)
+		req := NewDocBriefRequest("mac", "s1", visiblewrite.PurposeProposalReview, outboundcompose.DocOpNew, adaptProposalBody)
+		resNil := compNil.PrepareControlledDoc(context.Background(), req)
+		if resNil.Applied() || resNil.FinalDoc() != adaptProposalBody || resNil.DocBriefResult().BriefText() != "" ||
+			resNil.Outcome().Kind() != outboundcompose.OutcomeSkippedUnconfigured ||
+			resNil.Outcome().FallbackReason() != outboundcompose.FallbackModelUnconfigured {
+			t.Fatalf("ModeShadow nil completer mismatch: kind=%s fallback=%s",
+				resNil.Outcome().Kind(), resNil.Outcome().FallbackReason())
+		}
+		if recNil, ok := compNil.ActionLedger().Get(resNil.ActionID()); !ok || recNil.CoveredByPrimitive() ||
+			recNil.EligibilityOutcome() != outboundreceipt.EligibilitySkippedNoModel {
+			t.Fatalf("ModeShadow nil completer receipt mismatch: ok=%v covered=%v elig=%s",
+				ok, recNil.CoveredByPrimitive(), recNil.EligibilityOutcome())
+		}
+
+		// (e) Production ModeShadow when CoreCompose fails airlock (fabricated URL):
+		//     FinalDoc untouched, BriefText=="", BriefRunes==0, Degraded==true, and discarded
+		//     candidate's pre_send_warnings MUST NOT leak onto ControlledDocResult / HTTP response.
+		compReject := New(host, WithCompleter(&funcCompleter{
+			fn: func(_ context.Context, _ outboundcompose.CompletionRequest) (outboundcompose.CompletionResponse, error) {
+				return outboundcompose.NewCompletionResponse(`{"text":"See https://fabricated.example.com/nope","pre_send_warnings":["DISCARDED_SHADOW_WARNING_DO_NOT_LEAK"]}`, false, "bad-shadow", 40, 15), nil
+			},
+		}))
+		resRej := compReject.PrepareControlledDoc(context.Background(), req)
+		if resRej.Applied() || !resRej.Degraded() || resRej.FinalDoc() != adaptProposalBody ||
+			resRej.DocBriefResult().BriefText() != "" || resRej.Outcome().BriefRunes() != 0 ||
+			resRej.Outcome().Kind() != outboundcompose.OutcomeFallbackGuard ||
+			len(resRej.PreSendWarnings()) != 0 {
+			t.Fatalf("ModeShadow airlock reject mismatch: applied=%v degraded=%v brief=%q briefRunes=%d kind=%s warnings=%v",
+				resRej.Applied(), resRej.Degraded(), resRej.DocBriefResult().BriefText(), resRej.Outcome().BriefRunes(), resRej.Outcome().Kind(), resRej.PreSendWarnings())
+		}
+		if recRej, ok := compReject.ActionLedger().Get(resRej.ActionID()); !ok || !recRej.ModelCalled() ||
+			recRej.AirlockOutcome() != outboundreceipt.AirlockRejectedFabricatedURL ||
+			recRej.BreakerAccounted() || len(recRej.PreSendWarnings()) != 0 {
+			t.Fatalf("ModeShadow airlock reject receipt mismatch: ok=%v called=%v airlock=%s accounted=%v warnings=%v",
+				ok, recRej.ModelCalled(), recRej.AirlockOutcome(), recRej.BreakerAccounted(), recRej.PreSendWarnings())
+		}
+	})
+
+	t.Run("shadow_failures_never_trip_shared_breaker_or_brick_enforce", func(t *testing.T) {
+		now := time.Date(2026, 12, 23, 20, 0, 0, 0, time.UTC)
+		clock := func() time.Time { return now }
+		sh := newStubHost(t)
+		host := &docBriefStubHost{stubHost: sh, docBriefMode: outboundcompose.ModeShadow}
+		ledger := outboundreceipt.NewActionLedger(
+			outboundreceipt.WithLedgerClock(clock),
+			outboundreceipt.WithBreakerThreshold(5),
+			outboundreceipt.WithBreakerWindow(15*time.Minute),
+			outboundreceipt.WithBreakerCooldown(10*time.Minute),
+		)
+		var callNum atomic.Int32
+		comp := New(host, WithClock(clock), WithActionLedger(ledger), WithCompleter(&funcCompleter{
+			fn: func(ctx context.Context, _ outboundcompose.CompletionRequest) (outboundcompose.CompletionResponse, error) {
+				n := callNum.Add(1)
+				switch {
+				case n <= 3:
+					// 3 airlock rejections (fabricated URL).
+					return outboundcompose.NewCompletionResponse(`{"text":"See https://fabricated.example.com/nope","pre_send_warnings":["drop-me"]}`, false, "bad-shadow", 40, 15), nil
+				case n <= 6:
+					// 3 timeouts.
+					<-ctx.Done()
+					return outboundcompose.NewCompletionResponse("", false, "slow-shadow", 40, 0), ctx.Err()
+				default:
+					return outboundcompose.NewCompletionResponse(`{"text":"## Healthy Brief\n\nP99 latency is 10~20ms across canary shards."}`, false, "good-core", 50, 20), nil
+				}
+			},
+		}))
+		intent := outboundcompose.NewOutboundIntent(
+			outboundcompose.NewRecipientProfile(outboundcompose.AudienceDoc, true, 0, visiblewrite.RegisterExecutive, visiblewrite.PrivacyExternalShared, ""),
+			visiblewrite.PurposeReview,
+			outboundcompose.WithDisclosableFacts([]outboundcompose.DisclosableFact{
+				outboundcompose.NewDisclosableFact("P99 latency is 10~20ms across canary shards.", visiblewrite.EpistemicObserved, "metrics"),
+			}),
+		)
+
+		// Drive 6 consecutive ModeShadow failures (3 airlock rejects + 3 timeouts).
+		for i := range 6 {
+			now = now.Add(10 * time.Second)
+			opts := []DocBriefRequestOption{WithDocBriefIntent(intent)}
+			if i >= 3 {
+				opts = append(opts, WithDocBriefDeadline(10*time.Millisecond))
+			}
+			r := comp.PrepareControlledDoc(context.Background(), NewDocBriefRequest(
+				"mac", "s1", visiblewrite.PurposeReview, outboundcompose.DocOpNew, adaptProposalBody, opts...,
+			))
+			if !r.Degraded() || r.Applied() || r.FinalDoc() != adaptProposalBody || len(r.PreSendWarnings()) != 0 {
+				t.Fatalf("shadow failure %d mismatch: degraded=%v applied=%v warnings=%v", i+1, r.Degraded(), r.Applied(), r.PreSendWarnings())
+			}
+		}
+
+		// Shared breaker MUST stay BreakerClosed with PaidZeroRenderCount == 0 and PaidModelCalls == 6!
+		snap := ledger.CoverageSnapshot()
+		if ledger.BreakerState() != outboundreceipt.BreakerClosed || snap.PaidZeroRenderCount() != 0 || snap.PaidModelCalls() != 6 {
+			t.Fatalf("shadow failures tripped shared breaker or inflated zero-render: state=%s zeroRender=%d paid=%d",
+				ledger.BreakerState(), snap.PaidZeroRenderCount(), snap.PaidModelCalls())
+		}
+
+		// Subsequent ModeShadow call MUST still execute cleanly (not permanently bricked).
+		rShadowOK := comp.PrepareControlledDoc(context.Background(), NewDocBriefRequest(
+			"mac", "s1", visiblewrite.PurposeReview, outboundcompose.DocOpNew, adaptProposalBody,
+			WithDocBriefIntent(intent),
+		))
+		if rShadowOK.Degraded() || rShadowOK.Applied() || rShadowOK.FinalDoc() != adaptProposalBody ||
+			!strings.Contains(rShadowOK.DocBriefResult().BriefText(), "10–20ms") {
+			t.Fatalf("subsequent ModeShadow failed after 6 shadow errors: degraded=%v applied=%v brief=%q",
+				rShadowOK.Degraded(), rShadowOK.Applied(), rShadowOK.DocBriefResult().BriefText())
+		}
+
+		// Live ModeEnforce call on the same shared ledger MUST also proceed unaffected.
+		host.docBriefMode = outboundcompose.ModeEnforce
+		rEnfOK := comp.PrepareControlledDoc(context.Background(), NewDocBriefRequest(
+			"mac", "s1", visiblewrite.PurposeReview, outboundcompose.DocOpNew, "",
+			WithDocBriefIntent(intent),
+		))
+		if !rEnfOK.Applied() || !rEnfOK.Composed() || rEnfOK.Degraded() || !strings.Contains(rEnfOK.FinalDoc(), "10–20ms") {
+			t.Fatalf("live ModeEnforce was impacted by prior ModeShadow failures: applied=%v composed=%v degraded=%v final=%q",
+				rEnfOK.Applied(), rEnfOK.Composed(), rEnfOK.Degraded(), rEnfOK.FinalDoc())
+		}
+	})
+
+	t.Run("shadow_explicit_intent_conflict_and_phase2_readback", func(t *testing.T) {
+		sh := newStubHost(t)
+		host := &docBriefStubHost{stubHost: sh, docBriefMode: outboundcompose.ModeShadow}
+		var calls atomic.Int32
+		comp := New(host, WithCompleter(&funcCompleter{
+			fn: func(_ context.Context, _ outboundcompose.CompletionRequest) (outboundcompose.CompletionResponse, error) {
+				calls.Add(1)
+				return outboundcompose.NewCompletionResponse(
+					`{"text":"## Explicit Shadow\n\nRollout stays at 10~20ms. See https://docs.example.com/spec."}`,
+					false, "shadow-v1", 60, 24,
+				), nil
+			},
+		}))
+		var handler http.HandlerFunc
+		RegisterDocBriefRoute(func(_ string, fn http.HandlerFunc) { handler = fn }, func() *Component { return comp })
+
+		// (a) ModeShadow with explicit intent + empty raw_body calls CoreCompose, keeps FinalDoc=="",
+		//     Applied==false, and populates normalized BriefText() (~ -> –).
+		intent := outboundcompose.NewOutboundIntent(
+			outboundcompose.NewRecipientProfile(outboundcompose.AudienceDoc, true, 0, visiblewrite.RegisterExecutive, visiblewrite.PrivacyExternalShared, ""),
+			visiblewrite.PurposeReview,
+			outboundcompose.WithDisclosableFacts([]outboundcompose.DisclosableFact{
+				outboundcompose.NewDisclosableFact("Rollout stays at 10~20ms.", visiblewrite.EpistemicObserved, "metrics"),
+			}),
+			outboundcompose.WithIntentRefs([]outboundcompose.IntentRef{
+				outboundcompose.NewIntentRef("SPEC-1", "Spec", "https://docs.example.com/spec", ""),
+			}),
+		)
+		resIntent := comp.PrepareControlledDoc(context.Background(), NewDocBriefRequest(
+			"mac", "s1", visiblewrite.PurposeReview, outboundcompose.DocOpNew, "",
+			WithDocBriefIntent(intent),
+		))
+		if calls.Load() != 1 || resIntent.Applied() || resIntent.Degraded() || resIntent.FinalDoc() != "" ||
+			!strings.Contains(resIntent.DocBriefResult().BriefText(), "10–20ms") ||
+			strings.Contains(resIntent.DocBriefResult().BriefText(), "10~20ms") {
+			t.Fatalf("ModeShadow explicit intent mismatch: calls=%d applied=%v degraded=%v final=%q brief=%q",
+				calls.Load(), resIntent.Applied(), resIntent.Degraded(), resIntent.FinalDoc(), resIntent.DocBriefResult().BriefText())
+		}
+
+		// (b) ModeShadow + base_revision conflict fails closed with HTTP 409 Conflict and 0 LLM calls.
+		conflictRaw, _ := json.Marshal(assistantwire.OutboundDocBriefRequest{
+			RawBody:         "body",
+			BaseRevision:    "rev-1",
+			CurrentRevision: "rev-2",
+		})
+		recConf := httptest.NewRecorder()
+		handler(recConf, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/outbound/doc-brief", bytes.NewReader(conflictRaw)))
+		if recConf.Code != http.StatusConflict || !strings.Contains(recConf.Body.String(), assistantwire.CodeDocBriefRevisionConflict) || calls.Load() != 1 {
+			t.Fatalf("ModeShadow conflict mismatch: status=%d calls=%d body=%s", recConf.Code, calls.Load(), recConf.Body.String())
+		}
+
+		// (c) ModeShadow + Phase-2 pure readback (existing action_id + written_content, no new intent)
+		//     returns ReadbackVerdict with 0 extra LLM calls.
+		writtenMD := "## Explicit Shadow\n\nRollout stays at 10–20ms. See https://docs.example.com/spec."
+		rbRaw, _ := json.Marshal(assistantwire.OutboundDocBriefRequest{
+			RawBody:        writtenMD,
+			ActionID:       connectorwire.OutboundEventID(resIntent.ActionID()),
+			WrittenContent: writtenMD,
+			ReadbackFormat: assistantwire.DocReadbackFormatMarkdown,
+		})
+		recRB := httptest.NewRecorder()
+		handler(recRB, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/outbound/doc-brief", bytes.NewReader(rbRaw)))
+		if recRB.Code != http.StatusOK || calls.Load() != 1 {
+			t.Fatalf("ModeShadow Phase-2 readback: status=%d calls=%d body=%s", recRB.Code, calls.Load(), recRB.Body.String())
+		}
+		var respRB assistantwire.OutboundDocBriefResponse
+		if err := json.Unmarshal(recRB.Body.Bytes(), &respRB); err != nil {
+			t.Fatal(err)
+		}
+		if respRB.ReadbackVerdict == nil || respRB.ReadbackVerdict.Status != assistantwire.DocReadbackStatusPassed || !respRB.ReadbackVerdict.OK {
+			t.Fatalf("ModeShadow Phase-2 readback verdict = %+v, want passed/OK", respRB.ReadbackVerdict)
+		}
+	})
+}

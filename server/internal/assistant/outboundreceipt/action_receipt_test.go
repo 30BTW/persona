@@ -553,4 +553,68 @@ func TestActionLedgerHalfOpenProbeHardeningAndClaimCLIObserveAtomicSingleUse(t *
 			t.Fatalf("concurrent ClaimCLIObserve winners = %d, want 1", got)
 		}
 	})
+
+	t.Run("direct_breaker_state_nil_and_non_mutating", func(t *testing.T) {
+		var nilLedger *ActionLedger
+		if got := nilLedger.BreakerState(); got != BreakerClosed {
+			t.Fatalf("nil ActionLedger.BreakerState() = %s, want closed", got)
+		}
+		now := time.Date(2026, 12, 23, 17, 0, 0, 0, time.UTC)
+		ledger := NewActionLedger(
+			WithLedgerClock(func() time.Time { return now }),
+			WithBreakerThreshold(5),
+			WithBreakerWindow(15*time.Minute),
+			WithBreakerCooldown(10*time.Minute),
+		)
+		if got := ledger.BreakerState(); got != BreakerClosed {
+			t.Fatalf("initial BreakerState() = %s, want closed", got)
+		}
+		for range 5 {
+			id := ledger.BeginAction("", "doc", "main", AudienceExternalHuman, true, EligibilityEligible)
+			ledger.RecordModelCall(id, NewModelCallRecord(true, "m", 10, 5, 20, CallTimeout, "", AirlockDegradedPlain))
+			now = now.Add(5 * time.Second)
+		}
+		if got := ledger.BreakerState(); got != BreakerOpen {
+			t.Fatalf("tripped BreakerState() = %s, want open", got)
+		}
+		// Reading BreakerState past cooldown MUST NOT transition Open -> HalfOpen.
+		now = now.Add(11 * time.Minute)
+		if got := ledger.BreakerState(); got != BreakerOpen {
+			t.Fatalf("non-mutating BreakerState() after cooldown = %s, want open", got)
+		}
+	})
+
+	t.Run("record_shadow_model_call_stamps_metrics_without_tripping_breaker", func(t *testing.T) {
+		now := time.Date(2026, 12, 23, 17, 30, 0, 0, time.UTC)
+		ledger := NewActionLedger(
+			WithLedgerClock(func() time.Time { return now }),
+			WithBreakerThreshold(5),
+			WithBreakerWindow(15*time.Minute),
+			WithBreakerCooldown(10*time.Minute),
+		)
+		var lastID string
+		for i := range 6 {
+			id := ledger.BeginAction("", "doc", "main", AudienceExternalHuman, false, EligibilityEligible)
+			lastID = id
+			callOutcome := CallTimeout
+			airlockOutcome := AirlockDegradedPlain
+			if i%2 == 1 {
+				callOutcome = CallOK
+				airlockOutcome = AirlockRejectedFabricatedURL
+			}
+			ledger.RecordShadowModelCall(id, NewModelCallRecord(true, "shadow-m", 30, 12, 45, callOutcome, HashPayload("cand"), airlockOutcome))
+			now = now.Add(5 * time.Second)
+		}
+		rec, ok := ledger.Get(lastID)
+		if !ok || !rec.ModelCalled() || rec.ModelName() != "shadow-m" || rec.BreakerAccounted() ||
+			rec.AirlockOutcome() != AirlockRejectedFabricatedURL {
+			t.Fatalf("RecordShadowModelCall receipt mismatch: ok=%v called=%v model=%q accounted=%v airlock=%s",
+				ok, rec.ModelCalled(), rec.ModelName(), rec.BreakerAccounted(), rec.AirlockOutcome())
+		}
+		snap := ledger.CoverageSnapshot()
+		if snap.BreakerState() != BreakerClosed || snap.PaidModelCalls() != 6 || snap.PaidZeroRenderCount() != 0 {
+			t.Fatalf("RecordShadowModelCall corrupted breaker or zero-render count: state=%s paid=%d zeroRender=%d",
+				snap.BreakerState(), snap.PaidModelCalls(), snap.PaidZeroRenderCount())
+		}
+	})
 }

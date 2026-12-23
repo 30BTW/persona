@@ -830,7 +830,21 @@ func (l *ActionLedger) ReleaseProbe(actionID string, countFailure bool) {
 	}
 }
 
-// RecordModelCall stamps model call metrics, candidate hash, airlock outcome, and pre-send warnings.
+func stampModelCallLocked(rec *ActionReceipt, call ModelCallRecord, now time.Time) {
+	rec.modelCalled = call.modelCalled
+	rec.modelName = call.modelName
+	rec.inputTokens = call.inputTokens
+	rec.outputTokens = call.outputTokens
+	rec.latencyMS = call.latencyMS
+	rec.callOutcome = call.callOutcome
+	rec.candidateHash = call.candidateHash
+	rec.airlockOutcome = call.airlockOutcome
+	rec.preSendWarnings = slices.Clone(call.preSendWarnings)
+	rec.updatedAt = now
+}
+
+// RecordModelCall stamps model call metrics, candidate hash, airlock outcome, and pre-send warnings,
+// and accounts enforced call/airlock failures against the paid-gen-zero-render circuit breaker.
 func (l *ActionLedger) RecordModelCall(actionID string, call ModelCallRecord) {
 	if l == nil || strings.TrimSpace(actionID) == "" {
 		return
@@ -844,16 +858,7 @@ func (l *ActionLedger) RecordModelCall(actionID string, call ModelCallRecord) {
 	l.mu.Lock()
 	rec := l.ensureLocked(id, now)
 	if rec != nil {
-		rec.modelCalled = call.modelCalled
-		rec.modelName = call.modelName
-		rec.inputTokens = call.inputTokens
-		rec.outputTokens = call.outputTokens
-		rec.latencyMS = call.latencyMS
-		rec.callOutcome = call.callOutcome
-		rec.candidateHash = call.candidateHash
-		rec.airlockOutcome = call.airlockOutcome
-		rec.preSendWarnings = slices.Clone(call.preSendWarnings)
-		rec.updatedAt = now
+		stampModelCallLocked(rec, call, now)
 		if rec.modelCalled && !rec.breakerAccounted && (rec.callOutcome != CallOK || rec.airlockOutcome != AirlockPassed) {
 			logf, warnMsg, warnArgs = l.accountBreakerLocked(id, false, now)
 			rec.breakerAccounted = true
@@ -864,6 +869,23 @@ func (l *ActionLedger) RecordModelCall(actionID string, call ModelCallRecord) {
 	if logf != nil && warnMsg != "" {
 		logf(warnMsg, warnArgs...)
 	}
+}
+
+// RecordShadowModelCall stamps shadow model call telemetry onto the receipt without accounting
+// against the shared paid-gen-zero-render breaker or inflating PaidZeroRenderCount. Shadow
+// failures therefore never brick shadow-only deployments or knock out live enforced traffic.
+func (l *ActionLedger) RecordShadowModelCall(actionID string, call ModelCallRecord) {
+	if l == nil || strings.TrimSpace(actionID) == "" {
+		return
+	}
+	id := strings.TrimSpace(actionID)
+	now := l.nowTime()
+
+	l.mu.Lock()
+	if rec := l.ensureLocked(id, now); rec != nil {
+		stampModelCallLocked(rec, call, now)
+	}
+	l.mu.Unlock()
 }
 
 // RecordRenderedCard stamps the actual announced card hash ONLY from the card/suggestion publisher.
@@ -1066,6 +1088,16 @@ func (l *ActionLedger) Get(actionID string) (ActionReceipt, bool) {
 	cp := l.slots[idx]
 	cp.preSendWarnings = slices.Clone(cp.preSendWarnings)
 	return cp, true
+}
+
+// BreakerState returns the current paid-gen-zero-render breaker state without mutating probe slots.
+func (l *ActionLedger) BreakerState() BreakerState {
+	if l == nil {
+		return BreakerClosed
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.breakerState
 }
 
 func (l *ActionLedger) CoverageSnapshot() CoverageSnapshot {

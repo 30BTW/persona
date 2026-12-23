@@ -85,13 +85,14 @@ func (r DocBriefResult) Outcome() DocBriefOutcome { return r.outcome }
 // HookCodes returns a defensive copy of the provider annotation/guard codes.
 func (r DocBriefResult) HookCodes() []string { return slices.Clone(r.hookCodes) }
 
-// NewCoreDocBriefResult projects a CoreComposeResult and post-processed finalDoc onto the canonical
+// NewCoreDocBriefResult projects a CoreComposeResult, post-processed finalDoc, and optional
+// briefText (used by shadow parity telemetry as well as enforced composition) onto the canonical
 // DocBriefResult shape without exposing mutable exported fields.
 func NewCoreDocBriefResult(
 	now func() time.Time,
 	env visiblewrite.Envelope,
 	op DocOperation,
-	rawBody, finalDoc string,
+	rawBody, finalDoc, briefText string,
 	mode Mode,
 	coreRes CoreComposeResult,
 	applied bool,
@@ -104,13 +105,17 @@ func NewCoreDocBriefResult(
 	}
 	at := now()
 	docRunes := utf8.RuneCountInString(strings.TrimSpace(normalizeLF(rawBody)))
+	trimmedBrief := strings.TrimSpace(normalizeLF(briefText))
 	briefRunes := 0
-	if applied {
+	if trimmedBrief != "" {
+		briefRunes = utf8.RuneCountInString(trimmedBrief)
+	} else if applied {
 		briefRunes = utf8.RuneCountInString(strings.TrimSpace(normalizeLF(finalDoc)))
 	}
 	return DocBriefResult{
-		finalDoc: finalDoc,
-		inserted: applied,
+		finalDoc:  finalDoc,
+		briefText: briefText,
+		inserted:  applied,
 		outcome: DocBriefOutcome{
 			mode:             mode,
 			operation:        op,
