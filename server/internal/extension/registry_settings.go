@@ -702,7 +702,7 @@ func (r *Registry) setSecret(ctx context.Context, id, name, value, actor string,
 		return err
 	}
 	rowlessBuiltin := func(row Record) bool {
-		return row.MemoryOnlyBuiltin() || row.Source == SourceBuiltin && row.InstalledAt.IsZero()
+		return row.MemoryOnlyBuiltin() || row.Source == SourceBuiltin && (row.InstalledAt.IsZero() || row.freshBuiltinShell())
 	}
 	if rowlessBuiltin(p.Record) {
 		// Revalidate under the lock, then insert the row and the sealed secret together. prepareFirstInsert
@@ -722,7 +722,7 @@ func (r *Registry) setSecret(ctx context.Context, id, name, value, actor string,
 			row.NewInstallation = true
 		}
 		row.PutSecrets = map[string]string{name: sealed}
-		revision, err := r.write(ctx, row)
+		revision, err := r.put(ctx, row)
 		if err != nil {
 			var unknown *CommitUnknownError
 			if errors.As(err, &unknown) {

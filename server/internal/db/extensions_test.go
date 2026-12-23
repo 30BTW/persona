@@ -263,13 +263,7 @@ func TestExtensionFirstInsertAndSecretsCommitTogether(t *testing.T) {
 func TestExtensionNonstandardBuiltinFirstSecretInsertsInstallation(t *testing.T) {
 	d, ctx := open(t), t.Context()
 	const id = "voice-like-builtin-secret"
-	reg := extension.NewRegistry(t.TempDir(), d, planTestSealer{}, 0)
-	manifest := &extension.Manifest{ID: id, Version: "1.0.0",
-		Runtime: &extension.Runtime{Command: extension.Command{Path: "personad"}, Args: []string{id}},
-		Secrets: []extension.SecretSpec{{Name: "token", Title: "Token"}}}
-	if err := reg.AddBuiltinTranslated(manifest, "", true, nil); err != nil {
-		t.Fatal(err)
-	}
+	reg := newTranslatedSecretRegistry(t, d, id)
 	if err := reg.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -303,6 +297,69 @@ func TestExtensionNonstandardBuiltinFirstSecretInsertsInstallation(t *testing.T)
 	secrets, err = d.ExtensionSecrets(ctx, id)
 	if err != nil || secrets["token"] != "synthetic:second" {
 		t.Fatalf("second secret did not update the existing row: %+v, %v", secrets, err)
+	}
+}
+
+func newTranslatedSecretRegistry(t *testing.T, d *DB, id string) *extension.Registry {
+	t.Helper()
+	reg := extension.NewRegistry(t.TempDir(), d, planTestSealer{}, 0)
+	manifest := &extension.Manifest{ID: id, Version: "1.0.0",
+		Runtime: &extension.Runtime{Command: extension.Command{Path: "personad"}, Args: []string{id}},
+		Secrets: []extension.SecretSpec{{Name: "token", Title: "Token"}}}
+	if err := reg.AddBuiltinTranslated(manifest, "", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}
+
+func TestExtensionFreshBuiltinShellFirstSecretInsertsInstallation(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	const id = "fresh-shell-secret"
+	reg := newTranslatedSecretRegistry(t, d, id)
+	// A restored handoff shell keeps its installation generation but has no revision and no row.
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	if err := d.PutExtension(ctx, extension.Record{ID: id, Source: extension.SourceBuiltin, Version: "1.0.0",
+		Manifest: json.RawMessage(`{"id":"fresh-shell-secret"}`), Enabled: true, InstalledAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if p := reg.SnapshotExact(id); p == nil || p.Record.InstalledAt.IsZero() || !p.Record.UpdatedAt.IsZero() {
+		t.Fatalf("not a fresh built-in shell: %+v", p)
+	}
+	if _, err := d.pool.Exec(ctx, `DELETE FROM plugins WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetSecret(ctx, id, "token", "first", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	secrets, err := d.ExtensionSecrets(ctx, id)
+	if err != nil || secrets["token"] != "synthetic:first" {
+		t.Fatalf("shell first secret was not saved: %+v, %v", secrets, err)
+	}
+}
+
+func TestExtensionKeepOffFirstSecretKeepsPersistedSwitch(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	const id = "keepoff-secret"
+	reg := newTranslatedSecretRegistry(t, d, id)
+	reg.KeepOff(id, errors.New("temporary hub choice"))
+	if err := reg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if p := reg.SnapshotExact(id); p == nil || p.Record.Enabled {
+		t.Fatalf("KeepOff did not hold the built-in off: %+v", p)
+	}
+	if err := reg.SetSecret(ctx, id, "token", "first", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	var enabled bool
+	if err := d.pool.QueryRow(ctx, `SELECT enabled FROM plugins WHERE id=$1`, id).Scan(&enabled); err != nil {
+		t.Fatal(err)
+	}
+	if !enabled {
+		t.Fatal("first secret persisted the temporary KeepOff state instead of the built-in's own switch")
 	}
 }
 
