@@ -1522,9 +1522,12 @@ freezes and the rolling-upgrade gates — is recorded in
   (`server/scripts/assistant_extract/views.map` has the replay command). Its state (the pages' events, taps and
   refreshes, the card notifications and memo, the card actions waiting for their conversation, the inline views'
   books, the importance judge's workers) is the component's; the root reaches it through `s.viewsComp()`
-  (`views_wire.go`, with its `Host`; `Service.views` is the managed rulebooks' copies). The pages' routines, which are
-  the schedule's, are `assistant/pageroutine` (below). The root answers what the views ask of its settings, fleet, task
-  plans and conversation history in `views_wire.go`, so the views name none of the root's types. Two neighbours in the
+  (`bus.go` constructs it from `kernel/assembly/views.go`, whose Host adapter is the only one; `Service.views` is the
+  managed rulebooks' copies). The pages' routines, which are the schedule's, are `assistant/pageroutine` (below). The
+  root answers what the views ask of its settings, fleet, task plans and conversation history through typed function
+  ports in `kernel/assembly/views.go`, so the views name none of the root's types; the surviving root helpers live
+  beside their settings, fleet, plan and history work in `settings_tool.go`, `fleet_snapshot.go`, `plan_owner_step.go`
+  and `logical_calls.go`. Two neighbours in the
   `cards_views` test shard are not views and stay in the root too: the approval cards' routing (`card_*.go`, who answers
   an agent's permission card through custody, ask ladders, delegation and the to-dos' supervisors) and the information
   categories (`info_*.go`, the exit and privacy policy that 29 other root source files ask; the views ask it only for a
@@ -1537,7 +1540,7 @@ freezes and the rolling-upgrade gates — is recorded in
   under the `eval` tag, the feed snapshot's memo) are the component's own, on a `platformtest.FakeBase`. The view
   errors a conversation's next message tells (`server/internal/assistant/views/view_errors.go`) joined the component
   later (`server/scripts/assistant_extract/viewerrors.map`): the root's `Context` reads and acks them through two
-  forwarders in `views_wire.go`, and the test of their scrubbing is the component's too.
+  forwarders in `context.go`, and the test of their scrubbing is the component's too.
 - **The schedule component** is `assistant/schedule` (#23799): the scheduler, its tasks, routines, follow-ups and runs,
   the delayed waits that outlive a restart, a task's execution, delivery, grant and consent, quiet runs, streaks and
   failure notices, the `run_if` checks, the wake-ons and the linked to-do's assessment, 27 files moved with the same

@@ -1,3 +1,6 @@
+# C8 shell removal: the Host now lives in kernel/assembly/views.go, construction in bus.go, and the surviving root
+# helpers beside their owning settings, fleet, plan and history work. References below to the original views root
+# shell describe the historical replay.
 # The views component's mappings (internal/assistant/views, #23800): the conversation cards (views, view actions,
 # inline views), the pages (the page tool, their UI, events, taps, alerts, Overview cards, history and refresh) and
 # the timeline's highlights and importance judge. -set names every file that moves, the root's integration tests
@@ -9,8 +12,8 @@
 #     -state inlineFull,inlineReconcile,pages,timelineImportanceChat,timelineImportanceEvents,timelineImportanceWorkers,viewActions,viewEvents,viewMemo \
 #     -field zzviews -to internal/assistant/views \
 #     -map scripts/assistant_extract/platform.map,scripts/assistant_extract/views.map rewrite
-# Then the hand edits, which the move's commit lists: s.zzviews.X becomes s.viewsComp().X (views_wire.go makes the
-# component on first use), views_hooks.go becomes views/hooks.go, the Host methods for the ident lines below,
+# Then the hand edits, which the move's commit lists: s.zzviews.X becomes s.viewsComp().X (the original views root shell
+# made the component on first use), views_hooks.go becomes views/hooks.go, the Host methods for the ident lines below,
 # views/host.go, views/shared.go, and the tests' fixes.
 
 # The Service members the component reaches through its Host, under the names it gives them.

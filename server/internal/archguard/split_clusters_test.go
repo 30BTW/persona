@@ -325,7 +325,7 @@ var movedClusters = []struct {
 		"models_room", "models_routes", "models_run", "models_tier_", "models_via", "capacity.go", "compatibility.go",
 		"profile_trial", "purpose_circuit", "schedule_view_memo", "switch_level", "tier_pick"}, nil},
 	// The views component (#23800): the cards, the pages and the timeline's highlights and importance judge. The pages'
-	// routines went to assistant/pageroutine (the row below); views_wire.go stays in the root and matches none of these
+	// routines went to assistant/pageroutine (the row below); the views construction in bus.go matches none of these
 	// prefixes.
 	{"assistant", "assistant/views", []string{"pages_actions", "pages_alert", "pages_events", "pages_from_view",
 		"pages_history", "pages_overview", "pages_patch", "pages_tool", "pages_ui", "pages_watch_ui", "timeline_highlights",
@@ -582,8 +582,8 @@ var movedClusters = []struct {
 	{"assistant", "assistant/pageroutine", []string{"pages_routine"}, nil},
 	// The view errors a conversation's next message tells (#7891): the block built from the view errors its replies drew,
 	// peeked for the next message and acked once it is delivered, and the scrub the inline views run on a problem
-	// before they record it. They joined the views component as views/view_errors.go; views_wire.go keeps the two
-	// forwarders context.go calls and matches no prefix. The names are the set's own, which the component keeps
+	// before they record it. They joined the views component as views/view_errors.go; context.go keeps the two
+	// forwarders and matches no prefix. The names are the set's own, which the component keeps
 	// unexported under the same names, so the root may not declare them again.
 	{"assistant", "assistant/views", []string{"context_view_errors"}, []string{"viewErrorStore", "viewErrorReplies",
 		"viewErrorLines", "viewErrorRunes", "quotedValue", "plainName", "longToken", "scrubViewError", "viewErrorLine"}},

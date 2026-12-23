@@ -23,7 +23,7 @@
 # unused sessionReviewTimeout goes; doc comments on the exported names. The replay's rewrites of the root's callers are
 # undone, so card_nonowner_route.go, fleet_events.go, fleet_ix.go, fleet_ix_own.go, fleet_ix_test.go,
 # question_persistence.go, schedule_busy_manager_card_test.go, supervise_autoreview.go, supervise_signals.go, tools.go,
-# views_wire.go and service.go's calls stay as they are: sessionreview_wire.go keeps the forwarders
+# the original views root shell and service.go's calls stay as they are: sessionreview_wire.go keeps the forwarders
 # sessionReviewRecords, sessionReviewTick, sessionReviewTurnEnded, sessionReviewRoutes, sessionReviewPossible,
 # sessionReviewResolve and sessionReviewAction, the alias sessionReview, the constants sessionReviewTool and
 # sessionReviewRunning, and newSessionReviewUUID (aside.go's; it went when the side chats moved into

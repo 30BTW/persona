@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/extensions/briefing"
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
@@ -19,20 +20,19 @@ import (
 	"github.com/nwverse/persona/server/internal/larkhost"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func briefingCompiled() bool {
 	_, compiled := builtinext.LookupProgram(briefingadapt.ID)
 	return compiled
 }
-
 func needsBriefingModule(t testing.TB) {
 	t.Helper()
 	if !briefingCompiled() {
 		t.Skip("briefing is outside this build")
 	}
 }
-
 func testBriefing(context.Context) briefingadapt.Call {
 	return func(ctx context.Context, data json.RawMessage, result any) error {
 		request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/prepare", strings.NewReader(string(data)))
@@ -41,19 +41,16 @@ func testBriefing(context.Context) briefingadapt.Call {
 		return json.Unmarshal(response.Body.Bytes(), result)
 	}
 }
-
 func TestBuildWithoutBriefingLoadsNone(t *testing.T) {
 	if briefingCompiled() {
 		t.Skip("briefing is compiled in")
 	}
 	assertBriefingAbsent(t, newTestService(t, newFakeHub().withMachine()))
 }
-
 func (s *Service) runFacts(ctx context.Context, task schedule.Task, at time.Time) string {
 	s.prepareRoutineFacts(ctx, &task, at, nil)
 	return task.FactsText
 }
-
 func ownSettingKeys(s *Service) []string {
 	var keys []string
 	for _, o := range s.ownSettings(context.Background()) {
@@ -61,7 +58,6 @@ func ownSettingKeys(s *Service) []string {
 	}
 	return keys
 }
-
 func TestBriefingModuleIsLoadedByDefault(t *testing.T) {
 	needsBriefingModule(t)
 	s := newTestService(t, newFakeHub().withMachine())
@@ -73,10 +69,7 @@ func TestBriefingModuleIsLoadedByDefault(t *testing.T) {
 	}
 }
 
-// The modules row (read when the manager starts) switches a module off: it is not loaded, its setting is hidden from persona_settings
-// but stays stored (a change to another setting keeps it), and the routines degrade: a routine with facts on opens with
-// none and keeps no briefing run, a daily report has the north star's lines alone, and the acceptance reminders wait for
-// no briefing.
+// A switched-off module is unloaded while its settings persist and routines use the no-briefing behavior.
 func TestSwitchedOffBriefingModuleIsAbsent(t *testing.T) {
 	needsBriefingModule(t) // switching off needs it compiled in; TestBuildWithoutBriefingLoadsNone covers the rest
 	ctx := context.Background()
@@ -106,7 +99,6 @@ func TestSwitchedOffBriefingModuleIsAbsent(t *testing.T) {
 	}
 }
 
-// A binary without the module (persona_without_briefing, persona_core_only) behaves the same.
 func TestCoreWithoutModulesHasNoBriefing(t *testing.T) {
 	f := newFakeHub().withMachine()
 	st := &memStore{}
@@ -116,7 +108,6 @@ func TestCoreWithoutModulesHasNoBriefing(t *testing.T) {
 	}
 	assertBriefingAbsent(t, s)
 }
-
 func assertBriefingAbsent(t *testing.T, s *Service) {
 	t.Helper()
 	ctx := context.Background()
@@ -177,9 +168,6 @@ func assertBriefingAbsent(t *testing.T, s *Service) {
 		t.Errorf("a push for a briefing without the module: %q", push)
 	}
 }
-
-// End to end: the morning routine with facts on runs with the module absent as a routine with facts off does: its answer
-// goes out, with no briefing rows and no brief item.
 func TestMorningRoutineRunsWithoutTheBriefingModule(t *testing.T) {
 	off := briefRunEnvWith(t, true, nil, "briefing")
 	off.mirror()
@@ -221,5 +209,17 @@ func TestHistoricalBriefingReadableWithoutModule(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK || len(out.Items) != 1 ||
 		out.Items[0].ID != "old" || out.Items[0].Kind != "brief" || string(out.Items[0].Body) != string(body) {
 		t.Fatalf("historical feed = %d %s (%v)", w.Code, w.Body.String(), err)
+	}
+}
+func TestWebPublishHostSessionDelegatesToBase(t *testing.T) {
+	base := platformtest.NewBase(t)
+	base.SetSessions("machine-2", proto.Session{SessionID: "session-1", MachineID: "machine-2"})
+	ctx := withRequestDevices(t.Context(), Device{ID: "machine-1"}, Device{ID: "machine-2"})
+	h := webPublishHost{Base: base, s: &Service{}}
+	for _, machine := range []string{"machine-2", ""} {
+		sess, ok := h.Session(ctx, machine, "session-1")
+		if !ok || sess.MachineID != "machine-2" || sess.SessionID != "session-1" {
+			t.Fatalf("Session(%q) = %+v, %v; want machine-2/session-1", machine, sess, ok)
+		}
 	}
 }

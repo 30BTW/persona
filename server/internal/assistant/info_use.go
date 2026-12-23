@@ -222,6 +222,11 @@ func (s *Service) exitPolicy(ctx context.Context, text, sid, space string) Track
 	return policyOf(s.exitUse(ctx, text, sid, space))
 }
 
+// exitRedacts: text leaving conversation sid of space is redacted on the way out (exitPolicy's Redact).
+func (s *Service) exitRedacts(ctx context.Context, text, sid, space string) bool {
+	return s.exitPolicy(ctx, text, sid, space).Redact
+}
+
 // conversationPolicy is the policy of conversation sid as a whole (conversationUse). The extension side and the
 // main chat's reads still hide by track; they switch to this in the next step (#13246).
 func (s *Service) conversationPolicy(ctx context.Context, sid string) TrackPolicy {

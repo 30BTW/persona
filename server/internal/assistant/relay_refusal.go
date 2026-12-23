@@ -2,7 +2,10 @@ package assistant
 
 import (
 	"context"
+	"errors"
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"slices"
 	"strings"
 	"time"
@@ -10,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/undeliveredbg"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -47,6 +51,39 @@ func sendNotTaken(err error) bool {
 }
 
 var relayErrCode = supervisequeue.ErrorCode
+
+// viewActionRetryable reports whether a failed view-action send was refused before anything was typed and should stay
+// pending for retry, together with the localized waiting reason shown on the card.
+func viewActionRetryable(lang i18n.Lang, err error) (bool, string) {
+	if err == nil {
+		return false, ""
+	}
+	if errors.Is(err, apierr.ErrOffline) || errors.Is(err, ErrNoDevice) {
+		return true, i18n.T(lang, "assistant-view_actions.waiting_machine")
+	}
+	code, coded := relayErrCode(err)
+	if !coded {
+		return false, ""
+	}
+	switch code {
+	case assistantwire.CodeConversationBusy, "adapter_busy":
+		if undeliveredbg.ErrReason(err) == logicalSwitchingReason {
+			return true, i18n.T(lang, "assistant-undelivered.switch_pending")
+		}
+		if blocker, tasks, count := undeliveredbg.ErrBackgroundTasks(err); blocker == proto.UndeliveredBlockerBackgroundTasks {
+			return true, undeliveredbg.BackgroundTasksReason(lang, tasks, count, time.Now().UTC())
+		}
+		return true, i18n.T(lang, "assistant-undelivered.busy")
+	case assistantwire.CodeConversationCompacting:
+		return true, i18n.T(lang, "assistant-undelivered.compacting")
+	case assistantwire.CodeUndeliveredAhead:
+		return true, i18n.T(lang, "assistant-undelivered.behind")
+	case CodeMachineOffline, assistantwire.CodeNoDevice, devicewire.CodeNodeReconnecting, "node_restarting", "runtime_away", "handover":
+		return true, i18n.T(lang, "assistant-view_actions.waiting_machine")
+	default:
+		return false, ""
+	}
+}
 
 // roleChangeBusy is the node's specific refusal to replace a still-working process after its task-follow-up role
 // changed. Other busy codes (compaction, an adapter, a hand-over) keep their ordinary retry behavior.

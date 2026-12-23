@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/ai"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
@@ -113,6 +114,36 @@ type settingChangePreview struct {
 	note     string
 	redacted bool
 	details  json.RawMessage
+}
+
+// mainChat is the main conversation and the computer it is routed to, as the settings name them.
+func (s *Service) mainChat(ctx context.Context) (machine, session string) {
+	cfg := s.settings(ctx)
+	return cfg.mainRouteMachine(), cfg.Main
+}
+
+// zoneName is the user's time zone by the settings' name ("" while it is not known).
+func (s *Service) zoneName(ctx context.Context) string { return s.settings(ctx).Timezone }
+
+// dashboardsSetting: the owner turned Dashboards on (Settings › Assistant, `dashboards`; off until then).
+func (s *Service) dashboardsSetting(ctx context.Context) bool {
+	on := s.settings(ctx).Dashboards
+	return on != nil && *on
+}
+
+func (s *Service) timelineHighlightsEnabled(ctx context.Context) bool {
+	v, _ := s.settingsLastGood(ctx)
+	return v.on(featurechannel.FeatureTimelineHighlights())
+}
+
+// timelineImportancePurposeModel is the model the timeline's importance judge runs on (its purpose's).
+func (s *Service) timelineImportancePurposeModel() *ai.Client {
+	return s.models().PurposeModel(models.PurposeTimelineImportance)
+}
+
+// timelineImportanceFingerprint is the timeline importance purpose's model fingerprint (judgments are cached by it).
+func (s *Service) timelineImportanceFingerprint(ctx context.Context) (string, error) {
+	return s.models().ModelFingerprint(ctx, models.PurposeTimelineImportance)
 }
 
 func settingProposalDigest(key, action, before, after string) string {

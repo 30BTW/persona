@@ -22,6 +22,11 @@ import (
 // ownerWords is the queue of the owner's words (ownerwords) with this service as its host; it holds no state.
 func (s *Service) ownerWords() ownerwords.Words { return ownerwords.New(s) }
 
+// ownerWordsProgress is the owner's-words progress card's port (ownerwords/progress), whose form a view action may be.
+func (s *Service) ownerWordsProgress() modapi.OwnerWordsProgressPort {
+	return s.moduleRuntime.Current().Kernel().OwnerWordsProgress()
+}
+
 // noteOwnerAgentInput records an owner message that AgentInput says to keep, and queues its words and known session
 // metadata in a counted background write outside health-space sessions.
 func (s *Service) noteOwnerAgentInput(ref SessionRef, text, inputSource, clientMsgID string, at time.Time) {

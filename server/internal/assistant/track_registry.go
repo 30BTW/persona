@@ -355,6 +355,11 @@ func (s *Service) trackPolicy(ctx context.Context, space string) TrackPolicy {
 	return e.policy()
 }
 
+// denyMainRead: space's track keeps its conversations' pages from the main conversation (TrackPolicy.DenyMainRead).
+func (s *Service) denyMainRead(ctx context.Context, space string) bool {
+	return s.trackPolicy(ctx, space).DenyMainRead
+}
+
 func (e trackEntry) policy() TrackPolicy {
 	return policyOf(infoUse{Categories: e.DefaultCategories, Known: true, SourceTrack: e.Slug, Rules: sceneuse.TrackRules(e.DefaultCategories, e.Config.Usage)})
 }

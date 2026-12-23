@@ -301,7 +301,7 @@ type Service struct {
 	// modelsComponent is the models component (agents_start.go: models() reads it, and makes it for a Service a test
 	// builds as a literal).
 	modelsComponent atomic.Pointer[models.Component]
-	// viewsComponent is the views component (views_wire.go: viewsComp() reads it, and makes it for a Service a test
+	// viewsComponent is the views component (bus.go: viewsComp() reads it, and makes it for a Service a test
 	// builds as a literal).
 	viewsComponent atomic.Pointer[views.Component]
 	// todoCategoriesComponent is Smart Categories, optional to-do organization metadata (todocategories_wire.go:

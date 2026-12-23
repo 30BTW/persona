@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -592,19 +593,49 @@ func (briefPromptPort) Translate(lang, key string, args map[string]any) string {
 	return i18n.T(i18n.Lang(lang), key, i18n.Args(args))
 }
 
-type webPublishHost struct{ viewsHost }
+type webPublishHost struct {
+	platform.Base
+	platform.Routes
+	platform.SessionLookup
+	s *Service
+}
+
+func (h webPublishHost) AssistantID() string { return h.s.id }
+
+func (h webPublishHost) CanonicalMachine(machine string) string { return h.s.canonical(machine) }
+
+func (h webPublishHost) OutwardReader(ctx context.Context, machine, session string) bool {
+	return h.s.outwardReader(ctx, machine, session)
+}
+
+func (h webPublishHost) PageRoutineOf(ctx context.Context, machine, session string) (string, string, bool, error) {
+	return h.s.pageRoutine().Of(ctx, machine, session)
+}
+
+func (h webPublishHost) IsBackground(ctx context.Context, id string) bool {
+	return h.s.isBackground(ctx, id)
+}
+
+func (h webPublishHost) SupervisionHoldKey(ctx context.Context, self string) string {
+	return h.s.supervisionHoldKey(ctx, self)
+}
+
+func (h webPublishHost) ConfirmOutboundOrErr(ctx context.Context, machine, self, targetMachine, targetSession, tool, text, summary string, args json.RawMessage, nothing string) error {
+	return h.s.confirmOutboundOrErr(ctx, machine, self, targetMachine, targetSession, tool, text, summary, args, nothing)
+}
 
 func (h webPublishHost) ExecutionMachine(ctx context.Context, machine, session string, assistant bool) string {
 	return h.s.fileTransferCallerMachine(ctx, machine, session, assistant)
 }
 
 func (h webPublishHost) Session(ctx context.Context, machine, id string) (proto.Session, bool) {
+	// Name the embedded base explicitly: h.Session is this global-machine wrapper.
 	if machine != "" {
-		return h.viewsHost.Session(ctx, machine, id)
+		return h.Base.Session(ctx, machine, id)
 	}
 	for _, dev := range h.s.devices(ctx) {
 		if id != "" {
-			if sess, ok := h.viewsHost.Session(ctx, dev.ID, id); ok {
+			if sess, ok := h.Base.Session(ctx, dev.ID, id); ok {
 				return sess, true
 			}
 		}
@@ -614,7 +645,7 @@ func (h webPublishHost) Session(ctx context.Context, machine, id string) (proto.
 
 func (h webPublishHost) GuestOf(ctx context.Context, machine, session string) ([]string, bool, error) {
 	if machine != "" || session == "" {
-		return h.viewsHost.GuestOf(ctx, machine, session)
+		return h.s.guestOf(ctx, machine, session)
 	}
 	// An empty machine names a session globally; the resident book keys guests by session id alone.
 	return h.s.meetingSession().GuestTools(ctx, session)
@@ -725,7 +756,7 @@ func (h webPublishHost) AgentParentSession(ctx context.Context, machine, session
 
 func (h webPublishHost) RoutineConversation(ctx context.Context, machine, session string) (bool, error) {
 	if machine != "" || session == "" {
-		return h.viewsHost.RoutineConversation(ctx, machine, session)
+		return h.s.pageRoutine().RoutineConversation(ctx, machine, session)
 	}
 	tasks, runs, _, err := h.s.schedule().PeekSchedule(ctx)
 	if err != nil {

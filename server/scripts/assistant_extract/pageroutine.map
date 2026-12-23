@@ -8,7 +8,7 @@
 #     -field zzpageroutine -to internal/assistant/pageroutine \
 #     -map scripts/assistant_extract/platform.map,scripts/assistant_extract/pageroutine.map rewrite
 # Then the hand edits, which the move's commit lists:
-# - s.zzpageroutine.X becomes s.pageRoutine().X (views_wire.go, schedule_wire.go, pages_routine_test.go). The
+# - s.zzpageroutine.X becomes s.pageRoutine().X (the original views root shell, schedule_wire.go, pages_routine_test.go). The
 #   component holds no state, so the root makes it at each use and the Service gains no field; service.go is untouched.
 # - The generated wire file becomes the original root shell: the accessor pageRoutine, the adapter
 #   pageRoutineHost over platform.Base, and one-line forwarders under the set's old lower-case names

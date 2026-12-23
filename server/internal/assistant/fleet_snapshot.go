@@ -2,7 +2,9 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
+	"sort"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
@@ -167,6 +169,74 @@ func (s *Service) quietSession(mid, sid string) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.quiet[[2]string{mid, sid}]
+}
+
+func (s *Service) pendingInteractionsForSession(machine, session string) []proto.Interaction {
+	s.fleet.mu.Lock()
+	raw := make([]proto.Interaction, 0, len(s.fleet.interactions))
+	for _, p := range s.fleet.interactions {
+		if p == nil || p.claimed || p.graceEnded || p.expired || p.route != nil {
+			continue
+		}
+		ix := p.displayInteraction()
+		if ix.MachineID != machine || ix.SessionID != session {
+			continue
+		}
+		raw = append(raw, ix)
+	}
+	s.fleet.mu.Unlock()
+
+	reviewCards, _ := s.sessionReviewInteractions(context.Background())
+	reviewCurrent := make(map[string]bool, len(reviewCards))
+	for _, ix := range reviewCards {
+		reviewCurrent[ix.ID] = true
+	}
+
+	seen := make(map[string]bool, len(raw)+len(reviewCards))
+	var out []proto.Interaction
+	add := func(ix proto.Interaction) {
+		if seen[ix.ID] {
+			return
+		}
+		seen[ix.ID] = true
+		if ix.MachineID != machine || ix.SessionID != session {
+			return
+		}
+		if ix.FoldedUnder != "" || ix.FoldedSide != "" || ix.MirrorOf != "" {
+			return
+		}
+		if ix.Delegating || isInternalAskUser(ix) || s.interactionEndedFor(ix) {
+			return
+		}
+		if enriched := s.withTask(ix); enriched.FoldedUnder != "" || enriched.FoldedSide != "" {
+			return
+		}
+		switch ix.Kind {
+		case proto.IxQuestion, proto.IxPlan, proto.IxPermission, proto.IxScreen, proto.IxElicitation:
+			out = append(out, ix)
+		}
+	}
+	for _, ix := range raw {
+		if ix.ToolName == sessionReviewTool && !reviewCurrent[ix.ID] {
+			continue
+		}
+		add(ix)
+	}
+	for _, ix := range reviewCards {
+		add(ix)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out
+}
+
+func isInternalAskUser(ix proto.Interaction) bool {
+	if ix.ToolName != "ask_user" || len(ix.ToolInput) == 0 {
+		return false
+	}
+	var rights struct {
+		DecisionScope string `json:"decision_scope"`
+	}
+	return json.Unmarshal(ix.ToolInput, &rights) == nil && rights.DecisionScope == "internal"
 }
 
 // withTask names, on an interaction sent to clients, the task its agent works for (the watch and the cards show it), and the session its agent is folded under, whose chat shows the card, and why (a tab's worker, a side session), and the side session it belongs to when it folds through one, whose chat the card is in (fleet_fold.go).

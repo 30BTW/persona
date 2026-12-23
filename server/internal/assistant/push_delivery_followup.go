@@ -25,6 +25,11 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
+// pushPageAlert pushes a watch page's alert, tagged as the card ledger's page_alert (views/pages_alert.go).
+func (s *Service) pushPageAlert(ctx context.Context, n Notification) {
+	s.push(withCard(ctx, cardPageAlert), n)
+}
+
 const (
 	// pushDeliveryFailedTool marks the manager's follow-up note sent to wake a conversation after a notify_user
 	// push finishes with zero accepted devices. Refused in turn, it leaves delivery without emitting another push.

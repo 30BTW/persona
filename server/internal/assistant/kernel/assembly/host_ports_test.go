@@ -90,6 +90,36 @@ func TestModelsHostOptionalPorts(t *testing.T) {
 	}
 }
 
+// The page tool and the dashboard pause/resume action reach these through optional assertions rather than the
+// required views.Host interface. Drive the real assembly adapter through both so a future port deletion cannot
+// silently disable them.
+func TestViewsHostOptionalPorts(t *testing.T) {
+	ctx := t.Context()
+	var scopeMachine, scopeSession string
+	var accessChanged bool
+	h := viewsHost{viewsPorts: viewsPorts{
+		StartingPageScope: func(_ context.Context, machine, session string) (outward, routine, starting bool) {
+			scopeMachine, scopeSession = machine, session
+			return true, true, true
+		},
+		PageRoutineAccessChanged: func(context.Context) { accessChanged = true },
+	}}
+
+	scope := any(h).(interface {
+		StartingPageScope(context.Context, string, string) (bool, bool, bool)
+	})
+	outward, routine, starting := scope.StartingPageScope(ctx, "machine-1", "session-1")
+	if !outward || !routine || !starting || scopeMachine != "machine-1" || scopeSession != "session-1" {
+		t.Fatalf("StartingPageScope did not delegate: %v/%v/%v, %q/%q", outward, routine, starting, scopeMachine, scopeSession)
+	}
+	any(h).(interface {
+		PageRoutineAccessChanged(context.Context)
+	}).PageRoutineAccessChanged(ctx)
+	if !accessChanged {
+		t.Fatal("PageRoutineAccessChanged did not delegate")
+	}
+}
+
 // AfterHistorySync is an optional assertion in both durable-history sync paths. The assembly Host must keep it.
 func TestDurableHistoryHostAfterHistorySyncPort(t *testing.T) {
 	ctx := t.Context()

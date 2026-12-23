@@ -28,7 +28,7 @@ import (
 
 // Host is what the views take from the rest of the assistant: the platform's base, and what they ask of the other
 // parts, each the root Service's member or helper it names (docs/server/architecture.md "The assistant root
-// package"). The root's views_wire.go implements it.
+// package"). The assembly package's viewsHost implements it from typed root function ports.
 type Host interface {
 	platform.Base
 	platform.Routes

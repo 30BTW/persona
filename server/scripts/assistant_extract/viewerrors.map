@@ -1,3 +1,5 @@
+# C8 shell removal: the two forwarders now live in context.go and the Host adapter in kernel/assembly/views.go.
+# References below to the original views root shell describe the historical replay.
 # The view errors a conversation's next message tells (#7891): context_view_errors.go, the <persona-view-errors>
 # block built from the view errors the conversation's replies drew (views/views_inline.go records them), peeked for
 # its next message and acked once that message is delivered, joins the views component (internal/assistant/views,
@@ -13,14 +15,16 @@
 # production code moves by hand (below), and no test-only name is exported. The component exists, so its host.go is
 # left as it is. The set has no Service field of its own, so the codemod adds none and writes a zzviewerrors_wire.go
 # adapter, which the hand edits drop. Then the hand edits, which the move's commit lists:
-# - The generated zzviewerrors_wire.go goes (views_wire.go's viewsHost already answers the Base the set uses), and
-#   context.go, which the rewrite points at s.zzviewerrors, keeps its two calls (open PRs hold it): views_wire.go keeps
-#   the root's viewErrors and ackViewErrors as forwarders to s.viewsComp().ViewErrors and AckViewErrors. Only the
-#   comment in context.go that named context_view_errors.go changes, to name views/view_errors.go.
+# - The generated zzviewerrors_wire.go goes (the original views root shell's viewsHost already answers the Base the set
+#   uses), and context.go, which the rewrite points at s.zzviewerrors, keeps its two calls (open PRs hold it): the
+#   original shell kept the root's viewErrors and ackViewErrors as forwarders to s.viewsComp().ViewErrors and
+#   AckViewErrors. Only the comment in context.go that named context_view_errors.go changes, to name
+#   views/view_errors.go.
 # - views/context_view_errors.go is renamed views/view_errors.go; its header names views_inline.go in its own package
 #   and the root's Context that asks for the block. The package doc (views/host.go) lists the view errors.
 # - scrubViewError stays unexported (the export line below): views_inline.go calls it instead of
-#   c.host.ScrubViewError, so the Host method (views/host.go), the root's viewsHost.ScrubViewError (views_wire.go)
+#   c.host.ScrubViewError, so the Host method (views/host.go), the root's viewsHost.ScrubViewError (the original views
+#   root shell)
 #   and the test host's ScrubViewError with its verbatim copy of scrubViewError, quotedValue, plainName and
 #   longToken (views/host_l5_test.go) go.
 # - The test that needs no root production code, TestViewErrorLineDropsTheViewsText (context_test.go), moves into
@@ -29,7 +33,7 @@
 #   TestGoldenViewErrors renders a root golden file. TestContextViewErrorsAreBounded reads the three bounds through
 #   views/hooks.go's ViewErrorRepliesPerMessage, ViewErrorLinesPerMessage and ViewErrorRunesPerLine.
 #
-# What stays in the root, and why: the two forwarders in views_wire.go, for context.go's two callers.
+# What stays in the root, and why: the two forwarders in context.go, for context.go's two callers.
 
 # The names the root reads the set by. scrubViewError keeps its name: its one root use, the Host's adapter, goes.
 export viewErrors ViewErrors
