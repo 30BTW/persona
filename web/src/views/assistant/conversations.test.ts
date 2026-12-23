@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "../../lib/types";
-import { arrange, conversationTitle, filterConversations, groupByDay, hasTopicsNeedsAction, inUseTags, mergeConversations, normalizeTags, splitTitle, withTag, withTopicsNeedsAction, TAG_MAX_LENGTH, TAGS_MAX, type Conversation } from "./conversations";
+import { arrange, filterConversations, inUseTags, mergeConversations, normalizeTags, splitTitle, withTag, TAG_MAX_LENGTH, TAGS_MAX } from "../../lib/conversation-list";
+import { conversationTitle, groupByDay, hasTopicsNeedsAction, withTopicsNeedsAction, type Conversation } from "./conversations";
 
 const now = new Date(2026, 10, 2, 10, 0);
 const at = (d: number, h = 9) => new Date(2026, 10, d, h).toISOString();

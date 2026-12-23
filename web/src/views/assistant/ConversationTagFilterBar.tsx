@@ -6,7 +6,7 @@ import { Button, cx, IconButton } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Chip } from "../inbox/InboxParts";
 import { inputClass } from "./parts";
-import { normalizeTags, TAG_MAX_LENGTH } from "./conversations";
+import { normalizeTags, TAG_MAX_LENGTH } from "../../lib/conversation-list";
 import { TAG_FILTERS_MAX } from "../../lib/conversation-tag-filters";
 
 export function ConversationTagFilterBar({ entries, active, customized, editing, onSelect, onChange, onDone }: {
