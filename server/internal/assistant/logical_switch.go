@@ -1816,7 +1816,7 @@ func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalhistory.Lo
 		payload["previous_execution"] = map[string]string{"launcher": h.FromLauncher, "model": h.FromModel}
 	}
 	input, _ := json.Marshal(payload)
-	call, err := models.CheckModelCall(assistantwire.ModelCompleteParams{System: prompts.RenderSegmentSummary(answerLanguage(s.hello(ctx).Locale)), Messages: []assistantwire.ModelMessage{{Role: "user", Content: string(input)}}, MaxTokens: 2048})
+	call, err := handoffSummaryCall(s.hello(ctx).Locale, string(input))
 	if err != nil {
 		return h, err
 	}
@@ -1832,6 +1832,15 @@ func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalhistory.Lo
 		s.logf("assistant: conversation handoff for %s/%s continues without a new summary: %s", c.MachineID, short(c.SessionID), fallback)
 	}
 	return boundLogicalHandoff(h), nil
+}
+
+func handoffSummaryCall(locale, input string) (models.CheckedCall, error) {
+	// Keep the default output budget for providers that cannot turn thinking off.
+	call, err := models.CheckModelCall(assistantwire.ModelCompleteParams{
+		System:   prompts.RenderSegmentSummary(answerLanguage(locale)),
+		Messages: []assistantwire.ModelMessage{{Role: "user", Content: input}},
+	})
+	return call.WithoutThinking(), err
 }
 
 func boundLogicalHandoff(h mainHandoff, keepSourcePartial ...bool) mainHandoff {
