@@ -124,6 +124,7 @@ internal class SpatialConnectionCoordinator(
     private val worktreesCoordinator: SpatialWorktreesCoordinator? = null,
     private val swarmBoardCoordinator: SpatialSwarmBoardCoordinator,
     private val machineMetricsCoordinator: SpatialMachineMetricsCoordinator,
+    private val machineManagementCoordinator: SpatialMachineManagementCoordinator? = null,
     private val serverSettingsCoordinator: SpatialServerSettingsCoordinator,
     private val messageSendCoordinator: SpatialMessageSendCoordinator,
     private val sessionStreamCoordinator: SpatialSessionStreamCoordinator,
@@ -281,6 +282,7 @@ internal class SpatialConnectionCoordinator(
         val terminalsToResubscribe: List<SessionKey>,
         val confirmedRemovalKeys: List<SessionKey> = emptyList(),
         val promotedTerminalKeys: List<SessionKey> = emptyList(),
+        val applied: Boolean = true,
     )
 
     fun reconnectHub() {
@@ -411,6 +413,9 @@ internal class SpatialConnectionCoordinator(
         val launched = synchronized(runtime.hubStorageLock) {
             if (expectedHubGen != null && runtime.lifecycleGen != expectedHubGen) return@synchronized false
             val hubGen = runtime.lifecycleGen
+            val isRevokedLive = (state.value.workspaceMode as? WorkspaceMode.Live)?.connectionState == ConnectionState.Revoked ||
+                runtime.activeLiveConnection?.state?.value == ConnectionState.Revoked
+            if (isRevokedLive) return@synchronized false
             val childScope = runtime.hubCoroutineScope ?: defaultScope
             val overrideRefresh = liveSnapshotRefreshOverrideForTest
             val connection = runtime.activeLiveConnection
@@ -1130,6 +1135,7 @@ internal class SpatialConnectionCoordinator(
                             personalTodoSectionsLoadedManagers = setOf(""),
                         ),
                         machineTelemetry = SpatialMachineTelemetryState(hubGeneration = demoGen),
+                        machineManagement = SpatialMachineManagementState(hubGeneration = demoGen),
                         knowledge = SpatialKnowledgeWriteModel.demoEntries(KnowledgeKind.Projects).let { demoProjects ->
                             SpatialKnowledgeState(
                                 selectedKind = KnowledgeKind.Projects,
@@ -1210,6 +1216,7 @@ internal class SpatialConnectionCoordinator(
                     workspaceMode = WorkspaceMode.Unpaired,
                     swarmBoard = SpatialSwarmBoardState(hubGeneration = runtime.lifecycleGen),
                     machineTelemetry = SpatialMachineTelemetryState(hubGeneration = runtime.lifecycleGen),
+                    machineManagement = SpatialMachineManagementState(hubGeneration = runtime.lifecycleGen),
                     serverSettings = SpatialServerSettingsState(hubGeneration = runtime.lifecycleGen),
                     assistantThreads = SpatialAssistantThreadsState(hubGeneration = runtime.lifecycleGen),
                     assistantMemory = SpatialAssistantMemoryState(hubGeneration = runtime.lifecycleGen),
@@ -1469,6 +1476,7 @@ internal class SpatialConnectionCoordinator(
                     workspaceMode = WorkspaceMode.Unpaired,
                     swarmBoard = SpatialSwarmBoardState(hubGeneration = runtime.lifecycleGen),
                     machineTelemetry = SpatialMachineTelemetryState(hubGeneration = runtime.lifecycleGen),
+                    machineManagement = SpatialMachineManagementState(hubGeneration = runtime.lifecycleGen),
                     serverSettings = SpatialServerSettingsState(hubGeneration = runtime.lifecycleGen),
                     assistantThreads = SpatialAssistantThreadsState(hubGeneration = runtime.lifecycleGen),
                     assistantMemory = SpatialAssistantMemoryState(hubGeneration = runtime.lifecycleGen),
@@ -1557,6 +1565,9 @@ internal class SpatialConnectionCoordinator(
                         // on actual socket reconnect so missed operation events cannot let stale consent delete a
                         // replaced installation, while keeping ordinary ManagersEvent roster notifications distinct!
                         extensionMarketsCoordinator?.onSocketReconnectedLocked(hubGen)
+                        // Wave 45 P1-1: Invalidate live destructive computer removal consent on socket reconnect
+                        // until fresh roster authority is observed on the replacement socket generation.
+                        machineManagementCoordinator?.onSocketReconnectedLocked(hubGen, conn, readySockGen)
                         // R53-P2-14: Reset bounded deferred clear-guard retry budget across WebSocket reconnect!
                         resetDeferredClearGuardRetryOnReconnectLocked(hubGen)
                     }
@@ -1571,6 +1582,7 @@ internal class SpatialConnectionCoordinator(
                     if (runtime.isCurrentLiveConnection(hubGen, conn) && conn.currentHello.value?.generation == readySockGen) {
                         extensionsCoordinator?.markSocketReadyLocked(hubGen, conn, readySockGen)
                         extensionMarketsCoordinator?.markSocketReadyLocked(hubGen, conn, readySockGen)
+                        machineManagementCoordinator?.markSocketReadyLocked(hubGen, conn, readySockGen)
                     }
                 }
                 refreshLiveSnapshot(
@@ -1659,6 +1671,7 @@ internal class SpatialConnectionCoordinator(
                 remoteScreenFocusEpoch = runtime.remoteScreenFocusEpoch,
                 swarmBoard = SpatialSwarmBoardState(hubGeneration = hubGen),
                 machineTelemetry = SpatialMachineTelemetryState(hubGeneration = hubGen),
+                machineManagement = SpatialMachineManagementState(hubGeneration = hubGen),
                 serverSettings = SpatialServerSettingsState(hubGeneration = hubGen),
             )
         }
@@ -1678,12 +1691,17 @@ internal class SpatialConnectionCoordinator(
                     if (runtime.lifecycleGen != hubGen || runtime.activeLiveConnection !== connection) return@collect
                     val revoked = connState == ConnectionState.Revoked
                     if (revoked) {
-                        serverSettingsCoordinator.clearLocked()
+                        invalidateOnLiveRevocationLocked()
                     }
                     // R31-P1-1: Advance listing-specific authority generation on connection loss so any in-flight
                     // pre-disconnect listing cannot restore extensionsAuthoritative=true when it later finishes!
                     if (connState != ConnectionState.Online) {
                         parityCoordinator.invalidateExtensionsAuthorityLocked()
+                    }
+                    val machineMgmtConnTransition = if (!revoked) {
+                        machineManagementCoordinator?.prepareConnectionStateTransitionLocked(hubGen, connection, connState)
+                    } else {
+                        null
                     }
                     val refreshedWeb = runtime.resolveHubWebAccessLocked()
                     state.update { current ->
@@ -1718,6 +1736,14 @@ internal class SpatialConnectionCoordinator(
                                 current.hubParity
                             },
                             serverSettings = if (revoked) SpatialServerSettingsState(hubGeneration = hubGen) else current.serverSettings,
+                            machineManagement = if (revoked) {
+                                SpatialMachineManagementState(hubGeneration = hubGen)
+                            } else {
+                                machineManagementCoordinator?.applyConnectionStateTransition(
+                                    current.machineManagement,
+                                    machineMgmtConnTransition,
+                                ) ?: current.machineManagement
+                            },
                         )
                     }
                 }
@@ -1730,6 +1756,7 @@ internal class SpatialConnectionCoordinator(
                 synchronized(runtime.hubStorageLock) {
                     if (runtime.lifecycleGen != hubGen || runtime.activeLiveConnection !== connection) return@collect
                     state.update { it.copy(hubFeatures = features) }
+                    machineManagementCoordinator?.onHubFeaturesUpdatedLocked(hubGen, features)
                 }
                 starredMessagesCoordinator.onHubFeaturesChanged()
                 agentLifecycleCoordinator.onHubFeaturesChanged(features, hubGen)
@@ -1754,6 +1781,7 @@ internal class SpatialConnectionCoordinator(
                     if (runtime.isCurrentLiveConnection(hubGen, connection)) {
                         extensionsCoordinator?.onSocketHelloChangedLocked(hubGen, connection, hello?.generation)
                         extensionMarketsCoordinator?.onSocketHelloChangedLocked(hubGen, connection, hello?.generation)
+                        machineManagementCoordinator?.onSocketHelloChangedLocked(hubGen, connection, hello?.generation)
                     }
                 }
                 // Reset terminal grants ONLY when the underlying socket actually drops (`hello == null`),
@@ -1805,13 +1833,63 @@ internal class SpatialConnectionCoordinator(
         )
     }
 
+    internal fun currentSnapshotSeqForTest(): Long = synchronized(runtime.hubStorageLock) { snapshotSeq }
+
+    /**
+     * Invalidates in-flight snapshot authority, cancels pending snapshot refreshes, and clears
+     * server-settings & machine-management caches/jobs when a live connection transitions to
+     * `ConnectionState.Revoked`. Caller MUST hold [runtime.hubStorageLock].
+     */
+    internal fun invalidateOnLiveRevocationLocked() {
+        snapshotSeq += 1L
+        snapshotRefreshJob?.cancel()
+        snapshotRefreshJob = null
+        parityCoordinator.invalidateOnLiveRevocationLocked()
+        machineMetricsCoordinator.invalidateOnLiveRevocationLocked()
+        serverSettingsCoordinator.clearLocked()
+        machineManagementCoordinator?.clearLocked()
+    }
+
+    /**
+     * Canonical production acceptance gate for an HTTP snapshot's machines list under [runtime.hubStorageLock]:
+     * rejects older snapshot machines whenever a newer live `MachinesEvent`, accepted snapshot, or local mutation
+     * has already advanced `machinesEventSeq` or `machinesRosterAuthoritySeq`.
+     */
+    internal fun acceptSnapshotMachinesLocked(
+        machines: List<Machine>?,
+        startMachinesEventSeq: Long?,
+        startRosterAuthoritySeq: Long?,
+    ): List<Machine>? {
+        val eventsMatch = startMachinesEventSeq == null || runtime.machinesEventSeq == startMachinesEventSeq
+        val rosterMatch = startRosterAuthoritySeq == null || runtime.machinesRosterAuthoritySeq == startRosterAuthoritySeq
+        return if (eventsMatch && rosterMatch) machines else null
+    }
+
     /** Caller MUST hold `runtime.hubStorageLock`. */
     fun reconcileLiveSnapshotLocked(
         machines: List<Machine>?,
         sessions: List<Session>?,
         interactions: List<Interaction>?,
         mainAssistantId: String? = null,
+        expectedSnapshotSeq: Long? = null,
+        sourceSocketGen: Long? = null,
+        snapshotStartRosterSeq: Long? = null,
     ): SnapshotReconcileResult {
+        val isRevokedLive = (state.value.workspaceMode as? WorkspaceMode.Live)?.connectionState == ConnectionState.Revoked ||
+            runtime.activeLiveConnection?.state?.value == ConnectionState.Revoked
+        if (isRevokedLive || (expectedSnapshotSeq != null && snapshotSeq != expectedSnapshotSeq)) {
+            return SnapshotReconcileResult(
+                newlySelectedAssistant = null,
+                departedSubscriptions = null,
+                reviewerChanged = false,
+                nextReviewerKey = null,
+                sessionsToSubscribe = emptyList(),
+                terminalsToResubscribe = emptyList(),
+                confirmedRemovalKeys = emptyList(),
+                promotedTerminalKeys = emptyList(),
+                applied = false,
+            )
+        }
         var newlySelectedAssistant: SessionKey? = null
         var departedReviewerKey: SessionKey? = null
         var nextReviewerKey: SessionKey? = null
@@ -1831,11 +1909,43 @@ internal class SpatialConnectionCoordinator(
         val effectiveMainId = mainAssistantId?.takeIf(String::isNotBlank) ?: state.value.mainAssistantSessionId
         val initialAssistant = mergedSessions?.firstOrNull { it.assistant && it.sessionId == effectiveMainId }
             ?: mergedSessions?.firstOrNull { it.assistant }
+        val managementReconcileDelta = if (machines != null) {
+            runtime.machinesRosterAuthoritySeq += 1L
+            machineManagementCoordinator?.prepareMachinesReconcileLocked(
+                expectedHubGen = runtime.lifecycleGen,
+                curState = state.value,
+                machines = machines,
+                sourceSocketGen = sourceSocketGen,
+                isFromEventStream = false,
+                snapshotStartRosterSeq = snapshotStartRosterSeq,
+            )
+        } else {
+            null
+        }
+        val telemetryReconcileDelta = if (machines != null) {
+            machineMetricsCoordinator.prepareMachinesReconcileLocked(
+                expectedHubGen = runtime.lifecycleGen,
+                current = state.value,
+                machines = machines,
+            )
+        } else {
+            null
+        }
         state.update { current ->
             val selected = current.selectedAssistantSessionKey ?: initialAssistant?.key
             newlySelectedAssistant = selected.takeIf { current.selectedAssistantSessionKey == null }
             val withMachines = if (machines != null) {
-                runtime.reconcileMachinesForRemoteScreenLocked(current, machines)
+                val remoteReconciled = runtime.reconcileMachinesForRemoteScreenLocked(current, machines)
+                val mgmtReconciled = if (managementReconcileDelta != null && machineManagementCoordinator != null) {
+                    machineManagementCoordinator.applyMachinesReconcileDelta(remoteReconciled, managementReconcileDelta)
+                } else {
+                    remoteReconciled
+                }
+                if (telemetryReconcileDelta != null) {
+                    machineMetricsCoordinator.applyMachinesReconcileDelta(mgmtReconciled, telemetryReconcileDelta)
+                } else {
+                    mgmtReconciled
+                }
             } else {
                 current
             }
@@ -1890,14 +2000,19 @@ internal class SpatialConnectionCoordinator(
     ): Boolean {
         val fetchSnapshotSeq: Long
         val startMachinesSeq: Long
+        val startRosterAuthoritySeq: Long
         val startInteractionsSeq: Long
         synchronized(runtime.hubStorageLock) {
-            if (runtime.lifecycleGen != hubGen || runtime.activeLiveConnection !== connection) return false
+            val isRevokedLive = connection.state.value == ConnectionState.Revoked ||
+                (state.value.workspaceMode as? WorkspaceMode.Live)?.connectionState == ConnectionState.Revoked
+            if (runtime.lifecycleGen != hubGen || runtime.activeLiveConnection !== connection || isRevokedLive) return false
             snapshotSeq += 1L
             fetchSnapshotSeq = snapshotSeq
             startMachinesSeq = runtime.machinesEventSeq
+            startRosterAuthoritySeq = runtime.machinesRosterAuthoritySeq
             startInteractionsSeq = runtime.interactionsEventSeq
         }
+        val startMachinesSocketGen = connection.currentHello.value?.generation
         // Parallel snapshot hydration cuts reconnect latency up to 4x vs sequential fetches.
         // R30-P2-8: Capture full-session fetch order & baselines INSIDE the sessions child immediately before dispatch!
         val (machines, sessionsFetch, interactions, assistantInfo) = coroutineScope {
@@ -1945,8 +2060,10 @@ internal class SpatialConnectionCoordinator(
         var sessionsReconciled = false
         var scheduleBeforeImageRecheck = false
         val reconciled = synchronized(runtime.hubStorageLock) {
-            if (runtime.lifecycleGen != hubGen || runtime.activeLiveConnection !== connection) return false
-            // Drop stale overlapping snapshot fetch when a newer snapshot was already started.
+            val isRevokedLive = connection.state.value == ConnectionState.Revoked ||
+                (state.value.workspaceMode as? WorkspaceMode.Live)?.connectionState == ConnectionState.Revoked
+            if (runtime.lifecycleGen != hubGen || runtime.activeLiveConnection !== connection || isRevokedLive) return false
+            // Drop stale overlapping or revoked snapshot fetch when authority has advanced.
             if (snapshotSeq != fetchSnapshotSeq) return false
             if (dictationSettings != null) {
                 state.update { it.copy(dictationSettings = dictationSettings) }
@@ -2002,15 +2119,23 @@ internal class SpatialConnectionCoordinator(
                 replayed
             }
             sessionsReconciled = authoritativeSessions != null
-            // Skip older HTTP machines list if a newer live MachinesEvent already arrived while the fetch was in flight.
-            val authoritativeMachines = if (runtime.machinesEventSeq == startMachinesSeq) machines else null
+            // Skip older HTTP machines list if a newer live MachinesEvent, snapshot, or local mutation already committed while the fetch was in flight.
+            val authoritativeMachines = acceptSnapshotMachinesLocked(
+                machines = machines,
+                startMachinesEventSeq = startMachinesSeq,
+                startRosterAuthoritySeq = startRosterAuthoritySeq,
+            )
             val previousSessionKeys = state.value.sessions.mapTo(HashSet(state.value.sessions.size)) { it.key }
             val result = reconcileLiveSnapshotLocked(
                 machines = authoritativeMachines,
                 sessions = authoritativeSessions,
                 interactions = authoritativeInteractions,
                 mainAssistantId = mainAssistantId,
+                expectedSnapshotSeq = fetchSnapshotSeq,
+                sourceSocketGen = startMachinesSocketGen,
+                snapshotStartRosterSeq = startRosterAuthoritySeq,
             )
+            if (!result.applied) return false
             // R31-P2-13 / R37-P2-15: Record per-session full-snapshot coverage ONLY for sessions actually converged in
             // authoritativeSessions OR confirmed removed (excluding stale before-image rows protected locally)!
             if (authoritativeSessions != null) {
@@ -2220,6 +2345,7 @@ internal class SpatialConnectionCoordinator(
         worktreesCoordinator?.clearLocked()
         swarmBoardCoordinator.clearLocked()
         machineMetricsCoordinator.clearLocked()
+        machineManagementCoordinator?.clearLocked()
         serverSettingsCoordinator.clearLocked()
         state.update {
             it.copy(
@@ -2256,6 +2382,7 @@ internal class SpatialConnectionCoordinator(
                 worktrees = SpatialWorktreesState(),
                 swarmBoard = SpatialSwarmBoardState(hubGeneration = runtime.lifecycleGen),
                 machineTelemetry = SpatialMachineTelemetryState(hubGeneration = runtime.lifecycleGen),
+                machineManagement = SpatialMachineManagementState(hubGeneration = runtime.lifecycleGen),
                 activeDeskPreset = null,
                 customDeskPresets = emptyList(),
                 activeCustomDeskPresetId = null,

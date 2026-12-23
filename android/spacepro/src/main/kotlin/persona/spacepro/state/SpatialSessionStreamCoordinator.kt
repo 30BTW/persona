@@ -53,6 +53,8 @@ internal class SpatialSessionStreamCoordinator(
     private val onApplyTerminalEvent: (TerminalEvent, Long?) -> Unit,
     private val onApplyTerminalControlEvent: (TerminalControlEvent, Long?) -> Unit = { _, _ -> },
     private val onEventStreamHello: (Hello, Long?) -> Unit = { _, _ -> },
+    private val onEventStreamHelloDeliveredLocked: (Hello, Long, OkHttpHubConnection?) -> Unit = { _, _, _ -> },
+    private val onIsEventStreamHelloCurrentForSocketLocked: (Long, OkHttpHubConnection) -> Boolean = { _, _ -> true },
     private val onEventStreamPong: (String?, Long?) -> Unit = { _, _ -> },
     private val onRecordTerminalUnsubscribeBarrier: (SessionKey, Long?) -> Unit = { _, _ -> },
     private val onClearTerminalControlLocked: (SessionKey) -> Unit = {},
@@ -76,6 +78,11 @@ internal class SpatialSessionStreamCoordinator(
     private val onHubUpdateEvent: (update: persona.core.contracts.api.HubUpdateStatus, redacted: Boolean, hubGen: Long) -> Unit = { _, _, _ -> },
     private val onManagersEvent: (hubGen: Long) -> Unit = {},
     private val onExtensionOperationEvent: (event: persona.core.contracts.ExtensionOperationEvent, hubGen: Long) -> Unit = { _, _ -> },
+    private val onPrepareMachinesManagementReconcileLocked: (
+        hubGen: Long,
+        current: SpatialUiState,
+        machines: List<persona.core.contracts.Machine>,
+    ) -> ((SpatialUiState) -> SpatialUiState) = { _, _, _ -> { st -> st } },
     private val onReconcileSessionsLocked: (incoming: List<Session>, complete: Boolean, machineId: String?) -> List<SessionKey> = { _, _, _ -> emptyList() },
     private val onReconcileModelsAfterSessionsMergedLocked: (incoming: List<Session>, removedKeys: List<SessionKey>) -> Unit = { _, _ -> },
     private val onVisibilityChanged: () -> Unit = {},
@@ -136,6 +143,8 @@ internal class SpatialSessionStreamCoordinator(
         onApplyTerminalEvent = onApplyTerminalEvent,
         onApplyTerminalControlEvent = onApplyTerminalControlEvent,
         onEventStreamHello = onEventStreamHello,
+        onEventStreamHelloDeliveredLocked = onEventStreamHelloDeliveredLocked,
+        onIsEventStreamHelloCurrentForSocketLocked = onIsEventStreamHelloCurrentForSocketLocked,
         onEventStreamPong = onEventStreamPong,
         onEnsureTerminalPreview = onEnsureTerminalPreview,
         onRefreshLiveSnapshot = onRefreshLiveSnapshot,
@@ -146,6 +155,7 @@ internal class SpatialSessionStreamCoordinator(
         onHubUpdateEvent = onHubUpdateEvent,
         onManagersEvent = onManagersEvent,
         onExtensionOperationEvent = onExtensionOperationEvent,
+        onPrepareMachinesManagementReconcileLocked = onPrepareMachinesManagementReconcileLocked,
         onReconcileSessionsLocked = onReconcileSessionsLocked,
         onReconcileModelsAfterSessionsMergedLocked = onReconcileModelsAfterSessionsMergedLocked,
         onVisibilityChanged = onVisibilityChanged,
@@ -2172,8 +2182,15 @@ internal class SpatialSessionStreamCoordinator(
         hubScope = hubScope,
     )
 
-    fun applyServerEventForTest(event: ServerEvent, expectedHubGen: Long? = null) =
-        eventDispatcher.applyServerEventForTest(event = event, expectedHubGen = expectedHubGen)
+    fun applyServerEventForTest(
+        event: ServerEvent,
+        expectedHubGen: Long? = null,
+        liveConnectionOverride: OkHttpHubConnection? = null,
+    ) = eventDispatcher.applyServerEventForTest(
+        event = event,
+        expectedHubGen = expectedHubGen,
+        liveConnectionOverride = liveConnectionOverride,
+    )
 
     /**
      * Reconciles echoed `clientMsgId`s from authoritative transcript items (backlog or live items) so a

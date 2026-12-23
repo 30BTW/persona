@@ -1371,6 +1371,7 @@ data class SpatialUiState(
     val agentModes: SpatialAgentModesState = SpatialAgentModesState(),
     val swarmBoard: SpatialSwarmBoardState = SpatialSwarmBoardState(),
     val machineTelemetry: SpatialMachineTelemetryState = SpatialMachineTelemetryState(),
+    val machineManagement: SpatialMachineManagementState = SpatialMachineManagementState(),
     val serverSettings: SpatialServerSettingsState = SpatialServerSettingsState(),
     val assistantThreads: SpatialAssistantThreadsState = SpatialAssistantThreadsState(),
     val assistantMemory: SpatialAssistantMemoryState = SpatialAssistantMemoryState(),

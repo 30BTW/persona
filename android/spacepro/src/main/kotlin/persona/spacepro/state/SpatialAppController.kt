@@ -158,6 +158,25 @@ class SpatialAppController(
         },
         onInvalidateMetricsHistoryLocked = { machineMetricsCoordinator.clearLocked() },
         onNextTelemetryOrderSeqLocked = { machineMetricsCoordinator.nextTelemetryOrderSeqLocked() },
+        onBeginDashboardTelemetryLocked = { dashboardOrderSeq ->
+            machineMetricsCoordinator.onBeginDashboardTelemetryLocked(dashboardOrderSeq)
+        },
+        onFinishDashboardTelemetryLocked = { dashboardOrderSeq ->
+            machineMetricsCoordinator.onFinishDashboardTelemetryLocked(dashboardOrderSeq)
+        },
+        onHasTrackedDashboardTelemetryLocked = { dashboardOrderSeq ->
+            machineMetricsCoordinator.hasTrackedDashboardTelemetryLocked(dashboardOrderSeq)
+        },
+        onIsDashboardMachineOwnerContinuousLocked = { machineId, dashboardOrderSeq, requireTracked ->
+            machineMetricsCoordinator.isDashboardMachineOwnerContinuousLocked(
+                machineId = machineId,
+                dashboardOrderSeq = dashboardOrderSeq,
+                requireTracked = requireTracked,
+            )
+        },
+        onRecordTelemetryOwnersLocked = { machineIds ->
+            machineMetricsCoordinator.recordTelemetryOwnersLocked(machineIds)
+        },
         onCanApplyGlobalMetricsUnsupportedLocked = { dashboardOrderSeq ->
             machineMetricsCoordinator.canApplyGlobalMetricsUnsupportedLocked(dashboardOrderSeq)
         },
@@ -624,6 +643,49 @@ class SpatialAppController(
         activeHubUrlLocked = { runtime.activeHubUrl },
     )
 
+    private val machineManagementCoordinator: SpatialMachineManagementCoordinator = SpatialMachineManagementCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        currentMachinesRosterAuthoritySeqLocked = { runtime.machinesRosterAuthoritySeq },
+        advanceMachinesRosterAuthoritySeqLocked = { runtime.machinesRosterAuthoritySeq += 1L },
+        onReconcileMachinesLocked = runtime::reconcileMachinesForRemoteScreenLocked,
+        onMachinesChanged = { hubGen ->
+            val canRefresh = synchronized(runtime.hubStorageLock) {
+                runtime.lifecycleGen == hubGen &&
+                    (_state.value.workspaceMode as? WorkspaceMode.Live)?.connectionState != ConnectionState.Revoked &&
+                    runtime.activeLiveConnection?.state?.value != ConnectionState.Revoked
+            }
+            if (canRefresh) {
+                val testOverride = snapshotRefreshOverrideForTest
+                if (testOverride != null) {
+                    testOverride(hubGen, null)
+                } else {
+                    connectionCoordinator.requestLiveSnapshotRefresh(hubGen, null)
+                }
+            }
+        },
+        demoStringsProvider = {
+            val ctx = runtime.appContext?.let { SpatialLocale.wrapContext(it, _state.value.selectedLanguageTag) }
+            if (ctx == null) {
+                SpatialMachineDemoStrings()
+            } else {
+                SpatialMachineDemoStrings(
+                    outdatedHint = ctx.getString(persona.spacepro.R.string.spacepro_machine_mgmt_demo_outdated_hint),
+                    usageToday = ctx.getString(persona.spacepro.R.string.spacepro_machine_mgmt_demo_usage_today),
+                    windowFiveHour = ctx.getString(persona.spacepro.R.string.spacepro_machine_mgmt_demo_window_5h),
+                    windowMonthlyBudget = ctx.getString(persona.spacepro.R.string.spacepro_machine_mgmt_demo_window_monthly),
+                    windowWeeklyQuota = ctx.getString(persona.spacepro.R.string.spacepro_machine_mgmt_demo_window_weekly),
+                    poolHealthyDetail = ctx.getString(persona.spacepro.R.string.spacepro_machine_mgmt_demo_pool_healthy),
+                )
+            }
+        },
+    )
+
     private val starredMessagesCoordinator = SpatialStarredMessagesCoordinator(
         hubStorageLock = runtime.hubStorageLock,
         state = _state,
@@ -961,6 +1023,13 @@ class SpatialAppController(
         onApplyTerminalEvent = { event, expectedHubGen -> terminalCoordinator.applyTerminalEvent(event, expectedHubGen) },
         onApplyTerminalControlEvent = { event, expectedHubGen -> terminalCoordinator.applyTerminalControlEvent(event, expectedHubGen) },
         onEventStreamHello = { hello, expectedHubGen -> terminalCoordinator.onEventStreamHello(hello, expectedHubGen) },
+        onEventStreamHelloDeliveredLocked = { hello, hubGen, liveConn ->
+            val helloGen = liveConn?.currentHello?.value?.takeIf { it.hello === hello }?.generation
+            machineManagementCoordinator.onEventStreamHelloDeliveredLocked(hubGen, liveConn, helloGen)
+        },
+        onIsEventStreamHelloCurrentForSocketLocked = { hubGen, liveConn ->
+            machineManagementCoordinator.isEventStreamHelloCurrentForSocketLocked(hubGen, liveConn)
+        },
         onEventStreamPong = { pongId, expectedHubGen -> terminalCoordinator.onEventStreamPong(pongId, expectedHubGen) },
         onRecordTerminalUnsubscribeBarrier = { key, expectedHubGen -> terminalCoordinator.recordUnsubscribeBarrier(key, expectedHubGen) },
         onClearTerminalControlLocked = { key -> terminalCoordinator.clearTerminalControlLocked(key) },
@@ -1039,6 +1108,21 @@ class SpatialAppController(
             if (shouldRefreshGovernance) {
                 assistantGovernanceCoordinator.refreshForExtensionOperation(expectedHubGen = hubGen)
             }
+        },
+        onPrepareMachinesManagementReconcileLocked = { hubGen, current, machines ->
+            val mgmtDelta = machineManagementCoordinator.prepareMachinesReconcileLocked(
+                expectedHubGen = hubGen,
+                curState = current,
+                machines = machines,
+                sourceSocketGen = null,
+                isFromEventStream = true,
+            )
+            val telemetryDelta = machineMetricsCoordinator.prepareMachinesReconcileLocked(hubGen, current, machines)
+            val apply: (SpatialUiState) -> SpatialUiState = { st ->
+                val withMgmt = machineManagementCoordinator.applyMachinesReconcileDelta(st, mgmtDelta)
+                machineMetricsCoordinator.applyMachinesReconcileDelta(withMgmt, telemetryDelta)
+            }
+            apply
         },
         onReconcileSessionsLocked = { incoming, complete, machineId ->
             agentModesCoordinator.reconcileSessionsLocked(incoming, complete, machineId)
@@ -1176,6 +1260,7 @@ class SpatialAppController(
         worktreesCoordinator = worktreesCoordinator,
         swarmBoardCoordinator = swarmBoardCoordinator,
         machineMetricsCoordinator = machineMetricsCoordinator,
+        machineManagementCoordinator = machineManagementCoordinator,
         serverSettingsCoordinator = serverSettingsCoordinator,
         messageSendCoordinator = messageSendCoordinator,
         sessionStreamCoordinator = sessionStreamCoordinator,
@@ -1720,9 +1805,49 @@ class SpatialAppController(
         expectedHubGen: Long? = null,
     ) = sessionGitWriteCoordinator.mergePullRequest(sessionKey, number, method, auto, autoOff, expectedHubGen)
 
-    fun refreshHubParity(automatic: Boolean = false) {
-        parityCoordinator.refreshHubParity(coalesceIfActive = automatic)
-        machineMetricsCoordinator.refreshNonHourHistories(coalesceIfActive = automatic)
+    fun refreshHubParity(
+        automatic: Boolean = false,
+        expectedHubGen: Long? = null,
+    ) {
+        parityCoordinator.refreshHubParity(coalesceIfActive = automatic, expectedHubGen = expectedHubGen)
+        machineMetricsCoordinator.refreshNonHourHistories(expectedHubGen = expectedHubGen, coalesceIfActive = automatic)
+    }
+
+    /**
+     * Explicit refresh for the Machines workbench toolbar: refreshes parity/telemetry, retries
+     * expanded gateway quotas, and triggers a generation- and revocation-fenced live snapshot
+     * refresh so any pending machine removal or roster drift recovers cleanly.
+     */
+    fun refreshMachinesWorkbench(expectedHubGen: Long? = null) {
+        val (capturedGen, liveRefreshGen) = synchronized(runtime.hubStorageLock) {
+            val curGen = runtime.lifecycleGen
+            if (expectedHubGen != null && curGen != expectedHubGen) {
+                null to null
+            } else {
+                when (val mode = _state.value.workspaceMode) {
+                    WorkspaceMode.Demo -> curGen to null
+                    WorkspaceMode.Unpaired -> null to null
+                    is WorkspaceMode.Live -> {
+                        val revoked = mode.connectionState == ConnectionState.Revoked ||
+                            runtime.activeLiveConnection?.state?.value == ConnectionState.Revoked
+                        if (revoked) null to null else curGen to curGen
+                    }
+                }
+            }
+        }
+        if (capturedGen == null) return
+        refreshHubParity(automatic = false, expectedHubGen = capturedGen)
+        if (_state.value.machineManagement.gatewayQuotas.expanded) {
+            machineManagementCoordinator.refreshGatewayQuotas(forceRefresh = true, expectedHubGen = capturedGen)
+        }
+        if (liveRefreshGen != null) {
+            val testOverride = snapshotRefreshOverrideForTest
+            if (testOverride != null) {
+                testOverride(liveRefreshGen, null)
+            } else {
+                connectionCoordinator.requestLiveSnapshotRefresh(liveRefreshGen, null)
+            }
+        }
     }
     fun setInboxItemDone(itemId: String, done: Boolean) = parityCoordinator.setInboxItemDone(itemId, done)
     fun loadInboxThread(itemId: String, feedId: String? = null) = parityCoordinator.loadInboxThread(itemId, feedId)
@@ -3509,6 +3634,110 @@ class SpatialAppController(
     fun reconcileDeleteWorktree(target: SpatialWorktreeTarget, expectedHubGen: Long? = null) =
         worktreesCoordinator.reconcileDeleteWorktree(target, expectedHubGen)
 
+    // ---- Native Machine Management (Wave 45) ----
+
+    internal var machineManagementWireOverrideForTest: SpatialMachineManagementWire?
+        get() = machineManagementCoordinator.wireOverride
+        set(value) { machineManagementCoordinator.wireOverride = value }
+
+    internal suspend fun awaitMachineManagementJobsForTest() =
+        machineManagementCoordinator.awaitActiveJobsForTest()
+
+    fun loadMachineRuntime(
+        machineId: String,
+        forceRefresh: Boolean = false,
+        expectedHubGen: Long? = null,
+        expectedManagerOwner: String? = SpatialMachineManagementModel.UNSPECIFIED_MANAGER_OWNER,
+    ) = machineManagementCoordinator.loadMachineRuntime(machineId, forceRefresh, expectedHubGen, expectedManagerOwner)
+
+    fun startMachineHerdr(
+        machineId: String,
+        expectedHubGen: Long? = null,
+        expectedManagerOwner: String? = SpatialMachineManagementModel.UNSPECIFIED_MANAGER_OWNER,
+    ) = machineManagementCoordinator.startHerdr(machineId, expectedHubGen, expectedManagerOwner)
+
+    fun loadMachineLauncherQuota(
+        machineId: String,
+        launcherName: String,
+        forceRefresh: Boolean = false,
+        expectedHubGen: Long? = null,
+        expectedManagerOwner: String? = SpatialMachineManagementModel.UNSPECIFIED_MANAGER_OWNER,
+    ) = machineManagementCoordinator.loadLauncherQuota(
+        machineId = machineId,
+        launcherName = launcherName,
+        forceRefresh = forceRefresh,
+        expectedHubGen = expectedHubGen,
+        expectedManagerOwner = expectedManagerOwner,
+    )
+
+    fun toggleGatewayQuotas(expectedHubGen: Long? = null) =
+        machineManagementCoordinator.toggleGatewayQuotas(expectedHubGen)
+
+    fun refreshGatewayQuotas(forceRefresh: Boolean = true, expectedHubGen: Long? = null) =
+        machineManagementCoordinator.refreshGatewayQuotas(forceRefresh, expectedHubGen)
+
+    fun reconnectMachine(
+        machineId: String,
+        expectedHubGen: Long? = null,
+        expectedManagerOwner: String? = SpatialMachineManagementModel.UNSPECIFIED_MANAGER_OWNER,
+    ) = machineManagementCoordinator.reconnectMachine(machineId, expectedHubGen, expectedManagerOwner)
+
+    fun deployMachine(
+        machineId: String,
+        expectedHubGen: Long? = null,
+        expectedManagerOwner: String? = SpatialMachineManagementModel.UNSPECIFIED_MANAGER_OWNER,
+    ) = machineManagementCoordinator.deployMachine(machineId, expectedHubGen, expectedManagerOwner)
+
+    fun openRenameMachine(
+        machineId: String,
+        expectedHubGen: Long? = null,
+        expectedManagerOwner: String? = SpatialMachineManagementModel.UNSPECIFIED_MANAGER_OWNER,
+    ) = machineManagementCoordinator.openRename(machineId, expectedHubGen, expectedManagerOwner)
+
+    fun updateRenameMachineDraft(
+        machineId: String,
+        draftName: String,
+        expectedDraftToken: Long? = null,
+        expectedHubGen: Long? = null,
+    ) = machineManagementCoordinator.updateRenameDraft(machineId, draftName, expectedDraftToken, expectedHubGen)
+
+    fun closeRenameMachine(
+        expectedDraftToken: Long? = null,
+        expectedHubGen: Long? = null,
+    ) = machineManagementCoordinator.closeRename(expectedDraftToken, expectedHubGen)
+
+    fun submitRenameMachine(
+        machineId: String,
+        overrideName: String? = null,
+        expectedDraftToken: Long? = null,
+        expectedHubGen: Long? = null,
+    ) = machineManagementCoordinator.submitRename(machineId, overrideName, expectedDraftToken, expectedHubGen)
+
+    fun openRemoveMachineConfirm(
+        machineId: String,
+        expectedHubGen: Long? = null,
+        expectedManagerOwner: String? = SpatialMachineManagementModel.UNSPECIFIED_MANAGER_OWNER,
+    ) = machineManagementCoordinator.openRemoveConfirm(machineId, expectedHubGen, expectedManagerOwner)
+
+    fun closeRemoveMachineConfirm(
+        expectedConfirmToken: Long? = null,
+        expectedHubGen: Long? = null,
+    ) = machineManagementCoordinator.closeRemoveConfirm(expectedConfirmToken, expectedHubGen)
+
+    fun confirmRemoveMachine(machineId: String, confirmToken: Long, expectedHubGen: Long? = null) =
+        machineManagementCoordinator.confirmRemove(machineId, confirmToken, expectedHubGen)
+
+    fun dismissMachineManagementFeedback(
+        machineId: String,
+        expectedFeedbackToken: Long? = null,
+        expectedHubGen: Long? = null,
+    ) = machineManagementCoordinator.dismissMachineFeedback(machineId, expectedFeedbackToken, expectedHubGen)
+
+    fun dismissGlobalMachineManagementFeedback(
+        expectedFeedbackToken: Long? = null,
+        expectedHubGen: Long? = null,
+    ) = machineManagementCoordinator.dismissGlobalFeedback(expectedFeedbackToken, expectedHubGen)
+
     internal var terminalPanesOverrideForTest: persona.core.contracts.api.TerminalPanes?
         get() = terminalPanesCoordinator.terminalPanesOverride
         set(value) { terminalPanesCoordinator.terminalPanesOverride = value }
@@ -3971,8 +4200,32 @@ class SpatialAppController(
     internal fun applyInteractionResolvedForTest(interactionId: String) =
         sessionStreamCoordinator.updatePendingInteraction(interactionId = interactionId)
 
-    internal fun applyServerEventForTest(event: ServerEvent, expectedHubGen: Long? = null) =
-        sessionStreamCoordinator.applyServerEventForTest(event, expectedHubGen)
+    internal fun applyServerEventForTest(
+        event: ServerEvent,
+        expectedHubGen: Long? = null,
+        liveConnectionOverride: persona.core.hub.OkHttpHubConnection? = null,
+    ) = sessionStreamCoordinator.applyServerEventForTest(
+        event = event,
+        expectedHubGen = expectedHubGen,
+        liveConnectionOverride = liveConnectionOverride,
+    )
+
+    internal fun activeMachineHistoryJobForTest(machineId: String): kotlinx.coroutines.Job? =
+        machineMetricsCoordinator.activeHistoryJobForTest(machineId)
+
+    internal fun activeDashboardOwnersCountForTest(): Int =
+        machineMetricsCoordinator.activeDashboardOwnersCountForTest()
+
+    internal fun activeParitySyncJobForTest(): kotlinx.coroutines.Job? =
+        parityCoordinator.activeParitySyncJobForTest()
+
+    internal fun parityCoordinatorForTest(): SpatialParityCoordinator = parityCoordinator
+
+    internal fun machineManagementCoordinatorForTest(): SpatialMachineManagementCoordinator =
+        machineManagementCoordinator
+
+    internal fun eventDispatcherForTest(): SpatialServerEventDispatcher =
+        sessionStreamCoordinator.eventDispatcher
 
     internal fun startDashboardMetricsOrderSeqForTest(): Long = synchronized(runtime.hubStorageLock) {
         machineMetricsCoordinator.nextTelemetryOrderSeqLocked()
@@ -3988,6 +4241,10 @@ class SpatialAppController(
 
     internal fun currentMachinesEventSeqForTest(): Long = synchronized(runtime.hubStorageLock) {
         runtime.machinesEventSeq
+    }
+
+    internal fun currentMachinesRosterAuthoritySeqForTest(): Long = synchronized(runtime.hubStorageLock) {
+        runtime.machinesRosterAuthoritySeq
     }
 
     internal fun applyDashboardMetricsForTest(
@@ -4012,19 +4269,26 @@ class SpatialAppController(
         interactions: List<Interaction>? = null,
         mainAssistantId: String? = null,
         startMachinesEventSeq: Long? = null,
+        startRosterAuthoritySeq: Long? = null,
+        expectedSnapshotSeq: Long? = null,
+        sourceSocketGen: Long? = null,
     ) {
         val (hubGen, confirmedRemovals, promotedTerminals) = synchronized(runtime.hubStorageLock) {
-            val authoritativeMachines = if (startMachinesEventSeq == null || runtime.machinesEventSeq == startMachinesEventSeq) {
-                machines
-            } else {
-                null
-            }
+            val authoritativeMachines = connectionCoordinator.acceptSnapshotMachinesLocked(
+                machines = machines,
+                startMachinesEventSeq = startMachinesEventSeq,
+                startRosterAuthoritySeq = startRosterAuthoritySeq,
+            )
             val res = connectionCoordinator.reconcileLiveSnapshotLocked(
                 machines = authoritativeMachines,
                 sessions = sessions,
                 interactions = interactions,
                 mainAssistantId = mainAssistantId,
+                expectedSnapshotSeq = expectedSnapshotSeq,
+                sourceSocketGen = sourceSocketGen,
+                snapshotStartRosterSeq = startRosterAuthoritySeq,
             )
+            if (!res.applied) return
             Triple(runtime.lifecycleGen, res.confirmedRemovalKeys, res.promotedTerminalKeys)
         }
         confirmedRemovals.forEach { key ->

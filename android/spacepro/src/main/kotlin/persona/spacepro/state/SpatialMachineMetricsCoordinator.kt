@@ -18,6 +18,7 @@ import persona.core.contracts.MetricPoint
 import persona.core.contracts.MetricRange
 import persona.core.contracts.MetricSample
 import persona.core.contracts.UsageTokens
+import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.MachineMetricsApi
 import persona.core.contracts.api.MetricsUnavailable
 import persona.core.demo.DemoHub
@@ -444,6 +445,12 @@ internal class SpatialMachineMetricsCoordinator(
     private val historySeqByMachine = HashMap<String, Long>()
     private val historyOrderSeqByMachine = HashMap<String, Long>()
     private val historyRangeByMachine = HashMap<String, MetricRange>()
+    /** Normalized manager owner captured at request admission for active history loads; guarded by [hubStorageLock]. */
+    private val historyOwnerByMachine = HashMap<String, String?>()
+    /** Normalized manager owner associated with currently cached telemetry projections per machine; guarded by [hubStorageLock]. */
+    private val telemetryOwnerByMachine = HashMap<String, String?>()
+    /** Continuous per-machine owner snapshots for in-flight dashboard fetches keyed by `dashboardOrderSeq`. */
+    private val activeDashboardOwnersByOrderSeq = HashMap<Long, MutableMap<String, String?>>()
     /** Active mounted & expanded telemetry trend consumers per machine; guarded by [hubStorageLock]. */
     private val visibleHistoryConsumersByMachine = HashMap<String, MutableSet<Long>>()
     private var nextHistoryConsumerId: Long = 0L
@@ -481,6 +488,166 @@ internal class SpatialMachineMetricsCoordinator(
     fun nextTelemetryOrderSeqLocked(): Long {
         nextTelemetryOrderSeq += 1L
         return nextTelemetryOrderSeq
+    }
+
+    internal fun activeHistoryJobForTest(machineId: String): Job? = synchronized(hubStorageLock) {
+        historyJobsByMachine[machineId]
+    }
+
+    internal fun activeDashboardOwnersCountForTest(): Int = synchronized(hubStorageLock) {
+        activeDashboardOwnersByOrderSeq.size
+    }
+
+    /** Captures continuous machine ownership for a live dashboard telemetry fetch. Caller MUST hold [hubStorageLock]. */
+    fun onBeginDashboardTelemetryLocked(dashboardOrderSeq: Long) {
+        val owners = HashMap<String, String?>()
+        state.value.deduplicatedMachines.forEach { row ->
+            owners[row.id] = SpatialMachineManagementModel.normalizeManagerOwner(row.manager)
+        }
+        activeDashboardOwnersByOrderSeq[dashboardOrderSeq] = owners
+    }
+
+    /** Cleans up tracked owner snapshot when a live dashboard fetch exits. Caller MUST hold [hubStorageLock]. */
+    fun onFinishDashboardTelemetryLocked(dashboardOrderSeq: Long) {
+        activeDashboardOwnersByOrderSeq.remove(dashboardOrderSeq)
+    }
+
+    /** Returns true iff [dashboardOrderSeq] currently holds a live tracked dashboard ownership snapshot. */
+    fun hasTrackedDashboardTelemetryLocked(dashboardOrderSeq: Long): Boolean =
+        dashboardOrderSeq in activeDashboardOwnersByOrderSeq
+
+    /**
+     * Returns true iff [machineId] remained continuously present under the same manager owner from dashboard
+     * request start through completion. When [requireTracked] is true (live production parity fetches), missing
+     * tracking entries fail closed rather than falling back to acceptance.
+     */
+    fun isDashboardMachineOwnerContinuousLocked(
+        machineId: String,
+        dashboardOrderSeq: Long,
+        requireTracked: Boolean = false,
+    ): Boolean {
+        val tracked = activeDashboardOwnersByOrderSeq[dashboardOrderSeq]
+            ?: return !requireTracked
+        val live = state.value.deduplicatedMachines.firstOrNull { it.id == machineId } ?: return false
+        val liveOwner = SpatialMachineManagementModel.normalizeManagerOwner(live.manager)
+        return machineId in tracked && tracked[machineId] == liveOwner
+    }
+
+    /** Records manager ownership for telemetry projections just written for [machineIds]. Caller MUST hold [hubStorageLock]. */
+    fun recordTelemetryOwnersLocked(machineIds: Set<String>) {
+        if (machineIds.isEmpty()) return
+        val liveById = state.value.deduplicatedMachines.associateBy { it.id }
+        machineIds.forEach { mid ->
+            val live = liveById[mid] ?: return@forEach
+            telemetryOwnerByMachine[mid] = SpatialMachineManagementModel.normalizeManagerOwner(live.manager)
+        }
+    }
+
+    internal data class TelemetryReconcileDelta(
+        val staleIds: Set<String> = emptySet(),
+    )
+
+    /**
+     * Invalidates in-flight telemetry requests, order-seq watermarks, and cached dashboard/history projections
+     * for computers removed from the roster or reassigned to a different manager owner, returning a pure delta
+     * to be applied inside the same atomic `state.update` as roster reconciliation.
+     */
+    internal fun prepareMachinesReconcileLocked(
+        expectedHubGen: Long,
+        current: SpatialUiState,
+        machines: List<Machine>,
+    ): TelemetryReconcileDelta {
+        if (!isCurrentHubGen(expectedHubGen)) return TelemetryReconcileDelta()
+        val liveById = LinkedHashMap<String, Machine>(machines.size)
+        for (row in machines) liveById.putIfAbsent(row.id, row)
+        if (activeDashboardOwnersByOrderSeq.isNotEmpty()) {
+            for (owners in activeDashboardOwnersByOrderSeq.values) {
+                val it = owners.entries.iterator()
+                while (it.hasNext()) {
+                    val (mid, owner) = it.next()
+                    val live = liveById[mid]
+                    if (live == null || SpatialMachineManagementModel.normalizeManagerOwner(live.manager) != owner) {
+                        it.remove()
+                    }
+                }
+            }
+        }
+        val prevById = current.deduplicatedMachines.associateBy { it.id }
+        val candidateIds = LinkedHashSet<String>().apply {
+            addAll(historyJobsByMachine.keys)
+            addAll(historySeqByMachine.keys)
+            addAll(historyInFlightSeqByMachine.keys)
+            addAll(historyOrderSeqByMachine.keys)
+            addAll(historyRangeByMachine.keys)
+            addAll(historyOwnerByMachine.keys)
+            addAll(telemetryOwnerByMachine.keys)
+            addAll(latestAppliedHourOrderSeqByMachine.keys)
+            addAll(latestAppliedSampleOrderSeqByMachine.keys)
+            addAll(latestAppliedUsageOrderSeqByMachine.keys)
+            addAll(latestAppliedPresenceOrderSeqByMachine.keys)
+            addAll(pendingEmptyHourClearOrderSeqByMachine.keys)
+            addAll(pendingOmissionOrderSeqByMachine.keys)
+            addAll(current.hubParity.machineMetrics.keys)
+            addAll(current.hubParity.machineLoads.keys)
+            addAll(current.machineTelemetry.historyByMachine.keys)
+        }
+        val staleIds = LinkedHashSet<String>()
+        for (mid in candidateIds) {
+            val live = liveById[mid]
+            if (live == null) {
+                staleIds.add(mid)
+                continue
+            }
+            val nextOwner = SpatialMachineManagementModel.normalizeManagerOwner(live.manager)
+            val historyOwnerMismatch = mid in historyOwnerByMachine && historyOwnerByMachine[mid] != nextOwner
+            val cachedOwnerMismatch = if (mid in telemetryOwnerByMachine) {
+                telemetryOwnerByMachine[mid] != nextOwner
+            } else {
+                val prev = prevById[mid]
+                prev != null && SpatialMachineManagementModel.normalizeManagerOwner(prev.manager) != nextOwner
+            }
+            if (historyOwnerMismatch || cachedOwnerMismatch) {
+                staleIds.add(mid)
+            }
+        }
+        if (staleIds.isEmpty()) return TelemetryReconcileDelta()
+        for (mid in staleIds) {
+            nextHistorySeq += 1L
+            historyJobsByMachine.remove(mid)?.cancel()
+            historySeqByMachine.remove(mid)
+            historyInFlightSeqByMachine.remove(mid)
+            historyOrderSeqByMachine.remove(mid)
+            historyRangeByMachine.remove(mid)
+            historyOwnerByMachine.remove(mid)
+            telemetryOwnerByMachine.remove(mid)
+            latestAppliedHourOrderSeqByMachine.remove(mid)
+            latestAppliedSampleOrderSeqByMachine.remove(mid)
+            latestAppliedUsageOrderSeqByMachine.remove(mid)
+            latestAppliedPresenceOrderSeqByMachine.remove(mid)
+            pendingEmptyHourClearOrderSeqByMachine.remove(mid)
+            pendingOmissionOrderSeqByMachine.remove(mid)
+        }
+        // Do NOT wipe HttpMachineMetricsApi.Cache globally here: resetting the shared multi-manager fallback cache
+        // on one machine's removal/reassignment would drop healthy other managers' cached snapshots and could make
+        // a subsequent partial 503 dashboard look membership-authoritative. Stale/reassigned machines' already-seen
+        // cached instances remain fenced by SpatialParityCoordinator.seenDashboardInstancesByMachine identity tracking.
+        return TelemetryReconcileDelta(staleIds = staleIds)
+    }
+
+    internal fun applyMachinesReconcileDelta(
+        current: SpatialUiState,
+        delta: TelemetryReconcileDelta,
+    ): SpatialUiState {
+        if (delta.staleIds.isEmpty()) return current
+        return current.copy(
+            hubParity = current.hubParity.copy(
+                machineMetrics = current.hubParity.machineMetrics - delta.staleIds,
+                machineLoads = current.hubParity.machineLoads - delta.staleIds,
+            ),
+            machineTelemetry = current.machineTelemetry.copy(
+                historyByMachine = current.machineTelemetry.historyByMachine - delta.staleIds,
+            ),
+        )
     }
 
     /** Returns true iff no newer telemetry request succeeded or is in flight after [dashboardOrderSeq]. Caller MUST hold [hubStorageLock]. */
@@ -532,6 +699,32 @@ internal class SpatialMachineMetricsCoordinator(
         (historyOrderSeqByMachine[machineId] ?: 0L) > dashboardOrderSeq &&
             historyRangeByMachine[machineId] == MetricRange.Hour
 
+    /**
+     * Clears history state & watermarks on a deferred global `MetricsUnavailable` without wiping ownership
+     * tracking snapshots for any newer still-active dashboard requests (`orderSeq > unsupportedOrderSeq`).
+     */
+    private fun clearHistoryForDeferredUnsupportedLocked(unsupportedOrderSeq: Long) {
+        nextHistorySeq += 1L
+        historyJobsByMachine.values.forEach { it.cancel() }
+        historyJobsByMachine.clear()
+        historyInFlightSeqByMachine.clear()
+        historySeqByMachine.clear()
+        historyOrderSeqByMachine.clear()
+        historyRangeByMachine.clear()
+        historyOwnerByMachine.clear()
+        telemetryOwnerByMachine.clear()
+        activeDashboardOwnersByOrderSeq.keys.removeAll { it <= unsupportedOrderSeq }
+        latestAppliedHourOrderSeqByMachine.clear()
+        latestAppliedSampleOrderSeqByMachine.clear()
+        latestAppliedUsageOrderSeqByMachine.clear()
+        latestAppliedPresenceOrderSeqByMachine.clear()
+        pendingEmptyHourClearOrderSeqByMachine.clear()
+        pendingOmissionOrderSeqByMachine.clear()
+        visibleHistoryConsumersByMachine.clear()
+        latestAnySuccessTelemetryOrderSeq = 0L
+        pendingGlobalUnsupportedOrderSeq = null
+    }
+
     /** Cancels all active history loads and invalidates per-machine sequence tracking. Caller MUST hold [hubStorageLock]. */
     fun clearLocked() {
         nextHistorySeq += 1L
@@ -541,6 +734,9 @@ internal class SpatialMachineMetricsCoordinator(
         historySeqByMachine.clear()
         historyOrderSeqByMachine.clear()
         historyRangeByMachine.clear()
+        historyOwnerByMachine.clear()
+        telemetryOwnerByMachine.clear()
+        activeDashboardOwnersByOrderSeq.clear()
         latestAppliedHourOrderSeqByMachine.clear()
         latestAppliedSampleOrderSeqByMachine.clear()
         latestAppliedUsageOrderSeqByMachine.clear()
@@ -685,6 +881,8 @@ internal class SpatialMachineMetricsCoordinator(
             if (expectedHubGen != null && hubGen != expectedHubGen) return
             val current = state.value
             if (current.workspaceMode == WorkspaceMode.Unpaired ||
+                (current.workspaceMode as? WorkspaceMode.Live)?.connectionState == ConnectionState.Revoked ||
+                activeLiveConnectionLocked()?.state?.value == ConnectionState.Revoked ||
                 current.machineTelemetry.metricsUnsupported ||
                 current.settingsOpen ||
                 current.activeWebDestination != HubWebDestination.Machines ||
@@ -720,6 +918,42 @@ internal class SpatialMachineMetricsCoordinator(
     }
 
     /** Loads metric history for [machineId] and [range], superseding any prior load for that machine unless coalesced. */
+    /** Cancels in-flight telemetry history jobs, fences pending completions, and clears loading spinners on revocation. */
+    fun invalidateOnLiveRevocationLocked() {
+        nextHistorySeq += 1L
+        historyJobsByMachine.values.forEach { it.cancel() }
+        historyJobsByMachine.clear()
+        historySeqByMachine.clear()
+        historyInFlightSeqByMachine.clear()
+        historyOrderSeqByMachine.clear()
+        historyRangeByMachine.clear()
+        historyOwnerByMachine.clear()
+        activeDashboardOwnersByOrderSeq.clear()
+        val curHist = state.value.machineTelemetry.historyByMachine
+        if (curHist.values.any { it.loading }) {
+            state.update { current ->
+                current.copy(
+                    machineTelemetry = current.machineTelemetry.copy(
+                        historyByMachine = current.machineTelemetry.historyByMachine.mapValues { (_, hist) ->
+                            if (hist.loading) hist.copy(loading = false) else hist
+                        },
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun isLiveRevokedLocked(expectedConn: OkHttpHubConnection?): Boolean {
+        val uiRevoked = (state.value.workspaceMode as? WorkspaceMode.Live)?.connectionState == ConnectionState.Revoked
+        if (uiRevoked) return true
+        val activeConn = activeLiveConnectionLocked()
+        if (activeConn?.state?.value == ConnectionState.Revoked) return true
+        if (expectedConn != null && (activeConn !== expectedConn || expectedConn.state.value == ConnectionState.Revoked)) {
+            return true
+        }
+        return false
+    }
+
     fun loadMachineHistory(
         machineId: String,
         range: MetricRange,
@@ -732,16 +966,24 @@ internal class SpatialMachineMetricsCoordinator(
         val seq: Long
         val orderSeq: Long
         val api: MachineMetricsApi?
+        val capturedLiveConn: OkHttpHubConnection?
         val activeScope: CoroutineScope
         val demoPrimary: Boolean
         val isDemo: Boolean
+        val expectedOwner: String?
         synchronized(hubStorageLock) {
             if (expectedHubGen != null && !isCurrentHubGen(expectedHubGen)) return
             val ui = state.value
             if (ui.workspaceMode == WorkspaceMode.Unpaired) return
             if (ui.machineTelemetry.metricsUnsupported) return
+            capturedLiveConn = activeLiveConnectionLocked()
             val machine = ui.machines.firstOrNull { it.id == cleanId } ?: return
+            expectedOwner = SpatialMachineManagementModel.normalizeManagerOwner(machine.manager)
             hubGen = expectedHubGen ?: currentGenLocked()
+            isDemo = (activeDemoHubLocked() != null || ui.workspaceMode == WorkspaceMode.Demo) &&
+                capturedLiveConn == null &&
+                metricsApiOverride == null
+            if (!isDemo && isLiveRevokedLocked(capturedLiveConn)) return
             if (coalesceIfActive) {
                 val stillVisible = !ui.settingsOpen &&
                     ui.activeWebDestination == HubWebDestination.Machines &&
@@ -764,6 +1006,7 @@ internal class SpatialMachineMetricsCoordinator(
             orderSeq = nextTelemetryOrderSeqLocked()
             historyOrderSeqByMachine[cleanId] = orderSeq
             historyRangeByMachine[cleanId] = range
+            historyOwnerByMachine[cleanId] = expectedOwner
             // If switching away from an in-flight 1h request to 6h/24h, apply any deferred empty-1h dashboard
             // clear immediately so Overview Glance does not keep expired 1h sparkline points.
             val applyDeferredEmptyClearOnSwitch = if (range != MetricRange.Hour) {
@@ -773,10 +1016,9 @@ internal class SpatialMachineMetricsCoordinator(
                 false
             }
 
-            isDemo = (activeDemoHubLocked() != null || ui.workspaceMode == WorkspaceMode.Demo) &&
-                activeLiveConnectionLocked() == null &&
-                metricsApiOverride == null
             if (isDemo) {
+                historyOwnerByMachine.remove(cleanId)
+                telemetryOwnerByMachine[cleanId] = expectedOwner
                 demoPrimary = ui.machines.filter { it.online }.firstOrNull()?.id == machine.id
                 val points = SpatialMachineTelemetryModel.demoHistoryPoints(primary = demoPrimary, range = range)
                 state.update { current ->
@@ -800,6 +1042,7 @@ internal class SpatialMachineMetricsCoordinator(
             api = activeApiLocked(hubGen) ?: run {
                 historyOrderSeqByMachine.remove(cleanId)
                 historyRangeByMachine.remove(cleanId)
+                historyOwnerByMachine.remove(cleanId)
                 state.update { current ->
                     val updatedParityMetrics = if (applyDeferredEmptyClearOnSwitch) {
                         current.hubParity.machineMetrics[cleanId]?.let {
@@ -862,18 +1105,41 @@ internal class SpatialMachineMetricsCoordinator(
         val liveApi = api ?: return
         val job = activeScope.launch(start = CoroutineStart.LAZY) {
             try {
+                val stillAuthorizedBeforeDispatch = synchronized(hubStorageLock) {
+                    val latestMachine = state.value.deduplicatedMachines.firstOrNull { it.id == cleanId }
+                    isCurrentHubGen(hubGen) &&
+                        historySeqByMachine[cleanId] == seq &&
+                        !state.value.machineTelemetry.metricsUnsupported &&
+                        !isLiveRevokedLocked(capturedLiveConn) &&
+                        latestMachine != null &&
+                        SpatialMachineManagementModel.normalizeManagerOwner(latestMachine.manager) == expectedOwner &&
+                        cleanId in historyOwnerByMachine &&
+                        historyOwnerByMachine[cleanId] == expectedOwner
+                }
+                if (!stillAuthorizedBeforeDispatch) return@launch
                 val outcome = runCatching { liveApi.history(cleanId, range) }
                 val err = outcome.exceptionOrNull()
                 if (err is CancellationException) throw err
                 synchronized(hubStorageLock) {
+                    val latestMachine = state.value.deduplicatedMachines.firstOrNull { it.id == cleanId }
+                    val ownerStillMatches = latestMachine != null &&
+                        SpatialMachineManagementModel.normalizeManagerOwner(latestMachine.manager) == expectedOwner &&
+                        cleanId in historyOwnerByMachine &&
+                        historyOwnerByMachine[cleanId] == expectedOwner
                     if (!isCurrentHubGen(hubGen) ||
                         historySeqByMachine[cleanId] != seq ||
-                        state.value.machineTelemetry.metricsUnsupported
+                        state.value.machineTelemetry.metricsUnsupported ||
+                        isLiveRevokedLocked(capturedLiveConn) ||
+                        !ownerStillMatches
                     ) return@launch
                     historyJobsByMachine.remove(cleanId)
                     historyInFlightSeqByMachine.remove(cleanId)
                     historyOrderSeqByMachine.remove(cleanId)
                     historyRangeByMachine.remove(cleanId)
+                    historyOwnerByMachine.remove(cleanId)
+                    if (outcome.isSuccess) {
+                        telemetryOwnerByMachine[cleanId] = expectedOwner
+                    }
                 val hourFresher = orderSeq >= (latestAppliedHourOrderSeqByMachine[cleanId] ?: 0L)
                 val sampleFresher = orderSeq >= (latestAppliedSampleOrderSeqByMachine[cleanId] ?: 0L)
                 val usageFresher = orderSeq >= (latestAppliedUsageOrderSeqByMachine[cleanId] ?: 0L)
@@ -916,9 +1182,9 @@ internal class SpatialMachineMetricsCoordinator(
                     applyDeferredGlobalUnsupported = deferredGlobalSeq != null &&
                         deferredGlobalSeq >= latestAnySuccessTelemetryOrderSeq &&
                         historyOrderSeqByMachine.values.none { it > deferredGlobalSeq }
-                    if (applyDeferredGlobalUnsupported) {
+                    if (applyDeferredGlobalUnsupported && deferredGlobalSeq != null) {
                         onResetDashboardMetricsCacheLocked()
-                        clearLocked()
+                        clearHistoryForDeferredUnsupportedLocked(deferredGlobalSeq)
                     } else {
                         val deferredOmissionSeq = pendingOmissionOrderSeqByMachine.remove(cleanId)
                         applyDeferredOmission = deferredOmissionSeq != null &&
@@ -1149,11 +1415,25 @@ internal class SpatialMachineMetricsCoordinator(
             }
             } finally {
                 synchronized(hubStorageLock) {
+                    val wasActiveSeq = historySeqByMachine[cleanId] == seq
                     if (historyInFlightSeqByMachine[cleanId] == seq) {
                         historyInFlightSeqByMachine.remove(cleanId)
                     }
-                    if (historySeqByMachine[cleanId] == seq) {
+                    if (wasActiveSeq) {
                         historyJobsByMachine.remove(cleanId)
+                        historyOwnerByMachine.remove(cleanId)
+                        if (state.value.machineTelemetry.historyByMachine[cleanId]?.loading == true) {
+                            state.update { current ->
+                                val curRow = current.machineTelemetry.historyByMachine[cleanId] ?: return@update current
+                                if (!curRow.loading) return@update current
+                                current.copy(
+                                    machineTelemetry = current.machineTelemetry.copy(
+                                        historyByMachine = current.machineTelemetry.historyByMachine +
+                                            (cleanId to curRow.copy(loading = false)),
+                                    ),
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -34,6 +34,7 @@ import persona.core.contracts.Machine
 import persona.core.contracts.MetricRange
 import persona.spacepro.R
 import persona.spacepro.state.GlanceLoad
+import persona.spacepro.state.SpatialMachineManagementModel
 import persona.spacepro.state.SpatialUiState
 
 @Composable
@@ -49,6 +50,7 @@ internal fun SpatialMachinesWorkbench(
     onStartQuickAgentOnMachine: (machineId: String) -> Unit,
     terminalPaneCallbacks: TerminalPaneCallbacks = TerminalPaneCallbacks(),
     worktreeCallbacks: WorktreeManagerCallbacks = WorktreeManagerCallbacks(),
+    machineManagementCallbacks: MachineManagementCallbacks = MachineManagementCallbacks(),
     onLoadMachineHistory: (machineId: String, range: MetricRange, expectedHubGen: Long) -> Unit = { _, _, _ -> },
     onAttachHistoryTrend: (machineId: String) -> Long = { 0L },
     onDetachHistoryTrend: (machineId: String, consumerId: Long) -> Unit = { _, _ -> },
@@ -76,6 +78,9 @@ internal fun SpatialMachinesWorkbench(
     }
     var expandedTerminalsMachineId by rememberSaveable { mutableStateOf<String?>(null) }
     var expandedWorktreesMachineId by rememberSaveable { mutableStateOf<String?>(null) }
+    var expandedManagementMachineId by rememberSaveable(state.machineManagement.hubGeneration) {
+        mutableStateOf<String?>(null)
+    }
 
     Column(
         modifier = modifier,
@@ -89,17 +94,30 @@ internal fun SpatialMachinesWorkbench(
             onOpenWebView = onOpenWebView,
         )
 
-        if (cards.isEmpty()) {
-            WorkbenchEmptyCard(message = stringResource(R.string.spacepro_machines_empty))
-            return
-        }
+        SpatialGlobalMachineFeedbackBanner(
+            feedback = state.machineManagement.globalFeedback,
+            onDismiss = machineManagementCallbacks.onDismissGlobalFeedback,
+        )
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(bottom = 140.dp),
             verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
         ) {
-            items(cards, key = { it.machine.id }) { card ->
+            item(key = SpatialMachineManagementModel.GATEWAY_QUOTAS_LIST_KEY) {
+                SpatialGatewayQuotasSection(
+                    quotas = state.machineManagement.gatewayQuotas,
+                    enabled = SpatialMachineManagementModel.isManagementAvailable(state.workspaceMode),
+                    onToggleExpanded = machineManagementCallbacks.onToggleGatewayQuotas,
+                    onRefresh = machineManagementCallbacks.onRefreshGatewayQuotas,
+                )
+            }
+            if (cards.isEmpty()) {
+                item(key = SpatialMachineManagementModel.MACHINES_EMPTY_LIST_KEY) {
+                    WorkbenchEmptyCard(message = stringResource(R.string.spacepro_machines_empty))
+                }
+            } else {
+                items(cards, key = { SpatialMachineManagementModel.machineCardListKey(it.machine.id) }) { card ->
                 val machine = card.machine
                 Column(
                     modifier = Modifier
@@ -194,6 +212,7 @@ internal fun SpatialMachinesWorkbench(
 
                     val terminalsExpanded = expandedTerminalsMachineId == machine.id
                     val worktreesExpanded = expandedWorktreesMachineId == machine.id
+                    val managementExpanded = expandedManagementMachineId == machine.id
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -263,7 +282,18 @@ internal fun SpatialMachinesWorkbench(
                         state = state,
                         callbacks = worktreeCallbacks,
                     )
+
+                    SpatialMachineManagementSection(
+                        machine = machine,
+                        expanded = managementExpanded,
+                        onToggleExpanded = {
+                            expandedManagementMachineId = if (managementExpanded) null else machine.id
+                        },
+                        state = state,
+                        callbacks = machineManagementCallbacks,
+                    )
                 }
+            }
             }
         }
     }

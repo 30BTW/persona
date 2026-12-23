@@ -210,6 +210,106 @@ private fun CockpitContent(
             onReconcileDelete = { target -> controller.reconcileDeleteWorktree(target, expectedHubGen = hubGen) },
         )
     }
+    val machineManagementCallbacks = remember(controller, hubGen) {
+        MachineManagementCallbacks(
+            onLoadRuntime = { machineId, force, owner ->
+                controller.loadMachineRuntime(
+                    machineId = machineId,
+                    forceRefresh = force,
+                    expectedHubGen = hubGen,
+                    expectedManagerOwner = owner,
+                )
+            },
+            onStartHerdr = { machineId, owner ->
+                controller.startMachineHerdr(
+                    machineId = machineId,
+                    expectedHubGen = hubGen,
+                    expectedManagerOwner = owner,
+                )
+            },
+            onLoadLauncherQuota = { machineId, name, force, owner ->
+                controller.loadMachineLauncherQuota(
+                    machineId = machineId,
+                    launcherName = name,
+                    forceRefresh = force,
+                    expectedHubGen = hubGen,
+                    expectedManagerOwner = owner,
+                )
+            },
+            onToggleGatewayQuotas = {
+                controller.toggleGatewayQuotas(expectedHubGen = hubGen)
+            },
+            onRefreshGatewayQuotas = {
+                controller.refreshGatewayQuotas(forceRefresh = true, expectedHubGen = hubGen)
+            },
+            onReconnect = { machineId, owner ->
+                controller.reconnectMachine(
+                    machineId = machineId,
+                    expectedHubGen = hubGen,
+                    expectedManagerOwner = owner,
+                )
+            },
+            onDeploy = { machineId, owner ->
+                controller.deployMachine(
+                    machineId = machineId,
+                    expectedHubGen = hubGen,
+                    expectedManagerOwner = owner,
+                )
+            },
+            onOpenRename = { machineId, owner ->
+                controller.openRenameMachine(
+                    machineId = machineId,
+                    expectedHubGen = hubGen,
+                    expectedManagerOwner = owner,
+                )
+            },
+            onUpdateRenameDraft = { machineId, draftName, draftToken ->
+                controller.updateRenameMachineDraft(
+                    machineId = machineId,
+                    draftName = draftName,
+                    expectedDraftToken = draftToken,
+                    expectedHubGen = hubGen,
+                )
+            },
+            onCloseRename = { draftToken ->
+                controller.closeRenameMachine(expectedDraftToken = draftToken, expectedHubGen = hubGen)
+            },
+            onSubmitRename = { machineId, overrideName, draftToken ->
+                controller.submitRenameMachine(
+                    machineId = machineId,
+                    overrideName = overrideName,
+                    expectedDraftToken = draftToken,
+                    expectedHubGen = hubGen,
+                )
+            },
+            onOpenRemoveConfirm = { machineId, owner ->
+                controller.openRemoveMachineConfirm(
+                    machineId = machineId,
+                    expectedHubGen = hubGen,
+                    expectedManagerOwner = owner,
+                )
+            },
+            onCloseRemoveConfirm = { token ->
+                controller.closeRemoveMachineConfirm(expectedConfirmToken = token, expectedHubGen = hubGen)
+            },
+            onConfirmRemove = { machineId, token ->
+                controller.confirmRemoveMachine(machineId, confirmToken = token, expectedHubGen = hubGen)
+            },
+            onDismissMachineFeedback = { machineId, feedbackToken ->
+                controller.dismissMachineManagementFeedback(
+                    machineId = machineId,
+                    expectedFeedbackToken = feedbackToken,
+                    expectedHubGen = hubGen,
+                )
+            },
+            onDismissGlobalFeedback = { feedbackToken ->
+                controller.dismissGlobalMachineManagementFeedback(
+                    expectedFeedbackToken = feedbackToken,
+                    expectedHubGen = hubGen,
+                )
+            },
+        )
+    }
     val knowledgeCallbacks = remember(controller, hubGen) {
         KnowledgeWorkbenchCallbacks(
             onSelectKind = { kind -> controller.selectKnowledgeKind(kind, expectedHubGen = hubGen) },
@@ -1186,7 +1286,13 @@ private fun CockpitContent(
                                     SpatialWorkbenchPane(
                                         destination = dest,
                                         state = state,
-                                        onRefresh = { controller.refreshHubParity() },
+                                        onRefresh = {
+                                            if (dest == HubWebDestination.Machines) {
+                                                controller.refreshMachinesWorkbench(expectedHubGen = hubGen)
+                                            } else {
+                                                controller.refreshHubParity()
+                                            }
+                                        },
                                         onOpenWebView = { controller.openHubWebDestination(dest, forceWeb = true, expectedHubGen = hubGen) },
                                         onToggleInboxDone = controller::setInboxItemDone,
                                         onCreateTodo = controller::createTodo,
@@ -1218,6 +1324,7 @@ private fun CockpitContent(
                                         },
                                         terminalPaneCallbacks = terminalPaneCallbacks,
                                         worktreeCallbacks = worktreeCallbacks,
+                                        machineManagementCallbacks = machineManagementCallbacks,
                                         knowledgeCallbacks = knowledgeCallbacks,
                                         extensionsCallbacks = extensionsCallbacks,
                                         extensionMarketsCallbacks = extensionMarketsCallbacks,
