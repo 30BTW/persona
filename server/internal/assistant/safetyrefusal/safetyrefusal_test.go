@@ -2,6 +2,7 @@ package safetyrefusal
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -200,35 +201,24 @@ func TestBlocksAutoRetry(t *testing.T) {
 	}
 }
 
+// The web reads the same samples (web/src/lib/api-errors.test.ts): its safeguardsError must agree with Text.
 func TestText(t *testing.T) {
-	for _, sample := range []string{
-		"The model's safeguards flagged this request.",
-		"Claude Code can't help with this. Start a new session to continue.",
-		"safety classifier refused",
-		"safety_classifier",
-		"provider safety refusal",
-		"content_filter",
-		"This request has been flagged for possible cybersecurity risk.",
-		"This content was flagged for possible biological risk.",
-		"Invalid prompt: we've limited access to this content for safety reasons.",
-		"Sample Model can't respond to your last message with this content. Safeguards sometimes flag harmless images.",
-		`{"stop_reason":"refusal"}`,
-		`{"stop_reason": "refusal"}`,
-	} {
-		if !Text(sample) {
-			t.Errorf("Text(%q) = false, want true", sample)
+	raw, err := os.ReadFile("testdata/texts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var samples struct{ Refusals, Others []string }
+	if err := json.Unmarshal(raw, &samples); err != nil || len(samples.Refusals) == 0 || len(samples.Others) == 0 {
+		t.Fatalf("samples: %+v, %v", samples, err)
+	}
+	for _, s := range samples.Refusals {
+		if !Text(s) {
+			t.Errorf("Text(%q) = false, want true", s)
 		}
 	}
-	for _, sample := range []string{
-		"",
-		"API Error: 503 Service Unavailable",
-		"API Error: 429 too many requests",
-		"API Error: 404 model_not_found",
-		"Done.",
-		"can't help with this",
-	} {
-		if Text(sample) {
-			t.Errorf("Text(%q) = true, want false", sample)
+	for _, s := range samples.Others {
+		if Text(s) {
+			t.Errorf("Text(%q) = true, want false", s)
 		}
 	}
 }

@@ -5252,8 +5252,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   });
   const isBannerCompactResend = bannerCompactKind !== null;
   // the owner's message a safeguards refusal stopped (#38992), sent again only on their press and only while the turn had
-  // done nothing yet: work already done must not be done twice
-  const resendsRefused = Boolean(turnFix?.resend && bannerError?.info.code === "safeguards" && canRetry && !failedTurnHasCompletedWork(lines, bannerError.id, session));
+  // done nothing yet: work already done must not be done twice. `refusedBanner` is when ErrorBanner says "Send again".
+  const refusedBanner = assistant && bannerError?.info.code === "safeguards" && (turnFix ? Boolean(turnFix.resend) : true);
+  const resendsRefused = Boolean(refusedBanner && bannerError && canRetry && !failedTurnHasCompletedWork(lines, bannerError.id, session));
   const failedTurnCandidate = useMemo(
     () =>
       (isBannerCompactResend || resendsRefused) && bannerError
@@ -5934,7 +5935,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             exhausted={exhausted}
             fix={turnFix}
             turnErrorCode={session?.turn_error_code}
-            onRetry={turnFix?.resend ? (canResendRefused ? () => void retryError(resendRefused) : undefined) : canRetry ? () => void retryError() : undefined}
+            onRetry={turnFix?.resend || refusedBanner ? (canResendRefused ? () => void retryError(resendRefused) : undefined) : canRetry ? () => void retryError() : undefined}
             onEditLastMessage={onEditLastMessage}
             onCompactAndResend={canOfferCompactResend ? () => void compactAndResend() : undefined}
             compactingToResend={compactingToResend || (isAssistant && compacting)}

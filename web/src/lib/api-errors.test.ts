@@ -2,6 +2,8 @@
 // Unit tests for #24951: context_too_long recognition mirroring images_too_large (#13045). The hub sends the wire
 // code `context_too_long`; older hubs may only forward the gateway's raw text, so the matcher covers both the code and
 // the established gateway wordings while leaving output-token and unrelated 400 text alone.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CONTEXT_TOO_LONG_CODE,
@@ -10,6 +12,7 @@ import {
   compactResendKind,
   contextTooLongError,
   inlineMediaBudgetError,
+  safeguardsError,
   isBareContextTooLongLine,
   outputBudgetRejection,
   agyQuotaLimit,
@@ -446,5 +449,15 @@ describe("runtime_step_desync recognition", () => {
     const generic = parseAPIError("API Error: agent executor error: something else")!;
     expect(generic.code).toBeUndefined();
     expect(generic.reason).toBe(t("lib-api-errors.failed"));
+  });
+});
+
+// The hub's own samples (safetyrefusal.Text): the two must not tell the owner different things about one error (#38992).
+describe("a safeguards refusal", () => {
+  it("is the same errors as on the hub", () => {
+    const at = join(__dirname, "../../../server/internal/assistant/safetyrefusal/testdata/texts.json");
+    const { refusals, others } = JSON.parse(readFileSync(at, "utf8")) as { refusals: string[]; others: string[] };
+    expect(refusals.filter((s) => !safeguardsError(s))).toEqual([]);
+    expect(others.filter((s) => safeguardsError(s))).toEqual([]);
   });
 });

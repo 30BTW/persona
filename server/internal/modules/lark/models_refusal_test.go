@@ -42,7 +42,7 @@ func newRefusalFixture(t *testing.T) *refusalFixture {
 			{ID: "vendor-c", Name: "C"}, {ID: "vendor-c[1m]", Name: "C long"}, {ID: "vendor-d", Name: "D"},
 		}}}
 	x.message.MessageID, x.message.ChatID, x.message.MsgType = "om_user", "oc_dm", "text"
-	x.message.Body.Content = `{"text":"the original question"}`
+	x.message.Body.Content, x.message.Sender.SenderType = `{"text":"the original question"}`, "user"
 	x.s.ch().resolve = func(assistantwire.ChatTarget) (assistantwire.ChatResolved, error) {
 		return assistantwire.ChatResolved{Machine: "server", Session: x.sess, Main: true}, nil
 	}
@@ -136,6 +136,50 @@ func TestRefusedTurnAfterWorkOnlySwitches(t *testing.T) {
 	}
 }
 
+// A card button's reply is no message of the owner's: its run answers the card, which must not be sent as their words.
+func TestRefusedCardReplyOnlySwitches(t *testing.T) {
+	x := newRefusalFixture(t)
+	r := x.run()
+	r.ID, r.ReplyTo = "fb_pvact-0123456789abcdef", "om_answer_card"
+	if got := x.card(t, r, channel.EndError); !strings.Contains(got, `"v":"vendor-c"`) || strings.Contains(got, `"r":`) {
+		t.Fatalf("card: %s", got)
+	}
+}
+
+// What is sent again is what went in the first time: not the command before the words, which is not run again either.
+func TestRefusalResendsTheWordsAfterACommand(t *testing.T) {
+	for sent, want := range map[string]string{
+		"/model vendor-a the original question":     "the original question",
+		"/model vendor-a -- high tea at five":       "high tea at five",
+		"/sample the original question":             "the original question",
+		"/new the original question":                "the original question",
+		"/new --task the original question":         "the original question",
+		"//model vendor-a the original question":    "/model vendor-a the original question",
+		"//new the original question":               "/new the original question",
+		"/compact the original question":            "/compact the original question",
+		"what does /model vendor-a the original do": "what does /model vendor-a the original do",
+	} {
+		t.Run(sent, func(t *testing.T) {
+			x := newRefusalFixture(t)
+			spec := proto.ExecutionSpec{Runtime: "claude", Model: "vendor-a"}
+			x.cat.Choices = []proto.CombinationVerdict{{Spec: spec}}
+			x.cat.Aliases = []assistantwire.ChatModelAlias{{Name: "sample", Spec: spec}}
+			body, _ := json.Marshal(map[string]string{"text": sent})
+			x.message.Body.Content = string(body)
+			if toast := x.press(t, "om_card", "vendor-c", "om_user"); toast.Type != "success" {
+				t.Fatalf("toast %+v", toast)
+			}
+			started := x.s.ch().started
+			if len(started) != 1 || !strings.HasSuffix(strings.TrimSpace(started[0].text), want) || want[0] != '/' && strings.Contains(started[0].text, sent) && sent != want {
+				t.Fatalf("resent %+v", started)
+			}
+			if len(x.switches) != 1 || x.switches[0].Patch.Model != "vendor-c" {
+				t.Fatalf("the command ran again: %+v", x.switches)
+			}
+		})
+	}
+}
+
 func TestRefusalChoicesNotOffered(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func(*refusalFixture, *channel.Run)
@@ -191,12 +235,14 @@ func TestRefusalPressRefusesSafely(t *testing.T) {
 		want     string
 		switched int
 	}{
-		"answered since":      {func(x *refusalFixture) { x.sess.TurnError = "" }, "card_expired", 0},
-		"working since":       {func(x *refusalFixture) { x.sess.Status = proto.StatusWorking }, "card_expired", 0},
-		"message recalled":    {func(x *refusalFixture) { x.message.Deleted = true }, "refusal_message_gone", 0},
-		"message not read":    {func(x *refusalFixture) { x.readErr = errors.New("no permission") }, "refusal_message_gone", 0},
-		"switch turned down":  {func(x *refusalFixture) { x.outcome = assistantwire.ChatRefused }, "model_refused", 1},
-		"switch still queued": {func(x *refusalFixture) { x.outcome = assistantwire.ChatQueued }, "model_queued", 1},
+		"answered since":        {func(x *refusalFixture) { x.sess.TurnError = "" }, "card_expired", 0},
+		"working since":         {func(x *refusalFixture) { x.sess.Status = proto.StatusWorking }, "card_expired", 0},
+		"message recalled":      {func(x *refusalFixture) { x.message.Deleted = true }, "refusal_message_gone", 0},
+		"a card, not a message": {func(x *refusalFixture) { x.message.Sender.SenderType = "app" }, "refusal_message_gone", 0},
+		"a command alone":       {func(x *refusalFixture) { x.message.Body.Content = `{"text":"/model"}` }, "refusal_message_gone", 0},
+		"message not read":      {func(x *refusalFixture) { x.readErr = errors.New("no permission") }, "refusal_message_gone", 0},
+		"switch turned down":    {func(x *refusalFixture) { x.outcome = assistantwire.ChatRefused }, "model_refused", 1},
+		"switch still queued":   {func(x *refusalFixture) { x.outcome = assistantwire.ChatQueued }, "model_queued", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			x := newRefusalFixture(t)

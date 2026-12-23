@@ -330,6 +330,11 @@ that answers leaves no turn error, and nothing is offered. The message is sent a
 cuts the refused turn (its prompt included) before the next one (`claude_refusal_prune.go`). A turn that had already
 done some work only gets the model switch: sending it again could do that work twice.
 
+What goes again is what went in the first time. On Lark that is the owner's message without the command before it
+(`/model …`, `/new`), which is not run again. A turn started by a button on a card has no message of the owner's, so its
+card only switches the model. On the web the error's words decide (`safeguardsError`, the hub's `safetyrefusal.Text`,
+both held to `testdata/texts.json`), ahead of the session's error code: a refusal sent with a 429 is still a refusal.
+
 ## Tool search behind a gateway (#10365)
 
 Claude Code decides tool search from `ENABLE_TOOL_SEARCH` (read in the 2.1.291 binary): `false` (or `0`, `no`, `off`)

@@ -113,10 +113,11 @@ type RefusalChat interface {
 	// Seen and Claim are the durable record of the messages taken in: one card sends the message once.
 	Seen(id string) bool
 	Claim(id string) (first bool, err error)
-	// Read is the owner's message as it is now; ok is false when it was recalled or can't be read.
-	Read(ctx context.Context, id string) (it Item, ok bool)
-	// Resend sends the owner's message it again under the ID as, and says what went wrong ("": nothing).
-	Resend(ctx context.Context, as string, rt assistantwire.ChatResolved, t assistantwire.ChatTarget, it Item) (failure string)
+	// Read is the owner's message as it is now, and what of it went to t (no "/model …" before the words); ok is false
+	// when it was recalled, can't be read, or is not the owner's own message (a card).
+	Read(ctx context.Context, t assistantwire.ChatTarget, id string) (it Item, content Content, ok bool)
+	// Resend sends that content of the owner's message it again under the ID as, and says what went wrong ("": nothing).
+	Resend(ctx context.Context, as string, rt assistantwire.ChatResolved, t assistantwire.ChatTarget, it Item, content Content) (failure string)
 }
 
 // PressRefusal is a press of one of those buttons: it switches the refused conversation to the model and sends the
@@ -137,12 +138,13 @@ func PressRefusal(ctx context.Context, chat RefusalChat, l i18n.Lang, a *CardAct
 	}
 	// Read before the switch: a message that can't be sent again must not leave half of what the button says done.
 	var it Item // the owner's message
+	var content Content
 	if original != "" {
 		if chat.Seen(card) {
 			return "info", say("already_handled")
 		}
 		var ok bool
-		if it, ok = chat.Read(ctx, original); !ok {
+		if it, content, ok = chat.Read(ctx, t, original); !ok {
 			return "error", say("refusal_message_gone")
 		}
 	}
@@ -173,7 +175,7 @@ func PressRefusal(ctx context.Context, chat RefusalChat, l i18n.Lang, a *CardAct
 	} else if !first {
 		return "info", say("already_handled")
 	}
-	if failure := chat.Resend(ctx, card, rt, t, it); failure != "" {
+	if failure := chat.Resend(ctx, card, rt, t, it, content); failure != "" {
 		return "error", failure
 	}
 	return "success", say("refusal_resent")

@@ -380,6 +380,10 @@ func pvactMessageID(ref viewActionRef, cardMessageID string) string {
 	return PVactKind + "-" + hex.EncodeToString(sum[:16])
 }
 
+// PVactRunID reports whether run id (channel.Run.ID) was started by such a press: it answers a card, not a message of
+// the owner's.
+func PVactRunID(id string) bool { return strings.HasPrefix(id, "fb_"+PVactKind+"-") }
+
 // PVactHost is the subset of the lark Host the secure press delivery needs. The lark module passes its core Host, which
 // already implements it; botcard stays free of the module.
 type PVactHost interface {

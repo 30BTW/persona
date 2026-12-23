@@ -920,6 +920,28 @@ describe("a turn the safeguards refused in a Persona chat", () => {
     expect(banner()).toBeNull();
   });
 
+  // The words say it was refused whatever code the hub read off the rest of them, and whichever service refused.
+  it.each([
+    ["a 429's code", "API Error: 429 Sample's safeguards flagged this session.", { turn_error_code: "rate_limited" }],
+    ["another service", "API Error: This request has been flagged for possible cybersecurity risk.", {}],
+    ["no error on the session yet", REFUSED, { turn_error: undefined }],
+  ])("sends the message, never \"continue\": %s", async (_, text, over) => {
+    refused({ turn_error: text, ...over });
+    transcript.items = [msg("u1", 1, "user", "原来的问题"), msg("e1", 2, "assistant", text)];
+    await draw(true);
+    await waitFor(() => expect(button(banner(), "重新发送")).toBeDefined());
+    if (!("turn_error" in over)) {
+      const opened = vi.fn();
+      const off = onModelPicker("assistant:hub/c1", opened);
+      act(() => button(banner(), "换个模型")!.click());
+      off();
+      expect(opened).toHaveBeenCalledTimes(1);
+    }
+    act(() => button(banner(), "重新发送")!.click());
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0].text).toBe("原来的问题");
+  });
+
   it("does not offer to send it again once the turn had done some work", async () => {
     refused({ turn_error_after_work: true });
     await draw(true);

@@ -123,17 +123,22 @@ func (s core) handleModel(ctx context.Context, ev botcard.MessageEvent, content 
 	return true
 }
 
+// modelWords is a message's text to look for a model command in.
+func modelWords(msgType string, content botcard.Content) string {
+	if msgType != "post" || len(content.Media) == 0 {
+		return content.Text
+	}
+	// Inline media can touch the preceding command without a space.
+	return strings.NewReplacer("[图片]", " [图片]", "[视频]", " [视频]").Replace(content.Text) // i18n-ignore: botcard media marker
+}
+
 // A matched command with no delivery has already been answered. Otherwise
 // callers can wrap the body for a to-do without resolving the target again.
 func (s core) prepareModel(ctx context.Context, ev botcard.MessageEvent, content botcard.Content, t botTarget, topic *feishuTopic, f FeishuFeatures) (*modelDelivery, bool) {
-	words := content.Text
 	if topic != nil {
-		words = openingCommandWords(ev, content)
+		content.Text = openingCommandWords(ev, content)
 	}
-	if ev.Message.MessageType == "post" && len(content.Media) > 0 {
-		// Inline media can touch the preceding command without a space.
-		words = strings.NewReplacer("[图片]", " [图片]", "[视频]", " [视频]").Replace(words) // i18n-ignore: botcard media marker
-	}
+	words := modelWords(ev.Message.MessageType, content)
 	word, _, ok := parseBotCommand(words)
 	verb := modelWord(word)
 	if !ok || reservedModelWord(verb) {
@@ -338,8 +343,8 @@ func (s core) addRefusalChoices(ctx context.Context, l i18n.Lang, r *channel.Run
 	if f, ready := s.feishuFeatures(ctx); !ready || !f.Cards || s.botAllowed(l, f, t) != nil {
 		return
 	}
-	if len(r.Folded) > 0 {
-		original = "" // several messages: no one to send again
+	if len(r.Folded) > 0 || botcard.PVactRunID(r.ID) {
+		original = "" // several messages, or a card button's reply (it answers the card): no one message to send again
 	}
 	botcard.AddRefusalChoices(ctx, s.h, l, t, original, cards...)
 }
@@ -371,18 +376,51 @@ func (c refusalChat) Seen(id string) bool {
 	return slices.Contains(b.st.Seen, id)
 }
 
-func (c refusalChat) Read(ctx context.Context, id string) (it botcard.Item, ok bool) {
+func (c refusalChat) Read(ctx context.Context, t botTarget, id string) (it botcard.Item, content botcard.Content, ok bool) {
 	items, err := c.s.botMessages(ctx, id)
-	if err != nil || len(items) == 0 || items[0].Deleted || c.s.botRecalled(id) {
-		return it, false
+	if err != nil || len(items) == 0 || items[0].Deleted || items[0].Sender.SenderType != "user" || c.s.botRecalled(id) {
+		return it, content, false
 	}
-	return items[0], true
+	it = items[0]
+	content = botcard.ParseContent(it.MsgType, it.Body.Content, it.MentionList())
+	if _, _, slash := parseBotCommand(content.Text); !slash || content.Forward {
+		return it, content, true
+	}
+	cat, err := c.SessionModelCatalog(ctx, assistantwire.ChatModelQuery{Target: t, Lang: string(c.l)})
+	if err != nil {
+		return it, content, false // what the command was can't be told: better not sent than sent with it
+	}
+	return it, content, sentWords(&it, &content, cat)
 }
 
-func (c refusalChat) Resend(ctx context.Context, as string, rt resolvedTarget, t botTarget, it botcard.Item) string {
+// sentWords leaves in content what went to the conversation when the owner sent the message: the words after "/model …"
+// or "/new", as feishuMessage takes them. The command is not run again. ok is false when nothing of it can be sent.
+func sentWords(it *botcard.Item, content *botcard.Content, cat assistantwire.ChatModelCatalog) (ok bool) {
+	if c, matched := modelCommandFor(modelWords(it.MsgType, *content), cat); matched {
+		content.Text = c.body
+		return c.problem == "" && !c.query && (c.body != "" || len(content.Media) > 0)
+	}
+	if len(content.Media) > 0 {
+		return true // the bot's other commands are words alone
+	}
+	switch cmd, rest, _ := parseBotCommand(content.Text); cmd {
+	case "/new", "/新对话": // i18n-ignore: command alias typed by the user
+		words, task := newTaskWords(rest)
+		if content.Text = words; task {
+			it.ParentID = "" // an independent task quotes nothing
+		}
+		return words != ""
+	default:
+		if word, doubled := strings.CutPrefix(cmd, "/"); doubled && (botcard.IsCommandName(word) || botCommandTypo(word) != "") {
+			content.Text = strings.TrimPrefix(strings.TrimSpace(content.Text), "/") // "//stop": the text itself, one slash off (botCommand)
+		}
+	}
+	return true
+}
+
+func (c refusalChat) Resend(ctx context.Context, as string, rt resolvedTarget, t botTarget, it botcard.Item, content botcard.Content) string {
 	var ev botcard.MessageEvent
 	ev.Message.MessageID, ev.Message.ParentID, ev.Message.ChatType, ev.Message.MessageType = it.MessageID, it.ParentID, "p2p", it.MsgType
-	content := botcard.ParseContent(it.MsgType, it.Body.Content, it.MentionList())
 	if err := c.s.sendResolvedAs(ctx, as, &ev, content, t, nil, rt, nil); err != nil {
 		c.s.logf("bots: send a refused message again: %v", err)
 		return modelSendFailure(c.l, err, len(content.Media) > 0)

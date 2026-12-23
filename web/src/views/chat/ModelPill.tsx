@@ -348,8 +348,8 @@ function followsDefaultOf(assistant: AssistantInfo | null, session: Session): bo
 export function useAssistantTurnFix(session: Session | undefined, on: boolean): TurnFix | null {
   const assistant = useStore((s) => s.assistant);
   const kept = useStore((s) => hubHas(s.features, ASSISTANT_MODEL_PICK_FEATURE));
-  // the hub has no code for a safeguards refusal: its words say it (#38992)
-  const fix = on ? turnErrorFix(session?.turn_error_code || (safeguardsError(session?.turn_error) ? "safeguards" : undefined), session?.launcher) : null;
+  // the hub has no code for a safeguards refusal: its words say it (#38992), over a code read off the rest of them (a 429)
+  const fix = on ? turnErrorFix(safeguardsError(session?.turn_error) ? "safeguards" : session?.turn_error_code, session?.launcher) : null;
   if (!fix || !session || fix.action !== "pick_model") return fix;
   const { machine_id: mid, session_id: sid } = session;
   fix.onPickModel = () => requestModelPicker(assistantPickerKey(mid, sid));
