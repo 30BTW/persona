@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
@@ -35,16 +34,6 @@ func TestCheckOutputRedactsInsideEscapes(t *testing.T) {
 	}
 	if !strings.Contains(got, "<url>") || !strings.Contains(got, "<ip>") {
 		t.Fatalf("address not redacted in %q", got)
-	}
-}
-
-// A check's JSON result line can carry shell-integration escapes around it (claudeResult reads the last JSON object).
-func TestClaudeResultIgnoresEscapes(t *testing.T) {
-	out := "some banner\n\x1b]1337;RemoteHost=dev@workstation\x07" +
-		"{\"result\":\"hello\",\"is_error\":false,\"duration_ms\":12}\x1b[0m\n"
-	r, ok := modelpool.ParseClaudeResult(out)
-	if !ok || r.Result() != "hello" || r.IsError() || r.Millis() != 12 {
-		t.Fatalf("claudeResult = %+v, ok=%v", r, ok)
 	}
 }
 

@@ -406,10 +406,6 @@ func guestPathCandidatesIn(p string, pass *codexListPass) []string {
 	return assistant.GuestPathCandidates(p, guestPathResolver(pass))
 }
 
-func isOwnerStateDirCaseFolded(dir string) bool {
-	return assistant.IsOwnerStateDirCaseFolded(dir)
-}
-
 // isOwnerAssistantOrSpacePath reports whether cwd (or any of its ancestors, before or after symlink/case resolution) is an
 // owner assistant directory, multi-manager assistant directory, or space/track directory.
 func (n *Node) isOwnerAssistantOrSpacePath(cwd string) bool {
@@ -437,8 +433,6 @@ func pathEqualOrUnder(candidate, target string) bool {
 func guestRootSpellings(dirs []string, name string, pass *codexListPass) []string {
 	return assistant.GuestRootSpellings(dirs, name, guestPathResolver(pass))
 }
-
-func splitGuestPath(p string) []string { return assistant.SplitGuestPath(p) }
 
 // anyFoldPrefix: some path of cands is one of roots or under it, each component compared with strings.EqualFold.
 func anyFoldPrefix(cands, roots [][]string) bool {

@@ -37,10 +37,6 @@ func (t *toolViewTracker) stripResult(sessionID, toolName string, res *proto.Too
 	t.stripResultOwned(sessionID, 0, 0, toolName, res, nil)
 }
 
-func (t *toolViewTracker) stripResultIf(sessionID, toolName string, res *proto.ToolResult, allow func() bool) {
-	t.stripResultOwned(sessionID, 0, 0, toolName, res, allow)
-}
-
 func (t *toolViewTracker) stripResultOwned(sessionID string, serial int, gen uint64, toolName string, res *proto.ToolResult, allow func() bool) {
 	if t != nil {
 		t.inner.StripResultOwned(sessionID, serial, gen, toolName, res, allow)
@@ -78,23 +74,14 @@ func (t *toolViewTracker) attachWithUsesLazy(sessionID string, items []proto.Ite
 	return t != nil && t.inner.AttachWithUsesLazyIf(sessionID, items, allowBind, extraUsesFn, nil)
 }
 func (t *toolViewTracker) hasSession(id string) bool { return t != nil && t.inner.HasSession(id) }
-func (t *toolViewTracker) hasSessionExact(id string) bool {
-	return t != nil && t.inner.HasSessionExact(id)
-}
 func (t *toolViewTracker) mayAttachRawOwned(sessionID string, serial int, gen uint64, raw json.RawMessage, allowBind bool) bool {
 	return t != nil && t.inner.MayAttachRawOwned(sessionID, serial, gen, raw, allowBind)
-}
-func (t *toolViewTracker) attachRaw(sessionID string, raw json.RawMessage, field string, allowBind bool) json.RawMessage {
-	return t.attachRawOwnedChecked(sessionID, 0, 0, raw, field, allowBind, nil)
 }
 func (t *toolViewTracker) attachRawOwnedChecked(sessionID string, serial int, gen uint64, raw json.RawMessage, field string, allowBind bool, allow func() bool) json.RawMessage {
 	if t == nil {
 		return raw
 	}
 	return t.inner.AttachRawOwnedChecked(sessionID, serial, gen, raw, field, allowBind, allow)
-}
-func (t *toolViewTracker) attachItemRaw(sessionID string, raw json.RawMessage) json.RawMessage {
-	return t.attachItemRawOwnedChecked(sessionID, 0, 0, raw, nil)
 }
 func (t *toolViewTracker) attachItemRawOwnedChecked(sessionID string, serial int, gen uint64, raw json.RawMessage, allow func() bool) json.RawMessage {
 	if t == nil {

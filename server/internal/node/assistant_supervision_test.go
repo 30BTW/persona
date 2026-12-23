@@ -4,6 +4,7 @@ package node
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1314,22 +1315,30 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 		}
 	})
 
-	// The background terminal holds the conversation's settings (#38984). With no edit queued meanwhile, the restart runs on
-	// the mode the send asked for (assistant.send carries it, session.send does not); a queued edit keeps the refusal and
-	// leaves the process (on bypassPermissions) and the queue as they were; an edit refused before is not replayed.
+	// A background terminal holds the settings a send carries (#38984), but not a role change, nor a queued edit (#39558):
+	// the send applies the edit first, then restarts on it, cleaning the terminal once as with none queued. An edit that
+	// something else holds, or that needs a new process itself, keeps the refusal and leaves the process and the queue as they
+	// were: the restart would lose it. One that fails to apply ends the send before the restart; one refused before is not replayed.
 	t.Run("role_change_restart_and_the_settings_edit_queue", func(t *testing.T) {
+		routine := map[string]any{"permission_mode": proto.ModePlan, "task_execution": true, "model_source": map[string]any{"role": "routine", "routine": "job"}}
 		for _, c := range []struct {
-			name, queued, want string
-			failed, refused    bool
-			send               map[string]any
+			name, queued, left, want string // the mode queued before the send, and the one left queued and the one in force after it
+			failed, control          bool
+			code                     string // of the refusal, "" when the role change restarts Codex
+			start, send              map[string]any
 		}{
 			{name: "nothing_queued_restarts_on_the_sends_mode", want: proto.ModePlan, send: map[string]any{"permission_mode": proto.ModePlan}},
-			{name: "a_queued_edit_keeps_the_refusal", queued: proto.ModePlan, want: proto.ModeBypass, refused: true},
-			{name: "a_refused_edit_is_not_replayed", queued: proto.ModePlan, want: proto.ModeBypass, failed: true},
+			{name: "a_queued_edit_is_applied_and_the_restart_runs_on_it", queued: proto.ModePlan, want: proto.ModePlan},
+			{name: "a_queued_edit_keeps_the_refusal", queued: proto.ModeDefault, left: proto.ModeDefault, want: proto.ModePlan, code: "busy", start: routine, send: routine},
+			{name: "a_queued_edit_keeps_the_refusal_under_a_control_request", queued: proto.ModePlan, left: proto.ModePlan, want: proto.ModeBypass, code: "busy", control: true},
+			{name: "a_queued_edit_that_fails_ends_the_send", queued: proto.ModeDefault, left: proto.ModeDefault, want: proto.ModeBypass, code: string(proto.CodeModesUnsupported)},
+			{name: "a_refused_edit_is_not_replayed", queued: proto.ModePlan, left: proto.ModePlan, want: proto.ModeBypass, failed: true},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				node, _, cwd, policy, record, _ := setup(t, `[{"command":"find /tmp/stalled"}]`)
-				raw, err := nodeCall(t, node, "assistant.send", map[string]any{"launcher": "codex", "cwd": cwd, "text": "initial ordinary turn"})
+				params := map[string]any{"launcher": "codex", "cwd": cwd, "text": "initial ordinary turn"}
+				maps.Copy(params, c.start)
+				raw, err := nodeCall(t, node, "assistant.send", params)
 				var res struct {
 					ID string `json:"session_id"`
 				}
@@ -1349,23 +1358,39 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 				})
 				first := procOf(node, id)
 				writeOfflineAssistantHeader(t, node.home, id, cwd, nil)
+				first.mu.Lock()
+				first.lastOut.Store(int64(time.Hour)) // the send applies the edit, not the look once it is quiet
+				if c.control {
+					first.controls = map[string]chan assistantControlResponse{"c": nil}
+				}
+				first.mu.Unlock()
 				node.assistantExec().RememberModes(id, c.queued, "", c.failed) // as a blocked (or refused) edit leaves it
 				modeNow := func() string {
 					node.mu.Lock()
 					defer node.mu.Unlock()
 					return node.modes[id].Mode
 				}
-				params := map[string]any{"session_id": id, "launcher": "codex", "cwd": cwd, "text": "promoted", "supervision_instructions": policy}
+				params = map[string]any{"session_id": id, "launcher": "codex", "cwd": cwd, "text": "promoted", "supervision_instructions": policy}
 				maps.Copy(params, c.send)
 				_, err = nodeCall(t, node, "assistant.send", params)
 				qMode, _, qFailed := node.assistantExec().PendingModes(id)
-				restarted := procOf(node, id) != first
+				restarted, refused := procOf(node, id) != first, c.code != ""
 				var rpcErr *rpc.Error
-				busy := errors.As(err, &rpcErr) && rpcErr.Code == "busy"
-				if busy != c.refused || (err != nil) != c.refused || restarted == c.refused || c.refused && first.stopped.Load() || modeNow() != c.want ||
-					qMode != c.queued || qFailed != c.failed || c.refused && countMethod(t, record, "thread/backgroundTerminals/clean") != 0 {
-					t.Fatalf("err=%v restarted=%v mode %q queue=(%q, failed %v), want refused=%v mode %q and the queue as it was",
-						err, restarted, modeNow(), qMode, qFailed, c.refused, c.want)
+				code := ""
+				if errors.As(err, &rpcErr) {
+					code = string(rpcErr.Code)
+				}
+				cleans := countMethod(t, record, "thread/backgroundTerminals/clean")
+				first.mu.Lock()
+				listed := len(first.tasks)
+				first.mu.Unlock()
+				if code != c.code || (err != nil) != refused || restarted == refused || refused && (first.stopped.Load() || !first.alive() || listed != 1) || modeNow() != c.want ||
+					qMode != c.left || qFailed != (c.failed || refused && c.code != "busy") || cleans != map[bool]int{false: 1}[refused] {
+					t.Fatalf("err=%v (%s) restarted=%v mode %q queue=(%q, failed %v) cleans=%d listed=%d, want code %q mode %q queue %q",
+						err, code, restarted, modeNow(), qMode, qFailed, cleans, listed, c.code, c.want, c.left)
+				}
+				if sent, _ := os.ReadFile(record); !refused && strings.Contains(string(sent[bytes.LastIndex(sent, []byte(`"thread/resume"`)):]), `"sandbox":"read-only"`) != (c.want == proto.ModePlan) {
+					t.Fatalf("the new process does not run on mode %q", c.want)
 				}
 			})
 		}

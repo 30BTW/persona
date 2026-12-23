@@ -5,6 +5,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -360,7 +361,7 @@ func TestCodexFullAccessManagedRefusalIsReturned(t *testing.T) {
 	}
 }
 
-func assistantPermissionUpdates(t *testing.T, f *fakeAppServer) {
+func assistantPermissionUpdates(t *testing.T, f *fakeAppServer, kept ...map[string]any) {
 	t.Helper()
 	f.results["configRequirements/read"] = map[string]any{"requirements": nil}
 	f.onCall = func(method string, raw json.RawMessage) (any, *codexError, bool) {
@@ -375,6 +376,10 @@ func assistantPermissionUpdates(t *testing.T, f *fakeAppServer) {
 			return map[string]any{}, nil, true
 		}
 		params["approvalsReviewer"] = "user"
+		for _, settings := range kept { // a server reports every setting, also those the update leaves out
+			maps.Copy(settings, params)
+			params = settings
+		}
 		if params["model"] == nil {
 			params["model"] = "example"
 		}

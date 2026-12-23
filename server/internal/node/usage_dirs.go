@@ -32,17 +32,7 @@ func init() {
 	usageledger.TempRoots = func() []string { return usageTempRoots() }
 }
 
-func usageTempRoot(path string) string { return usageledger.TempRoot(path) }
-func usageTempDir(path string) bool    { return usageledger.TempDir(path) }
-func homeRelative(path, home string) string {
-	return usageledger.HomeRelative(path, home)
-}
-func usageHost(h string) bool            { return usageledger.HostName(h) }
-func usageSegment(s string) bool         { return usageledger.Segment(s) }
-func gitConfigOf(worktree string) string { return usageledger.GitConfigOf(worktree) }
-func rootCommit(ctx context.Context, worktree string) string {
-	return usageledger.RootCommit(ctx, worktree)
-}
+func usageTempDir(path string) bool { return usageledger.TempDir(path) }
 
 // headCwd reads the first cwd of a transcript head through the bound zst port.
 func headCwd(path string) string {
