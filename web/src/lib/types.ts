@@ -1183,6 +1183,8 @@ export interface Injected {
 
 export interface ItemsPage {
   items: Item[];
+  /** Source-authoritative display metadata, present only for a negotiated timeline read. */
+  timeline_entries?: import("./assistant-timeline-wire").TimelineEntryMeta[];
   clear_floor_seq?: number;
   has_more?: boolean;
   more_after?: boolean;
