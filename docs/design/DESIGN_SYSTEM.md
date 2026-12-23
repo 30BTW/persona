@@ -4839,7 +4839,8 @@ no handles on an untouched list (the owner, 2026-12-02; an **Arrange chats** mod
 before). With a mouse or a pen, press a row and hold it still for 300 ms: it lifts (half faded, the pointer a closed
 hand), a 2 px accent line on the row under the pointer shows where it lands (above that row when it moves up, below
 when it moves down), and the release saves the whole order; Escape or a release away from the rows puts it back, a
-press that moves sooner is an ordinary click or drag, and the click that ends a move never opens the row
+press that moves sooner is an ordinary click or drag (in the sidebar with groups, a drag into one: "Conversation groups
+in the sidebar"), and the click that ends a move never opens the row
 (`web/src/views/assistant/hold-arrange.ts`, loaded on the first pointer over the list). A finger's long press keeps
 opening the row's menu, where **Move up / Move down** (with "Or press and hold a row, then drag it" as their tooltip)
 do the same for touch and keyboard users, and **Use activity time** (Reset with Undo) appears once the order is the
@@ -4877,8 +4878,13 @@ the tag "planning". A chat is in one group at a time, which the hub keeps on eve
   directions' 2 px accent drop line.
 - **On a chat** (Recent's or a group's; not the main chat, a direction lead or the built-in supervisor): its menu starts
   with **New group…**, **Move to group ›** (each group with its color dot, the current one checked, New group… last) and
-  **Remove from group** while it is in one. A held chat (300 ms, as in "Arranging conversations in place") lands in a
-  group when dropped on its capsule (a 2 px accent ring) or among its rows, and leaves its group when dropped on Recent.
+  **Remove from group** while it is in one. A chat dragged onto another group's
+  capsule, its rows or its empty line goes into it, and onto Recent leaves its group; the capsule takes a 2 px accent ring.
+  As with a browser's tab, no hold is needed (#39557): a press that moves more than 5 px lifts the row at once, for the
+  groups alone. Changing the order still takes the 300 ms hold of "Arranging conversations in place", so a hand that slips
+  never changes it. Released anywhere else, a direct drag changes nothing and does not open the chat. It also works while
+  Recent is sorted by time, which has no order to change, and for a chat waiting for you and the open chat past Recent's
+  count. It takes the place of the browser's own drag of the row's link, which a press with ⌘ or Ctrl keeps.
 - **New group / Edit group** is a small card beside what opened it, a bottom sheet on a phone: a name field (the search
   field's look), the eight colors as a radio group, and for a new group the in-use tags that are not groups yet as one-click
   names; a name ungrouped chats already carry says they join too (one already in a group stays there). Enter creates; a color applies at once; a rename reaches
