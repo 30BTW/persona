@@ -1663,7 +1663,10 @@ export class ClientConnectionController {
         if (Object.keys(data).every((key: string): boolean => ['type', 'manager', 'sidebar', 'event_seq'].includes(key))) return;
       }
       this.host.workspace()?.onEvent(data);
-      if (type === 'tool_call' && !this.model.profile.debugMock) this.host.dispatchDeviceEvent(payload);
+      const deviceRelayFrame = type === 'device_relay_call' || type === 'device_relay_cancel';
+      if ((type === 'tool_call' || deviceRelayFrame) && !this.model.profile.debugMock) {
+        this.host.dispatchDeviceEvent(payload);
+      }
       if ((type === 'urgent_call' || type === 'live_calls' ||
         (type === 'conversation_deleted' && (!Wire.text(data, 'manager') || Wire.text(data, 'manager') === this.model.profile.manager))) &&
         !this.model.isDetached()) this.host.dispatchCallEvent(type, data);
