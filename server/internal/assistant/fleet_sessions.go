@@ -307,7 +307,7 @@ func (s *Service) reconnectedTurnEnd(machine string, sess proto.Session, observe
 func (s *Service) reconnectedTaskEnd(machine, todo string, conn time.Time, group []proto.Session, observedAt time.Time) {
 	ctx, now := context.Background(), time.Now()
 	for _, sess := range group {
-		if taskapp.SessionSettleVeto(sess, now) || taskapp.SessionPendingWorkVeto(sess) {
+		if taskapp.SessionSettleVeto(sess, now) || taskapp.SessionPendingWorkVeto(sess) || s.queuedFor(sess.SessionID) > 0 {
 			return
 		}
 	}

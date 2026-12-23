@@ -1244,7 +1244,7 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 	for i, c := range agents {
 		retry, retrying := b.retry[turnRecoveryKey{Todo: t.ID, Machine: c.MachineID, Session: c.SessionID}]
 		// A closed row can still need its settlement read retried.
-		if p.Proven(c) && (!retrying || retry.look != lookOf(c)) || !taskAgentSettledIn(t, probe, probe[i]) || limitTakenUp(c, now) {
+		if p.Proven(c) && (!retrying || retry.look != lookOf(c)) || !s.taskAgentSettledIn(t, probe, probe[i]) || limitTakenUp(c, now) {
 			continue
 		}
 		for _, e := range b.doc.InboxEvents {
@@ -1265,7 +1265,7 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 	startUnknown := known && e.Signal != nil && e.Signal.Kind == sigUnjudged && e.Signal.Key == "start-unknown@"+t.ID && confirmed
 	fallback := len(candidates) == 0 // the representative, picked before a stopped row's last turn was read
 	if fallback {
-		if waiting || !taskAgentsSettledCurrent(t, probe, gone) {
+		if waiting || !s.taskAgentsSettledCurrent(t, probe, gone) {
 			b.mu.Unlock()
 			flushWatchTurnSignals(ctx, s, t, startUnknown, tell)
 			return // one works, waits, or is not listed: its end comes later
@@ -1277,7 +1277,7 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 	}) {
 		tell = &e
 	}
-	needsWork := known && e.judgmentRetryDue(now) && taskAgentsSettledCurrent(t, probe, gone) || e.restoreUnlinked || slices.ContainsFunc(candidates, func(row proto.Session) bool {
+	needsWork := known && e.judgmentRetryDue(now) && s.taskAgentsSettledCurrent(t, probe, gone) || e.restoreUnlinked || slices.ContainsFunc(candidates, func(row proto.Session) bool {
 		if !s.machineFresh(row.MachineID) {
 			return false
 		}
@@ -1310,7 +1310,7 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 		defer release()
 		recoveryCtx, releaseCtx := b.judging.Ctx(context.WithoutCancel(ctx)) // ended by the stop (stopTasks): no write after it
 		defer releaseCtx()
-		if known && e.judgmentRetryDue(now) && taskAgentsSettledCurrent(t, probe, gone) {
+		if known && e.judgmentRetryDue(now) && s.taskAgentsSettledCurrent(t, probe, gone) {
 			if i := slices.IndexFunc(probe, func(row proto.Session) bool { return e.Machine == row.MachineID && e.Session == row.SessionID }); i >= 0 {
 				s.retryFailedTaskJudgment(recoveryCtx, t, e, probe[i])
 			}
@@ -1452,7 +1452,7 @@ func (s *Service) recoverUnjudgedResumed(ctx context.Context, t Todo, curRaw []p
 	agents, proofs := s.proveStoppedRound(ctx, cur, curRaw)
 	now := time.Now()
 	target, ok := roundbind.SelectRankedSession(agents, proofs.Rank)
-	if !ok || !taskAgentsSettledCurrent(cur, agents, gone) || slices.ContainsFunc(agents, func(c proto.Session) bool { return sessionBlocksResumed(ctx, s, c, now) }) {
+	if !ok || !s.taskAgentsSettledCurrent(cur, agents, gone) || slices.ContainsFunc(agents, func(c proto.Session) bool { return sessionBlocksResumed(ctx, s, c, now) }) {
 		return
 	}
 	gen, conn := s.machineProofEpoch(target.MachineID)
@@ -1657,7 +1657,7 @@ func reconcileStoppedResumedForAccept(ctx context.Context, s *Service, t Todo, r
 					agents, _ := s.proveStoppedRound(ctx, t, listed)
 					now := time.Now()
 					return roundbind.AllListedSessionsSettled(agents, func(c proto.Session) bool {
-						return s.machineFresh(c.MachineID) && !sessionBlocksResumed(ctx, s, c, now) && taskAgentSettledIn(t, agents, c)
+						return s.machineFresh(c.MachineID) && !sessionBlocksResumed(ctx, s, c, now) && s.taskAgentSettledIn(t, agents, c)
 					}, func(c proto.Session) ([]proto.Item, bool) { return s.lastTurnItems(ctx, c.MachineID, c.SessionID) }, taskTurnAwaitingAnswer)
 				}, func() {
 					s.recoverUnjudgedResumed(ctx, t, listed, roundbind.MarkAllGone(gone, len(unlisted), func(i int) [2]string { return [2]string{active[unlisted[i]].MachineID, active[unlisted[i]].SessionID} }), true)

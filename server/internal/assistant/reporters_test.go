@@ -162,8 +162,8 @@ func TestStopReportingDropsSupervisionQueuedBeforeRestart(t *testing.T) {
 	if w := serve(s, "POST", "/api/v1/assistant/conversations/lark1/stop", ""); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if q, _ := s.queuedRelays(); len(q["conv1"]) != 0 {
-		t.Fatalf("the stopped task's pre-restart supervision is still queued: %q", q["conv1"])
+	if n := s.queuedFor("conv1"); n != 0 {
+		t.Fatalf("the stopped task's pre-restart supervision is still queued: %d", n)
 	}
 }
 

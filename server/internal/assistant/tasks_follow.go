@@ -522,11 +522,11 @@ func (s *Service) canFastSettleDoneReport(ctx context.Context, machine, sid stri
 	}
 	gone := supersededAgents(t, rawAgents)
 	agents := s.proveStoppedAgents(ctx, t, currentTaskAgents(rawAgents, gone))
-	if !taskAgentsSettledCurrent(t, agents, gone) {
+	if !s.taskAgentsSettledCurrent(t, agents, gone) {
 		return false
 	}
 	for _, a := range agents {
-		if a.Starting || len(a.Queued) > 0 || a.QueuedRelayed > 0 ||
+		if a.Starting || len(a.Queued) > 0 || a.QueuedRelayed > 0 || s.queuedFor(a.SessionID) > 0 ||
 			logicalrow.HasPendingInput(&a) ||
 			limitTakenUp(a, now) || transientRateLimited(a) {
 			return false
@@ -713,12 +713,12 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 			}
 		}
 	}
-	if !reached || !taskAgentsSettledCurrent(t, agents, gone) {
+	if !reached || !s.taskAgentsSettledCurrent(t, agents, gone) {
 		if unreachable != nil {
 			*unreachable = !reached
 		}
 		// An event belongs to one Agent's turn, not the aggregate task's completion.
-		if taskAgentSettled(inboxRecipient) && !limitTakenUp(inboxRecipient, time.Now()) {
+		if s.queuedFor(inboxRecipient.SessionID) == 0 && taskAgentSettled(inboxRecipient) && !limitTakenUp(inboxRecipient, time.Now()) {
 			items, read := s.lastTurnItems(ctx, machine, sid)
 			if _, closed := turnEndOf(items); read && closed &&
 				s.taskInboxTurnEnded(ctx, t, inboxRecipient, items, turnread.Silent(items)) {
@@ -732,7 +732,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 	}
 	var last, cut proto.Session
 	for _, c := range agents {
-		if !taskAgentSettledIn(t, agents, c) { // as taskAgentsSettled read it: a done report's left-over shells do not hold it
+		if !s.taskAgentSettledIn(t, agents, c) { // as taskAgentsSettled read it: a done report's left-over shells do not hold it
 			return settleLater
 		}
 		if !c.Assistant && transientRateLimited(c) {

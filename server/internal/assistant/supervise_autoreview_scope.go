@@ -64,7 +64,7 @@ func (s *Service) autoReviewTargetWithList(ctx context.Context, t Todo) (proto.S
 			return proto.Session{}, "", nil, whyReviewLoop
 		}
 	}
-	if !taskAgentsSettledCurrent(t, agents, gone) {
+	if !s.taskAgentsSettledCurrent(t, agents, gone) {
 		return proto.Session{}, "", nil, whyReviewUnknown
 	}
 	c := pickTaskAgent(currentTaskAgents(agents, gone))

@@ -418,7 +418,7 @@ func (s *Service) cancelNodeSupervisionOn(ctx context.Context, machine string, l
 	off := &s.supervise.off
 	now := time.Now()
 	for _, c := range list {
-		if !c.Assistant || len(c.Queued) == 0 {
+		if !c.Assistant || len(c.Queued) == 0 && s.queuedFor(c.SessionID) == 0 {
 			continue
 		}
 		key := machine + "|" + c.SessionID

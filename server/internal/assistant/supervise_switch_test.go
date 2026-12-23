@@ -455,7 +455,7 @@ func TestAutoSupervisionOffCancelsNodeQueuedInput(t *testing.T) {
 		}
 		return out
 	}
-	queued := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking, Queued: []string{"督办消息"}}
+	queued := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking, Queued: []string{"📋 督办：检查进度"}}
 	idle := proto.Session{SessionID: "conv9", MachineID: "server", Assistant: true, Status: proto.StatusWorking}
 	agent := proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusWorking, Queued: []string{"typed ahead"}}
 	f.setSessions("server", queued, idle, agent)
@@ -470,7 +470,7 @@ func TestAutoSupervisionOffCancelsNodeQueuedInput(t *testing.T) {
 		t.Fatalf("cancel went to %v, want only the assistant conversation with a waiting queue", got)
 	}
 	// A reconnect: another conversation's queue appears in the list the manager gets.
-	late := proto.Session{SessionID: "conv2", MachineID: "server", Assistant: true, Status: proto.StatusWorking, Queued: []string{"督办消息"}}
+	late := proto.Session{SessionID: "conv2", MachineID: "server", Assistant: true, Status: proto.StatusWorking, Queued: []string{"📋 督办：检查进度"}}
 	f.setSessions("server", queued, late)
 	s.drainRelays("server", []proto.Session{queued, late})
 	waitFor(t, "the cancel after the reconnect", func() bool { return len(cancels()) == 2 })

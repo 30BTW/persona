@@ -603,7 +603,7 @@ func (s *Service) backfillStoppedWait(ctx context.Context, t Todo, agents []prot
 				break
 			}
 		}
-		if session.SessionID == "" || session.UpdatedAt.IsZero() || session.UpdatedAt.Before(a.LinkedAt) || !taskAgentSettledIn(t, agents, session) || session.State == proto.StateWorking || session.Starting || session.AwaitsReply || session.Loop != nil || len(session.Queued) != 0 || session.TurnError != "" || session.ReadOnlyReason != "" {
+		if session.SessionID == "" || session.UpdatedAt.IsZero() || session.UpdatedAt.Before(a.LinkedAt) || !s.taskAgentSettledIn(t, agents, session) || session.State == proto.StateWorking || session.Starting || session.AwaitsReply || session.Loop != nil || len(session.Queued) != 0 || session.TurnError != "" || session.ReadOnlyReason != "" {
 			return t, false
 		}
 		if a.Via == "" {

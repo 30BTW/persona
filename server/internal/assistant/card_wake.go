@@ -257,7 +257,7 @@ func (s *Service) recoverCardWakes(ctx context.Context, machine string, sess pro
 	b.cardWakeActions.acquire(to)
 	defer b.cardWakeActions.release(to)
 	b.mu.Lock()
-	if !s.relayLocked(ctx) || len(b.st.CardWakes) == 0 {
+	if !s.relayLocked(ctx) || len(b.st.CardWakes) == 0 || len(b.st.Queue[to]) > 0 || recipient != to && len(b.st.Queue[recipient]) > 0 {
 		b.mu.Unlock()
 		return
 	}

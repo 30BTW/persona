@@ -196,8 +196,11 @@ func TestQuietNoticeWaitsForTheTurn(t *testing.T) {
 	if n := s.queuedFor("conv1"); n != 1 {
 		t.Fatalf("%d queued", n)
 	}
-	if q, _ := s.queuedRelays(); len(q["conv1"]) != 1 || q["conv1"][0] != "督办消息" {
-		t.Fatalf("shown waiting: %q", q["conv1"])
+	if waiting, ok := s.relayWaitingFor("conv1"); !ok || !waiting {
+		t.Fatalf("relayWaitingFor = (%v, %v), want (true, true)", waiting, ok)
+	}
+	if q, ok := s.queuedRelays(); !ok || len(q["conv1"]) != 0 {
+		t.Fatalf("supervision message leaked into queuedRelays: ok=%v shown=%q", ok, q["conv1"])
 	}
 	if len(f.notices()) != 0 {
 		t.Fatal("sent while the main conversation runs")

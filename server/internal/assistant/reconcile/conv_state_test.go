@@ -68,7 +68,7 @@ func TestDeriveConversationStateMatrix(t *testing.T) {
 		},
 		{
 			name:              "paused_unknown_manager_queue_falls_back_to_queued_relayed",
-			row:               proto.Session{Status: proto.StatusIdle, State: proto.StateIdle, Queued: []string{"督办消息"}, QueuedRelayed: 1},
+			row:               proto.Session{Status: proto.StatusIdle, State: proto.StateIdle, Queued: []string{"来自「Peer」：sync"}, QueuedRelayed: 1},
 			managerQueueKnown: false,
 			wantState:         reconcile.StatePaused,
 			wantReason:        "manager_queue_waiting",
@@ -222,7 +222,7 @@ func TestDeriveConversationStateMatrix(t *testing.T) {
 		},
 		{
 			name:              "paused_manager_queue_only_still_accepts_drain",
-			row:               proto.Session{Status: proto.StatusIdle, State: proto.StateIdle, Queued: []string{"督办消息"}, QueuedRelayed: 1},
+			row:               proto.Session{Status: proto.StatusIdle, State: proto.StateIdle, Queued: []string{"来自「Peer」：sync"}, QueuedRelayed: 1},
 			managerQueued:     1,
 			managerQueueKnown: true,
 			wantState:         reconcile.StatePaused,

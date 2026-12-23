@@ -757,12 +757,12 @@ func TestMainBackgroundHoldsTurnKeepsBackgroundWorkOutOfTheMainRound(t *testing.
 			if !ok {
 				t.Fatal("the relay state could not be read")
 			}
-			wantKept, wantRounds := 0, len(background)
+			wantKept, wantVisible, wantRounds := 0, 0, len(background)
 			if on {
-				wantKept, wantRounds = len(background), 0
+				wantKept, wantVisible, wantRounds = len(background), len(background)-1, 0
 			}
-			if got := len(kept["conv1"]); got != wantKept {
-				t.Fatalf("kept beside the main chat = %d (%v), want %d", got, kept["conv1"], wantKept)
+			if gotLater, gotShown := len(laterFor(s, "conv1")), len(kept["conv1"]); gotLater != wantKept || gotShown != wantVisible {
+				t.Fatalf("kept beside the main chat = %d (shown %d: %v), want %d (shown %d)", gotLater, gotShown, kept["conv1"], wantKept, wantVisible)
 			}
 			if got := len(f.notices()); got != wantRounds {
 				t.Fatalf("%d background messages started a round in the main conversation, want %d", got, wantRounds)

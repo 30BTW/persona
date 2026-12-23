@@ -63,7 +63,7 @@ func (s *Service) runReconnectEndRecheck(ctx context.Context, w schedule.Delayed
 			return true
 		}
 		if presence != sessionPresencePresent || row.Status == proto.StatusWorking ||
-			taskapp.SessionSettleVeto(row, now) || taskapp.SessionPendingWorkVeto(row) ||
+			taskapp.SessionSettleVeto(row, now) || taskapp.SessionPendingWorkVeto(row) || s.queuedFor(row.SessionID) > 0 ||
 			!taskapp.ReconnectRowUnchanged(row, rev, uat) {
 			return false
 		}
