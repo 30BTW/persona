@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
@@ -46,8 +47,23 @@ func (n *Node) agyInstalled() bool {
 // agyHookCommand is the command of one entry: this binary in report-only mode, with the node's directory named when
 // it is not the default (agy runs the hook with the terminal's environment, which has no PERSONA_HOME).
 func agyHookCommand(bin, dir, home, event string) string {
+	return agyHookCommandFor(runtime.GOOS, bin, dir, home, event)
+}
+
+// agyHookCommandFor builds agyHookCommand for goos. agy runs a hook command through the platform shell: POSIX sh
+// elsewhere and cmd.exe on Windows, where agy passes it as `cmd /s /c "<command>"`.
+func agyHookCommandFor(goos, bin, dir, home, event string) string {
+	quote := shellQuote
+	if goos == "windows" {
+		// cmd.exe has no single-quote syntax; double quotes keep a path with spaces in one word, and a Windows
+		// path cannot contain `"`, so nothing needs escaping. The command adds no outer quotes of its own: agy
+		// already wraps the whole command in the quotes of its `cmd /s /c "<command>"`, and cmd strips that outer
+		// pair. When --persona-home adds a second quoted path, an extra pair here would instead make cmd strip the
+		// first and last quote of the command itself and break it.
+		quote = func(s string) string { return `"` + s + `"` }
+	}
 	return agy.HooksOrchCommand(bin, dir, home, event, agy.HooksOrchDeps{
-		ShellQuote: shellQuote,
+		ShellQuote: quote,
 		DataDir:    identity.DataDir,
 		HomeFlag:   nodeclient.HomeFlag,
 		AgyFlag:    nodeclient.AgyFlag,

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
@@ -291,10 +292,20 @@ func TestAgyHooksInstall(t *testing.T) {
 		t.Fatalf("install: %v %v", changed, err)
 	}
 	b, _ := os.ReadFile(agyPluginFile(path, "hooks.json"))
-	for _, part := range []string{"'/opt/my tools/personad' hook --persona-home /data/persona --agy Stop", `"timeout": 5`} {
-		if !strings.Contains(string(b), part) {
-			t.Errorf("plugin hooks %s lacks %q", b, part)
-		}
+	var top map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(b, &top); err != nil {
+		t.Fatal(err)
+	}
+	var stop []struct {
+		Command string `json:"command"`
+		Timeout int    `json:"timeout"`
+		Type    string `json:"type"`
+	}
+	if err := json.Unmarshal(top["persona-agy"]["Stop"], &stop); err != nil {
+		t.Fatal(err)
+	}
+	if wantCmd := agyHookCommand("/opt/my tools/personad", "/data/persona", "/home/u", "Stop"); len(stop) != 1 || stop[0].Command != wantCmd || stop[0].Timeout != 5 || stop[0].Type != "command" {
+		t.Errorf("plugin hooks Stop = %+v, want command %q timeout 5 type command", stop, wantCmd)
 	}
 	if err := filepath.WalkDir(dir, func(p string, entry fs.DirEntry, err error) error {
 		if err == nil && !entry.IsDir() {
@@ -353,7 +364,8 @@ func TestAgyHooksStableBinary(t *testing.T) {
 			t.Fatal(err)
 		}
 		want, err := agyHooksWanted(tc.bin, "", home)
-		if err != nil || stableAgyHookBin(tc.bin, home) != tc.want || !strings.Contains(string(want), tc.want+" hook") {
+		wantCmd := agyHookCommand(tc.want, "", home, "Stop")
+		if err != nil || stableAgyHookBin(tc.bin, home) != tc.want || !strings.Contains(string(want), wantCmd) {
 			t.Fatalf("binary selection for %o %q: %s %v", tc.mode, tc.bin, want, err)
 		}
 	}
@@ -396,9 +408,47 @@ func TestAgyPostToolUsePreservesLifecycle(t *testing.T) {
 }
 
 func TestAgyHooksDefaultDirOmitsHomeFlag(t *testing.T) {
-	cmd := agyHookCommand("/bin/personad", "", "/h", "Stop")
+	cmd := agyHookCommandFor("linux", "/bin/personad", "", "/h", "Stop")
 	if cmd != "/bin/personad hook --agy Stop" {
 		t.Errorf("cmd = %q", cmd)
+	}
+}
+
+func TestAgyHookCommandQuoting(t *testing.T) {
+	t.Setenv("PERSONA_HOME", "")
+	for _, tc := range []struct {
+		name, goos, bin, dir, home, event, want string
+	}{
+		{
+			"windows quotes the binary", "windows",
+			`C:\Program Files\Persona\bin\persona-node.exe`, "", `C:\Users\Test User`, "Stop",
+			`"C:\Program Files\Persona\bin\persona-node.exe" hook --agy Stop`,
+		},
+		{
+			"windows quotes a home directory with spaces", "windows",
+			`C:\Program Files\Persona\bin\persona-node.exe`, `D:\Persona Data\node`, `C:\Users\Test User`, "PostToolUse",
+			`"C:\Program Files\Persona\bin\persona-node.exe" hook --persona-home "D:\Persona Data\node" --agy PostToolUse`,
+		},
+		{
+			"linux keeps POSIX quoting", "linux",
+			"/opt/my tools/personad", "/data/persona", "/home/u", "Stop",
+			`'/opt/my tools/personad' hook --persona-home /data/persona --agy Stop`,
+		},
+		{
+			"darwin keeps POSIX quoting", "darwin",
+			"/opt/my tools/personad", "/Users/u/Persona Data", "/Users/u", "SessionStart",
+			`'/opt/my tools/personad' hook --persona-home '/Users/u/Persona Data' --agy SessionStart`,
+		},
+	} {
+		if got := agyHookCommandFor(tc.goos, tc.bin, tc.dir, tc.home, tc.event); got != tc.want {
+			t.Errorf("%s: command = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	// A directory equal to the platform's default data directory omits --persona-home on Windows too.
+	home := `C:\Users\Test User`
+	got := agyHookCommandFor("windows", `C:\bin\persona-node.exe`, identity.DataDir(home), home, "Stop")
+	if want := `"C:\bin\persona-node.exe" hook --agy Stop`; got != want {
+		t.Errorf("default directory: command = %q, want %q", got, want)
 	}
 }
 
