@@ -29,6 +29,12 @@ configuration change. Read `docs/SUPER_RULES.md`, `CLAUDE.md`, `CONTRIBUTING.md`
    exact base/head: `overall_correctness` is `patch is correct` and there are **zero P0/P1 findings**.
    P2/P3 notes remain visible and non-blocking. A stale review, timeout, denied tool, malformed JSON, self-written
    approval, ordinary comment claiming a pass, or the legacy watcher's P1-as-note policy cannot satisfy this gate.
+   The review must apply the root `REVIEW.md` plus every colocated `REVIEW.md` in the changed paths' ancestor
+   chain, including `docs/review/ux-invariants.md` and its synced block for client/UX and server
+   projection changes; require the trusted exact-head verification result of
+   `scripts/hooks/sync_review_ux.py --check` to be green when the diff touches those files (run it from
+   the trusted maintainer checkout as part of the gates below, never from PR-controlled content).
+   The shipped `pr_watch.py` P0-only gate is not a substitute for this ma-review result.
 5. Record commands, results, and artifact provenance against the exact head and tested merge base. A new head
    invalidates all review and verification evidence. If the base moves, stop and re-establish review and gates
    for the new merge result; do not reuse an exception or silently merge a different tree.

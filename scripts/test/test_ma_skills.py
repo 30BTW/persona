@@ -46,6 +46,29 @@ class ManagedAgentSkillsTests(unittest.TestCase):
             with self.subTest(skill=name):
                 self.assertIn(f".claude/skills/{name}/SKILL.md", discovered)
 
+    def test_ux_sync_check_is_orchestrator_evidence_not_reviewer_execution(self):
+        # ma-review is strictly read-only and forbids executing repository scripts; the sync
+        # zero-drift check must be consumed as SHA-isolated orchestrator evidence, not run by
+        # the semantic reviewer. Missing evidence must be reported explicitly.
+        review = (ROOT / ".claude/skills/ma-review/SKILL.md").read_text(encoding="utf-8")
+        flat = re.sub(r"\s+", " ", review)
+        self.assertNotIn("python3 scripts/hooks/sync_review_ux.py", flat)
+        self.assertIn("must never execute `scripts/hooks/sync_review_ux.py`", flat)
+        self.assertIn("SHA-isolated `sync_review_ux.py --check` evidence", flat)
+        self.assertIn("report the gap explicitly in the JSON result", flat)
+
+        # ma-merge owns the trusted gate run and must still require the exact-head result.
+        merge = (ROOT / ".claude/skills/ma-merge/SKILL.md").read_text(encoding="utf-8")
+        merge_flat = re.sub(r"\s+", " ", merge)
+        self.assertIn("exact-head verification result of `scripts/hooks/sync_review_ux.py --check`",
+                      merge_flat)
+
+        # The watcher loop attributes the guard to its verification lane, not semantic review.
+        loop = (ROOT / ".claude/skills/pr-review-merge-loop/SKILL.md").read_text(encoding="utf-8")
+        loop_flat = re.sub(r"\s+", " ", loop)
+        self.assertNotIn("python3 scripts/hooks/sync_review_ux.py", loop_flat)
+        self.assertIn("run by the verification lane", loop_flat)
+
 
 if __name__ == "__main__":
     unittest.main()

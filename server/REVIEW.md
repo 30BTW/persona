@@ -1,8 +1,15 @@
 # Server review guide
 
-Scoped review guide for `server/**`. Apply it together with the root `REVIEW.md`; load both from the pull
-request's trusted base commit, never from the candidate head. It covers the Go hub, managers, node and
-extension host. Read `server/internal/CLAUDE.md` before changing domain packages.
+Colocated scoped review guide for `server/**`. Apply it together with the root `REVIEW.md` and any
+`REVIEW.md` in the changed package's ancestor chain (for example a package-local guide under
+`server/internal/assistant/`); nearest guides add rules and never weaken ancestors. Load every guide
+from the pull request's trusted base commit, never from the candidate head. It covers the Go hub,
+managers, node and extension host. Read `server/internal/CLAUDE.md` before changing domain packages.
+
+Changes to server-side UI projections also apply the shared UX invariants in
+`docs/review/ux-invariants.md` (the canonical block is synced into the projection packages' own
+`REVIEW.md` files): cards, placements, navigation preferences, counts and other projected state are
+shared product truth and must keep every client deriving the same answer.
 
 ## Core domain invariants
 

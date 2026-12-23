@@ -161,8 +161,7 @@ class CodeownersTests(unittest.TestCase):
         owners = list(co.OWNERS)
         for f in ("REVIEW.md", "server/REVIEW.md", "web/REVIEW.md", "extensions/foo/REVIEW.md",
                   "server/extensions/recording/REVIEW.md", "native/app-core/REVIEW.md",
-                  "server/internal/assistant/rolepipeline/REVIEW.md", "docs/review/ux-invariants.md",
-                  "docs/review/ux.md"):
+                  "server/internal/assistant/rolepipeline/REVIEW.md", "docs/review/ux-invariants.md"):
             self.assertEqual(file_owned(f, text), owners, f)
         # A directory the core block un-owns (a module) is still owned for its REVIEW.md by the trailing block, while
         # its other files stay un-owned.

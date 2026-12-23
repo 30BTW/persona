@@ -1,8 +1,12 @@
 # Native app-core review guide
 
-Scoped review guide for `native/app-core/**`. Apply it together with the root `REVIEW.md`; load both from the
-pull request's trusted base commit, never from the candidate head. It covers the shared Rust client core, its
-runtime and its FFI boundary.
+Colocated scoped review guide for `native/app-core/**`. Apply it together with the root `REVIEW.md`
+and any `REVIEW.md` in ancestor directories; the nearest guide adds rules and never weakens an
+ancestor. Load every guide from the pull request's trusted base commit, never from the candidate head.
+It covers the shared Rust client core, its runtime and its FFI boundary.
+
+The cross-client UX invariants in `docs/review/ux-invariants.md` apply to client-facing behavior built
+on this core; the synced block in the client `REVIEW.md` files is their canonical copy.
 
 ## Core state machines and modules
 
@@ -25,7 +29,8 @@ Changes to `Continuity`, `Sync`, `Storage`, `Envelope`, `Gates`, `persona-core-r
 
 Main-thread work in clients using this core must stay bounded and must not grow with chat size, history
 length or list size (`native/app-core/README.md`). New work belongs on the worker or behind a bounded cache;
-a change that moves parsing, projection or synchronization onto the caller thread is a P1 finding.
+a change that moves parsing, projection or synchronization onto the caller thread is a P1 finding (see
+R4 in `docs/review/ux-invariants.md`).
 
 ## Property tests, fixtures and benchmarks
 

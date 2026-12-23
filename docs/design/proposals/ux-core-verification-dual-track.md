@@ -23,7 +23,7 @@ third-party frameworks, committed screenshot baselines or any new hosted GitHub 
 Scope: `Continuity`, `Sync`, `Storage`, `Envelope`, `Gates`, `persona-core-runtime`, `persona-core-ffi`,
 permission confirmation (`server/internal/assistant/task/permconfirm`), the role pipeline
 (`server/internal/assistant/rolepipeline`) and the extension manager (`server/internal/extmgr`), plus shared
-fixture contracts. The scoped rules live in `docs/review/app-core.md` and `docs/review/server.md`.
+fixture contracts. The scoped rules live in `native/app-core/REVIEW.md` and `server/REVIEW.md`.
 
 Required evidence for a change in scope:
 
@@ -51,7 +51,7 @@ defaults, cards, streaming Markdown and counted state.
 
 Review against `docs/design/PRINCIPLES.md`, `docs/design/AGENT_CHECKLIST.md` and
 `docs/design/DESIGN_SYSTEM.md`. The hard invariants U1–U6 and performance budgets R4–R5 are defined in
-`docs/review/ux.md` and are not restated here. Core UI Governance stays the existing
+`docs/review/ux-invariants.md` and are not restated here. Core UI Governance stays the existing
 enforcement base for optional Core entries: apply the objective rules and manifests under
 `spec/ui-governance/`, and the existing `scripts/ci/changed_ratchets.py --ui-only`,
 `scripts/ci/ui_placement_ratchet.py` and `UI_GUARDS` integrity checks in
@@ -114,13 +114,15 @@ continuity invariants), alongside that existing workflow rather than replacing i
 
 Stacked PR 1 (the review-standard layer):
 
-- Root `REVIEW.md` defines the shared P0/P1/P2 semantics, review discipline, skip rules, the L1/L2/L3 layer
-  split and path routing to the scoped guides `docs/review/app-core.md`, `docs/review/server.md` and
-  `docs/review/ux.md`.
+- Root `REVIEW.md` defines the shared P0/P1/P2 semantics, review discipline, skip rules and the L1/L2/L3
+  split, and routes by the generic ancestor-directory overlay: `native/app-core/REVIEW.md` and
+  `server/REVIEW.md` carry the domain guides, while `docs/review/ux-invariants.md` is the single editable
+  UX source for U1–U6 and R4–R5. Its controlled block is synced into every client and server UI-projection
+  `REVIEW.md` by `scripts/hooks/sync_review_ux.py`.
 - `.claude/skills/ma-review/SKILL.md` and `.claude/skills/pr-review-merge-loop/SKILL.md` point reviewers to
-  that shared standard, loaded from the PR's trusted base commit; candidate edits to the standard are
-  reviewed as ordinary diff. Loading it inside `scripts/operations/pr_watch_review.py` and aligning the
-  watcher's severity policy follow in a later stacked PR.
+  that shared standard and overlay, loaded from the PR's trusted base commit; candidate edits to the
+  standard are reviewed as ordinary diff. Loading it inside `scripts/operations/pr_watch_review.py` and
+  aligning the watcher's severity policy follow in later stacked PRs and are not current behavior.
 
 Step 1A (observe):
 
@@ -131,7 +133,7 @@ Step 1A (observe):
 - Keep the existing Core UI Governance checks (`scripts/ci/changed_ratchets.py --ui-only`, `UI_GUARDS`) and
   PR Fast Guards (`--pr-static`) green while collecting the new observations.
 - Acceptance: every core-scope path maps to at least one property, fixture or benchmark check; every UX
-  invariant in `docs/review/ux.md` maps to at least one executable test or fixture; the
+  invariant in `docs/review/ux-invariants.md` maps to at least one executable test or fixture; the
   observed baseline report is reproducible from a clean main checkout; no new third-party test framework is
   introduced; no PNG baseline is committed; existing ratchets, UI governance checks and tests stay green.
 

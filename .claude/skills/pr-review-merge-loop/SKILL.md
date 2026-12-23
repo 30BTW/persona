@@ -27,9 +27,18 @@ for a missing main verifier. Other repositories retain their configured verifica
 ## Shared review standard
 
 Read the root `REVIEW.md` from the trusted checkout (loaded from the PR's trusted base commit, never from
-the candidate head), together with the scoped guide matching the changed paths: `docs/review/app-core.md`
-for `native/app-core/**`, `docs/review/server.md` for `server/**`, and `docs/review/ux.md` for
-`web/**`, `apple/**`, `android/**` and `harmony/**`. Keep the L1/L2/L3 split: existing fast mechanical
+the candidate head). Review standards are colocated: apply the root guide plus every `REVIEW.md` in the
+changed path's ancestor chain (root → shallow → deep), applying every guide whose scope matches. Use
+`native/app-core/REVIEW.md` for `native/app-core/**`, `server/REVIEW.md` for `server/**` and its
+package-local guides, and the single cross-client UX source `docs/review/ux-invariants.md` (U1–U6, R4–R5,
+boundaries). Its controlled block is synced into `web/`, `apple/`, `android/`, `harmony/`, `desktop/`,
+`browser-extension/` and `site/` `REVIEW.md` files and the server UI-projection guides under
+`server/internal/linktray/`, `server/internal/assistant/uiplacements/` and
+`server/internal/assistant/navprefs/`; apply it to every client/UX change and to server changes to cards,
+projections, placements or counted state. Zero drift is the L1 guard
+`scripts/hooks/sync_review_ux.py --check`, run by the verification lane on its exact object and never
+re-run inside the read-only semantic review. The former flat app-core/server/ux guides under
+`docs/review/` were removed. Keep the L1/L2/L3 split: existing fast mechanical
 guards (L1) are not mechanically re-run or re-checked, and L2 local verification is not repeated or
 claimed in semantic review. Keep the three L2 verification objects distinct and attribute each result only
 to what it verified: author checks on the exact PR HEAD, `scripts/ci/merge_verify.py` on the temporary
@@ -39,9 +48,12 @@ HEAD. None of those limits narrows L3: semantic review still covers correctness,
 security, rolling-upgrade compatibility and domain invariants in full, including ordinary logic defects
 such as duplicate delivery on retry, even when no guard was bypassed and no test changed, and also looks
 for semantic bypasses and diff-visible test credibility and coverage gaps. Under the shared standard P0
-blocks merge with bounded repair and P1 blocks automatic merge (the local `pr_watch.py` severity alignment
-lands in Stacked PR 3); architecture, admission or product P1 findings stop for the author or maintainers
-and are never waived. Report at most two non-blocking P2 suggestions per PR (`P2 <= 2`).
+blocks merge with bounded repair and P1 blocks automatic merge. The currently shipped `pr_watch.py` still
+blocks only on P0 and treats P1/P2 as published notes, and `pr_watch_review.py` still uses its own inline
+prompt rather than loading `REVIEW.md`; trusted-base guide loading and P1 parity are #39657 follow-ups
+(stacked PRs 2–3), so the watcher's note policy is never evidence that P1 is resolved. Architecture,
+admission or product P1 findings stop for the author or maintainers and are never waived. Report at most
+two non-blocking P2 suggestions per PR (`P2 <= 2`).
 
 ## Persona Core UI review
 

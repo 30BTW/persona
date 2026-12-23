@@ -27,14 +27,30 @@ Do not request secrets or put private data in findings. Never infer authorizatio
 ## Read the repository rules
 
 Read `docs/SUPER_RULES.md`, `CLAUDE.md`, `CONTRIBUTING.md`, and the root `REVIEW.md` from the trusted
-checkout. `REVIEW.md` is the shared open-source PR review standard. Apply it together with the scoped guide
-that matches the changed paths: `docs/review/app-core.md` for `native/app-core/**`, `docs/review/server.md`
-for `server/**`, and `docs/review/ux.md` for `web/**`, `apple/**`, `android/**` and
-`harmony/**`. Keep the L1/L2/L3 split: L1 mechanical guards and L2 local verification (author checks on the
-exact PR HEAD, `scripts/ci/merge_verify.py` on the temporary pre-merge merge tree, and
-`main-verify-fix-loop` `extra_lanes` on the merged `main` SHA) are not re-run or mechanically re-checked in
-semantic review, each result is attributed only to the object it actually verified, and the reviewer never
-pretends to run builds or tests or claims a check passed. That limit does not narrow L3: still perform full
+checkout. `REVIEW.md` is the shared open-source PR review standard. Review standards are colocated: apply
+the root guide plus every `REVIEW.md` in the changed path's ancestor chain (root → shallow → deep), and
+apply **every** guide whose scope matches. Current anchors are `native/app-core/REVIEW.md` for
+`native/app-core/**`, `server/REVIEW.md` for `server/**` (plus package-local guides), and the single
+cross-client UX source `docs/review/ux-invariants.md` (U1–U6, R4–R5, boundaries). Its controlled block
+is synced into `web/REVIEW.md`, `apple/REVIEW.md`, `android/REVIEW.md`, `harmony/REVIEW.md`,
+`desktop/REVIEW.md`, `browser-extension/REVIEW.md`, `site/REVIEW.md` and the server UI-projection guides
+`server/internal/linktray/REVIEW.md`, `server/internal/assistant/uiplacements/REVIEW.md` and
+`server/internal/assistant/navprefs/REVIEW.md`; review that block for every client/UX change and for
+server changes to cards, projections, placements or counted state. Zero drift of that block is an L1
+mechanical guard: semantic review stays read-only and must never execute `scripts/hooks/sync_review_ux.py`
+or any other repository script (see "Trusted inputs and safety" and the L1/L2 split below). When the diff
+touches `docs/review/ux-invariants.md` or a managed block, compare the block against the source by
+read-only inspection and verify the trusted orchestrator's SHA-isolated `sync_review_ux.py --check`
+evidence bound to the exact reviewed head (or the verification lane's evidence for the exact merge
+tree/head it actually tested). If that evidence is absent, stale, or bound to another SHA, report the
+gap explicitly in the JSON result and never claim the block is in sync; the orchestrator records or
+supplies the missing check, the reviewer does not run it. The former flat app-core,
+server and ux guides under `docs/review/` were removed; `docs/review/ux-invariants.md` is the surviving
+source. Keep the L1/L2/L3 split: L1 mechanical guards and L2 local verification (author checks on the exact PR HEAD,
+`scripts/ci/merge_verify.py` on the temporary pre-merge merge tree, and `main-verify-fix-loop`
+`extra_lanes` on the merged `main` SHA) are not re-run or mechanically re-checked in semantic review; each
+result is attributed only to the object it actually verified, and the reviewer never pretends to run builds
+or tests or claims a check passed. That limit does not narrow L3: still perform full
 semantic review of correctness, concurrency, lifecycle, security, rolling-upgrade compatibility and domain
 invariants, including ordinary logic defects such as duplicate delivery on retry, even when no guard was
 bypassed and no test changed. Look for semantic bypasses and diff-visible test credibility and coverage
