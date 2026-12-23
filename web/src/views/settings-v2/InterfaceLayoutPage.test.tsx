@@ -2297,11 +2297,12 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     const agentsRowEntries = [
       webEntry("core/agents.row-seen", "more"),
       webEntry("core/agents.row-promote-unread", "hidden"),
+      webEntry("core/agents.row-attach", "more"),
+      webEntry("core/agents.row-open-spatial", "more"),
+      webEntry("core/agents.row-open-split", "more"),
+      webEntry("core/agents.row-pin", "more"),
+      webEntry("core/agents.row-select", "hidden"),
       ...[
-        "core/agents.row-attach",
-        "core/agents.row-open-spatial",
-        "core/agents.row-open-split",
-        "core/agents.row-pin",
         "core/agents.row-rename",
         "core/agents.row-mute",
         "core/agents.row-hand-off",
@@ -2431,11 +2432,12 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     // The leader timeline retirement (#35466) leaves 13 default-hidden controls; the
     // task outcomes settings row and core/message.background-activity (default hidden =
     // folded, #36137) each add one, core/message.add-to-outline (#38708) adds one,
-    // and core/files.touched-only and the chat header tag group each add one.
-    expect(hiddenToggle.querySelector('[data-testid="uil-hud-hidden-count"]')?.textContent).toBe("18");
+    // and core/files.touched-only, the chat header tag group, and core/agents.row-select each add one.
+    expect(hiddenToggle.querySelector('[data-testid="uil-hud-hidden-count"]')?.textContent).toBe("19");
     expect(host.querySelector('[data-vis-btn="core/conversation.new-segment:more"]')?.getAttribute("aria-pressed")).toBe("true");
-    // Auto Rename, the row direction badge, the direction view switcher, inbox hand-off images, and Keep in Unread are all opt-in.
+    // Auto Rename, the row direction badge, the direction view switcher, inbox hand-off images, Keep in Unread, and Select are all opt-in.
     expect(host.querySelector('[data-vis-btn="core/agents.row-promote-unread:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[data-vis-btn="core/agents.row-select:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[data-vis-btn="core/inbox.handoff-images:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[data-vis-btn="core/conversation.auto-rename:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[data-vis-btn="core/navigation.conversation-row-direction-badge:hidden"]')?.getAttribute("aria-pressed")).toBe("true");

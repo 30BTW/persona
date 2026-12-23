@@ -74,6 +74,7 @@ const boundHosts: Readonly<Record<string, { region: string; entries: Readonly<Re
   "core/agents.launch-bar:web/src/pages/staged-new-agent/StagedNewAgentPage.tsx": agentsLaunchBarPlacementBinding,
   "core/agents.row-menu:web/src/views/AgentMenus.tsx": agentRowMenuPlacementBinding,
   "core/agents.row-menu:web/src/views/AgentRowMenu.tsx": agentRowMenuPlacementBinding,
+  "core/agents.row-menu:web/src/views/agents/AgentSelectionBar.tsx": agentRowMenuPlacementBinding,
   "core/agents.row-menu:web/src/views/agents/LocalAgentsTab.tsx": agentRowMenuPlacementBinding,
   "core/agents.workspace-board-toolbar:web/src/views/WorkspaceBoard.tsx": workspaceBoardPlacementBinding,
   "core/agents.workspace-board-toolbar:web/src/views/workspace-board/BulkControls.tsx": workspaceBoardPlacementBinding,

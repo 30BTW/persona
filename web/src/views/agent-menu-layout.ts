@@ -12,7 +12,7 @@ import { CONVERSATION_NEW_SEGMENT, CONVERSATION_TASKS, isHeaderPlacementID } fro
 // item listed, in a tidy order"). The frequent actions come first; then this conversation (Share… first, #26515), what
 // it opens, the terminal, organizing it, the developer's copies; the ways out last, Close… at the very end. Only named
 // menu entries and projected toolbar actions can join these sections.
-const AGENT_PRIMARY = ["open-tab", "back-to-chat", "stop", "seen", "rename", "auto-rename", "pin"];
+const AGENT_PRIMARY = ["open-tab", "back-to-chat", "stop", "seen", "rename", "auto-rename", "pin", "select"];
 /** The top level's rows, More and the way out counted (#13396). */
 const AGENT_TOP_LIMIT = 7;
 const AGENT_SECTIONS: { heading: string; keys: string[] }[] = [

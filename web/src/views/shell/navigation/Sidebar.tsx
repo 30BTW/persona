@@ -84,6 +84,7 @@ import { Icon, type IconName } from "../../../ui/icons";
 import { HubNoticeLine as HubNoticeLineContent } from "../../agents/HubNoticeRow";
 import { DeleteSessionDialog, RenameDialog, RenameSpaceDialog } from "../../chat/SessionDialogs";
 import { AGENT_ARCHIVES_FEATURE } from "../../../lib/agent-archives";
+import { AgentSelectionScope } from "../../agents/AgentSelectionScope";
 import { AgentRowMenu, MarkSeenDialog as MarkSeenDialogContent, NodeMenu, SpaceMenu } from "../../AgentMenus";
 import { SPACE_CLOSE_FEATURE } from "../../../lib/close-space-request";
 import type { MenuNode } from "../../../lib/node-actions";
@@ -1443,6 +1444,8 @@ function HighlightsAgentsBlock({
 
   return (
     <div data-sidebar-agents data-ui-placement={NAV_SIDEBAR_AGENTS_SECTION} ref={groupsRef}>
+      <AgentSelectionScope disabled={hubUnreachable || folded} scopeKey={dimFilters.query} containerRef={groupsRef} compact>
+      {(_onSelectRow, selectionBar) => (
       <SidebarGroup className="mt-3" heading={
         <div data-sidebar-agents-controls className="pb-1">
           <div className={cx("group/sec relative flex sidebar-heading items-center gap-1 px-2", TITLE_ROW_TOUCH)}>
@@ -1467,6 +1470,7 @@ function HighlightsAgentsBlock({
         <FoldScope.Provider value={AGENTS_FOLD}>
           <Collapse open={!folded} sidebarFold unclipped>
             <div inert={folded || undefined}>
+              {selectionBar}
               {error ? (
                 <ListError text={t("sidebar.agents_read_failed")} original={error.message} onRetry={error.chunk ? reloadPage : retry} />
               ) : mod ? (
@@ -1489,6 +1493,8 @@ function HighlightsAgentsBlock({
           </Collapse>
         </FoldScope.Provider>
       </SidebarGroup>
+      )}
+      </AgentSelectionScope>
     </div>
   );
 }
@@ -1979,7 +1985,10 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
     if (slash < 0) return undefined;
     return getSession(activeKey.slice(2, slash), activeKey.slice(slash + 1));
   }, [locateReq, locateSession, activeKey]);
+  const selectionScopeKey = `${scope.id}|${grouping}|${filter}|${botmuxHidden}|${JSON.stringify(dimFilters)}`;
   return <div data-sidebar-agents data-ui-placement={NAV_SIDEBAR_AGENTS_SECTION} ref={groupsRef}>
+    <AgentSelectionScope disabled={folded} scopeKey={selectionScopeKey} containerRef={groupsRef} compact>
+    {(sel, selectionBar) => (<>
     {/* the complete list's title row (#6662): the ⋯ with Filter, fold all, its sorts and the archived Agents, and "+" */}
     <div className={cx("group/sec relative", SESSION_LIST_STYLE.heading, TITLE_ROW_TOUCH)}>
       {foldable ? (
@@ -2005,6 +2014,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
         snapped; lazy, so the paged list still mounts only while the block is open or closing */}
     <Collapse open={!folded} sidebarFold unclipped>
       <div inert={folded || undefined}>
+      {selectionBar}
       <HerdrNotices />
       {launches.length > 0 && <Section title={t("sidebar.launching")} folded={launchesFolded} onToggle={toggleLaunches} right={<GroupCount n={launches.length} label={t("sidebar.launching_count", { count: launches.length })} />}>
         {launches.map((launch) => <NavRow key={launch.id} k={`s:${launch.machineId}/${launch.id}`} reg={reg} hover={hover} active={activeKey === `s:${launch.machineId}/${launch.id}`} to={{ name: "session", mid: launch.machineId, sid: launch.id }} go={go} icon={launch.phase === "failed" ? "retry" : "agent"} agent={launch.phase === "failed" ? undefined : launchDisplayEngine(launch)} label={launch.text || baseName(launch.cwd) || t("sidebar.launch_untitled")} hint={launch.phase === "failed" ? t("sidebar.launch_failed") : t("sidebar.launch_background")} />)}
@@ -2025,11 +2035,13 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
         }} /></Suspense>
       </div>
     </Collapse>
-    {rowMenu && <AgentRowMenu s={rowMenu.s} readSource={rowMenu.readSource} anchor={rowMenu.anchor} at={rowMenu.at} onClose={() => setRowMenu(null)} onRename={setRenaming} onDelete={setDeleting} onLinkTodo={setLinkTarget} onMoveToDirection={setMoveDirectionTarget} />}
+    {rowMenu && <AgentRowMenu s={rowMenu.s} readSource={rowMenu.readSource} anchor={rowMenu.anchor} at={rowMenu.at} onClose={() => setRowMenu(null)} onRename={setRenaming} onDelete={setDeleting} onLinkTodo={setLinkTarget} onMoveToDirection={setMoveDirectionTarget} onSelectRow={sel.enter} />}
     {renaming && <RenameDialog open session={renaming} onClose={() => setRenaming(null)} />}
     {deleting && <DeleteSessionDialog open session={deleting} machineName={machineWithHub(deleting.machine_id, machines)} onClose={() => setDeleting(null)} />}
     <LinkTodoDialog open={Boolean(linkTarget)} session={linkTarget} onClose={closeLinkTarget} />
     <MoveToDirectionDialog open={Boolean(moveDirectionTarget)} session={moveDirectionTarget} onClose={closeMoveDirectionTarget} />
+    </>)}
+    </AgentSelectionScope>
   </div>;
 }
 
@@ -2579,8 +2591,24 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
     }),
   ];
 
+  const visibleSelectableSessions = useMemo(() => {
+    if (folded || snapshot) return [];
+    if (loadingPreview) return previewListed;
+    return [
+      ...(pinnedFolded ? [] : pinnedAgents),
+      ...(chatList ? chatListUnpinned
+        : shownGrouping === "machine" && tabMachine ? tabMachine.sessions
+        : shownGrouping === "space" ? [...active.flatMap((sp) => sp.sessions), ...(idleFolded ? [] : idle.flatMap((sp) => sp.sessions)), ...loose]
+        : unpinned),
+      ...(recentFolded ? [] : recent),
+    ];
+  }, [folded, snapshot, loadingPreview, previewListed, pinnedFolded, pinnedAgents, chatList, chatListUnpinned, shownGrouping, tabMachine, active, idleFolded, idle, loose, unpinned, recentFolded, recent]);
+  const selectionScopeKey = `${scope.id}|${shownGrouping}|${chatList}|${filter}|${machineTab}|${botmuxHidden}|${JSON.stringify(dimFilters)}`;
+
   return (
     <div data-sidebar-agents data-ui-placement={NAV_SIDEBAR_AGENTS_SECTION} ref={groupsRef}>
+    <AgentSelectionScope disabled={Boolean(snapshot) || folded} visibleSessions={visibleSelectableSessions} scopeKey={selectionScopeKey} containerRef={groupsRef} compact>
+    {(sel, selectionBar) => (<>
     <SidebarGroup className="mt-3" heading={
       <div data-sidebar-agents-controls className="pb-1">
       {/* the sidebar's top-level heading box (#10637): its controls never make it taller than Pages' or Persona chats' */}
@@ -2614,6 +2642,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       <FoldScope.Provider value={AGENTS_FOLD}>
       <Collapse open={!folded} sidebarFold unclipped>
       <div inert={folded || undefined} className={snapshot && !loadingPreview ? "opacity-80" : undefined}>
+      {selectionBar}
       {snapshot && !loadingPreview && <SnapshotNote at={snapshot.at} offline={hubUnreachable} />}
       {/* what filters the list, only while something does: the chips and Reset, Search as Code's plan bar */}
       {parts && facets && filterChipsShown(dimFilters) && <parts.AgentFilterChips filters={dimFilters} onChange={setDimFilters} facets={facets} plan={searchPlan} />}
@@ -2784,7 +2813,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
           onClose={() => { setRowMenu(null); setSpaceMenu(null); setNodeMenu(null); }}
         />
       )}
-      {rowMenu && !snapshot && <AgentRowMenu s={rowMenu.s} readSource={rowMenu.readSource} anchor={rowMenu.anchor} at={rowMenu.at} onClose={() => setRowMenu(null)} onRename={setRenaming} onDelete={setDeleting} onLinkTodo={setLinkTargetSession} onMoveToDirection={setMoveTargetSession} />}
+      {rowMenu && !snapshot && <AgentRowMenu s={rowMenu.s} readSource={rowMenu.readSource} anchor={rowMenu.anchor} at={rowMenu.at} onClose={() => setRowMenu(null)} onRename={setRenaming} onDelete={setDeleting} onLinkTodo={setLinkTargetSession} onMoveToDirection={setMoveTargetSession} onSelectRow={sel.enter} />}
       {spaceMenu && !snapshot && (
         <SpaceMenu
           sp={spaceMenu.sp}
@@ -2807,6 +2836,8 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       <LinkTodoDialog open={Boolean(linkTargetSession)} session={linkTargetSession} onClose={closeLinkSession} />
       <LinkTodoDialog open={Boolean(linkTargetSpace)} space={linkTargetSpace} onClose={closeLinkSpace} />
       <MoveToDirectionDialog open={Boolean(moveTargetSession)} session={moveTargetSession} onClose={closeMoveSession} />
+    </>)}
+    </AgentSelectionScope>
     </div>
   );
 }

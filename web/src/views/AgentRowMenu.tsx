@@ -23,7 +23,8 @@ import { PHONE, useMedia } from "../lib/viewport";
 import { copyText, toast, type MenuItem } from "../ui/atoms";
 import { archiveCloseItems, runControlled } from "./agent-menu-layout";
 import { isSpatialUi, openAgentSpatial, type AgentRowMenuItemsOptions, type AgentRowMenuProps, type NoticeTone } from "./AgentMenus";
-import { AGENT_ROW_PROMOTE_UNREAD, applyAgentRowMenuPlacements, projectAgentRowMenu } from "./agents/agent-row-menu-placements";
+import { AGENT_ROW_PROMOTE_UNREAD, AGENT_ROW_SELECT, applyAgentRowMenuPlacements, projectAgentRowMenu } from "./agents/agent-row-menu-placements";
+import { isSelectableAgentSession } from "../lib/agent-selection-key";
 import { isMovedToAgents } from "../lib/conversation-placement";
 import { preloadSessionDialogs } from "./chat/SessionDialogs";
 import { NodeMenu } from "./NodeMenu";
@@ -168,6 +169,16 @@ export function agentRowMenuItems(
       },
     });
   }
+  if (projected.showSelect && o.onSelectRow && isSelectableAgentSession(s)) {
+    // projected core/agents.row-select menu row
+    items.push({
+      key: "select",
+      placementId: AGENT_ROW_SELECT,
+      label: t("agentmenus.select"),
+      icon: "checklist",
+      onSelect: () => o.onSelectRow!(s),
+    });
+  }
   return applyAgentRowMenuPlacements(items, projected);
 }
 
@@ -210,7 +221,7 @@ function AgentRowMenuView({ s, anchor, at, onClose, pinned, muted, features, onl
   const before = useMemo(
     () => agentRowMenuItems(s, { pinned, muted, features, placements: publicPlacements, formFactor, ...o }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `o` carries inline callbacks per render; recompute cleanly with placement changes
-    [s, pinned, muted, features, publicPlacements, formFactor, o.onRename, o.onDelete, o.onLinkTodo, o.onMoveToDirection],
+    [s, pinned, muted, features, publicPlacements, formFactor, o.onRename, o.onDelete, o.onLinkTodo, o.onMoveToDirection, o.onSelectRow],
   );
   const place = at ?? { anchor };
   const menuKey = `${s.machine_id}/${s.session_id}`;

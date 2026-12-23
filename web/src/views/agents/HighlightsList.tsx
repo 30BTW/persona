@@ -39,6 +39,7 @@ import { useSidebarRows } from "../sidebar-rows-surface";
 import { NeedsCount, ShowMoreRow } from "../SidebarSection";
 import { ListLoading } from "../../ui/ListError";
 import { spaceLabel } from "../../lib/space-name";
+import { useAgentSelection } from "../../lib/agent-selection-context";
 
 const REFRESH_THROTTLE_MS = 5_000;
 
@@ -206,6 +207,7 @@ export function HighlightsList({
   const timerRef = useRef<number | null>(null);
   const nowMs = useNow(60_000, Boolean(data?.groups.length));
 
+  const selection = useAgentSelection();
   const [rowMenu, setRowMenu] = useState<{ s: Session; anchor: HTMLElement; at?: MenuAt; readSource?: () => Session | undefined } | null>(null);
   const [renaming, setRenaming] = useState<Session | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
@@ -371,6 +373,7 @@ export function HighlightsList({
           onDelete={setDeleting}
           onLinkTodo={setLinkTarget}
           onMoveToDirection={setMoveTarget}
+          onSelectRow={selection?.enter}
         />
       )}
       {renaming && <RenameDialog open session={renaming} onClose={() => setRenaming(null)} />}

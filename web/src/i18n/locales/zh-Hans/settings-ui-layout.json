@@ -265,6 +265,8 @@
   "item_agents_row_open_split_desc": "在分屏总览中与其他会话并排查看。",
   "item_agents_row_pin": "置顶",
   "item_agents_row_pin_desc": "将该 Agent 置顶或取消置顶。",
+  "item_agents_row_select": "选择",
+  "item_agents_row_select_desc": "在 Agent 行菜单中进入多选模式，一次归档或关闭多个 Agent。",
   "item_agents_row_promote_unread": "拉回未看跟进",
   "item_agents_row_promote_unread_desc": "将被折叠或沉降的未看 Agent 拉回主未看列表，直到标为已看。",
   "item_agents_row_rename": "重命名",

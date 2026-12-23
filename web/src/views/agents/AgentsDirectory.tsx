@@ -1,5 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../../i18n";
+import { agentSelectionDomKey, isSelectableAgentSession } from "../../lib/agent-selection-key";
 import { awaitsReply, justFinished } from "../../lib/agent-groups";
 import { useScopedInteractions, useScopedMachines } from "../../lib/current-assistant";
 import { backgroundWaiting, baseName, sessionPreview, sessionTitle, stateOf } from "../../lib/format";
@@ -17,10 +18,13 @@ import type { Interaction, Session } from "../../lib/types";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { PHONE, useMedia } from "../../lib/viewport";
 import { Button, cx, IconButton, StatePill } from "../../ui/atoms";
+import { contextMenuProps } from "../../ui/context-menu";
+import type { MenuAt } from "../../ui/menu-model";
 import { CodingAgentAvatar } from "../../ui/CodingAgentAvatar";
 import { Icon } from "../../ui/icons";
 import { When } from "../../ui/When";
 import { AgentRowMenu } from "../AgentMenus";
+import { AgentSelectionScope } from "./AgentSelectionScope";
 import { DeleteSessionDialog, RenameDialog } from "../chat/SessionDialogs";
 import { lazyDialog } from "../LazyOverlay";
 import { NoComputers, useAddComputer } from "../machines/AddComputerEntry";
@@ -93,11 +97,12 @@ export function AgentsDirectory({
   const [filter, setFilter] = useState<FilterKind>("all");
   const effectiveFilter: FilterKind = dirPlacements.showFilters ? filter : "all";
   const [newTerminalOpen, setNewTerminalOpen] = useState(false);
-  const [rowMenu, setRowMenu] = useState<{ s: Session; anchor: HTMLElement } | null>(null);
+  const [rowMenu, setRowMenu] = useState<{ s: Session; anchor: HTMLElement; at?: MenuAt } | null>(null);
   const [renaming, setRenaming] = useState<Session | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
   const [linkTarget, setLinkTarget] = useState<Session | null>(null);
   const [moveTarget, setMoveTarget] = useState<Session | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
 
   const sessions = useMemo(() => {
     const merged = new Map<string, Session>();
@@ -177,7 +182,10 @@ export function AgentsDirectory({
   const activeSessionKey = route.name === "session" ? `${route.mid}/${route.sid}` : "";
 
   return (
-    <div data-testid="agents-directory" className="mx-auto w-full max-w-[960px] px-3 py-4 sm:px-6 sm:py-5">
+    <div ref={containerRef} data-testid="agents-directory" className="mx-auto w-full max-w-[960px] px-3 py-4 sm:px-6 sm:py-5">
+      <AgentSelectionScope visibleSessions={filtered} scopeKey={effectiveFilter} containerRef={containerRef}>
+      {(selection, selectionBar) => (<>
+      {selectionBar}
       {/* Toolbar: session count + state filters on the left; structured controls on the right. */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -326,29 +334,63 @@ export function AgentsDirectory({
               : rawPreview;
             const isActive = activeSessionKey === key;
             const sessionHref = href({ name: "session", mid: s.machine_id, sid: s.session_id });
+            const selectable = isSelectableAgentSession(s);
+            const selecting = selection.active && selectable;
+            const selected = selecting && selection.isSelected(s);
 
             return (
               <li
                 key={key}
                 data-agent-directory-row={key}
+                data-agent-select-key={selecting ? agentSelectionDomKey(s) : undefined}
+                data-agent-selected={selecting ? (selected ? "true" : "false") : undefined}
+                {...(!selection.active ? contextMenuProps((at, el) => setRowMenu({ s, anchor: el, at })) : {})}
                 className={cx(
                   "group relative flex items-start gap-3 rounded-card bg-surface px-3.5 py-3 shadow-hairline transition-colors hover:bg-hover/60 sm:px-4",
-                  isActive && "ring-1 ring-accent",
+                  selecting && "cursor-pointer select-none",
+                  selected ? "bg-accent-tint ring-1 ring-accent" : isActive && "ring-1 ring-accent",
                 )}
               >
-                <div className="mt-0.5 shrink-0">
-                  <CodingAgentAvatar session={s} size={32} ring="surface" />
-                </div>
-
                 <a
                   href={sessionHref}
+                  role={selecting ? "checkbox" : undefined}
+                  aria-checked={selecting ? selected : undefined}
+                  aria-label={selecting ? title : undefined}
                   onClick={(e) => {
+                    if (selecting) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      selection.toggle(s);
+                      return;
+                    }
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                     e.preventDefault();
                     openSession(s);
                   }}
-                  className="min-w-0 flex-1 text-left focus-visible:outline-2 focus-visible:outline-accent"
+                  onKeyDown={selecting ? (e) => {
+                    if (e.key !== " " && e.key !== "Enter") return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    selection.toggle(s);
+                  } : undefined}
+                  className="flex min-w-0 flex-1 items-start gap-3 text-left focus-visible:outline-2 focus-visible:outline-accent"
                 >
+                  {selecting && (
+                    <span
+                      aria-hidden
+                      data-agent-select-checkbox={selected ? "checked" : "unchecked"}
+                      className={cx(
+                        "mt-2 flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
+                        selected ? "border-accent bg-accent text-white" : "border-line-strong bg-surface",
+                      )}
+                    >
+                      {selected && <Icon name="check" size={11} stroke={2.6} />}
+                    </span>
+                  )}
+                  <div className="mt-0.5 shrink-0">
+                    <CodingAgentAvatar session={s} size={32} ring="surface" />
+                  </div>
+                  <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="min-w-0 truncate text-card-title font-medium text-ink">
                       {title}
@@ -398,22 +440,25 @@ export function AgentsDirectory({
                       </>
                     ) : fallbackPreview || t("agentspage.dir_no_messages")}
                   </p>
+                  </div>
                 </a>
 
                 <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
                   {s.updated_at && (
                     <When at={s.updated_at} className="hidden text-submeta whitespace-nowrap text-ink-3 sm:inline" />
                   )}
-                  {/* host-protected row overflow trigger */}
-                  <IconButton
-                    icon="more"
-                    size={28}
-                    label={t("chat-chatview.more_actions")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setRowMenu({ s, anchor: e.currentTarget });
-                    }}
-                  />
+                  <span className={cx(selection.active && "hidden")}>
+                    {/* host-protected row overflow trigger */}
+                    <IconButton
+                      icon="more"
+                      size={28}
+                      label={t("chat-chatview.more_actions")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setRowMenu({ s, anchor: e.currentTarget });
+                      }}
+                    />
+                  </span>
                 </div>
               </li>
             );
@@ -440,11 +485,13 @@ export function AgentsDirectory({
         <AgentRowMenu
           s={rowMenu.s}
           anchor={rowMenu.anchor}
+          at={rowMenu.at}
           onClose={() => setRowMenu(null)}
           onRename={setRenaming}
           onDelete={setDeleting}
           onLinkTodo={setLinkTarget}
           onMoveToDirection={setMoveTarget}
+          onSelectRow={selection.enter}
         />
       )}
       {renaming && <RenameDialog open session={renaming} onClose={() => setRenaming(null)} />}
@@ -460,6 +507,8 @@ export function AgentsDirectory({
       <MoveToDirectionDialog open={Boolean(moveTarget)} session={moveTarget} onClose={() => setMoveTarget(null)} />
       <NewTerminalDialog open={newTerminalOpen} onClose={() => setNewTerminalOpen(false)} />
       {adding.dialog}
+      </>)}
+      </AgentSelectionScope>
     </div>
   );
 }

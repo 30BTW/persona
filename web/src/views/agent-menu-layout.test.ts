@@ -136,3 +136,8 @@ it("keeps Auto Rename beside Rename… while the top level has room, else first 
   const organize = more.findIndex((it) => it.heading && it.key === "section:agentmenus.section_organize");
   expect(more[organize + 1]?.key).toBe("auto-rename");
 });
+
+it("keeps Select at the top level of an Agent row menu when enabled", () => {
+  const items = groupAgentMenu(["open-tab", "stop", "rename", "pin", "select", "mute", "archive", "close"].map(action));
+  expect(keys(items)).toEqual(["open-tab", "stop", "rename", "pin", "select", "more", "close"]);
+});

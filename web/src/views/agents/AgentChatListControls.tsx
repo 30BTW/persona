@@ -42,6 +42,8 @@ import { sidebarRowHover } from "../SidebarRowHover";
 import { FACET_PAGES, resetOf } from "./agent-filter-shared";
 import { AGENT_ROW_PIN, projectAgentRowMenu } from "./agent-row-menu-placements";
 import { projectAgentsDirectory } from "./agents-directory-placements";
+import { agentSelectionDomKey, isSelectableAgentSession } from "../../lib/agent-selection-key";
+import { useAgentSelection } from "../../lib/agent-selection-context";
 
 export { applyDimensionFilters, buildAgentFacets } from "../../lib/agent-chatlist-filter";
 
@@ -253,6 +255,9 @@ export const AgentChatListRow = memo(function AgentChatListRow({
     () => projectAgentRowMenu(publicPlacements, formFactor).visibility[AGENT_ROW_PIN] !== "hidden",
     [publicPlacements, formFactor],
   );
+  const selection = useAgentSelection();
+  const selecting = Boolean(selection?.active && isSelectableAgentSession(s));
+  const selected = selecting && selection!.isSelected(s);
 
   return (
     <div
@@ -261,27 +266,60 @@ export const AgentChatListRow = memo(function AgentChatListRow({
       data-pinned={pinned ? "true" : "false"}
       className={cx(
         "group/row relative rounded-[10px] transition-colors",
-        pinned && !active && "bg-inset/45 ring-1 ring-line/60",
+        pinned && !active && !selected && "bg-inset/45 ring-1 ring-line/60",
       )}
     >
       <a
         ref={regRow}
         href={href(to)}
+        role={selecting ? "checkbox" : undefined}
+        aria-checked={selecting ? selected : undefined}
+        aria-label={selecting ? title : undefined}
+        data-agent-select-key={selecting ? agentSelectionDomKey(s) : undefined}
+        data-agent-selected={selecting ? (selected ? "true" : "false") : undefined}
         onClick={(e) => {
+          if (selecting) {
+            e.preventDefault();
+            e.stopPropagation();
+            selection!.toggle(s);
+            return;
+          }
           rememberSessionRow(s);
           go(to)(e);
         }}
-        {...(onMenu ? contextMenuProps((at, el) => onMenu(s, el, at, readSource)) : {})}
+        {...(selecting
+          ? {
+              onKeyDown: (e: React.KeyboardEvent) => {
+                if (e.key !== " " && e.key !== "Enter") return;
+                e.preventDefault();
+                e.stopPropagation();
+                selection!.toggle(s);
+              },
+            }
+          : onMenu ? contextMenuProps((at, el) => onMenu(s, el, at, readSource)) : {})}
         {...sidebarRowHover(() => ({ title, session: row, draft, tab: associatedTab }))}
         onMouseEnter={() => hover(k)}
         onFocus={() => hover(k)}
         onBlur={() => hover(null)}
-        aria-current={active ? "page" : undefined}
+        aria-current={!selecting && active ? "page" : undefined}
         className={cx(
           "relative z-10 flex w-full items-start gap-2.5 rounded-[10px] px-2.5 py-2 transition-colors",
-          active ? CURRENT_ROW : "hover:bg-hover",
+          selecting && "cursor-pointer select-none",
+          selected ? "bg-accent-tint ring-1 ring-inset ring-accent" : active ? CURRENT_ROW : "hover:bg-hover",
         )}
       >
+        {selecting && (
+          <span
+            aria-hidden
+            data-agent-select-checkbox={selected ? "checked" : "unchecked"}
+            className={cx(
+              "mt-1.5 flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
+              selected ? "border-accent bg-accent text-white" : "border-line-strong bg-surface",
+            )}
+          >
+            {selected && <Icon name="check" size={11} stroke={2.6} />}
+          </span>
+        )}
         {/* Left: Bare colored Agent mark + top-right live status + bottom-right cutout hosting engine badge */}
         <CodingAgentAvatar
           session={row}
@@ -386,7 +424,7 @@ export const AgentChatListRow = memo(function AgentChatListRow({
 
       {/* Hover / right actions: One-click Pin/Unpin button + More menu button */}
       {(showPinButton || onMenu) && (
-        <div className="absolute top-1.5 right-1.5 z-20 hidden items-center gap-0.5 group-hover/row:flex [@media(hover:none)]:flex">
+        <div className={cx("absolute top-1.5 right-1.5 z-20 hidden items-center gap-0.5 group-hover/row:flex [@media(hover:none)]:flex", selecting && "!hidden")}>
           {showPinButton && (
             /* projected core/agents.row-pin quick action */
             <button

@@ -82,6 +82,7 @@ import { needsYouAutoOpen } from "../../../lib/needs-you-auto-open";
 import type { UIColor } from "../../../lib/extension-ui-v6";
 import { deliverySummary } from "../../../lib/undelivered";
 import { spaceLabel } from "../../../lib/space-name";
+import { useAgentSelection } from "../../../lib/agent-selection-context";
 import { directionHint, type LeaderCounts } from "../../../lib/direction-names";
 import type { ConversationSubtaskStatus } from "../../../lib/conversation-subtask-status";
 import { conversationMachineProps, renderConversationRowDecorations, useConversationRowDisplay } from "./ConversationRowDecorations";
@@ -851,14 +852,18 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
   const ultra = showState && ultracodeMarkShown(s);
   // its title renamed in place (#36309): a double-click on it with a mouse or trackpad, where renamesInPlace lets it.
   // The first click opened the row as any click does, so a single click waits for nothing; the second opens nothing
-  const renames = (e: React.MouseEvent) => e.detail > 1 && Boolean(onMenu) && hasFinePointer() && Boolean(titleRef.current?.contains(e.target as Node)) && renamesInPlace(row, displayTitle, preferTab);
+  const selection = useAgentSelection();
+  const selecting = Boolean(selection?.active && showState && !row.assistant && !row.archived && !row.deleted && to !== null);
+  const selected = selecting && selection!.isSelected(row);
+  const rowOnMenu = selecting ? undefined : onMenu;
+  const renames = (e: React.MouseEvent) => !selecting && e.detail > 1 && Boolean(onMenu) && hasFinePointer() && Boolean(titleRef.current?.contains(e.target as Node)) && renamesInPlace(row, displayTitle, preferTab);
   const RowTag = to && !editing ? "a" : "div";
   const inFill = useContext(InGroupFill);
   const linkProps = to ? {
     // the main chat as All Persona chats lists it: `/` would open the Start page in a new tab
     href: to.name === "persona" && !to.sid ? mainChatHref() : href(to),
     onPointerDown: (event: React.PointerEvent) => {
-      if (event.button === 0 && !active && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+      if (!selecting && event.button === 0 && !active && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
         prefetchSessionItems(row.machine_id, row.session_id);
       }
     },
@@ -868,6 +873,12 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
   } : {};
   const destination = to ? {
     onClick: (event: React.MouseEvent) => {
+      if (selecting) {
+        event.preventDefault();
+        event.stopPropagation();
+        selection!.toggle(row);
+        return;
+      }
       if (renames(event)) return event.preventDefault();
       const anchor = event.currentTarget as HTMLElement;
       if (hintAction && anchor.hasAttribute("data-derived-open")) {
@@ -900,8 +911,8 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
       if (plainClick) onRowClick(row, anchor);
     },
   } : {};
-  const placeFrom = !noNativeDrag ? (movedLark ? "agents" : moveToAgents ? "chats" : null) : null;
-  const splitDragProps = !noNativeDrag && !row.assistant && to ? {
+  const placeFrom = !noNativeDrag && !selecting ? (movedLark ? "agents" : moveToAgents ? "chats" : null) : null;
+  const splitDragProps = !noNativeDrag && !selecting && !row.assistant && to ? {
     draggable: true,
     onDragStart: (event: React.DragEvent) => {
       startSplitDrag(
@@ -976,12 +987,19 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
         "data-arrange-row": arrangeId,
         "data-group-row": groupRowId,
         // right click (at the pointer), the menu key and Shift+F10 (beside the row): the row's menu, the same as its ⋯
-        ...(onMenu ? contextMenuProps((at, el) => onMenu(s, el, at, readSource)) : {}),
+        ...(selecting
+          ? { onKeyDown: (e: React.KeyboardEvent) => selection!.onRowKey?.(e, row) }
+          : rowOnMenu ? contextMenuProps((at, el) => rowOnMenu(s, el, at, readSource)) : {}),
         onPointerEnter: rowHover.onPointerEnter,
         onPointerLeave: rowHover.onPointerLeave,
       })}
+      role={selecting ? "checkbox" : undefined}
+      aria-checked={selecting ? selected : undefined}
+      aria-label={selecting ? displayTitle : undefined}
+      data-agent-select-key={selecting ? `${row.machine_id}/${row.session_id}` : undefined}
+      data-agent-selected={selecting ? String(selected) : undefined}
       // the row's outermost element carries its key (ui/motion.ts useReorderGlide): this link when nothing wraps it
-      data-row-key={unified || onMenu ? undefined : k}
+      data-row-key={unified || rowOnMenu ? undefined : k}
       onMouseEnter={unified ? undefined : () => hover(k)}
       onFocus={editing ? undefined : (e: React.FocusEvent<HTMLElement>) => {
         if (!unified) hover(k);
@@ -991,29 +1009,32 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
         if (!unified) hover(null);
         rowHover.onBlur(e);
       }}
-      aria-current={active ? "page" : undefined}
-      aria-haspopup={hasPopover ? "dialog" : undefined}
-      aria-expanded={hasPopover ? popoverOpen : undefined}
+      aria-current={!selecting && active ? "page" : undefined}
+      aria-haspopup={!selecting && hasPopover ? "dialog" : undefined}
+      aria-expanded={!selecting && hasPopover ? popoverOpen : undefined}
       // a touch screen: rows a finger can hit (44), and room at the end for the ⋯ that is always there; the open row
       // keeps its ⋯ too, so it has room for it
       className={cx(
         "relative z-10 flex w-full gap-2 rounded-row sidebar-row duration-150 active:scale-[0.98] [@media(pointer:coarse)]:min-h-11",
+        selecting && "cursor-pointer select-none",
         // inside a group's fill the hover fill fades in (150 ms) with the press, instead of snapping
         inFill ? "transition-[background-color,transform]" : "transition-transform",
         unified ? (leading ? "pl-1" : "pl-0") : alignDirectionEnd ? "pl-2" : "px-2 sidebar-row-start",
         style === "list" ? "items-center" : "items-start py-1.5",
         style === "cards" && "rounded-[9px] pl-3.5 shadow-hairline",
-        style === "cards" && !active && "bg-surface",
-        !unified && active && CURRENT_ROW,
-        !unified && inFill && !active && !onMenu && "hover:bg-hover",
+        style === "cards" && !active && !selected && "bg-surface",
+        selected && "bg-accent-tint ring-1 ring-inset ring-accent",
+        !unified && !selected && active && CURRENT_ROW,
+        !unified && inFill && !active && !selected && !rowOnMenu && "hover:bg-hover",
         // room for "N agents" and the ⋯ beside it (instead of the ⋯'s own)
         endRoom ? "pr-[108px] [@media(hover:none)]:pr-[120px]" : cx(
-          needsHoverClearance && "[@media(hover:hover)]:group-hover/row:pr-7 [@media(hover:hover)]:group-focus-within/row:pr-7",
+          !selecting && needsHoverClearance && "[@media(hover:hover)]:group-hover/row:pr-7 [@media(hover:hover)]:group-focus-within/row:pr-7",
           unified ? "pr-0" : alignDirectionEnd && "sidebar-direction-end",
-          !unified && onMenu && "[@media(hover:none)]:pr-11",
+          !unified && rowOnMenu && "[@media(hover:none)]:pr-11",
         ),
       )}
     >
+      {selecting && selection!.checkBox?.(selected, style !== "list")}
       {/* the coding Agent's bare colored mark + bottom-right cutout hosting engine badge, before its state */}
       {/* an Agent's row is one line, as the phone's Compact List: its coding agent's mark, its state, the title, then the
           time; a row without the agent's mark keeps the state in its own slot at the start */}
@@ -1232,7 +1253,10 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
   const menuOverlay = onMenu ? (
     <span
       data-row-more-overlay
-      className="pointer-events-none absolute inset-y-0 right-0 z-20 flex items-center rounded-r-row pr-2 opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:pr-0 [@media(hover:none)]:opacity-100"
+      className={cx(
+        "pointer-events-none absolute inset-y-0 right-0 z-20 flex items-center rounded-r-row pr-2 opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:pr-0 [@media(hover:none)]:opacity-100",
+        selecting && "hidden",
+      )}
     >
       <button
         type="button"
@@ -1267,7 +1291,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
         className={cx(
           "group/row relative z-10 flex items-center rounded-row sidebar-row-start pr-2",
           !leading && "w-full",
-          onMenu && "[@media(hover:none)]:pr-11",
+          onMenu && !selecting && "[@media(hover:none)]:pr-11",
           active && CURRENT_ROW,
           inFill && "transition-colors",
           inFill && !active && "hover:bg-hover",

@@ -42,6 +42,7 @@ export interface AgentRowMenuActions extends ArchiveCloseActions {
   onHandToPersona?: (s: Session, machineName?: string) => void | Promise<void>;
   onUnlinkTodo?: (s: Session, todoId: string) => void | Promise<void>;
   onCopy?: (text: string) => void | Promise<void>;
+  onSelectRow?: (s: Session) => void;
 }
 export interface AgentRowMenuItemsOptions extends AgentRowMenuActions {
   pinned: boolean; muted: boolean; onRename: (s: Session) => void; onDelete: (s: Session) => void;

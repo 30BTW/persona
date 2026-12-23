@@ -110,12 +110,13 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
   "agents.row-menu": [
     {
       ...items("core/agents.row-menu", "core/agents.row-seen", "core/agents.row-promote-unread", "core/agents.row-attach", "core/agents.row-open-spatial",
-        "core/agents.row-open-split", "core/agents.row-pin", "core/agents.row-rename", "core/agents.row-mute",
+        "core/agents.row-open-split", "core/agents.row-pin", "core/agents.row-select", "core/agents.row-rename", "core/agents.row-mute",
         "core/agents.row-hand-off", "core/agents.row-link-todo", "core/agents.row-unlink-todo", "core/agents.row-move-direction",
         "core/agents.row-copy-folder", "core/agents.row-copy-resume", "core/agents.row-archive", "core/agents.row-close", "core/agents.row-delete"),
       migratedHosts: [
         "web/src/views/AgentMenus.tsx",
         "web/src/views/AgentRowMenu.tsx",
+        "web/src/views/agents/AgentSelectionBar.tsx",
         "web/src/views/agents/LocalAgentsTab.tsx",
       ],
     },

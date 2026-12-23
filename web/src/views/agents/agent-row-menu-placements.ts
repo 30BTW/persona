@@ -15,6 +15,7 @@ export const AGENT_ROW_ATTACH = "core/agents.row-attach" satisfies WebUIPlacemen
 export const AGENT_ROW_OPEN_SPATIAL = "core/agents.row-open-spatial" satisfies WebUIPlacementEntryID;
 export const AGENT_ROW_OPEN_SPLIT = "core/agents.row-open-split" satisfies WebUIPlacementEntryID;
 export const AGENT_ROW_PIN = "core/agents.row-pin" satisfies WebUIPlacementEntryID;
+export const AGENT_ROW_SELECT = "core/agents.row-select" satisfies WebUIPlacementEntryID;
 export const AGENT_ROW_RENAME = "core/agents.row-rename" satisfies WebUIPlacementEntryID;
 export const AGENT_ROW_MUTE = "core/agents.row-mute" satisfies WebUIPlacementEntryID;
 export const AGENT_ROW_HAND_OFF = "core/agents.row-hand-off" satisfies WebUIPlacementEntryID;
@@ -34,6 +35,7 @@ export const AGENT_ROW_MENU_ENTRY_IDS = [
   AGENT_ROW_OPEN_SPATIAL,
   AGENT_ROW_OPEN_SPLIT,
   AGENT_ROW_PIN,
+  AGENT_ROW_SELECT,
   AGENT_ROW_RENAME,
   AGENT_ROW_MUTE,
   AGENT_ROW_HAND_OFF,
@@ -56,6 +58,7 @@ export const AGENT_ROW_MENU_DEFAULTS: Readonly<Record<AgentRowMenuEntryID, UIPla
   [AGENT_ROW_OPEN_SPATIAL]: "more",
   [AGENT_ROW_OPEN_SPLIT]: "more",
   [AGENT_ROW_PIN]: "more",
+  [AGENT_ROW_SELECT]: "hidden",
   [AGENT_ROW_RENAME]: "more",
   [AGENT_ROW_MUTE]: "more",
   [AGENT_ROW_HAND_OFF]: "more",
@@ -78,6 +81,7 @@ export const agentRowMenuPlacementBinding = {
     [AGENT_ROW_OPEN_SPATIAL]: { defaultVisibility: "more" as UIPlacementVisibility },
     [AGENT_ROW_OPEN_SPLIT]: { defaultVisibility: "more" as UIPlacementVisibility },
     [AGENT_ROW_PIN]: { defaultVisibility: "more" as UIPlacementVisibility },
+    [AGENT_ROW_SELECT]: { defaultVisibility: "hidden" as UIPlacementVisibility },
     [AGENT_ROW_RENAME]: { defaultVisibility: "more" as UIPlacementVisibility },
     [AGENT_ROW_MUTE]: { defaultVisibility: "more" as UIPlacementVisibility },
     [AGENT_ROW_HAND_OFF]: { defaultVisibility: "more" as UIPlacementVisibility },
@@ -99,6 +103,7 @@ export const AGENT_ROW_MENU_KEY_TO_ID: Readonly<Record<string, AgentRowMenuEntry
   "open-spatial": AGENT_ROW_OPEN_SPATIAL,
   "open-split": AGENT_ROW_OPEN_SPLIT,
   pin: AGENT_ROW_PIN,
+  select: AGENT_ROW_SELECT,
   rename: AGENT_ROW_RENAME,
   mute: AGENT_ROW_MUTE,
   persona: AGENT_ROW_HAND_OFF,
@@ -124,6 +129,12 @@ export interface ProjectedAgentRowMenu {
   more: readonly AgentRowMenuEntryID[];
   /** Whether the optional Keep in Unread action for folded rows is enabled in this scope. */
   showPromoteUnread: boolean;
+  /** Whether the optional multi-select entry ("Select") is enabled in this scope. */
+  showSelect: boolean;
+  /** Whether Archive remains visible in this scope (respected by batch actions too). */
+  showArchive: boolean;
+  /** Whether Close remains visible in this scope (respected by batch actions too). */
+  showClose: boolean;
 }
 
 const DEFAULT_VISIBLE_ORDER: readonly AgentRowMenuEntryID[] = AGENT_ROW_MENU_ENTRY_IDS.filter(
@@ -138,6 +149,9 @@ const BUNDLED_FALLBACK: ProjectedAgentRowMenu = {
   pinned: [],
   more: DEFAULT_VISIBLE_ORDER,
   showPromoteUnread: false,
+  showSelect: false,
+  showArchive: true,
+  showClose: true,
 };
 
 export function projectAgentRowMenu(
@@ -223,6 +237,9 @@ export function projectAgentRowMenu(
     pinned,
     more,
     showPromoteUnread: visibilityById.get(AGENT_ROW_PROMOTE_UNREAD) !== "hidden",
+    showSelect: visibilityById.get(AGENT_ROW_SELECT) !== "hidden",
+    showArchive: visibilityById.get(AGENT_ROW_ARCHIVE) !== "hidden",
+    showClose: visibilityById.get(AGENT_ROW_CLOSE) !== "hidden",
   };
 }
 
