@@ -234,6 +234,8 @@ test('a companion restart preserves an empty native trajectory with no steps fie
 const later = '2026-01-01T00:01:00Z'
 const visible = (page) => page.items.filter((item) => item.kind !== 'turn_duration')
 const texts = (page) => visible(page).map((item) => item.text)
+const firstCallAfter = (events, method, after) =>
+  events.findIndex((event, index) => index > after && event.method === method)
 
 test('a sent turn and equivalent export keep history, while a rewind still replaces it (#12014)', async (t) => {
   const { node, transcript, db, nativeFile, rewind } = await fixture(t, { promptPlan: [{ reply: 'Third answer' }] })
@@ -1308,4 +1310,83 @@ test('a failed RevertToCascadeStep preserves TURN_COMPLETION, client_msg_id, and
   assert.equal(ok.input_cleared, true)
   assert.equal(readFileSync(completionFile, 'utf8').trim(), '', 'successful rewind clears TURN_COMPLETION')
   assert.deepEqual(texts(await items()), records.map((r) => r.content))
+})
+
+const postRewindSendCases = [
+  { label: 'directly', reply: 'After rewind' },
+  { label: 'after a mode change', change: { permission_mode: 'auto' }, rpc: 'session/set_mode', reply: 'After mode change' },
+  { label: 'after a model change', change: { model: 'test-model' }, rpc: 'session/set_model', reply: 'After model change' },
+]
+
+for (const sendCase of postRewindSendCases) {
+  test(`a successful rewind reloads the ACP stream before the next prompt ${sendCase.label} (#39770)`, async (t) => {
+    const { node, rewind, calls, row, runtime } = await fixture(t, {
+      promptPlan: [{ reply: sendCase.reply, export: true }],
+      trackNative: true,
+    })
+    await rewind()
+    const revertAt = calls().findLastIndex((call) => call.method === 'RevertToCascadeStep')
+    assert.ok(revertAt >= 0, 'rewind must invoke RevertToCascadeStep')
+
+    if (sendCase.change) {
+      await node.peer.call('session.modes', { session_id: SESSION, ...sendCase.change })
+      const changeAt = firstCallAfter(calls(), sendCase.rpc, revertAt)
+      assert.ok(changeAt > revertAt, `${sendCase.rpc} must run after the rewind`)
+    }
+
+    await node.peer.call('session.send', { session_id: SESSION, text: 'Third' })
+    await until('next prompt recorded after rewind', () => firstCallAfter(calls(), 'session/prompt', revertAt) >= 0)
+
+    const events = calls()
+    const promptAt = firstCallAfter(events, 'session/prompt', revertAt)
+    const resumeAt = firstCallAfter(events, 'session/resume', revertAt)
+    assert.ok(promptAt > revertAt, 'the follow-up turn must reach session/prompt')
+    assert.ok(resumeAt > revertAt && resumeAt < promptAt,
+      'a successful rewind must evict loadedSessions so the next load resumes the ACP stream before prompting')
+    await until('post-rewind turn settles as done', () =>
+      runtime.idle() && row()?.status === 'done' && row()?.last_text === sendCase.reply)
+  })
+}
+
+test('a failed RevertToCascadeStep keeps the loaded ACP session (#39770)', async (t) => {
+  const { node, rewind, calls, row, runtime } = await fixture(t, {
+    fail: true,
+    promptPlan: [{ reply: 'After failed revert', export: true }],
+    trackNative: true,
+  })
+  await assert.rejects(rewind(), /Native rewind refused/)
+  const revertAt = calls().findLastIndex((call) => call.method === 'RevertToCascadeStep')
+
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Third' })
+  await until('prompt recorded after failed revert', () => firstCallAfter(calls(), 'session/prompt', revertAt) >= 0)
+
+  const events = calls()
+  const promptAt = firstCallAfter(events, 'session/prompt', revertAt)
+  const resumeAt = firstCallAfter(events, 'session/resume', revertAt)
+  assert.ok(promptAt > revertAt, 'the follow-up turn must reach session/prompt')
+  assert.equal(resumeAt, -1, 'a failed native revert must not evict the loaded session or force another session/resume')
+  await until('turn after failed revert settles as done', () =>
+    runtime.idle() && row()?.status === 'done' && row()?.last_text === 'After failed revert')
+})
+
+test('a post-revert validation failure still evicts the loaded ACP session (#39770)', async (t) => {
+  const { node, rewind, calls, row, runtime } = await fixture(t, {
+    badAfterRevertLength: true,
+    promptPlan: [{ reply: 'After partial revert', export: true }],
+    trackNative: true,
+  })
+  await assert.rejects(rewind(), /Reload its history/)
+  const revertAt = calls().findLastIndex((call) => call.method === 'RevertToCascadeStep')
+
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Third' })
+  await until('prompt recorded after partial revert', () => firstCallAfter(calls(), 'session/prompt', revertAt) >= 0)
+
+  const events = calls()
+  const promptAt = firstCallAfter(events, 'session/prompt', revertAt)
+  const resumeAt = firstCallAfter(events, 'session/resume', revertAt)
+  assert.ok(promptAt > revertAt, 'the follow-up turn must reach session/prompt')
+  assert.ok(resumeAt > revertAt && resumeAt < promptAt,
+    'RevertToCascadeStep already mutated the cascade, so later validation failure must not leave the dirty stream cached')
+  await until('turn after partial revert settles as done', () =>
+    runtime.idle() && row()?.status === 'done' && row()?.last_text === 'After partial revert')
 })
