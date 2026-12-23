@@ -1381,8 +1381,10 @@ func (s *imessageMigrationFaultStore) Setting(ctx context.Context, key string, o
 	return s.marketTestStore.Setting(ctx, key, out)
 }
 
+// imessageMigrationHub is a manager with the built-in Messages row the migration works on, so its tests need the module.
 func imessageMigrationHub(t *testing.T) (*Manager, *imessageMigrationFaultStore) {
 	t.Helper()
+	needsIMessageModule(t)
 	h := newTestManager(t)
 	store := &imessageMigrationFaultStore{marketTestStore: &marketTestStore{extensionStore: newExtensionStore()}}
 	h.store = store
