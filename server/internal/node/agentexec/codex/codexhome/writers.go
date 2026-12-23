@@ -17,7 +17,7 @@ func (s WriterSnapshot) Incomplete(latest uint64, listed *WriterSnapshot) bool {
 	if s.incomplete || s.scan == 0 && latest != 0 {
 		return true
 	}
-	return listed != nil && listed.incomplete && listed.scan == s.scan
+	return listed != nil && listed.incomplete
 }
 
 func (s WriterSnapshot) ReplacedBy(next WriterSnapshot) bool {

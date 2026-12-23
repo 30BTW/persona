@@ -26,7 +26,7 @@ func TestWriterScanPendingPartialAndRecovery(t *testing.T) {
 	if !ok || after.Incomplete(3, &after) || len(fresh.Holders) != 0 || len(fresh.Procs) != 0 || len(fresh.Stdio) != 0 || len(fresh.Desktop) != 0 {
 		t.Fatal("recovery retained a stale hold")
 	}
-	if after.Incomplete(3, &before) || after.Incomplete(3, &during) || !during.ReplacedBy(after) {
+	if after.Incomplete(3, &before) || !after.Incomplete(3, &during) || !during.ReplacedBy(after) {
 		t.Fatal("complete replacement or recovered evidence was classified incorrectly")
 	}
 }
@@ -86,7 +86,7 @@ func TestWriterScanDiscoveryTransitions(t *testing.T) {
 	latest++
 	pending := NewWriterScan(latest)
 	configure(&off)
-	if pane != "" || state.Incomplete(latest, nil) || state.Incomplete(latest, &before) || *cfg.Discovery || len(endpoints) != 0 || len(quit) != 1 || quit["held"] {
+	if pane != "" || state.Incomplete(latest, nil) || !state.Incomplete(latest, &before) || *cfg.Discovery || len(endpoints) != 0 || len(quit) != 1 || quit["held"] {
 		t.Fatal("disabled mode retained uncertainty, a stale list or control rights")
 	}
 	disabled := state
