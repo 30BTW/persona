@@ -15,6 +15,7 @@ import type {
 import { cx } from "../../../ui/atoms";
 import { DisclosureBody, DisclosureHeader, DisclosureSection } from "../../../ui/DisclosureSection";
 import { Icon } from "../../../ui/icons";
+import { scrollBehavior } from "../../../ui/stream/motion";
 import { TimelineAssistantBehaviorSection } from "./BackgroundBehaviorSection";
 import {
   TIMELINE_PROTECTED_RULES,
@@ -429,7 +430,7 @@ export function TimelineWorkbenchScene({
     setFocusedClassId(classId);
     setClassFilter("all");
     requestAnimationFrame(() => {
-      classRowRefs.current.get(classId)?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+      classRowRefs.current.get(classId)?.scrollIntoView?.({ block: "nearest", behavior: scrollBehavior() });
     });
   }, []);
 
