@@ -33,15 +33,7 @@ Before any design decision, ask who it serves. See [the architecture](docs/serve
 
 Every change, code, docs or config, goes **issue → claim → branch → PR → verification → `ma-merge`**. Details
 and copyable `gh` commands: [`docs/operations/collaboration.md`](docs/operations/collaboration.md).
-
-**Scope and anti-spam boundaries:**
-- **Most new vertical features belong in external extensions** (`nwverse/persona-extensions` via the extension SDK), not
-  Persona Core.
-- **No unsolicited refactor-only or test/CI-chasing PRs:** do not open refactor-only PRs or PRs tweaking tests/CI for
-  already-tracked `main` failures unless a maintainer requested them.
-- **Real bug evidence required:** bug-fix PRs must link a real failure report with repro logs or a maintainer-accepted
-  issue—not speculative static-scan edits.
-- **Open PR cap:** keep at most **20** open PRs per author at a time.
+New vertical features belong in external extensions (`nwverse/persona-extensions` via the extension SDK) by default rather than Persona Core.
 
 1. **Look for duplicates**: open and closed issues and PRs, so nobody redoes finished work.
 2. **Find or open an issue** that says what and why (`bug` or `enhancement`).
