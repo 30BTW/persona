@@ -2,6 +2,8 @@ package dispatchmatch
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"math"
 	"slices"
@@ -92,6 +94,19 @@ func MarshalSimilarityInput(proposed string, candidates []SimilarityCandidate) [
 	}
 	raw, _ := json.Marshal(input)
 	return raw
+}
+
+// SimilarityKey identifies what a similarity judgment is about: the proposal and the candidates in their order, each by
+// its task and its whole text. Any change of one of them is another key.
+func SimilarityKey(proposed string, candidates []SimilarityCandidate) string {
+	parts := make([]string, 0, 1+3*len(candidates))
+	parts = append(parts, proposed)
+	for _, c := range candidates {
+		parts = append(parts, c.id, c.subject, c.background)
+	}
+	raw, _ := json.Marshal(parts)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // VerifySimilarityMatch validates a 1-based candidate selection and requires exact grounded quotes (at least 4 runes)
