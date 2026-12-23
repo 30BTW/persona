@@ -20,8 +20,10 @@ func TestManifestIsReadOnlyAndDeclaresOnlyTheHomePage(t *testing.T) {
 		t.Fatalf("identity fields: %+v", source)
 	}
 	permissions, _ := source["permissions"].(map[string]any)
-	if len(permissions) != 0 {
-		t.Fatalf("package root requests permissions: %+v", permissions)
+	storage, _ := permissions["storage"].(map[string]any)
+	records, _ := storage["records"].([]any)
+	if len(permissions) != 1 || len(records) != 3 || records[0] != "entries" || records[1] != "operations" || records[2] != "state" {
+		t.Fatalf("package root record grants = %+v, want entries/operations/state only", permissions)
 	}
 	contributes, _ := source["contributes"].(map[string]any)
 	if len(contributes) != 2 {
@@ -135,8 +137,8 @@ func TestDisableAndUninstallStopWithoutPackageState(t *testing.T) {
 	})
 
 	// The hub closes stdin when it disables or stops an extension. Uninstall
-	// then removes the package; this root requested no storage, so neither
-	// transition may leave files behind.
+	// then removes the package; this test never enables record capabilities or
+	// performs a write, so neither transition may leave local files behind.
 	if err := run.ToProgram.Close(); err != nil {
 		t.Fatalf("close stdin: %v", err)
 	}

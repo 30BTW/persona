@@ -336,6 +336,11 @@ func (d *DB) ExtensionStorage(ctx context.Context, scope extension.StorageScope,
 	if !scope.Start && previousRun != scope.Run {
 		return nil, extension.ErrStorageScope
 	}
+	if scope.Start && previousRun != scope.Run {
+		if err := discardExtensionRecordStagingTx(ctx, tx, id); err != nil {
+			return nil, err
+		}
+	}
 	next, result, changed, err := update(data, previousRun)
 	if err != nil {
 		return nil, err
@@ -415,8 +420,10 @@ func (d *DB) RetainedExtensionStorage(ctx context.Context, scope extension.Stora
 	// Metadata belongs to the owner even when there is no running or installed
 	// provider. A detached space from an older manager has only its retirement
 	// timestamp. Never guess which installation owned it from the public ID.
-	rows, err := d.pool.Query(WithRole(ctx, PoolExtension), `SELECT id,retired_at,state_bytes,coalesce(retained_installed_at,retired_at)
-		FROM extension_storage_spaces WHERE retained AND plugin IS NULL AND retired_at IS NOT NULL AND extension_key=$1
+	rows, err := d.pool.Query(WithRole(ctx, PoolExtension), `SELECT s.id,s.retired_at,
+		(s.state_bytes+coalesce((SELECT sum(h.used_bytes) FROM extension_record_heads h WHERE h.space_id=s.id),0))::int,
+		coalesce(s.retained_installed_at,s.retired_at)
+		FROM extension_storage_spaces s WHERE s.retained AND s.plugin IS NULL AND s.retired_at IS NOT NULL AND s.extension_key=$1
 		UNION ALL
 		SELECT 'settings',NULL,0,installed_at FROM extension_retained_settings r WHERE extension_key=$1
 			AND NOT EXISTS (SELECT FROM extension_storage_spaces WHERE retained AND extension_key=$1 AND retained_installed_at=r.installed_at)
@@ -497,7 +504,10 @@ func (d *DB) RestoreExtensionStorage(ctx context.Context, scope extension.Storag
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM extension_storage_spaces WHERE plugin=$1),
 		NOT EXISTS(SELECT 1 FROM extension_storage_spaces WHERE plugin=$1 AND state <> $2::jsonb)
 		AND NOT EXISTS(SELECT 1 FROM extension_secrets WHERE plugin=$1)
-		AND NOT EXISTS(SELECT 1 FROM extension_retained_secrets WHERE space_id=$3 AND plugin<>$1)`, scope.Plugin, []byte(initial), source).Scan(&occupied, &pristine); err != nil {
+		AND NOT EXISTS(SELECT 1 FROM extension_retained_secrets WHERE space_id=$3 AND plugin<>$1)
+		AND NOT EXISTS(SELECT 1 FROM extension_record_heads h JOIN extension_storage_spaces s ON s.id=h.space_id WHERE s.plugin=$1)
+		AND NOT EXISTS(SELECT 1 FROM extension_record_batches b JOIN extension_storage_spaces s ON s.id=b.space_id
+			WHERE s.plugin=$1 AND b.state='staging' AND b.expires_at > $4)`, scope.Plugin, []byte(initial), source, d.recordNow()).Scan(&occupied, &pristine); err != nil {
 		return err
 	}
 	if !pristine {
@@ -521,6 +531,9 @@ func (d *DB) RestoreExtensionStorage(ctx context.Context, scope extension.Storag
 	}
 	_, err = tx.Exec(ctx, `UPDATE extension_storage_spaces SET plugin=$1,installed_at=$2,retained_installed_at=NULL,retained=false,retired_at=NULL,runtime=$3,state=$4,restore_request=$5,restore_fingerprint=$6,revision=revision+1 WHERE id=$7`, scope.Plugin, scope.InstalledAt, "", []byte(next), requestID, fingerprint, source)
 	if err != nil {
+		return err
+	}
+	if err = discardExtensionRecordBatchesTx(ctx, tx, source); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, `WITH restored AS (
@@ -555,9 +568,10 @@ func (d *DB) PurgeRetainedSpace(ctx context.Context, scope extension.StorageScop
 	// addresses an installation that has no associated business space.
 	if source != "settings" {
 		var installed *time.Time
-		err = tx.QueryRow(ctx, `DELETE FROM extension_storage_spaces WHERE id=$1 AND extension_key=$2
+		var spaceID string
+		err = tx.QueryRow(ctx, `SELECT id,retained_installed_at FROM extension_storage_spaces WHERE id=$1 AND extension_key=$2
 			AND retained AND plugin IS NULL AND installed_at IS NULL AND coalesce(retained_installed_at,retired_at)=$3
-			RETURNING retained_installed_at`, source, id, generation).Scan(&installed)
+			FOR UPDATE`, source, id, generation).Scan(&spaceID, &installed)
 		if errors.Is(err, pgx.ErrNoRows) {
 			var exists bool
 			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM extension_storage_spaces WHERE id=$1)`, source).Scan(&exists); err != nil {
@@ -569,6 +583,12 @@ func (d *DB) PurgeRetainedSpace(ctx context.Context, scope extension.StorageScop
 			return false, nil // Already purged.
 		}
 		if err != nil {
+			return false, err
+		}
+		if err = clearExtensionRecordsTx(ctx, tx, spaceID); err != nil {
+			return false, err
+		}
+		if _, err = tx.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE id=$1`, spaceID); err != nil {
 			return false, err
 		}
 		if installed == nil {
@@ -672,6 +692,26 @@ func (d *DB) PurgeExtensionRetention(ctx context.Context, id string, install []e
 	}
 	if occupied {
 		return false, extension.ErrIdentity
+	}
+	recordSpaces, err := tx.Query(ctx, `SELECT id FROM extension_storage_spaces WHERE retained AND extension_key=$1 FOR UPDATE`, id)
+	if err != nil {
+		return false, err
+	}
+	var spaceIDs []string
+	for recordSpaces.Next() {
+		var spaceID string
+		if err := recordSpaces.Scan(&spaceID); err != nil {
+			recordSpaces.Close()
+			return false, err
+		}
+		spaceIDs = append(spaceIDs, spaceID)
+	}
+	recordSpaces.Close()
+	if err := recordSpaces.Err(); err != nil {
+		return false, err
+	}
+	if err := clearExtensionRecordSpacesTx(ctx, tx, spaceIDs); err != nil {
+		return false, err
 	}
 	removed, err := tx.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE retained AND extension_key=$1`, id)
 	if err != nil {
@@ -800,6 +840,27 @@ func (d *DB) uninstallExtension(ctx context.Context, row extension.Record, keepD
 			return err
 		}
 		if _, err = tx.Exec(ctx, `DELETE FROM extension_retained_settings WHERE storage_id=$1 AND extension_key=$2`, row.StorageKey(), row.ID); err != nil {
+			return err
+		}
+		recordSpaces, err := tx.Query(ctx, `SELECT id FROM extension_storage_spaces
+			WHERE plugin=$1 OR retained AND extension_key=$2 FOR UPDATE`, row.StorageKey(), row.ID)
+		if err != nil {
+			return err
+		}
+		var spaceIDs []string
+		for recordSpaces.Next() {
+			var spaceID string
+			if err := recordSpaces.Scan(&spaceID); err != nil {
+				recordSpaces.Close()
+				return err
+			}
+			spaceIDs = append(spaceIDs, spaceID)
+		}
+		recordSpaces.Close()
+		if err := recordSpaces.Err(); err != nil {
+			return err
+		}
+		if err := clearExtensionRecordSpacesTx(ctx, tx, spaceIDs); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE plugin=$1 OR retained AND extension_key=$2`, row.StorageKey(), row.ID); err != nil {

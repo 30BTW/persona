@@ -419,12 +419,13 @@
       "required": ["keys"]
     },
     "StoragePermission": {
-      "description": "Default-deny installation-scoped business data, separate from credentials. Only declared logical keys or literal prefixes ending in *; no filesystem, SQL, hub or network access. CAS and transactions use existing RPC limits and host quotas. Queue and blob methods additionally require their flags.",
+      "description": "Default-deny installation-scoped business data, separate from credentials. Declare exact structured record collections and, separately, logical KV keys or literal prefixes ending in *. No filesystem, SQL, hub or network access. CAS and transactions use existing RPC limits and host quotas. Queue and blob methods additionally require their flags; records never imply KV access.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "keys": {"type": "array", "maxItems": 128, "items": {"type": "string", "minLength": 1, "maxLength": 128}},
         "patterns": {"type": "array", "maxItems": 32, "items": {"type": "string", "minLength": 2, "maxLength": 128}},
+        "records": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z][a-z0-9._-]*$"}},
         "queues": {"type": "boolean"},
         "blobs": {"type": "boolean"}
       }

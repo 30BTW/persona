@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -17,14 +18,18 @@ const (
 
 var errCaptureQuickConflict = errors.New("capture operation reused with different text")
 
-func quickCaptureShortcuts(service *Service) map[string]ext.Shortcut {
+func quickCaptureShortcuts(services *atomic.Pointer[Service]) map[string]ext.Shortcut {
 	actions := map[string]ext.Shortcut{
-		quickCaptureSave:    service.quickSave,
-		quickCaptureSummary: service.quickSummary,
+		quickCaptureSave: func(ctx context.Context, r *ext.ShortcutRequest) (*wire.ShortcutResult, error) {
+			return services.Load().quickSave(ctx, r)
+		},
+		quickCaptureSummary: func(ctx context.Context, r *ext.ShortcutRequest) (*wire.ShortcutResult, error) {
+			return services.Load().quickSummary(ctx, r)
+		},
 	}
 	for id, run := range actions {
 		actions[id] = func(ctx context.Context, r *ext.ShortcutRequest) (*wire.ShortcutResult, error) {
-			if service != nil && service.quickKnown.Load() && !service.quickSupported.Load() {
+			if service := services.Load(); service != nil && service.quickKnown.Load() && !service.quickSupported.Load() {
 				return nil, &ext.Error{Code: "unknown_method", Message: "this hub does not support scoped quick actions"}
 			}
 			return run(ctx, r)

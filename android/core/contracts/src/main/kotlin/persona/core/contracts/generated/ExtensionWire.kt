@@ -522,14 +522,16 @@ data class ExtensionSecretsPermission(
 )
 
 /**
- * Default-deny installation-scoped business data, separate from credentials. Only declared logical keys or literal
- * prefixes ending in *; no filesystem, SQL, hub or network access. CAS and transactions use existing RPC limits and
- * host quotas. Queue and blob methods additionally require their flags.
+ * Default-deny installation-scoped business data, separate from credentials. Declare exact structured record
+ * collections and, separately, logical KV keys or literal prefixes ending in *. No filesystem, SQL, hub or network
+ * access. CAS and transactions use existing RPC limits and host quotas. Queue and blob methods additionally require
+ * their flags; records never imply KV access.
  */
 @Serializable
 data class ExtensionStoragePermission(
     val keys: List<String>? = null,
     val patterns: List<String>? = null,
+    val records: List<String>? = null,
     val queues: Boolean? = null,
     val blobs: Boolean? = null,
 )
@@ -3009,7 +3011,8 @@ object ExtensionHubCapability {
     const val APPOINTMENT_CALLS = "appointment_calls"
     const val MODEL_CACHE_SYSTEM = "model_cache_system"
     const val QUICK_ACTIONS = "quick_actions"
-    val ALL = listOf("inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system", "quick_actions")
+    const val STORAGE_RECORDS = "storage_records"
+    val ALL = listOf("inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system", "quick_actions", "storage_records")
 }
 
 /**
@@ -3062,6 +3065,16 @@ data class ExtensionHubInfo(
     @SerialName("extension_points") val extensionPoints: Map<String, Int> = emptyMap(),
     val role: String? = null,
     val timezone: String? = null,
+    /**
+     * Trusted anonymous pseudonym for this hub's owner, stable across extension installations; present for
+     * record-capable initialization.
+     */
+    @SerialName("owner_ref") val ownerRef: String? = null,
+    /**
+     * Trusted anonymous pseudonym for the extension's stable storage identity; survives explicit data restore and is
+     * never selected by the plugin.
+     */
+    @SerialName("installation_ref") val installationRef: String? = null,
     /**
      * The user's language (zh-Hans, en, ja; see docs/protocol/i18n.md); empty means zh-Hans.
      */

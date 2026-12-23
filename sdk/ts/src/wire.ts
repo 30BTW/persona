@@ -415,13 +415,15 @@ export interface SecretsPermission {
 }
 
 /**
- * Default-deny installation-scoped business data, separate from credentials. Only declared logical keys or literal
- * prefixes ending in *; no filesystem, SQL, hub or network access. CAS and transactions use existing RPC limits and
- * host quotas. Queue and blob methods additionally require their flags.
+ * Default-deny installation-scoped business data, separate from credentials. Declare exact structured record
+ * collections and, separately, logical KV keys or literal prefixes ending in *. No filesystem, SQL, hub or network
+ * access. CAS and transactions use existing RPC limits and host quotas. Queue and blob methods additionally require
+ * their flags; records never imply KV access.
  */
 export interface StoragePermission {
   keys?: string[];
   patterns?: string[];
+  records?: string[];
   queues?: boolean;
   blobs?: boolean;
 }
@@ -2326,8 +2328,8 @@ export interface SettingsCheckResult {
 export type HubRole = "center" | "member" | (string & {});
 export const HUB_ROLES = ["center", "member"] as const;
 
-export type HubCapability = "inbox_group" | "inbox_group_state" | "tool_images" | "tool_views" | "release_entities" | "memory_applicability" | "memory_applicability_reincluded" | "assistant_session_places" | "style_cards" | "appointments" | "model_candidate_effort" | "appointment_calls" | "model_cache_system" | "extension_drain" | "quick_actions" | (string & {});
-export const HUB_CAPABILITIES = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system", "extension_drain", "quick_actions"] as const;
+export type HubCapability = "inbox_group" | "inbox_group_state" | "tool_images" | "tool_views" | "release_entities" | "memory_applicability" | "memory_applicability_reincluded" | "assistant_session_places" | "style_cards" | "appointments" | "model_candidate_effort" | "appointment_calls" | "model_cache_system" | "extension_drain" | "quick_actions" | "storage_records" | (string & {});
+export const HUB_CAPABILITIES = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system", "extension_drain", "quick_actions", "storage_records"] as const;
 
 /**
  * What the hub sends first. The extension is under extension; hubs before the rename (#1844) send it as plugin, newer
@@ -2368,6 +2370,16 @@ export interface HubInfo {
   extension_points: Record<string, number>;
   role?: HubRole;
   timezone?: string;
+  /**
+   * Trusted anonymous pseudonym for this hub's owner, stable across extension installations; present for
+   * record-capable initialization.
+   */
+  owner_ref?: string;
+  /**
+   * Trusted anonymous pseudonym for the extension's stable storage identity; survives explicit data restore and is
+   * never selected by the plugin.
+   */
+  installation_ref?: string;
   /** The user's language (zh-Hans, en, ja; see docs/protocol/i18n.md); empty means zh-Hans. */
   locale?: string;
   capabilities?: string[];
@@ -12830,6 +12842,91 @@ export interface StorageBlobReadResult {
   eof: boolean;
 }
 
+export interface Record {
+  key: string;
+  revision: string;
+  seq: string;
+  sort_key_b64: string;
+  data_b64: string;
+}
+
+export interface RecordLookup {
+  key: string;
+  found: boolean;
+  record?: Record;
+}
+
+export interface RecordsGetParams {
+  collection: string;
+  keys: string[];
+}
+
+export interface RecordsGetResult {
+  high_seq: string;
+  results: RecordLookup[];
+  consumed: number;
+}
+
+export interface RecordsScanParams {
+  collection: string;
+  order: string;
+  lower_b64?: string;
+  upper_b64?: string;
+  after_seq?: string;
+  cursor?: string;
+  limit: number;
+}
+
+export interface RecordsScanResult {
+  high_seq: string;
+  records: Record[];
+  next_cursor?: string;
+  has_more: boolean;
+}
+
+export interface RecordGuard {
+  collection: string;
+  expected_high_seq: string;
+}
+
+/**
+ * check validates only expected_revision; put requires sort_key_b64 and data_b64; remove requires an existing
+ * matching revision. Unconditional writes are not supported.
+ */
+export interface RecordOperation {
+  op: string;
+  collection: string;
+  key: string;
+  expected_revision: string;
+  sort_key_b64?: string;
+  data_b64?: string;
+}
+
+export interface RecordsCommitParams {
+  request_id: string;
+  fingerprint: string;
+  part_index: number;
+  part_count: number;
+  op_count: number;
+  total_bytes: number;
+  guards: RecordGuard[];
+  ops: RecordOperation[];
+}
+
+export interface RecordCommitHead {
+  collection: string;
+  first_seq?: string;
+  high_seq: string;
+  changed: number;
+}
+
+export interface RecordsCommitResult {
+  request_id: string;
+  state: string;
+  next_part: number;
+  heads?: RecordCommitHead[];
+}
+
 /**
  * Bounded JSON scalar, not executable content. Strings at most 4096 code points; finite numbers in the JSON-safe
  * range.
@@ -16700,6 +16797,9 @@ export const CALLS: Record<string, Call> = {
   "storage.blob.finish": { from: "program", params: "StorageBlobMutateParams", result: "StorageBlobFinishResult" },
   "storage.blob.delete": { from: "program", params: "StorageBlobMutateParams", result: "StorageDeleteResult" },
   "storage.blob.read": { from: "program", params: "StorageBlobReadParams", result: "StorageBlobReadResult" },
+  "storage.records.get": { from: "program", params: "RecordsGetParams", result: "RecordsGetResult" },
+  "storage.records.scan": { from: "program", params: "RecordsScanParams", result: "RecordsScanResult" },
+  "storage.records.commit": { from: "program", params: "RecordsCommitParams", result: "RecordsCommitResult" },
   "transcription.start": { from: "program", params: "TranscriptionStartParams", result: "TranscriptionStartResult" },
   "transcription.audio": { from: "program", params: "TranscriptionAudioParams", result: "Empty" },
   "transcription.finish": { from: "program", params: "TranscriptionJobParams", result: "TranscriptionFinishResult" },

@@ -144,7 +144,7 @@
       "required": ["ok"]
     },
     "HubRole": {"type": "string", "enum": ["center", "member"]},
-    "HubCapability": {"type": "string", "enum": ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system", "extension_drain", "quick_actions"], "x-plugin-values": ["extension_drain"]},
+    "HubCapability": {"type": "string", "enum": ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system", "extension_drain", "quick_actions", "storage_records"], "x-plugin-values": ["extension_drain"]},
     "InitializeParams": {
       "description": "What the hub sends first. The extension is under extension; hubs before the rename (#1844) send it as plugin, newer hubs send both.",
       "type": "object",
@@ -179,6 +179,8 @@
         "extension_points": {"type": "object", "additionalProperties": {"type": "integer"}},
         "role": {"$ref": "#/$defs/HubRole"},
         "timezone": {"type": "string"},
+        "owner_ref": {"type": "string", "maxLength": 64, "description": "Trusted anonymous pseudonym for this hub's owner, stable across extension installations; present for record-capable initialization."},
+        "installation_ref": {"type": "string", "maxLength": 64, "description": "Trusted anonymous pseudonym for the extension's stable storage identity; survives explicit data restore and is never selected by the plugin."},
         "locale": {"type": "string", "description": "The user's language (zh-Hans, en, ja; see docs/protocol/i18n.md); empty means zh-Hans."},
         "capabilities": {"type": "array", "items": {"type": "string"}},
         "url": {"type": "string", "description": "The hub's API on this machine, for the token below."},

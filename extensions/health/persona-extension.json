@@ -23,7 +23,11 @@
   "activation_events": [
     "on_startup"
   ],
-  "permissions": {},
+  "permissions": {
+    "storage": {
+      "records": ["entries", "operations", "state"]
+    }
+  },
   "contributes": {
     "ui": [
       {

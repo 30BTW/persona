@@ -63,6 +63,14 @@ func discardExtensionRecordBatchesTx(ctx context.Context, tx pgx.Tx, spaceID str
 	return err
 }
 
+// discardExtensionRecordStagingTx fences every unfinished upload when a new
+// process binds the space. Committed receipts remain available to idempotent
+// replay until their normal expiry.
+func discardExtensionRecordStagingTx(ctx context.Context, tx pgx.Tx, spaceID string) error {
+	_, err := tx.Exec(ctx, `DELETE FROM extension_record_batches WHERE space_id=$1 AND state='staging'`, spaceID)
+	return err
+}
+
 // clearExtensionRecordsTx removes the complete record subtree before an
 // explicit purge deletes extension_storage_spaces. Heads cascade to records and
 // batches cascade to parts, so no row can outlive its space.
@@ -72,6 +80,15 @@ func clearExtensionRecordsTx(ctx context.Context, tx pgx.Tx, spaceID string) err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM extension_record_heads WHERE space_id=$1`, spaceID); err != nil {
 		return err
+	}
+	return nil
+}
+
+func clearExtensionRecordSpacesTx(ctx context.Context, tx pgx.Tx, spaceIDs []string) error {
+	for _, spaceID := range spaceIDs {
+		if err := clearExtensionRecordsTx(ctx, tx, spaceID); err != nil {
+			return err
+		}
 	}
 	return nil
 }

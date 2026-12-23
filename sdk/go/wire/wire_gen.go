@@ -353,12 +353,14 @@ type SecretsPermission struct {
 	Keys []string `json:"keys"`
 }
 
-// StoragePermission: default-deny installation-scoped business data, separate from credentials. Only declared logical
-// keys or literal prefixes ending in *; no filesystem, SQL, hub or network access. CAS and transactions use existing
-// RPC limits and host quotas. Queue and blob methods additionally require their flags.
+// StoragePermission: default-deny installation-scoped business data, separate from credentials. Declare exact
+// structured record collections and, separately, logical KV keys or literal prefixes ending in *. No filesystem, SQL,
+// hub or network access. CAS and transactions use existing RPC limits and host quotas. Queue and blob methods
+// additionally require their flags; records never imply KV access.
 type StoragePermission struct {
 	Keys     []string `json:"keys,omitempty"`
 	Patterns []string `json:"patterns,omitempty"`
+	Records  []string `json:"records,omitempty"`
 	Queues   bool     `json:"queues,omitempty"`
 	Blobs    bool     `json:"blobs,omitempty"`
 }
@@ -2362,10 +2364,11 @@ const (
 	HubCapabilityModelCacheSystem              = "model_cache_system"
 	HubCapabilityExtensionDrain                = "extension_drain"
 	HubCapabilityQuickActions                  = "quick_actions"
+	HubCapabilityStorageRecords                = "storage_records"
 )
 
 // HubCapabilities are the values of HubCapability, in order.
-var HubCapabilities = []string{"inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system", "extension_drain", "quick_actions"}
+var HubCapabilities = []string{"inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system", "extension_drain", "quick_actions", "storage_records"}
 
 // InitializeParams: what the hub sends first. The extension is under extension; hubs before the rename (#1844) send
 // it as plugin, newer hubs send both.
@@ -2400,6 +2403,12 @@ type HubInfo struct {
 	ExtensionPoints map[string]int `json:"extension_points"`
 	Role            string         `json:"role,omitempty"`
 	Timezone        string         `json:"timezone,omitempty"`
+	// Trusted anonymous pseudonym for this hub's owner, stable across extension installations; present for
+	// record-capable initialization.
+	OwnerRef string `json:"owner_ref,omitempty"`
+	// Trusted anonymous pseudonym for the extension's stable storage identity; survives explicit data restore and is
+	// never selected by the plugin.
+	InstallationRef string `json:"installation_ref,omitempty"`
 	// The user's language (zh-Hans, en, ja; see docs/protocol/i18n.md); empty means zh-Hans.
 	Locale       string   `json:"locale,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty"`
@@ -12406,6 +12415,89 @@ type StorageBlobReadResult struct {
 	Eof    bool   `json:"eof"`
 }
 
+type Record struct {
+	Key        string `json:"key"`
+	Revision   string `json:"revision"`
+	Seq        string `json:"seq"`
+	SortKeyB64 string `json:"sort_key_b64"`
+	DataB64    string `json:"data_b64"`
+}
+
+type RecordLookup struct {
+	Key    string  `json:"key"`
+	Found  bool    `json:"found"`
+	Record *Record `json:"record,omitempty"`
+}
+
+type RecordsGetParams struct {
+	Collection string   `json:"collection"`
+	Keys       []string `json:"keys"`
+}
+
+type RecordsGetResult struct {
+	HighSeq  string         `json:"high_seq"`
+	Results  []RecordLookup `json:"results"`
+	Consumed int            `json:"consumed"`
+}
+
+type RecordsScanParams struct {
+	Collection string `json:"collection"`
+	Order      string `json:"order"`
+	LowerB64   string `json:"lower_b64,omitempty"`
+	UpperB64   string `json:"upper_b64,omitempty"`
+	AfterSeq   string `json:"after_seq,omitempty"`
+	Cursor     string `json:"cursor,omitempty"`
+	Limit      int    `json:"limit"`
+}
+
+type RecordsScanResult struct {
+	HighSeq    string   `json:"high_seq"`
+	Records    []Record `json:"records"`
+	NextCursor string   `json:"next_cursor,omitempty"`
+	HasMore    bool     `json:"has_more"`
+}
+
+type RecordGuard struct {
+	Collection      string `json:"collection"`
+	ExpectedHighSeq string `json:"expected_high_seq"`
+}
+
+// RecordOperation: check validates only expected_revision; put requires sort_key_b64 and data_b64; remove requires an
+// existing matching revision. Unconditional writes are not supported.
+type RecordOperation struct {
+	Op               string  `json:"op"`
+	Collection       string  `json:"collection"`
+	Key              string  `json:"key"`
+	ExpectedRevision string  `json:"expected_revision"`
+	SortKeyB64       *string `json:"sort_key_b64,omitempty"`
+	DataB64          *string `json:"data_b64,omitempty"`
+}
+
+type RecordsCommitParams struct {
+	RequestID   string            `json:"request_id"`
+	Fingerprint string            `json:"fingerprint"`
+	PartIndex   int               `json:"part_index"`
+	PartCount   int               `json:"part_count"`
+	OpCount     int               `json:"op_count"`
+	TotalBytes  int64             `json:"total_bytes"`
+	Guards      []RecordGuard     `json:"guards"`
+	Ops         []RecordOperation `json:"ops"`
+}
+
+type RecordCommitHead struct {
+	Collection string `json:"collection"`
+	FirstSeq   string `json:"first_seq,omitempty"`
+	HighSeq    string `json:"high_seq"`
+	Changed    int    `json:"changed"`
+}
+
+type RecordsCommitResult struct {
+	RequestID string             `json:"request_id"`
+	State     string             `json:"state"`
+	NextPart  int                `json:"next_part"`
+	Heads     []RecordCommitHead `json:"heads,omitempty"`
+}
+
 // Bounded JSON scalar, not executable content. Strings at most 4096 code points; finite numbers in the JSON-safe
 // range.
 type UIStreamScalar = json.RawMessage
@@ -17345,6 +17437,17 @@ var newDef = map[string]func() any{
 	"StorageBlobFinishResult":             func() any { return new(StorageBlobFinishResult) },
 	"StorageBlobReadParams":               func() any { return new(StorageBlobReadParams) },
 	"StorageBlobReadResult":               func() any { return new(StorageBlobReadResult) },
+	"Record":                              func() any { return new(Record) },
+	"RecordLookup":                        func() any { return new(RecordLookup) },
+	"RecordsGetParams":                    func() any { return new(RecordsGetParams) },
+	"RecordsGetResult":                    func() any { return new(RecordsGetResult) },
+	"RecordsScanParams":                   func() any { return new(RecordsScanParams) },
+	"RecordsScanResult":                   func() any { return new(RecordsScanResult) },
+	"RecordGuard":                         func() any { return new(RecordGuard) },
+	"RecordOperation":                     func() any { return new(RecordOperation) },
+	"RecordsCommitParams":                 func() any { return new(RecordsCommitParams) },
+	"RecordCommitHead":                    func() any { return new(RecordCommitHead) },
+	"RecordsCommitResult":                 func() any { return new(RecordsCommitResult) },
 	"UIStreamCapability":                  func() any { return new(UIStreamCapability) },
 	"UIStreamSnapshot":                    func() any { return new(UIStreamSnapshot) },
 	"UIStreamDelta":                       func() any { return new(UIStreamDelta) },
@@ -17658,6 +17761,9 @@ var Calls = map[string]Call{
 	"storage.blob.finish":              {Name: "storage.blob.finish", From: "program", Params: "StorageBlobMutateParams", Result: "StorageBlobFinishResult"},
 	"storage.blob.delete":              {Name: "storage.blob.delete", From: "program", Params: "StorageBlobMutateParams", Result: "StorageDeleteResult"},
 	"storage.blob.read":                {Name: "storage.blob.read", From: "program", Params: "StorageBlobReadParams", Result: "StorageBlobReadResult"},
+	"storage.records.get":              {Name: "storage.records.get", From: "program", Params: "RecordsGetParams", Result: "RecordsGetResult"},
+	"storage.records.scan":             {Name: "storage.records.scan", From: "program", Params: "RecordsScanParams", Result: "RecordsScanResult"},
+	"storage.records.commit":           {Name: "storage.records.commit", From: "program", Params: "RecordsCommitParams", Result: "RecordsCommitResult"},
 	"transcription.start":              {Name: "transcription.start", From: "program", Params: "TranscriptionStartParams", Result: "TranscriptionStartResult"},
 	"transcription.audio":              {Name: "transcription.audio", From: "program", Params: "TranscriptionAudioParams", Result: "Empty"},
 	"transcription.finish":             {Name: "transcription.finish", From: "program", Params: "TranscriptionJobParams", Result: "TranscriptionFinishResult"},
