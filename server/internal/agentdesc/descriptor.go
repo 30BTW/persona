@@ -1,4 +1,4 @@
-package agentexec
+package agentdesc
 
 import (
 	"maps"
@@ -12,22 +12,6 @@ import (
 // additive: within the same major version only new optional fields may be
 // added, and unknown fields are ignored by every reader.
 const DescriptorVersion = 1
-
-// FamilyTraex is the TRAE CLI family. It is a Codex-compatible CLI with its own
-// home and transcript store; its historical agent string is "traex".
-const FamilyTraex Family = "traex"
-
-// Preferred driver protocols. AdapterKey.Protocol is the driver mechanism, not
-// the API wire protocol (the latter lives in RuntimeProfile.WireProtocols).
-const (
-	// ProtocolCLI is the one-shot/terminal CLI mechanism. It has the same value
-	// as ProtocolHeadlessCLI used by the model.run registry.
-	ProtocolCLI Protocol = "cli"
-	// ProtocolAppServer is a long-lived app-server protocol (Codex).
-	ProtocolAppServer Protocol = "app-server"
-	// ProtocolACP is the Agent Client Protocol (Antigravity).
-	ProtocolACP Protocol = "acp"
-)
 
 // DriverDescriptor is the single read-only fact source for one driver family.
 // It is registered at assembly time for built-ins and negotiated at runtime
@@ -407,41 +391,18 @@ func normalizeFamilyID(id string) string {
 	return b.String()
 }
 
-// DescriptorByFamily resolves a canonical family id or any of its aliases to
-// the registered descriptor. The match is normalization-based but the returned
-// descriptor keeps its canonical Family. A miss returns the zero descriptor
-// and false; callers render an unknown family as a generic driver instead of
-// failing.
-func DescriptorByFamily(table *Table[DriverDescriptor], family string) (DriverDescriptor, bool) {
-	if table == nil || strings.TrimSpace(family) == "" {
-		return DriverDescriptor{}, false
+// MatchesFamily reports whether family is this descriptor's canonical family
+// or one of its declared aliases. The match is normalization-based and never
+// changes the descriptor's canonical identity.
+func (d DriverDescriptor) MatchesFamily(family string) bool {
+	if strings.TrimSpace(family) == "" {
+		return false
 	}
 	want := normalizeFamilyID(family)
-	// Scan in the table's deterministic key order. Lookup takes the table
-	// lock and returns a deep copy, so the dynamic table is safe to read while
-	// another connection registers or revokes.
-	for _, key := range table.Keys() {
-		d, ok := table.Lookup(key)
-		if !ok {
-			continue
-		}
-		if normalizeFamilyID(string(d.Identity.Family)) == want {
-			return d, true
-		}
-		if slices.ContainsFunc(d.Presentation.Aliases, func(alias string) bool {
-			return normalizeFamilyID(alias) == want
-		}) {
-			return d, true
-		}
+	if normalizeFamilyID(string(d.Identity.Family)) == want {
+		return true
 	}
-	return DriverDescriptor{}, false
-}
-
-// DescriptorByFamily resolves a family/alias from the registry's descriptor
-// table. A nil registry or unknown family returns false rather than an error.
-func (r *Registry) DescriptorByFamily(family string) (DriverDescriptor, bool) {
-	if r == nil {
-		return DriverDescriptor{}, false
-	}
-	return DescriptorByFamily(&r.Descriptors, family)
+	return slices.ContainsFunc(d.Presentation.Aliases, func(alias string) bool {
+		return normalizeFamilyID(alias) == want
+	})
 }

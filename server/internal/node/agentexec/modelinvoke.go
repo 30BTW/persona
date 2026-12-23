@@ -8,20 +8,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Headless model.run keys. A model.run answers an API purpose with one
-// isolated, zero-tool CLI invocation on the user's own login. Every family is
-// driven through its one-shot CLI protocol, so the protocol part of the key is
-// the same for claude, codex and agy even though agy also has warm ACP paths
-// internally.
-const (
-	FamilyClaude Family = "claude"
-	FamilyCodex  Family = "codex"
-	FamilyAgy    Family = "agy"
-
-	// ProtocolHeadlessCLI is the one-shot CLI protocol used by model.run.
-	ProtocolHeadlessCLI Protocol = "cli"
-)
-
 // ErrModelInvokerNotFound is the sentinel behind a typed miss from
 // LookupModelInvoker. Callers can errors.Is it to distinguish an unknown
 // family/protocol from a failure inside the adapter.

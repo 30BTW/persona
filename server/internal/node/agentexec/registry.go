@@ -74,7 +74,7 @@ func copyOnBoundary[T any](v T) T {
 	return v
 }
 
-func (k AdapterKey) valid() bool {
+func validAdapterKey(k AdapterKey) bool {
 	return strings.TrimSpace(string(k.Family)) != "" && strings.TrimSpace(string(k.Protocol)) != ""
 }
 
@@ -83,7 +83,7 @@ func (k AdapterKey) valid() bool {
 // and a built-in slot can never be replaced or removed through the dynamic
 // path.
 func (t *Table[T]) Register(key AdapterKey, capability T) error {
-	if !key.valid() {
+	if !validAdapterKey(key) {
 		return fmt.Errorf("agentexec: incomplete adapter key %q/%q", key.Family, key.Protocol)
 	}
 	t.mu.Lock()
@@ -110,7 +110,7 @@ func (t *Table[T]) Register(key AdapterKey, capability T) error {
 // The returned Handle must be retained for the connection's lifetime and
 // passed to Unregister on disconnect.
 func (t *Table[T]) RegisterDynamic(key AdapterKey, capability T) (Handle, error) {
-	if !key.valid() {
+	if !validAdapterKey(key) {
 		return Handle{}, fmt.Errorf("agentexec: incomplete adapter key %q/%q", key.Family, key.Protocol)
 	}
 	t.mu.Lock()

@@ -4,16 +4,6 @@ import (
 	"fmt"
 )
 
-// Canonical launcher families beyond the headless model.run keys in
-// modelinvoke.go. The string values are the stable agent vocabulary carried on
-// the wire and pinned by the node's golden launcher decisions; do not rename
-// them. FamilyTraex is declared with the driver descriptor in descriptor.go.
-const (
-	FamilyCursor Family = "cursor"
-	FamilyPi     Family = "pi"
-	FamilyOmp    Family = "omp"
-)
-
 // UnknownFamilyError names an explicitly declared agent that no known adapter
 // family implements. It wraps ErrUnknownLauncher so callers can errors.Is the
 // typed miss and refuse instead of silently selecting a default driver.

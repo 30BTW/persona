@@ -1,4 +1,4 @@
-package agentexec
+package agentdesc
 
 import (
 	"slices"

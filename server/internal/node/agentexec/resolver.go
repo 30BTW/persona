@@ -55,7 +55,7 @@ func (r Rules) Resolve(ctx context.Context, req LaunchRequest) (LaunchPlan, erro
 	if err != nil {
 		return LaunchPlan{}, err
 	}
-	if !key.valid() {
+	if !validAdapterKey(key) {
 		return LaunchPlan{}, errors.New("agentexec: incomplete adapter key")
 	}
 	return LaunchPlan{LaunchRequest: req, Adapter: key}, nil

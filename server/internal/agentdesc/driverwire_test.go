@@ -1,10 +1,10 @@
-package agentexec_test
+package agentdesc_test
 
 import (
 	"encoding/json"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/agentexec/builtin"
+	"github.com/nwverse/persona/server/internal/agentdesc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -31,14 +31,14 @@ func TestDriverDescriptorAcceptsEffort(t *testing.T) {
 		{"not-a-family", "auto", true},
 	}
 	for _, tc := range cases {
-		if got := builtin.EffortSupported(tc.family, tc.effort); got != tc.want {
+		if got := agentdesc.EffortSupported(tc.family, tc.effort); got != tc.want {
 			t.Errorf("EffortSupported(%q,%q) = %v, want %v", tc.family, tc.effort, got, tc.want)
 		}
 	}
 }
 
 func TestDriverDescriptorToWireProjectsEveryBlock(t *testing.T) {
-	for _, d := range builtin.Descriptors() {
+	for _, d := range agentdesc.Descriptors() {
 		w := d.ToWire()
 		if w.Family != proto.DriverFamily(d.Identity.Family) {
 			t.Errorf("%s: wire family %q", d.Identity.Family, w.Family)
@@ -68,14 +68,14 @@ func TestDriverDescriptorToWireProjectsEveryBlock(t *testing.T) {
 }
 
 func TestWireForFamilyLeavesUnknownNil(t *testing.T) {
-	if w := builtin.WireForFamily("claude"); w == nil || w.Family != proto.DriverFamilyClaude {
+	if w := agentdesc.WireForFamily("claude"); w == nil || w.Family != proto.DriverFamilyClaude {
 		t.Fatalf("claude wire = %+v", w)
 	}
-	if w := builtin.WireForFamily("totally-unknown-driver"); w != nil {
+	if w := agentdesc.WireForFamily("totally-unknown-driver"); w != nil {
 		t.Fatalf("unknown family must project nil, got %+v", w)
 	}
 	// An alias resolves to the canonical descriptor.
-	if w := builtin.WireForFamily("trae-cli"); w == nil || w.Family != proto.DriverFamilyTraex {
+	if w := agentdesc.WireForFamily("trae-cli"); w == nil || w.Family != proto.DriverFamilyTraex {
 		t.Fatalf("trae-cli alias wire = %+v", w)
 	}
 }

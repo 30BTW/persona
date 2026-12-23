@@ -8,18 +8,6 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// Family identifies an Agent independently of the launcher alias and account.
-type Family string
-
-// Protocol is how the adapter drives the Agent (terminal, ACP, app-server, ...).
-// A single family can support several protocols on the same machine.
-type Protocol string
-
-type AdapterKey struct {
-	Family   Family
-	Protocol Protocol
-}
-
 // Binding keeps subsequent operations on the adapter and route that own the session.
 type Binding struct {
 	SessionID wireids.SessionID

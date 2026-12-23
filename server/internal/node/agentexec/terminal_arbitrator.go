@@ -169,7 +169,7 @@ func (a *Arbitrator) RegisterRuntimeDetector(runtimeID string, key AdapterKey, d
 	if d == nil {
 		return fmt.Errorf("agentexec: nil detector for runtime %q", runtimeID)
 	}
-	if !key.valid() {
+	if !validAdapterKey(key) {
 		return fmt.Errorf("agentexec: incomplete adapter key %q/%q", key.Family, key.Protocol)
 	}
 	a.mu.Lock()

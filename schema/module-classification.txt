@@ -116,9 +116,6 @@ go server/cmd/weekly-review weekly-review
 go server/internal/acceptloop core
 go server/internal/actionbatch core
 go server/internal/agentdesc core
-go server/internal/agentexec core
-go server/internal/agentexec/agentutil core
-go server/internal/agentexec/builtin core
 go server/internal/agentjson core
 go server/internal/agentprompt core
 go server/internal/agentref core
@@ -872,6 +869,8 @@ go server/internal/netproxy core
 go server/internal/netshape core
 go server/internal/node core
 go server/internal/node/actionbatchgate core
+go server/internal/node/agentexec core
+go server/internal/node/agentexec/agentutil core
 go server/internal/node/agentexec/agy core
 go server/internal/node/agentexec/agy/agyfulltext core
 go server/internal/node/agentexec/agy/agygeminidir core

@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 )
 
 func TestLookupModelInvokerMissIsTypedAndFailsClosed(t *testing.T) {

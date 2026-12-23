@@ -3,7 +3,7 @@ package agentexec_test
 import (
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 )
 
 func TestWorkAgentForFamily(t *testing.T) {

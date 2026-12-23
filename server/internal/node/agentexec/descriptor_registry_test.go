@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 )
 
 func testRegistry(t *testing.T) *agentexec.Registry {
@@ -126,10 +126,4 @@ func TestRegistryDescriptorsConcurrentReads(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-}
-
-func TestDescriptorVersionIsOne(t *testing.T) {
-	if agentexec.DescriptorVersion != 1 {
-		t.Fatalf("DescriptorVersion = %d, want 1", agentexec.DescriptorVersion)
-	}
 }

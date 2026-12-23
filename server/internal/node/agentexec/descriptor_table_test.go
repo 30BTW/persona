@@ -1,10 +1,9 @@
 package agentexec_test
 
 import (
-	"reflect"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -71,23 +70,6 @@ func mutateAllNested(d *agentexec.DriverDescriptor) {
 
 	d.Package.Name = "MUTATED-PKG"
 	d.Package.Version = "9.9"
-}
-
-func TestDriverDescriptorCloneDeepCopiesAllNestedFields(t *testing.T) {
-	original := richDescriptor()
-	baseline := original.Clone()
-
-	cloned := original.Clone()
-	mutateAllNested(&cloned)
-
-	// The source must be byte-for-byte unchanged after mutating the clone.
-	if !reflect.DeepEqual(original, baseline) {
-		t.Fatalf("Clone shared nested storage with the source:\noriginal=%+v\nbaseline=%+v", original, baseline)
-	}
-	// The clone itself did take the mutations (sanity check the test writes).
-	if cloned.Presentation.Aliases[0] != "MUTATED-ALIAS" {
-		t.Fatal("mutation did not reach the clone")
-	}
 }
 
 func TestTableDescriptorBoundariesIsolateCallerStorage(t *testing.T) {

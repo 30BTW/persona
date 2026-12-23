@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/agentexec/builtin"
+	"github.com/nwverse/persona/server/internal/agentdesc"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -91,7 +91,7 @@ func ValidateModesForAgent(agentType, mode, effort string) error {
 	if mode != "" && !slices.Contains(proto.PermissionModes, mode) {
 		return fmt.Errorf("unknown permission mode %q", mode)
 	}
-	if !builtin.EffortSupported(agentType, effort) {
+	if !agentdesc.EffortSupported(agentType, effort) {
 		return fmt.Errorf("unknown effort level %q", effort)
 	}
 	return nil

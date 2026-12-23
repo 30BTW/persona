@@ -61,7 +61,7 @@ var movedClusters = []struct {
 	// wires the registry) and keeps the *Node-coupled dispatch; the contract names must not be re-declared in the root.
 	// The adapter families live below this package (agentexec/codex, node/agentexec/claude, node/agentexec/agy, …) and are locked
 	// by their own rows where the root no longer declares their exports.
-	{"node", "agentexec", nil, nil},
+	{"node", "node/agentexec", nil, nil},
 	// The flat remote-driver bridge over the runtime relay (W7-2b #34718/#34738): Conn, Driver, Cap* capability
 	// descriptors and the wire/error types. runtimehost.go is the root caller; the package's New collides with the node
 	// constructor and is the exempt component name, so the automatic export check covers the rest.
@@ -149,11 +149,10 @@ var movedClusters = []struct {
 	// omp_history.go, ompresume.go and omp_transcript.go, so no broad family prefix is used; the export check locks the
 	// moved names without touching those retained bridges.
 	{"node", "node/agentexec/light", nil, nil},
-	// The built-in terminal detector/descriptor helpers (#34575) and the agentutil primitives (#34235) are new
-	// agentexec cores consumed by the root wiring close_occupant.go, modes.go and start_agent.go; the root declares none
+	// The agentutil primitives (#34235) are agentexec cores consumed by the root
+	// wiring close_occupant.go, modes.go and start_agent.go; the root declares none
 	// of their exports, so the automatic check locks them.
-	{"node", "agentexec/builtin", nil, nil},
-	{"node", "agentexec/agentutil", nil, nil},
+	{"node", "node/agentexec/agentutil", nil, nil},
 	// The session-execution / runner-handover split (#33560): routes, queues, deliveries, receipt and stream types and
 	// the runner constructors moved to internal/node/sessionexec (W10-2g #33387, from the former top-level
 	// internal/sessionexec). Eighteen node-root files import it
