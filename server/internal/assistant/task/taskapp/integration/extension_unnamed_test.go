@@ -208,6 +208,24 @@ func apartService(t *testing.T, hub apartHub, store assistant.Store) *assistant.
 // apartBus is a manager on store as the hub reaches it, over the bus: its answer to a read of path by role.
 func apartBus(t *testing.T, hub apartHub, store assistant.Store) func(role, path string) []byte {
 	t.Helper()
+	ctx, peer := apartPeer(t, hub, store)
+	return func(role, path string) []byte {
+		t.Helper()
+		var out assistantwire.HTTPResponse
+		header := map[string][]string{assistant.RoleHeader: {role}}
+		if role == "extension" {
+			header[assistant.ExtensionHeader] = []string{"example"}
+		}
+		if err := peer.Call(ctx, assistantwire.MethodHTTP, assistantwire.HTTPRequest{Method: http.MethodGet, Path: path, Header: header}, &out); err != nil || out.Status != http.StatusOK {
+			t.Fatalf("%s reads %s: %d %s %v", role, path, out.Status, out.Body, err)
+		}
+		return out.Body
+	}
+}
+
+// apartPeer is the hub's end of the bus to an assistant on store.
+func apartPeer(t *testing.T, hub apartHub, store assistant.Store) (context.Context, *rpc.Peer) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	up := make(chan *rpc.Peer, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -250,19 +268,7 @@ func apartBus(t *testing.T, hub apartHub, store assistant.Store) func(role, path
 		<-served
 		svc.Close()
 	})
-	peer := <-up
-	return func(role, path string) []byte {
-		t.Helper()
-		var out assistantwire.HTTPResponse
-		header := map[string][]string{assistant.RoleHeader: {role}}
-		if role == "extension" {
-			header[assistant.ExtensionHeader] = []string{"example"}
-		}
-		if err := peer.Call(ctx, assistantwire.MethodHTTP, assistantwire.HTTPRequest{Method: http.MethodGet, Path: path, Header: header}, &out); err != nil || out.Status != http.StatusOK {
-			t.Fatalf("%s reads %s: %d %s %v", role, path, out.Status, out.Body, err)
-		}
-		return out.Body
-	}
+	return ctx, <-up
 }
 
 // apartBusDevices are apartDevices whose routes are the manager's alone.
@@ -570,6 +576,14 @@ func TestAnExtensionReadsNoNameOfATodoItIsNotShown(t *testing.T) {
 		}
 		if !strings.Contains(string(told), "Do it after Related to-do (Related to-do)") || !strings.Contains(string(told), rows["piece"]) {
 			t.Errorf("the decision was told as %s", told)
+		}
+		// The hub's own events have words of the assistant too: a session's title, which may be its to-do's.
+		ctx, peer := apartPeer(t, hub, store)
+		for text, want := range map[string]bool{apartRenamedTitle: false, "Reminder: " + apartRenamedTitle: false, "Fix the build": true} {
+			var answer assistantwire.ExtensionTextTold
+			if err := peer.Call(ctx, assistantwire.MethodExtensionText, assistantwire.ExtensionText{Text: text}, &answer); err != nil || answer.Told != want {
+				t.Errorf("an event with the words %q: told %v (%v), want %v", text, answer.Told, err, want)
+			}
 		}
 	})
 

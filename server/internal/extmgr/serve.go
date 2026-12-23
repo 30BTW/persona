@@ -721,7 +721,7 @@ func (h *Manager) Event(name string, params json.RawMessage) bool {
 	if json.Unmarshal(params, &e) == nil && h.startedNow() && h.extensions != nil {
 		var p map[string]any
 		_ = json.Unmarshal(e.Params, &p)
-		h.extensions.emit(e.Event, p)
+		h.extensions.hubEvent(e.Event, p)
 	}
 	return true
 }

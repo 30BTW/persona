@@ -31,6 +31,8 @@ type extensionNotice struct {
 	entryPersonal bool // internal ledger routing metadata, never delivered as payload
 	topic         string
 	payload       map[string]any
+	words         string      // the field of payload the extensions are told only when told says so (hub_events.go)
+	told          <-chan bool // nil: there are no such words
 	// changed is the typed todo.changed behind payload, for merging (todo_events.go); nil for any other.
 	changed *assistantwire.TodoChangedEvent
 }
@@ -99,10 +101,19 @@ func (ps *extensions) sendEvents(q *extensionEvents) {
 		n := q.pending[0]
 		q.pending = q.pending[1:]
 		q.mu.Unlock()
-		if n.entryPersonal {
-			ps.emitPersonalEntries(n.payload)
-		} else {
-			ps.emit(n.topic, n.payload)
-		}
+		ps.sendEvent(n)
+	}
+}
+
+// sendEvent sends n; one that panics stops none after it.
+func (ps *extensions) sendEvent(n extensionNotice) {
+	if ps.h != nil {
+		defer ps.h.containPanic()
+	}
+	n.withoutUntoldWords()
+	if n.entryPersonal {
+		ps.emitPersonalEntries(n.payload)
+	} else {
+		ps.emit(n.topic, n.payload)
 	}
 }

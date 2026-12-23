@@ -272,6 +272,15 @@ func Told(params any, names func(tokens []string) Names) any {
 	return params
 }
 
+// TitlesOf are the titles of todos, by id.
+func TitlesOf[T any](todos map[string]T, title func(T) string) map[string]string {
+	titles := make(map[string]string, len(todos))
+	for id, t := range todos {
+		titles[id] = title(t)
+	}
+	return titles
+}
+
 // Said are, for each of texts, the to-dos of todos (id, title) it tells of: by their id, or by a title it gives away.
 func Said(texts []string, todos iter.Seq2[string, string]) [][]string {
 	out, lines := make([][]string, len(texts)), make([]text, len(texts))

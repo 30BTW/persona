@@ -44,6 +44,8 @@ func (s *Service) conversationsRequest(ctx context.Context, method string, param
 		})
 	case assistantwire.MethodAssistantExtensionRead: // one of them for an extension the extension manager names
 		return models.HandleAssistantRequest(ctx, assistantwire.AssistantExtensionReadMethod, decode, s.extensionRead)
+	case assistantwire.MethodExtensionText: // whether the extensions are told the words of an event of the hub
+		return models.HandleAssistantRequest(ctx, assistantwire.ExtensionTextMethod, decode, feedOf(s).TextTold(s.todosSaid))
 	case assistantwire.MethodAssistantConversations:
 		return models.HandleAssistantRequest(ctx, assistantwire.AssistantConversationsMethod, decode, s.extensionConversations)
 	case assistantwire.MethodAssistantMessages:
