@@ -211,7 +211,7 @@ The diagnostics page (next section) showed the same avatar in Settings, the hub 
 
 ## ContentState (`FleetState`)
 
-Go `hub.FleetState` and Swift `FleetState` (`apple/Shared/FleetState.swift`) match field for field. `liveactivity_test.go TestFleetStateJSON` and
+Go `hub.FleetState` and Swift `FleetState` (`apple/Shared/FleetState.swift`) match field for field. `assistantwire/http_fleet_shape_root_test.go TestFleetStateJSON` and
 `FleetStateTests` pin the same JSON on both sides:
 
 ```json

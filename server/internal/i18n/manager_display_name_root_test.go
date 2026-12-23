@@ -1,4 +1,4 @@
-package hub
+package i18n_test
 
 import (
 	"testing"
@@ -7,10 +7,10 @@ import (
 )
 
 // TestManagerDisplayName is the G19 assistant-name fix: the built-in manager's untouched seeded default
-// (defaultBuiltinMgrName, the Chinese word for "assistant" stored by installs) is projected in the request
+// (i18n.BuiltinAssistantSeedName, the Chinese word for "assistant" stored by installs) is projected in the request
 // language unless the owner explicitly renamed it; every owner-chosen name passes through unchanged.
 func TestManagerDisplayName(t *testing.T) {
-	seededDefault := defaultBuiltinMgrName // the seeded literal shared with signin_identity.go
+	seededDefault := i18n.BuiltinAssistantSeedName
 
 	cases := []struct {
 		name              string
@@ -24,7 +24,7 @@ func TestManagerDisplayName(t *testing.T) {
 		{"untouched builtin default in Chinese", i18n.ZhHans, true, seededDefault, false, "助手"},
 		{"untouched builtin default in Japanese", i18n.Ja, true, seededDefault, false, "アシスタント"},
 		{"owner custom name kept in English", i18n.En, true, "My Assistant", true, "My Assistant"},
-		{"owner custom Chinese name kept in English UI", i18n.En, true, "小助", true, "小助"},
+		{"owner custom Chinese name kept in English", i18n.En, true, "小助", true, "小助"},
 		// Finding 5 regression: an owner explicitly chooses the same literal as the seed. The rename marker must
 		// make that choice win in every language instead of being re-localized.
 		{"owner explicitly renamed to the seed literal, English UI", i18n.En, true, seededDefault, true, seededDefault},
@@ -36,8 +36,8 @@ func TestManagerDisplayName(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := managerDisplayName(tc.lang, tc.builtin, tc.stored, tc.explicitlyRenamed); got != tc.want {
-				t.Fatalf("managerDisplayName(%s, builtin=%v, %q, renamed=%v) = %q, want %q",
+			if got := i18n.ManagerDisplayName(tc.lang, tc.builtin, tc.stored, tc.explicitlyRenamed); got != tc.want {
+				t.Fatalf("ManagerDisplayName(%s, builtin=%v, %q, renamed=%v) = %q, want %q",
 					tc.lang, tc.builtin, tc.stored, tc.explicitlyRenamed, got, tc.want)
 			}
 		})

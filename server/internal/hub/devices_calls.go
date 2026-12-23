@@ -21,16 +21,7 @@ import (
 // ---- calls through the manager ----
 
 func deviceBusMethod(method string) buswire.Method[devicewire.NodeCall, json.RawMessage] {
-	switch {
-	case nodeproto.SupportsRetireCancel(method):
-		return devicewire.RetireCallMethod
-	case method == "file.copy" || method == "file.zip":
-		return devicewire.FileCallMethod
-	case devicewire.IsReadCallMethod(method):
-		return devicewire.ReadCallMethod
-	default:
-		return devicewire.CallMethod
-	}
+	return devicewire.BusMethod(method)
 }
 
 // busNode is a machine's node as the hub reaches it: through the manager.
