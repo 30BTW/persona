@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -168,12 +169,12 @@ func agentModelsToChannelModels(models []proto.AgentModel) []proto.ChannelModel 
 }
 
 // launcherOwnModels is l's model list with the models l names itself and the list leaves out: its default, small,
-// subagent and custom models and its tier slots. l runs them (with no model named it starts its default), Settings
-// shows its default as checked and the pickers offer every one of them (offeredGatewayModels), so a start that names
-// one must not be refused as a model l does not have. A Claude Code alias in a slot ("opus", "default") is no model
-// of its own and is left out. A launcher that lists no models stays as it was: its channel lists none, stays
-// passthrough and takes the computer's rows.
-func launcherOwnModels(l StoredLauncher) []proto.ProviderModel {
+// subagent and custom models, its tier slots, and active purpose/profile bindings that are not retired from its
+// gateway catalog. l runs them (with no model named it starts its default), Settings shows its default as checked and
+// the pickers offer every one of them (offeredGatewayModels), so a start that names one must not be refused as a model
+// l does not have. A Claude Code alias in a slot ("opus", "default") is no model of its own and is left out. A
+// launcher that lists no models stays as it was: its channel lists none, stays passthrough and takes the computer's rows.
+func launcherOwnModels(l StoredLauncher, activeBindings ...[]string) []proto.ProviderModel {
 	if len(l.Models) == 0 {
 		return nil
 	}
@@ -182,14 +183,25 @@ func launcherOwnModels(l StoredLauncher) []proto.ProviderModel {
 		listed[strings.ToLower(proto.TrimModelWindow(m.ID))] = true
 	}
 	out := l.Models
-	for _, id := range []string{l.Model, l.SmallModel, l.SubagentModel, l.CustomModel, l.OpusModel, l.SonnetModel, l.HaikuModel, l.FableModel} {
-		id = proto.TrimModelWindow(strings.TrimSpace(id))
+	add := func(raw string) {
+		id := proto.TrimModelWindow(strings.TrimSpace(raw))
 		key := strings.ToLower(id)
 		if id == "" || listed[key] || claudeCodeAlias(id) || !proto.ValidModelID(id) {
-			continue
+			return
 		}
 		listed[key] = true
 		out = append(slices.Clip(out), proto.ProviderModel{ID: id})
+	}
+	for _, id := range []string{l.Model, l.SmallModel, l.SubagentModel, l.CustomModel, l.OpusModel, l.SonnetModel, l.HaikuModel, l.FableModel} {
+		add(id)
+	}
+	for _, group := range activeBindings {
+		for _, id := range group {
+			if _, unlisted := UnlistedGatewayModel(l, id); unlisted {
+				continue
+			}
+			add(id)
+		}
 	}
 	return out
 }
@@ -285,6 +297,7 @@ func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose stri
 		}
 	}
 	storedByName := map[string]StoredLauncher{}
+	activeBindings := sync.OnceValue(func() map[string][]string { return s.launcherActiveBindings(ctx) })
 	for _, l := range stored {
 		if l.Kind == proto.KindFallback || (l.Kind == "api" && !MessagesAPI(l.API)) {
 			continue // virtual fallback providers and non-Messages API connections run no runtime
@@ -311,8 +324,12 @@ func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose stri
 			// A Persona-managed launcher of its own (not yet folded into a channel) is a channel of one runtime:
 			// nothing else starts on it.
 			p := managedProtocol(l.ManagedLauncher, d.Runtimes)
+			var bound []string
+			if len(l.Models) > 0 {
+				bound = activeBindings()[l.Name]
+			}
 			sup := proto.ChannelSupply{Name: channel, DisplayName: l.DisplayName, Kind: proto.ChannelManaged,
-				Runtime: runtime, Models: channelModels(launcherOwnModels(l), p), Rev: l.SavedRev()}
+				Runtime: runtime, Models: channelModels(launcherOwnModels(l, bound), p), Rev: l.SavedRev()}
 			if p != "" {
 				sup.Endpoints = []proto.WireProtocol{p}
 			}

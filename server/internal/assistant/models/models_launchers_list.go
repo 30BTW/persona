@@ -701,6 +701,11 @@ func (c *Component) ResolveLauncherModel(ctx context.Context, machine, launcher,
 	if match := proto.ResolveCatalogModelEffort(rows, model, "", proto.CatalogResolveOptions{AllowDefaultEffort: true, AllowAliasMatch: true}); match.Matched {
 		return model, true
 	}
+	if l, managed := c.ManagedNamed(ctx, launcher); managed {
+		if matched, ok := c.resolveSyncedGatewayCatalogModel(ctx, l, model); ok {
+			return matched, true
+		}
+	}
 	return "", false
 }
 
@@ -823,6 +828,7 @@ func (s *Component) AskLauncherModels(ctx context.Context, machine, name string,
 		return res, err
 	}
 	l, managed := s.ManagedNamed(ctx, name)
+	storedLauncher := l
 	if res.Agent == "" && managed && l.AgentType() == "agy" {
 		res.Agent = "agy"
 	}
@@ -831,10 +837,16 @@ func (s *Component) AskLauncherModels(ctx context.Context, machine, name string,
 		if l.GatewayCatalog != nil {
 			if bindings := s.gatewayModelBindings(ctx); bindings != nil {
 				catalogRows, _ := reconcileGatewayCatalog(l, bindings[l.Name])
-				// Usage surfaces (chat/new-Agent picker) offer only the checked selection, enriched from the
-				// catalog, plus models currently bound to a purpose or a tier slot. The full catalog stays in
-				// LauncherView.CatalogModels for the settings browser (#25509 conflated the two).
-				l.Models = offeredGatewayModels(l, catalogRows, bindings[l.Name])
+				if len(storedLauncher.Models) > 0 {
+					// Usage surfaces (chat/new-Agent picker) offer only the checked selection, enriched from the
+					// catalog, plus models currently bound to a purpose or a tier slot. The full catalog stays in
+					// LauncherView.CatalogModels for the settings browser (#25509 conflated the two).
+					l.Models = offeredGatewayModels(l, catalogRows, bindings[l.Name])
+				} else {
+					// A managed launcher with no saved static selection stays passthrough and exposes its
+					// dynamically synced gateway catalog instead of narrowing to a single default slot.
+					l.Models = catalogRows
+				}
 				res = gatewayLauncherModelRows(res, l)
 			} else {
 				l.GatewayCatalog = nil // the active bindings could not be read; keep the old list for this read
@@ -883,7 +895,7 @@ func (s *Component) AskLauncherModels(ctx context.Context, machine, name string,
 			}
 		}
 	}
-	res.ModelPolicy = s.launcherModelPolicy(ctx, name, l, managed, res)
+	res.ModelPolicy = s.launcherModelPolicy(ctx, name, storedLauncher, managed, res)
 	// Older nodes may omit effort_rule / effort_options on Cursor catalogs; backfill them here so clients do not need
 	// per-agent rules while rolling upgrades are in flight.
 	if res.Agent == "cursor" {

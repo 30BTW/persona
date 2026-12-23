@@ -624,8 +624,11 @@ func (c *Component) SaveLauncher(ctx context.Context, in LauncherInput, old *Sto
 	if err != nil {
 		return StoredLauncher{}, err
 	}
-	if old != nil && (in.Models != nil && !reflect.DeepEqual(old.Models, l.Models) || gatewayDiscoveryConnection(*old) != gatewayDiscoveryConnection(l) || !slices.Equal(keys, newKeys)) {
-		// An explicit catalog edit or a connection change starts from the snapshot the user just saved.
+	if old != nil && (in.Models != nil && !reflect.DeepEqual(old.Models, l.Models) ||
+		savedSlotChangedUnlisted(*old, l) ||
+		gatewayDiscoveryConnection(*old) != gatewayDiscoveryConnection(l) || !slices.Equal(keys, newKeys)) {
+		// An explicit catalog edit, a newly configured slot model absent from the stale catalog,
+		// or a connection change starts from the snapshot the user just saved.
 		l.GatewayCatalog = nil
 	}
 	l.APIKey, l.Headers, l.HasHeaders, l.Env, l.HasEnv = "", "", false, "", false // only ever stored sealed
@@ -662,6 +665,34 @@ func (c *Component) SaveLauncher(ctx context.Context, in LauncherInput, old *Sto
 		c.ProfileEvent(ctx, migrated.active)
 	}
 	return l, nil
+}
+
+// savedSlotChangedUnlisted reports whether a save moved any configured model slot to a new model ID that
+// old's cached gateway catalog does not list, so a stale snapshot never blocks a newly deployed gateway model.
+func savedSlotChangedUnlisted(old, next StoredLauncher) bool {
+	if old.GatewayCatalog == nil || len(old.GatewayCatalog.Models) == 0 {
+		return false
+	}
+	pairs := [][2]string{
+		{old.Model, next.Model},
+		{old.SmallModel, next.SmallModel},
+		{old.SubagentModel, next.SubagentModel},
+		{old.CustomModel, next.CustomModel},
+		{old.OpusModel, next.OpusModel},
+		{old.SonnetModel, next.SonnetModel},
+		{old.HaikuModel, next.HaikuModel},
+		{old.FableModel, next.FableModel},
+	}
+	for _, p := range pairs {
+		after := strings.TrimSpace(p[1])
+		if after == "" || after == strings.TrimSpace(p[0]) {
+			continue
+		}
+		if _, unlisted := UnlistedGatewayModel(old, after); unlisted {
+			return true
+		}
+	}
+	return false
 }
 
 // storeManagedLaunchers commits the complete raw snapshot under models.mu and publishes it when its

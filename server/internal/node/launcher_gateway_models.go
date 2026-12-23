@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -13,7 +12,6 @@ import (
 
 	"golang.org/x/net/http/httpproxy"
 
-	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -31,9 +29,6 @@ const gatewayDiscoveryVar = modelswitch.GatewayDiscoveryVar
 
 // gatewayModelsTimeout bounds the node's own /v1/models request; it runs beside the CLI's start, which takes longer.
 var gatewayModelsTimeout = 10 * time.Second
-
-// gatewayChatModelID reports whether id from an Anthropic Messages gateway's /v1/models list is a usable chat model ID.
-func gatewayChatModelID(id string) bool { return modelswitch.GatewayChatModelID(id) }
 
 // gatewayEnv reads discovery settings from the node's environment, the user's settings env, and then the launcher's
 // own env. A custom gateway using the default Claude profile takes custom headers only from its launcher.
@@ -86,7 +81,7 @@ func (n *Node) gatewayModels(ctx context.Context, l proto.ManagedLauncher) []pro
 	if l.AgentType() != "claude" || !l.MessagesBase() {
 		return nil
 	}
-	base := strings.TrimRight(managedBaseURL(l), "/")
+	base := modelswitch.GatewayModelsBaseURL(managedBaseURL(l))
 	if base == "" || firstPartyHost(base) {
 		return nil
 	}
@@ -103,54 +98,9 @@ func (n *Node) gatewayModels(ctx context.Context, l proto.ManagedLauncher) []pro
 	}
 	ctx, cancel := context.WithTimeout(ctx, gatewayModelsTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models?limit=1000", nil)
-	if err != nil {
-		return nil
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	if key != "" {
-		req.Header.Set("x-api-key", key)
-	}
-	req.Header.Set("anthropic-version", "2023-06-01")
-	for _, line := range strings.Split(env["ANTHROPIC_CUSTOM_HEADERS"], "\n") {
-		if k, v, ok := strings.Cut(strings.TrimSpace(line), ":"); ok && strings.TrimSpace(k) != "" {
-			req.Header.Set(strings.TrimSpace(k), strings.TrimSpace(v))
-		}
-	}
-	modelhttp.SetDefaultUserAgent(req.Header)
-	modelhttp.SetOpenCodeSession(req.Header, req.URL.String(), "")
-	resp, err := gatewayClient(env).Do(req)
-	if err != nil {
-		n.logf("launcher %s: its gateway's model list: %v", l.Name, redactSecrets(err.Error()))
-		return nil
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		n.logf("launcher %s: its gateway's model list answered %d", l.Name, resp.StatusCode)
-		return nil
-	}
-	var body struct {
-		Data []struct {
-			ID          string `json:"id"`
-			DisplayName string `json:"display_name"`
-			Description string `json:"description"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&body); err != nil {
-		return nil
-	}
-	var out []proto.AgentModel
-	for _, m := range body.Data {
-		id := strings.TrimSpace(m.ID)
-		if !gatewayChatModelID(id) {
-			continue
-		}
-		out = append(out, proto.AgentModel{ID: id, Name: cmp.Or(strings.TrimSpace(m.DisplayName), id),
-			Description: cmp.Or(strings.TrimSpace(m.Description), "From gateway")})
-	}
-	return out
+	return modelswitch.FetchGatewayModels(ctx, gatewayClient(env), base, token, key, env["ANTHROPIC_CUSTOM_HEADERS"], func(msg string) {
+		n.logf("launcher %s: %s", l.Name, redactSecrets(msg))
+	})
 }
 
 // firstPartyHost: Anthropic's own API, whose list Claude Code does not ask for (it is not a gateway).

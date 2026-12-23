@@ -115,7 +115,7 @@ func (c *Component) refreshGatewayModels(ctx context.Context, l StoredLauncher, 
 	if err == nil {
 		result := discoverProviderModels(ctx, t, false)
 		models, _ := result["models"].([]proto.ProviderModel)
-		models = slices.DeleteFunc(models, func(m proto.ProviderModel) bool { return !proto.ValidModelID(m.ID) })
+		models = slices.DeleteFunc(models, func(m proto.ProviderModel) bool { return !proto.GatewayChatModelID(m.ID) })
 		if result["error"] == nil && len(models) != 0 && ctx.Err() == nil {
 			fresh := &gatewayModelCatalog{Models: models, SyncedAt: time.Now().UTC()}
 			if c.saveGatewayCatalog(ctx, l, fresh) {
@@ -189,6 +189,16 @@ func (c *Component) gatewayModelSnapshot(ctx context.Context, l StoredLauncher, 
 // gatewayModelBindings reads the current choices in one pass for an entire provider list. The active profile's tier
 // candidates are usable immediately. A saved profile's inactive choices and superseded record keys do not keep rows.
 func (c *Component) gatewayModelBindings(ctx context.Context) map[string][]string {
+	return c.collectGatewayModelBindings(ctx, true)
+}
+
+// launcherActiveBindings reads core purpose bindings and active profile tier candidates per launcher,
+// excluding extension-scoped purposes so caller-scoped extension metadata never leaks into execution declarations.
+func (c *Component) launcherActiveBindings(ctx context.Context) map[string][]string {
+	return c.collectGatewayModelBindings(ctx, false)
+}
+
+func (c *Component) collectGatewayModelBindings(ctx context.Context, includeExtensions bool) map[string][]string {
 	byLauncher := map[string][]string{}
 	add := func(launcher, model string) {
 		if launcher != "" && model != "" {
@@ -203,7 +213,10 @@ func (c *Component) gatewayModelBindings(ctx context.Context) map[string][]strin
 		}
 		for key, body := range raw {
 			id, ok := modelRecordKeyID(key)
-			if !ok || key != ModelRecordKey(id) || !slices.Contains(ModelConfigIDs, id) && !OwnModelRecord(id) && !isExtensionPurpose(id) {
+			if !ok || key != ModelRecordKey(id) {
+				continue
+			}
+			if !slices.Contains(ModelConfigIDs, id) && !OwnModelRecord(id) && !(includeExtensions && isExtensionPurpose(id)) {
 				continue
 			}
 			var r ModelRecord
@@ -287,6 +300,9 @@ func reconcileGatewayCatalog(l StoredLauncher, bindings []string) ([]proto.Provi
 	rows := make([]proto.ProviderModel, 0, len(l.GatewayCatalog.Models))
 	vocab := ProviderEffortVocab(l.Kind, l.AgentType())
 	for _, m := range l.GatewayCatalog.Models {
+		if !proto.GatewayChatModelID(m.ID) {
+			continue
+		}
 		listed[m.ID] = true
 		if previous, ok := saved[m.ID]; ok {
 			if previous.Manual {
@@ -357,8 +373,77 @@ func UnlistedGatewayModel(l StoredLauncher, model string) (string, bool) {
 	return model, true
 }
 
+// gatewayCatalogMatchedModel reports whether model matches an entry in l's synced gateway catalog, returning
+// the canonical catalog spelling (preserving a [1m] marker when the launcher permits it).
+func gatewayCatalogMatchedModel(l StoredLauncher, model string) (string, bool) {
+	model = strings.TrimSpace(model)
+	if model == "" || l.GatewayCatalog == nil || len(l.GatewayCatalog.Models) == 0 {
+		return "", false
+	}
+	for _, m := range l.GatewayCatalog.Models {
+		if !proto.GatewayChatModelID(m.ID) {
+			continue
+		}
+		if m.ID == model {
+			return m.ID, true
+		}
+	}
+	for _, m := range l.GatewayCatalog.Models {
+		if !proto.GatewayChatModelID(m.ID) {
+			continue
+		}
+		if strings.EqualFold(m.ID, model) {
+			return m.ID, true
+		}
+	}
+	if l.MessagesBase() && !l.DisableOneMillionSuffix {
+		base := proto.TrimModelWindow(model)
+		if base != "" && !strings.EqualFold(base, model) {
+			for _, m := range l.GatewayCatalog.Models {
+				if !proto.GatewayChatModelID(m.ID) {
+					continue
+				}
+				if strings.EqualFold(m.ID, base) {
+					return m.ID + proto.OneMillionSuffix, true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+// refreshExpiredGatewayCatalog performs one bounded catalog refresh when l already has a synced catalog
+// whose TTL has elapsed. Fresh catalogs, unsynced test fixtures (zero SyncedAt), and non-syncable launchers
+// return l unchanged without outbound requests.
+func (c *Component) refreshExpiredGatewayCatalog(ctx context.Context, l StoredLauncher) StoredLauncher {
+	if !canSyncGatewayModels(l) || l.GatewayCatalog == nil || l.GatewayCatalog.SyncedAt.IsZero() ||
+		time.Since(l.GatewayCatalog.SyncedAt) < gatewayCatalogTTL {
+		return l
+	}
+	wait, cancel := context.WithTimeout(ctx, gatewaySyncTimeout+time.Second)
+	defer cancel()
+	refreshed, _ := c.gatewayModelSnapshot(wait, l, true, false)
+	return refreshed
+}
+
+func (c *Component) resolveSyncedGatewayCatalogModel(ctx context.Context, l StoredLauncher, model string) (string, bool) {
+	if l.GatewayCatalog == nil || len(l.GatewayCatalog.Models) == 0 {
+		return "", false
+	}
+	if matched, ok := gatewayCatalogMatchedModel(l, model); ok {
+		return matched, true
+	}
+	refreshed := c.refreshExpiredGatewayCatalog(ctx, l)
+	if refreshed.GatewayCatalog != l.GatewayCatalog {
+		return gatewayCatalogMatchedModel(refreshed, model)
+	}
+	return "", false
+}
+
 // UnlistedGatewayCandidate resolves an accepted family or catalog alias before checking the saved gateway catalog.
 // Unknown catalogs and launchers stay unknown; an empty candidate model still checks the launcher's default.
+// When an expired synced catalog omits model, one bounded refresh runs before refusing so newly published
+// gateway models take effect without manual cache resets.
 func (c *Component) UnlistedGatewayCandidate(ctx context.Context, machine, launcher, model string) (string, bool) {
 	l, ok := c.ManagedNamed(ctx, launcher)
 	if !ok {
@@ -369,7 +454,13 @@ func (c *Component) UnlistedGatewayCandidate(ctx context.Context, machine, launc
 			model = resolved
 		}
 	}
-	return UnlistedGatewayModel(l, model)
+	checked, unlisted := UnlistedGatewayModel(l, model)
+	if unlisted {
+		if refreshed := c.refreshExpiredGatewayCatalog(ctx, l); refreshed.GatewayCatalog != l.GatewayCatalog {
+			return UnlistedGatewayModel(refreshed, model)
+		}
+	}
+	return checked, unlisted
 }
 
 // unlistedFallbackTarget judges only an automatic target/default choice. Expansion carries a caller's forced model

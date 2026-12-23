@@ -921,12 +921,16 @@ func (c *Component) managedChannelSupply(ctx context.Context, launcher string) (
 		}
 	}
 	p := managedProtocol(l.ManagedLauncher, MergeRuntimeCaps(BuiltinRuntimeCaps(), nil))
+	var bound []string
+	if len(l.Models) > 0 {
+		bound = c.launcherActiveBindings(ctx)[l.Name]
+	}
 	return proto.ChannelSupply{
 		Name:        chName,
 		DisplayName: l.DisplayName,
 		Kind:        proto.ChannelManaged,
 		Runtime:     l.AgentType(),
-		Models:      channelModels(l.Models, p),
+		Models:      channelModels(launcherOwnModels(l, bound), p),
 	}, true
 }
 

@@ -315,7 +315,15 @@ func (s *Component) apiConfig(ctx context.Context, b assistantwire.ModelBinding,
 				}
 				if b.Model == "" {
 					if model, unlisted := UnlistedGatewayModel(l, ""); unlisted {
-						return c, i18n.Err("assistant-model_profiles.err_tier_model_not_listed", i18n.Args{"launcher": l.Name, "model": model})
+						if connect {
+							if refreshed := s.refreshExpiredGatewayCatalog(ctx, l); refreshed.GatewayCatalog != l.GatewayCatalog {
+								l = refreshed
+								model, unlisted = UnlistedGatewayModel(l, "")
+							}
+						}
+						if unlisted {
+							return c, i18n.Err("assistant-model_profiles.err_tier_model_not_listed", i18n.Args{"launcher": l.Name, "model": model})
+						}
 					}
 				}
 				if l.Kind != "api" && !MessagesAPI(l.API) {

@@ -208,7 +208,7 @@ func TestGatewayModelsOnlyWhenDiscoveryIsOn(t *testing.T) {
 		t.Fatal("provider env on: no models")
 	}
 	on.BaseURL = ""
-	on.Env += "\nANTHROPIC_BASE_URL=" + srv.URL
+	on.Env += "\nANTHROPIC_BASE_URL=" + srv.URL + "/v1"
 	if got := n.gatewayModels(context.Background(), on); len(got) == 0 {
 		t.Fatal("provider env base URL: no models")
 	}
