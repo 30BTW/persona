@@ -32,7 +32,7 @@ import { Button, cx, Dialog, Menu, toast, useMenu, type MenuItem } from "../../u
 import { Icon } from "../../ui/icons";
 import { ModelPanel, type ModelPanelProps } from "../../ui/model-panel/ModelPanel";
 import { ASSISTANT_SEGMENTS_FEATURE, assistantEngineId, assistantSpecSwitchNeeded, conversationSwitchState, prepareConversationSwitch, submitConversationSwitch, type ConversationSwitchRequest, type ConversationSwitchState } from "../../lib/conversation-switch";
-import { sessionWrite, setServiceTier } from "./SessionDialogs";
+import { sessionWrite, setServiceTier } from "./session-mode-writes";
 import {
   channelLabel,
   executionProviderId,

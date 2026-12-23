@@ -99,8 +99,9 @@ vi.mock("../../lib/conversation-switch", async (importOriginal) => ({
   prepareConversationSwitch: (...args: unknown[]) => mocks.prepareConversationSwitch(...args),
   submitConversationSwitch: (...args: unknown[]) => mocks.submitConversationSwitch(...args),
 }));
-vi.mock("./SessionDialogs", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./SessionDialogs")>()),
+// The panel takes the mode writes from their own module (session-mode-writes.ts, loaded with the panel).
+vi.mock("./session-mode-writes", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./session-mode-writes")>()),
   setServiceTier: (...args: unknown[]) => mocks.setServiceTier(...args),
 }));
 
