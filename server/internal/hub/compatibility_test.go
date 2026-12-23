@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -50,31 +49,5 @@ func TestPushStartUsesPersistedDeviceCapability(t *testing.T) {
 	}
 	if got := cleanFeatures([]string{compat.Feature, "unknown"}); len(got) != 1 || got[0] != compat.Feature {
 		t.Fatal(got)
-	}
-}
-func TestLookWireAndPersistenceKeepBaselineIdentity(t *testing.T) {
-	v := lookView{ID: "persona-visor", AppIcon: "persona-visor", Source: "builtin", Name: "Keep name"}
-	raw, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var old struct {
-		ID   string `json:"id"`
-		Icon string `json:"app_icon"`
-	}
-	json.Unmarshal(raw, &old)
-	if old.ID != "jarvis" || old.Icon != "jarvis" {
-		t.Fatal(string(raw))
-	}
-	var current lookView
-	json.Unmarshal(raw, &current)
-	if current.ID != "persona-visor" || current.Name != "Keep name" {
-		t.Fatal(current)
-	}
-	raw, _ = json.Marshal(lookChoice{ID: "persona-circuit"})
-	var kept map[string]any
-	json.Unmarshal(raw, &kept)
-	if kept["id"] != "jarvis-circuit" {
-		t.Fatal(kept)
 	}
 }

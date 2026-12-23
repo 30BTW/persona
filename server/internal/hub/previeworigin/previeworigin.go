@@ -3,10 +3,10 @@
 // cookie stripping, response framing, WebSocket/HTML request predicates, the master-token hash
 // and the self-contained session-token envelope.
 //
-// The Hub root package keeps the HTTP handlers, key derivation, device/session state, routing
-// and the shared Host/Origin canonicalizers used by the rest of config validation, and calls
-// these rules. Keeping the rules here makes the security boundary independently testable and
-// shrinks the Hub root package.
+// The Hub root package keeps the isolated-origin HTTP handler, key derivation, device/session state and routing,
+// and calls these rules. The signed-in machine preview API (servers/start/connect) is registered by routes.go in
+// this package, with the root adapting machine state and relay accounting through Deps. Keeping the rules here
+// makes the security boundary independently testable and shrinks the Hub root package.
 //
 //persona:layer library
 package previeworigin

@@ -70,9 +70,8 @@ func TestRevokingMachineRelayWithFullWindow(t *testing.T) {
 					acknowledged += p.N
 					return false
 				})
-				api := http.NewServeMux()
+				api := previewTestMux(h)
 				h.portRoutes(api)
-				h.previewRoutes(api)
 				const id = "dev_backpressure"
 				ended := make(chan struct{})
 				transport := relayPipeTransport{ended: ended, handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

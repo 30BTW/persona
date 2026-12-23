@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"encoding/json"
 	"maps"
 	"net/http"
 
@@ -45,71 +44,4 @@ func compatibleStartPayload(d Device, payload map[string]any) map[string]any {
 		out["aps"] = copy
 	}
 	return out
-}
-
-// These typed adapters preserve old look IDs in persisted choices and HTTP
-// DTOs, without rewriting custom IDs, names or arbitrary extension JSON.
-type lookChoiceJSON lookChoice
-
-func (v lookChoice) MarshalJSON() ([]byte, error) {
-	copy := lookChoiceJSON(v)
-	copy.ID = compat.LegacyLook(copy.ID)
-	return json.Marshal(copy)
-}
-func (v *lookChoice) UnmarshalJSON(raw []byte) error {
-	var copy lookChoiceJSON
-	if err := json.Unmarshal(raw, &copy); err != nil {
-		return err
-	}
-	copy.ID = compat.Looks(copy.ID)
-	*v = lookChoice(copy)
-	return nil
-}
-
-type lookViewJSON lookView
-
-func (v lookView) MarshalJSON() ([]byte, error) {
-	copy := lookViewJSON(v)
-	if copy.Source == "builtin" {
-		copy.ID = compat.LegacyLook(copy.ID)
-	}
-	copy.AppIcon = compat.LegacyLook(copy.AppIcon)
-	return json.Marshal(copy)
-}
-func (v *lookView) UnmarshalJSON(raw []byte) error {
-	var copy lookViewJSON
-	if err := json.Unmarshal(raw, &copy); err != nil {
-		return err
-	}
-	if copy.Source == "builtin" {
-		copy.ID = compat.Looks(copy.ID)
-	}
-	copy.AppIcon = compat.Looks(copy.AppIcon)
-	*v = lookView(copy)
-	return nil
-}
-
-type lookCurrentJSON lookCurrent
-
-func (v lookCurrent) MarshalJSON() ([]byte, error) {
-	copy := lookCurrentJSON(v)
-	if copy.ID != nil {
-		id := compat.LegacyLook(*copy.ID)
-		copy.ID = &id
-	}
-	copy.Effective = compat.LegacyLook(copy.Effective)
-	return json.Marshal(copy)
-}
-func (v *lookCurrent) UnmarshalJSON(raw []byte) error {
-	var copy lookCurrentJSON
-	if err := json.Unmarshal(raw, &copy); err != nil {
-		return err
-	}
-	if copy.ID != nil {
-		id := compat.Looks(*copy.ID)
-		copy.ID = &id
-	}
-	copy.Effective = compat.Looks(copy.Effective)
-	*v = lookCurrent(copy)
-	return nil
 }

@@ -58,37 +58,48 @@ type patchRequest struct {
 	Color    *string                  `json:"color,omitempty"`
 }
 
-// Deps binds the routes to the root's package storage and look list. Look and current values stay opaque here: the
-// root boxes its lookView/lookCurrent so their existing MarshalJSON methods apply the legacy look-id mapping.
+// Deps binds the routes to the root's package storage, look list and choice store. View, Current and Choice are the
+// wire types defined here, including their legacy look-id JSON adaptation; the root aliases them.
 type Deps = deps
 
 type deps struct {
-	Upload func(ctx context.Context, body UploadRequest) (look any, current any, chose bool, err error)
-	Patch  func(ctx context.Context, id string, body PatchRequest) (look any, err error)
-	Delete func(ctx context.Context, id string) (current any, err error)
+	Upload func(ctx context.Context, body UploadRequest) (look View, current *Current, err error)
+	Patch  func(ctx context.Context, id string, body PatchRequest) (look View, err error)
+	Delete func(ctx context.Context, id string) (current Current, err error)
+
+	// Choice reads the persisted chosen look (nil when never chosen or the hub has no store).
+	Choice func(ctx context.Context) (*Choice, error)
+	// Looks lists every look in picker order.
+	Looks func() []View
+	// Choose persists the choice, broadcasts it and returns the resulting current projection.
+	Choose func(ctx context.Context, id string, looks []View) (Current, error)
+	// HasStore reports whether the hub can persist a choice.
+	HasStore func() bool
+	// Logf records a choice read failure.
+	Logf func(format string, args ...any)
+	// DefaultLook is the built-in effective look when nothing valid is chosen.
+	DefaultLook string
 }
 
 // lookResponse is POST and PATCH's body. Current is present only when POST chose the new look; field order matches
 // the former map encoder ("current" before "look").
 type lookResponse struct {
-	Current any `json:"current,omitempty"`
-	Look    any `json:"look"`
+	Current *Current `json:"current,omitempty"`
+	Look    View     `json:"look"`
 }
 
-// RegisterRoutes mounts the uploaded-look API on the app API mux.
+// RegisterRoutes mounts the look list/current API and the uploaded-look API on the app API mux.
 func RegisterRoutes(api *http.ServeMux, deps Deps) {
+	registerChoiceRoutes(api, deps)
 	api.HandleFunc("POST /api/v1/looks/uploads", func(w http.ResponseWriter, r *http.Request) {
 		var body UploadRequest
 		if !decodeBody(w, r, &body) {
 			return
 		}
-		view, cur, chose, err := deps.Upload(r.Context(), body)
+		view, cur, err := deps.Upload(r.Context(), body)
 		if err != nil {
 			WriteError(w, err)
 			return
-		}
-		if !chose {
-			cur = nil
 		}
 		apierr.WriteJSON(w, lookResponse{Look: view, Current: cur})
 	})
@@ -111,7 +122,7 @@ func RegisterRoutes(api *http.ServeMux, deps Deps) {
 			return
 		}
 		apierr.WriteJSON(w, struct {
-			Current any `json:"current"`
+			Current Current `json:"current"`
 		}{Current: cur})
 	})
 }

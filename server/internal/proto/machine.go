@@ -14,6 +14,9 @@ import (
 // the update ends.
 const CodeNodeUpdating = "node_updating"
 
+// MethodPreviewOpen opens a dev-server preview stream in the computer's headless browser.
+const MethodPreviewOpen = "preview.open"
+
 type Machine struct {
 	ID string `json:"id"`
 	// Manager is the manager it belongs to (docs/assistant/managers.md, "Ownership"); the hub stamps it on what it sends the apps.

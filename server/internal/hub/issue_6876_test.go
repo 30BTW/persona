@@ -95,7 +95,7 @@ func TestIssue6876PreviewStartBodyTooLarge(t *testing.T) {
 	r.SetPathValue("mid", "m1")
 	r = r.WithContext(context.WithValue(r.Context(), principalKey{}, principal{Role: roleFull, ID: "dev"}))
 	w := httptest.NewRecorder()
-	h.withMachine(h.previewStart)(w, r)
+	previewTestMux(h).ServeHTTP(w, r)
 
 	var out map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {

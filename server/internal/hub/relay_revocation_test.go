@@ -252,9 +252,8 @@ func TestMachineRelayRevokedAfterAuthentication(t *testing.T) {
 			if err := h.store.CreateDeviceToken(context.Background(), db.DeviceToken{ID: id, Role: roleFull}, hashToken(token)); err != nil {
 				t.Fatal(err)
 			}
-			api := http.NewServeMux()
+			api := previewTestMux(h)
 			h.portRoutes(api)
-			h.previewRoutes(api)
 			authed, release, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			srv := httptest.NewServer(h.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				defer close(ended)

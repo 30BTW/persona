@@ -54,26 +54,20 @@ type personasChangedEvent struct {
 	Type string `json:"type"`
 }
 
-// lookUploadDeps adapts the package's disk storage and look list to lookupload's HTTP registrar. Route patterns,
-// request decoding and refusal mapping live in that package; the root keeps the locks, byte reads and atomic swaps.
+// lookUploadDeps adapts the package's disk storage, look list and choice store to lookupload's HTTP registrar. Route
+// patterns, request decoding and refusal mapping live in that package; the root keeps the locks, byte reads, atomic
+// swaps, choice persistence and broadcasts.
 func (h *Hub) lookUploadDeps() lookupload.Deps {
 	return lookupload.Deps{
-		Upload: func(ctx context.Context, req lookupload.UploadRequest) (any, any, bool, error) {
-			view, cur, err := h.uploadLook(ctx, req)
-			if err != nil {
-				return nil, nil, false, err
-			}
-			if cur == nil {
-				return view, nil, false, nil
-			}
-			return view, cur, true, nil
-		},
-		Patch: func(ctx context.Context, id string, req lookupload.PatchRequest) (any, error) {
-			return h.patchUploadedLook(ctx, id, req)
-		},
-		Delete: func(ctx context.Context, id string) (any, error) {
-			return h.deleteUploadedLook(ctx, id)
-		},
+		Upload:      h.uploadLook,
+		Patch:       h.patchUploadedLook,
+		Delete:      h.deleteUploadedLook,
+		Choice:      h.lookChoice,
+		Looks:       h.looks,
+		Choose:      h.chooseLook,
+		HasStore:    func() bool { return h.store != nil },
+		Logf:        h.logf,
+		DefaultLook: extension.DefaultLook,
 	}
 }
 

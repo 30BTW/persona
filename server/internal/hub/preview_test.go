@@ -17,12 +17,20 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nwverse/persona/server/internal/hub/previeworigin"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/preview"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/streams"
 )
+
+// previewTestMux mounts the component-owned preview API for the root's HTTP tests.
+func previewTestMux(h *Hub) *http.ServeMux {
+	api := http.NewServeMux()
+	previeworigin.RegisterRoutes(api, h.previewDeps())
+	return api
+}
 
 // previewNode is a node with previews as the hub sees it: preview.open starts a stream whose far end says ready, sends
 // one picture and echoes each message; preview.servers and preview.start answer with what they were asked. open,
@@ -202,12 +210,14 @@ func TestPreviewRefusals(t *testing.T) {
 	m.mu.Unlock()
 
 	// A read-only device (the watch) neither previews nor starts servers.
-	for name, fn := range map[string]func(http.ResponseWriter, *http.Request, *Machine){"connect": h.previewConnect, "start": h.previewStart} {
+	for name, tc := range map[string]struct{ method, path string }{
+		"connect": {http.MethodGet, "/api/v1/machines/m1/preview/connect?port=" + strconv.Itoa(port)},
+		"start":   {http.MethodPost, "/api/v1/machines/m1/preview/start"},
+	} {
 		ro := httptest.NewRecorder()
-		req := httptest.NewRequest("GET", "/api/v1/machines/m1/preview/connect?port="+strconv.Itoa(port), strings.NewReader(`{"cwd":"/p","name":"web","workspace":"w1"}`))
-		req.SetPathValue("mid", "m1")
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"cwd":"/p","name":"web","workspace":"w1"}`))
 		req = req.WithContext(context.WithValue(req.Context(), principalKey{}, principal{Role: roleAnswer}))
-		h.withMachine(fn)(ro, req)
+		previewTestMux(h).ServeHTTP(ro, req)
 		if ro.Code != http.StatusForbidden {
 			t.Errorf("read-only device, %s: %d", name, ro.Code)
 		}

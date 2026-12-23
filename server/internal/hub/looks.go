@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/compat"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,10 +11,10 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub/lookupload"
-	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // Looks (docs/extensions/extensions.md "Avatars", docs/apple/persona.md): one list of every look a user can choose — the ones the apps
@@ -37,39 +35,14 @@ var builtinLookNames = map[string]struct {
 	"persona": {"团子", map[string]string{"en": "Mochi", "ja": "だんご"}},
 }
 
-// lookView is one look as the apps list it.
-type lookView struct {
-	ID string `json:"id"`
-	// Source: builtin (drawn by the apps, no files), hub (a persona package), extension.
-	Source    string            `json:"source"`
-	Name      string            `json:"name"`
-	Names     map[string]string `json:"names,omitempty"`
-	Subtitle  string            `json:"subtitle,omitempty"`
-	Subtitles map[string]string `json:"subtitles,omitempty"`
-	// AppIcon is the built-in look whose icon stands for this one where the platform shows only icons the app ships.
-	AppIcon       string          `json:"app_icon"`
-	Extension     string          `json:"extension,omitempty"`
-	ExtensionName string          `json:"extension_name,omitempty"`
-	Rev           string          `json:"rev,omitempty"`
-	Bytes         int64           `json:"bytes,omitempty"`
-	Manifest      json.RawMessage `json:"manifest,omitempty"`
-	// Uploaded: the hub made it from an image the user uploaded (look_uploads.go); only these can be deleted.
-	Uploaded bool `json:"uploaded,omitempty"`
-}
+// lookView is one look as the apps list it; the wire shape and legacy look-id JSON adaptation live in lookupload.
+type lookView = lookupload.View
 
 // lookChoice is the setting: the look the user chose and when.
-type lookChoice struct {
-	ID        string    `json:"id"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
+type lookChoice = lookupload.Choice
 
-// lookCurrent is GET /api/v1/looks's current: the chosen one (nil: never chosen) and the one to show (the default when
-// the chosen one is not there: its extension off, its package gone).
-type lookCurrent struct {
-	ID        *string    `json:"id"`
-	Effective string     `json:"effective"`
-	UpdatedAt *time.Time `json:"updated_at,omitempty"`
-}
+// lookCurrent is GET /api/v1/looks's current: the chosen one and the one to show.
+type lookCurrent = lookupload.Current
 
 // lookSource says which extension a persona package comes from (nil: the hub's own).
 type lookSource struct {
@@ -249,16 +222,7 @@ func (h *Hub) lookChoice(ctx context.Context) (*lookChoice, error) {
 
 // lookCurrentOf is what the apps are told is chosen and shown, given the looks there are.
 func lookCurrentOf(c *lookChoice, looks []lookView) lookCurrent {
-	cur := lookCurrent{Effective: extension.DefaultLook}
-	if c == nil {
-		return cur
-	}
-	id, at := c.ID, c.UpdatedAt
-	cur.ID, cur.UpdatedAt = &id, &at
-	if slices.ContainsFunc(looks, func(v lookView) bool { return v.ID == c.ID }) {
-		cur.Effective = c.ID
-	}
-	return cur
+	return lookupload.CurrentOf(c, looks, extension.DefaultLook)
 }
 
 // chooseLook stores the choice and tells the apps.
@@ -340,58 +304,4 @@ func (h *Hub) resumeLooksGone() {
 		defer cancel()
 		h.looksGone(ctx, ids)
 	}()
-}
-
-func (h *Hub) lookRoutes(api *http.ServeMux) {
-	api.HandleFunc("GET /api/v1/looks", func(w http.ResponseWriter, r *http.Request) {
-		chosen, err := h.lookChoice(r.Context())
-		if err != nil {
-			if writeClientClosedRequest(w, r) {
-				return
-			}
-			h.logf("look: read choice: %v", err)
-			writeErr(w, http.StatusInternalServerError, i18n.Err("http-status.internal"))
-			return
-		}
-		looks := h.looks()
-		writeJSON(w, map[string]any{"looks": looks, "current": lookCurrentOf(chosen, looks)})
-	})
-	api.HandleFunc("PUT /api/v1/looks/current", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			ID      string `json:"id"`
-			IfUnset bool   `json:"if_unset"`
-		}
-		if err := decodeJSONBody(w, r, &body, 4<<10); err != nil {
-			writeBodyErr(w, err, err)
-			return
-		}
-		if h.store == nil {
-			writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("this hub has no database"))
-			return
-		}
-		looks := h.looks()
-		if body.IfUnset {
-			c, err := h.lookChoice(r.Context())
-			if err != nil {
-				h.logf("look: read choice before migration: %v", err)
-				writeErr(w, http.StatusInternalServerError, i18n.Err("http-status.internal"))
-				return
-			}
-			if c != nil {
-				writeJSON(w, lookCurrentOf(c, looks))
-				return
-			}
-		}
-		body.ID = compat.Looks(body.ID)
-		if !slices.ContainsFunc(looks, func(v lookView) bool { return v.ID == body.ID }) {
-			writeErr(w, http.StatusNotFound, fmt.Errorf("no look %q", body.ID))
-			return
-		}
-		cur, err := h.chooseLook(r.Context(), body.ID, looks)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-		writeJSON(w, cur)
-	})
 }
