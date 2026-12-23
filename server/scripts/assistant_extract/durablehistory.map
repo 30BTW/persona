@@ -1,7 +1,8 @@
+# C7 shell removal: the durable-history Host and loop now live in kernel/assembly/durablehistory.go, with construction and surviving forwarders in logicalhistory_compat.go; references below to the original durable-history root shell describe the historical replay.
 # The durable conversation history component's mappings (internal/assistant/durablehistory): the reads served from
 # the manager's durable copy of assistant conversations, the background sweep that keeps it, the archived-generation
 # repair and its two routes. Replay it from server/ on the commit before the move, after the preparation commit that
-# put the root's side in durablehistory_wire.go (the PR's first commit: the host lines below name Service methods that
+# put the root's side in the original durable-history root shell (the PR's first commit: the host lines below name Service methods that
 # exist only there, since the move makes them the Host adapter's). It runs without -export-members, which would export
 # the book's fields the root's tests touch (its lock, clock, probes, retries, stores in flight); they reach them through
 # durablehistory/hooks.go instead:
@@ -10,12 +11,12 @@
 #     -state history -field zzhistory -to internal/assistant/durablehistory \
 #     -map scripts/assistant_extract/platform.map,scripts/assistant_extract/durablehistory.map rewrite
 # Then the hand edits, which the move's commit lists: the rest of the package keeps calling the names it had (one-line
-# forwarders in durablehistory_wire.go, so no caller changes); s.zzhistory becomes s.durableHistory(), made on first
+# forwarders in the original durable-history root shell, so no caller changes); s.zzhistory becomes s.durableHistory(), made on first
 # use; durablehistory/host.go (the package doc, the layer and the Host over platform.Base and platform.Routes),
 # durablehistory/shared.go (copies of the root's searchKey and intValue; the read marks' keys are histguard's) and
 # durablehistory/hooks.go (what the root's history tests set and read of the book).
 #
-# The root forwarders the move keeps in durablehistory_wire.go, each a follow-up:
+# The root forwarders the move keeps in the original durable-history root shell, each a follow-up:
 # - For files #19908's lane owns, which compile unchanged; they go when that lane can name the component: the aliases
 #   conversationHistoryStore, historyPage and historyParams, and historyDB, historyDirty, historyDurableRead and
 #   historyMachineOffline (supervise_owner_result.go, supervise_owner_compact.go, organization_snapshot_sources.go,

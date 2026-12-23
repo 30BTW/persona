@@ -1,3 +1,4 @@
+# C7 shell removal: the models Host now lives in kernel/assembly/models.go and construction in agents_start.go; references below to the original models root shell describe the historical replay.
 # The BotMux Owner Union ID's mappings (internal/assistant/botmuxowner, #7891): the id the computers' botmux sends
 # speak for when botmux takes actor "owner" (Settings › Agents), kept with the other Agents display settings; its read,
 # the hub-wide read for a manager that is not the default one, node.configure on a new connection and on each change
@@ -36,7 +37,7 @@
 #   the save and the hand-over on a fake Host.
 #
 # What stays in the root, and why: agents_display.go's side described above, and the three tests (above). No debt: the
-# callers (agents_display.go, agents_routes.go, models_wire.go) name the component themselves.
+# callers (agents_display.go, agents_routes.go, the original models root shell) name the component themselves.
 
 # The routes: platform.Routes, which the Host embeds beside platform.Base.
 base handle Handle

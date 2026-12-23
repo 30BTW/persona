@@ -18,21 +18,20 @@ func TestFollowHandoffIsOffByDefault(t *testing.T) {
 func TestSwitchAllFollowsAcrossAgentsOnlyWithSegments(t *testing.T) {
 	s, _, d, _ := logicalPair(t, "pi")
 	ctx := t.Context()
-	host := modelsHost{s: s}
-	if host.FollowAcrossAgents(ctx) {
+	if s.followHandoffOn(ctx) {
 		t.Fatal("follows across agents with the setting off")
 	}
 	if err := d.PutSetting(ctx, settingsKey, map[string]bool{"follow_defaults_across_agents": true}); err != nil {
 		t.Fatal(err)
 	}
 	s.prefs.profile.Replace(nil, time.Time{})
-	if !host.FollowAcrossAgents(ctx) {
+	if !s.followHandoffOn(ctx) {
 		t.Fatal("does not follow across agents with the setting and segments on")
 	}
 	if err := d.PutSetting(ctx, conversationSegmentsKey, map[string]bool{"enabled": false}); err != nil {
 		t.Fatal(err)
 	}
-	if host.FollowAcrossAgents(ctx) {
+	if s.followHandoffOn(ctx) {
 		t.Fatal("follows across agents with conversation segments off, where no handoff starts")
 	}
 	if s.followHandoff(ctx, "server", "side-chat", map[string]any{"text": "hi"}) {

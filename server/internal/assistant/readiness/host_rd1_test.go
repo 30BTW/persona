@@ -40,7 +40,7 @@ import (
 // and the models behind it; they run on hostRD1 instead, so a change to the readiness runs them without compiling the
 // root.
 //
-// Each Host method answers what the root's assembly readiness Host and models_wire.go's modelsHost answer
+// Each Host method answers what the root's assembly readiness Host and kernel/assembly/models.go's modelsHost answer
 // for that Service, and the hub keeps the fake hub's field names, so the moved tests set and read them as they did.
 // Both Hosts are embedded nil, deeper than the hub's FakeBase, and only what these tests reach is answered: a method
 // that neither these types nor the FakeBase answer panics instead of answering a guess (SendModel, the send path's
@@ -465,7 +465,7 @@ func (h *hostRD1) SessionTurnErrorCode(sess proto.Session) string {
 
 func (h *hostRD1) TurnErrorCode(text string) string { return turnErrorCodeRD1(text) }
 
-// modelsHostRD1 is the models' Host of one Service (models_wire.go's modelsHost), sharing its settings.
+// modelsHostRD1 is the models' Host of one Service (kernel/assembly/models.go's modelsHost), sharing its settings.
 type modelsHostRD1 struct {
 	nilModelsHostRD1
 	*hostRD1

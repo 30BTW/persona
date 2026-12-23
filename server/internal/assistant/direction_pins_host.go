@@ -10,15 +10,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-var (
-	_ models.DirectionLeadHost         = modelsHost{}
-	_ models.DirectionLeadsHost        = modelsHost{}
-	_ models.SwitchAllConversationHost = modelsHost{}
-)
-
-// SwitchAllConversation tells Switch all models sid's title, role and default purpose.
-func (h modelsHost) SwitchAllConversation(ctx context.Context, machine, sid string) (string, assistantwire.ModelConversationRole, string) {
-	s, cfg := h.s, h.s.settings(ctx)
+// switchAllConversation tells Switch all models sid's title, role and default purpose.
+func switchAllConversation(s *Service, ctx context.Context, machine, sid string) (string, assistantwire.ModelConversationRole, string) {
+	cfg := s.settings(ctx)
 	role, title := assistantwire.ModelConversationRoleOther, ""
 	switch {
 	case cfg.Main != "" && sid == cfg.Main:
@@ -41,20 +35,18 @@ func (h modelsHost) SwitchAllConversation(ctx context.Context, machine, sid stri
 	return title, role, s.conversationModelPurpose(ctx, machine, sid)
 }
 
-// DirectionLeads lists Settings.Leaders without the main conversation, in order.
-func (h modelsHost) DirectionLeads(ctx context.Context) []string {
-	cfg := h.s.settings(ctx)
+// directionLeads lists the saved leader ids without the main conversation, in order. It reuses the registered
+// task-workspace settings projection rather than reading Leaders again.
+func directionLeads(s *Service, ctx context.Context) []string {
+	cfg := s.settings(ctx)
+	_, leaders := cfg.hasTaskWorkspaceSettings()
 	var out []string
-	for _, id := range cfg.Leaders {
+	for _, id := range leaders {
 		if id != "" && id != cfg.Main && !slices.Contains(out, id) {
 			out = append(out, id)
 		}
 	}
 	return out
-}
-
-func (h modelsHost) IsDirectionLead(ctx context.Context, sid string) bool {
-	return h.s.isLeader(ctx, sid)
 }
 
 // taskPinDirection is the direction lead plan task t follows, or "" for neither.

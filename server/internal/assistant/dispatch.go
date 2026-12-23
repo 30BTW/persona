@@ -498,7 +498,7 @@ func (s *Service) dispatchOverview(ctx context.Context, machine string, mine []d
 			online = append(online, m)
 		}
 	}
-	presets := s.presetsOn(ctx, online)
+	presets := s.models().PresetsOn(ctx, online)
 	for _, m := range targets {
 		state := "offline"
 		if m.Online || m.Reachable {
@@ -509,7 +509,7 @@ func (s *Service) dispatchOverview(ctx context.Context, machine string, mine []d
 			home = "home not reported"
 		}
 		fmt.Fprintf(&b, "- %s (id %s): %s, %s\n", m.Name, m.ID, state, home)
-		writePresets(&b, presets, m.ID)
+		models.WritePresets(&b, presets, m.ID)
 		n++
 	}
 	if n == 0 {

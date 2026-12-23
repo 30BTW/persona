@@ -127,6 +127,12 @@ import (
 )
 
 // Options are what a Service runs with.
+// OrcaChats is what the models ask of the computers' switches: the devices'. OrcaChatStarts says the switch is on for
+// machine id and Orca is in its engine set (models/orca_chat_default.go).
+type OrcaChats interface {
+	OrcaChatStarts(ctx context.Context, id string) bool
+}
+
 type Options struct {
 	Hub Hub
 	// Store is read on every use: nil, or a func returning nil, means no database (unit tests); state stays in memory only.
@@ -225,7 +231,7 @@ type Service struct {
 	a2aLogicalWrites chan struct{}
 	a2aWakes         a2aWakeBook
 	a2aInTurn        inturn.Book[inTurnNote] // reports and chain cards for a conversation's next tool call (a2a_inturn.go)
-	history          durableHistoryRef       // durable conversation history, made on first use (durablehistory_wire.go)
+	history          durableHistoryRef       // durable conversation history, made on first use (logicalhistory_compat.go)
 	notifs           notificationBook        // the log's lock, records, quotes and delivery follow-ups (push_delivery_followup.go)
 	branches         logicalHistoryRef       // logical history and branches, made on first use (logical_calls.go)
 	// agentDirs keeps each computer's hidden Agent folders (hidden_agent_dirs.go); nil: none.
@@ -292,7 +298,7 @@ type Service struct {
 	// startCandidates lists the presets a start-defaults rule can pick on a machine (start_candidates.go); nil: the
 	// built-in model-profile source. A dynamic candidates source is injected here without touching matching or retries.
 	startCandidates startCandidateSource
-	// modelsComponent is the models component (models_wire.go: models() reads it, and makes it for a Service a test
+	// modelsComponent is the models component (agents_start.go: models() reads it, and makes it for a Service a test
 	// builds as a literal).
 	modelsComponent atomic.Pointer[models.Component]
 	// viewsComponent is the views component (views_wire.go: viewsComp() reads it, and makes it for a Service a test

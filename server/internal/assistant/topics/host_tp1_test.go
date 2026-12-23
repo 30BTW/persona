@@ -144,7 +144,7 @@ func (e *logicalRefusalErrorTP1) Unwrap() error { return e.rpc }
 // AutoOn keeps the worker tests' automatic organization enabled.
 func (h *tp1Host) AutoOn(context.Context) bool { return true }
 
-// HistoryEligible is the root's historyEligible (durablehistory_wire.go) on what these tests set: none of their
+// HistoryEligible is the root's historyEligible (logical_aliases.go) on what these tests set: none of their
 // conversations is deleted or shadowed by another assistant's, so it is the listed row's (an assistant's, outside a
 // pane), else whether sid is the main conversation on its machine.
 func (h *tp1Host) HistoryEligible(ctx context.Context, machine, sid string) bool {
@@ -159,7 +159,7 @@ func (h *tp1Host) HistoryEligible(ctx context.Context, machine, sid string) bool
 	return sid == h.main && machine == h.machine
 }
 
-// historySession is the root's historySession (durablehistory_wire.go) on a Service with no device layer of its own:
+// historySession is the root's historySession (logical_aliases.go) on a Service with no device layer of its own:
 // machine's session as the hub lists it. It answers HistoryEligible only: the component does not ask the Host's.
 func (h *tp1Host) historySession(ctx context.Context, machine, sid string) (proto.Session, bool) {
 	return h.Session(ctx, machine, sid)
@@ -455,7 +455,7 @@ func (rt *historyRuntimeTP1) page(_ string, raw json.RawMessage) (any, error) {
 		"has_more": hasMore, "more_after": moreAfter, "more": p.Through != nil && more}, nil
 }
 
-// intValueTP1 is the root's intValue (durablehistory_wire.go).
+// intValueTP1 is the root's intValue (logicalhistory_compat.go).
 func intValueTP1(p *int) int {
 	if p == nil {
 		return 0

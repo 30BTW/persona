@@ -3,7 +3,7 @@
 // images, user-input indexes, the handoff), the background stores of what readers fetched from the source, the
 // revision-driven sweep that keeps listed conversations stored and copies the quiet ones a computer lists no more
 // (quiet.go), the repair of an archived Antigravity generation, and its two routes. It moved out of the assistant root
-// package (conversation_history*.go, #7891); the root keeps the loop that runs the sweep, since that loop also runs the
+// package (conversation_history*.go, #7891); kernel/assembly supplies its Host and runs the loop that also drives the
 // logical, conversation-switch and machine-fallback sweeps.
 //
 //persona:layer application

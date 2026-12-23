@@ -143,7 +143,6 @@ internal/assistant/direction_outside_test.go|TestOutsideDirectionCreateProgressR
 internal/assistant/direction_outside_test.go|TestOutsideDirectionLimit|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/direction_outside_test.go|TestOutsideDirectionWriteFailuresAreNotSuccess|Leaders|d90848b660b246ed|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/direction_outside_test.go|TestOutsideDirectionWriteFailuresAreNotSuccess|Leaders|d90848b660b246ed|2 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
-internal/assistant/direction_pins_host.go|(modelsHost).DirectionLeads|Leaders|9621e248903a9261|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/direction_progress.go|(*Service).directionNames|Leaders|9621e248903a9261|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/direction_progress_test.go|TestDirectionNameIsToldOnce|Leaders|bc101e2c8c02768e|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/direction_progress_test.go|TestDirectionNameIsToldOnce|Leaders|bc101e2c8c02768e|2 existing fixture or compatibility assertion; new supervision tests use registry-backed roles

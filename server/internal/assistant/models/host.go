@@ -25,7 +25,7 @@ import (
 
 // Host is what the models take from the rest of the assistant: the platform's base, and what they ask of the other
 // parts, each the root Service's member or helper it names (docs/server/architecture.md "The assistant root
-// package"). The root's models_wire.go implements it.
+// package"). kernel/assembly/models.go implements it with the root's narrow ports.
 type Host interface {
 	platform.Base
 	platform.Routes

@@ -282,7 +282,7 @@ func (h *hostST) SkillCatalogFor(ctx context.Context, machine, sid string, param
 	return inv.SkillCatalog(ctx, machine, sid, params)
 }
 
-// modelsHostST is the models component's Host as the root's Service answered it (models_wire.go's modelsHost) for
+// modelsHostST is the models component's Host as the root's Service answered it (kernel/assembly/models.go's modelsHost) for
 // these tests: the platform's base, and what the models ask of the schedule.
 type modelsHostST struct {
 	*tagsModelHost

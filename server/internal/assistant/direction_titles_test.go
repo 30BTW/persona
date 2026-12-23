@@ -26,16 +26,16 @@ func TestDirectionSessionTitleIsItsNameAndRestoresTheOrdinaryTitle(t *testing.T)
 	ctx := t.Context()
 	raw, _ := e.s.conversationTitles()
 	snap := e.s.snapshotWithCards(ctx)
-	if got, _, _ := (modelsHost{s: e.s}).SwitchAllConversation(ctx, "", "lead0001"); got != "Platform supervisor" || directionSessionTitle(t, snap, "lead0001") != "Platform supervisor" {
+	if got, _, _ := switchAllConversation(e.s, ctx, "", "lead0001"); got != "Platform supervisor" || directionSessionTitle(t, snap, "lead0001") != "Platform supervisor" {
 		t.Fatalf("active direction title: snapshot=%q switchAll=%q", directionSessionTitle(t, snap, "lead0001"), got)
 	}
 	if from, _ := e.s.decisionBackground(ctx, Todo{ID: "todo_x", Origin: "lead0001"}); from.Title != "Platform supervisor" {
 		t.Fatalf("a decision from the leader is not named by its direction: %+v", from) // #29059
 	}
-	if got, _, _ := (modelsHost{s: e.s}).SwitchAllConversation(ctx, "", "conv_main"); got != "Persona" || directionSessionTitle(t, snap, "conv_main") != "Persona" {
+	if got, _, _ := switchAllConversation(e.s, ctx, "", "conv_main"); got != "Persona" || directionSessionTitle(t, snap, "conv_main") != "Persona" {
 		t.Fatalf("main title changed: %q", got)
 	}
-	if got, _, _ := (modelsHost{s: e.s}).SwitchAllConversation(ctx, "", "agy-a1b2c3d4-unnamed"); got != "" || directionSessionTitle(t, snap, "side0001") != raw["side0001"].title {
+	if got, _, _ := switchAllConversation(e.s, ctx, "", "agy-a1b2c3d4-unnamed"); got != "" || directionSessionTitle(t, snap, "side0001") != raw["side0001"].title {
 		t.Fatalf("unnamed=%q side0001=%q", got, directionSessionTitle(t, snap, "side0001"))
 	}
 	e.s.pubMu.Lock()
@@ -53,7 +53,7 @@ func TestDirectionSessionTitleIsItsNameAndRestoresTheOrdinaryTitle(t *testing.T)
 	if err := e.s.setDirectionName(ctx, "lead0001", "", directionByUser); err != nil {
 		t.Fatal(err)
 	}
-	if got, _, _ := (modelsHost{s: e.s}).SwitchAllConversation(ctx, "", "lead0001"); got != "Handoff notes" || directionSessionTitle(t, e.s.snapshotWithCards(ctx), "lead0001") != "Handoff notes" {
+	if got, _, _ := switchAllConversation(e.s, ctx, "", "lead0001"); got != "Handoff notes" || directionSessionTitle(t, e.s.snapshotWithCards(ctx), "lead0001") != "Handoff notes" {
 		t.Fatalf("cleared name's fallback: switchAll=%q", got)
 	}
 	if from, _ := e.s.decisionBackground(ctx, Todo{ID: "todo_x", Origin: "lead0001"}); from.Title == "Platform supervisor" {

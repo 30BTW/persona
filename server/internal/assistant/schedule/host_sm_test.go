@@ -134,7 +134,7 @@ func countLauncherListRPCsSM(f *hubSM, machine string) int {
 	return n
 }
 
-// modelsHostSM is the models component's Host as the root's modelsHost (models_wire.go) answers it for these tests:
+// modelsHostSM is the models component's Host as the assembly modelsHost (kernel/assembly/models.go) answers it for these tests:
 // modelsHostST, with the schedule's own task views.
 type modelsHostSM struct{ *modelsHostST }
 

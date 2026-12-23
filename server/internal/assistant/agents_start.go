@@ -17,17 +17,129 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/larkxdm"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/secrets"
 	"github.com/nwverse/persona/server/internal/assistant/titlelang"
+	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/workflowbudget"
 )
 
 // What a new or resumed Agent runs on and what its tab is called (docs/assistant/model-config.md "Choosing a model for a new Agent"): the
 // manager's. The hub asks before it starts one the app asked for (agents.start_params), before a message resumes one
 // nothing says the launcher of (agents.resume_params), and for a tab's name (agents.tab_name: an Agent started in the
 // background, the Feishu card's); the assistant's own starts (agents_start, a task's agents) come here directly.
+
+// models sets up the model configuration and execution component. A Service built as a literal in tests gets the
+// same empty component on first use (#23574).
+func (s *Service) models() *models.Component {
+	if c := s.modelsComponent.Load(); c != nil {
+		return c
+	}
+	s.modelsComponent.CompareAndSwap(nil, assembly.NewModels(s, s, s, s, assembly.ModelsPorts{
+		AdmissionLauncherGroups:  s.admissionLauncherGroups,
+		AgyNodeConfigureCall:     s.agyNodeConfigureCall,
+		AssistantDefaultLauncher: s.assistantDefaultLauncher,
+		AssistantID:              func() string { return s.id },
+		ModelPurposeAllowed: func(ctx context.Context, purpose string) bool {
+			v, _ := s.settingsLastGood(ctx)
+			return models.InboxTriageModelAllowed(ctx, inboxTriageEnabledOf(v), purpose)
+		},
+		BotmuxOwnerNodeCall: func(ctx context.Context, machine string) (devicewire.NodeCall, bool) {
+			return s.botmuxOwner().NodeCall(ctx, machine)
+		},
+		Canonical:               s.canonical,
+		ConversationMachine:     s.conversationMachine,
+		DeviceLayer:             func() models.DeviceLayer { return s.devs },
+		ExternalScope:           s.externalScope,
+		ExternalStartScope:      s.externalStartScope,
+		FleetOn:                 s.fleetOn,
+		GatewayPool:             s.gatewayPool,
+		LauncherNow:             s.launcherNow,
+		LogicalAdapterPick:      s.logicalAdapterPick,
+		LogicalExecutionMachine: s.logicalExecutionMachine,
+		LogicalIndex: func() ([]db.LogicalConversation, map[[2]string]*db.LogicalConversation, error) {
+			return s.logicalHistory().LogicalIndex()
+		},
+		LogicalLiveTarget: func(machine string) (string, string, bool) {
+			return s.logicalHistory().LogicalLiveTarget(machine)
+		},
+		LogicalPickConversation: s.logicalPickConversation,
+		LogicalUpdatePick:       s.logicalUpdatePick,
+		MachineByName:           s.machineByName,
+		MachinePending:          s.machinePending,
+		MainMachine:             s.mainMachine,
+		NameDesktopStart: func(machine string, started StartedSession) {
+			s.agentNaming().NameDesktopStart(machine, started)
+		},
+		NewLinkedTodo:     s.newLinkedTodo,
+		NodeSessionsWhere: s.nodeSessionsWhere,
+		// Read s.orcaChats on each call, not once when the component is made: a test sets the field after.
+		OrcaChatStarts: func(ctx context.Context, machine string) bool {
+			return s.orcaChats != nil && s.orcaChats.OrcaChatStarts(ctx, machine)
+		},
+		PhysicalDeviceLayer: func() models.DeviceLayer {
+			return s.logicalHistory().PhysicalDevices()
+		},
+		PlacementCandidate: s.placementCandidate,
+		PlacementHit:       s.placementHit,
+		PlacementReason:    s.placementReason,
+		ProfileChanged:     s.ProfileChanged,
+		ModelPickChanged: func(ctx context.Context, sid string) {
+			s.resumeSetupRelays(ctx, "", sid, true)
+		},
+		SameMachine:            s.sameMachine,
+		SavedEffectiveLauncher: s.savedEffectiveLauncher,
+		SavedLauncher:          s.savedLauncher,
+		SecretRefs:             func() models.LauncherSecrets { return secrets.ForModels(s.refs) },
+		SendOnPick:             s.sendOnPick,
+		Settings:               s.modelSettings,
+		SettleDelay:            s.settleDelay,
+		SpaceDispatchDefaults: func(ctx context.Context, space string) assistantwire.LaunchDefaultsInput {
+			return trackdispatch.LaunchDefaults(s.spaceConversationDispatch(ctx, space))
+		},
+		Standalone:                 s.standalone,
+		StartEventWrite:            s.startEventWrite,
+		StartResolvedFrom:          s.startResolvedFrom,
+		StoreInstalled:             s.storeInstalled,
+		SupervisionPickerLaunchers: s.supervisionPickerLaunchers,
+		TaskModelOn: func(ctx context.Context, machine string, inherited ModelBinding) (ModelBinding, error) {
+			return s.schedule().TaskModelOn(ctx, machine, inherited)
+		},
+		TaskTierCandidates: func(ctx context.Context, tier, machine string, candidates []assistantwire.TierCandidate, requireCatalog bool) ([]assistantwire.TierCandidate, error) {
+			return s.schedule().TaskTierCandidates(ctx, tier, machine, candidates, requireCatalog)
+		},
+		TaskViews:             func(ctx context.Context) []TaskView { return s.schedule().TaskViews(ctx) },
+		LimitOfTurn:           limitOfTurn,
+		LatestTurnError:       latestTurnError,
+		LogicalRefusal:        logicalRefusal,
+		IsVisitorConversation: s.isConfirmedVisitor,
+		SwitchAllConversation: func(ctx context.Context, machine, sid string) (string, assistantwire.ModelConversationRole, string) {
+			return switchAllConversation(s, ctx, machine, sid)
+		},
+		DirectionLeads:           func(ctx context.Context) []string { return directionLeads(s, ctx) },
+		IsDirectionLead:          s.isLeader,
+		FollowAcrossAgents:       s.followHandoffOn,
+		HistoryTimeout:           func() time.Duration { return historyTimeout },
+		TaskStartTimeout:         func() time.Duration { return taskStartTimeout },
+		AgentStartListTimeout:    func() time.Duration { return agentStartListTimeout },
+		WithRequestDeviceMemo:    withRequestDeviceMemo,
+		WithoutRequestDeviceMemo: withoutRequestDeviceMemo,
+		WithRequestDevices:       withRequestDevices,
+		InRequestDeviceMemo: func(ctx context.Context) bool {
+			return requestDevicesMemo(ctx) != nil
+		},
+		WorkflowBudgetController: func() *workflowbudget.Controller { return budgetCtrl(s) },
+		OnWorkflowBudgetResumed: func(ctx context.Context, wf assistantwire.WorkflowID) {
+			wakeBudgetPausedTasks(s, ctx, wf)
+		},
+	}))
+	return s.modelsComponent.Load()
+}
 
 func (s *Service) agentNaming() *agentnaming.Component {
 	if c := s.agentNames.Load(); c != nil {
@@ -133,7 +245,7 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 		}
 		if m, ok := s.device(ctx, p.MachineID); ok {
 			var routed string
-			agent, routed = s.routeOrcaChat(ctx, m, own, params, agent)
+			agent, routed = s.models().RouteOrcaChat(ctx, m, own, params, agent)
 			note = strings.TrimSpace(note + " " + routed)
 			if params["model_aliases"] != nil {
 				raw, err := json.Marshal(params["model_aliases"])

@@ -25,7 +25,7 @@ import (
 // method of serviceHost: what the root's host answers and serviceHost does not is rootHostL2's, the nil Host's
 // stand-in.
 
-// rootHostL2 is the nil Host with the root's answers (models_wire.go's modelsHost) to what these tests reach and
+// rootHostL2 is the nil Host with the root's answers (kernel/assembly/models.go's modelsHost) to what these tests reach and
 // serviceHost leaves to the nil Host: the settle delay and how long a
 // start waits for a launcher list. It wraps the stand-in setDevsT5 gives the nil Host (deviceSessionsHostT5, the
 // root's nodeSessionsWhere), so a host has both whichever of withRootHostL2 and setDevsT5 a test calls first.

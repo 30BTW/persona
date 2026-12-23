@@ -26,7 +26,7 @@ func randomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-// intValue is *p, or zero for nil (the root's durablehistory_wire.go).
+// intValue is *p, or zero for nil (the root's logicalhistory_compat.go).
 func intValue(p *int) int {
 	if p == nil {
 		return 0
@@ -35,7 +35,7 @@ func intValue(p *int) int {
 }
 
 // historyPageMeta separates coverage/staleness partiality from per-item payload truncation on internal durable
-// history reads without changing the wire semantics of a page's Partial (the root's durablehistory_wire.go, whose
+// history reads without changing the wire semantics of a page's Partial (the root's logicalhistory_compat.go, whose
 // fields files of the to-do, task and supervise lane read).
 type historyPageMeta struct {
 	observed          bool
@@ -44,7 +44,7 @@ type historyPageMeta struct {
 }
 
 // withHistoryPageMeta is ctx with meta filled in by the durable history read it is handed to (the root's
-// durablehistory_wire.go).
+// logicalhistory_compat.go).
 func withHistoryPageMeta(ctx context.Context, meta *historyPageMeta) context.Context {
 	return histguard.WithPageMeta(ctx, func(coveragePartial, payloadIncomplete bool) {
 		if meta != nil {

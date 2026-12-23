@@ -1497,15 +1497,17 @@ freezes and the rolling-upgrade gates — is recorded in
   their health, fit and repair, the execution channels and declarations, key rotation and the launch catalog, moved
   with the same codemod (`server/scripts/assistant_extract/models.map` has the replay command). Its state (the model
   configuration, the launcher and purpose health books, the model picks, the execution channels) is the component's;
-  the root reaches it through `s.models()` (`models_wire.go`, with its `Host`), which makes it for a `Service` a test
-  builds as a literal too. It still registers its routes itself through `Host.Handle`, as they were before the move.
+  the root reaches it through `s.models()` (constructed in `agents_start.go`; `kernel/assembly/models.go` supplies its
+  `Host` over narrow function ports), which makes it for a `Service` a test builds as a literal too. It still registers
+  its routes itself through `Host.Handle`, as they were before the move.
   The start routes joined it later (#7891): the Agent presets a computer can start
   (`GET /api/v1/assistant/worker-presets`, `server/internal/assistant/models/start_preset_routes.go`), and a
   launcher's start options (`server/internal/assistant/models/session_start_options.go`); the root's `New` registers
   both through `s.models()`. So did the Agent presets Agents read before they start one
   (`server/internal/assistant/models/agent_presets.go`): `dispatch_read`'s overview and `a2a_sessions`' computers,
-  read through `MachinePresets`, and where an `a2a_send` launch's card says it goes. The root keeps the forwarders
-  `dispatch.go` calls and passes `a2a_sessions` its own check of which computers Agent-to-Agent may reach.
+  read through `MachinePresets`, and where an `a2a_send` launch's card says it goes. `dispatch.go` calls `PresetsOn`
+  and `models.WritePresets` directly, `a2a_tools.go` keeps the `a2aComputer` alias the root's fixtures name, and the
+  root passes `a2a_sessions` its own check of which computers Agent-to-Agent may reach.
   The root's integration tests of these clusters stay in the root while they need the root's own code or state; the
   hooks they seed and read its state through, and the two rediscovery waits the root's `TestMain` shortens, are its
   `hooks.go`. The 147 tests of those clusters that need no root production code are internal tests of the component,
@@ -1612,19 +1614,19 @@ freezes and the rolling-upgrade gates — is recorded in
   `conversation_history.go` and `conversation_history_archive.go` moved with the codemod
   (`server/scripts/assistant_extract/durablehistory.map` has the replay command). Its book (the change counts, probes,
   retries, settled revisions, last looks and the stores in flight) is the component's; the root reaches it through
-  `s.durableHistory()` (`durablehistory_wire.go`), made on first use, and `New` binds its routes itself
-  (`s.durableHistory().Routes()`). The shared read marks (a source read, a logical
-  conversation's physical source, a logical-only sweep, an inline view's read) and the page meta's channel are
-  `histguard`'s, so both sides set and read the same context keys and the component imports no other component; the
-  page meta itself stays in the root, since files of #19908's lane read its fields. What the component reads of the
-  rest stays behind its `Host` in its own words (a machine's listed sessions, the shadowed assistants, the logical
-  conversation store), and `historyLoop` stays in the root, since it also runs the logical, conversation-switch and
-  machine-fallback sweeps. The rest of the package keeps the names it had: the wire file forwards them (`historyWake`,
-  `historyCall`, `historyPage`, `conversationHistoryStore`…), so no file of #19908's lane changed; of the other callers
-  only `conversation_branches.go` did (its rewind mark goes through `historyChanged`), and the root's history tests,
-  which stay in the root and set the book through `hooks.go`. Those forwarders are the move's debt, listed in the map's
-  header: the ones #19908's files read go when that lane can name the component, the others as their callers are next
-  edited.
+  `s.durableHistory()` (constructed in `logicalhistory_compat.go`; `kernel/assembly/durablehistory.go` supplies its
+  `Host`), made on first use, and `New` binds its routes itself (`s.durableHistory().Routes()`). The shared read marks
+  (a source read, a logical conversation's physical source, a logical-only sweep, an inline view's read) and the page
+  meta's channel are `histguard`'s, so both sides set and read the same context keys and the component imports no other
+  component; the page meta itself stays in the root, since files of #19908's lane read its fields. What the component
+  reads of the rest stays behind its `Host` in its own words (a machine's listed sessions, the shadowed assistants, the
+  logical conversation store), and `kernel/assembly/durablehistory.go` runs the history loop, since it also drives the
+  logical, conversation-switch and machine-fallback sweeps. The rest of the package keeps the names it had:
+  `logicalhistory_compat.go` forwards them (`historyWake`, `historyCall`, `historyPage`, `conversationHistoryStore`…),
+  so no file of #19908's lane changed; of the other callers only `conversation_branches.go` did (its rewind mark goes
+  through `historyChanged`), and the root's history tests, which stay in the root and set the book through `hooks.go`.
+  Those forwarders are the move's debt, listed in the map's header: the ones #19908's files read go when that lane can
+  name the component, the others as their callers are next edited.
 - **The urgent calls' component** is `assistant/urgentcall` (#7891): the owner's urgent-call settings and their
   routes, the `urgent_call` tool and its gates, the ring through the hub's `call.ring`, what the phones report, and
   the loop that rings a missed matter once more and then pushes and reminds, `urgent_call.go`, `urgent_call_loop.go`
@@ -1771,7 +1773,7 @@ freezes and the rolling-upgrade gates — is recorded in
   to-dos. The root keeps what a deletion takes along besides the index (`finishDeletedConversation` in
   `conversation_delete.go`). The command that empties the index lives in `managercli/database_commands.go`
   (`searchReindexCommand`, which reads `hub.json` through `managerhost.ReadHubConfigAt`; the emptying itself moved on
-  to `assistant/owndb`). The `searchKey` in `durablehistory_wire.go` keeps the spelling
+  to `assistant/owndb`). The `searchKey` in `logicalhistory_compat.go` keeps the spelling
   `supervise_owner_result.go` needs, and `searchTitleOf` in `investigation_findings.go` stays beside its only root
   caller, so the files #19908's lane owns remain unchanged. The root's integration tests of the index stay
   in the root while they build a `Service`, and take its fakes, sweeps, reads, cursors, retries and lock through

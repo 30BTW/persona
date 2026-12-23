@@ -85,6 +85,9 @@ type a2aToolArgs struct {
 
 type a2aTaskView = assistantwire.A2ATaskView
 
+// a2aComputer is a row of a2a_sessions' computers (models/agent_presets.go).
+type a2aComputer = models.A2AComputer
+
 // The task projection lives with the moved engine as (*a2aTask).View; the
 // a2aTask alias is non-local, so root cannot declare another method on it.
 

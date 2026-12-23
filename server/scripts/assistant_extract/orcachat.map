@@ -1,3 +1,4 @@
+# C7 shell removal: the models Host now lives in kernel/assembly/models.go and construction in agents_start.go; references below to the original models root shell describe the historical replay.
 # "Start new Agents as Orca chats" (#17650) moved into the models component (internal/assistant/models, #7891): the
 # rule that sends a person's New Agent start which keeps New Agent's default to the computer's Orca chat launcher of
 # the same provider, and the default_opens answer of New Agent's launchers route, which reads the same rule. The
@@ -21,7 +22,7 @@
 #   OrcaChatDefault nil.
 # - service.go and agents_start.go (open PRs) come back from the commit before the move (git checkout): service.go
 #   keeps its orcaChats field and names the root's OrcaChats in Options and in that field, and agents_start.go keeps
-#   calling s.routeOrcaChat. The generated zzorcachat_wire.go goes; models_wire.go takes the OrcaChats interface (its
+#   calling s.routeOrcaChat. The generated zzorcachat_wire.go goes; the original models root shell takes the OrcaChats interface (its
 #   doc now says where the models ask it), a one-line forwarder routeOrcaChat to the component's RouteOrcaChat, and
 #   the adapter's OrcaChatStarts, which reads s.orcaChats on each call (nil: false), because a test sets the field
 #   after the component is made.

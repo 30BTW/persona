@@ -1,3 +1,4 @@
+# C7 shell removal: the models Host now lives in kernel/assembly/models.go and construction in agents_start.go; references below to the original models root shell describe the historical replay.
 # The models component's mappings (internal/assistant/models, #23574): the models and launcher clusters, the
 # model-execution files and the launch catalog. This file describes the whole move: the "stay" lines below are the
 # files -set names that stay in the root (the settings tool's model entries, the sources' model, the Feishu agent's
@@ -10,7 +11,7 @@
 #     -state models,health,purposeHealth,modelPicks,tierRank,execChannels,lastGood,discoveredAllowAll \
 #     -field zzmodels -to internal/assistant/models \
 #     -map scripts/assistant_extract/platform.map,scripts/assistant_extract/models.map rewrite
-# Then the hand edits, which the move's commit lists: s.zzmodels.X becomes s.models().X (models_wire.go makes the
+# Then the hand edits, which the move's commit lists: s.zzmodels.X becomes s.models().X (the original models root shell makes the
 # component on first use), the root's Devices narrowed to the models' DeviceLayer, the Host methods for the ident
 # lines below, models/shared.go, models/hooks.go, and the tests' fixes.
 

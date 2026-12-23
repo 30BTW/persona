@@ -100,7 +100,7 @@ func (hostSK) PrepareWorkoutRun(_ context.Context, t Task) (Task, WorkoutRouting
 	return t, WorkoutRouting{}, nil
 }
 
-// modelsHostSK is modelsHostST with the schedule's tasks, as the root's modelsHost (models_wire.go) answers
+// modelsHostSK is modelsHostST with the schedule's tasks, as the assembly modelsHost (kernel/assembly/models.go) answers
 // TaskViews: tagsModelHost's none would leave each task's model purpose unreadable.
 type modelsHostSK struct{ *modelsHostST }
 

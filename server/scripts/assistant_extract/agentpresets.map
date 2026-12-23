@@ -1,3 +1,4 @@
+# C7 shell removal: the models Host now lives in kernel/assembly/models.go and construction in agents_start.go; references below to the original models root shell describe the historical replay.
 # The Agent presets Agents read before they start one (#14672) moved into the models component
 # (internal/assistant/models, #7891): agent_presets.go's presetsOn and writePresets (dispatch_read's overview: the
 # presets each computer can start, read through the models' MachinePresets within presetsWait), a2aComputers and its
@@ -23,12 +24,12 @@
 #   presetsOn. c.host.A2aMachineAllowed is the parameter allowed, which the root passes as s.a2aMachineAllowed, so
 #   the Host does not widen. LaunchWhere takes the user's language, the folder, the tier and the resolved launch
 #   instead of the root's a2aLaunch, and no component.
-# - The generated zzagentpresets_wire.go goes (models_wire.go's modelsHost already answers every other Host method
+# - The generated zzagentpresets_wire.go goes (the original models root shell's modelsHost already answers every other Host method
 #   the set uses), and the codemod's s.zzagentpresets.X becomes s.models().X in a2a_tools.go, which calls
 #   A2AComputers with s.a2aMachineAllowed and models.LaunchWhere with s.lang(ctx) and the launch's CWD, Tier and
 #   Resolved.
 # - dispatch.go (the task cluster's, #19908) comes back from the commit before the move (git checkout): it keeps
-#   calling s.presetsOn and writePresets, which models_wire.go forwards to PresetsOn and WritePresets, beside the
+#   calling s.presetsOn and writePresets, which the original models root shell forwards to PresetsOn and WritePresets, beside the
 #   alias a2aComputer that the root's a2a_space_test.go and launch_catalog_test.go decode a2a_sessions' rows into.
 # - models/start_preset_routes.go: MachinePresets' comment names PresetsOn instead of the root's presetsOn.
 #

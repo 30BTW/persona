@@ -413,7 +413,7 @@ func (s *switchHealthMemStore) MarkConversationSegmentDispatched(_ context.Conte
 	return nil
 }
 
-// conversationHistoryStore stubs so Service.Run starts historyLoop (which runs logicalSweep).
+// conversationHistoryStore stubs so Service.Run starts the durable-history loop (which runs logicalSweep).
 func (s *switchHealthMemStore) ConversationHistory(context.Context, string, string) (*db.ConversationHistory, error) {
 	return nil, nil
 }
