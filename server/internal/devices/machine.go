@@ -68,7 +68,8 @@ type MachineConfig struct {
 	// ClaudeGlobalHooks: the node puts report-only hooks into its default claude config directory (hub/config.go).
 	ClaudeGlobalHooks bool `json:"claude_global_hooks,omitempty"`
 	// UsageWindows false: the node does not read the agents' subscription rate-limit windows (hub/config.go, #2432).
-	UsageWindows *bool `json:"usage_windows,omitempty"`
+	UsageWindows                  *bool    `json:"usage_windows,omitempty"`
+	UsageWindowsDisabledProviders []string `json:"usage_windows_disabled_providers,omitempty"`
 	// ExtraPath are directories in front of the node's PATH (hub/config.go, #10127).
 	ExtraPath []string `json:"extra_path,omitempty"`
 }
