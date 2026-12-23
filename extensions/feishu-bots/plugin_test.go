@@ -229,7 +229,17 @@ func TestMultiBotLifecycleReceiptsAndSealing(t *testing.T) {
 		t.Fatalf("UI save_bot with meeting Q&A fields failed: %+v, %v", goodUIRes, err)
 	}
 
-	// 6. Render declarative UI page and validate against Persona's View schema.
+	// 6. Render declarative UI page and validate against Persona's View schema
+	// (including enabled bots that display caution/danger status badges).
+	if _, err := prog.UI[app.ExtensionID].Action(ctx, &ext.UIRequest{
+		UIParams: wire.UIParams{
+			Contribution: app.ExtensionID,
+			Action:       "toggle_bot",
+			Values:       map[string]string{"bot_id": "review-bot"},
+		},
+	}); err != nil {
+		t.Fatalf("toggle review-bot failed: %v", err)
+	}
 	view, err := prog.UI[app.ExtensionID].Render(ctx, &ext.UIRequest{UIParams: wire.UIParams{Contribution: app.ExtensionID}})
 	if err != nil {
 		t.Fatalf("ui render failed: %v", err)

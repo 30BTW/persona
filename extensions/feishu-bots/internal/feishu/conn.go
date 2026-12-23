@@ -418,10 +418,12 @@ type BotAddedEvent struct {
 
 // MeetingInvitedEvent represents vc.bot.meeting_invited_v1.
 type MeetingInvitedEvent struct {
-	CallID    string `json:"call_id"`
-	MeetingID string `json:"meeting_id"`
-	Topic     string `json:"topic"`
-	Inviter   struct {
+	CallID      string `json:"call_id"`
+	MeetingID   string `json:"meeting_id"`
+	MeetingNo   string `json:"meeting_no"`
+	Topic       string `json:"topic"`
+	InviterName string `json:"inviter_name,omitempty"`
+	Inviter     struct {
 		OpenID string `json:"open_id"`
 	} `json:"inviter"`
 }
@@ -429,6 +431,156 @@ type MeetingInvitedEvent struct {
 // MeetingEndedEvent represents vc.bot.meeting_ended_v1.
 type MeetingEndedEvent struct {
 	MeetingID string `json:"meeting_id"`
+	MeetingNo string `json:"meeting_no"`
+}
+
+// ParseMeetingInvitedEvent decodes vc.bot.meeting_invited_v1 across both flat and nested
+// Feishu Open Platform layouts ({call_id, meeting:{id,meeting_no,topic}, inviter:{id:{open_id}|"ou_...",user_type:1,user_name}}).
+// It uses a dynamic map decoder so unexpected numeric/object field types (e.g. user_type: 1)
+// can never fail JSON unmarshaling.
+func ParseMeetingInvitedEvent(raw []byte) (MeetingInvitedEvent, error) {
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return MeetingInvitedEvent{}, err
+	}
+	ev := mapObjectField(root, "event")
+	if ev == nil {
+		ev = root
+	}
+	meeting := firstMapObject(mapObjectField(ev, "meeting"), mapObjectField(root, "meeting"))
+	inviter := firstMapObject(mapObjectField(ev, "inviter"), mapObjectField(root, "inviter"))
+	operator := firstMapObject(mapObjectField(ev, "operator"), mapObjectField(root, "operator"))
+
+	var out MeetingInvitedEvent
+	out.CallID = firstNonEmptyStr(
+		mapStringField(ev, "call_id"),
+		mapStringField(root, "call_id"),
+		mapStringField(meeting, "call_id"),
+	)
+	out.MeetingID = firstNonEmptyStr(
+		mapStringField(meeting, "id"),
+		mapStringField(meeting, "meeting_id"),
+		mapStringField(ev, "meeting_id"),
+		mapStringField(root, "meeting_id"),
+	)
+	out.MeetingNo = firstNonEmptyStr(
+		mapStringField(meeting, "meeting_no"),
+		mapStringField(ev, "meeting_no"),
+		mapStringField(root, "meeting_no"),
+	)
+	out.Topic = firstNonEmptyStr(
+		mapStringField(meeting, "topic"),
+		mapStringField(ev, "topic"),
+		mapStringField(root, "topic"),
+	)
+	out.Inviter.OpenID = firstNonEmptyStr(
+		mapEntityOpenID(inviter),
+		mapEntityOpenID(operator),
+		anyOpenID(ev["operator_id"]),
+		anyOpenID(root["operator_id"]),
+	)
+	out.InviterName = firstNonEmptyStr(
+		mapStringField(inviter, "user_name"),
+		mapStringField(inviter, "name"),
+		mapStringField(operator, "user_name"),
+		mapStringField(operator, "name"),
+	)
+	return out, nil
+}
+
+// ParseMeetingEndedEvent decodes vc.bot.meeting_ended_v1 across flat and nested layouts.
+func ParseMeetingEndedEvent(raw []byte) (MeetingEndedEvent, error) {
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return MeetingEndedEvent{}, err
+	}
+	ev := mapObjectField(root, "event")
+	if ev == nil {
+		ev = root
+	}
+	meeting := firstMapObject(mapObjectField(ev, "meeting"), mapObjectField(root, "meeting"))
+
+	return MeetingEndedEvent{
+		MeetingID: firstNonEmptyStr(
+			mapStringField(meeting, "id"),
+			mapStringField(meeting, "meeting_id"),
+			mapStringField(ev, "meeting_id"),
+			mapStringField(root, "meeting_id"),
+		),
+		MeetingNo: firstNonEmptyStr(
+			mapStringField(meeting, "meeting_no"),
+			mapStringField(ev, "meeting_no"),
+			mapStringField(root, "meeting_no"),
+		),
+	}, nil
+}
+
+func mapObjectField(m map[string]any, key string) map[string]any {
+	if m == nil {
+		return nil
+	}
+	sub, _ := m[key].(map[string]any)
+	return sub
+}
+
+func firstMapObject(candidates ...map[string]any) map[string]any {
+	for _, c := range candidates {
+		if c != nil {
+			return c
+		}
+	}
+	return nil
+}
+
+func mapStringField(m map[string]any, key string) string {
+	if m == nil {
+		return ""
+	}
+	switch v := m[key].(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case float64:
+		return strconv.FormatInt(int64(v), 10)
+	default:
+		return ""
+	}
+}
+
+func mapEntityOpenID(entity map[string]any) string {
+	if entity == nil {
+		return ""
+	}
+	return firstNonEmptyStr(anyOpenID(entity["id"]), mapStringField(entity, "open_id"))
+}
+
+func anyOpenID(v any) string {
+	switch x := v.(type) {
+	case string:
+		return strings.TrimSpace(x)
+	case map[string]any:
+		return firstNonEmptyStr(mapStringField(x, "open_id"), mapStringField(x, "id"))
+	default:
+		return ""
+	}
+}
+
+func extractRawOpenID(raw json.RawMessage) string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return ""
+	}
+	var str string
+	if json.Unmarshal(raw, &str) == nil {
+		return strings.TrimSpace(str)
+	}
+	var obj struct {
+		OpenID string `json:"open_id"`
+		ID     string `json:"id"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		return firstNonEmptyStr(obj.OpenID, obj.ID)
+	}
+	return ""
 }
 
 // MeetingMention represents an explicit @mention inside a meeting chat activity event.
@@ -457,16 +609,13 @@ type MeetingActivityEvent struct {
 }
 
 type activityUser struct {
-	Name       string `json:"name"`
-	UserName   string `json:"user_name"`
-	OpenID     string `json:"open_id"`
-	SenderType string `json:"sender_type"`
-	UserType   string `json:"user_type"`
-	IsBot      bool   `json:"is_bot"`
-	ID         struct {
-		OpenID string `json:"open_id"`
-		UserID string `json:"user_id"`
-	} `json:"id"`
+	Name       string          `json:"name"`
+	UserName   string          `json:"user_name"`
+	OpenID     string          `json:"open_id"`
+	SenderType json.RawMessage `json:"sender_type"`
+	UserType   json.RawMessage `json:"user_type"`
+	IsBot      bool            `json:"is_bot"`
+	ID         json.RawMessage `json:"id"`
 }
 
 func (u *activityUser) name() string {
@@ -480,23 +629,21 @@ func (u *activityUser) openID() string {
 	if u == nil {
 		return ""
 	}
-	return firstNonEmptyStr(u.OpenID, u.ID.OpenID)
+	return firstNonEmptyStr(u.OpenID, extractRawOpenID(u.ID))
 }
 
 func (u *activityUser) senderType() string {
 	if u == nil {
 		return ""
 	}
-	return firstNonEmptyStr(u.SenderType, u.UserType)
+	return firstNonEmptyStr(rawJSONString(u.SenderType), rawJSONString(u.UserType))
 }
 
 type activityMentionRaw struct {
-	Key    string `json:"key"`
-	Name   string `json:"name"`
-	OpenID string `json:"open_id"`
-	ID     struct {
-		OpenID string `json:"open_id"`
-	} `json:"id"`
+	Key    string          `json:"key"`
+	Name   string          `json:"name"`
+	OpenID string          `json:"open_id"`
+	ID     json.RawMessage `json:"id"`
 }
 
 type activityMessageRaw struct {
@@ -505,6 +652,30 @@ type activityMessageRaw struct {
 	MsgType     string               `json:"msg_type"`
 	Text        string               `json:"text"`
 	Content     string               `json:"content"`
+	Mentions    []activityMentionRaw `json:"mentions"`
+}
+
+type activityTranscriptItemRaw struct {
+	Speaker     *activityUser   `json:"speaker"`
+	Text        string          `json:"text"`
+	StartTimeMs json.RawMessage `json:"start_time_ms"`
+	EndTimeMs   json.RawMessage `json:"end_time_ms"`
+	SentenceID  string          `json:"sentence_id"`
+}
+
+type activityChatItemRaw struct {
+	Sender      *activityUser        `json:"sender"`
+	Operator    *activityUser        `json:"operator"`
+	Text        string               `json:"text"`
+	Content     string               `json:"content"`
+	Time        json.RawMessage      `json:"time"`
+	TimeMs      json.RawMessage      `json:"time_ms"`
+	CreateTime  json.RawMessage      `json:"create_time"`
+	MsgID       string               `json:"msg_id"`
+	MessageID   string               `json:"message_id"`
+	ItemID      string               `json:"item_id"`
+	MessageType json.RawMessage      `json:"message_type"`
+	MsgType     json.RawMessage      `json:"msg_type"`
 	Mentions    []activityMentionRaw `json:"mentions"`
 }
 
@@ -523,8 +694,8 @@ type activityPayloadRaw struct {
 	SenderOpenID      string          `json:"sender_open_id"`
 	UserName          string          `json:"user_name"`
 	OpenID            string          `json:"open_id"`
-	SenderType        string          `json:"sender_type"`
-	UserType          string          `json:"user_type"`
+	SenderType        json.RawMessage `json:"sender_type"`
+	UserType          json.RawMessage `json:"user_type"`
 	IsBot             bool            `json:"is_bot"`
 	Text              string          `json:"text"`
 	Content           string          `json:"content"`
@@ -533,6 +704,8 @@ type activityPayloadRaw struct {
 	Timestamp         json.RawMessage `json:"timestamp"`
 	CreateTime        json.RawMessage `json:"create_time"`
 	EventTime         json.RawMessage `json:"event_time"`
+	TimeMs            json.RawMessage `json:"time_ms"`
+	Time              json.RawMessage `json:"time"`
 	Speaker           *activityUser   `json:"speaker"`
 	Sender            *activityUser   `json:"sender"`
 	Operator          *activityUser   `json:"operator"`
@@ -541,31 +714,156 @@ type activityPayloadRaw struct {
 		ID        string `json:"id"`
 		MeetingID string `json:"meeting_id"`
 	} `json:"meeting"`
-	Message     *activityMessageRaw  `json:"message"`
-	ChatMessage *activityMessageRaw  `json:"chat_message"`
-	Caption     *activityMessageRaw  `json:"caption"`
-	Mentions    []activityMentionRaw `json:"mentions"`
-	Payload     *activityPayloadRaw  `json:"payload"`
+	Message                *activityMessageRaw         `json:"message"`
+	ChatMessage            *activityMessageRaw         `json:"chat_message"`
+	Caption                *activityMessageRaw         `json:"caption"`
+	Mentions               []activityMentionRaw        `json:"mentions"`
+	TranscriptReceivedItem []activityTranscriptItemRaw `json:"transcript_received_items"`
+	ChatReceivedItems      []activityChatItemRaw       `json:"chat_received_items"`
+	Payload                *activityPayloadRaw         `json:"payload"`
 }
 
-// ParseMeetingActivityEvent decodes a vc.bot.meeting_activity_v1 push event payload
-// across common flat and nested Feishu schema layouts.
-func ParseMeetingActivityEvent(headerEventID string, raw []byte) (MeetingActivityEvent, error) {
+// ParseMeetingActivityEvents decodes a vc.bot.meeting_activity_v1 push event (or a raw
+// bots/events entry) into one or more normalized MeetingActivityEvent records, supporting
+// both Feishu's batched transcript_received_items/chat_received_items arrays and flat layouts.
+func ParseMeetingActivityEvents(headerEventID string, raw []byte) ([]MeetingActivityEvent, error) {
 	var body activityPayloadRaw
 	if err := json.Unmarshal(raw, &body); err != nil {
-		return MeetingActivityEvent{}, err
+		return nil, err
 	}
+	return normalizeActivityPayload(headerEventID, "", "push", body), nil
+}
+
+func normalizeActivityPayload(headerEventID, defaultMeetingID, source string, body activityPayloadRaw) []MeetingActivityEvent {
 	sub := body.Payload
 	if sub == nil {
 		sub = &activityPayloadRaw{}
 	}
 
-	meetingID := firstNonEmptyStr(body.MeetingID, sub.MeetingID)
+	meetingID := firstNonEmptyStr(body.MeetingID, sub.MeetingID, defaultMeetingID)
 	if meetingID == "" && body.Meeting != nil {
 		meetingID = firstNonEmptyStr(body.Meeting.MeetingID, body.Meeting.ID)
 	}
 	if meetingID == "" && sub.Meeting != nil {
 		meetingID = firstNonEmptyStr(sub.Meeting.MeetingID, sub.Meeting.ID)
+	}
+
+	activityType := firstNonEmptyStr(
+		sub.ActivityEventType, body.ActivityEventType,
+		sub.ActivityType, body.ActivityType,
+		body.EventType, sub.EventType,
+		body.Type, sub.Type,
+	)
+
+	// Handle Feishu's batched transcript_received_items / chat_received_items arrays.
+	transcripts := body.TranscriptReceivedItem
+	if len(sub.TranscriptReceivedItem) > 0 {
+		transcripts = sub.TranscriptReceivedItem
+	}
+	chats := body.ChatReceivedItems
+	if len(sub.ChatReceivedItems) > 0 {
+		chats = sub.ChatReceivedItems
+	}
+
+	if len(transcripts) > 0 || len(chats) > 0 {
+		var out []MeetingActivityEvent
+		baseEventID := firstNonEmptyStr(body.EventID, sub.EventID, body.ID, sub.ID, headerEventID)
+		baseTS := parseFlexibleTimestamp(body.TimeMs, body.CreateTime, body.Time, body.Timestamp, sub.TimeMs, sub.CreateTime, sub.Time, sub.Timestamp)
+
+		for idx, it := range transcripts {
+			text := strings.TrimSpace(it.Text)
+			if text == "" {
+				continue
+			}
+			evID := strings.TrimSpace(it.SentenceID)
+			if evID == "" && baseEventID != "" {
+				evID = fmt.Sprintf("%s:tr:%d", baseEventID, idx)
+			}
+			senderType := strings.ToLower(it.Speaker.senderType())
+			ts := parseFlexibleTimestamp(it.StartTimeMs, it.EndTimeMs)
+			if ts.IsZero() {
+				ts = baseTS
+			}
+			out = append(out, MeetingActivityEvent{
+				EventID:       evID,
+				MeetingID:     meetingID,
+				ActivityType:  firstNonEmptyStr(activityType, "transcript_received"),
+				SpeakerName:   it.Speaker.name(),
+				SpeakerOpenID: it.Speaker.openID(),
+				SenderType:    senderType,
+				IsBot:         (it.Speaker != nil && it.Speaker.IsBot) || isBotSenderType(senderType),
+				IsChat:        false,
+				IsEnded:       false,
+				Text:          text,
+				Timestamp:     ts,
+				Source:        source,
+			})
+		}
+
+		for idx, it := range chats {
+			msgType := strings.ToLower(firstNonEmptyStr(rawJSONString(it.MessageType), rawJSONString(it.MsgType)))
+			if msgType == "reaction" {
+				continue
+			}
+			rawText := firstNonEmptyStr(it.Text, it.Content)
+			text := normalizeActivityText(msgType, rawText)
+			if text == "" {
+				continue
+			}
+			evID := firstNonEmptyStr(it.MsgID, it.MessageID, it.ItemID)
+			if evID == "" && baseEventID != "" {
+				evID = fmt.Sprintf("%s:ch:%d", baseEventID, idx)
+			}
+			sender := it.Sender
+			if sender == nil || (sender.name() == "" && sender.openID() == "") {
+				sender = it.Operator
+			}
+			senderType := strings.ToLower(firstNonEmptyStr(it.Sender.senderType(), it.Operator.senderType()))
+			isBot := (it.Sender != nil && it.Sender.IsBot) || (it.Operator != nil && it.Operator.IsBot) || isBotSenderType(senderType)
+			ts := parseFlexibleTimestamp(it.TimeMs, it.CreateTime, it.Time)
+			if ts.IsZero() {
+				ts = baseTS
+			}
+			mentions := make([]MeetingMention, 0, len(it.Mentions))
+			for _, m := range it.Mentions {
+				oid := firstNonEmptyStr(m.OpenID, extractRawOpenID(m.ID))
+				if strings.TrimSpace(m.Key) == "" && strings.TrimSpace(m.Name) == "" && oid == "" {
+					continue
+				}
+				mentions = append(mentions, MeetingMention{
+					Key:    strings.TrimSpace(m.Key),
+					Name:   strings.TrimSpace(m.Name),
+					OpenID: oid,
+				})
+			}
+			out = append(out, MeetingActivityEvent{
+				EventID:       evID,
+				MeetingID:     meetingID,
+				ActivityType:  firstNonEmptyStr(activityType, "chat_received"),
+				SpeakerName:   firstNonEmptyStr(sender.name(), it.Operator.name()),
+				SpeakerOpenID: firstNonEmptyStr(sender.openID(), it.Operator.openID()),
+				SenderType:    senderType,
+				IsBot:         isBot,
+				IsChat:        true,
+				IsEnded:       false,
+				Text:          text,
+				Mentions:      mentions,
+				Timestamp:     ts,
+				Source:        source,
+			})
+		}
+
+		if classifyIsEnded(activityType) {
+			out = append(out, MeetingActivityEvent{
+				EventID:      baseEventID,
+				MeetingID:    meetingID,
+				ActivityType: activityType,
+				IsEnded:      true,
+				Timestamp:    baseTS,
+				Source:       source,
+			})
+		}
+		return out
 	}
 
 	eventID := firstNonEmptyStr(
@@ -574,13 +872,6 @@ func ParseMeetingActivityEvent(headerEventID string, raw []byte) (MeetingActivit
 		msgIDOf(body.Message), msgIDOf(body.ChatMessage), msgIDOf(sub.Message), msgIDOf(sub.ChatMessage),
 		body.ID, sub.ID,
 		headerEventID,
-	)
-
-	activityType := firstNonEmptyStr(
-		body.ActivityEventType, sub.ActivityEventType,
-		body.ActivityType, sub.ActivityType,
-		body.EventType, sub.EventType,
-		body.Type, sub.Type,
 	)
 
 	speakerName := firstNonEmptyStr(
@@ -604,8 +895,8 @@ func ParseMeetingActivityEvent(headerEventID string, raw []byte) (MeetingActivit
 	)
 
 	senderType := strings.ToLower(firstNonEmptyStr(
-		body.SenderType, sub.SenderType,
-		body.UserType, sub.UserType,
+		rawJSONString(body.SenderType), rawJSONString(sub.SenderType),
+		rawJSONString(body.UserType), rawJSONString(sub.UserType),
 		body.Sender.senderType(), sub.Sender.senderType(),
 		body.Speaker.senderType(), sub.Speaker.senderType(),
 		body.Operator.senderType(), sub.Operator.senderType(),
@@ -646,7 +937,7 @@ func ParseMeetingActivityEvent(headerEventID string, raw []byte) (MeetingActivit
 	}
 	mentions := make([]MeetingMention, 0, len(rawMentions))
 	for _, m := range rawMentions {
-		oid := firstNonEmptyStr(m.OpenID, m.ID.OpenID)
+		oid := firstNonEmptyStr(m.OpenID, extractRawOpenID(m.ID))
 		if strings.TrimSpace(m.Key) == "" && strings.TrimSpace(m.Name) == "" && oid == "" {
 			continue
 		}
@@ -659,9 +950,9 @@ func ParseMeetingActivityEvent(headerEventID string, raw []byte) (MeetingActivit
 
 	hasChatObj := body.ChatMessage != nil || body.Message != nil || sub.ChatMessage != nil || sub.Message != nil
 	hasCaptionObj := body.Caption != nil || sub.Caption != nil
-	ts := parseFlexibleTimestamp(body.Timestamp, body.CreateTime, body.EventTime, sub.Timestamp, sub.CreateTime, sub.EventTime)
+	ts := parseFlexibleTimestamp(body.Timestamp, body.CreateTime, body.EventTime, body.TimeMs, body.Time, sub.Timestamp, sub.CreateTime, sub.EventTime, sub.TimeMs, sub.Time)
 
-	return MeetingActivityEvent{
+	return []MeetingActivityEvent{{
 		EventID:       eventID,
 		MeetingID:     meetingID,
 		ActivityType:  activityType,
@@ -674,8 +965,59 @@ func ParseMeetingActivityEvent(headerEventID string, raw []byte) (MeetingActivit
 		Text:          text,
 		Mentions:      mentions,
 		Timestamp:     ts,
-		Source:        "push",
-	}, nil
+		Source:        source,
+	}}
+}
+
+func rawJSONString(raw json.RawMessage) string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return ""
+	}
+	var str string
+	if json.Unmarshal(raw, &str) == nil {
+		return strings.TrimSpace(str)
+	}
+	var num int64
+	if json.Unmarshal(raw, &num) == nil {
+		return strconv.FormatInt(num, 10)
+	}
+	return strings.Trim(s, `"`)
+}
+
+// IsEndedMeetingStatus reports whether a bots/events meeting status unambiguously means ended.
+func IsEndedMeetingStatus(status string) bool {
+	s := strings.ToLower(strings.TrimSpace(status))
+	if s == "" {
+		return false
+	}
+	if s == "3" {
+		return true
+	}
+	for _, live := range []string{"ongoing", "start", "in_meeting", "in meeting", "active", "join"} {
+		if strings.Contains(s, live) {
+			return false
+		}
+	}
+	for _, ended := range []string{"ended", "finished", "finish", "over", "closed", "end"} {
+		if strings.Contains(s, ended) {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseMeetingActivityEvent decodes a vc.bot.meeting_activity_v1 push event payload
+// across common flat and nested Feishu schema layouts.
+func ParseMeetingActivityEvent(headerEventID string, raw []byte) (MeetingActivityEvent, error) {
+	evs, err := ParseMeetingActivityEvents(headerEventID, raw)
+	if err != nil {
+		return MeetingActivityEvent{}, err
+	}
+	if len(evs) == 0 {
+		return MeetingActivityEvent{Source: "push"}, nil
+	}
+	return evs[0], nil
 }
 
 // MeetingEventToActivity normalizes a polled GET /open-apis/vc/v1/bots/events item

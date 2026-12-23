@@ -181,7 +181,7 @@ func (m *Manager) JoinByInvite(ctx context.Context, bot store.BotConfig, client 
 	if bot.OwnerOpenID != "" && ev.Inviter.OpenID != "" && ev.Inviter.OpenID != bot.OwnerOpenID {
 		return store.MeetingRecord{}, fmt.Errorf("meeting invite ignored: inviter %s is not owner", ev.Inviter.OpenID)
 	}
-	return m.join(ctx, bot, client, ev.CallID, "", "", ev.Topic, ev.MeetingID)
+	return m.join(ctx, bot, client, ev.CallID, feishu.ExtractMeetingNo(ev.MeetingNo), "", ev.Topic, ev.MeetingID)
 }
 
 // JoinByNumber joins a live meeting by 9-digit meeting number (manual MCP tool or calendar auto-join).
@@ -414,22 +414,27 @@ func (m *Manager) watchLoop(ctx context.Context, sess *activeSession) {
 			return
 		case <-ticker.C:
 			pctx, pcancel := context.WithTimeout(ctx, 10*time.Second)
-			events, next, err := sess.client.PollMeetingEvents(pctx, sess.record.MeetingID, pageToken)
+			activities, next, ended, err := sess.client.PollMeetingActivities(pctx, sess.record.MeetingID, pageToken)
 			pcancel()
 			if err != nil {
-				if strings.Contains(err.Error(), "20001") || strings.Contains(err.Error(), "131006") {
+				lowerErr := strings.ToLower(err.Error())
+				if strings.Contains(err.Error(), "20001") || strings.Contains(err.Error(), "131006") ||
+					strings.Contains(lowerErr, "meeting has ended") || strings.Contains(err.Error(), "会议已结束") {
 					m.finalize(sess)
 					return
 				}
 				continue
 			}
 			pageToken = next
-			for _, rawEv := range events {
-				act := feishu.MeetingEventToActivity(sess.record.MeetingID, rawEv)
+			for _, act := range activities {
 				if m.ingestActivity(sess, act) {
 					m.finalize(sess)
 					return
 				}
+			}
+			if ended {
+				m.finalize(sess)
+				return
 			}
 		}
 	}
@@ -653,6 +658,15 @@ func (m *Manager) answerMeetingQuestion(sess *activeSession, existingRef *hub.Se
 	ctx, cancel := context.WithTimeout(sess.ctx, qaTurnTimeout)
 	defer cancel()
 
+	// Optional lightweight emoji acknowledgement on wake trigger (best-effort; never blocks Q&A).
+	if ackEmoji := strings.TrimSpace(sess.bot.Meeting.AckReaction); ackEmoji != "" {
+		ackCtx, ackCancel := context.WithTimeout(ctx, 5*time.Second)
+		if err := sess.client.BotMeetingReaction(ackCtx, sess.record.MeetingID, ackEmoji, "ack-"+sess.record.ID+"-"+store.NewID("r")); err != nil {
+			m.logf("feishu-bots [%s]: meeting %s ack reaction %q failed: %v", sess.bot.ID, sess.record.MeetingID, ackEmoji, err)
+		}
+		ackCancel()
+	}
+
 	pollInterval := m.qaPollInterval
 	if pollInterval <= 0 {
 		pollInterval = defaultQAPollInterval
@@ -709,6 +723,11 @@ func (m *Manager) answerMeetingQuestion(sess *activeSession, existingRef *hub.Se
 
 	if err != nil {
 		m.logf("feishu-bots [%s]: meeting %s Q&A failed: %v", sess.bot.ID, sess.record.MeetingID, err)
+		sess.mu.Lock()
+		sess.record.Error = "qa: " + err.Error()
+		recCopy := sess.record
+		sess.mu.Unlock()
+		_ = m.store.SaveMeeting(recCopy)
 		return
 	}
 
@@ -722,7 +741,21 @@ func (m *Manager) answerMeetingQuestion(sess *activeSession, existingRef *hub.Se
 	uuid := "qa-" + sess.record.ID + "-" + store.NewID("r")
 	if err := sess.client.BotMeetingMessage(ctx, sess.record.MeetingID, reply, uuid); err != nil {
 		m.logf("feishu-bots [%s]: meeting %s reply send failed: %v", sess.bot.ID, sess.record.MeetingID, err)
+		sess.mu.Lock()
+		sess.record.Error = "reply: " + err.Error()
+		recCopy := sess.record
+		sess.mu.Unlock()
+		_ = m.store.SaveMeeting(recCopy)
 		return
+	}
+	sess.mu.Lock()
+	if sess.record.Error != "" {
+		sess.record.Error = ""
+		recCopy := sess.record
+		sess.mu.Unlock()
+		_ = m.store.SaveMeeting(recCopy)
+	} else {
+		sess.mu.Unlock()
 	}
 	answered = true
 }
@@ -738,12 +771,25 @@ func (m *Manager) startReadOnlyMeetingSession(ctx context.Context, bot store.Bot
 		PermissionMode: hub.PermissionModeReadOnly,
 	}
 	ref, err := m.hub.StartConversation(ctx, req)
-	if err != nil && isUnsupportedPermissionModeError(err) {
+	if err != nil && req.Effort != "" && isUnsupportedStartEffortError(err) {
+		m.logf("feishu-bots [%s]: launcher rejected effort=%q (%v); retrying without explicit effort", bot.ID, req.Effort, err)
+		req.Effort = ""
+		ref, err = m.hub.StartConversation(ctx, req)
+	}
+	if err != nil && req.PermissionMode != "" && isUnsupportedPermissionModeError(err) {
 		m.logf("feishu-bots [%s]: launcher rejected permission_mode=%q (%v); retrying with prompt-level read-only guardrails", bot.ID, req.PermissionMode, err)
 		req.PermissionMode = ""
-		return m.hub.StartConversation(ctx, req)
+		ref, err = m.hub.StartConversation(ctx, req)
 	}
 	return ref, err
+}
+
+func isUnsupportedStartEffortError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "http 400") && (strings.Contains(msg, "effort") || strings.Contains(msg, "thinking") || strings.Contains(msg, "reasoning"))
 }
 
 func isUnsupportedPermissionModeError(err error) bool {
@@ -793,12 +839,19 @@ func (m *Manager) finalize(sess *activeSession) {
 		sb.WriteString("\n</meeting-transcript>")
 
 		sctx, scancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		ref, err := m.hub.StartConversation(sctx, hub.StartRequest{
+		sumReq := hub.StartRequest{
 			Prompt:    sb.String(),
 			Space:     firstNonEmpty(sess.bot.Meeting.Space, sess.bot.Space),
 			Launcher:  firstNonEmpty(sess.bot.Meeting.Launcher, sess.bot.Launcher),
 			MachineID: sess.bot.MachineID,
-		})
+			Model:     strings.TrimSpace(sess.bot.Meeting.Model),
+			Effort:    strings.TrimSpace(sess.bot.Meeting.Effort),
+		}
+		ref, err := m.hub.StartConversation(sctx, sumReq)
+		if err != nil && sumReq.Effort != "" && isUnsupportedStartEffortError(err) {
+			sumReq.Effort = ""
+			ref, err = m.hub.StartConversation(sctx, sumReq)
+		}
 		if err == nil {
 			if ans, werr := m.hub.WaitForAnswer(sctx, ref, "", 2*time.Second, nil); werr == nil {
 				rec.Summary = ans

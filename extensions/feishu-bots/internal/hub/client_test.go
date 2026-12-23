@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestStartConversationForwardsHubFieldsAndSendMessage(t *testing.T) {
@@ -82,5 +83,63 @@ func TestStartConversationForwardsHubFieldsAndSendMessage(t *testing.T) {
 	}
 	if _, hasMode := sendBody["permission_mode"]; hasMode {
 		t.Fatalf("extension SendMessage must not include permission_mode: %+v", sendBody)
+	}
+}
+
+func TestWaitForAnswerFallsBackToSessionListWhenInfoOmitsStatus(t *testing.T) {
+	listCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/node-1/sess-9/info":
+			// Real Persona node /info omits status/state and returns only metadata.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": "fast-model",
+				"turns": 1,
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions":
+			listCalls++
+			if r.URL.Query().Get("machine_id") != "node-1" || r.URL.Query().Get("session_id") != "sess-9" {
+				t.Errorf("unexpected lookup query: %s", r.URL.RawQuery)
+			}
+			state := "working"
+			starting := true
+			if listCalls >= 2 {
+				state = "unread"
+				starting = false
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sessions": []map[string]any{
+					{
+						"session_id": "sess-9",
+						"state":      state,
+						"starting":   starting,
+					},
+				},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/node-1/sess-9/items":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "1", "seq": 1, "role": "user", "kind": "text", "text": "hello"},
+					{"id": "2", "seq": 2, "role": "assistant", "kind": "text", "text": "Hi from meeting bot"},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "tok-test")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	got, err := c.WaitForAnswer(ctx, SessionRef{MachineID: "node-1", SessionID: "sess-9"}, "", 10*time.Millisecond, nil)
+	if err != nil {
+		t.Fatalf("WaitForAnswer failed: %v", err)
+	}
+	if got != "Hi from meeting bot" {
+		t.Fatalf("WaitForAnswer = %q, want %q", got, "Hi from meeting bot")
+	}
+	if listCalls < 2 {
+		t.Fatalf("expected fallback to /api/v1/sessions list, got %d calls", listCalls)
 	}
 }

@@ -411,35 +411,77 @@ func (c *Client) ListChatMessages(ctx context.Context, chatID string, pageSize i
 	return out.Items, nil
 }
 
-// BotJoinMeeting joins a live meeting via invite (callID) or meeting number (meetingNo).
+const (
+	codeMeetingNotExist    = 121005 // transient invite->join race on POST /open-apis/vc/v1/bots/join
+	meetingJoinMaxAttempts = 4
+	meetingJoinRetryWait   = 1500 * time.Millisecond
+)
+
+var joinRetrySleep = func(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// BotJoinMeeting joins a live meeting via invite (callID + meetingNo) or meeting number (meetingNo).
+// Feishu's join_type=1 requires join_identify.meeting_no even when echoing back an invite call_id,
+// and invites may race with room setup (code 121005), which is retried up to 4 attempts.
 func (c *Client) BotJoinMeeting(ctx context.Context, callID, meetingNo, password string) (string, error) {
-	in := map[string]any{"join_type": 1}
-	if strings.TrimSpace(callID) != "" {
-		in["call_id"] = strings.TrimSpace(callID)
-	} else if strings.TrimSpace(meetingNo) != "" {
-		in["join_identify"] = map[string]string{"meeting_no": strings.TrimSpace(meetingNo)}
-	} else {
+	cid := strings.TrimSpace(callID)
+	no := strings.TrimSpace(meetingNo)
+	if cid == "" && no == "" {
 		return "", errors.New("feishu bot_join: call_id or meeting_no is required")
+	}
+	in := map[string]any{"join_type": 1}
+	if no != "" {
+		in["join_identify"] = map[string]string{"meeting_no": no}
+	}
+	if cid != "" {
+		in["call_id"] = cid
 	}
 	if pw := strings.TrimSpace(password); pw != "" {
 		in["password"] = pw
 	}
-	var out struct {
-		MeetingID string `json:"meeting_id"`
-		ID        string `json:"id"`
-		Meeting   struct {
-			ID string `json:"id"`
-		} `json:"meeting"`
+
+	maxAttempts := 1
+	if cid != "" {
+		maxAttempts = meetingJoinMaxAttempts
 	}
-	if err := c.call(ctx, "bot_join_meeting", http.MethodPost, "/open-apis/vc/v1/bots/join", in, &out); err != nil {
+
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		var out struct {
+			MeetingID string `json:"meeting_id"`
+			ID        string `json:"id"`
+			Meeting   struct {
+				ID string `json:"id"`
+			} `json:"meeting"`
+		}
+		err := c.call(ctx, "bot_join_meeting", http.MethodPost, "/open-apis/vc/v1/bots/join", in, &out)
+		if err == nil {
+			for _, id := range []string{out.MeetingID, out.Meeting.ID, out.ID} {
+				if strings.TrimSpace(id) != "" {
+					return strings.TrimSpace(id), nil
+				}
+			}
+			return "", errors.New("feishu bot_join_meeting: missing meeting_id in response")
+		}
+		lastErr = err
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.Code == codeMeetingNotExist && attempt < maxAttempts {
+			if sleepErr := joinRetrySleep(ctx, meetingJoinRetryWait); sleepErr != nil {
+				return "", sleepErr
+			}
+			continue
+		}
 		return "", err
 	}
-	for _, id := range []string{out.MeetingID, out.Meeting.ID, out.ID} {
-		if strings.TrimSpace(id) != "" {
-			return strings.TrimSpace(id), nil
-		}
-	}
-	return "", errors.New("feishu bot_join_meeting: missing meeting_id in response")
+	return "", lastErr
 }
 
 // BotLeaveMeeting leaves a live meeting.
@@ -466,6 +508,25 @@ func (c *Client) BotMeetingMessage(ctx context.Context, meetingID, text, uuid st
 		in["uuid"] = strings.TrimSpace(uuid)
 	}
 	return c.call(ctx, "bot_meeting_message", http.MethodPost, "/open-apis/vc/v1/bots/message", in, nil)
+}
+
+// BotMeetingReaction sends an in-meeting emoji feedback reaction (e.g. "OK", "THUMBSUP", "Get")
+// via POST /open-apis/vc/v1/bots/message with msg_type="reaction" (scope vc:meeting.message:write).
+func (c *Client) BotMeetingReaction(ctx context.Context, meetingID, emojiKey, uuid string) error {
+	mid := strings.TrimSpace(meetingID)
+	key := strings.TrimSpace(emojiKey)
+	if mid == "" || key == "" {
+		return errors.New("feishu bot_meeting_reaction: meeting_id and emoji_key are required")
+	}
+	in := map[string]string{
+		"meeting_id": mid,
+		"msg_type":   "reaction",
+		"content":    key,
+	}
+	if strings.TrimSpace(uuid) != "" {
+		in["uuid"] = strings.TrimSpace(uuid)
+	}
+	return c.call(ctx, "bot_meeting_reaction", http.MethodPost, "/open-apis/vc/v1/bots/message", in, nil)
 }
 
 // MeetingEvent represents a single caption / chat / lifecycle item returned by GET /open-apis/vc/v1/bots/events.
@@ -505,6 +566,53 @@ func (c *Client) PollMeetingEvents(ctx context.Context, meetingID, pageToken str
 		next = pageToken
 	}
 	return out.Items, next, nil
+}
+
+// PollMeetingActivities polls GET /open-apis/vc/v1/bots/events and normalizes both
+// Feishu's production `events` array (transcript_received_items / chat_received_items)
+// and flat `items` responses into MeetingActivityEvent records.
+func (c *Client) PollMeetingActivities(ctx context.Context, meetingID, pageToken string) ([]MeetingActivityEvent, string, bool, error) {
+	path := "/open-apis/vc/v1/bots/events?meeting_id=" + url.QueryEscape(meetingID) + "&page_size=50"
+	if strings.TrimSpace(pageToken) != "" {
+		path += "&page_token=" + url.QueryEscape(pageToken)
+	}
+	var raw json.RawMessage
+	if err := c.call(ctx, "bot_meeting_events", http.MethodGet, path, nil, &raw); err != nil {
+		return nil, pageToken, false, err
+	}
+	var data struct {
+		Meeting struct {
+			Status json.RawMessage `json:"status"`
+		} `json:"meeting"`
+		Status    json.RawMessage      `json:"status"`
+		PageToken string               `json:"page_token"`
+		Events    []activityPayloadRaw `json:"events"`
+		Items     []activityPayloadRaw `json:"items"`
+	}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &data); err != nil {
+			return nil, pageToken, false, fmt.Errorf("feishu bot_meeting_events: %w", err)
+		}
+	}
+	next := strings.TrimSpace(data.PageToken)
+	if next == "" {
+		next = pageToken
+	}
+	entries := data.Events
+	if len(entries) == 0 && len(data.Items) > 0 {
+		entries = data.Items
+	}
+	ended := IsEndedMeetingStatus(firstNonEmptyStr(rawJSONString(data.Meeting.Status), rawJSONString(data.Status)))
+	var out []MeetingActivityEvent
+	for _, entry := range entries {
+		for _, act := range normalizeActivityPayload("", meetingID, "poll", entry) {
+			if act.IsEnded {
+				ended = true
+			}
+			out = append(out, act)
+		}
+	}
+	return out, next, ended, nil
 }
 
 // CalendarMeeting represents one upcoming Feishu VC meeting on the user's primary calendar.

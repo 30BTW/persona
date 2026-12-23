@@ -311,11 +311,29 @@ func (s *Service) onFeishuPayload(ctx context.Context, runner *botRunner, payloa
 		return nil, nil
 
 	case "vc.bot.meeting_invited_v1":
-		var ev feishu.MeetingInvitedEvent
-		if err := json.Unmarshal(env.Event, &ev); err != nil {
+		ev, err := feishu.ParseMeetingInvitedEvent(env.Event)
+		if err != nil {
+			_ = s.store.SaveMeeting(store.MeetingRecord{
+				ID:       store.NewID("mt"),
+				BotID:    runner.cfg.ID,
+				Status:   "failed",
+				JoinedAt: time.Now().UTC(),
+				EndedAt:  time.Now().UTC(),
+				Error:    "parse invite error: " + err.Error(),
+			})
 			return nil, err
 		}
-		if ev.CallID != "" && s.dedupe(runner.cfg.ID+":mt:"+ev.CallID) {
+		dedupeKey := strings.TrimSpace(ev.CallID)
+		if dedupeKey == "" {
+			dedupeKey = strings.TrimSpace(env.Header.EventID)
+		}
+		if dedupeKey == "" {
+			dedupeKey = strings.TrimSpace(ev.MeetingNo)
+		}
+		if dedupeKey == "" {
+			dedupeKey = strings.TrimSpace(ev.MeetingID)
+		}
+		if dedupeKey != "" && s.dedupe(runner.cfg.ID+":mt:"+dedupeKey) {
 			go func() {
 				cfg, ok := s.store.GetBot(runner.cfg.ID)
 				if !ok {
@@ -331,23 +349,33 @@ func (s *Service) onFeishuPayload(ctx context.Context, runner *botRunner, payloa
 		return nil, nil
 
 	case "vc.bot.meeting_ended_v1":
-		var ev feishu.MeetingEndedEvent
-		if err := json.Unmarshal(env.Event, &ev); err == nil && ev.MeetingID != "" {
-			s.meeting.OnMeetingEnded(ev.MeetingID)
+		if ev, err := feishu.ParseMeetingEndedEvent(env.Event); err == nil {
+			if ev.MeetingID != "" {
+				s.meeting.OnMeetingEnded(ev.MeetingID)
+			}
+			if ev.MeetingNo != "" {
+				s.meeting.OnMeetingEnded(ev.MeetingNo)
+			}
 		}
 		return nil, nil
 
 	case "vc.bot.meeting_activity_v1":
-		ev, err := feishu.ParseMeetingActivityEvent(env.Header.EventID, env.Event)
+		evs, err := feishu.ParseMeetingActivityEvents(env.Header.EventID, env.Event)
 		if err != nil {
 			return nil, err
 		}
-		if ev.MeetingID != "" && s.meeting != nil {
+		if len(evs) > 0 && s.meeting != nil {
 			runner.chatMu.Lock()
 			botOpenID := runner.info.OpenID
 			botAppName := runner.info.AppName
 			runner.chatMu.Unlock()
-			go s.meeting.OnMeetingActivity(runner.cfg.ID, botOpenID, botAppName, ev)
+			for _, ev := range evs {
+				if ev.MeetingID == "" {
+					continue
+				}
+				evCopy := ev
+				go s.meeting.OnMeetingActivity(runner.cfg.ID, botOpenID, botAppName, evCopy)
+			}
 		}
 		return nil, nil
 

@@ -83,6 +83,7 @@ type MeetingConfig struct {
 	Launcher      string   `json:"launcher,omitempty"`
 	Model         string   `json:"model,omitempty"`
 	Effort        string   `json:"effort,omitempty"`
+	AckReaction   string   `json:"ack_reaction,omitempty"`
 }
 
 // EffectiveQACooldown returns the per-meeting Q&A cooldown in seconds (default 10s).
@@ -98,6 +99,10 @@ func (m *MeetingConfig) Validate() error {
 	m.TitleKeywords = cleanStringList(m.TitleKeywords)
 	m.ExcludeKeywords = cleanStringList(m.ExcludeKeywords)
 	m.WakeKeywords = cleanStringList(m.WakeKeywords)
+	m.AckReaction = strings.TrimSpace(m.AckReaction)
+	if len(m.AckReaction) > 64 {
+		return fmt.Errorf("meeting_ack_reaction exceeds 64 characters")
+	}
 	m.Greeting = strings.TrimSpace(m.Greeting)
 	m.SummaryPrompt = strings.TrimSpace(m.SummaryPrompt)
 	m.Space = strings.TrimSpace(m.Space)

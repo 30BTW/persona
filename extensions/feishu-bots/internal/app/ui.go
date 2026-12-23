@@ -111,6 +111,12 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 				cfg.Meeting.Effort = strings.TrimSpace(v)
 			}
 		}
+		if v, ok := r.Values["meeting_ack_reaction"]; ok {
+			trimmed := strings.TrimSpace(v)
+			if trimmed != "" || !exists {
+				cfg.Meeting.AckReaction = trimmed
+			}
+		}
 		if _, err := s.store.UpsertBot(cfg); err != nil {
 			return &wire.ActionResult{Toast: "保存失败：" + err.Error()}, nil
 		}
@@ -162,24 +168,24 @@ func (s *Service) buildView() *wire.View {
 	}
 	for _, b := range bots {
 		statusText := "已停用"
-		tone := "neutral"
+		tone := wire.ToneNeutral
 		if secErr := s.store.BotSecretError(b.ID); secErr != "" {
 			statusText = "密钥错误"
-			tone = "negative"
+			tone = wire.ToneDanger
 		} else if store.IsSealed(b.AppSecret) || store.IsSealed(b.Meeting.CalendarUserToken) {
 			statusText = "凭据已锁定"
-			tone = "negative"
+			tone = wire.ToneDanger
 		} else if b.Enabled {
 			statusText = "连接中"
-			tone = "warning"
+			tone = wire.ToneCaution
 			if r := s.currentRunner(b.ID); r != nil {
 				st := r.conn.State()
 				if st.Connected {
 					statusText = "已连接"
-					tone = "positive"
+					tone = wire.TonePositive
 				} else if st.Error != "" {
 					statusText = "异常"
-					tone = "negative"
+					tone = wire.ToneDanger
 				}
 			}
 		}
@@ -238,6 +244,7 @@ func (s *Service) buildView() *wire.View {
 		{Type: wire.ComponentField, Kind: wire.FieldKindText, Name: "meeting_space", Label: "会中会话空间 Space（可选，缺省回退机器人 Space）", Placeholder: "留空使用默认"},
 		{Type: wire.ComponentField, Kind: wire.FieldKindText, Name: "meeting_launcher", Label: "会中问答执行器 Launcher（可选，低延迟推荐）", Placeholder: "留空回退机器人默认执行器"},
 		{Type: wire.ComponentField, Kind: wire.FieldKindText, Name: "meeting_model", Label: "会中问答轻量模型（可选）", Placeholder: "例如快速响应模型 ID"},
+		{Type: wire.ComponentField, Kind: wire.FieldKindText, Name: "meeting_ack_reaction", Label: "会中唤醒确认表情（可选，飞书表情 key，留空不发）", Placeholder: "例如 OK、THUMBSUP 或 Get"},
 		{
 			Type: wire.ComponentField, Name: "meeting_effort", Label: "会中问答思考档位（可选）", Kind: wire.FieldKindChoice, Value: "default",
 			Choices: []wire.Choice{

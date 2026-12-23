@@ -780,6 +780,144 @@ func TestFormatMeetingReplyRedactionAndTruncation(t *testing.T) {
 	}
 }
 
+func TestMeetingQAAndSummaryEffortFallbackAndModelForwarding(t *testing.T) {
+	var mu sync.Mutex
+	var startBodies []map[string]any
+	var postedReplies []string
+	var postedReactions []string
+
+	hubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assistant/conversations":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			startBodies = append(startBodies, body)
+			mu.Unlock()
+			if body["effort"] == "none" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"unsupported effort level: none"}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"machine_id": "m1", "session_id": "qa-fallback-1"})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/info"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "qa-fallback-1", "status": "idle"})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/items"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "1", "seq": 1, "role": "assistant", "kind": "text", "text": "Fallback worked."},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer hubSrv.Close()
+
+	feishuSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "tok", "expire": 7200})
+		case "/open-apis/vc/v1/bots/join":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]string{"meeting_id": "mt_fb_1"}})
+		case "/open-apis/vc/v1/bots/message":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			if body["msg_type"] == "reaction" {
+				postedReactions = append(postedReactions, body["content"])
+			} else {
+				postedReplies = append(postedReplies, body["content"])
+			}
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
+		case "/open-apis/vc/v1/bots/events":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"events": []any{}}})
+		case "/open-apis/vc/v1/bots/leave":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
+		}
+	}))
+	defer feishuSrv.Close()
+
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(st, hub.New(hubSrv.URL, "tok"), nil)
+	mgr.pollInterval = time.Hour
+	mgr.qaPollInterval = 10 * time.Millisecond
+
+	bot := store.BotConfig{
+		ID:        "fb-bot",
+		Name:      "persona",
+		Enabled:   true,
+		MachineID: "m1",
+		Launcher:  "fast-launcher",
+		Meeting: store.MeetingConfig{
+			AcceptInvites: true,
+			QAEnabled:     true,
+			WakeKeywords:  []string{"persona"},
+			Launcher:      "fast-launcher",
+			Model:         "fast-model",
+			Effort:        "none",
+			AckReaction:   "OK",
+		},
+	}
+	client := feishu.NewClient("cli_fb", "sec_fb", "feishu").WithBaseURL(feishuSrv.URL)
+
+	rec, err := mgr.JoinByInvite(context.Background(), bot, client, feishu.MeetingInvitedEvent{
+		CallID:    "call_fb",
+		MeetingNo: "123456789",
+		Topic:     "Fallback Test",
+	})
+	if err != nil {
+		t.Fatalf("JoinByInvite failed: %v", err)
+	}
+
+	mgr.OnMeetingActivity("fb-bot", "ou_bot", "persona", feishu.MeetingActivityEvent{
+		EventID:     "ev_fb_1",
+		MeetingID:   rec.MeetingID,
+		SpeakerName: "Alice",
+		IsChat:      true,
+		Text:        "persona hello",
+		Source:      "push",
+	})
+	mgr.waitActiveQA(rec.MeetingID)
+
+	mu.Lock()
+	gotReplies := append([]string(nil), postedReplies...)
+	gotReactions := append([]string(nil), postedReactions...)
+	mu.Unlock()
+	if len(gotReactions) != 1 || gotReactions[0] != "OK" {
+		t.Fatalf("expected ack reaction OK posted, got %v", gotReactions)
+	}
+	if len(gotReplies) != 1 || gotReplies[0] != "Fallback worked." {
+		t.Fatalf("expected effort fallback reply posted, got %v", gotReplies)
+	}
+
+	_ = mgr.Leave(context.Background(), "fb-bot", rec.MeetingID)
+	waitUntil(t, 2*time.Second, func() bool {
+		mgr.mu.Lock()
+		defer mgr.mu.Unlock()
+		return mgr.activeByBot["fb-bot"] == nil
+	})
+
+	mu.Lock()
+	bodies := append([]map[string]any(nil), startBodies...)
+	mu.Unlock()
+	// Expect 2 Q&A calls (rejected effort=none + fallback) + 2 summary calls (rejected effort=none + fallback), all with meeting model.
+	if len(bodies) != 4 {
+		t.Fatalf("expected 4 conversation start calls (QA + summary with fallback), got %d: %+v", len(bodies), bodies)
+	}
+	for i, b := range bodies {
+		if b["model"] != "fast-model" {
+			t.Fatalf("start call %d lost meeting model: %+v", i, b)
+		}
+	}
+}
+
 func (m *Manager) waitActiveQA(meetingID string) {
 	m.mu.Lock()
 	sess := m.activeByMeeting[meetingID]

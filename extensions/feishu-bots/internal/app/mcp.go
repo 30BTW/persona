@@ -262,6 +262,7 @@ func (s *Service) toolUpsertBot(args json.RawMessage) (wire.MCPToolCallResult, e
 		MeetingLauncher        *string  `json:"meeting_launcher"`
 		MeetingModel           *string  `json:"meeting_model"`
 		MeetingEffort          *string  `json:"meeting_effort"`
+		MeetingAckReaction     *string  `json:"meeting_ack_reaction"`
 	}
 	if err := json.Unmarshal(args, &in); err != nil {
 		return wire.MCPToolCallResult{}, &ext.Error{Code: "invalid", Message: err.Error()}
@@ -350,6 +351,9 @@ func (s *Service) toolUpsertBot(args json.RawMessage) (wire.MCPToolCallResult, e
 	}
 	if in.MeetingEffort != nil {
 		cfg.Meeting.Effort = *in.MeetingEffort
+	}
+	if in.MeetingAckReaction != nil {
+		cfg.Meeting.AckReaction = *in.MeetingAckReaction
 	}
 
 	saved, err := s.store.UpsertBot(cfg)
