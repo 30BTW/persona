@@ -9,7 +9,7 @@ import { acpArgs, KiroAcp } from './acp.js'
 import { assistantMcpServers, hasCommandField, isAssistantCwd, isMemoryWrite, isReadOnlyKind, isShellKind, isWriteKind, personadBinary, shellCommand } from './assistant.js'
 import { effortsFor, listModels, listNativeSessions } from './catalog.js'
 import { identities, nativeID, personaID, stateHome } from './identity.js'
-import { addItem, applyUpdate, creditNotice, flush, insertCreditNotices, isUserText, reconcileReplay, restoreFailures, toolInput, toolName, transcript } from './items.js'
+import { addItem, applyUpdate, creditNotice, flush, insertCreditNotices, isUserText, reconcileReplay, restoreFailures, toolInput, toolName, transcript, withFilePath } from './items.js'
 import { failClosed, POLICY_AGENT_PREFIX, policyAgentCurrent, policyAgentExists, policyDigest, readDefaultAgent, removePolicyAgent, sweepPolicyAgents, touchPolicyAgent, writePolicyAgent } from './policy.js'
 import { ensureReadonlyAgent, READONLY_AGENT_PREFIX, readonlyAgentName, readonlyUnsupported, removeReadonlyAgent, sweepReadonlyAgents } from './readonly.js'
 import { usageReport } from './usage.js'
@@ -174,7 +174,7 @@ export function createKiroRuntime({
   const rt = createRuntime({ listSessions, listHistory, items, item, image, cursor, start, send, interrupt, modes, models }, {
     runtime: RUNTIME, name: LABEL, launcher: RUNTIME,
     launchers: launcherList(catalog),
-    modelSwitch: true, assistant: true, supervisionPolicy: true, readonly: true, socketPath, retryMs, log, instance,
+    modelSwitch: true, assistant: true, supervisionPolicy: true, readonly: true, keepAlways: true, socketPath, retryMs, log, instance,
     onHub: (connected) => {
       resetShellGates()
       if (!connected || stopped) return
@@ -901,6 +901,15 @@ export function createKiroRuntime({
     }
   }
 
+  // A card's tool input: the merged request input (or Kiro's own), with a single absolute write path
+  // also given as `file_path` so the hub can scope an "Always allow" to its directory (caps.keep_always).
+  function cardInput(named, call, input) {
+    const raw = Object.keys(input).length ? input : call.rawInput
+    const scoped = withFilePath(raw, named.kind)
+    return scoped !== raw ? toolInput({ ...call, rawInput: scoped })
+      : Object.keys(input).length ? toolInput({ ...call, rawInput: input }) : toolInput(call)
+  }
+
   async function askPermission(s, turn, named, call, input, options) {
     s.pendingPermissions++
     keepWorker(s)
@@ -908,7 +917,7 @@ export function createKiroRuntime({
       const response = await rt.ask({
         id: interactionId(RUNTIME, s.id, 'permission', `${turn.key}:${call.toolCallId}`), kind: 'permission', session_id: s.id,
         tool_name: toolName(named),
-        tool_input: Object.keys(input).length ? toolInput({ ...call, rawInput: input }) : toolInput(call),
+        tool_input: cardInput(named, call, input),
         summary: call.title,
       }, { signal: turn.abort.signal })
       if (turn.abort.signal.aborted || response?.dismiss) return cancelled

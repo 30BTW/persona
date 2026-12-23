@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path'
 import { appToolName, clipInput, snippet } from '../../runtime-sdk/index.js'
 import { stripAssistantContext } from './assistant.js'
 
@@ -207,6 +208,23 @@ function toolText(update) {
 function hasRawInput(update) {
   return Boolean(update?.rawInput && typeof update.rawInput === 'object' && !Array.isArray(update.rawInput) &&
     Object.keys(update.rawInput).length)
+}
+
+// Keys that can name a file other than `path`; a write carrying any of them is not scoped to one file.
+const OTHER_PATH_KEYS = ['file_path', 'notebook_path', 'files', 'paths', 'patch', 'patchText', 'patch_text', 'diff',
+  'locations', 'edits', 'operations', 'target_file', 'filePath', 'new_path', 'destination', 'source']
+
+// Kiro's file write names its file `path`; the node scopes an "Always allow" for a file tool by
+// `file_path` (docs/integrations/runtimes.md, keep_always). A card for a write to exactly one absolute
+// file also carries that path as `file_path`; anything else is left without one, so no file rule can
+// be remembered for it.
+export function withFilePath(input, kind) {
+  if (!['edit', 'write', 'patch'].includes(kind)) return input
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return input
+  const path = input.path
+  if (typeof path !== 'string' || !path.trim() || path !== path.trim() || !isAbsolute(path) || /[*?\0\n]/.test(path)) return input
+  if (OTHER_PATH_KEYS.some((key) => input[key] !== undefined)) return input
+  return { ...input, file_path: path }
 }
 
 export function toolInput(update) {

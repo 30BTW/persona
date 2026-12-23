@@ -37,6 +37,13 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
 
 ## Session behavior
 
+- **"Always allow" is remembered by the hub (`caps.keep_always`).** The companion never grants Kiro's own
+  **Allow always**, so Kiro stores no rule and a revoked hub rule applies at once. Kiro names a written file
+  `path`; a card for a write to exactly one absolute file also carries it as `file_path`, the field the node
+  scopes a file rule by (`tool:Edit(//dir/**)`). A relative path, a patch, or a second path field leaves the
+  card without one. The node computes those scoped keys only for runtimes that also declare
+  `caps.assistant_environment`, which Kiro does not yet, and otherwise only for cards that carry an
+  `always_label`, which Kiro's cards never do; until then the declaration changes no card.
 - **Read-only starts (`caps.readonly`).** A `session.start` of an Agent with `permission_mode: "plan"` (a read-only
   task, or a plan start) runs on its own agent `~/.kiro/agents/persona-ro-<Persona session id>.json` from the first
   worker on. That agent offers only `read`, `grep`, `glob`, `web_fetch`, `web_search`, `introspect` and `thinking`,
