@@ -15,9 +15,14 @@ func mgr(id string, online bool, s *assistantwire.SwitchStatus) ManagerInput {
 	return NewManagerInput(id, "name-"+id, online, s)
 }
 
-// hubIn is the hub's own update in state, with no versions or degradations.
+// hubIn is the hub's own update in state, with optional conversation-turn refs
+// and no versions or degradations.
 func hubIn(state string, busy ...assistantwire.SwitchRef) HubInput {
-	return NewHubInput(state, assistantwire.SwitchVersion{}, assistantwire.SwitchVersion{}, busy, nil)
+	var blockers []assistantwire.SwitchBlock
+	if len(busy) > 0 {
+		blockers = []assistantwire.SwitchBlock{{Code: "conversation_turn", Count: len(busy), Refs: busy}}
+	}
+	return NewHubInput(state, assistantwire.SwitchVersion{}, assistantwire.SwitchVersion{}, blockers, nil)
 }
 
 func find(t *testing.T, l assistantwire.UpdateLayers, id string) assistantwire.UpdateLayer {
@@ -86,6 +91,28 @@ func TestUnknownStatesAreBlockedNotGuessed(t *testing.T) {
 		if it := find(t, l, id); it.State != StateBlocked || it.Blockers[0].Code != "other" {
 			t.Fatalf("%s = %+v, want blocked with an other blocker", id, it)
 		}
+	}
+}
+
+func TestHubBlockersKeepCodesAndNodeRowsHaveNoConversationRef(t *testing.T) {
+	blockers := []assistantwire.SwitchBlock{
+		{Code: "conversation_turn", Count: 1, Refs: []assistantwire.SwitchRef{{Kind: "conversation", ID: "c1"}}},
+		{Code: "conversation_needs_you", Count: 1, Refs: []assistantwire.SwitchRef{{Kind: "conversation", ID: "c2"}}},
+		// The stable node refusal is not a §11 code; the closed set renders it as other.
+		{Code: "device_offline", Count: 1},
+	}
+	in := NewHubInput("waiting_idle", assistantwire.SwitchVersion{}, assistantwire.SwitchVersion{}, blockers, nil)
+	it := find(t, Build(t0, "ep", 1, assistantwire.SwitchVersion{}, in, nil, nil), HubID)
+	if len(it.Blockers) != 3 {
+		t.Fatalf("hub blockers = %+v", it.Blockers)
+	}
+	for i, want := range []string{"conversation_turn", "conversation_needs_you", "other"} {
+		if b := it.Blockers[i]; b.Code != want || b.Count != 1 {
+			t.Fatalf("block %d = %+v, want %s", i, b, want)
+		}
+	}
+	if refs := it.Blockers[2].Refs; len(refs) != 0 {
+		t.Fatalf("node-level refusal fabricated refs: %+v", refs)
 	}
 }
 

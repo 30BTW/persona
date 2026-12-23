@@ -882,11 +882,8 @@ func (u *updater) layersLocked(now time.Time, managers []updatelayers.ManagerInp
 	if r := u.release; r != nil && r.Manifest != nil {
 		to = assistantwire.SwitchVersion{Version: r.Manifest.Version, Build: r.Manifest.Build}
 	}
-	var busy []assistantwire.SwitchRef
-	for _, b := range u.busy {
-		busy = append(busy, assistantwire.SwitchRef{Kind: assistantwire.SwitchRefConversation, ID: assistantwire.SwitchRefID(b.SessionID), Title: b.Title})
-	}
-	hub := updatelayers.NewHubInput(u.state, assistantwire.SwitchVersion{Version: u.h.version, Build: u.h.build.Number}, to, busy, nil)
+	hub := updatelayers.NewHubInput(u.state, assistantwire.SwitchVersion{Version: u.h.version, Build: u.h.build.Number}, to,
+		updateprogram.SwitchBlocks(u.busy), nil)
 	l := updatelayers.Build(now, "", 0, to, hub, managers, nodes)
 	u.layerSince.Stamp(l.Items, now)
 	first := u.layerEpoch == ""
