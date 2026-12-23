@@ -116,3 +116,31 @@ func TestRouterSessionStateModeSandboxAndDecode(t *testing.T) {
 		t.Fatalf("DecodeAssistantModel: launcher=%q exec=%+v err=%v", launcher, exec, err)
 	}
 }
+
+func TestUnknownSessionProfileFailsClosedOnNodeRecovery(t *testing.T) {
+	// Stored unknown non-empty profile must fail closed, never fall back to ordinary.
+	if router, err := ResolveRouterSessionState(assistantwire.SessionProfileDefault, "future-restricted", true); err == nil || router {
+		t.Fatalf("ResolveRouterSessionState(stored=future-restricted) = (%v, %v), want error", router, err)
+	}
+	// Requested unknown non-empty profile must fail closed.
+	if router, err := ResolveRouterSessionState(assistantwire.SessionProfile("future-restricted"), "", false); err == nil || router {
+		t.Fatalf("ResolveRouterSessionState(requested=future-restricted) = (%v, %v), want error", router, err)
+	}
+	// WithSessionProfile must preserve an unknown profile so ResolveRouterSessionState sees and rejects it.
+	exec := (Execution{}).WithSessionProfile(assistantwire.SessionProfile("future-restricted"))
+	if exec.SessionProfile != assistantwire.SessionProfile("future-restricted") {
+		t.Fatalf("WithSessionProfile dropped unknown profile: got %q", exec.SessionProfile)
+	}
+	if _, err := ResolveRouterSessionState(exec.SessionProfile, "", false); err == nil {
+		t.Fatal("expected preserved unknown profile to fail closed in ResolveRouterSessionState")
+	}
+	// DecodeAssistantModel must reject an unknown non-empty session_profile from a newer manager.
+	raw := json.RawMessage(`{"launcher":"claude","model":"m1","session_profile":"future-restricted"}`)
+	if _, _, err := DecodeAssistantModel(raw, nil); err == nil {
+		t.Fatal("DecodeAssistantModel accepted unknown session_profile future-restricted")
+	}
+	// Empty/default profile keeps ordinary behavior.
+	if router, err := ResolveRouterSessionState(assistantwire.SessionProfileDefault, "", true); err != nil || router {
+		t.Fatalf("ordinary session = (%v, %v), want (false, nil)", router, err)
+	}
+}

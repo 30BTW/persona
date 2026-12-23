@@ -156,11 +156,10 @@ func (m Execution) WithSystemPrompt(prompt *string) Execution {
 	return m
 }
 
-// WithSessionProfile applies a valid manager-attested session profile (default or router).
+// WithSessionProfile attaches a manager-attested session profile to the execution, preserving
+// unrecognized non-empty profiles so downstream resolution fails closed rather than dropping them.
 func (m Execution) WithSessionProfile(profile assistantwire.SessionProfile) Execution {
-	if profile.Valid() {
-		m.SessionProfile = profile
-	}
+	m.SessionProfile = profile
 	return m
 }
 
@@ -198,10 +197,18 @@ func ResolveRuntimeSystemPrompt(supportsPolicy, noOwnerData bool, requested, sto
 	return prompt, false
 }
 
-// ResolveRouterSessionState resolves whether a conversation runs under the router profile and
-// prevents changing an existing non-router session into a router session in place.
+// ResolveRouterSessionState resolves whether a conversation runs under the router profile,
+// prevents changing an existing non-router session into a router session in place, and fails
+// closed on any unrecognized non-empty stored or requested session profile.
 func ResolveRouterSessionState(requested assistantwire.SessionProfile, stored string, existingSession bool) (bool, error) {
-	if stored == string(assistantwire.SessionProfileRouter) {
+	storedProfile := assistantwire.SessionProfile(stored)
+	if !storedProfile.Valid() {
+		return false, fmt.Errorf("unknown stored session_profile %q", stored)
+	}
+	if !requested.Valid() {
+		return false, fmt.Errorf("unknown session_profile %q", requested)
+	}
+	if storedProfile.IsRouter() {
 		return true, nil
 	}
 	if requested.IsRouter() {
@@ -258,6 +265,9 @@ func DecodeAssistantModel(raw json.RawMessage, resolveRuntime func(launcher, run
 	}
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return "", Execution{}, err
+	}
+	if !res.SessionProfile.Valid() {
+		return "", Execution{}, fmt.Errorf("unknown session_profile %q", res.SessionProfile)
 	}
 	rt := res.Runtime
 	if resolveRuntime != nil {

@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -309,7 +310,7 @@ func TestRouterSessionCreationPromptInjectionPermissionAndDowngradeRefusal(t *te
 	if gotPrompt != wantPrompt {
 		t.Fatalf("system_prompt = %q, want %q", gotPrompt, wantPrompt)
 	}
-	if !strings.Contains(gotPrompt, sessionprofile.SafetyBoundaryHeader) {
+	if !strings.Contains(gotPrompt, prompts.RenderRouterSafetyBoundaryHeader()) {
 		t.Fatalf("system_prompt lacks core safety boundary header: %q", gotPrompt)
 	}
 
@@ -1535,5 +1536,104 @@ func TestOrdinarySessionHotPathNotBlockedBySlowPendingRouter(t *testing.T) {
 	}
 	if got := statusCalls.Load(); got != 0 {
 		t.Fatalf("confirmed ordinary session hot path invoked start.status %d times, want 0", got)
+	}
+}
+
+func TestUnknownStoredSessionProfileFailsClosedEndToEnd(t *testing.T) {
+	svc, _, st := newRouterHarness(t, true, "sess-future", "ord-1", "sess-attested-unknown")
+	if err := st.PutSetting(t.Context(), "assistant", assistant.Settings{
+		MachineID:   "server",
+		ToolSurface: assistantwire.ToolSurfaceCompact,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutSetting(t.Context(), sessionprofile.SettingsKey, json.RawMessage(`{
+		"version": 1,
+		"bindings": {
+			"sess-future": {"machine_id": "server", "profile": "future-restricted", "system_prompt": "Strict isolation."}
+		}
+	}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Follow-up SendParams must fail closed (never send without attestation as ordinary).
+	if _, err := svc.SendParams(t.Context(), assistant.SendParams{
+		MachineID: "server",
+		SessionID: "sess-future",
+		Params:    map[string]any{"text": "follow-up turn"},
+	}); err == nil {
+		t.Fatal("SendParams allowed unknown stored profile sess-future instead of failing closed")
+	}
+
+	// 2. assistant.model recovery must fail closed.
+	modelRaw, _ := json.Marshal(map[string]any{"session_id": "sess-future"})
+	if _, handled, err := svc.NodeAnswer(t.Context(), "server", "assistant.model", modelRaw); !handled || err == nil {
+		t.Fatalf("assistant.model allowed unknown stored profile: handled=%v err=%v", handled, err)
+	}
+
+	// 3. Tool discovery (mcp.tools) must fail closed to 0 tools even without a tool_visibility policy.
+	futureDisc := discoverTools(t, svc, "server", "sess-future")
+	if len(futureDisc.Tools) != 0 {
+		t.Fatalf("unknown stored profile exposed %d tools on mcp.tools; want 0", len(futureDisc.Tools))
+	}
+	if futureDisc.ToolVisibility == nil || futureDisc.ToolVisibility.Mode != assistantwire.ToolVisibilityFailClosed {
+		t.Fatalf("unknown stored profile visibility = %+v, want fail_closed", futureDisc.ToolVisibility)
+	}
+
+	// 4. Direct mcp.call and folded persona_tools_search / persona_tool_call must fail closed.
+	ordDisc := discoverTools(t, svc, "server", "ord-1")
+	if len(ordDisc.Tools) == 0 {
+		t.Fatal("ordinary sibling session discovered 0 tools")
+	}
+	sampleTool := ordDisc.Tools[0].Name
+	if res := callMCPTool(t, svc, "server", "sess-future", sampleTool); !res.IsError {
+		t.Fatalf("unknown stored profile allowed direct mcp.call(%s): %+v", sampleTool, res)
+	}
+	searchRaw, _ := json.Marshal(map[string]any{
+		"session_id": "sess-future",
+		"assistant":  true,
+		"name":       "persona_tools_search",
+		"arguments":  json.RawMessage(`{"query":"todo"}`),
+	})
+	if out, handled, err := svc.NodeRequest(t.Context(), "server", "mcp.call", searchRaw); err != nil || !handled {
+		t.Fatalf("folded search call failed unexpectedly: handled=%v err=%v", handled, err)
+	} else if res, ok := out.(proto.ToolResult); !ok || !res.IsError {
+		t.Fatalf("unknown stored profile allowed persona_tools_search: %+v", out)
+	}
+
+	// 5. Role promotion (main conversation) must be refused fail-closed.
+	promoteRec := doJSON(t, svc, http.MethodPut, "/api/v1/assistant",
+		`{"main":"sess-future","machine_id":"server"}`, nil)
+	if promoteRec.Code == http.StatusOK {
+		t.Fatalf("PUT /api/v1/assistant promoted unknown stored profile to main: %s", promoteRec.Body.String())
+	}
+
+	// 6. Node-attested unknown profile on an unstored session must also fail closed on mcp.tools and mcp.call.
+	attToolsRaw, _ := json.Marshal(assistantwire.MCPToolsQuery{
+		SessionID:      wireids.SessionID("sess-attested-unknown"),
+		Assistant:      true,
+		WithVisibility: true,
+		SessionProfile: assistantwire.SessionProfile("future-restricted"),
+	})
+	attOut, handled, err := svc.NodeRequest(t.Context(), "server", assistantwire.NodeMCPTools, attToolsRaw)
+	if err != nil || !handled {
+		t.Fatalf("attested unknown mcp.tools failed: handled=%v err=%v", handled, err)
+	}
+	attEnc, _ := json.Marshal(attOut)
+	var attReply assistantwire.MCPToolsReply
+	if err := json.Unmarshal(attEnc, &attReply); err != nil {
+		t.Fatal(err)
+	}
+	if len(attReply.Tools) != 0 || attReply.ToolVisibility == nil || attReply.ToolVisibility.Mode != assistantwire.ToolVisibilityFailClosed {
+		t.Fatalf("node-attested unknown profile did not fail closed: tools=%d vis=%+v", len(attReply.Tools), attReply.ToolVisibility)
+	}
+
+	// 7. Sibling ordinary session continues to send and discover tools normally.
+	if _, err := svc.SendParams(t.Context(), assistant.SendParams{
+		MachineID: "server",
+		SessionID: "ord-1",
+		Params:    map[string]any{"text": "ordinary turn"},
+	}); err != nil {
+		t.Fatalf("ordinary sibling SendParams failed: %v", err)
 	}
 }

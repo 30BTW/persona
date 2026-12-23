@@ -110,10 +110,11 @@ func RecordRouterStartMeta(router bool, profile, startOpID, preassigned *string,
 	}
 }
 
-// PreserveRouterState latches router profile, custom prompt, preassigned session correlation,
-// and start_op_id across state writes and merges so subsequent updates never clear isolation metadata.
+// PreserveRouterState latches any non-empty session profile (including unknown future profiles),
+// custom prompt, preassigned session correlation, and start_op_id across state writes and merges
+// so subsequent updates never clear isolation metadata.
 func PreserveRouterState(profile, systemPrompt, preassigned, startOpID *string, oldProfile, oldPrompt, oldPreassigned, oldStartOpID string) {
-	if oldProfile == string(assistantwire.SessionProfileRouter) {
+	if oldProfile != "" {
 		*profile = oldProfile
 	}
 	if *systemPrompt == "" && oldPrompt != "" {
@@ -127,42 +128,55 @@ func PreserveRouterState(profile, systemPrompt, preassigned, startOpID *string, 
 	}
 }
 
-// RouterMCPAttestation carries node-local router identity and start correlation metadata
+// RouterMCPAttestation carries node-local session profile identity and start correlation metadata
 // applied onto outbound mcp.tools and mcp.call requests.
 type RouterMCPAttestation struct {
-	router      bool
+	profile     assistantwire.SessionProfile
 	startOpID   proto.StartOpID
 	preassigned wireids.SessionID
 }
 
-// NewRouterMCPAttestation builds a RouterMCPAttestation from node-owned session state.
+// NewRouterMCPAttestation builds a RouterMCPAttestation from node-owned router state.
 func NewRouterMCPAttestation(router bool, startOpID, preassigned string) RouterMCPAttestation {
 	if !router {
 		return RouterMCPAttestation{}
 	}
+	return NewSessionProfileAttestation(string(assistantwire.SessionProfileRouter), true, startOpID, preassigned)
+}
+
+// NewSessionProfileAttestation builds a RouterMCPAttestation from node-owned session state,
+// preserving any unrecognized non-empty stored profile so the manager fails closed.
+func NewSessionProfileAttestation(storedProfile string, router bool, startOpID, preassigned string) RouterMCPAttestation {
+	profile := assistantwire.SessionProfile(storedProfile)
+	if profile == assistantwire.SessionProfileDefault && router {
+		profile = assistantwire.SessionProfileRouter
+	}
+	if profile == assistantwire.SessionProfileDefault {
+		return RouterMCPAttestation{}
+	}
 	return RouterMCPAttestation{
-		router:      true,
+		profile:     profile,
 		startOpID:   proto.StartOpID(strings.TrimSpace(startOpID)),
 		preassigned: wireids.SessionID(strings.TrimSpace(preassigned)),
 	}
 }
 
-// ApplyQuery overwrites router attestation fields on q from node-owned state.
+// ApplyQuery overwrites session profile attestation fields on q from node-owned state.
 func (a RouterMCPAttestation) ApplyQuery(q *assistantwire.MCPToolsQuery) {
 	if q == nil {
 		return
 	}
-	if !a.router {
+	if a.profile == assistantwire.SessionProfileDefault {
 		q.SessionProfile, q.RouterStartOpID, q.RouterPreassignedSession = "", "", ""
 		return
 	}
-	q.SessionProfile = assistantwire.SessionProfileRouter
+	q.SessionProfile = a.profile
 	q.RouterStartOpID = a.startOpID
 	q.RouterPreassignedSession = a.preassigned
 }
 
-// ApplyCallParams overwrites router attestation fields on an outbound mcp.call RPC map from
-// authoritative node-local state so callers cannot forge or strip router isolation.
+// ApplyCallParams overwrites session profile attestation fields on an outbound mcp.call RPC map
+// from authoritative node-local state so callers cannot forge or strip profile isolation.
 func (a RouterMCPAttestation) ApplyCallParams(params map[string]any, active bool) {
 	if params == nil {
 		return
@@ -170,10 +184,10 @@ func (a RouterMCPAttestation) ApplyCallParams(params map[string]any, active bool
 	delete(params, assistantwire.SessionProfileParam)
 	delete(params, assistantwire.RouterStartOpIDParam)
 	delete(params, assistantwire.RouterPreassignedSessionParam)
-	if !active || !a.router {
+	if !active || a.profile == assistantwire.SessionProfileDefault {
 		return
 	}
-	params[assistantwire.SessionProfileParam] = string(assistantwire.SessionProfileRouter)
+	params[assistantwire.SessionProfileParam] = string(a.profile)
 	if a.startOpID != "" {
 		params[assistantwire.RouterStartOpIDParam] = a.startOpID
 	}

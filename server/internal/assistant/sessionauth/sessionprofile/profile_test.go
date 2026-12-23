@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth/sessionprofile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -99,9 +100,11 @@ func TestValidateStartRules(t *testing.T) {
 	if !spec.IsRouter() || spec.RawPrompt() != "Route urgent owner triage only." {
 		t.Fatalf("unexpected spec: %+v", spec)
 	}
-	if !strings.HasPrefix(spec.FormattedPrompt(), sessionprofile.SafetyBoundaryHeader+"\n\n") ||
+	wantHeader := prompts.RenderRouterSafetyBoundaryHeader()
+	wantFramed := prompts.RenderRouterSystemPrompt(prompts.RouterSystemPrompt{Instructions: "Route urgent owner triage only."})
+	if spec.FormattedPrompt() != wantFramed || !strings.HasPrefix(spec.FormattedPrompt(), wantHeader+"\n\n") ||
 		!strings.HasSuffix(spec.FormattedPrompt(), "Route urgent owner triage only.") {
-		t.Fatalf("formatted prompt missing safety boundary framing: %q", spec.FormattedPrompt())
+		t.Fatalf("formatted prompt missing centralized safety boundary framing: %q", spec.FormattedPrompt())
 	}
 
 	// Invalid combinations must fail closed.
@@ -968,5 +971,137 @@ func TestOrdinarySessionHotPathSkipsSlowPendingStartStatus(t *testing.T) {
 	gotLate, okLate, errLate := restarted.Lookup(ctx, st, "box", "rt-late-final", same, startedQuery)
 	if errLate != nil || !okLate || !gotLate.Profile().IsRouter() || gotLate.SystemPrompt() != "Route only." {
 		t.Fatalf("unattested late router reconciliation = (%+v, %v, %v)", gotLate, okLate, errLate)
+	}
+}
+
+func TestUnknownStoredSessionProfileFailsClosed(t *testing.T) {
+	ctx := t.Context()
+	same := func(a, b string) bool { return a == b }
+	now := time.Date(2026, 12, 23, 23, 40, 0, 0, time.UTC)
+
+	seedEnvelope := func(rawJSON string) (*memProfileStore, *sessionprofile.Book) {
+		st := &memProfileStore{
+			data: map[string]json.RawMessage{
+				sessionprofile.SettingsKey: json.RawMessage(rawJSON),
+			},
+		}
+		var book sessionprofile.Book
+		book.SetClock(func() time.Time { return now })
+		return st, &book
+	}
+
+	// 1. Envelope v1 store with an unknown non-empty stored profile ("future-restricted"),
+	// an explicit empty/default binding, and a known router binding.
+	st, book := seedEnvelope(`{
+		"version": 1,
+		"bindings": {
+			"sess-future": {"machine_id": "box", "profile": "future-restricted", "system_prompt": "Strict mode"},
+			"sess-default": {"machine_id": "box", "profile": ""},
+			"sess-router": {"machine_id": "box", "profile": "router", "system_prompt": "Route only."}
+		},
+		"pending": {
+			"op-future-pre": {"machine_id": "box", "preassigned_session": "sess-future-pre", "profile": "future-restricted", "created_at": "2026-12-23T23:39:00Z"},
+			"op-future-reconcile": {"machine_id": "box", "preassigned_session": "sess-future-other", "profile": "future-restricted", "created_at": "2026-12-23T23:39:00Z"}
+		}
+	}`)
+
+	if _, _, err := book.Lookup(ctx, st, "box", "sess-future", same); err == nil {
+		t.Fatal("Lookup allowed unknown stored profile future-restricted instead of failing closed")
+	}
+	sendParams := map[string]any{
+		assistantwire.SessionProfileParam: "spoofed",
+		assistantwire.SystemPromptParam:   "spoofed",
+	}
+	if err := book.ApplySendParams(ctx, st, "box", "sess-future", sendParams, true, same); err == nil {
+		t.Fatal("ApplySendParams allowed unknown stored profile future-restricted instead of failing closed")
+	}
+	if _, has := sendParams[assistantwire.SessionProfileParam]; has {
+		t.Fatalf("ApplySendParams left spoofed session_profile on error: %v", sendParams)
+	}
+	if _, err := book.IsRouterSession(ctx, st, "sess-future"); err == nil {
+		t.Fatal("IsRouterSession treated unknown stored profile as ordinary instead of failing closed")
+	}
+	if err := book.CheckRoleChange(ctx, st, "sess-future", "the main conversation"); err == nil {
+		t.Fatal("CheckRoleChange allowed promoting unknown stored profile to main")
+	}
+
+	// Pending preassigned session with unknown profile must also fail closed across Lookup/send/role checks.
+	if _, _, err := book.Lookup(ctx, st, "box", "sess-future-pre", same); err == nil {
+		t.Fatal("Lookup allowed unknown pending preassigned profile instead of failing closed")
+	}
+	if _, err := book.IsRouterSession(ctx, st, "sess-future-pre"); err == nil {
+		t.Fatal("IsRouterSession allowed unknown pending preassigned profile instead of failing closed")
+	}
+	if err := book.CheckRoleChange(ctx, st, "sess-future-pre", "a direction leader"); err == nil {
+		t.Fatal("CheckRoleChange allowed promoting unknown pending preassigned profile")
+	}
+
+	// Pending op reconciled via start.status into a different final session ID must fail closed and persist.
+	reconcileFuture := func(_ context.Context, machine, opID string) (proto.StartStatus, bool) {
+		if machine == "box" && opID == "op-future-reconcile" {
+			return proto.StartStatus{State: proto.StartStatusStarted, SessionID: wireids.SessionID("sess-future-final")}, true
+		}
+		return proto.StartStatus{State: proto.StartStatusUnknown}, true
+	}
+	if _, _, err := book.Lookup(ctx, st, "box", "sess-future-final", same, reconcileFuture); err == nil {
+		t.Fatal("Lookup allowed reconciled unknown pending profile instead of failing closed")
+	}
+	// After pending TTL expires, the reconciled unknown binding must remain fail-closed.
+	now = now.Add(time.Hour)
+	if _, _, err := book.Lookup(ctx, st, "box", "sess-future-final", same); err == nil {
+		t.Fatal("reconciled unknown profile lost fail-closed binding after pending TTL expired")
+	}
+
+	// Node attestation with an unknown non-empty profile must fail closed even for an unstored session.
+	attUnknownCtx := sessionprofile.WithNodeAttestation(ctx, assistantwire.SessionProfile("future-restricted"), "", "")
+	if _, _, err := book.Lookup(attUnknownCtx, st, "box", "sess-unseen", same); err == nil {
+		t.Fatal("Lookup ignored unknown node attestation instead of failing closed")
+	}
+
+	// Reserve and Commit must not overwrite an existing unknown stored profile on the same machine.
+	routerSpec, err := sessionprofile.ValidateStart(assistantwire.SessionProfileRouter, "Route only.", false, false, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := book.Reserve(ctx, st, "box", "sess-future", "op-overwrite", routerSpec); err == nil {
+		t.Fatal("Reserve overwrote an existing unknown stored profile")
+	}
+	if err := book.Commit(ctx, st, "box", "sess-future", "", "", routerSpec, same); err == nil {
+		t.Fatal("Commit overwrote an existing unknown stored profile")
+	}
+
+	// Explicit empty/default stored profile, absent ordinary session, and valid router binding keep existing semantics.
+	if defBind, ok, err := book.Lookup(ctx, st, "box", "sess-default", same); err != nil || !ok || defBind.Profile() != assistantwire.SessionProfileDefault {
+		t.Fatalf("explicit empty/default binding = (%+v, %v, %v), want default ordinary", defBind, ok, err)
+	}
+	defParams := map[string]any{"text": "hi"}
+	if err := book.ApplySendParams(ctx, st, "box", "sess-default", defParams, true, same); err != nil {
+		t.Fatalf("ApplySendParams failed on explicit default binding: %v", err)
+	}
+	if _, has := defParams[assistantwire.SessionProfileParam]; has {
+		t.Fatalf("explicit default binding injected session_profile: %v", defParams)
+	}
+	if isRouter, err := book.IsRouterSession(ctx, st, "sess-default"); err != nil || isRouter {
+		t.Fatalf("IsRouterSession(sess-default) = (%v, %v), want (false, nil)", isRouter, err)
+	}
+	if _, ok, err := book.Lookup(ctx, st, "box", "sess-ordinary-absent", same); err != nil || ok {
+		t.Fatalf("absent ordinary session = (%v, %v), want (false, nil)", ok, err)
+	}
+	if rtBind, ok, err := book.Lookup(ctx, st, "box", "sess-router", same); err != nil || !ok || !rtBind.Profile().IsRouter() {
+		t.Fatalf("valid router sibling broken = (%+v, %v, %v)", rtBind, ok, err)
+	}
+
+	// 2. Legacy flat map format with unknown stored profile must also fail closed.
+	flatSt, flatBook := seedEnvelope(`{"sess-flat-future": {"machine_id": "box", "profile": "future-restricted"}}`)
+	if _, _, err := flatBook.Lookup(ctx, flatSt, "box", "sess-flat-future", same); !errors.Is(err, sessionprofile.ErrUnknownSessionProfile) {
+		t.Fatalf("legacy flat format err = %v, want ErrUnknownSessionProfile", err)
+	}
+
+	// 3. CommitReconciledStart must fail closed on unknown profile and stay no-op on default.
+	if err := book.CommitReconciledStart(ctx, st, "box", "sess-rec-future", "", "op-rec-future", assistantwire.SessionProfile("future-restricted"), "", false, false, false, ""); !errors.Is(err, sessionprofile.ErrUnknownSessionProfile) {
+		t.Fatalf("CommitReconciledStart(future-restricted) err = %v, want ErrUnknownSessionProfile", err)
+	}
+	if err := book.CommitReconciledStart(ctx, st, "box", "sess-rec-default", "", "op-rec-default", assistantwire.SessionProfileDefault, "", false, false, false, ""); err != nil {
+		t.Fatalf("CommitReconciledStart(default) err = %v, want nil", err)
 	}
 }

@@ -725,19 +725,16 @@ func (n *Node) isVisitorSession(id string) bool {
 }
 
 func (n *Node) isRouterSession(id string) bool {
-	return n.sessionFlag(id, func(st sessionState) bool { return st.SessionProfile == string(assistantwire.SessionProfileRouter) }, func(p *assistantProc) bool { return p.model.IsRouter() })
+	return n.sessionFlag(id, func(st sessionState) bool { return st.SessionProfile != "" }, func(p *assistantProc) bool { return p.model.SessionProfile != assistantwire.SessionProfileDefault })
 }
 
 func (n *Node) routerMCPAttestation(id string) nodekit.RouterMCPAttestation {
-	if !n.isRouterSession(id) {
-		return nodekit.RouterMCPAttestation{}
-	}
 	base, _, _ := strings.Cut(id, subagentSep)
 	var st sessionState
 	if n.state != nil {
 		st, _ = n.state.get(base)
 	}
-	return nodekit.NewRouterMCPAttestation(true, st.StartOpID, st.RouterPreassignedID)
+	return nodekit.NewSessionProfileAttestation(st.SessionProfile, n.isRouterSession(id), st.StartOpID, st.RouterPreassignedID)
 }
 
 // guestOf is conversation id's guest tools (nil: not a guest).
