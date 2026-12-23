@@ -30,9 +30,11 @@ const PRIMARY_SCENES: readonly { id: WorkbenchScene; icon: IconName }[] = [
   { id: "overview", icon: "home" },
   { id: "tasks", icon: "checklist" },
   { id: "agents", icon: "agent" },
+  { id: "new_agent", icon: "compose" },
 ];
 
 const SECONDARY_SCENES: readonly { id: WorkbenchScene; icon: IconName }[] = [
+  { id: "workspace_board", icon: "grid" },
   { id: "messages", icon: "chat" },
   { id: "schedules", icon: "clock" },
   { id: "devices", icon: "machine" },
