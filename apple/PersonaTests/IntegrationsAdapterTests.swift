@@ -1,6 +1,7 @@
 import Foundation
 import PersonaIntegrations
 import PersonaWire
+import SwiftUI
 import Testing
 @testable import Persona
 
@@ -816,4 +817,215 @@ struct IntegrationsAdapterTests {
         #expect(merged.target == .new)
         #expect(merged.features == ["mentions": true])
     }
+
+    @Test func mailConnectorAndServiceMapToNativeMailPage() {
+        let capConnectorMail = CapabilityRef(manager: CapabilityManagerID("assistant"), kind: .connector, id: CapabilityResourceID("mail"))
+        let capServiceMail = CapabilityRef(manager: CapabilityManagerID("assistant"), kind: .service, id: CapabilityResourceID("mail"))
+        let capConnectorOther = CapabilityRef(manager: CapabilityManagerID("assistant"), kind: .connector, id: CapabilityResourceID("telegram"))
+        #expect(IntegrationsPresentation.owningPage(for: capConnectorMail, sectionKind: .connection, manager: nil) == .mail(manager: nil))
+        #expect(IntegrationsPresentation.owningPage(for: capConnectorMail, sectionKind: .connection, manager: "m-other") == .mail(manager: "m-other"))
+        #expect(IntegrationsPresentation.owningPage(for: capServiceMail, sectionKind: .connection, manager: nil) == .mail(manager: nil))
+        #expect(IntegrationsPresentation.owningPage(for: capServiceMail, sectionKind: .connection, manager: "m-other") == .mail(manager: "m-other"))
+        #expect(IntegrationsPresentation.owningPage(for: capConnectorOther, sectionKind: .connection, manager: nil) == .connector("telegram", manager: nil))
+
+        let projConnectorMail = IntegrationRef(manager: IntegrationManagerID("assistant"), kind: .connector, id: IntegrationResourceID("mail"))
+        let projServiceMail = IntegrationRef(manager: IntegrationManagerID("assistant"), kind: .service, id: IntegrationResourceID("mail"))
+        #expect(IntegrationsPresentation.owningPage(for: projConnectorMail, sectionKind: .connection, manager: nil) == .mail(manager: nil))
+        #expect(IntegrationsPresentation.owningPage(for: projConnectorMail, sectionKind: .connection, manager: "m-other") == .mail(manager: "m-other"))
+        #expect(IntegrationsPresentation.owningPage(for: projServiceMail, sectionKind: .connection, manager: nil) == .mail(manager: nil))
+        #expect(IntegrationsPresentation.owningPage(for: projServiceMail, sectionKind: .connection, manager: "m-other") == .mail(manager: "m-other"))
+
+        let legacyMail = LegacyIntegrationRow(id: IntegrationResourceID("mail"), fields: ["name": .string("Mail")])
+        let legacyFeishu = LegacyIntegrationRow(id: IntegrationResourceID("feishu"), fields: ["name": .string("Lark")])
+        let legacyOther = LegacyIntegrationRow(id: IntegrationResourceID("github"), fields: ["name": .string("GitHub")])
+        #expect(IntegrationsPresentation.legacyRowDestination(.connectors, row: legacyMail, manager: nil) == .mail(manager: nil))
+        #expect(IntegrationsPresentation.legacyRowDestination(.connectors, row: legacyMail, manager: "m-2") == .mail(manager: "m-2"))
+        #expect(IntegrationsPresentation.legacyRowDestination(.connectors, row: legacyFeishu, manager: "m-2") == .feishu(manager: "m-2"))
+        #expect(IntegrationsPresentation.legacyRowDestination(.connectors, row: legacyOther, manager: nil) == .connector("github", manager: nil))
+    }
+
+    @Test func mailAccountsResolvedAPIPreservesExplicitManagerScope() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/managers", json: #"{"default":"assistant","managers":[{"id":"assistant","name":"Assistant","online":true,"default":true,"builtin":true},{"id":"m-current","name":"Current","online":true},{"id":"m-other","name":"Other","online":true}]}"#)
+        hub.on("GET", "/api/v1/mail/accounts", json: #"{"accounts":[]}"#)
+        hub.on("DELETE", "/api/v1/mail/accounts/acc-1", json: #"{}"#)
+        hub.on("GET", "/api/v1/mail/oauth/google/config", json: #"{"configured":false}"#)
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: "mail-scope-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = AppModel(stateFolder: folder)
+        model.linkHooksForTests = (transport: try #require(hub.client.transport), socket: { SyncSocket() })
+        model.connectOnly(ServerConfig(url: hub.url, token: "sample"))
+        let group = try #require(model.hub?.group)
+        model.managerRosters[group] = ManagerRoster(managers: [
+            HubManager(id: "assistant", name: "Assistant", online: true, isDefault: true, builtin: true),
+            HubManager(id: "m-current", name: "Current", online: true),
+            HubManager(id: "m-other", name: "Other", online: true),
+        ], defaultID: "assistant")
+        model.selectAssistantManager("m-current")
+        #expect(model.assistantManagerID == "m-current")
+
+        let currentAPI = try #require(MailAccountsView.resolvedAPI(model: model, manager: nil))
+        _ = try await currentAPI.mailAccounts()
+
+        let otherAPI = try #require(MailAccountsView.resolvedAPI(model: model, manager: "m-other"))
+        _ = try await otherAPI.mailAccounts()
+        try await otherAPI.deleteMailAccount("acc-1")
+        _ = try await otherAPI.googleConfig()
+
+        let listRequests = hub.sent("GET", "/api/v1/mail/accounts")
+        #expect(listRequests.count == 2)
+        #expect(listRequests[0].headers[APIClient.managerHeader] == "m-current")
+        #expect(listRequests[1].headers[APIClient.managerHeader] == "m-other")
+
+        let deleteRequests = hub.sent("DELETE", "/api/v1/mail/accounts/acc-1")
+        #expect(deleteRequests.count == 1)
+        #expect(deleteRequests[0].headers[APIClient.managerHeader] == "m-other")
+
+        let oauthRequests = hub.sent("GET", "/api/v1/mail/oauth/google/config")
+        #expect(oauthRequests.count == 1)
+        #expect(oauthRequests[0].headers[APIClient.managerHeader] == "m-other")
+    }
+
+    private actor CancelledLoadGate {
+        private var catalogAttempts = 0
+        private var waiters: [Int: CheckedContinuation<Void, Never>] = [:]
+        private var blockedAttempts: [Int: CheckedContinuation<Data, Error>] = [:]
+
+        func waitForAttempt(_ n: Int) async {
+            if catalogAttempts >= n { return }
+            await withCheckedContinuation { waiters[n] = $0 }
+        }
+
+        func releaseAttempt(_ n: Int, with result: Result<Data, Error>) {
+            guard let continuation = blockedAttempts.removeValue(forKey: n) else { return }
+            continuation.resume(with: result)
+        }
+
+        func totalCatalogAttempts() -> Int { catalogAttempts }
+
+        func respond(to req: LocalRequest) async throws -> Data {
+            switch (req.method, req.path) {
+            case ("GET", "/persona/api/v1/managers"):
+                return Data(#"{"default":"assistant","managers":[{"id":"assistant","name":"Assistant","online":true,"capabilities_catalog_v1":true}]}"#.utf8)
+            case ("GET", "/persona/api/v1/assistant/capabilities"):
+                catalogAttempts += 1
+                let attempt = catalogAttempts
+                if let waiter = waiters.removeValue(forKey: attempt) {
+                    waiter.resume()
+                }
+                if attempt == 1 || attempt == 2 {
+                    return try await withCheckedThrowingContinuation { continuation in
+                        blockedAttempts[attempt] = continuation
+                    }
+                }
+                return Data(#"{"categories":[],"items":[],"total":0}"#.utf8)
+            default:
+                throw APIError(status: 404, message: "Not found")
+            }
+        }
+    }
+
+    @Test func hostSyncRecoversAfterCancelledInitialCatalogLoadWithoutDuplicateFetch() async throws {
+        let scope = IntegrationsHubScope(
+            group: "",
+            config: ServerConfig(url: Self.hubURL, token: "token-live"),
+            routedBaseURL: Self.hubURL,
+            usesExtensionRoutes: true,
+            isDemo: false
+        )
+        let gate = CancelledLoadGate()
+        let transport: APIClient.Transport = { req in
+            try await gate.respond(to: req)
+        }
+
+        let host = IntegrationsHost()
+        let manager = IntegrationManagerID("assistant")
+
+        // Case 1: Overlapping re-entry while a cancelled initial load is still in flight (`catalog == .loading`).
+        let firstTask = Task {
+            await host.sync(scope: scope, manager: manager, localTransport: transport)
+        }
+        await gate.waitForAttempt(1)
+
+        // While attempt 1 is healthy and uncancelled, another sync deduplicates without issuing a second request.
+        await host.sync(scope: scope, manager: manager, localTransport: transport)
+        #expect(await gate.totalCatalogAttempts() == 1)
+
+        // Cancel attempt 1, then re-enter BEFORE attempt 1 finishes unwinding.
+        firstTask.cancel()
+        let secondTask = Task {
+            await host.sync(scope: scope, manager: manager, localTransport: transport)
+        }
+        await gate.waitForAttempt(2)
+        #expect(await gate.totalCatalogAttempts() == 2)
+
+        // Release the cancelled attempt 1 first: its stale cancellation must not clobber attempt 2 back to `.idle`.
+        await gate.releaseAttempt(1, with: .failure(CancellationError()))
+        _ = await firstTask.value
+
+        // Complete attempt 2 cleanly.
+        await gate.releaseAttempt(2, with: .success(Data(#"{"categories":[],"items":[],"total":0}"#.utf8)))
+        _ = await secondTask.value
+
+        let store = try #require(host.store)
+        if case .loaded(.capabilities) = store.viewState.catalog {
+            // Expected recovered state.
+        } else {
+            Issue.record("Expected recovered capabilities catalog, got \(store.viewState.catalog)")
+        }
+
+        // A subsequent sync while already loaded does not trigger a duplicate fetch.
+        await host.sync(scope: scope, manager: manager, localTransport: transport)
+        #expect(await gate.totalCatalogAttempts() == 2)
+
+        // Case 2: Re-entering after a cancelled initial load has already unwound to `.idle` also recovers.
+        let idleGate = CancelledLoadGate()
+        let idleHost = IntegrationsHost()
+        let idleTransport: APIClient.Transport = { req in
+            try await idleGate.respond(to: req)
+        }
+        let cancelledTask = Task {
+            await idleHost.sync(scope: scope, manager: manager, localTransport: idleTransport)
+        }
+        await idleGate.waitForAttempt(1)
+        cancelledTask.cancel()
+        await idleGate.releaseAttempt(1, with: .failure(CancellationError()))
+        _ = await cancelledTask.value
+
+        let idleStore = try #require(idleHost.store)
+        #expect(idleStore.viewState.manager == manager)
+        #expect(idleStore.viewState.catalog == .idle)
+
+        let recoveryTask = Task {
+            await idleHost.sync(scope: scope, manager: manager, localTransport: idleTransport)
+        }
+        await idleGate.waitForAttempt(2)
+        await idleGate.releaseAttempt(2, with: .success(Data(#"{"categories":[],"items":[],"total":0}"#.utf8)))
+        _ = await recoveryTask.value
+        if case .loaded(.capabilities) = idleStore.viewState.catalog {
+            // Expected recovered state from `.idle`.
+        } else {
+            Issue.record("Expected recovered capabilities catalog from idle, got \(idleStore.viewState.catalog)")
+        }
+        #expect(await idleGate.totalCatalogAttempts() == 2)
+    }
+
+    #if os(iOS) && canImport(PersonaIntegrations)
+    @Test func integrationDetailRouteChainsWithSettingsPageOnSettingsPath() {
+        let model = AppModel()
+        let ref = CapabilityRef(manager: CapabilityManagerID("assistant"), kind: .service, id: CapabilityResourceID("mail"))
+        let detailRoute = IntegrationDetailRoute(target: .capability(ref), fallbackTitle: "Mail")
+
+        model.settingsPath = NavigationPath([SettingsPage.integrations])
+        model.settingsPath.append(detailRoute)
+        model.settingsPath.append(SettingsPage.mail())
+        #expect(model.settingsPath.count == 3)
+
+        model.settingsPath.removeLast()
+        #expect(model.settingsPath.count == 2)
+        model.settingsPath.removeLast()
+        #expect(model.settingsPath == NavigationPath([SettingsPage.integrations]))
+    }
+    #endif
 }

@@ -17,6 +17,9 @@ struct SettingsView: View {
     @State private var confirmUnpair = false
     @State private var showPair = false
     @State private var search = ""
+    #if os(iOS) && canImport(PersonaIntegrations)
+    @State private var integrationsHost = IntegrationsHost()
+    #endif
     #if !os(iOS)
     @State private var searchResults: [SettingsEntry] = []
     @State private var plugins: [HubExtension]?
@@ -88,6 +91,9 @@ struct SettingsView: View {
                 .navigationBarTitleDisplayMode(.large)
                 #endif
         }
+        #if os(iOS) && canImport(PersonaIntegrations)
+        .environment(integrationsHost)
+        #endif
     }
 
     /// Under vertical side bars (iPhone Duo outer display / open landscape, including `PadRoutes` compact cover), use
@@ -327,7 +333,7 @@ struct SettingsView: View {
         }
         else if d.bool(forKey: "openCodexSettings") { p.append(SettingsPage.codex) }
         else if d.bool(forKey: "openClaudeSettings") { p.append(SettingsPage.claude) } // with its Blocked Config Folders
-        else if d.bool(forKey: "openConnectorMail") || d.bool(forKey: "addMail") { p.append(SettingsPage.mail) }
+        else if d.bool(forKey: "openConnectorMail") || d.bool(forKey: "addMail") { p.append(SettingsPage.mail()) }
         else if d.bool(forKey: "openMessagesSettings") { p.append(SettingsPage.messages) }
         else if d.bool(forKey: "openConnectorFeishu") { p.append(SettingsPage.feishu()) }
         else if d.bool(forKey: "openConnectorGitHub") { p.append(SettingsPage.connector("github")) }
@@ -411,9 +417,11 @@ enum SettingsPage: Hashable {
     case repositories
     case launcherQuota(String)
     #endif
-    case persona, themeColor, style, colorScheme, language, assistant, claude, codex, agy, devices, phoneData, mail, feishuBot, messages, notifications, storage, translation, modelConfiguration
+    case persona, themeColor, style, colorScheme, language, assistant, claude, codex, agy, devices, phoneData, feishuBot, messages, notifications, storage, translation, modelConfiguration
     /// Settings › Connectors › This iPhone › iPhone Control: the guided setup (#8199).
     case iphoneSetup
+    /// Settings › Connectors › Mail; `manager`: whose accounts are read and updated (nil: the current assistant's).
+    case mail(manager: String? = nil)
     /// Settings › Connectors › the chat connector; `manager`: whose (Messages' Settings names the default's, whose
     /// account its chats follow; nil: the current assistant's).
     case feishu(manager: String? = nil)
@@ -509,6 +517,11 @@ private struct SettingsDestinations: ViewModifier {
     func body(content: Content) -> some View {
         content
             .navigationDestination(for: SettingsPage.self) { destination($0).splitDetailPage() }
+            #if os(iOS) && canImport(PersonaIntegrations)
+            .navigationDestination(for: IntegrationDetailRoute.self) { route in
+                IntegrationDetailDestinationView(route: route).splitDetailPage()
+            }
+            #endif
             .navigationDestination(for: AssistantProfileRoute.self) { $0.destination.splitDetailPage() }
             .navigationDestination(for: MachineListRoute.self) { r in MachinesView(settingsScope: true, initialSection: r.section).splitDetailPage() }
             .navigationDestination(for: ModelLaunchersRoute.self) { r in ModelLaunchersView(route: r).splitDetailPage() }
@@ -553,10 +566,16 @@ private struct SettingsDestinations: ViewModifier {
             #else
             EmptyView()
             #endif
-        case .mail: MailSettingsGate { MailAccountsView(inSheet: false) }
+        case .mail(let manager): MailSettingsGate { MailAccountsView(inSheet: false, manager: manager) }
         case .feishu(let manager): FeishuConnectorView(manager: manager)
         case .connector(let id, let manager):
-            if id == "imessage" { MessagesConnectorView(manager: manager ?? model.assistantManagerID) } else { HubConnectorView(id: id, manager: manager) }
+            if id == "mail" {
+                MailSettingsGate { MailAccountsView(inSheet: false, manager: manager) }
+            } else if id == "imessage" {
+                MessagesConnectorView(manager: manager ?? model.assistantManagerID)
+            } else {
+                HubConnectorView(id: id, manager: manager)
+            }
         case .feishuBot: LarkBotGate { FeishuBotView() }
         #if os(iOS)
         case .health:

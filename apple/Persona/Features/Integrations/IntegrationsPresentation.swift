@@ -626,13 +626,14 @@ nonisolated enum IntegrationsPresentation {
         case .channel:
             return .channel(ref.id.rawValue, manager: manager)
         case .connector:
-            if ref.id.rawValue == "feishu" || ref.id.rawValue == "lark" {
-                return .feishu(manager: manager)
+            switch ref.id.rawValue {
+            case "mail": return .mail(manager: manager)
+            case "feishu", "lark": return .feishu(manager: manager)
+            default: return .connector(ref.id.rawValue, manager: manager)
             }
-            return .connector(ref.id.rawValue, manager: manager)
         case .service:
             switch ref.id.rawValue {
-            case "mail": return .mail
+            case "mail": return .mail(manager: manager)
             case "feishu-bot": return .feishuBot
             case "lark": return .feishu(manager: manager)
             default: return nil
@@ -1006,13 +1007,14 @@ nonisolated enum IntegrationsPresentation {
         case .channel:
             return .channel(ref.id.rawValue, manager: manager)
         case .connector:
-            if ref.id.rawValue == "feishu" || ref.id.rawValue == "lark" {
-                return .feishu(manager: manager)
+            switch ref.id.rawValue {
+            case "mail": return .mail(manager: manager)
+            case "feishu", "lark": return .feishu(manager: manager)
+            default: return .connector(ref.id.rawValue, manager: manager)
             }
-            return .connector(ref.id.rawValue, manager: manager)
         case .service:
             switch ref.id.rawValue {
-            case "mail": return .mail
+            case "mail": return .mail(manager: manager)
             case "feishu-bot": return .feishuBot
             case "lark": return .feishu(manager: manager)
             default: return nil
@@ -1039,7 +1041,12 @@ nonisolated enum IntegrationsPresentation {
         switch domain {
         case .extensions: .plugin(row.id.rawValue, manager: manager)
         case .channels: .channel(row.id.rawValue, manager: manager)
-        case .connectors: .connector(row.id.rawValue, manager: manager)
+        case .connectors:
+            switch row.id.rawValue {
+            case "mail": .mail(manager: manager)
+            case "feishu", "lark": .feishu(manager: manager)
+            default: .connector(row.id.rawValue, manager: manager)
+            }
         case .subscriptions: .inboxSources
         }
     }
