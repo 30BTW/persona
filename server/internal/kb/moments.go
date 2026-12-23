@@ -80,7 +80,11 @@ func (s *Store) PutMomentPost(p *MomentPost, comments []MomentComment) error {
 			return err
 		}
 	}
-	return writeJSON(filepath.Join(dir, SafeID(p.ID)+".json"), p)
+	if err := writeJSON(filepath.Join(dir, SafeID(p.ID)+".json"), p); err != nil {
+		return err
+	}
+	s.bumpMutationVersion()
+	return nil
 }
 
 // MomentPosts lists every archived post's metadata.
@@ -150,6 +154,7 @@ func (s *Store) PruneMoments(cutoff time.Time) int {
 		}
 	}
 	if n > 0 {
+		s.bumpMutationVersion()
 		s.invalidatePrompt()
 		s.SearchIndexPurge()
 	}

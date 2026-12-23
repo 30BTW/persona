@@ -121,6 +121,7 @@ type Component struct {
 	// kbPressure decides when background scans and heavy lanes yield to the foreground (kb_backpressure.go).
 	kbPressure kbPressureGate
 	kbDisk     kbDiskUse
+	extReads   kbExtReadCache
 	outage     kbOutage
 	// ui is the trusted history driver (knowledge_ui.go): nil without the module, set once by
 	// LoadUI as the assistant starts, before its loops run, so it is read without a lock; a test that sets it runs no

@@ -29,7 +29,7 @@ import (
 const (
 	itemMetaCacheShards         = 16
 	defaultItemMetaCacheEntries = 65536
-	defaultItemMetaCacheBytes   = int64(128 << 20)
+	defaultItemMetaCacheBytes   = int64(64 << 20)
 	itemMetaCacheEstimateFixed  = int64(512)
 	itemMetaCacheEnvEntries     = "KB_ITEM_META_CACHE_ENTRIES"
 	itemMetaCacheEnvBytes       = "KB_ITEM_META_CACHE_BYTES"

@@ -8,12 +8,18 @@ import (
 	"reflect"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // metaCacheMax is how many decoded meta.json files a Store keeps (metaCache): every chat and project of a large archive
 // (8,051 chats and 2,114 projects on the hub measured in #21982), with room to grow. People are not kept: listing them
 // is rare, and their tens of thousands of files would push the chats and projects out.
-const metaCacheMax = 16384
+const (
+	metaCacheMax             = 16384
+	defaultMetaCacheBytes    = int64(32 << 20)
+	metaCacheEnvBytes        = "KB_META_CACHE_BYTES"
+	metaCacheEntryFixedBytes = int64(256)
+)
 
 // metaCache keeps the decoded meta.json of chats and projects (#21982). A listing (Store.Chats, Store.Projects) read
 // and decoded every one of them at each call, tens of thousands of files a minute on a large archive. An entry is good
@@ -21,11 +27,13 @@ const metaCacheMax = 16384
 // writer here replaces a file through a temporary file and a rename (writeFile), which gives it a new inode and time,
 // and a file edited by hand or by another process changes at least its time or size. A read hands out a deep copy
 // (cloneValue), so a caller that changes what it got changes neither the cache nor the next reader's copy. At most
-// metaCacheMax entries; the one read longest ago goes first.
+// metaCacheMax entries and maxBytes estimated bytes; the one read longest ago goes first.
 type metaCache struct {
-	mu      sync.Mutex
-	entries map[string]*metaEntry
-	order   *list.List // paths, most recently read first
+	mu       sync.Mutex
+	entries  map[string]*metaEntry
+	order    *list.List // paths, most recently read first
+	bytes    int64
+	maxBytes atomic.Int64 // 0: defaultMetaCacheBytes
 	// misses counts the reads that went to the file (tests).
 	misses atomic.Int64
 }
@@ -36,7 +44,200 @@ type metaEntry struct {
 	stamp metaStamp
 	typed any
 	value reflect.Value
+	size  int64
 	elem  *list.Element
+}
+
+func (m *metaCache) configureFromEnv() {
+	m.maxBytes.Store(itemMetaEnvLimit(metaCacheEnvBytes, defaultMetaCacheBytes))
+}
+
+func (m *metaCache) byteLimit() int64 {
+	if limit := m.maxBytes.Load(); limit > 0 {
+		return limit
+	}
+	return defaultMetaCacheBytes
+}
+
+// SetMetaCacheBytes changes the estimated byte cap for the chat/project metadata LRU cache.
+// Non-positive values restore the default.
+func (s *Store) SetMetaCacheBytes(maxBytes int64) {
+	if maxBytes <= 0 {
+		maxBytes = defaultMetaCacheBytes
+	}
+	s.meta.maxBytes.Store(maxBytes)
+	s.meta.mu.Lock()
+	s.meta.evictLocked(maxBytes)
+	s.meta.mu.Unlock()
+}
+
+func metaEntryBytes(path string, typed any) int64 {
+	n := metaCacheEntryFixedBytes + int64(len(path))
+	addStrings := func(xs []string) {
+		n += int64(len(xs)) * 16
+		for _, x := range xs {
+			n += int64(len(x))
+		}
+	}
+	addTagging := func(t *Tagging) {
+		n += int64(len(t.Importance) + len(t.Pinned))
+		addStrings(t.Tags)
+		addStrings(t.SensitiveCategories)
+		addStrings(t.LockedFields)
+		for k, xs := range t.Excluded {
+			n += int64(len(k)) + 32
+			addStrings(xs)
+		}
+		for k, prov := range t.Provenance {
+			n += int64(len(k)+len(prov.By)) + 96
+			for _, ev := range prov.Evidence {
+				n += int64(len(ev.Chat)+len(ev.Day)+len(ev.Note)) + 48
+			}
+		}
+	}
+	switch v := typed.(type) {
+	case Chat:
+		n += int64(len(v.ID) + len(v.Source) + len(v.SourceID) + len(v.Connector) + len(v.Kind) + len(v.Name) +
+			len(v.Cursor) + len(v.HistoryMode) + len(v.Rule) + len(v.Oldest) + len(v.OneLine) +
+			len(v.CompressFailReason) + len(v.State) + len(v.SourceURL) + len(v.CommunicationStyle) + len(v.SummaryOrigin))
+		addStrings(v.People)
+		addStrings(v.Projects)
+		addTagging(&v.Tagging)
+		for _, r := range v.ReactionRefs {
+			n += int64(len(r.Sender)+len(r.Snippet)+len(r.MessageID)) + 64
+			addStrings(r.Reactions)
+		}
+	case Project:
+		n += int64(len(v.Slug) + len(v.Name) + len(v.Kind) + len(v.Status) + len(v.MergedInto) +
+			len(v.Goal) + len(v.MyRole) + len(v.Note) + len(v.OneLine) + len(v.Pinned) + len(v.Mode) + len(v.SummaryOrigin))
+		addStrings(v.Aliases)
+		addStrings(v.People)
+		addStrings(v.Chats)
+		addStrings(v.Items)
+		addStrings(v.Dirs)
+		addStrings(v.Keywords)
+		addStrings(v.SourceURLs)
+		for _, m := range v.Moments {
+			n += int64(len(m.ID)+len(m.Note)) + 48
+		}
+		for k, rec := range v.FieldCoverage {
+			n += int64(len(k)+len(rec.EffectiveInputHash)+len(rec.Writer)+len(rec.Source)+len(rec.ValueHash)+len(rec.SummaryHash)+len(rec.TimelineHash)) + 128
+			if rec.Cutoff != nil {
+				for _, src := range rec.Cutoff.Sources {
+					n += int64(len(src.Ref)+len(src.SourceID)+len(src.Position)) + 48
+				}
+			}
+		}
+		addTagging(&v.Tagging)
+	}
+	return n
+}
+
+func (m *metaCache) evictLocked(maxBytes int64) {
+	if m.order == nil {
+		return
+	}
+	for m.order.Len() > 0 && (len(m.entries) > metaCacheMax || m.bytes > maxBytes) {
+		oldest := m.order.Back()
+		key := oldest.Value.(string)
+		m.order.Remove(oldest)
+		if old := m.entries[key]; old != nil {
+			m.bytes -= old.size
+			delete(m.entries, key)
+		}
+	}
+}
+
+// chatFacts carries only the scalar fields of a Chat needed by project freshness and source-catalog projections,
+// avoiding deep clones of People, Projects, Tagging, Provenance, and ReactionRefs on read-only hot paths.
+type chatFacts struct {
+	id           string
+	kind         string
+	sourceURL    string
+	state        string
+	stateAt      time.Time
+	compressedAt time.Time
+	lastAt       time.Time
+	pending      int
+	messages     int
+}
+
+func chatFactsFrom(c *Chat) chatFacts {
+	return chatFacts{
+		id:           c.ID,
+		kind:         c.Kind,
+		sourceURL:    c.SourceURL,
+		state:        c.State,
+		stateAt:      c.StateAt,
+		compressedAt: c.CompressedAt,
+		lastAt:       c.LastAt,
+		pending:      c.Pending,
+		messages:     c.Messages,
+	}
+}
+
+func (m *metaCache) getChatFacts(p string, st metaStamp) (chatFacts, bool) {
+	m.mu.Lock()
+	e, ok := m.entries[p]
+	if !ok || e.stamp != st {
+		m.mu.Unlock()
+		return chatFacts{}, false
+	}
+	cached, ok := e.typed.(Chat)
+	if !ok {
+		m.mu.Unlock()
+		return chatFacts{}, false
+	}
+	m.order.MoveToFront(e.elem)
+	facts := chatFactsFrom(&cached)
+	m.mu.Unlock()
+	return facts, true
+}
+
+// chatFacts reads only scalar projection fields for chat id without cloning slices or maps on a cache hit.
+func (s *Store) chatFacts(id string) (chatFacts, bool) {
+	p := s.path(KindChat, id, "meta.json")
+	info, err := os.Stat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		s.meta.drop(p)
+		return chatFacts{}, false
+	}
+	if err == nil && info.Mode().IsRegular() {
+		st := stampOf(info)
+		if facts, ok := s.meta.getChatFacts(p, st); ok {
+			return facts, true
+		}
+		s.meta.misses.Add(1)
+		var c Chat
+		ok, err := readJSON(p, &c)
+		if !ok || err != nil {
+			return chatFacts{}, false
+		}
+		c.Persisted = true
+		if c.CommunicationStyle != "" {
+			c.CommunicationStyle = SanitizeCommunicationStyle(c.CommunicationStyle)
+		}
+		s.meta.put(p, st, &c)
+		return chatFactsFrom(&c), true
+	}
+	var c Chat
+	ok, err := readJSON(p, &c)
+	if !ok || err != nil {
+		return chatFacts{}, false
+	}
+	return chatFactsFrom(&c), true
+}
+
+// allChatSourceFacts returns scalar facts only for chats that carry a non-empty SourceURL, avoiding full Chat clones.
+func (s *Store) allChatSourceFacts() []chatFacts {
+	ids := s.IDs(KindChat)
+	var out []chatFacts
+	for _, id := range ids {
+		if facts, ok := s.chatFacts(id); ok && facts.sourceURL != "" {
+			out = append(out, facts)
+		}
+	}
+	return out
 }
 
 // metaStamp is what tells one version of a file from another without reading it.
@@ -111,22 +312,32 @@ func (m *metaCache) put(p string, st metaStamp, out any) {
 	default:
 		v = cloneValue(reflect.ValueOf(out).Elem())
 	}
+	size := metaEntryBytes(p, typed)
+	maxBytes := m.byteLimit()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if size > maxBytes {
+		if old, ok := m.entries[p]; ok {
+			m.order.Remove(old.elem)
+			m.bytes -= old.size
+			delete(m.entries, p)
+		}
+		return
+	}
 	if m.entries == nil {
 		m.entries, m.order = map[string]*metaEntry{}, list.New()
 	}
 	if e, ok := m.entries[p]; ok {
-		e.stamp, e.typed, e.value = st, typed, v
+		m.bytes -= e.size
+		e.stamp, e.typed, e.value, e.size = st, typed, v, size
+		m.bytes += size
 		m.order.MoveToFront(e.elem)
+		m.evictLocked(maxBytes)
 		return
 	}
-	m.entries[p] = &metaEntry{stamp: st, typed: typed, value: v, elem: m.order.PushFront(p)}
-	for len(m.entries) > metaCacheMax {
-		oldest := m.order.Back()
-		m.order.Remove(oldest)
-		delete(m.entries, oldest.Value.(string))
-	}
+	m.entries[p] = &metaEntry{stamp: st, typed: typed, value: v, size: size, elem: m.order.PushFront(p)}
+	m.bytes += size
+	m.evictLocked(maxBytes)
 }
 
 // drop forgets p (its file is gone).
@@ -135,6 +346,7 @@ func (m *metaCache) drop(p string) {
 	defer m.mu.Unlock()
 	if e, ok := m.entries[p]; ok {
 		m.order.Remove(e.elem)
+		m.bytes -= e.size
 		delete(m.entries, p)
 	}
 }

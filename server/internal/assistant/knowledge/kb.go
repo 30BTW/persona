@@ -303,6 +303,7 @@ func (c *Component) End() {
 
 // closeLocked closes the open knowledge base; c.kb.open is held.
 func (c *Component) closeLocked() {
+	c.kbDisk.stop()
 	k := &c.kb
 	k.cur.Store(nil)
 	if k.store != nil {
@@ -471,6 +472,7 @@ func (c *Component) loop(ctx context.Context) {
 		case !c.host.Hello(ctx).Assistant.Standby:
 			if e, err := c.Get(ctx); err == nil {
 				c.TakeWaiting(e) // turns that came while it could not open, also when another call opened it
+				c.maybeRefreshKBDisk(ctx, e, time.Now())
 				var policy kbPressurePolicy
 				policyKnown := false
 				lanes.startDueAdmitted(func() bool { return c.kbPrepare(ctx, e) }, func(_ *Lane, running int) bool {

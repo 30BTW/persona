@@ -130,12 +130,12 @@ func (e *Engine) projectSourceUpdate(id string, u *UserUpdate) error {
 // sourceCatalog resolves a canonical URL from current archive facts, shared across a list.
 func (e *Engine) sourceCatalog() map[string]kbwire.ProjectSource {
 	out := map[string]kbwire.ProjectSource{}
-	for _, c := range e.Store.Chats() {
-		id, link := canonicalSourceURL(c.SourceURL)
+	for _, c := range e.Store.allChatSourceFacts() {
+		id, link := canonicalSourceURL(c.sourceURL)
 		if id == "" {
 			continue
 		}
-		cur := chatProjectSource(c, id, link)
+		cur := chatFactsProjectSource(c, id, link)
 		previous, exists := out[id]
 		if !exists || previous.DeliveryState == "" && cur.DeliveryState != "" ||
 			cur.DeliveryAt != nil && (previous.DeliveryAt == nil || cur.DeliveryAt.After(*previous.DeliveryAt)) {
@@ -149,13 +149,14 @@ func (e *Engine) projectSourceLookup() func() map[string]kbwire.ProjectSource {
 	return sync.OnceValue(e.sourceCatalog)
 }
 
-func chatProjectSource(c *Chat, id, link string) kbwire.ProjectSource {
+func chatFactsProjectSource(c chatFacts, id, link string) kbwire.ProjectSource {
 	out := kbwire.ProjectSource{ID: id, URL: link}
-	if c.State != "" || c.Kind == "pr" || c.Kind == "issue" {
-		out.DeliveryState = c.State
+	if c.state != "" || c.kind == "pr" || c.kind == "issue" {
+		out.DeliveryState = c.state
 		out.EnvironmentVerification = "unverified"
-		if !c.StateAt.IsZero() {
-			out.DeliveryAt = &c.StateAt
+		if !c.stateAt.IsZero() {
+			at := c.stateAt
+			out.DeliveryAt = &at
 		}
 	}
 	return out
@@ -188,13 +189,13 @@ func (e *Engine) projectSources(p *Project, catalog func() map[string]kbwire.Pro
 		}
 	}
 	for _, cid := range p.Chats {
-		if c, ok := e.Store.Chat(cid); ok {
-			ref := KindChat + "/" + c.ID
-			id, link := canonicalSourceURL(c.SourceURL)
+		if c, ok := e.Store.chatFacts(cid); ok {
+			ref := KindChat + "/" + c.id
+			id, link := canonicalSourceURL(c.sourceURL)
 			if id == "" {
 				id = ref
 			}
-			add(chatProjectSource(c, id, link), ref)
+			add(chatFactsProjectSource(c, id, link), ref)
 		}
 	}
 	for _, ref := range p.Items {

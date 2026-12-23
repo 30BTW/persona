@@ -35,6 +35,7 @@ func (e *Engine) ObserveChanges() {
 }
 
 func (s *Store) notify(kind, id, what string) {
+	s.bumpMutationVersion()
 	if kind == KindProject || kind == KindChat {
 		s.invalidatePrompt()
 	}

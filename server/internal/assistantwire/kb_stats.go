@@ -10,10 +10,10 @@ const KBStatsRoute = "GET /api/v1/kb/stats"
 
 func init() { Routes = append(Routes, KBStatsRoute) }
 
-// KBStats is GET /api/v1/kb/stats' body.
+// KBStats is GET /api/v1/kb/stats' body. Disk is omitted until the first background measurement completes.
 type KBStats struct {
 	Entries KBEntryCounts `json:"entries"`
-	Disk    KBDiskUse     `json:"disk"`
+	Disk    KBDiskUse     `json:"disk,omitzero"`
 	Search  KBSearchIndex `json:"search_index"`
 }
 

@@ -21,12 +21,25 @@ const diskUseCheckEvery = 1024
 // while. A file or directory it cannot read is left out, links are not followed, and a data directory that is not
 // there yet holds nothing. When ctx ends it stops with ctx's error.
 func (s *Store) DiskUse(ctx context.Context) (files, index int64, err error) {
+	return s.DiskUseWithYield(ctx, nil)
+}
+
+// DiskUseWithYield walks the data directory like DiskUse and cooperatively invokes waitYield every diskUseCheckEvery
+// entries so background disk measurements can yield to foreground searches and host I/O pressure.
+func (s *Store) DiskUseWithYield(ctx context.Context, waitYield func(context.Context) error) (files, index int64, err error) {
 	root := s.Dir
 	search := s.searchDir() + string(filepath.Separator)
 	n := 0
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if n++; n%diskUseCheckEvery == 0 && ctx.Err() != nil {
-			return ctx.Err()
+		if n++; n%diskUseCheckEvery == 0 {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if waitYield != nil {
+				if yerr := waitYield(ctx); yerr != nil {
+					return yerr
+				}
+			}
 		}
 		if err != nil {
 			if path == root {

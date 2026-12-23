@@ -263,6 +263,9 @@ func (s *Store) PruneSelected(now time.Time, sel *Selection, ret Retention) (rem
 	}
 	refsPruned := false
 	defer func() {
+		if removed > 0 || refsPruned {
+			s.bumpMutationVersion()
+		}
 		if refsPruned {
 			s.syncIndexIfExists()
 		}

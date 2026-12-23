@@ -337,6 +337,7 @@ func (e *Engine) FindContext(ctx context.Context, query string, limit int) []Res
 			metas = append(metas, stats[i])
 		}
 	}
+	overBefore := e.find.knownOverBudget.Load()
 	known := e.find.entriesContext(ctx, metas, func() map[string]Entry {
 		known := map[string]Entry{}
 		for _, k := range []string{KindProject, KindChat, KindPerson, KindDoc, KindMeeting, KindEvent, KindTopic} {
@@ -349,6 +350,10 @@ func (e *Engine) FindContext(ctx context.Context, query string, limit int) []Res
 		}
 		return known
 	})
+	if after := e.find.knownOverBudget.Load(); after > overBefore && after == 1 {
+		e.logf("find: known entry snapshot (%d entries) exceeded %d-byte cap; skipping retention (override via %s)",
+			len(known), e.find.knownLimit(), findKnownCacheEnvBytes)
+	}
 	if ctx.Err() != nil {
 		return nil // do not prune or publish a partial read/entry view after cancellation
 	}
@@ -553,11 +558,8 @@ func (e *Engine) walkLocked() *dirWalk {
 	}
 	walk(e.Store.Dir, "")
 	c.scratch = [2][]*dirEnt{files, days}
-	for d, l := range c.dirs {
-		if l.gen != c.walkGen {
-			delete(c.dirs, d)
-			changed = true
-		}
+	if c.pruneDirsLocked(c.walkGen) {
+		changed = true
 	}
 	if !changed && c.walked {
 		return c.walk

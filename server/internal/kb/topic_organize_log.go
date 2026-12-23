@@ -397,7 +397,11 @@ func (s *Store) writeOrganize(l organizeLog, now time.Time) error {
 	if l.Batches == nil {
 		l.Batches = []organizeBatch{}
 	}
-	return writeJSON(s.organizePath(), l)
+	if err := writeJSON(s.organizePath(), l); err != nil {
+		return err
+	}
+	s.bumpMutationVersion()
+	return nil
 }
 
 func (l *organizeLog) find(id TopicBatchID) *organizeBatch {

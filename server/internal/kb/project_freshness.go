@@ -27,10 +27,11 @@ const (
 	projectPromptChatsMost = 8
 )
 
-// promptChat is a linked chat a rewrite reads, with its archive entry when the store has one.
+// promptChat is a linked chat a rewrite reads, with its scalar archive facts when the store has one.
 type promptChat struct {
-	id string
-	c  *Chat
+	id    string
+	has   bool
+	facts chatFacts
 }
 
 // projectPromptChats is the linked chats a rewrite reads: the projectPromptChatsMost summarized most recently
@@ -50,16 +51,16 @@ func (e *Engine) projectPromptChatsContext(ctx context.Context, p *Project) []pr
 			return nil
 		}
 		pc := promptChat{id: id}
-		if c, ok := e.Store.Chat(id); ok {
-			pc.c = c
+		if facts, ok := e.Store.chatFacts(id); ok {
+			pc.has, pc.facts = true, facts
 		}
 		chats = append(chats, pc)
 	}
 	at := func(pc promptChat) time.Time {
-		if pc.c == nil {
+		if !pc.has {
 			return time.Time{}
 		}
-		return pc.c.CompressedAt
+		return pc.facts.compressedAt
 	}
 	slices.SortStableFunc(chats, func(a, b promptChat) int { return at(b).Compare(at(a)) })
 	return chats[:min(len(chats), projectPromptChatsMost)]
@@ -281,26 +282,29 @@ func (e *Engine) projectEvidenceContext(ctx context.Context, p *Project, timelin
 		}
 		cid := linked.id
 		sum := e.Store.Summary(KindChat, cid)
-		if r := []rune(sum); len(r) > 1500 {
-			sum = string(r[:1500]) + "…"
+		if len(sum) > 1500 {
+			if r := []rune(sum); len(r) > 1500 {
+				sum = string(r[:1500]) + "…"
+			}
 		}
 		ref := KindChat + "/" + cid
 		pc := prompts.KBProjectChat{ID: cid, Summary: sum}
-		if c := linked.c; c != nil {
-			id, _ := canonicalSourceURL(c.SourceURL)
+		if linked.has {
+			c := linked.facts
+			id, _ := canonicalSourceURL(c.sourceURL)
 			if id == "" {
 				id = ref
 			}
-			pc.State = c.State
-			if !c.StateAt.IsZero() {
-				pc.StateAt = c.StateAt.In(e.Store.Zone()).Format("2006-01-02")
+			pc.State = c.state
+			if !c.stateAt.IsZero() {
+				pc.StateAt = c.stateAt.In(e.Store.Zone()).Format("2006-01-02")
 			}
-			if c.State != "" || sum != "" {
+			if c.state != "" || sum != "" {
 				add(ref, id, pc)
 			}
-			if c.Pending > 0 {
+			if c.pending > 0 {
 				pending = append(pending, kbwire.ProjectEvidenceRef{
-					Ref: ref + "/messages", SourceID: id, Position: evidencePosition([]any{c.LastAt, c.Pending, c.Messages}),
+					Ref: ref + "/messages", SourceID: id, Position: evidencePosition([]any{c.lastAt, c.pending, c.messages}),
 				})
 			}
 		} else if sum != "" {
@@ -361,12 +365,12 @@ func (e *Engine) projectFreshness(p *Project, summary string) (*kbwire.ProjectFr
 
 func (e *Engine) projectFreshnessContext(ctx context.Context, p *Project, summary string) (*kbwire.ProjectFreshness, []string) {
 	known := *p
-	known.FieldCoverage = map[string]projectFieldRecord{}
-	for field, value := range map[string]string{"summary": summary, "one_line": p.OneLine} {
-		rec := p.FieldCoverage[field]
+	known.FieldCoverage = make(map[string]projectFieldRecord, 2)
+	for _, fv := range [2]struct{ field, value string }{{"summary", summary}, {"one_line", p.OneLine}} {
+		rec := p.FieldCoverage[fv.field]
 		// The file and metadata can fail independently. An old record never attests a different value.
-		if rec.ValueHash != "" && rec.ValueHash == evidenceHash([]byte(value)) {
-			known.FieldCoverage[field] = rec
+		if rec.ValueHash != "" && rec.ValueHash == evidenceHash([]byte(fv.value)) {
+			known.FieldCoverage[fv.field] = rec
 		}
 	}
 	if basis := known.FieldCoverage["one_line"].SummaryHash; basis != "" && basis != evidenceHash([]byte(summary)) {

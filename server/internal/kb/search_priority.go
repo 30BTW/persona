@@ -35,28 +35,58 @@ func (e *Engine) searchGateState() *searchGate {
 	return e.Store.searchGate.Load()
 }
 
-// beginSearch reserves one foreground scan slot. The returned release is idempotent. A caller whose context ends
-// while queued stops before reading any file.
+type backgroundSearchKey struct{}
+
+// WithBackgroundSearch marks ctx as a non-interactive search (such as an extension RPC read). It still shares the
+// concurrent scan-slot cap so background searches cannot stampede disk I/O, but it does not stamp foreground search
+// activity (SearchActive / LastSearchAt) or suppress background KB lanes.
+func WithBackgroundSearch(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, backgroundSearchKey{}, true)
+}
+
+func isBackgroundSearch(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(backgroundSearchKey{}).(bool)
+	return v
+}
+
+// beginSearch reserves one scan slot. Foreground callers also stamp SearchActive and LastSearchAt so background
+// lanes yield; callers carrying WithBackgroundSearch skip foreground activity marking. The returned release is
+// idempotent. A caller whose context ends while queued stops before reading any file.
 func (e *Engine) beginSearch(ctx context.Context) (func(), error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	g := e.searchGateState()
+	bg := isBackgroundSearch(ctx)
 	start := time.Now()
-	g.last.Store(start.UnixNano())
-	g.active.Add(1)
+	if !bg {
+		g.last.Store(start.UnixNano())
+		g.active.Add(1)
+	}
 	release := func() {
 		<-g.slots
-		g.active.Add(-1)
+		if !bg {
+			g.active.Add(-1)
+		}
 	}
 	if err := ctx.Err(); err != nil {
-		g.active.Add(-1)
+		if !bg {
+			g.active.Add(-1)
+		}
 		return func() {}, err
 	}
 	select {
 	case g.slots <- struct{}{}:
 	case <-ctx.Done():
-		g.active.Add(-1)
+		if !bg {
+			g.active.Add(-1)
+		}
 		return func() {}, ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
