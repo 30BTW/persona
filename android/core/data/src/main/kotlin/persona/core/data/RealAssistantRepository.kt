@@ -990,19 +990,28 @@ class RealAssistantRepository(
             else snapshot.copy(conversations = updated, conversationPins = updatedPins)
     }
 
+    private suspend fun beginRefresh(request: Request, done: CompletableDeferred<Unit>, recoverSince: Long?): Long? {
+        while (true) {
+            val pending = lock.withLock {
+                if (!selected(request)) return null
+                restore(request)
+                if (recoverSince != null) {
+                    if (lastFullRefresh > recoverSince) return null
+                    val active = activeRefreshes.entries.firstOrNull { (v, read) -> v > recoverSince && read.key == request.key }
+                    if (active != null) return@withLock active.value.done
+                }
+                val next = ++refreshVersion
+                activeRefreshes[next] = ActiveRefresh(request.key, done)
+                return next
+            }
+            // Completion can mean failure. Recheck before reserving the recovery read under the same lock.
+            pending.await()
+        }
+    }
+
     private suspend fun refresh(request: Request, sidebarSince: Long? = null, recoverMissing: Boolean = false) {
         val done = CompletableDeferred<Unit>()
-        val version = lock.withLock {
-            if (!selected(request)) return
-            restore(request)
-            if (recoverMissing && sidebarSince != null) {
-                if (lastFullRefresh > sidebarSince) return
-                if (activeRefreshes.any { (v, read) -> v > sidebarSince && read.key == request.key }) return
-            }
-            val next = ++refreshVersion
-            activeRefreshes[next] = ActiveRefresh(request.key, done)
-            next
-        }
+        val version = beginRefresh(request, done, if (recoverMissing) sidebarSince else null) ?: return
         try {
             val optimisticBefore = sessions.optimisticUndeliveredVersion()
             // Network calls never hold the page/cache mutex: a slow manager cannot block switching away.

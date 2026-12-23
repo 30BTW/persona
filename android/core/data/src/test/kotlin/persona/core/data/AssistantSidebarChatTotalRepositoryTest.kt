@@ -309,6 +309,30 @@ class AssistantSidebarChatTotalRepositoryTest {
         assertEquals(0, connection.pendingReads)
     }
 
+    @Test fun missingChatRecoveryWaitsForACompetingRefreshThatAlsoFails() = runTest {
+        val connection = connected()
+        connection.directions = treeWithMissingChat()
+        connection.events.emit(Hello(hubId = "hub-a"))
+        advanceTimeBy(300)
+        val reconnect = connection.nextRead()
+        backgroundScope.launch {
+            val failure = runCatching { connection.repo.refresh() }.exceptionOrNull()
+            assertEquals("second read failed", failure?.message)
+        }
+        runCurrent()
+        val competing = connection.nextRead()
+        reconnect.completeExceptionally(IllegalStateException("offline"))
+        runCurrent()
+        assertEquals(0, connection.pendingReads)
+        competing.completeExceptionally(IllegalStateException("second read failed"))
+        runCurrent()
+        assertEquals(1, connection.pendingReads)
+        connection.nextRead().complete(assistantJson(6, "new-chat"))
+        runCurrent()
+        assertEquals(listOf("new-chat"), connection.chats)
+        assertEquals(0, connection.pendingReads)
+    }
+
     @Test fun creationDuringColdStartCannotRestoreAPreHelloConfigTotal() = runTest {
         val connection = FixedConnection(this)
         runCurrent()
