@@ -67,6 +67,7 @@
   "send_to_persona": "Persona に任せる",
   "pick_agent": "エージェントを選択",
   "no_live_agents": "オンラインのコンピュータに利用できるエージェントはありません",
+  "agents_retrying": "エージェントを読み込めませんでした。再試行しています…",
   "search_agents": "エージェントを検索",
   "no_matching_agents": "一致するエージェントがありません",
   "closed_resume": "終了済み・送信すると再開",

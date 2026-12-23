@@ -1,6 +1,7 @@
 {
   "loaded_only": "当前 Persona 服务器仅搜索已加载的 Agent。",
   "searching": "正在搜索全部 Agent…",
+  "retrying": "没能搜索全部 Agent，正在重试…",
   "loaded_count": "已加载 {count} / {total} 个匹配的 Agent",
   "more": "加载更多 Agent",
   "retry": "重试搜索",

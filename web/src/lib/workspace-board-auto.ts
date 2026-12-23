@@ -106,6 +106,18 @@ export function unboundSessions(sessions: readonly Session[], cards: readonly Bo
   return sessions.filter((s) => !s.assistant && !cards.some((c) => c.machine_id === s.machine_id && sameDirectory(s.workspace_cwd || s.cwd, c.cwd)));
 }
 
+/** The Agents the auto view lists: the page's that no card claims and match what is typed (its title, folder or
+ *  computer), then what the hub's search found beyond the page (#39431, matched by the hub already, so not matched again)
+ *  that no card claims either and is not archived; both on `machine` when one is chosen. */
+export function autoViewSessions(loaded: readonly Session[], found: readonly Session[], cards: readonly BoardCard[], o: { query: string; machine: string }): Session[] {
+  const q = o.query.trim().toLocaleLowerCase();
+  const onMachine = (s: Session) => !o.machine || s.machine_id === o.machine;
+  const page = unboundSessions(loaded, cards).filter((s) => onMachine(s) && (!q || `${s.title} ${s.cwd} ${s.machine_id}`.toLocaleLowerCase().includes(q)));
+  if (!q) return page;
+  const held = new Set(loaded.map((s) => `${s.machine_id}/${s.session_id}`));
+  return [...page, ...unboundSessions(found.filter((s) => !s.archived && !held.has(`${s.machine_id}/${s.session_id}`)), cards).filter(onMachine)];
+}
+
 /** Every work item on the board, in its lane: most recent activity first, then pinned, then title. */
 export function workLanes(items: readonly WorkItem[]): { lane: WorkLane; items: WorkItem[] }[] {
   return WORK_LANES.map((lane) => ({

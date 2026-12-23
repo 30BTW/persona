@@ -22,6 +22,8 @@ import { forwardDraftOf } from "../../lib/forward-draft";
 import { forwardRuns } from "../../lib/forward-group";
 import { forwardLimit, forwardRef, forwardRoute } from "../../lib/forward-block";
 import { forwardBlocks, keyOf, targetDetail, targetTitle, type TargetBlock, type TargetGroup } from "../../lib/forward-targets";
+import { useHubAgentSearch } from "../palette/hub-agent-search";
+import { HubSearchStatus, hubSettled } from "../palette/HubSearchStatus";
 import { agentRowOrder } from "../../lib/agent-row-order";
 import { byUpdated, priorityOrder } from "../../lib/agent-sort";
 import { currentAgentSort } from "../../lib/agents-display";
@@ -202,6 +204,9 @@ function ForwardPicker({ batch, open, onClose }: { batch: ForwardBatch; open: bo
   // Select messages… (#3838): one message of a chat that can pick more
   const canPick = useCanPickMessages();
   const select = drafts.length === 1 && canPick ? batch.select : undefined;
+  // what is typed also asks the hub for the Agents the page does not hold; they come after the rows shown
+  const hub = useHubAgentSearch({ query, on: open, loaded: held.sessions });
+  const found = useMemo(() => hub.finds.map((f) => f.s), [hub.finds]);
   const blocks = useMemo(
     () =>
       forwardBlocks({
@@ -211,8 +216,10 @@ function ForwardPicker({ batch, open, onClose }: { batch: ForwardBatch; open: bo
         ...held.order,
         query,
         online: (mid) => held.machines.find((m) => m.id === mid)?.online === true,
+        found,
+        foundTitle: t("chat-forwardto.other_agents"),
       }),
-    [held, from, main, query],
+    [held, from, main, query, found],
   );
   const machineOf = rowMachine(held.machines);
 
@@ -296,7 +303,8 @@ function ForwardPicker({ batch, open, onClose }: { batch: ForwardBatch; open: bo
               ))}
             </Block>
           ))}
-          {query.trim() && !blocks.length && (
+          {query.trim() && <HubSearchStatus search={hub} />}
+          {query.trim() && !blocks.length && hubSettled(hub) && (
             <p className="px-2.5 py-6 text-center text-meta text-ink-3" data-forward-none>
               {t("chat-forwardto.no_match")}
             </p>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoActivity, autoFocusSession, autoLaneOf, autoLanes, autoSort } from "./workspace-board-auto";
+import { autoActivity, autoFocusSession, autoLaneOf, autoLanes, autoSort, autoViewSessions } from "./workspace-board-auto";
 import type { BoardCard } from "./workspace-board";
 import type { Session } from "./types";
 
@@ -126,5 +126,20 @@ describe("all work in one panel", () => {
     expect(lanes.find((l) => l.lane === "planned")?.items[0]?.kind).toBe("todo");
     expect(lanes.find((l) => l.lane === "idle")?.items[0]?.kind).toBe("workspace");
     expect(lanes.flatMap((l) => l.items)).toHaveLength(4);
+  });
+});
+
+describe("autoViewSessions (#39431)", () => {
+  const page = [session({ session_id: "near", title: "Release checklist", cwd: "/w/near" }), session({ session_id: "carded", title: "Release on a card", cwd: "/w/carded" })];
+  const cards = [card("carded", { cwd: "/w/carded" })];
+  it("lists the page's Agents no card claims that match, then the hub's finds beyond the page, matched by the hub", () => {
+    const older = session({ session_id: "older", title: "Notes draft", cwd: "/w/older" });
+    const shelved = session({ session_id: "shelved", title: "Release", cwd: "/w/shelved", archived: true });
+    const elsewhere = session({ machine_id: "other", session_id: "far", title: "Release", cwd: "/w/far" });
+    const found = [page[0], older, shelved, elsewhere, session({ session_id: "carded2", cwd: "/w/carded" })];
+    expect(autoViewSessions(page, found, cards, { query: "release", machine: "" }).map((s) => s.session_id)).toEqual(["near", "older", "far"]);
+    expect(autoViewSessions(page, found, cards, { query: "release", machine: "m" }).map((s) => s.session_id)).toEqual(["near", "older"]);
+    // nothing typed: the page alone, the hub not asked
+    expect(autoViewSessions(page, found, cards, { query: "", machine: "" }).map((s) => s.session_id)).toEqual(["near"]);
   });
 });

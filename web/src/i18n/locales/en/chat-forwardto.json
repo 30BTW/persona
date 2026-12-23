@@ -6,6 +6,7 @@
   "new_agent": "New agent…",
   "new_agent_detail": "Pick a computer, folder and model",
   "other_persona_chats": "Other Persona chats",
+  "other_agents": "Other Agents",
   "no_match": "No matching chats",
   "failed": "Couldn't forward it: {error}",
   "photos_lost_one": "1 photo couldn't go with the forward",

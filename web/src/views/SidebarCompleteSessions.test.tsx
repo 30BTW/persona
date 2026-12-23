@@ -477,3 +477,19 @@ describe("the complete catalog on the main first screen", () => {
     expect(host.textContent).not.toContain(i18n.t("sidebar.loading"));
   });
 });
+
+describe("the pinned Agents' button in the Labs sidebar layout (#39431)", () => {
+  it("lists a pinned Agent beyond the first page, as the default sidebar does", async () => {
+    writeSidebarDerivedNav(true);
+    localStorage.setItem("persona.sidebarPrimaryTab", "local");
+    hub({ pinned: true });
+    await mountSidebar();
+    await hello(pagingFeatures);
+    const chip = host.querySelector<HTMLButtonElement>("[data-pinned-quick]");
+    expect(chip).not.toBeNull();
+    await act(async () => chip!.click());
+    await flush();
+    const items = [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent);
+    expect(items).toEqual([expect.stringContaining(summary.title), expect.stringContaining(tail.title)]);
+  });
+});

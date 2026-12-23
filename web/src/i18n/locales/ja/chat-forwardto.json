@@ -6,6 +6,7 @@
   "new_agent": "新規エージェント…",
   "new_agent_detail": "コンピュータ、フォルダ、モデルを選びます",
   "other_persona_chats": "その他のPersonaのチャット",
+  "other_agents": "その他のエージェント",
   "no_match": "一致するチャットはありません",
   "failed": "転送できませんでした：{error}",
   "photos_lost_one": "1 枚の写真を一緒に転送できませんでした",

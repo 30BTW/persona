@@ -125,9 +125,11 @@ const TITLE_COUNT = "text-submeta tabular-nums leading-none";
 const PIN_BUTTON = cx("touch-hit relative z-10 flex shrink-0 items-center justify-center gap-0.5 rounded-chip hover:bg-hover hover:text-ink-2", TITLE_ICON_TOUCH);
 const GROUPING_TEXT_BTN = "touch-hit relative z-10 flex h-6 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-chip px-1 text-submeta font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink-2";
 
-function PinnedAgentsButton({ onNavigate, placementId }: { onNavigate?: () => void; placementId?: string }) {
+/** `sessions`: the complete list where the block reads it (a pin makes it read it, lib/sidebar-api.ts pagedAgentList), so
+ *  a pinned Agent beyond the loaded page is in the menu too, as in the default sidebar (#39431). */
+function PinnedAgentsButton({ onNavigate, placementId, sessions }: { onNavigate?: () => void; placementId?: string; sessions?: Session[] }) {
   const hasPinned = useStore((s) => (s.pins?.sessions.length ?? 0) > 0);
-  return hasPinned ? <Suspense fallback={null}><PinnedQuickChip onNavigate={onNavigate} className={PIN_BUTTON} countClassName={TITLE_COUNT} placementId={placementId} /></Suspense> : null;
+  return hasPinned ? <Suspense fallback={null}><PinnedQuickChip onNavigate={onNavigate} sessions={sessions} className={PIN_BUTTON} countClassName={TITLE_COUNT} placementId={placementId} /></Suspense> : null;
 }
 
 function useReleaseSeenOnScope(machineKey: string, assistantId: string, onChange: (machineChanged: boolean) => void) {
@@ -1178,7 +1180,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
         <div data-sidebar-agents-controls className="pb-1">
           <div className={cx("group/sec relative flex items-center gap-1 px-1 after:pointer-events-none after:absolute after:inset-x-1 after:bottom-0 after:h-px after:bg-line/70", TITLE_ROW_TOUCH)}>
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              {agentsPlacement.showPinnedChip && <PinnedAgentsButton onNavigate={onNavigate} placementId={NAV_SIDEBAR_AGENTS_PINNED_CHIP} />}
+              {agentsPlacement.showPinnedChip && <PinnedAgentsButton onNavigate={onNavigate} sessions={all} placementId={NAV_SIDEBAR_AGENTS_PINNED_CHIP} />}
               {dirPlacements.showFilters && <InlineStatusTabs selection={filter} counts={filterTotals} onChoose={choose} />}
             </div>
             <div className="flex shrink-0 items-center gap-0">

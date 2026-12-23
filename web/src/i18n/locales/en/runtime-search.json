@@ -1,6 +1,7 @@
 {
   "loaded_only": "Only loaded Agents are searched on this Persona server.",
   "searching": "Searching all Agents…",
+  "retrying": "Couldn't search all Agents. Trying again…",
   "loaded_count": "{count} of {total} Agent matches loaded",
   "more": "Load more Agents",
   "retry": "Retry search",

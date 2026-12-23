@@ -296,6 +296,7 @@ describe("交给 Agent 对话框开着时", () => {
 
   it("falls back when the selected computer disconnects and clears a vanished selection", async () => {
     seed({
+      loaded: true,
       machines: [{ id: "m1", name: "First", online: true }, { id: "m2", name: "Second", online: true }],
       sessions: { m1: [session("s1", "First")], m2: [session("s2", "Second", { machine_id: "m2" })] },
     });

@@ -29,11 +29,14 @@ vi.hoisted(() => {
 });
 
 const requests: { path: string; init: { method?: string; json?: Record<string, unknown> } }[] = [];
+// what a read of the complete Agents list answers on a paging hub (a test sets it)
+const listReply = vi.hoisted(() => ({ current: undefined as undefined | (() => Promise<unknown>) }));
 vi.mock("../lib/api", async (orig) => ({
   ...(await orig<typeof import("../lib/api")>()),
   api: async (path: string, init = {}) => {
     requests.push({ path, init });
     if (path === "/todos/t1") return { todo };
+    if (listReply.current && path.startsWith("/sessions?")) return listReply.current();
     return {};
   },
 }));
@@ -290,5 +293,35 @@ describe("a new agent through New Agent (#26246)", () => {
     });
     await flush();
     expect(opened).toHaveLength(1);
+  });
+});
+
+describe("the live agents while the complete list is read (#39431)", () => {
+  const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === name)!;
+  const before = { features: getState().features, loaded: getState().loaded };
+  afterEach(() => {
+    listReply.current = undefined;
+    Object.assign(getState(), before, { sessions: {} });
+  });
+
+  it("says it is loading, then retrying, and says there is no live agent only once the list is read", async () => {
+    let answer!: (page: unknown) => void;
+    let fail!: (error: Error) => void;
+    listReply.current = () => new Promise((resolve, reject) => { answer = resolve; fail = reject; });
+    Object.assign(getState(), { features: ["sessions_list"], loaded: true, sessions: {} });
+    await open();
+    await act(async () => button(t("todos.tab_existing")).click());
+    await flush();
+    expect(document.body.textContent).toContain(t("sidebar.loading"));
+    expect(document.body.textContent).not.toContain(t("todos.no_live_agents"));
+    await act(async () => fail(new Error("offline")));
+    await flush();
+    expect(document.body.textContent).toContain(t("todos.agents_retrying"));
+    expect(document.body.textContent).not.toContain(t("todos.no_live_agents"));
+    listReply.current = () => Promise.resolve({ sessions: [], remove: [], revision: "r1", has_more: false, total: 0 });
+    await act(async () => { const { retryFullAgentSessions } = await import("../lib/sessions"); retryFullAgentSessions(); });
+    await flush();
+    expect(document.body.textContent).toContain(t("todos.no_live_agents"));
+    void answer;
   });
 });

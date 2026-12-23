@@ -11,7 +11,9 @@ import type { Session } from "../../lib/types";
 import { Button, cx, Dialog, IconButton } from "../../ui/atoms";
 import { CheckMark } from "../../ui/CheckMark";
 import { Icon } from "../../ui/icons";
-import { collectCodingSessions } from "./mixed-feed";
+import { useHubAgentSearch } from "../palette/hub-agent-search";
+import { HubSearchStatus, hubSettled } from "../palette/HubSearchStatus";
+import { collectCodingSessions, eligibleCodingSessions } from "./mixed-feed";
 
 /** A relay uses the source-qualified personal Agent id, never its raw session key. */
 export type SeatCandidate = { key: string; label: string; session: string } & (
@@ -25,6 +27,11 @@ const SEAT_LABEL: Record<CollabSeatId, () => string> = {
   reviewer: () => t("messages.collab_seat_reviewer"),
   verifier: () => t("messages.collab_seat_verifier"),
 };
+
+/** An Agent the hub's search found, as a seat candidate (the same as seatCandidates makes for one the page holds). */
+export function seatCandidate(s: Session, kind: "persona" | "coding"): SeatCandidate {
+  return { key: `${kind}:${s.machine_id}/${s.session_id}`, kind, label: sessionTitle({ ...s, cwd: "" }), machine: s.machine_id, session: s.session_id };
+}
 
 export function seatCandidates(
   conversations: readonly Session[],
@@ -117,15 +124,36 @@ export function CollabGroupModal({ open, initialMemberKey, onClose, onCreated }:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const byKey = useMemo(() => new Map(candidates.map((c) => [c.key, c])), [candidates]);
+  // What is typed also asks the hub for the Agents the page does not hold (#39431): its finds come after the matches
+  // shown, and one picked stays a candidate when the search changes.
+  const hub = useHubAgentSearch({ query: search, on: open });
+  const [kept, setKept] = useState<SeatCandidate[]>([]);
+  const listed = useMemo(() => {
+    const keys = new Set(candidates.map((c) => c.key));
+    return [...candidates, ...kept.filter((c) => !keys.has(c.key))];
+  }, [candidates, kept]);
+  const found = useMemo(() => {
+    const persona = new Set(conversations.map((s) => `${s.machine_id}/${s.session_id}`));
+    return eligibleCodingSessions(hub.finds.map((f) => f.s))
+      .filter((s) => s.machine_id && !persona.has(`${s.machine_id}/${s.session_id}`))
+      .map((s) => seatCandidate(s, "coding"));
+  }, [hub.finds, conversations]);
+  const byKey = useMemo(() => new Map([...found, ...listed].map((c) => [c.key, c])), [found, listed]);
   const query = search.trim().toLowerCase();
-  const visible = query ? candidates.filter((c) => `${c.label} ${candidateType(c)}`.toLowerCase().includes(query)) : candidates;
+  const visible = useMemo(() => {
+    if (!query) return listed;
+    const local = listed.filter((c) => `${c.label} ${candidateType(c)}`.toLowerCase().includes(query));
+    const shown = new Set(local.map((c) => c.key));
+    return [...local, ...found.filter((c) => !shown.has(c.key))];
+  }, [query, listed, found]);
   // Checkbox values are the owner's local choices. Reconfirming one cannot drop its assigned role.
   const cancel = (key: string) => setSelected((prev) => prev.filter((s) => s.key !== key));
   const confirm = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { checked, value: key } = e.currentTarget;
     if (!checked) return cancel(key);
-    if (!byKey.has(key)) return;
+    const picked = byKey.get(key);
+    if (!picked) return;
+    if (!candidates.some((c) => c.key === key)) setKept((prev) => prev.some((c) => c.key === key) ? prev : [...prev, picked]);
     setSelected((prev) => prev.length >= MAX_MEMBERS || prev.some((s) => s.key === key)
       ? prev : [...prev, { key }]);
   };
@@ -215,7 +243,8 @@ export function CollabGroupModal({ open, initialMemberKey, onClose, onCreated }:
                   </label>
                 );
               })}
-              {query && !visible.length && <p role="status" className="p-3 text-center text-submeta text-ink-2">{t("messages.empty_no_match")}</p>}
+              {query && <HubSearchStatus search={hub} className="text-center" />}
+              {query && !visible.length && hubSettled(hub) && <p role="status" className="p-3 text-center text-submeta text-ink-2">{t("messages.empty_no_match")}</p>}
               {personal.error && <p role="status" className="text-submeta text-ink-2">{t("messages.collab_personal_unavailable")}</p>}
               {personal.loaded && !candidates.length && !query && <p role="status" className="text-submeta text-ink-2">{t("messages.collab_no_candidates")}</p>}
             </div>

@@ -6,6 +6,7 @@
   "new_agent": "新建 Agent…",
   "new_agent_detail": "选择电脑、文件夹和模型",
   "other_persona_chats": "其他 Persona 对话",
+  "other_agents": "其他 Agent",
   "no_match": "未找到匹配的对话",
   "failed": "转发失败：{error}",
   "photos_lost_one": "有 1 张图片未能随消息转发",

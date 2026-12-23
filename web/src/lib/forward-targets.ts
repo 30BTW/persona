@@ -66,6 +66,10 @@ export function forwardBlocks(o: {
   query: string;
   online: (mid: string) => boolean;
   conversationTitle: (s: Session) => string;
+  /** Agents the hub's search found for `query` beyond the rows the page holds (views/palette/hub-agent-search.ts):
+   *  after the Agents block's own groups, under `foundTitle`, so a row on screen never moves when they come. */
+  found?: readonly Session[];
+  foundTitle?: string;
 }): TargetBlock[] {
   const name = (mid: string) => o.machines.find((m) => m.id === mid)?.name ?? mid;
   const terms = o.query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -96,6 +100,15 @@ export function forwardBlocks(o: {
   const known = new Set(o.machines.map((m) => m.id));
   const computers = [...o.machines.map((m) => m.id), ...new Set(rest.map((s) => s.machine_id).filter((id) => !known.has(id)))];
   const byComputer = filled(computers.map((mid) => ({ id: `machine:${mid}`, title: name(mid), sessions: rest.filter((s) => s.machine_id === mid) })));
+  // the hub's finds matched already: they are not matched again against the row's shorter text
+  const others = !searching ? [] : (o.found ?? []).flatMap((x) => {
+    const s = byKey.get(keyOf(x)) ?? x;
+    const k = keyOf(s);
+    if (s.assistant || placed.has(k) || k === o.main || !takesForward(s, o.from, true, o.online)) return [];
+    placed.add(k);
+    return [s];
+  });
+  if (others.length) byComputer.push({ id: "agents:found", title: o.foundTitle ?? "", sessions: others });
   const more = take([...o.persona.rest, ...[...byKey.values()].filter((s) => s.assistant).sort(latest)]);
 
   const out: TargetBlock[] = [];

@@ -19,6 +19,7 @@ import { updateTodo, type Todo, type TodoDecision } from "../../lib/todos";
 import { fetchTodoDecisions } from "./todo-history";
 import type { Machine, Session } from "../../lib/types";
 import { useMedia } from "../../lib/viewport";
+import { ListLoading } from "../../ui/ListError";
 import { Button, cx, Dialog, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { SHEET_QUERY } from "../../ui/overlay";
@@ -161,7 +162,8 @@ export function HandoverDialog({
 
   // For "existing" (New agent's computer is New Agent's own choice):
   const onlineMachines = useMemo(() => machines.filter((m) => m.online), [machines]);
-  const { sessions: allSessions } = useFullAgentSessions(open);
+  // read once the dialog opens: until it is (or while it cannot be, retried every few seconds) nobody knows there is none
+  const { sessions: allSessions, loaded: agentsLoaded, error: agentsError } = useFullAgentSessions(open);
   const eligibleSessions = useMemo(() => {
     const online = new Set(onlineMachines.map((m) => m.id));
     const linked = new Set((todo.agents ?? []).filter((a) => !a.released_at).map((a) => `${a.machine_id}/${a.session_id}`));
@@ -512,7 +514,11 @@ export function HandoverDialog({
                 autoFocus={!phone}
               />
             )}
-            {eligibleSessions.length === 0 ? (
+            {eligibleSessions.length === 0 && !agentsLoaded ? (
+              agentsError
+                ? <p role="status" className="py-6 text-center text-meta text-ink-3">{t("todos.agents_retrying")}</p>
+                : <ListLoading className="py-6 text-center text-meta" />
+            ) : eligibleSessions.length === 0 ? (
               <div className="py-6 text-center text-meta text-ink-3">{t("todos.no_live_agents")}</div>
             ) : visibleSessions.length === 0 ? (
               <p role="status" className="rounded-control border border-line py-6 text-center text-meta text-ink-3">{t("todos.no_matching_agents")}</p>

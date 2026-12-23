@@ -67,6 +67,7 @@
   "send_to_persona": "交给 Persona",
   "pick_agent": "选择 Agent",
   "no_live_agents": "在线电脑上暂无可用 Agent",
+  "agents_retrying": "暂时读不到 Agent，正在重试…",
   "search_agents": "搜索 Agent",
   "no_matching_agents": "没有匹配的 Agent",
   "closed_resume": "已关闭，发送后恢复",

@@ -97,6 +97,24 @@ describe("Forward to's lists", () => {
     for (const q of ["health", "main", "away", "here", "archived"]) expect(blocks({ query: q })).toEqual([]);
   });
 
+  it("put the Agents the hub's search found beyond the page after every group, once, as found, and only while searching (#39431)", () => {
+    const older = session("studio", "older", 10, { title: "release notes draft" });
+    const found = [older, at("photos"), at("archived"), at("away"), session("server", "chat", 20, { assistant: true }), older];
+    const search = (query: string) => forwardBlocks({
+      all, from: "macbook/here", main: "server/main", persona: { groups: [], rest: [] }, agents: null, machines, rowOrder: byLatest,
+      query, online: (mid) => mid !== "nas", conversationTitle: (s) => s.title, found, foundTitle: "Other Agents",
+    });
+    // "photos" matches locally and stays in its computer's group; "older" is the hub's, not matched again by its text
+    const groups = search("photos").find((b) => b.id === "agents")!.groups;
+    expect(groups.map((g) => [g.id, g.title, g.sessions.map((x) => x.session_id)])).toEqual([
+      ["machine:studio", "Mac Studio", ["photos"]],
+      ["agents:found", "Other Agents", ["older"]],
+    ]);
+    // an archived Agent, an offline computer's and a Persona chat take no forward; nothing is found before anything is typed
+    expect(ids(search("photos"))).not.toEqual(expect.arrayContaining(["archived", "away", "chat"]));
+    expect(ids(search(""))).not.toContain("older");
+  });
+
   it("describe a row by who answers and its project, and its computer where rows mix them", () => {
     expect(targetDetail(all[1])).toBe("Codex · weather");
     expect(targetDetail(all[2], "Mac Studio")).toBe("Claude · photos · Mac Studio");

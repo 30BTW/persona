@@ -1,36 +1,25 @@
 // What the Split Stage's session picker finds for what is typed (#39365): every session, not only the sidebar's loaded
 // page. It is ⌘K's search (views/shell/overlays/Palette.tsx): the loaded rows ranked at once by ⌘K's own match, then the
-// hub's ranked search (`sessions_search`, lib/runtime-search.ts) for Agents and the manager's chat search
-// (`assistant_search`, lib/assistant-search.ts) for Persona chats, both asked 200 ms after the last key and cancelled by
-// the next one or by closing the picker. A hub without `sessions_search` is searched through the complete list
-// (lib/sessions.ts useFullAgentSessions), never the loaded page alone. Unlike ⌘K, nothing shown moves or goes when the
+// hub's finds for Agents (views/palette/hub-agent-search.ts: its ranked search, or the complete list on a hub without it)
+// and the manager's chat search (`assistant_search`, lib/assistant-search.ts) for Persona chats, both asked 200 ms after
+// the last key and cancelled by the next one or by closing the picker. Unlike ⌘K, nothing shown moves or goes when the
 // hub answers: its finds are added below what is shown, so the highlighted row and Enter stay on what the person sees.
-// A search that fails is asked again by itself, after 5, 10 and 20 seconds and then every 30 (the main session's choice
-// of 2026-12-23: no Retry button in the picker), never while the tab is in the background or once the picker is closed;
-// another query asks at once. The loaded matches stay to pick meanwhile.
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+// A search that fails is asked again by itself (views/palette/retry-backoff.ts); the loaded matches stay to pick meanwhile.
+import { useMemo } from "react";
 import { t } from "../../../i18n";
 import type { EvidenceSnippet } from "../../../lib/agent-chatlist-filter";
-import { agentSearchHit } from "../../../lib/agent-search";
-import { credentialOwner, subscribeCredentialOwner } from "../../../lib/api";
 import { ASSISTANT_SEARCH_FEATURE, useAssistantSearch } from "../../../lib/assistant-search";
 import { isBackgroundSupervisor } from "../../../lib/background-supervisor";
 import { personaChatMatch } from "../../../lib/chat-match";
 import { conversationDeleted } from "../../../lib/conversation-deleted";
-import { activityOf } from "../../../lib/format";
 import { agentKey } from "../../../lib/pins";
-import { runtimeOrder } from "../../../lib/runtime-list";
-import { RUNTIME_SEARCH_FEATURE } from "../../../lib/runtime-search";
-import { SESSIONS_LIST_FEATURE } from "../../../lib/session-list";
-import { useFullAgentSessions } from "../../../lib/sessions";
-import { searchHitSide } from "../../../lib/side-fold";
 import type { SplitSessionTarget } from "../../../lib/split-stage";
 import { useStore } from "../../../lib/store";
 import { byTime } from "../../../lib/times";
 import type { Interaction, Machine, Session } from "../../../lib/types";
-import { runtimeSearchKey, useRuntimeSearch } from "../../palette/RuntimeSearch";
-import { mergeRuntimeSession } from "../../palette/RuntimeSearchResults";
-import * as searchSupport from "../../palette/SearchSupport";
+import { rankAgents, useHubAgentSearch } from "../../palette/hub-agent-search";
+import { useRetryBackoff } from "../../palette/retry-backoff";
+import { runtimeSearchKey } from "../../palette/RuntimeSearch";
 
 /** Rows per group drawn from the loaded rows; the hub's finds come on top of these. */
 export const PICKER_GROUP_LIMIT = 60;
@@ -53,15 +42,6 @@ export interface PickerSearch {
    *  shown meanwhile is only what was loaded. */
   failed: string;
 }
-
-/** The waits before asking a failed search again, the last one repeating. */
-export const PICKER_RETRY_MS = [5_000, 10_000, 20_000, 30_000] as const;
-
-const onVisibility = (listener: () => void) => {
-  document.addEventListener("visibilitychange", listener);
-  return () => document.removeEventListener("visibilitychange", listener);
-};
-const pageShown = () => document.visibilityState !== "hidden";
 
 const own = (s: Session, evidence?: EvidenceSnippet): PickerHit => ({ key: agentKey(s), s, target: { mid: s.machine_id, sid: s.session_id }, ...(evidence ? { evidence } : {}) });
 
@@ -93,52 +73,25 @@ export function useSplitPickerSearch({ query, agents, chats, machines, preferTab
   const pins = useStore((s) => s.pins);
   const interactions = useStore((s) => s.interactions);
   const assistant = useStore((s) => s.assistant);
-  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
-  const runtime = useRuntimeSearch({
-    open: true,
-    jump: true,
-    query: text,
-    capable: features.includes(RUNTIME_SEARCH_FEATURE),
-    bounded: features.includes(SESSIONS_LIST_FEATURE),
-    module: searchSupport,
-    loadError: "",
-    owner,
-  });
-  const shown = useSyncExternalStore(onVisibility, pageShown, () => true);
-  // a hub without the ranked search (or one that turned out not to have it): the complete list, read while typed and
-  // shown (its own reads try again every few seconds after a failure, lib/sessions.ts; a hidden tab lets it go)
-  const full = useFullAgentSessions(runtime.fallback && shown);
+  const hub = useHubAgentSearch({ query: text, on: true, loaded: agents, preferTab });
   const said = useAssistantSearch(text, features.includes(ASSISTANT_SEARCH_FEATURE) && Boolean(assistant));
 
   const agentHits = useMemo((): PickerHit[] => {
     if (!text) return agents.slice(0, PICKER_GROUP_LIMIT).map((s) => own(s));
     const ctx = { machines: machines as Machine[], pins, interactions: interactions as Interaction[], now: Date.now() };
-    // ⌘K's rank: its match, 5 more for one not offline, then the hub's own order
-    const rank = (rows: readonly Session[]) => rows
-      .flatMap((s) => {
-        const found = agentSearchHit(s, text, ctx, preferTab);
-        return found.score ? [{ s, score: found.score + (activityOf(s) === "offline" ? 0 : 5), evidence: found.snippet }] : [];
-      })
-      .sort((a, b) => b.score - a.score || runtimeOrder(a.s, b.s))
-      .slice(0, PICKER_GROUP_LIMIT)
-      .map((hit) => own(hit.s, hit.evidence));
-    const found = rank(agents);
+    const found = rankAgents(agents, text, ctx, preferTab).slice(0, PICKER_GROUP_LIMIT).map((hit) => own(hit.s, hit.evidence));
     const rows = appender(found);
-    if (runtime.fallback) for (const hit of rank(full.sessions)) rows.add(hit);
-    const loaded = new Map(agents.map((s) => [runtimeSearchKey(s), s]));
-    for (const hit of runtime.hits) {
-      const side = searchHitSide(hit);
-      const at = rows.at(hit.session);
+    for (const hit of hub.finds) {
+      const at = rows.at(hit.s);
       if (at !== undefined) {
         // shown already: it stays where it is, its pane opening the side the hub found the words in
-        if (side) found[at] = { ...found[at], target: { mid: found[at].s.machine_id, sid: side }, evidence: hit.evidence ?? found[at].evidence };
+        if (hit.sid !== hit.s.session_id) found[at] = { ...found[at], target: { mid: found[at].s.machine_id, sid: hit.sid }, evidence: hit.evidence ?? found[at].evidence };
         continue;
       }
-      const s = mergeRuntimeSession(hit.session, loaded.get(runtimeSearchKey(hit.session)));
-      rows.add({ key: agentKey(s), s, target: { mid: s.machine_id, sid: side ?? s.session_id }, ...(hit.evidence ? { evidence: hit.evidence } : {}) });
+      rows.add({ key: agentKey(hit.s), s: hit.s, target: { mid: hit.s.machine_id, sid: hit.sid }, ...(hit.evidence ? { evidence: hit.evidence } : {}) });
     }
     return found;
-  }, [text, agents, machines, pins, interactions, preferTab, runtime.fallback, runtime.hits, full.sessions]);
+  }, [text, agents, machines, pins, interactions, preferTab, hub.finds]);
 
   const chatHits = useMemo((): PickerHit[] => {
     if (!text) return chats.slice(0, PICKER_GROUP_LIMIT).map((s) => own(s));
@@ -162,35 +115,13 @@ export function useSplitPickerSearch({ query, agents, chats, machines, preferTab
     return found;
   }, [text, chats, assistant, said.answer]);
 
-  // The ranked search's own error, unless the complete list stands in for it (a hub without the search says so).
-  const runtimeError = runtime.fallback ? "" : runtime.error;
-  const fullError = runtime.fallback ? full.error : "";
-  const failed = Boolean(text) && Boolean(runtimeError || fullError || said.failed);
-  const searching = Boolean(text) && !failed && (runtime.loading || said.searching || (runtime.fallback && !full.loaded));
-  // Failures in a row for this query: each waits longer before asking again; another query starts again at none.
-  const [tries, setTries] = useState({ text, count: 0 });
-  const count = tries.text === text ? tries.count : 0;
-  const again = useRef<() => void>(() => {});
-  again.current = () => {
-    if (runtimeError && runtime.retryable) runtime.retry();
-    if (said.failed) said.retry();
-  };
-  // the complete list asks again by itself; a query too long to search is not asked again
-  const waiting = failed && Boolean(runtimeError && runtime.retryable || said.failed);
-  useEffect(() => {
-    if (!waiting || !shown) return;
-    const id = setTimeout(() => {
-      setTries({ text, count: count + 1 });
-      again.current();
-    }, PICKER_RETRY_MS[Math.min(count, PICKER_RETRY_MS.length - 1)]);
-    return () => clearTimeout(id);
-  }, [waiting, shown, text, count]);
-  const stuck = runtimeError && !runtime.retryable ? runtimeError : "";
+  // the chat search asks again by itself as the Agents' does; its failure and the hub's read as one line
+  const chatTries = useRetryBackoff(text, Boolean(text) && said.failed, said.retry);
+  const chatRetrying = Boolean(text) && (said.failed || (said.searching && chatTries > 0));
   return {
     agents: agentHits,
     chats: chatHits,
-    searching: searching && count === 0,
-    // from the first failure until an answer: asking again shows no "searching" in between
-    failed: stuck || (failed || (searching && count > 0) ? t("split-stage.search_retrying") : ""),
+    searching: !hub.retrying && !chatRetrying && !hub.stuck && (hub.searching || (said.searching && chatTries === 0)),
+    failed: hub.stuck || (hub.retrying || chatRetrying ? t("split-stage.search_retrying") : ""),
   };
 }

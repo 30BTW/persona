@@ -15,6 +15,8 @@ import { Button, cx, Dialog, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { SearchField } from "../../ui/SearchField";
 import { Block, FixedRow, heldSessions, rowMachine, sidebarOrderNow, TargetRow } from "../chat/ForwardDialog";
+import { useHubAgentSearch } from "../palette/hub-agent-search";
+import { HubSearchStatus, hubSettled } from "../palette/HubSearchStatus";
 
 type Target = { kind: "persona" } | { kind: "session"; s: Session };
 
@@ -151,6 +153,9 @@ function SendTo({ file, since, query, setQuery, onClose, onBack }: { file: File;
   const held = useMemo(() => ({ sessions: heldSessions(), machines: getState().machines, assistant: getState().assistant, order: sidebarOrderNow() }), []);
   const a = held.assistant;
   const main = a?.main ? `${a.machine_id}/${a.main}` : undefined;
+  // what is typed also asks the hub for the Agents the page does not hold, as Forward to does
+  const hub = useHubAgentSearch({ query, on: true, loaded: held.sessions });
+  const found = useMemo(() => hub.finds.map((f) => f.s), [hub.finds]);
   const blocks = useMemo(
     () =>
       forwardBlocks({
@@ -160,8 +165,10 @@ function SendTo({ file, since, query, setQuery, onClose, onBack }: { file: File;
         ...held.order,
         query,
         online: (mid) => held.machines.find((m) => m.id === mid)?.online === true,
+        found,
+        foundTitle: t("chat-forwardto.other_agents"),
       }),
-    [held, main, query],
+    [held, main, query, found],
   );
   const machineOf = rowMachine(held.machines);
   const pick = (target: Target) => {
@@ -189,7 +196,8 @@ function SendTo({ file, since, query, setQuery, onClose, onBack }: { file: File;
               ))}
             </Block>
           ))}
-          {query.trim() && !blocks.length && <p className="px-2.5 py-6 text-center text-label text-ink-3">{t("chat-forwardto.no_match")}</p>}
+          {query.trim() && <HubSearchStatus search={hub} />}
+          {query.trim() && !blocks.length && hubSettled(hub) && <p className="px-2.5 py-6 text-center text-label text-ink-3">{t("chat-forwardto.no_match")}</p>}
         </div>
       </div>
     </Dialog>
