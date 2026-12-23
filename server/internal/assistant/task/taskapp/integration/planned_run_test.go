@@ -80,12 +80,16 @@ func TestTaskDetailNamesWhoItsPlanStarts(t *testing.T) {
 	serve := func(st assistant.Store) *assistant.Service {
 		return assistant.New(assistant.Options{ID: "assistant", Hub: plannedRunHub{}, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}})
 	}
-	read := func(svc *assistant.Service, role, id string) *assistantwire.TaskPlannedRun {
-		t.Helper()
+	get := func(svc *assistant.Service, role, id string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/"+id, nil)
 		r.Header.Set(assistant.RoleHeader, role)
 		w := httptest.NewRecorder()
 		svc.ServeHTTP(w, r)
+		return w
+	}
+	read := func(svc *assistant.Service, role, id string) *assistantwire.TaskPlannedRun {
+		t.Helper()
+		w := get(svc, role, id)
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s reads %s: %d %s", role, id, w.Code, w.Body)
 		}
@@ -113,8 +117,14 @@ func TestTaskDetailNamesWhoItsPlanStarts(t *testing.T) {
 	if got := planned("extension", "not_started"); got != nil {
 		t.Errorf("an extension reads the planned run: %+v", got)
 	}
-	// the page still opens when the plan cannot be read; it only does not say who
-	if got := read(serve(plansUnreadable{store}), "full", "not_started"); got != nil {
+	// While a plan cannot be read, a task that waits for its start cannot say what it waits for: its page answers 503, as the
+	// lists do when what is queued cannot be read (todo/projection/integration). The page of one that does not wait still
+	// opens; it only does not say who.
+	unread := serve(plansUnreadable{store})
+	if w := get(unread, "full", "not_started"); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("a task that waits for its start, its plan unread: %d %s, want 503", w.Code, w.Body)
+	}
+	if got := read(unread, "full", "start_failed"); got != nil {
 		t.Errorf("planned run without its plan = %+v, want none", got)
 	}
 }
