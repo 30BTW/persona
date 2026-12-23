@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
 
 func TestMain(m *testing.M) {
@@ -91,6 +92,28 @@ func shortTempDir(t *testing.T, prefix string) string {
 	return d
 }
 
+// SetACPCommandForTest replaces the session worker, but launcher discovery
+// still looks for cursor-agent in the shell's PATH.
+func installFakeCursorAgent(t *testing.T) {
+	t.Helper()
+	if os.Getenv("PERSONA_TEST_CURSOR_USAGE_TRACE") != "" {
+		return // The usage tests install their own instrumented cursor-agent.
+	}
+	bin := t.TempDir()
+	agent := fakeexe.Write(t, filepath.Join(bin, "cursor-agent"), `#!/bin/sh
+if [ "$1" = --model ]; then shift 2; fi
+case "$1" in
+  status) echo 'Logged in as test' ;;
+  models) echo 'auto - Auto (default)' ;;
+  acp) GO_WANT_FAKE_CURSOR_ACP=1 exec "$PERSONA_TEST_CURSOR_EXE" acp ;;
+  *) exit 2 ;;
+esac
+`)
+	t.Setenv("PERSONA_TEST_CURSOR_EXE", os.Args[0])
+	t.Setenv("PERSONA_CURSOR_BIN", agent)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 func startStandaloneCursorNode(t *testing.T, opts standaloneOpts) *standaloneHarness {
 	t.Helper()
 	home := opts.home
@@ -112,6 +135,7 @@ func startStandaloneCursorNode(t *testing.T, opts standaloneOpts) *standaloneHar
 	t.Setenv("PERSONA_HOME", dir)
 	t.Setenv("PERSONA_CURSOR_HOME", cursorHome)
 	t.Setenv("PERSONA_CURSOR_ACP", "")
+	installFakeCursorAgent(t)
 
 	host, err := node.New("test")
 	if err != nil {
