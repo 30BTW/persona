@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/larkagentmodel"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
+	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/modruntime"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
@@ -255,6 +256,10 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 	active, ok := c.Active()
 	if !ok {
 		return nil, true, logicalRefusal(ctx, "unavailable")
+	}
+	if epoch, auto := maincompact.SegmentEpoch(ctx); method == DeviceAssistantCompact && auto &&
+		(epoch != c.Epoch || s.logicalHistory().IsZeroTurnPreparedSegment(ctx, c, active)) {
+		return nil, true, logicalRefusal(ctx, "conversation_changed")
 	}
 	if logicalSendMethod(method) && c.Switch == nil && s.logicalHistory().IsVanishedZeroTurnSegment(ctx, c, active) {
 		client, _ := p["client_msg_id"].(string)
