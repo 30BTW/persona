@@ -32,6 +32,9 @@ import (
 // nodeEventCheckWait bounds the tombstone check of a node's event (#18578: never hold the node's read loop).
 const nodeEventCheckWait = 3 * time.Second
 
+// InputQueued takes the hub's report of a queued send as the node's own, less NodeEvent's segment check: it names a logical conversation.
+func (s *Service) InputQueued(raw json.RawMessage) { s.nodeEvent(assistantwire.QueuedTurn(raw)) }
+
 // NodeEvent takes a node's event before the hub does (devices.Options.Event); false: the hub does not get it.
 func (s *Service) nodeEvent(machine, event string, params json.RawMessage) bool {
 	if event == "launchers.changed" {
@@ -84,6 +87,9 @@ func (s *Service) nodeEvent(machine, event string, params json.RawMessage) bool 
 			s.setSessions(machine, p.Sessions)
 		}
 		return false // the hub gets the list as the apps do (fleet.sessions)
+	case nodeproto.EventSessionTurn: // which message a turn runs: its third-party mark is that turn's (autonomy/taint)
+		s.autonomyEngine().NoteNodeTurnJSON(s.canonical(machine), params)
+		return false
 	case "sessions.revs":
 		s.syncPlanInteractions(machine)
 	case "session.items": // the channels' (fleet_follow.go); the apps get them from the hub

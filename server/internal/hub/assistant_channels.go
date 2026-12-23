@@ -65,8 +65,9 @@ func (h *Hub) channelsDeviceCall(ctx context.Context, m *Machine, p assistantwir
 }
 
 // sendOnce sends with the same once-only guard as the app (send.go): a message id is sent at most once, answered as its
-// node answers (the thread a waiting Codex's first message began: larkxdm FirstMessage), or sent_before. A clarification
-// proof is consumed only after that guard agrees to send, and is valid for its exact card, manager, destination, text and client_msg_id.
+// node answers (queued: autonomy/taint; the thread a waiting Codex's first message began: larkxdm FirstMessage), or
+// sent_before. A clarification proof is consumed only after that guard agrees to send, and is valid for its exact card,
+// manager, destination, text and client_msg_id.
 func (h *Hub) sendOnce(ctx context.Context, m *Machine, method string, p map[string]any, manager string) (json.RawMessage, error) {
 	id, _ := p["client_msg_id"].(string)
 	sid, _ := p["session_id"].(string)
