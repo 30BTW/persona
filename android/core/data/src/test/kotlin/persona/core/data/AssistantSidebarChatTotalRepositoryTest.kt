@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -20,6 +21,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import persona.core.contracts.AssistantSettingsChangedEvent
+import persona.core.contracts.DirectionsEvent
 import persona.core.contracts.Hello
 import persona.core.contracts.Machine
 import persona.core.contracts.ServerEvent
@@ -35,12 +37,20 @@ class AssistantSidebarChatTotalRepositoryTest {
 
     private class FakeTransport(
         override val scope: String = "hub-a",
+        private val onDirections: suspend () -> JsonObject = { throw UnsupportedOperationException() },
         private val onAssistant: suspend (String?) -> JsonObject,
     ) : InboxAssistantTransport {
+        override suspend fun directionsTreeOf(manager: String?, conversationHomes: Boolean) = onDirections()
         override suspend fun assistantOf(manager: String?): JsonObject = onAssistant(manager)
         override suspend fun assistant(): JsonObject = onAssistant(null)
         override suspend fun pins(): JsonObject = buildJsonObject { put("sessions", buildJsonArray { }) }
-        override suspend fun createConversation(main: Boolean): JsonObject = error("unused")
+        override suspend fun createConversation(main: Boolean) = buildJsonObject {
+            put("session", buildJsonObject {
+                put("machine_id", "mac")
+                put("session_id", "created")
+                put("assistant", true)
+            })
+        }
         override suspend fun inbox(): JsonObject = error("unused")
         override suspend fun setDone(itemId: String, done: Boolean): JsonObject = error("unused")
         override suspend fun reply(itemId: String?, feedId: String?, text: String, clientId: String): JsonObject = error("unused")
@@ -55,13 +65,214 @@ class AssistantSidebarChatTotalRepositoryTest {
         override suspend fun refresh() = Unit
     }
 
-    private fun assistantJson(count: Int?): JsonObject = buildJsonObject {
+    private fun assistantJson(count: Int?, chat: String? = null): JsonObject = buildJsonObject {
         put("machine_id", "mac")
         put("main", "main-1")
-        put("conversations", buildJsonArray { })
+        put("conversations", buildJsonArray {
+            if (chat != null) add(buildJsonObject {
+                put("machine_id", "mac")
+                put("session_id", chat)
+                put("assistant", true)
+            })
+        })
         if (count != null) {
             put("sidebar", buildJsonObject { put("unarchived_chat_count", count) })
         }
+    }
+
+    // Like InboxModule, keep one transport for the lifetime of the repository, including across Hellos.
+    private inner class FixedConnection(scope: TestScope) : InboxAssistantConnection {
+        private val reads = ArrayDeque<Pair<String?, CompletableDeferred<JsonObject>>>()
+        var directionsGate: CompletableDeferred<Unit>? = null
+        private val transport = FakeTransport(onDirections = {
+            directionsGate?.await()
+            throw UnsupportedOperationException("Direction tree unavailable")
+        }) { manager ->
+            val reply = CompletableDeferred<JsonObject>()
+            reads.addLast(manager to reply)
+            reply.await()
+        }
+        override val current: StateFlow<InboxAssistantTransport?> = MutableStateFlow(transport)
+        val events = MutableSharedFlow<ServerEvent>(extraBufferCapacity = 8)
+        val repo = RealAssistantRepository(this, sessions(), scope.backgroundScope, events = events)
+        val total get() = repo.assistant.value.sidebarUnarchivedChatCount
+        val chats get() = repo.assistant.value.conversations.map { it.sessionId }
+
+        fun nextRead(expectedManager: String = "assistant"): CompletableDeferred<JsonObject> {
+            val (manager, reply) = reads.removeFirst()
+            assertEquals(expectedManager, manager)
+            return reply
+        }
+    }
+
+    private fun TestScope.connected(): FixedConnection {
+        val connection = FixedConnection(this)
+        runCurrent()
+        connection.nextRead().complete(assistantJson(5, "cached"))
+        runCurrent()
+        assertEquals(5, connection.total)
+        return connection
+    }
+
+    @Test fun returningToCachedManagerKeepsChatsButWaitsForItsNewTotal() = runTest {
+        val connection = connected()
+        AssistantManagerChoice.pick("work")
+        runCurrent()
+        connection.nextRead("work").complete(assistantJson(12))
+        runCurrent()
+        connection.events.emit(AssistantSettingsChangedEvent("assistant", sidebarUnarchivedChatCount = 8))
+        runCurrent()
+        assertEquals(12, connection.total)
+
+        AssistantManagerChoice.pick(null)
+        runCurrent()
+        val slow = connection.nextRead()
+        assertEquals(listOf("cached"), connection.chats)
+        assertNull(connection.total)
+        slow.complete(assistantJson(8))
+        runCurrent()
+        assertEquals(8, connection.total)
+    }
+
+    @Test fun rapidRoundTripRetiresTotalEvenWhenTheIntermediateChoiceIsConflated() = runTest {
+        val connection = connected()
+        AssistantManagerChoice.pick("work")
+        AssistantManagerChoice.pick(null)
+        runCurrent()
+        assertEquals(listOf("cached"), connection.chats)
+        assertNull(connection.total)
+        connection.nextRead().complete(assistantJson(13))
+        runCurrent()
+        assertEquals(13, connection.total)
+    }
+
+    @Test fun failedReturnDoesNotResurrectCachedTotal() = runTest {
+        val connection = connected()
+        AssistantManagerChoice.pick("work")
+        runCurrent()
+        connection.nextRead("work").complete(assistantJson(12))
+        runCurrent()
+        connection.events.emit(AssistantSettingsChangedEvent("assistant", sidebarUnarchivedChatCount = 9))
+        runCurrent()
+        AssistantManagerChoice.pick(null)
+        runCurrent()
+        connection.nextRead().completeExceptionally(IllegalStateException("offline"))
+        runCurrent()
+        assertEquals(listOf("cached"), connection.chats)
+        assertNull(connection.total)
+    }
+
+    @Test fun helloHidesTotalImmediatelyThroughSlowReadAndMissingField() = runTest {
+        val connection = connected()
+        connection.events.emit(Hello(hubId = "hub-a"))
+        runCurrent()
+        assertNull(connection.total)
+        advanceTimeBy(500)
+        val slow = connection.nextRead()
+        assertEquals(listOf("cached"), connection.chats)
+        assertNull(connection.total)
+        slow.complete(assistantJson(null, "older-hub"))
+        runCurrent()
+        assertEquals(listOf("older-hub"), connection.chats)
+        assertNull(connection.total)
+    }
+
+    @Test fun failedReconnectRejectsEarlierFullAndSettingsReads() = runTest {
+        val connection = connected()
+        backgroundScope.launch { connection.repo.refresh() }
+        runCurrent()
+        val oldFull = connection.nextRead()
+        connection.events.emit(AssistantSettingsChangedEvent("assistant"))
+        runCurrent()
+        val oldSettings = connection.nextRead()
+        connection.events.emit(Hello(hubId = "hub-a"))
+        advanceTimeBy(500)
+        connection.nextRead().completeExceptionally(IllegalStateException("offline"))
+        runCurrent()
+        assertNull(connection.total)
+        oldFull.complete(assistantJson(6))
+        runCurrent()
+        assertNull(connection.total)
+        oldSettings.complete(assistantJson(7))
+        runCurrent()
+        assertNull(connection.total)
+    }
+
+    @Test fun helloFencesOldReadEvenWhenTheTotalIsAlreadyUnknown() = runTest {
+        val connection = FixedConnection(this)
+        runCurrent()
+        val startup = connection.nextRead()
+        connection.events.emit(Hello(hubId = "hub-a"))
+        runCurrent()
+        startup.complete(assistantJson(6))
+        runCurrent()
+        assertNull(connection.total)
+        advanceTimeBy(500)
+        connection.nextRead().complete(assistantJson(0))
+        runCurrent()
+        assertEquals(0, connection.total)
+    }
+
+    @Test fun liveTotalBeforeDebouncedReconnectReadWinsOverItsSnapshot() = runTest {
+        val connection = connected()
+        val directions = CompletableDeferred<Unit>()
+        connection.directionsGate = directions
+        connection.events.emit(DirectionsEvent)
+        runCurrent()
+        connection.events.emit(Hello(hubId = "hub-a"))
+        runCurrent()
+        assertNull(connection.total)
+        connection.events.emit(AssistantSettingsChangedEvent("assistant", sidebarUnarchivedChatCount = 0))
+        runCurrent()
+        assertEquals(0, connection.total)
+        directions.complete(Unit)
+        advanceTimeBy(500)
+        connection.nextRead().complete(assistantJson(5, "fresh"))
+        runCurrent()
+        assertEquals(listOf("fresh"), connection.chats)
+        assertEquals(0, connection.total)
+        backgroundScope.launch { connection.repo.refresh() }
+        runCurrent()
+        connection.nextRead().complete(assistantJson(11))
+        runCurrent()
+        assertEquals(11, connection.total)
+    }
+
+    @Test fun creationDuringColdStartCannotRestoreAPreHelloConfigTotal() = runTest {
+        val connection = FixedConnection(this)
+        runCurrent()
+        val startup = connection.nextRead()
+        backgroundScope.launch { connection.repo.startConversation() }
+        runCurrent()
+        val config = connection.nextRead()
+        connection.events.emit(Hello(hubId = "hub-a"))
+        runCurrent()
+        config.complete(assistantJson(7))
+        runCurrent()
+        assertEquals(listOf("created"), connection.chats)
+        assertNull(connection.total)
+        startup.complete(assistantJson(5))
+        runCurrent()
+        assertNull(connection.total)
+    }
+
+    @Test fun liveTotalDuringReconnectReadSurvivesLateResponses() = runTest {
+        val connection = connected()
+        backgroundScope.launch { connection.repo.refresh() }
+        runCurrent()
+        val old = connection.nextRead()
+        connection.events.emit(Hello(hubId = "hub-a"))
+        advanceTimeBy(500)
+        val reconnect = connection.nextRead()
+        connection.events.emit(AssistantSettingsChangedEvent("assistant", sidebarUnarchivedChatCount = 9))
+        runCurrent()
+        assertEquals(9, connection.total)
+        reconnect.complete(assistantJson(null))
+        runCurrent()
+        assertEquals(9, connection.total)
+        old.complete(assistantJson(6))
+        runCurrent()
+        assertEquals(9, connection.total)
     }
 
     @Test fun decodesExplicitZeroAndOmitsOlderHubMissingSidebarWithoutReloadOnSidebarPush() = runTest {

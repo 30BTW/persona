@@ -64,9 +64,20 @@ class AssistantConversationTagsTest {
         runCurrent()
         assertEquals(listOf("after", "trip"), conversation().tags)
 
-        // Empty tag sets are omitted by the hub's JSON, so their pushed row carries no tags field.
+        // An older hub can omit tags from a summary. Only an explicit empty list clears them.
         sessions.sessions.value = listOf(JsonCodec.decodeFromString(
             """{"machine_id":"mac","session_id":"c1","assistant":true,"waiting":false}"""))
+        runCurrent()
+        assertEquals(listOf("after", "trip"), conversation().tags)
+
+        sessions.sessions.value = listOf(JsonCodec.decodeFromString(
+            """{"machine_id":"mac","session_id":"c1","assistant":true,"waiting":false,"tags":[]}"""))
+        runCurrent()
+        assertEquals(emptyList<String>(), conversation().tags)
+
+        // A complete row, unlike a summary, replaces the entire tag field.
+        sessions.sessions.value = listOf(JsonCodec.decodeFromString(
+            """{"machine_id":"mac","session_id":"c1","assistant":true}"""))
         runCurrent()
         assertNull(conversation().tags)
     }

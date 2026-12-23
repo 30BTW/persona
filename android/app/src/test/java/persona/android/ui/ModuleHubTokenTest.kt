@@ -70,7 +70,7 @@ class ModuleHubTokenTest {
                     )
                     connection.use { socket ->
                         val hub = Hub(ApiClient(homeUrl, "home-credential", socket.http.client), scope, socket)
-                        val moduleHub = moduleHubFor("scope-home", hub) { true }
+                        val moduleHub = moduleHubFor("scope-home", hub, isCurrent = { true })
 
                         assertEquals("home-credential", moduleHub.token)
 
