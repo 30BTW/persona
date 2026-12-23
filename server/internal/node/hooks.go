@@ -245,11 +245,15 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 		}
 		return elicitationOutput(ix, res), nil
 
-	case (in.HookEventName == "PreToolUse" || in.HookEventName == "PermissionRequest") && !nodekit.VisitorHookAllowsTool(in.ToolName) && n.isVisitorSession(sid):
-		if in.HookEventName == "PreToolUse" {
-			return preToolDecision("deny", nodekit.VisitorToolDeniedMessage), nil
+	case (in.HookEventName == "PreToolUse" || in.HookEventName == "PermissionRequest") && !nodekit.VisitorHookAllowsTool(in.ToolName) && (n.isVisitorSession(sid) || n.isRouterSession(sid)):
+		msg := nodekit.VisitorToolDeniedMessage
+		if !n.isVisitorSession(sid) {
+			msg = nodekit.RouterToolDeniedMessage
 		}
-		return permissionDecision(map[string]any{"behavior": "deny", "message": nodekit.VisitorToolDeniedMessage}), nil
+		if in.HookEventName == "PreToolUse" {
+			return preToolDecision("deny", msg), nil
+		}
+		return permissionDecision(map[string]any{"behavior": "deny", "message": msg}), nil
 
 	case in.HookEventName == "PreToolUse" && cuaToolOf(in.ToolName) != "":
 		// An Agent's own Cua Driver: never System Settings or a permission prompt (cua_gate.go, #4349).
