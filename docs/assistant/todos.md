@@ -347,6 +347,15 @@ page with its next list read. The hub stamps each card with its manager as it do
 and a scoped device get no `cards`, and a server that does not know the parameter sends none; the web then reads the
 details of up to 30 waiting tasks one by one.
 
+**Older closed tasks (#36104, #39522).** The manager's book holds every to-do, but of a task that closed more than seven
+days before the manager started it holds only a header: its notes, reviews and brief stay in the database. A list reads
+them there for all such tasks at once. What was read is kept, decoded, for the next list: up to 32 MiB of notes and
+reviews and 8 MiB of briefs, counted by their size in the database (decoded they take about nine tenths of it). When not
+all of it fits, what was used last stays and each list reads the rest again; one task too many never empties the cache.
+A task that is written moves into the book, whole, and leaves the cache, so the next read has the change. What a
+transaction reads is not kept, since it may not be committed. Each restart moves the seven days forward and so adds to
+the older tasks.
+
 **Which to-dos are tasks.** A to-do is listed when it has task work: Agents, a plan, done-when criteria, pieces or a
 `part_of` request, prerequisites (`after`), a structured wait (`waiting_kind`), a task origin, repositories, an
 external run or an explicit `item_type` of `task`. The rest are the personal checklist's items. While the Personal
