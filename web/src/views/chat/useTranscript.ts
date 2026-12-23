@@ -5,7 +5,7 @@ import { t } from "../../i18n";
 import { api, ApiError, credentialOwner, errorText, HubTimeoutError, isAbort, isNetworkFailure, READ_TIMEOUT_MS, sessionHistoryNotFound, sessionPath } from "../../lib/api";
 import { itemsPageQuery, noteItemsRead, takeEarlyItems, type ItemsTimelineQuery } from "../../lib/early-reads";
 import { isProgramError } from "../../lib/network-failure";
-import { holdReload } from "../../lib/new-version";
+import { holdReload } from "../../lib/reload-holds";
 import { sessionLoadError } from "../../lib/session-link";
 import { getState, listenSession, markConversationDeleted, send, type ItemsEvent } from "../../lib/store";
 import { afterPull, afterPush, FRESH_TALLY, newestItemAt, notLive as tallyNotLive, RevWatch, shouldPull, type StaleTally } from "../../lib/stale-page";

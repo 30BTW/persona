@@ -17,7 +17,10 @@
 import { BASE } from "./base";
 import { clientCompatRefusal, onClientCompatRefusal, type ClientCompatRefusal } from "./api";
 import { reloadClearingShell } from "./chunk-recovery";
+import { reloadHeld } from "./reload-holds";
 import { onHello } from "./store";
+
+export { holdReload, reloadHeld } from "./reload-holds";
 
 /** How long the page has to be left alone before it reloads by itself. */
 export const QUIET_MS = 60_000;
@@ -144,22 +147,6 @@ export function quietMs(): number {
     for (const ev of ["keydown", "pointerdown", "wheel", "touchstart"]) addEventListener(ev, () => (lastInput = Date.now()), { capture: true, passive: true });
   }
   return Date.now() - lastInput;
-}
-
-const holds = new Map<symbol, () => string>();
-
-/** Holds this page's own reloads (a new build's, a language another tab picked) while something live would be lost,
- *  `why` saying so in the update's toast; returns the release. The newest hold's words are shown. */
-export function holdReload(why: () => string): () => void {
-  const key = Symbol("hold");
-  holds.set(key, why);
-  return () => void holds.delete(key);
-}
-
-/** The newest hold's words, none without a hold. */
-export function reloadHeld(): string | undefined {
-  const last = [...holds.values()].at(-1);
-  return last?.();
 }
 
 /** This page's calm now: whether it may reload itself (mayReload) for a new build or a language another tab picked
