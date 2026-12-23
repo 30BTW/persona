@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Settings › Labs "Right-hand workspace" (#30419): a browser-local trial that starts off.
+// Settings › Labs "Right-hand workspace" (#30419): browser fallback for older managers.
 import { afterEach, expect, it, vi } from "vitest";
 import { parseDocument } from "./configuration/contract";
 import { WORKSPACE_LAB_KEY, workspaceLabsSource } from "./labs-workspace";
@@ -15,7 +15,7 @@ it("writes the key the side panel and the chat header read", () => {
   expect(WORKSPACE_LAB_KEY).toBe(header.WORKSPACE_LAB_KEY);
 });
 
-it("offers a browser-local trial that starts off and can be saved and reset", async () => {
+it("saves and resets locally when the manager does not support the trial", async () => {
   const source = workspaceLabsSource();
   const { doc } = parseDocument(await source.read());
   expect(doc.values.enabled).toBe(false);

@@ -15,6 +15,10 @@ import (
 // catalogPrompts is the modules' PromptPort as the assistant gives it (modules_ports.go): Translate is the core catalog.
 type catalogPrompts struct{ modapi.PromptPort }
 
+func (catalogPrompts) ToolPrompt(name string) (string, modapi.ToolSchema) {
+	return name, modapi.ToolSchema(`{"type":"object"}`)
+}
+
 func (catalogPrompts) Translate(lang, key string, args map[string]any) string {
 	return i18n.T(i18n.Lang(lang), key, i18n.Args(args))
 }

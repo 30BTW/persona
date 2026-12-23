@@ -37,6 +37,7 @@ const happyView: AssistantInfo = {
   tasks_kernel: false, timeline_highlights: false, switch_reference_handoff: false, collaboration_roles: false, agents_highlights: false, focused_directions: null, task_detail_tabs: null, rpg_role_icons: null, main_context_menu: null, hide_leader_view_bar: null, labs_seen: [],
   verify_drawer: null, review_report: null, sidebar_keep_place: null, code_projects: null,
   sidebar_derived_click_popover: null,
+  kb_topic_tree: null, side_workspace: null, session_insights: null, selection_menu: null,
 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const noop = () => {};
@@ -121,7 +122,7 @@ describe("the Labs read receipt", () => {
 
     await act(async () => labs().click());
     const newOnEntry = ["assistant-timeline-highlights", "assistant-switch-reference-handoff", "assistant-agents-highlights", "assistant-collaboration-workspace",
-      "focused_directions", "task_detail_tabs", "rpg_role_icons", "assistant-main-context-menu", TERMINAL_LOCAL_OUTPUT_LABS_ID, "sidebar-keep-place", "code-projects", "verify-drawer", "review-report"];
+      "focused_directions", "task_detail_tabs", "rpg_role_icons", "assistant-main-context-menu", TERMINAL_LOCAL_OUTPUT_LABS_ID, "sidebar-keep-place", "code-projects", "verify-drawer", "review-report", "kb-topic-tree", "side-workspace", "session-insights", "selection-menu"];
     await vi.waitFor(() => expect(newCards().sort()).toEqual([...newOnEntry].sort()));
     await expectNoSettingsIndicator();
     expect(labs().getAttribute("aria-label")).toBeNull();

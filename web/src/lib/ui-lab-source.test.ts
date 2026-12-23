@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
+import { kbTopicTreeLabsSource } from "./labs-kb-topic-tree";
+import { workspaceLabsSource } from "./labs-workspace";
+import { sessionInsightsLabsSource } from "./labs-session-insights";
+import { selectionMenuLabsSource } from "./labs-selection-menu";
 import { codeProjectsLabsSource } from "./labs-code-projects";
 import { reviewReportLabsSource } from "./labs-review-report";
 import { sidebarKeepPlaceLabsSource } from "./labs-sidebar-keep-place";
@@ -8,6 +12,10 @@ import { uiLabStorageKey } from "./labs-catalog";
 import { api } from "./api";
 import { parseDocument } from "./configuration/contract";
 import { MANAGER_HEADER } from "./manager-choice";
+import { getState } from "./store";
+import { kbTopicTree } from "./labs-kb-topic-tree-store";
+import { workspaceLab } from "./labs";
+import { sessionInsightsLab } from "./session-insights-lab";
 import { uiLabSource } from "./ui-lab-source";
 
 vi.mock("./api", async (original) => ({ ...await original<typeof import("./api")>(), api: vi.fn() }));
@@ -23,8 +31,35 @@ const labs = [
   ["review_report", "review_report", reviewReportLabsSource],
   ["sidebar_keep_place", "keep_place", sidebarKeepPlaceLabsSource],
   ["code_projects", "enabled", codeProjectsLabsSource],
+  ["kb_topic_tree", "topic_tree", kbTopicTreeLabsSource],
+  ["side_workspace", "enabled", workspaceLabsSource],
+  ["session_insights", "session_insights", sessionInsightsLabsSource],
+  ["selection_menu", "enabled", selectionMenuLabsSource],
 ] as const;
 
+it.each([
+  ["kb_topic_tree", kbTopicTree],
+  ["side_workspace", workspaceLab],
+  ["session_insights", sessionInsightsLab],
+] as const)("reads %s from the current assistant before browser storage", (id, read) => {
+  const state = getState();
+  const previous = state.assistant;
+  try {
+    localStorage.setItem(uiLabStorageKey(id), "1");
+    const profile = { machine_id: "example", conversations: [] };
+    Object.assign(state, { assistant: { ...profile, [id]: null } });
+    expect(read()).toBe(true);
+    Object.assign(state, { assistant: { ...profile, [id]: false } });
+    expect(read()).toBe(false);
+    localStorage.setItem(uiLabStorageKey(id), "0");
+    Object.assign(state, { assistant: { ...profile, [id]: true } });
+    expect(read()).toBe(true);
+    Object.assign(state, { assistant: { ...profile, manager: "other", [id]: true } });
+    expect(read()).toBe(false);
+  } finally {
+    Object.assign(state, { assistant: previous });
+  }
+});
 
 it.each(labs)("saves an unset %s and honors explicit opt-out", async (id, field, sourceFor) => {
   const source = sourceFor(manager);

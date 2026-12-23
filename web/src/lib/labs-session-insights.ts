@@ -1,24 +1,15 @@
 import { t } from "../i18n";
-import {
-  checkUpdate,
-  CONFIGURATION_VERSION,
-  ConfigurationError,
-  type ConfigurationDocument,
-  type ConfigurationSource,
-  type ConfigurationUpdate,
-} from "./configuration/contract";
-
-import { sessionInsightsLab, subscribeSessionInsightsLab, writeSessionInsightsLab } from "./session-insights-lab";
+import { CONFIGURATION_VERSION, type ConfigurationDocument } from "./configuration/contract";
+import { uiLabFormSource } from "./ui-lab-source";
 
 export const SESSION_INSIGHTS_LAB_ID = "session-insights";
 const FIELD = "session_insights";
 
-function document_(): ConfigurationDocument {
-  const enabled = sessionInsightsLab();
+function document_(enabled: boolean, revision: string, shared: boolean): ConfigurationDocument {
   return {
     schema_version: CONFIGURATION_VERSION,
     id: SESSION_INSIGHTS_LAB_ID,
-    revision: String(enabled),
+    revision,
     title: t("settings-labs.work_area"),
     groups: [
       {
@@ -32,7 +23,7 @@ function document_(): ConfigurationDocument {
             title: t("settings-labs.session_insights_title"),
             description: t("settings-labs.session_insights_hint"),
             details: [
-              { title: t("settings-labs.scope"), description: t("settings-labs.scope_browser") },
+              { title: t("settings-labs.scope"), description: shared ? t("settings-labs.scope_shared_web") : t("settings-labs.scope_browser") },
               { title: t("settings-labs.activation"), description: t("settings-labs.session_insights_activation") },
               { title: t("settings-labs.rollback"), description: t("settings-labs.session_insights_rollback") },
             ],
@@ -44,19 +35,6 @@ function document_(): ConfigurationDocument {
   };
 }
 
-export function sessionInsightsLabsSource(): ConfigurationSource {
-  return {
-    key: `labs:${SESSION_INSIGHTS_LAB_ID}`,
-    read: async () => document_(),
-    update: async (update: ConfigurationUpdate) => {
-      const refused = checkUpdate(document_(), update);
-      if (refused) throw refused;
-      const enabled = update.reset?.includes(FIELD) ? false : update.changes?.[FIELD] === true;
-      if (!writeSessionInsightsLab(enabled)) {
-        throw new ConfigurationError("storage_failed", t("settings-labs.save_failed"));
-      }
-      return document_();
-    },
-    subscribe: subscribeSessionInsightsLab,
-  };
+export function sessionInsightsLabsSource(manager?: string) {
+  return uiLabFormSource(manager, "session_insights", FIELD, document_);
 }

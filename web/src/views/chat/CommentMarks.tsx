@@ -11,6 +11,7 @@ import { addQuote, cancelNote, getQuotes, removeQuote, setCommentImages, setNote
 import { focusComposer } from "../../lib/card-keys";
 import { selectionAutofocusLab } from "../../lib/labs";
 import { dataSaverEnabled } from "../../lib/lazy-page";
+import { uiLabPreference } from "../../lib/ui-lab-preferences";
 import { useLinkManager, useShownManager } from "../../lib/manager-choice";
 import { modelPurpose } from "../../lib/model-config";
 import { focusKind } from "../../lib/shortcuts";
@@ -49,18 +50,9 @@ interface PinEdit {
   originalImages?: readonly CommentImage[];
 }
 
-// Settings › Labs "Menu for selected words" (#31799): off by default, in this browser only. The Labs page
-// (lib/labs-selection-menu.ts) writes the key, a test holds the two equal. Read at each right click, so turning it on or
-// off applies to the next one; off, the browser keeps its own menu over the words.
+// Read at each right click so a shared change applies to the next selection.
 export const SELECTION_MENU_LAB_KEY = "persona.labs.selection_menu";
-
-function selectionMenuLab(): boolean {
-  try {
-    return localStorage.getItem(SELECTION_MENU_LAB_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
+const selectionMenuLab = uiLabPreference("selection_menu").read;
 
 /** A right click, or a Mac's Control-click: the press that asks for a context menu. */
 function contextPress(e: PointerEvent): boolean {

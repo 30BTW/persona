@@ -15,7 +15,7 @@ import { Button } from "../../ui/atoms";
 import { Card, onPlainClick, SectionTitle, TonePill } from "./KBParts";
 
 export function TopicPoints({ detail, onOpen }: { detail: KBDetail; onOpen: (e: KBEntry) => void }) {
-  // The topic tree (Labs, browser-local): every subtopic level is drawn, none folded into the second.
+  // The topic tree (Labs): every subtopic level is drawn, none folded into the second.
   const nested = useSyncExternalStore(subscribeKbTopicTree, kbTopicTree, kbTopicTree);
   const root = groupPoints(detail.points);
   const links = detail.links;

@@ -16,7 +16,7 @@
 // The New tab (#35847, panel kind "new-tab"): + beside the tabs puts it in the temporary tab's place, and it is what the
 // workspace shows when its last tab closes with no tab to go back to. It lists what the conversation can open; a page
 // with a tab of its own shows that tab as it was (one of each), any other takes the New tab's place.
-import { useSyncExternalStore } from "react";
+import { workspaceLab } from "./labs";
 import { executionMachineId } from "./mesh";
 import { taskChatAgents, taskRoute } from "./handoff";
 import { canGoBack, closePanel, getPanel, openPanel, popPanel, subscribePanel, type Panel } from "./panel";
@@ -30,31 +30,7 @@ import {
 
 export { chatAgents, chatTasks, type ChatAgent, type WorkspaceSubject };
 
-// The trial's switch as the side panel reads it; Settings › Labs writes it (lib/labs-workspace.ts spells the same key, a
-// test holds them equal). Neither the chat's first screen nor a module the two lazy parts share carries it: a shared one
-// would be a chunk of its own, whose name the first screen's preload map would list.
-export const WORKSPACE_LAB_KEY = "persona.labs.side_workspace";
-
-export function workspaceLab(): boolean {
-  try {
-    return localStorage.getItem(WORKSPACE_LAB_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function subscribeWorkspaceLab(l: () => void): () => void {
-  const storage = (e: StorageEvent) => {
-    if (e.key === null || e.key === WORKSPACE_LAB_KEY) l();
-  };
-  window.addEventListener("storage", storage);
-  return () => window.removeEventListener("storage", storage);
-}
-
-/** The switch, kept current (the Labs page in this tab, or another tab). */
-export function useWorkspaceLab(): boolean {
-  return useSyncExternalStore(subscribeWorkspaceLab, workspaceLab, () => false);
-}
+export { WORKSPACE_LAB_KEY, workspaceLab, useWorkspaceLab } from "./labs";
 
 export type WorkspaceTab = "tasks" | "chat" | "overview" | "files" | "terminal" | "screen" | "temp";
 

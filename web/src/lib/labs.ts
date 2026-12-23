@@ -192,17 +192,11 @@ export function useSelectionAutofocusLab(): boolean {
   return useSyncExternalStore(subscribeSelectionAutofocusLab, selectionAutofocusLab, () => false);
 }
 
-// Settings › Labs › "Right-hand workspace" (#30419, docs/web/web.md "Side panels"), as the chat header reads it while it
-// draws (the switch is changed on the Labs page, away from any chat). The side panel's tabs (lib/workspace.ts) and the
-// Labs page that writes it (lib/labs-workspace.ts) spell the same key in their lazy parts; a test holds the three equal.
-export const WORKSPACE_LAB_KEY = "persona.labs.side_workspace";
-
-export function workspaceLab(): boolean {
-  try {
-    return localStorage.getItem(WORKSPACE_LAB_KEY) === "1";
-  } catch {
-    return false;
-  }
+export const WORKSPACE_LAB_KEY = uiLabStorageKey("side_workspace");
+const workspacePreference = uiLabPreference("side_workspace");
+export const workspaceLab = workspacePreference.read;
+export function useWorkspaceLab(): boolean {
+  return useSyncExternalStore(workspacePreference.subscribe, workspaceLab, () => false);
 }
 
 // Settings › Labs › Direction question outline (#38708). Local to this browser and off by default: off, Overview keeps

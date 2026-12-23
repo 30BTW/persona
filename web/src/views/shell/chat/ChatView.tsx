@@ -93,7 +93,7 @@ import { subscribe as subscribeLook } from "../../../ui/look";
 import { warmMarkdown } from "../../../ui/MarkdownOnDemand";
 import { CodeTerminal } from "../../../ui/code-terminal";
 import { chatAgents, chatTasks, workspaceSubjectOf } from "../../../lib/workspace-chat";
-import { workspaceLab } from "../../../lib/labs";
+import { useWorkspaceLab, workspaceLab } from "../../../lib/labs";
 import { locateInSidebar, sidebarLocateTarget, type SidebarLocateTarget } from "../../../lib/sidebar-api";
 import { HOME_FEATURE } from "../../../lib/shell-entry";
 const ArchivedNotice = lazy(() => import("../../../ui/ArchivedNotice"));
@@ -6513,8 +6513,9 @@ export const Header = memo(function Header({
   // Agent chat Session overview's place (its first tab, D3), in a Persona chat Tasks'; Files, Screen and Terminal are its
   // tabs (⌘J and ⋯ still switch the middle). Main Chat and Directions resume their own worker instead of the
   // shortcut's last panel, which can belong to another conversation.
-  const workspaceAgent = !chrome && Boolean(overview) && workspaceLab();
-  const workspace = workspaceAgent || Boolean(!chrome && assistant && placement && workspaceLab());
+  const workspaceEnabled = useWorkspaceLab();
+  const workspaceAgent = !chrome && Boolean(overview) && workspaceEnabled;
+  const workspace = workspaceAgent || Boolean(!chrome && assistant && placement && workspaceEnabled);
   const toWorkspace = (first: () => void) => ({
     label: t("chat-chatview.workspace"),
     icon: "workspace" as const,

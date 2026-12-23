@@ -137,7 +137,7 @@ async function entries(kind: string, signal: AbortSignal, query = ""): Promise<{
 /** A view's map: read from scratch when the view or `reload` changes (Loading, then the map or the error), and quietly on
  *  `refresh()`: what is drawn stays while it reads, and a drawn map stays when that read fails. */
 function useMapData(view: View, reload: number): [Load, () => void] {
-  // The topic tree (Labs, browser-local): on, the list is asked for the groups above its topics too
+  // The topic tree (Labs): on, the list is asked for the groups above its topics too
   // (GET /kb/topics?groups=1) and drawn as a tree; off, the same read and flat map as before.
   const tree = useSyncExternalStore(subscribeKbTopicTree, kbTopicTree, kbTopicTree);
   const [state, setState] = useState<Record<View, Load>>({ topics: null, projects: null, tree: null });

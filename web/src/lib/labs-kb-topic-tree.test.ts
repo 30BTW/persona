@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Settings › Labs "topics inside topics": off by default, kept in this browser only, updates checked.
+// Settings › Labs "topics inside topics": browser fallback for older managers.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -57,7 +57,7 @@ describe("the topic tree lab", () => {
 
   it("keeps the knowledge views' store out of Settings' code", () => {
     // A module both import becomes a chunk of its own, and its name rides on the first screen's preload map
-    // (FIRST_SCREEN_BUDGET): the Labs source reads and writes the key itself.
+    // (FIRST_SCREEN_BUDGET).
     const code = readFileSync(join(__dirname, "labs-kb-topic-tree.ts"), "utf8");
     expect(code).not.toMatch(/from\s+["']\.\/labs-kb-topic-tree-store["']/);
   });

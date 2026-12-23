@@ -5,6 +5,7 @@ import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
+import { getState } from "../../lib/store";
 import { setQuotes } from "../../lib/drafts";
 import { SELECTION_MENU_LAB_KEY as LABS_PAGE_KEY } from "../../lib/labs-selection-menu";
 import { ChatActionsContext, type ChatActions } from "./chat-actions";
@@ -114,6 +115,22 @@ afterEach(() => {
 
 it("reads the key the Labs page writes", () => {
   expect(SELECTION_MENU_LAB_KEY).toBe(LABS_PAGE_KEY);
+});
+
+it("uses the shared choice on the next right click and falls back when unset", async () => {
+  const { words } = await selectWords();
+  const state = getState();
+  const previous = state.assistant;
+  try {
+    localStorage.setItem(SELECTION_MENU_LAB_KEY, "1");
+    const profile = { machine_id: "example", conversations: [] };
+    Object.assign(state, { assistant: { ...profile, selection_menu: false } });
+    expect((await rightClick(words, ON)).defaultPrevented).toBe(false);
+    Object.assign(state, { assistant: { ...profile, selection_menu: null } });
+    expect((await rightClick(words, ON)).defaultPrevented).toBe(true);
+  } finally {
+    Object.assign(state, { assistant: previous });
+  }
 });
 
 describe("with the trial off (the default)", () => {

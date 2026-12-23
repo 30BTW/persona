@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/settingscatalog"
 )
 
 func TestLabsSharedChoices(t *testing.T) {
@@ -53,6 +54,10 @@ func TestLabsProfileOptionalValuesAndConflict(t *testing.T) {
 		request(http.MethodPut, "full", manager, on, http.StatusConflict)
 		if got := request(http.MethodPut, "full", manager, off, http.StatusOK)[id]; string(got) != "false" {
 			t.Fatalf("%s must retain explicit false: %s", id, got)
+		}
+		reset := fmt.Sprintf(`{%q:null,"expected_ui_labs":{%q:false}}`, id, id)
+		if got := request(http.MethodPut, "full", manager, reset, http.StatusOK)[id]; string(got) != "null" {
+			t.Fatalf("%s must reset to unset: %s", id, got)
 		}
 	}
 	if string(view["auto_approve_reversible_settings"]) != "false" || view["terminal_renderer"] != nil {
@@ -121,12 +126,20 @@ func TestLabsToolCatalogAndReversibleRestore(t *testing.T) {
 	all := append(settings.UILabIDs(), "timeline_highlights", "agents_highlights", "visual_answers_density",
 		"intelligent_ui_v1", "visual_answers_lane2b", "workspace_checkpoint_rewind",
 		"collaboration_roles", "worktree_build_cache", "readable_work_rows", "covered_by_task", "health_strength_atlas")
-	if list.IsError || strings.Count(catalog, "- labs.") != len(all) ||
+	if list.IsError || strings.Count(catalog, "- labs.") != min(len(all), settingscatalog.MaxEntries) ||
 		strings.Contains(catalog, "terminal_renderer") || strings.Contains(catalog, settings.AutoApproveReversibleSettingsKey) {
 		t.Fatalf("Labs catalog: %s", catalog)
 	}
 	for _, id := range all {
 		key := "labs." + id
+		// The category now exceeds one bounded list. Look up any remaining entries by key.
+		if !strings.Contains(catalog, "- "+key+" ") {
+			match := callSettingsTool(ctx, s, "conv1", map[string]string{"action": "list", "category": "labs", "query": key})
+			if match.IsError || strings.Count(labResultText(match), "- labs.") != 1 {
+				t.Fatalf("Labs search for %s: %s", key, labResultText(match))
+			}
+			catalog += "\n" + labResultText(match)
+		}
 		if settings.InternalFleetAutoApproved(key) {
 			t.Fatalf("%s must not inherit approval from the fleet switch", key)
 		}

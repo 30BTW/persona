@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-// Settings › Labs "Menu for selected words" (#31799): a browser-local trial that starts off.
+// Settings › Labs "Menu for selected words" (#31799): browser fallback for older managers.
 import { afterEach, expect, it, vi } from "vitest";
 import { parseDocument } from "./configuration/contract";
 import { SELECTION_MENU_LAB_KEY, selectionMenuLabsSource } from "./labs-selection-menu";
 
 afterEach(() => localStorage.clear());
 
-it("offers a browser-local trial that starts off and can be saved and reset", async () => {
+it("saves and resets locally when the manager does not support the trial", async () => {
   const source = selectionMenuLabsSource();
   const { doc } = parseDocument(await source.read());
   expect(doc.values.enabled).toBe(false);

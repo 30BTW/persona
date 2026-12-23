@@ -29,6 +29,10 @@ func managerFields() []managerField {
 		{name: "sidebar_derived_nav", feature: featurechannel.FeatureSidebarDerivedNav()},
 		{name: "intelligent_ui_v1", feature: featurechannel.FeatureIntelligentUIV1()},
 		{name: "visual_answers_lane2b", feature: featurechannel.FeatureVisualAnswersLane2B()},
+		{name: "kb_topic_tree", feature: featurechannel.FeatureKBTopicTree()},
+		{name: "side_workspace", feature: featurechannel.FeatureSideWorkspace()},
+		{name: "selection_menu", feature: featurechannel.FeatureSelectionMenu()},
+		{name: "session_insights", feature: featurechannel.FeatureSessionInsights()},
 	}
 }
 
@@ -48,10 +52,6 @@ func deviceFeatures() []featurechannel.Feature {
 	return []featurechannel.Feature{
 		featurechannel.FeatureTerminalLocalOutput(),
 		featurechannel.FeatureGraphNarrow(),
-		featurechannel.FeatureKBTopicTree(),
-		featurechannel.FeatureSideWorkspace(),
-		featurechannel.FeatureSelectionMenu(),
-		featurechannel.FeatureSessionInsights(),
 		featurechannel.FeatureStagedNewAgent(),
 		featurechannel.FeatureHealthWorkspace(),
 		featurechannel.FeatureHealthDashboard(),

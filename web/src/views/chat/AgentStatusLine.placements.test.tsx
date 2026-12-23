@@ -35,7 +35,7 @@ vi.mock("../../lib/viewport", async (original) => ({
 
 import * as api from "../../lib/api";
 import { openFirstScreenGate } from "../../lib/first-screen-gate";
-import { writeSessionInsightsLab } from "../../lib/session-insights-lab";
+import { writeLocalUILab } from "../../lib/ui-lab-preferences";
 import type { Session } from "../../lib/types";
 import { AgentStatusLine } from "../shell/chat/AgentStatusLine";
 import { RefinedAgentStatusLine } from "../shell/chat/RefinedAgentStatusLine";
@@ -156,7 +156,7 @@ describe("core/composer.status-bar placements (#28869 Phase 8-2)", () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
-    writeSessionInsightsLab(false);
+    writeLocalUILab("session_insights", false);
     vi.restoreAllMocks();
   });
 
@@ -267,7 +267,7 @@ describe("core/composer.status-bar placements (#28869 Phase 8-2)", () => {
 
   it("keeps the bottom action portal anchor when the refined status line is enabled", async () => {
     await import("../shell/chat/RefinedAgentStatusLine");
-    writeSessionInsightsLab(true);
+    writeLocalUILab("session_insights", true);
     const source = makeStatusSnapshot();
     source.effective = [{
       region_id: COMPOSER_ACTIONS_REGION,

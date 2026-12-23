@@ -28,6 +28,10 @@ var uiLabFields = []*uiLabField{
 	{"rpg_role_icons", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.RPGRoleIcons }},
 	mainContextMenu,
 	{"hide_leader_view_bar", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.HideLeaderViewBar }}, {"sidebar_derived_click_popover", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.SidebarDerivedClickPopover }},
+	{"kb_topic_tree", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.KBTopicTree }},
+	{"side_workspace", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.SideWorkspace }},
+	{"session_insights", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.SessionInsights }},
+	{"selection_menu", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.SelectionMenu }},
 }
 
 // UILabIDs returns the shared UI preferences advertised by the assistant profile.

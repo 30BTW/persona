@@ -2833,7 +2833,9 @@ lightweight `web/src/lib/labs-catalog.ts` and assistant state. The configuration
 
 The selected assistant shares **Keep the sidebar in place**, **New To verify drawer**,
 **Clearer task reviews**, **Code projects**, **Focus on active directions**, **Tabs in task details**,
-**RPG pixel role icons** and the main chat context menu preference across Web and desktop. Older hubs omit the fields and Web keeps
+**RPG pixel role icons**, the main chat context menu preference, **Topics inside topics**, **Right-hand workspace**,
+**Refined chat status line & session insights** and **Menu for selected words** across Web and desktop.
+Older hubs omit the fields and Web keeps
 the browser's existing choices. An upgraded hub sends null until a choice is saved. Web honors an existing browser
 opt-in until the hub stores an explicit value, which then takes precedence. The Code projects lens selection stays local.
 
@@ -2865,8 +2867,8 @@ runs in a lane outside the nodes, a label sits on one line beside its own edge, 
 labels). Graduation or removal of the rest is tracked in #30400. The plan (#36568): check #30400's exit conditions on
 2026-12-26 and, if they hold, make the rest the default on 2027-01-16, the first date the 30-day beta rule allows.
 
-**Menu for selected words** (#31799, `web/src/lib/labs-selection-menu.ts`) is a browser-local experiment outside the
-seen-tracking catalog, stored under `persona.labs.selection_menu`, off by default. On, a right click on words selected in a
+**Menu for selected words** (#31799, `web/src/lib/labs-selection-menu.ts`) is off by default.
+When enabled, a right click on words selected in a
 chat opens Persona's menu with the floating bar's actions instead of the browser's own, from the next right click (see
 "Comments", "The menu over selected words"); Shift + right click keeps the browser's. Off, the browser's menu is back at
 once and nothing is lost.
@@ -2876,8 +2878,8 @@ in sidebar** under Settings › Appearance › Icons & Navigation (`web/src/lib/
 and stored in this browser. Turning it on lets Main and ordinary chats, including pinned ones, expand to their open tasks and
 Agents, with progress on hover. Turning it off immediately restores the classic sidebar.
 
-**Right-hand workspace** (#30419, `web/src/lib/labs-workspace.ts`) is a browser-local experiment outside the seen-tracking
-catalog, off by default. Turning it on puts the panel beside an Agent or Persona chat under a row of tabs (see "Side
+**Right-hand workspace** (#30419, `web/src/lib/labs-workspace.ts`) is off by default.
+Turning it on puts the panel beside an Agent or Persona chat under a row of tabs (see "Side
 panels"), at once. Turning it off goes back to one panel at a time; nothing open is lost.
 
 **New To verify drawer** (#24095) is off by default.
@@ -2950,9 +2952,8 @@ uniform timeline rail immediately and stops all background model calls with zero
 Older hubs that omit boolean `timeline_highlights` degrade to a read-only row with an update hint. Graduation or
 removal is tracked in #18813.
 
-**Topics inside topics** (`web/src/lib/labs-kb-topic-tree.ts`) is a browser-local trial, off by default: the choice
-lives in this browser's storage (`persona.labs.kb_topic_tree`, `web/src/lib/labs.ts`), as the sidebar's keep-place lab
-does, and another browser or device keeps its own. On, the knowledge map's Topics view reads the topic list with
+**Topics inside topics** (`web/src/lib/labs-kb-topic-tree.ts`) is off by default.
+When enabled, the knowledge map's Topics view reads the topic list with
 `?groups=1`, which adds the groups above the listed topics (a group is a topic with no points of its own; the plain
 list, which every other client reads, still holds only topics with points), and draws each topic under the topic named
 by its row's string `parent`, at any depth, with stable node ids (`buildTopicTreeMap` in `web/src/lib/kb-map.ts`); a

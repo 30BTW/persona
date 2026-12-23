@@ -292,42 +292,44 @@ features:
     stored: {local: persona.labs.graph_narrow}
     beta_since: 2026-12-17
     refs: [30400, 30407]
+  # Shared Web Labs that retain the browser choice until the manager stores an override.
   - id: kb_topic_tree
     summary: Topics inside topics on the knowledge map.
     stage: beta
     audience: assistant
-    scope: device
+    scope: manager
     clients: [web]
-    stored: {local: persona.labs.kb_topic_tree}
+    stored: {field: kb_topic_tree}
     beta_since: 2026-12-17
-    refs: [30267]
+    refs: [30267, 32345]
   - id: side_workspace
     summary: A tabbed right-hand workspace for the terminal and screen beside chats.
     stage: beta
     audience: agents
-    scope: device
+    scope: manager
     clients: [web]
-    stored: {local: persona.labs.side_workspace}
+    stored: {field: side_workspace}
     beta_since: 2026-12-17
-    refs: [30419, 31556]
+    refs: [30419, 31556, 32345]
   - id: selection_menu
     summary: A Persona menu on right-clicking selected words in a chat.
     stage: beta
     audience: assistant
-    scope: device
+    scope: manager
     clients: [web]
-    stored: {local: persona.labs.selection_menu}
+    stored: {field: selection_menu}
     beta_since: 2026-12-17
-    refs: [31799, 31814]
+    refs: [31799, 31814, 32345]
   - id: session_insights
     summary: A refined chat status line and a fuller session insights popover.
     stage: beta
     audience: agents
-    scope: device
+    scope: manager
     clients: [web]
-    stored: {local: persona.labs.session_insights}
+    stored: {field: session_insights}
     beta_since: 2026-12-17
-    refs: [30165]
+    refs: [30165, 32345]
+  # Browser-only Labs.
   - id: staged_new_agent
     summary: Full-page staged New Agent composer at /agents/new.
     stage: beta

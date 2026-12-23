@@ -66,12 +66,8 @@ export interface LabsModule {
 }
 
 const terminalLocalOutput = terminalLocalOutputLabsSource();
-const kbTopicTree = kbTopicTreeLabsSource();
-const sideWorkspace = workspaceLabsSource();
-const sessionInsights = sessionInsightsLabsSource();
 const stagedNewAgent = stagedNewAgentLabsSource();
 const graphNarrow = graphNarrowLabsSource();
-const selectionMenu = selectionMenuLabsSource();
 const selectionAutofocus = selectionAutofocusLabsSource();
 const directionOutline = directionOutlineLabsSource();
 const meetingAutoJoin = meetingAutoJoinLabsSource();
@@ -490,7 +486,7 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
     sidebar_keep_place: sidebarKeepPlacePlacement.placement === "labs"
       ? targeted(sidebarKeepPlacePlacement.target?.target, form(sidebarKeepPlaceLabsSource(manager), { fieldBadge: badge("sidebar_keep_place", "keep_place") }))
       : null,
-    kb_topic_tree: form(kbTopicTree),
+    kb_topic_tree: form(kbTopicTreeLabsSource(manager), { fieldBadge: badge("kb_topic_tree", "topic_tree") }),
     code_projects: form(codeProjectsLabsSource(manager), { fieldBadge: badge("code_projects", "enabled") }),
     sidebar_derived_nav: form(sidebarDerivedNavLabsSource(manager), {
       fieldExtra: (field, _ctl, state) => field.id === "derived_nav" ? (
@@ -503,12 +499,12 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
       ) : undefined,
     }),
     verify_drawer: anchored("verify-drawer-lab", form(verifyDrawerLabsSource(manager), { fieldBadge: badge("verify_drawer", "enabled") })),
-    side_workspace: anchored("side-workspace-lab", form(sideWorkspace)),
+    side_workspace: anchored("side-workspace-lab", form(workspaceLabsSource(manager), { fieldBadge: badge("side_workspace", "enabled") })),
     review_report: anchored("review-report-lab", form(reviewReportLabsSource(manager), { fieldBadge: badge("review_report") })),
-    session_insights: anchored("session-insights-lab", form(sessionInsights)),
+    session_insights: anchored("session-insights-lab", form(sessionInsightsLabsSource(manager), { fieldBadge: badge("session_insights") })),
     staged_new_agent: anchored("staged-new-agent-lab", form(stagedNewAgent)),
     graph_narrow: anchored("graph-narrow-lab", <GraphNarrowLab labCard={labCard} />),
-    selection_menu: anchored("selection-menu-lab", form(selectionMenu)),
+    selection_menu: anchored("selection-menu-lab", form(selectionMenuLabsSource(manager), { fieldBadge: badge("selection_menu", "enabled") })),
     selection_autofocus: anchored("selection-autofocus-lab", form(selectionAutofocus)),
     direction_outline: anchored("direction-outline-lab", form(directionOutline)),
   };
