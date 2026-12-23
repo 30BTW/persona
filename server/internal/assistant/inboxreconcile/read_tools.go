@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -206,6 +207,15 @@ func clipText(s string, maxRunes int) string {
 	return strings.TrimSpace(string(r[:maxRunes])) + "…"
 }
 
+// mailReadText hides MIME framing left in historical mail rows while leaving
+// every non-mail source exactly as stored.
+func mailReadText(it ReadItem, text string) string {
+	if !strings.EqualFold(strings.TrimSpace(it.source), "mail") {
+		return text
+	}
+	return inboxview.MailPreviewText(text)
+}
+
 func matchesListRequest(it ReadItem, req ListRequest) bool {
 	switch req.status {
 	case "open":
@@ -316,7 +326,7 @@ func FormatList(items []ReadItem, req ListRequest) string {
 			fmt.Fprintf(&out, " · %s", it.updatedAt.UTC().Format(time.RFC3339))
 		}
 		out.WriteString("\n")
-		snippet := firstNonEmptyTrimmed(it.recap, it.summary, it.preview)
+		snippet := firstNonEmptyTrimmed(it.recap, it.summary, mailReadText(it, it.preview))
 		if snippet != "" {
 			fmt.Fprintf(&out, "  %s\n", clipText(singleLine(snippet), maxReadSnippetRunes))
 		}
@@ -420,9 +430,11 @@ func FormatDetail(it ReadItem) string {
 	writeSection("summary", it.summary)
 	writeSection("recap", it.recap)
 	writeSection("reason", it.reason)
-	writeSection("preview", it.preview)
-	if strings.TrimSpace(it.body) != "" && strings.TrimSpace(it.body) != strings.TrimSpace(it.preview) {
-		writeSection("body", it.body)
+	preview := mailReadText(it, it.preview)
+	body := mailReadText(it, it.body)
+	writeSection("preview", preview)
+	if strings.TrimSpace(body) != "" && strings.TrimSpace(body) != strings.TrimSpace(preview) {
+		writeSection("body", body)
 	}
 	if it.suggestionKind != "" || it.suggestionSummary != "" || it.suggestionText != "" {
 		var parts []string

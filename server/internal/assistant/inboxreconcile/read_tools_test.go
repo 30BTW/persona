@@ -102,3 +102,44 @@ func TestFormatListOrderingFilteringAndDetail(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatReadToolsCleanHistoricalMailMIME(t *testing.T) {
+	const (
+		quotedPrintable = "--=_quoted_printable\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: quoted-printable\n\nAct=20now"
+		base64MIME      = "--=_base64\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: base64\n\nQWN0IG5vdw=="
+		plainText       = "Act now"
+	)
+	mail := NewReadItem("mail:legacy", "mail", "Mail", "mail", "Notice", "sender@example.com", "", "", "", "", "", "").
+		WithFlags(true, false, false, false, 1).
+		WithText("", "", quotedPrintable, base64MIME, "")
+	list := FormatList([]ReadItem{mail}, ListRequest{status: "open", limit: 20})
+	if strings.Contains(list, "Content-Type:") || strings.Contains(list, "quoted-printable") || strings.Contains(list, "base64") {
+		t.Fatalf("list exposed historical MIME framing:\n%s", list)
+	}
+	detail := FormatDetail(mail)
+	if strings.Contains(detail, "Content-Type:") || strings.Contains(detail, "quoted-printable") || strings.Contains(detail, "base64") {
+		t.Fatalf("detail exposed historical MIME framing:\n%s", detail)
+	}
+
+	mail = mail.WithText("", "", plainText, plainText, "")
+	if got := FormatList([]ReadItem{mail}, ListRequest{status: "open", limit: 20}); !strings.Contains(got, plainText) {
+		t.Fatalf("plain mail preview was lost from list:\n%s", got)
+	}
+	if got := FormatDetail(mail); !strings.Contains(got, "preview:\n"+plainText) || strings.Contains(got, "body:\n") {
+		t.Fatalf("plain mail text was not preserved:\n%s", got)
+	}
+	longText := strings.Repeat("x", maxReadBodyRunes+1)
+	if got := FormatDetail(mail.WithText("", "", longText, longText, "")); !strings.Contains(got, "preview:\n"+strings.Repeat("x", maxReadBodyRunes)+"…") {
+		t.Fatalf("mail body length limit changed:\n%s", got)
+	}
+	if got := FormatDetail(mail.WithText("", "", "", "", "")); strings.Contains(got, "\npreview:\n") || strings.Contains(got, "\nbody:\n") {
+		t.Fatalf("empty mail text produced an empty section:\n%s", got)
+	}
+
+	chat := NewReadItem("chat:quoted", "chat", "Chat", "dm", "Quoted example", "Alice", "", "", "", "", "", "").
+		WithFlags(true, false, false, false, 1).
+		WithText("", "", quotedPrintable, quotedPrintable, "")
+	if got := FormatDetail(chat); !strings.Contains(got, "Content-Type: text/plain") {
+		t.Fatalf("non-mail MIME-looking text changed:\n%s", got)
+	}
+}
