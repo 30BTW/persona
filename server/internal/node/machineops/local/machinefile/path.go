@@ -5,10 +5,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/identity"
 )
 
-// Fold canonicalizes a path string for case-insensitive comparisons: forward slashes, lower case.
-func Fold(p string) string { return strings.ToLower(filepath.ToSlash(p)) }
+// Fold canonicalizes a path string for case-insensitive comparisons: forward slashes, folded as the default file
+// systems of macOS and Windows compare names (identity.FoldName).
+func Fold(p string) string { return identity.FoldName(filepath.ToSlash(p)) }
 
 // ValidateRawPath rejects empty, control-character-injected, or unsafe Windows device/ADS/trailing-dot
 // paths before any filesystem touch, using the running operating system.

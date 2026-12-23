@@ -55,7 +55,7 @@ var envSamples = []string{".env.example", ".env.sample", ".env.template", ".env.
 // read: one of Persona's own credential files (hub.json and the rest of DataSecrets), a private key or key store, a
 // sign-in file, or a .env file other than a sample.
 func TransferSecretName(name string) bool {
-	n := strings.ToLower(strings.TrimSpace(name))
+	n := FoldName(strings.TrimSpace(name))
 	if n == "" {
 		return false
 	}
@@ -70,7 +70,7 @@ func TransferSecretName(name string) bool {
 
 // TransferSecretDir says whether a folder named name (a base name) is refused whole by an Agent's transfer.
 func TransferSecretDir(name string) bool {
-	return slices.Contains(transferSecretDirs, strings.ToLower(strings.TrimSpace(name)))
+	return slices.Contains(transferSecretDirs, FoldName(strings.TrimSpace(name)))
 }
 
 // TransferSecretPath says whether any part of p (slash-separated, as a zip names its entries, or a path with the

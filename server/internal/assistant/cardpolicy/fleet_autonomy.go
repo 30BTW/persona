@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -100,9 +101,10 @@ func ValidFleetTaskDir(dir, home, homeReal string) bool {
 			return false
 		}
 	}
-	for _, seg := range strings.Split(strings.TrimPrefix(cleaned, "/"), "/") {
+	folded := identity.FoldName(cleaned) // names as the file system compares them
+	for _, seg := range strings.Split(strings.TrimPrefix(folded, "/"), "/") {
 		for _, blocked := range fleetBlockedAnywhereSegments {
-			if seg == blocked {
+			if seg == identity.FoldName(blocked) {
 				return false
 			}
 		}
@@ -114,16 +116,16 @@ func ValidFleetTaskDir(dir, home, homeReal string) bool {
 		}
 		h = path.Clean(h)
 		for _, sub := range fleetBlockedHomeDirs {
-			if pathUnderPOSIX(cleaned, path.Join(h, sub)) {
+			if pathUnderPOSIX(folded, identity.FoldName(path.Join(h, sub))) {
 				return false
 			}
 		}
 	}
 	// Even when the machine has not reported its home yet, block standard /home/<user>/.<cred> and /Users/<user>/.<cred>.
-	parts := strings.Split(strings.TrimPrefix(cleaned, "/"), "/")
-	if len(parts) >= 3 && (parts[0] == "home" || parts[0] == "Users") {
+	parts := strings.Split(strings.TrimPrefix(folded, "/"), "/")
+	if len(parts) >= 3 && (parts[0] == "home" || parts[0] == "users") {
 		for _, sub := range fleetBlockedHomeDirs {
-			if parts[2] == sub {
+			if parts[2] == identity.FoldName(sub) {
 				return false
 			}
 		}

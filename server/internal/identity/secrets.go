@@ -47,7 +47,7 @@ var credentialExt = lazyre.New(DataCredentialPattern)
 // in a key or credential suffix. The node's path guard and `hub doctor` classify a name with this, the same lists the
 // agent sandbox writes into its profile.
 func DataSecretName(name string) bool {
-	name = strings.ToLower(name)
+	name = FoldName(name)
 	for _, secret := range DataSecrets {
 		if strings.HasPrefix(name, secret) {
 			return true
@@ -78,6 +78,6 @@ const AgyManagedProfileDir = ".persona/agy-profiles"
 // AgyManagedProfilePath says whether rel, a slash-normalized path relative to the home directory (case folded by
 // the caller), is the managed Antigravity profiles folder itself or anything inside it.
 func AgyManagedProfilePath(rel string) bool {
-	rel = path.Clean(strings.ToLower(strings.TrimSpace(rel)))
+	rel = path.Clean(FoldName(strings.TrimSpace(rel)))
 	return rel == AgyManagedProfileDir || strings.HasPrefix(rel, AgyManagedProfileDir+"/")
 }

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -104,13 +105,13 @@ func wideRoots(home string, real func(string) (string, error)) func(root, realRo
 }
 
 // wideFolder reports whether dir is the file system's root, home or a folder above home, by name. Names compare
-// case-insensitively, as macOS's and Windows' default file systems do (the node's own guard folds them too); on a
-// case-sensitive file system that only counts more folders as wide.
+// folded (identity.FoldName), as the default file systems of macOS and Windows compare them; on a case-sensitive
+// file system that only counts more folders as wide.
 func wideFolder(dir, home string) bool {
 	if filepath.Dir(dir) == dir {
 		return true
 	}
-	d, h := strings.ToLower(filepath.Clean(dir)), strings.ToLower(filepath.Clean(home))
+	d, h := identity.FoldName(filepath.Clean(dir)), identity.FoldName(filepath.Clean(home))
 	return d == h || strings.HasPrefix(h, d+string(filepath.Separator))
 }
 

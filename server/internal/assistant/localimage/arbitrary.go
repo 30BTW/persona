@@ -6,11 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/identity"
 )
 
 // ArbitraryReadResult is one owner-gated local image read outside a fixed artifact root.
@@ -271,12 +271,8 @@ const (
 	CodeSensitivePath   = "sensitive_path"
 )
 
-func foldPath(p string) string {
-	if runtime.GOOS == "windows" {
-		return strings.ToLower(filepath.ToSlash(p))
-	}
-	return strings.ToLower(filepath.ToSlash(p))
-}
+// foldPath compares paths as the default file systems of macOS and Windows do (identity.FoldName).
+func foldPath(p string) string { return identity.FoldName(filepath.ToSlash(p)) }
 
 func splitFolded(p string) []string {
 	return strings.FieldsFunc(p, func(r rune) bool { return r == '/' })

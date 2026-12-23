@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/readonlycmd/readonlywire"
 	"github.com/nwverse/persona/server/internal/shellread"
 	"slices"
@@ -2407,7 +2408,7 @@ func readonlyGuardedDir(dir string) bool {
 	if dir == "" {
 		return false
 	}
-	slash := strings.ToLower(path.Clean(normalizeReadonlySlash(dir)))
+	slash := identity.FoldName(path.Clean(normalizeReadonlySlash(dir)))
 	if slash == ".config/gh" || strings.HasPrefix(slash, ".config/gh/") ||
 		strings.HasSuffix(slash, "/.config/gh") || strings.Contains(slash, "/.config/gh/") ||
 		slash == ".config/gcloud" || strings.HasPrefix(slash, ".config/gcloud/") ||
@@ -2423,7 +2424,7 @@ func readonlyGuardedDir(dir string) bool {
 }
 
 func readonlyCredentialSegment(seg string) bool {
-	n := strings.ToLower(seg)
+	n := identity.FoldName(seg)
 	switch {
 	case n == "", n == ".":
 		return false

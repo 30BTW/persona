@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/shellcmd"
@@ -31,8 +32,8 @@ import (
 // aliases its own historical variable to this canonical definition.
 var TruncatedNoteRe = lazyre.New(`\n…（已截断，共 [0-9]+ 字节）$`)
 
-// foldPath compares paths as macOS's default file system does: case-insensitively.
-func foldPath(p string) string { return strings.ToLower(filepath.ToSlash(p)) }
+// foldPath compares paths as the default file systems of macOS and Windows do (identity.FoldName).
+func foldPath(p string) string { return identity.FoldName(filepath.ToSlash(p)) }
 
 // absPath makes a path absolute against the process working directory, spelling Windows short
 // names out (longPath). It mirrors the node root's package-level absPath.
@@ -190,7 +191,7 @@ func SensitiveVirtualRoot(candidate string) bool {
 // ancestor of it (used for recursive search fail-closed).
 func PathIsAncestorOfPattern(candidate, pattern string) bool {
 	cand := foldPath(filepath.Clean(candidate))
-	pat := strings.ToLower(strings.TrimSpace(filepath.ToSlash(pattern)))
+	pat := foldPath(strings.TrimSpace(pattern))
 	if cand == "" || pat == "" {
 		return false
 	}
@@ -208,7 +209,7 @@ func PathIsAncestorOfPattern(candidate, pattern string) bool {
 // deny pattern: a "/**" directory tree, a same-directory glob, or an exact path.
 func DenyPatternMatches(candidate, pattern string) bool {
 	cand := foldPath(filepath.Clean(candidate))
-	pat := strings.ToLower(strings.TrimSpace(filepath.ToSlash(pattern)))
+	pat := foldPath(strings.TrimSpace(pattern))
 	if cand == "" || pat == "" {
 		return false
 	}

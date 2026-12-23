@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -50,7 +51,9 @@ var larkConfigPathRe = lazyre.New(`(?:\.lark-cli|\.config(?:/+\.)*/+lark-cli)(?:
 // MentionsConfigPath reports whether s references lark-cli's credential/configuration directory,
 // preserving the original .lark-cli/ substring and .lark-cli suffix checks alongside larkConfigPathRe.
 func MentionsConfigPath(s string) bool {
-	return strings.Contains(s, ".lark-cli/") || strings.HasSuffix(s, ".lark-cli") || larkConfigPathRe.MatchString(s)
+	f := identity.FoldName(s) // names as the file system compares them
+	return strings.Contains(f, ".lark-cli/") || strings.HasSuffix(f, ".lark-cli") || larkConfigPathRe.MatchString(f) ||
+		larkConfigPathRe.MatchString(s)
 }
 
 // SafeReadOnlyPath checks literal input paths for projections and substitutions.
@@ -63,7 +66,7 @@ func SafeReadOnlyPath(p string) bool {
 		return false // reject ~otheruser
 	}
 	slash := filepath.ToSlash(p)
-	lower := strings.ToLower(slash)
+	lower := identity.FoldName(slash)
 	if MentionsConfigPath(p) || (strings.Contains(lower, "/proc/") && strings.Contains(lower, "environ")) {
 		return false
 	}

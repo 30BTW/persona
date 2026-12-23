@@ -164,7 +164,9 @@ func runtimeFileRuleScope(input json.RawMessage, home string) string {
 		}
 		return a == b
 	}
-	if cleanHome != "" && (samePath(cleanP, cleanHome) || samePath(dir, cleanHome)) {
+	// isHome refuses the home folder under any spelling (names folded as the file system compares them).
+	isHome := func(a, home string) bool { return samePath(a, home) || identity.FoldName(a) == identity.FoldName(home) }
+	if cleanHome != "" && (isHome(cleanP, cleanHome) || isHome(dir, cleanHome)) {
 		return ""
 	}
 	if fi, err := os.Lstat(cleanP); err == nil && (fi.Mode()&os.ModeSymlink != 0 || fi.IsDir()) {
@@ -175,7 +177,7 @@ func runtimeFileRuleScope(input json.RawMessage, home string) string {
 	if !samePath(filepath.Dir(realP), realDir) || samePath(filepath.Dir(realDir), realDir) {
 		return ""
 	}
-	if cleanHome != "" && samePath(realDir, cursorRealPath(cleanHome)) {
+	if cleanHome != "" && isHome(realDir, cursorRealPath(cleanHome)) {
 		return ""
 	}
 	if identity.InSpace(cleanP) || identity.InSpace(dir) || identity.InSpace(realP) || identity.InSpace(realDir) {

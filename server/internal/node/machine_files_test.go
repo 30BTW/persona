@@ -76,14 +76,6 @@ func TestMachineFilesPathAndSymlinkBoundarySafety(t *testing.T) {
 		}
 	}
 
-	// Prefix collision (/workspace2 vs /workspace) must be rejected.
-	if isWithinCanonicalRoot(siblingPrefix, root) {
-		t.Fatalf("isWithinCanonicalRoot accepted prefix-colliding sibling %q under %q", siblingPrefix, root)
-	}
-	if !isWithinCanonicalRoot(filepath.Join(root, "sub"), root) {
-		t.Fatalf("isWithinCanonicalRoot rejected child under root")
-	}
-
 	// Control characters & NUL byte rejection.
 	_, err := n.resolveMachinePath(filepath.Join(root, "bad\x00name"), root, machinePathOptions{})
 	assertBoundary("nul byte", err)

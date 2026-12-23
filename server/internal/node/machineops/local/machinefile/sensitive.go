@@ -5,6 +5,23 @@ import (
 	"strings"
 )
 
+// SecretHomeDirs are folders under the home that hold credentials, refused whole.
+var SecretHomeDirs = []string{
+	".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store",
+	"Library/Keychains", ".local/share/keyrings",
+	".config/gcloud", ".config/gh",
+}
+
+// SecretHomeFiles are files under the home that are credentials.
+var SecretHomeFiles = []string{
+	".netrc", ".git-credentials", ".npmrc", ".pypirc", ".pgpass",
+	".claude/.credentials.json", ".codex/auth.json", ".claude.json", ".claude-custom-oauth.json",
+	".gemini/antigravity-cli/antigravity-oauth-token",
+	".gemini/antigravity-cli/antigravity-oauth-token-unified",
+	".gemini/antigravity-cli/antigravity-oauth-token-unified-session",
+	".gemini/antigravity-cli/settings.json",
+}
+
 // KeyNames are private keys by their usual names, wherever they are.
 var KeyNames = map[string]bool{
 	"id_rsa": true, "id_dsa": true, "id_ecdsa": true, "id_ed25519": true,

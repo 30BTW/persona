@@ -98,6 +98,7 @@ import (
 	"unicode"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
@@ -1673,8 +1674,8 @@ func isRestrictedAllowRedirSystemOrHomePath(p, home string) bool {
 	if p == "" {
 		return false
 	}
-	slashed := filepath.ToSlash(filepath.Clean(p))
-	for _, sysPrefix := range []string{"/etc", "/usr", "/bin", "/sbin", "/System", "/Library", "/proc", "/sys", "/dev", "/boot", "/root"} {
+	slashed := identity.FoldName(filepath.ToSlash(filepath.Clean(p))) // names as the file system compares them
+	for _, sysPrefix := range []string{"/etc", "/usr", "/bin", "/sbin", "/system", "/library", "/proc", "/sys", "/dev", "/boot", "/root"} {
 		if slashed == sysPrefix || strings.HasPrefix(slashed, sysPrefix+"/") {
 			if slashed == "/dev/null" {
 				return false
@@ -1692,7 +1693,7 @@ func isRestrictedAllowRedirSystemOrHomePath(p, home string) bool {
 		h, _ = os.UserHomeDir()
 	}
 	if h != "" {
-		cleanHome := filepath.ToSlash(filepath.Clean(h))
+		cleanHome := identity.FoldName(filepath.ToSlash(filepath.Clean(h)))
 		if strings.HasPrefix(slashed, cleanHome+"/") {
 			rel := strings.TrimPrefix(slashed, cleanHome+"/")
 			if !strings.Contains(rel, "/") && strings.HasPrefix(rel, ".") {

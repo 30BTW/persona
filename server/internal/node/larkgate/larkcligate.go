@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -381,7 +382,7 @@ var DownloadSystemDirs = []string{
 
 func IsSystemOrShellStartupPath(cand, home string) bool {
 	clean := filepath.Clean(cand)
-	lowerSlash := strings.ToLower(filepath.ToSlash(clean))
+	lowerSlash := identity.FoldName(filepath.ToSlash(clean))
 	for _, sysDir := range DownloadSystemDirs {
 		if lowerSlash == sysDir || strings.HasPrefix(lowerSlash, sysDir+"/") {
 			return true
@@ -396,7 +397,7 @@ func IsSystemOrShellStartupPath(cand, home string) bool {
 		homes = append(homes, realHome)
 	}
 	for _, h := range homes {
-		hSlash := strings.ToLower(filepath.ToSlash(h))
+		hSlash := identity.FoldName(filepath.ToSlash(h))
 		if lowerSlash == hSlash {
 			return true
 		}

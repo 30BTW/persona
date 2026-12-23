@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/localpath"
+	"github.com/nwverse/persona/server/internal/node/larkgate"
 )
 
 // An assistant conversation reads outside its own directory without a card: Read, Glob and
@@ -19,28 +21,12 @@ import (
 // readOnlyTools are the file tools that only read.
 var readOnlyTools = []string{"Read", "Glob", "Grep"}
 
-// credentialHomeDirs are directories under the home directory that hold credentials: nothing in them is read without
-// a card.
-var credentialHomeDirs = []string{".ssh", ".aws", ".gnupg", ".docker", ".kube", filepath.Join(".config", "gh"), filepath.Join(".config", "gcloud")}
+// credentialRels are the home's credential folders and files, as localpath's protected folders and files: nothing in
+// them is read without a card (larkgate.CredentialHomeDirs, larkgate.CredentialHomeFiles, one list for both gates).
+var credentialRels = slices.Concat(larkgate.CredentialHomeDirs, larkgate.CredentialHomeFiles)
 
-// credentialHomeFiles are files under the home directory that hold credentials or decide what an agent may do.
-var credentialHomeFiles = []string{".netrc", ".npmrc", ".pypirc", ".git-credentials",
-	filepath.Join(".claude", "settings.json"), filepath.Join(".claude", "settings.local.json"), filepath.Join(".claude", ".credentials.json"),
-	filepath.Join(".claude.json"), filepath.Join(".codex", "auth.json"), filepath.Join(".codex", "config.toml")}
-
-// credentialName: a file whose name says it holds a secret, wherever it is.
-func credentialName(name string) bool {
-	n := strings.ToLower(name)
-	switch {
-	case n == ".env", strings.HasPrefix(n, ".env."), strings.HasSuffix(n, ".env"),
-		strings.HasSuffix(n, ".cred"), strings.HasSuffix(n, ".creds"), strings.HasSuffix(n, ".pem"), strings.HasSuffix(n, ".key"),
-		strings.HasSuffix(n, ".p12"), strings.HasSuffix(n, ".pfx"), strings.HasSuffix(n, ".keychain"), strings.HasSuffix(n, ".keychain-db"),
-		strings.HasPrefix(n, "id_rsa"), strings.HasPrefix(n, "id_ed25519"), strings.HasPrefix(n, "id_ecdsa"),
-		n == "hub.json", n == "credentials.json", n == "auth.json", n == "secrets.json", n == "admin.cred":
-		return true
-	}
-	return false
-}
+// credentialName: a file whose name says it holds a secret, wherever it is (larkgate.CredentialName).
+func credentialName(name string) bool { return larkgate.CredentialName(name) }
 
 // readGuarded: path (resolved) is one a read outside the workspace never takes without a card: a space other than
 // own's (own: the conversation's directory's space, "" for the main one), Persona's state directory, a credential
@@ -54,21 +40,24 @@ func readGuarded(path, own, home string, stateDirs []string) bool {
 			return true
 		}
 	}
+	if home != "" && localpath.ProtectedOnTheWay(path, home, credentialRels) {
+		return true // a credential folder or file however it is spelled or reached (its identity)
+	}
 	if home != "" {
 		h := realPath(filepath.Clean(home))
-		for _, d := range credentialHomeDirs {
+		for _, d := range larkgate.CredentialHomeDirs {
 			if within(path, filepath.Join(h, d)) {
 				return true
 			}
 		}
-		for _, f := range credentialHomeFiles {
+		for _, f := range larkgate.CredentialHomeFiles {
 			if path == filepath.Join(h, f) {
 				return true
 			}
 		}
 	}
 	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
-		if strings.Contains(strings.ToLower(part), "launcher-settings") {
+		if strings.Contains(identity.FoldName(part), "launcher-settings") {
 			return true
 		}
 	}
@@ -87,14 +76,15 @@ func searchCovers(dir, home string, stateDirs []string) bool {
 	if home != "" {
 		h := realPath(filepath.Clean(home))
 		roots = append(roots, filepath.Join(h, ".claude"), filepath.Join(h, ".codex"))
-		for _, d := range credentialHomeDirs {
+		for _, d := range larkgate.CredentialHomeDirs {
 			roots = append(roots, filepath.Join(h, d))
 		}
-		for _, f := range credentialHomeFiles {
+		for _, f := range larkgate.CredentialHomeFiles {
 			roots = append(roots, filepath.Join(h, f))
 		}
 	}
-	return slices.ContainsFunc(roots, func(r string) bool { return within(r, dir) })
+	return slices.ContainsFunc(roots, func(r string) bool { return within(r, dir) }) ||
+		home != "" && localpath.ContainsProtected(dir, home, credentialRels)
 }
 
 // grepScanLimit bounds the look for credential files under a directory Grep would read: a tree bigger than this is

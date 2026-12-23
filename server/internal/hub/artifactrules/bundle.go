@@ -101,7 +101,7 @@ func MIMEForPath(relPath string) (string, bool) {
 func IsCredentialPath(relPath string) bool {
 	parts := strings.Split(relPath, "/")
 	for _, seg := range parts {
-		low := strings.ToLower(seg)
+		low := identity.FoldName(seg)
 		if low == ".git" || low == ".ssh" || low == ".aws" || low == ".gnupg" || low == ".kube" {
 			return true
 		}

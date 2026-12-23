@@ -1,0 +1,117 @@
+package localpath
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/identity"
+)
+
+// A home's protected folders and files (its credentials) are refused by file identity as well as by name: a walk that
+// reaches one by any path that names the same file (another spelling of a name, a hard link to a file) is refused,
+// which a name check alone cannot promise.
+
+// protectedTTL is how long the identities looked up for a home are reused; one made meanwhile is still refused by name.
+const protectedTTL = 5 * time.Second
+
+type protectedLook struct {
+	at         time.Time
+	known      []os.FileInfo
+	paths      []string // known's paths, links followed
+	unresolved bool
+}
+
+var (
+	protectedMu    sync.Mutex
+	protectedHomes = map[string]protectedLook{}
+)
+
+func lookProtected(home string, rels []string) protectedLook {
+	key := home + "\x00" + strings.Join(rels, "\x00")
+	protectedMu.Lock()
+	defer protectedMu.Unlock()
+	if l, ok := protectedHomes[key]; ok && time.Since(l.at) < protectedTTL {
+		return l
+	}
+	l := protectedLook{at: time.Now()}
+	if _, err := os.Stat(home); err != nil {
+		l.unresolved = true
+	} else {
+		for _, rel := range rels {
+			p := filepath.Join(home, filepath.FromSlash(rel))
+			if st, err := os.Stat(p); err == nil {
+				l.known = append(l.known, st)
+				if real, err := filepath.EvalSymlinks(p); err == nil {
+					l.paths = append(l.paths, real)
+				}
+			}
+		}
+	}
+	protectedHomes[key] = l
+	return l
+}
+
+// IsProtected reports whether st, a folder or file reached while following a path, is one of rels (relative to home,
+// slash-separated) by file identity.
+func IsProtected(st os.FileInfo, home string, rels []string) bool {
+	if home == "" || st == nil {
+		return false
+	}
+	return slices.ContainsFunc(lookProtected(home, rels).known, func(k os.FileInfo) bool { return os.SameFile(k, st) })
+}
+
+// HomeUnresolved reports whether home is set but cannot be looked at, so no path can be told to lie in it.
+func HomeUnresolved(home string, rels []string) bool {
+	return home != "" && lookProtected(home, rels).unresolved
+}
+
+// NamedAnywhere reports whether p (folded with identity.FoldName, slash-separated) is, ends in or passes through one of rels at
+// any depth: the strictest reading of rels, for when their home cannot be resolved.
+func NamedAnywhere(p string, rels []string) bool {
+	for _, rel := range rels {
+		r := identity.FoldName(rel)
+		if p == r || strings.HasSuffix(p, "/"+r) || strings.Contains(p, "/"+r+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// ProtectedOnTheWay reports whether path (links followed) or a folder it lies in is one of rels by file identity.
+func ProtectedOnTheWay(path, home string, rels []string) bool {
+	if home == "" {
+		return false
+	}
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		if st, err := os.Lstat(p); err == nil && IsProtected(st, home, rels) {
+			return true
+		}
+		if filepath.Dir(p) == p {
+			return false
+		}
+	}
+}
+
+// ContainsProtected reports whether dir is, by file identity, one of rels or a folder one of them lies in: reading the
+// whole of dir reads it too.
+func ContainsProtected(dir, home string, rels []string) bool {
+	st, err := os.Stat(dir)
+	if home == "" || err != nil {
+		return false
+	}
+	for _, p := range lookProtected(home, rels).paths {
+		for q := p; ; q = filepath.Dir(q) {
+			if qs, err := os.Stat(q); err == nil && os.SameFile(qs, st) {
+				return true
+			}
+			if filepath.Dir(q) == q {
+				break
+			}
+		}
+	}
+	return false
+}

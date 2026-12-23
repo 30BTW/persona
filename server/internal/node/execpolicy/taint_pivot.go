@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/breakerreg"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 	"mvdan.cc/sh/v3/syntax"
@@ -1565,9 +1566,9 @@ func isCredentialPath(raw, home string) bool {
 	if p == "" {
 		return false
 	}
-	lower := strings.ToLower(p)
-	if home != "" && strings.HasPrefix(p, home) {
-		lower = "~" + strings.ToLower(strings.TrimPrefix(p, home))
+	lower := identity.FoldName(p)
+	if fh := identity.FoldName(home); home != "" && strings.HasPrefix(lower, fh) {
+		lower = "~" + strings.TrimPrefix(lower, fh)
 	}
 	if containsAny(lower,
 		"/.ssh", "~/.ssh", ".ssh/id_", ".ssh/authorized_keys",
@@ -1582,7 +1583,7 @@ func isCredentialPath(raw, home string) bool {
 	) {
 		return true
 	}
-	base := strings.ToLower(filepath.Base(p))
+	base := identity.FoldName(filepath.Base(p))
 	return base == ".env" || (strings.HasPrefix(base, ".env.") && !strings.HasSuffix(base, ".example") && !strings.HasSuffix(base, ".sample") && !strings.HasSuffix(base, ".template"))
 }
 

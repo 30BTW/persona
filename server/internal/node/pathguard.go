@@ -47,22 +47,10 @@ func (climbsMissing) Is(target error) bool { return target == errOffLimits }
 // maxLinks bounds the links one path may go through (a loop of links ends here).
 const maxLinks = localpath.MaxLinks
 
-// secretDirs are folders under the home that hold credentials, refused whole.
-var secretDirs = []string{
-	".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store",
-	"Library/Keychains", ".local/share/keyrings",
-	".config/gcloud", ".config/gh",
-}
-
-// secretFiles are files under the home that are credentials.
-var secretFiles = []string{
-	".netrc", ".git-credentials", ".npmrc", ".pypirc", ".pgpass",
-	".claude/.credentials.json", ".codex/auth.json", ".claude.json", ".claude-custom-oauth.json",
-	".gemini/antigravity-cli/antigravity-oauth-token",
-	".gemini/antigravity-cli/antigravity-oauth-token-unified",
-	".gemini/antigravity-cli/antigravity-oauth-token-unified-session",
-	".gemini/antigravity-cli/settings.json",
-}
+// secretDirs and secretFiles are the home's credentials, folders refused whole and files (machinefile.SecretHomeDirs,
+// machinefile.SecretHomeFiles); secretRels is both, as localpath's protected folders and files.
+var secretDirs, secretFiles = machinefile.SecretHomeDirs, machinefile.SecretHomeFiles
+var secretRels = slices.Concat(secretDirs, secretFiles)
 
 // keyNames are private keys by their usual names, wherever they are. The canonical set lives in the
 // standalone machine-file policy package so the RPC classifier and the off-limits guard share it.
@@ -76,8 +64,9 @@ var procSecrets = []string{"kcore", "kmem", "kmsg", "kallsyms", "keys", "key-use
 // policy.
 var sysSecretDirs = []string{"firmware", "kernel/debug", "kernel/security", "kernel/tracing"}
 
-// fold compares paths as macOS's default file system does: case-insensitively.
-func fold(p string) string { return strings.ToLower(filepath.ToSlash(p)) }
+// fold compares paths as macOS's and Windows' default file systems do: ignoring letter case and Unicode composition
+// (identity.FoldName), so no spelling those file systems open as a secret's name slips past a name check.
+func fold(p string) string { return identity.FoldName(filepath.ToSlash(p)) }
 
 // inICloud: iCloud Drive hangs on a locked Mac; never touch it.
 func inICloud(path string) bool { return strings.Contains(fold(path), "/library/mobile documents") }
@@ -104,17 +93,20 @@ func (n *Node) offLimits(path string) error {
 	if n.home == "" {
 		return nil
 	}
+	if localpath.HomeUnresolved(n.home, secretRels) && localpath.NamedAnywhere(p, secretRels) {
+		return errOffLimits // with the home unresolved, its credentials' names are refused at any depth
+	}
 	rel, ok := homeRel(p, n.home)
 	if !ok {
 		return nil
 	}
 	for _, d := range secretDirs {
-		if d = strings.ToLower(d); rel == d || strings.HasPrefix(rel, d+"/") {
+		if d = fold(d); rel == d || strings.HasPrefix(rel, d+"/") {
 			return errOffLimits
 		}
 	}
 	for _, f := range secretFiles {
-		if rel == strings.ToLower(f) {
+		if rel == fold(f) {
 			return errOffLimits
 		}
 	}
@@ -408,6 +400,9 @@ func (n *Node) realPath(path string) (string, error) {
 			return "", err
 		}
 		if !isLink {
+			if localpath.IsProtected(st, n.home, secretRels) {
+				return "", errOffLimits
+			}
 			done = next
 			continue
 		}

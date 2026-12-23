@@ -30,7 +30,7 @@ var agyCredentialNames = []string{agy.LegacyTokenFile, agy.UnifiedTokenFile, agy
 // reads only what is already known (no process scan) and compares by name as written and by the directories' real
 // paths, so a link to such a directory is refused as the directory is.
 func (n *Node) agentSecret(path string) bool {
-	dir, base := filepath.Dir(path), strings.ToLower(filepath.Base(path))
+	dir, base := filepath.Dir(path), fold(filepath.Base(path))
 	claude, codex := n.knownAgentDirs()
 	return secretIn(dir, base, claude, claudeSecretNames) ||
 		secretIn(dir, base, codex, codexSecretNames) ||

@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/identity"
 )
 
 // GrantedPath is one checked grant (#31778): the path as the owner wrote it in the manager's machine config
@@ -180,5 +182,6 @@ func grantRules(grants []GrantedPath) []string {
 	return rules
 }
 
-// fold compares paths as macOS's default file system does, case-insensitively, so ~/.SSH is refused as ~/.ssh is.
-func fold(p string) string { return strings.ToLower(filepath.ToSlash(p)) }
+// fold compares paths as the default file systems of macOS and Windows do (identity.FoldName), so every spelling of
+// ~/.ssh is refused as ~/.ssh is.
+func fold(p string) string { return identity.FoldName(filepath.ToSlash(p)) }

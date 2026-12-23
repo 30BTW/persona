@@ -111,6 +111,9 @@ func ReadGuarded(path, own, home string, stateDirs []string) bool {
 			return true
 		}
 	}
+	if home != "" && localpath.ProtectedOnTheWay(path, home, credentialRels) {
+		return true // a credential folder or file however it is spelled or reached (its identity)
+	}
 	if home != "" {
 		h := RealPath(filepath.Clean(home))
 		for _, d := range CredentialHomeDirs {
@@ -125,7 +128,7 @@ func ReadGuarded(path, own, home string, stateDirs []string) bool {
 		}
 	}
 	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
-		if strings.Contains(strings.ToLower(part), "launcher-settings") {
+		if strings.Contains(identity.FoldName(part), "launcher-settings") {
 			return true
 		}
 	}
@@ -178,8 +181,11 @@ var CredentialHomeFiles = []string{".netrc", ".npmrc", ".pypirc", ".git-credenti
 	filepath.Join(".claude", "settings.json"), filepath.Join(".claude", "settings.local.json"), filepath.Join(".claude", ".credentials.json"),
 	filepath.Join(".claude.json"), filepath.Join(".codex", "auth.json"), filepath.Join(".codex", "config.toml")}
 
+// credentialRels are CredentialHomeDirs and CredentialHomeFiles, as localpath's protected folders and files.
+var credentialRels = slices.Concat(CredentialHomeDirs, CredentialHomeFiles)
+
 func CredentialName(name string) bool {
-	n := strings.ToLower(name)
+	n := identity.FoldName(name)
 	switch {
 	case n == ".env", strings.HasPrefix(n, ".env."), strings.HasSuffix(n, ".env"),
 		strings.HasSuffix(n, ".cred"), strings.HasSuffix(n, ".creds"), strings.HasSuffix(n, ".pem"), strings.HasSuffix(n, ".key"),

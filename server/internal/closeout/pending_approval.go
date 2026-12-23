@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -652,14 +653,14 @@ func isAllowedPendingApprovalPath(p string) bool {
 	if !filepath.IsAbs(p) {
 		return false
 	}
-	slash := filepath.ToSlash(strings.ToLower(p))
+	slash := filepath.ToSlash(identity.FoldName(p)) // a refusal: names folded as the file system compares them
 	for _, part := range blockedPathParts {
 		if strings.Contains(slash, part) {
 			return false
 		}
 	}
 	base := filepath.Base(p)
-	lowerBase := strings.ToLower(base)
+	lowerBase := identity.FoldName(base)
 	if blockedBaseNames[lowerBase] || strings.HasPrefix(lowerBase, ".env.") ||
 		strings.Contains(lowerBase, "secret") || strings.Contains(lowerBase, "credential") ||
 		strings.Contains(lowerBase, "token") || strings.Contains(lowerBase, "keychain") {

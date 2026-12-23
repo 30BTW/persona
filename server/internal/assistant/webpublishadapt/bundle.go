@@ -95,7 +95,7 @@ var allowedExtMIME = map[string]string{
 
 func isCredentialPath(relPath string) bool {
 	for _, seg := range strings.Split(relPath, "/") {
-		low := strings.ToLower(seg)
+		low := identity.FoldName(seg)
 		if low == ".git" || low == ".ssh" || low == ".aws" || low == ".gnupg" || low == ".kube" {
 			return true
 		}
