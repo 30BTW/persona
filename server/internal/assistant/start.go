@@ -2104,7 +2104,7 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 }
 
 func (s *Service) resolveSendModel(ctx context.Context, machine, sid string, p map[string]any, lang i18n.Lang, supervisor bool) error {
-	if handled, err := s.larkAgentFollowsCurrentModel(ctx, machine, sid, p, lang); handled {
+	if handled, err := s.larkAgentModel().FollowsCurrentModel(ctx, machine, sid, p); handled {
 		return err
 	}
 	// A conversation Switch all models made follow the defaults does too, until a model is picked for it again.
@@ -2247,7 +2247,7 @@ func (s *Service) conversationModelPurpose(ctx context.Context, machine, sid str
 		return models.PurposeSupervise
 	}
 	if s.larkAgentConversation(ctx, machine, sid) &&
-		(!s.larkAgentChannelOrigin(ctx, machine, sid) || s.larkAgentOverrideSaved(ctx)) {
+		(!s.larkAgentChannelOrigin(ctx, machine, sid) || s.larkAgentModel().OverrideSaved(ctx)) {
 		return models.PurposeLarkAgent
 	}
 	return "assistant"

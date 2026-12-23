@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
@@ -298,6 +299,45 @@ func (s *Service) conversationOriginOf(ctx context.Context, machine, id string) 
 		return o.Origin, o.Ref, o.Ext, o.MachineID, true, nil
 	}
 	return "", "", "", "", false, nil
+}
+
+// isLarkAgentChannelRef reports whether plugin channel ref uses the Lark /agent model purpose, either by declaring
+// default_purpose="lark.agent" on its channel view or via the legacy "larkx" id.
+func (s *Service) isLarkAgentChannelRef(ctx context.Context, ref string) bool {
+	if ref == "" {
+		return false
+	}
+	if ref == "larkx" {
+		return true
+	}
+	v, ok := s.pluginChannel(ctx, ref)
+	return ok && v.EffectiveDefaultPurpose() == models.PurposeLarkAgent
+}
+
+// larkAgentChannelOrigin distinguishes a unified Lark /agent channel's ordinary origin from the older explicit
+// lark_agent origin, whose existing follow-the-purpose behavior must stay active even with an empty override.
+func (s *Service) larkAgentChannelOrigin(ctx context.Context, machine, sid string) bool {
+	origin, ref, _, _, ok, err := s.conversationOriginOf(ctx, machine, sid)
+	return err == nil && ok && origin == OriginChannel && s.isLarkAgentChannelRef(ctx, ref)
+}
+
+// larkAgentConversation reports whether sid is an existing Lark /agent conversation. It reads the origin book under
+// its lock and accepts both the older explicit origin and a unified channel whose ref names the Lark /agent purpose.
+func (s *Service) larkAgentConversation(ctx context.Context, machine, sid string) bool {
+	b := &s.origins
+	b.mu.Lock()
+	if !s.originsLocked(ctx) {
+		b.mu.Unlock()
+		return false
+	}
+	o := b.m[sid]
+	if o == nil || o.MachineID != "" && o.MachineID != machine {
+		b.mu.Unlock()
+		return false
+	}
+	origin, ref := o.Origin, o.Ref
+	b.mu.Unlock()
+	return origin == OriginLarkAgent || (origin == OriginChannel && s.isLarkAgentChannelRef(ctx, ref))
 }
 
 func (s *Service) recordExternalAgentOrigin(ctx context.Context, p assistantwire.AgentExternalOriginParams) (assistantwire.AgentExternalOriginResult, error) {

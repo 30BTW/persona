@@ -41,6 +41,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
+	"github.com/nwverse/persona/server/internal/assistant/exttranscribe"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/handoffstats"
 	"github.com/nwverse/persona/server/internal/assistant/healthtell"
@@ -243,8 +244,8 @@ type Service struct {
 	channelPicture func(ctx context.Context, caller, rawURL string, size int) (*remoteimage.Image, error)
 	// inboxExt is what the extensions wrote for the Inbox, read at most once a minute (extension_context.go).
 	inboxExt inboxExtensionCache
-	// extTr are the extensions' transcription jobs running now (extension_transcribe.go).
-	extTr extTranscriptions
+	// extTr are the extensions' transcription jobs running now (extensions.go).
+	extTr exttranscribe.Jobs
 	// integrationReads is the owning extension manager's settings reader, installed before Run.
 	integrationReads integrationReads
 	// id is Options.ID: the manager this assistant is.
@@ -311,9 +312,9 @@ type Service struct {
 	}
 	// refs is the provider extensions' values for launcher keys that are references (launcher_secrets.go); nil: none.
 	refs models.LauncherSecrets
-	// trans reaches the transcription contributions (meeting_transcribe_ext.go): the extensions' when they offer it
-	// (SetExtensions); nil: none (tests).
-	trans              transcribers
+	// trans reaches the transcription contributions: the extensions' when they offer it (SetExtensions); nil: none
+	// (tests).
+	trans              exttranscribe.Transcribers
 	transcriptionReady transcriptionReadiness
 	dictationReady     dictationReadiness
 	dictationComp      dictationSocketRef // the dictation socket, made on first use (sockets.go)
@@ -383,8 +384,8 @@ type Service struct {
 	// inbox.triage / supervision_triage purpose. Tests inject deterministic verdicts and failures.
 	digestUrgencyModel jsonModel
 	driftChecks        driftCheckBook
-	// ownerstyleComponent is the owner style component (ownerstyle_wire.go: ownerstyle() reads it, and makes it for a
-	// Service a test builds as a literal): the tone adaptation's model and its cap on adaptations in flight.
+	// ownerstyleComponent is the owner style component (inbox_visibility.go: ownerstyle() reads it, and makes it for
+	// a Service a test builds as a literal): the tone adaptation's model and its cap on adaptations in flight.
 	ownerstyleComponent atomic.Pointer[ownerstyle.Component]
 
 	// kernel is the registry the modules register through (kernel/seam; seam_slots.go): sealed once New returns, it
@@ -649,7 +650,7 @@ type Service struct {
 	navMu            sync.Mutex
 	idleArchiveAudit idleArchiveAuditBook   // agent_archive_idle.go: audited guarded idle archive-and-close records
 	commandGate      *commandgate.Component // assistant/commandgate: the file-only assistant.command_gate policy
-	// repomirrorsComponent is the repomirrors component (repomirrors_wire.go: repomirrors() reads it, and makes it for a
+	// repomirrorsComponent is the repomirrors component (repositories.go: repomirrors() reads it, and makes it for a
 	// Service a test builds as a literal).
 	repomirrorsComponent atomic.Pointer[repomirrors.Component]
 	// topicsComponent is the conversation topics component (topics_wire.go: topics() reads it, and makes it for a
@@ -739,7 +740,6 @@ func New(o Options) *Service {
 	s.keptMessages().Routes()
 	s.standingAuthorizationRoutes()
 	s.outboundMessageRoutes()
-	s.ownerstyle().Routes()
 	outboundcomposeadapt.RegisterDocBriefRoute(s.handle, s.outboundComposers)
 	s.ruleSuggestionRoutes()
 	s.selfCheckRoutes()
@@ -794,6 +794,7 @@ func New(o Options) *Service {
 		s.spaceCwd)
 	assembly.RegisterReporting(reg, s.availability(), s.northStar(), healthTell, s.skillImport())
 	assembly.RegisterConvSwitch(reg, s.convswitch(), s.beginLogicalSwitch)
+	assembly.RegisterOwnerStyle(reg, s.ownerstyle())
 	assembly.RegisterSearchIndex(reg, s.searchIndex())
 	assembly.RegisterUrgentCall(reg, s.urgentcall())
 	if s.healthOn() {

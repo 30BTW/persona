@@ -1664,8 +1664,9 @@ freezes and the rolling-upgrade gates — is recorded in
   and guard, `owner_style_samples.go` and `outbound_tone.go` moved with the codemod
   (`server/scripts/assistant_extract/ownerstyle.map` has the replay command). The tone adaptation's model and its cap on
   adaptations in flight are the component's state, so the `Service` loses two fields for one; the root reaches it
-  through `s.ownerstyle()` (`ownerstyle_wire.go`, with its `Host` over `platform.Base` and `platform.Routes`), which
-  makes it on first use. The pure helpers the two files shared with the rest of the root moved down first (a message's
+  through `s.ownerstyle()` (`inbox_visibility.go`), which makes it on first use. `kernel/assembly` supplies its `Host`
+  over `platform.Base` and `platform.Routes`, and registers the tone route through `kernel/seam`. The pure helpers the
+  two files shared with the rest of the root moved down first (a message's
   target and a Lark chat's feed into `outboundvoice`, the own-device check and the answer-only error into `requestrole`,
   the raw `<at>` tag pattern into `outboundtext`), so the root's names for them are one-line forwarders. The inbox's
   side of owner style stays in the root, because it reads the inbox's book under its lock (the target an inbox item
@@ -2189,13 +2190,14 @@ freezes and the rolling-upgrade gates — is recorded in
   (`server/scripts/assistant_extract/infotag.map` has the replay command and the hand edits). It holds no state of its
   own: the kept answers with their failure book (`infotagcap`) and the turns waiting to be tagged (`infotagwait`) stay
   the `Service`'s fields, which its `Host` hands over, so the `Service` gains no field and `service.go` is not edited.
-  The root makes it at each use through `infoTagOf(s)` (`infotag_wire.go`, with its `Host` over `platform.Base` and
-  `platform.SessionLookup`). The `Host` asks in its own words: the categories the manager knows with their version, a
-  conversation's track, a track's floor and its focus (two values of the registry's entry rather than the entry), the
-  models and the two books. The root keeps its own normalization of categories (`normalCategories`, which a dozen of
-  its files call, `start.go` and `track_kinds.go` among them) and the uses of what was tagged (`info_use.go`);
-  `service.go` and `memory_assemble_entry.go` compile unchanged through one-line forwarders, in the wire file and
-  `info_use.go`'s `infoTagTurnStart`. The root's integration tests run the tagging through a whole `Service` and reach
+  The root makes it at each use through `infoTagOf(s)` (`info_use.go`), and `kernel/assembly` supplies its `Host` over
+  `platform.Base` and `platform.SessionLookup`. The `Host` asks in its own words: the categories the manager knows with
+  their version, a conversation's track, a track's floor and its focus (the registry entry's default categories and
+  tag focus), the models and the two books. The root keeps its own normalization of categories (`normalCategories`,
+  in `track_registry.go`, which a dozen of its files call, `start.go` and `track_kinds.go` among them) and the uses of
+  what was tagged (`info_use.go`). `service.go` calls the settled-turn entry in `info_use.go`, and
+  `memory_assemble_entry.go` names `infotag.CategoryStore` and `infotag.StoreTimeout` directly. The root's integration
+  tests run the tagging through a whole `Service` and reach
   the turn's budget and a direct tagging through `hooks.go`; the failure text and the budget's default are the
   component's own tests, on a `platformtest.FakeBase`.
 - **The next-message suggestion** is `assistant/suggestnext` (#7891): when a turn ends, the next step the agent's
@@ -2271,13 +2273,14 @@ freezes and the rolling-upgrade gates — is recorded in
   too. `extension_transcribe.go`, `meeting_transcribe_ext.go` and `meeting_transcribe_job.go` moved with the codemod
   (`server/scripts/assistant_extract/exttranscribe.map` has the replay command and the hand edits). It holds no state:
   the jobs running now stay the `Service`'s `extTr`, which its `Host` hands over, and the `Service`'s `extTr` and
-  `trans` keep their names, their types being the root's aliases of the component's `Jobs` and `Transcribers`, so the
-  `Service` gains no field and `service.go` is not edited. The root makes it at each use through `s.extTranscribe()`
-  (`exttranscribe_wire.go`, with its `Host` over `platform.Base`). The `Host` asks in its own words: the jobs, the
+  `trans` keep their names with the component's `Jobs` and `Transcribers` types, so the `Service` gains no field. The
+  root makes it at each use through `s.extTranscribe()` (`extensions.go`), and `kernel/assembly` supplies its `Host`
+  over `platform.Base`. The `Host` asks in its own words: the jobs, the
   contributions, and the contribution a job dials now (the meetings' choice's reference, so `Settings` stays out of
   it). The info probe's timeout is handed to `New` from `meeting_transcription_settings.go`, and the strict params
-  decode is a copy of `conversations_rpc.go`'s in `shared.go`. `bus.go`, `recording_host.go` and the dictation
-  socket's `Host` (`sockets.go`) call it through one-line forwarders in the wire file; archguard's bus guard reads the
+  decode is a copy of `conversations_rpc.go`'s in `shared.go`. `bus.go` reaches `Request` through the
+  `transcriptionRequest` entry in `extensions.go`; `recording_host.go` and the dictation socket's Host (`sockets.go`)
+  dial through the component directly. archguard's bus guard reads the
   component's `Request` as one more function `BusHub.request` hands the method to. The root's integration tests run
   the jobs through a whole `Service` on a fake contribution and reach a job's times and the jobs held through
   `hooks.go`; the calls' validation and the log's label are the component's own tests, on a `platformtest.FakeBase`.
@@ -2373,13 +2376,14 @@ freezes and the rolling-upgrade gates — is recorded in
   switch book, behind which the input waits. `models_lark_agent_existing.go` moved with the codemod
   (`server/scripts/assistant_extract/larkagentmodel.map` has the replay command, which runs after the commit that
   prepared the root's side, and the hand edits). It holds no state, so the root makes it at each use through
-  `s.larkAgentModel()` (`larkagentmodel_wire.go`, with its `Host` over `platform.Base`) and the `Service` gains no
-  field. Its `Host` asks in narrow words: whether a conversation is a Lark /agent one and whether its origin is the
-  unified larkx channel's (two reads of the origin book under its lock, which stay in the wire file), the execution
-  identity the node resolves for a launcher and whether it prepares a segment (rather than the logical switch's
-  target), what a conversation runs on now and the agent a session row runs (`logical_switch.go`'s, not copied), and
-  the models, the switch book and the logical send's model step. `start.go` and `logical_calls.go` compile unchanged,
-  through one-line forwarders and a constant in the wire file. The root's tests of it send through a whole `Service`
+  `s.larkAgentModel()` (`logical_switch.go`), `kernel/assembly` supplies its `Host` over `platform.Base`, and the
+  `Service` gains no field. Its `Host` asks in narrow words: whether a conversation is a Lark /agent one and whether
+  its origin is the unified larkx channel's (two reads of the origin book under its lock, which stay in `origins.go`),
+  the execution identity the node resolves for a launcher and whether it prepares a segment (rather than the logical
+  switch's target), what a conversation runs on now and the agent a session row runs (`logical_switch.go`'s, not
+  copied), and the models, the switch book and the logical send's model step. `start.go` calls the model steps on the
+  component directly, while the inherited-model key stays as a root constant in `logical_calls.go`. The root's tests
+  of it send through a whole `Service`
   (the model and conversation switch rigs), one of them queuing the switch through `hooks.go`; the component's own
   tests hold its decisions to a `platformtest.FakeBase`.
 - **Logical history's navigation reads** (#7891): a logical conversation's user-input previews and its window of
