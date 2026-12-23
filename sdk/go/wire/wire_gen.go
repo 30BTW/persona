@@ -6982,6 +6982,10 @@ type ConnectorTool struct {
 	// demand through the guide (#11078). A connector does not need to send it; the manager sets it on every list
 	// whatever a connector sent.
 	WorkGuideTool bool `json:"work_guide_tool,omitempty"`
+	// Domain-neutral read/write classification projected by Persona's manager on the tool list from extmgr.ToolAccess
+	// plus the built-in read-only table (empty/omitted means unknown, treated fail-closed as write). A connector does
+	// not need to send it; the manager sets it on every list.
+	Access string `json:"access,omitempty"`
 }
 
 // ConnectorTools: tools.list and actions.list.

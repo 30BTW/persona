@@ -685,6 +685,7 @@ go server/internal/cliwire core
 go server/internal/claudeplugin core
 go server/internal/clitext core
 go server/internal/closeout core
+go server/internal/codemode core
 go server/internal/codexwake core
 go server/internal/collabwire core
 go server/internal/collab core

@@ -6985,6 +6985,12 @@ export interface ConnectorTool {
    * whatever a connector sent.
    */
   work_guide_tool?: boolean;
+  /**
+   * Domain-neutral read/write classification projected by Persona's manager on the tool list from extmgr.ToolAccess
+   * plus the built-in read-only table (empty/omitted means unknown, treated fail-closed as write). A connector does
+   * not need to send it; the manager sets it on every list.
+   */
+  access?: string;
 }
 
 /**

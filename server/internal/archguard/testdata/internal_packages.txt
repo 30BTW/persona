@@ -393,6 +393,7 @@ internal/cliport legacy
 internal/clitext legacy
 internal/cliwire legacy
 internal/closeout legacy
+internal/codemode core-capability issue-39030 domain-neutral leaf JavaScript sandbox executor for session tool orchestration
 internal/codexwake legacy
 internal/collab legacy
 internal/collabport refactor-split narrow extmgr-facing engine port and sentinel vocabulary extracted from the extmgr/collab direct dependency boundary (#34788)
