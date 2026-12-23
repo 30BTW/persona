@@ -37,7 +37,9 @@ type SetWriter interface {
 }
 
 // LogSets records one batch of 1 to 40 sets. Existing IDs return their original
-// rows, including rows later undone, instead of being inserted again.
+// rows, including rows later undone or orphaned by exercise deletion, instead
+// of being inserted again. AddSets resolves those IDs before checking exercise
+// activity, so only genuinely new sets require an active exercise.
 func (s *Strength) LogSets(ctx context.Context, inputs []LogSetInput) ([]Set, error) {
 	if s.store == nil {
 		return nil, ErrUnavailable
@@ -51,22 +53,13 @@ func (s *Strength) LogSets(ctx context.Context, inputs []LogSetInput) ([]Set, er
 	}
 	now := s.clock.Now().UTC()
 	latest := now.Add(24 * time.Hour)
-	exercises, err := s.store.ListExercises(ctx, false)
-	if err != nil {
-		return nil, err
-	}
-	active := make(map[ExerciseID]bool, len(exercises))
-	for _, exercise := range exercises {
-		active[exercise.ID] = true
-	}
 
 	sets := make([]Set, len(inputs))
 	for i, input := range inputs {
 		if !validRecordID(string(input.ID), 128) ||
 			!validRecordID(string(input.ExerciseID), 128) ||
 			input.WorkoutID != "" && !validRecordID(string(input.WorkoutID), 128) ||
-			!validLogWeight(input.WeightKg) || input.Reps < 1 || input.Reps > 1000 ||
-			!active[input.ExerciseID] {
+			!validLogWeight(input.WeightKg) || input.Reps < 1 || input.Reps > 1000 {
 			return nil, ErrInvalidSet
 		}
 		at := now

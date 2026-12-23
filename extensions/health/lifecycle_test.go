@@ -8,6 +8,8 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/exttest"
 	"github.com/nwverse/persona/sdk/go/wire"
+
+	"github.com/nwverse/persona-extensions/extensions/health/internal/intake"
 )
 
 type loopProbe struct {
@@ -64,6 +66,27 @@ func waitGeneration(t *testing.T, generation *loopGeneration) {
 	if !generation.wait(ctx) {
 		t.Fatal("background generation did not stop")
 	}
+}
+
+func TestStartLoopsSkipsReminderWithoutNotifier(t *testing.T) {
+	in, err := intake.New(intake.Options{Locale: "en"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := newService(Options{Intake: in})
+	svc.runContext = ctx
+	svc.runtimeQualified = true
+
+	svc.startLoops(ctx)
+	generation := svc.loops
+	if generation == nil {
+		return
+	}
+	svc.haltLoops()
+	waitGeneration(t, generation)
+	t.Fatal("reminder worker started without a notifier")
 }
 
 func TestDrainWaitsForInFlightWorkAndResumeStartsFreshGeneration(t *testing.T) {

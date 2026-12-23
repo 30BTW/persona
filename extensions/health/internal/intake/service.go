@@ -94,6 +94,12 @@ func NewFeature(options Options) (healthapi.Feature, error) {
 	return feature.Feature(), nil
 }
 
+// HasNotifier reports whether reminder delivery can make progress. Without
+// one, the resident schedule loop would wake for overdue occurrences and spin.
+func (in *Intake) HasNotifier() bool {
+	return in != nil && in.notifier != nil
+}
+
 // FreshRunInstance returns an independent instance with the same durable and
 // host dependencies but unused one-shot loop state. The root uses it when a
 // paused generation is resumed or reassembled; an ended Run cannot be restarted

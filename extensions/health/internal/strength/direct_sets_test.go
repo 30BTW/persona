@@ -96,6 +96,49 @@ func TestLogSetsReplayAndUndoAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestLogSetsReplayAfterExerciseDeletion(t *testing.T) {
+	strength, restarted, hub := newDirectSetStrength(t)
+	ctx := context.Background()
+	exercise := recordTestExercise(t, strength.store.(*RecordStore), "Deleted Exercise Replay")
+	input := LogSetInput{ID: "set-replay-deleted-exercise", ExerciseID: exercise.ID, WeightKg: 70, Reps: 8}
+	first, err := strength.LogSets(ctx, []LogSetInput{input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := strength.DeleteExercise(ctx, exercise.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	retry := input
+	retry.WeightKg = 99
+	retry.Reps = 100
+	replayed, err := restarted.LogSets(ctx, []LogSetInput{retry})
+	if err != nil {
+		t.Fatalf("replay committed set after exercise deletion: %v", err)
+	}
+	if len(replayed) != 1 || replayed[0].ID != first[0].ID ||
+		replayed[0].WeightKg != first[0].WeightKg || replayed[0].Reps != first[0].Reps ||
+		replayed[0].DeletedAt == nil {
+		t.Fatalf("replay did not return the deleted exercise's original row: %+v", replayed)
+	}
+	again, err := restarted.LogSets(ctx, []LogSetInput{retry})
+	if err != nil || len(again) != 1 || again[0].Seq != replayed[0].Seq {
+		t.Fatalf("second replay changed the committed row: %+v err=%v", again, err)
+	}
+
+	newSet := retry
+	newSet.ID = "set-new-after-exercise-deletion"
+	if _, err := restarted.LogSets(ctx, []LogSetInput{newSet}); !errors.Is(err, ErrInvalidSet) {
+		t.Fatalf("new set for deleted exercise error = %v, want ErrInvalidSet", err)
+	}
+	hub.mu.Lock()
+	count := len(hub.records[colSets])
+	hub.mu.Unlock()
+	if count != 1 {
+		t.Fatalf("stored sets = %d, want 1", count)
+	}
+}
+
 func TestLogSetsValidationAndDeletedExercise(t *testing.T) {
 	strength, _, _ := newDirectSetStrength(t)
 	ctx := context.Background()

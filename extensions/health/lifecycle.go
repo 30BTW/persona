@@ -109,7 +109,7 @@ func (svc *service) startLoops(ctx context.Context) {
 	dev := svc.devices
 	reminderWorker := svc.reminderWorker
 	tellWorker := svc.tellWorker
-	if reminderWorker == nil && in != nil {
+	if reminderWorker == nil && in.HasNotifier() {
 		reminderWorker = func(ctx context.Context, stop <-chan struct{}) { in.RunUntil(ctx, stop) }
 	}
 	if tellWorker == nil && dev != nil {
