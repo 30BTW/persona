@@ -819,6 +819,93 @@ func findingDropReview(ids []string) map[string]any {
 	}
 }
 
+func findingDropUserCheck(t *testing.T) (*Service, Todo, *investigationFindings) {
+	t.Helper()
+	s, hub, todo := findingTaskWithHub(t, todoTestDB(t))
+	worker := todo.Agents[0]
+	hub.setSessions(worker.MachineID, proto.Session{MachineID: worker.MachineID, SessionID: worker.SessionID, Status: proto.StatusIdle})
+	report := reportFindings(t, s, todo, []investigationFinding{investigateLogs})
+	completeTestFinding(t, s, todo.ID, report.Version, investigateLogs, "Verified the missing log")
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": reviewAccepted, "user_check": true, "note": "Review the diagnosis"})
+	todo = todoNow(s, todo.ID)
+	if todo.DoneAt != nil || todo.ReopenedAt != nil || todo.Supervision.State != reviewUserCheck || todo.Supervision.Investigation.Confirmed != report.Version {
+		t.Fatal("expected an open user check with confirmed findings")
+	}
+	return s, todo, report
+}
+
+func TestFindingDropAfterUserCheck(t *testing.T) {
+	s, todo, report := findingDropUserCheck(t)
+	reviewTask(t, s, todo.ID, findingDropReview([]string{investigateLogs.ID}))
+	ask := askOf(s, todo.ID)
+	if ask == nil || len(ask.Options) != 2 || !slices.Equal(ask.Options[1].DropsFindings, []string{investigateLogs.ID}) {
+		t.Fatalf("expected a finding drop card: %+v", ask)
+	}
+	if rec := postAcceptFindingDrop(s, todo, ask, ask.Options[1].Label, true); rec.Code != http.StatusOK {
+		t.Fatalf("owner answer: %d %s", rec.Code, rec.Body.String())
+	}
+	current := todoNow(s, todo.ID)
+	if _, gone := s.investigationWorkerGone(t.Context(), current); gone || current.ReopenedAt == nil || !current.Supervision.Investigation.Items[0].ReportedAt.Equal(report.Items[0].ReportedAt) {
+		t.Fatal("expected a live worker and the original finding after the decision")
+	}
+	rows := issueDecisionRows(t, s, todo.ID)
+	if len(rows) != 1 {
+		t.Fatalf("expected one owner decision: %+v", rows)
+	}
+	if _, err := confirmTestFindings(s, todo.ID, report.Version, findingDisposition{ID: investigateLogs.ID, Drop: rows[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": reviewAccepted, "note": "Owner declined further investigation"})
+	closed := todoNow(s, todo.ID)
+	if closed.DoneAt == nil || closed.Supervision.Investigation.Items[0].Disposition.Drop != rows[0].ID {
+		t.Fatal("task did not close with the owner decision")
+	}
+	done := false
+	if _, err := s.editTodo(t.Context(), todo.ID, db.TodoEdit{Done: &done}); err != nil {
+		t.Fatal(err)
+	}
+	assertOldFindingDropRejected(t, s, todo.ID)
+}
+
+func TestFindingDropAfterUserCheckPark(t *testing.T) {
+	s, todo, report := findingDropUserCheck(t)
+	reviewTask(t, s, todo.ID, parkEvidenceArgs("date"))
+	parked := todoNow(s, todo.ID)
+	if parked.Supervision.State != reviewParked || parked.ReopenedAt == nil {
+		t.Fatal("expected a parked task after user check")
+	}
+	reopened := parked.ReopenedAt.Truncate(time.Microsecond)
+	parked.ReopenedAt = &reopened
+	findings := parked.Supervision.Investigation
+	if !findings.ReportedAt.Equal(report.ReportedAt) || !findings.current(parked, parked.Supervision) {
+		t.Fatal("parking changed the report or lost it at database precision")
+	}
+	parked.Agents = append(parked.Agents, TodoAgent{MachineID: "box", SessionID: "replacement", LinkedAt: report.ReportedAt.Add(time.Nanosecond)})
+	if findings.current(parked, parked.Supervision) {
+		t.Fatal("restart hid a worker linked after the report")
+	}
+}
+
+func TestFindingDropAfterRework(t *testing.T) {
+	s, todo, report := findingDropUserCheck(t)
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": reviewRework, "note": "Check the missing log again"})
+	if todoNow(s, todo.ID).Supervision.Round <= report.Round {
+		t.Fatal("rework did not advance the round")
+	}
+	assertOldFindingDropRejected(t, s, todo.ID)
+}
+
+func assertOldFindingDropRejected(t *testing.T, s *Service, id string) {
+	t.Helper()
+	todo := todoNow(s, id)
+	if todo.DoneAt != nil || todo.Supervision.Investigation.current(todo, todo.Supervision) {
+		t.Fatal("expected an open task with an obsolete report")
+	}
+	if _, err := reviewErr(s, id, findingDropReview([]string{investigateLogs.ID})); err == nil || !strings.Contains(err.Error(), "requires a current investigation report") {
+		t.Fatalf("old finding drop: %v", err)
+	}
+}
+
 func TestStructuredFindingDropReview(t *testing.T) {
 	s, f, todo := findingTaskWithHub(t, todoTestDB(t))
 	report := reportFindings(t, s, todo, []investigationFinding{investigateLogs})

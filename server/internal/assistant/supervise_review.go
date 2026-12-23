@@ -866,13 +866,15 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 	}
 	if ledger {
-		var ownerResultChanged, curOpen bool
+		var ownerResultChanged, curOpen, carryFindings bool
 		var followUpErr error
 		var coverTargetErr error
 		var guard func(Todo) bool
-		if structuredDrop || selectorsResolved || a.FollowUpTodoID != "" || coverReg.targetID != "" || verdict == reviewParked || verdict == reviewAccepted || verdict == reviewCancelled {
+		if restartUserCheck || structuredDrop || selectorsResolved || a.FollowUpTodoID != "" || coverReg.targetID != "" || verdict == reviewParked || verdict == reviewAccepted || verdict == reviewCancelled {
 			guard = func(cur Todo) bool {
 				curOpen = cur.DoneAt == nil
+				carryFindings = restartUserCheck && curOpen && cur.Supervision.state(cur) == reviewUserCheck &&
+					cur.Supervision.Investigation != nil && cur.Supervision.Investigation.current(cur, cur.Supervision)
 				if structuredDrop {
 					if findingErr = validateFindingDropOptions(cur, decision.Options, time.Time{}); findingErr != nil {
 						return false
@@ -1071,6 +1073,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				r.Reason, r.Link = strings.TrimSpace(a.Reason), validWebURL(a.Link)
 			}
 			reviewedAt = r.At
+			if carryFindings && (verdict == reviewNeedsUser || verdict == reviewParked) {
+				v.Investigation.RestartAt = reviewedAt
+			}
 			v.applyChecks(checks, r.At, "supervisor:"+self)
 			if verdict == reviewNeedsUser {
 				r.DecisionKey = intent.Key()

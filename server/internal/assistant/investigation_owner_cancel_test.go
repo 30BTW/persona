@@ -14,6 +14,11 @@ import (
 )
 
 func TestInvestigationOwnerCancellationRecordsSourceAndClosesFollowUp(t *testing.T) {
+	t.Run("recommended", func(t *testing.T) { testOwnerCancellation(t, "Stop work") })
+	t.Run("alternative", func(t *testing.T) { testOwnerCancellation(t, "Continue") })
+}
+
+func testOwnerCancellation(t *testing.T, recommend string) {
 	st := taskRecoveryDatabase(t)
 	s, _, parent := findingTaskWithHub(t, st)
 	report := reportFindings(t, s, parent, []investigationFinding{investigateLogs})
@@ -28,11 +33,12 @@ func TestInvestigationOwnerCancellationRecordsSourceAndClosesFollowUp(t *testing
 	if _, err := confirmTestFindings(s, parent.ID, report.Version, findingDisposition{ID: investigateLogs.ID, FollowUp: receiver.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reviewErr(s, receiver.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": reviewNeedsUser, "why_owner": whyPriority, "reason": "Continue the recovery?", "recommend": "Stop work", "options": []map[string]string{{"label": "Stop work", "leads_to": "Abandon the requested recovery"}, {"label": "Continue", "leads_to": "Keep investigating"}}, "cost_of_waiting": "No dependent work is blocked"}); err != nil {
+	if _, err := reviewErr(s, receiver.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": reviewNeedsUser, "why_owner": whyPriority, "reason": "Continue the recovery?", "recommend": recommend, "options": []map[string]string{{"label": "Stop work", "leads_to": "Abandon the requested recovery"}, {"label": "Continue", "leads_to": "Keep investigating"}}, "cost_of_waiting": "No dependent work is blocked"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "owner card", func() bool { return askOf(s, receiver.ID) != nil })
-	rec := answerAsk(s, receiver.ID, map[string]string{"option": "Stop work"})
+	ask := askOf(s, receiver.ID)
+	rec := postAcceptFindingDrop(s, receiver, ask, "Stop work", recommend == "Continue")
 	if rec.Code != 200 {
 		t.Fatalf("owner answer: %d %s", rec.Code, rec.Body.String())
 	}
@@ -42,6 +48,15 @@ func TestInvestigationOwnerCancellationRecordsSourceAndClosesFollowUp(t *testing
 	}
 	d := rows[0]
 	d.CreatedAt = d.CreatedAt.UTC()
+	if recommend == "Continue" {
+		if d.Source != db.DecisionCard || d.SourceMachine != "" || d.SourceSession != "" || d.SourceMessage != d.AskID || d.AskID != askDecisionPrefix+ask.AskedAt.UTC().Format(timeKeyLayout) {
+			t.Fatalf("unexpected owner card provenance: %+v", d)
+		}
+		reviewTask(t, s, receiver.ID, rolloutDecision())
+		if next := askOf(s, receiver.ID); next == nil || next.AskedAt.Equal(ask.AskedAt) {
+			t.Fatal("expected a replacement card")
+		}
+	}
 	if _, err := reviewErr(s, receiver.ID, map[string]any{"verdict": reviewCancelled, "note": "Stop work"}); err == nil {
 		t.Fatal("a note alone bypassed the finding guard")
 	}
@@ -91,21 +106,28 @@ func TestInvestigationOwnerCancellationRecordsSourceAndClosesFollowUp(t *testing
 }
 
 func TestInvestigationOwnerCancellationRejectsUnverifiedDecisions(t *testing.T) {
-	for _, name := range []string{"agent", "manual without card", "superseded", "before report", "other task", "foreign supervisor"} {
+	for _, name := range []string{"agent", "manual without card", "missing receipt", "mismatched receipt", "invalid receipt", "partial agent", "superseded", "before report", "other task", "foreign supervisor"} {
 		t.Run(name, func(t *testing.T) {
 			s, parent, receiver := receivedFindingReadFixture(t, true)
 			pts := &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}
 			store := &memOwnerDropStore{profileTaskStore: pts}
 			s.setStore(func() Store { return store })
-			d := db.TodoDecisionRow{ID: "dec_owner", TodoID: receiver.ID, Question: "Continue?", Choice: "Stop work", Source: db.DecisionCard, SourceMessage: "question-card", SourceMachine: "box", SourceSession: "agent", CreatedAt: time.Now().UTC()}
+			asked := decisionReceiptKey(time.Now())
+			d := db.TodoDecisionRow{ID: "dec_owner", TodoID: receiver.ID, Question: "Continue?", Choice: "Stop work", Source: db.DecisionCard, SourceMessage: asked, AskID: asked, CreatedAt: time.Now().UTC()}
 			switch name {
 			case "agent":
 				d.Source = db.DecisionAgent
 			case "manual without card":
 				d.Source = db.DecisionManual
-				d.SourceMachine = ""
-				d.SourceSession = ""
-				d.SourceMessage = ""
+				d.SourceMessage, d.AskID = "", ""
+			case "missing receipt":
+				d.AskID = ""
+			case "mismatched receipt":
+				d.AskID = decisionReceiptKey(time.Now().Add(-time.Hour))
+			case "invalid receipt":
+				d.SourceMessage, d.AskID = "todo:decision@invalid", "todo:decision@invalid"
+			case "partial agent":
+				d.SourceSession = "agent"
 			case "superseded":
 				d.SupersededBy = "dec_later"
 			case "before report":

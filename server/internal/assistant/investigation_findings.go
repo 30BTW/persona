@@ -67,6 +67,7 @@ type investigationFindings struct {
 	Stale      bool                    `json:"stale,omitempty"`
 	Required   bool                    `json:"required,omitempty"`
 	ReportedAt time.Time               `json:"reported_at,omitzero"`
+	RestartAt  time.Time               `json:"user_check_restart_at,omitzero"`
 	Worker     SessionRef              `json:"worker,omitzero"`
 	Items      []recordedFinding       `json:"items"`
 	Rejections *closeoutgate.Rejection `json:"closeout_rejections,omitempty"`
@@ -158,7 +159,10 @@ func (d findingDisposition) followUpIDs() []string {
 	return nil
 }
 func (r *investigationFindings) currentGeneration(t Todo, v *Supervision) bool {
-	if r.Version == 0 || r.Round != v.Round || t.ReopenedAt != nil && r.ReportedAt.Before(*t.ReopenedAt) {
+	if r.Version == 0 || r.Round != v.Round {
+		return false
+	}
+	if at := t.ReopenedAt; at != nil && r.ReportedAt.Before(*at) && !at.Equal(r.RestartAt) && !at.Equal(r.RestartAt.Truncate(time.Microsecond)) {
 		return false
 	}
 	for _, a := range t.Agents {
@@ -230,6 +234,7 @@ func (s *Service) recordInvestigationFindings(ctx context.Context, t Todo, worke
 			return false
 		}
 		version++
+		r.RestartAt = time.Time{}
 		r.Version, r.Round, r.ReportedAt, r.Worker, r.Stale = version, v.Round, now.UTC(), worker, false
 		// A later empty array cannot erase or confirm an earlier finding.
 		if len(r.Items) == 0 {
