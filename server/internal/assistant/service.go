@@ -779,7 +779,6 @@ func New(o Options) *Service {
 	var healthTell *healthtell.Component
 	if s.healthOn() {
 		healthTell = s.healthTell()
-		s.workouts().Routes()
 	}
 	s.schedule().ScheduleRoutes()
 	s.schedule().ScheduleGrantRoutes()
@@ -793,6 +792,10 @@ func New(o Options) *Service {
 		func(ctx context.Context) (string, string) { cfg := s.settings(ctx); return cfg.MachineID, cfg.Main },
 		s.spaceCwd)
 	assembly.RegisterReporting(reg, s.availability(), s.northStar(), healthTell, s.skillImport())
+	if s.healthOn() {
+		assembly.RegisterWorkouts(reg, s.workouts())
+	}
+	assembly.RegisterMemoryDreaming(reg, s.memoryDreams())
 	// saved's legacy untyped ports, until #15222 types them; a new module takes typed ports through its NewModule.
 	reg.Register(saved.NewModule(func() any { return s.store() }, s.event))
 	reg.Register(s.externalSources().SourceRoutes())

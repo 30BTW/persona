@@ -1997,7 +1997,6 @@ func (s *Service) profileRoutes() {
 		}
 		apierr.WriteJSON(w, out)
 	})
-	s.memoryDreams().Routes()
 	s.handle("GET /api/v1/assistant/memory", func(w http.ResponseWriter, r *http.Request) {
 		var res json.RawMessage
 		op := map[string]any{"op": "list", "space": r.URL.Query().Get("space")}
