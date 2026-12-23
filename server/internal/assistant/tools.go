@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/actionbatchhost"
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/agentwait"
+	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/askvalidation"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
@@ -2078,6 +2079,7 @@ var askUserWait = 2 * time.Hour
 type question struct {
 	ix          proto.Interaction
 	answer      chan proto.Resolution
+	answered    bool // under questions.mu: its end was handed to answer, whether or not the call has taken it yet
 	sourceFacts string
 	// userSpoke is set (under questions.mu) when the question was withdrawn because the user wrote in the conversation.
 	userSpoke bool
@@ -2140,7 +2142,7 @@ func (s *Service) reserveDecision(ctx context.Context, id, todo string, i *decis
 
 func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, args json.RawMessage) (string, error) {
 	now := time.Now()
-	a, da, deadline, report := parseAskUserArgsReport(args, now)
+	a, da, deadline, report := askvalidation.Parse(args, now)
 	if err := askvalidation.Check(ctx, args, a, report, func() error {
 		return s.maybeRedirectTaskAcceptanceAsk(ctx, sessionID, args)
 	}); err != nil {
@@ -2149,13 +2151,16 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 	if a.DecisionScope == "internal" && s.meetingHooks().JustMeNow(machine, sessionID) {
 		return "", errors.New("cannot route an internal ask_user during a private (Just me) turn: decide execution details yourself or supply why_owner/owner_action for an owner decision")
 	}
+	if a.ScopeOmitted && s.asksInOwnerTurn(ctx, machine, sessionID) {
+		a = askvalidation.ForOwner(a)
+	}
 	args, expires, err := askvalidation.StoredInput(args, a, deadline, now, askUserWait)
 	if err != nil {
 		return "", err
 	}
 	ix := proto.Interaction{
 		ID: "ix_" + randomHex(6), MachineID: machine, SessionID: sessionID, SessionTitle: "Persona", Kind: proto.IxQuestion, CanCancel: true,
-		ToolName: "ask_user", ToolInput: args, ContextView: a.ContextView, DecisionClass: askUserDecisionClass(a.WhyOwner, a.OwnerAction),
+		ToolName: "ask_user", ToolInput: args, ContextView: a.ContextView, DecisionClass: cardpolicy.AskUserDecisionClass(a.WhyOwner, a.OwnerAction),
 		CreatedAt: now.UTC(), ExpiresAt: expires.UTC(),
 	}
 	if err := askvalidation.Populate(ctx, &ix, a, da, deadline, s.lang(ctx), s.location(ctx), s.bindExplicitAskTodo); err != nil {
@@ -2186,8 +2191,14 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 			return "", err
 		}
 	}
+	asked := prompts.QuestionAskedLater{ID: ix.ID, Internal: cardpolicy.InternalQuestion(ix), Until: ix.ExpiresAt.In(s.location(ctx)).Format("01-02 15:04")}
+	asked.ScopeOmitted = asked.Internal && a.ScopeOmitted // the caller is told how it was read, and can say otherwise
 	if a.Wait != nil && !*a.Wait {
-		return s.askLaterStart(ctx, ix)
+		text, err := s.askLaterStart(ctx, ix)
+		if err == nil && asked.ScopeOmitted {
+			text = prompts.RenderQuestionAskedLater(asked)
+		}
+		return text, err
 	}
 	r, err := s.ask(ctx, ix)
 	if errors.Is(err, errUserSpoke) {
@@ -2197,8 +2208,7 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 		return askUserWithdrawnResult(ix.ID, r.Reason), nil
 	}
 	if errors.Is(err, errReleased) { // a message waits for the conversation, or nobody reviewed it: the card stays up, unwaited (ask_release.go)
-		return prompts.RenderQuestionReleased(prompts.QuestionAskedLater{ID: ix.ID, Internal: cardpolicy.InternalQuestion(ix),
-			Until: ix.ExpiresAt.In(s.location(ctx)).Format("01-02 15:04")}), nil
+		return prompts.RenderQuestionReleased(asked), nil
 	}
 	if err != nil {
 		return "", err
@@ -2210,7 +2220,7 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 		return prompts.RenderQuestionCancelled(), nil
 	}
 	if s.askExpiredResolution(ix, r) && questionOwnerSource(ix) == "" {
-		return "The internal question expired without a supervisor answer. Nothing was authorized; ask again if still needed.", nil
+		return prompts.RenderInternalQuestionEnded(true, asked.ScopeOmitted), nil
 	}
 	if s.askExpiredResolution(ix, r) { // nobody answered in time: it waits as a to-do (ask_todo.go)
 		t, err := s.askExpired(context.WithoutCancel(ctx), ix)
@@ -2221,22 +2231,11 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 	}
 	if r.Dismiss || len(r.Answers) == 0 {
 		if questionOwnerSource(ix) == "" {
-			return "The internal question ended without a supervisor answer. Nothing was authorized; ask again if still needed.", nil
+			return prompts.RenderInternalQuestionEnded(false, asked.ScopeOmitted), nil
 		}
 		return "The user did not answer (dismissed or timed out). Don't go ahead with what you asked about; say what is waiting for them.", nil
 	}
-	var b strings.Builder
-	if r.AnsweredBy == proto.AnsweredByAssistant {
-		b.WriteString("The designated supervisor answered as the assistant:\n")
-	} else {
-		b.WriteString("The user answered:\n")
-	}
-	for _, q := range a.Questions {
-		if ans, ok := r.Answers[q.Question]; ok {
-			fmt.Fprintf(&b, "- %s → %s\n", q.Question, ans)
-		}
-	}
-	return b.String(), nil
+	return askround.AnsweredText(ix, r), nil
 }
 
 // ask puts ix on the phone (the snapshot's interactions: the hub shows it like any agent's card, pushes it and
@@ -2330,12 +2329,21 @@ func (s *Service) withdrawWaitingCards(session string) {
 		// The card is on the phone through the interaction queue, which hands the dismissal back to the question; before
 		// it got there (or with no queue) the question is handed the dismissal directly.
 		if err := s.resolve(q.ix.ID, r); err != nil {
-			select {
-			case q.answer <- r:
-			default:
-			}
+			s.questions.mu.Lock()
+			q.handLocked(r)
+			s.questions.mu.Unlock()
 		}
 	}
+}
+
+// handLocked hands the waiting call its end r; false when it has one already. Under questions.mu.
+func (q *question) handLocked(r proto.Resolution) bool {
+	if q.answered || q.answer == nil {
+		return false
+	}
+	q.answered = true
+	q.answer <- r // one slot, and this is the only send
+	return true
 }
 
 // pendingQuestions are the questions out to the user, oldest first: the ones a call waits on, and the ones asked
@@ -2396,44 +2404,40 @@ func (s *Service) Action(ctx context.Context, a Action) (ActionResult, error) {
 	}
 	s.questions.mu.Lock()
 	q := s.questions.m[a.InteractionID]
-	s.questions.mu.Unlock()
 	if q == nil {
+		s.questions.mu.Unlock()
 		return ActionResult{}, errGone(a.InteractionID)
 	}
-	if r.Cancel && (q.ix.Kind != proto.IxQuestion || !q.ix.CanCancel || !r.IsQuestionCancel()) {
+	ix, sourceFacts := q.ix, q.sourceFacts // letting go of the turn changes q.ix (releaseAsk)
+	s.questions.mu.Unlock()
+	if r.Cancel && (ix.Kind != proto.IxQuestion || !ix.CanCancel || !r.IsQuestionCancel()) {
 		return ActionResult{}, cardanswer.ErrInvalidQuestionCancel
 	}
-	if !editedAnswerAllowed(q.ix, r) {
+	if !editedAnswerAllowed(ix, r) {
 		return ActionResult{}, errInvalidEditedAnswer
 	}
-	if err := validateSenderSelection(q.ix, r); err != nil {
+	if err := validateSenderSelection(ix, r); err != nil {
 		return ActionResult{}, err
 	}
-	if err := outboundvoice.ValidateVoiceGateResolution(q.ix, r, q.sourceFacts); err != nil {
+	if err := outboundvoice.ValidateVoiceGateResolution(ix, r, sourceFacts); err != nil {
 		return ActionResult{}, err
 	}
-	r = honest(q.ix, r)
-	if err := s.ledgerCardDecisions(ctx, q.ix, r, "resolved"); err != nil {
+	r = honest(ix, r)
+	if err := s.ledgerCardDecisions(ctx, ix, r, "resolved"); err != nil {
 		return ActionResult{}, err
 	}
 	// Manager-owned ask_user cards answered through Action (the phone bridge and direct action calls) also record the
 	// task decision and clear/wake the task's owner wait; the entries ledger above is recorded strictly here, so only
 	// the todo-decision half runs. The fleet resolve path calls cardDecisions from InteractionResolved.
-	s.recordCardTodoDecisions(ctx, q.ix, r, "resolved")
+	s.recordCardTodoDecisions(ctx, ix, r, "resolved")
 	if !r.Cancel {
-		s.ownerHeard(q.ix.SessionID) // the owner's answer is their word in that conversation (ownerHeard)
+		s.ownerHeard(ix.SessionID) // the owner's answer is their word in that conversation (ownerHeard)
 	}
 	// Whether a call waits on it is read, and the answer handed to that call, under the lock a question that lets go of
 	// its turn takes to do so (ask_release.go): the answer goes to the call or is told as a message, never lost between.
 	s.questions.mu.Lock()
 	if !q.later {
-		delivered := false
-		select {
-		case q.answer <- r:
-			delivered = true
-		default: // answered already
-		}
-		if delivered && q.ix.ToolName == "ask_user" && !q.withdrawn {
+		if q.handLocked(r) && q.ix.ToolName == "ask_user" && !q.withdrawn {
 			status := endStatus(r)
 			if s.askExpiredResolution(q.ix, r) {
 				status = "expired"
@@ -3138,21 +3142,4 @@ func (s *Service) healthTools(ctx context.Context, machine, session string) []pr
 		return nil
 	}
 	return localizedMCPTools(toolsNamed(healthToolNames), s.toolLanguage(ctx))
-}
-
-// askUserCall is the parsed ask_user arguments; the aggregated validator lives in the askvalidation component so the
-// assistant root package does not grow.
-type askUserCall = askvalidation.Call
-
-// parseAskUserArgs validates question tool calls for the manager and notify judgment evaluation. It returns every
-// independent argument problem in one aggregated error (a single problem keeps its original error verbatim).
-func parseAskUserArgs(args json.RawMessage, now time.Time) (a askUserCall, da askDeadlineArgs, deadline askDeadline, err error) {
-	a, da, deadline, report := parseAskUserArgsReport(args, now)
-	return a, da, deadline, report.Err()
-}
-
-// parseAskUserArgsReport is parseAskUserArgs with the structured findings, used by toolAskUser to merge the
-// decision-brief gate into the same one-retry report.
-func parseAskUserArgsReport(args json.RawMessage, now time.Time) (a askUserCall, da askDeadlineArgs, deadline askDeadline, report *askvalidation.Report) {
-	return askvalidation.Parse(args, now)
 }

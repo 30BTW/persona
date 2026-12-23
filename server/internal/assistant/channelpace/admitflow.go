@@ -171,6 +171,10 @@ func Admit(ctx context.Context, h AdmitHost, id string, m channel.Message, actio
 	if err != nil {
 		return Ticket{}, err
 	}
+	if v.ID == "" && (m.Thread != "" || m.TopicID != "" || m.ChatKind != "" && m.ChatKind != channel.ChatKindDirect) {
+		// Its conversation is chosen now, by how the plugin splits chats. A private chat has one either way, and waits (Receive).
+		return Ticket{}, errPluginAway
+	}
 	h.Lock()
 	defer h.Unlock()
 	if err := LoadPending(ctx, h); err != nil {

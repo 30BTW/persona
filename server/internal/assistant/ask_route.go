@@ -301,17 +301,35 @@ func (s *Service) cardTask(ctx context.Context, ix proto.Interaction) (Todo, boo
 
 // ownerTurnQuestion is an Agent question the owner answers on the spot. They started this turn, and no open Persona
 func (s *Service) ownerTurnQuestion(ctx context.Context, ix proto.Interaction) bool {
-	if !ownercard.AgentQuestionForOwner(ix) {
-		return false
-	}
-	if s.openTaskSupervises(ctx, ix) {
-		return false
-	}
-	if _, ok := s.dedicatedTaskWorkspaceCard(ctx, ix); ok {
+	if !ownercard.AgentQuestionForOwner(ix) || s.taskSupervisesTurn(ctx, ix) {
 		return false
 	}
 	in := s.permissionTurnInput(ctx, ix)
 	return in.err == nil && in.owner
+}
+
+// taskSupervisesTurn: an open Persona task is over the conversation that raised ix, or owns the workspace it runs in.
+func (s *Service) taskSupervisesTurn(ctx context.Context, ix proto.Interaction) bool {
+	if s.openTaskSupervises(ctx, ix) {
+		return true
+	}
+	_, ok := s.dedicatedTaskWorkspaceCard(ctx, ix)
+	return ok
+}
+
+// asksInOwnerTurn: an ask_user from session is asked in a turn the owner started (cardpolicy.OwnerStartedTurn) in a
+// conversation of their own: not a guest's, a visitor's, the Inbox's or an extension's, nor one that was dispatched, a
+// task supervises or an external event woke. Whatever cannot be read is not the owner's.
+func (s *Service) asksInOwnerTurn(ctx context.Context, machine, session string) bool {
+	ctx, cancel := context.WithTimeout(ctx, askOwnerLookup)
+	defer cancel()
+	ix, r := proto.Interaction{MachineID: machine, SessionID: session}, s.callerRestrictions(ctx, s.canonical(machine), session)
+	if notOwner, known := s.notOwnerSession(ctx, machine, session); session == "" || notOwner || !known || r.guest || r.waking || r.failed ||
+		s.cardDispatch(ctx, ix) != "" || s.taskSupervisesTurn(ctx, ix) {
+		return false
+	}
+	items, read := s.lastTurnItems(withLiveHistoryRead(ctx), s.canonical(machine), session)
+	return read && cardpolicy.OwnerStartedTurn(items, func(id string) bool { return s.turnResumeComponent().ResumedForOwner(ctx, session, id) })
 }
 
 // claimOwnerTurnQuestion stamps the ledger source and reports whether announce should hand ix to the owner.

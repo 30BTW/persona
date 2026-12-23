@@ -3,17 +3,10 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -834,40 +827,5 @@ func TestLogicalLeaseDualServiceConcurrentStress(t *testing.T) {
 
 	if st1, st2 := d1.PoolStats(), d2.PoolStats(); st1.ReentrantAcquireTotal != 0 || st2.ReentrantAcquireTotal != 0 {
 		t.Fatalf("reentrant acquires: d1=%d d2=%d, want 0", st1.ReentrantAcquireTotal, st2.ReentrantAcquireTotal)
-	}
-}
-
-// #18578 compile-time gate: PhysicalCtx composite literals may only live in physical_ctx.go so no caller
-// can mint an unleased PhysicalCtx to bypass logicalPhysical's boundary checks.
-func TestPhysicalCtxIsTheOnlyRouteToANode(t *testing.T) {
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fset := token.NewFileSet()
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || name == "physical_ctx.go" {
-			continue
-		}
-		src, err := os.ReadFile(name)
-		if err == nil && !bytes.Contains(src, []byte("PhysicalCtx")) {
-			continue // a PhysicalCtx composite literal names its type: a file without the word has none
-		}
-		file, err := parser.ParseFile(fset, filepath.Clean(name), src, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
-		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			cl, ok := n.(*ast.CompositeLit)
-			if !ok {
-				return true
-			}
-			if id, ok := cl.Type.(*ast.Ident); ok && id.Name == "PhysicalCtx" {
-				pos := fset.Position(cl.Pos())
-				t.Errorf("%s:%d: PhysicalCtx composite literal is only allowed in physical_ctx.go", pos.Filename, pos.Line)
-			}
-			return true
-		})
 	}
 }

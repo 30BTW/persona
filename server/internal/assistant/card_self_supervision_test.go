@@ -35,9 +35,14 @@ func selfSupervisionEnv(t *testing.T, input proto.Item) *routeEnv {
 // is the owner's at once in the app (Allow/Deny, not delegating, never held by a reviewer) with no phone
 // push (the owner is actively in the conversation; pushing ordinary permissions is outside the six classes).
 func TestOwnerStartedSupervisorPermissionGoesToOwner(t *testing.T) {
-	for _, source := range []string{"conv1", "lead1", "bg1"} {
+	// A message ask_user does not take as the owner's (cardpolicy.OwnerStartedTurn) changes nothing here.
+	review := ownerInput()
+	review.Source = &proto.MessageSource{Kind: "project_review"}
+	resumed := ownerInput()
+	resumed.ClientMsgID = "turn-resume:tok"
+	for source, input := range map[string]proto.Item{"conv1": ownerInput(), "lead1": review, "bg1": resumed} {
 		t.Run(source, func(t *testing.T) {
-			e := selfSupervisionEnv(t, ownerInput())
+			e := selfSupervisionEnv(t, input)
 			ix := selfPermission("ix_self_"+source, source)
 			done := e.raise(ix)
 			waitFor(t, "card shown on apps", func() bool { _, ok := e.shown(ix.ID); return ok })

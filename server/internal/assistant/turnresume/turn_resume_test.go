@@ -433,6 +433,41 @@ func TestRecoverOneSupportsAgyAndCodexEngines(t *testing.T) {
 	}
 }
 
+// The continuation the recovery really sends is told apart by who started the turn it carries on.
+func TestResumedForOwner(t *testing.T) {
+	for _, owner := range []bool{true, false} {
+		store := newFakeTurnStore(nil)
+		host := &fakeTurnHost{store: store, historyOK: true, historyRow: proto.Session{Assistant: true, Agent: "codex", Launcher: "codex"},
+			execution: proto.AssistantExecution{State: proto.ExecutionStopped, Source: "native", Harness: "codex"},
+			items: []proto.Item{
+				{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: "check logs", ClientMsgID: "m-1"},
+				{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "t1", ToolName: "Read"},
+				{ID: "r1#0", Seq: 12, Role: "user", Kind: proto.KindToolResult, ToolUseID: "t1", Text: "ok"},
+			}}
+		comp, ctx, params := New(host), context.Background(), map[string]any{"launcher": "codex"}
+		if owner {
+			comp.RecordOwner(ctx, "m1", "s1", "m-1", "check logs", params)
+		} else {
+			comp.RecordSystem(ctx, "m1", "s1", "m-1", "check logs", params)
+		}
+		for _, row := range store.rows {
+			comp.RecoverOne(ctx, *row)
+		}
+		if len(host.sentParams) != 1 {
+			t.Fatalf("owner=%v: %d continuations sent, want one", owner, len(host.sentParams))
+		}
+		id, _ := host.sentParams[0]["client_msg_id"].(string)
+		if got := comp.ResumedForOwner(ctx, "s1", id); got != owner {
+			t.Errorf("owner=%v: the resumed turn counts as the owner's: %v", owner, got)
+		}
+		for _, other := range []string{"turn-resume:", "turn-resume:unknown", "m-1", ""} {
+			if comp.ResumedForOwner(ctx, "s1", other) {
+				t.Errorf("%q counts as a resumed owner turn", other)
+			}
+		}
+	}
+}
+
 func TestRecoverOneAbsorbedOwnerInput(t *testing.T) {
 	const text = "check the build log"
 	for _, tc := range []struct {
