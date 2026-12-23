@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -403,6 +404,14 @@ func (n *Node) assistantCLICommand(shell, launcher, cwd string, itself bool, arg
 			prefix = "$env:PATH = " + powerShellQuote(bin+string(os.PathListSeparator)) + " + $env:PATH; "
 		}
 	}
+	// Clear the shell default after login scripts as well as in the runner
+	// environment. A forced effort otherwise overrides every session control.
+	env = withoutEnv(env, []string{assistantEffortEnv})
+	if runtime.GOOS == "windows" {
+		prefix += "$env:CLAUDE_CODE_EFFORT_LEVEL = $null; "
+	} else {
+		prefix += "unset CLAUDE_CODE_EFFORT_LEVEL; "
+	}
 	argv := append([]string{shell, shellFlag(shell), prefix + `echo ` + assistantShellReady + `; ` + command + ` "$@"`, "persona"}, args...)
 	if runtime.GOOS == "windows" {
 		argv = shellCLICommand(context.Background(), shell, prefix+"[Console]::Out.WriteLine("+powerShellQuote(assistantShellReady)+"); "+command, args).Args
@@ -592,6 +601,14 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 		settings, settingsErr = n.claudeWriteBoundarySettings(cwd, settings)
 		if settingsErr != nil {
 			return nil, settingsErr
+		}
+	}
+	var fixedEffort string
+	if !isolated && !proto.IsExternalLauncher(launcher) {
+		fixedEffort = n.fixedAssistantEffort(cwd, configPath, settings, compaction)
+		_, wanted := n.tuiStartModes(id, "", execution)
+		if err := checkFixedAssistantEffort(fixedEffort, wanted); err != nil {
+			return nil, err
 		}
 	}
 	if settings != "" {
@@ -785,7 +802,7 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 	// Effort is deliberately unconfirmed here: --effort cannot express auto and
 	// launcher environment/policy can override a flag. syncAssistantModes must
 	// receive its ACK before the user's first input, just as for live changes.
-	p := &assistantProc{runner: runner, cacheProxy: cacheProxy, id: id, agent: "claude", launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}),
+	p := &assistantProc{fixedEffort: fixedEffort, runner: runner, cacheProxy: cacheProxy, id: id, agent: "claude", launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}),
 		stderrDone: make(chan struct{}), stdoutDone: make(chan struct{}), born: time.Now(), lastActive: time.Now(), mode: startMode, canBypass: startMode == proto.ModeBypass, model: processExecution, fingerprint: n.executionFingerprint(launcher, processExecution), procKey: procKey,
 		catalogDigest: catalog, instructions: instructions, noAskSkills: noAskSkills, noAsk: noAsk, personaMCPOnly: !legacyMCP, categories: categories, guest: guest, visitor: visitor, direct: compaction.direct, origin: procOrigin, compactIdleAt: compaction.idle(), declaredWindow: compaction.declared(),
 		writeLaunchPolicy: writePolicy,
@@ -950,4 +967,29 @@ func (n *Node) watchClaudeExit(p *assistantProc, cmd *exec.Cmd, cacheProxy assis
 	o.recordAssistantExitError(id, p, waitErr)
 	o.emitDelta(id, "")
 	o.notifySessions()
+}
+
+const assistantEffortEnv = "CLAUDE_CODE_EFFORT_LEVEL"
+
+// The shell default is removed from our child. Do not change managed, project,
+// profile or launcher settings; refuse a choice that cannot take effect there.
+func (n *Node) fixedAssistantEffort(cwd, configPath, settings string, c assistantCompaction) string {
+	var probe Probe
+	if c.probe != nil {
+		probe = *c.probe
+	}
+	layers, _ := claudeEnvLayers(probe, settings, configPath, cwd, n.home)
+	for _, layer := range layers {
+		if v, ok := layer[assistantEffortEnv]; ok {
+			return v
+		}
+	}
+	return ""
+}
+
+func checkFixedAssistantEffort(fixed, want string) error {
+	if fixed != "" && want != "" && fixed != want {
+		return i18n.Err("assistant-models.err_effort_unsupported")
+	}
+	return nil
 }

@@ -115,7 +115,7 @@ func readCodexHomeModelEfforts(home string) (map[string]codexModelEfforts, bool)
 // reconcileCodexEffort picks a valid effort on meta when a model switch leaves the previous effort incompatible.
 // The decision lives in agentexec/codex; this adapts the connection's unexported model record.
 func reconcileCodexEffort(meta codexModelEfforts) string {
-	return codex.ReconcileEffort(codex.NewModelEfforts(meta.levels, meta.def, meta.tiers))
+	return codex.ReconcileEffort(meta.metadata())
 }
 
 func (n *Node) codexAppLauncherModels(ctx context.Context, refresh bool) (proto.LauncherModels, error) {

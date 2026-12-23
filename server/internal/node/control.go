@@ -581,7 +581,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	}
 	if resume != "" {
 		if old := n.queuedModelOf(id); old != nil {
-			st.PendingModel = old.failed(errQueuedModelGone.Error())
+			st.PendingModel = old.Failed(errQueuedModelGone.Error())
 		}
 	}
 	n.putAgentState(ctx, launch, id, st)

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -949,6 +950,11 @@ func TestResolveAssistantKey(t *testing.T) {
 	if got := n.resolveAssistantKey(testThread); got != testThread {
 		t.Errorf("session id → %s", got)
 	}
+}
+
+func codexSandboxPolicy(mode, memDir string) map[string]any {
+	_, sandbox := codexTurnPayload(codex.PolicyFor(mode).Turn(memDir))
+	return sandbox
 }
 
 func TestModeFromCodex(t *testing.T) {
