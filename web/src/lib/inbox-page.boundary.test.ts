@@ -21,7 +21,11 @@ describe("the Inbox page's helpers", () => {
   });
 
   it("keep their words out of the startup namespaces", () => {
-    expect(startup).toContain("lib-inbox");
+    // of lib-inbox, only what lib/inbox.ts and the main conversation's early entries read: the words of mutes, folders,
+    // rules and triage are the page's
+    expect(startup).not.toContain("lib-inbox");
+    expect(startup).toContain("lib-inbox.ix_");
+    expect(startup.filter((e) => /^lib-inbox\.(folder|mute|policy|tier|triage)/.test(e))).toEqual([]);
     expect(startup).not.toContain("lib-inbox-page");
   });
 });
