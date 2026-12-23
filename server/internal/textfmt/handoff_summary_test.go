@@ -408,3 +408,179 @@ func TestClipHandoffSummaryBytesPreservesClosedFenceContainingTruncationMarker(t
 		t.Fatalf("fenced heading after truncation marker hijacked handoff summary: %q", got)
 	}
 }
+
+func TestClipHandoffSummaryBytesRejectsTruncatedCheckpointWithEchoedPersonaContextSummary(t *testing.T) {
+	padding := strings.Repeat("verbose supervision prompt payload ", 750) // > 25 KiB
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "closed echoed persona-context summary with trailing truncation",
+			raw: "# Resuming from a compaction\n\n" +
+				"# User Requests\n" +
+				"The following were user requests from the truncated conversation in chronological order:\n" +
+				"1. <persona-context kind=\"context\" title=\"Continuing conversation\">\n" +
+				"<summary>\nStale summary from several segments ago.\n</summary>\n" +
+				"</persona-context>\n" +
+				"Check active tasks.\n" +
+				"2. " + padding + "\n" +
+				"<truncated 45520 bytes>\n",
+		},
+		{
+			name: "mid-block truncated unclosed persona-context and summary with trailing truncation",
+			raw: "# Resuming from a compaction\n\n" +
+				"# User Requests\n" +
+				"1. <persona-context kind=\"context\" title=\"Continuing conversation\">\n" +
+				"<summary>\nStale unclosed summary from several segments ago.\n" +
+				"<truncated 12000 bytes>\n" +
+				"2. " + padding + "\n" +
+				"<truncated 45520 bytes>\n",
+		},
+		{
+			name: "escaped echoed persona-context summary with trailing truncation",
+			raw: "# Resuming from a compaction\n\n" +
+				"# User Requests\n" +
+				"1. &lt;persona-context kind=\"context\" title=\"Continuing conversation\"&gt;\n" +
+				"<summary>\nEscaped stale summary.\n</summary>\n" +
+				"&lt;/persona-context&gt;\n" +
+				"2. " + padding + "\n" +
+				"<truncated 45520 bytes>\n",
+		},
+		{
+			name: "echoed previous session summary heading inside persona-context with trailing truncation",
+			raw: "# Resuming from a compaction\n\n" +
+				"# User Requests\n" +
+				"1. <persona-context kind=\"context\" title=\"Continuing conversation\">\n" +
+				"# Previous Session Summary:\nStale heading summary.\n" +
+				"</persona-context>\n" +
+				"2. " + padding + "\n" +
+				"<truncated 45520 bytes>\n",
+		},
+		{
+			name: "quoted closed summary in user requests with trailing truncation",
+			raw: "# Resuming from a compaction\n\n" +
+				"# User Requests\n" +
+				"1. User pasted an old summary:\n<summary>\nQuoted stale summary.\n</summary>\n" +
+				"2. " + padding + "\n" +
+				"<truncated 45520 bytes>\n",
+		},
+		{
+			name: "unclosed summary in user requests without persona-context and trailing truncation",
+			raw: "# Resuming from a compaction\n\n" +
+				"# User Requests\n" +
+				"1. User pasted an unclosed tag:\n<summary>\nUnclosed stale summary.\n" +
+				"2. " + padding + "\n" +
+				"<truncated 45520 bytes>\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if len(tc.raw) <= HandoffSummaryMaxBytes {
+				t.Fatalf("fixture must exceed %d bytes, got %d", HandoffSummaryMaxBytes, len(tc.raw))
+			}
+			if got := ClipHandoffSummaryBytes(tc.raw, HandoffSummaryMaxBytes); got != "" {
+				t.Fatalf("expected truncated summary-less checkpoint to be rejected, got len=%d prefix=%q", len(got), got[:min(120, len(got))])
+			}
+		})
+	}
+}
+
+func TestClipHandoffSummaryBytesIgnoresUnclosedSummaryInUserRequestsWhenRealSummaryFollows(t *testing.T) {
+	t.Run("mid-block truncated persona-context followed by real XML summary", func(t *testing.T) {
+		realCore := "<summary>\n## Decisions\n- Real new summary decision.\n</summary>"
+		full := "# Resuming from a compaction\n\n" +
+			"# User Requests\n" +
+			"1. <persona-context kind=\"context\" title=\"Continuing conversation\">\n" +
+			"<summary>\nStale unclosed summary from old segment.\n" +
+			"<truncated 2048 bytes>\n" +
+			"2. Follow-up user request.\n\n" +
+			realCore + "\n\n# Conversation Logs\n- log.jsonl\n"
+
+		for _, budget := range []int{200, HandoffSummaryMaxBytes} {
+			got := ClipHandoffSummaryBytes(full, budget)
+			if got != realCore {
+				t.Fatalf("budget=%d: expected only real core summary %q, got %q", budget, realCore, got)
+			}
+		}
+	})
+
+	t.Run("unclosed summary inside user requests followed by real XML summary", func(t *testing.T) {
+		realCore := "<summary>\n## Decisions\n- Real trailing XML summary.\n</summary>"
+		full := "# Resuming from a compaction\n\n" +
+			"# User Requests\n" +
+			"1. User pasted an unclosed tag:\n<summary>\nStale unclosed snippet.\n" +
+			"2. " + strings.Repeat("More user request text ", 60) + "\n\n" +
+			realCore + "\n"
+
+		got := ClipHandoffSummaryBytes(full, 240)
+		if !strings.HasPrefix(got, realCore) {
+			t.Fatalf("expected real trailing XML summary first, got %q", got)
+		}
+		if strings.Contains(got, "Stale unclosed snippet") {
+			t.Fatalf("stale unclosed summary leaked into output: %q", got)
+		}
+	})
+
+	t.Run("unclosed summary inside user requests followed by real Previous Session Summary", func(t *testing.T) {
+		realCore := "# Previous Session Summary:\n## Decisions\n- Real heading summary."
+		full := "# Resuming from a compaction\n\n" +
+			"# User Requests\n" +
+			"1. User pasted an unclosed tag:\n<summary>\nStale unclosed snippet.\n" +
+			"2. " + strings.Repeat("More user request text ", 60) + "\n\n" +
+			realCore + "\n\n# Artifacts\n- notes.md\n"
+
+		got := ClipHandoffSummaryBytes(full, 240)
+		if !strings.HasPrefix(got, realCore) {
+			t.Fatalf("expected real Previous Session Summary first, got %q", got)
+		}
+		if strings.Contains(got, "Stale unclosed snippet") {
+			t.Fatalf("stale unclosed summary leaked into output: %q", got)
+		}
+	})
+}
+
+func TestClipHandoffSummaryBytesRejectsSmallTruncatedAgyCheckpointWithoutRealSummary(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "small checkpoint with resuming heading and trailing truncation",
+			raw: "# Resuming from a compaction\n\n" +
+				"# User Requests\n" +
+				"1. First user request\n" +
+				"2. Second user request\n" +
+				"<truncated 18000 bytes>\n",
+		},
+		{
+			name: "small checkpoint starting at user requests with trailing truncation",
+			raw: "# User Requests\n" +
+				"1. First user request\n" +
+				"2. Second user request\n" +
+				"<truncated 18000 bytes>\n",
+		},
+		{
+			name: "small checkpoint with echoed persona-context summary and trailing truncation",
+			raw: "# Resuming from a compaction\n\n" +
+				"# User Requests\n" +
+				"1. <persona-context kind=\"context\" title=\"Continuing\">\n" +
+				"<summary>\nOld echoed summary.\n</summary>\n" +
+				"</persona-context>\n" +
+				"2. Follow-up request\n" +
+				"<truncated 18000 bytes>\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if len(tc.raw) >= HandoffSummaryMaxBytes {
+				t.Fatalf("fixture must stay under %d bytes, got %d", HandoffSummaryMaxBytes, len(tc.raw))
+			}
+			if got := ClipHandoffSummaryBytes(tc.raw, HandoffSummaryMaxBytes); got != "" {
+				t.Fatalf("expected small truncated checkpoint without real summary to return empty, got %q", got)
+			}
+		})
+	}
+}

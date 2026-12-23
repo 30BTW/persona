@@ -461,9 +461,18 @@ func ClipUTF8Bytes(s string, maxBytes int) string {
 // in addition to prompts.UnescapeContextBody (&lt;persona-context ...>).
 var escapedHTMLContextTag = lazyre.New(`(?i)&lt;(\s*/?\s*` + compat.ContextPattern() + `\b[^<>\n]*?)&gt;`)
 
+// unclosedContextOpenRe matches an unclosed Persona context block opening tag left behind when
+// mid-block truncation removes the closing tag (including non-line-start echoes inside numbered
+// "# User Requests" entries, attributed opening tags, bare block openers before a newline, or
+// opening tags cut off before '>'). Ordinary inline prose mentioning "<persona-context>" stays intact.
+var unclosedContextOpenRe = lazyre.New(
+	`(?i)<\s*` + compat.ContextPattern() +
+		`(?:\s+[a-z][\w:-]*\s*=[^<>\n]*(?:>|\r?\n|$)|\s*>\s*(?:\r?\n|$)|\s+[^<>\n]*(?:<truncated\s+\d+\s+bytes>|\r?\n|$)|\s*(?:<truncated\s+\d+\s+bytes>|\r?\n|$))`,
+)
+
 // SanitizeText normalizes invalid UTF-8 and strips injected Persona/system context blocks
-// (including escaped <persona-context> blocks echoed from an earlier segment handoff) so
-// repeated rotations never recursively nest or duplicate prior context/recovery wrappers.
+// (including escaped or truncated unclosed <persona-context> blocks echoed from an earlier
+// segment handoff) so repeated rotations never recursively nest or duplicate prior context wrappers.
 func SanitizeText(s string) string {
 	if s == "" {
 		return ""
@@ -474,6 +483,9 @@ func SanitizeText(s string) string {
 	unescaped = prompts.UnescapeContextBody(unescaped)
 	if unescaped != s {
 		s = transcript.StripInjected(unescaped)
+	}
+	if loc := unclosedContextOpenRe.FindStringIndex(s); loc != nil {
+		s = s[:loc[0]]
 	}
 	return strings.TrimSpace(s)
 }
@@ -495,7 +507,11 @@ func BoundHandoff(fromLauncher, fromModel, summary string, recent []prompts.Hand
 		model = ClipUTF8Bytes(SanitizeText(fromModel), MetaMaxBytes)
 	}
 	if summary != "" {
-		clean := SanitizeText(summary)
+		normalized := ClipSummaryUTF8Bytes(summary, max(len(summary), SummaryMaxBytes))
+		if normalized == "" && strings.TrimSpace(summary) != "" {
+			outPartial = true
+		}
+		clean := SanitizeText(normalized)
 		if len(clean) > SummaryMaxBytes {
 			clean = ClipSummaryUTF8Bytes(clean, SummaryMaxBytes)
 			outPartial = true

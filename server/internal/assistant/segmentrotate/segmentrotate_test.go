@@ -831,3 +831,90 @@ func TestStalledContextHandoffKeepsWorkWithoutTimeoutNoise(t *testing.T) {
 		t.Fatalf("tail = %+v, summary = %+v", tail, summary)
 	}
 }
+
+func TestSanitizeTextStripsUnclosedPersonaContextFragments(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "unclosed block at start of text",
+			in:   "<persona-context kind=\"context\" title=\"Continuing conversation\">\n<summary>old summary</summary>\n<truncated 45520 bytes>",
+			want: "",
+		},
+		{
+			name: "unclosed block inside numbered user request item",
+			in:   "User prefix\n1. <persona-context kind=\"context\" title=\"Continuing conversation\">\n<summary>\nold summary\n<truncated 12000 bytes>",
+			want: "User prefix\n1.",
+		},
+		{
+			name: "escaped unclosed block inside numbered user request item",
+			in:   "User prefix\n1. &lt;persona-context kind=\"context\" title=\"Continuing conversation\"&gt;\n<summary>\nold summary\n<truncated 12000 bytes>",
+			want: "User prefix\n1.",
+		},
+		{
+			name: "escaped opening tag truncated before closing bracket",
+			in:   "User prefix\n1. &lt;persona-context kind=\"context\" title=\"Contin",
+			want: "User prefix\n1.",
+		},
+		{
+			name: "inline unclosed tag with attributes",
+			in:   "Keep prefix <persona-context kind=\"context\" title=\"Old\">leaked inline handoff",
+			want: "Keep prefix",
+		},
+		{
+			name: "bare tag starting a truncated multiline block",
+			in:   "Keep prefix <persona-context>\nStart\n<truncated 123 bytes>",
+			want: "Keep prefix",
+		},
+		{
+			name: "uppercase unclosed context tag",
+			in:   "Keep prefix <PERSONA-CONTEXT kind=\"context\">\nleaked body",
+			want: "Keep prefix",
+		},
+		{
+			name: "legitimate inline prose mentioning persona-context stays intact",
+			in:   "Keep the <persona-context> documentation accurate.",
+			want: "Keep the <persona-context> documentation accurate.",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := SanitizeText(tc.in)
+			if got != tc.want {
+				t.Fatalf("SanitizeText(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBoundHandoffRejectsTruncatedAgyCheckpointSummary(t *testing.T) {
+	smallTruncated := "# Resuming from a compaction\n\n" +
+		"# User Requests\n" +
+		"1. <persona-context kind=\"context\" title=\"Continuing\">\n" +
+		"<summary>\nOld stale summary.\n" +
+		"<truncated 12000 bytes>\n" +
+		"2. Follow-up request\n" +
+		"<truncated 45520 bytes>\n"
+
+	_, _, outSummary, _, partial := BoundHandoff("agy", "model-x", smallTruncated, nil, false)
+	if outSummary != "" || !partial {
+		t.Fatalf("expected truncated AGY checkpoint to be rejected with partial=true, got summary=%q partial=%v", outSummary, partial)
+	}
+
+	validCore := "<summary>\n## Decisions\n- Real new summary.\n</summary>"
+	midTruncatedWithReal := "# Resuming from a compaction\n\n" +
+		"# User Requests\n" +
+		"1. <persona-context kind=\"context\" title=\"Continuing\">\n" +
+		"<summary>\nOld stale summary.\n" +
+		"<truncated 2048 bytes>\n" +
+		"2. Follow-up request\n\n" +
+		validCore + "\n"
+
+	_, _, outValid, _, _ := BoundHandoff("agy", "model-x", midTruncatedWithReal, nil, false)
+	if outValid != validCore {
+		t.Fatalf("expected valid trailing summary to survive BoundHandoff, got %q, want %q", outValid, validCore)
+	}
+}

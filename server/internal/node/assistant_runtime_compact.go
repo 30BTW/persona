@@ -453,11 +453,8 @@ func (n *Node) finishRuntimeCompaction(id string, compaction *runtimeCompaction,
 const handoffSummaryMaxBytes = textfmt.HandoffSummaryMaxBytes
 
 func (n *Node) agyRuntimeHandoffSummary(host *runtimeConn, id string, items []proto.Item) (string, int) {
-	if !localAgyCompactionRuntime(host) {
-		return "", 0
-	}
 	conversation, ok := strings.CutPrefix(id, agyAgent+"-")
-	if !ok || !validID(conversation) {
+	if !localAgyCompactionRuntime(host) || !ok || !validID(conversation) {
 		return "", 0
 	}
 	dir := n.agyRootFor(conversation)
@@ -467,7 +464,8 @@ func (n *Node) agyRuntimeHandoffSummary(host *runtimeConn, id string, items []pr
 	}
 	defer root.Close()
 	h, _, err := n.agyRead(root, filepath.Join(dir, conversation), conversation, nil)
-	if err != nil || h.CheckpointSummary() == "" {
+	summary := textfmt.ClipHandoffSummaryBytes(h.CheckpointSummary(), handoffSummaryMaxBytes)
+	if err != nil || summary == "" {
 		return "", 0
 	}
 	after := h.CheckpointSeq()
@@ -478,7 +476,7 @@ func (n *Node) agyRuntimeHandoffSummary(host *runtimeConn, id string, items []pr
 			}
 		}
 	}
-	return textfmt.ClipHandoffSummaryBytes(h.CheckpointSummary(), handoffSummaryMaxBytes), after
+	return summary, after
 }
 
 func (n *Node) assistantHandoffRuntime(ctx context.Context, id string, skipBackground bool) (Handoff, error) {

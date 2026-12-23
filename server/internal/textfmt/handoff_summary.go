@@ -3,6 +3,8 @@ package textfmt
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/server/internal/compat"
 )
 
 const (
@@ -22,19 +24,53 @@ const (
 // "# Previous Session Summary:" section), the core summary section is placed first so high-density
 // decisions, active work, and constraints are never clipped away by raw user requests. Any
 // meaningful remaining byte budget is then filled with the most recent entries from
-// "# User Requests" in chronological order. Unstructured summaries fall back to ClipBytes.
+// "# User Requests" in chronological order. Truncated Antigravity checkpoints that lost their
+// real summary section outside "# User Requests" return "" so callers fall back cleanly instead
+// of forwarding stale echoed requests. Unstructured summaries fall back to ClipBytes.
 func ClipHandoffSummaryBytes(s string, maxBytes int) string {
 	s = strings.TrimSpace(strings.ToValidUTF8(s, ""))
+	if s == "" {
+		return ""
+	}
+	lines := scanLines(s)
+	fenced := closedFencedLines(s, lines)
+	inWrapper := computeLineWrapperStates(lines, fenced)
+	if isAgyCompactionCheckpoint(lines, fenced, inWrapper) && hasNonFencedTruncationMarker(lines, fenced) {
+		core, coreStart, ok := extractHandoffCoreSummaryLines(s, lines, fenced, inWrapper)
+		if !ok {
+			return ""
+		}
+		if hasNonFencedTruncationMarkerBefore(lines, fenced, coreStart) {
+			if len(core) <= maxBytes {
+				return core
+			}
+			if maxBytes <= 3 {
+				return ""
+			}
+			return clipValidUTF8Bytes(core, maxBytes)
+		}
+		if len(s) <= maxBytes {
+			return s
+		}
+		if maxBytes <= 3 {
+			return ""
+		}
+		return clipExtractedHandoffSummary(s, core, coreStart, maxBytes)
+	}
 	if len(s) <= maxBytes {
 		return s
 	}
 	if maxBytes <= 3 {
 		return ""
 	}
-	core, coreStart, ok := extractHandoffCoreSummary(s)
+	core, coreStart, ok := extractHandoffCoreSummaryLines(s, lines, fenced, inWrapper)
 	if !ok {
 		return clipValidUTF8Bytes(s, maxBytes)
 	}
+	return clipExtractedHandoffSummary(s, core, coreStart, maxBytes)
+}
+
+func clipExtractedHandoffSummary(s, core string, coreStart, maxBytes int) string {
 	if len(core) >= maxBytes {
 		if len(core) == maxBytes {
 			return core
@@ -90,12 +126,9 @@ func scanLines(s string) []textLine {
 	return out
 }
 
-func extractHandoffCoreSummary(s string) (core string, coreStart int, ok bool) {
-	lines := scanLines(s)
-	fenced := closedFencedLines(s, lines)
-
+func extractHandoffCoreSummaryLines(s string, lines []textLine, fenced, inWrapper []bool) (core string, coreStart int, ok bool) {
 	xmlStart, xmlEnd, xmlFound := findLastSummaryXMLBlock(s, lines, fenced)
-	headStart, headEnd, headFound := findLastPreviousSessionSummaryBlock(s, lines, fenced)
+	headStart, headEnd, headFound := findLastPreviousSessionSummaryBlock(s, lines, fenced, inWrapper)
 
 	// Prefer whichever core summary section occurs later in the checkpoint so a quoted
 	// example inside "# User Requests" never shadows the real summary section.
@@ -107,7 +140,7 @@ func extractHandoffCoreSummary(s string) (core string, coreStart int, ok bool) {
 	}
 	if xmlFound {
 		start := xmlStart
-		if prevIdx := prevNonBlankLine(lines, lineIndexAt(lines, xmlStart)); prevIdx >= 0 && !fenced[prevIdx] && isPreviousSessionSummaryHeading(lines[prevIdx].trimmed) {
+		if prevIdx := prevNonBlankLine(lines, lineIndexAt(lines, xmlStart)); prevIdx >= 0 && !fenced[prevIdx] && !inWrapper[prevIdx] && isPreviousSessionSummaryHeading(lines[prevIdx].trimmed) {
 			start = lines[prevIdx].start
 		}
 		core = strings.TrimSpace(s[start:xmlEnd])
@@ -190,10 +223,55 @@ func isFenceClose(raw string, ch byte, minLen int) bool {
 	return true
 }
 
+func computeLineWrapperStates(lines []textLine, fenced []bool) []bool {
+	inWrapper := make([]bool, len(lines))
+	inDetails := false
+	inTaskNotif := false
+	inPersonaCtx := false
+
+	for i, ln := range lines {
+		if fenced[i] {
+			inWrapper[i] = inDetails || inTaskNotif || inPersonaCtx
+			continue
+		}
+		t := ln.trimmed
+		low := strings.ToLower(t)
+
+		if containsTruncationMarker(low) {
+			inDetails = false
+			inTaskNotif = false
+			if inPersonaCtx && !hasUnopenedContextCloseAhead(lines, fenced, i+1) {
+				inPersonaCtx = false
+			}
+		} else if isTopLevelCheckpointHeading(t) {
+			if !inPersonaCtx {
+				inDetails = false
+				inTaskNotif = false
+			} else if isPreviousSessionSummaryHeading(t) &&
+				!hasUnopenedContextCloseAhead(lines, fenced, i+1) &&
+				!hasNonFencedTruncationAheadBeforeMetadata(lines, fenced, i+1) {
+				inPersonaCtx = false
+				inDetails = false
+				inTaskNotif = false
+			}
+		}
+
+		inWrapper[i] = inDetails || inTaskNotif || inPersonaCtx
+
+		inDetails = updateTagState(inDetails, low, "<details", "</details>")
+		inTaskNotif = updateTagState(inTaskNotif, low, "<task-notification", "</task-notification>")
+		inPersonaCtx = updateContextState(inPersonaCtx, low)
+	}
+	return inWrapper
+}
+
 func findLastSummaryXMLBlock(s string, lines []textLine, fenced []bool) (start, end int, ok bool) {
 	inDetails := false
 	inTaskNotif := false
+	inPersonaCtx := false
+	inUserRequests := false
 	openLine := -1
+	openInUserReqs := false
 
 	for i, ln := range lines {
 		if fenced[i] {
@@ -204,41 +282,81 @@ func findLastSummaryXMLBlock(s string, lines []textLine, fenced []bool) (start, 
 
 		// Truncation markers or top-level checkpoint headings break out of any unclosed
 		// wrapper left behind by a mid-block truncation inside "# User Requests".
-		if strings.HasPrefix(low, "<truncated ") || isTopLevelCheckpointHeading(t) {
+		if containsTruncationMarker(low) {
 			inDetails = false
 			inTaskNotif = false
+			if inPersonaCtx && !hasUnopenedContextCloseAhead(lines, fenced, i+1) {
+				inPersonaCtx = false
+			}
+			openLine = -1
+			inPersonaCtx = updateContextState(inPersonaCtx, low)
+			continue
+		}
+		if isTopLevelCheckpointHeading(t) {
+			if !inPersonaCtx {
+				inDetails = false
+				inTaskNotif = false
+				openLine = -1
+			} else if isPreviousSessionSummaryHeading(t) &&
+				!hasUnopenedContextCloseAhead(lines, fenced, i+1) &&
+				!hasNonFencedTruncationAheadBeforeMetadata(lines, fenced, i+1) {
+				inPersonaCtx = false
+				inDetails = false
+				inTaskNotif = false
+				openLine = -1
+			}
 		}
 
-		if openLine < 0 {
-			if !inDetails && !inTaskNotif {
-				if low == "<summary>" {
-					openLine = i
-					continue
-				}
-				if strings.HasPrefix(low, "<summary>") && strings.HasSuffix(low, "</summary>") {
-					inner := strings.TrimSpace(t[len("<summary>") : len(t)-len("</summary>")])
-					if inner != "" {
-						start, end, ok = ln.start, ln.end, true
-					}
-					continue
-				}
+		if !inPersonaCtx && !inDetails && !inTaskNotif {
+			if isUserRequestsHeading(t) {
+				inUserRequests = true
+			} else if isPreviousSessionSummaryHeading(t) || isTrailingMetadataMarker(t) {
+				inUserRequests = false
 			}
+		}
+
+		if inDetails || inTaskNotif || inPersonaCtx {
 			inDetails = updateTagState(inDetails, low, "<details", "</details>")
 			inTaskNotif = updateTagState(inTaskNotif, low, "<task-notification", "</task-notification>")
+			inPersonaCtx = updateContextState(inPersonaCtx, low)
 			continue
 		}
 
-		if low == "</summary>" {
+		if low == "<summary>" {
+			openLine = i
+			openInUserReqs = inUserRequests
+			continue
+		}
+		if strings.HasPrefix(low, "<summary>") && strings.HasSuffix(low, "</summary>") {
+			inner := strings.TrimSpace(t[len("<summary>") : len(t)-len("</summary>")])
+			if inner != "" && (!inUserRequests || onlyBlankOrTrailingMetadataAfter(lines, fenced, i+1)) {
+				start, end, ok = ln.start, ln.end, true
+			}
+			openLine = -1
+			continue
+		}
+		if openLine >= 0 && low == "</summary>" {
 			inner := strings.TrimSpace(s[lines[openLine].end:ln.start])
-			if inner != "" {
+			if inner != "" && (!openInUserReqs || onlyBlankOrTrailingMetadataAfter(lines, fenced, i+1)) {
 				start, end, ok = lines[openLine].start, ln.end, true
 			}
 			openLine = -1
+			continue
 		}
+
+		if openLine < 0 {
+			inDetails = updateTagState(inDetails, low, "<details", "</details>")
+			inTaskNotif = updateTagState(inTaskNotif, low, "<task-notification", "</task-notification>")
+		}
+		nextPersonaCtx := updateContextState(inPersonaCtx, low)
+		if nextPersonaCtx && openInUserReqs {
+			openLine = -1
+		}
+		inPersonaCtx = nextPersonaCtx
 	}
 
-	// Unclosed standalone <summary>: carry through the end of the summary section.
-	if openLine >= 0 {
+	// Unclosed standalone <summary>: only carry through when it is outside "# User Requests".
+	if openLine >= 0 && !openInUserReqs {
 		blockEnd := trailingSectionBoundary(s, lines, fenced, openLine+1)
 		inner := strings.TrimSpace(s[lines[openLine].end:blockEnd])
 		if inner != "" {
@@ -248,9 +366,9 @@ func findLastSummaryXMLBlock(s string, lines []textLine, fenced []bool) (start, 
 	return start, end, ok
 }
 
-func findLastPreviousSessionSummaryBlock(s string, lines []textLine, fenced []bool) (start, end int, ok bool) {
+func findLastPreviousSessionSummaryBlock(s string, lines []textLine, fenced, inWrapper []bool) (start, end int, ok bool) {
 	for i := len(lines) - 1; i >= 0; i-- {
-		if fenced[i] || !isPreviousSessionSummaryHeading(lines[i].trimmed) {
+		if fenced[i] || inWrapper[i] || !isPreviousSessionSummaryHeading(lines[i].trimmed) {
 			continue
 		}
 		blockEnd := trailingSectionBoundary(s, lines, fenced, i+1)
@@ -261,6 +379,245 @@ func findLastPreviousSessionSummaryBlock(s string, lines []textLine, fenced []bo
 		return lines[i].start, blockEnd, true
 	}
 	return 0, 0, false
+}
+
+func onlyBlankOrTrailingMetadataAfter(lines []textLine, fenced []bool, fromLine int) bool {
+	for i := fromLine; i < len(lines); i++ {
+		if lines[i].trimmed == "" {
+			continue
+		}
+		if !fenced[i] && isTrailingMetadataMarker(lines[i].trimmed) {
+			return true
+		}
+		return false
+	}
+	return true
+}
+
+func isAgyCompactionCheckpoint(lines []textLine, fenced, inWrapper []bool) bool {
+	for i, ln := range lines {
+		if fenced[i] || inWrapper[i] {
+			continue
+		}
+		if isResumingCompactionHeading(ln.trimmed) || isUserRequestsHeading(ln.trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasNonFencedTruncationMarker(lines []textLine, fenced []bool) bool {
+	for i, ln := range lines {
+		if fenced[i] {
+			continue
+		}
+		if containsTruncationMarker(strings.ToLower(ln.trimmed)) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasNonFencedTruncationMarkerBefore(lines []textLine, fenced []bool, byteOffset int) bool {
+	for i, ln := range lines {
+		if ln.start >= byteOffset {
+			break
+		}
+		if fenced[i] {
+			continue
+		}
+		if containsTruncationMarker(strings.ToLower(ln.trimmed)) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasNonFencedTruncationAheadBeforeMetadata(lines []textLine, fenced []bool, fromLine int) bool {
+	for i := fromLine; i < len(lines); i++ {
+		if fenced[i] {
+			continue
+		}
+		if isTrailingMetadataMarker(lines[i].trimmed) {
+			return false
+		}
+		if containsTruncationMarker(strings.ToLower(lines[i].trimmed)) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsTruncationMarker(low string) bool {
+	const prefix = "<truncated "
+	for pos := 0; pos < len(low); {
+		idx := strings.Index(low[pos:], prefix)
+		if idx < 0 {
+			return false
+		}
+		i := pos + idx + len(prefix)
+		digitsStart := i
+		for i < len(low) && low[i] >= '0' && low[i] <= '9' {
+			i++
+		}
+		if i > digitsStart && (strings.HasPrefix(low[i:], " bytes>") || strings.HasPrefix(low[i:], " byte>")) {
+			return true
+		}
+		pos = pos + idx + len(prefix)
+	}
+	return false
+}
+
+func hasUnopenedContextCloseAhead(lines []textLine, fenced []bool, fromLine int) bool {
+	for i := fromLine; i < len(lines); i++ {
+		if fenced[i] {
+			continue
+		}
+		low := strings.ToLower(lines[i].trimmed)
+		for pos := 0; pos < len(low); pos++ {
+			if _, ok := matchAnyContextClose(low, pos); ok {
+				return true
+			}
+			if _, ok := matchAnyContextOpen(low, pos); ok {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+func updateContextState(cur bool, low string) bool {
+	state := cur
+	for pos := 0; pos < len(low); {
+		if next, ok := matchAnyContextClose(low, pos); ok {
+			state = false
+			pos = next
+			continue
+		}
+		if next, ok := matchAnyContextOpen(low, pos); ok {
+			state = true
+			pos = next
+			continue
+		}
+		pos++
+	}
+	return state
+}
+
+func matchAnyContextClose(low string, pos int) (int, bool) {
+	openLen := contextTagStartLen(low, pos)
+	if openLen == 0 {
+		return 0, false
+	}
+	i := skipHorizontalSpaces(low, pos+openLen)
+	if i >= len(low) || low[i] != '/' {
+		return 0, false
+	}
+	i = skipHorizontalSpaces(low, i+1)
+	for _, name := range compat.ContextNames() {
+		if !strings.HasPrefix(low[i:], name) {
+			continue
+		}
+		j := skipHorizontalSpaces(low, i+len(name))
+		if closeLen := contextTagEndLen(low, j); closeLen > 0 {
+			return j + closeLen, true
+		}
+	}
+	return 0, false
+}
+
+func matchAnyContextOpen(low string, pos int) (int, bool) {
+	openLen := contextTagStartLen(low, pos)
+	if openLen == 0 {
+		return 0, false
+	}
+	i := skipHorizontalSpaces(low, pos+openLen)
+	if i >= len(low) || low[i] == '/' {
+		return 0, false
+	}
+	for _, name := range compat.ContextNames() {
+		if !strings.HasPrefix(low[i:], name) {
+			continue
+		}
+		afterName := i + len(name)
+		if afterName == len(low) {
+			return afterName, true
+		}
+		if closeLen := contextTagEndLen(low, afterName); closeLen > 0 {
+			afterClose := afterName + closeLen
+			rest := strings.TrimSpace(low[afterClose:])
+			if rest == "" || hasContextCloseInLine(rest) {
+				return afterClose, true
+			}
+			// Bare inline mention such as "Keep the <persona-context> documentation accurate."
+			return 0, false
+		}
+		if low[afterName] != ' ' && low[afterName] != '\t' {
+			continue
+		}
+		j := afterName
+		hasAttrs := false
+		for j < len(low) {
+			if closeLen := contextTagEndLen(low, j); closeLen > 0 {
+				afterClose := j + closeLen
+				if hasAttrs {
+					return afterClose, true
+				}
+				rest := strings.TrimSpace(low[afterClose:])
+				if rest == "" || hasContextCloseInLine(rest) {
+					return afterClose, true
+				}
+				return 0, false
+			}
+			if low[j] == '<' || strings.HasPrefix(low[j:], "&lt;") {
+				// Truncated mid-opening-tag right before another tag (e.g. <truncated N bytes>).
+				return j, true
+			}
+			if low[j] != ' ' && low[j] != '\t' {
+				hasAttrs = true
+			}
+			j++
+		}
+		// Reached end of line without a closing '>' (truncated opening tag).
+		return j, true
+	}
+	return 0, false
+}
+
+func hasContextCloseInLine(low string) bool {
+	for pos := 0; pos < len(low); pos++ {
+		if _, ok := matchAnyContextClose(low, pos); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func contextTagStartLen(low string, pos int) int {
+	if pos < len(low) && low[pos] == '<' {
+		return 1
+	}
+	if strings.HasPrefix(low[pos:], "&lt;") {
+		return 4
+	}
+	return 0
+}
+
+func contextTagEndLen(low string, pos int) int {
+	if pos < len(low) && low[pos] == '>' {
+		return 1
+	}
+	if strings.HasPrefix(low[pos:], "&gt;") {
+		return 4
+	}
+	return 0
+}
+
+func skipHorizontalSpaces(s string, pos int) int {
+	for pos < len(s) && (s[pos] == ' ' || s[pos] == '\t') {
+		pos++
+	}
+	return pos
 }
 
 func trailingSectionBoundary(s string, lines []textLine, fenced []bool, fromLine int) int {
@@ -350,6 +707,11 @@ func parseMarkdownHeading(trimmed string) (level int, title string, ok bool) {
 
 func isTopLevelCheckpointHeading(trimmed string) bool {
 	return isUserRequestsHeading(trimmed) || isPreviousSessionSummaryHeading(trimmed) || isTrailingMetadataMarker(trimmed)
+}
+
+func isResumingCompactionHeading(trimmed string) bool {
+	_, title, ok := parseMarkdownHeading(trimmed)
+	return ok && strings.EqualFold(title, "Resuming from a compaction")
 }
 
 func isUserRequestsHeading(trimmed string) bool {
