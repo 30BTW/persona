@@ -1420,6 +1420,13 @@ var movedClusters = []struct {
 	// exported aliases, so the automatic export cross-check locks the capitalized
 	// surface while lowercase root aliases keep call sites compiling.
 	{"hub", "hub/federation", nil, nil},
+	// Hub PR 6 (#34788, PR #39211): markdown section parsing and comment-label enrichment moved from
+	// review_sections.go into the nested hub/reviewshares/reviewsections leaf; neither the old file stem
+	// nor its helpers may flow back to the hub root.
+	{"hub", "hub/reviewshares/reviewsections", []string{"review_sections"}, []string{
+		"reviewSectionLabels", "enrichCommentsSectionLabels",
+		"parseReviewMarkdownBlocks", "resolveCommentSectionLabelFromBlocks",
+	}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
