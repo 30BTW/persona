@@ -217,6 +217,49 @@ func TestExtensionPlanOriginCASAndPreviousDigestRoundTrip(t *testing.T) {
 	}
 }
 
+func TestExtensionFirstInsertAndSecretsCommitTogether(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	const id = "first-secret-insert"
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	row := extension.Record{ID: id, Source: extension.SourceBuiltin, Version: "1.0.0",
+		Manifest: json.RawMessage(`{"id":"first-secret-insert"}`), Enabled: true,
+		InstalledAt: now, UpdatedAt: now, NewInstallation: true,
+		PutSecrets: map[string]string{"token": "synthetic-sealed"}}
+	if err := d.PutExtension(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	secrets, err := d.ExtensionSecrets(ctx, id)
+	if err != nil || secrets["token"] != "synthetic-sealed" {
+		t.Fatalf("first insert did not save the secret atomically: %+v, %v", secrets, err)
+	}
+
+	// A failing secret write rolls the installation insert back, leaving no placeholder row.
+	const failed = "first-secret-insert-failed"
+	if _, err := d.pool.Exec(ctx, `CREATE FUNCTION reject_first_secret() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'synthetic first secret failure'; END $$`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = d.pool.Exec(c, `DROP FUNCTION IF EXISTS reject_first_secret() CASCADE`)
+		_, _ = d.pool.Exec(c, `DELETE FROM plugins WHERE id IN ($1,$2)`, id, failed)
+	})
+	if _, err := d.pool.Exec(ctx, `CREATE TRIGGER reject_first_secret BEFORE INSERT ON plugin_secrets
+		FOR EACH ROW WHEN (NEW.plugin = 'first-secret-insert-failed') EXECUTE FUNCTION reject_first_secret()`); err != nil {
+		t.Fatal(err)
+	}
+	bad := row
+	bad.ID, bad.StorageID = failed, ""
+	if err := d.PutExtension(ctx, bad); err == nil {
+		t.Fatal("secret failure was not returned")
+	}
+	var count int
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM plugins WHERE id=$1`, failed).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("failed transaction left %d placeholder rows: %v", count, err)
+	}
+}
+
 func TestExtensionConfigDeleteSecretsTransaction(t *testing.T) {
 	d, ctx := open(t), t.Context()
 	const id = "entry-list-transaction"

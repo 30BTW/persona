@@ -21,6 +21,10 @@ const (
 	// transactions below extmgr's 5s Go RPC context deadline so Postgres returns 55P03 and
 	// keeps the pooled connection reusable instead of triggering pgconn.asyncClose().
 	extensionLockTimeoutSQL = `SET LOCAL lock_timeout = '2000ms'`
+	// builtinStopShellPrefix records in the same transaction that the owner removed the active installation of a
+	// built-in slot (including a verified market successor). The next bootstrap recreates the disabled stop shell
+	// instead of treating the empty slot as a fresh install: no default row for a new user, no legacy reimport.
+	builtinStopShellPrefix = "migrations.builtin_stop_shell."
 )
 
 // One fixed transaction lock protects aggregate quotas across manager processes.
@@ -55,17 +59,22 @@ func checkStorageBudget(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, marker string, build func(pgx.Tx) (bool, json.RawMessage, error), retire func(context.Context, pgx.Tx) error) error {
-	return database.bootstrapBuiltin(ctx, row, marker, build, retire, nil)
+// buildBuiltin imports a one-time migration. enabled is the switch the row or memory registration keeps;
+// persist says the slot has an explicit owner choice or legacy data worth a row; data is the imported storage
+// document (nil when there is none). Fresh defaults return persist false and write no row.
+type buildBuiltin func(tx pgx.Tx) (enabled, persist bool, data json.RawMessage, err error)
+
+func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, marker string, build buildBuiltin, retire func(context.Context, pgx.Tx) error) (inserted, enabled bool, err error) {
+	return database.bootstrapBuiltin(ctx, row, marker, false, build, retire, nil)
 }
 
-func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, marker string, build func(pgx.Tx) (bool, json.RawMessage, error), retire func(context.Context, pgx.Tx) error, adopt func(pgx.Tx) error) error {
+func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, marker string, defaultEnabled bool, build buildBuiltin, retire func(context.Context, pgx.Tx) error, adopt func(pgx.Tx) error) (inserted, enabled bool, err error) {
 	lease := database.WriterLease()
 	if lease == nil || database.sets == HubSet {
-		return ErrWriterLeaseLost
+		return false, false, ErrWriterLeaseLost
 	}
 	if !row.TrustedBuiltin() || row.Source != extension.SourceBuiltin || !row.NewInstallation || marker == "" {
-		return extension.ErrIdentity
+		return false, false, extension.ErrIdentity
 	}
 	nameTaken := errors.New("built-in name held by another installation")
 	finish := func(tx pgx.Tx) error {
@@ -74,7 +83,8 @@ func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, 
 		}
 		return database.checkWriterLeaseTx(ctx, tx, lease)
 	}
-	err := database.Transaction(ctx, func(tx pgx.Tx) error {
+	enabled = defaultEnabled
+	err = database.Transaction(ctx, func(tx pgx.Tx) error {
 		if err := database.checkWriterLeaseTx(ctx, tx, lease); err != nil {
 			return err
 		}
@@ -83,9 +93,10 @@ func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, 
 			return err
 		}
 		owner := row
-		err = tx.QueryRow(ctx, `SELECT id, COALESCE(NULLIF(public_id,''),id), source, installed_at, origin, market_key, builtin_predecessor
+		var rowEnabled bool
+		err = tx.QueryRow(ctx, `SELECT id, COALESCE(NULLIF(public_id,''),id), source, installed_at, origin, market_key, builtin_predecessor, enabled
 			FROM plugins WHERE id=$1 OR public_id=$1 OR id=(SELECT plugin FROM plugin_identities WHERE name=$1) FOR UPDATE`, row.ID).
-			Scan(&owner.StorageID, &owner.ID, &owner.Source, &owner.InstalledAt, &owner.Origin, &owner.MarketKey, &owner.BuiltinPredecessor)
+			Scan(&owner.StorageID, &owner.ID, &owner.Source, &owner.InstalledAt, &owner.Origin, &owner.MarketKey, &owner.BuiltinPredecessor, &rowEnabled)
 		if err == nil {
 			if owner.ID != row.ID || !owner.TrustedBuiltin() {
 				return nameTaken
@@ -95,37 +106,65 @@ func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, 
 					return err
 				}
 			}
+			enabled = rowEnabled
 			return finish(tx)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		var data json.RawMessage
-		row.Enabled = false
-		if first.RowsAffected() != 0 {
-			row.Enabled, data, err = build(tx)
+		var purged bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM settings WHERE key=$1)`, builtinStopShellPrefix+row.ID).Scan(&purged); err != nil {
+			return err
+		}
+		if purged {
+			// The owner explicitly removed this built-in's active installation. Recreate the disabled persisted
+			// row: no legacy import, no memory-only resurrection. Its normal nonzero revision lets a later verified
+			// handoff update the shell with compare-and-swap like any other existing installation.
+			row.Enabled = false
+			if err := putExtension(ctx, tx, row); err != nil {
+				return err
+			}
+			inserted, enabled = true, false
+			return finish(tx)
+		}
+		firstClaim := first.RowsAffected() != 0
+		if firstClaim {
+			var persist bool
+			var data json.RawMessage
+			enabled, persist, data, err = build(tx)
 			if err != nil {
 				return err
 			}
-		}
-		if err := putExtension(ctx, tx, row); err != nil {
-			return err
-		}
-		if data != nil {
-			if _, err := tx.Exec(ctx, `INSERT INTO extension_storage_spaces(id,plugin,extension_key,installed_at,state)
-				VALUES($1,$2,$2,$3,$4)`, rand.Text(), row.ID, row.InstalledAt, []byte(data)); err != nil {
-				return err
+			// A fresh default has no owner choice and no legacy data: the compiled built-in stays in memory and
+			// its first owner edit inserts the row. An explicit old choice or an import still migrates once.
+			if persist || data != nil {
+				row.Enabled = enabled
+				if err := putExtension(ctx, tx, row); err != nil {
+					return err
+				}
+				inserted = true
 			}
-			if err := checkStorageBudget(ctx, tx); err != nil {
-				return err
+			if data != nil {
+				if _, err := tx.Exec(ctx, `INSERT INTO extension_storage_spaces(id,plugin,extension_key,installed_at,state)
+					VALUES($1,$2,$2,$3,$4)`, rand.Text(), row.ID, row.InstalledAt, data); err != nil {
+					return err
+				}
+				if err := checkStorageBudget(ctx, tx); err != nil {
+					return err
+				}
 			}
 		}
 		return finish(tx)
 	})
 	if errors.Is(err, nameTaken) {
-		return nil
+		// The conflicting package keeps its slot; Load reads and isolates it. No default row was written and the
+		// migration claim rolled back, so a later start retries after the owner removes the conflict.
+		return false, false, nil
 	}
-	return err
+	if err != nil {
+		return false, false, err
+	}
+	return inserted, enabled, nil
 }
 
 // VisitExtensionArchives is for host-owned read routes only. Never attach
@@ -767,6 +806,12 @@ func (d *DB) uninstallExtension(ctx context.Context, row extension.Record, keepD
 			return err
 		}
 		if _, err = tx.Exec(ctx, `DELETE FROM extension_import_sources WHERE extension_key=$1`, row.ID); err != nil {
+			return err
+		}
+	}
+	if row.Source == extension.SourceBuiltin || row.VerifiedBuiltinPredecessor() {
+		if _, err = tx.Exec(ctx, `INSERT INTO settings(key,value,updated_at) VALUES($1,'true',now())
+			ON CONFLICT (key) DO UPDATE SET value='true', updated_at=now()`, builtinStopShellPrefix+row.ID); err != nil {
 			return err
 		}
 	}
