@@ -18,7 +18,7 @@ import { AGENTS_PAGE_COUNTS_FEATURE, agentsChanged, refreshAgentPrefs, refreshAg
 import { onRuntimeChanges, runtimeAgents, runtimeIdentity, runtimeRemoval, runtimeSessions, SESSIONS_LOOKUP_FEATURE, SESSIONS_PAGE_COUNTS_FEATURE, setRuntimePageCounts, supportsPagedAgents } from "./runtime-list";
 import { isHeldLevel } from "./attention-reads";
 import { sameValue } from "./stable-lines";
-import { withRuntimeConversations } from "./conversation-groups";
+import { carryGroupPreview, withRuntimeConversations, withSidebarCount } from "./conversation-groups";
 import { SESSIONS_LIST_CHANGES_FEATURE, SESSIONS_LIST_FEATURE, type ListCounts } from "./session-list";
 import { requestHome, requestHomeMachine, SESSIONS_CROSS_MACHINE_HIERARCHY_FEATURE, SESSIONS_HIERARCHY_FEATURE } from "./child-sessions";
 import { SESSIONS_SIDE_FOLD_FEATURE, setSideFold } from "./side-fold";
@@ -1572,7 +1572,7 @@ function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<v
           const sidebar = { unarchived_chat_count: count };
           sidebarUpdates.set(msg.manager, { revision: ++sidebarRevision, sidebar });
           if (fromShownManager(msg) && state.assistant) {
-            set({ assistant: { ...state.assistant, sidebar } });
+            set({ assistant: withSidebarCount(state.assistant, sidebar) });
             readMissingConversations(count);
           }
         }
@@ -3143,6 +3143,7 @@ export function patchAssistant(patch: Partial<Omit<AssistantInfo, "conversations
     ...(pinned_conversations !== undefined ? { pinned_conversations } : {}),
   };
   cacheAssistant(assistant.manager || cacheKey(), assistant);
+  carryGroupPreview(a, assistant);
   set({ assistant });
 }
 
@@ -3252,6 +3253,7 @@ function showAssistant(assistant: AssistantInfo | null, fetched = false, read?: 
   const labsSeen = shown?.labs_seen
     ? keepLabsSeen(mgr, shown.labs_seen)
     : fetched ? null : undefined;
+  carryGroupPreview(state.assistant, shown);
   set({ assistant: shown, assistantError: null, labsSeen });
 }
 

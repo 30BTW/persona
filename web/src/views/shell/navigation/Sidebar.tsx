@@ -46,10 +46,9 @@ import { backgroundWaiting, baseName, sessionTitle, stateOf, tabLabel } from "..
 import { cardState } from "../../../lib/card-focus";
 import { agentKey, isSpacePinned, pinnedSessions } from "../../../lib/pins";
 import { firstAndCurrent } from "../../../lib/persona-nav";
-import { isAside } from "../../../lib/conversation-origin-reads";
+import { autoOrigin, isAside } from "../../../lib/conversation-origin-reads";
 import { availableConversation } from "../../../lib/conversation-deleted";
-import { useGroupPreview } from "../../../lib/conversation-groups";
-import { groupProfileCurrent } from "../../../lib/conversation-groups-scope";
+import { groupsSupported, useGroupPreview } from "../../../lib/conversation-groups";
 import { isBackgroundSupervisor } from "../../../lib/background-supervisor";
 import { type AlwaysKind, useRecentCount } from "../../../lib/sidebar-recent";
 import { activeDirectionId, applyPinnedOrder, useOrderedSidebarDirections, usePinnedOrder } from "../../../lib/sidebar-directions";
@@ -384,7 +383,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   // a press and hold on a Recent row moves it (hold-arrange-trigger.ts), in the order the list is drawn from
   // the sidebar's groups (#25940): the hub's list (an older hub: the filter entries, drawn but not edited), with the
   // tags this page just wrote drawn at once (lib/conversation-groups.ts)
-  const canGroup = groupProfileCurrent(assistant);
+  const canGroup = groupsSupported(assistant);
   const preview = useGroupPreview(assistant);
   const codeProjectsLabs = useCodeProjectsEnabled();
   const codeProjectsView = useCodeProjectsView();
@@ -446,7 +445,8 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
       matchesDisplayedPinnedConversation(filed, pinnedChats, assistantMachine),
     [pinnedChats, assistantMachine],
   );
-  const groups = useSidebarGroups(assistant, groupList, groupableChats);
+  const inNoGroup = (c: Session) => autoOrigin(c, assistant?.background_supervisor, taskChats) === "task";
+  const groups = useSidebarGroups(assistant, groupList, groupableChats, undefined, inNoGroup);
   const arrangeDown = (e: React.PointerEvent<HTMLElement>) => holdArrangeDown(e, () => ownChats, canGroup ? groups.prepareDrop : undefined);
   const hasPinnedTags = pinnedTagGroups.length > 0;
   if (alwaysOpen && !plan.foldAt) setAlwaysOpen(false);

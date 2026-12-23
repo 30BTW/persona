@@ -5,7 +5,8 @@ import { toast } from "../ui/atoms";
 import { ApiError, enc, errorText } from "./api";
 import { conversationGroups, groupPreview, groupsSupported, nextGroupColor, previewGroupWrite, sameGroups, sameTags, type GroupTagChange } from "./conversation-groups";
 import { movedTags } from "./conversation-group-actions";
-import { captureGroupWrite, groupWriteCurrent, scopeCurrent, type GroupWriteContext } from "./conversation-groups-scope";
+import { groupHoldText } from "./conversation-group-hold";
+import { captureGroupWrite, groupHold, groupWriteCurrent, scopeCurrent, type GroupHold, type GroupWriteContext } from "./conversation-groups-scope";
 import { MANAGER_HEADER } from "./manager-choice";
 import { isNetworkFailure } from "./network-failure";
 import { apiOp } from "./ops";
@@ -30,8 +31,17 @@ function unknownDelivery(error: unknown): boolean {
   return isNetworkFailure(error);
 }
 
+/** A change that is not sent says why: a drop or a menu choice that does nothing reads as broken. */
+export function sayGroupHold(hold: GroupHold) {
+  toast(groupHoldText(hold), "info");
+}
+
 async function write(action: GroupWriteContext, mutation: Mutation): Promise<AssistantInfo | undefined> {
-  if (!groupWriteCurrent(action) || submitted.has(action) || groupPreview(action.profile).profile) return;
+  if (submitted.has(action)) return;
+  if (!groupWriteCurrent(action) || groupPreview(action.profile).profile) {
+    sayGroupHold(groupHold(liveAssistantProfile(action.scope.owner)) ?? "changed");
+    return;
+  }
   submitted.add(action);
   const { scope, expected } = action;
   const { path, method, body, groups, rows = [] } = mutation;

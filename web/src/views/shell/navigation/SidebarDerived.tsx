@@ -18,8 +18,7 @@ import { activityOf, baseName, sessionTitle } from "../../../lib/format";
 import { cardState } from "../../../lib/card-focus";
 import { recentConversations } from "../../../lib/conversation-origins";
 import { useTaskChatFallback } from "../../../lib/task-chat-origins";
-import { conversationGroups, groupConversations, useGroupPreview, withPendingTags } from "../../../lib/conversation-groups";
-import { groupProfileCurrent } from "../../../lib/conversation-groups-scope";
+import { conversationGroups, groupConversations, groupsSupported, useGroupPreview, withPendingTags } from "../../../lib/conversation-groups";
 import { isBackgroundSupervisor } from "../../../lib/background-supervisor";
 import { useRecentCount } from "../../../lib/sidebar-recent";
 import { activeDirectionId, applyPinnedOrder, useOrderedSidebarDirections, usePinnedOrder } from "../../../lib/sidebar-directions";
@@ -412,7 +411,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     taskChats,
   );
   // the conversation groups (#25940), as in Sidebar.tsx
-  const canGroup = groupProfileCurrent(assistant);
+  const canGroup = groupsSupported(assistant);
   const preview = useGroupPreview(assistant);
   const groupList = useMemo(() => preview.groups ?? conversationGroups(assistant), [assistant, preview]);
   const shownChats = withPendingTags(ownChats, preview.tags);

@@ -813,6 +813,15 @@ changes: merge it, keep its note, and append yours with a new pair.
 - A merge keeps an unchanged item's object and returns `have` when nothing changed (`stabilizeById` in `lib/stable-lines.ts`), so the same batch merged again is dropped before any render. Any loop that repeats such a batch then ends by itself.
 - An effect that runs on every items change must stay cheap. `restoreOutbox` read every localStorage key on each update; it now reads them only when the kept copies, the store's list or the sends in flight changed. Another tab's writes reach the page as `storage` events.
 
+## A check that can fail must say so where its feature is offered (#39511)
+
+The sidebar's groups bind each menu and drag to the exact profile object it started on, which is right before a write.
+The same check also decided whether to draw the menu items and whether a drop did anything, and it answered only
+"nothing". So the feature vanished without a word while a change was being saved, on a saved copy of the profile, and
+whenever a push replaced the profile with the same content (the chat count alone did). Keep the two apart: offer the
+feature when the hub has it, give the reason when it cannot be used now, and compare again just before the write. A
+push that touches none of what an edit depends on carries the snapshot over (`withSidebarCount`).
+
 ## A new top-level function moves the first screen by more than its own bytes (#36378)
 
 - The minifier names a chunk's top-level bindings in order. One more top-level function (a helper, a new hook module) renames everything after it in `app-first`, and the first screen's brotli count moves with the renames. #36378's few dozen lines measured +179, +295, +307 and +369 B for ja depending on how they were arranged, and inlining its hook into ChatView came out larger than keeping it in a module of its own. A helper used by only one function costs less nested inside it.

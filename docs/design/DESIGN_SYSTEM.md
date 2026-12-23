@@ -4883,6 +4883,10 @@ the tag "planning". A chat is in one group at a time, which the hub keeps on eve
   field's look), the eight colors as a radio group, and for a new group the in-use tags that are not groups yet as one-click
   names; a name ungrouped chats already carry says they join too (one already in a group stays there). Enter creates; a color applies at once; a rename reaches
   every chat carrying the old name. The row hover card closes while it is open.
+- **While a change cannot be made** (#39511), the items stay in a chat's menu, greyed, and the first one says why under
+  its name; a drop says the same in a toast. The reasons are the last change still being saved, the latest groups not
+  loaded yet, groups that changed since the gesture began, and a scheduled task's chat, which is in no group. In an open
+  menu the items come back by themselves once they can be used.
 - Every change shows at once and is put back with a toast when the hub refuses it. Without groups the sidebar is as before
   apart from the menu items; a hub without groups draws its filter entries as groups without editing them. No token,
   color or component is added; the tag icon and "Pinned tag groups" panel of #20349 are gone.
