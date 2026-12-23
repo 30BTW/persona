@@ -284,3 +284,19 @@ func TestRetireStoredModelLed(t *testing.T) {
 		t.Fatalf("nothing stored: moved %v (%v)", moved, err)
 	}
 }
+
+func TestPromptSlimCatalogDefaults(t *testing.T) {
+	for _, key := range []string{PromptRuntimeSlimKey, PromptContextDedupKey} {
+		entry := ManagerEntry(key, []string{"get", "set"})
+		aboutLower := strings.ToLower(entry.About)
+		if !strings.Contains(aboutLower, "on by default") || !strings.Contains(aboutLower, "false") || !strings.Contains(entry.Value, "default true") {
+			t.Fatalf("%s catalog does not reflect default-on with explicit false opt-out: About=%q Value=%q", key, entry.About, entry.Value)
+		}
+	}
+	for _, key := range []string{PromptWorkerSlimKey, ScheduleConclusionRelayKey, ScheduleLauncherFallbackKey} {
+		entry := ManagerEntry(key, []string{"get", "set"})
+		if !strings.Contains(strings.ToLower(entry.About), "off by default") {
+			t.Fatalf("%s catalog should remain off by default: About=%q", key, entry.About)
+		}
+	}
+}

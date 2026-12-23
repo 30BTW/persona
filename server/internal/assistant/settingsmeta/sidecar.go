@@ -67,9 +67,12 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 		"handoff_requires_structure", "supervision_triage", "pr_events_route_to_agent", "urgent_relay",
 		"relay_no_interrupt_owner_turn", "dashboards",
 	)
+	add(account, experimental, medium, on,
+		settings.PromptRuntimeSlimKey, settings.PromptContextDedupKey,
+	)
 	add(account, experimental, medium, off,
-		settings.PromptRuntimeSlimKey, settings.PromptDirectKey, settings.PromptWorkerSlimKey,
-		modapi.OwnerWordsTriageEnabledKey, settings.PromptContextDedupKey,
+		settings.PromptDirectKey, settings.PromptWorkerSlimKey,
+		modapi.OwnerWordsTriageEnabledKey,
 		settings.ScheduleConclusionRelayKey, settings.ScheduleLauncherFallbackKey,
 		settings.ExternalDeployVerifiersKey,
 	)

@@ -562,7 +562,7 @@
   "bad_supervision_prompt": "请输入最多 {max} 字节的 UTF-8 纯文本。清空文字可恢复内置提示词。",
   "supervision_prompt_unchanged": "提示词没有变化。",
   "supervision_prompt_saved": "提示词已保存。",
-  "change_orchestration_policy": "任务编排方式：{before} -> {after}。guided 为默认档，保留分步流程规约与严格仪式校验。全托管（autonomous）保留全部安全、审批、权属、交付门禁与防失控护栏，将细碎流程脚本收敛为简洁原则，并在结单后提示剩余未启动待办；还会一并开启精简助手指令、减少助手上下文重复与精简任务执行指引，不改动它们的存储值。改回 guided 即可恢复默认。",
+  "change_orchestration_policy": "任务编排方式：{before} -> {after}。guided 为默认档，保留分步流程规约与严格仪式校验。全托管（autonomous）保留全部安全、审批、权属、交付门禁与防失控护栏，将细碎流程脚本收敛为简洁原则，并在结单后提示剩余未启动待办；还会保持精简助手指令与减少助手上下文重复开启（两项默认已开），并一并开启精简任务执行指引，不改动它们的存储值。改回 guided 即可恢复默认。",
   "model_led_retired_note": "均衡档（model_led）已停用，将保存为默认（guided）。",
   "title_max_rework_rounds": "最大返工轮次",
   "change_max_rework_rounds": "最大返工轮次：{before} -> {after}（总返工安全上限仍为 {max}）。对后续任务评审生效。",

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,11 +22,10 @@ func TestPromptContextDedupSettings(t *testing.T) {
 	call := func(args string) proto.ToolResult {
 		return s.Tool(ctx, ToolCall{Name: "persona_settings", Arguments: json.RawMessage(args), MachineID: "server", SessionID: "conv1"})
 	}
-	read := func(want bool) {
+	read := func(want bool, wantStatus string) {
 		t.Helper()
-		got := call(`{"action":"get","key":"assistant.prompt_context_dedup"}`)
-		if got.IsError || len(got.Content) != 1 || !strings.HasPrefix(got.Content[0].Text, strconv.FormatBool(want)+" (effective: "+strconv.FormatBool(want)+",") {
-			t.Fatalf("setting readback = %+v, want %t", got, want)
+		if got := call(`{"action":"get","key":"assistant.prompt_context_dedup"}`); got.IsError || len(got.Content) != 1 || got.Content[0].Text != wantStatus {
+			t.Fatalf("setting readback = %+v, want %q", got, wantStatus)
 		}
 		res := httptest.NewRecorder()
 		s.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/api/v1/assistant", nil))
@@ -36,21 +34,20 @@ func TestPromptContextDedupSettings(t *testing.T) {
 			t.Fatalf("settings API = %d with prompt_context_dedup=%v, want %t (decode: %v)", res.Code, view["prompt_context_dedup"], want, err)
 		}
 	}
-	read(false)
+	read(true, "true (effective: true, source: default, stored: unset)")
 	if got := call(`{"action":"set","key":"assistant.prompt_context_dedup","value":"true"}`); !got.IsError {
 		t.Fatalf("setting accepted a string: %+v", got)
+	} else if got := call(`{"action":"set","key":"assistant.prompt_context_dedup","value":true}`); got.IsError || !strings.Contains(got.Content[0].Text, "is unchanged") {
+		t.Fatalf("setting true when unset = %+v, want unchanged", got)
 	}
 	done := make(chan proto.ToolResult, 1)
-	go func() {
-		done <- call(`{"action":"set","key":"assistant.prompt_context_dedup","value":true}`)
-	}()
-	card, ok := awaitCard(s)
-	if !ok || card.ToolName != "persona_settings" {
+	go func() { done <- call(`{"action":"set","key":"assistant.prompt_context_dedup","value":false}`) }()
+	if card, ok := awaitCard(s); !ok || card.ToolName != "persona_settings" {
 		t.Fatalf("owner approval card = %+v", card)
-	}
-	read(false)
-	if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":true}`)}); err != nil {
-		t.Fatal(err)
+	} else if read(true, "true (effective: true, source: default, stored: unset)"); true {
+		if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":true}`)}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	select {
 	case got := <-done:
@@ -60,13 +57,16 @@ func TestPromptContextDedupSettings(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	read(true)
-	res := httptest.NewRecorder()
-	s.ServeHTTP(res, httptest.NewRequest(http.MethodPut, "/api/v1/assistant", strings.NewReader(`{"prompt_context_dedup":false}`)))
-	if res.Code != http.StatusOK {
-		t.Fatalf("disabling via settings API: %d %s", res.Code, res.Body.String())
+	read(false, "false (effective: false, source: setting, stored: false)")
+	for _, want := range []bool{true, false} {
+		word := map[bool]string{true: "true", false: "false"}[want]
+		res := httptest.NewRecorder()
+		s.ServeHTTP(res, httptest.NewRequest(http.MethodPut, "/api/v1/assistant", strings.NewReader(`{"prompt_context_dedup":`+word+`}`)))
+		if res.Code != http.StatusOK {
+			t.Fatalf("PUT %s: %d %s", word, res.Code, res.Body.String())
+		}
+		read(want, word+" (effective: "+word+", source: setting, stored: "+word+")")
 	}
-	read(false)
 }
 
 func TestPromptContextDedupSuperviseWakeup(t *testing.T) {
@@ -88,13 +88,6 @@ func TestPromptContextDedupSuperviseWakeup(t *testing.T) {
 			t.Errorf("count of %q = %d, want %d:\n%s", fragment, n, want, got)
 		}
 	}
-	legacy := render()
-	count(legacy, "todo_one", 2)
-	count(legacy, idle.Asked, 2)
-	count(legacy, "验收标准用 task_get 取原文", 2)
-	count(legacy, conflict.Last, 1)
-	count(legacy, idle.Last, 1)
-	setSettings(t, s, func(v *Settings) { v.PromptContextDedup = ptr(true) })
 	grouped := render()
 	for _, fragment := range []string{"1. 任务「Update the build」（todo_one）", "2. 任务「Another task」", "signal=pr_conflict", conflict.Detail, idle.Detail,
 		idle.Asked, "验收标准用 task_get 取原文", idle.Last, "Current criterion evidence", "Checkpoint evidence"} {
@@ -103,8 +96,15 @@ func TestPromptContextDedupSuperviseWakeup(t *testing.T) {
 	count(grouped, "signal=idle", 2)
 	count(grouped, untasked.Title, 2)
 	count(grouped, conflict.Last, 0)
-	setSettings(t, s, func(v *Settings) { v.PromptContextDedup = ptr(false) })
-	if got := render(); got != legacy {
-		t.Fatalf("explicitly disabling deduplication changed the default wakeup:\n%s", got)
+	setSettings(t, s, func(v *Settings) { v.PromptContextDedup = ptr(true) })
+	if got := render(); got != grouped {
+		t.Fatalf("explicitly enabling deduplication differed from the default wakeup:\n%s", got)
 	}
+	setSettings(t, s, func(v *Settings) { v.PromptContextDedup = ptr(false) })
+	legacy := render()
+	count(legacy, "todo_one", 2)
+	count(legacy, idle.Asked, 2)
+	count(legacy, "验收标准用 task_get 取原文", 2)
+	count(legacy, conflict.Last, 1)
+	count(legacy, idle.Last, 1)
 }

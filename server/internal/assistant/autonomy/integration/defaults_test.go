@@ -125,19 +125,53 @@ func TestStallStaysWithSupervisorByTier(t *testing.T) {
 	}
 }
 
+// The default-on prompt-slimming switches (prompt_runtime_slim, prompt_context_dedup) are on when unset across all
+// tiers, honor explicit false under guided, and stay on under autonomous whatever is stored.
+func TestPromptSlimDefaultOnSettingAndStatus(t *testing.T) {
+	on, off := true, false
+	for _, policy := range allPolicies {
+		for _, saved := range []*bool{nil, &off, &on} {
+			want := isAutonomous(policy) || saved == nil || *saved
+			if got := autonomy.PromptSlimDefaultOnSetting(policy, saved); got != want {
+				t.Errorf("%q saved %v = %v, want %v", policy, saved, got, want)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		policy string
+		saved  *bool
+		want   string
+	}{
+		{settings.OrchestrationAutonomous, nil, "true (effective: true, source: orchestration_policy=autonomous, stored: unset)"},
+		{settings.OrchestrationAutonomous, &off, "true (effective: true, source: orchestration_policy=autonomous, stored: false)"},
+		{settings.OrchestrationAutonomous, &on, "true (effective: true, source: setting+orchestration_policy=autonomous, stored: true)"},
+		{settings.OrchestrationGuided, &on, "true (effective: true, source: setting, stored: true)"},
+		{settings.OrchestrationGuided, &off, "false (effective: false, source: setting, stored: false)"},
+		{settings.LegacyOrchestrationModelLed, &off, "false (effective: false, source: setting, stored: false)"},
+		{settings.OrchestrationGuided, nil, "true (effective: true, source: default, stored: unset)"},
+		{"", nil, "true (effective: true, source: default, stored: unset)"},
+	} {
+		if got := autonomy.PromptSlimDefaultOnStatus(tc.policy, tc.saved); got != tc.want {
+			t.Errorf("PromptSlimDefaultOnStatus(%q, %v) = %q, want %q", tc.policy, tc.saved, got, tc.want)
+		}
+	}
+}
+
 type effectiveDefaultsView struct {
 	OrchestrationPolicy  string   `json:"orchestration_policy"`
 	MaxReworkRounds      int      `json:"max_rework_rounds"`
 	PREventsRouteToAgent bool     `json:"pr_events_route_to_agent"`
 	PromptRuntimeSlim    bool     `json:"prompt_runtime_slim"`
+	PromptContextDedup   bool     `json:"prompt_context_dedup"`
 	PromptWorkerSlim     bool     `json:"prompt_worker_slim"`
 	LimitFallbacks       []string `json:"limit_fallbacks"`
 	LimitFallbacksOff    bool     `json:"limit_fallbacks_off"`
 }
 
 // TestEffectiveDefaultsInAssistantView reads GET /api/v1/assistant through each tier: guided and model_led show the
-// old defaults, autonomous its own, saved values win, and going back to guided restores the old defaults because
-// nothing was written into the saved settings.
+// default-on prompt_runtime_slim and prompt_context_dedup (with prompt_worker_slim still off), autonomous turns on its
+// own defaults, saved values win (except prompt-slimming switches staying on under autonomous), and going back to
+// guided restores the guided defaults because nothing was written into the saved settings.
 func TestEffectiveDefaultsInAssistantView(t *testing.T) {
 	st := &autonomyMemStore{MemStore: &platformtest.MemStore{}}
 	hub := newAutonomyTestHub(assistant.Device{ID: "server", Name: "Server", Home: "/home/dev", Online: true, Reachable: true})
@@ -153,7 +187,8 @@ func TestEffectiveDefaultsInAssistantView(t *testing.T) {
 		}
 		return v
 	}
-	old := effectiveDefaultsView{OrchestrationPolicy: settings.OrchestrationGuided, MaxReworkRounds: 2}
+	old := effectiveDefaultsView{OrchestrationPolicy: settings.OrchestrationGuided, MaxReworkRounds: 2,
+		PromptRuntimeSlim: true, PromptContextDedup: true}
 	if got := read(map[string]any{}); !viewEqual(got, old) {
 		t.Fatalf("default = %+v, want %+v", got, old)
 	}
@@ -161,28 +196,33 @@ func TestEffectiveDefaultsInAssistantView(t *testing.T) {
 	if got := read(map[string]any{"orchestration_policy": "model_led"}); !viewEqual(got, old) {
 		t.Fatalf("model_led = %+v, want %+v", got, old)
 	}
+	// Explicit false under guided opts out of prompt_runtime_slim and prompt_context_dedup cleanly.
+	optOut := effectiveDefaultsView{OrchestrationPolicy: settings.OrchestrationGuided, MaxReworkRounds: 2}
+	if got := read(map[string]any{"orchestration_policy": "guided", "prompt_runtime_slim": false, "prompt_context_dedup": false}); !viewEqual(got, optOut) {
+		t.Fatalf("guided explicit opt-out = %+v, want %+v", got, optOut)
+	}
 	auto := effectiveDefaultsView{OrchestrationPolicy: settings.OrchestrationAutonomous, MaxReworkRounds: 5,
-		PREventsRouteToAgent: true, PromptRuntimeSlim: true, PromptWorkerSlim: true}
+		PREventsRouteToAgent: true, PromptRuntimeSlim: true, PromptContextDedup: true, PromptWorkerSlim: true}
 	if got := read(map[string]any{"orchestration_policy": "autonomous"}); !viewEqual(got, auto) {
 		t.Fatalf("autonomous = %+v, want %+v", got, auto)
 	}
 	// A saved value wins under autonomous, except that the prompt-slimming switches stay on with the tier.
 	explicit := map[string]any{"orchestration_policy": "autonomous", "max_rework_rounds": 3, "pr_events_route_to_agent": false,
-		"prompt_runtime_slim": false, "prompt_worker_slim": false, "limit_fallbacks_off": true}
+		"prompt_runtime_slim": false, "prompt_context_dedup": false, "prompt_worker_slim": false, "limit_fallbacks_off": true}
 	want := effectiveDefaultsView{OrchestrationPolicy: settings.OrchestrationAutonomous, MaxReworkRounds: 3, LimitFallbacksOff: true,
-		PromptRuntimeSlim: true, PromptWorkerSlim: true}
+		PromptRuntimeSlim: true, PromptContextDedup: true, PromptWorkerSlim: true}
 	if got := read(explicit); !viewEqual(got, want) {
 		t.Fatalf("autonomous with saved values = %+v, want %+v", got, want)
 	}
-	// Back to guided: the old defaults, at once.
+	// Back to guided: the guided defaults, at once.
 	if got := read(map[string]any{"orchestration_policy": "guided"}); !viewEqual(got, old) {
 		t.Fatalf("back to guided = %+v, want %+v", got, old)
 	}
 	// Saved values under guided are kept as they are.
 	explicit = map[string]any{"orchestration_policy": "guided", "max_rework_rounds": 4, "pr_events_route_to_agent": true,
-		"prompt_runtime_slim": true, "prompt_worker_slim": true}
+		"prompt_runtime_slim": true, "prompt_context_dedup": true, "prompt_worker_slim": true}
 	want = effectiveDefaultsView{OrchestrationPolicy: settings.OrchestrationGuided, MaxReworkRounds: 4,
-		PREventsRouteToAgent: true, PromptRuntimeSlim: true, PromptWorkerSlim: true}
+		PREventsRouteToAgent: true, PromptRuntimeSlim: true, PromptContextDedup: true, PromptWorkerSlim: true}
 	if got := read(explicit); !viewEqual(got, want) {
 		t.Fatalf("guided with saved values = %+v, want %+v", got, want)
 	}
@@ -191,6 +231,6 @@ func TestEffectiveDefaultsInAssistantView(t *testing.T) {
 func viewEqual(a, b effectiveDefaultsView) bool {
 	return a.OrchestrationPolicy == b.OrchestrationPolicy && a.MaxReworkRounds == b.MaxReworkRounds &&
 		a.PREventsRouteToAgent == b.PREventsRouteToAgent && a.PromptRuntimeSlim == b.PromptRuntimeSlim &&
-		a.PromptWorkerSlim == b.PromptWorkerSlim && slices.Equal(a.LimitFallbacks, b.LimitFallbacks) &&
-		a.LimitFallbacksOff == b.LimitFallbacksOff
+		a.PromptContextDedup == b.PromptContextDedup && a.PromptWorkerSlim == b.PromptWorkerSlim &&
+		slices.Equal(a.LimitFallbacks, b.LimitFallbacks) && a.LimitFallbacksOff == b.LimitFallbacksOff
 }

@@ -529,7 +529,7 @@ instruction variants. Persona Link writes the variants to `CLAUDE.md` and `AGENT
 rule directories. This lets conversations on different runtimes share the same working directory. Older Persona Link
 versions use the Claude variant for both. The shared instructions retain task ownership, external-data and owner
 approval rules because some conversations never receive a separate supervision policy. Detailed role routing and
-supervision procedures stay in the per-conversation policy. The setting defaults to off.
+supervision procedures stay in the per-conversation policy. The setting defaults to on across all orchestration tiers (set `false` explicitly under `guided` to restore the legacy prompt).
 
 - Template names are paths without `.md` (`inbox/triage`); one prompt references another with `{{template "shared/user_rules" .}}`.
   Compose an Agent's sections (body, optional sections, lists) with `{{if}}` / `{{range}}` / `{{template}}` inside the template, not string concatenation in Go.

@@ -1047,6 +1047,7 @@ func TestGoldenBackgroundSupervisor(t *testing.T) {
 	bare := claudeMDHub(Device{ID: "server", Name: "服务器", Kind: "local"})
 	s := newTestService(t, bare)
 	s.knowledge = newKnowledge(s, &knowledge.Options{Dir: "<hub>/data"})
+	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = ptr(false) })
 	off := s.claudeMD(context.Background(), "server", false)
 	s.noBackground = false
 	on := s.claudeMD(context.Background(), "server", false)

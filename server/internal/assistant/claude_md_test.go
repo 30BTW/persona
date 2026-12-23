@@ -32,9 +32,12 @@ func TestAssistantInstructionsKeepTaskReviewWithItsPlanningLead(t *testing.T) {
 	f := claudeMDHub(Device{ID: "server", Name: "Server", Kind: "local"})
 	s := newTestService(t, f)
 	s.knowledge = newKnowledge(s, &knowledge.Options{Dir: "<hub>/data"})
-	text := s.claudeMD(context.Background(), "server", false)
-	if strings.Contains(text, "新任务统一由主对话督办") || !strings.Contains(text, "主管派的任务归该主管") || !strings.Contains(text, "主对话不直接指挥主管的 Agent") {
-		t.Fatal("the platform instructions disagree with direction ownership")
+	if text := s.claudeMD(context.Background(), "server", false); strings.Contains(text, "新任务统一由主对话督办") || !strings.Contains(text, "主管派的任务归该主管，主对话派的归主对话") {
+		t.Fatal("the default slim platform instructions disagree with direction ownership")
+	}
+	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = ptr(false) })
+	if legacy := s.claudeMD(context.Background(), "server", false); strings.Contains(legacy, "新任务统一由主对话督办") || !strings.Contains(legacy, "主管派的任务归该主管") || !strings.Contains(legacy, "主对话不直接指挥主管的 Agent") {
+		t.Fatal("the legacy platform instructions disagree with direction ownership")
 	}
 }
 
@@ -51,11 +54,13 @@ func TestGoldenAssistantClaudeMD(t *testing.T) {
 	})
 	s := newTestService(t, f)
 	s.knowledge = newKnowledge(s, &knowledge.Options{Dir: "<hub>/data"})
+	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = ptr(false) })
 	golden(t, "assistant_claude_md.full", s.claudeMD(ctx, "server", false))
 
 	bare := claudeMDHub(Device{ID: "server", Name: "服务器", Kind: "local"})
 	s = newTestService(t, bare)
 	s.knowledge = newKnowledge(s, &knowledge.Options{Dir: "<hub>/data"})
+	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = ptr(false) })
 	golden(t, "assistant_claude_md.bare", s.claudeMD(ctx, "server", false))
 	// lark-cli (docs/plans/plan-lark-cli.md).
 	golden(t, "assistant_claude_md.lark_cli", s.claudeMD(ctx, "server", true))

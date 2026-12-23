@@ -27,8 +27,9 @@ const (
 	waitingKindExternal    = "external"
 )
 
-// autonomousOn are the boolean settings that are off by default and on by default under autonomous. The three
-// prompt-slimming switches are not here: autonomous turns them on whatever is saved (PromptSlimSetting).
+// autonomousOn are the boolean settings that are off by default and on by default under autonomous. The
+// prompt-slimming switches are not here: autonomous keeps them on whatever is saved (PromptSlimSetting /
+// PromptSlimDefaultOnSetting).
 var autonomousOn = map[string]bool{
 	prEventsRouteToAgentKey: true,
 }
@@ -45,11 +46,19 @@ func BoolSetting(policy, key string, saved *bool) bool {
 }
 
 // PromptSlimSetting is the effective value of one of the off-by-default prompt-slimming switches
-// (assistant.prompt_runtime_slim, assistant.prompt_context_dedup, assistant.prompt_worker_slim): on when the owner
-// turned it on, and always on under autonomous, which turns them on together with it. The saved value is never
-// rewritten by a tier change, so under guided each switch is exactly what is saved.
+// (assistant.prompt_worker_slim and similar tier-coupled opt-in switches): on when the owner turned it on, and
+// always on under autonomous, which turns them on together with it. The saved value is never rewritten by a tier
+// change, so under guided each switch is exactly what is saved.
 func PromptSlimSetting(policy string, saved *bool) bool {
 	return (saved != nil && *saved) || autonomous(policy)
+}
+
+// PromptSlimDefaultOnSetting is the effective value of one of the default-on prompt-slimming switches
+// (assistant.prompt_runtime_slim, assistant.prompt_context_dedup): on by default when unset across all orchestration
+// tiers (including guided), honoring an explicit false under guided for lossless rollback, and always on under
+// autonomous without rewriting the saved value.
+func PromptSlimDefaultOnSetting(policy string, saved *bool) bool {
+	return saved == nil || *saved || autonomous(policy)
 }
 
 // ScheduleConclusionRelaySetting is the effective value of assistant.schedule_conclusion_relay (#30415), off by default:
@@ -89,10 +98,37 @@ func PromptDirectStatus(policy string, saved *bool) string {
 	return on + " (effective: " + on + ", source: " + source + ", stored: " + stored + ")"
 }
 
-// PromptSlimStatus is what persona_settings' get says about a prompt-slimming switch: the effective value first (as
-// before), then the effective value, where it comes from and what is saved, e.g.
+// PromptSlimStatus is what persona_settings' get says about an off-by-default prompt-slimming switch: the effective
+// value first (as before), then the effective value, where it comes from and what is saved, e.g.
 // "true (effective: true, source: orchestration_policy=autonomous, stored: false)".
 func PromptSlimStatus(policy string, saved *bool) string {
+	return promptSlimStatus(policy, saved, PromptSlimSetting(policy, saved))
+}
+
+// PromptSlimDefaultOnStatus is what persona_settings' get says about a default-on prompt-slimming switch
+// (assistant.prompt_runtime_slim, assistant.prompt_context_dedup), in PromptSlimStatus' form, e.g.
+// "true (effective: true, source: default, stored: unset)".
+func PromptSlimDefaultOnStatus(policy string, saved *bool) string {
+	return promptSlimStatus(policy, saved, PromptSlimDefaultOnSetting(policy, saved))
+}
+
+// PromptSlimStored returns the stored value of a prompt-slimming switch, falling back to defaultOn when unset.
+func PromptSlimStored(saved *bool, defaultOn bool) bool {
+	if saved != nil {
+		return *saved
+	}
+	return defaultOn
+}
+
+// PromptSlimStatusFor returns PromptSlimDefaultOnStatus when defaultOn is true, else PromptSlimStatus.
+func PromptSlimStatusFor(policy string, saved *bool, defaultOn bool) string {
+	if defaultOn {
+		return PromptSlimDefaultOnStatus(policy, saved)
+	}
+	return PromptSlimStatus(policy, saved)
+}
+
+func promptSlimStatus(policy string, saved *bool, effective bool) string {
 	stored, source := "unset", "default"
 	if saved != nil {
 		stored, source = strconv.FormatBool(*saved), "setting"
@@ -103,7 +139,7 @@ func PromptSlimStatus(policy string, saved *bool) string {
 			source = "setting+" + source
 		}
 	}
-	on := strconv.FormatBool(PromptSlimSetting(policy, saved))
+	on := strconv.FormatBool(effective)
 	return on + " (effective: " + on + ", source: " + source + ", stored: " + stored + ")"
 }
 

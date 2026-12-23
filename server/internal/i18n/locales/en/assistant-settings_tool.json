@@ -562,7 +562,7 @@
   "bad_supervision_prompt": "Enter a plain text string of up to {max} UTF-8 bytes. Use empty text to restore the built-in prompt.",
   "supervision_prompt_unchanged": "The prompt is unchanged.",
   "supervision_prompt_saved": "The prompt was saved.",
-  "change_orchestration_policy": "Task orchestration: {before} -> {after}. guided is the default and keeps step-by-step workflow rules and strict ceremony checks. Full autonomy (autonomous) keeps every safety, approval, ownership, delivery-gate and anti-runaway guardrail while replacing tactical scripts with concise principles and surfacing unstarted backlog after closeout; it also turns on shorter Assistant instructions, fewer repeated context and shorter task worker instructions, without changing their saved values. Switch back to guided to restore the default.",
+  "change_orchestration_policy": "Task orchestration: {before} -> {after}. guided is the default and keeps step-by-step workflow rules and strict ceremony checks. Full autonomy (autonomous) keeps every safety, approval, ownership, delivery-gate and anti-runaway guardrail while replacing tactical scripts with concise principles and surfacing unstarted backlog after closeout; it also keeps shorter Assistant instructions and fewer repeated context on (both on by default) and turns on shorter task worker instructions, without changing their saved values. Switch back to guided to restore the default.",
   "model_led_retired_note": " The balanced tier (model_led) was retired: it is saved as guided (Default).",
   "title_max_rework_rounds": "Maximum rework rounds",
   "change_max_rework_rounds": "Maximum rework rounds: {before} -> {after} (overall safety cap remains {max}). Applies to subsequent task reviews.",

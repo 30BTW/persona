@@ -77,9 +77,10 @@ func TestDirectPromptProfilePrepareAndContext(t *testing.T) {
 		return f.prepared[len(f.prepared)-1], md
 	}
 	on, off := true, false
-	_, guided := prepared(orchestrationGuided, nil)
-	if p, md := prepared(orchestrationGuided, &on); md != guided || p["prompt_profile"] != nil || p["supervision_reference"] != nil {
-		t.Fatal("guided with prompt_direct stored true did not prepare the standard profile")
+	p0, guided := prepared(orchestrationGuided, nil)
+	guidedRef := prompts.RenderSupervisionReference(s.settings(ctx).supervisionParts(supervisionrole.RoleMain()))
+	if p, md := prepared(orchestrationGuided, &on); p0["prompt_profile"] != nil || p0["supervision_reference"] != guidedRef || md != guided || p["prompt_profile"] != nil || p["supervision_reference"] != guidedRef {
+		t.Fatal("guided with prompt_direct unset or true did not prepare the standard profile")
 	}
 	if res := s.toolPersonaSettings(ctx, call, json.RawMessage(`{"action":"set","key":"assistant.orchestration_policy","value":"autonomous"}`)); !res.IsError || s.settings(ctx).directPromptOn() {
 		t.Fatalf("the model raised the tier: %+v", res)
@@ -103,7 +104,7 @@ func TestDirectPromptProfilePrepareAndContext(t *testing.T) {
 	if p, md := prepared(orchestrationAutonomous, &off); md != slim || p["prompt_profile"] != nil || p["supervision_reference"] != nil {
 		t.Fatal("prompt_direct = false under autonomous did not prepare the standard profile")
 	}
-	if p, md := prepared(orchestrationGuided, nil); md != guided || p["prompt_profile"] != nil || p["supervision_reference"] != nil {
+	if p, md := prepared(orchestrationGuided, nil); md != guided || p["prompt_profile"] != nil || p["supervision_reference"] != guidedRef {
 		t.Fatal("stepping down to guided did not restore the standard instructions")
 	}
 }

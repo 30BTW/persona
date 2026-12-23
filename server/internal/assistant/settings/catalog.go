@@ -71,8 +71,12 @@ const (
 	UrgentCallAutoTighteningsKey      = "assistant.urgent_call.auto_tightenings"
 )
 
-// promptSlimTierNote ends the catalog entry of each prompt-slimming switch (autonomy.PromptSlimSetting).
+// promptSlimTierNote ends the catalog entry of each off-by-default prompt-slimming switch (autonomy.PromptSlimSetting).
 const promptSlimTierNote = " Always in effect while assistant.orchestration_policy is autonomous, which turns it on together with it whatever is stored; a tier change never rewrites the stored value, and under guided the stored value applies. get shows the effective value, its source and the stored value; set changes the stored value"
+
+// promptSlimDefaultOnTierNote ends the catalog entry of each default-on prompt-slimming switch
+// (autonomy.PromptSlimDefaultOnSetting).
+const promptSlimDefaultOnTierNote = " Always in effect while assistant.orchestration_policy is autonomous, whatever is stored; a tier change never rewrites the stored value, and under guided unset defaults to true while an explicit false turns it off. get shows the effective value, its source and the stored value; set changes the stored value"
 
 // ManagerEntry gives a manager setting its catalog description. The owner binds the key to the supported actions.
 func ManagerEntry(key string, actions []string) assistantwire.Setting {
@@ -218,9 +222,9 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		PromptRuntimeSlimKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_prompt_runtime_slim"),
-			About: "off by default; enable shorter Assistant instructions tailored to the active runtime. Applies when the conversation loads its instructions again." +
-				promptSlimTierNote,
-			Value: "true or false",
+			About: "on by default; use shorter Assistant instructions tailored to the active runtime (set false explicitly to opt out under guided). Applies when the conversation loads its instructions again." +
+				promptSlimDefaultOnTierNote,
+			Value: "true or false (default true)",
 		},
 		ExtensionInstructionsModeKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_extension_instructions_mode"),
@@ -415,8 +419,9 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"tactical workflow scripts with concise principles, softening non-safety ceremony refusals into advisories, " +
 				"and surfacing unstarted backlog after task closeout; only the owner can enable it, directly in App or Web Settings " +
 				"with explicit confirmation, and it can never be escalated via persona_settings or any AI/MCP tool. Switching down " +
-				"to guided takes effect immediately. autonomous also turns on assistant.prompt_runtime_slim, assistant.prompt_context_dedup " +
-				"and assistant.prompt_worker_slim whatever they store, without rewriting them; under guided each applies as stored. " +
+				"to guided takes effect immediately. autonomous also keeps assistant.prompt_runtime_slim, assistant.prompt_context_dedup " +
+				"(both on by default when unset) and assistant.prompt_worker_slim (off by default when unset) on whatever they store, " +
+				"without rewriting them; under guided each applies its default when unset or its stored value when set. " +
 				"autonomous also gives the main conversation the direct prompt unless assistant.prompt_direct is stored false. " +
 				"The retired balanced tier model_led is accepted on write and saved as guided",
 			Value: "guided or autonomous (persona_settings may only set guided)",
@@ -918,9 +923,9 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		PromptContextDedupKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_prompt_context_dedup"),
-			About: "off by default. On groups follow-up signals for the same task and skips repeating About Me notes when recovering after compaction." +
-				promptSlimTierNote,
-			Value: "true or false",
+			About: "on by default; groups follow-up signals for the same task and skips repeating About Me notes when recovering after compaction (set false explicitly to opt out under guided)." +
+				promptSlimDefaultOnTierNote,
+			Value: "true or false (default true)",
 		},
 		ScheduleConclusionRelayKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_schedule_conclusion_relay"),

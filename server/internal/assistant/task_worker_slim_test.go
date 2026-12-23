@@ -254,14 +254,14 @@ func slimOutputs(t *testing.T, policy string, runtime, dedup, worker *bool) [4]s
 	return [4]string{string(main), digest, taskHandoffTestCall(t, ws, wf, "task_plan", args), recovery}
 }
 
-// Under guided (and a stored retired model_led) with the switches unset or false every output is byte for byte the
-// default; a switch stored true takes effect alone; autonomous turns all three on whatever is stored.
+// Under guided (and retired model_led) all-false matches the pre-slimming baseline, unset defaults enable runtime/dedup
+// (worker stays off), each true takes effect alone, and autonomous turns all three on whatever is stored.
 func TestPromptSlimTierByteParityAndOr(t *testing.T) {
 	off, on := new(false), new(true)
-	pristine := slimOutputs(t, "", nil, nil, nil)
+	pristine, defaultOn := slimOutputs(t, "", off, off, off), slimOutputs(t, "", on, on, off)
 	for _, policy := range []string{orchestrationGuided, " MODEL_LED "} {
-		if slimOutputs(t, policy, nil, nil, nil) != pristine || slimOutputs(t, policy, off, off, off) != pristine {
-			t.Errorf("%q with the switches unset or false differs from the default", policy)
+		if slimOutputs(t, policy, off, off, off) != pristine || slimOutputs(t, policy, nil, nil, nil) != defaultOn {
+			t.Errorf("%q with switches false or unset differs from expected baseline", policy)
 		}
 	}
 	changed := func(o [4]string) (d [4]bool) {
@@ -275,15 +275,14 @@ func TestPromptSlimTierByteParityAndOr(t *testing.T) {
 		runtime, dedup, slim *bool
 		want                 [4]bool
 	}{
-		{"runtime", on, nil, nil, [4]bool{true, false, false, false}},
-		{"dedup", nil, on, nil, [4]bool{false, true, false, true}},
-		{"worker", nil, nil, on, [4]bool{false, false, true, false}},
+		{"runtime", on, off, off, [4]bool{true, false, false, false}},
+		{"dedup", off, on, off, [4]bool{false, true, false, true}},
+		{"worker", off, off, on, [4]bool{false, false, true, false}},
 	} {
 		if got := changed(slimOutputs(t, orchestrationGuided, tc.runtime, tc.dedup, tc.slim)); got != tc.want {
 			t.Errorf("%s stored true under guided changed %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	// Autonomous also changes its own policy text, so the main and worker outputs are compared by size.
 	all := slimOutputs(t, orchestrationGuided, on, on, on)
 	for _, saved := range []*bool{nil, off} {
 		if got := slimOutputs(t, orchestrationAutonomous, saved, saved, saved); got[1] != all[1] || got[3] != all[3] ||
@@ -299,43 +298,46 @@ func TestPromptSlimPersonaSettingsAndStoredValues(t *testing.T) {
 	s := newServiceOn(t, newFakeHub().withMachine(), store)
 	off, on := new(false), new(true)
 	get := func(key string) string {
-		out := s.Tool(t.Context(), ToolCall{Name: "persona_settings", Arguments: json.RawMessage(`{"action":"get","key":"` + key + `"}`), MachineID: "server", SessionID: "c1"})
-		return out.Content[0].Text
+		return s.Tool(t.Context(), ToolCall{Name: "persona_settings", Arguments: json.RawMessage(`{"action":"get","key":"` + key + `"}`), MachineID: "server", SessionID: "c1"}).Content[0].Text
 	}
 	for _, tc := range []struct {
-		policy string
-		saved  *bool
-		want   string
+		policy                    string
+		saved                     *bool
+		wantDefaultOn, wantWorker string
 	}{
-		{orchestrationAutonomous, nil, "true (effective: true, source: orchestration_policy=autonomous, stored: unset)"},
-		{orchestrationAutonomous, off, "true (effective: true, source: orchestration_policy=autonomous, stored: false)"},
-		{orchestrationAutonomous, on, "true (effective: true, source: setting+orchestration_policy=autonomous, stored: true)"},
-		{orchestrationGuided, on, "true (effective: true, source: setting, stored: true)"},
-		{orchestrationGuided, off, "false (effective: false, source: setting, stored: false)"},
-		{orchestrationGuided, nil, "false (effective: false, source: default, stored: unset)"},
+		{orchestrationAutonomous, nil, "true (effective: true, source: orchestration_policy=autonomous, stored: unset)", "true (effective: true, source: orchestration_policy=autonomous, stored: unset)"},
+		{orchestrationAutonomous, off, "true (effective: true, source: orchestration_policy=autonomous, stored: false)", "true (effective: true, source: orchestration_policy=autonomous, stored: false)"},
+		{orchestrationAutonomous, on, "true (effective: true, source: setting+orchestration_policy=autonomous, stored: true)", "true (effective: true, source: setting+orchestration_policy=autonomous, stored: true)"},
+		{orchestrationGuided, on, "true (effective: true, source: setting, stored: true)", "true (effective: true, source: setting, stored: true)"},
+		{orchestrationGuided, off, "false (effective: false, source: setting, stored: false)", "false (effective: false, source: setting, stored: false)"},
+		{orchestrationGuided, nil, "true (effective: true, source: default, stored: unset)", "false (effective: false, source: default, stored: unset)"},
 	} {
 		setSettings(t, s, func(v *Settings) {
 			v.OrchestrationPolicy, v.PromptRuntimeSlim, v.PromptContextDedup, v.PromptWorkerSlim = tc.policy, tc.saved, tc.saved, tc.saved
 		})
-		for _, key := range []string{"assistant.prompt_runtime_slim", "assistant.prompt_context_dedup", "assistant.prompt_worker_slim"} {
-			if got := get(key); got != tc.want {
-				t.Fatalf("%s under %s stored %v = %q, want %q", key, tc.policy, tc.saved, got, tc.want)
-			}
+		if r, d, w := get("assistant.prompt_runtime_slim"), get("assistant.prompt_context_dedup"), get("assistant.prompt_worker_slim"); r != tc.wantDefaultOn || d != tc.wantDefaultOn || w != tc.wantWorker {
+			t.Fatalf("%s stored %v = %q / %q / %q", tc.policy, tc.saved, r, d, w)
 		}
 	}
-	// Under autonomous a set still writes the stored value, and the reply says the switch stays on.
-	setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy, v.PromptWorkerSlim = orchestrationAutonomous, on })
-	done := make(chan proto.ToolResult, 1)
-	go func() {
-		done <- s.Tool(t.Context(), ToolCall{Name: "persona_settings", Arguments: json.RawMessage(`{"action":"set","key":"assistant.prompt_worker_slim","value":false}`), MachineID: "server", SessionID: "c1"})
-	}()
-	if card, ok := awaitCard(s); !ok {
-		t.Fatal("no approval card")
-	} else if _, err := s.Action(t.Context(), Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":true}`)}); err != nil {
-		t.Fatal(err)
+	setSettings(t, s, func(v *Settings) {
+		v.OrchestrationPolicy, v.PromptRuntimeSlim, v.PromptWorkerSlim = orchestrationAutonomous, nil, on
+	})
+	for _, key := range []string{"assistant.prompt_runtime_slim", "assistant.prompt_worker_slim"} {
+		done := make(chan proto.ToolResult, 1)
+		go func() {
+			done <- s.Tool(t.Context(), ToolCall{Name: "persona_settings", Arguments: json.RawMessage(`{"action":"set","key":"` + key + `","value":false}`), MachineID: "server", SessionID: "c1"})
+		}()
+		if card, ok := awaitCard(s); !ok {
+			t.Fatalf("%s: no approval card", key)
+		} else if _, err := s.Action(t.Context(), Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":true}`)}); err != nil {
+			t.Fatal(err)
+		}
+		if out := <-done; out.IsError || !strings.Contains(out.Content[0].Text, "stays in effect") {
+			t.Fatalf("%s set false under autonomous = %+v", key, out)
+		}
 	}
-	if out := <-done; out.IsError || !strings.Contains(out.Content[0].Text, "stays in effect") || *s.settings(t.Context()).PromptWorkerSlim {
-		t.Fatalf("set false under autonomous = %+v", out)
+	if cur := s.settings(t.Context()); cur.PromptRuntimeSlim == nil || *cur.PromptRuntimeSlim || cur.PromptWorkerSlim == nil || *cur.PromptWorkerSlim {
+		t.Fatal("stored false values were not written under autonomous")
 	}
 	setSettings(t, s, func(v *Settings) {
 		v.OrchestrationPolicy, v.PromptRuntimeSlim, v.PromptContextDedup, v.PromptWorkerSlim = "", off, on, nil

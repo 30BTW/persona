@@ -23,7 +23,7 @@ func TestPromptRuntimeSlim(t *testing.T) {
 	s.knowledge = newKnowledge(s, &knowledge.Options{Dir: "<hub>/data"})
 	ctx := t.Context()
 
-	golden(t, "assistant_claude_md.bare", s.claudeMD(ctx, "server", false))
+	defaultSlim := s.claudeMD(ctx, "server", false)
 	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = new(false) })
 	golden(t, "assistant_claude_md.bare", s.claudeMD(ctx, "server", false))
 	s.noBackground = false
@@ -53,6 +53,9 @@ func TestPromptRuntimeSlim(t *testing.T) {
 	}
 
 	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = new(true) })
+	if s.claudeMD(ctx, "server", false) != defaultSlim {
+		t.Fatal("explicit PromptRuntimeSlim=true differs from the unset default")
+	}
 	if _, err := s.prepare(ctx, "server"); err != nil {
 		t.Fatal(err)
 	}
@@ -119,9 +122,9 @@ func TestPromptRuntimeSlim(t *testing.T) {
 func TestPromptRuntimeSlimSupervisionBoundary(t *testing.T) {
 	s := newTestService(t, newFakeHub().withMachine())
 	ctx := t.Context()
-	legacy := s.claudeMD(ctx, "server", false)
-	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = new(true) })
 	slim := s.claudeMD(ctx, "server", false)
+	setSettings(t, s, func(v *Settings) { v.PromptRuntimeSlim = new(false) })
+	legacy := s.claudeMD(ctx, "server", false)
 	const duplicated = "信号、卡片、启动补救、验收、取消跟随督办者"
 	if !strings.Contains(legacy, duplicated) || strings.Contains(slim, duplicated) {
 		t.Fatal("detailed supervision routing should occur only in the legacy baseline")
@@ -133,24 +136,23 @@ func TestPromptRuntimeSlimSupervisionBoundary(t *testing.T) {
 
 func TestPromptRuntimeSlimSettings(t *testing.T) {
 	for _, tc := range []struct {
-		field string
-		saved func(Settings) *bool
+		field     string
+		defaultOn bool
+		saved     func(Settings) *bool
 	}{
-		{"prompt_runtime_slim", func(v Settings) *bool { return v.PromptRuntimeSlim }},
-		{"conversation_topics_context", func(v Settings) *bool { return v.ConversationTopicsContext }},
-		{"conversation_topics_auto", func(v Settings) *bool { return v.ConversationTopicsAuto }},
-		{"approval_plain_explain", func(v Settings) *bool { return v.ApprovalPlainExplain }},
-		{"agent_notes_dispatch", func(v Settings) *bool { return v.AgentNotesDispatch }},
-		{"agent_background_search", func(v Settings) *bool { return v.AgentBackgroundSearch }},
+		{"prompt_runtime_slim", true, func(v Settings) *bool { return v.PromptRuntimeSlim }},
+		{"conversation_topics_context", false, func(v Settings) *bool { return v.ConversationTopicsContext }},
+		{"conversation_topics_auto", false, func(v Settings) *bool { return v.ConversationTopicsAuto }},
+		{"approval_plain_explain", false, func(v Settings) *bool { return v.ApprovalPlainExplain }},
+		{"agent_notes_dispatch", false, func(v Settings) *bool { return v.AgentNotesDispatch }},
+		{"agent_background_search", false, func(v Settings) *bool { return v.AgentBackgroundSearch }},
 	} {
-		t.Run(tc.field, func(t *testing.T) { testOffByDefaultSetting(t, tc.field, tc.saved) })
+		t.Run(tc.field, func(t *testing.T) { testBoolToolSetting(t, tc.field, tc.defaultOn, tc.saved) })
 	}
 }
 
-func testOffByDefaultSetting(t *testing.T, field string, saved func(Settings) *bool) {
-	s := newTestService(t, newFakeHub().withMachine())
-	ctx := t.Context()
-	key := "assistant." + field
+func testBoolToolSetting(t *testing.T, field string, defaultOn bool, saved func(Settings) *bool) {
+	s, ctx, key := newTestService(t, newFakeHub().withMachine()), t.Context(), "assistant."+field
 	request := func(method, body string) bool {
 		t.Helper()
 		r := httptest.NewRequest(method, "/api/v1/assistant?manager=assistant", strings.NewReader(body)).WithContext(ctx)
@@ -170,39 +172,28 @@ func testOffByDefaultSetting(t *testing.T, field string, saved func(Settings) *b
 	get := func(want bool) {
 		t.Helper()
 		out := tool(`{"action":"get","key":"` + key + `"}`)
-		// prompt_runtime_slim's get also says where its value comes from (autonomy.PromptSlimStatus).
 		if text := out.Content[0].Text; out.IsError || len(out.Content) != 1 || text != strconv.FormatBool(want) &&
 			!(field == "prompt_runtime_slim" && strings.HasPrefix(text, strconv.FormatBool(want)+" (effective: "+strconv.FormatBool(want)+",")) {
 			t.Fatalf("persona_settings get = %+v, want %t", out, want)
 		}
 	}
-	if request(http.MethodGet, "") {
-		t.Fatal("the switch is on by default")
+	if request(http.MethodGet, "") != defaultOn || !tool(`{"action":"set","key":"`+key+`","value":null}`).IsError {
+		t.Fatalf("unexpected default (%v) or null handling", defaultOn)
 	}
-	get(false)
-	if !request(http.MethodPut, `{"`+field+`":true}`) {
-		t.Fatal("PUT did not enable the switch")
+	get(defaultOn)
+	if !defaultOn {
+		if !request(http.MethodPut, `{"`+field+`":true}`) || request(http.MethodPatch, `{"`+field+`":false}`) || !request(http.MethodPatch, `{"`+field+`":true}`) {
+			t.Fatal("PUT/PATCH did not update the switch")
+		}
+		get(true)
+	} else if out := tool(`{"action":"set","key":"` + key + `","value":true}`); out.IsError || !strings.Contains(out.Content[0].Text, "is unchanged") {
+		t.Fatalf("setting default-on true when unset = %+v", out)
 	}
-	if request(http.MethodPatch, `{"`+field+`":false}`) || !request(http.MethodPatch, `{"`+field+`":true}`) {
-		t.Fatal("PATCH did not update the switch")
-	}
-	get(true)
-	if !tool(`{"action":"set","key":"` + key + `","value":null}`).IsError {
-		t.Fatal("persona_settings accepted null as a boolean")
-	}
-
 	done := make(chan proto.ToolResult, 1)
-	go func() {
-		done <- tool(`{"action":"set","key":"` + key + `","value":false}`)
-	}()
-	card, ok := awaitCard(s)
-	if !ok || !strings.Contains(string(card.ToolInput), key) {
-		t.Fatal("persona_settings did not ask the owner to approve the change")
-	}
-	if !request(http.MethodGet, "") {
-		t.Fatal("setting changed before approval")
-	}
-	if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":true}`)}); err != nil {
+	go func() { done <- tool(`{"action":"set","key":"` + key + `","value":false}`) }()
+	if card, ok := awaitCard(s); !ok || !strings.Contains(string(card.ToolInput), key) || !request(http.MethodGet, "") {
+		t.Fatal("persona_settings did not gate change behind owner approval")
+	} else if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":true}`)}); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -215,7 +206,8 @@ func testOffByDefaultSetting(t *testing.T, field string, saved func(Settings) *b
 	}
 	get(false)
 	var v Settings
-	if _, err := s.store().Setting(ctx, settingsKey, &v); err != nil || saved(v) == nil || *saved(v) {
-		t.Fatalf("approved false value was not persisted: %v", err)
+	if _, err := s.store().Setting(ctx, settingsKey, &v); err != nil || saved(v) == nil || *saved(v) ||
+		defaultOn && (!request(http.MethodPut, `{"`+field+`":true}`) || request(http.MethodPatch, `{"`+field+`":false}`) || !request(http.MethodPatch, `{"`+field+`":true}`)) {
+		t.Fatalf("approved false value or subsequent PUT/PATCH failed: %v", err)
 	}
 }
