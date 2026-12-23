@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { ApiError, enc, errorText } from "./api";
 import { answerLines, endedText, type Resolution, type ResolveResult } from "./answered";
 import { fields } from "./elicitation";
-import { interactionCanAnswer } from "./format";
+import { interactionCanAnswer } from "./answer-target";
 import { apiOp } from "./ops";
 import { endInteraction, markCardAnswerQueued, getSession, keepDelegated, useStore } from "./store";
 import { isSecretHandoff, isSecretRun, secretRunInput } from "./tool-detail";

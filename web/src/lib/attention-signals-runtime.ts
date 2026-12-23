@@ -23,7 +23,8 @@ import {
 import { stripBase } from "./base";
 import { requestRoute } from "./card-focus";
 import { homeKey } from "./folded-rows";
-import { attentionReason, interactionCanAnswer, sessionTitle, activityOf } from "./format";
+import { interactionCanAnswer } from "./answer-target";
+import { attentionReason, sessionTitle, activityOf } from "./format";
 import { hubNotice } from "./hub-notify";
 import { defaultManager } from "./manager-choice";
 import { failedTagsOver, listenForNotificationClicks } from "./notification-answer";

@@ -13,7 +13,7 @@ import { InteractionCard } from "./Interactions";
 import { noteArchivedList } from "../../lib/agent-archives";
 import { setToken } from "../../lib/api";
 import { SESSIONS_HIERARCHY_FEATURE } from "../../lib/child-sessions";
-import { answerBlock } from "../../lib/format";
+import { answerBlock } from "../../lib/answer-target";
 import { SESSIONS_LOOKUP_FEATURE } from "../../lib/runtime-list";
 import { SESSIONS_LIST_FEATURE } from "../../lib/session-list";
 import { getState, rememberSessionRow, reset, upsertSession } from "../../lib/store";

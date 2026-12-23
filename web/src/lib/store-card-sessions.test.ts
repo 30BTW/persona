@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connect, getSession, getState, reset } from "./store";
 import { directoryVisibleCards, stateCounts } from "./sessions";
 import { runtimeSessions } from "./runtime-list";
-import { interactionCanAnswer } from "./format";
+import { interactionCanAnswer } from "./answer-target";
 import { overviewActions } from "../views/overview/overview-actions";
 import type { Interaction, Session } from "./types";
 

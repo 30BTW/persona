@@ -32,7 +32,7 @@ import {
   resetDriverStore,
   subscribeDrivers,
 } from "./driver-store";
-import { interactionCanAnswer, isNativeAsyncQuestion } from "./format";
+import { interactionCanAnswer, isNativeAsyncQuestion } from "./answer-target";
 import { bypassRestarts, modeConfirmation, modeMenuItems } from "./header-mode";
 import { effortChoices, effortRule, launcherAgent, takesTypedModel } from "./launcher-models";
 import { launchableHere } from "./node-actions";
