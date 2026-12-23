@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -42,6 +43,18 @@ func TestManagerCatalogCoverage(t *testing.T) {
 		t.Fatalf("sidecar keys (%d): %v\nmanager catalog keys (%d): %v", len(got), got, len(want), want)
 	}
 	t.Logf("sidecar covers all %d registered keys", len(want))
+}
+
+func TestDaemonAlertTargetsMetadata(t *testing.T) {
+	const key = "assistant.daemon_alert_targets"
+	view, _ := New(true).View()
+	want := assistantwire.SettingMetadata{
+		Key: key, Scope: account, Exposure: advanced, Risk: high, Default: "empty:list",
+		Impact: settings.ManagerEntry(key, nil).About,
+	}
+	if !slices.Contains(view.Entries, want) {
+		t.Errorf("missing expected metadata: %+v", want)
+	}
 }
 
 func TestViewIsDetached(t *testing.T) {

@@ -113,7 +113,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	assistant(advanced, high, "choice:off", "outbound_compose_mode")
 	assistant(advanced, high, "choice:off", "outbound_doc_brief_mode")
 	add(account, advanced, medium, "policy:compiled_non_opt_in_modules", "modules")
-	assistant(advanced, high, "empty:list", "standing_authorizations", "factbooks", "machine_fallbacks")
+	assistant(advanced, high, "empty:list", "standing_authorizations", "factbooks", "machine_fallbacks", "daemon_alert_targets")
 	assistant(basic, medium, "empty:text", "notes", "todos_v2_quiet_hours")
 	add(account, experimental, medium, "choice:inline", settings.ExtensionInstructionsModeKey)
 	add(account, advanced, medium, "choice:default", settings.CompactInstructionsModeKey)
@@ -166,7 +166,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	assistant(basic, medium, "int:2", "progress_away_hours")
 	add(account, advanced, medium, "int:15", modapi.OwnerWordsTriageEveryKey)
 	assistant(advanced, medium, off,
-		"follow_defaults_across_agents", "load_all_tools", "close_ended_terminals",
+		"follow_defaults_across_agents", "load_all_tools", "code_mode", "close_ended_terminals",
 		"background_supervisor_keeps_context", "main_handoff_skips_background",
 	)
 	assistant(advanced, high, "choice:exclude", "tool_folding_sensitive")
