@@ -15,6 +15,8 @@ const MIME: Record<string, string> = {
   woff: "font/woff", woff2: "font/woff2", ttf: "font/ttf", otf: "font/otf", mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", ogg: "audio/ogg",
 };
 
+/** `path` under the stand-in home folder `h`, written from `~` again; null when it is not under it. */
+const underHome = (path: string | null, h: string) => (path === h ? "~" : path?.startsWith(h + "/") ? "~" + path.slice(h.length) : null);
 const escapeStyleText = (css: string) => css.replace(/<\/style/gi, "<\\/style");
 const IMPORT_RULE = /@import\s+(?:url\(\s*(?:(['"])([^'"]+)\1|([^'")\s]+))\s*\)|(['"])([^'"]+)\4)([^;]*);/gi;
 
@@ -86,6 +88,9 @@ async function dataURL(blob: Blob, path: string, signal?: AbortSignal): Promise<
 /**
  * The page with what it uses from beside it inlined; how many files that took and how many could not be read. `scope`:
  * only the files it allows are read (scripts and network both on); without one, any file beside the page is read.
+ * `home`: the computer's home folder, for a page named from it (`~/…`). Without it such a page's references are read
+ * as written, the computer resolving `~`, but only when there is no scope (with one, the page has no folder to read in),
+ * and never one refused for any page or one that climbs out of the home folder.
  */
 export async function inlineSiblings(
   html: string,
@@ -93,6 +98,7 @@ export async function inlineSiblings(
   read: ReadFile,
   signal?: AbortSignal,
   scope?: HtmlReadScope,
+  home?: string | null,
 ): Promise<{ html: string; loaded: number; missing: number }> {
   const doc = new DOMParser().parseFromString(html, "text/html");
   const blobs = new Map<string, Promise<Blob | null>>();
@@ -129,10 +135,21 @@ export async function inlineSiblings(
   };
   const asText = async (path: string) => (await forPlacement(path, false))?.text() ?? null;
 
+  // The page's folder on its computer (backslashes, drives and shares understood). A page named from the home folder
+  // with the home unknown and no scope is read under a stand-in home (`/~`), through the same refusals as any page,
+  // and its files are asked for as written (`~/…`, which the computer resolves). A reference that climbs out of the
+  // home lands apart under two different stand-ins (it cannot come back into both), and is refused.
+  const tildePage = !scope && !home && (pagePath === "~" || pagePath.startsWith("~/"));
+  const folderOf = (p: string) => pageFolder(p, tildePage ? "/~" : home);
+  const refOf = (d: string | null, ref: string) => {
+    if (!tildePage || d == null) return localRef(d, ref);
+    const path = underHome(localRef(d, ref), "/~");
+    return path != null && path === underHome(localRef("/~~" + d.slice(2), ref), "/~~") ? path : null;
+  };
   const rewriteOwnUrls = async (segment: string, baseDir: string | null): Promise<string> => {
     return rewriteCssUrls(segment, (u) => {
       const clean = u.trim();
-      const path = isRelativeRef(clean) ? localRef(baseDir, clean) : null;
+      const path = isRelativeRef(clean) ? refOf(baseDir, clean) : null;
       return path ? asData(path) : null;
     });
   };
@@ -147,9 +164,9 @@ export async function inlineSiblings(
         for (const m of matches) {
           const imp = (m[2] ?? m[3] ?? m[5] ?? "").trim();
           rebuilt += await rewriteOwnUrls(css.slice(cursor, m.index!), dir);
-          const path = localRef(dir, imp);
+          const path = refOf(dir, imp);
           const text = path ? await asText(path) : null;
-          rebuilt += text === null ? "" : wrapImportConditions(await sheet(text, pageFolder(path!), depth + 1), m[6] ?? "");
+          rebuilt += text === null ? "" : wrapImportConditions(await sheet(text, folderOf(path!), depth + 1), m[6] ?? "");
           cursor = m.index! + m[0].length;
         }
         rebuilt += await rewriteOwnUrls(css.slice(cursor), dir);
@@ -159,11 +176,13 @@ export async function inlineSiblings(
     return rewriteOwnUrls(css, dir);
   };
 
-  // The page's folder on its computer (backslashes, drives and shares understood), or null: nothing is read.
-  const dir = pageFolder(pagePath);
+  // The page's folder on its computer (backslashes, drives and shares understood), or null: nothing is read. A page
+  // named from the home folder whose own path climbs out of it has none either, by the same two stand-ins.
+  const climbsOut = tildePage && underHome(pageFolder(pagePath, "/~"), "/~") !== underHome(pageFolder(pagePath, "/~~"), "/~~");
+  const dir = climbsOut ? null : folderOf(pagePath);
   const inlineAttr = async (el: Element, name: string) => {
     const v = el.getAttribute(name);
-    const path = v && isRelativeRef(v) ? localRef(dir, v) : null;
+    const path = v && isRelativeRef(v) ? refOf(dir, v) : null;
     if (!path) return;
     const data = await asData(path);
     if (data) el.setAttribute(name, data);
@@ -188,14 +207,14 @@ export async function inlineSiblings(
     if (rels.includes("icon")) await inlineAttr(link, "href");
     if (!rels.includes("stylesheet")) continue;
     const href = link.getAttribute("href")!;
-    const path = isRelativeRef(href) ? localRef(dir, href) : null;
+    const path = isRelativeRef(href) ? refOf(dir, href) : null;
     if (!path) continue;
     const text = await asText(path);
     if (text === null) continue;
     const style = doc.createElement("style");
     const media = link.getAttribute("media");
     if (media) style.setAttribute("media", media);
-    style.textContent = escapeStyleText(await sheet(text, pageFolder(path)));
+    style.textContent = escapeStyleText(await sheet(text, folderOf(path)));
     link.replaceWith(style);
   }
   for (const style of styles) style.textContent = escapeStyleText(await sheet(style.textContent ?? "", dir));
@@ -205,7 +224,7 @@ export async function inlineSiblings(
   }
   for (const script of doc.querySelectorAll("script[src]")) {
     const src = script.getAttribute("src")!;
-    const path = isRelativeRef(src) ? localRef(dir, src) : null;
+    const path = isRelativeRef(src) ? refOf(dir, src) : null;
     if (!path) continue;
     const text = await asText(path);
     if (text === null) continue;

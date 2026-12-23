@@ -82,7 +82,7 @@ export function HtmlPreview({
       } finally {
         clearTimeout(timer);
       }
-    }, closed.signal, scope)
+    }, closed.signal, scope, home)
       .catch(() => ({ html, loaded: 0, missing: local }))
       .then((r) => live && setRead({ ...r, open }));
     return () => {

@@ -161,3 +161,52 @@ describe("a previewed page's style sheets beside it", () => {
     expect(res.missing).toBe(0);
   });
 });
+
+describe("a page named from the home folder", () => {
+  const page = '<link rel="stylesheet" href="a.css"><img src="img/b.png">';
+  const asked = async (home: string | null, scope?: Parameters<typeof inlineSiblings>[4]) => {
+    const read = vi.fn<ReadFile>(async () => new NodeBlob(["x"]) as unknown as Blob);
+    await inlineSiblings(page, "~/reports/index.html", read, undefined, scope, home);
+    return read.mock.calls.map(([path]) => path).sort();
+  };
+
+  it("reads its files beside it as written when the home folder is unknown, the computer resolving ~", async () => {
+    expect(await asked(null)).toEqual(["~/reports/a.css", "~/reports/img/b.png"]);
+  });
+
+  it("reads them by their full paths when the home folder is known", async () => {
+    expect(await asked("/home/u")).toEqual(["/home/u/reports/a.css", "/home/u/reports/img/b.png"]);
+  });
+
+  it("reads nothing with a read scope and the home folder unknown", async () => {
+    expect(await asked(null, { roots: [] })).toEqual([]);
+  });
+
+  const named = async (pagePath: string, refs: string[]) => {
+    const read = vi.fn<ReadFile>(async () => new NodeBlob(["x"]) as unknown as Blob);
+    await inlineSiblings(refs.map((r) => `<img src="${r}">`).join(""), pagePath, read, undefined, undefined, null);
+    return read.mock.calls.map(([path]) => path).sort();
+  };
+
+  it("reads nothing beside a page whose path is refused for any page", async () => {
+    expect(await named("~/site/report" + ":" + "final.html", ["a.png"])).toEqual([]);
+    expect(await named("~", ["a.png"])).toEqual([]);
+    expect(await named("~/../~/index.html", ["a.png"])).toEqual([]);
+    expect(await named("~/x/../index.html", ["a.png"])).toEqual(["~/a.png"]);
+  });
+
+  it("reads a page's nested style sheets from their own folders, never out of the home folder", async () => {
+    const files: Record<string, string> = {
+      "~/reports/a.css": '@import "sub/b.css"; .x { background: url(img/c.png) }',
+      "~/reports/sub/b.css": ".y { background: url(../../up.png) } .z { background: url(../../../out.png) }",
+    };
+    const read = vi.fn<ReadFile>(async (path) => new NodeBlob([files[path] ?? "x"]) as unknown as Blob);
+    await inlineSiblings('<link rel="stylesheet" href="a.css">', "~/reports/index.html", read, undefined, undefined, null);
+    expect(read.mock.calls.map(([path]) => path).sort()).toEqual(["~/reports/a.css", "~/reports/img/c.png", "~/reports/sub/b.css", "~/up.png"]);
+  });
+
+  it("reads no reference refused for any page and none that climbs out of the home folder", async () => {
+    const refs = ["x/a.txt" + ":" + "s.png", "\\\\srv\\share\\a.png", "../../shared/a.png", "../../~/a.png", "../../~~/a.png"];
+    expect(await named("~/reports/index.html", [...refs, "../up.png", "./img/../b.png"])).toEqual(["~/reports/b.png", "~/up.png"]);
+  });
+});
