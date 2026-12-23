@@ -60,6 +60,24 @@ struct SkillPicksTests {
         #expect(quotes[0].quoteSummary == "Write notes from the commits")
     }
 
+    @Test func aMessageWithAPickedSkillIsKnown() {
+        #expect(ContextRef.carriesSkill(ContextRef.message([.skill(Self.notes)], body: "Draft them")))
+        #expect(ContextRef.carriesSkill(ContextRef.message([ContextRef(kind: "context", title: "Note", url: "", text: "Words"), .skill(Self.trip)], body: "Go")))
+        #expect(!ContextRef.carriesSkill("Draft them"))
+        // The notice names the task's chip, whose × hands the message to Persona; a long title is cut to one short line.
+        #expect(ContextRef.skillRouteNotice(task: "Fix photo sync").contains("Fix photo sync"))
+        // Chinese counts two columns a character: a long Chinese title is cut to as wide as a long English one.
+        let long = String(repeating: "照片同步重试间隔", count: 6)
+        #expect(ContextRef.noticeTitle(long) == "照片同步重试间…")
+        #expect(ContextRef.columns(ContextRef.noticeTitle(long)) <= ContextRef.noticeTitleLimit)
+        #expect(ContextRef.columns("✅") == 2 && ContextRef.columns("⚠️") == 2 && ContextRef.columns("a") == 1)
+        #expect(ContextRef.noticeTitle("修小组件横屏崩溃") == "修小组件横屏崩溃") // 16 columns: whole
+        #expect(ContextRef.noticeTitle("  短任务  ") == "短任务")
+        // A cut that ends on a space leaves none before the "…".
+        #expect(ContextRef.noticeTitle("Agent task 10: move settings sync to the new store") == "Agent task 10:…")
+        #expect(!ContextRef.carriesSkill(ContextRef.message([ContextRef(kind: "context", title: "Note", url: "", text: "Words")], body: "Go")))
+    }
+
     @Test func aForwardLeavesThePickedSkillOut() {
         #expect(ForwardMessage.body(ContextRef.message([.skill(Self.notes)], body: "Draft them")) == "Draft them")
     }
@@ -99,6 +117,17 @@ struct SkillPicksTests {
         #expect(SlashList.make(base: [], query: "", skills: skills(.failed, [])).status == SlashList.failedLine)
         // A failed read says nothing while the list has rows of its own.
         #expect(SlashList.make(base: [.clear], query: "", skills: skills(.failed, [])).status == nil)
+    }
+
+    @Test func aCatalogThatListsOnlyWhatItFoundSaysNoneWereFound() {
+        // Claude's and Antigravity's catalogs list the local skill folders only (complete false): an empty one found none.
+        let partial = SlashList.Skills(phase: .ready, matching: [], bare: true, complete: false)
+        #expect(SlashList.make(base: [], query: "", skills: partial).status == SlashList.notFoundLine)
+        #expect(SlashList.make(base: [], query: "", skills: skills(.ready, [])).status == SlashList.noneLine)
+        #expect(SlashList.make(base: [], query: "", skills: skills(.unavailable, [])).status == SlashList.noneLine)
+        // With rows of its own the list says nothing more, and a typed word that matches nothing still closes it.
+        #expect(SlashList.make(base: [.clear], query: "", skills: partial).status == nil)
+        #expect(SlashList.make(base: [], query: "xyz", skills: partial).isEmpty)
     }
 
     @Test func aWordThatMatchesNothingClosesTheListAsBefore() {
@@ -181,6 +210,21 @@ struct SkillPicksTests {
         #expect(!SkillPicks.isTransient(APIError(status: 409, message: "", fields: ["code": "skill_unavailable"])))
     }
 
+    @Test func theCatalogsCompletenessIsKeptAndCached() async {
+        let hub = FakeHub()
+        let source = SkillSource(route: .session(SessionKey(machineID: "box", sessionID: "s1")), manager: nil)
+        hub.on("GET", "/api/v1/sessions/box/s1/skills", json: #"{"catalog_version":1,"skills":[],"complete":false}"#)
+        let cache = SkillCatalogCache()
+        let picks = SkillPicks()
+        await picks.load(source, api: hub.client, cache: cache)
+        #expect(picks.phase == .ready && picks.skills.isEmpty && !picks.complete)
+        #expect(cache.complete(for: source) == false)
+        hub.on("GET", "/api/v1/sessions/box/s1/skills") { _ in throw URLError(.notConnectedToInternet) }
+        let next = SkillPicks()
+        await next.load(source, api: hub.client, cache: cache)
+        #expect(next.phase == .ready && !next.complete)
+    }
+
     @Test func aLaterOpeningListsTheLastCatalogAtOnce() async {
         let hub = FakeHub()
         let source = SkillSource(route: .session(SessionKey(machineID: "box", sessionID: "s1")), manager: nil)
@@ -202,7 +246,7 @@ struct SkillPicksTests {
         let sources = (0...SkillCatalogCache.capacity).map {
             SkillSource(route: .session(SessionKey(machineID: "box", sessionID: "s\($0)")), manager: nil)
         }
-        for source in sources { cache.put([Self.review], for: source) }
+        for source in sources { cache.put([Self.review], complete: false, for: source) }
         #expect(cache.skills(for: sources[0]) == nil)
         #expect(cache.skills(for: sources[SkillCatalogCache.capacity]) != nil)
     }

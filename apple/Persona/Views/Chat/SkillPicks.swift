@@ -54,16 +54,21 @@ nonisolated extension APIClient {
 /// the group's `HubLink`, so removing the group drops them; a few environments at most, the oldest going first.
 @MainActor
 final class SkillCatalogCache {
-    private var entries: [(source: SkillSource, skills: [CLISkill])] = []
+    private var entries: [(source: SkillSource, skills: [CLISkill], complete: Bool)] = []
     static let capacity = 6
 
     func skills(for source: SkillSource) -> [CLISkill]? {
         entries.first { $0.source == source }?.skills
     }
 
-    func put(_ skills: [CLISkill], for source: SkillSource) {
+    /// Whether the catalog read for `source` said it lists everything (`complete`); nil when none is kept.
+    func complete(for source: SkillSource) -> Bool? {
+        entries.first { $0.source == source }?.complete
+    }
+
+    func put(_ skills: [CLISkill], complete: Bool, for source: SkillSource) {
         entries.removeAll { $0.source == source }
-        entries.append((source, skills))
+        entries.append((source, skills, complete))
         if entries.count > Self.capacity { entries.removeFirst(entries.count - Self.capacity) }
     }
 
@@ -91,6 +96,9 @@ final class SkillPicks {
 
     private(set) var phase: Phase = .idle
     private(set) var skills: [CLISkill] = []
+    /// The read said it lists every skill there is (`catalog.complete`). Claude's and Antigravity's catalogs list only
+    /// the local skill folders and say false: an empty one then means none were found, not that there are none.
+    private(set) var complete = true
     /// Bumped whenever `skills` changes, for lists that rank them again.
     private(set) var revision = 0
     @ObservationIgnored private var source: SkillSource?
@@ -103,7 +111,7 @@ final class SkillPicks {
         if self.source != source {
             self.source = source
             if let cached = cache?.skills(for: source) {
-                set(cached, phase: .ready)
+                set(cached, phase: .ready, complete: cache?.complete(for: source) ?? true)
             } else {
                 set([], phase: .loading)
             }
@@ -122,8 +130,8 @@ final class SkillPicks {
                 set([], phase: .unavailable)
                 return
             }
-            cache?.put(catalog.skills, for: source)
-            set(catalog.skills, phase: .ready)
+            cache?.put(catalog.skills, complete: catalog.complete, for: source)
+            set(catalog.skills, phase: .ready, complete: catalog.complete)
         } catch {
             guard !Task.isCancelled, self.source == source, !error.isCancellation else { return }
             if Self.isTransient(error) {
@@ -144,12 +152,13 @@ final class SkillPicks {
         return ranked
     }
 
-    private func set(_ skills: [CLISkill], phase: Phase) {
+    private func set(_ skills: [CLISkill], phase: Phase, complete: Bool = true) {
         if self.skills != skills {
             self.skills = skills
             revision += 1
         }
         if self.phase != phase { self.phase = phase }
+        if self.complete != complete { self.complete = complete }
     }
 
     /// A failure that says nothing about the chat's skills: no answer from the hub, or the hub could not reach the
@@ -199,5 +208,50 @@ nonisolated extension ContextRef {
     var skillRef: String? {
         guard kind == Self.skillKind, let ref = extra?["ref"], !ref.isEmpty else { return nil }
         return ref
+    }
+
+    /// A message as it goes carries a picked skill: it must reach Persona, which resolves it, never a task's Agent
+    /// straight (the web's `skills_route`).
+    static func carriesSkill(_ message: String) -> Bool {
+        parse(message).refs.contains { $0.kind == skillKind }
+    }
+
+    /// What Send says when a picked skill would go straight to `task`; the words, the skill and the route stay. It names
+    /// the task's chip, whose × hands the message to Persona, apart from the picked skill's own ×; a long title is cut
+    /// (`noticeTitle`) so a long title adds no lines (the notice is three lines on a 390-point-wide phone).
+    static func skillRouteNotice(task: String) -> String {
+        let title = noticeTitle(task)
+        return String(localized: "Skills only work with Persona. Tap × next to “\(title)” to send this to Persona, or remove the skills.",
+                      comment: "Persona conversation: Send refused because a picked skill would go straight to a task; the argument is the task's title as its chip over the box shows it")
+    }
+
+    /// A task's title as the notice names it: at most `noticeTitleLimit` columns wide (a Chinese or Japanese character
+    /// counts two), a longer one cut with "…" (no space left before it). The chip itself cuts by its width; this keeps
+    /// the notice short whatever the screen and the language.
+    static func noticeTitle(_ title: String) -> String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard columns(trimmed) > noticeTitleLimit else { return trimmed }
+        var kept = "", width = 0
+        for ch in trimmed {
+            let w = columns(String(ch))
+            if width + w > noticeTitleLimit - 1 { break }
+            kept.append(ch)
+            width += w
+        }
+        return kept.trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    static let noticeTitleLimit = 16
+
+    /// How many columns `text` takes: two for a wide character (CJK, kana, Hangul, full-width forms, emoji, including
+    /// the older ones such as ✅ and ⭐ and a symbol drawn as an emoji, `U+FE0F`), one else.
+    static func columns(_ text: String) -> Int {
+        text.reduce(0) { sum, ch in
+            let scalars = ch.unicodeScalars
+            let first = scalars.first
+            let wide = (first?.value ?? 0) >= 0x2E80 || first?.properties.isEmojiPresentation == true
+                || scalars.contains("\u{FE0F}")
+            return sum + (wide ? 2 : 1)
+        }
     }
 }
