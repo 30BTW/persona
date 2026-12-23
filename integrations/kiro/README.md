@@ -54,7 +54,9 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
   A different policy on an idle conversation rewrites the file, stops the worker and
   loads the session in a new one (history stays); while a turn runs it is refused with `busy`; `""` deletes the
   file and moves the conversation back to the default agent (Kiro would otherwise fall back to its built-in
-  default). Any failure answers `assistant_supervision_runtime` without sending the
+  default). A session whose saved agent (`session_state.agent_name` in Kiro's session file) is a
+  `persona-sup-` agent that no longer exists, after an interrupted clear, the expiry sweep or a manual delete, is
+  moved back the same way on its next load. Any failure answers `assistant_supervision_runtime` without sending the
   message. The policy is never put into a message or into `~/.persona/assistant`. Kiro has no session close, so
   policy agents no live conversation uses are removed after 7 days without use (checked at start and hourly).
   Verified with `kiro-cli` 3.14.0: a 48 KB policy applies in full and is still followed after `/compact`.

@@ -10,7 +10,7 @@ import { assistantMcpServers, hasCommandField, isAssistantCwd, isMemoryWrite, is
 import { effortsFor, listModels, listNativeSessions } from './catalog.js'
 import { identities, nativeID, personaID, stateHome } from './identity.js'
 import { addItem, applyUpdate, creditNotice, flush, insertCreditNotices, isUserText, reconcileReplay, restoreFailures, toolInput, toolName, transcript } from './items.js'
-import { failClosed, policyAgentCurrent, policyAgentExists, policyDigest, readDefaultAgent, removePolicyAgent, sweepPolicyAgents, touchPolicyAgent, writePolicyAgent } from './policy.js'
+import { failClosed, POLICY_AGENT_PREFIX, policyAgentCurrent, policyAgentExists, policyDigest, readDefaultAgent, removePolicyAgent, sweepPolicyAgents, touchPolicyAgent, writePolicyAgent } from './policy.js'
 import { usageReport } from './usage.js'
 
 const RUNTIME = 'kiro'
@@ -221,6 +221,24 @@ export function createKiroRuntime({
     const turns = await turnCredits(raw)
     if (!turns) return undefined
     return turns.reduce((sum, credit) => sum + (credit ?? 0), 0)
+  }
+
+  // The agent Kiro saved for a session (`session_state.agent_name`, kiro-cli 3.14.0). Kiro keeps it when
+  // it loads a session whose saved agent is gone and runs it on kiro_default instead. undefined when the
+  // file cannot be read, '' when it names none.
+  async function savedAgentName(raw) {
+    let text
+    try {
+      text = await readFile(join(nativeSessionsDir, raw + '.json'), 'utf8')
+    } catch {
+      return undefined
+    }
+    try {
+      const name = JSON.parse(text)?.session_state?.agent_name
+      return typeof name === 'string' ? name : ''
+    } catch {
+      return undefined
+    }
   }
 
   // Kiro saves the last turn's context usage in the session file; old sessions may have none.
@@ -522,6 +540,14 @@ export function createKiroRuntime({
       .map((mode) => mode?.id).filter((id) => typeof id === 'string'))
     let target = acp.agent
     if (!target) {
+      // A session saved on a policy agent that no longer exists (a clear interrupted before set_mode,
+      // the expiry sweep, a rollback) is loaded by Kiro on kiro_default. Its saved agent name still
+      // says so, which makes it a clear to finish whatever the companion remembers.
+      if (!s.policyCleared) {
+        const saved = await savedAgentName(s.raw)
+        if (saved === undefined) log(`Kiro could not read the saved agent of session ${s.raw}`)
+        else if (saved.startsWith(POLICY_AGENT_PREFIX) && saved !== current) s.policyCleared = true
+      }
       if (!s.policyCleared) return
       // Without the user's default agent the session would stay on Kiro's built-in one and lose its
       // tool restrictions, so an unreadable default fails the load (and the prompt) closed.
