@@ -251,4 +251,81 @@ func TestFollowUpStartFailurePreservesPriorCompletedRound(t *testing.T) {
 			t.Fatalf("closed task view = %+v, want done/completed", v)
 		}
 	})
+
+	t.Run("preset_superseded_cleared_for_prior_round_but_kept_for_initial_failure", func(t *testing.T) {
+		followUp := Facts{
+			ID: "todo_preset_prior", Title: "Review #39513", Origin: "owner",
+			CreatedAt: round1At.Add(-10 * time.Minute), UpdatedAt: retryFailedAt,
+			DoneAt: &retryFailedAt, StartError: "readonly_unsupported",
+			Agents: []Agent{priorAgent}, Sessions: []proto.Session{finishedSession},
+			Supervision: &Supervision{Supervisor: "owner", State: "working", UpdatedAt: round1At},
+			Superseded:  true, SupersededBy: "todo_sibling", SupersededByTitle: "Review #39513",
+			Canonical: canonicalStartFailed,
+		}
+		initial := Facts{
+			ID: "todo_preset_initial", Title: "Unrelated initial fail", Origin: "owner",
+			CreatedAt: retryFailedAt.Add(-time.Minute), UpdatedAt: retryFailedAt,
+			DoneAt: &retryFailedAt, StartError: "readonly_unsupported",
+			Superseded: true, SupersededBy: "todo_cover", SupersededByTitle: "Cover",
+			Canonical: canonicalStartFailed,
+		}
+		views := Views([]Facts{followUp, initial}, now)
+		if views[0].Phase != assistantwire.TodoPhaseReady || views[0].Reason != assistantwire.TodoReasonFinishedUnseen {
+			t.Fatalf("prior-round follow-up failure kept preset Superseded: %+v", views[0])
+		}
+		if views[1].Phase != assistantwire.TodoPhaseDone {
+			t.Fatalf("initial failed start lost preset Superseded: %+v", views[1])
+		}
+	})
+
+	t.Run("legacy_open_follow_up_failure_does_not_supersede_plan_sibling", func(t *testing.T) {
+		followUp := Facts{
+			ID: "todo_followup_plan", Title: "Review backend change", PlanID: "plan_shared",
+			CreatedAt: round1At, UpdatedAt: retryFailedAt, DoneAt: &retryFailedAt, StartError: "readonly_unsupported",
+			Agents: []Agent{priorAgent}, Sessions: []proto.Session{finishedSession},
+		}
+		unrelatedInitial := Facts{
+			ID: "todo_initial_other", Title: "Update documentation index", PlanID: "plan_shared",
+			CreatedAt: round1At, UpdatedAt: retryFailedAt, DoneAt: &retryFailedAt, StartError: "launcher_missing",
+		}
+		if sup := SupersededAt([]Facts{followUp, unrelatedInitial}, now); sup[unrelatedInitial.ID] || sup[followUp.ID] {
+			t.Fatalf("legacy open follow-up failure falsely superseded plan sibling: %+v", sup)
+		}
+	})
+
+	t.Run("superseded_targets_with_sessions_honors_live_session_start_failure", func(t *testing.T) {
+		initialLinked := Facts{
+			ID: "todo_initial_live_fail", Title: "Audit issue #39513", Origin: "owner",
+			CreatedAt: retryFailedAt.Add(-time.Minute), UpdatedAt: retryFailedAt,
+			DoneAt: &retryFailedAt, StartError: "readonly_unsupported",
+			Agents: []Agent{{MachineID: "box", SessionID: "s_failed"}},
+		}
+		followUp := Facts{
+			ID: "todo_prior_live_ok", Title: "Audit issue #39513", Origin: "owner",
+			CreatedAt: round1At, UpdatedAt: retryFailedAt,
+			DoneAt: &retryFailedAt, StartError: "readonly_unsupported",
+			Agents: []Agent{priorAgent},
+		}
+		cover := Facts{
+			ID: "todo_active_cover", Title: "Audit issue #39513", Origin: "owner",
+			CreatedAt: now.Add(-time.Minute), UpdatedAt: now,
+		}
+		lookup := func(machine, sid string) (proto.Session, bool) {
+			switch {
+			case machine == "box" && sid == "s_failed":
+				return proto.Session{SessionID: sid, StartError: "readonly_unsupported"}, true
+			case machine == "box" && sid == "worker-r1":
+				return proto.Session{SessionID: sid, State: proto.StateUnread, Status: proto.StatusIdle, UpdatedAt: round1At}, true
+			default:
+				return proto.Session{}, false
+			}
+		}
+		targets := SupersededTargetsWithSessionsAt([]Facts{initialLinked, followUp, cover}, now, lookup)
+		if target, ok := targets[initialLinked.ID]; !ok || target[0] != cover.ID {
+			t.Fatalf("initial failed start with live session start_error was not superseded: %+v", targets)
+		}
+		if _, ok := targets[followUp.ID]; ok {
+			t.Fatalf("prior-round follow-up failure was falsely superseded: %+v", targets)
+		}
+	})
 }

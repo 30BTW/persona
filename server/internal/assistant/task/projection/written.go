@@ -20,7 +20,7 @@ func Written(manager assistantwire.TaskManagerID, facts *todoview.Facts, cancell
 		Notes:         notes,
 		CreatedAt:     utcTime(facts.CreatedAt),
 		UpdatedAt:     utcTime(facts.UpdatedAt),
-		DoneAt:        utcPtr(facts.DoneAt),
+		DoneAt:        utcPtr(doneAtOf(facts, writtenPhase(facts, cancelled))),
 		ReopenedAt:    utcPtr(facts.ReopenedAt),
 		SeenAt:        utcPtr(facts.SeenAt),
 		CancelledAt:   utcPtr(cancelledAtValue(facts.CancelledAt, facts.DoneAt, cancelled)),
@@ -31,4 +31,15 @@ func Written(manager assistantwire.TaskManagerID, facts *todoview.Facts, cancell
 		StateRevision: facts.StateRevision,
 		ExternalRun:   ExternalRun(facts.ExternalRun),
 	}
+}
+
+func writtenPhase(facts *todoview.Facts, cancelled bool) assistantwire.CoreTaskPhase {
+	if cancelled || facts.CancelledAt != nil || facts.Canonical != nil && facts.Canonical.Lifecycle == "cancelled" {
+		return assistantwire.CoreTaskPhaseCancelled
+	}
+	if facts.DoneAt != nil && facts.StartError == "" ||
+		facts.Canonical != nil && (facts.Canonical.Lifecycle == "closed" || facts.Canonical.Lifecycle == "delivered") {
+		return assistantwire.CoreTaskPhaseDone
+	}
+	return assistantwire.CoreTaskPhaseIdle
 }

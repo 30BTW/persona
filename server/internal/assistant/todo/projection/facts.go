@@ -361,6 +361,11 @@ func relateAt(list []Facts, now time.Time) []Facts {
 	routeLinkedInteractions(out) // Route before copying steps into their parents.
 	superseded := SupersededTargetsAt(list, now)
 	applySuperseded := func(f *Facts) {
+		if f.HasPriorAgentRound() {
+			f.Superseded = false
+			f.SupersededBy, f.SupersededByTitle = "", ""
+			return
+		}
 		if target, ok := superseded[f.ID]; ok {
 			f.Superseded = true
 			if f.SupersededBy == "" {
@@ -482,6 +487,34 @@ func isFailedStart(f Facts) bool {
 	return f.StartError != ""
 }
 
+// MapAgents maps a caller's agent slice onto projection.Agent values while preserving nil vs non-nil slices.
+func MapAgents[T any](items []T, fn func(T) Agent) []Agent {
+	if items == nil {
+		return nil
+	}
+	out := make([]Agent, len(items))
+	for i, item := range items {
+		out[i] = fn(item)
+	}
+	return out
+}
+
+// WithSessions populates Sessions from look for linked non-dismissed agents and returns f.
+func (f *Facts) WithSessions(includeReleased bool, look func(machine, session string) (proto.Session, bool)) *Facts {
+	if look != nil {
+		for _, a := range f.Agents {
+			if a.DismissedAt != nil || a.ReleasedAt != nil && !includeReleased {
+				continue
+			}
+			if c, ok := look(a.MachineID, a.SessionID); ok {
+				c.MachineID = a.MachineID
+				f.Sessions = append(f.Sessions, c)
+			}
+		}
+	}
+	return f
+}
+
 func isFinishedReplacement(f Facts) bool {
 	if cancelledFacts(f) || isFailedStart(f) {
 		return false
@@ -489,7 +522,7 @@ func isFinishedReplacement(f Facts) bool {
 	if f.Canonical != nil {
 		return f.Canonical.Lifecycle == "closed" || f.Canonical.Lifecycle == "delivered"
 	}
-	return f.DoneAt != nil
+	return f.DoneAt != nil && f.StartError == ""
 }
 
 func isSomedayFacts(f Facts, now time.Time) bool {
@@ -506,7 +539,7 @@ func isOpenReplacement(f Facts, now time.Time) bool {
 	if f.Canonical != nil {
 		return f.Canonical.Lifecycle == "open"
 	}
-	return f.DoneAt == nil
+	return f.DoneAt == nil || f.StartError != ""
 }
 
 func betterSuperseding(a, b Facts) bool {
@@ -543,6 +576,26 @@ func SupersededAt(list []Facts, now time.Time) map[string]bool {
 //  2. a closed, non-cancelled, non-failed-start to-do matches on RelatedKeys (including plan_id) in the closed side.
 func SupersededTargets(list []Facts) map[string][2]string {
 	return SupersededTargetsAt(list, time.Time{})
+}
+
+// SupersededWithSessionsAt attaches sessions from the first non-nil lookup before evaluating SupersededAt.
+func SupersededWithSessionsAt(list []Facts, now time.Time, look ...func(machine, session string) (proto.Session, bool)) map[string]bool {
+	targets := SupersededTargetsWithSessionsAt(list, now, look...)
+	out := make(map[string]bool, len(targets))
+	for id := range targets {
+		out[id] = true
+	}
+	return out
+}
+
+// SupersededTargetsWithSessionsAt attaches sessions from the first non-nil lookup before evaluating SupersededTargetsAt.
+func SupersededTargetsWithSessionsAt(list []Facts, now time.Time, look ...func(machine, session string) (proto.Session, bool)) map[string][2]string {
+	if len(look) > 0 && look[0] != nil {
+		for i := range list {
+			list[i].WithSessions(true, look[0])
+		}
+	}
+	return SupersededTargetsAt(list, now)
 }
 
 // SupersededTargetsAt is SupersededTargets evaluated at now for legacy someday_until expiry.
@@ -592,7 +645,7 @@ func SupersededTargetsAt(list []Facts, now time.Time) map[string][2]string {
 
 	// Pass 1: work-identity keys across open and finished replacements (omits plan_id and non-failed someday rows).
 	findWork := union(WorkIdentityKeys, func(f Facts) bool {
-		return !cancelledFacts(f) && !(f.DoneAt == nil && f.Kind == kindConcern) &&
+		return !cancelledFacts(f) && !(!isFinishedReplacement(f) && f.Kind == kindConcern) &&
 			(isFailedStart(f) || !isSomedayFacts(f, now))
 	})
 	workCover := bestByRoot(findWork, func(f Facts) bool {
@@ -601,7 +654,7 @@ func SupersededTargetsAt(list []Facts, now time.Time) map[string][2]string {
 
 	// Pass 2: closed-side RelatedKeys (including plan_id) against finished replacements.
 	findClosed := union(RelatedKeys, func(f Facts) bool {
-		return !cancelledFacts(f) && (f.DoneAt != nil || isFinishedReplacement(f))
+		return !cancelledFacts(f) && (isFailedStart(f) && f.DoneAt != nil || isFinishedReplacement(f))
 	})
 	closedCover := bestByRoot(findClosed, isFinishedReplacement)
 

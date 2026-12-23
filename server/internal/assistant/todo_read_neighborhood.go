@@ -71,14 +71,20 @@ func todoRelatedKeys(t *Todo) []string {
 
 // todoSupersededFor maps each superseded failed start in rows to its covering to-do's [id, title].
 func (s *Service) todoSupersededFor(rows []listedTodo, now time.Time) map[string][2]string {
+	var groups [][]projection.Facts
 	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	out := make(map[string][2]string)
 	for i := range rows {
 		if row := &rows[i]; row.StartError != "" && !row.Cancelled() {
-			if target, ok := s.todos.supersededTargetLocked(&row.Todo, now); ok {
-				out[row.ID] = target
-			}
+			facts := []projection.Facts{supersededFacts(row.Todo)}
+			s.todos.collectRelatedLocked(&row.Todo, func(rel *Todo) { facts = append(facts, supersededFacts(*rel)) })
+			groups = append(groups, facts)
+		}
+	}
+	s.todos.mu.RUnlock()
+	out := make(map[string][2]string)
+	for _, facts := range groups {
+		if target, ok := projection.SupersededTargetsWithSessionsAt(facts, now, s.nodeSession)[facts[0].ID]; ok {
+			out[facts[0].ID] = target
 		}
 	}
 	return out
@@ -114,11 +120,4 @@ func (b *todoBook) collectRelatedLocked(t *Todo, visit func(*Todo)) {
 	if t.DoneAt != nil {
 		collect(b.closedByRelation, todoRelatedKeys)
 	}
-}
-
-func (b *todoBook) supersededTargetLocked(t *Todo, now time.Time) ([2]string, bool) {
-	facts := []projection.Facts{supersededFacts(*t)}
-	b.collectRelatedLocked(t, func(rel *Todo) { facts = append(facts, supersededFacts(*rel)) })
-	target, ok := projection.SupersededTargetsAt(facts, now)[t.ID]
-	return target, ok
 }

@@ -8,6 +8,7 @@ import (
 
 	todoview "github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestWrittenMapsTheV2Scalars(t *testing.T) {
@@ -106,4 +107,89 @@ func TestWrittenJSONOmitsEmptyV2ScalarsAndUsesKeys(t *testing.T) {
 			t.Fatalf("receipt JSON %s missing %s", text, want)
 		}
 	}
+}
+
+func TestWrittenNormalizesDoneAtForFollowUpStartFailure(t *testing.T) {
+	round1At := time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC)
+	failedAt := round1At.Add(30 * time.Minute)
+	closedAt := failedAt.Add(10 * time.Minute)
+	priorAgent := todoview.Agent{MachineID: "box", SessionID: "worker-r1", LinkedAt: &round1At}
+	finishedSession := proto.Session{
+		MachineID: "box", SessionID: "worker-r1", State: proto.StateUnread, Status: proto.StatusIdle, UpdatedAt: round1At,
+	}
+
+	t.Run("open_follow_up_start_failure_omits_done_at", func(t *testing.T) {
+		for _, mode := range []struct {
+			name      string
+			canonical *assistantwire.TodoDisplayState
+		}{
+			{name: "legacy", canonical: nil},
+			{name: "canonical", canonical: &assistantwire.TodoDisplayState{Lifecycle: "open", ExecutionState: "start_failed", Section: "needs_you"}},
+		} {
+			t.Run(mode.name, func(t *testing.T) {
+				got := Written("mgr", &todoview.Facts{
+					ID: "t_followup", Title: "Retry review", CreatedAt: round1At, UpdatedAt: failedAt,
+					DoneAt: &failedAt, StartError: "readonly_unsupported",
+					Agents: []todoview.Agent{priorAgent}, Sessions: []proto.Session{finishedSession},
+					Canonical: mode.canonical,
+				}, false, "notes")
+				if !got.DoneAt.IsZero() {
+					t.Fatalf("Written.DoneAt = %v, want zero for open follow-up start failure", got.DoneAt)
+				}
+				raw, err := json.Marshal(got)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(raw), `"done_at"`) {
+					t.Fatalf("open follow-up start failure receipt leaked done_at: %s", raw)
+				}
+			})
+		}
+	})
+
+	t.Run("initial_failed_start_preserves_done_at", func(t *testing.T) {
+		dismissedAt := round1At
+		cases := []struct {
+			name     string
+			agents   []todoview.Agent
+			sessions []proto.Session
+		}{
+			{name: "no_agents"},
+			{name: "agent_start_error", agents: []todoview.Agent{{MachineID: "box", SessionID: "s1", StartError: "boom"}}},
+			{name: "dismissed_agent", agents: []todoview.Agent{{MachineID: "box", SessionID: "s1", DismissedAt: &dismissedAt}}},
+			{name: "session_start_error", agents: []todoview.Agent{{MachineID: "box", SessionID: "s1"}}, sessions: []proto.Session{{MachineID: "box", SessionID: "s1", StartError: "boom"}}},
+			{name: "session_starting", agents: []todoview.Agent{{MachineID: "box", SessionID: "s1"}}, sessions: []proto.Session{{MachineID: "box", SessionID: "s1", Starting: true}}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := Written("mgr", &todoview.Facts{
+					ID: "t_initial", Title: "Never started", CreatedAt: round1At, UpdatedAt: failedAt,
+					DoneAt: &failedAt, StartError: "readonly_unsupported",
+					Agents: tc.agents, Sessions: tc.sessions,
+				}, false, "")
+				if !got.DoneAt.Equal(failedAt) {
+					t.Fatalf("Written.DoneAt = %v, want %v", got.DoneAt, failedAt)
+				}
+			})
+		}
+	})
+
+	t.Run("closed_and_cancelled_preserve_done_at", func(t *testing.T) {
+		completed := Written("mgr", &todoview.Facts{
+			ID: "t_done", Title: "Completed", CreatedAt: round1At, UpdatedAt: closedAt,
+			DoneAt: &closedAt, Agents: []todoview.Agent{priorAgent}, Sessions: []proto.Session{finishedSession},
+		}, false, "")
+		if !completed.DoneAt.Equal(closedAt) || !completed.CancelledAt.IsZero() {
+			t.Fatalf("completed receipt = %+v, want done_at=%v and zero cancelled_at", completed, closedAt)
+		}
+
+		cancelledAfterFollowUp := Written("mgr", &todoview.Facts{
+			ID: "t_cancel", Title: "Cancelled after retry failure", CreatedAt: round1At, UpdatedAt: failedAt,
+			DoneAt: &failedAt, StartError: "readonly_unsupported",
+			Agents: []todoview.Agent{priorAgent}, Sessions: []proto.Session{finishedSession},
+		}, true, "")
+		if !cancelledAfterFollowUp.DoneAt.Equal(failedAt) || !cancelledAfterFollowUp.CancelledAt.Equal(failedAt) {
+			t.Fatalf("cancelled receipt = %+v, want done_at and cancelled_at = %v", cancelledAfterFollowUp, failedAt)
+		}
+	})
 }

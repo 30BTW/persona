@@ -599,27 +599,33 @@ func triageRelatedRoots(list []listedTodo) func(string) string {
 	return find
 }
 
+func projectionAgents(agents []TodoAgent) []projection.Agent {
+	return projection.MapAgents(agents, func(a TodoAgent) projection.Agent {
+		return projection.Agent{MachineID: a.MachineID, SessionID: a.SessionID, LinkedAt: &a.LinkedAt, ReleasedAt: a.ReleasedAt, Title: a.Title, StartError: a.StartError, DismissedAt: a.DismissedAt}
+	})
+}
+
 func supersededFacts(t Todo) projection.Facts {
 	return projection.Facts{
 		ID: t.ID, Title: t.Title, PRURL: t.PRURL, PlanID: t.PlanID, Kind: t.Kind,
 		DoneAt: t.DoneAt, UpdatedAt: t.UpdatedAt, StartError: t.StartError, SomedayUntil: t.SomedayUntil,
-		CancelledAt: t.CancelledAt, DoneBy: cond(t.Cancelled(), db.DoneByCancelled, t.DoneBy),
+		CancelledAt: t.CancelledAt, DoneBy: cond(t.Cancelled(), db.DoneByCancelled, t.DoneBy), Agents: projectionAgents(t.Agents),
 	}
 }
 
 // triageSupersededFailedStarts delegates to projection.SupersededAt (#3713, #21809).
-func triageSupersededFailedStarts(list []listedTodo, now time.Time) map[string]bool {
+func triageSupersededFailedStarts(list []listedTodo, now time.Time, look ...func(string, string) (proto.Session, bool)) map[string]bool {
 	facts := make([]projection.Facts, len(list))
 	for i, t := range list {
 		facts[i] = supersededFacts(t.Todo)
 	}
-	return projection.SupersededAt(facts, now)
+	return projection.SupersededWithSessionsAt(facts, now, look...)
 }
 
 // triagePlace places each to-do of list by id, as triageTodos does (a failed start superseded by its row's finished
 // work included); the direction tree reads the same places (direction_tree.go).
 func triagePlace(list []listedTodo, look triageLookup, now time.Time, loc *time.Location) map[string]todoTriage {
-	superseded := triageSupersededFailedStarts(list, now)
+	superseded := triageSupersededFailedStarts(list, now, look)
 	placed := make(map[string]todoTriage, len(list))
 	for _, t := range list {
 		placed[t.ID] = triageTodo(t, look, now, time.Time{}, loc, superseded[t.ID])
