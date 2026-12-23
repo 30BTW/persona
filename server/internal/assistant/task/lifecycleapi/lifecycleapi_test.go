@@ -1,0 +1,195 @@
+package lifecycleapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
+)
+
+type stubCancelHost struct {
+	readable bool
+	called   bool
+	gotID    string
+	gotWhy   string
+	gotVer   *int64
+	err      error
+}
+
+func (h *stubCancelHost) TodosReadable(_ context.Context, w http.ResponseWriter) bool {
+	if !h.readable {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	return h.readable
+}
+
+func (h *stubCancelHost) CancelAndReply(_ context.Context, w http.ResponseWriter, _ *http.Request, id, reason string, expectedVersion *int64) error {
+	h.called, h.gotID, h.gotWhy, h.gotVer = true, id, reason, expectedVersion
+	if h.err != nil {
+		return h.err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	return json.NewEncoder(w).Encode(map[string]any{"ok": true})
+}
+
+func TestServeCancelRoleAndValidation(t *testing.T) {
+	t.Run("non-full role forbidden", func(t *testing.T) {
+		h := &stubCancelHost{readable: true}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/cancel", strings.NewReader(`{"reason":"dup"}`))
+		req.Header.Set(assistantwire.RoleHeader, "readonly")
+		req.SetPathValue("id", "t1")
+		rec := httptest.NewRecorder()
+		lifecycleapi.ServeCancel(h)(rec, req)
+		if rec.Code != http.StatusForbidden || h.called {
+			t.Fatalf("got status=%d called=%v, want 403/false", rec.Code, h.called)
+		}
+	})
+
+	t.Run("negative expected_version rejected", func(t *testing.T) {
+		h := &stubCancelHost{readable: true}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/cancel", strings.NewReader(`{"expected_version":-1}`))
+		req.SetPathValue("id", "t1")
+		rec := httptest.NewRecorder()
+		lifecycleapi.ServeCancel(h)(rec, req)
+		if rec.Code != http.StatusBadRequest || h.called {
+			t.Fatalf("got status=%d called=%v, want 400/false", rec.Code, h.called)
+		}
+	})
+
+	t.Run("overlong reason rejected", func(t *testing.T) {
+		h := &stubCancelHost{readable: true}
+		body := `{"reason":"` + strings.Repeat("a", 501) + `"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/cancel", strings.NewReader(body))
+		req.SetPathValue("id", "t1")
+		rec := httptest.NewRecorder()
+		lifecycleapi.ServeCancel(h)(rec, req)
+		if rec.Code != http.StatusBadRequest || h.called {
+			t.Fatalf("got status=%d called=%v, want 400/false", rec.Code, h.called)
+		}
+	})
+
+	t.Run("version conflict returns 409 with current_version", func(t *testing.T) {
+		h := &stubCancelHost{readable: true, err: db.NewTodoVersionConflict(2, 5)}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/cancel", strings.NewReader(`{"reason":"obsolete","expected_version":2}`))
+		req.SetPathValue("id", "t1")
+		rec := httptest.NewRecorder()
+		lifecycleapi.ServeCancel(h)(rec, req)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("got status %d, want 409", rec.Code)
+		}
+		var reply assistantwire.TodoVersionConflictReply
+		if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+			t.Fatal(err)
+		}
+		if reply.Code != "version_conflict" || reply.CurrentVersion != 5 {
+			t.Fatalf("unexpected conflict reply: %+v", reply)
+		}
+	})
+}
+
+func TestCollectCommitmentBlockersAndAutoClose(t *testing.T) {
+	run := &assistantwire.TodoExternalRun{
+		Source:    "ci.example",
+		RunID:     "run-42",
+		Status:    assistantwire.TodoExternalRunStatusRunning,
+		URL:       "https://ci.example/runs/42",
+		UpdatedAt: time.Now().UTC(),
+	}
+	blockers := lifecycleapi.CollectCommitmentBlockers(
+		"running turn", "mac/s1",
+		"waiting for review", "https://github.com/example/repo/pull/7",
+		"", "",
+		"", "", "",
+		[]string{"https://github.com/example/repo/pull/7"},
+		run,
+		"gh pr checks 7",
+	)
+	if len(blockers) != 5 {
+		t.Fatalf("expected 5 blockers (agent, wait, pr, run, watch), got %d: %+v", len(blockers), blockers)
+	}
+	blocked, summary := lifecycleapi.EvaluateAutoClose(blockers)
+	if !blocked || !strings.Contains(summary, "Open pull request") || !strings.Contains(summary, "Active watch") {
+		t.Fatalf("expected auto close blocked with rich summary, got blocked=%v summary=%q", blocked, summary)
+	}
+
+	terminalRun := &assistantwire.TodoExternalRun{
+		Source: "ci.example",
+		RunID:  "run-42",
+		Status: assistantwire.TodoExternalRunStatusDone,
+	}
+	empty := lifecycleapi.CollectCommitmentBlockers("", "", "", "", "", "", "", "", "", nil, terminalRun, "")
+	if len(empty) != 0 {
+		t.Fatalf("expected 0 blockers for settled todo, got %+v", empty)
+	}
+	if blocked, _ := lifecycleapi.EvaluateAutoClose(empty); blocked {
+		t.Fatal("expected auto close allowed with no blockers")
+	}
+}
+
+func TestEvaluateManualCloseModes(t *testing.T) {
+	blockers := []assistantwire.TodoCloseBlocker{
+		{Kind: assistantwire.TodoCloseBlockerOpenPR, Summary: "Open pull request waiting to merge", Ref: "https://github.com/example/repo/pull/10"},
+	}
+
+	t.Run("strict blocks without force", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		_, _, _, handled := lifecycleapi.EvaluateManualClose(rec, "t1", true, true, blockers, false, "")
+		if !handled || rec.Code != http.StatusConflict {
+			t.Fatalf("got handled=%v status=%d, want true/409", handled, rec.Code)
+		}
+		var reply assistantwire.TodoCloseBlockedReply
+		if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+			t.Fatal(err)
+		}
+		if reply.Code != "todo_close_blocked" || len(reply.Blockers) != 1 {
+			t.Fatalf("unexpected blocked reply: %+v", reply)
+		}
+	})
+
+	t.Run("strict allows with force and reason", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		forced, reason, warnings, handled := lifecycleapi.EvaluateManualClose(rec, "t1", true, true, blockers, true, "  merged manually  ")
+		if handled || !forced || reason != "merged manually" || len(warnings) != 1 {
+			t.Fatalf("got handled=%v forced=%v reason=%q warnings=%d", handled, forced, reason, len(warnings))
+		}
+	})
+
+	t.Run("force without reason returns 400", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		_, _, _, handled := lifecycleapi.EvaluateManualClose(rec, "t1", true, true, blockers, true, "   ")
+		if !handled || rec.Code != http.StatusBadRequest {
+			t.Fatalf("got handled=%v status=%d, want true/400", handled, rec.Code)
+		}
+	})
+
+	t.Run("owner non-strict warns without blocking", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		forced, _, warnings, handled := lifecycleapi.EvaluateManualClose(rec, "t1", true, false, blockers, false, "")
+		if handled || forced || len(warnings) != 1 {
+			t.Fatalf("got handled=%v forced=%v warnings=%d", handled, forced, len(warnings))
+		}
+	})
+
+	t.Run("non-owner active-agent-only preserves legacy todo_close_active code", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		agentOnly := []assistantwire.TodoCloseBlocker{{Kind: assistantwire.TodoCloseBlockerActiveAgent, Summary: "running turn", Ref: "m1/s1"}}
+		_, _, _, handled := lifecycleapi.EvaluateManualClose(rec, "t1", false, false, agentOnly, false, "")
+		if !handled || rec.Code != http.StatusConflict {
+			t.Fatalf("got handled=%v status=%d, want true/409", handled, rec.Code)
+		}
+		var reply assistantwire.TodoCloseBlockedReply
+		if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+			t.Fatal(err)
+		}
+		if reply.Code != "todo_close_active" {
+			t.Fatalf("got code %q, want todo_close_active", reply.Code)
+		}
+	})
+}

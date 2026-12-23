@@ -1,0 +1,119 @@
+package db
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestTodoEditExpectedVersionAndStateRevision(t *testing.T) {
+	d := open(t)
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	if err := d.CreateTodo(t.Context(), TodoRow{
+		ID: "cas-1", Title: "Initial", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := d.GetTodo(t.Context(), "cas-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.StateRevision != 0 {
+		t.Fatalf("initial StateRevision = %d, want 0", got.StateRevision)
+	}
+
+	// Non-done edit with matching expected_version=0 advances state_revision to 1.
+	v0 := int64(0)
+	title1 := "Updated once"
+	row, err := d.EditTodo(t.Context(), "cas-1", TodoEdit{Title: &title1, ExpectedVersion: &v0}, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("EditTodo v0->v1: %v", err)
+	}
+	if row.StateRevision != 1 {
+		t.Fatalf("after first edit StateRevision = %d, want 1", row.StateRevision)
+	}
+
+	// Stale expected_version=0 fails with TodoVersionConflictError carrying current=1.
+	titleStale := "Stale overwrite"
+	_, err = d.EditTodo(t.Context(), "cas-1", TodoEdit{Title: &titleStale, ExpectedVersion: &v0}, now.Add(2*time.Minute))
+	var vc *TodoVersionConflictError
+	if !errors.As(err, &vc) || !errors.Is(err, ErrTodoVersionConflict) || !errors.Is(err, ErrTodoStateConflict) {
+		t.Fatalf("expected TodoVersionConflictError, got %v", err)
+	}
+	if vc.ExpectedVersion() != 0 || vc.CurrentVersion() != 1 {
+		t.Fatalf("unexpected conflict details: expected=%d current=%d", vc.ExpectedVersion(), vc.CurrentVersion())
+	}
+
+	// Negative expected_version fails with ErrInvalidExpectedVersion.
+	neg := int64(-1)
+	if _, err := d.EditTodo(t.Context(), "cas-1", TodoEdit{Title: &titleStale, ExpectedVersion: &neg}, now.Add(2*time.Minute)); !errors.Is(err, ErrInvalidExpectedVersion) {
+		t.Fatalf("expected ErrInvalidExpectedVersion, got %v", err)
+	}
+
+	// Completion edit with expected_version=1 advances state_revision to exactly 2 (no double bump).
+	v1 := int64(1)
+	done := true
+	row, err = d.EditTodo(t.Context(), "cas-1", TodoEdit{Done: &done, ExpectedVersion: &v1}, now.Add(3*time.Minute))
+	if err != nil {
+		t.Fatalf("EditTodo done v1->v2: %v", err)
+	}
+	if row.StateRevision != 2 || row.DoneAt == nil {
+		t.Fatalf("after done edit: rev=%d doneAt=%v", row.StateRevision, row.DoneAt)
+	}
+}
+
+func TestCancelTodoFSMAndVersionCAS(t *testing.T) {
+	d := open(t)
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	if err := d.CreateTodo(t.Context(), TodoRow{
+		ID: "cancel-1", Title: "Cancel me", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wrong expected_version fails cleanly.
+	v9 := int64(9)
+	if _, err := d.CancelTodo(t.Context(), "cancel-1", "stale", &v9, now.Add(time.Minute)); !errors.Is(err, ErrTodoVersionConflict) {
+		t.Fatalf("expected ErrTodoVersionConflict, got %v", err)
+	}
+
+	// Matching expected_version=0 transitions FSM lifecycle to cancelled.
+	v0 := int64(0)
+	row, err := d.CancelTodo(t.Context(), "cancel-1", "  No longer relevant  ", &v0, now.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("CancelTodo: %v", err)
+	}
+	if row.DoneAt == nil || row.DoneBy != DoneByCancelled || row.DoneReason != "No longer relevant" || row.StateRevision != 1 {
+		t.Fatalf("unexpected cancelled row: %+v", row)
+	}
+	st := readTodoState(t, d, "cancel-1")
+	if st.State.Lifecycle != "cancelled" || st.State.ExecutionState != "idle" {
+		t.Fatalf("unexpected FSM state after cancel: %+v", st.State)
+	}
+
+	// Reopening a cancelled task increments reopen_epoch and state_revision.
+	v1 := int64(1)
+	openFlag := false
+	reopened, err := d.EditTodo(t.Context(), "cancel-1", TodoEdit{Done: &openFlag, ExpectedVersion: &v1}, now.Add(3*time.Minute))
+	if err != nil {
+		t.Fatalf("reopen cancelled todo: %v", err)
+	}
+	if reopened.DoneAt != nil || reopened.StateRevision != 2 {
+		t.Fatalf("unexpected reopened row: %+v", reopened)
+	}
+	st = readTodoState(t, d, "cancel-1")
+	if st.State.Lifecycle != "open" || st.State.ReopenEpoch != 1 {
+		t.Fatalf("unexpected FSM state after reopen: %+v", st.State)
+	}
+
+	// Open concern cannot be directly cancelled.
+	if err := d.CreateTodo(t.Context(), TodoRow{
+		ID: "concern-1", Title: "Owner concern", Kind: KindConcern, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CancelTodo(t.Context(), "concern-1", "try cancel", nil, now.Add(4*time.Minute)); !errors.Is(err, ErrConcernUnreported) {
+		t.Fatalf("expected ErrConcernUnreported for concern cancel, got %v", err)
+	}
+}

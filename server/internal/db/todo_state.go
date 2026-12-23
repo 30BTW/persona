@@ -22,6 +22,49 @@ var ErrTodoWorkspaceReclaiming = fmt.Errorf("%w: workspace cleanup is in progres
 // ErrTodoRunChanged identifies a dispatch that belongs to an obsolete execution attempt.
 var ErrTodoRunChanged = fmt.Errorf("%w: execution run changed", ErrTodoStateConflict)
 
+// ErrInvalidExpectedVersion reports a negative expected_version guard supplied by a caller.
+var ErrInvalidExpectedVersion = errors.New("expected_version must be non-negative")
+
+// ErrTodoVersionConflict reports an expected_version mismatch on a guarded to-do write.
+var ErrTodoVersionConflict = fmt.Errorf("%w: version mismatch", ErrTodoStateConflict)
+
+// TodoVersionConflictError carries the expected and current state_revision for 409 responses.
+type TodoVersionConflictError struct {
+	expected int64
+	current  int64
+}
+
+// NewTodoVersionConflict constructs a TodoVersionConflictError for store-less and adapter callers.
+func NewTodoVersionConflict(expected, current int64) error {
+	return &TodoVersionConflictError{expected: expected, current: current}
+}
+
+func (e *TodoVersionConflictError) Error() string {
+	return fmt.Sprintf("todo version conflict: expected %d, current %d", e.expected, e.current)
+}
+
+func (e *TodoVersionConflictError) Unwrap() error { return ErrTodoVersionConflict }
+
+// ExpectedVersion returns the caller's expected_version.
+func (e *TodoVersionConflictError) ExpectedVersion() int64 { return e.expected }
+
+// CurrentVersion returns the persisted state_revision at conflict time.
+func (e *TodoVersionConflictError) CurrentVersion() int64 { return e.current }
+
+// CheckExpectedVersion enforces an optional expected_version CAS guard against current.
+func CheckExpectedVersion(expected *int64, current int64) error {
+	if expected == nil {
+		return nil
+	}
+	if *expected < 0 {
+		return ErrInvalidExpectedVersion
+	}
+	if current != *expected {
+		return NewTodoVersionConflict(*expected, current)
+	}
+	return nil
+}
+
 // TodoStateRecord holds the persisted FSM columns and the current repository association revision.
 type TodoStateRecord struct {
 	Lifecycle, CloseReason, ExecutionState string
@@ -340,6 +383,7 @@ func (e *todoStateEdit) write(ctx context.Context, tx pgx.Tx, change TodoStateRe
 	if err := WriteTodoStateTx(ctx, tx, e.row, next, projection); err != nil {
 		return err
 	}
+	e.row.revision++
 	e.record = next
 	return nil
 }

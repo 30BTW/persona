@@ -9,8 +9,9 @@ import (
 )
 
 type todoWriteResponse struct {
-	Todo *Todo `json:"todo,omitempty"`
-	OK   bool  `json:"ok,omitempty"`
+	Todo          *Todo                            `json:"todo,omitempty"`
+	OK            bool                             `json:"ok,omitempty"`
+	CloseWarnings []assistantwire.TodoCloseBlocker `json:"close_warnings,omitempty"`
 	assistantwire.TodoWriteDelta
 }
 

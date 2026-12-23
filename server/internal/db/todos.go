@@ -124,6 +124,9 @@ type TodoRow struct {
 	// Images are the to-do's pictures, in the order the client supplied them. CreateTodo stores Data atomically with
 	// the row; ListTodos reconstructs only their metadata.
 	Images []TodoImage `json:"images,omitempty"`
+	// StateRevision is the monotonic server-owned state revision (todos.state_revision), advanced on every committed
+	// edit or lifecycle transition (#39867).
+	StateRevision int64 `json:"state_revision,omitempty"`
 	// ExternalRun is the opt-in generic workflow-run binding (#16160); nil unless one is linked.
 	ExternalRun *assistantwire.TodoExternalRun `json:"external_run,omitempty"`
 	// ReviewAt and ExpiresAt are lifecycle clocks, independent of the owner's business DueAt and SomedayUntil.
@@ -319,14 +322,14 @@ type TodoAgentRow struct {
 }
 
 const todoColumns = `id, title, notes, done_at, created_at, updated_at, origin, plan_id, start_error, done_by, done_reason, reopened_at, quiet,
-	due_at, due_date, remind_at, reminded_at, priority, owner_requested, owner_priority_override, project, kind, seen_at, auto_seen_undone, inbox_item, part_of, after_ids, restored_at, someday_until, require_accepted_after, responsible, audience, direction_id, direction_stored, conversation_id, waiting_kind, waiting_on, COALESCE(item_type, ''), split_from, merged_into, covered_by, external_run, review_at, expires_at, review_interval_sec, lifecycle_state, last_reviewed_at, review_count, thread, source`
+	due_at, due_date, remind_at, reminded_at, priority, owner_requested, owner_priority_override, project, kind, seen_at, auto_seen_undone, inbox_item, part_of, after_ids, restored_at, someday_until, require_accepted_after, responsible, audience, direction_id, direction_stored, conversation_id, waiting_kind, waiting_on, COALESCE(item_type, ''), split_from, merged_into, covered_by, external_run, review_at, expires_at, review_interval_sec, lifecycle_state, last_reviewed_at, review_count, thread, source, state_revision`
 
 // todoDest is where a row of todoColumns is scanned to.
 func todoDest(r *TodoRow) []any {
 	dest := []any{&r.ID, &r.Title, &r.Notes, &r.DoneAt, &r.CreatedAt, &r.UpdatedAt, &r.Origin, &r.PlanID, &r.StartError, &r.DoneBy,
 		&r.DoneReason, &r.ReopenedAt, &r.Quiet, &r.DueAt, &r.DueDate, &r.RemindAt, &r.RemindedAt, &r.Priority, &r.OwnerRequested, &r.OwnerPriorityOverride, &r.Project, &r.Kind,
 		&r.SeenAt, &r.AutoSeenUndone, &r.InboxItem, &r.PartOf, &r.After, &r.RestoredAt, &r.SomedayUntil, &r.RequireAcceptedAfter, &r.Responsible, &r.Audience, &r.DirectionID, &r.DirectionStored, &r.ConversationID, &r.WaitingKind, &r.WaitingOn, &r.ItemType, &r.SplitFrom, &r.MergedInto, &r.CoveredBy}
-	return append(dest, &r.ExternalRun, &r.ReviewAt, &r.ExpiresAt, &r.ReviewIntervalSec, &r.LifecycleState, &r.LastReviewedAt, &r.ReviewCount, &r.Thread, &r.Source)
+	return append(dest, &r.ExternalRun, &r.ReviewAt, &r.ExpiresAt, &r.ReviewIntervalSec, &r.LifecycleState, &r.LastReviewedAt, &r.ReviewCount, &r.Thread, &r.Source, &r.StateRevision)
 }
 
 // ListTodos returns all todos ordered by created_at DESC, with image metadata but without image bytes.
@@ -556,6 +559,8 @@ type TodoEdit struct {
 	ExpectedRun *TodoRun
 	// ExpectedUpdatedAt binds an approved edit to the row displayed for review.
 	ExpectedUpdatedAt *time.Time
+	// ExpectedVersion enforces optimistic concurrency against todos.state_revision when non-nil (#39867).
+	ExpectedVersion *int64
 	// DoneReason optionally records the owner's evidence summary when Done is true; existing edits leave it empty.
 	DoneReason *string
 	Quiet      *bool
@@ -785,6 +790,9 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 	if err := e.CheckRevision(cur.UpdatedAt); err != nil {
 		return nil, err
 	}
+	if err := CheckExpectedVersion(e.ExpectedVersion, cur.StateRevision); err != nil {
+		return nil, err
+	}
 	if cur.Kind == KindConcern && cur.DoneAt == nil && e.Done != nil && *e.Done {
 		return nil, ErrConcernUnreported // only ReportConcern closes it
 	}
@@ -802,20 +810,22 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 			return nil, err
 		}
 	}
-	_, err = tx.Exec(ctx, `UPDATE todos SET title = $2, notes = $3, updated_at = $4,
+	err = tx.QueryRow(ctx, `UPDATE todos SET title = $2, notes = $3, updated_at = $4,
 		due_at = $5, due_date = $6, remind_at = $7, reminded_at = $8,
 		priority = $9, owner_priority_override = $10, project = $11, origin = $12, part_of = $13, after_ids = $14, inbox_item = $15,
 		require_accepted_after = $16, responsible = $17, audience = $18, direction_id = $19, item_type = $20,
 		direction_stored = direction_stored OR $21, quiet = $22,
 		conversation_id = $23, waiting_kind = $24, waiting_on = $25,
 		review_at = $26, expires_at = $27, review_interval_sec = $28, lifecycle_state = $29,
-		last_reviewed_at = $30, review_count = $31
-		WHERE id = $1`,
+		last_reviewed_at = $30, review_count = $31,
+		state_revision = state_revision + CASE WHEN $32 THEN 0 ELSE 1 END
+		WHERE id = $1 RETURNING state_revision`,
 		cur.ID, cur.Title, cur.Notes, cur.UpdatedAt, cur.DueAt, cur.DueDate, cur.RemindAt, cur.RemindedAt,
 		cur.Priority, cur.OwnerPriorityOverride, cur.Project, cur.Origin, cur.PartOf, nonNilIDs(cur.After), cur.InboxItem,
 		cur.RequireAcceptedAfter, resp, cur.Audience, cur.DirectionID, nullableItemType(cur.ItemType), e.DirectionID != nil, cur.Quiet,
 		cur.ConversationID, cur.WaitingKind, cur.WaitingOn,
-		cur.ReviewAt, cur.ExpiresAt, cur.ReviewIntervalSec, cur.LifecycleState, cur.LastReviewedAt, cur.ReviewCount)
+		cur.ReviewAt, cur.ExpiresAt, cur.ReviewIntervalSec, cur.LifecycleState, cur.LastReviewedAt, cur.ReviewCount,
+		e.Done != nil).Scan(&cur.StateRevision)
 	if err != nil {
 		return nil, err
 	}
@@ -919,7 +929,11 @@ func writeTodoSeen(ctx context.Context, tx pgx.Tx, row *TodoRow, edit todoStateE
 	case edit.record.CloseReason == "accepted" && !seen:
 		change.Lifecycle = "delivered"
 	}
-	return edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(row)})
+	if err := edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(row)}); err != nil {
+		return err
+	}
+	row.StateRevision = edit.row.revision
+	return nil
 }
 
 // RestoreTodo records that the owner brought todo id back from Inactive at at (#10226). Like SeeTodo it is not an edit:
@@ -965,6 +979,7 @@ func (d *DB) SetTodoSomeday(ctx context.Context, id string, until *time.Time) (r
 		if err := edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(cur)}); err != nil {
 			return err
 		}
+		cur.StateRevision = edit.row.revision
 		// Write the flag after the state write: a separate UPDATE before WriteTodoStateTx changes the row xmin and
 		// trips its optimistic lockTodoState check (ErrTodoStateConflict, #27974).
 		if setOwnerOverride {
@@ -1117,6 +1132,7 @@ func (d *DB) failTodoTx(ctx context.Context, tx pgx.Tx, id, startError string, a
 		if err := edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(cur)}); err != nil {
 			return nil, err
 		}
+		cur.StateRevision = edit.row.revision
 		if err := syncTodoAppointmentTx(ctx, tx, cur); err != nil {
 			return nil, err
 		}
@@ -1158,6 +1174,7 @@ func (d *DB) RetryTodo(ctx context.Context, id string, at time.Time, failureAt .
 		if err := edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(cur), resetUserCheck: edit.row.SupervisionState == "user_check"}); err != nil {
 			return err
 		}
+		cur.StateRevision = edit.row.revision
 		queued := edit.run()
 		run = &queued
 		row = cur
@@ -1260,7 +1277,62 @@ func writeTodoCompletion(ctx context.Context, tx pgx.Tx, cur *TodoRow, edit todo
 	if err := edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(cur), Supervision: ledger}); err != nil {
 		return err
 	}
+	cur.StateRevision = edit.row.revision
 	return syncTodoAppointmentTx(ctx, tx, cur)
+}
+
+// CancelTodo transitions a to-do directly into the FSM cancelled lifecycle state with an optional reason and
+// expected_version optimistic concurrency guard (#39867). Concerns still close only via ReportConcern.
+func (d *DB) CancelTodo(ctx context.Context, id, reason string, expectedVersion *int64, updatedAt time.Time) (*TodoRow, error) {
+	var row *TodoRow
+	err := d.Transaction(ctx, func(tx pgx.Tx) error {
+		var err error
+		row, err = CancelTodoTx(ctx, tx, id, reason, expectedVersion, updatedAt, d.todoState)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+// CancelTodoTx performs a guarded FSM cancellation inside the caller's transaction.
+func CancelTodoTx(ctx context.Context, tx pgx.Tx, id, reason string, expectedVersion *int64, updatedAt time.Time, machine TodoStateMachine) (*TodoRow, error) {
+	reason = strings.TrimSpace(reason)
+	if utf8.RuneCountInString(reason) > MaxTodoWaitingOnLen {
+		return nil, assistantwire.ErrTodoCancelReasonTooLong
+	}
+	linked, err := lockTodoAppointmentTx(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	cur, err := getTodo(ctx, tx, id, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAppointment(ctx, cur); err != nil {
+		return nil, err
+	}
+	if err := CheckExpectedVersion(expectedVersion, cur.StateRevision); err != nil {
+		return nil, err
+	}
+	if cur.Kind == KindConcern && cur.DoneAt == nil {
+		return nil, ErrConcernUnreported
+	}
+	edit, err := readTodoStateEdit(ctx, tx, id, machine)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeTodoCompletion(ctx, tx, cur, edit, DoneByCancelled, reason, updatedAt, nil); err != nil {
+		return nil, err
+	}
+	if err := projectMatterTx(ctx, tx, *cur, false); err != nil {
+		return nil, err
+	}
+	if linked {
+		return cur, cancelTodoAppointmentTx(ctx, tx, id)
+	}
+	return cur, nil
 }
 
 // SetTodoCoveredBy records the forward "covered by another running task" relation (#31238). An empty target clears it.
@@ -1286,6 +1358,13 @@ func (r *TodoRow) ProjectMerged(target string, at time.Time) {
 	r.UpdatedAt, r.MergedInto = at, target
 }
 
+// ProjectCancelled records a direct cancellation in store-less memory mode matching CancelTodoTx (#39867).
+func (r *TodoRow) ProjectCancelled(reason string, at time.Time) {
+	r.projectCompletion(&at, DoneByCancelled, strings.TrimSpace(reason), "")
+	r.UpdatedAt = at
+	r.StateRevision++
+}
+
 // CloseMergedTodoTx records a merged source through the lifecycle machine.
 // The legacy projection files it under closed/cancelled without fabricating a review.
 func CloseMergedTodoTx(ctx context.Context, tx pgx.Tx, source, target string, at time.Time, machine TodoStateMachine) (*TodoRow, error) {
@@ -1300,6 +1379,7 @@ func CloseMergedTodoTx(ctx context.Context, tx pgx.Tx, source, target string, at
 	if err := edit.write(ctx, tx, TodoStateRecord{Lifecycle: "closed", CloseReason: "merged_into"}, "", TodoStateProjection{Todo: legacyTodo(row)}); err != nil {
 		return nil, err
 	}
+	row.StateRevision = edit.row.revision
 	_, err = tx.Exec(ctx, `UPDATE todos SET merged_into = $2 WHERE id = $1`, source, target)
 	if err != nil {
 		return nil, err

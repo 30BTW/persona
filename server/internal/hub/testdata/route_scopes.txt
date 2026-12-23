@@ -1354,6 +1354,7 @@ todos.write          POST /api/v1/tasks/from-source
 -                    POST /api/v1/tasks/{id}/backend-workspace/cleanup
 -                    POST /api/v1/tasks/{id}/backend-workspace/prepare
 -                    POST /api/v1/tasks/{id}/backend-workspace/start
+-                    POST /api/v1/tasks/{id}/cancel
 -                    POST /api/v1/tasks/{id}/condition/evaluate
 -                    POST /api/v1/tasks/{id}/decision-dismiss
 -                    POST /api/v1/tasks/{id}/decision-undo-dismiss
@@ -1401,6 +1402,7 @@ todos.write          POST /api/v1/todos/from-source
 -                    POST /api/v1/todos/{id}/backend-workspace/start
 -                    POST /api/v1/todos/{id}/blockers
 -                    POST /api/v1/todos/{id}/blockers/{blockerId}/satisfy
+-                    POST /api/v1/todos/{id}/cancel
 -                    POST /api/v1/todos/{id}/condition/evaluate
 -                    POST /api/v1/todos/{id}/decision-dismiss
 -                    POST /api/v1/todos/{id}/decision-undo-dismiss

@@ -83,6 +83,8 @@ type Facts struct {
 	WaitingOn   string `json:"waiting_on,omitempty"`
 	// ExternalRun is the generic workflow run bound to the to-do (#16160); nil unless one is linked.
 	ExternalRun *assistantwire.TodoExternalRun `json:"external_run,omitempty"`
+	// StateRevision is the monotonic server-owned revision advanced on every committed edit or lifecycle transition (#39867).
+	StateRevision int64 `json:"state_revision,omitempty"`
 	// Ask is the to-do's own open ask, DecisionReview its decision round and whether the owner chose Don't handle on it.
 	Ask                *Ask            `json:"ask,omitempty"`
 	DecisionReview     *DecisionReview `json:"decision_review,omitempty"`

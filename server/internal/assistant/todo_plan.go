@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
@@ -54,6 +55,7 @@ func (t *Todo) setPlan(row db.TodoRow) {
 	t.CoveredBy = row.CoveredBy
 	t.ItemType = row.ItemType
 	t.Quiet = row.Quiet
+	t.StateRevision = row.StateRevision
 }
 
 // keepPlan writes t's plan, project and the owner's marks (seen, restored, Someday) into row: a row made in memory for a
@@ -82,13 +84,14 @@ func (t *Todo) keepPlan(row *db.TodoRow) {
 	row.CoveredBy = t.CoveredBy
 	row.ItemType = t.ItemType
 	row.Quiet = t.Quiet
+	row.StateRevision = t.StateRevision
 }
 
 // todoRowOf is todo t as a row (what memory has of it; the store-less PATCH changes it).
 func todoRowOf(t Todo) db.TodoRow {
 	row := db.TodoRow{ID: t.ID, Title: t.Title, Notes: t.Notes, DoneAt: t.DoneAt, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		Origin: t.Origin, PlanID: t.PlanID, StartError: t.StartError, DoneBy: t.DoneBy, DoneReason: t.DoneReason,
-		ReopenedAt: t.ReopenedAt}
+		ReopenedAt: t.ReopenedAt, ExternalRun: cloneExternalRun(t.ExternalRun)}
 	t.keepPlan(&row)
 	return row
 }
@@ -367,8 +370,13 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 			unlock()
 			return Todo{}, err
 		}
+		if err := db.CheckExpectedVersion(e.ExpectedVersion, base.StateRevision); err != nil {
+			unlock()
+			return Todo{}, err
+		}
 		r := todoRowOf(base)
 		e.Apply(&r, now)
+		r.StateRevision++
 		edges, _ := s.store().(topology.Edges)
 		if err := blockers.write(ctx, edges, id, e.After, now); err != nil {
 			unlock()
@@ -413,27 +421,7 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 		s.syncRolePipelineTaskReview(ctx, out, rolepipeline.TaskReviewClosed, "", now)
 	}
 	if wasOpen && row.DoneAt != nil {
-		// Done by THIS edit (the live row was open under the writer lock just before): what the task came to goes in
-		// its decisions and its projects' timelines (#2820). cur still has the agents that were working on it. A close
-		// that won first leaves wasOpen false, so its own edit tells and this one's mark cannot silence it (#18759).
-		var runningReviewID string
-		if out.Supervision != nil && out.Supervision.AutoReview != nil && out.Supervision.AutoReview.State == autoRunning {
-			runningReviewID = out.Supervision.AutoReview.ID
-		} else if cur.Supervision != nil && cur.Supervision.AutoReview != nil && cur.Supervision.AutoReview.State == autoRunning {
-			runningReviewID = cur.Supervision.AutoReview.ID
-		}
-		if runningReviewID != "" {
-			go s.endAutoReview(context.WithoutCancel(ctx), id, runningReviewID, reviewEnd{cancelled: codereview.WhyTodoDone})
-		}
-		s.goRecordTaskOutcome(cur, *row.DoneAt)
-		s.todoPushOver(id)
-		s.clearDriftCheck(id)
-		s.clearPlaceholderState(ctx, id, true)
-		s.askTodoClosed(context.WithoutCancel(ctx), id, row.Title) // a question's to-do closed unanswered (ask_todo.go)
-		maySatisfyAfter := row.StartError == "" && row.DoneBy != db.DoneByCancelled
-		s.onTodoWorkspaceReleased(ctx, cur, maySatisfyAfter)
-		s.evaluateTodoAfterDependents(ctx, id)
-		s.evaluateParentCloseoutForChild(ctx, id)
+		s.afterTodoClosed(ctx, cur, out, *row, false, now)
 	}
 	if reopening && row.DoneAt == nil && (cur.DoneAt != nil || e.RestartWorkAt != nil ||
 		row.ReopenedAt != nil && (cur.ReopenedAt == nil || !row.ReopenedAt.Equal(*cur.ReopenedAt))) {
@@ -692,4 +680,97 @@ func (s *Service) reminderTextWithNotes(ctx context.Context, t Todo, at, now tim
 		parts = append(parts, i18n.T(l, "assistant-todos.remind_body"))
 	}
 	return clip(t.Title, 120), strings.Join(parts, sep)
+}
+
+func (s *Service) afterTodoClosed(ctx context.Context, cur, out Todo, row db.TodoRow, cancelled bool, now time.Time) {
+	var runningReviewID string
+	if out.Supervision != nil && out.Supervision.AutoReview != nil && out.Supervision.AutoReview.State == autoRunning {
+		runningReviewID = out.Supervision.AutoReview.ID
+	} else if cur.Supervision != nil && cur.Supervision.AutoReview != nil && cur.Supervision.AutoReview.State == autoRunning {
+		runningReviewID = cur.Supervision.AutoReview.ID
+	}
+	if runningReviewID != "" {
+		go s.endAutoReview(context.WithoutCancel(ctx), row.ID, runningReviewID, reviewEnd{cancelled: codereview.WhyTodoDone})
+	}
+	if !cancelled {
+		s.goRecordTaskOutcome(cur, *row.DoneAt)
+	}
+	s.todoPushOver(row.ID)
+	s.clearDriftCheck(row.ID)
+	s.clearPlaceholderState(ctx, row.ID, true)
+	s.askTodoClosed(context.WithoutCancel(ctx), row.ID, row.Title)
+	s.onTodoWorkspaceReleased(ctx, cur, row.StartError == "" && row.DoneBy != db.DoneByCancelled)
+	s.evaluateTodoAfterDependents(ctx, row.ID)
+	s.evaluateParentCloseoutForChild(ctx, row.ID)
+}
+
+func (s *Service) cancelTodo(ctx context.Context, id, reason string, expectedVersion *int64) (Todo, error) {
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return Todo{}, err
+	}
+	cur, ok := s.todoNow(id)
+	if !ok {
+		return Todo{}, db.ErrTodoNotFound
+	}
+	if cur.DoneAt == nil && !cur.isConcern() {
+		if err := s.withdrawOutsideForOwnerBacking(ctx, id); err != nil {
+			return Todo{}, err
+		}
+	}
+	s.todos.writing.Lock()
+	now := time.Now().UTC()
+	row, err := lifecycleapi.ExecuteCancel(ctx, s.store(), id, reason, expectedVersion, now, func() (db.TodoRow, bool, bool) {
+		base, ok := s.todoNow(id)
+		if !ok {
+			return db.TodoRow{}, false, false
+		}
+		return todoRowOf(base), base.isConcern(), true
+	})
+	if err != nil {
+		s.todos.writing.Unlock()
+		return Todo{}, err
+	}
+	wasOpen := false
+	out, doneKeys, applied := s.setTodoRow(id, *row, func(live *Todo) bool { wasOpen = live.DoneAt == nil; return true })
+	s.todos.writing.Unlock()
+	if applied {
+		s.todoRowSet(ctx, doneKeys)
+		if cur.failedStart() && !out.failedStart() {
+			s.republishTodoPlan(ctx, cur)
+		}
+		if out.DoneAt != nil && cur.DoneAt == nil {
+			s.syncRolePipelineTaskReview(ctx, out, reviewCancelled, reason, now)
+		}
+	}
+	if wasOpen && row.DoneAt != nil {
+		s.afterTodoClosed(ctx, cur, out, *row, true, now)
+	}
+	return out, nil
+}
+
+func (s *Service) todoCloseBlockers(t Todo, work *taskCloseWork, now time.Time) []assistantwire.TodoCloseBlocker {
+	if t.DoneAt != nil {
+		return nil
+	}
+	var agentSummary, agentRef, parkedReason, parkedRef, runtimeWaitReason, runtimeWaitRef, watchCmd string
+	if work != nil {
+		agentSummary, agentRef = work.items, work.session
+	}
+	if pk := t.Supervision.parked(); pk != nil {
+		parkedReason = pk.Reason
+		if pk.Evidence != nil {
+			parkedRef = pk.Evidence.URL
+			if pk.Evidence.Watch != nil && !pk.WatchStopped {
+				watchCmd = pk.Evidence.Watch.Command
+			}
+		}
+	}
+	if t.WaitState != nil {
+		runtimeWaitReason, runtimeWaitRef = t.WaitState.Reason, t.WaitState.Target.Ref
+	}
+	var prURLs []string
+	for _, pr := range triageOpenPRs(t, now) {
+		prURLs = append(prURLs, pr.URL)
+	}
+	return lifecycleapi.CollectCommitmentBlockers(agentSummary, agentRef, parkedReason, parkedRef, t.WaitingKind, t.WaitingOn, t.Phase, runtimeWaitReason, runtimeWaitRef, prURLs, t.ExternalRun, watchCmd)
 }

@@ -283,7 +283,7 @@ func TestExtensionRowsCarryPartOfWithAShownParent(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	for _, role := range []string{"full", "extension"} {
+	for roleIdx, role := range []string{"full", "extension"} {
 		for id, want := range map[string]any{child: parent, shownChild: shown} {
 			if role == "extension" && id == child {
 				want = nil
@@ -297,11 +297,12 @@ func TestExtensionRowsCarryPartOfWithAShownParent(t *testing.T) {
 					Body struct{ Plan struct{ Tasks []row } }
 				}
 			}
+			runUpdatedAt := fmt.Sprintf("2026-12-23T09:%02d:00Z", roleIdx)
 			bodies := []string{
 				read(role, http.MethodGet, "/api/v1/todos", "", &list),
 				read(role, http.MethodGet, "/api/v1/todos/"+id, "", &item),
 				read(role, http.MethodPatch, "/api/v1/todos/"+id, `{"notes":"Checked by `+role+`"}`, &edited),
-				read(role, http.MethodPut, "/api/v1/todos/"+id+"/external-run", `{"source":"workflow","run_id":"run-`+role+id+`","status":"running","updated_at":"2026-12-23T09:00:00Z"}`, &bound),
+				read(role, http.MethodPut, "/api/v1/todos/"+id+"/external-run", `{"source":"workflow","run_id":"run-`+id+`","status":"running","updated_at":"`+runUpdatedAt+`"}`, &bound),
 				read(role, http.MethodGet, "/api/v1/assistant/conversations/conv1/feed", "", &feed),
 			}
 			if len(feed.Items) != 1 || feed.Items[0].Kind != "plan" {

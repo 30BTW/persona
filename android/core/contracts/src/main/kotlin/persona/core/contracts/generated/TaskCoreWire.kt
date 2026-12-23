@@ -553,6 +553,12 @@ data class TaskWritten(
      */
     val quiet: Boolean,
     /**
+     * Monotonic server-owned state revision advanced on every committed edit or lifecycle transition (#39867).
+     * Omitted when zero or from older managers; pass as expected_version on PATCH or cancel for optimistic
+     * concurrency control.
+     */
+    @SerialName("state_revision") val stateRevision: Long? = null,
+    /**
      * The bound external run, when one exists.
      */
     @SerialName("external_run") val externalRun: TaskExternalRun? = null,

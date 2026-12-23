@@ -106,6 +106,8 @@ type TaskWriteReply struct {
 	Task TaskWritten `json:"task"`
 	// What the task's Agent still runs when the owner closed it from an app (#25811); absent for nothing.
 	StillRunning *TodoStillRunning `json:"still_running,omitempty"`
+	// Active commitments that were still open when the task was closed (#39867); absent when none.
+	CloseWarnings []TodoCloseBlocker `json:"close_warnings,omitempty"`
 }
 
 type TaskWriteOK struct {

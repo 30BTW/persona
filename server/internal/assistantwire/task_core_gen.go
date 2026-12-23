@@ -448,6 +448,9 @@ type TaskWritten struct {
 	Priority CoreTaskPriority `json:"priority,omitempty"`
 	// Whether the task is muted from supervision and digest nudges; always present.
 	Quiet bool `json:"quiet"`
+	// Monotonic server-owned state revision advanced on every committed edit or lifecycle transition (#39867). Omitted
+	// when zero or from older managers; pass as expected_version on PATCH or cancel for optimistic concurrency control.
+	StateRevision int64 `json:"state_revision,omitempty"`
 	// The bound external run, when one exists.
 	ExternalRun *TaskExternalRun `json:"external_run,omitempty"`
 }

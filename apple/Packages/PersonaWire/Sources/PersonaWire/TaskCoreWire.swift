@@ -744,10 +744,14 @@ public nonisolated struct TaskWritten: Codable, Hashable, Sendable {
     public var priority: CoreTaskPriority?
     /// Whether the task is muted from supervision and digest nudges; always present.
     public var quiet: Bool
+    /// Monotonic server-owned state revision advanced on every committed edit or lifecycle transition (#39867).
+    /// Omitted when zero or from older managers; pass as expected_version on PATCH or cancel for optimistic
+    /// concurrency control.
+    public var stateRevision: Int64?
     /// The bound external run, when one exists.
     public var externalRun: TaskExternalRun?
 
-    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), notes: String = "", createdAt: String = "", updatedAt: String = "", doneAt: String? = nil, reopenedAt: String? = nil, seenAt: String? = nil, cancelledAt: String? = nil, dueAt: String? = nil, project: String? = nil, priority: CoreTaskPriority? = nil, quiet: Bool = false, externalRun: TaskExternalRun? = nil) {
+    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), notes: String = "", createdAt: String = "", updatedAt: String = "", doneAt: String? = nil, reopenedAt: String? = nil, seenAt: String? = nil, cancelledAt: String? = nil, dueAt: String? = nil, project: String? = nil, priority: CoreTaskPriority? = nil, quiet: Bool = false, stateRevision: Int64? = nil, externalRun: TaskExternalRun? = nil) {
         self.id = id
         self.manager = manager
         self.title = title
@@ -762,6 +766,7 @@ public nonisolated struct TaskWritten: Codable, Hashable, Sendable {
         self.project = project
         self.priority = priority
         self.quiet = quiet
+        self.stateRevision = stateRevision
         self.externalRun = externalRun
     }
 
@@ -780,6 +785,7 @@ public nonisolated struct TaskWritten: Codable, Hashable, Sendable {
         case project
         case priority
         case quiet
+        case stateRevision = "state_revision"
         case externalRun = "external_run"
     }
 
@@ -799,6 +805,7 @@ public nonisolated struct TaskWritten: Codable, Hashable, Sendable {
         self.project = try c.decodeIfPresent(String.self, forKey: .project)
         self.priority = try c.decodeIfPresent(CoreTaskPriority.self, forKey: .priority)
         self.quiet = try c.decode(Bool.self, forKey: .quiet)
+        self.stateRevision = try c.decodeIfPresent(Int64.self, forKey: .stateRevision)
         self.externalRun = try c.decodeIfPresent(TaskExternalRun.self, forKey: .externalRun)
     }
 }

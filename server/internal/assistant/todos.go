@@ -25,6 +25,7 @@ import (
 	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
+	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -228,6 +229,8 @@ type Todo struct {
 	// Images are metadata and private media URLs only. The storeless service keeps their bytes separately; a database
 	// reload reconstructs the same metadata without reading those bytes in the to-do list.
 	Images []TodoImage `json:"images,omitempty"`
+	// StateRevision is the monotonic server-owned revision advanced on every committed edit or lifecycle transition (#39867).
+	StateRevision int64 `json:"state_revision,omitempty"`
 	// ExternalRun is the opt-in generic workflow-run binding (#16160); nil unless one is linked. It is additive to
 	// older clients, and no row without one changes shape.
 	ExternalRun                 *assistantwire.TodoExternalRun `json:"external_run,omitempty"`
@@ -1028,7 +1031,7 @@ func formatTodoWithSupervision(t Todo, supervision *Supervision) Todo {
 			out.CancelledReason = out.DoneReason
 			if out.Supervision != nil {
 				for i := len(out.Supervision.Reviews) - 1; i >= 0; i-- {
-					if r := out.Supervision.Reviews[i]; r.Verdict == reviewCancelled && r.Note != "" {
+					if r := out.Supervision.Reviews[i]; r.Verdict == reviewCancelled && r.Note != "" && (out.DoneReason == "" || out.DoneAt == nil || !out.DoneAt.After(r.At)) {
 						out.CancelledReason = r.Note
 						break
 					}
@@ -1573,79 +1576,15 @@ func (s *Service) todoRoutes() {
 			writeBodyErr(w, err, err)
 			return
 		}
-		if core {
-			if err := tododir.RejectPersonalFields(in.todoPlanIn, true); err != nil {
-				apierr.Write(w, http.StatusBadRequest, err)
-				return
-			}
-		}
 		images, imageStatus, err := parseTodoImages(in.Images)
 		if err != nil {
 			apierr.Write(w, imageStatus, err)
 			return
 		}
-		title := strings.TrimSpace(string(in.Title))
-		if title == "" {
-			apierr.Write(w, http.StatusBadRequest, errors.New("title cannot be empty"))
+		title, kind, plan, ownerReq, ok := lifecycleapi.ParseCreatePlan(w, core, fullRole(r), string(in.Title), in.Kind,
+			in.Responsible, in.RequireAcceptedAfter, in.OwnerRequested, in.OwnerPriorityOverride, in.todoPlanIn, errRequestGateRoot)
+		if !ok {
 			return
-		}
-		kind, err := tododir.Kind(in.Kind)
-		if err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		var plan db.TodoEdit
-		if setResp, respVal, err := todolist.ParseResponsiblePatch(in.Responsible); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		} else if setResp {
-			plan.SetResponsible, plan.Responsible = true, respVal
-		}
-		if in.RequireAcceptedAfter != nil {
-			if !fullRole(r) {
-				apierr.Write(w, http.StatusForbidden, errors.New("only the owner can change request prerequisite enforcement"))
-				return
-			}
-			if kind == db.KindConcern && *in.RequireAcceptedAfter {
-				apierr.Write(w, http.StatusBadRequest, errRequestGateRoot)
-				return
-			}
-			plan.RequireAcceptedAfter = in.RequireAcceptedAfter
-		}
-		if err := tododir.EditPlanInput(in.todoPlanIn, &plan); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		prio := ""
-		if plan.Priority != nil {
-			prio = *plan.Priority
-		}
-		ownerReq, ownerOverride, err := tododir.CreateOwnerProvenance(fullRole(r), in.OwnerRequested, in.OwnerPriorityOverride, prio)
-		if err != nil {
-			apierr.Write(w, http.StatusForbidden, err)
-			return
-		}
-		if ownerOverride {
-			plan.OwnerPriorityOverride = &ownerOverride
-		}
-		if err := validateTodoWaitingEdit("", "", plan); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		if core {
-			itemType := db.ItemTypeTask
-			plan.ItemType = &itemType
-		}
-		if in.ItemType != nil {
-			it, err := todoItemType(*in.ItemType)
-			if err != nil {
-				apierr.Write(w, http.StatusBadRequest, err)
-				return
-			}
-			if core && it == "" {
-				it = db.ItemTypeTask
-			}
-			plan.ItemType = &it
 		}
 		if err := s.setTodoProject(r.Context(), in.Project, &plan); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
@@ -1705,77 +1644,17 @@ func (s *Service) todoRoutes() {
 			return
 		}
 
-		var in struct {
-			Title                 *string         `json:"title"`
-			Notes                 *string         `json:"notes"`
-			Done                  *bool           `json:"done"`
-			Project               *string         `json:"project"`
-			PartOf                json.RawMessage `json:"part_of"`
-			After                 json.RawMessage `json:"after"`
-			RequireAcceptedAfter  *bool           `json:"require_accepted_after"`
-			OwnerRequested        *bool           `json:"owner_requested"`
-			OwnerPriorityOverride *bool           `json:"owner_priority_override"`
-			Responsible           json.RawMessage `json:"responsible"`
-			todoPlanIn
-		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
+		e, inProject, inPartOf, inAfter, inForce, inForceReason, inRequireGuard, parsed := lifecycleapi.ParsePatchRequest(
+			w, r, fullRole(r), cur.OwnerRequested, cur.WaitingKind, cur.WaitingOn)
+		if !parsed {
 			return
 		}
-		if r.Pattern == assistantwire.RouteTaskEdit {
-			if err := tododir.RejectPersonalFields(in.todoPlanIn, false); err != nil {
-				apierr.Write(w, http.StatusBadRequest, err)
-				return
-			}
-		}
-		e := db.TodoEdit{Title: in.Title, Notes: in.Notes, Done: in.Done}
-		if in.RequireAcceptedAfter != nil && !fullRole(r) {
-			apierr.Write(w, http.StatusForbidden, errors.New("only the owner can change request prerequisite enforcement"))
-			return
-		}
-		e.RequireAcceptedAfter = in.RequireAcceptedAfter
-		if in.Title != nil {
-			t := strings.TrimSpace(*in.Title)
-			if t == "" {
-				apierr.Write(w, http.StatusBadRequest, errors.New("title cannot be empty"))
-				return
-			}
-			e.Title = &t
-		}
-		if setResp, respVal, err := todolist.ParseResponsiblePatch(in.Responsible); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		} else if setResp {
-			e.SetResponsible, e.Responsible = true, respVal
-		}
-		if err := tododir.EditPlanInput(in.todoPlanIn, &e); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		if override, err := tododir.EditOwnerOverride(fullRole(r), cur.OwnerRequested, in.OwnerRequested, in.OwnerPriorityOverride, e.Priority); err != nil {
-			apierr.Write(w, http.StatusForbidden, err)
-			return
-		} else {
-			e.OwnerPriorityOverride = override
-		}
-		if err := validateTodoWaitingEdit(cur.WaitingKind, cur.WaitingOn, e); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		if in.ItemType != nil {
-			it, err := todoItemType(*in.ItemType)
-			if err != nil {
-				apierr.Write(w, http.StatusBadRequest, err)
-				return
-			}
-			e.ItemType = &it
-		}
-		if err := s.setTodoProject(r.Context(), in.Project, &e); err != nil {
+		if err := s.setTodoProject(r.Context(), inProject, &e); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
 		ext := r.Header.Get(RoleHeader) == roleExtension
-		pieces, err := pieceArgs(in.PartOf, in.After)
+		pieces, err := pieceArgs(inPartOf, inAfter)
 		if err == nil && pieces.set() && cur.isConcern() {
 			err = errors.New("a concern is no piece of a request")
 		}
@@ -1797,17 +1676,26 @@ func (s *Service) todoRoutes() {
 		}
 		e.PartOf, e.After = links.PartOf, links.After
 		ctx := r.Context()
-		var stillRunning *taskCloseWork // what the task's Agent still runs as the owner closes it (#25811)
+		var stillRunning *taskCloseWork
+		var closeWarnings []assistantwire.TodoCloseBlocker
 		if e.Done != nil && *e.Done {
-			stillRunning = s.taskCloseWorkSnapshot(cur, time.Now())
-			if !fullRole(r) {
-				if stillRunning != nil {
-					apierr.WriteCode(w, http.StatusConflict, "todo_close_active", &taskCloseHoldError{todo: id, work: stillRunning})
-					return
-				}
-			} else if !ext {
-				ctx = ownerPressedClose(ctx, cur) // the owner's press is the confirmation: no card, no wait
+			now := time.Now()
+			stillRunning = s.taskCloseWorkSnapshot(cur, now)
+			blockers := s.todoCloseBlockers(cur, stillRunning, now)
+			forced, forcedReason, warnings, handled := lifecycleapi.EvaluateManualClose(w, id, fullRole(r) && !ext, inRequireGuard, blockers, inForce, inForceReason)
+			if handled {
+				return
 			}
+			closeWarnings = warnings
+			if forced {
+				e.DoneReason = &forcedReason
+				ctx = ownerPressedClose(ctx, cur)
+			} else if fullRole(r) && !ext {
+				ctx = ownerPressedClose(ctx, cur)
+			}
+		} else if err := lifecycleapi.ValidateNonCloseForce(inForce, inForceReason); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
 		}
 		var observation *todoWriteObservation
 		if !ext && !taskItemRequest(r) {
@@ -1825,27 +1713,18 @@ func (s *Service) todoRoutes() {
 		}
 		resTodo, err := s.editTodo(ctx, id, e)
 		if err != nil {
-			if errors.Is(err, db.ErrTodoNotFound) {
-				if taskItemRequest(r) {
-					writeTaskNotFound(w)
-				} else {
-					apierr.Write(w, http.StatusNotFound, err)
-				}
-			} else if errors.Is(err, errOutsideDecisionPending) || isInvestigationGuardError(err) {
+			if lifecycleapi.WriteEditCommonError(w, r, err) {
+				return
+			}
+			if errors.Is(err, errOutsideDecisionPending) || isInvestigationGuardError(err) {
 				if e.Done != nil && *e.Done && !ext && fullRole(r) {
 					if latest, ok := s.todoNow(id); ok {
 						s.notifySupervisorInvestigationReviewBlocked(ctx, latest, err)
 					}
 				}
 				apierr.WriteCode(w, http.StatusConflict, "outside_decision_pending", err)
-			} else if errors.Is(err, db.ErrConcernUnreported) {
-				apierr.Write(w, http.StatusConflict, err) // report its outcome instead: POST …/decisions {source: "reported"}
-			} else if errors.Is(err, db.ErrTodoWorkspaceReclaiming) {
-				apierr.WriteCode(w, http.StatusConflict, "todo_workspace_reclaiming", i18n.Err("http-status.conflict"))
 			} else if hold := (*taskCloseHoldError)(nil); errors.As(err, &hold) {
 				apierr.WriteCode(w, http.StatusConflict, "todo_close_active", i18n.Err("assistant-todos.close_not_confirmed"))
-			} else if errors.Is(err, db.ErrInvalidTodoWaitingKind) || errors.Is(err, db.ErrTodoWaitingOnTooLong) || errors.Is(err, db.ErrTodoWaitingOnRequiresKind) {
-				apierr.Write(w, http.StatusBadRequest, err)
 			} else if pe := (*pieceError)(nil); errors.As(err, &pe) {
 				if ext {
 					_, sanitized, handled := s.checkPiecesForExtension(ctx, w, id, pieces)
@@ -1856,7 +1735,7 @@ func (s *Service) todoRoutes() {
 						err = sanitized
 					}
 				}
-				apierr.Write(w, http.StatusBadRequest, err) // another write changed the request since it was checked
+				apierr.Write(w, http.StatusBadRequest, err)
 			} else {
 				apierr.Write(w, http.StatusInternalServerError, err)
 			}
@@ -1872,16 +1751,18 @@ func (s *Service) todoRoutes() {
 			}
 		}
 		if taskItemRequest(r) {
-			apierr.WriteJSON(w, assistantwire.TaskWriteReply{Task: s.taskWritten(resTodo), StillRunning: stillRunning.stillRunning()})
+			apierr.WriteJSON(w, assistantwire.TaskWriteReply{Task: s.taskWritten(resTodo), StillRunning: stillRunning.stillRunning(), CloseWarnings: closeWarnings})
 			return
 		}
 		if fullRole(r) {
 			s.decorateTodoCategory(ctx, &resTodo)
 		}
 		reply := s.todoWriteReply(ctx, id, observation, &resTodo)
-		reply.StillRunning = stillRunning.stillRunning()
+		reply.StillRunning, reply.CloseWarnings = stillRunning.stillRunning(), closeWarnings
 		apierr.WriteJSON(w, reply)
 	})
+
+	s.handleTodoAndTask(assistantwire.RouteTodoCancel, assistantwire.RouteTaskCancel, lifecycleapi.ServeCancel(todoCancelHost{s}))
 
 	// DELETE /api/v1/todos/{id}: delete todo
 	s.handleTodoAndTask("DELETE /api/v1/todos/{id}", assistantwire.RouteTaskDelete, func(w http.ResponseWriter, r *http.Request) {
@@ -2937,8 +2818,12 @@ func (s *Service) autoDoneTodoWithGuard(ctx context.Context, id, reason string, 
 	}
 	guard := func() error {
 		if t, ok := s.todoNow(id); ok {
-			if err := s.taskCloseSnapshotError(t, s.taskActivityNow()); err != nil {
+			now := s.taskActivityNow()
+			if err := s.taskCloseSnapshotError(t, now); err != nil {
 				return err
+			}
+			if blocked, why := lifecycleapi.EvaluateAutoClose(s.todoCloseBlockers(t, nil, now)); blocked {
+				return &taskCloseHoldError{todo: t.ID, why: why}
 			}
 		}
 		return nil
@@ -2972,6 +2857,7 @@ func (s *Service) autoDoneTodoWithGuard(ctx context.Context, id, reason string, 
 			ReopenedAt: t.ReopenedAt}
 		row.DoneAt, row.DoneBy, row.DoneReason, row.UpdatedAt = &now, db.DoneByAuto, reason, now
 		t.keepPlan(&row)
+		row.StateRevision++
 	}
 	var before Todo
 	var activityErr error
@@ -3142,4 +3028,28 @@ func (s *Service) TodoLink(ctx context.Context, p TodoLinkParams) (TodoLinkResul
 		res.Title = t.Title
 	}
 	return res, nil
+}
+
+type todoCancelHost struct{ s *Service }
+
+func (h todoCancelHost) TodosReadable(ctx context.Context, w http.ResponseWriter) bool {
+	return h.s.todosReadable(ctx, w)
+}
+
+func (h todoCancelHost) CancelAndReply(ctx context.Context, w http.ResponseWriter, r *http.Request, id, reason string, expectedVersion *int64) error {
+	var obs *todoWriteObservation
+	if !taskItemRequest(r) {
+		obs = h.s.observeTodoWrite(ctx, id, "", true)
+	}
+	out, err := h.s.cancelTodo(ctx, id, reason, expectedVersion)
+	if err != nil {
+		return err
+	}
+	if taskItemRequest(r) {
+		apierr.WriteJSON(w, assistantwire.TaskWriteReply{Task: h.s.taskWritten(out)})
+		return nil
+	}
+	h.s.decorateTodoCategory(ctx, &out)
+	apierr.WriteJSON(w, h.s.todoWriteReply(ctx, id, obs, &out))
+	return nil
 }
