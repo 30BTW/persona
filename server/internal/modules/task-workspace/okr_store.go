@@ -41,8 +41,10 @@ var (
 // RecordsPort; every identity in a key is hashed to stay inside the record key bound while the stored value keeps
 // the stable identifiers for validation and display.
 type okrStore struct {
-	records modapi.RecordsPort
-	now     func() time.Time
+	records            modapi.RecordsPort
+	directions         okrDirectionReader
+	directionsRequired bool
+	now                func() time.Time
 }
 
 func newOKRStore(records modapi.RecordsPort) *okrStore {
@@ -395,7 +397,7 @@ func (s *okrStore) setControls(ctx context.Context, in okrwire.ControlsPatch) (o
 		return okrwire.ControlsState{}, err
 	}
 	if in.Controls != nil {
-		if in.UIVisible != nil || in.TargetAccepted != nil || in.CollectionAuthorized != nil || in.AlertsSubscribed != nil {
+		if in.UIVisible != nil || in.TargetAccepted != nil || in.CollectionAuthorized != nil || in.AlertsSubscribed != nil || in.Unmute != nil {
 			return okrwire.ControlsState{}, okrInvalidf("use either controls or individual fields, not both")
 		}
 		controls := *in.Controls
@@ -404,8 +406,16 @@ func (s *okrStore) setControls(ctx context.Context, in okrwire.ControlsPatch) (o
 		in.CollectionAuthorized = &controls.CollectionAuthorized
 		in.AlertsSubscribed = &controls.AlertsSubscribed
 	}
-	if in.UIVisible == nil && in.TargetAccepted == nil && in.CollectionAuthorized == nil && in.AlertsSubscribed == nil {
-		return okrwire.ControlsState{}, okrInvalidf("at least one control field is required")
+	hasControlPatch := in.UIVisible != nil || in.TargetAccepted != nil || in.CollectionAuthorized != nil || in.AlertsSubscribed != nil
+	if !hasControlPatch && (in.Unmute == nil || !*in.Unmute) {
+		return okrwire.ControlsState{}, okrInvalidf("at least one control field or the explicit unmute command is required")
+	}
+	if !hasControlPatch && in.Unmute != nil && *in.Unmute {
+		if _, err := s.unmute(ctx, direction, tenure); err != nil {
+			return okrwire.ControlsState{}, err
+		}
+		current, _, err := s.controls(ctx, direction, tenure)
+		return current, err
 	}
 
 	current, expected, err := s.controls(ctx, direction, tenure)
@@ -435,6 +445,11 @@ func (s *okrStore) setControls(ctx context.Context, in okrwire.ControlsPatch) (o
 	if err := s.commit(ctx, []modapi.RecordOperation{op}); err != nil {
 		return okrwire.ControlsState{}, err
 	}
+	if in.Unmute != nil && *in.Unmute {
+		if _, err := s.unmute(ctx, direction, tenure); err != nil {
+			return okrwire.ControlsState{}, err
+		}
+	}
 	return current, nil
 }
 
@@ -453,85 +468,126 @@ func (s *okrStore) cycle(ctx context.Context, direction, tenure, cycleID string)
 	return snapshot, record, nil
 }
 
+type okrCyclePrepareOptions struct {
+	// acceptTarget records the user's explicit proposal acceptance in the same commit as the new active cycle.
+	acceptTarget bool
+	// skipPointer lets rollover prepare the old and new cycles before writing one explicitly checked pointer op.
+	skipPointer bool
+}
+
+type okrCyclePreparation struct {
+	result okrwire.CycleSaveResult
+	ops    []modapi.RecordOperation
+	states []okrwire.SeriesState
+}
+
 func (s *okrStore) saveCycle(ctx context.Context, in okrwire.CycleSaveRequest) (okrwire.CycleSaveResult, error) {
-	if err := s.ready(); err != nil {
+	prepared, err := s.prepareCycleSave(ctx, in, time.Time{}, okrCyclePrepareOptions{})
+	if err != nil {
 		return okrwire.CycleSaveResult{}, err
+	}
+	if err := s.commit(ctx, prepared.ops); err != nil {
+		return okrwire.CycleSaveResult{}, err
+	}
+	return prepared.result, nil
+}
+
+// prepareCycleSave validates a complete cycle and reads every compare-and-swap revision, but writes nothing. The
+// caller can append proposal, decision or rollover operations and commit the whole batch atomically.
+func (s *okrStore) prepareCycleSave(ctx context.Context, in okrwire.CycleSaveRequest, now time.Time, opts okrCyclePrepareOptions) (okrCyclePreparation, error) {
+	if err := s.ready(); err != nil {
+		return okrCyclePreparation{}, err
 	}
 	direction := string(in.DirectionID)
 	if direction == "" {
-		return okrwire.CycleSaveResult{}, okrInvalidf("direction id is required")
+		return okrCyclePreparation{}, okrInvalidf("direction id is required")
 	}
 	cycle, metrics, series, expected := in.Normalize()
 	tenure, err := s.resolveTenure(ctx, direction, string(in.TenureID))
 	if err != nil {
-		return okrwire.CycleSaveResult{}, err
+		return okrCyclePreparation{}, err
 	}
 	if cycle.DirectionID != "" && string(cycle.DirectionID) != direction {
-		return okrwire.CycleSaveResult{}, okrInvalidf("cycle direction does not match the path direction")
+		return okrCyclePreparation{}, okrInvalidf("cycle direction does not match the path direction")
 	}
 	if cycle.TenureID != "" && string(cycle.TenureID) != tenure {
-		return okrwire.CycleSaveResult{}, okrInvalidf("cycle tenure does not match the requested tenure")
+		return okrCyclePreparation{}, okrInvalidf("cycle tenure does not match the requested tenure")
 	}
 	cycle.DirectionID = okrwire.DirectionID(direction)
 	cycle.TenureID = okrwire.TenureID(tenure)
 	if err := cycle.Validate(); err != nil {
-		return okrwire.CycleSaveResult{}, okrInvalidf("%v", err)
+		return okrCyclePreparation{}, okrInvalidf("%v", err)
 	}
+	var controlsOp *modapi.RecordOperation
 	if cycle.Status == okr.CycleStatusActive {
-		permissions, _, err := s.controls(ctx, direction, tenure)
+		permissions, controlsRevision, err := s.controls(ctx, direction, tenure)
 		if err != nil {
-			return okrwire.CycleSaveResult{}, err
+			return okrCyclePreparation{}, err
 		}
 		if !permissions.TargetAccepted {
-			return okrwire.CycleSaveResult{}, fmt.Errorf("%w: target acceptance is required before activating a cycle", errOKRForbidden)
+			if !opts.acceptTarget {
+				return okrCyclePreparation{}, fmt.Errorf("%w: target acceptance is required before activating a cycle", errOKRForbidden)
+			}
+			accepted := permissions
+			accepted.TargetAccepted = true
+			accepted.Revision++
+			op, err := okrPut(okrStateCollection, okrControlsKey(direction, tenure), controlsRevision,
+				append(okrControlsPrefix(direction), []byte(okrIDHash(tenure))...), accepted)
+			if err != nil {
+				return okrCyclePreparation{}, err
+			}
+			controlsOp = &op
 		}
 	}
 
 	metricIDs := make(map[okrwire.MetricID]struct{}, len(metrics))
 	for i := range metrics {
 		if metrics[i].DirectionID != "" && metrics[i].DirectionID != okrwire.DirectionID(direction) {
-			return okrwire.CycleSaveResult{}, okrInvalidf("metric %s belongs to another direction", metrics[i].ID)
+			return okrCyclePreparation{}, okrInvalidf("metric %s belongs to another direction", metrics[i].ID)
 		}
 		metrics[i].DirectionID = okrwire.DirectionID(direction)
 		if err := metrics[i].Validate(); err != nil {
-			return okrwire.CycleSaveResult{}, okrInvalidf("%v", err)
+			return okrCyclePreparation{}, okrInvalidf("%v", err)
 		}
 		if _, duplicate := metricIDs[metrics[i].ID]; duplicate {
-			return okrwire.CycleSaveResult{}, okrInvalidf("duplicate metric id %q", metrics[i].ID)
+			return okrCyclePreparation{}, okrInvalidf("duplicate metric id %q", metrics[i].ID)
 		}
 		metricIDs[metrics[i].ID] = struct{}{}
 	}
 	seriesIDs := make(map[okrwire.SeriesID]struct{}, len(series))
 	for i := range series {
 		if err := series[i].Validate(); err != nil {
-			return okrwire.CycleSaveResult{}, okrInvalidf("%v", err)
+			return okrCyclePreparation{}, okrInvalidf("%v", err)
 		}
 		if _, ok := metricIDs[series[i].MetricID]; !ok {
-			return okrwire.CycleSaveResult{}, okrInvalidf("series %s refers to unknown metric %s", series[i].ID, series[i].MetricID)
+			return okrCyclePreparation{}, okrInvalidf("series %s refers to unknown metric %s", series[i].ID, series[i].MetricID)
 		}
 		if _, duplicate := seriesIDs[series[i].ID]; duplicate {
-			return okrwire.CycleSaveResult{}, okrInvalidf("duplicate series id %q", series[i].ID)
+			return okrCyclePreparation{}, okrInvalidf("duplicate series id %q", series[i].ID)
 		}
 		seriesIDs[series[i].ID] = struct{}{}
 	}
 
 	existing, existingRecord, err := s.cycle(ctx, direction, tenure, string(cycle.ID))
 	if err != nil {
-		return okrwire.CycleSaveResult{}, err
+		return okrCyclePreparation{}, err
 	}
 	if expected == 0 && existingRecord != nil {
-		return okrwire.CycleSaveResult{}, okrConflictf("cycle %q already exists at revision %d", cycle.ID, existing.Revision)
+		return okrCyclePreparation{}, okrConflictf("cycle %q already exists at revision %d", cycle.ID, existing.Revision)
 	}
 	if expected > 0 {
 		if existingRecord == nil {
-			return okrwire.CycleSaveResult{}, okrNotFoundf("cycle %q does not exist", cycle.ID)
+			return okrCyclePreparation{}, okrNotFoundf("cycle %q does not exist", cycle.ID)
 		}
 		if existing.Revision != expected {
-			return okrwire.CycleSaveResult{}, okrConflictf("cycle revision %d does not match expected %d", existing.Revision, expected)
+			return okrCyclePreparation{}, okrConflictf("cycle revision %d does not match expected %d", existing.Revision, expected)
 		}
 	}
 
-	now := s.now().UTC()
+	if now.IsZero() {
+		now = s.now()
+	}
+	now = now.UTC()
 	cycle.Revision = expected + 1
 	snapshot := okrwire.CycleSnapshot{
 		Cycle:     cycle,
@@ -549,45 +605,52 @@ func (s *okrStore) saveCycle(ctx context.Context, in okrwire.CycleSaveRequest) (
 
 	observations, err := s.loadObservations(ctx, direction, tenure, string(cycle.ID))
 	if err != nil {
-		return okrwire.CycleSaveResult{}, err
+		return okrCyclePreparation{}, err
 	}
 	changes, err := s.loadChanges(ctx, direction, tenure, string(cycle.ID))
 	if err != nil {
-		return okrwire.CycleSaveResult{}, err
+		return okrCyclePreparation{}, err
 	}
 	states, err := s.reconcileAll(snapshot, observations, changes, now)
 	if err != nil {
-		return okrwire.CycleSaveResult{}, err
+		return okrCyclePreparation{}, err
 	}
 	rollupRevisions, err := s.rollupRevisions(ctx, direction, tenure, string(cycle.ID))
 	if err != nil {
-		return okrwire.CycleSaveResult{}, err
+		return okrCyclePreparation{}, err
 	}
 
 	cycleOp, err := okrPut(okrStateCollection, okrCycleKey(direction, tenure, string(cycle.ID)), revisionOf(existingRecord), okrCycleSortKey(direction, tenure, snapshot), snapshot)
 	if err != nil {
-		return okrwire.CycleSaveResult{}, err
+		return okrCyclePreparation{}, err
 	}
 	ops := []modapi.RecordOperation{cycleOp}
-	pointerOp, err := s.cyclePointerOperation(ctx, direction, tenure, snapshot, now)
-	if err != nil {
-		return okrwire.CycleSaveResult{}, err
+	if controlsOp != nil {
+		ops = append(ops, *controlsOp)
 	}
-	if pointerOp != nil {
-		ops = append(ops, *pointerOp)
+	if !opts.skipPointer {
+		pointerOp, err := s.cyclePointerOperation(ctx, direction, tenure, snapshot, now)
+		if err != nil {
+			return okrCyclePreparation{}, err
+		}
+		if pointerOp != nil {
+			ops = append(ops, *pointerOp)
+		}
 	}
 	for _, state := range states {
 		expectedRollup := rollupRevisions[state.Series.ID]
 		op, err := okrPut(okrRollupCollection, okrRollupKey(direction, tenure, string(cycle.ID), string(state.Series.ID)), expectedRollup, okrRollupSortKey(direction, tenure, string(cycle.ID), string(state.Series.ID)), state)
 		if err != nil {
-			return okrwire.CycleSaveResult{}, err
+			return okrCyclePreparation{}, err
 		}
 		ops = append(ops, op)
 	}
-	if err := s.commit(ctx, ops); err != nil {
-		return okrwire.CycleSaveResult{}, err
-	}
-	return okrwire.CycleSaveResult{DirectionID: okrwire.DirectionID(direction), TenureID: okrwire.TenureID(tenure), CycleSnapshot: snapshot}, nil
+	return okrCyclePreparation{
+		result: okrwire.CycleSaveResult{
+			DirectionID: okrwire.DirectionID(direction), TenureID: okrwire.TenureID(tenure), CycleSnapshot: snapshot,
+		},
+		ops: ops, states: states,
+	}, nil
 }
 
 func revisionOf(record *modapi.StorageRecord) modapi.RecordRevision {

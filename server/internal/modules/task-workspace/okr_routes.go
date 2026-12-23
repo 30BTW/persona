@@ -1,6 +1,7 @@
 package taskworkspace
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -65,6 +66,70 @@ func okrRoutes(store *okrStore) []workspaceRoute {
 			return store.history(r.Context(), string(direction), query.Get("tenure_id"), query.Get("cycle_id"),
 				query.Get("series_id"), query.Get("cursor"), limit)
 		})},
+		{"GET", "/okr/directions/{id}/guidance", serveWorkspace(store, func(r *http.Request) (okrwire.GuidanceStatus, error) {
+			direction, err := okrPathDirection(r, "")
+			if err != nil {
+				return okrwire.GuidanceStatus{}, err
+			}
+			return store.guidance(r.Context(), okrwire.DirectionQuery{
+				DirectionID: direction,
+				TenureID:    okrwire.TenureID(r.URL.Query().Get("tenure_id")),
+			})
+		})},
+		{"POST", "/okr/directions/{id}/proposals", serveWorkspaceBody(store, okrGuidanceBodyLimit, func(r *http.Request, in okrwire.ProposalRequest) (okrwire.ProposalResult, error) {
+			direction, err := okrPathDirection(r, in.DirectionID)
+			if err != nil {
+				return okrwire.ProposalResult{}, err
+			}
+			in.DirectionID = direction
+			return store.propose(r.Context(), in)
+		})},
+		{"POST", "/okr/directions/{id}/proposals/{proposal_id}/decide", serveWorkspaceBody(store, okrGuidanceBodyLimit, func(r *http.Request, in okrwire.DecisionRequest) (okrwire.DecisionResult, error) {
+			direction, err := okrPathDirection(r, in.DirectionID)
+			if err != nil {
+				return okrwire.DecisionResult{}, err
+			}
+			proposalID := okrwire.ProposalID(r.PathValue("proposal_id"))
+			if proposalID != "" && proposalID != "current" && proposalID != "-" {
+				if in.ProposalID != "" && in.ProposalID != proposalID {
+					return okrwire.DecisionResult{}, okrInvalidf("proposal id in the body does not match the path")
+				}
+				in.ProposalID = proposalID
+			}
+			in.DirectionID = direction
+			return store.decide(r.Context(), in)
+		})},
+		{"POST", "/okr/directions/{id}/cycles/{cycle_id}/rollover", serveWorkspaceBody(store, okrGuidanceBodyLimit, func(r *http.Request, in okrwire.RolloverRequest) (okrwire.RolloverResult, error) {
+			direction, err := okrPathDirection(r, in.DirectionID)
+			if err != nil {
+				return okrwire.RolloverResult{}, err
+			}
+			cycleID := okrwire.CycleID(r.PathValue("cycle_id"))
+			if in.CycleID != "" && in.CycleID != cycleID {
+				return okrwire.RolloverResult{}, okrInvalidf("cycle id in the body does not match the path")
+			}
+			in.DirectionID = direction
+			in.CycleID = cycleID
+			return store.rollover(r.Context(), in)
+		})},
+		{"POST", "/okr/directions/{id}/guidance/unmute", serveWorkspaceBody(store, okrGuidanceBodyLimit, func(r *http.Request, in okrwire.DecisionRequest) (okrwire.DecisionResult, error) {
+			direction, err := okrPathDirection(r, in.DirectionID)
+			if err != nil {
+				return okrwire.DecisionResult{}, err
+			}
+			in.DirectionID = direction
+			in.Unmute = true
+			return store.decide(r.Context(), in)
+		})},
+		{"POST", "/okr/directions/{id}/guidance", serveWorkspaceBody(store, okrGuidanceBodyLimit, func(r *http.Request, in okrwire.DecisionRequest) (okrwire.DecisionResult, error) {
+			direction, err := okrPathDirection(r, in.DirectionID)
+			if err != nil {
+				return okrwire.DecisionResult{}, err
+			}
+			in.DirectionID = direction
+			in.Unmute = true
+			return store.decide(r.Context(), in)
+		})},
 	}
 }
 
@@ -82,6 +147,26 @@ func okrPathDirection(r *http.Request, body okrwire.DirectionID) (okrwire.Direct
 // WriteError keeps the HTTP statuses predictable: stale versions and idempotency mismatches are conflicts, missing
 // cycles are 404, disabled permissions are 403, and a host without record storage is 503.
 func (s *okrStore) WriteError(w http.ResponseWriter, err error) {
+	var problem *okrwire.GuidanceProblem
+	if errors.As(err, &problem) {
+		status := http.StatusBadRequest
+		switch problem.Code {
+		case okrwire.ReasonDirectionNotFound:
+			status = http.StatusNotFound
+		case okrwire.ReasonMuted:
+			status = http.StatusForbidden
+		case okrwire.ReasonDirectionEnded, okrwire.ReasonCooldown, okrwire.ReasonProposalNotFound,
+			okrwire.ReasonProposalStale, okrwire.ReasonProposalExpired, okrwire.ReasonProposalNotActive,
+			okrwire.ReasonBaselineChanged, okrwire.ReasonCycleChanged, okrwire.ReasonIdempotencyConflict:
+			status = http.StatusConflict
+		case okrwire.ReasonUnavailable:
+			status = http.StatusServiceUnavailable
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(problem)
+		return
+	}
 	status := http.StatusInternalServerError
 	switch {
 	case errors.Is(err, errOKRUnavailable), errors.Is(err, modapi.ErrRecordUnavailable), errors.Is(err, modapi.ErrRecordBusy):

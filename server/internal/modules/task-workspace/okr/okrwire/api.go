@@ -23,6 +23,9 @@ type ControlsPatch struct {
 	CollectionAuthorized *bool       `json:"collection_authorized,omitempty"`
 	AlertsSubscribed     *bool       `json:"alerts_subscribed,omitempty"`
 	ExpectedRevision     uint64      `json:"expected_revision,omitempty"`
+	// Unmute is an explicit recovery command, not a fifth permission. It removes durable guidance mute without changing
+	// any of the four controls. It may be sent alone or alongside a control patch.
+	Unmute *bool `json:"unmute,omitempty"`
 	// Controls accepts the same values as a complete nested object for clients that already hold ControlsState.
 	Controls *Controls `json:"controls,omitempty"`
 }

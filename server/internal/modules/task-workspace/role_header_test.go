@@ -171,13 +171,13 @@ func TestRoleHeaderRejectsMultiValueAndMalformedHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	patterns := (Module{}).Info().HubRoutes
-	if len(patterns) != 35 {
-		t.Fatalf("manifest declares %d hub routes, want 35", len(patterns))
+	if len(patterns) != 41 {
+		t.Fatalf("manifest declares %d hub routes, want 41", len(patterns))
 	}
 
 	send := func(pattern string, setHeader func(http.Header)) *httptest.ResponseRecorder {
 		method, path, _ := strings.Cut(pattern, " ")
-		path = strings.NewReplacer("{id}", "example", "{task_id}", "example").Replace(path)
+		path = strings.NewReplacer("{id}", "example", "{task_id}", "example", "{proposal_id}", "proposal-1", "{cycle_id}", "cycle-1").Replace(path)
 		req := httptest.NewRequest(method, path, strings.NewReader(`{}`))
 		if setHeader != nil {
 			setHeader(req.Header)
@@ -346,8 +346,8 @@ func TestNilPortsGuardBoardHistoryAndProgressRegistration(t *testing.T) {
 		if err := (Module{}).Register(h); err != nil {
 			t.Fatalf("Register: %v", err)
 		}
-		if len(h.jobs) != 0 || len(h.tools) != 4 {
-			t.Fatalf("without ports: jobs=%d tools=%d, want 0 and 4 OKR tools", len(h.jobs), len(h.tools))
+		if len(h.jobs) != 0 || len(h.tools) != 7 {
+			t.Fatalf("without ports: jobs=%d tools=%d, want 0 and 7 OKR tools", len(h.jobs), len(h.tools))
 		}
 		for _, path := range []string{
 			modapi.TaskWorkspacePath + "/board",

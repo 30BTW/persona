@@ -337,13 +337,22 @@ func TestOKRManifestMatchesRegisteredCollectionsRoutesAndTools(t *testing.T) {
 		"PUT " + modapi.TaskWorkspacePath + "/okr/directions/{id}/controls",
 		"POST " + modapi.TaskWorkspacePath + "/okr/directions/{id}/observations",
 		"GET " + modapi.TaskWorkspacePath + "/okr/directions/{id}/history",
+		"GET " + modapi.TaskWorkspacePath + "/okr/directions/{id}/guidance",
+		"POST " + modapi.TaskWorkspacePath + "/okr/directions/{id}/proposals",
+		"POST " + modapi.TaskWorkspacePath + "/okr/directions/{id}/proposals/{proposal_id}/decide",
+		"POST " + modapi.TaskWorkspacePath + "/okr/directions/{id}/cycles/{cycle_id}/rollover",
+		"POST " + modapi.TaskWorkspacePath + "/okr/directions/{id}/guidance/unmute",
+		"POST " + modapi.TaskWorkspacePath + "/okr/directions/{id}/guidance",
 	}
 	for _, route := range wantRoutes {
 		if !slices.Contains(info.HubRoutes, route) || !slices.Contains(h.routes, route) {
 			t.Errorf("route %s declared=%v registered=%v", route, slices.Contains(info.HubRoutes, route), slices.Contains(h.routes, route))
 		}
 	}
-	wantTools := []string{"workspace_okr_get", "workspace_okr_cycle_save", "workspace_okr_observation_record", "workspace_okr_controls_set"}
+	wantTools := []string{
+		"workspace_okr_get", "workspace_okr_cycle_save", "workspace_okr_observation_record", "workspace_okr_controls_set",
+		"workspace_okr_guidance_propose", "workspace_okr_proposal_decide", "workspace_okr_cycle_rollover",
+	}
 	registeredTools := make([]string, 0, len(h.tools))
 	for _, tool := range h.tools {
 		registeredTools = append(registeredTools, tool.Name)

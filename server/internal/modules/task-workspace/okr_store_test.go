@@ -2,6 +2,7 @@ package taskworkspace
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -364,6 +365,17 @@ func TestOKRHistoryPagination(t *testing.T) {
 type okrTargetConfig struct{ modapi.WorkspaceConfigPort }
 
 func (okrTargetConfig) CheckTarget(http.ResponseWriter, *http.Request) bool { return true }
+
+func (okrTargetConfig) Direction(_ context.Context, id modapi.WorkspaceDirectionID) (modapi.WorkspaceDirection, error) {
+	switch id {
+	case "missing":
+		return modapi.WorkspaceDirection{}, errors.New("not visible")
+	case "ended":
+		return modapi.WorkspaceDirection{ID: id, EndedAt: time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)}, nil
+	default:
+		return modapi.WorkspaceDirection{ID: id}, nil
+	}
+}
 
 func newOKRAPIHost(t *testing.T, records modapi.RecordsPort) *customHost {
 	t.Helper()

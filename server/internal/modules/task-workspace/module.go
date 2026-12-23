@@ -72,6 +72,10 @@ func (m Module) Register(h modapi.Host) error {
 		return err
 	}
 	okr := newOKRStore(h.Records())
+	okr.directionsRequired = true
+	if config != nil {
+		okr.directions = config
+	}
 	if err := addWorkspaceRoutes(h, config, okr, okrRoutes(okr)); err != nil {
 		return err
 	}
