@@ -293,15 +293,17 @@ func (m InboxMail) item(thread string, first uint32) *InboxItem {
 
 // followMerged replaces the preview only for a strictly newer member.
 func (it *InboxItem) sourcePreview() string {
-	return inboxview.SourcePreview(it.Preview, func() bool {
-		for i := range it.Chain {
-			e := &it.Chain[i]
-			if e.Kind == ChainReceived && !e.At.IsZero() && e.At.Equal(it.UpdatedAt) {
-				return it.receivedMail(e)
-			}
+	return inboxview.SourcePreview(it.Preview, it.sourcePreviewFromMail)
+}
+
+func (it *InboxItem) sourcePreviewFromMail() bool {
+	for i := range it.Chain {
+		e := &it.Chain[i]
+		if e.Kind == ChainReceived && !e.At.IsZero() && e.At.Equal(it.UpdatedAt) {
+			return it.receivedMail(e)
 		}
-		return it.Mail != nil || it.Source == "mail"
-	})
+	}
+	return it.Mail != nil || it.Source == "mail"
 }
 
 // fillMail sets what a mail item shows and holds from its mails (oldest first, at least one).

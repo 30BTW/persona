@@ -144,6 +144,8 @@ type ReadItem struct {
 	followNext        string
 	parentKind        string
 	parentID          string
+	mailTextKnown     bool
+	mailText          bool
 }
 
 // NewReadItem constructs a ReadItem with core identity and display metadata.
@@ -151,6 +153,7 @@ func NewReadItem(id, source, sourceName, kind, title, sender, where, folder, tie
 	return ReadItem{
 		id: id, source: source, sourceName: sourceName, kind: kind, title: title,
 		sender: sender, where: where, folder: folder, tier: tier, status: status, now: now, version: version,
+		mailText: strings.EqualFold(strings.TrimSpace(source), "mail"),
 	}
 }
 
@@ -190,6 +193,13 @@ func (r ReadItem) WithLinks(followNext, parentKind, parentID string) ReadItem {
 	return r
 }
 
+// WithMailText records the source of the current preview and body text. A
+// merged row can keep a different source from its newest received entry.
+func (r ReadItem) WithMailText(fromMail bool) ReadItem {
+	r.mailTextKnown, r.mailText = true, fromMail
+	return r
+}
+
 func normalizeReadFolder(raw string) string {
 	return assistantwire.NormalizeInboxFolder(raw)
 }
@@ -210,10 +220,52 @@ func clipText(s string, maxRunes int) string {
 // mailReadText hides MIME framing left in historical mail rows while leaving
 // every non-mail source exactly as stored.
 func mailReadText(it ReadItem, text string) string {
-	if !strings.EqualFold(strings.TrimSpace(it.source), "mail") {
+	fromMail := it.mailText
+	if !it.mailTextKnown {
+		fromMail = strings.EqualFold(strings.TrimSpace(it.source), "mail")
+	}
+	if !fromMail {
 		return text
 	}
-	return inboxview.MailPreviewText(text)
+	if clean := inboxview.MailPreviewText(text); clean != text {
+		return clean
+	}
+	var lines strings.Builder
+	removedLine := false
+	for _, chunk := range strings.SplitAfter(text, "\n") {
+		line := strings.TrimSuffix(chunk, "\n")
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "--") && inboxview.MailPreviewText(trimmed) != trimmed {
+			removedLine = true
+			continue
+		}
+		lines.WriteString(chunk)
+	}
+	if removedLine {
+		return strings.TrimSpace(lines.String())
+	}
+	// Older stored mail contexts put the MIME snippet after the localized
+	// message header, so MailPreviewText cannot see the boundary at offset 0.
+	for start := 0; start < len(text); {
+		end := strings.IndexByte(text[start:], '\n')
+		if end < 0 {
+			end = len(text)
+		} else {
+			end += start
+		}
+		line := strings.TrimSpace(text[start:end])
+		if strings.HasPrefix(line, "--") {
+			candidate := text[start:]
+			if clean := inboxview.MailPreviewText(candidate); clean != candidate {
+				return strings.TrimSpace(text[:start])
+			}
+		}
+		if end == len(text) {
+			break
+		}
+		start = end + 1
+	}
+	return text
 }
 
 func matchesListRequest(it ReadItem, req ListRequest) bool {

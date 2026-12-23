@@ -107,11 +107,13 @@ func TestFormatReadToolsCleanHistoricalMailMIME(t *testing.T) {
 	const (
 		quotedPrintable = "--=_quoted_printable\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: quoted-printable\n\nAct=20now"
 		base64MIME      = "--=_base64\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: base64\n\nQWN0IG5vdw=="
+		inlineMIME      = "--=_inline Content-Type: text/plain; charset=utf-8 Content-Transfer-Encoding: quoted-printable Act=20now"
 		plainText       = "Act now"
 	)
 	mail := NewReadItem("mail:legacy", "mail", "Mail", "mail", "Notice", "sender@example.com", "", "", "", "", "", "").
 		WithFlags(true, false, false, false, 1).
 		WithText("", "", quotedPrintable, base64MIME, "")
+	mailMIME := mail
 	list := FormatList([]ReadItem{mail}, ListRequest{status: "open", limit: 20})
 	if strings.Contains(list, "Content-Type:") || strings.Contains(list, "quoted-printable") || strings.Contains(list, "base64") {
 		t.Fatalf("list exposed historical MIME framing:\n%s", list)
@@ -135,11 +137,25 @@ func TestFormatReadToolsCleanHistoricalMailMIME(t *testing.T) {
 	if got := FormatDetail(mail.WithText("", "", "", "", "")); strings.Contains(got, "\npreview:\n") || strings.Contains(got, "\nbody:\n") {
 		t.Fatalf("empty mail text produced an empty section:\n%s", got)
 	}
+	prefixedBody := "邮箱 me@example.com 收到的邮件：\n主题：Notice\n\n" + quotedPrintable
+	if got := FormatDetail(mail.WithMailText(true).WithText("", "", "", prefixedBody, "")); strings.Contains(got, "Content-Type:") || !strings.Contains(got, "主题：Notice") {
+		t.Fatalf("header-prefixed mail MIME was not cleaned:\n%s", got)
+	}
+	inlineBody := "邮箱 me@example.com 收到的邮件：\n" + inlineMIME + "\n后续正文"
+	if got := FormatDetail(mail.WithMailText(true).WithText("", "", "", inlineBody, "")); strings.Contains(got, "Content-Type:") || !strings.Contains(got, "后续正文") {
+		t.Fatalf("inline MIME cleanup dropped surrounding text:\n%s", got)
+	}
 
 	chat := NewReadItem("chat:quoted", "chat", "Chat", "dm", "Quoted example", "Alice", "", "", "", "", "", "").
 		WithFlags(true, false, false, false, 1).
 		WithText("", "", quotedPrintable, quotedPrintable, "")
 	if got := FormatDetail(chat); !strings.Contains(got, "Content-Type: text/plain") {
 		t.Fatalf("non-mail MIME-looking text changed:\n%s", got)
+	}
+	if got := FormatDetail(mailMIME.WithMailText(false)); !strings.Contains(got, "Content-Type: text/plain") {
+		t.Fatalf("chat text on a mail survivor was changed:\n%s", got)
+	}
+	if got := FormatDetail(chat.WithMailText(true)); strings.Contains(got, "Content-Type:") {
+		t.Fatalf("mail text on a chat survivor was not cleaned:\n%s", got)
 	}
 }

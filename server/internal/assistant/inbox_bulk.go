@@ -447,7 +447,8 @@ func inboxReadItemLocked(b *inboxBook, it *InboxItem) inboxreconcile.ReadItem {
 	r := inboxreconcile.NewReadItem(it.ID, it.Source, b.sourceName(it.Source), it.Kind, it.Title, it.Sender, it.Where, it.Folder, it.Tier, it.Status, it.Now, inboxreconcile.ItemVersion(it.ID, it.Last)).
 		WithFlags(it.open(), it.Urgent, it.Mentioned, it.Read, it.Count).
 		WithLifecycle(it.DoneBy, it.DoneAt, it.StartedAt, it.UpdatedAt).
-		WithText(it.Summary, it.Recap, it.Preview, firstNonEmpty(it.Body, it.Context), it.Reason)
+		WithText(it.Summary, it.Recap, it.Preview, firstNonEmpty(it.Body, it.Context), it.Reason).
+		WithMailText(it.sourcePreviewFromMail())
 	if it.Handling != nil {
 		r = r.WithHandling(it.Handling.State, it.Handling.Error)
 	}
