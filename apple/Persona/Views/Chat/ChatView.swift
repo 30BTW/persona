@@ -7989,6 +7989,8 @@ struct Composer: View, Equatable {
     @State private var clearing = false
     /// The draft a "/" row was picked into: the list stays closed for it until the draft changes.
     @State private var slashPicked: String?
+    /// The chat's skills for the "/" list (#6171), read while it is up.
+    @State private var skillPicks = SkillPicks()
     /// Escape dismissed the open "/" list while keeping focus in the box; resets when "/" leaves the draft or focus ends.
     @State private var slashDismissed = false
     /// `/permissions` (#6513): the mode list it opens, and the mode picked there, applied through `pickMode` once the
@@ -8263,30 +8265,69 @@ struct Composer: View, Equatable {
     /// `/model` only where typing it switches the model (`Session.takesModelCommand`): a runtime's session that takes a
     /// model through its menus would get the words as a message (#8144). `/permissions` where the mode can be switched
     /// here (#6513); another Persona conversation lists it alone, never an Agent's quick messages (#7996 review).
-    private var slashRows: [SlashMenuRow] {
-        guard focused, !slashDismissed, draftState.hasSlashPrefix else { return [] }
+    /// The chat's skills follow (#6171): in Persona's conversations for "/" alone, in an Agent's once a word is typed
+    /// (`SlashList.make`). Nothing here runs unless the draft starts with "/"; while the keyboard still composes
+    /// (Pinyin's letters) the list follows the confirmed word.
+    private var slashList: SlashList {
+        guard focused, !slashDismissed, draftState.hasSlashPrefix else { return .closed }
+        let draft = TypedText.confirmedFocused ?? text
+        guard let query = SlashMenuRow.query(draft, picked: slashPicked) else { return .closed }
         let plain = usesShellComposer || !AppStyle.current.usesBeautifulUI
         let assistant = model.session(key)?.assistant == true
         let agentList = !shellChat && !assistant && plain
         // The prompt bar has its own "/" menu; this list is the shell's and the plain input line's.
         let mainList = isMainAssistantChat && plain
         let saved = plain ? visibleSavedPrompts : []
+        let base: [SlashMenuRow]
         if assistant, !mainList {
-            var base = (!shellChat && plain && canPickPermissions) ? [SlashMenuRow.permissions] : []
-            if plain, directionClear != nil { base.append(.directionClear) }
-            base += saved.map(SlashMenuRow.saved)
-            guard !base.isEmpty, text.hasPrefix("/"), text != slashPicked else { return [] }
-            return SlashMenuRow.matching(text, in: base)
+            var rows = (!shellChat && plain && canPickPermissions) ? [SlashMenuRow.permissions] : []
+            if plain, directionClear != nil { rows.append(.directionClear) }
+            base = SlashMenuRow.matching(draft, in: rows + saved.map(SlashMenuRow.saved))
+        } else {
+            base = SlashMenuRow.slashRows(draft: draft, picked: slashPicked, showsList: agentList || mainList,
+                                          model: model.session(key)?.takesModelCommand == true, permissions: canPickPermissions,
+                                          loop: canLoop, agentClear: canClear && !status.isActive && !clearing, mainClear: offersMainClear,
+                                          saved: saved, includeMaintenance: composerOffersMaintenance)
         }
-        return SlashMenuRow.slashRows(draft: text, picked: slashPicked, showsList: agentList || mainList,
-                                       model: model.session(key)?.takesModelCommand == true, permissions: canPickPermissions,
-                                       loop: canLoop, agentClear: canClear && !status.isActive && !clearing, mainClear: offersMainClear,
-                                       saved: saved, includeMaintenance: composerOffersMaintenance)
+        let skills = plain && skillSource != nil
+            ? SlashList.Skills(phase: skillPicks.phase, matching: assistant || !query.isEmpty ? skillPicks.ranked(query) : [], bare: assistant)
+            : nil
+        return SlashList.make(base: base, query: query, skills: skills)
+    }
+
+    /// Where this chat's skills come from (#6171): an Agent's session, or Persona's conversation on the launcher picked
+    /// for its next message (`assistantLaunchers`, what the send names). The iPhone and iPad list them; the frozen Mac
+    /// and visionOS composers do not.
+    private var skillSource: SkillSource? {
+        #if os(iOS)
+        guard let session = model.session(key) else { return nil }
+        if session.assistant {
+            return SkillSource(route: .assistant(machine: key.machineRef, session: key.sessionID, launcher: model.assistantLaunchers[key]),
+                               manager: session.manager ?? model.assistantItemManagers[key])
+        }
+        return SkillSource(route: .session(key), manager: session.manager)
+        #else
+        return nil
+        #endif
+    }
+
+    /// The catalog to read while the "/" list is up: once each time it opens, never per keystroke.
+    private var slashSkillRequest: SkillSource? {
+        guard focused, !slashDismissed, draftState.hasSlashPrefix else { return nil }
+        return skillSource
     }
 
     /// A "/" row picked: its text in the box to send or edit, as on the web; an agent's /clear asks first, as the + menu's.
     /// The main conversation's /clear runs at once; /permissions opens the mode list (#6513).
     private func pickSlash(_ row: SlashMenuRow, promptEpoch: Int) {
+        if let skill = row.skill {
+            // A skill goes over the box, as the web's pick (#6171): the "/word" typed for it leaves.
+            quoteMention(.skill(skill))
+            text = ""
+            selection = TextSelection(insertionPoint: text.endIndex)
+            focused = true
+            return
+        }
         #if os(iOS)
         if let id = row.savedID {
             fillSavedPrompt(id, epoch: promptEpoch, pinned: false)
@@ -8336,7 +8377,7 @@ struct Composer: View, Equatable {
 
     private var activeListKeys: ComposerListKeys? {
         if let mentionListKeys { return mentionListKeys }
-        guard !slashRows.isEmpty else { return nil }
+        guard !slashList.isEmpty else { return nil }
         return ComposerListKeys(dismissID: "slash") {
             withAnimation(Theme.Motion.standard) { slashDismissed = true }
         }
@@ -8362,7 +8403,8 @@ struct Composer: View, Equatable {
                              workspaces: filter == nil && offersWorkspaceMentions, roles: filter == nil && offersRoleMentions,
                              rolesOnly: !usesShellComposer, directions: directions, filter: filter,
                              // Persona's conversation: its tasks lead the list (they had a panel of their own above it).
-                             tasks: filter == nil && assistantChrome && usesShellComposer ? key.sessionID : nil)
+                             tasks: filter == nil && assistantChrome && usesShellComposer ? key.sessionID : nil,
+                             skills: filter == nil && usesShellComposer ? skillSource : nil)
     }
 
     private var offersRoleMentions: Bool { model.collaborationRolesEnabled(for: key) }
@@ -8680,10 +8722,10 @@ struct Composer: View, Equatable {
                 #endif
                 // In the stack, not over it: the composer sits in its own hosting controller, which takes no touches
                 // outside its bounds (#518).
-                let slash = slashRows
+                let slash = slashList
                 if !slash.isEmpty {
                     let epoch = savedPrompts.epoch
-                    SlashMenu(rows: slash, dismiss: { withAnimation(Theme.Motion.standard) { slashDismissed = true } }) {
+                    SlashMenu(rows: slash.rows, status: slash.status, dismiss: { withAnimation(Theme.Motion.standard) { slashDismissed = true } }) {
                         pickSlash($0, promptEpoch: epoch)
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -8975,9 +9017,14 @@ struct Composer: View, Equatable {
         #endif
         .stackSegment() // split `Composer.body`'s modifier chain so `session` stays well under `MainPagesStackTests`'s stack budget
         .animation(Theme.Motion.standard, value: suggestion)
-        .animation(Theme.Motion.standard, value: slashRows.isEmpty)
+        .animation(Theme.Motion.standard, value: slashList.isEmpty)
         .animation(Theme.Motion.standard, value: mentionShown == nil)
-        .preference(key: MentionMenuOpen.self, value: mentionShown != nil || !slashRows.isEmpty)
+        .preference(key: MentionMenuOpen.self, value: mentionShown != nil || !slashList.isEmpty)
+        // The chat's skills, read each time the "/" list opens (#6171); an answer after it closed changes nothing.
+        .task(id: slashSkillRequest) {
+            guard let request = slashSkillRequest else { return }
+            await skillPicks.load(request, api: model.api(request.group), cache: model.link(request.group)?.skillCatalogs)
+        }
         // Another @word, or none (deleted, sent, the keyboard gone): a list put away for the last one opens again.
         .onChange(of: mentionToken?.start) { _, start in
             // Marked text hides the list without ending its @word: a list put away stays away once the words are confirmed.
@@ -9401,7 +9448,10 @@ struct SlashMenuRow: Identifiable, Equatable {
     var text: String
     /// A saved prompt's id (#9436): its row may share a word with a command of the chat's, and stays a row of its own.
     var savedID: String? = nil
-    var id: String { savedID.map { "saved:\($0)" } ?? word }
+    /// A skill of the chat's (#6171): picking it puts the skill over the box (`ContextRef.skill`), typing nothing. It
+    /// may share a word with a command or a saved prompt and stays a row of its own.
+    var skill: CLISkill? = nil
+    var id: String { skill.map { "skill:\($0.id)" } ?? savedID.map { "saved:\($0)" } ?? word }
 
     /// A saved prompt as a row (docs/apple/ios.md "Saved prompts"): its name after "/", **Saved** as where it comes from,
     /// and its text, which picking it types into the box.
@@ -9409,11 +9459,20 @@ struct SlashMenuRow: Identifiable, Equatable {
         SlashMenuRow(word: "/" + p.name, detail: savedDetail, text: p.text, savedID: p.id)
     }
 
+    /// A skill as a row: its name after "/", **Skill** as where it comes from, and what it does at the row's end.
+    static func skill(_ s: CLISkill) -> SlashMenuRow {
+        SlashMenuRow(word: "/" + s.name, detail: skillDetail, text: "", skill: s)
+    }
+
     /// A saved prompt's row says where it comes from (#9436), in both "/" lists.
     static let savedDetail = String(localized: "Saved [Slash Menu 9436a1]", comment: "Slash list: where a row comes from, the user's saved prompts")
+    static let skillDetail = String(localized: "Skill [Slash Menu 6171]", comment: "Slash list: where a row comes from, the skills this chat can use")
 
-    /// What a quick message sends, shown at the row's end; a command is its own text.
-    var preview: String? { text.hasPrefix("/") ? nil : text }
+    /// What a quick message sends, or what a skill does, shown at the row's end; a command is its own text.
+    var preview: String? {
+        if let skill { return skill.description.flatMap { $0.isEmpty ? nil : $0 } }
+        return text.hasPrefix("/") ? nil : text
+    }
 
     static let model = SlashMenuRow(word: "/model", detail: String(localized: "Switch model"), text: "/model ")
     /// Persona's own (#6513, the web's #6476): opens the permission mode list instead of going to the agent.
@@ -9462,24 +9521,85 @@ struct SlashMenuRow: Identifiable, Equatable {
     /// The rows for a draft: one word after a "/" at the start, matched at the start of the command or anywhere in its
     /// description; nothing for any other draft.
     static func matching(_ draft: String, in rows: [SlashMenuRow]) -> [SlashMenuRow] {
-        guard draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) else { return [] }
-        let query = draft.dropFirst().lowercased()
+        guard let query = query(draft) else { return [] }
         guard !query.isEmpty else { return rows }
-        return rows.filter { $0.word.dropFirst().lowercased().hasPrefix(query) || $0.detail.contains(query) }
+        let q = query.lowercased()
+        return rows.filter { $0.word.dropFirst().lowercased().hasPrefix(q) || $0.detail.contains(q) }
     }
+
+    /// The word after the "/" while the draft is one, and the list may be up: "" for "/" alone; nil for anything else
+    /// ("/path more words", a draft that does not start with "/") or the very draft a row was picked into.
+    static func query(_ draft: String, picked: String? = nil) -> String? {
+        guard draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace), draft != picked else { return nil }
+        return String(draft.dropFirst())
+    }
+}
+
+/// What the "/" list shows: its rows and, while it has some to say, one quiet line under them (#6171).
+struct SlashList: Equatable {
+    var rows: [SlashMenuRow] = []
+    var status: String? = nil
+
+    static let closed = SlashList()
+    var isEmpty: Bool { rows.isEmpty && status == nil }
+
+    /// The skills a chat offers in its "/" list: where their read is, those that match the word, and whether "/" alone
+    /// lists them (Persona's conversations and the new conversation page) or only a typed word does (an Agent's chat,
+    /// whose own commands "/" alone shows first, as the web's #12535).
+    struct Skills: Equatable {
+        var phase: SkillPicks.Phase
+        var matching: [CLISkill]
+        var bare: Bool
+    }
+
+    /// The chat's own rows (`base`, already matched to the word), then its skills; the quiet line says the skills are on
+    /// their way, or why "/" alone lists nothing. A typed word that matches nothing closes the list as it always did, so
+    /// a path or a word of the message never leaves a line over the box; one with another "/" in it (a path) never
+    /// shows the loading line either. Without skills (`skills` nil: the frozen Mac, a chat that has none to offer) the
+    /// list is `base`, as before.
+    static func make(base: [SlashMenuRow], query: String, skills: Skills?) -> SlashList {
+        guard let skills else { return SlashList(rows: base) }
+        let lists = skills.bare || !query.isEmpty
+        guard lists else { return SlashList(rows: base) }
+        let rows = base + skills.matching.map(SlashMenuRow.skill)
+        let status: String?
+        switch skills.phase {
+        case .idle, .loading:
+            status = (rows.isEmpty || skills.matching.isEmpty) && !query.contains("/") ? loadingLine : nil
+        case .failed where rows.isEmpty && query.isEmpty:
+            status = failedLine
+        case _ where rows.isEmpty && query.isEmpty:
+            status = noneLine
+        default:
+            status = nil
+        }
+        return SlashList(rows: rows, status: status)
+    }
+
+    static let loadingLine = String(localized: "Loading skills…", comment: "Slash list: the chat's skills are still being read")
+    static let noneLine = String(localized: "No skills here", comment: "Slash list: this chat has no skills to offer")
+    static let failedLine = String(localized: "Couldn't load skills right now", comment: "Slash list: the chat's skills could not be read (offline, timed out)")
 }
 
 /// The "/" list over the composer: a tap puts the row's text in the box (it does not send). Past five and a half rows it
 /// scrolls, the half row saying so, and it shares `MentionMenu.cap` against `mentionRoom` so overflow stays reachable and
 /// unclipped above the editor (#32104). Escape (hardware or VoiceOver) and tapping the transcript dismiss it cleanly.
+/// A chat's skills follow its own rows under a hairline, and `status` is the quiet line under them (#6171). Rows that
+/// change while a finger is on one (skills read late) wait for it to lift, so the row under it never moves.
 struct SlashMenu: View {
     var rows: [SlashMenuRow]
+    var status: String? = nil
     var dismiss: (() -> Void)? = nil
     var pick: (SlashMenuRow) -> Void
     @Environment(\.mentionRoom) private var room
     /// One row's height and the list's own height as drawn (quantized to prevent layout feedback loops).
     @State private var rowHeight: CGFloat = 0
     @State private var ownHeight: CGFloat = 0
+    /// A finger is on a row: what the list showed then, until it lifts.
+    @State private var pressed = false
+    @State private var held: SlashList?
+
+    private var shown: SlashList { held ?? SlashList(rows: rows, status: status) }
 
     private var cap: CGFloat {
         MentionMenu.cap(row: rowHeight > 0 ? rowHeight : Theme.Size.tapTarget, page: room?.mentionPage ?? 0,
@@ -9499,6 +9619,9 @@ struct SlashMenu: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
             if abs(ownHeight - h) >= 0.5 { ownHeight = h }
         }
+        .onChange(of: pressed) { _, down in
+            held = down ? SlashList(rows: rows, status: status) : nil
+        }
         .onKeyPress(.escape) {
             guard let dismiss else { return .ignored }
             dismiss()
@@ -9511,34 +9634,63 @@ struct SlashMenu: View {
     }
 
     private var list: some View {
-        VStack(spacing: 0) {
-            ForEach(rows) { row in
-                Button { pick(row) } label: {
-                    HStack(spacing: Theme.Space.s) {
-                        Text(row.word).font(Theme.Font.code).foregroundStyle(.primary).fixedSize()
-                        Text(row.detail).font(Theme.Font.secondary).foregroundStyle(.secondary).truncationMode(.tail)
-                        Spacer(minLength: Theme.Space.s)
-                        if let preview = row.preview {
-                            Text("「\(preview)」").font(Theme.Font.caption).foregroundStyle(.tertiary).truncationMode(.tail)
-                                .layoutPriority(-1)
-                        }
+        let shown = shown
+        return VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                ForEach(Array(shown.rows.enumerated()), id: \.element.id) { i, row in
+                    if i > 0, row.skill != nil, shown.rows[i - 1].skill == nil {
+                        Divider().padding(.horizontal, Theme.Space.m)
                     }
+                    Button { pick(row) } label: {
+                        HStack(spacing: Theme.Space.s) {
+                            Text(row.word).font(Theme.Font.code).foregroundStyle(.primary).fixedSize()
+                            Text(row.detail).font(Theme.Font.secondary).foregroundStyle(.secondary).truncationMode(.tail)
+                            Spacer(minLength: Theme.Space.s)
+                            if let preview = row.preview {
+                                Text("「\(preview)」").font(Theme.Font.caption).foregroundStyle(.tertiary).truncationMode(.tail)
+                                    .layoutPriority(-1)
+                            }
+                        }
+                        .lineLimit(1)
+                        .padding(.horizontal, Theme.Space.m)
+                        .scaledFrame(minHeight: Theme.Size.tapTarget)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(SlashRowStyle(pressed: $pressed))
+                    .accessibilityLabel(row.word)
+                    .accessibilityHint(row.preview.map { "\(row.detail), \($0)" } ?? row.detail)
+                    .accessibilityIdentifier(row.skill.map { "slash-menu.skill.\($0.name)" } ?? "slash-menu.\(row.word)")
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                guard !shown.rows.isEmpty else { return }
+                let next = (h / CGFloat(shown.rows.count)).rounded()
+                if abs(rowHeight - next) >= 0.5 { rowHeight = next }
+            }
+            if let status = shown.status {
+                Text(status)
+                    .font(Theme.Font.secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Theme.Space.m)
                     .scaledFrame(minHeight: Theme.Size.tapTarget)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(row.word)
-                .accessibilityHint(row.detail)
-                .accessibilityIdentifier("slash-menu.\(row.word)")
+                    .accessibilityIdentifier("slash-menu.status")
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-            guard !rows.isEmpty else { return }
-            let next = (h / CGFloat(rows.count)).rounded()
-            if abs(rowHeight - next) >= 0.5 { rowHeight = next }
-        }
+    }
+}
+
+/// A "/" row dims while pressed, as a plain button does, and says when a finger is on it (`SlashMenu.held`).
+private struct SlashRowStyle: ButtonStyle {
+    @Binding var pressed: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .onChange(of: configuration.isPressed) { _, down in
+                if pressed != down { pressed = down }
+            }
     }
 }
 

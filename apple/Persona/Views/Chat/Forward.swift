@@ -66,7 +66,8 @@ nonisolated enum ForwardMessage {
     static func body(_ raw: String, machine: String? = nil, limit: Int = ForwardMessage.limit) -> String {
         let parsed = ContextRef.parse(MessageSource.strippingMetadata(raw))
         var parts: [String] = []
-        for r in parsed.refs where r.isQuote {
+        // A picked skill (#6171) was for that chat's Agent, not something the message says.
+        for r in parsed.refs where r.isQuote && r.kind != ContextRef.skillKind {
             let lines = [r.quoteHeading] + r.text.components(separatedBy: "\n")
             parts.append(lines.map { "> " + $0 }.joined(separator: "\n"))
         }

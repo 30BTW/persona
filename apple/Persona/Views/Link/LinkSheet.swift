@@ -107,6 +107,8 @@ nonisolated struct ContextRef: Identifiable, Hashable, Sendable, Codable {
             // The hub's side-conversation note is for the Agent: the bubble's line says what it means (#24294).
             guard kind != sideRequestKind else { continue }
             guard kind != "compaction-recovery" else { continue }
+            // What the hub tells the Agent to read for a picked skill: for the model, the skill's own block says it (#6171).
+            guard kind != "skill-instructions" else { continue }
             // Match Web: old recovery headers carry a checkpoint and omit the URL that picked quotes serialize.
             if kind == "context", a["url"] == nil,
                let checkpoint = a["checkpoint"], !checkpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -169,6 +171,7 @@ nonisolated struct ContextRef: Identifiable, Hashable, Sendable, Codable {
         case "doc": Theme.Icon.document
         case "edit": Theme.Icon.ai
         case "workspace": Theme.Icon.folder
+        case Self.skillKind: Theme.Icon.skills
         case ForwardMessage.kind: Theme.Icon.forwardMessage
         default: Theme.Icon.quote
         }

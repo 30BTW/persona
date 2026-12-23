@@ -31,6 +31,8 @@ final class HubLink: Identifiable {
     @ObservationIgnored let agentsDisplay: AgentsDisplayStore
     /// The last good workspace snapshot for this group's @ menus; replaced, never accumulated, and dropped with the link.
     @ObservationIgnored let workspaceMentions = MentionWorkspaceCache()
+    /// The last good skill catalogs for this group's "/" and @ lists (#6171): a few, in memory, dropped with the link.
+    @ObservationIgnored let skillCatalogs = SkillCatalogCache()
     /// The group's manager roster as AppModel last read it (`GET /api/v1/managers`), gating task/module routes by the
     /// target Manager's own advertised capability (#34278); nil before it is read or from a hub without one.
     @ObservationIgnored var managerRoster: @MainActor () -> ManagerRoster? = { nil }

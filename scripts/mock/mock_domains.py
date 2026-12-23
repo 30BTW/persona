@@ -185,6 +185,7 @@ DOMAINS = [
     "sharing_mock",  # first-use conversation links and document reviews, MOCK_SHARING
     "swarm_mock",  # main Assistant and widget worker Live Swarm Board, MOCK_SWARM
     "big_download_mock",  # downloads of hundreds of MB from disk, Range / If-Range and their faults (#37542), MOCK_BIG_DOWNLOAD
+    "skill_catalog_mock",  # a chat's skills for its / and @ lists (#6171), MOCK_SKILL_CATALOG
 ]
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")

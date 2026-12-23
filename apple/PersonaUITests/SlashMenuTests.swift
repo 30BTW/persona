@@ -58,6 +58,52 @@ final class SlashMenuTests: XCTestCase {
         clear(field)
     }
 
+    /// The mock's skills (MOCK_SKILL_CATALOG=1), or nil when it has none.
+    @MainActor private func mockSkills() async throws -> [String]? {
+        var request = URLRequest(url: try XCTUnwrap(URL(string: hub + "/api/v1/sessions/studio/a1f3c2d4-0000-4000-8000-000000000003/skills")))
+        request.setValue("Bearer mock", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        let body = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return (body?["skills"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+    }
+
+    /// An Agent's skills follow its commands once a word is typed (#6171), and a pick puts the skill over the box,
+    /// typing nothing.
+    @MainActor func testASkillFollowsTheCommandsAndAPickPutsItOverTheBox() async throws {
+        guard try await mockSkills()?.contains("code-review") == true else {
+            throw XCTSkip("this mock hub has no skills: start it with MOCK_SKILL_CATALOG=1")
+        }
+        let app = launch()
+        let field = composer(app)
+        XCTAssertTrue(field.waitForExistence(timeout: 20), "no composer:\n\(app.debugDescription)")
+        field.tap()
+        clear(field)
+        field.typeText("/")
+        XCTAssertTrue(app.buttons["slash-menu./compact"].waitForExistence(timeout: 5), "no / list:\n\(app.debugDescription)")
+        // "/" alone: the Agent's own commands, no skills.
+        XCTAssertFalse(app.buttons["slash-menu.skill.code-review"].exists, "an Agent's / alone listed its skills")
+        field.typeText("co")
+        let skill = app.buttons["slash-menu.skill.code-review"]
+        XCTAssertTrue(skill.waitForExistence(timeout: 10), "no skill row:\n\(app.debugDescription)")
+        XCTAssertGreaterThan(skill.frame.minY, app.buttons["slash-menu./context"].frame.minY, "the skill must follow the commands")
+        shot(app, "skills")
+        skill.tap()
+        let quotes = app.descendants(matching: .any)["composer.quotes"].firstMatch
+        XCTAssertTrue(quotes.waitForExistence(timeout: 5), "the skill did not go over the box:\n\(app.debugDescription)")
+        let emptied = Date.now.addingTimeInterval(5)
+        while let v = field.value as? String, !v.isEmpty, v != field.placeholderValue, Date.now < emptied { usleep(200_000) }
+        let left = field.value as? String
+        XCTAssertTrue(left == nil || left == "" || left == field.placeholderValue, "the /word stayed in the box: \(left ?? "")")
+        XCTAssertFalse(app.descendants(matching: .any)["slash-menu"].firstMatch.exists, "the list stayed open after a pick")
+        shot(app, "skill-picked")
+        // Its ×: a picked skill stays with the draft across launches, and a taller box would move the next test's list.
+        let remove = quotes.buttons.firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 2), "no × on the picked skill:\n\(app.debugDescription)")
+        remove.tap()
+        XCTAssertTrue(quotes.waitForNonExistence(timeout: 5), "the × did not take the skill off:\n\(app.debugDescription)")
+    }
+
     @MainActor func testACommandPickedStaysInTheBoxWithTheListClosed() {
         let app = launch()
         let field = composer(app)

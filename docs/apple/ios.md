@@ -554,8 +554,23 @@ Chat page:
   Agent drafts consisting of / plus a word show `SlashMenu` above input: /继续 (continue), /提交 (commit), /汇报 (report), /compact, /context, /model when selectable, /clear when allowed,
   same web ordering; command and description per row, quick-message original text right; further typing filters command prefixes/descriptions. Tap fills input, does not send
   (/clear uses existing confirmation); an exact inserted command such as /context does not reopen the list until draft changes. Beyond 5½ rows scroll internally.
-  Assistant chats have none, like web, except the main chat keeps those rows and adds `/clear` when the hub has `assistant_main_clear` (#5100); that `/clear` does not ask first. In `Composer` VStack, not overlay, because the composer's own hosting controller makes out-of-bounds overlays untappable (#518).
-  + Shortcuts unchanged; `-openSlashMenu YES` screenshots (`-openSlashMenu /re` opens it on that draft), `PersonaUITests/SlashMenuTests` both layouts.
+  Assistant chats have no Agent commands, like web, except the main chat keeps those rows and adds `/clear` when the hub has `assistant_main_clear` (#5100); that `/clear` does not ask first. In `Composer` VStack, not overlay, because the composer's own hosting controller makes out-of-bounds overlays untappable (#518).
+  + Shortcuts unchanged; `-openSlashMenu YES` screenshots (`-openSlashMenu /re` opens it on that draft; the new conversation page takes it too), `PersonaUITests/SlashMenuTests` both layouts.
+- **Skills in the / and @ lists** (#6171, web #8576 / #12535, `Views/Chat/SkillPicks.swift`): on iPhone and iPad the "/" list adds the skills the chat can use after its own rows and saved prompts,
+  under a hairline, as `/name` with **Skill** and what it does at the row's end. Persona's conversations (main, side, directions) and the new conversation page list them for "/" alone;
+  an Agent's chat lists its commands for "/" alone and adds skills once a word is typed, as the web does. A word ranks them as the web's `rankSlashSkills`: the name equal, then
+  starting with it, then containing it, then a description containing it. The @ list has the same skills as a group after the files. Sources: an Agent's
+  `GET /api/v1/sessions/{mid}/{sid}/skills`; Persona's `GET /api/v1/assistant/skills` with the conversation (and the launcher picked for its next message, `assistantLaunchers`),
+  or, on the new conversation page, the assistant's computer and the launcher picked there; each names its manager. The catalog is read once each time a list opens,
+  never per keystroke; each `HubLink` keeps the last few in memory (`SkillCatalogCache`), so a later opening lists them at once. Until the first read answers the list shows its
+  own rows and the line "Loading skills…"; rows that arrive while a finger is on a row wait for it to lift. An older hub or computer, a runtime without a catalog or a guest
+  conversation offers none, and "/" alone with nothing else to list says "No skills here" ("Couldn't load skills right now" for an offline computer). A typed word
+  that matches nothing closes the list as before (unlike the web's "No matching commands or skills"), so a path or a word of the message never leaves a line over
+  the box; a word with another "/" (a path) never shows "Loading skills…" either. The list still closes for a draft with a space ("/path more words").
+  While the keyboard still composes (Pinyin's letters) the list follows the confirmed word (`TypedText.confirmedFocused`). Picking a skill takes the "/word" out of the box and
+  puts the skill over it as one compact line (its name, ×); the message carries it as `<persona-context kind="skill" title="…" url="" ref="…">`, the web's block, and the hub
+  checks it again on send. A launcher picked on the new conversation page takes picked skills off, with a toast. Sent bubbles show it as "Skill · name"; the hub's
+  `skill-instructions` block is not drawn. Tests: `PersonaTests/SkillPicksTests.swift`.
 - **Typing @ offers files, folders, workspaces and sessions** (#2319, workspaces #2599; matches web `ComposerPanel` / `lib/mentions.ts`): in `ShellComposerBar` (Agent and assistant chats, and the shell's
   new conversation, `StarterComposer`), an `@word` before the caret, at the start or after whitespace (an e-mail address opens nothing) and not while the keyboard still
   has marked text (Pinyin; `TypedText.composingFocused`), shows `ComposerMentionMenu` above the input where `SlashMenu` sits: the files this chat's tools read or wrote
@@ -3943,7 +3958,8 @@ web's routes (`docs/protocol/protocol.md`, `/api/v1/assistant/saved-prompts`) an
 - **The `/` lists**: the plain composer's (`SlashMenuRow.slashRows`, also in chats that have no commands of their own) and
   BeautifulUI's prompt bar (`promptCommands`) list them after the chat's own commands and before extensions' quick
   prompts, as `/name` with **Saved**; picking one types its text into the box and never sends it. A saved `/commit`
-  beside the chat's own is a row of its own (ids `saved:<id>`). Persona chats, which have no agent commands, list the saved prompts (the main chat after its `/clear`).
+  beside the chat's own is a row of its own (ids `saved:<id>`). Persona chats, which have no agent commands, list the saved prompts (the main chat after its `/clear`),
+  and so does the new conversation page; the chat's skills follow them ("Skills in the / and @ lists").
 - **Assistant Profile › In Chats › Saved Prompts** (`Views/Settings/SavedPromptsView.swift`; both styles): each prompt's
   `/name` and its text's first two lines, New Prompt, and per row (context menu, swipe, VoiceOver actions) Edit, Move Up /
   Move Down (`PUT …/order`) and Delete, confirmed through `accessibleConfirmationDialog` (an alert at the largest text sizes). Delete and a move show at once and come back with the reason when the

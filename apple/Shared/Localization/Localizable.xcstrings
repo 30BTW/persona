@@ -46040,6 +46040,30 @@
         }
       }
     },
+    "Couldn't load skills right now": {
+      "comment": "Slash list: the chat's skills could not be read (offline, timed out)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't load skills right now"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今はスキルを読み込めません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时读不到技能"
+          }
+        }
+      }
+    },
     "Couldn't read this file. [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -127821,6 +127845,30 @@
         }
       }
     },
+    "Loading skills…": {
+      "comment": "Slash list: the chat's skills are still being read",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading skills…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキルを読み込み中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在读取技能…"
+          }
+        }
+      }
+    },
     "Loading subagents… [Session Overview]": {
       "extractionState": "manual",
       "localizations": {
@@ -149039,6 +149087,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有分支会话"
+          }
+        }
+      }
+    },
+    "No skills here": {
+      "comment": "Slash list: this chat has no skills to offer",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No skills here"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここで使えるスキルはありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这里没有可用的技能"
           }
         }
       }
@@ -195158,6 +195230,30 @@
         }
       }
     },
+    "Remove Skill": {
+      "comment": "Takes a picked skill off the next message (#6171)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Skill"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキルを外す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除技能"
+          }
+        }
+      }
+    },
     "Remove Task": {
       "localizations": {
         "en": {
@@ -205194,6 +205290,30 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Skill [Slash Menu 6171]": {
+      "comment": "Slash list: where a row comes from, the skills this chat can use",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skill"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "技能"
+          }
+        }
+      }
     },
     "Skill Package [Settings Skills]": {
       "extractionState": "manual",
@@ -230974,6 +231094,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "已从 %1$@ 切换到 %2$@"
+          }
+        }
+      }
+    },
+    "Switched models, so the picked skills were removed": {
+      "comment": "New conversation: another model was picked, and the skills picked for the old one came off the message",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switched models, so the picked skills were removed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデルを切り替えたので、選んだスキルを外しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "换了模型，之前选的技能已去掉"
           }
         }
       }
@@ -301076,6 +301220,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "技能"
+          }
+        }
+      }
+    },
+    "Skill · %@": {
+      "comment": "A skill picked to go with a message (#6171), in the sent bubble",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skill · %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキル · %1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "技能 · %1$@"
           }
         }
       }

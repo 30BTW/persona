@@ -1163,7 +1163,11 @@ These demonstrate rendered interaction, not production connectivity or model exe
 Runtime contracts were checked against the official
 [Codex app-server skills documentation](https://developers.openai.com/codex/app-server/#skills) and
 [Claude skills documentation](https://code.claude.com/docs/en/skills).
-No native client feature or build is part of this Web-only change.
+No native client feature or build was part of the Web change.
+
+**iPhone and iPad** (#6171) read the same endpoints (an Agent's `GET /api/v1/sessions/{mid}/{sid}/skills`, Persona's
+`GET /api/v1/assistant/skills`, the new conversation page with its picked launcher) and send the same block; no hub
+change. Their "/" and @ lists are in `docs/apple/ios.md` ("Skills in the / and @ lists").
 
 ## Workspace mentions (2026-11-06, #5594)
 

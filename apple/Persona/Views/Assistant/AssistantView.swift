@@ -1943,6 +1943,8 @@ struct StarterComposer: View {
     @State private var mentionKeys = MentionMenuKeys()
     /// Escape dismissed the open "/" list while keeping focus in the box.
     @State private var slashDismissed = false
+    /// The skills a conversation started here can use, for the "/" list (#6171), read while it is up.
+    @State private var skillPicks = SkillPicks()
     @State private var selection: TextSelection?
     @FocusState private var fieldFocused: Bool
     #if os(iOS)
@@ -2156,14 +2158,43 @@ struct StarterComposer: View {
         mentionShown.map { ComposerListKeys(keys: mentionKeys, token: $0) }
     }
 
-    private var slashRows: [SlashMenuRow] {
-        guard offersClear, focused, !slashDismissed else { return [] }
-        return SlashMenuRow.matching(text, in: [.clear])
+    /// The "/" list: the cleared main conversation's `/clear` (#5100), the saved prompts, then the skills a conversation
+    /// started here can use, for "/" alone too (#6171). Nothing here runs unless the draft starts with "/"; while the
+    /// keyboard still composes (Pinyin's letters) the list follows the confirmed word.
+    private var slashList: SlashList {
+        guard focused, !slashDismissed, text.first == "/" else { return .closed }
+        let draft = TypedText.confirmedFocused ?? text
+        guard let query = SlashMenuRow.query(draft) else { return .closed }
+        let base = SlashMenuRow.matching(draft, in: (offersClear ? [SlashMenuRow.clear] : []) + savedPromptRows)
+        let skills = skillSource != nil ? SlashList.Skills(phase: skillPicks.phase, matching: skillPicks.ranked(query), bare: true) : nil
+        return SlashList.make(base: base, query: query, skills: skills)
+    }
+
+    /// The catalog to read while the "/" list is up: once each time it opens, never per keystroke.
+    private var slashSkillRequest: SkillSource? {
+        guard focused, !slashDismissed, text.first == "/" else { return nil }
+        return skillSource
+    }
+
+    /// A "/" row picked: `/clear` does nothing here (the box empties), a saved prompt's text goes in the box, a skill
+    /// over it (#6171).
+    private func pickSlash(_ row: SlashMenuRow) {
+        if let skill = row.skill {
+            if let updated = ContextRef.addingMention(.skill(skill), to: quotes) { quotes = updated }
+            text = ""
+        } else if row.savedID != nil {
+            text = row.text
+            // A saved prompt that is itself one "/word" would open the list on it again.
+            if SlashMenuRow.query(text) != nil { slashDismissed = true }
+        } else {
+            text = ""
+        }
+        selection = TextSelection(insertionPoint: text.endIndex)
     }
 
     private var activeListKeys: ComposerListKeys? {
         if let mentionListKeys { return mentionListKeys }
-        guard !slashRows.isEmpty else { return nil }
+        guard !slashList.isEmpty else { return nil }
         return ComposerListKeys(dismissID: "slash") {
             withAnimation(Theme.Motion.standard) { slashDismissed = true }
         }
@@ -2180,7 +2211,32 @@ struct StarterComposer: View {
         return MentionSource(machine: machine, workspaces: filter == nil && offersWorkspaceMentions,
                              roles: filter == nil && offersRoleMentions, rolesOnly: shell == nil,
                              directions: filter == nil && shell != nil && offersWorkspaceMentions ? .init(manager: starterManager) : nil,
-                             filter: filter)
+                             filter: filter, skills: filter == nil && shell != nil ? skillSource : nil)
+    }
+
+    /// Where a new conversation's skills come from (#6171): the assistant's computer on the launcher picked here (none:
+    /// the one the hub would start with), as `GET /api/v1/assistant/skills` resolves them for a start. Persona's own new
+    /// conversation on the iPhone and iPad; Health's and a space's start elsewhere and list none.
+    private var skillSource: SkillSource? {
+        #if os(iOS)
+        guard !defaultManager, shell != nil else { return nil }
+        return SkillSource(route: .assistant(machine: machine, session: nil, launcher: shell?.launcher), manager: starterManager)
+        #else
+        return nil
+        #endif
+    }
+
+    /// The current assistant's saved prompts (#9436) for the "/" list, as a conversation of its lists them.
+    private var savedPromptRows: [SlashMenuRow] {
+        #if os(iOS)
+        guard skillSource != nil else { return [] }
+        let store = SavedPromptStore.shared
+        if store.placementManager != nil, store.placementManager != model.promptPlacementManager { return [] }
+        let projection = store.placements.projection
+        return store.prompts.filter { SavedPromptPlacement.visibility($0.id, in: projection) != .hidden }.map(SlashMenuRow.saved)
+        #else
+        return []
+        #endif
     }
 
     private var offersRoleMentions: Bool {
@@ -2272,10 +2328,12 @@ struct StarterComposer: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            let slash = slashRows
+            let slash = slashList
             if !slash.isEmpty {
-                SlashMenu(rows: slash, dismiss: { withAnimation(Theme.Motion.standard) { slashDismissed = true } }) { _ in text = "" }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                SlashMenu(rows: slash.rows, status: slash.status, dismiss: { withAnimation(Theme.Motion.standard) { slashDismissed = true } }) {
+                    pickSlash($0)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if shell != nil, let call, let dialing = model.voice?.starterDialing(page: call.page) {
                 // The iPad's call from here: "Calling…" in the composer's place while the conversation opens.
@@ -2380,8 +2438,21 @@ struct StarterComposer: View {
                 picks = []
             }
         }
-        .animation(Theme.Motion.standard, value: slashRows.isEmpty)
+        .animation(Theme.Motion.standard, value: slashList.isEmpty)
         .animation(Theme.Motion.standard, value: mentionShown == nil)
+        // The skills, read each time the "/" list opens (#6171); an answer after it closed changes nothing.
+        .task(id: slashSkillRequest) {
+            guard let request = slashSkillRequest else { return }
+            await skillPicks.load(request, api: model.api(request.group), cache: model.link(request.group)?.skillCatalogs)
+        }
+        // Skills picked for one launcher are another's no longer (the hub would refuse them on send): another launcher
+        // takes them off, and says so.
+        .onChange(of: shell?.launcher) { _, _ in
+            guard quotes.contains(where: { $0.kind == ContextRef.skillKind }) else { return }
+            withAnimation(Theme.Motion.state) { quotes.removeAll { $0.kind == ContextRef.skillKind } }
+            model.toast = Toast(String(localized: "Switched models, so the picked skills were removed",
+                                       comment: "New conversation: another model was picked, and the skills picked for the old one came off the message"))
+        }
         .onChange(of: mentionToken?.start) { _, start in
             if !TypedText.composingFocused { mentionKeys.follow(start) } // marked text keeps a list put away, away
         }
@@ -2391,7 +2462,7 @@ struct StarterComposer: View {
         .onChange(of: focused) { _, isFocused in
             if !isFocused, slashDismissed { slashDismissed = false }
         }
-        .preference(key: MentionMenuOpen.self, value: mentionShown != nil || !slashRows.isEmpty)
+        .preference(key: MentionMenuOpen.self, value: mentionShown != nil || !slashList.isEmpty)
         // The phone icon's side: the hub asked about voice while the page is in front, and why a call from here did not
         // start (docs/assistant/voice.md 6.14).
         .background { if let call { model.voice?.starterSupport(call, active: phase == .active) } }
@@ -2400,6 +2471,13 @@ struct StarterComposer: View {
             guard shell != nil, let draft = UserDefaults.standard.string(forKey: "openMentionMenu") else { return }
             try? await Task.sleep(for: .seconds(4))
             text = draft.hasPrefix("@") ? draft : "@"
+            selection = .cursor(utf16: text.utf16.count, in: text)
+            focused = true
+        }
+        .task { // `-openSlashMenu YES`: "/" with the keyboard up and its list open (#6171, screenshots); `/re`: that draft
+            guard shell != nil, let draft = UserDefaults.standard.string(forKey: "openSlashMenu") else { return }
+            try? await Task.sleep(for: .seconds(4))
+            text = draft.hasPrefix("/") ? draft : "/"
             selection = .cursor(utf16: text.utf16.count, in: text)
             focused = true
         }

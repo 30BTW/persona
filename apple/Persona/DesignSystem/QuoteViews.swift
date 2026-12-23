@@ -29,9 +29,13 @@ nonisolated extension ContextRef {
 
     /// A row picked in the @ menu, or nil when it is already over the box. Workspaces have an empty URL like an
     /// ordinary quote, so their dedupe is kind + URL + body. A direction is keyed by its ID and canonical session URL,
-    /// separately from an Agent at the same address. Other mention kinds keep their existing URL-only behavior.
+    /// separately from an Agent at the same address. A skill (#6171), whose URL is empty too, by its reference alone.
+    /// Other mention kinds keep their existing URL-only behavior.
     static func addingMention(_ ref: ContextRef, to refs: [ContextRef]) -> [ContextRef]? {
         let there = refs.contains { old in
+            if ref.kind == skillKind || old.kind == skillKind {
+                return ref.skillRef != nil && old.skillRef == ref.skillRef
+            }
             if ref.directionID != nil || old.directionID != nil {
                 return old.directionID == ref.directionID && old.canonicalMentionURL == ref.canonicalMentionURL
             }
@@ -51,7 +55,7 @@ nonisolated extension ContextRef {
 
     /// What the user picked to go with a message (a message, a page's text, a workspace, a session, a recording…),
     /// shown as a quote.
-    var isQuote: Bool { ["quote", "context", "edit", "workspace", ForwardMessage.kind].contains(kind) }
+    var isQuote: Bool { ["quote", "context", "edit", "workspace", Self.skillKind, ForwardMessage.kind].contains(kind) }
 
     var isForward: Bool { kind == ForwardMessage.kind }
 
@@ -102,6 +106,7 @@ nonisolated extension ContextRef {
             return String(localized: "Quoting \(who)")
         case "edit": return String(localized: "Text to change · \(label)")
         case "workspace": return String(localized: "Workspace · \(label)")
+        case Self.skillKind: return String(localized: "Skill · \(label)", comment: "A skill picked to go with a message (#6171), in the sent bubble")
         case ForwardMessage.kind: return ForwardMessage.heading(self)
         default:
             if directionID != nil { return String(localized: "Quoting direction \(label) [Mention Menu]") }
@@ -117,6 +122,7 @@ nonisolated extension ContextRef {
         var flat = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if directionID != nil, flat.count <= 1 { return "" }
         if isSession || kind == "workspace", flat.count > 1 { flat.removeFirst() } // the heading names it already
+        if kind == Self.skillKind, flat.count > 1 { flat.removeFirst() } // where the skill lives, before what it does
         let joined = flat.joined(separator: " ")
         return joined.isEmpty ? String(localized: "No content") : String(joined.prefix(240))
     }
@@ -252,10 +258,15 @@ struct QuoteBar: View {
                     }
                     .transition(transition)
                 } else {
-                    QuoteBarRow(heading: r.quoteHeading, summary: r.quoteSummary, lines: refs.count == 1 ? 2 : 1, tint: tint,
-                                icon: r.isForward ? Theme.Icon.forwardMessage : nil, note: r.route,
-                                removeLabel: r.isForward ? String(localized: "Remove Forward") : String(localized: "Remove Quote"),
-                                compact: compactReplies && r.kind == "quote" && r.route == nil) {
+                    // A picked skill (#6171) is one line: its name, which is what goes; × takes it back.
+                    let skill = r.kind == ContextRef.skillKind
+                    QuoteBarRow(heading: skill ? r.label : r.quoteHeading, summary: skill ? "" : r.quoteSummary,
+                                lines: refs.count == 1 ? 2 : 1, tint: tint,
+                                icon: r.isForward ? Theme.Icon.forwardMessage : skill ? Theme.Icon.skills : nil, note: r.route,
+                                removeLabel: r.isForward ? String(localized: "Remove Forward")
+                                    : skill ? String(localized: "Remove Skill", comment: "Takes a picked skill off the next message (#6171)")
+                                    : String(localized: "Remove Quote"),
+                                compact: skill || (compactReplies && r.kind == "quote" && r.route == nil)) {
                         withAnimation(reduceMotion ? nil : Theme.Motion.state) { refs.removeAll { $0.id == r.id } }
                     }
                     .transition(transition)
@@ -291,8 +302,11 @@ struct QuoteBarRow: View {
         HStack(spacing: Theme.Space.xs) {
             if compact {
                 HStack(spacing: Theme.Space.s) {
+                    if let icon { ThemedIcon(icon).font(Theme.Font.captionStrong).foregroundStyle(tint).accessibilityHidden(true) }
                     Text(heading).font(Theme.Font.captionStrong).foregroundStyle(tint)
-                    Text(summary).font(Theme.Font.caption).foregroundStyle(bui ? theme.colors.ink2 : Color.secondary)
+                    if !summary.isEmpty {
+                        Text(summary).font(Theme.Font.caption).foregroundStyle(bui ? theme.colors.ink2 : Color.secondary)
+                    }
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -29,4 +29,17 @@ enum TypedText {
 
     /// `composingFocused` for a given view (tests).
     @MainActor static func composing(_ view: UITextInput?) -> Bool { view?.markedTextRange != nil }
+
+    /// The focused text view's text without what the keyboard still composes, or nil while nothing is marked: the "/"
+    /// list filters by the confirmed word and stays put while Pinyin's letters are typed (#6171). Read only while the
+    /// draft starts with "/".
+    @MainActor static var confirmedFocused: String? { confirmed(FirstResponder.current as? UITextInput) }
+
+    /// `confirmedFocused` for a given view (tests).
+    @MainActor static func confirmed(_ view: UITextInput?) -> String? {
+        guard let view, let marked = view.markedTextRange,
+              let before = view.textRange(from: view.beginningOfDocument, to: marked.start),
+              let after = view.textRange(from: marked.end, to: view.endOfDocument) else { return nil }
+        return (view.text(in: before) ?? "") + (view.text(in: after) ?? "")
+    }
 }
