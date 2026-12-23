@@ -217,3 +217,49 @@ func updateOccurrence(env *testEnv, ref string, mutate func(*ReminderOccurrence)
 	state.Occurrences[ref] = occ
 	env.store.reminder = state
 }
+
+func TestIssuedReminderIsConsumableAfterFirstInstallationBind(t *testing.T) {
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	env := newTestEnv(t, now, time.UTC)
+	settings := DefaultSettings()
+	settings.Water.Remind = true
+	items := ItemState{Revision: 3, Saved: true, Items: DefaultItemIDs()}
+	env.store.mu.Lock()
+	env.store.settings = settings
+	env.store.items = items
+	env.store.reminder = ReminderState{}
+	env.store.mu.Unlock()
+
+	if err := env.intake.Due(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	issued, err := env.store.LoadReminder(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issued.Occurrences) != 1 {
+		t.Fatalf("occurrences=%d, want one", len(issued.Occurrences))
+	}
+	var ref string
+	for id := range issued.Occurrences {
+		ref = id
+	}
+
+	// The first authenticated generation binds after issuance; it must adopt rather than revoke this occurrence.
+	if err := env.intake.BindQuickInstallation(context.Background(), "installation-1"); err != nil {
+		t.Fatal(err)
+	}
+	rec, duplicate, err := env.intake.ConsumeReminderQuick(context.Background(), ReminderQuickCommand{
+		Ref: ref, Installation: "installation-1", DeviceID: "watch-a", Operation: "operation-issued-0001",
+		InputHash: "hash-issued", Action: ReminderDrink,
+	})
+	if err != nil || duplicate || rec.ReceiptID == "" {
+		t.Fatalf("consume rec=%+v duplicate=%v err=%v", rec, duplicate, err)
+	}
+	env.store.mu.Lock()
+	entries := len(env.store.entries)
+	env.store.mu.Unlock()
+	if entries != 1 {
+		t.Fatalf("entries=%d, want one", entries)
+	}
+}

@@ -195,8 +195,16 @@ func (in *Intake) BindQuickInstallation(ctx context.Context, installation string
 		if current.Installation == installation {
 			return false
 		}
+		firstBind := current.Installation == ""
 		current.Installation = installation
 		for ref, occ := range current.Occurrences {
+			if firstBind && (occ.Installation == "" || occ.Installation == installation) {
+				// Upgrade from a version that did not persist the generation on every occurrence: adopt the first
+				// authenticated generation instead of revoking the notification it just issued.
+				occ.Installation = installation
+				current.Occurrences[ref] = occ
+				continue
+			}
 			if occ.State == OccurrencePending || occ.State == OccurrenceConsuming {
 				occ.State = OccurrenceRevoked
 				current.Occurrences[ref] = occ

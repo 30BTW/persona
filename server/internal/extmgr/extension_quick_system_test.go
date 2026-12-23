@@ -94,13 +94,17 @@ func TestScopedQuickActionEndToEnd(t *testing.T) {
 	watch := deviceToken("watch-quick", roleAnswer)
 	phone := deviceToken("phone-quick", roleFull)
 
-	_, watchList := call(t, mux, "GET", "/api/v1/extensions/-/shortcuts", watch, "")
-	if got := fmt.Sprint(watchList); !strings.Contains(got, "water_today") || strings.Contains(got, "reminder_drink") {
-		t.Fatalf("answer discovery = %v", watchList)
+	_, legacyList := call(t, mux, "GET", "/api/v1/extensions/-/shortcuts", watch, "")
+	if got := fmt.Sprint(legacyList); strings.Contains(got, "water_today") || strings.Contains(got, "reminder_drink") {
+		t.Fatalf("legacy discovery must hide quick actions: %v", legacyList)
 	}
-	_, phoneList := call(t, mux, "GET", "/api/v1/extensions/-/shortcuts", phone, "")
+	_, watchList := call(t, mux, "GET", "/api/v1/extensions/-/shortcuts?quick=1", watch, "")
+	if got := fmt.Sprint(watchList); !strings.Contains(got, "water_today") || strings.Contains(got, "reminder_drink") {
+		t.Fatalf("answer quick discovery = %v", watchList)
+	}
+	_, phoneList := call(t, mux, "GET", "/api/v1/extensions/-/shortcuts?quick=1", phone, "")
 	if got := fmt.Sprint(phoneList); !(strings.Contains(got, "water_today") && strings.Contains(got, "reminder_drink")) {
-		t.Fatalf("full discovery = %v", phoneList)
+		t.Fatalf("full quick discovery = %v", phoneList)
 	}
 
 	code, out := call(t, mux, "POST", "/api/v1/extensions/example-quick/-/shortcut/water_today", watch,

@@ -92,7 +92,7 @@ func (ps *extensions) widgetPlaces(platform string) []WidgetPlace {
 
 // shortcutPlaces are the shortcuts of the extensions that are on and running, localized in l. Quick actions are
 // listed only to the role whose audience and current approval allow them, exactly as shortcutCall checks.
-func (ps *extensions) shortcutPlaces(l i18n.Lang, role string) []ShortcutPlace {
+func (ps *extensions) shortcutPlaces(l i18n.Lang, role string, includeQuick bool) []ShortcutPlace {
 	out := []ShortcutPlace{}
 	if ps == nil {
 		return out
@@ -106,7 +106,9 @@ func (ps *extensions) shortcutPlaces(l i18n.Lang, role string) []ShortcutPlace {
 		}
 		extName := p.L10n.Name(l, p.Manifest.Name)
 		for _, s := range p.Manifest.Shortcuts() {
-			if s.Quick != nil && !quickAllowed(p, s, role) {
+			// Legacy clients send only string values. They must not discover quick-only actions until they opt in
+			// with ?quick=1 and implement the typed envelope; the direct call path rejects their values anyway.
+			if s.Quick != nil && (!includeQuick || !quickAllowed(p, s, role)) {
 				continue
 			}
 			s = p.L10n.Shortcut(l, s)
@@ -471,7 +473,8 @@ func (h *Manager) extensionSystemRoutes(api *http.ServeMux) {
 		if p, ok := r.Context().Value(principalKey{}).(principal); ok {
 			role = p.Role
 		}
-		writeJSON(w, wire.ShortcutPlaces{Shortcuts: h.extensions.shortcutPlaces(h.requestLang(r), role)})
+		includeQuick := r.URL.Query().Get("quick") == "1"
+		writeJSON(w, wire.ShortcutPlaces{Shortcuts: h.extensions.shortcutPlaces(h.requestLang(r), role, includeQuick)})
 	})
 	api.HandleFunc("POST /api/v1/extensions/{id}/-/shortcut/{sid}", func(w http.ResponseWriter, r *http.Request) {
 		var in wire.ShortcutRequest

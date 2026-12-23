@@ -80,7 +80,9 @@ type NotifyRequest struct {
 
 var notifyCategoryIDPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`) })
 var notifyShortcutPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`) })
-var notifyQuickOccurrencePattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,192}$`)
+var notifyQuickOccurrencePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9._:-]{8,192}$`)
+})
 
 // HasQuickActions reports whether any button targets a restricted shortcut instead of ui.action.
 func HasQuickActions(actions []wire.NotifyAction) bool {
@@ -202,7 +204,7 @@ func (r *NotifyRequest) Validate() error {
 		if !notifyShortcutPattern().MatchString(a.Quick.Shortcut) {
 			return errors.New("quick action shortcut is not a shortcut id")
 		}
-		if a.Quick.OccurrenceRef != "" && !notifyQuickOccurrencePattern.MatchString(a.Quick.OccurrenceRef) {
+		if a.Quick.OccurrenceRef != "" && !notifyQuickOccurrencePattern().MatchString(a.Quick.OccurrenceRef) {
 			return errors.New("quick action occurrence reference is invalid")
 		}
 		if a.Quick.OccurrenceRef != "" {

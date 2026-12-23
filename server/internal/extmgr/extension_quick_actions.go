@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -43,10 +43,10 @@ var (
 	errQuickNotFound = errors.New("quick action receipt was not found")
 	errQuickResult   = errors.New("extension returned an invalid quick action result")
 
-	quickOperationPattern  = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,128}$`)
-	quickOccurrencePattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,192}$`)
-	quickOptionPattern     = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
-	quickMetricIDPattern   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	quickOperationPattern  = lazyre.New(`^[A-Za-z0-9._:-]{8,128}$`)
+	quickOccurrencePattern = lazyre.New(`^[A-Za-z0-9._:-]{8,192}$`)
+	quickOptionPattern     = lazyre.New(`^[A-Za-z0-9._:-]{1,64}$`)
+	quickMetricIDPattern   = lazyre.New(`^[a-z][a-z0-9_]{0,31}$`)
 )
 
 // quickIdentity is the authenticated caller. It exists only when the hub's trusted headers produced the context

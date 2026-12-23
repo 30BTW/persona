@@ -8,6 +8,7 @@
   "publisher": "nwverse",
   "homepage": "https://github.com/nwverse/persona-extensions/tree/main/extensions/health",
   "engines": {
+    "persona": ">=202612230238",
     "extension_protocol": 1
   },
   "runtime": {

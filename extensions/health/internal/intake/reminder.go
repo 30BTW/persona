@@ -381,7 +381,7 @@ func (in *Intake) dueLocked(ctx context.Context, now time.Time) error {
 	claim.Occurrences[ref] = ReminderOccurrence{
 		Ref: ref, LegacyID: occurrence, Installation: claim.Installation, IssuedAt: now.UTC(), ExpiresAt: expires.UTC(),
 		SettingsHash: waterSettingsRevision(settings.Water), ItemsRevision: items.Revision,
-		ReminderLast: reminder.Last, ReminderSnooze: reminder.Snooze,
+		ReminderLast: claim.Last, ReminderSnooze: claim.Snooze,
 		AllowedActions: []ReminderAction{ReminderDrink, ReminderLog, ReminderSnooze},
 		PresetAmount:   AmountFromTenths(int64(settings.Water.Cup) * 10), State: OccurrencePending,
 	}
