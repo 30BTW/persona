@@ -1306,7 +1306,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const workspaceCheckpointFork = assistantInfo?.workspace_checkpoint_rewind === true;
   const composerLayout = useMemo(() => resolveComposerLayout(publicPlacements, phoneViewport ? "compact" : "regular", isAssistantChat ? "assistant" : "agent"),
     [publicPlacements, phoneViewport, isAssistantChat]);
-  const bottomActionSlot = useState<HTMLElement | null>(null);
+  // One value per element, so the composer's memo holds across pushes (#25590): useState's pair is a new array every render.
+  const [bottomActionEl, setBottomActionEl] = useState<HTMLElement | null>(null);
+  const bottomActionSlot = useMemo<[HTMLElement | null, (el: HTMLElement | null) => void]>(() => [bottomActionEl, setBottomActionEl], [bottomActionEl]);
   // the replies' shell code blocks offer Put in terminal on a hub that opens My terminals, never to a read-only link;
   // the button checks the rest (docs/web/web.md "Put in terminal")
   const homeTerminals = useStore((s) => s.features.includes(HOME_FEATURE)) && !readOnlySession;
