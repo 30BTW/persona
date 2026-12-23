@@ -132,10 +132,7 @@ final class ModelSwitchAllUITests: XCTestCase {
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 4)
         }
         field.typeText("Hi")
-        let hide = app.buttons["shell-composer-dismiss-keyboard"].firstMatch
-        if hide.waitForExistence(timeout: 5) {
-            hide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
-        }
+        app.tapChatMargin(above: field)
         _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
         let modes = app.buttons["shell-composer-modes"].firstMatch
         XCTAssertTrue(modes.waitForExistence(timeout: 10), "Composer model button missing (\(appearance)):\n\(app.debugDescription)")

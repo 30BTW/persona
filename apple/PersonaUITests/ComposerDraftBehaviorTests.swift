@@ -94,16 +94,26 @@ final class ComposerDraftBehaviorTests: XCTestCase {
         element("shell-composer-expand").tap()
         let page = element("composer-page-field")
         XCTAssertTrue(page.waitForExistence(timeout: 5))
-        let hide = element("composer-page-dismiss-keyboard")
+        let keyboard = app.keyboards.firstMatch
         let collapse = element("composer-page-collapse")
-        XCTAssertTrue(hide.exists)
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertFalse(element("composer-page-dismiss-keyboard").exists)
         XCTAssertTrue(collapse.exists)
-        XCTAssertGreaterThanOrEqual(page.frame.minY, max(hide.frame.maxY, collapse.frame.maxY), "text overlaps the controls")
-        XCTAssertGreaterThan(collapse.frame.midX, app.frame.midX)
+        XCTAssertGreaterThanOrEqual(page.frame.minY, collapse.frame.maxY, "text overlaps the controls")
+        XCTAssertLessThan(collapse.frame.midX, app.frame.midX)
+        // Start away from the top: at the top a downward swipe can dismiss the sheet itself.
+        let original = page.value as? String ?? ""
+        XCTAssertFalse(original.isEmpty)
+        let extra = String(repeating: "\nx", count: 24)
+        page.typeText(extra)
+        let draft = original + extra
+        XCTAssertEqual(page.value as? String, draft)
         capture("expanded")
-        let draft = page.value as? String
-        hide.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        let start = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        let end = keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0)
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(page.exists, "dragging the text should not close the editor")
         XCTAssertEqual(page.value as? String, draft)
         capture("expanded-keyboard-hidden")
         collapse.tap()
@@ -126,8 +136,14 @@ final class ComposerDraftBehaviorTests: XCTestCase {
     @MainActor private func clearDraft() {
         guard let text = field.value as? String,
               text.hasPrefix("Draft") || text.hasPrefix("1\n") || text == "1" else { return }
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count + 2))
+        // After scrolling and collapsing, the caret need not be at the end of the draft.
+        if !app.keyboards.firstMatch.exists { field.tap() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.typeKey("a", modifierFlags: .command)
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
         pause(1)
+        let remaining = field.value as? String ?? ""
+        XCTAssertTrue(remaining.isEmpty || remaining == field.placeholderValue, "the mock draft was not cleared")
     }
 
     private func pause(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }

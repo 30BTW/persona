@@ -80,17 +80,17 @@ final class DictationBarTests: XCTestCase {
     /// at the focused field's end, puts the caret after the last character first.
     @MainActor private func clearDraft(line: UInt = #line) {
         guard !draft.isEmpty else { return }
-        let hide = app.buttons["shell-composer-dismiss-keyboard"].firstMatch // there while the field has the focus
+        let keyboard = app.keyboards.firstMatch
         for _ in 0..<3 where !draft.isEmpty {
-            if !hide.exists {
+            if !keyboard.exists {
                 field.tap()
-                _ = hide.waitForExistence(timeout: 5)
+                _ = keyboard.waitForExistence(timeout: 5)
             }
             field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.9)).tap()
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count + 2))
         }
         XCTAssertTrue(wait { self.draft.isEmpty }, "the draft was not cleared: \(draft)", line: line)
-        hide.tap()
+        app.tapChatMargin(above: field)
         sleep(2) // drafts are saved a moment after the last change
     }
 
@@ -224,11 +224,10 @@ final class DictationBarTests: XCTestCase {
         openMain()
         shot("mic-idle")
         field.tap()
-        let hide = app.buttons["shell-composer-dismiss-keyboard"].firstMatch
-        XCTAssertTrue(hide.waitForExistence(timeout: 5), "the field did not take the focus")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the field did not take the focus")
         sleep(1)
         shot("composer-focused")
-        hide.tap()
+        app.tapChatMargin(above: field)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard stayed up")
         // A long transcript, tapped and held: it never sits under the mic or gets clipped (#26755). A fresh composer
         // for each, as a tap right after the keyboard went down could miss the mic on a busy simulator.

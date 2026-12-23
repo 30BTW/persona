@@ -177,8 +177,7 @@ final class DuoTabSwitchTests: XCTestCase {
                        "the switch stayed over the keyboard:\n\(app.debugDescription)")
         sleep(1)
         shot("keyboard-up")
-        let dismiss = element("shell-composer-dismiss-keyboard")
-        if dismiss.exists { dismiss.tap() } else { app.keyboards.buttons.allElementsBoundByIndex.last?.tap() }
+        if app.keyboards.firstMatch.exists { app.tapChatMargin(above: field) }
         XCTAssertTrue(agents.waitForExistence(timeout: 10), "the switch did not come back:\n\(app.debugDescription)")
         let back = NSPredicate { _, _ in agents.isHittable }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: back, object: NSNull())], timeout: 5), .completed,

@@ -99,8 +99,7 @@ final class AttachMenuTests: XCTestCase {
                     _ = app.keyboards.firstMatch.waitForExistence(timeout: 4)
                 }
                 field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "ok")
-                let hide = app.buttons["shell-composer-dismiss-keyboard"].firstMatch
-                if hide.waitForExistence(timeout: 5) { hide.tap() }
+                app.tapChatMargin(above: field)
                 _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
                 let modes = app.buttons["shell-composer-modes"].firstMatch
                 XCTAssertTrue(modes.waitForExistence(timeout: 10), "no model button on Health's page:\n\(app.debugDescription)")

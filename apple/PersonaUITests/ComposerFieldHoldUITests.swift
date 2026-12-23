@@ -52,12 +52,11 @@ final class ComposerFieldHoldUITests: XCTestCase {
 
     @MainActor private func clearDraftIfNeeded() {
         guard !draft.isEmpty else { return }
-        let hide = app.buttons["shell-composer-dismiss-keyboard"].firstMatch
         field.tap()
-        _ = hide.waitForExistence(timeout: 5)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.9)).tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count + 2))
-        if hide.exists { hide.tap() }
+        app.tapChatMargin(above: field)
         sleep(2)
     }
 
@@ -77,9 +76,8 @@ final class ComposerFieldHoldUITests: XCTestCase {
         field.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "tap did not raise the keyboard")
         field.typeText(words)
-        let hide = app.buttons["shell-composer-dismiss-keyboard"].firstMatch
-        XCTAssertTrue(hide.waitForExistence(timeout: 5))
-        hide.tap()
+        XCTAssertFalse(app.buttons["shell-composer-dismiss-keyboard"].exists)
+        app.tapChatMargin(above: field)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "keyboard stayed up")
         XCTAssertEqual(draft, words)
     }
@@ -104,7 +102,7 @@ final class ComposerFieldHoldUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(field.label, offLabel, "typing should use the normal placeholder")
         attachPromptScreenshot("hold-to-transcribe-focused")
-        app.buttons["shell-composer-dismiss-keyboard"].tap()
+        app.tapChatMargin(above: field)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertEqual(field.label, "Hold to transcribe")
     }
@@ -122,7 +120,7 @@ final class ComposerFieldHoldUITests: XCTestCase {
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         fieldPoint(0.5, 0.5).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "a short tap must focus the field")
-        XCTAssertTrue(app.buttons["shell-composer-dismiss-keyboard"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["shell-composer-dismiss-keyboard"].exists)
         field.typeText("abc")
         XCTAssertEqual(draft, "abc")
         XCTAssertEqual(try sentMessages().count, before, "a tap must not send")

@@ -689,11 +689,7 @@ final class AssistantModelPickerUITests: XCTestCase {
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 4)
         }
         field.typeText(Self.draft)
-        let hide = app.buttons["shell-composer-dismiss-keyboard"].firstMatch
-        if hide.waitForExistence(timeout: 5) {
-            // At the largest text size the mode button overlaps this one's center; its leading edge remains a clean tap.
-            hide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
-        }
+        app.tapChatMargin(above: field)
         _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
         let modes = app.buttons["shell-composer-modes"].firstMatch
         XCTAssertTrue(modes.waitForExistence(timeout: 10), "\(scheme): no model button in the composer:\n\(app.debugDescription)")

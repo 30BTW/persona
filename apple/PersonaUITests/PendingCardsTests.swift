@@ -284,9 +284,7 @@ final class PendingCardsTests: XCTestCase {
         // The keyboard down again: the card is as tall as before it came up, and the app still answers queries (#6277: a
         // lone question growing past half the page once laid itself out every frame as the composer took the focus,
         // and every query after that timed out).
-        let hide = app.buttons.matching(NSPredicate(format: "label IN %@", ["收起键盘", "Hide Keyboard"])).firstMatch
-        XCTAssertTrue(hide.exists, "the composer's Hide Keyboard")
-        hide.tap()
+        app.tapChatMargin(above: field)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard did not go down")
         sleep(1)
         XCTAssertEqual(cards.frame.height, heightBefore, accuracy: 1, "the card did not get its height back with the keyboard down")

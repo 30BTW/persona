@@ -62,8 +62,7 @@ final class PendingBubbleMenuTests: XCTestCase {
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: message.count + 2)) // no draft left behind
         // Still there to resend; delete it rather than leave it for the next run.
         // Dismiss the keyboard so the list can grow and the mark is not under the chat's top bar.
-        let dismissKeyboard = app.buttons["shell-composer-dismiss-keyboard"]
-        if dismissKeyboard.exists { dismissKeyboard.tap() }
+        if app.keyboards.firstMatch.exists { app.tapChatMargin(above: field) }
         let delete = app.buttons["删除"]
         try failedMark(nextTo: message).tap()
         XCTAssertTrue(delete.waitForExistence(timeout: 3), "no Delete on the failed mark:\n\(app.debugDescription)")

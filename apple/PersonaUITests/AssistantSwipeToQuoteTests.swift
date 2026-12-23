@@ -108,7 +108,7 @@ final class AssistantSwipeToQuoteTests: XCTestCase {
 
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count))
         XCTAssertTrue(send.waitForNonExistence(timeout: 5))
-        element("shell-composer-dismiss-keyboard").tapCenter()
+        app.tapChatMargin(above: field)
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         XCTAssertTrue(trailing.waitForExistence(timeout: 5) && trailing.isHittable)
 
@@ -146,7 +146,7 @@ final class AssistantSwipeToQuoteTests: XCTestCase {
         try checkQuoted()
         quotes.buttons.firstMatch.tap()
         XCTAssertTrue(quotes.waitForNonExistence(timeout: 5))
-        app.buttons["shell-composer-dismiss-keyboard"].firstMatch.tap()
+        app.tapChatMargin(above: element("shell-composer-field"))
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
 
         pickLayout("separate")

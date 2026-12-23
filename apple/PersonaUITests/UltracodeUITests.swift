@@ -133,9 +133,9 @@ final class UltracodeUITests: XCTestCase {
         let field = see(composerField, "the composer", timeout: 20)
         eraseDraft(in: field)
         field.typeText("ok")
-        see(app.buttons["shell-composer-dismiss-keyboard"].firstMatch, "the composer's Hide Keyboard button").tap()
+        app.tapChatMargin(above: field)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5),
-                      "The composer's Hide Keyboard button left the keyboard visible before opening the model menu")
+                      "Tapping the chat left the keyboard visible before opening the model menu")
         return see(app.buttons["shell-composer-modes"].firstMatch, "the model button")
     }
 

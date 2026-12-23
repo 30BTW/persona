@@ -105,10 +105,8 @@ final class FloatingKeyboardTests: XCTestCase {
         XCTAssertGreaterThan(undocked, keyboard.frame.maxY, "\(page): the composer did not go back down under the floating keyboard")
         XCTAssertGreaterThan(undocked, window.maxY - 80, "\(page): the composer is \(window.maxY - undocked) pt off the bottom")
 
-        // Put away with the composer's Hide Keyboard (clear of the floating keyboard now), and focused again while it floats.
-        let hide = app.buttons["shell-composer-dismiss-keyboard"].firstMatch
-        XCTAssertTrue(hide.exists && hide.isHittable, "\(page): Hide Keyboard is under the floating keyboard")
-        hide.tap()
+        // Use the chat margin clear of the floating keyboard, then refocus while it floats.
+        app.tapChatMargin(above: field)
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), "\(page): the keyboard did not go down")
         focus()
         XCTAssertTrue(floating, "\(page): the keyboard came back docked")

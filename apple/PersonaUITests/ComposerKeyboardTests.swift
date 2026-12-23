@@ -75,10 +75,6 @@ final class ComposerKeyboardTests: XCTestCase {
         }
     }
 
-    @MainActor private var dismissButton: XCUIElement {
-        app.buttons["shell-composer-dismiss-keyboard"].firstMatch
-    }
-
     /// The buttons of the chat's header and the system bar above it, within `column`. An iPad's split shows the session
     /// list beside the chat, whose rows end in a relative time ("35 min ago") that moves on during the test (#7479);
     /// only buttons overlapping the chat's column count. The vertical band is the open header (anchored by
@@ -100,9 +96,7 @@ final class ComposerKeyboardTests: XCTestCase {
     }
 
     @MainActor private func typeAndDismiss(_ name: String, shell: Bool, sideBars: Bool = false) {
-        if shell {
-            XCTAssertFalse(dismissButton.exists, "dismiss-keyboard button should not appear before typing")
-        }
+        XCTAssertFalse(app.buttons["shell-composer-dismiss-keyboard"].exists)
         // The chat's column, from the open header's title: the composer's own width changes as the draft grows.
         let title = app.buttons["chat.title"].firstMatch
         if sideBars { XCTAssertTrue(title.exists, "side-bars: no header before typing") }
@@ -116,9 +110,8 @@ final class ComposerKeyboardTests: XCTestCase {
         }
         field.typeText("first line\nsecond line")
         sleep(1)
-        if shell {
-            XCTAssertTrue(dismissButton.exists && dismissButton.isHittable, "missing dismiss-keyboard button while typing")
-        }
+        XCTAssertFalse(app.buttons["shell-composer-dismiss-keyboard"].exists)
+        XCTAssertFalse(app.buttons["composer-row-dismiss-keyboard"].exists)
         XCTAssertEqual(field.value as? String, "first line\nsecond line", "return should insert a newline, not send")
         let send = app.buttons["发送"].firstMatch
         XCTAssertTrue(send.exists && send.isEnabled && send.isHittable)
@@ -148,29 +141,23 @@ final class ComposerKeyboardTests: XCTestCase {
                           "side-bars: no title while typing")
         }
 
-        if shell {
-            dismissButton.tapCenter()
-            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "dismiss button did not dismiss the keyboard")
-            XCTAssertFalse(dismissButton.exists, "dismiss button stayed after keyboard dismissal")
-            XCTAssertEqual(field.value as? String, "first line\nsecond line", "button dismissal must preserve the draft")
-            field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.9)).tap()
-            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "keyboard did not reopen")
-        }
+        app.tapChatMargin(above: field)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "a tap outside the composer did not dismiss the keyboard")
+        XCTAssertEqual(field.value as? String, "first line\nsecond line", "tap dismissal must preserve the draft")
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.9)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "keyboard did not reopen")
 
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 160)), withVelocity: .default,
                    thenHoldForDuration: 0.1)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "drag no longer dismisses the keyboard")
         sleep(1)
-        if shell {
-            XCTAssertFalse(dismissButton.exists, "dismiss-keyboard button remained after drag dismissal")
-        }
+        XCTAssertFalse(app.buttons["shell-composer-dismiss-keyboard"].exists)
         XCTAssertEqual(field.value as? String, "first line\nsecond line", "dismissal must preserve the draft")
         for (id, frame) in frames {
             let now = app.buttons[id].firstMatch.frame
             XCTAssertEqual(now.height, frame.height, accuracy: 1, "\(id) tap height changed")
             if id == "shell-composer-modes" {
-                // The hide-keyboard button leaves the row: a long model label gets that room back, never less.
                 XCTAssertGreaterThanOrEqual(now.width, frame.width - 1, "\(id) got narrower after dismissal")
                 XCTAssertLessThanOrEqual(now.maxX, app.buttons["shell-composer-mic"].firstMatch.frame.minX + 1, "\(id) ran into the mic")
             } else {

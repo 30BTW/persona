@@ -71,8 +71,7 @@ final class FileAttachShotsTests: XCTestCase {
         sleep(2)
         shot(app, "5-uploading")
         XCTAssertTrue(wait(timeout: 400) { !busy.exists }, "the uploads did not end")
-        let hide = app.buttons["shell-composer-dismiss-keyboard"].firstMatch
-        if hide.exists { hide.tap() }
+        if app.keyboards.firstMatch.exists { app.tapChatMargin(above: field) }
         sleep(1)
         XCTAssertEqual(field.value as? String, Self.typed, "the words changed")
         let strip = app.scrollViews["file-attachments"].firstMatch

@@ -61,6 +61,7 @@ struct ComposerRow<MenuItems: View>: View {
                     .lineLimit(1...6)
                     .focused(focused)
                     #if os(iOS)
+                    .accessibilityAction(named: Text("Hide Keyboard")) { Keyboard.dismiss() }
                     .returnSends(text: $text, canSend: canSend, gate: gate?.action, send: sendTyped) // #8178
                     #endif
                     .padding(.horizontal, Theme.Space.l)
@@ -89,18 +90,6 @@ struct ComposerRow<MenuItems: View>: View {
                 .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityLabel("Send")
             }
-            #if os(iOS)
-            if focused.wrappedValue {
-                Button(action: dismissKeyboard) {
-                    ThemedIcon(Theme.Icon.dismissKeyboard).font(Theme.Font.heading).frame(width: Self.glyph, height: Self.glyph)
-                }
-                .themedButton()
-                .clipShape(.circle)
-                .accessibilityLabel("Hide Keyboard")
-                .accessibilityIdentifier("composer-row-dismiss-keyboard")
-                .transition(.scale.combined(with: .opacity))
-            }
-            #endif
         }
     }
 }
@@ -111,15 +100,6 @@ extension ComposerRow {
         if focused.wrappedValue { TypedText.commitFocused(into: $text) }
         send()
     }
-
-    #if os(iOS)
-    fileprivate func dismissKeyboard() {
-        Haptics.tap()
-        if focused.wrappedValue { TypedText.commitFocused(into: $text) }
-        focused.wrappedValue = false
-        Keyboard.dismiss()
-    }
-    #endif
 }
 
 /// A chat's composer's photos, videos and files (#2626, #8361): kept by `AppModel.composerAttachments(_:)` per
