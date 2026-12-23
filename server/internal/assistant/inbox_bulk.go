@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -472,66 +471,15 @@ func inboxReadItemLocked(b *inboxBook, it *InboxItem) inboxreconcile.ReadItem {
 }
 
 func inboxReadContextLocked(b *inboxBook, it *InboxItem) string {
-	if it.Context == "" || len(it.MergedFrom) == 0 {
-		if it.sourcePreviewFromMail() {
-			return inboxreconcile.CleanMailText(it.Context)
-		}
-		return it.Context
-	}
-	type contextSegment struct {
-		start, end int
-		text       string
-		fromMail   bool
-	}
-	segments := make([]contextSegment, 0, len(it.MergedFrom))
-	allMembersResolved := true
+	segments := make([]inboxreconcile.MailContextSegment, 0, len(it.MergedFrom))
 	for _, ref := range it.MergedFrom {
 		member := b.items[ref.ID]
 		if member == nil || member.Context == "" {
 			continue
 		}
-		if strings.Count(it.Context, member.Context) != 1 {
-			allMembersResolved = false
-			continue
-		}
-		start := strings.Index(it.Context, member.Context)
-		end := start + len(member.Context)
-		overlaps := false
-		for _, segment := range segments {
-			if start < segment.end && end > segment.start {
-				overlaps = true
-				break
-			}
-		}
-		if overlaps {
-			allMembersResolved = false
-			continue
-		}
-		segments = append(segments, contextSegment{start: start, end: end, text: member.Context, fromMail: member.sourcePreviewFromMail()})
+		segments = append(segments, inboxreconcile.NewMailContextSegment(member.Context, member.sourcePreviewFromMail()))
 	}
-	sort.SliceStable(segments, func(i, j int) bool { return segments[i].start < segments[j].start })
-	var out strings.Builder
-	remaining := 0
-	cleanSurvivor := allMembersResolved && it.sourcePreviewFromMail()
-	for _, segment := range segments {
-		gap := it.Context[remaining:segment.start]
-		if cleanSurvivor {
-			gap = inboxreconcile.CleanMailText(gap)
-		}
-		out.WriteString(gap)
-		text := segment.text
-		if segment.fromMail {
-			text = inboxreconcile.CleanMailText(text)
-		}
-		out.WriteString(text)
-		remaining = segment.end
-	}
-	if cleanSurvivor {
-		out.WriteString(inboxreconcile.CleanMailText(it.Context[remaining:]))
-	} else {
-		out.WriteString(it.Context[remaining:])
-	}
-	return out.String()
+	return inboxreconcile.CleanMailContext(it.Context, segments, it.sourcePreviewFromMail())
 }
 
 func (s *Service) inboxVisibleReadItemsLocked(vis *assistantwire.InboxVisibilityConfig, skipMerged bool) []inboxreconcile.ReadItem {

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
@@ -268,6 +269,86 @@ func CleanMailText(text string) string {
 		start = end + 1
 	}
 	return text
+}
+
+func cleanMailTextPreserveSpace(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return text
+	}
+	clean := CleanMailText(trimmed)
+	leading := len(text) - len(strings.TrimLeftFunc(text, unicode.IsSpace))
+	trailing := len(strings.TrimRightFunc(text, unicode.IsSpace))
+	return text[:leading] + clean + text[trailing:]
+}
+
+// MailContextSegment identifies a stored context segment and its source.
+type MailContextSegment struct {
+	text     string
+	fromMail bool
+}
+
+// NewMailContextSegment records a stored context segment and its source.
+func NewMailContextSegment(text string, fromMail bool) MailContextSegment {
+	return MailContextSegment{text: text, fromMail: fromMail}
+}
+
+// CleanMailContext cleans only source-known mail segments in a merged context.
+// Ambiguous or missing segment boundaries leave the survivor gaps unchanged.
+func CleanMailContext(text string, segments []MailContextSegment, survivorFromMail bool) string {
+	type locatedSegment struct {
+		start, end int
+		text       string
+		fromMail   bool
+	}
+	located := make([]locatedSegment, 0, len(segments))
+	allResolved := true
+	for _, segment := range segments {
+		if segment.text == "" {
+			continue
+		}
+		if strings.Count(text, segment.text) != 1 {
+			allResolved = false
+			continue
+		}
+		start := strings.Index(text, segment.text)
+		end := start + len(segment.text)
+		overlaps := false
+		for _, existing := range located {
+			if start < existing.end && end > existing.start {
+				overlaps = true
+				break
+			}
+		}
+		if overlaps {
+			allResolved = false
+			continue
+		}
+		located = append(located, locatedSegment{start: start, end: end, text: segment.text, fromMail: segment.fromMail})
+	}
+	sort.SliceStable(located, func(i, j int) bool { return located[i].start < located[j].start })
+	cleanSurvivor := allResolved && survivorFromMail
+	var out strings.Builder
+	remaining := 0
+	for _, segment := range located {
+		gap := text[remaining:segment.start]
+		if cleanSurvivor {
+			gap = cleanMailTextPreserveSpace(gap)
+		}
+		out.WriteString(gap)
+		segmentText := segment.text
+		if segment.fromMail {
+			segmentText = cleanMailTextPreserveSpace(segmentText)
+		}
+		out.WriteString(segmentText)
+		remaining = segment.end
+	}
+	gap := text[remaining:]
+	if cleanSurvivor {
+		gap = cleanMailTextPreserveSpace(gap)
+	}
+	out.WriteString(gap)
+	return out.String()
 }
 
 // mailReadText hides MIME framing only when the selected field's source is

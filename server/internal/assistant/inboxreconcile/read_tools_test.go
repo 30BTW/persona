@@ -159,3 +159,36 @@ func TestFormatReadToolsCleanHistoricalMailMIME(t *testing.T) {
 		t.Fatalf("mail text on a chat survivor was not cleaned:\n%s", got)
 	}
 }
+
+func TestCleanMailContextCleansKnownMailSegmentsOnly(t *testing.T) {
+	mailContext := "mail header\n--=_mail Content-Type: text/mail Content-Transfer-Encoding: base64 Qm9keQ=="
+	chatContext := "chat quote\n--=_chat Content-Type: text/chat Content-Transfer-Encoding: base64 Qm9keQ=="
+	separator := "\n\n"
+	chatMemberThenMail := chatContext + separator + mailContext
+	mailThenChatMember := mailContext + separator + chatContext
+	for _, tc := range []struct {
+		name     string
+		text     string
+		segments []MailContextSegment
+		want     string
+	}{
+		{"chat member then mail survivor", chatMemberThenMail, []MailContextSegment{NewMailContextSegment(chatContext, false)}, "chat quote\n--=_chat Content-Type: text/chat Content-Transfer-Encoding: base64 Qm9keQ==" + separator + "mail header"},
+		{"mail survivor then chat member", mailThenChatMember, []MailContextSegment{NewMailContextSegment(chatContext, false)}, "mail header" + separator + "chat quote\n--=_chat Content-Type: text/chat Content-Transfer-Encoding: base64 Qm9keQ=="},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := CleanMailContext(tc.text, tc.segments, true); got != tc.want {
+				t.Fatalf("context cleaning = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	mailContext2 := "second mail\n--=_mail2 Content-Type: text/mail Content-Transfer-Encoding: base64 Qm9keQ=="
+	multi := mailContext + separator + chatContext + separator + mailContext2
+	wantMulti := "mail header" + separator + chatContext + separator + "second mail"
+	if got := CleanMailContext(multi, []MailContextSegment{NewMailContextSegment(chatContext, false)}, true); got != wantMulti {
+		t.Fatalf("multi-gap context cleaning = %q, want %q", got, wantMulti)
+	}
+	rawMail := "--=_raw Content-Type: text/mail Content-Transfer-Encoding: base64 Qm9keQ=="
+	if got := CleanMailContext(chatContext+separator+rawMail, []MailContextSegment{NewMailContextSegment(chatContext, false)}, true); got != chatContext+separator {
+		t.Fatalf("empty mail cleanup changed trailing separator = %q, want %q", got, chatContext+separator)
+	}
+}
