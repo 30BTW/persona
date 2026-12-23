@@ -8,9 +8,13 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/exttools"
+	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type ownerBuiltinPreparation struct {
@@ -131,6 +135,9 @@ func (e ownerActionCompletedError) Unwrap() error { return e.err }
 // result and makes later approved items unusable. Success is item-scoped; it
 // never claims that a whole batch completed.
 func (s *Service) finishOwnerBuiltin(ctx context.Context, execution ownerActionExecution, text string, runErr error) (string, error) {
+	if ownercard.IsPlanItem(ctx, execution) {
+		return text, runErr
+	}
 	book, err := s.ownerActions()
 	if err != nil {
 		return "", err
@@ -156,4 +163,95 @@ func (s *Service) finishOwnerBuiltin(ctx context.Context, execution ownerActionE
 		return suffix, nil
 	}
 	return text + "\n" + suffix, nil
+}
+
+func (s *Service) codeWriteAllowed(ctx context.Context, machine string, p mcpdedup.Request) bool {
+	session := p.SessionID()
+	return p.ValidCodeWrite() && s.CodeModeLevel(ctx).AllowsWrite() && toolSetOf(ctx) == "" &&
+		(p.Origin() == "" || p.Origin() == OriginUser) && !s.isBackgroundSession(ctx, session) &&
+		!s.isRoom(session) && !s.isGuest(ctx, machine, session) && s.visitor(ctx, machine, session) == "" &&
+		s.assistantCaller(ctx, machine, session) && (p.Name() == ownerActionPrepareTool || s.codeWriteTarget(ctx, machine, session, p.Name()))
+}
+
+func (s *Service) codeWriteTarget(ctx context.Context, machine, session, name string) bool {
+	_, err := s.codeWriteOffer(ctx, machine, session, name)
+	return err == nil
+}
+
+func (s *Service) codeWriteOffer(ctx context.Context, machine, session, name string) (string, error) {
+	return exttools.CodeWriteOffer(ctx, machine, session, name, s.ext, s.sessionMCPToolsChecked)
+}
+
+func (s *Service) ownerActionDrafts(ctx context.Context, machine, session string, plan bool) func(string, json.RawMessage) (ownerActionDraft, error) {
+	ctx = models.WithOwnerProfilePlan(ctx)
+	return func(tool string, input json.RawMessage) (ownerActionDraft, error) {
+		var draft ownerActionDraft
+		var err error
+		if plan {
+			draft.OfferDigest, err = s.codeWriteOffer(ctx, machine, session, tool)
+			if err != nil {
+				return draft, err
+			}
+			if ownercard.IsTodoUpdateTool(tool) {
+				return s.prepareCodeTodo(ctx, machine, tool, input, draft)
+			}
+		}
+		if ownerBuiltinWrite(tool) {
+			prepared, err := s.prepareOwnerBuiltin(ctx, machine, session, tool, input)
+			if err != nil {
+				return draft, err
+			}
+			draft.Display, draft.DisplayDigest, draft.Revision = prepared.display, prepared.digest, prepared.revision
+			return draft, advanceOwnerProfilePlan(ctx, prepared)
+		}
+		if !exttools.ConnectorWrite(s.ext, tool) {
+			return draft, fmt.Errorf("%s is not a known side-effecting connector or supported built-in write", tool)
+		}
+		return draft, nil
+	}
+}
+
+func (s *Service) prepareCodeTodo(ctx context.Context, machine, tool string, input json.RawMessage, draft ownerActionDraft) (ownerActionDraft, error) {
+	id, err := ownercard.ValidateTaskEditPlan(tool, input)
+	if err != nil {
+		return draft, err
+	}
+	todo, found, err := s.todo(ctx, id)
+	if err != nil {
+		return draft, err
+	}
+	if !found || s.todoPolicyBlocked(ctx, machine, todo, true) {
+		return draft, errors.New("the to-do is unavailable for a planned edit")
+	}
+	revision := todo.UpdatedAt.UnixNano()
+	draft.Revision = &revision
+	return draft, nil
+}
+
+func (s *Service) runCodePlan(ctx context.Context, book *ownerActionBook, batch ownerActionBatch, allow bool) (string, error) {
+	if allow {
+		err := book.RunPlan(ctx, batch, func(ctx context.Context, item ownerActionItem) (proto.ToolResult, error) {
+			machine, session := batch.MachineID, batch.SessionID
+			if !s.CodeModeLevel(ctx).AllowsWrite() || !s.assistantCaller(ctx, machine, session) || s.isGuest(ctx, machine, session) {
+				return proto.ToolResult{}, errors.New("Code Mode writes are no longer available in this conversation")
+			}
+			if _, err := s.toolVisibilityRefusal(ctx, machine, session, item.Tool, true); err != nil {
+				return proto.ToolResult{}, err
+			}
+			if digest, err := s.codeWriteOffer(ctx, machine, session, item.Tool); err != nil || digest != item.OfferDigest {
+				return proto.ToolResult{}, errors.New("the approved tool offer changed before execution")
+			}
+			// A fresh exact grant has already been spent in Postgres. The item's ID
+			// names the child receipt independently of the parent MCP call.
+			args := json.RawMessage(item.Canonical)
+			p := mcpdedup.NewRequest(session, item.ID, item.Tool, args).WithAssistant(true)
+			return s.fleet.mcpOps.Do(ctx, mcpdedup.StoreOf(s.store()), machine, p, func(ctx context.Context) mcpdedup.Outcome {
+				return mcpdedup.Done(s.mcpCall(ctx, machine, session, item.Tool, args, true))
+			})
+		})
+		if err != nil {
+			s.logf("code mode plan %s stopped: %v", batch.ID, i18n.Localize(err, s.lang(ctx)))
+		}
+	}
+	return book.PlanStatus(context.WithoutCancel(ctx), batch.MachineID, batch.SessionID, batch.ID)
 }

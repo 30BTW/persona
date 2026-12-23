@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
+	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
@@ -31,7 +32,7 @@ func (s *Service) toolKernelTask(ctx context.Context, machine, self, name string
 		return taskview.TaskGet(args, func(one json.RawMessage) (string, error) { return s.toolTaskGet(ctx, self, one) }) // ids (#36519)
 	case "task_create":
 		return s.toolTaskCreate(ctx, machine, self, args)
-	case "task_update":
+	case ownercard.TaskUpdateTool:
 		return s.toolTaskUpdate(ctx, machine, self, args)
 	case "task_complete", "task_reopen":
 		return s.toolTodo(ctx, machine, self, name, args)
@@ -168,38 +169,24 @@ func (s *Service) toolTaskCreate(ctx context.Context, machine, self string, args
 }
 
 func (s *Service) toolTaskUpdate(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
-	var in struct {
-		taskToolTarget
-		Title     *string `json:"title"`
-		Notes     *string `json:"notes"`
-		Quiet     *bool   `json:"quiet"`
-		WaitingOn *string `json:"waiting_on"`
-	}
-	if err := reqbody.DecodeTaskArgsWithAlias(args, &in, "id", "todo_id", "id*, title, notes, quiet, waiting_on"); err != nil {
-		return "", err
-	}
-	edit, err := tododir.ExternalWait(in.WaitingOn)
-	if err != nil || in.Title == nil && in.Notes == nil && in.Quiet == nil && in.WaitingOn == nil {
-		return "", cmp.Or(err, errors.New("provide title, notes, quiet or waiting_on to update"))
-	}
-	if in.Title != nil {
-		title := strings.TrimSpace(*in.Title)
-		if title == "" {
-			return "", errors.New("title cannot be empty")
-		}
-		in.Title = &title
-	}
-	task, err := s.taskToolTodo(ctx, in.ID)
+	id, edit, err := tododir.DecodeTaskUpdate(args)
 	if err != nil {
 		return "", err
 	}
-	if ok, outcome, err := s.confirmOutbound(ctx, machine, self, "task_update", string(args), task.Title, args); err != nil || !ok {
+	task, err := s.taskToolTodo(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	edit.ExpectedUpdatedAt, err = ownercard.ClaimTaskEdit(ctx, machine, self, ownercard.TaskUpdateTool, args)
+	if err != nil {
+		return "", err
+	}
+	if ok, outcome, err := s.confirmOutbound(ctx, machine, self, ownercard.TaskUpdateTool, string(args), task.Title, args); err != nil || !ok {
 		return todoNotAllowed(outcome, err)
 	}
 	if edit.WaitingKind != nil && *edit.WaitingKind == db.WaitingKindExternal && len(task.Agents) == 0 && task.Origin == "" && task.ConversationID == "" {
 		edit.ConversationID = &self
 	}
-	edit.Title, edit.Notes, edit.Quiet = in.Title, in.Notes, in.Quiet
 	task, err = s.editTodo(ctx, task.ID, edit)
 	if err != nil {
 		return "", err

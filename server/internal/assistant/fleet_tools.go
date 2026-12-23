@@ -544,7 +544,7 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 	if assistant && name == larkxdm.ReplyTool && ctx.Value(asideCallerKey{}) == nil {
 		return larkxComponent(s).ReplyCallBySession(ctx, session, name, args)
 	}
-	if assistant && (name == channelroute.ReplyTool || name == spaceStateTool || name == spacereview.ToolName || name == inboxreconcile.ToolName || name == hometerm.ToolName || slices.Contains(healthToolNames, name) || s.isOwnTool(ctx, toolfold.SOTAAuthority(name))) {
+	if assistant && (name == channelroute.ReplyTool || name == spaceStateTool || name == spacereview.ToolName || name == inboxreconcile.ToolName || name == hometerm.ToolName || slices.Contains(healthToolNames, name) || name == ownerActionPrepareTool && mcpdedup.CodeWriteHash(ctx) != "" || s.isOwnTool(ctx, toolfold.SOTAAuthority(name))) {
 		return s.logicalHistory().Tool(ctx, ToolCall{Name: name, Arguments: args, MachineID: machine, SessionID: session})
 	}
 	switch {

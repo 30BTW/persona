@@ -28,3 +28,23 @@ func TestOwnerActionCanonicalPayload(t *testing.T) {
 		t.Fatal("duplicate object keys are ambiguous and must be rejected")
 	}
 }
+
+func TestTaskUpdatePlanValidationAndAliases(t *testing.T) {
+	if !IsTodoUpdateTool(TaskUpdateTool) || !IsTodoUpdateTool(LegacyTodoUpdateTool) || IsTodoUpdateTool("todo_create") {
+		t.Fatal("task_update alias set is incorrect")
+	}
+	for _, tc := range []struct {
+		tool, input, want string
+	}{
+		{TaskUpdateTool, `{"id":"task_1","notes":"ready","quiet":false}`, "task_1"},
+		{TaskUpdateTool, `{"todo_id":"task_1","waiting_on":""}`, "task_1"},
+		{TaskUpdateTool, `{"id":"task_1"}`, ""},
+		{TaskUpdateTool, `{"id":"task_1","priority":"normal"}`, ""},
+		{LegacyTodoUpdateTool, `{"id":"task_1","priority":"normal"}`, "task_1"},
+	} {
+		id, err := ValidateTaskEditPlan(tc.tool, json.RawMessage(tc.input))
+		if id != tc.want || (err == nil) != (tc.want != "") {
+			t.Errorf("ValidateTaskEditPlan(%q, %s) = %q, %v", tc.tool, tc.input, id, err)
+		}
+	}
+}

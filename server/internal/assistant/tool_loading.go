@@ -109,6 +109,20 @@ func (s *Service) SaveToolFolding(ctx context.Context, on bool) error {
 func (s *Service) SaveToolFoldingSensitive(ctx context.Context, mode string) error {
 	return s.saveToolSetting(ctx, func(v *Settings) error { v.ToolFoldingSensitive = mode; return nil })
 }
+func (s *Service) CodeModeLevel(ctx context.Context) assistantwire.CodeModeLevel {
+	v := s.settings(ctx)
+	return assistantwire.ResolveCodeMode(v.CodeModeLevel, v.CodeMode)
+}
+func (s *Service) SaveCodeMode(ctx context.Context, before, after assistantwire.CodeModeLevel) error {
+	return s.saveToolSetting(ctx, func(v *Settings) error {
+		if assistantwire.ResolveCodeMode(v.CodeModeLevel, v.CodeMode) != before {
+			return errors.New("code mode has changed; request a fresh setting change")
+		}
+		on := after.AllowsRead()
+		v.CodeModeLevel, v.CodeMode = after, &on
+		return nil
+	})
+}
 func adaptSettingsChange(summary string, cardText func(i18n.Lang) string, apply func(context.Context) (string, error), err error) (*ownChange, error) {
 	if err != nil {
 		return nil, err

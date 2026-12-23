@@ -122,6 +122,11 @@ type WriteRequest struct {
 	access string
 }
 
+// NewWriteRequest constructs a validated host-facing write intent.
+func NewWriteRequest(tool string, args json.RawMessage, reason, access string) WriteRequest {
+	return WriteRequest{tool: strings.TrimSpace(tool), args: cloneRaw(args), reason: strings.TrimSpace(reason), access: strings.ToLower(strings.TrimSpace(access))}
+}
+
 // Tool returns the target tool name.
 func (w WriteRequest) Tool() string { return w.tool }
 
@@ -324,6 +329,7 @@ func (o Outcome) Truncated() bool { return o.truncated }
 
 type config struct {
 	writeHook       WriteHook
+	planHook        PlanHook
 	maxWrites       int
 	maxInputBytes   int
 	extraBlocked    map[string]struct{}
@@ -342,6 +348,11 @@ func WithWriteHook(hook WriteHook) Option {
 			c.maxWrites = 1
 		}
 	}
+}
+
+// WithPlanHook installs the host's exact-card plan preparation boundary.
+func WithPlanHook(hook PlanHook) Option {
+	return func(c *config) { c.planHook = hook }
 }
 
 // WithMaxWrites overrides the maximum number of write requests allowed per Execute call
@@ -397,6 +408,8 @@ var builtinMetaTools = map[string]struct{}{
 	"persona_tools_search": {},
 	"persona_call":         {},
 	"persona_work_search":  {},
+	"owner_action_prepare": {},
+	"owner_action_batch":   {},
 }
 
 func normalizeToolName(name string) string {

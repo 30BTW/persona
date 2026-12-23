@@ -606,7 +606,7 @@ func TestPutInstructionsOverwritesTheCallersKeys(t *testing.T) {
 				ctx = context.Background()
 			}
 			p := maps.Clone(tc.params)
-			err := New(f).PutInstructions(ctx, tc.machine, tc.id, p)
+			err := New(f).PutInstructions(ctx, tc.machine, tc.id, p, nil, "")
 			if got := fmt.Sprint(err); (tc.err == "" && err != nil) || (tc.err != "" && got != tc.err) {
 				t.Fatalf("PutInstructions = %v, want %q", err, tc.err)
 			}

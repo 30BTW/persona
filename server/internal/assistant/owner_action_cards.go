@@ -1,30 +1,21 @@
 package assistant
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
-	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
-	ownerActionPrepareTool = "owner_action_prepare"
-	ownerActionBatchTool   = "owner_action_batch"
-	// A proposal must fit in one Feishu card without safeCard replacing its
-	// contents. Larger operations retain the ordinary approval flow.
-	ownerActionMaxDisplay = ownercard.MaxDisplay
+	ownerActionPrepareTool = ownercard.PrepareTool
+	ownerActionBatchTool   = ownercard.BatchTool
 )
 
 func (s *Service) ownerActions() (*ownerActionBook, error) {
@@ -63,13 +54,7 @@ func ownerActionInteractionID(batchID, itemID string) string {
 func ownerBuiltinWrite(tool string) bool { return ownercard.BuiltinWrite(tool) }
 
 func ownerActionProposal(ix proto.Interaction) bool {
-	if !ix.OwnerProposal || ix.Kind != proto.IxPermission || ix.ApprovalBatchID == "" {
-		return false
-	}
-	if ix.ApprovalItemID != "" {
-		return ix.ID == ownerActionInteractionID(ix.ApprovalBatchID, ix.ApprovalItemID) && ix.ToolName != ownerActionBatchTool
-	}
-	return ix.ID == ownerActionInteractionID(ix.ApprovalBatchID, "") && ix.ToolName == ownerActionBatchTool
+	return ownercard.IsProposal(ix)
 }
 
 func persistentOwnerProposal(ix proto.Interaction) bool {
@@ -81,32 +66,18 @@ func persistentOwnerProposal(ix proto.Interaction) bool {
 // cancelling the tool context also releases it without abandoning the durable
 // proposal's background timeout cleanup.
 func (s *Service) registerOwnerAction(ctx context.Context, ix proto.Interaction) error {
-	ready := make(chan error, 1)
-	go func() { _, _ = s.waitInteractionReadyResult(context.Background(), ix, nil, ready) }()
-	select {
-	case err := <-ready:
-		return err
-	case <-ctx.Done():
-		// Announcement precedes the readiness notification. If cancellation
-		// races that notification, an already pending matching occurrence is
-		// registered and the persistent proposal must report its pending result.
-		if current, pending := s.pendingIx(ix.ID); pending && sameApprovalOccurrence(ix, current) {
-			return nil
-		}
-		select {
-		case err := <-ready:
-			return err
-		default:
-		}
-		return ctx.Err()
-	}
+	return ownercard.WaitRegistration(ctx, func(ready chan<- error) {
+		_, _ = s.waitInteractionReadyResult(context.Background(), ix, nil, ready)
+	}, func() bool {
+		current, pending := s.pendingIx(ix.ID)
+		return pending && sameApprovalOccurrence(ix, current)
+	})
 }
 
 func ownerActionItemDecisionClass(item ownerActionItem) proto.DecisionClass {
-	switch item.Tool {
-	case "persona_settings":
+	return ownercard.ItemDecisionClass(item, func(input json.RawMessage) proto.DecisionClass {
 		var a personaSettingsInput
-		if json.Unmarshal([]byte(item.Canonical), &a) == nil {
+		if json.Unmarshal(input, &a) == nil {
 			if a.Key == standingAuthorizationsKey {
 				var wire struct {
 					Authorizations []StandingAuthorization `json:"authorizations"`
@@ -115,164 +86,45 @@ func ownerActionItemDecisionClass(item ownerActionItem) proto.DecisionClass {
 					return standingChangeDecisionClass(nil, wire.Authorizations)
 				}
 			}
-			if class := proto.SettingDecisionClass(a.Key, a.Action, false); class.Valid() {
-				return class
-			}
+			return proto.SettingDecisionClass(a.Key, a.Action, false)
 		}
-		return proto.DecisionDirection
-	case "model_profile_clear":
-		return proto.DecisionIrreversible
-	case "model_profile_switch", "model_profile_rollback", "model_profile_deactivate":
-		return proto.DecisionMoney
-	default:
-		if class := proto.ConnectorVerbDecisionClass(connector.WriteVerb(item.Tool)); class.Valid() {
-			return class
-		}
-		return proto.DecisionOutward
-	}
+		return ""
+	})
 }
 
 func ownerActionItemDisplay(item ownerActionItem) (string, error) { return ownercard.ItemDisplay(item) }
 
 func (s *Service) toolOwnerActionPrepare(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
 	cfg := s.settings(ctx)
-	persistent := persistentOwnerActionCardsOn(cfg)
-	if !ownerReplyApprovalOn(cfg) {
+	script := mcpdedup.CodeWriteHash(ctx)
+	persistent := script == "" && persistentOwnerActionCardsOn(cfg)
+	if script == "" && !ownerReplyApprovalOn(cfg) {
 		return "", errors.New("exact owner-reply approval is disabled in Settings")
-	}
-	var in struct {
-		Items []struct {
-			Tool  string          `json:"tool"`
-			Input json.RawMessage `json:"input"`
-		} `json:"items"`
-	}
-	dec := json.NewDecoder(bytes.NewReader(args))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		return "", err
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return "", errors.New("owner_action_prepare accepts exactly one JSON object")
-	}
-	drafts := make([]ownerActionDraft, 0, len(in.Items))
-	ctx = models.WithOwnerProfilePlan(ctx)
-	for _, item := range in.Items {
-		canonical, err := ownercard.CanonicalAction(item.Input)
-		if err != nil {
-			return "", err
-		}
-		if len(canonical) > ownerActionMaxDisplay {
-			return "", errors.New("an item is too large to display in full; call it directly for its ordinary approval card")
-		}
-		draft := ownerActionDraft{Tool: item.Tool, Input: canonical}
-		if ownerBuiltinWrite(item.Tool) {
-			prepared, err := s.prepareOwnerBuiltin(ctx, machine, self, item.Tool, canonical)
-			if err != nil {
-				return "", err
-			}
-			draft.Display = prepared.display
-			draft.DisplayDigest = prepared.digest
-			if prepared.revision != nil {
-				expected := *prepared.revision
-				draft.Revision = &expected
-			}
-			if err := advanceOwnerProfilePlan(ctx, prepared); err != nil {
-				return "", err
-			}
-		} else {
-			if s.ext == nil {
-				return "", errors.New("connector tools are unavailable")
-			}
-			known, readOnly := s.ext.ToolAccess(item.Tool)
-			if !known || readOnly || !s.ext.ConnectorTool(item.Tool) {
-				return "", fmt.Errorf("%s is not a known side-effecting connector or supported built-in write", item.Tool)
-			}
-		}
-		drafts = append(drafts, draft)
 	}
 	book, err := s.ownerActions()
 	if err != nil {
 		return "", err
 	}
-	batch, err := book.CreatePersistent(ctx, machine, self, drafts, persistent)
+	drafts, summary, id, err := ownercard.PrepareInput(args, script != "", s.ownerActionDrafts(ctx, machine, self, script != ""), ownerActionItemDecisionClass)
 	if err != nil {
 		return "", err
 	}
-	for _, item := range batch.Items {
-		if _, err := ownerActionItemDisplay(item); err != nil {
-			_ = book.CancelPending(context.Background(), batch.ID)
-			return "", err
-		}
+	if id != "" {
+		return book.PlanStatus(ctx, machine, self, id)
 	}
 	phrases, err := ownerApprovalPhrases(cfg)
 	if err != nil {
+		return "", err
+	}
+	batch, err := book.CreatePlan(ctx, machine, self, drafts, persistent, script)
+	if err != nil {
+		return "", err
+	}
+	items, batchIX, err := ownercard.BuildCards(batch, summary, phrases, s.lang(ctx), ownerActionItemDecisionClass)
+	if err != nil {
 		_ = book.CancelPending(context.Background(), batch.ID)
 		return "", err
 	}
-	batchSummary := i18n.T(s.lang(ctx), "assistant-owner_actions.batch", i18n.Args{"count": len(batch.Items), "phrases": strings.Join(phrases, " / "), "id": batch.ID})
-	var builtinDetails strings.Builder
-	for i, item := range batch.Items {
-		if item.Display != "" {
-			fmt.Fprintf(&builtinDetails, "\n\nItem %d/%d · %s\n%s", i+1, len(batch.Items), item.Tool, item.Display)
-		}
-	}
-	batchSummary += builtinDetails.String()
-	if len(batchSummary) > ownerActionMaxDisplay {
-		_ = book.CancelPending(context.Background(), batch.ID)
-		return "", errors.New("the batch's complete built-in before/after display is too large; split it into smaller batches")
-	}
-	var batchClass proto.DecisionClass
-	for _, item := range batch.Items {
-		display, _ := ownerActionItemDisplay(item)
-		itemClass := ownerActionItemDecisionClass(item)
-		batchClass = proto.HigherDecisionClass(batchClass, itemClass)
-		ix := proto.Interaction{
-			ID:                   ownerActionInteractionID(batch.ID, item.ID),
-			MachineID:            machine,
-			SessionID:            self,
-			Kind:                 proto.IxPermission,
-			CreatedAt:            batch.CreatedAt,
-			ToolName:             item.Tool,
-			ToolInput:            json.RawMessage(item.Canonical),
-			Summary:              display,
-			DecisionClass:        itemClass,
-			OutwardWrite:         itemClass == proto.DecisionOutward,
-			ApprovalBatchID:      batch.ID,
-			ApprovalItemID:       item.ID,
-			OwnerProposal:        true,
-			OwnerApprovalPhrases: phrases,
-			Resumable:            true,
-			NoExpiry:             persistent,
-		}
-		notKept := false
-		ix.AlwaysHonored = &notKept
-		// Item proposals have no process-local Apply closure. Their waiter only
-		// owns timeout cleanup; approval and execution live in the durable book.
-		if err := s.registerOwnerAction(ctx, ix); err != nil {
-			if !persistent {
-				_ = book.CancelPending(context.Background(), batch.ID)
-			}
-			return "", err
-		}
-	}
-	batchIX := proto.Interaction{
-		ID:                   ownerActionInteractionID(batch.ID, ""),
-		MachineID:            machine,
-		SessionID:            self,
-		Kind:                 proto.IxPermission,
-		CreatedAt:            batch.CreatedAt,
-		ToolName:             ownerActionBatchTool,
-		Summary:              batchSummary,
-		DecisionClass:        batchClass,
-		OutwardWrite:         batchClass == proto.DecisionOutward,
-		ApprovalBatchID:      batch.ID,
-		OwnerProposal:        true,
-		OwnerApprovalPhrases: phrases,
-		Resumable:            true,
-		NoExpiry:             persistent,
-	}
-	notKept := false
-	batchIX.AlwaysHonored = &notKept
 	decided := false
 	defer func() {
 		if !decided && !persistent {
@@ -280,6 +132,11 @@ func (s *Service) toolOwnerActionPrepare(ctx context.Context, machine, self stri
 			_ = s.syncOwnerActionBatch(context.Background(), batch.ID)
 		}
 	}()
+	for _, ix := range items {
+		if err := s.registerOwnerAction(ctx, ix); err != nil {
+			return "", err
+		}
+	}
 	syncCtx := context.WithoutCancel(ctx)
 	resolution, err := s.waitOwnerActionBatch(ctx, batchIX)
 	if err == nil && !resolution.Dismiss {
@@ -291,6 +148,9 @@ func (s *Service) toolOwnerActionPrepare(ctx context.Context, machine, self stri
 		return "", err
 	}
 	if resolution.Dismiss {
+		if script != "" {
+			return "", errors.New("the write plan closed without approval")
+		}
 		if persistent {
 			return "The exact approval batch is still pending in the original conversation and channels. Do not execute any item until its approval arrives.", nil
 		}
@@ -298,6 +158,14 @@ func (s *Service) toolOwnerActionPrepare(ctx context.Context, machine, self stri
 	}
 	if resolution.Allow == nil {
 		return "", errors.New("exact owner-action proposals accept only Allow or Deny")
+	}
+	if script != "" {
+		allow, settled, err := book.ProposalOutcome(ctx, batch.ID, "")
+		if err != nil || !settled {
+			return "", errOwnerActionProof
+		}
+		decided = true
+		return s.runCodePlan(ctx, book, batch, allow)
 	}
 	decided = true
 	current, found, err := book.Batch(ctx, batch.ID)
@@ -307,25 +175,15 @@ func (s *Service) toolOwnerActionPrepare(ctx context.Context, machine, self stri
 	if !*resolution.Allow {
 		return "The owner denied this exact batch. Do not execute any of its items.", nil
 	}
-	var out strings.Builder
-	out.WriteString("The owner approved the following exact operations. Call each listed tool exactly once in item order with the canonical arguments below, without edits, and stop at the first error. Built-in calls consume their one-shot grants and report their item position and partial result. Any other call needs its own approval. Do not retry an item after an uncertain external result.\n")
-	approved := 0
-	for index, item := range current.Items {
-		if item.State != ownerActionGranted && item.State != ownerActionConsumed {
-			continue
-		}
-		approved++
-		fmt.Fprintf(&out, "\nItem %d/%d · %s\nTool: %s\nArguments: %s\n", index+1, len(current.Items), item.ID, item.Tool, item.Canonical)
-	}
-	if approved == 0 {
-		return "The batch has no remaining approved items. Execute nothing.", nil
-	}
-	return out.String(), nil
+	return ownercard.ApprovedInstructions(current), nil
 }
 
 // Both waiters observe the same published card. A quick reply can retire it
 // before the original tool caller resumes; publishing its ID again would lose that reply.
 func (s *Service) waitOwnerActionBatch(ctx context.Context, ix proto.Interaction) (proto.Resolution, error) {
+	if mcpdedup.CodeWriteHash(ctx) != "" {
+		return s.waitInteraction(ctx, ix)
+	}
 	type result struct {
 		resolution proto.Resolution
 		err        error
@@ -350,14 +208,7 @@ func (s *Service) waitOwnerActionBatch(ctx context.Context, ix proto.Interaction
 }
 
 func ownerActionCardProof(ix proto.Interaction, source string) ownerReplyProof {
-	return ownerReplyProof{
-		AuthenticatedOwner: true,
-		DirectParent:       true, // a press is bound to this exact card, stronger than a text parent
-		ExactPhrase:        true, // Allow/Deny is an explicit typed answer
-		EventID:            "card:" + source + ":" + ix.ID,
-		BatchID:            ix.ApprovalBatchID,
-		ItemID:             ix.ApprovalItemID,
-	}
+	return ownercard.CardProof(ix, source)
 }
 
 // claimOwnerProposal arbitrates the live card against timeout before the
@@ -592,14 +443,7 @@ func (s *Service) syncOwnerActionBatch(ctx context.Context, batchID string) erro
 	if !found {
 		return errOwnerActionProof
 	}
-	result := ownercard.ActionDecisionResult{}
-	batch.FillResult(&result)
-	proposal := func(itemID, tool string) proto.Interaction {
-		return proto.Interaction{ID: ownerActionInteractionID(batch.ID, itemID), MachineID: batch.MachineID, SessionID: batch.SessionID,
-			Kind: proto.IxPermission, ToolName: tool, CreatedAt: batch.CreatedAt, ApprovalBatchID: batch.ID, ApprovalItemID: itemID,
-			OwnerProposal: true, Resumable: true, NoExpiry: batch.Persistent}
-	}
-	project := func(ix proto.Interaction, r proto.Resolution) error {
+	return ownercard.ProjectDecisions(batch, func(ix proto.Interaction, r proto.Resolution) error {
 		expectation := &interactionExpectation{occurrence: &ix}
 		current, pending := s.pendingIx(ix.ID)
 		if !pending || !ownerActionProposal(current) || !expectation.matches(current) {
@@ -609,22 +453,5 @@ func (s *Service) syncOwnerActionBatch(ctx context.Context, batchID string) erro
 			return err
 		}
 		return nil
-	}
-	for _, item := range batch.Items {
-		if item.State == ownerActionPending {
-			continue
-		}
-		allow := item.State == ownerActionGranted || item.State == ownerActionConsumed
-		r := proto.Resolution{Allow: &allow, Reason: "exact owner-action decision " + batch.ID}
-		if err := project(proposal(item.ID, item.Tool), r); err != nil {
-			return err
-		}
-	}
-	if result.Complete {
-		r := proto.Resolution{Allow: &result.Allow, Reason: "exact owner-action decision " + batch.ID}
-		if err := project(proposal("", ownerActionBatchTool), r); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }

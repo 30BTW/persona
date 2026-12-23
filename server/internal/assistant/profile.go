@@ -519,8 +519,9 @@ type Settings struct {
 	LoadAllTools *bool                         `json:"load_all_tools,omitempty"`
 	ToolSurface  assistantwire.ToolSurfaceMode `json:"sota_tool_surface,omitempty"`
 	// ToolFolding is the MCP tool-folding switch (#23568); an unset value defaults on (toolfold.ToolFoldingEnabled), explicit false is the rollback.
-	ToolFolding *bool `json:"tool_folding,omitempty"`
-	CodeMode    *bool `json:"code_mode,omitempty"` // assistant.code_mode owner read-only whole-tool aggregation; nil off
+	ToolFolding   *bool                       `json:"tool_folding,omitempty"`
+	CodeMode      *bool                       `json:"code_mode,omitempty"` // legacy assistant.code_mode projection; nil off
+	CodeModeLevel assistantwire.CodeModeLevel `json:"code_mode_level,omitempty"`
 	// ToolFoldingSensitive selects the high-sensitivity treatment: "exclude" (default scene baseline) or "fold" (fold-only).
 	ToolFoldingSensitive string `json:"tool_folding_sensitive,omitempty"`
 	// NextSuggestions: chats that have no suggestion of their own (Persona's conversations, Codex and the other
@@ -713,7 +714,7 @@ func (s *Service) updateProfile(ctx context.Context, fn func(*Settings, settings
 		v = s.effective(ctx, v)
 		return settings.NewMCPToolSettings(v.ToolFolding, v.LoadAllTools, v.WorkGuide, v.Dashboards, v.OwnerReplyApproval,
 			v.WaitUntil != nil && *v.WaitUntil, settings.BoolOn(v.ExternalDeployVerifiers), v.MachineID, v.Main, v.mainRouteMachine(),
-			v.BackgroundSupervisor, cmp.Or(v.BackgroundSupervisorMachineID, v.MachineID), v.Leaders).WithBudgets(settings.EffectiveToolBudgets(v.ToolBudgets)).WithCodeMode(v.CodeMode != nil && *v.CodeMode)
+			v.BackgroundSupervisor, cmp.Or(v.BackgroundSupervisorMachineID, v.MachineID), v.Leaders).WithBudgets(settings.EffectiveToolBudgets(v.ToolBudgets)).WithCodeModeLevel(assistantwire.ResolveCodeModeLevel(string(v.CodeModeLevel), v.CodeMode))
 	}
 	before, floor := settings.MCPToolSettings{}, ""
 	var previous Settings

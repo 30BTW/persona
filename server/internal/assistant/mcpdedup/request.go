@@ -16,6 +16,7 @@ import (
 // Request is the decoded payload of one node "mcp.call" RPC. All fields are unexported to stay compliant with the
 // library layer's no-exported-record ratchet.
 type Request struct {
+	codeWriteHash             string
 	name                      string
 	args                      json.RawMessage
 	sessionID                 string
@@ -57,6 +58,7 @@ func DecodeRequest(params json.RawMessage) (Request, error) {
 		WaitUpdates               bool                         `json:"wait_updates"`
 		CallID                    json.RawMessage              `json:"call_id"`
 		OpID                      string                       `json:"op_id"`
+		CodeWriteHash             string                       `json:"code_write_hash,omitempty"`
 		Via                       assistantwire.MCPCallVia     `json:"via,omitempty"`
 		SourcePermission          proto.SourcePermission       `json:"source_permission"`
 		VisibilitySessionID       wireids.SessionID            `json:"visibility_session_id"`
@@ -86,6 +88,7 @@ func DecodeRequest(params json.RawMessage) (Request, error) {
 		waitUpdates:               wire.WaitUpdates,
 		callID:                    wire.CallID,
 		opID:                      wire.OpID,
+		codeWriteHash:             wire.CodeWriteHash,
 		via:                       wire.Via,
 		sourcePermission:          wire.SourcePermission,
 		visibilitySessionID:       wire.VisibilitySessionID,
@@ -124,6 +127,7 @@ func (r Request) Assistant() bool                              { return r.assist
 func (r Request) Guest() bool                                  { return r.guest }
 func (r Request) WaitUpdates() bool                            { return r.waitUpdates }
 func (r Request) OpID() string                                 { return r.opID }
+func (r Request) CodeWriteHash() string                        { return r.codeWriteHash }
 func (r Request) Via() assistantwire.MCPCallVia                { return r.via }
 func (r Request) SourcePermission() proto.SourcePermission     { return r.sourcePermission }
 func (r Request) VisibilitySessionID() wireids.SessionID       { return r.visibilitySessionID }

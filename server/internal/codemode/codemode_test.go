@@ -18,6 +18,7 @@ func testCatalog() []ToolSpec {
 		NewToolSpec("lark_messages_list", AccessRead, "List Lark messages").WithGroup("lark"),
 		NewToolSpec("plain_text_read", AccessRead, "Returns plain text"),
 		NewToolSpec("todo_create", AccessWrite, "Create a todo").WithGroup("todo"),
+		NewToolSpec("task_update", AccessWrite, "Update a task").WithGroup("todo"),
 		NewToolSpec("unclassified_tool", "", "Missing access tag"),
 		// Meta/recursive tools intentionally placed in catalog to verify they are still stripped and blocked.
 		NewToolSpec("code_exec", AccessRead, "Recursive self"),
@@ -97,6 +98,91 @@ func TestReadOnlyExecutionAndCatalog(t *testing.T) {
 	}
 	if env.Stats.OutputBytes != len(out.JSON()) || out.OutputBytes() != len(out.JSON()) {
 		t.Fatalf("output_bytes mismatch: stats=%d method=%d actual=%d", env.Stats.OutputBytes, out.OutputBytes(), len(out.JSON()))
+	}
+}
+
+func TestAsyncReadWrappersResolveAndCatch(t *testing.T) {
+	var calls atomic.Int64
+	caller := CallerFunc(func(_ context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
+		calls.Add(1)
+		if strings.Contains(string(args), `"fail":true`) {
+			return nil, NewCodedError("backend_failed", "lookup failed")
+		}
+		return json.RawMessage(`{"tool":"` + name + `"}`), nil
+	})
+	exec := NewExecutor(caller, testCatalog())
+	out, err := exec.Execute(context.Background(), NewRequest(`
+		const search = tools.async.kb_search({id: 1});
+		const values = await Promise.all([
+			search,
+			tools.async.plain_text_read({id: 2}),
+		]);
+		const caught = await tools.async.kb_search({fail: true}).catch(e => ({code: e.code, message: e.message}));
+		const budget = await tools.async.kb_search({}).catch(e => e.code);
+		return {values, caught, budget, promise: search instanceof Promise,
+			frozen: Object.isFrozen(tools) && Object.isFrozen(tools.async),
+			readOnly: tools.async.task_update === undefined && tools.async.code_exec === undefined};
+	`).WithMaxCalls(3))
+	if err != nil || !out.OK() {
+		t.Fatalf("Execute failed: err=%v out=%s", err, out.JSON())
+	}
+	var env struct {
+		Result struct {
+			Values []map[string]string `json:"values"`
+			Caught struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"caught"`
+			Frozen   bool   `json:"frozen"`
+			Promise  bool   `json:"promise"`
+			ReadOnly bool   `json:"readOnly"`
+			Budget   string `json:"budget"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(out.JSON(), &env); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(env.Result.Values) != 2 || env.Result.Values[0]["tool"] != "kb_search" || env.Result.Values[1]["tool"] != "plain_text_read" {
+		t.Fatalf("unexpected Promise.all values: %+v", env.Result.Values)
+	}
+	if env.Result.Caught.Code != "backend_failed" || env.Result.Caught.Message != "lookup failed" {
+		t.Fatalf("unexpected caught error: %+v", env.Result.Caught)
+	}
+	if !env.Result.Frozen || !env.Result.Promise || !env.Result.ReadOnly {
+		t.Fatalf("unexpected async surface: %+v", env.Result)
+	}
+	if calls.Load() != 3 || out.Calls() != 3 || out.FailedCalls() != 2 || env.Result.Budget != "budget_exceeded" {
+		t.Fatalf("async calls escaped their budget: calls=%d, result=%s", calls.Load(), out.JSON())
+	}
+}
+
+func TestStandardPromiseRejectionIncludesControlledErrorMessage(t *testing.T) {
+	exec := NewExecutor(CallerFunc(func(context.Context, string, json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"message":"fixture payload","name":"TypeError"}`), nil
+	}), testCatalog())
+	for _, tc := range []struct{ name, code, want string }{
+		{"type_error", `return Promise.reject(new TypeError("bad query"));`, "TypeError: bad query"},
+		{"reference_error", `throw new ReferenceError("missing value");`, "ReferenceError: missing value"},
+		{"syntax_error", `throw new SyntaxError("unexpected token");`, "SyntaxError: unexpected token"},
+		{"native_type_error", `return undefined.example;`, "TypeError:"},
+		{"skip_error_accessor", `const e = new TypeError(); Object.defineProperty(e, "message", {get() { return "fixture payload"; }}); throw e;`, "TypeError"},
+		{"skip_error_cause", `throw new TypeError("bad query", {cause: tools.kb_search({})});`, "TypeError: bad query"},
+		{"skip_tool_payload", `throw tools.kb_search({});`, "promise rejected"},
+		{"bound_message", `throw new TypeError("x".repeat(220));`, "TypeError: " + strings.Repeat("x", 197) + "..."},
+		{"skip_oversized_message", `throw new TypeError("x".repeat(513));`, "TypeError"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := exec.Execute(t.Context(), NewRequest(tc.code))
+			if err != nil || out.OK() {
+				t.Fatalf("Execute = err=%v out=%s", err, out.JSON())
+			}
+			message := strings.TrimPrefix(out.Error(), "script rejected: ")
+			if (tc.name != "native_type_error" && message != tc.want) ||
+				(tc.name == "native_type_error" && (!strings.HasPrefix(message, tc.want) || len(message) == len(tc.want))) ||
+				strings.Contains(string(out.JSON()), "fixture payload") {
+				t.Fatalf("rejection = %q, want %q", out.Error(), tc.want)
+			}
+		})
 	}
 }
 
@@ -243,22 +329,7 @@ func TestSingleWriteHookLifecycleAndCap(t *testing.T) {
 		})
 		exec := NewExecutor(caller, testCatalog(), WithWriteHook(hook))
 
-		code := `
-			const r1 = tools.requestWrite("todo_create", {title: "Ship P1"}, "create follow-up");
-			let secondCode = "";
-			try {
-				requestWrite("todo_create", {title: "Second"}, "should fail");
-			} catch (e) {
-				secondCode = e.code;
-			}
-			let readTargetCode = "";
-			try {
-				requestWrite("kb_search", {query: "x"});
-			} catch (e) {
-				readTargetCode = e.code;
-			}
-			return { r1, secondCode, readTargetCode };
-		`
+		code := `return tools.requestWrite("todo_create", {title: "Ship P1"}, "create follow-up");`
 		out, err := exec.Execute(context.Background(), NewRequest(code))
 		if err != nil || !out.OK() {
 			t.Fatalf("Execute failed: err=%v out=%s", err, string(out.JSON()))
@@ -273,28 +344,15 @@ func TestSingleWriteHookLifecycleAndCap(t *testing.T) {
 			t.Fatalf("expected WriteCalls=1 Calls=1, got %d/%d", out.WriteCalls(), out.Calls())
 		}
 
-		var env struct {
-			Result struct {
-				R1 struct {
-					OK      bool           `json:"ok"`
-					Pending bool           `json:"pending"`
-					Data    map[string]any `json:"data"`
-				} `json:"r1"`
-				SecondCode     string `json:"secondCode"`
-				ReadTargetCode string `json:"readTargetCode"`
-			} `json:"result"`
+		if !strings.Contains(string(out.JSON()), `"data":{"id":"todo_42"}`) {
+			t.Fatalf("unexpected write result: %s", out.JSON())
 		}
-		if err := json.Unmarshal(out.JSON(), &env); err != nil {
-			t.Fatalf("unmarshal: %v", err)
-		}
-		if !env.Result.R1.OK || env.Result.R1.Pending || env.Result.R1.Data["id"] != "todo_42" {
-			t.Fatalf("unexpected write result: %+v", env.Result.R1)
-		}
-		if env.Result.SecondCode != "write_limit_exceeded" {
-			t.Fatalf("expected write_limit_exceeded, got %q", env.Result.SecondCode)
-		}
-		if env.Result.ReadTargetCode != "invalid_write_target" {
-			t.Fatalf("expected invalid_write_target, got %q", env.Result.ReadTargetCode)
+		out, err = exec.Execute(t.Context(), NewRequest(`
+			requestWrite("todo_create", {});
+			try { requestWrite("todo_create", {title:"second"}); } catch (_) {}
+			return tools.kb_search({});`))
+		if err != nil || out.OK() || out.Calls() != 1 || hookCalls.Load() != 2 || !strings.Contains(string(out.JSON()), "write_limit_exceeded") {
+			t.Fatalf("write cap did not stop script: %s err=%v writes=%d", out.JSON(), err, hookCalls.Load())
 		}
 	})
 
@@ -303,8 +361,8 @@ func TestSingleWriteHookLifecycleAndCap(t *testing.T) {
 			return WritePending("waiting_approval", "approval card sent", json.RawMessage(`{"card_id":"ix_1"}`)), nil
 		})
 		exec := NewExecutor(caller, testCatalog(), WithWriteHook(hook))
-		out, err := exec.Execute(context.Background(), NewRequest(`return requestWrite("todo_create", {title:"x"});`))
-		if err != nil || !out.OK() {
+		out, err := exec.Execute(context.Background(), NewRequest(`try { requestWrite("todo_create", {title:"x"}); } finally { tools.kb_search({}); }`))
+		if err != nil || !out.OK() || out.Calls() != 1 {
 			t.Fatalf("Execute failed: err=%v out=%s", err, string(out.JSON()))
 		}
 		var env struct {
@@ -329,23 +387,43 @@ func TestSingleWriteHookLifecycleAndCap(t *testing.T) {
 			return WriteDenied("declined", "user declined the action"), nil
 		})
 		exec := NewExecutor(caller, testCatalog(), WithWriteHook(hook))
-		out, err := exec.Execute(context.Background(), NewRequest(`try { requestWrite("todo_create", {}); return {}; } catch (e) { return {code: e.code, msg: e.message}; }`))
-		if err != nil || !out.OK() {
-			t.Fatalf("Execute failed: err=%v out=%s", err, string(out.JSON()))
-		}
-		var env struct {
-			Result struct {
-				Code string `json:"code"`
-				Msg  string `json:"msg"`
-			} `json:"result"`
-		}
-		if err := json.Unmarshal(out.JSON(), &env); err != nil {
-			t.Fatalf("unmarshal: %v", err)
-		}
-		if env.Result.Code != "declined" || env.Result.Msg != "user declined the action" {
-			t.Fatalf("unexpected denied result: %+v", env.Result)
+		out, err := exec.Execute(context.Background(), NewRequest(`try { requestWrite("todo_create", {}); } catch (_) { tools.kb_search({}); }`))
+		if err != nil || out.OK() || out.Calls() != 1 || !strings.Contains(string(out.JSON()), `"code":"declined"`) {
+			t.Fatalf("decline did not stop script: %s err=%v", out.JSON(), err)
 		}
 	})
+}
+
+func TestPlanAddPrepareAndDuplicateGuard(t *testing.T) {
+	var prepared PlanRequest
+	hook := PlanHookFunc(func(_ context.Context, req PlanRequest) (PlanResult, error) {
+		prepared = req
+		return PlanPending("waiting_approval", "one card", json.RawMessage(`{"batch":"b1"}`)), nil
+	})
+	exec := NewExecutor(CallerFunc(func(context.Context, string, json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{}`), nil
+	}), testCatalog(), WithWriteHook(WriteHookFunc(func(context.Context, WriteRequest) (WriteResult, error) {
+		return WriteExecuted(json.RawMessage(`{}`)), nil
+	})), WithPlanHook(hook))
+	code := `plan.add("task_update", {id: "task_1", notes: "Ready"}, "follow-up"); plan.prepare("group the selected changes"); tools.kb_search({});`
+	out, err := exec.Execute(context.Background(), NewRequest(code))
+	if err != nil || !out.OK() {
+		t.Fatalf("Execute failed: err=%v out=%s", err, string(out.JSON()))
+	}
+	if prepared.Summary() != "group the selected changes" || len(prepared.Items()) != 1 || prepared.Items()[0].Tool() != "task_update" {
+		t.Fatalf("unexpected prepared plan: summary=%q items=%+v", prepared.Summary(), prepared.Items())
+	}
+	if out.Calls() != 1 || !strings.Contains(string(out.JSON()), `"pending":true`) {
+		t.Fatalf("pending plan result missing: %s", out.JSON())
+	}
+	prepared = PlanRequest{}
+	out, err = exec.Execute(t.Context(), NewRequest(`
+		plan.add("todo_create", {title:"Ship"});
+		try { plan.add("todo_create", {title:"Ship"}); } catch (_) {}
+		plan.prepare();`))
+	if err != nil || out.OK() || len(prepared.Items()) != 0 || !strings.Contains(string(out.JSON()), "duplicate_plan_item") {
+		t.Fatalf("duplicate guard did not stop plan: %s err=%v", out.JSON(), err)
+	}
 }
 
 func TestPerResultInputBudget(t *testing.T) {

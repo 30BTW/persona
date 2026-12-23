@@ -554,6 +554,8 @@ type TodoEdit struct {
 	Done         *bool
 	// ExpectedRun binds a done transition to the reopen/run identity observed before an asynchronous boundary.
 	ExpectedRun *TodoRun
+	// ExpectedUpdatedAt binds an approved edit to the row displayed for review.
+	ExpectedUpdatedAt *time.Time
 	// DoneReason optionally records the owner's evidence summary when Done is true; existing edits leave it empty.
 	DoneReason *string
 	Quiet      *bool
@@ -601,6 +603,14 @@ type TodoEdit struct {
 	WaitingOn   *string
 	// ItemType updates explicit item_type ("" clears it to SQL NULL); validated against "", ItemTypePersonal, ItemTypeTask (#15758).
 	ItemType *string
+}
+
+// CheckRevision rejects a planned edit if the reviewed task has since changed.
+func (e TodoEdit) CheckRevision(updatedAt time.Time) error {
+	if e.ExpectedUpdatedAt != nil && !updatedAt.Equal(*e.ExpectedUpdatedAt) {
+		return errors.New("the to-do changed after it was reviewed")
+	}
+	return nil
 }
 
 // Apply makes the edit to cur at the moment at: done stamps done_at (once), not done reopens it (reopened_at, no
@@ -770,6 +780,9 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 		return nil, err
 	}
 	if err := checkAppointment(ctx, cur); err != nil {
+		return nil, err
+	}
+	if err := e.CheckRevision(cur.UpdatedAt); err != nil {
 		return nil, err
 	}
 	if cur.Kind == KindConcern && cur.DoneAt == nil && e.Done != nil && *e.Done {

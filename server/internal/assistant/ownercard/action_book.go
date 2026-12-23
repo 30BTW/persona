@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Owner-action approvals are exact, one-shot capabilities for operations the
@@ -62,30 +64,34 @@ type ActionDocument struct {
 }
 
 type ActionBatch struct {
-	ID         string       `json:"id"`
-	Version    int          `json:"version"`
-	MachineID  string       `json:"machine_id"`
-	SessionID  string       `json:"session_id"`
-	CreatedAt  time.Time    `json:"created_at"`
-	Persistent bool         `json:"persistent,omitempty"`
-	FailedItem string       `json:"failed_item,omitempty"`
-	Failure    string       `json:"failure,omitempty"`
-	Items      []ActionItem `json:"items"`
+	ID             string       `json:"id"`
+	Version        int          `json:"version"`
+	MachineID      string       `json:"machine_id"`
+	SessionID      string       `json:"session_id"`
+	CreatedAt      time.Time    `json:"created_at"`
+	Persistent     bool         `json:"persistent,omitempty"`
+	CodeScriptHash string       `json:"code_script_hash,omitempty"`
+	FailedItem     string       `json:"failed_item,omitempty"`
+	Failure        string       `json:"failure,omitempty"`
+	Items          []ActionItem `json:"items"`
 }
 
 type ActionItem struct {
-	ID            string     `json:"id"`
-	Tool          string     `json:"tool"`
-	Canonical     string     `json:"canonical"`
-	Fingerprint   string     `json:"fingerprint"`
-	State         string     `json:"state"`
-	Display       string     `json:"display,omitempty"`
-	DisplayDigest string     `json:"display_digest,omitempty"`
-	Revision      *int64     `json:"revision,omitempty"`
-	Outcome       string     `json:"outcome,omitempty"`
-	DecisionEvent string     `json:"decision_event,omitempty"`
-	DecidedAt     *time.Time `json:"decided_at,omitempty"`
-	ConsumedAt    *time.Time `json:"consumed_at,omitempty"`
+	ID            string              `json:"id"`
+	Tool          string              `json:"tool"`
+	Canonical     string              `json:"canonical"`
+	Fingerprint   string              `json:"fingerprint"`
+	State         string              `json:"state"`
+	Display       string              `json:"display,omitempty"`
+	DisplayDigest string              `json:"display_digest,omitempty"`
+	Revision      *int64              `json:"revision,omitempty"`
+	Reason        string              `json:"reason,omitempty"`
+	OfferDigest   string              `json:"offer_digest,omitempty"`
+	DecisionClass proto.DecisionClass `json:"decision_class,omitempty"`
+	Outcome       string              `json:"outcome,omitempty"`
+	DecisionEvent string              `json:"decision_event,omitempty"`
+	DecidedAt     *time.Time          `json:"decided_at,omitempty"`
+	ConsumedAt    *time.Time          `json:"consumed_at,omitempty"`
 }
 
 // ownerActionDecision binds one authenticated owner event to one target and
@@ -103,6 +109,9 @@ type ActionDraft struct {
 	Display       string
 	DisplayDigest string
 	Revision      *int64
+	Reason        string
+	OfferDigest   string
+	DecisionClass proto.DecisionClass
 }
 
 // ReplyProof contains only facts established independently by an
@@ -148,6 +157,10 @@ func (book *ActionBook) Create(ctx context.Context, machine, session string, dra
 }
 
 func (book *ActionBook) CreatePersistent(ctx context.Context, machine, session string, drafts []ActionDraft, persistent bool) (ActionBatch, error) {
+	return book.CreatePlan(ctx, machine, session, drafts, persistent, "")
+}
+
+func (book *ActionBook) CreatePlan(ctx context.Context, machine, session string, drafts []ActionDraft, persistent bool, codeScriptHash string) (ActionBatch, error) {
 	if strings.TrimSpace(machine) == "" || strings.TrimSpace(session) == "" {
 		return ActionBatch{}, errors.New("owner-action batch needs its machine and conversation")
 	}
@@ -155,13 +168,14 @@ func (book *ActionBook) CreatePersistent(ctx context.Context, machine, session s
 		return ActionBatch{}, fmt.Errorf("owner-action batch must contain 1 to %d items", ownerActionMaxItems)
 	}
 	batch := ActionBatch{
-		ID:         "oab_" + randomHex(12),
-		Version:    ownerActionSchemaVersion,
-		MachineID:  machine,
-		SessionID:  session,
-		CreatedAt:  time.Now().UTC(),
-		Persistent: persistent,
-		Items:      make([]ActionItem, 0, len(drafts)),
+		ID:             "oab_" + randomHex(12),
+		Version:        ownerActionSchemaVersion,
+		MachineID:      machine,
+		SessionID:      session,
+		CreatedAt:      time.Now().UTC(),
+		Persistent:     persistent,
+		CodeScriptHash: codeScriptHash,
+		Items:          make([]ActionItem, 0, len(drafts)),
 	}
 	total := 0
 	for _, draft := range drafts {
@@ -194,6 +208,9 @@ func (book *ActionBook) CreatePersistent(ctx context.Context, machine, session s
 			Display:       draft.Display,
 			DisplayDigest: draft.DisplayDigest,
 			Revision:      revision,
+			Reason:        draft.Reason,
+			OfferDigest:   draft.OfferDigest,
+			DecisionClass: draft.DecisionClass,
 		})
 	}
 	for attempt := 0; attempt < ownerActionCASRetries; attempt++ {
@@ -254,6 +271,9 @@ func (book *ActionBook) Decide(ctx context.Context, proof ReplyProof, allow bool
 		batch := &doc.Batches[batchIndex]
 		itemIndexes := []int{}
 		if proof.ItemID != "" {
+			if batch.CodeScriptHash != "" {
+				return result, ErrOwnerActionProof
+			}
 			for i := range batch.Items {
 				if batch.Items[i].ID == proof.ItemID {
 					itemIndexes = append(itemIndexes, i)
@@ -487,6 +507,10 @@ func (book *ActionBook) Consume(ctx context.Context, machine, session, tool stri
 		return false, nil // not a prepared exact operation: use the ordinary card
 	}
 	fingerprint := ActionDigest(canonical)
+	if claim, ok := planClaimFrom(ctx); ok {
+		_, err := claim.consume(machine, session, tool, canonical)
+		return err == nil, err
+	}
 	for attempt := 0; attempt < ownerActionCASRetries; attempt++ {
 		doc, err := book.Read(ctx)
 		if err != nil {
@@ -495,7 +519,7 @@ func (book *ActionBook) Consume(ctx context.Context, machine, session, tool stri
 		found := false
 		for bi := range doc.Batches {
 			batch := &doc.Batches[bi]
-			if batch.MachineID != machine || batch.SessionID != session {
+			if batch.CodeScriptHash != "" || batch.MachineID != machine || batch.SessionID != session {
 				continue
 			}
 			for ii := range batch.Items {
@@ -560,6 +584,9 @@ func (book *ActionBook) ConsumeBuiltin(ctx context.Context, machine, session, to
 		// execute once here and again through an unconsumed exact grant.
 		return nil, fmt.Errorf("built-in owner-action input is not an unambiguous JSON object: %w", err)
 	}
+	if claim, ok := planClaimFrom(ctx); ok {
+		return claim.consume(machine, session, tool, canonical)
+	}
 	fingerprint := ActionDigest(canonical)
 	for attempt := 0; attempt < ownerActionCASRetries; attempt++ {
 		doc, err := book.Read(ctx)
@@ -569,7 +596,7 @@ func (book *ActionBook) ConsumeBuiltin(ctx context.Context, machine, session, to
 		var execution *ActionExecution
 		for bi := range doc.Batches {
 			batch := &doc.Batches[bi]
-			if batch.MachineID != machine || batch.SessionID != session {
+			if batch.CodeScriptHash != "" || batch.MachineID != machine || batch.SessionID != session {
 				continue
 			}
 			for ii := range batch.Items {
@@ -607,7 +634,7 @@ func (book *ActionBook) ConsumeBuiltin(ctx context.Context, machine, session, to
 			// stopped or already consumed durable decision. A fresh batch is a new
 			// explicit operation and can grant the same canonical bytes again.
 			for _, batch := range doc.Batches {
-				if batch.MachineID != machine || batch.SessionID != session {
+				if batch.CodeScriptHash != "" || batch.MachineID != machine || batch.SessionID != session {
 					continue
 				}
 				for _, item := range batch.Items {

@@ -34,6 +34,9 @@ type toolSnapshot struct {
 	Space bool
 	// CodeMode is the manager's owner/non-guest/full-tool-set projection for assistant.code_mode.
 	CodeMode bool
+	// CodeModeLevel is the additive V2 projection. Older manager replies leave it
+	// empty and are resolved to read when CodeMode is true.
+	CodeModeLevel codemode.Level
 	// CodeCatalog holds the session's full tool catalog with authoritative Access tags for
 	// local code_exec orchestration. Excluded from fingerprint like Fold.
 	CodeCatalog []codemode.ToolSpec

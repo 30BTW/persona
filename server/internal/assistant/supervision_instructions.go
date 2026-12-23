@@ -43,7 +43,8 @@ func (s *Service) supervisionInstructions(ctx context.Context, machine, id strin
 }
 
 func (s *Service) putSupervisionInstructions(ctx context.Context, machine, id string, p map[string]any) error {
-	if err := s.supervisionPolicyOf().PutInstructions(ctx, machine, id, p); err != nil {
+	cfg := s.settings(ctx)
+	if err := s.supervisionPolicyOf().PutInstructions(ctx, machine, id, p, cfg.CodeMode, string(cfg.CodeModeLevel)); err != nil {
 		return err
 	}
 	return s.startingAssistants.Profiles().ApplySendParams(ctx, s.store(), s.canonical(machine), id, p,

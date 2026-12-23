@@ -59,7 +59,9 @@ var (
 		"list":         {},
 		"batch":        {},
 		"parallel":     {},
+		"async":        {},
 		"requestWrite": {},
+		"plan":         {},
 		"__proto__":    {},
 		"constructor":  {},
 		"prototype":    {},
@@ -77,6 +79,7 @@ type Executor struct {
 	readTools       []ToolSpec
 	blocked         map[string]struct{}
 	writeHook       WriteHook
+	planHook        PlanHook
 	maxWrites       int
 	maxInputBytes   int
 	defaultMaxCalls int
@@ -133,6 +136,7 @@ func NewExecutor(caller Caller, catalog []ToolSpec, opts ...Option) *Executor {
 		readTools:       readList,
 		blocked:         blocked,
 		writeHook:       cfg.writeHook,
+		planHook:        cfg.planHook,
 		maxWrites:       maxWrites,
 		maxInputBytes:   cfg.maxInputBytes,
 		defaultMaxCalls: cfg.defaultMaxCalls,
@@ -189,6 +193,15 @@ type sandboxRun struct {
 	maxCalls      int
 	maxWrites     int
 	maxInputBytes int
+	planMu        sync.Mutex
+	planItems     []WriteRequest
+	planBytes     int
+	planPrepared  bool
+	writeMu       sync.Mutex
+	writeIntents  map[string]struct{}
+	stopped       bool
+	stopResult    any
+	stopError     error
 
 	callsUsed   atomic.Int64
 	failedCalls atomic.Int64
@@ -196,6 +209,104 @@ type sandboxRun struct {
 
 	errMu  sync.Mutex
 	errors []callError
+}
+
+func (r *sandboxRun) addPlanItem(req WriteRequest) (map[string]any, string, string) {
+	r.planMu.Lock()
+	defer r.planMu.Unlock()
+	if r.planPrepared {
+		code, msg := "plan_already_prepared", "the write plan has already been prepared"
+		r.recordError(req.Tool(), code, msg)
+		return nil, code, msg
+	}
+	if len(r.planItems) >= MaxPlanItems {
+		code, msg := "plan_limit_exceeded", fmt.Sprintf("write plan item limit exceeded (limit: %d)", MaxPlanItems)
+		r.recordError(req.Tool(), code, msg)
+		return nil, code, msg
+	}
+	for _, item := range r.planItems {
+		if item.Tool() == req.Tool() && bytes.Equal(item.Args(), req.Args()) {
+			code, msg := "duplicate_plan_item", "the same write already exists in this plan"
+			r.recordError(req.Tool(), code, msg)
+			return nil, code, msg
+		}
+	}
+	itemBytes := len(req.Tool()) + len(req.Args()) + len(req.Reason())
+	if r.planBytes+itemBytes > MaxPlanBytes {
+		code, msg := "plan_size_exceeded", fmt.Sprintf("write plan exceeds maximum size (%d bytes)", MaxPlanBytes)
+		r.recordError(req.Tool(), code, msg)
+		return nil, code, msg
+	}
+	r.planItems = append(r.planItems, req)
+	r.planBytes += itemBytes
+	return map[string]any{"ok": true, "index": len(r.planItems) - 1, "tool": req.Tool()}, "", ""
+}
+
+func (r *sandboxRun) preparePlan(summary string) (map[string]any, string, string) {
+	r.planMu.Lock()
+	if r.planPrepared {
+		r.planMu.Unlock()
+		code, msg := "plan_already_prepared", "the write plan has already been prepared"
+		r.recordError("plan.prepare", code, msg)
+		return nil, code, msg
+	}
+	if len(r.planItems) == 0 {
+		r.planMu.Unlock()
+		code, msg := "plan_empty", "add at least one write before preparing the plan"
+		r.recordError("plan.prepare", code, msg)
+		return nil, code, msg
+	}
+	r.planPrepared = true
+	items := append([]WriteRequest(nil), r.planItems...)
+	r.planMu.Unlock()
+	if err := r.acquireWriteSlot(); err != nil {
+		code, msg := sanitizeError(err)
+		r.recordError("plan.prepare", code, msg)
+		return nil, code, msg
+	}
+	if r.exec.planHook == nil {
+		code, msg := "plan_not_allowed", "write plans are not enabled for this session"
+		r.recordError("plan.prepare", code, msg)
+		return nil, code, msg
+	}
+	if err := r.acquireCallSlot(); err != nil {
+		code, msg := sanitizeError(err)
+		r.recordError("plan.prepare", code, msg)
+		return nil, code, msg
+	}
+	result, err := r.exec.planHook.HandlePlan(r.ctx, NewPlanRequest(summary, items))
+	if err != nil {
+		code, msg := sanitizeError(err)
+		r.recordError("plan.prepare", code, msg)
+		return nil, code, msg
+	}
+	switch result.kind {
+	case planKindPrepared:
+		data, code, msg := r.decodeToolPayload("plan.prepare", result.payload)
+		if msg != "" {
+			return nil, code, msg
+		}
+		return map[string]any{"ok": true, "pending": false, "items": len(items), "data": data}, "", ""
+	case planKindPending:
+		out := map[string]any{
+			"ok": false, "pending": true, "items": len(items),
+			"status":  sanitizePublicText(result.status, "waiting_approval", 64),
+			"message": sanitizePublicText(result.message, "write plan is awaiting approval", 200),
+		}
+		if len(bytes.TrimSpace(result.payload)) > 0 {
+			data, code, msg := r.decodeToolPayload("plan.prepare", result.payload)
+			if msg != "" {
+				return nil, code, msg
+			}
+			out["data"] = data
+		}
+		return out, "", ""
+	default:
+		code := sanitizePublicText(result.code, "plan_denied", 64)
+		msg := sanitizePublicText(result.message, "write plan denied", 200)
+		r.recordError("plan.prepare", code, msg)
+		return nil, code, msg
+	}
 }
 
 func (r *sandboxRun) recordError(tool, code, msg string) {
@@ -370,8 +481,8 @@ func (r *sandboxRun) invokeWrite(name string, params map[string]any, reason stri
 		r.recordError(tool, code, msg)
 		return nil, code, msg
 	}
-	if spec.IsReadOnly() {
-		code, msg := "invalid_write_target", fmt.Sprintf("tool %q is read-only; call it directly instead of requestWrite", tool)
+	if spec.Access() != AccessWrite {
+		code, msg := "invalid_write_target", fmt.Sprintf("tool %q is not classified as write", tool)
 		r.recordError(tool, code, msg)
 		return nil, code, msg
 	}
@@ -380,6 +491,8 @@ func (r *sandboxRun) invokeWrite(name string, params map[string]any, reason stri
 		r.recordError(tool, code, msg)
 		return nil, code, msg
 	}
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
 	if err := r.acquireWriteSlot(); err != nil {
 		code, msg := sanitizeError(err)
 		r.recordError(tool, code, msg)
@@ -397,6 +510,21 @@ func (r *sandboxRun) invokeWrite(name string, params map[string]any, reason stri
 		r.recordError(tool, code, msg)
 		return nil, code, msg
 	}
+	if len(argsJSON) > MaxArgsBytes {
+		code, msg := "invalid_params", "write arguments exceed the size limit"
+		r.recordError(tool, code, msg)
+		return nil, code, msg
+	}
+	key := tool + "\x00" + string(argsJSON)
+	if _, seen := r.writeIntents[key]; seen {
+		code, msg := "duplicate_write", "the write has already been requested in this script"
+		r.recordError(tool, code, msg)
+		return nil, code, msg
+	}
+	if r.writeIntents == nil {
+		r.writeIntents = make(map[string]struct{})
+	}
+	r.writeIntents[key] = struct{}{}
 
 	wreq := WriteRequest{
 		tool:   tool,
@@ -458,6 +586,14 @@ func marshalArgsObject(params map[string]any) (json.RawMessage, error) {
 		return nil, err
 	}
 	return json.RawMessage(raw), nil
+}
+
+func mustMarshalArgs(params map[string]any) json.RawMessage {
+	raw, err := marshalArgsObject(params)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return raw
 }
 
 // runBatch executes up to MaxBatchTasks read-only calls using a fixed worker
@@ -522,6 +658,9 @@ func (r *sandboxRun) runBatch(tasks []batchTask) []batchItemResult {
 
 type pristineBuiltins struct {
 	jsonParse     goja.Callable
+	getOwnDesc    goja.Callable
+	hasOwn        goja.Callable
+	errorNames    map[*goja.Object]string
 	setProto      *goja.Object
 	setSizeGetter goja.Callable
 	setForEach    goja.Callable
@@ -539,6 +678,10 @@ func capturePristineBuiltins(vm *goja.Runtime) *pristineBuiltins {
 	if jsonObj := vm.Get("JSON"); jsonObj != nil && !goja.IsUndefined(jsonObj) && !goja.IsNull(jsonObj) {
 		b.jsonParse, _ = goja.AssertFunction(jsonObj.ToObject(vm).Get("parse"))
 	}
+	if objCtor, ok := vm.Get("Object").(*goja.Object); ok {
+		b.getOwnDesc, _ = goja.AssertFunction(objCtor.Get("getOwnPropertyDescriptor"))
+		b.hasOwn, _ = goja.AssertFunction(objCtor.Get("hasOwn"))
+	}
 	getProto := func(name string) *goja.Object {
 		ctor := vm.Get(name)
 		if ctor == nil || goja.IsUndefined(ctor) || goja.IsNull(ctor) {
@@ -552,18 +695,10 @@ func capturePristineBuiltins(vm *goja.Runtime) *pristineBuiltins {
 		return obj
 	}
 	getPropGetter := func(proto *goja.Object, prop string) goja.Callable {
-		if proto == nil {
+		if proto == nil || b.getOwnDesc == nil {
 			return nil
 		}
-		objCtor := vm.Get("Object")
-		if objCtor == nil || goja.IsUndefined(objCtor) {
-			return nil
-		}
-		getOwnDesc, ok := goja.AssertFunction(objCtor.ToObject(vm).Get("getOwnPropertyDescriptor"))
-		if !ok {
-			return nil
-		}
-		desc, err := getOwnDesc(goja.Undefined(), proto, vm.ToValue(prop))
+		desc, err := b.getOwnDesc(goja.Undefined(), proto, vm.ToValue(prop))
 		if err != nil || desc == nil || goja.IsUndefined(desc) || goja.IsNull(desc) {
 			return nil
 		}
@@ -571,6 +706,12 @@ func capturePristineBuiltins(vm *goja.Runtime) *pristineBuiltins {
 		return fn
 	}
 
+	b.errorNames = make(map[*goja.Object]string)
+	for _, name := range []string{"Error", "AggregateError", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError"} {
+		if proto := getProto(name); proto != nil {
+			b.errorNames[proto] = name
+		}
+	}
 	b.setProto = getProto("Set")
 	if b.setProto != nil {
 		b.setSizeGetter = getPropGetter(b.setProto, "size")
@@ -860,14 +1001,44 @@ func exportUint8Array(x *goja.Object, b *exportBudget) (any, error) {
 	return encoded, nil
 }
 
-// safeRejectionMessage returns a bounded rejection message using an explicit
-// primitive whitelist without ever calling String() on Symbol, BigInt, or JS objects.
-func safeRejectionMessage(v goja.Value) string {
+func (b *pristineBuiltins) errorMessage(vm *goja.Runtime, obj *goja.Object) string {
+	if obj.ExportType() == reflect.TypeFor[goja.Proxy]() || obj.ClassName() != "Error" {
+		return "promise rejected"
+	}
+	name := b.errorNames[obj.Prototype()]
+	if name == "" {
+		return "promise rejected"
+	}
+	// Never read the script's name, stack, cause or message accessor.
+	if b.getOwnDesc == nil || b.hasOwn == nil {
+		return name
+	}
+	descriptor, err := b.getOwnDesc(goja.Undefined(), obj, vm.ToValue("message"))
+	prop, ok := descriptor.(*goja.Object)
+	if err != nil || !ok {
+		return name
+	}
+	own, err := b.hasOwn(goja.Undefined(), prop, vm.ToValue("value"))
+	if err != nil || !own.ToBoolean() {
+		return name
+	}
+	message, ok := prop.Get("value").(goja.String)
+	if !ok || message.Length() > 512 {
+		return name
+	}
+	if text := sanitizePublicText(message.String(), "", 200); text != "" {
+		return name + ": " + text
+	}
+	return name
+}
+
+// safeRejectionMessage extracts bounded text without coercing JS objects.
+func safeRejectionMessage(vm *goja.Runtime, b *pristineBuiltins, v goja.Value) string {
 	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
 		return "unknown error"
 	}
-	if _, isObj := v.(*goja.Object); isObj {
-		return "promise rejected"
+	if obj, isObj := v.(*goja.Object); isObj {
+		return b.errorMessage(vm, obj)
 	}
 	if _, isSym := v.(*goja.Symbol); isSym {
 		return "promise rejected (symbol)"
@@ -875,11 +1046,11 @@ func safeRejectionMessage(v goja.Value) string {
 	if goja.IsBigInt(v) {
 		return "promise rejected (bigint)"
 	}
-	if s, ok := v.(interface{ Length() int }); ok {
+	if s, ok := v.(goja.String); ok {
 		if s.Length() > 512 {
 			return "promise rejected (string exceeds 512 chars)"
 		}
-		return truncateUTF8(v.String(), 240)
+		return truncateUTF8(s.String(), 240)
 	}
 	switch exp := v.Export().(type) {
 	case bool, int64, float64:
@@ -1019,7 +1190,12 @@ func runInVM(execCtx context.Context, run *sandboxRun, argsJSON string, code str
 	// Never invoke any JS accessor, Error(), String(), or Export() on recovered
 	// values: classify strictly by Go context/type and return a fixed Go message.
 	defer func() {
-		if r := recover(); r != nil {
+		r := recover()
+		if run.stopped {
+			result, retErr = run.stopResult, run.stopError
+			return
+		}
+		if r != nil {
 			if errors.Is(execCtx.Err(), context.DeadlineExceeded) {
 				retErr = errors.New("execution timed out")
 				return
@@ -1044,10 +1220,13 @@ func runInVM(execCtx context.Context, run *sandboxRun, argsJSON string, code str
 	if builtins.jsonParse == nil {
 		return nil, errors.New("JSON.parse unavailable in VM")
 	}
+	formatErr := func(err error) error {
+		return errors.New(formatRunError(err, execCtx, vm, builtins))
+	}
 
 	argsJS, err := builtins.jsonParse(goja.Undefined(), vm.ToValue(argsJSON))
 	if err != nil {
-		return nil, errors.New(formatRunError(err, execCtx))
+		return nil, formatErr(err)
 	}
 	_ = vm.GlobalObject().DefineDataProperty("args", argsJS, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	if _, err := vm.RunString(`(function deepFreeze(o) {
@@ -1056,7 +1235,7 @@ func runInVM(execCtx context.Context, run *sandboxRun, argsJSON string, code str
 			for (const k of Object.keys(o)) { deepFreeze(o[k]); }
 		}
 	})(args);`); err != nil {
-		return nil, errors.New(formatRunError(err, execCtx))
+		return nil, formatErr(err)
 	}
 
 	toJSValue := func(v any) goja.Value {
@@ -1116,46 +1295,7 @@ func runInVM(execCtx context.Context, run *sandboxRun, argsJSON string, code str
 		return toJSValue(items)
 	}
 
-	requestWriteFn := func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) == 0 {
-			panic(newJSError(vm, "invalid_params", "requestWrite requires a tool name"))
-		}
-		nameVal, err := exportBounded(vm, call.Arguments[0], 0, newExportBudget(execCtx, builtins))
-		if err != nil {
-			code, msg := sanitizeError(NewCodedError("invalid_params", err.Error()))
-			panic(newJSError(vm, code, msg))
-		}
-		toolName, ok := nameVal.(string)
-		if !ok || strings.TrimSpace(toolName) == "" {
-			panic(newJSError(vm, "invalid_params", "requestWrite requires a non-empty string tool name"))
-		}
-		var paramArgs []goja.Value
-		if len(call.Arguments) > 1 {
-			paramArgs = call.Arguments[1:2]
-		}
-		params, err := extractObjectParams(execCtx, vm, builtins, toolName, paramArgs)
-		if err != nil {
-			code, msg := sanitizeError(err)
-			run.recordError(toolName, code, msg)
-			panic(newJSError(vm, code, msg))
-		}
-		var reason string
-		if len(call.Arguments) > 2 && !goja.IsUndefined(call.Arguments[2]) && !goja.IsNull(call.Arguments[2]) {
-			rv, err := exportBounded(vm, call.Arguments[2], 0, newExportBudget(execCtx, builtins))
-			if err != nil {
-				code, msg := sanitizeError(NewCodedError("invalid_params", err.Error()))
-				panic(newJSError(vm, code, msg))
-			}
-			if rs, ok := rv.(string); ok {
-				reason = rs
-			}
-		}
-		res, errCode, errMsg := run.invokeWrite(toolName, params, reason)
-		if errMsg != "" {
-			panic(newJSError(vm, errCode, errMsg))
-		}
-		return toJSValue(res)
-	}
+	requestWriteFn, planObj := run.writeAPI(vm, builtins, toJSValue)
 
 	batchFn := func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 || goja.IsUndefined(call.Arguments[0]) || goja.IsNull(call.Arguments[0]) {
@@ -1171,12 +1311,21 @@ func runInVM(execCtx context.Context, run *sandboxRun, argsJSON string, code str
 	}
 
 	toolsObj := vm.NewObject()
+	asyncToolsObj := vm.NewObject()
+	_ = asyncToolsObj.SetPrototype(nil)
 	_ = toolsObj.Set("call", callFn)
 	_ = toolsObj.Set("list", listFn)
 	_ = toolsObj.Set("requestWrite", requestWriteFn)
+	_ = toolsObj.Set("plan", planObj)
 	_ = toolsObj.Set("batch", batchFn)
 	_ = toolsObj.Set("parallel", batchFn)
 
+	// The async function settles a native Promise on the VM thread.
+	factory, err := vm.RunString(`read => async args => read(args)`)
+	if err != nil {
+		return nil, formatErr(err)
+	}
+	wrapAsync, _ := goja.AssertFunction(factory)
 	for _, spec := range run.exec.readTools {
 		if !isSafeJSIdentifier(spec.name) {
 			continue
@@ -1185,24 +1334,32 @@ func runInVM(execCtx context.Context, run *sandboxRun, argsJSON string, code str
 			continue
 		}
 		toolName := spec.name
-		_ = toolsObj.Set(toolName, func(call goja.FunctionCall) goja.Value {
+		read := vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			return invokeDirect(toolName, call.Arguments)
 		})
+		asyncRead, err := wrapAsync(goja.Undefined(), read)
+		if err != nil {
+			return nil, formatErr(err)
+		}
+		_ = toolsObj.Set(toolName, read)
+		_ = asyncToolsObj.Set(toolName, asyncRead)
 	}
+	_ = toolsObj.Set("async", asyncToolsObj)
 
 	_ = vm.GlobalObject().DefineDataProperty("tools", toolsObj, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	_ = vm.Set("call", callFn)
 	_ = vm.Set("batch", batchFn)
 	_ = vm.Set("parallel", batchFn)
 	_ = vm.Set("requestWrite", requestWriteFn)
-	if _, err := vm.RunString(`Object.freeze(tools);`); err != nil {
-		return nil, errors.New(formatRunError(err, execCtx))
+	_ = vm.Set("plan", planObj)
+	if _, err := vm.RunString(`Object.freeze(tools.async); Object.freeze(tools);`); err != nil {
+		return nil, formatErr(err)
 	}
 
 	wrapped := "(async function() {\n\"use strict\";\n" + code + "\n})()"
 	val, runErr := vm.RunString(wrapped)
 	if runErr != nil {
-		return nil, errors.New(formatRunError(runErr, execCtx))
+		return nil, formatErr(runErr)
 	}
 
 	targetVal := val
@@ -1212,7 +1369,7 @@ func runInVM(execCtx context.Context, run *sandboxRun, argsJSON string, code str
 			case goja.PromiseStateFulfilled:
 				targetVal = p.Result()
 			case goja.PromiseStateRejected:
-				return nil, fmt.Errorf("script rejected: %s", safeRejectionMessage(p.Result()))
+				return nil, fmt.Errorf("script rejected: %s", safeRejectionMessage(vm, builtins, p.Result()))
 			default:
 				return nil, errors.New("script returned an unsettled promise")
 			}
@@ -1222,7 +1379,7 @@ func runInVM(execCtx context.Context, run *sandboxRun, argsJSON string, code str
 	budget := newExportBudget(execCtx, builtins)
 	exported, err := exportBounded(vm, targetVal, 0, budget)
 	if err != nil {
-		return nil, errors.New(formatRunError(err, execCtx))
+		return nil, formatErr(err)
 	}
 	return exported, nil
 }
@@ -1245,7 +1402,7 @@ func isSafeJSIdentifier(s string) bool {
 	return true
 }
 
-func formatRunError(err error, execCtx context.Context) string {
+func formatRunError(err error, execCtx context.Context, vm *goja.Runtime, builtins *pristineBuiltins) string {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(execCtx.Err(), context.DeadlineExceeded) {
 		return "execution timed out"
 	}
@@ -1258,7 +1415,7 @@ func formatRunError(err error, execCtx context.Context) string {
 	}
 	var jsEx *goja.Exception
 	if errors.As(err, &jsEx) {
-		return safeRejectionMessage(jsEx.Value())
+		return safeRejectionMessage(vm, builtins, jsEx.Value())
 	}
 	return truncateUTF8(err.Error(), 240)
 }

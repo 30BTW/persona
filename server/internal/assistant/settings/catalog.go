@@ -765,12 +765,12 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		"assistant.code_mode": {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_code_mode"),
-			About: "off (the default): no code_exec aggregation tool is advertised. on: the owner assistant conversation " +
-				"exposes a local code_exec tool that runs a short script against the session's read-only tools in a sandbox " +
-				"(concurrent reads, in-script filtering and aggregation); write tools are never batched and stay on the " +
-				"existing approval path. Only an owner, non-guest conversation on the full tool set gets it; restricted " +
-				"tool sets and guests do not. Applies from the next tool discovery.",
-			Value: "true or false",
+			About: "off (the default): no code_exec aggregation tool is advertised. read: bounded scripts can call read-only tools. " +
+				"write: scripts can request one serialized write or prepare one exact multi-item plan, with the original tool's " +
+				"approval and audit path. primary: the same controlled write surface with the primary code-mode capability level. " +
+				"Only an owner, non-guest conversation on the full tool set gets it. A write that needs a person returns pending " +
+				"and ends the script. Applies from the next tool discovery.",
+			Value: `"off", "read", "write" or "primary" (legacy true means "read", false/null means "off")`,
 		},
 		"assistant.tool_folding_sensitive": {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_tool_folding_sensitive"),

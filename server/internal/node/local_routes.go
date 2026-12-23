@@ -389,7 +389,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 			}
 			req.Name = compat.MCPToolIdentity(req.Name)
 			if req.A2AToken != "" {
-				if !n.localOwner(ctx, c) {
+				if req.CodeWriteHash != "" || !n.localOwner(ctx, c) {
 					resp = proto.TextResult("A2A requires the runtime to own this session", true)
 					break
 				}
@@ -504,7 +504,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 				resp = toolVisibilityDenied()
 				break
 			}
-			if !detectedGuest && n.guestCaller(c) {
+			if !detectedGuest && n.guestCaller(c) || req.CodeWriteHash != "" && (!req.CodeWriteSessionAllowed(sid, assistant, guest) || req.Name == toolMailSaveAttachment || n.gateTool(req.Name) != nil) {
 				resp = toolVisibilityDenied()
 				break
 			}

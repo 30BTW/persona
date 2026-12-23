@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Tool is an MCP tool definition.
@@ -75,6 +76,8 @@ type Content struct {
 type ToolResult struct {
 	Content []Content `json:"content"`
 	IsError bool      `json:"is_error"`
+	// PendingApproval is an interim mcp.call result returned to a Code Mode write.
+	PendingApproval *MCPApprovalReceipt `json:"pending_approval,omitempty"`
 	// ErrorKind is what kind of failure an error is, for a program to act on (personad tool's exit code), when the
 	// hub, the node or the connector knows: one of the ToolError* below; empty is a plain failure, or an older hub's.
 	ErrorKind string `json:"error_kind,omitempty"`
@@ -88,6 +91,15 @@ type ToolResult struct {
 	// stripped before returning tool outputs to model runtimes.
 	ToolViews []wire.View `json:"tool_views,omitempty"`
 }
+
+type MCPApprovalReceipt struct {
+	ApprovalID wireids.InteractionID `json:"approval_id"`
+	OpID       MCPCallOpID           `json:"op_id"`
+	PlanID     OwnerActionBatchID    `json:"plan_id,omitempty"`
+}
+
+type MCPCallOpID string
+type OwnerActionBatchID string
 
 // The kinds of a tool's failure (ToolResult.ErrorKind), as personad tool's exit codes have them.
 const (

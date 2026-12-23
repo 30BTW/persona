@@ -363,6 +363,10 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 			unlock()
 			return Todo{}, db.ErrTodoNotFound
 		}
+		if err := e.CheckRevision(base.UpdatedAt); err != nil {
+			unlock()
+			return Todo{}, err
+		}
 		r := todoRowOf(base)
 		e.Apply(&r, now)
 		edges, _ := s.store().(topology.Edges)

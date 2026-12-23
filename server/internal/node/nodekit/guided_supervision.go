@@ -35,12 +35,16 @@ func DirectRole(isMain bool, role assistantwire.SupervisionRole, directLeader, i
 // GuidedMainPolicy shortens the launch text only when the manager, directory and file agree.
 // Callers keep the full policy in session state and process fingerprints.
 func GuidedMainPolicy(cwd, prepared string, role assistantwire.SupervisionRole, policy string) string {
-	if role != assistantwire.SupervisionRoleMain || policy == "" || cwd == "" || prepared != policy {
+	base, codeMode := prompts.SplitCodeModeGuidance(policy)
+	if role != assistantwire.SupervisionRoleMain || base == "" || cwd == "" || prepared != base {
 		return policy
 	}
 	data, err := os.ReadFile(filepath.Join(cwd, prompts.SupervisionReferenceFile))
-	if err != nil || string(data) != policy {
+	if err != nil || string(data) != base {
 		return policy
+	}
+	if codeMode {
+		return prompts.WithCodeModeGuidance(prompts.RenderGuidedSupervisionPointer())
 	}
 	return prompts.RenderGuidedSupervisionPointer()
 }

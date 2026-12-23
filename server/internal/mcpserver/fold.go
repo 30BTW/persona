@@ -218,8 +218,9 @@ const foldCallInstructionExample = ` Example: {"name":"task_get","arguments":{"i
 // the deterministic selection rule the P0 zero-call review found missing.
 const codeExecUsageInstruction = " For 3 or more same-shape read-only queries, multi-source or multi-keyword " +
 	"checks, cross-project/cross-conversation counts, or large payloads that need filter/dedupe/statistics, use code_exec " +
-	"to run one bounded read-only aggregation script; use ordinary tools directly for 1-2 small point lookups. Write tools " +
-	"are never run inside code_exec and keep their normal approval path."
+	"to run one bounded aggregation script; use ordinary tools directly for 1-2 small point lookups. In write or primary, " +
+	"request one serialized write with requestWrite or collect exact writes with plan.add and plan.prepare. Approval remains " +
+	"the original tool's normal path, and a pending approval ends the script."
 
 // codeExecToolDef builds the advertised code_exec tool definition from its prompt file.
 func codeExecToolDef() map[string]any {
@@ -265,7 +266,7 @@ func initializeInstructions(ctx context.Context, base, client string) string {
 		base += foldUsageInstruction
 	}
 	if snap.CodeMode {
-		base += codeExecUsageInstruction
+		base += " " + prompts.RenderCodeModeGuidance()
 	}
 	base += assistantFoldedGroupHint(snap.Fold)
 	// The isolated Claude Code pilot verified English guidance in initialize.instructions.

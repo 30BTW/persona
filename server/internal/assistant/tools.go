@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/mcpwaitreport"
 	"github.com/nwverse/persona/server/internal/assistant/toolnodewait"
 	"slices"
@@ -2247,6 +2248,18 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 // may instead let go of the turn while a message waits for its conversation (errReleased, ask_release.go): its card
 // then stays up, and its end is told to the conversation as a message.
 func (s *Service) ask(ctx context.Context, ix proto.Interaction) (proto.Resolution, error) {
+	if err := mcpdedup.StartCodeApproval(ctx); err != nil {
+		return proto.Resolution{}, err
+	}
+	if mcpdedup.CodeWriteHash(ctx) != "" {
+		deadline := ix.ExpiresAt
+		if deadline.IsZero() {
+			deadline = time.Now().Add(s.notifyTimings().hookTimeout())
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
 	resume := mcpwaitreport.PushInteraction(ctx, ix)
 	defer resume()
 	ix = s.ownCard(ctx, ix)
@@ -2263,6 +2276,7 @@ func (s *Service) ask(ctx context.Context, ix proto.Interaction) (proto.Resoluti
 	s.questions.m[ix.ID] = q
 	s.questions.mu.Unlock()
 	s.publish(context.WithoutCancel(ctx))
+	mcpdedup.ReportCodeApproval(ctx, ix)
 	defer func() {
 		s.questions.mu.Lock()
 		if q.releaseCheck != nil {

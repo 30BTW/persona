@@ -71,7 +71,7 @@ func buildBuiltinPolicies() map[string]ToolPolicy {
 		"a2a_get", "a2a_read", "a2a_sessions",
 		"agent_autoname_receipt", "agent_read", "agents_list", "machines_list", "task_start_screen",
 		// assistant
-		"code_exec", "conversation_read", "conversations_list", "expand_event", "extension_discover",
+		"conversation_read", "conversations_list", "expand_event", "extension_discover",
 		"direction_get", "external_sources_read", "model_profile_get", "model_profiles_list", "owner_messages",
 		"repositories_list", "repository_get", "view_get",
 		// browser, cloud, computer, dispatch, entries, fold
@@ -124,7 +124,8 @@ func buildBuiltinPolicies() map[string]ToolPolicy {
 		"machine_redeploy", "task_dispatch", "task_plan", "task_plan_withdraw",
 		"task_retry", "task_review", "task_scope", "task_spawn", "task_start_keys",
 		// assistant
-		"conversations_switch", "external_sources_write", "launcher_import", "model_probe",
+		// The Code Mode orchestrator submits operations; each target retains its own audience and approval policy.
+		"code_exec", "conversations_switch", "external_sources_write", "launcher_import", "model_probe",
 		"model_profile_capture", "model_profile_clear", "model_profile_deactivate",
 		"model_profile_rollback", "model_profile_switch", "owner_action_prepare",
 		"persona_settings", "secret_run", "supervision_finish", "watch_source",

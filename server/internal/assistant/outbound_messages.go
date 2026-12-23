@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext/history"
+	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
@@ -964,7 +965,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 			outboundcomposeadapt.WithAsyncEventID(a.EventID), outboundcomposeadapt.WithAsyncIdentity(outboundcomposeadapt.ResolveMessageSendIdentity(identity, prepOptions, defaultSender)), outboundcomposeadapt.WithAsyncIntent(msgIntent), outboundcomposeadapt.WithAsyncGroupOptions(prepOptions, defaultSender),
 		)
 		if s.outboundComposers().CheckAsyncEligibility(asyncReq) {
-			if s.preparedCardHasLiveOrigin(ctx, machine, session) {
+			if mcpdedup.CodeWriteHash(ctx) == "" && s.preparedCardHasLiveOrigin(ctx, machine, session) {
 				fixedCreatedAt := time.Now().UTC().Truncate(time.Microsecond)
 				placeholderIx := approvaldurable.NewMessageSendPlaceholderIx(a.ID, machine, session, outboundtext.FormatTarget(lang, in.Target, chatTitle), needsPrivacyReview || s.meetingHooks().JustMeNow(machine, session), fixedCreatedAt, approvalWaitingWindow)
 				cancelPlaceholder := func(cctx context.Context, msg string) {

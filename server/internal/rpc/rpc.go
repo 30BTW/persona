@@ -640,12 +640,15 @@ func (e writePanic) Error() string { return fmt.Sprintf("rpc: write callback pan
 // answer that frame as an error and leave the peer (and its process) alive instead of killing it, the way
 // net/http recovers its own handler goroutines (#28744).
 func (p *Peer) callRequest(ctx context.Context, method string, params json.RawMessage) (res any, err error) {
-	defer func() {
-		if v := recover(); v != nil {
-			err = fmt.Errorf("rpc: handler %s panicked: %v", method, v)
-		}
-	}()
+	defer CatchHandlerPanic(method, &err)
 	return p.OnRequest(ctx, method, params)
+}
+
+// CatchHandlerPanic is deferred by a request handler or by its detached owner.
+func CatchHandlerPanic(method string, err *error) {
+	if v := recover(); v != nil {
+		*err = fmt.Errorf("rpc: handler %s panicked: %v", method, v)
+	}
 }
 
 // A callback in a detached worker can only propagate a panic to a caller still waiting for it.

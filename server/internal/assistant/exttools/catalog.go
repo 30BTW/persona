@@ -10,8 +10,22 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// PrepareDiscoveryReply attaches reply metadata and reports whether the caller
+// requested only catalog metadata, in which case no tool projection is needed.
+func PrepareDiscoveryReply(out map[string]any, q assistantwire.MCPToolsQuery) bool {
+	out["op_id_dedup"] = true
+	if !q.WithVisibility {
+		delete(out, "tool_visibility")
+	}
+	if q.CatalogOnly {
+		delete(out, "tools")
+	}
+	return q.CatalogOnly
+}
 
 // CatalogDigest fingerprints the visible list before runtime-specific folding.
 // Canonicalize raw schemas without rounding numeric constraints through float64.

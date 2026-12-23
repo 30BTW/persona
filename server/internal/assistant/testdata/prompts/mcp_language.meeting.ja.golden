@@ -14,7 +14,8 @@
           "description": "Seconds from the meeting's start; absent: up to now."
         }
       }
-    }
+    },
+    "access": "read"
   },
   {
     "name": "meeting_earlier",
@@ -30,7 +31,8 @@
           "description": "What to look for: the question, or its key words."
         }
       }
-    }
+    },
+    "access": "write"
   },
   {
     "name": "meeting_photo_note",
@@ -51,7 +53,8 @@
           "description": "What in the photo matters for the meeting: at most 1000 characters."
         }
       }
-    }
+    },
+    "access": "write"
   },
   {
     "name": "meeting_topics_set",
@@ -98,7 +101,8 @@
           }
         }
       }
-    }
+    },
+    "access": "write"
   },
   {
     "name": "meeting_highlights_set",
@@ -132,7 +136,8 @@
           }
         }
       }
-    }
+    },
+    "access": "write"
   },
   {
     "name": "meeting_artifacts",
@@ -145,7 +150,8 @@
           "description": "任意の資料番号（1始まり）。省略すると一覧、指定すると番号 n の全文を返します。"
         }
       }
-    }
+    },
+    "access": "read"
   },
   {
     "name": "meeting_read_doc",
@@ -162,7 +168,8 @@
           "description": "meeting_artifacts の資料番号（URL の代わりに指定可能）。"
         }
       }
-    }
+    },
+    "access": "read"
   },
   {
     "name": "kb_search",
@@ -199,7 +206,8 @@
           "description": "default 40, max 200"
         }
       }
-    }
+    },
+    "access": "read"
   },
   {
     "name": "kb_list",
@@ -253,7 +261,8 @@
           "default": 30
         }
       }
-    }
+    },
+    "access": "read"
   },
   {
     "name": "kb_get",
@@ -316,6 +325,7 @@
           "description": "Recordings only, exclusive"
         }
       }
-    }
+    },
+    "access": "read"
   }
 ]

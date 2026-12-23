@@ -89,13 +89,13 @@ func TestVisibleWriteContractAllPromptToolsClassified(t *testing.T) {
 	}
 }
 
-func TestCodeExecVisibleWritePolicyIsReadOnly(t *testing.T) {
+func TestCodeExecVisibleWritePolicyIsInternal(t *testing.T) {
 	policy, ok := visiblewrite.LookupBuiltin("code_exec")
 	if !ok {
 		t.Fatal("code_exec has no built-in visible-write policy")
 	}
-	if policy.Audience() != visiblewrite.AudienceReadOnly {
-		t.Fatalf("code_exec audience = %q, want read_only", policy.Audience())
+	if policy.Audience() != visiblewrite.AudienceMachineOrAdmin {
+		t.Fatalf("code_exec audience = %q, want machine_or_admin", policy.Audience())
 	}
 }
 

@@ -44,4 +44,7 @@ func TestAgyMainPolicyAvoidsProtectedReferenceRead(t *testing.T) {
 	if got := RuntimeMainPolicy(true, autoFull, main, autoPtr); got != autoFull {
 		t.Fatalf("AGY runtime did not inline prepared policy: %q", got)
 	}
+	if got := RuntimeMainPolicy(true, autoFull, main, prompts.WithCodeModeGuidance(autoPtr)); got != prompts.WithCodeModeGuidance(autoFull) {
+		t.Fatalf("AGY Code Mode guidance lost the inline supervision policy: %q", got)
+	}
 }

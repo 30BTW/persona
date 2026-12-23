@@ -1,7 +1,7 @@
 // Package codemode runs bounded JavaScript orchestration scripts inside a fresh in-process goja VM
 // against a caller-supplied session tool catalog.
 //
-// It is a domain-neutral leaf library: it imports only the Go standard library and goja, holds no
+// It is a domain-neutral leaf library: it imports the Go standard library, goja and the shared capability contract, holds no
 // credentials or permissions of its own, and delegates every permitted tool invocation through a
 // narrow Caller interface. By default only non-meta tools marked access == "read" in the session
 // catalog are callable; meta-tools and recursive self-invocations are always rejected, and an

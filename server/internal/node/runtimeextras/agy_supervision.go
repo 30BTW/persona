@@ -37,5 +37,10 @@ func RuntimeMainPolicy(isAgyMain bool, prepared string, role assistantwire.Super
 	if !isAgyMain {
 		return policy
 	}
-	return AgyMainPolicy(prepared, role, policy)
+	base, codeMode := prompts.SplitCodeModeGuidance(policy)
+	policy = AgyMainPolicy(prepared, role, base)
+	if codeMode {
+		policy = prompts.WithCodeModeGuidance(policy)
+	}
+	return policy
 }

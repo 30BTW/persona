@@ -26,7 +26,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistant/larkfamily"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
+	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -690,6 +692,9 @@ func (s *Service) waitInteractionReadyResult(ctx context.Context, ix proto.Inter
 }
 
 func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Interaction, prepared *approvaldurable.Prepared, registered func(*pending)) (proto.Resolution, error) {
+	if err := mcpdedup.StartCodeApproval(ctx); err != nil {
+		return proto.Resolution{}, err
+	}
 	// The node may send its first request while FleetUp is still restoring the last manager's cards.
 	// Do not let that recovery cancel a card this process is about to persist.
 	if s.fleetOn() {
@@ -970,6 +975,7 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 	if registered != nil {
 		registered(p)
 	}
+	mcpdedup.ReportCodeApproval(ctx, ix)
 	if prepared != nil && prepared.OneShot && !s.fleetOn() {
 		s.publish(context.WithoutCancel(ctx))
 		defer s.publish(context.WithoutCancel(ctx))
@@ -2185,6 +2191,9 @@ func (s *Service) askHub(ctx context.Context, ix proto.Interaction) (proto.Resol
 		return s.waitInteraction(ctx, s.ownCard(ctx, ix))
 	}
 	if ix.Kind == proto.IxPermission && !ix.OwnerProposal && len(ix.ToolInput) > 0 {
+		if answer, planned, err := ownercard.PlanCardAnswer(ctx, ix); planned {
+			return answer, err
+		}
 		if book, ok := newOwnerActionBook(s.store()); ok {
 			granted, err := book.Consume(ctx, ix.MachineID, ix.SessionID, ix.ToolName, ix.ToolInput)
 			if err != nil {

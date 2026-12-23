@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
@@ -36,9 +37,10 @@ func TestCodeExecGroupAndKeywords(t *testing.T) {
 }
 
 func TestCodeExecUsageInstructionSelectionRule(t *testing.T) {
+	instruction := prompts.RenderCodeModeGuidance()
 	for _, want := range []string{"code_exec", "3 or more", "1-2", "approval"} {
-		if !strings.Contains(codeExecUsageInstruction, want) {
-			t.Fatalf("usage instruction missing %q: %s", want, codeExecUsageInstruction)
+		if !strings.Contains(instruction, want) {
+			t.Fatalf("usage instruction missing %q: %s", want, instruction)
 		}
 	}
 }

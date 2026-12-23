@@ -174,6 +174,9 @@ type MCPToolsReply struct {
 	// advertises the local code_exec aggregation tool only for such replies.
 	// Absent (older manager) reads as false.
 	CodeMode bool `json:"code_mode,omitempty"`
+	// CodeModeLevel is the V2 capability projection. Older peers ignore it and
+	// continue using CodeMode's boolean compatibility projection.
+	CodeModeLevel CodeModeLevel `json:"code_mode_level,omitempty"`
 	// SOTABudgets carries the manager's saved compact-surface byte budgets; absent keeps the shipped defaults.
 	SOTABudgets    *SOTAToolBudgets        `json:"sota_budgets,omitempty"`
 	Error          MCPDiscoveryFailure     `json:"error,omitempty"`

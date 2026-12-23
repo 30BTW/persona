@@ -120,6 +120,8 @@ type Request struct {
 	// keeps it while it waits out a hub switch (mcpserver callNode), and the node hands it on to the hub. Older
 	// clients omit it; the node then makes one.
 	OpID string `json:"op_id,omitempty"`
+	// CodeWriteHash requests the Code Mode approval receipt and identifies the script for audit.
+	CodeWriteHash string `json:"code_write_hash,omitempty"`
 	// Via is optional attribution for the Manager's mcp.call counters. It is independent of call authorization.
 	Via proto.MCPCallVia `json:"via,omitempty"`
 	// Attempt is the hook process's own id, the same on each reconnect; Resume marks those reconnects.
@@ -370,5 +372,13 @@ func (req Request) MCPCallParams(mcpSID string, assistant, guest bool, opID stri
 	if req.Via.Valid() {
 		params["via"] = req.Via
 	}
+	if req.CodeWriteHash != "" {
+		params["code_write_hash"] = req.CodeWriteHash
+	}
 	return params
+}
+
+// CodeWriteSessionAllowed describes the node-side caller evidence for a Code Mode write.
+func (req Request) CodeWriteSessionAllowed(session string, assistant, guest bool) bool {
+	return assistant && !guest && session != "" && req.ToolSet == "" && req.MCPScope == "" && req.ReadonlyReportToken == ""
 }

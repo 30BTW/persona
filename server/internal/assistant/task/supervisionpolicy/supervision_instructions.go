@@ -133,7 +133,7 @@ func (s *Component) supervisionInstructionsWithRole(ctx context.Context, machine
 // carries (supervision_instructions), its role (supervision_role), the direct launch of a leader (direct_leader) and
 // its tone card (style_instructions), overwriting the caller's. A start whose id does not exist yet takes the role its
 // context carries under Startup.
-func (s *Component) PutInstructions(ctx context.Context, machine, id string, p map[string]any) error {
+func (s *Component) PutInstructions(ctx context.Context, machine, id string, p map[string]any, codeMode *bool, codeModeLevel string) error {
 	// Always overwrite caller input, including empty roles, so demotion clears the node's
 	// process fingerprint instead of retaining an earlier conversation's policy.
 	text, wireRole, err := s.supervisionInstructionsWithRole(ctx, machine, id)
@@ -149,6 +149,9 @@ func (s *Component) PutInstructions(ctx context.Context, machine, id string, p m
 			text = s.host.Settings(ctx).PolicyFor(role)
 			wireRole = assistantwire.SupervisionRole(supervisionroleadapt.Store(role).Role)
 		}
+	}
+	if assistantwire.ResolveCodeModeLevel(codeModeLevel, codeMode).AllowsRead() && s.codeModeGuidanceAllowed(ctx, machine, id, p, wireRole) {
+		text = prompts.WithCodeModeGuidance(text)
 	}
 	p["supervision_instructions"] = text
 	if wireRole != assistantwire.SupervisionRoleNone {

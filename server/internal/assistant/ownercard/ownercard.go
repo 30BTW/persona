@@ -350,7 +350,7 @@ func structuredNonShellTool(toolName string) bool {
 		return true
 	}
 	switch lower {
-	case "todo_complete", "todo_reopen", "todo_update", "kb_search", "kb_agent_search", "persona_tools_search", "persona_settings":
+	case "todo_complete", "todo_reopen", LegacyTodoUpdateTool, TaskUpdateTool, "kb_search", "kb_agent_search", "persona_tools_search", "persona_settings":
 		return true
 	}
 	return false

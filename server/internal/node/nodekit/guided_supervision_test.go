@@ -50,6 +50,9 @@ func TestGuidedMainPolicyOnDemand(t *testing.T) {
 		t.Fatalf("unexpected main policy: %q", short)
 	}
 	t.Logf("main supervision bytes %d -> %d", len(full), len(short))
+	if got := GuidedMainPolicy(cwd, full, main, prompts.WithCodeModeGuidance(full)); got != prompts.WithCodeModeGuidance(short) {
+		t.Fatalf("Code Mode reminder defeated the guided pointer: %q", got)
+	}
 	if GuidedMainPolicy(cwd, full, assistantwire.SupervisionRoleLeader, full) != full ||
 		GuidedMainPolicy(cwd, "stale", main, full) != full || GuidedMainPolicy(t.TempDir(), full, main, full) != full {
 		t.Fatal("another role, prepared policy or directory received the pointer")

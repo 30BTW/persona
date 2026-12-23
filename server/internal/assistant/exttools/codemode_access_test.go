@@ -1,8 +1,11 @@
 package exttools
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/codemode"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -129,5 +132,33 @@ func TestDiscoveryToolsProjectsAccessAndFlag(t *testing.T) {
 	_, _, _ = DiscoveryTools(out2, raw, p, true, true, false, "supervise")
 	if out2[CodeModeWireKey] != false {
 		t.Fatal("restricted tool set must not enable code_mode")
+	}
+}
+
+func TestCodeModeLevelProjectionKeepsLegacyBool(t *testing.T) {
+	out := map[string]any{}
+	_, _, _ = DiscoveryToolsWithLevel(out, []proto.Tool{}, nil, codemode.LevelWrite, true, false, "")
+	if out[CodeModeWireKey] != true || out[CodeModeLevelWireKey] != codemode.LevelWrite {
+		t.Fatalf("write projection = %#v", out)
+	}
+	legacy := true
+	if got := codemode.Resolve("", &legacy); got != codemode.LevelRead {
+		t.Fatalf("legacy true level = %q, want read", got)
+	}
+	if got := codemode.Resolve("primary", &legacy); got != codemode.LevelPrimary {
+		t.Fatalf("explicit level = %q, want primary", got)
+	}
+}
+
+func TestCodeWriteOfferAcceptsAdvertisedTaskUpdateAndLegacyAlias(t *testing.T) {
+	for _, name := range []string{"task_update", "todo_update"} {
+		t.Run(name, func(t *testing.T) {
+			digest, err := CodeWriteOffer(t.Context(), "machine", "session", name, nil, func(context.Context, string, string, bool, bool) ([]proto.Tool, error) {
+				return []proto.Tool{{Name: name, InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}}}`)}}, nil
+			})
+			if err != nil || digest == "" {
+				t.Fatalf("CodeWriteOffer(%q) = %q, %v", name, digest, err)
+			}
+		})
 	}
 }

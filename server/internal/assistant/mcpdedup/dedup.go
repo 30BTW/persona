@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 const (
@@ -149,10 +150,11 @@ type Deduper struct {
 	cleanupEvery time.Duration
 	logFn        func(string, ...any)
 
-	mu       sync.Mutex
-	inflight map[opKey]*flight
-	mem      *MemStore
-	started  bool
+	mu        sync.Mutex
+	inflight  map[opKey]*flight
+	mem       *MemStore
+	started   bool
+	codeWrite atomic.Bool
 }
 
 // New constructs a Deduper with optional overrides.
@@ -172,13 +174,16 @@ type flight struct {
 	outcome   Outcome
 	hasResult bool
 
-	mu          sync.Mutex
-	waiters     int
-	execCancel  context.CancelFunc
-	detachGrace time.Duration
-	detachTimer *time.Timer
-	detachGen   uint64
-	finished    bool
+	mu              sync.Mutex
+	waiters         int
+	execCancel      context.CancelFunc
+	detachGrace     time.Duration
+	detachTimer     *time.Timer
+	detachGen       uint64
+	finished        bool
+	approval        chan struct{}
+	approvalStarted bool
+	receipt         proto.ToolResult
 }
 
 func (f *flight) addWaiter() bool {
@@ -203,7 +208,7 @@ func (f *flight) releaseWaiter() {
 		return
 	}
 	f.waiters--
-	if f.waiters > 0 {
+	if f.waiters > 0 || f.receipt.PendingApproval != nil {
 		f.mu.Unlock()
 		return
 	}
@@ -215,10 +220,10 @@ func (f *flight) releaseWaiter() {
 			f.detachTimer.Stop()
 			f.detachTimer = nil
 		}
-		f.mu.Unlock()
 		if fn != nil {
 			fn()
 		}
+		f.mu.Unlock()
 		return
 	}
 	if f.detachTimer != nil {
@@ -384,6 +389,7 @@ func Digest(machine string, req Request) string {
 		VerifiedEventCaller    bool   `json:"verified_event_caller"`
 		VerifiedLaneCaller     bool   `json:"verified_lane_caller,omitempty"`
 		CompactScheduleOnce    bool   `json:"compact_schedule_once,omitempty"`
+		CodeWriteHash          string `json:"code_write_hash,omitempty"`
 	}{
 		Machine:                machine,
 		SessionID:              req.sessionID,
@@ -396,6 +402,7 @@ func Digest(machine string, req Request) string {
 		VerifiedEventCaller:    req.verifiedEventCaller,
 		VerifiedLaneCaller:     req.verifiedLaneCaller,
 		CompactScheduleOnce:    req.compactScheduleOnce,
+		CodeWriteHash:          req.codeWriteHash,
 	}
 	raw, _ := json.Marshal(payload)
 	sum := sha256.Sum256(raw)
@@ -467,34 +474,55 @@ func (d *Deduper) Do(
 		execCancel:  execCancel,
 		detachGrace: d.detachGracePeriod(),
 	}
+	if req.CodeWriteHash() != "" {
+		f.approval = make(chan struct{})
+		f.detachGrace = 0
+	}
 	if d.inflight == nil {
 		d.inflight = make(map[opKey]*flight)
 	}
 	d.inflight[key] = f
 	d.mu.Unlock()
 
+	coordinate := func() Outcome {
+		claimed := false
+		settled := false
+		defer func() {
+			if !settled {
+				if claimed {
+					pctx, pcancel := context.WithTimeout(context.Background(), DefaultPersistTimeout)
+					if err := backing.FinishMCPCallOp(pctx, key.machine, key.session, key.opID, db.MCPCallOpUnknown, nil); err != nil {
+						d.logf("finalize panicked mcp.call receipt %s: %v", key.opID, err)
+					}
+					pcancel()
+				}
+				d.finishFlight(key, f, Outcome{}, false)
+			}
+		}()
+		out := d.coordinate(execCtx, backing, key, digest, &claimed, run)
+		settled = true
+		d.finishFlight(key, f, out, true)
+		return out
+	}
+	if f.approval != nil {
+		execCtx = context.WithValue(execCtx, codeWriteKey{}, codeWrite{flight: f, opID: opID, hash: req.CodeWriteHash()})
+		go func() {
+			defer execCancel()
+			var handlerErr error
+			defer func() {
+				if handlerErr != nil {
+					d.logf("code mode write panicked under mcp.call receipt %s", opID)
+				}
+			}()
+			defer rpc.CatchHandlerPanic("mcp.call", &handlerErr)
+			coordinate()
+		}()
+		return waitFlight(ctx, f, req)
+	}
 	stopAfter := context.AfterFunc(ctx, f.releaseWaiter)
 	defer stopAfter()
-
-	claimed := false
-	settled := false
-	defer func() {
-		execCancel()
-		if !settled {
-			if claimed {
-				pctx, pcancel := context.WithTimeout(context.Background(), DefaultPersistTimeout)
-				if err := backing.FinishMCPCallOp(pctx, key.machine, key.session, key.opID, db.MCPCallOpUnknown, nil); err != nil {
-					d.logf("finalize panicked mcp.call receipt %s: %v", key.opID, err)
-				}
-				pcancel()
-			}
-			d.finishFlight(key, f, Outcome{}, false)
-		}
-	}()
-
-	out := d.coordinate(execCtx, backing, key, digest, &claimed, run)
-	settled = true
-	d.finishFlight(key, f, out, true)
+	defer execCancel()
+	out := coordinate()
 	if ctx.Err() != nil && execCtx.Err() != nil && out.err == nil && len(out.result.Content) == 0 && !out.result.IsError {
 		return proto.ToolResult{}, ctx.Err()
 	}
@@ -509,6 +537,12 @@ func (r Request) noteExternal(external bool) {
 }
 
 func waitFlight(ctx context.Context, f *flight, req Request) (proto.ToolResult, error) {
+	defer f.releaseWaiter()
+	select {
+	case <-f.approval:
+		return f.receipt, nil
+	default:
+	}
 	select {
 	case <-f.done:
 		if !f.hasResult {
@@ -516,8 +550,9 @@ func waitFlight(ctx context.Context, f *flight, req Request) (proto.ToolResult, 
 		}
 		req.noteExternal(f.outcome.external)
 		return f.outcome.result, f.outcome.err
+	case <-f.approval:
+		return f.receipt, nil
 	case <-ctx.Done():
-		f.releaseWaiter()
 		return proto.ToolResult{}, ctx.Err()
 	}
 }

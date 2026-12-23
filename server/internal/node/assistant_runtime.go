@@ -378,8 +378,10 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	remote := h.remoteAgent()
 	wasRemote := st.RemoteAgent
 	if !supportsPolicy && policy != "" {
-		if err := n.runtimePolicyDropped(ctx, id); err != nil {
-			return "", err
+		if base, _ := prompts.SplitCodeModeGuidance(policy); base != "" {
+			if err := n.runtimePolicyDropped(ctx, id); err != nil {
+				return "", err
+			}
 		}
 		policy = ""
 	}
@@ -387,8 +389,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	// Only the policy's wording changed for the role the runtime already runs (a hub upgrade revised the prose): as a
 	// Claude process's sameRoleRevision (assistant.go), the message goes in on the policy the runtime runs, and the new
 	// wording goes with the first message once it is idle. A changed role still waits for the current work (#29571).
-	revision := supportsPolicy && id != "" && known && st.SupervisionInstructions != policy &&
-		roleKnown && role != assistantwire.SupervisionRoleNone && role == st.SupervisionRole
+	revision := supportsPolicy && id != "" && known && roleKnown && prompts.SameRolePolicyRevision(st.SupervisionInstructions, policy, st.SupervisionRole, role)
 	revisionDeferred := false
 	if supportsPolicy && id != "" && known && st.SupervisionInstructions != policy && n.runtimeStatus(h, id) == proto.StatusWorking {
 		if !revision {
