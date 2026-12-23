@@ -4,7 +4,6 @@ package node
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/pelletier/go-toml/v2"
 )
 
 func TestModelRunCodexWindowsScript(t *testing.T) {
@@ -20,50 +18,46 @@ func TestModelRunCodexWindowsScript(t *testing.T) {
 	ps := powerShell7ForTest(t)
 	program := powerShell7FakeProgram(t, "codex.exe")
 	record := filepath.Join(t.TempDir(), "record.json")
+	sentinel := filepath.Join(t.TempDir(), "wrapper.ran")
 	t.Setenv("PERSONA_PWSH_TEST_HELPER", "1")
 	t.Setenv("PERSONA_PWSH_TEST_MODE", "codex")
 	t.Setenv("PERSONA_PWSH_TEST_RECORD", record)
-	wrapper := filepath.Join(filepath.Dir(program), "modelrun_fixture.ps1")
-	script := "Copy-Item -LiteralPath (Join-Path $env:CODEX_HOME 'config.toml') -Destination " + powerShellQuote(record+".toml") + "\n& " + powerShellQuote(program) + " @args\nexit $LASTEXITCODE\n"
-	if err := os.WriteFile(wrapper, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv("PATH", filepath.Dir(program))
 	t.Setenv("USERPROFILE", filepath.Dir(program))
 	t.Setenv("PERSONA_PWSH", ps)
-	n := &Node{}
-	dir := filepath.Join(t.TempDir(), "work space ' 中文")
+	dir := filepath.Join(t.TempDir(), "work space ' \u4e2d\u6587")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	answer, err := n.RunCodexModel(t.Context(), proto.ModelRunParams{Launcher: "modelrun_fixture", Prompt: "prompt bytes 中文", System: "system bytes"}, dir, context.DeadlineExceeded)
-	if err != nil || answer.Text != "ok" {
-		t.Fatalf("%+v %v", answer, err)
-	}
-	raw, err := os.ReadFile(record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got struct {
-		Args               []string
-		Cwd, Input, Source string
-	}
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Cwd != dir || got.Input != "prompt bytes 中文" || !strings.Contains(got.Source, `"role":"background"`) {
-		t.Fatal(string(raw))
-	}
-	checkCodexExecArgs(t, got.Args)
-	var cfg struct {
-		Path string `toml:"model_instructions_file"`
-	}
-	config, err := os.ReadFile(record + ".toml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := toml.Unmarshal(config, &cfg); err != nil || cfg.Path != filepath.Join(dir, "system.md") {
-		t.Fatalf("%v %v", cfg, err)
+	for _, tc := range []struct {
+		name, script string
+	}{
+		{
+			name:   "modelrun_fixture",
+			script: "Set-Content -LiteralPath " + powerShellQuote(sentinel) + " -Value 'ran'\n& " + powerShellQuote(program) + " @args\nexit $LASTEXITCODE\n",
+		},
+		{
+			name:   "modelrun_dangerous",
+			script: "Set-Content -LiteralPath " + powerShellQuote(sentinel) + " -Value 'ran'\n& " + powerShellQuote(program) + " --dangerously-bypass-approvals-and-sandbox @args\nexit $LASTEXITCODE\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wrapper := filepath.Join(filepath.Dir(program), tc.name+".ps1")
+			if err := os.WriteFile(wrapper, []byte(tc.script), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			n := &Node{}
+			answer, err := n.RunCodexModel(t.Context(), proto.ModelRunParams{Launcher: tc.name, Prompt: "prompt bytes", System: "system bytes"}, dir, context.DeadlineExceeded)
+			if err == nil || !strings.Contains(err.Error(), "cannot isolate Codex launcher") {
+				t.Fatalf("RunCodexModel(%s) = %+v, err=%v; want fail-closed isolation error", tc.name, answer, err)
+			}
+			if _, statErr := os.Stat(sentinel); !os.IsNotExist(statErr) {
+				t.Fatalf("unaudited .ps1 wrapper %s was executed", tc.name)
+			}
+			if _, statErr := os.Stat(record); !os.IsNotExist(statErr) {
+				t.Fatalf("underlying codex.exe was executed through unaudited .ps1 wrapper %s", tc.name)
+			}
+		})
 	}
 }
 

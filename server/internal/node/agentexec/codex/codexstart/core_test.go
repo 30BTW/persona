@@ -91,3 +91,25 @@ func TestSlug(t *testing.T) {
 		t.Fatalf("empty slug = %q, want chat", got)
 	}
 }
+
+func TestOnRemoteRecognizesRemoteAndAuthTokenEnvFlags(t *testing.T) {
+	for _, argv := range [][]string{
+		{"codex", "--remote", "ws://example.invalid"},
+		{"codex", "--remote=ws://example.invalid"},
+		{"codex", "--remote-auth-token-env", "MY_TOKEN"},
+		{"codex", "--remote-auth-token-env=MY_TOKEN"},
+	} {
+		if !codexstart.OnRemote(argv) {
+			t.Errorf("OnRemote(%q) = false, want true", argv)
+		}
+	}
+	for _, argv := range [][]string{
+		{"codex", "-m", "example-model"},
+		{"codex", "--", "--remote", "ws://example.invalid"},
+		{"codex", "--", "--remote-auth-token-env=MY_TOKEN"},
+	} {
+		if codexstart.OnRemote(argv) {
+			t.Errorf("OnRemote(%q) = true, want false", argv)
+		}
+	}
+}

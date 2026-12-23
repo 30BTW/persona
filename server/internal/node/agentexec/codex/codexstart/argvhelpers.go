@@ -11,10 +11,14 @@ import (
 // process instead of on the shared daemon (codex-rs tui daemon_startup.rs).
 var ConfigFlags = []string{"-c", "--config", "-p", "--profile", "--enable", "--disable", "--oss", "--strict-config", "--no-daemon"}
 
-// OnRemote reports whether argv selects a remote app-server.
+// OnRemote reports whether argv selects or authenticates a remote app-server.
 func OnRemote(argv []string) bool {
 	for _, w := range argv {
-		if w == "--remote" || strings.HasPrefix(w, "--remote=") {
+		if w == "--" {
+			break
+		}
+		if w == "--remote" || strings.HasPrefix(w, "--remote=") ||
+			w == "--remote-auth-token-env" || strings.HasPrefix(w, "--remote-auth-token-env=") {
 			return true
 		}
 	}

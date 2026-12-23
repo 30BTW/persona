@@ -73,7 +73,7 @@ func (n *Node) startAgentType(launcher, declared string) string {
 	if l, ok := n.managedLauncher(launcher); ok && l.AgentType() == traexAgent {
 		return traexAgent
 	}
-	if kind := n.agentKindOf(launcher, ""); kind == agyAgent || kind == traexAgent {
+	if kind := n.agentKindOf(launcher, ""); kind == agyAgent || kind == traexAgent || kind == "codex" {
 		return kind
 	}
 	return launcherAgentType(launcher)

@@ -231,6 +231,7 @@ func CodexRunProvider(runArgs []string, runEnv []string, profile string) ([]stri
 		hasProfile  bool
 	)
 	args := slices.Clone(runArgs[:1])
+	inExec := false
 	for rest := runArgs[1:]; len(rest) > 0; {
 		arg := rest[0]
 		rest = rest[1:]
@@ -240,6 +241,11 @@ func CodexRunProvider(runArgs []string, runEnv []string, profile string) ([]stri
 			break
 		}
 		switch {
+		case arg == "--dangerously-bypass-approvals-and-sandbox" || arg == "--yolo" || arg == "--full-auto" || arg == "--approve-for-me":
+			return nil, nil, errors.New("codex: launcher permission flags conflict with read-only isolation")
+		case !inExec && (arg == "-s" || arg == "--sandbox" || strings.HasPrefix(arg, "--sandbox=") || strings.HasPrefix(arg, "-s") ||
+			arg == "-a" || arg == "--ask-for-approval" || strings.HasPrefix(arg, "--ask-for-approval=") || strings.HasPrefix(arg, "-a")):
+			return nil, nil, errors.New("codex: launcher permission flags conflict with read-only isolation")
 		case arg == "-c" || arg == "--config":
 			if len(rest) == 0 {
 				return nil, nil, errors.New("codex: missing launcher configuration value")
@@ -269,6 +275,9 @@ func CodexRunProvider(runArgs []string, runEnv []string, profile string) ([]stri
 				rest = rest[1:]
 			}
 		default:
+			if !inExec && !strings.HasPrefix(arg, "-") {
+				inExec = arg == "exec"
+			}
 			args = append(args, arg)
 		}
 	}
@@ -278,6 +287,10 @@ func CodexRunProvider(runArgs []string, runEnv []string, profile string) ([]stri
 			return nil, nil, err
 		}
 		key, _, _ := strings.Cut(override, "=")
+		trimmed := strings.Trim(strings.TrimSpace(key), `"'`)
+		if trimmed == "sandbox_mode" || trimmed == "approval_policy" || trimmed == "default_permissions" || strings.HasPrefix(trimmed, "permissions.") {
+			return nil, nil, errors.New("codex: launcher permission flags conflict with read-only isolation")
+		}
 		switch strings.TrimSpace(key) {
 		case "model", `"model"`, `'model'`:
 			includeModel = true

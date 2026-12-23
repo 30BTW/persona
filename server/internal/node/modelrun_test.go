@@ -389,11 +389,8 @@ func TestModelRunCodexQuotaAndRateLimitOnBash(t *testing.T) {
 		t.Skip("no bash")
 	}
 	home := t.TempDir()
-	binDir := filepath.Join(home, "bin")
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	exe := filepath.Join(binDir, "codex")
+	binDir := mkdir(t, filepath.Join(home, "node_modules", "@openai", "codex", "bin"))
+	exe := filepath.Join(binDir, "codex.js")
 	// Exercise the shell compatibility route even on Windows with a native Codex installed.
 	withCodexLaunchers(t, map[string][]string{"codex": {exe}})
 	t.Setenv("HOME", home)
@@ -405,14 +402,9 @@ func TestModelRunCodexQuotaAndRateLimitOnBash(t *testing.T) {
 	launcherCache.Unlock()
 	probeCache.Lock()
 	oldAt, oldGot := probeCache.at, probeCache.got
-	probeCache.at = map[string]time.Time{"codex": time.Now()}
-	probeCache.got = map[string]proto.LauncherDetail{"codex": {Agent: "codex"}}
+	probeCache.at, probeCache.got = map[string]time.Time{"codex": time.Now()}, map[string]proto.LauncherDetail{"codex": {Agent: "codex"}}
 	probeCache.Unlock()
-	t.Cleanup(func() {
-		probeCache.Lock()
-		probeCache.at, probeCache.got = oldAt, oldGot
-		probeCache.Unlock()
-	})
+	t.Cleanup(func() { probeCache.Lock(); probeCache.at, probeCache.got = oldAt, oldGot; probeCache.Unlock() })
 
 	for _, tc := range []struct {
 		name, script, wantCode, wantSubstr string
@@ -1239,21 +1231,19 @@ func fakeModelRunCLIHome(t *testing.T, bin, agent, script string) string {
 		t.Skip("no zsh")
 	}
 	home := t.TempDir()
-	binDir := filepath.Join(home, "bin")
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	binDir := mkdir(t, filepath.Join(home, "bin"))
 	exe := filepath.Join(binDir, bin)
+	target := exe
 	if bin == "codex" {
 		isolateModelRunCodexEnv(t)
 		script = modelRunCodexCatalogFixture + script
+		target = filepath.Join(mkdir(t, filepath.Join(home, "node_modules", "@openai", "codex", "bin")), "codex.js")
 	}
-	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
-		t.Fatal(err)
+	mustNoErr(t, os.WriteFile(target, []byte("#!/bin/sh\n"+script), 0o755))
+	if target != exe {
+		mustNoErr(t, os.Symlink(target, exe))
 	}
-	if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte("export PATH="+shellQuote(binDir)+":$PATH\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(home, ".zshrc"), "export PATH="+shellQuote(binDir)+":$PATH\n")
 	t.Setenv("HOME", home)
 	t.Setenv("SHELL", "/bin/zsh")
 	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
@@ -1265,13 +1255,8 @@ func fakeModelRunCLIHome(t *testing.T, bin, agent, script string) string {
 	launcherCache.Unlock()
 	probeCache.Lock()
 	oldAt, oldGot := probeCache.at, probeCache.got
-	probeCache.at = map[string]time.Time{bin: time.Now()}
-	probeCache.got = map[string]proto.LauncherDetail{bin: {Agent: agent}}
+	probeCache.at, probeCache.got = map[string]time.Time{bin: time.Now()}, map[string]proto.LauncherDetail{bin: {Agent: agent}}
 	probeCache.Unlock()
-	t.Cleanup(func() {
-		probeCache.Lock()
-		probeCache.at, probeCache.got = oldAt, oldGot
-		probeCache.Unlock()
-	})
+	t.Cleanup(func() { probeCache.Lock(); probeCache.at, probeCache.got = oldAt, oldGot; probeCache.Unlock() })
 	return home
 }

@@ -329,3 +329,78 @@ func TestDiscoveredPrunesLegacyHealthRecordsAndRoutes(t *testing.T) {
 		t.Fatalf("expected 403 for readonly PUT, got %d %s", roW.Code, roW.Body.String())
 	}
 }
+
+func TestDiscoveredCodexPathWrapperOptInFlow(t *testing.T) {
+	s, f := discoveredTestService(t)
+	ctx := context.Background()
+
+	codexWrapper := proto.Launcher{
+		Name:           "codex-team",
+		Agent:          "codex",
+		Source:         "path",
+		Path:           "~/.local/bin/codex-team",
+		Model:          "example-team-model",
+		PromptOptional: true,
+		RunHere:        true,
+	}
+	f.zshrc["box-a"] = append(f.zshrc["box-a"], codexWrapper)
+	if err := s.host.Store().PutSetting(ctx, LaunchersZshrcKey, f.zshrc); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := classifyDiscoveredEntry(codexWrapper); got != entryClassDiscoveredExternal {
+		t.Fatalf("classifyDiscoveredEntry(codex-team) = %q, want %q", got, entryClassDiscoveredExternal)
+	}
+	if s.IsDiscoveredAllowed(ctx, "box-a", codexWrapper) {
+		t.Fatal("codex-team PATH wrapper must stay shielded before opt-in")
+	}
+
+	view := s.DiscoveredToolsView(ctx, "box-a")
+	var found *proto.DiscoveredToolView
+	for i := range view.Tools {
+		if view.Tools[i].Launcher == "codex-team" {
+			found = &view.Tools[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("codex-team missing from DiscoveredToolsView: %+v", view.Tools)
+	}
+	if found.Agent != "codex" || found.Source != "path" || found.SourceKind != proto.DiscoveredSourceShellPath ||
+		found.Key != "shell:path:codex-team" || found.Enabled {
+		t.Fatalf("discovered tool view = %+v", *found)
+	}
+
+	rec := request(s, http.MethodPut, "/api/v1/execution/discovered", `{"machine":"box-a","source":"path","launcher":"codex-team","enabled":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT enable box-a/codex-team: %d %s", rec.Code, rec.Body.String())
+	}
+	if !s.IsDiscoveredAllowed(ctx, "box-a", codexWrapper) {
+		t.Fatal("codex-team must be allowed after execution.discovered_opt_in opt-in")
+	}
+
+	envelopes := make([]proto.LauncherEnvelope, 0, len(f.zshrc["box-a"]))
+	for _, l := range f.zshrc["box-a"] {
+		envelopes = append(envelopes, proto.LauncherEnvelope(l))
+	}
+	ml, _ := s.MachineLaunchersFrom(ctx, "box-a", MachineLauncherListing{Launchers: envelopes}, false)
+	var opted *proto.Launcher
+	for i := range ml {
+		if ml[i].Name == "codex-team" {
+			opted = &ml[i]
+			break
+		}
+	}
+	if opted == nil || opted.Agent != "codex" || opted.Source != "path" {
+		t.Fatalf("MachineLaunchersFrom missing opted-in codex-team: %+v", ml)
+	}
+
+	decl := s.ExecDeclOf(ctx, true, "", nil)
+	if !slices.Contains(decl.Machines["box-a"].Channels, "shell:codex-team") {
+		t.Fatalf("ExecDeclOf missing shell:codex-team channel: %v", decl.Machines["box-a"].Channels)
+	}
+	hNames, _, _ := s.HealthLaunchersOf(ctx, "box-a", f.zshrc["box-a"], true)
+	if !slices.Contains(hNames, "codex-team") {
+		t.Fatalf("HealthLaunchersOf missing opted-in codex-team: %v", hNames)
+	}
+}

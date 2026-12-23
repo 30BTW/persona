@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
@@ -98,10 +99,13 @@ if ! builtin command -v %[3]s >/dev/null 2>&1; then exit 0; fi
 // Probe is what a launcher would run: the agent, its arguments, the environment it sets. File: the launcher is a file
 // on PATH, which the probe did not run (the stubs cannot reach into it): it is read instead (pathlaunchers.go).
 type Probe struct {
-	Agent string
-	Args  []string
-	Env   map[string]string
-	File  string
+	Agent      string
+	Args       []string
+	Env        map[string]string
+	File       string
+	fileFP     string
+	program    string
+	helperPath string
 	// Shell is the shell's environment before the launcher ran (what ~/.zshrc exports for everything); nil when it
 	// was not seen (a wrapper script read from its text).
 	Shell map[string]string
@@ -190,9 +194,24 @@ var launcherProbeTimeout = 15 * time.Second
 
 var probeCache = struct {
 	sync.Mutex
-	at  map[string]time.Time
-	got map[string]proto.LauncherDetail
-}{at: map[string]time.Time{}, got: map[string]proto.LauncherDetail{}}
+	epoch uint64
+	gen   map[string]uint64
+	at    map[string]time.Time
+	got   map[string]proto.LauncherDetail
+	file  map[string]string
+	fp    map[string]string
+}{gen: map[string]uint64{}, at: map[string]time.Time{}, got: map[string]proto.LauncherDetail{}, file: map[string]string{}, fp: map[string]string{}}
+
+func evictProbeCacheLocked(name string) {
+	delete(probeCache.at, name)
+	delete(probeCache.got, name)
+	delete(probeCache.file, name)
+	delete(probeCache.fp, name)
+	if probeCache.gen == nil {
+		probeCache.gen = map[string]uint64{}
+	}
+	probeCache.gen[name]++
+}
 
 // launcherProbeCached probes at most every 10 minutes per launcher: running one may run what it runs first (a script that
 // fetches a token), so opening its page again should not repeat that. Past that it reads the kept probe (keptProbe). The
@@ -204,26 +223,42 @@ func (n *Node) launcherProbeCached(ctx context.Context, name string) (proto.Laun
 	if proto.IsExternalLauncher(name) {
 		return proto.LauncherDetail{Agent: "claude", Error: externalRefusal(ctx, "adapter_probe_unsupported").Error()}, nil
 	}
-	probeCache.Lock()
-	if at, ok := probeCache.at[name]; ok && time.Since(at) < 10*time.Minute {
-		d := probeCache.got[name]
-		probeCache.Unlock()
-		return d, nil
-	}
-	probeCache.Unlock()
-	p, err := n.keptProbe(ctx, name)
-	if err != nil {
-		d := proto.LauncherDetail{Error: err.Error()}
-		if errors.Is(err, errProbeUnseen) {
-			d.Agent = launcherAgentType(name) // discovery only; starts must check Error
-		}
-		return d, err
-	}
-	d := LauncherDetail(p)
-	probeCache.Lock()
-	probeCache.at[name], probeCache.got[name] = time.Now(), d
-	probeCache.Unlock()
-	return d, nil
+	return nodekit.RunCachedProbe(
+		probeCache.Lock,
+		probeCache.Unlock,
+		func() (uint64, uint64, bool, time.Duration, proto.LauncherDetail, string, string) {
+			at, hasAt := probeCache.at[name]
+			return probeCache.epoch, probeCache.gen[name], hasAt, time.Since(at), probeCache.got[name], probeCache.file[name], probeCache.fp[name]
+		},
+		func() string { return n.cachedScriptLauncher(name) },
+		func(path string) string { return scriptProbeFingerprint(path, n.home) },
+		func() (proto.LauncherDetail, string, string, error) {
+			p, err := n.keptProbe(ctx, name)
+			if err != nil {
+				d := proto.LauncherDetail{Error: err.Error()}
+				if errors.Is(err, errProbeUnseen) {
+					d.Agent = n.agentKindOf(name, "") // discovery only; starts must check Error
+				}
+				return d, "", "", err
+			}
+			return LauncherDetail(p), p.File, p.fileFP, nil
+		},
+		func(d proto.LauncherDetail, probeFile, boundFP string) {
+			probeCache.at[name], probeCache.got[name] = time.Now(), d
+			if probeFile != "" {
+				probeCache.file[name], probeCache.fp[name] = probeFile, boundFP
+			} else {
+				delete(probeCache.file, name)
+				delete(probeCache.fp, name)
+			}
+			if probeCache.gen == nil {
+				probeCache.gen = map[string]uint64{}
+			}
+			probeCache.gen[name]++
+		},
+		func() { evictProbeCacheLocked(name) },
+		10*time.Minute,
+	)
 }
 
 // launcherProbe runs the probe on this machine (a login shell, so ~/.zshrc defines the launcher).
@@ -239,7 +274,7 @@ func (n *Node) launcherProbe(ctx context.Context, name string, args ...string) (
 	}
 	if path := n.scriptLauncher(ctx, name); path != "" {
 		// A wrapper script on PATH is read, not run: the stubs below would not reach into it (pathlaunchers.go).
-		p, err := scriptProbe(path, args)
+		p, err := scriptProbeIn(path, n.home, args)
 		if err != nil {
 			return Probe{}, err
 		}
@@ -255,7 +290,7 @@ func (n *Node) launcherProbe(ctx context.Context, name string, args ...string) (
 	}
 	p, ok := parseProbe(string(out))
 	if p.File != "" { // a file on PATH the list does not have as a wrapper script (yet): read, never run
-		sp, err := scriptProbe(p.File, args)
+		sp, err := scriptProbeIn(p.File, n.home, args)
 		if err != nil {
 			return p, err
 		}

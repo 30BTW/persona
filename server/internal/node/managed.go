@@ -240,6 +240,9 @@ func (n *Node) launcherCommandQ(name string, q func(string) string) string {
 			return q(words[0])
 		}
 	}
+	if filepath.IsAbs(name) {
+		return q(name)
+	}
 	return name
 }
 

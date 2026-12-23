@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -215,8 +216,39 @@ func (n *Node) codexArchiveOnServer(ctx context.Context, c *codexRemote, thread 
 // errCodexNoArchiveCLI: the codex command has no archive / unarchive subcommand (older than them).
 var errCodexNoArchiveCLI = errors.New("codex has no archive command")
 
+func (n *Node) codexArchiveSafeCmd(ctx context.Context, launcher, home, sub, thread string) (*exec.Cmd, bool, error) {
+	if runtime.GOOS == "windows" || filepath.IsAbs(launcher) {
+		return nil, false, nil
+	}
+	argv, ok := n.codexLauncher(ctx, launcher)
+	if ok && nodekit.CodexArgvUsesUnsafeLookup(argv) {
+		return nil, true, errors.New("codex archive: refusing launcher with relative Codex path or PATH override")
+	}
+	if !ok || !nodekit.CodexArgvInvokesBareCodex(argv) {
+		return nil, false, nil
+	}
+	unsafe, nativeBin := n.codexCanonicalResumeTarget()
+	if !unsafe {
+		return nil, false, nil
+	}
+	if nativeBin == "" {
+		return nil, true, errors.New("codex archive: refusing wrapper that overrides CODEX_HOME or --remote without a verified native binary")
+	}
+	bin, cmdArgs, env := nodekit.BuildCodexArchiveDirectArgs(argv, nativeBin, sub, thread, os.Environ())
+	cmd := exec.CommandContext(ctx, bin, cmdArgs...)
+	cmd.Dir, cmd.Env = home, identity.Environment(env, "CODEX_HOME="+home)
+	return cmd, true, nil
+}
+
 // codexArchiveCommand runs `codex archive|unarchive <thread>` for home and returns its output; a variable for tests.
 var codexArchiveCommand = func(ctx context.Context, n *Node, launcher, home, sub, thread string) ([]byte, error) {
+	if cmd, handled, err := n.codexArchiveSafeCmd(ctx, launcher, home, sub, thread); handled {
+		if err != nil {
+			return nil, err
+		}
+		killGroupOnCancel(cmd)
+		return cmd.CombinedOutput()
+	}
 	shell, err := interactiveShell()
 	if err != nil {
 		return nil, err
@@ -235,12 +267,15 @@ var codexArchiveCommand = func(ctx context.Context, n *Node, launcher, home, sub
 // a resume would use it (an alias of codex in this home, not one on another app-server), else plain codex;
 // CODEX_HOME is the thread's home either way.
 func (n *Node) codexArchiveCLI(ctx context.Context, id, home, thread string, archive bool) error {
-	launcher := "codex"
+	launcher := n.codexResumeLauncher(ctx, "codex")
 	if st, mine := n.state.get(id); mine && st.Launcher != "" {
 		// A managed launcher (personad launch) runs its own words, not the shell's codex: plain codex instead.
 		if _, managed := n.managedLauncher(st.Launcher); !managed {
 			launcher = n.codexResumeLauncher(ctx, st.Launcher)
 		}
+	}
+	if launcher == "" {
+		return errors.New("codex archive: refusing wrapper that overrides CODEX_HOME or --remote without a verified native binary")
 	}
 	cctx, cancel := context.WithTimeout(ctx, codexArchiveTimeout)
 	defer cancel()
@@ -258,11 +293,8 @@ func (n *Node) codexArchiveCLI(ctx context.Context, id, home, thread string, arc
 	return err
 }
 
-// codexSubcommandShell runs `<launcher> <sub> "$@"` in an interactive shell: launcher is plain codex or an alias of
-// it, whose words go before the subcommand, as a resume's do (codexShell does the same for app-server).
+// codexSubcommandShell runs `<launcher> <sub> "$@"` in an interactive shell: launcher is plain codex, an alias of
+// it, or a quoted absolute binary path.
 func codexSubcommandShell(launcher, sub string) string {
-	return `__persona_args=("$@")
-function codex { builtin command codex "$@" ` + sub + ` "${__persona_args[@]}"; }
-function command { if [[ "$1" == codex ]]; then shift; \codex "$@"; else builtin command "$@"; fi; }
-` + launcher
+	return nodekit.CodexSubcommandShell(launcher, sub)
 }

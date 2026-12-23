@@ -150,6 +150,7 @@ func stubCodexArchiveCommand(t *testing.T) *codexArchiveRecorder {
 // A herdr Codex with no app-server connected: `codex archive|unarchive <thread>` in the thread's home, never while a
 // Codex still has it open (a live pane), and never while it works.
 func TestNativeArchiveCodexCommandLine(t *testing.T) {
+	ensureTestShellLaunchers(t)
 	n := remoteTestNode(t)
 	writeArchiveRollout(t, n.codexHome(), remoteOther)
 	home := canonicalCodexHome(n.codexHome(), n.home) // resolved once it exists, as the node resolves it

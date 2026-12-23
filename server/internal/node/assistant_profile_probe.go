@@ -120,6 +120,9 @@ func (n *Node) takeProbe(ctx context.Context, key, stamp, launcher string, args 
 	if err != nil {
 		return k
 	}
+	if p.File != "" && (p.fileFP == "" || scriptProbeFingerprint(p.File, n.home) != p.fileFP) {
+		return k
+	}
 	profileProbes.Lock()
 	if old, ok := profileProbes.got[key]; ok && renewal {
 		k.used = old.used
@@ -217,12 +220,19 @@ func shellStamp(home, launcher string) (stamp string, settled bool) {
 		filepath.Join(home, ".bashrc"), filepath.Join(home, ".bash_profile"), filepath.Join(home, ".bash_login"), filepath.Join(home, ".profile"),
 		"/etc/zshenv", "/etc/zshrc", "/etc/zsh/zshenv", "/etc/zsh/zshrc", "/etc/bash.bashrc",
 	}
+	var scriptPaths []string
 	if p, err := exec.LookPath(launcher); err == nil {
 		files = append(files, p)
+		scriptPaths = append(scriptPaths, p)
 	}
 	launcherCache.Lock()
 	if p := launcherCache.scripts[launcher]; p != "" {
 		files = append(files, p)
+		scriptPaths = append(scriptPaths, p)
+	}
+	if launcher == "codex" && launcherCache.codexScript != "" {
+		files = append(files, launcherCache.codexScript)
+		scriptPaths = append(scriptPaths, launcherCache.codexScript)
 	}
 	launcherCache.Unlock()
 	settled = true
@@ -233,6 +243,9 @@ func shellStamp(home, launcher string) (stamp string, settled bool) {
 				settled = false
 			}
 		}
+	}
+	for _, p := range scriptPaths {
+		fmt.Fprintf(h, "script-fp:%s\x00%s\n", p, scriptProbeFingerprint(p, home))
 	}
 	return hex.EncodeToString(h.Sum(nil)), settled
 }

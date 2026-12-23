@@ -79,6 +79,7 @@ func TestCodexHistoryResumesOnAStart(t *testing.T) {
 // could load it, and is resumable once the App is not running and no live writer holds the thread (#13772).
 // A shared app-server stamp corroborated by the App sidebar remains protected as an App thread.
 func TestCodexDesktopThreadIsNotResumedInATerminal(t *testing.T) {
+	ensureTestShellLaunchers(t)
 	n, f, home := herdrNode(t)
 	cwd := mkdir(t, filepath.Join(home, "proj"))
 	day := time.Now()
@@ -174,6 +175,7 @@ func TestCodexResumeChecksHoldersAgain(t *testing.T) {
 // A resume whose Codex did not show in its tab in time may still come up: the next Resume does not start another
 // for a while, and what it was resumed with is kept.
 func TestCodexUnconfirmedResumeIsNotStartedAgain(t *testing.T) {
+	ensureTestShellLaunchers(t)
 	n, f, cwd := codexHistoryNode(t)
 	listSessions(t, n)
 	old := codexResumeWait

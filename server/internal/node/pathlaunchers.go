@@ -1,11 +1,7 @@
 package node
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"errors"
-	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -18,11 +14,12 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
-// Wrapper scripts on PATH (#5954, #18891) let a user launch Claude Code or Antigravity from an executable file.
+// Wrapper scripts on PATH (#5954, #18891) let a user launch Claude Code, Codex, or Antigravity from an executable file.
 // The launcher list takes them as launchers of source "path". Their text is only ever read, never run: the probe's
 // stubs are shell functions, which a script (another process) does not see, so running one would start the real
 // agent. What the probe would have found comes from the text instead (scriptProbe); the probe itself reports a
@@ -42,7 +39,7 @@ const scriptHeadSize = 16 << 10
 var pathScanTimeout = 3 * time.Second
 
 // notScriptLaunchers are names that stand for an agent itself, never a wrapper's.
-var notScriptLaunchers = []string{"claude", traexAgent, "omp", agyAgent, "dsh"}
+var notScriptLaunchers = []string{"claude", "codex", traexAgent, "omp", agyAgent, "dsh"}
 
 type pathScan struct {
 	list     []proto.Launcher
@@ -152,18 +149,17 @@ func scanPath(pathVar string, taken map[string]bool) *pathScan {
 			if err != nil {
 				continue
 			}
-			w, ok := wrapperScript(head)
+			w, ok := parsePathWrapper(path, head, userHome())
 			if !ok {
-				w, ok = forwardedClaudeWrapper(path, head, userHome())
-			}
-			if !ok || name == "codex" && w.agent != "codex" {
 				continue
 			}
 			l := proto.Launcher{Name: name, Model: w.model(), Source: "path"}
 			if w.agent == "codex" {
 				l.Agent, l.PromptOptional, l.RunHere = "codex", true, true
 				l.ReadonlyUnsupported = w.codexReadonlyUnsupported()
-				l.QuotaScope = quotaProfileScope("codex", literalConfigDir(w.env["CODEX_HOME"], userHome()))
+				if dir := w.env["CODEX_HOME"]; filepath.IsAbs(dir) {
+					l.QuotaScope = quotaProfileScope("codex", filepath.Clean(dir))
+				}
 			} else if w.agent == agyAgent {
 				l.Agent, l.RunHere = agyAgent, true
 				l.RemoteAgent = slices.Contains(w.args, agyRemoteAgentFlag)
@@ -185,68 +181,87 @@ func scanPath(pathVar string, taken map[string]bool) *pathScan {
 	return s
 }
 
-// scriptHead is a script's first scriptHeadLines lines; an error for what is no script (no #!, or binary). Two bytes
-// are read first: most of a PATH is programs, not scripts.
+// scriptHead is a script's first scriptHeadLines lines; an error for what is no script (no #!, or binary).
 func scriptHead(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	magic := make([]byte, 2)
-	if _, err := io.ReadFull(f, magic); err != nil || string(magic) != "#!" {
-		return "", errors.New("not a script")
-	}
-	rest, err := io.ReadAll(io.LimitReader(f, scriptHeadSize-2))
-	if err != nil {
-		return "", err
-	}
-	b := append(magic, rest...)
-	if bytes.IndexByte(b, 0) >= 0 {
-		return "", errors.New("not a script")
-	}
-	var lines []string
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	sc.Buffer(make([]byte, 0, 4<<10), scriptHeadSize)
-	for sc.Scan() && len(lines) < scriptHeadLines {
-		lines = append(lines, sc.Text())
-	}
-	return strings.Join(lines, "\n"), nil
+	return nodekit.ReadScriptHead(path, scriptHeadLines, scriptHeadSize)
 }
 
 // wrapper is what a wrapper script's text says about the agent it starts.
 type wrapper struct {
-	agent    string            // empty for a forwarded Claude helper
-	env      map[string]string // exported variables and assignments in front of the command
-	args     []string          // the agent's arguments, "$@" where the script's own go
-	settings string            // Claude's own --settings (the last one, as Claude Code takes it)
+	agent      string            // empty for a forwarded Claude helper
+	program    string            // resolved absolute target program when statically known
+	helperPath string            // resolved helper path for forwarded wrappers
+	env        map[string]string // exported variables and assignments in front of the command
+	args       []string          // the agent's arguments, "$@" where the script's own go
+	settings   string            // Claude's own --settings (the last one, as Claude Code takes it)
 	// branch: the command may be skipped at runtime.
 	branch     bool
 	envUnknown bool // the script may have changed inherited variables the probe cannot reconstruct
 }
 
-// The companion runs its own executable and records history in its own profile. Only replay
-// account settings it can carry to that worker; terminal arguments and other profiles stay in the shell.
+func parseCodexWrapper(path, head, home string) (wrapper, bool) {
+	if home == "" {
+		home = userHome()
+	}
+	program, helperPath, env, args, envUnknown, branch, _, ok := nodekit.ParseCodexScript(
+		path, head, home, scriptHead, scriptMaxSize, scriptHeadSize,
+	)
+	if !ok {
+		return wrapper{}, false
+	}
+	return wrapper{
+		agent:      "codex",
+		program:    program,
+		helperPath: helperPath,
+		env:        env,
+		args:       args,
+		branch:     branch,
+		envUnknown: envUnknown,
+	}, true
+}
+
+func parsePathWrapper(path, head, home string) (wrapper, bool) {
+	if w, ok := parseCodexWrapper(path, head, home); ok {
+		return w, true
+	}
+	if w, ok := wrapperScript(head); ok {
+		return w, true
+	}
+	return forwardedClaudeWrapper(path, head, home)
+}
+
+func codexScriptWrapper(path string) (wrapper, bool) {
+	head, err := scriptHead(path)
+	if err != nil {
+		return wrapper{}, false
+	}
+	return parseCodexWrapper(path, head, userHome())
+}
+
+func codexScriptHasRemote(path, home string) bool {
+	_, hasRemote, _, _ := codexScriptStaticAudit(path, home)
+	return hasRemote
+}
+
+func codexScriptStaticAudit(path, home string) (readonlyConflict, hasRemote, setsHome, unverified bool) {
+	if home == "" {
+		home = userHome()
+	}
+	return nodekit.AuditCodexScriptFile(path, home, scriptMaxSize, scriptHeadSize, scriptHeadLines, codexCLIExecutable)
+}
+
+func scriptProbeFingerprint(path, home string) string {
+	if home == "" {
+		home = userHome()
+	}
+	return nodekit.ScriptProbeFingerprint(path, home, scriptHead, scriptMaxSize)
+}
+
 func agyWrapperChannelEnv(w wrapper) (map[string]string, bool) {
-	if w.agent != agyAgent || w.branch || w.envUnknown || len(w.env) == 0 {
+	if w.agent != agyAgent {
 		return nil, false
 	}
-	for _, arg := range w.args {
-		if !isScriptArgs(arg) && arg != "--dangerously-skip-permissions" {
-			return nil, false
-		}
-	}
-	for key, value := range w.env {
-		switch key {
-		case "AGY_ACCOUNT", "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", "PERSONA_AGY_MODEL_PROVIDER":
-		default:
-			return nil, false
-		}
-		if value == "" || strings.ContainsAny(value, "$`") || strings.HasPrefix(value, "~") {
-			return nil, false
-		}
-	}
-	return w.env, true
+	return nodekit.AgyWrapperChannelEnv(w.branch, w.envUnknown, w.env, w.args)
 }
 
 // shown is the variable k as the list shows it: "" when the text alone does not say (another variable, a command's
@@ -258,8 +273,11 @@ func (w wrapper) shown(k string) string {
 	return ""
 }
 
-// model returns the fixed --model value and also checks ANTHROPIC_MODEL for Claude.
+// model returns the fixed model flag value and also checks ANTHROPIC_MODEL for Claude.
 func (w wrapper) model() string {
+	if w.agent == "codex" {
+		return nodekit.CodexWrapperModel(w.args)
+	}
 	for i, a := range w.args {
 		if a == "--model" && i+1 < len(w.args) && !strings.ContainsAny(w.args[i+1], "$`") {
 			return w.args[i+1]
@@ -337,38 +355,11 @@ func finalForwardedCall(text string, line int, segment string) bool {
 		return false
 	}
 	raw := text[stmt.Pos().Offset():call.End().Offset()]
-	return raw == segment &&
+	return nodekit.WrapperSegmentMatchesCall(raw, segment) &&
 		slices.ContainsFunc(call.Args, func(arg *syntax.Word) bool { return launcherQuotedParam(arg) == "@" })
 }
 
-// fixedClaudeArgs: claude's own arguments in a wrapper are flags and their values only. -p / --print, or a word that
-// is no flag's value (a prompt, a subcommand like `mcp add`), is a script that uses claude for something, no wrapper.
-// A word after a flag is its value unless the flag takes none, or the word reads as a sentence (a prompt) after a flag
-// that takes no text.
-func fixedClaudeArgs(args []string) bool {
-	for i, a := range args {
-		switch {
-		case isScriptArgs(a):
-		case a == "-p" || a == "--print":
-			return false
-		case strings.HasPrefix(a, "-"):
-		case i > 0 && strings.HasPrefix(args[i-1], "--") && !strings.Contains(args[i-1], "=") && !slices.Contains(claudeSwitches, args[i-1]):
-			if strings.ContainsAny(a, " \t") && !strings.HasPrefix(a, "{") && !strings.HasPrefix(a, "[") && !slices.Contains(claudeTextFlags, args[i-1]) {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-// claudeSwitches are Claude Code flags that take no value: a word after one is no value of theirs.
-var claudeSwitches = []string{"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--verbose", "--continue",
-	"--ide", "--strict-mcp-config", "--chrome", "--no-chrome", "--fork-session", "--replay-user-messages", "--include-partial-messages"}
-
-// claudeTextFlags accept values containing spaces, including a quoted settings path.
-var claudeTextFlags = []string{"--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--settings"}
+func fixedClaudeArgs(args []string) bool { return nodekit.FixedClaudeWrapperArgs(args) }
 
 // varRef is $NAME or ${NAME}; any other ${…} form (${A:-b}, ${A%/}) is left as written, which makes the value unknown.
 var varRef = lazyre.New(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
@@ -389,9 +380,9 @@ var (
 )
 
 // wrapperScript reads a script's first screen line by line as the shell would run it top to bottom: assignments and
-// exports, unset, then a command running Claude or Antigravity through exec, env or command. Both must pass the
-// script's arguments on and supply only options of their own. Claude can be inside a branch. Antigravity must be
-// the standalone final command.
+// exports, unset, then a command running Claude, Codex, or Antigravity through exec, env or command. Each must pass
+// the script's arguments on and supply only options of its own. Claude can be inside a branch. Codex and Antigravity
+// must be the standalone final command.
 func wrapperScript(text string) (wrapper, bool) {
 	vars := map[string]string{}
 	exported := map[string]bool{}
@@ -487,6 +478,8 @@ func wrapperScript(text string) (wrapper, bool) {
 				return wrapper{}, false // the script ends before it reaches an agent
 			case cmd[0] == "." || cmd[0] == "source" || cmd[0] == "eval":
 				varsUnknown = true
+			case nodekit.IsSafeWrapperSetCommand(cmd):
+				continue
 			default:
 				words := normalizeWrapperEnv(cmd)
 				front := map[string]string{}
@@ -495,8 +488,9 @@ func wrapperScript(text string) (wrapper, bool) {
 					otherSetup = true
 					continue
 				}
-				agent := filepath.Base(words[i])
-				if agent != "claude" && agent != agyAgent && agent != "codex" {
+				cmdWord := expand(words[i])
+				agent := filepath.Base(cmdWord)
+				if agent != "claude" && agent != agyAgent {
 					otherSetup = true
 					if slices.Contains(words[:i], "exec") {
 						return wrapper{}, false // the script becomes something else here
@@ -504,9 +498,9 @@ func wrapperScript(text string) (wrapper, bool) {
 					continue
 				}
 				args := words[i+1:]
-				if agent == agyAgent || agent == "codex" {
-					if si != len(segs)-1 || agent == agyAgent && !fixedAgyArgs(args, true) || !finalForwardedCall(strings.Join(lines, "\n"), li+1, seg.Text) {
-						if slices.Contains(words[:i], "exec") {
+				if agent == agyAgent {
+					if si != len(segs)-1 || !fixedAgyArgs(args, true) || !finalForwardedCall(strings.Join(lines, "\n"), li+1, seg.Text) {
+						if !guarded && slices.Contains(words[:i], "exec") {
 							return wrapper{}, false
 						}
 						continue
@@ -516,6 +510,9 @@ func wrapperScript(text string) (wrapper, bool) {
 				}
 				w := wrapper{agent: agent, env: map[string]string{}, branch: guarded,
 					envUnknown: envUnknown || varsUnknown || (agent != "claude" && otherSetup) || reset || envOptions(words[:i])}
+				if filepath.IsAbs(cmdWord) && !strings.ContainsAny(cmdWord, "$`") {
+					w.program = cmdWord
+				}
 				if !reset {
 					for k := range exported {
 						if v, ok := vars[k]; ok {
@@ -525,6 +522,9 @@ func wrapperScript(text string) (wrapper, bool) {
 				}
 				for k, v := range front {
 					w.env[k] = expand(v)
+				}
+				if _, setsHome := w.env["HOME"]; setsHome {
+					w.envUnknown = true
 				}
 				for _, a := range args {
 					w.args = append(w.args, expand(a))
@@ -542,71 +542,17 @@ func wrapperScript(text string) (wrapper, bool) {
 	return wrapper{}, false
 }
 
-// envOptions reports whether a wrapper uses env options the static probe does not reconstruct.
-func envOptions(prefix []string) bool {
-	i := slices.Index(prefix, "env")
-	return i >= 0 && slices.ContainsFunc(prefix[i+1:], func(word string) bool { return strings.HasPrefix(word, "-") && word != "--" })
-}
+func envOptions(prefix []string) bool { return nodekit.WrapperEnvOptions(prefix) }
 
-// normalizeWrapperEnv recognizes an env executable by path in a command prefix.
 func normalizeWrapperEnv(cmd []string) []string {
-	words := slices.Clone(cmd)
-	for i, w := range words {
-		if shellcmd.AssignRe.MatchString(w) || w == "exec" || w == "command" || w == "noglob" || w == "nocorrect" || i > 0 && strings.HasPrefix(w, "-") {
-			continue
-		}
-		if filepath.Base(w) != "env" {
-			break
-		}
-		words[i] = "env"
-	}
-	return words
+	return nodekit.NormalizeWrapperEnv(cmd, shellcmd.AssignRe.MatchString)
 }
 
-// separators are what joins each segment of line to the next: "|", "||", "&&", ";", "&" or "" (a new line); a
-// segment the text cannot be found again for gives "".
 func separators(line string, segs []shellcmd.Segment) []string {
-	out := make([]string, max(0, len(segs)-1))
-	at, ends := 0, make([]int, len(segs))
-	starts := make([]int, len(segs))
-	for i, s := range segs {
-		j := strings.Index(line[at:], s.Text)
-		if j < 0 {
-			return out
-		}
-		starts[i], ends[i] = at+j, at+j+len(s.Text)
-		at = ends[i]
-	}
-	for i := range out {
-		sep := strings.TrimSpace(line[ends[i]:starts[i+1]])
-		if sep == "|&" {
-			sep = "|"
-		}
-		out[i] = sep
-	}
-	return out
+	return nodekit.Separators(line, segs)
 }
 
-// logicalLines is text as the shell reads its lines: a line ending in a backslash goes on with the next one, except a
-// comment's.
-func logicalLines(text string) []string {
-	var out []string
-	var cur strings.Builder
-	for _, line := range strings.Split(text, "\n") {
-		trailing := len(line) - len(strings.TrimRight(line, `\`))
-		if trailing%2 == 1 && (cur.Len() > 0 || !strings.HasPrefix(strings.TrimSpace(line), "#")) {
-			cur.WriteString(line[:len(line)-1])
-			continue
-		}
-		cur.WriteString(line)
-		out = append(out, cur.String())
-		cur.Reset()
-	}
-	if cur.Len() > 0 {
-		out = append(out, cur.String())
-	}
-	return out
-}
+func logicalLines(text string) []string { return nodekit.LogicalLines(text) }
 
 // scriptLauncher is where launcher name's script is when it is one on PATH, "" otherwise. The list is read first when
 // it has not been since the node started.
@@ -623,7 +569,13 @@ func (n *Node) scriptLauncher(ctx context.Context, name string) string {
 func (n *Node) cachedScriptLauncher(name string) string {
 	launcherCache.Lock()
 	defer launcherCache.Unlock()
-	return launcherCache.scripts[name]
+	if p := launcherCache.scripts[name]; p != "" {
+		return p
+	}
+	if name == "codex" && !launcherCache.at.IsZero() {
+		return launcherCache.codexScript
+	}
+	return ""
 }
 
 func (w wrapper) codexReadonlyUnsupported() bool {
@@ -633,12 +585,8 @@ func (w wrapper) codexReadonlyUnsupported() bool {
 }
 
 func codexPathReadonlyUnsupported(path string) bool {
-	head, err := scriptHead(path)
-	if err != nil {
-		return true
-	}
-	w, ok := wrapperScript(head)
-	return !ok || w.agent != "codex" || w.codexReadonlyUnsupported()
+	w, ok := codexScriptWrapper(path)
+	return !ok || w.codexReadonlyUnsupported()
 }
 
 // scriptProbe is the probe of a wrapper script, read from its text: the agent, its arguments with args in
@@ -646,15 +594,33 @@ func codexPathReadonlyUnsupported(path string) bool {
 // variable, a command's output) is left out rather than passed on as written: it would go to a gateway as a key. A
 // command inside a branch is not seen: which one runs, the text cannot say.
 func scriptProbe(path string, args []string) (Probe, error) {
+	return scriptProbeIn(path, userHome(), args)
+}
+
+func scriptProbeIn(path, home string, args []string) (Probe, error) {
+	if home == "" {
+		home = userHome()
+	}
+	beforeFP := scriptProbeFingerprint(path, home)
 	head, err := scriptHead(path)
 	if err != nil {
 		return Probe{}, errProbeUnseen
 	}
-	w, ok := wrapperScript(head)
+	w, ok := parseCodexWrapper(path, head, home)
+	if !ok {
+		w, ok = wrapperScript(head)
+	}
 	if !ok || w.branch {
 		return Probe{}, errProbeUnseen
 	}
-	p := Probe{Agent: w.agent, Env: map[string]string{}, File: path, envUnknown: w.envUnknown}
+	agent := w.agent
+	if agent == "" {
+		agent = "claude"
+	}
+	p := Probe{Agent: agent, Env: map[string]string{}, File: path, program: w.program, helperPath: w.helperPath, envUnknown: w.envUnknown}
+	if beforeFP != "" && scriptProbeFingerprint(path, home) == beforeFP {
+		p.fileFP = beforeFP
+	}
 	for _, a := range w.args {
 		if isScriptArgs(a) {
 			p.Args = append(p.Args, args...)
@@ -662,11 +628,23 @@ func scriptProbe(path string, args []string) (Probe, error) {
 			p.Args = append(p.Args, a)
 		}
 	}
-	for k, v := range w.env {
-		if v == "" || w.shown(k) != "" {
-			p.Env[k] = v
-		} else {
-			p.envUnknown = true
+	if agent == "codex" {
+		// AST evaluation already expanded unquoted/double-quoted $HOME and kept single-quoted/escaped values literal.
+		maps.Copy(p.Env, w.env)
+	} else {
+		_, setsHome := w.env["HOME"]
+		for k, v := range w.env {
+			if v == "" || w.shown(k) != "" {
+				p.Env[k] = v
+			} else if !w.envUnknown && !setsHome {
+				if resolved := literalConfigDir(v, home); resolved != "" {
+					p.Env[k] = resolved
+				} else {
+					p.envUnknown = true
+				}
+			} else {
+				p.envUnknown = true
+			}
 		}
 	}
 	if _, ok := p.Env["HOME"]; ok {
@@ -686,9 +664,4 @@ func scriptText(path, home string) (string, error) {
 }
 
 // scriptShown is a wrapper script's path as the apps show it: from "~" under home.
-func scriptShown(path, home string) string {
-	if rel, err := filepath.Rel(home, path); err == nil && home != "" && path != "" && !strings.HasPrefix(rel, "..") {
-		return "~/" + filepath.ToSlash(rel)
-	}
-	return path
-}
+func scriptShown(path, home string) string { return nodekit.ScriptShown(path, home) }

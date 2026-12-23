@@ -1006,9 +1006,23 @@ func (n *Node) resumeOtherWith(ctx context.Context, id string, st sessionState, 
 	}
 	var argv []string
 	var ok bool
-	argv, ok = n.codexLauncher(ctx, st.Launcher)
+	if st.Launcher == "" {
+		return refusal(codexResumeRefused, "Cannot resume Codex thread safely: no verified Codex launcher is available.", nil)
+	}
+	if filepath.IsAbs(st.Launcher) && codexCLIExecutable(st.Launcher) {
+		argv, ok = []string{st.Launcher}, true
+	} else {
+		argv, ok = n.codexLauncher(ctx, st.Launcher)
+	}
 	if !ok {
 		return fmt.Errorf("启动器「%s」不再运行 Codex，没法接着这个会话", st.Launcher)
+	}
+	argv, err = n.codexResumeSafeArgv(argv)
+	if err != nil {
+		return err
+	}
+	if n.codexScriptRemote(st.Launcher, argv) {
+		return refusal(codexResumeRefused, "Cannot resume Codex thread through a wrapper script that sets --remote.", nil)
 	}
 	if st.Visitor {
 		st.AppMode = proto.ModePlan
@@ -1053,7 +1067,7 @@ var codexResumeWait = 60 * time.Second
 // switch between engines, engine_switch.go) it runs there once its shell is at rest.
 func (n *Node) resumeCodex(ctx context.Context, launch host.Launcher, id string, st sessionState, argv []string, prompt, ws, tabName string) error {
 	if st.Visitor {
-		if codexOnRemote(argv) {
+		if codexOnRemote(argv) || n.codexScriptRemote(st.Launcher, argv) {
 			return errors.New("cannot resume a visitor on a remote Codex server")
 		}
 		argv = insertBeforeDashDash(argv, agentexec.VisitorCodexArgs(n.bin, n.dir, id, false))
@@ -1073,7 +1087,7 @@ func (n *Node) resumeCodex(ctx context.Context, launch host.Launcher, id string,
 			}
 		}()
 	}
-	if codexOnRemote(argv) {
+	if codexOnRemote(argv) || n.codexScriptRemote(st.Launcher, argv) {
 		argv = append(argv, "-C", st.Cwd)
 	}
 	thread := id

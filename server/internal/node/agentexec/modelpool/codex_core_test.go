@@ -133,6 +133,40 @@ func TestCodexRunProviderErrors(t *testing.T) {
 	}
 }
 
+func TestCodexRunProviderRefusesPermissionBypassAndOverrides(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"dangerously bypass before exec", []string{"codex", "--dangerously-bypass-approvals-and-sandbox", "exec", "-s", "read-only", "-"}},
+		{"yolo before exec", []string{"codex", "--yolo", "exec", "-s", "read-only", "-"}},
+		{"full auto before exec", []string{"codex", "--full-auto", "exec", "-s", "read-only", "-"}},
+		{"approve for me before exec", []string{"codex", "--approve-for-me", "exec", "-s", "read-only", "-"}},
+		{"sandbox short flag before exec", []string{"codex", "-s", "danger-full-access", "exec", "-s", "read-only", "-"}},
+		{"sandbox attached before exec", []string{"codex", "-sworkspace-write", "exec", "-s", "read-only", "-"}},
+		{"sandbox long equals before exec", []string{"codex", "--sandbox=danger-full-access", "exec", "-s", "read-only", "-"}},
+		{"approval policy flag before exec", []string{"codex", "-a", "on-request", "exec", "-s", "read-only", "-"}},
+		{"config sandbox_mode override", []string{"codex", "-c", "sandbox_mode=danger-full-access", "exec", "-s", "read-only", "-"}},
+		{"config approval_policy override", []string{"codex", "--config=approval_policy=never", "exec", "-s", "read-only", "-"}},
+		{"config permissions override", []string{"codex", "-cpermissions.network=allow", "exec", "-s", "read-only", "-"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := CodexRunProvider(tc.args, nil, dir); err == nil {
+				t.Fatalf("CodexRunProvider(%q) unexpectedly succeeded", tc.args)
+			}
+		})
+	}
+	// Persona's own `exec -s read-only` after the exec subcommand must remain allowed.
+	got, _, err := CodexRunProvider([]string{"codex", "-m", "example-model", "exec", "--ephemeral", "-s", "read-only", "-"}, nil, dir)
+	if err != nil {
+		t.Fatalf("safe exec -s read-only failed: %v", err)
+	}
+	if !slicesContains(got, "-s") || !slicesContains(got, "read-only") {
+		t.Fatalf("exec -s read-only was dropped: %v", got)
+	}
+}
+
 func TestCodexRunProviderDropsIgnoreUserConfig(t *testing.T) {
 	newArgs, _, err := CodexRunProvider([]string{"codex", "--ignore-user-config", "exec"}, nil, t.TempDir())
 	if err != nil {

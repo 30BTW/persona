@@ -140,7 +140,20 @@ func (n *Node) launcherCodexModelConfig(ctx context.Context, launcher string) (h
 		return codexCatalogConfig(argv, append(withoutEnv(os.Environ(), envClearFor(managed)), env...), n.home)
 	}
 	p, err := n.keptProbe(ctx, launcher)
-	if err != nil || p.Agent != "codex" || p.Shell == nil {
+	if err != nil || p.Agent != "codex" {
+		return "", "", "", ""
+	}
+	if p.File != "" && p.Shell == nil {
+		if p.envUnknown {
+			return "", "", "", ""
+		}
+		shell, err := shellEnvProbe(ctx)
+		if err != nil {
+			return "", "", "", ""
+		}
+		p.Shell = shell.Shell
+	}
+	if p.Shell == nil {
 		return "", "", "", ""
 	}
 	env := maps.Clone(p.Shell)
@@ -148,6 +161,9 @@ func (n *Node) launcherCodexModelConfig(ctx context.Context, launcher string) (h
 		delete(env, key)
 	}
 	maps.Copy(env, p.Env)
+	if h := env["CODEX_HOME"]; h != "" && !filepath.IsAbs(h) {
+		return "", "", "", ""
+	}
 	return codexCatalogConfig(append([]string{"codex"}, p.Args...), envList(env), n.home)
 }
 

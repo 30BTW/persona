@@ -17,7 +17,7 @@ func readonlyReportArgs(binary string) []string { return readonlyreport.Args(bin
 func (n *Node) readonlyReportsReasonOn(goos, launcher string, argv []string, mode string) string {
 	managed, _ := n.managedLauncher(launcher)
 	return readonlyreport.UnavailableReason(goos, codexModeIsReadOnly(mode), n.bin,
-		codexOnRemote(argv), codexOnRemote(managed.Args), launchhook.Configured(os.Environ()))
+		codexOnRemote(argv) || n.codexScriptRemote(launcher, argv), codexOnRemote(managed.Args), launchhook.Configured(os.Environ()))
 }
 
 func (n *Node) readonlyRegistryLocked() *readonlyreport.Registry {

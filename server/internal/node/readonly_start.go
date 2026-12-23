@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -86,6 +87,15 @@ func (n *Node) agyPlanStartAllowed(ctx context.Context, launcher string, argv []
 	return false
 }
 
+func (n *Node) codexArgvScriptReadonlyUnsupported(launcher string, argv []string) bool {
+	if _, managed := n.managedLauncher(launcher); managed {
+		return false
+	}
+	return nodekit.CodexArgvScriptReadonlyUnsupported(launcher, argv, n.bin, codexCLIExecutable, codexPathReadonlyUnsupported,
+		func(p string) (bool, bool, bool, bool) { return codexScriptStaticAudit(p, n.home) },
+		n.codexScriptProgram, n.cachedScriptLauncher(launcher), n.cachedCodexReadonlyUnsupported("codex"), n.codexCanonicalBin())
+}
+
 // codexReadonlyArgs constrains a terminal Codex without changing other modes or the launcher's own arguments.
 func (n *Node) codexReadonlyArgs(launcher string, argv []string, mode string) ([]string, error) {
 	if !codexModeIsReadOnly(mode) {
@@ -97,10 +107,7 @@ func (n *Node) codexReadonlyArgs(launcher string, argv []string, mode string) ([
 			return nil, n.codexReadonlyRefusal(launcher)
 		}
 	}
-	if codexReadonlyConflict(argv) {
-		return nil, n.codexReadonlyRefusal(launcher)
-	}
-	if path := n.cachedScriptLauncher(launcher); len(argv) > 0 && path != "" && argv[0] == path && codexPathReadonlyUnsupported(path) {
+	if codexReadonlyConflict(argv) || n.codexArgvScriptReadonlyUnsupported(launcher, argv) {
 		return nil, n.codexReadonlyRefusal(launcher)
 	}
 	// Codex 0.167 no longer accepts the thread API's legacy "untrusted" CLI policy.
@@ -122,7 +129,7 @@ func (n *Node) codexReadonlyRefusal(launcher string) error {
 		if l, ok := n.managedLauncher(name); ok && (l.Withheld || l.AgentType() != "codex" || codexReadonlyConflict(l.Args)) {
 			continue
 		}
-		if path := n.cachedScriptLauncher(name); path != "" && argv[0] == path && codexPathReadonlyUnsupported(path) {
+		if n.codexArgvScriptReadonlyUnsupported(name, argv) {
 			continue
 		}
 		if name == "codex" {
@@ -167,40 +174,15 @@ func (n *Node) withManagedCodexReadonly(list []proto.Launcher) []proto.Launcher 
 	return list
 }
 
-func codexReadonlyConflict(argv []string) bool {
-	for i := 0; i < len(argv); i++ {
-		arg := argv[i]
-		flag, _, hasValue := strings.Cut(arg, "=")
-		switch flag {
-		case "--full-auto", "--dangerously-bypass-approvals-and-sandbox", "--yolo", "--approve-for-me":
-			return true // These presets grant writes or bypass the sandbox, conflicting with read-only execution.
-		case "--sandbox", "--ask-for-approval":
-			return true // Do not guess precedence or replace a launcher's explicit permission choice.
-		case "--":
-			return true // Subsequent injected options would be interpreted as prompt text, not permission flags.
-		case "-c", "--config":
-			val := ""
-			if hasValue {
-				_, val, _ = strings.Cut(arg, "=")
-			} else if i+1 < len(argv) {
-				i++
-				val = argv[i]
-			}
-			key, _, _ := strings.Cut(val, "=")
-			key = strings.TrimSpace(key)
-			if key == "sandbox_mode" || key == "default_permissions" || key == "approval_policy" || strings.HasPrefix(key, "permissions.") {
-				return true // Do not replace a launcher's explicit -c permission or sandbox override.
-			}
-		case "-m", "--model", "-p", "--profile", "-i", "--image", "-C", "--cd",
-			"--remote", "--remote-auth-token-env", "--local-provider", "--enable", "--disable", "--add-dir":
-			if !hasValue {
-				i++ // An option's value is not another permission flag.
-			}
-		default:
-			if strings.HasPrefix(arg, "-s") || strings.HasPrefix(arg, "-a") {
-				return true // Short permission flags also accept attached values, including -s=value and -avalue.
-			}
+func (n *Node) cachedCodexReadonlyUnsupported(name string) bool {
+	launcherCache.Lock()
+	defer launcherCache.Unlock()
+	for _, l := range launcherCache.list {
+		if l.Name == name && l.Agent == "codex" && l.ReadonlyUnsupported {
+			return true
 		}
 	}
 	return false
 }
+
+func codexReadonlyConflict(argv []string) bool { return nodekit.CodexReadonlyConflict(argv) }

@@ -58,6 +58,7 @@ func TestReadOnlyCodexLauncherDiscovery(t *testing.T) {
 		}
 	})
 	t.Run("persona", func(t *testing.T) {
+		shellLaunchers(t)
 		n, _, _ := startNode(t)
 		n.setCatalog([]proto.ManagedLauncher{
 			{Name: "managed-conflict", Agent: "codex", Args: []string{"--ask-for-approval=never"}, Withheld: true},
@@ -412,6 +413,7 @@ func TestReadOnlyCodexResumeRefusesConflictingLauncherBeforeOpeningATab(t *testi
 }
 
 func TestReadOnlyCodexLiveResumeCannotChangePermissions(t *testing.T) {
+	ensureTestShellLaunchers(t)
 	n, host, cwd := codexHistoryNode(t)
 	listSessions(t, n)
 	resumeFile(host, cwd)
@@ -440,6 +442,7 @@ func TestReadOnlyCodexLiveResumeCannotChangePermissions(t *testing.T) {
 }
 
 func TestReadOnlyCodexLiveResumeWithoutLocalRollout(t *testing.T) {
+	shellLaunchers(t)
 	n, hh, oh := startNode(t)
 	cwd := t.TempDir()
 	n.mu.Lock()
@@ -458,6 +461,7 @@ func TestReadOnlyCodexLiveResumeWithoutLocalRollout(t *testing.T) {
 }
 
 func TestReadOnlyCodexArgumentsKeepOptionValues(t *testing.T) {
+	ensureTestShellLaunchers(t)
 	n, _, _ := startNode(t)
 	n.bin = "/test/persona-node"
 	argv := []string{"codex", "--model", "-sample", "--config", "model_reasoning_effort=low"}
