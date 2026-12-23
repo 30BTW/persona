@@ -187,13 +187,26 @@ function groupKey(p: ModelPurpose): string {
   return p.id.startsWith("extension.") || p.kind === "plugin" ? "plugin" : purposeLaunch(p) || "api";
 }
 
+// The hub lists enabled voice extensions as plugin.<id>. An extension's other purposes
+// use extension.* and do not select a call model.
+export function voiceModelExtension(p: ModelPurpose): string {
+  return p.kind === "plugin" && p.id.startsWith("plugin.") ? p.id.slice("plugin.".length) : "";
+}
+
+export function matchesVoiceModel(query: string): boolean {
+  const q = query.trim().toLocaleLowerCase();
+  if (q.length < 2 || t("settings-modelconfiguration.model").toLocaleLowerCase().includes(q)) return false;
+  return [t("settings-modelconfiguration.voice_model"), t("settings-modelconfiguration.voice_extension"), "voice"]
+    .some((term) => term.toLocaleLowerCase().includes(q));
+}
+
 export function purposeGroups(purposes: ModelPurpose[], query: string, providers: ModelProvider[] = []): [string, ModelPurpose[]][] {
   const q = query.trim().toLocaleLowerCase();
   return [[t("sidebar.persona_chats"), "headless"], [t("settings-modelconfiguration.agents"), "engine"], [t("settings-modelconfiguration.processing"), "api"], ["", "plugin"]].map(([name, key]): [string, ModelPurpose[]] => {
     const group = [name, executionLabel(key)].filter(Boolean).join(" · ");
     return [group, purposes.filter((p) =>
       groupKey(p) === key
-      && (!q || [p.name, p.group, p.id, group, modelSummary(p, providers)].some((s) => s.toLocaleLowerCase().includes(q))))];
+      && (!q || (voiceModelExtension(p) && matchesVoiceModel(q)) || [p.name, p.group, p.id, group, modelSummary(p, providers)].some((s) => s.toLocaleLowerCase().includes(q))))];
   }).filter(([, rows]) => rows.length);
 }
 
@@ -556,7 +569,7 @@ function purposeMatchesQuery(
   providers: ModelProvider[],
   extraText = "",
 ): boolean {
-  if (!q) return true;
+  if (!q || (voiceModelExtension(p) && matchesVoiceModel(q))) return true;
   const haystacks = [
     p.name,
     p.id,
