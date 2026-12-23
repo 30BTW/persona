@@ -260,6 +260,52 @@ func TestExtensionFirstInsertAndSecretsCommitTogether(t *testing.T) {
 	}
 }
 
+func TestExtensionNonstandardBuiltinFirstSecretInsertsInstallation(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	const id = "voice-like-builtin-secret"
+	reg := extension.NewRegistry(t.TempDir(), d, planTestSealer{}, 0)
+	manifest := &extension.Manifest{ID: id, Version: "1.0.0",
+		Runtime: &extension.Runtime{Command: extension.Command{Path: "personad"}, Args: []string{id}},
+		Secrets: []extension.SecretSpec{{Name: "token", Title: "Token"}}}
+	if err := reg.AddBuiltinTranslated(manifest, "", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM plugins WHERE id=$1`, id).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("fresh non-standard built-in already has rows: %d, %v", count, err)
+	}
+
+	// voice and other translated built-ins are not standard slots, so they have no memory-only generation.
+	// Their first secret must still insert the installation and the secret in one transaction.
+	if err := reg.SetSecret(ctx, id, "token", "first", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM plugins WHERE id=$1`, id).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("first secret did not insert exactly one installation: %d, %v", count, err)
+	}
+	secrets, err := d.ExtensionSecrets(ctx, id)
+	if err != nil || secrets["token"] != "synthetic:first" {
+		t.Fatalf("first secret was not saved with the installation: %+v, %v", secrets, err)
+	}
+	if p := reg.SnapshotExact(id); p == nil || p.Record.InstalledAt.IsZero() || p.Record.UpdatedAt.IsZero() {
+		t.Fatalf("registry did not adopt the inserted generation: %+v", p)
+	}
+
+	if err := reg.SetSecret(ctx, id, "token", "second", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM plugins WHERE id=$1`, id).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("second secret inserted another installation: %d, %v", count, err)
+	}
+	secrets, err = d.ExtensionSecrets(ctx, id)
+	if err != nil || secrets["token"] != "synthetic:second" {
+		t.Fatalf("second secret did not update the existing row: %+v, %v", secrets, err)
+	}
+}
+
 func TestExtensionConfigDeleteSecretsTransaction(t *testing.T) {
 	d, ctx := open(t), t.Context()
 	const id = "entry-list-transaction"

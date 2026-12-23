@@ -701,16 +701,26 @@ func (r *Registry) setSecret(ctx context.Context, id, name, value, actor string,
 	if err != nil {
 		return err
 	}
-	if p.Record.MemoryOnlyBuiltin() {
+	rowlessBuiltin := func(row Record) bool {
+		return row.MemoryOnlyBuiltin() || row.Source == SourceBuiltin && row.InstalledAt.IsZero()
+	}
+	if rowlessBuiltin(p.Record) {
 		// Revalidate under the lock, then insert the row and the sealed secret together. prepareFirstInsert
 		// clears any baseline; the write keeps the runtime generation and advances the revision.
 		r.mu.Lock()
-		if current := r.extensions[id]; current != p || !current.Record.MemoryOnlyBuiltin() || current.Record.UpdatedAt != p.Record.UpdatedAt {
+		if current := r.extensions[id]; current != p || !rowlessBuiltin(current.Record) || current.Record.UpdatedAt != p.Record.UpdatedAt {
 			r.mu.Unlock()
 			return ErrSettingsMoved
 		}
 		row := p.Record
 		r.mu.Unlock()
+		if !row.MemoryOnlyBuiltin() {
+			// Non-standard translated built-ins have no memory-only generation, but they are equally rowless.
+			// Keep the marker limited to standard slots and make this one write explicitly insert-only.
+			row.clearBaseline()
+			row.ExpectedConfig = nil
+			row.NewInstallation = true
+		}
 		row.PutSecrets = map[string]string{name: sealed}
 		revision, err := r.write(ctx, row)
 		if err != nil {
