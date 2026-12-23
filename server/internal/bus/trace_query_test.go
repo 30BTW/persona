@@ -228,3 +228,20 @@ func TestClientNotifyContextPropagatesTraceAfterCancel(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestTraceQueryCoverageOnMiss(t *testing.T) {
+	r := causaltrace.NewRing(1)
+	c := Client{TraceRing: r}
+	now := time.Now().UTC()
+	for i := range 2 {
+		r.Record(causaltrace.NewSpan("4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7", "", "", nil, causaltrace.ProcessManager, "manager", "bus", "get", now.Add(time.Duration(i)*time.Second), 1, causaltrace.StatusOK, "", nil))
+	}
+	res, err := c.handleTraceQuery(context.Background(), json.RawMessage(`{"id":"missing"}`))
+	if err != nil || len(res.Spans) != 0 || len(res.Sources) != 1 || res.Truncated {
+		t.Fatalf("miss: %+v %v", res, err)
+	}
+	src := res.Sources[0]
+	if src.EvictedCount != 1 || src.EarliestRetainedAt == nil || !src.EarliestRetainedAt.Equal(now.Add(time.Second)) {
+		t.Fatalf("coverage: %+v", src)
+	}
+}
