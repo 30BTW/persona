@@ -36,6 +36,9 @@ func (b *busNode) Call(ctx context.Context, method string, params, out any) erro
 		return &rpc.Error{Code: "machine_revoked", Message: "machine is revoked"}
 	}
 	owner := b.h.machineOwner(b.id)
+	if route, ok := ctx.Value(sendRouteKey{}).(sendRoute); ok && method == "session.send" && route.owner != owner {
+		return b.h.sendOwnerChanged(ctx)
+	}
 	if caller, ok := callerOf(ctx); ok && caller != owner { // a manager's device.call, the machine moved since its check
 		return b.h.otherManagersMachine(b.id, fmt.Sprintf("%s on machine %q: another manager's now", clip(method, 64), clip(b.id, 64)))
 	}

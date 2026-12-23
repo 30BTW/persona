@@ -1350,11 +1350,11 @@ func TestSessionsSentOnce(t *testing.T) {
 	box, mini := &Machine{cfg: MachineConfig{ID: "box"}}, &Machine{cfg: MachineConfig{ID: "mini"}}
 	a := []proto.Session{{SessionID: "s1", Status: proto.StatusWorking, LastText: "reading"}}
 	b := []proto.Session{{SessionID: "s1", Status: proto.StatusWorking, LastText: "writing"}}
-	h.broadcastSessions(box, a)
-	h.broadcastSessions(box, a) // the same again (an interaction shown, a session seen): not sent
-	h.broadcastSessions(mini, a)
-	h.broadcastSessions(box, b)
-	h.broadcastSessions(box, a) // back to the first: the apps have b, so it goes
+	h.broadcastTestSessions(box, a)
+	h.broadcastTestSessions(box, a) // the same again (an interaction shown, a session seen): not sent
+	h.broadcastTestSessions(mini, a)
+	h.broadcastTestSessions(box, b)
+	h.broadcastTestSessions(box, a) // back to the first: the apps have b, so it goes
 	var got []string
 	for len(app.out) > 0 {
 		var m struct {

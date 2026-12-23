@@ -595,7 +595,11 @@ func (l assistantLink) keepSnapshot(c *busConn, s assistantwire.Snapshot) (assis
 	from := c.managerID()
 	a := h.assistantOf(from)
 	a.mu.Lock()
-	if a.got && s.Epoch == a.epoch && s.Seq <= a.seq {
+	// Commit under the same lock as the active connection swap. A request
+	// admitted before decoding can belong to a manager that has since left.
+	h.bus.mu.Lock()
+	if h.bus.current[from] != c || c.replaced || a.got && s.Epoch == a.epoch && s.Seq <= a.seq {
+		h.bus.mu.Unlock()
 		a.mu.Unlock()
 		return assistantwire.SnapshotResult{}, assistantwire.ErrStaleSnapshot
 	}
@@ -615,7 +619,8 @@ func (l assistantLink) keepSnapshot(c *busConn, s assistantwire.Snapshot) (assis
 	}
 	a.revokeMainExtension(a.profile)
 	c.extensionOwnerProfile.Store(s.Profile)
-	taskContractsChanged := h.updateManagerTasksKernel(c, s.TasksKernel)
+	taskContractsChanged := c.updateTasksKernelLocked(s.TasksKernel)
+	h.bus.mu.Unlock()
 	// Apply the projections in snapshot order. Only the built-in assistant's profile is kept in the database.
 	saveProfile := from == assistantwire.AssistantID && s.Profile != nil && !jsonSame(oldProfile, s.Profile)
 	if saveProfile {
