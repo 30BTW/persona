@@ -1847,8 +1847,8 @@ freezes and the rolling-upgrade gates — is recorded in
   and its two routes. `notifications_log.go` moved by hand, along the names in
   `server/scripts/assistant_extract/notifylog.map`, whose header says why the codemod's rewrite does not fit: the log
   shares the `Service`'s `notifs` book with root code that stays. The book keeps the log's lock and records
-  (`notifylog_wire.go`), and `New` is handed both, because the delivery follow-ups (`push_delivery_followup.go`), the
-  owner quotes (`notifygate_wire.go`) and the snapshot's read (`notified_snapshot.go`) take the same lock, the
+  (`notifylog_wire.go`), and `New` is handed both, because the delivery follow-ups (`push_delivery_followup.go`)
+  and the snapshot's read (`notified_snapshot.go`) take the same lock, the
   follow-ups mark records in place, and a test of #19908's lane reads the records; the log's own state (what it read,
   the acknowledged and reopened runs, the early delivery failures and the lock-free view) is the component's, so the
   `Service` gains no field. The root reaches it through `s.notifyLog()`, with its `Host` over `platform.Base` and
@@ -2161,15 +2161,18 @@ freezes and the rolling-upgrade gates — is recorded in
   run on a `platformtest.FakeBase`.
 - **The notify decision gate** is `assistant/notifygate` (#7891): the decision-rights gate that says which
   `notify_user` and `phone_notify` calls may ring the phone (an owner-subscribed scheduled or watch task, a one-time
-  `owner_quote` verified against the owner's own recent words, an uncapped P0), the same gate under push grading and
+  `owner_quote` verified against the owner's own recent words: a message they typed in the conversation, or their answer
+  on one of its `ask_user` cards as the card history records it, `card_answer_quote.go`), the same gate under push grading and
   attention mode for `phone_notify`, the conversations whose scheduled tasks are internal, the gate's arguments in the
   phone's `phone_notify` schema and the answer a held `phone_notify` gives. `notify_decision_gate.go` moved with the
   codemod (`server/scripts/assistant_extract/notifygate.map` has the replay command and the hand edits). It holds no
   state, so the `Service` gains no field: the root makes it at each use through `s.notifyGate()`
   (`notifygate_wire.go`, with its `Host` over `platform.Base`). Its `Host` asks in its own words, so no root type is
   in its signatures: the task a conversation was opened for rather than the origin book, the main and supervisor
-  conversations rather than the settings, and whether an owner quote was used up. The quotes used up stay in the
-  root, in the wire file, because they live on the notifications book under its lock (`notifylog_wire.go`).
+  conversations rather than the settings, and the one book of owner requests that rang (`quotes.go`'s `Quotes`, held by
+  the root's notifications book, `notifylog_wire.go`). A tool about to notify asks a `Reserving` gate: checking a
+  request and holding it is one step, so parallel calls that quote it cannot both ring, and the caller's deferred
+  `Release` gives it back unless the notice went out (`Use`).
   `card_layers.go`'s two card sources (its test parses that file by name) and `fleet_push.go`'s `reportLead` are
   handed to `New`, so none is copied. `fleet_tools.go` and `tools.go` compile unchanged through one-line forwarders
   in the wire file, and the schedule's adapter asks the component for the internal callers. The hub's low-distraction

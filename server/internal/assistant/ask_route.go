@@ -744,8 +744,11 @@ func (s *Service) askTick(now time.Time) {
 		// A rung whose conversation takes no message is passed at once; with none left to go to, the owner decides (#38697).
 		if dead.Has(r.at()) && !cardpolicy.RungLeft(r.step, len(r.ladder), r.onChain, r.parked, func(i int) bool { return dead.Has(r.ladder[i]) }) {
 			p.ix.Delegate = cardpolicy.WithOwnerReason(p.ix.Delegate, why)
-			toOwner[cmp.Or(r.todo, r.work)] = append(toOwner[cmp.Or(r.todo, r.work)], id) // a chain card's task, as routedTo has it
-			continue
+			if !cardpolicy.InternalQuestion(p.ix) {
+				toOwner[cmp.Or(r.todo, r.work)] = append(toOwner[cmp.Or(r.todo, r.work)], id) // a chain card's task, as routedTo has it
+				continue
+			}
+			r.standaloneUntil = now // nobody can review it: its hold ends here, below, without a push
 		}
 		if !r.standaloneUntil.IsZero() {
 			if !now.Before(r.standaloneUntil) && now.Before(p.ix.ExpiresAt) {
@@ -868,6 +871,7 @@ func (s *Service) askTick(now time.Time) {
 	}
 	for _, ix := range standalone {
 		s.show(ix) // Restore the app controls without sending an alert to another surface.
+		s.releaseUnreviewed(ix.ID)
 	}
 }
 

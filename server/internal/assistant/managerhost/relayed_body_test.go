@@ -1,4 +1,4 @@
-package assistant
+package managerhost_test
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/managerhost"
+	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -22,7 +24,7 @@ func TestRelayedBodyReads(t *testing.T) {
 		{Method: http.MethodPost, Path: "/decode", Body: body},
 		{Method: http.MethodPost, Path: "/empty"},
 	} {
-		_, err := serveHTTP(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, err := managerhost.ServeRelayedHTTP(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var b bytes.Buffer
 			var err error
 			switch r.URL.Path {
@@ -32,7 +34,7 @@ func TestRelayedBodyReads(t *testing.T) {
 				_, err = io.Copy(&b, r.Body)
 			case "/decode":
 				var in struct{ Prompt string }
-				err = decodeLargeBody(w, r, &in, 1<<20)
+				err = reqbody.DecodeLarge(w, r, &in, 1<<20)
 				b.WriteString(in.Prompt + " then ")
 				_, _ = b.ReadFrom(r.Body)
 			case "/empty":
@@ -42,7 +44,7 @@ func TestRelayedBodyReads(t *testing.T) {
 				}
 			}
 			seen[r.URL.Path] = fmt.Sprintf("%T %q %v %d", r.Body, b.String(), err, r.ContentLength)
-		}), p, nil)
+		}), p, func(r *http.Request) *http.Request { return r }, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
