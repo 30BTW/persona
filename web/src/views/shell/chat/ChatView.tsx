@@ -3217,7 +3217,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const pushGrading = useStore((s) => s.pushGrading);
   const { foldBackground } = useMessageDisplayMode({ assistantInfo, sid, isMain }, fullLog);
   // The low-frequency ··· escape hatch is only meaningful where the default fold actually applies.
-  const foldLogToggle = foldPolicyOn ? { fullLog, onToggle: toggleFullLog } : undefined;
+  const foldLogToggle = useMemo(() => (foldPolicyOn ? { fullLog, onToggle: toggleFullLog } : undefined), [foldPolicyOn, fullLog, toggleFullLog]);
   const assistantPlans = useFeed((s) => (assistant ? s.plans : undefined));
   // Live to-do settlement status lets the background fold keep running/failed/attention dispatches visible (#36137).
   const assistantTodos = useStore((s) => s.todos);
@@ -5209,11 +5209,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     [stageEl, view, stageCompact, compactDock, syncStageScroll],
   );
 
-  // The main execution report is main-only. Directions get their state from the live conversation row.
+  // Runtime status portals into Header's title row via a stable ref callback so Header's memo stays intact on transcript updates.
+  const [runtimeSlot, setRuntimeSlot] = useState<HTMLSpanElement | null>(null);
   const persistentStatus = isPersistentAssistant && !embedded && !notFound && (
     <PersistentAssistantStatus sid={sid} manager={session?.manager ?? assistantManager}
       direction={isDirectionLeader ? session : undefined} section={section?.kind === "auto" ? section.ordinal : undefined}
-      showRuntime={chromePlacements.showRunningStatusBar} />
+      showRuntime={chromePlacements.showRunningStatusBar} runtimePortal={runtimeSlot} />
   );
 
   const queueAcceptance = !chromePlacements.showQueueStrip && session?.queued?.length ? (
@@ -5264,6 +5265,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         onContinueTakeover={footerTakeover && (!claudeTakeover || session?.can_fork) ? triggerContinueTakeover : undefined}
         takeoverBusy={takeoverPending}
         foldLogToggle={foldLogToggle}
+        runtimeSlot={isPersistentAssistant && !notFound ? setRuntimeSlot : undefined}
         swarmMid={!notFound ? mid : undefined}
         swarmSid={!notFound ? sid : undefined}
         swarmManager={session?.manager ?? assistantManager}
@@ -5282,7 +5284,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             <CheckpointForkBar key={`${mid}/${sid}`} mid={mid} sid={sid} />
           </Suspense>
         )}
-        {isMain && !embedded && <MainRuntimeSlot sid={sid} />}
+        {isMain && !embedded && <MainRuntimeSlot sid={sid} inline portal={runtimeSlot} />}
         {persistentStatus}
         {isAssistant && !embedded && <AssistantUpdateSlot mid={mid} manager={session?.manager ?? assistantManager} />}
         {embedded && !ownedByOuterSwarmHeader && !notFound && (
@@ -6188,6 +6190,7 @@ export const Header = memo(function Header({
   onContinueTakeover,
   takeoverBusy = false,
   foldLogToggle,
+  runtimeSlot,
   swarmMid,
   swarmSid,
   swarmManager,
@@ -6251,6 +6254,8 @@ export const Header = memo(function Header({
   takeoverBusy?: boolean;
   /** Session-temporary full-log toggle for the ··· menu (only shown where default background folding applies). */
   foldLogToggle?: { fullLog: boolean; onToggle: () => void };
+  /** Stable ref callback hosting the inline runtime status portal inside the title row (keeps Header memo intact). */
+  runtimeSlot?: React.RefCallback<HTMLSpanElement>;
   /** Stable primitive inputs for the lazy Live Swarm Board header trigger (keeps Header memo stable). */
   swarmMid?: string;
   swarmSid?: string;
@@ -7046,7 +7051,7 @@ export const Header = memo(function Header({
             title={t(switchedMachineOffline ? "chat-chatview.running_on_computer_offline" : "chat-chatview.running_on_computer", { computer: machineName })}
             aria-label={t(switchedMachineOffline ? "chat-chatview.running_on_computer_offline" : "chat-chatview.running_on_computer", { computer: machineName })}
             className={cx(
-              "ml-1.5 inline-flex max-w-44 shrink-0 items-center gap-1 rounded-full bg-field px-2 py-0.5 text-label font-medium text-ink-2",
+              "ml-1.5 inline-flex min-w-0 max-w-44 shrink items-center gap-1 rounded-full bg-field px-2 py-0.5 text-label font-medium text-ink-2 @max-[460px]:max-w-20",
               switchedMachineOffline && "opacity-75",
             )}
           >
@@ -7054,6 +7059,7 @@ export const Header = memo(function Header({
             <span className="truncate">{machineName}</span>
           </span>
         )}
+        {!editing && runtimeSlot && <span ref={runtimeSlot} className="contents" />}
         {!editing && session && !assistant && <BackgroundStallHint session={session} className="ml-1.5 max-w-56 shrink rounded-full px-1.5 py-0.5 text-label @max-[800px]:hidden" />}
       </div>
       </EyebrowStack>
