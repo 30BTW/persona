@@ -61,6 +61,12 @@ func TestInboxReadContextCleansKnownMailSegmentsOnly(t *testing.T) {
 	if strings.Contains(got, "text/mail") || !strings.Contains(got, "text/chat") || !strings.Contains(got, "chat quote") {
 		t.Fatalf("mail survivor changed non-mail member context: %q", got)
 	}
+
+	mailSurvivor.Context = mailContext + "\n\n" + chatContext
+	got = inboxReadContextLocked(b, mailSurvivor)
+	if strings.Contains(got, "text/mail") || !strings.Contains(got, "text/chat") || !strings.Contains(got, "chat quote") {
+		t.Fatalf("mail survivor with own context first exposed MIME or hid chat: %q", got)
+	}
 }
 
 // Filing what the list shows: only the items named, each as it was listed; a repeat changes nothing; "Undo" brings
