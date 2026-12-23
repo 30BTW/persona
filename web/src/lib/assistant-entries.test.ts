@@ -1102,3 +1102,41 @@ describe("expired ask_user todo stays in its asking conversation's Needs you (#1
     expect(run("main")).toEqual({ keys: ["task:todo_quiet_handoff"], waiting: ["task:todo_quiet_handoff"] });
   });
 });
+
+describe("quiet Core task rows without a legacy view", () => {
+  const at = "2026-12-18T08:00:00Z";
+  const coreQuiet = (id: string, patch: Partial<Todo> = {}): Todo => ({
+    id, title: id, origin: "main", quiet: true, phase: "needs_you",
+    created_at: at, updated_at: at, agents: [], ...patch,
+  } as Todo);
+  const run = (todo: Todo, conversation = "main", main = "main") => {
+    const got = assistantEntries({ conversation, main, todos: [todo], sessions: [], interactions: [], plans: {}, feed: [], now: Date.parse(at) });
+    return { keys: got.needsYou.map((i) => i.key), waiting: directUserWaiting(got.needsYou).map((i) => i.key), got };
+  };
+
+  it("surfaces an owner decision on a quiet main-chat Core row", () => {
+    const decide = coreQuiet("core-quiet-decide", { ask: { outcome: "decide", verdict: "Ship the release?", asked_at: at } });
+    expect(run(decide)).toMatchObject({
+      keys: ["task:core-quiet-decide"],
+      waiting: ["task:core-quiet-decide"],
+    });
+  });
+
+  it("keeps a briefing-held Core decision out of the tray and direct waiting", () => {
+    const held = coreQuiet("core-quiet-briefing", {
+      ask: { outcome: "decide", verdict: "Wait for the briefing", asked_at: at, for_briefing: true },
+    });
+    expect(run(held)).toMatchObject({ keys: [], waiting: [] });
+  });
+
+  it("routes a quiet Core handoff to its current supervisor, not its origin (#34324)", () => {
+    const handedOff = coreQuiet("core-quiet-handoff", {
+      origin: "c1",
+      ask: { outcome: "decide", verdict: "Pick the launch date", asked_at: at },
+      supervision: { supervisor: "other", state: "needs_user", reviews: [{ at, verdict: "needs_user" }] },
+    });
+    expect(run(handedOff, "c1")).toMatchObject({ keys: [], waiting: [] });
+    expect(run(handedOff, "other", "main")).toMatchObject({ keys: ["task:core-quiet-handoff"], waiting: ["task:core-quiet-handoff"] });
+    expect(run(handedOff, "main", "main")).toMatchObject({ keys: ["task:core-quiet-handoff"], waiting: ["task:core-quiet-handoff"] });
+  });
+});

@@ -5,7 +5,7 @@ import { cardDismissed, cardFiled, cardSent, hasDeferredPlanTasks, startFailure,
 import { cardBucket, taskCardSlots, type TaskCardMetadata } from "./task-cards";
 import { decisionDismissed, linkedParkInteraction, reviewState, withoutParkInteraction } from "./supervision";
 import { isFinishedCleared } from "./finished-cleared";
-import { finishedAt, hubNeedsYou, JUST_DONE_MS, openByView, supersededFailedStarts, triage } from "./todo-triage";
+import { finishedAt, hubNeedsYou, hubNeedsYouSection, JUST_DONE_MS, openByView, supersededFailedStarts, triage } from "./todo-triage";
 import { activeDecisionLater, activeSubtaskStatus, awaitsReview, dockAgents, heldDelivery, heldForBriefing, heldForSupervisor, isAgentTask, isCancelled, isClosedForHistory, isSupersededFailedStart, makeSessionLookup, openAsk, taskReviewDecisionAsk, todoRank, todoStatus, withInteractionLookup, type SessionLookup, type Todo, type TodoStatus } from "./todos";
 import { byTime } from "./times";
 import { homeKey } from "./folded-rows";
@@ -423,11 +423,12 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     const supervisedElsewhere = Boolean(todo.supervision?.supervisor && !supervisesHere);
     const ownsHere = isMain || supervisesHere || (!supervisedElsewhere && (todo.origin === conversation || todo.effective_direction_id === conversation || todo.direction_id === conversation));
     const ownerActionDeferred = Boolean(activeDecisionLater(todo) || input.deferred?.[decisionLaterKey(todo)] || decisionDismissed(todo));
-    const quietDeliveryDecision = Boolean(todo.view?.section === "needs_you" && deliveryApproval);
+    const hubNeedsYouHere = hubNeedsYouSection(todo) === true;
+    const quietDeliveryDecision = Boolean(hubNeedsYouHere && deliveryApproval);
     const quietOwnerDecision = quietDeliveryDecision || (!ownerActionDeferred && (
       reviewState(todo) === "user_check" ||
       openSupervisorNeedsUser(todo) ||
-      (todo.view?.section === "needs_you" && (decision || todo.view.reason === "owner_decides"))
+      (hubNeedsYouHere && (decision || todo.view?.reason === "owner_decides"))
     ));
     const quietOwnerAskHere = Boolean(todo.quiet && ownsHere && quietOwnerDecision);
     // The hub's view decides when there is one, so this tray, the To-dos badge and the hub's needs_you agree.

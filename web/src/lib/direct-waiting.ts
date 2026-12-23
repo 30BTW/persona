@@ -2,8 +2,8 @@ import { needsAnswer } from "./format";
 import { decisionDismissed, reviewState } from "./supervision";
 import { decisionLaterKey, hasOwnWait, openSupervisorNeedsUser, taskAwaitsDecision, type NeedsYouItem } from "./assistant-entries";
 import { decisionKey } from "./decision-pager";
-import { activeDecisionLater, heldDelivery, heldForBriefing, isClosedForHistory, openAsk } from "./todos";
-import { hubNeedsYou } from "./todo-triage";
+import { activeDecisionLater, coreAgentAsks, heldDelivery, heldForBriefing, isClosedForHistory, openAsk } from "./todos";
+import { hubNeedsYou, hubNeedsYouSection } from "./todo-triage";
 import type { Interaction } from "./types";
 
 /** A supervisor (`ask_escalate`) or the assistant (`agents.delegate`) explicitly passed this card to the owner with
@@ -35,12 +35,15 @@ export function directUserInteraction(ix: Interaction): boolean {
 
 /** Pending cards shown inside a task row whose hub view places it in Needs you. Cards still held by a supervisor
  *  (`delegating`) never show; non-delegating terminal dialogs, permissions and plans stay visible when the hub says
- *  an agent of this task asks (`agent_asks`, or names the card in `view.asks`) so the owner can respond in place. */
+ *  an agent of this task asks (`agent_asks`, or names the card in `view.asks`) so the owner can respond in place.
+ *  A Core row has no legacy view: its `needs.kind` names the ask, and a quiet task keeps its unescalated Agent cards
+ *  with its supervisor (D19). */
 function hubTaskInteraction(todo: Extract<NeedsYouItem, { kind: "task" }>["todo"], ix: Interaction): boolean {
   if (ix.delegating) return false;
   if (directUserInteraction(ix)) return true;
   const v = todo.view;
-  return v?.section === "needs_you" && (v.reason === "agent_asks" || Boolean(v.asks?.some((a) => a.interaction === ix.id)));
+  if (v) return v.section === "needs_you" && (v.reason === "agent_asks" || Boolean(v.asks?.some((a) => a.interaction === ix.id)));
+  return !todo.quiet && hubNeedsYouSection(todo) === true && coreAgentAsks(todo);
 }
 
 /** A current owner decision or an explicit acceptance, not a generic retry, acknowledgement or supervisor review. */
@@ -87,7 +90,7 @@ export function directUserWaiting(items: NeedsYouItem[], deferred: Record<string
         taskAwaitsDecision(item.todo) ||
         item.todo.view?.reason === "owner_decides"
       ));
-      const quietOwnerAsk = item.todo.quiet && item.todo.view?.section === "needs_you" && quietOwnerDecision;
+      const quietOwnerAsk = Boolean(item.todo.quiet && hubNeedsYouSection(item.todo) === true && quietOwnerDecision);
       if (hub || quietOwnerAsk) {
         const asks = item.asks.filter((ix) => hubTaskInteraction(item.todo, ix));
         const steps = item.steps && directUserWaiting(item.steps, deferred).filter((step) => step.kind === "task");
