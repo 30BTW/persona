@@ -2045,7 +2045,8 @@ export function TypeSelect({ types, value, onChange }) {
     def test_real_composer_toolbar_rejects_an_extra_control(self):
         path = SHELL_CHAT + "Composer.tsx"
         source = (ROOT / path).read_text(encoding="utf-8")
-        marker = "{composerPlacements.leadingPermission && leading}"
+        # A line of the toolbar row's own JSX (dc9a6d709e moved the permission picker this test used into the row's slots).
+        marker = "{showStop && <StopButton stopping={stopping} onStop={onStop!} />}"
         self.assertEqual(source.count(marker), 1)
         added = source.replace(marker, marker + '<button id="future-tool" />')
         self.check({HOST: header(), path: source}, {path: added}, "future-tool")
