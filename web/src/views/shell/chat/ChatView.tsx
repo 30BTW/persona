@@ -90,7 +90,7 @@ import { subscribe as subscribeLook } from "../../../ui/look";
 import { warmMarkdown } from "../../../ui/MarkdownOnDemand";
 import { CodeTerminal } from "../../../ui/code-terminal";
 import { chatAgents, chatTasks, workspaceSubjectOf } from "../../../lib/workspace-chat";
-import { workspaceLab } from "../../../lib/labs";
+import { useDirectionOutlineLab, workspaceLab } from "../../../lib/labs";
 import { locateInSidebar, sidebarLocateTarget, type SidebarLocateTarget } from "../../../lib/sidebar-api";
 import { HOME_FEATURE } from "../../../lib/shell-entry";
 const ArchivedNotice = lazy(() => import("../../../ui/ArchivedNotice"));
@@ -919,8 +919,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [mid, sid, sessionClearScope, clearPanelKind, live]);
   const isDirectionLeader = Boolean(assistant && !isMain && assistantInfo?.leaders?.includes(sid));
   const isPersistentAssistant = isMain || isDirectionLeader;
-  // A direction's conversation and the main one carry the direction question outline (#38708).
-  const outlineConversation = isPersistentAssistant && !embedded && !inPanel ? sid : undefined;
+  // With its Labs switch on, a direction's conversation and the main one carry the direction question outline (#38708).
+  const directionOutlineOn = useDirectionOutlineLab();
+  const outlineConversation = directionOutlineOn && isPersistentAssistant && !embedded && !inPanel ? sid : undefined;
   const freshSession = Boolean(assistant && !embedded && !chrome && !readOnlySession && !isMain &&
     hubHas(hubFeatures, "assistant_new_segment") && canStartFreshSession(assistantInfo, session));
   const clears = clearsMain ? "main" : freshSession ? "fresh" : undefined;

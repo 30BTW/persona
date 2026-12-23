@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import { setPairedToken } from "../../lib/api";
+import { DIRECTION_OUTLINE_LAB_KEY } from "../../lib/labs";
 import { UI_PLACEMENTS_FEATURE } from "../../lib/early-contract";
 import type { PublicPlacements } from "../../lib/ui-placements-client";
 import {
@@ -132,6 +133,8 @@ const outlineReads = () => calls.filter((c) => c.method === "GET");
 beforeEach(async () => {
   await initI18n("en");
   localStorage.clear();
+  // The entry also needs Settings › Labs › Question outline; the tests below run with it on unless they turn it off.
+  localStorage.setItem(DIRECTION_OUTLINE_LAB_KEY, "1");
   resetStore();
   resetOutlineAnchorsForTest();
   resetOutlinePinForTest();
@@ -178,6 +181,27 @@ describe("core/message.add-to-outline placement", () => {
     await flush(3);
     expect(menuLabels()).toContain(t("chat-messageactions.copy"));
     expect(menuLabels()).not.toContain(t("chat-messageactions.add_to_outline"));
+  });
+
+  it("offers no pinned entry and reads no outline with the Labs switch off", async () => {
+    localStorage.removeItem(DIRECTION_OUTLINE_LAB_KEY);
+    installFetch(snapshot("pinned"));
+    await connectHub();
+    await renderReply(chatOf("dir-1"));
+    expect(outlineRow()).toBeNull();
+    expect(outlineReads()).toHaveLength(0);
+  });
+
+  it("offers no More row with the Labs switch off", async () => {
+    localStorage.removeItem(DIRECTION_OUTLINE_LAB_KEY);
+    installFetch(snapshot("more"));
+    await connectHub();
+    await renderReply(chatOf("dir-1"));
+    act(() => { host.querySelector("p")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 })); });
+    await flush(3);
+    expect(menuLabels()).toContain(t("chat-messageactions.copy"));
+    expect(menuLabels()).not.toContain(t("chat-messageactions.add_to_outline"));
+    expect(outlineReads()).toHaveLength(0);
   });
 
   it("pinned: adds the reply with its direction, exact ?at= anchor and drafted title, then shows ✓ In outline that reopens the outline", async () => {
