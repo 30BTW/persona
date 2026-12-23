@@ -199,6 +199,10 @@ type hubExtension struct {
 	standIn     atomic.Bool
 	speechReady atomic.Bool
 
+	// sandboxRetry is set, before it is published, when it did not start only because the sandbox's probe was cut short
+	// or is slow: retrySandboxed starts it once the probe settles (sandboxState.retry).
+	sandboxRetry func() bool
+
 	// gateCommands are the commands of its assistant gates (the gate files' command), read when it starts, for an enabled
 	// extension without a problem whether or not it runs a program (the ones assistantGates reads): which writes the
 	// node's gate proxy reports (lark.sent) are its own (sent_recall_gate.go).
@@ -836,7 +840,7 @@ func (ps *extensions) changed(c extension.Change) {
 	if c.Kind == "rolled_back" && c.Old != nil {
 		rollbackFrom = c.Old
 	}
-	p, hp := ps.reconcileRuntime(ctx, c.ID, rollbackFrom)
+	p, hp := ps.reconcileRuntime(ctx, c.ID, rollbackFrom, nil)
 	if ps.h != nil && (hasUIPlaces(c.Old) || hasUIPlaces(p)) {
 		ps.h.broadcast(assistantwire.ChangedEvent{Type: assistantwire.AssistantPagesChanged})
 	}
@@ -990,6 +994,9 @@ func (ps *extensions) watchUpgrade(ctx context.Context, p *extension.Extension, 
 	if p == nil || hp == nil {
 		return watchSuperseded, ""
 	}
+	if hp = ps.afterSandboxRetry(ctx, p, hp); hp == nil {
+		return watchSuperseded, ""
+	}
 	if hp.proc == nil {
 		// No process is not itself a failure: a declarations-only extension is
 		// already live, and a switched-off or setup-pending extension is
@@ -1096,23 +1103,32 @@ func (ps *extensions) runtimeContext(fallback context.Context) context.Context {
 // apply makes plugin id run as the registry says: whatever ran of it stops (its connectors leave the registry), and
 // it starts again if it is there, switched on, compatible and set up. The started process and its setup belong to the
 // manager's lifecycle (runtimeContext), never to a short-lived caller request context.
-func (ps *extensions) apply(ctx context.Context, id string) {
+func (ps *extensions) apply(ctx context.Context, id string) { ps.applyOver(ctx, id, nil) }
+
+// applyOver is apply, for a caller that decided on what it saw of old: nothing happens (nil) unless old, when given, is
+// still id's runtime, or it would stop the one that a restart, a setting or an upgrade started meanwhile.
+func (ps *extensions) applyOver(ctx context.Context, id string, old *hubExtension) (*extension.Extension, *hubExtension) {
 	restart := id == imessageExtensionID && ps.h != nil && ps.h.imessageProvider.Load() != nil
-	ps.reconcileRuntime(ctx, id, nil)
+	p, hp := ps.reconcileRuntime(ctx, id, nil, old)
 	// Role and connector restarts have no registry change to resync the Mac.
 	if !restart {
-		return
+		return p, hp
 	}
 	if r := ps.h.imessageProvider.Load(); r != nil {
 		if m := ps.h.machineByID(r.Machine()); m != nil {
 			go ps.h.syncExtensionNodes(ps.runtimeContext(ctx), m)
 		}
 	}
+	return p, hp
 }
 
-func (ps *extensions) reconcileRuntime(ctx context.Context, id string, rollbackFrom *extension.Extension) (*extension.Extension, *hubExtension) {
+// reconcileRuntime is applyRuntime under id's runtime lock, which also covers the check of old (applyOver).
+func (ps *extensions) reconcileRuntime(ctx context.Context, id string, rollbackFrom *extension.Extension, old *hubExtension) (*extension.Extension, *hubExtension) {
 	unlock := ps.lockRuntime(id)
 	defer unlock()
+	if old != nil && (ctx.Err() != nil || ps.runtimeAt(id) != old) {
+		return nil, nil
+	}
 	if id == imessageExtensionID && ps.h != nil && ps.h.connectors != nil {
 		h := ps.h
 		_ = h.imessageSettingsMu.lock(context.Background())
@@ -1271,6 +1287,9 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 		if err != nil {
 			ps.logf("plugin %s: %v", id, err)
 			hp.status, hp.err = host.StateError, err.Error()
+			if hp.sandboxRetry != nil {
+				hp.status = host.StateStarting
+			}
 			break
 		}
 		// Wave C2c: the approved recording run gets its per-instance transcription bridge grant injected into its
@@ -1343,6 +1362,9 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 	ps.mu.Lock()
 	ps.byID[id] = hp
 	ps.mu.Unlock()
+	if hp.sandboxRetry != nil {
+		go ps.retrySandboxed(ctx, id, hp)
+	}
 	if published != nil {
 		close(published)
 	}
