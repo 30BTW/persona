@@ -260,7 +260,8 @@ class PathCanonTests(unittest.TestCase):
 class WebHostTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.parse = staticmethod(cls.enterClassContext(guard.parser()))
+        # The shared parser serves the entire suite, including time spent in Git fixtures.
+        cls.parse = staticmethod(cls.enterClassContext(guard.parser(timeout_seconds=600)))
 
     def check(self, before, after, *expected):
         candidate = {**before, **after}
@@ -2048,11 +2049,39 @@ export function TypeSelect({ types, value, onChange }) {
     def test_real_composer_toolbar_rejects_an_extra_control(self):
         path = SHELL_CHAT + "Composer.tsx"
         source = (ROOT / path).read_text(encoding="utf-8")
-        # A line of the toolbar row's own JSX (dc9a6d709e moved the permission picker this test used into the row's slots).
-        marker = "{showStop && <StopButton stopping={stopping} onStop={onStop!} />}"
-        self.assertEqual(source.count(marker), 1)
-        added = source.replace(marker, marker + '<button id="future-tool" />')
-        self.check({HOST: header(), path: source}, {path: added}, "future-tool")
+        before = {HOST: header(), path: source}
+        self.check(before, {path: source})
+        for marker in (
+            "{showStop && <StopButton stopping={stopping} onStop={onStop!} />}",
+            "{inComposerLeft.map(({ id }) => slotNode(id))}",
+            "{inComposerRight.map(({ id }) => slotNode(id))}",
+        ):
+            with self.subTest(marker=marker):
+                self.assertEqual(source.count(marker), 1)
+                added = source.replace(marker, marker + '<button id="future-tool" />')
+                self.check(before, {path: added}, "future-tool")
+
+    def test_inline_calls_follow_rendered_returns_and_local_helpers(self):
+        for expression in (
+            '(() => <button id="future-tool" />)()',
+            '(function () { return <><button id="future-tool" /></>; })()',
+            '(() => { const tool = <button id="future-tool" />; '
+            'const render = () => tool; return <>{items.map(() => render())}</>; })()',
+            '(() => { function render() { if (ready) return <button id="future-tool" />; } return render(); })()',
+        ):
+            with self.subTest(expression=expression):
+                self.check({HOST: header()}, {HOST: header("{" + expression + "}")}, "future-tool")
+
+    def test_inline_calls_ignore_copy_handlers_and_independent_surfaces(self):
+        before = header('''{(() => <button className="old" onClick={() => <span />}>Old</button>)()}''')
+        after = header('''{(() => {
+            const unused = () => <button id="unused" />;
+            return <>
+              <button className="new" onClick={() => <button id="handler" />}>New</button>
+              <form><button /></form><Dialog><button /></Dialog><Modal><button /></Modal>
+            </>;
+        })()}''')
+        self.check({HOST: before}, {HOST: after})
 
     def test_real_header_copy_identifiers_and_local_controls(self):
         source = (ROOT / HOST).read_text(encoding="utf-8")
@@ -2098,11 +2127,13 @@ export function TypeSelect({ types, value, onChange }) {
         # from the same snapshot and both modules are part of the real header reachability graph (#34453).
         # MessageActions lazy-mounts MessageOutlineSlot the same way, once its placement is visible (#39086).
         lazy_sources = {CHAT + "SwarmBoardSlot.tsx", CHAT + "SwarmBoardBar.tsx", CHAT + "MessageOutlineSlot.tsx"}
+        # The Composer slot renderer also reaches the statically imported dictation control.
+        slot_sources = {CHAT + "ComposerDictation.tsx"}
         self.assertEqual(loaded - set(WEB["builders"]["callers"]) - {HOST, BINDING, guard.parity.WEB},
                          WEB["bindings"]["renderers"].keys() | set(WEB["bindings"]["children"]) |
                          WEB["builders"]["arrays"].keys() |
                          (WEB["container"]["shellHeaders"].keys() - set(WEB["builders"]["callers"])) |
-                         seam_sources | lazy_sources)
+                         seam_sources | lazy_sources | slot_sources)
 
     def test_fragments_conditions_and_duplicate_mounts(self):
         before = {HOST: header('<FooToggle />')}
