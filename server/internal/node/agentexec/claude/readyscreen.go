@@ -18,28 +18,51 @@ func InputBoxVisible(screen string) bool {
 		strings.Contains(screen, "manual mode on") || strings.Contains(screen, "← for agents")
 }
 
-// TrustKeys returns the keys that select "Yes, I trust this folder" on Claude
-// Code's trust dialog.
+// TrustDialogShown reports whether the screen is Claude Code's folder/repository
+// trust prompt, including while its choices are still drawing. The question has
+// used three wordings: "Do you trust this folder?", "Trust this folder?" and the
+// newer "Trust this repository?" (whose opening T is capitalized, so the match is
+// case-insensitive). The phrase is specific enough that a banner or the input box
+// carrying the same words is still the same prompt family; TrustKeys decides
+// whether an answer is actually safe to send.
+func TrustDialogShown(screen string) bool {
+	low := strings.ToLower(screen)
+	return strings.Contains(low, "trust this folder") ||
+		strings.Contains(low, "trust this repository") ||
+		strings.Contains(low, "do you trust")
+}
+
+// TrustKeys returns the keys that select "Yes, I trust this folder/repository" on
+// Claude Code's trust dialog. The cursor walks from whichever row carries the
+// ❯ marker to the Yes choice, because the newer repository prompt opens with the
+// cursor on "No, exit" and a bare Enter would decline. It returns nil when the
+// prompt is not one of the trust dialogs or no explicit Yes choice is on screen
+// yet (fail-closed: never press Enter into an unverified choice).
 func TrustKeys(screen string) []string {
-	if !strings.Contains(screen, "trust this folder") && !strings.Contains(screen, "Do you trust") {
+	if !TrustDialogShown(screen) {
 		return nil
 	}
 	lines := strings.Split(screen, "\n")
 	cur, yes := -1, -1
 	for i, l := range lines {
 		t := strings.TrimSpace(l)
-		if strings.HasPrefix(t, "❯") {
+		// The selected row is drawn with ❯ (newer prompts) or a plain "> " (older
+		// captures). The last marker wins: a shell line above the box can carry one
+		// too, while the dialog's own rows are the later ones. A bare ">" prompt or
+		// a blockquote line is not an option cursor.
+		if strings.HasPrefix(t, "❯") || t == ">" || strings.HasPrefix(t, "> ") {
 			cur = i
 		}
 		if strings.Contains(t, "Yes, I trust") || strings.Contains(t, "Yes, proceed") {
 			yes = i
 		}
 	}
-	if yes < 0 {
+	if yes < 0 || cur < 0 {
+		// No explicit Yes choice, or its cursor cannot be located: do not guess.
+		// The newer prompt opens with the cursor on "No, exit", so a bare Enter (or
+		// assuming the cursor is already on Yes) would decline the trust. The
+		// polling loop looks again on the next frame; Shows keeps this a known dialog.
 		return nil
-	}
-	if cur < 0 {
-		cur = yes
 	}
 	var keys []string
 	for i := cur; i < yes; i++ {

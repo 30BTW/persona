@@ -39,7 +39,7 @@ func (n TerminalEdits) terminalDialog(ctx context.Context, id, pane string) (boo
 		}
 		return false, err
 	}
-	if claude.TrustKeys(text) != nil {
+	if claude.TrustDialogShown(text) {
 		return false, n.port.DialogRefusal(text) // startup, not an existing Agent awaiting approval
 	}
 	return n.port.AwaitingInput(id) || screen.Choosing(text) || screen.ParseDialog(text) != nil, nil

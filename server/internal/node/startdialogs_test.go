@@ -102,6 +102,29 @@ func TestClaudeStartDialogsKeepTheirAnswers(t *testing.T) {
 	}
 }
 
+// TestClaudeRepositoryTrustDialogWiring pins the root-package table wiring for the 2026-12 "Trust this
+// repository?" prompt; the full key/cursor matrix and fail-closed frames live in agentexec/claude/trust_test.go.
+func TestClaudeRepositoryTrustDialogWiring(t *testing.T) {
+	policy := startDialogPolicy{}
+	// Real capture shape: cursor opens on the first row "No, exit"; the grant is the second row.
+	s := "Trust this repository?\n/home/alice/work/my-repo\nOpened from /home/alice/work/parent\n\n" +
+		"Files here can run code without asking.\n\n❯ No, exit\n  Yes, I trust this repository\nenter to confirm · esc to cancel"
+	d, keys := matchStartDialog(claudeStartDialogs, s, policy)
+	if d == nil || d.Name != "claude_folder_trust" || !d.Started || !d.ChangesUserSettings ||
+		!slices.Equal(keys, []string{"down", "enter"}) {
+		t.Fatalf("match = %s keys %v, want claude_folder_trust [down enter]", dialogName(d), keys)
+	}
+	if !knownStartDialog(claudeStartDialogs, s, policy) || unknownStartDialog(s, policy) != nil {
+		t.Fatal("repository trust prompt must be known and not reported unrecognized")
+	}
+	// Question only: no keys yet (fail closed) but still a known dialog, never an unrecognized one.
+	forming := "Trust this repository?\n/home/alice/work/my-repo\n"
+	if d, keys := matchStartDialog(claudeStartDialogs, forming, policy); d != nil || keys != nil ||
+		!knownStartDialog(claudeStartDialogs, forming, policy) || unknownStartDialog(forming, policy) != nil {
+		t.Fatal("forming repository prompt must wait for the next frame as a known dialog")
+	}
+}
+
 // An unrecognized dialog is a list of choices with claude's input box not drawn that none of the table's rows is:
 // never claude's input box, its loading screen, nor a known dialog (answerable yet or not).
 func TestUnknownStartDialog(t *testing.T) {
