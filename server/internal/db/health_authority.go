@@ -143,11 +143,19 @@ func admittedHealthOperation(ctx context.Context) bool {
 	return admitted
 }
 
+type healthAuthorityRowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 // HealthAuthoritySnapshot reads ownership without changing it.
 func (d *DB) HealthAuthoritySnapshot(ctx context.Context) (HealthAuthority, error) {
+	return readHealthAuthority(ctx, d.pool)
+}
+
+func readHealthAuthority(ctx context.Context, q healthAuthorityRowQuerier) (HealthAuthority, error) {
 	var a HealthAuthority
 	var evidence, checkpoint []byte
-	err := d.pool.QueryRow(ctx, `SELECT state, epoch, target_extension, target_storage_key, target_space_id,
+	err := q.QueryRow(ctx, `SELECT state, epoch, target_extension, target_storage_key, target_space_id,
 		installation_generation, claim_evidence, migration_checkpoint, failure_stage, error_class, updated_at
 		FROM health_authority WHERE singleton = 1`).Scan(
 		&a.State, &a.Epoch, &a.Target.Extension, &a.Target.StorageKey, &a.Target.SpaceID,
