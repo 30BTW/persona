@@ -19,6 +19,7 @@ import { Button, IconButton, Loading, toast } from "../../ui/atoms";
 import { AcceptRow } from "./Brief";
 import { BriefingMark } from "./BriefingMark";
 import { DecisionRow } from "./DecisionRow";
+import { EvidenceLinks } from "./EvidenceLink";
 import { ExpiredQuestion } from "./ExpiredQuestion";
 import WaitingTaskRow from "./WaitingTaskRow";
 import { FailedTaskRow } from "./FailedTaskRow";
@@ -174,6 +175,11 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, onCo
     {ask ? <><AcceptRow stacked hideTitle={hideTitle} admission={admission} onBusyChange={setBusy} blocked={busy} manager={todo.manager} visualAsk={ask} secondary={(buttons || collapse) && <span data-decision-actions className="contents">{buttons}{collapse}</span>} row={askRow(todo, ask)} />{ask.for_briefing && <BriefingMark />}</> : <>
       <div className="flex min-w-0 items-center gap-2 text-sm"><button type="button" onClick={open} className="min-w-0 flex-1 truncate text-left font-medium hover:underline">{todo.title}</button><span className="shrink-0 text-xs text-ink-2">{t("assistant-tasks.review_needs_user")}</span></div>
       {(review?.reason || review?.note) && <p data-decision-legacy className="whitespace-pre-wrap text-sm select-text [overflow-wrap:anywhere]">{review.reason || review.note}</p>}
+      {(review?.link || review?.links?.length) && (
+        <div data-decision-links className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <EvidenceLinks ask={{ link: review.link, links: review.links }} todoId={todo.id} chip="surface" />
+        </div>
+      )}
       {review?.recommend && <p className="text-xs text-ink-2">{t("assistant-brief.recommend", { option: review.recommend })}</p>}
       {review?.options?.length ? <ul className="text-xs text-ink-2">{review.options.map((option) => <li key={option.label}>{option.label}{option.leads_to ? t("assistant-decisionrow.leads_to", { leads: option.leads_to }) : ""}</li>)}</ul> : null}
       <p className="text-xs text-ink-2">{t("assistant-decisionrow.missing_options")}</p>
