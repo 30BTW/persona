@@ -18,13 +18,13 @@ const FILE: FileKind = { icon: "file" };
 const KINDS: [FileKind, string[]][] = [
   [{ icon: "book", color: hue("red") }, ["pdf"]],
   // indigo, not blue: blue is Needs you's
-  [{ icon: "file-text", color: hue("indigo") }, ["md", "markdown", "mdx", "mkd", "txt", "rst", "log", "rtf", "doc", "docx", "docm", "dotx", "odt", "pages", "wps", "wpd"]],
+  [{ icon: "file-text", color: hue("indigo") }, ["md", "markdown", "mdx", "mkd", "txt", "rst", "log", "rtf", "doc", "docx", "docm", "dot", "dotx", "odt", "pages", "wps", "wpd"]],
   [{ icon: "gallery-vertical-end", color: hue("orange") }, ["ppt", "pptx", "pptm", "pps", "ppsx", "potx", "odp"]],
   [{ icon: "sheet", color: hue("green") }, [...DELIMITED_EXTS, ...WORKBOOK_EXTS]],
   [{ icon: "image", color: hue("teal") }, IMAGE_EXTS],
   [{ icon: "video", color: hue("purple") }, ["mp4", "mov", "m4v", "webm", "mkv", "avi", "ogv", "wmv", "mpg", "mpeg"]],
-  [{ icon: "audio-lines", color: hue("pink") }, ["mp3", "wav", "flac", "m4a", "aac", "ogg", "oga", "opus", "caf", "aiff", "aif", "amr"]],
-  [{ icon: "archive" }, ["zip", "gz", "tgz", "tar", "bz2", "xz", "zst", "7z", "rar", "jar", "whl", "dmg", "pkg", "msi", "iso", "deb", "rpm", "apk", "ipa"]],
+  [{ icon: "audio-lines", color: hue("pink") }, ["mp3", "wav", "flac", "m4a", "m4b", "aac", "ogg", "oga", "opus", "caf", "aiff", "aif", "amr"]],
+  [{ icon: "archive" }, ["zip", "gz", "tgz", "tar", "bz2", "tbz2", "tbz", "xz", "txz", "zst", "tzst", "7z", "rar", "jar", "whl", "dmg", "pkg", "msi", "iso", "deb", "rpm", "apk", "ipa"]],
   [{ icon: "type" }, ["woff", "woff2", "ttf", "otf"]],
   [{ icon: "globe" }, ["html", "htm", "xhtml"]],
   [{ icon: "terminal" }, ["sh", "bash", "zsh", "fish", "ksh"]],

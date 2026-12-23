@@ -7,13 +7,13 @@ import { fileKind } from "./file-kinds";
 // Every extension the table names, with its icon and color ("": the color of its place).
 const TABLE: [icon: string, color: string, exts: string][] = [
   ["book", "red", "pdf"],
-  ["file-text", "indigo", "md markdown mdx mkd txt rst log rtf doc docx docm dotx odt pages wps wpd"],
+  ["file-text", "indigo", "md markdown mdx mkd txt rst log rtf doc docx docm dot dotx odt pages wps wpd"],
   ["gallery-vertical-end", "orange", "ppt pptx pptm pps ppsx potx odp"],
   ["sheet", "green", "csv tsv tab xlsx xlsm xlsb xls ods numbers"],
   ["image", "teal", "png jpg jpeg gif webp heic heif avif svg bmp tif tiff ico"],
   ["video", "purple", "mp4 mov m4v webm mkv avi ogv wmv mpg mpeg"],
-  ["audio-lines", "pink", "mp3 wav flac m4a aac ogg oga opus caf aiff aif amr"],
-  ["archive", "", "zip gz tgz tar bz2 xz zst 7z rar jar whl dmg pkg msi iso deb rpm apk ipa"],
+  ["audio-lines", "pink", "mp3 wav flac m4a m4b aac ogg oga opus caf aiff aif amr"],
+  ["archive", "", "zip gz tgz tar bz2 tbz2 tbz xz txz zst tzst 7z rar jar whl dmg pkg msi iso deb rpm apk ipa"],
   ["type", "", "woff woff2 ttf otf"],
   ["globe", "", "html htm xhtml"],
   ["terminal", "", "sh bash zsh fish ksh"],
@@ -48,7 +48,8 @@ describe("fileKind", () => {
 
   it("knows the viewer's documents, videos, sounds and languages by their extensions", () => {
     const icon = (ext: string) => fileKind(`a.${ext}`).icon;
-    for (const ext of [...OFFICE_RENDERED, ...OFFICE_CONVERTED].filter((ext) => !["key", "dot"].includes(ext))) expect(["file-text", "gallery-vertical-end"], ext).toContain(icon(ext));
+    // `key` has a test of its own above: it may be a private key
+    for (const ext of [...OFFICE_RENDERED, ...OFFICE_CONVERTED].filter((ext) => ext !== "key")) expect(["file-text", "gallery-vertical-end"], ext).toContain(icon(ext));
     for (const ext of VIDEO_EXTS) expect(icon(ext), ext).toBe("video");
     for (const ext of AUDIO_EXTS) expect(icon(ext), ext).toBe("audio-lines");
     expect(Object.keys(BY_EXT).filter((ext) => icon(ext) === "file")).toEqual([]);
