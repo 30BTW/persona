@@ -138,11 +138,11 @@ func TestFormatReadToolsCleanHistoricalMailMIME(t *testing.T) {
 		t.Fatalf("empty mail text produced an empty section:\n%s", got)
 	}
 	prefixedBody := "邮箱 me@example.com 收到的邮件：\n主题：Notice\n\n" + quotedPrintable
-	if got := FormatDetail(mail.WithMailText(true).WithText("", "", "", prefixedBody, "")); strings.Contains(got, "Content-Type:") || !strings.Contains(got, "主题：Notice") {
+	if got := FormatDetail(mail.WithMailText(true).WithMailBody(true).WithText("", "", "", prefixedBody, "")); strings.Contains(got, "Content-Type:") || !strings.Contains(got, "主题：Notice") {
 		t.Fatalf("header-prefixed mail MIME was not cleaned:\n%s", got)
 	}
 	inlineBody := "邮箱 me@example.com 收到的邮件：\n" + inlineMIME + "\n后续正文"
-	if got := FormatDetail(mail.WithMailText(true).WithText("", "", "", inlineBody, "")); strings.Contains(got, "Content-Type:") || !strings.Contains(got, "后续正文") {
+	if got := FormatDetail(mail.WithMailText(true).WithMailBody(true).WithText("", "", "", inlineBody, "")); strings.Contains(got, "Content-Type:") || !strings.Contains(got, "后续正文") {
 		t.Fatalf("inline MIME cleanup dropped surrounding text:\n%s", got)
 	}
 
@@ -155,7 +155,7 @@ func TestFormatReadToolsCleanHistoricalMailMIME(t *testing.T) {
 	if got := FormatDetail(mailMIME.WithMailText(false)); !strings.Contains(got, "Content-Type: text/plain") {
 		t.Fatalf("chat text on a mail survivor was changed:\n%s", got)
 	}
-	if got := FormatDetail(chat.WithMailText(true)); strings.Contains(got, "Content-Type:") {
+	if got := FormatDetail(chat.WithMailText(true).WithMailBody(true)); strings.Contains(got, "Content-Type:") {
 		t.Fatalf("mail text on a chat survivor was not cleaned:\n%s", got)
 	}
 }

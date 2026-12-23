@@ -146,6 +146,8 @@ type ReadItem struct {
 	parentID          string
 	mailTextKnown     bool
 	mailText          bool
+	mailBodyKnown     bool
+	mailBody          bool
 }
 
 // NewReadItem constructs a ReadItem with core identity and display metadata.
@@ -200,6 +202,13 @@ func (r ReadItem) WithMailText(fromMail bool) ReadItem {
 	return r
 }
 
+// WithMailBody records the source of the body text independently of its
+// preview. Merged contexts may contain segments from several sources.
+func (r ReadItem) WithMailBody(fromMail bool) ReadItem {
+	r.mailBodyKnown, r.mailBody = true, fromMail
+	return r
+}
+
 func normalizeReadFolder(raw string) string {
 	return assistantwire.NormalizeInboxFolder(raw)
 }
@@ -217,16 +226,9 @@ func clipText(s string, maxRunes int) string {
 	return strings.TrimSpace(string(r[:maxRunes])) + "…"
 }
 
-// mailReadText hides MIME framing left in historical mail rows while leaving
-// every non-mail source exactly as stored.
-func mailReadText(it ReadItem, text string) string {
-	fromMail := it.mailText
-	if !it.mailTextKnown {
-		fromMail = strings.EqualFold(strings.TrimSpace(it.source), "mail")
-	}
-	if !fromMail {
-		return text
-	}
+// CleanMailText hides MIME framing left in historical mail rows. Callers must
+// only pass text whose source is known to be mail.
+func CleanMailText(text string) string {
 	if clean := inboxview.MailPreviewText(text); clean != text {
 		return clean
 	}
@@ -266,6 +268,22 @@ func mailReadText(it ReadItem, text string) string {
 		start = end + 1
 	}
 	return text
+}
+
+// mailReadText hides MIME framing only when the selected field's source is
+// known to be mail. Merged contexts set their body projection separately.
+func mailReadText(it ReadItem, text string, body bool) string {
+	fromMail, known := it.mailText, it.mailTextKnown
+	if body {
+		fromMail, known = it.mailBody, it.mailBodyKnown
+	}
+	if !known {
+		fromMail = strings.EqualFold(strings.TrimSpace(it.source), "mail")
+	}
+	if !fromMail {
+		return text
+	}
+	return CleanMailText(text)
 }
 
 func matchesListRequest(it ReadItem, req ListRequest) bool {
@@ -378,7 +396,7 @@ func FormatList(items []ReadItem, req ListRequest) string {
 			fmt.Fprintf(&out, " · %s", it.updatedAt.UTC().Format(time.RFC3339))
 		}
 		out.WriteString("\n")
-		snippet := firstNonEmptyTrimmed(it.recap, it.summary, mailReadText(it, it.preview))
+		snippet := firstNonEmptyTrimmed(it.recap, it.summary, mailReadText(it, it.preview, false))
 		if snippet != "" {
 			fmt.Fprintf(&out, "  %s\n", clipText(singleLine(snippet), maxReadSnippetRunes))
 		}
@@ -482,8 +500,8 @@ func FormatDetail(it ReadItem) string {
 	writeSection("summary", it.summary)
 	writeSection("recap", it.recap)
 	writeSection("reason", it.reason)
-	preview := mailReadText(it, it.preview)
-	body := mailReadText(it, it.body)
+	preview := mailReadText(it, it.preview, false)
+	body := mailReadText(it, it.body, true)
 	writeSection("preview", preview)
 	if strings.TrimSpace(body) != "" && strings.TrimSpace(body) != strings.TrimSpace(preview) {
 		writeSection("body", body)

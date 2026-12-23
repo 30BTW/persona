@@ -40,6 +40,29 @@ func bulkIDs(list []any) []string {
 	return out
 }
 
+func TestInboxReadContextCleansKnownMailSegmentsOnly(t *testing.T) {
+	mailMIME := "--=_mail Content-Type: text/mail Content-Transfer-Encoding: base64 Qm9keQ=="
+	chatMIME := "--=_chat Content-Type: text/chat Content-Transfer-Encoding: base64 Qm9keQ=="
+	mailContext := "mail header\n" + mailMIME
+	chatContext := "chat quote\n" + chatMIME
+	memberMail := &InboxItem{ID: "mail:member", Source: "mail", Mail: &InboxMail{}, Context: mailContext}
+	memberChat := &InboxItem{ID: "chat:member", Source: "chat", Context: chatContext}
+	b := &inboxBook{items: map[string]*InboxItem{memberMail.ID: memberMail, memberChat.ID: memberChat}}
+
+	chatSurvivor := &InboxItem{ID: "chat:survivor", Source: "chat", MergedFrom: []InboxMergeRef{{ID: memberMail.ID}, {ID: memberChat.ID}}, Context: mailContext + "\n\n" + chatContext}
+	got := inboxReadContextLocked(b, chatSurvivor)
+	if strings.Contains(got, "text/mail") || !strings.Contains(got, "text/chat") || !strings.Contains(got, "chat quote") {
+		t.Fatalf("chat survivor lost source-specific context cleaning: %q", got)
+	}
+
+	mailSurvivor := &InboxItem{ID: "mail:survivor", Source: "mail", Mail: &InboxMail{}, MergedFrom: []InboxMergeRef{{ID: memberChat.ID}}, Context: chatContext + "\n\n" + mailContext}
+	b.items[mailSurvivor.ID] = mailSurvivor
+	got = inboxReadContextLocked(b, mailSurvivor)
+	if strings.Contains(got, "text/mail") || !strings.Contains(got, "text/chat") || !strings.Contains(got, "chat quote") {
+		t.Fatalf("mail survivor changed non-mail member context: %q", got)
+	}
+}
+
 // Filing what the list shows: only the items named, each as it was listed; a repeat changes nothing; "Undo" brings
 // back what was filed.
 func TestInboxBulkDone(t *testing.T) {

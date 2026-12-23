@@ -444,11 +444,16 @@ func (s *Service) inboxReadTools(ctx context.Context, machine, session string, a
 }
 
 func inboxReadItemLocked(b *inboxBook, it *InboxItem) inboxreconcile.ReadItem {
+	body := it.Body
+	if body == "" {
+		body = inboxReadContextLocked(b, it)
+	}
 	r := inboxreconcile.NewReadItem(it.ID, it.Source, b.sourceName(it.Source), it.Kind, it.Title, it.Sender, it.Where, it.Folder, it.Tier, it.Status, it.Now, inboxreconcile.ItemVersion(it.ID, it.Last)).
 		WithFlags(it.open(), it.Urgent, it.Mentioned, it.Read, it.Count).
 		WithLifecycle(it.DoneBy, it.DoneAt, it.StartedAt, it.UpdatedAt).
-		WithText(it.Summary, it.Recap, it.Preview, firstNonEmpty(it.Body, it.Context), it.Reason).
-		WithMailText(it.sourcePreviewFromMail())
+		WithText(it.Summary, it.Recap, it.Preview, body, it.Reason).
+		WithMailText(it.sourcePreviewFromMail()).
+		WithMailBody(false)
 	if it.Handling != nil {
 		r = r.WithHandling(it.Handling.State, it.Handling.Error)
 	}
@@ -463,6 +468,43 @@ func inboxReadItemLocked(b *inboxBook, it *InboxItem) inboxreconcile.ReadItem {
 		parentKind, parentID = it.Parent.Kind, it.Parent.ID
 	}
 	return r.WithLinks(followNext, parentKind, parentID)
+}
+
+func inboxReadContextLocked(b *inboxBook, it *InboxItem) string {
+	if it.Context == "" || len(it.MergedFrom) == 0 {
+		if it.sourcePreviewFromMail() {
+			return inboxreconcile.CleanMailText(it.Context)
+		}
+		return it.Context
+	}
+	remaining := it.Context
+	var out strings.Builder
+	allMembersResolved := true
+	for _, ref := range it.MergedFrom {
+		member := b.items[ref.ID]
+		if member == nil || member.Context == "" {
+			continue
+		}
+		if !strings.HasPrefix(remaining, member.Context) {
+			allMembersResolved = false
+			break
+		}
+		segment := member.Context
+		if member.sourcePreviewFromMail() {
+			segment = inboxreconcile.CleanMailText(segment)
+		}
+		out.WriteString(segment)
+		remaining = remaining[len(member.Context):]
+		if strings.HasPrefix(remaining, "\n\n") {
+			out.WriteString("\n\n")
+			remaining = remaining[2:]
+		}
+	}
+	if allMembersResolved && it.sourcePreviewFromMail() {
+		remaining = inboxreconcile.CleanMailText(remaining)
+	}
+	out.WriteString(remaining)
+	return out.String()
 }
 
 func (s *Service) inboxVisibleReadItemsLocked(vis *assistantwire.InboxVisibilityConfig, skipMerged bool) []inboxreconcile.ReadItem {
