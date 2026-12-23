@@ -92,9 +92,9 @@ nonisolated enum ServerEvent: Sendable {
     case pushGrading(enabled: Bool?)
     /// Content-free invalidation for one logical conversation's Conversation Topics board.
     case conversationTopics(conversation: String, version: Int64)
-    /// An assistant's settings, Labs switches, or ordinary conversation pins changed (`assistant_settings`, with or
-    /// without `sidebar`): re-read `GET /api/v1/assistant` for the named manager.
+    /// A settings invalidation needs a read. A sidebar publication on the same wire event already has the answer.
     case assistantSettings(manager: String?)
+    case assistantSidebar(manager: String?, count: Int)
     /// A role or model profile changed; the current assistant's role catalog can be read again.
     case modelProfile(manager: String?)
     /// The personas the hub offers changed, e.g. a tiered look moved to another tier (docs/apple/persona.md): list them again.
@@ -256,6 +256,7 @@ nonisolated enum ServerEvent: Sendable {
         /// The manager a manager's own message is from, when not the hub's own assistant (docs/protocol/protocol.md
         /// "Messages to the App"); raw, so another event's `manager` of another shape cannot break the envelope.
         var manager: JSONValue?
+        var sidebar: APIClient.AssistantState.Sidebar?
         /// meeting_live's.
         var recordingID: String?
         /// meeting_live's list of parts, and the ids a `sessions_list` hint names; raw, since the shapes differ.
@@ -276,7 +277,7 @@ nonisolated enum ServerEvent: Sendable {
             case type, machines, sessions, live, upsert, remove, revision, items, backlog, fallback, text, status, interaction, id, name, args, event, message, error, revs, fleet, history
             case features, epoch, seq, full, cols, rows, data, unsupported, state, desktops, mesh, channel, build, update, item, action, key, conversation, plan
             case plugin, badge, invalidate, cwd, dirs, git, operation, auth, source, conversations, account, reason, answers, resolution, manager
-            case effective, changed, since, version, enabled, manual, autonomous
+            case effective, changed, since, version, enabled, manual, autonomous, sidebar
             case spaceOrder = "space_order"
             case answeredBy = "answered_by", createdAt = "created_at", recordingID = "recording_id"
             case grantID = "grant_id"
@@ -423,7 +424,12 @@ nonisolated enum ServerEvent: Sendable {
             guard let conversation = e.conversation, !conversation.isEmpty else { return nil }
             let version = e.version?.int.map(Int64.init) ?? 0
             return .conversationTopics(conversation: conversation, version: version)
-        case "assistant_settings": return .assistantSettings(manager: e.manager?.string)
+        case "assistant_settings":
+            if let sidebar = e.sidebar {
+                guard let count = sidebar.unarchivedChatCount, e.manager == nil || e.manager?.string != nil else { return nil }
+                return .assistantSidebar(manager: e.manager?.string, count: count)
+            }
+            return .assistantSettings(manager: e.manager?.string)
         case "model_profile": return .modelProfile(manager: e.manager?.string)
         case "text_lookup_changed": return .textLookupChanged
         case "personas": return .personas
@@ -525,7 +531,7 @@ nonisolated extension ServerEvent {
         case .sendReceipt(let receipt): var receipt = receipt; receipt.key.group = group; return .sendReceipt(receipt)
         case .sessionsList, .hello, .counts, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .inbox, .fleet, .hubUpdate, .desktops, .todos,
              .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantView, .assistantViewAction, .assistantViewBlock, .assistantSurfaceStream, .taskPlan, .pluginBadge,
-             .webBundleRevoked, .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings, .modelProfile,
+             .webBundleRevoked, .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings, .assistantSidebar, .modelProfile,
              .conversationTopics, .textLookupChanged, .navigation, .uiPlacementsChanged, .readSettings: return self
         }
     }

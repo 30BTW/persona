@@ -25,7 +25,7 @@
 | [scheduled-run-outcomes](#scheduled-run-outcomes) | `P1` | `sync-fix` | `experiment` | `experiment` | `experiment` | `experiment` | `experiment` |
 | [scheduled-task-tags](#scheduled-task-tags) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [progressive-context-inspector](#progressive-context-inspector) | `P2` | `feature` | `gap` | `experiment` | `gap` | `gap` | `experiment` |
-| [persona-chat-total](#persona-chat-total) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
+| [persona-chat-total](#persona-chat-total) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `experiment` | `experiment` |
 | [subscription-quota-account-label](#subscription-quota-account-label) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [quiet-relay-deliver-now](#quiet-relay-deliver-now) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `experiment` |
 | [park-watch-auto-approve](#park-watch-auto-approve) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `experiment` | `experiment` |
@@ -225,13 +225,13 @@
 4. **Client status**:
    - **Server** (`experiment`): Computes the manager-scoped total and broadcasts inventory changes, including explicit zero.
    - **Web** (`experiment`): Both sidebars and All Chats prefer the server total, with older-hub fallback.
-   - **iOS** (`gap`): Trailing secondary-color count and optional decoder remain unimplemented; Xcode unavailable locally. Tracked by issue 26180.
-   - **Android** (`gap`): Consume the same field when the drawer has View All Chats. Tracked by issue 26180.
+   - **iOS** (`experiment`): The iPhone and iPad Tab Bar drawer shows the selected manager's total in secondary color after View All Chats. Snapshots and live updates preserve zero. Older hubs leave the space blank.
+   - **Android** (`experiment`): The narrow, wide and merged sidebars use the Hub total on All chats (#31817). The two-section layout keeps that total when conversation pins are independent of directions (#32767). Verify switching managers and filtering directions on devices.
    - **Harmony** (`experiment`): The drawer, menu and both All Chats headings use the manager total, including zero. Older hubs omit the count.
-5. **Exit bar**: Verify and ship Hub and Web; implement and verify native decoding and rendering.
+5. **Exit bar**: Compare totals across clients after creating, archiving, unarchiving and deleting a chat. Check manager switches, reconnects and older hubs before rollout.
 6. **Evidence**:
    - Issues: [#26180](https://github.com/nwverse/persona/issues/26180)
-   - Paths: `server/internal/assistant/sidebar/sidebar.go`, `server/internal/assistantwire/sidebar.go`, `harmony/entry/src/main/ets/models/ClientModel.ets`, `harmony/entry/src/main/ets/pages/Index.ets`, `harmony/entry/src/main/ets/components/AutoConversationsSheet.ets`, `harmony/entry/src/main/ets/components/PhoneAllChats.ets`, `harmony/tests/client-operations.test.mjs`, `harmony/tests/assistant-recent-chats.test.mjs`, `web/src/views/shell/navigation/Sidebar.tsx`, `web/src/views/assistant/History.tsx`, `docs/protocol/protocol.md`
+   - Paths: `server/internal/assistant/sidebar/sidebar.go`, `server/internal/assistantwire/sidebar.go`, `apple/Shared/APIClient.swift`, `apple/Shared/LiveConnection.swift`, `apple/Persona/App/AppModel.swift`, `apple/Persona/App/HubLinks.swift`, `apple/Persona/Views/Assistant/AssistantSidebar.swift`, `apple/PersonaTests/AssistantSidebarTotalTests.swift`, `android/core/data/src/main/kotlin/persona/core/data/RealAssistantRepository.kt`, `android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantScreen.kt`, `android/feature/assistant/src/main/kotlin/persona/feature/assistant/OrthogonalPinsProjection.kt`, `android/feature/assistant/src/test/kotlin/persona/feature/assistant/SidebarAllChatsTotalUiTest.kt`, `harmony/entry/src/main/ets/models/ClientModel.ets`, `harmony/entry/src/main/ets/pages/Index.ets`, `harmony/entry/src/main/ets/components/AutoConversationsSheet.ets`, `harmony/entry/src/main/ets/components/PhoneAllChats.ets`, `harmony/tests/client-operations.test.mjs`, `harmony/tests/assistant-recent-chats.test.mjs`, `web/src/views/shell/navigation/Sidebar.tsx`, `web/src/views/assistant/History.tsx`, `docs/protocol/protocol.md`
 
 ### subscription-quota-account-label
 

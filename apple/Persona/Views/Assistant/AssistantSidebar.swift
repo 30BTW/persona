@@ -2268,11 +2268,26 @@ extension AssistantSidebar {
         }
     }
 
+    /// Read the live value here so a changed total does not rebuild the conversation list.
+    struct SidebarChatTotal: View {
+        @Environment(AppModel.self) private var model
+
+        var body: some View {
+            if let count = model.sidebarUnarchivedChatCount {
+                Text(count, format: .number)
+                    .font(Theme.Font.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+    }
+
     /// View All Chats under the chats, in the Tab Bar layout's drawer (#25970, the owner: as the web's sidebar ends
     /// its Persona chats, `SidebarFooterLink`): the words and a chevron after them, in the Recent heading's size and
     /// color. It stays while Recent is folded or empty, so every chat is always one tap away (on the heading, as
-    /// #24480 had it, All went with an empty Recent). No count beside it: the web counts the chats it holds, but the hub
-    /// sends no total, and a count is the hub's to give (docs/architecture/server-first-logic.md).
+    /// #24480 had it, All went with an empty Recent). Older hubs omit the total (#26180).
     private var viewAllChatsRow: some View {
         Button { ui.autoList = AutoConversationsRoute(source: nil) } label: {
             HStack(spacing: Theme.Space.xxs) {
@@ -2282,6 +2297,7 @@ extension AssistantSidebar {
                     .lineLimit(1)
                 ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.captionStrong).foregroundStyle(Color.secondary)
                 Spacer(minLength: 0)
+                SidebarChatTotal()
             }
             .padding(.horizontal, Theme.Space.m)
             .padding(.vertical, Theme.Sidebar.rowPadding)

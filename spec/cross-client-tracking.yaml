@@ -254,20 +254,30 @@ items:
         status: experiment
         note: Both sidebars and All Chats prefer the server total, with older-hub fallback.
       ios:
-        status: gap
-        note: Trailing secondary-color count and optional decoder remain unimplemented; Xcode unavailable locally. Tracked by issue 26180.
+        status: experiment
+        note: "The iPhone and iPad Tab Bar drawer shows the selected manager's total in secondary color after View All Chats. Snapshots and live updates preserve zero. Older hubs leave the space blank."
       android:
-        status: gap
-        note: Consume the same field when the drawer has View All Chats. Tracked by issue 26180.
+        status: experiment
+        note: "The narrow, wide and merged sidebars use the Hub total on All chats (#31817). The two-section layout keeps that total when conversation pins are independent of directions (#32767). Verify switching managers and filtering directions on devices."
       harmony:
         status: experiment
         note: The drawer, menu and both All Chats headings use the manager total, including zero. Older hubs omit the count.
-    exit_bar: Verify and ship Hub and Web; implement and verify native decoding and rendering.
+    exit_bar: Compare totals across clients after creating, archiving, unarchiving and deleting a chat. Check manager switches, reconnects and older hubs before rollout.
     evidence:
       issues: [26180]
       paths:
         - server/internal/assistant/sidebar/sidebar.go
         - server/internal/assistantwire/sidebar.go
+        - apple/Shared/APIClient.swift
+        - apple/Shared/LiveConnection.swift
+        - apple/Persona/App/AppModel.swift
+        - apple/Persona/App/HubLinks.swift
+        - apple/Persona/Views/Assistant/AssistantSidebar.swift
+        - apple/PersonaTests/AssistantSidebarTotalTests.swift
+        - android/core/data/src/main/kotlin/persona/core/data/RealAssistantRepository.kt
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantScreen.kt
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/OrthogonalPinsProjection.kt
+        - android/feature/assistant/src/test/kotlin/persona/feature/assistant/SidebarAllChatsTotalUiTest.kt
         - harmony/entry/src/main/ets/models/ClientModel.ets
         - harmony/entry/src/main/ets/pages/Index.ets
         - harmony/entry/src/main/ets/components/AutoConversationsSheet.ets

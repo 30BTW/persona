@@ -1243,7 +1243,11 @@ Merged as before, and the folded Duo keeps the side rail it was given (#4231).
   (`TabPins`, #24480's third batch), and a pin's row brings it to the front. No Main Chat row — Assistant is the way
   back to that conversation — and no other pages, which are More's cards; the drawer is the assistant's chats. They end with **View All Chats ›** (`sidebar-all-chats`, #25970,
   the owner: as the web's sidebar ends its Persona chats), a row in the Recent heading's size and color that stays
-  while Recent is folded or empty. It shows no count: the web counts the chats it holds, but the hub sends no total.
+  while Recent is folded or empty. On iPhone and iPad the trailing number in secondary color is the selected
+  assistant's total of unarchived Persona chats, including Main Chat (#26180). The drawer reads
+  `sidebar.unarchived_chat_count` from `GET /api/v1/assistant` and updates it directly on `assistant_settings`.
+  Zero is visible. Older hubs leave the number out. Each account keeps separate totals for its managers in memory.
+  Reconnecting refreshes the total, and a late request cannot replace a newer live update.
   The drawer has no Archived row here: the archived chats are All Chats' **Archived** filter, as on the web. The bar is not
   drawn while the drawer is out, since the drawer is the navigation then, but the page keeps the bar's room
   throughout, so nothing moves under the drawer as it slides (`ShellView.barRoom`).

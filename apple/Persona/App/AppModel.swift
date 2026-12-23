@@ -6,6 +6,52 @@ import UIKit
 import UserNotifications
 import PersonaWire
 
+/// One account and socket lifetime. The roster or the first default GET identifies the owner of unstamped
+/// totals. Keep early named pushes separate until then, even if the roster and the GET are still in flight.
+@Observable
+final class AssistantSidebarTotals {
+    private var counts: [String: Int] = [:]
+    private var confirmedDefault: String?
+    @ObservationIgnored private var versions: [String: Int] = [:]
+    @ObservationIgnored private var lastDefaultRead = 0
+
+    func count(manager: String?, defaultID: String?) -> Int? {
+        counts[manager ?? defaultID ?? confirmedDefault ?? ""]
+    }
+
+    func push(_ count: Int, manager: String?, defaultID: String?, sequence: Int) {
+        let owner = manager?.isEmpty == false ? manager : nil
+        store(count, for: owner ?? defaultID ?? confirmedDefault ?? "", sequence: sequence)
+    }
+
+    func snapshot(_ sidebar: APIClient.AssistantState.Sidebar?, from reply: String?, requested: String?,
+                  defaultID: String?, sequence: Int) {
+        let owner = reply.flatMap { $0.isEmpty ? nil : $0 }
+        if let expected = requested ?? defaultID, let owner, expected != owner { return }
+        if requested == nil {
+            guard sequence >= lastDefaultRead else { return }
+            lastDefaultRead = sequence
+            if let id = defaultID ?? owner { identifyDefault(id) }
+        }
+        store(sidebar?.unarchivedChatCount, for: requested ?? confirmedDefault ?? "", sequence: sequence)
+    }
+
+    /// A default push can precede both the roster and the first snapshot.
+    func identifyDefault(_ id: String) {
+        if confirmedDefault != id { confirmedDefault = id }
+        if let version = versions.removeValue(forKey: "") {
+            store(counts.removeValue(forKey: ""), for: id, sequence: version)
+        }
+    }
+
+    private func store(_ count: Int?, for owner: String, sequence: Int) {
+        guard sequence >= versions[owner, default: 0] else { return }
+        // A repeated number and a newer snapshot with an omitted field both fence older responses.
+        versions[owner] = sequence
+        if counts[owner] != count { counts[owner] = count }
+    }
+}
+
 /// App-wide state: server pairing, live connection, machines, sessions, interactions and per-session chats.
 @Observable
 final class AppModel {
@@ -798,6 +844,10 @@ final class AppModel {
     /// Confirmed by the current assistant; a cached snapshot does not start role requests.
     private(set) var collaborationRolesManager: String?
     var collaborationRolesEnabled: Bool { collaborationRolesManager != nil }
+    /// Never derive this from the partial list or use the copy held in settings.
+    var sidebarUnarchivedChatCount: Int? {
+        hub?.sidebarTotals.count(manager: assistantManagerID, defaultID: managerRoster?.defaultID)
+    }
     @ObservationIgnored private var assistantSettingsReadSequence = 0
     @ObservationIgnored private var collaborationRolesAppliedSequence = 0
     @ObservationIgnored private var assistantRoleSnapshotSequence = 0
@@ -1295,6 +1345,7 @@ final class AppModel {
                 let previous = DeviceCredentialTrade.current(had.fallback, traded: tradedTokens)
                 if previous.token != primary.config.token {
                     had.assistantModelPanels = AssistantModelPanelStore()
+                    had.sidebarTotals = AssistantSidebarTotals()
                 }
                 had.fallback = primary.config
                 link = had
@@ -1398,7 +1449,12 @@ final class AppModel {
         #endif
         link.live.prepareEvent = { Self.prepare($0) }
         link.live.onConnected = { [weak self] in self?.didConnect(group) }
-        link.live.onChange = { [weak self] in
+        link.live.onChange = { [weak self, weak link] in
+            if let link, link.live.state != .connected,
+               link.live.state != .connecting || link.refreshSidebarOnConnect {
+                link.sidebarTotals = AssistantSidebarTotals()
+                link.refreshSidebarOnConnect = true
+            }
             self?.connection.update()
             self?.socketChanged(group)
             self?.link(group)?.refreshHealthRelay()
@@ -2249,11 +2305,16 @@ final class AppModel {
     func refreshAssistant() async {
         guard let api else { return }
         let generation = assistantPageGeneration
+        let totals = hub?.sidebarTotals
         let settingsRead = beginAssistantSettingsRead()
         func isCurrent() -> Bool { generation == assistantPageGeneration && showsPage(of: api) }
         do {
             var st = try await api.assistant(includingDeleted: true)
             guard isCurrent() else { return } // another group or manager was picked meanwhile
+            // The captured store is retired on disconnect or account replacement. Pushes update only the number.
+            totals?.snapshot(st.sidebar, from: st.manager, requested: api.shownManager,
+                             defaultID: managerRoster?.defaultID, sequence: settingsRead)
+            st.sidebar = nil
             let rows = api.stamp(st.conversations.map { row in
                 var row = row
                 if row.machineID.isEmpty { row.machineID = st.machineID }
@@ -2780,6 +2841,8 @@ final class AppModel {
             assistantRoleSnapshotApplied = sequence
             assistantRoleSnapshotSequence &+= 1
         }
+        var st = st
+        st.sidebar = nil // Settings saves are not main-space reads and must never replace a newer live count.
         if assistantConfig != st {
             assistantConfig = st
             if agentsHighlightsEnabled { highlightsInvalidationRevision &+= 1 }
@@ -3720,7 +3783,14 @@ final class AppModel {
     /// Each group's hub's managers, as `AppModel+Managers.swift` reads them; a group without one: a hub from before
     /// managers, or not read yet.
     var managerRosters: [String: ManagerRoster] = [:] {
-        didSet { refreshHealthRelays() }
+        didSet {
+            for link in links {
+                if let id = managerRosters[link.group]?.defaultID, id != oldValue[link.group]?.defaultID {
+                    link.sidebarTotals.identifyDefault(id)
+                }
+            }
+            refreshHealthRelays()
+        }
     }
     /// Each group's latest roster read: an earlier one answering after it is dropped.
     @ObservationIgnored var managerRosterReads: [String: Int] = [:]
@@ -4579,6 +4649,22 @@ final class AppModel {
         let plan = ReconnectPlan(resumed: link.live.resumed)
         // Manual mark as read (#7356): each hub's own switch, read again on every connect (another device may have flipped it)
         Task { await refreshReadSettings(group) }
+        // A resumed socket can have missed the last total too. Reserve the read before the first replayed push.
+        if link.refreshSidebarOnConnect {
+            let totals = AssistantSidebarTotals()
+            link.sidebarTotals = totals
+            if group == hub?.group, let api {
+                let sequence = beginAssistantSettingsRead()
+                let generation = assistantPageGeneration
+                Task {
+                    guard let state = try? await api.assistantSidebar(),
+                          generation == assistantPageGeneration, showsPage(of: api) else { return }
+                    totals.snapshot(state.sidebar, from: state.manager, requested: api.shownManager,
+                                    defaultID: managerRoster?.defaultID, sequence: sequence)
+                }
+            }
+        }
+        link.refreshSidebarOnConnect = true
         if group == hub?.group {
             #if os(iOS)
             refreshStarred()
@@ -5428,6 +5514,9 @@ final class AppModel {
                 features: features(group),
                 api: api(group)
             )
+        case .assistantSidebar(let manager, let count):
+            link(group)?.sidebarTotals.push(count, manager: manager, defaultID: managerRosters[group]?.defaultID,
+                                            sequence: beginAssistantSettingsRead())
         case .assistantSettings(let manager):
             link(group)?.refreshBackgroundActivityPlacement()
             if isHub { assistantSettingsChanged(manager: manager) }
@@ -5732,7 +5821,7 @@ final class AppModel {
         case .assistantWatches: "assistant_watches"
         case .pushGrading: "push_grading"
         case .conversationTopics: "conversation_topics"
-        case .assistantSettings: "assistant_settings"
+        case .assistantSettings, .assistantSidebar: "assistant_settings"
         case .modelProfile: "model_profile"
         case .textLookupChanged: "text_lookup_changed"
         case .personas: "personas"
@@ -7615,10 +7704,10 @@ final class AppModel {
             try values.encode(machines, forKey: .machines)
             try values.encode(sessions.map { NativeSessionEnvelope(session: $0) }, forKey: .sessions)
             try values.encode(interactions, forKey: .interactions)
-            try values.encodeIfPresent(assistant?.strippingReadOnlyPinCapabilities(), forKey: .assistant)
+            try values.encodeIfPresent(assistant?.strippingLiveFields(), forKey: .assistant)
             try values.encodeIfPresent(managers, forKey: .managers)
             try values.encodeIfPresent(defaultManager, forKey: .defaultManager)
-            try values.encodeIfPresent(picked?.strippingReadOnlyPinCapabilities(), forKey: .picked)
+            try values.encodeIfPresent(picked?.strippingLiveFields(), forKey: .picked)
             try values.encodeIfPresent(pickedManager, forKey: .pickedManager)
         }
     }
@@ -7657,7 +7746,7 @@ final class AppModel {
             allMachines += snap.machines.map { var m = $0; m.group = g; return m }
             allSessions += snap.sessions.map { var s = $0; s.group = g; return s }
             allInteractions += snap.interactions.map { var i = $0; i.group = g; return i }
-            if let a = snap.assistant { assistantByGroup[g] = a.strippingReadOnlyPinCapabilities() }
+            if let a = snap.assistant { assistantByGroup[g] = a.strippingLiveFields() }
             // The roster and the current assistant's settings as they were: the pages start on the assistant picked
             // before, not on the default until the hub's roster is read again.
             if let managers = snap.managers, managerRosters[g] == nil {
@@ -7665,7 +7754,7 @@ final class AppModel {
                 rostersKept.insert(g)
             }
             if let a = snap.picked, let m = snap.pickedManager {
-                assistantByManager[Self.managerKey(g, m)] = a.strippingReadOnlyPinCapabilities()
+                assistantByManager[Self.managerKey(g, m)] = a.strippingLiveFields()
             }
         }
         machines = allMachines

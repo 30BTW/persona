@@ -2446,6 +2446,24 @@ nonisolated struct APIClient: Sendable {
     }
 
     struct AssistantState: Codable, Equatable, Sendable {
+        /// The same optional payload on the main-space snapshot and sidebar-only settings pushes (#26180).
+        /// A malformed total must not drop the rest of the snapshot or an unrelated event with a sidebar key.
+        struct Sidebar: Codable, Equatable, Sendable {
+            let unarchivedChatCount: Int?
+
+            enum CodingKeys: String, CodingKey {
+                case unarchivedChatCount = "unarchived_chat_count"
+            }
+
+            init(from decoder: Decoder) throws {
+                let fields = try? decoder.container(keyedBy: CodingKeys.self)
+                let count = try? fields?.decode(Int.self, forKey: .unarchivedChatCount)
+                unarchivedChatCount = count.flatMap { $0 >= 0 ? $0 : nil }
+            }
+        }
+
+        var sidebar: Sidebar?
+
         /// One ordinary pinned conversation entry from `GET /api/v1/assistant` (#31269).
         struct ConversationPin: Codable, Hashable, Equatable, Sendable {
             var conversationId: String
@@ -2627,7 +2645,7 @@ nonisolated struct APIClient: Sendable {
         var agentCardSupervision: String?
         var agentCardsToOwner: Bool?
         enum CodingKeys: String, CodingKey {
-            case launcher, cwd, conversations, timezone, main, leaders, manager, dashboards
+            case launcher, cwd, conversations, timezone, main, leaders, manager, dashboards, sidebar
             case defaultPermissionMode = "default_permission_mode"
             case agentCardSupervision = "agent_card_supervision"
             case agentCardsToOwner = "agent_cards_to_owner"
@@ -2678,10 +2696,10 @@ nonisolated struct APIClient: Sendable {
             case conversationPinsOrthogonal = "conversation_pins_orthogonal"
         }
 
-        /// Strips read-only conversation pin capability flags before saving to or restoring from local disk snapshots
-        /// (#32533) so a cached snapshot from a newer hub never leaks capability bits on reload or hub downgrade.
-        func strippingReadOnlyPinCapabilities() -> AssistantState {
+        /// Neither the live total nor the pin capabilities are confirmed by a disk snapshot after a restart or downgrade.
+        func strippingLiveFields() -> AssistantState {
             var copy = self
+            copy.sidebar = nil
             copy.conversationPinsSupported = false
             copy.conversationPinsOrthogonal = false
             return copy
@@ -2715,6 +2733,16 @@ nonisolated struct APIClient: Sendable {
         if !includingDeleted { state.conversations.removeAll { $0.deleted == true } }
         return state
     }
+    /// A reconnect only needs the total. Skip decoding and stamping every conversation again.
+    struct AssistantSidebarSnapshot: Decodable, Sendable {
+        var manager: String?
+        var sidebar: AssistantState.Sidebar?
+    }
+
+    func assistantSidebar() async throws -> AssistantSidebarSnapshot {
+        try await getDecodedOffMain("/api/v1/assistant")
+    }
+
     /// A direction as `GET /api/v1/assistant/leaders` lists it (#3519, #3695, #8236): its opaque direction id and
     /// display name. Conversation-backed directions use their leader conversation's id; outside ones have no Persona
     /// conversation and may carry a complete coding-Agent target used only for navigation.

@@ -159,6 +159,8 @@ final class HubLink: Identifiable {
     }
     #endif
     var assistantModelPanels = AssistantModelPanelStore()
+    var sidebarTotals = AssistantSidebarTotals()
+    @ObservationIgnored var refreshSidebarOnConnect = false
     /// Where requests go when the socket has not picked a hub yet: the group's first hub.
     @ObservationIgnored var fallback: ServerConfig
     @ObservationIgnored let snapshotRefresh = CoalescedRefresh()
