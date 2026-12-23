@@ -61,10 +61,11 @@ struct HTMLFileView: View {
         return Task.isCancelled ? nil : result
     }
 
-    private var dir: String { (path as NSString).deletingLastPathComponent }
+    /// The page's folder as its computer writes it (backslashes, drives and shares understood); "" when refused.
+    private var dir: String { HTMLReadScope.pageFolder(path, home: nil) ?? "" }
 
     private var site: HTMLPageServer.Site? {
-        let folder = HTMLResources.resolve(dir, ".")
+        let folder = dir
         let name = (path as NSString).lastPathComponent
         // What the page itself asks for is held to its own folder only (not the conversation's), by the same scope.
         let scope = open ? HTMLReadScope(page: path, cwd: nil, home: home) : nil

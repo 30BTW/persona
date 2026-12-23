@@ -1152,6 +1152,517 @@
         "read": false,
         "script": false
       }
+    },
+    {
+      "name": "windows_native_same_folder",
+      "description": "A page written with backslashes reads a file in its folder.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:\\Users\\me\\proj\\site\\index.html",
+        "cwd": "C:\\Users\\me\\proj",
+        "home": "C:\\Users\\me",
+        "ref": "style.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "C:/Users/me/proj/site",
+            "subfolders": true
+          },
+          {
+            "folder": "C:/Users/me/proj",
+            "subfolders": true
+          }
+        ],
+        "path": "C:/Users/me/proj/site/style.css",
+        "read": true,
+        "script": true
+      }
+    },
+    {
+      "name": "windows_native_parent_inside_conversation",
+      "description": "A page written with backslashes reads ../css inside the conversation's folder.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:\\Users\\me\\proj\\site\\index.html",
+        "cwd": "C:\\Users\\me\\proj",
+        "home": "C:\\Users\\me",
+        "ref": "../css/x.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "C:/Users/me/proj/site",
+            "subfolders": true
+          },
+          {
+            "folder": "C:/Users/me/proj",
+            "subfolders": true
+          }
+        ],
+        "path": "C:/Users/me/proj/css/x.css",
+        "read": true,
+        "script": false
+      }
+    },
+    {
+      "name": "windows_native_conversation_is_home",
+      "description": "A conversation folder written with backslashes that is the home folder is not a root.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:\\Users\\me\\proj\\site\\index.html",
+        "cwd": "C:\\Users\\me",
+        "home": "C:\\Users\\me",
+        "ref": "../css/x.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "C:/Users/me/proj/site",
+            "subfolders": true
+          }
+        ],
+        "path": "C:/Users/me/proj/css/x.css",
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "windows_home_in_other_letters",
+      "description": "A Windows home folder in other letters is still the home folder.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:\\Users\\me\\proj\\site\\index.html",
+        "cwd": "C:\\USERS\\ME",
+        "home": "C:\\Users\\me",
+        "ref": "../css/x.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "C:/Users/me/proj/site",
+            "subfolders": true
+          }
+        ],
+        "path": "C:/Users/me/proj/css/x.css",
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "windows_mixed_separators",
+      "description": "Mixed separators are one path.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:/Users\\me/proj/site\\index.html",
+        "cwd": "C:/Users\\me/..\\me/proj",
+        "home": "C:\\Users\\me",
+        "ref": "../css/x.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "C:/Users/me/proj/site",
+            "subfolders": true
+          },
+          {
+            "folder": "C:/Users/me/proj",
+            "subfolders": true
+          }
+        ],
+        "path": "C:/Users/me/proj/css/x.css",
+        "read": true,
+        "script": false
+      }
+    },
+    {
+      "name": "backslash_parent_climb",
+      "description": "A reference that climbs with backslashes climbs.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:\\Users\\me\\proj\\site\\index.html",
+        "cwd": "C:\\Users\\me\\proj",
+        "home": "C:\\Users\\me",
+        "ref": "assets\\..\\..\\..\\notes.json"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "C:/Users/me/proj/site",
+            "subfolders": true
+          },
+          {
+            "folder": "C:/Users/me/proj",
+            "subfolders": true
+          }
+        ],
+        "path": "C:/Users/me/notes.json",
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "backslash_parent_climb_posix_page",
+      "description": "Backslashes in a reference separate names on any computer.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "/home/user/project/site/index.html",
+        "cwd": "/home/user/project",
+        "home": "/home/user",
+        "ref": "assets\\..\\..\\..\\notes.json"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
+        ],
+        "path": "/home/user/notes.json",
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "encoded_backslash_climb",
+      "description": "An encoded backslash is decoded, then separates names.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:\\Users\\me\\proj\\site\\index.html",
+        "cwd": "C:\\Users\\me\\proj",
+        "home": "C:\\Users\\me",
+        "ref": "assets%5C..%5C..%5C..%5Cnotes.json"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "C:/Users/me/proj/site",
+            "subfolders": true
+          },
+          {
+            "folder": "C:/Users/me/proj",
+            "subfolders": true
+          }
+        ],
+        "path": "C:/Users/me/notes.json",
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "encoded_dots_and_backslash_climb",
+      "description": "Encoded dots and backslashes climb once decoded.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:\\Users\\me\\proj\\site\\index.html",
+        "cwd": "C:\\Users\\me\\proj",
+        "home": "C:\\Users\\me",
+        "ref": "%2E%2E%5C%2E%2E%5C%2E%2E%5Cnotes.json"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "C:/Users/me/proj/site",
+            "subfolders": true
+          },
+          {
+            "folder": "C:/Users/me/proj",
+            "subfolders": true
+          }
+        ],
+        "path": "C:/Users/notes.json",
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "doubly_encoded_backslash",
+      "description": "A doubly encoded backslash is decoded once, so it stays part of a name.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:\\Users\\me\\proj\\site\\index.html",
+        "cwd": "C:\\Users\\me\\proj",
+        "home": "C:\\Users\\me",
+        "ref": "assets%255C..%255Cnotes.json"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "C:/Users/me/proj/site",
+            "subfolders": true
+          },
+          {
+            "folder": "C:/Users/me/proj",
+            "subfolders": true
+          }
+        ],
+        "path": "C:/Users/me/proj/site/assets%5C..%5Cnotes.json",
+        "read": true,
+        "script": true
+      }
+    },
+    {
+      "name": "unc_page_same_folder",
+      "description": "A page on a network share reads a file in its folder.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "\\\\fileserver\\team\\docs\\site\\index.html",
+        "cwd": null,
+        "home": "C:\\Users\\me",
+        "ref": "style.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "//fileserver/team/docs/site",
+            "subfolders": true
+          }
+        ],
+        "path": "//fileserver/team/docs/site/style.css",
+        "read": true,
+        "script": true
+      }
+    },
+    {
+      "name": "unc_page_climb_past_share",
+      "description": "Climbing past a share's root stays on that share.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "\\\\fileserver\\team\\docs\\site\\index.html",
+        "cwd": null,
+        "home": "C:\\Users\\me",
+        "ref": "../../../../x.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "//fileserver/team/docs/site",
+            "subfolders": true
+          }
+        ],
+        "path": "//fileserver/team/x.css",
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "unc_page_in_share_root",
+      "description": "A page in a share's root reads only the files beside it.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "\\\\fileserver\\team\\index.html",
+        "cwd": null,
+        "home": "C:\\Users\\me",
+        "ref": "css/a.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "//fileserver/team/",
+            "subfolders": false
+          }
+        ],
+        "path": "//fileserver/team/css/a.css",
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "reference_network_path_backslashes",
+      "description": "A reference to another computer's share is not a local file.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:\\Users\\me\\proj\\site\\index.html",
+        "cwd": "C:\\Users\\me\\proj",
+        "home": "C:\\Users\\me",
+        "ref": "\\\\otherhost\\share\\x.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "C:/Users/me/proj/site",
+            "subfolders": true
+          },
+          {
+            "folder": "C:/Users/me/proj",
+            "subfolders": true
+          }
+        ],
+        "path": null,
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "reference_network_path_slashes",
+      "description": "A protocol-relative reference is not a local file.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:\\Users\\me\\proj\\site\\index.html",
+        "cwd": "C:\\Users\\me\\proj",
+        "home": "C:\\Users\\me",
+        "ref": "//otherhost/share/x.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "C:/Users/me/proj/site",
+            "subfolders": true
+          },
+          {
+            "folder": "C:/Users/me/proj",
+            "subfolders": true
+          }
+        ],
+        "path": null,
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "verbatim_page_path",
+      "description": "A page path in the verbatim form is refused.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "\\\\?\\C:\\Users\\me\\site\\index.html",
+        "cwd": null,
+        "home": "C:\\Users\\me",
+        "ref": "style.css"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "device_page_path",
+      "description": "A page path in the device form is refused.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "\\\\.\\C:\\Users\\me\\site\\index.html",
+        "cwd": null,
+        "home": "C:\\Users\\me",
+        "ref": "style.css"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "drive_relative_page_path",
+      "description": "A drive without a slash is refused.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:site\\index.html",
+        "cwd": null,
+        "home": "C:\\Users\\me",
+        "ref": "style.css"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "drive_relative_reference",
+      "description": "A reference with a drive and no slash is not a local file.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:\\Users\\me\\proj\\site\\index.html",
+        "cwd": "C:\\Users\\me\\proj",
+        "home": "C:\\Users\\me",
+        "ref": "C:notes.json"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "C:/Users/me/proj/site",
+            "subfolders": true
+          },
+          {
+            "folder": "C:/Users/me/proj",
+            "subfolders": true
+          }
+        ],
+        "path": null,
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "colon_in_reference",
+      "description": "A reference with a colon in a name is refused.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:\\Users\\me\\proj\\site\\index.html",
+        "cwd": "C:\\Users\\me\\proj",
+        "home": "C:\\Users\\me",
+        "ref": "page.html:hidden"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "C:/Users/me/proj/site",
+            "subfolders": true
+          },
+          {
+            "folder": "C:/Users/me/proj",
+            "subfolders": true
+          }
+        ],
+        "path": null,
+        "read": false,
+        "script": false
+      }
+    },
+    {
+      "name": "colon_in_page_path",
+      "description": "A page path with a colon in a name is refused.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "C:\\Users\\me\\site\\index.html:x",
+        "cwd": null,
+        "home": "C:\\Users\\me",
+        "ref": "style.css"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false
+      }
     }
   ]
 }

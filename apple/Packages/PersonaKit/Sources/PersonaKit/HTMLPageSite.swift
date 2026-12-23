@@ -56,7 +56,8 @@ public nonisolated enum HTMLPageSite {
               parts.dropFirst(root.count).allSatisfy({ !$0.hasPrefix(".") }),
               types.contains((parts[parts.count - 1] as NSString).pathExtension.lowercased()) else { return nil }
         let joined = parts.joined(separator: "/")
-        let path = HTMLReadScope.drive(of: joined).isEmpty ? "/" + joined : joined // a Windows file keeps its drive (C:/…)
+        // A Windows file keeps its drive (C:/…) and a share's file its two slashes (//server/share/…).
+        let path = HTMLReadScope.drive(of: joined) != nil ? joined : (folder.hasPrefix("//") ? "//" : "/") + joined
         if let scope, !scope.reads(path) { return nil }
         return path
     }

@@ -29,7 +29,7 @@ struct HTMLReadScopeTests {
             }
             struct Expected: Decodable {
                 let roots: [Root]
-                let path: String
+                let path: String?
                 let read: Bool
                 let script: Bool
             }
@@ -54,16 +54,18 @@ struct HTMLReadScopeTests {
         #expect(!cases.isEmpty)
         for c in cases {
             let scope = HTMLReadScope(page: c.input.page, cwd: c.input.cwd, home: c.input.home)
-            let dir = c.input.dir ?? ((HTMLReadScope.expand(c.input.page, c.input.home) ?? c.input.page) as NSString).deletingLastPathComponent
-            let path = HTMLResources.resolve(dir, c.input.ref)
+            let dir = c.input.dir.map { HTMLReadScope.normalize($0) } ?? HTMLReadScope.pageFolder(c.input.page, home: c.input.home)
+            let path = HTMLReadScope.localPath(dir: dir, ref: c.input.ref)
             #expect(scope.roots.map(\.folder) == c.expected.roots.map(\.folder), "\(c.name): roots")
             #expect(scope.roots.map(\.subfolders) == c.expected.roots.map(\.subfolders), "\(c.name): subfolders")
             #expect(path == c.expected.path, "\(c.name): path")
-            #expect(scope.reads(path) == c.expected.read, "\(c.name): read")
+            #expect((path.map(scope.reads) ?? false) == c.expected.read, "\(c.name): read")
             // What the page asks for once it runs: its own address, the same check with the page's folder only.
             let page = HTMLReadScope(page: c.input.page, cwd: nil, home: c.input.home)
-            let url = try #require(HTMLPageSite.address(of: path), "\(c.name): address")
-            #expect((HTMLPageSite.file(for: url, folder: page.roots[0].folder, scope: page) != nil) == c.expected.script, "\(c.name): script")
+            let script = path.flatMap { HTMLPageSite.address(of: $0) }.flatMap { url in
+                page.roots.first.flatMap { HTMLPageSite.file(for: url, folder: $0.folder, scope: page) }
+            }
+            #expect((script != nil) == c.expected.script, "\(c.name): script")
         }
     }
 
