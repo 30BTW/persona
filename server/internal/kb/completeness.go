@@ -164,3 +164,28 @@ func (e *Engine) SearchCoverageContext(ctx context.Context, query, kind string, 
 	e.logSlowSearch(start, len(report.Hits), partial)
 	return formatScopedSearch(report, kind), c.total, c.ids, truncated, report.AliasExpanded, partial, nil
 }
+
+// SearchCoverageScoped is SearchCoverage with an optional per-file text scrubber applied before matching
+// (used by scoped guest readers to strip excluded metadata fields and timeline sources before scanning,
+// and skip probing extraDirs).
+func (e *Engine) SearchCoverageScoped(query, kind string, messages bool, limit int, skipPath func(string) bool, scrubText func(rel, raw string) string, skip ...func(string) bool) (string, int, []string, bool, bool) {
+	text, total, ids, truncated, alias, _, _ := e.SearchCoverageScopedContext(context.Background(), query, kind, messages, limit, skipPath, scrubText, skip...)
+	return text, total, ids, truncated, alias
+}
+
+// SearchCoverageScopedContext is SearchCoverageContext with an optional per-file text scrubber applied
+// before matching and extraDirs probing disabled (for scoped guest readers).
+func (e *Engine) SearchCoverageScopedContext(ctx context.Context, query, kind string, messages bool, limit int, skipPath func(string) bool, scrubText func(rel, raw string) string, skip ...func(string) bool) (string, int, []string, bool, bool, bool, error) {
+	start := time.Now()
+	release, err := e.beginSearch(ctx)
+	if err != nil {
+		return "", 0, nil, false, false, false, err
+	}
+	defer release()
+	c := &searchCoverage{maxCount: max(10*limit, 500), ids: []string{}}
+	report := e.searchTieredCoveredWithScrub(ctx, c, query, kind, messages, limit, skipPath, scrubText, true, skip...)
+	partial := ctx.Err() != nil
+	truncated := c.full() || c.total > len(report.Hits)
+	e.logSlowSearch(start, len(report.Hits), partial)
+	return formatScopedSearch(report, kind), c.total, c.ids, truncated, report.AliasExpanded, partial, nil
+}

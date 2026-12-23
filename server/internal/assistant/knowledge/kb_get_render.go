@@ -74,7 +74,7 @@ func RenderKBGet(
 	recapActions func(id string, rc *kb.DayRecap) string,
 	recordingsAt func(kind, id string) string,
 ) string {
-	return renderSection(e, kind, d, section, limit, offset, loc, lang, reviewText, minutesActions, recapActions, recordingsAt, false)
+	return renderSection(e, kind, d, section, limit, offset, loc, lang, reviewText, minutesActions, recapActions, recordingsAt, false, nil)
 }
 
 func renderSection(
@@ -90,6 +90,7 @@ func renderSection(
 	recapActions func(id string, rc *kb.DayRecap) string,
 	recordingsAt func(kind, id string) string,
 	restricted bool,
+	scopeHidden func(kind, id string) bool,
 	priority ...[]string,
 ) string {
 	prefix := ""
@@ -101,25 +102,32 @@ func renderSection(
 	}
 	switch section {
 	case "meta":
-		return FitKBGet(prefix+renderKBGetMeta(e, kind, d, reviewText, restricted, priority...), d.Path)
+		return FitKBGet(prefix+renderKBGetMeta(e, kind, d, reviewText, restricted, scopeHidden, priority...), d.Path)
 	case "summary":
 		return FitKBGet(prefix+renderKBGetSummary(e, kind, d, limit, offset, minutesActions, recapActions), d.Path)
 	case "log":
-		return FitKBGet(prefix+renderKBGetLog(e, kind, d, limit, offset), d.Path)
+		return FitKBGet(prefix+renderKBGetLog(e, kind, d, limit, offset, scopeHidden != nil), d.Path)
 	case "memory":
 		return FitKBGet(renderKBGetMemory(e, kind, d, limit, offset, loc), d.Path)
 	case "messages":
 		return FitKBGet(prefix+renderKBGetMessages(kind, d, limit, offset, loc), d.Path)
 	case "compact":
-		return FitKBGet(prefix+renderKBGetCompact(e, kind, d, limit, loc, reviewText, minutesActions, recapActions, restricted, priority...), d.Path)
+		return FitKBGet(prefix+renderKBGetCompact(e, kind, d, limit, loc, reviewText, minutesActions, recapActions, restricted, scopeHidden, priority...), d.Path)
 	default:
-		return FitKBGet(renderKBGetFullRaw(e, kind, d, limit, offset, loc, lang, reviewText, minutesActions, recapActions, recordingsAt, restricted, priority...), d.Path)
+		return FitKBGet(renderKBGetFullRaw(e, kind, d, limit, offset, loc, lang, reviewText, minutesActions, recapActions, recordingsAt, restricted, scopeHidden, priority...), d.Path)
 	}
 }
 
-func projectTreeTextFor(e *kb.Engine, kind, id string, restricted bool) string {
+func projectTreeTextFor(e *kb.Engine, kind, id string, restricted bool, scopeHidden func(kind, id string) bool) string {
 	if kind != kb.KindProject {
 		return ""
+	}
+	if scopeHidden != nil {
+		t, ok := e.ProjectTreeOfFiltered(id, scopeHidden)
+		if !ok {
+			return ""
+		}
+		return ProjectTreeText(t)
 	}
 	t, ok := e.ProjectTreeOf(id)
 	if !ok {
@@ -201,7 +209,7 @@ func RenderKBGetOutward(
 	if kind == kb.KindRecording {
 		d = restrictedRecording(d)
 	}
-	return renderKBGetBoundedWithPath(e, kind, d, section, limit, maxBytes, offset, loc, lang, reviewText, minutesActions, recapActions, recordingsAt, true)
+	return renderKBGetBoundedWithPath(e, kind, d, section, limit, maxBytes, offset, loc, lang, reviewText, minutesActions, recapActions, recordingsAt, true, nil)
 }
 
 // RenderKBGetBounded combines sectioned/compact rendering (#26414) with bounded head+tail output
@@ -223,7 +231,7 @@ func RenderKBGetBounded(
 	recapActions func(id string, rc *kb.DayRecap) string,
 	recordingsAt func(kind, id string) string,
 ) string {
-	return renderKBGetBoundedWithPath(e, kind, d, section, limit, maxBytes, offset, loc, lang, reviewText, minutesActions, recapActions, recordingsAt, false)
+	return renderKBGetBoundedWithPath(e, kind, d, section, limit, maxBytes, offset, loc, lang, reviewText, minutesActions, recapActions, recordingsAt, false, nil)
 }
 
 func renderKBGetBoundedWithPath(
@@ -239,6 +247,7 @@ func renderKBGetBoundedWithPath(
 	recapActions func(id string, rc *kb.DayRecap) string,
 	recordingsAt func(kind, id string) string,
 	hideLocalPath bool,
+	scopeHidden func(kind, id string) bool,
 	priority ...[]string,
 ) string {
 	displayPath := d.Path
@@ -246,13 +255,13 @@ func renderKBGetBoundedWithPath(
 		displayPath = ""
 	}
 	if (section == "" || section == "all") && limit == 0 {
-		raw := renderKBGetFullRaw(e, kind, d, 0, 0, loc, lang, reviewText, minutesActions, recapActions, recordingsAt, hideLocalPath, priority...)
+		raw := renderKBGetFullRaw(e, kind, d, 0, 0, loc, lang, reviewText, minutesActions, recapActions, recordingsAt, hideLocalPath, scopeHidden, priority...)
 		if hideLocalPath {
 			raw = stripKBGetPathHeader(raw, d.Path)
 		}
 		return FitKBGetBounded(raw, displayPath, maxBytes, offset)
 	}
-	out := renderSection(e, kind, d, section, limit, offset, loc, lang, reviewText, minutesActions, recapActions, recordingsAt, hideLocalPath, priority...)
+	out := renderSection(e, kind, d, section, limit, offset, loc, lang, reviewText, minutesActions, recapActions, recordingsAt, hideLocalPath, scopeHidden, priority...)
 	if hideLocalPath {
 		out = stripKBGetPathHeader(out, d.Path)
 	}
@@ -285,6 +294,7 @@ func renderKBGetFullRaw(
 	recapActions func(id string, rc *kb.DayRecap) string,
 	recordingsAt func(kind, id string) string,
 	restricted bool,
+	scopeHidden func(kind, id string) bool,
 	priority ...[]string,
 ) string {
 	meta, folded := formatMetaJSON(kind, d, restricted, true, priority...)
@@ -299,7 +309,7 @@ func renderKBGetFullRaw(
 		review = ""
 	}
 	fmt.Fprintf(&b, "Path: %s\n\nmeta.json:\n%s%s\n", d.Path, meta, folded)
-	b.WriteString(projectTreeTextFor(e, kind, d.ID, restricted))
+	b.WriteString(projectTreeTextFor(e, kind, d.ID, restricted, scopeHidden))
 	if d.Summary != "" {
 		fmt.Fprintf(&b, "\nsummary.md:\n%s\n", d.Summary)
 	}
@@ -361,11 +371,11 @@ func renderKBGetFullRaw(
 	return b.String()
 }
 
-func renderKBGetMeta(e *kb.Engine, kind string, d *kb.Detail, reviewText string, restricted bool, priority ...[]string) string {
+func renderKBGetMeta(e *kb.Engine, kind string, d *kb.Detail, reviewText string, restricted bool, scopeHidden func(kind, id string) bool, priority ...[]string) string {
 	meta, folded := formatMetaJSON(kind, d, restricted, false, priority...)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Path: %s\n\nmeta.json:\n%s%s\n", d.Path, meta, folded)
-	b.WriteString(projectTreeTextFor(e, kind, d.ID, restricted))
+	b.WriteString(projectTreeTextFor(e, kind, d.ID, restricted, scopeHidden))
 	if reviewText != "" {
 		fmt.Fprintf(&b, "\n%s\n", reviewText)
 	}
@@ -431,7 +441,7 @@ func renderKBGetSummary(
 	return b.String()
 }
 
-func renderKBGetLog(e *kb.Engine, kind string, d *kb.Detail, limit, offset int) string {
+func renderKBGetLog(e *kb.Engine, kind string, d *kb.Detail, limit, offset int, scoped bool) string {
 	if limit <= 0 {
 		limit = kbGetDefaultLogLimit
 	}
@@ -444,19 +454,32 @@ func renderKBGetLog(e *kb.Engine, kind string, d *kb.Detail, limit, offset int) 
 	var all []string
 	var more bool
 	if kind == kb.KindProject {
-		want := offset + limit + 1 // +1 probe to report whether older entries remain
-		fetched := e.Store.Log(d.ID, want)
-		more = len(fetched) > offset+limit
-		if more {
-			fetched = fetched[len(fetched)-(offset+limit):]
+		if scoped {
+			raw, err := os.ReadFile(filepath.Join(d.Path, "log.md"))
+			if err == nil {
+				all = kb.ScrubGuestLogLines(strings.Split(strings.TrimRight(string(raw), "\n"), "\n"))
+				more = len(all) > offset+limit
+			}
+		} else {
+			want := offset + limit + 1 // +1 probe to report whether older entries remain
+			fetched := e.Store.Log(d.ID, want)
+			more = len(fetched) > offset+limit
+			if more {
+				fetched = fetched[len(fetched)-(offset+limit):]
+			}
+			all = fetched
 		}
-		all = fetched
 	} else {
 		raw, err := os.ReadFile(filepath.Join(d.Path, "log.md"))
 		if err == nil {
-			for _, ln := range strings.Split(strings.TrimRight(string(raw), "\n"), "\n") {
-				if strings.TrimSpace(ln) != "" {
-					all = append(all, ln)
+			lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+			if scoped {
+				all = kb.ScrubGuestLogLines(lines)
+			} else {
+				for _, ln := range lines {
+					if strings.TrimSpace(ln) != "" {
+						all = append(all, ln)
+					}
 				}
 			}
 			more = len(all) > offset+limit
@@ -628,6 +651,7 @@ func renderKBGetCompact(
 	minutesActions func(id string, m *kb.Minutes) string,
 	recapActions func(id string, rc *kb.DayRecap) string,
 	restricted bool,
+	scopeHidden func(kind, id string) bool,
 	priority ...[]string,
 ) string {
 	meta, foldNotes := compactMetaJSON(kb.PromptMeta(kind, d.Meta), kind, restricted, d.Links, priority...)
@@ -637,7 +661,7 @@ func renderKBGetCompact(
 		b.WriteString(foldNotes)
 	}
 	b.WriteByte('\n')
-	b.WriteString(projectTreeTextFor(e, kind, d.ID, restricted))
+	b.WriteString(projectTreeTextFor(e, kind, d.ID, restricted, scopeHidden))
 	if reviewText != "" {
 		fmt.Fprintf(&b, "\n%s\n", reviewText)
 	}

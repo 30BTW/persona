@@ -64,6 +64,7 @@ func (s *Component) routes() {
 	s.kbRecordingRoutes(engine)
 	s.kbRecordingMediaRoutes(engine)
 	s.kbStatsRoutes(engine)
+	s.kbTagsRoutes(engine, kinds, extHide)
 	s.route("GET /api/v1/kb/{kind}", func(w http.ResponseWriter, r *http.Request) {
 		s.kbPressure.noteInteraction(time.Now())
 		e := engine(w, r)

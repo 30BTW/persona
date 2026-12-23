@@ -204,6 +204,7 @@ type tieredScan struct {
 	filter           *searchFilter
 	kindFilter       string
 	skipPath         func(string) bool
+	scrubText        func(rel, raw string) string
 	skips            []func(string) bool
 	folded           func(string) bool
 	recording        *recordingSearchCache
@@ -231,16 +232,16 @@ func (s *tieredScan) stopped() bool { return s.ctx != nil && s.ctx.Err() != nil 
 // Index pruning is independent of both the page size and the coverage counter.
 func (e *Engine) collectTiered(ctx context.Context, ws []string, filter *searchFilter,
 	extraDirs []string, messages bool, limit, mode int, kindFilter string,
-	skipPath func(rel string) bool, skips []func(line string) bool, coverage *searchCoverage,
+	skipPath func(rel string) bool, scrubText func(rel, raw string) string, skips []func(line string) bool, coverage *searchCoverage,
 ) []tieredHit {
-	return e.collectTieredWithAlias(ctx, ws, filter, extraDirs, messages, limit, mode, kindFilter, skipPath, skips, coverage, nil)
+	return e.collectTieredWithAlias(ctx, ws, filter, extraDirs, messages, limit, mode, kindFilter, skipPath, scrubText, skips, coverage, nil)
 }
 
 func (e *Engine) collectTieredWithAlias(ctx context.Context, ws []string, filter *searchFilter,
 	extraDirs []string, messages bool, limit, mode int, kindFilter string,
-	skipPath func(rel string) bool, skips []func(line string) bool, coverage *searchCoverage, alias *aliasQuery,
+	skipPath func(rel string) bool, scrubText func(rel, raw string) string, skips []func(line string) bool, coverage *searchCoverage, alias *aliasQuery,
 ) []tieredHit {
-	s := tieredScan{engine: e, ctx: ctx, ws: ws, filter: filter, kindFilter: kindFilter, skipPath: skipPath, skips: skips,
+	s := tieredScan{engine: e, ctx: ctx, ws: ws, filter: filter, kindFilter: kindFilter, skipPath: skipPath, scrubText: scrubText, skips: skips,
 		folded: e.foldedMeetingFiles(ctx), coverage: coverage, alias: alias, now: e.now(), zone: e.Store.Zone(), gen: e.find.begin(), limit: limit,
 		entityCap: max(3, limit/8), mode: mode, buckets: make(map[bucketKey]*searchBucket)}
 	if kindFilter == "" || kindFilter == KindRecording {
@@ -345,6 +346,12 @@ func (s *tieredScan) eligible(rel string) bool {
 }
 
 func (s *tieredScan) scanText(rel string, t *findText, ok bool) {
+	if ok && s.scrubText != nil {
+		if scrubbed := s.scrubText(rel, t.raw); scrubbed != t.raw {
+			lower := fold(scrubbed)
+			t = &findText{stat: t.stat, raw: scrubbed, lower: lower, same: lower == scrubbed}
+		}
+	}
 	if s.alias != nil && s.mode == fallbackNone {
 		s.scanTextAlias(rel, t, ok)
 		return
@@ -651,15 +658,22 @@ func (e *Engine) searchTieredScoped(query, kindFilter string, messages bool, lim
 func (e *Engine) searchTieredCovered(ctx context.Context, coverage *searchCoverage, query, kindFilter string, messages bool, limit int, skipPath func(rel string) bool,
 	skip ...func(line string) bool,
 ) searchReport {
+	return e.searchTieredCoveredWithScrub(ctx, coverage, query, kindFilter, messages, limit, skipPath, nil, false, skip...)
+}
+
+func (e *Engine) searchTieredCoveredWithScrub(ctx context.Context, coverage *searchCoverage, query, kindFilter string, messages bool, limit int, skipPath func(rel string) bool,
+	scrubText func(rel, raw string) string, skipExtraDirs bool, skip ...func(line string) bool,
+) searchReport {
 	ws := words(query)
 	report := searchReport{Query: query, Words: ws}
 	if len(ws) == 0 || limit <= 0 || ctx.Err() != nil {
 		return report
 	}
 
-	// Both match modes use the same directory probes for this search.
+	// Both match modes use the same directory probes for this search. Group scopes skip probing
+	// extraDirs entirely so neither files nor timeout notices leak; meeting rooms keep main's behavior.
 	var extraDirs []string
-	if kindFilter == "" {
+	if kindFilter == "" && !skipExtraDirs {
 		for _, dir := range e.ExtraDirs {
 			readable, unanswered := e.extraDirAnswers(dir)
 			if readable {
@@ -679,7 +693,7 @@ func (e *Engine) searchTieredCovered(ctx context.Context, coverage *searchCovera
 	if aliases != nil {
 		andFilter = e.searchFilterAnyContext(ctx, aliases.terms)
 	}
-	andHits := e.collectTieredWithAlias(ctx, ws, andFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage, aliases)
+	andHits := e.collectTieredWithAlias(ctx, ws, andFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, scrubText, skip, coverage, aliases)
 	if len(andHits) > 0 {
 		report.AliasExpanded = aliases != nil
 		report.Hits = andHits
@@ -696,7 +710,7 @@ func (e *Engine) searchTieredCovered(ctx context.Context, coverage *searchCovera
 	var sFilter *searchFilter
 	if len(sTokens) >= 2 && !slices.Equal(sTokens, ws) {
 		sFilter = e.searchFilterContext(ctx, sTokens)
-		segHits := e.collectTiered(ctx, sTokens, sFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage)
+		segHits := e.collectTiered(ctx, sTokens, sFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, scrubText, skip, coverage)
 		if len(segHits) > 0 {
 			report.Words = sTokens
 			report.Hits = segHits
@@ -724,7 +738,7 @@ func (e *Engine) searchTieredCovered(ctx context.Context, coverage *searchCovera
 		}
 		// If CJK anchors differ from ws, first try same-line AND on the anchors (e.g. "知识库的检索优化").
 		if !slices.Equal(proxTerms, sTokens) {
-			anchorHits := e.collectTiered(ctx, proxTerms, proxFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage)
+			anchorHits := e.collectTiered(ctx, proxTerms, proxFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, scrubText, skip, coverage)
 			if len(anchorHits) > 0 {
 				report.Words = proxTerms
 				report.Fallback = true
@@ -733,7 +747,7 @@ func (e *Engine) searchTieredCovered(ctx context.Context, coverage *searchCovera
 				return report
 			}
 		}
-		proxHits := e.collectTiered(ctx, proxTerms, proxFilter, extraDirs, messages, limit, fallbackProximity, kindFilter, skipPath, skip, coverage)
+		proxHits := e.collectTiered(ctx, proxTerms, proxFilter, extraDirs, messages, limit, fallbackProximity, kindFilter, skipPath, scrubText, skip, coverage)
 		if len(proxHits) > 0 {
 			report.Words = proxTerms
 			report.Fallback = true
@@ -754,7 +768,7 @@ func (e *Engine) searchTieredCovered(ctx context.Context, coverage *searchCovera
 
 	// The union filter keeps files that can match even a single term.
 	orFilter := e.searchFilterAnyContext(ctx, relaxedTerms)
-	orHits := e.collectTiered(ctx, relaxedTerms, orFilter, extraDirs, messages, limit, fallbackRelaxedOR, kindFilter, skipPath, skip, coverage)
+	orHits := e.collectTiered(ctx, relaxedTerms, orFilter, extraDirs, messages, limit, fallbackRelaxedOR, kindFilter, skipPath, scrubText, skip, coverage)
 	if len(orHits) == 0 {
 		return report
 	}

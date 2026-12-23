@@ -30,8 +30,12 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 	if err != nil {
 		return "", err
 	}
+	scope, scoped := ScopeOf(ctx)
 	switch name {
 	case "kb_graph":
+		if scoped {
+			return "", fmt.Errorf("unknown tool %s", name)
+		}
 		outward := c.host.OutwardReader(ctx)
 		allowEntity := meetingtools.KBEntityAllow(ctx, e, kb.KindProject, outward, knowledge.DocSensitive)
 		return kbgraph.Run(ctx, e, args, outward, allowEntity)
@@ -48,17 +52,58 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		}
 		messages, limit := a.Messages == nil || *a.Messages, min(a.Limit, 200)
 		var skipPath func(rel string) bool
-		if c.host.OutwardReader(ctx) || meetingtools.IsRoomScope(ctx) {
-			skipPath = kb.DocSkipPath(e, knowledge.DocSensitive)
+		var scrubText func(rel, raw string) string
+		if scoped {
+			messages = false
+			a.Kind = strings.TrimSpace(a.Kind)
+			if !scope.Active() || (a.Kind != "" && !AllowsKind(a.Kind)) {
+				l := c.host.Lang(ctx)
+				empty := i18n.T(l, "assistant-kb_tools.search_empty_no_query")
+				if strings.TrimSpace(a.Query) != "" {
+					empty = i18n.T(l, "assistant-kb_tools.search_empty", i18n.Args{"query": a.Query})
+				}
+				header, err := json.Marshal(map[string]any{
+					"total_candidates": 0, "matched_bodyless": []string{}, "truncated_by_limit": false,
+					"index_ready": kb.SearchIndexed && e.Store.SearchIndexReadyCached(), "sync_warnings": []map[string]any{},
+				})
+				if err != nil {
+					return "", fmt.Errorf("encode search coverage: %w", err)
+				}
+				return string(header) + "\n" + empty, nil
+			}
+			skipPath = scope.SkipPath(e)
+			scrubText = func(rel, raw string) string {
+				return kb.ScrubSearchText(rel, raw, func(k, id string) bool { return scope.Allows(e, k, id) })
+			}
+		} else {
+			if c.host.OutwardReader(ctx) || meetingtools.IsRoomScope(ctx) {
+				skipPath = kb.DocSkipPath(e, knowledge.DocSensitive)
+			}
+			if meetingtools.IsRoomScope(ctx) {
+				skipPath = meetingtools.SkipKBPath(e, skipPath)
+			}
+			if a.Kind != "" && !knowledge.RPCKind(a.Kind) {
+				return "", fmt.Errorf("kind %q: one of projects, chats, people, docs, meetings, events, recordings, topics", a.Kind)
+			}
 		}
-		if meetingtools.IsRoomScope(ctx) {
-			skipPath = meetingtools.SkipKBPath(e, skipPath)
-		}
-		if a.Kind != "" && !knowledge.RPCKind(a.Kind) {
-			return "", fmt.Errorf("kind %q: one of projects, chats, people, docs, meetings, events, recordings, topics", a.Kind)
+		skips := c.profileSkip(ctx)
+		if scoped && len(skips) == 0 {
+			skips = []func(string) bool{kb.PrivateProfileLine}
 		}
 		searchCtx, cancelSearch := context.WithTimeout(ctx, kb.ForegroundSearchBudget)
-		out, total, ids, truncated, aliasExpanded, partial, err := e.SearchCoverageContext(searchCtx, a.Query, a.Kind, messages, limit, skipPath, c.profileSkip(ctx)...)
+		var (
+			out           string
+			total         int
+			ids           []string
+			truncated     bool
+			aliasExpanded bool
+			partial       bool
+		)
+		if scoped {
+			out, total, ids, truncated, aliasExpanded, partial, err = e.SearchCoverageScopedContext(searchCtx, a.Query, a.Kind, messages, limit, skipPath, scrubText, skips...)
+		} else {
+			out, total, ids, truncated, aliasExpanded, partial, err = e.SearchCoverageContext(searchCtx, a.Query, a.Kind, messages, limit, skipPath, skips...)
+		}
 		parentErr := ctx.Err()
 		budgetErr := searchCtx.Err()
 		cancelSearch()
@@ -110,18 +155,37 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		if a.Limit <= 0 {
 			a.Limit = 30
 		}
+		if scoped {
+			a.Kind = strings.TrimSpace(a.Kind)
+			if !scope.Active() || !AllowsKind(a.Kind) {
+				return i18n.T(c.host.Lang(ctx), "assistant-kb_tools.list_empty"), nil
+			}
+			a.IncludeProvenance = false
+			a.IncludeUntitled = false
+			a.Group = ""
+		}
 		items := e.ListForTool(a.Kind, a.Tag, a.IncludeUntitled, a.BodyState, a.IncludeProvenance)
-		if c.host.OutwardReader(ctx) || meetingtools.IsRoomScope(ctx) {
+		if scoped {
 			filtered := items[:0]
 			for _, it := range items {
-				if !knowledge.DocSensitive(it.Sensitive, it.Category) {
+				if scope.Allows(e, a.Kind, it.ID) {
 					filtered = append(filtered, it)
 				}
 			}
 			items = filtered
-		}
-		if meetingtools.IsRoomScope(ctx) {
-			items = meetingtools.FilterRoomKBItems(e, a.Kind, items)
+		} else {
+			if c.host.OutwardReader(ctx) || meetingtools.IsRoomScope(ctx) {
+				filtered := items[:0]
+				for _, it := range items {
+					if !knowledge.DocSensitive(it.Sensitive, it.Category) {
+						filtered = append(filtered, it)
+					}
+				}
+				items = filtered
+			}
+			if meetingtools.IsRoomScope(ctx) {
+				items = meetingtools.FilterRoomKBItems(e, a.Kind, items)
+			}
 		}
 		var recordingInfo map[string]string
 		if a.Kind == kb.KindRecording {
@@ -188,6 +252,26 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		if err := knowledge.DecodeParams(name, args, &a); err != nil {
 			return "", fmt.Errorf("%w\nparams: %s", err, params)
 		}
+		if scoped {
+			if hasUnsafePathRef(a.ID) || hasUnsafePathRef(a.Path) {
+				ref := strings.TrimSpace(a.ID)
+				if ref == "" {
+					ref = strings.TrimSpace(a.Path)
+				}
+				return "", fmt.Errorf("%s/%s: %w", strings.TrimSpace(a.Kind), ref, kb.ErrNotFound)
+			}
+			if a.Kind, a.ID, a.Section, err = kbGetRef(a.Kind, a.ID, a.Path, a.Section); err != nil || a.ID == "" {
+				return "", fmt.Errorf("%s/%s: %w", strings.TrimSpace(a.Kind), strings.TrimSpace(a.ID), kb.ErrNotFound)
+			}
+			if !scope.Active() || !AllowsKind(a.Kind) {
+				return "", fmt.Errorf("%s/%s: %w", a.Kind, a.ID, kb.ErrNotFound)
+			}
+			return knowledge.RenderScopedKBGetTool(
+				e, a.Kind, a.ID, a.Section, a.Limit, a.MaxBytes, a.Offset,
+				func(k, id string) bool { return scope.Allows(e, k, id) },
+				c.host.Location(ctx), c.host.Lang(ctx),
+			)
+		}
 		if a.Kind, a.ID, a.Section, err = kbGetRef(a.Kind, a.ID, a.Path, a.Section); err != nil {
 			return "", fmt.Errorf("%w\nparams: %s", err, params)
 		}
@@ -206,8 +290,14 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 			keyPeople, selfPeople,
 		)
 	case "kb_relations":
+		if scoped {
+			return "", fmt.Errorf("unknown tool %s", name)
+		}
 		return c.relationTool(ctx, e, args)
 	case "kb_update":
+		if scoped {
+			return "", fmt.Errorf("unknown tool %s", name)
+		}
 		if e.Store.ReadOnly() {
 			return "", kb.ErrReadOnly
 		}
