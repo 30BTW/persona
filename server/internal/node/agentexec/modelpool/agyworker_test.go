@@ -46,7 +46,8 @@ func TestAgyBinaryFingerprintDetectsReplacement(t *testing.T) {
 func TestAgyRPCStopsWhenRootExitsWithInheritedPipes(t *testing.T) {
 	switch os.Getenv("PERSONA_TEST_ACP_PARENT") {
 	case "descendant":
-		time.Sleep(15 * time.Second)
+		timer := time.NewTimer(15 * time.Second)
+		<-timer.C
 		return
 	case "worker":
 		var request json.RawMessage
