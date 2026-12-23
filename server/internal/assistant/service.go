@@ -86,6 +86,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/assistant/searchindex"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
+	"github.com/nwverse/persona/server/internal/assistant/secrets"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/setuproutes"
@@ -326,7 +327,7 @@ type Service struct {
 	// originDevices tracks the hub-authenticated paired device ID of the latest user turn per conversation
 	// (connector_context.go).
 	originDevices  conversationOriginDevices
-	storeApprovals storeApprovals
+	storeApprovals secrets.Approvals
 	ownerWaits     ownerActionWaits
 	durables       approvalDurableRef // the durable prepared approvals, made on first use (approvaldurable_wire.go)
 
@@ -457,7 +458,7 @@ type Service struct {
 	quietMessages    keptwatch.RateBook                    // quiet_messages.go: external quiet note rate limiting
 	eventLaunches    sync.Map                              // event ID to systemEventLaunchWait
 	chatReplies      chatReplyBook                         // chat_reply.go: what conversations that wrote as the user were told of the chats
-	undelivered      undeliveredSide                       // undelivered_wire.go: the owner's messages that could not go in (assistant/undelivered)
+	undelivered      undeliveredSide                       // relay_later.go: the owner's messages that could not go in (assistant/undelivered)
 	quotes           quoteBook                             // relay_quote.go: the owner's messages relays carried, verified
 	handovers        relayfold.HandoverBook                // the owner's words handed to and from a direction's lead
 	avail            availBook                             // conversations.go: the rounds the manager saw, and the component
@@ -737,7 +738,6 @@ func New(o Options) *Service {
 	s.trackRoutes()
 	s.captureRoutes()      // captures/captures.go: quick capture
 	s.notifyLog().Routes() // notifylog/notifications_log.go: unified notification log
-	s.keptMessages().Routes()
 	s.standingAuthorizationRoutes()
 	s.outboundMessageRoutes()
 	outboundcomposeadapt.RegisterDocBriefRoute(s.handle, s.outboundComposers)
@@ -794,6 +794,8 @@ func New(o Options) *Service {
 		s.spaceCwd)
 	assembly.RegisterReporting(reg, s.availability(), s.northStar(), healthTell, s.skillImport())
 	assembly.RegisterConvSwitch(reg, s.convswitch(), s.beginLogicalSwitch)
+	assembly.RegisterAutoFresh(reg, s.autoFresh())
+	assembly.RegisterUndelivered(reg, s.keptMessages())
 	assembly.RegisterOwnerStyle(reg, s.ownerstyle())
 	assembly.RegisterSearchIndex(reg, s.searchIndex())
 	assembly.RegisterUrgentCall(reg, s.urgentcall())
