@@ -1465,6 +1465,7 @@
   "tl_pos_outside": "独立留在时间线",
   "tl_preview_alert_sub": "一台已连接设备停止响应，故障与告警始终直接展示在时间线上。",
   "tl_preview_alert_title": "设备同步失败",
+  "tl_preview_composer_placeholder": "给 {assistant} 发消息…",
   "tl_preview_group_summary": "后台动态 · {count} 条",
   "tl_preview_owner_sub": "帮我总结昨晚完成的事项，有需要我确认的直接标出来。",
   "tl_preview_owner_title": "你",

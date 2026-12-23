@@ -1477,6 +1477,7 @@
   "tl_pos_outside": "On timeline",
   "tl_preview_alert_sub": "A connected device stopped responding. Failures and alerts always stay visible on the timeline.",
   "tl_preview_alert_title": "Sync check failed",
+  "tl_preview_composer_placeholder": "Message {assistant}…",
   "tl_preview_group_summary": "Background updates · {count} items",
   "tl_preview_owner_sub": "Summarize what finished overnight and flag anything waiting on me.",
   "tl_preview_owner_title": "You",

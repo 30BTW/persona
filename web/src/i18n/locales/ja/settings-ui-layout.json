@@ -1465,6 +1465,7 @@
   "tl_pos_outside": "タイムラインに表示",
   "tl_preview_alert_sub": "接続中のデバイスが応答しません。障害や警告は常にタイムラインに表示されます。",
   "tl_preview_alert_title": "同期チェックに失敗しました",
+  "tl_preview_composer_placeholder": "{assistant} にメッセージを送信…",
   "tl_preview_group_summary": "バックグラウンド更新 · {count} 件",
   "tl_preview_owner_sub": "夜間に完了した作業をまとめて、確認が必要な項目があれば教えてください。",
   "tl_preview_owner_title": "あなた",
