@@ -200,7 +200,7 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		return exttools.GuestTools(s.larkModule().HandoffTools(), allowed), nil
 	}
 	if key, dm, err := larkxDMGuestOf(s, ctx, machine, session); guest && err == nil && dm {
-		return exttools.GuestTools((&s.guests.dm).WorkspaceTools(ctx, key, session), allowed), nil
+		return exttools.GuestTools(larkxComponent(s).WorkspaceTools(ctx, key, session), allowed), nil
 	}
 	// A group guest lists the reply tool, owner-listed connector tools, and (when scoped) read-only KB tools.
 	if key, group, err := s.groupGuestOf(ctx, machine, session); guest && err == nil && group {
