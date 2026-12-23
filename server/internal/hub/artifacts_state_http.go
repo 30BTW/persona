@@ -371,11 +371,3 @@ func (h *Hub) exportArtifactStateForOwner(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Disposition", `attachment; filename="page-data-`+art.ArtifactID+`.json"`)
 	writeJSON(w, out)
 }
-
-// withArtifactStateUsage fills a page's stored-data totals into its DTO (zero when they cannot be read).
-func (h *Hub) withArtifactStateUsage(ctx context.Context, s *db.DB, a db.PublishedArtifact, dto artifactDTO) artifactDTO {
-	if u, err := s.ArtifactStateUsageFor(ctx, a.Issuer, a.OwnerSubject, a.ArtifactID); err == nil {
-		dto.StateBytes, dto.StateKeyCount = u.TotalBytes(), u.TotalKeys()
-	}
-	return dto
-}

@@ -32,6 +32,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
 	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/hub/extterminal"
 	"github.com/nwverse/persona/server/internal/hub/extterminal/extsocket"
@@ -133,7 +134,8 @@ func (h *Hub) registerAPIRoutes(api *http.ServeMux) {
 	sharing := h.sharing()
 	register(h.deviceRoutesRelayed, sharing.SharingRoutes, sharing.RegisterSiteRoutes)
 	reviewshares.RegisterOwnerRoutes(api, h.reviewOwnerDeps())
-	register(h.artifactRoutes, h.fileRoutes, h.machineFileRoutes, h.gitRoutes)
+	artifactapp.RegisterRoutes(api, h.artifactRoutesDeps())
+	register(h.artifactStateRoutes, h.fileRoutes, h.machineFileRoutes, h.gitRoutes)
 	register(h.agentSettingsRoutes, h.sessionRoutes, h.paneRoutes, h.nodeDoctorRoutes)
 	register(h.machineProcRoutes, h.machineToolchainRoutes, h.machineServicesRoutes,
 		h.machineNetworkRoutes, h.machineStorageRoutes, h.nodeUpdateRelayRoutes)
