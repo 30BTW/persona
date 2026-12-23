@@ -151,7 +151,7 @@ func HubHeaders(token string) http.Header {
 	return http.Header{
 		"Authorization":              {"Bearer " + token},
 		"X-Persona-Client":           {"go-sdk/1"},
-		"X-Persona-Client-Protocol":  {"2"},
+		"X-Persona-Client-Protocol":  {"3"},
 		"X-Persona-Min-Hub-Protocol": {"1"},
 	}
 }

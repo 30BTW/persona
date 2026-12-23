@@ -296,7 +296,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("X-Persona-Client-Protocol", "2")
+	req.Header.Set("X-Persona-Client-Protocol", "3")
 	req.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
