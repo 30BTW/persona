@@ -5,11 +5,12 @@
 // - Supports all four scenarios (A: refactoring/slimming, B: P95 & noise band, C: ratio scope &
 //   definition migration + collaboration, D: independent business/freshness/collection status),
 //   three-state attribution, proactive supervisor guidance proposals, and four-way independent controls.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n";
 import { errorText } from "../../../lib/api";
 import { Button, IconButton, toast } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
+import { Tabs, TabPanel, type TabItem } from "../../../ui/Tabs";
 import {
   decideDirectionOkrProposal,
   fetchDirectionOkrBoard,
@@ -95,6 +96,7 @@ function DirectionOkrSectionInner({
   const [unavailable, setUnavailable] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null);
 
+  const krTabsId = useId();
   const [selectedMetricId, setSelectedMetricId] = useState<string>("");
   const [timeWindow, setTimeWindow] = useState<OkrTimeWindow>("30d");
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -603,6 +605,18 @@ function DirectionOkrSectionInner({
     );
   }
 
+  const metricCard = activeMetricBoard && (
+    <OkrMetricCard
+      metricBoard={activeMetricBoard}
+      controls={board.controls}
+      evidence={history?.evidence ?? []}
+      timeWindow={timeWindow}
+      onSelectWindow={setTimeWindow}
+      onRefresh={reloadAll}
+      nowMs={nowMs}
+    />
+  );
+
   return (
     <section
       className="tw-okr-section"
@@ -691,49 +705,34 @@ function DirectionOkrSectionInner({
         />
       )}
 
-      {/* Multi-KR selector strip when a cycle tracks 2–4 key results */}
-      {board.metrics.length > 1 && (
-        <div
-          className="tw-okr-kr-strip"
-          role="tablist"
-          aria-label={t("task-workspace.okr_kr_list_label")}
-          data-testid="tw-okr-kr-strip"
-        >
-          {board.metrics.map((mb) => {
-            const primary = selectPrimarySeries(mb);
-            const selected = activeMetricBoard?.metric.id === mb.metric.id;
-            return (
-              <button
-                key={mb.metric.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                className="tw-okr-kr-tab"
-                data-testid={`tw-okr-kr-tab-${mb.metric.id}`}
-                onClick={() => setSelectedMetricId(mb.metric.id)}
-              >
-                <span className="truncate">{mb.metric.title}</span>
-                <span className="shrink-0 text-submeta text-ink-3 tabular-nums">
-                  {formatOkrPercent(primary?.progress_ratio, 0)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Active Key Result detail + three-state attribution + SVG trend chart */}
-      {activeMetricBoard && (
-        <OkrMetricCard
-          metricBoard={activeMetricBoard}
-          controls={board.controls}
-          evidence={history?.evidence ?? []}
-          timeWindow={timeWindow}
-          onSelectWindow={setTimeWindow}
-          onRefresh={reloadAll}
-          nowMs={nowMs}
-        />
-      )}
+      {/* Multi-KR selector strip when a cycle tracks 2–4 key results + Active Key Result detail */}
+      {board.metrics.length > 1 && activeMetricBoard ? (
+        <>
+          <Tabs
+            idBase={krTabsId}
+            label={t("task-workspace.okr_kr_list_label")}
+            value={activeMetricBoard.metric.id}
+            onChange={setSelectedMetricId}
+            data-testid="tw-okr-kr-strip"
+            items={board.metrics.map((mb): TabItem<string> => {
+              const primary = selectPrimarySeries(mb);
+              return {
+                id: mb.metric.id,
+                label: mb.metric.title,
+                testId: `tw-okr-kr-tab-${mb.metric.id}`,
+                trailing: (
+                  <span className="shrink-0 text-submeta text-ink-3 tabular-nums">
+                    {formatOkrPercent(primary?.progress_ratio, 0)}
+                  </span>
+                ),
+              };
+            })}
+          />
+          <TabPanel idBase={krTabsId} id={activeMetricBoard.metric.id}>
+            {metricCard}
+          </TabPanel>
+        </>
+      ) : metricCard}
 
       {/* Collapsible recent changes & milestones */}
       {hasCycle && (

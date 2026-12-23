@@ -2565,45 +2565,6 @@ button.tw-metric-card:focus-visible {
   white-space: nowrap;
 }
 
-.tw-okr-kr-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.tw-okr-kr-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  min-width: 0;
-  padding: 6px 11px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--ink-2);
-  font-size: var(--text-submeta);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
-}
-
-.tw-okr-kr-tab:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-
-.tw-okr-kr-tab[aria-selected="true"] {
-  background: var(--surface);
-  border-color: var(--line-strong);
-  color: var(--ink);
-}
-
-.tw-okr-kr-tab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 .tw-okr-metric-body {
   display: flex;
   flex-direction: column;
@@ -2872,41 +2833,6 @@ button.tw-metric-card:focus-visible {
   gap: 8px;
 }
 
-.tw-okr-window-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-control);
-  background: var(--inset);
-}
-
-.tw-okr-window-btn {
-  padding: 3px 9px;
-  border-radius: calc(var(--radius-control) - 2px);
-  background: transparent;
-  color: var(--ink-3);
-  font-size: var(--text-submeta);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-
-.tw-okr-window-btn:hover {
-  color: var(--ink);
-}
-
-.tw-okr-window-btn[aria-selected="true"] {
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: var(--shadow-hairline);
-}
-
-.tw-okr-window-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 /* Pure SVG trend chart */
 .tw-okr-chart-wrap {
   display: flex;
@@ -3172,8 +3098,6 @@ button.tw-metric-card:focus-visible {
 
 @media (prefers-reduced-motion: reduce) {
   .tw-okr-progress-fill,
-  .tw-okr-kr-tab,
-  .tw-okr-window-btn,
   .tw-okr-chart-dot,
   .tw-board-pane,
   .tw-grouping-btn,

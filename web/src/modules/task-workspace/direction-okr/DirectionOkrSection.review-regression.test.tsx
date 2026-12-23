@@ -467,6 +467,77 @@ describe("DirectionOkrSection review regressions", () => {
     expect(listText).not.toContain("DIRECTION-WIDE-ENTRY");
   });
 
+  it("switches KR panels with the keyboard and skips disabled time windows in both directions", async () => {
+    const series = makeSeries("s2", "m2", {
+      windows: [
+        makeWindow("24h", -10),
+        makeWindow("7d", 0, { available: false }),
+        makeWindow("30d", -100),
+        makeWindow("all", -100),
+      ],
+    });
+    const board = makeBoard({
+      metrics: [
+        { metric: makeMetric(), series: [] },
+        makeMetricBoard(makeMetric("m2", "Render time"), series),
+      ],
+    });
+    mockFetch((url) => json(url.pathname.includes("/guidance") ? makeGuidance(board) : board));
+
+    await render();
+
+    const strip = host.querySelector('[data-testid="tw-okr-kr-strip"][data-tabs]')!;
+    const tabList = strip.querySelector('[role="tablist"]')!;
+    const [first, second] = tabList.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    const activePanel = () => host.querySelector<HTMLElement>('[role="tabpanel"]')!;
+    const pressArrow = (key: "ArrowLeft" | "ArrowRight") => act(() => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    });
+
+    expect(tabList.getAttribute("aria-label")).toBe(enTaskWorkspace.okr_kr_list_label);
+    expect(first.getAttribute("aria-selected")).toBe("true");
+    expect(first.getAttribute("aria-controls")).toBe(activePanel().id);
+    expect(activePanel().getAttribute("aria-labelledby")).toBe(first.id);
+    const all = activePanel().querySelector<HTMLButtonElement>('[role="radio"][data-testid="tw-okr-window-all"]')!;
+    expect(all.getAttribute("aria-checked")).toBe("true");
+    expect(all.tabIndex).toBe(0);
+
+    all.focus();
+    pressArrow("ArrowRight");
+    expect(all.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(all);
+
+    first.focus();
+    pressArrow("ArrowRight");
+
+    expect(document.activeElement).toBe(second);
+    expect(first.getAttribute("aria-selected")).toBe("false");
+    expect(second.getAttribute("aria-selected")).toBe("true");
+    expect(second.getAttribute("aria-controls")).toBe(activePanel().id);
+    expect(activePanel().getAttribute("aria-labelledby")).toBe(second.id);
+    expect(activePanel().querySelector('[data-testid="tw-okr-metric-m2"]')).not.toBeNull();
+
+    const group = activePanel().querySelector('[role="radiogroup"]')!;
+    expect(group.getAttribute("aria-label")).toBe(enTaskWorkspace.okr_window_label);
+    expect(group.querySelectorAll('[role="radio"]')).toHaveLength(4);
+    const radio = (win: OkrWindowName) =>
+      group.querySelector<HTMLButtonElement>(`[role="radio"][data-testid="tw-okr-window-${win}"]`)!;
+    expect(radio("7d").disabled).toBe(true);
+    expect(radio("7d").tabIndex).toBe(-1);
+    expect(radio("30d").getAttribute("aria-checked")).toBe("true");
+
+    radio("30d").focus();
+    pressArrow("ArrowLeft");
+    expect(document.activeElement).toBe(radio("24h"));
+    expect(radio("24h").getAttribute("aria-checked")).toBe("true");
+    expect(radio("30d").getAttribute("aria-checked")).toBe("false");
+
+    pressArrow("ArrowRight");
+    expect(document.activeElement).toBe(radio("30d"));
+    expect(radio("30d").getAttribute("aria-checked")).toBe("true");
+    expect(radio("24h").getAttribute("aria-checked")).toBe("false");
+  });
+
   it("3: archived cycles come from a separate request without cycle_id and are not derived from detail cycles", async () => {
     const board = makeBoard();
     const activeSnapshot = board.cycle!;
@@ -651,6 +722,8 @@ describe("DirectionOkrSection review regressions", () => {
 
     await render();
 
+    expect(host.querySelector('[role="tablist"]')).toBeNull();
+    expect(host.querySelector('[role="tabpanel"]')).toBeNull();
     expect(host.querySelector('[data-testid="tw-okr-window-delta"]')?.textContent).toContain("123");
     expect(host.querySelector('[data-testid="tw-okr-attr-self"]')?.textContent).toContain("100");
     expect(host.querySelector('[data-testid="tw-okr-attr-external"]')?.textContent).toContain("20");

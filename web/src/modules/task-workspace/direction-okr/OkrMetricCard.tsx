@@ -3,8 +3,9 @@
 // alerts) with strict separation of the four numeric dimensions and three-state attribution ledger.
 import { useEffect, useMemo } from "react";
 import { t } from "../../../i18n";
-import { Button } from "../../../ui/atoms";
+import { Button, cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
+import { onSegmentKey, SegmentedTrack } from "../../../ui/Segmented";
 import { When } from "../../../ui/When";
 import type {
   OkrControls,
@@ -62,15 +63,9 @@ export function OkrMetricCard({
     () => (seriesState ? buildTrendPoints(seriesState, evidence) : []),
     [seriesState, evidence],
   );
-  const requestedWindowValues = useMemo(
-    () => (seriesState ? resolveOkrWindowValues(seriesState, timeWindow) : null),
-    [seriesState, timeWindow],
-  );
-  const timedSelectionUnavailable = Boolean(
-    seriesState && timeWindow !== "all" && !requestedWindowValues?.available,
-  );
-  // `all` is always available. If the selected KR has no usable timestamps for the requested
-  // timed range, fall back to all rather than showing a disabled tab as selected.
+  const timedSelectionUnavailable = !isOkrTimedWindowAvailable(seriesState, timeWindow);
+  // `all` is always available. If the selected KR has no series or no usable timestamps for the
+  // requested timed range, fall back to `all` rather than leaving a disabled radio selected as the keyboard stop.
   const activeWindow: OkrTimeWindow = timedSelectionUnavailable ? "all" : timeWindow;
   const windowValues = useMemo(
     () => (seriesState ? resolveOkrWindowValues(seriesState, activeWindow) : null),
@@ -82,8 +77,8 @@ export function OkrMetricCard({
   );
 
   useEffect(() => {
-    if (timedSelectionUnavailable) onSelectWindow("all");
-  }, [timedSelectionUnavailable, onSelectWindow]);
+    if (seriesState && timedSelectionUnavailable) onSelectWindow("all");
+  }, [seriesState, timedSelectionUnavailable, onSelectWindow]);
 
   const hasUnavailableTimedWindow = Boolean(
     seriesState &&
@@ -523,20 +518,22 @@ export function OkrMetricCard({
 
       {/* Time window switcher + Dimension 2 (Selected time-window delta) + Trend chart */}
       <div className="tw-okr-window-bar">
-        <div
-          className="tw-okr-window-tabs"
-          role="tablist"
-          aria-label={t("task-workspace.okr_window_label")}
+        <SegmentedTrack
+          role="radiogroup"
+          label={t("task-workspace.okr_window_label")}
+          className="inline-flex shrink-0 items-center gap-0.5 rounded-control p-0.5"
+          thumbClassName="rounded-chip"
         >
-          {OKR_TIME_WINDOWS.map((win) => {
+          {OKR_TIME_WINDOWS.map((win, i) => {
             const available = isOkrTimedWindowAvailable(seriesState, win);
             const unavailable = win !== "all" && !available;
+            const selected = win === activeWindow;
             return (
               <button
                 key={win}
                 type="button"
-                role="tab"
-                aria-selected={activeWindow === win}
+                role="radio"
+                aria-checked={selected}
                 aria-label={
                   unavailable
                     ? `${win}: ${t("task-workspace.okr_window_unavailable")}`
@@ -544,16 +541,25 @@ export function OkrMetricCard({
                 }
                 data-testid={`tw-okr-window-${win}`}
                 data-available={available ? "true" : "false"}
-                className="tw-okr-window-btn disabled:cursor-not-allowed disabled:opacity-50"
+                data-selected={selected}
+                tabIndex={selected ? 0 : -1}
                 disabled={unavailable}
                 title={unavailable ? t("task-workspace.okr_window_unavailable") : undefined}
-                onClick={() => onSelectWindow(win)}
+                onClick={() => { if (!unavailable && !selected) onSelectWindow(win); }}
+                onKeyDown={(e) => onSegmentKey(e, i, OKR_TIME_WINDOWS.length, (j) => {
+                  const next = OKR_TIME_WINDOWS[j]!;
+                  if (next !== activeWindow) onSelectWindow(next);
+                })}
+                className={cx(
+                  "relative z-[1] whitespace-nowrap rounded-chip px-2 py-0.5 text-submeta font-medium transition-colors motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
+                  selected ? "text-ink" : "text-ink-3 enabled:hover:text-ink",
+                )}
               >
                 {win === "all" ? t("task-workspace.okr_window_all") : win}
               </button>
             );
           })}
-        </div>
+        </SegmentedTrack>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-submeta tabular-nums">
           <span data-testid="tw-okr-window-delta">
