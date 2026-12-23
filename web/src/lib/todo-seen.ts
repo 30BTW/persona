@@ -4,7 +4,7 @@ import { sameManager } from "./manager-choice";
 import { getState, hubHas, previewTodoSeen, refreshTodos } from "./store";
 import { normalizeTaskWriteReply } from "./task-write-ack";
 import { apiTaskTwin, taskOwnerHeaders } from "./task-twin";
-import { confirmedTodoWrite } from "./todos";
+import { confirmedTodoWrite } from "./todo-writes";
 
 export const TODO_SEEN_FEATURE = "todo_seen";
 

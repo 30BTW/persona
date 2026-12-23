@@ -13,7 +13,7 @@ vi.mock("./api", async (original) => {
 import { api, ApiError } from "./api";
 import { MANAGER_HEADER, noteItemManager } from "./manager-choice";
 import { getState, reset } from "./store";
-import { deleteTodo, unseeTodo, updateTodoReply } from "./todos";
+import { deleteTodo, unseeTodo, updateTodoReply } from "./todo-writes";
 import { setTodoSeen } from "./todo-seen";
 import { checkTaskCompletion } from "./task-completion-check";
 import type { Todo } from "./todos";

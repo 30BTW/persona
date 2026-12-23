@@ -1,5 +1,5 @@
 import type { Todo, TodoCreateOptions } from "./todos";
-import { confirmCoreTaskCreate } from "./todos";
+import { confirmCoreTaskCreate } from "./todo-writes";
 import { api, ApiError, credentialOwner, getToken, pastHub } from "./api";
 import { safeWebURL } from "./format";
 import { MANAGER_HEADER } from "./manager-choice";

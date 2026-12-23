@@ -5,7 +5,8 @@ import { apiTaskTwin, taskOwnerHeaders } from "./task-twin";
 import { getState, putTodo, refreshTodos } from "./store";
 import { sayStillRunning } from "./still-running";
 import type { TodoStillRunning } from "./todo-view-wire";
-import { updateTodo, type Todo } from "./todos";
+import type { Todo } from "./todos";
+import { updateTodo } from "./todo-writes";
 
 /** How a decision is answered other than by taking its recommendation (#3804): one of its options by its label, or one
  *  of the fixed responses that say the owner cannot answer it as asked. */

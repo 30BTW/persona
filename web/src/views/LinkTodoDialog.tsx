@@ -6,8 +6,8 @@ import { composing } from "../lib/send-history";
 import { useAgentSessions } from "../lib/sessions";
 import { refresh, refreshTodos, setSpacesSupported, useStore } from "../lib/store";
 import { projectNames, useTodoProjects, type TodoProject } from "../lib/todo-projects";
+import { createTodo } from "../lib/todo-writes";
 import {
-  createTodo,
   isLegacySpacesRouteError,
   linkAgentToTodo,
   linkSpaceToTodo,

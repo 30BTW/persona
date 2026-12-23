@@ -2,7 +2,8 @@ import { useState } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { putTodo, refreshTodos } from "../../lib/store";
-import { updateTodo, type Todo } from "../../lib/todos";
+import type { Todo } from "../../lib/todos";
+import { updateTodo } from "../../lib/todo-writes";
 import { Button, toast } from "../../ui/atoms";
 import { retryTaskNow, ROW_ACTIONS, useRetrying } from "./TaskRows";
 

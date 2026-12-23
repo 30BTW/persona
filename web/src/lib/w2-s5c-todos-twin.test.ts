@@ -3,7 +3,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setToken } from "./api";
-import { confirmTodoCreate, fetchTodoMergeTrain, type Todo } from "./todos";
+import type { Todo } from "./todos";
+import { confirmTodoCreate, fetchTodoMergeTrain } from "./todo-writes";
 
 function json(body: unknown, status = 200, contentType = "application/json") {
   return new Response(typeof body === "string" ? body : JSON.stringify(body), {

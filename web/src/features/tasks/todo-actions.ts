@@ -5,7 +5,8 @@ import { currentHeaders, noteItemManager, sameManager } from "../../lib/manager-
 import { getState, putTodo, refreshTodos, updateTodoCache } from "../../lib/store";
 import { apiTaskTwin, isPreHandlerRouteAbsent, taskOwnerHeaders } from "../../lib/task-twin";
 import type { TodoActiveBlocker, TodoBlockerState } from "../../lib/todo-board-wire";
-import { updateTodo, updateTodoReply, type Todo, type TodoPatch } from "../../lib/todos";
+import type { Todo, TodoPatch } from "../../lib/todos";
+import { updateTodo, updateTodoReply } from "../../lib/todo-writes";
 import { sayStillRunning } from "../../lib/still-running";
 import type { TodoStillRunning } from "../../lib/todo-view-wire";
 import { toast } from "../../ui/atoms";

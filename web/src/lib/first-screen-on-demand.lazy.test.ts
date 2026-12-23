@@ -55,4 +55,19 @@ describe("first-screen code loaded on demand", () => {
       expect(marks.filter((m) => m[1] !== "?no-inline").map((m) => m[0]), file).toEqual([]);
     }
   });
+
+  it("keeps external-review unread polling off the first screen", () => {
+    for (const file of ["../views/SidebarParts.tsx", "../views/assistant/Profile.tsx", "../sharing/review-unread-lazy.ts"]) {
+      expect(read(file), file).not.toMatch(valueImport("(?:sharing/)?review-unread"));
+      expect(read(file), file).not.toMatch(valueImport("(?:sharing/)?review-list"));
+    }
+    expect(read("../sharing/review-unread-lazy.ts")).toContain('import("./review-unread")');
+  });
+
+  it("keeps to-do write helpers and task-write-ack out of lib/todos.ts", () => {
+    const todos = read("./todos.ts");
+    for (const mod of ["task-write-ack", "task-twin", "todo-domain-wire", "domain-detail-cache", "task-conversation-memberships"]) {
+      expect(todos, mod).not.toMatch(valueImport(mod));
+    }
+  });
 });

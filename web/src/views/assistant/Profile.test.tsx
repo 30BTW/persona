@@ -31,7 +31,7 @@ vi.mock("../../lib/sessions", async (load) => ({
   useFullAgentSessions: () => ({ ...mocks.complete, sessions: mocks.agents }),
 }));
 vi.mock("../../lib/mail", () => ({ useMailboxEnabled: () => true, loadMailAccounts: mocks.mail }));
-vi.mock("../../sharing/review-unread", () => ({ useReviewsUnread: () => 0 }));
+vi.mock("../../sharing/review-unread-lazy", () => ({ useLazyReviewsUnread: () => 0 }));
 vi.mock("./Persona", () => ({ PersonaAvatar: () => null, usePersona: () => ({ name: "Persona" }) }));
 vi.mock("./PersonaPicker", () => ({ PersonaPicker: () => <button type="button">Choose an appearance</button> }));
 vi.mock("../settings/AssistantSettings", () => ({

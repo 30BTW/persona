@@ -33,7 +33,7 @@ import { mountAgentRowSource, useStore, type State } from "../lib/store";
 import { connPhase } from "../lib/connection";
 import { useStarredCount } from "../lib/starred-summary";
 import { useArtifactsEnabled } from "../lib/artifacts-availability";
-import { useReviewsUnread } from "../sharing/review-unread";
+import { useLazyReviewsUnread } from "../sharing/review-unread-lazy";
 import { useWorkspaceBoardSetting } from "../lib/workspace-board-read";
 import type { Session } from "../lib/types";
 import { EASE, type MenuItem } from "../ui/atoms";
@@ -239,7 +239,7 @@ export function useNavPages(readInboxBadge = true) {
   const externalReviewEnabled = moduleOn("external-review");
   const artifactsEnabled = useArtifactsEnabled();
   const messagesHome = useMessagesHome();
-  const reviewsUnread = useReviewsUnread(externalReviewEnabled);
+  const reviewsUnread = useLazyReviewsUnread(externalReviewEnabled);
   const split = useTodosSplit();
 
   const main = assistant?.main ? assistant.conversations.find((c) => c.session_id === assistant.main) : undefined;

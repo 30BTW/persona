@@ -18,7 +18,7 @@ import { t } from "../../i18n";
 import { stateName } from "../../lib/state-labels";
 import { useScopedMachines } from "../../lib/current-assistant";
 import { moduleOn, useModuleStates } from "../../core/module-host";
-import { useReviewsUnread } from "../../sharing/review-unread";
+import { useLazyReviewsUnread } from "../../sharing/review-unread-lazy";
 import { BASE } from "../../lib/base";
 import type { ProfileLinkProps } from "./ProfileAccess";
 
@@ -78,7 +78,7 @@ function ProfilePage({ managerId, onToggleSidebar }: { managerId: string; onTogg
   }), 3), [tasks, nowMs]);
   useModuleStates();
   const externalReviewOn = moduleOn("external-review");
-  const reviewsUnread = useReviewsUnread(externalReviewOn);
+  const reviewsUnread = useLazyReviewsUnread(externalReviewOn);
   const machineLabel = machine?.name
     ? t("assistant-profile.subtitle", { machine: machine.name })
     : assistant && !assistant.machine_id ? t("assistant-profile.subtitle_no_machine") : t("assistant-profile.reach_machines");

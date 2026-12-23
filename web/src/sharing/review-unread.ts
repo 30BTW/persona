@@ -111,48 +111,68 @@ function handleVisibilityOrFocus() {
   }
 }
 
+function retainReviewLifecycle(): () => void {
+  mountCount++;
+  if (mountCount === 1) {
+    void refreshReviewsUnread();
+    if (typeof window !== "undefined") {
+      window.addEventListener("focus", handleVisibilityOrFocus);
+    }
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    }
+    if (!isAppTooOld()) {
+      pollTimer = setInterval(() => {
+        if (isAppTooOld()) {
+          stopPollTimer();
+          return;
+        }
+        if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+          void refreshReviewsUnread();
+        }
+      }, POLL_MS);
+    }
+    offCompat = onClientCompatRefusal((refusal) => {
+      if (refusal.code === "app_too_old") stopPollTimer();
+    });
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    mountCount--;
+    if (mountCount === 0) {
+      stopPollTimer();
+      offCompat?.();
+      offCompat = null;
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", handleVisibilityOrFocus);
+      }
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      }
+    }
+  };
+}
+
 function useReviewLifecycle(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
-    mountCount++;
-    if (mountCount === 1) {
-      void refreshReviewsUnread();
-      if (typeof window !== "undefined") {
-        window.addEventListener("focus", handleVisibilityOrFocus);
-      }
-      if (typeof document !== "undefined") {
-        document.addEventListener("visibilitychange", handleVisibilityOrFocus);
-      }
-      if (!isAppTooOld()) {
-        pollTimer = setInterval(() => {
-          if (isAppTooOld()) {
-            stopPollTimer();
-            return;
-          }
-          if (typeof document === "undefined" || document.visibilityState !== "hidden") {
-            void refreshReviewsUnread();
-          }
-        }, POLL_MS);
-      }
-      offCompat = onClientCompatRefusal((refusal) => {
-        if (refusal.code === "app_too_old") stopPollTimer();
-      });
-    }
-    return () => {
-      mountCount--;
-      if (mountCount === 0) {
-        stopPollTimer();
-        offCompat?.();
-        offCompat = null;
-        if (typeof window !== "undefined") {
-          window.removeEventListener("focus", handleVisibilityOrFocus);
-        }
-        if (typeof document !== "undefined") {
-          document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
-        }
-      }
-    };
+    return retainReviewLifecycle();
   }, [enabled]);
+}
+
+export function getReviewsUnread(): number {
+  return unreadTotal;
+}
+
+export function subscribeReviewsUnread(onChange: () => void): () => void {
+  listeners.add(onChange);
+  const release = retainReviewLifecycle();
+  return () => {
+    listeners.delete(onChange);
+    release();
+  };
 }
 
 export function useReviewsUnread(enabled = true): number {

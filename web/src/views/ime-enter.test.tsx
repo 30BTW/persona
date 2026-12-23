@@ -26,9 +26,12 @@ import { INERT, ViewSections } from "./extensions/ViewBody";
 import { SHOWCASE } from "../showcase/snapshots";
 
 const createTodo = vi.fn(async (title: string) => ({ id: "t1", title }));
+vi.mock("../lib/todo-writes", async (orig) => ({
+  ...(await orig<typeof import("../lib/todo-writes")>()),
+  createTodo: (title: string) => createTodo(title),
+}));
 vi.mock("../lib/todos", async (orig) => ({
   ...(await orig<typeof import("../lib/todos")>()),
-  createTodo: (title: string) => createTodo(title),
   linkAgentToTodo: vi.fn(async () => {}),
 }));
 

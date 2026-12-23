@@ -8,7 +8,8 @@ import { setTodoSeen } from "./todo-seen";
 import { useTodoRead } from "./todo-owner-needs";
 import { dropTodo } from "../features/tasks/todo-actions";
 import { connect, getState, onHubEvent, patchAssistant, putTodo, refreshAssistant, refreshTodos, reset } from "./store";
-import { deleteTodo, updateTodo, type Todo } from "./todos";
+import type { Todo } from "./todos";
+import { deleteTodo, updateTodo } from "./todo-writes";
 import type { TodoBoardProjection, TodoBoardRead, TodoBoardSectionKey, TodoReadCapabilities, TodoReadMetadata } from "./todo-board-wire";
 
 const row = (id: string, manager = "assistant", fields: Partial<Todo> = {}): Todo =>

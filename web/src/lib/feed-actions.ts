@@ -12,7 +12,8 @@ import { MANAGER_HEADER, managerHeaderFor, sameManager, stampedHeaders } from ".
 import { closePanel, getPanel } from "./panel";
 import { apiTaskTwin } from "./task-twin";
 import { getState, putTodo, refreshTodos } from "./store";
-import { deleteTodo, type TaskResultReport, type Todo } from "./todos";
+import type { TaskResultReport, Todo } from "./todos";
+import { deleteTodo } from "./todo-writes";
 
 function planTaskSelection(edits?: Partial<PlanTask>[], options?: PlanStartOptions) {
   return {

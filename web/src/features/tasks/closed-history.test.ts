@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, setToken } from "../../lib/api";
 import { resetRoster, setRoster } from "../../lib/managers";
 import { getState, putTodo, refreshTodos, reset, updateTodoCache } from "../../lib/store";
-import { deleteTodo, type Todo } from "../../lib/todos";
+import type { Todo } from "../../lib/todos";
+import { deleteTodo } from "../../lib/todo-writes";
 import type { Session } from "../../lib/types";
 import { resolveConversationDerived } from "../../lib/session-relations";
 import {
