@@ -88,6 +88,15 @@ func TestDevicesVisitorIsolationCapabilityGate(t *testing.T) {
 	m.mu.Lock()
 	m.info = with
 	m.mu.Unlock()
+	// An isolation-only peer cannot confirm a new runtime ID. Check the
+	// actual connection again, including a request replayed after reconnect.
+	for _, params := range []any{map[string]any{"visitor": true, "visitor_bind": "pending"}, json.RawMessage(`{"visitor":true,"visitor_bind":"pending"}`)} {
+		err := m.callOnce(t.Context(), "session.start", params, nil, nil)
+		var re *rpc.Error
+		if !errors.As(err, &re) || re.Code != proto.CodeNodeOutdated {
+			t.Fatalf("isolation-only peer received a binding request: %v", err)
+		}
+	}
 	codex := json.RawMessage(`{"launcher":"codex","visitor":true}`)
 	var outdated *rpc.Error
 	if err := m.callOnce(t.Context(), "assistant.send", codex, nil, nil); !errors.As(err, &outdated) || outdated.Code != proto.CodeNodeOutdated {

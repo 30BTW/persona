@@ -1536,8 +1536,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		Configured       bool                          `json:"configured"`     // launchers.models, .probe, .http, .model.check: hub.json names this launcher
 		Guest            *guestParams                  `json:"guest"`          // assistant.send: a new guest conversation (assistant_guest.go)
 		ModelSource      modelhttp.Source              `json:"model_source"`
-		Origin           string                        `json:"origin"`         // assistant.send: the manager-recorded source of this conversation
-		OriginKnown      bool                          `json:"origin_known"`   // explicit manager decision; false from an older manager
+		Origin           string                        `json:"origin"`       // assistant.send: the manager-recorded source of this conversation
+		OriginKnown      bool                          `json:"origin_known"` // explicit manager decision; false from an older manager
+		VisitorBind      string                        `json:"visitor_bind"`
 		Visitor          bool                          `json:"visitor"`        // manager-vouched visitor-tree session
 		NewSessionID     string                        `json:"new_session_id"` // assistant.send: start the new conversation under this id
 		Raw              json.RawMessage               `json:"-"`
@@ -1577,6 +1578,13 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, fmt.Errorf("bad params: %w", err)
 		}
+	}
+	if p.VisitorBind != "" {
+		if !p.Visitor || p.Guest != nil || p.ResumeSessionID != "" || !(method == "assistant.send" && p.NewSessionID != "" && p.SessionID == "" ||
+			method == "session.start" && p.Host == proto.HostAgy && p.SessionID != "" && p.InPane == "") {
+			return nil, nodekit.ErrVisitorMismatch
+		}
+		ctx = nodekit.WithVisitorBinding(ctx, p.VisitorBind)
 	}
 	if webBundleSessionReserved(p.SessionID, p.ResumeSessionID, p.NewSessionID) {
 		return nil, errWebBundleReviewSession
@@ -2966,24 +2974,10 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if !p.Orchestrator.Empty() && (isDesktopLauncher(p.Launcher) || isCodexAppLauncher(p.Launcher)) {
 			return nil, refusal("orchestrator_unsupported", "Orchestrator settings require an Antigravity launcher", nil)
 		}
-		// Never allow session.start to resume a guest/meeting-room conversation or start an unisolated Agent inside a
-		// guest/room directory (or colliding with an existing guest session ID).
-		if p.ResumeSessionID != "" || p.SessionID != "" || p.Visitor {
-			if err := n.awaitStateLoaded(ctx); err != nil {
-				return nil, err
-			}
+		visitor, err := n.checkAgentVisitor(ctx, p.ResumeSessionID, p.SessionID, p.Cwd, p.Visitor)
+		if err != nil {
+			return nil, err
 		}
-		if p.Visitor {
-			if p.ResumeSessionID != "" && !n.isVisitorSession(p.ResumeSessionID) {
-				return nil, nodekit.ErrVisitorMismatch
-			}
-			if p.ResumeSessionID == "" && p.SessionID != "" {
-				if existing, ok := n.state.get(p.SessionID); ok && !existing.Visitor {
-					return nil, nodekit.ErrVisitorMismatch
-				}
-			}
-		}
-		visitor := (p.ResumeSessionID == "" && p.Visitor) || n.isVisitorSession(p.ResumeSessionID) || n.isVisitorSession(p.SessionID)
 		before := n.sessionsBefore(visitor)
 		if visitor {
 			if p.SecretTicket != "" {
@@ -2994,22 +2988,16 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				p.PermissionMode, rp.PermissionMode = proto.ModeDefault, proto.ModeDefault
 			}
 		}
-		if isGuest, isRoom, _, _, _ := n.guestSessionInfo(p.ResumeSessionID, p.Cwd); isGuest {
-			if isRoom {
-				return nil, errRoomRecord
+		if p.VisitorBind != "" {
+			// An attested start must not fall through to a desktop or shell launcher.
+			h, model := n.startRuntimeIn(withStartHost(ctx, p.Host), p.Launcher)
+			if !n.runtimeSupportsGuest(h) {
+				return nil, nodekit.ErrVisitorMismatch
 			}
-			return nil, errGuestAgent
-		}
-		if p.SessionID != "" {
-			if isGuest, isRoom, _, _, _ := n.guestSessionInfo(p.SessionID, p.Cwd); isGuest {
-				if isRoom {
-					return nil, errRoomRecord
-				}
-				return nil, errGuestAgent
-			}
+			work.runtime, work.runtimeModel = h, cmp.Or(rp.Model, model)
 		}
 		if work.runtime != nil {
-			rp.Model = work.runtimeModel // the runtime's configured default, never a caller override
+			rp.Model = work.runtimeModel
 			if !p.Orchestrator.Empty() && work.runtime.agent() != agyAgent {
 				return nil, refusal("orchestrator_unsupported", "Orchestrator settings require an Antigravity launcher", nil)
 			}
@@ -3158,10 +3146,15 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			if err := n.awaitStateLoaded(ctx); err != nil {
 				return nil, err
 			}
-			if existing := n.findGuestRoomSession(p.NewSessionID); existing != "" {
+			existing := n.findGuestRoomSession(p.NewSessionID)
+			known := n.knowsConversation(p.NewSessionID)
+			if p.VisitorBind != "" && (known || existing != "") {
+				return nil, nodekit.ErrVisitorMismatch
+			}
+			if existing != "" {
 				return map[string]any{"session_id": existing, "existed": true, "guest_runtime": true}, nil
 			}
-			if n.knowsConversation(p.NewSessionID) {
+			if known {
 				return map[string]any{"session_id": p.NewSessionID, "existed": true}, nil
 			}
 			sctx = withNewID(sctx, p.NewSessionID)

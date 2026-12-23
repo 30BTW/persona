@@ -48,6 +48,7 @@ type Token[H comparable] struct {
 	aborted           bool
 	attestedSessionID string
 	knownBefore       map[string]bool
+	confirmVisitor    func(string) error
 }
 
 // NewToken builds a pending token record.
@@ -118,6 +119,16 @@ func (t *Token[H]) AllowTransition() bool { return t.allowTransition }
 
 // AbortFlag returns a pointer to the abort flag for the bind fence.
 func (t *Token[H]) AbortFlag() *bool { return &t.aborted }
+
+// SetVisitorBinding installs the confirmation required before the new worker may run.
+func (t *Token[H]) SetVisitorBinding(confirm func(string) error) { t.confirmVisitor = confirm }
+
+func (t *Token[H]) ConfirmVisitor(id string) error {
+	if t.confirmVisitor != nil {
+		return t.confirmVisitor(id)
+	}
+	return nil
+}
 
 // SetKnownBefore records the session ids already known on the node before a fresh start.
 func (t *Token[H]) SetKnownBefore(before map[string]bool) { t.knownBefore = before }

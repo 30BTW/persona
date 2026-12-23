@@ -860,6 +860,9 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				}
 				visitorSession := n.isVisitorSession(p.SessionID)
 				visitorIsolated := visitorSession && n.runtimeSupportsGuest(h)
+				if visitorSession && h.agent() == agyAgent && !visitorIsolated {
+					return nodekit.ErrVisitorMismatch
+				}
 				if visitorIsolated {
 					delete(input, "orchestrator")
 					input["assistant"] = true
@@ -1184,7 +1187,10 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		if orch := p.Orchestrator.Normalized(); orch != nil {
 			modeParams["orchestrator"] = orch
 		}
-		visitorIsolated := !isGuest && n.isVisitorSession(p.SessionID) && n.runtimeSupportsGuest(h)
+		visitorIsolated := isVisitor && n.runtimeSupportsGuest(h)
+		if isVisitor && h.agent() == agyAgent && !visitorIsolated {
+			return nil, nodekit.ErrVisitorMismatch, true
+		}
 		useGuestPolicy := isGuest || visitorIsolated
 		if isGuest {
 			if !n.runtimeSupportsGuest(h) {

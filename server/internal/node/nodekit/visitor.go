@@ -265,6 +265,30 @@ func RemoveClaudeTranscriptFiles(transcript, sessionID string) error {
 	return nil
 }
 
+// RuntimeEnv converts a process environment to the runtime wire format.
+func RuntimeEnv(entries []string) map[string]string {
+	env := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if name, value, ok := strings.Cut(entry, "="); ok {
+			env[name] = value
+		}
+	}
+	return env
+}
+
+// GuestRuntimeEnv starts with only the operation guard and a clean PATH.
+// No owner skills, profiles, gate wrappers or proxy leases enter the worker.
+func GuestRuntimeEnv(dir, home string, guard func([]string, string) []string) map[string]string {
+	if dir == "" && home != "" {
+		dir = filepath.Join(home, ".persona")
+	}
+	env := RuntimeEnv(guard(nil, dir))
+	if _, ok := env["PATH"]; !ok {
+		env["PATH"] = cmp.Or(os.Getenv("PATH"), "/usr/bin:/bin")
+	}
+	return env
+}
+
 // ApplyGuestPolicyParams attaches guest_policy and guest_token (and optional assistant/mode/env) onto a runtime RPC map.
 func ApplyGuestPolicyParams(params map[string]any, token string, policy any, env map[string]string, forceDefaultMode bool) {
 	params["guest_token"] = token

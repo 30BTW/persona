@@ -299,6 +299,9 @@ func (s *Service) endNodeInteraction(p nodeInteractionEnd, status, preparedText 
 // NodeRequest answers a node's requests that are the manager's (devices.Options.Answer); no tombstone check of their ids.
 func (s *Service) nodeRequest(ctx context.Context, machine, method string, params json.RawMessage) (any, bool, error) {
 	switch method {
+	case assistantwire.NodeVisitorBind:
+		out, err := larkxComponent(s).BindVisitor(ctx, machine, params)
+		return out, true, err
 	case assistantwire.NodeReadonlyStop:
 		p, err := mcpdedup.DecodeRequest(params)
 		if err != nil {

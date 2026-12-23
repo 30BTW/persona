@@ -560,6 +560,12 @@ func (n *Node) attestSessionGuest(reg *runtimeRegistry, h *runtimeConn, params j
 		}
 		return nil, &rpc.Error{Code: "invalid_worker_pid", Message: err.Error()}
 	}
+	// The companion waits for this answer before loading MCP. No registry
+	// lock is held while the manager checks and records the new session.
+	if err := rec.ConfirmVisitor(sid); err != nil {
+		reg.clearAttestedWorkerPID(h, sid, workerPID)
+		return nil, err
+	}
 	if n.state != nil {
 		if !requireFresh {
 			stateValid := false

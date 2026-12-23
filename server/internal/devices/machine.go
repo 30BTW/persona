@@ -713,9 +713,9 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 	if !nodeHas(info, nodeproto.VisitorCodex) && proto.VisitorCodexRequest(params) {
 		return &rpc.Error{Code: proto.CodeNodeOutdated, Message: "This computer's Persona needs an update to run visitor sessions.", Data: json.RawMessage(`{"capability":"visitor_codex_v1"}`)}
 	}
-	if !nodeHas(info, nodeproto.VisitorIsolation) && proto.ParamsHasVisitor(params) {
+	if missing := proto.MissingVisitorCapability(info, params); missing != "" {
 		// An older node does not recognize the visitor mark and would run the session with the owner's local tools and memory.
-		return &rpc.Error{Code: proto.CodeNodeOutdated, Message: "This computer's Persona needs an update to run visitor sessions.", Data: json.RawMessage(`{"capability":"visitor_isolation_v1"}`)}
+		return &rpc.Error{Code: proto.CodeNodeOutdated, Message: "This computer's Persona needs an update to run visitor sessions.", Data: json.RawMessage(`{"capability":"` + missing + `"}`)}
 	}
 	if info.Version != "" && info.EngineHosts == nil && devicewire.IsSessionStart(method) && proto.StartHost(params) != "" {
 		// An older node ignores host and would start in its engine instead (#2576): refused, nothing started.
@@ -1666,7 +1666,7 @@ func (m *Machine) passOn(ctx context.Context, method string, params json.RawMess
 // others wrote into the computer's Agent sessions (assistantwire.MethodOwnerLines, #22405). A node sends it only to a
 // manager that asked for it; should one come all the same, it stops here.
 func managerOnly(method string) bool {
-	return method == assistantwire.MethodOwnerLines || method == assistantwire.NodeGoalWait || method == assistantwire.NodeTerminalReclaim
+	return method == assistantwire.NodeVisitorBind || method == assistantwire.MethodOwnerLines || method == assistantwire.NodeGoalWait || method == assistantwire.NodeTerminalReclaim
 }
 
 // machinePending: a question, plan or permission from this machine is waiting on the phone.

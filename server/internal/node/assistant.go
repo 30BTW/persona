@@ -1085,7 +1085,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		if id != "" {
 			infoGuest, _, _, _, _ = n.guestSessionInfo(id, cwd)
 		}
-		if guest != nil || infoGuest {
+		if guest != nil || infoGuest || nodekit.VisitorBinding(ctx) != "" {
 			return "", errGuestAgent
 		}
 		if router {
@@ -1109,6 +1109,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		return n.assistantSendCursorACP(ctx, cursorH, id, cwd, rl, text, images, mode, effort, execution, isMain, callerModeExplicit, origin, originKnown, selected)
 	}
 	onRuntime, runs := n.assistantRuntimeRoute(id, rl, strictRuntime)
+	if nodekit.VisitorBinding(ctx) != "" && !n.runtimeSupportsGuest(onRuntime) {
+		return "", nodekit.ErrVisitorMismatch
+	}
 	if strings.HasPrefix(rl, agyProfilePrefix) && onRuntime == nil && !runs {
 		return "", errors.New("agy-profile: a local Antigravity companion is required")
 	}

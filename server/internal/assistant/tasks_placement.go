@@ -1174,6 +1174,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		if err == errGatewayTaskHandled || errors.As(err, &stateErr) || errors.As(err, &blocked) || errors.As(err, &holdErr) || errors.Is(err, errLaunchClaimMismatch) {
 			return "", "", err
 		}
+		if params["visitor_bind"] != nil {
+			knownIDs = nil
+		}
 		attrLauncher := startLauncher
 		if t.startAttempt != nil && t.startAttempt.Launcher != "" {
 			attrLauncher = t.startAttempt.Launcher

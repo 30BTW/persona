@@ -65,6 +65,16 @@ type visitorNodeHarness struct {
 	mu          sync.Mutex
 	savedStates map[string]json.RawMessage
 	statePuts   []string
+	bindings    map[string]string
+}
+
+func (h *visitorNodeHarness) checkBinding(key, id string) {
+	h.t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.bindings[key] != id {
+		h.t.Fatalf("manager did not bind %s before start returned: %v", id, h.bindings)
+	}
 }
 
 func (h *visitorNodeHarness) logs() string {
@@ -229,8 +239,26 @@ func newVisitorNodeHarness(t *testing.T, existingHome string, initialStates map[
 	}()
 
 	peer := rpc.New("hub", cHub)
-	peer.OnRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+	peer.OnRequest = func(_ context.Context, method string, data json.RawMessage) (any, error) {
 		switch method {
+		case "visitor.bind":
+			var q struct {
+				Start   string `json:"start"`
+				Runtime string `json:"runtime_id"`
+			}
+			if err := json.Unmarshal(data, &q); err != nil {
+				return nil, err
+			}
+			if q.Start == "refused" {
+				return nil, errors.New("ownership unavailable")
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.bindings == nil {
+				h.bindings = map[string]string{}
+			}
+			h.bindings[q.Start] = q.Runtime
+			return true, nil
 		case "state.load":
 			h.mu.Lock()
 			out := map[string]json.RawMessage{}
@@ -1146,6 +1174,7 @@ func TestVisitorAgyFullSessionGuestIsolation(t *testing.T) {
 		"cwd":            assistantCwd,
 		"launcher":       "agy",
 		"text":           "hello from feishu visitor",
+		"visitor_bind":   "conversation",
 		"new_session_id": "77777777-7777-4777-8777-777777777777",
 		"visitor":        true,
 		"origin_known":   true,
@@ -1161,6 +1190,7 @@ func TestVisitorAgyFullSessionGuestIsolation(t *testing.T) {
 		t.Fatalf("empty session_id from agy visitor start: %s", string(resRaw))
 	}
 
+	h.checkBinding("conversation", startRes.SessionID)
 	recs := readRecords()
 	var startRec, sendRec *fakeAgyRecord
 	for i := range recs {
@@ -1284,6 +1314,26 @@ func TestVisitorAgyFullSessionGuestIsolation(t *testing.T) {
 	if strings.Contains(string(h.state(ownerRes.SessionID)), `"visitor":true`) {
 		t.Fatalf("owner agy session unexpectedly marked visitor: %s", string(h.state(ownerRes.SessionID)))
 	}
+
+	// A refused claim must fail session.attest_guest before the first send.
+	beforeRefusal := len(readRecords())
+	if _, err := h.call("assistant.send", map[string]any{
+		"cwd": assistantCwd, "launcher": "agy", "text": "should not reach a turn",
+		"visitor": true, "visitor_bind": "refused", "origin_known": true,
+		"new_session_id": "88888888-8888-4888-8888-888888888888",
+	}); err == nil {
+		t.Fatal("visitor started without a manager acknowledgement")
+	}
+	var attempted bool
+	for _, r := range readRecords()[beforeRefusal:] {
+		attempted = attempted || r.Method == "session.start"
+		if r.Method == "session.send" {
+			t.Fatal("first turn delivered despite failed binding")
+		}
+	}
+	if !attempted {
+		t.Fatal("did not exercise guest attestation")
+	}
 }
 
 // MF-3: a visitor-spawned Agent on built-in agy (session.start, launcher=agy, caps.guest_isolation)
@@ -1370,6 +1420,7 @@ func TestVisitorAgyAgentStartSendAndResumeIsolated(t *testing.T) {
 	startRaw, err := h.call("session.start", map[string]any{
 		"cwd": h.cwd, "launcher": "agy", "host": "agy",
 		"prompt": "do agent work", "permission_mode": "bypassPermissions", "visitor": true,
+		"session_id": "66666666-6666-4666-8666-666666666666", "visitor_bind": "agent",
 	})
 	if err != nil {
 		t.Fatalf("visitor agy Agent session.start failed: %v", err)
@@ -1388,6 +1439,7 @@ func TestVisitorAgyAgentStartSendAndResumeIsolated(t *testing.T) {
 	if sid == "" {
 		t.Fatalf("empty session_id from agy Agent start: %s", string(startRaw))
 	}
+	h.checkBinding("agent", sid)
 	starts := readRecords("session.start")
 	if len(starts) != 1 {
 		t.Fatalf("expected 1 session.start on agy, got %d", len(starts))

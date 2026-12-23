@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/nodeproto"
 )
 
 // StartIdempotencyKey identifies one new-Agent start on one computer. Its
@@ -73,19 +76,43 @@ func VisitorCodexRequest(params any) bool {
 
 // ParamsHasVisitor reports whether a node RPC params payload carries the manager-vouched visitor mark.
 func ParamsHasVisitor(params any) bool {
-	if params == nil {
-		return false
-	}
+	visitor, _ := visitorParams(params)
+	return visitor
+}
+
+func visitorParams(params any) (bool, string) {
 	if m, ok := params.(map[string]any); ok {
-		v, _ := m["visitor"].(bool)
-		return v
-	}
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return false
+		visitor, _ := m["visitor"].(bool)
+		start, _ := m["visitor_bind"].(string)
+		return visitor, start
 	}
 	var fields struct {
-		Visitor bool `json:"visitor"`
+		Visitor bool   `json:"visitor"`
+		Start   string `json:"visitor_bind"`
 	}
-	return json.Unmarshal(raw, &fields) == nil && fields.Visitor
+	raw, err := json.Marshal(params)
+	if err != nil || json.Unmarshal(raw, &fields) != nil {
+		return false, ""
+	}
+	return fields.Visitor, fields.Start
+}
+
+// MissingVisitorCapability checks the peer that will actually receive a
+// request, including a replay after reconnect. Empty means it can proceed.
+func MissingVisitorCapability(info NodeInfo, params any) string {
+	has := func(capability string) bool {
+		return info.Protocol > 0 && slices.Contains(info.Capabilities, capability)
+	}
+	isolation, binding := has(nodeproto.VisitorIsolation), has(nodeproto.VisitorBinding)
+	if isolation && binding {
+		return ""
+	}
+	visitor, start := visitorParams(params)
+	if !isolation && visitor {
+		return nodeproto.VisitorIsolation
+	}
+	if !binding && start != "" {
+		return nodeproto.VisitorBinding
+	}
+	return ""
 }

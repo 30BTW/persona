@@ -1769,6 +1769,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			err = start()
 		}
 		values.wipe()
+		if params["visitor_bind"] != nil {
+			knownIDs = nil
+		}
 		recovered := err != nil && confirmed != nil && startResultUnknown(err)
 		if recovered {
 			// A retry shares its task ID with older workers. Only the exact

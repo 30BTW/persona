@@ -344,7 +344,7 @@ func (m *Machine) call(ctx context.Context, method string, params any, out any) 
 		proto.KeyOfStart(params) != "" {
 		return &rpc.Error{Code: proto.CodeNodeOutdated, Message: i18n.T(m.hub.contextLang(ctx), "assistant-tasks.start_replay_requires_update")}
 	}
-	if (info.Protocol == 0 || !slices.Contains(info.Capabilities, nodeproto.VisitorIsolation)) && proto.ParamsHasVisitor(params) || !slices.Contains(info.Capabilities, nodeproto.VisitorCodex) && proto.VisitorCodexRequest(params) {
+	if proto.MissingVisitorCapability(info, params) != "" || !slices.Contains(info.Capabilities, nodeproto.VisitorCodex) && proto.VisitorCodexRequest(params) {
 		return &rpc.Error{Code: proto.CodeNodeOutdated, Message: "This computer's Persona needs an update to run visitor sessions."}
 	}
 	select {

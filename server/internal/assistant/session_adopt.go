@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -56,32 +55,23 @@ func (s *Service) knownTodoSessionIDs(ctx context.Context, machine string) (map[
 	return out, true
 }
 
-// knownBefore snapshots ownership before a visitor start. Incomplete history blocks dispatch or adoption.
-func (s *Service) knownBefore(ctx context.Context, machine string, prebound string) (func(id string) (bool, error), error) {
+// knownBefore supplies the manager's snapshots to both visitor attestation and answer checks.
+func (s *Service) knownBefore(ctx context.Context, machine, prebound string) (func(string) (bool, error), error) {
 	m, at, cfg := s.canonical(machine), time.Now(), s.settings(ctx)
-	listed, read, whole := nodeSessionsSnapshot(s, m, nil, false) // not whole yet since a restart or reconnect: unread
-	todos, todosRead := s.knownTodoSessionIDs(ctx, m)
+	todos, read := s.knownTodoSessionIDs(ctx, m)
 	origins, noted := s.conversationOrigins()
-	if !read || !whole || !todosRead {
-		return nil, fmt.Errorf("its list %v, the to-dos %v", read && whole, todosRead)
-	}
-	_, switching := larkxComponent(s).Carries(listed, true)("") // one listed now may make its session after the list shows none
-	known, unnoted := map[string]bool{cfg.Main: true, cfg.BackgroundSupervisor: true}, map[bool]error{false: fmt.Errorf("the origins could not be read before it was sent")}[noted]
-	for _, c := range listed {
-		known[c.SessionID] = true
-	}
-	return func(id string) (bool, error) {
-		_, n := origins[id]
-		n = n && !(prebound == id && s.origins.holds.Fresh(id)) // startConversationOn just wrote its own note
-		before, err := false, unnoted                           // a custody record of id from before (custody_ledger.go); else what is untold
+	return larkxComponent(s).KnownBefore(todos, read, noted, func() ([]proto.Session, bool, bool) {
+		return nodeSessionsSnapshot(s, m, nil, false)
+	}, func(id string) (bool, error) {
+		_, known := origins[id]
+		known = known && !(prebound == id && s.origins.holds.Fresh(id))
+		known = known || id == cfg.Main || id == cfg.BackgroundSupervisor || s.isRoom(id)
 		if st := s.custodyStore(); st != nil {
-			r, e := st.Custody(ctx, m, id)
-			before, err = r != nil && r.UpdatedAt.Before(at), cmp.Or(e, err)
+			r, err := st.Custody(ctx, m, id)
+			return known || r != nil && r.UpdatedAt.Before(at), err
 		}
-		rows, read, whole := nodeSessionsSnapshot(s, m, nil, false) // as listed now
-		carried, untold := larkxComponent(s).Carries(rows, read && whole)(id)
-		return id == "" || known[id] || todos[id] || n || s.isRoom(id) || before || carried, cmp.Or(err, untold, switching)
-	}, nil
+		return known, nil
+	})
 }
 
 // sessionMatchesTaskDir reports whether sess runs in cwd on the target machine,

@@ -97,37 +97,21 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	if h.quarantined() {
 		return nil, nil, runtimeextras.ErrRuntimeQuarantined(h.label())
 	}
-	if p.Resume != "" || p.SessionID != "" || p.Visitor {
-		if err := n.awaitStateLoaded(ctx); err != nil {
-			return nil, nil, err
-		}
+	visitor, checkErr := n.checkAgentVisitor(ctx, p.Resume, p.SessionID, p.Cwd, p.Visitor)
+	if checkErr != nil {
+		return nil, nil, checkErr
 	}
-	if p.Visitor && p.Resume != "" && !n.isVisitorSession(p.Resume) {
-		return nil, nil, nodekit.ErrVisitorMismatch
-	}
-	visitor := (p.Resume == "" && p.Visitor) || n.isVisitorSession(p.Resume) || n.isVisitorSession(p.SessionID)
 	piStart := visitor && p.Resume == "" && (p.Launcher == "pi-web" || p.Launcher == piAgent || h.agent() == piAgent)
 	if piStart && (!h.canPreparePiVisitor(p.Launcher) || p.Prompt != "" || len(p.Images) > 0) {
 		return nil, nil, nodekit.ErrVisitorMismatch
 	}
 	visitorIsolated := visitor && n.runtimeSupportsGuest(h)
+	if !visitorIsolated && (nodekit.VisitorBinding(ctx) != "" || visitor && h.agent() == agyAgent) {
+		return nil, nil, nodekit.ErrVisitorMismatch
+	}
 	before := n.sessionsBefore(visitor)
 	if visitorIsolated {
 		p.PermissionMode, p.EnforceReadonly, p.Orchestrator = proto.ModeDefault, false, nil
-	}
-	if isGuest, isRoom, _, _, _ := n.guestSessionInfo(p.Resume, p.Cwd); isGuest {
-		if isRoom {
-			return nil, nil, errRoomRecord
-		}
-		return nil, nil, errGuestAgent
-	}
-	if p.SessionID != "" {
-		if isGuest, isRoom, _, _, _ := n.guestSessionInfo(p.SessionID, p.Cwd); isGuest {
-			if isRoom {
-				return nil, nil, errRoomRecord
-			}
-			return nil, nil, errGuestAgent
-		}
 	}
 	if h.agent() == agyAgent && (p.EnforceReadonly || (p.Resume != "" && n.isDispatchReadonly(p.Resume))) {
 		_, isDiscoveredWrapper := discoveredAgyWrapperEnv(p.Launcher)
@@ -254,6 +238,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	if visitorIsolated {
 		visitorTools := n.visitorRuntimeToolsFor(ctx, cmp.Or(p.Resume, p.SessionID), false)
 		pendingGuest = n.beginRuntimeGuestPolicy(h, params, guestVisitor, visitorTools, cmp.Or(p.Launcher, agyAgent), p.Cwd, guestVisitorAgentRoom, p.Resume, true)
+		pendingGuest.SetVisitorBinding(nodekit.ConfirmVisitor(ctx, n.peer))
 		defer n.runtimes.abortGuestStart(pendingGuest)
 	}
 	// A workspace retry relies on the durable launch receipt. Keep its lock

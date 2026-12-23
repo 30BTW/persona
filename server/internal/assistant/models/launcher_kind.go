@@ -148,9 +148,8 @@ func (c *Component) LauncherRuntimeSource(ctx context.Context, machine, name str
 	return ""
 }
 
-// VisitorStartLauncher resolves the route for a visitor start. Only an announced
-// Pi installation on a node that can prepare it without input may choose its ID.
-func (c *Component) VisitorStartLauncher(ctx context.Context, machine, name, engine string, old, piStart bool) (string, string, bool) {
+// VisitorStartLauncher resolves the route and the node capabilities needed to keep a visitor start.
+func (c *Component) VisitorStartLauncher(ctx context.Context, machine, name, engine string, old, piStart, binding bool) (string, string, bool) {
 	if name == "pi" || name == "pi-web" {
 		if piStart && !old {
 			picker, known, err := c.PickerLaunchersKnown(ctx, machine, "")
@@ -165,6 +164,19 @@ func (c *Component) VisitorStartLauncher(ctx context.Context, machine, name, eng
 		}
 		return "", engine, true
 	}
-	return c.LauncherAgent(ctx, machine, name), engine, old || name == ClaudeDesktopLauncher ||
-		proto.IsExternalLauncher(name) || c.LauncherRuntimeSource(ctx, machine, name) != ""
+	agent := c.LauncherAgent(ctx, machine, name)
+	if agent != "agy" {
+		return agent, engine, old || name == ClaudeDesktopLauncher || proto.IsExternalLauncher(name) || c.LauncherRuntimeSource(ctx, machine, name) != ""
+	}
+	if !old && binding && !proto.IsExternalLauncher(name) {
+		list, _, known, err := c.MachineLaunchersOn(ctx, machine, "")
+		if err == nil && known {
+			for _, l := range list {
+				if l.Name == name {
+					return agent, engine, l.Agent != "agy" || !l.BuiltinCompanion || !l.Assistant || !l.GuestIsolation || l.RemoteAgent
+				}
+			}
+		}
+	}
+	return agent, engine, true
 }
