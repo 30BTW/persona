@@ -17,6 +17,7 @@ import persona.core.contracts.api.RecordingsNowResponse
 import persona.core.contracts.generated.LarkCalendarAccess
 import persona.core.contracts.generated.LarkCalendarEventID
 import persona.core.contracts.generated.LarkCalendarGrant
+import persona.core.contracts.generated.LarkCalendarGrantRequest
 import persona.core.contracts.generated.LarkJoinRecordingID
 import persona.core.contracts.generated.LarkMeetingJoin
 import persona.core.contracts.generated.LarkMeetingJoinAction
@@ -65,6 +66,13 @@ class LarkMeetingJoinWireTest {
                     val reencoded = JsonCodec.encodeToString(LarkUpcomingMeetings.serializer(), decoded)
                     assertEquals(decoded, JsonCodec.decodeFromString(LarkUpcomingMeetings.serializer(), reencoded))
                 }
+                "LarkCalendarGrantRequest" -> {
+                    val serializer = LarkCalendarGrantRequest.serializer()
+                    val decoded = JsonCodec.decodeFromString(serializer, valueJson)
+                    assertEquals(expected["value"]!!.jsonObject["redirect_uri"]?.jsonPrimitive?.content, decoded.redirectUri)
+                    val reencoded = JsonCodec.encodeToString(serializer, decoded)
+                    assertEquals(expected["value"], Json.parseToJsonElement(reencoded))
+                }
                 "LarkCalendarGrant" -> {
                     val decoded = JsonCodec.decodeFromString(LarkCalendarGrant.serializer(), valueJson)
                     assertTrue(decoded.link.startsWith("https://"))
@@ -96,6 +104,8 @@ class LarkMeetingJoinWireTest {
             "upcoming",
             "upcoming_needs_grant",
             "upcoming_grant_pending",
+            "calendar_grant_request_with_redirect",
+            "calendar_grant_request_empty",
             "calendar_grant",
             "error_off",
             "error_invalid_number",

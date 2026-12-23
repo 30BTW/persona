@@ -159,6 +159,24 @@
       }
     },
     {
+      "name": "calendar_grant_request_with_redirect",
+      "description": "The web client supplies its return URL for browser OAuth.",
+      "expected": {
+        "definition": "LarkCalendarGrantRequest",
+        "value": {
+          "redirect_uri": "https://example.com/lark-oauth"
+        }
+      }
+    },
+    {
+      "name": "calendar_grant_request_empty",
+      "description": "The hub derives the return URL from its public URL.",
+      "expected": {
+        "definition": "LarkCalendarGrantRequest",
+        "value": {}
+      }
+    },
+    {
       "name": "calendar_grant",
       "description": "The page that authorizes reading the calendar in one tap.",
       "expected": {
