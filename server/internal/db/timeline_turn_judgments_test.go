@@ -129,3 +129,53 @@ func TestTimelineTurnJudgmentsRoundTripAndPrune(t *testing.T) {
 		t.Fatalf("after prune h1 = %+v", got)
 	}
 }
+
+// A turn's judgment under an earlier history token is found for the same item, source, prompt and model only, the newest
+// one, and moving it neither ages it nor replaces one the new token has (#39845).
+func TestMoveTimelineTurnJudgmentsToANewToken(t *testing.T) {
+	d, ctx := open(t), context.Background()
+	const (
+		machine = wireids.MachineID("m-move")
+		session = wireids.SessionID("chat-move")
+	)
+	at := time.Now().UTC().Truncate(time.Second)
+	row := func(history, item, hash, reason string, age time.Duration) TimelineTurnJudgment {
+		return TimelineTurnJudgment{MachineID: machine, SessionID: session, History: history, ItemID: proto.UserInputItemID(item), Seq: 1,
+			ContentHash: hash, PromptVersion: 2, ModelFP: "fp", Marks: []string{proto.MarkDecision}, Reason: reason, JudgedAt: at.Add(-age)}
+	}
+	otherPrompt, otherModel, otherSession := row("h1", "prompt", "p:0", "no", 0), row("h1", "model", "m:0", "no", 0), row("h1", "session", "s:0", "no", 0)
+	otherPrompt.PromptVersion, otherModel.ModelFP, otherSession.SessionID = 1, "fp-old", "another chat"
+	if err := d.UpsertTimelineTurnJudgments(ctx, []TimelineTurnJudgment{
+		row("h1", "same", "a:0", "older", 2*time.Hour), row("h2", "same", "a:0", "newer", time.Hour),
+		row("h1", "edited", "b:0", "no", 0), row("h1", "kept", "k:0", "from h1", 0), row("h3", "kept", "k:1", "already here", 0),
+		row("h3", "current", "c:0", "h3's own", 0), otherPrompt, otherModel, otherSession,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var want []TimelineTurnJudgment
+	for item, source := range map[string]string{"same": "a", "edited": "b2", "kept": "k", "current": "c", "prompt": "p", "model": "m", "session": "s"} {
+		want = append(want, row("h3", item, source, "", 0))
+	}
+	found, err := d.EarlierTimelineTurnJudgments(ctx, want)
+	if err != nil || len(found) != 2 || found["same"].Reason != "newer" || found["same"].History != "h2" || found["kept"].Reason != "from h1" {
+		t.Fatalf("found %+v (err %v), want same from h2 and kept from h1", found, err)
+	}
+	same, kept := found["same"], found["kept"]
+	same.Seq = 7
+	if err := d.MoveTimelineTurnJudgments(ctx, "h3", []TimelineTurnJudgment{same, kept}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.TimelineTurnJudgments(ctx, machine, session, "h3")
+	if err != nil || len(got) != 3 {
+		t.Fatalf("under h3: %+v (err %v)", got, err)
+	}
+	if r := got["same"]; r.Reason != "newer" || r.Seq != 7 || !r.JudgedAt.Equal(at.Add(-time.Hour)) || r.ContentHash != "a:0" {
+		t.Errorf("same = %+v, want h2's judgment with its own time", r)
+	}
+	if r := got["kept"]; r.Reason != "already here" {
+		t.Errorf("kept = %+v, want the token's own judgment", r)
+	}
+	if left, err := d.TimelineTurnJudgments(ctx, machine, session, "h2"); err != nil || len(left) != 0 {
+		t.Errorf("h2 still has %+v (err %v)", left, err)
+	}
+}

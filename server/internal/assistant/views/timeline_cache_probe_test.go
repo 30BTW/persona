@@ -58,8 +58,8 @@ func TestTimelineProbePG(t *testing.T) {
 			h.calls = 0
 			want := 1
 			switch tc {
-			case "identical", "logical_same":
-				want = 0
+			case "identical", "logical_same", "logical_rotation", "logical_rewind":
+				want = 0 // a new token alone asks nothing again (#39845)
 			case "content":
 				h.items[5].Text = "changed"
 			case "prev", "logical_prev":
@@ -77,7 +77,7 @@ func TestTimelineProbePG(t *testing.T) {
 			case "session":
 				job.session = wireids.SessionID(prefix + "other")
 			case "history":
-				h.history = "h2"
+				h.history, want = "h2", 0
 			}
 			if logical && tc != "logical_same" && tc != "logical_unknown" {
 				check(t, d.ObserveConversationSource(ctx, "m", string(job.session), "new-generation"))
@@ -88,7 +88,7 @@ func TestTimelineProbePG(t *testing.T) {
 				}
 				h.history = conv.History
 				if tc == "logical_rewind" {
-					// A cached summary changes the actual prompt even with unchanged transcript text.
+					// A row of another source under the new token is no summary of this turn's prev: the input is unchanged.
 					prior := db.TimelineTurnJudgment{MachineID: job.machine, SessionID: job.session, History: h.history, ItemID: "u1#0", Seq: 3, ContentHash: "other", PromptVersion: TimelineImportancePromptVer, ModelFP: h.fp, Marks: []string{"decision"}, Reason: "different summary"}
 					check(t, d.UpsertTimelineTurnJudgments(ctx, []db.TimelineTurnJudgment{prior}))
 				}

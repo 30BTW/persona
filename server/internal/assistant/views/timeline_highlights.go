@@ -327,6 +327,10 @@ func (c *Component) OverlayTimelineHighlights(ctx context.Context, machine, sess
 						tailIDs = append(tailIDs, proto.UserInputItemID(pos.ID))
 					}
 				}
+				var first proto.UserInputItemID
+				if len(tailIDs) > 0 {
+					first = tailIDs[0]
+				}
 				if len(tailIDs) > timelineImportanceBackfillMax {
 					tailIDs = tailIDs[len(tailIDs)-timelineImportanceBackfillMax:]
 				}
@@ -338,7 +342,7 @@ func (c *Component) OverlayTimelineHighlights(ctx context.Context, machine, sess
 						}
 					}
 				}
-				if len(missing) > 0 && c.maybeEnqueueTimelineBackfill(ctx, machine, session, index.History, missing) {
+				if len(missing) > 0 && c.maybeEnqueueTimelineBackfill(ctx, machine, session, index.History, first, missing) {
 					index.HighlightsPending = true
 				}
 			}

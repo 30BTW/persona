@@ -6243,7 +6243,10 @@ page, request excerpts when needed, and open a conversation at a chosen position
   permission prompts) with asynchronous background model judgments (`timeline.importance`, read-only child purpose
   under `inbox.triage`) for user direction-setting, pivots, vetoes, and corrections; `conclusion` comes from background
   model judgments cached in Postgres `timeline_turn_judgments` (keyed by `(machine_id, session_id, history, item_id)`
-  with content hash and prompt version so rewind and in-place edits invalidate automatically). Combined
+  with content hash, prompt version and model, so rewind and in-place edits invalidate automatically; when only the
+  `history` token changes, as with every wake notice of an Antigravity conversation, those of the most recent 40 turns
+  whose input is the same, the summaries before them included, take their judgments over to the new token, #39845;
+  marks of older turns stay with the token they were made under). Combined
   `decision`/`conclusion` density is capped at `<= 10%` (`max(1, baseTurns / 10)` so short conversations keep at least
   one), with `needs_you` and `starred` exempt. When opening an older Assistant conversation with unjudged recent turns,
   reads return immediately with optional `highlights_pending: true` and trigger a non-blocking batched backfill of up
