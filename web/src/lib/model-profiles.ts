@@ -77,6 +77,8 @@ export interface ModelProfileTier {
   candidate_policy?: string;
   /** "always": the assistant hands this role's work to an Agent on it. Omitted means the default "prefer". */
   delegation_mode?: string;
+  /** Brief dispatch granularity: "" default, "outcome" goals/bounds/acceptance only, "guided" step-by-step. */
+  briefing_style?: string;
   /** A hard role constraint: every dispatch on it runs read-only and a write request is refused. */
   readonly?: boolean;
   /** Stage defaults a collaboration pipeline reads from this role; omitted keeps inference from the role. "" clears it. */

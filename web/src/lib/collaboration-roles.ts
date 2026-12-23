@@ -24,6 +24,13 @@ export function roleFallbackPolicy(role?: Pick<ModelProfileTier, "candidate_poli
   return role?.candidate_policy === "ordered" ? "ordered" : "pace";
 }
 
+export type RoleBriefingStyle = "" | "outcome" | "guided";
+
+/** The briefing granularity the role editor should show; an absent or unknown value is the default "". */
+export function roleBriefingStyle(role?: Pick<ModelProfileTier, "briefing_style">): RoleBriefingStyle {
+  return role?.briefing_style === "outcome" || role?.briefing_style === "guided" ? role.briefing_style : "";
+}
+
 const ROLE_STAGE_KINDS: readonly RoleStageKind[] = ["investigate", "design", "implement", "verify", "review", "custom"];
 const INFERRED_ROLE_KINDS: Record<string, RoleStageKind> = {
   codeinsight: "investigate", review: "review", qa: "verify", verify: "verify", architect: "design", design: "design",

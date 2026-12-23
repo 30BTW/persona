@@ -45,6 +45,37 @@ func TestDelegationModeCanonicalAndSerialized(t *testing.T) {
 	}
 }
 
+func TestBriefingStyleCanonicalAndSerialized(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"", "", true},
+		{" outcome ", BriefingStyleOutcome, true},
+		{"guided", BriefingStyleGuided, true},
+		{"verbose", "", false},
+	} {
+		got, ok := CanonicalBriefingStyle(c.in)
+		if got != c.want || ok != c.ok {
+			t.Errorf("CanonicalBriefingStyle(%q) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+	raw, err := json.Marshal(ModelTier{Launcher: "claude"})
+	if err != nil || strings.Contains(string(raw), "briefing_style") {
+		t.Fatalf("default tier serialization changed: %s (%v)", raw, err)
+	}
+	raw, err = json.Marshal(ModelTier{Launcher: "claude", BriefingStyle: BriefingStyleOutcome})
+	if err != nil || !strings.Contains(string(raw), `"briefing_style":"outcome"`) {
+		t.Fatalf("outcome style serialization: %s (%v)", raw, err)
+	}
+	tier := ModelTier{Launcher: "claude", BriefingStyle: " guided "}
+	tier.Normalize()
+	if tier.BriefingStyle != BriefingStyleGuided {
+		t.Fatalf("normalized briefing style = %q", tier.BriefingStyle)
+	}
+}
+
 func TestOnKeepsTheRoleContract(t *testing.T) {
 	role := ModelTier{Launcher: "claude", Model: "m0", DelegationMode: DelegationModeAlways, Readonly: true,
 		DisplayName: "Guarded", Description: "Reads only"}

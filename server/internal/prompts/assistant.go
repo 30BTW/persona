@@ -438,6 +438,9 @@ type Snapshot struct {
 	Language           string
 	CollaborationRoles bool
 	Roles              []SnapshotRole
+	// BriefingHints is the compact direct-profile view of roles with a non-default briefing style: one short line
+	// only, so autonomous/direct conversations see brief: outcome/guided without the full role catalog.
+	BriefingHints      []BriefingHint
 	DefaultRole        string // effective role for dispatch without a tier
 	SourceSyncHeading  string
 	SourceSync         []string

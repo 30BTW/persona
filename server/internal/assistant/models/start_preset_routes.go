@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // StartPresetRoutes: GET /api/v1/assistant/worker-presets?machine=<id> lists the Agent presets (the active model
@@ -50,10 +51,11 @@ func (c *Component) MachinePresets(ctx context.Context, machine, host string) ([
 	out := make([]WorkerPreset, 0, len(tiers))
 	for _, t := range tiers {
 		_, unavailable := c.LauncherUnusableFor(ctx, machine, t.Launcher, cmp.Or(t.ResolvedModel, t.Model))
+		briefingStyle, _ := assistantwire.CanonicalBriefingStyle(t.BriefingStyle)
 		out = append(out, WorkerPreset{
 			Name: t.Name, Launcher: t.Launcher, Model: t.Model, ResolvedModel: t.ResolvedModel,
 			Effort: t.Effort, ResolvedEffort: t.ResolvedEffort, Speed: t.Speed, FallbackModels: t.FallbackModels,
-			Description: t.Description, Unavailable: unavailable,
+			Description: t.Description, BriefingStyle: briefingStyle, Unavailable: unavailable,
 		})
 	}
 	return out, nil
@@ -70,6 +72,9 @@ type WorkerPreset struct {
 	Speed          string   `json:"speed,omitempty"`
 	FallbackModels []string `json:"fallback_models,omitempty"`
 	Description    string   `json:"description,omitempty"`
+	// BriefingStyle is the role's explicit briefing granularity ("outcome"/"guided"); "" leaves the global policy.
+	// Workers read it from presets (a2a_sessions presets=true / dispatch_read) and match their brief to it.
+	BriefingStyle string `json:"briefing_style,omitempty"`
 	// Unavailable: the launcher's latest check says it does not work right now (for example a usage limit with a
 	// reset still ahead); absent check results leave it false, so an unchecked preset is offered.
 	Unavailable bool `json:"unavailable,omitempty"`

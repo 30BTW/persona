@@ -7,7 +7,7 @@
   "properties": {
     "title": {"type": "string"},
 {{if .Sota}}    "todo_id": {"type": "string", "minLength": 1, "description": "Existing to-do ID."},
-{{end}}{{if .CollaborationRoles}}    "prompt": {"type": "string", "description": "Task instructions."},
+{{end}}{{if .CollaborationRoles}}    "prompt": {"type": "string", "description": "Task instructions. Match the chosen role's `brief: outcome`/`brief: guided` marker in the persona context: outcome names goal, audience, decisions, red lines, acceptance and Skills only; guided may spell out steps."},
     "machine": {"type": "string", "description": "Omit=auto."},
     "cwd": {"type": "string", "description": "Project path."},
     "tier": {"type": "string", "description": "Role handle."},

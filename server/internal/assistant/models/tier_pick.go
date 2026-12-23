@@ -710,6 +710,12 @@ func (p TierPick) Dispatch() *TaskDispatch {
 		}
 		d.Args["delegation_mode"] = assistantwire.DelegationModeAlways
 	}
+	if style, ok := assistantwire.CanonicalBriefingStyle(p.Tier.BriefingStyle); ok && style != "" {
+		if d.Args == nil {
+			d.Args = map[string]any{}
+		}
+		d.Args["briefing_style"] = style
+	}
 	if p.Reason == TierReasonUnavailable || p.Reason == DispatchQuota {
 		var passed []string
 		for _, c := range p.Checks[:p.Candidate] {

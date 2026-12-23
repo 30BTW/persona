@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 func TestSnapshotCollaborationRoleContract(t *testing.T) {
@@ -18,14 +20,50 @@ func TestSnapshotCollaborationRoleContract(t *testing.T) {
 		t.Run(lang.language, func(t *testing.T) {
 			snapshot := Snapshot{
 				Now: time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC), Zone: "UTC", Language: lang.language,
-				Roles: []SnapshotRole{{Handle: "guard", Readonly: true, DelegationMode: "always", Launcher: "local"}},
+				Roles: []SnapshotRole{{Handle: "guard", Readonly: true, DelegationMode: "always", BriefingStyle: "outcome", Launcher: "local"}},
 			}
 			got := RenderSnapshot(snapshot)
-			want := "  - @guard · local · " + lang.readonly + " · " + lang.delegate + "\n"
+			want := "  - @guard · local · " + lang.readonly + " · " + lang.delegate + " · brief: outcome\n"
 			if !strings.Contains(got, want) {
 				t.Fatalf("snapshot missing %q:\n%s", want, got)
 			}
 		})
+	}
+}
+
+func TestSnapshotBriefingHintsDirect(t *testing.T) {
+	profile := assistantwire.ModelProfile{Tiers: map[string]assistantwire.ModelTier{
+		"zebra":     {BriefingStyle: "guided"},
+		"alpha":     {BriefingStyle: "outcome"},
+		"plain":     {},
+		"legacy":    {BriefingStyle: "Outcome"}, // not canonical: dropped
+		"supervise": {BriefingStyle: "outcome"},
+	}}
+	var s Snapshot
+	s.SetBriefingHints(profile)
+	// Handle order, canonical styles only, system supervise and empty/default dropped.
+	want := []BriefingHint{{Handle: "alpha", Style: "outcome"}, {Handle: "zebra", Style: "guided"}}
+	if len(s.BriefingHints) != len(want) {
+		t.Fatalf("hints = %+v, want %+v", s.BriefingHints, want)
+	}
+	for i := range want {
+		if s.BriefingHints[i] != want[i] {
+			t.Fatalf("hints = %+v, want %+v", s.BriefingHints, want)
+		}
+	}
+	for _, lang := range []struct{ language, label string }{
+		{"", "角色派活简报粒度（派给该角色时遵循）：@alpha outcome; @zebra guided"},
+		{"English", "Role briefing granularity (apply when dispatching to that role): @alpha outcome; @zebra guided"},
+		{"日本語", "ロール別 brief 粒度（そのロールへの派遣時に適用）: @alpha outcome; @zebra guided"},
+	} {
+		got := RenderSnapshotDirect(Snapshot{Now: time.Date(2026, 12, 9, 9, 30, 0, 0, time.UTC), Zone: "UTC", Language: lang.language, BriefingHints: want}, lang.language)
+		if !strings.Contains(got, lang.label) {
+			t.Fatalf("direct snapshot (%s) missing %q:\n%s", lang.language, lang.label, got)
+		}
+	}
+	// No explicit styles: the hint line is absent entirely (zero noise).
+	if got := RenderSnapshotDirect(Snapshot{Now: time.Date(2026, 12, 9, 9, 30, 0, 0, time.UTC), Zone: "UTC"}, "English"); strings.Contains(got, "brief") {
+		t.Fatalf("empty hints must render no briefing line:\n%s", got)
 	}
 }
 

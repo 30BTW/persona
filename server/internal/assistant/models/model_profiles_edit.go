@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/rolefield"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -237,8 +238,8 @@ func checkModelTiers(tiers map[string]ModelTier, tierCount int, stored []StoredL
 		if _, ok := assistantwire.CanonicalQuotaClass(t.QuotaClass); !ok {
 			return i18n.Err("assistant-model_profiles.err_tier_quota_class", i18n.Args{"tier": name, "class": t.QuotaClass})
 		}
-		if _, ok := assistantwire.CanonicalDelegationMode(t.DelegationMode); !ok {
-			return i18n.Err("assistant-model_profiles.err_role_delegation_mode", i18n.Args{"tier": name, "mode": t.DelegationMode})
+		if err := rolefield.ValidateContract(name, t.DelegationMode, t.BriefingStyle); err != nil {
+			return err
 		}
 		if t.PipelineKind != "" && !t.PipelineKind.Valid() {
 			return i18n.Err("assistant-model_profiles.err_role_pipeline_kind", i18n.Args{"tier": name, "kind": string(t.PipelineKind)})

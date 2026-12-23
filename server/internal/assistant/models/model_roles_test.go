@@ -393,31 +393,36 @@ func TestModelRoleReadonlyAndDelegationRoundTrip(t *testing.T) {
 	}
 
 	catalog := read()
-	put(fmt.Sprintf(`{"revision":%d,"launcher":"claude","permission_mode":"plan","readonly":true,"delegation_mode":"always"}`, catalog.Revision), http.StatusOK)
+	put(fmt.Sprintf(`{"revision":%d,"launcher":"claude","permission_mode":"plan","readonly":true,"delegation_mode":"always","briefing_style":"outcome"}`, catalog.Revision), http.StatusOK)
 	role := read().Roles["guarded"]
-	if !role.Readonly || role.Delegation() != assistantwire.DelegationModeAlways || role.PermissionMode != "plan" {
+	if !role.Readonly || role.Delegation() != assistantwire.DelegationModeAlways || role.PermissionMode != "plan" || role.BriefingStyle != assistantwire.BriefingStyleOutcome {
 		t.Fatalf("saved role contract = %+v", role)
 	}
 
 	// An older client that does not know the fields keeps them.
 	put(fmt.Sprintf(`{"revision":%d,"launcher":"claude","model":"m2"}`, read().Revision), http.StatusOK)
 	role = read().Roles["guarded"]
-	if !role.Readonly || role.Delegation() != assistantwire.DelegationModeAlways || role.Model != "m2" {
+	if !role.Readonly || role.Delegation() != assistantwire.DelegationModeAlways || role.Model != "m2" || role.BriefingStyle != assistantwire.BriefingStyleOutcome {
 		t.Fatalf("omitted role contract fields were not preserved: %+v", role)
 	}
 
 	revision := read().Revision
 	put(fmt.Sprintf(`{"revision":%d,"launcher":"claude","delegation_mode":"sometimes"}`, revision), http.StatusBadRequest)
+	put(fmt.Sprintf(`{"revision":%d,"launcher":"claude","briefing_style":"verbose"}`, revision), http.StatusBadRequest)
 	put(fmt.Sprintf(`{"revision":%d,"launcher":"claude","readonly":true,"permission_mode":"bypassPermissions"}`, revision), http.StatusBadRequest)
 	if w := h.do(http.MethodPut, "/api/v1/model-roles/supervise",
 		fmt.Sprintf(`{"revision":%d,"launcher":"claude","readonly":true}`, revision)); w.Code != http.StatusBadRequest {
 		t.Fatalf("read-only supervisor: %d %s", w.Code, w.Body.String())
 	}
 
-	put(fmt.Sprintf(`{"revision":%d,"launcher":"claude","readonly":false,"delegation_mode":"prefer"}`, read().Revision), http.StatusOK)
+	put(fmt.Sprintf(`{"revision":%d,"launcher":"claude","readonly":false,"delegation_mode":"prefer","briefing_style":"guided"}`, read().Revision), http.StatusOK)
 	role = read().Roles["guarded"]
-	if role.Readonly || role.DelegationMode != "" {
-		t.Fatalf("role contract was not cleared: %+v", role)
+	if role.Readonly || role.DelegationMode != "" || role.BriefingStyle != assistantwire.BriefingStyleGuided {
+		t.Fatalf("role contract was not reset: %+v", role)
+	}
+	put(fmt.Sprintf(`{"revision":%d,"launcher":"claude","briefing_style":""}`, read().Revision), http.StatusOK)
+	if role = read().Roles["guarded"]; role.BriefingStyle != "" {
+		t.Fatalf("briefing style was not cleared: %+v", role)
 	}
 }
 

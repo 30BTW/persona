@@ -219,6 +219,42 @@ func TestModelTiersSetting(t *testing.T) {
 	}
 }
 
+func TestListModelTiersShowsBriefingStyle(t *testing.T) {
+	h := &tierTestHost{FakeBase: platformtest.NewBase(t), revision: 1}
+	profiles := []assistantwire.ModelProfile{{ID: "economy", Name: "Economy", Tiers: map[string]assistantwire.ModelTier{
+		"core":    {Launcher: "claude", BriefingStyle: "outcome"},
+		"guard":   {Launcher: "codex", BriefingStyle: "guided"},
+		"plain":   {Launcher: "claude"},
+		"badcase": {Launcher: "claude", BriefingStyle: "Verbose"}, // invalid: normalized away, no marker
+	}}}
+	ctx := t.Context()
+	if err := h.Store().PutSetting(ctx, "model_profiles", profiles); err != nil {
+		t.Fatal(err)
+	}
+	out, err := ListModelTiers(ctx, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"@core = claude [brief: outcome]", "@guard = codex [brief: guided]"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("list missing %q:\n%s", want, out)
+		}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "@plain") && strings.Contains(line, "brief:") {
+			t.Fatalf("default style must not render a marker: %q", line)
+		}
+		if strings.Contains(line, "@badcase") && strings.Contains(line, "brief:") {
+			t.Fatalf("invalid style must not render a marker: %q", line)
+		}
+	}
+	// The empty-edit error names briefing_style among the settable fields.
+	if _, err := PrepareTierEdit(ctx, h, json.RawMessage(`{"tier":"core"}`)); err == nil ||
+		!strings.Contains(err.Error(), "briefing_style") {
+		t.Fatalf("empty edit error should list briefing_style: %v", err)
+	}
+}
+
 func TestPrepareTierEditBatchAtomicMergeAliasesAndRestore(t *testing.T) {
 	h := &tierTestHost{FakeBase: platformtest.NewBase(t), revision: 1}
 	ctx := t.Context()

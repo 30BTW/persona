@@ -12,6 +12,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/settings/rolefield"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -49,6 +50,7 @@ type tierEdit struct {
 	PermissionMode  *string                        `json:"permission_mode"`
 	CandidatePolicy *string                        `json:"candidate_policy"`
 	DelegationMode  *string                        `json:"delegation_mode"`
+	BriefingStyle   *string                        `json:"briefing_style"`
 	Readonly        *bool                          `json:"readonly"`
 	Balanced        *bool                          `json:"balanced"`
 	Host            *string                        `json:"host"`
@@ -122,7 +124,7 @@ func editTiers(ctx context.Context, h tierHost, profiles []assistantwire.ModelPr
 				set  *string
 				into *string
 			}{{e.Model, &first.Model}, {e.Effort, &first.Effort}, {e.Speed, &first.Speed}, {e.PermissionMode, &first.PermissionMode},
-				{e.CandidatePolicy, &t.CandidatePolicy}, {e.DelegationMode, &t.DelegationMode}, {e.Description, &t.Description},
+				{e.CandidatePolicy, &t.CandidatePolicy}, {e.DelegationMode, &t.DelegationMode}, {e.BriefingStyle, &t.BriefingStyle}, {e.Description, &t.Description},
 				{e.DisplayName, &t.DisplayName}, {e.Prompt, &t.Prompt}} {
 				if f.set != nil {
 					*f.into = strings.TrimSpace(*f.set)
@@ -335,6 +337,7 @@ func (p *TierProposal) RestoreArgs() json.RawMessage {
 			Candidates      []assistantwire.TierCandidate `json:"candidates"`
 			CandidatePolicy string                        `json:"candidate_policy"`
 			DelegationMode  string                        `json:"delegation_mode"`
+			BriefingStyle   string                        `json:"briefing_style"`
 			Readonly        *bool                         `json:"readonly"`
 			Host            string                        `json:"host"`
 			Description     string                        `json:"description"`
@@ -347,6 +350,7 @@ func (p *TierProposal) RestoreArgs() json.RawMessage {
 			Candidates:      c.Before.List(),
 			CandidatePolicy: c.Before.CandidatePolicy,
 			DelegationMode:  c.Before.DelegationMode,
+			BriefingStyle:   c.Before.BriefingStyle,
 			Readonly:        &readonly,
 			Host:            host,
 			Description:     c.Before.Description,
@@ -450,13 +454,13 @@ func decodeTierEdit(v json.RawMessage) (tierEdit, []string, error) {
 		return tierEdit{}, nil, i18n.Err("assistant-model_profiles.err_tier_name", i18n.Args{"tier": e.Tier})
 	}
 	given := e.Launcher != nil || e.Model != nil || e.Effort != nil || e.Speed != nil || e.PermissionMode != nil || e.CandidatePolicy != nil ||
-		e.DelegationMode != nil || e.Readonly != nil || e.Balanced != nil || e.Host != nil || e.Description != nil || e.DisplayName != nil ||
+		e.DelegationMode != nil || e.BriefingStyle != nil || e.Readonly != nil || e.Balanced != nil || e.Host != nil || e.Description != nil || e.DisplayName != nil ||
 		e.Prompt != nil || e.Candidates != nil || e.Aliases != nil
 	switch {
 	case e.Remove && given:
 		return tierEdit{}, nil, errors.New("remove takes only tier and profiles")
 	case !e.Remove && !given:
-		return tierEdit{}, nil, errors.New("give what to set (launcher, model, effort, speed, permission_mode, candidate_policy, delegation_mode, readonly, host, display_name, description, prompt, candidates, aliases), or remove: true")
+		return tierEdit{}, nil, errors.New("give what to set (launcher, model, effort, speed, permission_mode, candidate_policy, delegation_mode, briefing_style, readonly, host, display_name, description, prompt, candidates, aliases), or remove: true")
 	}
 	var launchers []string
 	if e.Candidates != nil {
@@ -710,9 +714,7 @@ func TierCardText(l i18n.Lang, t *assistantwire.ModelTier) string {
 	if t.Balanced {
 		text += " — " + i18n.T(l, "assistant-model_profiles.candidate_policy_balanced")
 	}
-	if t.Delegation() == assistantwire.DelegationModeAlways {
-		text += " — " + i18n.T(l, "assistant-model_profiles.role_always_delegate")
-	}
+	text += rolefield.RoleCardSuffix(l, t)
 	if t.Readonly {
 		text += " — " + i18n.T(l, "assistant-model_profiles.role_readonly")
 	}
@@ -828,6 +830,9 @@ func ListModelTiers(ctx context.Context, h tierHost) (string, error) {
 			if t.Delegation() == assistantwire.DelegationModeAlways {
 				b.WriteString(" [always delegate]")
 			}
+			if style, ok := assistantwire.CanonicalBriefingStyle(t.BriefingStyle); ok && style != "" {
+				b.WriteString(" [brief: " + style + "]")
+			}
 			if t.Readonly {
 				b.WriteString(" [read-only]")
 			}
@@ -848,7 +853,8 @@ const ModelTiersValue = `{"tier": a name (lowercase letters, digits, _ -), "laun
 	`"host": agy or an enabled engine such as herdr ("" clears the tier host), ` +
 	`"permission_mode": default | acceptEdits | plan | auto | bypassPermissions ("" the launcher's), "display_name": optional label (at most 80 characters), "description": when to use or avoid it (one line, at most 500 characters), "prompt": optional role instruction (at most 2000 characters), ` +
 	`"candidate_policy": pace | ordered ("" or "pace" is the default linear pacing; "ordered" prefers the declared order while every window is above its reserve), ` +
-	`"delegation_mode": prefer | always ("" or "prefer" is the default; "always" means the assistant hands this role's work to an Agent on it), "readonly": true | false (a hard role constraint: every dispatch runs read-only and an explicit write request is refused), ` +
+	`"delegation_mode": prefer | always ("" or "prefer" is the default; "always" means the assistant hands this role's work to an Agent on it), ` +
+	`"briefing_style": outcome | guided ("" is the default and leaves briefing granularity to the global orchestration policy; outcome writes only goal, audience, settled decisions, red lines, acceptance and Skills, guided allows step-by-step briefs), "readonly": true | false (a hard role constraint: every dispatch runs read-only and an explicit write request is refused), ` +
 	`"candidates": [{"launcher", "model", "effort", "speed", "permission_mode"}, …] the ordered launchers the tier may run on, at most 6 (the hub takes the first usable one; the flat fields are the first), ` +
 	`"aliases": [older names the tier answers to], "profiles": [profile ids] (default: live roles when no profile is active, otherwise every saved profile), "remove": true to delete it}; ` +
 	`a field left out keeps the tier's own (a different launcher drops the first candidate's old model, effort, speed and permission_mode), a new tier needs its launcher`

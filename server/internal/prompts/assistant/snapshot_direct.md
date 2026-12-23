@@ -1,6 +1,7 @@
 {{- $w := .Now.Weekday -}}
 - {{if and $.Language (ne $.Language "日本語")}}Now: {{.Now.Format "2006-01-02 Mon 15:04"}}{{else if eq $.Language "日本語"}}現在：{{.Now.Format "2006-01-02 Mon 15:04"}}{{else}}现在：{{.Now.Format "2006-01-02"}} 周{{if eq $w 0}}日{{else if eq $w 1}}一{{else if eq $w 2}}二{{else if eq $w 3}}三{{else if eq $w 4}}四{{else if eq $w 5}}五{{else}}六{{end}} {{.Now.Format "15:04"}}{{end}} ({{.Zone}})
-{{with .SourceSync}}- {{$.SourceSyncHeading}}
+{{with .BriefingHints}}- {{if eq $.Language "日本語"}}ロール別 brief 粒度（そのロールへの派遣時に適用）: {{else if $.Language}}Role briefing granularity (apply when dispatching to that role): {{else}}角色派活简报粒度（派给该角色时遵循）：{{end}}{{range $i, $h := .}}{{if $i}}; {{end}}@{{$h.Handle}} {{$h.Style}}{{end}}
+{{end}}{{with .SourceSync}}- {{$.SourceSyncHeading}}
 {{range .}}  - {{.}}
 {{end}}{{end}}{{with .Needs}}- {{if and $.Language (ne $.Language "日本語")}}Agents waiting for the user (login, code, permission or decision){{else if eq $.Language "日本語"}}ユーザーを待っている Agent（ログイン、コード、許可、判断）{{else}}在等用户的 Agent（登录、验证码、授权或拍板）{{end}}: {{template "assistant/snapshot_agents" .}}
 {{end}}{{with .UnreadAsking}}- {{if and $.Language (ne $.Language "日本語")}}Finished Agents stopped on the user's decision{{else if eq $.Language "日本語"}}ユーザーの判断で止まっている完了済み Agent{{else}}做完但停在等用户决定的 Agent{{end}}: {{template "assistant/snapshot_agents" .}}

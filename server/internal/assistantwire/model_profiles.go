@@ -21,6 +21,25 @@ const (
 	DelegationModeAlways = "always"
 )
 
+// Briefing styles: how tightly the assistant briefs an Agent on a role. The default is stored as "" and leaves the
+// orchestration policy and the model's own judgment in charge. Outcome says give only the goal, audience, settled
+// decisions, red lines, acceptance and relevant Skills, without fixing layout, file splits or step order; guided
+// allows a step-by-step brief.
+const (
+	BriefingStyleOutcome = "outcome"
+	BriefingStyleGuided  = "guided"
+)
+
+// CanonicalBriefingStyle is the stored spelling: "" is the default and stored as "", outcome and guided are the
+// explicit styles. Any other value is rejected by the save validators.
+func CanonicalBriefingStyle(v string) (string, bool) {
+	switch strings.TrimSpace(v) {
+	case "", BriefingStyleOutcome, BriefingStyleGuided:
+		return strings.TrimSpace(v), true
+	}
+	return "", false
+}
+
 // Quota classes of a tier (ModelTier.QuotaClass).
 const (
 	QuotaClassExecution = "execution"
@@ -119,6 +138,10 @@ type ModelTier struct {
 	// DelegationMode is "always" when the assistant must hand the work this role covers to an Agent on the role
 	// rather than doing it in the conversation. The default "prefer" is stored as "".
 	DelegationMode string `json:"delegation_mode,omitempty"`
+	// BriefingStyle sets how the assistant writes the dispatch brief for this role: "" follows the global
+	// orchestration policy and the model's own judgment, "outcome" fixes goals, boundaries and acceptance only,
+	// and "guided" permits a step-by-step brief. It is role-level like DelegationMode, not a candidate field.
+	BriefingStyle string `json:"briefing_style,omitempty"`
 	// Readonly is a hard role constraint: every dispatch on this role runs read-only. An explicit write request is
 	// refused at dispatch; a dispatch that asks for nothing is locked to the read-only capability and Plan mode.
 	// It is role-level, so it is not a candidate's permission mode.
@@ -184,7 +207,7 @@ func (t ModelTier) List() []TierCandidate {
 // so the code after the pick sees the one-candidate tier it always did.
 func (t ModelTier) On(c TierCandidate) ModelTier {
 	return ModelTier{Launcher: c.Launcher, Model: c.Model, Effort: c.Effort, Speed: c.Speed, PermissionMode: c.PermissionMode, Host: t.Host, Description: t.Description,
-		DisplayName: t.DisplayName, Prompt: t.Prompt, Readonly: t.Readonly, DelegationMode: t.DelegationMode, QuotaClass: t.QuotaClass,
+		DisplayName: t.DisplayName, Prompt: t.Prompt, Readonly: t.Readonly, DelegationMode: t.DelegationMode, BriefingStyle: t.BriefingStyle, QuotaClass: t.QuotaClass,
 		Runtime: c.Runtime, Channel: c.Channel, Orchestrator: c.Orchestrator,
 		PipelineKind: t.PipelineKind, PipelineWorktree: t.PipelineWorktree, PipelineContract: t.PipelineContract}
 }
@@ -208,6 +231,9 @@ func (t *ModelTier) Normalize() {
 	}
 	if mode, ok := CanonicalDelegationMode(t.DelegationMode); ok {
 		t.DelegationMode = mode
+	}
+	if style, ok := CanonicalBriefingStyle(t.BriefingStyle); ok {
+		t.BriefingStyle = style
 	}
 	if class, ok := CanonicalQuotaClass(t.QuotaClass); ok {
 		t.QuotaClass = class
@@ -255,7 +281,7 @@ func (t *ModelTier) Normalize() {
 func (t ModelTier) Equal(o ModelTier) bool {
 	return t.First() == o.First() && t.StartHost() == o.StartHost() && t.Description == o.Description && slices.Equal(t.Candidates, o.Candidates) &&
 		slices.Equal(t.Aliases, o.Aliases) && t.CandidatePolicy == o.CandidatePolicy && t.Balanced == o.Balanced && t.DisplayName == o.DisplayName && t.Prompt == o.Prompt &&
-		t.DelegationMode == o.DelegationMode && t.Readonly == o.Readonly && t.PipelineKind == o.PipelineKind && t.QuotaClass == o.QuotaClass &&
+		t.DelegationMode == o.DelegationMode && t.BriefingStyle == o.BriefingStyle && t.Readonly == o.Readonly && t.PipelineKind == o.PipelineKind && t.QuotaClass == o.QuotaClass &&
 		equalOptionalBool(t.PipelineWorktree, o.PipelineWorktree) && equalPipelineContract(t.PipelineContract, o.PipelineContract)
 }
 

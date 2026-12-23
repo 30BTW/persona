@@ -66,6 +66,9 @@ func WritePresets(b *strings.Builder, read Presets, machine string) {
 	}
 	for _, p := range r.presets {
 		fmt.Fprintf(b, "  - tier %s: %s", p.Name, p.Runs())
+		if p.BriefingStyle != "" {
+			fmt.Fprintf(b, " [brief: %s]", p.BriefingStyle)
+		}
 		if p.Description != "" {
 			fmt.Fprintf(b, " (%s)", p.Description)
 		}

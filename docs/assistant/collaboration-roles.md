@@ -32,7 +32,7 @@ manager:
 
 The catalog (`GET /api/v1/assistant/collaboration-roles`) is a read-only projection of the live worker roles of
 `GET /api/v1/model-roles` (Settings › Models › Collaboration roles). Those roles are the one source: each entry's
-`@handle`, display name, description, delegation mode, read-only constraint, real launcher/runtime/channel/model/
+`@handle`, display name, description, delegation mode, briefing granularity (`briefing_style`: outcome/guided), read-only constraint, real launcher/runtime/channel/model/
 effort and ordered candidate chain all come from it, and the system `@supervise` role is left out because it cannot
 be dispatched. Nothing is hardcoded per handle. A stage's defaults follow its kind: investigate is read-only and
 hands on an artifact; implement isolates the worktree and hands on a commit; verify hands on a verdict; review names

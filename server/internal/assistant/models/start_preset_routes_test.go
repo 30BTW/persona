@@ -14,9 +14,9 @@ func TestWorkerPresetsRoute(t *testing.T) {
 	ctx := t.Context()
 	const path = "/api/v1/assistant/worker-presets?machine="
 	saveTiersSR(t, s, map[string]ModelTier{
-		"deep":      {Launcher: "gateway", Model: "gw-deep", Effort: "high", Description: "the deep one"},
+		"deep":      {Launcher: "gateway", Model: "gw-deep", Effort: "high", Description: "the deep one", BriefingStyle: "outcome"},
 		"elsewhere": {Launcher: "other", Model: "o-1"}, // l4's launcher, not box's
-		"plain":     {Launcher: "claude", Model: "claude-plain"},
+		"plain":     {Launcher: "claude", Model: "claude-plain", BriefingStyle: "guided"},
 	})
 	resets := time.Now().Add(2 * time.Hour)
 	s.RecordHealth(ctx, "box", "gateway", HealthResult{Err: "usage limit reached", Source: HealthSourceSession,
@@ -45,8 +45,14 @@ func TestWorkerPresetsRoute(t *testing.T) {
 	if deep.Launcher != "gateway" || deep.Model != "gw-deep" || deep.Effort != "high" || !deep.Unavailable {
 		t.Fatalf("deep = %+v", deep)
 	}
+	if deep.BriefingStyle != "outcome" {
+		t.Fatalf("deep briefing_style = %q, want outcome", deep.BriefingStyle)
+	}
 	if plain.Launcher != "claude" || plain.Unavailable {
 		t.Fatalf("plain = %+v", plain)
+	}
+	if plain.BriefingStyle != "guided" {
+		t.Fatalf("plain briefing_style = %q, want guided", plain.BriefingStyle)
 	}
 
 	if rec := request(s, http.MethodGet, path+"nope", ""); rec.Code != http.StatusNotFound {

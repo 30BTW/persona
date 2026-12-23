@@ -308,7 +308,7 @@ describe("the background supervisor's model purpose (#5082)", () => {
     await flush();
     expect(roleWrites).toEqual([{
       revision: 5, default: true, launcher: "codex", candidate_policy: "pace",
-      delegation_mode: "prefer", readonly: false,
+      delegation_mode: "prefer", briefing_style: "", readonly: false,
       candidates: [{ launcher: "codex" }, { launcher: "gateway-codex" }],
     }]);
     expect(role("dev").textContent).toContain("@devDefault");
@@ -353,7 +353,7 @@ describe("the background supervisor's model purpose (#5082)", () => {
     await act(async () => checkbox.click());
     await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="save-collaboration-role"]')!.click());
     await flush();
-    expect(roleWrites).toEqual([{ revision: 5, default: false, launcher: "codex", delegation_mode: "prefer", readonly: false }]);
+    expect(roleWrites).toEqual([{ revision: 5, default: false, launcher: "codex", delegation_mode: "prefer", briefing_style: "", readonly: false }]);
     expect(host.querySelector('[data-testid="collaboration-role-review"]')?.textContent).toContain("@reviewDefault");
   });
 
@@ -477,6 +477,13 @@ describe("collaboration role policy controls", () => {
       delegation.value = "always";
       delegation.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    const briefing = selectByLabel(editor, "Briefing granularity")!;
+    expect(briefing.value).toBe("");
+    expect([...briefing.options].map((option) => option.value)).toEqual(["", "outcome", "guided"]);
+    await act(async () => {
+      briefing.value = "outcome";
+      briefing.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     const readonlySwitch = editor.querySelector<HTMLButtonElement>('[role="switch"]')!;
     await act(async () => readonlySwitch.click());
     expect(editor.textContent).not.toContain("Read-only roles run with Plan permission");
@@ -487,7 +494,7 @@ describe("collaboration role policy controls", () => {
     await flush();
     expect(roleWrites.at(-1)).toEqual({
       revision: 5, launcher: "default", permission_mode: "plan",
-      delegation_mode: "always", readonly: true, candidate_policy: "ordered",
+      delegation_mode: "always", briefing_style: "outcome", readonly: true, candidate_policy: "ordered",
       candidates: [{ launcher: "default", permission_mode: "plan" }, { launcher: "default", model: "backup-model" }],
     });
   });

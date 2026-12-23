@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/rolefield"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -543,9 +544,7 @@ func (c *Component) editRole(ctx context.Context, catalog *liveRoleCatalog, id s
 		if !input.candidatePolicySent {
 			tier.CandidatePolicy = previous.CandidatePolicy
 		}
-		if !input.delegationModeSent {
-			tier.DelegationMode = previous.DelegationMode
-		}
+		rolefield.RestorePairBool(&tier.DelegationMode, previous.DelegationMode, input.delegationModeSent, &tier.BriefingStyle, previous.BriefingStyle, input.briefingStyleSent)
 		if !input.readonlySent {
 			tier.Readonly = previous.Readonly
 		}

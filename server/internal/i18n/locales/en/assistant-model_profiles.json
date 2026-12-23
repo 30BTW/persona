@@ -68,10 +68,13 @@
   "err_roles_disabled": "Turn on Collaboration roles in Settings › Labs to use this feature.",
   "candidate_policy_balanced": "balanced pool: every family competes by quota headroom",
   "err_role_delegation_mode": "Invalid delegation mode {mode} in role {tier}. Use prefer or always.",
+  "err_role_briefing_style": "Invalid briefing style {style} in role {tier}. Use outcome or guided.",
   "err_role_system_constraint": "The background supervisor role cannot be read-only or always delegate work.",
   "err_role_readonly_permission": "Role {tier} is read-only, so its permission mode must be plan or read-only (or empty), not {mode}.",
   "err_role_pipeline_kind": "Invalid pipeline stage kind {kind} in role {tier}. Use investigate, design, implement, verify, review or custom.",
   "err_role_readonly_write": "Role @{tier} is read-only and cannot start with {request}. Dispatch it read-only (plan), or choose a role that may write. Nothing was started.",
   "role_readonly": "read-only role",
-  "role_always_delegate": "always delegate"
+  "role_always_delegate": "always delegate",
+  "role_briefing_outcome": "outcome briefing",
+  "role_briefing_guided": "guided briefing"
 }

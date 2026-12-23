@@ -10,12 +10,41 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
+func TestTierPickDispatchRecordsBriefingStyle(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		style string
+		want  any
+	}{
+		{"outcome", assistantwire.BriefingStyleOutcome, assistantwire.BriefingStyleOutcome},
+		{"guided", assistantwire.BriefingStyleGuided, assistantwire.BriefingStyleGuided},
+		{"default empty", "", nil},
+		{"invalid dropped", "verbose", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pick := TierPick{Name: "dev", Tier: ModelTier{BriefingStyle: tc.style}}
+			d := pick.Dispatch()
+			got := d.Args["briefing_style"]
+			if tc.want == nil {
+				if got != nil {
+					t.Fatalf("default/invalid style recorded briefing_style=%v, want absent", got)
+				}
+				return
+			}
+			if got != tc.want {
+				t.Fatalf("briefing_style arg = %v, want %v (args %+v)", got, tc.want, d.Args)
+			}
+		})
+	}
+}
+
 func TestRoleContractValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		tiers map[string]ModelTier
 	}{
 		{"invalid delegation", map[string]ModelTier{"dev": {Launcher: "claude", DelegationMode: "sometimes"}}},
+		{"invalid briefing style", map[string]ModelTier{"dev": {Launcher: "claude", BriefingStyle: "verbose"}}},
 		{"readonly with write permission", map[string]ModelTier{"dev": {Launcher: "claude", Readonly: true, PermissionMode: "bypassPermissions"}}},
 		{"readonly with default permission", map[string]ModelTier{"dev": {Launcher: "claude", Readonly: true, PermissionMode: "acceptEdits"}}},
 		{"system role cannot be read-only", map[string]ModelTier{SuperviseRole: {Launcher: "claude", Readonly: true}}},
@@ -31,6 +60,12 @@ func TestRoleContractValidation(t *testing.T) {
 		Launcher: "claude", Readonly: true, PermissionMode: "plan", DelegationMode: assistantwire.DelegationModeAlways,
 	}}, 1, nil, nil); err != nil {
 		t.Fatalf("valid read-only role was refused: %v", err)
+	}
+	for _, style := range []string{assistantwire.BriefingStyleOutcome, assistantwire.BriefingStyleGuided, ""} {
+		tiers := map[string]ModelTier{"dev": {Launcher: "claude", BriefingStyle: style}}
+		if err := checkModelTiers(tiers, 1, nil, nil); err != nil {
+			t.Fatalf("valid briefing style %q was refused: %v", style, err)
+		}
 	}
 }
 

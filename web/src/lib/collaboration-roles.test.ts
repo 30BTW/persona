@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collaborationReceipt, fallbackDiversityIssue, resolveCollaborationRole, roleDelegationMode, roleFallbackPolicy, rolePipelineDefaults } from "./collaboration-roles";
+import { collaborationReceipt, fallbackDiversityIssue, resolveCollaborationRole, roleBriefingStyle, roleDelegationMode, roleFallbackPolicy, rolePipelineDefaults } from "./collaboration-roles";
 import type { ModelRoles } from "./model-profiles";
 
 const catalog: ModelRoles = {
@@ -55,6 +55,11 @@ describe("collaboration role policy", () => {
     expect(roleDelegationMode({ delegation_mode: "always" })).toBe("always");
     expect(roleFallbackPolicy(undefined)).toBe("pace");
     expect(roleFallbackPolicy({ candidate_policy: "ordered" })).toBe("ordered");
+    expect(roleBriefingStyle(undefined)).toBe("");
+    expect(roleBriefingStyle({})).toBe("");
+    expect(roleBriefingStyle({ briefing_style: "outcome" })).toBe("outcome");
+    expect(roleBriefingStyle({ briefing_style: "guided" })).toBe("guided");
+    expect(roleBriefingStyle({ briefing_style: "nonsense" })).toBe("");
   });
 
   it("warns only when every fallback shares one point of failure", () => {

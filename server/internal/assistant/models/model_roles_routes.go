@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
+	"github.com/nwverse/persona/server/internal/assistant/settings/rolefield"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -21,12 +22,12 @@ type modelRoleInput struct {
 	Default    *bool  `json:"default,omitempty"`
 	// Field presence distinguishes "kept as it was" from a value an older client cannot send: the role editor
 	// always sends these, while a client that predates them omits them and must not clear them.
-	candidatePolicySent  bool
-	delegationModeSent   bool
-	readonlySent         bool
-	pipelineKindSent     bool
-	pipelineWorktreeSent bool
-	pipelineContractSent bool
+	candidatePolicySent                   bool
+	delegationModeSent, briefingStyleSent bool
+	readonlySent                          bool
+	pipelineKindSent                      bool
+	pipelineWorktreeSent                  bool
+	pipelineContractSent                  bool
 }
 
 // UnmarshalJSON records which optional role-contract fields the body actually sent.
@@ -42,7 +43,7 @@ func (in *modelRoleInput) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	_, in.candidatePolicySent = fields["candidate_policy"]
-	_, in.delegationModeSent = fields["delegation_mode"]
+	in.delegationModeSent, in.briefingStyleSent = rolefield.Present2(fields, "delegation_mode", "briefing_style")
 	_, in.readonlySent = fields["readonly"]
 	_, in.pipelineKindSent = fields["pipeline_kind"]
 	_, in.pipelineWorktreeSent = fields["pipeline_worktree"]

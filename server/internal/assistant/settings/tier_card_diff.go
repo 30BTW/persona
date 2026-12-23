@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/rolefield"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -128,7 +129,8 @@ func tierFieldDiffs(l i18n.Lang, before, after *assistantwire.ModelTier) []CardD
 		{"display_name", before.DisplayName, after.DisplayName},
 		{"host", before.StartHost(), after.StartHost()},
 		{"policy", before.Policy(), after.Policy()},
-		{"delegation_mode", DiffDelegation(l, before.Delegation()), DiffDelegation(l, after.Delegation())},
+		{"delegation_mode", rolefield.DelegationDiff(l, before.Delegation()), rolefield.DelegationDiff(l, after.Delegation())},
+		{"briefing_style", rolefield.BriefingDiff(l, before.BriefingStyle), rolefield.BriefingDiff(l, after.BriefingStyle)},
 		{"aliases", strings.Join(before.Aliases, ", "), strings.Join(after.Aliases, ", ")},
 		{"prompt", before.Prompt, after.Prompt},
 	} {
@@ -140,16 +142,6 @@ func tierFieldDiffs(l i18n.Lang, before, after *assistantwire.ModelTier) []CardD
 		fields = append(fields, DiffField(DiffLabel(l, "readonly"), DiffBool(l, before.Readonly), DiffBool(l, after.Readonly)))
 	}
 	return fields
-}
-
-// DiffDelegation names a delegation mode on an approval card.
-func DiffDelegation(l i18n.Lang, mode string) string {
-	switch mode {
-	case assistantwire.DelegationModeAlways:
-		return DiffLabel(l, "delegation_always")
-	default:
-		return DiffLabel(l, "delegation_prefer")
-	}
 }
 
 // DiffBool names a switch's state on an approval card.

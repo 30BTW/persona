@@ -20,7 +20,7 @@ func TestWritePresets(t *testing.T) {
 	read := Presets{
 		"box": {presets: []WorkerPreset{
 			{Name: "deep", Launcher: "gateway", Model: "gw-deep", Effort: "high", Description: "the deep one", Unavailable: true},
-			{Name: "quick", Launcher: "gateway", ResolvedModel: "gw-quick", FallbackModels: []string{"gw-a", "gw-b"}},
+			{Name: "quick", Launcher: "gateway", ResolvedModel: "gw-quick", FallbackModels: []string{"gw-a", "gw-b"}, BriefingStyle: "guided"},
 		}},
 		"l4":    {err: errors.New("no launcher list here")},
 		"empty": {},
@@ -30,7 +30,7 @@ func TestWritePresets(t *testing.T) {
 		WritePresets(&b, read, machine)
 	}
 	want := "  - tier deep: gateway · gw-deep · high (the deep one); unavailable now: its launcher's latest check failed\n" +
-		"  - tier quick: gateway · gw-quick (fallback: gw-a / gw-b)\n" +
+		"  - tier quick: gateway · gw-quick (fallback: gw-a / gw-b) [brief: guided]\n" +
 		"  - its Agent presets could not be read this time\n"
 	if got := b.String(); got != want {
 		t.Fatalf("WritePresets wrote\n%q\nwant\n%q", got, want)
