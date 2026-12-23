@@ -10,14 +10,15 @@ import (
 
 // What is kept of closed tasks' details and of their briefs, by the size of the documents in the database; decoded they
 // take about as much memory. The to-do list reads all of them at each build, so what does not fit is read again for each
-// (docs/assistant/todos.md, "Older closed tasks").
+// (docs/assistant/todos.md, "Older closed tasks"). To-dos' saved states have as much room again as the briefs (States).
 const (
 	todoHistoryBytes  = 32 << 20
 	briefHistoryBytes = 8 << 20
 )
 
-// historyCache keeps the closed records' details that were read, decoded and never written to: a record that is written
-// moves into the live book, which wins over what is kept here. When they do not all fit, those read last stay; a read
+// historyCache keeps records as they were read, for as long as they hold: a closed record's details until it is written,
+// when it moves into the live book, which wins over what is kept here, and a to-do's state until the database says that
+// it changed. When they do not all fit, those read last stay; a read
 // of more than fits keeps as much of it as there is room for and leaves what it used itself alone, so the same large
 // read finds the same part here the next time.
 type historyCache[T any] struct {
@@ -40,20 +41,7 @@ type keepRecord[T any] func(id string, value *T, bytes int)
 // fetch answers the records of ids, those not kept through load. keep is false for a read whose answer may never be
 // committed: it uses what is here and adds nothing.
 func (h *historyCache[T]) fetch(ctx context.Context, ids []string, keep bool, load func(context.Context, []string, keepRecord[T]) error) (map[string]*T, error) {
-	out := make(map[string]*T, len(ids))
-	h.mu.Lock()
-	h.reads++
-	read := h.reads
-	var missing []string
-	for _, id := range ids {
-		if k := h.kept[id]; k != nil {
-			k.read = read
-			out[id] = k.value
-		} else {
-			missing = append(missing, id)
-		}
-	}
-	h.mu.Unlock()
+	out, missing, read := h.take(ids)
 	if len(missing) == 0 {
 		return out, nil
 	}
@@ -68,6 +56,23 @@ func (h *historyCache[T]) fetch(ctx context.Context, ids []string, keep bool, lo
 		h.admit(out, sizes, read)
 	}
 	return out, nil
+}
+
+// take answers the records of ids that are kept, the ids of the others, and the number of this read for admit.
+func (h *historyCache[T]) take(ids []string) (out map[string]*T, missing []string, read uint64) {
+	out = make(map[string]*T, len(ids))
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.reads++
+	for _, id := range ids {
+		if k := h.kept[id]; k != nil {
+			k.read = h.reads
+			out[id] = k.value
+		} else {
+			missing = append(missing, id)
+		}
+	}
+	return out, missing, h.reads
 }
 
 // admit keeps the loaded records of out that fit, in place of ones no read has used since read began.
@@ -119,7 +124,7 @@ func (h *historyCache[T]) cached(id string) *T {
 	return k.value
 }
 
-// drop lets go of a record that moved into the live book.
+// drop lets go of a record that no longer holds.
 func (h *historyCache[T]) drop(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

@@ -25,6 +25,7 @@ type TodoHistory[T any] struct {
 	cold    map[string]bool
 	written map[string]bool // notes published independently of the ledger
 	historyCache[todoDetail[T]]
+	states historyCache[todoState] // every to-do's, open ones too (States)
 }
 
 type todoDetail[T any] struct {
@@ -38,7 +39,7 @@ func NewTodoHistory[T any](store any, decode func(db.TodoSupervisionRow) *T) *To
 		return nil
 	}
 	return &TodoHistory[T]{reader: reader, decode: decode, cutoff: time.Now().Add(-7 * 24 * time.Hour), cold: map[string]bool{},
-		historyCache: historyCache[todoDetail[T]]{limit: todoHistoryBytes}}
+		historyCache: historyCache[todoDetail[T]]{limit: todoHistoryBytes}, states: historyCache[todoState]{limit: briefHistoryBytes}}
 }
 
 // Index is called for terminal rows only. A failed start can still be open.

@@ -48,9 +48,9 @@ type workspaceReadStore struct {
 	builds atomic.Int32
 }
 
-func (s *workspaceReadStore) ListTodoStates(ctx context.Context, ids []string) (map[string]db.TodoStateRow, error) {
+func (s *workspaceReadStore) ListTodoStateChanges(ctx context.Context, ids []string, known map[string]string) (map[string]db.TodoStateRow, map[string]string, error) {
 	s.builds.Add(1)
-	return s.Store.ListTodoStates(ctx, ids)
+	return s.Store.ListTodoStateChanges(ctx, ids, known)
 }
 
 func TestTaskWorkspaceHistoryPostgres(t *testing.T) {

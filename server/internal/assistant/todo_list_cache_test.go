@@ -137,7 +137,7 @@ func TestTodoListResponseCacheReusesProjection(t *testing.T) {
 			store.mu.Lock()
 			defer store.mu.Unlock()
 			if got := len(store.displays); got != 1 {
-				t.Fatalf("%d unchanged GETs built %d list projections (ListTodoStates calls), want 1", readers, got)
+				t.Fatalf("%d unchanged GETs built %d list projections (ListTodoStateChanges calls), want 1", readers, got)
 			}
 		})
 	}

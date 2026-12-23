@@ -1801,11 +1801,11 @@ func (s *todoReadScopeStore) ListTodos(ctx context.Context) ([]db.TodoRow, error
 	return s.Store.ListTodos(ctx)
 }
 
-func (s *todoReadScopeStore) ListTodoStates(ctx context.Context, ids []string) (map[string]db.TodoStateRow, error) {
+func (s *todoReadScopeStore) ListTodoStateChanges(ctx context.Context, ids []string, known map[string]string) (map[string]db.TodoStateRow, map[string]string, error) {
 	s.mu.Lock()
 	s.displays = append(s.displays, slices.Clone(ids))
 	s.mu.Unlock()
-	return s.Store.ListTodoStates(ctx, ids)
+	return s.Store.ListTodoStateChanges(ctx, ids, known)
 }
 
 func (s *todoReadScopeStore) ListTodoReadinessBlockers(ctx context.Context, ids []string) ([]db.TodoBlockerRow, error) {

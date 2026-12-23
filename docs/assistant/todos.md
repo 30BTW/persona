@@ -356,6 +356,17 @@ A task that is written moves into the book, whole, and leaves the cache, so the 
 transaction reads is not kept, since it may not be committed. Each restart moves the seven days forward and so adds to
 the older tasks.
 
+**Saved states (#39893).** A list also needs every to-do's saved state, which holds the last review of its ledger, and to
+take the last one the database unpacks the ledger. So the manager keeps the states it has read, each with the versions
+of the rows it was read from (`xmin` and `ctid` of the to-do, its supervision and its repositories), and asks for the
+changed ones (`ListTodoStateChanges`): the database compares the versions and sends the states that differ, in one
+statement, so both are of one moment. Nothing has to tell the manager of a change: Postgres writes a new version of a row
+at every update, by whatever program, and a write that is rolled back leaves the old one. When the database's processes
+started is part of a version as well, since a database that was restored to an earlier moment, or lost its last commits
+in a crash, uses the same transaction numbers again; under a database role that may not see those processes nothing is
+kept. The state of a to-do that waits for the owner's decision is read each time, as it depends on the open decisions
+too. The states may take 8 MiB, in addition to the limits above; what does not fit is read each time.
+
 **Which to-dos are tasks.** A to-do is listed when it has task work: Agents, a plan, done-when criteria, pieces or a
 `part_of` request, prerequisites (`after`), a structured wait (`waiting_kind`), a task origin, repositories, an
 external run or an explicit `item_type` of `task`. The rest are the personal checklist's items. While the Personal

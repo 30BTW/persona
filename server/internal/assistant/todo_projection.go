@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/boardview"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
@@ -213,9 +214,7 @@ func (s *Service) populateTodoStartWaits(ctx context.Context, rows []listedTodo,
 }
 
 func (s *Service) readTodoDisplays(ctx context.Context, list []listedTodo, now time.Time) (map[string]assistantwire.TodoDisplayState, error) {
-	st, ok := s.store().(interface {
-		ListTodoStates(context.Context, []string) (map[string]db.TodoStateRow, error)
-	})
+	st, ok := s.store().(records.TodoStateReader)
 	if !ok || len(list) == 0 {
 		return nil, nil
 	}
@@ -223,7 +222,7 @@ func (s *Service) readTodoDisplays(ctx context.Context, list []listedTodo, now t
 	for i := range list {
 		ids[i] = list[i].ID
 	}
-	states, err := st.ListTodoStates(ctx, ids)
+	states, err := records.States(ctx, &s.todos.mu, &s.todos.history, st, ids)
 	if err != nil {
 		return nil, err
 	}
