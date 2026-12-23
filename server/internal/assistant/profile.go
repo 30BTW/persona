@@ -560,6 +560,8 @@ type Settings struct {
 	SupervisionTodoIntervalMinutes *int `json:"supervision_todo_interval_minutes,omitempty"`
 	// SupervisionDedupWindowMinutes bounds elapsed-time semantic fingerprint suppression while the digest is on.
 	SupervisionDedupWindowMinutes *int `json:"supervision_dedup_window_minutes,omitempty"`
+	// SupervisionDirectionDenoise opts into folding identical routine notices across parallel tasks in one direction.
+	SupervisionDirectionDenoise *bool `json:"supervision_direction_denoise,omitempty"`
 	// StaleTodoEnabled defaults on. False suppresses supervisor, briefing and owner-escalation stale paths.
 	StaleTodoEnabled *bool `json:"stale_todo_enabled,omitempty"`
 	// StaleTodoAfterMinutes is the first no-next-step supervisor threshold (#25853). Nil uses 1440 minutes.
@@ -1538,6 +1540,7 @@ type assistantView struct {
 	SupervisionDigestEnabled       bool `json:"supervision_digest_enabled"`
 	SupervisionTodoIntervalMinutes int  `json:"supervision_todo_interval_minutes"`
 	SupervisionDedupWindowMinutes  int  `json:"supervision_dedup_window_minutes"`
+	SupervisionDirectionDenoise    bool `json:"supervision_direction_denoise"`
 	StaleTodoEnabled               bool `json:"stale_todo_enabled"`
 	StaleTodoAfterMinutes          int  `json:"stale_todo_after_minutes"`
 	StaleTodoUnstartedAfterMinutes int  `json:"stale_todo_unstarted_after_minutes"`
@@ -1727,6 +1730,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		SupervisionDigestEnabled:       supervisionDigestSwitchOn(v),
 		SupervisionTodoIntervalMinutes: supervisionTodoIntervalMinutesOf(v),
 		SupervisionDedupWindowMinutes:  supervisionDedupWindowMinutesOf(v),
+		SupervisionDirectionDenoise:    settings.BoolOn(v.SupervisionDirectionDenoise),
 		StaleTodoEnabled:               staleTodoEnabled(v),
 		StaleTodoAfterMinutes:          int(staleThresholds.Supervisor / time.Minute),
 		StaleTodoUnstartedAfterMinutes: int(radar.EarlyThreshold(v.StaleTodoUnstartedAfterMinutes) / time.Minute),
