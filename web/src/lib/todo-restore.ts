@@ -50,12 +50,15 @@ const RESTORE_FEATURE = "todo_view";
 const told = new Map<string, number>();
 
 /**
- * Whether the canonical Core restore route is provably unregistered. The task allows the one legacy replay only for
- * the pre-handler 404 shape: a matched handler's business 404 (unknown task), 403, conflict, 405/501 capability
- * refusal, timeout or any other transport failure must not repeat the PUT.
+ * Whether the canonical Core restore route is provably unavailable before its handler ran. The task allows the one
+ * legacy replay only for the pre-handler 404 shape and the `tasks_contracts_unavailable` capability gate: a matched
+ * handler's business 404 (unknown task), 403, conflict, 405/501 capability refusal, timeout or any other transport
+ * failure must not repeat the PUT. The 409 gate is safe to replay because it answers before dispatching the write.
  */
 function isRestoreRouteAbsent(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 404 && isPreHandlerRouteAbsent(error);
+  if (!(error instanceof ApiError) || !isPreHandlerRouteAbsent(error)) return false;
+  return error.status === 404 ||
+    (error.status === 409 && error.code === "tasks_contracts_unavailable");
 }
 
 /** Tells the hub of the restore, once per restore; a hub or manager without the route answers 404, and the restore

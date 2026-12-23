@@ -336,9 +336,11 @@ describe("DerivedChatsPopover", () => {
     await render(conv);
 
     expect(api.mock.calls.map(([path]) => path)).toEqual([
-      "/tasks?related_conversation_id=conv_target&filter=closed&limit=50",
+      "/tasks?related_conversation_id=conv_target&filter=closed&limit=50&include=owner_rows",
     ]);
     expect(historyButton()).toBeNull();
+    await act(async () => dialog()?.querySelector<HTMLButtonElement>("[data-derived-show-all]")?.click());
+    expect(dialog()?.querySelector('[data-derived-todo="core-old"]')).not.toBeNull();
   });
 
   describe("closeOnPointerLeave", () => {

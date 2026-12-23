@@ -46,6 +46,19 @@ function isConversationFilterUnavailable(error: unknown): boolean {
   return isTaskConversationUnavailableError(error);
 }
 
+/**
+ * Preserve the membership the server's conversation filter matched. The narrow summary omits the original
+ * `origin`/`conversation_id`/`supervision` fields and only carries the resolved direction as `origin`; when that
+ * direction is empty or belongs to another conversation, relation panels would otherwise drop a row the server just
+ * returned for this conversation. Record the queried conversation through the additive cross-direction field without
+ * replacing the direction or any existing home field.
+ */
+function scopeConversationMembership(todo: Todo, conversationId: string): Todo {
+  if (todo.origin === conversationId || todo.conversation_id === conversationId ||
+      todo.supervision?.supervisor === conversationId) return todo;
+  return { ...todo, conversation_id: conversationId };
+}
+
 export function closedHistoryError({ closedCursors, closedErrors, closedLoading }: ClosedHistoryState, manager: string): string | null {
   const cursor = closedCursors[manager];
   const error = closedErrors[manager];
@@ -207,11 +220,15 @@ export async function loadConversationHistoryPage({
       related_conversation_id: conversationId,
       filter: "closed",
       limit: "50",
+      // The default projection drops independent follows and expired ask rows before the conversation filter, and
+      // the server binds the page cursor to this projection. Every page must ask for the same owner rows.
+      include: "owner_rows",
     });
     if (cursor) query.set("cursor", cursor);
     try {
       const answer = await api<TaskClosedPageAnswer>(`/tasks?${query}`, { ...(headers ? { headers } : {}), signal });
-      fetched = (answer.tasks ?? []).map(taskSummaryToTodo);
+      fetched = (answer.tasks ?? []).map((summary) =>
+        scopeConversationMembership(taskSummaryToTodo(summary), conversationId));
       nextCursor = answer.next_cursor || "";
     } catch (error) {
       const staleCapability = !cursor && (isPreHandlerRouteAbsent(error) || isConversationFilterUnavailable(error));
@@ -243,21 +260,42 @@ function noteFetchedRows(fetched: readonly Todo[]) {
   }
 }
 
-/** Add a history page's rows to the store once; an id already held (or repeated on the page) is not appended. */
+/**
+ * Add a history page's rows to the store once; an id already held (or repeated on the page) is not appended. A row
+ * already in the cache from the global task list may lack the conversation membership the scoped read just proved;
+ * fill only that missing field in place, preserving its other fields and position.
+ */
 function mergeFetchedRows(fetched: readonly Todo[]) {
   if (fetched.length === 0) return;
   updateTodoCache(({ todos, olderClosedTodos }) => {
+    const conversations = new Map<string, string>();
+    for (const todo of fetched) {
+      if (todo.conversation_id) conversations.set(todo.id, todo.conversation_id);
+    }
+    let filled = false;
+    const fillConversation = (todo: Todo): Todo => {
+      const conversationId = conversations.get(todo.id);
+      if (!conversationId || todo.conversation_id ||
+          todo.origin === conversationId || todo.supervision?.supervisor === conversationId) return todo;
+      filled = true;
+      return { ...todo, conversation_id: conversationId };
+    };
+    const nextTodos = todos.map(fillConversation);
+    const nextOlder = olderClosedTodos.map(fillConversation);
+
     const known = new Set(todos.map((t) => t.id));
     const added = new Map<string, Todo>();
     for (const todo of fetched) {
       if (!known.has(todo.id) && !added.has(todo.id)) added.set(todo.id, todo);
     }
-    if (added.size === 0) return {};
+    if (added.size === 0 && !filled) return {};
     const nextRows = [...added.values()];
-    const nextOlder = nextRows.filter(isClosedForHistory);
+    const nextClosed = nextRows.filter(isClosedForHistory);
     return {
-      todos: [...todos, ...nextRows],
-      ...(nextOlder.length > 0 ? { olderClosedTodos: [...olderClosedTodos, ...nextOlder] } : {}),
+      todos: [...nextTodos, ...nextRows],
+      ...(filled || nextClosed.length > 0
+        ? { olderClosedTodos: [...nextOlder, ...nextClosed] }
+        : {}),
     };
   });
 }

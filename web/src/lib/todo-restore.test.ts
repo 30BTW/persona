@@ -70,10 +70,27 @@ describe("a restore from Shelved (#25810 D4)", () => {
     expect(headers).toEqual(["work", "work"]);
   });
 
+  it("replays an AI restore once at /todos after the pre-dispatch tasks_contracts_unavailable 409 gate", async () => {
+    getState().features = ["todo_view"];
+    getState().todos = [todo("gate", { manager: "work" })];
+    reply = (url) => url.includes("/tasks/")
+      ? json({ code: "tasks_contracts_unavailable", error: "contracts unavailable" }, 409)
+      : json({ todo: {} });
+    restoreTodo("gate", Date.parse(at));
+    await vi.waitFor(() => expect(puts).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(puts).toHaveLength(2);
+    expect(puts[0]).toContain("/api/v1/tasks/gate/restored");
+    expect(puts[1]).toContain("/api/v1/todos/gate/restored");
+    const headers = vi.mocked(fetch).mock.calls.map(([, init]) => new Headers(init?.headers).get("X-Persona-Manager"));
+    expect(headers).toEqual(["work", "work"]);
+  });
+
   it.each([
     ["a business 404", 404, { code: "task_not_found", error: "task not found" }],
     ["a forbidden 403", 403, { code: "forbidden", error: "Forbidden" }],
-    ["a conflict 409", 409, { code: "todo_closed", error: "closed" }],
+    ["a conflict 409", 409, { code: "conflict", error: "conflict" }],
+    ["another business 409", 409, { code: "todo_closed", error: "closed" }],
     ["a server error 500", 500, { code: "internal", error: "internal" }],
   ])("never replays the write after %s", async (_name, status, body) => {
     getState().features = ["todo_view"];
@@ -85,6 +102,18 @@ describe("a restore from Shelved (#25810 D4)", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(puts[0]).toContain(`/tasks/${id}/restored`);
     expect(puts.some((url) => url.includes(`/todos/${id}/restored`))).toBe(false);
+  });
+
+  it.each([405, 501])("does not replay after a pre-handler-shaped %s refusal", async (status) => {
+    getState().features = ["todo_view"];
+    const id = `refuse-${status}`;
+    getState().todos = [todo(id)];
+    reply = () => new Response(status === 405 ? "Method Not Allowed" : "Not Implemented", { status });
+    restoreTodo(id, Date.parse(at));
+    await vi.waitFor(() => expect(puts).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toContain(`/tasks/${id}/restored`);
   });
 
   it("does not replay a timed-out request", async () => {
