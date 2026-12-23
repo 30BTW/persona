@@ -20,7 +20,18 @@ export function holdArrangeDown(e: React.PointerEvent<HTMLElement>, rows: () => 
   if (e.button !== 0 || (e.pointerType !== "mouse" && e.pointerType !== "pen") || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   const row = (e.target as Element).closest<HTMLElement>("[data-arrange-row], [data-group-row]");
   if (!row || !e.currentTarget.contains(row)) return;
-  // the drag comes with the pointer over the list (preloadHoldArrange): a press before it is in stays a press
-  if (loaded) loaded.armHold(e.currentTarget, row, e.nativeEvent, rows, prepareGroup?.((row.dataset.arrangeRow ?? row.dataset.groupRow)!));
-  else preloadHoldArrange();
+  const list = e.currentTarget, group = prepareGroup?.((row.dataset.arrangeRow ?? row.dataset.groupRow)!);
+  const arm = (m: HoldArrange, at?: PointerEvent) => m.armHold(list, row, e.nativeEvent, rows, group, at);
+  if (loaded) return arm(loaded);
+  // The drag comes with the pointer over the list (preloadHoldArrange). Pressed before it is in, the press waits for it
+  // and goes on from where the pointer is; let go first, or with the drag never in, it stays a click (#39595).
+  let at: PointerEvent | undefined;
+  const wait = new AbortController();
+  for (const type of ["pointermove", "pointerup", "pointercancel", "dragstart"]) window.addEventListener(type, (n) => {
+    if (type === "pointermove") at = n as PointerEvent;
+    else if (type !== "dragstart") wait.abort();
+    // the browser's own drag of the row's link would take the pointer away
+    else if (group) { n.preventDefault(); n.stopPropagation(); }
+  }, { capture: true, signal: wait.signal });
+  void load().then((m) => { if (!wait.signal.aborted) { wait.abort(); arm(m, at); } }, () => wait.abort());
 }

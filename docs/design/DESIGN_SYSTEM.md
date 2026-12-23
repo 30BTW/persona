@@ -4841,7 +4841,8 @@ hand), a 2 px accent line on the row under the pointer shows where it lands (abo
 when it moves down), and the release saves the whole order; Escape or a release away from the rows puts it back, a
 press that moves sooner is an ordinary click or drag (in the sidebar with groups, a drag into one: "Conversation groups
 in the sidebar"), and the click that ends a move never opens the row
-(`web/src/views/assistant/hold-arrange.ts`, loaded on the first pointer over the list). A finger's long press keeps
+(`web/src/views/assistant/hold-arrange.ts`, loaded on the first pointer over the list; a press that comes before it is in
+goes on once it is, if the pointer is still down, and is an ordinary click otherwise). A finger's long press keeps
 opening the row's menu, where **Move up / Move down** (with "Or press and hold a row, then drag it" as their tooltip)
 do the same for touch and keyboard users, and **Use activity time** (Reset with Undo) appears once the order is the
 user's own: in the row menu in Recent, in the display options in All chats. The main conversation, the built-in

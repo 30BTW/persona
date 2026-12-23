@@ -36,7 +36,8 @@ const rowId = (row: HTMLElement) => row.dataset.arrangeRow ?? row.dataset.groupR
  *  counts), or beside the row `to` of its own group. */
 interface Landing { el: HTMLElement; mark: "into" | "before" | "after"; group?: string; to?: string }
 
-export function armHold(list: HTMLElement, row: HTMLElement, down: PointerEvent, rows: () => readonly Session[], onGroup?: GroupDrop) {
+/** `at`: where the pointer is by now, for a press that was there before this module (hold-arrange-trigger.ts). */
+export function armHold(list: HTMLElement, row: HTMLElement, down: PointerEvent, rows: () => readonly Session[], onGroup?: GroupDrop, at?: PointerEvent) {
   const id = rowId(row);
   if (!id) return;
   const from = groupAround(row) ?? "";
@@ -172,6 +173,7 @@ export function armHold(list: HTMLElement, row: HTMLElement, down: PointerEvent,
   window.addEventListener("pointercancel", cancel, capture);
   window.addEventListener("keydown", key, capture);
   window.addEventListener("dragstart", noDrag, capture);
+  if (at) move(at);
 }
 
 /** The click that follows the release of a moved row: it would open the row. */
