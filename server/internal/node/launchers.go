@@ -55,10 +55,8 @@ var launcherCache struct {
 	settings map[string]string
 	// scripts: where each wrapper script on PATH is (pathlaunchers.go).
 	scripts map[string]string
-	// codexBin: resolved canonical codex executable path from login-shell PATH discovery.
-	codexBin string
-	// codexScript: canonical codex path when PATH's codex is an audited wrapper script.
-	codexScript string
+	// codexBin, codexScript, shellPath: canonical codex path, wrapper script path, and login-shell PATH.
+	codexBin, codexScript, shellPath string
 	// agyEnvs: static literal env overrides of discovered Antigravity wrappers eligible for isolated ACP channels.
 	agyEnvs map[string]map[string]string
 	// agyBin: resolved canonical agy executable path from login-shell PATH discovery.
@@ -95,8 +93,7 @@ func hasDiscoveredAgyWrapperEnv(name string) bool {
 // changes (such as node.configure updating extra_path) so the next launchers.list re-scans.
 func invalidateLauncherCache() {
 	launcherCache.Lock()
-	launcherCache.at = time.Time{}
-	launcherCache.failed = false
+	launcherCache.at, launcherCache.failed, launcherCache.shellPath = time.Time{}, false, ""
 	launcherCache.invalidated++
 	launcherCache.Unlock()
 	lastPathScan.Lock()
@@ -224,7 +221,7 @@ func (n *Node) shellLaunchers(ctx context.Context, refresh ...bool) ([]proto.Lau
 		}
 		list, codex, settings, scripts, agyEnvs := mergeLaunchersWithAgyEnv(string(out))
 		aliases := codexAliasNames(string(out))
-		codexBin, codexScript := discoveredCodexPaths(string(out))
+		codexBin, codexScript, shellPath := discoveredCodexPaths(string(out))
 		launcherCache.Lock()
 		published := launcherCache.invalidated == inv
 		var evictProbe map[string]bool
@@ -247,8 +244,7 @@ func (n *Node) shellLaunchers(ctx context.Context, refresh ...bool) ([]proto.Lau
 			launcherCache.rcAt, launcherCache.rcChecked = launcherCache.at, launcherCache.at
 			launcherCache.codexAliases = aliases
 			launcherCache.scripts = scripts
-			launcherCache.codexBin = codexBin
-			launcherCache.codexScript = codexScript
+			launcherCache.codexBin, launcherCache.codexScript, launcherCache.shellPath = codexBin, codexScript, shellPath
 			launcherCache.agyEnvs = agyEnvs
 			launcherCache.agyBin = discoveredAgyBin(string(out))
 			launcherCache.generation++
@@ -567,12 +563,13 @@ func discoveredAgyBin(out string) string {
 	return strings.TrimSpace(parts[7])
 }
 
-func discoveredCodexPaths(out string) (bin, script string) {
+func discoveredCodexPaths(out string) (bin, script, shellPath string) {
 	body, _ := launcherOutput(out)
-	return nodekit.DiscoveredCodexPaths(body, bashAliasMark, bashAliases, func(p string) bool {
+	bin, script = nodekit.DiscoveredCodexPaths(body, bashAliasMark, bashAliases, func(p string) bool {
 		_, ok := codexScriptWrapper(p)
 		return ok
 	})
+	return bin, script, nodekit.DiscoveredShellPath(body)
 }
 
 // codexAliasNames keeps the provenance mergeLaunchers' argv map alone cannot carry:

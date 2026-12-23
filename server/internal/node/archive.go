@@ -221,20 +221,18 @@ func (n *Node) codexArchiveSafeCmd(ctx context.Context, launcher, home, sub, thr
 		return nil, false, nil
 	}
 	argv, ok := n.codexLauncher(ctx, launcher)
-	if ok && nodekit.CodexArgvUsesUnsafeLookup(argv) {
-		return nil, true, errors.New("codex archive: refusing launcher with relative Codex path or PATH override")
+	shellEnv := func() map[string]string {
+		if p, err := n.keptProbe(ctx, ""); err == nil {
+			return p.Shell
+		}
+		return nil
 	}
-	if !ok || !nodekit.CodexArgvInvokesBareCodex(argv) {
-		return nil, false, nil
+	bin, cmdArgs, env, handled, err := nodekit.PlanCodexArchiveDirect(
+		argv, ok, n.codexCanonicalResumeTarget, shellEnv, sub, thread, os.Environ(), n.codexLookupPATH(),
+	)
+	if !handled || err != nil {
+		return nil, handled, err
 	}
-	unsafe, nativeBin := n.codexCanonicalResumeTarget()
-	if !unsafe {
-		return nil, false, nil
-	}
-	if nativeBin == "" {
-		return nil, true, errors.New("codex archive: refusing wrapper that overrides CODEX_HOME or --remote without a verified native binary")
-	}
-	bin, cmdArgs, env := nodekit.BuildCodexArchiveDirectArgs(argv, nativeBin, sub, thread, os.Environ())
 	cmd := exec.CommandContext(ctx, bin, cmdArgs...)
 	cmd.Dir, cmd.Env = home, identity.Environment(env, "CODEX_HOME="+home)
 	return cmd, true, nil

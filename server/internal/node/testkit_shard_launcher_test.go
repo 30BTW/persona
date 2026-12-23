@@ -125,7 +125,7 @@ func saveAndRestoreNodeLauncherState(t *testing.T) {
 
 	launcherCache.Lock()
 	oldAt, oldList, oldGen, oldInv := launcherCache.at, launcherCache.list, launcherCache.generation, launcherCache.invalidated
-	oldCodex, oldAliases, oldSettings, oldScripts, oldCodexBin, oldCodexScript := launcherCache.codex, launcherCache.codexAliases, launcherCache.settings, launcherCache.scripts, launcherCache.codexBin, launcherCache.codexScript
+	oldCodex, oldAliases, oldSettings, oldScripts, oldCodexBin, oldCodexScript, oldShellPath := launcherCache.codex, launcherCache.codexAliases, launcherCache.settings, launcherCache.scripts, launcherCache.codexBin, launcherCache.codexScript, launcherCache.shellPath
 	oldFailed, oldRC, oldRCAt, oldRCChecked := launcherCache.failed, launcherCache.rc, launcherCache.rcAt, launcherCache.rcChecked
 	launcherCache.Unlock()
 	lastPathScan.Lock()
@@ -141,7 +141,7 @@ func saveAndRestoreNodeLauncherState(t *testing.T) {
 		extraPath.mu.Unlock()
 		launcherCache.Lock()
 		launcherCache.at, launcherCache.list, launcherCache.generation, launcherCache.invalidated = oldAt, oldList, oldGen, oldInv
-		launcherCache.codex, launcherCache.codexAliases, launcherCache.settings, launcherCache.scripts, launcherCache.codexBin, launcherCache.codexScript = oldCodex, oldAliases, oldSettings, oldScripts, oldCodexBin, oldCodexScript
+		launcherCache.codex, launcherCache.codexAliases, launcherCache.settings, launcherCache.scripts, launcherCache.codexBin, launcherCache.codexScript, launcherCache.shellPath = oldCodex, oldAliases, oldSettings, oldScripts, oldCodexBin, oldCodexScript, oldShellPath
 		launcherCache.failed, launcherCache.rc, launcherCache.rcAt, launcherCache.rcChecked = oldFailed, oldRC, oldRCAt, oldRCChecked
 		launcherCache.Unlock()
 		lastPathScan.Lock()

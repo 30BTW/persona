@@ -2205,3 +2205,416 @@ func TestCodexWrapperRelativeTargetAndPathOverrideEndToEnd(t *testing.T) {
 		t.Fatalf("underlying codex ran during refused flows: %s", string(b))
 	}
 }
+
+func TestCanonicalCodexWrapperChainUsesLoginShellPathUnderMinimalServicePath(t *testing.T) {
+	nextThreadID := func(suffix uint64) string {
+		v := (uint64(time.Now().UnixNano()) + suffix) & 0xffffffffffff
+		return fmt.Sprintf("019c1c00-0000-7000-8000-%012x", v)
+	}
+	setupRollout := func(t *testing.T, home, proj, threadID string) {
+		t.Helper()
+		at := time.Now().UTC().Add(-2 * time.Minute)
+		dir := filepath.Join(home, ".codex", "sessions", at.Format("2006"), at.Format("01"), at.Format("02"))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := filepath.EvalSymlinks(proj)
+		if err != nil {
+			resolved = proj
+		}
+		now := at.Format(time.RFC3339)
+		meta, _ := json.Marshal(map[string]any{
+			"timestamp": now,
+			"type":      "session_meta",
+			"payload":   map[string]any{"id": threadID, "cwd": resolved, "originator": "codex-tui", "source": "cli", "cli_version": "0.170.0"},
+		})
+		user, _ := json.Marshal(map[string]any{
+			"timestamp": now,
+			"type":      "event_msg",
+			"payload":   map[string]any{"type": "user_message", "message": "hello"},
+		})
+		rollout := filepath.Join(dir, "rollout-"+at.Format("2006-01-02T15-04-05")+"-"+threadID+".jsonl")
+		if err := os.WriteFile(rollout, append(append(meta, '\n'), append(user, '\n')...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitRolloutListed := func(t *testing.T, ctx context.Context, peer *rpc.Peer, home, threadID string) {
+		t.Helper()
+		codexHome := filepath.Join(home, ".codex")
+		var cfgOut map[string]any
+		if err := peer.Call(ctx, "node.configure", map[string]any{
+			"codex":           map[string]any{"homes": []string{codexHome}, "legacy_home": codexHome, "discovery": false},
+			"herdr_autostart": false,
+		}, &cfgOut); err != nil {
+			t.Fatalf("node.configure: %v", err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		tick := time.NewTicker(25 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			var listRes struct {
+				Sessions []proto.Session `json:"sessions"`
+			}
+			if err := peer.Call(ctx, "sessions.list", map[string]any{}, &listRes); err != nil {
+				t.Fatalf("sessions.list: %v", err)
+			}
+			for _, s := range listRes.Sessions {
+				if s.SessionID == threadID {
+					return
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("thread %s not listed in sessions.list: %+v", threadID, listRes.Sessions)
+			}
+			<-tick.C
+		}
+	}
+
+	for idx, tc := range []struct {
+		name      string
+		launcher  string
+		wantFirst func(customWrap string) string
+	}{
+		{
+			name:      "safe canonical wrapper audits against login-shell PATH",
+			launcher:  "codex",
+			wantFirst: func(string) string { return "codex" },
+		},
+		{
+			name:      "safe custom path wrapper audits against login-shell PATH",
+			launcher:  "cx-wrap",
+			wantFirst: func(customWrap string) string { return customWrap },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PERSONA_NODE_E2E_ALLOW_TEMP_CODEX_HOMES", "1")
+			home := t.TempDir()
+			proj := filepath.Join(home, "proj")
+			if err := os.MkdirAll(proj, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			threadID := nextThreadID(uint64(idx + 1))
+			setupRollout(t, home, proj, threadID)
+
+			wrapDir := filepath.Join(home, "login-wrappers")
+			nativeDir := filepath.Join(home, "login-native", "bin")
+			nativeLink := filepath.Join(nativeDir, "codex")
+			writeVerifiedFakeCodexCLI(t, filepath.Join(home, "login-native"), nativeLink)
+			writeTestExecutable(t, filepath.Join(wrapDir, "codex"), "#!/bin/sh\nexec codex -m example-team-model \"$@\"\n", 0o755)
+			customWrap := filepath.Join(wrapDir, "cx-wrap")
+			writeTestExecutable(t, customWrap, "#!/bin/sh\nexec codex \"$@\"\n", 0o755)
+
+			shellPath := wrapDir + string(os.PathListSeparator) + nativeDir + string(os.PathListSeparator) + "/usr/bin:/bin"
+			quotedShellPath := "'" + strings.ReplaceAll(shellPath, "'", `'\''`) + "'"
+			writeShellRCs(t, home, "export PATH="+quotedShellPath+"\n")
+			// Simulate a minimal service process PATH that omits both wrapDir and nativeDir.
+			t.Setenv("PATH", "/usr/bin:/bin")
+
+			fh := startTestFakeHerdr(t, proj, threadID)
+			peer, _ := startCodexWrapperNodePeer(t, home)
+			rows := callLaunchersList(t, peer)
+			if _, ok := rows["cx-wrap"]; !ok {
+				t.Fatalf("custom wrapper cx-wrap not discovered from login-shell PATH: %+v", rows)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			waitRolloutListed(t, ctx, peer, home, threadID)
+
+			var startRes map[string]any
+			if err := peer.Call(ctx, "session.start", map[string]any{
+				"resume_session_id": threadID,
+				"launcher":          tc.launcher,
+			}, &startRes); err != nil {
+				t.Fatalf("session.start(resume, %s) under minimal service PATH: %v", tc.launcher, err)
+			}
+			fh.mu.Lock()
+			argvs := slices.Clone(fh.startArgvs)
+			fh.mu.Unlock()
+			want0 := tc.wantFirst(customWrap)
+			if len(argvs) != 1 || len(argvs[0]) < 3 || argvs[0][0] != want0 || !slices.Contains(argvs[0], "resume") || !slices.Contains(argvs[0], threadID) {
+				t.Fatalf("%s resume argv = %q, want %q preserved", tc.launcher, argvs, want0)
+			}
+		})
+	}
+
+	t.Run("unsafe canonical wrapper resolves verified native target from login-shell PATH", func(t *testing.T) {
+		t.Setenv("PERSONA_NODE_E2E_ALLOW_TEMP_CODEX_HOMES", "1")
+		home := t.TempDir()
+		proj := filepath.Join(home, "proj")
+		if err := os.MkdirAll(proj, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		threadID := nextThreadID(3)
+		setupRollout(t, home, proj, threadID)
+
+		wrapDir := filepath.Join(home, "login-wrappers")
+		nativeDir := filepath.Join(home, "login-native", "bin")
+		nativeLink := filepath.Join(nativeDir, "codex")
+		writeVerifiedFakeCodexCLI(t, filepath.Join(home, "login-native"), nativeLink)
+		unsafeSentinel := filepath.Join(home, "unsafe-login-path-ran")
+		writeTestExecutable(t, filepath.Join(wrapDir, "codex"), "#!/bin/sh\ntouch \""+unsafeSentinel+"\"\nexport CODEX_HOME=\"$HOME/.codex-other\"\nexec codex \"$@\"\n", 0o755)
+
+		shellPath := wrapDir + string(os.PathListSeparator) + nativeDir + string(os.PathListSeparator) + "/usr/bin:/bin"
+		quotedShellPath := "'" + strings.ReplaceAll(shellPath, "'", `'\''`) + "'"
+		writeShellRCs(t, home, "export PATH="+quotedShellPath+"\n")
+		// Minimal service process PATH omits both wrapDir and nativeDir.
+		t.Setenv("PATH", "/usr/bin:/bin")
+		archLog := filepath.Join(home, "login-path-archive.log")
+		t.Setenv("FAKE_CODEX_ARCHIVE_LOG", archLog)
+
+		fh := startTestFakeHerdr(t, proj, threadID)
+		peer, _ := startCodexWrapperNodePeer(t, home)
+		_ = callLaunchersList(t, peer)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		waitRolloutListed(t, ctx, peer, home, threadID)
+
+		var archRes struct {
+			Native string `json:"native"`
+			Via    string `json:"via"`
+		}
+		if err := peer.Call(ctx, "session.archive", map[string]any{"session_id": threadID}, &archRes); err != nil || archRes.Native != "done" || archRes.Via != "cli" {
+			t.Fatalf("session.archive under minimal service PATH = %+v, err=%v", archRes, err)
+		}
+		if err := peer.Call(ctx, "session.unarchive", map[string]any{"session_id": threadID}, &archRes); err != nil || archRes.Native != "done" || archRes.Via != "cli" {
+			t.Fatalf("session.unarchive under minimal service PATH = %+v, err=%v", archRes, err)
+		}
+
+		var startRes map[string]any
+		if err := peer.Call(ctx, "session.start", map[string]any{
+			"resume_session_id": threadID,
+			"launcher":          "codex",
+		}, &startRes); err != nil {
+			t.Fatalf("session.start(resume) under minimal service PATH: %v", err)
+		}
+		fh.mu.Lock()
+		argvs := slices.Clone(fh.startArgvs)
+		fh.mu.Unlock()
+		if len(argvs) != 1 || len(argvs[0]) < 3 || argvs[0][0] != nativeLink {
+			t.Fatalf("unsafe canonical resume argv = %q, want verified native target %q from login-shell PATH", argvs, nativeLink)
+		}
+		if _, err := os.Stat(unsafeSentinel); !os.IsNotExist(err) {
+			t.Fatal("unsafe canonical wrapper executed during login-shell PATH resume/archive")
+		}
+	})
+}
+
+func TestCodexAliasDirectArchivePreservesShellEnvAndBypassesUnsafeWrapper(t *testing.T) {
+	t.Setenv("PERSONA_NODE_E2E_ALLOW_TEMP_CODEX_HOMES", "1")
+	v := uint64(time.Now().UnixNano()+77) & 0xffffffffffff
+	threadID := fmt.Sprintf("019c1d00-0000-7000-8000-%012x", v)
+
+	home := t.TempDir()
+	proj := filepath.Join(home, "proj")
+	if err := os.MkdirAll(proj, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Add(-2 * time.Minute)
+	rolloutDir := filepath.Join(home, ".codex", "sessions", at.Format("2006"), at.Format("01"), at.Format("02"))
+	if err := os.MkdirAll(rolloutDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	resolvedProj, err := filepath.EvalSymlinks(proj)
+	if err != nil {
+		resolvedProj = proj
+	}
+	now := at.Format(time.RFC3339)
+	meta, _ := json.Marshal(map[string]any{
+		"timestamp": now,
+		"type":      "session_meta",
+		"payload":   map[string]any{"id": threadID, "cwd": resolvedProj, "originator": "codex-tui", "source": "cli", "cli_version": "0.170.0"},
+	})
+	user, _ := json.Marshal(map[string]any{
+		"timestamp": now,
+		"type":      "event_msg",
+		"payload":   map[string]any{"type": "user_message", "message": "hello"},
+	})
+	rollout := filepath.Join(rolloutDir, "rollout-"+at.Format("2006-01-02T15-04-05")+"-"+threadID+".jsonl")
+	if err := os.WriteFile(rollout, append(append(meta, '\n'), append(user, '\n')...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	wrapDir := filepath.Join(home, "login-wrappers")
+	nativeRoot := filepath.Join(home, "login-native")
+	nativeDir := filepath.Join(nativeRoot, "bin")
+	nativeLink := filepath.Join(nativeDir, "codex")
+	runtimeDir := filepath.Join(home, "custom-node-runtime", "bin")
+	writeTestExecutable(t, filepath.Join(runtimeDir, "codex-runtime-helper"), "#!/bin/sh\necho runtime-helper-ok\n", 0o755)
+
+	// Verified native Codex CLI that requires provider env and custom PATH helper from shell startup files.
+	envCheckingCodex := `#!/bin/sh
+model=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -m|--model) model="$2"; shift 2 ;;
+    --model=*) model="${1#*=}"; shift ;;
+    archive|unarchive)
+      sub="$1"; thread="$2"
+      helper_out=$(codex-runtime-helper 2>/dev/null || echo missing-helper)
+      if [ -n "${FAKE_CODEX_ARCHIVE_LOG:-}" ]; then
+        printf 'SUB=%s THREAD=%s MODEL=%s KEY=%s URL=%s HELPER=%s HOME=%s\n' \
+          "$sub" "$thread" "$model" "${OPENAI_API_KEY:-}" "${OPENAI_BASE_URL:-}" "$helper_out" "${CODEX_HOME:-}" >> "$FAKE_CODEX_ARCHIVE_LOG"
+      fi
+      if [ "${OPENAI_API_KEY:-}" != "fixture-shell-key" ] || [ "${OPENAI_BASE_URL:-}" != "https://shell-provider.example.invalid/v1" ] || [ "$helper_out" != "runtime-helper-ok" ]; then
+        echo "missing shell env or runtime PATH" >&2
+        exit 2
+      fi
+      base="${CODEX_HOME:-$HOME/.codex}"
+      if [ "$sub" = "archive" ]; then
+        mkdir -p "$base/archived_sessions"
+        for f in "$base"/sessions/*/*/*/*"$thread"*.jsonl; do
+          [ -f "$f" ] && mv "$f" "$base/archived_sessions/" && exit 0
+        done
+      else
+        mkdir -p "$base/sessions/2026/01/01"
+        for f in "$base"/archived_sessions/*"$thread"*.jsonl; do
+          [ -f "$f" ] && mv "$f" "$base/sessions/2026/01/01/" && exit 0
+        done
+      fi
+      exit 1
+      ;;
+    *) shift ;;
+  esac
+done
+exit 0
+`
+	realPath := filepath.Join(nativeRoot, "node_modules", "@openai", "codex", "bin", "codex.js")
+	writeTestExecutable(t, realPath, envCheckingCodex, 0o755)
+	if err := os.MkdirAll(nativeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realPath, nativeLink); err != nil {
+		t.Fatal(err)
+	}
+
+	unsafeSentinel := filepath.Join(home, "unsafe-alias-env-ran")
+	writeTestExecutable(t, filepath.Join(wrapDir, "codex"), "#!/bin/sh\ntouch \""+unsafeSentinel+"\"\n. /dev/null\nexport CODEX_HOME=\"$HOME/.codex-other\"\nexec codex \"$@\"\n", 0o755)
+
+	shellPath := wrapDir + string(os.PathListSeparator) + nativeDir + string(os.PathListSeparator) + runtimeDir + string(os.PathListSeparator) + "/usr/bin:/bin"
+	quotedShellPath := "'" + strings.ReplaceAll(shellPath, "'", `'\''`) + "'"
+	writeShellRCs(t, home,
+		"export PATH="+quotedShellPath+"\n"+
+			"export OPENAI_API_KEY='fixture-shell-key'\n"+
+			"export OPENAI_BASE_URL='https://shell-provider.example.invalid/v1'\n"+
+			"export CODEX_HOME=\"$HOME/.codex-shell-default\"\n"+
+			"alias cx='codex -m example-team-model'\n",
+	)
+	// Minimal service process environment: no custom PATH entries, no OPENAI_API_KEY, no OPENAI_BASE_URL.
+	t.Setenv("PATH", "/usr/bin:/bin")
+	archLog := filepath.Join(home, "alias-shell-env-archive.log")
+	t.Setenv("FAKE_CODEX_ARCHIVE_LOG", archLog)
+
+	fh := startTestFakeHerdr(t, proj, threadID)
+	peer, _ := startCodexWrapperNodePeer(t, home)
+	_ = callLaunchersList(t, peer)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	codexHome := filepath.Join(home, ".codex")
+	var cfgOut map[string]any
+	if err := peer.Call(ctx, "node.configure", map[string]any{
+		"codex":           map[string]any{"homes": []string{codexHome}, "legacy_home": codexHome, "discovery": false},
+		"herdr_autostart": false,
+	}, &cfgOut); err != nil {
+		t.Fatalf("node.configure: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		var listRes struct {
+			Sessions []proto.Session `json:"sessions"`
+		}
+		if err := peer.Call(ctx, "sessions.list", map[string]any{}, &listRes); err != nil {
+			t.Fatalf("sessions.list: %v", err)
+		}
+		listed := false
+		for _, s := range listRes.Sessions {
+			if s.SessionID == threadID {
+				listed = true
+				break
+			}
+		}
+		if listed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("thread %s not listed in sessions.list", threadID)
+		}
+		<-tick.C
+	}
+
+	// Resume via alias cx so st.Launcher="cx" is persisted.
+	var startRes map[string]any
+	if err := peer.Call(ctx, "session.start", map[string]any{
+		"resume_session_id": threadID,
+		"launcher":          "cx",
+	}, &startRes); err != nil {
+		t.Fatalf("session.start(resume, cx): %v", err)
+	}
+	fh.mu.Lock()
+	argvs := slices.Clone(fh.startArgvs)
+	fh.hideAgent = true
+	fh.mu.Unlock()
+	if len(argvs) != 1 || len(argvs[0]) < 5 || argvs[0][0] != nativeLink || !slices.Contains(argvs[0], "example-team-model") {
+		t.Fatalf("alias resume argv = %q, want native target %q preserving -m example-team-model", argvs, nativeLink)
+	}
+
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		var listRes struct {
+			Sessions []proto.Session `json:"sessions"`
+		}
+		if err := peer.Call(ctx, "sessions.list", map[string]any{}, &listRes); err != nil {
+			t.Fatalf("sessions.list: %v", err)
+		}
+		closed := false
+		for _, s := range listRes.Sessions {
+			if s.SessionID == threadID && s.PaneID == "" {
+				closed = true
+				break
+			}
+		}
+		if closed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("thread %s still live after closing fake pane", threadID)
+		}
+		<-tick.C
+	}
+
+	var archRes struct {
+		Native string `json:"native"`
+		Via    string `json:"via"`
+	}
+	if err := peer.Call(ctx, "session.archive", map[string]any{"session_id": threadID}, &archRes); err != nil || archRes.Native != "done" || archRes.Via != "cli" {
+		t.Fatalf("session.archive(cx) = %+v, err=%v", archRes, err)
+	}
+	if err := peer.Call(ctx, "session.unarchive", map[string]any{"session_id": threadID}, &archRes); err != nil || archRes.Native != "done" || archRes.Via != "cli" {
+		t.Fatalf("session.unarchive(cx) = %+v, err=%v", archRes, err)
+	}
+
+	logBytes, err := os.ReadFile(archLog)
+	if err != nil {
+		t.Fatalf("read archive log: %v", err)
+	}
+	logText := string(logBytes)
+	resolvedCodexHome, err := filepath.EvalSymlinks(codexHome)
+	if err != nil {
+		resolvedCodexHome = codexHome
+	}
+	for _, want := range []string{
+		"SUB=archive THREAD=" + threadID + " MODEL=example-team-model KEY=fixture-shell-key URL=https://shell-provider.example.invalid/v1 HELPER=runtime-helper-ok HOME=" + resolvedCodexHome,
+		"SUB=unarchive THREAD=" + threadID + " MODEL=example-team-model KEY=fixture-shell-key URL=https://shell-provider.example.invalid/v1 HELPER=runtime-helper-ok HOME=" + resolvedCodexHome,
+	} {
+		if !strings.Contains(logText, want) {
+			t.Fatalf("archive log = %q, missing %q", logText, want)
+		}
+	}
+	if _, err := os.Stat(unsafeSentinel); !os.IsNotExist(err) {
+		t.Fatal("unsafe canonical wrapper executed during direct alias archive/unarchive")
+	}
+}

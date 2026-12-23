@@ -961,3 +961,109 @@ func TestCodexRelativePathAndPathMutationAuditAndPeel(t *testing.T) {
 		t.Fatal("CodexArgvScriptReadonlyUnsupported(argv PATH=/alt/bin codex) = false, want true")
 	}
 }
+
+func TestCodexWrapperLoginShellPathAndDirectArchiveEnvHelpers(t *testing.T) {
+	body := strings.Join([]string{
+		"helper", "aliases", "/login/wrap/codex", "", "", "", "", "", "fn1",
+		"/login/wrap:/login/native:/usr/bin\n", "/usr/bin/claude", "",
+	}, "\x1d")
+	if got := DiscoveredShellPath(body); got != "/login/wrap:/login/native:/usr/bin" {
+		t.Fatalf("DiscoveredShellPath = %q, want login-shell PATH", got)
+	}
+	if got := DiscoveredShellPath("short\x1donly"); got != "" {
+		t.Fatalf("DiscoveredShellPath(short) = %q, want empty", got)
+	}
+
+	if got := CodexWrapperLookupPath(true, "/login/wrap:/login/native", "/usr/bin:/bin"); got != "/login/wrap:/login/native" {
+		t.Fatalf("CodexWrapperLookupPath(loaded) = %q, want login-shell PATH", got)
+	}
+	if got := CodexWrapperLookupPath(true, "", "/usr/bin:/bin"); got != "/usr/bin:/bin" {
+		t.Fatalf("CodexWrapperLookupPath(empty shell) = %q, want process PATH fallback", got)
+	}
+	if got := CodexWrapperLookupPath(false, "/stale/login/path", "/usr/bin:/bin"); got != "/usr/bin:/bin" {
+		t.Fatalf("CodexWrapperLookupPath(unloaded) = %q, want process PATH fallback", got)
+	}
+
+	// MergeCodexArchiveBaseEnv prefers shellEnv when present, and falls back to procEnv + fallbackPath otherwise.
+	mergedShell := MergeCodexArchiveBaseEnv(
+		[]string{"PATH=/usr/bin:/bin", "ONLY_PROC=1"},
+		map[string]string{
+			"PATH":            "/custom/node/bin:/usr/bin:/bin",
+			"OPENAI_API_KEY":  "fixture-shell-key",
+			"OPENAI_BASE_URL": "https://shell-provider.example.invalid/v1",
+		},
+		"/fallback/bin",
+	)
+	for _, want := range []string{
+		"PATH=/custom/node/bin:/usr/bin:/bin",
+		"OPENAI_API_KEY=fixture-shell-key",
+		"OPENAI_BASE_URL=https://shell-provider.example.invalid/v1",
+	} {
+		if !slices.Contains(mergedShell, want) {
+			t.Fatalf("MergeCodexArchiveBaseEnv(shell) = %q, missing %q", mergedShell, want)
+		}
+	}
+
+	mergedFallback := MergeCodexArchiveBaseEnv(
+		[]string{"PATH=/usr/bin:/bin", "KEEP=1"},
+		nil,
+		"/login/wrap:/login/native",
+	)
+	if !slices.Contains(mergedFallback, "PATH=/login/wrap:/login/native") || !slices.Contains(mergedFallback, "KEEP=1") {
+		t.Fatalf("MergeCodexArchiveBaseEnv(fallback) = %q", mergedFallback)
+	}
+
+	// PlanCodexArchiveDirect preserves shell env, lets alias leading assignments override shell defaults,
+	// ignores alias CODEX_HOME, and never invokes shellEnvFn when direct rewrite is not needed.
+	probed := false
+	bin, args, env, handled, err := PlanCodexArchiveDirect(
+		[]string{"OPENAI_BASE_URL=https://alias-override.example.invalid/v1", "CODEX_HOME=/bad", "codex", "-m", "team"},
+		true,
+		func() (bool, string) { return true, "/login/native/codex" },
+		func() map[string]string {
+			probed = true
+			return map[string]string{
+				"PATH":            "/custom/node/bin:/usr/bin:/bin",
+				"OPENAI_API_KEY":  "fixture-shell-key",
+				"OPENAI_BASE_URL": "https://shell-default.example.invalid/v1",
+			}
+		},
+		"archive", "thread-1",
+		[]string{"PATH=/usr/bin:/bin"},
+		"/login/native",
+	)
+	if err != nil || !handled || !probed || bin != "/login/native/codex" {
+		t.Fatalf("PlanCodexArchiveDirect = (%q, %q, handled=%v, probed=%v, err=%v)", bin, args, handled, probed, err)
+	}
+	if !slices.Equal(args, []string{"-m", "team", "archive", "thread-1"}) {
+		t.Fatalf("PlanCodexArchiveDirect args = %q", args)
+	}
+	for _, want := range []string{
+		"PATH=/custom/node/bin:/usr/bin:/bin",
+		"OPENAI_API_KEY=fixture-shell-key",
+		"OPENAI_BASE_URL=https://alias-override.example.invalid/v1",
+	} {
+		if !slices.Contains(env, want) {
+			t.Fatalf("PlanCodexArchiveDirect env = %q, missing %q", env, want)
+		}
+	}
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "CODEX_HOME=") {
+			t.Fatalf("PlanCodexArchiveDirect unexpectedly kept CODEX_HOME=%q", entry)
+		}
+	}
+
+	probed = false
+	_, _, _, handled, err = PlanCodexArchiveDirect(
+		[]string{"codex", "-m", "team"},
+		true,
+		func() (bool, string) { return false, "" },
+		func() map[string]string { probed = true; return nil },
+		"archive", "thread-1",
+		[]string{"PATH=/usr/bin:/bin"},
+		"",
+	)
+	if err != nil || handled || probed {
+		t.Fatalf("PlanCodexArchiveDirect(safe canonical) = (handled=%v, probed=%v, err=%v), want false/false/nil", handled, probed, err)
+	}
+}

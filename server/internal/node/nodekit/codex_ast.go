@@ -1811,6 +1811,113 @@ func BuildCodexArchiveDirectArgs(argv []string, nativeBin, sub, thread string, b
 	return resolvedBin, cmdArgs, env
 }
 
+// DiscoveredShellPath extracts the login shell's original PATH section from launcherScript output.
+func DiscoveredShellPath(body string) string {
+	parts := strings.SplitN(body, "\x1d", 11)
+	if len(parts) < 10 {
+		return ""
+	}
+	return strings.TrimRight(parts[9], "\r\n")
+}
+
+// CodexWrapperLookupPath returns the login-shell PATH when launcher discovery has loaded a
+// non-empty one, smoothly falling back to procPath otherwise.
+func CodexWrapperLookupPath(loaded bool, shellPath, procPath string) string {
+	if loaded && shellPath != "" {
+		return shellPath
+	}
+	return procPath
+}
+
+// AuditCanonicalCodexResumeTarget checks whether canonical wrapper path p is safe for the
+// default Codex home under lookupPath; when unsafe, it resolves a verified native Codex
+// target from lookupPath or bundled CLI.
+func AuditCanonicalCodexResumeTarget(
+	p, lookupPath, home, bundled string,
+	isCLI func(string) bool,
+	probeScript func(path, home string) (agent, program string, senv map[string]string, sargs []string, envUnknown, hasRemote, ok bool),
+) (unsafe bool, nativeBin string) {
+	if agent, prog, senv, _, envUnknown, hasRemote, ok := probeScript(p, home); ok && agent == "codex" && !envUnknown && senv["CODEX_HOME"] == "" && !hasRemote {
+		if CodexWrapperChainSafeForDefaultHome(p, prog, lookupPath, home, isCLI, probeScript) {
+			return false, ""
+		}
+	}
+	return true, ResolveCanonicalCodexResumeTarget(p, lookupPath, home, bundled, isCLI, probeScript)
+}
+
+// MergeCodexArchiveBaseEnv builds the base environment for a direct alias archive/unarchive
+// command targeting a verified native Codex binary. When the login-shell environment probe
+// succeeds, its variables are used (matching the interactive-shell archive path); otherwise
+// it falls back to procEnv, applying fallbackPath to PATH when non-empty.
+func MergeCodexArchiveBaseEnv(procEnv []string, shellEnv map[string]string, fallbackPath string) []string {
+	if len(shellEnv) > 0 {
+		keys := make([]string, 0, len(shellEnv))
+		for k := range shellEnv {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		out := make([]string, 0, len(keys)+1)
+		hasPath := false
+		for _, k := range keys {
+			v := shellEnv[k]
+			if k == "PATH" {
+				hasPath = true
+				if v == "" && fallbackPath != "" {
+					v = fallbackPath
+				}
+			}
+			out = append(out, k+"="+v)
+		}
+		if !hasPath && fallbackPath != "" {
+			out = append(out, "PATH="+fallbackPath)
+		}
+		return out
+	}
+	out := slices.Clone(procEnv)
+	if fallbackPath != "" {
+		out = slices.DeleteFunc(out, func(e string) bool {
+			k, _, _ := strings.Cut(e, "=")
+			return k == "PATH"
+		})
+		out = append(out, "PATH="+fallbackPath)
+	}
+	return out
+}
+
+// PlanCodexArchiveDirect decides whether a Codex archive/unarchive launcher must bypass an
+// unsafe canonical PATH wrapper via direct execution of a verified native binary, and returns
+// the resolved executable, argv, and merged shell+alias environment.
+func PlanCodexArchiveDirect(
+	argv []string,
+	ok bool,
+	canonicalTarget func() (unsafe bool, nativeBin string),
+	shellEnvFn func() map[string]string,
+	sub, thread string,
+	procEnv []string,
+	fallbackPath string,
+) (bin string, cmdArgs, env []string, handled bool, err error) {
+	if ok && CodexArgvUsesUnsafeLookup(argv) {
+		return "", nil, nil, true, errors.New("codex archive: refusing launcher with relative Codex path or PATH override")
+	}
+	if !ok || !CodexArgvInvokesBareCodex(argv) {
+		return "", nil, nil, false, nil
+	}
+	unsafe, nativeBin := canonicalTarget()
+	if !unsafe {
+		return "", nil, nil, false, nil
+	}
+	if nativeBin == "" {
+		return "", nil, nil, true, errors.New("codex archive: refusing wrapper that overrides CODEX_HOME or --remote without a verified native binary")
+	}
+	var shellEnv map[string]string
+	if shellEnvFn != nil {
+		shellEnv = shellEnvFn()
+	}
+	baseEnv := MergeCodexArchiveBaseEnv(procEnv, shellEnv, fallbackPath)
+	bin, cmdArgs, env = BuildCodexArchiveDirectArgs(argv, nativeBin, sub, thread, baseEnv)
+	return bin, cmdArgs, env, true, nil
+}
+
 // ReadScriptHead reads a script's first maxLines lines (capped at headSize bytes) and returns
 // an error for non-scripts (missing #! or NUL bytes).
 func ReadScriptHead(path string, maxLines, headSize int) (string, error) {

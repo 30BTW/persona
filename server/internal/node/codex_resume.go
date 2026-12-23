@@ -203,17 +203,19 @@ func (n *Node) codexCanonicalBin() string {
 	return ""
 }
 
+func (n *Node) codexLookupPATH() string {
+	launcherCache.Lock()
+	loaded, shellPath := !launcherCache.at.IsZero(), launcherCache.shellPath
+	launcherCache.Unlock()
+	return nodekit.CodexWrapperLookupPath(loaded, shellPath, os.Getenv("PATH"))
+}
+
 func (n *Node) codexCanonicalResumeTarget() (unsafe bool, nativeBin string) {
 	p := n.codexCanonicalBin()
 	if p == "" || codexCLIExecutable(p) {
 		return false, ""
 	}
-	if agent, prog, senv, _, envUnknown, hasRemote, ok := codexWrapperProbeFn(p, n.home); ok && agent == "codex" && !envUnknown && senv["CODEX_HOME"] == "" && !hasRemote {
-		if nodekit.CodexWrapperChainSafeForDefaultHome(p, prog, os.Getenv("PATH"), n.home, codexCLIExecutable, codexWrapperProbeFn) {
-			return false, ""
-		}
-	}
-	return true, nodekit.ResolveCanonicalCodexResumeTarget(p, os.Getenv("PATH"), n.home, bundledCodexCLI(), codexCLIExecutable, codexWrapperProbeFn)
+	return nodekit.AuditCanonicalCodexResumeTarget(p, n.codexLookupPATH(), n.home, bundledCodexCLI(), codexCLIExecutable, codexWrapperProbeFn)
 }
 
 // codexResumeSafeArgv rewrites bare "codex" in argv to a verified native Codex binary when
@@ -266,7 +268,7 @@ func (n *Node) codexResumeLauncher(ctx context.Context, launcher string) string 
 		if path != "" && path != n.bin && !codexCLIExecutable(path) {
 			p, err := scriptProbeIn(path, n.home, nil)
 			if err != nil || p.Agent != "codex" || p.envUnknown || p.Env["CODEX_HOME"] != "" || codexOnRemote(p.Args) || codexScriptHasRemote(path, n.home) ||
-				!nodekit.CodexWrapperChainSafeForDefaultHome(path, p.program, os.Getenv("PATH"), n.home, codexCLIExecutable, codexWrapperProbeFn) {
+				!nodekit.CodexWrapperChainSafeForDefaultHome(path, p.program, n.codexLookupPATH(), n.home, codexCLIExecutable, codexWrapperProbeFn) {
 				return fallback()
 			}
 		}
