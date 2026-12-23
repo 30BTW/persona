@@ -54,13 +54,29 @@ func View(f Facts, now time.Time) assistantwire.TodoSummary {
 // place is f's placement at now, next_change_at included.
 func place(f *Facts, now time.Time) placement {
 	p := read(f, now).place()
-	if f.Canonical == nil && p.Reason != assistantwire.TodoReasonQueued {
+	if (f.Canonical == nil || f.hasCanonicalFollowUpStartFailure()) && p.Reason != assistantwire.TodoReasonQueued {
 		p.NextChangeAt = nextChange(f, now, p.TodoSummary)
 	}
 	if until := f.DecisionLaterUntil; until.After(now) {
 		p.NextChangeAt = earliest(p.NextChangeAt, until)
 	}
 	return p
+}
+
+func (f *Facts) hasCanonicalFollowUpStartFailure() bool {
+	return f.Canonical != nil && f.Canonical.Lifecycle == "open" && f.Canonical.ExecutionState == "start_failed" &&
+		f.HasPriorAgentRound() && !f.Superseded && !f.cancelledStart()
+}
+
+func boardSectionForLegacy(p placement) string {
+	switch p.Section {
+	case assistantwire.TodoListSectionJustFinished:
+		return string(assistantwire.TodoBoardSectionKeyPendingReview)
+	case assistantwire.TodoListSectionCanWait:
+		return "needs_you"
+	default:
+		return string(p.Section)
+	}
 }
 
 // place is used when rendering a related row without its next change.
@@ -78,6 +94,18 @@ func (r *reading) place() placement {
 			facts := *r.f
 			facts.Canonical = nil
 			return read(&facts, r.now).legacyPlace()
+		}
+		// A follow-up or retry start failure on a task that already ran a prior agent round must not
+		// overwrite the task's headline status to start_failed: project from the prior round's completed/live
+		// state while keeping start_error/start_failure available as a follow-up retry error (#39513).
+		if r.f.hasCanonicalFollowUpStartFailure() {
+			facts := *r.f
+			facts.Canonical = nil
+			p := read(&facts, r.now).legacyPlace()
+			if p.boardSection == "" {
+				p.boardSection = boardSectionForLegacy(p)
+			}
+			return p
 		}
 		return r.canonicalPlace()
 	}
@@ -140,7 +168,7 @@ func (r *reading) legacyOwn() placement {
 	if p, ok := r.closedWork(); ok { // rows 6, 7
 		return p
 	}
-	if r.f.StartError != "" { // row 1, then 12 to 14
+	if r.f.StartError != "" && !r.f.HasPriorAgentRound() { // row 1, then 12 to 14
 		return r.failedStart()
 	}
 	for _, row := range []func() (placement, bool){
@@ -971,7 +999,7 @@ func (r *reading) rest() placement {
 
 func (r *reading) markInactive(p *placement) {
 	f := r.f
-	failed := f.Canonical == nil && f.StartError != "" || f.Canonical != nil && f.Canonical.ExecutionState == "start_failed"
+	failed := !f.HasPriorAgentRound() && (f.Canonical == nil && f.StartError != "" || f.Canonical != nil && f.Canonical.ExecutionState == "start_failed")
 	linked := slices.ContainsFunc(f.Agents, func(a Agent) bool { return a.DismissedAt == nil })
 	if f.Unreached || !failed && (f.Kind == kindConcern || !linked && f.Origin == "") {
 		return

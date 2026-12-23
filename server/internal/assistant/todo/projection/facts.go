@@ -445,7 +445,37 @@ func cancelledFacts(f Facts) bool {
 		f.Canonical != nil && f.Canonical.Lifecycle == "cancelled"
 }
 
+// HasPriorAgentRound reports whether the task already ran a prior non-dismissed
+// agent round (not itself a failed start), so a subsequent start_error reflects
+// a follow-up/retry failure rather than the task never starting (#39513).
+func (f *Facts) HasPriorAgentRound() bool {
+	if f == nil {
+		return false
+	}
+	for _, a := range f.Agents {
+		if a.SessionID == "" || a.DismissedAt != nil || a.StartError != "" {
+			continue
+		}
+		failed := false
+		for i := range f.Sessions {
+			if s := &f.Sessions[i]; s.MachineID == a.MachineID && s.SessionID == a.SessionID {
+				if s.StartError != "" || s.Starting {
+					failed = true
+				}
+				break
+			}
+		}
+		if !failed {
+			return true
+		}
+	}
+	return false
+}
+
 func isFailedStart(f Facts) bool {
+	if f.HasPriorAgentRound() {
+		return false
+	}
 	if f.Canonical != nil {
 		return f.Canonical.ExecutionState == "start_failed"
 	}

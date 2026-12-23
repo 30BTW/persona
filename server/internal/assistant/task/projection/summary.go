@@ -21,7 +21,7 @@ func Summary(manager assistantwire.TaskManagerID, facts *todoview.Facts, view as
 	task := assistantwire.TaskSummary{
 		ID: assistantwire.TaskID(facts.ID), Manager: manager, Title: assistantwire.TaskTitle(facts.Title),
 		UpdatedAt: facts.UpdatedAt.UTC(), Phase: phase,
-		CreatedAt: utcTime(facts.CreatedAt), DoneAt: utcPtr(facts.DoneAt), CancelledAt: utcPtr(cancelledAtOf(facts, phase)),
+		CreatedAt: utcTime(facts.CreatedAt), DoneAt: utcPtr(doneAtOf(facts, phase)), CancelledAt: utcPtr(cancelledAtOf(facts, phase)),
 		DueAt: utcPtr(facts.DueAt), Project: facts.Project,
 		SeenAt: utcPtr(facts.SeenAt), PartOf: assistantwire.TaskID(facts.PartOf),
 		EffectiveDirectionID:   wireids.ConversationID(facts.EffectiveDirectionID),
@@ -30,7 +30,7 @@ func Summary(manager assistantwire.TaskManagerID, facts *todoview.Facts, view as
 		Quiet:                  facts.Quiet,
 		Priority:               priorityOf(facts.Priority),
 	}
-	if facts.StartError != "" {
+	if startFailed(facts) {
 		task.FailedStartSuperseded = assistantwire.FailedStartSupersededFalse
 		if facts.Superseded {
 			task.FailedStartSuperseded = assistantwire.FailedStartSupersededTrue
@@ -93,6 +93,20 @@ func utcPtr(at *time.Time) time.Time {
 		return time.Time{}
 	}
 	return at.UTC()
+}
+
+// doneAtOf keeps stored done_at only for closed/cancelled tasks and active initial failed starts.
+// Follow-up retry start failures after a prior agent round (and retries that already moved to
+// queued or running) stay open on the Core wire without failed_start_superseded=false, so omitting
+// FailTodo's done_at prevents Core TaskSummary consumers from classifying them as closed history.
+func doneAtOf(facts *todoview.Facts, phase assistantwire.CoreTaskPhase) *time.Time {
+	if facts.DoneAt == nil {
+		return nil
+	}
+	if phase == assistantwire.CoreTaskPhaseDone || phase == assistantwire.CoreTaskPhaseCancelled || startFailed(facts) {
+		return facts.DoneAt
+	}
+	return nil
 }
 
 // cancelledAtOf normalizes the cancellation timestamp the same boundary rule formatTodo applies: a cancellation whose
@@ -209,6 +223,9 @@ func needsOf(view assistantwire.TodoSummary) *assistantwire.CoreTaskNeeds {
 }
 
 func startFailed(f *todoview.Facts) bool {
+	if f.HasPriorAgentRound() {
+		return false
+	}
 	if f.Canonical != nil {
 		return f.Canonical.ExecutionState == "start_failed"
 	}

@@ -1080,11 +1080,12 @@ func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (snap toolSn
 			foldCore[t.Name] = true
 		}
 		tool := map[string]any{"name": t.Name, "description": description, "inputSchema": schema}
-		if isAssistant() && (primary || !t.DeferLoading) && !compact {
+		if !compact && (isAssistant() && (primary || !t.DeferLoading) || !t.DeferLoading && t.Name == "report_to_supervisor") {
 			// Claude Code keeps these loaded up front (#5838); the tools the manager deferred and other MCP servers'
-			// stay behind ToolSearch (#7317).
+			// stay behind ToolSearch (#7317). Agent sessions also keep report_to_supervisor loaded up front so
+			// read-only/plan Claude Code workers never lose the reporting channel behind ToolSearch (#39513).
 			meta := map[string]any{"anthropic/alwaysLoad": true}
-			if t.PinnedLoading && !primary {
+			if isAssistant() && t.PinnedLoading && !primary {
 				meta[pinnedLoadingMeta] = true
 			}
 			tool["_meta"] = meta

@@ -129,7 +129,11 @@ func CoreFor(scene Scene, supervising bool) []string {
 // FoldCallableCore reports whether persona_tool_call still dispatches a direct core tool: the supervising supplement
 // comes and goes with the conversation's open tasks, and a client that listed tools before it came keeps its list
 // (Antigravity refuses a name missing from it), so the fold stays its way to these tools (#36518).
-func FoldCallableCore(name string) bool { return slices.Contains(SupervisingCoreTools, name) }
+// report_to_supervisor is also fold-callable so agent sessions whose client deferred direct MCP tools behind
+// tool search can always discover it through persona_tools_search and invoke it via persona_tool_call (#39513).
+func FoldCallableCore(name string) bool {
+	return name == "report_to_supervisor" || slices.Contains(SupervisingCoreTools, name)
+}
 
 // Core returns the fixed direct-connect core set for a folding scene, sorted by name. It returns nil for scenes
 // without a new core (Background, Aside, Guest), whose existing narrow semantics are unchanged (a side chat's listing
