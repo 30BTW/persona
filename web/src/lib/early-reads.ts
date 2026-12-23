@@ -28,6 +28,7 @@ export function itemsPageQuery(foldBackground = false, timeline?: ItemsTimelineQ
   else if (classes == null && foldBackground) query += "&fold_background=1";
   return query;
 }
+
 const MAX_AGE_MS = 15_000;
 type AssistantContext = { owner: string; token: string; page: string; route: string };
 type AssistantAnswer = { body: AssistantInfo; etag: string | null | undefined };
@@ -182,7 +183,9 @@ export function takeEarlyItems(
     items = undefined;
     return undefined;
   }
-  const expectedQuery = query ?? itemsPageQuery(foldBackground);
+  // Startup and hover reads never request display metadata, so `timeline_meta=1` is the only safe difference: it
+  // does not change the returned items or folds. fold_classes/fold_background differences never match.
+  const expectedQuery = (query ?? itemsPageQuery(foldBackground)).replace("&timeline_meta=1", "");
   if (early.path !== path || replacing || early.query !== expectedQuery) return undefined;
   items = undefined;
   if (!matches(early, currentContext(owner)) || early.itemRoute !== (managerHeaderFor(path) ?? "")) return undefined;

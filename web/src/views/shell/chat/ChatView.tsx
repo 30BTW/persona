@@ -101,6 +101,9 @@ const PutInTerminal = lazy(() => import("../../chat/PutInTerminal").then((m) => 
 // The first page refused while the chat's computer is updated (#35788): off the first screen, words and all. The
 // load-error notice and hint show it in their place, so they keep their conditions and Retry.
 const ItemsUpdatingNotice = lazy(() => import("../../chat/ItemsUpdatingNotice"));
+// The policy module stays lazy (its projection is not first-screen code); once loaded, later mounts and session
+// switches compute their initial read policy during render instead of after an effect changed the fold key.
+let timelineReadPolicyCache: typeof import("../../../lib/timeline-policy").timelineReadPolicy | undefined;
 import { scrollBehavior } from "../../../ui/stream/motion";
 import { segmentChanges, shiftAbove, type SizeChange } from "../../chat/offscreen";
 import { workHeadCover } from "../../chat/work-head";
@@ -847,31 +850,41 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const foldPolicyOn = Boolean(assistantInfo ? foldsBackgroundRounds(sid, assistantInfo, backgroundPlacementFolded) : isMain && backgroundPlacementFolded !== false);
   const foldSurface = Boolean((isMain || (assistant && assistantInfo?.leaders?.includes(sid))) && !fullLog && !detachBackground);
   const timelineCapability = hubFeatures.includes("assistant_timeline_v1");
-  const [timelinePolicy, setTimelinePolicy] = useState<TimelineReadPolicy>();
+  // Only an adopted timeline replaces the legacy background-fold preference. The server keeps sending the
+  // recommended effective_timeline before adoption; using it here would re-fold rounds a user explicitly unfolded.
+  const timelineEffective = timelineCapability && publicPlacements?.layout.timeline?.adopted === true
+    ? publicPlacements.effective_timeline : undefined;
+  const [, setTimelinePolicyLoaded] = useState(false);
   useEffect(() => {
-    let current = true;
-    const effective = timelineCapability ? publicPlacements?.effective_timeline : undefined;
-    if (!effective) {
-      setTimelinePolicy(undefined);
-      return () => { current = false; };
+    if (!timelineEffective) return;
+    // Publish readiness even when the chunk landed between render and this effect; an unchanged state bails out.
+    if (timelineReadPolicyCache) {
+      setTimelinePolicyLoaded(true);
+      return;
     }
+    let current = true;
     void import("../../../lib/timeline-policy").then(({ timelineReadPolicy }) => {
-      if (current) setTimelinePolicy(timelineReadPolicy(
-        effective, phoneViewport ? "compact" : "regular",
-        publicPlacements?.layout.owner, publicPlacements?.effective !== undefined,
-      ));
+      timelineReadPolicyCache = timelineReadPolicy;
+      if (current) setTimelinePolicyLoaded(true);
     });
     return () => { current = false; };
-  }, [timelineCapability, publicPlacements, phoneViewport]);
-  const timelineFold = Boolean(timelinePolicy && foldSurface);
-  const requestFoldBackground = timelineFold || Boolean(foldPolicyOn && foldSurface);
+  }, [timelineEffective]);
+  const timelinePolicy: TimelineReadPolicy | undefined = timelineEffective && timelineReadPolicyCache
+    ? timelineReadPolicyCache(timelineEffective, phoneViewport ? "compact" : "regular", publicPlacements?.layout.owner, publicPlacements?.effective !== undefined)
+    : undefined;
+  const adoptedPolicy = foldSurface ? timelinePolicy : undefined;
+  // Adoption ends the legacy fold_background path, including the first load while the lazy chunk is pending; an
+  // all-outside policy stays un-folded too.
+  const requestFoldBackground = timelineEffective
+    ? Boolean(adoptedPolicy?.foldClasses)
+    : foldPolicyOn && foldSurface;
   const live = useTranscript(mid, sid, {
     starting: Boolean(launching), updatedAt: session?.updated_at, rev: session?.rev, clearFloorSeq: session?.clear_floor_seq,
     cache: cache ?? (mainCache ? { ...mainCache, main: true } : undefined), assistant,
     foldBackground: requestFoldBackground,
     timeline: timelineCapability && assistant ? {
       meta: true,
-      ...(timelineFold && timelinePolicy ? { foldClasses: timelinePolicy.foldClasses, cacheKey: timelinePolicy.key } : {}),
+      ...(adoptedPolicy ? { foldClasses: adoptedPolicy.foldClasses, cacheKey: adoptedPolicy.key } : {}),
     } : undefined,
     skipCacheSave: fullLog,
     idle: idle || state === "needs_you", pendingInput: () => previewInput.current,

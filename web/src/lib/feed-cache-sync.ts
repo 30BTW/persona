@@ -179,7 +179,7 @@ async function writeNow(scope: string, source: FeedCache): Promise<boolean> {
 
 /** Load a session's cached page from IndexedDB for the current credential scope. */
 export async function hydrateCachedFeedPage(
-  scope: string | null, mid: string, sid: string, manager?: string, timelineKey?: string,
+  scope: string | null, mid: string, sid: string, manager?: string, timelineKey?: string, foldBackground?: boolean,
 ): Promise<FeedCache | null> {
   if (!scope || scope !== feedCacheScope() || conversationDeleted(mid, sid) || !idbSupported()) return null;
   const idbScope = currentIDBScope(scope);
@@ -189,8 +189,16 @@ export async function hydrateCachedFeedPage(
     const page = await idb.readFeedCachePage(idbScope, mid, sid, () => scope === feedCacheScope() && !conversationDeleted(mid, sid));
     if (!page || scope !== feedCacheScope() || conversationDeleted(mid, sid)) return null;
     const valid = validateFeedPage(page);
-    if (!valid || (manager !== undefined && (valid.manager ?? "") !== manager)
-      || (timelineKey !== undefined && valid.timelineKey !== undefined && valid.timelineKey !== timelineKey)) {
+    // "f"/"r" are the legacy fold_background modes; any other key identifies an explicit timeline policy (owner,
+    // view and selected classes). That policy only accepts pages stamped with its exact key, so an untagged page
+    // from an older client cannot be continued with after_seq and then saved under the new policy identity.
+    const explicitPolicy = timelineKey !== undefined && timelineKey !== "f" && timelineKey !== "r";
+    const policyMismatch = timelineKey !== undefined && (explicitPolicy
+      ? valid?.timelineKey !== timelineKey
+      : valid?.timelineKey !== undefined && valid.timelineKey !== timelineKey);
+    const foldShapeMismatch = foldBackground === false
+      && valid?.items.some((item) => item.kind === "fold" && item.fold?.scope === "background");
+    if (!valid || (manager !== undefined && (valid.manager ?? "") !== manager) || policyMismatch || foldShapeMismatch) {
       if (!valid) void idb.deleteFeedCachePage(idbScope, mid, sid).catch(() => {});
       return null;
     }
@@ -269,6 +277,6 @@ export async function runFeedCacheSync(op: number, ...args: unknown[]): Promise<
   else if (op === 2) await deleteCachedPage(args[0] as string, args[1] as string, args[2] as string);
   else if (op === 3) await deleteCachedConversation(args[0] as string, args[1] as string);
   else if (op === 4) return writeCachedFeedPage(args[0] as string | null, args[1] as FeedCache, args[2] as number | undefined, args[3] as number | undefined, args[4] as number | undefined);
-  else if (op === 5) return hydrateCachedFeedPage(args[0] as string | null, args[1] as string, args[2] as string, args[3] as string | undefined, args[4] as string | undefined);
+  else if (op === 5) return hydrateCachedFeedPage(args[0] as string | null, args[1] as string, args[2] as string, args[3] as string | undefined, args[4] as string | undefined, args[5] as boolean | undefined);
   else if (op === 6) return reconcileCachedResponse(args[0] as { history: string; covered: number }, args[1] as ItemsPage, args[2] as number | undefined, args[3] as Item[], args[4] as boolean);
 }

@@ -4,11 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { currentLanguage } from "../../i18n";
 import { credentialOwner, sessionPath, setToken } from "../../lib/api";
-import { PAGE, startEarlyReads, takeEarlyAssistant, takeEarlyItems } from "../../lib/early-reads";
-import { feedCacheScope, readMemoryPage, writeFeedCache } from "../../lib/feed-cache";
+import { PAGE, prefetchSessionItems, startEarlyReads, takeEarlyAssistant, takeEarlyItems } from "../../lib/early-reads";
+import { clearMemoryPages, feedCacheScope, readMemoryPage, writeFeedCache } from "../../lib/feed-cache";
 import type { listenSession } from "../../lib/store";
 import type { Item, ItemsPage } from "../../lib/types";
-import { ITEMS_AUTO_RETRY_DELAYS_MS, resetStalePullsForTests, useTranscript, type Transcript } from "./useTranscript";
+import { ITEMS_AUTO_RETRY_DELAYS_MS, resetStalePullsForTests, useTranscript, type Transcript, type TranscriptTimelineRead } from "./useTranscript";
 
 const { send } = vi.hoisted(() => ({ send: vi.fn() }));
 type Listener = Parameters<typeof listenSession>[2];
@@ -36,15 +36,17 @@ const requestedItems = () => fetcher.mock.calls.map(([url]) => url).filter((url)
 let root: Root;
 let shown: Transcript;
 
-function Probe({ mid = "m", sid = "main", ...opts }: {
+function Probe({ mid = "m", sid = "main", foldBackground, timeline, ...opts }: {
   mid?: string;
   sid?: string;
   updatedAt?: string;
   rev?: number;
+  foldBackground?: boolean;
+  timeline?: TranscriptTimelineRead;
   onNewestItemsRequested?: () => void;
   onFirstItemsRead?: () => void;
 }) {
-  shown = useTranscript(mid, sid, opts);
+  shown = useTranscript(mid, sid, { ...opts, foldBackground, timeline });
   return <div>{shown.items.map((row) => row.text).join("|")}</div>;
 }
 
@@ -201,6 +203,37 @@ it.each(["reconnect", "clear", "manual refresh", "history replacement"])("uses a
   expect(requestedItems()).toEqual([pageURL, pageURL]);
   expect(shown.items.at(-1)?.id).toBe("fresh");
   await expect(takeEarlyItems(mainPath, credentialOwner())).resolves.toEqual(earlyPage);
+});
+
+it("reuses a hover prefetch for a metadata-only adopted timeline read without a second items request", async () => {
+  // No cached seed and no startup early read: the pointer-down prefetch is the only request in flight.
+  clearMemoryPages();
+  fetcher.mockResolvedValueOnce(Response.json(earlyPage));
+  prefetchSessionItems("m", "main");
+  expect(requestedItems()).toEqual([pageURL]);
+
+  await render({
+    foldBackground: false,
+    timeline: { meta: true, foldClasses: "", cacheKey: "policy-all-outside" },
+  });
+  expect(requestedItems()).toEqual([pageURL]);
+  expect(shown.items.map((row) => row.id)).toEqual(["early"]);
+});
+
+it("does not reuse a hover prefetch across different fold_classes", async () => {
+  clearMemoryPages();
+  fetcher.mockResolvedValueOnce(Response.json(earlyPage));
+  prefetchSessionItems("m", "main");
+  expect(requestedItems()).toEqual([pageURL]);
+
+  fetcher.mockResolvedValueOnce(Response.json({ ...earlyPage, items: [item("policy", 1)] }));
+  await render({
+    foldBackground: true,
+    timeline: { meta: true, foldClasses: "mode_change", cacheKey: "policy-mode-change" },
+  });
+  expect(requestedItems()).toHaveLength(2);
+  expect(requestedItems()[1]).toContain("fold_classes=mode_change");
+  expect(shown.items.map((row) => row.id)).toEqual(["policy"]);
 });
 
 it("does not apply an early page after unmount, even if the same conversation has remounted", async () => {

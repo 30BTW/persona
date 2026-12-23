@@ -77,6 +77,7 @@ afterEach(() => {
   Object.assign(getState(), { assistant: null });
   resetManagerChoice();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -1731,6 +1732,124 @@ describe("Phase 2 fold_background=1, background fold lazy expansion, and continu
     const cached = readMemoryPage(scope, "m", "policy-session");
     expect(cached?.items.map((row) => row.id)).toEqual(["new-10", "new-11"]);
     expect(cached?.timelineKey).toContain("hub-a|owner-a|entry|policy-b");
+  });
+
+  it("rejects an untagged legacy cache page under an explicit timeline policy, including folded legacy pages", async () => {
+    writeMemoryPage(scope, saved({
+      sessionID: "untagged-policy",
+      items: [item("legacy-10", 10, "Legacy row", "user"), item("legacy-11", 11, "Legacy reply")],
+    }));
+
+    render({
+      sid: "untagged-policy", cacheMain: false, foldBackground: true,
+      timeline: { meta: true, foldClasses: "mode_change", cacheKey: "hub-a|owner-a|entry|policy-a" },
+    });
+    expect(renders[0]).toEqual({ loading: true, ids: [] });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].path).toContain("fold_classes=mode_change");
+    expect(calls[0].path).not.toContain("after_seq=");
+
+    await answer({ items: [item("new-10", 10)], has_more: false, history: "v2", to_seq: 10 });
+    expect(ids()).toEqual(["new-10"]);
+  });
+
+  it("keeps accepting untagged pages in the legacy fold modes when their item shape fits", async () => {
+    writeMemoryPage(scope, saved({
+      sessionID: "legacy-mode", coveredSeq: 11,
+      items: [item("legacy-10", 10, "Legacy row", "user"), item("legacy-11", 11, "Legacy reply")],
+    }));
+    render({ sid: "legacy-mode", cacheMain: false, foldBackground: true });
+    expect(renders[0].ids).toEqual(["legacy-10", "legacy-11"]);
+    expect(calls[0].path).toContain("after_seq=11");
+  });
+
+  it("does not let a slow IndexedDB hydration from the previous policy replace the new policy frame or read", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("indexedDB", {});
+    type Hydration = { foldKey: unknown; resolve: (page: FeedCache | null) => void };
+    const hydrations: Hydration[] = [];
+    const runner = feedCacheRunner as Required<typeof feedCacheRunner>;
+    const originalRun = runner.run;
+    vi.spyOn(runner, "run").mockImplementation((op: number, ...args: unknown[]) => {
+      if (op === 5) {
+        let resolve!: (page: FeedCache | null) => void;
+        const promise = new Promise<FeedCache | null>((done) => { resolve = done; });
+        hydrations.push({ foldKey: args[4], resolve });
+        return promise;
+      }
+      return originalRun(op, ...args);
+    });
+
+    const policyA = { meta: true, foldClasses: "mode_change", cacheKey: "policy-a" };
+    const policyB = { meta: true, foldClasses: "patrol_followup", cacheKey: "policy-b" };
+    render({ sid: "race-session", cacheMain: false, foldBackground: true, timeline: policyA });
+    expect(hydrations).toHaveLength(1);
+    expect(hydrations[0].foldKey).toBe("policy-a");
+    // The first full read is waiting while hydration is pending (the read starts after hydration settles).
+    expect(calls).toHaveLength(0);
+
+    render({ sid: "race-session", cacheMain: false, foldBackground: true, timeline: policyB });
+    // A policy change reloads the active read directly; it does not mount a second IDB hydration.
+    expect(hydrations).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].path).toContain("fold_classes=patrol_followup");
+    const policyBRead = calls[0];
+    await answer({ items: [item("b-10", 10, "Policy B", "user")], has_more: false, history: "v2", to_seq: 10 });
+    expect(ids()).toEqual(["b-10"]);
+
+    await act(async () => {
+      hydrations[0].resolve(saved({
+        sessionID: "race-session", timelineKey: "policy-a",
+        items: [item("stale-a-10", 10, "Stale A", "user"), item("stale-a-11", 11, "Stale A reply")],
+      }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(ids()).toEqual(["b-10"]);
+    // The discarded hydration must not trigger its deferred readPage() on top of policy B's read.
+    expect(calls).toHaveLength(0);
+    expect(policyBRead.path).toContain("fold_classes=patrol_followup");
+  });
+
+  it("drops a stale deeper-history IDB page when the fold policy changes while it is pending", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("indexedDB", {});
+    let resolveHydration: (page: FeedCache | null) => void = () => {};
+    const runner = feedCacheRunner as Required<typeof feedCacheRunner>;
+    const originalRun = runner.run;
+    vi.spyOn(runner, "run").mockImplementation((op: number, ...args: unknown[]) => {
+      if (op === 5) {
+        expect(args[4]).toBe("policy-a");
+        return new Promise<FeedCache | null>((done) => { resolveHydration = done; });
+      }
+      return originalRun(op, ...args);
+    });
+
+    // A synchronous localStorage/newest page exists, so this mount takes the deeper-history hydration branch.
+    writeFeedCache(scope, saved({
+      sessionID: "deep-race", coveredSeq: 11, timelineKey: "policy-a",
+      items: [item("new-10", 10, "Current A", "user"), item("new-11", 11, "Current A reply")],
+    }));
+    const policyA = { meta: true, foldClasses: "mode_change", cacheKey: "policy-a" };
+    const policyB = { meta: true, foldClasses: "patrol_followup", cacheKey: "policy-b" };
+    render({ sid: "deep-race", cacheMain: true, foldBackground: true, timeline: policyA });
+    expect(calls[0].path).toContain("after_seq=11");
+
+    render({ sid: "deep-race", cacheMain: true, foldBackground: true, timeline: policyB });
+    const policyBIndex = calls.findIndex((call) => call.path.includes("fold_classes=patrol_followup"));
+    expect(policyBIndex).toBeGreaterThanOrEqual(0);
+    await answer({ items: [item("b-20", 20, "Current B", "user")], has_more: false, history: "v1", to_seq: 20 }, policyBIndex);
+    expect(ids()).toEqual(["b-20"]);
+
+    await act(async () => {
+      resolveHydration(saved({
+        sessionID: "deep-race", timelineKey: "policy-a",
+        items: [item("stale-1", 1, "Stale older", "user"), item("stale-2", 2, "Stale older reply")],
+      }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(ids()).toEqual(["b-20"]);
   });
 
   it("preserves inherited ownerAlertAttempt and protectedSpan in saved memory cache across reconciliation (B04)", async () => {

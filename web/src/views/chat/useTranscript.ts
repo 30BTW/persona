@@ -394,9 +394,10 @@ const isBackgroundFoldItem = (item: Item) => item.kind === "fold" && item.fold?.
  *  (e.g. BackgroundActivity drawer or Main Chat with detached background mode enabled, #24004). */
 function compatibleFoldCache(page: FeedCache | null, foldBackground?: boolean, foldKey?: string): FeedCache | null {
   if (!page) return null;
-  // A page produced under another selected class set, layout owner/view or policy is never reused. Untagged pages
-  // from an older client remain acceptable only when their item shape fits the caller (the check below).
-  if (page.timelineKey !== undefined && page.timelineKey !== foldKey) return null;
+  // An explicit policy key (anything but the legacy "f"/"r") only accepts pages stamped with exactly that identity.
+  // An untagged page from before policy tagging may only serve those legacy modes; its fold shape is checked below.
+  if (page.timelineKey !== foldKey
+    && (page.timelineKey !== undefined || (foldKey !== "f" && foldKey !== "r"))) return null;
   if (!foldBackground && page.items.some(isBackgroundFoldItem)) return null;
   return page;
 }
@@ -2353,12 +2354,16 @@ export function useTranscript(mid: string, sid: string, opts: {
     const idbScope = cacheScope ?? memoryScope;
     const fromMemory = Boolean(idbScope && readMemoryPage(idbScope, mid, sid));
     if ((seed as FeedCache | null)?.coveredSeq === undefined && idbScope && feedCacheIDBSupported()) {
-      void (feedCacheRunner.run!(5, idbScope, mid, sid, cacheManager ?? "", foldKey) as Promise<FeedCache | null>).then((page) => {
-        if (dead) return;
+      const hydrationFoldKey = foldKey;
+      const hydrationPageRequest = pageRequest;
+      void (feedCacheRunner.run!(5, idbScope, mid, sid, cacheManager ?? "", foldKey, foldBackground) as Promise<FeedCache | null>).then((page) => {
+        // A policy/session switch or a newer page read disowns this asynchronous hydration. Its result must not
+        // replace the new policy's frame or trigger a second read on top of the one already in flight.
+        if (dead || foldKeyRef.current !== hydrationFoldKey || pageRequest !== hydrationPageRequest) return;
         const resolvedLive = liveSessionMeta(mid, sid, { rev: rev.current, updatedAt: updatedAt.current, clearFloorSeq: opts.clearFloorSeq });
         const afterClear = page ? feedCacheAfterClear(page, resolvedLive.clearFloorSeq) : null;
         if (page && !afterClear && !readOnly && !skipCacheSaveRef.current) dropCachedPage();
-        const livePage = compatibleFoldCache(afterClear, foldBackgroundRef.current, foldKey);
+        const livePage = compatibleFoldCache(afterClear, foldBackgroundRef.current, hydrationFoldKey);
         if (page && livePage) {
           seedPage = livePage; seedItems = latest = livePage.items ?? []; latestMore = livePage.hasMore ?? false;
           setItems(seedItems); setLoading(false); updateHasMore(latestMore);
@@ -2367,15 +2372,16 @@ export function useTranscript(mid: string, sid: string, opts: {
         }
         void readPage();
       }, () => {
-        if (!dead) void readPage();
+        if (!dead && foldKeyRef.current === hydrationFoldKey && pageRequest === hydrationPageRequest) void readPage();
       });
     } else {
       // Main cold reload: localStorage gave the newest 2 turns synchronously; also hydrate deeper continuous IDB history in parallel.
       if (!fromMemory && seed && idbScope && feedCacheIDBSupported()) {
-        void (feedCacheRunner.run!(5, idbScope, mid, sid, cacheManager ?? "", foldKey) as Promise<FeedCache | null>).then((page) => {
-          if (dead || !page || replacing.current) return;
+        const hydrationFoldKey = foldKey;
+        void (feedCacheRunner.run!(5, idbScope, mid, sid, cacheManager ?? "", foldKey, foldBackground) as Promise<FeedCache | null>).then((page) => {
+          if (dead || foldKeyRef.current !== hydrationFoldKey || !page || replacing.current) return;
           const resolvedLive = liveSessionMeta(mid, sid, { rev: rev.current, updatedAt: updatedAt.current, clearFloorSeq: opts.clearFloorSeq });
-          const livePage = compatibleFoldCache(feedCacheAfterClear(page, resolvedLive.clearFloorSeq), foldBackgroundRef.current, foldKey);
+          const livePage = compatibleFoldCache(feedCacheAfterClear(page, resolvedLive.clearFloorSeq), foldBackgroundRef.current, hydrationFoldKey);
           if (!livePage || !livePage.items.length) return;
           if (history.current && livePage.history && livePage.history !== history.current) return;
           const currentFirst = latest[0]?.seq ?? itemsRef.current[0]?.seq;

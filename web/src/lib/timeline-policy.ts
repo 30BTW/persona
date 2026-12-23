@@ -4,11 +4,9 @@ import type { UIPlacementFormFactor } from "./ui-placements-projection";
 import type {
   UIPlacementOwnerRef,
   UIPlacementTimelineBucket,
-  UIPlacementTimelineClassID,
 } from "./ui-placements-wire";
+import { parseTimelineEntryClass } from "./assistant-timeline-wire";
 import { projectTimeline } from "./timeline-projection";
-
-const KNOWN_CLASSES = new Set<UIPlacementTimelineClassID>(`supervision conversation_relay patrol_followup scheduled_task settled_dispatch settled_approval inbox_auto_forward extension_info task_done_notice auto_rollover today_briefing active_task_card answered_receipt draft_suggestion dynamic_view_report compaction_recap mode_change device_handoff`.split(" ") as UIPlacementTimelineClassID[]);
 
 function exactScope(effective: readonly UIPlacementTimelineBucket[] | undefined, scope: string) {
   return Array.isArray(effective) ? effective.find((bucket) => bucket?.scope === scope) : undefined;
@@ -26,12 +24,14 @@ export function effectiveTimelineForFormFactor(
   return undefined;
 }
 
-/** Stable server query order: only known class ids with position=inside. */
+/** Stable server query order: only movable classes known to this app with position=inside. */
 export function timelineFoldClasses(bucket: UIPlacementTimelineBucket | undefined): string {
   if (!bucket || !Array.isArray(bucket.entries)) return "";
   const classes = new Set<string>();
   for (const entry of bucket.entries) {
-    if (entry?.position === "inside" && KNOWN_CLASSES.has(entry.class_id)) classes.add(entry.class_id);
+    if (entry?.position !== "inside") continue;
+    const parsed = parseTimelineEntryClass(entry.class_id);
+    if (typeof parsed === "string" && parsed !== "protected" && parsed !== "unknown") classes.add(parsed);
   }
   return [...classes].sort().join(",");
 }
@@ -44,7 +44,7 @@ export function timelinePolicyFingerprint(
 ): string {
   const positions = (Array.isArray(bucket.entries) ? bucket.entries : [])
     .map((entry) => [entry.class_id, entry.position ?? ""])
-    .sort();
+    .sort((a, b) => a[0].localeCompare(b[0]));
   return JSON.stringify([
     owner?.hub_scope ?? "", owner?.manager_id ?? "", entryView ? "entry" : "layout", bucket.scope,
     bucket.initial_disclosure ?? "", bucket.grouping ?? "", bucket.style ?? "", positions,

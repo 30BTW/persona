@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { effectiveTimelineForFormFactor, effectiveTimelineForScope } from "./ui-placements-legacy-compat";
 import { timelineFoldClasses, timelinePolicyFingerprint, timelineReadPolicy } from "./timeline-policy";
+import { TIMELINE_ENTRY_CLASSES } from "./assistant-timeline-wire";
 import { uIPlacementManagerID, uIPlacementScope, type UIPlacementTimelineBucket, type UIPlacementTimelineClassID } from "./ui-placements-wire";
 
 const bucket = (scope: string, classes: UIPlacementTimelineClassID[] = ["patrol_followup", "mode_change"]): UIPlacementTimelineBucket => ({
@@ -38,6 +39,25 @@ describe("timeline read policy", () => {
     expect(timelineFoldClasses(undefined)).toBe("");
   });
 
+  it("derives the query from the wire class parser and always keeps protected/unknown outside", () => {
+    const movable = TIMELINE_ENTRY_CLASSES.filter((id) => id !== "protected" && id !== "unknown");
+    const inside = (class_id: string) => ({ class_id: class_id as UIPlacementTimelineClassID, position: "inside" as const });
+    const value = bucket("web:regular", []);
+    value.entries = [
+      ...TIMELINE_ENTRY_CLASSES.map((class_id) => inside(class_id)),
+      inside("future_class"),
+    ];
+    const expected = [...movable].sort().join(",");
+    expect(timelineFoldClasses(value)).toBe(expected);
+    expect(timelineFoldClasses(value).split(",")).not.toContain("protected");
+    expect(timelineFoldClasses(value).split(",")).not.toContain("unknown");
+    expect(timelineFoldClasses(value).split(",")).not.toContain("future_class");
+
+    const onlyLocked = bucket("web:regular", []);
+    onlyLocked.entries = [inside("protected"), inside("unknown")];
+    expect(timelineFoldClasses(onlyLocked)).toBe("");
+  });
+
   it("fingerprints owner, view and every effective presentation leaf independent of entry order", () => {
     const owner = { kind: "hub_public" as const, hub_scope: "hub-a", manager_id: uIPlacementManagerID("owner") };
     const a = bucket("web:regular");
@@ -49,5 +69,16 @@ describe("timeline read policy", () => {
     expect(timelineReadPolicy([a], "regular", owner, true)).toMatchObject({ foldClasses: "mode_change,patrol_followup" });
     const policy = timelineReadPolicy([a], "regular", owner, true)!;
     expect(policy.inside([{ id: "missing-metadata" }], () => undefined).size).toBe(0);
+  });
+
+  it("fingerprints class/position pairs in class order independent of entry order", () => {
+    const a = bucket("web:regular", ["mode_change", "patrol_followup"]);
+    const b = { ...a, entries: [...a.entries!].reverse() };
+    expect(timelinePolicyFingerprint(a)).toBe(timelinePolicyFingerprint(b));
+    const expected = JSON.stringify([
+      "", "", "layout", "web:regular", "collapsed", "same_class", "compact",
+      [["mode_change", "inside"], ["patrol_followup", "inside"]],
+    ]);
+    expect(timelinePolicyFingerprint(a)).toBe(expected);
   });
 });

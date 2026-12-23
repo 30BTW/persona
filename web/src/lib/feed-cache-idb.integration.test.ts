@@ -132,6 +132,37 @@ describe("feed-cache IndexedDB integration", () => {
     expect(await sync.hydrateCachedFeedPage(scope, "machine-demo", "agent-demo")).not.toBeNull();
   });
 
+  it("requires an exact policy tag for explicit timeline reads while legacy modes keep untagged pages", async () => {
+    const scope = cache.feedCacheScope()!;
+    const manager = "manager-demo";
+    await sync.writeCachedFeedPage(scope, page({ sessionID: "untagged-policy" }));
+
+    // An untagged fold_background=1 page must not be continued under a timeline class/owner policy.
+    expect(await sync.hydrateCachedFeedPage(scope, "machine-demo", "untagged-policy", manager, "hub-a|policy-a")).toBeNull();
+    // The legacy "f"/"r" keys still accept pages written before tagging existed.
+    expect(await sync.hydrateCachedFeedPage(scope, "machine-demo", "untagged-policy", manager, "f")).not.toBeNull();
+    expect(await sync.hydrateCachedFeedPage(scope, "machine-demo", "untagged-policy", manager, "r")).not.toBeNull();
+
+    await sync.writeCachedFeedPage(scope, page({ sessionID: "tagged-policy", timelineKey: "hub-a|policy-a" }));
+    expect(await sync.hydrateCachedFeedPage(scope, "machine-demo", "tagged-policy", manager, "hub-a|policy-b")).toBeNull();
+    expect(await sync.hydrateCachedFeedPage(scope, "machine-demo", "tagged-policy", manager, "hub-a|policy-a")).not.toBeNull();
+  });
+
+  it("applies the legacy fold-shape rule and the policy tag through the lazy op-5 entry point", async () => {
+    const scope = cache.feedCacheScope()!;
+    const manager = "manager-demo";
+    const backgroundFold: Item = {
+      id: "bg:1:2", seq: 1, role: "assistant", kind: "fold",
+      fold: { through_seq: 2, items: 2, tools: 0, thoughts: 0, scope: "background", rounds: 1 },
+    };
+    await sync.writeCachedFeedPage(scope, page({ sessionID: "folded-legacy", items: [backgroundFold] }));
+
+    expect(await sync.runFeedCacheSync(5, scope, "machine-demo", "folded-legacy", manager, "r", false)).toBeNull();
+    expect(await sync.runFeedCacheSync(5, scope, "machine-demo", "folded-legacy", manager, "r", true)).not.toBeNull();
+    // Explicit policy + untagged page is rejected before its items can seed an after_seq continuation.
+    expect(await sync.runFeedCacheSync(5, scope, "machine-demo", "folded-legacy", manager, "policy-a", true)).toBeNull();
+  });
+
   it("persists heavy two-turn pages and their freshness metadata, and keeps the existing page when nothing fits", async () => {
     const scope = cache.feedCacheScope()!;
     const turn = (base: number) => [

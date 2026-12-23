@@ -42,6 +42,38 @@ it("keeps legacy item queries byte-compatible and negotiates selected timeline f
   expect(itemsPageQuery(true, { meta: true, foldClasses: "" })).toBe(`${PAGE}&timeline_meta=1`);
 });
 
+it("reuses an early item query only when timeline_meta is the sole difference", () => {
+  const meta = itemsPageQuery(false, { meta: true });
+  const folded = itemsPageQuery(true, { meta: true });
+  const classes = itemsPageQuery(false, { meta: true, foldClasses: "mode_change,patrol_followup" });
+  expect(meta.replace("&timeline_meta=1", "")).toBe(PAGE);
+  expect(folded.replace("&timeline_meta=1", "")).toBe(itemsPageQuery(true));
+  expect(classes).not.toBe(meta);
+});
+
+it("hands a hover prefetch to a metadata-only timeline read once, without a second request", async () => {
+  fetcher.mockResolvedValueOnce(Response.json(page));
+  prefetchSessionItems("m1", "meta-only");
+  expect(requestPaths()).toEqual([`/api/v1/sessions/m1/meta-only/items?${PAGE}`]);
+
+  const taken = takeEarlyItems("/sessions/m1/meta-only", credentialOwner(), {
+    query: itemsPageQuery(false, { meta: true, foldClasses: "" }),
+  });
+  expect(taken).toBeDefined();
+  await expect(taken).resolves.toEqual(page);
+  expect(requestPaths()).toHaveLength(1);
+});
+
+it.each([
+  { name: "a different fold_classes set", query: itemsPageQuery(false, { meta: true, foldClasses: "mode_change" }) },
+  { name: "fold_background=1", query: itemsPageQuery(true, { meta: true }) },
+])("does not share a prefetch across $name", ({ query }) => {
+  prefetchSessionItems("m1", "semantics");
+  expect(takeEarlyItems("/sessions/m1/semantics", credentialOwner(), { query })).toBeUndefined();
+  // The unmatched early answer remains claimable by the query that actually started it.
+  expect(takeEarlyItems("/sessions/m1/semantics", credentialOwner(), { query: PAGE })).toBeDefined();
+});
+
 const wire: EarlyWire = {
   status: 200, type: "basic", redirected: false, contentType: "application/json", etag, text: JSON.stringify(body),
 };

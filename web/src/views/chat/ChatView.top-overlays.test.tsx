@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
@@ -26,11 +26,13 @@ const transcript = vi.hoisted(() => ({
   error: "",
   loadEarlier: vi.fn(async () => undefined),
   lastOptions: undefined as Record<string, unknown> | undefined,
+  optionHistory: [] as Record<string, unknown>[],
 }));
 
 vi.mock("./useTranscript", () => ({
   useTranscript: (_mid: string, _sid: string, options?: Record<string, unknown>) => {
     transcript.lastOptions = options;
+    if (options) transcript.optionHistory.push(options);
     return {
       items: transcript.items,
       loading: false,
@@ -54,6 +56,27 @@ vi.mock("./useTranscript", () => ({
 vi.mock("../shell/chat/Composer", async (load) => ({ ...await load<typeof import("../shell/chat/Composer")>(), Composer: () => null }));
 vi.mock("../../lib/panel", async (load) => ({ ...await load<typeof import("../../lib/panel")>(), usePanel: () => null }));
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }) }));
+
+const placements = vi.hoisted(() => {
+  type Snapshot = ReturnType<typeof import("../../lib/ui-placements-client").usePublicUIPlacements>;
+  let current: Snapshot = undefined;
+  const listeners = new Set<() => void>();
+  return {
+    get value() { return current; },
+    set value(next: Snapshot) {
+      current = next;
+      listeners.forEach((fn) => fn());
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+});
+vi.mock("../../lib/ui-placements-client", async (original) => ({
+  ...(await original<typeof import("../../lib/ui-placements-client")>()),
+  usePublicUIPlacements: () => useSyncExternalStore(placements.subscribe, () => placements.value, () => placements.value),
+}));
 
 const { ChatView } = await import("../shell/chat/ChatView");
 const MID = "hub";
@@ -83,9 +106,12 @@ beforeEach(() => {
   transcript.error = "";
   transcript.loadEarlier = vi.fn(async () => undefined);
   transcript.lastOptions = undefined;
+  transcript.optionHistory = [];
+  placements.value = undefined;
   reset();
   Object.assign(getState(), {
     loaded: true,
+    features: ["assistant_timeline_v1"],
     assistant: { machine_id: MID, main: MAIN, leaders: [SID], conversations: [mainRow, leaderRow, normalRow] },
   });
   applyCompleteSessions([mainRow, leaderRow, normalRow]);
@@ -101,6 +127,7 @@ afterEach(async () => {
   host.remove();
   history.replaceState(null, "", "/");
   reset();
+  placements.value = undefined;
   forgetExpanded();
   setToken("");
   localStorage.clear();
@@ -164,6 +191,93 @@ describe("ChatView Phase 2A top overlay Flex stack, fold_background routing, and
     await act(async () => { patchAssistant({ main_background_folded: false }); });
     await open(MAIN);
     expect(transcript.lastOptions?.foldBackground).toBe(false);
+  });
+
+  it("keeps the legacy fold preference until the timeline is adopted, then applies the exact adopted policy", async () => {
+    const timelineBucket = {
+      scope: "global",
+      entries: [
+        { class_id: "mode_change", position: "inside" },
+        { class_id: "patrol_followup", position: "outside" },
+      ],
+      initial_disclosure: "collapsed",
+      grouping: "same_class",
+      style: "compact",
+    };
+    const snapshot = (adopted: boolean | undefined, entries = timelineBucket.entries) => ({
+      layout: {
+        owner: { kind: "hub_public", hub_scope: "hub-a", manager_id: "manager-a" },
+        revision: "rev-1",
+        baseline: [],
+        overrides: [],
+        timeline: { adopted, baseline: [timelineBucket], overrides: [] },
+      },
+      recommendation: { digest: "rec-1", baseline: [] },
+      effective_timeline: [{ ...timelineBucket, entries }],
+      effective: [],
+    });
+
+    // Explicitly unfolded background rounds stay unfolded even though the server recommends a timeline.
+    await act(async () => { patchAssistant({ main_background_folded: false }); });
+    placements.value = snapshot(false) as never;
+    await open(MAIN);
+    expect(transcript.lastOptions?.foldBackground).toBe(false);
+    expect(transcript.lastOptions?.timeline).toEqual({ meta: true });
+
+    // Undefined adoption (never adopted) behaves the same as explicit false.
+    placements.value = snapshot(undefined) as never;
+    await open(MAIN);
+    expect(transcript.lastOptions?.foldBackground).toBe(false);
+    expect(transcript.lastOptions?.timeline).toEqual({ meta: true });
+
+    await act(async () => { patchAssistant({ main_background_folded: true }); });
+    placements.value = snapshot(true) as never;
+    await open(MAIN);
+    expect(transcript.lastOptions?.foldBackground).toBe(true);
+    const timeline = transcript.lastOptions?.timeline as { foldClasses?: string; cacheKey?: string };
+    expect(timeline.foldClasses).toBe("mode_change");
+    expect(timeline.cacheKey).toContain("hub-a");
+
+    // Every class outside: no class query and no legacy fold_background request.
+    placements.value = snapshot(true, [{ class_id: "mode_change", position: "outside" }]) as never;
+    await open(MAIN);
+    expect(transcript.lastOptions?.foldBackground).toBe(false);
+    const allOutside = transcript.lastOptions?.timeline as { foldClasses?: string; cacheKey?: string };
+    expect(allOutside.foldClasses).toBe("");
+    expect(allOutside.cacheKey).toBeTruthy();
+  });
+
+  it("computes the adopted policy synchronously on remount once the lazy module is cached", async () => {
+    const timelineBucket = {
+      scope: "global",
+      entries: [{ class_id: "mode_change", position: "inside" }],
+    };
+    placements.value = {
+      layout: {
+        owner: { kind: "hub_public", hub_scope: "hub-a", manager_id: "manager-a" },
+        revision: "rev-1", baseline: [], overrides: [],
+        timeline: { adopted: true, baseline: [timelineBucket], overrides: [] },
+      },
+      recommendation: { digest: "rec-1", baseline: [] },
+      effective_timeline: [timelineBucket],
+    } as never;
+
+    await open(MAIN);
+    expect((transcript.lastOptions?.timeline as { foldClasses?: string }).foldClasses).toBe("mode_change");
+
+    // A synchronous second render (no dynamic-import wait) must already carry the same policy.
+    await act(async () => { root.render(<ChatView mid={MID} sid={MAIN} assistant />); });
+    expect((transcript.lastOptions?.timeline as { cacheKey?: string }).cacheKey).toBeTruthy();
+    const firstKey = (transcript.lastOptions?.timeline as { cacheKey: string }).cacheKey;
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    const historyAtRemount = transcript.optionHistory.length;
+    await act(async () => { root.render(<ChatView mid={MID} sid={MAIN} assistant />); });
+    // The very first render of the remount already has the policy: no effect-driven fold-key change can force a
+    // second /items read after the first one.
+    const firstRenderOptions = transcript.optionHistory[historyAtRemount];
+    expect(firstRenderOptions?.foldBackground).toBe(true);
+    expect((firstRenderOptions?.timeline as { cacheKey?: string }).cacheKey).toBe(firstKey);
   });
 
   it("caps automatic top-fill paging at 4 consecutive fills when the viewport stays short", async () => {
