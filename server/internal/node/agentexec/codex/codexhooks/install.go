@@ -2,9 +2,12 @@ package codexhooks
 
 import (
 	"encoding/json"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
@@ -56,28 +59,30 @@ func IsPersonaHook(raw json.RawMessage) bool {
 }
 
 // InstallHooks adds/updates Persona's hook groups in the hooks.json file at path
-// and reports whether it changed. The ordered object keeps matcher before hooks
-// and every pre-existing key/order.
-func InstallHooks(path, command string) (bool, error) {
-	wanted := make(map[string]json.RawMessage, len(Events))
-	for _, event := range Events {
-		var group JSONObject
-		if event == EventPreTool || event == EventPostTool {
-			group.Set("matcher", EventQuestion)
-		}
-		timeout := 5
-		if event == EventInterrupt {
-			timeout = 3
-		}
-		group.Set("hooks", []Handler{{Async: true, Command: command, Timeout: timeout, Type: "command"}})
-		want, _ := MarshalPlain(group)
-		wanted[event] = want
-	}
+// and reports whether it changed. launcher is StableCommand's; handlers that all
+// run the installed node keep their command (registeredCommand). The ordered
+// object keeps matcher before hooks and every pre-existing key/order.
+func InstallHooks(path, launcher string) (bool, error) {
 	return EditSettings(path, true, func(top *JSONObject) (bool, error) {
 		original, _ := top.Get("hooks")
 		events, err := HooksMember(top, true)
 		if err != nil {
 			return false, err
+		}
+		command := registeredCommand(*events, launcher)
+		wanted := make(map[string]json.RawMessage, len(Events))
+		for _, event := range Events {
+			var group JSONObject
+			if event == EventPreTool || event == EventPostTool {
+				group.Set("matcher", EventQuestion)
+			}
+			timeout := 5
+			if event == EventInterrupt {
+				timeout = 3
+			}
+			group.Set("hooks", []Handler{{Async: true, Command: command, Timeout: timeout, Type: "command"}})
+			want, _ := MarshalPlain(group)
+			wanted[event] = want
 		}
 		var updatedEvents JSONObject
 		for _, event := range *events {
@@ -107,6 +112,59 @@ func InstallHooks(path, command string) (bool, error) {
 		top.Set("hooks", json.RawMessage(updated))
 		return true, nil
 	})
+}
+
+// registeredCommand is the command Persona's handlers in events get: the one they all have when it runs the installed
+// node, else launcher. Both are the same in every version, and Codex keys the owner's trust on the command's text, so
+// moving from one to the other would only make Codex ask for a new review (#39963).
+func registeredCommand(events JSONObject, launcher string) string {
+	var commands []string
+	for _, event := range events {
+		var groups []json.RawMessage
+		_ = json.Unmarshal(event.Val, &groups) // What can't be read has no handler to keep.
+		for _, raw := range groups {
+			var group JSONObject // Exact keys, as ReplaceHookGroups reads them.
+			_ = json.Unmarshal(raw, &group)
+			entries, _ := group.Get("hooks")
+			var handlers []json.RawMessage
+			_ = json.Unmarshal(entries, &handlers)
+			for _, raw := range handlers {
+				if !IsPersonaHook(raw) {
+					continue
+				}
+				var hook struct{ Command string }
+				_ = json.Unmarshal(raw, &hook)
+				commands = append(commands, hook.Command)
+			}
+		}
+	}
+	if commands = slices.Compact(commands); len(commands) == 1 && runsInstalledNode(commands[0], launcher) {
+		return commands[0]
+	}
+	return launcher
+}
+
+// runsInstalledNode reports whether command, a Persona hook's, is exactly what CommandLine writes for the installed node
+// of launcher's data directory, in any spelling of that directory. The hook cleans the path it is given, so one with a
+// link/.. in it can lead there to another directory. A missing node binary never matches.
+func runsInstalledNode(command, launcher string) bool {
+	dir := commandDir(command, runtime.GOOS)
+	return filepath.IsAbs(dir) && dir == filepath.Clean(dir) &&
+		localpath.SameDir(dir, commandDir(launcher, runtime.GOOS)) && command == CommandLine(dir, "")
+}
+
+// commandDir is the data directory at the end of a command CommandLineFor or StableCommand wrote for goos. The Windows
+// quotes have no escapes: shellWords would take a backslash off a UNC path.
+func commandDir(command, goos string) string {
+	if goos == "windows" {
+		_, dir, _ := strings.Cut(command, `" `+Command+" "+nodeclient.HomeFlag+` "`)
+		return strings.TrimSuffix(dir, `"`)
+	}
+	words := shellWords(command)
+	if len(words) == 0 {
+		return ""
+	}
+	return words[len(words)-1]
 }
 
 // ReplaceHookGroups removes Persona handlers from groups and appends want (the
