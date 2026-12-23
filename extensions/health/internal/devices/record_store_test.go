@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,9 +23,17 @@ type devicesRecordHub struct {
 	mu      sync.Mutex
 	seq     map[string]int64
 	records map[string]map[string]wire.Record
+	// beforeGet, when set, runs before a point read takes the hub lock. It
+	// lets a test force a concurrent commit between two reads.
+	beforeGet func(collection, key string)
 }
 
 func newDevicesRecordStore(t *testing.T) *RecordStore {
+	store, _ := newDevicesRecordStoreHub(t)
+	return store
+}
+
+func newDevicesRecordStoreHub(t *testing.T) (*RecordStore, *devicesRecordHub) {
 	t.Helper()
 	hub := &devicesRecordHub{seq: map[string]int64{}, records: map[string]map[string]wire.Record{}}
 	var sdkHub *ext.Hub
@@ -46,13 +55,16 @@ func newDevicesRecordStore(t *testing.T) *RecordStore {
 	if sdkHub == nil {
 		t.Fatal("initialize did not capture Hub")
 	}
-	return NewRecordStore(sdkHub)
+	return NewRecordStore(sdkHub), hub
 }
 
 func (h *devicesRecordHub) get(raw json.RawMessage) (any, error) {
 	var p wire.RecordsGetParams
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
+	}
+	if h.beforeGet != nil {
+		h.beforeGet(p.Collection, strings.Join(p.Keys, ","))
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -240,6 +252,54 @@ func TestRecordStoreTellIdempotencyConflictAndClientLookup(t *testing.T) {
 	}
 	if _, found, err := store.GetTellByClient(ctx, "install-b", "client-12345678"); err != nil || found {
 		t.Fatalf("other installation lookup = %v, %v", found, err)
+	}
+}
+
+// TestRecordStoreCreateTellReconcilesConcurrentCommitBetweenReads forces the
+// exact race that made concurrent identical creators return ErrConflict: the
+// client-index read misses, another creator commits both records before the
+// tell-id read, and the tell already exists. The loser must replay the winner.
+func TestRecordStoreCreateTellReconcilesConcurrentCommitBetweenReads(t *testing.T) {
+	store, hub := newDevicesRecordStoreHub(t)
+	ctx := context.Background()
+	tell := recordTestTell("tell-concurrent", "install-a", "client-concurrent", "hello")
+	clientKey := tellIdempotencyKey(tell.InstallationID, tell.ClientID)
+	var once sync.Once
+	hub.beforeGet = func(collection, key string) {
+		if collection != recordCollectionTells || key != tell.ID {
+			return
+		}
+		once.Do(func() {
+			hub.mu.Lock()
+			defer hub.mu.Unlock()
+			now := ext.RecordSequence(1)
+			data, _ := json.Marshal(tellToDTO(tell, 1))
+			clientData, _ := json.Marshal(tellClientDTO{TellID: tell.ID})
+			hub.seq[recordCollectionTells] = 1
+			hub.seq[recordCollectionClients] = 1
+			if hub.records[recordCollectionTells] == nil {
+				hub.records[recordCollectionTells] = map[string]wire.Record{}
+			}
+			if hub.records[recordCollectionClients] == nil {
+				hub.records[recordCollectionClients] = map[string]wire.Record{}
+			}
+			hub.records[recordCollectionTells][tell.ID] = wire.Record{
+				Key: tell.ID, Revision: now, Seq: now, DataB64: base64.StdEncoding.EncodeToString(data),
+			}
+			hub.records[recordCollectionClients][clientKey] = wire.Record{
+				Key: clientKey, Revision: now, Seq: now, DataB64: base64.StdEncoding.EncodeToString(clientData),
+			}
+		})
+	}
+	got, created, err := store.CreateTell(ctx, tell)
+	if err != nil {
+		t.Fatalf("concurrent winner was not reconciled: %v", err)
+	}
+	if created {
+		t.Fatal("loser reported created=true")
+	}
+	if got.ID != tell.ID || got.Text != tell.Text || got.Source != tell.Source {
+		t.Fatalf("replayed tell = %+v", got)
 	}
 }
 
