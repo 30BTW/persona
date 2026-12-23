@@ -156,6 +156,7 @@ func (s *Service) executeDurableMessageSend(ctx context.Context, d approvalops.D
 }
 
 func (s *Service) discardDurableMessageSend(ctx context.Context, d approvalops.Durable, status string) {
+	s.outboundComposers().RecordCardDiscarded(approvaldurable.DurableMessageSendEventID(d), status)
 	approvaldurable.DiscardDurableMessageSend(messageSendPortFor(s), ctx, d, status)
 }
 
