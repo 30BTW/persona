@@ -315,6 +315,7 @@ type todoBook struct {
 	workCache           convworkapply.Cache
 	indexCache          fleetinventory.TodoIndexCache
 	cutoffs             fleetstate.CutoffIndex[Todo] // supersededCutoffs, between changes
+	marks               taskapp.SomedayMarks         // when each Someday mark was last written (todo_marks.go)
 	todos               map[string]*Todo
 	childrenByTodo      todoMembership
 	closedByRelation    todoMembership

@@ -1608,6 +1608,9 @@ func TestDispatchControlledHandoffWritesPostgres(t *testing.T) {
 	setCollaborationRoles(t, e.s, true)
 	ctx := t.Context()
 	req := todoHandoffPostRequest{OperationID: "dispatch_op_1", Launcher: "codex", Model: "gpt-5", Prompt: "continue", dispatchCheck: func(context.Context) error { return nil }}
+	until := db.SomedayNoDate
+	_, err := e.s.setTodoSomeday(ctx, todo.ID, &until)
+	mustDo(t, err)
 	service := e.s
 	launch := func() *TodoContextHandoff {
 		h, code, _, err := service.executeOwnerTodoHandoff(ctx, todo.ID, req)
@@ -1628,18 +1631,18 @@ func TestDispatchControlledHandoffWritesPostgres(t *testing.T) {
 	if again := launch(); again.ID != h.ID || len(e.f.started()) != 1 {
 		t.Fatal("restarted operation launched twice")
 	}
+	if left := todoNow(service, todo.ID); left.SomedayUntil == nil || !left.SomedayUntil.Equal(until) {
+		t.Fatalf("a start nobody asked for took the to-do out of Someday: %v", left.SomedayUntil)
+	}
 	report := func(mid, sid string) error {
 		return service.appendReportFeed(db.WithDispatchWriter(ctx, todo.ID, mid, sid), "m1", todo.ID, reportBody{Kind: upReportDone, Text: "ready"})
 	}
 	if err := report("box", "agent01"); !errors.Is(err, db.ErrTodoRunChanged) {
 		t.Fatalf("old report: %v", err)
 	}
-	if err := report(string(h.TargetMachine), string(h.TargetSession)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.applyScope(ctx, todoNow(service, todo.ID), scopeChange{By: "owner", Change: "New criterion", Why: "New scope", DoneWhen: []string{"one more requirement"}}); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, report(string(h.TargetMachine), string(h.TargetSession)))
+	_, err = service.applyScope(ctx, todoNow(service, todo.ID), scopeChange{By: "owner", Change: "New criterion", Why: "New scope", DoneWhen: []string{"one more requirement"}})
+	mustDo(t, err)
 	if err := report(string(h.TargetMachine), string(h.TargetSession)); !errors.Is(err, db.ErrTodoRunChanged) {
 		t.Fatalf("stale scope report: %v", err)
 	}

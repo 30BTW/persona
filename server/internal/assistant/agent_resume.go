@@ -181,17 +181,16 @@ func (s *Service) rollbackResumeState(ctx context.Context, undo resumeTodoUndo) 
 }
 
 func (s *Service) rollbackReopenTodo(ctx context.Context, prev Todo) {
-	doneAt := time.Now().UTC()
-	if prev.DoneAt != nil {
-		doneAt = *prev.DoneAt
-	}
+	now := time.Now().UTC()
+	doneAt := *cmp.Or(prev.DoneAt, &now)
 	s.todos.writing.Lock()
 	var doneKeys [][2]string
 	if st := s.todoDB(); st != nil {
 		var row *db.TodoRow
 		var err error
 		if prev.StartError != "" {
-			row, err = st.FailTodo(ctx, prev.ID, prev.StartError, doneAt)
+			cur, _ := s.todoNow(prev.ID)
+			row, err = s.todos.marks.PutBack(ctx, st, s.logf, cur.SomedayUntil, prev.SomedayUntil)(st.FailTodo(ctx, prev.ID, prev.StartError, doneAt))
 		} else {
 			done, reason := true, prev.DoneReason
 			row, err = st.EditTodo(ctx, prev.ID, db.TodoEdit{Done: &done, DoneReason: &reason}, doneAt)

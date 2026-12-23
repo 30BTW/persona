@@ -23,12 +23,11 @@ func TestMachineHandoffBackgroundJob(t *testing.T) {
 		SessionID: "agent01", Title: "Prepare notes", Status: proto.StatusIdle, State: proto.StateIdle,
 	})
 	manualTodo, err := e.s.createTodo(ctx, "Review the queue", "Finish reviewing the queue.", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.s.linkTodoAgent(ctx, manualTodo.ID, "box", "agent02", manualTodo.Title, "/code/app", "claude"); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
+	mustDo(t, e.s.linkTodoAgent(ctx, manualTodo.ID, "box", "agent02", manualTodo.Title, "/code/app", "claude"))
+	until := db.SomedayNoDate
+	_, err = e.s.setTodoSomeday(ctx, manualTodo.ID, &until)
+	mustDo(t, err)
 	e.sessions("box", proto.Session{SessionID: "agent01", Cwd: "/code/unavailable", Title: "Prepare notes", Agent: "claude", Launcher: "claude",
 		PermissionMode: "acceptEdits", Status: proto.StatusIdle, State: proto.StateIdle},
 		proto.Session{SessionID: "agent02", Cwd: "/code/app", Title: manualTodo.Title, Agent: "claude", Launcher: "claude",
@@ -48,9 +47,7 @@ func TestMachineHandoffBackgroundJob(t *testing.T) {
 		SessionIds: []wireids.SessionID{"agent02", "agent01"},
 	}
 	request, err := json.Marshal(in)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	post := func(role string, body []byte) (FeedItem, assistantwire.MachineHandoffJob, int) {
 		t.Helper()
 		w := todoHandoffHTTPReq(t, e.s, "POST", "/api/v1/assistant/machine-handoffs", string(body), role)
@@ -118,6 +115,8 @@ func TestMachineHandoffBackgroundJob(t *testing.T) {
 	}
 	if moved, ok := e.s.openTodoOfAgent("server", job.Items[0].TargetSessionID.String()); !ok || moved.ID != manualTodo.ID {
 		t.Fatalf("replacement Agent is not linked to the manual to-do: %+v", moved)
+	} else if moved.SomedayUntil == nil || !moved.SomedayUntil.Equal(until) {
+		t.Fatalf("moving a computer's work took the to-do out of Someday: %v", moved.SomedayUntil)
 	}
 	if handoff := e.s.latestTodoContextHandoff(ctx, manualTodo.ID); handoff == nil || handoff.BriefRevision == "" {
 		t.Fatalf("manual to-do handoff has no scope revision: %+v", handoff)
@@ -126,9 +125,7 @@ func TestMachineHandoffBackgroundJob(t *testing.T) {
 		t.Fatalf("got %d target starts and %d main sends", len(e.f.starts), len(e.f.sends))
 	}
 	updates, err := store.FeedPage(ctx, "m1", row.At, time.Now().Add(time.Second), time.Time{}, "", 100)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	updatesForMove := 0
 	for _, update := range updates {
 		if update.ID == row.ID {

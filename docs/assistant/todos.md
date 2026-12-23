@@ -2203,9 +2203,17 @@ they already do on seen (`docs/assistant/todo-status-sop.md` "Seen"):
   nobody asked for leave it as well: by a shared workspace, by a sub-Agent, after an engine switch, or by the creation id
   of a start that never answered.
   A start the hub keeps for a computer that is off takes the mark off when the Agent starts, also one put on meanwhile.
+  Resuming the to-do's stopped Agent on it (`agent_send` with `resume` and `todo_id`, #39777) takes it out once the
+  Agent has the message, not with the link, which is made before the owner is asked (`takeUpResumed`). A send that is
+  refused, declined or fails leaves the mark, and so does one whose answer never comes, though its link is kept.
+  A failed start that the resume reopened goes back to Someday with its failure.
+  The owner's hand-off to another engine or role (`POST /api/v1/todos/{id}/handoff` and its Task twin, #39784) takes it
+  out with the write that links the new Agent. The automatic starts on the same path do not: moving a computer's work,
+  the change of model after rework, and the dispatch executor. Both leave a mark put on after they were asked for: the
+  manager keeps the `state_revision` of each to-do's last Someday write (`taskapp.SomedayMarks`) and compares it, as
+  two marks with no date read the same.
   Other ways of putting an Agent on it leave the mark: those that go on with its work (a successor after its Agents
-  stopped, a checkpoint fork), resuming its stopped Agent (`agent_send`, #39777), and the owner's hand-off to another
-  engine or role (`POST /api/v1/todos/{id}/handoff`, #39784).
+  stopped, a checkpoint fork), and resuming an Agent that is still linked to it, without `todo_id`.
 - Neither is an edit: `updated_at` stays, as with seen. Both send the settled `{"type":"todos"}`.
 - The manager's `view` on every row of `GET /api/v1/todos` reads both (the redesign's status projection, the
   proposal's section 6.3, rows 12 and 13; `docs/assistant/todo-status-sop.md` "The hub's view"), but no client reads

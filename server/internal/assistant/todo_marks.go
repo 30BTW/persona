@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -17,8 +18,8 @@ import (
 // The owner's restore and Someday (#10226, docs/assistant/todos.md "Restores and Someday"), kept on the to-do so every
 // device agrees, as seen is (todo_seen.go). Restore brings a to-do back from Inactive: restored_at is activity for its
 // status only. Someday puts an open to-do off until someday_until (db.SomedayNoDate: no date); reopening or retrying it,
-// starting a plan that takes it over or handing it to an Agent takes it out again (db.TodoEdit.Apply, db.RetryTodo,
-// db.TakeTodoRun, db.LinkTodoAgentHandedOver). Neither mark is an edit: updated_at stays, as it does for seen.
+// starting a plan that takes it over, handing it to an Agent or resuming its Agent takes it out again (db.TodoEdit.Apply,
+// db.RetryTodo, db.TakeTodoRun, db.LinkTodoAgentHandedOver, takeUpResumed). Neither mark is an edit: updated_at stays, as it does for seen.
 // The refusals carry stable codes, so a client tells them from a route an older hub lacks (404 not_found there too).
 
 // markTodo writes one of the owner's marks on todo id: with the store through write, else on the memory row through
@@ -69,15 +70,37 @@ func (s *Service) restoreTodo(ctx context.Context, id string) (Todo, error) {
 // not nil and the to-do is closed. A failed start counts as open here: it waits on the owner to retry or close it.
 func (s *Service) setTodoSomeday(ctx context.Context, id string, until *time.Time) (Todo, error) {
 	return s.markTodo(ctx, id,
-		func(st todoStore) (*db.TodoRow, error) { return st.SetTodoSomeday(ctx, id, until) },
+		func(st todoStore) (*db.TodoRow, error) { return s.todos.marks.Note(st.SetTodoSomeday(ctx, id, until)) },
 		func(r *db.TodoRow) error {
 			if until != nil && r.DoneAt != nil && r.StartError == "" {
 				return db.ErrTodoCompleted
 			}
 			r.SomedayUntil = until
 			r.OwnerPriorityOverride = r.OwnerPriorityOverride || (until != nil && r.OwnerRequested)
-			return nil
+			return s.todos.marks.Edited(r)
 		})
+}
+
+// takeUpResumed takes the to-do a stopped Agent was resumed on out of Someday, once the Agent has its message (#39777):
+// the link was made before the owner could say no, and linking again would date the work from after its start. The mark
+// stays when it was put on since the send was asked for, or the to-do was closed or lost that Agent meanwhile.
+func (s *Service) takeUpResumed(ctx context.Context, on resumeTodoUndo, unchanged func() bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
+	defer cancel()
+	still := func() bool { // asked under todoBook.writing, as every mark is written under it
+		t, ok := s.openTodoOfAgent(on.machineID, on.sessionID)
+		return ok && t.ID == on.todoID && t.SomedayUntil != nil && unchanged()
+	}
+	if _, err := s.markTodo(ctx, on.todoID, func(st todoStore) (*db.TodoRow, error) {
+		return s.todos.marks.TakeOut(ctx, st, on.todoID, still)
+	}, func(r *db.TodoRow) error {
+		if still() {
+			r.SomedayUntil = nil
+		}
+		return nil
+	}); err != nil && !errors.Is(err, taskapp.ErrStaysPutOff) {
+		s.logf("resume todo %s: out of Someday: %v", on.todoID, err)
+	}
 }
 
 // markAllowed: the marks are for full credentials only, as seen is, once the to-dos are read; false when it answered.

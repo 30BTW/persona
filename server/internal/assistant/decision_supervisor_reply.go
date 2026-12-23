@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -68,7 +69,7 @@ func (s *Service) supervisorDecisionSpoke(ctx context.Context, r SessionRef, at 
 }
 
 func supervisorOwnerText(text string) bool {
-	return strings.TrimSpace(text) != "" && ownerAuthoredDecisionText(text)
+	return strings.TrimSpace(text) != "" && taskapp.OwnerAuthoredDecisionText(text)
 }
 
 func relevantSupervisorTodos(text string, candidates []Todo, views []ownerwords.SupervisorCandidate) []Todo {
