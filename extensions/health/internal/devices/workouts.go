@@ -2,6 +2,7 @@ package devices
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -228,6 +229,11 @@ type WorkoutReceipt struct {
 	TaskID      string      `json:"task_id"`
 	TrainingDay TrainingDay `json:"training_day"`
 	AcceptedAt  time.Time   `json:"accepted_at"`
+	// CompatRaw preserves the first legacy scheduled-workout JSON value,
+	// including heart-rate series, splits and fields this typed projection does
+	// not know. It is persisted by the record DTO but omitted from ordinary UI
+	// JSON.
+	CompatRaw json.RawMessage `json:"-"`
 }
 
 // WorkoutTask is the host-orchestration request. It has no scheduler table,
@@ -404,6 +410,44 @@ func (w *Workouts) Submit(ctx context.Context, report WorkoutReport) (WorkoutRes
 		return WorkoutResult{}, err
 	}
 	return WorkoutResult{Receipt: stored, Duplicate: !created, TaskCreated: confirmation.Created && created}, nil
+}
+
+// CommitScheduled persists a legacy scheduled-workout receipt after the
+// Manager has already created its durable task. It deliberately does not call
+// the task port: a missing task ID or storage failure must never produce an
+// accepted response. raw is the first original request JSON value.
+func (w *Workouts) CommitScheduled(ctx context.Context, report WorkoutReport, taskID string, raw []byte) (WorkoutResult, error) {
+	now := w.now()
+	if err := report.normalize(now); err != nil {
+		return WorkoutResult{}, err
+	}
+	if taskID != TaskID(report.ID) {
+		return WorkoutResult{}, ErrInvalidQuery
+	}
+	day, err := TrainingDayFor(report.Start, report.Timezone, w.userZone)
+	if err != nil {
+		return WorkoutResult{}, err
+	}
+	if w.store == nil {
+		return WorkoutResult{}, ErrUnavailable
+	}
+	key := IdempotencyKey(report.ID)
+	w.submitMu.Lock()
+	defer w.submitMu.Unlock()
+	if existing, ok, err := w.store.GetWorkoutReceipt(ctx, key); err != nil {
+		return WorkoutResult{}, err
+	} else if ok {
+		return WorkoutResult{Receipt: existing, Duplicate: true}, nil
+	}
+	receipt := WorkoutReceipt{
+		Key: key, WorkoutID: report.ID, TaskID: taskID, TrainingDay: day,
+		AcceptedAt: now, CompatRaw: append(json.RawMessage(nil), raw...),
+	}
+	stored, created, err := w.store.SaveWorkoutReceipt(ctx, receipt)
+	if err != nil {
+		return WorkoutResult{}, err
+	}
+	return WorkoutResult{Receipt: stored, Duplicate: !created}, nil
 }
 
 // Reconcile looks up the original receipt before any explicit retry. It never

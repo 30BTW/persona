@@ -89,6 +89,30 @@ func TestHealthWaterImportBridge(t *testing.T) {
 	}
 }
 
+func TestHealthWaterImportInvalidStateDoesNotDisable(t *testing.T) {
+	h, _ := extensionTestHub(t)
+	installWaterImportPackage(t, h, waterImportManifest)
+	dir := h.extensions.reg.DataDir("water")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "water.json")
+	if err := os.WriteFile(path, []byte(`not-json`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/v1/assistant/health/intake/import", nil)
+	if err := h.serveHealthWaterImport(w, r); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != 400 {
+		t.Fatalf("invalid source = %d %s, want 400", w.Code, w.Body.String())
+	}
+	if provider := h.extensions.reg.Snapshot("water"); provider == nil || !provider.Record.Enabled {
+		t.Fatal("invalid Water source was disabled before validation")
+	}
+}
+
 func TestHealthWaterImportKeepsDependentGuard(t *testing.T) {
 	h, _ := extensionTestHub(t)
 	installWaterImportPackage(t, h, waterImportManifest)

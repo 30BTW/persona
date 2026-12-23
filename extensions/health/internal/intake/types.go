@@ -389,6 +389,9 @@ type ImportReceipt struct {
 	Version    string
 	StorageKey string
 	Digest     string
+	// CompatDigest binds a Manager-supplied final-state import, which carries
+	// no separate legacy config bytes. Ordinary file-based imports leave it empty.
+	CompatDigest string `json:"compat_digest,omitempty"`
 }
 
 // LegacyWaterSnapshot is supplied only by the explicit import port. State and

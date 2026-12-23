@@ -21,6 +21,11 @@ type pageState struct {
 	Rev    int64  `json:"rev,omitempty"`
 	Op     string `json:"op,omitempty"`
 	Warmup bool   `json:"warmup,omitempty"`
+
+	// LegacyEditor keeps the old whole-working-copy draft form. Work is not
+	// persisted until the legacy Save action, matching the old handler.
+	LegacyEditor bool            `json:"-"`
+	Work         []legacyWorkSet `json:"work,omitempty"`
 }
 
 func parsePageState(raw string) (pageState, error) {
@@ -49,6 +54,7 @@ func parsePageState(raw string) (pageState, error) {
 	case "strength.plans":
 	case "strength.report":
 	case "strength.draft", "strength.edit":
+		state.LegacyEditor = state.Page == "strength.edit"
 		state.Page = "strength.draft"
 		if !validRecordID(state.Draft, 128) {
 			return state, healthapi.ErrInvalidState
@@ -72,7 +78,12 @@ func parsePageState(raw string) (pageState, error) {
 }
 
 func encodePageState(state pageState) (string, error) {
-	state.Rev = 0
+	if state.LegacyEditor && state.Page == "strength.draft" {
+		state.Page = "strength.edit"
+		state.Rev = state.Revision
+	} else {
+		state.Rev = 0
+	}
 	if state.Page == "" || state.Page == "strength.overview" || state.Page == "strength.home" {
 		state.Page = "strength"
 	}

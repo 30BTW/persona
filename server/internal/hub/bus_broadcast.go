@@ -634,7 +634,7 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 	if p.Role == roleExtension {
 		set(assistantwire.ExtensionHeader, p.Extension)
 	}
-	req := assistantwire.HTTPRequest{Method: r.Method, Path: r.URL.EscapedPath(), Query: relayQuery(r.URL.RawQuery), Header: hdr, Body: body}
+	req := assistantwire.HTTPRequest{Method: r.Method, Path: r.URL.EscapedPath(), Query: relayQuery(r.URL.RawQuery), Header: hdr, Body: body, RouteScopes: p.Scopes, RouteScopesKnown: p.Role == roleScoped || p.Role == roleExtension}
 	readReply := readsBusReply(w, r)
 	// Check actual size too: an upload without a declared length may still go through http.request_streamed.
 	// Body readers always get identity bytes, independently of the app's encoding negotiation.

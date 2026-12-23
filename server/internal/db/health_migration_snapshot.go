@@ -30,6 +30,13 @@ type HealthMigrationTableFact struct {
 	RowDigest        string `json:"row_digest"`
 }
 
+// HealthLegacyWaterState is the host extension manager's view of the legacy water provider. Core SQL does not infer
+// extension identity from the plugins table.
+type HealthLegacyWaterState struct {
+	Installed bool
+	Enabled   bool
+}
+
 // HealthMigrationSettingsFact covers the protected Health settings and workout receipt keys.
 type HealthMigrationSettingsFact struct {
 	Rows            int64  `json:"rows"`
@@ -243,7 +250,7 @@ type healthSourceSetting struct {
 }
 
 func readHealthSourceSettings(ctx context.Context, tx pgx.Tx, collect bool,
-	settingsByKey map[string]json.RawMessage) (HealthMigrationSettingsFact, map[string]string, error) {
+	settingsByKey map[string]json.RawMessage, water HealthLegacyWaterState) (HealthMigrationSettingsFact, map[string]string, error) {
 	fact := HealthMigrationSettingsFact{}
 	hash := sha256.New()
 	hostPointers := map[string]string{}
@@ -303,16 +310,9 @@ func readHealthSourceSettings(ctx context.Context, tx pgx.Tx, collect bool,
 		}
 	}
 	fact.Digest = hex.EncodeToString(hash.Sum(nil))
-	var waterInstalled, waterEnabled bool
-	if err := tx.QueryRow(ctx, `SELECT
-		EXISTS(SELECT 1 FROM plugins WHERE id = 'water' OR public_id = 'water'),
-		EXISTS(SELECT 1 FROM plugins WHERE (id = 'water' OR public_id = 'water') AND enabled)`).
-		Scan(&waterInstalled, &waterEnabled); err != nil {
-		return fact, nil, err
-	}
 	// This is the read-only form of pendingWaterExtension: an enabled water provider is always pending; a disabled
-	// one is pending until its import receipt exists.
-	fact.WaterPending = waterInstalled && (waterEnabled || !waterImportPresent)
+	// one is pending until its import receipt exists. The host supplies extension identity and enabled state.
+	fact.WaterPending = water.Installed && (water.Enabled || !waterImportPresent)
 	assistantPointers, err := readHealthAssistantEvidence(ctx, tx, collect, settingsByKey)
 	if err != nil {
 		return fact, nil, err
@@ -687,7 +687,7 @@ func buildHealthLegacyDomains(installationID string, rows map[string][]json.RawM
 }
 
 func (d *DB) readHealthLegacySource(ctx context.Context, expected *[32]byte, installationID string,
-	collect bool, expectedEpoch int64, allowLegacy bool) (*HealthLegacySource, error) {
+	collect bool, expectedEpoch int64, allowLegacy bool, water HealthLegacyWaterState) (*HealthLegacySource, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err
@@ -732,7 +732,7 @@ func (d *DB) readHealthLegacySource(ctx context.Context, expected *[32]byte, ins
 		}
 	}
 	settings := map[string]json.RawMessage{}
-	settingsFact, hostPointers, err := readHealthSourceSettings(ctx, tx, collect, settings)
+	settingsFact, hostPointers, err := readHealthSourceSettings(ctx, tx, collect, settings, water)
 	if err != nil {
 		return nil, err
 	}
@@ -754,21 +754,23 @@ func (d *DB) readHealthLegacySource(ctx context.Context, expected *[32]byte, ins
 }
 
 // SnapshotHealthLegacySource scans the frozen source with stable keyset pagination and returns only counts/digests.
-func (d *DB) SnapshotHealthLegacySource(ctx context.Context, expectedEpoch int64) (*HealthLegacySource, error) {
-	return d.readHealthLegacySource(ctx, nil, "", false, expectedEpoch, false)
+func (d *DB) SnapshotHealthLegacySource(ctx context.Context, expectedEpoch int64,
+	water HealthLegacyWaterState) (*HealthLegacySource, error) {
+	return d.readHealthLegacySource(ctx, nil, "", false, expectedEpoch, false, water)
 }
 
 // PreflightHealthLegacyManifest computes the same deterministic source manifest while LEGACY. The owner confirmation
 // binds it; after the drain, the frozen manifest must be identical or confirmation is invalidated.
-func (d *DB) PreflightHealthLegacyManifest(ctx context.Context, expectedEpoch int64) (*HealthLegacySource, error) {
-	return d.readHealthLegacySource(ctx, nil, "", false, expectedEpoch, true)
+func (d *DB) PreflightHealthLegacyManifest(ctx context.Context, expectedEpoch int64,
+	water HealthLegacyWaterState) (*HealthLegacySource, error) {
+	return d.readHealthLegacySource(ctx, nil, "", false, expectedEpoch, true, water)
 }
 
 // ReadHealthLegacyDomains re-reads the frozen source, verifies its manifest against the committed snapshot and builds
 // the four converter inputs. It never uses large OFFSET scans.
 func (d *DB) ReadHealthLegacyDomains(ctx context.Context, expectedEpoch int64, expectedDigest [32]byte,
-	installationID string) (*HealthLegacySource, error) {
-	return d.readHealthLegacySource(ctx, &expectedDigest, installationID, true, expectedEpoch, false)
+	installationID string, water HealthLegacyWaterState) (*HealthLegacySource, error) {
+	return d.readHealthLegacySource(ctx, &expectedDigest, installationID, true, expectedEpoch, false, water)
 }
 
 // HealthLegacyPreflightFacts are read-only structural checks that do not depend on the final frozen manifest.

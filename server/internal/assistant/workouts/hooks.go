@@ -11,5 +11,5 @@ import "context"
 // AcceptForTest is an upload of v after the route's checks: the report task and its receipt, written as the route
 // writes them.
 func (c *Component) AcceptForTest(ctx context.Context, v WorkoutReport) error {
-	return c.acceptWorkout(ctx, v)
+	return c.acceptWorkout(ctx, v, nil)
 }

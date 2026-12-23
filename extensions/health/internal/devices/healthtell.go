@@ -343,6 +343,39 @@ func (h *HealthTell) Receive(ctx context.Context, caller VerifiedCaller, req Tel
 	return h.receive(ctx, caller, "", req)
 }
 
+// ReceiveCompatManager accepts a request already authenticated by the trusted
+// Manager. The caller identity is constructed inside this package; no role,
+// installation or scope header from the HTTP request can influence it.
+func (h *HealthTell) ReceiveCompatManager(ctx context.Context, req TellRequest) (TellReceipt, error) {
+	h.installationMu.RLock()
+	installationID := h.installationID
+	h.installationMu.RUnlock()
+	if installationID == "" {
+		installationID = "health-manager"
+	}
+	caller := VerifiedCaller{
+		installationID: installationID,
+		spaceID:        h.spaceID,
+		source:         SourceShortcut,
+		valid:          true,
+	}
+	receipt, err := h.receive(ctx, caller, "", req)
+	if !errors.Is(err, ErrConflict) {
+		return receipt, err
+	}
+	// The legacy Shortcut contract is first-write-wins: retries return the
+	// original receipt even when the resent text differs. Other authenticated
+	// device surfaces keep their payload-conflict behavior.
+	existing, found, lookupErr := h.store.GetTellByClient(ctx, installationID, req.ClientID)
+	if lookupErr != nil {
+		return TellReceipt{}, lookupErr
+	}
+	if !found {
+		return TellReceipt{}, err
+	}
+	return TellReceipt{Tell: existing, Duplicate: true}, nil
+}
+
 // ReceiveQuick is Receive with the authenticated device identity that owns the quick-operation receipt.
 func (h *HealthTell) ReceiveQuick(ctx context.Context, caller VerifiedCaller, deviceID string, req TellRequest) (TellReceipt, error) {
 	deviceID = strings.TrimSpace(deviceID)

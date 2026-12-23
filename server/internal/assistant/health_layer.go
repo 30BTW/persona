@@ -29,14 +29,28 @@ func (s *Service) healthRoutes(catalogDir string) {
 	healthhistory.Routes(s.handle, func() any { return s.store() })
 	if l, ok := healthhost.New(s.moduleSwitch, healthHost{s: s, catalogDir: catalogDir}); ok {
 		s.healthMod = l
-		l.Routes(healthhost.GateLegacyRoutes(s.handle, s.legacyHealthOn))
+		l.Routes(healthhost.GateHealthRoutes(s.handle, s.legacyHealthOn, func() bool {
+			return s.healthProjection(context.Background(), false).Authority == healthhost.AuthorityClaimed
+		}))
 	}
+}
+
+// serveHealthCompat intercepts only the closed set of old Health entry points. LEGACY returns false and the original
+// router runs unchanged; history never matches and therefore always stays with R.
+func (s *Service) serveHealthCompat(w http.ResponseWriter, r *http.Request) bool {
+	transport, _ := s.ext.(healthhost.CompatTransport)
+	return healthhost.Compat(w, r, func() healthhost.Projection {
+		return s.healthProjection(r.Context(), false)
+	}, transport)
 }
 
 var errHealthDisabled = spacework.ErrHealthDisabled
 
 func (s *Service) healthProjection(ctx context.Context, force bool) healthhost.Projection {
 	return s.moduleChanges.HealthProjection(ctx, s.healthMod != nil, s.ext, s.currentStore(), force)
+}
+func (s *Service) healthClaimed(ctx context.Context) bool {
+	return healthhost.Claimed(s.healthProjection(ctx, false))
 }
 
 // healthOn controls feature visibility; legacyHealthOn admits compiled-module business calls only in LEGACY.
@@ -58,7 +72,6 @@ func (s *Service) healthTool(ctx context.Context, call healthhost.ToolCall) (str
 	}
 	return s.healthMod.Tool(ctx, call)
 }
-
 func (s *Service) healthItems(ctx context.Context) (items []string, present bool, err error) {
 	if !s.legacyHealthOn() {
 		return nil, false, nil
@@ -66,7 +79,6 @@ func (s *Service) healthItems(ctx context.Context) (items []string, present bool
 	items, err = s.healthMod.Items(ctx)
 	return items, true, err
 }
-
 func (s *Service) healthWorkoutReceived(ctx context.Context, w assistantwire.StrengthWorkout) error {
 	if s.healthMod == nil {
 		return nil
@@ -76,14 +88,12 @@ func (s *Service) healthWorkoutReceived(ctx context.Context, w assistantwire.Str
 	}
 	return s.healthMod.WorkoutReceived(ctx, w)
 }
-
 func (s *Service) healthWorkoutReport(ctx context.Context, id, language string) (assistantwire.StrengthReportPrompt, bool, error) {
 	if !s.legacyHealthOn() {
 		return assistantwire.StrengthReportPrompt{}, false, nil
 	}
 	return s.healthMod.WorkoutReport(ctx, id, language)
 }
-
 func withHealth(caps []string, svc *Service) []string {
 	on := svc != nil && svc.healthOn() || svc == nil && healthhost.InBuild(moduleswitch.Set{})
 	return spacework.FilterHealthCapabilities(caps, on)
@@ -95,6 +105,7 @@ type healthHost struct {
 	catalogDir string // Options.HealthCatalogDir; the module reads it once, when it is made (health.New)
 }
 
+func healthAs[T any](value any) T                                 { out, _ := value.(T); return out }
 func (h healthHost) Logf(format string, args ...any)              { h.s.logf(format, args...) }
 func (h healthHost) CatalogDirectory() string                     { return h.catalogDir }
 func (h healthHost) Event(ctx context.Context, ev map[string]any) { h.s.event(ctx, ev) }
@@ -110,24 +121,19 @@ func (h healthHost) StrengthAtlasEnabled(ctx context.Context) bool {
 }
 func (h healthHost) Settings() healthhost.Settings { return h.s.store() }
 func (h healthHost) IntakeStore() healthhost.IntakeStore {
-	st, _ := h.s.store().(healthhost.IntakeStore)
-	return st
+	return healthAs[healthhost.IntakeStore](h.s.store())
 }
 func (h healthHost) ImportStore() healthhost.ImportStore {
-	st, _ := h.s.store().(healthhost.ImportStore)
-	return st
+	return healthAs[healthhost.ImportStore](h.s.store())
 }
 func (h healthHost) ArchiveStore() healthhost.ArchiveStore {
-	st, _ := h.s.store().(healthhost.ArchiveStore)
-	return st
+	return healthAs[healthhost.ArchiveStore](h.s.store())
 }
 func (h healthHost) StrengthStore() healthhost.StrengthStore {
-	st, _ := h.s.store().(healthhost.StrengthStore)
-	return st
+	return healthAs[healthhost.StrengthStore](h.s.store())
 }
 func (h healthHost) WaterExtensions() healthhost.WaterExtensions {
-	e, _ := h.s.hub.(waterExtensions)
-	return e
+	return healthAs[healthhost.WaterExtensions](h.s.hub)
 }
 func (h healthHost) Notify(ctx context.Context, n assistantwire.Notification) (assistantwire.NotifyResult, error) {
 	ctx = withCardLedger(ctx, cardHealthWater, n.SessionID)

@@ -424,8 +424,12 @@ type HTTPRequest struct {
 	ModeActor *devicewire.Actor `json:"mode_actor,omitempty"`
 	// OwnerAnswer is the hub's verified full-device provenance for a relayed card answer.
 	// It never comes from HTTP headers or the resolution body.
-	OwnerAnswer             bool                                `json:"owner_answer,omitempty"`
-	Caller                  *devicewire.Caller                  `json:"caller,omitempty"`
+	OwnerAnswer bool               `json:"owner_answer,omitempty"`
+	Caller      *devicewire.Caller `json:"caller,omitempty"`
+	// RouteScopes are the hub-authenticated scopes for a scoped device or extension credential, never client headers.
+	// RouteScopesKnown distinguishes an older hub that authorized the route but did not forward its scope inventory.
+	RouteScopes             []string                            `json:"route_scopes,omitempty"`
+	RouteScopesKnown        bool                                `json:"route_scopes_known,omitempty"`
 	ShareAuthority          *devicewire.ShareAuthority          `json:"share_authority,omitempty"`
 	AssistantShareAuthority *devicewire.AssistantShareAuthority `json:"assistant_share_authority,omitempty"`
 	SessionHandoff          *SessionHandoff                     `json:"session_handoff,omitempty"`
@@ -459,6 +463,7 @@ type HTTPRequest struct {
 
 // WithContext applies the trusted hub-authenticated fields of p onto ctx.
 func (p HTTPRequest) WithContext(ctx context.Context) context.Context {
+	ctx = WithHTTPRelayPrincipal(ctx, HTTPRelayPrincipal{Scopes: p.RouteScopes, ScopesKnown: p.RouteScopesKnown})
 	if p.Caller != nil {
 		ctx = devicewire.WithCaller(ctx, *p.Caller)
 	}

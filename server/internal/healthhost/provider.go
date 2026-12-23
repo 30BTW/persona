@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
@@ -60,13 +61,24 @@ func LegacyToolAvailable(name string, legacy bool) bool {
 // GateLegacyRoutes wraps every route registered by the compiled module. The read-only history routes are registered
 // separately and deliberately stay available. LEGACY takes the original path unchanged.
 func GateLegacyRoutes(handle func(string, http.HandlerFunc), allowed func() bool) func(string, http.HandlerFunc) {
+	return GateHealthRoutes(handle, allowed, nil)
+}
+
+// GateHealthRoutes additionally keeps the legacy catalog-media handler available in CLAIMED. That handler only
+// validates an existing signed token and reads a local catalog image; it performs no Health business write and the
+// plugin cannot decrypt tokens issued before the claim.
+func GateHealthRoutes(handle func(string, http.HandlerFunc), legacyAllowed, claimedMediaAllowed func() bool) func(string, http.HandlerFunc) {
 	return func(pattern string, fn http.HandlerFunc) {
 		handle(pattern, func(w http.ResponseWriter, r *http.Request) {
-			if !allowed() {
-				http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+			if legacyAllowed() {
+				fn(w, r)
 				return
 			}
-			fn(w, r)
+			if pattern == assistantwire.RouteHealthCatalogMedia && claimedMediaAllowed != nil && claimedMediaAllowed() {
+				fn(w, r)
+				return
+			}
+			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		})
 	}
 }
@@ -80,6 +92,14 @@ type Projector struct {
 }
 
 const healthProjectionTTL = time.Second
+
+// Claimed reports whether the official provider owns Health writes.
+func Claimed(p Projection) bool { return p.Authority == AuthorityClaimed }
+
+// WorkoutsBlocked fails closed while authority is frozen or unknown; LEGACY and CLAIMED use their own durable paths.
+func WorkoutsBlocked(p Projection) bool {
+	return p.Authority != AuthorityLegacy && p.Authority != AuthorityClaimed
+}
 
 // Project returns the current projection. Installations without an authority store or provider source are older
 // test/embedder setups and retain the legacy behavior; a present authority store that errors fails closed.

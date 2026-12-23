@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ type healthMigrationFixture struct {
 	target HealthMigrationTarget
 	grants *extension.StoragePermission
 	epoch  int64
+	water  HealthLegacyWaterState
 }
 
 func newHealthMigrationFixture(t *testing.T) *healthMigrationFixture {
@@ -30,6 +32,12 @@ func newHealthMigrationFixture(t *testing.T) *healthMigrationFixture {
 	d, ctx := open(t), t.Context()
 	enableHealthAuthorityForTest(t, d)
 	at := time.Now().UTC().Truncate(time.Microsecond)
+	// TruncateForTest removes the migration's synthetic parent along with application rows.
+	if _, err := d.pool.Exec(ctx, `INSERT INTO extension_storage_spaces(id,plugin,extension_key,installed_at,state)
+		VALUES($1,NULL,'',NULL,'{}'::jsonb) ON CONFLICT (id) DO NOTHING`,
+		healthMigrationDetachedSpaceID); err != nil {
+		t.Fatalf("insert detached-space anchor: %v", err)
+	}
 	grants := &extension.StoragePermission{Records: []string{"entries", "state", "strength_sets", "archive_samples"}}
 	grantedJSON, _ := json.Marshal(map[string]any{"storage": grants})
 	grantDigest := sha256.Sum256(mustMigrationJSON(t, grants))
@@ -90,7 +98,7 @@ func (f *healthMigrationFixture) begin(t *testing.T, migrationID string) *Health
 
 func (f *healthMigrationFixture) bindSourceAndConversion(t *testing.T, migrationID string) *HealthLegacySource {
 	t.Helper()
-	source, err := f.db.SnapshotHealthLegacySource(f.ctx, f.epoch)
+	source, err := f.db.SnapshotHealthLegacySource(f.ctx, f.epoch, f.water)
 	if err != nil {
 		t.Fatalf("snapshot source: %v", err)
 	}
@@ -376,10 +384,41 @@ func TestHealthMigrationAbortedHistoryAllowsRetainedSpacePurge(t *testing.T) {
 	if err != nil || history.Phase != HealthMigrationAborted || history.Target.SpaceID != "" {
 		t.Fatalf("redacted history = %+v, %v", history, err)
 	}
-	var rawSpaceID *string
+	var rawSpaceID string
 	if err := f.db.pool.QueryRow(f.ctx, `SELECT target_space_id FROM health_migration_runs WHERE migration_id=$1`,
-		migrationID).Scan(&rawSpaceID); err != nil || rawSpaceID != nil {
-		t.Fatalf("raw target_space_id=%v err=%v, want NULL", rawSpaceID, err)
+		migrationID).Scan(&rawSpaceID); err != nil || rawSpaceID != healthMigrationDetachedSpaceID {
+		t.Fatalf("raw target_space_id=%q err=%v, want anchor", rawSpaceID, err)
+	}
+
+	// N-1 scans target_space_id directly into a string in both the shared run columns and the lock pre-read.
+	oldColumns := strings.Replace(healthMigrationRunColumns, healthMigrationTargetSpaceSQL, "target_space_id", 1)
+	oldRun, err := scanHealthMigrationRun(f.db.pool.QueryRow(f.ctx,
+		`SELECT `+oldColumns+` FROM health_migration_runs WHERE migration_id=$1`, migrationID))
+	if err != nil || oldRun.Target.SpaceID != healthMigrationDetachedSpaceID {
+		t.Fatalf("old shared-column scan = %+v, %v", oldRun, err)
+	}
+	var pluginID, lockSpaceID, installationID, runtime string
+	var installedAt, updatedAt time.Time
+	var generation int64
+	err = f.db.pool.QueryRow(f.ctx, `SELECT plugin_id, target_space_id, installation_id, installed_at,
+		installation_updated_at, installation_generation, runtime_pinned
+		FROM health_migration_runs WHERE migration_id=$1`, migrationID).
+		Scan(&pluginID, &lockSpaceID, &installationID, &installedAt, &updatedAt, &generation, &runtime)
+	if err != nil || lockSpaceID != healthMigrationDetachedSpaceID {
+		t.Fatalf("old lock pre-read target_space_id=%q err=%v", lockSpaceID, err)
+	}
+
+	// Repair a NULL row left by the preceding purge build, as a new Manager startup does before serving older peers.
+	if _, err := f.db.pool.Exec(f.ctx,
+		`UPDATE health_migration_runs SET target_space_id=NULL WHERE migration_id=$1`, migrationID); err != nil {
+		t.Fatalf("old NULL detach write: %v", err)
+	}
+	if err := f.db.repairDetachedHealthMigrationRuns(f.ctx); err != nil {
+		t.Fatalf("repair terminal NULL run: %v", err)
+	}
+	if err := f.db.pool.QueryRow(f.ctx, `SELECT target_space_id FROM health_migration_runs WHERE migration_id=$1`,
+		migrationID).Scan(&rawSpaceID); err != nil || rawSpaceID != healthMigrationDetachedSpaceID {
+		t.Fatalf("repaired target_space_id=%q err=%v, want anchor", rawSpaceID, err)
 	}
 }
 
@@ -509,14 +548,14 @@ func TestHealthMigrationLockOrderDeadlockCounterexample(t *testing.T) {
 func TestHealthMigrationSnapshotKeysetAcrossAllTables(t *testing.T) {
 	f := newHealthMigrationFixture(t)
 	f.freeze(t)
-	source, err := f.db.SnapshotHealthLegacySource(f.ctx, f.epoch)
+	source, err := f.db.SnapshotHealthLegacySource(f.ctx, f.epoch, f.water)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(source.Manifest.Tables) != len(healthSourceTables) {
 		t.Fatalf("table facts = %d, want %d", len(source.Manifest.Tables), len(healthSourceTables))
 	}
-	read, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, source.Digest, "health")
+	read, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, source.Digest, "health", f.water)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -571,7 +610,7 @@ func TestHealthMigrationWorkoutTaskAndRunEvidence(t *testing.T) {
 		t.Fatalf("insert strength report: %v", err)
 	}
 
-	first, err := f.db.PreflightHealthLegacyManifest(f.ctx, 1)
+	first, err := f.db.PreflightHealthLegacyManifest(f.ctx, 1, f.water)
 	if err != nil {
 		t.Fatalf("first preflight: %v", err)
 	}
@@ -581,7 +620,7 @@ func TestHealthMigrationWorkoutTaskAndRunEvidence(t *testing.T) {
 	runJSON, _ = json.Marshal(runs)
 	setHealthMigrationSetting(t, f, "assistant.tasks", string(taskJSON))
 	setHealthMigrationSetting(t, f, "assistant.runs", string(runJSON))
-	second, err := f.db.PreflightHealthLegacyManifest(f.ctx, 1)
+	second, err := f.db.PreflightHealthLegacyManifest(f.ctx, 1, f.water)
 	if err != nil {
 		t.Fatalf("reordered preflight: %v", err)
 	}
@@ -590,14 +629,14 @@ func TestHealthMigrationWorkoutTaskAndRunEvidence(t *testing.T) {
 	}
 
 	f.freeze(t)
-	snapshot, err := f.db.SnapshotHealthLegacySource(f.ctx, f.epoch)
+	snapshot, err := f.db.SnapshotHealthLegacySource(f.ctx, f.epoch, f.water)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if snapshot.Digest != second.Digest {
 		t.Fatal("frozen source digest differs from preflight with unchanged evidence")
 	}
-	read, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, snapshot.Digest, "health")
+	read, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, snapshot.Digest, "health", f.water)
 	if err != nil {
 		t.Fatalf("read domains: %v", err)
 	}
@@ -667,7 +706,7 @@ func TestHealthMigrationWorkoutTaskAndRunEvidence(t *testing.T) {
 	}
 
 	setHealthMigrationSetting(t, f, "assistant.runs", `[]`)
-	if _, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, snapshot.Digest, "health"); !errors.Is(err, ErrHealthMigrationConflict) {
+	if _, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, snapshot.Digest, "health", f.water); !errors.Is(err, ErrHealthMigrationConflict) {
 		t.Fatalf("assistant evidence mutation error = %v, want digest conflict", err)
 	}
 }
@@ -676,7 +715,7 @@ func TestHealthMigrationWaterPendingDigestAndDefault(t *testing.T) {
 	f := newHealthMigrationFixture(t)
 	preflight := func() *HealthLegacySource {
 		t.Helper()
-		source, err := f.db.PreflightHealthLegacyManifest(f.ctx, 1)
+		source, err := f.db.PreflightHealthLegacyManifest(f.ctx, 1, f.water)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -686,17 +725,7 @@ func TestHealthMigrationWaterPendingDigestAndDefault(t *testing.T) {
 	if noWater.Manifest.Settings.WaterPending {
 		t.Fatal("water pending without an installed water extension")
 	}
-	setWaterEnabled := func(enabled bool) {
-		t.Helper()
-		at := f.target.InstalledAt
-		if _, err := f.db.pool.Exec(f.ctx, `INSERT INTO plugins(id,source,version,manifest,granted,granted_digest,
-			enabled,public_id,package_digest,installed_at,updated_at,remote)
-			VALUES('water','installed','0.1.0','{}'::jsonb,'{}'::jsonb,'',$1,'water','',$2,$2,NULL)
-			ON CONFLICT (id) DO UPDATE SET enabled=EXCLUDED.enabled`, enabled, at); err != nil {
-			t.Fatalf("set water enabled=%v: %v", enabled, err)
-		}
-	}
-	setWaterEnabled(false)
+	f.water = HealthLegacyWaterState{Installed: true}
 	disabledNoReceipt := preflight()
 	if !disabledNoReceipt.Manifest.Settings.WaterPending || disabledNoReceipt.Digest == noWater.Digest {
 		t.Fatal("disabled water without import receipt was not bound as pending")
@@ -706,18 +735,18 @@ func TestHealthMigrationWaterPendingDigestAndDefault(t *testing.T) {
 	if disabledWithReceipt.Manifest.Settings.WaterPending || disabledWithReceipt.Digest == disabledNoReceipt.Digest {
 		t.Fatal("disabled water with import receipt should clear pending and change the settings digest")
 	}
-	setWaterEnabled(true)
+	f.water.Enabled = true
 	enabledWithReceipt := preflight()
 	if !enabledWithReceipt.Manifest.Settings.WaterPending || enabledWithReceipt.Digest == disabledWithReceipt.Digest {
 		t.Fatal("enabled water must remain pending even with an import receipt")
 	}
 
 	f.freeze(t)
-	snapshot, err := f.db.SnapshotHealthLegacySource(f.ctx, f.epoch)
+	snapshot, err := f.db.SnapshotHealthLegacySource(f.ctx, f.epoch, f.water)
 	if err != nil {
 		t.Fatal(err)
 	}
-	read, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, snapshot.Digest, "health")
+	read, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, snapshot.Digest, "health", f.water)
 	if err != nil {
 		t.Fatal(err)
 	}

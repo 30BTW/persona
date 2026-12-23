@@ -178,6 +178,12 @@ func Open(ctx context.Context, url string, sets Sets, opts ...OpenOption) (*DB, 
 			return nil, err
 		}
 	}
+	if sets&ManagerSet != 0 {
+		if err := d.repairDetachedHealthMigrationRuns(ctx); err != nil {
+			pool.Close()
+			return nil, err
+		}
+	}
 	return d, nil
 }
 

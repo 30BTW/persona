@@ -117,8 +117,27 @@ type HealthMigrationRun struct {
 	hasTargetDigest     bool
 }
 
+const healthMigrationDetachedSpaceID = "health-migration-detached-space"
+
+// repairDetachedHealthMigrationRuns makes terminal rows written by the preceding purge build readable by older
+// Managers again. It is application-side compatibility repair rather than an ordinary migration data rewrite.
+// Active phases are deliberately untouched, so their RESTRICT foreign key still blocks storage-space deletion.
+func (d *DB) repairDetachedHealthMigrationRuns(ctx context.Context) error {
+	if _, err := d.pool.Exec(ctx, `
+		INSERT INTO extension_storage_spaces (id, plugin, extension_key, installed_at, state)
+		VALUES ($1, NULL, '', NULL, '{}'::jsonb)
+		ON CONFLICT (id) DO NOTHING`, healthMigrationDetachedSpaceID); err != nil {
+		return err
+	}
+	_, err := d.pool.Exec(ctx, `UPDATE health_migration_runs SET target_space_id=$1, updated_at=now()
+		WHERE target_space_id IS NULL AND phase IN ('CLAIMED', 'ABORTED')`, healthMigrationDetachedSpaceID)
+	return err
+}
+
+const healthMigrationTargetSpaceSQL = "coalesce(nullif(target_space_id, '" + healthMigrationDetachedSpaceID + "'), '')"
+
 const healthMigrationRunColumns = `migration_id, manager_id, epoch, phase,
-	target_extension, target_storage_key, coalesce(target_space_id, ''), plugin_id, public_id, installation_id,
+	target_extension, target_storage_key, ` + healthMigrationTargetSpaceSQL + `, plugin_id, public_id, installation_id,
 	installed_at, installation_updated_at, installation_generation, package_version, package_digest,
 	grant_digest, runtime_pinned, approved_collections, confirmation_digest, preflight_digest,
 	backup_id, backup_digest, source_watermarks, snapshot, snapshot_digest, conversion, conversion_digest,
@@ -409,7 +428,7 @@ func lockHealthMigrationRunTx(ctx context.Context, d *DB, tx pgx.Tx, migrationID
 	// Read the immutable target without locking so the first lock can be plugins, matching ordinary RecordStore
 	// commits. The run row is locked only after authority and rechecked below.
 	var target HealthMigrationTarget
-	if err := tx.QueryRow(ctx, `SELECT plugin_id, coalesce(target_space_id, ''), installation_id, installed_at, installation_updated_at,
+	if err := tx.QueryRow(ctx, `SELECT plugin_id, `+healthMigrationTargetSpaceSQL+`, installation_id, installed_at, installation_updated_at,
 		installation_generation, runtime_pinned FROM health_migration_runs WHERE migration_id=$1`,
 		migrationID).Scan(&target.PluginID, &target.SpaceID, &target.InstallationID, &target.InstalledAt,
 		&target.UpdatedAt, &target.InstallationGeneration, &target.Runtime); err != nil {
@@ -457,8 +476,9 @@ func detachFinishedHealthMigrationRunsTx(ctx context.Context, tx pgx.Tx, spaceID
 	if len(spaceIDs) == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `UPDATE health_migration_runs SET target_space_id = NULL, updated_at = now()
-		WHERE target_space_id = ANY($1::text[]) AND phase IN ('CLAIMED', 'ABORTED')`, spaceIDs)
+	_, err := tx.Exec(ctx, `UPDATE health_migration_runs SET target_space_id=$2, updated_at = now()
+		WHERE target_space_id = ANY($1::text[]) AND phase IN ('CLAIMED', 'ABORTED')`, spaceIDs,
+		healthMigrationDetachedSpaceID)
 	return err
 }
 

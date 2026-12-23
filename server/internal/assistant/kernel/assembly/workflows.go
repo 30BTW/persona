@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"errors"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxtranslate"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
@@ -25,6 +26,9 @@ type WorkoutsPorts = workoutsPorts
 type workoutsPorts struct {
 	HealthWorkoutReceived func(ctx context.Context, w assistantwire.StrengthWorkout) error
 	HealthWorkoutReport   func(ctx context.Context, id, language string) (assistantwire.StrengthReportPrompt, bool, error)
+	HealthClaimed         func(ctx context.Context) bool
+	HealthWorkoutsBlocked func(ctx context.Context) bool
+	HealthExtensions      any
 	LockedSchedule        func(ctx context.Context) (*schedule.Schedule, error)
 	SaveLocked            func(sc *schedule.Schedule, tasks []schedule.Task) error
 }
@@ -45,6 +49,21 @@ func (h workoutsHost) HealthWorkoutReceived(ctx context.Context, w assistantwire
 }
 func (h workoutsHost) HealthWorkoutReport(ctx context.Context, id, language string) (assistantwire.StrengthReportPrompt, bool, error) {
 	return h.workoutsPorts.HealthWorkoutReport(ctx, id, language)
+}
+func (h workoutsHost) HealthClaimed(ctx context.Context) bool {
+	return h.workoutsPorts.HealthClaimed != nil && h.workoutsPorts.HealthClaimed(ctx)
+}
+func (h workoutsHost) HealthWorkoutsBlocked(ctx context.Context) bool {
+	return h.workoutsPorts.HealthWorkoutsBlocked != nil && h.workoutsPorts.HealthWorkoutsBlocked(ctx)
+}
+func (h workoutsHost) CommitClaimedWorkout(ctx context.Context, report []byte, taskID string) error {
+	commit, ok := h.workoutsPorts.HealthExtensions.(interface {
+		CommitClaimedWorkout(context.Context, []byte, string) error
+	})
+	if !ok {
+		return errors.New("claimed Health workout receipt is unavailable")
+	}
+	return commit.CommitClaimedWorkout(ctx, report, taskID)
 }
 func (h workoutsHost) LockedSchedule(ctx context.Context) (*schedule.Schedule, error) {
 	return h.workoutsPorts.LockedSchedule(ctx)

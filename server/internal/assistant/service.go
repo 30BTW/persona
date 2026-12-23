@@ -836,7 +836,8 @@ func New(o Options) *Service {
 	assembly.RegisterOwnerStyle(reg, s.ownerstyle())
 	assembly.RegisterSearchIndex(reg, s.searchIndex())
 	assembly.RegisterUrgentCall(reg, s.urgentcall())
-	if s.legacyHealthOn() {
+	// Keep validation/retry semantics available in CLAIMED and FROZEN; a switched-off or omitted module stays absent.
+	if s.healthMod != nil || s.healthProjection(context.Background(), false).Authority != healthhost.AuthorityLegacy {
 		assembly.RegisterWorkouts(reg, s.workouts())
 	}
 	assembly.RegisterMemoryDreaming(reg, s.memoryDreams())
@@ -933,6 +934,9 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.deletedConversationRequest(r); err != nil {
 		apierr.Call(w, err)
+		return
+	}
+	if s.serveHealthCompat(w, r) {
 		return
 	}
 	s.serveTold(w, r, s.moduleRuntime.ServeHTTP)

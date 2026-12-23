@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -42,6 +43,12 @@ type MigrationInstallationInspector interface {
 	InspectHealthMigrationTarget(context.Context) (MigrationInstallation, error)
 }
 
+// MigrationWaterInspector is extmgr's view of whether the optional legacy water provider is installed and enabled.
+// A nil extension means absent. It performs no migration writes.
+type MigrationWaterInspector interface {
+	WaterExtension(context.Context, bool) (*assistantwire.WaterExtension, error)
+}
+
 // MigrationConverter starts or reuses the dedicated offline conversion process. It has no hub, storage, network or
 // contribution surface and returns only normalized records plus non-data summaries.
 type MigrationConverter interface {
@@ -64,6 +71,7 @@ type migrationConfig struct {
 	managerID     string
 	store         *db.DB
 	installations MigrationInstallationInspector
+	water         MigrationWaterInspector
 	converter     MigrationConverter
 	drain         MigrationDrain
 	enableTrigger bool
@@ -77,6 +85,12 @@ type MigrationOption func(*migrationConfig)
 
 func WithMigrationTriggerEnabled() MigrationOption {
 	return func(cfg *migrationConfig) { cfg.enableTrigger = true }
+}
+
+// WithMigrationWaterInspector supplies the host's extension registry view without making db depend on a vertical
+// extension identity. When omitted, the source is treated as having no water extension.
+func WithMigrationWaterInspector(inspector MigrationWaterInspector) MigrationOption {
+	return func(cfg *migrationConfig) { cfg.water = inspector }
 }
 
 func WithMigrationDrainTimeout(timeout time.Duration) MigrationOption {
@@ -114,6 +128,11 @@ func NewMigrationService(managerID string, store *db.DB, installations Migration
 	}
 	cfg := migrationConfig{managerID: managerID, store: store, installations: installations,
 		converter: converter, drain: drain, drainTimeout: 45 * time.Second}
+	if water, ok := installations.(MigrationWaterInspector); ok {
+		// extmgr's installation inspector also owns the Water registry view, so future production composition cannot
+		// silently drop pending-water evidence by forgetting a separate option.
+		cfg.water = water
+	}
 	for _, option := range opts {
 		option(&cfg)
 	}
@@ -125,6 +144,20 @@ func (s *MigrationService) requireTrigger() error {
 		return ErrMigrationDisabled
 	}
 	return nil
+}
+
+func (s *MigrationService) legacyWaterState(ctx context.Context) (db.HealthLegacyWaterState, error) {
+	if s.cfg.water == nil {
+		return db.HealthLegacyWaterState{}, nil
+	}
+	extension, err := s.cfg.water.WaterExtension(ctx, false)
+	if err != nil {
+		return db.HealthLegacyWaterState{}, fmt.Errorf("inspect legacy water extension: %w", err)
+	}
+	if extension == nil {
+		return db.HealthLegacyWaterState{}, nil
+	}
+	return db.HealthLegacyWaterState{Installed: true, Enabled: extension.Enabled}, nil
 }
 
 type MigrationBackupEvidence = db.HealthMigrationBackupEvidence
@@ -219,7 +252,11 @@ func (s *MigrationService) Preflight(ctx context.Context, in MigrationPreflightI
 	}
 	migrationReportCheck(&report, "source_and_converter_format", supported)
 
-	source, err := s.cfg.store.PreflightHealthLegacyManifest(ctx, in.Epoch)
+	water, err := s.legacyWaterState(ctx)
+	if err != nil {
+		return report, err
+	}
+	source, err := s.cfg.store.PreflightHealthLegacyManifest(ctx, in.Epoch, water)
 	if err != nil {
 		return report, err
 	}
@@ -329,7 +366,12 @@ func (s *MigrationService) FreezeAndBegin(ctx context.Context, report MigrationP
 		}
 		_ = s.cfg.drain.ResumeLegacyHealth(context.WithoutCancel(ctx))
 	}
-	source, err := s.cfg.store.SnapshotHealthLegacySource(ctx, frozenEpoch)
+	water, err := s.legacyWaterState(ctx)
+	if err != nil {
+		rollbackBegin()
+		return nil, err
+	}
+	source, err := s.cfg.store.SnapshotHealthLegacySource(ctx, frozenEpoch, water)
 	if err != nil {
 		rollbackBegin()
 		return nil, err
@@ -397,7 +439,12 @@ func migrationOpDigest(ops []plannedMigrationOp) [32]byte {
 
 func (s *MigrationService) convertPlan(ctx context.Context, run *db.HealthMigrationRun) (
 	[]plannedMigrationOp, [32]byte, json.RawMessage, error) {
-	source, err := s.cfg.store.ReadHealthLegacyDomains(ctx, run.Epoch, run.SnapshotDigest, run.Target.InstallationID)
+	water, err := s.legacyWaterState(ctx)
+	if err != nil {
+		return nil, [32]byte{}, nil, err
+	}
+	source, err := s.cfg.store.ReadHealthLegacyDomains(ctx, run.Epoch, run.SnapshotDigest,
+		run.Target.InstallationID, water)
 	if err != nil {
 		return nil, [32]byte{}, nil, err
 	}

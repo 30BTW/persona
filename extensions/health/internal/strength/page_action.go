@@ -27,6 +27,7 @@ func isWriteAction(action string) bool {
 	case "exercise.create", "exercise.update", "exercise.delete", "catalog.link",
 		"draft.new", "draft.add_set", "draft.remove_set", "draft.save",
 		"draft.settle", "draft.discard", "draft.warmup",
+		"compat.set", "compat.add", "compat.remove", "compat.save",
 		// Legacy card/action ids accepted when a host forwards them as page
 		// actions. HandleCardAction is the normal card entry point.
 		"save", "discard":
@@ -71,6 +72,7 @@ func (s *Strength) Action(ctx context.Context, req healthapi.PageRequest) (*wire
 		values = map[string]string{}
 	}
 	toast := ""
+	pop := false
 
 	switch ui.Action {
 	case "":
@@ -110,7 +112,11 @@ func (s *Strength) Action(ctx context.Context, req healthapi.PageRequest) (*wire
 		}
 		state.Days = days
 		state.Page = "strength.report"
-	case "draft.open":
+	case "draft.open", "compat.draft_open":
+		if ui.Action == "compat.draft_open" {
+			state.LegacyEditor = true
+			state.Work = nil
+		}
 		id := values["id"]
 		if !validRecordID(id, 128) {
 			return nil, invalidError(lang)
@@ -198,6 +204,15 @@ func (s *Strength) Action(ctx context.Context, req healthapi.PageRequest) (*wire
 		} else {
 			state.Warmup = !state.Warmup
 		}
+	case "compat.set", "compat.add", "compat.remove", "compat.save":
+		if !state.LegacyEditor {
+			return nil, invalidError(lang)
+		}
+		action := strings.TrimPrefix(ui.Action, "compat.")
+		toast, pop, err = s.compatEditorAction(ctx, &state, values, action, lang)
+		if err != nil {
+			return nil, err
+		}
 	case "draft.add_set":
 		toast, err = s.addActionSet(ctx, &state, values, lang)
 		if err != nil {
@@ -231,7 +246,7 @@ func (s *Strength) Action(ctx context.Context, req healthapi.PageRequest) (*wire
 	if err != nil {
 		return nil, err
 	}
-	return &wire.ActionResult{View: view, Toast: toast}, nil
+	return &wire.ActionResult{View: view, Toast: toast, Pop: pop}, nil
 }
 
 func applyBack(state *pageState) {

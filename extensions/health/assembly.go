@@ -22,7 +22,7 @@ var healthRequiredRecords = []string{
 	"archive_settings", "archive_refs", "archive_parts", "archive_sweeps",
 	"strength_exercises", "strength_sets", "strength_workouts",
 	"strength_plans", "strength_drafts", "strength_receipts",
-	"devices_tells", "devices_clients", "devices_workouts",
+	"devices_tells", "devices_clients", "devices_workouts", "devices_workout_parts",
 }
 
 var healthRequiredContributions = []struct {

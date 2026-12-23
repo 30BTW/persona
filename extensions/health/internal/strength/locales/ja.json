@@ -1,6 +1,7 @@
 {
   "action.add_set": "セットを追加",
   "action.back": "戻る",
+  "action.cancel": "キャンセル",
   "action.create": "種目を追加",
   "action.delete": "削除",
   "action.discard": "下書きを破棄",

@@ -1,6 +1,7 @@
 {
   "action.add_set": "Add set",
   "action.back": "Back",
+  "action.cancel": "Cancel",
   "action.create": "Add exercise",
   "action.delete": "Delete",
   "action.discard": "Discard draft",

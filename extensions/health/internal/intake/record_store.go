@@ -310,6 +310,54 @@ func (s *RecordStore) EntriesBetween(ctx context.Context, from, until time.Time)
 	return entries, nil
 }
 
+// EntryChanges scans the entry collection in storage-sequence order. Unlike
+// EntriesBetween, this includes tombstones and never applies the event-time
+// index, so after is a durable change cursor.
+func (s *RecordStore) EntryChanges(ctx context.Context, after int64, limit int) ([]Entry, error) {
+	if s == nil || s.hub == nil {
+		return nil, ErrUnavailable
+	}
+	if after < 0 || limit < 1 {
+		return nil, ErrInvalidEntry
+	}
+	var entries []Entry
+	cursor := ""
+	for len(entries) < limit {
+		pageLimit := min(limit-len(entries), 256)
+		page, err := s.hub.RecordsScan(ctx, wire.RecordsScanParams{
+			Collection: recordCollectionEntries, Order: "seq_asc",
+			AfterSeq: strconv.FormatInt(after, 10), Cursor: cursor, Limit: pageLimit,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, record := range page.Records {
+			stored, err := decodeStoredRecord(wire.RecordLookup{Found: true, Record: &record})
+			if err != nil {
+				return nil, err
+			}
+			entry, err := decodeEntry(stored)
+			if err != nil {
+				return nil, err
+			}
+			if entry.Seq > after {
+				entries = append(entries, entry)
+				if len(entries) == limit {
+					break
+				}
+			}
+		}
+		if !page.HasMore || len(entries) == limit {
+			break
+		}
+		if page.NextCursor == "" || page.NextCursor == cursor {
+			return nil, ErrUnavailable
+		}
+		cursor = page.NextCursor
+	}
+	return entries, nil
+}
+
 func (s *RecordStore) LoadSettings(ctx context.Context) (Settings, error) {
 	settings, _, err := s.LoadQuickSettings(ctx)
 	return settings, err

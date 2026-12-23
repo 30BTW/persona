@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistant/workouts"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/healthhost"
 	"path"
 	"slices"
 	"strings"
@@ -62,11 +63,13 @@ func (s *Service) workouts() *workouts.Component {
 	return assembly.NewWorkouts(s, s, assembly.WorkoutsPorts{
 		HealthWorkoutReceived: s.healthWorkoutReceived,
 		HealthWorkoutReport:   s.healthWorkoutReport,
+		HealthClaimed:         s.healthClaimed,
+		HealthWorkoutsBlocked: func(ctx context.Context) bool { return healthhost.WorkoutsBlocked(s.healthProjection(ctx, false)) },
+		HealthExtensions:      s.ext,
 		LockedSchedule:        func(ctx context.Context) (*schedule.Schedule, error) { return s.schedule().LockedSchedule(ctx) },
 		SaveLocked:            func(sc *schedule.Schedule, tasks []schedule.Task) error { return s.schedule().SaveLocked(sc, tasks) },
 	})
 }
-
 func (s *Service) healthTrainingChatOpen(ctx context.Context, machine, session string, ongoing bool) bool {
 	if s.conversationAvailable(ctx, machine, session) != nil {
 		return false
@@ -275,7 +278,6 @@ func (s *Service) todoPolicyBlocked(ctx context.Context, hintMachine string, t T
 		return s.trackPolicy(ctx, noted[id]).blocksTaskTransfer(toMain...)
 	})
 }
-
 func liveAssistant(row proto.Session, manager string) bool {
 	return row.Assistant && !row.IsDeleted() && !row.HiddenByDirectory() && (row.Manager == "" || row.Manager == manager)
 }
@@ -495,7 +497,6 @@ func (s *Service) confirmOutbound(ctx context.Context, machine, self, tool, text
 func (s *Service) confirmOutboundTo(ctx context.Context, machine, self, targetMachine, targetSession string, newDescendant bool, tool, text, summary string, input json.RawMessage) (allowed bool, outcome string, err error) {
 	return s.confirmOutboundHandoff(ctx, machine, self, targetMachine, targetSession, newDescendant, nil, tool, text, summary, input)
 }
-
 func (s *Service) outboundAllowed(ctx context.Context, machine, self, targetMachine, targetSession string, newDescendant bool, tool, text, space string, known bool) bool {
 	boundary := privacy.BoundaryOutside()
 	// Empty targets are outside by default. Only local task storage and a verified

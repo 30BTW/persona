@@ -2,8 +2,11 @@ package devices
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,14 +16,14 @@ import (
 	"github.com/nwverse/persona-extensions/extensions/health/internal/recordio"
 )
 
-// RecordStore persists tells, their private client-idempotency index and workout
-// receipts in three exact-grant collections. The host owns installation
-// partitioning; all identity fields below still come from the trusted caller
-// binding and are persisted explicitly.
+// RecordStore persists tells, their private client-idempotency index, workout
+// receipts and large raw-report chunks in exact-grant collections. The host
+// owns installation partitioning; all identity fields below still come from
+// the trusted caller binding and are persisted explicitly.
 type RecordStore struct{ hub *ext.Hub }
 
 // NewRecordStore constructs the production Devices store. Callers should only
-// use it after checking storage_records and the three collection grants.
+// use it after checking storage_records and the device collection grants.
 func NewRecordStore(hub *ext.Hub) *RecordStore { return &RecordStore{hub: hub} }
 
 var (
@@ -30,9 +33,14 @@ var (
 )
 
 const (
-	recordCollectionTells    = "devices_tells"
-	recordCollectionClients  = "devices_clients"
-	recordCollectionWorkouts = "devices_workouts"
+	recordCollectionTells        = "devices_tells"
+	recordCollectionClients      = "devices_clients"
+	recordCollectionWorkouts     = "devices_workouts"
+	recordCollectionWorkoutParts = "devices_workout_parts"
+
+	// Keep each raw chunk comfortably below the 96 KiB record cap, including
+	// the host's record metadata and base64 RPC expansion.
+	workoutRawChunkBytes = 48 << 10
 
 	// tellOrderKey shares the tell collection but is never returned as an inbox
 	// row. Its compare-and-set allocates the stable oldest-first order.
@@ -79,12 +87,20 @@ type tellOrderDTO struct {
 	Next int64 `json:"next"`
 }
 
+type workoutRawParts struct {
+	Digest   string   `json:"digest"`
+	Size     int      `json:"size"`
+	PartKeys []string `json:"part_keys"`
+}
+
 type workoutReceiptDTO struct {
-	Key         string      `json:"key"`
-	WorkoutID   string      `json:"workout_id"`
-	TaskID      string      `json:"task_id"`
-	TrainingDay TrainingDay `json:"training_day"`
-	AcceptedAt  time.Time   `json:"accepted_at"`
+	Key         string           `json:"key"`
+	WorkoutID   string           `json:"workout_id"`
+	TaskID      string           `json:"task_id"`
+	TrainingDay TrainingDay      `json:"training_day"`
+	AcceptedAt  time.Time        `json:"accepted_at"`
+	CompatRaw   json.RawMessage  `json:"compat_raw,omitempty"`
+	RawParts    *workoutRawParts `json:"compat_raw_parts,omitempty"`
 }
 
 func tellToDTO(tell Tell, order int64) tellDTO {
@@ -507,6 +523,9 @@ func (s *RecordStore) GetWorkoutReceipt(ctx context.Context, key string) (Workou
 	if err := json.Unmarshal(record.Data, &dto); err != nil {
 		return WorkoutReceipt{}, false, err
 	}
+	if err := s.hydrateWorkoutRaw(ctx, &dto); err != nil {
+		return WorkoutReceipt{}, false, err
+	}
 	return workoutReceiptFromDTO(dto), true, nil
 }
 
@@ -517,28 +536,115 @@ func (s *RecordStore) SaveWorkoutReceipt(ctx context.Context, receipt WorkoutRec
 	if receipt.Key == "" {
 		return WorkoutReceipt{}, false, ErrInvalidQuery
 	}
-	if existing, found, err := s.GetWorkoutReceipt(ctx, receipt.Key); err != nil {
-		return WorkoutReceipt{}, false, err
-	} else if found {
-		return existing, false, nil
-	}
-	data, err := json.Marshal(workoutReceiptToDTO(receipt))
-	if err != nil {
-		return WorkoutReceipt{}, false, err
-	}
-	op, err := ext.RecordPut(recordCollectionWorkouts, receipt.Key, 0, []byte(receipt.Key), data)
-	if err != nil {
-		return WorkoutReceipt{}, false, err
-	}
-	if err := recordio.Commit(ctx, s.hub, []wire.RecordOperation{op}); err != nil {
-		if recordio.IsConflict(err) {
+	for attempt := 0; attempt < recordCreateAttempts; attempt++ {
+		if existing, found, err := s.GetWorkoutReceipt(ctx, receipt.Key); err != nil {
+			return WorkoutReceipt{}, false, err
+		} else if found {
+			return existing, false, nil
+		}
+		dto := workoutReceiptToDTO(receipt)
+		ops, err := s.workoutReceiptOperations(ctx, &dto)
+		if err != nil {
+			return WorkoutReceipt{}, false, err
+		}
+		if err := recordio.Commit(ctx, s.hub, ops); err != nil {
+			if recordio.IsConflict(err) {
+				continue
+			}
+			// A lost response may already have committed this exact receipt.
 			if existing, found, readErr := s.GetWorkoutReceipt(ctx, receipt.Key); readErr == nil && found {
 				return existing, false, nil
 			}
+			return WorkoutReceipt{}, false, err
 		}
-		return WorkoutReceipt{}, false, err
+		return receipt, true, nil
 	}
-	return receipt, true, nil
+	return WorkoutReceipt{}, false, ErrUnavailable
+}
+
+func (s *RecordStore) workoutReceiptOperations(ctx context.Context, dto *workoutReceiptDTO) ([]wire.RecordOperation, error) {
+	var chunkOps []wire.RecordOperation
+	if len(dto.CompatRaw) > workoutRawChunkBytes {
+		raw := dto.CompatRaw
+		digest := sha256.Sum256(raw)
+		parts := &workoutRawParts{Digest: hex.EncodeToString(digest[:]), Size: len(raw)}
+		chunks := make(map[string][]byte)
+		for start, index := 0, 0; start < len(raw); start, index = start+workoutRawChunkBytes, index+1 {
+			end := min(start+workoutRawChunkBytes, len(raw))
+			key := workoutRawPartKey(parts.Digest, index)
+			parts.PartKeys = append(parts.PartKeys, key)
+			chunks[key] = raw[start:end]
+		}
+		dto.CompatRaw = nil
+		dto.RawParts = parts
+
+		existing, err := recordio.GetMany(ctx, s.hub, recordCollectionWorkoutParts, parts.PartKeys)
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range parts.PartKeys {
+			if prior, ok := existing[key]; ok {
+				if string(prior.Data) != string(chunks[key]) {
+					return nil, ext.ErrRecordInvalid
+				}
+				continue
+			}
+			op, err := ext.RecordPut(recordCollectionWorkoutParts, key, 0, []byte(key), chunks[key])
+			if err != nil {
+				return nil, err
+			}
+			chunkOps = append(chunkOps, op)
+		}
+	}
+
+	data, err := json.Marshal(dto)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > ext.RecordValueBytes {
+		return nil, ext.ErrRecordInvalid
+	}
+	receiptOp, err := ext.RecordPut(recordCollectionWorkouts, dto.Key, 0, []byte(dto.Key), data)
+	if err != nil {
+		return nil, err
+	}
+	return append([]wire.RecordOperation{receiptOp}, chunkOps...), nil
+}
+
+func workoutRawPartKey(digest string, index int) string {
+	return "raw_" + digest + "_" + strconv.Itoa(index)
+}
+
+func (s *RecordStore) hydrateWorkoutRaw(ctx context.Context, dto *workoutReceiptDTO) error {
+	parts := dto.RawParts
+	if parts == nil {
+		return nil
+	}
+	expectedParts := (parts.Size + workoutRawChunkBytes - 1) / workoutRawChunkBytes
+	if parts.Size <= 0 || parts.Size > 1<<20 || len(parts.PartKeys) != expectedParts {
+		return ext.ErrRecordInvalid
+	}
+	records, err := recordio.GetMany(ctx, s.hub, recordCollectionWorkoutParts, parts.PartKeys)
+	if err != nil {
+		return err
+	}
+	raw := make([]byte, 0, parts.Size)
+	for _, key := range parts.PartKeys {
+		record, ok := records[key]
+		if !ok {
+			return ext.ErrRecordInvalid
+		}
+		raw = append(raw, record.Data...)
+	}
+	if len(raw) != parts.Size {
+		return ext.ErrRecordInvalid
+	}
+	digest := sha256.Sum256(raw)
+	if hex.EncodeToString(digest[:]) != parts.Digest || !json.Valid(raw) {
+		return ext.ErrRecordInvalid
+	}
+	dto.CompatRaw = append(json.RawMessage(nil), raw...)
+	return nil
 }
 
 func (s *RecordStore) ListWorkoutReceipts(ctx context.Context, q WorkoutReceiptQuery) (WorkoutReceiptPage, error) {
@@ -577,6 +683,7 @@ func workoutReceiptToDTO(receipt WorkoutReceipt) workoutReceiptDTO {
 	return workoutReceiptDTO{
 		Key: receipt.Key, WorkoutID: receipt.WorkoutID, TaskID: receipt.TaskID,
 		TrainingDay: receipt.TrainingDay, AcceptedAt: receipt.AcceptedAt,
+		CompatRaw: receipt.CompatRaw,
 	}
 }
 
@@ -584,5 +691,6 @@ func workoutReceiptFromDTO(dto workoutReceiptDTO) WorkoutReceipt {
 	return WorkoutReceipt{
 		Key: dto.Key, WorkoutID: dto.WorkoutID, TaskID: dto.TaskID,
 		TrainingDay: dto.TrainingDay, AcceptedAt: dto.AcceptedAt,
+		CompatRaw: dto.CompatRaw,
 	}
 }

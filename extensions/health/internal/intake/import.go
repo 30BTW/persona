@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -135,6 +136,7 @@ type ImportResult struct {
 	Total    int
 	Already  bool
 	Receipt  ImportReceipt
+	Settings Settings
 }
 
 // ImportWater performs the owner-triggered conversion. access must allow the
@@ -291,7 +293,159 @@ func (in *Intake) ImportWater(ctx context.Context, access healthapi.Access, conf
 		Total:    len(afterRows.Rows),
 		Already:  migrated,
 		Receipt:  receipt,
+		Settings: settings,
 	}, nil
+}
+
+// WaterMigrationPending reports whether the legacy source still needs the
+// owner-confirmed import. An enabled source is always pending; a disabled
+// source remains pending until a successful durable import receipt exists.
+func (in *Intake) WaterMigrationPending(ctx context.Context, installed, enabled bool) (bool, error) {
+	if !installed {
+		return false, nil
+	}
+	if enabled {
+		return true, nil
+	}
+	if in.store == nil {
+		return false, ErrUnavailable
+	}
+	_, imported, err := in.store.LoadImportReceipt(ctx)
+	if err != nil {
+		return false, err
+	}
+	return !imported, nil
+}
+
+// ImportStoppedWater imports a raw final state. It preserves current settings
+// because the caller supplied no legacy config bytes.
+func (in *Intake) ImportStoppedWater(ctx context.Context, storageKey string, state []byte) (ImportResult, error) {
+	return in.importStoppedWater(ctx, LegacyWaterSnapshot{StorageKey: storageKey, State: state}, false)
+}
+
+// ImportStoppedWaterSnapshot imports the Manager's final stopped-source
+// envelope. When withConfig is true, legacy water settings are overlaid and
+// validated exactly as in the original import; protein remains current.
+func (in *Intake) ImportStoppedWaterSnapshot(ctx context.Context, snapshot LegacyWaterSnapshot, withConfig bool) (ImportResult, error) {
+	return in.importStoppedWater(ctx, snapshot, withConfig)
+}
+
+// ValidateStoppedWaterSnapshot runs the same receipt, state and configuration
+// checks as ImportStoppedWaterSnapshot without writing any import state.
+func (in *Intake) ValidateStoppedWaterSnapshot(ctx context.Context, snapshot LegacyWaterSnapshot, withConfig bool) (ImportResult, error) {
+	return in.importStoppedWaterMode(ctx, snapshot, withConfig, true)
+}
+
+func (in *Intake) importStoppedWater(ctx context.Context, snapshot LegacyWaterSnapshot, withConfig bool) (ImportResult, error) {
+	return in.importStoppedWaterMode(ctx, snapshot, withConfig, false)
+}
+
+func (in *Intake) importStoppedWaterMode(ctx context.Context, snapshot LegacyWaterSnapshot, withConfig, validateOnly bool) (ImportResult, error) {
+	storageKey := strings.TrimSpace(snapshot.StorageKey)
+	if storageKey == "" || len(storageKey) > 512 {
+		return ImportResult{}, ErrLegacyUnavailable
+	}
+	snapshot.StorageKey = storageKey
+	if in.store == nil {
+		return ImportResult{}, ErrUnavailable
+	}
+	in.commandMu.Lock()
+	defer in.commandMu.Unlock()
+	in.sendMu.Lock()
+	defer in.sendMu.Unlock()
+
+	currentSettings, err := in.loadSettings(ctx)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	currentReminder, err := in.store.LoadReminder(ctx)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	receipt, migrated, err := in.store.LoadImportReceipt(ctx)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	digest := DigestSnapshot(snapshot)
+	if migrated {
+		if receipt.StorageKey != "" && receipt.StorageKey != storageKey {
+			return ImportResult{}, &ImportError{Stage: ImportStageReceipt, Reason: "receipt belongs to a different water source", Conflicts: true}
+		}
+		if receipt.Version != "" && snapshot.Version != "" && receipt.Version != snapshot.Version {
+			return ImportResult{}, &ImportError{Stage: ImportStageReceipt, Reason: "source version does not match the completed import", Conflicts: true}
+		}
+		if receipt.Digest != "" && receipt.Digest != digest || receipt.CompatDigest != "" && receipt.CompatDigest != digest {
+			return ImportResult{}, &ImportError{Stage: ImportStageReceipt, Reason: "stopped water state changed after the completed import", Conflicts: true}
+		}
+	}
+	parsed, err := parseLegacyWater(snapshot, ImportStageAfter)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	legacySettings := Settings{}
+	if withConfig {
+		legacySettings, err = parseLegacySettings(snapshot, currentSettings.Protein)
+		if err != nil {
+			return ImportResult{}, err
+		}
+	}
+	if validateOnly {
+		settings := currentSettings
+		if withConfig && !migrated {
+			legacySettings.Protein = currentSettings.Protein
+			settings = legacySettings
+		}
+		return ImportResult{Total: len(parsed.Rows), Already: migrated, Settings: settings}, nil
+	}
+	added, err := in.store.ImportEntries(ctx, parsed.Rows)
+	if err != nil {
+		return ImportResult{}, err
+	}
+
+	// Re-read after the entry writes so a concurrent owner action is not
+	// overwritten by stale pre-import values.
+	currentSettings, err = in.loadSettings(ctx)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	currentReminder, err = in.store.LoadReminder(ctx)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	settings := currentSettings
+	if withConfig && !migrated {
+		legacySettings.Protein = currentSettings.Protein
+		settings = legacySettings
+	}
+	reminder := parsed.Reminder
+	if migrated {
+		reminder = currentReminder
+	} else {
+		mergeCurrentReminder(&reminder, currentReminder)
+		receipt = ImportReceipt{
+			At: in.clock.Now().UTC(), Records: len(parsed.Rows), StorageKey: storageKey, CompatDigest: digest,
+		}
+		if withConfig {
+			receipt.Version = snapshot.Version
+			receipt.Digest = digest
+		}
+	}
+	if migrated {
+		if receipt.StorageKey == "" {
+			receipt.StorageKey = storageKey
+		}
+		if receipt.Records < len(parsed.Rows) {
+			receipt.Records = len(parsed.Rows)
+		}
+		if receipt.CompatDigest == "" {
+			receipt.CompatDigest = digest
+		}
+	}
+	if err := in.store.FinishWaterImport(ctx, settings, reminder, receipt); err != nil {
+		return ImportResult{}, err
+	}
+	in.wakeScheduler()
+	return ImportResult{Imported: added, Total: len(parsed.Rows), Already: migrated, Receipt: receipt, Settings: settings}, nil
 }
 
 func verifyReceipt(receipt ImportReceipt, snapshot LegacyWaterSnapshot) error {

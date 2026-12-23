@@ -302,7 +302,10 @@ func (slot *Installation) dispatch(out http.ResponseWriter, req *http.Request, p
 	if programs.runtimeAt(row.ID) != runtime || programs.reg.SettingsMoved(row.ID, slot.epoch) || !slot.matchesRun(runtime) {
 		return storage.ErrStale
 	}
-	slot.host.setCallerHeaders(forward)
+	if forward.Context().Value(healthCompatInternalKey{}) == nil {
+		// The Health bridge forwards no caller identity; its own marker was set from the trusted context above.
+		slot.host.setCallerHeaders(forward)
+	}
 	runtime.serveExtensionHTTP(out, forward)
 	return nil
 }
@@ -327,13 +330,35 @@ func (manager *Manager) installationRequest(req *http.Request, path string) (*ht
 	}
 	ctx := context.WithValue(withPrincipal(req.Context(), caller), installationHTTP{}, true)
 	forward := req.Clone(ctx)
+	// Only the Manager's Health compatibility bridge may open the plugin's internal command surface. A client can
+	// never supply this marker through the ordinary extension HTTP route.
+	forward.Header.Del(healthCompatHeader)
+	if req.Context().Value(healthCompatInternalKey{}) != nil {
+		forward.Header.Set(healthCompatHeader, "1")
+	}
 	forward.URL = &url.URL{Path: path}
+	if ctx.Value(healthCompatInternalKey{}) != nil {
+		// The closed Health route table rebuilds only its allowlisted query keys. Ordinary extension dispatch keeps
+		// its previous path handling.
+		forward.URL.RawQuery = req.URL.RawQuery
+	}
 	forward.RequestURI = path
 	lang := manager.requestLang(forward)
+	healthCompat := ctx.Value(healthCompatInternalKey{}) != nil
 	forward.Header = make(http.Header)
 	forward.Header.Set("Content-Type", "application/json")
 	forward.Header.Set("Accept-Language", string(lang))
-	if condition := req.Header.Get("If-Match"); condition != "" {
+	if healthCompat {
+		// The internal bridge carries only these explicit protocol headers, never the caller's identity or arbitrary
+		// end-to-end headers. The marker cannot be supplied through a public extension request.
+		for _, key := range []string{"Content-Type", "Content-Encoding", "X-Health-Workout-Task", "X-Health-Water-Storage-Key", "X-Health-Water-Installed", "X-Health-Water-Enabled"} {
+			if value := req.Header.Get(key); value != "" {
+				forward.Header.Set(key, value)
+			}
+		}
+		forward.Header.Set(healthCompatHeader, "1")
+	}
+	if condition := req.Header.Get("If-Match"); condition != "" && !healthCompat {
 		forward.Header.Set("If-Match", condition)
 	}
 	forward.Trailer = nil

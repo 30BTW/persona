@@ -495,6 +495,13 @@ func (s *Strength) draftSections(ctx context.Context, state *pageState, lang str
 	if err != nil {
 		return "", nil, err
 	}
+	if state.LegacyEditor {
+		if state.Work == nil {
+			state.Work = legacyWorkFromDraft(draft.Body.Sets)
+		}
+		title, sections := s.legacyDraftSections(state, draft, exercises, lang, canWrite)
+		return title, sections, nil
+	}
 	status := tr(lang, "draft.status_open")
 	switch draft.Status {
 	case DraftSaved:

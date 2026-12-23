@@ -145,6 +145,10 @@ func (svc *service) program() ext.Program {
 		},
 		Shortcuts: svc.quickShortcuts(),
 	}
+	if !svc.migrationMode {
+		// Offline converters run without an HTTP socket; only the ordinary claimed runtime exposes compat commands.
+		program.HTTP = svc.compatHTTP()
+	}
 	if svc.migrationMode {
 		program.Namespaces = map[string]ext.Handler{
 			legacyMigrationNamespace: svc.handleMigration,

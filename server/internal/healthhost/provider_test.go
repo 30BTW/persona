@@ -61,6 +61,10 @@ func TestProjectProviderAuthorityMatrix(t *testing.T) {
 			if got.Authority != tc.status.Authority || got.Epoch != tc.status.Epoch {
 				t.Fatalf("projection lost authority identity: %+v", got)
 			}
+			wantBlocked := tc.status.Authority != AuthorityLegacy && tc.status.Authority != AuthorityClaimed
+			if blocked := WorkoutsBlocked(got); blocked != wantBlocked {
+				t.Fatalf("WorkoutsBlocked() = %v, want %v", blocked, wantBlocked)
+			}
 		})
 	}
 }

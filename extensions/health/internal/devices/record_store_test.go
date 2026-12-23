@@ -44,7 +44,7 @@ func newDevicesRecordStoreHub(t *testing.T) (*RecordStore, *devicesRecordHub) {
 			return nil, nil
 		},
 	}
-	manifest := []byte(`{"manifest_version":1,"id":"devices-record-test","name":"Devices record test","version":"1.0.0","engines":{"extension_protocol":1},"permissions":{"storage":{"records":["devices_tells","devices_clients","devices_workouts"]}}}`)
+	manifest := []byte(`{"manifest_version":1,"id":"devices-record-test","name":"Devices record test","version":"1.0.0","engines":{"extension_protocol":1},"permissions":{"storage":{"records":["devices_tells","devices_clients","devices_workouts","devices_workout_parts"]}}}`)
 	host := exttest.Start(t, manifest, exttest.Serve(t, program))
 	host.Answer("storage.request", func(json.RawMessage) (any, error) {
 		return wire.StorageRequestResult{RequestID: fmt.Sprintf("%d:abcdefghijklmnopqrst", time.Now().UnixNano())}, nil
