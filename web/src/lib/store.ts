@@ -9,6 +9,7 @@ import { compatibleEnvelope, setCompatibilityFeatures } from "./compatibility";
 import { chosenManager, defaultKnown, defaultManager, fromShownManager, MANAGER_HEADER, managerHeaderFor, messageManager, noteConversation, noteItemManager, onDefaultManager, onManagerChoice, sameManager, shownManager, stampedHeaders } from "./manager-choice";
 import { BASE } from "./base";
 import { todoReadsChanged } from "./todo-read-changes";
+import { forgetScopedTaskMembership } from "./task-conversation-memberships";
 import { mainConversationMachine, clearMemoryPages, discardFeedCache, feedCacheScope, readFeedCache } from "./feed-cache";
 import { clearAssistantSnapshot, filterOrdinaryPins, normalizeConversationPins, readAssistantSnapshot, writeAssistantSnapshot } from "./assistant-snapshot";
 import { trackDefaultAssistantRead } from "./dictation-config";
@@ -2365,6 +2366,9 @@ interface TodosRead {
   writeSeq: number;
   notModified: boolean;
   boardReady: boolean;
+  /** Legacy list rows carry every direct conversation field, so an omitted `conversation_id`/supervisor is an
+   *  authoritative clear. Narrow Core summaries omit them and must never invalidate overlay-only memberships. */
+  completeConversationFields?: boolean;
 }
 
 /** The legacy merged `/todos` backbone read, unchanged for N-1 hubs and as the single strict fallback. */
@@ -2385,7 +2389,7 @@ async function readTodosLegacy(dedupe: boolean, kept: { etag: string } | null, o
   // A failed chunk load leaves the rows usable and lets another read try the board again.
   const boardReady = !(answer?.board || answer?.boards_by_manager)
     || !!(todoBoardReads ??= await import("../features/tasks/board-reads").catch(() => undefined));
-  return { answer, owner, etag, revision, writeSeq, notModified, boardReady };
+  return { answer, owner, etag, revision, writeSeq, notModified, boardReady, completeConversationFields: true };
 }
 
 interface DomainTasksPage {
@@ -2788,7 +2792,7 @@ async function refreshState(readAssistant: () => Promise<unknown> = refreshAssis
   await Promise.all([todosDone, assistantDone]);
 }
 
-function applyTodos({ answer, owner, etag, revision, writeSeq, notModified, boardReady }: TodosRead) {
+function applyTodos({ answer, owner, etag, revision, writeSeq, notModified, boardReady, completeConversationFields }: TodosRead) {
   if (notModified) {
     if (revision && keptTodos && keptTodos.etag === etag) keptTodos.revision = revision;
     set({ todosLoaded: true, todosSupported: true, todosError: null, ...(writeSeq ? { todoWriteSeq: writeSeq } : {}) });
@@ -2801,9 +2805,16 @@ function applyTodos({ answer, owner, etag, revision, writeSeq, notModified, boar
   const { olderClosedTodos, scopedTodoBoard } = state;
   const { settings_revision, settings_revisions_by_manager, todo_contract, count_revision, count_revisions_by_manager } = answer;
   const listed = new Set<string>();
+  const previousById = completeConversationFields
+    ? new Map(state.todos.map((todo) => [todo.id, todo]))
+    : undefined;
   for (const t of list) {
     listed.add(t.id);
     if (t.manager) noteItemManager(`/todos/${encodeURIComponent(t.id)}`, t.manager);
+    const previous = previousById?.get(t.id);
+    // Only a relation-complete legacy refresh can disprove an old direct conversation. A narrow Core summary keeps
+    // the overlay: its missing conversation_id is not a clear, and a global refresh must not drop scoped proofs.
+    if (previous) invalidateRemovedDirectConversations(previous, t);
   }
   const firstSeen = { ...state.todoFirstSeen };
   const refetchDone = { ...state.todoRefetchDone };
@@ -2861,6 +2872,22 @@ function publishTodoCache(patch: Partial<State>) {
   set({ ...patch, todos });
 }
 
+function directConversationIds(todo: Todo): Set<string> {
+  const ids = new Set<string>();
+  for (const value of [todo.origin, todo.conversation_id, todo.supervision?.supervisor]) {
+    const id = value?.trim();
+    if (id) ids.add(id);
+  }
+  return ids;
+}
+
+/** Forget only the old direct conversations an explicit row update no longer names; other overlays stay independent. */
+function invalidateRemovedDirectConversations(before: Todo, next: Todo): void {
+  const nextIds = directConversationIds(next);
+  const removed = [...directConversationIds(before)].filter((id) => !nextIds.has(id));
+  if (removed.length) forgetScopedTaskMembership(before.id, removed);
+}
+
 function replaceTodo(cache: TodoCache, before: Todo | undefined, next: Todo): Partial<TodoCache> {
   const { todos, olderClosedTodos } = cache;
   const update = (t: Todo) => t === before ? next : t;
@@ -2905,6 +2932,7 @@ export function previewTodoSeen(todo: Todo, at: string | null) {
 export function putTodo(todo: Todo, insert = false) {
   const cache = confirmedTodoCache();
   const before = cache.todos.find((t) => t.id === todo.id && (!todo.manager || sameManager(t.manager, todo.manager)));
+  if (before) invalidateRemovedDirectConversations(before, { ...before, ...todo });
   todoReadsChanged({ id: todo.id, manager: todo.manager ?? before?.manager });
   // A confirmed local write may have changed projections that do not move `updated_at` (decision_later,
   // decision_review); drop the enriched detail so the next backbone refresh refetches it (#38691 P2).

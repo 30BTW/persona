@@ -1,4 +1,9 @@
-import { api, credentialOwner, errorText, onCredentialChange } from "../../lib/api";
+import { api, credentialOwner, errorText } from "../../lib/api";
+import {
+  noteScopedConversationTasks,
+  reconcileScopedConversationTasks,
+  resetScopedConversationMemberships as resetScopedConversationMembershipsStore,
+} from "../../lib/task-conversation-memberships";
 import { noteItemManager, sameManager, stampedHeaders } from "../../lib/manager-choice";
 import { currentRoster } from "../../lib/managers";
 import { getState, setClosedHistoryLoading, updateTodoCache, type State } from "../../lib/store";
@@ -16,65 +21,36 @@ import type { TodoClosedCursor, TodoPageMetadata } from "../../lib/todo-board-wi
 
 export const TODO_RELATED_CONVERSATION_FEATURE = "todo_related_conversation";
 
+export {
+  forgetScopedTaskMembership,
+  invalidateScopedTaskMembership,
+  noteScopedConversationTasks,
+  reconcileScopedConversationTasks,
+  scopedTaskIdsForConversation,
+  subscribeScopedConversationMemberships,
+} from "../../lib/task-conversation-memberships";
+
 /**
- * Conversation memberships proved by an authoritative `related_conversation_id` read, indexed per conversation.
- * This never rewrites `Todo.conversation_id`: a task can belong to several conversations at once, and a global
- * `/tasks` refresh replaces the wire row. The relation panels union these IDs with the row's own fields.
+ * A first-page Core read becomes a complete reread once its cursor reaches the end. Pages are sequential for one
+ * popover; matching the expected cursor keeps a late response from an aborted conversation switch from joining the
+ * newer run. Legacy pages stay additive because an N-1 server may not have applied the conversation filter.
  */
-const taskIdsByConversation = new Map<string, ReadonlySet<string>>();
-const membershipListeners = new Set<() => void>();
-let membershipOwner = credentialOwner();
+type AuthoritativeRead = { owner: string; nextCursor: string; ids: Set<string> };
+// The latest run stays after its terminal page so a late response from an older walk still fails the identity check.
+const authoritativeReads = new Map<string, AuthoritativeRead>();
+let authoritativeOwner = credentialOwner();
 
-function publishMemberships() {
-  for (const listener of membershipListeners) listener();
-}
-
-/** Clear lazily too: another tab can change the stored credential before this tab's listener runs. */
-function syncMembershipOwner(): void {
+function syncAuthoritativeOwner(): void {
   const current = credentialOwner();
-  if (current === membershipOwner) return;
-  membershipOwner = current;
-  taskIdsByConversation.clear();
+  if (current === authoritativeOwner) return;
+  authoritativeOwner = current;
+  authoritativeReads.clear();
 }
 
-onCredentialChange((owner) => {
-  membershipOwner = owner;
-  if (!taskIdsByConversation.size) return;
-  taskIdsByConversation.clear();
-  publishMemberships();
-});
-
-/** The task IDs scoped history proved for this conversation, if any. */
-export function scopedTaskIdsForConversation(conversationId: string): ReadonlySet<string> | undefined {
-  if (!conversationId) return undefined;
-  syncMembershipOwner();
-  return taskIdsByConversation.get(conversationId);
-}
-
-export function noteScopedConversationTasks(conversationId: string, taskIds: Iterable<string>): void {
-  if (!conversationId) return;
-  syncMembershipOwner();
-  const ids = [...taskIds].filter(Boolean);
-  if (!ids.length) return;
-  const previous = taskIdsByConversation.get(conversationId);
-  if (previous && ids.every((id) => previous.has(id))) return;
-  const next = new Set(previous);
-  for (const id of ids) next.add(id);
-  // Replace the set so useSyncExternalStore observes a new snapshot.
-  taskIdsByConversation.set(conversationId, next);
-  publishMemberships();
-}
-
-export function subscribeScopedConversationMemberships(listener: () => void): () => void {
-  membershipListeners.add(listener);
-  return () => { membershipListeners.delete(listener); };
-}
-
-/** Test isolation: forget every proved membership without touching the credential. */
+/** Test isolation: forget proved memberships and any incomplete reread. */
 export function resetScopedConversationMemberships(): void {
-  if (!taskIdsByConversation.size) return;
-  taskIdsByConversation.clear();
-  publishMemberships();
+  authoritativeReads.clear();
+  resetScopedConversationMembershipsStore();
 }
 
 type TodoPageAnswer = TodoPageMetadata & { todos: Todo[] };
@@ -255,6 +231,7 @@ export async function loadConversationHistoryPage({
   signal?: AbortSignal;
 }): Promise<{ nextCursor: string; hasMore: boolean; rows: Todo[]; transport: "tasks" | "legacy" }> {
   const owner = credentialOwner();
+  syncAuthoritativeOwner();
   const headers = manager ? stampedHeaders(manager) : undefined;
   const readLegacy = async () => {
     const query = new URLSearchParams({
@@ -274,6 +251,13 @@ export async function loadConversationHistoryPage({
   const useTasks = transport
     ? transport === "tasks"
     : cursorTransport(cursor ?? "", conversationTasksEnabled(manager)) === "tasks";
+  const startsAuthoritativeRead = useTasks && !cursor && Boolean(conversationId);
+  const previousRun = useTasks && cursor ? authoritativeReads.get(conversationId) : undefined;
+  const readRun: AuthoritativeRead | undefined = startsAuthoritativeRead
+    ? { owner, nextCursor: "", ids: new Set() }
+    : previousRun?.owner === owner && previousRun.nextCursor === cursor ? previousRun : undefined;
+  if (startsAuthoritativeRead && readRun) authoritativeReads.set(conversationId, readRun);
+  const runIsCurrent = () => readRun !== undefined && authoritativeReads.get(conversationId) === readRun;
   if (useTasks) {
     const query = new URLSearchParams({
       related_conversation_id: conversationId,
@@ -289,13 +273,15 @@ export async function loadConversationHistoryPage({
       fetched = (answer.tasks ?? []).map((summary) => taskSummaryToTodo(summary));
       nextCursor = answer.next_cursor || "";
     } catch (error) {
+      if (startsAuthoritativeRead && runIsCurrent()) authoritativeReads.delete(conversationId);
+      else if (signal?.aborted && runIsCurrent()) authoritativeReads.delete(conversationId);
       const staleCapability = !cursor && (isPreHandlerRouteAbsent(error) || isConversationFilterUnavailable(error));
       if (!staleCapability) throw error;
       const answer = await readLegacy();
       fetched = answer.todos ?? [];
       nextCursor = answer.has_more ? answer.next_cursor || "" : "";
       if (credentialOwner() !== owner) return { nextCursor: "", hasMore: false, rows: [], transport: "legacy" };
-      noteScopedConversationTasks(conversationId, explicitlyRelatedIds(fetched, conversationId));
+      if (!signal?.aborted) noteScopedConversationTasks(conversationId, explicitlyRelatedIds(fetched, conversationId));
       noteFetchedRows(fetched);
       mergeFetchedRows(fetched);
       return { nextCursor, hasMore: Boolean(nextCursor), rows: fetched, transport: "legacy" };
@@ -309,8 +295,28 @@ export async function loadConversationHistoryPage({
   if (credentialOwner() !== owner) return { nextCursor: "", hasMore: false, rows: [], transport: useTasks ? "tasks" : "legacy" };
   // A negotiated Core filter is authoritative for every returned row; a legacy answer only proves the relations
   // its own fields name because an N-1 server may not have applied the filter.
-  noteScopedConversationTasks(conversationId,
-    useTasks ? fetched.map((todo) => todo.id) : explicitlyRelatedIds(fetched, conversationId));
+  if (!signal?.aborted) {
+    const ids = useTasks ? fetched.map((todo) => todo.id) : explicitlyRelatedIds(fetched, conversationId);
+    const currentRun = useTasks && runIsCurrent() ? readRun : undefined;
+    if (currentRun) {
+      for (const id of ids) currentRun.ids.add(id);
+      if (nextCursor) {
+        // Show this page at once, but keep the previous proved IDs until the whole first-page walk finishes.
+        currentRun.nextCursor = nextCursor;
+        noteScopedConversationTasks(conversationId, ids);
+      } else {
+        reconcileScopedConversationTasks(conversationId, currentRun.ids);
+        currentRun.nextCursor = "";
+      }
+    } else if (useTasks && authoritativeReads.has(conversationId)) {
+      // A newer first page owns this conversation; a late cursor page from the old walk must not join its set.
+    } else {
+      // A cursor without a tracked first page (or a legacy read) can only add proofs, never replace the set.
+      noteScopedConversationTasks(conversationId, ids);
+    }
+  } else if (runIsCurrent()) {
+    authoritativeReads.delete(conversationId);
+  }
   noteFetchedRows(fetched);
   mergeFetchedRows(fetched);
   return { nextCursor, hasMore: Boolean(nextCursor), rows: fetched, transport: useTasks ? "tasks" : "legacy" };

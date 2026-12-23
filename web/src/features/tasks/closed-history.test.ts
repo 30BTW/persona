@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, setToken } from "../../lib/api";
 import { resetRoster, setRoster } from "../../lib/managers";
-import { getState, refreshTodos, reset, updateTodoCache } from "../../lib/store";
-import type { Todo } from "../../lib/todos";
+import { getState, putTodo, refreshTodos, reset, updateTodoCache } from "../../lib/store";
+import { deleteTodo, type Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import { resolveConversationDerived } from "../../lib/session-relations";
 import {
   closedHistoryError,
+  forgetScopedTaskMembership,
+  invalidateScopedTaskMembership,
   loadConversationHistoryPage,
   loadOlderClosed,
   noteScopedConversationTasks,
@@ -314,6 +316,144 @@ describe("conversation-scoped history: Core /tasks filter (#34745)", () => {
     expect(scopedTaskIdsForConversation("conv_b")?.has(id)).toBe(true);
     expect(derivedTodosFor("conv_a")).toEqual(expect.arrayContaining([id, childId]));
     expect(derivedTodosFor("conv_b")).toEqual(expect.arrayContaining([id, childId]));
+  });
+
+  it("replaces only the reread conversation after a complete Core read disproves a stale task", async () => {
+    rosterWith(true);
+    updateTodoCache(() => ({ todos: [cachedRow("stale"), cachedRow("current")] }));
+    noteScopedConversationTasks(conv, ["stale", "current"]);
+    noteScopedConversationTasks("conv_other", ["stale"]);
+    api.mockResolvedValueOnce({ tasks: [{ ...summary, id: "current" }], next_cursor: undefined });
+
+    await loadConversationHistoryPage({ conversationId: conv, manager: "work" });
+
+    expect([...(scopedTaskIdsForConversation(conv) ?? [])]).toEqual(["current"]);
+    expect(scopedTaskIdsForConversation("conv_other")?.has("stale")).toBe(true);
+    expect(derivedTodosFor(conv)).toEqual(["current"]);
+  });
+
+  it("reconciles a first-page reread at the terminal cursor page", async () => {
+    rosterWith(true);
+    noteScopedConversationTasks(conv, ["stale", "kept"]);
+    api.mockResolvedValueOnce({ tasks: [{ ...summary, id: "kept" }], next_cursor: "task-cursor-2" });
+    api.mockResolvedValueOnce({ tasks: [], next_cursor: undefined });
+
+    const first = await loadConversationHistoryPage({ conversationId: conv, manager: "work" });
+    expect(scopedTaskIdsForConversation(conv)?.has("stale")).toBe(true);
+
+    await loadConversationHistoryPage({
+      conversationId: conv, manager: "work", cursor: first.nextCursor, transport: "tasks",
+    });
+
+    expect(scopedTaskIdsForConversation(conv)?.has("stale")).toBe(false);
+    expect(scopedTaskIdsForConversation(conv)?.has("kept")).toBe(true);
+  });
+
+  it("does not let a late first page from a superseded reread repollute the completed set", async () => {
+    rosterWith(true);
+    let resolveOld!: (value: unknown) => void;
+    api.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }));
+    api.mockResolvedValueOnce({ tasks: [{ ...summary, id: "newer" }], next_cursor: undefined });
+
+    const older = loadConversationHistoryPage({ conversationId: conv, manager: "work" });
+    const newer = loadConversationHistoryPage({ conversationId: conv, manager: "work" });
+    await newer;
+    resolveOld({ tasks: [{ ...summary, id: "late_old" }], next_cursor: undefined });
+    await older;
+
+    expect(scopedTaskIdsForConversation(conv)?.has("newer")).toBe(true);
+    expect(scopedTaskIdsForConversation(conv)?.has("late_old")).toBeFalsy();
+  });
+
+  it("keeps previous proofs when a legacy page cannot prove that the server applied the filter", async () => {
+    rosterWith(false);
+    noteScopedConversationTasks(conv, ["stale"]);
+    api.mockResolvedValueOnce({ todos: [legacyRow], has_more: false });
+
+    await loadConversationHistoryPage({ conversationId: conv, manager: "work" });
+
+    expect(scopedTaskIdsForConversation(conv)?.has("stale")).toBe(true);
+    expect(scopedTaskIdsForConversation(conv)?.has(legacyRow.id)).toBe(false);
+  });
+
+  it("drops only the removed direct conversation when a cached row explicitly moves or clears a task", () => {
+    updateTodoCache(() => ({
+      todos: [
+        cachedRow("moved", { conversation_id: conv }),
+        cachedRow("cleared", { origin: conv }),
+      ],
+    }));
+    noteScopedConversationTasks(conv, ["moved", "cleared"]);
+    noteScopedConversationTasks("conv_other", ["moved", "cleared"]);
+
+    putTodo({ ...cachedRow("moved"), conversation_id: "conv_new" });
+    putTodo({ ...cachedRow("cleared"), origin: "" });
+
+    expect(scopedTaskIdsForConversation(conv)?.has("moved")).toBeFalsy();
+    expect(scopedTaskIdsForConversation(conv)?.has("cleared")).toBeFalsy();
+    // The same task can still be proved by another conversation; an unrelated overlay is not cleared.
+    expect(scopedTaskIdsForConversation("conv_other")?.has("moved")).toBe(true);
+    expect(scopedTaskIdsForConversation("conv_other")?.has("cleared")).toBe(true);
+  });
+
+  it("invalidates a moved conversation when a relation-complete legacy refresh replaces the row", async () => {
+    getState().features = [];
+    updateTodoCache(() => ({ todos: [cachedRow("moved", { conversation_id: conv })] }));
+    noteScopedConversationTasks(conv, ["moved"]);
+    noteScopedConversationTasks("conv_other", ["moved"]);
+    api.mockImplementation(async (path) => {
+      if (path.split("?")[0] === "/todos") {
+        return { todos: [cachedRow("moved", { conversation_id: "conv_new" })] };
+      }
+      return {};
+    });
+
+    await refreshTodos({ invalidate: true });
+
+    expect(scopedTaskIdsForConversation(conv)?.has("moved")).toBeFalsy();
+    expect(scopedTaskIdsForConversation("conv_other")?.has("moved")).toBe(true);
+  });
+
+  it("invalidates with a keep set and forgets a deleted task from every conversation", async () => {
+    noteScopedConversationTasks("conv_a", ["moved", "deleted"]);
+    noteScopedConversationTasks("conv_b", ["moved", "deleted"]);
+
+    invalidateScopedTaskMembership("moved", ["conv_b"]);
+    expect(scopedTaskIdsForConversation("conv_a")?.has("moved")).toBeFalsy();
+    expect(scopedTaskIdsForConversation("conv_b")?.has("moved")).toBe(true);
+
+    api.mockResolvedValueOnce({ ok: true });
+    await deleteTodo("deleted");
+
+    expect(scopedTaskIdsForConversation("conv_a")?.has("deleted")).toBeFalsy();
+    expect(scopedTaskIdsForConversation("conv_b")?.has("deleted")).toBeFalsy();
+    expect(scopedTaskIdsForConversation("conv_b")?.has("moved")).toBe(true);
+    // Targeted forgetting leaves other IDs in the same conversation untouched.
+    forgetScopedTaskMembership("moved", ["conv_b"]);
+    expect(scopedTaskIdsForConversation("conv_b")?.has("moved")).toBeFalsy();
+  });
+
+  it("does not read the omitted conversation_id in a narrow Core refresh as a clear", async () => {
+    rosterWith(true);
+    updateTodoCache(() => ({ todos: [cachedRow("moved", { conversation_id: conv })] }));
+    noteScopedConversationTasks(conv, ["moved"]);
+    api.mockImplementation(async (path, init) => {
+      const url = new URL(path, "http://hub");
+      const options = (init ?? {}) as RequestInit & {
+        onResponse?: (headers: Headers, status: number) => void;
+      };
+      if (url.pathname !== "/tasks") return {};
+      if (url.searchParams.get("filter") === "active") {
+        options.onResponse?.(new Headers({ "X-Persona-Tasks-Owner-Rows": "1" }), 200);
+        return { tasks: [{ ...summary, id: "moved" }], next_cursor: undefined };
+      }
+      return { tasks: [], next_cursor: undefined };
+    });
+
+    await refreshTodos({ invalidate: true });
+
+    expect(getState().todos.find((todo) => todo.id === "moved")?.conversation_id).toBeUndefined();
+    expect(scopedTaskIdsForConversation(conv)?.has("moved")).toBe(true);
   });
 
   it("drops proved memberships when the credential changes", () => {
