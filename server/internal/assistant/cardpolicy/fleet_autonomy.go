@@ -96,12 +96,12 @@ func ValidFleetTaskDir(dir, home, homeReal string) bool {
 	if cleaned == "/" || cleaned == "." || cleaned == "" {
 		return false
 	}
+	folded := identity.FoldName(cleaned) // names as the file system compares them
 	for _, root := range fleetBlockedRoots {
-		if pathUnderPOSIX(cleaned, root) {
+		if pathUnderPOSIX(folded, identity.FoldName(root)) {
 			return false
 		}
 	}
-	folded := identity.FoldName(cleaned) // names as the file system compares them
 	for _, seg := range strings.Split(strings.TrimPrefix(folded, "/"), "/") {
 		for _, blocked := range fleetBlockedAnywhereSegments {
 			if seg == identity.FoldName(blocked) {
