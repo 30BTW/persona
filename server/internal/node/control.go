@@ -374,7 +374,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 			}
 		}
 	}
-	prompt = taskFallback(prompt, execution.TaskAttachments)
+	prompt = nodekit.TaskFallback(prompt, execution.TaskAttachments)
 
 	ws, err := n.tabSpace(ctx, launch, cwd, workspaceID)
 	if err != nil {

@@ -422,9 +422,13 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume, spare bool, options
 }
 
 func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, round spawnRound, options ...modelExecution) (*assistantProc, error) {
-	if runtime.GOOS == "windows" {
+	return n.spawnClaudeWithOS(runtime.GOOS, id, cwd, launcher, resume, spare, round, options...)
+}
+
+func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare bool, round spawnRound, options ...modelExecution) (*assistantProc, error) {
+	if goos == "windows" {
 		home, _ := os.UserHomeDir()
-		cwd = claudeHomeStartDirectory(runtime.GOOS, "claude", cwd, home, n.assistantDirOf(".persona/assistant"))
+		cwd = claudeHomeStartDirectory(goos, "claude", cwd, home, n.assistantDirOf(".persona/assistant"))
 	}
 	if round.anchor != "" {
 		isGuest, _, _, _, _ := n.guestSessionInfo(id, cwd)
@@ -497,7 +501,15 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 		"--include-partial-messages"}
 	// One system-layer text: the supervision policy, then the tone card (a second flag would not add to the first).
 	if system := n.localSystemLayer(cwd, execution); system != "" && !isolated {
-		args = append(args, "--append-system-prompt", system)
+		if goos == "windows" && len(system) > nodekit.WindowsInlinePromptMax {
+			path, err := n.taskInstructionFile(system)
+			if err != nil {
+				return nil, fmt.Errorf("write Claude system prompt file: %w", err)
+			}
+			args = append(args, "--append-system-prompt-file", path)
+		} else {
+			args = append(args, "--append-system-prompt", system)
+		}
 	}
 	// Persona's hooks: a plugin, or in --settings for a claude that loads none (hooksplugin.go).
 	settings, hooks := n.claudeStartSettings(startCtx, launcher, "assistant", cwd, configPath)
