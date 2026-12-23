@@ -1823,6 +1823,7 @@ export interface AssistantInfo extends TodoReadMetadata {
   /** Starting sections within the same chat. Older managers omit the setting. */
   auto_fresh_segment?: AutoFreshSegmentSettings;
   timezone?: string;
+  timezone_picked?: boolean;
   notes?: string;
   notes_effective?: string;
   /** The current directions' opaque ids, in hub order: a conversation-backed id indexes `conversations`; an external

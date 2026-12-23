@@ -3125,8 +3125,11 @@ function clearTodoEnsureTimers() {
 export function patchAssistant(patch: Partial<Omit<AssistantInfo, "conversations">>) {
   const a = state.assistant;
   if (!a) return;
-  // The sidebar preference is not covered by settings_revision. Retire pre-write reads for it too.
-  if ("sidebar_derived_nav" in patch || (patch.settings_revision && patch.settings_revision !== a.settings_revision)) assistantAsked.forget();
+  // These preferences can change without a new settings_revision.
+  if ("sidebar_derived_nav" in patch || "timezone" in patch || "timezone_picked" in patch ||
+      (patch.settings_revision && patch.settings_revision !== a.settings_revision)) {
+    assistantAsked.forget();
+  }
   if ("leaders" in patch || "pinned_conversations" in patch || "main" in patch || "background_supervisor" in patch) {
     assistantRoleRev++;
   }
