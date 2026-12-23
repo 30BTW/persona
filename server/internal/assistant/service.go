@@ -62,6 +62,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
+	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
 	"github.com/nwverse/persona/server/internal/assistant/phonetools"
 	"github.com/nwverse/persona/server/internal/assistant/promisecheck"
 	"github.com/nwverse/persona/server/internal/assistant/promisecheck/promisecheckadapt"
@@ -193,7 +194,7 @@ type Options struct {
 
 // Service is the assistant. It implements Handler.
 type Service struct {
-	parkWatchSweep        sync.Mutex
+	parkWatchSweep        parkwatch.SweepGate
 	agentWaitSweep        sync.Mutex
 	agentWaitWg           sync.WaitGroup
 	agentWaitWakeLocks    sync.Map // todoID + NUL + review time: one delivery attempt per wait round

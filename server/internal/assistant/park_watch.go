@@ -405,20 +405,19 @@ func (s *Service) wakeParkWatch(ctx context.Context, row db.ParkWatchRow, o park
 	}
 }
 
-// startParkWatchSweep never holds up supervision while a node is offline.
+// startParkWatchSweep never holds up supervision while a node is offline. A request during a running sweep is not
+// dropped: that sweep goes round once more (parkwatch.SweepGate), at a fresh now so it claims what was queued since.
 func (s *Service) startParkWatchSweep(ctx context.Context, now time.Time) {
-	if s.stopping.Load() || ctx.Err() != nil || !s.parkWatchSweep.TryLock() {
-		return
-	}
-	if s.stopping.Load() || ctx.Err() != nil {
-		s.parkWatchSweep.Unlock()
+	stopping := func() bool { return s.stopping.Load() || ctx.Err() != nil }
+	if stopping() || !s.parkWatchSweep.Request() {
 		return
 	}
 	go func() {
-		defer s.parkWatchSweep.Unlock()
-		bounded, cancel := context.WithTimeout(ctx, 150*time.Second)
-		defer cancel()
-		s.sweepParkWatches(bounded, now)
+		for ; s.parkWatchSweep.Next(stopping); now = time.Now().UTC() {
+			bounded, cancel := context.WithTimeout(ctx, 150*time.Second)
+			s.sweepParkWatches(bounded, now)
+			cancel()
+		}
 	}()
 }
 
