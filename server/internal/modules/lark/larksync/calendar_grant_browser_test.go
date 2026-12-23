@@ -379,7 +379,22 @@ func TestExtensionTokenEndToEndBrowserCalendarGrant(t *testing.T) {
 			w.svc.userAuth = larkauth.NewUserAuth(srv.URL, srv.URL, srv.Client())
 
 			link, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, calendarAskSets)
-			if err != nil || link == "" {
+			if !patchOK {
+				var manual *larksyncwire.ManualRedirectError
+				if link != "" || !errors.As(err, &manual) {
+					t.Fatalf("patch refused: AskOwnerInBrowser = %q, %v; want ManualRedirectError with empty link", link, err)
+				}
+				if manual.RedirectURI != testRedirect || manual.ConsoleURL == "" || manual.AuthorizeURL == "" {
+					t.Fatalf("manual redirect error incomplete: %+v", manual)
+				}
+				if strings.Contains(err.Error(), "state=") || strings.Contains(err.Error(), manual.AuthorizeURL) {
+					t.Fatalf("manual error text leaks authorize URL/state: %q", err.Error())
+				}
+				if pendingLink, ok := w.svc.OwnerAskLink(t.Context(), "ou_owner", calendarAskSets); ok {
+					t.Fatalf("OwnerAskLink exposed unconfigured manual link %q as ready", pendingLink)
+				}
+				link = manual.AuthorizeURL
+			} else if err != nil || link == "" {
 				t.Fatalf("AskOwnerInBrowser = %q, %v", link, err)
 			}
 			u, err := url.Parse(link)
@@ -527,6 +542,81 @@ func TestBrowserGrantSealFailureDoesNotFallBackToSync(t *testing.T) {
 	}
 }
 
+// Item 1: transient ConfigureRedirect failure (unreachable / token extension down) returns a retryable error,
+// stores no pending link, does not mark ApprovalDegraded, and reconfigures on the next tap.
+func TestBrowserGrantTransientConfigureFailureReturnsRetryWithoutPending(t *testing.T) {
+	w := newTokenSourceWorld(t)
+	w.ua.configure = larksyncwire.RedirectReport{Transient: true, Detail: "unreachable"}
+	link, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, calendarAskSets)
+	var le *larksyncwire.Error
+	if link != "" || !errors.As(err, &le) || le.Kind != larksyncwire.ErrKindTransient {
+		t.Fatalf("transient configure: link=%q err=%v, want empty link and transient error", link, err)
+	}
+	if p := primaryPending(t, w); p != nil {
+		t.Fatalf("pending binding saved on transient configure failure: %+v", p)
+	}
+	if l, ok := w.svc.OwnerAskLink(t.Context(), "ou_owner", calendarAskSets); ok {
+		t.Fatalf("OwnerAskLink = %q after transient failure, want none", l)
+	}
+	st, err := w.svc.load(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.prefs.PrimaryApproval == larksyncwire.ApprovalDegraded {
+		t.Fatal("transient configure failure marked PrimaryApproval degraded")
+	}
+
+	// Extension recovers: next click re-runs ConfigureRedirect and returns a working link.
+	w.ua.configure = larksyncwire.RedirectReport{Configured: true}
+	link, err = w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, calendarAskSets)
+	if err != nil || link == "" {
+		t.Fatalf("retry after recovery = %q, %v; want link", link, err)
+	}
+	w.ua.mu.Lock()
+	nConfigured := len(w.ua.configured)
+	w.ua.mu.Unlock()
+	if nConfigured != 2 {
+		t.Fatalf("ConfigureRedirect calls = %d, want 2", nConfigured)
+	}
+}
+
+// Item 3: a persisted pending binding whose redirect URL was not configured (e.g. modeManual from an older build
+// or cleared PrimaryRedirect) is not surfaced by OwnerAskLink and is reconfigured on the next tap instead of reused.
+func TestBrowserGrantIgnoresUnconfiguredPendingAndReconfigures(t *testing.T) {
+	w := newTokenSourceWorld(t)
+	staleLink := "https://accounts.example.com/authorize?state=stale-bad-20029"
+	sealedLink, err := w.host.SealSecret(staleLink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.svc.putPending(t.Context(), syncBinding{
+		Key: pendingKey(larksyncwire.PrimaryBot), BotID: larksyncwire.PrimaryBot,
+		AuthMode: modeManual, AuthState: strings.Repeat("a", 64),
+		AuthRedirect: testRedirect, AuthLinkEnc: sealedLink, AuthOwner: "ou_owner",
+		AuthScopes: []string{CalendarScope, scopeOffline}, AuthExpiresAt: w.now().Add(authFor),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := w.svc.OwnerAskLink(t.Context(), "ou_owner", calendarAskSets); ok {
+		t.Fatalf("OwnerAskLink reused unconfigured manual pending link %q", got)
+	}
+
+	w.ua.configure = larksyncwire.RedirectReport{Configured: true}
+	freshLink, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, calendarAskSets)
+	if err != nil || freshLink == "" || freshLink == staleLink {
+		t.Fatalf("AskOwnerInBrowser = %q, %v; want fresh configured link (not %q)", freshLink, err, staleLink)
+	}
+	w.ua.mu.Lock()
+	nConfigured := len(w.ua.configured)
+	w.ua.mu.Unlock()
+	if nConfigured != 1 {
+		t.Fatalf("ConfigureRedirect calls = %d, want 1", nConfigured)
+	}
+	if got, ok := w.svc.OwnerAskLink(t.Context(), "ou_owner", calendarAskSets); !ok || got != freshLink {
+		t.Fatalf("OwnerAskLink after reconfigure = %q %v, want %q", got, ok, freshLink)
+	}
+}
+
 // Token-source sync authorization omits PKCE on both ends (no code_challenge/method in authorize URL, empty
 // CodeVerifier in extension UserToken exchange), while App Secret mode keeps S256 PKCE end-to-end on v2.
 func TestBrowserAuthorizationPKCEByMode(t *testing.T) {
@@ -651,6 +741,12 @@ func TestBrowserGrantDoesNotReuseOldPKCEPendingInTokenSourceMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := w.svc.change(t.Context(), func(st *syncState) error {
+		st.prefs.PrimaryRedirect = testRedirect
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := w.svc.putPending(t.Context(), syncBinding{
 		Key: pendingKey(larksyncwire.PrimaryBot), BotID: larksyncwire.PrimaryBot,
 		AuthMode: modeBrowser, AuthState: strings.Repeat("b", 64), AuthVerifierEnc: sealedVerifier,
@@ -701,5 +797,217 @@ func TestBrowserGrantFailedExchangeClearsPending(t *testing.T) {
 	link2, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, calendarAskSets)
 	if err != nil || link2 == "" || link2 == link1 {
 		t.Fatalf("retry AskOwnerInBrowser = %q, %v; want fresh link distinct from %q", link2, err, link1)
+	}
+}
+
+type hookUserAuth struct {
+	*fakeUserAuth
+	onExchange func(ctx context.Context, code string) error
+}
+
+func (u *hookUserAuth) Exchange(ctx context.Context, app larksyncwire.App, code, redirect, verifier string) (larksyncwire.Token, error) {
+	if err := u.onExchange(ctx, code); err != nil {
+		return larksyncwire.Token{}, err
+	}
+	return u.fakeUserAuth.Exchange(ctx, app, code, redirect, verifier)
+}
+
+// Follow-up 1 (#39713 review): when an older callback fails while a newer authorization is already stored in the
+// pending slot, the older failure must not delete the newer pending record.
+func TestBrowserGrantLateFailureKeepsNewerPending(t *testing.T) {
+	for _, tokenSource := range []bool{false, true} {
+		name := map[bool]string{false: "secret-sync", true: "token-source-sync"}[tokenSource]
+		t.Run(name, func(t *testing.T) {
+			w := newServiceWorld(t)
+			if tokenSource {
+				w = newTokenSourceWorld(t)
+			} else {
+				w.ua.configure = larksyncwire.RedirectReport{Configured: true}
+			}
+			in, release := make(chan struct{}), make(chan struct{})
+			w.ua.exchange["new-code"] = larksyncwire.Token{
+				AccessToken: "acc-new", RefreshToken: "ref-new", ExpiresAt: w.now().Add(time.Hour),
+				OpenID: "ou_owner", TenantKey: "t1", Name: "Owner", Scopes: larksyncwire.ScopesFor(larksyncwire.TierDocs),
+			}
+			w.svc.userAuth = &hookUserAuth{
+				fakeUserAuth: w.ua,
+				onExchange: func(_ context.Context, code string) error {
+					if code == "old-code" {
+						close(in)
+						<-release
+					}
+					return nil
+				},
+			}
+			if _, err := w.svc.authorize(t.Context(), larksyncwire.PrimaryBot, testRedirect, ""); err != nil {
+				t.Fatal(err)
+			}
+			oldState := lastAuthReq(t, w).State
+			done := make(chan error, 1)
+			go func() { done <- w.svc.callback(context.Background(), oldState, "old-code") }()
+			<-in
+			if _, err := w.svc.authorize(t.Context(), larksyncwire.PrimaryBot, testRedirect, ""); err != nil {
+				t.Fatal(err)
+			}
+			newState := lastAuthReq(t, w).State
+			close(release)
+			if err := <-done; !errors.Is(err, errExchange) {
+				t.Fatalf("old callback = %v, want errExchange", err)
+			}
+			if p := primaryPending(t, w); p == nil || p.AuthState != newState {
+				t.Fatalf("newer pending record lost after older callback failed: %+v", p)
+			}
+			if err := w.svc.callback(t.Context(), newState, "new-code"); err != nil {
+				t.Fatalf("newer callback after older failure = %v", err)
+			}
+		})
+	}
+}
+
+// Follow-up 2 (#39713 review): when a callback request is cancelled mid-exchange (e.g. tab closed), cleanup still
+// drops the pending record using a context that survives cancellation so retries issue a fresh link.
+func TestBrowserGrantCancelledExchangeClearsPending(t *testing.T) {
+	w := newTokenSourceWorld(t)
+	w.store.memSettingsStore.mu.Lock()
+	w.store.memSettingsStore.checkCtx = true
+	w.store.memSettingsStore.mu.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	w.ua.exchange["good-code"] = larksyncwire.Token{
+		AccessToken: "acc-good", RefreshToken: "ref-good", ExpiresAt: w.now().Add(time.Hour),
+		OpenID: "ou_owner", TenantKey: "t1", Name: "Owner", Scopes: append(slices.Clone(calendarAskSets[0]), scopeOffline),
+	}
+	w.svc.userAuth = &hookUserAuth{
+		fakeUserAuth: w.ua,
+		onExchange: func(callCtx context.Context, code string) error {
+			if code == "cancel-code" {
+				cancel()
+				return callCtx.Err()
+			}
+			return nil
+		},
+	}
+	firstLink, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, calendarAskSets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstState := lastAuthReq(t, w).State
+	if err := w.svc.callback(ctx, firstState, "cancel-code"); !errors.Is(err, errExchange) {
+		t.Fatalf("cancelled callback = %v, want errExchange", err)
+	}
+	if p := primaryPending(t, w); p != nil {
+		t.Fatalf("pending record survived cancelled exchange: %+v", p)
+	}
+	if got, ok := w.svc.OwnerAskLink(t.Context(), "ou_owner", calendarAskSets); ok {
+		t.Fatalf("OwnerAskLink returned stale link %q after cancelled exchange", got)
+	}
+	secondLink, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, calendarAskSets)
+	if err != nil || secondLink == firstLink {
+		t.Fatalf("retry link = %q, %v; want fresh link distinct from %q", secondLink, err, firstLink)
+	}
+	if err := w.svc.callback(t.Context(), lastAuthReq(t, w).State, "good-code"); err != nil {
+		t.Fatalf("retry callback after cancelled exchange = %v", err)
+	}
+}
+
+// Review fix 1: permanent Feishu config rejections (210035/210037/210040/210043, non-JSON 404) go to manual mode
+// with redirect_uri on both calendar grant and sync settings page, and log the real code; 210033 stays transient.
+func TestBrowserGrantPermanentRejectionsGoToManualAndLogCode(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		respond   func(rw http.ResponseWriter)
+		transient bool
+		wantCode  string
+	}{
+		{"210035-base", func(rw http.ResponseWriter) {
+			rw.WriteHeader(403)
+			_ = json.NewEncoder(rw).Encode(map[string]any{"code": 210035, "msg": "Base app"})
+		}, false, "210035"},
+		{"210037-noperm", func(rw http.ResponseWriter) {
+			rw.WriteHeader(403)
+			_ = json.NewEncoder(rw).Encode(map[string]any{"code": 210037, "msg": "no perm"})
+		}, false, "210037"},
+		{"210040-review", func(rw http.ResponseWriter) {
+			rw.WriteHeader(403)
+			_ = json.NewEncoder(rw).Encode(map[string]any{"code": 210040, "msg": "under review"})
+		}, false, "210040"},
+		{"210043-nondev", func(rw http.ResponseWriter) {
+			rw.WriteHeader(403)
+			_ = json.NewEncoder(rw).Encode(map[string]any{"code": 210043, "msg": "not dev"})
+		}, false, "210043"},
+		{"404-html", func(rw http.ResponseWriter) { http.Error(rw, "404 page not found", http.StatusNotFound) }, false, "404"},
+		{"210033-transient", func(rw http.ResponseWriter) {
+			rw.WriteHeader(500)
+			_ = json.NewEncoder(rw).Encode(map[string]any{"code": 210033, "msg": "internal"})
+		}, true, "210033"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/tenant_access_token/internal"):
+					_ = json.NewEncoder(rw).Encode(map[string]any{"code": 0, "tenant_access_token": "t-tok", "expire": 7200})
+				case r.URL.Path == "/open-apis/application/v6/scopes":
+					_ = json.NewEncoder(rw).Encode(map[string]any{"code": 0, "data": map[string]any{"scopes": []any{}}})
+				case strings.HasSuffix(r.URL.Path, "/config"):
+					tc.respond(rw)
+				default:
+					http.NotFound(rw, r)
+				}
+			}))
+			defer srv.Close()
+
+			// 1. Token-source calendar grant.
+			w := newServiceWorld(t)
+			w.host.primaryApp = larksyncwire.App{AppID: "cli_primary", Domain: "feishu", Tokens: &primaryTokens{}}
+			w.svc.userAuth = larkauth.NewUserAuth(srv.URL, srv.URL, srv.Client())
+			link, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, calendarAskSets)
+			if link != "" {
+				t.Fatalf("link = %q, want empty", link)
+			}
+			if tc.transient {
+				var tr interface{ Transient() bool }
+				if !errors.As(err, &tr) || !tr.Transient() {
+					t.Fatalf("transient case err = %v, want Transient()", err)
+				}
+			} else {
+				var manual *larksyncwire.ManualRedirectError
+				if !errors.As(err, &manual) || manual.RedirectURI != testRedirect || manual.ConsoleURL == "" {
+					t.Fatalf("permanent case err = %v, want ManualRedirectError with redirect and console", err)
+				}
+			}
+			logs := strings.Join(w.host.logged(), "\n")
+			if !strings.Contains(logs, tc.wantCode) {
+				t.Fatalf("logs missing real code %s:\n%s", tc.wantCode, logs)
+			}
+
+			// 2. App Secret sync settings page: permanent rejections must still return 200 mode=manual with redirect_uri.
+			if !tc.transient {
+				w2 := newServiceWorld(t)
+				w2.svc.userAuth = larkauth.NewUserAuth(srv.URL, srv.URL, srv.Client())
+				code, out := w2.do(t, "POST", "/api/v1/bots/feishu/sync/bots/primary/authorize", `{"redirect_uri":"`+testRedirect+`"}`)
+				if code != http.StatusOK || out["mode"] != modeManual || out["redirect_uri"] != testRedirect {
+					t.Fatalf("sync settings authorize = %d %v, want 200 mode=manual with redirect_uri", code, out)
+				}
+			}
+		})
+	}
+}
+
+type failPutHost struct {
+	Host
+}
+
+func (h *failPutHost) PutSetting(context.Context, string, any) error {
+	return errors.New("db temporarily unavailable")
+}
+
+// Optional item 1: when saving the local setting fails during AskOwnerInBrowser, return a transient retryable error
+// so the calendar-grant route keeps Allow clickable instead of hiding it as "not offered".
+func TestBrowserGrantSettingsSaveFailureIsTransient(t *testing.T) {
+	w := newTokenSourceWorld(t)
+	w.svc.host = &failPutHost{Host: w.host}
+	link, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, calendarAskSets)
+	var tr interface{ Transient() bool }
+	if link != "" || !errors.As(err, &tr) || !tr.Transient() {
+		t.Fatalf("settings save failure: link=%q err=%v, want empty link and Transient()", link, err)
 	}
 }

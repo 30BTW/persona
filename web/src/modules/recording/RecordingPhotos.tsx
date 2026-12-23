@@ -43,10 +43,15 @@ export function photoAnchor(n: number): string {
   return `recording-photo-${n}`;
 }
 
-/** Reads the images of `recording`'s photos for the page: at most PARALLEL at a time, with the detail's credentials and
- *  manager, each object URL let go when its photo leaves `list` (a successful read), the recording changes or the page
- *  goes. A late answer for another recording or credential, or for a photo `list` no longer has, is dropped. */
-export function usePhotoImages(recording: string, list: RecordingPhoto[] | undefined, auth: Auth, current: () => boolean): PhotoImages {
+/** Shared bounded image loader for a recording's numbered blobs (`photos` or `artifacts`): at most PARALLEL at a time,
+ *  revoking object URLs when items leave `listedNums`, the recording changes, or the page unmounts. */
+export function useRecordingImages(
+  recording: string,
+  segment: "photos" | "artifacts",
+  listedNums: readonly number[] | undefined,
+  auth: Auth,
+  current: () => boolean,
+): PhotoImages {
   const [got, setGot] = useState<{ of: string; urls: Record<number, string | false> }>({ of: recording, urls: {} });
   const book = useRef<{ of: string; urls: Map<number, string>; started: Set<number>; failed: Set<number>; queue: number[]; running: number; ac: AbortController } | null>(null);
   const request = useRef(auth);
@@ -67,9 +72,9 @@ export function usePhotoImages(recording: string, list: RecordingPhoto[] | undef
     while (b.running < PARALLEL && b.queue.length) {
       const n = b.queue.shift()!;
       b.running++;
-      apiBlob(`/recordings/${enc(b.of)}/photos/${n}`, { ...request.current, signal: b.ac.signal })
+      apiBlob(`/recordings/${enc(b.of)}/${segment}/${n}`, { ...request.current, signal: b.ac.signal })
         .then((blob) => {
-          // A photo a list read no longer has left `started` there: its late answer takes nothing (nor a second answer).
+          // An item a list read no longer has left `started` there: its late answer takes nothing (nor a second answer).
           if (book.current !== b || !b.started.has(n) || b.urls.has(n) || !current()) return;
           const url = URL.createObjectURL(blob);
           b.urls.set(n, url);
@@ -85,7 +90,7 @@ export function usePhotoImages(recording: string, list: RecordingPhoto[] | undef
           if (book.current === b) pump(b);
         });
     }
-  }, [current]);
+  }, [current, segment]);
 
   const want = useCallback((n: number) => {
     if (book.current?.of !== recording) {
@@ -99,12 +104,12 @@ export function usePhotoImages(recording: string, list: RecordingPhoto[] | undef
     pump(b);
   }, [recording, fresh, drop, pump]);
 
-  // A list read: a photo no longer listed lets its image go, and one still being read is dropped when its answer comes;
+  // A list read: an item no longer listed lets its image go, and one still being read is dropped when its answer comes;
   // one whose image failed and is still listed is read again.
   useEffect(() => {
     const b = book.current;
-    if (!b || !list) return;
-    const listed = new Set(list.map((p) => p.n));
+    if (!b || !listedNums) return;
+    const listed = new Set(listedNums);
     const gone: number[] = [];
     b.urls.forEach((url, n) => {
       if (listed.has(n)) return;
@@ -125,19 +130,38 @@ export function usePhotoImages(recording: string, list: RecordingPhoto[] | undef
         return { of: b.of, urls };
       });
     }
-  }, [list, pump]);
+  }, [listedNums, pump]);
 
   const urls = got.of === recording ? got.urls : undefined;
   return useMemo(() => ({ url: (n: number) => urls?.[n], want }), [urls, want]);
 }
 
-/** A photo's image, asked for when it shows: the photo's own shape until it is in, a quiet mark when it can't be read. */
-export function PhotoThumb({ photo, images, className, style }: { photo: RecordingPhoto; images: PhotoImages; className?: string; style?: CSSProperties }) {
+/** Reads the images of `recording`'s photos for the page: at most PARALLEL at a time, with the detail's credentials and
+ *  manager, each object URL let go when its photo leaves `list` (a successful read), the recording changes or the page
+ *  goes. A late answer for another recording or credential, or for a photo `list` no longer has, is dropped. */
+export function usePhotoImages(recording: string, list: RecordingPhoto[] | undefined, auth: Auth, current: () => boolean): PhotoImages {
+  const listed = useMemo(() => list?.map((p) => p.n), [list]);
+  return useRecordingImages(recording, "photos", listed, auth, current);
+}
+
+/** Shared thumbnail for a recording's numbered image blob (`photos` or `artifacts`). */
+export function RecordingBlobThumb({ n, images, enabled = true, attr, className, style }: {
+  n: number;
+  images: PhotoImages;
+  enabled?: boolean;
+  attr: "photo" | "artifact";
+  className?: string;
+  style?: CSSProperties;
+}) {
   const { want } = images;
-  useEffect(() => want(photo.n), [want, photo.n]);
-  const url = images.url(photo.n);
+  useEffect(() => {
+    if (enabled) want(n);
+  }, [want, n, enabled]);
+  const url = images.url(n);
+  const state = url ? "ready" : url === false ? "failed" : "loading";
+  const marker = attr === "photo" ? { "data-photo-thumb": state } : { "data-artifact-thumb": state };
   return (
-    <span data-photo-thumb={url ? "ready" : url === false ? "failed" : "loading"} style={style} className={cx("relative block shrink-0 overflow-hidden bg-field shadow-hairline", className)}>
+    <span {...marker} style={style} className={cx("relative block shrink-0 overflow-hidden bg-field shadow-hairline", className)}>
       {url ? (
         <img src={url} alt="" decoding="async" className="size-full object-cover" />
       ) : url === false ? (
@@ -145,6 +169,11 @@ export function PhotoThumb({ photo, images, className, style }: { photo: Recordi
       ) : null}
     </span>
   );
+}
+
+/** A photo's image, asked for when it shows: the photo's own shape until it is in, a quiet mark when it can't be read. */
+export function PhotoThumb({ photo, images, className, style }: { photo: RecordingPhoto; images: PhotoImages; className?: string; style?: CSSProperties }) {
+  return <RecordingBlobThumb n={photo.n} images={images} attr="photo" className={className} style={style} />;
 }
 
 /** The photo's time as the minutes and the transcript give theirs: the clock time, or the offset when the start is unknown. */
@@ -202,14 +231,14 @@ function PhotoRow({ photo: p, rec, images, highlighted, onOpen }: { photo: Recor
             <span className="min-w-0 flex-1 break-words select-text"><span className="sr-only">{t("recording.photo_note")} </span>{p.note}</span>
           </p>
         )}
-        {p.text && <Recognized text={p.text} />}
+        {p.text && <RecordingTextExcerpt label={t("recording.photo_text")} text={p.text} />}
       </div>
     </li>
   );
 }
 
-/** The text the phone recognized in a photo, folded: other people's material, often long. */
-function Recognized({ text }: { text: string }) {
+/** Collapsible text excerpt shared by recognized photo text and shared-artifact document content. */
+export function RecordingTextExcerpt({ label, text }: { label: string; text: string }) {
   const [open, setOpen] = useState(false);
   const body = useId();
   return (
@@ -217,7 +246,7 @@ function Recognized({ text }: { text: string }) {
       <button type="button" aria-expanded={open} aria-controls={body} onClick={() => setOpen((x) => !x)}
         className="touch-hit flex min-w-0 items-center gap-1.5 rounded-control py-0.5 text-left text-label text-ink-3 hover:text-ink">
         <Icon name="read" size={12} className="shrink-0" />
-        <span className="min-w-0 truncate">{t("recording.photo_text")}</span>
+        <span className="min-w-0 truncate">{label}</span>
         <Icon name="chevron" size={12} stroke={2.2} className={cx("shrink-0 transition-transform duration-200", open && "rotate-180")} />
       </button>
       <Collapse open={open} lazy>

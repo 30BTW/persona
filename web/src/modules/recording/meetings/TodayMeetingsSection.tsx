@@ -4,6 +4,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { formatDate, t } from "../../../i18n";
 import { api } from "../../../lib/api";
+import { safeWebURL } from "../../../lib/format";
 import type { KBEntry, KBEventRecording, KBList } from "../../../lib/kb";
 import { navigate } from "../../../lib/router";
 import { Button, cx, Pill, useNow } from "../../../ui/atoms";
@@ -14,23 +15,7 @@ const TOUCH = "max-sm:min-h-11";
 
 /** Returns a normalized http(s) URL, or null when missing, malformed, or using an unsafe scheme. */
 export function safeHttpUrl(raw?: string | null): string | null {
-  if (!raw) return null;
-  if ([...raw].some((ch) => {
-    const code = ch.charCodeAt(0);
-    return code <= 0x1f || code === 0x7f;
-  })) {
-    return null;
-  }
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    if (!parsed.host) return null;
-    return parsed.toString();
-  } catch {
-    return null;
-  }
+  return safeWebURL(raw ?? undefined) ?? null;
 }
 
 function parseIsoMs(iso?: string): number | null {

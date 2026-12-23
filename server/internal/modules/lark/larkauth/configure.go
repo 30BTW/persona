@@ -33,6 +33,6 @@ func (u *UserAuth) ConfigureRedirect(ctx context.Context, app larksyncwire.App, 
 	// The console follows the app's cloud even when the calls go elsewhere (u.open, tests).
 	rep := u.appClient(app).WithConsole(botcard.ConsoleURL(app.Domain)).ConfigureUserAccess(ctx, redirectURI, scopes)
 	return larksyncwire.RedirectReport(auth.RedirectResult(botcard.AppConsoleURL(app.Domain, app.AppID), auth.Configuration{
-		Configured: rep.Configured, Published: rep.Published, Skipped: rep.Skipped, Issue: auth.ConfigureIssue(rep.Issue),
+		Configured: rep.Configured, Published: rep.Published, Skipped: rep.Skipped, Issue: auth.ConfigureIssue(rep.Issue), Code: rep.Code,
 	}))
 }

@@ -105,6 +105,7 @@ type ConfigureReport struct {
 	VersionID  string         // the version the publish created, when the answer carried one
 	Skipped    bool           // nothing was tried (a private domain)
 	Issue      ConfigureIssue // "" when everything it tried worked
+	Code       int            // platform numeric error code or HTTP status for a failure, for logging only
 	Detail     string         // the platform's own words for a failure, for the log only
 }
 

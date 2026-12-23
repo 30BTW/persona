@@ -74,7 +74,7 @@ func (c *Client) ConfigureUserAccess(ctx context.Context, redirectURI string, us
 		}
 	}
 	if err := c.call(ctx, "configure", http.MethodPatch, "/open-apis/application/v7/applications/"+c.appID+"/config", body, nil); err != nil {
-		rep.Issue, rep.Detail = configureIssue(err)
+		rep.Issue, rep.Detail, rep.Code = configureIssue(err)
 		return rep
 	}
 	rep.Configured = true
@@ -84,7 +84,7 @@ func (c *Client) ConfigureUserAccess(ctx context.Context, redirectURI string, us
 		VersionID string `json:"version_id"`
 	}
 	if err := c.call(ctx, "publish", http.MethodPost, "/open-apis/application/v7/applications/"+c.appID+"/publish", pub, &pubOut); err != nil {
-		rep.Issue, rep.Detail = configureIssue(err)
+		rep.Issue, rep.Detail, rep.Code = configureIssue(err)
 		if rep.Issue == IssueUnderReview {
 			rep.Published = true // submitted before: it waits for the admin with the rest
 		}

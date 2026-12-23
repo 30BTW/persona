@@ -262,7 +262,7 @@ func (s *Service) OwnerAskLink(ctx context.Context, ownerOpenID string, sets [][
 	}
 	noPKCE := s.host.PrimaryTokens(ctx) != nil
 	for _, key := range []string{ownerAskKey, pendingKey(larksyncwire.PrimaryBot)} {
-		if p := st.binding(key); p.matchesOwnerAsk(ownerOpenID, sets, now) && (key == ownerAskKey || !noPKCE || p.AuthVerifierEnc == "") {
+		if p := st.binding(key); p.matchesOwnerAsk(ownerOpenID, sets, now) && (key == ownerAskKey || (p.browserReady(st.prefs.PrimaryRedirect) && (!noPKCE || p.AuthVerifierEnc == ""))) {
 			if link, err := s.open(p.AuthLinkEnc); err == nil && link != "" {
 				return link, true
 			}
@@ -361,8 +361,17 @@ func (s *Service) AskOwnerInBrowser(ctx context.Context, ownerOpenID, redirect s
 	s.ownerBegin.Lock()
 	defer s.ownerBegin.Unlock()
 	out, err := s.authorizeWith(ctx, larksyncwire.PrimaryBot, redirect, "", ownerOpenID, sets)
-	if err != nil || out.URL == "" {
-		return "", cmp.Or(err, errUnavailable)
+	if err != nil {
+		if errors.Is(err, errUnread) || errors.Is(err, errSettingsSave) {
+			return "", &larksyncwire.Error{Kind: larksyncwire.ErrKindTransient, Op: "settings", Msg: err.Error()}
+		}
+		return "", err
+	}
+	if out.Mode == modeManual {
+		return "", &larksyncwire.ManualRedirectError{RedirectURI: out.RedirectURI, ConsoleURL: out.ConsoleURL, AuthorizeURL: out.URL}
+	}
+	if out.URL == "" {
+		return "", errUnavailable
 	}
 	return out.URL, nil
 }
@@ -393,6 +402,10 @@ func coversScopeSet(have []string, sets [][]string) bool {
 
 func (p *syncBinding) matchesOwnerAsk(owner string, sets [][]string, after time.Time) bool {
 	return p != nil && p.AuthOwner == owner && p.AuthLinkEnc != "" && after.Before(p.AuthExpiresAt) && coversScopeSet(askedScopes(p), sets)
+}
+
+func (p *syncBinding) browserReady(configuredRedirect string) bool {
+	return p != nil && p.AuthMode == modeBrowser && p.AuthRedirect != "" && configuredRedirect == p.AuthRedirect
 }
 
 // joinOwnerAsk adds done to the owner's authorization under way that asks for one of the scope sets with at least

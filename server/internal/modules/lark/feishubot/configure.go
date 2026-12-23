@@ -88,7 +88,7 @@ func (c *Client) configureApp(ctx context.Context, scopes, events []string, rema
 		},
 	}
 	if err := c.call(ctx, "configure", http.MethodPatch, "/open-apis/application/v7/applications/"+c.appID+"/config", body, nil); err != nil {
-		rep.Issue, rep.Detail = configureIssue(err)
+		rep.Issue, rep.Detail, rep.Code = configureIssue(err)
 		return rep
 	}
 	rep.Configured = true
@@ -98,11 +98,11 @@ func (c *Client) configureApp(ctx context.Context, scopes, events []string, rema
 		VersionID string `json:"version_id"`
 	}
 	if err := c.call(ctx, "publish", http.MethodPost, "/open-apis/application/v7/applications/"+c.appID+"/publish", pub, &pubOut); err != nil {
-		rep.Issue, rep.Detail = configureIssue(err)
+		rep.Issue, rep.Detail, rep.Code = configureIssue(err)
 		if rep.Issue == IssueUnderReview {
 			rep.Published = true
 			if !keepUnderReview {
-				rep.Issue, rep.Detail = IssueNone, "" // already submitted: nothing to do during initial pairing
+				rep.Issue, rep.Detail, rep.Code = IssueNone, "", 0 // already submitted: nothing to do during initial pairing
 			}
 		}
 		return rep
@@ -122,25 +122,43 @@ func scopesPayload(names []string) []map[string]string {
 
 // configureIssue maps an API error to the sentence the app shows. A permission denial on either call is the
 // patch scope missing (nothing else on these endpoints denies by scope), unless the platform said otherwise.
-func configureIssue(err error) (ConfigureIssue, string) {
+// Only network/transport failures, timeouts, HTTP 429/5xx, rate-limit codes, and 210033 are transient
+// (IssueUnreachable); every other explicit rejection (such as 210035/210037/210040/210043 or a non-JSON 404)
+// is permanent (IssueIncompatible) so callers fall back to manual configuration instead of retrying forever.
+func configureIssue(err error) (ConfigureIssue, string, int) {
+	var httpErr *HTTPStatusError
+	hasHTTP := errors.As(err, &httpErr)
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
-		return IssueUnreachable, err.Error()
+		if hasHTTP {
+			status := httpErr.HTTPStatus()
+			if status == http.StatusTooManyRequests || status >= 500 {
+				return IssueUnreachable, err.Error(), status
+			}
+			return IssueIncompatible, fmt.Sprintf("HTTP %d", status), status
+		}
+		return IssueUnreachable, err.Error(), 0
 	}
 	switch apiErr.Code {
 	case 210041:
-		return IssueBotCapability, apiErr.Msg
+		return IssueBotCapability, apiErr.Msg, apiErr.Code
 	case 210001, 210036:
-		return IssueNotSelfBuilt, apiErr.Msg
+		return IssueNotSelfBuilt, apiErr.Msg, apiErr.Code
 	case 210302:
-		return IssueUnderReview, apiErr.Msg
+		return IssueUnderReview, apiErr.Msg, apiErr.Code
 	case 210031, 210032, 210034:
-		return IssueIncompatible, apiErr.Msg
+		return IssueIncompatible, apiErr.Msg, apiErr.Code
 	// 230002/230003: config API forbidden / not authorized; 99991672 (missing app scope) and 99991676 (token no permission)
 	// from Feishu general error codes (https://open.feishu.cn/document/ukTMukTMukTM/ugjM14COyUjL4ITN).
 	// 99991679 is user_access_token missing user authorization and does not apply to tenant-token config calls.
 	case 230002, 230003, 99991672, 99991676:
-		return IssuePatchScope, apiErr.Msg
+		return IssuePatchScope, apiErr.Msg, apiErr.Code
+	// 210033: internal server error on application-v7 config; rate-limit codes may clear on retry.
+	case 210033, 230020, 230429, 99991400, 99991403:
+		return IssueUnreachable, fmt.Sprintf("%d %s", apiErr.Code, apiErr.Msg), apiErr.Code
 	}
-	return IssueUnreachable, fmt.Sprintf("%d %s", apiErr.Code, apiErr.Msg)
+	if hasHTTP && (httpErr.HTTPStatus() == http.StatusTooManyRequests || httpErr.HTTPStatus() >= 500) {
+		return IssueUnreachable, fmt.Sprintf("%d %s", apiErr.Code, apiErr.Msg), apiErr.Code
+	}
+	return IssueIncompatible, fmt.Sprintf("%d %s", apiErr.Code, apiErr.Msg), apiErr.Code
 }

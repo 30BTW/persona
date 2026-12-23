@@ -310,7 +310,7 @@ func (c *Client) callBodyAs(ctx context.Context, token func(context.Context, boo
 					retry = resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 				case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 					if env.Code != 0 { // a parseable body on 429/5xx still means the request did not land
-						lastErr = &APIError{Op: op, Code: env.Code, Msg: env.Msg}
+						lastErr = NewHTTPStatusError(op, resp.StatusCode, &APIError{Op: op, Code: env.Code, Msg: env.Msg})
 					} else {
 						lastErr = NewHTTPStatusError(op, resp.StatusCode, nil)
 					}

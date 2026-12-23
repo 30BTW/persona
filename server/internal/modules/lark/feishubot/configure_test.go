@@ -262,15 +262,15 @@ func TestCredentialRejected(t *testing.T) {
 
 func TestConfigureIssuePatchScopeCodes(t *testing.T) {
 	for _, code := range []int{230002, 230003, 99991672, 99991676} {
-		issue, detail := configureIssue(&APIError{Op: "configure", Code: code, Msg: "Access denied"})
-		if issue != IssuePatchScope || detail != "Access denied" {
-			t.Errorf("code %d: got (%q, %q), want (%q, %q)", code, issue, detail, IssuePatchScope, "Access denied")
+		issue, detail, gotCode := configureIssue(&APIError{Op: "configure", Code: code, Msg: "Access denied"})
+		if issue != IssuePatchScope || detail != "Access denied" || gotCode != code {
+			t.Errorf("code %d: got (%q, %q, %d), want (%q, %q, %d)", code, issue, detail, gotCode, IssuePatchScope, "Access denied", code)
 		}
 	}
 	// Non-app-scope gateway errors must not be misclassified as missing application:application:patch:
 	// 99991679 is user_access_token missing user authorization, 99991673 is app unavailable, 99991401 is IP allowlist.
 	for _, code := range []int{99991679, 99991673, 99991401} {
-		if issue, _ := configureIssue(&APIError{Op: "configure", Code: code, Msg: "other"}); issue == IssuePatchScope {
+		if issue, _, _ := configureIssue(&APIError{Op: "configure", Code: code, Msg: "other"}); issue == IssuePatchScope {
 			t.Errorf("code %d: got IssuePatchScope, want a non-patch-scope issue", code)
 		}
 	}

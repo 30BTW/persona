@@ -107,11 +107,12 @@ func (i ConfigureIssue) Valid() bool {
 type Configuration struct {
 	Configured, Published, Skipped bool
 	Issue                          ConfigureIssue
+	Code                           int
 }
 
 type RedirectReport struct {
 	Configured, Published, Awaiting bool
-	MissingPatch                    bool
+	MissingPatch, Transient         bool
 	ConsoleURL, Detail              string
 }
 
