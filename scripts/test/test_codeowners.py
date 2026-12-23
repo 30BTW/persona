@@ -2,6 +2,7 @@
 every core file, and it leaves every module file without an owner. Run: python3 scripts/test/test_codeowners.py"""
 from pathlib import Path
 import re
+import subprocess
 import sys
 import unittest
 
@@ -25,6 +26,28 @@ def owned(path, patterns):
         if hit:
             result = own
     return result
+
+
+def file_owned(path, text):
+    """The owners of path under GitHub CODEOWNERS's last-match-wins order for the rules used in this file: an
+    anchored directory `/dir/`, an anchored file `/file`, and an unanchored single name (any depth, like REVIEW.md)."""
+    owners = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        pat, *rule_owners = stripped.split()
+        if pat.startswith("/") and pat.endswith("/"):
+            hit = path.startswith(pat[1:])
+        elif pat.startswith("/"):
+            hit = path == pat[1:]
+        elif "/" in pat:
+            hit = path == pat or path.startswith(pat) or path.endswith("/" + pat)
+        else:
+            hit = pat in path.split("/")
+        if hit:
+            owners = rule_owners
+    return owners
 
 
 class CodeownersTests(unittest.TestCase):
@@ -94,6 +117,76 @@ class CodeownersTests(unittest.TestCase):
         new = co.replace(old, co.BEGIN + "\n/y/ @a\n" + co.END + "\n")
         self.assertEqual(new, "/docs/SUPER_RULES.md @chyroc\n\n" + co.BEGIN + "\n/y/ @a\n" + co.END + "\n# tail\n")
         self.assertEqual(co.replace("/docs/SUPER_RULES.md @chyroc\n", "B\n"), "/docs/SUPER_RULES.md @chyroc\n\nB\n")
+
+    def test_review_arbiters_block_is_generated_and_last(self):
+        text = (ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
+        self.assertEqual(co.extract_arbiters(text), co.arbiters_block(),
+                         "the CODEOWNERS review-arbiters block is out of date: "
+                         "run python3 scripts/hooks/codeowners.py --write")
+        self.assertIn(co.BEGIN_ARBITERS, text)
+        self.assertIn(co.END_ARBITERS, text)
+        self.assertLess(text.index(co.END), text.index(co.BEGIN_ARBITERS))
+        # Last block in the file: no later rule can override its patterns (GitHub CODEOWNERS: last match wins).
+        self.assertEqual(text.split(co.END_ARBITERS, 1)[1].strip(), "")
+
+    def test_review_arbiters_use_the_core_owners(self):
+        lines = [l for l in co.arbiters_block().splitlines() if l and not l.startswith("#")]
+        self.assertEqual([l.split()[0] for l in lines], ["REVIEW.md", "/docs/review/"])
+        for line in lines:
+            self.assertEqual(line.split()[1:], list(co.OWNERS), line)
+
+    def test_review_arbiters_derive_bare_names_from_core_paths(self):
+        # Single source: every validated `exempt` bare name from schema/core-paths.txt feeds the arbiter block.
+        core = cp.Core()
+        self.assertEqual(co.arbiter_patterns(core), tuple(e.path for e in core.exempt) + ("/docs/review/",))
+        self.assertEqual(co.arbiter_patterns(core), ("REVIEW.md", "/docs/review/"))
+
+    def test_check_helper_rejects_stale_or_misplaced_blocks(self):
+        text = (ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
+        self.assertIsNone(co.check(text))
+        stale_core = text.replace(co.extract(text), co.BEGIN + "\n/x/ @a\n" + co.END + "\n", 1)
+        self.assertIn("core block", co.check(stale_core))
+        stale_arb = text.replace(co.arbiters_block(), co.BEGIN_ARBITERS + "\nREVIEW.md @a\n" + co.END_ARBITERS + "\n", 1)
+        self.assertIn("review-arbiters", co.check(stale_arb))
+        misplaced = text.replace(co.arbiters_block(), "", 1).rstrip("\n") + "\n" + co.arbiters_block() + "/extra/ @a\n"
+        self.assertIn("last block", co.check(misplaced))
+
+    def test_check_cli_passes_on_checked_in_file(self):
+        r = subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/hooks/codeowners.py"), "--check"],
+                           capture_output=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_review_arbiters_block_owns_review_files_and_docs_review(self):
+        text = (ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
+        owners = list(co.OWNERS)
+        for f in ("REVIEW.md", "server/REVIEW.md", "web/REVIEW.md", "extensions/foo/REVIEW.md",
+                  "server/extensions/recording/REVIEW.md", "native/app-core/REVIEW.md",
+                  "server/internal/assistant/rolepipeline/REVIEW.md", "docs/review/ux-invariants.md",
+                  "docs/review/ux.md"):
+            self.assertEqual(file_owned(f, text), owners, f)
+        # A directory the core block un-owns (a module) is still owned for its REVIEW.md by the trailing block, while
+        # its other files stay un-owned.
+        self.assertEqual(file_owned("server/extensions/recording/REVIEW.md", text), owners)
+        self.assertEqual(file_owned("server/extensions/recording/main.go", text), [])  # un-owned by the core block
+        # The block matches the exact REVIEW.md name and the /docs/review/ directory only.
+        block = co.arbiters_block()
+        for f in ("server/REVIEW.md.bak", "server/myREVIEW.md", "server/REVIEW.md.go", "docs/review-notes.md",
+                  "docs/reviewer/x.md", "web/README.md"):
+            self.assertIsNone(file_owned(f, block), f)
+
+    def test_review_arbiters_rewrite_is_idempotent_and_moves_last(self):
+        core = co.BEGIN + "\n/x/ @a\n" + co.END + "\n"
+        base = "/docs/SUPER_RULES.md @chyroc\n\n" + core + "# tail\n"
+        once = co.rewrite(base, core, co.arbiters_block())
+        self.assertTrue(once.endswith(co.arbiters_block()))
+        self.assertEqual(co.rewrite(once, core, co.arbiters_block()), once)
+        self.assertEqual(co.extract_arbiters(once), co.arbiters_block())
+        self.assertEqual(co.extract(once), core)
+        # A block sitting before another rule is moved to the end.
+        moved = co.replace_arbiters(co.arbiters_block() + "\n# tail\n", co.arbiters_block())
+        self.assertTrue(moved.endswith(co.arbiters_block()))
+        self.assertEqual(moved.count(co.BEGIN_ARBITERS), 1)
+        self.assertEqual(moved.split(co.END_ARBITERS, 1)[1].strip(), "")
 
 
 if __name__ == "__main__":

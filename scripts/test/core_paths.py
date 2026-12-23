@@ -5,7 +5,8 @@ interfaces; tier `panel` is the clients' interface code, the default panel built
 
     is_core(path)        True when a change to this file counts as a change to the core (tier core; a test-only file does not)
     is_panel(path)       True for a file of the default panel (location only: tests of the panel are panel too)
-    tier(path)           'core' | 'panel' | 'module' | 'other', by location (tests of a core path are still 'core')
+    tier(path)           'core' | 'panel' | 'module' | 'other', by location (tests of a core path are still 'core';
+                         an `exempt` file name, such as REVIEW.md at any depth, is 'other')
     core_files(paths)    the paths that are core, in order
 
 CLI (the numbers in a PR description):  python3 scripts/test/core_paths.py --table
@@ -40,11 +41,13 @@ def _glob(pattern):
 
 @dataclass(frozen=True)
 class Explicit:
-    kind: str  # "core", "headless" (client code with no UI, tier core) or "guard"
+    kind: str  # "core", "headless" (client code with no UI, tier core), "guard" or "exempt" (tier other)
     path: str
     line: int
 
     def matches(self, path):
+        if self.kind == "exempt":
+            return path.rsplit("/", 1)[-1] == self.path
         if "*" in self.path:
             return _glob(self.path).match(path) is not None
         return path == self.path or path.startswith(self.path.rstrip("/") + "/")
@@ -66,6 +69,11 @@ def parse(text):
             if len(words) != 2 or words[1].startswith("/") or ".." in words[1].split("/"):
                 raise FormatError(f"line {n}: expected `{words[0]} <repo-relative path>`: {raw!r}")
             explicit.append(Explicit(words[0], words[1], n))
+        elif words[0] == "exempt":
+            if (len(words) != 2 or not re.fullmatch(r"[A-Za-z0-9._-]+", words[1])
+                    or words[1] in (".", "..") or ".." in words[1]):
+                raise FormatError(f"line {n}: expected `exempt <file name>` (exact name, at any depth): {raw!r}")
+            explicit.append(Explicit("exempt", words[1], n))
         else:
             raise FormatError(f"line {n}: unknown directive {words[0]!r}: {raw!r}")
     missing = [k for k in KINDS if k not in classified]
@@ -93,7 +101,9 @@ def is_test_only(path):
 class Core:
     def __init__(self, root=ROOT):
         self.root = root
-        self.classified, self.explicit = parse((root / "schema" / "core-paths.txt").read_text(encoding="utf-8"))
+        self.classified, entries = parse((root / "schema" / "core-paths.txt").read_text(encoding="utf-8"))
+        self.explicit = [e for e in entries if e.kind != "exempt"]
+        self.exempt = [e for e in entries if e.kind == "exempt"]
         _, self.rules = mc.parse((root / "schema" / "module-classification.txt").read_text(encoding="utf-8"))
         self.projects = sorted(
             mc.gradle_projects((root / "android" / "settings.gradle.kts").read_text(encoding="utf-8")),
@@ -141,6 +151,8 @@ class Core:
 
     def tier(self, path):
         """'core' | 'panel' | 'module' | 'other', by location; whether a test file counts is is_core's business."""
+        if any(e.matches(path) for e in self.exempt):
+            return "other"  # an exempt document, such as REVIEW.md at any depth, is never core, panel or module
         cls = self.classification(path)
         if cls is not None and cls != mc.CORE:
             return "module"  # a module's file is never core and never panel

@@ -17,7 +17,7 @@
   scripts/manifest.py selected <id or ref>…   what scripts/ci.sh release releases: each id (also as extensions/<id>),
                                       and what changed since each git ref; anything else fails
 """
-import json, os, posixpath, re, subprocess, sys
+import fnmatch, json, os, posixpath, re, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import catalog
@@ -296,10 +296,14 @@ def check_reserved(id, m):
 
 
 def codeowners():
-    """CODEOWNERS as (directory, owners) rules in file order, and what is wrong with it. Each rule is an anchored
-    directory "/<dir>/" owned by @user or @org/team handles, so a path's owners are the last rule whose directory holds
-    it (GitHub's last match wins). A pattern this cannot evaluate (a wildcard, a file, an unanchored name) is refused,
-    not guessed at."""
+    """CODEOWNERS as (rule, owners) in file order, and what is wrong with it. An anchored directory "/<dir>/" owns
+    what is inside it; an anchored path without the trailing slash owns a file or directory of that path, so
+    "/extensions/office" and "/extensions/office/**" also cover the reserved directory. Anchored patterns support a
+    `*` wildcard within one segment and a `**` segment for any number of segments (`/extensions/*/`). An unanchored
+    single name (for example REVIEW.md) is GitHub's any-depth pattern, owning a reserved directory only when the name
+    is one of its path segments. Rules with no owners are kept as resets: a path's owners are the last matching rule in
+    file order (GitHub's last match wins), so a later reset clears earlier ownership. A pattern this cannot evaluate
+    (a `?` or `[` wildcard, an unanchored path with a slash) is refused, not guessed at."""
     try:
         with open(CODEOWNERS, encoding="utf-8") as f:
             lines = f.read().splitlines()
@@ -312,23 +316,291 @@ def codeowners():
         pattern, *owners = line.split()
         where = "%s:%d" % (CODEOWNERS_NAME, n)
         is_dir = pattern.endswith("/")
+        if "/" not in pattern and re.fullmatch(r"[A-Za-z0-9._-]+", pattern) and pattern not in (".", ".."):
+            if owners and any(not re.fullmatch(r"@[A-Za-z0-9-]+(?:/[A-Za-z0-9._-]+)?", o) for o in owners):
+                bad.append("%s: %s needs one or more @user or @org/team owners" % (where, pattern))
+            else:
+                rules.append((pattern, owners))
+            continue
         segments = pattern[1:-1].split("/") if is_dir else pattern[1:].split("/")
         if (not re.fullmatch(r"/(?:[A-Za-z0-9._*-]+/)*(?:[A-Za-z0-9._*-]+/?)", pattern)
                 or any(s in ("", ".", "..") for s in segments)):
             bad.append("%s: %r is not an anchored path like /scripts/extensions/" % (where, pattern))
         elif owners and any(not re.fullmatch(r"@[A-Za-z0-9-]+(?:/[A-Za-z0-9._-]+)?", o) for o in owners):
             bad.append("%s: %s needs one or more @user or @org/team owners" % (where, pattern))
-        elif is_dir and owners:
-            rules.append((pattern[1:], owners))
+        else:
+            # Anchored directories keep the old stripped key; anchored file/glob rules keep the leading slash so a
+            # root rule like /REVIEW.md never becomes an any-depth bare name.
+            rules.append((pattern[1:] if is_dir else pattern, owners))
     return rules, bad
 
 
+def _segments_match(pattern, path):
+    """Whether pattern segments match path segments: `**` spans zero or more whole segments, except a trailing `**`
+    (strictly below its prefix) needs at least one path segment, and any other segment uses fnmatch matching inside one
+    path segment (so `*` never crosses `/`)."""
+    if not pattern:
+        return not path
+    if pattern[0] == "**":
+        if len(pattern) == 1:
+            return bool(path)
+        return _segments_match(pattern[1:], path) or (bool(path) and _segments_match(pattern, path[1:]))
+    return bool(path) and fnmatch.fnmatchcase(path[0], pattern[0]) and _segments_match(pattern[1:], path[1:])
+
+
+def _rule_kind(rule):
+    """(kind, body) of a parsed rule: "bare" name, "dir" directory-only anchored rule (matches strictly below body),
+    or "path" anchored file/glob rule (matches the path itself and, unless it has a wildcard, a directory below it)."""
+    if rule.startswith("/"):
+        return "path", rule[1:]
+    if "/" in rule:
+        return "dir", rule.rstrip("/")
+    return "bare", rule
+
+
+def _anchored_matches(pattern, reserved, recursive_tail=True):
+    """Whether an anchored rule pattern covers a reserved directory (given with its trailing slash). A rule matching a
+    directory also owns everything below it, so the pattern may match R or an ancestor of it. `recursive_tail` is the
+    path-only trailing `/**` rule (its prefix may match R or an ancestor); a directory-only rule passes False and must
+    match R or an ancestor with plain segment matching (so /extensions/office/**/ stops at direct child files)."""
+    body = pattern.rstrip("/") if pattern.endswith("/") else pattern
+    target = reserved.rstrip("/").split("/")
+    if recursive_tail and body == "**":
+        return True
+    if recursive_tail and body.endswith("/**"):
+        prefix = body[:-3]
+        if not prefix:
+            return True
+        pseg = prefix.split("/")
+        return any(_segments_match(pseg, target[:i]) for i in range(1, len(target) + 1))
+    segments = body.split("/")
+    return any(_segments_match(segments, target[:i]) for i in range(1, len(target) + 1))
+
+
+def _owns_reserved(reserved, rule):
+    """Whether a rule may cover the whole reserved subtree R like "extensions/office/" (conservative): it matches R or
+    an ancestor of R (anchored directory/file/glob rules) or one of R's path segments (an unanchored bare name). Rules
+    that only match paths inside R (for example /extensions/office/*, /extensions/office/go.mod or the bare name go.mod)
+    do not. Ownerless resets use this conservative view, so /* and /extensions/* keep reporting a reset. A directory-only
+    rule (dir kind) never gets the path-only trailing `/**` shortcut."""
+    kind, body = _rule_kind(rule)
+    if kind == "bare":
+        return body in reserved.rstrip("/").split("/")
+    return _anchored_matches(body, reserved, recursive_tail=kind != "dir")
+
+
+def _recursively_owns_reserved(reserved, rule):
+    """Whether an owning rule truly establishes or restores ownership of the whole reserved subtree R recursively: a
+    bare name matching R, a trailing-slash directory rule (wildcards allowed, e.g. /extensions/*/ or /extensions/**/,
+    matched with the same strict ancestor segment logic as files), a trailing `/**` path rule (/** or /extensions/**),
+    or a literal anchored ancestor/directory path without wildcards (e.g. /extensions or /extensions/office). A
+    single-level wildcard path (/*, /extensions/*, /extensions/off*, /extensions/office/*) is not a whole-tree owner
+    and never clears internal gaps; nor is a trailing-/** directory rule like /extensions/office/**/ for direct child
+    files of extensions/office."""
+    kind, body = _rule_kind(rule)
+    if kind == "bare":
+        return body in reserved.rstrip("/").split("/")
+    if kind == "dir":
+        return _anchored_matches(body, reserved, recursive_tail=False)
+    if body == "**" or body.endswith("/**"):
+        return _anchored_matches(body, reserved)
+    if _has_wildcard(body.split("/")):
+        return False
+    return _anchored_matches(body, reserved)
+
+
+def _can_match_prefix(pattern, prefix):
+    """Whether pattern segments can match a path that starts with prefix segments (possibly extending past it)."""
+    def go(pi, si):
+        if pi == len(pattern):
+            return si == len(prefix)
+        head = pattern[pi]
+        if head == "**":
+            return go(pi + 1, si) or (si < len(prefix) and go(pi, si + 1))
+        if si < len(prefix):
+            return fnmatch.fnmatchcase(prefix[si], head) and go(pi + 1, si + 1)
+        return True  # the prefix is consumed; the rest of the pattern can match path segments inside R
+    return go(0, 0)
+
+
+def _pattern_segments(rule):
+    """The anchored pattern's segments without its leading and trailing slash, or None for an unanchored name."""
+    kind, body = _rule_kind(rule)
+    return None if kind == "bare" else body.split("/")
+
+
+def _matches_inside_reserved(rule, reserved):
+    """Whether a rule that does not cover all of R can match some path inside R, now or in the future. A bare name
+    that hits one of R's own segments is handled as a whole-tree rule; otherwise it can name any file or directory
+    inside R, so every reserved tree records its internal gap."""
+    kind, body = _rule_kind(rule)
+    if kind == "bare":
+        return True
+    return _can_match_prefix(body.split("/"), reserved.rstrip("/").split("/"))
+
+
+def _literal_segments(segments):
+    """The segments before the first wildcard segment."""
+    out = []
+    for segment in segments:
+        if any(ch in segment for ch in "*?["):
+            break
+        out.append(segment)
+    return out
+
+
+def _has_wildcard(segments):
+    return any(any(ch in s for ch in "*?[") for s in segments)
+
+
+def _min_path_segments(segments, kind):
+    """The smallest number of path segments a rule with these segments can match. A trailing `**` and a directory-only
+    rule each require at least one segment below the matched directory."""
+    count = 0
+    for i, segment in enumerate(segments):
+        if segment == "**":
+            if i == len(segments) - 1:
+                count += 1
+        else:
+            count += 1
+    return count + (1 if kind == "dir" else 0)
+
+
+def _owner_covers_gap(owner_rule, gap_rule, reserved):
+    """Whether an owning rule strictly covers an earlier internal reset pattern on R: the same rule, a bare owner
+    naming a literal path inside R, a literal parent directory/file path, or a trailing `/**` rule covering everything
+    strictly below its prefix (never a same-named non-directory file). A directory-only owner never covers a same-path
+    file gap, and one-level wildcards only cover their own exact pattern."""
+    if owner_rule == gap_rule:
+        return True
+    owner_kind, owner_body = _rule_kind(owner_rule)
+    gap_kind, gap_body = _rule_kind(gap_rule)
+    owner_segments = None if owner_kind == "bare" else owner_body.split("/")
+    gap_segments = None if gap_kind == "bare" else gap_body.split("/")
+    if owner_segments is None:
+        if gap_segments is None or _has_wildcard(gap_segments):
+            return False
+        return owner_body in gap_segments
+    if gap_segments is None:
+        return False
+    literal_gap = _literal_segments(gap_segments)
+    if owner_kind == "path" and (owner_body == "**" or owner_body.endswith("/**")):
+        prefix = [] if owner_body == "**" else owner_body[:-3].split("/")
+        if _has_wildcard(prefix):
+            return False
+        if len(prefix) > len(literal_gap) or prefix != literal_gap[:len(prefix)]:
+            return False
+        return _min_path_segments(gap_segments, gap_kind) > len(prefix)
+    if _has_wildcard(owner_segments):
+        return False
+    if len(owner_segments) > len(literal_gap) or owner_segments != literal_gap[:len(owner_segments)]:
+        return False
+    if gap_kind == "path" and not _has_wildcard(gap_segments) and len(owner_segments) == len(gap_segments):
+        return owner_kind == "path"  # a directory-only rule never covers a same-path file gap
+    return _min_path_segments(gap_segments, gap_kind) > len(owner_segments)
+
+
+def _reserved_ownership(rules, reserved):
+    """(whole-tree owners, internal gap patterns) of R after applying rules in file order.
+
+    An ownerless rule that may cover the whole subtree resets it; an ownerless rule that only reaches inside R records
+    an internal gap. Only a recursively whole-tree owner (or an owner strictly covering a gap pattern) restores it;
+    a single-level wildcard owner never clears gaps or establishes whole-tree ownership."""
+    whole, gaps = None, set()
+    for rule, owners in rules:
+        if owners:
+            if _recursively_owns_reserved(reserved, rule):
+                whole = owners
+                gaps.clear()
+            elif _matches_inside_reserved(rule, reserved):
+                gaps = {gap for gap in gaps if not _owner_covers_gap(rule, gap, reserved)}
+        elif _owns_reserved(reserved, rule):
+            whole = None
+            gaps.clear()
+        elif _matches_inside_reserved(rule, reserved):
+            gaps.add(rule)
+    return whole, sorted(gaps)
+
+
+def _rule_matches_file(rule, path):
+    """Whether a parsed rule matches a repository file path under GitHub CODEOWNERS semantics."""
+    segments = path.split("/")
+    kind, body = _rule_kind(rule)
+    if kind == "bare":
+        return body in segments
+    pseg = body.split("/")
+    if kind == "dir":
+        # Directory-only: strictly an ancestor directory, never a file at the same path.
+        return any(_segments_match(pseg, segments[:i]) for i in range(1, len(segments)))
+    if any(ch in body for ch in "*?["):
+        # `*` stays inside one segment and a trailing `**` requires a path below its prefix: /extensions/office/*
+        # matches direct child files only and does not cover nested files, while /extensions/office/** covers all
+        # files below and does not match a same-named file /extensions/office/go.mod/** for go.mod.
+        return _segments_match(pseg, segments)
+    return _segments_match(pseg, segments) or (
+        len(pseg) < len(segments) and _segments_match(pseg, segments[:len(pseg)]))
+
+
+def _reserved_files(reserved):
+    """Every existing file under R in the repository root (skipping .git and __pycache__), as repo-relative paths.
+    A symlink to a directory is recorded as one leaf path and is never followed."""
+    base = os.path.join(ROOT, reserved.rstrip("/"))
+    if not os.path.isdir(base):
+        return []
+    files = []
+    for dirpath, dirnames, filenames in os.walk(base):
+        kept = []
+        for name in sorted(dirnames):
+            if name in (".git", "__pycache__"):
+                continue
+            full = os.path.join(dirpath, name)
+            if os.path.islink(full):
+                files.append(os.path.relpath(full, ROOT).replace(os.sep, "/"))
+            else:
+                kept.append(name)
+        dirnames[:] = kept
+        for name in sorted(filenames):
+            if name in (".git", "__pycache__"):
+                continue
+            files.append(os.path.relpath(os.path.join(dirpath, name), ROOT).replace(os.sep, "/"))
+    return files
+
+
+def _unowned_reserved_files(rules, reserved):
+    """Existing files under R whose final owner by last-match-wins is empty."""
+    lost = []
+    for path in _reserved_files(reserved):
+        owners = None
+        for rule, rule_owners in rules:
+            if _rule_matches_file(rule, path):
+                owners = rule_owners
+        if not owners:
+            lost.append(path)
+    return lost
+
+
 def check_codeowners():
-    """CODEOWNERS owns every reserved path: each first-party extension's directory, scripts/ and .github/."""
+    """CODEOWNERS owns every reserved path: each first-party extension's directory, scripts/ and .github/. The last
+    matching rule wins: a later ownerless rule matching R or a path inside it clears ownership, including for future
+    files when the reset only reaches inside R. Existing files under a reserved directory are also checked one by one
+    so a reset on present files cannot hide behind the symbolic whole-tree invariant."""
     rules, bad = codeowners()
     for d in CODEOWNED:
-        if not any(d.startswith(r) for r, _ in rules):
-            bad.append("%s: no rule owns /%s; reserved first-party paths need code-owner review" % (CODEOWNERS_NAME, d))
+        owners, gaps = _reserved_ownership(rules, d)
+        lost = _unowned_reserved_files(rules, d)
+        if not owners:
+            message = "%s: no rule owns /%s; reserved first-party paths need code-owner review" % (CODEOWNERS_NAME, d)
+            if lost:
+                message += " (un-owned file(s): %s)" % ", ".join(lost)
+            bad.append(message)
+        elif gaps or lost:
+            details = []
+            if gaps:
+                details.append("un-owned internal reset pattern(s): %s" % ", ".join(gaps))
+            if lost:
+                details.append("un-owned file(s): %s" % ", ".join(lost))
+            bad.append("%s: reserved path /%s lost ownership inside (%s); reserved first-party paths need code-owner review"
+                       % (CODEOWNERS_NAME, d, "; ".join(details)))
     return bad
 
 

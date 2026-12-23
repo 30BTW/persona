@@ -51,7 +51,8 @@ SAMPLES = {
         "harmony/entry/src/main/ets/platform/device/VoiceAudioBridge.ets",
     ],
     "other": ["docs/architecture/core-and-modules.md", "README.md", "apple/project.yml", "web/package.json",
-              "android/build.gradle.kts"],
+              "android/build.gradle.kts", "REVIEW.md", "server/REVIEW.md", "native/app-core/REVIEW.md",
+              "server/internal/assistant/rolepipeline/REVIEW.md", "web/REVIEW.md"],
 }
 # Tests-only changes never count as a core change, whatever the tier.
 TESTS_ONLY = [
@@ -101,12 +102,16 @@ class CorePathsTests(unittest.TestCase):
                                   f"line {e.line}: {f} belongs to module {CORE.classification(f)!r}")
 
     def test_module_directories_are_never_core_or_panel(self):
+        exempt_names = {e.path for e in CORE.exempt}
         for f in FILES:
             cls = CORE.classification(f)
             if cls not in (mc.CORE, None):
                 self.assertFalse(CORE.is_core(f, tests_count=True), f"{f} is in module {cls} but counts as core")
                 self.assertFalse(CORE.is_panel(f), f"{f} is in module {cls} but counts as panel")
-                self.assertEqual(CORE.tier(f), "module", f)
+                if f.rsplit("/", 1)[-1] in exempt_names:
+                    self.assertEqual(CORE.tier(f), "other", f)  # exempt wins over module classification
+                else:
+                    self.assertEqual(CORE.tier(f), "module", f)
 
     def test_modules_dirs_are_modules(self):
         mods = [f for f in FILES if f.startswith(("server/internal/modules/", "web/src/modules/", "android/module/"))]
@@ -199,6 +204,44 @@ class CorePathsTests(unittest.TestCase):
             self.assertTrue(cp.is_test_only(p), p)
         for p in ("server/internal/hub/hub.go", "android/app/src/main/A.kt", "web/src/test-utils.ts"):
             self.assertFalse(cp.is_test_only(p), p)
+
+    def test_colocated_review_standards_are_exempt_from_core(self):
+        # #39657: a REVIEW.md next to the code it judges is documentation, not code: tier other, never core/panel/module.
+        for p in ("REVIEW.md", "server/REVIEW.md", "native/app-core/REVIEW.md",
+                  "server/internal/assistant/rolepipeline/REVIEW.md", "server/internal/assistant/navprefs/REVIEW.md",
+                  "web/REVIEW.md", "docs/REVIEW.md", "server/extensions/recording/REVIEW.md",
+                  "extensions/office/REVIEW.md"):
+            self.assertEqual(cp.tier(p), "other", p)
+            self.assertFalse(cp.is_core(p), p)
+            self.assertFalse(CORE.is_core(p, tests_count=True), p)
+            self.assertFalse(cp.is_panel(p), p)
+        # Exemption wins over module classification at any depth; classification still names the module.
+        module_review = "server/internal/modules/voice/REVIEW.md"
+        self.assertEqual(cp.tier(module_review), "other")
+        self.assertFalse(cp.is_core(module_review))
+        self.assertEqual(CORE.classification(module_review), "voice")
+        self.assertEqual(CORE.tier("server/extensions/recording/REVIEW.md"), "other")
+        self.assertEqual(CORE.classification("server/extensions/recording/REVIEW.md"), "recording")
+        # The exemption is the exact file name REVIEW.md only: other paths keep their location's tier.
+        for p in ("server/REVIEW.md.bak", "server/myREVIEW.md", "server/REVIEW.md.go",
+                  "server/REVIEW.md/foo.go", "server/main.go", "native/app-core/REVIEW.md.rs"):
+            self.assertEqual(cp.tier(p), "core", p)
+            self.assertTrue(cp.is_core(p), p)
+
+    def test_exempt_directive_is_parsed_strictly(self):
+        self.assertIn("REVIEW.md", [e.path for e in CORE.exempt])
+        base = ("classified core go server\nclassified panel web web/src\nclassified panel gradle android\n"
+                "classified panel apple apple\nclassified panel harmony harmony/entry/src/main/ets\n")
+        for bad in ("exempt\n", "exempt a/REVIEW.md\n", "exempt /REVIEW.md\n", "exempt *\n", "exempt ..\n",
+                    "exempt a b\n", "exempt R?VIEW.md\n", "exempt [R]EVIEW.md\n", "exempt a..b\n",
+                    "exempt a\\b\n", "exempt .\n"):
+            with self.assertRaises(cp.FormatError, msg=bad):
+                cp.parse(base + bad)
+        e = cp.Explicit("exempt", "REVIEW.md", 1)
+        for p in ("REVIEW.md", "server/REVIEW.md", "a/b/c/REVIEW.md"):
+            self.assertTrue(e.matches(p), p)
+        for p in ("server/REVIEW.md.bak", "server/myREVIEW.md", "server/REVIEW.md.go", "server/REVIEW.md/foo.go"):
+            self.assertFalse(e.matches(p), p)
 
     def test_the_core_is_a_minority_of_the_clients(self):
         counts = cp.tier_counts(FILES)
