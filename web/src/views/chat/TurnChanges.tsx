@@ -11,6 +11,7 @@ import { VISIBLE_FILES, turnChangesHeight, type ChangedFile, type TurnChangeSet 
 import { REVIEW_FEATURE } from "../../lib/types";
 import { Button } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { FileGlyph } from "../session/files/file-glyph";
 import { t } from "../../i18n";
 
 export const TURN_CHANGES_CARD_CLASS = "my-1 overflow-hidden rounded-xl border border-line bg-surface";
@@ -56,7 +57,7 @@ export const TurnChanges = memo(function TurnChanges({ changes, mid, sid, cwd }:
       <div className="border-t border-line px-3 py-2">
         {visible.map((f) => (
           <button key={f.path} type="button" title={f.path} onClick={() => open(f)} className={TURN_CHANGES_FILE_ROW_CLASS} data-changed-file={f.shown}>
-            <Icon name="file" size={15} className="shrink-0 text-ink-2" />
+            <FileGlyph name={f.path} size={15} className="shrink-0 text-ink-2" />
             <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{f.shown}</span>
             {f.exact && (f.add > 0 || f.del > 0) && (
               <span className="shrink-0 font-mono text-[12px] whitespace-nowrap tabular-nums">

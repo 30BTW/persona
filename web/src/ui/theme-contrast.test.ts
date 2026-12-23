@@ -8,6 +8,7 @@ import { ACCENT_PRESETS, accentTokens, PRESET_COLORS, REPLY_HIGHLIGHTS } from ".
 import { COLORS } from "../lib/extension-ui-v6";
 import { BUILTIN_PAGE_COLORS } from "../lib/sidebar-icons";
 import { MODULES } from "../modules";
+import { fileKind } from "../views/session/files/file-kinds";
 import { pageTokens } from "../../page-tokens";
 import { TONES } from "./tone";
 
@@ -263,6 +264,35 @@ describe("default palette contrast", () => {
         for (const bg of ["canvas", "hover"]) expect(contrast(hueOf(name), t[bg]), `${entry} --hue-${name} on --${bg}`).toBeGreaterThanOrEqual(MIN_ROLE_CONTRAST);
       }
       expect(contrast(t.ink, t["hover-2"])).toBeGreaterThanOrEqual(4.5);
+    });
+    it(`${scheme}: every colored file icon reads at 3:1 on each background, selected chip and user bubble, in every tone and theme color`, () => {
+      const icons = ["a.pdf", "a.md", "a.pptx", "a.csv", "a.png", "a.mp4", "a.mp3"].map((name) => {
+        const [, color, share] = /^var\(--file-icon, color-mix\(in srgb, var\(--hue-([a-z]+)\) (\d+)%, var\(--ink\)\)\)$/.exec(fileKind(name).color ?? "") ?? [];
+        expect(color, name).toBeDefined();
+        return { name, hue: hueOf(color!), share: Number(share) / 100 };
+      });
+      const defaultBubble = [...css.matchAll(/--user-bubble:\s*(#[0-9a-f]{6})/gi)][scheme === "light" ? 0 : 1][1]!;
+      const short: string[] = [];
+      for (const tone of TONES) {
+        const token = (role: string) => pageToken(role, scheme, tone);
+        // an accent's tint and bubble as accentTokens writes them: the accent over the tone's surface
+        const paint = (value: string) => {
+          const share = /^color-mix\(in srgb, (#[0-9a-f]{6}) (\d+)%, var\(--surface\)\)$/i.exec(value);
+          return share ? mix(token("surface"), share[1]!, Number(share[2]) / 100) : value;
+        };
+        const grounds: [string, string][] = [...BACKGROUNDS, "accent-tint"].map((role) => [role, token(role)]);
+        grounds.push(["user bubble", defaultBubble]);
+        for (const preset of ACCENT_PRESETS) {
+          const set = accentTokens(PRESET_COLORS[preset].accent, PRESET_COLORS[preset].bubble, { [scheme]: tone })[scheme];
+          grounds.push([`${preset} bubble`, paint(set["--user-bubble"]!)], [`${preset} chip`, paint(set["--accent-tint"]!)]);
+        }
+        for (const { name, hue, share } of icons) for (const [ground, color] of grounds) {
+          expect(color, `${tone} ${ground}`).toMatch(/^#[0-9a-f]{3,6}$/i);
+          const ratio = contrast(mix(token("ink"), hue, share), color);
+          if (ratio < MIN_ROLE_CONTRAST) short.push(`${tone} ${name} on ${ground}: ${ratio.toFixed(2)}`);
+        }
+      }
+      expect(short).toEqual([]);
     });
     it(`${scheme}: usage timeline hues (--hue-teal, --hue-blue) keep >= 3:1 contrast on surface and inset`, () => {
       for (const name of ["teal", "blue"]) {

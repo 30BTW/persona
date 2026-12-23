@@ -15,6 +15,7 @@ import { cx, Spinner } from "../../ui/atoms";
 import { HeaderActions, type HeaderAction } from "../../ui/HeaderActions";
 import type { MenuItem } from "../../ui/menu-model";
 import { Icon } from "../../ui/icons";
+import { FileGlyph } from "./files/file-glyph";
 import { PanelHeader } from "../../ui/PanelHeader";
 import { t } from "../../i18n";
 import { useDiffMode } from "../../lib/code-view";
@@ -101,7 +102,7 @@ function FileTree({ root, collapsed, toggle, select, selected }: {
             <span className="min-w-0 flex-1 overflow-hidden">
               <span className="flex items-center gap-1.5" style={{ paddingLeft: `min(${(depth + 1) * CHANGES_TREE_INDENT}px, ${CHANGES_TREE_INDENT_MAX_SHARE * 100}%)` }}>
                 <ActivityDot activity={file.activity} />
-                <Icon name="file" size={14} className="shrink-0 text-ink-3" />
+                <FileGlyph name={file.path} size={14} />
                 <span className="min-w-0 flex-1 truncate">{file.shown.split(/[\\/]/).pop()}</span>
               </span>
             </span>

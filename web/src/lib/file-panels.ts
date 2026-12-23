@@ -114,8 +114,8 @@ export function splitDiff(diff: string): Record<string, string> {
   return res;
 }
 
-const VIDEO_EXTS = ["mp4", "m4v", "mov", "webm", "mkv", "ogv", "avi"];
-const AUDIO_EXTS = ["mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus", "caf", "aiff", "aif"];
+export const VIDEO_EXTS = ["mp4", "m4v", "mov", "webm", "mkv", "ogv", "avi"];
+export const AUDIO_EXTS = ["mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus", "caf", "aiff", "aif"];
 
 /** How the viewer shows a file. */
 export function viewKind(f: FileContent): ViewKind {

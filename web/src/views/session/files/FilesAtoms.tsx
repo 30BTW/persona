@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
+import { FileGlyph } from "./file-glyph";
 
 export function filesPathBarClass(stacked: boolean): string {
   return cx("flex shrink-0 border-b border-line px-2", stacked ? "flex-col pb-2" : "h-10 items-center gap-1.5");
@@ -62,7 +63,7 @@ export function FilesEntryRowAtom({
         active ? "bg-hover text-ink" : "text-ink-2 hover:bg-hover",
       )}
     >
-      <Icon name={dir ? "folder" : "file"} size={14} className="shrink-0 text-ink-3" />
+      <FileGlyph name={name} dir={dir} size={14} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-xs font-medium text-ink">{name}</span>
         {meta && <span className="block truncate text-submeta text-ink-3 tabular-nums">{meta}</span>}

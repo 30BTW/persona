@@ -35,6 +35,7 @@ import { hasFinePointer, NARROW, useMedia } from "../../../lib/viewport";
 import { useComposition } from "../../../lib/ime";
 import { Icon, type IconName } from "../../../ui/icons";
 import { StatusMark } from "../../../ui/StatusMark";
+import { FileGlyph } from "../../session/files/file-glyph";
 import { t } from "../../../i18n";
 import { matchingSkills, type MentionSkill, type MentionSource } from "../../../lib/skill-mentions";
 import type { ComposerPlusMenuEntryID } from "../../chat/composer-actions-placements";
@@ -835,6 +836,9 @@ function ComposerPanelView({
       );
     }
     const folder = r.kind === "file" && r.dir;
+    const icon = r.kind === "file"
+      ? <FileGlyph name={r.name} dir={r.dir} />
+      : <Icon name={r.kind === "session" || r.kind === "direction" ? "chat" : r.kind === "repository" ? "git" : "folder"} size={16} className="shrink-0 text-ink-3" />;
     if (from !== "at") {
       return (
         // picks a resource within the composer picker
@@ -844,7 +848,7 @@ function ComposerPanelView({
             if (folder && (event.target as Element).closest("[data-browse-folder]")) browse(r.insert);
             else common.onClick?.(event);
           }}>
-          <Icon name={r.kind === "session" || r.kind === "direction" ? "chat" : r.kind === "repository" ? "git" : r.kind === "workspace" || r.dir ? "folder" : "file"} size={16} className="shrink-0 text-ink-3" />
+          {icon}
           <span className="min-w-0 flex-1 truncate">{r.name}</span>
           {r.detail && <span className="ml-auto max-w-[min(240px,50%)] shrink-0 truncate pl-2 text-xs text-ink-3">{r.detail}</span>}
           {folder && <span data-browse-folder title={t("chat-composerpanel.browse_folder")} aria-hidden className="-mr-2 flex h-full w-11 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-hover-2"><Icon name="chevronRight" size={14} /></span>}
@@ -869,7 +873,7 @@ function ComposerPanelView({
             <StatusMark state={activeStatus} size="sm" label={false} />
           </span>
         ) : (
-          <Icon name={r.kind === "session" || r.kind === "direction" ? "chat" : r.kind === "repository" ? "git" : r.kind === "workspace" || r.dir ? "folder" : "file"} size={16} className="shrink-0 text-ink-3" />
+          icon
         )}
         <span className="flex min-w-0 flex-1 items-center gap-2 [@media(pointer:coarse)]:flex-col [@media(pointer:coarse)]:items-stretch [@media(pointer:coarse)]:gap-0.5">
           <span data-picker-title className="min-w-0 flex-1 truncate [@media(pointer:coarse)]:flex-none [@media(pointer:coarse)]:leading-tight">{r.name}</span>

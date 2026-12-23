@@ -8,8 +8,7 @@ import { composing } from "../../lib/send-history";
 import { COMPOSITION_TAIL_MS } from "../../lib/ime";
 import { type ContextRef } from "../../lib/links";
 import { contextTextLabel } from "../../lib/link-more";
-import { Icon } from "../../ui/icons";
-import { referenceIcon } from "./reference-icon";
+import { ReferenceIcon } from "./reference-icon";
 import "./inline-reference.css";
 
 export interface InlineMentionInputHandle {
@@ -380,7 +379,7 @@ export function InlineMentionInput({ inputRef, label, placeholder, value, resetK
       }}
     />
     {portals.map(({ ref, node }, i) => createPortal(<>
-      <Icon name={referenceIcon(ref)} size={14} className="inline-reference-icon" />
+      <ReferenceIcon of={ref} />
       <span className="min-w-0 truncate">{mentionLabel(ref)}</span>
     </>, node, String(i)))}
   </>;

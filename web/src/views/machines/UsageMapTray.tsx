@@ -7,6 +7,7 @@ import { bytesBin, percent } from "../../lib/machine-detail";
 import type { UsageNode, WhatIf } from "../../lib/usage-map";
 import { Button, cx, IconButton } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { FileGlyph } from "../session/files/file-glyph";
 import { Slider } from "../../ui/Slider";
 
 export interface TrayJob {
@@ -120,7 +121,7 @@ export function UsageMapTray(p: {
           <ul className="mt-1.5 max-h-48 space-y-0.5 overflow-y-auto" aria-label={t("machines-usagemap.tray_list_label")} data-testid="usage-selection-rows">
             {rows.map((n) => (
               <li key={n.id} className="flex items-center gap-2 text-meta" data-row={n.path ?? n.id}>
-                <Icon name={n.cloud ? "cloud" : n.kind === "file" ? "file" : "folder"} size={13} className="shrink-0 text-ink-3" />
+                {n.cloud ? <Icon name="cloud" size={13} className="shrink-0 text-ink-3" /> : <FileGlyph name={p.nameOf(n)} dir={n.kind !== "file"} size={13} />}
                 <span className="min-w-0 flex-1 truncate text-ink">{p.nameOf(n)}</span>
                 <span className="shrink-0 text-ink-2 tabular-nums">{bytesBin(n.bytes)}</span>
                 <IconButton icon="x" label={t("machines-usagemap.tray_remove", { name: p.nameOf(n) })} onClick={() => p.onRemove(n)} size={24} iconSize={12} />

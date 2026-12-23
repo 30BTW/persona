@@ -4,6 +4,7 @@
 import type { ReactNode } from "react";
 import { cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
+import { FileGlyph } from "../session/files/file-glyph";
 import { StatusMark } from "../../ui/StatusMark";
 import { TRAY_VISUAL_DOT, type AssistantTray } from "../assistant/Tasks";
 import { GOAL_BAR_BASE } from "./GoalBar";
@@ -138,7 +139,7 @@ export function TurnChangesHeaderFace({ title, add, del, reviewLabel }: {
 export function TurnChangesFileFace({ shown, add, del }: { shown: string; add?: number; del?: number }) {
   return (
     <>
-      <Icon name="file" size={15} className="shrink-0 text-ink-2" />
+      <FileGlyph name={shown} size={15} className="shrink-0 text-ink-2" />
       <span className="min-w-0 flex-1 truncate text-meta text-ink">{shown}</span>
       {((add ?? 0) > 0 || (del ?? 0) > 0) && (
         <span className="shrink-0 font-mono text-label whitespace-nowrap tabular-nums">

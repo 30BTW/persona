@@ -1,6 +1,12 @@
 /* Share-Image Studio styles (#26357): loaded lazily with ExportImage.tsx so zero bytes enter the first screen.
  * All typography uses named tokens or rem/em units to keep zero hard-coded px font sizes. */
 
+/* A light picture made on a dark page has the dark page's --hue-* on a light ground: a file's icon takes the color of
+ * the words there. */
+.dark .share-export-sheet[data-terminal-scheme="light"] {
+  --file-icon: currentcolor;
+}
+
 .share-studio-backdrop {
   position: fixed;
   inset: 0;

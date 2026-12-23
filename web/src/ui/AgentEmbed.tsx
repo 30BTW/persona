@@ -19,6 +19,7 @@ import { fileName } from "../lib/files";
 import { observePageThemeTokens, readPageThemeTokens, type ThemeSnapshot } from "../lib/html-runtime/theme-tokens";
 import { openPanel } from "../lib/panel";
 import { Icon } from "./icons";
+import { FileGlyph } from "../views/session/files/file-glyph";
 import { ReplyStreaming } from "./reply-streaming";
 
 const ALLOWED_HTML_MIMES = [
@@ -214,7 +215,7 @@ export function AgentEmbed({ mid, cwd, path, readOnly }: AgentEmbedProps) {
         className="not-prose my-2 flex items-center gap-2 rounded-card border border-line bg-inset/60 px-3 py-2 text-label text-ink-3"
         data-agent-embed="streaming"
       >
-        <Icon name="file" size={14} className="shrink-0" />
+        <FileGlyph name={name} size={14} />
         <span className="min-w-0 flex-1 truncate font-mono">{name}</span>
         <span className="shrink-0">{t("ui-markdown.embed_streaming")}</span>
       </div>
@@ -260,7 +261,7 @@ export function AgentEmbed({ mid, cwd, path, readOnly }: AgentEmbedProps) {
         className="not-prose my-2 flex items-center gap-2 rounded-card border border-line bg-inset/60 px-3 py-2 text-label text-ink-3"
         data-agent-embed="loading"
       >
-        <Icon name="file" size={14} className="shrink-0" />
+        <FileGlyph name={name} size={14} />
         <span className="min-w-0 flex-1 truncate font-mono" title={path}>{name}</span>
         <span className="shrink-0">{t("ui-markdown.embed_loading")}</span>
       </div>
@@ -273,7 +274,7 @@ export function AgentEmbed({ mid, cwd, path, readOnly }: AgentEmbedProps) {
         className="not-prose my-2 flex flex-wrap items-center gap-2 rounded-card border border-line bg-inset/60 px-3 py-2 text-label text-ink-2"
         data-agent-embed="error"
       >
-        <Icon name="file" size={14} className="shrink-0 text-ink-3" />
+        <FileGlyph name={name} size={14} />
         <button
           type="button"
           onClick={openLocalFile}

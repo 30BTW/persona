@@ -163,7 +163,9 @@ it.each([["inline code and a file link", ""], ["Markdown blocks and toolbars", b
       expect(css("list")).toBe("");
       expect(css("inline-code")).toContain(`color: ${rgb(pair.muted_text)}`);
       expect(css("file-link")).toContain(`color: ${rgb(pair.text)}`);
-      expect(css("file-capsule")).toBe("");
+      // a file's icon has the words' color on the theme's surface, and its own on the capsule's fill (#39885)
+      expect(css("file-link")).toContain("--file-icon: currentcolor");
+      expect(css("file-capsule")).toBe("--file-icon: initial;");
       expect(css("todo-link")).toContain(`color: ${rgb(pair.text)}`);
       if (extra) {
         expect(css("quote-block")).toContain(`color: ${rgb(pair.muted_text)}`);

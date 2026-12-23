@@ -116,7 +116,7 @@ function FileCard({
         className="flex max-w-[360px] min-w-0 items-center gap-2 rounded-[12px] bg-inset px-3 py-2 text-left shadow-hairline hover:bg-hover"
         title={f.path}
       >
-        <Icon name={image ? "image" : "read"} size={16} className="shrink-0 text-ink-3" />
+        <FileGlyph name={image && !isImagePath(f.path) ? "picture.png" : f.path} />
         <span className="min-w-0 truncate text-[13px] text-ink">{f.name}</span>
         {meta && <span className="shrink-0 text-[11.5px] text-ink-3 tabular-nums">{meta}</span>}
       </button>

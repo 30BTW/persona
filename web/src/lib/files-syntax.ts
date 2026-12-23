@@ -79,7 +79,8 @@ const LANGS: Record<string, Lang> = {
   text: { id: "" },
 };
 
-const BY_EXT: Record<string, string> = {
+/** Language by extension; every one has an icon of its own in views/session/files/file-kinds.ts. */
+export const BY_EXT: Record<string, string> = {
   swift: "swift", go: "go", js: "js", mjs: "js", cjs: "js", jsx: "js", ts: "ts", tsx: "ts", mts: "ts", cts: "ts",
   rs: "rust", c: "c", h: "c", cc: "c", cpp: "c", cxx: "c", hpp: "c", hh: "c", hxx: "c", m: "objc", mm: "objc",
   java: "java", kt: "kotlin", kts: "kotlin", scala: "scala", sc: "scala", groovy: "groovy", gradle: "groovy",

@@ -137,6 +137,9 @@ function surfaceRules(root: string, scope: keyof typeof SURFACES, tokens: ThemeT
     `${selector} :is(${CODE_HEAD}, ${REPLY_IMAGES}) { color: var(--ink); }`,
     // Link capsules use the page's neutral ink and fill together.
     `${selector} :is(a, a code:not(a > code, a > [data-wf-key] > code)) { color: ${pair.text}; }`,
+    // A file's icon takes the words' color on the theme's surface, and its own again in a capsule, which has the page's fill.
+    `${selector} a { --file-icon: currentcolor; }`,
+    `${selector} :is(a > code, a > [data-wf-key] > code) { --file-icon: initial; }`,
     `${selector} :is(h4, small, blockquote, th, code:not(a code, pre code)), ${selector} li::marker { color: ${muted}; }`,
     `${selector} code[data-copy-code] { background-color: transparent; }`,
     `${selector} code[data-copy-code]:hover { text-decoration: underline; }`,

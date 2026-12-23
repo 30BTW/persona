@@ -20,6 +20,7 @@ import { useSignedURL } from "../../lib/url-sign";
 import { t } from "../../i18n";
 import { Button, cx, Pill, Spinner, toast } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
+import { FileGlyph } from "../session/files/file-glyph";
 import { ROW_ICON, ViewMarkdown } from "./ViewBody";
 import { useImage } from "./ViewBody6";
 import { nativeIcon } from "../../ui/ExtensionNative";
@@ -258,7 +259,7 @@ export function FileTree({ item, act, busy, reveal, onPicked, local }: { item: U
               <Icon name="check" size={9} stroke={3} />
             </span>
           ) : (
-            <Icon name="read" size={13} className="shrink-0 text-ink-3" />
+            <FileGlyph name={n.name} size={13} quiet={e.status === "deleted" || generated} />
           )}
           <span className={cx("min-w-0 flex-1 truncate", (e.status === "deleted" || seen || generated) && "text-ink-3", e.status === "deleted" && "line-through")}>{n.name}</span>
           {!!e.comments && (
@@ -467,7 +468,7 @@ export function CodeView({ item, act, busy, local }: { item: UIItem } & CodeHand
           top of the scroll area while a long file passes under them, via the shared .code-sticky-head contract. */}
       <div className="code-sticky-head bg-surface">
         <div className="flex h-10 items-center gap-1 border-b border-line pr-2 pl-3.5">
-          <Icon name="read" size={13} className="mr-1 shrink-0 text-ink-3" />
+          <FileGlyph name={item.path || ""} size={13} className="mr-1 shrink-0 text-ink-3" />
           <span className="min-w-0 flex-1 truncate font-mono text-label text-ink select-text">{item.path || t("extensions-codeviews.file")}</span>
           <span className="mr-1 hidden shrink-0 text-submeta text-ink-3 tabular-nums sm:inline">{t("extensions-codeviews.lines", { count: lines.length })}</span>
           {link && (

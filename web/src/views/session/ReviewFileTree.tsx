@@ -5,6 +5,7 @@ import { ancestors } from "../../lib/code-view";
 import { t } from "../../i18n";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { FileGlyph } from "./files/file-glyph";
 import { buildReviewFileTree, reviewStatusMark, type ReviewTreeFile } from "./review-file-tree";
 
 const STATUS_CLASS = {
@@ -92,7 +93,7 @@ export function ReviewFileTree({ files, activePath, query, onQueryChange, viewed
             onClick={() => onSelect(node.path)}
             className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch text-left text-ink-2 transition-colors hover:text-ink"
           >
-            <Icon name="read" size={13} className="shrink-0 text-ink-3" />
+            <FileGlyph name={node.name} size={13} quiet={entry.status === "deleted" || isViewed} />
             <span className={cx("min-w-0 flex-1 truncate", (entry.status === "deleted" || isViewed) && "text-ink-3", entry.status === "deleted" && "line-through")}>{node.name}</span>
             <span className="shrink-0 font-mono text-submeta tabular-nums">
               <span className="text-green">+{entry.additions ?? 0}</span>

@@ -1,5 +1,6 @@
 import { cx, EASE, Spinner } from "./atoms";
 import { Icon } from "./icons";
+import { FileGlyph } from "../views/session/files/file-glyph";
 import { SignedImg } from "./SignedImg";
 import { t } from "../i18n";
 
@@ -98,7 +99,7 @@ export function AttachmentTiles({ attachments, onRemove, onOpen, openLabel, acti
               <SignedImg src={a.url} alt={a.name} onError={onError && (() => onError(a.id))} errorOnSignFailure={Boolean(onError)} className="size-full rounded-[7px] object-cover" />
             </button>
           ) : still
-        ) : <><Icon name="read" size={16} className="shrink-0 text-ink-3" /><span className="min-w-0 truncate text-label text-ink-2">{a.name}</span></>}
+        ) : <><FileGlyph name={a.name} /><span className="min-w-0 truncate text-label text-ink-2">{a.name}</span></>}
         {parts && (
           <span data-attachment-parts-label className="rounded-full bg-accent-tint px-1.5 py-0.5 text-submeta font-medium whitespace-nowrap text-accent-ink">
             {parts}

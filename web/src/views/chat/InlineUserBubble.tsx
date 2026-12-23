@@ -2,10 +2,9 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 import { mentionLabel } from "../../lib/inline-mentions";
 import { readInlineBody } from "../../lib/inline-message";
 import type { Context } from "../../lib/turns";
-import { Icon } from "../../ui/icons";
 import { PathText } from "../../ui/PathLinks";
 import { ContextDetails } from "./ContextDetails";
-import { referenceIcon } from "./reference-icon";
+import { ReferenceIcon } from "./reference-icon";
 import "./inline-reference.css";
 
 export interface InlineBubbleContent {
@@ -35,7 +34,7 @@ export default function InlineUserBubble({ body, contexts, mid, cwd, render }: {
     return (
       <button key={i} type="button" className="inline-reference"
         title={label} aria-expanded={open === i} aria-controls={previewId} onClick={() => setOpen((current) => current === i ? undefined : i)}>
-        <Icon name={referenceIcon(part)} size={14} className="inline-reference-icon" />
+        <ReferenceIcon of={part} />
         <span className="min-w-0 truncate">{label}</span>
       </button>
     );

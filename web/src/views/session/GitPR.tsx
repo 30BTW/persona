@@ -13,6 +13,7 @@ import { gitRefusal, type GitRefusal } from "../../lib/git-write";
 import { openLink } from "../../lib/links";
 import { Button, cx, Dialog, IconButton, Loading, Spinner, toast } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
+import { FileGlyph } from "./files/file-glyph";
 import { Markdown } from "../../ui/Markdown";
 import { BackHeader, Empty, Segmented } from "./files/parts";
 import { RefusalDialog } from "./GitWrite";
@@ -328,7 +329,7 @@ function ThreadRow({ th, canHand, handed, onHand }: { th: GitPRThread; canHand: 
   return (
     <div className="px-4 py-3">
       <div className="flex items-center gap-2">
-        <Icon name="file" size={13} className="shrink-0 text-ink-3" />
+        <FileGlyph name={th.path} size={13} />
         <span className="min-w-0 flex-1 truncate font-mono text-label text-ink-2" title={threadWhere(th)}>
           {threadWhere(th)}
         </span>

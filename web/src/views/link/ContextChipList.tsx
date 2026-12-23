@@ -4,6 +4,7 @@
 import { WHOLE, type ContextRef } from "../../lib/links";
 import { EASE } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { FileGlyph } from "../session/files/file-glyph";
 import { QuoteIcon } from "./QuoteIcon";
 import { t } from "../../i18n";
 
@@ -27,7 +28,7 @@ export function ContextChipList({ refs, onRemove }: { refs: ContextRef[]; onRemo
             className={`flex h-7 ${skill || file ? "max-w-full" : "max-w-[280px]"} min-w-0 items-center gap-1.5 rounded-full bg-accent-tint pr-1 pl-2.5 text-accent-ink`}
             style={{ animation: `pop-in 180ms ${EASE} both` }}
           >
-            {file ? <Icon name="file" size={12} /> : r.kind === "edit" || skill ? <Icon name="spark" size={11} /> : workspace ? <Icon name="folder" size={12} /> : repository ? <Icon name="git" size={12} /> : <QuoteIcon size={12} />}
+            {file ? <FileGlyph name={r.attrs?.path ?? label} dir={(r.attrs?.path ?? label).endsWith("/")} size={12} className="shrink-0" /> : r.kind === "edit" || skill ? <Icon name="spark" size={11} /> : workspace ? <Icon name="folder" size={12} /> : repository ? <Icon name="git" size={12} /> : <QuoteIcon size={12} />}
             <span className="shrink-0 text-submeta font-semibold">{kindLabel}</span>
             <span className="min-w-0 truncate text-label">{whole || workspace || repository || skill || file ? label : t("link-contextchips.quoted", { text: label })}</span>
             <button

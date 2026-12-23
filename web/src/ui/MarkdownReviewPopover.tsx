@@ -6,7 +6,7 @@ import { dirName, fileName, type FileContent } from "../lib/files";
 import type { ReviewDraftInput } from "../sharing/ReviewShareDialog";
 import { lazyOverlay } from "../views/LazyOverlay";
 import { Button, EASE, toast } from "./atoms";
-import { Icon } from "./icons";
+import { FileGlyph } from "../views/session/files/file-glyph";
 import { placeBeside } from "./place-beside";
 
 const ReviewShareDialog = lazyOverlay(() => import("../sharing/ReviewShareDialog").then((m) => m.default));
@@ -209,7 +209,7 @@ export function MarkdownReviewPopover({
           }}
         >
           <div className="flex min-w-0 items-start gap-2">
-            <Icon name="file" size={14} className="mt-0.5 shrink-0 text-ink-3" />
+            <FileGlyph name={path} size={14} className="mt-0.5 shrink-0 text-ink-3" />
             <span
               data-markdown-review-path=""
               className="min-w-0 flex-1 font-mono text-submeta leading-[1.45] text-ink-2 [overflow-wrap:anywhere] select-text"
