@@ -22,13 +22,23 @@ type readerState struct {
 	Start          int    `json:",omitempty"`
 	ListPage       int    `json:",omitempty"`
 	DigestPage     int    `json:",omitempty"`
+	TimelinePage   int    `json:",omitempty"` // accepted for pre-0.7.42 day views
 }
 
 func (st readerState) valid() bool {
 	if st.Start < 0 || st.Start > 1000000 || st.ListPage < 0 || st.ListPage > 100000 || st.DigestPage < 0 || st.DigestPage > 100000 || st.Page < 0 || st.Page > 100000 || st.Offset < 0 || st.Offset > 1000000 {
 		return false
 	}
+	if st.TimelinePage < 0 || st.TimelinePage > 100000 || st.TimelinePage != 0 && (st.Key != "" || st.Mode != "") {
+		return false
+	}
 	if st.Key != "" && !hexKey.MatchString(st.Key) {
+		return false
+	}
+	if st.Mode == "chapter_raw" {
+		return st.Key != "" && hexKey.MatchString(st.Chapter) && !st.Expanded && st.Start == 0 && st.ListPage == 0 && st.DigestPage == 0
+	}
+	if st.Mode == "unorganized" && st.Key != "" {
 		return false
 	}
 	if st.Mode == "chapters" {
@@ -163,6 +173,9 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 	if r.DecodeState(&st) != nil || !st.valid() {
 		return nil, invalidPage()
 	}
+	if !s.cfg.Gateway && (st.Mode == "chapter_raw" || st.Mode == "unorganized") {
+		return nil, invalidPage()
+	}
 	d := today
 	if st.Day != "" {
 		var err error
@@ -174,6 +187,14 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 	a := ""
 	if act {
 		a = r.Action
+	}
+	if s.cfg.Gateway && st.Mode == "chapters" {
+		// Old inline chapter anchors and offsets do not address the merged view.
+		st = readerState{Day: st.Day, Key: st.Key}
+		switch a {
+		case "chapter", "collapse", "expand", "more", "next", "prev":
+			a = ""
+		}
 	}
 	switch a {
 	case "earlier", "later", "today", "date", "week":
@@ -198,11 +219,17 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 		case "today":
 			d = today
 		}
-		st.Page, st.Offset = 0, 0
+		st.Page, st.Offset, st.TimelinePage = 0, 0, 0
 		st.Day = d.Format(time.DateOnly)
 		if d.Equal(today) {
 			st.Day = ""
 		}
+	case recordDigestTimelineNextID, recordDigestTimelinePrevID:
+		if !s.cfg.Gateway || !s.digest.enabled.Load() || st.Key != "" || st.Mode != "" || len(r.Values) != 0 {
+			return nil, invalidPage()
+		}
+		// Cached timeline controls now reopen the unified stream.
+		st.TimelinePage = 0
 	case recordDigestJournalNextID, recordDigestJournalPrevID:
 		if !s.cfg.Gateway || !s.digest.enabled.Load() || st.Key == "" || st.Mode != "" || len(r.Values) != 0 {
 			return nil, invalidPage()
@@ -215,7 +242,8 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 		a = ""
 	case "more", "next", "prev":
 		// A stale action from before the upgrade must never shrink the list.
-		if st.Mode == "manage" || st.Key == "" && st.Mode != "" || st.Key != "" && st.Mode != "raw" && st.Mode != "" && st.Mode != "chapters" {
+		if st.Key == "" && st.Mode != "" && st.Mode != "unorganized" ||
+			st.Key != "" && st.Mode != "raw" && st.Mode != "" && st.Mode != "chapters" && st.Mode != "chapter_raw" {
 			return nil, invalidPage()
 		}
 		if st.Mode == "chapters" && !st.Expanded {
@@ -224,7 +252,7 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 			st.Page = min(st.Page+1, 100000)
 		}
 	case "tab", "chapter", "collapse", "expand":
-		if st.Key == "" || !st.navigate(a, r.Values) {
+		if st.Key == "" || !st.navigate(a, r.Values, s.cfg.Gateway) {
 			return nil, invalidPage()
 		}
 		a = ""
@@ -294,6 +322,9 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 		v.Sections = []wire.Section{part("本地保存", prose("插件仅保留当前绑定设备近 30 天的时间线副本，包含逐句文字，不保存音频。清除副本与删除知识库文档互相独立。"), del)}
 		v.Sections[0].Key = "storage"
 		v.Sections[0].Items[0].Key = "retention"
+	} else if st.Mode == "unorganized" {
+		v.Title = "未整理转写"
+		s.gatewayDayStream(v, groups, z, &st, v.Title, d.Format(time.DateOnly))
 	} else if st.Key == "" {
 		if st.Mode != "" {
 			return nil, invalidPage()
@@ -304,34 +335,33 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 			v.RefreshAfter = 120
 		}
 		dayTitle := d.Format("2006年1月2日")
+		sep := "  ·  "
+		if s.cfg.Gateway && len(groups) > 0 {
+			sep = " · "
+		}
 		if d.Equal(today) {
-			dayTitle = "今天  ·  " + dayTitle
+			dayTitle = "今天" + sep + dayTitle
 		} else if d.Equal(today.AddDate(0, 0, -1)) {
-			dayTitle = "昨天  ·  " + dayTitle
+			dayTitle = "昨天" + sep + dayTitle
 		}
 		v.Filter = calendar(d, today)
-		v.Tabs = weekTabs(d, today)
-		dayTitle += "  ·  " + utcLabel(d)
-		if s.cfg.Gateway && s.digest.enabled.Load() {
-			for i := range groups {
-				if in, ok := s.recordDigestDisplayInputFor(groups[i].Key); ok && in.Digest.Title != "" {
-					groups[i].Recap = &digestNote{Title: in.Digest.Title, Summary: in.Digest.Summary.Text, Coverage: "本地模型推导"}
-				}
-			}
+		if !s.cfg.Gateway {
+			v.Tabs = weekTabs(d, today)
 		}
-		dayStream(v, groups, z, &st, dayTitle, d.Format(time.DateOnly))
-		if r.Platform == "android" {
+		dayTitle += sep + utcLabel(d)
+		st.TimelinePage = 0
+		s.dayStream(v, groups, z, &st, dayTitle, d.Format(time.DateOnly))
+		if r.Platform == "android" && v.Layout != wire.LayoutSplit {
 			v.Sections[0].Title = "时间线  ·  " + utcLabel(d)
-		}
-		if s.cfg.Gateway {
-			v.Title = "智记 · 官方转写"
-			v.Sections[0].Title = "官方转写 · " + dayTitle
-			if ts := s.recordDigestTimelineSections(r, z, d.Format(time.DateOnly), groups); len(ts) > 0 {
-				v.Sections = append(v.Sections, ts...)
+			if s.cfg.Gateway && len(groups) > 0 {
+				v.Sections[0].Title = "智记时间线 · " + utcLabel(d)
 			}
 		}
 		manage := part("", wire.Component{Key: "t-manage", Type: "row", Title: "时间线管理", Icon: "settings", Action: nav("manage", "时间线管理", readerState{Mode: "manage", Binding: hashID(base)})})
 		manage.Key = "manage"
+		if v.Layout == wire.LayoutSplit {
+			manage.Pane = wire.PaneSide
+		}
 		v.Sections = append(v.Sections, manage)
 	} else {
 		i := indexOf(groups, st.Key)
@@ -339,11 +369,6 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 			return nil, invalidPage()
 		}
 		g := groups[i]
-		if s.cfg.Gateway && s.digest.enabled.Load() {
-			if in, ok := s.recordDigestDisplayInputFor(g.Key); ok && in.Digest.Title != "" {
-				g.Recap = &digestNote{Title: in.Digest.Title, Summary: in.Digest.Summary.Text, Coverage: "本地模型推导"}
-			}
-		}
 		if s.cfg.Gateway && (a == "edit_scene" || strings.HasPrefix(a, "mark_") || a == "recap") {
 			return nil, invalidPage()
 		}
@@ -390,49 +415,59 @@ func (s *importer) reader(ctx context.Context, r *ext.UIRequest, act bool) (*wir
 		} else if a != "" && a != "more" && a != "next" && a != "prev" && a != "refresh" {
 			return nil, invalidPage()
 		}
-		if st.Mode == "raw" {
+		if s.cfg.Gateway && st.Mode == "chapter_raw" {
+			p := s.gatewayDigestView(g)
+			if err := gatewayChapterTranscript(v, g, p.chapters, z, &st); err != nil {
+				return nil, err
+			}
+		} else if s.cfg.Gateway && st.Mode == "raw" {
+			gatewayTranscript(v, g, z, &st)
+		} else if st.Mode == "raw" {
 			transcript(v, g, z, &st)
 		} else if st.Mode == "" || st.Mode == "chapters" {
-			g.topics = g.chapters()
-			episodeHeader(v, g, z, st, warning)
+			var p recordDisplayV2Prepared
+			if s.cfg.Gateway {
+				p = s.gatewayDigestView(g)
+			} else {
+				g.topics = g.chapters()
+			}
+			s.episodeHeader(v, g, z, st, warning, p)
 			if st.Mode == "chapters" {
 				if err := chapterStream(v, g, z, &st); err != nil {
 					return nil, err
 				}
+			} else if s.cfg.Gateway {
+				gatewaySummaryStream(v, g, p, z, &st)
 			} else {
 				summaryStream(v, g, &st)
-				if s.cfg.Gateway {
-					v.Sections = append(v.Sections, s.recordDigestJournalSections(r, &st, g, groups)...)
-				} else {
-					var options []wire.Component
-					if canModel {
-						b := tap("recap", "重新总结整段")
-						b.Action.Confirm = "将这段转写交给已配置的信息处理模型重新总结、划分话题并整理章节标题？长会话会按时间抽取片段。可能产生模型费用，不会创建待办。"
-						options = append(options, b)
-					}
-					if !st.Editing {
-						options = append(options, wire.Component{Type: "row", Icon: "tag", Title: "校正场景", Subtitle: g.label(), Action: &wire.Action{ID: "edit_scene"}})
-					} else {
-						options = append(options, tap("edit_scene", "收起场景选项"))
-						if g.Override != "" {
-							options = append(options, tap("mark_auto", "恢复自动判断"))
-						}
-						for _, k := range []string{"live", "video", "media", "chat", "meeting", "solo", "unknown"} {
-							if k != g.Override {
-								options = append(options, tap("mark_"+k, "标为"+sceneNames[k]))
-							}
-						}
-					}
-					for j := range options {
-						options[j].Key = "option-" + options[j].Action.ID
-					}
-					sec := part("", options...)
-					sec.Key = "options"
-					if st.Editing {
-						sec.Footer = "标注只影响时间线和后续场景判断，不会改写原文或撤回已有事项。"
-					}
-					v.Sections = append(v.Sections, sec)
+				var options []wire.Component
+				if canModel {
+					b := tap("recap", "重新总结整段")
+					b.Action.Confirm = "将这段转写交给已配置的信息处理模型重新总结、划分话题并整理章节标题？长会话会按时间抽取片段。可能产生模型费用，不会创建待办。"
+					options = append(options, b)
 				}
+				if !st.Editing {
+					options = append(options, wire.Component{Type: "row", Icon: "tag", Title: "校正场景", Subtitle: g.label(), Action: &wire.Action{ID: "edit_scene"}})
+				} else {
+					options = append(options, tap("edit_scene", "收起场景选项"))
+					if g.Override != "" {
+						options = append(options, tap("mark_auto", "恢复自动判断"))
+					}
+					for _, k := range []string{"live", "video", "media", "chat", "meeting", "solo", "unknown"} {
+						if k != g.Override {
+							options = append(options, tap("mark_"+k, "标为"+sceneNames[k]))
+						}
+					}
+				}
+				for j := range options {
+					options[j].Key = "option-" + options[j].Action.ID
+				}
+				sec := part("", options...)
+				sec.Key = "options"
+				if st.Editing {
+					sec.Footer = "标注只影响时间线和后续场景判断，不会改写原文或撤回已有事项。"
+				}
+				v.Sections = append(v.Sections, sec)
 			}
 		} else {
 			return nil, invalidPage()

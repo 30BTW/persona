@@ -1366,6 +1366,33 @@ func (s *recordStateStore) Fail(claim recordStateClaim) error {
 	return nil
 }
 
+// eligibleResult reads a single session without cloning the entire archive
+// for each visible journal row.
+func (s *recordStateStore) eligibleResult(key string) (recordStateResult, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.records[key]
+	if s.retired || s.epoch == 0 || rec == nil || !rec.hasResult() {
+		return recordStateResult{}, false
+	}
+	return s.resultLocked(key), true
+}
+
+func (rec *recordStateRecord) hasResult() bool {
+	return rec.digest != nil && rec.version != "" && rec.digestAt > 0
+}
+
+func (s *recordStateStore) resultLocked(key string) recordStateResult {
+	rec := s.records[key]
+	return recordStateResult{
+		RecordKey:   key,
+		Version:     rec.version,
+		Epoch:       s.epoch,
+		Digest:      *recordStateCloneDigest(rec.digest),
+		CompletedAt: rec.digestAt,
+	}
+}
+
 // EligibleResults returns one current-version digest per record in
 // lexicographic record-key order. It is idempotent and read-only; results for
 // replaced versions, stale claims, exhausted versions, reclaimed records or a
@@ -1378,21 +1405,14 @@ func (s *recordStateStore) EligibleResults() []recordStateResult {
 	}
 	keys := make([]string, 0, len(s.records))
 	for key, rec := range s.records {
-		if rec.digest != nil && rec.version != "" && rec.digestAt > 0 {
+		if rec.hasResult() {
 			keys = append(keys, key)
 		}
 	}
 	slices.Sort(keys)
 	out := make([]recordStateResult, 0, len(keys))
 	for _, key := range keys {
-		rec := s.records[key]
-		out = append(out, recordStateResult{
-			RecordKey:   key,
-			Version:     rec.version,
-			Epoch:       s.epoch,
-			Digest:      *recordStateCloneDigest(rec.digest),
-			CompletedAt: rec.digestAt,
-		})
+		out = append(out, s.resultLocked(key))
 	}
 	return out
 }

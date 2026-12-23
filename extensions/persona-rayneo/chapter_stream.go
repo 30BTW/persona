@@ -8,15 +8,22 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-func (st *readerState) navigate(action string, values map[string]string) bool {
+func (st *readerState) navigate(action string, values map[string]string, gateway bool) bool {
 	if action == "tab" {
-		if st.Mode != "" && st.Mode != "chapters" {
+		if st.Mode != "" && st.Mode != "chapters" && !(gateway && st.Mode == "raw") {
 			return false
 		}
 		next := readerState{Day: st.Day, Key: st.Key}
 		switch values["tab"] {
 		case "chapters":
-			next.Mode = "chapters"
+			if !gateway {
+				next.Mode = "chapters"
+			}
+		case "raw":
+			if !gateway {
+				return false
+			}
+			next.Mode = "raw"
 		case "summary":
 		default:
 			return false
@@ -51,20 +58,47 @@ func (st *readerState) navigate(action string, values map[string]string) bool {
 	return true
 }
 
-func episodeHeader(v *wire.View, g segment, z *time.Location, st readerState, warning string) {
-	v.Title = "会话详情"
-	v.Tabs = &wire.Tabs{Name: "tab", Value: "summary", Action: wire.Action{ID: "tab"}, Items: []wire.Tab{{Title: "总结", Value: "summary"}, {Title: "章节", Value: "chapters"}}}
-	if st.Mode == "chapters" {
-		v.Tabs.Value = "chapters"
+func (s *importer) episodeHeader(v *wire.View, g segment, z *time.Location, st readerState, warning string, p recordDisplayV2Prepared) {
+	if s.cfg.Gateway {
+		v.Title = "智记详情"
+		v.Tabs = gatewayTabs("summary")
+	} else {
+		v.Title = "会话详情"
+		v.Tabs = &wire.Tabs{Name: "tab", Value: "summary", Action: wire.Action{ID: "tab"}, Items: []wire.Tab{{Title: "总结", Value: "summary"}, {Title: "章节", Value: "chapters"}}}
+		if st.Mode == "chapters" {
+			v.Tabs.Value = "chapters"
+		}
 	}
-	head := wire.Section{Key: "episode", Title: g.label(), Items: []wire.Component{
-		{Type: "text", Style: "title", Key: "episode-title", Text: short(g.headline(), wire.TitleMost)},
-		{Type: "text", Style: "secondary", Key: "episode-meta", Text: metadata(g, z)},
+	title, meta, scene := p.title, metadata(g, z), g.label()
+	if title == "" {
+		title = short(g.headline(), wire.TitleMost)
+	}
+	head := wire.Section{Key: "episode", Title: scene, Items: []wire.Component{
+		{Type: "text", Style: "title", Key: "episode-title", Text: title},
+		{Type: "text", Style: "secondary", Key: "episode-meta", Text: meta},
 	}}
-	if g.Source != "" {
+	if s.cfg.Gateway {
+		header := wire.Component{Type: wire.ComponentHeader, Key: "episode-title", Title: title, Subtitle: meta, Badges: statusBadges(len(p.decisions), len(p.followups)), Facts: []wire.Fact{
+			{Icon: "clock", Label: "时长", Value: duration(g)},
+			{Icon: "list", Label: "章节", Value: fmt.Sprintf("%d 章", len(p.chapters))},
+			{Icon: "chat", Label: "原文", Value: fmt.Sprintf("%d 条", len(g.Lines))},
+		}}
+		if g.Scene != "unknown" && validScene(g.Scene) {
+			_, color := (gatewayEntry{g, p}).visual()
+			header.Badges = append(header.Badges, wire.Badge{Text: scene, Color: color})
+		}
+		if p.location != nil {
+			header.Facts = append(header.Facts, wire.Fact{Icon: "location", Label: "地点", Value: gatewayClipPreview(p.location.text, 2000)})
+		}
+		if p.source != nil {
+			header.Facts = append(header.Facts, wire.Fact{Icon: "doc", Label: "来源", Value: gatewayClipPreview(p.source.text, 2000)})
+		}
+		v.Layout = wire.LayoutSplit
+		head = wire.Section{Key: "episode", Title: "本场概览", Pane: wire.PaneSide, Items: []wire.Component{header}, Footer: gatewaySummaryBoundary}
+	} else if g.Source != "" {
 		head.Items = append(head.Items, wire.Component{Type: "text", Style: "secondary", Key: "episode-source", Text: g.Source + " 完整原文入口见“逐句原文”。"})
 	}
-	if g.Reason != "" {
+	if g.Reason != "" && (!s.cfg.Gateway || g.Scene != "unknown") {
 		head.Items = append(head.Items, wire.Component{Type: "text", Style: "secondary", Key: "episode-scene", Text: g.Reason})
 	}
 	if playback(g.Scene) {
@@ -102,9 +136,13 @@ func summaryStream(v *wire.View, g segment, st *readerState) {
 	} else if len(g.Notes) > 0 {
 		sec.Footer = "从已有模型摘要中选取话题要点，可能有遗漏或误差。完整对话见章节和逐句原文。"
 	}
+	v.Sections = append(v.Sections, sec, rawLink(g, st))
+}
+
+func rawLink(g segment, st *readerState) wire.Section {
 	raw := readerState{Day: st.Day, Key: st.Key, Mode: "raw"}
 	link := wire.Component{Type: "row", Key: "episode-raw", Icon: "doc", Title: "逐句原文", Subtitle: fmt.Sprintf("按时间顺序 · %d 条", len(g.Lines)), Action: nav("raw", "逐句原文", raw)}
-	v.Sections = append(v.Sections, sec, wire.Section{Key: "raw-link", Items: []wire.Component{link}})
+	return wire.Section{Key: "raw-link", Items: []wire.Component{link}}
 }
 
 // Keep space for three maximum-size turns even with every header visible.

@@ -62,12 +62,19 @@ func growAtEnd(v *wire.View, what string) {
 	last := &v.Sections[len(v.Sections)-1]
 	last.More = &wire.More{Title: "继续加载" + what, Action: wire.Action{ID: "more"}}
 }
-func dayStream(v *wire.View, groups []segment, z *time.Location, st *readerState, title, day string) {
+func (s *importer) dayStream(v *wire.View, groups []segment, z *time.Location, st *readerState, title, day string) {
 	if len(groups) == 0 {
+		if s.cfg.Gateway {
+			v.Layout = wire.LayoutStack
+		}
 		sec := part(title, prose("这一天还没有同步的转写。"))
 		sec.Key = "day-empty"
 		sec.Items[0].Key = "day-empty-message"
 		v.Sections = []wire.Section{sec}
+		return
+	}
+	if s.cfg.Gateway {
+		s.gatewayDayStream(v, groups, z, st, title, day)
 		return
 	}
 	if st.Offset >= len(groups) {
@@ -85,15 +92,15 @@ func dayStream(v *wire.View, groups []segment, z *time.Location, st *readerState
 		timeBlock.Key = key + "-time"
 		next := readerState{Day: day, Key: g.Key}
 		row := wire.Component{Type: "row", Key: key + "-topic", Icon: icon, IconColor: color,
-			Title: short(g.headline(), 32), Subtitle: fmt.Sprintf("%s  ·  %d 条原文  ·  %s", duration(g), len(g.Lines), g.label()),
-			Badge: &wire.Badge{Text: g.label(), Color: color}, Action: nav("detail", "会话详情", next)}
+			Action: nav("detail", "会话详情", next)}
+		row.Title = short(g.headline(), 32)
+		row.Subtitle = fmt.Sprintf("%s  ·  %d 条原文  ·  %s", duration(g), len(g.Lines), g.label())
+		row.Badge = &wire.Badge{Text: g.label(), Color: color}
 		sec := part("", timeBlock, row)
 		sec.Key = key
-		if i == start {
-			sec.Title = fmt.Sprintf("%s    ·    %d 段", title, len(groups))
-		}
 		v.Sections = append(v.Sections, sec)
 	}
+	v.Sections[0].Title = fmt.Sprintf("%s    ·    %d 段", title, len(groups))
 	if end < stop {
 		growAtEnd(v, "时间段")
 	} else if stop < len(groups) {
@@ -105,14 +112,18 @@ func dayStream(v *wire.View, groups []segment, z *time.Location, st *readerState
 
 func transcript(v *wire.View, g segment, z *time.Location, st *readerState) {
 	v.Title = "逐句原文"
-	lines := slices.Clone(g.Lines)
+	top := part(fmt.Sprintf("%s   ·   %d 条原文", g.label(), len(g.Lines)), heading(span(g, z)))
+	top.Key = "raw-head"
+	top.Items[0].Key = "raw-time"
+	transcriptStream(v, g.Lines, z, st, top, "「我」为声纹估计。others 为录音内的匿名说话人。每行标注转写来源；未标来源的旧记录无法追溯模型。时间和文字可能有误。")
+}
+
+func transcriptStream(v *wire.View, source []line, z *time.Location, st *readerState, top wire.Section, footer string) {
+	lines := slices.Clone(source)
 	slices.SortFunc(lines, compareLine)
 	if st.Offset >= len(lines) {
 		st.Offset, st.Page = 0, 0
 	}
-	top := part(fmt.Sprintf("%s   ·   %d 条原文", g.label(), len(lines)), heading(span(g, z)))
-	top.Key = "raw-head"
-	top.Items[0].Key = "raw-time"
 	v.Sections = []wire.Section{top}
 	start := st.Offset
 	end := min(len(lines), start+(st.Page+1)*linePage)
@@ -132,7 +143,7 @@ func transcript(v *wire.View, g segment, z *time.Location, st *readerState) {
 			// Above the host's absolute limit (e.g. imported 64 KiB utterances).
 			tail := *st
 			tail.Offset, tail.Page = i, 0
-			v.Sections = append(v.Sections, part("", wire.Component{Type: "row", Key: "t-continue", Title: time.UnixMilli(x.At).In(z).Format("15:04:05") + " 起的原文", Icon: "clock", Action: nav("interval", "逐句原文", tail)}))
+			v.Sections = append(v.Sections, part("", wire.Component{Type: "row", Key: "t-continue", Title: time.UnixMilli(x.At).In(z).Format("15:04:05") + " 起的原文", Icon: "clock", Action: nav("interval", v.Title, tail)}))
 			v.Sections[len(v.Sections)-1].Key = "raw-tail"
 			return
 		}
@@ -148,7 +159,7 @@ func transcript(v *wire.View, g segment, z *time.Location, st *readerState) {
 	if end < len(lines) {
 		growAtEnd(v, "原文")
 	} else {
-		v.Sections[len(v.Sections)-1].Footer = "「我」为声纹估计。others 为录音内的匿名说话人。每行标注转写来源；未标来源的旧记录无法追溯模型。时间和文字可能有误。"
+		v.Sections[len(v.Sections)-1].Footer = footer
 	}
 }
 
@@ -197,15 +208,31 @@ func metadata(g segment, z *time.Location) string {
 	return a.Format("2006年1月2日") + " · " + label
 }
 
-// The Android streaming renderer supports a narrower set of styles and
-// icons than wire.View. Keep the same stable identities across both transports.
+// journalCost excludes the root and counts each nested grid or carousel tile.
+func journalCost(sections ...wire.Section) int {
+	n := 0
+	for _, s := range sections {
+		n += 1 + len(s.Items)
+		for _, c := range s.Items {
+			n += len(c.Tiles)
+		}
+	}
+	return n
+}
+
+// Keep stable identities when adapting split panes and Android decorations.
 func fitJournal(v *wire.View, platform string) {
+	if v.Layout == wire.LayoutSplit && platform != "web" && platform != "mac" {
+		v.Layout = wire.LayoutStack
+		for i := range v.Sections {
+			v.Sections[i].Pane = ""
+		}
+	}
 	for i := range v.Sections {
 		sec := &v.Sections[i]
 		// Standard hosts have no time column. Place the time at the left
 		// of each tappable topic instead of stacking two full-height rows.
-		// Only dayStream topics fold their time into the title. Digest cards
-		// also open "detail" but keep their own time heading and row.
+		// Only dayStream topics fold their time into the title.
 		if (platform == "ios" || platform == "web" || platform == "mac") && v.Filter != nil && len(sec.Items) == 2 &&
 			sec.Items[0].Type == "text" && strings.HasSuffix(sec.Items[0].Key, "-time") &&
 			sec.Items[1].Type == "row" && strings.HasSuffix(sec.Items[1].Key, "-topic") &&
@@ -221,7 +248,21 @@ func fitJournal(v *wire.View, platform string) {
 		for j := range sec.Items {
 			c := &sec.Items[j]
 			if platform == "android" {
+				sec.Icon, sec.IconColor = "", ""
 				c.Icon, c.IconColor = "", ""
+				for k := range c.Badges {
+					c.Badges[k].Color = ""
+				}
+				for k := range c.Facts {
+					c.Facts[k].Icon = ""
+				}
+				for k := range c.Tiles {
+					tile := &c.Tiles[k]
+					tile.Icon, tile.Color = "", ""
+					if tile.Badge != nil {
+						tile.Badge.Color = ""
+					}
+				}
 				if c.Badge != nil {
 					c.Badge.Color = ""
 				}

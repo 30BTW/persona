@@ -20,7 +20,7 @@
   "larkx": {
     "en": {
       "name": "Feishu (LarkAgentX)",
-      "description": "Use LarkAgentX to handle Feishu as yourself: scan to log in, get every message into your inbox and knowledge base, and send after confirmation on your phone. Hand chats to the assistant with a trigger prefix (default /agent) or by @mentioning yourself. Uses the reverse-engineered web protocol, not an official API.",
+      "description": "Use LarkAgentX to handle Feishu as yourself: scan to log in, get every message into your inbox and knowledge base, and send after confirmation on your phone. Hand chats to the assistant with a trigger prefix (default /agent) or by @mentioning yourself, or authorize trusted senders by scoped rules to trigger the full assistant. Uses the reverse-engineered web protocol, not an official API.",
       "tags": [
         "Feishu",
         "Messaging"
@@ -28,7 +28,7 @@
     },
     "ja": {
       "name": "Feishu（LarkAgentX）",
-      "description": "LarkAgentX で自分の身分のまま Feishu を使えます。QR ログインで全メッセージを受信トレイとナレッジベースに取り込み、送信はスマホ確認後に行います。トリガー接頭辞（既定 /agent）または自分への @ でアシスタントに任せられます。非公式の Web 版プロトコルを使用します。",
+      "description": "LarkAgentX で自分の身分のまま Feishu を使えます。QR ログインで全メッセージを受信トレイとナレッジベースに取り込み、送信はスマホ確認後に行います。トリガー接頭辞（既定 /agent）や自分への @ でアシスタントに任せられるほか、信頼済み送信者ルールで対象範囲を絞ってフルアシスタント起動を許可できます。非公式の Web 版プロトコルを使用します。",
       "tags": [
         "Feishu",
         "メッセージ"

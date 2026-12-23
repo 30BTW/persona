@@ -185,6 +185,184 @@ func TestIntegratedV2DetailAndTimelineShowFourGroundedChapters(t *testing.T) {
 	}
 }
 
+func TestRecordDisplayV2ChapterHeadingGrounding(t *testing.T) {
+	for _, tc := range []struct {
+		name, title, line, summary string
+		want                       bool
+	}{
+		{"one source term", "投影调整", "打开投影仪。", "投影仪已经开启。", true},
+		{"late term", "亮度调整", strings.Repeat("背景内容。", 32) + "屏幕亮度偏低。", "屏幕偏暗。", true},
+		{"grounded paraphrase", "设备使用", "幕布亮度偏低。", "设备的幕布亮度偏低。", true},
+		{"generic problem phrase", "项目进度", "幕布亮度有问题。", "项目进度有问题。", false},
+		{"generic direct discussion", "财务预算讨论", "今天讨论了音频参数。", "讨论了财务预算相关情况。", false},
+		{"generic direct problem", "项目进度问题", "幕布亮度问题。", "幕布亮度问题。", false},
+		{"generic direct only", "讨论情况", "讨论情况。", "", false},
+		{"generic summary bridge", "项目进度", "幕布亮度概述。", "项目进度概述。", false},
+		{"time of day bridge", "预算审批", "下午调试音响。", "预算审批改到下午。", false},
+		{"weekday bridge", "设备采购", "周三提交报告。", "周三确认设备采购。", false},
+		{"no joining across time", "预算", "预下午算。", "预算。", false},
+		{"topic alongside time", "音响调试", "下午调试音响。", "下午调试音响。", true},
+		{"generic title bridge", "预算交流", "幕布亮度。", "交流幕布亮度。", false},
+		{"whole English word", "API", "接口使用 api。", "", true},
+		{"English substring", "API", "capital", "capital", false},
+		{"numeric topic", "版本 42", "当前为 42。", "版本已更新。", true},
+		{"single letter", "A", "A", "A", false},
+		{"single digit", "7", "7", "7", false},
+		{"generic problem suffix", "项目进度", "幕布亮度问题。", "项目进度问题。", false},
+		{"shared single character", "项目进度", "幕布亮度偏低。", "项目进度缓慢。", false},
+		{"generic heading suffix", "火箭讨论", "幕布亮度偏低。", "讨论幕布亮度。", false},
+		{"grounded short topic", "器材检查", "查看幕布。", "器材中的幕布已经核对。", true},
+		{"invented paraphrase", "火箭发射", "幕布亮度偏低。", "火箭发射成功。", false},
+		{"unrelated title", "火箭发射", "幕布亮度偏低。", "幕布亮度偏低。", false},
+		{"no summary two terms", "屏幕亮度", "屏幕偏暗，亮度很低。", "", true},
+		{"no summary short title", "屏幕", "查看屏幕。", "", true},
+		{"no summary single hit", "屏幕调整", "查看屏幕。", "", false},
+		{"no summary topic and modifier", "屏幕调整", "查看屏幕，调整亮度。", "", true},
+		{"no summary modifier only", "屏幕调整", "调整座椅。", "", false},
+		{"no terms", "屏", "查看屏幕。", "", false},
+		{"unsafe attribution", "机主使用屏幕", "查看屏幕。", "查看屏幕。", false},
+		{"unsafe promise", "承诺调整屏幕", "查看屏幕。", "查看屏幕。", false},
+		{"unsafe month", "12月屏幕调整", "查看屏幕。", "查看屏幕。", false},
+		{"unsafe time", "屏幕调整3点", "查看屏幕。", "查看屏幕。", false},
+		{"unsafe link", "屏幕 https://example.org", "查看屏幕。", "查看屏幕。", false},
+		{"line break", "屏幕\n调整", "查看屏幕。", "查看屏幕。", false},
+		{"hidden control", "屏幕\u200b调整", "查看屏幕。", "查看屏幕。", false},
+		{"ellipsis", "屏幕…", "查看屏幕。", "查看屏幕。", false},
+		{"too long", strings.Repeat("屏幕", 15), "查看屏幕。", "查看屏幕。", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := integratedV2Lines(time.UnixMilli(1800000000000), 2)
+			lines[1].Text = tc.line
+			idx, order := recordDisplayV2LineIndex(lines)
+			chapters := []recordDisplayV2Chapter{
+				{Title: "项目立项", Lines: order[:1]},
+				{Title: tc.title, Lines: order[1:]},
+			}
+			if tc.summary != "" {
+				chapters[1].Summary = digestFact{Text: tc.summary, Evidence: order[1:]}
+			}
+			got := recordDisplayV2ResolveChapters(chapters, idx, order, recordDisplayV2ChapterEvidencePer)
+			if tc.want && len(got) != 2 || !tc.want && got != nil {
+				t.Fatalf("resolved %d chapters, want full partition=%t", len(got), tc.want)
+			}
+		})
+	}
+}
+
+func TestRecordDisplayV2TopicTerms(t *testing.T) {
+	for _, word := range strings.Fields("天气 气温 衣物 衣着 出行 地铁 广播 换乘 模型 平台 接口 审批 训练 配置 方案 API v2 42") {
+		if got := recordDisplayV2TopicTerms(word); len(got) != 1 || !got[strings.ToLower(word)] {
+			t.Errorf("missing concrete topic %q: %v", word, got)
+		}
+	}
+	for word := range recordModelStopTerms {
+		if got := recordDisplayV2TopicTerms(word); len(got) != 0 {
+			t.Errorf("stop word %q produced %v", word, got)
+		}
+	}
+	if got := recordDisplayV2TopicTerms("问 题 A 7 记录话题事项部分过程总结概述说明信息交流有关"); len(got) != 0 {
+		t.Errorf("generic wording or single characters produced %v", got)
+	}
+}
+
+func TestRecordDisplayV2ChapterTopicPartition(t *testing.T) {
+	lines := integratedV2Lines(time.UnixMilli(1800000000000), 3)
+	lines[0].Text = "今天气温偏低。"
+	lines[1].Text = "地铁广播提醒换乘。"
+	lines[2].Text = "平台接口需要审批。"
+	idx, order := recordDisplayV2LineIndex(lines)
+	// The first heading matches directly. The other two rely on different
+	// topic terms on each side of their own safe summary.
+	chapters := []recordDisplayV2Chapter{
+		{Title: "气温变化", Lines: order[:1], Summary: digestFact{Text: "天气偏冷。", Evidence: order[:1]}},
+		{Title: "出行安排", Lines: order[1:2], Summary: digestFact{Text: "出行时留意广播。", Evidence: order[1:2]}},
+		{Title: "训练配置", Lines: order[2:], Summary: digestFact{Text: "训练方案涉及接口审批。", Evidence: order[2:]}},
+	}
+	got := recordDisplayV2ResolveChapters(chapters, idx, order, recordDisplayV2ChapterEvidencePer)
+	if len(got) != len(chapters) {
+		t.Fatalf("resolved %d of %d chapters", len(got), len(chapters))
+	}
+	for i, c := range got {
+		if c.title != chapters[i].Title || c.summary == nil || c.summary.text != chapters[i].Summary.Text {
+			t.Errorf("lost heading or summary for chapter %d", i)
+		}
+	}
+}
+
+func TestRecordDisplayV2FilteredSummaryCannotGroundHeading(t *testing.T) {
+	lines := integratedV2Lines(time.UnixMilli(1800000000000), 2)
+	lines[1].Text = "调试幕布，亮度偏低。"
+	const blocked = "设备涉及保密资料，幕布亮度偏低。"
+	idx, order := recordDisplayV2LineIndex(lines)
+	chapter := recordDisplayV2Chapter{
+		Lines: order[1:], Summary: digestFact{Text: blocked, Evidence: order[1:]},
+	}
+	for _, title := range []string{"设备使用", "幕布调整"} {
+		// Neither a bridge through the blocked summary nor a single direct
+		// match is sufficient once the summary has been discarded.
+		chapter.Title = title
+		chapters := []recordDisplayV2Chapter{{Title: "项目立项", Lines: order[:1]}, chapter}
+		if got := recordDisplayV2ResolveChapters(chapters, idx, order, recordDisplayV2ChapterEvidencePer); got != nil {
+			t.Errorf("blocked summary supported heading %q", title)
+		}
+	}
+
+	chapter.Title = "幕布亮度"
+	in := recordDisplayV2Input{
+		Key: strings.Repeat("a", 64), GeneratedAt: lines[1].End, Lines: lines,
+		Digest:   recordDigest{Title: "项目记录", Summary: digestFact{Text: "讨论项目立项。", Evidence: order[:1]}},
+		Chapters: []recordDisplayV2Chapter{{Title: "项目立项", Lines: order[:1]}, chapter},
+	}
+	sections, _ := recordDisplayV2DetailSectionsPage(in, time.UTC, 1)
+	var title, placeholder bool
+	for _, sec := range sections {
+		for _, item := range sec.Items {
+			if strings.Contains(item.Text, blocked) || strings.Contains(item.Text, lines[1].Text) {
+				t.Fatal("blocked summary or its quote leaked into the detail page")
+			}
+			if strings.HasSuffix(item.Key, "-chapters-c1-title") {
+				title = item.Text == chapter.Title
+			}
+			if strings.HasSuffix(item.Key, "-chapters-c1-nosummary") {
+				placeholder = item.Text == "本章无可用安全摘要，原文见逐句原文。"
+			}
+		}
+	}
+	if !title || !placeholder {
+		t.Fatal("two directly grounded terms must retain the heading and privacy placeholder")
+	}
+}
+
+func TestRecordDisplayV2ChapterPrivacyAndEvidence(t *testing.T) {
+	lines := integratedV2Lines(time.UnixMilli(1800000000000), 16)
+	lines[5].Text = "保密样例不应展示。"
+	chapters := integratedV2FourChapters(16)
+	chapters[2].Summary = "发布包包含保密资料。"
+	in, ok := recordDigestV2DisplayInput(strings.Repeat("a", 64), integratedV2Digest(lines, chapters), lines, "", "")
+	if !ok {
+		t.Fatal("invalid fixture")
+	}
+	idx, order := recordDisplayV2LineIndex(lines)
+	resolve := func() []recordDisplayV2ChapterOut {
+		return recordDisplayV2ResolveChapters(in.Chapters, idx, order, recordDisplayV2ChapterEvidencePer)
+	}
+	got := resolve()
+	if len(got) != 4 || got[0].summary == nil || got[1].summary != nil || got[2].summary != nil || got[3].summary == nil {
+		t.Fatalf("expected only the blocked quote and blocked summary to be hidden, got %d chapters", len(got))
+	}
+	for _, id := range []string{lines[0].ID, "missing", ""} {
+		in.Chapters[2].Summary.Evidence = []string{lines[8].ID, id}
+		if resolve() != nil {
+			t.Fatalf("blocked summary concealed out-of-chapter evidence %q", id)
+		}
+	}
+	in.Chapters[2].Summary.Evidence = []string{lines[8].ID}
+	in.Chapters[2].Lines[0] = lines[7].ID
+	if resolve() != nil {
+		t.Fatal("overlapping chapter partition accepted")
+	}
+}
+
 func TestIntegratedV2LongRecordCoveragePaginationAndZeroModelBrowse(t *testing.T) {
 	lines := integratedV2Lines(time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC), 128)
 	chapters := integratedV2ManyChapters(128)

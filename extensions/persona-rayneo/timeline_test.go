@@ -97,7 +97,7 @@ func detailRows(v *wire.View) []wire.Component {
 	var rows []wire.Component
 	for _, ss := range v.Sections {
 		for _, c := range ss.Items {
-			if c.Type == "row" && c.Action != nil && c.Action.ID == "detail" {
+			if ss.Key != "review-day" && c.Type == "row" && c.Action != nil && c.Action.ID == "detail" {
 				rows = append(rows, c)
 			}
 		}

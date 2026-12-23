@@ -53,6 +53,9 @@ func TestRecordDigestHistoricalFallbackGatewayV1Smoke(t *testing.T) {
 		if !ok {
 			t.Fatalf("fallback failed for Session %s (%d Clips)", session, len(lines))
 		}
+		if strings.TrimSpace(digest.Summary.Text) == "" {
+			t.Fatalf("missing fallback summary for Session %s", session)
+		}
 		if strings.Contains(digest.Summary.Text, "这段智记共") || strings.Contains(digest.Summary.Text, "按时间分段整理") {
 			t.Fatalf("fixed fallback summary survived for Session %s: %q", session, digest.Summary.Text)
 		}
@@ -63,6 +66,11 @@ func TestRecordDigestHistoricalFallbackGatewayV1Smoke(t *testing.T) {
 			t.Fatalf("long Session %s has no semantic chapter split: %d chapters", session, len(digest.Chapters))
 		}
 		t.Logf("Session %s: %d Clips, %d chapters, title=%q", session, len(lines), len(digest.Chapters), digest.Title)
+		// Short sessions without keywords may have only a record-level
+		// summary. The long-session minimum above still applies.
+		if len(digest.Chapters) == 0 {
+			continue
+		}
 		displayLines, ok := recordDigestSafeDisplayLines(lines)
 		if !ok {
 			t.Fatalf("safe display filtering failed for Session %s", session)
@@ -78,15 +86,24 @@ func TestRecordDigestHistoricalFallbackGatewayV1Smoke(t *testing.T) {
 			if !startOK || !endOK || start != next || end < start || len(chapter.Evidence) == 0 {
 				t.Fatalf("invalid chapter coverage for Session %s: %+v next=%d", session, chapter, next)
 			}
+			last := start - 1
 			for _, id := range chapter.Evidence {
-				if _, ok := lineIndex[id]; !ok {
-					t.Fatalf("chapter evidence %s is not a real Clip in Session %s", id, session)
+				i, ok := lineIndex[id]
+				if !ok || i <= last || i > end {
+					t.Fatalf("invalid or out-of-order chapter evidence in Session %s", session)
 				}
+				last = i
 			}
 			next = end + 1
 		}
 		if next != len(displayLines) {
 			t.Fatalf("chapter coverage stopped at %d/%d for Session %s", next, len(displayLines), session)
+		}
+		idx, order := recordDisplayV2LineIndex(displayLines)
+		candidate := recordDigestV2DisplayChapters(digest.Chapters, displayLines)
+		resolved := recordDisplayV2ResolveChapters(candidate, idx, order, recordDisplayV2ChapterEvidencePer)
+		if len(resolved) != len(digest.Chapters) {
+			t.Fatalf("Session %s rendered %d of %d stored chapters", session, len(resolved), len(digest.Chapters))
 		}
 	}
 }

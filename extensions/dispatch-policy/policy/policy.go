@@ -48,14 +48,15 @@ const (
 	TypeUnknown      = "unknown"
 )
 
-// Route aliases (contract batch 1).
+// Route aliases (contract batch 1; neon_medium added for the review route).
 const (
-	RouteSeed      = "seed"
-	RouteSolMax    = "sol_max"
-	RouteNeonHigh  = "neon_high"
-	RouteNeonXHigh = "neon_xhigh"
-	RouteAstra     = "astra"
-	RouteOpus55    = "opus_5_5"
+	RouteSeed       = "seed"
+	RouteSolMax     = "sol_max"
+	RouteNeonMedium = "neon_medium"
+	RouteNeonHigh   = "neon_high"
+	RouteNeonXHigh  = "neon_xhigh"
+	RouteAstra      = "astra"
+	RouteOpus55     = "opus_5_5"
 )
 
 // Actions.
@@ -157,10 +158,10 @@ type Response struct {
 var routeChain = map[string][]string{
 	TypeArchitecture: {RouteNeonXHigh, RouteAstra},
 	TypeComplexPlan:  {RouteNeonXHigh, RouteAstra},
-	TypePlan:         {RouteSeed, RouteSolMax},
-	TypeDevelopment:  {RouteSeed, RouteSolMax},
-	TypeFrontend:     {RouteSeed, RouteSolMax},
-	TypeReview:       {RouteSeed, RouteSolMax},
+	TypePlan:         {RouteSeed, RouteAstra},
+	TypeDevelopment:  {RouteSeed, RouteAstra},
+	TypeFrontend:     {RouteSeed, RouteAstra},
+	TypeReview:       {RouteNeonMedium, RouteAstra},
 	TypeVisual:       {RouteNeonHigh, RouteOpus55},
 	TypeDiagnose:     {RouteSeed, RouteNeonHigh},
 }
@@ -178,7 +179,7 @@ var reasonForType = map[string]string{
 }
 
 var knownRoutes = map[string]bool{
-	RouteSeed: true, RouteSolMax: true, RouteNeonHigh: true,
+	RouteSeed: true, RouteSolMax: true, RouteNeonMedium: true, RouteNeonHigh: true,
 	RouteNeonXHigh: true, RouteAstra: true, RouteOpus55: true,
 }
 
@@ -424,6 +425,12 @@ func nextRoute(req Request) (string, string) {
 		return "", ReasonNoAllowedRoutes
 	}
 	if !allowed(req.AllowedRoutes, next) {
+		// Before the ADE retirement, Hub snapshots used sol_max as the second
+		// alias. Accept that alias only when it is explicitly present in the
+		// request whitelist. New requests continue to prefer astra.
+		if next == RouteAstra && allowed(req.AllowedRoutes, RouteSolMax) {
+			return RouteSolMax, ""
+		}
 		return "", ReasonNextRouteNotAllowed
 	}
 	return next, ""
@@ -458,7 +465,7 @@ var explanations = map[string]string{
 	ReasonStandardPlan:              "standard plan starts on Seed",
 	ReasonDevelopment:               "development starts on Seed",
 	ReasonFrontendCoding:            "frontend coding follows the development route and starts on Seed",
-	ReasonCodeReview:                "code review starts on Seed",
+	ReasonCodeReview:                "code review starts on native AGY Neon Medium",
 	ReasonVisualDesign:              "visual design starts on native AGY Neon High",
 	ReasonDiagnosis:                 "root-cause diagnosis starts on Seed",
 	ReasonResearchKeep:              "ordinary research keeps the original core dispatch",

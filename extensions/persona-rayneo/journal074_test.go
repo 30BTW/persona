@@ -464,6 +464,9 @@ func checkJournalNodes(t *testing.T, v *wire.View) {
 		key(sec.Key)
 		for _, c := range sec.Items {
 			key(c.Key)
+			for _, tile := range c.Tiles {
+				key(tile.Key)
+			}
 		}
 	}
 	if count > 295 {

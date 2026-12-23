@@ -782,6 +782,9 @@ func TestRecordModelChapterPromptScopeAndChunkFallback(t *testing.T) {
 	if !strings.Contains(recordModelOutputRules, "1–4 个最具代表性的真实片段 ID") {
 		t.Fatal("missing concise evidence guidance")
 	}
+	if !strings.Contains(recordModelOutputRules, "不要在章节 title 中使用日期/时间数字（如几月几日、几点几分）或冒号、问号、感叹号等标点。") {
+		t.Fatal("missing chapter heading date, time and punctuation guidance")
+	}
 	chunkPrompt := recordModelChunkInstructions(1, 2)
 	if !strings.Contains(chunkPrompt, "mode=chunk") || !strings.Contains(chunkPrompt, "严禁输出 chapters") {
 		t.Fatalf("chunk instructions do not prohibit chapters: %q", chunkPrompt)

@@ -61,6 +61,16 @@ const (
 	recordDigestFaultCorrupt   = "摘要状态文件损坏或超出上限，已保持关闭显示；未调用模型。"
 	recordDigestFaultWrite     = "摘要状态写入失败或超出容量，已保持关闭显示；未调用模型。"
 	recordDigestDisclosureNote = "整份记录摘要为独立、默认关闭的功能：仅在明确开启并形成新的同意界线后，分析该界线之后新观察到或发生变更的片段；同意前的记录不会发送。模型输入中的凭据会先替换为占位符，模型结果仅供核对，不是指令，不构成承诺或授权。分析结果可在「智记」单独展示；写入收件箱还必须同时满足当前有效的带标签放行、入箱同意及同步前提，暂停后立即停止投递，恢复不会补发未授权内容。插件不能自行核验宿主的收件箱规则与策略，也不能保证宿主没有通知、分拣、自动处理或分身接手等自动动作。"
+
+	// Fixed local fallback summaries emitted by
+	// recordDigestHistoricalFallbackWithSecrets. gateway_visual.go matches these
+	// shared templates to keep no-model digests below model-written ones.
+	recordDigestFallbackSummaryAroundPrefix = "记录围绕"
+	recordDigestFallbackSummaryAroundSuffix = "展开，已按话题和时间整理，章节内保留对应原文。"
+	recordDigestFallbackSummarySinglePrefix = "记录主要围绕"
+	recordDigestFallbackSummarySingleSuffix = "展开，章节内保留对应原文。"
+	recordDigestFallbackNeutralTitle        = "全天智记回顾"
+	recordDigestFallbackNeutralSummary      = "记录已按时间整理，原文可展开查看。"
 )
 
 type recordDigestLedger struct {
@@ -1316,26 +1326,23 @@ func (s *importer) recordDigestDisplayInputFor(recordKey string) (recordDigestDi
 	if rt.store == nil || !rt.ledgerLoaded || rt.fault || !rt.store.Active() {
 		return recordDigestDisplayInput{}, false
 	}
-	results := rt.store.EligibleResults()
-	for _, res := range results {
-		if res.RecordKey != recordKey {
-			continue
-		}
-		in, ok := s.recordDigestInspectRecordLocked(recordKey)
-		if !ok {
-			return recordDigestDisplayInput{}, false
-		}
-		ver, err := recordStateContentVersion(recordKey, in.Eligible)
-		if err != nil || ver != res.Version {
-			return recordDigestDisplayInput{}, false
-		}
-		digest, ok := recordDigestSanitizeDigest(res.Digest, in)
-		if !ok {
-			return recordDigestDisplayInput{}, false
-		}
-		return recordDigestDisplayInput{RecordKey: recordKey, Digest: digest, Lines: in.Safe}, true
+	res, ok := rt.store.eligibleResult(recordKey)
+	if !ok {
+		return recordDigestDisplayInput{}, false
 	}
-	return recordDigestDisplayInput{}, false
+	in, ok := s.recordDigestInspectRecordLocked(recordKey)
+	if !ok {
+		return recordDigestDisplayInput{}, false
+	}
+	ver, err := recordStateContentVersion(recordKey, in.Eligible)
+	if err != nil || ver != res.Version {
+		return recordDigestDisplayInput{}, false
+	}
+	digest, ok := recordDigestSanitizeDigest(res.Digest, in)
+	if !ok {
+		return recordDigestDisplayInput{}, false
+	}
+	return recordDigestDisplayInput{RecordKey: recordKey, Digest: digest, Lines: in.Safe}, true
 }
 
 // recordDigestSafeDisplayLines computes the forbidden evidence IDs over the
@@ -1361,6 +1368,79 @@ func recordDigestSafeDisplayLines(lines []digestLine) ([]digestLine, bool) {
 		out = append(out, l)
 	}
 	return out, true
+}
+
+// The state store checks coverage against the complete claim. The journal
+// resolves headings against safe lines only, including after redaction.
+func recordDigestAlignDisplayChapters(d recordDigest, in recordDigestInspection) []recordChapter {
+	display, ok := recordDigestSafeDisplayLines(in.Safe)
+	if !ok || len(display) != len(in.Safe) {
+		return nil
+	}
+	candidate := recordDigestV2DisplayChapters(d.Chapters, in.Eligible)
+	if len(candidate) != len(d.Chapters) {
+		return nil
+	}
+	if len(display) != len(in.Eligible) {
+		// A forbidden clip inside a range is harmless, but a gap between
+		// ranges or at either boundary would invalidate the stored digest.
+		covered := 0
+		for _, c := range candidate {
+			covered += len(c.Lines)
+		}
+		if covered != len(in.Eligible) {
+			return nil
+		}
+		candidate = recordDigestV2DisplayChapters(d.Chapters, display)
+	}
+	idx, order := recordDisplayV2LineIndex(display)
+	for i, c := range candidate {
+		safeSummary := ""
+		if fact, ok := recordDisplayV2ResolveFact(c.Summary, idx, recordDisplayV2ChapterEvidencePer); ok {
+			safeSummary = fact.text
+		}
+		if title, ok := recordDisplayV2CleanText(c.Title, recordDisplayV2TitleRunes); ok && recordDisplayV2GroundedHeading(title, c.Lines, idx, safeSummary) {
+			continue
+		}
+		title := recordDigestReplacementHeading(c.Lines, idx, in)
+		if title == "" {
+			return nil
+		}
+		d.Chapters[i].Title = title
+		candidate[i].Title = title
+	}
+	if len(recordDisplayV2ResolveChapters(candidate, idx, order, recordDisplayV2ChapterEvidencePer)) != len(d.Chapters) {
+		return nil
+	}
+	aligned, ok := recordDigestSanitizeChapters(d.Chapters, in)
+	if !ok {
+		return nil
+	}
+	return aligned
+}
+
+// Prefer repeated phrases, breaking ties in source order. A replacement
+// must stand on its own even if the summary cannot be displayed.
+func recordDigestReplacementHeading(ids []string, idx map[string]recordDisplayV2Line, in recordDigestInspection) string {
+	phrases, _ := recordDigestRankLocalPhrases(len(ids), func(i int) string {
+		id := ids[i]
+		line := idx[id]
+		if !line.quotable || in.Forbidden[id] || recordDigestTextHasNeedle(line.text, in.Secrets) {
+			return ""
+		}
+		return line.text
+	})
+	for _, phrase := range phrases {
+		title, err := recordModelCheckOutputText(phrase.text, recordModelV2MaxChapterTitle, true, in.Secrets)
+		if err != nil || recordDigestTextHasNeedle(title, in.Needles) {
+			continue
+		}
+		source := ids[phrase.first : phrase.first+1]
+		if clean, ok := recordDisplayV2CleanText(title, recordDisplayV2TitleRunes); ok && recordDisplayV2GroundedHeading(clean, source, idx, "") {
+			return clean
+		}
+	}
+	return ""
 }
 
 func recordDigestBuildCard(recordKey string, digest recordDigest, lines []digestLine, rules string) (wire.ConnectorInboxThing, bool) {
@@ -1429,32 +1509,54 @@ func recordDigestHistoricalFallbackWithSecrets(lines []digestLine, secrets []str
 	if !ok || len(display) == 0 {
 		return recordDigest{}, false
 	}
-	chapters := recordDigestLocalSemanticChapters(display, secrets)
+	idx, order := recordDisplayV2LineIndex(display)
+	chapters := recordDigestLocalSemanticChapters(display, secrets, idx)
 	if len(chapters) == 0 {
 		return recordDigest{}, false
 	}
 	labels := make([]string, 0, len(chapters))
 	evidence := make([]string, 0, len(chapters)*2)
 	for _, chapter := range chapters {
-		labels = append(labels, chapter.Title)
-		evidence = append(evidence, chapter.Evidence...)
+		before := len(evidence)
+		for _, id := range chapter.Evidence {
+			if idx[id].quotable {
+				evidence = append(evidence, id)
+			}
+		}
+		// Do not use another chapter's clean quotes to support this label.
+		if len(evidence) > before {
+			labels = append(labels, chapter.Title)
+		}
+	}
+	if len(evidence) == 0 {
+		// Preserve the blocked evidence so the display still rejects the fact.
+		for _, chapter := range chapters {
+			labels = append(labels, chapter.Title)
+			evidence = append(evidence, chapter.Evidence...)
+		}
 	}
 	labels = recordDigestUniqueStrings(labels)
 	if len(labels) > 3 {
 		labels = labels[:3]
 	}
 	title := strings.Join(labels, "、")
-	summaryText := "记录围绕" + strings.Join(labels, "、") + "展开，已按话题和时间整理，章节内保留对应原文。"
+	summaryText := recordDigestFallbackSummaryAroundPrefix + strings.Join(labels, "、") + recordDigestFallbackSummaryAroundSuffix
 	if len(labels) == 1 {
-		summaryText = "记录主要围绕" + labels[0] + "展开，章节内保留对应原文。"
+		summaryText = recordDigestFallbackSummarySinglePrefix + labels[0] + recordDigestFallbackSummarySingleSuffix
 	}
-	title, summaryText, ok = recordDigestFallbackText(title, summaryText, "全天智记回顾", "记录已按时间整理，原文可展开查看。", secrets)
+	title, summaryText, ok = recordDigestFallbackText(title, summaryText, recordDigestFallbackNeutralTitle, recordDigestFallbackNeutralSummary, secrets)
 	if !ok {
 		return recordDigest{}, false
 	}
 	evidence = recordDigestUniqueStrings(evidence)
 	if len(evidence) > 8 {
 		evidence = evidence[:8]
+	}
+	// A neutral time label is safe at record level but is not a grounded
+	// heading. Persist a partition only if the journal can render it intact.
+	candidate := recordDigestV2DisplayChapters(chapters, display)
+	if len(recordDisplayV2ResolveChapters(candidate, idx, order, recordDisplayV2ChapterEvidencePer)) != len(chapters) {
+		chapters = nil
 	}
 	return recordDigest{
 		Title:    title,
@@ -1499,7 +1601,7 @@ func recordDigestLocalClip(text string, limit int) string {
 // These phrases are used for labels only. The model's more conservative term
 // extractor remains the source for similarity scoring.
 func recordDigestLocalPhrases(text string) []string {
-	text = recordModelTimeStripRe.ReplaceAllString(text, "")
+	text = recordModelTimeStripRe.ReplaceAllString(text, " ")
 	localStop := map[string]bool{
 		"特别": true, "特别爱": true, "好像": true, "感觉": true, "觉得": true, "相当": true,
 		"专门": true, "关注": true, "别人": true,
@@ -1588,7 +1690,7 @@ func recordDigestLocalBoundaryScore(lines []digestLine, index int) float64 {
 	return gapScore + shift*3
 }
 
-func recordDigestLocalSemanticChapters(lines []digestLine, secrets []string) []recordChapter {
+func recordDigestLocalSemanticChapters(lines []digestLine, secrets []string, idx map[string]recordDisplayV2Line) []recordChapter {
 	if len(lines) == 0 {
 		return nil
 	}
@@ -1637,7 +1739,7 @@ func recordDigestLocalSemanticChapters(lines []digestLine, secrets []string) []r
 		if end <= start {
 			continue
 		}
-		chapter, ok := recordDigestLocalChapter(lines, start, end, secrets)
+		chapter, ok := recordDigestLocalChapter(lines, start, end, secrets, idx)
 		if !ok {
 			return nil
 		}
@@ -1647,29 +1749,52 @@ func recordDigestLocalSemanticChapters(lines []digestLine, secrets []string) []r
 	return chapters
 }
 
-func recordDigestLocalChapter(lines []digestLine, from, to int, secrets []string) (recordChapter, bool) {
-	phrases := make(map[string]*recordDigestLocalPhrase)
-	lineScore := make([]int, to-from)
-	for i := from; i < to; i++ {
-		for _, phrase := range recordDigestLocalPhrases(lines[i].Text) {
-			item := phrases[phrase]
-			if item == nil {
-				item = &recordDigestLocalPhrase{text: phrase, first: i}
-				phrases[phrase] = item
+// Rank by frequency, keeping source order for ties. The caller supplies
+// only allowed text, leaving blocked positions empty to preserve offsets.
+func recordDigestRankLocalPhrases(n int, textAt func(int) string) ([]*recordDigestLocalPhrase, []int) {
+	byText := make(map[string]*recordDigestLocalPhrase)
+	var ordered []*recordDigestLocalPhrase
+	scores := make([]int, n)
+	for i := range n {
+		text := textAt(i)
+		if text == "" {
+			continue
+		}
+		for _, phrase := range recordDigestLocalPhrases(text) {
+			p := byText[phrase]
+			if p == nil {
+				p = &recordDigestLocalPhrase{text: phrase, first: i}
+				byText[phrase] = p
+				ordered = append(ordered, p)
 			}
-			item.count++
-			lineScore[i-from]++
+			p.count++
+			scores[i]++
 		}
 	}
-	ordered := make([]*recordDigestLocalPhrase, 0, len(phrases))
-	for _, phrase := range phrases {
-		ordered = append(ordered, phrase)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].count > ordered[j].count })
+	return ordered, scores
+}
+
+func recordDigestLocalChapter(lines []digestLine, from, to int, secrets []string, idx map[string]recordDisplayV2Line) (recordChapter, bool) {
+	// Evidence boundaries can move inward without narrowing the chapter.
+	first, last := from, to-1
+	for first < to && !idx[lines[first].ID].quotable {
+		first++
 	}
-	sort.SliceStable(ordered, func(i, j int) bool {
-		if ordered[i].count == ordered[j].count {
-			return ordered[i].first < ordered[j].first
+	hasQuotes := first < to
+	if !hasQuotes {
+		first = from // No usable quotes. Keep the blocked IDs for the placeholder.
+	} else {
+		for !idx[lines[last].ID].quotable {
+			last--
 		}
-		return ordered[i].count > ordered[j].count
+	}
+	ordered, lineScore := recordDigestRankLocalPhrases(to-from, func(i int) string {
+		line := lines[from+i]
+		if hasQuotes && !idx[line.ID].quotable {
+			return ""
+		}
+		return line.Text
 	})
 	labels := make([]string, 0, 2)
 	for _, phrase := range ordered {
@@ -1709,9 +1834,9 @@ func recordDigestLocalChapter(lines []digestLine, from, to int, secrets []string
 	// the range end before representative interior clips, which violated the
 	// chapter contract and caused otherwise safe long-session chapters to be
 	// discarded by the display sanitizer.
-	evidenceIdx := append([]int{from}, selected...)
-	if to-1 != from {
-		evidenceIdx = append(evidenceIdx, to-1)
+	evidenceIdx := append([]int{first}, selected...)
+	if last != first {
+		evidenceIdx = append(evidenceIdx, last)
 	}
 	slices.Sort(evidenceIdx)
 	evidence := make([]string, 0, len(evidenceIdx))
@@ -1732,9 +1857,8 @@ func recordDigestLocalChapter(lines []digestLine, from, to int, secrets []string
 		title = recordDigestLocalClip(title, 28)
 	}
 	start := time.UnixMilli(lines[from].At).UTC().Format("15:04")
-	end := time.UnixMilli(lines[to-1].End).UTC().Format("15:04")
-	summary := fmt.Sprintf("%s时段提到%s，覆盖 %s 至 %s，原文可展开查看。", start, title, start, end)
-	title, summary, ok := recordDigestFallbackText(title, summary, "片段回顾 · "+start, "该时段覆盖 "+start+" 至 "+end+"，原文可展开查看。", secrets)
+	summary := "本段提到" + title + "，原文可展开查看。"
+	title, summary, ok := recordDigestFallbackText(title, summary, "片段回顾 · "+start, "该时段覆盖的原文已按时间整理，可展开查看。", secrets)
 	if !ok {
 		return recordChapter{}, false
 	}
@@ -1947,73 +2071,46 @@ func (s *importer) recordDigestAppendInbox(out wire.ConnectorCollectResult, now 
 	return out
 }
 
-func (s *importer) recordDigestJournalSections(req *ext.UIRequest, st *readerState, g segment, groups []segment) []wire.Section {
-	if !s.digest.enabled.Load() || !s.cfg.Gateway || st == nil || len(g.Lines) == 0 {
-		return nil
+// gatewayDigestView prepares only the current session. The ledger supplies
+// consent-eligible, sanitized lines in compareLine order. Never render stored
+// model fields directly, even for a title or a chapter count.
+func (s *importer) gatewayDigestView(g segment) recordDisplayV2Prepared {
+	if !s.cfg.Gateway || !s.digest.enabled.Load() || !hexKey.MatchString(g.Key) || len(g.Lines) == 0 {
+		return recordDisplayV2Prepared{}
 	}
-	recordKey := g.Lines[0].Session
-	if !hexKey.MatchString(recordKey) {
-		return nil
+	in, ok := s.recordDigestDisplayInputFor(g.Key)
+	if !ok || len(in.Lines) == 0 {
+		return recordDisplayV2Prepared{}
 	}
+	// A sync may have replaced the file since readerDay. Require the same
+	// ordered content before attaching evidence or opening chapter lines.
+	n := 0
 	for _, x := range g.Lines {
-		if x.Session != recordKey {
-			return nil
+		if x.Session != g.Key {
+			return recordDisplayV2Prepared{}
+		}
+		if n < len(in.Lines) && x.Key == in.Lines[n].ID {
+			l := in.Lines[n]
+			if x.At != l.At || x.End != l.End || x.Text != l.Text {
+				return recordDisplayV2Prepared{}
+			}
+			n++
 		}
 	}
-	// Show the digest once per day for this record: attach it to the first
-	// segment of the record in the current day's groups.
-	for _, other := range groups {
-		if len(other.Lines) == 0 || other.Lines[0].Session != recordKey {
-			continue
-		}
-		if other.Key != g.Key {
-			return nil
-		}
-		break
+	if n != len(in.Lines) {
+		return recordDisplayV2Prepared{}
 	}
-	in, ok := s.recordDigestDisplayInputFor(recordKey)
+	// Prepare calls ResolveChapters on the same index used to resolve facts.
+	p, ok := recordDisplayV2Prepare(recordDisplayV2Input{
+		Key: g.Key, GeneratedAt: in.Lines[len(in.Lines)-1].End, Digest: in.Digest, Lines: in.Lines,
+		Chapters: recordDigestV2DisplayChapters(in.Digest.Chapters, in.Lines),
+	}, recordDisplayV2Options{summaryEvidenceMost: 2, evidencePerFact: 2})
+	// A filtered summary hides only itself: when "ok" is true the fully safe
+	// facts, headings and chapters are still present and p.title is non-empty.
 	if !ok {
-		return nil
+		return recordDisplayV2Prepared{}
 	}
-	loc := time.UTC
-	if req != nil {
-		loc = zoneOf(req.TZ)
-	}
-	page := st.DigestPage + 1
-	if page < 1 {
-		page = 1
-	}
-	sections, info := recordDigestBuildJournalPage(recordKey, in.Digest, in.Lines, loc, st.Day, g.Key, page)
-	if len(sections) == 0 && info.Pages > 0 && page > info.Pages {
-		page = info.Pages
-		sections, info = recordDigestBuildJournalPage(recordKey, in.Digest, in.Lines, loc, st.Day, g.Key, page)
-	}
-	if len(sections) == 0 {
-		st.DigestPage = 0
-		return nil
-	}
-	if info.Page > 0 {
-		st.DigestPage = info.Page - 1
-	}
-	var navItems []wire.Component
-	if info.Page > 1 {
-		prev := tap(recordDigestJournalPrevID, "上一页摘要")
-		prev.Key = "rd-digest-prev"
-		navItems = append(navItems, prev)
-	}
-	if info.Remaining > 0 || (info.Pages > 0 && info.Page < info.Pages) {
-		next := tap(recordDigestJournalNextID, "下一页摘要")
-		next.Key = "rd-digest-next"
-		navItems = append(navItems, next)
-	}
-	if len(navItems) > 0 {
-		sections = append(sections, wire.Section{
-			Key: recordDigestJournalNavKey, Title: "摘要翻页",
-			Items:  navItems,
-			Footer: "仅翻阅已生成的记录摘要页码，不会重新调用模型或更改任何内容。",
-		})
-	}
-	return sections
+	return p
 }
 
 type recordDigestGuardContext struct {
@@ -2290,6 +2387,9 @@ func (s *importer) recordDigestRunScoped(ctx context.Context, modelHub hub, poll
 	sanitized := fallbackUsed
 	if !fallbackUsed {
 		digest, sanitized = recordDigestSanitizeDigest(digest, inspection)
+		if sanitized && len(digest.Chapters) > 0 {
+			digest.Chapters = recordDigestAlignDisplayChapters(digest, inspection)
+		}
 	}
 	if !sanitized {
 		rt.commitMu.Lock()
