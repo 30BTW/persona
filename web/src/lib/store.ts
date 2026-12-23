@@ -1043,6 +1043,10 @@ function nonNegativeInt(value: unknown): number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
+function stringField(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
 function helloProtocols(msg: Record<string, unknown>) {
   return {
     hubProtocol: nonNegativeInt(msg.protocol),
@@ -1485,23 +1489,22 @@ function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<v
       setPublishedImageLimits(msg.image_limits);
       // Manual mark as read (#7356): read the hub's switch again (another hub, or one that came back, may say otherwise)
       void import("./read-setting").then((m) => m.refreshReadSetting(), () => {});
-      setCompatibilityFeatures(Array.isArray(msg.features) ? msg.features as string[] : []);
+      const features = Array.isArray(msg.features) ? msg.features as string[] : [];
+      setCompatibilityFeatures(features);
       const mesh = (msg.mesh as { hubs?: MeshHub[] } | undefined)?.hubs;
       // a hub that folds side sessions into their parent's chat (#7944): set before the features, which redraw the lists
-      setSideFold(Array.isArray(msg.features) && (msg.features as unknown[]).includes(SESSIONS_SIDE_FOLD_FEATURE));
+      setSideFold(features.includes(SESSIONS_SIDE_FOLD_FEATURE));
       set({
         conn: "online",
         link: { ...state.link, nextTry: 0, restarting: false, networkUp: true, lastError: undefined },
         version: String(msg.server_version ?? ""),
-        hubProtocol: nonNegativeInt(msg.protocol),
-        minClientProtocol: nonNegativeInt(msg.min_client_protocol),
-        minAppBuild: nonNegativeInt(msg.min_app_build),
-        features: Array.isArray(msg.features) ? (msg.features as string[]) : [],
+        ...helloProtocols(msg),
+        features,
         pushGrading: msg.push_grading === true,
         readOnlySession: msg.read_only === true || isTemporaryViewSession(),
-        readOnlyExpiresAt: typeof msg.expires_at === "string" ? msg.expires_at : "",
-        sandboxOrigin: typeof msg.sandbox_origin === "string" ? msg.sandbox_origin : "",
-        hubName: typeof msg.hub_name === "string" ? msg.hub_name : "",
+        readOnlyExpiresAt: stringField(msg.expires_at),
+        sandboxOrigin: stringField(msg.sandbox_origin),
+        hubName: stringField(msg.hub_name),
         mesh: Array.isArray(mesh) ? mesh : [],
       });
       if (!state.features.includes("counts_view")) applyCountsView({ event: "unsupported", hub: currentCountsHub() });

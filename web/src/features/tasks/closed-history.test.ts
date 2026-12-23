@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "../../lib/api";
+import { ApiError, setToken } from "../../lib/api";
 import { resetRoster, setRoster } from "../../lib/managers";
-import { getState, reset, updateTodoCache } from "../../lib/store";
+import { getState, refreshTodos, reset, updateTodoCache } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import { resolveConversationDerived } from "../../lib/session-relations";
-import { closedHistoryError, loadConversationHistoryPage, loadOlderClosed } from "./closed-history";
+import {
+  closedHistoryError,
+  loadConversationHistoryPage,
+  loadOlderClosed,
+  noteScopedConversationTasks,
+  resetScopedConversationMemberships,
+  scopedTaskIdsForConversation,
+} from "./closed-history";
 
 const api = vi.hoisted(() => vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>());
 vi.mock("../../lib/api", async (importOriginal) => ({
@@ -15,13 +22,16 @@ vi.mock("../../lib/api", async (importOriginal) => ({
 
 beforeEach(() => {
   reset();
+  resetScopedConversationMemberships();
   // The strict `/tasks?filter=closed` transport is capability-gated; advertise the contract for these tests.
   getState().features = ["tasks_contracts_v1"];
   api.mockReset();
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   reset();
+  resetScopedConversationMemberships();
   resetRoster();
 });
 
@@ -51,6 +61,7 @@ describe("conversation-scoped history: Core /tasks filter (#34745)", () => {
       conversations: [conversation],
       todos: getState().todos,
       machineNames: new Map(),
+      scopedTaskIds: scopedTaskIdsForConversation(conversationId),
     }).derivedTodos.map((todo) => todo.id);
   };
   const cachedRow = (id: string, patch: Partial<Todo> = {}): Todo => ({
@@ -166,13 +177,15 @@ describe("conversation-scoped history: Core /tasks filter (#34745)", () => {
     const result = await loadConversationHistoryPage({ conversationId: conv, manager: "work" });
 
     const row = result.rows.find((todo) => todo.id === id)!;
-    expect(row.conversation_id).toBe(conv);
+    // The wire row is untouched; the proved membership lives in the per-conversation overlay.
+    expect(row.conversation_id).toBeUndefined();
     expect(row.effective_direction_id).toBe(direction);
     expect(row.origin).toBe(direction);
+    expect(scopedTaskIdsForConversation(conv)?.has(id)).toBe(true);
     expect(derivedTodosFor(conv)).toEqual(expect.arrayContaining([id, childId]));
   });
 
-  it("fills conversation_id on a cached row without replacing its fields or moving it", async () => {
+  it("keeps cached rows and their fields/position, recording only the separate membership overlay", async () => {
     rosterWith(true);
     const before = cachedRow("row_before");
     const existing = cachedRow("cold_existing", {
@@ -192,9 +205,11 @@ describe("conversation-scoped history: Core /tasks filter (#34745)", () => {
     expect(merged.title).toBe("Cached title");
     expect(merged.origin).toBe("conv_other");
     expect(merged.effective_direction_id).toBe("conv_other");
-    expect(merged.conversation_id).toBe(conv);
+    expect(merged.conversation_id).toBeUndefined();
     expect(getState().olderClosedTodos).toHaveLength(1);
-    expect(getState().olderClosedTodos[0]).toMatchObject({ id: existing.id, conversation_id: conv });
+    expect(getState().olderClosedTodos[0]).toMatchObject({ id: existing.id, origin: "conv_other" });
+    expect(getState().olderClosedTodos[0]?.conversation_id).toBeUndefined();
+    expect(scopedTaskIdsForConversation(conv)?.has(existing.id)).toBe(true);
     expect(derivedTodosFor(conv)).toContain(existing.id);
   });
 
@@ -223,6 +238,96 @@ describe("conversation-scoped history: Core /tasks filter (#34745)", () => {
       origin: conv, effective_direction_id: conv,
     });
     expect(result.rows.find((todo) => todo.id === "current_direction")?.conversation_id).toBeUndefined();
+  });
+
+  it("keeps conversations A and B memberships independent for the same cold closed task", async () => {
+    rosterWith(true);
+    const id = "cold_shared";
+    api.mockResolvedValue({
+      tasks: [{ ...summary, id, effective_direction_id: "conv_other" }],
+      next_cursor: undefined,
+    });
+
+    await loadConversationHistoryPage({ conversationId: "conv_a", manager: "work" });
+    await loadConversationHistoryPage({ conversationId: "conv_b", manager: "work" });
+
+    expect(scopedTaskIdsForConversation("conv_a")?.has(id)).toBe(true);
+    expect(scopedTaskIdsForConversation("conv_b")?.has(id)).toBe(true);
+    expect(scopedTaskIdsForConversation("conv_unrelated")).toBeUndefined();
+    // The two scoped reads share one cache row and never write either conversation into its wire field.
+    expect(getState().todos.filter((todo) => todo.id === id)).toHaveLength(1);
+    expect(getState().todos.find((todo) => todo.id === id)).toMatchObject({
+      origin: "conv_other", effective_direction_id: "conv_other",
+    });
+    expect(getState().todos.find((todo) => todo.id === id)?.conversation_id).toBeUndefined();
+    expect(derivedTodosFor("conv_a")).toContain(id);
+    expect(derivedTodosFor("conv_b")).toContain(id);
+    expect(derivedTodosFor("conv_unrelated")).not.toContain(id);
+  });
+
+  it("survives a global /tasks refresh without losing either membership or changing part_of/origin", async () => {
+    rosterWith(true);
+    const id = "cold_shared";
+    const childId = `${id}_child`;
+    updateTodoCache(() => ({
+      todos: [cachedRow(childId, { part_of: id, origin: "conv_other", effective_direction_id: "conv_other" })],
+      olderClosedTodos: [cachedRow(childId, { part_of: id, origin: "conv_other", effective_direction_id: "conv_other" })],
+    }));
+    api.mockImplementation(async (path, init) => {
+      const options = (init ?? {}) as RequestInit & {
+        query?: Record<string, string>;
+        onResponse?: (headers: Headers, status: number) => void;
+      };
+      const url = new URL(path, "http://hub");
+      for (const [key, value] of Object.entries(options.query ?? {})) url.searchParams.set(key, value);
+      if (url.searchParams.has("related_conversation_id")) {
+        return { tasks: [{ ...summary, id, effective_direction_id: "conv_other" }], next_cursor: undefined };
+      }
+      if (url.searchParams.get("filter") === "active") {
+        options.onResponse?.(new Headers({ "X-Persona-Tasks-Owner-Rows": "1" }), 200);
+        return { tasks: [], next_cursor: undefined };
+      }
+      // The global closed window still holds the task: applyTodos replaces the cached copy.
+      return {
+        tasks: [
+          { ...summary, id, effective_direction_id: "conv_other" },
+          { ...summary, id: childId, part_of: id, effective_direction_id: "conv_other" },
+        ],
+        next_cursor: undefined,
+      };
+    });
+
+    await loadConversationHistoryPage({ conversationId: "conv_a", manager: "work" });
+    await loadConversationHistoryPage({ conversationId: "conv_b", manager: "work" });
+    await refreshTodos();
+
+    const parent = getState().todos.find((todo) => todo.id === id)!;
+    expect(parent.origin).toBe("conv_other");
+    expect(parent.effective_direction_id).toBe("conv_other");
+    expect(parent.conversation_id).toBeUndefined();
+    const child = getState().todos.find((todo) => todo.id === childId)!;
+    expect(child.part_of).toBe(id);
+    expect(child.origin).toBe("conv_other");
+    expect(child.effective_direction_id).toBe("conv_other");
+    // The overlay, not the replaceable wire row, still proves both conversations' membership.
+    expect(scopedTaskIdsForConversation("conv_a")?.has(id)).toBe(true);
+    expect(scopedTaskIdsForConversation("conv_b")?.has(id)).toBe(true);
+    expect(derivedTodosFor("conv_a")).toEqual(expect.arrayContaining([id, childId]));
+    expect(derivedTodosFor("conv_b")).toEqual(expect.arrayContaining([id, childId]));
+  });
+
+  it("drops proved memberships when the credential changes", () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, String(value)); },
+      removeItem: (key: string) => { values.delete(key); },
+    });
+    setToken("overlay-owner-one");
+    noteScopedConversationTasks("conv_a", ["task_one"]);
+    expect(scopedTaskIdsForConversation("conv_a")?.has("task_one")).toBe(true);
+    setToken("overlay-owner-two");
+    expect(scopedTaskIdsForConversation("conv_a")).toBeUndefined();
   });
 });
 
