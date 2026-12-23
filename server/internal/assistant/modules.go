@@ -64,7 +64,7 @@ func (host settingsHost) CurrentModuleSnapshot() settings.ModuleSnapshot {
 // loadModules seals the Core route bindings and supplies the ports once per Manager.
 func (s *Service) loadModules(mods []modapi.Module, off []string) {
 	s.backgroundComponents.briefing = s.newBriefing(briefingadapt.Installed(func() any { return s.ext }))
-	s.origins.publishing = webpublishadapt.Bind(webPublishHost{viewsHost{s, s, s, s}}, func() any { return s.ext }, s.appCall)
+	s.origins.publishing = webpublishadapt.Bind(webPublishHost{viewsHost{s, s, s, s}}, func() any { return s.ext }, s.appCall).WithExternalReviews(func(ctx context.Context) bool { return s.moduleKernel(ctx).Loaded("external-review") })
 	s.moduleChanges.SetPublish(func(ctx context.Context, sw ModuleSwitch) error {
 		before := s.moduleRuntime.Current()
 		return s.moduleRuntime.Publish(sw, func(toolsChanged bool) {

@@ -181,7 +181,7 @@ class AppServices @Inject constructor(
                 fun current() = app.hub.value === hub
                 // Each carried module's part of this pairing (Modules.kt); its calls follow the live route with the pairing's
                 // pinned client and active route's token, like metrics.
-                val moduleServices = persona.android.Modules.carried.services(moduleHubFor(data.scope.path, hub, ::current))
+                val moduleServices = persona.android.Modules.carried.services(moduleHubFor(data.scope.path, hub, ::current, data.coroutineScope))
                 val phoneTransport = data.credentials.deviceId?.let { HubPhoneToolsTransport(socket) }
                 // Generic device relay channels (device_relay_call / device_relay_cancel) share the same socket hook; a
                 // channel's owner (remote screen control in PhoneToolsRuntime) collects its calls from this transport.
@@ -414,11 +414,20 @@ internal fun moduleHubFor(
     identity: String,
     hub: persona.android.data.Hub,
     isCurrent: () -> Boolean,
+    scope: CoroutineScope? = null,
 ): persona.core.moduleapi.ModuleHub {
     val socket = hub.connection
+    val onlineFlow = if (scope != null) {
+        socket.state
+            .map { it == ConnectionState.Online }
+            .stateIn(scope, SharingStarted.Eagerly, socket.state.value == ConnectionState.Online)
+    } else {
+        MutableStateFlow(socket.state.value == ConnectionState.Online)
+    }
     return object : persona.core.moduleapi.ModuleHub {
         override val identity = identity
         override val features = socket.serverFeatures
+        override val online = onlineFlow
         override val token: String get() = socket.token
         override val http = socket.http.client
         override fun address() = socket.route.value?.endpoint?.url

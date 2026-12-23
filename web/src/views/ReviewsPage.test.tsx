@@ -3,6 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../i18n";
+import { registerModule, resetModulesForTest } from "../core/module-host";
+import { externalReview } from "../modules/external-review/module";
+import { optInModules } from "../test/opt-in-modules";
 import { setToken } from "../lib/api";
 import { storedPageDraft, storeDraft } from "../lib/drafts";
 import { getContexts, removeContext } from "../lib/links";
@@ -54,6 +57,9 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(async () => {
+  resetModulesForTest();
+  registerModule(externalReview);
+  optInModules("external-review");
   await initI18n("zh-Hans");
   setToken("synthetic-token");
   host = document.createElement("div");
@@ -67,6 +73,8 @@ afterEach(async () => {
   document.body.innerHTML = "";
   setToken("");
   resetReviewsUnreadForTest();
+  resetModulesForTest();
+  resetStore();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -272,6 +280,7 @@ describe("ReviewsPage Review Center Workspace", () => {
 
   it("rewrites embedded snapshot assets to owner asset URLs and routes handoff drafts to mainConversationMachine when source_session is empty", async () => {
     resetStore();
+    optInModules("external-review");
     Object.assign(getState(), {
       machines: [{ id: "m1" }, { id: "nas" }],
       assistant: {

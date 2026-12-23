@@ -20,6 +20,7 @@ const ALL_22_BUILTIN_MODULE_IDS = [
   "computer-use",
   "engines-extra",
   "execution-pools",
+  "external-review",
   "github",
   "health",
   "imessage",

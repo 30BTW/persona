@@ -9,7 +9,7 @@ import { resolveTab } from "../lib/herdr-tree";
 import { useInboxBadge } from "../lib/inbox";
 import { useMessagesHome } from "../lib/messages-home";
 import { agentKey } from "../lib/pins";
-import { enabledNavItems, useModuleStates } from "../core/module-host";
+import { enabledNavItems, moduleOn, useModuleStates } from "../core/module-host";
 import { NAV_PAGES, extensionNavKey, sidebarActiveKey, sidebarRoute } from "../lib/persona-nav";
 import { handoffFrom, sidebarPageOf } from "../lib/handoff";
 import { arrangeSections, readSidebarOmitted, useSidebarOmitted, useSidebarPrefs } from "../lib/sidebar-pages";
@@ -128,6 +128,7 @@ export function morePagesLabel(more: NavPage[]): string {
  *  Filtering and ordering belong to the projection, so editors can still offer every available page. */
 export function buildSidebarPages({
   modules, extensionPages, shown, colored, split, todosSupported, messagesHome, stars, board, artifactsEnabled,
+  externalReviewEnabled = false,
   homeBadge = 0, inbox = 0, todosBadge = 0, reviewsUnread = 0, online = 0, total = 0,
 }: {
   modules: ReturnType<typeof enabledNavItems>;
@@ -140,6 +141,7 @@ export function buildSidebarPages({
   stars: number | null | undefined;
   board: boolean | null;
   artifactsEnabled: boolean | null;
+  externalReviewEnabled?: boolean;
   homeBadge?: number;
   inbox?: number;
   todosBadge?: number;
@@ -166,7 +168,7 @@ export function buildSidebarPages({
     routines: { k: "routines", to: { name: "routines" }, icon: "clock", label: t("sidebar.nav_routines"), short: t("sidebar.nav_routines_short") },
     kb: { k: "kb", to: { name: "kb" }, icon: "book", label: t("sidebar.nav_kb"), short: t("sidebar.nav_kb_short") },
     machines: { k: "machines", to: { name: "machines" }, icon: "machine", label: t("sidebar.nav_machines"), short: t("sidebar.nav_machines_short"), hint: total ? `${online}/${total}` : undefined, title: total ? t("sidebar.computers_online", { online, total, count: total }) : undefined },
-    "review-center": {
+    "review-center": externalReviewEnabled && {
       k: "review-center",
       to: { name: "review-center" },
       icon: "read",
@@ -233,15 +235,17 @@ export function useNavPages(readInboxBadge = true) {
   // off unless turned on in Settings › General › Agent (#2475); null until the hub answered
   const board = useWorkspaceBoardSetting().enabled;
   const stars = useStarredCount(useStore((s) => s.features.includes("starred_messages")));
+  useModuleStates();
+  const externalReviewEnabled = moduleOn("external-review");
   const artifactsEnabled = useArtifactsEnabled();
   const messagesHome = useMessagesHome();
-  const reviewsUnread = useReviewsUnread();
+  const reviewsUnread = useReviewsUnread(externalReviewEnabled);
   const split = useTodosSplit();
 
   const main = assistant?.main ? assistant.conversations.find((c) => c.session_id === assistant.main) : undefined;
-  useModuleStates();
   const all = buildSidebarPages({
     modules: enabledNavItems(), extensionPages, shown, colored, split, todosSupported, messagesHome, stars, board, artifactsEnabled,
+    externalReviewEnabled,
     homeBadge, inbox, todosBadge, reviewsUnread, online, total,
   });
 

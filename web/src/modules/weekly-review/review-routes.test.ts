@@ -10,7 +10,8 @@ beforeEach(() => {
   connectModuleHub(getState, subscribe);
   resetModulesForTest();
   registerModule(weeklyReview);
-  Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE, "module.weekly-review"] });
+  registerModule({ id: "external-review", feature: "module.external-review", defaultOff: true, title: () => "External reviews", description: () => "External reviews", load: () => Promise.resolve({}) });
+  Object.assign(getState(), { conn: "online", loaded: true, features: [MODULES_FEATURE, "module.weekly-review", "module.external-review"] });
 });
 afterEach(() => {
   resetModulesForTest();

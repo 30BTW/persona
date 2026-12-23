@@ -11,6 +11,7 @@
 // again, and MessageActions loads the bar in a separate chunk.
 // MessageActions' menus and text selection share this chunk when opened.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { moduleOn } from "../../../core/module-host";
 import { t } from "../../../i18n";
 import { clock } from "../../../lib/format";
 import { exactTime, relativeTime } from "../../../lib/relative-time";
@@ -466,7 +467,7 @@ function messageOverflowActions(
   const promoteActions: Action[] = !isUser && chat?.promoteSideQuestion && promote !== "hidden"
     ? [{ key: "promote-side", label: t("side-question.promote"), icon: "fork", onSelect: chat.promoteSideQuestion }]
     : [];
-  const reviewActions = !isUser && messageMoreVisibility(placements, "core/message.publish-review", surface) !== "hidden"
+  const reviewActions = !isUser && moduleOn("external-review") && messageMoreVisibility(placements, "core/message.publish-review", surface) !== "hidden"
     ? publishReviewActions(text, chat, load, itemId) : [];
   const pickActions: MenuItem[] = send && pick && !chat?.pick && select !== "hidden"
     ? [{ key: "pick", label: t("chat-messageactions.pick"), icon: "check", divider: true, onSelect: () => send(pick, true) }]

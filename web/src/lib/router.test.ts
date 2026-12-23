@@ -141,7 +141,7 @@ describe("an address that is no page (web usability audit item 42)", () => {
     expect(parse("/plugin/example/page")).toEqual(parse("/extension/example/page"));
     for (const [path, name] of [
       ["/s/m/session", "session"], ["/t/m/space/slot", "tab"], ["/requests/request", "request"],
-      ["/lark-oauth", "lark-oauth"], ["/review-center", "review-center"], ["/tracks/new", "track-new"],
+      ["/lark-oauth", "lark-oauth"], ["/tracks/new", "track-new"],
       ["/starred", "starred"], ["/published", "published"], ["/artifacts/sign-in", "artifact-sign-in"],
       ["/file", "file-open"], ["/space/m/work", "space"], ["/shell", "shell"], ["/compare/pair", "compare"],
       ["/split", "split"], ["/extension/example/page", "extension"], ["/tasks", "tasks"],

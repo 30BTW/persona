@@ -273,6 +273,7 @@ function MarkdownReviewLink({
   sourceSession?: string;
   children?: React.ReactNode;
 }) {
+  const externalReviewOn = useStore((s) => s.conn === "online" && s.loaded && s.features.includes("modules") && s.features.includes("module.external-review"));
   const [pop, setPop] = useState(false);
   const [mounted, setMounted] = useState(false);
   const anchorRef = useRef<HTMLAnchorElement>(null);
@@ -280,6 +281,7 @@ function MarkdownReviewLink({
   const touchRef = useRef(false);
 
   const open = () => {
+    if (!externalReviewOn) return;
     clearTimeout(timer.current);
     setMounted(true);
     setPop(true);

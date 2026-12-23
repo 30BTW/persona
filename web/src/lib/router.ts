@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 import { navigateOverlay } from "./back-close";
 import { BASE, stripBase } from "./base";
 import { decodeURIComponentSafe } from "./uri";
-import { moduleExtensionAt, moduleKBKindAt, modulePath, moduleRouteAt } from "../core/module-host";
+import { moduleExtensionAt, moduleKBKindAt, moduleOn, modulePath, moduleRouteAt } from "../core/module-host";
 import { healthReadOnlyRoute } from "./health-archive";
 import { resetSeenVisitOnNavigation } from "./seen-rows";
 import { preserveSafeUi } from "./settings/safe-ui";
@@ -193,7 +193,10 @@ export function parse(path: string, search = "", hash = ""): Route {
   if (p[0] === "lark-oauth" && !p[1]) return { name: "lark-oauth" };
   if (p[0] === "authorize-browser" && !p[1]) return authorizeBrowserRoute(search);
   if (p[0] === "history") return p[1] ? { name: "history", origin: p[1] } : { name: "history" };
-  if (p[0] === "review-center") return p[1] ? { name: "review-center", id: p[1] } : { name: "review-center" };
+  if (p[0] === "review-center") {
+    if (!moduleOn("external-review")) return notFound(path, search);
+    return p[1] ? { name: "review-center", id: p[1] } : { name: "review-center" };
+  }
   if (p[0] === "report" && p[1] && p[2]) {
     const q = new URLSearchParams(search);
     const manager = q.get("manager")?.trim() || undefined;
@@ -202,7 +205,7 @@ export function parse(path: string, search = "", hash = ""): Route {
   // External Review Center owns `/review-center/...` plus legacy `/reviews` and `/reviews/<snapshot_id>`, while the
   // weekly-review module owns ISO-week paths (`/reviews/YYYY-WNN/...`). Handled via helper so `reviews` stays out of CORE_PATHS.
   const legacyReview = legacyReviewCenterRoute(p);
-  if (legacyReview) return legacyReview;
+  if (legacyReview) return moduleOn("external-review") ? legacyReview : notFound(path, search);
   const moduleQuery = new URLSearchParams(search);
   const trackAt = moduleQuery.get("at") ?? undefined;
   const module = moduleRouteAt(p, moduleQuery.get("manager") ?? undefined);

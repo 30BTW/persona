@@ -55,6 +55,8 @@ const document = (id, unread = 0) => ({review: {...summary(id, unread), markdown
 function owner({get = id => bytes(document(id)), list = () => [], post} = {}) {
   const calls = [];
   const model = {profile: {id: 'hub', manager: 'owner'}, generation: 1, pairing: 0, demo: false, connected: true,
+    features: ['modules', 'module.external-review'],
+    isExternalReviewModuleAllowed() { return !this.demo && this.connected && this.features.includes('modules') && this.features.includes('module.external-review'); },
     scope() { return this.profile.id + '/' + this.profile.manager; },
     connectionGeneration() { return this.generation; }, pairingRevision() { return this.pairing; },
     owns(g, s) { return this.generation === g && this.scope() === s; }, observeEvents: () => () => {}};

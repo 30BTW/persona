@@ -135,6 +135,8 @@
     <string name="settings_cap_module_engines_extra_desc">Enable additional terminal and command-line collaboration engines on connected computers.</string>
     <string name="settings_cap_module_execution_pools_title">Execution Pools</string>
     <string name="settings_cap_module_execution_pools_desc">Group computers and shared gateways into reusable pools for flexible task placement.</string>
+    <string name="settings_cap_module_external_review_title">External Reviews</string>
+    <string name="settings_cap_module_external_review_desc">Publish frozen document snapshots for external review, invite reviewers, and collect threaded comments.</string>
     <string name="settings_cap_module_github_title">GitHub</string>
     <string name="settings_cap_module_github_desc">Sync repositories, pull requests, and check updates into your Inbox.</string>
     <string name="settings_cap_module_health_title">Health Tracking</string>

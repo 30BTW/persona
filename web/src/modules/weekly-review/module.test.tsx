@@ -20,12 +20,26 @@ describe("the weekly review module", () => {
     expect(weeklyReview.i18nNamespaces).toEqual(["weekly-review"]);
   });
 
-  it("keeps the Settings category and review links when the live module is off", async () => {
-    Object.assign(getState(), { loaded: true, features: [] }); // an older hub: no flags published, on
+  it("is strictly opt-in (defaultOff) while keeping history pages readable when off", async () => {
+    expect(weeklyReview.defaultOff).toBe(true);
+    // Older hub without "modules": strict opt-in keeps live module off, history stays open
+    Object.assign(getState(), { conn: "online", loaded: true, features: [] });
+    expect(moduleState(weeklyReview)).toBe("off");
     expect(enabledSettingsTabs().map((x) => x.key)).toEqual(["weekly-review"]);
-    Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE, "module.weekly-review"] });
+
+    // Disconnected / connecting with stale features: off
+    Object.assign(getState(), { conn: "offline", loaded: true, features: [MODULES_FEATURE, "module.weekly-review"] });
+    expect(moduleState(weeklyReview)).toBe("off");
+    Object.assign(getState(), { conn: "connecting", loaded: false, features: [MODULES_FEATURE, "module.weekly-review"] });
+    expect(moduleState(weeklyReview)).toBe("off");
+
+    // Live online hub announcing both "modules" and "module.weekly-review": on
+    Object.assign(getState(), { conn: "online", loaded: true, features: [MODULES_FEATURE, "module.weekly-review"] });
+    expect(moduleState(weeklyReview)).toBe("on");
     expect(enabledSettingsTabs().map((x) => x.key)).toEqual(["weekly-review"]);
-    Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE] });
+
+    // Live hub publishing "modules" without module.weekly-review: off, history still readable
+    Object.assign(getState(), { conn: "online", loaded: true, features: [MODULES_FEATURE] });
     expect(moduleState(weeklyReview)).toBe("off");
     expect(enabledSettingsTabs().map((x) => x.key)).toEqual(["weekly-review"]);
     expect(moduleRouteAt(["reviews", "2026-W49"])).toMatchObject({ module: "weekly-review", path: ["2026-W49"] });

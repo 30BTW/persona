@@ -44,13 +44,33 @@ func Alias(name string) string {
 	return ""
 }
 
+func isReviewTool(name string) bool { return name == listShares || name == getComments }
+
+// SetExternalReviews gates review_shares_list and review_comments_get on the external-review module.
+// When unset or returning false, those review tools (and their native aliases) are hidden and refused while web_publish stays unaffected.
+func (port *Port) SetExternalReviews(enabled func(context.Context) bool) {
+	if port != nil {
+		port.externalReviews = enabled
+	}
+}
+
+// WithExternalReviews sets the external-review gate and returns port for call-site chaining.
+func (port *Port) WithExternalReviews(enabled func(context.Context) bool) *Port {
+	port.SetExternalReviews(enabled)
+	return port
+}
+
+func (port *Port) reviewEnabled(ctx context.Context) bool {
+	return port != nil && port.externalReviews != nil && port.externalReviews(ctx)
+}
+
 // Native names from the general extension catalog have no verified owner.
 // Offer them only alongside an eligible host tool, never as direct RPCs.
 func (port *Port) WithNative(ctx context.Context, tools []proto.Tool, visibility assistantwire.ToolVisibilityDecision) []proto.Tool {
 	var slot extmgr.Installation
 	for _, tool := range tools {
 		native := names[tool.Name]
-		if native == "" || !visibility.Allows(tool.Name) {
+		if native == "" || !visibility.Allows(tool.Name) || (isReviewTool(tool.Name) && !port.reviewEnabled(ctx)) {
 			continue
 		}
 		if !slot.Enabled() {
@@ -67,6 +87,9 @@ func (port *Port) WithNative(ctx context.Context, tools []proto.Tool, visibility
 }
 
 func (port *Port) OffersNative(ctx context.Context, native string) bool {
+	if alias := Alias(native); isReviewTool(alias) && !port.reviewEnabled(ctx) {
+		return false
+	}
 	slot, ok := port.installation(ctx)
 	if !ok || !slot.InstalledPackage() {
 		return false
@@ -103,6 +126,9 @@ func (port *Port) installation(ctx context.Context) (extmgr.Installation, bool) 
 }
 
 func (port *Port) Tool(ctx context.Context, name string) (proto.Tool, bool) {
+	if isReviewTool(name) && !port.reviewEnabled(ctx) {
+		return proto.Tool{}, false
+	}
 	slot, ok := port.installation(ctx)
 	if !ok {
 		return proto.Tool{}, false
@@ -168,6 +194,9 @@ func (input *publishInput) redactedPlanArgs() (json.RawMessage, error) {
 }
 
 func (port *Port) Call(ctx context.Context, machine, session, name string, args json.RawMessage) (string, error) {
+	if isReviewTool(name) && !port.reviewEnabled(ctx) {
+		return "", errors.New("unknown tool " + name)
+	}
 	slot, ok := port.installation(ctx)
 	if !ok || !IsTool(name) {
 		return "", errors.New("unknown tool " + name)

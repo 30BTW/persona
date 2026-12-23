@@ -135,6 +135,11 @@ function makeMockClient({
     profile: { id: hubId, hubId, name: 'Test Hub', baseUrl, manager },
     demo,
     connected,
+    features: ['modules', 'module.external-review'],
+    isExternalReviewModuleAllowed() {
+      return !this.demo && this.connected && Array.isArray(this.features) &&
+        this.features.includes('modules') && this.features.includes('module.external-review');
+    },
     language: 'en-US',
     scope: () => `${hubId}/${manager}`,
     connectionGeneration: () => generation,

@@ -81,9 +81,10 @@ type Host interface {
 
 // Port retains admitted confirmation waiters across program and settings changes.
 type Port struct {
-	host       Host
-	extensions func() any
-	appCall    func(context.Context, string, string, any, any) error
+	host            Host
+	extensions      func() any
+	appCall         func(context.Context, string, string, any, any) error
+	externalReviews func(context.Context) bool
 
 	mu          sync.Mutex
 	observeLogf func(string, ...any)

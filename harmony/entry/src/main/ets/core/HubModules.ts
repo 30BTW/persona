@@ -8,9 +8,12 @@ export const MAIL_MODULE_FEATURE: string = 'module.mail';
 export const LARK_MODULE_FEATURE: string = 'module.lark';
 export const RECORDING_MODULE_FEATURE: string = 'module.recording';
 export const HEALTH_MODULE_FEATURE: string = 'module.health';
+export const EXTERNAL_REVIEW_MODULE_FEATURE: string = 'module.external-review';
+export const WEEKLY_REVIEW_MODULE_FEATURE: string = 'module.weekly-review';
 
 /**
- * Strict opt-in Hub module gate for default-off modules (`module.recording`, `module.health`):
+ * Strict opt-in Hub module gate for default-off modules (`module.recording`, `module.health`,
+ * `module.external-review`, `module.weekly-review`):
  * returns `true` ONLY when a live connection explicitly announces BOTH `'modules'` and `featureKey`.
  * Off before first handshake, while disconnected/switching, and on older hubs without `'modules'`.
  * Default-on modules (`module.mail`, `module.lark`, etc.) keep `isHubModuleAllowed` with legacy compat.

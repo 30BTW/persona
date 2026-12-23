@@ -95,14 +95,28 @@ class ModuleRegistryTest {
         // Each hub module answers for itself.
         assertTrue(ModuleRegistry.isActive(HubModule.Recording, setOf("modules", "module.recording")))
         assertFalse(ModuleRegistry.isActive(HubModule.Recording, setOf("modules", "module.lark")))
-        assertEquals(listOf(HubModule.Recording, HubModule.Health, HubModule.Lark, HubModule.Mail), HubModule.entries)
+        assertEquals(
+            listOf(
+                HubModule.Recording,
+                HubModule.Health,
+                HubModule.ExternalReview,
+                HubModule.WeeklyReview,
+                HubModule.Lark,
+                HubModule.Mail,
+            ),
+            HubModule.entries,
+        )
     }
 
-    /** The hub's Health and Recording opt-in modules require an explicit live handshake with BOTH `modules` and their own flag. */
+    /** Opt-in hub modules require an explicit live handshake with BOTH `modules` and their own flag. */
     @Test fun theHubsHealthModuleFollowsTheSameRule() {
         assertEquals("health", HubModule.Health.id)
         assertEquals("module.health", HubModule.Health.feature)
-        for (mod in listOf(HubModule.Health, HubModule.Recording)) {
+        assertEquals("external-review", HubModule.ExternalReview.id)
+        assertEquals("module.external-review", HubModule.ExternalReview.feature)
+        assertEquals("weekly-review", HubModule.WeeklyReview.id)
+        assertEquals("module.weekly-review", HubModule.WeeklyReview.feature)
+        for (mod in listOf(HubModule.Health, HubModule.Recording, HubModule.ExternalReview, HubModule.WeeklyReview)) {
             assertFalse(ModuleRegistry.isOptInActive(mod, emptySet(), connected = false))
             assertFalse(ModuleRegistry.isOptInActive(mod, setOf("modules", mod.feature), connected = false))
             assertFalse(ModuleRegistry.isOptInActive(mod, setOf("modules"), connected = true))
@@ -115,9 +129,32 @@ class ModuleRegistryTest {
         assertFalse(ModuleRegistry.isOptInActive(HubModule.Health, setOf("modules", "module.recording"), connected = true))
         assertTrue(ModuleRegistry.isOptInActive(HubModule.Health, setOf("modules", "module.health"), connected = true))
         assertFalse(ModuleRegistry.isOptInActive(HubModule.Recording, setOf("modules", "module.health"), connected = true))
+        assertTrue(ModuleRegistry.isOptInActive(HubModule.ExternalReview, setOf("modules", "module.external-review"), connected = true))
+        assertFalse(ModuleRegistry.isOptInActive(HubModule.WeeklyReview, setOf("modules", "module.external-review"), connected = true))
+        assertTrue(ModuleRegistry.isOptInActive(HubModule.WeeklyReview, setOf("modules", "module.weekly-review"), connected = true))
+        assertFalse(ModuleRegistry.isOptInActive(HubModule.ExternalReview, setOf("modules", "module.weekly-review"), connected = true))
         // Default-on modules (Lark, Mail) keep legacy compatibility without `modules`.
         assertTrue(ModuleRegistry.isActive(HubModule.Lark, setOf("extensions", "inbox_sources")))
         assertTrue(ModuleRegistry.isActive(HubModule.Mail, setOf("extensions", "inbox_sources")))
+    }
+
+    @Test fun defaultOffPersonaModuleRequiresLiveOptInWhileKeepingHistoryRoutes() {
+        val optInHistory = object : PersonaModule {
+            override val id = "weekly-review"
+            override val feature = ModuleRegistry.moduleFeature(id)
+            override val defaultOff = true
+            override val keepsHistory = true
+        }
+        val reg = ModuleRegistry(listOf(optInHistory))
+        // Older hub without "modules", disconnected, or missing flag => inactive, but still in pageModules for history.
+        assertTrue(reg.active(emptySet(), connected = true).isEmpty())
+        assertTrue(reg.active(setOf("extensions"), connected = true).isEmpty())
+        assertTrue(reg.active(setOf("modules", "module.weekly-review"), connected = false).isEmpty())
+        assertTrue(reg.active(setOf("modules"), connected = true).isEmpty())
+        assertEquals(listOf(optInHistory), reg.pageModules(setOf("modules"), connected = true))
+        assertEquals(listOf(optInHistory), reg.pageModules(emptySet(), connected = false))
+        // Live online hub announcing BOTH "modules" and "module.weekly-review" => active.
+        assertEquals(listOf(optInHistory), reg.active(setOf("modules", "module.weekly-review"), connected = true))
     }
 
     /** The hub's mail module (#15995): the same rule under its own flag. */

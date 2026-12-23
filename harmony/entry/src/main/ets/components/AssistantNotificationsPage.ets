@@ -1544,6 +1544,7 @@ export struct AssistantNotificationsPage {
 
       this.filterBar()
 
+      if (this.model.isWeeklyReviewModuleAllowed()) {
       Row({ space: Tokens.spaceS }) {
         Button({ type: ButtonType.Normal }) {
           Row({ space: Tokens.spaceS }) {
@@ -1582,6 +1583,7 @@ export struct AssistantNotificationsPage {
       }
       .width('100%')
       .padding({ left: Tokens.spaceL, right: Tokens.spaceL, bottom: Tokens.spaceS })
+      }
 
       if (this.store.fallbackMode) {
         Row({ space: Tokens.spaceS }) {

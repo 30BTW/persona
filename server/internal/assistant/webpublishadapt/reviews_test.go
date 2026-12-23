@@ -16,7 +16,9 @@ import (
 func TestReviewShareTools(t *testing.T) {
 	manager := integration.Manager(t)
 	bind := func(appCall func(context.Context, string, string, any, any) error) *webpublishadapt.Port {
-		return webpublishadapt.Bind(newFakeHost(newFakeHubClient()), func() any { return manager }, appCall)
+		p := webpublishadapt.Bind(newFakeHost(newFakeHubClient()), func() any { return manager }, appCall)
+		p.SetExternalReviews(func(context.Context) bool { return true })
+		return p
 	}
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 

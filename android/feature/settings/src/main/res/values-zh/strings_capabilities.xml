@@ -135,6 +135,8 @@
     <string name="settings_cap_module_engines_extra_desc">在已连接电脑上启用更多终端与命令行协作引擎。</string>
     <string name="settings_cap_module_execution_pools_title">算力能力池</string>
     <string name="settings_cap_module_execution_pools_desc">将多台电脑与共享网关编组为可复用的能力池，按需调度任务。</string>
+    <string name="settings_cap_module_external_review_title">外部评审</string>
+    <string name="settings_cap_module_external_review_desc">将文档发布为冻结快照供外部评审、邀请评审人并收集汇总批注与评论。</string>
     <string name="settings_cap_module_github_title">GitHub</string>
     <string name="settings_cap_module_github_desc">同步代码仓库、拉取请求与检查动态，将重要进展汇总到收件箱。</string>
     <string name="settings_cap_module_health_title">健康记录</string>

@@ -17,6 +17,7 @@ import { PersonaPicker } from "./PersonaPicker";
 import { t } from "../../i18n";
 import { stateName } from "../../lib/state-labels";
 import { useScopedMachines } from "../../lib/current-assistant";
+import { moduleOn, useModuleStates } from "../../core/module-host";
 import { useReviewsUnread } from "../../sharing/review-unread";
 import { BASE } from "../../lib/base";
 import type { ProfileLinkProps } from "./ProfileAccess";
@@ -75,7 +76,9 @@ function ProfilePage({ managerId, onToggleSidebar }: { managerId: string; onTogg
     const at = nextRun(task);
     return at !== null && at.getTime() > nowMs;
   }), 3), [tasks, nowMs]);
-  const reviewsUnread = useReviewsUnread();
+  useModuleStates();
+  const externalReviewOn = moduleOn("external-review");
+  const reviewsUnread = useReviewsUnread(externalReviewOn);
   const machineLabel = machine?.name
     ? t("assistant-profile.subtitle", { machine: machine.name })
     : assistant && !assistant.machine_id ? t("assistant-profile.subtitle_no_machine") : t("assistant-profile.reach_machines");
@@ -115,19 +118,21 @@ function ProfilePage({ managerId, onToggleSidebar }: { managerId: string; onTogg
               overview={
                 <>
                   <UpcomingRoutines items={next} now={now} status={tasks === undefined ? "loading" : tasks === null ? "unavailable" : "empty"} />
-                  <Group>
-                    <ProfileLink to={{ name: "review-center" }} className={ROW}>
-                      <span className="flex size-7 shrink-0 items-center justify-center rounded-control bg-field text-ink-3">
-                        <Icon name="read" size={14} />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-meta font-medium text-ink">{t("review-sharing.nav_title")}</span>
-                        <span className="block text-submeta text-ink-3">{t("review-sharing.assistant_entry_desc")}</span>
-                      </span>
-                      {reviewsUnread > 0 && <Pill tone="accent" wrap>{t("review-sharing.unread_comments", { count: reviewsUnread })}</Pill>}
-                      <Icon name="chevronRight" size={14} className="shrink-0 text-ink-3" />
-                    </ProfileLink>
-                  </Group>
+                  {externalReviewOn && (
+                    <Group>
+                      <ProfileLink to={{ name: "review-center" }} className={ROW}>
+                        <span className="flex size-7 shrink-0 items-center justify-center rounded-control bg-field text-ink-3">
+                          <Icon name="read" size={14} />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-meta font-medium text-ink">{t("review-sharing.nav_title")}</span>
+                          <span className="block text-submeta text-ink-3">{t("review-sharing.assistant_entry_desc")}</span>
+                        </span>
+                        {reviewsUnread > 0 && <Pill tone="accent" wrap>{t("review-sharing.unread_comments", { count: reviewsUnread })}</Pill>}
+                        <Icon name="chevronRight" size={14} className="shrink-0 text-ink-3" />
+                      </ProfileLink>
+                    </Group>
+                  )}
                 </>
               }
               appearance={

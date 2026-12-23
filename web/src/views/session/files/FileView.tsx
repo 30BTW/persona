@@ -4,6 +4,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api, ApiError, enc, errorText, fileDownloadURL, fileThumbURL, isAbort } from "../../../lib/api";
 import { downloadHubFile, isHubApiURL, signURL, useSignedURL } from "../../../lib/url-sign";
+import { moduleOn, useModuleStates } from "../../../core/module-host";
 import { ModuleFilePreview } from "../../../core/ModuleFilePreview";
 import {
   dirName,
@@ -348,8 +349,10 @@ export function FileView({
   const reviewDialog = reviewDialogState.scope === fileScope ? reviewDialogState.value : null;
   const setReviewDialog = (value: { mode: "publish" } | { mode: "manage"; reviewId: string } | null) =>
     setReviewDialogState({ scope: fileScope, value });
+  useModuleStates();
+  const externalReviewOn = moduleOn("external-review");
   const machineName = useStore((s) => s.machines.find((m) => m.id === mid)?.name);
-  const reviewSnapshots = useReviewSnapshots();
+  const reviewSnapshots = useReviewSnapshots(externalReviewOn);
 
   // JSON is indented from the whole text: read the rest first (as the app does), up to a cap.
   const cap = kind === "notebook" ? MAX_NOTEBOOK : kind === "html" ? MAX_HTML : MAX_JSON;
@@ -423,13 +426,13 @@ export function FileView({
   const name = f?.name || fileName(path);
   const full = f?.path || path;
   const comment = !readOnly && f && commentKey(mid, sid) ? { path: full, mid, sid, cwd } : undefined;
-  const canPublishReview = !readOnly && kind === "markdown" && typeof doc.text === "string" && doc.text.trim().length > 0 && !doc.changed && !doc.missing && !doc.error;
+  const canPublishReview = externalReviewOn && !readOnly && kind === "markdown" && typeof doc.text === "string" && doc.text.trim().length > 0 && !doc.changed && !doc.missing && !doc.error;
   const markdownTitle = kind === "markdown" && typeof doc.text === "string" && doc.text.trim().length > 0
     ? defaultReviewTitle(doc.text, name)
     : name;
   const matchedReview = useMemo(
-    () => (!readOnly && kind === "markdown" ? matchReviewSnapshotForFile(reviewSnapshots, { mid, path: full, markdownTitle }) : null),
-    [readOnly, kind, reviewSnapshots, mid, full, markdownTitle],
+    () => (externalReviewOn && !readOnly && kind === "markdown" ? matchReviewSnapshotForFile(reviewSnapshots, { mid, path: full, markdownTitle }) : null),
+    [externalReviewOn, readOnly, kind, reviewSnapshots, mid, full, markdownTitle],
   );
   const matchedUnread = Math.max(0, Number(matchedReview?.unread_comment_count) || 0);
   const where = kind === "directory" ? shortPath(full) : shortPath(dirName(full)) || full; // the name is the title
@@ -735,7 +738,7 @@ export function FileView({
         {markdown && f && kind !== "markdown" && <MarkdownJumpNotice />}
         {body}
       </div>
-      {reviewDialog && f && (
+      {externalReviewOn && reviewDialog && f && (
         <ReviewShareDialog
           key={`${mid}/${sid ?? ""}/${full}/${reviewDialog.mode === "manage" ? reviewDialog.reviewId : "publish"}`}
           draft={

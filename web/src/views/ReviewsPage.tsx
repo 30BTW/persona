@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { moduleOn, useModuleStates } from "../core/module-host";
 import { t } from "../i18n";
 import { conversationRoute } from "../lib/conversation-page";
 import { storeDraft } from "../lib/drafts";
@@ -119,6 +120,8 @@ export function ReviewsPage({
   selectedId?: string;
   onToggleSidebar: () => void;
 }) {
+  useModuleStates();
+  const externalReviewOn = moduleOn("external-review");
   const assistant = useStore((s) => s.assistant);
   const [reviews, setReviews] = useState<ReviewSnapshotSummary[]>([]);
   const [listBusy, setListBusy] = useState(false);
@@ -154,6 +157,12 @@ export function ReviewsPage({
   detailRef.current = detail;
 
   const loadList = useCallback(async () => {
+    if (!moduleOn("external-review")) {
+      setReviews([]);
+      setListError("");
+      setListBusy(false);
+      return;
+    }
     setListBusy(true);
     setListError("");
     try {
@@ -225,10 +234,18 @@ export function ReviewsPage({
   }, []);
 
   useEffect(() => {
+    if (!externalReviewOn) return;
     void loadList();
-  }, [loadList]);
+  }, [externalReviewOn, loadList]);
 
   useEffect(() => {
+    if (!externalReviewOn) {
+      detailReqRef.current++;
+      setDetail(null);
+      setDetailBusy(false);
+      setDetailError("");
+      return;
+    }
     if (selectedId) {
       void loadDetail(selectedId);
     } else {
@@ -237,7 +254,7 @@ export function ReviewsPage({
       setDetailBusy(false);
       setDetailError("");
     }
-  }, [selectedId, loadDetail]);
+  }, [externalReviewOn, selectedId, loadDetail]);
 
   const filteredReviews = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -652,7 +669,7 @@ export function ReviewsPage({
         <h1 className="min-w-0 flex-1 truncate text-card-title font-semibold text-ink">
           {lbl("nav_title")}
         </h1>
-        <IconButton icon="retry" label={lbl("refresh")} onClick={() => void loadList()} disabled={listBusy} />
+        <IconButton icon="retry" label={lbl("refresh")} onClick={() => void loadList()} disabled={listBusy || !externalReviewOn} />
       </header>
 
       <div className="min-h-0 flex flex-1 overflow-hidden">

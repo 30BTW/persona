@@ -103,6 +103,7 @@ func TestReviewSharesRejectsRestartBetweenPlanAndRender(t *testing.T) {
 		out.(*assistantwire.ReviewsListResult).Reviews = []assistantwire.ReviewShareSummary{{ID: "review-1"}}
 		return nil
 	})
+	port.SetExternalReviews(func(context.Context) bool { return true })
 	text, err := port.Call(t.Context(), "local", "chat", "review_shares_list", json.RawMessage(`{}`))
 	if !restarted || err == nil || text != "" {
 		t.Fatalf("review crossed a runtime restart: restarted=%t, text=%q, err=%v", restarted, text, err)

@@ -101,7 +101,7 @@ describe("更多 in the sidebar", () => {
     expect(pageLinks()).not.toContain("待办");
     act(() => more.click());
     expect(more.getAttribute("aria-expanded")).toBe("true");
-    expect(moreRows()).toEqual(["收件箱", "待办", "外部评审", "定时任务", "知识库", "资源", "设置"]);
+    expect(moreRows()).toEqual(["收件箱", "待办", "定时任务", "知识库", "资源", "设置"]);
     expect(localStorage.getItem("fold:pages:more")).toBe("0");
     // the head's assistant menu lists no pages, only its own Settings row
     const head = await headMenuRows();
@@ -165,8 +165,8 @@ describe("更多 in the sidebar", () => {
     const labels = [...host.querySelectorAll("nav a")].map((a) => a.getAttribute("aria-label"));
     expect(labels).not.toContain("收件箱");
     const more = host.querySelector<HTMLButtonElement>('nav button[aria-haspopup="menu"]')!;
-    // Inbox, put away, and the pages used now and then
-    expect(more.getAttribute("aria-label")).toBe("更多（6 个页面）");
+    // Inbox, put away, and the pages used now and then (review-center is opt-in)
+    expect(more.getAttribute("aria-label")).toBe("更多（5 个页面）");
     act(() => more.click());
     await flush();
     expect(menuRows()).toContain("收件箱");
@@ -202,7 +202,7 @@ describe("设置 › 通用 › 侧栏", () => {
     expect(topPageLinks()).toEqual(["总览", "收件箱", "待办"]);
 
     // pages tucked under More by default appear switched off in Settings, including Settings itself (never locked)
-    for (const [label, key] of [["外部评审", "review-center"], ["定时任务", "routines"], ["知识库", "kb"], ["资源", "machines"], ["设置", "settings"]] as const) {
+    for (const [label, key] of [["定时任务", "routines"], ["知识库", "kb"], ["资源", "machines"], ["设置", "settings"]] as const) {
       expect(sw(label).getAttribute("aria-checked"), label).toBe("false");
       expect(sw(label).disabled, label).toBe(false);
       expect(rowText(key), label).toContain("位于「更多」中");

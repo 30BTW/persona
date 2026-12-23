@@ -353,7 +353,15 @@ export struct ReviewShareSheet {
 
       Scroll() {
         Column({ space: Tokens.spaceM }) {
-          if (this.created) {
+          if (!this.model.isExternalReviewModuleAllowed()) {
+            Text(tr('review_center_unsupported'))
+              .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('bodyUi'))
+              .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+              .fontColor(Colors.secondary)
+              .width('100%')
+              .id('review_share.unsupported')
+          } else if (this.created) {
             this.createdView(this.created)
           } else {
             if (this.existingReviewId) {

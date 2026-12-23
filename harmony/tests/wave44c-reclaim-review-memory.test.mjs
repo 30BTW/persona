@@ -212,6 +212,8 @@ function reviewClient(get) {
     async requestDirect(path) { writes.push(path); return {}; }
   };
   const model = {profile:{id:'hub',manager:'manager'}, demo:false, connected:true, repo:()=>repo,
+    features:['modules','module.external-review'],
+    isExternalReviewModuleAllowed(){ return !this.demo && this.connected && this.features.includes('modules') && this.features.includes('module.external-review'); },
     scope:()=>'hub/manager', connectionGeneration:()=>generation, pairingRevision:()=>0, owns:g=>g===generation,
     observeEvents:()=>()=>{}, retire:()=>{generation++}};
   return {model,writes};

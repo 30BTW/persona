@@ -775,8 +775,9 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
     }
     // The modules on for this hub (Modules.kt): carried by the build, and offered by the hub when they need a feature.
     // pageModules also keeps modules with keepsHistory so retained history links stay readable when switched off.
-    val (modules, pageModules) = remember(hubFeatures) {
-        persona.android.Modules.carried.active(hubFeatures) to persona.android.Modules.carried.pageModules(hubFeatures)
+    val connected = connection == ConnectionState.Online
+    val (modules, pageModules) = remember(hubFeatures, connected) {
+        persona.android.Modules.carried.active(hubFeatures, connected) to persona.android.Modules.carried.pageModules(hubFeatures, connected)
     }
     // The modules' items in the assistant's title menu, asked each time the Persona tab shows while connected.
     val moduleUi = { id: String -> persona.core.moduleapi.ModuleUiContext(navigator, session.modules[id],
@@ -791,7 +792,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
             buildShellStarterComposerSlot(modules, navigator, session.modules, connection)
     }
     val appContext = LocalContext.current.applicationContext
-    val moduleSettingsPages = remember(hubFeatures) { persona.android.Modules.carried.settingsPages(hubFeatures) }
+    val moduleSettingsPages = remember(hubFeatures, connected) { persona.android.Modules.carried.settingsPages(hubFeatures, connected) }
     val modulePlaces = remember(modules) { modules.flatMap { it.places }.toSet() }
     // The window decides the layout (WindowSizeClass and the fold posture), never the device model: split screen,
     // free-form windows, rotation and folding all just recompose this.

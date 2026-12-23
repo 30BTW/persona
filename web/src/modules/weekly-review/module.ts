@@ -15,6 +15,7 @@ export const weeklyReviewFeature = moduleFeature("weekly-review");
 export const weeklyReview: ModuleDescriptor = {
   id: "weekly-review",
   feature: weeklyReviewFeature,
+  defaultOff: true,
   keepsHistory: true,
   title: () => t("settings-features.module_weekly_review"),
   description: () => t("settings-features.module_weekly_review_hint"),

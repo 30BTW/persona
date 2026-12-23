@@ -1587,7 +1587,20 @@ export struct ReviewCenterPage {
 
   build() {
     Column({ space: 0 }) {
-      if (this.store.selectedId) {
+      if (!this.model.isExternalReviewModuleAllowed()) {
+        PersonaSheetHeader({
+          title: tr('review_center_title'),
+          closeIdentity: 'review_center.close',
+          onClose: (): void => this.onClose(),
+          showDivider: true
+        })
+        PersonaEmptyState({
+          symbol: Symbols.document,
+          title: tr('review_center_title'),
+          message: tr('review_center_unsupported'),
+          identity: 'review_center.unsupported'
+        })
+      } else if (this.store.selectedId) {
         ForEach([this.store.selectedVisit], (visit: number) => {
           this.selectedPane(this.store.selectedId)
         }, (visit: number) => String(visit))

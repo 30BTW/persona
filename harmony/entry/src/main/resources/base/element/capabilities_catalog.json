@@ -88,6 +88,8 @@
     { "name": "capabilities_module_engines_extra_desc", "value": "Enable additional terminal and command-line collaboration engines on connected computers." },
     { "name": "capabilities_module_execution_pools_title", "value": "Execution Pools" },
     { "name": "capabilities_module_execution_pools_desc", "value": "Group computers and shared gateways into reusable pools for flexible task placement." },
+    { "name": "capabilities_module_external_review_title", "value": "External Reviews" },
+    { "name": "capabilities_module_external_review_desc", "value": "Publish frozen document snapshots for external review, invite reviewers, and collect threaded comments." },
     { "name": "capabilities_module_github_title", "value": "GitHub" },
     { "name": "capabilities_module_github_desc", "value": "Sync repositories, pull requests, and check updates into your Inbox." },
     { "name": "capabilities_module_health_title", "value": "Health Tracking" },

@@ -40,13 +40,14 @@ export function resolveCategoryIcon(icon?: string): IconName {
   return supportsIcon(icon) ? (icon as IconName) : "tag";
 }
 
-/** Localized copy keys and icons for all 22 built-in server modules (kept in lazy settings-integrations namespace). */
+/** Localized copy keys and icons for all 23 built-in server modules (kept in lazy settings-integrations namespace). */
 const BUILTIN_MODULE_META: Record<string, { key: string; icon: IconName }> = {
   briefing: { key: "briefing", icon: "sun" },
   "cache-monitor": { key: "cache_monitor", icon: "gauge" },
   "computer-use": { key: "computer_use", icon: "machine" },
   "engines-extra": { key: "engines_extra", icon: "terminal" },
   "execution-pools": { key: "execution_pools", icon: "hub" },
+  "external-review": { key: "external_review", icon: "read" },
   github: { key: "github", icon: "git" },
   health: { key: "health", icon: "heart" },
   imessage: { key: "imessage", icon: "chat" },

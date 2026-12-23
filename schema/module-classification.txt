@@ -33,6 +33,7 @@ module knowledge-history
 module office
 module screen-share
 module execution-pools
+module external-review
 module phone-extra
 module computer-use
 module engines-extra

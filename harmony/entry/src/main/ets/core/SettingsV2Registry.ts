@@ -1,4 +1,4 @@
-import { HEALTH_MODULE_FEATURE, isOptInHubModuleAllowed, RECORDING_MODULE_FEATURE } from './HubModules.ts';
+import { HEALTH_MODULE_FEATURE, isOptInHubModuleAllowed, RECORDING_MODULE_FEATURE, WEEKLY_REVIEW_MODULE_FEATURE } from './HubModules.ts';
 
 /**
  * Pure TypeScript Settings v2 taxonomy, gating, routing, search, Hub status, and modified detection.
@@ -63,6 +63,7 @@ export interface SettingsV2EntryMeta {
   requiresPairedHub: boolean;
   requiresRecordingModule?: boolean;
   requiresHealthModule?: boolean;
+  requiresWeeklyReviewModule?: boolean;
   requiresScreenSharing?: boolean;
   requiresAlarms?: boolean;
   /** Direct native navigation page identifier (normally same as `id`). */
@@ -259,7 +260,7 @@ const ENTRIES: SettingsV2EntryMeta[] = [
     searchTerms: ['memory', '记忆', 'メモリ'] },
   { id: 'about_me', category: 'memory', titleKey: 'settings_v2_about_me_title', assistantScoped: true, requiresPairedHub: true, routePage: 'assistant',
     searchTerms: ['about me', 'notes', 'persona notes', '关于我', '说明', '私について'] },
-  { id: 'weekly_review', category: 'memory', titleKey: 'weekly_review_title', assistantScoped: true, requiresPairedHub: true,
+  { id: 'weekly_review', category: 'memory', titleKey: 'weekly_review_title', assistantScoped: true, requiresPairedHub: true, requiresWeeklyReviewModule: true,
     searchTerms: ['weekly review', '每周回顾', '週間レビュー'] },
 
   // Intelligence > Knowledge (single-entry category routing directly to 'phone_knowledge_selection')
@@ -475,6 +476,9 @@ function entryVisible(entry: SettingsV2EntryMeta, ctx: SettingsV2VisibilityConte
   }
   if (entry.requiresHealthModule) {
     if (!isOptInHubModuleAllowed(HEALTH_MODULE_FEATURE, ctx.features, liveConnected)) return false;
+  }
+  if (entry.requiresWeeklyReviewModule) {
+    if (!isOptInHubModuleAllowed(WEEKLY_REVIEW_MODULE_FEATURE, ctx.features, liveConnected)) return false;
   }
   if (entry.requiresScreenSharing && !ctx.hasScreenSharing) return false;
   if (entry.requiresAlarms && !ctx.hasAlarms) return false;

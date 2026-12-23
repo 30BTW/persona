@@ -47,6 +47,8 @@ function makeModel({ requestDirect, call, requestBytes }) {
     profile: { id: 'hub-1', manager: 'owner', name: 'Owner', baseUrl: 'https://hub.example' },
     demo: false,
     connected: true,
+    features: ['modules', 'module.external-review'],
+    isExternalReviewModuleAllowed: () => true,
     scope: () => 'hub-1/owner',
     connectionGeneration: () => 1,
     pairingRevision: () => 0,

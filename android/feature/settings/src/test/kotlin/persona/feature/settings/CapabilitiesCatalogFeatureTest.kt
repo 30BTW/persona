@@ -764,8 +764,8 @@ class CapabilitiesCatalogFeatureTest {
     }
 
     @Test
-    fun all22BuiltinModulesHaveLocalizedCopyAcrossEnZhJa() {
-        assertEquals(22, KNOWN_BUILTIN_MODULE_IDS.size)
+    fun all23BuiltinModulesHaveLocalizedCopyAcrossEnZhJa() {
+        assertEquals(23, KNOWN_BUILTIN_MODULE_IDS.size)
         val context = ApplicationProvider.getApplicationContext<Context>()
         for (lang in listOf("en", "zh-CN", "ja")) {
             val config = Configuration(context.resources.configuration).apply { setLocale(Locale.forLanguageTag(lang)) }

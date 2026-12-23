@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { enabledNavItems, useModuleStates } from "../../../core/module-host";
+import { enabledNavItems, moduleOn, useModuleStates } from "../../../core/module-host";
 import { t } from "../../../i18n";
 import { ApiError } from "../../../lib/api";
 import { useLoadedArtifactsEnabled } from "../../../lib/artifacts-availability";
@@ -95,6 +95,7 @@ export function useAllSidebarPages(): NavPage[] {
     return buildSidebarPages({
       modules: enabledNavItems(), extensionPages, shown: slotManager, colored, split, todosSupported, messagesHome,
       stars: starredSetting && starredSupported ? loadedStars ?? 0 : null, board: boardEnabled, artifactsEnabled,
+      externalReviewEnabled: moduleOn("external-review"),
     });
   }, [
     artifactsEnabled,

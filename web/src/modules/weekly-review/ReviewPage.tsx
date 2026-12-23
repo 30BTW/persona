@@ -3,14 +3,13 @@
 // /reviews/<id>/call/<call id> is the review meeting's call answered here (call.ts): Persona walks the review there; a
 // call this page does not hold (a reload) shows the review as it is.
 import { useEffect, useRef, useState } from "react";
-import { hubServes, useModuleStates, type ModulePageProps } from "../../core/module-host";
+import { moduleOn, useModuleStates, type ModulePageProps } from "../../core/module-host";
 import { t } from "../../i18n";
 import { credentialOwner, errorText } from "../../lib/api";
 import { navigate } from "../../lib/router";
 import { Button, IconButton, Loading, toast } from "../../ui/atoms";
 import { reviewPath, reviewSettingsHref, startReview, useReview } from "./api";
 import { reviewCall } from "./call";
-import { weeklyReviewFeature } from "./module";
 import { Presenter } from "./Presenter";
 import { ReviewCall } from "./ReviewCall";
 
@@ -23,7 +22,7 @@ export function ReviewPage({ path, manager, onToggleSidebar }: ModulePageProps) 
 
 function ReviewView({ id, callId, manager, onToggleSidebar }: { id: string; callId?: string; manager?: string; onToggleSidebar?: () => void }) {
   useModuleStates();
-  const active = hubServes(weeklyReviewFeature, undefined, manager);
+  const active = moduleOn("weekly-review", undefined, manager);
   const call = callId ? reviewCall(callId) : undefined;
   const { review, error, reload, replace } = useReview(id, active, manager);
   const [starting, setStarting] = useState(false);

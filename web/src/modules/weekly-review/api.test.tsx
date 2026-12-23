@@ -190,7 +190,21 @@ describe("useReview async race & polling safety", () => {
   });
 });
 
+import { registerModule, resetModulesForTest } from "../../core/module-host";
+import { optInModules } from "../../test/opt-in-modules";
+import { reset as resetStore } from "../../lib/store";
+import { weeklyReview } from "./module";
+
 describe("ReviewPage retry safety", () => {
+  beforeEach(() => {
+    resetModulesForTest();
+    registerModule(weeklyReview);
+    optInModules("weekly-review");
+  });
+  afterEach(() => {
+    resetModulesForTest();
+    resetStore();
+  });
   it("reads a saved review and opens its integration settings for the named assistant", async () => {
     act(() => root.render(<ReviewPage path={["2026-W48"]} manager="work" />));
     const request = hub.getRequests[0]!;

@@ -2,7 +2,7 @@
 // each week and when, what it may read, Review my week, and the past reviews. Off by default; every change is the whole
 // settings object, saved at once (the hub answers the settings now in force).
 import { useEffect, useRef, useState } from "react";
-import { hubServes, useModuleStates, type ModuleSettingsProps } from "../../core/module-host";
+import { moduleOn, useModuleStates, type ModuleSettingsProps } from "../../core/module-host";
 import { formatLocale, t } from "../../i18n";
 import { credentialOwner, errorText } from "../../lib/api";
 import { navigate } from "../../lib/router";
@@ -10,14 +10,13 @@ import { Button, Loading, Pill, toast } from "../../ui/atoms";
 import { Group, Row, RowFailed, settingsInputClass, Switch } from "../../views/settings/SettingsParts";
 import { WEEKLY_REVIEW_CALL_MODES, type WeeklyReviewCallMode, type WeeklyReviewSettings, type WeeklyReviewSummary } from "../../lib/weekly-review-wire";
 import { getReviewSettings, listReviews, putReviewSettings, reviewPath, startReview } from "./api";
-import { weeklyReviewFeature } from "./module";
 
 /** Monday first, as the hub numbers them (1 Monday … 7 Sunday). */
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
 
 export function ReviewSettings({ manager }: ModuleSettingsProps) {
   useModuleStates();
-  const active = hubServes(weeklyReviewFeature, undefined, manager);
+  const active = moduleOn("weekly-review", undefined, manager);
   return (
     <div>
       {active && <ReviewOptions key={`options:${manager ?? ""}`} manager={manager} />}

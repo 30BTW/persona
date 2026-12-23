@@ -60,7 +60,15 @@ internal fun HubFileHandoffPage(
 
     val targetApiPath = route.targetApiPath
     val signer = session.urlSigner
-    if (targetApiPath == null || signer == null) {
+    val features by session.features.collectAsStateWithLifecycle()
+    val connState by session.connection.state.collectAsStateWithLifecycle()
+    val reviewShareBlocked = targetApiPath?.startsWith("/api/v1/review-shares/") == true &&
+        !persona.core.moduleapi.ModuleRegistry.isOptInActive(
+            persona.core.moduleapi.HubModule.ExternalReview,
+            features,
+            connected = connState == persona.core.contracts.api.ConnectionState.Online,
+        )
+    if (targetApiPath == null || signer == null || reviewShareBlocked) {
         UnavailablePage(stringResource(R.string.app_page_unavailable), navigator)
         return
     }

@@ -3,6 +3,10 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../i18n";
+import { registerModule, resetModulesForTest } from "../core/module-host";
+import { externalReview } from "../modules/external-review/module";
+import { optInModules } from "../test/opt-in-modules";
+import { reset as resetStore } from "../lib/store";
 import { clientCompatRefusal, resetClientCompatRefusal, setToken } from "../lib/api";
 import { defaultReviewTitle, extractLocalReviewAssets, resolveLocalReviewAssets } from "./review-assets";
 import { parse, routePath } from "../lib/router";
@@ -31,6 +35,9 @@ function jsonResp(data: unknown, status = 200) {
 
 beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  resetModulesForTest();
+  registerModule(externalReview);
+  optInModules("external-review");
   await initI18n("en");
   setToken("owner-token-1");
 });
@@ -39,6 +46,8 @@ afterEach(async () => {
   resetClientCompatRefusal();
   setToken("");
   resetReviewsUnreadForTest();
+  resetModulesForTest();
+  resetStore();
   await initI18n("zh-Hans");
 });
 

@@ -32,6 +32,7 @@ const moduleCatalogs: Record<string, Record<string, () => Promise<Catalog>>> = {
   lark: import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=module-lark" }),
   "screen-share": import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=module-screen-share" }),
   "weekly-review": import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=module-weekly-review" }),
+  "external-review": import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=module-external-review" }),
   "execution-pools": import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=module-execution-pools" }),
   "personal-todos": import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=module-personal-todos" }),
   "task-workspace": import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=module-task-workspace" }),
@@ -45,7 +46,7 @@ function expected(lang: string, kind: "client" | "admin"): Record<string, string
   const read = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8")) as Record<string, string>;
   const resources = Object.fromEntries(files.map((name) => [`./${name}`, read(name)]));
   if (kind === "client") {
-    for (const id of ["office", "mail", "execution-pools", "personal-todos", "task-workspace"]) {
+    for (const id of ["office", "mail", "external-review", "execution-pools", "personal-todos", "task-workspace"]) {
       resources[`./${id}.json`] = JSON.parse(readFileSync(join(dir, "../../../modules", id, "locales", lang, `${id}.json`), "utf8"));
     }
   }

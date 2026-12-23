@@ -18,7 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/hub/hubttft"
-	"github.com/nwverse/persona/server/internal/hub/publicshare"
+	"github.com/nwverse/persona/server/internal/hub/reviewshares"
 	"github.com/nwverse/persona/server/internal/hub/reviewshares/reviewsections"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -468,6 +468,9 @@ func derefTime(t *time.Time) time.Time {
 }
 
 func (h *Hub) assistantReviewsList(ctx context.Context, from string, req assistantwire.ReviewsListParams) (assistantwire.ReviewsListResult, error) {
+	if h.externalReviewDisabledFor(from) {
+		return assistantwire.ReviewsListResult{}, errors.New("external review module is disabled")
+	}
 	store := h.reviewStore()
 	if store == nil {
 		return assistantwire.ReviewsListResult{}, errors.New("review store unavailable")
@@ -497,12 +500,15 @@ func (h *Hub) assistantReviewsList(ctx context.Context, from string, req assista
 		if !h.reviewOwnedBy(ctx, from, s.SourceMachine) {
 			continue
 		}
-		out.Reviews = append(out.Reviews, reviewShareSummaryWire(s, now))
+		out.Reviews = append(out.Reviews, reviewshares.SummaryWire(s, now))
 	}
 	return out, nil
 }
 
 func (h *Hub) assistantReviewsGet(ctx context.Context, from string, req assistantwire.ReviewsGetParams) (assistantwire.ReviewsGetResult, error) {
+	if h.externalReviewDisabledFor(from) {
+		return assistantwire.ReviewsGetResult{}, errors.New("external review module is disabled")
+	}
 	store := h.reviewStore()
 	if store == nil {
 		return assistantwire.ReviewsGetResult{}, errors.New("review store unavailable")
@@ -567,35 +573,11 @@ func (h *Hub) assistantReviewsGet(ctx context.Context, from string, req assistan
 		})
 	}
 	return assistantwire.ReviewsGetResult{
-		Review:        reviewShareSummaryWire(*snap, now),
+		Review:        reviewshares.SummaryWire(*snap, now),
 		Comments:      wireComments,
 		Events:        wireEvents,
 		SectionTitles: sectionTitles,
 	}, nil
-}
-
-func reviewShareSummaryWire(s db.ReviewSnapshot, now time.Time) assistantwire.ReviewShareSummary {
-	return assistantwire.ReviewShareSummary{
-		ID:                   assistantwire.ReviewShareID(s.ID),
-		TokenPreview:         s.TokenPreview,
-		Title:                s.Title,
-		Status:               publicshare.Status(s, now),
-		Locked:               s.Locked,
-		HasPasscode:          s.HasPasscode,
-		SourceMachine:        s.SourceMachine,
-		SourceSession:        s.SourceSession,
-		SourceItemID:         assistantwire.ReviewShareSourceItemID(s.SourceItemID),
-		SupersedesSnapshotID: assistantwire.ReviewShareID(s.SupersedesSnapshotID),
-		CommentCount:         s.CommentCount,
-		UnreadCommentCount:   s.UnreadCommentCount,
-		OpenCommentCount:     s.OpenCommentCount,
-		ResolvedCommentCount: s.ResolvedCommentCount,
-		AssetCount:           s.AssetCount,
-		ExpiresAt:            derefTime(s.ExpiresAt),
-		RevokedAt:            derefTime(s.RevokedAt),
-		CreatedAt:            s.CreatedAt,
-		UpdatedAt:            s.UpdatedAt,
-	}
 }
 
 // describeDevices names the owner's active full or read-only signed-in devices matching ids (#21320).

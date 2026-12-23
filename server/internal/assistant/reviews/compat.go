@@ -401,7 +401,7 @@ func (bridge WeeklyCompat) Project(ctx context.Context, view *assistantwire.Modu
 		view.Loaded = withAlias(view.Loaded, WeeklyID, loaded)
 		view.HotReload = withAlias(view.HotReload, WeeklyID, true)
 		view.Disabled = withAlias(view.Disabled, WeeklyID, !loaded)
-		view.Enabled = withAlias(view.Enabled, WeeklyID, false)
+		view.Enabled = withAlias(view.Enabled, WeeklyID, loaded)
 		return withAlias(features, "module."+WeeklyID, loaded), nil
 	}
 	return nil, extension.ErrIdentity

@@ -366,12 +366,13 @@ export class ReviewCenterStore {
     if (!model.owns(this.boundGeneration, this.boundScope)) return;
     if (type === 'hello') {
       Promise.resolve().then(() => {
-        if (model === this.boundModel && model.owns(this.boundGeneration, this.boundScope) && model.connected && !model.demo) {
+        if (model === this.boundModel && model.owns(this.boundGeneration, this.boundScope) && model.isExternalReviewModuleAllowed()) {
           void this.refreshList(model);
         }
       });
       return;
     }
+    if (!model.isExternalReviewModuleAllowed()) return;
     const signal = isReviewDigestNotification(type, payload);
     if (!signal.shouldRefresh) return;
     void this.refreshList(model);
@@ -452,6 +453,12 @@ export class ReviewCenterStore {
     }
     if (!model.connected) {
       this.listError = 'review_share_error_offline';
+      return;
+    }
+    if (!model.isExternalReviewModuleAllowed()) {
+      this.unsupported = true;
+      this.listError = '';
+      this.setSummaryList([]);
       return;
     }
     const generation = model.connectionGeneration();
@@ -708,6 +715,11 @@ export class ReviewCenterStore {
     }
     if (!model || !model.profile.id || model.demo || !model.connected) {
       this.mutationError = 'review_share_error_offline';
+      return undefined;
+    }
+    if (!model.isExternalReviewModuleAllowed()) {
+      this.unsupported = true;
+      this.mutationError = 'review_center_unsupported';
       return undefined;
     }
 

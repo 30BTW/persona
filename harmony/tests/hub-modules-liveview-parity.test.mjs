@@ -4,15 +4,18 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import {
+  EXTERNAL_REVIEW_MODULE_FEATURE,
   HUB_MODULES_MARKER,
   HUB_MODULE_PREFIX,
   LARK_MODULE_FEATURE,
   MAIL_MODULE_FEATURE,
   RECORDING_MODULE_FEATURE,
+  WEEKLY_REVIEW_MODULE_FEATURE,
   extractPublishedModules,
   hasRegisteredPushRoute,
   isHubModuleAllowed,
   isHubPageHidden,
+  isOptInHubModuleAllowed,
   parseHiddenHubPages,
   shouldEndLiveViewOnBackground
 } from '../entry/src/main/ets/core/HubModules.ts';
@@ -264,6 +267,35 @@ test('HubModules constants and module flag checks align with iOS HubModules.allo
   assert.equal(isRecordingModuleAllowed(['modules', 'module.mail'], ['module.recording']), false);
   assert.equal(isRecordingModuleAllowed(['modules', 'module.recording'], []), true);
   assert.deepEqual(parseStoredHubModules(serializeStoredHubModules(['module.mail'])), ['module.mail']);
+
+  // Strict opt-in for external-review and weekly-review across live/disconnected/legacy/independent toggles
+  assert.equal(EXTERNAL_REVIEW_MODULE_FEATURE, 'module.external-review');
+  assert.equal(WEEKLY_REVIEW_MODULE_FEATURE, 'module.weekly-review');
+  for (const feat of [EXTERNAL_REVIEW_MODULE_FEATURE, WEEKLY_REVIEW_MODULE_FEATURE]) {
+    assert.equal(isOptInHubModuleAllowed(feat, [], true), false);
+    assert.equal(isOptInHubModuleAllowed(feat, ['ws_notify', feat], true), false);
+    assert.equal(isOptInHubModuleAllowed(feat, ['modules'], true), false);
+    assert.equal(isOptInHubModuleAllowed(feat, ['modules', feat], false), false);
+    assert.equal(isOptInHubModuleAllowed(feat, ['modules', feat], true), true);
+  }
+  assert.equal(isOptInHubModuleAllowed(EXTERNAL_REVIEW_MODULE_FEATURE, ['modules', WEEKLY_REVIEW_MODULE_FEATURE], true), false);
+  assert.equal(isOptInHubModuleAllowed(WEEKLY_REVIEW_MODULE_FEATURE, ['modules', EXTERNAL_REVIEW_MODULE_FEATURE], true), false);
+
+  const client = createClient();
+  client.demo = false;
+  client.connected = true;
+  client.features = ['modules'];
+  assert.equal(client.isExternalReviewModuleAllowed(), false);
+  assert.equal(client.isWeeklyReviewModuleAllowed(), false);
+  client.features = ['modules', EXTERNAL_REVIEW_MODULE_FEATURE];
+  assert.equal(client.isExternalReviewModuleAllowed(), true);
+  assert.equal(client.isWeeklyReviewModuleAllowed(), false);
+  client.connected = false;
+  assert.equal(client.isExternalReviewModuleAllowed(), false);
+  client.connected = true;
+  client.features = ['modules', WEEKLY_REVIEW_MODULE_FEATURE];
+  assert.equal(client.isExternalReviewModuleAllowed(), false);
+  assert.equal(client.isWeeklyReviewModuleAllowed(), true);
 });
 
 test('parseHiddenHubPages handles pages.hidden, hidden, hidden_pages, arrays, and malformed JSON fail-open', () => {

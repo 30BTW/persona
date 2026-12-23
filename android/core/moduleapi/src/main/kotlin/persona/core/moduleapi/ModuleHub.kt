@@ -1,5 +1,6 @@
 package persona.core.moduleapi
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import okhttp3.OkHttpClient
 
@@ -12,6 +13,8 @@ interface ModuleHub {
     val identity: String
     /** The hub's hello features (`Hello.features`). */
     val features: StateFlow<Set<String>>
+    /** Whether the hub currently has a live online connection (used for strict opt-in [PersonaModule.defaultOff] gates). */
+    val online: StateFlow<Boolean> get() = MutableStateFlow(true)
     /** The hub's bearer token. */
     val token: String
     /** The pairing's pinned HTTP client. */

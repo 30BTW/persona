@@ -88,6 +88,8 @@
     { "name": "capabilities_module_engines_extra_desc", "value": "接続済みコンピューターで追加のターミナル・コマンド連携エンジンを利用できます。" },
     { "name": "capabilities_module_execution_pools_title", "value": "実行プール" },
     { "name": "capabilities_module_execution_pools_desc", "value": "複数のコンピューターと共有ゲートウェイをプールにまとめ、作業を柔軟に振り分けます。" },
+    { "name": "capabilities_module_external_review_title", "value": "外部レビュー" },
+    { "name": "capabilities_module_external_review_desc", "value": "ドキュメントを固定スナップショットとして公開し、外部レビュアーを招待してコメントを集約します。" },
     { "name": "capabilities_module_github_title", "value": "GitHub" },
     { "name": "capabilities_module_github_desc", "value": "リポジトリやプルリクエスト、チェック状況を同期し、重要な更新を受信箱にまとめます。" },
     { "name": "capabilities_module_health_title", "value": "健康記録" },

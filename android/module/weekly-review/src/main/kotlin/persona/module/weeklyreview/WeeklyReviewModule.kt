@@ -28,11 +28,13 @@ import persona.core.navigation.WeeklyReviewSettingsRoute
 object WeeklyReviewModule : PersonaModule {
     override val id = "weekly-review"
     override val feature = ModuleRegistry.moduleFeature(id)
+    override val defaultOff = true
     override val keepsHistory = true
     override val places = setOf(WeeklyReviewSettingsRoute::class, WeeklyReviewRoute::class)
 
     override fun services(hub: ModuleHub): ModuleServices = WeeklyReviewServices(
         features = hub.features,
+        online = hub.online,
         api = object : WeeklyReviewApi {
             private fun live(): WeeklyReviewApi {
                 if (!hub.isCurrent()) throw CancellationException("Pairing changed")
@@ -73,8 +75,9 @@ object WeeklyReviewModule : PersonaModule {
         }
         entries.entry<WeeklyReviewSettingsRoute> { route ->
             val features by services.features.collectAsStateWithLifecycle()
+            val online by services.online.collectAsStateWithLifecycle()
             val choice by AssistantManagerChoice.current.collectAsStateWithLifecycle()
-            val active = ModuleRegistry.isActive(this@WeeklyReviewModule, features)
+            val active = ModuleRegistry.isOptInActive(this@WeeklyReviewModule, features, connected = online)
             val effectiveManager = resolveManagerHeader(route.manager, choice)
             WeeklyReviewSettingsScreen(
                 api = services.api,
@@ -86,8 +89,9 @@ object WeeklyReviewModule : PersonaModule {
         }
         entries.entry<WeeklyReviewRoute> { route ->
             val features by services.features.collectAsStateWithLifecycle()
+            val online by services.online.collectAsStateWithLifecycle()
             val choice by AssistantManagerChoice.current.collectAsStateWithLifecycle()
-            val active = ModuleRegistry.isActive(this@WeeklyReviewModule, features)
+            val active = ModuleRegistry.isOptInActive(this@WeeklyReviewModule, features, connected = online)
             val effectiveManager = resolveManagerHeader(route.manager, choice)
             WeeklyReviewPresenterScreen(
                 reviewId = route.reviewId,
@@ -113,5 +117,6 @@ internal fun resolveManagerHeader(explicit: String?, choice: AssistantManagerCho
 
 internal class WeeklyReviewServices(
     val features: StateFlow<Set<String>>,
+    val online: StateFlow<Boolean>,
     val api: WeeklyReviewApi,
 ) : ModuleServices

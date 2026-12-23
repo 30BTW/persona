@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { moduleOn } from "../core/module-host";
 import { credentialOwner, getToken, isAppTooOld, onClientCompatRefusal, onCredentialChange } from "../lib/api";
 import type { ReviewSnapshotSummary } from "./review-client";
 import { listReviewShares } from "./review-list";
@@ -73,6 +74,10 @@ export function resetReviewsUnreadForTest() {
 }
 
 export async function refreshReviewsUnread(): Promise<void> {
+  if (!moduleOn("external-review")) {
+    clearReviewUnreadState();
+    return;
+  }
   const token = getToken();
   if (!token) {
     clearReviewUnreadState();
@@ -106,8 +111,9 @@ function handleVisibilityOrFocus() {
   }
 }
 
-function useReviewLifecycle() {
+function useReviewLifecycle(enabled: boolean) {
   useEffect(() => {
+    if (!enabled) return;
     mountCount++;
     if (mountCount === 1) {
       void refreshReviewsUnread();
@@ -146,10 +152,10 @@ function useReviewLifecycle() {
         }
       }
     };
-  }, []);
+  }, [enabled]);
 }
 
-export function useReviewsUnread(): number {
+export function useReviewsUnread(enabled = true): number {
   const count = useSyncExternalStore(
     (cb) => {
       listeners.add(cb);
@@ -157,16 +163,16 @@ export function useReviewsUnread(): number {
         listeners.delete(cb);
       };
     },
-    () => unreadTotal,
+    () => (enabled ? unreadTotal : 0),
     () => 0,
   );
-  useReviewLifecycle();
-  return count;
+  useReviewLifecycle(enabled);
+  return enabled ? count : 0;
 }
 
 const EMPTY_REVIEWS: ReviewSnapshotSummary[] = [];
 
-export function useReviewSnapshots(): ReviewSnapshotSummary[] {
+export function useReviewSnapshots(enabled = true): ReviewSnapshotSummary[] {
   const list = useSyncExternalStore(
     (cb) => {
       listeners.add(cb);
@@ -174,9 +180,9 @@ export function useReviewSnapshots(): ReviewSnapshotSummary[] {
         listeners.delete(cb);
       };
     },
-    () => cachedReviews,
+    () => (enabled ? cachedReviews : EMPTY_REVIEWS),
     () => EMPTY_REVIEWS,
   );
-  useReviewLifecycle();
-  return list;
+  useReviewLifecycle(enabled);
+  return enabled ? list : EMPTY_REVIEWS;
 }

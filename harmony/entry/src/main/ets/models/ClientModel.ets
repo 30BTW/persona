@@ -126,11 +126,14 @@ import { scopeKey, sessionCapabilities, TranscriptReducer, projectTranscriptRows
 import type { WorkInspectionStep, TranscriptProjectionMemory, TranscriptDisplayRow, SessionCapabilityInput, EffectiveSessionCapabilities, TranscriptItem, TranscriptSnapshot, JsonObject } from '../core/Domain';
 import { isHealthModuleAllowed, isRecordingModuleAllowed } from '../core/XiaoYiActions';
 import {
+  EXTERNAL_REVIEW_MODULE_FEATURE,
   LARK_MODULE_FEATURE,
   MAIL_MODULE_FEATURE,
+  WEEKLY_REVIEW_MODULE_FEATURE,
   hasRegisteredPushRoute,
   isHubModuleAllowed,
   isHubPageHidden,
+  isOptInHubModuleAllowed,
   parseHiddenHubPages
 } from '../core/HubModules';
 import { buildNextSuggestionsPayload, parseAssistantNextSuggestions, resolveAuthoritativeNextSuggestions } from '../core/NextSuggestions';
@@ -670,6 +673,12 @@ export class ClientModel {
   }
   isHealthModuleAllowed(): boolean {
     return this.connected && isHealthModuleAllowed(this.features);
+  }
+  isExternalReviewModuleAllowed(): boolean {
+    return !this.demo && isOptInHubModuleAllowed(EXTERNAL_REVIEW_MODULE_FEATURE, this.features, this.connected);
+  }
+  isWeeklyReviewModuleAllowed(): boolean {
+    return this.demo || isOptInHubModuleAllowed(WEEKLY_REVIEW_MODULE_FEATURE, this.features, this.connected);
   }
   canPreviewDemoRecordings(): boolean { return this.demo; }
   mailModuleAllowed(): boolean {

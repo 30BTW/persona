@@ -223,6 +223,8 @@
   "module_engines_extra_desc": "接続済みコンピューターで追加のターミナル・コマンド連携エンジンを利用できます。",
   "module_execution_pools_title": "実行プール",
   "module_execution_pools_desc": "複数のコンピューターと共有ゲートウェイをプールにまとめ、作業を柔軟に振り分けます。",
+  "module_external_review_title": "外部レビュー",
+  "module_external_review_desc": "ドキュメントを固定スナップショットとして公開し、外部レビュアーを招待してコメントを集約します。",
   "module_github_title": "GitHub",
   "module_github_desc": "リポジトリやプルリクエスト、チェック状況を同期し、重要な更新を受信箱にまとめます。",
   "module_health_title": "健康記録",

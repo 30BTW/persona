@@ -112,12 +112,17 @@ export struct RemoteDocumentPage {
   }
 
   private matchedReview(): ReviewSnapshotSummary | undefined {
+    if (!this.model.isExternalReviewModuleAllowed()) return undefined;
     return matchReviewSnapshotForFile(
       this.reviewStore.reviews,
       this.row.path || '',
       this.row.machine || '',
       this.row.session || ''
     );
+  }
+
+  private shareVisibility(): Visibility {
+    return this.model.isExternalReviewModuleAllowed() ? Visibility.Visible : Visibility.None;
   }
 
   private shareDraft(): ReviewShareDraft {
@@ -347,6 +352,7 @@ export struct RemoteDocumentPage {
             .backgroundColor(Colors.action)
             .margin({ right: Tokens.spaceS, bottom: Tokens.spaceXs })
             .accessibilityText(tr('review_center_action_share'))
+            .visibility(this.shareVisibility())
             .onClick(() => {
               this.shareSheetOpen = true;
             })

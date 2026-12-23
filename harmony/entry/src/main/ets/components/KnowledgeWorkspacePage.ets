@@ -4231,7 +4231,7 @@ export struct KnowledgeWorkspacePage {
             Button({ type: ButtonType.Circle }) { SymbolGlyph(Symbols.edit).fontSize(Tokens.symbolFont).fontColor([Colors.link]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('knowledge_edit_metadata'))
               .margin({ right: Tokens.gap, bottom: Tokens.spaceXs })
               .onClick(() => this.workspace.beginEdit()).id('knowledge.edit.open')
-            if (this.kbDetailShareMarkdown().length > 0 && !this.model.demo) {
+            if (this.kbDetailShareMarkdown().length > 0 && this.model.isExternalReviewModuleAllowed()) {
               Button({ type: ButtonType.Capsule }) {
                 Row({ space: Tokens.spaceXs }) {
                   SymbolGlyph($r('sys.symbol.share')).fontSize('15vp').fontColor([Colors.link]).accessibilityLevel('no')
@@ -4252,7 +4252,7 @@ export struct KnowledgeWorkspacePage {
               .onClick(() => this.openKbShareSheet())
               .id('knowledge.share_review')
             }
-            if (this.matchedKbReview()) {
+            if (this.model.isExternalReviewModuleAllowed() && this.matchedKbReview()) {
               Button({ type: ButtonType.Capsule }) {
                 Row({ space: Tokens.spaceXs }) {
                   SymbolGlyph($r('sys.symbol.text_bubble_left_2')).fontSize('15vp').fontColor([Colors.link]).accessibilityLevel('no')
@@ -6108,9 +6108,9 @@ export struct KnowledgeWorkspacePage {
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
-        if ((this.kbDetailShareMarkdown().length > 0 && !this.model.demo) || !!this.matchedKbReview()) {
+        if (this.model.isExternalReviewModuleAllowed() && (this.kbDetailShareMarkdown().length > 0 || !!this.matchedKbReview())) {
           Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center }) {
-            if (this.kbDetailShareMarkdown().length > 0 && !this.model.demo) {
+            if (this.kbDetailShareMarkdown().length > 0 && this.model.isExternalReviewModuleAllowed()) {
               Button({ type: ButtonType.Capsule }) {
                 Row({ space: Tokens.spaceXs }) {
                   SymbolGlyph($r('sys.symbol.share')).fontSize('14vp').fontColor([Colors.link]).accessibilityLevel('no')
@@ -6132,7 +6132,7 @@ export struct KnowledgeWorkspacePage {
               .onClick(() => this.openKbShareSheet())
               .id('knowledge.recording.share_review')
             }
-            if (this.matchedKbReview()) {
+            if (this.model.isExternalReviewModuleAllowed() && this.matchedKbReview()) {
               Button({ type: ButtonType.Capsule }) {
                 Row({ space: Tokens.spaceXs }) {
                   SymbolGlyph($r('sys.symbol.text_bubble_left_2')).fontSize('14vp').fontColor([Colors.link]).accessibilityLevel('no')

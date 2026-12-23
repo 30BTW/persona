@@ -88,6 +88,8 @@
     { "name": "capabilities_module_engines_extra_desc", "value": "在已连接电脑上启用更多终端与命令行协作引擎。" },
     { "name": "capabilities_module_execution_pools_title", "value": "算力能力池" },
     { "name": "capabilities_module_execution_pools_desc", "value": "将多台电脑与共享网关编组为可复用的能力池，按需调度任务。" },
+    { "name": "capabilities_module_external_review_title", "value": "外部评审" },
+    { "name": "capabilities_module_external_review_desc", "value": "将文档发布为冻结快照供外部评审、邀请评审人并收集汇总批注与评论。" },
     { "name": "capabilities_module_github_title", "value": "GitHub" },
     { "name": "capabilities_module_github_desc", "value": "同步代码仓库、拉取请求与检查动态，将重要进展汇总到收件箱。" },
     { "name": "capabilities_module_health_title", "value": "健康记录" },

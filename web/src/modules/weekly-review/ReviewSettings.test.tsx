@@ -52,9 +52,11 @@ vi.mock("../../lib/router", async (orig) => ({
   navigate: (to: string) => void hub.navigated.push(to),
 }));
 
-import { connectModuleHub, MODULES_FEATURE } from "../../core/module-host";
+import { MODULES_FEATURE, registerModule, resetModulesForTest } from "../../core/module-host";
 import { t } from "../../i18n";
-import { getState, reset, subscribe } from "../../lib/store";
+import { getState, reset } from "../../lib/store";
+import { optInModules } from "../../test/opt-in-modules";
+import { weeklyReview } from "./module";
 import { ReviewSettings } from "./ReviewSettings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -67,7 +69,9 @@ const flush = async () => {
 const toggle = (label: string) => host.querySelector<HTMLButtonElement>(`[role=switch][aria-label="${label}"]`)!;
 
 beforeEach(() => {
-  connectModuleHub(getState, subscribe);
+  resetModulesForTest();
+  registerModule(weeklyReview);
+  optInModules("weekly-review");
   hub.settingsReads = 0;
   hub.puts = [];
   hub.refuse = false;

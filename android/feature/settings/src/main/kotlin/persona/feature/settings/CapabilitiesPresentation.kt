@@ -38,13 +38,14 @@ private data class BuiltinModuleMeta(
     val icon: () -> PhIcon,
 )
 
-/** Localized titles, descriptions, and icons for all 22 built-in server modules (aligned with Web). */
+/** Localized titles, descriptions, and icons for all 23 built-in server modules (aligned with Web). */
 private val BUILTIN_MODULE_META: Map<String, BuiltinModuleMeta> = mapOf(
     "briefing" to BuiltinModuleMeta(R.string.settings_cap_module_briefing_title, R.string.settings_cap_module_briefing_desc, { PersonaIcons.today }),
     "cache-monitor" to BuiltinModuleMeta(R.string.settings_cap_module_cache_monitor_title, R.string.settings_cap_module_cache_monitor_desc, { PersonaIcons.diagnostics }),
     "computer-use" to BuiltinModuleMeta(R.string.settings_cap_module_computer_use_title, R.string.settings_cap_module_computer_use_desc, { PersonaIcons.machine }),
     "engines-extra" to BuiltinModuleMeta(R.string.settings_cap_module_engines_extra_title, R.string.settings_cap_module_engines_extra_desc, { PersonaIcons.terminal }),
     "execution-pools" to BuiltinModuleMeta(R.string.settings_cap_module_execution_pools_title, R.string.settings_cap_module_execution_pools_desc, { PersonaIcons.server }),
+    "external-review" to BuiltinModuleMeta(R.string.settings_cap_module_external_review_title, R.string.settings_cap_module_external_review_desc, { PersonaIcons.document }),
     "github" to BuiltinModuleMeta(R.string.settings_cap_module_github_title, R.string.settings_cap_module_github_desc, { PersonaIcons.gitBranch }),
     "health" to BuiltinModuleMeta(R.string.settings_cap_module_health_title, R.string.settings_cap_module_health_desc, { PersonaIcons.health }),
     "imessage" to BuiltinModuleMeta(R.string.settings_cap_module_imessage_title, R.string.settings_cap_module_imessage_desc, { PersonaIcons.message }),

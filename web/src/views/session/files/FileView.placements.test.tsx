@@ -52,6 +52,9 @@ vi.mock("../../../lib/store", async (original) => {
 });
 
 import { initI18n, t } from "../../../i18n";
+import { registerModule, resetModulesForTest } from "../../../core/module-host";
+import { externalReview } from "../../../modules/external-review/module";
+import { optInModules } from "../../../test/opt-in-modules";
 import { setToken } from "../../../lib/api";
 import type { FileContent } from "../../../lib/files";
 import { FILE_WRITE_FEATURE } from "../../../lib/file-ops";
@@ -287,6 +290,9 @@ describe("FileView runtime placement wiring", () => {
   });
 
   it("tucks default More items into the overflow menu and invokes reload and history actions", async () => {
+    resetModulesForTest();
+    registerModule(externalReview);
+    placementsState.features = [...placementsState.features, ...optInModules("external-review")];
     placementsState.value = makeSnapshot();
     const onShowHistory = vi.fn();
     await act(async () => {

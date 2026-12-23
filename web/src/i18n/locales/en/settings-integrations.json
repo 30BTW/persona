@@ -242,6 +242,8 @@
   "module_engines_extra_desc": "Enable additional terminal and command-line collaboration engines on connected computers.",
   "module_execution_pools_title": "Execution Pools",
   "module_execution_pools_desc": "Group computers and shared gateways into reusable pools for flexible task placement.",
+  "module_external_review_title": "External Reviews",
+  "module_external_review_desc": "Publish frozen document snapshots for external review, invite reviewers, and collect threaded comments.",
   "module_github_title": "GitHub",
   "module_github_desc": "Sync repositories, pull requests, and check updates into your Inbox.",
   "module_health_title": "Health Tracking",

@@ -845,6 +845,7 @@ export const HARMONY_BUILTIN_MODULE_IDS: readonly string[] = [
   'computer-use',
   'engines-extra',
   'execution-pools',
+  'external-review',
   'github',
   'health',
   'imessage',
@@ -1403,6 +1404,7 @@ function builtinModuleCopySlug(moduleId: string): string {
     case 'computer-use': return 'computer_use';
     case 'engines-extra': return 'engines_extra';
     case 'execution-pools': return 'execution_pools';
+    case 'external-review': return 'external_review';
     case 'github': return 'github';
     case 'health': return 'health';
     case 'imessage': return 'imessage';

@@ -6,6 +6,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../i18n";
+import { registerModule, resetModulesForTest } from "../core/module-host";
+import { externalReview } from "../modules/external-review/module";
+import { optInModules } from "../test/opt-in-modules";
+import { getState, reset as resetStore } from "../lib/store";
 import { setToken } from "../lib/api";
 import type { FileContent } from "../lib/files";
 import { closePanel, getPanel } from "../lib/panel";
@@ -84,6 +88,10 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(async () => {
+  resetModulesForTest();
+  registerModule(externalReview);
+  optInModules("external-review");
+  Object.assign(getState(), { loaded: true });
   await initI18n("en");
   setToken("synthetic-token");
   closePanel();
@@ -102,6 +110,8 @@ afterEach(async () => {
   document.body.innerHTML = "";
   closePanel();
   setToken("");
+  resetModulesForTest();
+  resetStore();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

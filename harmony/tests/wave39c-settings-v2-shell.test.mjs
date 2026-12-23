@@ -60,7 +60,9 @@ function defaultPairedContext(overrides = {}) {
       'extension_manager',
       'modules',
       'module.recording',
-      'module.health'
+      'module.health',
+      'module.weekly-review',
+      'module.external-review'
     ],
     hasScreenSharing: true,
     hasAlarms: true,
@@ -235,6 +237,12 @@ test('unpaired and demo visibility gating hides Hub-only groups cleanly', () => 
   const pairedOfflineMods = settingsV2EntriesInCategory('modules', defaultPairedContext({ pairedHub: true, connected: false, features: ['modules', 'module.recording', 'module.health'] })).map((e) => e.id);
   assert.ok(!pairedOfflineMods.includes('phone_meeting_options'));
   assert.ok(!pairedOfflineMods.includes('phone_health_reports'));
+
+  // Weekly review follows the same strict opt-in gate under Memory.
+  assert.ok(!settingsV2EntriesInCategory('memory', minimalPaired).some((e) => e.id === 'weekly_review'));
+  assert.ok(!settingsV2EntriesInCategory('memory', defaultPairedContext({ features: ['model_configuration'] })).some((e) => e.id === 'weekly_review'));
+  assert.ok(!settingsV2EntriesInCategory('memory', defaultPairedContext({ pairedHub: true, connected: false, features: ['modules', 'module.weekly-review'] })).some((e) => e.id === 'weekly_review'));
+  assert.ok(settingsV2EntriesInCategory('memory', defaultPairedContext({ features: ['model_configuration', 'modules', 'module.weekly-review'] })).some((e) => e.id === 'weekly_review'));
 
   assert.deepEqual(settingsV2EntriesInCategory('integrations', minimalPaired).map((e) => e.id), ['integrations']);
   assert.equal(resolveSettingsV2CategoryDestination('integrations', minimalPaired).page, 'integrations');

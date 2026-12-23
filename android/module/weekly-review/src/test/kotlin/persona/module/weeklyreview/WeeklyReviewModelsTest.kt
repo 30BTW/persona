@@ -140,12 +140,17 @@ class WeeklyReviewModelsTest {
     fun moduleRegistrationFollowsFeatureFlagKeepsHistoryAndManagerResolution() {
         val registry = ModuleRegistry(listOf(WeeklyReviewModule))
         assertEquals("module.weekly-review", WeeklyReviewModule.feature)
+        assertTrue(WeeklyReviewModule.defaultOff)
         assertTrue(WeeklyReviewModule.keepsHistory)
-        assertEquals(1, registry.settingsPages(emptySet()).size)
-        assertEquals(1, registry.settingsPages(setOf("modules", "module.weekly-review")).size)
+        // Strict opt-in: off before handshake, on older hubs without "modules", or while disconnected.
+        assertTrue(registry.settingsPages(emptySet()).isEmpty())
+        assertTrue(registry.settingsPages(setOf("extensions")).isEmpty())
+        assertTrue(registry.settingsPages(setOf("modules", "module.weekly-review"), connected = false).isEmpty())
+        assertEquals(1, registry.settingsPages(setOf("modules", "module.weekly-review"), connected = true).size)
         assertTrue(registry.settingsPages(setOf("modules")).isEmpty())
         assertTrue(registry.active(setOf("modules")).isEmpty())
         assertEquals(listOf(WeeklyReviewModule), registry.pageModules(setOf("modules")))
+        assertEquals(listOf(WeeklyReviewModule), registry.pageModules(emptySet(), connected = false))
 
         val defaultChoice = AssistantManagerChoice.Choice(hubId = "h1", manager = null, defaultId = "assistant")
         val workChoice = AssistantManagerChoice.Choice(hubId = "h1", manager = "work", defaultId = "assistant")
