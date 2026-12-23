@@ -127,10 +127,75 @@ func TestWideFolderIgnoresLetterCase(t *testing.T) {
 		{p("/USERS"), p("/Users/alice"), true},
 		{p("/Users/alice/proj"), p("/users/Alice"), false},
 		{p("/Users/al"), p("/Users/alice"), false},
-		{p("/srv/site"), "", true},
 	} {
 		if got := wideFolder(tc.dir, tc.home); got != tc.want {
 			t.Errorf("wideFolder(%s, %s) = %v, want %v", tc.dir, tc.home, got, tc.want)
+		}
+	}
+}
+
+// A root is wide when it is the same folder as the home folder (as written or with links followed) or any folder
+// above it, however it is spelled: through a link, in other letters or another Unicode composition (the same folder
+// on macOS; a name that is not there counts as wide anyway), or when the home folder or a folder above it is a link.
+func TestWideRootsByFileIdentity(t *testing.T) {
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(rel string) string {
+		p := filepath.Join(tmp, rel)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	link := func(rel, target string) string {
+		p := filepath.Join(tmp, rel)
+		if err := os.Symlink(target, p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// The home folder is a link into another tree: /homes/user -> /data/user.
+	data := mk("data/user")
+	mk("homes")
+	linkedHome := link("homes/user", data)
+	// A folder above the home folder is a link: /alias -> /real, home /alias/me.
+	realParent := mk("real/me")
+	aliasParent := link("alias", filepath.Dir(realParent))
+	aliasHome := filepath.Join(aliasParent, "me")
+	// A home folder whose name has a composed letter.
+	accented := mk("Jos\u00e9")
+	ordinary := mk("Jos\u00e9/proj")
+	wideFor := func(home string) func(string) bool {
+		w := wideRoots(home, filepath.EvalSymlinks)
+		return func(root string) bool {
+			real, err := filepath.EvalSymlinks(root)
+			if err != nil {
+				real = root
+			}
+			return w(root, real)
+		}
+	}
+	for _, tc := range []struct {
+		name, home, root string
+		want             bool
+	}{
+		{"the written parent of a home that is a link", linkedHome, filepath.Join(tmp, "homes"), true},
+		{"the followed parent of a home that is a link", linkedHome, filepath.Dir(data), true},
+		{"the home itself through its link", linkedHome, linkedHome, true},
+		{"a folder beside the followed home", linkedHome, mk("data/other"), false},
+		{"the real folder behind a linked parent of home", aliasHome, filepath.Dir(realParent), true},
+		{"the linked parent of home", aliasHome, aliasParent, true},
+		{"the home folder in other letters", accented, filepath.Join(tmp, "JOS\u00c9"), true},
+		{"the home folder in decomposed letters", accented, filepath.Join(tmp, "Jose\u0301"), true},
+		{"a folder below the home folder", accented, ordinary, false},
+		{"a folder whose name only starts like home's", accented, mk("Jos\u00e9-other"), false},
+		{"the file system's root", accented, string(filepath.Separator), true},
+		{"home unknown", "", ordinary, true},
+	} {
+		if got := wideFor(tc.home)(tc.root); got != tc.want {
+			t.Errorf("%s: wide(%s) with home %s = %v, want %v", tc.name, tc.root, tc.home, got, tc.want)
 		}
 	}
 }
