@@ -131,6 +131,7 @@ type assistantProc struct {
 	// stderrDone closes when its stderr ends (watchAssistantStderr has read all of it): what a failed start printed
 	// is complete only then. nil for Codex.
 	stderrDone chan struct{}
+	stdoutDone chan struct{} // closes when the Claude stdout reader reaches EOF
 	// ready closes at its first JSON line on stdout (claude): it started. nil for Codex.
 	ready        chan struct{}
 	readyOnce    sync.Once
@@ -1845,12 +1846,16 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		n.noteModes(id, mode, noteEffort) // the ordinary start keeps its original ordering
 	}
 	turnresume.ArmFlags(ctx, &execution.TurnResumeToolsDisabled, nil)
+	hasResumeTranscript := func(agent string) bool {
+		return n.assistantHasResumeTranscript(id, execution.ConfigDir, agent == "claude" && !forceFreshRewind && !round.rewind)
+	}
+	var wantResume bool
 	if p == nil {
 		if resume {
 			n.logf("assistant %s: starts its process (%s)", short(id), why)
 		}
 		id = codexspare.BeforeColdStart(codexSparePort{n}, resume, agent, id)
-		wantResume := resume && !forceFreshRewind && (agent == "codex" || agent == traexAgent || n.transcriptPath(id) != "")
+		wantResume = resume && !forceFreshRewind && (agent == "codex" || agent == traexAgent || hasResumeTranscript(agent))
 		if p, err = n.spawnAssistantWith(id, cwd, launcher, wantResume, false, round, execution); err != nil {
 			if perr := preDeliveryErr(); perr != nil {
 				return "", perr
@@ -1933,7 +1938,8 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			return "", err
 		}
 		n.logf("assistant %s: starts its process (%s)", short(id), nodekit.RestartWhy{"cache_warm_after_compaction"})
-		p, err = n.spawnAssistantWith(id, cwd, launcher, p.agent == "codex" || n.transcriptPath(id) != "", false, round, execution)
+		wantResume = p.agent == "codex" || hasResumeTranscript(p.agent)
+		p, err = n.spawnAssistantWith(id, cwd, launcher, wantResume, false, round, execution)
 		if err != nil {
 			return "", assistantStartupRefusal(err)
 		}
@@ -2086,6 +2092,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	if fresh && !p.born.IsZero() {
 		startAttemptsAt = p.born
 	}
+	retryLimit := assistantStartRetries
 	for attempt := 1; ; attempt++ {
 		if proto.IsExternalLauncher(launcher) && ctx.Err() != nil {
 			return "", externalAdapterError(ctx, ctx.Err())
@@ -2222,14 +2229,17 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			if err := preDeliveryErr(); err != nil {
 				return "", err
 			}
-			if p, err = n.spawnAssistant(id, cwd, launcher, resume && n.transcriptPath(id) != "", false, execution); err != nil {
+			wantResume = resume && hasResumeTranscript(p.agent)
+			if p, err = n.spawnAssistant(id, cwd, launcher, wantResume, false, execution); err != nil {
 				return "", err
 			}
 			spawnedHere = true
 			n.noteAssistantRecoveryProcess(ctx, p)
 			continue
 		}
-		if (!p.missingCommand() && !retryControl) || attempt > assistantStartRetries {
+		retryResume := resume && !wantResume && !forceFreshRewind && ctx.Err() == nil &&
+			p.agent == "claude" && p.refusedSessionID() && n.claudeResumeFallback(id, execution.ConfigDir, false)
+		if !retryResume && ((!p.missingCommand() && !retryControl) || attempt > retryLimit) {
 			timing.Mark("start_failed", false)
 			if rewindBackupPath != "" {
 				n.restorePendingRewindReset(id, rewindOrigPath, rewindBackupPath)
@@ -2241,21 +2251,29 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			}
 			return "", p.startRefusal(werr)
 		}
-		// Retry only before user input was written: a missing executable or an unconfirmed startup deadline.
-		n.logf("assistant %s: %s (attempt %d), starting it again in %s", id[:8], werr, attempt, assistantStartRetryDelay)
+		// Retry only before user input was written: a missing executable, an unconfirmed startup deadline or a refused
+		// --session-id.
+		delay := assistantStartRetryDelay
+		if retryResume {
+			n.logf("assistant %s: Claude refused --session-id as already in use, retrying with --resume", short(id))
+			retryLimit, delay = attempt, 0 // the resume is the final start
+		} else {
+			n.logf("assistant %s: %s (attempt %d), starting it again in %s", id[:8], werr, attempt, delay)
+		}
 		select {
 		case <-ctx.Done():
 			if rewindBackupPath != "" {
 				n.restorePendingRewindReset(id, rewindOrigPath, rewindBackupPath)
 			}
 			return "", p.startRefusal(werr)
-		case <-time.After(assistantStartRetryDelay):
+		case <-time.After(delay):
 		}
 		// No user input was delivered on this attempt. Restore the requested settings for the new process.
 		// Keep the original choices when retrying that transient startup failure.
 		n.noteModes(id, retryMode, retryEffort)
 		n.persistModesIn(id, cwd, retryMode, retryEffort)
-		if p, err = n.spawnAssistantWith(id, cwd, launcher, resume && !forceFreshRewind && n.transcriptPath(id) != "", false, round, execution); err != nil {
+		wantResume = retryResume || resume && !forceFreshRewind && hasResumeTranscript(p.agent)
+		if p, err = n.spawnAssistantWith(id, cwd, launcher, wantResume, false, round, execution); err != nil {
 			if rewindBackupPath != "" {
 				n.restorePendingRewindReset(id, rewindOrigPath, rewindBackupPath)
 			}
@@ -2656,6 +2674,9 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 				}
 			}
 		}
+	}
+	if p.stdoutDone != nil && sc.Err() == nil {
+		close(p.stdoutDone)
 	}
 	stopUnreadAssistant(p.ownerOr(started).logger, p, short(p.id), sc.Err())
 }

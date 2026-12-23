@@ -4704,7 +4704,7 @@ func claudeProbe(ctx context.Context) (version string, missing bool) {
 }
 
 func claudeProbeResult(out []byte, err error, timedOut bool) (string, bool) {
-	return nodekit.ClaudeProbeResult(out, err, timedOut, func(lines []string, exit127 bool) string { return missingFrom("claude", lines, exit127) })
+	return nodekit.ClaudeProbeResult(out, err, timedOut, func(lines []string, exit127 bool) string { return nodekit.MissingFrom("claude", lines, exit127) })
 }
 func parseClaudeVersion(out string) string { return nodekit.ParseClaudeVersion(out) }
 
