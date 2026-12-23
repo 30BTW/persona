@@ -72,8 +72,8 @@ type Host interface {
 	// Shown is items as the apps read them: task notices and plan snapshots worked out, message cards settled and
 	// filed, archived cards left out.
 	Shown(ctx context.Context, conversation string, items []assistantwire.FeedItem) []assistantwire.FeedItem
-	// TodoOpen says whether to-do id is in memory and not done.
-	TodoOpen(id string) bool
+	// Todo says whether to-do id is kept, and whether it is not done.
+	Todo(id string) (kept, open bool)
 	// TodosHidden is which of the to-dos ids (and others it had to decide too) an extension's token is not shown, by
 	// id; one it leaves out it did not judge.
 	TodosHidden(ctx context.Context, ids []string) map[string]bool

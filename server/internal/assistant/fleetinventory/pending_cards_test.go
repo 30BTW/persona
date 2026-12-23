@@ -63,8 +63,8 @@ func TestTheTodosOfCards(t *testing.T) {
 		}
 		return out
 	}
-	cards := []proto.Interaction{{ID: "a", SessionID: "s1", TodoID: "own", ToolInput: json.RawMessage(`{"todo_id":"asked"}`)}, proto.Interaction{ID: "b", SessionID: "s3"}.WithTodoTitle("Lent", "deleted"), {ID: "c"}}
-	if got := CardTodos(cards, runs); !slices.Equal(got, []string{"asked", "before", "deleted", "now", "own"}) {
+	cards := []proto.Interaction{{ID: "a", SessionID: "s1", TodoID: "own", ToolInput: json.RawMessage(`{"todo_id":"todo_asked"}`)}, proto.Interaction{ID: "b", SessionID: "s3"}.WithTodoTitle("Lent", "deleted"), {ID: "c"}}
+	if got := CardTodos(cards, runs); !slices.Equal(got, []string{"before", "deleted", "now", "own", "todo_asked"}) {
 		t.Errorf("the to-dos cards may name: %v", got)
 	}
 	if got := TellCards(cards); len(got.Interactions) != 3 || len(got.Titles) != 3 || got.Titles["b"].SessionTodo != "deleted" || got.Titles["b"].Own {

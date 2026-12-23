@@ -516,15 +516,37 @@ func TestAnExtensionReadsNoNameOfATodoItIsNotShown(t *testing.T) {
 			TaskTitle: apartRenamedTitle, TodoID: wireids.TodoID(apart.open), ToolInput: json.RawMessage(`{"todo_id":"` + apart.open + `","questions":[]}`)}
 		mustSeedSetting(t, database.InsertInteraction(ctx, card))
 		mustSeedSetting(t, database.FinishInteraction(ctx, card.ID, "resolved", &proto.Resolution{Answers: map[string]string{"Which form?": "The blue one"}}))
+		// A card that is no question is kept without its to-do. Its session had no title, and was given its to-do's then.
+		lent := proto.Interaction{ID: "ix_lent", MachineID: "server", SessionID: apartChat, Cwd: "/work", Kind: proto.IxPermission, Summary: "Run the check", CreatedAt: at.Add(time.Second),
+			SessionTitle: apartRenamedTitle, ToolName: "Bash"}
+		mustSeedSetting(t, database.InsertInteraction(ctx, lent))
+		mustSeedSetting(t, database.FinishInteraction(ctx, lent.ID, "resolved", &proto.Resolution{}))
+		// And one about a to-do that was deleted since.
+		const gone, goneTitle = "todo_deleted_since", "Kestrel ledger"
+		about := proto.Interaction{ID: "ix_gone", MachineID: "server", SessionID: apartChat, Cwd: "/work", Kind: proto.IxQuestion, Summary: "Which day?", CreatedAt: at.Add(2 * time.Second),
+			TodoID: gone, TaskTitle: goneTitle, ToolInput: json.RawMessage(`{"todo_id":"` + gone + `"}`)}.WithTodoTitle(goneTitle, gone)
+		mustSeedSetting(t, database.InsertInteraction(ctx, about))
+		mustSeedSetting(t, database.FinishInteraction(ctx, about.ID, "resolved", &proto.Resolution{}))
+		// The assistant asked before it deleted it, in words with its title.
+		asked := proto.Interaction{ID: "ix_delete", MachineID: "server", SessionID: apartChat, Cwd: "/work", Kind: proto.IxPermission, ToolName: "todo_delete", SessionTitle: "Persona",
+			Summary: "Delete the to-do “" + goneTitle + "”", CreatedAt: at.Add(3 * time.Second), ToolInput: json.RawMessage(`{"id":"` + gone + `"}`)}
+		mustSeedSetting(t, database.InsertInteraction(ctx, asked))
+		mustSeedSetting(t, database.FinishInteraction(ctx, asked.ID, "resolved", &proto.Resolution{}))
+		namesGone := func(raw []byte) bool {
+			return strings.Contains(string(raw), gone) || strings.Contains(string(raw), goneTitle)
+		}
 		call := apartBus(t, hub, store)
-		if whole := call("full", "/api/v1/interactions/history"); len(namesAt(t, whole, apart.names)) == 0 {
-			t.Fatalf("the owner's app reads no name on the card: %s", whole)
+		if whole := call("full", "/api/v1/interactions/history"); len(namesAt(t, whole, apart.names)) == 0 || !namesGone(whole) {
+			t.Fatalf("the owner's app reads no name on a card: %s", whole)
 		}
 		told := call("extension", "/api/v1/interactions/history")
 		if at := namesAt(t, told, apart.names); len(at) != 0 {
 			t.Errorf("an extension reads which to-do a card is about: %v", at)
 		}
-		if !strings.Contains(string(told), "Which form?") {
+		if namesGone(told) {
+			t.Errorf("an extension reads of a to-do that was deleted: %s", told)
+		}
+		if !strings.Contains(string(told), "Which form?") || !strings.Contains(string(told), "Run the check") || !strings.Contains(string(told), "Which day?") {
 			t.Errorf("the card is gone: %s", told)
 		}
 	})

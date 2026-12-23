@@ -2110,7 +2110,12 @@ how it was answered: on a device, by an extension, with a credential that names 
 
 An extension's token is never shown a private card, one of the health space, or one whose space cannot be told, and a card's
 `resolution.values` (what was filled into its fields on the phone, such as a password) and the answering device's id and name in
-`answered_via` are left out (see "Never shown to extensions"). A page may then hold fewer cards than `limit` while the cursor still says there is more.
+`answered_via` are left out (see "Never shown to extensions"). A page may then hold fewer cards than `limit` while the cursor still
+says there is more. What names a to-do the extension is not shown is left out of a card as well, also when the to-do was deleted since:
+its `todo_id`, the to-dos its `tool_input` names by id, its `task_title`, and its `session_title` when a session without a title was
+given its to-do's. The `summary` of what the assistant asks about such a to-do itself, as before it deletes one, goes too. Other words
+on a card are its own. For a card kept before whose title it is was recorded, `session_title` is there only while the session still
+has it. While the to-dos cannot be read the answer is 503.
 
 #### Recommendations and who decided
 
@@ -2249,14 +2254,15 @@ extensions configured in `manager.json`, and `trust: owner` extensions included 
   extension is shown it. That is a row's `todo`, `completed_todo` and `creation_id` and the `todo_id` of its `archive_source`, the
   `task_id` of a session's info, a card's `todo_id` and the to-dos its `tool_input` names by id (`todo_id`, `id`, `ids`,
   `todo_ids`), its `task_title`, its `session_title` when a session without a title was given its to-do's, and a task notice's
-  `todo_id`. A row or card about any other to-do reads as one on none, and the list's filters (`todo=`), counts, search and totals
-  take it so. The manager says which may be named, with each computer's list. One that may no longer be named is taken back as soon
-  as what speaks against it is known, before it is judged again; a new one is named once it is judged, usually in the list after the
-  one that first has it. A change of that alone sends the socket the list and the pending cards that read otherwise now, and a read
-  with `since` has the rows it changed. When one is taken back, or no row and no card of a computer names it any more, cursors given
-  before answer `cursor_expired`. While the manager is away, and until it has said so to a hub that just started, no to-do is named.
-  What a session is called and where it runs is its own: its title, its tab's and its space's name, its directory and its branch, a
-  card's words and a chat's are what they are, also when they were named after its to-do.
+  `todo_id`. The `summary` of a card the assistant words with the title of such a to-do goes as well. A row or card about any other
+  to-do reads as one on none, and the list's filters (`todo=`), counts, search and totals take it so. The manager says which may be
+  named, with each computer's list. One that may no longer be named is taken back as soon as what speaks against it is known, before
+  it is judged again; a new one is named once it is judged, usually in the list after the one that first has it. A change of that
+  alone sends the socket the list and the pending cards that read otherwise now, and a read with `since` has the rows it changed.
+  When one is taken back, or no row and no card of a computer names it any more, cursors given before answer `cursor_expired`. While
+  the manager is away, and until it has said so to a hub that just started, no to-do is named. What a session is called and where it
+  runs is its own: its title, its tab's and its space's name, its directory and its branch, a card's other words and a chat's are
+  what they are, also when they were named after its to-do.
 - **Inbox visibility boundaries (`inbox.read`, `inbox.write`)**: every extension-reachable Inbox route enforces the live
   `ai_visible` chat visibility boundary fail-closed (`503 inbox_unavailable` when configuration cannot be read; `404` on
   hidden items, hidden merged members, hidden rules, or hidden parents; `skipped` `reason: "missing"` on bulk routes; no-op

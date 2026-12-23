@@ -267,7 +267,8 @@ func TestRetireStoredModelLed(t *testing.T) {
 	}
 	var audit struct{ Operation, Setting, Before, After string }
 	if ix := audited.records[0]; json.Unmarshal(ix.ToolInput, &audit) != nil || ix.ID != "ix_retire" || ix.Summary != ModelLedRetirementSummary ||
-		audit.Operation != ModelLedRetirementOperation || audit.Setting != OrchestrationPolicyKey || audit.Before != " Model_Led " || audit.After != OrchestrationGuided {
+		audit.Operation != ModelLedRetirementOperation || audit.Setting != OrchestrationPolicyKey || audit.Before != " Model_Led " || audit.After != OrchestrationGuided ||
+		ix.SessionTitle != "Persona" || !ix.Titles.Own {
 		t.Fatalf("audit record %+v: %s", ix, ix.ToolInput)
 	}
 	failing := &retireHistoryStore{retireStore: retireStore{values: map[string]json.RawMessage{"assistant": json.RawMessage(doc)}}, insertErr: errors.New("down")}

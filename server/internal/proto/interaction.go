@@ -263,25 +263,38 @@ func (ix Interaction) InputTodos() (ids []wireids.TodoID) {
 	return ids
 }
 
-// WithInputTodos is ix with an empty string in its tool input for each to-do named does not name, and whether there was one. ix's
-// own input is not changed.
+// WithInputTodos is ix with an empty string in its tool input for each to-do named does not name, and whether something was left
+// out. The manager words what it asks about a to-do with the to-do's title: such a card then goes without its summary, and without
+// the title it may give the to-do. ix's own input is not changed.
 func (ix Interaction) WithInputTodos(named func(id wireids.TodoID) bool) (_ Interaction, changed bool) {
+	names := false
 	input := ix.editInput(func(id string) string {
-		if named(wireids.TodoID(id)) {
+		if names = true; named(wireids.TodoID(id)) {
 			return id
 		}
 		changed = true
 		return ""
 	})
-	if changed {
-		ix.ToolInput = input
+	const watch = "park_watch" // to have a command watched for a to-do, which an older card does not name
+	about := ix.ToolName == watch || strings.HasPrefix(ix.ToolName, "todo_") || strings.HasPrefix(ix.ToolName, "task_")
+	changed = changed || ix.ToolName == watch && !names && ix.Summary != ""
+	if !changed {
+		return ix, false
 	}
-	return ix, changed
+	if ix.ToolInput = input; about {
+		ix.Summary = ""
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(input, &fields) == nil && fields["title"] != nil {
+			fields["title"] = json.RawMessage(`""`)
+			ix.ToolInput, _ = json.Marshal(fields)
+		}
+	}
+	return ix, true
 }
 
 // editInput is the card's tool input with edit's answer in the place of each id of a to-do.
 func (ix Interaction) editInput(edit func(id string) string) json.RawMessage {
-	if !bytes.Contains(ix.ToolInput, []byte(`"todo_`)) { // the name of the field, or how an id begins
+	if !bytes.Contains(ix.ToolInput, []byte(`"todo_`)) { // how an id begins
 		return ix.ToolInput
 	}
 	var input any
@@ -297,8 +310,8 @@ func (ix Interaction) editInput(edit func(id string) string) json.RawMessage {
 	return edited
 }
 
-// editTodoIDs is v, the value of field key, with each to-do's id in it edited: what todo_id says, and what id, ids and todo_ids say
-// when it reads like one.
+// editTodoIDs is v, the value of field key, with each to-do's id in it edited: what todo_id, id, ids and todo_ids say when it reads
+// like one. Another system may have a todo_id of its own.
 func editTodoIDs(key string, v any, edit func(id string) string) any {
 	switch v := v.(type) {
 	case map[string]any:
@@ -310,7 +323,7 @@ func editTodoIDs(key string, v any, edit func(id string) string) any {
 			v[i] = editTodoIDs(key, v[i], edit)
 		}
 	case string:
-		if v != "" && (key == "todo_id" || strings.HasPrefix(v, "todo_") && slices.Contains([]string{"id", "ids", "todo_ids"}, key)) {
+		if strings.HasPrefix(v, "todo_") && slices.Contains([]string{"todo_id", "id", "ids", "todo_ids"}, key) {
 			return edit(v)
 		}
 	}

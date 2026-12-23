@@ -33,7 +33,7 @@ type feedPorts struct {
 	RoutineSessions            func(ctx context.Context) (map[string]string, bool)
 	SessionTodos               func(want map[[2]string]bool) map[[2]string][]string
 	Shown                      func(ctx context.Context, conversation string, items []assistantwire.FeedItem) []assistantwire.FeedItem
-	TodoOpen                   func(id string) bool
+	Todo                       func(id string) (kept, open bool)
 	TodosHidden                func(ctx context.Context, ids []string) map[string]bool
 }
 
@@ -113,7 +113,7 @@ func (h feedHost) Shown(ctx context.Context, conversation string, items []assist
 	return h.feedPorts.Shown(ctx, conversation, items)
 }
 
-func (h feedHost) TodoOpen(id string) bool { return h.feedPorts.TodoOpen(id) }
+func (h feedHost) Todo(id string) (kept, open bool) { return h.feedPorts.Todo(id) }
 
 func (h feedHost) TodosHidden(ctx context.Context, ids []string) map[string]bool {
 	return h.feedPorts.TodosHidden(ctx, ids)

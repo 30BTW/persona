@@ -91,7 +91,8 @@ func (s *Component) OpenFeed(ctx context.Context, conversation string, before ti
 			return false
 		})
 		items = slices.DeleteFunc(items, func(it assistantwire.FeedItem) bool {
-			return !feedwindow.Open(it.Kind, openPlans[it.Ref], s.host.TodoOpen(it.Ref), it.Body)
+			_, todoOpen := s.host.Todo(it.Ref)
+			return !feedwindow.Open(it.Kind, openPlans[it.Ref], todoOpen, it.Body)
 		})
 		feedwindow.SortItems(items)
 		items = items[max(0, len(items)-feedPage):]

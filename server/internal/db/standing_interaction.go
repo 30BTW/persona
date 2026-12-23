@@ -46,7 +46,7 @@ func (d *DB) FinishStandingInteraction(ctx context.Context, setting, grant strin
 				return errors.New("standing authorization task changed or closed")
 			}
 		}
-		payload, err := json.Marshal(ix)
+		payload, err := interactionPayload(ix)
 		if err != nil {
 			return err
 		}

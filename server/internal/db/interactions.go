@@ -43,7 +43,7 @@ func (d *DB) InsertInteractionOccurrence(ctx context.Context, ix proto.Interacti
 }
 
 func (d *DB) insertInteraction(ctx context.Context, ix proto.Interaction, replacePending bool) error {
-	payload, err := json.Marshal(ix)
+	payload, err := interactionPayload(ix)
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func (d *DB) SaveInteractionHandoff(ctx context.Context, ix proto.Interaction) e
 // card. Unlike InsertInteraction's idempotent card publication, a duplicate id is an error: an audit record must not
 // silently disappear. The decision and its resolved timestamp become queryable together.
 func (d *DB) InsertResolvedInteraction(ctx context.Context, ix proto.Interaction, res *proto.Resolution) error {
-	payload, err := json.Marshal(ix)
+	payload, err := interactionPayload(ix)
 	if err != nil {
 		return err
 	}
@@ -523,9 +523,11 @@ type InteractionRecord struct {
 
 // decodeInteractionRecord fills rec from the payload, resolution and answered_via columns of its row.
 func decodeInteractionRecord(rec *InteractionRecord, payload, res, via []byte) error {
-	if err := json.Unmarshal(payload, &rec.Interaction); err != nil {
+	ix, err := interactionOf(payload)
+	if err != nil {
 		return err
 	}
+	rec.Interaction = ix
 	if rec.Interaction.IsNativeCodexQuestion() {
 		var metadata struct {
 			Intent *CodexQuestionIntent `json:"codex_question_intent"`
@@ -728,11 +730,10 @@ func (d *DB) ResumableInteractions(ctx context.Context) ([]proto.Interaction, er
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (proto.Interaction, error) {
 		var payload []byte
-		var ix proto.Interaction
 		if err := r.Scan(&payload); err != nil {
-			return ix, err
+			return proto.Interaction{}, err
 		}
-		return ix, json.Unmarshal(payload, &ix)
+		return interactionOf(payload)
 	})
 }
 
@@ -759,8 +760,8 @@ func (d *DB) expireStaleInteractions(ctx context.Context, beforeCancel func()) (
 			stale = append(stale, id)
 			return nil
 		}
-		var ix proto.Interaction
-		if err := json.Unmarshal(payload, &ix); err != nil {
+		ix, err := interactionOf(payload)
+		if err != nil {
 			return err
 		}
 		kept = append(kept, ix)
@@ -785,11 +786,10 @@ func (d *DB) expireStaleInteractions(ctx context.Context, beforeCancel func()) (
 		}
 		cancelled, qErr = pgx.CollectRows(qRows, func(r pgx.CollectableRow) (proto.Interaction, error) {
 			var payload []byte
-			var ix proto.Interaction
 			if err := r.Scan(&payload); err != nil {
-				return ix, err
+				return proto.Interaction{}, err
 			}
-			return ix, json.Unmarshal(payload, &ix)
+			return interactionOf(payload)
 		})
 		return qErr
 	})

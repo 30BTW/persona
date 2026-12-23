@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // cardStore is the cards' store in the history's tests: the records it answers, in its order, and every read it was
@@ -286,6 +288,66 @@ func TestHistoryForAnExtensionFailsClosed(t *testing.T) {
 	}
 	if kept := recs[9]; kept.Resolution.Values["password"] != "example-secret" || kept.AnsweredVia != via || via.DeviceID != "phone-1" {
 		t.Fatalf("the extension's answer changed the store's record: %+v %+v", kept.Resolution, kept.AnsweredVia)
+	}
+}
+
+// A card's session without a title was given its to-do's. An extension's token reads that only when it is shown the to-do, and
+// the title of a session whose source nobody noted when it is what the session is called now. What else names a to-do that is gone
+// is left out here; one that is kept is left to what finishes the answer, which finds it by its id.
+func TestHistoryNamesNoTodoAnExtensionIsNotShown(t *testing.T) {
+	h := memoryHost(t)
+	h.hiddenTodos, h.openTodos = map[string]bool{"todo_open": false, "todo_apart": true, "todo_gone": true}, map[string]bool{"todo_open": true, "todo_apart": true}
+	h.SetSessions("mac", proto.Session{MachineID: "mac", SessionID: "s1", Cwd: "/work/project", Title: "<persona-context kind=\"note\">Something else.</persona-context>\nIts own"})
+	type names struct{ session, task, todo, input string }
+	for name, tc := range map[string]struct {
+		has  names
+		of   proto.CardTitles
+		want names
+	}{
+		"its session's own title":            {names{session: "An old name"}, proto.CardTitles{Own: true}, names{session: "An old name"}},
+		"a to-do it is shown":                {names{"Plan a trip", "Plan a trip", "todo_open", "todo_open"}, proto.CardTitles{SessionTodo: "todo_open", TaskTodo: "todo_open"}, names{"Plan a trip", "Plan a trip", "todo_open", "todo_open"}},
+		"one it is not, which is kept":       {names{"Plan a gift", "Plan a gift", "todo_apart", "todo_apart"}, proto.CardTitles{SessionTodo: "todo_apart"}, names{"", "Plan a gift", "todo_apart", "todo_apart"}},
+		"that one, by its titles alone":      {names{session: "Plan a gift", task: "Plan a gift"}, proto.CardTitles{SessionTodo: "todo_apart", TaskTodo: "todo_apart"}, names{}},
+		"one it is not, which is gone":       {names{"Plan a gift", "Plan a gift", "todo_gone", "todo_gone"}, proto.CardTitles{SessionTodo: "todo_gone"}, names{}},
+		"one nobody knows":                   {names{"Plan a gift", "Plan a gift", "todo_never", "todo_never"}, proto.CardTitles{SessionTodo: "todo_never"}, names{}},
+		"two":                                {names{"Plan a gift", "Plan a trip", "todo_open", "todo_gone"}, proto.CardTitles{SessionTodo: "todo_apart"}, names{"", "Plan a trip", "todo_open", ""}},
+		"nobody noted which":                 {names{session: "Plan a gift", task: "Plan a gift"}, proto.CardTitles{}, names{}},
+		"nobody noted, but it is called so":  {names{session: "Its own", todo: "todo_open"}, proto.CardTitles{}, names{session: "Its own", todo: "todo_open"}},
+		"the to-do that was open, now by id": {names{todo: "todo_open", input: "todo_open"}, proto.CardTitles{}, names{todo: "todo_open", input: "todo_open"}},
+	} {
+		ix := asked("card", "mac", "s1", "/work/project", 1)
+		ix.SessionTitle, ix.TaskTitle, ix.TodoID, ix.Titles = tc.has.session, tc.has.task, wireids.TodoID(tc.has.todo), tc.of
+		ix.ToolInput = json.RawMessage(`{"todo_id":"` + tc.has.input + `"}`)
+		h.interactions = &cardStore{recs: []db.InteractionRecord{{Interaction: ix, Status: "resolved"}}}
+		read := func(headers map[string]string) names {
+			code, body := history(t, New(h), url.Values{}, headers)
+			var out struct {
+				Interactions []struct {
+					Interaction proto.Interaction `json:"interaction"`
+				} `json:"interactions"`
+			}
+			if err := json.Unmarshal([]byte(body), &out); err != nil || code != http.StatusOK || len(out.Interactions) != 1 {
+				t.Fatalf("%s: %d %s (%v)", name, code, body, err)
+			}
+			got, input := out.Interactions[0].Interaction, ""
+			for _, id := range out.Interactions[0].Interaction.InputTodos() {
+				input = id.String()
+			}
+			return names{got.SessionTitle, got.TaskTitle, got.TodoID.String(), input}
+		}
+		if got := read(extensionToken); got != tc.want {
+			t.Errorf("about %s: an extension reads %+v, want %+v", name, got, tc.want)
+		}
+		if tc.has.todo != "" {
+			h.todosErr = errors.New("the store does not answer")
+			if code, body := history(t, New(h), url.Values{}, extensionToken); code != http.StatusServiceUnavailable || strings.Contains(body, tc.has.todo) {
+				t.Errorf("about %s, when the to-dos cannot be read: %d %s", name, code, body)
+			}
+		}
+		h.todosErr = nil
+		if got := read(nil); got != tc.has {
+			t.Errorf("about %s: the owner's app reads %+v after an extension, want %+v", name, got, tc.has)
+		}
 	}
 }
 

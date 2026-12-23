@@ -151,7 +151,7 @@ func (s *Service) approveParkWatch(ctx context.Context, ask parkWatchAsk, w *par
 		ix.Summary = s.parkWatchSummary(ctx, ask, w, scope)
 	case !ask.Agent:
 		// No reviewer exists apart from the conversation that asked: the owner decides, as before reviewers.
-		input.WhyOwner = whyPriority
+		input.WhyOwner, input.TodoID = whyPriority, wireids.TodoID(ask.Todo.ID)
 		ix.MachineID, ix.SessionID, ix.DecisionClass = ask.Machine, ask.Session, proto.DecisionDirection
 		ix.Summary = s.parkWatchSummary(ctx, ask, w, "")
 	default:

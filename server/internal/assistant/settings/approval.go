@@ -286,7 +286,8 @@ func ApplyReversibleWith(ctx context.Context, writer decisionHistory, ix proto.I
 	now := time.Now().UTC()
 	resolution := &proto.Resolution{Allow: &allow, AnsweredBy: proto.AnsweredByAssistant,
 		Reason: a.switchKey + "; exactly reversible; restore with " + a.restoreTool + " " + string(a.restoreArgs)}
-	ix.Kind, ix.ToolName, ix.SessionTitle = proto.IxPermission, a.toolName, "Persona"
+	ix = ix.WithOwnTitle("Persona")
+	ix.Kind, ix.ToolName = proto.IxPermission, a.toolName
 	if a.decisionClass.Valid() {
 		ix.DecisionClass = a.decisionClass
 	}
