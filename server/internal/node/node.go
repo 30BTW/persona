@@ -908,28 +908,14 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 			runtimeextras.LogNodeConnectionLostForHandover(n.logger.Printf, err, n.resumeWindow, n.resident.HandoverHold().IsConnPlannedDisconnect(&n.mgrEpoch))
 		}
 	}
-	if n.onPeer != nil {
-		n.onPeer(n.peer)
-	}
-	if n.external != nil {
-		peer := n.peer
-		n.external.SetOnChange(func() { _ = peer.Notify("launchers.changed", map[string]any{}) })
-		defer n.external.Close()
-	}
 	n.peer.TrackReplies = n.reload != nil || assistantwire.HotHandoverEnabled()
-	n.reload.peer(n.peer, func() {
-		cancel()
-		if closer, ok := r.(io.Closer); ok {
-			_ = closer.Close()
-		}
-	}, n.termOutput.RevokeAll)
-	defer n.reload.peer(n.peer, nil)
 	// A tool call whose caller went away (the assistant's turn stopped, a hook killed) ends on the hub too: an
 	// approval it was waiting on is withdrawn, not left to run the call when allowed later (#2597).
 	n.peer.Cancels = map[string]bool{"mcp.call": true, "state.load": true, assistantwire.NodeInTurn: true}
 	n.peer.OnRequest = n.handle
 	n.peer.BufferNotify = n.resident.HandoverHold().BufferNotifyFunc(&n.mgrEpoch)
 	n.streams = streams.New(n.peer.Notify)
+	defer n.external.Close()
 	n.netTunnels.reset()
 	defer n.netTunnels.reset()
 	defer n.preview.Close()
@@ -954,6 +940,20 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 			n.onTerminalEvent(event, params)
 		}
 	}
+	if n.onPeer != nil {
+		n.onPeer(n.peer)
+	}
+	if n.external != nil {
+		peer := n.peer
+		n.external.SetOnChange(func() { _ = peer.Notify("launchers.changed", map[string]any{}) })
+	}
+	n.reload.peer(n.peer, func() {
+		cancel()
+		if closer, ok := r.(io.Closer); ok {
+			_ = closer.Close()
+		}
+	}, n.termOutput.RevokeAll)
+	defer n.reload.peer(n.peer, nil)
 	// Existing runners can call their gate before the first new session starts.
 	// Bind once here so an old callback cannot switch a resident proxy back.
 	defer n.gates().cur.Bind(n).Release()
