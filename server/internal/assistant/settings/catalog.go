@@ -1314,18 +1314,18 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		IdleCloseHoursKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_idle_close_hours"),
-			About: "Hours an idle Persona-started Agent waits before closing automatically (0 turns idle close off, default 24).",
-			Value: "integer 0 to 720",
+			About: "Hours an idle Persona-started Agent waits before closing automatically (0 turns idle close off, default 12).",
+			Value: "integer 0 to 8760",
 		},
 		ArchiveClosedDaysKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_archive_closed_days"),
-			About: "Days a closed session waits before automatic archiving (0 turns auto-archive off, default 7).",
-			Value: "integer 0 to 365",
+			About: "Days a closed session waits before automatic archiving (0 turns auto-archive off, default 3).",
+			Value: "integer 0 to 3650",
 		},
 		StaleTodoUnstartedAfterMinutesKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_stale_todo_unstarted_after_minutes"),
 			About: "Minutes an unstarted to-do without a due date waits before the early stalled reminder (default 360).",
-			Value: "integer 15 to 10080",
+			Value: "integer 1 to 10080",
 		},
 		ApprovalInlinePreviewKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_approval_inline_preview"),
@@ -1334,8 +1334,8 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		ApprovalInlinePreviewMaxCharsKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_approval_inline_preview_max_chars"),
-			About: "Maximum characters shown in an approval card inline preview.",
-			Value: "integer 80 to 4000",
+			About: "Maximum characters shown in an approval card inline preview (0 resets to the default 8000).",
+			Value: "0 (default 8000) or integer 200 to 16000",
 		},
 		AgentAutoNamingKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_agent_auto_naming"),

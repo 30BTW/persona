@@ -56,6 +56,44 @@ func PushGradingSet(
 	}
 }
 
+// HubSelfSettingSpecs builds the three scalar Hub self-setting specs (push grading, account language, manual read).
+func HubSelfSettingSpecs(
+	userLang func() i18n.Lang,
+	pushOn func() bool,
+	setPush func(context.Context, bool) error,
+	readLang func(context.Context) (i18n.Lang, bool, error),
+	setLang func(context.Context, i18n.Lang) (bool, error),
+	onLangChanged func(),
+	readManual func(context.Context) (bool, error),
+	setManual func(context.Context, bool) error,
+	add func(key, title, about, value string, get func(context.Context) (string, error), set func(context.Context, json.RawMessage) (string, func(context.Context) (string, error), error)),
+) {
+	lang := userLang()
+	if pushOn != nil && setPush != nil {
+		t, a, v := PushGradingMeta(lang)
+		add(PushGradingKey, t, a, v, func(context.Context) (string, error) { return fmt.Sprint(pushOn()), nil }, PushGradingSet(userLang, pushOn, setPush))
+	}
+	if readLang != nil && setLang != nil {
+		t, a, v := AccountLanguageMeta(lang)
+		add("account.language", t, a, v, AccountLanguageGet(readLang), AccountLanguageSet(userLang, readLang, setLang, onLangChanged))
+	}
+	if readManual != nil && setManual != nil {
+		t, a, v := ManualReadMeta(lang)
+		add("sessions.manual_read", t, a, v, ManualReadGet(readManual), ManualReadSet(userLang, readManual, setManual))
+	}
+}
+
+// AccountLanguageSetting builds the meta, get, and set closures for account.language in one call.
+func AccountLanguageSetting(
+	userLang func() i18n.Lang,
+	read func(context.Context) (i18n.Lang, bool, error),
+	write func(context.Context, i18n.Lang) (bool, error),
+	onChanged func(),
+) (title, about, value string, get func(context.Context) (string, error), set func(context.Context, json.RawMessage) (string, func(context.Context) (string, error), error)) {
+	title, about, value = AccountLanguageMeta(userLang())
+	return title, about, value, AccountLanguageGet(read), AccountLanguageSet(userLang, read, write, onChanged)
+}
+
 // AccountLanguageMeta returns the title, about prose, and value hint for account.language.
 func AccountLanguageMeta(lang i18n.Lang) (title, about, value string) {
 	return i18n.T(lang, "hub-self_settings.title_account_language"),
@@ -64,9 +102,9 @@ func AccountLanguageMeta(lang i18n.Lang) (title, about, value string) {
 }
 
 // AccountLanguageGet reads the current Hub account-wide language for persona_settings.
-func AccountLanguageGet(read func(context.Context) (i18n.Lang, error)) func(context.Context) (string, error) {
+func AccountLanguageGet(read func(context.Context) (i18n.Lang, bool, error)) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
-		lang, err := read(ctx)
+		lang, _, err := read(ctx)
 		return string(lang), err
 	}
 }
@@ -74,7 +112,7 @@ func AccountLanguageGet(read func(context.Context) (i18n.Lang, error)) func(cont
 // AccountLanguageSet validates and prepares a phone-confirmed account-language change.
 func AccountLanguageSet(
 	userLang func() i18n.Lang,
-	read func(context.Context) (i18n.Lang, error),
+	read func(context.Context) (i18n.Lang, bool, error),
 	write func(context.Context, i18n.Lang) (bool, error),
 	onChanged func(),
 ) func(context.Context, json.RawMessage) (string, func(context.Context) (string, error), error) {
@@ -87,11 +125,11 @@ func AccountLanguageSet(
 		if !i18n.Valid(next) {
 			return "", nil, errors.New(`value must be "en", "zh-Hans", or "ja"`)
 		}
-		before, err := read(ctx)
+		before, configured, err := read(ctx)
 		if err != nil {
 			return "", nil, err
 		}
-		if before == next {
+		if configured && before == next {
 			return fmt.Sprintf("account.language is already %s: nothing changed.", next), nil, nil
 		}
 		l := userLang()

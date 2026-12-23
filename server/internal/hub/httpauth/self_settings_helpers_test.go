@@ -12,13 +12,15 @@ import (
 
 func TestAccountLanguageSelfSettingHelpers(t *testing.T) {
 	current := i18n.En
+	configured := false
 	var updated int
-	read := func(context.Context) (i18n.Lang, error) { return current, nil }
+	read := func(context.Context) (i18n.Lang, bool, error) { return current, configured, nil }
 	write := func(_ context.Context, next i18n.Lang) (bool, error) {
-		if current == next {
+		if configured && current == next {
 			return false, nil
 		}
 		current = next
+		configured = true
 		return true, nil
 	}
 	get := httpauth.AccountLanguageGet(read)
@@ -30,15 +32,24 @@ func TestAccountLanguageSelfSettingHelpers(t *testing.T) {
 	if _, _, err := set(t.Context(), json.RawMessage(`"fr"`)); err == nil {
 		t.Fatal("unsupported locale should fail closed")
 	}
+	// When configured=false and effective locale already equals next, set MUST still persist it.
 	_, apply, err := set(t.Context(), json.RawMessage(`"en"`))
+	if err != nil || apply == nil {
+		t.Fatalf("unconfigured matching locale must still persist: applyNil=%v err=%v", apply == nil, err)
+	}
+	if _, err := apply(t.Context()); err != nil || !configured || updated != 1 {
+		t.Fatalf("apply unconfigured matching locale = %v configured=%v updated=%d", err, configured, updated)
+	}
+	// Once configured=true, setting the same locale is a no-op.
+	_, apply, err = set(t.Context(), json.RawMessage(`"en"`))
 	if err != nil || apply != nil {
-		t.Fatalf("unchanged locale = applyNil:%v, %v", apply == nil, err)
+		t.Fatalf("configured unchanged locale = applyNil:%v, %v", apply == nil, err)
 	}
 	summary, apply, err := set(t.Context(), json.RawMessage(`"zh-Hans"`))
 	if err != nil || apply == nil || !strings.Contains(summary, "zh-Hans") {
 		t.Fatalf("set zh-Hans = %q, %v", summary, err)
 	}
-	if _, err := apply(t.Context()); err != nil || current != i18n.ZhHans || updated != 1 {
+	if _, err := apply(t.Context()); err != nil || current != i18n.ZhHans || updated != 2 {
 		t.Fatalf("apply = %v current=%s updated=%d", err, current, updated)
 	}
 }

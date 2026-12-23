@@ -76,11 +76,9 @@ func (s selfSetting) actions() []string {
 func (h *Hub) selfSettings() []selfSetting {
 	var out []selfSetting
 	if h.store != nil {
-		out = append(out, h.blockedClaudeDirsSetting(), h.blockedCodexDirsSetting(), h.accountLanguageSelfSetting(), h.manualReadSelfSetting())
+		out = append(out, h.blockedClaudeDirsSetting(), h.blockedCodexDirsSetting())
 	}
-	if h.push != nil && h.push.store != nil { // the switch lives in hub_settings
-		out = append(out, h.pushGradingSelfSetting())
-	}
+	out = h.appendScalarSelfSettings(out, h.store != nil, h.push != nil && h.push.store != nil)
 	sort.Slice(out, func(i, j int) bool { return out[i].key < out[j].key })
 	return out
 }

@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/todo/radar"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -74,11 +76,11 @@ func BindAllLabsAndExtra[P, C, T any](
 		c.profileBoolEntry(NextSuggestionsKey, "next_suggestions", b("next_suggestions"), false),
 		c.profileBoolEntry(WorkGuideKey, "work_guide", b("work_guide"), true),
 		c.profileBoolEntry(RestartAutoResumeKey, "restart_auto_resume", b("restart_auto_resume"), false),
-		c.profileIntEntry(IdleCloseHoursKey, "idle_close_hours", i("idle_close_hours"), 24, 0, 720),
-		c.profileIntEntry(ArchiveClosedDaysKey, "archive_closed_days", i("archive_closed_days"), 7, 0, 365),
-		c.profileIntEntry(StaleTodoUnstartedAfterMinutesKey, "stale_todo_unstarted_after_minutes", i("stale_todo_unstarted_after_minutes"), 360, 15, 10080),
+		c.profileIntEntry(IdleCloseHoursKey, "idle_close_hours", i("idle_close_hours"), idleclose.DefaultIdleCloseHours, 0, idleclose.MaxIdleCloseHours),
+		c.profileIntEntry(ArchiveClosedDaysKey, "archive_closed_days", i("archive_closed_days"), 3, 0, 3650),
+		c.profileIntEntry(StaleTodoUnstartedAfterMinutesKey, "stale_todo_unstarted_after_minutes", i("stale_todo_unstarted_after_minutes"), 360, radar.MinThresholdMinutes, radar.MaxThresholdMinutes),
 		c.profileBoolEntry(ApprovalInlinePreviewKey, "approval_inline_preview", b("approval_inline_preview"), true),
-		c.profileIntEntry(ApprovalInlinePreviewMaxCharsKey, "approval_inline_preview_max_chars", i("approval_inline_preview_max_chars"), proto.ApprovalInlinePreviewMaxChars(nil), 80, 4000),
+		c.approvalPreviewMaxCharsEntry(i("approval_inline_preview_max_chars")),
 		c.profileBoolEntry(AgentAutoNamingKey, "agent_auto_naming", b("agent_auto_naming"), true),
 		c.profileBoolEntry(InboxTriageEnabledKey, "inbox_triage_enabled", b("inbox_triage_enabled"), true),
 		c.profileBoolEntry(InboxTranslateEnabledKey, "inbox_translate_enabled", b("inbox_translate_enabled"), true),
@@ -147,6 +149,17 @@ func (c LabCatalog[P, C]) featureChannelEntry(field func(*P) *string) Lab[P, C] 
 
 func (c LabCatalog[P, C]) timezoneEntry(tzField func(*P) *string, pickedField func(*P) **bool) Lab[P, C] {
 	title := func(l i18n.Lang) string { return i18n.T(l, "assistant-settings_tool.title_timezone") }
+	type tzState struct {
+		Timezone string `json:"timezone"`
+		Picked   bool   `json:"picked"`
+	}
+	snapshot := func(p P) json.RawMessage {
+		picked := *pickedField(&p)
+		return SettingJSON(tzState{
+			Timezone: strings.TrimSpace(*tzField(&p)),
+			Picked:   picked != nil && *picked,
+		})
+	}
 	return Lab[P, C]{
 		spec:  ManagerEntry(TimezoneKey, []string{"get", "set"}),
 		title: title,
@@ -176,7 +189,13 @@ func (c LabCatalog[P, C]) timezoneEntry(tzField func(*P) *string, pickedField fu
 				return zero, c.unread
 			}
 			before := strings.TrimSpace(*tzField(&v))
-			return c.prepare(newLabChange(TimezoneKey, fieldValue(tzField), v, next, func(p *P) {
+			current := fieldValue(tzField)
+			var after any = next
+			if bytes.Equal(current(v), SettingJSON(next)) {
+				current = snapshot
+				after = tzState{Timezone: next, Picked: next != ""}
+			}
+			return c.prepare(newLabChange(TimezoneKey, current, v, after, func(p *P) {
 				*tzField(p) = next
 				if next == "" {
 					*pickedField(p) = nil
@@ -185,6 +204,40 @@ func (c LabCatalog[P, C]) timezoneEntry(tzField func(*P) *string, pickedField fu
 					*pickedField(p) = &picked
 				}
 			}, before, next, false, title))
+		},
+	}
+}
+
+func (c LabCatalog[P, C]) approvalPreviewMaxCharsEntry(field func(*P) **int) Lab[P, C] {
+	title := func(l i18n.Lang) string {
+		return i18n.T(l, "assistant-settings_tool.title_approval_inline_preview_max_chars")
+	}
+	return Lab[P, C]{
+		spec:  ManagerEntry(ApprovalInlinePreviewMaxCharsKey, []string{"get", "set"}),
+		title: title,
+		get: func(ctx context.Context) (string, error) {
+			v, ok := c.read(ctx)
+			if !ok {
+				return "", c.unread
+			}
+			return strconv.Itoa(proto.ApprovalInlinePreviewMaxChars(*field(&v))), nil
+		},
+		set: func(ctx context.Context, raw json.RawMessage) (C, error) {
+			var nextVal int
+			if err := json.Unmarshal(raw, &nextVal); err != nil || !proto.ValidApprovalInlinePreviewMaxChars(&nextVal) {
+				var zero C
+				return zero, fmt.Errorf("%s must be 0 (default 8000) or an integer from 200 to 16000", ApprovalInlinePreviewMaxCharsKey)
+			}
+			v, ok := c.saved(ctx)
+			if !ok {
+				var zero C
+				return zero, c.unread
+			}
+			before := proto.ApprovalInlinePreviewMaxChars(*field(&v))
+			normalized := proto.NormalizeApprovalInlinePreviewMaxChars(&nextVal)
+			afterEffective := proto.ApprovalInlinePreviewMaxChars(normalized)
+			return c.prepare(newLabChange(ApprovalInlinePreviewMaxCharsKey, fieldValue(field), v, normalized,
+				func(p *P) { *field(p) = normalized }, before, afterEffective, false, title))
 		},
 	}
 }

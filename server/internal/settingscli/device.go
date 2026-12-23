@@ -289,7 +289,7 @@ func hubSettingCommand(ctx context.Context, client *hubclient.Client, op, key, r
 			return true, errors.New(`account.language must be "en", "zh-Hans", or "ja"`)
 		}
 		payload, _ := json.Marshal(map[string]string{"locale": next})
-		if apply && current.Locale != next {
+		if apply && (!current.Configured || current.Locale != next) {
 			var saved struct {
 				Locale string `json:"locale"`
 			}

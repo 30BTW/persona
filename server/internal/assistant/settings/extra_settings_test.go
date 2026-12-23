@@ -100,3 +100,95 @@ func TestExtraSettingsValidationAndPersistence(t *testing.T) {
 		t.Fatalf("workflow_budget get = %q (%v)", gotWB, err)
 	}
 }
+
+func TestExtraProfileBoundsDefaultsAndTimezonePinning(t *testing.T) {
+	type stubProfile struct {
+		Timezone                       string
+		TimezonePicked                 *bool
+		IdleCloseHours                 *int
+		ArchiveClosedDays              *int
+		StaleTodoUnstartedAfterMinutes *int
+		ApprovalInlinePreviewMaxChars  *int
+	}
+	prof := stubProfile{Timezone: "UTC"}
+	cat := NewLabCatalog(
+		func(context.Context) (stubProfile, bool) { return prof, true },
+		func(context.Context) (stubProfile, bool) { return prof, true },
+		func(context.Context, stubProfile) bool { return false },
+		func(ch LabChange[stubProfile]) (LabChange[stubProfile], error) { return ch, nil },
+		nil,
+	)
+
+	// 1. idle_close_hours: default 12, max 8760.
+	idle := cat.profileIntEntry(IdleCloseHoursKey, "idle_close_hours", func(p *stubProfile) **int { return &p.IdleCloseHours }, 12, 0, 8760)
+	if got, err := idle.get(t.Context()); err != nil || got != "12" {
+		t.Fatalf("idle_close_hours unset default = %q (%v), want 12", got, err)
+	}
+	if _, err := idle.set(t.Context(), json.RawMessage(`8760`)); err != nil {
+		t.Fatalf("idle_close_hours 8760 rejected: %v", err)
+	}
+	if _, err := idle.set(t.Context(), json.RawMessage(`8761`)); err == nil {
+		t.Fatal("idle_close_hours 8761 must fail")
+	}
+
+	// 2. archive_closed_days: default 3, max 3650.
+	arch := cat.profileIntEntry(ArchiveClosedDaysKey, "archive_closed_days", func(p *stubProfile) **int { return &p.ArchiveClosedDays }, 3, 0, 3650)
+	if got, err := arch.get(t.Context()); err != nil || got != "3" {
+		t.Fatalf("archive_closed_days unset default = %q (%v), want 3", got, err)
+	}
+	if _, err := arch.set(t.Context(), json.RawMessage(`3650`)); err != nil {
+		t.Fatalf("archive_closed_days 3650 rejected: %v", err)
+	}
+
+	// 3. stale_todo_unstarted_after_minutes: accepts 1..10080.
+	stale := cat.profileIntEntry(StaleTodoUnstartedAfterMinutesKey, "stale_todo_unstarted_after_minutes", func(p *stubProfile) **int { return &p.StaleTodoUnstartedAfterMinutes }, 360, 1, 10080)
+	if _, err := stale.set(t.Context(), json.RawMessage(`1`)); err != nil {
+		t.Fatalf("stale_todo_unstarted_after_minutes 1 rejected: %v", err)
+	}
+	if _, err := stale.set(t.Context(), json.RawMessage(`0`)); err == nil {
+		t.Fatal("stale_todo_unstarted_after_minutes 0 must fail")
+	}
+
+	// 4. approval_inline_preview_max_chars: accepts 0 (reset to nil/8000) and 200..16000, rejects 80..199.
+	preview := cat.approvalPreviewMaxCharsEntry(func(p *stubProfile) **int { return &p.ApprovalInlinePreviewMaxChars })
+	if _, err := preview.set(t.Context(), json.RawMessage(`100`)); err == nil {
+		t.Fatal("approval_inline_preview_max_chars 100 must be rejected")
+	}
+	ch, err := preview.set(t.Context(), json.RawMessage(`16000`))
+	if err != nil {
+		t.Fatalf("approval_inline_preview_max_chars 16000 rejected: %v", err)
+	}
+	_ = ch.Assign(&prof)
+	if prof.ApprovalInlinePreviewMaxChars == nil || *prof.ApprovalInlinePreviewMaxChars != 16000 {
+		t.Fatalf("approval_inline_preview_max_chars not assigned: %v", prof.ApprovalInlinePreviewMaxChars)
+	}
+	ch, err = preview.set(t.Context(), json.RawMessage(`0`))
+	if err != nil {
+		t.Fatalf("approval_inline_preview_max_chars 0 reset rejected: %v", err)
+	}
+	_ = ch.Assign(&prof)
+	if prof.ApprovalInlinePreviewMaxChars != nil {
+		t.Fatalf("approval_inline_preview_max_chars 0 should normalize to nil, got %d", *prof.ApprovalInlinePreviewMaxChars)
+	}
+
+	// 5. timezone: setting the same zone when TimezonePicked is nil/false must NOT report unchanged, and must pin it.
+	tz := cat.timezoneEntry(func(p *stubProfile) *string { return &p.Timezone }, func(p *stubProfile) **bool { return &p.TimezonePicked })
+	ch, err = tz.set(t.Context(), json.RawMessage(`"UTC"`))
+	if err != nil {
+		t.Fatalf("timezone UTC set failed: %v", err)
+	}
+	if _, unchanged := ch.Unchanged(); unchanged {
+		t.Fatal("setting same timezone when timezone_picked is unset must not be treated as unchanged")
+	}
+	_ = ch.Assign(&prof)
+	if prof.TimezonePicked == nil || !*prof.TimezonePicked {
+		t.Fatal("timezone explicit set did not pin TimezonePicked=true")
+	}
+	ch, err = tz.set(t.Context(), json.RawMessage(`"UTC"`))
+	if err != nil {
+		t.Fatalf("timezone UTC second set failed: %v", err)
+	}
+	if _, unchanged := ch.Unchanged(); !unchanged {
+		t.Fatal("setting same timezone when already pinned should be unchanged")
+	}
+}

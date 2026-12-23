@@ -130,16 +130,20 @@ func TestDeviceSettingsCLI(t *testing.T) {
 
 func TestHubSettingsCLI(t *testing.T) {
 	locale := "en"
+	configured := false
+	putAccountLang := 0
 	manual := false
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case accountLanguagePath:
 			if r.Method == http.MethodPut {
+				putAccountLang++
 				var body struct{ Locale string }
 				_ = json.NewDecoder(r.Body).Decode(&body)
 				locale = body.Locale
+				configured = true
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"locale": locale, "configured": true})
+			_ = json.NewEncoder(w).Encode(map[string]any{"locale": locale, "configured": configured})
 		case readSettingsPath:
 			if r.Method == http.MethodPut {
 				var body struct{ Manual bool }
@@ -167,7 +171,12 @@ func TestHubSettingsCLI(t *testing.T) {
 		return buf.String(), err
 	}
 
-	out, err := run("set", "account.language", "zh-Hans", "--json")
+	// Setting matching locale when configured=false must still issue PUT on --apply.
+	out, err := run("set", "account.language", "en", "--apply", "--json")
+	if err != nil || !strings.Contains(out, `"applied":true`) || !configured || putAccountLang != 1 {
+		t.Fatalf("unconfigured matching locale apply = %q (%v) configured=%v puts=%d", out, err, configured, putAccountLang)
+	}
+	out, err = run("set", "account.language", "zh-Hans", "--json")
 	if err != nil || !strings.Contains(out, `"applied":false`) || locale != "en" {
 		t.Fatalf("account.language preview = %q (%v) locale=%s", out, err, locale)
 	}
