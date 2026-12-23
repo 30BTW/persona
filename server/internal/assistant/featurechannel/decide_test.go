@@ -217,6 +217,27 @@ func TestProgrammerErrorsAreDefects(t *testing.T) {
 	})
 }
 
+// Two registries made from one keep to themselves what each adds.
+func TestRegistriesMadeFromOneShareNoEntry(t *testing.T) {
+	var from fc.Registry
+	for _, f := range []fc.Feature{fc.FeatureCodeProjects(), fc.FeatureHealthWorkspace(), fc.FeatureHealthDashboard()} {
+		from = from.With(fc.NewEntry(f, fc.StageStable()))
+	}
+	left := from.With(fc.NewEntry(fc.FeatureVerifyDrawer(), fc.StageStable()))
+	right := from.With(fc.NewEntry(fc.FeatureReviewReport(), fc.StageStable()))
+	stable := fc.NewChoices(fc.ChannelStable())
+	before := []string{"code_projects on channel", "health_workspace on channel", "health_dashboard on channel"}
+	for _, tc := range []struct {
+		name string
+		r    fc.Registry
+		want []string
+	}{{"from", from, before}, {"left", left, append(slices.Clone(before), "verify_drawer on channel")}, {"right", right, append(slices.Clone(before), "review_report on channel")}} {
+		if got := decided(tc.r, stable); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 // The registered features, as spec/features.yaml stages them: with nothing chosen, a dev feature is never on in the
 // stable or beta channel, a beta one is on from beta, stable and deprecated ones always, and a removed one keeps its
 // graduated value.

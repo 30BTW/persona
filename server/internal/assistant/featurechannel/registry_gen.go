@@ -238,50 +238,50 @@ func ModuleHealth() Module {
 // RegistryAll is every feature spec/features.yaml registers, in its order.
 func RegistryAll() Registry {
 	var r Registry
-	r = r.With(NewEntry(FeatureSidebarKeepPlace(), StageBeta()))
-	r = r.With(NewEntry(FeatureVerifyDrawer(), StageBeta()))
-	r = r.With(NewEntry(FeatureTodoDetailLayout(), StageRemoved(ToggleOff())))
-	r = r.With(NewEntry(FeatureReviewReport(), StageBeta()))
-	r = r.With(NewEntry(FeatureCodeProjects(), StageBeta()))
-	r = r.With(NewEntry(FeatureFocusedDirections(), StageBeta()))
-	r = r.With(NewEntry(FeatureTaskDetailTabs(), StageBeta()))
-	r = r.With(NewEntry(FeatureRPGRoleIcons(), StageBeta()))
-	r = r.With(NewEntry(FeatureMainContextMenu(), StageBeta()))
-	r = r.With(NewEntry(FeatureHideLeaderViewBar(), StageRemoved(ToggleOn())))
-	r = r.With(NewEntry(FeatureHealthMainChat(), StageBeta()).NeedingModule(ModuleHealth()))
-	r = r.With(NewEntry(FeatureTimelineHighlights(), StageBeta()))
-	r = r.With(NewEntry(FeatureHideBackgroundUnread(), StageDev()))
-	r = r.With(NewEntry(FeatureAgentsHighlights(), StageBeta()))
-	r = r.With(NewEntry(FeatureCollaborationRoles(), StageBeta()))
-	r = r.With(NewEntry(FeatureWorkspaceCheckpointRewind(), StageBeta()))
-	r = r.With(NewEntry(FeatureWorktreeBuildCache(), StageBeta()))
-	r = r.With(NewEntry(FeatureReadableWorkRows(), StageBeta()))
-	r = r.With(NewEntry(FeatureSwitchReferenceHandoff(), StageDev()))
-	r = r.With(NewEntry(FeatureCoveredByTask(), StageBeta()))
-	r = r.With(NewEntry(FeatureHealthStrengthAtlas(), StageBeta()).NeedingModule(ModuleHealth()))
-	r = r.With(NewEntry(FeatureSidebarDerivedNav(), StageBeta()))
-	r = r.With(NewEntry(FeatureIntelligentUIV1(), StageBeta()))
-	r = r.With(NewEntry(FeatureVisualAnswersLane2B(), StageDev()))
-	r = r.With(NewEntry(FeatureTerminalWebGL(), StageRemoved(ToggleOn())))
-	r = r.With(NewEntry(FeatureTerminalLocalOutput(), StageBeta()))
-	r = r.With(NewEntry(FeatureGraphNarrow(), StageBeta()))
-	r = r.With(NewEntry(FeatureKBTopicTree(), StageBeta()))
-	r = r.With(NewEntry(FeatureSideWorkspace(), StageBeta()))
-	r = r.With(NewEntry(FeatureSelectionMenu(), StageBeta()))
-	r = r.With(NewEntry(FeatureSessionInsights(), StageBeta()))
-	r = r.With(NewEntry(FeatureStagedNewAgent(), StageBeta()))
-	r = r.With(NewEntry(FeatureHealthWorkspace(), StageBeta()))
-	r = r.With(NewEntry(FeatureHealthDashboard(), StageBeta()).
-		Needing(FeatureHealthWorkspace()).NeedingModule(ModuleHealth()))
-	r = r.With(NewEntry(FeatureTerminalNativeVT(), StageBeta()))
-	r = r.With(NewEntry(FeatureMeetingEchoWithSpeaker(), StageBeta()))
-	r = r.With(NewEntry(FeatureMemoryDreaming(), StageBeta()))
-	r = r.With(NewEntry(FeatureSotaToolSurface(), StageBeta()))
-	r = r.With(NewEntry(FeatureAttentionDecay(), StageDev()))
-	r = r.With(NewEntry(FeatureMemrecallSNR(), StageDev()))
-	r = r.With(NewEntry(FeatureTasksKernel(), StageRemoved(ToggleOn())))
-	r = r.With(NewEntry(FeatureTodosV2(), StageRemoved(ToggleOn())))
-	r = r.With(NewEntry(FeatureSettingsV2(), StageRemoved(ToggleOn())))
-	r = r.With(NewEntry(FeatureIntegrationsV2(), StageRemoved(ToggleOn())))
-	return r
+	return r.with(
+		NewEntry(FeatureSidebarKeepPlace(), StageBeta()),
+		NewEntry(FeatureVerifyDrawer(), StageBeta()),
+		NewEntry(FeatureTodoDetailLayout(), StageRemoved(ToggleOff())),
+		NewEntry(FeatureReviewReport(), StageBeta()),
+		NewEntry(FeatureCodeProjects(), StageBeta()),
+		NewEntry(FeatureFocusedDirections(), StageBeta()),
+		NewEntry(FeatureTaskDetailTabs(), StageBeta()),
+		NewEntry(FeatureRPGRoleIcons(), StageBeta()),
+		NewEntry(FeatureMainContextMenu(), StageBeta()),
+		NewEntry(FeatureHideLeaderViewBar(), StageRemoved(ToggleOn())),
+		NewEntry(FeatureHealthMainChat(), StageBeta()).NeedingModule(ModuleHealth()),
+		NewEntry(FeatureTimelineHighlights(), StageBeta()),
+		NewEntry(FeatureHideBackgroundUnread(), StageDev()),
+		NewEntry(FeatureAgentsHighlights(), StageBeta()),
+		NewEntry(FeatureCollaborationRoles(), StageBeta()),
+		NewEntry(FeatureWorkspaceCheckpointRewind(), StageBeta()),
+		NewEntry(FeatureWorktreeBuildCache(), StageBeta()),
+		NewEntry(FeatureReadableWorkRows(), StageBeta()),
+		NewEntry(FeatureSwitchReferenceHandoff(), StageDev()),
+		NewEntry(FeatureCoveredByTask(), StageBeta()),
+		NewEntry(FeatureHealthStrengthAtlas(), StageBeta()).NeedingModule(ModuleHealth()),
+		NewEntry(FeatureSidebarDerivedNav(), StageBeta()),
+		NewEntry(FeatureIntelligentUIV1(), StageBeta()),
+		NewEntry(FeatureVisualAnswersLane2B(), StageDev()),
+		NewEntry(FeatureTerminalWebGL(), StageRemoved(ToggleOn())),
+		NewEntry(FeatureTerminalLocalOutput(), StageBeta()),
+		NewEntry(FeatureGraphNarrow(), StageBeta()),
+		NewEntry(FeatureKBTopicTree(), StageBeta()),
+		NewEntry(FeatureSideWorkspace(), StageBeta()),
+		NewEntry(FeatureSelectionMenu(), StageBeta()),
+		NewEntry(FeatureSessionInsights(), StageBeta()),
+		NewEntry(FeatureStagedNewAgent(), StageBeta()),
+		NewEntry(FeatureHealthWorkspace(), StageBeta()),
+		NewEntry(FeatureHealthDashboard(), StageBeta()).Needing(FeatureHealthWorkspace()).NeedingModule(ModuleHealth()),
+		NewEntry(FeatureTerminalNativeVT(), StageBeta()),
+		NewEntry(FeatureMeetingEchoWithSpeaker(), StageBeta()),
+		NewEntry(FeatureMemoryDreaming(), StageBeta()),
+		NewEntry(FeatureSotaToolSurface(), StageBeta()),
+		NewEntry(FeatureAttentionDecay(), StageDev()),
+		NewEntry(FeatureMemrecallSNR(), StageDev()),
+		NewEntry(FeatureTasksKernel(), StageRemoved(ToggleOn())),
+		NewEntry(FeatureTodosV2(), StageRemoved(ToggleOn())),
+		NewEntry(FeatureSettingsV2(), StageRemoved(ToggleOn())),
+		NewEntry(FeatureIntegrationsV2(), StageRemoved(ToggleOn())),
+	)
 }

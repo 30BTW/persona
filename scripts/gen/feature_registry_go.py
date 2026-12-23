@@ -59,7 +59,8 @@ def render(doc):
                 f"func Module{camel(m)}() Module {{", f"\treturn Module{{module: \"{m}\"}}", "}", ""]
     out += [comment("RegistryAll is every feature spec/features.yaml registers, in its order."),
             "func RegistryAll() Registry {",
-            "\tvar r Registry"]
+            "\tvar r Registry",
+            "\treturn r.with("]
     for f in features:
         if f["stage"] == "removed":
             graduated = "ToggleOn()" if f["removed"]["graduated"] else "ToggleOff()"
@@ -71,11 +72,11 @@ def render(doc):
         needs = ["OfKind(KindAdditive())"] if f.get("kind") == "additive" else []
         needs += [f"Needing(Feature{camel(n)}())" for n in requires.get("features", [])]
         needs += [f"NeedingModule(Module{camel(m)}())" for m in requires.get("modules", [])]
-        line = f"\tr = r.With({''.join([entry] + ['.' + n for n in needs])})"
+        line = f"\t\t{''.join([entry] + ['.' + n for n in needs])},"
         if needs and len(line.expandtabs(4)) > 120:
-            line = f"\tr = r.With({entry}.\n\t\t{'.'.join(needs)})"
+            line = f"\t\t{entry}.\n\t\t\t{'.'.join(needs)},"
         out.append(line)
-    out += ["\treturn r", "}", ""]
+    out += ["\t)", "}", ""]
     return "\n".join(out)
 
 

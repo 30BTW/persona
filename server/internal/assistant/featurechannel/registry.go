@@ -62,16 +62,22 @@ func (e Entry) NeedingModule(m Module) Entry {
 type Registry struct{ registry []Entry }
 
 // With is r with e added after the others; the zero Entry, or a feature r already holds, is a defect.
-func (r Registry) With(e Entry) Registry {
-	var noFeature Feature
-	if e.feature == noFeature {
-		defect.Raise("featurechannel.Registry.With", "the zero Entry")
+func (r Registry) With(e Entry) Registry { return r.with(e) }
+
+// with is r with es added as With adds each, in their order, but copied once for all of them.
+func (r Registry) with(es ...Entry) Registry {
+	registry := slices.Grow(slices.Clone(r.registry), len(es))
+	for _, e := range es {
+		var noFeature Feature
+		if e.feature == noFeature {
+			defect.Raise("featurechannel.Registry.With", "the zero Entry")
+		}
+		if slices.ContainsFunc(registry, func(x Entry) bool { return x.feature == e.feature }) {
+			defect.Raise("featurechannel.Registry.With", "a feature the registry already holds: "+e.feature.feature)
+		}
+		registry = append(registry, e)
 	}
-	if slices.ContainsFunc(r.registry, func(x Entry) bool { return x.feature == e.feature }) {
-		defect.Raise("featurechannel.Registry.With", "a feature the registry already holds: "+e.feature.feature)
-	}
-	r.registry = append(slices.Clone(r.registry), e)
-	return r
+	return Registry{registry: registry}
 }
 
 // Keeps says whether a manager on channel c that last saw feature f at stage before keeps f's previous behavior now:
