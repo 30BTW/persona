@@ -284,6 +284,31 @@ nonisolated protocol HealthReadGateway: Sendable {
     func workouts(start: Date, end: Date, limit: Int, token: String?) async throws -> HealthWorkoutPage
 }
 
+/// Platforms without HealthKit still compile the relay session, but never expose health data through it.
+nonisolated struct UnavailableHealthReadGateway: HealthReadGateway {
+    func permission() async -> HealthBridgePermission { .unavailable }
+
+    func summary(_ type: HealthReadType, start: Date, end: Date) async throws -> Double? {
+        throw HealthReadFailure(.unavailable, "Apple Health is unavailable on this platform")
+    }
+
+    func records(_ type: HealthReadType, start: Date, end: Date, limit: Int, token: String?) async throws -> HealthRecordPage {
+        throw HealthReadFailure(.unavailable, "Apple Health is unavailable on this platform")
+    }
+
+    func changesBaseline(_ type: HealthReadType, start: Date, end: Date, limit: Int) async throws -> HealthChangePage {
+        throw HealthReadFailure(.unavailable, "Apple Health is unavailable on this platform")
+    }
+
+    func changes(_ type: HealthReadType, token: String, limit: Int) async throws -> HealthChangePage {
+        throw HealthReadFailure(.unavailable, "Apple Health is unavailable on this platform")
+    }
+
+    func workouts(start: Date, end: Date, limit: Int, token: String?) async throws -> HealthWorkoutPage {
+        throw HealthReadFailure(.unavailable, "Apple Health is unavailable on this platform")
+    }
+}
+
 nonisolated struct HealthReadResult: Sendable {
     let result: [String: DeviceRelayJSON]?
     let failure: HealthReadFailure?
@@ -350,6 +375,17 @@ nonisolated private struct InstallationKey: Hashable, Sendable {
     let manager: String
     let installation: String
     let generation: Int64
+
+    /// Generations of the same installation share one read queue, so a generation switch cannot race the old epoch's
+    /// final cursor write.
+    var lockScope: InstallationKey {
+        InstallationKey(manager: manager, installation: installation, generation: 0)
+    }
+}
+
+private struct InstallationWaiter {
+    let id: UUID
+    let continuation: CheckedContinuation<Void, Error>
 }
 
 actor HealthReadBridge {
@@ -359,6 +395,9 @@ actor HealthReadBridge {
     private let now: @Sendable () -> Date
     private var installations: [InstallationKey: InstallationCursorState] = [:]
     private var installationOrder: [InstallationKey] = []
+    private var installationBusy: Set<InstallationKey> = []
+    private var installationWaiters: [InstallationKey: [InstallationWaiter]] = [:]
+    private var clearRevision: UInt64 = 0
 
     init(gateway: any HealthReadGateway, deviceID: String, deviceName: String = "iPhone",
          now: @escaping @Sendable () -> Date = Date.init) {
@@ -372,6 +411,9 @@ actor HealthReadBridge {
         if let target = request.deviceID, target != origin.deviceID {
             return .failure(HealthReadFailure(.invalidQuery, "device_id does not match this phone"))
         }
+        // Any clear after this point makes the whole request's cursor snapshot stale, including a request queued
+        // behind another read for this installation.
+        let revision = clearRevision
         let permission = await gateway.permission()
         if request.op == .capabilities {
             return .success(capabilities(permission: permission, approved: installationApproved, at: now()))
@@ -391,15 +433,34 @@ actor HealthReadBridge {
 
         let key = InstallationKey(manager: origin.managerID, installation: origin.installationID,
                                   generation: origin.installationGeneration)
+        let lockScope = key.lockScope
+        do {
+            try await lockInstallation(lockScope)
+        } catch {
+            return .failure(HealthReadFailure(.cancelled, "Health read cancelled"))
+        }
+        defer { unlockInstallation(lockScope) }
         var installation = state(for: key)
-        defer { save(installation, for: key) }
+        defer {
+            // `clearCursors` is synchronous while a read awaits HealthKit. A stale request must not write its old
+            // snapshot back after that clear, and per-installation serialization prevents lost cursor updates.
+            if revision == clearRevision { save(installation, for: key) }
+        }
         let snapshotAt = now()
         if request.op == .workouts, let requested = request.types, requested.contains(where: { $0 != .workout }) {
             return .failure(HealthReadFailure(.invalidQuery, "workouts accepts only the workout data type"))
         }
         do {
+            try Task.checkCancellation()
             let existing = try findCursor(request, op: request.op, in: installation)
-            if let cached = existing?.cachedResponse { return .success(cached) }
+            if let cached = existing?.cachedResponse {
+                let itemCount = cached["items"]?.array?.count ?? 0
+                guard itemCount <= request.limit else {
+                    throw HealthReadFailure(.invalidQuery,
+                                             "the cached cursor page has \(itemCount) items; retry with its original limit or larger")
+                }
+                return .success(cached)
+            }
             let window = try window(for: request, existing: existing, at: snapshotAt)
             let types = effectiveTypes(request, existing: existing)
             var state = existing?.state ?? CursorState()
@@ -436,11 +497,49 @@ actor HealthReadBridge {
     }
 
     func clearCursors(manager: String? = nil, installation: String? = nil) {
+        clearRevision &+= 1
         for key in installations.keys where (manager == nil || key.manager == manager) &&
             (installation == nil || key.installation == installation) {
             installations.removeValue(forKey: key)
             installationOrder.removeAll { $0 == key }
         }
+    }
+
+    // MARK: Per-installation serialization
+
+    private func lockInstallation(_ key: InstallationKey) async throws {
+        try Task.checkCancellation()
+        guard installationBusy.contains(key) else {
+            installationBusy.insert(key)
+            return
+        }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                installationWaiters[key, default: []].append(InstallationWaiter(id: id, continuation: continuation))
+                if Task.isCancelled { cancelInstallationWaiter(id, key: key) }
+            }
+        } onCancel: {
+            Task { await self.cancelInstallationWaiter(id, key: key) }
+        }
+    }
+
+    private func unlockInstallation(_ key: InstallationKey) {
+        if var queue = installationWaiters[key], !queue.isEmpty {
+            let next = queue.removeFirst()
+            installationWaiters[key] = queue
+            next.continuation.resume()
+        } else {
+            installationWaiters[key] = nil
+            installationBusy.remove(key)
+        }
+    }
+
+    private func cancelInstallationWaiter(_ id: UUID, key: InstallationKey) {
+        guard let index = installationWaiters[key]?.firstIndex(where: { $0.id == id }) else { return }
+        let waiter = installationWaiters[key]?.remove(at: index)
+        if installationWaiters[key]?.isEmpty == true { installationWaiters[key] = nil }
+        waiter?.continuation.resume(throwing: CancellationError())
     }
 
     // MARK: Capabilities and permissions
@@ -695,12 +794,8 @@ actor HealthReadBridge {
 
     private func window(for request: HealthReadRequest, existing: CursorEntry?, at: Date) throws -> HealthReadWindow {
         guard let existing else { return try request.window(now: at) }
-        if let start = request.start, start != existing.window.start {
-            throw HealthReadFailure(.invalidQuery, "cursor cannot change the fixed query start")
-        }
-        if let end = request.end, end != existing.window.end {
-            throw HealthReadFailure(.invalidQuery, "cursor cannot change the fixed query end")
-        }
+        // Go fills fresh default bounds on a cursor-only continuation. They are not a requested replacement window:
+        // like the Android bridge, keep the frozen first-page window for the life of this cursor chain.
         return existing.window
     }
 

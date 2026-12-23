@@ -123,6 +123,46 @@ struct DeviceRelayProtocolTests {
         }
     }
 
+    @Test(arguments: [
+        ("2026-12-23T07:00:00.123456Z", 0.123456),
+        ("2026-12-23T07:00:00.123456789Z", 0.123456789),
+    ]) func goRFC3339NanoFractionsAreParsed(text: String, fraction: Double) throws {
+        let date = try #require(DeviceRelayTime.parse(text))
+        #expect(abs(date.timeIntervalSince1970 - (1_798_009_200 + fraction)) < 0.000_001)
+    }
+
+    @Test func originBindingsAcceptSixAndNineDigitGoTimestamps() throws {
+        var fields = Self.validFields
+        fields["issued_at"] = .string("2026-12-23T07:00:00.123456Z")
+        fields["expires_at"] = .string("2026-12-23T07:00:30.123456789Z")
+        let origin = try parse(fields)
+        #expect(abs(origin.expiresAt.timeIntervalSince(origin.issuedAt) - 30.000000789) < 0.000_001)
+    }
+
+    @Test(arguments: [
+        "2026-12-23T07:00:00.123456",
+        "2026-12-23T07:00:00",
+        "2026-13-23T07:00:00.123456Z",
+        "2026-12-23T07:00:00.1234567890Z",
+        "2026-12-23T07:00:00.123456+0000",
+        "not-a-date",
+    ]) func malformedOrZoneLessTimestampsStayRejected(text: String) {
+        #expect(DeviceRelayTime.parse(text) == nil)
+    }
+
+    @Test(arguments: [
+        "{",
+        "{\"a\":",
+        "{\"a\":1,",
+        "{\"a\":1,\"b\":",
+        "{\"a\":{\"b\":1,",
+        "[1,",
+    ]) func truncatedJSONDoesNotIndexPastTheEnd(raw: String) {
+        #expect(throws: DeviceRelayJSON.ParseError.malformed) {
+            _ = try DeviceRelayJSON.parseObject(Data(raw.utf8))
+        }
+    }
+
     @Test func parserRejectsTrailingJSONAndNonObjects() throws {
         #expect(throws: DeviceRelayJSON.ParseError.malformed) {
             _ = try DeviceRelayJSON.parseObject(Data("{} trailing".utf8))

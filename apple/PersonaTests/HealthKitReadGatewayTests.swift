@@ -25,6 +25,13 @@ struct HealthKitReadGatewayTests {
         }
     }
 
+    @Test func changeAnchorDropsTheOriginalEndOnlyAfterBaseline() {
+        let end = relayTestNow
+        #expect(HealthKitReadGateway.changeQueryEnd(originalEnd: end, anchor: nil) == end)
+        #expect(HealthKitReadGateway.changeQueryEnd(originalEnd: end, anchor: Data()) == nil)
+        #expect(HealthKitReadGateway.changeQueryEnd(originalEnd: end, anchor: Data("anchor".utf8)) == nil)
+    }
+
     @Test func sleepSummaryClipsToWindowMergesOverlapsAndCountsMinutesOnce() {
         let start = relayTestNow.addingTimeInterval(-3600)
         let end = relayTestNow

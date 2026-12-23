@@ -38,7 +38,9 @@ final class HubLink: Identifiable {
     @ObservationIgnored var managerRoster: @MainActor () -> ManagerRoster? = { nil }
     @ObservationIgnored var healthRelayDeviceID: @MainActor () -> String? = { nil }
     @ObservationIgnored var healthRelay: DeviceRelaySession?
-    @ObservationIgnored private var healthRelayRoute: DeviceRelayRoute?
+    @ObservationIgnored var healthRelayRoute: DeviceRelayRoute?
+    /// Kept after the session is gone so a later sign-out/route change can still revoke this route's approvals.
+    @ObservationIgnored private var healthRelayConsentRoute: DeviceRelayRoute?
     var activeHealthRelayRoute: DeviceRelayRoute? { healthRelayRoute }
     static var placementScope: AppleUIPlacementScope {
         #if os(iOS)
@@ -320,19 +322,26 @@ final class HubLink: Identifiable {
         let identityOK = deviceID?.isEmpty == false && !(deviceID?.hasPrefix("pair_") ?? true)
         let account = DeviceCredentialTrade.fingerprint(config.token)
         let route = DeviceRelayRoute(accountID: String(account.prefix(32)), hubID: helloID, deviceID: deviceID ?? "")
-        if let previous = healthRelayRoute, previous != route {
+        let routeKnown = !helloID.isEmpty && identityOK
+        if routeKnown, let previous = healthRelayRoute ?? healthRelayConsentRoute, previous != route {
             stopHealthRelay(notifyHub: false, forgetConsent: true)
         }
+        if routeKnown { healthRelayConsentRoute = route }
         #if os(iOS) && !targetEnvironment(simulator)
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         #else
         let phone = false
         #endif
+        #if os(iOS)
+        let foreground = Foreground.isActive
+        #else
+        let foreground = false // The Health relay is iOS-only; other platforms never register.
+        #endif
         let localHealthAllowed = HealthAccess.relayPermission() == .granted
         let policy = DeviceRelayRegistrationPolicy(
             isRealPhone: phone,
             isDemo: isDemo,
-            isForeground: Foreground.isActive,
+            isForeground: foreground,
             isConnected: live.state == .connected,
             hasAuthenticatedHello: !awaitingHello && !helloID.isEmpty,
             healthModuleLoaded: loadsHealth,
@@ -362,16 +371,25 @@ final class HubLink: Identifiable {
     }
 
     func stopHealthRelay(notifyHub: Bool, forgetConsent: Bool) {
-        guard let session = healthRelay else {
-            healthRelayRoute = nil
-            return
-        }
-        if notifyHub {
+        let route = healthRelayRoute ?? healthRelayConsentRoute
+        if let route { healthRelayConsentRoute = route }
+        let session = healthRelay
+        if let session, notifyHub {
             live.send(["type": "device_relay_unregister", "channel": DeviceRelayWire.channel])
         }
         healthRelay = nil
         healthRelayRoute = nil
-        Task { await session.stop(notifyHub: false, forgetConsent: forgetConsent) }
+        if forgetConsent {
+            // The session may already be gone while a socket drop/sign-out still requires revocation. Do not let
+            // that cleanup depend on the session's lifecycle or on an active call being present.
+            if let route {
+                Task { await DeviceRelayConsent.shared.revokeRoute(route) }
+            }
+            healthRelayConsentRoute = nil
+        }
+        if let session {
+            Task { await session.stop(notifyHub: false, forgetConsent: false) }
+        }
     }
 }
 

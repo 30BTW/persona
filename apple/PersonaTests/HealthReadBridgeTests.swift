@@ -192,6 +192,110 @@ struct HealthReadBridgeTests {
         #expect(request.types?.isEmpty == true)
     }
 
+    @Test func cursorContinuationReusesFrozenWindowInsteadOfFreshGoDefaults() async throws {
+        let gateway = StubHealthGateway()
+        let bridge = HealthReadBridge(gateway: gateway, deviceID: "paired-device", now: { relayTestNow })
+        let types: [HealthReadType] = [.steps, .heartRate]
+        gateway.summaries = [.steps: 123, .heartRate: 70]
+        let first = try object(await read(relayRequest(.summaries, types: types, limit: 1), bridge: bridge))
+        let cursor = try #require(first["next_cursor"]?.string)
+
+        // Go normalizes omitted bounds on a continuation using a fresh now-30d/now window.
+        let normalized = HealthReadRequest(op: .summaries, types: types,
+                                            start: relayTestNow.addingTimeInterval(-1800),
+                                            end: relayTestNow.addingTimeInterval(1800),
+                                            limit: 1, cursor: cursor, deviceID: nil)
+        let second = try object(await read(normalized, bridge: bridge))
+        #expect(second["items"]?.array?.first?.object?["type"]?.string == "heart_rate")
+        #expect(second["start"] == first["start"])
+        #expect(second["end"] == first["end"])
+    }
+
+    @Test func cachedPageReplayRejectsALimitSmallerThanItsItemCount() async throws {
+        let gateway = StubHealthGateway()
+        let bridge = HealthReadBridge(gateway: gateway, deviceID: "paired-device", now: { relayTestNow })
+        let types: [HealthReadType] = [.steps, .heartRate, .activeEnergy, .distance]
+        gateway.summaries = [.steps: 1, .heartRate: 2, .activeEnergy: 3, .distance: 4]
+        let first = try object(await read(relayRequest(.summaries, types: types, limit: 2), bridge: bridge))
+        let cursor = try #require(first["next_cursor"]?.string)
+        let continuation = relayRequest(.summaries, types: types, limit: 2, cursor: cursor)
+        let second = try object(await read(continuation, bridge: bridge))
+        #expect(second["items"]?.array?.count == 2)
+
+        let smaller = await read(relayRequest(.summaries, types: types, limit: 1, cursor: cursor), bridge: bridge)
+        #expect(smaller.failure?.code == .invalidQuery)
+
+        let replay = try object(await read(continuation, bridge: bridge))
+        #expect(replay == second)
+    }
+
+    @Test func concurrentRetriesOfTheSameCursorFetchAndAdvanceOnlyOnce() async throws {
+        let gateway = StubHealthGateway()
+        let bridge = HealthReadBridge(gateway: gateway, deviceID: "paired-device", now: { relayTestNow })
+        gateway.recordPages[.steps] = [
+            HealthRecordPage(items: [relayRecord("a")], nextToken: "t1"),
+            HealthRecordPage(items: [relayRecord("b")], nextToken: "t2"),
+            HealthRecordPage(items: [relayRecord("c")], nextToken: nil),
+        ]
+        let first = try object(await read(relayRequest(limit: 1), bridge: bridge))
+        let cursor = try #require(first["next_cursor"]?.string)
+        let continuation = relayRequest(limit: 1, cursor: cursor)
+
+        gateway.recordDelay = 0.2
+        async let leftResult = read(continuation, bridge: bridge)
+        async let rightResult = read(continuation, bridge: bridge)
+        let (left, right) = await (leftResult, rightResult)
+        let leftPage = try object(left)
+        let rightPage = try object(right)
+        #expect(leftPage == rightPage)
+        #expect(ids(leftPage) == ["b"])
+        #expect(gateway.recordsCalls == 2)
+
+        let successor = try #require(leftPage["next_cursor"]?.string)
+        gateway.recordDelay = 0
+        let third = try object(await read(relayRequest(limit: 1, cursor: successor), bridge: bridge))
+        #expect(ids(third) == ["c"])
+    }
+
+    @Test func clearCursorsIsNotResurrectedByAnInFlightRead() async throws {
+        let gateway = StubHealthGateway()
+        let bridge = HealthReadBridge(gateway: gateway, deviceID: "paired-device", now: { relayTestNow })
+        gateway.recordPages[.steps] = [
+            HealthRecordPage(items: [relayRecord("a")], nextToken: "t1"),
+        ]
+        gateway.recordDelay = 0.25
+        let task = Task { await read(relayRequest(limit: 1), bridge: bridge) }
+        await waitUntil { gateway.recordsCalls == 1 }
+        await bridge.clearCursors()
+        let response = try object(await task.value)
+        let cursor = try #require(response["next_cursor"]?.string)
+
+        gateway.recordDelay = 0
+        let stale = await read(relayRequest(limit: 1, cursor: cursor), bridge: bridge)
+        #expect(stale.failure?.code == .cursorExpired)
+    }
+
+    @Test func unavailablePlatformGatewayFailsAsUnavailable() async throws {
+        let gateway = UnavailableHealthReadGateway()
+        let bridge = HealthReadBridge(gateway: gateway, deviceID: "paired-device", now: { relayTestNow })
+        let result = await read(relayRequest(), bridge: bridge)
+        #expect(result.failure?.code == .unavailable)
+    }
+
+    @Test func queryBoundsAcceptGoNineDigitFractions() throws {
+        let payload: [String: Any] = [
+            "protocol_version": 1,
+            "op": "records",
+            "types": ["steps"],
+            "start": "2026-12-23T06:00:00.123456Z",
+            "end": "2026-12-23T07:00:00.123456789Z",
+        ]
+        let fields = try DeviceRelayJSON.parseObject(JSONSerialization.data(withJSONObject: payload))
+        let request = try HealthReadRequest.parse(fields)
+        #expect(request.start != nil)
+        #expect(request.end != nil)
+    }
+
     @Test func invalidQueriesAndWriteFieldsFailBeforeGatewayWork() async throws {
         let cases: [[String: Any]] = [
             ["protocol_version": 1, "op": "records", "types": ["steps", "steps"]],

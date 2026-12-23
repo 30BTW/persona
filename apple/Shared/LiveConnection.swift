@@ -1138,7 +1138,7 @@ final class LiveConnection {
             case .success(.data(let d)): d
             default: nil
             }
-            let meta = data.map(FrameMeta.read) ?? FrameMeta()
+            let meta = data.map { Self.frameMeta(for: $0) } ?? FrameMeta()
             let isDeviceRelay = Self.deviceRelayFrameTypes.contains(meta.type)
             let event = isDeviceRelay ? nil : data.flatMap(ServerEvent.decode)
             let admissionError = data.flatMap(ServerEvent.decodeAdmissionError)
@@ -1270,7 +1270,7 @@ final class LiveConnection {
             guard let self, gen == self.generation else { return }
             let event = ServerEvent.decode(data)
             let admissionError = ServerEvent.decodeAdmissionError(data)
-            let meta = FrameMeta.read(data)
+            let meta = Self.frameMeta(for: data)
             if let event { prepare?(event) }
             let topic = event == nil && self.onUnhandledTopic != nil && meta.type.isEmpty ? FrameMeta.decode(data).type : meta.type
             self.handleFrame(data: data, event: event, admissionError: admissionError, meta: meta, topic: topic)
@@ -1432,6 +1432,16 @@ final class LiveConnection {
     nonisolated static let approvalMirrorsFeature = "approval_mirrors"
 
     private static let deviceRelayFrameTypes: Set<String> = ["device_relay_call", "device_relay_cancel"]
+
+    /// `FrameMeta.read` only decodes frame types that move the broadcast cursor. Relay calls and cancellations do not,
+    /// so decode their outer `type` once here; large unrelated frames (session lists) keep the cheap byte scan.
+    private nonisolated static func frameMeta(for data: Data) -> FrameMeta {
+        let meta = FrameMeta.read(data)
+        guard meta.type.isEmpty else { return meta }
+        let marker = Data(#""device_relay_"#.utf8)
+        guard data.range(of: marker) != nil else { return meta }
+        return FrameMeta.decode(data)
+    }
 
     func send(_ object: [String: Any]) {
         if let local {

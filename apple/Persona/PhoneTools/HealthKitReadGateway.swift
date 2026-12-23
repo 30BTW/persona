@@ -89,7 +89,7 @@ nonisolated final class HealthKitReadGateway: HealthReadGateway {
     }
 
     private func anchored<Item: Sendable>(_ type: HealthReadType, sampleType: HKSampleType,
-                                          start: Date, end: Date, limit: Int, anchor: Data?, observedAt: Date,
+                                          start: Date, end: Date?, limit: Int, anchor: Data?, observedAt: Date,
                                           map: @escaping @Sendable (HKSample) -> Item?) async throws -> AnchorBatch<Item> {
         let previous = try Self.unarchiveAnchor(anchor)
         let result: AnchorBatch<Item> = try await query { gate in
@@ -112,13 +112,20 @@ nonisolated final class HealthKitReadGateway: HealthReadGateway {
         return result
     }
 
+    /// The baseline history query keeps the original fixed `end`. Once an anchor exists, the change stream owns its
+    /// start and an end predicate would permanently skip samples added after that original end.
+    static func changeQueryEnd(originalEnd: Date, anchor: Data?) -> Date? {
+        anchor == nil ? originalEnd : nil
+    }
+
     private func changes(_ type: HealthReadType, start: Date, end: Date, limit: Int, anchor: Data?) async throws -> HealthChangePage {
         guard let sampleType = Self.sampleType(type) else {
             throw HealthReadFailure(.unsupported, "This Health data type is unavailable")
         }
         let observedAt = Date()
-        let batch: AnchorBatch<HealthReadChange> = try await anchored(type, sampleType: sampleType, start: start, end: end, limit: limit,
-                                       anchor: anchor, observedAt: observedAt) { sample -> HealthReadChange? in
+        let batch: AnchorBatch<HealthReadChange> = try await anchored(type, sampleType: sampleType, start: start,
+                                       end: Self.changeQueryEnd(originalEnd: end, anchor: anchor),
+                                       limit: limit, anchor: anchor, observedAt: observedAt) { sample -> HealthReadChange? in
             guard let record = Self.record(sample, type: type, observedAt: observedAt) else { return nil }
             return HealthReadChange(type: type, op: "upsert", record: record, deletedID: nil, changedAt: observedAt)
         }

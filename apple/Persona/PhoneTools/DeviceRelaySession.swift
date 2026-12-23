@@ -150,11 +150,19 @@ actor DeviceRelaySession {
         self.consent = consent
         self.now = now
         self.send = send
+        #if os(iOS)
         self.bridge = HealthReadBridge(gateway: gateway ?? HealthKitReadGateway(), deviceID: route.deviceID, now: now)
+        #else
+        self.bridge = HealthReadBridge(gateway: gateway ?? UnavailableHealthReadGateway(), deviceID: route.deviceID, now: now)
+        #endif
     }
 
     func start() {
         guard !active else { return }
+        #if !os(iOS)
+        // No HealthKit relay is advertised on platforms without the iOS read gateway.
+        return
+        #else
         generation += 1
         active = true
         registered = true
@@ -174,26 +182,29 @@ actor DeviceRelaySession {
                 "protocol_versions": [1],
             ],
         ])
+        #endif
     }
 
     /// Stops new calls and HealthKit work. `forgetConsent` is for account/hub/credential/permission removal, not a
     /// routine foreground transition or a transient socket drop.
     func stop(notifyHub: Bool, forgetConsent: Bool = false) async {
-        guard active || !pending.isEmpty else { return }
-        active = false
-        registered = false
-        generation += 1
-        let ids = Array(pending.keys)
-        for id in ids { tasks[id]?.cancel() }
-        tasks.removeAll()
-        pending.removeAll()
-        completed.removeAll()
-        await bridge.clearCursors()
-        if notifyHub {            sendObject(["type": "device_relay_unregister", "channel": DeviceRelayWire.channel])
+        if active || !pending.isEmpty {
+            active = false
+            registered = false
+            generation += 1
+            let ids = Array(pending.keys)
+            for id in ids { tasks[id]?.cancel() }
+            tasks.removeAll()
+            pending.removeAll()
+            completed.removeAll()
+            await bridge.clearCursors()
+            if notifyHub {
+                sendObject(["type": "device_relay_unregister", "channel": DeviceRelayWire.channel])
+            }
         }
         if forgetConsent {
             let route = route
-            Task { await consent.revokeRoute(route) }
+            await consent.revokeRoute(route)
         }
     }
 
