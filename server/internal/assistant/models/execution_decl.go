@@ -340,7 +340,8 @@ func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose stri
 	if computers {
 		var haveInventory bool
 		seen, _, devs, haveInventory = s.zshrcLaunchersLastSeen(ctx, preloaded...)
-		if !haveInventory {
+		// An account with a manager always has a device, so an empty inventory read failed.
+		if !haveInventory || len(devs) == 0 {
 			devs = s.host.DeviceList(ctx)
 		}
 	}

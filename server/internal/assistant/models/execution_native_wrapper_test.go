@@ -46,11 +46,15 @@ type execDeclDeviceListHost struct {
 	Host
 	devices      []assistantwire.Device
 	cacheAllowed []bool
+	failLive     bool
 }
 
 func (h *execDeclDeviceListHost) DeviceList(ctx context.Context) []assistantwire.Device {
 	_, cacheAllowed := devicelist.LiveContext(ctx)
 	h.cacheAllowed = append(h.cacheAllowed, cacheAllowed)
+	if h.failLive && !cacheAllowed {
+		return nil
+	}
 	return h.devices
 }
 
@@ -58,7 +62,7 @@ func TestExecDeclDeviceListReads(t *testing.T) {
 	ctx := devicelist.WithCachedDevices(t.Context())
 	baseline := nativeWrapperService(t)
 	devices := baseline.host.DeviceList(ctx)
-	want := baseline.ExecDeclOf(ctx, true, "", devices)
+	baselineDecl := baseline.ExecDeclOf(ctx, true, "", devices)
 	for _, tc := range []struct {
 		name         string
 		cacheAllowed []bool
@@ -67,12 +71,14 @@ func TestExecDeclDeviceListReads(t *testing.T) {
 		{name: "cold", cacheAllowed: []bool{false}},
 		{name: "preloaded"},
 		{name: "inheritance", cacheAllowed: []bool{true}},
-		{name: "empty", cacheAllowed: []bool{false}},
+		{name: "empty", cacheAllowed: []bool{false, true}},
+		{name: "live read fails, cached inventory answers", cacheAllowed: []bool{false, true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := devicelist.WithCachedDevices(t.Context())
 			s := nativeWrapperService(t)
 			h := &execDeclDeviceListHost{Host: s.host, devices: devices}
+			want := baselineDecl
 			var preloaded []assistantwire.Device
 			switch tc.name {
 			case "warm":
@@ -83,6 +89,11 @@ func TestExecDeclDeviceListReads(t *testing.T) {
 				ctx = s.withInheritanceSnapshot(ctx)
 			case "empty":
 				h.devices = nil
+			case "live read fails, cached inventory answers":
+				h.failLive = true
+				// The failed live read left no launcher rows for the recovered devices.
+				baselineCtx := context.WithValue(ctx, inheritanceSnapshotKey{}, inheritanceSnapshot{})
+				want = baseline.ExecDeclOf(baselineCtx, true, "", devices)
 			}
 			s.host = h
 			got := s.ExecDeclOf(ctx, true, "", preloaded)
