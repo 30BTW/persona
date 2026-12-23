@@ -453,6 +453,19 @@ func TestRolePipelineReconnectPreservesFirstStage(t *testing.T) {
 	}
 }
 
+// These tests supply the first session themselves. Dispatching on creation would also claim a delivery for it.
+func bindFirstRoleStage(t *testing.T, s *Service, title string, stages []assistantwire.RolePipelineStage) (Todo, int64) {
+	t.Helper()
+	todo, err := s.createTodo(t.Context(), title, "", "conv1", "")
+	require(t, err == nil, "create todo: %v", err)
+	err = s.linkTodoAgent(t.Context(), todo.ID, "server", "s0", todo.Title, "/code/app", "claude")
+	require(t, err == nil, "link agent: %v", err)
+	p, err := s.createRolePipelineDocument(t.Context(), todo, assistantwire.RolePipelineStartRequest{Stages: stages}, time.Now())
+	require(t, err == nil, "create pipeline: %v", err)
+	s.bindTestRoleStage(t.Context(), todo.ID, 0, "server", "s0", "claude", "", "/code/app", true, false, time.Now())
+	return todo, p.Revision
+}
+
 func TestRoleStageHandoffStartsNewRuntimeAndReleasesPrevious(t *testing.T) {
 	f := newFakeHub().withMachine()
 	f.startReply = roleStartReply
@@ -461,16 +474,9 @@ func TestRoleStageHandoffStartsNewRuntimeAndReleasesPrevious(t *testing.T) {
 		"codexdesign": {Launcher: "codex", Runtime: "codex", DisplayName: "Codex Design", Description: "Designs on codex.",
 			Readonly: true, PipelineKind: assistantwire.RolePipelineStageKindDesign},
 	})
-	todo, err := s.createTodo(t.Context(), "Design it", "", "conv1", "")
-	require(t, err == nil, "%v", err)
-	if err := s.linkTodoAgent(t.Context(), todo.ID, "server", "s0", todo.Title, "/code/app", "claude"); err != nil {
-		t.Fatal(err)
-	}
-	_, err = s.createRolePipeline(t.Context(), todo, assistantwire.RolePipelineStartRequest{Stages: []assistantwire.RolePipelineStage{
+	todo, _ := bindFirstRoleStage(t, s, "Design it", []assistantwire.RolePipelineStage{
 		{Role: "@codeinsight", Prompt: "Investigate read-only."}, {Role: "@codexdesign", Prompt: "Shape the design on codex."},
-	}}, time.Now())
-	require(t, err == nil, "create pipeline: %v", err)
-	s.bindTestRoleStage(t.Context(), todo.ID, 0, "server", "s0", "claude", "", "/code/app", true, false, time.Now())
+	})
 	if _, _, err := s.applyRolePipelineReceipt(t.Context(), todo.ID, assistantwire.RolePipelineReceipt{StageIndex: 0, Kind: assistantwire.RoleReceiptDone, ArtifactRef: "findings.md"}, 0, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -900,19 +906,9 @@ func TestRoleHotSwapStartsANewAgentWhenTheRuntimeChanges(t *testing.T) {
 		"codexdesign": {Launcher: "codex", Runtime: "codex", DisplayName: "Codex Design", Description: "Designs on codex.",
 			Readonly: true, PipelineKind: assistantwire.RolePipelineStageKindDesign},
 	})
-	todo, err := s.createTodo(t.Context(), "Investigate it", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.linkTodoAgent(t.Context(), todo.ID, "server", "s0", todo.Title, "/code/app", "claude"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.createRolePipeline(t.Context(), todo, assistantwire.RolePipelineStartRequest{Stages: []assistantwire.RolePipelineStage{
+	todo, _ := bindFirstRoleStage(t, s, "Investigate it", []assistantwire.RolePipelineStage{
 		{Role: "@codeinsight", Prompt: "Investigate read-only."},
-	}}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	s.bindTestRoleStage(t.Context(), todo.ID, 0, "server", "s0", "claude", "", "/code/app", true, false, time.Now())
+	})
 	if _, err := s.hotSwapRole(t.Context(), todo.ID, assistantwire.RolePipelineHotSwapRequest{Role: "@codexdesign"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -946,22 +942,16 @@ func TestRoleStageAdvanceKeepsTheSameSessionWhenItFits(t *testing.T) {
 		"architect": {Launcher: "claude", DisplayName: "Architect", Description: "Shapes the design.",
 			Readonly: true, PipelineKind: assistantwire.RolePipelineStageKindDesign},
 	})
-	todo, err := s.createTodo(t.Context(), "Design it", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.linkTodoAgent(t.Context(), todo.ID, "server", "s0", todo.Title, "/code/app", "claude"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.createRolePipeline(t.Context(), todo, assistantwire.RolePipelineStartRequest{Stages: []assistantwire.RolePipelineStage{
+	todo, created := bindFirstRoleStage(t, s, "Design it", []assistantwire.RolePipelineStage{
 		{Role: "@codeinsight", Prompt: "Investigate."}, {Role: "@architect", Prompt: "Shape the design."},
-	}}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	s.bindTestRoleStage(t.Context(), todo.ID, 0, "server", "s0", "claude", "", "/code/app", true, false, time.Now())
-	if _, _, err := s.applyRolePipelineReceipt(t.Context(), todo.ID, assistantwire.RolePipelineReceipt{StageIndex: 0, Kind: assistantwire.RoleReceiptDone, ArtifactRef: "findings.md"}, 0, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	})
+	bound := mustRolePipeline(t, s, todo.ID)
+	require(t, bound.Revision > created, "binding revision = %d, created at %d", bound.Revision, created)
+	receipt := assistantwire.RolePipelineReceipt{StageIndex: 0, Kind: assistantwire.RoleReceiptDone, ArtifactRef: "findings.md"}
+	_, _, err := s.applyRolePipelineReceipt(t.Context(), todo.ID, receipt, created, time.Now())
+	require(t, errors.Is(err, rolepipeline.ErrConflict), "pre-binding revision: %v", err)
+	_, decision, err := s.applyRolePipelineReceipt(t.Context(), todo.ID, receipt, bound.Revision, time.Now())
+	require(t, err == nil && decision.Accepted, "bound revision: %+v, %v", decision, err)
 	cur, _ := s.todoNow(todo.ID)
 	s.dispatchRoleStage(t.Context(), cur, mustRolePipeline(t, s, todo.ID))
 	if starts := startsOf(f); len(starts) != 0 {
