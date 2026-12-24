@@ -1023,7 +1023,7 @@ func formatTodoWithSupervision(t Todo, supervision *Supervision) Todo {
 			out.CancelledReason = out.DoneReason
 			if out.Supervision != nil {
 				for i := len(out.Supervision.Reviews) - 1; i >= 0; i-- {
-					if r := out.Supervision.Reviews[i]; r.Verdict == reviewCancelled && r.Note != "" && (out.DoneReason == "" || out.DoneAt == nil || !out.DoneAt.After(r.At)) {
+					if r := out.Supervision.Reviews[i]; r.Verdict == reviewCancelled && r.Note != "" && projection.ReviewCancelApplies(r.At, out.CancelledAt, out.ReopenedAt) {
 						out.CancelledReason = r.Note
 						break
 					}
@@ -1679,19 +1679,17 @@ func (s *Service) todoRoutes() {
 		var stillRunning *taskCloseWork
 		var closeWarnings []assistantwire.TodoCloseBlocker
 		if e.Done != nil && *e.Done {
-			now := time.Now()
-			stillRunning = s.taskCloseWorkSnapshot(cur, now)
-			blockers := s.todoCloseBlockers(cur, stillRunning, now)
-			forced, forcedReason, warnings, handled := lifecycleapi.EvaluateManualClose(w, id, fullRole(r) && !ext, inRequireGuard, blockers, inForce, inForceReason)
-			if handled {
+			var err error
+			ctx, err = lifecycleapi.WithManualClose(ctx, fullRole(r) && !ext, inRequireGuard, inForce, inForceReason, func(warnings []assistantwire.TodoCloseBlocker) {
+				closeWarnings = warnings
+			})
+			if err != nil {
+				apierr.Write(w, http.StatusBadRequest, err)
 				return
 			}
-			closeWarnings = warnings
-			if forced {
-				e.DoneReason = &forcedReason
-				ctx = ownerPressedClose(ctx, cur)
-			} else if fullRole(r) && !ext {
-				ctx = ownerPressedClose(ctx, cur)
+			ctx = context.WithValue(ctx, stillRunningRecorderKey{}, func(work *taskCloseWork) { stillRunning = work })
+			if fullRole(r) && !ext {
+				ctx = lifecycleapi.WithOwnerOutsideWithdraw(ownerPressedClose(ctx, cur))
 			}
 		} else if err := lifecycleapi.ValidateNonCloseForce(inForce, inForceReason); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
@@ -1705,40 +1703,28 @@ func (s *Service) todoRoutes() {
 			}
 			observation = s.observeTodoWrite(ctx, id, newParent, e.Done != nil)
 		}
-		if e.Done != nil && *e.Done && cur.DoneAt == nil && !cur.isConcern() && fullRole(r) && !ext {
-			if err := s.withdrawOutsideForOwnerBacking(ctx, id); err != nil {
-				apierr.WriteCode(w, http.StatusServiceUnavailable, "store_unavailable", err)
-				return
-			}
-		}
 		resTodo, err := s.editTodo(ctx, id, e)
 		if err != nil {
-			if lifecycleapi.WriteEditCommonError(w, r, err) {
-				return
-			}
-			if errors.Is(err, errOutsideDecisionPending) || isInvestigationGuardError(err) {
-				if e.Done != nil && *e.Done && !ext && fullRole(r) {
-					if latest, ok := s.todoNow(id); ok {
-						s.notifySupervisorInvestigationReviewBlocked(ctx, latest, err)
+			lifecycleapi.WritePatchError(w, r, err, isOutsideStoreError,
+				func(err error) bool {
+					return errors.Is(err, errOutsideDecisionPending) || isInvestigationGuardError(err)
+				},
+				func(err error) bool { var hold *taskCloseHoldError; return errors.As(err, &hold) },
+				func(err error) bool { var pe *pieceError; return errors.As(err, &pe) },
+				func() {
+					if e.Done != nil && *e.Done && !ext && fullRole(r) {
+						if latest, ok := s.todoNow(id); ok {
+							s.notifySupervisorInvestigationReviewBlocked(ctx, latest, err)
+						}
 					}
-				}
-				apierr.WriteCode(w, http.StatusConflict, "outside_decision_pending", err)
-			} else if hold := (*taskCloseHoldError)(nil); errors.As(err, &hold) {
-				apierr.WriteCode(w, http.StatusConflict, "todo_close_active", i18n.Err("assistant-todos.close_not_confirmed"))
-			} else if pe := (*pieceError)(nil); errors.As(err, &pe) {
-				if ext {
+				},
+				func() (error, bool) {
+					if !ext {
+						return nil, false
+					}
 					_, sanitized, handled := s.checkPiecesForExtension(ctx, w, id, pieces)
-					if handled {
-						return
-					}
-					if sanitized != nil {
-						err = sanitized
-					}
-				}
-				apierr.Write(w, http.StatusBadRequest, err)
-			} else {
-				apierr.Write(w, http.StatusInternalServerError, err)
-			}
+					return sanitized, handled
+				})
 			return
 		}
 		if ext {
@@ -1765,108 +1751,50 @@ func (s *Service) todoRoutes() {
 	s.handleTodoAndTask(assistantwire.RouteTodoCancel, assistantwire.RouteTaskCancel, lifecycleapi.ServeCancel(todoCancelHost{s}))
 
 	// DELETE /api/v1/todos/{id}: delete todo
-	s.handleTodoAndTask("DELETE /api/v1/todos/{id}", assistantwire.RouteTaskDelete, func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) {
-			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
-			return
-		}
-		if !s.todosReadable(r.Context(), w) {
-			return
-		}
-		id := r.PathValue("id")
-		if _, ok := s.todoNow(id); !ok {
-			writeTaskItemNotFound(w, r)
-			return
-		}
-		ctx := r.Context()
-		var observation *todoWriteObservation
-		if !taskItemRequest(r) {
-			observation = s.observeTodoWrite(ctx, id, "", true)
-		}
-		if err := s.withdrawOutsideForOwnerBacking(ctx, id); err != nil {
-			apierr.WriteCode(w, http.StatusServiceUnavailable, "store_unavailable", err)
-			return
-		}
-		if err := s.deleteTodo(ctx, id); err != nil {
-			if errors.Is(err, db.ErrTodoNotFound) {
-				apierr.Write(w, http.StatusNotFound, err)
-			} else if errors.Is(err, errOutsideDecisionPending) || isInvestigationGuardError(err) {
-				if latest, ok := s.todoNow(id); ok {
-					s.notifySupervisorInvestigationReviewBlocked(ctx, latest, err)
-				}
-				apierr.WriteCode(w, http.StatusConflict, "outside_decision_pending", err)
-			} else {
-				apierr.Write(w, http.StatusInternalServerError, err)
+	s.handleTodoAndTask("DELETE /api/v1/todos/{id}", assistantwire.RouteTaskDelete, lifecycleapi.ServeDelete(
+		s.todosReadable,
+		func(ctx context.Context, w http.ResponseWriter, r *http.Request, id string) error {
+			if _, ok := s.todoNow(id); !ok {
+				return db.ErrTodoNotFound
 			}
-			return
-		}
-		if taskItemRequest(r) {
-			apierr.WriteJSON(w, assistantwire.TaskWriteOK{OK: true})
-			return
-		}
-		apierr.WriteJSON(w, s.todoWriteReply(ctx, id, observation, nil))
-	})
+			var obs *todoWriteObservation
+			if !taskItemRequest(r) {
+				obs = s.observeTodoWrite(ctx, id, "", true)
+			}
+			if err := s.withdrawOutsideForOwnerBacking(ctx, id); err != nil {
+				return err
+			}
+			if err := s.deleteTodo(ctx, id); err != nil {
+				return err
+			}
+			if taskItemRequest(r) {
+				apierr.WriteJSON(w, assistantwire.TaskWriteOK{OK: true})
+				return nil
+			}
+			apierr.WriteJSON(w, s.todoWriteReply(ctx, id, obs, nil))
+			return nil
+		},
+		isOutsideStoreError,
+		func(err error) bool {
+			return errors.Is(err, errOutsideDecisionPending) || isInvestigationGuardError(err)
+		},
+		func(ctx context.Context, id string, err error) {
+			if latest, ok := s.todoNow(id); ok {
+				s.notifySupervisorInvestigationReviewBlocked(ctx, latest, err)
+			}
+		},
+	))
 
-	// PUT /api/v1/todos/{id}/spaces/{mid}/{space...}: link whole space to todo
-	s.handleTodoAndTask("PUT /api/v1/todos/{id}/spaces/{mid}/{space...}", assistantwire.RouteTaskPutSpace, func(w http.ResponseWriter, r *http.Request) {
-		if !todoWriter(r) {
-			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
-			return
-		}
-		if !s.todosReadable(r.Context(), w) {
-			return
-		}
-		todoID := r.PathValue("id")
-		mid := r.PathValue("mid")
-		space := r.PathValue("space")
-		if space == "" {
-			apierr.Write(w, http.StatusBadRequest, errors.New("space is required"))
-			return
-		}
-
-		tInfo, ok := s.todoNow(todoID)
-		if !ok {
-			apierr.Write(w, http.StatusNotFound, errors.New("todo not found"))
-			return
-		}
-		if tInfo.DoneAt != nil {
-			apierr.Write(w, http.StatusConflict, errors.New("todo is already completed"))
-			return
-		}
-		if r.Header.Get(RoleHeader) == roleExtension && s.spaceTakeRefused(r.Context(), todoID, mid, space) {
-			apierr.Write(w, http.StatusNotFound, errors.New("space not found")) // what it is not shown (todo_scope.go)
-			return
-		}
-
-		linkedCount, err := s.linkTodoSpace(r.Context(), todoID, mid, space)
-		if err != nil {
-			todoErr(w, err)
-			return
-		}
-
-		apierr.WriteJSON(w, map[string]any{"ok": true, "linked": linkedCount})
-	})
-
-	// DELETE /api/v1/todos/{id}/spaces/{mid}/{space...}: unlink space from todo
-	s.handleTodoAndTask("DELETE /api/v1/todos/{id}/spaces/{mid}/{space...}", assistantwire.RouteTaskDeleteSpace, func(w http.ResponseWriter, r *http.Request) {
-		if !todoWriter(r) {
-			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
-			return
-		}
-		if !s.todosReadable(r.Context(), w) {
-			return
-		}
-		todoID := r.PathValue("id")
-		if _, ok := s.todoNow(todoID); !ok {
-			apierr.Write(w, http.StatusNotFound, errors.New("todo not found"))
-			return
-		}
-		if err := s.unlinkTodoSpace(r.Context(), todoID, r.PathValue("mid"), r.PathValue("space")); err != nil {
-			todoErr(w, err)
-			return
-		}
-		apierr.WriteJSON(w, map[string]any{"ok": true})
-	})
+	s.handleTodoAndTask("PUT /api/v1/todos/{id}/spaces/{mid}/{space...}", assistantwire.RouteTaskPutSpace, lifecycleapi.ServeLinkSpace(
+		todoWriter, s.todosReadable,
+		func(id string) (bool, bool) { t, ok := s.todoNow(id); return t.DoneAt != nil, ok },
+		s.spaceTakeRefused, s.linkTodoSpace, todoErr,
+	))
+	s.handleTodoAndTask("DELETE /api/v1/todos/{id}/spaces/{mid}/{space...}", assistantwire.RouteTaskDeleteSpace, lifecycleapi.ServeUnlinkSpace(
+		todoWriter, s.todosReadable,
+		func(id string) bool { _, ok := s.todoNow(id); return ok },
+		s.unlinkTodoSpace, todoErr,
+	))
 
 	// PUT /api/v1/todos/{id}/agents/{mid}/{sid}: link existing agent
 	s.handleTodoAndTask("PUT /api/v1/todos/{id}/agents/{mid}/{sid}", assistantwire.RouteTaskBindAgent, func(w http.ResponseWriter, r *http.Request) {
@@ -2745,7 +2673,7 @@ func (s *Service) failTodoWithPlan(ctx context.Context, planID, id, reason strin
 		becameFailed = t.DoneAt == nil && row.StartError != ""
 		closing = larkhost.ThreadClosing(t.DoneAt == nil, reason, "")
 		s.todos.indexTodoLocked(t, false)
-		t.DoneAt, t.StartError, t.UpdatedAt = row.DoneAt, row.StartError, row.UpdatedAt
+		t.DoneAt, t.StartError, t.UpdatedAt, t.StateRevision = row.DoneAt, row.StartError, row.UpdatedAt, row.StateRevision
 		s.todos.indexTodoLocked(t, true)
 		after = formatOwnedTodo(copyTodoLocked(t))
 		for _, a := range t.Agents {
@@ -2947,6 +2875,8 @@ func (s *Service) reopenFailedTodo(ctx context.Context, id string, failureAt ...
 		r, run, err = st.RetryTodo(ctx, id, now, failureAt...)
 	} else if mem, _ := s.todoNow(id); len(failureAt) > 0 && (mem.DoneAt == nil || !mem.DoneAt.Equal(failureAt[0])) {
 		r = nil
+	} else {
+		row.StateRevision = mem.StateRevision + 1
 	}
 	if r == nil || err != nil {
 		s.todos.writing.Unlock()
@@ -3043,6 +2973,10 @@ func (h todoCancelHost) CancelAndReply(ctx context.Context, w http.ResponseWrite
 	}
 	out, err := h.s.cancelTodo(ctx, id, reason, expectedVersion)
 	if err != nil {
+		if isOutsideStoreError(err) {
+			apierr.WriteCode(w, http.StatusServiceUnavailable, "store_unavailable", err)
+			return nil
+		}
 		return err
 	}
 	if taskItemRequest(r) {

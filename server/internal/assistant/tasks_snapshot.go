@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"sort"
 	"time"
@@ -304,10 +305,11 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 			task.SupervisedElsewhere = true
 		}
 		if t.Cancelled() {
-			task.CancelledReason = clip(oneLine(t.DoneReason), 80)
+			cancelAt := cmp.Or(t.CancelledAt, t.DoneAt)
+			task.CancelledReason = clip(oneLine(cmp.Or(t.CancelledReason, t.DoneReason)), 80)
 			if v := t.Supervision; v != nil {
 				for i := len(v.Reviews) - 1; i >= 0; i-- {
-					if r := v.Reviews[i]; r.Verdict == reviewCancelled && r.Note != "" {
+					if r := v.Reviews[i]; r.Verdict == reviewCancelled && r.Note != "" && projection.ReviewCancelApplies(r.At, cancelAt, t.ReopenedAt) {
 						task.CancelledReason = clip(oneLine(r.Note), 80)
 						break
 					}

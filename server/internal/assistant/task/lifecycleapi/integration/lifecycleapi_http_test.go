@@ -327,4 +327,181 @@ func TestManualCloseGuardWarningsStrictAndForce(t *testing.T) {
 	}
 }
 
+func doExtJSON(svc *assistant.Service, ext, method, target, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(assistantwire.RoleHeader, "extension")
+	req.Header.Set(assistantwire.ExtensionHeader, ext)
+	rec := httptest.NewRecorder()
+	svc.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestStorelessLifecycleWritesAdvanceRevision(t *testing.T) {
+	svc := newService(t)
+	rec := doJSON(svc, http.MethodPost, "/api/v1/todos", `{"title":"Track storeless revisions"}`, "")
+	if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
+		t.Fatalf("create todo: %d %s", rec.Code, rec.Body.String())
+	}
+	var todoReply struct {
+		Todo struct {
+			ID            string `json:"id"`
+			StateRevision int64  `json:"state_revision"`
+		} `json:"todo"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &todoReply); err != nil {
+		t.Fatal(err)
+	}
+	id, rev := todoReply.Todo.ID, todoReply.Todo.StateRevision
+	if rev != 0 {
+		t.Fatalf("initial rev = %d, want 0", rev)
+	}
+
+	// PUT /someday advances revision from 0 -> 1 and rejects stale expected_version=0.
+	rec = doJSON(svc, http.MethodPut, "/api/v1/todos/"+id+"/someday", `{}`, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put someday: %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &todoReply); err != nil {
+		t.Fatal(err)
+	}
+	if todoReply.Todo.StateRevision != 1 {
+		t.Fatalf("after put someday rev = %d, want 1", todoReply.Todo.StateRevision)
+	}
+	if stale := doJSON(svc, http.MethodPatch, "/api/v1/todos/"+id, `{"notes":"stale","expected_version":0}`, ""); stale.Code != http.StatusConflict {
+		t.Fatalf("stale PATCH after put someday = %d, want 409", stale.Code)
+	}
+
+	// DELETE /someday advances revision from 1 -> 2.
+	rec = doJSON(svc, http.MethodDelete, "/api/v1/todos/"+id+"/someday", "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete someday: %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &todoReply); err != nil {
+		t.Fatal(err)
+	}
+	if todoReply.Todo.StateRevision != 2 {
+		t.Fatalf("after delete someday rev = %d, want 2", todoReply.Todo.StateRevision)
+	}
+
+	// Close (2 -> 3), then PUT /seen (3 -> 4) and DELETE /seen (4 -> 5).
+	rec = doJSON(svc, http.MethodPatch, "/api/v1/todos/"+id, `{"done":true,"expected_version":2}`, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("close todo: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(svc, http.MethodPut, "/api/v1/todos/"+id+"/seen", "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put seen: %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &todoReply); err != nil {
+		t.Fatal(err)
+	}
+	if todoReply.Todo.StateRevision != 4 {
+		t.Fatalf("after put seen rev = %d, want 4", todoReply.Todo.StateRevision)
+	}
+	if stale := doJSON(svc, http.MethodPatch, "/api/v1/todos/"+id, `{"notes":"stale","expected_version":3}`, ""); stale.Code != http.StatusConflict {
+		t.Fatalf("stale PATCH after put seen = %d, want 409", stale.Code)
+	}
+
+	rec = doJSON(svc, http.MethodDelete, "/api/v1/todos/"+id+"/seen", "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete seen: %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &todoReply); err != nil {
+		t.Fatal(err)
+	}
+	if todoReply.Todo.StateRevision != 5 {
+		t.Fatalf("after delete seen rev = %d, want 5", todoReply.Todo.StateRevision)
+	}
+	if stale := doJSON(svc, http.MethodPatch, "/api/v1/todos/"+id, `{"notes":"stale","expected_version":4}`, ""); stale.Code != http.StatusConflict {
+		t.Fatalf("stale PATCH after delete seen = %d, want 409", stale.Code)
+	}
+}
+
+func TestStaleCASDoesNotWithdrawPendingOutsideDecision(t *testing.T) {
+	svc := newService(t)
+	rev := true
+	reqBody, err := json.Marshal(assistantwire.OutsideDecisionRequest{
+		Ref:           "cas-guard-ref-1",
+		Title:         "Ship release?",
+		Background:    "Checks passed.",
+		WhyOwner:      "priority",
+		Recommend:     "Hold",
+		CostOfWaiting: "Next cut waits",
+		Reversible:    &rev,
+		Options: []assistantwire.OutsideDecisionOption{
+			{Label: "Ship", LeadsTo: "Goes out"},
+			{Label: "Hold", LeadsTo: "Stays queued"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := doExtJSON(svc, "nightly", http.MethodPost, "/api/v1/decisions", string(reqBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("raise outside decision: %d %s", rec.Code, rec.Body.String())
+	}
+	var raised assistantwire.OutsideDecisionReply
+	if err := json.Unmarshal(rec.Body.Bytes(), &raised); err != nil || raised.Decision == nil {
+		t.Fatalf("decode outside decision: err=%v body=%s", err, rec.Body.String())
+	}
+	askTodoID := string(raised.Decision.AskTodoID)
+	decisionID := string(raised.Decision.ID)
+
+	pollState := func() assistantwire.OutsideDecisionState {
+		t.Helper()
+		p := doExtJSON(svc, "nightly", http.MethodGet, "/api/v1/decisions/"+decisionID, "")
+		if p.Code != http.StatusOK {
+			t.Fatalf("poll outside decision: %d %s", p.Code, p.Body.String())
+		}
+		var out assistantwire.OutsideDecisionReply
+		if err := json.Unmarshal(p.Body.Bytes(), &out); err != nil || out.Decision == nil {
+			t.Fatalf("decode polled decision: err=%v body=%s", err, p.Body.String())
+		}
+		return out.Decision.State
+	}
+
+	// Bump backing todo's state_revision from 0 -> 1 and attach an external wait so we can also test strict close guard.
+	rec = doJSON(svc, http.MethodPatch, "/api/v1/todos/"+askTodoID, `{"notes":"bumped","waiting_kind":"external","waiting_on":"Waiting on QA"}`, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bump backing todo: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 1. Stale PATCH {done: true, expected_version: 0} must fail with 409 version_conflict and keep decision pending.
+	rec = doJSON(svc, http.MethodPatch, "/api/v1/todos/"+askTodoID, `{"done":true,"expected_version":0}`, "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("stale owner close: %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	if got := pollState(); got != assistantwire.OutsideDecisionPending {
+		t.Fatalf("outside decision state after stale PATCH close = %q, want pending", got)
+	}
+
+	// 2. Strict close guard failure on owner PATCH must also leave the outside decision pending.
+	rec = doJSON(svc, http.MethodPatch, "/api/v1/todos/"+askTodoID, `{"done":true,"expected_version":1,"require_close_guard":true}`, "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("strict-blocked owner close: %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	if got := pollState(); got != assistantwire.OutsideDecisionPending {
+		t.Fatalf("outside decision state after blocked close = %q, want pending", got)
+	}
+
+	// 3. Stale POST /cancel with expected_version: 0 must fail with 409 version_conflict and keep decision pending.
+	rec = doJSON(svc, http.MethodPost, "/api/v1/todos/"+askTodoID+"/cancel", `{"reason":"stale cancel","expected_version":0}`, "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("stale cancel: %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	if got := pollState(); got != assistantwire.OutsideDecisionPending {
+		t.Fatalf("outside decision state after stale cancel = %q, want pending", got)
+	}
+
+	// 4. Matching expected_version=1 cancels the backing todo AND withdraws the outside decision.
+	rec = doJSON(svc, http.MethodPost, "/api/v1/todos/"+askTodoID+"/cancel", `{"reason":"owner cancelled","expected_version":1}`, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("matching cancel: %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	if got := pollState(); got != assistantwire.OutsideDecisionWithdrawn {
+		t.Fatalf("outside decision state after valid cancel = %q, want withdrawn", got)
+	}
+}
+
 var _ = db.ErrTodoNotFound

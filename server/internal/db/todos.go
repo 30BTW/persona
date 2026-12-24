@@ -878,7 +878,11 @@ func writeTodoDoneEdit(ctx context.Context, tx pgx.Tx, row *TodoRow, done, reope
 			change.ExecutionState = "running"
 		}
 	}
-	return edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(row), resetUserCheck: resetUserCheck})
+	if err := edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(row), resetUserCheck: resetUserCheck}); err != nil {
+		return err
+	}
+	row.StateRevision = edit.row.revision
+	return nil
 }
 
 // SeeTodo sets or undoes the owner's acknowledgement. Seen does not change updated_at.
@@ -1148,6 +1152,7 @@ func (r *TodoRow) ProjectStartFailure(reason string, at time.Time) {
 	}
 	r.projectCompletion(done, "", "", reason)
 	r.UpdatedAt = at
+	r.StateRevision++
 }
 
 func (r *TodoRow) projectCompletion(at *time.Time, by, reason, startError string) {

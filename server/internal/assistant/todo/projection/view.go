@@ -294,13 +294,36 @@ func (r *reading) outcome() (assistantwire.TodoReason, *assistantwire.TodoLine) 
 	return assistantwire.TodoReasonCompleted, line(assistantwire.TodoLineKeyCompleted, "by", f.DoneBy)
 }
 
-// cancelNote is why the to-do was cancelled: the first line of the cancelling review's note, else its
+// ReviewCancelApplies reports whether a cancelled supervision review at reviewAt belongs to the current
+// cancellation round rather than an earlier round superseded by a reopen or a later direct cancellation.
+func ReviewCancelApplies(reviewAt time.Time, cancelledAt, reopenedAt *time.Time) bool {
+	if reviewAt.IsZero() {
+		return true
+	}
+	if reopenedAt != nil && reviewAt.Before(*reopenedAt) {
+		return false
+	}
+	if cancelledAt != nil && cancelledAt.After(reviewAt) {
+		return false
+	}
+	return true
+}
+
+// cancelNote is why the to-do was cancelled: the first line of the current cancelling review's note, else its
 // cancelled_reason. Never its done_reason, which leads with the hub's own word for a cancellation.
 func cancelNote(f *Facts) string {
+	cancelAt := f.CancelledAt
+	if cancelAt == nil {
+		cancelAt = f.DoneAt
+	}
 	if v := f.Supervision; v != nil {
 		for i := len(v.Reviews) - 1; i >= 0; i-- {
-			if v.Reviews[i].Verdict == reviewCancelled {
-				if n := firstLine(v.Reviews[i].Note); n != "" {
+			r := v.Reviews[i]
+			if r.Verdict == reviewCancelled {
+				if !ReviewCancelApplies(r.At, cancelAt, f.ReopenedAt) {
+					break
+				}
+				if n := firstLine(r.Note); n != "" {
 					return n
 				}
 				break

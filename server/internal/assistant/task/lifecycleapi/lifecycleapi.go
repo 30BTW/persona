@@ -21,9 +21,308 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const maxCancelBodyBytes = 16 << 10
+
+// WithOwnerOutsideWithdraw marks ctx so an owner HTTP close atomically coordinates pending outside-decision withdrawal
+// inside the guarded edit boundary rather than withdrawing before CAS/close-guard validation.
+type ownerOutsideWithdrawKey struct{}
+
+func WithOwnerOutsideWithdraw(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ownerOutsideWithdrawKey{}, true)
+}
+
+// HasOwnerOutsideWithdraw reports whether ctx carries WithOwnerOutsideWithdraw.
+func HasOwnerOutsideWithdraw(ctx context.Context) bool {
+	v, _ := ctx.Value(ownerOutsideWithdrawKey{}).(bool)
+	return v
+}
+
+// CheckPreWithdrawCAS rejects known-stale expected_version values before committing an outside-decision withdrawal.
+// In DB mode, because state_revision is strictly monotonic, expected < current is guaranteed stale while expected > current
+// defers to the authoritative Postgres FOR UPDATE check (with rollback protection on conflict).
+func CheckPreWithdrawCAS(hasDB bool, expectedVersion *int64, currentRevision int64) error {
+	if !hasDB {
+		return db.CheckExpectedVersion(expectedVersion, currentRevision)
+	}
+	if expectedVersion != nil && *expectedVersion < currentRevision {
+		return db.NewTodoVersionConflict(*expectedVersion, currentRevision)
+	}
+	return nil
+}
+
+// SubtractBoardCounts returns the per-section delta a - b for a to-do write reply.
+func SubtractBoardCounts(a, b assistantwire.TodoBoardCounts) assistantwire.TodoBoardCounts {
+	return assistantwire.TodoBoardCounts{
+		NeedsYou: a.NeedsYou - b.NeedsYou, CanWait: a.CanWait - b.CanWait,
+		InProgress: a.InProgress - b.InProgress, PendingReview: a.PendingReview - b.PendingReview,
+		Waiting: a.Waiting - b.Waiting, Todo: a.Todo - b.Todo, Someday: a.Someday - b.Someday,
+		Done: a.Done - b.Done, Cancelled: a.Cancelled - b.Cancelled, OpenTotal: a.OpenTotal - b.OpenTotal,
+	}
+}
+
+// AnswerMark writes a standard mark response ({"todo": t}) or maps common mark errors (404/409/500).
+func AnswerMark(w http.ResponseWriter, t any, err error) {
+	switch {
+	case errors.Is(err, db.ErrTodoNotFound):
+		apierr.WriteCode(w, http.StatusNotFound, "todo_not_found", errors.New("todo not found"))
+	case errors.Is(err, db.ErrTodoCompleted):
+		apierr.WriteCode(w, http.StatusConflict, "todo_closed", i18n.Err("assistant-todos.someday_closed"))
+	case err != nil:
+		apierr.Write(w, http.StatusInternalServerError, err)
+	default:
+		apierr.WriteJSON(w, map[string]any{"todo": t})
+	}
+}
+
+// ParseSomedayUntil decodes and validates the optional RFC 3339 "until" field for PUT /api/v1/todos/{id}/someday.
+func ParseSomedayUntil(w http.ResponseWriter, r *http.Request) (time.Time, bool) {
+	var in struct {
+		Until *time.Time `json:"until"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+		apierr.Write(w, http.StatusBadRequest, err)
+		return time.Time{}, false
+	}
+	until := db.SomedayNoDate
+	if in.Until != nil {
+		until = in.Until.UTC()
+		if !until.After(time.Now()) || until.After(db.SomedayNoDate) {
+			apierr.WriteCode(w, http.StatusBadRequest, "someday_until", i18n.Err("assistant-todos.someday_until"))
+			return time.Time{}, false
+		}
+	}
+	return until, true
+}
+
+// ServeDelete handles DELETE /api/v1/todos/{id} and DELETE /api/v1/tasks/{id}.
+func ServeDelete(
+	readable func(context.Context, http.ResponseWriter) bool,
+	deleteAndReply func(context.Context, http.ResponseWriter, *http.Request, string) error,
+	isStoreErr func(error) bool,
+	isOutsidePending func(error) bool,
+	notifyBlocked func(context.Context, string, error),
+) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requestrole.Full(r) {
+			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
+			return
+		}
+		if !readable(r.Context(), w) {
+			return
+		}
+		id := r.PathValue("id")
+		err := deleteAndReply(r.Context(), w, r, id)
+		if err == nil {
+			return
+		}
+		switch {
+		case errors.Is(err, db.ErrTodoNotFound):
+			routes.WriteTaskItemNotFound(w, r)
+		case isStoreErr(err):
+			apierr.WriteCode(w, http.StatusServiceUnavailable, "store_unavailable", err)
+		case isOutsidePending(err):
+			notifyBlocked(r.Context(), id, err)
+			apierr.WriteCode(w, http.StatusConflict, "outside_decision_pending", err)
+		default:
+			apierr.Write(w, http.StatusInternalServerError, err)
+		}
+	}
+}
+
+// WritePatchError maps PATCH /api/v1/{todos,tasks}/{id} errors to HTTP responses.
+func WritePatchError(
+	w http.ResponseWriter,
+	r *http.Request,
+	err error,
+	isStoreErr, isOutsidePending, isCloseHold, isPieceErr func(error) bool,
+	notifyBlocked func(),
+	sanitizePiece func() (error, bool),
+) {
+	if WriteEditCommonError(w, r, err) {
+		return
+	}
+	switch {
+	case isStoreErr(err):
+		apierr.WriteCode(w, http.StatusServiceUnavailable, "store_unavailable", err)
+	case isOutsidePending(err):
+		if notifyBlocked != nil {
+			notifyBlocked()
+		}
+		apierr.WriteCode(w, http.StatusConflict, "outside_decision_pending", err)
+	case isCloseHold(err):
+		apierr.WriteCode(w, http.StatusConflict, "todo_close_active", i18n.Err("assistant-todos.close_not_confirmed"))
+	case isPieceErr(err):
+		if sanitizePiece != nil {
+			sanitized, handled := sanitizePiece()
+			if handled {
+				return
+			}
+			if sanitized != nil {
+				err = sanitized
+			}
+		}
+		apierr.Write(w, http.StatusBadRequest, err)
+	default:
+		apierr.Write(w, http.StatusInternalServerError, err)
+	}
+}
+
+// WorkerSessionFinishedForAutoSeen reports whether a linked worker session is quiet enough for auto-seen.
+func WorkerSessionFinishedForAutoSeen(c proto.Session) bool {
+	if c.Assistant {
+		return false
+	}
+	if c.Status == proto.StatusWorking || c.Status == proto.StatusBlocked || c.Status == proto.StatusOffline {
+		return false
+	}
+	if c.State == proto.StateWorking || c.State == proto.StateNeedsYou {
+		return false
+	}
+	return !c.BackgroundWorking
+}
+
+// ServeSeen handles PUT/DELETE /api/v1/todos/{id}/seen and /api/v1/tasks/{id}/seen.
+func ServeSeen(
+	readable func(context.Context, http.ResponseWriter) bool,
+	seeAndReply func(context.Context, http.ResponseWriter, *http.Request, string) error,
+) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requestrole.Full(r) {
+			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
+			return
+		}
+		if !readable(r.Context(), w) {
+			return
+		}
+		err := seeAndReply(r.Context(), w, r, r.PathValue("id"))
+		if errors.Is(err, db.ErrTodoNotFound) {
+			routes.WriteTaskItemNotFound(w, r)
+			return
+		}
+		if err != nil {
+			apierr.Write(w, http.StatusInternalServerError, err)
+		}
+	}
+}
+
+// ServeLinkSpace handles PUT /api/v1/todos/{id}/spaces/{mid}/{space...} and its /tasks alias.
+func ServeLinkSpace(
+	writer func(*http.Request) bool,
+	readable func(context.Context, http.ResponseWriter) bool,
+	lookup func(string) (done bool, ok bool),
+	spaceRefused func(context.Context, string, string, string) bool,
+	link func(context.Context, string, string, string) (int, error),
+	writeErr func(http.ResponseWriter, error),
+) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !writer(r) {
+			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
+			return
+		}
+		if !readable(r.Context(), w) {
+			return
+		}
+		todoID, mid, space := r.PathValue("id"), r.PathValue("mid"), r.PathValue("space")
+		if space == "" {
+			apierr.Write(w, http.StatusBadRequest, errors.New("space is required"))
+			return
+		}
+		done, ok := lookup(todoID)
+		if !ok {
+			apierr.Write(w, http.StatusNotFound, errors.New("todo not found"))
+			return
+		}
+		if done {
+			apierr.Write(w, http.StatusConflict, errors.New("todo is already completed"))
+			return
+		}
+		if r.Header.Get(assistantwire.RoleHeader) == "extension" && spaceRefused(r.Context(), todoID, mid, space) {
+			apierr.Write(w, http.StatusNotFound, errors.New("space not found"))
+			return
+		}
+		linkedCount, err := link(r.Context(), todoID, mid, space)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		apierr.WriteJSON(w, map[string]any{"ok": true, "linked": linkedCount})
+	}
+}
+
+// ServeUnlinkSpace handles DELETE /api/v1/todos/{id}/spaces/{mid}/{space...} and its /tasks alias.
+func ServeUnlinkSpace(
+	writer func(*http.Request) bool,
+	readable func(context.Context, http.ResponseWriter) bool,
+	exists func(string) bool,
+	unlink func(context.Context, string, string, string) error,
+	writeErr func(http.ResponseWriter, error),
+) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !writer(r) {
+			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
+			return
+		}
+		if !readable(r.Context(), w) {
+			return
+		}
+		todoID := r.PathValue("id")
+		if !exists(todoID) {
+			apierr.Write(w, http.StatusNotFound, errors.New("todo not found"))
+			return
+		}
+		if err := unlink(r.Context(), todoID, r.PathValue("mid"), r.PathValue("space")); err != nil {
+			writeErr(w, err)
+			return
+		}
+		apierr.WriteJSON(w, map[string]any{"ok": true})
+	}
+}
+
+// MarkAllowed verifies full credentials and readable to-dos before serving a mark endpoint.
+func MarkAllowed(w http.ResponseWriter, r *http.Request, ensureLoaded func(context.Context) error, unavailableErr error) bool {
+	if !requestrole.Full(r) {
+		apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
+		return false
+	}
+	if err := ensureLoaded(r.Context()); err != nil {
+		apierr.Write(w, http.StatusServiceUnavailable, unavailableErr)
+		return false
+	}
+	return true
+}
+
+// ServeMarkRestored handles PUT /api/v1/todos/{id}/restored.
+func ServeMarkRestored(allowed func(http.ResponseWriter, *http.Request) bool, restore func(context.Context, string) (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !allowed(w, r) {
+			return
+		}
+		t, err := restore(r.Context(), r.PathValue("id"))
+		AnswerMark(w, t, err)
+	}
+}
+
+// ServeMarkSomeday handles PUT and DELETE /api/v1/todos/{id}/someday.
+func ServeMarkSomeday(allowed func(http.ResponseWriter, *http.Request) bool, clear bool, set func(context.Context, string, *time.Time) (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !allowed(w, r) {
+			return
+		}
+		var until *time.Time
+		if !clear {
+			u, ok := ParseSomedayUntil(w, r)
+			if !ok {
+				return
+			}
+			until = &u
+		}
+		t, err := set(r.Context(), r.PathValue("id"), until)
+		AnswerMark(w, t, err)
+	}
+}
 
 // Host supplies the narrow to-do lifecycle seam needed by ServeCancel.
 type Host interface {
@@ -107,6 +406,25 @@ func WriteVersionConflict(w http.ResponseWriter, err error) bool {
 	return true
 }
 
+// CloseBlockedError reports that manual task closure was blocked by active commitments under the write lock.
+type CloseBlockedError struct {
+	code     string
+	message  string
+	blockers []assistantwire.TodoCloseBlocker
+}
+
+func (e *CloseBlockedError) Error() string { return e.message }
+
+// WriteCloseBlockedError writes a 409 Conflict JSON body with structured blockers when err unwraps to *CloseBlockedError.
+func WriteCloseBlockedError(w http.ResponseWriter, err error) bool {
+	var blocked *CloseBlockedError
+	if !errors.As(err, &blocked) {
+		return false
+	}
+	WriteCloseBlocked(w, blocked.code, blocked.message, blocked.blockers)
+	return true
+}
+
 // WriteCloseBlocked writes a 409 Conflict JSON body carrying the structured blockers that prevented closure.
 func WriteCloseBlocked(w http.ResponseWriter, code, message string, blockers []assistantwire.TodoCloseBlocker) {
 	w.Header().Set("Content-Type", "application/json")
@@ -150,7 +468,7 @@ func ValidateNonCloseForce(force bool, forceReason string) error {
 // WriteEditCommonError handles the shared error mapping for PATCH /api/v1/todos/{id} and PATCH /api/v1/tasks/{id}.
 // It returns true when the error was written to w.
 func WriteEditCommonError(w http.ResponseWriter, r *http.Request, err error) bool {
-	if WriteVersionConflict(w, err) {
+	if WriteVersionConflict(w, err) || WriteCloseBlockedError(w, err) {
 		return true
 	}
 	switch {
@@ -402,6 +720,72 @@ func FormatBlockersSummary(blockers []assistantwire.TodoCloseBlocker) string {
 	return strings.Join(parts, "; ")
 }
 
+type manualCloseKey struct{}
+
+type manualClosePolicy struct {
+	owner         bool
+	requireStrict bool
+	force         closeguard.Force
+	onWarnings    func([]assistantwire.TodoCloseBlocker)
+}
+
+// WithManualClose validates manual-close force parameters and attaches the close-guard policy to ctx so the
+// write-locked CloseGuard re-evaluates the full blocker set against live task state.
+func WithManualClose(ctx context.Context, owner, requireStrict, force bool, forceReason string, onWarnings func([]assistantwire.TodoCloseBlocker)) (context.Context, error) {
+	parsedForce, err := closeguardadapt.ParseForce(force, forceReason)
+	if err != nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, manualCloseKey{}, manualClosePolicy{
+		owner:         owner,
+		requireStrict: requireStrict,
+		force:         parsedForce,
+		onWarnings:    onWarnings,
+	}), nil
+}
+
+// CheckManualCloseContext evaluates the manual-close policy carried by ctx against live blockers.
+// It returns active=false when ctx does not carry an HTTP manual-close policy.
+func CheckManualCloseContext(ctx context.Context, todoID string, blockers []assistantwire.TodoCloseBlocker) (active, forced bool, forcedReason string, err error) {
+	policy, ok := ctx.Value(manualCloseKey{}).(manualClosePolicy)
+	if !ok {
+		return false, false, "", nil
+	}
+	forced, forcedReason, warnings, err := evaluateManualClosePolicy(todoID, policy.owner, policy.requireStrict, blockers, policy.force)
+	if err != nil {
+		return true, false, "", err
+	}
+	if policy.onWarnings != nil {
+		policy.onWarnings(warnings)
+	}
+	return true, forced, forcedReason, nil
+}
+
+func evaluateManualClosePolicy(
+	todoID string,
+	owner, requireStrict bool,
+	blockers []assistantwire.TodoCloseBlocker,
+	parsedForce closeguard.Force,
+) (forced bool, forcedReason string, warnings []assistantwire.TodoCloseBlocker, err error) {
+	mode := closeguard.ModeManualOwner()
+	if !owner || requireStrict {
+		mode = closeguard.ModeManualStrict()
+	}
+	var fx manualCloseEffects
+	if err := closeguardadapt.Act(mode, blockers, parsedForce, &fx); err != nil {
+		return false, "", nil, err
+	}
+	if fx.blocked {
+		code := "todo_close_blocked"
+		if !requireStrict && onlyActiveAgent(fx.blockers) {
+			code = "todo_close_active"
+		}
+		msg := fmt.Sprintf("task %s cannot be closed while active commitments remain: %s", todoID, FormatBlockersSummary(fx.blockers))
+		return false, "", nil, &CloseBlockedError{code: code, message: msg, blockers: fx.blockers}
+	}
+	return fx.forced, fx.reason, fx.warnings, nil
+}
+
 // EvaluateManualClose runs the domain closeguard for a manual PATCH {done: true} request.
 // When blocked, it writes the 409 response directly to w and returns handled=true.
 // When force-allowed, forcedReason is the validated trimmed reason and forced=true.
@@ -419,25 +803,15 @@ func EvaluateManualClose(
 		apierr.Write(w, http.StatusBadRequest, err)
 		return false, "", nil, true
 	}
-	mode := closeguard.ModeManualOwner()
-	if !owner || requireStrict {
-		mode = closeguard.ModeManualStrict()
-	}
-	var fx manualCloseEffects
-	if err := closeguardadapt.Act(mode, blockers, parsedForce, &fx); err != nil {
+	forced, forcedReason, warnings, err = evaluateManualClosePolicy(todoID, owner, requireStrict, blockers, parsedForce)
+	if err != nil {
+		if WriteCloseBlockedError(w, err) {
+			return false, "", nil, true
+		}
 		apierr.Write(w, http.StatusBadRequest, err)
 		return false, "", nil, true
 	}
-	if fx.blocked {
-		code := "todo_close_blocked"
-		if !requireStrict && onlyActiveAgent(fx.blockers) {
-			code = "todo_close_active"
-		}
-		msg := fmt.Sprintf("task %s cannot be closed while active commitments remain: %s", todoID, FormatBlockersSummary(fx.blockers))
-		WriteCloseBlocked(w, code, msg, fx.blockers)
-		return false, "", nil, true
-	}
-	return fx.forced, fx.reason, fx.warnings, false
+	return forced, forcedReason, warnings, false
 }
 
 func onlyActiveAgent(blockers []assistantwire.TodoCloseBlocker) bool {

@@ -113,3 +113,44 @@ func TestCancelledFailedStartRule(t *testing.T) {
 		}
 	}
 }
+
+func TestCurrentCancellationReasonIgnoresEarlierRoundReview(t *testing.T) {
+	t1 := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	t2 := t1.Add(10 * time.Minute)
+	t3 := t2.Add(10 * time.Minute)
+	oldReview := Review{At: t1, Verdict: reviewCancelled, Note: "Old review cancel reason"}
+
+	// Review-cancelled in the current round (no reopen, done_at == review.at): uses the review's note.
+	activeReview := Facts{
+		ID: "todo_review_cancel", Title: "Review cancelled",
+		CreatedAt: t1.Add(-time.Hour), UpdatedAt: t1,
+		DoneAt: &t1, CancelledAt: &t1, DoneBy: doneByReview,
+		Supervision: &Supervision{State: reviewCancelled, Reviews: []Review{oldReview}, UpdatedAt: t1},
+	}
+	later := t3.Add(48 * time.Hour)
+	got := View(activeReview, later)
+	if got.Reason != assistantwire.TodoReasonCanceled || got.Line == nil || got.Line.Key != string(assistantwire.TodoLineKeyCanceled) || got.Line.Args["reason"] != "Old review cancel reason" {
+		t.Fatalf("active review cancel: got %+v (line=%+v), want Old review cancel reason", got, got.Line)
+	}
+
+	// Reopened at t2 then directly cancelled at t3 with an EMPTY reason: must NOT leak oldReview.Note.
+	directEmpty := Facts{
+		ID: "todo_direct_empty", Title: "Reopened then cancelled without reason",
+		CreatedAt: t1.Add(-time.Hour), UpdatedAt: t3,
+		DoneAt: &t3, CancelledAt: &t3, ReopenedAt: &t2, DoneBy: doneByCancelled, CancelledReason: "",
+		Supervision: &Supervision{State: reviewCancelled, Reviews: []Review{oldReview}, UpdatedAt: t1},
+	}
+	got = View(directEmpty, later)
+	if got.Reason != assistantwire.TodoReasonCanceled || got.Line == nil || got.Line.Key != string(assistantwire.TodoLineKeyCanceled) || got.Line.Args["reason"] != "" {
+		t.Fatalf("reopen + empty direct cancel: got reason=%q (%+v), want empty", got.Line.Args["reason"], got)
+	}
+
+	// Reopened at t2 then directly cancelled at t3 with a NEW reason: must prefer the new reason.
+	directNew := directEmpty
+	directNew.ID = "todo_direct_new"
+	directNew.CancelledReason = "Superseded by v2"
+	got = View(directNew, later)
+	if got.Reason != assistantwire.TodoReasonCanceled || got.Line == nil || got.Line.Key != string(assistantwire.TodoLineKeyCanceled) || got.Line.Args["reason"] != "Superseded by v2" {
+		t.Fatalf("reopen + direct cancel: got reason=%q (%+v), want Superseded by v2", got.Line.Args["reason"], got)
+	}
+}

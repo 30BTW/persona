@@ -587,18 +587,25 @@ func (s *Service) outsideBackingPending(id string) bool {
 	return ok && a.OutsideID != "" && a.AcceptedAt.IsZero() && a.WithdrawnAt.IsZero()
 }
 
-// withdrawOutsideForOwnerBacking lets a direct owner to-do close or delete
-// dismiss a pending outside decision instead of trapping the owner behind a
-// caller-only withdrawal. The durable decision moves atomically to withdrawn
-// with no answer before the backing row closes or is deleted, so polling
-// callers see a terminal non-approving state and never stay stranded in pending.
-func (s *Service) withdrawOutsideForOwnerBacking(ctx context.Context, id string) error {
+func isOutsideStoreError(err error) bool {
+	return errors.Is(err, errAcceptStore) || errors.Is(err, errOutsideStore)
+}
+
+// ownerOutsideWithdrawal holds accept.writing and the backing row's action lock across a guarded owner close or
+// cancel so failed CAS/close guards never withdraw the decision or notify callers, while store failures fail closed.
+type ownerOutsideWithdrawal struct {
+	s                 *Service
+	id, outside       string
+	locked, pending   bool
+	saved             bool
+	prev, cp          acceptAsk
+	caller, callerRef string
+}
+
+func (s *Service) beginOwnerOutsideWithdraw(ctx context.Context, id string) (*ownerOutsideWithdrawal, error) {
 	ask, readable, ok := s.askCopyReadable(id)
-	if readable && (!ok || ask.OutsideID == "" || !ask.AcceptedAt.IsZero() || !ask.WithdrawnAt.IsZero()) {
-		return nil
-	}
-	if !readable && !strings.HasPrefix(id, "todo_od_") {
-		return nil
+	if readable && (!ok || ask.OutsideID == "" || !ask.AcceptedAt.IsZero() || !ask.WithdrawnAt.IsZero()) || !readable && !strings.HasPrefix(id, "todo_od_") {
+		return &ownerOutsideWithdrawal{}, nil
 	}
 	b := &s.accept
 	b.writing.Lock()
@@ -608,37 +615,91 @@ func (s *Service) withdrawOutsideForOwnerBacking(ctx context.Context, id string)
 		b.mu.Unlock()
 		s.reviewDismissals.actions.release(id)
 		b.writing.Unlock()
-		return errAcceptStore
+		return nil, errAcceptStore
 	}
 	a := b.asks[id]
 	if a == nil || a.OutsideID == "" || !a.AcceptedAt.IsZero() || !a.WithdrawnAt.IsZero() {
 		b.mu.Unlock()
 		s.reviewDismissals.actions.release(id)
 		b.writing.Unlock()
+		return &ownerOutsideWithdrawal{}, nil
+	}
+	w := &ownerOutsideWithdrawal{s: s, id: id, outside: a.OutsideID, locked: true, pending: true}
+	b.mu.Unlock()
+	return w, nil
+}
+
+func (w *ownerOutsideWithdrawal) commit(ctx context.Context) error {
+	if w == nil || !w.pending {
+		return nil
+	}
+	b := &w.s.accept
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a := b.asks[w.id]
+	if a == nil || a.OutsideID == "" || !a.AcceptedAt.IsZero() || !a.WithdrawnAt.IsZero() {
+		w.pending = false
 		return nil
 	}
 	now := time.Now().UTC()
-	previous := copyAcceptAsk(a)
+	w.prev = copyAcceptAsk(a)
 	a.AcceptedAt, a.WithdrawnAt = now, now
-	if err := s.saveOutsideLocked(ctx, a.OutsideID, false); err != nil {
-		*a = previous
-		b.mu.Unlock()
-		s.reviewDismissals.actions.release(id)
-		b.writing.Unlock()
+	if err := w.s.saveOutsideLocked(ctx, a.OutsideID, false); err != nil {
+		*a = w.prev
 		return errors.Join(errOutsideStore, err)
 	}
-	cp := copyAcceptAsk(a)
-	caller, ref := "", ""
-	if rec := b.outside[cp.OutsideID]; rec != nil {
-		caller, ref = rec.Caller, rec.Ref
+	w.saved, w.cp = true, copyAcceptAsk(a)
+	if rec := b.outside[w.cp.OutsideID]; rec != nil {
+		w.caller, w.callerRef = rec.Caller, rec.Ref
+	}
+	return nil
+}
+
+func (w *ownerOutsideWithdrawal) rollback(ctx context.Context) {
+	if w == nil || !w.saved {
+		return
+	}
+	b := &w.s.accept
+	b.mu.Lock()
+	if a := b.asks[w.id]; a != nil && a.OutsideID == w.outside {
+		*a = w.prev
+		_ = w.s.saveOutsideLocked(ctx, w.outside, false)
 	}
 	b.mu.Unlock()
-	s.reviewDismissals.actions.release(id)
-	b.writing.Unlock()
-	s.askChanged(ctx)
-	s.updateAskCards(ctx, id, cp)
-	s.todoPushOver(id)
-	s.handoffDecided(ctx, caller, ref, "")
+	w.saved = false
+}
+
+func (w *ownerOutsideWithdrawal) release() {
+	if w == nil || !w.locked {
+		return
+	}
+	w.locked = false
+	w.s.reviewDismissals.actions.release(w.id)
+	w.s.accept.writing.Unlock()
+}
+
+func (w *ownerOutsideWithdrawal) notify(ctx context.Context) {
+	if w == nil || !w.saved {
+		return
+	}
+	w.s.askChanged(ctx)
+	w.s.updateAskCards(ctx, w.id, w.cp)
+	w.s.todoPushOver(w.id)
+	w.s.handoffDecided(ctx, w.caller, w.callerRef, "")
+}
+
+// withdrawOutsideForOwnerBacking lets a direct owner to-do delete dismiss a pending outside decision.
+func (s *Service) withdrawOutsideForOwnerBacking(ctx context.Context, id string) error {
+	w, err := s.beginOwnerOutsideWithdraw(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := w.commit(ctx); err != nil {
+		w.release()
+		return err
+	}
+	w.release()
+	w.notify(ctx)
 	return nil
 }
 
@@ -653,6 +714,7 @@ func (s *Service) closeOutsideBacking(ctx context.Context, id string) {
 		return st.UpdateTodo(ctx, id, nil, nil, &done, now)
 	}, func(row *db.TodoRow) error {
 		row.DoneAt, row.UpdatedAt = &now, now
+		row.StateRevision++
 		return nil
 	})
 	if err != nil && !errors.Is(err, db.ErrTodoNotFound) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -110,7 +111,7 @@ func (s *Service) todoWriteReply(ctx context.Context, id string, obs *todoWriteO
 	cfg, _ := s.settingsLastGood(ctx)
 	if obs.valid && obs.boardOK && writes == obs.writes+1 && writes == s.trevision.writes.Load() &&
 		todoRevisionPrefsOf(cfg) == todoRevisionPrefsOf(obs.cfg) {
-		delta := subtractBoardCounts(todoWriteCounts(rows, p), obs.counts)
+		delta := lifecycleapi.SubtractBoardCounts(todoWriteCounts(rows, p), obs.counts)
 		out.Counts = &delta
 		// The base revision names the full pre-write board at the observation clock (including clock-driven
 		// reclassifications outside the write window); the count revision names the full post-write board at the
@@ -144,10 +145,5 @@ func todoWriteCounts(rows []listedTodo, p todoProjection) assistantwire.TodoBoar
 }
 
 func subtractBoardCounts(a, b assistantwire.TodoBoardCounts) assistantwire.TodoBoardCounts {
-	return assistantwire.TodoBoardCounts{
-		NeedsYou: a.NeedsYou - b.NeedsYou, CanWait: a.CanWait - b.CanWait,
-		InProgress: a.InProgress - b.InProgress, PendingReview: a.PendingReview - b.PendingReview,
-		Waiting: a.Waiting - b.Waiting, Todo: a.Todo - b.Todo, Someday: a.Someday - b.Someday,
-		Done: a.Done - b.Done, Cancelled: a.Cancelled - b.Cancelled, OpenTotal: a.OpenTotal - b.OpenTotal,
-	}
+	return lifecycleapi.SubtractBoardCounts(a, b)
 }

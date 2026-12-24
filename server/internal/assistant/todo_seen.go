@@ -2,15 +2,14 @@ package assistant
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Seen to-dos (#5707, docs/assistant/todo-status-sop.md "Seen"): the owner looked at a to-do in Just finished, by Got it
@@ -30,6 +29,7 @@ func (s *Service) seeTodo(ctx context.Context, id string, seen bool) (Todo, erro
 			if at == nil {
 				r.AutoSeenUndone = true
 			}
+			r.StateRevision++
 			return nil
 		})
 
@@ -73,6 +73,7 @@ func (s *Service) autoSeeTodo(ctx context.Context, completed todoCompletion) (bo
 	} else {
 		r := todoRowOf(cur)
 		r.SeenAt = &now
+		r.StateRevision++
 		row = &r
 	}
 	_, _, applied := s.setTodoRow(cur.ID, *row, nil)
@@ -134,7 +135,7 @@ func (s *Service) autoSeeAcceptedTodo(ctx context.Context, completed todoComplet
 			if c.SessionID != a.SessionID {
 				continue
 			}
-			if workerSessionFinishedForAutoSeen(c) {
+			if lifecycleapi.WorkerSessionFinishedForAutoSeen(c) {
 				// Session lookup can outlast a reopen or an Undo.
 				if live, ok := s.todoNow(id); !ok || !sameTodoCompletion(live, completed) || live.AutoSeenUndone {
 					return
@@ -146,50 +147,25 @@ func (s *Service) autoSeeAcceptedTodo(ctx context.Context, completed todoComplet
 	}
 }
 
-func workerSessionFinishedForAutoSeen(c proto.Session) bool {
-	if c.Assistant {
-		return false
-	}
-	if c.Status == proto.StatusWorking || c.Status == proto.StatusBlocked || c.Status == proto.StatusOffline {
-		return false
-	}
-	if c.State == proto.StateWorking || c.State == proto.StateNeedsYou {
-		return false
-	}
-	return !c.BackgroundWorking
-}
-
 func (s *Service) todoSeenRoutes() {
 	register := func(method, task string, seen bool) {
-		// PUT /api/v1/todos/{id}/seen: the owner saw it (Got it, or its detail opened); DELETE: Undo.
-		s.handleTodoAndTask(method+" /api/v1/todos/{id}/seen", task, func(w http.ResponseWriter, r *http.Request) {
-			if !fullRole(r) {
-				apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
-				return
-			}
-			if !s.todosReadable(r.Context(), w) {
-				return
-			}
-			ctx, id := r.Context(), r.PathValue("id")
-			var observation *todoWriteObservation
-			if !taskItemRequest(r) {
-				observation = s.observeTodoWrite(ctx, id, "", false)
-			}
-			t, err := s.seeTodo(ctx, id, seen)
-			if errors.Is(err, db.ErrTodoNotFound) {
-				writeTaskItemNotFound(w, r)
-				return
-			}
-			if err != nil {
-				apierr.Write(w, http.StatusInternalServerError, err)
-				return
-			}
-			if taskItemRequest(r) {
-				s.writeTaskReply(w, t)
-				return
-			}
-			apierr.WriteJSON(w, s.todoWriteReply(ctx, id, observation, &t))
-		})
+		s.handleTodoAndTask(method+" /api/v1/todos/{id}/seen", task, lifecycleapi.ServeSeen(s.todosReadable,
+			func(ctx context.Context, w http.ResponseWriter, r *http.Request, id string) error {
+				var obs *todoWriteObservation
+				if !taskItemRequest(r) {
+					obs = s.observeTodoWrite(ctx, id, "", false)
+				}
+				t, err := s.seeTodo(ctx, id, seen)
+				if err != nil {
+					return err
+				}
+				if taskItemRequest(r) {
+					s.writeTaskReply(w, t)
+					return nil
+				}
+				apierr.WriteJSON(w, s.todoWriteReply(ctx, id, obs, &t))
+				return nil
+			}))
 	}
 	register("PUT", assistantwire.RouteTaskSeen, true)
 	register("DELETE", assistantwire.RouteTaskUnsee, false)

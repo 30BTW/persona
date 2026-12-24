@@ -480,6 +480,7 @@ func (d *DB) queueTodoRun(ctx context.Context, id string, restart bool, expected
 		if err := edit.write(ctx, tx, change, edit.record.AskID, TodoStateProjection{Todo: legacy}); err != nil {
 			return err
 		}
+		cur.StateRevision = edit.row.revision
 		run = edit.run()
 		return nil
 	})
