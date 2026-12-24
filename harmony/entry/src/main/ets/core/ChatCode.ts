@@ -97,3 +97,16 @@ export function chatCodeRuns(text: string, language: string): CodeRun[] {
   append(cursor, text.slice(cursor), 'plain');
   return runs;
 }
+
+// A tap on a reply's code block copies the block as its Copy does (#34241). Only a tap counts: one let go where it went
+// down (a drag scrolls or selects; the same 8 vp as the web), before a long press (the message's menu), and not one that
+// ends a text selection, which also lands just after the selection clears.
+export const CODE_TAP_SLOP_VP: number = 8;
+export const CODE_TAP_HOLD_MS: number = 500;
+export const CODE_TAP_AFTER_SELECTION_MS: number = 300;
+export interface CodePress { x: number; y: number; at: number; }
+export function codeTapCopies(press: CodePress | undefined, x: number, y: number, at: number, selected: boolean,
+  selectionClearedAt: number): boolean {
+  if (!press || selected || at - selectionClearedAt <= CODE_TAP_AFTER_SELECTION_MS) return false;
+  return at - press.at < CODE_TAP_HOLD_MS && Math.hypot(x - press.x, y - press.y) < CODE_TAP_SLOP_VP;
+}

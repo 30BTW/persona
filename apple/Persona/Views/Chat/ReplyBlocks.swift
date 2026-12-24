@@ -8,6 +8,8 @@ import SwiftUI
 /// In a chat, the bar of a block taller than the screen stays under the header while the block scrolls under it, and
 /// leaves with the block's bottom edge (#25186, `PinnedCodeBar`): Copy is in reach wherever the block is read. The block
 /// clips to its rounded corners, so the pinned bar is square across it.
+/// A tap on the code copies the block as Copy does (#34241); a sideways drag still scrolls it, and a long press still
+/// lifts the message (`MessageMenu.takesTap`).
 struct ReplyCodeBlock: View {
     /// The block's own space: where the pinned bar finds the block's bottom edge.
     nonisolated static let space = "reply-code-block"
@@ -16,6 +18,7 @@ struct ReplyCodeBlock: View {
     @Environment(\.codeBarTop) private var top
     /// A lifted copy (`MessageLift`) shows the message without scrolling it in the chat: its bar stays put.
     @Environment(\.liftCopy) private var liftCopy
+    @Environment(MessageMenu.self) private var menu: MessageMenu?
 
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
@@ -27,7 +30,7 @@ struct ReplyCodeBlock: View {
                     Text(verbatim: language).font(Theme.Font.labelMedium).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: Theme.Space.s)
-                Button { CodeCopy.copy(config.content, said: String(localized: "Code copied")) } label: {
+                Button(action: copy) {
                     HStack(spacing: Theme.Space.xs) {
                         ThemedIcon(Theme.Icon.copy)
                         Text("Copy [Message Menu 63d90d]").lineLimit(1)
@@ -64,9 +67,19 @@ struct ReplyCodeBlock: View {
             // bar runs down the side, long lines were drawn past the block and under that bar (#8212).
             .clipped()
             .background(Theme.codeBackground)
+            .contentShape(.rect)
+            // beside the message's long press and the list's tap-to-close, not in their way; not in a lifted copy, whose
+            // taps are the lift's
+            .simultaneousGesture(TapGesture().onEnded {
+                if !liftCopy, menu?.takesTap ?? true { copy() }
+            })
         }
         .clipShape(.rect(cornerRadius: Theme.Radius.control, style: .continuous))
         .coordinateSpace(.named(Self.space))
+    }
+
+    private func copy() {
+        CodeCopy.copy(config.content, said: String(localized: "Code copied"))
     }
 }
 

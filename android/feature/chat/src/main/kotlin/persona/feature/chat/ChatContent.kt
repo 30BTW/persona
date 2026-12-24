@@ -392,8 +392,10 @@ internal fun CodeText(text: String, language: String = "", syntax: Boolean = fal
         language = language,
         enabledForBlock = bar && syntax && !streaming,
     )
+    // a tap on a reply's code copies it as Copy does (#34241); not while the message is in Select, whose taps select
+    val tapCopies = !LocalSelectionAbove.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp.dense)) {
-        if (bar) CodeBody(preview, language, colour) {
+        if (bar) CodeBody(preview, language, colour, onTap = if (tapCopies) ({ copy(text, null) }) else null) {
             CodeBar(
                 language = language,
                 onCopy = { copy(text, null) },
@@ -437,14 +439,16 @@ internal fun CodeText(text: String, language: String = "", syntax: Boolean = fal
 /** True where messages are drawn into a picture (Share's card, [MessageShareCard]): code blocks lose their Copy bar and "Show all". */
 internal val LocalInPicture = staticCompositionLocalOf { false }
 
-/** A code block's code: links in it tappable, coloured by [language] when [colour]; [header] inside its box, on top. */
+/** A code block's code: links in it tappable, coloured by [language] when [colour]; [header] inside its box, on top;
+ *  [onTap] for a tap on the code that nothing in it took. */
 @Composable
-private fun CodeBody(preview: String, language: String, colour: Boolean, header: (@Composable () -> Unit)? = null) {
+private fun CodeBody(preview: String, language: String, colour: Boolean, onTap: (() -> Unit)? = null,
+    header: (@Composable () -> Unit)? = null) {
     val palette = PersonaTheme.palette
     val hasLinks = remember(preview) { ChatLinks.matches(preview).isNotEmpty() }
     val base = if (hasLinks) chatLinkAnnotations(preview) else AnnotatedString(preview)
     val styled = if (colour) remember(base, language, palette) { CodeSyntax.highlight(base, language, palette) } else base
-    JCodeBlock(styled, scrollHorizontally = hasLinks, header = header)
+    JCodeBlock(styled, scrollHorizontally = hasLinks, header = header, onTap = onTap)
 }
 
 internal data class ChatImage(val session: SessionKey, val item: Item)

@@ -841,7 +841,8 @@ fun JCodeBlock(code: String, modifier: Modifier = Modifier, maxLines: Int = Int.
     JCodeBlock(androidx.compose.ui.text.AnnotatedString(code), modifier, maxLines, small)
 
 /** Rich code text (links, search highlights); [onTextLayout] lets readers locate matches. [header]: a title bar drawn
- *  inside the block, above the code (a reply's code block: its language and Copy, #2984). */
+ *  inside the block, above the code (a reply's code block: its language and Copy, #2984). [onTap]: a tap on the code
+ *  that no link, scroll, selection or long press took (a reply's block copies itself, #34241, [onUntakenTap]). */
 @Composable
 fun JCodeBlock(
     code: androidx.compose.ui.text.AnnotatedString,
@@ -851,6 +852,7 @@ fun JCodeBlock(
     scrollHorizontally: Boolean = false,
     onTextLayout: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {},
     header: (@Composable () -> Unit)? = null,
+    onTap: (() -> Unit)? = null,
 ) {
     val palette = PersonaTheme.palette
     val shape = RoundedCornerShape(when (PersonaTheme.style) {
@@ -862,12 +864,14 @@ fun JCodeBlock(
         .then(if (palette.codeBorder.alpha > 0f) Modifier.border(RichTextTokens.codeBorder, palette.codeBorder, shape) else Modifier)
     val inset = 14.dp.dense
     val scroll = if (scrollHorizontally) Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()) else Modifier
+    val latestTap by rememberUpdatedState(onTap)
+    val tap = if (onTap != null) Modifier.onUntakenTap { latestTap?.invoke() } else Modifier
     val text: @Composable (Modifier) -> Unit = { m ->
         SelectableOnItsOwn {
             Text(
                 code, style = if (small) PersonaTheme.type.codeSmall else PersonaTheme.type.code, color = palette.ink,
                 maxLines = maxLines, softWrap = !scrollHorizontally, overflow = TextOverflow.Ellipsis,
-                onTextLayout = onTextLayout, modifier = m.then(scroll).padding(inset),
+                onTextLayout = onTextLayout, modifier = m.then(tap).then(scroll).padding(inset),
             )
         }
     }

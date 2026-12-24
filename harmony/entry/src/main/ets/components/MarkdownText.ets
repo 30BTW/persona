@@ -36,8 +36,8 @@ import {
 } from '../core/StreamMarkdown';
 import { ClientModel } from '../models/ClientModel';
 import { ReplyTranslationEntry, ReplyTranslationSlot } from '../models/ReplyTranslationStore';
-import { chatCodeRuns } from '../core/ChatCode';
-import type { CodeInk, CodeRun } from '../core/ChatCode';
+import { chatCodeRuns, codeTapCopies } from '../core/ChatCode';
+import type { CodeInk, CodeRun, CodePress } from '../core/ChatCode';
 import { canRenderMarkdownSource, formatMathFallback } from '../core/MarkdownRenderCache';
 import { rewriteMathMarkdown } from '../core/MathMarkdown';
 import {
@@ -415,6 +415,9 @@ export struct MarkdownText {
   @Local private pressedCodeKey: string = '';
   @Local private wrappedCodeKeys: string[] = [];
   private copyResetTimer: number = -1;
+  private codePress: CodePress | undefined = undefined;
+  private textSelected: boolean = false;
+  private selectionClearedAt: number = 0;
   private disposed: boolean = false;
   private readSequence: number = 0;
   @Event hold: (change: () => void) => void = change => change();
@@ -1116,6 +1119,24 @@ export struct MarkdownText {
     }
   }
 
+  // A tap on a reply's code block copies it as Copy does (issue 34241). A user's own bubble, and a quote in it, keep their
+  // tap for the sent time (MessageSurface, onBodyTap): no click there, so the tap still reaches the bubble.
+  private codeTapCopies(): boolean { return this.transcript && !this.ownMessage && !this.quoteInk; }
+  private codeTouch(event: TouchEvent): void {
+    const touch = event.touches.length > 0 ? event.touches[0] : undefined;
+    if (event.type === TouchType.Down && touch) this.codePress = { x: touch.displayX, y: touch.displayY, at: Date.now() };
+  }
+  private codeTap(event: ClickEvent, text: string, key: string): void {
+    const press = this.codePress;
+    this.codePress = undefined;
+    if (codeTapCopies(press, event.displayX, event.displayY, Date.now(), this.textSelected, this.selectionClearedAt)) this.copyCode(text, key);
+  }
+  private selectionChanged(selected: boolean): void {
+    if (this.textSelected && !selected) this.selectionClearedAt = Date.now();
+    this.textSelected = selected;
+    this.onSelectionChange(selected);
+  }
+
   private tableColumnCount(table: MarkdownBlock): number {
     return Math.max(1, table.rows.reduce((max: number, row: MarkdownTableRow) => Math.max(max, row.cells.length), 0));
   }
@@ -1371,8 +1392,10 @@ export struct MarkdownText {
           .wordBreak(WordBreak.BREAK_ALL)
           .copyOption(this.nativeTextSelection && !this.usesSelectionContainer() ? CopyOptions.LocalDevice : CopyOptions.None)
           .onTextSelectionChange((start: number, end: number) => {
-            if (!this.usesSelectionContainer()) this.onSelectionChange(end > start);
+            if (!this.usesSelectionContainer()) this.selectionChanged(end > start);
           })
+          .onTouch((event: TouchEvent) => this.codeTouch(event))
+          .onClick(this.codeTapCopies() ? (event: ClickEvent) => this.codeTap(event, metrics.trimmed, blockKey) : undefined)
           .padding({ left: 14, right: 14, top: 12, bottom: 12 })
           .width('100%')
       } else {
@@ -1390,8 +1413,10 @@ export struct MarkdownText {
             .fontColor(this.effectiveInk())
             .copyOption(this.nativeTextSelection && !this.usesSelectionContainer() ? CopyOptions.LocalDevice : CopyOptions.None)
             .onTextSelectionChange((start: number, end: number) => {
-              if (!this.usesSelectionContainer()) this.onSelectionChange(end > start);
+              if (!this.usesSelectionContainer()) this.selectionChanged(end > start);
             })
+            .onTouch((event: TouchEvent) => this.codeTouch(event))
+            .onClick(this.codeTapCopies() ? (event: ClickEvent) => this.codeTap(event, metrics.trimmed, blockKey) : undefined)
             .padding({ left: 14, right: 20, top: 12, bottom: 12 })
         }
           .scrollable(ScrollDirection.Horizontal)
@@ -1683,7 +1708,7 @@ export struct MarkdownText {
     } else if (block.kind === 'raw') {
       Text(block.text).fontSize(Tokens.body).minFontScale(Tokens.typeMinScaleFor(Tokens.body)).maxFontScale(Tokens.interfaceScaleFor(Tokens.body)).fontColor(this.foreground).wordBreak(WordBreak.BREAK_WORD)
         .copyOption(this.nativeTextSelection && !this.usesSelectionContainer() ? CopyOptions.LocalDevice : CopyOptions.None)
-      .onTextSelectionChange((start: number, end: number) => { if (!this.usesSelectionContainer()) this.onSelectionChange(end > start); }).onClick(this.onBodyTap).width('100%')
+      .onTextSelectionChange((start: number, end: number) => { if (!this.usesSelectionContainer()) this.selectionChanged(end > start); }).onClick(this.onBodyTap).width('100%')
     } else if (block.kind === 'rule') {
       Divider().strokeWidth(Tokens.hairline).color(this.transcript ? Colors.divider : this.secondary).width('100%')
         .margin({ top: Tokens.gap, bottom: Tokens.gap })
@@ -1753,7 +1778,7 @@ export struct MarkdownText {
       .textAlign(alignment).wordBreak(breakAll ? WordBreak.BREAK_ALL : WordBreak.BREAK_WORD)
       .copyOption(this.nativeTextSelection && !this.usesSelectionContainer() ? CopyOptions.LocalDevice : CopyOptions.None)
       .onTextSelectionChange((start: number, end: number) => {
-        if (!this.usesSelectionContainer()) this.onSelectionChange(end > start);
+        if (!this.usesSelectionContainer()) this.selectionChanged(end > start);
       })
       .width(this.fitContent ? undefined : '100%')
   }
@@ -1905,7 +1930,7 @@ export struct MarkdownText {
         .fontStyle(quoted ? FontStyle.Italic : FontStyle.Normal)
         .copyOption(this.nativeTextSelection && !this.usesSelectionContainer() ? CopyOptions.LocalDevice : CopyOptions.None)
         .onTextSelectionChange((start: number, end: number) => {
-          if (!this.usesSelectionContainer()) this.onSelectionChange(end > start);
+          if (!this.usesSelectionContainer()) this.selectionChanged(end > start);
         }).width('100%')
     } else if (block.kind === 'rule') {
       Divider().strokeWidth(0.5).color(this.effectiveDivider()).width('100%')
@@ -2039,6 +2064,7 @@ export struct MarkdownText {
     try {
       this.selectionController.clearTextSelection();
     } catch (_) {}
+    this.textSelected = false;
     this.onSelectionChange(false);
   }
 
@@ -2122,7 +2148,7 @@ export struct MarkdownText {
         .copyOption(CopyOptions.LocalDevice)
         .enableHapticFeedback(true)
         .onTextSelectionChange((selected: Array<string>) => {
-          this.onSelectionChange(selected.some((part: string) => part.length > 0));
+          this.selectionChanged(selected.some((part: string) => part.length > 0));
         })
         .editMenuOptions(this.hasCustomSelectionActions() ? this.selectionMenuOptions() : undefined)
     } else { this.readingColumn() }

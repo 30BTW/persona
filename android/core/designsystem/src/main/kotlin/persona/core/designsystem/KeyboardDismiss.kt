@@ -64,6 +64,29 @@ fun Modifier.onLongPress(key: Any?, label: String? = null, action: () -> Unit): 
 }
 
 /**
+ * A tap nothing under the finger took runs [action] (a reply's code block copies itself, #34241). It only watches, as
+ * [dismissKeyboardOnBlankTap] does: a link, a scroll, a selection or the message's long press consumes its gesture and
+ * keeps it, and a press held to a long press or moved past the touch slop is no tap either. Nothing here is consumed.
+ */
+internal fun Modifier.onUntakenTap(action: () -> Unit): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        // Final: the content under the finger and the message around it have seen this gesture already.
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+        val tapped = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            var change = down
+            while (change.pressed) {
+                val event = awaitPointerEvent(PointerEventPass.Final)
+                change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
+                val moved = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                if (change.isConsumed || moved || event.changes.size > 1) return@withTimeoutOrNull false
+            }
+            true
+        }
+        if (tapped == true) action()
+    }
+}
+
+/**
  * When [key] changes (another tab is shown), lets go of text input: the selection's paste menu, the focus and the
  * keyboard. A page kept composed but hidden would otherwise keep all three over the page now shown (#894). The first
  * value is not a change.

@@ -141,9 +141,15 @@ final class MessageMenu {
 
     /// A tap or a scroll on the list: ignored while the press that opened the bar is held or has just lifted.
     func dismiss() {
-        guard !pressing, Date.now.timeIntervalSince(pressEnded) > 0.3 else { return }
+        guard !pressHeld else { return }
         close()
     }
+
+    /// A tap on a reply's code block copies it (#34241), unless it is the lift of the press that opened the bar (a tap
+    /// recognizes that too) or something is up over the chat, which that tap closes.
+    var takesTap: Bool { !pressHeld && !raised && inPlace == nil }
+
+    private var pressHeld: Bool { pressing || Date.now.timeIntervalSince(pressEnded) <= 0.3 }
 
     func close() {
         selectAfterLift = nil

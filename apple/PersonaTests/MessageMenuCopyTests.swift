@@ -94,6 +94,22 @@ import UniformTypeIdentifiers
         #expect(!board.types.contains(UTType.rtf.identifier))
     }
 
+    /// A tap on a reply's code block copies it (#34241), but not the lift of the long press that opened the bar, which a
+    /// tap recognizes too, nor a tap while something is up over the chat (it closes that).
+    @Test func aCodeBlockTapIsNotTheLongPressThatOpenedTheBar() {
+        let menu = MessageMenu()
+        #expect(menu.takesTap)
+        menu.pressChanged(.began)
+        #expect(!menu.takesTap)
+        menu.pressChanged(.ended)
+        #expect(!menu.takesTap)
+        let other = MessageMenu()
+        other.inPlace = InPlaceSelect()
+        #expect(!other.takesTap)
+        other.inPlace = nil
+        #expect(other.takesTap)
+    }
+
     @Test func copyingAnUnformattedMessageKeepsItsLiteralText() {
         let board = UIPasteboard.withUniqueName()
         defer { UIPasteboard.remove(withName: board.name) }
