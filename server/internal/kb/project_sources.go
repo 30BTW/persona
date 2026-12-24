@@ -128,7 +128,17 @@ func (e *Engine) projectSourceUpdate(id string, u *UserUpdate) error {
 }
 
 // sourceCatalog resolves a canonical URL from current archive facts, shared across a list.
+// Through Store.sourceCatalog it is also shared across calls until the store changes; readers never change the map.
 func (e *Engine) sourceCatalog() map[string]kbwire.ProjectSource {
+	return e.Store.sourceCatalog(e.buildSourceCatalog, false)
+}
+
+// freshSourceCatalog rebuilds the shared catalog from the chat files and stores it, skipping the version and TTL check.
+func (e *Engine) freshSourceCatalog() map[string]kbwire.ProjectSource {
+	return e.Store.sourceCatalog(e.buildSourceCatalog, true)
+}
+
+func (e *Engine) buildSourceCatalog() map[string]kbwire.ProjectSource {
 	out := map[string]kbwire.ProjectSource{}
 	for _, c := range e.Store.allChatSourceFacts() {
 		id, link := canonicalSourceURL(c.sourceURL)
@@ -147,6 +157,12 @@ func (e *Engine) sourceCatalog() map[string]kbwire.ProjectSource {
 
 func (e *Engine) projectSourceLookup() func() map[string]kbwire.ProjectSource {
 	return sync.OnceValue(e.sourceCatalog)
+}
+
+// freshProjectSourceLookup is projectSourceLookup for a caller that has seen a chat file change: a catalog still
+// inside its version and TTL window may predate that change.
+func (e *Engine) freshProjectSourceLookup() func() map[string]kbwire.ProjectSource {
+	return sync.OnceValue(e.freshSourceCatalog)
 }
 
 func chatFactsProjectSource(c chatFacts, id, link string) kbwire.ProjectSource {
@@ -175,6 +191,10 @@ func (e *Engine) projectSources(p *Project, catalog func() map[string]kbwire.Pro
 		if source.URL != "" {
 			if observed, ok := catalog()[source.ID]; ok {
 				source = observed
+				if at := observed.DeliveryAt; at != nil { // the catalog is shared: never hand out its pointer
+					copied := *at
+					source.DeliveryAt = &copied
+				}
 			}
 		}
 		if ref != "" {

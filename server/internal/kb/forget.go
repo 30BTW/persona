@@ -236,6 +236,8 @@ func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, u
 		}
 		e.Store.invalidatePrompt()
 		e.Store.meta.drop(e.Store.path(KindChat, id, "meta.json"))
+		e.Store.chatFactsIdx.drop(e.Store.path(KindChat, id, "meta.json"))
+		e.Store.bumpMutationVersion() // under metaMu, like the write path: no reader sees the removal under the old version
 		forgottenChats = append(forgottenChats, id)
 	}
 	for _, id := range out.People {

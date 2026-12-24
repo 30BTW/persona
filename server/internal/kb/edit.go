@@ -233,6 +233,11 @@ func (s *Store) putEntityOverlay(kind, id string, v any, t *Tagging, manual bool
 	changed = !exists || !bytes.Equal(before, after)
 	if changed {
 		err = writeJSON(path, incoming)
+		if err == nil {
+			// Count the write while metaMu is held: a reader taking the lock next must not see the new file under the
+			// old MutationVersion (notify bumps it again after the unlock).
+			s.bumpMutationVersion()
+		}
 	}
 	if err == nil {
 		if _, ok := v.(*Item); ok && changed {

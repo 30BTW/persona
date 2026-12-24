@@ -14,9 +14,11 @@ import (
 // metaCacheMax is how many decoded meta.json files a Store keeps (metaCache): every chat and project of a large archive
 // (8,051 chats and 2,114 projects on the hub measured in #21982), with room to grow. People are not kept: listing them
 // is rare, and their tens of thousands of files would push the chats and projects out.
+// The byte default is 128 MiB: #39854's 32 MiB was smaller than a large archive's working set and thrashed;
+// KB_META_CACHE_BYTES overrides it.
 const (
 	metaCacheMax             = 16384
-	defaultMetaCacheBytes    = int64(32 << 20)
+	defaultMetaCacheBytes    = int64(128 << 20)
 	metaCacheEnvBytes        = "KB_META_CACHE_BYTES"
 	metaCacheEntryFixedBytes = int64(256)
 )
@@ -200,25 +202,29 @@ func (s *Store) chatFacts(id string) (chatFacts, bool) {
 	info, err := os.Stat(p)
 	if errors.Is(err, fs.ErrNotExist) {
 		s.meta.drop(p)
+		s.chatFactsIdx.drop(p)
 		return chatFacts{}, false
 	}
 	if err == nil && info.Mode().IsRegular() {
 		st := stampOf(info)
-		if facts, ok := s.meta.getChatFacts(p, st); ok {
+		if facts, ok := s.chatFactsIdx.get(p, st); ok {
 			return facts, true
 		}
-		s.meta.misses.Add(1)
+		if facts, ok := s.meta.getChatFacts(p, st); ok {
+			s.chatFactsIdx.put(p, st, facts)
+			return facts, true
+		}
+		// The scan reads through the facts index only: putting every chat into metaCache made a full scan evict the
+		// whole byte-bounded LRU each time, so every call decoded every meta.json again.
+		s.chatFactsIdx.misses.Add(1)
 		var c Chat
 		ok, err := readJSON(p, &c)
 		if !ok || err != nil {
 			return chatFacts{}, false
 		}
-		c.Persisted = true
-		if c.CommunicationStyle != "" {
-			c.CommunicationStyle = SanitizeCommunicationStyle(c.CommunicationStyle)
-		}
-		s.meta.put(p, st, &c)
-		return chatFactsFrom(&c), true
+		facts := chatFactsFrom(&c)
+		s.chatFactsIdx.put(p, st, facts)
+		return facts, true
 	}
 	var c Chat
 	ok, err := readJSON(p, &c)
@@ -230,12 +236,19 @@ func (s *Store) chatFacts(id string) (chatFacts, bool) {
 
 // allChatSourceFacts returns scalar facts only for chats that carry a non-empty SourceURL, avoiding full Chat clones.
 func (s *Store) allChatSourceFacts() []chatFacts {
-	ids := s.IDs(KindChat)
+	ids, err := s.entityIDs(KindChat)
 	var out []chatFacts
 	for _, id := range ids {
 		if facts, ok := s.chatFacts(id); ok && facts.sourceURL != "" {
 			out = append(out, facts)
 		}
+	}
+	if err == nil && s.chatFactsIdx.size() > len(ids) {
+		keep := make(map[string]struct{}, len(ids))
+		for _, id := range ids {
+			keep[s.path(KindChat, id, "meta.json")] = struct{}{}
+		}
+		s.chatFactsIdx.retain(keep)
 	}
 	return out
 }

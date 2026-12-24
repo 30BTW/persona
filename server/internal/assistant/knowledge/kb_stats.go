@@ -233,12 +233,17 @@ func (c *Component) runKBDiskRefresh(
 
 // kbStats is GET /api/v1/kb/stats' O(1) answer from e. It returns the latest completed disk snapshot without blocking
 // and schedules a backpressure-gated background refresh when the snapshot is missing or stale.
-func (s *Component) kbStats(_ context.Context, e *kb.Engine, now time.Time) (assistantwire.KBStats, error) {
+func (s *Component) kbStats(ctx context.Context, e *kb.Engine, now time.Time) (assistantwire.KBStats, error) {
 	disk, needRefresh := s.kbDisk.snapshot(e.Store.Dir, now)
 	if needRefresh {
 		s.maybeRefreshKBDisk(context.Background(), e, now)
 	}
-	n := func(kind string) int { return len(e.List(kind, "")) }
+	// Counted without building every kind's entries (kb.Engine.EntryCounts); each count is len(e.List(kind, "")).
+	counts, err := e.EntryCounts(ctx)
+	if err != nil {
+		return assistantwire.KBStats{}, err
+	}
+	n := func(kind string) int { return counts[kind] }
 	c := assistantwire.KBEntryCounts{Projects: n(kb.KindProject), Topics: n(kb.KindTopic), Chats: n(kb.KindChat),
 		People: n(kb.KindPerson), Docs: n(kb.KindDoc), Meetings: n(kb.KindMeeting), Events: n(kb.KindEvent),
 		Recordings: n(kb.KindRecording)}

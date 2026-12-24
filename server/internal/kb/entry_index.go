@@ -236,6 +236,11 @@ func (e *Engine) indexedEntries(ctx context.Context, kind string) ([]*Entry, err
 		catalogChanged = true
 	}
 	lookup := e.projectSourceLookup()
+	if catalogChanged {
+		// The rows keep these facts under the chat stamps just read, so they must not come from a catalog cached before
+		// those files changed (a write not yet counted in MutationVersion, or an edit by another process within the TTL).
+		lookup = e.freshProjectSourceLookup()
+	}
 	// Build replacements separately so a cancelled read never publishes a
 	// partial directory or advances the shared dependency version.
 	var changes map[string]*indexedEntry

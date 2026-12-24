@@ -211,7 +211,12 @@ func TestKBStatsBackgroundRefreshBackpressureAndFailureFallback(t *testing.T) {
 		return 4096, 512, nil
 	}
 
-	now := time.Now().UTC()
+	// One injected clock drives both the request times and the walk's completion and failure stamps (lastFailed), so
+	// the retry cooldown is judged on the same timeline the test advances.
+	var clock atomic.Int64
+	at := func(when time.Time) time.Time { clock.Store(when.UnixNano()); return when }
+	s.kbDisk.nowFn = func() time.Time { return time.Unix(0, clock.Load()).UTC() }
+	now := at(time.Now().UTC())
 	if _, err := s.kbStats(context.Background(), e, now); err != nil {
 		t.Fatal(err)
 	}
@@ -232,19 +237,19 @@ func TestKBStatsBackgroundRefreshBackpressureAndFailureFallback(t *testing.T) {
 	s.kbPressure.mu.Unlock()
 
 	waitKBDiskRefresh(t, s)
-	st, err := s.kbStats(context.Background(), e, now.Add(time.Second))
+	st, err := s.kbStats(context.Background(), e, at(now.Add(time.Second)))
 	if err != nil || st.Disk.Bytes != 4096 || st.Disk.IndexBytes != 512 {
 		t.Fatalf("after pressure cleared: %+v (%v)", st.Disk, err)
 	}
 
 	// A later failed refresh preserves the previous valid snapshot and applies retry cooldown.
 	failNext.Store(true)
-	staleTime := now.Add(kbStatsDiskEvery + time.Second)
+	staleTime := at(now.Add(kbStatsDiskEvery + time.Second))
 	if _, err := s.kbStats(context.Background(), e, staleTime); err != nil {
 		t.Fatal(err)
 	}
 	waitKBDiskRefresh(t, s)
-	afterFail, err := s.kbStats(context.Background(), e, staleTime.Add(time.Second))
+	afterFail, err := s.kbStats(context.Background(), e, at(staleTime.Add(time.Second)))
 	if err != nil || afterFail.Disk.Bytes != 4096 || afterFail.Disk.IndexBytes != 512 {
 		t.Fatalf("failed refresh lost previous snapshot: %+v (%v)", afterFail.Disk, err)
 	}
