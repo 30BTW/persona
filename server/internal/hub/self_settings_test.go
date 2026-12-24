@@ -100,3 +100,50 @@ func TestSettingsV2HubCatalog(t *testing.T) {
 		}
 	}
 }
+
+// agents.op_guard through the hub's own tool (#25340): it is registered, only an approved phone card writes the switch,
+// once, on the manager, and an id another machine absorbed still reaches that machine.
+func TestPersonaSettingsOpGuardWaitsForThePhone(t *testing.T) {
+	h := newTestHub(t)
+	h.store = &settingsStore{vals: map[string][]byte{}}
+	registerMachine(h, newMachine(h, MachineConfig{ID: "computer", Name: "Computer"}))
+	h.devices.absorbed = map[string]string{"alias": "computer"}
+	var puts []string
+	newMCPWaitTestBus(t, h, func(_ context.Context, method string, params json.RawMessage) (any, error) {
+		var req assistantwire.HTTPRequest
+		if method != assistantwire.MethodHTTP {
+			return map[string]any{}, nil
+		} else if err := json.Unmarshal(params, &req); err != nil {
+			return nil, err
+		}
+		if req.Path != "/api/v1/machines/computer/op-guard" {
+			return assistantwire.HTTPResponse{Status: 404, Body: json.RawMessage(`{"error":"unexpected test route"}`)}, nil
+		}
+		if req.Method == "PUT" {
+			puts = append(puts, string(req.Body))
+		}
+		return assistantwire.HTTPResponse{Status: 200, Body: json.RawMessage(`{"on":true}`)}, nil
+	})
+	allow := false
+	var cards []proto.Interaction
+	h.askVia = func(_ context.Context, ix proto.Interaction) (proto.Resolution, error) {
+		cards = append(cards, ix)
+		return proto.Resolution{Allow: new(allow)}, nil
+	}
+	tool := func(args string) (string, error) {
+		return h.toolPersonaSettings(t.Context(), assistantwire.AssistantID, h.localMachine("computer"), "conv1", json.RawMessage(args), nil)
+	}
+	if out, err := tool(`{"action":"get","key":"agents.op_guard"}`); err != nil || !strings.Contains(out, "computer (Computer): on") {
+		t.Fatalf("get: %q %v", out, err)
+	}
+	const off = `{"action":"set","key":"agents.op_guard","value":{"machine":"alias","on":false}}`
+	_, _ = tool(off) // declined on the phone
+	if len(puts) != 0 || len(cards) != 1 || cards[0].ToolName != "persona_settings" ||
+		cards[0].DecisionClass != proto.DecisionOwnerKnows || !strings.Contains(cards[0].Summary, "Computer") {
+		t.Fatalf("declined: wrote %v, cards %+v", puts, cards)
+	}
+	allow = true
+	if out, err := tool(off); err != nil || !strings.Contains(out, "off on computer") || len(puts) != 1 || puts[0] != `{"on":false}` {
+		t.Fatalf("approved: %q %v, wrote %v", out, err, puts)
+	}
+}

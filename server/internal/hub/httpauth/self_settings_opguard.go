@@ -14,10 +14,12 @@ import (
 )
 
 // OpGuardSetting adds agents.op_guard: whether the sessions Persona starts on a machine get the 1Password CLI guard
-// (the manager's devices/op_guard.go, #25340). call asks the manager that has machine mid.
+// (the manager's devices/op_guard.go, #25340). canonical is the id of the machine an id stands for now (another entry
+// may have absorbed the one a caller saved), or the id itself; call asks the manager that has machine mid.
 func OpGuardSetting(
 	userLang func() i18n.Lang,
 	machines func() []proto.Machine,
+	canonical func(id string) string,
 	call func(ctx context.Context, mid, method, path string, body, out any) error,
 	add func(key, title, about, value string, get func(context.Context) (string, error), set func(context.Context, json.RawMessage) (string, func(context.Context) (string, error), error)),
 ) {
@@ -62,7 +64,7 @@ func OpGuardSetting(
 		if err := json.Unmarshal(v, &a); err != nil || a.On == nil {
 			return "", nil, errors.New(`value must be {"machine", "on"}`)
 		}
-		list, id := machines(), strings.TrimSpace(a.Machine)
+		list, id := machines(), canonical(strings.TrimSpace(a.Machine))
 		i := slices.IndexFunc(list, func(m proto.Machine) bool { return m.ID == id })
 		if i < 0 {
 			return "", nil, fmt.Errorf("no machine %q", a.Machine)

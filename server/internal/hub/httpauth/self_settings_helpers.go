@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // PushGradingKey is the canonical persona_settings key for the hub's push-grading switch.
@@ -211,4 +212,12 @@ func BlockedCodexDirsMeta(lang i18n.Lang) (title, about, value string) {
 			"(for automations that run codex with ephemeral CODEX_HOME directories). get lists each machine's directories and patterns",
 		`add: {"machine": machine id, "pattern": a path or glob starting with /, ~/ or * (~ is that machine's home) or, on ` +
 			`Windows, with a drive or share (C:\…, \\server\share\…), e.g. "~/multica_workspaces_*/**/codex-home"}; remove: "<machine id>:<pattern>"`
+}
+
+// SettingComputerName is how a settings card names a computer: its name, or a short form of its id when it has none.
+func SettingComputerName(id, name string) string {
+	if name == id {
+		return textfmt.Clip(name, 12)
+	}
+	return name
 }

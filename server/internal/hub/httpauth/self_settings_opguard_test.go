@@ -34,9 +34,15 @@ func TestOpGuardSetting(t *testing.T) {
 		return []proto.Machine{{ID: "mac", Name: "Mac", OS: "darwin"}, {ID: "box", Name: "Box", OS: "linux"},
 			{ID: "win", Name: "PC", OS: "windows"}, {ID: "away", Name: "Away", OS: "darwin"}}
 	}
+	canonical := func(id string) string {
+		if id == "old-mac" { // absorbed by mac
+			return "mac"
+		}
+		return id
+	}
 	var get func(context.Context) (string, error)
 	var set func(context.Context, json.RawMessage) (string, func(context.Context) (string, error), error)
-	httpauth.OpGuardSetting(func() i18n.Lang { return i18n.En }, machines, call, func(key, title, _, _ string,
+	httpauth.OpGuardSetting(func() i18n.Lang { return i18n.En }, machines, canonical, call, func(key, title, _, _ string,
 		g func(context.Context) (string, error), s func(context.Context, json.RawMessage) (string, func(context.Context) (string, error), error)) {
 		if key != "agents.op_guard" || title == "" {
 			t.Fatalf("setting %q, title %q", key, title)
@@ -71,4 +77,13 @@ func TestOpGuardSetting(t *testing.T) {
 		t.Fatalf("apply: %q, %v, %v", out, err, puts)
 	}
 	listed("mac (Mac): off", "box (Box): on")
+
+	// An id mac absorbed: the read and the write both go to mac.
+	summary, apply, err = set(t.Context(), json.RawMessage(`{"machine":" old-mac ","on":true}`))
+	if err != nil || apply == nil || !strings.Contains(summary, "Mac") {
+		t.Fatalf("set by an absorbed id: %q, %v", summary, err)
+	}
+	if out, err := apply(t.Context()); err != nil || !strings.Contains(out, "on on mac") || len(puts) != 2 || puts[1] != `mac {"on":true}` {
+		t.Fatalf("apply by an absorbed id: %q, %v, %v", out, err, puts)
+	}
 }

@@ -46,7 +46,12 @@ func (h *Hub) appendScalarSelfSettings(out []selfSetting, withStore, withPush bo
 	}
 	httpauth.HubSelfSettingSpecs(h.userLang, pushOn, setPush, rd, wr, h.assistantUpdated, rm, sm, add)
 	if withStore {
-		httpauth.OpGuardSetting(h.userLang, h.machineList, func(c context.Context, mid, method, path string, body, out any) error {
+		httpauth.OpGuardSetting(h.userLang, h.machineList, func(id string) string {
+			if m := h.localMachine(id); m != nil {
+				return m.cfg.ID
+			}
+			return id
+		}, func(c context.Context, mid, method, path string, body, out any) error {
 			return h.managerHTTP(c, h.machineOwner(mid), method, path, body, out)
 		}, add)
 	}

@@ -17,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // The hub's own settings persona_settings offers (docs/assistant/assistant.md "Current structure", the "Control Persona
@@ -174,14 +173,6 @@ func (h *Hub) toolPersonaSettings(ctx context.Context, from string, m *Machine, 
 	return out.Text, err
 }
 
-func (m *Machine) settingComputerName() string {
-	name := m.name()
-	if name == m.cfg.ID {
-		return textfmt.Clip(name, 12)
-	}
-	return name
-}
-
 func orNone(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return "（无）"
@@ -279,7 +270,7 @@ func (h *Hub) addBlockedDir(ctx context.Context, v json.RawMessage, valid func(s
 	if slices.Contains(now, p) {
 		return &selfChange{summary: p + " is already blocked on " + m.cfg.ID + "."}, nil
 	}
-	return &selfChange{summary: i18n.T(h.userLang(), msgKey, i18n.Args{"machine": m.settingComputerName(), "path": p}),
+	return &selfChange{summary: i18n.T(h.userLang(), msgKey, i18n.Args{"machine": httpauth.SettingComputerName(m.cfg.ID, m.name()), "path": p}),
 		apply: func(ctx context.Context, _ map[string]string) (string, error) {
 			now, err := read(m, ctx)
 			if err != nil {
@@ -309,7 +300,7 @@ func (h *Hub) removeBlockedDir(ctx context.Context, id, msgKey string, read func
 	if !slices.Contains(now, p) {
 		return nil, fmt.Errorf("%s is not blocked on %s (get lists the patterns)", p, m.cfg.ID)
 	}
-	return &selfChange{summary: i18n.T(h.userLang(), msgKey, i18n.Args{"machine": m.settingComputerName(), "path": p}),
+	return &selfChange{summary: i18n.T(h.userLang(), msgKey, i18n.Args{"machine": httpauth.SettingComputerName(m.cfg.ID, m.name()), "path": p}),
 		apply: func(ctx context.Context, _ map[string]string) (string, error) {
 			now, err := read(m, ctx)
 			if err != nil {
