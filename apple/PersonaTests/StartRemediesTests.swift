@@ -154,4 +154,22 @@ struct StartRemediesTests {
         #expect(hub.requests.isEmpty)
         #expect(store.busyRetries.isEmpty)
     }
+
+    @Test func followUpDiagnosticsStayOffTheHeadlineWithoutLosingDetail() {
+        var followUp = TodoItem(id: "followup", title: "Review", startError: "readonly_unsupported")
+        followUp.doneAt = Date(timeIntervalSince1970: 1_764_547_200)
+        followUp.corePhase = "idle"
+        followUp.coreIdle = CoreTaskIdle(reason: .finished)
+        let initial = TodoItem(id: "initial", title: "Initial", startError: "launcher_missing")
+        let store = TasksStore(todoStore: TodoStore(cachedTodos: [followUp, initial], cacheWriter: nil, hubListChanged: {}),
+                               toast: { _ in })
+
+        #expect(store.startFailure(followUp) == "readonly_unsupported")
+        #expect(store.startFailureSummary(followUp) == "readonly_unsupported")
+        #expect(store.startFailureRow(followUp) == nil)
+        #expect(store.startFailureCard(followUp, canOpen: true) == nil)
+        #expect(store.startFailure(initial) == "launcher_missing")
+        #expect(store.startFailureRow(initial) != nil)
+        #expect(store.startFailureCard(initial, canOpen: true) != nil)
+    }
 }

@@ -58,7 +58,7 @@ nonisolated enum DispatchedTasks {
     /// unnamed prerequisite still counts. A closed task waits for nothing.
     static func waitingPrerequisites(todo: TodoItem?, planned: [TodoPrerequisite]?, plannedAfter: [String]?,
                                      lookup: (String) -> TodoItem?) -> [String]? {
-        if let todo, todo.doneAt != nil || todo.cancelledAt != nil { return nil }
+        if let todo, todo.effectiveDoneAt != nil || todo.cancelledAt != nil { return nil }
         func completed(_ id: String) -> Bool {
             lookup(id).map { $0.doneAt != nil && $0.cancelledAt == nil && ($0.startError ?? "").isEmpty } ?? false
         }

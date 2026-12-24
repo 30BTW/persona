@@ -697,7 +697,8 @@ struct TodoDetailView: View {
         let open = TodoTriageLogic.checksAsOpen(todo, among: { store.todos }, lookup: { lookup }, now: .now,
                                                 views: store.views)
         let state = tasks.state(todo)
-        let canRetry = open && state == .failed && !(todo.origin ?? "").isEmpty
+        let canRetry = open && (state == .failed || todo.hasFollowUpStartDiagnostic(view: store.views[todo.id]))
+            && !(todo.origin ?? "").isEmpty
         let instead = canRetry ? tasks.retryLauncher(todo, features: model.hubFeatures) : nil
         let doneProminent = Self.completionProminent(open: open, state: state, canRetry: canRetry, hasActiveSubtasks: hasActiveSubtasks)
         let busy = tasks.busyRetries.contains(todo.id)

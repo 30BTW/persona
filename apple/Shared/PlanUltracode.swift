@@ -9,7 +9,7 @@ nonisolated extension Ultracode {
     /// The mark on a to-do: one of its agents still in it shows the Agent list row's (`rowMark`); before any agent
     /// started, the plan task it starts from asks for it. Never on a to-do that is done or did not start.
     static func todoShown(_ todo: TodoItem, lookup: TodosLogic.SessionLookup, planned: PlanTask? = nil) -> Bool {
-        if todo.doneAt != nil || todo.failedToStart { return false }
+        if todo.effectiveDoneAt != nil || todo.failedToStart { return false }
         // The plan's choice only until an agent starts: one moved to another to-do leaves nothing running here.
         if todo.agents.isEmpty { return planned?.ultracode == true }
         return todo.activeAgents.contains { a in lookup(a.machineID, a.sessionID).map(rowMark) ?? false }

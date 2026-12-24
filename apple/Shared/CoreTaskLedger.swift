@@ -53,6 +53,8 @@ nonisolated extension TodoItem {
         out.effectiveDirectionID = summary.effectiveDirectionID
         out.corePhase = summary.corePhase ?? out.corePhase
         out.coreIdle = summary.coreIdle
+        out.coreNeeds = summary.coreNeeds
+        out.failedStartSuperseded = summary.failedStartSuperseded
         // `ask_pending` is omitempty: on an authoritative Core summary its absence means no open decision.
         out.askPending = summary.askPending ?? false
         if out.askPending != true { out.ask = nil }
@@ -258,7 +260,7 @@ nonisolated enum CoreTaskViewBuilder {
     private static func placement(for item: TodoItem, hasRuntimeAsk: Bool,
                                   now: Date) -> (phase: TodoPhase, section: TodoListSection, reason: TodoReason) {
         let raw = item.corePhase
-        let closed = raw == "done" || raw == "cancelled" || item.isCancelled || (raw == nil && item.doneAt != nil)
+        let closed = raw == "done" || raw == "cancelled" || item.isCancelled || (raw == nil && item.effectiveDoneAt != nil)
         if closed {
             if raw == "cancelled" || item.isCancelled {
                 return (.done, .done, .canceled)

@@ -182,10 +182,12 @@ struct DispatchHandoffCard: View {
 
     private func meta(entry: DispatchedTasks.Entry, todo: TodoItem?, session: Session?, superseded: TodoSupersededInfo?) -> Meta {
         if entry.sessionID != nil, let todo {
+            let view = todoStore.views[todo.id]
             let at = (session?.activityAt ?? session?.updatedAt).flatMap { $0.isMeaningful ? $0 : nil }
-            let state = session.map { TaskState(todo: todo, sessions: [$0]) } ?? store.state(todo)
-            let limit = session.map { Self.limited(state: state, closed: todo.doneAt != nil, lead: $0) } ?? false
-            if !limit, let session, let reason = Self.interruption(session, closed: todo.doneAt != nil) {
+            let state = session.map { TaskState(todo: todo, sessions: [$0], view: view) } ?? store.state(todo)
+            let closed = todo.effectiveDoneAt(view: view) != nil
+            let limit = session.map { Self.limited(state: state, closed: closed, lead: $0) } ?? false
+            if !limit, let session, let reason = Self.interruption(session, closed: closed) {
                 return .interrupted(at: at, reason: reason)
             }
             return .agent(at: at, state: state, limit: limit)
@@ -202,6 +204,7 @@ struct DispatchHandoffCard: View {
         return Self.resolveUnstartedMeta(
             entry: entry,
             todo: todo,
+            view: todo.flatMap { todoStore.views[$0.id] },
             superseded: superseded,
             startFailureCard: todo.flatMap { store.startFailureCard($0, canOpen: entry.detailTodoID != nil) },
             fallbackFailure: failure(todo),
@@ -232,6 +235,7 @@ struct DispatchHandoffCard: View {
     nonisolated static func resolveUnstartedMeta(
         entry: DispatchedTasks.Entry,
         todo: TodoItem?,
+        view: TodoSummary? = nil,
         superseded: TodoSupersededInfo?,
         startFailureCard: String?,
         fallbackFailure: String?,
@@ -243,7 +247,11 @@ struct DispatchHandoffCard: View {
         if let fallbackFailure, !fallbackFailure.isEmpty {
             return .failed(StartFailureWords.cardLine(fallbackFailure, canOpen: entry.detailTodoID != nil))
         }
-        if todo?.doneAt != nil { return .closedEarly }
+        if let todo, todo.hasFollowUpStartDiagnostic(view: view) {
+            let state = TaskState(todo: todo, agents: [], view: view)
+            return .agent(at: todo.updatedAt ?? todo.doneAt, state: state, limit: false)
+        }
+        if todo?.effectiveDoneAt(view: view) != nil { return .closedEarly }
         if let waitingFor { return .waitingPrerequisites(waitingFor) }
         if let reason = entry.placementWait, !reason.isEmpty { return .placementWait(reason) }
         if todo == nil, entry.todoID != nil, Self.confirmedMissing(entry: entry, sync: sync) { return .gone }
@@ -275,6 +283,7 @@ struct DispatchHandoffCard: View {
 
     /// Why the task's Agent did not start: the hub's word on the to-do, its plan's, the Agent's own row, or the plan task's.
     private func failure(_ todo: TodoItem?) -> String? {
+        if let todo, todo.hasFollowUpStartDiagnostic(view: store.views[todo.id]) { return nil }
         let why = todo.flatMap { store.startFailure($0) ?? $0.agents.first(where: { !($0.startError ?? "").isEmpty })?.startError } ?? entry.error
         let trimmed = why?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? nil : trimmed

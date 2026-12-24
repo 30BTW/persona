@@ -130,7 +130,7 @@ nonisolated enum AssistantEntries {
 
     /// Whether an Agent is being started for a to-do with none up yet (#7552): the web's `startInFlight`.
     static func startInFlight(_ todo: TodoItem, plans: [String: TaskPlan]) -> Bool {
-        if todo.doneAt != nil || todo.failedToStart { return false }
+        if todo.effectiveDoneAt != nil || todo.hasStartFailureDiagnostic || todo.failedToStart { return false }
         if todo.agents.isEmpty, let plan = todo.planID.flatMap({ plans[$0] }),
            let task = plan.tasks.first(where: { $0.todoID == todo.id }),
            task.isCoveredOrSkipped || !(task.error ?? "").isEmpty { return false }
@@ -141,8 +141,8 @@ nonisolated enum AssistantEntries {
     }
 
     static func todoStatus(_ todo: TodoItem, lookup: TodosLogic.SessionLookup?, view: TodoSummary? = nil) -> Status {
-        if todo.failedToStart { return .failed }
-        if todo.doneAt != nil { return .done }
+        if todo.failedToStart(view: view) { return .failed }
+        if todo.effectiveDoneAt(view: view) != nil { return .done }
         let active = todo.activeAgents
         if active.isEmpty {
             if !todo.isCancelled, let step = view?.activeStepTaskState {
@@ -201,7 +201,7 @@ nonisolated enum AssistantEntries {
     /// Needs You row (the web's `heldForBriefing`). The hub's view is authoritative once present: `owner_decides`
     /// means the hold ended (for example at the Can wait SLA).
     static func heldForBriefing(_ todo: TodoItem, view: TodoSummary? = nil) -> Bool {
-        guard todo.doneAt == nil, !todo.isCancelled, let a = openAsk(todo) else { return false }
+        guard todo.effectiveDoneAt == nil, !todo.isCancelled, let a = openAsk(todo) else { return false }
         guard a.outcome == "decide", a.isForBriefing else { return false }
         return view?.reason != .ownerDecides
     }
@@ -240,8 +240,8 @@ nonisolated enum AssistantEntries {
     /// whatever this says. An owner hold its Agent reported that the supervisor has not read yet (#13191) is the
     /// supervisor's however old.
     static func supervisorReviewing(_ todo: TodoItem, now: Date) -> Bool {
-        if todo.doneAt == nil, todo.delivery?.heldForSupervisor == true { return true }
-        guard todo.doneAt == nil, todo.supervision?.state == "pending_review", let since = todo.supervision?.pendingSince else { return false }
+        if todo.effectiveDoneAt == nil, todo.delivery?.heldForSupervisor == true { return true }
+        guard todo.effectiveDoneAt == nil, todo.supervision?.state == "pending_review", let since = todo.supervision?.pendingSince else { return false }
         return now.timeIntervalSince(since) < reviewOverdueAfter
     }
 
@@ -254,7 +254,7 @@ nonisolated enum AssistantEntries {
 
     /// Whether an open task awaits optional owner verification (`user_check`) with no urgent owner decision.
     static func isCalmUserCheck(_ todo: TodoItem) -> Bool {
-        todo.doneAt == nil && todo.reviewState == .userCheck && !userCheckEscalates(todo)
+        todo.effectiveDoneAt == nil && todo.reviewState == .userCheck && !userCheckEscalates(todo)
     }
 
     /// The task waits for the user's decision or review (the web's `taskAwaitsDecision`): an open task's ask, or its
@@ -264,7 +264,7 @@ nonisolated enum AssistantEntries {
     /// whatever ask it still carries: the hub's To-dos triage files it with the finished ones, and its row here has
     /// nothing to answer (`TodoItem.openAsk` is nil once it is done), so it would keep the badge up for good (#12974).
     static func awaitsDecision(_ todo: TodoItem, now: Date) -> Bool {
-        guard todo.doneAt == nil else { return false }
+        guard todo.effectiveDoneAt == nil else { return false }
         if todo.reviewState == .userCheck { return userCheckEscalates(todo) }
         if openAsk(todo) != nil { return true }
         let state = todo.supervision?.state
@@ -275,7 +275,7 @@ nonisolated enum AssistantEntries {
     /// or a calm `user_check` verification (which lives in the calm `verify` bucket, #23511).
     /// Other conversations keep the legacy `awaitsDecision` rule above; Agents and To-dos are separate surfaces.
     static func directUserDecision(_ todo: TodoItem) -> Bool {
-        guard todo.doneAt == nil else { return false }
+        guard todo.effectiveDoneAt == nil else { return false }
         if todo.reviewState == .userCheck { return userCheckEscalates(todo) }
         if let ask = openAsk(todo) {
             let hasQuestions = !(ask.question ?? "").isEmpty || !(ask.options ?? []).isEmpty
@@ -356,7 +356,7 @@ nonisolated enum AssistantEntries {
         var home: [String: String] = [:]
         let slotOrder = todos.compactMap { t in at[t.id].map { (todo: t, at: $0, slot: slot[t.id] ?? "task:" + t.id) } }
             .sorted { ($0.at, $0.slot) < ($1.at, $1.slot) }
-        for (todo, _, _) in slotOrder where todo.doneAt == nil {
+        for (todo, _, _) in slotOrder where todo.effectiveDoneAt == nil {
             for a in todo.activeAgents {
                 let k = pair(a.machineID, a.sessionID)
                 if home[k] == nil || lookup(a.machineID, a.sessionID)?.todo?.id == todo.id { home[k] = todo.id }
@@ -366,7 +366,7 @@ nonisolated enum AssistantEntries {
         var placementWaits: [String: String] = [:]
         for plan in plans.values where plan.state == .started {
             for task in plan.tasks {
-                guard let id = task.todoID, let todo = byID[id], todo.doneAt == nil, todo.planID == nil || todo.planID == plan.id,
+                guard let id = task.todoID, let todo = byID[id], todo.effectiveDoneAt == nil, todo.planID == nil || todo.planID == plan.id,
                       let reason = task.placementWait, !reason.isEmpty else { continue }
                 placementWaits[id] = reason
             }
@@ -383,7 +383,7 @@ nonisolated enum AssistantEntries {
         for todo in todos {
             guard let when = at[todo.id] else { continue }
             let isSuperseded = superseded.contains(todo.id) || views[todo.id]?.isSuperseded == true
-            let active = (todo.doneAt != nil || isSuperseded) ? [] : todo.activeAgents
+            let active = (todo.effectiveDoneAt != nil || isSuperseded) ? [] : todo.activeAgents
             let own = active.filter { home[pair($0.machineID, $0.sessionID)] == todo.id }
             let all = isSuperseded ? .done : Self.status(todo, lookup: lookup, plans: plans, view: views[todo.id])
             // what the task waits on the user for is its own Agents' (an Agent another task holds asks there)
@@ -409,11 +409,11 @@ nonisolated enum AssistantEntries {
             let bucket = TodoTriageLogic.bucket(todo, triage)
             // First keep the legacy slot. Direct-user filtering removes rows from Needs You only; it never moves an
             // excluded permission, retry, failed start or supervisor review into In Progress.
-            let legacyDelivery = !isSuperseded && todo.doneAt == nil && todo.delivery?.waitsForOwner == true
+            let legacyDelivery = !isSuperseded && todo.effectiveDoneAt == nil && todo.delivery?.waitsForOwner == true
             let briefingHeld = heldForBriefing(todo, view: views[todo.id]) && asks.isEmpty && !legacyDelivery
             if briefingHeld, status != .working, status != .waiting { listed(); continue }
             let legacyWaits = briefingHeld ? false : status == .failed ? bucket == .open && !supervised
-                : !isSuperseded && todo.doneAt == nil && (status == .needsYou || status == .interrupted) && !held
+                : !isSuperseded && todo.effectiveDoneAt == nil && (status == .needsYou || status == .interrupted) && !held
             let legacyDecision = !briefingHeld && !isSuperseded && awaitsDecision(todo, now: now)
             let userCheck = isCalmUserCheck(todo)
             let waits = !directAttention && legacyWaits
@@ -949,14 +949,17 @@ struct AssistantActionBar: View {
         let group = model.hub?.group ?? ""
         let todosByID = store.todos
         let todos = todosByID.values.sorted { ($0.createdAt ?? .distantPast, $0.id) > ($1.createdAt ?? .distantPast, $1.id) }
+        let views = TodoStore.shared.views
         // Only the tasks' own agents, which is all a task's status reads, and the agents going on as the dock had them: the
         // bar must not follow every agent's push (AllSessionsReadersTests, #3446).
         let entries = AssistantEntries.split(
             conversation: conversation, main: model.assistantMain?.sessionID, group: group, todos: todos,
-            sessions: todos.filter { $0.doneAt == nil || $0.failedToStart }.flatMap { store.sessions($0) },
+            sessions: todos.filter {
+                $0.effectiveDoneAt(view: views[$0.id]) == nil || $0.failedToStart(view: views[$0.id])
+            }.flatMap { store.sessions($0) },
             interactions: interactions, plans: store.plans,
             feed: store.feed(conversation), restored: TodoRestores.load(), going: model.goingAgents,
-            views: TodoStore.shared.views,
+            views: views,
             // the hub's fields, the inbox's word on the item, and Later
             messageWaits: { item in
                 guard item.kind == .message, let id = item.ref, !store.isLater(item) else { return false }
@@ -1452,7 +1455,7 @@ struct AssistantActionBar: View {
                         }, showsTitle: false)
                         .padding(.horizontal, Theme.Space.m)
                     }
-                } else if let ask = todo.openAsk, todo.doneAt == nil {
+                } else if let ask = todo.openAsk, todo.effectiveDoneAt == nil {
                     // an owner decision or a to-do to verify: folded to a line, opened it is its Accept row, or the answerable
                     // decision row when the hub sent its options (`TodoAskRow`)
                     let brief = ask.row(for: todo)
@@ -1489,7 +1492,7 @@ struct AssistantActionBar: View {
                             }
                             actions(todo, status: status, lead: lead)
                             // finished work held for the owner's OK: nothing here approves it, Mark Done closes the task
-                            if todo.delivery?.waitsForOwner == true, todo.doneAt == nil, status != .interrupted {
+                            if todo.delivery?.waitsForOwner == true, todo.effectiveDoneAt == nil, status != .interrupted {
                                 HStack(spacing: Theme.Space.s) {
                                     Color.clear.scaledFrame(width: Theme.Size.markM, height: 0).accessibilityHidden(true)
                                     TrayMarkDone(todo: todo)

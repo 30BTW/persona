@@ -873,17 +873,19 @@ nonisolated struct CoreTaskSummaryWire: Decodable, Sendable {
     var quiet: Bool?
     var askPending: Bool?
     var idle: CoreTaskIdle?
+    var needs: CoreTaskNeeds?
+    var failedStartSuperseded: Bool?
     var rolePipeline: RolePipelineSummary?
     var wait: CoreTaskWait?
     var effectiveDirectionID: String?
     var effectiveDirectionName: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, manager, title, phase, project, priority, quiet, wait
+        case id, manager, title, phase, project, priority, quiet, wait, needs
         case updatedAt = "updated_at", createdAt = "created_at", doneAt = "done_at"
         case cancelledAt = "cancelled_at", dueAt = "due_at", rolePipeline = "role_pipeline"
         case effectiveDirectionID = "effective_direction_id", effectiveDirectionName = "effective_direction_name"
-        case askPending = "ask_pending", idle
+        case askPending = "ask_pending", idle, failedStartSuperseded = "failed_start_superseded"
     }
 
     init(from decoder: Decoder) throws {
@@ -902,6 +904,8 @@ nonisolated struct CoreTaskSummaryWire: Decodable, Sendable {
         quiet = try? c.decodeIfPresent(Bool.self, forKey: .quiet)
         askPending = try? c.decodeIfPresent(Bool.self, forKey: .askPending)
         idle = try? c.decodeIfPresent(CoreTaskIdle.self, forKey: .idle)
+        needs = try? c.decodeIfPresent(CoreTaskNeeds.self, forKey: .needs)
+        failedStartSuperseded = try? c.decodeIfPresent(Bool.self, forKey: .failedStartSuperseded)
         rolePipeline = try? c.decodeIfPresent(RolePipelineSummary.self, forKey: .rolePipeline)
         wait = try? c.decodeIfPresent(CoreTaskWait.self, forKey: .wait)
         effectiveDirectionID = try? c.decodeIfPresent(String.self, forKey: .effectiveDirectionID)
@@ -1081,6 +1085,8 @@ extension CoreTaskSummaryWire {
         item.corePhase = phase
         item.askPending = askPending
         item.coreIdle = idle
+        item.coreNeeds = needs
+        item.failedStartSuperseded = failedStartSuperseded
         return item
     }
 }
@@ -1318,14 +1324,19 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
     /// Owning direction conversation (`direction_id`) and effective direction (`effective_direction_id`); nil when unset.
     var directionID: String?
     var effectiveDirectionID: String?
-    /// Core Task phase scalar (`phase` on `TaskSummary` and the Core detail row); nil for legacy `/todos` rows and
-    /// Personal To-dos module items.
+    /// Core Task phase scalar (`phase` on `TaskSummary` and the Core detail row). A legacy structured row can carry the
+    /// same key with a different vocabulary, so start-failure derivation uses only Core-specific companions, never this
+    /// scalar alone.
     var corePhase: String?
     /// Whether a Core Task currently has an open ask awaiting the owner (`ask_pending`).
     var askPending: Bool?
     /// Why an idle Core task is idle. The server omits it both for Someday and for older managers, so its presence is
     /// positive evidence that a cached legacy Someday mark is stale; absence alone never clears that mark.
     var coreIdle: CoreTaskIdle?
+    /// The Core task's most urgent owner need and its authoritative failed-start supersession marker; both are absent
+    /// from older managers and from legacy structured phase values.
+    var coreNeeds: CoreTaskNeeds?
+    var failedStartSuperseded: Bool?
     /// True only on the narrow row built from a Core `TaskWritten` receipt, so a write folds its authoritative scalars
     /// onto the loaded row instead of replacing its rich fields. Never encoded into caches.
     var coreWriteReceipt = false
@@ -1339,7 +1350,8 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
         case audience, brief
         case decisionReview = "decision_review", itemType = "item_type", goalReview = "goal_review"
         case rolePipeline = "role_pipeline", directionID = "direction_id", effectiveDirectionID = "effective_direction_id"
-        case corePhase = "phase", askPending = "ask_pending", coreIdle = "idle"
+        case corePhase = "phase", askPending = "ask_pending", coreIdle = "idle", coreNeeds = "needs"
+        case failedStartSuperseded = "failed_start_superseded"
         case doneAt = "done_at", createdAt = "created_at", updatedAt = "updated_at", reopenedAt = "reopened_at", seenAt = "seen_at", planID = "plan_id", startError = "start_error",
              doneBy = "done_by", doneReason = "done_reason", cancelledAt = "cancelled_at", cancelledReason = "cancelled_reason", prURL = "pr_url", dueAt = "due_at", dueDate = "due_date",
              prStatus = "pr_status", otherPRs = "other_prs", remindAt = "remind_at", remindedAt = "reminded_at", partOf = "part_of", restoredAt = "restored_at",
@@ -1489,13 +1501,15 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
         corePhase = (try? c.decodeIfPresent(String.self, forKey: .corePhase)) ?? nil
         askPending = (try? c.decodeIfPresent(Bool.self, forKey: .askPending)) ?? nil
         coreIdle = (try? c.decodeIfPresent(CoreTaskIdle.self, forKey: .coreIdle)) ?? nil
+        coreNeeds = (try? c.decodeIfPresent(CoreTaskNeeds.self, forKey: .coreNeeds)) ?? nil
+        failedStartSuperseded = (try? c.decodeIfPresent(Bool.self, forKey: .failedStartSuperseded)) ?? nil
     }
 
     /// An ended task cannot keep an old decision card alive.
-    var openAsk: TodoAsk? { doneAt == nil && ask?.askedAt.isEmpty == false ? ask : nil }
+    var openAsk: TodoAsk? { effectiveDoneAt == nil && ask?.askedAt.isEmpty == false ? ask : nil }
     /// "Nobody is working on this" and why, for an open to-do the hub found orphaned (the web's `orphanedLine`); nil
     /// for every other.
-    var orphanedLine: String? { doneAt == nil ? orphaned?.line : nil }
+    var orphanedLine: String? { effectiveDoneAt == nil ? orphaned?.line : nil }
     var activeAgents: [Agent] { agents.filter(\.isActive) }
     /// Write replies can omit the effective type and the brief included with a list row.
     mutating func keepListClassification(from previous: TodoItem) {
@@ -1530,12 +1544,51 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
         return now < until
     }
 
-    /// The hub ended it because its agent did not start.
-    var failedToStart: Bool { !(startError ?? "").isEmpty }
+    /// The hub's diagnostic for an Agent start that failed. It can describe a later round even after earlier work ran.
+    var hasStartFailureDiagnostic: Bool { !(startError ?? "").isEmpty }
+    private var hasPriorAgentRound: Bool {
+        agents.contains { !$0.sessionID.isEmpty && $0.dismissedAt == nil && ($0.startError ?? "").isEmpty }
+    }
+    private var hasExplicitInitialStartFailure: Bool {
+        failedStartSuperseded == false || (coreNeeds?.kind == .retry && failedStartSuperseded == nil)
+    }
+
+    /// The hub ended the task because its first Agent did not start, not because a later retry failed (#39513).
+    var failedToStart: Bool { failedToStart(view: nil) }
+    func failedToStart(view: TodoSummary?) -> Bool {
+        if view?.reason == .failedStart || hasExplicitInitialStartFailure { return true }
+        if coreIdle?.reason == .startFailed {
+            return hasStartFailureDiagnostic || failedStartSuperseded == nil
+        }
+        // Core's authoritative current idle reason wins over a retained detail diagnostic. Never interpret a legacy
+        // structured phase (preparing/reviewing/done) as this Core-only vocabulary.
+        if coreIdle != nil { return false }
+        if let view {
+            if view.phase == .ready { return false }
+            switch view.reason {
+            case .finishedUnseen, .finishedRecent, .finishedSeen: return false
+            default: break
+            }
+        }
+        // Every legal legacy prior state, including working and needs_you, is protected by the same prior-round fact.
+        return hasStartFailureDiagnostic && !hasPriorAgentRound
+    }
+
+    var hasFollowUpStartDiagnostic: Bool { hasFollowUpStartDiagnostic(view: nil) }
+    func hasFollowUpStartDiagnostic(view: TodoSummary?) -> Bool {
+        hasStartFailureDiagnostic && !failedToStart(view: view)
+    }
+
+    /// FailTodo leaves a failure clock in done_at on legacy rows. It is not completion when an earlier round survives.
+    var effectiveDoneAt: Date? { effectiveDoneAt(view: nil) }
+    func effectiveDoneAt(view: TodoSummary?) -> Date? {
+        hasFollowUpStartDiagnostic(view: view) ? nil : doneAt
+    }
+
     /// Only the exact kind is a concern; missing and future kinds stay ordinary to-dos.
     var isConcern: Bool { kind == "concern" }
     /// The hub marked it done because its task's work was judged finished; reopening undoes it.
-    var autoDone: Bool { doneAt != nil && doneBy == "auto" }
+    var autoDone: Bool { effectiveDoneAt != nil && doneBy == "auto" }
     /// Cancellation is not completion, including the legacy supervision-only form (#5732).
     var isCancelled: Bool { cancelledAt != nil || doneBy == "cancelled" || doneBy == "review" && reviewState == .cancelled }
     var cancellationReason: String? { isCancelled ? cancelledReason ?? doneReason : nil }
@@ -1544,7 +1597,7 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
     /// while the task is neither working nor done and its check, newer than its latest reopen, found it not done; nil
     /// with no check, or one that says done or unsure. `working`: whether the task's row says it works.
     func stoppedReason(working: Bool) -> String? {
-        guard let check, !check.verdict.isEmpty, doneAt == nil, !working else { return nil }
+        guard let check, !check.verdict.isEmpty, effectiveDoneAt == nil, !working else { return nil }
         if check.verdict == "done" || check.verdict == "unsure" { return nil }
         if let reopenedAt, !((check.at ?? .distantPast) >= reopenedAt) { return nil }
         return (check.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1875,9 +1928,9 @@ nonisolated enum TaskState: String, Sendable, CaseIterable {
     case needsYou, working, unread, waiting, followup, notStarted, done, failed
 
     /// `agents`: the states of the agents that do not wait to be woken; `waiting`: whether one does.
-    init(todo: TodoItem, agents: [AgentState], waiting: Bool = false) {
-        if todo.failedToStart { self = .failed; return }
-        if todo.doneAt != nil { self = .done; return }
+    init(todo: TodoItem, agents: [AgentState], waiting: Bool = false, view: TodoSummary? = nil) {
+        if todo.failedToStart(view: view) { self = .failed; return }
+        if todo.effectiveDoneAt(view: view) != nil { self = .done; return }
         if todo.openAsk != nil { self = .needsYou; return }
         let has = Set(agents)
         if has.contains(.needsYou) { self = .needsYou }
@@ -1885,14 +1938,20 @@ nonisolated enum TaskState: String, Sendable, CaseIterable {
         else if has.contains(.working) { self = .working }
         else if waiting { self = .waiting }
         else if !agents.isEmpty { self = .followup }
+        else if todo.hasFollowUpStartDiagnostic(view: view) {
+            if view?.phase == .working { self = .working }
+            else if view?.phase == .needsYou { self = .needsYou }
+            else if view?.phase == .waiting { self = .waiting }
+            else { self = .followup }
+        }
         else { self = .notStarted }
     }
 
     /// From the task's agents as the app has them: one that waits to be woken makes it waiting, not stopped (#3274).
-    init(todo: TodoItem, sessions: [Session]) {
+    init(todo: TodoItem, sessions: [Session], view: TodoSummary? = nil) {
         let waits = sessions.filter(\.waitsToBeWoken)
         let others = sessions.filter { !$0.waitsToBeWoken }.map(\.state)
-        self.init(todo: todo, agents: others, waiting: !waits.isEmpty)
+        self.init(todo: todo, agents: others, waiting: !waits.isEmpty, view: view)
     }
 
     /// The agent state whose tone and mark the task borrows.

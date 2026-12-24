@@ -189,6 +189,110 @@ struct TasksTests {
         #expect(!plain.failedToStart && TaskState(todo: plain, agents: []) == .done)
     }
 
+    @Test func followUpStartDiagnosticsKeepThePriorRoundHeadline() throws {
+        let detail = try decode(#"""
+        {"id":"todo_followup","title":"Read-only review","phase":"idle","idle":{"reason":"finished"},
+         "start_error":"readonly_unsupported: follow-up launch failed",
+         "start_failure":{"code":"readonly_unsupported","retry":true},"retry_with":["claude","codex"],
+         "agents":[{"machine_id":"box","session_id":"round-1"},
+                   {"machine_id":"box","session_id":"round-2","start_error":"readonly_unsupported"}]}
+        """#, as: TodoItem.self)
+        #expect(!detail.failedToStart)
+        #expect(TaskState(todo: detail, agents: [.idle]) == .followup)
+        #expect(detail.startError == "readonly_unsupported: follow-up launch failed")
+
+        var stopped = detail
+        stopped.coreIdle = CoreTaskIdle(reason: .stopped)
+        #expect(!stopped.failedToStart)
+        var working = detail
+        working.corePhase = "working"
+        working.coreIdle = nil
+        #expect(!working.failedToStart)
+
+        let narrow = try decode(#"""
+        {"id":"todo_followup","title":"Read-only review","phase":"idle","idle":{"reason":"finished"},
+         "updated_at":"2026-12-01T00:02:00Z"}
+        """#, as: CoreTaskSummaryWire.self).todo()
+        #expect(narrow.failedToStart == detail.failedToStart)
+        let merged = detail.mergingCoreSummary(narrow)
+        #expect(!merged.failedToStart)
+        #expect(merged.startError == detail.startError)
+    }
+
+    @Test func genuineInitialCoreStartFailureMatchesNarrowListAndDetail() throws {
+        let detail = try decode(#"""
+        {"id":"todo_initial","title":"Initial launch","phase":"idle","idle":{"reason":"start_failed"},
+         "failed_start_superseded":false,"done_at":"2026-12-01T00:01:00Z",
+         "start_error":"launcher_missing","agents":[]}
+        """#, as: TodoItem.self)
+        let narrow = try decode(#"""
+        {"id":"todo_initial","title":"Initial launch","phase":"idle","idle":{"reason":"start_failed"},
+         "failed_start_superseded":false,"done_at":"2026-12-01T00:01:00Z",
+         "updated_at":"2026-12-01T00:01:00Z"}
+        """#, as: CoreTaskSummaryWire.self).todo()
+        #expect(detail.failedToStart && narrow.failedToStart)
+        #expect(TaskState(todo: detail, agents: []) == .failed)
+        #expect(TaskState(todo: narrow, agents: []) == .failed)
+
+        var needsRetry = detail
+        needsRetry.corePhase = "needs_you"
+        needsRetry.coreIdle = nil
+        #expect(needsRetry.failedToStart)
+        let narrowRetry = try decode(#"""
+        {"id":"todo_initial","title":"Initial launch","phase":"needs_you","needs":{"kind":"retry"},
+         "updated_at":"2026-12-01T00:01:00Z"}
+        """#, as: CoreTaskSummaryWire.self).todo()
+        #expect(narrowRetry.failedToStart)
+        #expect(TaskState(todo: narrowRetry, agents: []) == .failed)
+    }
+
+    @Test func legacyFollowUpStartDiagnosticsDoNotOverwriteThePriorRound() throws {
+        let followUp = try decode(#"""
+        {"id":"todo_legacy","title":"Legacy review","phase":"preparing","start_error":"launcher_missing",
+         "done_at":"2026-12-01T00:03:00Z","created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-01T00:03:00Z",
+         "agents":[{"machine_id":"box","session_id":"round-1"},
+                   {"machine_id":"box","session_id":"round-2","start_error":"launcher_missing"}]}
+        """#, as: TodoItem.self)
+        #expect(!followUp.failedToStart)
+        #expect(!followUp.isDone)
+        #expect(TaskState(todo: followUp, agents: [.idle]) == .followup)
+        #expect(TaskState(todo: followUp, agents: [.working]) == .working)
+        #expect(TaskState(todo: followUp, agents: [.needsYou]) == .needsYou)
+        #expect(followUp.startError == "launcher_missing")
+
+        let views = [
+            TodoSummary(phase: .ready, section: .justFinished, reason: .finishedUnseen),
+            TodoSummary(phase: .working, section: .working, reason: .personaWorking),
+            TodoSummary(phase: .needsYou, section: .needsYou, reason: .agentAsks),
+        ]
+        for view in views {
+            #expect(TodoTriageLogic.agentsStatus(followUp, lookup: nil, view: view) != .failed)
+        }
+        let now = try #require(followUp.updatedAt)
+        let placed = TodoTriageLogic.triage(followUp, lookup: nil, now: now, view: views[1])
+        #expect(placed.section != .done && placed.rule != .closed)
+
+        let entry = DispatchedTasks.Entry(id: "todo_legacy", todoID: "todo_legacy", title: "Legacy review")
+        let handoff = DispatchHandoffCard.resolveUnstartedMeta(
+            entry: entry, todo: followUp, superseded: nil, startFailureCard: nil,
+            fallbackFailure: nil, sync: .init(loaded: true)
+        )
+        #expect(handoff == .agent(at: followUp.updatedAt, state: .followup, limit: false))
+
+        var initial = followUp
+        initial.id = "todo_legacy_initial"
+        initial.corePhase = "done"
+        let failedView = TodoSummary(phase: .working, section: .working, reason: .failedStart)
+        #expect(TodoTriageLogic.agentsStatus(initial, lookup: nil, view: failedView) == .failed)
+
+        let pureInitial = try decode(#"""
+        {"id":"todo_legacy_first","title":"Initial launch","start_error":"launcher_missing",
+         "agents":[{"machine_id":"box","session_id":"round-1","start_error":"launcher_missing"}]}
+        """#, as: TodoItem.self)
+        #expect(pureInitial.failedToStart)
+        #expect(TaskState(todo: pureInitial, agents: []) == .failed)
+    }
+
     private func user(_ seq: Int, _ minutesAgo: Double) -> ChatLine {
         .row(.user(Item(id: "\(seq)#0", seq: seq, ts: Date(timeIntervalSinceNow: -minutesAgo * 60), role: "user", kind: .text,
                         text: "m\(seq)", toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil)))
