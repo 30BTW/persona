@@ -422,7 +422,109 @@ func (r PendingRegistration) Redacted() PendingRegistration {
 	return cp
 }
 
+// PluginSettings holds extension-wide defaults inherited by newly created bots.
+type PluginSettings struct {
+	DefaultDomain      string `json:"default_domain,omitempty"` // feishu | lark
+	DefaultOwnerOpenID string `json:"default_owner_open_id,omitempty"`
+	DefaultRouteMode   string `json:"default_route_mode,omitempty"`  // per_thread | per_chat | new_each
+	DefaultPermitMode  string `json:"default_permit_mode,omitempty"` // ask_owner | owner_only | allow_all
+	DefaultSpace       string `json:"default_space,omitempty"`
+	DefaultLauncher    string `json:"default_launcher,omitempty"`
+	DefaultMachineID   string `json:"default_machine_id,omitempty"`
+	DefaultShadow      bool   `json:"default_shadow,omitempty"`
+}
+
+// DefaultPluginSettings returns the fallback plugin defaults when none are stored yet.
+func DefaultPluginSettings() PluginSettings {
+	return PluginSettings{
+		DefaultDomain:     "feishu",
+		DefaultRouteMode:  RoutePerThread,
+		DefaultPermitMode: PermitAskOwner,
+	}
+}
+
+// Validate normalizes and validates PluginSettings before persistence.
+func (p *PluginSettings) Validate() error {
+	p.DefaultDomain = strings.ToLower(strings.TrimSpace(p.DefaultDomain))
+	if p.DefaultDomain == "" {
+		p.DefaultDomain = "feishu"
+	}
+	if p.DefaultDomain != "feishu" && p.DefaultDomain != "lark" {
+		return fmt.Errorf("invalid default_domain %q: want feishu or lark", p.DefaultDomain)
+	}
+
+	p.DefaultOwnerOpenID = strings.TrimSpace(p.DefaultOwnerOpenID)
+	if len(p.DefaultOwnerOpenID) > 80 || hasControlOrSpace(p.DefaultOwnerOpenID) {
+		return fmt.Errorf("invalid default_owner_open_id %q", p.DefaultOwnerOpenID)
+	}
+
+	p.DefaultRouteMode = strings.TrimSpace(p.DefaultRouteMode)
+	if p.DefaultRouteMode == "" {
+		p.DefaultRouteMode = RoutePerThread
+	}
+	switch p.DefaultRouteMode {
+	case RoutePerThread, RoutePerChat, RouteNewEach:
+	default:
+		return fmt.Errorf("invalid default_route_mode %q", p.DefaultRouteMode)
+	}
+
+	p.DefaultPermitMode = strings.TrimSpace(p.DefaultPermitMode)
+	if p.DefaultPermitMode == "" {
+		p.DefaultPermitMode = PermitAskOwner
+	}
+	switch p.DefaultPermitMode {
+	case PermitOwnerOnly, PermitAskOwner, PermitAllowAll:
+	default:
+		return fmt.Errorf("invalid default_permit_mode %q", p.DefaultPermitMode)
+	}
+
+	p.DefaultSpace = strings.TrimSpace(p.DefaultSpace)
+	if len(p.DefaultSpace) > 64 || hasControlChar(p.DefaultSpace) {
+		return fmt.Errorf("invalid default_space %q", p.DefaultSpace)
+	}
+	p.DefaultLauncher = strings.TrimSpace(p.DefaultLauncher)
+	if len(p.DefaultLauncher) > 64 || hasControlChar(p.DefaultLauncher) {
+		return fmt.Errorf("invalid default_launcher %q", p.DefaultLauncher)
+	}
+	p.DefaultMachineID = strings.TrimSpace(p.DefaultMachineID)
+	if len(p.DefaultMachineID) > 64 || hasControlChar(p.DefaultMachineID) {
+		return fmt.Errorf("invalid default_machine_id %q", p.DefaultMachineID)
+	}
+	return nil
+}
+
+// NewBotConfig builds a BotConfig initialized from the plugin's defaults.
+func (p PluginSettings) NewBotConfig(botID string, enabled bool) BotConfig {
+	eff := p
+	if eff.DefaultDomain != "feishu" && eff.DefaultDomain != "lark" {
+		eff.DefaultDomain = "feishu"
+	}
+	switch eff.DefaultRouteMode {
+	case RoutePerThread, RoutePerChat, RouteNewEach:
+	default:
+		eff.DefaultRouteMode = RoutePerThread
+	}
+	switch eff.DefaultPermitMode {
+	case PermitOwnerOnly, PermitAskOwner, PermitAllowAll:
+	default:
+		eff.DefaultPermitMode = PermitAskOwner
+	}
+	return BotConfig{
+		ID:            strings.TrimSpace(botID),
+		Enabled:       enabled,
+		Domain:        eff.DefaultDomain,
+		OwnerOpenID:   eff.DefaultOwnerOpenID,
+		Space:         eff.DefaultSpace,
+		Launcher:      eff.DefaultLauncher,
+		MachineID:     eff.DefaultMachineID,
+		RouteMode:     eff.DefaultRouteMode,
+		PermitMode:    eff.DefaultPermitMode,
+		DefaultShadow: eff.DefaultShadow,
+	}
+}
+
 type stateFile struct {
+	Settings             PluginSettings                 `json:"settings,omitempty"`
 	Bots                 map[string]BotConfig           `json:"bots"`
 	Sessions             map[string]SessionBinding      `json:"sessions"`
 	ShadowBriefs         []ShadowBrief                  `json:"shadow_briefs,omitempty"`
@@ -518,6 +620,39 @@ func (s *Store) saveLocked() error {
 		return err
 	}
 	return os.Rename(tmp, s.path)
+}
+
+// GetSettings returns the extension-wide default settings with fallback values applied.
+func (s *Store) GetSettings() PluginSettings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := s.data.Settings
+	if out.DefaultDomain == "" {
+		out.DefaultDomain = "feishu"
+	}
+	if out.DefaultRouteMode == "" {
+		out.DefaultRouteMode = RoutePerThread
+	}
+	if out.DefaultPermitMode == "" {
+		out.DefaultPermitMode = PermitAskOwner
+	}
+	return out
+}
+
+// SaveSettings validates and persists extension-wide default settings without altering existing bots.
+func (s *Store) SaveSettings(cfg PluginSettings) (PluginSettings, error) {
+	if err := cfg.Validate(); err != nil {
+		return PluginSettings{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.data.Settings
+	s.data.Settings = cfg
+	if err := s.saveLocked(); err != nil {
+		s.data.Settings = prev
+		return PluginSettings{}, err
+	}
+	return cfg, nil
 }
 
 // ListBots returns all bots sorted by ID.

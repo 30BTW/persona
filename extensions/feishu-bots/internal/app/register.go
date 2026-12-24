@@ -312,12 +312,8 @@ func switchRegistrationRegion(reg *store.PendingRegistration, tenantBrand string
 func (s *Service) finishRegistration(ctx context.Context, reg store.PendingRegistration) (store.PendingRegistration, error) {
 	cfg, ok := s.store.GetBot(reg.BotID)
 	if !ok {
-		cfg = store.BotConfig{
-			ID:         reg.BotID,
-			Name:       reg.BotID,
-			RouteMode:  store.RoutePerThread,
-			PermitMode: store.PermitAskOwner,
-		}
+		cfg = s.store.GetSettings().NewBotConfig(reg.BotID, true)
+		cfg.Name = reg.BotID
 	}
 	cfg.AppID = reg.AppID
 	cfg.AppSecret = reg.AppSecret

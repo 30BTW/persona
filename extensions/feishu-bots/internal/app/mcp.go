@@ -287,6 +287,7 @@ func (s *Service) toolList(args json.RawMessage) (wire.MCPToolCallResult, error)
 		rows = append(rows, row)
 	}
 	return mcpJSON(map[string]any{
+		"settings": s.store.GetSettings(),
 		"bots":     rows,
 		"meetings": s.store.ListMeetings(in.BotID),
 	})
@@ -327,13 +328,7 @@ func (s *Service) toolUpsertBot(args json.RawMessage) (wire.MCPToolCallResult, e
 	}
 	cfg, exists := s.store.GetBot(in.BotID)
 	if !exists {
-		cfg = store.BotConfig{
-			ID:         in.BotID,
-			Enabled:    true,
-			Domain:     "feishu",
-			RouteMode:  store.RoutePerThread,
-			PermitMode: store.PermitAskOwner,
-		}
+		cfg = s.store.GetSettings().NewBotConfig(in.BotID, true)
 	}
 	if in.Name != nil {
 		cfg.Name = *in.Name
@@ -542,13 +537,7 @@ func (s *Service) toolRegisterStart(ctx context.Context, args json.RawMessage) (
 
 	cfg, exists := s.store.GetBot(botID)
 	if !exists {
-		cfg = store.BotConfig{
-			ID:         botID,
-			Enabled:    false,
-			Domain:     "feishu",
-			RouteMode:  store.RoutePerThread,
-			PermitMode: store.PermitAskOwner,
-		}
+		cfg = s.store.GetSettings().NewBotConfig(botID, false)
 	}
 	changed := !exists
 	if in.Name != nil {
