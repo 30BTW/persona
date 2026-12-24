@@ -127,7 +127,10 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
 - Reading a conversation that has no worker (its history, after a companion restart every conversation) starts
   one to replay it. At most three such reading workers run at once: another read retires the longest-idle one
   (its content is kept) or waits for a load to finish. A reading worker retires after the ordinary 60 seconds,
-  an assistant's too, until it runs a turn. Sends, starts and policy or model changes are never held back.
+  an assistant's too, until it runs a turn. A send, start, policy or model change on a session whose read is
+  waiting goes ahead of the cap, and keeps the worker that load starts. A session whose reading worker was just
+  retired waits for that process to exit before it is loaded again or a new title is written, since Kiro refuses
+  a session another process holds.
 - Rename a conversation (`caps.rename`). The title is listed at once and written to the `title` at the top of
   Kiro's session file, which `--list-sessions` and Kiro's own lists show. A process holding the session writes its
   own copy back with each save (kiro-cli 3.14.0), so an idle worker is stopped first, and during a turn the title

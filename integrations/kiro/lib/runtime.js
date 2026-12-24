@@ -661,7 +661,11 @@ export function createKiroRuntime({
         s.policyKnown = true
         return
       }
-      while (s.loading || s.modeChange) await (s.loading || s.modeChange).catch(() => {})
+      // A policy change goes ahead of the read cap like any other non-read (loaded).
+      while (s.loading || s.modeChange) {
+        jumpRead(s)
+        await (s.loading || s.modeChange).catch(() => {})
+      }
       if (stopped) throw new Error('Kiro runtime has stopped')
       if (s.turn || s.pendingPermissions) {
         throw new RpcError('Kiro is processing a message; the supervision policy can change once it ends', 'busy', { delivered: 'none' })
@@ -749,11 +753,18 @@ export function createKiroRuntime({
 
   function loaded(s, read = false) {
     if (s.loading) {
-      // Anything but a read (a send, a start, a policy or model change) goes ahead of the read cap.
-      if (!read) jumpRead(s)
+      // Anything but a read (a send, a start, a policy or model change) goes ahead of the read cap, and the worker
+      // that load starts is kept for it rather than counted as a reading worker another read may retire.
+      if (!read) {
+        jumpRead(s)
+        s.claimed = true
+      }
       return s.loading
     }
-    if (s.acp?.writable && !s.stale) return Promise.resolve(s.acp)
+    if (s.acp?.writable && !s.stale) {
+      if (!read) promote(s.acp)
+      return Promise.resolve(s.acp)
+    }
     keepWorker(s)
     if (s.acp) discardWorker(s, s.acp)
     const wasStale = s.stale
@@ -762,6 +773,8 @@ export function createKiroRuntime({
     let token
     s.loading = (async () => {
       if (read) token = await readSlot(s)
+      // A reading worker retired to make room may still hold the session; Kiro refuses a second process.
+      if (s.evicting) await s.evicting
       if (stopped) throw new Error('Kiro runtime has stopped')
       // A supervised conversation started here moves to its policy agent before its first
       // prompt, when Kiro has its session but may not list it yet.
@@ -843,6 +856,11 @@ export function createKiroRuntime({
       }
     })().finally(() => {
       s.loading = undefined
+      // A send, start or model change waited on this load: the worker is theirs before a queued read can take it.
+      if (s.claimed) {
+        s.claimed = false
+        if (s.acp) promote(s.acp)
+      }
       if (token && s.acp?.readToken !== token) releaseRead(token)
       scheduleIdle(s)
     })
@@ -852,6 +870,7 @@ export function createKiroRuntime({
   // Reading a conversation's history starts a worker just to replay it (session/load). After a companion restart
   // the hub reads every conversation again, so at most READ_WORKERS such workers run at once: a read beyond that
   // retires the longest-idle reading worker (its content is already kept) or waits for one to finish loading.
+  // A non-read on a session whose read waits jumps the queue (jumpRead) and keeps the worker its load starts.
   const readTokens = new Set()
   const readQueue = []
   // Reading workers being stopped to make room; each keeps its slot until its process is gone.
@@ -872,10 +891,13 @@ export function createKiroRuntime({
     s.acp = undefined
     if (s.assistant && s.id) rt.assistantPid(s.id, 0)
     evicting++
-    acp.stop().catch(() => log('Could not stop a retired Kiro worker')).finally(() => {
+    // The session waits for this process before another one loads it or its title is written (loaded, rename).
+    const stopping = acp.stop().catch(() => log('Could not stop a retired Kiro worker')).finally(() => {
       evicting--
+      if (s.evicting === stopping) s.evicting = undefined
       releaseRead(token)
     })
+    s.evicting = stopping
     return true
   }
 
@@ -1603,6 +1625,7 @@ export function createKiroRuntime({
     s.titleUnsaved = true
     rt.sessionsChanged()
     if (s.acp && !s.turn && !s.loading && !s.pendingPermissions && !s.modeChange && !s.policyChange) await retireWorker(s, s.acp)
+    if (s.evicting) await s.evicting
     await saveTitle(s)
   }
 
