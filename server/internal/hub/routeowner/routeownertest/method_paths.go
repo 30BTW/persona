@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -25,15 +26,17 @@ type MethodPathFixture struct {
 	}
 }
 
-// MethodPathChecks covers method+path selection under one prefix, receipts on a matched write, and the recording
-// history reads that stay with Core even when a legacy report claims the whole prefix.
+// MethodPathChecks covers method+path selection under one prefix, the recording routes no other manager can take,
+// receipts on a matched write, and the recording history reads that stay with Core even when a legacy report claims the
+// whole prefix.
 func MethodPathChecks(t *testing.T, f MethodPathFixture) {
 	t.Helper()
 	const kind = "recording_update"
-	f.Report("m-c4b", &extwire.Report{APIs: []extwire.APIPrefix{
+	declared := &extwire.Report{APIs: []extwire.APIPrefix{
 		{Prefix: "recordings", Routes: []string{"PUT /{id}"}, Receipts: []extwire.APIReceipt{{Method: http.MethodPut, Path: "/*", Kind: kind}}},
 		{Prefix: "recordings", Routes: []string{"POST /{id}/photos"}},
-	}})
+	}}
+	f.Report("m-c4b", declared)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/recordings/", func(http.ResponseWriter, *http.Request) {})
 	core := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -48,6 +51,15 @@ func MethodPathChecks(t *testing.T, f MethodPathFixture) {
 		handler.ServeHTTP(rec, req)
 		return rec.Code
 	}
+	// Recordings have one native manager, here the default one: what another manager declares takes none of its routes.
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPut, "/api/v1/recordings/r1"}, {http.MethodPost, "/api/v1/recordings/r1/photos"},
+	} {
+		if code := serve(tc.method, tc.path, `{"client_id":"other"}`); code != http.StatusNoContent {
+			t.Fatalf("%s %s declared by another manager: status=%d, want Core 204", tc.method, tc.path, code)
+		}
+	}
+	f.Report(assistantwire.AssistantID, declared)
 	if code := serve(http.MethodPut, "/api/v1/recordings/r1", `{"client_id":"c4b"}`); code != http.StatusServiceUnavailable {
 		t.Fatalf("declared PUT status=%d, want offline relay 503", code)
 	}
@@ -78,7 +90,7 @@ func MethodPathChecks(t *testing.T, f MethodPathFixture) {
 		}
 	}
 
-	f.Report("m-c4b", &extwire.Report{APIs: []extwire.APIPrefix{
+	f.Report(assistantwire.AssistantID, &extwire.Report{APIs: []extwire.APIPrefix{
 		{Prefix: "recordings", Routes: []string{"PUT /{id}"}},
 		{Prefix: "recordings", Routes: []string{"PUT /day-audio-upload"}},
 		{Prefix: "recordings", Routes: []string{"DELETE /{id}", "GET /"}},
@@ -95,7 +107,7 @@ func MethodPathChecks(t *testing.T, f MethodPathFixture) {
 		}
 	}
 
-	f.Report("m-c4b", &extwire.Report{APIs: []extwire.APIPrefix{
+	f.Report(assistantwire.AssistantID, &extwire.Report{APIs: []extwire.APIPrefix{
 		{Prefix: "recordings", Routes: []string{"PUT /{id}"}},
 		{Prefix: "recordings"}, // a legacy whole-prefix item must not capture the KB reads either.
 	}})

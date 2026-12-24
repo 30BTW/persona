@@ -91,11 +91,19 @@ type RoomWorkTool = recordingwire.RoomWorkTool
 // composition root names it here). Nil means the defaults and the real clock and timer.
 type Knobs = recordingwire.Knobs
 
-var port = moduleswitch.NewPort[func(Host, *Knobs) Layer]("recordinghost")
+// provider is what the module gives: its layer, and the reader of its recordings (roommaterial.go).
+type provider struct {
+	layer    func(Host, *Knobs) Layer
+	material RoomMaterialFactory
+}
 
-// Provide provides the module under its id: new makes its layer for one manager's host and knobs (init only; twice
-// panics).
-func Provide(module string, new func(Host, *Knobs) Layer) { port.Provide(module, new) }
+var port = moduleswitch.NewPort[provider]("recordinghost")
+
+// Provide provides the module under its id: new makes its layer for one manager's host and knobs, material its reader
+// for the candidate room tools (init only; twice panics).
+func Provide(module string, new func(Host, *Knobs) Layer, material RoomMaterialFactory) {
+	port.Provide(module, provider{new, material})
+}
 
 // InBuild says whether the recording module is in this build and s has it on.
 func InBuild(s moduleswitch.Set) bool { return port.On(s) }
@@ -103,11 +111,11 @@ func InBuild(s moduleswitch.Set) bool { return port.On(s) }
 // New is the module's layer for h with knobs; false when the module is not in this build or s switched it off (the
 // `modules` setting the manager started with), so it is absent exactly as one built out.
 func New(s moduleswitch.Set, h Host, knobs *Knobs) (Layer, bool) {
-	newLayer, ok := port.Get(s)
+	p, ok := port.Get(s)
 	if !ok {
 		return nil, false
 	}
-	return newLayer(h, knobs), true
+	return p.layer(h, knobs), true
 }
 
 // CaptureOf returns l's server-internal capture port, or nil when l is nil.

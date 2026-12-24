@@ -73,3 +73,36 @@ func TestPlanPermissionCustodyHelpers(t *testing.T) {
 		t.Fatal("explicit workspace custody must restrict bypass escalation")
 	}
 }
+
+func TestMatchPlanTaskIndex(t *testing.T) {
+	type task struct {
+		todo, reserved string
+		skipped        bool
+	}
+	for _, tc := range []struct {
+		name  string
+		tasks []task
+		index int
+		named bool
+		clear bool
+	}{
+		{"no tasks", nil, -1, false, true},
+		{"named", []task{{todo: "other"}, {todo: "mine"}}, 1, true, true},
+		{"named twice", []task{{todo: "mine"}, {todo: "mine"}}, -1, true, false},
+		{"a name beats reservations", []task{{reserved: "mine"}, {reserved: "mine"}, {todo: "mine"}}, 2, true, true},
+		{"reserved", []task{{}, {reserved: "mine"}}, 1, false, true},
+		{"reserved twice", []task{{reserved: "mine"}, {reserved: "mine"}}, -1, false, false},
+		{"only task names nobody", []task{{}}, 0, false, true},
+		{"only task was skipped", []task{{skipped: true}}, -1, false, true},
+		{"only task is reserved for another", []task{{reserved: "other"}}, -1, false, false},
+		{"only task names another", []task{{todo: "other"}}, -1, false, true},
+		{"two tasks name nobody", []task{{}, {}}, -1, false, true},
+	} {
+		index, named, clear := MatchPlanTaskIndex("mine", len(tc.tasks), func(i int) (string, string, bool) {
+			return tc.tasks[i].todo, tc.tasks[i].reserved, tc.tasks[i].skipped
+		})
+		if index != tc.index || named != tc.named || clear != tc.clear {
+			t.Errorf("%s: got %d, %v, %v; want %d, %v, %v", tc.name, index, named, clear, tc.index, tc.named, tc.clear)
+		}
+	}
+}

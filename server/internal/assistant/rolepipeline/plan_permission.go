@@ -37,25 +37,36 @@ func SamePlanOwner(planConversation, origin, supervisor string) bool {
 	return planConversation == origin && (supervisor == "" || supervisor == planConversation)
 }
 
-// MatchPlanTaskIndex resolves the PlanTask index matching todoID by explicit TodoID, pending
-// reservation (ReservedTodoID), or legacy single-task plan fallback when TodoID was omitted.
-func MatchPlanTaskIndex(todoID string, n int, at func(int) (todo, reserved string, skipped bool)) int {
-	for i := range n {
-		if id, _, _ := at(i); id == todoID {
-			return i
+// MatchPlanTaskIndex finds the task of todoID among the n tasks at reads: the one that names it (named), else the one
+// reserved for it, else the only task of a legacy plan that names and reserves nobody. index is -1 when no task is
+// todoID's. clear is false, and index -1, when the plan does not tell: two tasks name it (named) or are reserved for it,
+// or the only task is reserved for another to-do. Such a plan says nothing about todoID's permission.
+func MatchPlanTaskIndex(todoID string, n int, at func(int) (todo, reserved string, skipped bool)) (index int, named, clear bool) {
+	for _, byName := range []bool{true, false} {
+		index = -1
+		for i := range n {
+			id, reserved, _ := at(i)
+			if byName && id != todoID || !byName && (id != "" || reserved != todoID) {
+				continue
+			}
+			if index >= 0 {
+				return -1, byName, false
+			}
+			index = i
 		}
-	}
-	for i := range n {
-		if id, reserved, _ := at(i); id == "" && reserved == todoID {
-			return i
+		if index >= 0 {
+			return index, byName, true
 		}
 	}
 	if n == 1 {
-		if id, _, skipped := at(0); id == "" && !skipped {
-			return 0
+		if id, reserved, skipped := at(0); id == "" && !skipped {
+			if reserved != "" {
+				return -1, false, false
+			}
+			return 0, false, true
 		}
 	}
-	return -1
+	return -1, false, true
 }
 
 // HasBypassWriterCustody returns true when a prior non-readonly stage session or linked agent on

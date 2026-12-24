@@ -1,6 +1,7 @@
 package recordinghost
 
 import (
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
@@ -11,4 +12,13 @@ type RoomMaterialReader interface {
 	EarlierMaterial(rawID, query string) ([]recordingwire.EarlierMeeting, error)
 	Artifacts(rawID string) ([]recordingwire.Artifact, int64, error)
 	MeetingRead(rawID string) (recordingwire.Meeting, recordingwire.Recording, error)
+}
+
+// RoomMaterialFactory makes the reader for one knowledge base's recordings.
+type RoomMaterialFactory = func(recordingwire.Core) RoomMaterialReader
+
+// RoomMaterial is the module's reader factory; nil when the module is not in this build or s switched it off.
+func RoomMaterial(s moduleswitch.Set) RoomMaterialFactory {
+	p, _ := port.Get(s)
+	return p.material
 }

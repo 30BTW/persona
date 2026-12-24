@@ -682,9 +682,19 @@ func (h rolePipelineManagerHost) Confirmed(ctx context.Context, todoID string, s
 	return confirmed, mode, planCap, nil
 }
 
-// autonomousPlanStagePermission recovers bypassPermissions for writable role-stage dispatches
-// when a TaskPlan opted into bypassPermissions OR inherited global full access without
-// any workspace/acceptEdits/deferred restriction and prior writer custody ran with bypass.
+// planInForce: p was started and is of the conversation that has t now. Only such a plan decides t's permission.
+func planInForce(t Todo, p *TaskPlan) bool {
+	return p.State == planStarted && rolepipeline.SamePlanOwner(p.Conversation, t.Origin, supervisorOf(t))
+}
+
+func matchPlanTask(todoID string, p *TaskPlan) (index int, named, clear bool) {
+	return rolepipeline.MatchPlanTaskIndex(todoID, len(p.Tasks), func(i int) (string, string, bool) {
+		return p.Tasks[i].TodoID, p.Tasks[i].ReservedTodoID, p.Tasks[i].Skipped
+	})
+}
+
+// autonomousPlanStagePermission recovers bypassPermissions for a writable role stage after a writer that ran with it: when
+// the plan in force for t asks for it, or t's conversation has full access and neither that plan nor a writer limits it.
 func (s *Service) autonomousPlanStagePermission(ctx context.Context, t Todo) (string, string) {
 	emitAgents := func(fn func(string, string)) {
 		for _, a := range t.Agents {
@@ -692,36 +702,30 @@ func (s *Service) autonomousPlanStagePermission(ctx context.Context, t Todo) (st
 		}
 	}
 	host := rolePipelineManagerHost{s}
-	var p *TaskPlan
-	var task PlanTask
-	var hasTask bool
-	if t.PlanID != "" {
-		loaded, err := s.loadPlan(ctx, t.PlanID)
-		if err != nil || loaded == nil || loaded.State != planStarted ||
-			!rolepipeline.SamePlanOwner(loaded.Conversation, t.Origin, supervisorOf(t)) {
-			return "", ""
-		}
-		p = loaded
-		idx := rolepipeline.MatchPlanTaskIndex(t.ID, len(p.Tasks), func(i int) (string, string, bool) {
-			return p.Tasks[i].TodoID, p.Tasks[i].ReservedTodoID, p.Tasks[i].Skipped
-		})
-		if idx >= 0 {
-			task, hasTask = p.Tasks[idx], true
-		}
-	}
-	explicitBypass := hasTask && rolepipeline.CanGrantAutonomousBypass(task.Permission, task.Readonly, task.PermissionDeferred, task.Capability)
-	if explicitBypass && rolepipeline.HasBypassWriterCustody(ctx, host, t.ID, emitAgents) {
-		return proto.ModeBypass, "full"
-	}
-	if hasTask && rolepipeline.PlanTaskRestrictsWritePermission(task.Readonly, task.PermissionDeferred, task.Permission, task.Capability) {
+	if !rolepipeline.HasBypassWriterCustody(ctx, host, t.ID, emitAgents) {
 		return "", ""
 	}
-	ceiling, _ := s.callerCapabilityCeiling(ctx, s.conversationMachine(ctx, t.Origin, ""), t.Origin, true)
-	if ceiling == "full" && !rolepipeline.HasRestrictedWriterCustody(ctx, host, t.ID, emitAgents) &&
-		rolepipeline.HasBypassWriterCustody(ctx, host, t.ID, emitAgents) {
-		return proto.ModeBypass, "full"
+	p, at, err := s.findPlanAssignment(ctx, t, nil)
+	clear := true
+	if p == nil && err == nil && t.PlanID != "" { // no started plan names t: its own may have reserved a task for it
+		if p, err = s.loadPlan(ctx, t.PlanID); err == nil {
+			at, _, clear = matchPlanTask(t.ID, p)
+		}
 	}
-	return "", ""
+	if err != nil || !clear || p != nil && !planInForce(t, p) {
+		return "", "" // unread, ambiguous, or a plan with no say over t: nothing is granted, not even inherited access
+	}
+	var task PlanTask // stays empty when no plan says anything about t
+	if p != nil && at >= 0 {
+		task = p.Tasks[at]
+	}
+	if !rolepipeline.CanGrantAutonomousBypass(task.Permission, task.Readonly, task.PermissionDeferred, task.Capability) {
+		if ceiling, _ := s.callerCapabilityCeiling(ctx, s.conversationMachine(ctx, t.Origin, ""), t.Origin, true); ceiling != "full" ||
+			rolepipeline.PlanTaskRestrictsWritePermission(task.Readonly, task.PermissionDeferred, task.Permission, task.Capability) || rolepipeline.HasRestrictedWriterCustody(ctx, host, t.ID, emitAgents) {
+			return "", ""
+		}
+	}
+	return proto.ModeBypass, "full"
 }
 func (h rolePipelineManagerHost) NonGit(ctx context.Context, todoID string, worker any) bool {
 	if confirmed, ok := worker.(*PlanTask); ok && confirmed != nil {
@@ -732,10 +736,7 @@ func (h rolePipelineManagerHost) NonGit(ctx context.Context, todoID string, work
 		return false
 	}
 	plan, i, err := h.s.findPlanAssignment(ctx, t, nil)
-	if err != nil || plan == nil || i < 0 {
-		return false
-	}
-	return plan.Tasks[i].Repo == ""
+	return err == nil && plan != nil && plan.Tasks[i].Repo == ""
 }
 func (h rolePipelineManagerHost) ResolveLaunch(ctx context.Context, todoID string, d assistantwire.LaunchDraftInput, worker any) (assistantwire.ResolvedLaunchWire, any, error) {
 	t, ok := h.s.todoNow(todoID)

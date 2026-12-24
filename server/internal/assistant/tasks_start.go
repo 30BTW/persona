@@ -2179,19 +2179,18 @@ func eachPlanTaskTodoID(p *TaskPlan, fn func(int, string)) {
 		fn(i, task.TodoID)
 	}
 }
-func directPlanMatch(todo Todo, p *TaskPlan) int {
-	if p == nil || p.Conversation != todo.Origin || (todo.Supervision != nil && todo.Supervision.Supervisor != "" && todo.Supervision.Supervisor != p.Conversation) {
-		return -1
+
+// directPlanMatch is todo's task in its own plan p for both lookups (traytell): only a plan in force counts, and a legacy
+// task that names nobody (settled false) is used only when no started plan names todo.
+func directPlanMatch(todo Todo, p *TaskPlan) (index int, settled bool) {
+	index = -1
+	if p != nil && planInForce(todo, p) {
+		index, settled, _ = matchPlanTask(todo.ID, p)
 	}
-	if i := slices.IndexFunc(p.Tasks, func(t PlanTask) bool { return t.TodoID == todo.ID }); i >= 0 {
-		return i
+	if i := index; i >= 0 && !settled && (p.Tasks[i].ReservedTodoID != "" || p.Tasks[i].PermissionDeferred || p.Tasks[i].PermissionConfirmation != nil || p.Tasks[i].ExecutionDecisionID != "") {
+		return -1, false
 	}
-	if len(p.Tasks) == 1 {
-		if t0 := p.Tasks[0]; t0.TodoID == "" && t0.ReservedTodoID == "" && !t0.Skipped && !t0.PermissionDeferred && t0.PermissionConfirmation == nil && t0.ExecutionDecisionID == "" {
-			return 0
-		}
-	}
-	return -1
+	return index, settled
 }
 func planIDOfTodo(t Todo) string { return t.PlanID }
 func loadTodoPlans(ctx context.Context, s *Service, todos []Todo) (map[string]*TaskPlan, error) {
@@ -2220,7 +2219,7 @@ func pickDedicatedWorkspaceTodo(ctx context.Context, s *Service, todos []Todo, m
 // errors, even when the caller can start a standalone worker.
 func (s *Service) findPlanAssignment(ctx context.Context, todo Todo, history func(context.Context) ([]*TaskPlan, error)) (*TaskPlan, int, error) {
 	return traytell.FindAssignment(ctx, todo.ID, todo.PlanID, todolist.Cold(todo.CreatedAt),
-		func(p *TaskPlan) int { return directPlanMatch(todo, p) },
+		func(p *TaskPlan) (int, bool) { return directPlanMatch(todo, p) },
 		func(ctx context.Context, id string, shared bool) (*TaskPlan, error) {
 			if shared {
 				plans, err := s.taskPlanMap(ctx, []string{id})

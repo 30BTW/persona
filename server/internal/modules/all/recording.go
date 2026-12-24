@@ -6,7 +6,6 @@ import (
 	recordingext "github.com/nwverse/persona/server/extensions/recording"
 	recordingkbport "github.com/nwverse/persona/server/extensions/recording/kbport"
 	recordingsessionport "github.com/nwverse/persona/server/extensions/recording/sessionport"
-	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/kb/kbdocadapt"
 	"github.com/nwverse/persona/server/internal/meetingsession/meetingsessionapp"
@@ -49,8 +48,7 @@ func init() {
 	recordinghost.Provide(recording.Module{}.Info().ID,
 		func(h recordinghost.Host, knobs *recordinghost.Knobs) recordinghost.Layer {
 			return recording.New(h, knobs)
-		})
-	meetingbook.SetRoomMaterialFactory(
+		},
 		func(core recordingwire.Core) recordinghost.RoomMaterialReader { return writers.New(core, nil) })
 
 	// Transitional registration for the standalone recording standard extension

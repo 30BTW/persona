@@ -91,6 +91,10 @@ func TestTruncateForTestClearsIndependentTables(t *testing.T) {
 	if migrationRecords() != before {
 		t.Error("TruncateForTest changed the migration ledger")
 	}
+	// The Health ownership row is a migration's, not a test's: a reset leaves it as a new database has it.
+	if state, epoch, err := d.HealthAuthorityState(ctx); err != nil || state != HealthAuthorityLegacy || epoch != 1 {
+		t.Errorf("health authority after TruncateForTest = %q at epoch %d, %v; want %q at 1", state, epoch, err, HealthAuthorityLegacy)
+	}
 }
 
 func TestTruncateForTestSkipsUnrelatedEmptyTables(t *testing.T) {

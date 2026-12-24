@@ -12,8 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
-func init() { githubtest.RunChild() }
-
 func signedInGitHub(t *testing.T) *proc.Conn {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

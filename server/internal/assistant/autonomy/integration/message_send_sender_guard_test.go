@@ -360,19 +360,23 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 		<-done
 	})
 
-	// Since the enforce main route moved onto outboundhook (#34823), the composed text comes from the message-surface
-	// provider (outbound-style in production) and Core re-screens it through the visiblewrite airlock; the legacy Core
-	// model is never consulted on that route.
+	// Core composes the enforced text itself, in one model call that it screens through the visiblewrite airlock (#39689);
+	// the message-surface provider (outbound-style in production) is never asked for it.
 	t.Run("autonomous_plus_airlock_enforce_runs_on_fallbacks_and_skips_active_bot", func(t *testing.T) {
 		var coreModelCalls atomic.Int32
 		const composedText = "SyncWorker retry boundary is fixed; please confirm merge."
 		modelSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || r.URL.Path != "/v1/messages" { // not a model call: a port scan on this machine
+				http.NotFound(w, r)
+				return
+			}
 			coreModelCalls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"legacy core composer output"}],"stop_reason":"end_turn"}`))
+			answer, _ := json.Marshal(map[string]any{"text": composedText, "pre_send_warnings": []string{}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"content": []map[string]string{{"type": "text", "text": string(answer)}}, "stop_reason": "end_turn"})
 		}))
 		defer modelSrv.Close()
-		style := &outboundStyleProvider{text: composedText}
+		style := &outboundStyleProvider{text: "text of the provider's own"}
 
 		newEnforceEnv := func(t *testing.T, outboundIdentity string, prepFn func(assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error)) (*assistant.Service, *autonomyTestHub) {
 			t.Helper()
@@ -417,11 +421,11 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 					t.Fatalf("expected async Airlock enforce pending response, got %+v", res)
 				}
 				card := waitForCard(t, hub)
-				if got := style.enforced.Load() - before; got != 1 {
-					t.Fatalf("Airlock enforced compose calls = %d, want 1", got)
+				if got := coreModelCalls.Load() - coreBefore; got != 1 {
+					t.Fatalf("Core compose model calls = %d, want 1", got)
 				}
-				if got := coreModelCalls.Load() - coreBefore; got != 0 {
-					t.Fatalf("legacy Core compose model calls = %d, want 0 on the hook route", got)
+				if got := style.enforced.Load() - before; got != 0 {
+					t.Fatalf("enforced compose calls to the provider = %d, want 0: Core composes", got)
 				}
 				if card.EditableText != composedText {
 					t.Fatalf("card.EditableText = %q, want composed %q", card.EditableText, composedText)

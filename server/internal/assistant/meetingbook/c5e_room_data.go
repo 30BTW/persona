@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/recordinghost"
 	"github.com/nwverse/persona/server/internal/recordingwire"
@@ -27,7 +28,7 @@ const (
 )
 
 type roomHostPorts struct {
-	material   func(recordingwire.Core) recordinghost.RoomMaterialReader
+	material   recordinghost.RoomMaterialFactory // nil without the recording module
 	lang       func(context.Context) i18n.Lang
 	actionTodo func(context.Context, string) string
 	// runtime resolves the current RecordingRuntime at call time. The Assistant builds these ports before it stores
@@ -37,18 +38,11 @@ type roomHostPorts struct {
 	readDoc func(context.Context, recordingwire.Recording, string, bool) (recordingwire.CaptureDoc, bool, error)
 }
 
-var defaultRoomMaterialFactory func(recordingwire.Core) recordinghost.RoomMaterialReader
-
-// SetRoomMaterialFactory installs the composition-root read-only material implementation. It runs once from package
-// init before any Manager serves requests; tests can override the factory on Ports instead.
-func SetRoomMaterialFactory(factory func(recordingwire.Core) recordinghost.RoomMaterialReader) {
-	defaultRoomMaterialFactory = factory
-}
-
-// WithRoomHost attaches the Assistant-root capabilities used only by the candidate room's read tools.
-func (p *Ports) WithRoomHost(lang func(context.Context) i18n.Lang,
+// WithRoomHost attaches the Assistant-root capabilities used only by the candidate room's read tools. The recorded
+// material comes from the recording module, absent when modules has it off.
+func (p *Ports) WithRoomHost(modules moduleswitch.Set, lang func(context.Context) i18n.Lang,
 	actionTodo func(context.Context, string) string, runtime func() *RecordingRuntime) *Ports {
-	p.room = &roomHostPorts{lang: lang, actionTodo: actionTodo, runtime: runtime}
+	p.room = &roomHostPorts{material: recordinghost.RoomMaterial(modules), lang: lang, actionTodo: actionTodo, runtime: runtime}
 	return p
 }
 
@@ -83,9 +77,6 @@ func (b *c5c2Backend) roomMaterial(ctx context.Context) (*kb.Engine, recordingho
 	}
 	core := e.RecordingCore()
 	factory := b.ports.room.material
-	if factory == nil {
-		factory = defaultRoomMaterialFactory
-	}
 	if factory == nil {
 		return nil, nil, ErrHostPortUnavailable
 	}

@@ -475,13 +475,13 @@ func TestResolveAssignmentsBatchesDirectHotAndCold(t *testing.T) {
 		func(it item) string { return it.planID },
 		func(it item) string { return it.id },
 		func(it item) bool { return it.cold },
-		func(it item, p *plan) int {
+		func(it item, p *plan) (int, bool) {
 			for i, tid := range p.todos {
 				if tid == it.id {
-					return i
+					return i, true
 				}
 			}
-			return -1
+			return -1, false
 		},
 		func(_ context.Context, ids []string) (map[string]*plan, error) {
 			directCalls++
@@ -531,7 +531,7 @@ func TestFindAssignmentAmbiguousMissingAndMultiTodo(t *testing.T) {
 			fn(i, id)
 		}
 	}
-	noDirect := func(*plan) int { return -1 }
+	noDirect := func(*plan) (int, bool) { return -1, false }
 	noLoad := func(context.Context, string, bool) (*plan, error) { return nil, nil }
 
 	for _, tc := range []struct {
