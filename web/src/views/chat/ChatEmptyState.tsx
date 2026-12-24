@@ -58,7 +58,7 @@ export function ChatEmptyState({
     ? t("chat-emptystate.ask_persona", { name: personaName?.trim() || "Persona" })
     : t("chat-emptystate.new_chat");
   const shortenedCwd = !assistant && cwd ? shortPath(cwd) : "";
-  const subtitle = shortenedCwd || t("chat-emptystate.subtitle");
+  const subtitle = shortenedCwd || t(assistant ? "chat-emptystate.assistant_subtitle" : "chat-emptystate.subtitle");
   const starters = assistant
     ? [
         t("chat-emptystate.assistant_starter_todos"),

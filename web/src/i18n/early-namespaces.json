@@ -136,6 +136,7 @@
   "chat-emptystate.assistant_starter_messages",
   "chat-emptystate.assistant_starter_tasks",
   "chat-emptystate.assistant_starter_todos",
+  "chat-emptystate.assistant_subtitle",
   "chat-emptystate.new_chat",
   "chat-emptystate.subtitle",
   "chat-interactions.allow",

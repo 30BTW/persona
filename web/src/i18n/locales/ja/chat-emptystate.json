@@ -5,6 +5,7 @@
   "assistant_starter_todos": "今日の予定やタスクを教えて",
   "assistant_starter_messages": "最近の重要なメッセージをまとめて",
   "assistant_starter_tasks": "手元のタスクを整理して",
+  "assistant_subtitle": "質問や画像を送って、話すように頼めます",
   "ask_persona": "{name} に質問",
   "new_chat": "新しい会話を始める",
   "subtitle": "質問を入力、画像を貼り付け、または / や @ で参照"

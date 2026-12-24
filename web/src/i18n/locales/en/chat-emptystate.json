@@ -5,6 +5,7 @@
   "assistant_starter_todos": "What's on my to-do list today?",
   "assistant_starter_messages": "Summarize recent important messages",
   "assistant_starter_tasks": "Organize my current tasks",
+  "assistant_subtitle": "Ask a question or paste an image, just as you would in a chat",
   "ask_persona": "Ask {name}",
   "new_chat": "Start a new conversation",
   "subtitle": "Ask anything, paste an image, or use / and @"
