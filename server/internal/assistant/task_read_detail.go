@@ -185,7 +185,7 @@ func taskDetailOf(t listedTodo, ext bool) taskDetailRow {
 		ReopenedAt: t.ReopenedAt, StartError: t.StartError, Quiet: t.Quiet,
 		Agents: nonNilSlice(t.Agents), Brief: t.Brief, Supervision: t.Supervision,
 		Stage: t.Stage, StageKind: t.StageKind, RuntimePhase: t.Phase, WaitState: t.WaitState,
-		Ask: t.Ask, DecisionReview: t.DecisionReview, Delivery: t.Delivery, Check: t.Check, ResultReport: t.ResultReport, ExternalRun: taskview.ExternalRun(t.ExternalRun),
+		Ask: taskview.ReleaseBriefingHold(t.Ask, func(a *todoAsk) *bool { return &a.ForBriefing }, t.View), DecisionReview: t.DecisionReview, Delivery: t.Delivery, Check: t.Check, ResultReport: t.ResultReport, ExternalRun: taskview.ExternalRun(t.ExternalRun),
 	}
 	// The detail neighborhood resolves direction with the sibling-aware pass; override the summary's pass with it.
 	row.EffectiveDirectionID, row.EffectiveDirectionName = wireids.ConversationID(t.EffectiveDirectionID), t.EffectiveDirectionName

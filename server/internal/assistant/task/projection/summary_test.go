@@ -364,6 +364,53 @@ func TestSummaryOmitsEmptyAdditiveFields(t *testing.T) {
 	}
 }
 
+func TestBriefingHoldReleased(t *testing.T) {
+	if BriefingHoldReleased(nil) {
+		t.Fatal("nil view must not release briefing hold")
+	}
+	if BriefingHoldReleased(&assistantwire.TodoSummary{
+		Phase: assistantwire.TodoPhaseNeedsYou, Section: assistantwire.TodoListSectionNeedsYou, Reason: assistantwire.TodoReasonCanWait, CanWait: true,
+	}) {
+		t.Fatal("can_wait view must keep briefing hold active")
+	}
+	if BriefingHoldReleased(&assistantwire.TodoSummary{
+		Phase: assistantwire.TodoPhaseNeedsYou, Section: assistantwire.TodoListSectionCanWait, Reason: assistantwire.TodoReasonOwnerDecides,
+	}) {
+		t.Fatal("non-needs_you section must not release briefing hold")
+	}
+	if !BriefingHoldReleased(&assistantwire.TodoSummary{
+		Phase: assistantwire.TodoPhaseNeedsYou, Section: assistantwire.TodoListSectionNeedsYou, Reason: assistantwire.TodoReasonOwnerDecides,
+	}) {
+		t.Fatal("needs_you + owner_decides must release briefing hold for Core detail rows")
+	}
+
+	type sampleAsk struct {
+		Verdict     string
+		ForBriefing bool
+	}
+	flag := func(a *sampleAsk) *bool { return &a.ForBriefing }
+	releasedView := &assistantwire.TodoSummary{
+		Phase: assistantwire.TodoPhaseNeedsYou, Section: assistantwire.TodoListSectionNeedsYou, Reason: assistantwire.TodoReasonOwnerDecides,
+	}
+	heldView := &assistantwire.TodoSummary{
+		Phase: assistantwire.TodoPhaseNeedsYou, Section: assistantwire.TodoListSectionNeedsYou, Reason: assistantwire.TodoReasonCanWait, CanWait: true,
+	}
+	if got := ReleaseBriefingHold[sampleAsk](nil, flag, releasedView); got != nil {
+		t.Fatalf("nil ask = %+v, want nil", got)
+	}
+	unheld := &sampleAsk{Verdict: "Choose", ForBriefing: false}
+	if got := ReleaseBriefingHold(unheld, flag, releasedView); got != unheld {
+		t.Fatal("unheld ask should be returned as-is")
+	}
+	held := &sampleAsk{Verdict: "Choose", ForBriefing: true}
+	if got := ReleaseBriefingHold(held, flag, heldView); got != held || !got.ForBriefing {
+		t.Fatalf("can_wait view should keep held ask intact: %+v", got)
+	}
+	if got := ReleaseBriefingHold(held, flag, releasedView); got == held || got.ForBriefing || !held.ForBriefing || got.Verdict != "Choose" {
+		t.Fatalf("released view should return a shallow copy with ForBriefing=false without mutating input: got=%+v orig=%+v", got, held)
+	}
+}
+
 // TestPriorityOfMapsStorageToClosedSet pins the P2 strong-type contract: the stored todos.priority vocabulary maps to
 // the generated CoreTaskPriority closed enum, the empty normal default and unexpected dirty values become the zero
 // value (so omitempty drops them rather than forging a legal priority), and the explicit historical "normal" alias is
