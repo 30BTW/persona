@@ -467,6 +467,21 @@ struct UndeliveredTests {
         }
     }
 
+    // MARK: - A message sent while the conversation switches connections
+
+    @Test func aMessageWaitingForASwitchIsQueuedNotUndelivered() throws {
+        func message(_ state: String, _ reason: String) throws -> UndeliveredMessage {
+            try JSON.decoder.decode(UndeliveredMessage.self, from: Data(#"""
+            {"id": "s1", "text": "Go on", "at": "2026-12-23T10:00:00Z", "state": "\#(state)", "reason": "\#(reason)", "error": "Switching"}
+            """#.utf8))
+        }
+        #expect(try message("waiting", "switch_pending").isQueued)
+        #expect(try message("waiting", "queued").isQueued, "it stays queued when the switch is done and the message is next")
+        #expect(try !message("failed", "switch_pending").isQueued, "one that gave up still says so")
+        #expect(try !message("waiting", "awaiting_receipt").isQueued, "a message in doubt is not a queued one")
+        #expect(try !message("waiting", "behind_unconfirmed").isQueued, "nor is one that waits behind it")
+    }
+
     // MARK: - Background-task blocker (#25101)
 
     @Test func backgroundBlockerFieldsDecodeLenientlyAndRoundTrip() throws {

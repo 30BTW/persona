@@ -251,6 +251,64 @@ struct AssistantModelPanelModelTests {
         #expect(!panel.switching && panel.switchPick == nil && panel.switchError == nil)
     }
 
+    @Test func anAcceptedSwitchKeepsWhatItsFollowerNeeds() async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        let session = try session()
+        await panel.load()
+        _ = await panel.choose(launcher: "team-api", model: "gpt-standard", session: session)
+        let destination = panel.switchDestination
+        #expect(await panel.confirmSwitch(session: session)?.value == .pending)
+        let accepted = try #require(panel.acceptedSwitch)
+        #expect(accepted.operationID == recorder.switchRequests.first?.operationID)
+        #expect(!destination.isEmpty && accepted.destination == destination && accepted.source.machineID == "box")
+    }
+
+    /// Follows a made-up switch through `phases`, the last of which repeats; each read takes `reading`.
+    private func followed(_ phases: [String], reading: TimeInterval = 0) async -> (ends: [SwitchFollower.End], reads: Int) {
+        let accepted = AssistantModelPanelModel.AcceptedSwitch(operationID: "op", source: key, destination: "Codex")
+        var clock = Date(timeIntervalSince1970: 0), reads = 0, ends: [SwitchFollower.End] = []
+        await SwitchFollower.follow(accepted, status: { _, operationID in
+            let phase = phases[min(reads, phases.count - 1)]
+            reads += 1
+            clock += reading
+            if phase == "away" { throw APIError(status: 502, message: "away") }
+            if phase == "gone" { throw APIError(status: 404, message: "gone") }
+            return .init(operationID: operationID, phase: phase)
+        }, now: { clock }, pause: { clock += TimeInterval($0.components.seconds) }, tell: { ends.append($0) })
+        return (ends, reads)
+    }
+
+    @Test(arguments: [
+        (["preparing", "away", "prepared", "active", "active", "accepted"], [SwitchFollower.End.switched], 6),
+        (["preparing", "rejected"], [.undone], 2),
+        (["active", "rejected"], [.switched, .undone], 2), // the new connection refused the first message
+        (["gone"], [], 1),
+    ])
+    func aSwitchIsFollowedUntilItIsSettled(phases: [String], ends: [SwitchFollower.End], reads: Int) async {
+        let got = await followed(phases)
+        #expect(got.ends == ends && got.reads == reads)
+    }
+
+    @Test func aSwitchIsNotFollowedForEverNorToldLate() async {
+        let endless = await followed(["preparing"])
+        #expect(endless.ends.isEmpty && endless.reads > 60 && endless.reads < 100)
+        let slept = await followed(["accepted"], reading: 7200)
+        #expect(slept.ends.isEmpty && slept.reads == 1)
+    }
+
+    @Test func aLaterSwitchEndsTheFollowOfTheOneBefore() async {
+        func accepted(_ id: String) -> AssistantModelPanelModel.AcceptedSwitch { .init(operationID: id, source: key, destination: id) }
+        var ends: [String] = []
+        await SwitchFollower.follow(accepted("first"), status: { _, id in
+            await SwitchFollower.follow(accepted("second"), status: { _, id in .init(operationID: id, phase: "accepted") },
+                                        pause: { _ in }, tell: { _ in ends.append("second") })
+            return .init(operationID: id, phase: "accepted")
+        }, pause: { _ in }, tell: { _ in ends.append("first") })
+        #expect(ends == ["second"])
+    }
+
     @Test func claudeToAgyConfirmSwitchesAndRefreshesTheFinalPill() async throws {
         let recorder = Recorder()
         recorder.canSwitch = true

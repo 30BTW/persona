@@ -116,6 +116,7 @@ describe("a kept message waiting for the current work", () => {
       ["a compaction", kept, true],
       ["an away computer", { ...kept, queued: undefined, computer: "Studio", error: "held line" }],
       ["a logical input", { ...kept, queued: undefined, reason: "queued", error: "logical line" }],
+      ["a switch under way", { ...kept, queued: undefined, reason: "switch_pending", error: "logical line" }],
       ["a failure", { ...kept, queued: undefined, state: "failed", error: "failed line" }],
     ];
     for (const [why, m, compacting] of others) {

@@ -90,6 +90,50 @@
         }
       }
     },
+    "Switching to %@. You can send messages now.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switching to %@. You can send messages now."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在切换到 %@，可以先发消息。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ に切り替えています。メッセージはもう送れます。"
+          }
+        }
+      }
+    },
+    "The switch didn't work. This chat still uses its earlier connection. You can try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The switch didn't work. This chat still uses its earlier connection. You can try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有切换成功，这个对话还在用原来的连接。可以再试一次。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切り替えできませんでした。このチャットは元の接続のままです。もう一度お試しください。"
+          }
+        }
+      }
+    },
     "Waiting for authorization…": {
       "localizations": {
         "en": {
@@ -64337,28 +64381,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "接続の切り替え結果を確認中…"
-          }
-        }
-      }
-    },
-    "Connection switch saved for your next message.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connection switch saved for your next message."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "连接切换已保存，将在下一条消息时生效。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "接続の切り替えを保存しました。次のメッセージから反映されます。"
           }
         }
       }

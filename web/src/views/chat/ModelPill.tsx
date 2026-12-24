@@ -476,7 +476,7 @@ export const AssistantModelPill = memo(function AssistantModelPill({
   const setup = assistantSetup(chat, info);
   // The panel unmounts on acceptance. Keep the request beside the confirmed setup until the conversation updates.
   const source = JSON.stringify([key, setup.provider, setup.runtime, setup.channel, setup.model, setup.effort]);
-  const [request, setRequest] = useState<{ source: string; target: PillSetup }>();
+  const [request, setRequest] = useState<{ source: string; target?: PillSetup }>();
   const pendingSwitch = request?.source === source ? request.target : undefined;
   useEffect(() => {
     if (request && request.source !== source) setRequest(undefined);

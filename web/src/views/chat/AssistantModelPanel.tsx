@@ -31,7 +31,7 @@ import type { Machine, ModelPick, Session } from "../../lib/types";
 import { Button, cx, Dialog, Menu, toast, useMenu, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { ModelPanel, type ModelPanelProps } from "../../ui/model-panel/ModelPanel";
-import { ASSISTANT_SEGMENTS_FEATURE, assistantEngineId, assistantSpecSwitchNeeded, conversationSwitchState, prepareConversationSwitch, submitConversationSwitch, type ConversationSwitchRequest, type ConversationSwitchState } from "../../lib/conversation-switch";
+import { ASSISTANT_SEGMENTS_FEATURE, assistantEngineId, assistantSpecSwitchNeeded, conversationSwitchState, followConversationSwitch, prepareConversationSwitch, submitConversationSwitch, type ConversationSwitchRequest, type ConversationSwitchState } from "../../lib/conversation-switch";
 import { sessionWrite, setServiceTier } from "./session-mode-writes";
 import {
   channelLabel,
@@ -220,7 +220,8 @@ export interface AssistantModelPanelProps {
   onPrepareSwitch?: (session: Session, pick: ModelPick, targetMachineId?: string) => Promise<ConversationSwitchRequest>;
   onSubmitSwitch?: (session: Session, request: ConversationSwitchRequest) => Promise<void>;
   pendingSwitch?: PillSetup;
-  onSwitchRequested?: (target: PillSetup) => void;
+  /** What the chat was asked to switch to, or undefined once that switch was undone: it stays on its earlier connection. */
+  onSwitchRequested?: (target?: PillSetup) => void;
   onRefreshAssistant?: () => void | Promise<unknown>;
   /** Controlled known computers list skips `useStore(s => s.machines)`. */
   machines?: readonly Machine[];
@@ -818,14 +819,15 @@ function AssistantModelPanelView({
       if (availableDuringPrepare.current !== confirmedPick) return;
       switchRequest.current = request;
       submitted = true;
-      await (onSubmitSwitch ?? submitConversationSwitch)(session, switchRequest.current);
+      await (onSubmitSwitch ?? submitConversationSwitch)(session, request);
       setSwitchPick(null);
       setDestination(undefined);
       setTargetMachineId(currentMachine);
       switchRequest.current = null;
       if (needsAccount) onSwitchRequested?.({ engine: "agy", provider: confirmedPick.launcher ?? "", model: confirmedPick.model ?? "" });
       else if (destination) onSwitchRequested?.(destination);
-      notify(t("chat-modelpanel.switch_requested"));
+      notify(t("chat-modelpanel.switch_requested", { name: switchShortName }));
+      if (!onSubmitSwitch) void followConversationSwitch(session, request.operation_id, switchShortName, notify).then((undone) => { if (undone) onSwitchRequested?.(); });
       try {
         void Promise.resolve((onRefreshAssistant ?? refreshAssistant)()).catch(() => {});
       } catch {
@@ -1145,6 +1147,14 @@ function AssistantModelPanelView({
   }
 
   const activeQuotaTarget: QuotaTargets = [inspected.display, state.current];
+  /** What changes, without the thinking level, as far as a passing notice has room: the computer, then the connection and
+   *  model unless they stay. An account chosen on that computer comes before what was picked for this one. */
+  const switchShortName = [
+    ...(crossMachineSwitch ? [targetMachineName] : []),
+    ...(needsAccount ? [targetPick?.launcher || "Antigravity", targetPick?.model]
+      : destination ? [destination.launcherName, destination.model]
+      : crossMachineSwitch ? [] : [switchPick?.launcher, switchPick?.model]),
+  ].filter(Boolean).join(" · ");
   const switchDisplayName = needsAccount ? [targetPick?.launcher || "Antigravity", targetPick?.model].filter(Boolean).join(" · ")
     : destination ? switchSummary(destination) : named || switchPick?.launcher || "";
   // The sentence stays one entry, as i18n/rich keeps it, split around the name here: importing rich would add its chunk

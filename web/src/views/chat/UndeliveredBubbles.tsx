@@ -122,24 +122,25 @@ export function UndeliveredBubble({ mid, sid, m, compacting, work }: { mid: stri
   const [busy, run] = useOnce();
   const failed = m.state === "failed";
   const backgroundBlocked = isBackgroundBlocked(m);
-  const queued = !failed && (m.reason === "queued" || Boolean(m.queued && !m.reason));
+  const queued = !failed && (m.reason ? m.reason === "queued" || m.reason === "switch_pending" : Boolean(m.queued));
+  const waiting = queued && !backgroundBlocked;
   const expired = m.reason === "receipt_expired";
   // a logical input still on its way goes by itself: nothing to delete until it expires
   const canDelete = !(m.reason && !failed);
   const now = useNow(m.reason === "awaiting_receipt");
   // kept until the current work ends (or behind one that is): what that work is, and Send now where it can be stopped
-  const waitsForWork = queued && !m.reason && !m.computer && !backgroundBlocked && !compacting;
+  const waitsForWork = waiting && !m.reason && !m.computer && !compacting;
   const workNow = useNow(waitsForWork, WAIT_TICK_MS);
   const detail = waitsForWork ? waitDetail(m, work, workNow) : "";
-  const sendNow = waitsForWork ? work?.interrupt : undefined;
+  const sendNow = waitsForWork && work?.interrupt;
   return (
     <div data-undelivered={m.id} data-undelivered-state={m.state} data-undelivered-reason={m.reason} data-undelivered-blocker={m.blocker} data-undelivered-queued={queued ? "" : undefined} data-undelivered-held={m.computer ? "" : undefined} className="flex flex-col gap-1.5">
       <UserBubble msg={keptBubble(m)} mid={mid} sid={sid} sendState={queued ? "sending" : "failed"}
-        dimmed gutterState={failed ? "failed" : queued && !backgroundBlocked ? "waiting" : "inDoubt"}
+        dimmed gutterState={failed ? "failed" : waiting ? "waiting" : "inDoubt"}
         onDelete={canDelete ? () => void run(() => deleteUndelivered(mid, sid, m)) : undefined} />
       <div role={failed ? "alert" : "status"} className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 pl-[12%] text-submeta">
-        <span className={`min-w-0 break-words ${failed ? "text-red" : backgroundBlocked ? "text-orange" : queued ? "text-ink-2" : "text-orange"}`}>
-          {queued && compacting && !backgroundBlocked ? t("chat-undeliveredbubbles.queued_default") : keptLine(m, failed, now)}
+        <span className={`min-w-0 break-words ${failed ? "text-red" : waiting ? "text-ink-2" : "text-orange"}`}>
+          {waiting && compacting ? t("chat-undeliveredbubbles.queued_default") : keptLine(m, failed, now)}
           {detail ? ` · ${detail}` : ""}
           {m.images ? ` · ${t("chat-undeliveredbubbles.images", { count: m.images })}` : ""}
         </span>

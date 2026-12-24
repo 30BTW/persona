@@ -2,7 +2,7 @@ import { t } from "../i18n";
 import { toast } from "../ui/atoms";
 import { errorText } from "./api";
 import { agySpecAccount } from "./agy-account-group";
-import { prepareConversationSwitch, submitConversationSwitch } from "./conversation-switch";
+import { followConversationSwitch, prepareConversationSwitch, submitConversationSwitch } from "./conversation-switch";
 import { conversationLastGood, restoreConversationLastGood, sameSpec } from "./execution";
 import { executionMachineId } from "./mesh";
 import { requestModelPicker } from "./model-switch";
@@ -38,7 +38,9 @@ export async function restoreLastGood(s: Session, pickerKey: string): Promise<bo
         return choose();
       }
       await submitConversationSwitch(s, request);
-      toast(t("chat-modelpanel.switch_requested"), "ok");
+      const name = [launcher, last.spec.model].filter(Boolean).join(" · ");
+      toast(t("chat-modelpanel.switch_requested", { name }));
+      void followConversationSwitch(s, request.operation_id, name, toast);
       return true;
     }
     const r = await restoreConversationLastGood(s);

@@ -253,11 +253,10 @@ final class AssistantModelPickerUITests: XCTestCase {
             XCTAssertEqual(request["expected_epoch"] as? Int, 1)
 
             app.buttons["assistantModel.switch.retry"].firstMatch.tap()
-            // The toast shows for 2.5 s from the moment the switch is saved, just before the sheet closes, so it is looked
-            // for first: waiting for the sheet to close first left the search starting after the toast had gone.
+            // The toast comes the moment the switch is saved, just before the sheet closes, so it is looked for first.
             let toast = app.descendants(matching: .any).matching(NSPredicate(
                 format: "identifier == %@ AND label CONTAINS %@", "toast",
-                "Connection switch saved for your next message.")).firstMatch
+                "You can send messages now.")).firstMatch
             XCTAssertTrue(toast.waitForExistence(timeout: 5))
             XCTAssertTrue(row.waitForNonExistence(timeout: 10))
             let replayed = try XCTUnwrap(mock("model_pick")["switch_requests"] as? [[String: Any]])
