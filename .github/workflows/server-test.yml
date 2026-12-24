@@ -179,6 +179,12 @@ jobs:
       - name: Server checks
         shell: bash
         run: scripts/ci/server.sh "$CI_SERVER_SHARD"
+      # The restored entries this run did not use stay out of the saved cache, or it grows with every run.
+      - name: Drop unused Go cache entries
+        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: scripts/ci/trim-go-cache.sh
       - name: Save shard Go caches
         if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
