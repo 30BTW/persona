@@ -172,7 +172,7 @@ func (s *Component) NodeSessionNoDB(machine, session string) (proto.Session, boo
 	_, index := s.LogicalIndexCached()
 	if index != nil {
 		if c, err := s.w.PhysicalLogicalIndex(index, machine, session); err == nil && c != nil {
-			if machine != c.MachineID || session != c.SessionID {
+			if !ld.namesRoot(c, machine, session) {
 				return proto.Session{}, false
 			}
 			return ld.logicalRow(c, false)
@@ -505,6 +505,12 @@ func (d *logicalDevices) logicalRow(c *db.LogicalConversation, resolveSpace bool
 	return row, true
 }
 
+// namesRoot says whether machine, by any id of its computer, and session name root c itself, not one of its private
+// segments.
+func (d *logicalDevices) namesRoot(c *db.LogicalConversation, machine, session string) bool {
+	return conversationhistory.RootMachine(d.Devices, c, machine, session) == c.MachineID && c.SessionID == session
+}
+
 func (d *logicalDevices) Session(machine, session string) (proto.Session, bool) {
 	row, found, err := d.ReadSession(machine, session, false)
 	return row, found && err == nil
@@ -521,7 +527,7 @@ func (d *logicalDevices) ReadSession(machine, session string, useLastGood bool) 
 		return proto.Session{}, false, err
 	}
 	if c != nil {
-		if machine != c.MachineID || session != c.SessionID {
+		if !d.namesRoot(c, machine, session) {
 			return proto.Session{}, false, nil
 		}
 		row, ok := d.logicalRow(c, true)
@@ -677,7 +683,7 @@ func (d *logicalDevices) Follow(ctx context.Context, machine, session string, on
 	if c.Deleted {
 		return db.ErrConversationDeleted
 	}
-	if conversationhistory.RootMachine(d.Devices, c, machine, session) != c.MachineID || c.SessionID != session {
+	if !d.namesRoot(c, machine, session) {
 		return d.s.host.Refusal(ctx, "private_segment")
 	}
 	a, ok := c.Active()

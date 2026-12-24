@@ -678,6 +678,9 @@ func (s *Service) lookupConversationMachine(ctx context.Context, cfg Settings, s
 		if s.devs != nil {
 			return swarmboard.CollectSessions(s.strictFleetMachines(), func(m fleetMachine) (string, proto.Session, bool, bool) {
 				sess, ok := s.devs.Session(m.ID, sid)
+				if ok {
+					m.ID = s.rootMachine(m.ID, sid) // every id of its computer finds a root
+				}
 				return m.ID, sess, m.isAssistant(sess) || sess.LogicalPlaceholder && sess.Assistant, ok
 			}, s.isAssistantRow, strict)
 		}

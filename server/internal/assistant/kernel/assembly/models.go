@@ -28,6 +28,8 @@ type modelsPorts struct {
 	BotmuxOwnerNodeCall        func(ctx context.Context, machine string) (devicewire.NodeCall, bool)
 	Canonical                  func(machine string) string
 	ConversationMachine        func(ctx context.Context, sid string, machine string) string
+	RootMachine                func(sid, machine string) string
+	SameConversationMachine    func(sid, a, b string) bool
 	DeviceLayer                func() models.DeviceLayer
 	ExternalScope              func(ctx context.Context, machine string, sid string) bool
 	ExternalStartScope         func(ctx context.Context, machine string, sid string, pick models.ModelPick) bool
@@ -150,6 +152,14 @@ func (h modelsHost) Canonical(machine string) string { return h.modelsPorts.Cano
 
 func (h modelsHost) ConversationMachine(ctx context.Context, sid string, machine string) string {
 	return h.modelsPorts.ConversationMachine(ctx, sid, machine)
+}
+
+func (h modelsHost) RootMachine(sid, machine string) string {
+	return h.modelsPorts.RootMachine(sid, machine)
+}
+
+func (h modelsHost) SameConversationMachine(sid, a, b string) bool {
+	return h.modelsPorts.SameConversationMachine(sid, a, b)
 }
 
 func (h modelsHost) DeviceLayer() models.DeviceLayer { return h.modelsPorts.DeviceLayer() }

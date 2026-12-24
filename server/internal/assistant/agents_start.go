@@ -52,8 +52,12 @@ func (s *Service) models() *models.Component {
 		BotmuxOwnerNodeCall: func(ctx context.Context, machine string) (devicewire.NodeCall, bool) {
 			return s.botmuxOwner().NodeCall(ctx, machine)
 		},
-		Canonical:               s.canonical,
-		ConversationMachine:     s.conversationMachine,
+		Canonical:           s.canonical,
+		ConversationMachine: s.conversationMachine,
+		RootMachine: func(sid, machine string) string {
+			return s.rootMachine(machine, sid)
+		},
+		SameConversationMachine: s.sameConversationMachine,
 		DeviceLayer:             func() models.DeviceLayer { return s.devs },
 		ExternalScope:           s.externalScope,
 		ExternalStartScope:      s.externalStartScope,

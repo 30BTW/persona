@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -79,6 +80,39 @@ func TestLogicalAliasOpensTheSameRoot(t *testing.T) {
 		}
 		if rec := segments(machine, "split-chat"); rec.Code == http.StatusOK {
 			t.Errorf("conflicting roots' segments through %s: %s", machine, rec.Body)
+		}
+	}
+}
+
+// The main conversation opens through either id of its computer, whichever one its root is registered under and whether
+// the settings confirm no computer for it (it is then on the assistant's, server) or name it by either id.
+func TestLogicalAliasOpensTheMainConversation(t *testing.T) {
+	ctx := t.Context()
+	d, _, _ := pooltest.OpenObserved(t, pooltest.Migrated(t, db.ManagerSet, true))
+	for _, root := range [][2]string{{"former-server", "old-main"}, {"server", "new-main"}, {"former-server", "split-main"}, {"server", "split-main"}} {
+		if err := d.AdoptConversation(ctx, root[0], root[1], root[0]+"-"+root[1], "claude", "h-"+root[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rows []proto.Session
+	for _, id := range []string{"old-main", "new-main", "split-main"} {
+		rows = append(rows, proto.Session{SessionID: id, Cwd: "/home/u/.persona/assistant", Agent: "claude", Assistant: true, Rev: 1})
+	}
+	for _, confirmed := range []string{"", "former-server", "server"} {
+		for _, main := range []string{"old-main", "new-main", "split-main"} {
+			if err := d.PutSetting(ctx, settings.ProfileKey, map[string]string{"main": main, "main_machine_id": confirmed}); err != nil {
+				t.Fatal(err)
+			}
+			// A service keeps the settings it read, so each case starts its own.
+			h := newHistoryTestHarnessOn(t, d, func(string, string, json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`{}`), nil })
+			h.devs.setSessions("server", rows)
+			for machine, want := range map[string]bool{"former-server": main != "split-main", "server": main != "split-main", "elsewhere": false} {
+				rec := httptest.NewRecorder()
+				h.svc.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/conversations/"+main+"/segments?machine_id="+machine, nil))
+				if (rec.Code == http.StatusOK) != want {
+					t.Errorf("%s confirmed on %q, through %s: %d %s", main, confirmed, machine, rec.Code, rec.Body)
+				}
+			}
 		}
 	}
 }

@@ -7,5 +7,6 @@
   "unknown": "Conversation not found",
   "invalid": "Choose a computer and a valid conversation.",
   "queue_unavailable": "The waiting messages could not be checked. Try again.",
+  "err_unreadable": "This conversation couldn’t be read. Try again in a moment.",
   "tasks_active": "This conversation still manages unfinished tasks. Finish them or move them to another conversation before deleting it."
 }

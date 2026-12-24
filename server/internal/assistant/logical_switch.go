@@ -288,9 +288,17 @@ type logicalSwitches struct {
 
 func (l logicalSwitches) Inspect(ctx context.Context, k convswitch.OperationKey, row proto.Session) (convswitch.SwitchSnapshot, error) {
 	m, id, _, _ := k.Address()
-	c, err := l.st.LogicalConversation(ctx, m, id)
+	c, err := l.st.LogicalConversation(ctx, l.s.rootMachine(m, id), id)
 	if err != nil {
 		return convswitch.SwitchSnapshot{}, err
+	}
+	// The root is on m's computer: the switch compares what it reads under the id it was asked for.
+	if c != nil && c.MachineID != m {
+		asked := *c
+		asked.MachineID, c = m, &asked
+	}
+	if l.s.sameConversationMachine(id, row.MachineID, m) {
+		row.MachineID = m
 	}
 	snap, err := k.InspectPick(ctx, l.s.models(), row, c, models.ExecutionNow(m, row, c))
 	if err != nil {

@@ -141,7 +141,7 @@ func (c *Component) conversationPinMarked(ctx context.Context, machine, sid stri
 		return false
 	}
 	p, had := pins[sid]
-	return had && (machine == "" || p.MachineID == machine)
+	return had && (machine == "" || c.sameMachine(sid, p.MachineID, machine))
 }
 
 // ConversationPinned says whether conversation sid on machine has its own model pinned: a pick and a pin (a direction
@@ -175,7 +175,7 @@ func (c *Component) PinnedPicks(ctx context.Context, main string, leads []string
 			continue
 		}
 		m, had := marks[sid]
-		out[sid] = had && m.MachineID == p.MachineID
+		out[sid] = had && c.sameMachine(sid, m.MachineID, p.MachineID)
 	}
 	return out
 }

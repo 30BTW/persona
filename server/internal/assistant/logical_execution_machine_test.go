@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,8 @@ type logicalExecutionMemStore struct {
 	*memStore
 	convs []db.LogicalConversation
 	reads atomic.Int64
+	// failReads is how many of the next index reads fail.
+	failReads atomic.Int64
 }
 
 func (m *logicalExecutionMemStore) LogicalConversation(_ context.Context, machine, session string) (*db.LogicalConversation, error) {
@@ -39,6 +42,9 @@ func (m *logicalExecutionMemStore) LogicalConversation(_ context.Context, machin
 
 func (m *logicalExecutionMemStore) LogicalConversations(context.Context) ([]db.LogicalConversation, error) {
 	m.reads.Add(1)
+	if m.failReads.Add(-1) >= 0 {
+		return nil, errors.New("index unreadable")
+	}
 	out := make([]db.LogicalConversation, len(m.convs))
 	copy(out, m.convs)
 	return out, nil

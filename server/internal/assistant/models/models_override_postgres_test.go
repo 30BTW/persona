@@ -29,10 +29,18 @@ type overrideTestHost struct {
 	triageErr     error
 	leads         map[string]bool // direction leads (direction_pins.go)
 	acrossAgents  bool            // assistant.follow_defaults_across_agents
+	formerID      string          // another id of the computer "server"
 }
 
 func (h *overrideTestHost) IsDirectionLead(_ context.Context, sid string) bool { return h.leads[sid] }
 func (h *overrideTestHost) FollowAcrossAgents(context.Context) bool            { return h.acrossAgents }
+
+// SameConversationMachine and RootMachine answer as the root does; without a formerID, for a
+// conversation with no logical record.
+func (h *overrideTestHost) SameConversationMachine(_, a, b string) bool {
+	return a == b || h.formerID != "" && (a == h.formerID && b == "server" || a == "server" && b == h.formerID)
+}
+func (h *overrideTestHost) RootMachine(_, machine string) string { return machine }
 
 // LogicalExecutionMachine answers as the root does for a conversation with no logical record (the rig keeps none): the
 // machine it names. Switch all's follow plan asks it for every conversation pick (#30846).

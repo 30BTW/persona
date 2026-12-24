@@ -15,10 +15,10 @@ type logicalPickStore interface {
 }
 
 func (s *Service) logicalExecutionMachine(ctx context.Context, machine, session string) string {
-	return convswitch.ExecutionMachine(ctx, s.store(), machine, session)
+	return convswitch.ExecutionMachine(ctx, s.store(), s.rootMachine(machine, session), session)
 }
 func (s *Service) logicalPickConversation(ctx context.Context, machine, session string) (*db.LogicalConversation, error) {
-	return convswitch.PickConversation(ctx, s.store(), machine, session)
+	return convswitch.PickConversation(ctx, s.store(), s.rootMachine(machine, session), session)
 }
 func (s *Service) logicalUpdatePick(ctx context.Context, session string, change func(models.ModelPick, bool) (*models.ModelPick, bool)) (bool, error) {
 	st, ok := s.store().(logicalPickStore)
@@ -46,14 +46,18 @@ func (s *Service) logicalUpdatePick(ctx context.Context, session string, change 
 		picked := next != nil
 		if next == nil {
 			cfg := s.settings(ctx)
-			follows := cfg.Main != "" && session == cfg.Main && cfg.mainRouteMachine() == c.MachineID || s.supervisionRoleOf(ctx, session).IsLeader() || s.isBackground(ctx, session) || s.isTaskConversation(ctx, c.MachineID, session) || s.startedByTask(session) || s.models().FollowsDefaults(ctx, c.MachineID, session) || models.FollowDefaultsReset(ctx)
-			r := s.models().ResetLogicalPick(ctx, s.conversationModelPurpose(ctx, c.MachineID, session), follows, c.MachineID, a.MachineID, a.Launcher, a.Engine, route.Runtime, route.Channel, func(l string) (string, error) {
+			main, purposeMachine := cfg.Main != "" && session == cfg.Main && s.sameConversationMachine(session, cfg.mainRouteMachine(), c.MachineID), c.MachineID
+			if main {
+				purposeMachine = cfg.mainRouteMachine()
+			}
+			follows := main || s.supervisionRoleOf(ctx, session).IsLeader() || s.isBackground(ctx, session) || s.isTaskConversation(ctx, c.MachineID, session) || s.startedByTask(session) || s.models().FollowsDefaults(ctx, c.MachineID, session) || models.FollowDefaultsReset(ctx)
+			r := s.models().ResetLogicalPick(ctx, s.conversationModelPurpose(ctx, purposeMachine, session), follows, c.MachineID, a.MachineID, a.Launcher, a.Engine, route.Runtime, route.Channel, func(l string) (string, error) {
 				t, err := s.logicalTarget(ctx, a.MachineID, l)
 				return t.Engine, err
 			})
 			next = &r
 		}
-		if next.MachineID != c.MachineID {
+		if !s.sameConversationMachine(session, next.MachineID, c.MachineID) {
 			return true, db.ErrConversationEpoch
 		}
 		if picked || next.Launcher != a.Launcher {

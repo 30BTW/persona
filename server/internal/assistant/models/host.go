@@ -46,6 +46,10 @@ type Host interface {
 	Canonical(machine string) string
 	// ConversationMachine is Service.conversationMachine.
 	ConversationMachine(ctx context.Context, sid string, machine string) string
+	// RootMachine is Service.rootMachine.
+	RootMachine(sid, machine string) string
+	// SameConversationMachine is Service.sameConversationMachine.
+	SameConversationMachine(sid, a, b string) bool
 	// DeviceLayer is Service.devs.
 	DeviceLayer() DeviceLayer
 	// ExternalScope is Service.externalScope.

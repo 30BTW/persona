@@ -1448,7 +1448,7 @@ func (s *Service) findSession(ctx context.Context, id, preferred string) (string
 	}
 	for _, m := range machines {
 		if c, ok := s.session(ctx, m, id); ok {
-			return m, c, true
+			return s.rootMachine(m, id), c, true
 		}
 	}
 	return "", proto.Session{}, false

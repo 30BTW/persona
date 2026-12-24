@@ -64,7 +64,7 @@ func (c *Component) FollowsDefaults(ctx context.Context, machine, sid string) bo
 		return false
 	}
 	m, had := marks[sid]
-	return had && m.MachineID == machine
+	return had && c.sameMachine(sid, m.MachineID, machine)
 }
 
 // updateFollowMarks applies change to a copy of the book and saves it when change says something changed.

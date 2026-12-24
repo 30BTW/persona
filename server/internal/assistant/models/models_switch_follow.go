@@ -108,7 +108,7 @@ func (s *switchAllPlan) planFollow(pinned map[string]bool) []assistantwire.Model
 		if pinned[string(pick.SessionID)] {
 			continue // listed by planPins
 		}
-		if machine, ok := marked[string(pick.SessionID)]; ok && machine == string(pick.MachineID) {
+		if machine, ok := marked[string(pick.SessionID)]; ok && c.sameMachine(string(pick.SessionID), machine, string(pick.MachineID)) {
 			// Its own model is pinned (model_pick_pins.go): it keeps it, and the preview says so.
 			s.skip(assistantwire.ModelSwitchTargetKindConversation, string(pick.SessionID), pick.Title, assistantwire.ModelSwitchSkipCodePinnedConversation, "")
 			continue
