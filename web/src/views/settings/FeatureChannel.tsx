@@ -71,8 +71,7 @@ const follows = (id: string) => Boolean(WEB_FEATURES[id]) && !BROWSER_FEATURES.h
  *  for them ("Not yet" in the doc's status), so the confirmation and the count leave them out; their cards show the
  *  stage alone. */
 export const BROWSER_FEATURES: ReadonlySet<string> = new Set([
-  "graph_narrow", "kb_topic_tree", "side_workspace", "session_insights", "selection_menu",
-  "terminal_local_output", "health_workspace", "health_dashboard", "staged_new_agent",
+  "graph_narrow", "terminal_local_output", "health_workspace", "health_dashboard", "staged_new_agent",
 ]);
 
 interface Channels {
