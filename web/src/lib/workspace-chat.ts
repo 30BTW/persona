@@ -4,6 +4,7 @@
 import type { AgentPhase } from "./agent-view-wire";
 import { stateOf } from "./format";
 import { taskChatAgents } from "./handoff";
+import { todoBelongsToConversation, type ConversationMembership } from "./task-cards";
 import type { State } from "./store";
 import type { Todo } from "./todos";
 
@@ -28,15 +29,14 @@ export interface ChatAgent {
 
 const CHAT_AGENT_RANK: Partial<Record<AgentPhase, number>> = { needs_you: 0, working: 1 };
 
-/** A Persona chat's to-dos: the ones it opened, supervises, or owns as a direction, of its manager (`fallbackManager`
- *  stands for a to-do that names none). The same rule as the chat's Tasks panel (views/chat/ConversationTasksPanel.tsx
- *  conversationTasks; a test holds them equal), kept here so neither ChatView nor the side panel loads that panel's chunk. */
-export function chatTasks<T extends { manager?: string; origin?: string; effective_direction_id?: string; direction_id?: string; supervision?: { supervisor?: string } | null }>(
+/** A Persona chat's to-dos: the ones it opened, supervises, or owns as a direction, of its manager
+ *  (`fallbackManager` stands for a to-do that names none). The membership predicate is the exact same one as the
+ *  chat's Tasks panel (views/chat/ConversationTasksPanel.tsx conversationTasks → `todoBelongsToConversation`,
+ *  #1617/#40157), kept here so neither ChatView nor the side panel loads that panel's chunk; a test holds the two equal. */
+export function chatTasks<T extends ConversationMembership & { manager?: string }>(
   todos: readonly T[], sid: string, manager: string, fallbackManager: string,
 ): T[] {
-  return todos.filter((todo) =>
-    (todo.manager ?? fallbackManager) === manager &&
-    (todo.origin === sid || todo.supervision?.supervisor === sid || todo.effective_direction_id === sid || todo.direction_id === sid));
+  return todos.filter((todo) => (todo.manager ?? fallbackManager) === manager && todoBelongsToConversation(todo, sid));
 }
 
 /** A Persona chat's Agents, the most pressing first: waiting for you, then working, then the rest, newest first. */
