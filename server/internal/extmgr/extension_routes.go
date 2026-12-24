@@ -425,6 +425,7 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 	h.eventGrantRoutes(api, full)
 	h.assistantDataRoutes(api, full)
 	h.workspaceRoutes(api, full)
+	h.writeApprovalRoutes(api, full)
 	// Installing, upgrading and removing run or delete code on this machine: the master token over loopback only.
 	owner := func(f http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {

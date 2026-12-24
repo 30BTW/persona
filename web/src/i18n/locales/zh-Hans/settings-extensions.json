@@ -198,5 +198,18 @@
   "effort_unsupported_option": "{effort}（不支持）",
   "effort_not_supported_warning": "当前模型不支持思考强度「{effort}」。",
   "effort_model_no_levels": "该模型不支持设置思考强度。",
-  "list_restore_defaults": "恢复默认"
+  "list_restore_defaults": "恢复默认",
+  "write_approval_title": "写工具审批",
+  "write_approval_skip": "写工具免审批",
+  "write_approval_skip_hint": "在主对话中直接执行此扩展声明的写入工具，不再每次弹出审批卡；对外给他人发消息的工具仍会请求你的确认。",
+  "write_approval_summary_skip": "免审批",
+  "write_approval_summary_ask": "每次审批",
+  "write_approval_footer": "默认关闭。关闭时，每次调用写入工具都会弹出审批卡征求你的同意；开启后，仅跳过非对外发消息的写入工具审批，对外给他人发消息的工具仍会由你确认。",
+  "write_approval_confirm_title": "为「{name}」开启写工具免审批？",
+  "write_approval_confirm_body": "开启后，此扩展声明为写入的工具在主对话中将直接执行，不再每次弹出审批卡；对外给他人发消息的工具仍会请你确认。你可随时在此关闭。",
+  "write_approval_confirm_action": "开启免审批",
+  "write_approval_on": "已开启写工具免审批",
+  "write_approval_off": "已恢复每次审批写工具",
+  "write_approval_on_failed": "未能开启写工具免审批：{error}",
+  "write_approval_off_failed": "未能关闭写工具免审批：{error}"
 }

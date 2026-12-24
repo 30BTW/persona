@@ -22,7 +22,7 @@ import { dependencyText, dependentError, type Contribution, type Dependent } fro
 import type { ExtensionScheduleView } from "../../lib/extension-schedules-wire";
 import {
   channelOf, extensionTone, fieldLabel, pointText, revokeImpliedEvents, runNote, sandboxState,
-  saveFooter, secretState, setContribution, setExtensionAutoUpgrade, setExtensionEnabled, setupSecret, stateLine,
+  saveFooter, secretState, setContribution, setExtensionAutoUpgrade, setExtensionEnabled, setExtensionWriteApproval, setupSecret, stateLine,
   type ExtensionField, type ExtensionSecret, type ExtensionUpgrade, type JsonObject,
 } from "../../lib/extensions";
 import { ago } from "../../lib/format";
@@ -895,6 +895,7 @@ function ExtensionCapabilityResource({
   const [packOff, setPackOff] = useState(false);
   // Turning off an extension the hub says something depends on (turn_off_warnings: the Lark bot's tokens) asks first.
   const [confirmOff, setConfirmOff] = useState(false);
+  const [confirmSkipWriteApproval, setConfirmSkipWriteApproval] = useState(false);
   const [confirmStopImpliedEvents, setConfirmStopImpliedEvents] = useState(false);
   const [stoppingImpliedEvents, setStoppingImpliedEvents] = useState(false);
   const stoppingImpliedEventsRef = useRef(false);
@@ -1013,6 +1014,19 @@ function ExtensionCapabilityResource({
       toast(t(on ? "settings-extensions.auto_upgrade_on" : "settings-extensions.auto_upgrade_off"), "ok");
     } catch (error) {
       if (!isAbort(error)) toast(t(on ? "settings-extensions.auto_upgrade_on_failed" : "settings-extensions.auto_upgrade_off_failed", { error: errorText(error) }), "error");
+    }
+  };
+
+  const toggleWriteApproval = async (skip: boolean) => {
+    try {
+      await mutate("management", (client) => setExtensionWriteApproval(id, skip, client));
+      setConfirmSkipWriteApproval(false);
+      toast(t(skip ? "settings-extensions.write_approval_on" : "settings-extensions.write_approval_off"), "ok");
+    } catch (error) {
+      if (!isAbort(error)) {
+        setConfirmSkipWriteApproval(false);
+        toast(t(skip ? "settings-extensions.write_approval_on_failed" : "settings-extensions.write_approval_off_failed", { error: errorText(error) }), "error");
+      }
     }
   };
 
@@ -1754,6 +1768,29 @@ function ExtensionCapabilityResource({
           </DisclosureRow>
         )}
 
+        {p.skip_write_approval !== undefined && (
+          <DisclosureRow
+            icon="check"
+            anchor="write-approval"
+            title={t("settings-extensions.write_approval_title")}
+            summary={t(p.skip_write_approval ? "settings-extensions.write_approval_summary_skip" : "settings-extensions.write_approval_summary_ask")}
+            tone={p.skip_write_approval ? "caution" : "default"}
+            defaultOpen
+          >
+            <div className="divide-y divide-line" data-extension-write-approval>
+              <Row label={t("settings-extensions.write_approval_skip")} hint={t("settings-extensions.write_approval_skip_hint")} wrapHint>
+                <Switch
+                  label={t("settings-extensions.write_approval_skip")}
+                  on={p.skip_write_approval}
+                  disabled={blocked || !editableLifecycle}
+                  onChange={(on) => (on ? setConfirmSkipWriteApproval(true) : void toggleWriteApproval(false))}
+                />
+              </Row>
+              <SettingsHint>{t("settings-extensions.write_approval_footer")}</SettingsHint>
+            </div>
+          </DisclosureRow>
+        )}
+
         {!isBuiltinExtension && (
           <DisclosureRow
             icon="download"
@@ -2106,6 +2143,23 @@ function ExtensionCapabilityResource({
           onClose={() => !stoppingImpliedEvents && setConfirmStopImpliedEvents(false)}
           onConfirm={() => void stopImpliedEvents()}
         />
+      )}
+      {confirmSkipWriteApproval && p && (
+        <Dialog
+          open
+          title={t("settings-extensions.write_approval_confirm_title", { name: p.name })}
+          onClose={() => !toggling && setConfirmSkipWriteApproval(false)}
+          footer={
+            <>
+              <Button tone="quiet" disabled={toggling} onClick={() => setConfirmSkipWriteApproval(false)}>{t("common.cancel")}</Button>
+              <Button tone="accent" busy={toggling} disabled={blocked || !editableLifecycle} onClick={() => void toggleWriteApproval(true)}>
+                {t("settings-extensions.write_approval_confirm_action")}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-meta leading-relaxed text-ink-2">{t("settings-extensions.write_approval_confirm_body")}</p>
+        </Dialog>
       )}
       {secret && (secret.list ? canEditListSecret(secret.list) : canConfigureSecrets) && (
         <SecretDialog

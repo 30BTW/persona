@@ -97,8 +97,11 @@ type ExtensionView struct {
 	// now ("market_removed": its market is no longer registered; "disabled": the extension is switched off; the switch
 	// is kept either way), the market it upgrades from (kept after that market is removed, so removing a market can say
 	// which extensions stop upgrading), its newer version and what happened last with an upgrade.
-	AutoUpgrade       *bool                 `json:"auto_upgrade,omitempty"`
-	AutoUpgradePaused string                `json:"auto_upgrade_paused,omitempty"`
+	AutoUpgrade       *bool  `json:"auto_upgrade,omitempty"`
+	AutoUpgradePaused string `json:"auto_upgrade_paused,omitempty"`
+	// SkipWriteApproval is the owner's opt-in to skip per-call approval cards for this extension's non-outward
+	// mcp_tools writes (extension_write_approval.go); nil when the extension declares no eligible write tools.
+	SkipWriteApproval *bool                 `json:"skip_write_approval,omitempty"`
 	Market            string                `json:"market,omitempty"`
 	Upgrade           *ExtensionUpgrade     `json:"upgrade,omitempty"`
 	UpgradeNote       *ExtensionUpgradeNote `json:"upgrade_note,omitempty"`
@@ -351,6 +354,9 @@ type extensions struct {
 	nodes extensionNodes
 	// sandboxes are the owner's sandbox choices and the egress proxy (extension_sandbox.go).
 	sandboxes extensionSandboxes
+	// writeApprovals holds the owner's per-extension skip-approval preferences for non-outward mcp_tools writes
+	// (extension_write_approval.go).
+	writeApprovals extensionWriteApprovals
 	// eventGrants are the implied event grants of the extensions installed before their topics needed a scope
 	// (event_scope_grants.go).
 	eventGrants extensionEventGrants
@@ -564,6 +570,7 @@ func (ps *extensions) view(ctx context.Context, p *extension.Extension) Extensio
 	v.manifest = p.Full
 	if ps.h != nil {
 		ps.h.extensionUpgrades().decorate(ctx, &v, p)
+		ps.decorateWriteApproval(ctx, &v, p)
 		ps.h.decorateMarketMetadata(ctx, &v, p)
 		v.MarketSignature = ps.h.marketSignatureOf(ctx, p)
 		v.ShadowedMarket = ps.h.shadowedMarketOf(ctx, p)
@@ -955,6 +962,7 @@ func (ps *extensions) changed(c extension.Change) {
 		if c.Old.Record.StorageKey() != c.ID {
 			ps.forgetSandbox(ctx, c.Old.Record.StorageKey())
 		}
+		ps.forgetWriteApproval(ctx, c.Old.Record.StorageKey())
 		ps.h.extensionUpgrades().forget(ctx, c.Old.Record.StorageKey()) // installed again later, it starts afresh (extension_autoupgrade.go)
 	}
 	if (c.Kind == "upgraded" || c.Kind == "renamed") && c.Old != nil && p != nil && p.Record.Source == extension.SourceInstalled {

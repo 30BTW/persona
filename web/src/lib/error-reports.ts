@@ -49,7 +49,7 @@ const API_WORDS = new Set(
     "prefs prepare presets preview providers purposes queue quick quota raw reactions read reconnect refresh reject rename replies " +
     "reply resolve restore retry rewind route run runs screen secrets seen send sessions settings show skills spaces split start " +
     "status step suggestion tabs task-plans tasks thread thumb today todos token tokens translate trash tree triage ui unarchive " +
-    "update upgrade upgrades usage windows workspace-board workspaces worktree").split(" "),
+    "update upgrade upgrades usage windows workspace-board workspaces worktree write-approval").split(" "),
 );
 
 /** An API path as a pattern: no query, every segment that isn't one of the API's own words `:id`. */

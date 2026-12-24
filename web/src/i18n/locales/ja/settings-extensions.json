@@ -198,5 +198,18 @@
   "effort_unsupported_option": "{effort}（非対応）",
   "effort_not_supported_warning": "このモデルは思考の強さ「{effort}」に対応していません。",
   "effort_model_no_levels": "このモデルは思考の強さの設定に対応していません。",
-  "list_restore_defaults": "既定に戻す"
+  "list_restore_defaults": "既定に戻す",
+  "write_approval_title": "書き込みツールの承認",
+  "write_approval_skip": "書き込みツールの承認を省略",
+  "write_approval_skip_hint": "メイン会話でこの拡張機能の書き込みツールを確認なしで直接実行します。ほかの人にメッセージを送るツールは引き続き確認を求めます。",
+  "write_approval_summary_skip": "承認を省略",
+  "write_approval_summary_ask": "毎回確認",
+  "write_approval_footer": "既定ではオフです。オフの間は書き込みツールの呼び出しごとに承認カードで確認します。オンにすると、外部へ送信しない書き込みツールは承認を省略して実行されます。ほかの人にメッセージを送るツールは引き続き確認を求めます。",
+  "write_approval_confirm_title": "「{name}」の書き込みツールの承認を省略しますか？",
+  "write_approval_confirm_body": "オンにすると、この拡張機能が宣言する書き込みツールはメイン会話で確認カードを出さずに実行されます。ほかの人にメッセージを送るツールは引き続き確認を求めます。いつでもここでオフに戻せます。",
+  "write_approval_confirm_action": "承認を省略する",
+  "write_approval_on": "書き込みツールの承認を省略する設定にしました",
+  "write_approval_off": "書き込みツールを毎回確認する設定に戻しました",
+  "write_approval_on_failed": "承認の省略をオンにできませんでした：{error}",
+  "write_approval_off_failed": "承認の省略をオフにできませんでした：{error}"
 }

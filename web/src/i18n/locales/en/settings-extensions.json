@@ -202,5 +202,18 @@
   "effort_unsupported_option": "{effort} (unsupported)",
   "effort_not_supported_warning": "Reasoning effort “{effort}” is not supported by this model.",
   "effort_model_no_levels": "This model does not take a reasoning effort setting.",
-  "list_restore_defaults": "Restore defaults"
+  "list_restore_defaults": "Restore defaults",
+  "write_approval_title": "Write tool approval",
+  "write_approval_skip": "Skip approval for write tools",
+  "write_approval_skip_hint": "Run this extension's write tools in the main conversation without asking each time. Tools that send messages to other people still ask for your confirmation.",
+  "write_approval_summary_skip": "Skipped",
+  "write_approval_summary_ask": "Ask each time",
+  "write_approval_footer": "Off by default. When off, every write tool call asks for your approval on a card. When on, non-outward write tools run directly; tools that send messages to other people still ask for your confirmation.",
+  "write_approval_confirm_title": "Skip approval for “{name}” write tools?",
+  "write_approval_confirm_body": "Write tools declared by this extension will run directly in the main conversation without showing an approval card each time. Tools that send messages to other people will still ask for your confirmation. You can turn this off at any time.",
+  "write_approval_confirm_action": "Skip approval",
+  "write_approval_on": "Write tool approval skipped",
+  "write_approval_off": "Write tool approval required",
+  "write_approval_on_failed": "Couldn't turn on skip approval: {error}",
+  "write_approval_off_failed": "Couldn't turn off skip approval: {error}"
 }

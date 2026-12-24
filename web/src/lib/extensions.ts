@@ -54,6 +54,9 @@ export interface HubExtension {
   /** Why its own switch does not apply now (the switch is kept either way): "market_removed" once its market is no longer
    *  registered, "disabled" while the extension is off. */
   auto_upgrade_paused?: string;
+  /** Owner opt-in to skip per-call approval cards for this extension's non-outward write tools; absent when the extension
+   *  declares no eligible write tools (docs/extensions/extensions.md "Serving the write tools"). */
+  skip_write_approval?: boolean;
   /** The market it upgrades from, kept after that market is removed (a hub from before it: none, though `auto_upgrade` is set). */
   market?: string;
   upgrade?: ExtensionUpgrade;
@@ -381,6 +384,8 @@ export const setContribution = (id: string, point: string, cid: string, enabled:
   extensionWrite(id, `contributions/${enc(point)}/${enc(cid)}`, { method: "PUT", json: { enabled } }, client, false, auth).then(changed);
 export const setExtensionAutoUpgrade = (id: string, auto: boolean, client?: ScopedAssistantClient) =>
   extensionWrite(id, "auto-upgrade", { method: "PUT", json: { auto } }, client);
+export const setExtensionWriteApproval = (id: string, skip: boolean, client?: ScopedAssistantClient) =>
+  extensionWrite(id, "write-approval", { method: "PUT", json: { skip } }, client);
 /** The auto-upgrade switch for all market extensions; a hub from before it has no route (null). */
 export const extensionUpgrades = (manager?: string) =>
   api<{ auto: boolean; upgrades?: ExtensionUpgrade[] }>(`${extRoot()}/-/upgrades`, { headers: itemHeaders(manager) }).then((r) => r.auto, () => null);
