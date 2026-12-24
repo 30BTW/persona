@@ -359,7 +359,8 @@ func TestRR3LogicalRootAwayStillReached(t *testing.T) {
 	hub.setSessions("origin-mac")
 	hub.setSessions("target-box", proto.Session{
 		SessionID: "phys-target", MachineID: "target-box", Agent: "codex", SourceKind: "codex_app_server",
-		Title: "Switched worker", Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/code/app",
+		StartedByPersona: true,
+		Title:            "Switched worker", Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/code/app",
 		Capabilities: &proto.SessionCapabilities{Read: true, Send: true}, UpdatedAt: now, Rev: 10,
 	})
 	hub.setItems("phys-target", closedCodexItems(now, "sw-1", "Done on target-box.")...)
@@ -406,7 +407,8 @@ func TestRR3LogicalRootAwayStillReached(t *testing.T) {
 	hub.setItems("chat-switched", closedCodexItems(t2, "sw-2", "Completed on target-box.")...)
 	hub.setSessions("target-box", proto.Session{
 		SessionID: "phys-target", MachineID: "target-box", Agent: "codex", SourceKind: "codex_app_server",
-		Title: "Switched worker", Status: proto.StatusDone, State: proto.StateIdle, Cwd: "/code/app",
+		StartedByPersona: true,
+		Title:            "Switched worker", Status: proto.StatusDone, State: proto.StateIdle, Cwd: "/code/app",
 		LastText: "Completed on target-box.", Capabilities: &proto.SessionCapabilities{Read: true, Send: true}, UpdatedAt: t2, Rev: 12,
 	})
 	s.TurnEnded(ctx, assistant.SessionRef{MachineID: "origin-mac", SessionID: "chat-switched"})
