@@ -976,7 +976,7 @@ final class FileViewerModel {
     }
 
     var text: String? { text_.isEmpty ? nil : text_.joined() }
-    /// A file on the same machine by its absolute path (an HTML page's pictures and style sheets, `HTMLResources`, and
+    /// A file on the same machine by its path (absolute, or `~/…` as `HTMLResources.Fetch` says; an HTML page's pictures and style sheets, `HTMLResources`, and
     /// what its script asks for, `HTMLPageServer`), up to `HTMLResources.maxFileBytes`; the computer reads it only inside
     /// `within` when that is not empty, and one that cannot is read as before (`APIClient.pageFileBytes`).
     func fetch(within: [String]) -> HTMLResources.Fetch {

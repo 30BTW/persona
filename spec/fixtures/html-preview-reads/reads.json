@@ -1736,6 +1736,407 @@
         "read": true,
         "script": true
       }
+    },
+    {
+      "name": "home_page_known_home",
+      "description": "A page named from the home folder (~/…) reads by full paths when the home folder is known.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": "/home/user",
+        "ref": "a.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "/home/user/reports",
+            "subfolders": true
+          }
+        ],
+        "path": "/home/user/reports/a.css",
+        "read": true,
+        "script": true,
+        "open": "/home/user/reports/a.css"
+      }
+    },
+    {
+      "name": "home_page_unknown_home",
+      "description": "With the home folder unknown, a page named from it reads nothing with a read scope, and with none its files as written (~/…) for the computer to resolve.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "img/b.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": "~/reports/img/b.png"
+      }
+    },
+    {
+      "name": "home_page_unknown_home_climb_inside",
+      "description": "With the home folder unknown, a reference that climbs but stays inside the home folder is read as written.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "../up.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": "~/up.png"
+      }
+    },
+    {
+      "name": "home_page_unknown_home_climb_out",
+      "description": "With the home folder unknown, a reference that climbs out of the home folder is not read.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "../../shared/a.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": null
+      }
+    },
+    {
+      "name": "home_page_unknown_home_back_into_a_folder_named_tilde",
+      "description": "With the home folder unknown, a reference that climbs out of the home folder and back into a folder named ~ is not read.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "../../~/a.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": null
+      }
+    },
+    {
+      "name": "home_page_unknown_home_refused_reference",
+      "description": "With the home folder unknown, a reference refused for any page (a colon in a name) is not read.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "x/a.txt:s.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": null
+      }
+    },
+    {
+      "name": "home_page_unknown_home_page_climbs_out",
+      "description": "With the home folder unknown, a page whose own path climbs out of the home folder reads nothing.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/../~/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "a.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": null
+      }
+    },
+    {
+      "name": "home_page_unknown_home_nested_sheet",
+      "description": "With the home folder unknown, a style sheet read in resolves its own references from its own folder, as written.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "../../up.png",
+        "dir": "~/reports/sub"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": "~/up.png"
+      }
+    },
+    {
+      "name": "home_page_unknown_home_nested_sheet_climb_out",
+      "description": "With the home folder unknown, a style sheet's reference that climbs out of the home folder is not read.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "../../../out.png",
+        "dir": "~/reports/sub"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": null
+      }
+    },
+    {
+      "name": "home_page_unknown_home_back_into_a_folder_named_double_tilde",
+      "description": "With the home folder unknown, a reference that climbs out of the home folder and back into a folder named ~~ is not read.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "../../~~/a.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": null
+      }
+    },
+    {
+      "name": "home_page_unknown_home_page_is_home",
+      "description": "With the home folder unknown, a page whose path is the home folder itself reads nothing.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~",
+        "cwd": null,
+        "home": null,
+        "ref": "a.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": null
+      }
+    },
+    {
+      "name": "home_page_unknown_home_refused_page",
+      "description": "With the home folder unknown, a page named from it whose path is refused for any page (a colon in a name) reads nothing.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/site/report:final.html",
+        "cwd": null,
+        "home": null,
+        "ref": "a.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": null
+      }
+    },
+    {
+      "name": "home_page_unknown_home_share_reference",
+      "description": "With the home folder unknown, a reference to a network share is no local file.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "\\\\srv\\share\\a.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": null
+      }
+    },
+    {
+      "name": "home_page_unknown_home_share_reference_slashes",
+      "description": "With the home folder unknown, a reference to a network share written with slashes is no local file.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "//srv/share/a.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": null
+      }
+    },
+    {
+      "name": "home_page_unknown_home_encoded_climb_out",
+      "description": "With the home folder unknown, a percent-encoded climb out of the home folder is not read.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "%2E%2E%2F%2E%2E%2Fx.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": null
+      }
+    },
+    {
+      "name": "home_page_unknown_home_encoded_backslash_climb_out",
+      "description": "With the home folder unknown, a climb out of the home folder written with encoded backslashes is not read.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "..%5C..%5Cx.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": null
+      }
+    },
+    {
+      "name": "home_page_unknown_home_combining_mark_after_separator",
+      "description": "With the home folder unknown, a separator followed by a combining mark is still a separator: a climb out of the home folder through it is not read.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "../../%CC%81x/a.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": null
+      }
+    },
+    {
+      "name": "home_page_unknown_home_name_starting_with_combining_mark",
+      "description": "With the home folder unknown, a page in a folder whose name starts with a combining mark reads its files as written.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/́r/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "a.png"
+      },
+      "expected": {
+        "roots": [],
+        "path": null,
+        "read": false,
+        "script": false,
+        "open": "~/́r/a.png"
+      }
+    },
+    {
+      "name": "combining_mark_after_separator",
+      "description": "A separator followed by a combining mark is still a separator: the reference climbs to a folder beside the conversation's, outside every root.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "/home/user/project/site/index.html",
+        "cwd": "/home/user/project",
+        "home": "/home/user",
+        "ref": "../../%CC%81x/a.png"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
+        ],
+        "path": "/home/user/́x/a.png",
+        "read": false,
+        "script": false,
+        "open": "/home/user/́x/a.png"
+      }
+    },
+    {
+      "name": "open_on_an_ordinary_page",
+      "description": "With no read scope, an ordinary page's reference is read where it points.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "/home/user/project/site/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "img/a.png"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          }
+        ],
+        "path": "/home/user/project/site/img/a.png",
+        "read": true,
+        "script": true,
+        "open": "/home/user/project/site/img/a.png"
+      }
     }
   ]
 }

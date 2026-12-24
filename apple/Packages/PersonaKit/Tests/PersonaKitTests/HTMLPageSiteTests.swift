@@ -43,6 +43,18 @@ struct HTMLPageSiteTests {
         #expect(HTMLPageSite.file(for: try #require(url("../改版 对比2/a.png")), folder: folder) == nil)
     }
 
+    /// An encoded separator stays a separator when a combining mark follows it, and names compare byte for byte: nothing
+    /// outside the page's folder, and no hidden name below it, can be asked for that way.
+    @Test func namesCompareByteByByte() throws {
+        let folder = "/Users/me/site"
+        for path in ["/Users/me/site/..%2F%CC%81x/a.png", "/Users/me/site/..%5C%CC%81x/a.png", "/Users/me/site/.%CC%81git/a.css",
+                     "/Users/me/Jose%CC%81/site/a.css"] {
+            let url = try #require(URL(string: "\(HTMLPageSite.scheme)://\(HTMLPageSite.host)\(path)"))
+            let pageFolder = path.hasPrefix("/Users/me/Jose") ? "/Users/me/Jos\u{E9}/site" : folder
+            #expect(HTMLPageSite.file(for: url, folder: pageFolder) == nil, "\(path)")
+        }
+    }
+
     /// Each kind a page may load goes out with its own type (with `nosniff`, a script or style sheet sent as
     /// application/octet-stream would not run).
     @Test func eachTypeHasItsMediaType() {
@@ -54,9 +66,12 @@ struct HTMLPageSiteTests {
     @Test func aRefusedPageHasNoFolderAndAnEmptyFolderHoldsNothing() throws {
         let colon = "/Users/me/site/report" + ":" + "final.html"
         for page in [colon, "C" + ":site\\index.html", "relative/index.html", ""] {
-            #expect(HTMLPageSite.folder(ofPage: page) == nil, "\(page)")
+            #expect(HTMLPageSite.folder(ofPage: page, home: "/Users/me") == nil, "\(page)")
         }
-        #expect(HTMLPageSite.folder(ofPage: "/Users/me/site/index.html") == "/Users/me/site")
+        #expect(HTMLPageSite.folder(ofPage: "/Users/me/site/index.html", home: nil) == "/Users/me/site")
+        // A page named from the home folder has its address in it when the home folder is known, and none otherwise.
+        #expect(HTMLPageSite.folder(ofPage: "~/site/index.html", home: "/Users/me") == "/Users/me/site")
+        #expect(HTMLPageSite.folder(ofPage: "~/site/index.html", home: nil) == nil)
         let outside = try #require(HTMLPageSite.address(of: "/Users/me/Documents/report.png"))
         for folder in ["", "relative/dir", "C" + ":site", "/Users/me/a" + ":" + "b"] {
             #expect(HTMLPageSite.file(for: outside, folder: folder) == nil, "\(folder)")

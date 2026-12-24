@@ -46,13 +46,25 @@ struct HTMLFileReadInTests {
         let asked = AskedPaths()
         let fetch: (_ within: [String]) -> HTMLResources.Fetch = { _ in { path in await asked.add(path); return Data([1]) } }
         let refs = #"<img src="../Documents/report.png"><link rel="stylesheet" href="style.css">"#
-        let result = await HTMLFileView.readIn(refs, dir: HTMLPageSite.folder(ofPage: colonPage), scope: nil, fetch: fetch([]))
+        let result = await HTMLFileView.readIn(refs, dir: HTMLFileView.folder(page: colonPage, home: nil, open: false), scope: nil, fetch: fetch([]))
         #expect(result?.html == refs && result?.loaded == 0)
         #expect(await asked.paths.isEmpty)
         for open in [false, true] {
             #expect(HTMLFileView.site(page: colonPage, home: "/Users/me", open: open, fetch: fetch) == nil)
             #expect(HTMLFileView.site(page: "/Users/me/site/index.html", home: "/Users/me", open: open, fetch: fetch) != nil)
         }
+    }
+
+    /// A page named from the home folder: read by full paths and given an address when the home folder is known; with it
+    /// unknown, its folder as written with either switch off, and none with the read scope or for an address.
+    @MainActor @Test func aPageNamedFromTheHomeFolder() {
+        let fetch: (_ within: [String]) -> HTMLResources.Fetch = { _ in { _ in nil } }
+        #expect(HTMLFileView.folder(page: "~/site/index.html", home: "/Users/me", open: false) == "/Users/me/site")
+        #expect(HTMLFileView.folder(page: "~/site/index.html", home: "/Users/me", open: true) == "/Users/me/site")
+        #expect(HTMLFileView.folder(page: "~/site/index.html", home: nil, open: false) == "~/site")
+        #expect(HTMLFileView.folder(page: "~/site/index.html", home: nil, open: true) == nil)
+        #expect(HTMLFileView.site(page: "~/site/index.html", home: "/Users/me", open: false, fetch: fetch)?.folder == "/Users/me/site")
+        #expect(HTMLFileView.site(page: "~/site/index.html", home: nil, open: false, fetch: fetch) == nil)
     }
 
     private actor AskedPaths {

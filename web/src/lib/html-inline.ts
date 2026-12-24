@@ -4,7 +4,7 @@
 // with DOMParser, whose documents load nothing and run nothing. With the page's scripts and network both on, only the
 // files its read scope allows are read (html-read-scope.ts); the rest stay as written.
 import { isRelativeRef, rewriteCssUrls } from "./html-preview";
-import { localRef, pageFolder, readsFile, type HtmlReadScope } from "./html-read-scope";
+import { localRef, pageFolder, readsFile, unscopedPageFolder, unscopedRef, type HtmlReadScope } from "./html-read-scope";
 
 export type ReadFile = (path: string, maxBytes: number) => Promise<Blob | null>;
 
@@ -15,8 +15,6 @@ const MIME: Record<string, string> = {
   woff: "font/woff", woff2: "font/woff2", ttf: "font/ttf", otf: "font/otf", mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", ogg: "audio/ogg",
 };
 
-/** `path` under the stand-in home folder `h`, written from `~` again; null when it is not under it. */
-const underHome = (path: string | null, h: string) => (path === h ? "~" : path?.startsWith(h + "/") ? "~" + path.slice(h.length) : null);
 const escapeStyleText = (css: string) => css.replace(/<\/style/gi, "<\\/style");
 const IMPORT_RULE = /@import\s+(?:url\(\s*(?:(['"])([^'"]+)\1|([^'")\s]+))\s*\)|(['"])([^'"]+)\4)([^;]*);/gi;
 
@@ -135,17 +133,11 @@ export async function inlineSiblings(
   };
   const asText = async (path: string) => (await forPlacement(path, false))?.text() ?? null;
 
-  // The page's folder on its computer (backslashes, drives and shares understood). A page named from the home folder
-  // with the home unknown and no scope is read under a stand-in home (`/~`), through the same refusals as any page,
-  // and its files are asked for as written (`~/…`, which the computer resolves). A reference that climbs out of the
-  // home lands apart under two different stand-ins (it cannot come back into both), and is refused.
-  const tildePage = !scope && !home && (pagePath === "~" || pagePath.startsWith("~/"));
-  const folderOf = (p: string) => pageFolder(p, tildePage ? "/~" : home);
-  const refOf = (d: string | null, ref: string) => {
-    if (!tildePage || d == null) return localRef(d, ref);
-    const path = underHome(localRef(d, ref), "/~");
-    return path != null && path === underHome(localRef("/~~" + d.slice(2), ref), "/~~") ? path : null;
-  };
+  // The page's folder on its computer (backslashes, drives and shares understood). With no scope and the home folder
+  // unknown, a page named from it is read as written (`~/…`, which the computer resolves), refused as for any page and
+  // never out of the home folder (html-read-scope.ts unscopedPageFolder / unscopedRef, the iPhone's rule too).
+  const folderOf = (p: string) => (scope ? pageFolder(p, home) : unscopedPageFolder(p, home));
+  const refOf = (d: string | null, ref: string) => (scope ? localRef(d, ref) : unscopedRef(d, ref));
   const rewriteOwnUrls = async (segment: string, baseDir: string | null): Promise<string> => {
     return rewriteCssUrls(segment, (u) => {
       const clean = u.trim();
@@ -178,8 +170,7 @@ export async function inlineSiblings(
 
   // The page's folder on its computer (backslashes, drives and shares understood), or null: nothing is read. A page
   // named from the home folder whose own path climbs out of it has none either, by the same two stand-ins.
-  const climbsOut = tildePage && underHome(pageFolder(pagePath, "/~"), "/~") !== underHome(pageFolder(pagePath, "/~~"), "/~~");
-  const dir = climbsOut ? null : folderOf(pagePath);
+  const dir = folderOf(pagePath);
   const inlineAttr = async (el: Element, name: string) => {
     const v = el.getAttribute(name);
     const path = v && isRelativeRef(v) ? refOf(dir, v) : null;

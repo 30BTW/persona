@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { htmlReadScope, localRef, normalizeComputerPath, PAGE_FILE_TYPES, pageFolder, readsFile } from "./html-read-scope";
+import { htmlReadScope, localRef, normalizeComputerPath, PAGE_FILE_TYPES, pageFolder, readsFile, unscopedPageFolder, unscopedRef } from "./html-read-scope";
 
 interface Case {
   name: string;
   input: { page: string; cwd: string | null; home: string | null; ref: string; dir?: string };
-  expected: { roots: { folder: string; subfolders: boolean }[]; path: string | null; read: boolean };
+  expected: { roots: { folder: string; subfolders: boolean }[]; path: string | null; read: boolean; open?: string | null };
 }
 
 const fixture = JSON.parse(
@@ -25,5 +25,9 @@ describe("shared spec/fixtures/html-preview-reads/reads.json", () => {
     expect(scope.roots).toEqual(c.expected.roots);
     expect(path).toBe(c.expected.path);
     expect(readsFile(scope, path)).toBe(c.expected.read);
+    // With no read scope (scripts off): where the reference is asked for, `~/…` as written when the home folder is unknown.
+    if (c.expected.open !== undefined) {
+      expect(unscopedRef(c.input.dir ?? unscopedPageFolder(c.input.page, c.input.home), c.input.ref)).toBe(c.expected.open);
+    }
   });
 });

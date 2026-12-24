@@ -5,6 +5,8 @@
 // `/`, the home folder or above it. The conversation's folder counts only when it is absolute (`~` read against the
 // home folder), the computer's home folder is known, and it is none of those. The computer checks the same read again
 // with links followed (file/download's `within`, given the roots' folders). Pure; html-read-scope.test.ts.
+// With no read scope, unscopedPageFolder and unscopedRef say where a page reads, a page named from an unknown home folder
+// as written (`~/…`).
 
 /** The file extensions a page may load, lower case: the iPhone's HTMLPageSite.types. */
 export const PAGE_FILE_TYPES: ReadonlySet<string> = new Set([
@@ -85,6 +87,32 @@ export function pageFolder(page: string, home?: string | null): string | null {
   if (p == null || p.endsWith("/")) return null;
   const cut = p.lastIndexOf("/");
   return normalizeComputerPath(p.slice(0, cut).endsWith(":") || cut === 0 ? p.slice(0, cut + 1) : p.slice(0, cut));
+}
+
+/** A path named from the home folder (`~`, `~/…`). */
+const fromHome = (p: string) => p === "~" || p.startsWith("~/");
+
+/** `path` (normalized) under the stand-in home folder `h`, written from `~` again; null when it is not under it. */
+const underHome = (path: string | null, h: string) => (path === h ? "~" : path?.startsWith(h + "/") ? "~" + path.slice(h.length) : null);
+
+/** What `at` gives under two different stand-in home folders, written from `~`; null when it is refused or climbs out
+ *  of the home folder (it then lands apart under the two, and cannot come back into both). */
+function asWritten(at: (stand: string) => string | null): string | null {
+  const path = underHome(at("/~"), "/~");
+  return path != null && path === underHome(at("/~~"), "/~~") ? path : null;
+}
+
+/** The folder of a file read with no read scope: as `pageFolder`, and with the home folder unknown, the folder of a
+ *  file named from it (`~/…`) as written (`~/…`, its computer resolving `~`), refused as for any file and never above
+ *  the home folder. */
+export function unscopedPageFolder(page: string, home?: string | null): string | null {
+  return home || !fromHome(page) ? pageFolder(page, home) : asWritten((stand) => pageFolder(page, stand));
+}
+
+/** Where a reference points with no read scope: as `localRef`, and from a folder written from `~` the same way under
+ *  stand-in home folders, as written and never out of the home folder. */
+export function unscopedRef(dir: string | null, ref: string): string | null {
+  return dir == null || !fromHome(dir) ? localRef(dir, ref) : asWritten((stand) => localRef(stand + dir.slice(1), ref));
 }
 
 /** Where a reference written in a page points from the folder `dir` (normalized), or null when it is no local file:

@@ -41,13 +41,13 @@ struct HTMLFileView: View {
                 .padding(.vertical, Theme.Space.s)
             if let page, page.open == open {
                 IsolatedWebView(html: page.result.html, scripts: scripts, network: network, site: site, onLink: onLink)
-                    .id([String(scripts), String(network), path]) // the settings apply when a web view is made
+                    .id([String(scripts), String(network), path, home ?? ""]) // the settings (and the page address) apply when a web view is made
                     .accessibilityIdentifier("file-html")
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: [html, String(open)]) {
+        .task(id: [html, String(open), home ?? ""]) { // the home folder decides a `~/…` page's folder
             let scope = open ? HTMLReadScope(page: path, cwd: cwd, home: home) : nil
             guard let result = await Self.readIn(html, dir: dir, scope: scope, fetch: fetch(scope?.folders ?? [])) else { return }
             page = Shown(result: result, open: scope != nil)
@@ -63,7 +63,13 @@ struct HTMLFileView: View {
     }
 
     /// The page's folder as its computer writes it (backslashes, drives and shares understood); nil when refused.
-    private var dir: String? { HTMLPageSite.folder(ofPage: path) }
+    private var dir: String? { Self.folder(page: path, home: home, open: open) }
+
+    /// The page's folder for reading in what it refers to: with the scope, as the scope reads it; without, a page named
+    /// from an unknown home folder (`~/…`) keeps its folder as written, its files asked for that way.
+    static func folder(page: String, home: String?, open: Bool) -> String? {
+        open ? HTMLReadScope.pageFolder(page, home: home) : HTMLReadScope.unscopedPageFolder(page, home: home)
+    }
 
     private var site: HTMLPageServer.Site? {
         Self.site(page: path, home: home, open: open, fetch: fetch)
@@ -72,7 +78,7 @@ struct HTMLFileView: View {
     /// What answers a page's own address: none when its folder is refused, so the page is shown with nothing beside it
     /// to ask for (an empty folder would hold every path).
     static func site(page: String, home: String?, open: Bool, fetch: (_ within: [String]) -> HTMLResources.Fetch) -> HTMLPageServer.Site? {
-        guard let folder = HTMLPageSite.folder(ofPage: page) else { return nil }
+        guard let folder = HTMLPageSite.folder(ofPage: page, home: home) else { return nil }
         let name = (page as NSString).lastPathComponent
         // What the page itself asks for is held to its own folder only (not the conversation's), by the same scope.
         let scope = open ? HTMLReadScope(page: page, cwd: nil, home: home) : nil
