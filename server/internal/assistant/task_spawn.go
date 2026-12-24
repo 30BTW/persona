@@ -98,14 +98,8 @@ func (s *Service) taskSpawn(ctx context.Context, machine, session string, args j
 	}
 	assignmentLauncherDefault := assignment != nil && assignment.LauncherDefaultModel && s.models().StartLauncher(ctx, assignment.Launcher) == parent.Launcher
 	parentModel := s.taskSpawnModel(ctx, machine, parent, assignment)
-	parentDefaults := assistantwire.LaunchDefaultsInput{
-		Machine:    machine,
-		Workdir:    parent.Cwd,
-		Launcher:   parent.Launcher,
-		Model:      parentModel,
-		Effort:     parent.Effort,
-		Capability: mode,
-	}
+	parentDefaults := assistantwire.LaunchDefaultsInput{Machine: machine, Workdir: parent.Cwd,
+		Launcher: parent.Launcher, Model: parentModel, Effort: parent.Effort, Capability: mode}
 	if parentResolved, ok := s.resolvedLaunchFor(ctx, machine, session); ok && (parent.Launcher == "" || parentResolved.LegacyLauncher == "" || parentResolved.LegacyLauncher == parent.Launcher) {
 		parentDefaults = parentResolved.DefaultsInput()
 		parentDefaults.Machine = machine
@@ -133,9 +127,13 @@ func (s *Service) taskSpawn(ctx context.Context, machine, session string, args j
 		return "", err
 	}
 	child.Tier = a.Tier
-	override := a.OverridesExecution()
+	guestDefault, err := s.models().VisitorAgentOverride(ctx, assistantwire.LaunchDraftInput{Preset: a.Tier, Model: a.Model})
+	if err != nil {
+		return "", err
+	}
+	override := a.OverridesExecution() || guestDefault
 	if override {
-		if child.Tier != "" {
+		if child.Tier != "" || guestDefault {
 			child.Launcher, child.Model, child.Effort = "", "", ""
 			child.LauncherDefaultModel = false
 		}

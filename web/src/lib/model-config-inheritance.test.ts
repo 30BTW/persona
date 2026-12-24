@@ -22,6 +22,11 @@ describe("model catalog rolling compatibility", () => {
     expect(arranged.purposes.filter((p) => p.id === "assistant.supervise")).toHaveLength(1);
     const byID = new Map(arranged.purposes.map((purpose) => [purpose.id, purpose]));
     expect(agentsOverride(byID.get("inbox.agent")!)).toBe(true);
+    const guestAgent = byID.get("larkx.guest.agent")!;
+    expect(agentsOverride(guestAgent)).toBe(true);
+    expect(purposeLaunch(guestAgent)).toBe("engine");
+    expect(buildInheritanceView(inheritance, "")?.roots.find((r) => r.rootId === "agent.new")?.children.map((p) => p.id))
+      .toEqual(["inbox.agent", "larkx.guest.agent"]);
     expect(larkAgentOverride(byID.get("lark.agent")!)).toBe(true);
     expect(followedCategory(byID.get("meeting.minutes")!, arranged.purposes)?.id).toBe("kb");
     expect(followedCategory(byID.get("translate")!, arranged.purposes)).toBeUndefined();

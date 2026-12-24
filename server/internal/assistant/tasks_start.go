@@ -125,6 +125,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 	if err != nil {
 		return nil, err
 	}
+	ctx = s.withVisitorOrigin(ctx, p.Conversation)
 	resume := ownerStarts(ctx) && automatic == nil && len(opts.permissions) > 0 && hasDeferredPermissions(p)
 	if !resume && ownerStarts(ctx) && (p.State == planStarted || p.State == planDismissed && p.Resolution == planResolutionCovered) {
 		return p, nil

@@ -1325,6 +1325,7 @@ func (s *Service) handlePlanStart(w http.ResponseWriter, r *http.Request, review
 	}, s.writePlanStartErr)
 }
 func (s *Service) reviewPlanPermissions(ctx context.Context, p *TaskPlan, edits []PlanTask, opts planStartOptions) (permconfirm.PlanReview, error) {
+	ctx = s.withVisitorOrigin(ctx, p.Conversation)
 	if len(edits) > len(p.Tasks) {
 		return permconfirm.PlanReview{}, planInvalid{i18n.Err("assistant-tasks.review_permissions")}
 	}

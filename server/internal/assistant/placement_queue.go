@@ -579,7 +579,7 @@ func (s *Service) runPlacementFallback(ctx context.Context, p *TaskPlan, idx int
 
 	pl := newPlacement("auto", "enforce")
 	pl.TaskID = pt.TodoID
-	pctx := context.WithValue(ctx, placementKey{}, pl)
+	pctx := context.WithValue(s.withVisitorOrigin(ctx, p.Conversation), placementKey{}, pl)
 
 	alt, ok := s.recommendPlanMachine(pctx, pt, pl)
 	var failReason string
@@ -712,7 +712,7 @@ func (s *Service) assignPendingPlacement(
 	reasonKey, reason string,
 	audit *placement,
 ) (*placementAssignResult, error) {
-	ctx, cancel, budget := s.placementAssignBudgetContext(ctx)
+	ctx, cancel, budget := s.placementAssignBudgetContext(s.withVisitorOrigin(ctx, conversation))
 	defer cancel()
 	requestCtx := placementAssignRequestContext(ctx)
 	if timeout := placementAssignRPCError(ctx, targetMachine, budget, nil); timeout != nil {

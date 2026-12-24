@@ -30,6 +30,15 @@ func (h *larkModelTestHub) DeviceCall(ctx context.Context, call assistant.Device
 }
 
 func TestPersonaSettingsLarkAgentModelAndEffort(t *testing.T) {
+	testLarkModelSetting(t, models.PurposeLarkAgent, "assistant")
+}
+
+func TestPersonaSettingsVisitorAgentModelAndEffort(t *testing.T) {
+	testLarkModelSetting(t, models.PurposeLarkxGuestAgent, "agent.new")
+}
+
+func testLarkModelSetting(t *testing.T, id, parent string) {
+	t.Helper()
 	ctx := t.Context()
 	hub := &larkModelTestHub{batchTestHub: newBatchTestHub("en", false, assistant.Device{ID: "server", Name: "server", Online: true, Reachable: true, ClaudeVersion: "2.1.300"})}
 	store := newDurableBatchMemStore()
@@ -41,7 +50,7 @@ func TestPersonaSettingsLarkAgentModelAndEffort(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PutSetting(ctx, models.ModelRecordKey("assistant"), models.ModelRecord{
+	if err := store.PutSetting(ctx, models.ModelRecordKey(parent), models.ModelRecord{
 		Revision: 1,
 		Binding:  assistantwire.ModelBinding{Provider: "launcher.claude", Model: "conversation-default", Effort: "medium"},
 	}); err != nil {
@@ -53,11 +62,11 @@ func TestPersonaSettingsLarkAgentModelAndEffort(t *testing.T) {
 		Modules: []modapi.Module{},
 		Logf:    safeBatchLogf(t),
 	})
-	key := models.ModelKey(models.PurposeLarkAgent)
+	key := models.ModelKey(id)
 	readRecord := func() models.ModelRecord {
 		t.Helper()
 		var r models.ModelRecord
-		if _, err := store.Setting(ctx, models.ModelRecordKey(models.PurposeLarkAgent), &r); err != nil {
+		if _, err := store.Setting(ctx, models.ModelRecordKey(id), &r); err != nil {
 			t.Fatal(err)
 		}
 		return r
@@ -110,7 +119,7 @@ func TestPersonaSettingsLarkAgentModelAndEffort(t *testing.T) {
 	}
 
 	// A sparse model/effort edit keeps the provider, and null restores inheritance with the same revision rules.
-	req := httptest.NewRequest("PATCH", "/api/v1/model-config/purposes/"+models.PurposeLarkAgent, strings.NewReader(`{"revision":1,"model":"kuka-t","effort":"high"}`))
+	req := httptest.NewRequest("PATCH", "/api/v1/model-config/purposes/"+id, strings.NewReader(`{"revision":1,"model":"kuka-t","effort":"high"}`))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, req)

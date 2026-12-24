@@ -214,7 +214,7 @@ func (c *Component) applyBinding(ctx context.Context, id string, p ModelPurpose,
 			b.Model = "" // the parent explicitly ran without a model override
 		}
 	}
-	if id != "agent.new" {
+	if id != "agent.new" && id != PurposeLarkxGuestAgent {
 		if rt, _ := params["runtime"].(string); rt == "agentsdk" || rt == "cli" {
 			delete(params, "runtime")
 		}
@@ -232,7 +232,7 @@ func (c *Component) applyBinding(ctx context.Context, id string, p ModelPurpose,
 	}
 	if effort, _ := params["effort"].(string); strings.TrimSpace(effort) != "" {
 		b.Effort = strings.TrimSpace(effort)
-	} else if native, _ := params["launcher_default_effort"].(bool); id == "agent.new" && native && launcher != "" {
+	} else if native, _ := params["launcher_default_effort"].(bool); (id == "agent.new" || id == PurposeLarkxGuestAgent) && native && launcher != "" {
 		b.Effort = ""
 	} else if modelOverridden {
 		// An explicit model override different from the purpose's configured model must not inherit that

@@ -59,7 +59,7 @@ const visitorDepth = 64
 // origins, larkx's books), or a chain is too long to walk. It reads as a visitor's does and notes no visitor's mark
 // (VisitorCall) nor starts anything (KeepStart) until it can be told, which it is again once they read; it is no
 // visitor's tree.
-const Unsure = "?"
+const Unsure = requestrole.UnsureVisitor
 
 // VisitorOf is whose tree session on canonical machine is: the root (the visitor's full session or guest) that its own
 // record, or that of a session it came from however far back, names; Unsure; "" when it is none of theirs. step tells

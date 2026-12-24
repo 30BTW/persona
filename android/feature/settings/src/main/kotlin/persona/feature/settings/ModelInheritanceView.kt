@@ -33,7 +33,7 @@ private val ASSISTANT_CHILD_ORDER = listOf(
     "schedule.default",
     "health.workout",
 )
-private val AGENT_CHILD_ORDER = listOf("inbox.agent")
+private val AGENT_CHILD_ORDER = listOf("inbox.agent", "larkx.guest.agent")
 private val KB_DIRECT_CHILD_ORDER = listOf("meeting.minutes", "inbox.triage")
 private val TRIAGE_CHILD_ORDER = listOf("agent.delegate", "translate", "owner_words.triage")
 

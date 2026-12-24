@@ -18,7 +18,7 @@ import (
 
 // Ordered backup model chains for kind=launcher purposes.
 //
-// Each editable launcher purpose (assistant, agent.new, inbox.agent, lark.agent, larkx.guest,
+// Each editable launcher purpose (assistant, agent.new, inbox.agent, lark.agent, larkx.guest, larkx.guest.agent,
 // meeting.room, review.code, assistant.main, assistant.supervise, owner_words.progress, task.*)
 // may optionally store an ordered list of backup (provider, model, effort) bindings on its
 // ModelRecord.Fallbacks. When unset (the default), runtime resolution is unchanged.

@@ -97,7 +97,7 @@ The chain follows a shared purpose's owner record and can combine a purpose's ow
 
 ### Ordered backup model chains on a launcher purpose
 
-An editable `kind: "launcher"` purpose (`assistant`, `agent.new`, `inbox.agent`, `lark.agent`, `larkx.guest`, `meeting.room`, `review.code`, `assistant.main`, `assistant.supervise`, `owner_words.progress`, `schedule.default`, `health.workout`, `task.*`) accepts `"fallbacks": [{"provider": "launcher.<name>", "model": "<id>", "effort": "<level>"}]` through the revision-checked `PUT` / `PATCH /api/v1/model-config/purposes/{id}` route. Up to eight ordered backups may be configured; `null` or `[]` clears the list, and sparse binding saves or profile switches preserve it. When unset, existing single-model behavior is unchanged and the field is omitted on the wire.
+An editable `kind: "launcher"` purpose (`assistant`, `agent.new`, `inbox.agent`, `lark.agent`, `larkx.guest`, `larkx.guest.agent`, `meeting.room`, `review.code`, `assistant.main`, `assistant.supervise`, `owner_words.progress`, `schedule.default`, `health.workout`, `task.*`) accepts `"fallbacks": [{"provider": "launcher.<name>", "model": "<id>", "effort": "<level>"}]` through the revision-checked `PUT` / `PATCH /api/v1/model-config/purposes/{id}` route. Up to eight ordered backups may be configured; `null` or `[]` clears the list, and sparse binding saves or profile switches preserve it. When unset, existing single-model behavior is unchanged and the field is omitted on the wire.
 
 - **Defaults for model-less scheduled tasks and the workout analysis** (#38845): `schedule.default` is the model of a scheduled follow-up or routine running in its own conversation that names no tier, launcher, model or effort (follow-ups returning to their origin conversation keep that conversation's model), and `health.workout` is the model of the automatic post-workout analysis (a Health-space task whose id starts with `workout-`). Both are `launcher` purposes that inherit Conversation defaults until they get a binding of their own, so a hub that sets neither resolves exactly as before, and setting one never reads or writes the main chat's record. A task's own record or tier still wins; the task's baseline is `health.workout` for a workout report and `schedule.default` for every other task. They are edited through `PUT` / `PATCH /api/v1/model-config/purposes/{id}` and through `persona_settings` (`model_config.schedule.default`, `model_config.health.workout`), with the same revision, compatibility and provider-delete checks as other launcher overrides. When `health.workout` is set, a workout report whose Health chat runs on a different model or has no matching pick starts in its own Health conversation on `health.workout` rather than falling back to the main chat. They are deliberately not rows of the legacy catalog (`GET /api/v1/model-config`), so older clients see the same list; the inheritance view lists them under Conversation defaults. Code: `server/internal/assistant/models/scheduled_defaults.go`.
 
@@ -113,7 +113,7 @@ It is returned by the model-configuration list and detail endpoints, never store
 | Purpose | `kind` | `launch` | Execution |
 | --- | --- | --- | --- |
 | `assistant`, `schedule`, `schedule.default`, `health.workout`, `task.*`, `assistant.supervise`, `meeting.room`, `inbox.agent`, `lark.agent` | `launcher` | `headless` | Background process, without a terminal panel (`meeting.room`: always Claude Code's CLI, #7980) |
-| `agent.new` | `launcher` | `engine` | Interactive Agent in the target computer's terminal host |
+| `agent.new`, `larkx.guest.agent` | `launcher` | `engine` | Interactive Agent in the target computer's terminal host |
 | `kb`, `inbox.triage`, `agent.delegate`, `meeting.minutes`, other API purposes, `extension.*` | `api` | omitted | HTTP requests sent directly by the assistant; with a Claude Code, Codex, or Antigravity launcher that has no Messages gateway picked, one isolated headless CLI run (`claude -p`, `codex exec`, or `agy -p`) per request on the main chat's computer (#5823, #12027) |
 | `plugin.*` | `plugin` | omitted | The plugin's own model service |
 
@@ -810,6 +810,17 @@ GET `/api/v1/model-config/purposes/lark.agent` returns this purpose's own revisi
 **Dormant settings do not revive:** new user saves use `model_config.overrides.v1.lark.agent`. The retired `model_config.lark.agent` record, its revision, and old extension launcher defaults are neither copied nor consulted. Before the first new save, the independent revision is 0 and the override is empty, even when the old record exists. Reset stores an empty binding at the next revision in the new namespace; it never falls back to the retired record. Category-default/provider assignment does not populate the opt-in record, and provider deletion protects a provider used only by this override.
 
 The web catalog includes the separate row and a reset-to-follow action. Android uses its existing `/agent` model entry and editor. The Apple editor edits a child with writable `fields` in place and redirects a read-only one to its category (#5925, #6029).
+
+## Agents started by private-chat guests
+
+With `guest_dm_full_session=true`, **Agents for private-chat guests** (`larkx.guest.agent`) sets the default for work
+delegated from the visitor's DM, including planned tasks and nested Agents. The conversation itself uses `larkx.guest`.
+The new use follows **Agents** (`agent.new`) until configured. Leaving it empty preserves existing launch behavior,
+including a spawned task following its parent. Explicit launcher, model and role choices still take precedence.
+Visitor isolation and read-only checks still apply to the selected launcher and its backups.
+
+In `persona_settings`, set `model_config.larkx.guest.agent` to a launcher provider or a sparse provider, model and
+effort object. Approve the change on the confirmation card. Set it to `null` to follow Agents again.
 
 ## AI twin override (#4232)
 

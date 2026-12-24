@@ -27,6 +27,9 @@ func Outward(ctx context.Context) bool {
 // hands an Agent leaves out the owner's memory and notes, and the follow-ups it lists or cancels are its tree's alone.
 type visitorKey struct{}
 
+// UnsureVisitor marks a call whose ownership could not be established.
+const UnsureVisitor = "?"
+
 // WithVisitor is ctx marked as that of a tool call from a conversation or an Agent of root's tree ("": none).
 func WithVisitor(ctx context.Context, root string) context.Context {
 	if root == "" {

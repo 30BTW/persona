@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/larkxdm"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/secrets"
 	"github.com/nwverse/persona/server/internal/assistant/titlelang"
 	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
@@ -323,30 +324,8 @@ func (s *Service) AgentResumeParams(ctx context.Context, p AgentResumeParams) (m
 		return nil, badRequest(i18n.ErrEnglish("assistant-tasks.speed_resume", i18n.Args{"speed": fmt.Sprintf("%q", strings.TrimSpace(sp))}), s.models().RequestCtxLang(ctx))
 	}
 	delete(params, "speed")
-	q := map[string]any{}
-	if err := s.models().ApplyModel(ctx, "agent.new", q); err != nil {
-		s.logf("resume %s: 新建 Agent's launcher not applied: %v", p.SessionID, err)
-		return params, nil
-	}
-	// One the computer lacks gives way to one it has (#2640; a default is never refused).
-	if m, ok := s.device(ctx, p.MachineID); ok {
-		savedLauncher, savedEffort := q["launcher"], q["effort"]
-		if _, _, err := s.models().FitLauncher(ctx, m, models.StartPick{}, q); err != nil {
-			s.logf("resume %s: the New Agent launcher not applied: %v", p.SessionID, err)
-			return params, nil
-		}
-		if q["launcher"] == savedLauncher && savedEffort != nil && q["effort"] == nil {
-			q["effort"] = savedEffort
-		}
-	}
-	if name, _ := q["launcher"].(string); s.models().LauncherScopeErr(ctx, p.MachineID, name) != nil {
-		return params, nil // out of this computer's scope: the message goes as it was
-	}
-	for _, k := range []string{"launcher", "model", "effort", "orchestrator", "model_fingerprint", "proc_fingerprint"} {
-		if v, ok := q[k]; ok {
-			params[k] = v
-		}
-	}
+	ctx = requestrole.WithVisitor(ctx, s.visitorOfNonGuest(ctx, p.MachineID, p.SessionID))
+	s.models().ApplyResumeDefault(ctx, p.MachineID, p.SessionID, params)
 	return params, nil
 }
 

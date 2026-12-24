@@ -102,19 +102,30 @@ func TestPurposePoolPatchInheritanceAndFallback(t *testing.T) {
 		t.Fatalf("expected pool to survive non-pool write, got rec=%+v err=%v", rec, err)
 	}
 
-	// 4. Inheritance: agent.new, assistant.supervise, inbox.agent, and lark.agent follow assistant.main.
-	for _, id := range []string{PurposeMain, "agent.new", PurposeSupervise, PurposeAgent, PurposeLarkAgent} {
+	// 4. Agent and supervision defaults inherit the main pool.
+	for _, id := range []string{PurposeMain, "agent.new", PurposeSupervise, PurposeAgent, PurposeLarkAgent, PurposeLarkxGuestAgent} {
 		if got := c.PurposeLaunchPool(ctx, id); got != "chat" {
 			t.Errorf("PurposeLaunchPool(%s) = %q, want chat", id, got)
 		}
 	}
 
-	// An explicit model binding on a child purpose stops pool inheritance.
-	if err := c.WriteModelRecord(ctx, PurposeLarkAgent, 0, assistantwire.ModelBinding{Provider: "launcher.claude"}, nil, false); err != nil {
-		t.Fatalf("WriteModelRecord(lark.agent): %v", err)
+	// A guest Agent follows the new-Agent pool even when it differs from the main pool.
+	coding := proto.ExecutionPoolID("coding")
+	if err := c.WriteModelRecord(ctx, "agent.new", 0, assistantwire.ModelBinding{}, nil, false, &coding); err != nil {
+		t.Fatal(err)
 	}
-	if got := c.PurposeLaunchPool(ctx, PurposeLarkAgent); got != "" {
-		t.Fatalf("PurposeLaunchPool(lark.agent) with explicit override = %q, want empty", got)
+	if got := c.PurposeLaunchPool(ctx, PurposeLarkxGuestAgent); got != "coding" {
+		t.Fatalf("guest Agent pool = %q, want coding", got)
+	}
+
+	// An explicit model binding on a child purpose stops pool inheritance.
+	for _, id := range []string{PurposeLarkAgent, PurposeLarkxGuestAgent} {
+		if err := c.WriteModelRecord(ctx, id, 0, assistantwire.ModelBinding{Provider: "launcher.claude"}, nil, false); err != nil {
+			t.Fatalf("WriteModelRecord(%s): %v", id, err)
+		}
+		if got := c.PurposeLaunchPool(ctx, id); got != "" {
+			t.Fatalf("PurposeLaunchPool(%s) with explicit override = %q, want empty", id, got)
+		}
 	}
 
 	// 5. purposePoolBinding resolves the pool into launch settings, and falls back when blocked.

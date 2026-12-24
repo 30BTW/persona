@@ -162,3 +162,32 @@ func StartPlan(p assistantwire.AgentStartParams, note string) assistantwire.Agen
 	}
 	return plan
 }
+
+// ApplyResumeDefault supplies an unrecorded launcher's defaults when the
+// destination can run them. An unavailable default leaves the resume alone.
+func (c *Component) ApplyResumeDefault(ctx context.Context, machine, session string, params map[string]any) {
+	q := map[string]any{}
+	if err := c.ApplyModel(ctx, AgentDefaultPurpose(ctx), q); err != nil {
+		c.host.Logf("resume %s: the New Agent launcher not applied: %v", session, err)
+		return
+	}
+	// One the computer lacks gives way to one it has (#2640; a default is never refused).
+	if m, ok := c.host.Device(ctx, machine); ok {
+		savedLauncher, savedEffort := q["launcher"], q["effort"]
+		if _, _, err := c.FitLauncher(ctx, m, StartPick{}, q); err != nil {
+			c.host.Logf("resume %s: the New Agent launcher not applied: %v", session, err)
+			return
+		}
+		if q["launcher"] == savedLauncher && savedEffort != nil && q["effort"] == nil {
+			q["effort"] = savedEffort
+		}
+	}
+	if name, _ := q["launcher"].(string); c.LauncherScopeErr(ctx, machine, name) != nil {
+		return // out of this computer's scope: the message goes as it was
+	}
+	for _, k := range []string{"launcher", "model", "effort", "orchestrator", "model_fingerprint", "proc_fingerprint"} {
+		if v, ok := q[k]; ok {
+			params[k] = v
+		}
+	}
+}

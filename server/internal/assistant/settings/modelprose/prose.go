@@ -4,12 +4,12 @@
 package modelprose
 
 // CatalogProse is the catalog description of a model group setting named label: what get, set and test do
-// and the values set takes. larkStyle groups take an object and inherit the conversation defaults; canFollow groups
+// and the values set takes. larkStyle groups take an object and inherit their parent purpose; canFollow groups
 // accept null to follow their default.
 func CatalogProse(label string, larkStyle, canFollow bool) (about, value string) {
 	value = "provider ID string from get's purpose.provider_ids (set and test)"
 	if larkStyle {
-		about = "model and thinking effort for " + label + " conversations; get returns the effective binding, override, revision and valid provider IDs; set waits for phone approval and writes the same record as Settings › Model configuration › " + label + "; empty provider/model/effort inherit the conversation defaults; test makes one bounded connection request and saves nothing"
+		about = "model and thinking effort for " + label + "; get returns the effective binding, override, revision and valid provider IDs; set waits for phone approval and writes the same record as Settings › Model configuration › " + label + "; empty provider/model/effort follow the parent purpose; test makes one bounded connection request and saves nothing"
 		value = `{"provider": provider ID from purpose.provider_ids, "model": model id or null, "effort": effort or null}; only fields to change, or null to clear the whole override and inherit; a provider ID string is also accepted and clears that provider's old model/effort/permission mode`
 		return about, value
 	}

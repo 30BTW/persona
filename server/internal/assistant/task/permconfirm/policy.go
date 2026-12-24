@@ -179,7 +179,7 @@ func AgentManagedPermission(ctx context.Context, modelSvc *models.Component, def
 			}
 		}
 	}
-	b, err := modelSvc.ResolveModel(ctx, "agent.new")
+	b, err := modelSvc.ResolveModel(ctx, models.AgentDefaultPurpose(ctx))
 	return err == nil && b.PermissionMode == ""
 }
 

@@ -55,6 +55,15 @@ func (s *Service) visitor(ctx context.Context, machine, session string) string {
 	}, larkxComponent(s).VisitorKept)
 }
 
+// withVisitorOrigin restores a plan's caller when placement or approval runs
+// after the originating tool call. A live caller's tree still takes precedence.
+func (s *Service) withVisitorOrigin(ctx context.Context, origin string) context.Context {
+	if requestrole.Visitor(ctx) != "" || origin == "" {
+		return ctx
+	}
+	return requestrole.WithVisitor(ctx, s.visitor(ctx, "", origin))
+}
+
 // visitorTodo is whose visitor's tree what a call hands an Agent for to-do id is: the call's, or the to-do's origin's.
 func (s *Service) visitorTodo(ctx context.Context, id any) string {
 	name, _ := id.(string)

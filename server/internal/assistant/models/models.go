@@ -168,11 +168,11 @@ var ModelCategoryIDs = []string{"assistant", "agent.new", "kb", "inbox.triage", 
 // in the order of Agents' uses, then the background supervisor's (#5806), then the In-meeting conversation's and
 // Meeting minutes' (#7980), then Main chat and Code review (review.code), last so the rows the apps drew before each
 // was listed keep their order; category-default assignment and model profiles must not write them.
-var ModelConfigIDs = append(slices.Clone(ModelCategoryIDs), PurposeAgent, PurposeLarkAgent, PurposeLarkxGuest, PurposeSupervise, kb.PurposeMeetingRoom, kb.PurposeMeetingMinutes, PurposeMain, PurposeReviewCode, PurposeReviewPlan)
+var ModelConfigIDs = append(slices.Clone(ModelCategoryIDs), PurposeAgent, PurposeLarkAgent, PurposeLarkxGuest, PurposeLarkxGuestAgent, PurposeSupervise, kb.PurposeMeetingRoom, kb.PurposeMeetingMinutes, PurposeMain, PurposeReviewCode, PurposeReviewPlan)
 
-// AgentsOverride: a use of Agents the user may set apart (the AI twin, #4232). Lark /agent keeps its own record and
+// AgentsOverride reports uses the user can set apart from Agents. Lark /agent keeps its own record and
 // storage namespace but follows the conversation defaults, so it is not an Agents override.
-func AgentsOverride(id string) bool { return id == PurposeAgent }
+func AgentsOverride(id string) bool { return id == PurposeAgent || id == PurposeLarkxGuestAgent }
 
 const PurposeMain = dispatchcap.PurposeMain
 
@@ -238,6 +238,8 @@ const (
 	// It inherits the conversation defaults but can be set apart so visitor research uses a bounded,
 	// cost-appropriate model without changing the owner's main chat.
 	PurposeLarkxGuest = "larkx.guest"
+	// PurposeLarkxGuestAgent is the engine default for Agents delegated by a private DM visitor's tree.
+	PurposeLarkxGuestAgent = "larkx.guest.agent"
 	// PurposeSuggestNext is the small model that proposes a next message for a watched chat (suggest_next.go).
 	PurposeSuggestNext = "suggest.next"
 	// PurposeSupervise is the model purpose the background supervisor runs under; it inherits the main chat's.
@@ -288,6 +290,7 @@ var ModelPurposes = []ModelPurpose{
 	// Allowlisted private-DM visitor research guests run the same isolated Claude Code launcher but may be bound to
 	// their own model/effort; empty binding follows Conversation defaults like lark.agent.
 	inheritedModelPurpose(ModelPurpose{ID: PurposeLarkxGuest, Group: "group_agents", Kind: "launcher"}, "assistant"),
+	inheritedModelPurpose(ModelPurpose{ID: PurposeLarkxGuestAgent, Group: "group_agents", Kind: "launcher"}, "agent.new"),
 	sharedModelPurpose(ModelPurpose{ID: "inbox.judge", Group: "group_triage", Kind: "api"}, "inbox.triage"),
 	sharedModelPurpose(ModelPurpose{ID: "agent.triage", Group: "group_triage", Kind: "api"}, "inbox.triage"),
 	// Tagging what a conversation says with information categories (info_tag.go, #13246): short calls with no tools,
@@ -448,9 +451,10 @@ func ModelKey(id string) string { return ModelKeyPrefix + id }
 
 // The AI twin, Lark /agent and a task's own use were retired with category-only settings. A fresh namespace keeps
 // dormant records (model_config.inbox.agent, model_config.lark.agent, model_config.task.<id>) inert, including their
-// revisions. Only a new user save creates such a record.
+// revisions. Only a new user save creates such a record. Newer AgentsOverride purposes such as larkx.guest.agent
+// have no dormant records, so they use the ordinary model_config. prefix.
 func ModelRecordKey(id string) string {
-	if AgentsOverride(id) || id == PurposeLarkAgent || IsTaskPurpose(id) {
+	if id == PurposeAgent || id == PurposeLarkAgent || IsTaskPurpose(id) {
 		return ModelOverrideKeyPrefix + id
 	}
 	return ModelKey(id)
@@ -621,7 +625,7 @@ func (c *Component) ModelPurposeDef(ctx context.Context, id string) (ModelPurpos
 	if p, ok := builtinModelPurpose(id); ok {
 		p = p.Localized(l)
 		p.CategoryID = cmp.Or(p.Parent, p.ID)
-		if p.Kind == "launcher" && p.ID != "agent.new" && p.ID != PurposeReviewCode {
+		if p.LaunchForm() == "headless" {
 			p.MachineID = c.host.Settings(ctx).machineID
 		}
 		if p.ID == "inbox.agent" {

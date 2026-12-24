@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	assistantsettings "github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -363,13 +364,14 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 		// shows. Without a main conversation the scope is "" and the leader sees every task, as under the standard profile.
 		return prompts.RenderSnapshotDirect(models.BriefingHintsSnapshot(ctx, s.models(), livesnapshot.Direct(out, scope, true)), out.Language), rev
 	}
+	visitor := s.visitor(ctx, machine, self)
 	if cfg.collaborationRolesOn() {
 		s.addSnapshotRoles(ctx, &out)
 	} else {
 		if out.ModelProfile = s.modelProfileContext(ctx); out.ModelProfile != nil && len(out.ModelProfile.Tiers) > 0 && lookup != nil {
 			out.ModelProfile.Lookup = lookup()
 		}
-		out.DefaultCodingAgent = s.models().DefaultCodingAgentSummary(ctx)
+		out.DefaultCodingAgent = s.models().DefaultCodingAgentSummary(requestrole.WithVisitor(ctx, visitor))
 	}
 	out.Quota = livesnapshot.Quota(usage, usageKnown, out.Now, out.Now.Location(), s.logicalHistory().PhysicalDevices()) // the model allowance line and coarse guardrails (#34143)
 	if background {
@@ -382,7 +384,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	if out.NoOverview && cs.phone.Active(machine, self, out.Now) && (!background || backgroundKeepsContext(cfg)) {
 		out.NoPhone, out.Apps = false, snap.Apps
 	}
-	return livesnapshot.Fit(livesnapshot.Visitor(out, s.visitor(ctx, machine, self) != ""), autonomy.SnapshotBudget(s.settings(ctx).OrchestrationPolicy, snapshotBudget)), rev // a visitor's: none of the owner's own life
+	return livesnapshot.Fit(livesnapshot.Visitor(out, visitor != ""), autonomy.SnapshotBudget(s.settings(ctx).OrchestrationPolicy, snapshotBudget)), rev // a visitor's: none of the owner's own life
 }
 
 func (s *Service) addSnapshotRoles(ctx context.Context, out *prompts.Snapshot) {

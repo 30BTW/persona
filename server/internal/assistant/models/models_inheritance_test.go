@@ -161,6 +161,7 @@ func TestModelInheritanceCatalog(t *testing.T) {
 	}{
 		{PurposeLarkAgent, "assistant", "assistant"},
 		{PurposeAgent, "agent.new", "agent.new"},
+		{"larkx.guest.agent", "agent.new", "agent.new"},
 		{kb.PurposeMeetingMinutes, "kb", "kb"},
 		{"extension.stored-example", "kb", "kb"},
 		{"inbox.triage", "kb", "kb"},

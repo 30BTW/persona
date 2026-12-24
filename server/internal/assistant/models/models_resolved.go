@@ -1202,10 +1202,10 @@ func localEffortAppliesToModel(agent, model string, local *proto.LocalCLIDefault
 	return effortAllowedForModel(local.Effort, allowed)
 }
 
-// DefaultCodingAgentSummary describes the configured Coding (agent.new) default for the snapshot line using stored
+// DefaultCodingAgentSummary describes this conversation's default for new Agents for the snapshot line using stored
 // bindings and managed metadata only (never RPCs), so main chat and orchestrators honor it instead of guessing.
 func (c *Component) DefaultCodingAgentSummary(ctx context.Context) string {
-	b, err := c.ResolveModel(ctx, "agent.new")
+	b, err := c.ResolveModel(ctx, AgentDefaultPurpose(ctx))
 	if err != nil || b.Provider == "" {
 		return ""
 	}

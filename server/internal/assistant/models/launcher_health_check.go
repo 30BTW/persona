@@ -143,7 +143,7 @@ func (c *Component) StartLauncher(ctx context.Context, launcher string) string {
 	if launcher != "" {
 		return launcher
 	}
-	if b, err := c.ResolveModel(ctx, "agent.new"); err == nil {
+	if b, err := c.ResolveModel(ctx, AgentDefaultPurpose(ctx)); err == nil {
 		if name, ok := strings.CutPrefix(b.Provider, "launcher."); ok && name != "" {
 			return name
 		}

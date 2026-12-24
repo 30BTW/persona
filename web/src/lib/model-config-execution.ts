@@ -483,7 +483,7 @@ export function summarizeResetImpact(purposes: ModelPurpose[]): ResetImpactSumma
 }
 
 const ASSISTANT_CHILD_ORDER = ["assistant.main", "assistant.supervise", "meeting.room", "lark.agent", "larkx.guest", "owner_words.progress", "schedule.default", "health.workout"];
-const AGENT_CHILD_ORDER = ["inbox.agent"];
+const AGENT_CHILD_ORDER = ["inbox.agent", "larkx.guest.agent"];
 const KB_DIRECT_CHILD_ORDER = ["meeting.minutes", "inbox.triage"];
 const TRIAGE_CHILD_ORDER = ["agent.delegate", "translate", "owner_words.triage"];
 

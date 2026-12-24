@@ -60,7 +60,7 @@ func TestSixModelCategoriesCatalog(t *testing.T) {
 			t.Fatalf("category missing scope or editor: %+v", p)
 		}
 	}
-	want := []string{"assistant", "agent.new", "kb", "inbox.triage", "agent.delegate", "translate", models.PurposeAgent, models.PurposeLarkAgent, models.PurposeLarkxGuest, models.PurposeSupervise, kb.PurposeMeetingRoom, kb.PurposeMeetingMinutes, models.PurposeMain, models.PurposeReviewCode, models.PurposeReviewPlan}
+	want := []string{"assistant", "agent.new", "kb", "inbox.triage", "agent.delegate", "translate", models.PurposeAgent, models.PurposeLarkAgent, models.PurposeLarkxGuest, "larkx.guest.agent", models.PurposeSupervise, kb.PurposeMeetingRoom, kb.PurposeMeetingMinutes, models.PurposeMain, models.PurposeReviewCode, models.PurposeReviewPlan}
 	if !reflect.DeepEqual(ids, want) || !reflect.DeepEqual(ids, models.ModelConfigIDs) {
 		t.Fatalf("catalog is not the ordered categories, the AI twin, Lark /agent, the private-chat guest research, the background supervisor and the two meeting purposes: %v", ids)
 	}

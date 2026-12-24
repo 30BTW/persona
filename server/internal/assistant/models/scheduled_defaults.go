@@ -31,13 +31,13 @@ func TaskDefaultPurpose(taskID string) string {
 
 // SettingsModelGroupIDs returns the model-config purposes exposed through persona_settings (model_config.<id>).
 func SettingsModelGroupIDs() []string {
-	return append(slices.Clone(BackgroundModelGroupIDs), PurposeLarkAgent, PurposeLarkxGuest, PurposeScheduleDefault, PurposeWorkoutReport)
+	return append(slices.Clone(BackgroundModelGroupIDs), PurposeLarkAgent, PurposeLarkxGuest, PurposeLarkxGuestAgent, PurposeScheduleDefault, PurposeWorkoutReport)
 }
 
 // IsConversationModelGroup reports whether id uses the conversation-override persona_settings contract:
-// sparse {provider, model, effort} edits, a provider string, or null to revert to Conversation defaults.
+// sparse {provider, model, effort} edits, a provider string, or null to follow the parent purpose.
 func IsConversationModelGroup(id string) bool {
-	return id == PurposeLarkAgent || id == PurposeLarkxGuest || id == PurposeScheduleDefault || id == PurposeWorkoutReport
+	return id == PurposeLarkAgent || id == PurposeLarkxGuest || id == PurposeLarkxGuestAgent || id == PurposeScheduleDefault || id == PurposeWorkoutReport
 }
 
 // taskBaselinePurpose says whether parent is a purpose a scheduled task's baseline may come from.
