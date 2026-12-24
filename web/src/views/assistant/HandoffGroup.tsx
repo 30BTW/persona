@@ -65,6 +65,8 @@ type HandoffPlan = Pick<Handoff, "key" | "title" | "preset" | "presetDisplayName
   error?: string;
   todoId?: string;
   todoWriteSeq?: number;
+  /** Confirmed placement target from the started plan task, used when a narrow Core task summary has no linked agents yet. */
+  placedAgent?: { mid: string; sid: string };
   /** Legacy-hub confirmation: an explicit refetch finished, and when this id was first seen. */
   legacyRefetchDone?: boolean;
   firstSeenAt?: number;
@@ -103,6 +105,19 @@ export function taskHandoffs(todo: Todo | undefined, planned: HandoffPlan | unde
     }];
   }
   const failure = ((todo ? whyNotStarted(todo, plans) : undefined) ?? planned?.error)?.trim();
+  if (!failure && planned?.placedAgent && (!todo || todo.agents === undefined)) {
+    const { mid, sid } = planned.placedAgent;
+    return [{
+      key: `${mid}/${sid}`,
+      title: todo?.title ?? planned.title,
+      wake,
+      mid,
+      sid,
+      todo: todo?.id ?? planned.todoId,
+      quotaNote: planned.quotaNote,
+      preset, presetDisplayName, manager, agentKind, launcher,
+    }];
+  }
   const firstSeenElapsed = planned?.firstSeenAt ? Date.now() - planned.firstSeenAt : 0;
   const cardAt = since ? Date.parse(since) : NaN;
   const legacyElapsed = Number.isFinite(cardAt) ? Math.max(firstSeenElapsed, Date.now() - cardAt) : firstSeenElapsed;
@@ -322,12 +337,38 @@ function resolveHandoffPrerequisites(
 /** Live summary bucket of a single hand-off card, mirroring HandoffCard's own precedence. */
 export type HandoffBucket = "failed" | "interrupted" | "needs_you" | "starting" | "working" | "waiting_prerequisites" | "done" | "covered";
 
+/** Bucket for a narrow Core Task summary when its live Agent session is not in memory yet. */
+function narrowPhaseBucket(todo: Todo | undefined): HandoffBucket | undefined {
+  if (!todo || todo.phase === undefined) return undefined;
+  switch (todo.phase) {
+    case "done":
+    case "cancelled":
+      return "done";
+    case "needs_you":
+    case "pending_review":
+      return "needs_you";
+    case "working":
+      return todo.working?.reason === "starting" ? "starting" : "working";
+    case "waiting":
+      return "working";
+    case "idle": {
+      const r = todo.idle?.reason;
+      if (!r || r === "not_started" || r === "queued") return undefined;
+      if (r === "start_failed") return "failed";
+      return "done";
+    }
+    default:
+      return undefined;
+  }
+}
+
 export function handoffLiveBucket(h: Handoff, s: State, superseded?: ReadonlySet<string>): HandoffBucket {
   if (h.mid && h.sid) {
     const session = sessionIn(s, h.mid, h.sid);
-    const closed = Boolean(h.todo && s.todos.find((x) => x.id === h.todo)?.done_at);
+    const todoItem = h.todo ? s.todos.find((x) => x.id === h.todo) : undefined;
+    const closed = Boolean(todoItem?.done_at);
     if (!closed && interruption(session)) return "interrupted";
-    if (!session) return closed ? "done" : "starting";
+    if (!session) return closed ? "done" : (narrowPhaseBucket(todoItem) ?? "starting");
     const phase = stateOf(session);
     if (phase === "needs_you") return "needs_you";
     if (phase === "error") return "failed";
@@ -347,7 +388,7 @@ export function handoffLiveBucket(h: Handoff, s: State, superseded?: ReadonlySet
   if (h.waitingPrerequisites || (todoItem && resolveHandoffPrerequisites(todoItem, undefined, undefined, s.todos).waiting)) {
     return "waiting_prerequisites";
   }
-  return "starting";
+  return narrowPhaseBucket(todoItem) ?? "starting";
 }
 
 export interface HandoffSummarySegment {
@@ -580,9 +621,15 @@ function planHandoffs(plan: TaskPlan, plans: Record<string, TaskPlan>, state: St
     const startingFromQueue = Boolean(task.queue?.claimed)
       || (prereq.hadPrerequisites && !prereq.waiting && !placementWait && (!task.queue || (task.queue.key !== undefined && PREREQ_QUEUE_KEYS.has(task.queue.key))));
     const manager = plan.manager ?? todo?.manager ?? conversationManager(plan.conversation) ?? routedConversationManager(plan.conversation) ?? defaultManager();
+    const placedSid = task.placement?.session_id?.trim() || "";
+    const placedMid = task.placement?.choice?.trim() || task.placement?.target?.trim() || task.machine?.trim() || "";
+    const placedAgent = placedSid && placedMid && placedMid !== "auto" && task.placement?.status !== "failed"
+      ? { mid: placedMid, sid: placedSid }
+      : undefined;
     return taskHandoffs(todo, {
       key: `${plan.id}/${i}`, title: task.title, error: task.error, todoId: id, superseded,
       todoWriteSeq: task.todo_write_seq,
+      placedAgent,
       ...legacyRefetch(state, id),
       preset: task.resolved ? task.resolved.preset : task.dispatch?.tier || task.tier,
       presetDisplayName: task.resolved?.preset_display_name,

@@ -66,6 +66,14 @@ export interface PlanTask {
     workload?: string;
     candidate_machines?: string[];
   };
+  /** The hub's placement decision once the task started, carrying the chosen computer and session_id when confirmed. */
+  placement?: {
+    status?: string;
+    target?: string;
+    choice?: string;
+    session_id?: string;
+    at?: string;
+  };
   cwd: string;
   workspace?: TaskWorkspace;
   workspace_inferred?: boolean;

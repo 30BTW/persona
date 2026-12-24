@@ -357,6 +357,20 @@ describe("Agents from the sessions' own task links", () => {
     expect(withLinkedAgents([summary], rows)[0].agents?.map((a) => a.session_id)).toEqual(["s_mine"]);
   });
 
+  it("links completed_todo sessions for closed narrow Core summaries without leaking onto open tasks", () => {
+    const closed = taskSummaryToTodo(narrow("t_done", { phase: "done", done_at: at(5) }));
+    const open = taskSummaryToTodo(narrow("t_open", { phase: "working", working: { reason: "running" } }));
+    const rows = [
+      session("s_done", undefined, { completed_todo: { id: "t_done", title: "t_done" }, manager: "m1" }),
+      session("s_done_other", undefined, { completed_todo: { id: "t_done", title: "t_done" }, manager: "m2" }),
+      session("s_done_deleted", undefined, { completed_todo: { id: "t_done", title: "t_done" }, manager: "m1", deleted: true }),
+      session("s_open_released", undefined, { completed_todo: { id: "t_open", title: "t_open" }, manager: "m1" }),
+    ];
+    const [closedLinked, openLinked] = withLinkedAgents([closed, open], rows);
+    expect(closedLinked.agents?.map((a) => a.session_id)).toEqual(["s_done"]);
+    expect(openLinked.agents).toBeUndefined();
+  });
+
   it("leaves Agents a manager sent, rows with a view and To-dos rows alone", () => {
     const detail = { ...thin("t_ask"), agents: [agent("s_elsewhere")] };
     const rows = [detail, full("t_run"), { ...thin("t_new"), phase: undefined }];
