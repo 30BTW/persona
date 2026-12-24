@@ -23,7 +23,6 @@ func (n *Node) cliCapabilityEngine(launcher string) assistantwire.CLIEngine {
 	if runtime := n.runtimes.launcherRuntime(launcher); runtime != nil {
 		return assistantwire.EngineForCLIName(runtime.agent())
 	}
-	// A previously observed shell launcher is safe to classify without running any startup scripts.
 	probeCache.Lock()
 	defer probeCache.Unlock()
 	return assistantwire.EngineForCLIName(probeCache.got[launcher].Agent)
@@ -53,11 +52,13 @@ func (n *Node) addContextInventory(s *proto.Session, p *codexListPass) {
 
 func (n *Node) contextSources(s *proto.Session, detail bool) localext.ContextSources {
 	src := localext.ContextSources{Home: n.home}
+	if detail && (s.Agent == "codex" || s.Agent == "claude") {
+		src.TranscriptPath = n.transcriptPath(s.SessionID)
+	}
 	switch s.Agent {
 	case "codex":
 		src.Profile = n.codexHomeOf(s.SessionID)
 	case "claude":
-		// Use the most recent process scan without triggering another one.
 		if dirs := n.cdirs; dirs != nil {
 			dirs.mu.Lock()
 			src.Profile = dirs.bySession[s.SessionID].ConfigDir
@@ -66,26 +67,25 @@ func (n *Node) contextSources(s *proto.Session, detail bool) localext.ContextSou
 		if src.Profile == "" && !s.Assistant && (n.sessionScope != nil || os.Getenv("CLAUDE_CONFIG_DIR") != "") {
 			src.Profile = n.defaultClaudeDir()
 		}
-		var path string
-		if detail {
-			path = n.transcriptPath(s.SessionID)
-		}
 		n.mu.Lock()
-		if path != "" {
-			src.Deferred = n.metas[path].contextStats.DeferredMCPTools()
+		if src.TranscriptPath != "" {
+			src.Deferred = n.metas[src.TranscriptPath].contextStats.DeferredMCPTools()
 		}
 		src.Tools = n.ctxTools[s.SessionID]
 		n.mu.Unlock()
 	case agyAgent:
 		if detail || len(s.ContextBreakdown().MCPServers) == 0 {
-			conversation, _, _ := agyswarm.ExtractConversationID(s.SessionID, s.SourceInstanceID)
-			src.Profile = n.agyRootKnownFor(conversation)
+			conv, _, _ := agyswarm.ExtractConversationID(s.SessionID, s.SourceInstanceID)
+			if detail {
+				conv = cmp.Or(conv, n.agyHandoffConversation(s.SessionID))
+				src.TranscriptPath = n.agyTranscriptFilePath(conv)
+			}
+			src.Profile = n.agyRootKnownFor(conv)
 		}
 	}
 	return src
 }
 
-// Resolve only published sessions. A request never supplies a path.
 func (n *Node) sessionContextDetail(ctx context.Context, id string) (*localext.ContextDetail, error) {
 	n.mu.Lock()
 	var s *proto.Session
@@ -97,7 +97,7 @@ func (n *Node) sessionContextDetail(ctx context.Context, id string) (*localext.C
 		if guest, _, _, _, _ := n.guestSessionInfoFast(id, s.Cwd); !guest {
 			src := n.contextSources(s, true)
 			src.AssistantDir = n.assistantDirOf(".persona/assistant")
-			src.MemoryDir = n.memoryDir(cmp.Or(s.Cwd, src.AssistantDir))
+			src.MemoryDir, src.Visitor, src.CanonicalSession, src.DiscoverMCP = n.memoryDir(cmp.Or(s.Cwd, src.AssistantDir)), n.isVisitorSession(s.SessionID), n.canonicalAssistantSession(s.SessionID), n.discoverMCP
 			return src.Collect(ctx, s)
 		}
 	}

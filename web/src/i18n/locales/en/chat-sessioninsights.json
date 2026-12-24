@@ -101,5 +101,20 @@
   "inspector_scope_workspace": "Workspace",
   "inspector_scope_supervision": "Supervision policy",
   "inspector_scope_user": "User",
-  "inspector_scope_builtin": "Built-in"
+  "inspector_scope_builtin": "Built-in",
+  "inspector_scope_runtime": "Runtime",
+  "inspector_view_order": "Send order",
+  "inspector_order_count": "{count} items",
+  "inspector_inj_handoff": "Segment handoff",
+  "inspector_inj_snapshot": "Live snapshot",
+  "inspector_inj_channel": "Channel request",
+  "inspector_inj_supervision": "Supervision notice",
+  "inspector_inj_task_notice": "Task notice",
+  "inspector_inj_followup": "Scheduled follow-up",
+  "inspector_inj_memory": "Memory index",
+  "inspector_inj_quote": "Quoted context",
+  "inspector_inj_forward": "Forwarded history",
+  "inspector_inj_extension_event": "Extension event",
+  "inspector_tool_input": "Input",
+  "inspector_tool_output": "Output"
 }

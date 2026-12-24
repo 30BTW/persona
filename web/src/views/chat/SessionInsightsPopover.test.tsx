@@ -784,4 +784,101 @@ describe("context inspector review regressions", () => {
       expect(document.activeElement).toBe(document.querySelector("[data-context-inspector]"));
     } finally { focus.mockRestore(); }
   });
+
+  it("scopes logical conversations to the active segment, renders Markdown/JSON/handoff cleanly, distinguishes duplicate rules, and toggles Send order", async () => {
+    const session: Session = {
+      ...baseSession,
+      agent: "codex",
+      assistant: true,
+      context_breakdown: {
+        source: "estimated",
+        system_and_rules: 300,
+        tools_and_mcp: 120,
+        conversation: 400,
+        tool_outputs: 200,
+      },
+    };
+    const mergedItems: Item[] = [
+      { id: "old-u", seq: 1, role: "user", kind: "text", retired_segment: true, text: '<persona-context kind="owner-request">Prior channel prompt</persona-context>Old AGY message' },
+      { id: "old-tool", seq: 2, role: "assistant", kind: "tool_use", retired_segment: true, tool_name: "old_tool", tool_use_id: "old-c" },
+      { id: "old-res", seq: 3, role: "user", kind: "tool_result", retired_segment: true, tool_use_id: "old-c", text: "Old output" },
+      { id: "segment:seg2:u1", seq: 4, role: "user", kind: "text", text: '<persona-context>Snapshot details</persona-context>Active Codex question' },
+      { id: "segment:seg2:call1", seq: 5, role: "assistant", kind: "tool_use", tool_name: "mcp__persona__kb_search", tool_use_id: "c2", tool_input: { query: "inspector", limit: 5 } },
+      { id: "segment:seg2:res1", seq: 6, role: "user", kind: "tool_result", tool_use_id: "c2", text: '{"count":2,"items":["a","b"]}' },
+    ];
+    mocks.api.mockResolvedValue({
+      active_segment_id: "seg2",
+      active_segment_ordinal: 2,
+      rules: [
+        { id: "global-AGENTS.md", label: "AGENTS.md", scope: "global", estimated_tokens: 60, preview: "# Global Guidance\nUse **tokens**.", truncated: false },
+        { id: "assistant-AGENTS.md", label: "AGENTS.md", scope: "assistant", estimated_tokens: 40, preview: "# Assistant Guidance", truncated: false },
+      ],
+      mcp_servers: [
+        { name: "persona", eager_tools: 2, lazy_tools: 1, estimated_tokens: 40, eager_tool_names: ["kb_search", "persona_tool_call"], lazy_tool_names: ["todo_list"] },
+      ],
+      injections: [
+        { id: "runtime-injection-0", label: "Conversation continuity", scope: "runtime", kind: "context", estimated_tokens: 55, preview: "## Handoff\nContinuing on Codex.", truncated: false },
+      ],
+    });
+    await mount(<SessionInsightsPopover anchor={{ current: host }} session={session} items={mergedItems} assistant onClose={() => {}} />);
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-insights-expand]")!.click());
+    const inspector = document.querySelector("[data-context-inspector]")!;
+    const tree = inspector.querySelector("[data-inspector-tree]")!;
+
+    // Prior segment content never bleeds into the inspector tree.
+    expect(tree.textContent).not.toContain("Old AGY message");
+    expect(tree.textContent).not.toContain("Prior channel prompt");
+    expect(tree.textContent).not.toContain("old_tool");
+
+    // Duplicate AGENTS.md rows show distinct inline scope tags.
+    const ruleTags = [...inspector.querySelectorAll('[data-inspector-group="system_and_rules"] [data-inspector-row-tag]')].map(el => el.textContent);
+    expect(ruleTags).toContain(t("chat-sessioninsights.inspector_scope_global"));
+    expect(ruleTags).toContain(t("chat-sessioninsights.inspector_scope_assistant"));
+
+    // Rules render inside the Markdown container instead of a plain raw <pre>.
+    const reader = inspector.querySelector("[data-inspector-payload]")!;
+    expect(reader.querySelector("[data-inspector-markdown]")).not.toBeNull();
+    expect(reader.textContent).toContain("Global Guidance");
+
+    // Runtime handoff + live snapshot show distinct semantic titles and clean chips without raw XML clutter.
+    const injGroup = inspector.querySelector('[data-inspector-group="injections"]')!;
+    expect(injGroup.textContent).toContain("Conversation continuity");
+    expect(injGroup.textContent).toContain(t("chat-sessioninsights.inspector_inj_snapshot"));
+    const snapshotBtn = [...injGroup.querySelectorAll<HTMLButtonElement>('[data-inspector-segment]')].find(btn => btn.textContent?.includes(t("chat-sessioninsights.inspector_inj_snapshot")))!;
+    await act(async () => snapshotBtn.click());
+    const snapReader = inspector.querySelector("[data-inspector-payload]")!;
+    expect(snapReader.textContent).toContain("Snapshot details");
+    expect(snapReader.textContent).not.toContain("<persona-context>");
+
+    // Tool call pretty-prints JSON cleanly.
+    await act(async () => inspector.querySelector<HTMLButtonElement>('[data-inspector-group="turns_and_outputs"] > button')!.click());
+    const toolBtn = inspector.querySelector<HTMLButtonElement>('[data-inspector-group="turns_and_outputs"] [data-inspector-segment="tool"]')!;
+    await act(async () => toolBtn.click());
+    const jsonPre = inspector.querySelector<HTMLPreElement>('[data-inspector-payload] pre[data-inspector-json="true"]');
+    expect(jsonPre?.textContent).toContain('"query": "inspector"');
+    expect(jsonPre?.textContent).toContain('\n  "limit": 5');
+
+    // Send order collapsible section starts collapsed (no extra top-bar toggle) and expands in exact chronological send order without top-5 hoisting.
+    const orderGroup = inspector.querySelector<HTMLElement>("[data-inspector-order-group]")!;
+    const orderToggle = orderGroup.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+    expect(orderToggle.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => orderToggle.click());
+    expect(orderToggle.getAttribute("aria-expanded")).toBe("true");
+    const orderList = orderGroup.querySelector("[data-inspector-order-list]")!;
+    expect(orderList).not.toBeNull();
+    expect(orderList.querySelector("[data-inspector-top]")).toBeNull();
+    const orderTexts = [...orderList.querySelectorAll<HTMLButtonElement>("[data-inspector-segment]")].map(b => b.textContent ?? "");
+    const ruleIdx = orderTexts.findIndex(text => text.includes("AGENTS.md"));
+    const mcpIdx = orderTexts.findIndex(text => text.includes("persona"));
+    const handoffIdx = orderTexts.findIndex(text => text.includes("Conversation continuity"));
+    const questionIdx = orderTexts.findIndex(text => text.includes("Active Codex question"));
+    expect(ruleIdx).toBeGreaterThanOrEqual(0);
+    expect(ruleIdx).toBeLessThan(mcpIdx);
+    expect(mcpIdx).toBeLessThan(handoffIdx);
+    expect(handoffIdx).toBeLessThan(questionIdx);
+    // Clicking an entry inside Send order opens it in the right-hand Reader.
+    const handoffOrderBtn = [...orderList.querySelectorAll<HTMLButtonElement>("[data-inspector-segment]")][handoffIdx];
+    await act(async () => handoffOrderBtn.click());
+    expect(inspector.querySelector("[data-inspector-payload]")?.textContent).toContain("Continuing on Codex.");
+  });
 });

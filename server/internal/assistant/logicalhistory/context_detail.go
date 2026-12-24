@@ -32,6 +32,8 @@ func (c *Component) contextDetail(w http.ResponseWriter, r *http.Request) {
 		apierr.Call(w, c.host.Refusal(ctx, "unavailable"))
 		return
 	}
+	var activeSegmentID string
+	var activeSegmentOrdinal int
 	if st, ok := c.host.Store().(LogicalConversationStore); ok {
 		conv, err := c.host.LogicalConversation(ctx, st, machine, id)
 		if err != nil {
@@ -45,6 +47,7 @@ func (c *Component) contextDetail(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			machine, id = active.MachineID, active.SessionID
+			activeSegmentID, activeSegmentOrdinal = active.ID, active.Ordinal
 		}
 	}
 	params, _ := json.Marshal(map[string]string{"session_id": id})
@@ -57,6 +60,29 @@ func (c *Component) contextDetail(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
+	if activeSegmentID != "" {
+		raw = withActiveSegmentMetadata(raw, activeSegmentID, activeSegmentOrdinal)
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_, _ = w.Write(raw)
+}
+
+func withActiveSegmentMetadata(raw json.RawMessage, segmentID string, ordinal int) json.RawMessage {
+	var body map[string]json.RawMessage
+	if json.Unmarshal(raw, &body) != nil || body == nil {
+		return raw
+	}
+	if encodedID, err := json.Marshal(segmentID); err == nil {
+		body["active_segment_id"] = encodedID
+	}
+	if ordinal > 0 {
+		if encodedOrd, err := json.Marshal(ordinal); err == nil {
+			body["active_segment_ordinal"] = encodedOrd
+		}
+	}
+	enriched, err := json.Marshal(body)
+	if err != nil || len(enriched) > proto.ContextDetailLimit {
+		return raw
+	}
+	return enriched
 }

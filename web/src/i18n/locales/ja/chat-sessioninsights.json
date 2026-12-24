@@ -101,5 +101,20 @@
   "inspector_scope_workspace": "ワークスペース",
   "inspector_scope_supervision": "監督ポリシー",
   "inspector_scope_user": "ユーザー",
-  "inspector_scope_builtin": "内蔵"
+  "inspector_scope_builtin": "内蔵",
+  "inspector_scope_runtime": "ランタイム",
+  "inspector_view_order": "送信順",
+  "inspector_order_count": "{count} 件",
+  "inspector_inj_handoff": "セグメント引き継ぎ",
+  "inspector_inj_snapshot": "ライブスナップショット",
+  "inspector_inj_channel": "チャネル経由のリクエスト",
+  "inspector_inj_supervision": "監督通知",
+  "inspector_inj_task_notice": "タスク通知",
+  "inspector_inj_followup": "スケジュール済みフォローアップ",
+  "inspector_inj_memory": "メモリ索引",
+  "inspector_inj_quote": "引用コンテキスト",
+  "inspector_inj_forward": "転送履歴",
+  "inspector_inj_extension_event": "拡張イベント",
+  "inspector_tool_input": "入力",
+  "inspector_tool_output": "出力"
 }

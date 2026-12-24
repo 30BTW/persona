@@ -101,5 +101,20 @@
   "inspector_scope_workspace": "工作区",
   "inspector_scope_supervision": "督办策略",
   "inspector_scope_user": "用户",
-  "inspector_scope_builtin": "内置"
+  "inspector_scope_builtin": "内置",
+  "inspector_scope_runtime": "运行时",
+  "inspector_view_order": "按发送顺序",
+  "inspector_order_count": "{count} 项",
+  "inspector_inj_handoff": "切段交接",
+  "inspector_inj_snapshot": "实时快照",
+  "inspector_inj_channel": "频道消息注入",
+  "inspector_inj_supervision": "督办通知",
+  "inspector_inj_task_notice": "任务通知",
+  "inspector_inj_followup": "定时跟进",
+  "inspector_inj_memory": "记忆索引",
+  "inspector_inj_quote": "引用上下文",
+  "inspector_inj_forward": "转发记录",
+  "inspector_inj_extension_event": "扩展事件",
+  "inspector_tool_input": "输入参数",
+  "inspector_tool_output": "返回结果"
 }

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { buildContextInspector, payloadPreview, PREVIEW_LIMIT, SEGMENT_LIMIT, segmentPreview } from "./context-inspector";
+import {
+  activeSegmentItems,
+  buildContextInspector,
+  formatToolPayload,
+  parseContextBlock,
+  payloadPreview,
+  PREVIEW_LIMIT,
+  SEGMENT_LIMIT,
+  segmentPreview,
+} from "./context-inspector";
 import { normalizeContextBreakdown } from "./session-insights";
 import type { Item } from "./types";
 const item = (id: string, text: string, fields: Partial<Item> = {}): Item => ({ id, seq: 1, role: "user", kind: "text", text, ...fields });
@@ -149,5 +158,116 @@ describe("bounded payload preview", () => {
     const nested = payloadPreview({ body: "x".repeat(100000) });
     expect(nested.text.length).toBeLessThanOrEqual(PREVIEW_LIMIT);
     expect(nested.truncated).toBe(true);
+  });
+});
+
+describe("active-segment scoping, runtime injections, formatting and send order", () => {
+  it("excludes retired and prior-segment items when a logical conversation switches engines", () => {
+    const merged: Item[] = [
+      item("old-u1", '<persona-context kind="owner-request">Old channel prompt</persona-context>Earlier AGY question', { retired_segment: true }),
+      item("old-tool", "", { role: "assistant", kind: "tool_use", tool_name: "mcp__old__search", tool_use_id: "t-old", retired_segment: true }),
+      item("old-res", "Old tool output", { kind: "tool_result", tool_use_id: "t-old", retired_segment: true }),
+      item("segment:seg2:u1", "New Codex question"),
+      item("segment:seg2:t1", "", { role: "assistant", kind: "tool_use", tool_name: "mcp__persona__kb_search", tool_use_id: "t-new", tool_input: { q: "notes" } }),
+      item("segment:seg2:r1", '{"hits":2}', { kind: "tool_result", tool_use_id: "t-new" }),
+    ];
+    const data = buildContextInspector(merged, reported, 1000, true, {
+      active_segment_id: "seg2",
+      active_segment_ordinal: 2,
+      injections: [{
+        id: "runtime-injection-0",
+        label: "Conversation continuity",
+        scope: "runtime",
+        kind: "context",
+        estimated_tokens: 45,
+        preview: "Switched from agy to codex.",
+        truncated: false,
+      }],
+    });
+    const allIds = data.buckets.flatMap(b => b.segments.map(s => s.id));
+    expect(allIds).not.toContain("old-u1");
+    expect(allIds).not.toContain("old-u1-context-0");
+    expect(allIds).not.toContain("old-tool");
+    expect(allIds).not.toContain("old-res");
+    expect(data.buckets.find(b => b.key === "injections")?.segments.map(s => s.id)).toEqual(["runtime-injection-0"]);
+    expect(data.buckets.find(b => b.key === "injections")?.segments[0].contextKind).toBe("handoff");
+    expect(data.buckets.find(b => b.key === "conversation")?.segments.map(s => s.id)).toEqual(["segment:seg2:u1", "segment:seg2:t1"]);
+    expect(data.buckets.find(b => b.key === "tool_outputs")?.segments.map(s => s.id)).toEqual(["segment:seg2:r1"]);
+    const observed = data.buckets.find(b => b.key === "tools_and_mcp")?.segments.find(s => s.id === "observed-tools");
+    expect(observed?.parts[0]?.text).toBe("mcp__persona__kb_search");
+  });
+
+  it("scopes by latest segment:<id>: prefix even when retired_segment is absent or across three segments", () => {
+    const threeSegs: Item[] = [
+      item("u1", "seg1 msg"),
+      item("segment:seg2:u2", "seg2 msg"),
+      item("segment:seg3:u3", "seg3 msg"),
+      item("segment:seg3:a3", "seg3 reply", { role: "assistant" }),
+    ];
+    expect(activeSegmentItems(threeSegs).map(i => i.id)).toEqual(["segment:seg3:u3", "segment:seg3:a3"]);
+    // When explicit active_segment_ordinal > 1 has no items yet, prior segment items still never bleed in.
+    expect(activeSegmentItems([item("u1", "seg1 only")], { active_segment_id: "seg2", active_segment_ordinal: 2 })).toEqual([]);
+    // Single-segment conversations keep all items unchanged.
+    const single = [item("u1", "hello"), item("a1", "world", { role: "assistant" })];
+    expect(activeSegmentItems(single).map(i => i.id)).toEqual(["u1", "a1"]);
+  });
+
+  it("deduplicates runtime injections already present in the first active user item", () => {
+    const items = [
+      item("segment:seg2:u1", '<persona-context kind="context" title="Conversation continuity">Previous notes</persona-context>Hi'),
+    ];
+    const data = buildContextInspector(items, reported, 1000, false, {
+      injections: [{
+        id: "runtime-injection-0",
+        label: "Conversation continuity",
+        scope: "runtime",
+        kind: "context",
+        estimated_tokens: 20,
+        preview: "Previous notes",
+        truncated: false,
+      }],
+    });
+    expect(data.buckets.find(b => b.key === "injections")?.segments).toHaveLength(1);
+  });
+
+  it("builds sendOrder in strict model delivery order without hoisting top items", () => {
+    const items = [
+      item("u1", '<persona-context>Snapshot text</persona-context>First short question'),
+      item("a1", "First reply", { role: "assistant" }),
+      item("u2", "Very long second message " + "z".repeat(4000)),
+    ];
+    const data = buildContextInspector(items, reported, 1000, false, {
+      rules: [{ id: "global-AGENTS.md", label: "AGENTS.md", scope: "global", estimated_tokens: 10, preview: "# Rule", truncated: false }],
+      skills: [{ id: "skill-1", label: "plan", name: "plan", scope: "user", estimated_tokens: 5, preview: "Skill body", truncated: false }],
+      mcp_servers: [{ name: "persona", eager_tools: 1, lazy_tools: 0, estimated_tokens: 5, eager_tool_names: ["kb_search"] }],
+      memory_index: { id: "memory", label: "MEMORY.md", scope: "assistant", estimated_tokens: 8, preview: "Mem", truncated: false },
+    });
+    expect(data.top[0].id).toBe("u2");
+    const ids = data.sendOrder.map(s => s.id);
+    expect(ids.indexOf("global-AGENTS.md")).toBeLessThan(ids.indexOf("skill-1"));
+    expect(ids.indexOf("skill-1")).toBeLessThan(ids.indexOf("mcp-persona"));
+    expect(ids.indexOf("mcp-persona")).toBeLessThan(ids.indexOf("memory"));
+    expect(ids.indexOf("memory")).toBeLessThan(ids.indexOf("u1-context-0"));
+    expect(ids.indexOf("u1-context-0")).toBeLessThan(ids.indexOf("u1"));
+    expect(ids.indexOf("u1")).toBeLessThan(ids.indexOf("a1"));
+    expect(ids.indexOf("a1")).toBeLessThan(ids.indexOf("u2"));
+  });
+
+  it("parses persona-context blocks and formats JSON tool payloads safely", () => {
+    const parsed = parseContextBlock('<persona-context kind="engine-switch" title="Handoff" from="agy" to="codex" model="gpt-5.4">\n# Summary\nDone\n</persona-context>');
+    expect(parsed).toEqual({
+      kind: "engine-switch",
+      title: "Handoff",
+      attrs: { kind: "engine-switch", title: "Handoff", from: "agy", to: "codex", model: "gpt-5.4" },
+      body: "# Summary\nDone",
+    });
+    const pretty = formatToolPayload('{"path":"notes.txt","lines":[1,2]}');
+    expect(pretty.isJson).toBe(true);
+    expect(pretty.truncated).toBe(false);
+    expect(pretty.text).toBe('{\n  "path": "notes.txt",\n  "lines": [\n    1,\n    2\n  ]\n}');
+
+    const truncatedJson = formatToolPayload('{"path":"notes.txt","body":"unterminated');
+    expect(truncatedJson.isJson).toBe(false);
+    expect(truncatedJson.text).toBe('{"path":"notes.txt","body":"unterminated');
   });
 });
