@@ -1043,8 +1043,11 @@ class RegionBudgetTests(unittest.TestCase):
         self.assertEqual(low.scopes["web:regular"], 1)
 
     def test_parse_accepts_the_repository_manifest(self):
-        table = budgets.parse((ROOT / budgets.PATH).read_bytes())
-        self.assertEqual(len(table.regions), 69)
+        data = (ROOT / budgets.PATH).read_bytes()
+        table = budgets.parse(data)
+        # Compare every row and independently pin the current manifest size.
+        self.assertEqual(len(table.regions), 70)
+        self.assertEqual(sorted(table.regions), sorted(row["region"] for row in json.loads(data)["regions"]))
         self.assertIsNone(budgets.parse(None).budget_for("core/x", "web:compact"))
 
     def test_parse_rejects_malformed_and_illegal_manifests(self):
