@@ -202,6 +202,12 @@ func (s *sotaConnection) finishPromotion(p sotaPromotion, send func(any) bool) b
 	}
 	startup, discovery := s.limits()
 	next := s.base.withPromotion(s.budget(), p.requested, startup, discovery)
+	if len(next.Promoted) == 0 {
+		// A returned folded hit can still be unpromotable (code_exec or an
+		// oversized declaration). Keep the last valid expansion in that case.
+		send(p.render(nil))
+		return false
+	}
 	if !send(p.render(next.Promoted)) || slices.Equal(s.visible.Promoted, next.Promoted) {
 		return false
 	}

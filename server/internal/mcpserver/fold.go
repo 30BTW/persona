@@ -331,16 +331,16 @@ func directToolEntries(tools []map[string]any) []toolfold.Entry {
 	return entries
 }
 
-// withCallableCore returns st with this session's fold-callable core tools added as search entries, or st itself
-// when it holds none. persona_tool_call accepts the supervising supplement's core tools (toolfold.FoldCallableCore),
-// and the prompts send a model that cannot see a tool to search for it by name, so a named or query search finds
-// them too, with the schema tools/list advertises. Only tools this session's snapshot carries as core are added; the
-// group index (no names, no query) is unchanged.
-func withCallableCore(st *foldState, tools []map[string]any) *foldState {
+// withSearchableCore returns st with every direct core tool this session's snapshot holds added as search entries, or
+// st itself when it holds none. A model that cannot see a tool searches for it by name, so a named or query search
+// finds core tools too, with the schema tools/list advertises and a "direct" marker in the reply; the model must call
+// them by their own names. Only tools this session's snapshot carries as core are added; the group index (no names,
+// no query) is unchanged.
+func withSearchableCore(st *foldState, tools []map[string]any) *foldState {
 	var extra []map[string]any
 	for _, tool := range tools {
 		name, _ := tool["name"].(string)
-		if !st.core[name] || !toolfold.FoldCallableCore(name) {
+		if !st.core[name] {
 			continue
 		}
 		if _, folded := st.byName[name]; !folded {
@@ -418,14 +418,14 @@ func foldSearchRoute(ctx context.Context, rawArgs json.RawMessage, alias bool) f
 	}
 	searched := st
 	if len(in.Names) > 0 || strings.TrimSpace(in.Query) != "" {
-		searched = withCallableCore(st, snap.Tools)
+		searched = withSearchableCore(st, snap.Tools)
 	}
 	render := func(promoted []string) map[string]any {
 		result := renderFoldSearchWithPromotion(searched, in.Query, in.Names, in.Limit, compact, promoted)
 		stageSearch(ctx, result, snap.SOTA != nil)
 		return result
 	}
-	if stageFoldPromotion(ctx, snap, in.Query, in.Names, in.Limit, render) {
+	if stageFoldPromotion(ctx, snap, searched, in.Query, in.Names, in.Limit, compact, render) {
 		return foldRoute{matched: true, deferredAnswer: true}
 	}
 	return foldRoute{matched: true, answer: render(nil)}
@@ -686,7 +686,11 @@ func foldCallRoute(ctx context.Context, metaName string, rawArgs json.RawMessage
 			"Unknown or unavailable tool "+inner+": it is not in this session's permitted tool set. Use persona_tools_search to inspect available tools.", true))}
 	}
 	if inner == "" {
-		result := renderFoldSearch(st, env.Query, nil, 0, true)
+		searched := st
+		if strings.TrimSpace(env.Query) != "" {
+			searched = withSearchableCore(st, snap.Tools)
+		}
+		result := renderFoldSearch(searched, env.Query, nil, 0, true)
 		stageSearch(ctx, result, snap.SOTA != nil)
 		return foldRoute{matched: true, answer: result}
 	}
@@ -699,7 +703,8 @@ func foldCallRoute(ctx context.Context, metaName string, rawArgs json.RawMessage
 	// the supervising supplement's, which come and go with the conversation's open tasks (toolfold.FoldCallableCore).
 	if st.core[inner] && !toolfold.FoldCallableCore(inner) {
 		return foldRoute{matched: true, answer: toolResult(proto.TextResult(
-			inner+" is a core tool advertised directly in tools/list; call "+inner+" directly instead of through persona_tool_call.", true))}
+			inner+" is a core tool advertised directly in tools/list; call "+inner+" directly instead of through persona_tool_call. "+
+				"Search results mark it \"direct\": true; a wrapper retry is refused again.", true))}
 	} else if st.core[inner] {
 		return foldRoute{matched: true, inner: inner, args: innerArgs, schema: advertisedSchema(snap.Tools, inner), via: assistantwire.MCPCallViaFold,
 			compactSurface: snap.SOTA != nil}
@@ -774,10 +779,18 @@ func renderFoldSearch(st *foldState, query string, names []string, limit int, co
 }
 
 func renderFoldSearchWithPromotion(st *foldState, query string, names []string, limit int, compact bool, promoted []string) map[string]any {
+	result, _ := renderFoldSearchReply(st, query, names, limit, compact, promoted)
+	return result
+}
+
+// renderFoldSearchReply returns the reply and the folded tool names that survive its limit and byte cap. Promotion
+// must use these names, not a separate search over the folded entries: direct core hits share the same limit and
+// budget, and a promoted tool must always be one the reply actually returned.
+func renderFoldSearchReply(st *foldState, query string, names []string, limit int, compact bool, promoted []string) (map[string]any, []string) {
 	q := strings.TrimSpace(query)
 	if len(names) == 0 && q == "" {
 		// Deterministic group -> names index, bounded to GroupIndexMaxBytes by the library (whole groups drop last).
-		return toolResult(proto.TextResult(string(toolfold.EncodeGroupIndex(st.entries, toolfold.GroupIndexMaxBytes)), false))
+		return toolResult(proto.TextResult(string(toolfold.EncodeGroupIndex(st.entries, toolfold.GroupIndexMaxBytes)), false)), nil
 	}
 	var hits []toolfold.Entry
 	maxBytes := toolfold.SearchResultMaxBytes
@@ -791,22 +804,47 @@ func renderFoldSearchWithPromotion(st *foldState, query string, names []string, 
 	for _, e := range hits {
 		// Entry.Schema is plain []byte; wrap it as json.RawMessage so the schema is emitted as a JSON object,
 		// not a base64 string (the same Portable bytes the direct list advertises when full).
-		tools = append(tools, map[string]any{
+		entry := map[string]any{
 			"name":        e.Name(),
 			"description": e.Description(),
 			"inputSchema": json.RawMessage(e.Schema()),
-		})
+		}
+		// A core tool held by the snapshot is already advertised in tools/list; mark it so the model calls it by its
+		// own name instead of wrapping it in persona_tool_call.
+		if st != nil && st.core[e.Name()] {
+			entry["direct"] = true
+		}
+		tools = append(tools, entry)
 	}
 	more := 0
 	if len(names) == 0 {
 		more = max(0, toolfold.MatchCount(st.entries, query)-len(hits))
 	}
-	return toolResult(proto.TextResult(encodeFoldSearchReply(tools, more, compact, maxBytes, promoted...), false))
+	encoded, kept := encodeFoldSearchReply(tools, more, compact, maxBytes, promoted...)
+	folded := make([]string, 0, kept)
+	for _, e := range hits[:kept] {
+		if st == nil || !st.core[e.Name()] {
+			folded = append(folded, e.Name())
+		}
+	}
+	return toolResult(proto.TextResult(encoded, false)), folded
+}
+
+// foldSearchPromotionCandidates accounts for the promoted field itself before staging. The accepted promotion is a
+// subset of the first candidate list, so its field is no larger than the trial render; any folded hit retained by that
+// render therefore remains in the final reply. A second expansion is never requested for an unreturned tool.
+func foldSearchPromotionCandidates(st *foldState, query string, names []string, limit int, compact bool) []string {
+	_, candidates := renderFoldSearchReply(st, query, names, limit, compact, nil)
+	if len(candidates) == 0 {
+		return nil
+	}
+	_, returned := renderFoldSearchReply(st, query, names, limit, compact, candidates)
+	return returned
 }
 
 // encodeFoldSearchReply marshals the {"tools":[…],"more":n} text (with "compact":true in compact mode) and trims
-// trailing entries if the framing ever exceeds maxBytes.
-func encodeFoldSearchReply(tools []map[string]any, more int, compact bool, maxBytes int, promoted ...string) string {
+// trailing entries if the framing ever exceeds maxBytes. It also reports how many leading entries remain.
+func encodeFoldSearchReply(tools []map[string]any, more int, compact bool, maxBytes int, promoted ...string) (string, int) {
 	build := func(items []map[string]any, remaining int) map[string]any {
 		m := map[string]any{"tools": items, "more": remaining}
 		if compact {
@@ -821,11 +859,11 @@ func encodeFoldSearchReply(tools []map[string]any, more int, compact bool, maxBy
 	for len(tools) > 0 {
 		raw, err := json.Marshal(build(tools, more+dropped))
 		if err == nil && len(raw) <= maxBytes {
-			return string(raw)
+			return string(raw), len(tools)
 		}
 		tools = tools[:len(tools)-1]
 		dropped++
 	}
 	raw, _ := json.Marshal(build([]map[string]any{}, more+dropped))
-	return string(raw)
+	return string(raw), 0
 }

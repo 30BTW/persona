@@ -305,14 +305,33 @@ func TestST4AssistantTaskToolsStayDirect(t *testing.T) {
 			}
 			var found struct {
 				Tools []struct {
-					Name string `json:"name"`
+					Name   string `json:"name"`
+					Direct *bool  `json:"direct"`
 				} `json:"tools"`
 			}
 			if err := json.Unmarshal([]byte(text), &found); err != nil {
 				t.Fatalf("decode search reply: %v", err)
 			}
-			if len(found.Tools) != 1 || found.Tools[0].Name != "agent_start" {
-				t.Errorf("discovery must return agent_start alone, got %v", found.Tools)
+			// agent_start is folded (no direct marker); the held direct task_plan and task_review are returned and
+			// marked direct so the model calls them by their own names.
+			yes := true
+			want := map[string]*bool{"agent_start": nil, "task_plan": &yes, "task_review": &yes}
+			if len(found.Tools) != len(want) {
+				t.Errorf("discovery must return agent_start, task_plan and task_review, got %v", found.Tools)
+			}
+			got := map[string]*bool{}
+			for _, tool := range found.Tools {
+				got[tool.Name] = tool.Direct
+			}
+			for name, wantDirect := range want {
+				direct, ok := got[name]
+				if !ok {
+					t.Errorf("discovery missing %s: %v", name, found.Tools)
+					continue
+				}
+				if (wantDirect == nil) != (direct == nil) || wantDirect != nil && *wantDirect != *direct {
+					t.Errorf("%s direct = %v, want %v", name, direct, wantDirect)
+				}
 			}
 		})
 	}
@@ -355,20 +374,29 @@ func TestST4AssistantConversationRelayTools(t *testing.T) {
 					}
 					var found struct {
 						Tools []struct {
-							Name string `json:"name"`
+							Name   string `json:"name"`
+							Direct *bool  `json:"direct"`
 						} `json:"tools"`
 					}
 					if err := json.Unmarshal([]byte(text), &found); err != nil {
 						t.Fatalf("decode search reply: %v", err)
 					}
-					// Folded in the other scenes; a fold-callable core tool in Main and Leader, which search finds too.
-					want := []string{"ask_escalate", "conversation_new"}
-					want = append(want, override.folded...)
-					slices.Sort(want)
+					// Every returned tool is folded or a held core tool: ask_escalate is core in Main and Leader, and
+					// conversation_send is core unless explicitly folded; only those core results carry the marker.
+					direct := map[string]bool{
+						"ask_escalate":      scene == toolfold.SceneMain || scene == toolfold.SceneLeader,
+						"conversation_send": len(override.folded) == 0,
+					}
+					want := []string{"ask_escalate", "conversation_new", "conversation_send"}
 					var names []string
 					for _, tool := range found.Tools {
 						names = append(names, tool.Name)
+						wantDirect := direct[tool.Name]
+						if (tool.Direct != nil) != wantDirect || tool.Direct != nil && !*tool.Direct {
+							t.Errorf("%s direct = %v, want %v", tool.Name, tool.Direct, wantDirect)
+						}
 					}
+					slices.Sort(want)
 					slices.Sort(names)
 					if !slices.Equal(names, want) {
 						t.Errorf("discovery returned %v, want %v", names, want)

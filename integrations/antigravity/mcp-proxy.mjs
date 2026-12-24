@@ -442,8 +442,12 @@ function compactSchema(s) {
   return Buffer.byteLength(JSON.stringify(out)) < Buffer.byteLength(JSON.stringify(s)) ? out : s;
 }
 
-const searchEntry = (t) => ({ name: t.name, description: t.description || "", inputSchema: t.inputSchema ?? {} });
-const compactSearchEntry = (t) => ({ name: t.name, description: trimSummary(t.description, COMPACT_DESC_MAX), inputSchema: compactSchema(t.inputSchema) });
+const searchEntry = (t, compact) => ({
+  name: t.name,
+  description: compact ? trimSummary(t.description, COMPACT_DESC_MAX) : t.description || "",
+  inputSchema: compact ? compactSchema(t.inputSchema) : t.inputSchema ?? {},
+  direct: t.direct,
+});
 const unexpectedEnvelopeKeys = (raw, allowQuery) =>
   Object.keys(raw).filter((k) => k !== "name" && k !== "arguments" && !(allowQuery && k === "query")).sort();
 
@@ -455,7 +459,6 @@ function mergeFoldSearch(text, req) {
   const lim = Number.isInteger(req.limit) && req.limit > 0 ? Math.min(req.limit, 10) : 5;
   const compact = Boolean(req.compact);
   const maxBytes = compact ? COMPACT_SEARCH_MAX_BYTES : SEARCH_MAX_BYTES;
-  const toEntry = (t) => (compact ? compactSearchEntry(t) : searchEntry(t));
   const encodeReply = (tools, more) => JSON.stringify(compact ? { tools, more, compact: true } : { tools, more });
   if (!reqNames.length && !q) {
     if (!Object.values(parsed).every((v) => Array.isArray(v) && v.every((x) => typeof x === "string"))) return null;
@@ -481,13 +484,12 @@ function mergeFoldSearch(text, req) {
   if (!Array.isArray(parsed.tools)) return null;
   const upTools = parsed.tools.filter((t) => isObject(t) && typeof t.name === "string");
   if (reqNames.length) {
-    const upByName = new Map(upTools.map((t) => [t.name, compact ? compactSearchEntry(t) : t]));
+    const upByName = new Map(upTools.map((t) => [t.name, searchEntry(t, compact)]));
     const seen = new Set();
     const tools = [];
     for (const name of reqNames) {
       if (tools.length >= lim || seen.has(name)) continue;
-      const h = hidden.get(name);
-      const item = h ? toEntry(h) : upByName.get(name);
+      const item = hidden.has(name) ? searchEntry(hidden.get(name), compact) : upByName.get(name);
       if (item) {
         seen.add(name);
         tools.push(item);
@@ -509,13 +511,13 @@ function mergeFoldSearch(text, req) {
   for (const t of hidden.values()) {
     if (upNames.has(t.name)) continue;
     const r = rankQuery(t, q, words);
-    if (r >= 0) hits.push({ r, tool: toEntry(t) });
+    if (r >= 0) hits.push({ r, tool: searchEntry(t, compact) });
   }
-  if (!hits.length && (!compact || Buffer.byteLength(text) <= maxBytes)) return null;
+  if (!hits.length && !upTools.some((t) => t.direct && hidden.has(t.name)) && (!compact || Buffer.byteLength(text) <= maxBytes)) return null;
   const total = upTools.length + (Number.isInteger(parsed.more) && parsed.more > 0 ? parsed.more : 0) + hits.length;
   for (const t of upTools) {
     const r = rankQuery(t, q, words);
-    hits.push({ r: r >= 0 ? r : 4, tool: compact ? compactSearchEntry(t) : t });
+    hits.push({ r: r >= 0 ? r : 4, tool: searchEntry(hidden.get(t.name) || t, compact) });
   }
   hits.sort((a, b) => a.r - b.r || (a.tool.name < b.tool.name ? -1 : a.tool.name > b.tool.name ? 1 : 0));
   const tools = hits.slice(0, lim).map((x) => x.tool);
