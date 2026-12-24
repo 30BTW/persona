@@ -27,7 +27,10 @@ export interface AgentSelectionController {
   isVisible?: (s: Pick<Session, "machine_id" | "session_id">) => boolean;
   prunedEvent: AgentSelectionPruneEvent | null;
   clearPrunedEvent: () => void;
+  /** Increments only on real scope changes (filter, grouping, search, or workspace scope). */
   scopeVersion: number;
+  /** Increments only when selected rows are pruned because they became hidden/collapsed within the same scope. */
+  hiddenVersion: number;
   /** Optional checkbox indicator and key handler supplied by the lazy runtime to keep first-screen rows tiny. */
   checkBox?: (selected: boolean, topOffset?: boolean) => ReactNode;
   onRowKey?: (e: KeyboardEvent, s: Session) => void;

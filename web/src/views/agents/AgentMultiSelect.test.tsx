@@ -889,4 +889,191 @@ describe("multi-select UI interaction, async completion, retry, folding, and per
       expect(box.className).not.toContain("rounded-[4px]");
     }
   });
+
+  it("clears stale batch result and Retry when switching filter scope even when visibleSessions prunes selected rows", async () => {
+    const s1 = makeSession({ session_id: "sc-1", title: "Idle Failed" });
+    const s2 = makeSession({ session_id: "sc-2", title: "Idle OK" });
+    const s3 = makeSession({ session_id: "sc-3", title: "Working Row", status: "working", state: "working" });
+    const store = new Map([
+      [agentSelectionKey(s1), s1],
+      [agentSelectionKey(s2), s2],
+      [agentSelectionKey(s3), s3],
+    ]);
+    const deps: BatchActionDeps = {
+      getLatestSession: (mid, sid) => store.get(`${mid}\u0000${sid}`),
+      getFeatures: () => [AGENT_ARCHIVES_FEATURE, AGENT_ARCHIVE_CLOSE_FEATURE],
+      isReadOnly: () => false,
+      isArchivedNow: () => false,
+      isMachineOnline: () => true,
+      archiveSession: async (s) => {
+        if (s.session_id === "sc-1") throw new Error("network error");
+        return { ok: true };
+      },
+      closeSession: async () => ({ ok: true }),
+      dropSession: () => {},
+      noteArchived: () => {},
+      refresh: async () => {},
+    };
+
+    let enterRef!: (s: Session) => void;
+    let toggleRef!: (s: Session) => void;
+    let setFilterRef!: (f: "all" | "working") => void;
+
+    function Harness() {
+      const [filter, setFilter] = ReactUseState<"all" | "working">("all");
+      setFilterRef = setFilter;
+      const visible = filter === "all" ? [s1, s2, s3] : [s3];
+      const sel = useAgentSelectionState({ visibleSessions: visible, scopeKey: filter });
+      enterRef = sel.enter;
+      toggleRef = sel.toggle;
+      return <AgentSelectionBar selection={sel} deps={deps} />;
+    }
+
+    act(() => root.render(<Harness />));
+    act(() => enterRef(s1));
+    act(() => toggleRef(s2));
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="agent-batch-archive"]')!.click();
+    });
+    await flush();
+    expect(document.body.querySelector('[data-testid="batch-result-dialog-body"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="batch-result-retry"]')).not.toBeNull();
+
+    // Switch filter scope ("all" -> "working"): visibleSessions drops s1 AND scopeKey changes.
+    // Must clear stale BatchResultDialog & Retry instead of misclassifying as ordinary hidden-row prune.
+    act(() => setFilterRef("working"));
+    await flush();
+    expect(document.body.querySelector('[data-testid="batch-result-dialog-body"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="batch-result-retry"]')).toBeNull();
+  });
+
+  it("clears stale batch result when switching scope after an earlier ordinary collapse, while keeping failure feedback and scoping Retry on ordinary collapse alone", async () => {
+    const s1 = makeSession({ session_id: "fc-1", title: "Visible Failed" });
+    const s2 = makeSession({ session_id: "fc-2", title: "Collapsible Failed" });
+    const store = new Map([
+      [agentSelectionKey(s1), s1],
+      [agentSelectionKey(s2), s2],
+    ]);
+    const archiveCalls: string[] = [];
+    let failVisible = true;
+    const deps: BatchActionDeps = {
+      getLatestSession: (mid, sid) => store.get(`${mid}\u0000${sid}`),
+      getFeatures: () => [AGENT_ARCHIVES_FEATURE, AGENT_ARCHIVE_CLOSE_FEATURE],
+      isReadOnly: () => false,
+      isArchivedNow: () => false,
+      isMachineOnline: () => true,
+      archiveSession: async (s) => {
+        archiveCalls.push(s.session_id);
+        if (s.session_id === "fc-2" || failVisible) throw new Error("transient failure");
+        return { ok: true };
+      },
+      closeSession: async () => ({ ok: true }),
+      dropSession: () => {},
+      noteArchived: () => {},
+      refresh: async () => {},
+    };
+
+    let enterRef!: (s: Session) => void;
+    let toggleRef!: (s: Session) => void;
+    let setCollapsedRef!: (c: boolean) => void;
+    let setScopeRef!: (k: string) => void;
+
+    function Harness() {
+      const [collapsed, setCollapsed] = ReactUseState(false);
+      const [scope, setScope] = ReactUseState("all");
+      setCollapsedRef = setCollapsed;
+      setScopeRef = setScope;
+      const visible = collapsed ? [s1] : [s1, s2];
+      const sel = useAgentSelectionState({ visibleSessions: visible, scopeKey: scope });
+      enterRef = sel.enter;
+      toggleRef = sel.toggle;
+      return <AgentSelectionBar selection={sel} deps={deps} />;
+    }
+
+    act(() => root.render(<Harness />));
+    act(() => enterRef(s1));
+    act(() => toggleRef(s2));
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="agent-batch-archive"]')!.click();
+    });
+    await flush();
+    expect(archiveCalls).toEqual(["fc-1", "fc-2"]);
+    expect(document.body.querySelector('[data-testid="batch-result-dialog-body"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="batch-result-retry"]')?.textContent).toContain("2");
+
+    // 1) Ordinary collapse (scopeKey unchanged): failure feedback MUST stay visible,
+    //    and Retry MUST only target the still-visible failed item (fc-1), never the collapsed fc-2.
+    act(() => setCollapsedRef(true));
+    await flush();
+    expect(document.body.querySelector('[data-testid="batch-result-dialog-body"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="batch-result-retry"]')?.textContent).toContain("1");
+
+    failVisible = false;
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="batch-result-retry"]')!.click();
+    });
+    await flush();
+    expect(archiveCalls).toEqual(["fc-1", "fc-2", "fc-1"]);
+    // fc-1 succeeded, collapsed fc-2 remains in historical failure feedback, Retry button hides (0 visible failed items).
+    expect(document.body.querySelector('[data-testid="batch-result-dialog-body"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="batch-result-retry"]')).toBeNull();
+
+    // 2) Now switch scopeKey AFTER the earlier ordinary collapse -> stale result MUST clear immediately.
+    act(() => setScopeRef("idle"));
+    await flush();
+    expect(document.body.querySelector('[data-testid="batch-result-dialog-body"]')).toBeNull();
+  });
+
+  it("clears stale batch result and confirmation when scope changes while an async batch operation is in-flight", async () => {
+    const s1 = makeSession({ session_id: "bf-1", title: "In-flight Failed" });
+    const s2 = makeSession({ session_id: "bf-2", title: "Other Scope Row" });
+    const store = new Map([
+      [agentSelectionKey(s1), s1],
+      [agentSelectionKey(s2), s2],
+    ]);
+    const gate = deferred<{ ok: boolean }>();
+    const deps: BatchActionDeps = {
+      getLatestSession: (mid, sid) => store.get(`${mid}\u0000${sid}`),
+      getFeatures: () => [AGENT_ARCHIVES_FEATURE, AGENT_ARCHIVE_CLOSE_FEATURE],
+      isReadOnly: () => false,
+      isArchivedNow: () => false,
+      isMachineOnline: () => true,
+      archiveSession: async () => gate.promise,
+      closeSession: async () => ({ ok: true }),
+      dropSession: () => {},
+      noteArchived: () => {},
+      refresh: async () => {},
+    };
+
+    let enterRef!: (s: Session) => void;
+    let setScopeRef!: (k: "all" | "other") => void;
+
+    function Harness() {
+      const [scope, setScope] = ReactUseState<"all" | "other">("all");
+      setScopeRef = setScope;
+      const visible = scope === "all" ? [s1] : [s2];
+      const sel = useAgentSelectionState({ visibleSessions: visible, scopeKey: scope });
+      enterRef = sel.enter;
+      return <AgentSelectionBar selection={sel} deps={deps} />;
+    }
+
+    act(() => root.render(<Harness />));
+    act(() => enterRef(s1));
+
+    // Start async batch archive (busy === true).
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="agent-batch-archive"]')!.click();
+    });
+    // Switch scope while request is still in-flight.
+    act(() => setScopeRef("other"));
+
+    // Request finishes with failure after scope already changed -> stale result must NOT linger in the new scope.
+    await act(async () => {
+      gate.reject(new Error("boom"));
+      await gate.promise.catch(() => {});
+    });
+    await flush();
+    expect(document.body.querySelector('[data-testid="batch-result-dialog-body"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="batch-result-retry"]')).toBeNull();
+  });
 });

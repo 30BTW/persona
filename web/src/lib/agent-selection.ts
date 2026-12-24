@@ -22,6 +22,7 @@ export function useAgentSelectionState(options: UseAgentSelectionOptions = {}): 
   const [reportedVisible, setReportedVisible] = useState<readonly Session[] | null>(null);
   const [prunedEvent, setPrunedEvent] = useState<AgentSelectionPruneEvent | null>(null);
   const [scopeVersion, setScopeVersion] = useState(0);
+  const [hiddenVersion, setHiddenVersion] = useState(0);
 
   const busyRef = useRef(busy);
   busyRef.current = busy;
@@ -98,7 +99,7 @@ export function useAgentSelectionState(options: UseAgentSelectionOptions = {}): 
     }
     if (removed > 0) {
       setPrunedEvent({ kind: "hidden", count: removed, seq: ++pruneSeqRef.current });
-      setScopeVersion((v) => v + 1);
+      setHiddenVersion((v) => v + 1);
     }
   }, [active, busy, visibleMap]);
 
@@ -235,8 +236,9 @@ export function useAgentSelectionState(options: UseAgentSelectionOptions = {}): 
       prunedEvent,
       clearPrunedEvent,
       scopeVersion,
+      hiddenVersion,
       onRowKey,
     }),
-    [active, disabled, busy, selected, isSelected, enter, toggle, removeKeys, clear, exit, setBusy, lookupSession, setVisibleSessions, isVisible, prunedEvent, clearPrunedEvent, scopeVersion, onRowKey],
+    [active, disabled, busy, selected, isSelected, enter, toggle, removeKeys, clear, exit, setBusy, lookupSession, setVisibleSessions, isVisible, prunedEvent, clearPrunedEvent, scopeVersion, hiddenVersion, onRowKey],
   );
 }

@@ -115,17 +115,23 @@ export function AgentSelectionBar({ selection, containerRef, compact = false, de
     [controlledDeps, selection.lookupSession],
   );
 
-  // Clear stale confirmation dialogs whenever scope or visible set prunes selection;
-  // clear prior batch result only on full scope change (retry still re-validates visibility).
+  // Real scope change (filter, grouping, search): always clear both stale confirmation and prior batch result.
   const prevScopeVersion = useRef(selection.scopeVersion);
   useEffect(() => {
     if (prevScopeVersion.current === selection.scopeVersion) return;
     prevScopeVersion.current = selection.scopeVersion;
     setClosePlan(null);
-    if (selection.prunedEvent?.kind !== "hidden") {
-      setResult(null);
-    }
-  }, [selection.scopeVersion, selection.prunedEvent]);
+    setResult(null);
+  }, [selection.scopeVersion]);
+
+  // Ordinary hidden-row prune (e.g. Show less / Earlier fold within the same scope):
+  // invalidate stale close confirmation, but preserve prior failure feedback (Retry stays scoped to visible rows).
+  const prevHiddenVersion = useRef(selection.hiddenVersion);
+  useEffect(() => {
+    if (prevHiddenVersion.current === selection.hiddenVersion) return;
+    prevHiddenVersion.current = selection.hiddenVersion;
+    setClosePlan(null);
+  }, [selection.hiddenVersion]);
 
   const lastPrunedSeqRef = useRef(0);
   const prunedNotice = useMemo(() => {
@@ -311,6 +317,16 @@ export function AgentSelectionBar({ selection, containerRef, compact = false, de
     }
   }, [showSelect, selection, busy]);
 
+  const visibleRetryableCount = useMemo(() => {
+    if (!result) return 0;
+    return result.failed.filter(
+      (item) =>
+        item.retryable
+        && selection.selected.has(item.key)
+        && (!selection.isVisible || selection.isVisible(item.session)),
+    ).length;
+  }, [result, selection]);
+
   const visibleKinds: readonly { kind: BatchActionKind }[] = [
     ...(showArchive ? [{ kind: "archive" as const }] : []),
     ...(showClose ? [{ kind: "close" as const }] : []),
@@ -409,6 +425,7 @@ export function AgentSelectionBar({ selection, containerRef, compact = false, de
       {result && (
         <BatchResultDialog
           summary={result}
+          retryableCount={visibleRetryableCount}
           busy={busy}
           machines={machines}
           onRetry={() => void retryFailed()}
@@ -532,18 +549,19 @@ function BatchCloseConfirmDialog({
 
 function BatchResultDialog({
   summary,
+  retryableCount,
   busy,
   machines,
   onRetry,
   onClose,
 }: {
   summary: BatchExecutionSummary;
+  retryableCount: number;
   busy: boolean;
   machines: Machine[];
   onRetry: () => void;
   onClose: () => void;
 }) {
-  const retryableCount = summary.failed.filter((item) => item.retryable).length;
   const title = summary.action === "archive"
     ? t("agentmenus.batch_result_title_archive")
     : t("agentmenus.batch_result_title_close");
