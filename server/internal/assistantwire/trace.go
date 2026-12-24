@@ -7,7 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// MethodDebugTraceQuery queries bounded in-memory causal trace spans from a manager (and optionally its nodes)
+// MethodDebugTraceQuery queries bounded causal trace spans from a manager (and optionally its nodes)
 // over the bus control lane.
 const MethodDebugTraceQuery = "assistant.debug.trace_query"
 
@@ -86,9 +86,12 @@ type TraceSpan struct {
 
 // TraceQuery requests matching or recent spans from a manager (and optionally connected nodes).
 type TraceQuery struct {
-	ID           TraceQueryID `json:"id,omitempty"`
-	Limit        int          `json:"limit,omitempty"`
-	IncludeNodes bool         `json:"include_nodes,omitempty"`
+	Status        string       `json:"status,omitempty"`
+	MinDurationMS int64        `json:"min_duration_ms,omitempty"`
+	IncludeHealth bool         `json:"include_health,omitempty"`
+	ID            TraceQueryID `json:"id,omitempty"`
+	Limit         int          `json:"limit,omitempty"`
+	IncludeNodes  bool         `json:"include_nodes,omitempty"`
 }
 
 // TraceSourceStatus records one process's participation in a causal trace query fanout.

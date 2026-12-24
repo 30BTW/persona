@@ -118,7 +118,7 @@ func usageText() string {
   personad update-watch <pending>
                            the watchdog the hub starts over its own update (docs/operations/hub-update.md "Updating")
   personad upgrade check   check this build against the local Hub databases (read only)
-  personad trace [<id> | --recent] [--nodes] [--limit N] [--json]
+  personad trace [<id> | --recent] [--errors] [--slow duration] [--include-health] [--nodes] [--limit N] [--json]
                            inspect causal trace spans across the hub, connected managers, and optionally nodes (read only)
   personad version [-v]     the version; -v adds the channel and build number`
 }

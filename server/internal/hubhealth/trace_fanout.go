@@ -46,11 +46,12 @@ func ServeTraceQuery(w http.ResponseWriter, r *http.Request, hubID string, ring 
 		_ = json.NewEncoder(w).Encode(map[string]string{"code": "bad_request", "error": "invalid trace_id or lineage_id"})
 		return
 	}
+	params := r.URL.Query()
 	limit := causaltrace.DefaultRecentLimit
 	if id != "" {
 		limit = causaltrace.DefaultQueryLimit
 	}
-	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+	if rawLimit := strings.TrimSpace(params.Get("limit")); rawLimit != "" {
 		n, err := strconv.Atoi(rawLimit)
 		if err != nil || n <= 0 {
 			w.WriteHeader(http.StatusBadRequest)
@@ -59,12 +60,28 @@ func ServeTraceQuery(w http.ResponseWriter, r *http.Request, hubID string, ring 
 		}
 		limit = min(n, causaltrace.MaxQueryLimit)
 	}
-	nodesRaw := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("nodes")))
+	nodesRaw := strings.ToLower(strings.TrimSpace(params.Get("nodes")))
 	includeNodes := nodesRaw == "1" || nodesRaw == "true" || nodesRaw == "yes"
+	status, health := params.Get("status"), params.Get("include_health")
+	var duration int64
+	var err error
+	if params.Has("min_duration_ms") {
+		duration, err = strconv.ParseInt(params.Get("min_duration_ms"), 10, 64)
+	}
+	if err != nil || duration < 0 || (params.Has("status") && status != "error") ||
+		(params.Has("include_health") && health != "1" && health != "true") ||
+		len(params["status"]) > 1 || len(params["min_duration_ms"]) > 1 || len(params["include_health"]) > 1 {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"code": "bad_request", "error": "expected status=error, nonnegative min_duration_ms and include_health=1 or true"})
+		return
+	}
 	res := FanoutTraceQuery(r.Context(), hubID, ring, targets, assistantwire.TraceQuery{
-		ID:           assistantwire.TraceQueryID(id),
-		Limit:        limit,
-		IncludeNodes: includeNodes,
+		Status:        status,
+		MinDurationMS: duration,
+		IncludeHealth: health != "",
+		ID:            assistantwire.TraceQueryID(id),
+		Limit:         limit,
+		IncludeNodes:  includeNodes,
 	})
 	_ = json.NewEncoder(w).Encode(res)
 }
@@ -90,7 +107,8 @@ func FanoutTraceQuery(ctx context.Context, hubID string, ring *causaltrace.Ring,
 	q.Limit = limit
 	hubInst := cmp.Or(strings.TrimSpace(hubID), "hub")
 
-	rawHub, truncated, earliest, evicted := ring.QueryWithCoverage(id, limit)
+	filter := causaltrace.QueryFilter{ErrorsOnly: q.Status == "error", MinDurationMS: q.MinDurationMS, IncludeHealth: q.IncludeHealth}
+	rawHub, truncated, earliest, evicted := ring.QueryFiltered(id, limit, filter)
 	allSpans := hubSpansToWire(rawHub)
 	sources := []assistantwire.TraceSourceStatus{{
 		Process:            assistantwire.TraceProcessHub,
@@ -161,13 +179,20 @@ func FanoutTraceQuery(ctx context.Context, hubID string, ring *causaltrace.Ring,
 		}
 		wg.Wait()
 		for _, r := range results {
-			allSpans = append(allSpans, r.spans...)
+			for _, span := range r.spans {
+				if filter.Matches(id, span.Component, span.Method, string(span.Status), span.DurationMS) {
+					allSpans = append(allSpans, span)
+				}
+			}
 			sources = append(sources, r.sources...)
 			truncated = truncated || r.truncated
 		}
 	}
 
 	merged, cut := dedupeAndSortSpans(allSpans, limit, id == "")
+	if id == "" {
+		slices.Reverse(merged)
+	}
 	truncated = truncated || cut
 	slices.SortFunc(sources, func(a, b assistantwire.TraceSourceStatus) int {
 		if c := cmp.Compare(processOrder(a.Process), processOrder(b.Process)); c != 0 {

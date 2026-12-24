@@ -152,6 +152,11 @@ func TestHandleTraceQueryRecentWithNodesKeepsNewestAndNormalizesQuery(t *testing
 	if len(res.Spans) != 2 || res.Spans[0].Method != "mid-mgr" || res.Spans[1].Method != "newest-node" {
 		t.Fatalf("expected newest 2 spans [mid-mgr, newest-node], got %+v", res.Spans)
 	}
+	params, _ = json.Marshal(assistantwire.TraceQuery{Status: "error", MinDurationMS: 1, IncludeHealth: true, IncludeNodes: true})
+	res, err = c.handleTraceQuery(context.Background(), params)
+	if err != nil || len(res.Spans) != 0 || seenQuery.Status != "error" || seenQuery.MinDurationMS != 1 || !seenQuery.IncludeHealth {
+		t.Fatalf("filtered result %+v, query %+v, err %v", res, seenQuery, err)
+	}
 }
 
 func TestClientNotifyContextPropagatesTraceAfterCancel(t *testing.T) {

@@ -37,7 +37,8 @@ func queryNodeRing(ring *causaltrace.Ring, q proto.CausalTraceQuery) proto.Causa
 	if limit > causaltrace.MaxQueryLimit {
 		limit = causaltrace.MaxQueryLimit
 	}
-	raw, truncated, earliest, evicted := ring.QueryWithCoverage(strings.TrimSpace(string(q.ID)), limit)
+	filter := causaltrace.QueryFilter{ErrorsOnly: q.Status == "error", MinDurationMS: q.MinDurationMS, IncludeHealth: q.IncludeHealth}
+	raw, truncated, earliest, evicted := ring.QueryFiltered(strings.TrimSpace(string(q.ID)), limit, filter)
 	spans := make([]proto.CausalTraceSpan, 0, len(raw))
 	for _, s := range raw {
 		var links []proto.CausalTraceLink

@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/bus"
+	"github.com/nwverse/persona/server/internal/causaltrace"
 	"github.com/nwverse/persona/server/internal/clitext"
 	"github.com/nwverse/persona/server/internal/extension/hostpressure"
 	"github.com/nwverse/persona/server/internal/extmgr"
@@ -70,6 +71,7 @@ func Assistant(ctx context.Context, build update.Build, args []string, stdin io.
 	memguard.Start(ctx, "assistant", filepath.Join(identity.HomeDir(), "logs", "diagnostics"), log.Printf)
 	// OTLP export when the environment or hub.json's "telemetry" names a Collector (internal/telemetry); the computers'
 	// names are added once the extensions' manager knows them (extmgr.Manager.Run).
+	defer causaltrace.StartSampleLog(identity.HomeDir(), causaltrace.ProcessManager)()
 	defer telemetry.Start("persona-manager", build.Version, telemetry.HubBlock(identity.HomeDir()), nil, log.Printf).Stop()
 	deploy := identity.Getenv("PERSONA_ASSISTANT_DEPLOY")
 	if deploy == assistant.DeployService {

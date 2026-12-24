@@ -56,14 +56,22 @@ func singleHeader(h http.Header, name string) string {
 	return strings.TrimSpace(vals[0])
 }
 
+// RequestSnapshot also observes abnormal private probes outside the authenticated
+// API. Use only matched templates and server-generated IDs for these requests.
+func RequestSnapshot(slot *causaltrace.RequestSlot, pattern string, status int, start time.Time, private func() bool) causaltrace.RequestSnapshot {
+	if causaltrace.IsHeartbeatRoute(pattern) && (status >= 500 || time.Since(start) >= time.Second) && private() {
+		slot.MarkClientObserved(pattern)
+	}
+	return slot.Snapshot()
+}
+
 func skipHTTPTracePath(path string) bool {
-	return path == "/api/v1/health" || path == "/api/v1/ready" || path == "/api/v1/health/deep" ||
-		path == "/healthz" || strings.HasPrefix(path, "/api/v1/hub/traces")
+	return path == "/healthz" || strings.HasPrefix(path, "/api/v1/hub/traces")
 }
 
 // FinishHTTPRequestSpan records one bounded Hub HTTP ingress span into ring (nil uses causaltrace.Default()).
-// Only authenticated requests with a matched route template are recorded (preventing unauthenticated ring eviction
-// DoS and raw path leaks), and high-frequency health/trace diagnostic routes are skipped.
+// Only observed app requests and private probes with a matched template are recorded (preventing public ring eviction
+// DoS and raw path leaks), and legacy healthz and trace queries are skipped.
 func FinishHTTPRequestSpan(ring *causaltrace.Ring, snap causaltrace.RequestSnapshot, hubID, safePath string, status int, start time.Time) {
 	if !snap.ClientObserved() || skipHTTPTracePath(safePath) {
 		return

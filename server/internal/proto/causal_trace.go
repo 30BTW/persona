@@ -53,8 +53,11 @@ type CausalTraceSpan struct {
 
 // CausalTraceQuery requests matching or recent spans from a node.
 type CausalTraceQuery struct {
-	ID    CausalTraceQueryID `json:"id,omitempty"`
-	Limit int                `json:"limit,omitempty"`
+	Status        string             `json:"status,omitempty"`
+	MinDurationMS int64              `json:"min_duration_ms,omitempty"`
+	IncludeHealth bool               `json:"include_health,omitempty"`
+	ID            CausalTraceQueryID `json:"id,omitempty"`
+	Limit         int                `json:"limit,omitempty"`
 }
 
 // CausalTraceResult is returned by MethodDebugTraceQuery.

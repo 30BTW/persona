@@ -32,6 +32,9 @@ func TestQueryNodeTracesFanoutAndNMinus1Unsupported(t *testing.T) {
 		}
 		var q proto.CausalTraceQuery
 		_ = json.Unmarshal(params, &q)
+		if q.Status != "error" || q.MinDurationMS != 7 || !q.IncludeHealth {
+			t.Errorf("node request %+v", q)
+		}
 		return proto.CausalTraceResult{
 			Spans: []proto.CausalTraceSpan{{
 				TraceID:    proto.RelayTraceID(traceID),
@@ -43,7 +46,7 @@ func TestQueryNodeTracesFanoutAndNMinus1Unsupported(t *testing.T) {
 				Method:     "session.send",
 				StartedAt:  time.Now().UTC(),
 				DurationMS: 7,
-				Status:     "ok",
+				Status:     "error",
 			}},
 		}, nil
 	}
@@ -76,7 +79,7 @@ func TestQueryNodeTracesFanoutAndNMinus1Unsupported(t *testing.T) {
 	spans, sources, trunc := d.QueryNodeTraces(ctx, assistantwire.TraceQuery{
 		ID:           assistantwire.TraceQueryID(lineage),
 		Limit:        50,
-		IncludeNodes: true,
+		IncludeNodes: true, Status: "error", MinDurationMS: 7, IncludeHealth: true,
 	})
 	if trunc {
 		t.Fatalf("unexpected truncated=true")

@@ -25,7 +25,7 @@ func TestTraceValidationBeforeReadingHubJSON(t *testing.T) {
 	for _, bad := range [][]string{
 		{},
 		{"--recent", "lin_123"},
-		{"bad$id!"},
+		{"bad$id!"}, {"--slow", "-1ms"}, {"--slow", "invalid"}, {"--include-health"},
 		{"--limit", "-5", "--recent"},
 		{"--limit", "0", "--recent"},
 		{"lin_1", "extra"},
@@ -150,5 +150,19 @@ func TestTraceFetchesAndFormatsTimelineAndJSON(t *testing.T) {
 	}
 	if len(decoded.Spans) != 3 {
 		t.Fatalf("decoded spans = %d, want 3", len(decoded.Spans))
+	}
+
+	for _, tc := range []struct {
+		args  []string
+		query string
+	}{
+		{[]string{"--errors"}, "status=error"},
+		{[]string{"--slow", "500ms"}, "min_duration_ms=500"},
+		{[]string{"--errors", "--include-health", "--slow=2s"}, "include_health=1&min_duration_ms=2000&status=error"},
+		{[]string{linID, "--slow", "0s"}, "min_duration_ms=0"},
+	} {
+		if err := TraceTopLevel(context.Background(), tc.args, &textOut); err != nil || seenQuery != tc.query {
+			t.Errorf("%v query %q err %v", tc.args, seenQuery, err)
+		}
 	}
 }

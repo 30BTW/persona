@@ -52,4 +52,11 @@ func TestQueryNodeRingByTraceLineageAndRecent(t *testing.T) {
 	if len(resRecent.Spans) != 2 {
 		t.Fatalf("recent query: len=%d, want 2", len(resRecent.Spans))
 	}
+
+	if got := queryNodeRing(ring, proto.CausalTraceQuery{Status: "error"}); len(got.Spans) != 0 {
+		t.Fatalf("unexpected failures %+v", got)
+	}
+	if got := queryNodeRing(ring, proto.CausalTraceQuery{MinDurationMS: 60000}); len(got.Spans) != 0 {
+		t.Fatalf("unexpected slow spans %+v", got)
+	}
 }

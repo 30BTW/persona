@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/nwverse/persona/server/internal/causaltrace"
 	"github.com/nwverse/persona/server/internal/clitext"
 	"github.com/nwverse/persona/server/internal/hub"
 	"github.com/nwverse/persona/server/internal/hubedge"
@@ -55,7 +56,7 @@ const Usage = `  personad hub [run]        run the hub (config ~/.persona/hub.js
                            inspect or smoothly rotate the hub's pinned TLS SPKI key pair (fp_next dual-key flow)
   personad hub node revoke <machine-id> [--reason <text>] [--json] | unrevoke <machine-id> [--json] | revoked [--json]
                            immediately revoke or unrevoke a compromised node (old credentials stay permanently revoked)
-  personad hub trace [<id> | --recent] [--nodes] [--limit N] [--json]
+  personad hub trace [<id> | --recent] [--errors] [--slow duration] [--include-health] [--nodes] [--limit N] [--json]
                            inspect causal trace spans across the hub, connected managers, and optionally nodes (read only)
   personad hub provenance list|history|rollback|staged|approve|reject ...
                            inspect artifact provenance versions, review staged automated overwrites, and roll back snapshots
@@ -105,6 +106,9 @@ func Hub(ctx context.Context, build update.Build, args []string) error {
 	if clitext.IsHelpArg(sub) || sub == "help" { // asked for: the usage on stdout and exit 0, as `persona-hub hub -h`
 		fmt.Println(helpText())
 		return nil
+	}
+	if sub == "run" || sub == "slot" {
+		defer causaltrace.StartSampleLog(identity.HomeDir(), causaltrace.ProcessHub)()
 	}
 	switch sub {
 	case "run":

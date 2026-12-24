@@ -301,3 +301,52 @@ func TestTraceRequestLeavesAnUntracedRequestUnsampled(t *testing.T) {
 		t.Fatalf("request changed %v, traceparent flags %d (ok %v), trace %q", out != in, flags, ok, slot.Snapshot().TraceID())
 	}
 }
+
+func TestTraceHTTPFiltersAndLegacyReply(t *testing.T) {
+	ring := causaltrace.NewRing(4)
+	for _, status := range []int{503, 200} {
+		_, slot := causaltrace.BeginRequest(context.Background())
+		start := time.Now().Add(-2 * time.Second)
+		snap := hubhealth.RequestSnapshot(slot, "GET /api/v1/ready", status, start, func() bool { return true })
+		hubhealth.FinishHTTPRequestSpan(ring, snap, "hub", "/api/v1/ready", status, start)
+	}
+	if got := ring.Recent(4); len(got) != 2 {
+		t.Fatal("lost failed or slow probe")
+	}
+	target := hubhealth.NewTraceManagerTarget("mgr", func(_ context.Context, q assistantwire.TraceQuery) (assistantwire.TraceQueryResult, error) {
+		if q.Status != "error" || q.MinDurationMS != 500 || !q.IncludeHealth || !q.IncludeNodes {
+			t.Errorf("forwarded %+v", q)
+		}
+		return assistantwire.TraceQueryResult{Spans: []assistantwire.TraceSpan{{Status: "ok", DurationMS: 800}, {Status: "error", DurationMS: 499}, {Status: "error", DurationMS: 500}}}, nil
+	})
+	for _, health := range []string{"true", "1"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/api/v1/hub/traces?nodes=1&status=error&min_duration_ms=500&include_health="+health, nil)
+		hubhealth.ServeTraceQuery(rec, req, "hub", ring, []hubhealth.TraceManagerTarget{target})
+		var res assistantwire.TraceQueryResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || len(res.Spans) != 2 || res.Spans[0].Method != "GET /api/v1/ready" || res.Spans[1].DurationMS != 500 {
+			t.Fatalf("response %s", rec.Body)
+		}
+	}
+	for _, bad := range []string{"status=ok", "status=", "min_duration_ms=-1", "min_duration_ms=2s", "include_health=yes", "include_health=0", "status=error&status=bad"} {
+		rec := httptest.NewRecorder()
+		hubhealth.ServeTraceQuery(rec, httptest.NewRequest("GET", "/api/v1/hub/traces?"+bad, nil), "hub", ring, nil)
+		if rec.Code != 400 {
+			t.Errorf("%s: %d", bad, rec.Code)
+		}
+	}
+}
+
+func TestTraceProbeOutsideAppAuth(t *testing.T) {
+	for _, tc := range []struct {
+		private bool
+		status  int
+		want    bool
+	}{{true, 503, true}, {false, 503, false}, {true, 200, false}} {
+		_, slot := causaltrace.BeginRequest(context.Background())
+		snap := hubhealth.RequestSnapshot(slot, "GET /api/v1/ready", tc.status, time.Now(), func() bool { return tc.private })
+		if snap.ClientObserved() != tc.want {
+			t.Errorf("probe %+v observed %t", tc, snap.ClientObserved())
+		}
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
+	"github.com/nwverse/persona/server/internal/causaltrace"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
@@ -134,6 +135,7 @@ func (e *env) runBoundManager(ctx context.Context, build update.Build, dir, host
 	// OTLP export when the environment (or the host's hub.json) names a Collector, as the hub's own manager does
 	// (managercli.Assistant), from the process that runs the manager, not a development run's supervisor; the
 	// computers' names are added once its extensions know them (extmgr.Manager.Run).
+	defer causaltrace.StartSampleLog(dir, causaltrace.ProcessManager)()
 	defer telemetry.Start("persona-manager", build.Version, telemetry.HubBlock(hostDataDir), nil, log.Printf).Stop()
 	var watch *binaryWatch
 	supervised, worker := shouldWatchBinary(e.getenv), managerupdate.IsUpdateWorker(dir, build)

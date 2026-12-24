@@ -24,7 +24,7 @@ import (
 )
 
 // Trace runs `personad trace` / `personad hub trace` / `persona-hub trace` to inspect
-// bounded in-memory causal trace spans across the local hub, connected managers, and optionally nodes.
+// bounded causal trace spans across the local hub, connected managers, and optionally nodes.
 func Trace(ctx context.Context, args []string, out io.Writer) error {
 	return traceWithPrefix(ctx, Word, args, out)
 }
@@ -39,6 +39,9 @@ func traceWithPrefix(ctx context.Context, prefix string, args []string, out io.W
 	includeNodes := fs.Bool("nodes", false, "also query connected nodes over their managers")
 	asJSON := fs.Bool("json", false, "print the raw JSON TraceQueryResult")
 	recent := fs.Bool("recent", false, "show the most recent spans across all traces")
+	errorsOnly := fs.Bool("errors", false, "show only failed spans")
+	slow := fs.Duration("slow", 0, "show spans at least this long (e.g. 500ms or 2s)")
+	includeHealth := fs.Bool("include-health", false, "include retained health and readiness probes")
 	limit := fs.Int("limit", 0, "maximum spans to return (default 200 by id, 50 for --recent, max 500)")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), traceUsage(prefix))
@@ -52,8 +55,11 @@ func traceWithPrefix(ctx context.Context, prefix string, args []string, out io.W
 		}
 		return clitext.UsageError(traceUsage(prefix))
 	}
-	limitSet := false
+	limitSet, slowSet := false, false
 	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "slow" {
+			slowSet = true
+		}
 		if f.Name == "limit" {
 			limitSet = true
 		}
@@ -68,7 +74,10 @@ func traceWithPrefix(ctx context.Context, prefix string, args []string, out io.W
 	if *recent && id != "" {
 		return clitext.UsageError("--recent cannot be combined with a trace or lineage id\n" + traceUsage(prefix))
 	}
-	if !*recent && id == "" {
+	if *slow < 0 {
+		return clitext.UsageError("--slow must be nonnegative\n" + traceUsage(prefix))
+	}
+	if !*recent && !*errorsOnly && !slowSet && id == "" {
 		return clitext.UsageError(traceUsage(prefix))
 	}
 	if id != "" && !causaltrace.ValidTraceID(id) && !causaltrace.ValidLineageID(id) {
@@ -79,7 +88,17 @@ func traceWithPrefix(ctx context.Context, prefix string, args []string, out io.W
 	if err != nil {
 		return err
 	}
-	res, err := fetchHubTraces(ctx, managerconf.CLIHubURL(listen), token, id, *limit, *includeNodes, &http.Transport{
+	q := url.Values{}
+	if *errorsOnly {
+		q.Set("status", "error")
+	}
+	if slowSet {
+		q.Set("min_duration_ms", strconv.FormatInt(slow.Milliseconds(), 10))
+	}
+	if *includeHealth {
+		q.Set("include_health", "1")
+	}
+	res, err := fetchHubTraces(ctx, managerconf.CLIHubURL(listen), token, id, q, *limit, *includeNodes, &http.Transport{
 		Proxy:       nil,
 		DialContext: managerconf.CLIDial,
 	})
@@ -96,7 +115,7 @@ func traceWithPrefix(ctx context.Context, prefix string, args []string, out io.W
 }
 
 func traceUsage(prefix string) string {
-	return "usage: " + clitext.CommandName() + " " + prefix + "trace [<id> | --recent] [--nodes] [--limit N] [--json]"
+	return "usage: " + clitext.CommandName() + " " + prefix + "trace [<id> | --recent] [--errors] [--slow duration] [--include-health] [--nodes] [--limit N] [--json]"
 }
 
 // reorderTraceArgs places known flags before positional arguments so `trace <id> --nodes --json` works.
@@ -112,7 +131,7 @@ func reorderTraceArgs(args []string) []string {
 		}
 		if strings.HasPrefix(a, "-") && a != "-" {
 			flags = append(flags, a)
-			if (a == "-limit" || a == "--limit") && i+1 < len(args) {
+			if (a == "-limit" || a == "--limit" || a == "--slow" || a == "-slow") && i+1 < len(args) {
 				i++
 				flags = append(flags, args[i])
 			}
@@ -143,12 +162,11 @@ func loadLocalHubTarget() (listen, token string, err error) {
 	return listen, cfg.Token, nil
 }
 
-func fetchHubTraces(ctx context.Context, baseURL, token, id string, limit int, includeNodes bool, transport http.RoundTripper) (assistantwire.TraceQueryResult, error) {
+func fetchHubTraces(ctx context.Context, baseURL, token, id string, q url.Values, limit int, includeNodes bool, transport http.RoundTripper) (assistantwire.TraceQueryResult, error) {
 	path := "/api/v1/hub/traces"
 	if id != "" {
 		path += "/" + url.PathEscape(id)
 	}
-	q := url.Values{}
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
 	}
@@ -196,7 +214,7 @@ func FormatTraceResult(out io.Writer, res assistantwire.TraceQueryResult) {
 	}
 	fmt.Fprintf(out, "Trace query: %s  spans=%d%s\n", label, len(res.Spans), truncNote)
 	if len(res.Spans) == 0 {
-		fmt.Fprintln(out, "  (no matching spans in ring buffer)")
+		fmt.Fprintln(out, "  (no matching spans)")
 	} else {
 		depths := spanDepths(res.Spans)
 		for i, s := range res.Spans {

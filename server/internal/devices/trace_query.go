@@ -93,8 +93,11 @@ func (d *Devices) QueryNodeTraces(ctx context.Context, q assistantwire.TraceQuer
 		limit = causaltrace.MaxQueryLimit
 	}
 	nodeReq := proto.CausalTraceQuery{
-		ID:    proto.CausalTraceQueryID(id),
-		Limit: limit,
+		Status:        q.Status,
+		MinDurationMS: q.MinDurationMS,
+		IncludeHealth: q.IncludeHealth,
+		ID:            proto.CausalTraceQueryID(id),
+		Limit:         limit,
 	}
 
 	outcomes := make([]nodeTraceOutcome, len(targets))

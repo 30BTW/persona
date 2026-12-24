@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/buswire"
 )
 
 const (
@@ -64,6 +66,7 @@ type Ring struct {
 	evicted    uint64
 	samples    []Span
 	nextSample int
+	log        *sampleLog
 }
 
 // NewRing creates a fixed-capacity ring buffer. Capacity <= 0 uses DefaultRingSize.
@@ -92,9 +95,26 @@ func Default() *Ring {
 	return defaultRing
 }
 
+// IsHeartbeatSpan identifies periodic bus and HTTP probes.
+func IsHeartbeatSpan(s Span) bool {
+	return isHeartbeat(s.component, s.method)
+}
+
+func isHeartbeat(component, method string) bool {
+	return component == "bus" && method == "assistant.health_deep" ||
+		component == "http" && IsHeartbeatRoute(method)
+}
+
+// IsHeartbeatRoute matches only the fixed HTTP probe patterns on the public mux.
+func IsHeartbeatRoute(method string) bool {
+	return method == "GET /api/v1/health" || method == "GET /api/v1/health/deep" || method == "GET /api/v1/ready"
+}
+
+func exceptional(s Span) bool { return s.stat == StatusError || s.durationMS >= 5000 }
+
 // Record writes one completed span into the ring buffer, overwriting the oldest slot when full.
 func (r *Ring) Record(s Span) {
-	if r == nil || len(r.slots) == 0 {
+	if r == nil || len(r.slots) == 0 || (s.stat == StatusOK && s.durationMS < 1000 && IsHeartbeatSpan(s)) {
 		return
 	}
 	r.mu.Lock()
@@ -103,7 +123,7 @@ func (r *Ring) Record(s Span) {
 	// Move exceptional spans on overwrite so each record lives in exactly one buffer.
 	if r.count == len(r.slots) {
 		old := r.slots[idx]
-		if old.stat == StatusError || old.durationMS >= 5000 {
+		if exceptional(old) {
 			if len(r.samples) < sampleCapacity {
 				r.samples = append(r.samples, old)
 			} else {
@@ -119,6 +139,12 @@ func (r *Ring) Record(s Span) {
 	} else {
 		r.evicted++
 	}
+	if r.log != nil && exceptional(s) {
+		select {
+		case r.log.queue <- s:
+		default: // Never stall the request on disk pressure.
+		}
+	}
 	r.mu.Unlock()
 }
 
@@ -133,6 +159,20 @@ func (r *Ring) Query(id string, limit int) ([]Span, bool) {
 // QueryWithCoverage also reports the earliest retained start and the number of
 // records lost from both buffers. Neither implies that a particular ID was lost.
 func (r *Ring) QueryWithCoverage(id string, limit int) ([]Span, bool, *time.Time, uint64) {
+	return r.QueryFiltered(id, limit, QueryFilter{})
+}
+
+// QueryFilter narrows trace queries before applying the result limit.
+type QueryFilter buswire.TraceQueryFilter
+
+// Matches also lets callers filter replies from peers that ignore new fields.
+func (f QueryFilter) Matches(id, component, method, status string, durationMS int64) bool {
+	return (!f.ErrorsOnly || status == StatusError.String()) && durationMS >= f.MinDurationMS &&
+		(id != "" || f.IncludeHealth || !isHeartbeat(component, method))
+}
+
+// QueryFiltered merges retained samples with live spans. Coverage is independent of filters.
+func (r *Ring) QueryFiltered(id string, limit int, filter QueryFilter) ([]Span, bool, *time.Time, uint64) {
 	if r == nil {
 		return nil, false, nil, 0
 	}
@@ -140,13 +180,19 @@ func (r *Ring) QueryWithCoverage(id string, limit int) ([]Span, bool, *time.Time
 	r.mu.RLock()
 	var earliest *time.Time
 	var matches []Span
+	seen := make(map[[2]string]struct{})
 	visit := func(s Span) {
 		if earliest == nil {
 			earliest = new(s.startedAt)
 		} else if s.startedAt.Before(*earliest) {
 			*earliest = s.startedAt
 		}
-		if id != "" && (s.trace == id || s.lineage == id) {
+		if id != "" && s.trace != id && s.lineage != id || !filter.Matches(id, s.component, s.method, s.stat.String(), s.durationMS) {
+			return
+		}
+		key := [2]string{s.trace, s.span}
+		if _, ok := seen[key]; !ok {
+			seen[key] = struct{}{}
 			matches = append(matches, s)
 		}
 	}
@@ -155,15 +201,18 @@ func (r *Ring) QueryWithCoverage(id string, limit int) ([]Span, bool, *time.Time
 		visit(s)
 	}
 	lost := r.evicted - uint64(len(r.samples))
+	log := r.log
+	r.mu.RUnlock()
+	if log != nil {
+		log.read(visit)
+	}
+	sortSpansChronological(matches)
 	if id == "" {
 		limit = clampQueryLimit(limit, DefaultRecentLimit)
-		out, truncated := r.recentLocked(limit), r.count > limit
-		r.mu.RUnlock()
-		return out, truncated, earliest, lost
+		slices.Reverse(matches)
+	} else {
+		limit = clampQueryLimit(limit, DefaultQueryLimit)
 	}
-	r.mu.RUnlock()
-	limit = clampQueryLimit(limit, DefaultQueryLimit)
-	sortSpansChronological(matches)
 	if len(matches) > limit {
 		return matches[:limit:limit], true, earliest, lost
 	}

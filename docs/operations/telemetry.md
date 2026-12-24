@@ -106,7 +106,12 @@ the way out.
   - How many are kept is up to `OTEL_TRACES_SAMPLER`. Independently of OTel export, each Hub, Manager, and Node keeps a
     bounded in-memory ring of recent causal spans (`PERSONA_TRACE_RING_SIZE`, default 4096, clamped `[256, 32768]`)
     correlated by W3C `traceparent` and `lineage_id`, queryable on demand via `personad trace <id>` / `--recent`
-    (with optional `--nodes` fanout).
+    (with optional `--nodes` fanout). Use `personad trace --errors` or `personad trace --slow 500ms` without an ID
+    to find recent failures or slow spans. Combining filters requires both to match. Successful probes under one
+    second are discarded. Recent queries hide remaining probes unless you pass `--include-health`.
+    The Hub and Manager also queue sanitized errors and spans lasting at least five seconds for local storage
+    in `logs/trace-samples.jsonl` and its rotated copy `.1` (2 MiB each). Queries ignore disk samples older
+    than seven days. Writes are best effort and may be dropped under load or on abrupt shutdown.
 - **Logs**: every line each program logs, `ERROR` for an error line and `INFO` otherwise, its text scrubbed as below.
   While metrics are sent, the hub's per-minute totals lines go out as the metrics above, not also as log records.
   A line is an error line as the error reports judge it: by its own level when it states one, otherwise by its words,

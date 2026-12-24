@@ -29,3 +29,10 @@ func Call[P, R any](ctx context.Context, c Caller, m Method[P, R], params P) (R,
 	err := c.Call(ctx, m.Name, params, &result)
 	return result, err
 }
+
+// TraceQueryFilter is the normalized selection shared by manager and node trace RPCs.
+type TraceQueryFilter struct {
+	ErrorsOnly    bool
+	MinDurationMS int64
+	IncludeHealth bool
+}
