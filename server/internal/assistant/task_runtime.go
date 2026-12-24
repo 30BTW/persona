@@ -290,12 +290,14 @@ func (st *todoStage) refreshRuntimeFromProviders(at time.Time, in runtimeInputs,
 	return changed
 }
 
-func (s *Service) taskRuntimeWorking(ctx context.Context, t Todo, at time.Time) {
+func (s *Service) taskRuntimeWorking(ctx context.Context, t Todo, at time.Time, recoveryEnd ...time.Time) {
 	if !t.hasTaskRuntime() && t.runtimeBlock == nil {
 		return
 	}
 	if _, err := s.updateTaskRuntime(ctx, t.ID, func(_ Todo, st *todoStage) (bool, error) {
-		if at.Before(st.RuntimeAt) || !st.Phase.Valid() && st.BlockedReport == nil {
+		// A wait declared at or after the recovered end can arrive before this write.
+		if at.Before(st.RuntimeAt) || len(recoveryEnd) > 0 && !st.RuntimeAt.Before(recoveryEnd[0]) ||
+			!st.Phase.Valid() && st.BlockedReport == nil {
 			return false, nil
 		}
 		st.BlockedReport = nil

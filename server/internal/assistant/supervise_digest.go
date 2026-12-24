@@ -1630,7 +1630,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			if needsUserWakeEligible(t) && !s.agentSupervised(t) && g.Inbox.ToAgent != "unhandled" {
 				// Task entered reviewNeedsUser while this inbox signal waited: deliver it as non-destructive external info
 				// alongside the pending needs_user summary rather than silently dropping it (#13112).
-				source, summary := formatInboxExternalInfo(*g.Inbox)
+				source, summary := prompts.FormatInboxExternalInfo(*g.Inbox)
 				e := prompts.SuperviseEntry{
 					ID:           t.ID,
 					Title:        t.Title,

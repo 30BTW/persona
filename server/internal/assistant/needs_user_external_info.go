@@ -124,7 +124,7 @@ func (s *Service) needsUserExternalInfoSignal(ctx context.Context, t Todo, g sup
 // emitNeedsUserInboxInfo is emitNeedsUserExternalInfo for Inbox item in, about none of another task's PRs as far as
 // its caller could read them: the wake keeps the item, and its recheck reads them again (under the wake's own key).
 func (s *Service) emitNeedsUserInboxInfo(ctx context.Context, t Todo, in prompts.SuperviseInbox, key string) {
-	if source, summary := formatInboxExternalInfo(in); needsUserWakeEligible(t) {
+	if source, summary := prompts.FormatInboxExternalInfo(in); needsUserWakeEligible(t) {
 		g := superviseSignal{Key: key, Inbox: &in, ExternalSource: clip(oneLine(source), 160), Detail: clip(oneLine(summary), 500)}
 		s.enqueueNeedsUserExternalInfo(ctx, t, g, s.needsUserRoundKey(t))
 	}
@@ -264,35 +264,6 @@ func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *Tod
 	return false
 }
 
-// formatInboxExternalInfo builds a concise (source, summary) pair for an Inbox item waking a needs_user task.
-func formatInboxExternalInfo(in prompts.SuperviseInbox) (source, summary string) {
-	source = in.Item
-	if in.Title != "" {
-		source = fmt.Sprintf("%s (%s)", in.Title, in.Item)
-	}
-	var parts []string
-	if in.Sender != "" {
-		if in.Count > 1 {
-			parts = append(parts, fmt.Sprintf("%s (%d new messages)", in.Sender, in.Count))
-		} else {
-			parts = append(parts, in.Sender)
-		}
-	} else if in.Count > 1 {
-		parts = append(parts, fmt.Sprintf("%d new messages", in.Count))
-	}
-	if in.Preview != "" {
-		parts = append(parts, in.Preview)
-	}
-	if in.URL != "" {
-		parts = append(parts, in.URL)
-	}
-	summary = strings.Join(parts, ": ")
-	if summary == "" {
-		summary = cmp.Or(in.Title, in.Item)
-	}
-	return source, summary
-}
-
 // needsUserAgentTurn wakes t's supervisor when one of t's agents ended a turn while t still waits on an open owner
 // decision (#14899): the agent may have gone on (the supervisor sent it more, or it went on by itself) and found what
 // answers or replaces the question. The turn that raised the decision is no news, nor is one its review came after.
@@ -302,7 +273,8 @@ func (s *Service) needsUserAgentTurn(ctx context.Context, t Todo, c taskDoneChec
 	if !ok || e.Session == "" || e.At.IsZero() {
 		return
 	}
-	if r := triageLatestReview(t.Supervision); r != nil && r.Verdict == reviewNeedsUser && !e.At.After(r.At) {
+	turnAt := cmp.Or(e.RecoveredEndAt, e.At)
+	if r := triageLatestReview(t.Supervision); r != nil && r.Verdict == reviewNeedsUser && !turnAt.After(r.At) {
 		return
 	}
 	summary := c.Reason

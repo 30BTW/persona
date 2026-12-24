@@ -134,6 +134,21 @@ func WithRound(ctx context.Context, round string) context.Context {
 	return context.WithValue(ctx, roundKey{}, round)
 }
 
+type scheduledCheckKey struct{}
+
+// WithScheduledCheck marks the progress check a decision came from. raiseScheduledTodo raises its decision through
+// task_review, whose conclusion keeps the schedule's ID on the ask (acceptAsk.Check), so the owner's answer goes to
+// the supervisor (checkDecided).
+func WithScheduledCheck(ctx context.Context, schedule, streak string) context.Context {
+	return context.WithValue(WithRound(ctx, streak), scheduledCheckKey{}, schedule)
+}
+
+// ScheduledCheckOf returns the source schedule of a progress-check decision.
+func ScheduledCheckOf(ctx context.Context) string {
+	id, _ := ctx.Value(scheduledCheckKey{}).(string)
+	return id
+}
+
 // In is i raised in its task's rework round rework and in ctx's round (WithRound). The round is one of the facts: a
 // pending card still holds its matter in every round, but a closed card holds back only a repeat from its own round,
 // so the decision after a rework or in a new no-progress streak is raised although it reads the same.

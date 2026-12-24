@@ -189,7 +189,7 @@ func ownerPressedClose(ctx context.Context, t Todo) context.Context {
 
 // Close declines live alongside the turn ledger so a restart cannot erase them
 // while the same Agent round still awaits review.
-func (s *Service) recordTodoCloseDecline(ctx context.Context, id string, at time.Time) error {
+func (s *Service) recordTodoCloseDecline(ctx context.Context, id string, at time.Time, clearBefore ...time.Time) error {
 	b := &s.tasks.turns
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -201,7 +201,7 @@ func (s *Service) recordTodoCloseDecline(ctx context.Context, id string, at time
 	}
 	prev := b.doc.CloseDeclines[id]
 	if at.IsZero() {
-		if prev.IsZero() {
+		if prev.IsZero() || len(clearBefore) > 0 && !clearBefore[0].IsZero() && !prev.Before(clearBefore[0]) {
 			return nil
 		}
 		delete(b.doc.CloseDeclines, id)

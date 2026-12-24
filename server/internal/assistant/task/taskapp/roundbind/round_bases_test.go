@@ -7,13 +7,194 @@ import (
 	"fmt"
 	"maps"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"pgregory.net/rapid"
 )
+
+var automaticRoundReviews = []struct {
+	name, verdict, by, note, outwardPreviousState string
+	automatic                                     bool
+}{
+	{name: "closeout author", verdict: "parked", by: "closeout"},
+	{name: "automatic park metadata", verdict: "parked", automatic: true},
+	{name: "system author", by: "system"},
+	{name: "timeout verdict", verdict: "timed_out"},
+	{name: "outbound commitment note", verdict: "needs_user", note: "outward-promise:reply-1"},
+	{name: "outbound previous state", verdict: "needs_user", outwardPreviousState: "rework"},
+	{name: "undispatched external wait", verdict: "parked", by: "todo_wait"},
+	{name: "scheduled progress check", verdict: "needs_user", by: ReviewByScheduleCheck},
+}
+
+func TestReviewOpensRound(t *testing.T) {
+	for _, review := range automaticRoundReviews {
+		t.Run(review.name, func(t *testing.T) {
+			if ReviewOpensRound(review.verdict, review.by, review.note, review.outwardPreviousState, review.automatic) {
+				t.Fatal("automatic review opened a round")
+			}
+		})
+	}
+	for _, review := range []struct{ name, verdict, by, note, outwardPreviousState string }{
+		{name: "supervisor park", verdict: "parked"},
+		{name: "supervisor rework with promise note", verdict: "rework", note: "outward-promise: verify delivery"},
+		{name: "supervisor park with promise note", verdict: "parked", note: "outward-promise: wait for delivery"},
+		{name: "leader rework with promise note", verdict: "rework", by: "leader", note: "outward-promise: verify delivery"},
+		{name: "leader park with promise note", verdict: "parked", by: "leader", note: "outward-promise: wait for delivery"},
+		{name: "leader needs user with promise fields", verdict: "needs_user", by: "leader", note: "outward-promise: decide whether to wait", outwardPreviousState: "rework"},
+		{name: "owner approved park delay", verdict: "parked", note: "Owner approved the delay"},
+		{name: "independent reviewer", verdict: "rework", by: "reviewer"},
+		{name: "done judge", verdict: "accepted", by: "judge"},
+		{name: "leader", verdict: "needs_user", by: "leader"},
+		{name: "prefix only inside note", verdict: "needs_user", note: "Follow up on outward-promise:reply-1"},
+	} {
+		t.Run(review.name, func(t *testing.T) {
+			if !ReviewOpensRound(review.verdict, review.by, review.note, review.outwardPreviousState, false) {
+				t.Fatal("explicit review did not open a round")
+			}
+		})
+	}
+}
+
+func TestAutomaticReviewFollowsTurn(t *testing.T) {
+	end := time.Unix(123, 0)
+	for _, tc := range []struct {
+		name, state, verdict, by, note, previous string
+		endAt, reviewAt                          time.Time
+		automatic, want                          bool
+	}{
+		{name: "closeout at the end", state: "parked", verdict: "parked", by: "closeout", endAt: end, reviewAt: end, want: true},
+		{name: "todo wait after the end", state: "parked", verdict: "parked", by: "todo_wait", endAt: end, reviewAt: end.Add(time.Second), want: true},
+		{name: "timeout", state: "timed_out", verdict: "timed_out", by: "system", endAt: end, reviewAt: end, want: true},
+		{name: "timeout closing", state: "timeout_closing", verdict: "timed_out", endAt: end, reviewAt: end, want: true},
+		{name: "outward promise", state: "needs_user", verdict: "needs_user", previous: "rework", endAt: end, reviewAt: end, want: true},
+		{name: "scheduled check", state: "needs_user", verdict: "needs_user", by: ReviewByScheduleCheck, endAt: end, reviewAt: end, want: true},
+		{name: "automatic metadata", state: "parked", verdict: "parked", endAt: end, reviewAt: end, automatic: true, want: true},
+		{name: "explicit park", state: "parked", verdict: "parked", note: "outward-promise: do not send yet", endAt: end, reviewAt: end},
+		{name: "earlier review", state: "parked", verdict: "parked", by: "closeout", endAt: end, reviewAt: end.Add(-time.Nanosecond)},
+		{name: "unknown end", state: "parked", verdict: "parked", by: "closeout", reviewAt: end},
+		{name: "inactive park", state: "pending_review", verdict: "parked", by: "closeout", endAt: end, reviewAt: end},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := AutomaticReviewFollowsTurn(tc.state, tc.endAt, tc.reviewAt, tc.verdict, tc.by, tc.note, tc.previous, tc.automatic); got != tc.want {
+				t.Fatalf("AutomaticReviewFollowsTurn = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRapidAutomaticReviewFollowsTurn(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		endAt := time.Unix(rapid.Int64Range(0, 2_000_000_000).Draw(t, "turn end"), 0)
+		offset := rapid.OneOf(rapid.Just(int64(0)), rapid.Int64Range(-3600, -1), rapid.Int64Range(1, 3600)).Draw(t, "review offset")
+		reviewAt := endAt.Add(time.Duration(offset) * time.Second)
+		automatic := rapid.Bool().Draw(t, "automatic review")
+		active := rapid.Bool().Draw(t, "active review state")
+		state := rapid.SampledFrom([]string{"", "rework", "pending_review", "user_check", "accepted", "cancelled"}).Draw(t, "inactive state")
+		if active {
+			state = rapid.SampledFrom([]string{"parked", "timed_out", "timeout_closing", "needs_user"}).Draw(t, "active state")
+		}
+		verdict, by, note, previous, metadata := "parked", "", "outward-promise: supervisor note", "", false
+		if automatic {
+			review := rapid.SampledFrom(automaticRoundReviews).Draw(t, "automatic review kind")
+			verdict, by, note, previous, metadata = review.verdict, review.by, review.note, review.outwardPreviousState, review.automatic
+		}
+		if got, want := AutomaticReviewFollowsTurn(state, endAt, reviewAt, verdict, by, note, previous, metadata), active && automatic && offset >= 0; got != want {
+			t.Fatalf("AutomaticReviewFollowsTurn(%q, %v, %v, %q, %q) = %t, want %t", state, endAt, reviewAt, verdict, by, got, want)
+		}
+		if got, want := TimeoutIntentFollowsTurn(state, endAt, reviewAt), state == "timeout_closing" && offset >= 0; got != want {
+			t.Fatalf("TimeoutIntentFollowsTurn(%q, %v, %v) = %t, want %t", state, endAt, reviewAt, got, want)
+		}
+	})
+}
+
+func TestTimeoutIntentFollowsTurn(t *testing.T) {
+	end := time.Unix(123, 0)
+	for _, tc := range []struct {
+		name, state      string
+		endAt, updatedAt time.Time
+		want             bool
+	}{
+		{name: "before end", state: "timeout_closing", endAt: end, updatedAt: end.Add(-time.Nanosecond)},
+		{name: "at end", state: "timeout_closing", endAt: end, updatedAt: end, want: true},
+		{name: "after end", state: "timeout_closing", endAt: end, updatedAt: end.Add(time.Nanosecond), want: true},
+		{name: "unknown end", state: "timeout_closing", updatedAt: end},
+		{name: "other state", state: "timed_out", endAt: end, updatedAt: end},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := TimeoutIntentFollowsTurn(tc.state, tc.endAt, tc.updatedAt); got != tc.want {
+				t.Fatalf("TimeoutIntentFollowsTurn = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestScheduledCheckReviewBy(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{source: "progress-check", want: "schedule_check"},
+		{source: ""},
+	} {
+		if got := ScheduledCheckReviewBy(tc.source); got != tc.want {
+			t.Errorf("ScheduledCheckReviewBy(%q) = %q, want %q", tc.source, got, tc.want)
+		}
+	}
+}
+
+func TestRapidAutomaticReviewsDoNotAdvanceRoundOpen(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		endAt := time.Unix(rapid.Int64Range(0, 2_000_000_000).Draw(t, "turn end"), 0)
+		var opens []*time.Time
+		offsets := rapid.SliceOfN(rapid.Int64Range(-3600, 3600), 0, 12).Draw(t, "round open offsets")
+		for _, offset := range offsets {
+			at := endAt.Add(time.Duration(offset) * time.Second)
+			opens = append(opens, &at)
+		}
+		opened, predates := RoundOpened(opens), TurnPredatesRound(endAt, opens...)
+		for _, review := range rapid.SliceOfN(rapid.SampledFrom(automaticRoundReviews), 1, 12).Draw(t, "automatic reviews") {
+			at := endAt.Add(time.Duration(rapid.Int64Range(1, 3600).Draw(t, "automatic review offset")) * time.Second)
+			if ReviewOpensRound(review.verdict, review.by, review.note, review.outwardPreviousState, review.automatic) {
+				opens = append(opens, &at)
+			}
+		}
+		if got := RoundOpened(opens); !got.Equal(opened) {
+			t.Fatalf("automatic reviews changed the round open from %v to %v", opened, got)
+		}
+		if got := TurnPredatesRound(endAt, opens...); got != predates {
+			t.Fatalf("automatic reviews changed whether the turn predates the round from %v to %v", predates, got)
+		}
+
+		offset := rapid.OneOf(rapid.Just(int64(0)), rapid.Int64Range(1, 3600)).Draw(t, "explicit review offset")
+		at := endAt.Add(time.Duration(offset) * time.Second)
+		for _, review := range []struct{ verdict, by string }{{"parked", ""}, {"rework", "reviewer"}, {"accepted", "judge"}} {
+			if !ReviewOpensRound(review.verdict, review.by, "", "", false) {
+				t.Fatalf("review %q by %q did not open a round", review.verdict, review.by)
+			}
+			if !TurnPredatesRound(endAt, append(slices.Clone(opens), &at)...) {
+				t.Fatalf("review %q by %q at %v did not supersede the turn ending at %v", review.verdict, review.by, at, endAt)
+			}
+		}
+	})
+}
+
+func TestLaterAutomaticReviewKeepsExplicitRoundBound(t *testing.T) {
+	end := time.Unix(123, 0)
+	automaticAt := end.Add(time.Second)
+	for _, offset := range []time.Duration{-time.Nanosecond, 0, time.Nanosecond} {
+		explicitAt := end.Add(offset)
+		opens := AppendRoundOpen(nil, &explicitAt, "parked", "", "", "", false)
+		opens = AppendRoundOpen(opens, &automaticAt, "timed_out", "system", "", "", false)
+		if got := RoundOpened(opens); !got.Equal(explicitAt) {
+			t.Errorf("round opened at %v, want explicit park at %v", got, explicitAt)
+		}
+		if got, want := TurnPredatesRound(end, opens...), offset >= 0; got != want {
+			t.Errorf("turn ending %v predates explicit park at %v: got %t, want %t", end, explicitAt, got, want)
+		}
+	}
+}
 
 // memoryRoundStore is a RoundStore that keeps the setting as JSON, as the database does; down fails every call, fail
 // the next that many writes, and puts counts the writes.

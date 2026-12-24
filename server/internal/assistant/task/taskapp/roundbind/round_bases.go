@@ -10,6 +10,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +19,53 @@ import (
 
 // RoundBasesKey is the setting RoundBases keeps its starts in.
 const RoundBasesKey = "assistant.task_rounds"
+
+// ReviewByScheduleCheck identifies a review raised by a scheduled progress check.
+const ReviewByScheduleCheck = "schedule_check"
+
+// ReviewOpensRound reports whether a review opens a work round. Automatic bookkeeping leaves the current round open.
+func ReviewOpensRound(verdict, by, note, outwardPreviousState string, automatic bool) bool {
+	return !(automatic || by == "closeout" || by == "system" || by == "todo_wait" || by == ReviewByScheduleCheck ||
+		verdict == "timed_out" ||
+		verdict == "needs_user" && by == "" && (outwardPreviousState != "" || strings.HasPrefix(note, "outward-promise:")))
+}
+
+// AutomaticReviewFollowsTurn reports whether the latest review of an active parked, timed-out,
+// closing, or needs-user state is an automatic system review recorded at or after endAt, so
+// retrospective missed-turn recovery must preserve that state instead of clearing it as new work.
+func AutomaticReviewFollowsTurn(state string, endAt, reviewAt time.Time, verdict, by, note, outwardPreviousState string, automatic bool) bool {
+	if endAt.IsZero() || reviewAt.Before(endAt) {
+		return false
+	}
+	switch state {
+	case "parked", "timed_out", "timeout_closing", "needs_user":
+		return !ReviewOpensRound(verdict, by, note, outwardPreviousState, automatic)
+	default:
+		return false
+	}
+}
+
+// TimeoutIntentFollowsTurn reports whether supervision recorded its timeout intent at or after the turn ended.
+// The intent is durable before the system can finish stopping the agent and append a timeout review.
+func TimeoutIntentFollowsTurn(state string, endAt, updatedAt time.Time) bool {
+	return state == "timeout_closing" && !endAt.IsZero() && !updatedAt.Before(endAt)
+}
+
+// AppendRoundOpen adds the review's timestamp when the review opens a work round.
+func AppendRoundOpen(opens []*time.Time, at *time.Time, verdict, by, note, outwardPreviousState string, automatic bool) []*time.Time {
+	if ReviewOpensRound(verdict, by, note, outwardPreviousState, automatic) {
+		return append(opens, at)
+	}
+	return opens
+}
+
+// ScheduledCheckReviewBy marks a review raised by a scheduled progress check.
+func ScheduledCheckReviewBy(checkSource string) string {
+	if checkSource != "" {
+		return ReviewByScheduleCheck
+	}
+	return ""
+}
 
 // RoundStore is where RoundBases keeps its starts: the assistant's settings (nil: in memory only).
 type RoundStore interface {

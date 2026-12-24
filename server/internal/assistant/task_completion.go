@@ -208,7 +208,7 @@ func (s *Service) taskWorkCurrent(id string, work time.Time) bool {
 // turn and fresh runtime state before applying their result, including review state.
 func (s *Service) taskCompletionCurrent(ctx context.Context, t Todo, work time.Time) bool {
 	current, ok := s.todoNow(t.ID)
-	if !ok || current.DoneAt != nil || current.Title != t.Title || current.Notes != t.Notes || autoDoneSkip(current, work, true) != "" || !s.taskWorkCurrent(t.ID, work) {
+	if !ok || current.DoneAt != nil || current.Title != t.Title || current.Notes != t.Notes || s.autoDoneSkipForWork(ctx, current, work, true) != "" || !s.taskWorkCurrent(t.ID, work) {
 		return false
 	}
 	if (current.Supervision == nil) != (t.Supervision == nil) {

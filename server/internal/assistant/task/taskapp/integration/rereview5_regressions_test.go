@@ -17,7 +17,12 @@ import (
 
 func rr5Restart(t *testing.T, hub *rrHub, database *db.DB, fleet bool) *assistant.Service {
 	t.Helper()
-	opts := assistant.Options{Hub: hub, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t)}
+	return rr5RestartWithLog(t, hub, database, fleet, safeTestLogf(t))
+}
+
+func rr5RestartWithLog(t *testing.T, hub *rrHub, database *db.DB, fleet bool, logf func(string, ...any)) *assistant.Service {
+	t.Helper()
+	opts := assistant.Options{Hub: hub, Store: func() assistant.Store { return database }, Logf: logf}
 	if fleet {
 		base := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}
 		opts.Devices = &rrDevices{settleIntegrationDevices: base, rr: hub}

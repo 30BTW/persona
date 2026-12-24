@@ -166,7 +166,7 @@ func TestScheduledTodoAdvancedWithIncompleteBaseline(t *testing.T) {
 	todo := Todo{ID: "backfill", Origin: "conv1", Supervision: &Supervision{Supervisor: "conv1"}, Agents: []TodoAgent{worker}}
 	putTodo(s, todo)
 	global, active := s.scheduledTodoSnapshot(t.Context(), todoProgressTask(todo.ID), schedule.ScheduleRun{})
-	key := evidenceHash([2]string{worker.MachineID, worker.SessionID})
+	key := schedule.EvidenceHash([2]string{worker.MachineID, worker.SessionID})
 	if !active || !global.Unknown || !global.Unreadable[key] {
 		t.Fatalf("expected an unreadable origins baseline: %+v", global)
 	}

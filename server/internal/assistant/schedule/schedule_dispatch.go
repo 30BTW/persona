@@ -631,6 +631,11 @@ func (s *Component) recoverScheduledDispatchWatch(ctx context.Context, w Delayed
 	sc.Mu.Unlock()
 
 	if runFound && (run.Status != RunOK || run.Phase != "" && run.Phase != assistantwire.ScheduleAccepted && run.Phase != assistantwire.ScheduleRunning) {
+		// A terminal run may have saved its assessment before the progress escalation was committed.
+		if run.Status == RunOK && run.Phase == assistantwire.ScheduleSucceeded && task.TodoID != "" &&
+			task.Repeat != RepeatOnce && task.TodoProgress != nil && !task.TodoProgress.Escalated {
+			s.FinishScheduledTodo(ctx, task, run)
+		}
 		finishWatch := func() {
 			if err := s.completeScheduledDispatchWatch(context.Background(), w.ID, w.Claim, d.RunID); err != nil {
 				s.logf("clear completed scheduled watcher %s: %v", w.ID, err)

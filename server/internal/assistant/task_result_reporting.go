@@ -60,7 +60,7 @@ func (s *Service) saveDeferredTaskAction(ctx context.Context, todo string, work 
 
 func (s *Service) taskResultStillCurrent(t Todo, e taskTurn) bool {
 	d := e.deferredAction()
-	if d == nil || autoDoneSkip(t, e.Work, true) != "" || !s.taskWorkCurrent(t.ID, e.Work) {
+	if d == nil || autoDoneSkip(t, e.Work, true, e) != "" || !s.taskWorkCurrent(t.ID, e.Work) {
 		return false
 	}
 	if d.Close {

@@ -3,6 +3,8 @@ package schedule
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -10,10 +12,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // ScheduleTodoAssessment describes observable evidence, not acceptance of the work.
@@ -193,6 +197,38 @@ func RetainTodoEvidence(before, after ScheduleTodoSnapshot) ScheduleTodoSnapshot
 	}
 	maps.Copy(out.Calls, after.Calls)
 	return out
+}
+
+// What a linked schedule's progress check counts besides an Agent's words, a criterion's state and an explicit
+// progress report: the work an Agent does with tools (#11587). A tool call made since the last check is work unless it
+// waits, polls or checks CI (supervisepure.ActivityCall), or repeats a call seen before (in its turn at the last check, or earlier
+// since then). An Agent that keeps reading, running and editing is working before it writes a word; one that only
+// sleeps, polls or runs the same command again is not. The calls come from the same read of each Agent's latest turn
+// as its words. The snapshot keeps that turn's distinct calls (hashed, scheduleCallsKept of them) so the next check
+// can tell a repeat, and when it was read, so the next check can tell a new call by its time.
+
+// ScheduleCalls are the tool calls in items (an Agent's latest turn), in order.
+func ScheduleCalls(items []proto.Item) []ScheduleToolCall {
+	var out []ScheduleToolCall
+	for _, it := range items {
+		if it.Role != "assistant" || it.Kind != proto.KindToolUse || it.ToolName == "" {
+			continue
+		}
+		out = append(out, NewScheduleToolCall(it.TS, scheduleCallKey(it.ToolName, it.ToolInput),
+			supervisepure.ActivityCall(transcript.Activity(it.ToolName, it.ToolInput)) == supervisepure.CallWait))
+	}
+	return out
+}
+
+// scheduleCallKey names a call by what it does: its tool and its input.
+func scheduleCallKey(name string, input []byte) string {
+	return EvidenceHash([]any{name, string(input)})[:16]
+}
+
+// EvidenceHash is the stable fingerprint used for scheduled to-do progress evidence.
+func EvidenceHash(v any) string {
+	b, _ := json.Marshal(v)
+	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
 // scheduleCallsKept bounds the distinct calls a snapshot keeps for one Agent. A call older than these, seen again, is
