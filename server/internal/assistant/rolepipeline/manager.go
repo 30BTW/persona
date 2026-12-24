@@ -458,6 +458,40 @@ func HotSwap(ctx context.Context, host RouteHost, todoID string, in assistantwir
 	return saved, err
 }
 
+// Resume reopens a blocked/needs_user pipeline (granting an extra rework round if exhausted, or retrying the current
+// stage) and dispatches the target stage.
+func Resume(ctx context.Context, h ManagerHost, todoID string, now time.Time) (*assistantwire.RolePipeline, error) {
+	for attempt := 0; attempt < 4; attempt++ {
+		p, err := h.Load(ctx, todoID)
+		if err != nil {
+			return nil, err
+		}
+		if p == nil {
+			return nil, ErrNotFound
+		}
+		next := Clone(p)
+		rework, err := PrepareResume(next, now)
+		if err != nil {
+			return nil, err
+		}
+		saved, err := h.Save(ctx, next, p.Revision, now)
+		if errors.Is(err, ErrConflict) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !rework && p.Current >= 0 && p.Current < len(p.Stages) && len(p.Stages[p.Current].VerifySeats) > 0 {
+			ReleaseSeats(ctx, h.Delivery(todoID), p.Stages[p.Current].VerifySeats)
+		}
+		if err := h.Dispatch(ctx, todoID, saved); err != nil {
+			return saved, fmt.Errorf("pipeline resumed, but the stage could not be dispatched: %w", err)
+		}
+		return saved, nil
+	}
+	return nil, ErrConflict
+}
+
 // CreateDocument validates, stores and dispatches a new pipeline document.
 func CreateDocument(ctx context.Context, h ManagerHost, todoID, title string, in assistantwire.RolePipelineStartRequest, now time.Time) (*assistantwire.RolePipeline, error) {
 	p, err := CreateDocumentOnly(ctx, h, todoID, title, in, now)

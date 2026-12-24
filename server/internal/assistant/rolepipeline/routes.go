@@ -33,6 +33,7 @@ type RouteHost interface {
 	ReleaseSeats(ctx context.Context, todoID string, seats []assistantwire.RolePipelineVerifySeat)
 	ApplyReceipt(ctx context.Context, todoID string, in assistantwire.RolePipelineReceipt, expected int64, now time.Time) (*assistantwire.RolePipeline, assistantwire.RolePipelineDecision, error)
 	HotSwap(ctx context.Context, todoID string, in assistantwire.RolePipelineHotSwapRequest, now time.Time) (*assistantwire.RolePipeline, error)
+	Resume(ctx context.Context, todoID string, now time.Time) (*assistantwire.RolePipeline, error)
 	CollaborationRoles(ctx context.Context) []assistantwire.CollaborationRole
 	PersonalAgents(ctx context.Context) []assistantwire.RolePersonalAgent
 	CurrentMachine(todoID string) string
@@ -201,6 +202,32 @@ func RegisterRoutes(s RouteHost, sanitizeDevice func(string) string) {
 			return
 		}
 		p, err := s.HotSwap(ctx, r.PathValue("id"), in, time.Now())
+		if err != nil {
+			WriteHTTPError(w, err)
+			return
+		}
+		apierr.WriteJSON(w, assistantwire.RolePipelineResponse{Pipeline: p})
+	})
+	s.HandleTodoAndTask(assistantwire.RouteTodoRolePipelineResume, assistantwire.RouteTaskRolePipelineResume, func(w http.ResponseWriter, r *http.Request) {
+		if !s.FullRole(r) {
+			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change a pipeline"))
+			return
+		}
+		ctx := r.Context()
+		if !s.Enabled(ctx) {
+			apierr.WriteCode(w, http.StatusConflict, "collaboration_roles_off", ErrOff)
+			return
+		}
+		if err := s.EnsureTodosLoaded(ctx); err != nil {
+			apierr.Write(w, http.StatusServiceUnavailable, err)
+			return
+		}
+		id := r.PathValue("id")
+		if !s.TodoOpen(ctx, id) {
+			apierr.WriteCode(w, http.StatusConflict, "todo_not_open", errors.New("the to-do is not open"))
+			return
+		}
+		p, err := s.Resume(ctx, id, time.Now())
 		if err != nil {
 			WriteHTTPError(w, err)
 			return

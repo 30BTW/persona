@@ -206,6 +206,14 @@ export async function cancelRolePipeline(todoId: string, manager?: string): Prom
   return res.pipeline;
 }
 
+export async function resumeRolePipeline(todoId: string, manager?: string): Promise<RolePipeline> {
+  const res = await apiTaskTwin<RolePipelineResponse>(`/tasks/${encodeURIComponent(todoId)}/pipeline/resume`, `/todos/${encodeURIComponent(todoId)}/pipeline/resume`, {
+    method: "POST", headers: headers(manager), json: {},
+  });
+  if (!res.pipeline) throw new Error("no pipeline");
+  return res.pipeline;
+}
+
 /** The pipeline's read-only role projection: the live /model-roles worker roles. */
 export async function readCollaborationRoles(manager?: string, signal?: AbortSignal): Promise<CollaborationRole[]> {
   const res = await api<{ roles: CollaborationRole[] }>("/assistant/collaboration-roles", { headers: headers(manager), signal });

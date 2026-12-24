@@ -16,6 +16,7 @@ const (
 	RouteTodoRolePipelineReceipt     = "POST /api/v1/todos/{id}/pipeline/receipt"
 	RouteTodoRolePipelineHotSwap     = "POST /api/v1/todos/{id}/pipeline/hot-swap"
 	RouteTodoRolePipelineDispatch    = "POST /api/v1/todos/{id}/pipeline/dispatch"
+	RouteTodoRolePipelineResume      = "POST /api/v1/todos/{id}/pipeline/resume"
 	RouteTodoRolePipelineCancel      = "POST /api/v1/todos/{id}/pipeline/cancel"
 	RouteTodoRolePipelineRoleCatalog = "GET /api/v1/assistant/collaboration-roles"
 	RouteTodoRolePipelineRoleConfig  = "PUT /api/v1/assistant/collaboration-roles"
@@ -31,6 +32,7 @@ var todoRolePipelineRoutes = []string{
 	RouteTodoRolePipelineReceipt,
 	RouteTodoRolePipelineHotSwap,
 	RouteTodoRolePipelineDispatch,
+	RouteTodoRolePipelineResume,
 	RouteTodoRolePipelineCancel,
 	RouteTodoRolePipelineRoleCatalog,
 	RouteTodoRolePipelineRoleConfig,

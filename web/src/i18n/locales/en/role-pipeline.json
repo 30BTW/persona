@@ -115,5 +115,7 @@
   "dock_pulse_queued": "Queued to start",
   "dock_pulse_review": "All stages done, ready for review",
   "dock_pulse_completed": "All stages completed",
-  "receipt_stage_ratio": "{current}/{total}"
+  "receipt_stage_ratio": "{current}/{total}",
+  "resume_rework": "Continue rework",
+  "resume_stage": "Retry stage"
 }

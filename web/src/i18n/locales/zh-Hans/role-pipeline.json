@@ -115,5 +115,7 @@
   "dock_pulse_queued": "已排队，等待启动",
   "dock_pulse_review": "各阶段已完成，等待验收",
   "dock_pulse_completed": "所有阶段已完成",
-  "receipt_stage_ratio": "{current}/{total}"
+  "receipt_stage_ratio": "{current}/{total}",
+  "resume_rework": "继续返工",
+  "resume_stage": "重试当前阶段"
 }

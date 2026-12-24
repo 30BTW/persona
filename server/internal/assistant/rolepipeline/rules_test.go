@@ -547,3 +547,83 @@ func TestStageMessageNotesTruncationAndReworkChecklist(t *testing.T) {
 		t.Fatalf("read-only stage rework prompt must not demand regression tests, got:\n%s", roMsg)
 	}
 }
+
+func TestPrepareResumeReworkExhaustedAndStageRetry(t *testing.T) {
+	now := time.Now()
+	p := testPipeline(t, 1)
+	head := strings.Repeat("a", 40)
+	p.Current = 2
+	p.ReworkRounds = 1
+	p.MaxReworkRounds = 1
+	p.State = assistantwire.RolePipelineNeedsUser
+	p.StageHeads = []string{"", head}
+	p.Attempts = append(p.Attempts, assistantwire.RolePipelineAttempt{
+		StageIndex: 2,
+		Role:       "@review",
+		Kind:       assistantwire.RoleReceiptDone,
+		Round:      2,
+		Head:       head,
+		Verdict:    assistantwire.RoleVerdictChanges,
+		Summary:    "still missing edge guard",
+		Findings:   []string{"guard nil pointer on retry"},
+		Accepted:   true,
+		Reason:     "rework budget exhausted",
+	})
+	rework, err := PrepareResume(p, now)
+	if err != nil || !rework {
+		t.Fatalf("PrepareResume rework exhausted: rework=%v err=%v", rework, err)
+	}
+	if p.State != assistantwire.RolePipelineStateRework || p.Current != 1 || p.ReworkRounds != 2 || p.MaxReworkRounds != 2 {
+		t.Fatalf("unexpected pipeline state after exhausted rework resume: %+v", p)
+	}
+	if len(p.Reworks) != 1 || len(p.Reworks[0].Findings) != 1 || p.Reworks[0].Findings[0] != "guard nil pointer on retry" {
+		t.Fatalf("expected rework findings preserved: %+v", p.Reworks)
+	}
+
+	parallel := testPipeline(t, 1)
+	parallel.Current = 2
+	parallel.ReworkRounds = 1
+	parallel.MaxReworkRounds = 1
+	parallel.State = assistantwire.RolePipelineNeedsUser
+	parallel.StageHeads = []string{"", head}
+	parallel.Stages[2].VerifySeats = []assistantwire.RolePipelineVerifySeat{
+		{Role: "@review", State: assistantwire.RolePipelineSeatStatePassed, Summary: "lgtm"},
+		{Role: "@qa", State: assistantwire.RolePipelineSeatStateChanges, Findings: []string{"flaky timing guard"}, Summary: "qa changes"},
+	}
+	rework, err = PrepareResume(parallel, now)
+	if err != nil || !rework || parallel.Current != 1 || parallel.ReworkRounds != 2 || parallel.MaxReworkRounds != 2 {
+		t.Fatalf("parallel exhausted resume failed: rework=%v err=%v state=%s cur=%d rounds=%d/%d", rework, err, parallel.State, parallel.Current, parallel.ReworkRounds, parallel.MaxReworkRounds)
+	}
+	if len(parallel.Reworks) != 1 || !strings.Contains(strings.Join(parallel.Reworks[0].Findings, "\n"), "flaky timing guard") {
+		t.Fatalf("parallel resume lost seat findings: %+v", parallel.Reworks)
+	}
+
+	retry := testPipeline(t, 2)
+	retry.Current = 1
+	retry.State = assistantwire.RolePipelineNeedsUser
+	retry.Attempts = append(retry.Attempts, assistantwire.RolePipelineAttempt{
+		StageIndex: 1, Role: "@dev", Kind: assistantwire.RoleReceiptBlocked, Summary: "worktree unavailable",
+	})
+	rework, err = PrepareResume(retry, now)
+	if err != nil || rework {
+		t.Fatalf("PrepareResume blocked stage retry: rework=%v err=%v", rework, err)
+	}
+	if retry.State != assistantwire.RolePipelineRunning || retry.Current != 1 || retry.ReworkRounds != 0 {
+		t.Fatalf("unexpected retry state: %+v", retry)
+	}
+
+	for _, invalidState := range []assistantwire.RolePipelineState{
+		assistantwire.RolePipelineReady,
+		assistantwire.RolePipelineRunning,
+		assistantwire.RolePipelineStateRework,
+		assistantwire.RolePipelinePendingReview,
+		assistantwire.RolePipelineCompleted,
+		assistantwire.RolePipelineCancelled,
+	} {
+		bad := testPipeline(t, 2)
+		bad.State = invalidState
+		if _, err := PrepareResume(bad, now); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("expected ErrInvalid for state %s, got %v", invalidState, err)
+		}
+	}
+}

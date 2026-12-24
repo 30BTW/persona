@@ -28,6 +28,7 @@ const (
 	RouteTaskRolePipelineStart    = "POST /api/v1/tasks/{id}/pipeline"
 	RouteTaskRolePipelineCancel   = "POST /api/v1/tasks/{id}/pipeline/cancel"
 	RouteTaskRolePipelineDispatch = "POST /api/v1/tasks/{id}/pipeline/dispatch"
+	RouteTaskRolePipelineResume   = "POST /api/v1/tasks/{id}/pipeline/resume"
 	RouteTaskRolePipelineHotSwap  = "POST /api/v1/tasks/{id}/pipeline/hot-swap"
 	RouteTaskRolePipelineReceipt  = "POST /api/v1/tasks/{id}/pipeline/receipt"
 
@@ -54,6 +55,7 @@ var Wave0S2TaskRoutes = []string{
 	RouteTaskRolePipelineStart,
 	RouteTaskRolePipelineCancel,
 	RouteTaskRolePipelineDispatch,
+	RouteTaskRolePipelineResume,
 	RouteTaskRolePipelineHotSwap,
 	RouteTaskRolePipelineReceipt,
 	RouteTaskPlans,
@@ -78,6 +80,7 @@ var Wave0S2TaskWriteRoutes = []string{
 	RouteTaskRolePipelineStart,
 	RouteTaskRolePipelineCancel,
 	RouteTaskRolePipelineDispatch,
+	RouteTaskRolePipelineResume,
 	RouteTaskRolePipelineHotSwap,
 	RouteTaskRolePipelineReceipt,
 	RouteTaskPlans,

@@ -5,10 +5,19 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const reads = vi.hoisted(() => ({ pipeline: vi.fn(), dispatch: vi.fn(), roles: vi.fn(async () => [] as unknown[]) }));
+const reads = vi.hoisted(() => ({
+  pipeline: vi.fn(), dispatch: vi.fn(), resume: vi.fn(), cancel: vi.fn(), roles: vi.fn(async () => [] as unknown[]),
+}));
 vi.mock("../../lib/role-pipeline", async (original) => {
   const mod = await original<typeof import("../../lib/role-pipeline")>();
-  return { ...mod, readRolePipeline: reads.pipeline, dispatchRoleAgent: reads.dispatch, readCollaborationRoles: reads.roles };
+  return {
+    ...mod,
+    readRolePipeline: reads.pipeline,
+    dispatchRoleAgent: reads.dispatch,
+    resumeRolePipeline: reads.resume,
+    cancelRolePipeline: reads.cancel,
+    readCollaborationRoles: reads.roles,
+  };
 });
 import { getState } from "../../lib/store";
 import { collaborationRoleSlug, rolePipelineStageID } from "../../lib/task-core-wire";
@@ -22,6 +31,9 @@ let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => {
   reads.pipeline.mockReset();
+  reads.dispatch.mockReset();
+  reads.resume.mockReset();
+  reads.cancel.mockReset();
   reads.roles.mockClear();
   host = document.createElement("div");
   document.body.append(host);
@@ -330,4 +342,39 @@ it("shows the blocking finding and head inside the rail when needs_user is activ
   expect(finding).not.toBeNull();
   expect(finding?.textContent).toContain("9e9d47fcb5");
   expect(finding?.textContent).toContain("阻塞 1 | 核验旧请求可覆盖后一次人工标定");
+});
+
+it("exposes resume and cancel actions (and hides invalid hot-swap) when blocked", async () => {
+  const exhausted: RolePipeline = {
+    ...running, state: "needs_user", current: 1, rework_rounds: 2, max_rework_rounds: 2, revision: 10, updated_at: "2026-12-14T01:00:00Z",
+  };
+  const live = {
+    state: "needs_user", effective_state: "blocked", revision: 10, current: 1, total: 2, rework_rounds: 2, max_rework_rounds: 2,
+    last_finding: "阻塞 1 | 核验旧请求",
+    stages: [
+      { id: rolePipelineStageID("investigate"), kind: "investigate", role: collaborationRoleSlug("@codeinsight"), done: true },
+      { id: rolePipelineStageID("review"), kind: "review", role: collaborationRoleSlug("@review"), current: true },
+    ],
+    updated_at: exhausted.updated_at,
+  };
+  reads.pipeline.mockResolvedValue(exhausted);
+  reads.resume.mockResolvedValue({ ...exhausted, state: "rework", current: 0, max_rework_rounds: 3, revision: 11 });
+  reads.cancel.mockResolvedValue({ ...exhausted, state: "cancelled", revision: 11 });
+  Object.assign(getState(), { todos: [{ ...linked(), role_pipeline: live } as Todo], sessions: {} });
+  await act(async () => { root.render(<RolePipelineRail todoId="todo_1" />); });
+
+  expect(host.querySelector('[data-testid="role-pipeline-hotswap"]')).toBeNull();
+  const resumeBtn = host.querySelector<HTMLButtonElement>('[data-testid="role-pipeline-resume"]');
+  const cancelBtn = host.querySelector<HTMLButtonElement>('[data-testid="role-pipeline-cancel"]');
+  expect(resumeBtn?.textContent).toContain("继续返工");
+  expect(cancelBtn).not.toBeNull();
+
+  await act(async () => { resumeBtn!.click(); });
+  expect(reads.resume).toHaveBeenCalledWith("todo_1", "assistant");
+
+  reads.pipeline.mockResolvedValue(exhausted);
+  await act(async () => { root.render(<RolePipelineRail key="cancel-check" todoId="todo_1" />); });
+  const cancelAgain = host.querySelector<HTMLButtonElement>('[data-testid="role-pipeline-cancel"]');
+  await act(async () => { cancelAgain!.click(); });
+  expect(reads.cancel).toHaveBeenCalledWith("todo_1", "assistant");
 });

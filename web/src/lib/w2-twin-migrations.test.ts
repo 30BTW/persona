@@ -20,7 +20,7 @@ beforeEach(() => {
 
 describe("role pipeline migration", () => {
   it("reads and mutates /tasks pipeline routes with the manager header", async () => {
-    const { readRolePipeline, startRolePipeline, hotSwapRole, cancelRolePipeline, dispatchRoleAgent } =
+    const { readRolePipeline, startRolePipeline, hotSwapRole, cancelRolePipeline, resumeRolePipeline, dispatchRoleAgent } =
       await import("./role-pipeline");
     const pipeline = { todo_id: "t1", state: "ready", stages: [], max_rework_rounds: 1, current: 0, rework_rounds: 0, created_at: "", updated_at: "" };
     apiMock.mockResolvedValue({ pipeline });
@@ -45,12 +45,17 @@ describe("role pipeline migration", () => {
       method: "POST", headers: { [MANAGER_HEADER]: "m-other" },
     }));
 
+    await resumeRolePipeline("t1", "m-other");
+    expect(apiMock).toHaveBeenLastCalledWith("/tasks/t1/pipeline/resume", expect.objectContaining({
+      method: "POST", headers: { [MANAGER_HEADER]: "m-other" },
+    }));
+
     await dispatchRoleAgent("t1", "m-other", 3);
     expect(apiMock).toHaveBeenLastCalledWith("/tasks/t1/pipeline/dispatch", expect.objectContaining({
       method: "POST", headers: { [MANAGER_HEADER]: "m-other" },
       json: { expected_revision: 3 },
     }));
-    expect(apiMock).toHaveBeenCalledTimes(5);
+    expect(apiMock).toHaveBeenCalledTimes(6);
   });
 
   it("falls back to /todos only after a pre-handler route absence", async () => {

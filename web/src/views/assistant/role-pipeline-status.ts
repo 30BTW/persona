@@ -182,3 +182,18 @@ export function useStoppedStages(todos: readonly Todo[]): (StoppedStage | undefi
 
 /** The raw states the legacy fallback derives a stopped descriptor from. */
 const activeState = (state: RolePipelineState | undefined) => state === "ready" || state === "running" || state === "rework";
+
+/** Pick the recovery label matching whether a blocked pipeline exhausted its rework budget at a verdict stage. */
+export function rolePipelineResumeLabelKey(source: {
+  current: number;
+  rework_rounds: number;
+  max_rework_rounds: number;
+  stages: ReadonlyArray<{ kind?: string; contract?: { verdict?: boolean } }>;
+}): "role-pipeline.resume_rework" | "role-pipeline.resume_stage" {
+  const stage = source.stages[source.current];
+  const isVerdict = stage?.contract ? Boolean(stage.contract.verdict) : (stage?.kind === "review" || stage?.kind === "verify");
+  if (isVerdict && source.rework_rounds >= source.max_rework_rounds) {
+    return "role-pipeline.resume_rework";
+  }
+  return "role-pipeline.resume_stage";
+}

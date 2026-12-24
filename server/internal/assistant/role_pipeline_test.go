@@ -1871,3 +1871,59 @@ func TestRolePipelinePreservesAutonomousPlanBypassAcrossReadonlyRework(t *testin
 		})
 	}
 }
+
+func TestRolePipelineResumeBlockedEndpoint(t *testing.T) {
+	f := newFakeHub().withMachine()
+	f.startReply = roleStartReply
+	st := newPipelineTestStore()
+	s := newServiceOn(t, f, st)
+	ctx := context.Background()
+	enablePipeline(t, s, nil)
+
+	todo, err := s.createTodo(ctx, "Resume blocked pipeline", "fix stuck review", "conv1", "")
+	require(t, err == nil, "%v", err)
+	head := strings.Repeat("b", 40)
+
+	maxRounds := 1
+	_, err = s.createRolePipelineDocument(ctx, todo, assistantwire.RolePipelineStartRequest{
+		MaxReworkRounds: &maxRounds,
+		Stages: []assistantwire.RolePipelineStage{
+			{Role: "@dev", Prompt: "implement"},
+			{Role: "@review", Prompt: "review", ReadOnly: true},
+		},
+	}, time.Now())
+	require(t, err == nil, "%v", err)
+	s.bindTestRoleStage(ctx, todo.ID, 0, "server", "dev-1", "claude", "", "/wt/r", false, true, time.Now())
+	s.bindTestRoleStage(ctx, todo.ID, 1, "server", "rev-1", "claude", "", "/wt/r", true, true, time.Now())
+
+	// Exhaust the single rework budget cleanly through real receipts: dev -> review changes (round 1) -> dev -> review changes (exhausted -> needs_user).
+	_, _, err = s.applyRolePipelineReceipt(ctx, todo.ID, assistantwire.RolePipelineReceipt{StageIndex: 0, Kind: assistantwire.RoleReceiptDone, Head: head}, 0, time.Now())
+	require(t, err == nil, "dev 1: %v", err)
+	_, _, err = s.applyRolePipelineReceipt(ctx, todo.ID, assistantwire.RolePipelineReceipt{StageIndex: 1, Kind: assistantwire.RoleReceiptDone, Head: head, Verdict: assistantwire.RoleVerdictChanges, Findings: []string{"first finding"}}, 0, time.Now())
+	require(t, err == nil, "review 1: %v", err)
+	_, _, err = s.applyRolePipelineReceipt(ctx, todo.ID, assistantwire.RolePipelineReceipt{StageIndex: 0, Kind: assistantwire.RoleReceiptDone, Head: head}, 0, time.Now())
+	require(t, err == nil, "dev 2: %v", err)
+	p, dec, err := s.applyRolePipelineReceipt(ctx, todo.ID, assistantwire.RolePipelineReceipt{StageIndex: 1, Kind: assistantwire.RoleReceiptDone, Head: head, Verdict: assistantwire.RoleVerdictChanges, Findings: []string{"blocking finding 1"}}, 0, time.Now())
+	require(t, err == nil, "review 2: %v", err)
+	require(t, p.State == assistantwire.RolePipelineNeedsUser && dec.Reason == "rework budget exhausted", "want needs_user exhausted, got %+v %+v", p, dec)
+
+	// Read-only credential cannot resume a pipeline.
+	rRO := httptest.NewRequest(http.MethodPost, "/api/v1/tasks/"+todo.ID+"/pipeline/resume", strings.NewReader(`{}`))
+	rRO.Header.Set(assistantwire.RoleHeader, "answer")
+	wRO := httptest.NewRecorder()
+	s.ServeHTTP(wRO, rRO)
+	require(t, wRO.Code == http.StatusForbidden, "readonly resume code=%d", wRO.Code)
+
+	// Full role resumes via /tasks twin and reopens producing stage with findings + incremented budget.
+	w := pipelinePost(t, s, "/api/v1/tasks/"+todo.ID+"/pipeline/resume", `{}`)
+	require(t, w.Code == http.StatusOK, "resume code=%d body=%s", w.Code, w.Body.String())
+	var resp assistantwire.RolePipelineResponse
+	require(t, json.Unmarshal(w.Body.Bytes(), &resp) == nil && resp.Pipeline != nil, "decode resume: %s", w.Body.String())
+	require(t, resp.Pipeline.State == assistantwire.RolePipelineStateRework && resp.Pipeline.Current == 0 && resp.Pipeline.ReworkRounds == 2 && resp.Pipeline.MaxReworkRounds == 2,
+		"resumed pipeline=%+v", resp.Pipeline)
+	require(t, len(resp.Pipeline.Reworks) == 2 && resp.Pipeline.Reworks[1].Findings[0] == "blocking finding 1", "resumed reworks=%+v", resp.Pipeline.Reworks)
+
+	// Repeating resume while already in rework is refused cleanly.
+	wAgain := pipelinePost(t, s, "/api/v1/todos/"+todo.ID+"/pipeline/resume", `{}`)
+	require(t, wAgain.Code == http.StatusConflict || wAgain.Code == http.StatusBadRequest, "expected refusal on non-needs_user resume, got %d %s", wAgain.Code, wAgain.Body.String())
+}

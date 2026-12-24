@@ -7,7 +7,10 @@ import { errorText } from "../../lib/api";
 import { openSupervisorNeedsUser } from "../../lib/assistant-entries";
 import { openTask } from "../../lib/handoff";
 import { sameManager } from "../../lib/manager-choice";
-import { hotSwapRole, readCollaborationRoles, shortHead, type CollaborationRole } from "../../lib/role-pipeline";
+import {
+  announceRolePipelineChange, cancelRolePipeline, hotSwapRole, readCollaborationRoles, resumeRolePipeline, shortHead,
+  type CollaborationRole,
+} from "../../lib/role-pipeline";
 import { navigate } from "../../lib/router";
 import { refreshTodos, useStore } from "../../lib/store";
 import type { RolePipelineEffectiveState } from "../../lib/task-core-wire";
@@ -18,7 +21,10 @@ import { MOVE_MS, reducedMotion, SETTLE_MS } from "../../ui/motion";
 import { MicroStageBar, stageKindLabel } from "./PipelineLaunchReceipt";
 import RolePipelineMiniRail from "./RolePipelineMiniRail";
 import { VerifySeatPills } from "./role-pipeline-seats";
-import { rolePipelineEffectiveState, rolePipelineStateWord, rolePipelineTone, useStoppedStages, type StoppedStage } from "./role-pipeline-status";
+import {
+  rolePipelineEffectiveState, rolePipelineResumeLabelKey, rolePipelineStateWord, rolePipelineTone, useStoppedStages,
+  type StoppedStage,
+} from "./role-pipeline-status";
 
 const LINGER_COMPLETED_MS = 3000;
 const HANDOFF_FLASH_MS = 1500;
@@ -534,6 +540,9 @@ function SinglePipelineCard({
   const attention = rework || needsUser || blocked;
   const active = state === "running" || state === "rework" || state === "blocked" || state === "ready" ||
     (stopped !== undefined && state !== "task_waiting" && state !== "closed");
+  const canSwap = state === "running" || state === "rework" || state === "ready" ||
+    (stopped !== undefined && (rp.state === "running" || rp.state === "rework" || rp.state === "ready") && state !== "task_waiting" && state !== "closed");
+  const canResume = blocked && !stopped;
   const currentStage = rp.stages[rp.current];
   const parallelCurrent = (currentStage?.verify_seats?.length ?? 0) > 1;
   const hasParallelSeats = (currentStage?.verify_seats?.length ?? 0) > 0;
@@ -555,10 +564,27 @@ function SinglePipelineCard({
     menu.close();
     setBusy(true);
     void hotSwapRole(todo.id, todo.manager, role, t("role-pipeline.hot_swap_reason")).then(async () => {
+      announceRolePipelineChange(todo.id);
       await refreshTodos();
       toast(t("role-pipeline.hot_swapped", { role }), "ok");
     }).catch((err) => toast(errorText(err), "error")).finally(() => setBusy(false));
   }, [menu, todo.id, todo.manager]);
+
+  const resume = useCallback(() => {
+    setBusy(true);
+    void resumeRolePipeline(todo.id, todo.manager).then(async () => {
+      announceRolePipelineChange(todo.id);
+      await refreshTodos();
+    }).catch((err) => toast(errorText(err), "error")).finally(() => setBusy(false));
+  }, [todo.id, todo.manager]);
+
+  const cancel = useCallback(() => {
+    setBusy(true);
+    void cancelRolePipeline(todo.id, todo.manager).then(async () => {
+      announceRolePipelineChange(todo.id);
+      await refreshTodos();
+    }).catch((err) => toast(errorText(err), "error")).finally(() => setBusy(false));
+  }, [todo.id, todo.manager]);
 
   const pulseText = stopped
     ? stopped.label
@@ -647,7 +673,29 @@ function SinglePipelineCard({
       </div>
 
       <div className="flex items-center justify-end gap-2">
-        {active && (
+        {canResume && (
+          <>
+            <Button
+              tone="quiet"
+              size="sm"
+              disabled={busy}
+              onClick={cancel}
+              testId="pipeline-dock-cancel"
+            >
+              {t("role-pipeline.cancel")}
+            </Button>
+            <Button
+              tone="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={resume}
+              testId="pipeline-dock-resume"
+            >
+              {t(rolePipelineResumeLabelKey(rp))}
+            </Button>
+          </>
+        )}
+        {canSwap && (
           <Button
             tone="secondary"
             size="sm"

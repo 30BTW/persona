@@ -5,15 +5,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { announceRolePipelineChange, ROLE_PIPELINE_CHANGED_EVENT } from "../../lib/role-pipeline";
-import { useStore } from "../../lib/store";
+import { refreshTodos, useStore } from "../../lib/store";
 import {
-  cancelRolePipeline, dispatchRoleAgent, hotSwapRole, readCollaborationRoles, readRolePipeline, shortHead,
+  cancelRolePipeline, dispatchRoleAgent, hotSwapRole, readCollaborationRoles, readRolePipeline, resumeRolePipeline, shortHead,
   type CollaborationRole, type RolePipeline, type RolePipelineEffectiveState, type RolePipelineStage,
 } from "../../lib/role-pipeline";
 import { Button, Loading, Menu, useMenu, toast } from "../../ui/atoms";
 import { DisclosureButton } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
-import { matchingRolePipelineSummary, rolePipelineEffectiveState, rolePipelineStateWord, rolePipelineTone, useStoppedStage, type StoppedStage } from "./role-pipeline-status";
+import { matchingRolePipelineSummary, rolePipelineEffectiveState, rolePipelineResumeLabelKey, rolePipelineStateWord, rolePipelineTone, useStoppedStage, type StoppedStage } from "./role-pipeline-status";
 import { VerifySeatPills } from "./role-pipeline-seats";
 import RolePipelineWorkflow, { WorkflowHeading, type TaskWorkflow } from "./RolePipelineWorkflow";
 
@@ -154,6 +154,20 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid, wor
     try {
       setPipeline(await cancelRolePipeline(taskId, taskManager));
       announceRolePipelineChange(taskId);
+      void refreshTodos();
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  }, [taskId, taskManager]);
+
+  const resume = useCallback(async () => {
+    setBusy(true);
+    try {
+      setPipeline(await resumeRolePipeline(taskId, taskManager));
+      announceRolePipelineChange(taskId);
+      void refreshTodos();
     } catch (e) {
       toast(errorText(e), "error");
     } finally {
@@ -184,9 +198,12 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid, wor
 
   const state = rolePipelineEffectiveState(matchedSummary ?? pipeline)!;
   const stoppedState = state === "receipt_missing" || state === "interrupted" || state === "usage_limit" || state === "failed";
+  const canHotSwap = pipeline.state === "ready" || pipeline.state === "running" || pipeline.state === "rework";
+  const canCancel = pipeline.state !== "pending_review" && pipeline.state !== "completed" && pipeline.state !== "cancelled";
   const active = state === "running" || state === "rework" || state === "ready" || stoppedState;
   const rework = state === "rework" || state === "needs_user";
   const blocked = state === "blocked";
+  const canResume = blocked && pipeline.state === "needs_user";
   const attention = rework || blocked;
   const showStageMarker = active || attention;
   const currentStage = pipeline.stages[pipeline.current];
@@ -254,7 +271,7 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid, wor
           <span role="status" className="truncate">{needsInput ? t("role-pipeline.awaiting_agent") : stateLabel(pipeline, state, stopped)}</span>
           {!workflow && stateHead(pipeline, state) && <span className="hidden sm:inline"> · {stateHead(pipeline, state)}</span>}
         </span>
-        {active && (
+        {canHotSwap && (
           <button type="button" data-testid="role-pipeline-hotswap" disabled={busy || parallelCurrent || Boolean(assigned && (!turn || (turn.id && !turn.session_key))) || roles.length === 0 || Boolean(swap.anchor)}
             onClick={swap.open} aria-label={t("role-pipeline.hot_swap")}
             className="touch-hit shrink-0 rounded-full bg-field px-1.5 py-0.5 text-xs text-ink-2 hover:bg-hover disabled:opacity-50">
@@ -264,6 +281,18 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid, wor
         <DisclosureButton kind="details" open={details} onToggle={() => setDetails((v) => !v)}
           data-role-pipeline-details-toggle className="shrink-0" />
       </div>
+      {canResume && (
+        <div className="flex flex-wrap items-center justify-end gap-2 px-3 pb-2 sm:px-4" data-role-pipeline-blocked-actions>
+          {canCancel && (
+            <Button size="sm" tone="quiet" disabled={busy} onClick={() => void cancel()} testId="role-pipeline-cancel">
+              {t("role-pipeline.cancel")}
+            </Button>
+          )}
+          <Button size="sm" tone="secondary" busy={busy} onClick={() => void resume()} testId="role-pipeline-resume">
+            {t(rolePipelineResumeLabelKey(pipeline))}
+          </Button>
+        </div>
+      )}
       {active && assigned && turn && (
         <div className="flex min-w-0 items-center gap-2 px-4 pb-1.5 text-xs text-ink-2" data-personal-stage>
           <span className="min-w-0 truncate">{assigned.name}</span>
@@ -344,7 +373,7 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid, wor
               ))}
             </div>
           ) : null}
-          {active && (
+          {canCancel && !canResume && (
             <div className="mt-2 flex justify-end">
               <Button size="sm" tone="quiet" disabled={busy} onClick={() => void cancel()}>{t("role-pipeline.cancel")}</Button>
             </div>

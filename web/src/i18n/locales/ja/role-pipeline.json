@@ -115,5 +115,7 @@
   "dock_pulse_queued": "開始待ちで待機中",
   "dock_pulse_review": "全ステージ完了、確認待ち",
   "dock_pulse_completed": "全ステージ完了",
-  "receipt_stage_ratio": "{current}/{total}"
+  "receipt_stage_ratio": "{current}/{total}",
+  "resume_rework": "やり直しを再開",
+  "resume_stage": "この段階を再実行"
 }

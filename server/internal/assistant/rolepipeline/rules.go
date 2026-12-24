@@ -400,6 +400,79 @@ func PrepareHotSwap(p *assistantwire.RolePipeline, in assistantwire.RolePipeline
 	return idx, from, true, nil
 }
 
+// PrepareResume reopens a blocked or needs_user pipeline: when the current verdict stage exhausted its rework
+// budget, it grants one extra rework round back to the previous producing stage with the latest findings;
+// otherwise it re-enters the current stage so dispatch can retry it.
+func PrepareResume(p *assistantwire.RolePipeline, now time.Time) (rework bool, err error) {
+	if p == nil {
+		return false, ErrNotFound
+	}
+	if p.Delivery != nil {
+		return false, ErrConflict
+	}
+	if p.State != assistantwire.RolePipelineNeedsUser {
+		return false, fmt.Errorf("%w: the pipeline is %s", ErrInvalid, p.State)
+	}
+	if p.Current < 0 || p.Current >= len(p.Stages) {
+		return false, fmt.Errorf("%w: stage index out of range", ErrInvalid)
+	}
+	p.PersonalTurn = nil
+	stage := &p.Stages[p.Current]
+	exhausted := false
+	if stage.Contract.Verdict {
+		if len(stage.VerifySeats) > 0 && p.ReworkRounds >= p.MaxReworkRounds {
+			for _, seat := range stage.VerifySeats {
+				if seat.State == assistantwire.RolePipelineSeatStateChanges {
+					exhausted = true
+					break
+				}
+			}
+		} else if n := len(p.Attempts); n > 0 {
+			last := p.Attempts[n-1]
+			exhausted = last.StageIndex == p.Current && last.Accepted &&
+				last.Verdict == assistantwire.RoleVerdictChanges &&
+				(last.Reason == "rework budget exhausted" || p.ReworkRounds >= p.MaxReworkRounds)
+		}
+	}
+	if exhausted {
+		to := PreviousProducingStage(p, p.Current)
+		if to < 0 || to >= len(p.Stages) || p.Stages[to].ReadOnly || p.Stages[to].Contract.Verdict {
+			return false, fmt.Errorf("%w: no writable producing stage for rework", ErrInvalid)
+		}
+		var findings []string
+		var head, artifactRef, summary string
+		if len(stage.VerifySeats) > 0 {
+			findings, summary = MergeVerifyRework(stage.VerifySeats)
+			head = LastProducedHead(p)
+		} else {
+			last := p.Attempts[len(p.Attempts)-1]
+			findings = slices.Clone(last.Findings)
+			head = cmpOr(last.Head, LastProducedHead(p))
+			artifactRef, summary = last.ArtifactRef, last.Summary
+		}
+		p.ReworkRounds++
+		if p.ReworkRounds > p.MaxReworkRounds {
+			p.MaxReworkRounds = p.ReworkRounds
+		}
+		p.Reworks = append(p.Reworks, assistantwire.RolePipelineRework{
+			FromStage: p.Current, ToStage: to, Round: p.ReworkRounds,
+			Findings: findings, Head: head, ArtifactRef: artifactRef, Summary: summary, At: now,
+		})
+		p.Current = to
+		p.State = assistantwire.RolePipelineStateRework
+		EnterParallelStage(p, to)
+		p.UpdatedAt = now
+		return true, nil
+	}
+	EnterParallelStage(p, p.Current)
+	p.State = assistantwire.RolePipelineRunning
+	if n := len(p.Reworks); n > 0 && p.Reworks[n-1].ToStage == p.Current && p.Reworks[n-1].Round == p.ReworkRounds && p.ReworkRounds > 0 {
+		p.State = assistantwire.RolePipelineStateRework
+	}
+	p.UpdatedAt = now
+	return false, nil
+}
+
 // PreviousProducingStage is the stage a changes verdict returns to: the nearest earlier commit-producing stage, else
 // the stage immediately before it (never below zero).
 func PreviousProducingStage(p *assistantwire.RolePipeline, current int) int {

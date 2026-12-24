@@ -605,6 +605,9 @@ func (h rolePipelineRouteHost) ApplyReceipt(ctx context.Context, todoID string, 
 func (h rolePipelineRouteHost) HotSwap(ctx context.Context, todoID string, in assistantwire.RolePipelineHotSwapRequest, now time.Time) (*assistantwire.RolePipeline, error) {
 	return h.s.hotSwapRole(ctx, todoID, in, now)
 }
+func (h rolePipelineRouteHost) Resume(ctx context.Context, todoID string, now time.Time) (*assistantwire.RolePipeline, error) {
+	return h.s.resumeRolePipeline(ctx, todoID, now)
+}
 func (h rolePipelineRouteHost) CollaborationRoles(ctx context.Context) []assistantwire.CollaborationRole {
 	return h.s.collaborationRoles(ctx)
 }
@@ -831,6 +834,10 @@ func (h rolePipelineManagerHost) MarkReviewState(ctx context.Context, todoID str
 // hotSwapRole changes the current stage's role in place, keeping its workspace and permission ceiling.
 func (s *Service) hotSwapRole(ctx context.Context, todoID string, in assistantwire.RolePipelineHotSwapRequest, now time.Time) (*assistantwire.RolePipeline, error) {
 	return rolepipeline.HotSwap(ctx, rolePipelineRouteHost{s}, todoID, in, now)
+}
+
+func (s *Service) resumeRolePipeline(ctx context.Context, todoID string, now time.Time) (*assistantwire.RolePipeline, error) {
+	return rolepipeline.Resume(ctx, rolePipelineManagerHost{s}, todoID, now)
 }
 
 // personalHost runs one to-do's personal stage through the rolepipeline component.
