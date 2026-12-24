@@ -30,8 +30,10 @@ if (values['parent-stdin'] && !process.stdin.isTTY) {
 try {
   await runtime.start()
 } catch (error) {
+  stopping = true
   console.error(`persona-kiro: ${error.message}`)
   clearInterval(alive)
   await runtime.stop()
   process.exitCode = 1
+  process.stdin.destroy()
 }
