@@ -281,6 +281,88 @@ func ServeUnlinkSpace(
 	}
 }
 
+// ActionDecisionRequest builds the owner-facing OutsideDecisionRequest for a typed priority action.
+func ActionDecisionRequest(lang i18n.Lang, target, priority string, expectedVersion int64) assistantwire.OutsideDecisionRequest {
+	approve := i18n.T(lang, "assistant-todos.action_approve")
+	decline := i18n.T(lang, "assistant-todos.action_decline")
+	noDefault, reversible := false, true
+	return assistantwire.OutsideDecisionRequest{
+		Title:      i18n.T(lang, "assistant-todos.action_priority", i18n.Args{"id": target, "priority": priority}),
+		Background: i18n.T(lang, "assistant-todos.action_version", i18n.Args{"version": expectedVersion}),
+		WhyOwner:   "priority", Recommend: decline, AllowDefault: &noDefault, Reversible: &reversible,
+		CostOfWaiting: i18n.T(lang, "assistant-todos.action_unchanged"),
+		Options: []assistantwire.OutsideDecisionOption{
+			{ID: "approve", Label: approve, LeadsTo: i18n.T(lang, "assistant-todos.action_apply")},
+			{ID: "decline", Label: decline, LeadsTo: i18n.T(lang, "assistant-todos.action_unchanged")},
+		},
+	}
+}
+
+// ParseOutsideActionPayload validates the typed_action JSON envelope fields and returns target, priority, key, version.
+func ParseOutsideActionPayload(raw []byte, targetValid func(string) bool) (target, priority, key string, version int64, ok bool) {
+	var payload map[string]any
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.UseNumber()
+	if !utf8.Valid(raw) || decoder.Decode(&payload) != nil {
+		return "", "", "", 0, false
+	}
+	for k := range payload {
+		switch k {
+		case "target_kind", "target_id", "expected_version", "idempotency_key", "action", "priority", "metadata":
+		default:
+			return "", "", "", 0, false
+		}
+	}
+	target, _ = payload["target_id"].(string)
+	key, _ = payload["idempotency_key"].(string)
+	priority, _ = payload["priority"].(string)
+	number, _ := payload["expected_version"].(json.Number)
+	version, err := number.Int64()
+	if payload["target_kind"] != "todo" || !targetValid(target) || payload["action"] != "set_priority" ||
+		(priority != db.PriorityHigh && priority != db.PriorityLow && priority != "normal") ||
+		key == "" || len(key) > 200 || strings.TrimSpace(key) != key || err != nil || version < 1 {
+		return "", "", "", 0, false
+	}
+	return target, priority, key, version, true
+}
+
+// ServeOutsideDecisionCreate decodes an OutsideDecisionRequest and delegates creation + reply/error writing.
+func ServeOutsideDecisionCreate(
+	run func(*http.Request, assistantwire.OutsideDecisionRequest) (any, error),
+	writeInvalid func(http.ResponseWriter),
+	writeErr func(http.ResponseWriter, error),
+) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in assistantwire.OutsideDecisionRequest
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err != nil || json.Unmarshal(raw, &in) != nil {
+			writeInvalid(w)
+			return
+		}
+		reply, err := run(r, in)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		apierr.WriteJSON(w, reply)
+	}
+}
+
+// ServeOutsideDecisionByID delegates GET/POST /api/v1/decisions/{id}[/withdraw] requests and writes JSON or error.
+func ServeOutsideDecisionByID(
+	run func(*http.Request, string) (any, error),
+	writeErr func(http.ResponseWriter, error),
+) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		reply, err := run(r, r.PathValue("id"))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		apierr.WriteJSON(w, reply)
+	}
+}
+
 // MarkAllowed verifies full credentials and readable to-dos before serving a mark endpoint.
 func MarkAllowed(w http.ResponseWriter, r *http.Request, ensureLoaded func(context.Context) error, unavailableErr error) bool {
 	if !requestrole.Full(r) {

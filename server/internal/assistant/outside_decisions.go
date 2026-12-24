@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -9,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
+	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -100,19 +99,25 @@ func copyAcceptAsk(a *acceptAsk) acceptAsk {
 	return cp
 }
 
+func cloneOutsideDecision(rec *outsideDecision) *outsideDecision {
+	if rec == nil {
+		return nil
+	}
+	cp := *rec
+	if rec.Action != nil {
+		action := *rec.Action
+		cp.Action = &action
+	}
+	cp.Ask = copyAcceptAsk(&rec.Ask)
+	return &cp
+}
+
 func cloneOutsideDecisions(in map[string]*outsideDecision) map[string]*outsideDecision {
 	out := make(map[string]*outsideDecision, len(in))
 	for id, rec := range in {
-		if rec == nil {
-			continue
+		if cp := cloneOutsideDecision(rec); cp != nil {
+			out[id] = cp
 		}
-		cp := *rec
-		if rec.Action != nil {
-			action := *rec.Action
-			cp.Action = &action
-		}
-		cp.Ask = copyAcceptAsk(&rec.Ask)
-		out[id] = &cp
 	}
 	return out
 }
@@ -599,6 +604,7 @@ type ownerOutsideWithdrawal struct {
 	locked, pending   bool
 	saved             bool
 	prev, cp          acceptAsk
+	prevOutside       *outsideDecision
 	caller, callerRef string
 }
 
@@ -642,10 +648,13 @@ func (w *ownerOutsideWithdrawal) commit(ctx context.Context) error {
 		return nil
 	}
 	now := time.Now().UTC()
-	w.prev = copyAcceptAsk(a)
+	w.prev, w.prevOutside = copyAcceptAsk(a), cloneOutsideDecision(b.outside[w.outside])
 	a.AcceptedAt, a.WithdrawnAt = now, now
 	if err := w.s.saveOutsideLocked(ctx, a.OutsideID, false); err != nil {
 		*a = w.prev
+		if w.prevOutside != nil {
+			b.outside[w.outside] = w.prevOutside
+		}
 		return errors.Join(errOutsideStore, err)
 	}
 	w.saved, w.cp = true, copyAcceptAsk(a)
@@ -663,7 +672,12 @@ func (w *ownerOutsideWithdrawal) rollback(ctx context.Context) {
 	b.mu.Lock()
 	if a := b.asks[w.id]; a != nil && a.OutsideID == w.outside {
 		*a = w.prev
-		_ = w.s.saveOutsideLocked(ctx, w.outside, false)
+		if w.prevOutside != nil {
+			b.outside[w.outside] = w.prevOutside
+		}
+		if err := w.s.rollbackOutsideLocked(ctx, w.outside); err != nil {
+			w.s.logf("outside decision %s: rollback: %v", w.outside, err)
+		}
 	}
 	b.mu.Unlock()
 	w.saved = false
@@ -750,49 +764,38 @@ func writeOutsideError(w http.ResponseWriter, err error) {
 }
 
 func (s *Service) outsideDecisionRoutes() {
-	s.handle("POST /api/v1/decisions", func(w http.ResponseWriter, r *http.Request) {
-		caller, err := outsideHTTPCaller(r)
-		if err != nil {
-			writeOutsideError(w, err)
-			return
-		}
-		var in assistantwire.OutsideDecisionRequest
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
-		if err != nil || json.Unmarshal(raw, &in) != nil {
+	s.handle("POST /api/v1/decisions", lifecycleapi.ServeOutsideDecisionCreate(
+		func(r *http.Request, in assistantwire.OutsideDecisionRequest) (any, error) {
+			caller, err := outsideHTTPCaller(r)
+			if err != nil {
+				return nil, err
+			}
+			rec, inserted, err := s.raiseOutsideDecision(r.Context(), caller, in)
+			if err != nil {
+				return nil, err
+			}
+			return outsideReply(rec, inserted), nil
+		},
+		func(w http.ResponseWriter) {
 			writeTypedNothing(w, http.StatusBadRequest, "invalid_decision", errActionRequest)
-			return
-		}
-		rec, inserted, err := s.raiseOutsideDecision(r.Context(), caller, in)
-		if err != nil {
-			writeOutsideError(w, err)
-			return
-		}
-		apierr.WriteJSON(w, outsideReply(rec, inserted))
-	})
-	s.handle("GET /api/v1/decisions/{id}", func(w http.ResponseWriter, r *http.Request) {
-		caller, err := outsideHTTPCaller(r)
-		if err == nil {
-			var rec *outsideDecision
-			rec, err = s.outsideForCaller(r.Context(), caller, r.PathValue("id"))
-			if err == nil {
-				apierr.WriteJSON(w, outsideReply(rec, false))
-				return
+		},
+		writeOutsideError,
+	))
+	byID := func(fn func(context.Context, *outsideCaller, string) (*outsideDecision, error)) http.HandlerFunc {
+		return lifecycleapi.ServeOutsideDecisionByID(func(r *http.Request, id string) (any, error) {
+			caller, err := outsideHTTPCaller(r)
+			if err != nil {
+				return nil, err
 			}
-		}
-		writeOutsideError(w, err)
-	})
-	s.handle("POST /api/v1/decisions/{id}/withdraw", func(w http.ResponseWriter, r *http.Request) {
-		caller, err := outsideHTTPCaller(r)
-		if err == nil {
-			var rec *outsideDecision
-			rec, err = s.withdrawOutsideDecision(r.Context(), caller, r.PathValue("id"))
-			if err == nil {
-				apierr.WriteJSON(w, outsideReply(rec, false))
-				return
+			rec, err := fn(r.Context(), caller, id)
+			if err != nil {
+				return nil, err
 			}
-		}
-		writeOutsideError(w, err)
-	})
+			return outsideReply(rec, false), nil
+		}, writeOutsideError)
+	}
+	s.handle("GET /api/v1/decisions/{id}", byID(s.outsideForCaller))
+	s.handle("POST /api/v1/decisions/{id}/withdraw", byID(s.withdrawOutsideDecision))
 }
 
 type outsideAction struct {
@@ -819,26 +822,11 @@ func (s *Service) prepareOutsideAction(ctx context.Context, raw json.RawMessage)
 	var empty assistantwire.OutsideDecisionRequest
 	bad := outsideErr(http.StatusBadRequest, "invalid_action", errActionRequest)
 	canonical, err := ownercard.CanonicalAction(raw)
-	var payload map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	if !utf8.Valid(raw) || err != nil || decoder.Decode(&payload) != nil {
+	if err != nil {
 		return empty, nil, bad
 	}
-	for key := range payload {
-		switch key {
-		case "target_kind", "target_id", "expected_version", "idempotency_key", "action", "priority", "metadata":
-		default:
-			return empty, nil, bad
-		}
-	}
-	target, _ := payload["target_id"].(string)
-	key, _ := payload["idempotency_key"].(string)
-	priority, _ := payload["priority"].(string)
-	number, _ := payload["expected_version"].(json.Number)
-	version, err := number.Int64()
-	if payload["target_kind"] != "todo" || !actionTodoPattern.MatchString(target) || payload["action"] != "set_priority" ||
-		(priority != db.PriorityHigh && priority != db.PriorityLow && priority != "normal") || key == "" || len(key) > 200 || strings.TrimSpace(key) != key || err != nil || version < 1 {
+	target, priority, key, version, ok := lifecycleapi.ParseOutsideActionPayload(raw, actionTodoPattern.MatchString)
+	if !ok {
 		return empty, nil, bad
 	}
 	if _, ok := s.store().(outsideActionStore); !ok {
@@ -851,18 +839,6 @@ func (s *Service) prepareOutsideAction(ctx context.Context, raw json.RawMessage)
 	return ask, action, nil
 }
 
-func actionDecision(lang i18n.Lang, action *outsideAction) assistantwire.OutsideDecisionRequest {
-	approve := i18n.T(lang, "assistant-todos.action_approve")
-	decline := i18n.T(lang, "assistant-todos.action_decline")
-	noDefault, reversible := false, true
-	return assistantwire.OutsideDecisionRequest{
-		Title:      i18n.T(lang, "assistant-todos.action_priority", i18n.Args{"id": action.Target, "priority": action.Priority}),
-		Background: i18n.T(lang, "assistant-todos.action_version", i18n.Args{"version": action.Receipt.ExpectedVersion}),
-		WhyOwner:   "priority", Recommend: decline, AllowDefault: &noDefault, Reversible: &reversible,
-		CostOfWaiting: i18n.T(lang, "assistant-todos.action_unchanged"),
-		Options: []assistantwire.OutsideDecisionOption{
-			{ID: "approve", Label: approve, LeadsTo: i18n.T(lang, "assistant-todos.action_apply")},
-			{ID: "decline", Label: decline, LeadsTo: i18n.T(lang, "assistant-todos.action_unchanged")},
-		},
-	}
+func actionDecision(lang i18n.Lang, a *outsideAction) assistantwire.OutsideDecisionRequest {
+	return lifecycleapi.ActionDecisionRequest(lang, a.Target, a.Priority, a.Receipt.ExpectedVersion)
 }

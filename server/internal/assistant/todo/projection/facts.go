@@ -58,6 +58,7 @@ type Facts struct {
 	ReopenedAt              *time.Time   `json:"reopened_at,omitempty"`
 	CancelledAt             *time.Time   `json:"cancelled_at,omitempty"`
 	CancelledReason         string       `json:"cancelled_reason,omitempty"`
+	DirectCancel            bool         `json:"-"`
 	Agents                  []Agent      `json:"agents"`
 	Quiet                   bool         `json:"quiet"`
 	Supervision             *Supervision `json:"supervision,omitempty"`

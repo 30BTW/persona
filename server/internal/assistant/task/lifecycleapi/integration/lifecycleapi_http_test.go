@@ -504,4 +504,121 @@ func TestStaleCASDoesNotWithdrawPendingOutsideDecision(t *testing.T) {
 	}
 }
 
+type typedActionRollbackStore struct {
+	*platformtest.MemStore
+	claims         map[string]bool
+	failNextCancel bool
+	cancelRev      int64
+}
+
+func (s *typedActionRollbackStore) SaveOutsideAction(_ context.Context, write db.OutsideActionWrite, asks, outside any) (*db.TodoRow, error) {
+	key := write.ID + "|" + write.Caller + "|" + write.Key
+	if write.Create {
+		if _, exists := s.claims[key]; exists {
+			return nil, db.ErrActionConsumed
+		}
+		s.claims[key] = !write.Receipt.FinishedAt.IsZero()
+	} else {
+		consumed, exists := s.claims[key]
+		if !exists || consumed {
+			return nil, db.ErrActionConsumed
+		}
+		s.claims[key] = !write.Receipt.FinishedAt.IsZero()
+	}
+	_ = s.PutSetting(context.Background(), "assistant.acceptance", asks)
+	_ = s.PutSetting(context.Background(), "assistant.outside_decisions", outside)
+	return nil, nil
+}
+
+func (s *typedActionRollbackStore) RestoreOutsideAction(_ context.Context, write db.OutsideActionWrite, asks, outside any) error {
+	key := write.ID + "|" + write.Caller + "|" + write.Key
+	if !s.claims[key] {
+		return db.ErrActionConsumed
+	}
+	s.claims[key] = false
+	_ = s.PutSetting(context.Background(), "assistant.acceptance", asks)
+	_ = s.PutSetting(context.Background(), "assistant.outside_decisions", outside)
+	return nil
+}
+
+func (s *typedActionRollbackStore) CancelTodo(_ context.Context, id, reason string, expectedVersion *int64, updatedAt time.Time) (*db.TodoRow, error) {
+	if s.failNextCancel {
+		s.failNextCancel = false
+		return nil, db.NewTodoVersionConflict(0, 1)
+	}
+	if err := db.CheckExpectedVersion(expectedVersion, s.cancelRev); err != nil {
+		return nil, err
+	}
+	row := db.TodoRow{ID: id, Title: "Typed action", CreatedAt: updatedAt, UpdatedAt: updatedAt, StateRevision: s.cancelRev}
+	row.ProjectCancelled(reason, updatedAt)
+	s.cancelRev = row.StateRevision
+	return &row, nil
+}
+
+func TestTypedActionClaimRolledBackOnDBCASConflict(t *testing.T) {
+	st := &typedActionRollbackStore{
+		MemStore:       &platformtest.MemStore{},
+		claims:         map[string]bool{},
+		failNextCancel: true,
+	}
+	svc := assistant.New(assistant.Options{
+		ID:      assistantwire.AssistantID,
+		Hub:     stubHub{},
+		Store:   func() assistant.Store { return st },
+		Modules: []modapi.Module{},
+		Logf:    t.Logf,
+	})
+
+	// Raise a typed_action outside decision (creates an unconsumed action claim).
+	reqBody := `{"typed_action":{"target_kind":"todo","target_id":"todo_target_1","expected_version":123456,"idempotency_key":"idem-rb-1","action":"set_priority","priority":"high"}}`
+	rec := doExtJSON(svc, "nightly", http.MethodPost, "/api/v1/decisions", reqBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("raise typed action decision: %d %s", rec.Code, rec.Body.String())
+	}
+	var raised assistantwire.OutsideDecisionReply
+	if err := json.Unmarshal(rec.Body.Bytes(), &raised); err != nil || raised.Decision == nil {
+		t.Fatalf("decode typed action decision: err=%v body=%s", err, rec.Body.String())
+	}
+	askTodoID := string(raised.Decision.AskTodoID)
+	decisionID := string(raised.Decision.ID)
+
+	poll := func() assistantwire.OutsideDecisionReply {
+		t.Helper()
+		p := doExtJSON(svc, "nightly", http.MethodGet, "/api/v1/decisions/"+decisionID, "")
+		if p.Code != http.StatusOK {
+			t.Fatalf("poll decision: %d %s", p.Code, p.Body.String())
+		}
+		var out assistantwire.OutsideDecisionReply
+		if err := json.Unmarshal(p.Body.Bytes(), &out); err != nil || out.Decision == nil {
+			t.Fatalf("decode polled decision: err=%v body=%s", err, p.Body.String())
+		}
+		return out
+	}
+
+	// Simulate an out-of-band DB CAS conflict during CancelTodo AFTER ow.commit consumed the action claim.
+	rec = doJSON(svc, http.MethodPost, "/api/v1/todos/"+askTodoID+"/cancel", `{"reason":"conflict","expected_version":0}`, "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("conflicted cancel: got %d %s, want 409", rec.Code, rec.Body.String())
+	}
+
+	// Rollback must restore BOTH the decision state/receipt AND unconsume the action claim.
+	afterConflict := poll()
+	if afterConflict.Decision.State != assistantwire.OutsideDecisionPending {
+		t.Fatalf("decision state after CAS conflict = %q, want pending", afterConflict.Decision.State)
+	}
+	if afterConflict.Receipt == nil || afterConflict.Receipt.Status != "pending" || !afterConflict.Receipt.FinishedAt.IsZero() {
+		t.Fatalf("typed action receipt after CAS conflict = %+v, want pending with zero FinishedAt", afterConflict.Receipt)
+	}
+
+	// A subsequent retry with the matching version must succeed (proving the claim was unconsumed).
+	rec = doJSON(svc, http.MethodPost, "/api/v1/todos/"+askTodoID+"/cancel", `{"reason":"retry ok","expected_version":0}`, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("retry cancel after rollback: got %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	afterSuccess := poll()
+	if afterSuccess.Decision.State != assistantwire.OutsideDecisionWithdrawn || afterSuccess.Receipt == nil || afterSuccess.Receipt.Status != "revoked" {
+		t.Fatalf("decision after retry cancel = %+v, want withdrawn/revoked", afterSuccess)
+	}
+}
+
 var _ = db.ErrTodoNotFound

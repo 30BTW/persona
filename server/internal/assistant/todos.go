@@ -115,6 +115,7 @@ type Todo struct {
 	// CancelledAt: when the task was cancelled; CancelledReason: why it was cancelled (#2272).
 	CancelledAt     *time.Time  `json:"cancelled_at,omitempty"`
 	CancelledReason string      `json:"cancelled_reason,omitempty"`
+	directCancel    bool        // raw DoneBy was db.DoneByCancelled before wire DoneBy rewrite
 	Spaces          []TodoSpace `json:"spaces"`
 	Agents          []TodoAgent `json:"agents"`
 	// Quiet: a task from the main conversation while assistant.main_tasks_quiet was on (#1731,
@@ -1016,14 +1017,15 @@ func formatTodoWithSupervision(t Todo, supervision *Supervision) Todo {
 	if out.Cancelled() {
 		// Cancellation is stored as a closed row. Derive its independent outcome at the API boundary so every client,
 		// including one without a supervision ledger, can keep it out of Completed (#5732).
+		out.directCancel = out.DoneBy == db.DoneByCancelled
 		if out.CancelledAt == nil {
 			out.CancelledAt = out.DoneAt
 		}
 		if out.CancelledReason == "" {
 			out.CancelledReason = out.DoneReason
-			if out.Supervision != nil {
+			if !out.directCancel && out.Supervision != nil {
 				for i := len(out.Supervision.Reviews) - 1; i >= 0; i-- {
-					if r := out.Supervision.Reviews[i]; r.Verdict == reviewCancelled && r.Note != "" && projection.ReviewCancelApplies(r.At, out.CancelledAt, out.ReopenedAt) {
+					if r := out.Supervision.Reviews[i]; r.Verdict == reviewCancelled && r.Note != "" && projection.ReviewCancelApplies(r.At, out.ReopenedAt) {
 						out.CancelledReason = r.Note
 						break
 					}

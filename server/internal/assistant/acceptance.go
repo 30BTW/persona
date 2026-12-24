@@ -238,10 +238,15 @@ func (s *Service) saveAcceptErrLocked(ctx context.Context) error {
 // saveOutsideLocked writes through the gate of task supervision's writes: none once stopped for good (stopTasks).
 func (s *Service) saveOutsideLocked(ctx context.Context, decisionID string, create bool) error {
 	defer s.todos.workCache.Invalidate() // a decision held for a briefing may have changed: work is counted again (#39237)
-	return s.tasks.turns.judging.Write(ctx, func(ctx context.Context) error { return s.writeOutsideLocked(ctx, decisionID, create) })
+	return s.tasks.turns.judging.Write(ctx, func(ctx context.Context) error { return s.writeOutsideLocked(ctx, decisionID, create, false) })
 }
 
-func (s *Service) writeOutsideLocked(ctx context.Context, decisionID string, create bool) error {
+func (s *Service) rollbackOutsideLocked(ctx context.Context, decisionID string) error {
+	defer s.todos.workCache.Invalidate()
+	return s.tasks.turns.judging.Write(ctx, func(ctx context.Context) error { return s.writeOutsideLocked(ctx, decisionID, false, true) })
+}
+
+func (s *Service) writeOutsideLocked(ctx context.Context, decisionID string, create, restoreAction bool) error {
 	if !s.accept.loaded {
 		return nil
 	}
@@ -266,7 +271,13 @@ func (s *Service) writeOutsideLocked(ctx context.Context, decisionID string, cre
 	}
 	st := s.store()
 	if rec := outsideCopy[decisionID]; rec != nil && rec.Action != nil {
-		if err := s.commitOutsideAction(ctx, rec, create, asks, outsideCopy); err != nil {
+		var err error
+		if restoreAction {
+			err = s.restoreOutsideAction(ctx, rec, asks, outsideCopy)
+		} else {
+			err = s.commitOutsideAction(ctx, rec, create, asks, outsideCopy)
+		}
+		if err != nil {
 			return err
 		}
 		s.accept.outside = outsideCopy
@@ -433,6 +444,16 @@ func (s *Service) commitOutsideAction(ctx context.Context, rec *outsideDecision,
 		s.setTodoRow(row.ID, *row, func(current *Todo) bool { return current.UpdatedAt.UnixMicro() <= row.UpdatedAt.UnixMicro() })
 	}
 	return nil
+}
+
+func (s *Service) restoreOutsideAction(ctx context.Context, rec *outsideDecision, asks map[string]*acceptAsk, outside map[string]*outsideDecision) error {
+	store, ok := s.store().(interface {
+		RestoreOutsideAction(context.Context, db.OutsideActionWrite, any, any) error
+	})
+	if !ok {
+		return errOutsideStore
+	}
+	return store.RestoreOutsideAction(ctx, db.OutsideActionWrite{ID: rec.ID, Caller: rec.Caller, Key: rec.Ref}, asks, outside)
 }
 
 // reworkedSinceAccepted is how many times the task was sent back since it was last accepted (by anyone: a

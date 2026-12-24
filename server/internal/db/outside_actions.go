@@ -57,6 +57,26 @@ func (d *DB) SaveOutsideAction(ctx context.Context, write OutsideActionWrite, as
 	return changed, nil
 }
 
+// RestoreOutsideAction reverses an uncommitted typed-action claim consumption (consumed=true -> false)
+// and restores acceptance settings when a guarded to-do close or cancel fails after staging withdrawal.
+func (d *DB) RestoreOutsideAction(ctx context.Context, write OutsideActionWrite, asks, outside any) error {
+	if write.ID == "" || write.Caller == "" || write.Key == "" {
+		return ErrActionConsumed
+	}
+	return d.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE assistant_action_claims SET consumed=false
+			WHERE decision_id=$1 AND caller=$2 AND key_digest=$3 AND consumed`,
+			write.ID, write.Caller, write.Key)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrActionConsumed
+		}
+		return d.PutAcceptanceSettingsTx(ctx, tx, asks, outside)
+	})
+}
+
 func (d *DB) applyOutsidePriority(ctx context.Context, tx pgx.Tx, target, priority string, expected int64, finish func(assistantwire.ActionStatus, int64)) (*TodoRow, error) {
 	row, err := LockTodoTx(ctx, tx, target)
 	if errors.Is(err, ErrTodoNotFound) {
