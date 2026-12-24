@@ -1,0 +1,19 @@
+{
+  "label": "任务流程",
+  "updated": "更新于 {time}",
+  "unknown_time": "时间未知",
+  "stale": "可能不是最新",
+  "current": "当前",
+  "reported": "Agent 报告",
+  "recorded_edges": "已有记录",
+  "planned_edges": "计划、推断或未知",
+  "text_view": "以文字显示任务流程",
+  "parallel_workers_one": "{count} 项并行工作",
+  "parallel_workers_other": "{count} 项并行工作",
+  "completed_steps_one": "{count} 个已完成步骤",
+  "completed_steps_other": "{count} 个已完成步骤",
+  "attention_items_one": "{count} 项待处理",
+  "attention_items_other": "{count} 项待处理",
+  "toggle_workers": "展开或收起 {count} 项并行工作",
+  "workers": "并行工作"
+}

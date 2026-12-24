@@ -1,0 +1,19 @@
+{
+  "label": "Task flow",
+  "updated": "Updated {time}",
+  "unknown_time": "time unknown",
+  "stale": "Stale",
+  "current": "Current",
+  "reported": "Reported",
+  "recorded_edges": "Recorded",
+  "planned_edges": "Planned, inferred or unknown",
+  "text_view": "Task flow as text",
+  "parallel_workers_one": "{count} parallel worker",
+  "parallel_workers_other": "{count} parallel workers",
+  "completed_steps_one": "{count} completed step",
+  "completed_steps_other": "{count} completed steps",
+  "attention_items_one": "{count} item needs attention",
+  "attention_items_other": "{count} items need attention",
+  "toggle_workers": "Show or hide {count} workers",
+  "workers": "Workers"
+}

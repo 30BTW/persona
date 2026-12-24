@@ -1,0 +1,19 @@
+{
+  "label": "タスクの流れ",
+  "updated": "更新: {time}",
+  "unknown_time": "時刻不明",
+  "stale": "最新ではない可能性があります",
+  "current": "現在",
+  "reported": "Agent の報告",
+  "recorded_edges": "記録済み",
+  "planned_edges": "計画・推測・不明",
+  "text_view": "タスクの流れをテキストで表示",
+  "parallel_workers_one": "{count} 件の並行作業",
+  "parallel_workers_other": "{count} 件の並行作業",
+  "completed_steps_one": "{count} 件の完了したステップ",
+  "completed_steps_other": "{count} 件の完了したステップ",
+  "attention_items_one": "{count} 件の対応事項",
+  "attention_items_other": "{count} 件の対応事項",
+  "toggle_workers": "{count} 件の並行作業を表示または非表示",
+  "workers": "並行作業"
+}
