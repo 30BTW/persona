@@ -450,7 +450,8 @@ if args == ['tool', 'dist', 'list']:
             elapsed = 0.75
             progress.add_bytes(100)
             self.assertEqual(events[-1]["bytes_per_second"], 400)
-            self.assertNotIn("percent", events[-1])
+            self.assertEqual(events[-1]["percent"], 0)
+            self.assertNotIn("bytes_total", events[-1])
             elapsed = 1.5
             progress.emit()
             self.assertEqual(events[-1]["bytes_per_second"], 260)
@@ -458,6 +459,94 @@ if args == ['tool', 'dist', 'list']:
         self.assertEqual(events[-1]["elapsed_seconds"], 1)
         self.assertNotIn("bytes_done", events[-1])
         self.assertNotIn("item_total", events[-1])
+
+    def test_database_dump_progress_uses_previous_snapshot_and_caps_at_99(self):
+        request = self.history_fixture()
+        request["config"]["backup"]["extra_databases"] = ["fixture-extra"]
+        store = Path(request["runtime"]) / "update/development-backups"
+        old_size = 1000
+        new_size = 3000
+
+        def old_dump(target, env, progress, before):
+            target.write_bytes(b"x" * old_size)
+            return old_size
+
+        with patch.object(webdev, "dump_database", side_effect=old_dump):
+            first = webdev.snapshot(request)
+
+        # Newer damaged, incomplete and database-count-mismatched directories
+        # must not become the byte estimate.
+        broken = store / "snapshot-999999999999999-ffffffffffff"
+        broken.mkdir()
+        (broken / "manifest.json").write_text("{broken")
+
+        def copy_manifest(source, name):
+            destination = store / name
+            shutil.copytree(source, destination)
+            manifest = json.loads((destination / "manifest.json").read_text())
+            manifest["id"] = name
+            (destination / "manifest.json").write_text(json.dumps(manifest))
+            return destination, manifest
+
+        incomplete, _ = copy_manifest(store / first["id"], "snapshot-999999999999998-ffffffffffff")
+        (incomplete / "database-1.dump").unlink()
+
+        mismatched, manifest = copy_manifest(store / first["id"], "snapshot-999999999999997-ffffffffffff")
+        manifest["databases"] = 1
+        del manifest["files"]["database-1.dump"]
+        (mismatched / "manifest.json").write_text(json.dumps(manifest))
+        (mismatched / "database-1.dump").unlink()
+
+        events = []
+
+        def growing_dump(target, env, progress, before):
+            progress.update(force=True, bytes_done=before + old_size // 2)
+            progress.update(force=True, bytes_done=before + new_size)
+            target.write_bytes(b"x" * new_size)
+            return new_size
+
+        with patch.object(webdev, "dump_database", side_effect=growing_dump):
+            webdev.snapshot(request, webdev.Progress("backing_up", events.append))
+
+        dump_events = [event for event in events if event["step"] == "database_dump"]
+        self.assertTrue(dump_events)
+        self.assertEqual(dump_events[0]["bytes_total"], 2 * old_size)
+        self.assertEqual(dump_events[0]["percent"], 0)
+        self.assertTrue(any(event.get("percent") == 25 for event in dump_events))
+        self.assertTrue(any(event.get("percent") == 99 and event["item_done"] < event["item_total"]
+                              for event in dump_events))
+        final = dump_events[-1]
+        self.assertEqual((final["item_done"], final["item_total"]), (2, 2))
+        self.assertEqual(final["bytes_done"], 2 * new_size)
+        self.assertEqual(final["bytes_total"], 2 * new_size)
+        self.assertEqual(final["percent"], 100)
+
+    def test_database_dump_progress_without_history_uses_item_count(self):
+        request = self.history_fixture()
+        request["config"]["backup"]["extra_databases"] = ["fixture-extra"]
+        events = []
+        sizes = iter((100, 200))
+
+        def dump(target, env, progress, before):
+            size = next(sizes)
+            progress.update(force=True, bytes_done=before + size)
+            target.write_bytes(b"x" * size)
+            return size
+
+        with patch.object(webdev, "dump_database", side_effect=dump):
+            webdev.snapshot(request, webdev.Progress("backing_up", events.append))
+
+        dump_events = [event for event in events if event["step"] == "database_dump"]
+        self.assertTrue(dump_events)
+        self.assertNotIn("bytes_total", dump_events[0])
+        self.assertEqual(dump_events[0]["percent"], 0)
+        self.assertTrue(any(event["item_done"] == 1 and event["percent"] == 50 and
+                            "bytes_total" not in event for event in dump_events))
+        final = dump_events[-1]
+        self.assertEqual((final["item_done"], final["item_total"]), (2, 2))
+        self.assertEqual(final["bytes_done"], 300)
+        self.assertEqual(final["bytes_total"], 300)
+        self.assertEqual(final["percent"], 100)
 
     def wait_file(self, path, process):
         deadline = time.monotonic() + 10

@@ -320,8 +320,15 @@ class Progress:
         if self.rate is not None:
             event["bytes_per_second"] = round(self.rate)
         if event.get("bytes_total"):
-            event["percent"] = min(100, 100 * written // event["bytes_total"])
-        elif event.get("item_total") and ("bytes_total" in event or event["step"] == "go_build"):
+            percent = min(100, 100 * written // event["bytes_total"])
+            if (event["step"] == "database_dump" and
+                    event.get("item_done", 0) < event.get("item_total", 0)):
+                # A growing database can pass the old estimate before pg_restore
+                # accepts the dump; only the completed set may reach 100%.
+                percent = min(percent, 99)
+            event["percent"] = percent
+        elif event.get("item_total") and (
+                "bytes_total" in event or event["step"] in ("go_build", "database_dump")):
             event["percent"] = 100 * event["item_done"] // event["item_total"]
         self.last_at = now
         self.send(event)
@@ -1041,6 +1048,36 @@ def backups(request):
             except (ValueError, OSError, KeyError, json.JSONDecodeError):
                 pass
     return {"backups": versions}
+
+
+def database_dump_baseline(store, database_count):
+    # Dump sizes from the newest complete snapshot with the same database count
+    # are only a progress estimate. Read manifests and stat artifacts before
+    # quiescing writers; a damaged or incomplete snapshot is simply skipped.
+    try:
+        paths = sorted(store.iterdir(), reverse=True)
+    except OSError:
+        return None
+    dumps = {f"database-{i}.dump" for i in range(database_count)}
+    for path in paths:
+        if not NAME.fullmatch(path.name) or path.is_symlink():
+            continue
+        try:
+            manifest = read_manifest(path)
+            if manifest["databases"] != database_count:
+                continue
+            total = 0
+            for name in manifest["files"]:
+                info = (path / name).lstat()
+                if not stat.S_ISREG(info.st_mode):
+                    raise ValueError("snapshot artifact is not a regular file")
+                if name in dumps:
+                    total += info.st_size
+            if total > 0:
+                return total
+        except (ValueError, OSError, KeyError, TypeError):
+            continue
+    return None
 
 
 def prepare_backup(request, progress=None):
@@ -1972,6 +2009,7 @@ def snapshot(request, progress=None):
     # Recheck under the same lock held through publication. The build and idle
     # wait may have taken place since the early preflight released it.
     with backup_preflight(request) as (scope, databases, database_envs, store, resolved_store, retain):
+        expected_dump_bytes = database_dump_baseline(store, len(database_envs))
         coordination = store / "coordination-pending.json"
         ident = "snapshot-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S%f") + "-" + request["candidate"]["commit"][:12]
         if not NAME.fullmatch(ident):
@@ -2008,15 +2046,20 @@ def snapshot(request, progress=None):
                     refuse_store_around_roots(scope, resolved_store)
                 # Hooks must stop every DB/file writer in this snapshot's scope,
                 # including independent managers, before returning successfully.
-                progress.step("database_dump", item_done=0, item_total=len(database_envs), bytes_done=0)
+                dump_total = {"bytes_total": expected_dump_bytes} if expected_dump_bytes else {}
+                progress.step("database_dump", item_done=0, item_total=len(database_envs),
+                              bytes_done=0, **dump_total)
                 dumped = 0
                 for i, database_env in enumerate(database_envs):
                     print(f"development backup: database {i}", flush=True)
                     target = temporary / f"database-{i}.dump"
                     # Parsed libpq fields go in the environment, never argv or the receipt.
                     dumped += dump_database(target, database_env, progress, dumped)
-                    progress.update(item_done=i + 1)
-                progress.emit(force=True)
+                    if i + 1 < len(database_envs):
+                        progress.update(item_done=i + 1)
+                # All dumps have passed pg_restore --list; report the real total.
+                progress.update(force=True, item_done=len(database_envs),
+                                bytes_done=dumped, bytes_total=dumped)
                 progress.step("archive_files")
                 # Exclude the store in either spelling, even within a collected tree.
                 print("development backup: configuration and history files", flush=True)

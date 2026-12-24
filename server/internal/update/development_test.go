@@ -135,6 +135,23 @@ while not pathlib.Path(os.environ["FIXTURE_DUMP_CONTINUE"]).exists():
 	if got := slices.Compact(steps); !slices.Equal(got, []string{"preflight", "quiesce", "database_dump", "archive_files", "resume_writers", "archive_programs", "verify_snapshot"}) {
 		t.Fatalf("backup steps: %v", got)
 	}
+	var lastDump *DevelopmentProgress
+	for i := range events {
+		p := &events[i]
+		if p.Step != "database_dump" {
+			continue
+		}
+		if p.ItemDone != nil && *p.ItemDone == 0 && p.BytesTotal != nil {
+			t.Fatalf("cold-start dump invented a byte total: %+v", p)
+		}
+		lastDump = p
+	}
+	if lastDump == nil || lastDump.ItemDone == nil || *lastDump.ItemDone != 1 ||
+		lastDump.BytesDone == nil || *lastDump.BytesDone != 1029 ||
+		lastDump.BytesTotal == nil || *lastDump.BytesTotal != 1029 ||
+		lastDump.Percent == nil || *lastDump.Percent != 100 {
+		t.Fatalf("final database dump progress is incomplete: %+v", lastDump)
+	}
 	if _, err := os.Stat(dumped); err != nil {
 		t.Fatal("did not receive live dump bytes", err)
 	}
