@@ -685,6 +685,7 @@
   "change_require_owner_acceptance": "“Always ask me to accept finished tasks”: {before} → {after}",
   "device_pref_pwa_install": "Install web app",
   "device_pref_notification_permission": "Browser notification permission",
+  "device_pref_labs.staged_new_agent": "Full-page New Agent composer",
   "device_pref_labs.terminal_local_output": "Merged local and server terminal output",
   "device_pref_labs.graph_narrow": "Compact graph cards on narrow screens",
   "device_pref_labs.kb_topic_tree": "Nested topics on the knowledge map",

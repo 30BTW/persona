@@ -232,8 +232,13 @@ func TestDevicePrefListQueryAndSafetyBoundaries(t *testing.T) {
 	if err := json.Unmarshal([]byte(full.Content[0].Text), &fullPayload); err != nil {
 		t.Fatalf("unmarshal full list: %v", err)
 	}
-	if len(fullPayload.Settings) != len(devicewire.DevicePrefKeys) {
-		t.Fatalf("full list returned %d settings, want %d", len(fullPayload.Settings), len(devicewire.DevicePrefKeys))
+	if len(fullPayload.Settings) != len(devicewire.DevicePrefOptions()) {
+		t.Fatalf("full list returned %d settings, want %d", len(fullPayload.Settings), len(devicewire.DevicePrefOptions()))
+	}
+	for _, opt := range fullPayload.Settings {
+		if opt.Key == devicewire.DevicePrefKeyDeviceLabsStagedNewAgent {
+			t.Fatalf("retired graduated lab %q must be hidden from full device list", opt.Key)
+		}
 	}
 
 	filtered := Tool(t.Context(), h, assistantwire.ToolCall{Name: ToolName, SessionID: "main", MachineID: "server",
@@ -313,15 +318,21 @@ func TestDevicePrefRollingUpgradeInvalidAndLocaleCoverage(t *testing.T) {
 		t.Fatalf("older client invalid status = %+v, want invalid", got)
 	}
 
-	// Retired graduated lab keys must fail closed as invalid without relaying.
+	// Retired graduated lab keys remain readable via compatibility alias for mixed-version callers (A6) instead of returning invalid.
 	retiredHost := newDevicePrefTestHost(t)
 	retiredHost.HandleAppCalls(func(_ context.Context, _, _ string, in any) (any, error) {
-		t.Fatalf("retired lab key must not relay: %+v", in)
-		return nil, nil
+		req := in.(assistantwire.DevicePrefCall)
+		if req.Query.Key != devicewire.DevicePrefKeyDeviceLabsStagedNewAgent || req.Query.Change != nil {
+			t.Fatalf("unexpected retired key call: %+v", req)
+		}
+		return assistantwire.DevicePrefReply{
+			DevicePrefResult: devicewire.DevicePrefResult{Status: devicewire.DevicePrefStatusOk, Value: devicewire.DevicePrefValueOn, Default: devicewire.DevicePrefValueOn},
+			Target:           assistantwire.DevicePrefTarget{ID: prefTarget, Kind: devicewire.DevicePrefClientKindBrowser, Name: "Test browser"},
+		}, nil
 	})
 	retiredGot := devicePrefTestCall(t, retiredHost, "get", fmt.Sprintf(`{"key":"device.labs.staged_new_agent","target":%q}`, prefTarget))
-	if retiredGot.Status != devicewire.DevicePrefStatusInvalid {
-		t.Fatalf("retired key status = %+v, want invalid", retiredGot)
+	if retiredGot.Status != devicewire.DevicePrefStatusOk || retiredGot.Value != devicewire.DevicePrefValueOn || retiredGot.Default != devicewire.DevicePrefValueOn {
+		t.Fatalf("retired key get status = %+v, want ok/on/on", retiredGot)
 	}
 
 	// Every DevicePrefKey and DevicePrefValue must have en, zh-Hans, and ja locale strings.

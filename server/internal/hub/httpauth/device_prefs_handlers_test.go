@@ -100,14 +100,37 @@ func TestDevicePrefsHTTPRoutes(t *testing.T) {
 		t.Fatalf("protected write must not relay: %+v", relayedCalls)
 	}
 
+	// Retired graduated lab key is omitted from GET listings, while mixed-version GET requests relay cleanly (A6).
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/settings/device-prefs?query=staged_new_agent", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET retired query = %d %s", rec.Code, rec.Body.String())
+	}
+	var retiredList struct {
+		Settings []devicewire.DevicePrefOption `json:"settings"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &retiredList); err != nil || len(retiredList.Settings) != 0 {
+		t.Fatalf("retired key must be omitted from list: %+v (%v)", retiredList, err)
+	}
+
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/settings/device-prefs",
-		bytes.NewBufferString(`{"action":"set","target":"0123456789abcdef01234567","key":"device.labs.staged_new_agent","before":"off","value":"on"}`)))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("retired lab key = %d %s, want 400", rec.Code, rec.Body.String())
+		bytes.NewBufferString(`{"action":"get","target":"0123456789abcdef01234567","key":"device.labs.staged_new_agent"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("retired lab key get = %d %s, want 200", rec.Code, rec.Body.String())
 	}
-	if len(relayedCalls) != 0 {
-		t.Fatalf("retired lab key must not relay: %+v", relayedCalls)
+	var retiredGetReply assistantwire.DevicePrefReply
+	if err := json.Unmarshal(rec.Body.Bytes(), &retiredGetReply); err != nil || retiredGetReply.Status != devicewire.DevicePrefStatusOk {
+		t.Fatalf("retired lab key get reply = %+v (%v)", retiredGetReply, err)
+	}
+
+	// Truly unknown keys still fail closed with 400 without relaying.
+	beforeUnknown := len(relayedCalls)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/settings/device-prefs",
+		bytes.NewBufferString(`{"action":"get","target":"0123456789abcdef01234567","key":"device.labs.unknown_key"}`)))
+	if rec.Code != http.StatusBadRequest || len(relayedCalls) != beforeUnknown {
+		t.Fatalf("unknown key = %d relayed=%d, want 400 without relay", rec.Code, len(relayedCalls)-beforeUnknown)
 	}
 
 	rec = httptest.NewRecorder()

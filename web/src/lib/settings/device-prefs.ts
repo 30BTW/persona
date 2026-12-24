@@ -212,6 +212,18 @@ export function devicePrefReceiver(setters: DevicePrefSetters, send: (receipt: D
     "device.pwa_install": gesture,
     "device.notification_permission": gesture,
 
+    // Graduated browser-local Labs kept on the wire for A6 rolling-upgrade compatibility (#40233).
+    // Always reports "on" (default "on") without touching localStorage so older hubs/CLIs never receive invalid.
+    "device.labs.staged_new_agent": (change: unknown): DevicePrefResult => {
+      if (change === undefined) return { status: "ok", value: "on", default: "on" };
+      if (!record(change) || !ON_OFF.some((v) => v === change.before) || !ON_OFF.some((v) => v === change.after)) {
+        return { status: "invalid" };
+      }
+      if (change.before !== "on") return { status: "conflict" };
+      if (change.after === "on") return { status: "ok", value: "on" };
+      return { status: "unconfirmed" };
+    },
+
     // Browser-local Labs switches (keep first-screen bundle light by writing storage + dispatching StorageEvent).
     "device.labs.terminal_local_output": preference(ON_OFF, "off", flagOn1("persona.labs.terminal_local_output")),
     "device.labs.graph_narrow": preference(ON_OFF, "off", flagOn1("persona.labs.graph_narrow")),

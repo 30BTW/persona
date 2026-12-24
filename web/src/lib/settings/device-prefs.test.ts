@@ -36,6 +36,7 @@ it.each([
   ["device.text_size", "standard"],
   ["device.language", "system"],
   ["device.settings_scroll_mode", "off"],
+  ["device.labs.staged_new_agent", "on"],
   ["device.labs.terminal_local_output", "off"],
   ["device.labs.graph_narrow", "off"],
   ["device.labs.kb_topic_tree", "off"],
@@ -128,7 +129,7 @@ it("reads, changes, and resets only the requested preference", () => {
   expect(writeTextSize.mock.calls).toEqual([["large"]]);
 });
 
-it("toggles active browser-local lab device.labs.terminal_local_output and fails closed on retired device.labs.staged_new_agent", () => {
+it("toggles active browser-local lab device.labs.terminal_local_output and keeps retired device.labs.staged_new_agent compatible on the wire", () => {
   const { receive, send } = client();
   receive(command("device.labs.terminal_local_output", { before: "off", after: "on" }));
   expect(send.mock.lastCall?.[0].result).toEqual({ status: "ok", value: "on" });
@@ -138,10 +139,17 @@ it("toggles active browser-local lab device.labs.terminal_local_output and fails
   expect(send.mock.lastCall?.[0].result).toEqual({ status: "ok", value: "off" });
   expect(localStorage.getItem("persona.labs.terminal_local_output")).toBeNull();
 
-  // Rolling upgrade (A6): an older hub/CLI targeting the retired lab key receives invalid without mutating storage.
-  receive({ ...command("device.theme"), query: { key: "device.labs.staged_new_agent" } });
-  expect(send.mock.lastCall?.[0].result).toEqual({ status: "invalid" });
-  receive({ ...command("device.theme"), query: { key: "device.labs.staged_new_agent", change: { before: "off", after: "on" } } });
+  // Rolling upgrade (A6): an older hub/CLI reading or idempotently enabling the graduated key reads back "on"
+  // instead of "invalid", rejects stale before with "conflict", refuses turning off with "unconfirmed", and never mutates storage.
+  receive(command("device.labs.staged_new_agent"));
+  expect(send.mock.lastCall?.[0].result).toEqual({ status: "ok", value: "on", default: "on" });
+  receive(command("device.labs.staged_new_agent", { before: "on", after: "on" }));
+  expect(send.mock.lastCall?.[0].result).toEqual({ status: "ok", value: "on" });
+  receive(command("device.labs.staged_new_agent", { before: "off", after: "on" }));
+  expect(send.mock.lastCall?.[0].result).toEqual({ status: "conflict" });
+  receive(command("device.labs.staged_new_agent", { before: "on", after: "off" }));
+  expect(send.mock.lastCall?.[0].result).toEqual({ status: "unconfirmed" });
+  receive({ ...command("device.labs.staged_new_agent"), query: { key: "device.labs.staged_new_agent", change: { before: "on", after: "bogus" } } });
   expect(send.mock.lastCall?.[0].result).toEqual({ status: "invalid" });
   expect(localStorage.getItem("persona.labs.staged_new_agent")).toBeNull();
 });
