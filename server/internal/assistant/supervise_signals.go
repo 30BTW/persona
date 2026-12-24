@@ -238,6 +238,7 @@ type superviseSignal struct {
 	batchUntil   time.Time
 	stalledShell string              // current stall identity, recomputed at final screening only
 	hold         supervisequeue.Hold // a put-back's wait before it is taken again; the same Key raised again keeps it
+	askOnly      bool                // signalAgain asks whether raising it would add it to the outbox; it is not added
 	// digestUrgency is the in-memory fail-open urgency verdict for an optional digest Notice. Empty means not judged;
 	// routine permits the window, immediate releases at once. It is deliberately not persisted or sent to briefings.
 	digestUrgency string
@@ -1223,7 +1224,7 @@ func (s *Service) signal(g superviseSignal) {
 }
 
 // signalReplacing records g and, when old is still pending, atomically replaces that older stretch in the outbox.
-// It reports whether the outbox write succeeded.
+// It reports whether the outbox write succeeded, or for one that only asks (askOnly) whether it would be added.
 func (s *Service) signalReplacing(old *superviseSignal, g superviseSignal) bool {
 	if !s.supervisionAllowed(context.Background(), g) {
 		return false // the mode drops it (off, or a routine check under outcomes): nothing is gathered, scheduled or told (supervise_switch.go)
@@ -1396,6 +1397,10 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 	if (b.sent[g.id()] == g.Key || b.taken[g.id()] == g.Key) && !sourceBacked && g.Key != "" {
 		b.mu.Unlock()
 		return false // told, or being told by the digest that took it (#17838)
+	}
+	if g.askOnly {
+		b.mu.Unlock()
+		return true
 	}
 	var absorbedIDs []string
 	if cur, ok := b.pending[g.id()]; ok {

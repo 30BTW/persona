@@ -1508,19 +1508,6 @@ func ComputeDoneSignals(
 	return mergedPR, build
 }
 
-// AllCriteriaEvidenced reports whether criteria is non-empty and every criterion is "met".
-func AllCriteriaEvidenced(count int, stateAt func(i int) string) bool {
-	if count == 0 {
-		return false
-	}
-	for i := range count {
-		if stateAt(i) != "met" {
-			return false
-		}
-	}
-	return true
-}
-
 // ApplyRuntimeDoneRules enforces structured runtime delivery and owner-action verdict overrides.
 func ApplyRuntimeDoneRules(verdict, reason, ownerAction string, hasRuntimeDelivery, delivery, deliveryClosable bool) (string, string) {
 	reason = textfmt.Clip(textfmt.OneLine(reason), 40)

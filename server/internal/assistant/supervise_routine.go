@@ -58,7 +58,8 @@ func (limits relayTimings) routineSupervisionSuppressed(t Todo, g superviseSigna
 }
 
 // signalAgain raises g, which the watch works out anew at each pass. One the digest would drop now is not raised, and so
-// not written: a pass after its task's wait raises it. Until then the task counts as one with a signal (sweepMatters).
+// not written: a pass after its task's wait raises it. If raising it would add it to the outbox, its task counts until
+// then as one with a signal (sweepMatters).
 func (s *Service) signalAgain(ctx context.Context, g superviseSignal, now time.Time) {
 	if g.Kind == sigStalled || g.Kind == sigNoProgress {
 		if handled, known := s.stalledHandled(ctx, g.Todo, g.Kind, g.Session, g.Key); known && handled {
@@ -66,7 +67,9 @@ func (s *Service) signalAgain(ctx context.Context, g superviseSignal, now time.T
 		}
 	}
 	if s.routineSignalSuppressed(g, now) {
-		s.supervise.heldBack.Add(g.Todo)
+		if g.askOnly = true; s.signalReplacing(nil, g) {
+			s.supervise.heldBack.Add(g.Todo)
+		}
 		return
 	}
 	s.signal(g)

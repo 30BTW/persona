@@ -10,7 +10,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -76,21 +75,6 @@ func TestTaskDoneWithoutModelSentinelGate(t *testing.T) {
 	}
 	if _, ok := taskDoneWithoutModel([]taskDoneReply{doneReply("API Error: 529")}, false, false, false); !ok {
 		t.Fatal("cutoff branch must still short-circuit with the sentinel gate off")
-	}
-}
-
-func TestAllCriteriaEvidenced(t *testing.T) {
-	if allCriteriaEvidenced(nil) {
-		t.Fatal("no criteria must not count as all evidenced")
-	}
-	if allCriteriaEvidenced([]db.TodoCriterion{{State: "met"}, {State: "met"}}) != true {
-		t.Fatal("all met -> true")
-	}
-	if allCriteriaEvidenced([]db.TodoCriterion{{State: "met"}, {State: "not_met"}}) {
-		t.Fatal("one not_met -> false")
-	}
-	if allCriteriaEvidenced([]db.TodoCriterion{{State: "pending"}}) {
-		t.Fatal("pending -> false")
 	}
 }
 

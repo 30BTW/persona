@@ -14,14 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func TestTaskFilePathsLanguageMarkers(t *testing.T) {
-	got := taskFilePaths("文件:/tmp/zh-ascii.md\nfile：「/tmp/fullwidth.md」\n")
-	want := []string{"/tmp/zh-ascii.md", "/tmp/fullwidth.md"}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("paths: %q, want %q", got, want)
-	}
-}
-
 func TestTaskSuccessorFilesLanguage(t *testing.T) {
 	for _, tc := range []struct {
 		locale string

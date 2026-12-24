@@ -186,3 +186,11 @@ func ModelLedReviewCriteriaError(doneWhen []string, note string, checks []assist
 	}
 	return fmt.Errorf("accepted: provide a non-empty note or at least one check with evidence; nothing was written")
 }
+
+// AllCriteriaEvidenced reports whether every acceptance criterion already has evidence (state "met"). An empty
+// criterion set is not "all met": tasks without explicit criteria keep the historical sentinel recovery behavior.
+// This mirrors placeholderEligibleTodo's stand-down guard so a sentinel placeholder on a fully-evidenced turn falls
+// through to the done judge instead of forcing another recovery episode (#19627 ARK R4 P2).
+func AllCriteriaEvidenced(criteria []db.TodoCriterion) bool {
+	return len(criteria) > 0 && !slices.ContainsFunc(criteria, func(c db.TodoCriterion) bool { return c.State != "met" })
+}

@@ -117,3 +117,18 @@ func TestCompleteReviewCriteriaRejectsInvalidChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestAllCriteriaEvidenced(t *testing.T) {
+	if AllCriteriaEvidenced(nil) {
+		t.Fatal("no criteria must not count as all evidenced")
+	}
+	if AllCriteriaEvidenced([]db.TodoCriterion{{State: "met"}, {State: "met"}}) != true {
+		t.Fatal("all met -> true")
+	}
+	if AllCriteriaEvidenced([]db.TodoCriterion{{State: "met"}, {State: "not_met"}}) {
+		t.Fatal("one not_met -> false")
+	}
+	if AllCriteriaEvidenced([]db.TodoCriterion{{State: "pending"}}) {
+		t.Fatal("pending -> false")
+	}
+}
