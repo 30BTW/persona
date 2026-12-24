@@ -238,7 +238,7 @@ export function SubjectPicker({ agents, shown, onPick }: { agents: readonly Chat
         {shown && <span className="shrink-0 text-submeta text-ink-3">· {where(shown.mid)}</span>}
         <Icon name="chevron" size={12} stroke={2.1} className="shrink-0 text-ink-3" />
       </button>
-      {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} items={items} width={320} />}
+      {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} items={items} width={320} maxHeight={360} />}
     </div>
   );
 }
