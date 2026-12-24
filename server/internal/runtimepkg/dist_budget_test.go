@@ -832,7 +832,10 @@ func TestDistBudget(t *testing.T) {
 	// (`integrations/kiro/lib/{agentcopy,policy,runtime}.js`, +390 B) add 1,145 B, for 562,238 B measured with
 	// Go 1.27.5.
 	// Raise the ceiling to the exact measured size.
-	const budget = 562_238
+	// That ceiling held 63 B more than #40119's squash merge a137f06f2a packs to (562,175 B), and main still
+	// measures 562,175 B at 2326a8a8e3. Capping the workers Kiro starts to read history after a companion
+	// restart (`integrations/kiro/lib/runtime.js`) adds 509 B, for 562,684 B measured with Go 1.27.5.
+	const budget = 562_684
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
