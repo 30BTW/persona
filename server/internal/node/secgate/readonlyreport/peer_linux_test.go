@@ -86,7 +86,7 @@ func (p peerPrograms) start(path string, args ...string) int {
 		if err = cmd.Start(); err == nil || !errors.Is(err, syscall.ETXTBSY) {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond) // sleep-ok: real-time backoff while another fork still holds the program open for writing (ETXTBSY); nothing signals its release
 	}
 	if err != nil {
 		p.t.Fatalf("start %s: %v", path, err)

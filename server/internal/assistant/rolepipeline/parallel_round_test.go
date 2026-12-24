@@ -32,7 +32,7 @@ func TestRoundTimeoutAfterTemporaryFailure(t *testing.T) {
 		p := parallelPipeline(t, 2, "@qa", "@sec")
 		h := &roundHost{deliveryFixture: &deliveryFixture{testCASStore: newTestCASStore(p)}, failLoad: true}
 		ScheduleSeatTimeout(t.Context(), h, 1, p)
-		time.Sleep(SeatTimeout + time.Minute)
+		<-time.After(SeatTimeout + time.Minute)
 		synctest.Wait()
 		got, _ := h.load()
 		if got.State != assistantwire.RolePipelineNeedsUser {
@@ -91,16 +91,16 @@ func TestRoundStaggeredTimeout(t *testing.T) {
 		SeatStarted(p, 1, "@sec", "box", "late", now.Add(10*time.Second))
 		h := &roundHost{deliveryFixture: &deliveryFixture{testCASStore: newTestCASStore(p)}}
 		ScheduleSeatTimeout(t.Context(), h, 1, p)
-		time.Sleep(time.Minute)
+		<-time.After(time.Minute)
 		if _, _, err := ApplyReceipt(h.load, h.save, seatReceipt(1, "@qa", LastProducedHead(p), "pass"), 0, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(SeatTimeout - time.Minute)
+		<-time.After(SeatTimeout - time.Minute)
 		synctest.Wait()
 		if h.next != 0 || h.releases != 0 {
 			t.Errorf("advanced on an empty timeout: next=%d releases=%d", h.next, h.releases)
 		}
-		time.Sleep(10 * time.Second)
+		<-time.After(10 * time.Second)
 		synctest.Wait()
 		latest, _ := h.load()
 		if latest.State != assistantwire.RolePipelineNeedsUser || h.next != 1 {

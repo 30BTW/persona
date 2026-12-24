@@ -37,7 +37,7 @@ func TestSendLogKeepsActivePreparationPastExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var log clientop.SendLog
 		f, _ := log.Join("id", "box", "chat", false)
-		time.Sleep(11 * time.Minute)
+		<-time.After(11 * time.Minute)
 		retry, first := log.Join("id", "box", "other", false)
 		if first {
 			t.Fatal("an active send lost its target binding")
