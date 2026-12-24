@@ -5650,6 +5650,245 @@
           ]
         }
       }
+    },
+    {
+      "name": "canceled_review_done_after_review",
+      "description": "An ordinary supervised review cancellation stamps done_at slightly after the closing review's at; the projection keeps that closing review's note.",
+      "source": [
+        "spec/fixtures/todo-view/README.md \"Line keys\"",
+        "spec/fixtures/todo-view/README.md \"Judgement calls\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "todo": {
+          "id": "todo_m_late_done",
+          "title": "Book the airport limousine",
+          "notes": "",
+          "done_at": "2026-11-10T08:00:05Z",
+          "created_at": "2026-11-08T07:00:00Z",
+          "updated_at": "2026-11-10T08:00:05Z",
+          "origin": "conv_main",
+          "done_by": "review",
+          "done_reason": "取消：The trip moved to spring",
+          "cancelled_at": "2026-11-10T08:00:05Z",
+          "spaces": [],
+          "agents": [],
+          "quiet": false,
+          "supervision": {
+            "supervisor": "conv_main",
+            "done_when": [
+              "The limousine is booked"
+            ],
+            "criteria": [],
+            "state": "cancelled",
+            "round": 0,
+            "reviews": [
+              {
+                "at": "2026-11-10T08:00:00Z",
+                "verdict": "cancelled",
+                "note": "The trip moved to spring"
+              }
+            ],
+            "updated_at": "2026-11-10T08:00:05Z"
+          },
+          "seen_at": "2026-11-10T09:00:00Z"
+        },
+        "sessions": []
+      },
+      "expected": {
+        "view": {
+          "phase": "done",
+          "section": "done",
+          "reason": "canceled",
+          "line": {
+            "key": "canceled",
+            "args": {
+              "reason": "The trip moved to spring"
+            }
+          },
+          "since": "2026-11-10T08:00:05Z",
+          "rank": 0,
+          "seen": true
+        }
+      }
+    },
+    {
+      "name": "canceled_direct_after_reopen",
+      "description": "A task cancelled by review, reopened, and later cancelled directly uses the new direct cancelled_reason instead of the earlier round's review note.",
+      "source": [
+        "spec/fixtures/todo-view/README.md \"Line keys\"",
+        "spec/fixtures/todo-view/README.md \"Judgement calls\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "direct_cancel": true,
+        "todo": {
+          "id": "todo_m_direct_reopen",
+          "title": "Migrate billing exports",
+          "notes": "",
+          "done_at": "2026-11-10T09:00:00Z",
+          "created_at": "2026-11-08T07:00:00Z",
+          "updated_at": "2026-11-10T09:00:00Z",
+          "origin": "conv_main",
+          "done_by": "review",
+          "reopened_at": "2026-11-10T08:30:00Z",
+          "cancelled_at": "2026-11-10T09:00:00Z",
+          "cancelled_reason": "Superseded by v2",
+          "spaces": [],
+          "agents": [],
+          "quiet": false,
+          "supervision": {
+            "supervisor": "conv_main",
+            "done_when": [],
+            "criteria": [],
+            "state": "cancelled",
+            "round": 0,
+            "reviews": [
+              {
+                "at": "2026-11-10T08:00:00Z",
+                "verdict": "cancelled",
+                "note": "Earlier round reason"
+              }
+            ],
+            "updated_at": "2026-11-10T08:00:00Z"
+          },
+          "seen_at": "2026-11-10T09:30:00Z"
+        },
+        "sessions": []
+      },
+      "expected": {
+        "view": {
+          "phase": "done",
+          "section": "done",
+          "reason": "canceled",
+          "line": {
+            "key": "canceled",
+            "args": {
+              "reason": "Superseded by v2"
+            }
+          },
+          "since": "2026-11-10T09:00:00Z",
+          "rank": 0,
+          "seen": true
+        }
+      }
+    },
+    {
+      "name": "canceled_direct_after_reopen_empty_reason",
+      "description": "A task cancelled by review, reopened, and later cancelled directly with an empty reason omits the line reason rather than leaking the earlier round's review note.",
+      "source": [
+        "spec/fixtures/todo-view/README.md \"Line keys\"",
+        "spec/fixtures/todo-view/README.md \"Judgement calls\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "direct_cancel": true,
+        "todo": {
+          "id": "todo_m_direct_empty",
+          "title": "Migrate billing exports",
+          "notes": "",
+          "done_at": "2026-11-10T09:00:00Z",
+          "created_at": "2026-11-08T07:00:00Z",
+          "updated_at": "2026-11-10T09:00:00Z",
+          "origin": "conv_main",
+          "done_by": "review",
+          "reopened_at": "2026-11-10T08:30:00Z",
+          "cancelled_at": "2026-11-10T09:00:00Z",
+          "spaces": [],
+          "agents": [],
+          "quiet": false,
+          "supervision": {
+            "supervisor": "conv_main",
+            "done_when": [],
+            "criteria": [],
+            "state": "cancelled",
+            "round": 0,
+            "reviews": [
+              {
+                "at": "2026-11-10T08:00:00Z",
+                "verdict": "cancelled",
+                "note": "Earlier round reason"
+              }
+            ],
+            "updated_at": "2026-11-10T08:00:00Z"
+          },
+          "seen_at": "2026-11-10T09:30:00Z"
+        },
+        "sessions": []
+      },
+      "expected": {
+        "view": {
+          "phase": "done",
+          "section": "done",
+          "reason": "canceled",
+          "line": {
+            "key": "canceled"
+          },
+          "since": "2026-11-10T09:00:00Z",
+          "rank": 0,
+          "seen": true
+        }
+      }
+    },
+    {
+      "name": "canceled_direct_overrides_review",
+      "description": "A direct cancellation without reopen prefers its own cancelled_reason over an existing cancelled supervision review note.",
+      "source": [
+        "spec/fixtures/todo-view/README.md \"Line keys\"",
+        "spec/fixtures/todo-view/README.md \"Judgement calls\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "direct_cancel": true,
+        "todo": {
+          "id": "todo_m_direct_override",
+          "title": "Migrate billing exports",
+          "notes": "",
+          "done_at": "2026-11-10T09:00:00Z",
+          "created_at": "2026-11-08T07:00:00Z",
+          "updated_at": "2026-11-10T09:00:00Z",
+          "origin": "conv_main",
+          "done_by": "review",
+          "cancelled_at": "2026-11-10T09:00:00Z",
+          "cancelled_reason": "Direct override",
+          "spaces": [],
+          "agents": [],
+          "quiet": false,
+          "supervision": {
+            "supervisor": "conv_main",
+            "done_when": [],
+            "criteria": [],
+            "state": "cancelled",
+            "round": 0,
+            "reviews": [
+              {
+                "at": "2026-11-10T08:00:00Z",
+                "verdict": "cancelled",
+                "note": "Old review note"
+              }
+            ],
+            "updated_at": "2026-11-10T08:00:00Z"
+          },
+          "seen_at": "2026-11-10T09:30:00Z"
+        },
+        "sessions": []
+      },
+      "expected": {
+        "view": {
+          "phase": "done",
+          "section": "done",
+          "reason": "canceled",
+          "line": {
+            "key": "canceled",
+            "args": {
+              "reason": "Direct override"
+            }
+          },
+          "since": "2026-11-10T09:00:00Z",
+          "rank": 0,
+          "seen": true
+        }
+      }
     }
   ]
 }

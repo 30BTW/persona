@@ -506,9 +506,11 @@ func TestStaleCASDoesNotWithdrawPendingOutsideDecision(t *testing.T) {
 
 type typedActionRollbackStore struct {
 	*platformtest.MemStore
-	claims         map[string]bool
-	failNextCancel bool
-	cancelRev      int64
+	claims                 map[string]bool
+	failNextCancel         bool
+	cancelCtxDuringCancel  context.CancelFunc
+	lastRestoreHadDeadline bool
+	cancelRev              int64
 }
 
 func (s *typedActionRollbackStore) SaveOutsideAction(_ context.Context, write db.OutsideActionWrite, asks, outside any) (*db.TodoRow, error) {
@@ -530,7 +532,11 @@ func (s *typedActionRollbackStore) SaveOutsideAction(_ context.Context, write db
 	return nil, nil
 }
 
-func (s *typedActionRollbackStore) RestoreOutsideAction(_ context.Context, write db.OutsideActionWrite, asks, outside any) error {
+func (s *typedActionRollbackStore) RestoreOutsideAction(ctx context.Context, write db.OutsideActionWrite, asks, outside any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, s.lastRestoreHadDeadline = ctx.Deadline()
 	key := write.ID + "|" + write.Caller + "|" + write.Key
 	if !s.claims[key] {
 		return db.ErrActionConsumed
@@ -541,7 +547,13 @@ func (s *typedActionRollbackStore) RestoreOutsideAction(_ context.Context, write
 	return nil
 }
 
-func (s *typedActionRollbackStore) CancelTodo(_ context.Context, id, reason string, expectedVersion *int64, updatedAt time.Time) (*db.TodoRow, error) {
+func (s *typedActionRollbackStore) CancelTodo(ctx context.Context, id, reason string, expectedVersion *int64, updatedAt time.Time) (*db.TodoRow, error) {
+	if s.cancelCtxDuringCancel != nil {
+		cancel := s.cancelCtxDuringCancel
+		s.cancelCtxDuringCancel = nil
+		cancel()
+		return nil, ctx.Err()
+	}
 	if s.failNextCancel {
 		s.failNextCancel = false
 		return nil, db.NewTodoVersionConflict(0, 1)
@@ -618,6 +630,65 @@ func TestTypedActionClaimRolledBackOnDBCASConflict(t *testing.T) {
 	afterSuccess := poll()
 	if afterSuccess.Decision.State != assistantwire.OutsideDecisionWithdrawn || afterSuccess.Receipt == nil || afterSuccess.Receipt.Status != "revoked" {
 		t.Fatalf("decision after retry cancel = %+v, want withdrawn/revoked", afterSuccess)
+	}
+}
+
+func TestTypedActionRollbackSucceedsWhenRequestContextCanceled(t *testing.T) {
+	st := &typedActionRollbackStore{
+		MemStore: &platformtest.MemStore{},
+		claims:   map[string]bool{},
+	}
+	svc := assistant.New(assistant.Options{
+		ID:      assistantwire.AssistantID,
+		Hub:     stubHub{},
+		Store:   func() assistant.Store { return st },
+		Modules: []modapi.Module{},
+		Logf:    t.Logf,
+	})
+
+	reqBody := `{"typed_action":{"target_kind":"todo","target_id":"todo_target_2","expected_version":654321,"idempotency_key":"idem-ctx-cancel-1","action":"set_priority","priority":"low"}}`
+	rec := doExtJSON(svc, "nightly", http.MethodPost, "/api/v1/decisions", reqBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("raise typed action decision: %d %s", rec.Code, rec.Body.String())
+	}
+	var raised assistantwire.OutsideDecisionReply
+	if err := json.Unmarshal(rec.Body.Bytes(), &raised); err != nil || raised.Decision == nil {
+		t.Fatalf("decode raised decision: err=%v body=%s", err, rec.Body.String())
+	}
+	askTodoID := string(raised.Decision.AskTodoID)
+	decisionID := string(raised.Decision.ID)
+
+	// Cancel the HTTP request context mid-flight inside CancelTodo after ow.commit consumed the action claim.
+	reqCtx, cancelReq := context.WithCancel(t.Context())
+	defer cancelReq()
+	st.cancelCtxDuringCancel = cancelReq
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/"+askTodoID+"/cancel", strings.NewReader(`{"reason":"disconnect","expected_version":0}`)).WithContext(reqCtx)
+	req.Header.Set("Content-Type", "application/json")
+	cancelRec := httptest.NewRecorder()
+	svc.ServeHTTP(cancelRec, req)
+	if cancelRec.Code != http.StatusInternalServerError {
+		t.Fatalf("canceled request status = %d %s, want 500", cancelRec.Code, cancelRec.Body.String())
+	}
+	if !st.lastRestoreHadDeadline {
+		t.Fatal("expected RestoreOutsideAction compensation write to run with a bounded detached deadline")
+	}
+
+	// Polling must still observe pending state and receipt, and a fresh retry must succeed without ErrActionConsumed.
+	pollRec := doExtJSON(svc, "nightly", http.MethodGet, "/api/v1/decisions/"+decisionID, "")
+	if pollRec.Code != http.StatusOK {
+		t.Fatalf("poll after canceled request: %d %s", pollRec.Code, pollRec.Body.String())
+	}
+	var polled assistantwire.OutsideDecisionReply
+	if err := json.Unmarshal(pollRec.Body.Bytes(), &polled); err != nil || polled.Decision == nil {
+		t.Fatalf("decode polled: err=%v body=%s", err, pollRec.Body.String())
+	}
+	if polled.Decision.State != assistantwire.OutsideDecisionPending || polled.Receipt == nil || polled.Receipt.Status != "pending" {
+		t.Fatalf("expected pending decision/receipt after canceled request rollback, got %+v", polled)
+	}
+
+	retryRec := doJSON(svc, http.MethodPost, "/api/v1/todos/"+askTodoID+"/cancel", `{"reason":"retry ok","expected_version":0}`, "")
+	if retryRec.Code != http.StatusOK {
+		t.Fatalf("retry cancel after detached rollback: %d %s, want 200", retryRec.Code, retryRec.Body.String())
 	}
 }
 

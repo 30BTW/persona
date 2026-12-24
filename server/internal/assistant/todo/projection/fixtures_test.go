@@ -33,6 +33,7 @@ type viewInput struct {
 	Loc          string              `json:"loc"`
 	Steps        []json.RawMessage   `json:"steps"`
 	Superseded   bool                `json:"superseded"`
+	DirectCancel bool                `json:"direct_cancel"`
 }
 
 // countsInput is a list case's input: the list as GET /api/v1/todos carries it, and the marks by to-do id.
@@ -103,7 +104,7 @@ func viewList(t *testing.T, in viewInput) []Facts {
 	t.Helper()
 	loc := location(t, in.Loc)
 	f := decodeFacts(t, in.Todo, in.Sessions, loc)
-	f.RestoredAt, f.SomedayUntil, f.Superseded = in.RestoredAt, in.SomedayUntil, in.Superseded
+	f.RestoredAt, f.SomedayUntil, f.Superseded, f.DirectCancel = in.RestoredAt, in.SomedayUntil, in.Superseded, in.DirectCancel
 	list := []Facts{f}
 	for _, raw := range in.Steps {
 		list = append(list, decodeFacts(t, raw, in.Sessions, loc))
