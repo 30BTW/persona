@@ -3,6 +3,8 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -145,20 +147,27 @@ func TestPluginSettingsPersistenceValidationAndNewBotInheritance(t *testing.T) {
 	}
 
 	want := PluginSettings{
-		DefaultDomain:      "lark",
-		DefaultOwnerOpenID: "ou_global_owner",
-		DefaultRouteMode:   RoutePerChat,
-		DefaultPermitMode:  PermitAllowAll,
-		DefaultSpace:       "ops-space",
-		DefaultLauncher:    "fast-launcher",
-		DefaultMachineID:   "devbox-1",
-		DefaultShadow:      true,
+		DefaultDomain:                 "lark",
+		DefaultOwnerOpenID:            "ou_global_owner",
+		DefaultRouteMode:              RoutePerChat,
+		DefaultPermitMode:             PermitAllowAll,
+		DefaultSpace:                  "ops-space",
+		DefaultLauncher:               "fast-launcher",
+		DefaultMachineID:              "devbox-1",
+		DefaultShadow:                 true,
+		DefaultMeetingAutoJoin:        true,
+		DefaultMeetingAcceptInvites:   true,
+		DefaultMeetingTitleKeywords:   []string{"评审", "Review"},
+		DefaultMeetingExcludeKeywords: []string{"1v1", "面试"},
 	}
-	saved, err := st.SaveSettings(want)
+	input := want
+	input.DefaultMeetingTitleKeywords = []string{"  评审 ", "Review", "review", ""}
+	input.DefaultMeetingExcludeKeywords = []string{" 1v1 ", "", "面试", "1V1"}
+	saved, err := st.SaveSettings(input)
 	if err != nil {
 		t.Fatalf("SaveSettings failed: %v", err)
 	}
-	if saved != want {
+	if !reflect.DeepEqual(saved, want) {
 		t.Fatalf("SaveSettings = %+v, want %+v", saved, want)
 	}
 
@@ -168,21 +177,24 @@ func TestPluginSettingsPersistenceValidationAndNewBotInheritance(t *testing.T) {
 		t.Fatalf("reopen store failed: %v", err)
 	}
 	got := st2.GetSettings()
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("reloaded settings = %+v, want %+v", got, want)
 	}
 
 	// Existing bot stayed unchanged.
 	stillExisting, ok := st2.GetBot(existing.ID)
-	if !ok || stillExisting.Domain != "feishu" || stillExisting.RouteMode != RoutePerThread || stillExisting.PermitMode != PermitOwnerOnly || stillExisting.Space != "" {
+	if !ok || stillExisting.Domain != "feishu" || stillExisting.RouteMode != RoutePerThread || stillExisting.PermitMode != PermitOwnerOnly || stillExisting.Space != "" || stillExisting.Meeting.AutoJoin {
 		t.Fatalf("existing bot was unexpectedly altered: %+v", stillExisting)
 	}
 
-	// NewBotConfig inherits all global defaults.
+	// NewBotConfig inherits all global defaults including meeting defaults.
 	draft := got.NewBotConfig("fresh-bot", false)
 	if draft.ID != "fresh-bot" || draft.Enabled || draft.Domain != "lark" || draft.OwnerOpenID != "ou_global_owner" ||
 		draft.RouteMode != RoutePerChat || draft.PermitMode != PermitAllowAll ||
-		draft.Space != "ops-space" || draft.Launcher != "fast-launcher" || draft.MachineID != "devbox-1" || !draft.DefaultShadow {
+		draft.Space != "ops-space" || draft.Launcher != "fast-launcher" || draft.MachineID != "devbox-1" || !draft.DefaultShadow ||
+		!draft.Meeting.AutoJoin || !draft.Meeting.AcceptInvites ||
+		!slices.Equal(draft.Meeting.TitleKeywords, want.DefaultMeetingTitleKeywords) ||
+		!slices.Equal(draft.Meeting.ExcludeKeywords, want.DefaultMeetingExcludeKeywords) {
 		t.Fatalf("NewBotConfig did not inherit defaults: %+v", draft)
 	}
 
@@ -201,7 +213,7 @@ func TestPluginSettingsPersistenceValidationAndNewBotInheritance(t *testing.T) {
 			t.Fatalf("expected validation error for %+v", tc)
 		}
 	}
-	if after := st2.GetSettings(); after != want {
+	if after := st2.GetSettings(); !reflect.DeepEqual(after, want) {
 		t.Fatalf("failed SaveSettings mutated stored settings: got %+v, want %+v", after, want)
 	}
 }

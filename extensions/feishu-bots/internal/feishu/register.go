@@ -208,6 +208,15 @@ func ScopesForSpec(spec BeginSpec) []string {
 	return uniqueNonEmpty(scopes)
 }
 
+// UserScopesForSpec returns the deduplicated user scopes requested for spec.
+// Calendar readonly user scopes are requested only when EnableMeeting is true.
+func UserScopesForSpec(spec BeginSpec) []string {
+	if !spec.EnableMeeting {
+		return nil
+	}
+	return uniqueNonEmpty(MeetingUserRegisterScopes)
+}
+
 // Begin initiates a Feishu/Lark device-code app registration flow.
 func (r *Registrar) Begin(ctx context.Context, spec BeginSpec) (RegisterChallenge, error) {
 	region := NormalizeRegion(spec.Region)
@@ -379,7 +388,7 @@ func buildVerificationURL(raw string, spec BeginSpec) (string, error) {
 		setIfAbsent(q, "clientID", appID)
 	}
 	if q.Get("addons") == "" {
-		addons, err := EncodeAddons(ScopesForSpec(spec), []string{CallbackCardAction}, appID)
+		addons, err := EncodeAddonsWithUserScopes(ScopesForSpec(spec), UserScopesForSpec(spec), []string{CallbackCardAction}, appID)
 		if err != nil {
 			return "", err
 		}
@@ -394,15 +403,29 @@ func buildVerificationURL(raw string, spec BeginSpec) (string, error) {
 // EncodeAddons encodes tenant scopes, callbacks, and optional existing app_id into
 // the Feishu registration addons query parameter: JSON -> gzip -> base64url (no padding).
 func EncodeAddons(tenantScopes, callbacks []string, appID string) (string, error) {
+	return EncodeAddonsWithUserScopes(tenantScopes, nil, callbacks, appID)
+}
+
+// EncodeAddonsWithUserScopes encodes tenant scopes, optional user scopes ("scopes.user"),
+// callbacks, and optional existing app_id into the Feishu registration addons query parameter.
+func EncodeAddonsWithUserScopes(tenantScopes, userScopes, callbacks []string, appID string) (string, error) {
 	tenantScopes = uniqueNonEmpty(tenantScopes)
+	userScopes = uniqueNonEmpty(userScopes)
 	callbacks = uniqueNonEmpty(callbacks)
 	appID = strings.TrimSpace(appID)
-	if len(tenantScopes) == 0 && len(callbacks) == 0 && appID == "" {
+	if len(tenantScopes) == 0 && len(userScopes) == 0 && len(callbacks) == 0 && appID == "" {
 		return "", nil
 	}
 	payload := make(map[string]any, 3)
-	if len(tenantScopes) > 0 {
-		payload["scopes"] = map[string][]string{"tenant": tenantScopes}
+	if len(tenantScopes) > 0 || len(userScopes) > 0 {
+		scopesObj := make(map[string][]string, 2)
+		if len(tenantScopes) > 0 {
+			scopesObj["tenant"] = tenantScopes
+		}
+		if len(userScopes) > 0 {
+			scopesObj["user"] = userScopes
+		}
+		payload["scopes"] = scopesObj
 	}
 	if len(callbacks) > 0 {
 		payload["callbacks"] = map[string][]string{"items": callbacks}

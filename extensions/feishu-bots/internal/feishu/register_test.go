@@ -111,6 +111,9 @@ func TestRegistrarBeginAddonsAndUpgradeAppID(t *testing.T) {
 			t.Errorf("base addons must not request optional scope %q", forbidden)
 		}
 	}
+	if _, hasUser := addonsBase["scopes"].(map[string]any)["user"]; hasUser {
+		t.Errorf("base addons must not request user scopes when EnableMeeting=false: %v", addonsBase["scopes"])
+	}
 	callbacks := extractStringSlice(t, addonsBase["callbacks"].(map[string]any)["items"])
 	if !slices.Contains(callbacks, CallbackCardAction) {
 		t.Fatalf("missing card.action.trigger callback: %v", callbacks)
@@ -152,6 +155,10 @@ func TestRegistrarBeginAddonsAndUpgradeAppID(t *testing.T) {
 		if !slices.Contains(fullScopes, want) {
 			t.Errorf("full addons missing opt-in scope %q: %v", want, fullScopes)
 		}
+	}
+	fullUserScopes := extractStringSlice(t, addonsFull["scopes"].(map[string]any)["user"])
+	if !slices.Contains(fullUserScopes, ScopeCalendarReadonly) {
+		t.Errorf("full addons missing meeting user scope %q: %v", ScopeCalendarReadonly, fullUserScopes)
 	}
 
 	mu.Lock()
@@ -343,6 +350,20 @@ func TestClientAutoConfigureSuccessUnderReviewAndPermissionDegrade(t *testing.T)
 			if !slices.Contains(events, want) {
 				t.Errorf("add_events missing %q: %v", want, events)
 			}
+		}
+		rawScopes := gotPatch["scope"].(map[string]any)["add_scopes"].([]any)
+		foundCalUser := false
+		for _, item := range rawScopes {
+			m := item.(map[string]any)
+			if m["scope_name"] == ScopeOfflineAccess {
+				t.Errorf("add_scopes must not include offline_access: %v", rawScopes)
+			}
+			if m["scope_name"] == ScopeCalendarReadonly && m["token_type"] == "user" {
+				foundCalUser = true
+			}
+		}
+		if !foundCalUser {
+			t.Errorf("add_scopes missing user scope %q: %v", ScopeCalendarReadonly, rawScopes)
 		}
 	})
 

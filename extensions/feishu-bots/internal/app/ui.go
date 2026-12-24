@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/feishu-bots/internal/feishu"
+	"github.com/nwverse/persona-extensions/extensions/feishu-bots/internal/meeting"
 	"github.com/nwverse/persona-extensions/extensions/feishu-bots/internal/store"
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -164,6 +165,18 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		if v, ok := r.Values["default_shadow"]; ok {
 			cur.DefaultShadow = parseBoolFlag(v)
 		}
+		if v, ok := r.Values["default_meeting_auto_join"]; ok {
+			cur.DefaultMeetingAutoJoin = parseBoolFlag(v)
+		}
+		if v, ok := r.Values["default_meeting_accept_invites"]; ok {
+			cur.DefaultMeetingAcceptInvites = parseBoolFlag(v)
+		}
+		if v, ok := r.Values["default_meeting_title_keywords"]; ok {
+			cur.DefaultMeetingTitleKeywords = splitCSV(v)
+		}
+		if v, ok := r.Values["default_meeting_exclude_keywords"]; ok {
+			cur.DefaultMeetingExcludeKeywords = splitCSV(v)
+		}
 		if _, err := s.store.SaveSettings(cur); err != nil {
 			return &wire.ActionResult{Toast: "保存插件设置失败：" + err.Error(), View: s.buildView(pageState{Tab: tabSettings, NewMode: st.NewMode})}, nil
 		}
@@ -211,10 +224,26 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		if v, ok := r.Values["quick_default_shadow"]; ok && strings.TrimSpace(v) != "" {
 			cfg.DefaultShadow = parseBoolFlag(v)
 		}
+		if v, ok := r.Values["quick_meeting_auto_join"]; ok && strings.TrimSpace(v) != "" {
+			cfg.Meeting.AutoJoin = parseBoolFlag(v)
+		}
+		if v, ok := r.Values["quick_meeting_accept_invites"]; ok && strings.TrimSpace(v) != "" {
+			cfg.Meeting.AcceptInvites = parseBoolFlag(v)
+		}
+		if v, ok := r.Values["quick_meeting_keywords"]; ok {
+			trimmed := strings.TrimSpace(v)
+			if trimmed != "" {
+				cfg.Meeting.TitleKeywords = splitCSV(trimmed)
+			} else if !exists {
+				cfg.Meeting.TitleKeywords = nil
+			}
+		}
 		enableGroupAll := parseBoolFlag(r.Values["quick_enable_group_all_msg"])
-		enableMeeting := parseBoolFlag(r.Values["quick_enable_meeting"])
+		enableMeeting := parseBoolFlag(r.Values["quick_enable_meeting"]) || cfg.Meeting.AutoJoin || cfg.Meeting.AcceptInvites
 		if enableMeeting {
-			cfg.Meeting.AcceptInvites = true
+			if _, explicit := r.Values["quick_meeting_accept_invites"]; !explicit {
+				cfg.Meeting.AcceptInvites = true
+			}
 		}
 
 		saved, err := s.store.UpsertBot(cfg)
@@ -336,12 +365,115 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}
 		return &wire.ActionResult{Toast: fmt.Sprintf("%s机器人「%s」", actionLabel, cfg.Name), View: s.buildView(nextState)}, nil
 
+	case "toggle_meeting_auto_join":
+		botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
+		cfg, ok := s.store.GetBot(botID)
+		if !ok {
+			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
+		}
+		cfg.Meeting.AutoJoin = !cfg.Meeting.AutoJoin
+		saved, err := s.store.UpsertBot(cfg)
+		if err != nil {
+			return &wire.ActionResult{Toast: "切换自动入会失败：" + err.Error(), View: s.buildView(st)}, nil
+		}
+		s.syncAllRunners()
+		nextState := pageState{Tab: tabBot, BotID: saved.ID, NewMode: st.NewMode, RuleID: st.RuleID}
+		if saved.Meeting.AutoJoin {
+			if !saved.Meeting.HasCalendarAuth() {
+				return &wire.ActionResult{
+					Toast: fmt.Sprintf("已为「%s」开启自动入会；尚未授权飞书日历，请在下方「飞书会议配置」点击「一键授权飞书日历」扫码授权。", saved.Name),
+					View:  s.buildView(nextState),
+				}, nil
+			}
+			return &wire.ActionResult{
+				Toast: fmt.Sprintf("已为「%s」开启自动加入会议", saved.Name),
+				View:  s.buildView(nextState),
+			}, nil
+		}
+		return &wire.ActionResult{
+			Toast: fmt.Sprintf("已为「%s」关闭自动加入会议", saved.Name),
+			View:  s.buildView(nextState),
+		}, nil
+
+	case "start_calendar_auth":
+		botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
+		cfg, ok := s.store.GetBot(botID)
+		if !ok {
+			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
+		}
+		nextState := pageState{Tab: tabBot, BotID: cfg.ID, NewMode: st.NewMode, RuleID: st.RuleID}
+		if strings.TrimSpace(cfg.AppID) == "" || strings.TrimSpace(cfg.AppSecret) == "" {
+			return &wire.ActionResult{
+				Toast: "请先完成该机器人的飞书应用绑定（App ID 与 App Secret），再一键授权飞书日历。",
+				View:  s.buildView(nextState),
+			}, nil
+		}
+		if _, err := s.StartCalendarAuth(ctx, cfg.ID); err != nil {
+			return &wire.ActionResult{
+				Toast: "发起飞书日历一键授权失败：" + err.Error(),
+				View:  s.buildView(nextState),
+			}, nil
+		}
+		return &wire.ActionResult{
+			Toast: fmt.Sprintf("已为「%s」生成飞书日历授权链接，请打开链接扫码确认（后台自动轮询并保存加密令牌）", cfg.Name),
+			View:  s.buildView(nextState),
+		}, nil
+
+	case "check_calendar_auth":
+		botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
+		nextState := st
+		if botID != "" {
+			nextState = pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode, RuleID: st.RuleID}
+		}
+		auth, ok, err := s.PollCalendarAuthOnce(ctx, botID)
+		if err != nil {
+			return &wire.ActionResult{Toast: "检查日历授权失败：" + err.Error(), View: s.buildView(nextState)}, nil
+		}
+		if !ok {
+			return &wire.ActionResult{Toast: "没有正在进行的飞书日历授权任务", View: s.buildView(nextState)}, nil
+		}
+		switch auth.Status {
+		case store.CalAuthStatusCompleted:
+			return &wire.ActionResult{Toast: "飞书日历授权成功！已加密保存令牌并支持自动刷新", View: s.buildView(nextState)}, nil
+		case store.CalAuthStatusPending:
+			return &wire.ActionResult{Toast: "仍在等待飞书端确认日历授权，后台会持续自动检查", View: s.buildView(nextState)}, nil
+		default:
+			return &wire.ActionResult{Toast: "日历授权未完成：" + firstNonEmpty(auth.LastError, auth.Status), View: s.buildView(nextState)}, nil
+		}
+
+	case "cancel_calendar_auth":
+		botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
+		nextState := st
+		if botID != "" {
+			nextState = pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode, RuleID: st.RuleID}
+		}
+		removed, err := s.CancelCalendarAuth(ctx, botID)
+		if err != nil {
+			return &wire.ActionResult{Toast: "取消日历授权失败：" + err.Error(), View: s.buildView(nextState)}, nil
+		}
+		if !removed {
+			return &wire.ActionResult{Toast: "未找到待处理的日历授权任务", View: s.buildView(nextState)}, nil
+		}
+		return &wire.ActionResult{Toast: "已取消飞书日历授权任务", View: s.buildView(nextState)}, nil
+
+	case "clear_calendar_auth":
+		botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
+		nextState := st
+		if botID != "" {
+			nextState = pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode, RuleID: st.RuleID}
+		}
+		if err := s.ClearCalendarAuth(ctx, botID); err != nil {
+			return &wire.ActionResult{Toast: "清除日历授权失败：" + err.Error(), View: s.buildView(nextState)}, nil
+		}
+		return &wire.ActionResult{Toast: "已清除该机器人保存的飞书日历授权令牌", View: s.buildView(nextState)}, nil
+
 	case "delete_bot":
 		botID := strings.TrimSpace(r.Values["bot_id"])
 		if botID == "" {
 			botID = st.BotID
 		}
 		s.stopRegistrationPoller(botID)
+		s.stopCalAuthPoller(botID)
 		deleted, err := s.store.DeleteBot(botID)
 		if err != nil {
 			return &wire.ActionResult{Toast: "删除失败：" + err.Error(), View: s.buildView(st)}, nil
@@ -423,8 +555,8 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}, nil
 
 	case "scan_meetings":
-		joined := s.meeting.ScanAutoJoin(ctx, s.store.ListBots(), s.clientFor)
-		return &wire.ActionResult{Toast: fmt.Sprintf("已检查日历自动入会，本次加入 %d 场会议", joined), View: s.buildView(st)}, nil
+		sum := s.meeting.ScanAutoJoinWithSummary(ctx, s.store.ListBots(), s.clientFor)
+		return &wire.ActionResult{Toast: formatScanMeetingsToast(sum), View: s.buildView(st)}, nil
 	}
 
 	return &wire.ActionResult{View: s.buildView(st)}, nil
@@ -532,6 +664,9 @@ func (s *Service) handleSaveBotMeeting(ctx context.Context, r *ext.UIRequest, st
 func applyMeetingValues(m *store.MeetingConfig, values map[string]string, exists bool, explicitForm bool) error {
 	if v := strings.TrimSpace(values["meeting_calendar_user_token"]); v != "" {
 		m.CalendarUserToken = v
+		m.CalendarRefreshToken = ""
+		m.CalendarTokenExpiresAt = time.Time{}
+		m.CalendarAuthError = ""
 	}
 	if v, ok := values["meeting_auto_join"]; ok && strings.TrimSpace(v) != "" {
 		m.AutoJoin = parseBoolFlag(v)
@@ -712,7 +847,7 @@ func (s *Service) botStatus(b store.BotConfig, reg store.PendingRegistration, ha
 	if secErr := s.store.BotSecretError(b.ID); secErr != "" {
 		return "密钥错误", wire.ToneDanger
 	}
-	if store.IsSealed(b.AppSecret) || store.IsSealed(b.Meeting.CalendarUserToken) {
+	if store.IsSealed(b.AppSecret) || store.IsSealed(b.Meeting.CalendarUserToken) || store.IsSealed(b.Meeting.CalendarRefreshToken) {
 		return "凭据已锁定", wire.ToneDanger
 	}
 	if hasReg && reg.Status == store.RegStatusPending {
@@ -836,6 +971,11 @@ func (s *Service) renderSidePane(st pageState, bots []store.BotConfig, regByBot 
 			sub := b.ID
 			if b.AppID != "" {
 				sub += " · " + clipText(b.AppID, 16)
+			}
+			if b.Meeting.AutoJoin {
+				sub += " · 自动入会"
+			} else if b.Meeting.AcceptInvites {
+				sub += " · 自动接邀"
 			}
 			iconColor := ""
 			if active {
@@ -970,6 +1110,22 @@ func (s *Service) renderSettingsMain(
 					Kind: wire.FieldKindToggle, Value: boolStr(settings.DefaultShadow),
 				},
 				{
+					Type: wire.ComponentField, Key: "f-def-mt-auto", Name: "default_meeting_auto_join", Label: "默认按日历自动加入会议",
+					Kind: wire.FieldKindToggle, Value: boolStr(settings.DefaultMeetingAutoJoin),
+				},
+				{
+					Type: wire.ComponentField, Key: "f-def-mt-invite", Name: "default_meeting_accept_invites", Label: "默认自动接受飞书会议邀请",
+					Kind: wire.FieldKindToggle, Value: boolStr(settings.DefaultMeetingAcceptInvites),
+				},
+				{
+					Type: wire.ComponentField, Key: "f-def-mt-kw", Name: "default_meeting_title_keywords", Label: "默认自动入会标题关键词（逗号分隔，可选）",
+					Kind: wire.FieldKindText, Value: strings.Join(settings.DefaultMeetingTitleKeywords, ", "), Placeholder: "例如 评审, 复盘, 周会",
+				},
+				{
+					Type: wire.ComponentField, Key: "f-def-mt-exkw", Name: "default_meeting_exclude_keywords", Label: "默认自动入会排除关键词（逗号分隔，可选）",
+					Kind: wire.FieldKindText, Value: strings.Join(settings.DefaultMeetingExcludeKeywords, ", "), Placeholder: "例如 1v1, 面试",
+				},
+				{
 					Type:   wire.ComponentButton,
 					Key:    "btn-save-settings",
 					Title:  "保存全局默认设置",
@@ -1078,12 +1234,24 @@ func (s *Service) renderNewBotMain(st pageState, settings store.PluginSettings) 
 					},
 				},
 				{
-					Type: wire.ComponentField, Key: "f-q-meeting", Name: "quick_enable_meeting", Label: "飞书会议自动参会能力（可选）",
-					Kind: wire.FieldKindChoice, Value: "false",
+					Type: wire.ComponentField, Key: "f-q-meeting", Name: "quick_enable_meeting", Label: "申请飞书会议租户与日历用户权限（开启自动入会时会自动勾选）",
+					Kind: wire.FieldKindChoice, Value: boolStr(settings.DefaultMeetingAutoJoin || settings.DefaultMeetingAcceptInvites),
 					Choices: []wire.Choice{
 						{Value: "false", Title: "暂不申请会议权限"},
-						{Value: "true", Title: "同时申请飞书会议权限与事件"},
+						{Value: "true", Title: "同时申请飞书会议权限、事件与日历只读权限"},
 					},
+				},
+				{
+					Type: wire.ComponentField, Key: "f-q-mt-auto", Name: "quick_meeting_auto_join", Label: "是否自动加入会议（按日历扫描自动入会）",
+					Kind: wire.FieldKindToggle, Value: boolStr(settings.DefaultMeetingAutoJoin),
+				},
+				{
+					Type: wire.ComponentField, Key: "f-q-mt-invite", Name: "quick_meeting_accept_invites", Label: "自动接受飞书会议邀请",
+					Kind: wire.FieldKindToggle, Value: boolStr(settings.DefaultMeetingAcceptInvites),
+				},
+				{
+					Type: wire.ComponentField, Key: "f-q-mt-kw", Name: "quick_meeting_keywords", Label: "自动入会标题关键词（逗号分隔，可选）",
+					Kind: wire.FieldKindText, Value: strings.Join(settings.DefaultMeetingTitleKeywords, ", "), Placeholder: "例如 评审, 复盘, 周会（留空匹配所有日历会议）",
 				},
 				{
 					Type:   wire.ComponentButton,
@@ -1128,6 +1296,9 @@ func (s *Service) renderNewBotMain(st pageState, settings store.PluginSettings) 
 					Choices: permitChoices(),
 				},
 				{Type: wire.ComponentField, Key: "f-m-shadow", Kind: wire.FieldKindToggle, Name: "default_shadow", Label: "默认开启 L1 暗中预研", Value: boolStr(settings.DefaultShadow)},
+				{Type: wire.ComponentField, Key: "f-m-mt-auto", Kind: wire.FieldKindToggle, Name: "meeting_auto_join", Label: "按日历自动加入会议", Value: boolStr(settings.DefaultMeetingAutoJoin)},
+				{Type: wire.ComponentField, Key: "f-m-mt-invite", Kind: wire.FieldKindToggle, Name: "meeting_accept_invites", Label: "自动接受飞书会议邀请", Value: boolStr(settings.DefaultMeetingAcceptInvites)},
+				{Type: wire.ComponentField, Key: "f-m-mt-kw", Kind: wire.FieldKindText, Name: "meeting_keywords", Label: "自动入会标题关键词（逗号分隔，可选）", Value: strings.Join(settings.DefaultMeetingTitleKeywords, ", "), Placeholder: "例如 评审, 复盘, 周会"},
 				{Type: wire.ComponentField, Key: "f-m-space", Kind: wire.FieldKindText, Name: "space", Label: "Space（可选）", Value: settings.DefaultSpace, Placeholder: "留空使用默认空间"},
 				{Type: wire.ComponentField, Key: "f-m-launcher", Kind: wire.FieldKindText, Name: "launcher", Label: "Launcher（可选）", Value: settings.DefaultLauncher, Placeholder: "留空使用默认执行器"},
 				{Type: wire.ComponentField, Key: "f-m-machine", Kind: wire.FieldKindText, Name: "machine_id", Label: "Machine ID（可选）", Value: settings.DefaultMachineID, Placeholder: "留空自动选择"},
@@ -1154,10 +1325,25 @@ func (s *Service) renderBotMain(
 ) []wire.Section {
 	statusText, statusTone := s.botStatus(b, reg, hasReg)
 	missingCreds := strings.TrimSpace(b.AppID) == "" || strings.TrimSpace(b.AppSecret) == ""
+	calAuth, hasCalAuthRec := s.store.GetCalendarAuth(b.ID)
 
 	sections := make([]wire.Section, 0, 5)
 
 	// 1. Per-bot status overview and quick actions.
+	autoJoinSummary := "未开启"
+	if b.Meeting.AutoJoin {
+		if b.Meeting.HasCalendarAuth() {
+			autoJoinSummary = "已开启（日历已授权）"
+		} else {
+			autoJoinSummary = "已开启（待授权）"
+		}
+	} else if b.Meeting.HasCalendarAuth() {
+		autoJoinSummary = "未开启（日历已授权）"
+	}
+	inviteSummary := "关闭"
+	if b.Meeting.AcceptInvites {
+		inviteSummary = "自动接受"
+	}
 	summaryParts := []string{
 		"ID: " + b.ID,
 		"AppID: " + firstNonEmpty(b.AppID, "未绑定"),
@@ -1165,10 +1351,16 @@ func (s *Service) renderBotMain(
 		"Owner: " + firstNonEmpty(b.OwnerOpenID, "未设置"),
 		"路由: " + b.RouteMode,
 		"放行: " + b.PermitMode,
+		"自动入会: " + autoJoinSummary,
+		"会议邀请: " + inviteSummary,
 	}
 	toggleLabel := "启用机器人"
 	if b.Enabled {
 		toggleLabel = "停用机器人"
+	}
+	autoJoinToggleLabel := "开启自动入会"
+	if b.Meeting.AutoJoin {
+		autoJoinToggleLabel = "关闭自动入会"
 	}
 	authLabel := "重新授权 / 升级权限"
 	if missingCreds {
@@ -1190,6 +1382,13 @@ func (s *Service) renderBotMain(
 			Title:  toggleLabel,
 			Role:   "normal",
 			Action: &wire.Action{ID: "toggle_bot", Values: map[string]string{"bot_id": b.ID}},
+		},
+		{
+			Type:   wire.ComponentButton,
+			Key:    "bot-toggle-autojoin-" + b.ID,
+			Title:  autoJoinToggleLabel,
+			Role:   "normal",
+			Action: &wire.Action{ID: "toggle_meeting_auto_join", Values: map[string]string{"bot_id": b.ID}},
 		},
 		{
 			Type:   wire.ComponentButton,
@@ -1349,7 +1548,7 @@ func (s *Service) renderBotMain(
 	sections = append(sections, s.renderBotRulesSection(b, st.RuleID))
 
 	// 5. Per-bot Feishu meeting configuration & history.
-	sections = append(sections, s.renderBotMeetingConfigSection(b))
+	sections = append(sections, s.renderBotMeetingConfigSection(now, b, calAuth, hasCalAuthRec))
 	sections = append(sections, s.renderMeetingsSection("bot-meetings-"+b.ID, "本机器人参会记录", b.ID, false))
 
 	return sections
@@ -1482,9 +1681,14 @@ func (s *Service) renderBotRulesSection(b store.BotConfig, editingRuleID string)
 	}
 }
 
-func (s *Service) renderBotMeetingConfigSection(b store.BotConfig) wire.Section {
+func (s *Service) renderBotMeetingConfigSection(
+	now time.Time,
+	b store.BotConfig,
+	calAuth store.PendingCalendarAuth,
+	hasCalAuthRec bool,
+) wire.Section {
 	m := b.Meeting
-	calPlaceholder := "未保存日历令牌（自动扫描日历入会可选）"
+	calPlaceholder := "未保存日历令牌（推荐上方一键扫码授权，此处可作为手工回退）"
 	if m.CalendarUserToken != "" {
 		calPlaceholder = "已保存加密日历令牌；留空保留原令牌"
 	}
@@ -1497,49 +1701,115 @@ func (s *Service) renderBotMeetingConfigSection(b store.BotConfig) wire.Section 
 		cooldownVal = strconv.Itoa(m.QACooldownSec)
 	}
 
+	calBadgeText, calBadgeTone, calSub := calendarAuthDisplay(b, calAuth, hasCalAuthRec, now)
+	items := []wire.Component{
+		{Type: wire.ComponentField, Key: "f-mt-auto", Kind: wire.FieldKindToggle, Name: "meeting_auto_join", Label: "按日历标题关键词自动入会", Value: boolStr(m.AutoJoin)},
+		{Type: wire.ComponentField, Key: "f-mt-invite", Kind: wire.FieldKindToggle, Name: "meeting_accept_invites", Label: "自动接受飞书会议邀请", Value: boolStr(m.AcceptInvites)},
+		{Type: wire.ComponentField, Key: "f-mt-kw", Kind: wire.FieldKindText, Name: "meeting_keywords", Label: "自动入会标题关键词（逗号分隔）", Value: strings.Join(m.TitleKeywords, ", "), Placeholder: "例如 评审, 复盘, 周会"},
+		{Type: wire.ComponentField, Key: "f-mt-exkw", Kind: wire.FieldKindText, Name: "meeting_exclude_keywords", Label: "自动入会排除关键词（逗号分隔）", Value: strings.Join(m.ExcludeKeywords, ", "), Placeholder: "例如 1v1, 面试"},
+		{Type: wire.ComponentDivider, Key: "mt-cal-div-" + b.ID},
+		{
+			Type:     wire.ComponentRow,
+			Key:      "mt-cal-status-" + b.ID,
+			Icon:     wire.NavIconCalendar,
+			Title:    "飞书日历授权状态",
+			Subtitle: calSub,
+			Badge:    &wire.Badge{Text: calBadgeText, Tone: calBadgeTone},
+		},
+		{
+			Type:   wire.ComponentButton,
+			Key:    "btn-cal-auth-start-" + b.ID,
+			Title:  "一键授权飞书日历",
+			Role:   "normal",
+			Action: &wire.Action{ID: "start_calendar_auth", Values: map[string]string{"bot_id": b.ID}},
+		},
+	}
+
+	if hasCalAuthRec && calAuth.Status == store.CalAuthStatusPending {
+		if isHTTPSURL(calAuth.VerificationURL) {
+			linkTitle := "打开飞书日历授权页完成确认"
+			if calAuth.UserCode != "" {
+				linkTitle = fmt.Sprintf("打开飞书日历授权页（授权码 %s）", calAuth.UserCode)
+			}
+			items = append(items, wire.Component{
+				Type:  wire.ComponentLink,
+				Key:   "mt-cal-link-" + b.ID,
+				Title: linkTitle,
+				URL:   calAuth.VerificationURL,
+			})
+		}
+		items = append(items,
+			wire.Component{
+				Type:   wire.ComponentButton,
+				Key:    "btn-cal-auth-check-" + b.ID,
+				Title:  "检查日历授权",
+				Role:   "normal",
+				Action: &wire.Action{ID: "check_calendar_auth", Values: map[string]string{"bot_id": b.ID}},
+			},
+			wire.Component{
+				Type:   wire.ComponentButton,
+				Key:    "btn-cal-auth-cancel-" + b.ID,
+				Title:  "取消日历授权",
+				Role:   "destructive",
+				Action: &wire.Action{ID: "cancel_calendar_auth", Confirm: "确认取消当前的飞书日历授权任务吗？", Values: map[string]string{"bot_id": b.ID}},
+			},
+		)
+	}
+	if m.HasCalendarAuth() {
+		items = append(items, wire.Component{
+			Type:  wire.ComponentButton,
+			Key:   "btn-cal-auth-clear-" + b.ID,
+			Title: "清除已保存日历授权",
+			Role:  "destructive",
+			Action: &wire.Action{
+				ID:      "clear_calendar_auth",
+				Confirm: "确认清除该机器人已保存的飞书日历授权令牌吗？",
+				Values:  map[string]string{"bot_id": b.ID},
+			},
+		})
+	}
+
+	items = append(items,
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-cal", Kind: wire.FieldKindSecret, Name: "meeting_calendar_user_token", Label: "飞书日历 User Token（手工回退，加密保存）", Placeholder: calPlaceholder},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-qa", Kind: wire.FieldKindToggle, Name: "meeting_qa_enabled", Label: "会中只读文字问答（仅显式唤醒触发）", Value: boolStr(m.QAEnabled)},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-wake", Kind: wire.FieldKindText, Name: "meeting_wake_keywords", Label: "会中唤醒词（逗号分隔，留空回退机器人名称或 @）", Value: strings.Join(m.WakeKeywords, ", "), Placeholder: "例如 助手, 小助, bot"},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-cool", Kind: wire.FieldKindNumber, Name: "meeting_qa_cooldown_sec", Label: "会中问答冷却秒数（默认 10 秒）", Value: cooldownVal, Placeholder: "10"},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-space", Kind: wire.FieldKindText, Name: "meeting_space", Label: "会议 Space（可选，留空回退机器人 Space）", Value: m.Space, Placeholder: "留空使用默认"},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-launcher", Kind: wire.FieldKindText, Name: "meeting_launcher", Label: "会议 Launcher（可选，低延迟推荐）", Value: m.Launcher, Placeholder: "留空回退机器人默认执行器"},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-model", Kind: wire.FieldKindText, Name: "meeting_model", Label: "会议轻量模型（可选）", Value: m.Model, Placeholder: "例如快速响应模型 ID"},
+		wire.Component{
+			Type: wire.ComponentField, Key: "f-mt-effort", Name: "meeting_effort", Label: "会议问答思考档位（可选）",
+			Kind: wire.FieldKindChoice, Value: effortVal,
+			Choices: []wire.Choice{
+				{Value: "default", Title: "跟随默认"},
+				{Value: "auto", Title: "自动 (auto)"},
+				{Value: "none", Title: "关闭思考 (none)"},
+				{Value: "minimal", Title: "极低 (minimal)"},
+				{Value: "low", Title: "低 (low)"},
+				{Value: "medium", Title: "中 (medium)"},
+				{Value: "high", Title: "高 (high)"},
+				{Value: "xhigh", Title: "超高 (xhigh)"},
+				{Value: "max", Title: "最大 (max)"},
+				{Value: "ultra", Title: "极致 (ultra)"},
+			},
+		},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-ack", Kind: wire.FieldKindText, Name: "meeting_ack_reaction", Label: "会中唤醒确认表情（飞书表情 key，留空不发）", Value: m.AckReaction, Placeholder: "例如 OK、THUMBSUP 或 Get"},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-greet", Kind: wire.FieldKindText, Name: "meeting_greeting", Label: "入会欢迎语（可选）", Value: m.Greeting, Placeholder: "例如 大家好，会议纪要助手已加入"},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-sum", Kind: wire.FieldKindMultiline, Name: "meeting_summary_prompt", Label: "会后总结提示词（可选）", Value: m.SummaryPrompt, Placeholder: "输入会后纪要模板与行动项提取要求…"},
+		wire.Component{
+			Type:   wire.ComponentButton,
+			Key:    "btn-save-meeting-" + b.ID,
+			Title:  "保存会议配置",
+			Role:   "normal",
+			Action: &wire.Action{ID: "save_bot_meeting", Submit: true, Values: map[string]string{"bot_id": b.ID}},
+		},
+	)
+
 	return wire.Section{
 		Key:   "bot-meeting-config",
 		Pane:  wire.PaneMain,
 		Title: "飞书会议配置",
-		Items: []wire.Component{
-			{Type: wire.ComponentField, Key: "f-mt-auto", Kind: wire.FieldKindToggle, Name: "meeting_auto_join", Label: "按日历标题关键词自动入会", Value: boolStr(m.AutoJoin)},
-			{Type: wire.ComponentField, Key: "f-mt-invite", Kind: wire.FieldKindToggle, Name: "meeting_accept_invites", Label: "自动接受飞书会议邀请", Value: boolStr(m.AcceptInvites)},
-			{Type: wire.ComponentField, Key: "f-mt-kw", Kind: wire.FieldKindText, Name: "meeting_keywords", Label: "自动入会标题关键词（逗号分隔）", Value: strings.Join(m.TitleKeywords, ", "), Placeholder: "例如 评审, 复盘, 周会"},
-			{Type: wire.ComponentField, Key: "f-mt-exkw", Kind: wire.FieldKindText, Name: "meeting_exclude_keywords", Label: "自动入会排除关键词（逗号分隔）", Value: strings.Join(m.ExcludeKeywords, ", "), Placeholder: "例如 1v1, 面试"},
-			{Type: wire.ComponentField, Key: "f-mt-cal", Kind: wire.FieldKindSecret, Name: "meeting_calendar_user_token", Label: "飞书日历 User Token（可选，加密保存）", Placeholder: calPlaceholder},
-			{Type: wire.ComponentField, Key: "f-mt-qa", Kind: wire.FieldKindToggle, Name: "meeting_qa_enabled", Label: "会中只读文字问答（仅显式唤醒触发）", Value: boolStr(m.QAEnabled)},
-			{Type: wire.ComponentField, Key: "f-mt-wake", Kind: wire.FieldKindText, Name: "meeting_wake_keywords", Label: "会中唤醒词（逗号分隔，留空回退机器人名称或 @）", Value: strings.Join(m.WakeKeywords, ", "), Placeholder: "例如 助手, 小助, bot"},
-			{Type: wire.ComponentField, Key: "f-mt-cool", Kind: wire.FieldKindNumber, Name: "meeting_qa_cooldown_sec", Label: "会中问答冷却秒数（默认 10 秒）", Value: cooldownVal, Placeholder: "10"},
-			{Type: wire.ComponentField, Key: "f-mt-space", Kind: wire.FieldKindText, Name: "meeting_space", Label: "会议 Space（可选，留空回退机器人 Space）", Value: m.Space, Placeholder: "留空使用默认"},
-			{Type: wire.ComponentField, Key: "f-mt-launcher", Kind: wire.FieldKindText, Name: "meeting_launcher", Label: "会议 Launcher（可选，低延迟推荐）", Value: m.Launcher, Placeholder: "留空回退机器人默认执行器"},
-			{Type: wire.ComponentField, Key: "f-mt-model", Kind: wire.FieldKindText, Name: "meeting_model", Label: "会议轻量模型（可选）", Value: m.Model, Placeholder: "例如快速响应模型 ID"},
-			{
-				Type: wire.ComponentField, Key: "f-mt-effort", Name: "meeting_effort", Label: "会议问答思考档位（可选）",
-				Kind: wire.FieldKindChoice, Value: effortVal,
-				Choices: []wire.Choice{
-					{Value: "default", Title: "跟随默认"},
-					{Value: "auto", Title: "自动 (auto)"},
-					{Value: "none", Title: "关闭思考 (none)"},
-					{Value: "minimal", Title: "极低 (minimal)"},
-					{Value: "low", Title: "低 (low)"},
-					{Value: "medium", Title: "中 (medium)"},
-					{Value: "high", Title: "高 (high)"},
-					{Value: "xhigh", Title: "超高 (xhigh)"},
-					{Value: "max", Title: "最大 (max)"},
-					{Value: "ultra", Title: "极致 (ultra)"},
-				},
-			},
-			{Type: wire.ComponentField, Key: "f-mt-ack", Kind: wire.FieldKindText, Name: "meeting_ack_reaction", Label: "会中唤醒确认表情（飞书表情 key，留空不发）", Value: m.AckReaction, Placeholder: "例如 OK、THUMBSUP 或 Get"},
-			{Type: wire.ComponentField, Key: "f-mt-greet", Kind: wire.FieldKindText, Name: "meeting_greeting", Label: "入会欢迎语（可选）", Value: m.Greeting, Placeholder: "例如 大家好，会议纪要助手已加入"},
-			{Type: wire.ComponentField, Key: "f-mt-sum", Kind: wire.FieldKindMultiline, Name: "meeting_summary_prompt", Label: "会后总结提示词（可选）", Value: m.SummaryPrompt, Placeholder: "输入会后纪要模板与行动项提取要求…"},
-			{
-				Type:   wire.ComponentButton,
-				Key:    "btn-save-meeting-" + b.ID,
-				Title:  "保存会议配置",
-				Role:   "normal",
-				Action: &wire.Action{ID: "save_bot_meeting", Submit: true, Values: map[string]string{"bot_id": b.ID}},
-			},
-		},
+		Items: items,
 	}
 }
 
@@ -1685,4 +1955,94 @@ func registrationSubtitle(reg store.PendingRegistration, now time.Time) string {
 
 func isHTTPSURL(raw string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "https://")
+}
+
+func formatScanMeetingsToast(sum meeting.ScanSummary) string {
+	if sum.EnabledAutoJoinBots == 0 {
+		return "暂无开启自动入会的已启用机器人；可在单个机器人页面点击「开启自动入会」。"
+	}
+	var parts []string
+	parts = append(parts, fmt.Sprintf("已扫描 %d/%d 个启用自动入会的机器人，本次加入 %d 场会议", sum.ScannedBots, sum.EnabledAutoJoinBots, sum.Joined))
+	if sum.RefreshedBots > 0 {
+		parts = append(parts, fmt.Sprintf("自动刷新 %d 个日历令牌", sum.RefreshedBots))
+	}
+	if len(sum.MissingAuthBots) > 0 {
+		parts = append(parts, fmt.Sprintf("有 %d 个开启自动入会的机器人尚未授权飞书日历（%s），请在其页面点击一键授权飞书日历", len(sum.MissingAuthBots), strings.Join(sum.MissingAuthBots, ", ")))
+	}
+	if len(sum.AuthErrorBots) > 0 {
+		parts = append(parts, fmt.Sprintf("有 %d 个机器人日历授权异常或已失效（%s），请重新一键授权", len(sum.AuthErrorBots), strings.Join(sum.AuthErrorBots, ", ")))
+	}
+	return strings.Join(parts, "；")
+}
+
+func calendarAuthStateSlug(b store.BotConfig, calAuth store.PendingCalendarAuth, hasCalAuth bool, now time.Time) string {
+	if hasCalAuth && calAuth.Status == store.CalAuthStatusPending {
+		if !calAuth.ExpiresAt.IsZero() && !now.Before(calAuth.ExpiresAt) {
+			return "expired"
+		}
+		return "pending"
+	}
+	if b.Meeting.HasCalendarAuth() {
+		if !b.Meeting.CalendarTokenExpiresAt.IsZero() && !now.Before(b.Meeting.CalendarTokenExpiresAt) && strings.TrimSpace(b.Meeting.CalendarRefreshToken) == "" {
+			return "expired"
+		}
+		return "authorized"
+	}
+	if b.Meeting.CalendarAuthError != "" || (hasCalAuth && (calAuth.Status == store.CalAuthStatusFailed || calAuth.Status == store.CalAuthStatusExpired || calAuth.Status == store.CalAuthStatusDenied)) {
+		return "needs_reauth"
+	}
+	return "unauthorized"
+}
+
+func calendarAuthDisplay(b store.BotConfig, calAuth store.PendingCalendarAuth, hasCalAuth bool, now time.Time) (string, string, string) {
+	if hasCalAuth && calAuth.Status == store.CalAuthStatusPending {
+		var parts []string
+		if calAuth.UserCode != "" {
+			parts = append(parts, "授权码: "+calAuth.UserCode)
+		}
+		if !calAuth.ExpiresAt.IsZero() {
+			rem := calAuth.ExpiresAt.Sub(now)
+			if rem > 0 {
+				parts = append(parts, fmt.Sprintf("剩余 %d分%02d秒", int(rem.Minutes()), int(rem.Seconds())%60))
+			} else {
+				parts = append(parts, "已超时")
+			}
+		}
+		if calAuth.IntervalSec > 0 {
+			parts = append(parts, fmt.Sprintf("后台自动轮询 %ds", calAuth.IntervalSec))
+		}
+		if calAuth.LastError != "" {
+			parts = append(parts, clipText(calAuth.LastError, 80))
+		}
+		return "等待日历授权", wire.ToneCaution, firstNonEmpty(strings.Join(parts, " · "), "请打开下方授权链接完成飞书日历扫码确认")
+	}
+
+	if b.Meeting.HasCalendarAuth() {
+		var parts []string
+		if strings.TrimSpace(b.Meeting.CalendarRefreshToken) != "" {
+			parts = append(parts, "OAuth 已授权（支持自动刷新）")
+		} else {
+			parts = append(parts, "已保存手工日历令牌")
+		}
+		if !b.Meeting.CalendarTokenExpiresAt.IsZero() {
+			expStr := b.Meeting.CalendarTokenExpiresAt.UTC().Format("2006-01-02 15:04 UTC")
+			if !now.Before(b.Meeting.CalendarTokenExpiresAt) && strings.TrimSpace(b.Meeting.CalendarRefreshToken) == "" {
+				parts = append(parts, "已过期 ("+expStr+")，请重新授权")
+				return "令牌已过期", wire.ToneDanger, strings.Join(parts, " · ")
+			}
+			parts = append(parts, "访问令牌有效期至 "+expStr)
+		}
+		return "日历已授权", wire.TonePositive, strings.Join(parts, " · ")
+	}
+
+	if b.Meeting.CalendarAuthError != "" {
+		return "需重新授权", wire.ToneDanger, clipText(b.Meeting.CalendarAuthError, 180)
+	}
+	if hasCalAuth && calAuth.Status != store.CalAuthStatusCompleted {
+		return "授权未完成", wire.ToneDanger, firstNonEmpty(clipText(calAuth.LastError, 160), "状态: "+calAuth.Status)
+	}
+	if strings.TrimSpace(b.AppID) == "" || strings.TrimSpace(b.AppSecret) == "" {
+		return "待绑定应用", wire.ToneCaution, "请先绑定机器人的 App ID 与 App Secret，然后点击「一键授权飞书日历」。"
+	}
+	return "未授权", wire.ToneCaution, "尚未授权飞书日历；开启自动入会后点击「一键授权飞书日历」扫码即可，免手工复制 2 小时过期令牌。"
 }
