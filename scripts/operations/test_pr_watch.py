@@ -1217,13 +1217,23 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(self.watcher.state.get("example/one", 7)["outcome"], "passed")
 
     def test_review_deadline_is_shared_by_all_diff_chunks(self):
-        clock = iter([0.0, 0.0, 70.0])
-        with patch.object(pr_watch_review, "checked", side_effect=["diff", "stat", "a.py\nb.py"]), \
+        clock = [0.0]
+
+        def fake_run(argv, **kwargs):
+            clock[0] = 70.0
+            return subprocess.CompletedProcess([], 0, json.dumps(
+                {"subtype": "success", "structured_output": {"findings": []}}), "")
+
+        empty_index = pr_watch_review.ReviewIndex()
+        with patch.object(pr_watch_review, "changed_paths", return_value=["a.py"]), \
+                patch.object(pr_watch_review, "checked", side_effect=["diff", "stat", "a.py"]), \
                 patch.object(pr_watch_review, "changed_lines", return_value={}), \
-                patch.object(pr_watch_review, "split_diff", return_value=["a", "b"]), \
-                patch.object(pr_watch_review.time, "monotonic", side_effect=lambda: next(clock)), \
-                patch.object(pr_watch_review, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(
-                    {"subtype": "success", "structured_output": {"findings": []}}), "")) as execute:
+                patch.object(pr_watch_review, "split_diff_with_paths",
+                             return_value=[("a", ("a.py",)), ("b", ("a.py",))]), \
+                patch.object(pr_watch_review, "build_review_index", return_value=empty_index), \
+                patch.object(pr_watch_review, "review_guide_section", return_value=""), \
+                patch.object(pr_watch_review.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(pr_watch_review, "run", side_effect=fake_run) as execute:
             with self.assertRaises(pr_watch_common.WatchError):
                 pr_watch_review.review("example/one", pr(), ".", {"timeout_seconds": 60})
         self.assertEqual(execute.call_count, 1)
@@ -4237,9 +4247,13 @@ class ReviewTests(unittest.TestCase):
             return completed
 
         diff = "@@ -1 +1 @@\n-old\n+new\n"
+        empty_index = pr_watch_review.ReviewIndex()
         with mock.patch.object(pr_watch_review, "checked", side_effect=lambda *a, **k: diff if "diff" in a[0] else "x"), \
+                mock.patch.object(pr_watch_review, "changed_paths", return_value=["a.py"]), \
                 mock.patch.object(pr_watch_review, "changed_lines", return_value={"a.py": {2}}), \
-                mock.patch.object(pr_watch_review, "split_diff", return_value=["chunk"]), \
+                mock.patch.object(pr_watch_review, "split_diff_with_paths",
+                                  return_value=[("chunk", ("a.py",))]), \
+                mock.patch.object(pr_watch_review, "build_review_index", return_value=empty_index), \
                 mock.patch.object(pr_watch_review, "run", side_effect=fake_run):
             pr_watch_review.review("o/r", pr(), "/tmp/wt", {"command": "claude"})
         self.assertTrue(captured)
