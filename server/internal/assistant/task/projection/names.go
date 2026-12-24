@@ -30,9 +30,10 @@ import (
 //   - The row's own title and notes, which its owner wrote, stay as they are (own).
 //
 // A to-do no longer kept is known by its id alone. The fields that link a row to another to-do (links) give it up, as they
-// did before the answer was read whole; anywhere else its id names nothing, and is left as it is.
+// did before the answer was read whole; anywhere else its id names nothing, and is left as it is. One that was deleted while its
+// reader was not shown it is as one that is kept, without a title: its id gives way everywhere.
 type Names struct {
-	unshown map[string]string   // the title of each to-do still kept, by id
+	unshown map[string]string   // the title of each to-do the reader is not shown, by id: "" when none is kept
 	gone    map[string]bool     // the ids no to-do is kept under
 	records map[string][]byte   // the record of each to-do the answer names, by id
 	linked  map[string][]string // the ids each of them holds
@@ -84,7 +85,7 @@ func Judge(ctx context.Context, id string, shown bool) {
 }
 
 // NamesFor is NamesWithout for the answer to ctx's request about the to-dos subject, whose words tokens may be ids of to-dos.
-// find is a to-do's title and its record, false when none is kept under the id; hidden judges those nothing judged yet, true for one the
+// find is a to-do's title and its record, false when nothing is known of the id; hidden judges those nothing judged yet, true for one the
 // reader is not shown. What the records of the to-dos found name is judged with them.
 func NamesFor(ctx context.Context, subject, tokens []string, find func(id string) (title string, record any, kept bool), hidden func(ids []string) map[string]bool, other string) Names {
 	ids, records, linked := slices.Concat(subject, tokens), map[string][]byte{}, map[string][]string{}
@@ -326,7 +327,7 @@ func (n Names) of(ids []string, v any) Names {
 		}
 	}
 	for id := range named {
-		if title, ok := n.unshown[id]; ok && !n.about[id] {
+		if title := n.unshown[id]; title != "" && !n.about[id] { // none is kept of a deleted one
 			n.texts = append(n.texts, name{id, oneLine(title)})
 		}
 	}
@@ -337,8 +338,8 @@ func (n Names) of(ids []string, v any) Names {
 	return n
 }
 
-// besides are out with what v still says beside the id of a to-do that is kept: the title it had before, or what was said
-// for one when it is long enough to be no word any line may have. A to-do no longer kept gives up no more than its fields.
+// besides are out with what v still says beside the id of a to-do in unshown: the title it had before, or what was said for
+// one when it is long enough to be no word any line may have. Any other no longer kept gives up no more than its fields.
 func (n Names) besides(v any, out []name) []name {
 	var walk func(in string, v any)
 	walk = func(in string, v any) {

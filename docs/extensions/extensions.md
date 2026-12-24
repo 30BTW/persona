@@ -2235,7 +2235,12 @@ extensions configured in `manager.json`, and `trust: owner` extensions included 
   feeds, the replies to its own writes included, and for `todo.decision` and `leader.report`; an Inbox row keeps the
   message's own words, and what the manager writes beside it follows the rule. A line the manager writes into a chat
   about no single to-do is left out when it tells of such a to-do. A to-do that no longer exists is left out of the
-  fields that link a row to another to-do. Knowledge-base and space files are the owner's, read as they are kept. An
+  fields that link a row to another to-do. One that was deleted while the extension was not shown it stays unnamed
+  everywhere its id is, with the title beside the id: the manager keeps the ids of those deleted, never a title, for good
+  (`deleted_request_gates`; what names a to-do may outlive it for any time, so an id that was dropped would name it again).
+  Any deleted to-do is taken for one until its deletion is judged, a second or so later, as `todo.changed` is, and stays one when
+  it never is (one made and deleted within that second, or the manager stopped in it). A sentence that
+  has only the title a deleted to-do had, and no id, is not recognised. Knowledge-base and space files are the owner's, read as they are kept. An
   answer that names no such to-do leaves byte for byte as it was built. The list's `counts` are a device's, which
   count, as numbers, the to-dos it is not shown too. What told a to-do's history stays: a run's link keeps a directory
   in the

@@ -603,5 +603,6 @@ func (s *Service) todosSaid(texts []string) [][]string {
 	s.todos.mu.RLock()
 	titles := taskview.TitlesOf(s.todos.todos, func(t *Todo) string { return t.Title })
 	s.todos.mu.RUnlock()
+	s.todos.deleted.Unnamed(titles)
 	return taskview.Said(texts, maps.All(titles))
 }

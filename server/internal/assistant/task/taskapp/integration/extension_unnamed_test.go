@@ -792,6 +792,250 @@ func TestAnExtensionReadsTheSameUnderAnyTodoItIsNotShown(t *testing.T) {
 	}
 }
 
+// A to-do an extension is not shown stays so once it is deleted: what still names it is told without it, after a restart too. One it was
+// shown is still named where it was.
+func TestAnExtensionIsNotToldOfATodoItWasNotShownOnceItIsDeleted(t *testing.T) {
+	ctx := t.Context()
+	store := repositorystore.New(openIsolatedManagerDB(t))
+	mustSeedSetting(t, store.PutSetting(ctx, "assistant", map[string]any{"machine_id": "server", "main": apartChat, "tasks_kernel": true}))
+	hub := apartHub{&reopenDeadlockHub{settleIntegrationHub: newSettleIntegrationHub(t, "")}, &apartEvents{}}
+	hub.setSessions("server", proto.Session{SessionID: apartChat, MachineID: "server", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/home/u/.persona/assistant"})
+	hub.setSessions("box", proto.Session{SessionID: "private", MachineID: "box", Cwd: identity.HealthDir("/example/home"),
+		Status: proto.StatusIdle, State: proto.StateIdle, Agent: "claude"})
+	maker := apartService(t, hub, store)
+	ids, titles := map[string]string{}, map[string]string{"shown": "Cormorant survey", "hidden": "Pelican harbour audit", "request": "Heron nest census"}
+	for name, title := range titles {
+		out, err := runToolJSON(t, maker, apartChat, "task_create", map[string]any{"title": title})
+		if ids[name] = staleTodoIDPattern.FindString(out); err != nil || ids[name] == "" {
+			t.Fatalf("%s: %v %s", name, err, out)
+		}
+		raw, err := json.Marshal(assistant.InboxItem{ID: "item_" + name, Source: "github", Title: "Look at this", UpdatedAt: time.Now().UTC(),
+			TodoForward: &assistant.InboxTodoForward{TodoID: ids[name], TodoTitle: title, Status: assistant.TodoForwardSent, ForwardedAt: time.Now().UTC()}})
+		mustSeedSetting(t, err)
+		mustSeedSetting(t, store.PutInboxItem(ctx, "item_"+name, raw, time.Now().UTC(), nil))
+	}
+	svc := apartService(t, hub, store) // it reads the items with the to-dos
+	owner := func(on *assistant.Service, method, path string, body any) string {
+		t.Helper()
+		code, raw := resumeHTTPJSON(t, on, method, path, body)
+		if code != http.StatusOK {
+			t.Fatalf("%s %s: %d %s", method, path, code, raw)
+		}
+		return string(raw)
+	}
+	owner(svc, http.MethodPut, "/api/v1/todos/"+ids["hidden"]+"/agents/box/private", map[string]any{})
+	// The request is hidden with a step of its own, and is deleted with it.
+	out, err := runToolJSON(t, svc, apartChat, "task_create", map[string]any{"title": "Count the nests"})
+	step := staleTodoIDPattern.FindString(out)
+	if err != nil || step == "" {
+		t.Fatalf("the step: %v %s", err, out)
+	}
+	owner(svc, http.MethodPatch, "/api/v1/todos/"+step, map[string]any{"part_of": ids["request"]})
+	owner(svc, http.MethodPut, "/api/v1/todos/"+step+"/agents/box/private", map[string]any{})
+	want := map[string]bool{"shown": true, "hidden": false, "request": false}
+	read := func(on *assistant.Service) string {
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/inbox", nil)
+		r.Header.Set(assistant.RoleHeader, "extension")
+		r.Header.Set(assistant.ExtensionHeader, "example")
+		w := httptest.NewRecorder()
+		on.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	rows := func(on *assistant.Service) string { // the owner's
+		t.Helper()
+		var answer struct{ Items json.RawMessage }
+		mustSeedSetting(t, json.Unmarshal([]byte(owner(on, http.MethodGet, "/api/v1/inbox", nil)), &answer))
+		return string(answer.Items)
+	}
+	check := func(when string, on *assistant.Service) {
+		t.Helper()
+		told, whole := read(on), owner(on, http.MethodGet, "/api/v1/inbox", nil)
+		for name, want := range want {
+			if !strings.Contains(told, "item_"+name) {
+				t.Errorf("%s: the item about the one that is %s is gone: %s", when, name, told)
+			}
+			if strings.Contains(told, ids[name]) != want || strings.Contains(told, titles[name]) != want {
+				t.Errorf("%s: an extension is told of the one that is %s: %v, want %v: %s", when, name, !want, want, told)
+			}
+			if !strings.Contains(whole, ids[name]) || !strings.Contains(whole, titles[name]) {
+				t.Errorf("%s: the owner does not read of the one that is %s: %s", when, name, whole)
+			}
+		}
+	}
+	check("before", svc)
+	for _, id := range []string{ids["hidden"], ids["request"], step, ids["shown"]} {
+		owner(svc, http.MethodDelete, "/api/v1/todos/"+id, nil)
+	}
+	for name, told := range want {
+		if text := read(svc); !told && (strings.Contains(text, ids[name]) || strings.Contains(text, titles[name])) {
+			t.Errorf("right after: an extension is told of the one that is %s: %s", name, text)
+		}
+	}
+	first := rows(svc) // which what the extensions are told does not change
+	waitUntil(t, "the deletions to be judged", func() bool { return strings.Contains(read(svc), ids["shown"]) })
+	for when, on := range map[string]*assistant.Service{"once they are judged": svc, "after a restart": apartService(t, hub, store)} {
+		check(when, on)
+		if now := rows(on); now != first {
+			t.Errorf("%s: the owner reads %s and read %s right after the deletion", when, now, first)
+		}
+	}
+	bus, peer := apartPeer(t, hub, store)
+	for name, want := range want {
+		var answer assistantwire.ExtensionTextTold
+		if err := peer.Call(bus, assistantwire.MethodExtensionText, assistantwire.ExtensionText{Text: "Look at " + ids[name]}, &answer); err != nil || answer.Told != want {
+			t.Errorf("an event about the one that was %s: told %v (%v), want %v", name, answer.Told, err, want)
+		}
+	}
+}
+
+// A request that could not be judged when it was deleted, as nothing says where a run of its step works, stays unnamed however often it
+// is judged again, until something does.
+func TestADeletedRequestWaitsForItsStepToBeJudged(t *testing.T) {
+	store := repositorystore.New(openIsolatedManagerDB(t))
+	mustSeedSetting(t, store.PutSetting(t.Context(), "assistant", map[string]any{"machine_id": "server", "main": apartChat, "tasks_kernel": true}))
+	hub := apartHub{&reopenDeadlockHub{settleIntegrationHub: newSettleIntegrationHub(t, "")}, &apartEvents{}}
+	hub.setSessions("server", proto.Session{SessionID: apartChat, MachineID: "server", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/home/u/.persona/assistant"})
+	list := func(cwd string) { // the runs whose links keep no directory
+		var runs []proto.Session
+		for i := range 5 {
+			runs = append(runs, proto.Session{SessionID: fmt.Sprintf("run%d", i), MachineID: "box", Cwd: cwd, Status: proto.StatusIdle, State: proto.StateIdle, Agent: "claude"})
+		}
+		hub.setSessions("box", runs...)
+	}
+	list("")
+	maker := apartService(t, hub, store)
+	var requests, steps, beacons []string
+	create := func(on *assistant.Service, title string) string {
+		t.Helper()
+		out, err := runToolJSON(t, on, apartChat, "task_create", map[string]any{"title": title})
+		id := staleTodoIDPattern.FindString(out)
+		if err != nil || id == "" {
+			t.Fatalf("%s: %v %s", title, err, out)
+		}
+		raw, err := json.Marshal(assistant.InboxItem{ID: "item_" + id, Source: "github", Title: "Look at this", UpdatedAt: time.Now().UTC(),
+			TodoForward: &assistant.InboxTodoForward{TodoID: id, TodoTitle: title, Status: assistant.TodoForwardSent, ForwardedAt: time.Now().UTC()}})
+		mustSeedSetting(t, err)
+		mustSeedSetting(t, store.PutInboxItem(t.Context(), "item_"+id, raw, time.Now().UTC(), nil))
+		return id
+	}
+	for i := range 5 { // their ids come in either order
+		requests, steps = append(requests, create(maker, fmt.Sprintf("Request %d", i))), append(steps, create(maker, fmt.Sprintf("Step %d", i)))
+	}
+	for range 3 {
+		beacons = append(beacons, create(maker, "Plan a trip"))
+	}
+	svc := apartService(t, hub, store)
+	owner := func(method, path string, body any) {
+		t.Helper()
+		if code, raw := resumeHTTPJSON(t, svc, method, "/api/v1/todos/"+path, body); code != http.StatusOK {
+			t.Fatalf("%s %s: %d %s", method, path, code, raw)
+		}
+	}
+	last := len(steps) - 1
+	steps[last] = create(svc, "Made and deleted at once") // the extensions are never told of it
+	for i, step := range steps {
+		owner(http.MethodPatch, step, map[string]any{"part_of": requests[i]})
+		owner(http.MethodPut, step+fmt.Sprintf("/agents/box/run%d", i), map[string]any{})
+	}
+	told := func() string {
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/inbox", nil)
+		r.Header.Set(assistant.RoleHeader, "extension")
+		r.Header.Set(assistant.ExtensionHeader, "example")
+		w := httptest.NewRecorder()
+		svc.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	judged := func(beacon string) { // one that is shown, deleted last, is told of again once all before it were judged
+		t.Helper()
+		owner(http.MethodDelete, beacon, nil)
+		waitUntil(t, "the deletions to be judged", func() bool { return strings.Contains(told(), beacon) })
+	}
+	hub.setSessions("box") // nothing says any more where they run
+	for i := range requests {
+		owner(http.MethodDelete, requests[i], nil)
+		owner(http.MethodDelete, steps[i], nil)
+	}
+	for i, beacon := range beacons[:2] {
+		judged(beacon)
+		for n := range requests {
+			if text := told(); strings.Contains(text, requests[n]) || strings.Contains(text, steps[n]) {
+				t.Errorf("judged %d times: an extension is told of request %d or its step: %s", i+1, n, text)
+			}
+		}
+	}
+	list("/code/app")
+	judged(beacons[2])
+	for n := range requests {
+		if text := told(); !strings.Contains(text, requests[n]) || n != last && !strings.Contains(text, steps[n]) {
+			t.Errorf("an extension is not told of request %d and its step, which were not hidden: %s", n, text)
+		}
+	}
+}
+
+// Of deleted to-dos kept from the extensions only one that was a request with pieces in order gates them: the record of deleted ones
+// serves both, and one does not read as the other.
+func TestADeletedTodoKeptFromExtensionsIsNoRequest(t *testing.T) {
+	store := repositorystore.New(openIsolatedManagerDB(t))
+	mustSeedSetting(t, store.PutSetting(t.Context(), "assistant", map[string]any{"machine_id": "server", "main": apartChat, "tasks_kernel": true}))
+	hub := apartHub{&reopenDeadlockHub{settleIntegrationHub: newSettleIntegrationHub(t, "")}, &apartEvents{}}
+	hub.setSessions("server", proto.Session{SessionID: apartChat, MachineID: "server", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/home/u/.persona/assistant"})
+	hub.setSessions("box", proto.Session{SessionID: "private", MachineID: "box", Cwd: identity.HealthDir("/example/home"),
+		Status: proto.StatusIdle, State: proto.StateIdle, Agent: "claude"})
+	svc := apartService(t, hub, store)
+	edit := func(id string, with map[string]any) {
+		t.Helper()
+		if code, raw := resumeHTTPJSON(t, svc, http.MethodPatch, "/api/v1/todos/"+id, with); code != http.StatusOK {
+			t.Fatalf("%v: %d %s", with, code, raw)
+		}
+	}
+	gates := map[string]string{} // a piece that waits for another → its request, "" for one that is none
+	for _, gated := range []bool{true, false} {
+		var ids []string
+		for _, title := range []string{"The request", "Its first piece", "Its second piece"} {
+			out, err := runToolJSON(t, svc, apartChat, "task_create", map[string]any{"title": fmt.Sprintf("%s, %v", title, gated)})
+			if ids = append(ids, staleTodoIDPattern.FindString(out)); err != nil || ids[len(ids)-1] == "" {
+				t.Fatalf("%v %s", err, out)
+			}
+		}
+		edit(ids[0], map[string]any{"require_accepted_after": gated})
+		edit(ids[1], map[string]any{"part_of": ids[0]})
+		edit(ids[2], map[string]any{"part_of": ids[0], "after": []string{ids[1]}})
+		for _, step := range [][2]string{{http.MethodPut, ids[0] + "/agents/box/private"}, {http.MethodDelete, ids[0]}} {
+			if code, raw := resumeHTTPJSON(t, svc, step[0], "/api/v1/todos/"+step[1], map[string]any{}); code != http.StatusOK {
+				t.Fatalf("%v: %d %s", step, code, raw)
+			}
+		}
+		if gates[ids[2]] = ""; gated {
+			gates[ids[2]] = ids[0]
+		}
+	}
+	for when, on := range map[string]*assistant.Service{"at once": svc, "after a restart": apartService(t, hub, store)} {
+		for piece, request := range gates {
+			out, err := runToolJSON(t, on, apartChat, "task_plan", map[string]any{"tasks": []map[string]any{{"title": "The second piece", "todo_id": piece, "owner_step": "outward",
+				"prompt": "Write down what changed.", "goal": "The change is written down", "done_when": []string{"It is written down"}, "role": "worker", "machine": "box",
+				"cwd": "/code/app", "workspace": "none", "readonly": true, "why": "The repository is there"}}})
+			id := cleanupPlanID.FindString(out)
+			if err != nil || id == "" {
+				t.Fatalf("%s: a plan of a piece: %v %s", when, err, out)
+			}
+			_, raw := resumeHTTPJSON(t, on, http.MethodGet, taskPlansPath+id, nil)
+			var got struct {
+				Plan struct {
+					Tasks []struct {
+						ReuseTodo   string   `json:"reuse_todo"`
+						PartOf      string   `json:"part_of"`
+						After       []string `json:"after"`
+						RequestGate string   `json:"request_gate"`
+					} `json:"tasks"`
+				} `json:"plan"`
+			}
+			if err := json.Unmarshal(raw, &got); err != nil || len(got.Plan.Tasks) != 1 || got.Plan.Tasks[0].ReuseTodo != piece || got.Plan.Tasks[0].RequestGate != request {
+				t.Errorf("%s: the plan of a piece (%v): %+v, want it to wait for request %q", when, err, got.Plan.Tasks, request)
+			}
+		}
+	}
+}
+
 // An extension puts an Inbox item under a to-do it is shown and under no other: it is answered the same whether the to-do is kept
 // from it, was deleted or never was, and the item stays where it is. The owner's own devices put it anywhere, as before.
 func TestAnExtensionPutsAnItemOnlyUnderATodoItIsShown(t *testing.T) {

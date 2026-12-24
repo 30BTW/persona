@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -529,7 +530,7 @@ func (s *Service) todoFlush() {
 	ctx, cancel := context.WithTimeout(s.runCtx(), todoNoticeTimeout)
 	verdicts := s.todoVerdicts(ctx, tell, gone, nil)
 	cancel()
-	untold, dropped := 0, 0
+	untold, dropped, shown := 0, 0, []string(nil) // shown: of the deleted
 	var heldChanged []savedTodoChanged
 	for _, id := range ids {
 		now, there := cur[id]
@@ -552,12 +553,9 @@ func (s *Service) todoFlush() {
 				delete(e.marks, id)
 			}
 			if t, ok := gone[id]; ok && !there {
-				if e.gone == nil {
-					e.gone = map[string]Todo{}
-				}
-				e.gone[id] = t
-				cp := t
-				item.Gone = &cp
+				e.gone = fleetinventory.HoldGone(e.gone, gone, id, func(t *Todo) *string { return &t.PartOf })
+				t = e.gone[id]
+				item.Gone = &t
 			} else if t, ok := e.gone[id]; ok {
 				cp := t
 				item.Gone = &cp
@@ -579,7 +577,20 @@ func (s *Service) todoFlush() {
 			s.todoQueue(todoNotice{event: assistantwire.EventTodoChanged, params: assistantwire.TodoChangedEvent{
 				ID: wireids.TodoID(id), Title: was.title, Thread: was.eventThread(), Done: was.done, Supervisor: was.supervisor, Kind: assistantwire.TodoChangedEventKind(was.kind),
 				Responsible: was.eventResponsible(), ExternalRun: was.eventExternalRun(), What: assistantwire.TodoDeleted}})
+			shown = append(shown, id)
 		}
+	}
+	e.mu.Lock()
+	for id := range gone { // one that was never told waits too, with a deleted one that waits for it
+		if _, told := prev[id]; !told && len(e.gone) > 0 && verdicts[id] == todoUntold {
+			e.gone = fleetinventory.HoldGone(e.gone, gone, id, func(t *Todo) *string { return &t.PartOf })
+		}
+	}
+	e.mu.Unlock()
+	ctx, cancel = context.WithTimeout(s.runCtx(), todoNoticeTimeout)
+	defer cancel()
+	if err := s.todos.deleted.Told(ctx, s.store(), shown); err != nil {
+		s.logf("todos: what names %d deleted todos stays untold: %v", len(shown), err)
 	}
 	if dropped > 0 {
 		s.logf("todos: %d todos wait for their verdict: what changed of %d more is dropped", todoEventLimit, dropped)

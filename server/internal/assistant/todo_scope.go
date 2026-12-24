@@ -282,7 +282,7 @@ func (s *Service) todoVerdictsWithCopies(ctx context.Context, ids []string, gone
 func (s *Service) todoEvidenceNow(ids []string, gone, copied map[string]Todo) (ev map[string]*todoEvidence, kin func(id string, each func(string))) {
 	briefs := s.briefLinksNow()
 	ev = map[string]*todoEvidence{}
-	steps := map[string][]string{} // by the to-do they are steps of
+	var steps map[string][]string // by the to-do they are steps of
 	kin = func(id string, each func(string)) {
 		if ev[id] == nil {
 			return
@@ -296,11 +296,7 @@ func (s *Service) todoEvidenceNow(ids []string, gone, copied map[string]Todo) (e
 	}
 	s.todos.mu.RLock()
 	defer s.todos.mu.RUnlock()
-	for id, t := range s.todos.todos {
-		if t.PartOf != "" {
-			steps[t.PartOf] = append(steps[t.PartOf], id)
-		}
-	}
+	steps = fleetinventory.Steps(s.todos.todos, gone, func(t *Todo) string { return t.PartOf }, func(t Todo) string { return t.PartOf })
 	for queue := slices.Clone(ids); len(queue) > 0; queue = queue[1:] {
 		id := queue[0]
 		if _, ok := ev[id]; ok {
@@ -495,7 +491,7 @@ func (s *Service) extensionNames(ctx context.Context, subject, tokens []string) 
 	_ = s.ensureTodosLoaded(ctx) // when they cannot be read, none is known to be shown
 	return taskview.NamesFor(ctx, subject, tokens, func(id string) (title string, record any, kept bool) {
 		t, kept := s.todoNow(id)
-		return t.Title, t, kept
+		return t.Title, t, kept || s.todos.deleted.Untold(id)
 	}, func(ids []string) map[string]bool { return s.todosHidden(ctx, ids, nil) }, i18n.T(s.lang(ctx), "assistant-tasks.linked_task"))
 }
 

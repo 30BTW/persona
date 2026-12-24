@@ -726,6 +726,32 @@ func TestToldBookCard(t *testing.T) {
 	})
 }
 
+// A step that is gone counts for a request that is gone too, and for none that is kept or that it was not a step of.
+func TestStepsOfThoseKeptAndGone(t *testing.T) {
+	same := func(of string) string { return of }
+	got := fleetinventory.Steps(map[string]string{"kept": "", "step": "kept", "left": "gone", "again": "kept"},
+		map[string]string{"gone": "", "step2": "gone", "step3": "kept", "alone": "", "again": "gone"}, same, same)
+	for _, ids := range got {
+		slices.Sort(ids)
+	}
+	if want := map[string][]string{"kept": {"again", "step"}, "gone": {"left", "step2"}}; !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("steps %v, want %v", got, want)
+	}
+}
+
+// What waits to be judged again stays a step of a request that is gone with it, and of none that outlived it.
+func TestHoldGoneIsAStepOfWhatIsGoneWithIt(t *testing.T) {
+	at := func(of *string) *string { return of }
+	gone := map[string]string{"request": "", "step": "request", "left": "kept"}
+	var held map[string]string
+	for _, id := range []string{"request", "step", "left"} {
+		held = fleetinventory.HoldGone(held, gone, id, at)
+	}
+	if want := map[string]string{"request": "", "step": "request", "left": ""}; !maps.Equal(held, want) || gone["left"] != "kept" {
+		t.Errorf("held %v, want %v, of %v", held, want, gone)
+	}
+}
+
 func TestRowTodosAndWithKin(t *testing.T) {
 	done := proto.Session{SessionID: "s2"}
 	done.SetCompletedTodo(&proto.TodoRef{ID: "b"})

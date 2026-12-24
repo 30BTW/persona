@@ -1404,8 +1404,9 @@ func (d *DB) DeleteTodo(ctx context.Context, id string) error {
 		}
 		var deleted bool
 		err := tx.QueryRow(ctx, `WITH removed AS (DELETE FROM todos WHERE id = $1 RETURNING id, require_accepted_after),
-			remembered AS (INSERT INTO deleted_request_gates (id) SELECT id FROM removed WHERE require_accepted_after ON CONFLICT DO NOTHING)
-			SELECT EXISTS (SELECT 1 FROM removed)`, id).Scan(&deleted)
+			remembered AS (INSERT INTO deleted_request_gates (id) SELECT id FROM removed WHERE require_accepted_after
+				UNION ALL SELECT $2 || id FROM removed ON CONFLICT DO NOTHING)
+			SELECT EXISTS (SELECT 1 FROM removed)`, id, UntoldTodo("")).Scan(&deleted)
 		if err != nil {
 			return err
 		}
@@ -1415,23 +1416,6 @@ func (d *DB) DeleteTodo(ctx context.Context, id string) error {
 		_, err = reactivateSatisfiedTodoDoneDependentsTx(ctx, tx, id, nil, time.Now().UTC())
 		return err
 	})
-}
-
-func (d *DB) DeletedRequestGates(ctx context.Context) (map[string]bool, error) {
-	rows, err := d.pool.Query(ctx, `SELECT id FROM deleted_request_gates`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	gates := make(map[string]bool)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		gates[id] = true
-	}
-	return gates, rows.Err()
 }
 
 // KeptLinks are the links through a space that its unlink, move or void keeps rather than deletes (#10941: those whose

@@ -47,7 +47,7 @@ func (s *Service) planRequestGate(task PlanTask) string {
 
 func (s *Service) hasRequestGateLocked(rootID string) bool {
 	root := s.todos.todos[rootID]
-	return root != nil && root.RequireAcceptedAfter || root == nil && s.todos.deletedRequestGates[rootID]
+	return root != nil && root.RequireAcceptedAfter || root == nil && s.todos.deleted.Gate(rootID)
 }
 
 func (s *Service) hasRequestGate(rootID string) bool {

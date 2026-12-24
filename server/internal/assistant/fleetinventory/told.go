@@ -768,6 +768,39 @@ func Shown[V comparable](ids []string, verdicts map[string]V, shown, untold V) m
 	return out
 }
 
+// Steps are the to-dos that are steps, by the one they are steps of: those kept, and with one that is gone too those gone. One that is
+// kept is judged by the steps it has now.
+func Steps[K, G any](kept map[string]K, gone map[string]G, ofKept func(K) string, ofGone func(G) string) map[string][]string {
+	steps := map[string][]string{}
+	for id, t := range kept {
+		if of := ofKept(t); of != "" {
+			steps[of] = append(steps[of], id)
+		}
+	}
+	for id, t := range gone {
+		of := ofGone(t)
+		_, step := kept[id]
+		if _, parent := kept[of]; of != "" && !step && !parent {
+			steps[of] = append(steps[of], id)
+		}
+	}
+	return steps
+}
+
+// HoldGone is held with to-do id of gone, to be judged again. partOf is where a to-do says what it is a step of: when that is not gone
+// with it, it was judged without this step, and stays so.
+func HoldGone[T any](held, gone map[string]T, id string, partOf func(*T) *string) map[string]T {
+	if held == nil {
+		held = map[string]T{}
+	}
+	todo := gone[id]
+	if _, too := gone[*partOf(&todo)]; !too {
+		*partOf(&todo) = ""
+	}
+	held[id] = todo
+	return held
+}
+
 // WithKin are the verdicts on ids, own being each one's, once each has the greatest of its own and of those kin gives for it,
 // and theirs in turn. One own does not have is left out.
 func WithKin[V cmp.Ordered](ids []string, own map[string]V, kin func(id string, each func(string))) map[string]V {
