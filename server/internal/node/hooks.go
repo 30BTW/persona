@@ -284,7 +284,9 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 				n.logf("refused a cua-driver call in Bash for %s: protected app, or not checked", in.SessionID)
 				return preToolDecision("deny", why), nil
 			}
-			if why := opBashVerdict(c.Command); why != "" { // its own 1Password CLI calls (op_gate.go, #17679)
+			// Its own 1Password CLI calls (op_gate.go, #17679), unless the owner turned the guard off on this machine
+			// (op_guard.go opGuardAllowed, #25340).
+			if why := opBashVerdictOn(n.dir, c.Command); why != "" {
 				n.logf("refused a direct op call in Bash for %s: 1Password authorizes per process chain", in.SessionID)
 				return preToolDecision("deny", why), nil
 			}

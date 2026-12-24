@@ -645,6 +645,8 @@ var Routes = []string{
 	// old claude-live-replies route above stays as it was.
 	"GET /api/v1/machines/{mid}/live-replies",
 	"PUT /api/v1/machines/{mid}/live-replies",
+	"GET /api/v1/machines/{mid}/op-guard",
+	"PUT /api/v1/machines/{mid}/op-guard",
 	// Sharing the machine's clipboard with the phone (#3064, internal/devices clipboard.go).
 	"GET /api/v1/machines/{mid}/clipboard",
 	"PUT /api/v1/machines/{mid}/clipboard",

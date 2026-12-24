@@ -1,0 +1,5 @@
+{
+  "title": "1Password CLI guard",
+  "turn_off": "Turn off the 1Password CLI guard on {machine}: Agents Persona starts there may run op, and 1Password asks for approval on that computer (a session nobody watches can wait on it)",
+  "turn_on": "Turn on the 1Password CLI guard on {machine}: Agents Persona starts there may not run op themselves"
+}

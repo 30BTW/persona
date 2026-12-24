@@ -170,8 +170,8 @@ func (m *Machine) configureNode(ctx context.Context, peer *rpc.Peer, hub *device
 		"botmux": m.botmux(bgCtx), "claude_start_dir": m.cfg.ClaudeStartDir,
 		"herdr_autostart": m.herdrAutostart(bgCtx), "herdr_autoinstall": m.cfg.HerdrAutoinstall, "claude_global_hooks": m.cfg.ClaudeGlobalHooks,
 		"usage_windows": m.usageWindows(), "usage_windows_disabled_providers": m.usageWindowsDisabledProviders(),
-		"claude_live_replies": m.liveReplies(bgCtx),
-		"live_replies":        m.liveRepliesByEngine(bgCtx), "extra_path": m.extraPath()}
+		"claude_live_replies": m.liveReplies(bgCtx), "op_guard": m.opGuard(bgCtx),
+		"live_replies": m.liveRepliesByEngine(bgCtx), "extra_path": m.extraPath()}
 	if own {
 		params["manager_id"] = m.d.opts.ManagerID
 	}

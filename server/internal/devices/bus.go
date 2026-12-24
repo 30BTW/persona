@@ -375,6 +375,8 @@ func (d *Devices) Handler(next http.Handler) http.Handler {
 	route("PUT /api/v1/machines/{mid}/claude-live-replies", d.putLiveReplies)
 	route("GET /api/v1/machines/{mid}/live-replies", d.getLiveRepliesGeneral)
 	route("PUT /api/v1/machines/{mid}/live-replies", d.putLiveRepliesGeneral)
+	route("GET /api/v1/machines/{mid}/op-guard", d.getOpGuard)
+	route("PUT /api/v1/machines/{mid}/op-guard", d.putOpGuard)
 	route("GET /api/v1/machines/{mid}/clipboard", d.getClipboard)
 	route("PUT /api/v1/machines/{mid}/clipboard", d.putClipboard)
 	route("GET /api/v1/machines/{mid}/clipboard/settings", d.getClipboardSettings)

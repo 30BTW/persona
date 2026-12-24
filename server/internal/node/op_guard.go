@@ -20,6 +20,12 @@ package node
 //     - Refuses all other calls with bilingual guidance pointing to `personad tool onepassword_vaults`,
 //       `personad tool onepassword_search`, `personad tool onepassword_item`, `secret_env`, and
 //       `personad tool secret_store --from-file -`.
+//
+// The owner can turn the guard off per machine (Settings › Machines, `persona_settings` agents.op_guard; the hub's
+// devices/op_guard.go, #25340): node.configure op_guard false writes <nodeDir>/op-guard/allow, and while it is there no
+// session the node starts gets the environment or the shim, the PreToolUse gate (op_gate.go) lets `op` through, and a
+// shim already on a running session's PATH hands every call to the real `op` without the guard variables. The marker
+// keeps the choice across a node restart until the hub says again; with no marker the guard is on.
 
 import (
 	"os"
@@ -36,6 +42,7 @@ const (
 	opGuardDirName       = "op-guard"
 	opGuardBinDirName    = "bin"
 	opGuardConfigDirName = "config"
+	opGuardAllowName     = "allow" // the owner turned the guard off on this machine (setOpGuard)
 	opGuardShimMark      = "# Persona 1Password CLI guard (node/op_guard.go)"
 )
 
@@ -43,8 +50,64 @@ const (
 // apply; active on both macOS (darwin) and Linux.
 var opGuardOS = runtime.GOOS
 
-func opGuardActive(nodeDir string) bool {
+// opGuardSupported: the platform and node directory the guard applies to, whatever the owner chose.
+func opGuardSupported(nodeDir string) bool {
 	return opGuardOS != "windows" && strings.TrimSpace(nodeDir) != "" && filepath.IsAbs(nodeDir)
+}
+
+// opGuardActive: the sessions this node starts get the guard (environment and PATH shim): a supported platform whose
+// owner has not turned it off on this machine.
+func opGuardActive(nodeDir string) bool {
+	return opGuardSupported(nodeDir) && !opGuardAllowed(nodeDir)
+}
+
+func opGuardAllowPath(nodeDir string) string {
+	return filepath.Join(nodeDir, opGuardDirName, opGuardAllowName)
+}
+
+// opGuardAllowed: the owner turned the guard off on this machine (the marker setOpGuard keeps). A marker that cannot
+// be read as a regular file counts as absent, so the guard stays on.
+func opGuardAllowed(nodeDir string) bool {
+	if strings.TrimSpace(nodeDir) == "" || !filepath.IsAbs(nodeDir) {
+		return false
+	}
+	fi, err := os.Lstat(opGuardAllowPath(nodeDir))
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// setOpGuardAllowed writes (allow) or removes the marker under nodeDir; the shim is kept current either way, so one
+// already on a running session's PATH follows the choice.
+func setOpGuardAllowed(nodeDir string, allow bool) error {
+	if strings.TrimSpace(nodeDir) == "" || !filepath.IsAbs(nodeDir) {
+		return nil
+	}
+	if err := ensureOpGuard(nodeDir); err != nil {
+		return err
+	}
+	path := opGuardAllowPath(nodeDir)
+	if !allow {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if opGuardAllowed(nodeDir) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	_ = os.Remove(path) // a directory or link in its place is not the marker
+	return os.WriteFile(path, []byte("The owner turned off the 1Password CLI guard on this machine (node.configure op_guard false).\n"), 0o600)
+}
+
+// setOpGuard is node.configure op_guard: whether the sessions this node starts from now on get the 1Password CLI
+// guard. It is a marker on disk (setOpGuardAllowed) because the environment builders only know the node's directory
+// and the shim of a running session reads it too.
+func (n *Node) setOpGuard(on bool) {
+	if err := setOpGuardAllowed(n.dir, !on); err != nil {
+		n.logf("op guard: keep the owner's choice (on=%t): %v", on, err)
+	}
 }
 
 func opGuardBinDir(nodeDir string) string {
@@ -65,9 +128,24 @@ func opGuardShimPath(nodeDir string) string {
 const opGuardShimScript = `#!/bin/sh
 ` + opGuardShimMark + `
 # Blocks direct 1Password CLI calls in Persona-started Agent sessions to prevent desktop approval prompts.
-case "${1-}" in
-  --version|-v|version|whoami)
-    self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd -P)
+self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd -P)
+allowed=""
+if [ -n "$self_dir" ] && [ -f "$self_dir/../` + opGuardAllowName + `" ] && [ ! -L "$self_dir/../` + opGuardAllowName + `" ]; then
+  # The owner turned the guard off on this machine: every call goes to the real op, without the guard's variables.
+  allowed=1
+  if [ "${OP_BIOMETRIC_UNLOCK_ENABLED-}" = "false" ]; then
+    unset OP_BIOMETRIC_UNLOCK_ENABLED
+  fi
+  if [ -n "${OP_CONFIG_DIR-}" ]; then
+    guard_cfg=$(CDPATH= cd -- "$self_dir/../` + opGuardConfigDirName + `" 2>/dev/null && pwd -P)
+    cur_cfg=$(CDPATH= cd -- "$OP_CONFIG_DIR" 2>/dev/null && pwd -P)
+    if [ -n "$guard_cfg" ] && [ "$cur_cfg" = "$guard_cfg" ]; then
+      unset OP_CONFIG_DIR
+    fi
+  fi
+fi
+case "${allowed}:${1-}" in
+  1:*|:--version|:-v|:version|:whoami)
     real_op=""
     old_ifs=$IFS
     IFS=:
@@ -114,7 +192,7 @@ exit 1
 // ensureOpGuard materializes the isolated OP_CONFIG_DIR and the `op` PATH shim under nodeDir.
 // Idempotent: skips writing when the shim already has the exact expected bytes and permissions.
 func ensureOpGuard(nodeDir string) error {
-	if !opGuardActive(nodeDir) {
+	if !opGuardSupported(nodeDir) {
 		return nil
 	}
 	cfgDir := opGuardConfigDir(nodeDir)

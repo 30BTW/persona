@@ -63,6 +63,7 @@
 | [machine-remove](#machine-remove) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [assistant-conversation-delete](#assistant-conversation-delete) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [extension-hosted-connectors](#extension-hosted-connectors) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
+| [machine-op-guard-switch](#machine-op-guard-switch) | `P2` | `feature` | `shipped` | `gap` | `gap` | `gap` | `gap` |
 | [model-names-and-reply-model](#model-names-and-reply-model) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [model-inheritance-catalog](#model-inheritance-catalog) | `P2` | `api-migration` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [model-override-reset-restore](#model-override-reset-restore) | `P2` | `api-migration` | `shipped` | `gap` | `shipped` | `shipped` | `shipped` |
@@ -987,6 +988,26 @@
 6. **Evidence**:
    - Issues: [#24928](https://github.com/nwverse/persona/issues/24928), [#25439](https://github.com/nwverse/persona/issues/25439), [#28917](https://github.com/nwverse/persona/issues/28917)
    - Paths: `server/internal/extmgr/connectors_list.go`, `server/internal/extmgr/extension_ui.go`, `server/internal/extension/ui.go`, `web/src/lib/extension-ui.ts`, `web/src/views/settings/NativeExtensionUI.tsx`, `apple/Persona/Views/Settings/ConnectorsViews.swift`, `apple/Persona/Views/Settings/ExtensionsViews.swift`, `apple/Persona/Views/Settings/ExtensionUIModel.swift`, `apple/Persona/Views/Settings/ExtensionComponents.swift`, `apple/Persona/App/ExtensionSystemPresentation.swift`, `apple/Packages/PersonaIntegrations/Sources/PersonaIntegrations/IntegrationsClient.swift`, `harmony/entry/src/main/ets/core/IntegrationsV2.ts`, `harmony/entry/src/main/ets/components/IntegrationsV2Page.ets`, `harmony/entry/src/main/ets/core/ExtensionLinks.ts`, `android/feature/settings/src/main/kotlin/persona/feature/settings/IntegrationsState.kt`, `android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionUiScreen.kt`, `docs/extensions/extensions.md`
+
+### machine-op-guard-switch
+
+**Title:** Per-machine switch for the 1Password CLI guard · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Show the switch per computer from `GET /api/v1/machines/{mid}/op-guard` and change it with `PUT {"on"}`, on by default, with the risk of turning it off in its footer.
+   - Hide the switch when the hub answers 404 (a hub older than the route).
+2. **Impact**: An owner at their desk can let Agents run the 1Password CLI and approve it themselves, while unattended computers keep the guard.
+3. **Rollout**: Additive route and node.configure field; a hub or node that never says keeps the guard on, and the assistant can already change it through `persona_settings` with a phone card.
+4. **Client status**:
+   - **Server** (`shipped`): `devices/op_guard.go` keeps the switch and sends `node.configure op_guard`; `node/op_guard.go` applies it to the environment, the PATH shim and the PreToolUse gate; `hub/self_settings_opguard.go` adds `agents.op_guard`.
+   - **Web** (`gap`): No settings row yet; the switch is reachable through the API and the assistant's `persona_settings`.
+   - **iOS** (`gap`): No settings row yet; the switch is reachable through the API and the assistant's `persona_settings`.
+   - **Android** (`gap`): No settings row yet; the switch is reachable through the API and the assistant's `persona_settings`.
+   - **Harmony** (`gap`): No settings row yet; the switch is reachable through the API and the assistant's `persona_settings`.
+5. **Exit bar**: Every client with machine settings shows the switch for each computer, reads and writes the route, and hides it on a hub without the route.
+6. **Evidence**:
+   - Issues: [#25340](https://github.com/nwverse/persona/issues/25340)
+   - Paths: `server/internal/devices/op_guard.go`, `server/internal/node/op_guard.go`, `server/internal/hub/self_settings_opguard.go`, `docs/extensions/secret-providers.md`
 
 ### model-names-and-reply-model
 

@@ -1,0 +1,5 @@
+{
+  "title": "1Password 命令行防护",
+  "turn_off": "关闭 {machine} 上的 1Password 命令行防护：Persona 在这台电脑上启动的 Agent 可以运行 op，由 1Password 在这台电脑上弹出授权（无人值守时会话可能一直等这个授权）",
+  "turn_on": "开启 {machine} 上的 1Password 命令行防护：Persona 在这台电脑上启动的 Agent 不能自己运行 op"
+}

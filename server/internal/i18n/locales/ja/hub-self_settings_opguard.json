@@ -1,0 +1,5 @@
+{
+  "title": "1Password CLI ガード",
+  "turn_off": "{machine} の 1Password CLI ガードをオフにする：Persona がこのコンピュータで起動する Agent は op を実行でき、1Password がこのコンピュータで承認を求めます（誰も見ていないセッションはその承認を待ち続けることがあります）",
+  "turn_on": "{machine} の 1Password CLI ガードをオンにする：Persona がこのコンピュータで起動する Agent は op を自分で実行できません"
+}

@@ -1990,6 +1990,39 @@ items:
         - android/feature/settings/src/main/kotlin/persona/feature/settings/IntegrationsState.kt
         - android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionUiScreen.kt
         - docs/extensions/extensions.md
+  - id: machine-op-guard-switch
+    title: Per-machine switch for the 1Password CLI guard
+    priority: P2
+    kind: feature
+    client_changes:
+      - Show the switch per computer from `GET /api/v1/machines/{mid}/op-guard` and change it with `PUT {"on"}`, on by default, with the risk of turning it off in its footer.
+      - Hide the switch when the hub answers 404 (a hub older than the route).
+    impact: An owner at their desk can let Agents run the 1Password CLI and approve it themselves, while unattended computers keep the guard.
+    rollout: Additive route and node.configure field; a hub or node that never says keeps the guard on, and the assistant can already change it through `persona_settings` with a phone card.
+    clients:
+      server:
+        status: shipped
+        note: "`devices/op_guard.go` keeps the switch and sends `node.configure op_guard`; `node/op_guard.go` applies it to the environment, the PATH shim and the PreToolUse gate; `hub/self_settings_opguard.go` adds `agents.op_guard`."
+      web:
+        status: gap
+        note: No settings row yet; the switch is reachable through the API and the assistant's `persona_settings`.
+      ios:
+        status: gap
+        note: No settings row yet; the switch is reachable through the API and the assistant's `persona_settings`.
+      android:
+        status: gap
+        note: No settings row yet; the switch is reachable through the API and the assistant's `persona_settings`.
+      harmony:
+        status: gap
+        note: No settings row yet; the switch is reachable through the API and the assistant's `persona_settings`.
+    exit_bar: Every client with machine settings shows the switch for each computer, reads and writes the route, and hides it on a hub without the route.
+    evidence:
+      issues: [25340]
+      paths:
+        - server/internal/devices/op_guard.go
+        - server/internal/node/op_guard.go
+        - server/internal/hub/self_settings_opguard.go
+        - docs/extensions/secret-providers.md
   - id: model-names-and-reply-model
     title: Friendly model names, the answering model on each reply, and switches that are no message
     priority: P2

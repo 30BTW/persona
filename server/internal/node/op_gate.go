@@ -8,7 +8,10 @@ package node
 // calls that never prompt (`op --version`, `op whoami`) pass, and so does everything when a service-account token is
 // set; the rest is refused with the node and extension tools that keep the secret out of the model's context. What a
 // script does once it runs, the sessions the user starts themselves (their global hooks only report, globalhooks.go),
-// and any other program that starts `op` are not covered; docs/extensions/secret-providers.md says so.
+// and any other program that starts `op` are not covered; docs/extensions/secret-providers.md says so. The owner can
+// turn the guard off per machine (op_guard.go, #25340), and then this lets every call through (opBashVerdictOn). The
+// marker it reads is a file of the same user, so like the rest of this gate it stops an Agent's ordinary calls, not one
+// that sets out to disarm it.
 
 import (
 	"bytes"
@@ -590,6 +593,15 @@ func opBashVerdict(cmd string) string {
 			"`personad tool secret_store --from-file -` to write one."
 	}
 	return ""
+}
+
+// opBashVerdictOn is opBashVerdict for the node whose directory is nodeDir: nothing is refused while the owner has the
+// guard off on that machine (op_guard.go opGuardAllowed, #25340).
+func opBashVerdictOn(nodeDir, cmd string) string {
+	if opGuardAllowed(nodeDir) {
+		return ""
+	}
+	return opBashVerdict(cmd)
 }
 
 // opAllowed: the calls that never open an approval. Everything else is refused.

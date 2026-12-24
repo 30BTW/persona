@@ -2261,6 +2261,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			// "agy" for Antigravity's ACP stream and landed-step activity. An engine the hub does not name is left as
 			// it is; nil (an older hub) leaves every one as it is.
 			LiveReplies *map[string]bool `json:"live_replies"`
+			// OpGuard: the sessions Persona starts get the 1Password CLI guard (Settings › Machines, op_guard.go,
+			// #25340); nil (an older hub) leaves the owner's last choice as it is, on at first.
+			OpGuard *bool `json:"op_guard"`
 			// ExtraPath: directories at the front of the node's PATH (hub.json machines[].extra_path, toolpath.go);
 			// nil (an older hub, a call that says nothing of it) leaves PATH as it is, [] takes them out.
 			ExtraPath *[]string `json:"extra_path"`
@@ -2433,6 +2436,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 					n.setAgyLiveReplies(on)
 				}
 			}
+		}
+		if c.OpGuard != nil {
+			n.setOpGuard(*c.OpGuard)
 		}
 		if c.AgyIdleCompaction != nil {
 			n.setAgyIdleCompaction(*c.AgyIdleCompaction)

@@ -224,6 +224,7 @@ RUNTIME_PATH_SPECS = (
     RuntimePathSpec("claude-hooks/", "excluded", False, False, "agent_claude_hooks", "Node-generated Claude Code hooks for Agents."),
     RuntimePathSpec("claude-settings.json", "excluded", False, False, "agent_claude_settings", "Node-generated Claude Code fallback settings for Agents."),
     RuntimePathSpec("claude-live-replies/", "excluded", False, False, "claude_live_replies", "Generated integration for displaying live replies in Agent terminals."),
+    RuntimePathSpec("op-guard/", "excluded", False, False, "node_op_guard", "Node-generated 1Password CLI guard for Agent sessions and the owner's per-machine choice the hub sends again."),
     RuntimePathSpec("codex-app-history/", "excluded", False, False, "codex_app_history", "Node-local projection of Codex App transcripts."),
     RuntimePathSpec("codex-start-*/", "excluded", False, False, "codex_start", "Node-local launch handoff for a pending Codex start."),
     RuntimePathSpec("ccd-session-presets.json", "excluded", False, False, "claude_desktop_presets", "Optional Node-local Claude Desktop launch presets."),
