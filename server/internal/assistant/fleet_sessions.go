@@ -397,7 +397,7 @@ func (s *Service) fleetKeepPrevious(machine string, list []proto.Session) {
 	s.fleetKeep(machine, list, time.Time{}, nil, nil, false)
 }
 
-// fleetKeep is fleetKeepPrevious for a list that came on the node connection conn. The rows of unsure are kept as unknown without preserving prior working state: a stop not taken as the end of a turn, so neither working again nor a repeated stopped poll fires a spurious turn start or end.
+// fleetKeep lets queued answers recheck the observed stop before masking unsure reconnect rows. Only the node can deliver. Keep those rows unknown without prior working state so a repeated poll cannot fire a spurious turn start or end.
 func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time, unsure []proto.Session, before map[string]turnPrev, reconnected bool) {
 	next := make(map[string]turnPrev, len(list))
 	for i := range list { // by index: a range value copies every (large) session it passes
@@ -420,13 +420,19 @@ func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time
 		}
 		next[sess.SessionID] = p
 	}
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	for _, p := range s.fleet.interactions {
+		if p.codex && p.answerDelivery.IsQueued() {
+			id := p.ix.SessionID
+			codexq.RecheckOnIdle(p.answerRecheck, &p.ix, machine, before[id].Status, next[id].Status)
+		}
+	}
 	for i := range unsure {
 		p := next[unsure[i].SessionID]
 		p.Status, p.WorkingBeforeUnknown, p.ReconnectedBeforeUnknown = proto.StatusUnknown, false, false
 		next[unsure[i].SessionID] = p
 	}
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
 	if s.fleet.prev == nil {
 		s.fleet.prev = map[string]map[string]turnPrev{}
 	}
@@ -435,12 +441,6 @@ func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time
 	}
 	s.fleet.prev[machine] = next
 	s.fleet.prevConn[machine] = conn
-	for _, p := range s.fleet.interactions {
-		if p.codex && p.answerDelivery.IsQueued() {
-			id := p.ix.SessionID
-			codexq.RecheckOnIdle(p.answerRecheck, &p.ix, machine, before[id].Status, next[id].Status)
-		}
-	}
 }
 
 func (s *Service) turnsBook() *donealert.Turns {
