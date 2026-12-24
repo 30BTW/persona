@@ -1648,7 +1648,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		p.mu.Unlock()
 		if idle {
 			missingMCPRebuild := n.missingPersonaMCP.RebuildPending(p.id)
-			mcpSchemaStale = n.staleCatalog(ctx, p) || missingMCPRebuild
+			mcpSchemaStale = n.staleCatalog(ctx, p, true) || missingMCPRebuild
 			timing.Mark("catalog_checked", true) // the hub's tool catalog, asked on every idle send (mcp.tools)
 			// Registering the owner after an empty start can change the visible tools.
 			// Until Codex writes a rollout, this process is the only copy of the thread.

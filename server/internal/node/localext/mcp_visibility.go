@@ -41,7 +41,7 @@ func ProbePrepareAndWarm(
 	guest bool,
 	warm func(),
 ) string {
-	digest := Probe(ctx, discover, session, cwd, set, guest)
+	digest := Probe(ctx, discover, session, cwd, set, guest, false)
 	if digest != "" && !guest {
 		PrepareCatalog(c, id, digest)
 	}

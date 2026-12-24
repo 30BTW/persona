@@ -346,6 +346,9 @@ func NewBusHub(o BusOptions) *BusHub {
 			conn := b.conns.Add(1)
 			b.deviceConfigMu.Unlock()
 			b.sourceMu.Unlock()
+			if svc := b.service(); svc != nil {
+				svc.phoneKept.Reconnected() // the phones may have changed while the hub was away (#40169)
+			}
 			return func(event string, params json.RawMessage) {
 				// Credential revocation goes to both managers and can write to their stores.
 				if event == bus.EventCredentialRevoked {

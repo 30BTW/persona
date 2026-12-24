@@ -3699,6 +3699,15 @@ contract in `node.info`'s `manager_features` as `tool_visibility`. Nodes reuse a
 connection and discovery epoch stay current. They recheck `check` and `fail_closed` before local execution.
 Registration without a session ID yields schemas without a reusable call decision.
 
+With `catalog_only: true` the reply has the `catalog_digest` without the tools. The node compares it with the digest a
+process started with. The check it makes before each message to an idle Assistant process also says
+`idle_send_check: true` (#40169): for this one the manager may use the phones' tools the hub listed on the current
+connection at most 45 seconds ago instead of asking the hub again. It still works out the rest of the catalog and the
+visibility decision for the request. Such a list can differ from the process's while the current one does not, so on a
+difference the node asks once more without the mark, and only that answer restarts the process. The two share one
+2-second timeout. The manager ignores the mark without `catalog_only` or with a `revision`. A node never sets it when it
+starts a process or adopts a spare one. An older manager ignores it and asks the hub.
+
 Before replacing the stored policy the manager sends `mcp.visibility.invalidate {}` to connected nodes. Each reply
 acknowledges that the local discovery epoch has advanced. Responses started in an earlier epoch are discarded.
 The manager holds discovery closed during invalidation and publication. A resumed node transport also drops its
