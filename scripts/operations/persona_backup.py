@@ -188,6 +188,7 @@ CLASSIFICATION: dict[str, object] = {
     "node_package_publication": Skip(".node-packages.*/", PROCESS),
     "deployed_web_staging": Skip("web.new/", PROCESS),
     "knowledge_lock": Skip(".lock", PROCESS, "knowledge"),
+    "knowledge_heavy_disk_lock": Skip(".heavy-disk.lock", PROCESS, "knowledge"),
     # Diagnostics.
     "manager_logs": Skip("managers/*/manager.log*", LOGS),
     "runtime_logs": Skip("logs/", LOGS),

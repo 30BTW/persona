@@ -244,14 +244,20 @@ func ephemeralRuntimeFile(name string) bool {
 // is an excluded transient artifact: ephemeral meeting audio, the KB-root rotating outbound
 // composer telemetry log (outbound_compose.jsonl*), or the local doc write ledger
 // (outbound_doc_writes.jsonl*).
+// It also covers the KB-root heavy-disk lock (.heavy-disk.lock, kb/heavydisk), a process lock shared with host tools.
 func isExcludedKBPath(kbRelPath string) bool {
 	if recordingwire.IsMeetingAudioPath(kbRelPath) {
 		return true
 	}
 	clean := path.Clean(strings.TrimPrefix(kbRelPath, "/"))
 	return !strings.Contains(clean, "/") &&
-		(strings.HasPrefix(clean, "outbound_compose.jsonl") || strings.HasPrefix(clean, "outbound_doc_writes.jsonl"))
+		(strings.HasPrefix(clean, "outbound_compose.jsonl") || strings.HasPrefix(clean, "outbound_doc_writes.jsonl") ||
+			clean == kbHeavyDiskLock)
 }
+
+// kbHeavyDiskLock is kb/heavydisk.FileName. The hub links this package and must not link the Manager's packages, so
+// the name is repeated here; kb/heavydisk's tests pin both spellings to the runtime-path registry.
+const kbHeavyDiskLock = ".heavy-disk.lock"
 
 // copyTree copies the regular files under source. Sockets are skipped
 // everywhere (live endpoints, not data); skipRuntime also skips lock, pid, log

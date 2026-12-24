@@ -135,6 +135,8 @@ type Component struct {
 	recordingLegacy      map[string]http.HandlerFunc
 	recordingUploadGates map[string]*recordingUploadGate
 	residentSpace        ResidentSpaceHost
+	// heavyDisk is the data directory's heavy-disk lock shared with host tools (kb_heavy_disk.go).
+	heavyDisk kbHeavyDisk
 }
 
 // New is the knowledge base kept as o says (Dir "": none) on h; it opens when it is first needed (Get).

@@ -101,6 +101,8 @@ class ExcludePatternTests(unittest.TestCase):
             self.assertIn(f"/h/.persona/managers/*/{name}", lines)
         self.assertIn("/srv/kb/.search", lines)
         self.assertIn("/srv/kb/recordings/*/attachments/audio", lines)
+        self.assertIn("/srv/kb/.heavy-disk.lock", lines)
+        self.assertNotIn("/h/.persona/.heavy-disk.lock", lines)
         self.assertNotIn("/h/.persona/.search", lines)
         self.assertEqual(lines[-1], "!/h/.persona/docker/db-password")
         self.assertIn("/h/.persona/docker/*", lines)

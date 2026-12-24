@@ -772,7 +772,7 @@ pathlib.Path({str(resumed)!r}).touch()
             "assistant-m-added-feature/unrelated", "tracks-m-abcdex/unrelated",
             "extensions/cache/packages/cached", "extensions/run/worker/state", "data/.search/index",
             "managers/assistant/cache/remote-images/image", "managers/assistant/manager.log",
-            "managers/assistant/.manager-update.lock", "data/.lock",
+            "managers/assistant/.manager-update.lock", "data/.lock", "data/.heavy-disk.lock",
             "managers/m-0a1b2c/node-attach.sock.run", "managers/m-0a1b2c/node.sock", "managers/m-0a1b2c/runtime.sock",
             "managers/m-0a1b2c/run/perm-occurrences.json", "managers/m-0a1b2c/bin/node/personad",
             "managers/m-0a1b2c/node-spool.jsonl", "managers/m-0a1b2c/node-spool.jsonl.sending",
@@ -811,6 +811,7 @@ pathlib.Path({str(resumed)!r}).touch()
         self.assertIn(".search/", manifest["backup_scope"]["knowledge_exclusions"])
         self.assertIn("outbound_compose.jsonl*", manifest["backup_scope"]["knowledge_exclusions"])
         self.assertIn("outbound_doc_writes.jsonl*", manifest["backup_scope"]["knowledge_exclusions"])
+        self.assertIn(".heavy-disk.lock", manifest["backup_scope"]["knowledge_exclusions"])
         with tarfile.open(snapshot / "files.tar.gz") as archive:
             names = set(archive.getnames())
             self.assertEqual(archive.extractfile("root-0/uploads/image").read(), b"stored upload")

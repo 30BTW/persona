@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kb/heavydisk"
 )
 
 // The knowledge base's background work runs in lanes (#4247), each in its own goroutine, so one lane's slow step (a
@@ -239,7 +240,22 @@ func (c *Component) kbIndexLane(ctx context.Context, e *kb.Engine, r *kbIndexRun
 	if !wanted && since < policy.indexEvery {
 		return false
 	}
-	stats, err := e.UpdateSearchIndex(ctx)
+	// The run holds the heavy-disk lock (kb_heavy_disk.go): a host tool holding it defers the run, which stays due. The
+	// run gives the lock back while it waits out pressure; a host tool that took it meanwhile ends the run early, as
+	// a deferral that keeps the batches it published and records no failure backoff.
+	session, ok := c.beginHeavyDisk(ctx, e, kbHeavyIndex, false)
+	if !ok && ctx.Err() == nil {
+		return false
+	}
+	defer session.End() // a panic in the update, recovered by RunLane, must not leak this process's share
+	// A stopped manager still goes through the update, which returns at its first check without touching the disk:
+	// the run is neither done nor failed, as before the lock.
+	stats, err := e.UpdateSearchIndex(heavydisk.WithSession(ctx, session))
+	session.End()
+	if errors.Is(err, heavydisk.ErrBusy) {
+		c.heavyDisk.yield(c.kbLogf(), kbHeavyIndex, "lock_held")
+		return true
+	}
 	r.last = time.Now()
 	switch {
 	case err != nil && ctx.Err() != nil: // stopped with the manager: neither done nor failed

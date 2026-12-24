@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kb/heavydisk"
 )
 
 // The knowledge base at a glance (docs/assistant/knowledge.md "App API", hub feature kb_stats): GET /api/v1/kb/stats,
@@ -173,18 +174,42 @@ func (c *Component) runKBDiskRefresh(
 	if err := yield(ctx); err != nil {
 		return
 	}
+	// The walk reads every directory of the archive: it holds the heavy-disk lock (kb_heavy_disk.go), gives it back
+	// while it yields, and is put off for kbStatsDiskRetry when a host tool holds it.
+	session, ok := c.beginHeavyDisk(ctx, e, kbHeavyDiskStats, false)
+	if !ok {
+		if ctx.Err() == nil {
+			deferredAt := time.Now()
+			if nowFn != nil {
+				deferredAt = nowFn()
+			}
+			u.mu.Lock()
+			u.lastFailed = deferredAt
+			u.mu.Unlock()
+		}
+		return
+	}
+	defer session.End()
+	wctx := heavydisk.WithSession(ctx, session)
 	var (
 		files, index int64
 		err          error
 	)
 	if measureFn != nil {
-		files, index, err = measureFn(ctx, e.Store, yield)
+		files, index, err = measureFn(wctx, e.Store, yield)
 	} else {
-		files, index, err = e.Store.DiskUseWithYield(ctx, yield)
+		files, index, err = e.Store.DiskUseWithYield(wctx, yield)
 	}
 	measuredAt := time.Now()
 	if nowFn != nil {
 		measuredAt = nowFn()
+	}
+	if errors.Is(err, heavydisk.ErrBusy) {
+		c.heavyDisk.yield(c.kbLogf(), kbHeavyDiskStats, "lock_held")
+		u.mu.Lock()
+		u.lastFailed = measuredAt
+		u.mu.Unlock()
+		return
 	}
 	if err != nil {
 		if ctx.Err() == nil {

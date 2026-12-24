@@ -269,20 +269,32 @@ func (c *Component) kbPolicy(e *kb.Engine) kbPressurePolicy {
 
 // waitForKBBackground blocks an index run while a search is active or the base is under pressure. It is called only at
 // safe boundaries where the update holds no index lock. ctx is the manager's run context, so shutdown always wins.
+// A run that holds the heavy-disk lock (kb_heavy_disk.go) gives it back while it waits, so a host tool may use the
+// quiet disk, and takes it again before it returns: heavydisk.ErrBusy when the host tool holds it then.
 func (c *Component) waitForKBBackground(ctx context.Context, e *kb.Engine) error {
+	var resume func(error) error
+	finish := func(err error) error {
+		if resume != nil {
+			return resume(err)
+		}
+		return err
+	}
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return finish(err)
 		}
 		p := c.kbPolicy(e)
 		if !p.yieldIndex && !e.SearchActive() {
-			return nil
+			return finish(nil)
+		}
+		if resume == nil {
+			resume = pauseHeavyDisk(ctx)
 		}
 		t := time.NewTimer(kbBackgroundPoll)
 		select {
 		case <-ctx.Done():
 			t.Stop()
-			return ctx.Err()
+			return finish(ctx.Err())
 		case <-t.C:
 		}
 	}

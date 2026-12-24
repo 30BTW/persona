@@ -293,6 +293,19 @@ pauses between file batches and index merges while a search is active. Searches 
 caller's cancellation between files, and honor that cancellation while waiting for the index-state lock; an interactive query returns the matches found inside
 its read budget with a partial marker instead of continuing after the caller's deadline. One-time open maintenance also runs from the
 archive lane after the engine is published, so a cold open does not hold the first search behind project and index-file housekeeping.
+
+Heavy disk work also coordinates with host tools that load the same disk, such as a scheduled backup of the data directory (#39909).
+Before it touches the disk, it takes the data directory's heavy-disk lock (`<data dir>/.heavy-disk.lock`, or the path in
+`PERSONA_HEAVY_DISK_LOCK`) with `flock(2)` `LOCK_EX | LOCK_NB`. This covers the one-time open maintenance, the archive lane's
+full-archive scan (compression, project rewrites, finished projects), recording retention, the daily prune, the index lane and the
+`kb/stats` disk walk. A host tool takes the same lock on the same file. Persona never truncates, renames, recreates or removes the file,
+and never changes its mode, because both sides must lock the same inode; an existing read-only file owned by the same user is enough.
+Taking the lock never waits. When another process holds it, the step stays due, logs one
+`kb: heavy-disk: step=<step> action=yield reason=lock_held` line, and retries in a later round. The index update and the disk walk give
+the lock back while they wait out pressure at a yield point. If a host tool takes the lock meanwhile, they end early as a deferral, not a
+failure. The archive-lane steps above also defer to host resource pressure, for at most 30 minutes in a row so they cannot starve.
+Holders inside the Manager share one hold, so the heavy-lane limit still decides how much runs at once. A lock file that cannot be
+opened at all does not stop the knowledge base: the step runs as before, and the log says `action=run_unlocked` once.
 Before starting lanes a round only checks, quickly, that the knowledge base is writable and the user's zone readable;
 moving the archive into the user's zone ("Time zones") is the archive lane's first step, so the loop never waits behind a
 lane's writes. The steps' backoffs (a failed source put off, `retryWait`) live with the manager's knowledge base, not the
