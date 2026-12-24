@@ -63,12 +63,14 @@ func CoversWithTitle(scope, followUpID, followUpTitle string, followUp []string,
 	return false
 }
 
-// BridgesCoveredGap reports whether a Closeout gap conservatively corresponds to an already-settled check gap
-// (its criterion, text, or recorded evidence), settling cross-source or cross-language duplicates without covering
-// unrelated Closeout items.
+// BridgesCoveredGap reports whether a Closeout gap is strictly covered by an already-settled check criterion
+// (its stable criterion/text, never unverified evidence). Direction is Closeout gap -> bridge reference: every
+// distinctive token of the gap must occur in the check criterion, so a generic verified check ("Run smoke tests")
+// cannot erase a more specific gap ("Run production smoke tests"). The match is swap-resistant: a word replacement
+// such as production/staging or acceptance/cancellation does not bridge.
 func BridgesCoveredGap(gapText string, coveredTexts []string) bool {
 	for _, ref := range coveredTexts {
-		if Correspond(gapText, ref) {
+		if CoversRequirement(gapText, ref) {
 			return true
 		}
 	}
@@ -91,6 +93,13 @@ func RefusalError(source string, checkIndex int, gapText, gapCriterion string) e
 		criterionHint = fmt.Sprintf(" For this check, deferred_scope or No follow-up may name its current criterion %q instead of unstable or clipped evidence text.", textfmt.Clip(gapCriterion, 300))
 	}
 	return fmt.Errorf("bare accepted refused: outstanding acceptance gap (%s) %q. Use rework, needs_user, deferred_scope naming the criterion or the linked follow-up's title/scope with an open linked follow_up_todo_id, or record No follow-up: <exact gap>. <reason> in note.%s nothing was written", location, textfmt.Clip(gapText, 300), criterionHint)
+}
+
+// UnverifiableCloseoutError refuses acceptance when an attributed final report could not be read
+// in full (its page read failed or a clipped item could not be re-fetched); nothing was written,
+// so the caller may retry the acceptance.
+func UnverifiableCloseoutError(todoID string) error {
+	return fmt.Errorf("task %s: its final Closeout report could not be read in full; nothing was written, retry task_review once its computer answers", todoID)
 }
 
 // StableCriterion only adopts a criterion from the current ledger. A caller cannot make arbitrary evidence easier to

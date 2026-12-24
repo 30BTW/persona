@@ -85,6 +85,40 @@ func OwnerDeliveryWaiverDecision(rows []db.TodoDecisionRow, id string, taskCreat
 	return false
 }
 
+// OwnerAutoReviewOverrideDecision validates the exact owner decision an acceptance names to
+// override an active independent auto-review. In addition to the delivery waiver's provenance,
+// currency and purpose checks, the decision must not predate the review it overrides and must
+// affirm acceptance or closing rather than only a deployment or delivery-form confirmation.
+func OwnerAutoReviewOverrideDecision(rows []db.TodoDecisionRow, id string, taskCreatedAt time.Time, reopenedAt *time.Time, reviewStartedAt time.Time) bool {
+	if id == "" || reviewStartedAt.IsZero() {
+		return false
+	}
+	for _, d := range rows {
+		if d.ID != id {
+			continue
+		}
+		if !OwnerDecisionCurrent(d.CreatedAt, taskCreatedAt, reopenedAt, d.SupersededBy != "") {
+			return false
+		}
+		if d.CreatedAt.Before(reviewStartedAt.Truncate(time.Microsecond)) {
+			return false
+		}
+		proven := false
+		switch d.Source {
+		case db.DecisionCard:
+			proven = d.SourceMachine != "" && d.SourceSession != ""
+		case db.DecisionManual:
+			proven = d.AskID != ""
+		}
+		if !proven {
+			return false
+		}
+		ok, acceptance := waiverChoicePurpose(d.Choice)
+		return ok && acceptance
+	}
+	return false
+}
+
 // DeliveryWaiverPurposeOK reports whether an owner's recorded choice actually
 // affirms the delivery confirmation this waiver authorizes: closing the task,
 // accepting the deployed result, or changing the delivery form (for example
@@ -99,10 +133,18 @@ func OwnerDeliveryWaiverDecision(rows []db.TodoDecisionRow, id string, taskCreat
 // The phrases are protocol/decision data (matched, not shown), so CJK literals
 // carry an i18n-ignore annotation.
 func DeliveryWaiverPurposeOK(choice string) bool {
+	ok, _ := waiverChoicePurpose(choice)
+	return ok
+}
+
+// waiverChoicePurpose is the shared decision-choice classifier: ok reports a delivery/acceptance
+// confirmation; acceptance additionally reports that the choice confirms acceptance or closing
+// rather than only a deployment or delivery-form fact.
+func waiverChoicePurpose(choice string) (ok, acceptance bool) {
 	choice = strings.ReplaceAll(strings.ToLower(choice), "’", "'")
 	compact := compactWaiverChoice(choice)
 	if compact == "" || waiverChoiceHasPhrase(compact, deliveryWaiverNegativePhrases) {
-		return false
+		return false, false
 	}
 	// Keep apostrophes inside words so a contracted refusal survives tokenization.
 	for _, word := range strings.FieldsFunc(choice, func(r rune) bool {
@@ -110,33 +152,68 @@ func DeliveryWaiverPurposeOK(choice string) bool {
 	}) {
 		word = strings.Trim(word, "'")
 		if strings.HasSuffix(word, "n't") || slices.Contains(deliveryWaiverNegativeWords, word) {
-			return false
+			return false, false
 		}
 	}
 	if _, ok := deliveryAttestationLabels[normalizeAttestationLabel(choice)]; ok {
-		return true
+		return true, !deliveryOnlyLabel(normalizeAttestationLabel(choice))
 	}
-	// Longer labels can include several clauses or end in a close instruction.
+	// Longer labels can include several clauses or end in a close instruction; any clause that
+	// confirms acceptance or closing makes the whole choice an acceptance confirmation.
+	matched := false
 	for _, clause := range strings.FieldsFunc(choice, func(r rune) bool { return r == ',' || r == '，' }) {
 		label := normalizeAttestationLabel(clause)
 		if _, ok := deliveryAttestationLabels[label]; ok {
-			return true
+			if !deliveryOnlyLabel(label) {
+				return true, true
+			}
+			matched = true
+			continue
 		}
 		if slices.Contains(deliveryWaiverActions, label) || strings.HasSuffix(label, " and close") {
-			return true
+			if strings.HasSuffix(label, " and close") || !slices.Contains(deliveryOnlyActions, label) {
+				return true, true
+			}
+			matched = true
+			continue
 		}
 		if target, ok := strings.CutPrefix(label, "deployed to "); ok && strings.ContainsFunc(target, func(r rune) bool {
 			return unicode.IsLetter(r) || unicode.IsDigit(r)
 		}) {
-			return true
+			matched = true
+			continue
 		}
 		if slices.ContainsFunc(deliveryWaiverClosingPhrases, func(phrase string) bool {
 			return strings.HasSuffix(label, phrase)
 		}) {
-			return true
+			return true, true
+		}
+		// Reclassifying links as references is a delivery-form change, not owner acceptance or closing:
+		// it confirms a delivery waiver but must not override an independent review.
+		if slices.ContainsFunc(deliveryWaiverFormPhrases, func(phrase string) bool {
+			return strings.HasSuffix(label, phrase)
+		}) {
+			matched = true
 		}
 	}
-	return false
+	return matched, false
+}
+
+func deliveryOnlyLabel(label string) bool {
+	_, ok := deliveryOnlyLabels[label]
+	return ok
+}
+
+// deliveryOnlyLabels confirm a deployment or delivery fact but not acceptance/closing of the task.
+var deliveryOnlyLabels = map[string]struct{}{
+	"it is live": {}, "it's live": {}, "deployed": {},
+	"确认上线": {}, "已上线": {}, "上线完成": {}, "部署完成": {}, "リリース済み": {}, "デプロイ済み": {}, // i18n-ignore: literal card answers
+}
+
+// deliveryOnlyActions confirm a deployment or delivery-form change without closing the task.
+var deliveryOnlyActions = []string{
+	"confirm deployment", "confirmed live", "go live", "change delivery form",
+	"可以上线", "已部署", "确认部署", "已经上线", // i18n-ignore: literal decision data
 }
 
 // waiverChoiceHasPhrase matches CJK/mixed phrases as compact substrings.
@@ -190,9 +267,14 @@ var deliveryWaiverActions = []string{
 	"确认交付", "接受交付", "可以上线", "已部署", "确认部署", "已经上线", // i18n-ignore: literal decision data
 }
 
-// deliveryWaiverClosingPhrases can follow the object being delivered or changed.
+// deliveryWaiverClosingPhrases confirm closing or acceptance and can follow the object being delivered or changed.
 var deliveryWaiverClosingPhrases = []string{ // i18n-ignore: literal owner decision data matched by original text
-	"并结项", "后结项", "并结案", "后结案", "并关单", "后关单", "参考链接后关", "改成参考链接", "改参考链接",
+	"并结项", "后结项", "并结案", "后结案", "并关单", "后关单", "参考链接后关",
+}
+
+// deliveryWaiverFormPhrases only reclassify the delivery form; they are not acceptance or closing.
+var deliveryWaiverFormPhrases = []string{ // i18n-ignore: literal owner decision data matched by original text
+	"改成参考链接", "改参考链接",
 }
 
 // DeliveryDecisionLister is the narrow store read the waiver needs; the root
@@ -212,6 +294,20 @@ func ValidOwnerDeliveryWaiver(ctx context.Context, st DeliveryDecisionLister, de
 		return false
 	}
 	return OwnerDeliveryWaiverDecision(rows, decisionID, createdAt, reopenedAt)
+}
+
+// ValidOwnerAutoReviewOverrideDecision reads the task's in-effect decisions and validates
+// the named owner decision for overriding the current independent auto-review. A missing
+// store or a read error fails closed.
+func ValidOwnerAutoReviewOverrideDecision(ctx context.Context, st DeliveryDecisionLister, decisionID, todoID string, createdAt time.Time, reopenedAt *time.Time, reviewStartedAt time.Time) bool {
+	if st == nil || decisionID == "" || reviewStartedAt.IsZero() {
+		return false
+	}
+	rows, err := st.ListTodoDecisions(ctx, todoID, false)
+	if err != nil {
+		return false
+	}
+	return OwnerAutoReviewOverrideDecision(rows, decisionID, createdAt, reopenedAt, reviewStartedAt)
 }
 
 // OwnerDeliveryWaiver resolves the ctx-bound decision id and validates it in

@@ -10,12 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/acceptlanding"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
 	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/toolscope"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -790,17 +792,18 @@ func (s *Service) leaderTaskReview(ctx context.Context, machine, session string,
 // and no other task is reachable: it is the leader's direct worker (its ledger names this leader) or nothing.
 func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.RawMessage) (string, error) {
 	var a struct {
-		TodoID        string           `json:"todo_id"`
-		Verdict       string           `json:"verdict"`
-		ReworkKind    string           `json:"rework_kind"`
-		QualityDefect bool             `json:"quality_defect"`
-		Checks        []ReviewCheck    `json:"checks"`
-		Note          string           `json:"note"`
-		Reason        string           `json:"reason"`
-		Headline      string           `json:"headline"`
-		Options       []DecisionOption `json:"options"`
-		Recommend     string           `json:"recommend"`
-		Findings      *findingReview   `json:"findings_review"`
+		TodoID           string                          `json:"todo_id"`
+		Verdict          string                          `json:"verdict"`
+		ReworkKind       string                          `json:"rework_kind"`
+		QualityDefect    bool                            `json:"quality_defect"`
+		Checks           []ReviewCheck                   `json:"checks"`
+		Note             string                          `json:"note"`
+		Reason           string                          `json:"reason"`
+		Headline         string                          `json:"headline"`
+		Options          []DecisionOption                `json:"options"`
+		Recommend        string                          `json:"recommend"`
+		Findings         *findingReview                  `json:"findings_review"`
+		AutoReviewWaiver *assistantwire.AutoReviewWaiver `json:"auto_review_waiver"`
 	}
 	if err := reqbody.DecodeTaskArgsWithAlias(args, &a, "todo_id", "id", ""); err != nil {
 		return "", reqbody.FormatTaskArgsError("a task leader's task_review takes only the fields its schema lists", err, "todo_id*, verdict*, rework_kind, quality_defect, checks, note, headline, reason, recommend, options, findings_review")
@@ -813,6 +816,9 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		return "", errors.New("verdict must be accepted, rework, needs_user, cancelled or findings")
 	}
 	if err := taskapp.ValidateReworkClassification(a.Verdict, a.ReworkKind, a.QualityDefect); err != nil {
+		return "", err
+	}
+	if err := codereview.NormalizeAutoReviewWaiver(a.Verdict, a.AutoReviewWaiver); err != nil {
 		return "", err
 	}
 	if a.Verdict == reviewRework && a.Note == "" && !slices.ContainsFunc(a.Checks, func(c ReviewCheck) bool { return !c.Met }) {
@@ -856,10 +862,31 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	}
 	var stillStopped func() bool
 	reviewFallback := codereview.BudgetLimits(s.reviewConfig(ctx)).MaxDuration
+	var leaderReviewID assistantwire.AutoReviewID
+	leaderReviewRound, leaderTaskRound := 0, 0
+	if t.Supervision != nil {
+		leaderTaskRound = t.Supervision.Round
+		if ar := t.Supervision.AutoReview; ar != nil {
+			leaderReviewID, leaderReviewRound = assistantwire.AutoReviewID(ar.ID), ar.Round
+		}
+	}
+	leaderDisposition := codereview.NewAcceptDisposition("", "", "", "", "", codereview.WaiverReason(a.AutoReviewWaiver), false).
+		WithReviewTarget(leaderReviewID, leaderReviewRound, leaderTaskRound)
+	var acceptedGaps acceptedGapCheck
 	if a.Verdict == reviewAccepted {
 		if t.Supervision != nil && t.Supervision.AutoReview != nil {
-			if err := codereview.RunningAcceptRefusal(t.Supervision.AutoReview.viewInput(t.ID, time.Now().UTC()), reviewFallback); err != nil {
+			if err := codereview.AcceptQualityRefusal(t.Supervision.AutoReview.viewInput(t.ID, time.Now().UTC()), t.Supervision.AutoReview.Round, t.Supervision.Round, leaderDisposition, reviewFallback); err != nil {
 				return "", err
+			}
+		}
+		if t.DoneAt == nil {
+			var doneWhen []string
+			if t.Supervision != nil {
+				doneWhen = t.Supervision.DoneWhen
+			}
+			var gapErr error
+			if acceptedGaps, gapErr = s.acceptedGapError(ctx, t, a.Checks, a.Note, a.Reason, s.acceptanceGapDisposition(doneWhen, "", "")); gapErr != nil {
+				return "", gapErr
 			}
 		}
 		var staleErr error
@@ -896,6 +923,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	verdict, note := a.Verdict, clip(a.Note, 2000)
 	over, overSafetyCap, overCount := false, false, 0
 	var criteriaErr, findingErr, autoReviewErr, resumedErr error
+	var autoDisposition *assistantwire.AutoReviewDisposition
 	var delivery *reviewDelivery
 	var readonly bool
 	if verdict == reviewAccepted {
@@ -959,8 +987,13 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	// a turn start after the pre-check must invalidate the accept (#33827 P1).
 	v, changed, err := s.updateSupervisionGuardedWithClose(ctx, t.ID, guard, func(v *Supervision) bool {
 		if verdict == reviewAccepted && v.AutoReview != nil {
-			if autoReviewErr = codereview.RunningAcceptRefusal(v.AutoReview.viewInput(t.ID, time.Now().UTC()), reviewFallback); autoReviewErr != nil {
+			in := v.AutoReview.viewInput(t.ID, time.Now().UTC())
+			if autoReviewErr = codereview.AcceptQualityRefusal(in, v.AutoReview.Round, v.Round, leaderDisposition, reviewFallback); autoReviewErr != nil {
 				return false
+			}
+			autoDisposition = codereview.AcceptDispositionRecord(in, v.AutoReview.Round, v.Round, leaderDisposition)
+			if closing != nil {
+				closing.expected.CheckTx = taskapp.AutoReviewAcceptTxCheck("", t.ID, t.CreatedAt, t.ReopenedAt, time.Time{}, string(leaderReviewID), leaderReviewRound, leaderTaskRound)
 			}
 		}
 		if verdict == reviewAccepted && v.ResumedAt != nil && (stillStopped == nil || !stillStopped()) {
@@ -976,6 +1009,9 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 			} else {
 				criteriaErr = taskapp.CompleteReviewCriteriaError(v.DoneWhen, a.Checks)
 			}
+			if criteriaErr == nil {
+				criteriaErr = acceptedGaps.Recheck(a.Checks, a.Note, a.Reason, s.acceptanceGapDisposition(v.DoneWhen, "", ""), acceptlanding.DeclinesGap)
+			}
 			if criteriaErr != nil {
 				return false
 			}
@@ -985,7 +1021,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 				verdict, over, overSafetyCap, overCount = reviewNeedsUser, true, safetyCap, count
 			}
 		}
-		r := TaskReview{At: time.Now().UTC(), Verdict: verdict, Checks: checks, Note: note, VerifiedDelivery: delivery, DeliveryVerification: reviewEvidence}
+		r := TaskReview{At: time.Now().UTC(), Verdict: verdict, Checks: checks, Note: note, Reason: a.Reason, VerifiedDelivery: delivery, DeliveryVerification: reviewEvidence, AutoReviewDisposition: autoDisposition}
 		if verdict == reviewAccepted && t.DoneAt == nil {
 			r.UnconfirmedOwnerInstructions = v.unconfirmedOwnerInstructions(t.Agents)
 		}
@@ -1106,7 +1142,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		stalled := v.stalledReworkRounds()
 		return reworkescalation.LeaderReply(v.Round, reworkCap, maxTotalReworkRounds, reworkescalation.SentNote(action), a.ReworkKind, stalled, modelLed), nil
 	}
-	sent, err := s.sendToTask(retryCtx, t, text)
+	sent, err := s.sendReviewRework(retryCtx, t, text)
 	if err != nil {
 		return "", fmt.Errorf("recorded rework round %d, but sending it to the worker failed: %v", v.Round, err)
 	}

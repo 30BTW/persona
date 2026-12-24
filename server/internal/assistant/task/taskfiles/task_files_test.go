@@ -522,6 +522,32 @@ func TestAnswerReadsAClippedReplyAgain(t *testing.T) {
 	same(t, "host calls for an ended caller", h.take(), []op{ended})
 }
 
+func TestAnswerWholeClippedWithoutIDIsNotWhole(t *testing.T) {
+	// FullSize marks a clipped preview but the item carries no id, so the full report cannot be re-fetched.
+	// Reporting it whole would let acceptance miss a Closeout trailing the cut.
+	items := []proto.Item{
+		{ID: "u1", Role: "user", Kind: proto.KindText, Text: "Do it"},
+		{ID: "", Role: "assistant", Kind: proto.KindText, Text: "preview without the closeout", FullSize: 4000},
+	}
+	h := &fakeHost{}
+	text, whole := New(h, &Book{}).AnswerWhole(t.Context(), "box", "s1", items, "preview")
+	if whole {
+		t.Fatal("clipped item without an id must not be reported whole")
+	}
+	if text != "preview" {
+		t.Fatalf("expected the page preview text, got %q", text)
+	}
+	if ops := h.take(); len(ops) != 0 {
+		t.Fatalf("no re-fetch is possible without an id, got host calls %#v", ops)
+	}
+
+	// A non-clipped last item stays whole even without an id.
+	wholeItems := []proto.Item{{ID: "", Role: "assistant", Kind: proto.KindText, Text: "short answer"}}
+	if _, whole = New(&fakeHost{}, &Book{}).AnswerWhole(t.Context(), "box", "s1", wholeItems, "short answer"); !whole {
+		t.Fatal("an unclipped answer must be whole")
+	}
+}
+
 func TestLastTurnAnswer(t *testing.T) {
 	h := &fakeHost{turns: map[string][]proto.Item{
 		"box/s1": {{ID: "u1", Role: "user", Kind: proto.KindText, Text: "Do it"},

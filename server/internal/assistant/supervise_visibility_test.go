@@ -332,6 +332,7 @@ func TestInternalAcceptedReviewDisposition(t *testing.T) {
 			startHeldSupervision(t, s, f, "server", "conv1")
 			s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv1"})
 			args := map[string]any{"verdict": tc.verdict, "user_check": tc.userCheck}
+			args["auto_review_waiver"] = map[bool]any{true: map[string]any{"reason": "visibility fixture accepts the recorded review"}, false: nil}[tc.autoState == autoBlocking || tc.autoState == autoFailed]
 			if tc.verdict == reviewNeedsUser {
 				args["reason"] = "Choose whether the internal result should be published"
 				args["recommend"] = "Publish it"

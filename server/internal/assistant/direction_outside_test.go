@@ -288,6 +288,7 @@ func TestAssignedOutsideDirectionReviewFallsBackToMain(t *testing.T) {
 			e := outsideDirectionEnv(t, &memStore{})
 			direction := reportingDirection(t, e)
 			task := onBoxTask(t, e.s, "worker01", "conv1", false, "Evidence checked")
+			e.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "worker01", Agent: "claude", Status: proto.StatusDone})
 			// This ledger predates assignment validation. The worker has finished and is waiting for review.
 			v, _, err := e.s.updateSupervision(ctx, task.ID, func(v *Supervision) bool {
 				v.Supervisor, v.SupervisorSource, v.State = direction, "explicit", reviewPending

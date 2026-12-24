@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -296,7 +297,7 @@ func (s *Service) sendsSettle(ctx context.Context, key [2]string, id string, don
 	if take {
 		if t, ok := s.taskOf(ctx, mid, sid); ok && t.ID == id {
 			s.logf("task %s: the turn its agent %s/%s started while more for it was being sent is the task's: followed", id, mid, short(sid))
-			s.taskWorks(ctx, t, false, false, time.Time{})
+			s.taskWorks(codereview.WithTurnStartSource(ctx, mid, sid), t, false, false, time.Time{})
 			followed = true
 		} else {
 			s.logf("task %s: the turn its agent %s/%s started while more for it was being sent is other work: left closed", id, mid, short(sid))

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
+	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/codexgoal"
 	"github.com/nwverse/persona/server/internal/assistant/linkroles"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
@@ -144,7 +145,7 @@ func (ts *tasksState) firstClosedTurnLog(t *Todo, machine, session string, forma
 // already, agentSendNote.sent); any other turn leaves it closed, and its end makes nothing of it either (settleTurn
 // follows open tasks only). A turn that starts while such a send is still out waits for its answer (closedTurnHeld).
 func (s *Service) taskWorking(ctx context.Context, mid, sid string, row startRow) {
-	ctx, leave, in := s.tasks.turns.judging.Track(ctx, "")
+	ctx, leave, in := s.tasks.turns.judging.Track(codereview.WithTurnStartSource(ctx, mid, sid), "")
 	if !in {
 		return // stopped for good: the next service follows the turn (no reopening, no sends of more written)
 	}
@@ -1290,7 +1291,7 @@ func (s *Service) successorOpens(ctx context.Context, t Todo, started proto.Sess
 	}
 	s.logf("task %s: reopened: the owner's message started a new agent for it", t.ID)
 	if cur, ok := s.taskOf(ctx, started.MachineID, started.SessionID); ok && cur.ID == t.ID {
-		s.taskWorks(ctx, cur, false, false, time.Time{})
+		s.taskWorks(codereview.WithTurnStartSource(ctx, started.MachineID, started.SessionID), cur, false, false, time.Time{})
 	}
 }
 

@@ -3,10 +3,13 @@ package db
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,6 +22,36 @@ var ErrTodoRepositoryRevision = errors.New("todo repository links changed during
 
 // ErrTodoDeliveryChanged means the stage or completion contract changed after verification.
 var ErrTodoDeliveryChanged = errors.New("todo delivery changed during verification; retry the review")
+
+// ErrTodoCoveredByInvalid means a review's covered_by target is missing, closed, cancelled or failed.
+var ErrTodoCoveredByInvalid = errors.New("covered_by target is not an open task")
+
+// ErrTodoCoveredByChanged means the covered_by target's scope snapshot or active-agent binding drifted after the
+// review precheck. It wraps ErrTodoStateConflict so callers classify it as a retryable conflict.
+var ErrTodoCoveredByChanged = fmt.Errorf("%w: covered_by target scope or active agent changed after precheck", ErrTodoStateConflict)
+
+// CoveredByScopeFingerprint is the deterministic snapshot of a covered_by target's carrying scope: title, notes and
+// current done_when criteria. The assistant precheck and the transaction recheck hash the same canonical parts so a
+// post-precheck scope rewrite (or active-agent release) rolls the whole review back.
+func CoveredByScopeFingerprint(title, notes string, doneWhen []string) string {
+	h := sha256.New()
+	writePart := func(part string) {
+		_, _ = h.Write([]byte(strings.TrimSpace(part)))
+		_, _ = h.Write([]byte{0})
+	}
+	writePart(title)
+	writePart(notes)
+	for _, criterion := range doneWhen {
+		writePart(criterion)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// CoveredByScopeGuard binds the covered_by target to its precheck fingerprint and active-agent requirement.
+type CoveredByScopeGuard struct {
+	Fingerprint        string
+	RequireActiveAgent bool
+}
 
 const TodoStagesKey = "assistant.todo_stages"
 
@@ -153,6 +186,33 @@ func (d *DB) ListTodoSupervision(ctx context.Context) ([]TodoSupervisionRow, err
 	return out, rows.Err()
 }
 
+// GetTodoSupervisionTx reads one todo's supervision ledger inside the caller's transaction.
+func GetTodoSupervisionTx(ctx context.Context, tx pgx.Tx, todoID string) (TodoSupervisionRow, bool, error) {
+	var r TodoSupervisionRow
+	var when, auto, waits, ownerWork, criteria []byte
+	err := tx.QueryRow(ctx, `SELECT todo_id, supervisor, done_when, expect_minutes, state, round, reviews, auto_review, waits, owner_work, updated_at, criteria, pending_since, supervisor_source, cardless_told_at, investigation_findings, followed_up_at, resumed_at, quiet_until, quiet_since
+		FROM todo_supervision WHERE todo_id = $1`, todoID).Scan(&r.TodoID, &r.Supervisor, &when, &r.ExpectMinutes, &r.State, &r.Round, &r.Reviews, &auto, &waits, &ownerWork, &r.UpdatedAt, &criteria, &r.PendingSince, &r.SupervisorSource, &r.CardlessToldAt, &r.InvestigationFindings, &r.FollowedUpAt, &r.ResumedAt, &r.QuietUntil, &r.QuietSince)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TodoSupervisionRow{}, false, nil
+	}
+	if err != nil {
+		return TodoSupervisionRow{}, false, err
+	}
+	if len(auto) > 0 {
+		r.AutoReview = auto
+	}
+	if len(waits) > 0 {
+		r.Waits = waits
+	}
+	if len(ownerWork) > 0 && string(ownerWork) != "[]" {
+		r.OwnerWork = ownerWork
+	}
+	_ = json.Unmarshal(when, &r.DoneWhen)
+	_ = json.Unmarshal(criteria, &r.Criteria)
+	r.Criteria = AlignTodoCriteria(r.DoneWhen, r.Criteria)
+	return r, true, nil
+}
+
 // TodoSupervisionGuard binds an asynchronous update or answer to its observed execution.
 type TodoSupervisionGuard struct {
 	Delivery         *TodoReviewGuard
@@ -165,6 +225,11 @@ type TodoSupervisionGuard struct {
 	// Pipeline writes the collaboration pipeline row in the same transaction as the ledger change. A conflict rolls
 	// back the whole commit, so the caller can retry from a fresh document without a half-recorded review.
 	Pipeline *TodoRolePipelineWrite
+	// CoveredByTarget writes the covered_by edge in the SAME transaction as the ledger change and re-checks the
+	// target's open state, scope fingerprint and active-agent binding under ordered row locks. A drift rolls the
+	// ledger and edge back together so a parked review can never survive without its carrier edge.
+	CoveredByTarget string
+	CoveredByScope  *CoveredByScopeGuard
 }
 
 func (e todoStateEdit) checkSupervision(prior *time.Time) error {
@@ -177,6 +242,21 @@ func (e todoStateEdit) checkSupervision(prior *time.Time) error {
 // PutTodoSupervision commits a ledger change and any execution transition it describes together.
 func (d *DB) PutTodoSupervision(ctx context.Context, r TodoSupervisionRow) error {
 	return d.Transaction(ctx, func(tx pgx.Tx) error {
+		if r.StateGuard.CoveredByTarget != "" {
+			// Ordered locks (source,target) before the source state edit, matching ReviewTodo's lock order.
+			target, err := lockReviewTodos(ctx, tx, r.TodoID, r.StateGuard.CoveredByTarget)
+			if err != nil {
+				return err
+			}
+			if err := reviewCoveredByTargetError(target, r.StateGuard.CoveredByTarget); err != nil {
+				return err
+			}
+			if r.StateGuard.CoveredByScope != nil {
+				if err := checkCoveredByScopeTx(ctx, tx, target, r.StateGuard.CoveredByScope); err != nil {
+					return err
+				}
+			}
+		}
 		current, edit, err := lockTodoStateEdit(ctx, tx, r.TodoID, d.todoState)
 		if err != nil {
 			return err
@@ -238,8 +318,16 @@ func (d *DB) PutTodoSupervision(ctx context.Context, r TodoSupervisionRow) error
 		}
 		if r.StateGuard.DirectionID != nil {
 			_, err = tx.Exec(ctx, `UPDATE todos SET direction_id = $2, direction_stored = true WHERE id = $1 AND (NOT $3 OR direction_id = '')`, r.TodoID, *r.StateGuard.DirectionID, r.StateGuard.DirectionIfEmpty)
+			if err != nil {
+				return err
+			}
 		}
-		return err
+		if r.StateGuard.CoveredByTarget != "" {
+			if _, err = tx.Exec(ctx, `UPDATE todos SET covered_by = $2, updated_at = $3 WHERE id = $1`, r.TodoID, r.StateGuard.CoveredByTarget, r.UpdatedAt); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -315,6 +403,22 @@ func putTodoSupervision(ctx context.Context, q execer, r TodoSupervisionRow) err
 	return nil
 }
 
+// TodoReviewReads is the narrow transaction-scoped read surface a TodoReviewGuard.CheckTx may use.
+type TodoReviewReads interface {
+	TodoSupervisionForReview(ctx context.Context, todoID string) (TodoSupervisionRow, bool, error)
+	TodoDecisionsForReview(ctx context.Context, todoID string) ([]TodoDecisionRow, error)
+}
+
+type reviewTxReads struct{ tx pgx.Tx }
+
+func (r reviewTxReads) TodoSupervisionForReview(ctx context.Context, todoID string) (TodoSupervisionRow, bool, error) {
+	return GetTodoSupervisionTx(ctx, r.tx, todoID)
+}
+
+func (r reviewTxReads) TodoDecisionsForReview(ctx context.Context, todoID string) ([]TodoDecisionRow, error) {
+	return ListTodoDecisionsTx(ctx, r.tx, todoID)
+}
+
 // TodoReviewGuard binds acceptance to the execution and delivery evidence the reviewer checked.
 type TodoReviewGuard struct {
 	Run                *TodoRun
@@ -323,6 +427,15 @@ type TodoReviewGuard struct {
 	PriorSupervisionAt *time.Time
 	Stage              *TodoReviewStage
 	CheckCompletion    func(TaskBriefRow, json.RawMessage) error
+	// CheckTx re-validates persisted facts (for example an owner decision) inside the close
+	// transaction before any write; a non-nil error rolls the whole close back.
+	CheckTx func(context.Context, TodoReviewReads) error
+	// CoveredBy records the open task carrying the remaining work, written in the same transaction
+	// as the closure and ledger so a failure cannot leave a closed task without its carrier edge.
+	CoveredBy string
+	// CoveredByScope re-validates the CoveredBy target's precheck scope fingerprint and active-agent binding
+	// inside the close transaction after both rows are locked; a drift rolls the entire review back.
+	CoveredByScope *CoveredByScopeGuard
 	// Pipeline writes the collaboration pipeline row in the same transaction as the task closure and ledger, so a
 	// conflict rolls the whole review back for a retryable result.
 	Pipeline *TodoRolePipelineWrite
@@ -402,6 +515,17 @@ func reviewDoneTodo(ctx context.Context, tx pgx.Tx, id, reason string, accepted 
 	if err := checkProjectionWriter(ctx, tx); err != nil {
 		return nil, false, err
 	}
+	coveredBy := strings.TrimSpace(expected.CoveredBy)
+	var coveredTarget *TodoRow
+	if coveredBy != "" {
+		if coveredBy == id {
+			return nil, false, fmt.Errorf("%w: task %q cannot cover itself", ErrTodoCoveredByInvalid, coveredBy)
+		}
+		var err error
+		if coveredTarget, err = lockReviewTodos(ctx, tx, id, coveredBy); err != nil {
+			return nil, false, err
+		}
+	}
 	cur, edit, err := lockTodoStateEdit(ctx, tx, id, machine)
 	if err != nil {
 		return nil, false, err
@@ -415,6 +539,11 @@ func reviewDoneTodo(ctx context.Context, tx pgx.Tx, id, reason string, accepted 
 	if expected.RepoRevision != nil && edit.record.RepoRevision != *expected.RepoRevision {
 		return nil, false, ErrTodoRepositoryRevision
 	}
+	if expected.CheckTx != nil {
+		if err := expected.CheckTx(ctx, reviewTxReads{tx}); err != nil {
+			return nil, false, err
+		}
+	}
 	if err := expected.checkDelivery(ctx, tx, id); err != nil {
 		return nil, false, err
 	}
@@ -426,6 +555,16 @@ func reviewDoneTodo(ctx context.Context, tx pgx.Tx, id, reason string, accepted 
 			err = putTodoRolePipelineTx(ctx, tx, id, expected.Pipeline)
 		}
 		return nil, false, err
+	}
+	if coveredBy != "" {
+		if err := reviewCoveredByTargetError(coveredTarget, coveredBy); err != nil {
+			return nil, false, err
+		}
+		if expected.CoveredByScope != nil {
+			if err := checkCoveredByScopeTx(ctx, tx, coveredTarget, expected.CoveredByScope); err != nil {
+				return nil, false, err
+			}
+		}
 	}
 	if expected.OwnerPassAt != nil {
 		// Acceptance belongs to the round that asked for it. Closing and reopening
@@ -464,10 +603,85 @@ func reviewDoneTodo(ctx context.Context, tx pgx.Tx, id, reason string, accepted 
 	if err := writeTodoCompletion(ctx, tx, cur, edit, by, reason, at, ledger); err != nil {
 		return nil, false, err
 	}
+	if coveredBy != "" {
+		if _, err := tx.Exec(ctx, `UPDATE todos SET covered_by = $2 WHERE id = $1`, id, coveredBy); err != nil {
+			return nil, false, err
+		}
+		cur.CoveredBy = coveredBy
+	}
 	if err := putTodoRolePipelineTx(ctx, tx, id, expected.Pipeline); err != nil {
 		return nil, false, err
 	}
 	return cur, true, nil
+}
+
+// lockReviewTodos locks the reviewed source and its covered_by target in ID order, so two
+// concurrent reviews cannot deadlock on each other's rows. The target is locked before any
+// closure or edge write, so a target closed by another transaction rolls the whole commit back.
+func lockReviewTodos(ctx context.Context, tx pgx.Tx, sourceID, targetID string) (*TodoRow, error) {
+	ids := []string{sourceID, targetID}
+	slices.Sort(ids)
+	var target *TodoRow
+	for _, id := range ids {
+		if _, err := lockTodoAppointmentTx(ctx, tx, id); err != nil {
+			return nil, err
+		}
+		row, err := getTodo(ctx, tx, id, true)
+		if err != nil {
+			if id == targetID && errors.Is(err, ErrTodoNotFound) {
+				return nil, fmt.Errorf("%w: task %q does not exist", ErrTodoCoveredByInvalid, targetID)
+			}
+			return nil, err
+		}
+		if id == targetID {
+			target = row
+		}
+	}
+	return target, nil
+}
+
+func reviewCoveredByTargetError(target *TodoRow, targetID string) error {
+	if target == nil {
+		return fmt.Errorf("%w: task %q does not exist", ErrTodoCoveredByInvalid, targetID)
+	}
+	if target.DoneAt != nil || target.DoneBy == DoneByCancelled || target.StartError != "" {
+		return fmt.Errorf("%w: task %q is already closed", ErrTodoCoveredByInvalid, targetID)
+	}
+	return nil
+}
+
+// checkCoveredByScopeTx re-validates a covered_by target inside the review transaction after the source and target
+// rows are locked in ID order. It fails closed (rolling the review back) when the target's scope fingerprint
+// drifted from the precheck snapshot or its last active agent was released/dismissed.
+func checkCoveredByScopeTx(ctx context.Context, tx pgx.Tx, target *TodoRow, guard *CoveredByScopeGuard) error {
+	if target == nil || guard == nil {
+		return nil
+	}
+	if guard.Fingerprint != "" {
+		// Read done_when only when a fingerprint is actually bound: older partial-migration fixtures may lack
+		// later supervision columns, and an unbound edge must keep working exactly as before.
+		var doneWhen []string
+		if sup, ok, err := GetTodoSupervisionTx(ctx, tx, target.ID); err != nil {
+			return err
+		} else if ok {
+			doneWhen = sup.DoneWhen
+		}
+		if current := CoveredByScopeFingerprint(target.Title, target.Notes, doneWhen); current != guard.Fingerprint {
+			return fmt.Errorf("%w: task %q scope changed after precheck", ErrTodoCoveredByChanged, target.ID)
+		}
+	}
+	if guard.RequireActiveAgent {
+		var active int
+		if err := tx.QueryRow(ctx,
+			`SELECT count(*) FROM todo_agents WHERE todo_id = $1 AND released_at IS NULL AND dismissed_at IS NULL`,
+			target.ID).Scan(&active); err != nil {
+			return err
+		}
+		if active == 0 {
+			return fmt.Errorf("%w: task %q has no active agent after precheck", ErrTodoCoveredByChanged, target.ID)
+		}
+	}
+	return nil
 }
 
 // LinkTodoReviewer records the independent reviewer of a supervised task's change (#2173) on its todo: source

@@ -33,9 +33,9 @@ func TestAcceptanceGapsRefuseBareAccepted(t *testing.T) {
 		wantRefuse  bool
 	}{
 		{"unmet check", "The analysis is ready.", []ReviewCheck{{Criterion: "Production validation", Met: false, Evidence: "Not run"}}, true},
-		{"report Missing advisory on all-met", gapReport("Missing", "Production validation"), metChecks(), false},
-		{"report Waiting only advisory on all-met", gapReport("Waiting", "Platform approval for the launch gate"), metChecks(), false},
-		{"report legacy missing advisory on all-met", gapReport("还缺", "Production validation"), metChecks(), false},                                                        // i18n-ignore: legacy field label
+		{"report Missing refuses all-met", gapReport("Missing", "Production validation"), metChecks(), true},
+		{"report Waiting refuses all-met", gapReport("Waiting", "Platform approval for the launch gate"), metChecks(), true},
+		{"report legacy missing refuses all-met", gapReport("还缺", "Production validation"), metChecks(), true},                                                             // i18n-ignore: legacy field label
 		{"pending Chinese verification advisory on met", "The analysis is ready.", []ReviewCheck{{Criterion: "Production validation", Met: true, Evidence: "待验证"}}, false}, // i18n-ignore: agent evidence
 		{"missing Chinese screenshots advisory on met", "The analysis is ready.", []ReviewCheck{{Criterion: "Production validation", Met: true, Evidence: "仍缺截图"}}, false}, // i18n-ignore: agent evidence
 		{"explicit evidence wording advisory on met", "The analysis is ready.", []ReviewCheck{{Criterion: "Production validation", Met: true, Evidence: "Production verification is still missing"}}, false},
@@ -117,11 +117,11 @@ func TestAcceptanceGapsDeferredScopeAliases(t *testing.T) {
 					checks[0] = ReviewCheck{Criterion: criterion, Met: false, Evidence: "Not run"}
 				case "closeout by title":
 					reply = gapReport("Missing", "Production sign-off and validation")
-					title, scope = "Production validation", "Track production validation separately"
+					title, scope = "Production sign-off and validation", "Track production sign-off and validation separately"
 				case "closeout by notes":
 					reply = gapReport("Waiting", "Production sign-off and validation")
-					title, notes = "Follow-up actions", "Production validation on a real release"
-					scope = "Track production validation separately"
+					title, notes = "Follow-up actions", "Production sign-off and validation on a real release"
+					scope = "Track production sign-off and validation separately"
 				}
 				s, _, todo := acceptanceGapTask(t, reply)
 				setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = policy })
@@ -199,7 +199,7 @@ func TestAcceptanceGapsCriterionAliasDoesNotCoverAnotherCheck(t *testing.T) {
 }
 
 func TestAcceptanceGapsReadFullClippedReport(t *testing.T) {
-	// Raw agent closeout Missing/Waiting lines do not hard-refuse an all-met acceptance.
+	// A clipped preview is re-fetched in full so a Closeout Missing line past the preview still refuses.
 	s, f, todo := acceptanceGapTask(t, "The available work is complete.")
 	setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
 	gap := "Long report production sign-off"
@@ -223,14 +223,14 @@ func TestAcceptanceGapsReadFullClippedReport(t *testing.T) {
 	_, err := s.runTool(t.Context(), "server", "conv1", "task_review", reviewRaw(t, todo.ID, map[string]any{
 		"verdict": reviewAccepted, "note": "Verified result", "checks": metChecks(),
 	}))
-	failSupervisionIf(t, err != nil, "raw closeout Missing line should not hard-refuse all-met acceptance: %v", err)
-	if cur := todoNow(s, todo.ID); cur.DoneAt == nil {
-		t.Fatal("all-met acceptance did not close task")
+	failSupervisionIf(t, err == nil || !strings.Contains(err.Error(), "outstanding acceptance gap") || !strings.Contains(err.Error(), gap), "raw closeout Missing line past preview did not refuse: %v", err)
+	if cur := todoNow(s, todo.ID); cur.DoneAt != nil {
+		t.Fatal("refused acceptance closed task")
 	}
 }
 
 func TestAcceptanceGapsIgnoreTurnsFromOtherRequests(t *testing.T) {
-	// Raw closeout Missing lines never hard-refuse an all-met task_review(accepted), regardless of turn attribution.
+	// Unattributed turns never gate all-met acceptance; this task's own attributed Closeout Missing line refuses.
 	cases := []struct {
 		name string
 		ask  func(notes string) string
@@ -251,8 +251,8 @@ func TestAcceptanceGapsIgnoreTurnsFromOtherRequests(t *testing.T) {
 				"verdict": reviewAccepted, "note": "Verified result", "checks": metChecks(),
 			}))
 			current := todoNow(s, todo.ID)
-			failSupervisionIf(t, err != nil, "raw closeout Missing report hard-blocked all-met acceptance: %v", err)
-			failSupervisionIf(t, current.DoneAt == nil, "all-met acceptance did not close task")
+			refuse := tc.name == "this task request"
+			failSupervisionIf(t, (err != nil) != refuse || (current.DoneAt == nil) != refuse, "turn attribution err=%v done=%v", err, current.DoneAt != nil)
 		})
 	}
 }
@@ -462,7 +462,6 @@ func TestAcceptanceGapsDeclineRequiresRationale(t *testing.T) {
 	}
 }
 
-// multiScopeReviewTask creates a supervised task and drives its agent to pending review.
 func multiScopeReviewTask(t *testing.T, title, prompt string, doneWhen []string, lastText string) (*Service, *fakeHub, Todo) {
 	t.Helper()
 	s, f := newQuietServiceOn(t, nil)
@@ -510,8 +509,6 @@ func TestAcceptLeavesBriefScopeToSupervisor(t *testing.T) {
 	}
 }
 
-// Verify acceptlanding.EvidenceHasGap keeps its predicate matrix while task_review(accepted) treats
-// Met: true evidence wording as advisory rather than hard-refusing.
 func TestGoalAcceptanceMatrix(t *testing.T) {
 	for _, tc := range []struct {
 		text string

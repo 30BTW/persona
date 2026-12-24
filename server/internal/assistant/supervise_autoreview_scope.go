@@ -25,7 +25,6 @@ const (
 	whyReviewNoOwner    = "该工作树没有可核实的任务独占归属"       // i18n-ignore: supervisor prompt
 	whyReviewShared     = "其他活跃会话或未结束任务也使用此工作树"    // i18n-ignore: supervisor prompt
 	whyReviewMoved      = "本轮评审绑定的 Worker 或工作树已变更" // i18n-ignore: supervisor prompt
-	whyReviewDisabled   = "自动代码审查已关闭"              // i18n-ignore: supervisor prompt
 	whyReviewSkip       = "已跳过自动代码审查："             // i18n-ignore: supervisor prompt
 )
 
@@ -200,7 +199,7 @@ func (s *Service) reviewDirOccupied(ctx context.Context, todoID string, worker p
 func (s *Service) autoReviewSource(ctx context.Context, t Todo, run AutoReview) (proto.Session, []proto.Session, string) {
 	target := s.autoReviewConfigTarget(ctx)
 	if runAllowed, _, _ := codereview.EvaluatePolicy(s.todoDirectionPolicy(ctx, t), target.Configured); !runAllowed {
-		return proto.Session{}, nil, whyReviewDisabled
+		return proto.Session{}, nil, codereview.WhyReviewDisabled
 	}
 	c, dir, list, why := s.autoReviewTargetWithList(ctx, t)
 	if why != "" {

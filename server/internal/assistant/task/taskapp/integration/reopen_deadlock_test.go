@@ -1552,7 +1552,7 @@ func TestNotDoneBeforePRMergeThenMergedArchivedWorkerAccepts(t *testing.T) {
 	}{
 		{"archived_row_listed", true, false, false, false, false, false, false},
 		{"archived_row_unlisted", false, false, false, false, false, false, false},
-		{"archived_row_unlisted_unreadable_transcript", false, true, false, false, false, false, false},
+		{"archived_row_unlisted_unreadable_transcript", false, true, false, false, false, false, true},
 		{"archived_row_unlisted_new_round_after_check", false, false, true, false, false, false, true},
 		{"archived_row_unlisted_open_round_after_check", false, false, false, true, false, true, false},
 		{"open_turn_after_not_done_still_refused", true, false, false, true, false, true, false},
@@ -1654,8 +1654,12 @@ func TestNotDoneBeforePRMergeThenMergedArchivedWorkerAccepts(t *testing.T) {
 			})
 			judged := hub2.judgeCalls.Load() - beforeJudge
 			if tc.wantErr {
-				if err == nil || !strings.Contains(err.Error(), "new round of work") {
-					t.Fatalf("expected refusal, got res=%q err=%v judged=%d", res, err, judged)
+				want := "new round of work"
+				if tc.unreadable {
+					want = "could not be read in full"
+				}
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("expected refusal containing %q, got res=%q err=%v judged=%d", want, res, err, judged)
 				}
 				return
 			}

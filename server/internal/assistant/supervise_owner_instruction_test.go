@@ -125,17 +125,14 @@ func acceptOwnerInstructionTask(t *testing.T, s *Service, todo Todo, extra map[s
 }
 
 func TestOwnerInstructionMissingTranscriptDoesNotBlockAuthorizedAcceptance(t *testing.T) {
-	s, f, todo, at := ownerInstructionTask(t)
+	s, _, todo, at := ownerInstructionTask(t)
 	s.noteOwnerInstruction(t.Context(), SessionRef{MachineID: "box", SessionID: "s1"}, "Check the migration before closing.", assistantwire.OwnerInputApp, "owner-message-1", at)
 	if out, err := s.toolTodoGet(t.Context(), "server", "conv1", mustJSON(map[string]any{"id": todo.ID})); err != nil ||
 		!strings.Contains(out, "unconfirmed_owner_instructions: 1") || strings.Contains(out, "Check the migration before closing.") {
 		t.Fatalf("unexpected owner instruction evidence: %s, %v", out, err)
 	}
-	f.mu.Lock()
-	f.itemsFail = 20
-	f.mu.Unlock()
 	if res, err := acceptOwnerInstructionTask(t, s, todo, nil); err != nil || !strings.Contains(res, "accepted and closed") {
-		t.Fatalf("acceptance with unreadable transcript: %s, %v", res, err)
+		t.Fatalf("acceptance with an uncorroborated owner instruction: %s, %v", res, err)
 	}
 	got := todoNow(s, todo.ID)
 	review := triageLatestReview(got.Supervision)

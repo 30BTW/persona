@@ -139,7 +139,7 @@ func negatedBefore(pre string) bool {
 // stageOf reads a reply on its own. A structured closeout may name a PR, and unbound legacy tasks can use a single
 // unambiguous PR from prose.
 func stageOf(text string) (stage, pr string) {
-	if deliveryCloseout(text) != "" {
+	if closeout.DeliveryBlock(text) != "" {
 		pr = prLink.FindString(closeoutPRRef(text))
 		return stageFromReply(text, pr != ""), pr
 	}
@@ -193,7 +193,7 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 	structured := t.hasStructuredDelivery(brief)
 	urls := taskRepositoryReportLinks(text)
 	references := linkroles.ReferenceReportLinks(text, urls)
-	block := deliveryCloseout(text)
+	block := closeout.DeliveryBlock(text)
 	var rows []repository.TaskRepository
 	bindingsRead := true
 	if block == "" && !structured && t.PRURL == "" && len(t.PRs) == 0 && (len(urls) != 0 || strings.Contains(text, "#")) {

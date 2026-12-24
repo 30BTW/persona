@@ -84,10 +84,11 @@ type AutoReview struct {
 	Count            int                             `json:"count"`
 	Blocking         int                             `json:"blocking"`
 	ReworkRound      int                             `json:"rework_round,omitempty"`
-	Turns            int                             `json:"turns,omitempty"`
-	ToolCalls        int                             `json:"tool_calls,omitempty"`
-	DedupJoined      bool                            `json:"dedup_joined,omitempty"`
-	Error            string                          `json:"error,omitempty"`
+	assistantwire.ReworkState
+	Turns       int    `json:"turns,omitempty"`
+	ToolCalls   int    `json:"tool_calls,omitempty"`
+	DedupJoined bool   `json:"dedup_joined,omitempty"`
+	Error       string `json:"error,omitempty"`
 
 	workerSessionID string
 }
@@ -100,9 +101,9 @@ func (a *AutoReview) viewInput(todoID string, now time.Time) assistantwire.AutoR
 		TodoID: wireids.TodoID(todoID), RunState: assistantwire.AutoReviewRunState(a.State),
 		Outcome: a.Outcome, Launcher: a.Launcher, Model: a.Model,
 		WorkerLauncher: a.WorkerLauncher, WorkerModel: a.WorkerModel, SameModelWarning: a.SameModelWarning,
-		StartedAt: a.StartedAt, DeadlineAt: a.DeadlineAt, Now: now,
+		ReviewID: assistantwire.AutoReviewID(a.ID), StartedAt: a.StartedAt, DeadlineAt: a.DeadlineAt, Now: now, ReworkStartedAt: a.ReworkStartedAt,
 		Count: a.Count, Blocking: a.Blocking, ReworkRound: a.ReworkRound,
-		Turns: a.Turns, ToolCalls: a.ToolCalls, FailureText: a.Error, DedupJoined: a.DedupJoined,
+		Turns: a.Turns, ToolCalls: a.ToolCalls, FailureText: a.Error, Findings: a.Findings, FindingsTruncated: codereview.FindingsHaveCutMarker(a.Findings), DedupJoined: a.DedupJoined,
 	}
 }
 
@@ -259,7 +260,7 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 			s.endAutoReview(ctx, todoID, run.ID, reviewEnd{skipped: true})
 			return
 		case resolved.noChange:
-			s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: whyNoChange})
+			s.endAutoReview(ctx, todoID, run.ID, reviewEnd{skipped: true, failed: whyNoChange})
 			return
 		case resolved.mainCheckout:
 			s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: whyReviewMain})
@@ -278,7 +279,7 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 		run.OtherRepos = otherRepos
 	} else {
 		if len(rev.Files) == 0 && !rev.Truncated {
-			s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: whyNoChange})
+			s.endAutoReview(ctx, todoID, run.ID, reviewEnd{skipped: true, failed: whyNoChange})
 			return
 		}
 		if key(rev.Root) != key(run.Cwd) {
@@ -292,7 +293,7 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 	// Resolve and validate read-only reviewer (preferring a heterogeneous fallback) BEFORE worktree.snapshot.
 	candidates := codereview.LoadAutoReviewCandidates(ctx, s.models(), s.reviewConfig(ctx))
 	if len(candidates) == 0 {
-		s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: whyReviewDisabled, outcome: assistantwire.AutoReviewOutcomeUnavailable})
+		s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: codereview.WhyReviewDisabled, outcome: assistantwire.AutoReviewOutcomeUnavailable})
 		return
 	}
 	var workerFallback string
@@ -375,7 +376,7 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 	err = s.call(qctx, run.MachineID, "worktree.snapshot", map[string]any{"cwd": repoRoot, "name_hint": t.Title}, &snap)
 	cancel()
 	if err != nil || snap.Path == "" {
-		why := codereview.WhyNoCopy + errText(err)
+		why := codereview.WhyNoCopy + codereview.ErrText(err)
 		failStart("", why, assistantwire.AutoReviewOutcomeFailed)
 		s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: why})
 		return
@@ -521,13 +522,6 @@ func (s *Service) readyAutoReviewState(ctx context.Context, todoID string, run A
 	return t, worker, list, ok && t.DoneAt == nil
 }
 
-func errText(err error) string {
-	if err == nil {
-		return "the node made none"
-	}
-	return err.Error()
-}
-
 // updateAutoReview changes run id of todo id while it runs; false when it no longer does (ended, replaced, no ledger).
 func (s *Service) updateAutoReview(ctx context.Context, todoID, id string, change func(*AutoReview)) bool {
 	ok := false
@@ -646,9 +640,12 @@ func (s *Service) endAutoReview(ctx context.Context, todoID, id string, e review
 		if usage.ToolCalls > 0 {
 			a.ToolCalls = usage.ToolCalls
 		}
-		endState, endOut, endErr, endFindings, endCount, endBlocking := codereview.ClassifyAutoReviewEnd(
-			e.cancelled, e.failed, e.skipped, e.outcome, clipMiddle(findings, codereview.FindingMaxRunes), count, blocking, marked, a.OtherRepos)
+		clippedFindings, _ := codereview.ClipFindings(findings)
+		endState, endOut, endErr, endFindings, endCount, endBlocking := codereview.ClassifyAutoReviewEnd(e.cancelled, e.failed, e.skipped, e.outcome, clippedFindings, count, blocking, marked, a.OtherRepos)
 		a.State, a.Outcome, a.Error = string(endState), endOut, endErr
+		if e.skipped && e.failed == whyNoChange {
+			a.Error = whyNoChange
+		}
 		if e.cancelled == "" && !e.skipped && e.failed == "" {
 			a.Findings, a.Count, a.Blocking = endFindings, endCount, endBlocking
 		}
@@ -670,7 +667,7 @@ func (s *Service) endAutoReview(ctx context.Context, todoID, id string, e review
 		case a.State == autoBlocking && a.Error == "" && worker.SessionID != "" &&
 			!s.tasks.softFail.Load().IsSuppressed(s.canonical(worker.MachineID), worker.SessionID) &&
 			codereview.CanAutoRework(reviewerRounds) && v.stalledReworkRounds() < reworkCap && v.Round < maxTotalReworkRounds:
-			beforeRework = *v
+			beforeRework = *v.clone()
 			round, stalled := v.applyReworkAccounting("")
 			v.State = reviewRework
 			a.ReworkRound = reviewerRounds + 1
@@ -744,7 +741,13 @@ func (s *Service) sendAutoReviewRework(ctx context.Context, t Todo, worker proto
 	sctx, cancel := s.tasks.turns.judging.Detach(ctx, 90*time.Second)
 	defer cancel()
 	var skip string
-	_, err := s.sendTaskInputTo(sctx, t, worker, text, false, nil, func(ctx context.Context) error {
+	attemptToken := randomHex(12) // one token per attempt; a late old receipt cannot confirm a newer pending
+	confirm := func(cctx context.Context, c proto.Session) {
+		s.updateReviewRework(cctx, t.ID, func(v *Supervision, a *AutoReview) bool {
+			return currentRework(v) && codereview.ConfirmReworkDispatch(&a.ReworkState, time.Now().UTC(), attemptToken, a.ID, a.Round, c.MachineID, c.SessionID)
+		})
+	}
+	_, err := s.sendTaskInputTo(codereview.WithReworkDelivered(sctx, confirm), t, worker, text, false, nil, true, func(ctx context.Context) error {
 		current, ok := s.todoNow(t.ID)
 		if !ok || !currentRework(current.Supervision) || !s.taskWorkCurrent(t.ID, work) {
 			return db.ErrTodoSupervisionChanged
@@ -758,9 +761,27 @@ func (s *Service) sendAutoReviewRework(ctx context.Context, t Todo, worker proto
 		if skip != "" {
 			return errors.New(skip)
 		}
+		marked := false
+		_, _, perr := s.updateSupervisionGuarded(ctx, t.ID, func(cur Todo) bool { return cur.DoneAt == nil }, func(v *Supervision) bool {
+			if !currentRework(v) || !codereview.BeginReworkDispatch(&v.AutoReview.ReworkState, time.Now().UTC(), run.ID, run.Round, attemptToken, worker.MachineID, worker.SessionID) {
+				return false
+			}
+			marked = true
+			return true
+		})
+		if perr != nil {
+			return perr
+		}
+		if !marked {
+			return db.ErrTodoSupervisionChanged
+		}
 		return nil
 	})
-	if skip != "" {
+	if skip != "" || err != nil && !errors.Is(err, db.ErrTodoSupervisionChanged) && !errors.Is(err, db.ErrTodoCompleted) {
+		reason := skip
+		if reason == "" {
+			reason = codereview.WhyReworkUnsent + err.Error()
+		}
 		v, changed, uerr := s.updateSupervisionGuarded(ctx, t.ID, func(cur Todo) bool {
 			return cur.DoneAt == nil && s.taskWorkCurrent(t.ID, work)
 		}, func(v *Supervision) bool {
@@ -769,21 +790,29 @@ func (s *Service) sendAutoReviewRework(ctx context.Context, t Todo, worker proto
 			}
 			v.State, v.Waits, v.ResumedAt = reviewPending, nil, nil
 			v.Round, v.StalledReworkRounds, v.Reviews = before.Round, before.StalledReworkRounds, before.Reviews
-			v.AutoReview.Error = skip
+			v.AutoReview.Error = reason
+			codereview.CancelReworkDispatchAttempt(&v.AutoReview.ReworkState, attemptToken, run.ID, run.Round, worker.MachineID, worker.SessionID)
+			if before.AutoReview != nil {
+				v.AutoReview.ReworkRound = before.AutoReview.ReworkRound
+			}
 			return true
 		})
 		if uerr != nil {
 			s.logf("task %s: hold unsafe review rework: %v", t.ID, uerr)
 		}
-		if changed {
-			s.signal(superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(&v), Detail: run.Judged})
+		if skip != "" {
+			if changed {
+				s.signal(superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(&v), Detail: run.Judged})
+			}
+			return
 		}
-		return
-	}
-	if err != nil && !errors.Is(err, db.ErrTodoSupervisionChanged) && !errors.Is(err, db.ErrTodoCompleted) {
 		s.logf("task %s: review rework: %v", t.ID, err)
 		s.signal(superviseSignal{Todo: t.ID, Kind: sigIdle, Key: "review@" + run.ID, Handoff: true,
-			Detail: codereview.WhyReworkUnsent + err.Error()})
+			Detail: reason})
+		return
+	}
+	if err != nil {
+		return
 	}
 }
 
@@ -870,15 +899,99 @@ func (s *Service) runsOfReviewer(ctx context.Context, machine, sid string) []run
 	return out
 }
 
-// autoReviewWorking: one of supervised task t's agents started a turn: a review running on its last work is moot.
 func (s *Service) autoReviewWorking(ctx context.Context, t Todo) {
-	if v := t.Supervision; v != nil && v.AutoReview != nil && v.AutoReview.State == autoRunning {
-		s.endAutoReview(ctx, t.ID, v.AutoReview.ID, reviewEnd{cancelled: codereview.WhyAgentWorks})
+	v := t.Supervision
+	if v == nil || v.AutoReview == nil {
+		return
+	}
+	a := v.AutoReview
+	if a.State == autoRunning {
+		s.endAutoReview(ctx, t.ID, a.ID, reviewEnd{cancelled: codereview.WhyAgentWorks})
+		return
+	}
+	if !a.ReworkStartedAt.IsZero() || v.Round <= a.Round || (a.State != autoBlocking && a.State != autoFailed) {
+		return
+	}
+	machine, session := codereview.TurnStartSourceFrom(ctx)
+	if machine == "" || session == "" {
+		return
+	}
+	id, now := a.ID, time.Now().UTC()
+	workers := s.reworkWorkerViews(ctx, t)
+	s.updateReviewRework(ctx, t.ID, func(v *Supervision, a *AutoReview) bool {
+		if a.ID != id || !a.ReworkStartedAt.IsZero() || v.Round <= a.Round || (a.State != autoBlocking && a.State != autoFailed) {
+			return false
+		}
+		eligible := codereview.IsActiveReworkWorker(machine, session, a.MachineID, a.SessionID, func(m string) bool { return s.sameMachine(m, machine) }, workers)
+		applied := codereview.ApplyReworkTurn(&a.ReworkState, now, machine, session, eligible)
+		cached := eligible && a.Escalation != nil && codereview.ObserveEscalationTurn(&a.ReworkState, now, machine, session)
+		return applied || cached
+	})
+}
+func (s *Service) reworkWorkerViews(ctx context.Context, t Todo) []codereview.WorkerTurn {
+	views := make([]codereview.WorkerTurn, 0, len(t.Agents))
+	for _, ag := range t.Agents {
+		ro := false
+		if c, ok := s.session(ctx, ag.MachineID, ag.SessionID); ok && c.ReadOnlyReason != "" {
+			ro = true
+		}
+		views = append(views, codereview.NewWorkerTurn(ag.MachineID, ag.SessionID, ag.Source, ag.StartError, ag.ReleasedAt != nil, ag.DismissedAt != nil, ro))
+	}
+	return views
+}
+
+// updateReviewRework runs change on the task's current auto-review under the write boundary.
+func (s *Service) updateReviewRework(ctx context.Context, todoID string, change func(*Supervision, *AutoReview) bool) {
+	if _, _, err := s.updateSupervisionGuarded(ctx, todoID, func(cur Todo) bool { return cur.DoneAt == nil }, func(v *Supervision) bool {
+		return v.AutoReview != nil && change(v, v.AutoReview)
+	}); err != nil {
+		s.logf("task %s: review rework dispatch: %v", todoID, err)
 	}
 }
 
-// ---- the tick ----
+func (s *Service) sendReviewRework(ctx context.Context, t Todo, text string) (string, error) {
+	token := randomHex(12)
+	var boundMachine, boundSession string
+	isRework := func(v *Supervision, a *AutoReview) bool {
+		return v.State == reviewRework && v.Round > a.Round && (a.State == autoBlocking || a.State == autoFailed)
+	}
+	cleanup := func(cctx context.Context, machine, session string) {
+		s.updateReviewRework(cctx, t.ID, func(v *Supervision, a *AutoReview) bool {
+			return codereview.CancelReworkDispatchAttempt(&a.ReworkState, token, a.ID, a.Round, machine, session)
+		})
+	}
+	sendCtx := codereview.WithReworkTargetBound(ctx, func(bctx context.Context, machine, session string) error {
+		boundMachine, boundSession = machine, session
+		var reject error
+		_, _, err := s.updateSupervisionGuarded(bctx, t.ID, func(cur Todo) bool { return cur.DoneAt == nil }, func(v *Supervision) bool {
+			if v.AutoReview == nil || !isRework(v, v.AutoReview) {
+				return false
+			}
+			if !codereview.BeginManualReworkDispatch(&v.AutoReview.ReworkState, time.Now().UTC(), v.AutoReview.ID, v.AutoReview.Round, token, machine, session) {
+				reject = db.ErrTodoSupervisionChanged // tracking expected but the attempt was rejected
+				return false
+			}
+			return true
+		})
+		if err != nil {
+			return err // persistence failure: never send unregistered
+		}
+		return reject
+	})
+	sendCtx = codereview.WithReworkDelivered(sendCtx, func(cctx context.Context, c proto.Session) {
+		s.updateReviewRework(cctx, t.ID, func(v *Supervision, a *AutoReview) bool {
+			return isRework(v, a) && codereview.ConfirmReworkDispatch(&a.ReworkState, time.Now().UTC(), token, a.ID, a.Round, c.MachineID, c.SessionID)
+		})
+	})
+	sendCtx = codereview.WithReworkSendFailed(sendCtx, func(cctx context.Context, c proto.Session, _ error) { cleanup(cctx, c.MachineID, c.SessionID) })
+	sent, err := s.sendToTask(sendCtx, t, text)
+	if err != nil {
+		cleanup(ctx, boundMachine, boundSession)
+	}
+	return sent, err
+}
 
+// ---- the tick ----
 // autoReviewTick monitors running reviews (deadlines, hard budgets, blocked fast-fail, restart recovery) and cleans ended ones.
 func (s *Service) autoReviewTick(ctx context.Context, now time.Time) {
 	ctx, cancel := s.tasks.turns.judging.Ctx(ctx)

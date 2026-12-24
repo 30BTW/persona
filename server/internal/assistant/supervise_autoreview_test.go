@@ -487,14 +487,14 @@ func TestAutoReviewCancelledWhenTheAgentWorks(t *testing.T) {
 // A copy that cannot be made, or a reviewer that does not start, fails the run: the task waits for review as before.
 func TestAutoReviewStartFailures(t *testing.T) {
 	for _, c := range []struct {
-		name, want string
-		breakIt    func(f *fakeHub)
+		name, want, state string
+		breakIt           func(f *fakeHub)
 	}{
-		{"no copy", "没能为评审建一份改动的副本", func(f *fakeHub) {
+		{"no copy", "没能为评审建一份改动的副本", autoFailed, func(f *fakeHub) {
 			f.nodes["worktree.snapshot"] = func(string, json.RawMessage) (any, error) { return nil, fmt.Errorf("unknown method worktree.snapshot") }
 		}},
-		{"no reviewer", "评审员没开起来", func(f *fakeHub) { f.failStart = fmt.Errorf("launcher not found") }},
-		{"no change", "没有可评审的代码改动", func(f *fakeHub) {
+		{"no reviewer", "评审员没开起来", autoFailed, func(f *fakeHub) { f.failStart = fmt.Errorf("launcher not found") }},
+		{"no change", "没有可评审的代码改动", autoSkipped, func(f *fakeHub) {
 			f.nodes["git.review"] = func(string, json.RawMessage) (any, error) { return proto.GitReview{Scope: proto.ReviewBranch}, nil }
 		}},
 	} {
@@ -506,7 +506,7 @@ func TestAutoReviewStartFailures(t *testing.T) {
 			f.mu.Unlock()
 			reviewWorkerTurn(s, f, proto.StatusDone, "修好了")
 			waitFor(t, "the wait for review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
-			if a := autoReviewOf(s, todo.ID); a.State != autoFailed || !strings.Contains(a.Error, c.want) {
+			if a := autoReviewOf(s, todo.ID); a.State != c.state || !strings.Contains(a.Error, c.want) {
 				t.Fatalf("run %+v", a)
 			}
 		})

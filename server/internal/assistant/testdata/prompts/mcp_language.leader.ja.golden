@@ -325,6 +325,19 @@
           "type": "string",
           "description": "rework: what is missing, written to the worker; accepted and cancelled: one line of why"
         },
+        "auto_review_waiver": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reason"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string",
+              "description": "accepted: explicit rationale overriding a current blocking/failed independent auto-review"
+            }
+          }
+        },
         "checks": {
           "type": "array",
           "maxItems": 6,

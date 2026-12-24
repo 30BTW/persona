@@ -19,8 +19,7 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
             "type": "string"
           },
           "url": {
-            "type": "string",
-            "description": "HTTP(S) or file:// .md/.txt in scratch/artifact roots"
+            "type": "string"
           }
         }
       }
@@ -65,7 +64,7 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
     },
     "quality_defect": {
       "type": "boolean",
-      "description": "substantive_new: unmet goal/worker fault"
+      "description": "unmet goal/worker fault"
     },
     "checks": {
       "type": "array",
@@ -73,7 +72,7 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
         "type": "object",
         "required": ["met"],
         "properties": {
-          "criterion": {"type": "string", "description": "exact/unique prefix… or index(1+)"},
+          "criterion": {"type": "string"},
           "index": {"type": "integer", "minimum": 1},
           "met": {"type": "boolean"},
           "evidence": {"type": "string"},
@@ -112,14 +111,14 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
     "waiting_on": {
       "type": "string",
       "enum": ["someone_else", "external_event", "date"],
-      "description": "someone_else: prefer wake_on; 14d max unless date target=RFC3339 owner decision ID"
+      "description": "someone_else: prefer wake_on; date: owner decision ID"
     },
     "until": {
       "type": "string"
     },
     "recheck_url_if_approval_required": {
       "type": "string",
-      "description": "job URL+until"
+      "description": "job URL"
     },
     "link": {
       "type": "string"
@@ -128,8 +127,7 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
       "type": "string"
     },
     "prior_decision": {
-      "type": "string",
-      "description": "owner decision/date or none"
+      "type": "string"
     },
     "new_context": {
       "type": "string"
@@ -190,6 +188,17 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
     "delivery_review_key": { "type":"string" },
     "user_check": {
       "type": "boolean"
+    },
+    "auto_review_waiver": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason"],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "accepted: explicit rationale overriding a current blocking/failed independent auto-review"
+        }
+      }
     },
     "deferred_scope": {
       "type": "string",
@@ -289,7 +298,7 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
           }
         }
       },
-      "description": "owner=card/needs_user. ready=PR; wake_on reply=lark IDs. watch: read-only check, match_regex=Go RE2, match={{template "shared/watch_match" .}}. max_wait_s/stall_after_s:0=4h/90m,-1=off"
+      "description": "owner=card. wake_on reply=lark IDs. watch: read-only check, match_regex=Go RE2, match={{template "shared/watch_match" .}}. max_wait_s/stall_after_s:0=4h/90m,-1=off"
     }
   }
 }

@@ -1344,14 +1344,46 @@ func CancelTodoTx(ctx context.Context, tx pgx.Tx, id, reason string, expectedVer
 // It only updates the relation column and timestamp; it never closes or topology-merges the source, unlike
 // ProjectMerged. The caller validates the target and the feature gate.
 func (d *DB) SetTodoCoveredBy(ctx context.Context, id, target string, at time.Time) (*TodoRow, error) {
+	return d.SetTodoCoveredByGuarded(ctx, id, target, at, "", false)
+}
+
+// SetTodoCoveredByGuarded is SetTodoCoveredBy with the same in-transaction scope fingerprint and active-agent
+// re-check used by ReviewTodo, so a target that drifted after the assistant precheck cannot absorb the edge.
+func (d *DB) SetTodoCoveredByGuarded(ctx context.Context, id, target string, at time.Time, fingerprint string, requireActiveAgent bool) (*TodoRow, error) {
 	at = at.UTC()
+	id = strings.TrimSpace(id)
+	target = strings.TrimSpace(target)
 	var row TodoRow
-	err := d.pool.QueryRow(ctx, `UPDATE todos SET covered_by = $2, updated_at = $3 WHERE id = $1 RETURNING `+todoColumns,
-		id, strings.TrimSpace(target), at).Scan(todoDest(&row)...)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrTodoNotFound
+	err := d.Transaction(ctx, func(tx pgx.Tx) error {
+		if target != "" {
+			if target == id {
+				return fmt.Errorf("%w: task %q cannot cover itself", ErrTodoCoveredByInvalid, target)
+			}
+			coveredTarget, err := lockReviewTodos(ctx, tx, id, target)
+			if err != nil {
+				return err
+			}
+			if err := reviewCoveredByTargetError(coveredTarget, target); err != nil {
+				return err
+			}
+			if err := checkCoveredByScopeTx(ctx, tx, coveredTarget, &CoveredByScopeGuard{
+				Fingerprint: fingerprint, RequireActiveAgent: requireActiveAgent,
+			}); err != nil {
+				return err
+			}
+		} else if _, err := LockTodoTx(ctx, tx, id); err != nil {
+			return err
 		}
+		if err := tx.QueryRow(ctx, `UPDATE todos SET covered_by = $2, updated_at = $3 WHERE id = $1 RETURNING `+todoColumns,
+			id, target, at).Scan(todoDest(&row)...); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrTodoNotFound
+			}
+			return err
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &row, nil

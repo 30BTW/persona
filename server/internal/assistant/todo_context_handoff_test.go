@@ -1660,7 +1660,7 @@ func TestDispatchRetryAndReplacementExchangePostgres(t *testing.T) {
 	on := true
 	setSettings(t, e.s, func(v *Settings) { v.UsageTaskOutcomes = &on })
 	plancheck.RetryExchange(t, database, todo.ID, func(ctx context.Context) error {
-		_, err := e.s.sendTaskInputTo(ctx, todo, proto.Session{MachineID: "box", SessionID: "agent01", Status: proto.StatusIdle}, "retry", true, nil, nil)
+		_, err := e.s.sendTaskInputTo(ctx, todo, proto.Session{MachineID: "box", SessionID: "agent01", Status: proto.StatusIdle}, "retry", true, nil, false, nil)
 		return err
 	}, func(ctx context.Context) error {
 		return e.s.ReworkHandoff(ctx, todo.ID, "", "codex", "gpt-5", "", "", "continue", "next", 1, 2)

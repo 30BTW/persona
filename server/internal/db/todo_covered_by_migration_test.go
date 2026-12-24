@@ -30,6 +30,9 @@ func TestMigrateTodoCoveredBy(t *testing.T) {
 	if _, err := d.pool.Exec(ctx, `INSERT INTO todos (id, title) VALUES ('src', 'Source')`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := d.pool.Exec(ctx, `INSERT INTO todos (id, title) VALUES ('tgt', 'Target')`); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.migrateFrom(ctx, buildOf(t, func(v int64) bool { return v <= version }, nil)); err != nil {
 		t.Fatal(err)
 	}

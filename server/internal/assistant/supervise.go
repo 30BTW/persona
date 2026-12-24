@@ -172,6 +172,9 @@ type TaskReview struct {
 	DeferredScope  string `json:"deferred_scope,omitempty"`
 	FollowUpTodoID string `json:"follow_up_todo_id,omitempty"`
 	FollowUpMode   string `json:"follow_up_mode,omitempty"`
+	// AutoReviewDisposition records the explicit structured disposition that let an accepted review pass an
+	// active running/blocking/failed independent auto-review gate.
+	AutoReviewDisposition *assistantwire.AutoReviewDisposition `json:"auto_review_disposition,omitempty"`
 	// A needs_user review's decision (#3804, decision.go): why only the owner can decide, what is to be decided, the
 	// option recommended, the options (the recommended first) and what waiting costs.
 	WhyOwner       string           `json:"why_owner,omitempty"`
@@ -852,9 +855,12 @@ func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id 
 		return *v, false, taskapp.TerminalEvent{}, nil
 	}
 	var run *db.TodoExternalRunReview
+	var coveredByTarget string
+	var coveredByScope *db.CoveredByScopeGuard
 	if len(guards) > 0 {
-		run = guards[0].ExternalRun
+		run, coveredByTarget, coveredByScope = guards[0].ExternalRun, guards[0].CoveredByTarget, guards[0].CoveredByScope
 	}
+	pgLedger := s.supervisionDB() != nil && s.todoDB() != nil
 	if run != nil && s.todoDB() != nil && s.supervisionDB() == nil {
 		return Supervision{}, false, taskapp.TerminalEvent{}, errors.New("to-do supervision store unavailable")
 	}
@@ -936,6 +942,16 @@ func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id 
 	}
 	s.todos.mu.Lock()
 	if cur := s.todos.todos[id]; cur != nil {
+		if coveredByTarget != "" {
+			if !pgLedger {
+				target := s.todos.todos[coveredByTarget] // validate under the same write lock as the edge commit
+				if target == nil || target.DoneAt != nil || target.Cancelled() || target.StartError != "" || (coveredByScope != nil && coveredByScope.Fingerprint != "" && coveredByScope.Fingerprint != coveredByScopeFingerprint(*target)) || (coveredByScope != nil && coveredByScope.RequireActiveAgent && !todoHasActiveAgent(*target)) {
+					s.todos.unlockMutated()
+					return Supervision{}, false, taskapp.TerminalEvent{}, db.ErrTodoCoveredByChanged
+				}
+			}
+			cur.CoveredBy = coveredByTarget
+		}
 		next := v.clone()
 		if cur.Supervision != nil { // the progress is noteProgress's: a report that came meanwhile stays
 			next.Progress = ownCopy(cur.Supervision.Progress)

@@ -152,7 +152,7 @@ func decisionTranscriptReply(items []proto.Item, since time.Time) *decisionAgent
 // decisionReplyTurnEnded handles only a human reply and the structured closeout of that same turn.
 // It hands verification back to the supervisor without closing the task.
 func (s *Service) decisionReplyTurnEnded(ctx context.Context, t Todo, last proto.Session, items []proto.Item, answer string) bool {
-	block := deliveryCloseout(answer)
+	block := closeout.DeliveryBlock(answer)
 	c, _, ok := closeout.Parse(block)
 	if !ok || c.Status != proto.CloseoutDone {
 		return false

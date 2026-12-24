@@ -16,9 +16,13 @@ import (
 
 type readonlyFollowupHub struct {
 	*cleanupTestHub
-	itemsMu    sync.Mutex
-	items      map[string][]proto.Item
-	beforeStop func()
+	itemsMu     sync.Mutex
+	items       map[string][]proto.Item
+	fullItems   map[string]proto.Item
+	itemErr     error
+	itemsErr    error
+	beforeStop  func()
+	beforeItems func()
 }
 
 func newReadonlyFollowupService(t *testing.T) (*assistant.Service, *readonlyFollowupHub) {
@@ -62,8 +66,35 @@ func (h *readonlyFollowupHub) DeviceCall(ctx context.Context, p assistant.Device
 		_ = json.Unmarshal(b, &in)
 		h.itemsMu.Lock()
 		items := append([]proto.Item(nil), h.items[in.SessionID]...)
+		itemsErr := h.itemsErr
+		hook := h.beforeItems
+		h.beforeItems = nil
 		h.itemsMu.Unlock()
+		if hook != nil {
+			hook()
+		}
+		if itemsErr != nil {
+			return nil, itemsErr
+		}
 		return json.Marshal(map[string]any{"items": items})
+	}
+	if p.Method == "session.item" {
+		var in struct {
+			ItemID string `json:"item_id"`
+		}
+		b, _ := json.Marshal(p.Params)
+		_ = json.Unmarshal(b, &in)
+		h.itemsMu.Lock()
+		full, found := h.fullItems[in.ItemID]
+		err := h.itemErr
+		h.itemsMu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			return json.Marshal(full)
+		}
+		return json.RawMessage(`{}`), nil
 	}
 	return h.cleanupTestHub.DeviceCall(ctx, p)
 }

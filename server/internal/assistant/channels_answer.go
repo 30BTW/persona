@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/suggestnext"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -279,7 +280,7 @@ func (s *Service) suggestNext() *suggestnext.Component {
 		return c
 	}
 	s.nextSug.CompareAndSwap(nil, assembly.NewSuggestNext(s, assembly.SuggestNextPorts{
-		DeliveryCloseout: deliveryCloseout,
+		DeliveryCloseout: closeout.DeliveryBlock,
 		FullItem: func(ctx context.Context, machine, sid, id string) (proto.Item, error) {
 			return busTranscript{s: s, machine: machine, session: sid}.Full(ctx, id)
 		},

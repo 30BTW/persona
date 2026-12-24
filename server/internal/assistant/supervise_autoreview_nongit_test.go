@@ -891,8 +891,8 @@ func TestAutoReviewNonGitParentAllDiscoveredClean(t *testing.T) {
 
 	s.superviseJudged(t.Context(), todo, time.Now(), taskDoneCheck{Verdict: verdictDone, Reason: "Checked repos"}, nil)
 	waitFor(t, "pending review after zero changes", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
-	if a := autoReviewOf(s, todo.ID); a.State != autoFailed || a.Error != whyNoChange {
-		t.Fatalf("expected whyNoChange, got %+v", a)
+	if a := autoReviewOf(s, todo.ID); a.State != autoSkipped || a.Error != whyNoChange {
+		t.Fatalf("expected whyNoChange skip, got %+v", a)
 	}
 	if len(n.snapshots) != 0 || len(startsOf(f)) != 1 {
 		t.Fatalf("unexpected snapshot/start for clean repos: snapshots=%v starts=%d", n.snapshots, len(startsOf(f)))

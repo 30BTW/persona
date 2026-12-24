@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,7 +15,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
+	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -136,13 +137,10 @@ type driftChatModel interface {
 	Chat(context.Context, ai.Request) (ai.Reply, error)
 }
 
-type driftCheckVerdict struct {
-	GoalDrift   string
-	GoalNote    string
-	FailureLoop bool
-	LoopNote    string
-	Action      string
-	Guidance    string
+type driftCheckVerdict = supervisepure.DriftCheckVerdict
+
+func parseDriftCheckVerdict(raw string) (driftCheckVerdict, error) {
+	return supervisepure.ParseDriftCheckVerdict(raw, outboundtext.SanitizeAdvisory)
 }
 
 type driftCheckReviewNote struct {
@@ -707,25 +705,15 @@ func countCurrentStretchReviews(t Todo) int {
 }
 
 func isNonCodeOrNoDiffPhase(t Todo, brief *TaskBrief) bool {
-	v := t.Supervision
-	if v != nil && v.AutoReview != nil && (v.AutoReview.State == autoSkipped || v.AutoReview.State == autoFailed && v.AutoReview.Error == whyNoChange) {
-		return true
+	state, errText := "", ""
+	if v := t.Supervision; v != nil && v.AutoReview != nil {
+		state, errText = v.AutoReview.State, v.AutoReview.Error
 	}
-	if strings.EqualFold(strings.TrimSpace(t.StageKind), "code") {
-		return false
-	}
+	workMode := assistantwire.WorkMode("")
 	if brief != nil {
-		switch brief.WorkModeNow {
-		case assistantwire.WorkModeExecute:
-			return false
-		case assistantwire.WorkModeResearch, assistantwire.WorkModeCoordinate:
-			return true
-		}
+		workMode = brief.WorkModeNow
 	}
-	if strings.EqualFold(strings.TrimSpace(t.StageKind), "general") {
-		return true
-	}
-	return t.PRURL == "" && len(t.PRs) == 0 && (v == nil || v.AutoReview == nil || v.AutoReview.State == autoFailed || v.AutoReview.State == autoSkipped)
+	return codereview.NonCodeOrNoDiffPhase(t.StageKind, workMode, t.PRURL, len(t.PRs) > 0, state, errText)
 }
 
 func driftExpectMinutes(v *Supervision, brief *TaskBrief) int {
@@ -765,6 +753,9 @@ func shouldTriggerDriftCheck(t Todo, brief *TaskBrief, g superviseSignal, now ti
 		return false, ""
 	}
 
+	if g.Kind == sigIdle && supervisepure.RepeatedIncompleteStop(v.Round) {
+		return true, "repeated_incomplete_stop"
+	}
 	if v.Round >= driftCheckMinRounds || stalled >= driftCheckMinRounds {
 		return true, "multi_round_rework"
 	}
@@ -808,38 +799,6 @@ func shouldTriggerDriftCheck(t Todo, brief *TaskBrief, g superviseSignal, now ti
 		}
 	}
 	return false, ""
-}
-
-// sanitizeDriftOutput hardens model-generated advisory text against prompt/markup injection
-// before inserting it into the Leader's supervision prompt: strips terminal escapes, control
-// and BiDi runes, plus angle brackets (<, >), pipe separators (|), and backticks (`).
-func sanitizeDriftOutput(raw string, maxRunes int) string {
-	base := outboundtext.SingleLine(raw, 0)
-	if base == "" {
-		return ""
-	}
-	var b strings.Builder
-	b.Grow(len(base))
-	for _, r := range base {
-		switch r {
-		case '<', '>', '|', '`':
-			b.WriteByte(' ')
-		default:
-			b.WriteRune(r)
-		}
-	}
-	clean := strings.Join(strings.Fields(b.String()), " ")
-	if maxRunes <= 0 || clean == "" {
-		return clean
-	}
-	runes := []rune(clean)
-	if len(runes) <= maxRunes {
-		return clean
-	}
-	if maxRunes == 1 {
-		return "…"
-	}
-	return string(runes[:maxRunes-1]) + "…"
 }
 
 func driftRecentReviews(t Todo) []driftCheckReviewNote {
@@ -1022,95 +981,8 @@ func driftProgressFingerprint(t Todo, e prompts.SuperviseEntry, g superviseSigna
 	return hex.EncodeToString(sum[:])
 }
 
-// unwrapSingleCodeFence removes at most one complete outer ```json ... ``` or ``` ... ```
-// markdown fence from an already whitespace-trimmed string. Rejects preamble/trailing junk,
-// unknown fence languages, and nested/multiple fenced blocks.
-func unwrapSingleCodeFence(s string) (string, error) {
-	if !strings.HasPrefix(s, "```") {
-		return s, nil
-	}
-	firstNL := strings.IndexByte(s, '\n')
-	if firstNL < 0 {
-		return "", errors.New("drift check: malformed code fence")
-	}
-	lang := strings.TrimSpace(s[3:firstNL])
-	if lang != "" && !strings.EqualFold(lang, "json") {
-		return "", fmt.Errorf("drift check: unexpected code fence language %q", lang)
-	}
-	rest := s[firstNL+1:]
-	if !strings.HasSuffix(rest, "```") {
-		return "", errors.New("drift check: unclosed code fence or trailing text")
-	}
-	inner := strings.TrimSpace(rest[:len(rest)-3])
-	if strings.Contains(inner, "```") {
-		return "", errors.New("drift check: nested or multiple code fences")
-	}
-	return inner, nil
-}
-
 // parseDriftCheckVerdict strictly decodes and validates a single JSON verdict object without
 // loose substring extraction (no FirstObject) or unknown fields.
-func parseDriftCheckVerdict(raw string) (driftCheckVerdict, error) {
-	if len(raw) > driftCheckMaxResponseBytes {
-		return driftCheckVerdict{}, fmt.Errorf("drift check: response exceeds %d bytes", driftCheckMaxResponseBytes)
-	}
-	body := strings.TrimSpace(raw)
-	if body == "" {
-		return driftCheckVerdict{}, errors.New("drift check: empty response")
-	}
-	var err error
-	body, err = unwrapSingleCodeFence(body)
-	if err != nil {
-		return driftCheckVerdict{}, err
-	}
-	if !strings.HasPrefix(body, "{") || !strings.HasSuffix(body, "}") {
-		return driftCheckVerdict{}, errors.New("drift check: response must be a single JSON object")
-	}
-	var parsed struct {
-		GoalDrift   string `json:"goal_drift"`
-		GoalNote    string `json:"goal_note"`
-		FailureLoop *bool  `json:"failure_loop"`
-		LoopNote    string `json:"loop_note"`
-		Action      string `json:"action"`
-		Guidance    string `json:"guidance"`
-	}
-	dec := json.NewDecoder(strings.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&parsed); err != nil {
-		return driftCheckVerdict{}, fmt.Errorf("drift check: invalid json: %w", err)
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return driftCheckVerdict{}, errors.New("drift check: unexpected trailing json tokens")
-	}
-	if parsed.FailureLoop == nil {
-		return driftCheckVerdict{}, errors.New("drift check: missing failure_loop boolean")
-	}
-	goal := strings.TrimSpace(parsed.GoalDrift)
-	if !validDriftGoal(goal) {
-		return driftCheckVerdict{}, fmt.Errorf("drift check: invalid goal_drift %q", parsed.GoalDrift)
-	}
-	action := strings.TrimSpace(parsed.Action)
-	if !validDriftAction(action) {
-		return driftCheckVerdict{}, fmt.Errorf("drift check: invalid action %q", parsed.Action)
-	}
-	v := driftCheckVerdict{
-		GoalDrift:   goal,
-		GoalNote:    sanitizeDriftOutput(parsed.GoalNote, driftOutputNoteMaxRunes),
-		FailureLoop: *parsed.FailureLoop,
-		LoopNote:    sanitizeDriftOutput(parsed.LoopNote, driftOutputNoteMaxRunes),
-		Action:      action,
-		Guidance:    sanitizeDriftOutput(parsed.Guidance, driftOutputGuidanceMaxRunes),
-	}
-	if !v.FailureLoop {
-		v.LoopNote = ""
-	}
-	if v.Action != driftActionContinue && v.Guidance == "" {
-		return driftCheckVerdict{}, errors.New("drift check: non-continue action requires non-empty guidance")
-	}
-	return v, nil
-}
-
 func runDriftCheckModel(ctx context.Context, m driftChatModel, payload []byte) (driftCheckVerdict, error) {
 	reply, err := m.Chat(ctx, ai.Request{
 		System:          driftCheckSystemPrompt,
@@ -1132,23 +1004,23 @@ func runDriftCheckModel(ctx context.Context, m driftChatModel, payload []byte) (
 // prompt context. All model-generated strings are sanitized and quoted to prevent tag/delimiter
 // collisions. Returns "" when action=="continue" (completely silent pass-through).
 func formatDriftAdvisory(v driftCheckVerdict) string {
-	if !validDriftAction(v.Action) || !validDriftGoal(v.GoalDrift) || v.Action == driftActionContinue {
+	if !validDriftAction(v.Action()) || !validDriftGoal(v.GoalDrift()) || v.Action() == driftActionContinue {
 		return ""
 	}
-	goalNote := sanitizeDriftOutput(v.GoalNote, driftOutputNoteMaxRunes)
-	loopNote := sanitizeDriftOutput(v.LoopNote, driftOutputNoteMaxRunes)
-	guidance := sanitizeDriftOutput(v.Guidance, driftOutputGuidanceMaxRunes)
+	goalNote := outboundtext.SanitizeAdvisory(v.GoalNote(), driftOutputNoteMaxRunes)
+	loopNote := outboundtext.SanitizeAdvisory(v.LoopNote(), driftOutputNoteMaxRunes)
+	guidance := outboundtext.SanitizeAdvisory(v.Guidance(), driftOutputGuidanceMaxRunes)
 	if guidance == "" {
 		return ""
 	}
 	var parts []string
-	parts = append(parts, "action="+v.Action)
+	parts = append(parts, "action="+v.Action())
 	if goalNote != "" {
-		parts = append(parts, fmt.Sprintf("goal_drift=%s note=%s", v.GoalDrift, strconv.Quote(goalNote)))
+		parts = append(parts, fmt.Sprintf("goal_drift=%s note=%s", v.GoalDrift(), strconv.Quote(goalNote)))
 	} else {
-		parts = append(parts, "goal_drift="+v.GoalDrift)
+		parts = append(parts, "goal_drift="+v.GoalDrift())
 	}
-	if v.FailureLoop {
+	if v.FailureLoop() {
 		if loopNote != "" {
 			parts = append(parts, fmt.Sprintf("failure_loop=true note=%s", strconv.Quote(loopNote)))
 		} else {
@@ -1159,7 +1031,7 @@ func formatDriftAdvisory(v driftCheckVerdict) string {
 	}
 	parts = append(parts, "guidance="+strconv.Quote(guidance))
 	line := "[Drift Check] (read-only advisory) " + strings.Join(parts, " | ")
-	if v.Action == driftActionEscalate {
+	if v.Action() == driftActionEscalate {
 		line += " (if owner input is genuinely required, use task_review needs_user)"
 	}
 	return line
@@ -1267,7 +1139,7 @@ func (s *Service) evaluateTaskDriftCheck(ctx context.Context, budget *driftDiges
 		!s.modelLedOrchestration(ctx) || s.driftCheckPolicyBlocked(ctx, to, cur, e, g, "") {
 		return "", 0, time.Time{}, true
 	}
-	if !s.driftChecks.finishSlotSuccess(t.ID, token, fp, now, verdict.Action) {
+	if !s.driftChecks.finishSlotSuccess(t.ID, token, fp, now, verdict.Action()) {
 		return "", 0, time.Time{}, true
 	}
 	return formatDriftAdvisory(verdict), startRound, startReopened, true

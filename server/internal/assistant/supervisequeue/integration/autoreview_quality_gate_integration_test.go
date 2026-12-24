@@ -142,8 +142,20 @@ const (
 
 type autoReviewStore struct {
 	*backlogStore
-	agents []db.TodoAgentRow
-	plans  map[string]db.TaskPlanRow
+	agents    []db.TodoAgentRow
+	plans     map[string]db.TaskPlanRow
+	decisions []db.TodoDecisionRow
+	failFeed  bool
+}
+
+func (s *autoReviewStore) AppendFeed(ctx context.Context, row db.FeedRow) error {
+	s.mu.Lock()
+	fail := s.failFeed
+	s.mu.Unlock()
+	if fail && row.Kind == "routed" {
+		return errors.New("feed write failed")
+	}
+	return s.backlogStore.AppendFeed(ctx, row)
 }
 
 func (s *autoReviewStore) ListAllTodoAgents(context.Context) ([]db.TodoAgentRow, error) {
@@ -261,11 +273,13 @@ type autoReviewHub struct {
 	sends           []recordedSend
 	logs            []string
 	startErr        error
+	sendErr         error
 	startModel      string
 	snapshotEntered chan struct{}
 	releaseSnapshot chan struct{}
 	nextStartSeq    int
 	closedSessions  map[string]bool
+	onSendAccepted  func(string)
 }
 
 func (h *autoReviewHub) logf(format string, args ...any) {
@@ -415,7 +429,17 @@ func (h *autoReviewHub) DeviceCall(ctx context.Context, call assistant.DeviceCal
 			Text      string `json:"text"`
 		}
 		_ = json.Unmarshal(call.Params, &in)
+		if h.sendErr != nil {
+			return nil, h.sendErr
+		}
 		h.sends = append(h.sends, recordedSend{SessionID: in.SessionID, OnceID: in.OnceID, Text: in.Text})
+		if hook := h.onSendAccepted; hook != nil {
+			h.mu.Unlock()
+			func() {
+				defer h.mu.Lock()
+				hook(in.SessionID)
+			}()
+		}
 		return json.Marshal(map[string]any{"session_id": in.SessionID, "ok": true})
 	case "launcher.models":
 		return nil, errors.New("unsupported in test")

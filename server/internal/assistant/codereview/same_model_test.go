@@ -250,8 +250,8 @@ func TestBuildReviewCandidatesAndSelectHeterogeneousReviewer(t *testing.T) {
 			{Launcher: "codex", Model: "gpt-5", Permission: proto.ModePlan, Configured: true},
 		}
 		_, err := codereview.SelectHeterogeneousReviewer(ctx, worker, list, resolveOK, aliasResolver)
-		if err == nil || codereview.ResolveStartOutcome(err) != assistantwire.AutoReviewOutcomeUnavailable {
-			t.Fatalf("expected readonly_unsupported primary error, got %v", err)
+		if err == nil || codereview.ResolveStartOutcome(err) != assistantwire.AutoReviewOutcomeFailed {
+			t.Fatalf("expected readonly_unsupported primary error as a failed attempt, got %v", err)
 		}
 		var re *rpc.Error
 		if !errors.As(err, &re) || re.Code != "readonly_unsupported" {

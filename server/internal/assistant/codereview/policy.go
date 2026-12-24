@@ -68,6 +68,10 @@ func ResolveAutoReviewTarget(reviewCode assistantwire.ModelBinding, explicitRevi
 	return out
 }
 
+// WhyReviewNotConfigured is the fail-open degradation reason when a policy asks for automatic review but no
+// reviewer model is configured; it is an explicit not-configured state, not a failed review attempt.
+const WhyReviewNotConfigured = "方向策略要求自动评审（before_leader），但未配置 review.code 评审模型（已降级交主管验收）" // i18n-ignore: supervisor prompt
+
 // EvaluatePolicy decides whether automated code review should run for a supervised task under a direction policy.
 // When policy is before_leader and no reviewer is configured, EvaluatePolicy fails open with unavailable=true so
 // the task proceeds to pending_review (awaiting_leader) with an explicit unavailable reason instead of stalling.
@@ -79,7 +83,7 @@ func EvaluatePolicy(policy assistantwire.AutoReviewPolicy, configured bool) (sho
 		if configured {
 			return true, false, ""
 		}
-		return false, true, "方向策略要求自动评审（before_leader），但未配置 review.code 评审模型（已降级交主管验收）" // i18n-ignore: supervisor prompt
+		return false, true, WhyReviewNotConfigured
 	default:
 		return configured, false, ""
 	}

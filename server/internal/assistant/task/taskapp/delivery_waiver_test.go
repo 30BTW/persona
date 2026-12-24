@@ -235,6 +235,55 @@ func TestDeliveryWaiverLiftsUnverifiedUsesSameBoundaryAsAttestation(t *testing.T
 	}
 }
 
+func TestOwnerAutoReviewOverrideDecision(t *testing.T) {
+	created := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	reviewStart := created.Add(2 * time.Hour)
+	afterReview := reviewStart.Add(time.Minute)
+	rows := []db.TodoDecisionRow{
+		{ID: "dec_close_after", TodoID: "t1", Source: db.DecisionCard, SourceMachine: "box", SourceSession: "conv1", Choice: "通过，结项", CreatedAt: afterReview},
+		{ID: "dec_close_equal", TodoID: "t1", Source: db.DecisionCard, SourceMachine: "box", SourceSession: "conv1", Choice: "Approve and close", CreatedAt: reviewStart},
+		{ID: "dec_close_multi", TodoID: "t1", Source: db.DecisionCard, SourceMachine: "box", SourceSession: "conv1", Choice: "It is live, close it", CreatedAt: afterReview},
+		{ID: "dec_deploy_after", TodoID: "t1", Source: db.DecisionCard, SourceMachine: "box", SourceSession: "conv1", Choice: "confirm deployment", CreatedAt: afterReview},
+		{ID: "dec_deploy_cn", TodoID: "t1", Source: db.DecisionCard, SourceMachine: "box", SourceSession: "conv1", Choice: "确认部署", CreatedAt: afterReview},
+		{ID: "dec_close_before", TodoID: "t1", Source: db.DecisionCard, SourceMachine: "box", SourceSession: "conv1", Choice: "通过，结项", CreatedAt: reviewStart.Add(-time.Minute)},
+		{ID: "dec_superseded", TodoID: "t1", Source: db.DecisionCard, SourceMachine: "box", SourceSession: "conv1", Choice: "通过，结项", SupersededBy: "dec_new", CreatedAt: afterReview},
+		{ID: "dec_agent", TodoID: "t1", Source: db.DecisionAgent, Choice: "通过，结项", CreatedAt: afterReview},
+		{ID: "dec_bare", TodoID: "t1", Source: db.DecisionManual, Choice: "通过，结项", CreatedAt: afterReview},
+		{ID: "dec_defer", TodoID: "t1", Source: db.DecisionCard, SourceMachine: "box", SourceSession: "conv1", Choice: "通过验收，但先不合，等回归后再关", CreatedAt: afterReview},
+		{ID: "dec_links_only", TodoID: "t1", Source: db.DecisionCard, SourceMachine: "box", SourceSession: "conv1", Choice: "把两个 MR 改成参考链接", CreatedAt: afterReview},
+		{ID: "dec_links_close", TodoID: "t1", Source: db.DecisionCard, SourceMachine: "box", SourceSession: "conv1", Choice: "把两个 MR 改成参考链接后关单", CreatedAt: afterReview},
+		{ID: "dec_links_en", TodoID: "t1", Source: db.DecisionCard, SourceMachine: "box", SourceSession: "conv1", Choice: "reclassify links as references", CreatedAt: afterReview},
+	}
+	for _, tc := range []struct {
+		name  string
+		id    string
+		start time.Time
+		want  bool
+	}{
+		{name: "close decision after review", id: "dec_close_after", start: reviewStart, want: true},
+		{name: "close decision at review start", id: "dec_close_equal", start: reviewStart, want: true},
+		{name: "multi-clause acceptance decision", id: "dec_close_multi", start: reviewStart, want: true},
+		{name: "deployment-only decision is insufficient", id: "dec_deploy_after", start: reviewStart},
+		{name: "chinese deployment-only decision is insufficient", id: "dec_deploy_cn", start: reviewStart},
+		{name: "delivery-form reclassification is insufficient", id: "dec_links_only", start: reviewStart},
+		{name: "delivery-form reclassification then close is acceptance", id: "dec_links_close", start: reviewStart, want: true},
+		{name: "english delivery-form reclassification is insufficient", id: "dec_links_en", start: reviewStart},
+		{name: "decision predating review rejected", id: "dec_close_before", start: reviewStart},
+		{name: "superseded decision rejected", id: "dec_superseded", start: reviewStart},
+		{name: "low-trust agent decision rejected", id: "dec_agent", start: reviewStart},
+		{name: "bare manual decision rejected", id: "dec_bare", start: reviewStart},
+		{name: "deferring choice rejected", id: "dec_defer", start: reviewStart},
+		{name: "zero review start rejected", id: "dec_close_after", start: time.Time{}},
+		{name: "empty id rejected", id: "", start: reviewStart},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := OwnerAutoReviewOverrideDecision(rows, tc.id, created, nil, tc.start); got != tc.want {
+				t.Fatalf("OwnerAutoReviewOverrideDecision=%v want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestResolveMissingPRAttestation(t *testing.T) {
 	snap := &assistantwire.TodoOwnerAttestation{DecisionID: "dec_snap", OptionLabel: "确认已生效并结案"}
 	for _, mode := range []assistantwire.CompletionMode{

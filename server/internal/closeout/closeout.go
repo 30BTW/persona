@@ -57,6 +57,41 @@ func parse(reply string, waitingLimit int) (c proto.Closeout, artifacts []proto.
 	return readFields(m.header, m.body, waitingLimit)
 }
 
+// Gaps returns every non-trivial missing and waiting line from the latest closeout Parse accepts, in order.
+// Repeated single-value lines are all kept so a caller can demand a disposition for each one.
+func Gaps(reply string) (missing, waiting []string, ok bool) {
+	var body string
+	if report, found := textfmt.FinalWorkReport(reply); found {
+		body = report.Body
+	} else {
+		blocks := closeoutBlocks(reply)
+		if len(blocks) == 0 {
+			return nil, nil, false
+		}
+		body = blocks[len(blocks)-1].body
+	}
+	for line := range strings.Lines(body) {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		key, val, found := cutKey(line)
+		if !found || val == "" {
+			continue
+		}
+		switch key {
+		case "missing":
+			if !nothing(val) {
+				missing = append(missing, val)
+			}
+		case "waiting":
+			if !nothing(val) {
+				waiting = append(waiting, val)
+			}
+		}
+	}
+	return missing, waiting, true
+}
+
 func readFields(c proto.Closeout, body string, waitingLimit int) (proto.Closeout, []proto.WorkArtifact, bool) {
 	var artifacts []proto.WorkArtifact
 	var seenNext, afterNext bool
