@@ -90,7 +90,7 @@ func newDispositionFixture(t *testing.T) *dispositionFixture {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub:   hub,
 		Store: func() assistant.Store { return store },
 		Logf:  func(string, ...any) {},

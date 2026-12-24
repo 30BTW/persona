@@ -254,7 +254,7 @@ func TestManagerStopDisarmsReportTimersAndCancelsPostReportAsks(t *testing.T) {
 			},
 			TaskTimings: testTaskTimings{ReportDelay: time.Hour, ReportRetry: time.Hour},
 		}
-		s1 := assistant.New(opts)
+		s1 := newService(opts)
 		t.Cleanup(s1.Close)
 		stopMgr, stopped, _ := startBusHubRun(t, s1, helloHub(t))
 		_ = createStopGateTodo(t, s1, hub, "01a27901-rpt-pend", "Pending report drop log task")
@@ -894,7 +894,9 @@ func TestWriterLeaseFenceCancelsTaskSupervisionModelNodeAndCardCalls(t *testing.
 		var enteredOnce sync.Once
 		var blockFirst atomic.Bool
 		blockFirst.Store(true)
-		var lapsed atomic.Bool
+		var lapsed, handedOut atomic.Bool
+		setupPosted := make(chan struct{})
+		var setupOnce sync.Once
 		var unfencedWhileLapsed atomic.Int64
 		var mu sync.Mutex
 		var cancelCause error
@@ -915,6 +917,12 @@ func TestWriterLeaseFenceCancelsTaskSupervisionModelNodeAndCardCalls(t *testing.
 				_ = json.Unmarshal(p.Params, &m)
 				if lapsed.Load() && ctx.Err() == nil {
 					unfencedWhileLapsed.Add(1)
+				}
+				if !handedOut.Load() {
+					// The owner's card for a new task to an existing desktop chat (#36086), raised as the task is
+					// handed out, goes out at once; the report this subtest holds comes later.
+					setupOnce.Do(func() { close(setupPosted) })
+					return true, json.RawMessage(`{"message_id":"om_wlf_setup"}`), nil
 				}
 				if blockFirst.Load() {
 					enteredOnce.Do(func() { close(entered) })
@@ -942,6 +950,10 @@ func TestWriterLeaseFenceCancelsTaskSupervisionModelNodeAndCardCalls(t *testing.
 		}, fence)
 		stopMgr, stopped, _ := startBusHubRun(t, s1, helloHub(t))
 		_ = createStopGateTodo(t, s1, hub, parentID, "Fence lapse report deferral task")
+		// That card reaches Feishu on its own goroutine (interaction.announced), possibly after the task is handed out:
+		// only once it has, are Feishu posts this subtest's.
+		waitChan(t, "the new task's owner card in Feishu", 8*time.Second, setupPosted)
+		handedOut.Store(true)
 
 		ix1 := proto.Interaction{
 			ID: "ix-wlf-lapse-1", MachineID: "box", SessionID: parentID,

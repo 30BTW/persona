@@ -412,7 +412,7 @@ func TestHandoffFullPathsRealPG(t *testing.T) {
 		proto.Session{SessionID: "sess-confirm", Assistant: true, Origin: assistant.OriginInbox, Status: proto.StatusWorking},
 	)
 
-	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	runCtx, cancelRun := context.WithCancel(ctx)
 	runDone := make(chan struct{})
 	go func() {
@@ -695,7 +695,7 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 		proto.Session{SessionID: "chat-loop", Assistant: true, Title: "Loop Chat", Status: proto.StatusIdle},
 		proto.Session{SessionID: "worker-loop", Assistant: false, Title: "Worker", Status: proto.StatusWorking},
 	)
-	svc := assistant.New(assistant.Options{Hub: hub, Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: hub, Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	_ = request[map[string]any](t, svc, "GET", "/api/v1/inbox", "full", nil, 200)
 
 	// ---- Full E2E Loop: handoff -> follow(task) -> blocked (1 wake; repeat 0 wake) -> done (PR 2-A terminal!) ----
@@ -886,7 +886,7 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 			sessionCh:   make(chan sessionSendRecord, 8),
 		},
 	}
-	defSvc := assistant.New(assistant.Options{Hub: defHub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	defSvc := newService(assistant.Options{Hub: defHub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	_ = request[map[string]any](t, defSvc, "GET", "/api/v1/inbox", "full", nil, 200)
 	parkDefArgs, _ := json.Marshal(map[string]any{
 		"todo_id": "t_prog_def", "verdict": "parked", "waiting_on": "date", "until": parkUntil, "reason": "Blocked at cap",
@@ -969,7 +969,7 @@ func TestHandoffNoTwinFallbackAndVisibilityFailClosedRealPG(t *testing.T) {
 		},
 	}
 	hub.setSessions(proto.Session{SessionID: "chat-notwin", Assistant: true, Title: "No Twin Chat", Status: proto.StatusIdle})
-	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	_ = request[map[string]any](t, svc, "GET", "/api/v1/inbox", "full", nil, 200)
 
 	// Record handoffs for both no-twin items -> sets Agent.Of == Last and HandlingWaiting!
@@ -1007,7 +1007,7 @@ func TestHandoffNoTwinFallbackAndVisibilityFailClosedRealPG(t *testing.T) {
 		row.Follow.CheckAt = &past
 		seedInboxRow(t, store, row)
 	}
-	svcDue := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svcDue := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	_ = request[map[string]any](t, svcDue, "GET", "/api/v1/inbox", "full", nil, 200)
 	if err := svcDue.InboxCollected(ctx, w.InboxRound{Epoch: "ep-notwin-due", Seq: 1}); err != nil {
 		t.Fatal(err)
@@ -1120,7 +1120,7 @@ func TestObservedPRCIWaitAndDeferredProgressCoalescingRealPG(t *testing.T) {
 		proto.Session{SessionID: "worker-coalesce", Assistant: false, Title: "Coalesce Worker", Status: proto.StatusWorking},
 		proto.Session{SessionID: "worker-drop", Assistant: false, Title: "Drop Worker", Status: proto.StatusWorking},
 	)
-	svc := assistant.New(assistant.Options{Hub: hub, Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: hub, Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	_ = request[map[string]any](t, svc, "GET", "/api/v1/inbox", "full", nil, 200)
 
 	// P1-3: Observed PR CI wait via real report_to_supervisor wait_state schema -> recorded on stage, 0 wakes, 0 chain!

@@ -106,6 +106,11 @@ func (d *recoveryDevices) Shown(id string) (devices.Shown, bool) {
 	return devices.Shown{Listed: d.Has(id)}, d.Has(id)
 }
 
+func (d *recoveryDevices) Session(id, sid string) (proto.Session, bool) {
+	rows, ok := d.Sessions(id)
+	return sessionIn(rows, ok, sid)
+}
+
 func (d *recoveryDevices) Sessions(id string) ([]proto.Session, bool) {
 	if !d.Has(id) {
 		return nil, false
@@ -138,7 +143,7 @@ func seedResumedTaskWithStore(t *testing.T, st *resumedReleasedStore, hub *stale
 		SessionID: sid, MachineID: machine, Agent: "claude", Title: "Worker",
 		Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/code/app", UpdatedAt: time.Now(),
 	})
-	s := assistant.New(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
+	s := newService(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
 	if _, err := runToolOn(t, s, "server", "main0001", "agent_send", map[string]any{
 		"machine": machine, "session_id": sid, "text": "Fix the bug",
 		"task": map[string]any{"title": "Fix bug", "done_when": []string{"tests pass"}},
@@ -216,7 +221,7 @@ func TestResumedReviewAfterNodeRecoveryCoveredMergedPR(t *testing.T) {
 			SessionID: "wrk00001", MachineID: "box", Agent: "claude", Title: "Worker",
 			Status: proto.StatusOffline, State: proto.StateOffline, Cwd: "/code/app", UpdatedAt: now.Add(-25 * time.Minute),
 		})
-		s2 := assistant.New(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
+		s2 := newService(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
 		t.Cleanup(s2.Close)
 
 		// Also record a turn start on the live service (matching production where the hub heard round 2 before outage).
@@ -277,7 +282,7 @@ func TestResumedReviewAfterNodeRecoveryCoveredMergedPR(t *testing.T) {
 			SessionID: "wrk00002", MachineID: "other", Agent: "claude", Title: "Takeover worker",
 			Status: proto.StatusWorking, State: proto.StateWorking, Cwd: "/code/app", UpdatedAt: now,
 		})
-		s2 := assistant.New(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
+		s2 := newService(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
 		t.Cleanup(s2.Close)
 
 		s2.NodeConnected(ctx, "box")
@@ -338,7 +343,7 @@ func TestResumedReviewAfterAllAgentsReleased(t *testing.T) {
 				if err := st.PutTodoSupervision(ctx, sup); err != nil {
 					t.Fatal(err)
 				}
-				s = assistant.New(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
+				s = newService(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
 				t.Cleanup(s.Close)
 			}
 
@@ -396,7 +401,7 @@ func TestResumedReviewAfterAllAgentsReleased(t *testing.T) {
 			hub:      hub,
 			machines: map[string]time.Time{"server": now.Add(-time.Hour), "box": now.Add(-time.Hour)},
 		}
-		s := assistant.New(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
+		s := newService(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
 		t.Cleanup(s.Close)
 
 		if res, err := runToolOn(t, s, "server", "main0001", "agent_supervise", map[string]any{
@@ -507,7 +512,7 @@ func TestResumedReviewZeroActiveAgentsGuards(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		s2 := assistant.New(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
+		s2 := newService(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
 		t.Cleanup(s2.Close)
 
 		view, err := runToolOn(t, s2, "server", "main0001", "task_get", map[string]any{"id": id})
@@ -561,7 +566,7 @@ func TestResumedReviewZeroActiveAgentsGuards(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		s := assistant.New(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
+		s := newService(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
 		t.Cleanup(s.Close)
 
 		view, err := runToolOn(t, s, "server", "main0001", "task_get", map[string]any{"id": id})
@@ -597,7 +602,7 @@ func TestResumedReviewZeroActiveAgentsGuards(t *testing.T) {
 			Status: proto.StatusOffline, State: proto.StateOffline, Cwd: "/code/app",
 			Capabilities: &proto.SessionCapabilities{Read: true, StopCause: proto.StopExit}, UpdatedAt: now,
 		})
-		s2 := assistant.New(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
+		s2 := newService(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
 		t.Cleanup(func() {
 			close(hub.release)
 			s2.Close()

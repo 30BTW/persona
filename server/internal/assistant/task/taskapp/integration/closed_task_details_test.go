@@ -102,7 +102,7 @@ func closedTasksHub(t testing.TB, open, closed, notes int, read func(ids []strin
 		must("link brief", err)
 	}
 	quiet := func(string, ...any) {} // not t.Logf: what a write starts can end after the test
-	svc := assistant.New(assistant.Options{Hub: &inboxHub{}, Store: func() assistant.Store { return detailReads{store, read} }, Logf: quiet})
+	svc := newService(assistant.Options{Hub: &inboxHub{}, Store: func() assistant.Store { return detailReads{store, read} }, Logf: quiet})
 	return func(method, target, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, target, strings.NewReader(body))
 		req.Header.Set(w.RoleHeader, "full")

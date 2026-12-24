@@ -65,7 +65,7 @@ func seedDeliveryHoldTask(t *testing.T, id string, told bool) (*dispositionTestS
 	}); err != nil {
 		t.Fatal(err)
 	}
-	service := assistant.New(assistant.Options{
+	service := newService(assistant.Options{
 		Hub:     hub,
 		Devices: newWaitUntilDevices(hub),
 		Store:   func() assistant.Store { return st },
@@ -219,7 +219,7 @@ func TestCloseoutCheckNamesPendingApprovalFiles(t *testing.T) {
 	if err := st.PutSetting(ctx, "agents.triage", map[string]any{"enabled": true, "closeout": true}); err != nil {
 		t.Fatal(err)
 	}
-	service := assistant.New(assistant.Options{
+	service := newService(assistant.Options{
 		Hub:     hub,
 		Devices: newWaitUntilDevices(hub),
 		Store:   func() assistant.Store { return st },
@@ -350,7 +350,7 @@ func seedLeaderDeliveryHoldTasks(t *testing.T, workerID string, told bool) (*dis
 	}); err != nil {
 		t.Fatal(err)
 	}
-	service := assistant.New(assistant.Options{
+	service := newService(assistant.Options{
 		Hub:     hub,
 		Devices: newWaitUntilDevices(hub),
 		Store:   func() assistant.Store { return st },

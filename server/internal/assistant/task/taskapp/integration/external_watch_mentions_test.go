@@ -94,7 +94,7 @@ func (*watchEventStore) SaveExternalInboxProgress(context.Context, string, time.
 
 func TestExternalWatchMatchesConnectorOwnerMentionsAndDirectChats(t *testing.T) {
 	st := &watchEventStore{memPersonalInboxStore: newMemPersonalInboxStore(t)}
-	svc := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}})
 	thing := func(thread, kind, title, preview string, mentioned bool) connectorwire.InboxThing {
 		return connectorwire.InboxThing{Thread: thread, Kind: kind, Title: title, Preview: preview, Mentioned: mentioned,
 			Last: thread + ":1", Sender: "Example Peer", At: time.Now()}
@@ -152,7 +152,7 @@ func TestMigratedLarkEventsReportMentionAndDirectFlags(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &watchEventStore{memPersonalInboxStore: newMemPersonalInboxStore(t)}
-			svc := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}})
+			svc := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}})
 			thing := connectorwire.InboxThing{Thread: "chat:feed_example", Kind: tc.kind, Title: "Example chat", Preview: "the billing report is ready",
 				Mentioned: tc.mentioned, Last: "om_example_1", Sender: "Example Peer", At: time.Now(),
 				Extra: &connectorwire.ThingExtra{Lark: json.RawMessage(`{"account_id":1,"feed_id":"feed_example",` + tc.block + `}`)}}

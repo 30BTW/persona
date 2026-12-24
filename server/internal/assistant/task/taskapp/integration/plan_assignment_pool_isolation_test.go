@@ -299,7 +299,7 @@ func TestForegroundReadsAndTraysNotBlockedByBusyBackgroundPool(t *testing.T) {
 
 	hub := newRecountHub()
 	devs := devices.New(devices.Options{})
-	svc := assistant.New(assistant.Options{
+	svc := newService(assistant.Options{
 		ID:      "assistant",
 		Hub:     hub,
 		Devices: devs,

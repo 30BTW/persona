@@ -175,7 +175,7 @@ func seedClosedParentInvestigationWithFollowUp(t *testing.T, followUpDoneWhen []
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub:   hub,
 		Store: func() assistant.Store { return store },
 		Logf:  func(string, ...any) {},
@@ -506,7 +506,7 @@ func TestDeadlock2ClosedReadonlyOwnerDecisionAndProviderSwitchContinuation(t *te
 			proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/server/.persona/assistant"},
 		)
 		h := &multiLauncherFollowupHub{readonlyFollowupHub: baseHub}
-		s := assistant.New(assistant.Options{
+		s := newService(assistant.Options{
 			Hub:   h,
 			Store: func() assistant.Store { return store },
 			Logf:  func(string, ...any) {},

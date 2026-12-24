@@ -80,7 +80,7 @@ func (r hpRound) waitJudged(t *testing.T) {
 		return cur.Supervision.ResumedAt == nil && cur.Supervision.State == "pending_review"
 	})
 	r.s.Close()
-	s2 := assistant.New(assistant.Options{Hub: r.hub, Store: func() assistant.Store { return r.database }, Logf: safeTestLogf(t)})
+	s2 := newService(assistant.Options{Hub: r.hub, Store: func() assistant.Store { return r.database }, Logf: safeTestLogf(t)})
 	t.Cleanup(s2.Close)
 	runSupervisionSweeps(t, s2, r.hub.settleIntegrationHub, 4)
 	if n := r.judged(); n != 1 {

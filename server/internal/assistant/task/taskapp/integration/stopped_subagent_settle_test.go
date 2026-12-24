@@ -341,7 +341,7 @@ func setupRealStoreSupervisedTask(t *testing.T, withFleet bool) (*assistant.Serv
 	if withFleet {
 		opts.Devices = &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub}
 	}
-	s := assistant.New(opts)
+	s := newService(opts)
 	t.Cleanup(s.Close)
 	if _, err := runToolOn(t, s, "server", "main0001", "agent_send", map[string]any{
 		"machine": "box", "session_id": parentID, "text": "Fix the bug",
@@ -391,7 +391,7 @@ func TestStuckAndAllStoppedSupervisionMessagesNameSettleHolder(t *testing.T) {
 	hub.setItems(parentID, closedCodexItems(old, "turn-vis", "Parent finished.")...)
 	hub.setItems(childID, openCodexItems(old, "Child left open.")...)
 
-	s1 := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t)})
+	s1 := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t)})
 	t.Cleanup(s1.Close)
 	if _, err := runToolOn(t, s1, "server", "main0001", "agent_send", map[string]any{
 		"machine": "box", "session_id": parentID, "text": "Fix the bug",
@@ -444,7 +444,7 @@ func TestStuckAndAllStoppedSupervisionMessagesNameSettleHolder(t *testing.T) {
 	hub.resumeFakeHub.sends = nil
 	hub.resumeFakeHub.mu.Unlock()
 
-	s2 := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t)})
+	s2 := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t)})
 	t.Cleanup(s2.Close)
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -1158,7 +1158,7 @@ func TestAdversarialTransientJudgeFailureDoesNotBurstRejudgeInSingleTick(t *test
 	cancel()
 	<-done
 
-	s2 := assistant.New(assistant.Options{
+	s2 := newService(assistant.Options{
 		Hub:   hub,
 		Store: func() assistant.Store { return database },
 		Logf:  safeTestLogf(t),

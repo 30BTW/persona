@@ -95,7 +95,7 @@ func TestExternalDeploymentVerifierReviewGate(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			service := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
+			service := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
 			ext := &deploymentVerifierExt{installed: tc.installed, state: tc.state, unmerged: tc.unmerged}
 			service.SetExtensions(ext)
 			result := service.Tool(t.Context(), assistant.ToolCall{Name: "task_review", MachineID: "test-machine", SessionID: "owner", Arguments: waiverReviewArgs(task, decision)})
@@ -175,7 +175,7 @@ func TestExternalDeploymentUsesCodeHostResolvedRepositoryAndMerge(t *testing.T) 
 	}}, "explicit"); err != nil {
 		t.Fatal(err)
 	}
-	service := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
+	service := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
 	service.SetExtensions(host)
 	result := service.Tool(t.Context(), assistant.ToolCall{Name: "task_review", MachineID: "test-machine", SessionID: "owner", Arguments: waiverReviewArgs(task, "")})
 	row, err := database.GetTodo(t.Context(), task)

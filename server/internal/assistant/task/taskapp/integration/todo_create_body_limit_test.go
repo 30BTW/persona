@@ -50,7 +50,7 @@ func (b *oversizedProbeBody) Close() error { return nil }
 func newTodoCreateTestService(t *testing.T) *assistant.Service {
 	t.Helper()
 	h := &cleanupTestHub{workspaceStartHub: newWorkspaceStartHub("/example/home", "/code/app")}
-	return assistant.New(assistant.Options{Hub: h, Logf: func(string, ...any) {}})
+	return newService(assistant.Options{Hub: h, Logf: func(string, ...any) {}})
 }
 
 func tinyTodoPNG(t *testing.T) string {

@@ -30,7 +30,7 @@ func TestSupervisedDeliveryToolsRequireReview(t *testing.T) {
 	if _, _, err := store.ImportTodoRepositoryLinkDetails(ctx, task, []repository.LinkInput{{URL: delivery, Role: repository.LinkRoleDelivery}}, "explicit"); err != nil {
 		t.Fatal(err)
 	}
-	service := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
+	service := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
 	refuse := func(tool, args, want string) {
 		t.Helper()
 		result := service.Tool(ctx, assistant.ToolCall{Name: tool, MachineID: "test-machine", SessionID: "owner", Arguments: json.RawMessage(args)})
@@ -91,7 +91,7 @@ func TestLegacyOwnerPassUnsupportedDeliveryHost(t *testing.T) {
 	mustSeedSetting(t, store.PutSetting(ctx, "assistant.acceptance", map[string]any{task: map[string]string{"asked_at": asked}}))
 	_, _, err = store.ImportTodoRepositoryLinkDetails(ctx, task, []repository.LinkInput{{URL: mr, Role: repository.LinkRoleDelivery}}, "explicit")
 	mustSeedSetting(t, err)
-	service := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
+	service := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
 	writer := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/tasks/"+task+"/accept", strings.NewReader(`{"asked_at":"`+asked+`"}`))
 	service.ServeHTTP(writer, req)

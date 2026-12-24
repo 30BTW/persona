@@ -74,7 +74,7 @@ func setupWatchDeadlockEnv(t *testing.T) (*assistant.Service, *watchDeadlockHub,
 	hub.setItems(sid, closedCodexItems(now, "turn-1", "Round one done.")...)
 	baseDevs := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}
 	devs := &watchDeadlockDevices{settleIntegrationDevices: baseDevs, wdHub: hub}
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub: hub, Devices: devs, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
 	})
 	t.Cleanup(s.Close)
@@ -195,7 +195,7 @@ func TestWatchWakePendingReviewReconcilesFossilResumedAt(t *testing.T) {
 		t.Fatalf("seed fossil resumed_at: %v", err)
 	}
 	s.Close()
-	s = assistant.New(assistant.Options{
+	s = newService(assistant.Options{
 		Hub: hub, Devices: devs, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
 	})
 	t.Cleanup(s.Close)

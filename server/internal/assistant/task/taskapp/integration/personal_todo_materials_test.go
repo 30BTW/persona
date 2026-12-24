@@ -70,7 +70,7 @@ func TestPersonalTodoMaterialReceiptsMCPRoundTrip(t *testing.T) {
 	mustSeedSetting(t, store.PutSetting(t.Context(), db.ModulesSettingKey, db.ModuleSwitch{Enabled: []string{modapi.PersonalTodosModule}}))
 	mustSeedSetting(t, store.PutSetting(t.Context(), "assistant", map[string]any{"main": "owner", "tasks_kernel": true}))
 	service := func() *assistant.Service {
-		return assistant.New(assistant.Options{
+		return newService(assistant.Options{
 			Hub: inboxHub{}, Store: func() assistant.Store { return store },
 			ModulesOff: assistant.ReadModuleSwitch(t.Context(), store, t.Logf),
 		})
@@ -244,7 +244,7 @@ func TestPersonalTodoScheduleOnlyDelegationStoresMaterialReceipts(test *testing.
 		test.Fatal(err)
 	}
 	newService := func() *assistant.Service {
-		return assistant.New(assistant.Options{
+		return newService(assistant.Options{
 			Hub: inboxHub{}, Store: func() assistant.Store { return store },
 			ModulesOff: assistant.ReadModuleSwitch(ctx, store, test.Logf),
 		})

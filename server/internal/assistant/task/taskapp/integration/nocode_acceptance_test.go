@@ -68,7 +68,7 @@ func runNocodeCase(t *testing.T, tc nocodeCase) {
 	}, changes: map[string][]string{tc.dir: tc.changes}, clean: map[string]bool{tc.dir: tc.clean}}
 	h.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle,
 		Cwd: "/home/server/.persona/assistant"})
-	s := assistant.New(assistant.Options{Hub: h, Logf: func(string, ...any) {}, Store: func() assistant.Store { return store }})
+	s := newService(assistant.Options{Hub: h, Logf: func(string, ...any) {}, Store: func() assistant.Store { return store }})
 	settings := map[string]any{"machine_id": "server", "main": "conv1"}
 	if tc.goalGuard {
 		settings["accept_goal_landing_check"] = true

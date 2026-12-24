@@ -51,7 +51,7 @@ func TestForwardedCodeLinksProjectOnce(t *testing.T) {
 			if err := store.CreateTodo(ctx, db.TodoRow{ID: taskID, Title: "Track the change", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now}); err != nil {
 				t.Fatal(err)
 			}
-			svc := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+			svc := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 			var delivery w.TaskLinkRecord
 			if tc.withDelivery {
 				if _, changed, err := store.ImportTodoRepositoryLinkDetails(ctx, taskID, []repository.LinkInput{

@@ -45,7 +45,7 @@ func testDeleteConfirmation(t *testing.T, tool, outcome string) {
 	if err := store.PutSetting(ctx, "assistant", map[string]any{"tasks_kernel": tool == "task_delete"}); err != nil {
 		t.Fatal(err)
 	}
-	s := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }})
+	s := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }})
 	create := func(title string) string {
 		t.Helper()
 		return request[struct{ Todo assistant.Todo }](t, s, "POST", "/api/v1/todos", "full", map[string]string{"title": title}, 200).Todo.ID

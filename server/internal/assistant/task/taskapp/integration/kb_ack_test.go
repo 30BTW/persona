@@ -73,7 +73,7 @@ func TestKBAckTimelineThroughMCPTool(t *testing.T) {
 	}
 	through, hash := detail.Freshness.TimelineEnd, detail.Freshness.TimelineHash
 
-	svc := assistant.New(assistant.Options{
+	svc := newService(assistant.Options{
 		Hub:     ackKBHub{},
 		Store:   func() assistant.Store { return store },
 		Modules: []modapi.Module{},

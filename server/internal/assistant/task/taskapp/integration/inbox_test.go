@@ -100,7 +100,7 @@ func TestInboxTaskRoutes(t *testing.T) {
 	if err := store.PutSetting(ctx, "assistant", map[string]any{"tasks_kernel": false, "leaders": []string{"dir_example"}}); err != nil {
 		t.Fatal(err)
 	}
-	svc := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	now := time.Now().UTC()
 	past := now.Add(-72 * time.Hour)
 	pr := w.ExternalRef{Provider: "github", Container: w.ExternalRefNode{Kind: "repository", ID: "example/project"},

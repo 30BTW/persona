@@ -39,7 +39,7 @@ func newReadonlyFollowupServiceStore(t *testing.T, store assistant.Store) (*assi
 	if store != nil {
 		opts.Store = func() assistant.Store { return store }
 	}
-	s := assistant.New(opts)
+	s := newService(opts)
 	requireCleanupHTTP(t, s, http.MethodPut, "/api/v1/assistant", map[string]string{"machine_id": "server", "main": "conv1"})
 	return s, h
 }

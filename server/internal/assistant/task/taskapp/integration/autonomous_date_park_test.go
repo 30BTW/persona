@@ -47,7 +47,7 @@ func newDateParkService(t *testing.T, policy string, todos ...dateParkTodo) *ass
 			t.Fatal(err)
 		}
 	}
-	return assistant.New(assistant.Options{Hub: &handoffTestHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	return newService(assistant.Options{Hub: &handoffTestHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 }
 
 // postpone asks task_review to park todoID until ahead from now as the supervisor's own next step. wake "" leaves

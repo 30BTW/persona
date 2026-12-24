@@ -45,7 +45,7 @@ func TestTaskListProjectionCacheSharedAcrossFilters(t *testing.T) {
 		}
 	}
 
-	svc := assistant.New(assistant.Options{Hub: &inboxHub{}, Store: func() assistant.Store { return store }, Logf: t.Logf})
+	svc := newService(assistant.Options{Hub: &inboxHub{}, Store: func() assistant.Store { return store }, Logf: t.Logf})
 	do := func(method, target, body, ifNoneMatch string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, target, strings.NewReader(body))

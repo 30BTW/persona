@@ -217,7 +217,7 @@ func setupReopenDeadlockEnv(t *testing.T, judgeReply string) (*assistant.Service
 		Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/home/u/.persona/assistant",
 	})
 	devs := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: base}
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub: hub, Devices: devs, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
 	})
 	t.Cleanup(s.Close)
@@ -981,7 +981,7 @@ func TestSuppressedCompactionRealPromptStaysRefusedAndJudged(t *testing.T) {
 		hub2.setItems(sid, later...)
 		hub2.setSessions("box", boxSession(sid, proto.StatusWorking, proto.StateWorking, 20, cAt.Add(4*time.Second), nil))
 		devs2 := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub2.settleIntegrationHub}
-		restarted := assistant.New(assistant.Options{
+		restarted := newService(assistant.Options{
 			Hub: hub2, Devices: devs2, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
 		})
 		t.Cleanup(restarted.Close)
@@ -1227,7 +1227,7 @@ func TestParkedPRWakeAfterCheckDoneResumedRoundAccepts(t *testing.T) {
 		hub2.setItems(sid, closedClaudeItems(t3.Add(2*time.Second), "turn-2", "Addressed nit on "+prURL)...)
 		hub2.setSessions("box", boxSession(sid, proto.StatusIdle, proto.StateIdle, 25, t3.Add(2*time.Second), nil))
 		devs2 := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub2.settleIntegrationHub}
-		s = assistant.New(assistant.Options{
+		s = newService(assistant.Options{
 			Hub: hub2, Devices: devs2, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
 		})
 		t.Cleanup(s.Close)
@@ -1273,7 +1273,7 @@ func TestParkedPRWakeAfterCheckDoneResumedRoundAccepts(t *testing.T) {
 			}
 		}
 		s.Close()
-		s = assistant.New(assistant.Options{
+		s = newService(assistant.Options{
 			Hub: hub2, Devices: devs2, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
 		})
 		t.Cleanup(s.Close)
@@ -1437,7 +1437,7 @@ func TestManagerStopDuringOffQueueListStartCheckWritesNothing(t *testing.T) {
 	})
 	hub2.setSessions("box", boxSession(sid, proto.StatusIdle, proto.StateIdle, 12, t1.Add(time.Second), nil))
 	devs2 := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub2.settleIntegrationHub}
-	s = assistant.New(assistant.Options{
+	s = newService(assistant.Options{
 		Hub: hub2, Devices: devs2, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
 	})
 	t.Cleanup(s.Close)
@@ -1643,7 +1643,7 @@ func TestNotDoneBeforePRMergeThenMergedArchivedWorkerAccepts(t *testing.T) {
 				settleIntegrationDevices: &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub2.settleIntegrationHub},
 				hub2:                     hub2,
 			}
-			s2 := assistant.New(assistant.Options{
+			s2 := newService(assistant.Options{
 				Hub: hub2, Devices: devs2, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
 			})
 			t.Cleanup(s2.Close)
@@ -1737,7 +1737,7 @@ func TestDoneCheckUnlistedWorkerNewRoundAfterCheck(t *testing.T) {
 				settleIntegrationDevices: &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub2.settleIntegrationHub},
 				hub2:                     hub2,
 			}
-			s2 := assistant.New(assistant.Options{
+			s2 := newService(assistant.Options{
 				Hub: hub2, Devices: devs2, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
 			})
 			t.Cleanup(s2.Close)
@@ -1956,7 +1956,7 @@ func TestMultiAgentUnlistedReconcileAcceptsAndJudges(t *testing.T) {
 				settleIntegrationDevices: &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub2.settleIntegrationHub},
 				hub2:                     hub2,
 			}
-			s2 := assistant.New(assistant.Options{
+			s2 := newService(assistant.Options{
 				Hub: hub2, Devices: devs2, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
 			})
 			t.Cleanup(s2.Close)
@@ -2059,7 +2059,7 @@ func TestUnconfirmedStartUnlistedWorkerInspectsTranscript(t *testing.T) {
 				settleIntegrationDevices: &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub2.settleIntegrationHub},
 				hub2:                     hub2,
 			}
-			s2 := assistant.New(assistant.Options{
+			s2 := newService(assistant.Options{
 				Hub: hub2, Devices: devs2, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
 			})
 			t.Cleanup(s2.Close)
@@ -2199,7 +2199,7 @@ func setupReviewedListOnlyEnv(t *testing.T) unconfirmedRecoveryEnv {
 		settleIntegrationDevices: &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub},
 		hub2:                     hub,
 	}
-	s := assistant.New(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t)})
+	s := newService(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t)})
 	t.Cleanup(s.Close)
 	id, sid := startPlannedReopenTask(t, s, "Fix supervision state machine", nil)
 	now := time.Now().UTC()

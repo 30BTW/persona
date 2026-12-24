@@ -59,7 +59,7 @@ func setupMultiDevicePermService(t *testing.T, hub *multiDevicePermHub, adm map[
 			t.Fatal(err)
 		}
 	}
-	svc := assistant.New(assistant.Options{
+	svc := newService(assistant.Options{
 		Hub:   hub,
 		Store: func() assistant.Store { return database },
 		Logf:  safeTestLogf(t),
@@ -255,7 +255,7 @@ func TestTaskPlanHubDefaultOnCodexStartsFromItsCard(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t)})
+	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t)})
 	t.Cleanup(svc.Close)
 	planID := createPlanID(t, svc, []map[string]any{{
 		"title": "Hub default", "prompt": "Run task", "machine": "box", "cwd": "/code/app", "launcher": "codex",

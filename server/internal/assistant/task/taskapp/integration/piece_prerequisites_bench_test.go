@@ -77,7 +77,7 @@ func gatedPieces(b *testing.B, n, pieces int) (do func(method, target, body stri
 			}))
 		}
 	}
-	svc := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Logf: func(string, ...any) {}})
+	svc := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Logf: func(string, ...any) {}})
 	b.Cleanup(svc.Close)
 	return func(method, target, body string) {
 		b.Helper()

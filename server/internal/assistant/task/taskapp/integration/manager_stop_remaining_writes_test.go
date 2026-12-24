@@ -134,7 +134,7 @@ func newStopGateService(t *testing.T, hub *stopGateHub, st assistant.Store, timi
 	if timings != nil {
 		opts.TaskTimings = *timings
 	}
-	s := assistant.New(opts)
+	s := newService(opts)
 	t.Cleanup(s.Close)
 	return s
 }

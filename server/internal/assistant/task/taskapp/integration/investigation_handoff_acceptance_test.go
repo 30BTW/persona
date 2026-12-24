@@ -58,7 +58,7 @@ func TestInvestigationHandoffOwnerPass(t *testing.T) {
 					fx.store.mu.Lock()
 					fx.store.todos[row.ID] = *row
 					fx.store.mu.Unlock()
-					fx.s = assistant.New(assistant.Options{Hub: fx.hub, Store: func() assistant.Store { return fx.store }, Logf: func(string, ...any) {}})
+					fx.s = newService(assistant.Options{Hub: fx.hub, Store: func() assistant.Store { return fx.store }, Logf: func(string, ...any) {}})
 				}
 				if via == "task_decided" {
 					if got := fx.tool("conv1", "task_decided", map[string]any{"todo_id": "todo_receiver", "option": "Pass", "said": "Looks good, passed"}); got.IsError {

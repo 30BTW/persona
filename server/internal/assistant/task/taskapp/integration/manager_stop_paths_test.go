@@ -46,6 +46,11 @@ func (d *holdingDevices) armSessionsHold(machine string) (entered <-chan struct{
 	return d.entered, func() { once.Do(func() { close(rel) }) }
 }
 
+func (d *holdingDevices) Session(id, sid string) (proto.Session, bool) {
+	rows, ok := d.Sessions(id)
+	return sessionIn(rows, ok, sid)
+}
+
 func (d *holdingDevices) Sessions(id string) ([]proto.Session, bool) {
 	d.mu.Lock()
 	match := d.active && (d.target == "" || d.target == id)
@@ -67,7 +72,7 @@ func restartOnHoldingHub(t *testing.T, hub *holdingHub, st assistant.Store) (*as
 	t.Helper()
 	base := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}
 	devs := &holdingDevices{rrDevices: &rrDevices{settleIntegrationDevices: base, rr: hub.rrHub}}
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub:     hub,
 		Devices: devs,
 		Store:   func() assistant.Store { return st },

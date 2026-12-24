@@ -199,7 +199,7 @@ func (d apartDevices) Call(ctx context.Context, id, method string, params any) (
 // apartService is a manager on store with the main conversation apartChat.
 func apartService(t *testing.T, hub apartHub, store assistant.Store) *assistant.Service {
 	t.Helper()
-	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Logf: func(string, ...any) {},
+	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Logf: func(string, ...any) {},
 		Devices: apartDevices{&settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}, hub}})
 	t.Cleanup(svc.Close)
 	return svc
@@ -256,7 +256,7 @@ func apartPeer(t *testing.T, hub apartHub, store assistant.Store) (context.Conte
 	}))
 	devs := apartBusDevices{apartDevices{&settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}, hub}}
 	link := assistant.NewBusHub(assistant.BusOptions{ID: "assistant", Hub: server.URL, Token: "test", Devices: devs, Logf: func(string, ...any) {}})
-	svc := assistant.New(assistant.Options{ID: "assistant", Hub: link, Devices: devs, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}, Logf: func(string, ...any) {}})
+	svc := newService(assistant.Options{ID: "assistant", Hub: link, Devices: devs, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}, Logf: func(string, ...any) {}})
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
@@ -1115,7 +1115,7 @@ func TestAnExtensionIsToldTheTodoItMade(t *testing.T) {
 	t.Cleanup(taskModuleService(t, store, inboxHub{}, modapi.PersonalTodosModule).Close) // the module's switch, for each manager below
 	for i, path := range []string{"/api/v1/todos", "/api/v1/todos/from-source", assistantwire.PersonalTodoFromSourcePath} {
 		for _, away := range []bool{false, true} {
-			manager := assistant.New(assistant.Options{Hub: inboxHub{}, ModulesOff: assistant.ReadModuleSwitch(t.Context(), store, t.Logf), Store: func() assistant.Store {
+			manager := newService(assistant.Options{Hub: inboxHub{}, ModulesOff: assistant.ReadModuleSwitch(t.Context(), store, t.Logf), Store: func() assistant.Store {
 				if away {
 					return untoldStore{store}
 				}

@@ -95,7 +95,7 @@ func cardsHubOn(t testing.TB, waiting, working int, hub assistant.Hub, on func(*
 	}
 	quiet := func(string, ...any) {} // not t.Logf: what a write starts can end after the test
 	seen := on(store)
-	svc := assistant.New(assistant.Options{ID: "assistant", Hub: hub, Store: func() assistant.Store { return seen }, Logf: quiet})
+	svc := newService(assistant.Options{ID: "assistant", Hub: hub, Store: func() assistant.Store { return seen }, Logf: quiet})
 	return func(method, target, body, role string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, target, strings.NewReader(body))
 		req.Header.Set(w.RoleHeader, role)

@@ -133,7 +133,7 @@ func TestReadonlyClaudeReportChannelAndFollowUpStartFailureProjection(t *testing
 
 	t.Run("follow_up_start_failed_after_completed_round1_preserves_visibility_in_task_get_and_lists", func(t *testing.T) {
 		fx, store := newLegacyFindingsFixture(t)
-		fx.s = assistant.New(assistant.Options{
+		fx.s = newService(assistant.Options{
 			Hub:     fx.hub,
 			Devices: &followupTestDevices{legacyFindingsDevices: &legacyFindingsDevices{Devices: devices.New(devices.Options{}), hub: fx.hub}},
 			Store:   func() assistant.Store { return store },
@@ -366,7 +366,7 @@ func TestReadonlyClaudeReportChannelAndFollowUpStartFailureProjection(t *testing
 			t.Fatal(err)
 		}
 		// Force a fresh service read of the updated round 3 failure state.
-		fx.s = assistant.New(assistant.Options{
+		fx.s = newService(assistant.Options{
 			Hub:     fx.hub,
 			Devices: &followupTestDevices{legacyFindingsDevices: &legacyFindingsDevices{Devices: devices.New(devices.Options{}), hub: fx.hub}},
 			Store:   func() assistant.Store { return store },
@@ -508,7 +508,7 @@ func TestFollowUpStartFailureWriteReceiptsAndSupersession(t *testing.T) {
 		t.Helper()
 		fx, base := newLegacyFindingsFixture(t)
 		store := &followupWriteStore{legacyFindingsStore: base}
-		fx.s = assistant.New(assistant.Options{
+		fx.s = newService(assistant.Options{
 			Hub:     fx.hub,
 			Devices: &followupTestDevices{legacyFindingsDevices: &legacyFindingsDevices{Devices: devices.New(devices.Options{}), hub: fx.hub}},
 			Store:   func() assistant.Store { return store },

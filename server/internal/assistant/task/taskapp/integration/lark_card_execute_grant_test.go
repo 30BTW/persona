@@ -674,7 +674,7 @@ func newLarkGrantEnv(t *testing.T, seed decisionSeed) (*larkGrantEnv, string, st
 	}); err != nil {
 		t.Fatal(err)
 	}
-	svc := assistant.New(assistant.Options{
+	svc := newService(assistant.Options{
 		Hub:   hub,
 		Store: func() assistant.Store { return store },
 		Logf:  safeTestLogf(t),
@@ -764,7 +764,7 @@ func (e *larkGrantEnv) addReminderCardID(reminderID string) {
 		e.t.Fatal(err)
 	}
 	// Reload through a fresh service backed by the same store so the reminder card ID is active in memory.
-	e.svc = assistant.New(assistant.Options{
+	e.svc = newService(assistant.Options{
 		Hub:   e.hub,
 		Store: func() assistant.Store { return e.store },
 		Logf:  safeTestLogf(e.t),

@@ -27,7 +27,7 @@ func rr5RestartWithLog(t *testing.T, hub *rrHub, database *db.DB, fleet bool, lo
 		base := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}
 		opts.Devices = &rrDevices{settleIntegrationDevices: base, rr: hub}
 	}
-	s := assistant.New(opts)
+	s := newService(opts)
 	t.Cleanup(s.Close)
 	return s
 }

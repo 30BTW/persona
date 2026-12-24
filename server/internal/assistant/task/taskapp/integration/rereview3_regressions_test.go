@@ -137,7 +137,7 @@ func TestRR3PersonaStopWithNotice(t *testing.T) {
 		SessionID: parentID, MachineID: "box", Agent: "claude", Title: "Worker",
 		Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/code/app", UpdatedAt: now, Rev: 10,
 	})
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub:   hub,
 		Store: func() assistant.Store { return database },
 		Logf:  safeTestLogf(t),
@@ -289,7 +289,7 @@ func TestRR3ResumedRoundNativeAbort(t *testing.T) {
 	sendsBeforeRecov := mainSendsCount(hubR)
 	callsBeforeRecov := hubR.judgeCalls.Load()
 
-	s2 := assistant.New(assistant.Options{
+	s2 := newService(assistant.Options{
 		Hub:   hubR,
 		Store: func() assistant.Store { return dbR },
 		Logf:  safeTestLogf(t),
@@ -371,7 +371,7 @@ func TestRR3LogicalRootAwayStillReached(t *testing.T) {
 			rr:                       hub.rrHub,
 		},
 	}
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub:     hub,
 		Store:   func() assistant.Store { return database },
 		Devices: baseDevs,
@@ -1015,7 +1015,7 @@ func TestRR3Nit11SessionReadErrorRetriesReconnectConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s2 := assistant.New(assistant.Options{
+	s2 := newService(assistant.Options{
 		Hub:   hub,
 		Store: func() assistant.Store { return database },
 		Logf:  safeTestLogf(t),
@@ -1124,7 +1124,7 @@ func TestRR3Nit5WatchTurnUnfreshMachineDoesNotBlockSignalReplay(t *testing.T) {
 	hub.resumeFakeHub.mu.Unlock()
 
 	baseDevs2 := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}
-	s2 := assistant.New(assistant.Options{
+	s2 := newService(assistant.Options{
 		Hub:     hub,
 		Store:   func() assistant.Store { return database },
 		Devices: &rrDevices{settleIntegrationDevices: baseDevs2, rr: hub},

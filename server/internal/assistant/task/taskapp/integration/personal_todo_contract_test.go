@@ -35,7 +35,7 @@ func taskModuleService(test *testing.T, store *repositorystore.Store, hub assist
 	}
 	mustSeedSetting(test, store.PutSetting(ctx, db.ModulesSettingKey, switches))
 	mustSeedSetting(test, store.PutSetting(ctx, "assistant", map[string]any{"tasks_kernel": true, "main": "conv1", "machine_id": "server"}))
-	service := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store },
+	service := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store },
 		ModulesOff: assistant.ReadModuleSwitch(ctx, store, test.Logf)})
 	for id, path := range map[string]string{modapi.PersonalTodosModule: modapi.PersonalTodosPath + "/items", "task-workspace": modapi.TaskWorkspacePath + "/board"} {
 		if slices.Contains(service.Routes(), "GET "+path) != slices.Contains(enabled, id) {

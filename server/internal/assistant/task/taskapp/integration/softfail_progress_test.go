@@ -34,7 +34,7 @@ func setupSoftFailService(t *testing.T, mode string) (*assistant.Service, *rrHub
 		Title: "SoftFail Worker", Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/code/app",
 		Capabilities: &proto.SessionCapabilities{Read: true, Send: true}, UpdatedAt: now, Rev: 10,
 	})
-	s := assistant.New(assistant.Options{Hub: hub, Logf: safeTestLogf(t)})
+	s := newService(assistant.Options{Hub: hub, Logf: safeTestLogf(t)})
 	t.Cleanup(s.Close)
 	requireCleanupHTTP(t, s, http.MethodPut, "/api/v1/assistant", map[string]any{
 		"machine_id": "server", "main": "main0001", "done_delay_ms": 1,
@@ -280,7 +280,7 @@ func TestSoftFailObserveVsEnforceNoticeDedupAndOwnerDecidesIntact(t *testing.T) 
 			Title: "Leader Session", Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/code/app",
 			Capabilities: &proto.SessionCapabilities{Read: true, Send: true}, UpdatedAt: now, Rev: 10,
 		})
-		s := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
+		s := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
 		t.Cleanup(s.Close)
 		if _, err := runToolOn(t, s, "server", "main0001", "agent_send", map[string]any{
 			"machine": "box", "session_id": workerID, "text": "Coordinate milestone",
@@ -356,7 +356,7 @@ func TestSoftFailObserveVsEnforceNoticeDedupAndOwnerDecidesIntact(t *testing.T) 
 				}
 			})
 		}}
-		s := assistant.New(assistant.Options{Hub: hub, Logf: safeTestLogf(t)})
+		s := newService(assistant.Options{Hub: hub, Logf: safeTestLogf(t)})
 		t.Cleanup(s.Close)
 		requireCleanupHTTP(t, s, http.MethodPut, "/api/v1/assistant", map[string]any{
 			"machine_id": "server", "main": "main0001", "done_delay_ms": 1,

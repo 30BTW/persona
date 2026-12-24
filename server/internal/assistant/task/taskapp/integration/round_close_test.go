@@ -87,7 +87,7 @@ func (d *gatedDevices) CallNode(ctx context.Context, machine, method string, raw
 func newGatedService(t *testing.T, hub *gatedHub, st assistant.Store) *assistant.Service {
 	t.Helper()
 	base := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub:     hub,
 		Devices: &gatedDevices{rrDevices: &rrDevices{settleIntegrationDevices: base, rr: hub.rrHub}, hub: hub},
 		Store:   func() assistant.Store { return st },

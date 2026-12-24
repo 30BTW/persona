@@ -37,7 +37,7 @@ func TestWaiverAttestationDoesNotDriftRecheckFingerprint(t *testing.T) {
 	if _, err := database.InsertTodoDecision(ctx, decision); err != nil {
 		t.Fatal(err)
 	}
-	service := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
+	service := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
 
 	// 1. The waiver-backed owner-check review is accepted and stays for the owner Pass.
 	first := service.Tool(t.Context(), assistant.ToolCall{Name: "task_review", MachineID: "test-machine", SessionID: "owner",

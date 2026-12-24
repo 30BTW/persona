@@ -162,7 +162,7 @@ func setupPermService(t *testing.T, hub assistant.Hub) (*assistant.Service, *db.
 	}); err != nil {
 		t.Fatal(err)
 	}
-	svc := assistant.New(assistant.Options{
+	svc := newService(assistant.Options{
 		Hub:   hub,
 		Store: func() assistant.Store { return database },
 		Logf:  safeTestLogf(t),

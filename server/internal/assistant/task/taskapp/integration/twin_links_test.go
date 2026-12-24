@@ -342,7 +342,7 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 	}
 
 	hub := &twinTestHub{sentCh: make(chan string, 4), changedCh: make(chan struct{}, 8)}
-	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 
 	// 1. Trigger AI twin startup via /retry and verify the initial prompt shows suggested tasks and hides rejected tombstones.
 	request[assistant.InboxItem](t, svc, "POST", "/api/v1/inbox/lark:chat_twin:100/retry", "full", map[string]any{}, 200)
@@ -758,7 +758,7 @@ func TestTwinStandaloneTaskLinkPreservesExistingSuggestionFollowBackWake(t *test
 	if err := store.PutInboxItem(ctx, itemID, raw, now, nil); err != nil {
 		t.Fatal(err)
 	}
-	svc := assistant.New(assistant.Options{Hub: &twinTestHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: &twinTestHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 
 	args, _ := json.Marshal(map[string]any{
 		"processing_turn": turn,
@@ -866,7 +866,7 @@ func TestTwinTaskLinkCombinedHandoffAtomicityAndSessionMismatch(t *testing.T) {
 			{SessionID: "chat_t3", Assistant: true, Title: "Task T3 chat", Status: proto.StatusIdle},
 		},
 	}
-	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	// Warm the in-memory todo cache from Postgres so handoffCandidates resolves seeded task origins.
 	request[any](t, svc, "GET", "/api/v1/tasks", "full", nil, 200)
 	call := func(session string, payload map[string]any) proto.ToolResult {
@@ -978,7 +978,7 @@ func TestTwinTaskLinkCombinedHandoffAtomicityAndSessionMismatch(t *testing.T) {
 				t.Fatal(err)
 			}
 			raceHub := &twinTestHub{}
-			raceSvc := assistant.New(assistant.Options{Hub: raceHub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+			raceSvc := newService(assistant.Options{Hub: raceHub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 			var triggered atomic.Bool
 			raceHub.onInboxChanged = func(w.InboxChanged) {
 				if triggered.CompareAndSwap(false, true) {
@@ -1079,7 +1079,7 @@ func TestTwinTaskLinkOriginFailClosedBeforeReplyPolicyLLM(t *testing.T) {
 			AI: aiwire.Config{BaseURL: llmSrv.URL, APIKeyFile: keyFile, Model: "synthetic-model"},
 		},
 	}
-	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 
 	// All unauthorized origins MUST be refused fail-closed BEFORE any reply-policy LLM call and with zero DB writes.
 	for _, tc := range denied {

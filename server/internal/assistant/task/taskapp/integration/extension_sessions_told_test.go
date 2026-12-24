@@ -123,7 +123,7 @@ func newToldManager(t *testing.T, seed func(database *db.DB)) (*assistant.Servic
 	heard := &heardLists{rows: map[string]string{}, named: map[string]map[wireids.TodoID]bool{}, taken: map[wireids.TodoID]int{}, kept: map[wireids.TodoID]bool{}}
 	hub := listeningHub{apartHub{&reopenDeadlockHub{settleIntegrationHub: newSettleIntegrationHub(t, "")}, &apartEvents{}}, heard}
 	hub.setSessions("server", proto.Session{SessionID: apartChat, MachineID: "server", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/home/u/.persona/assistant"})
-	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Logf: func(string, ...any) {},
+	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Logf: func(string, ...any) {},
 		Devices: apartDevices{&settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}, hub.apartHub}})
 	t.Cleanup(svc.Close)
 	return svc, hub

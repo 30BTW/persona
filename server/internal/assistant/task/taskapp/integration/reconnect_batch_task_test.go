@@ -79,7 +79,7 @@ func batchTask(t *testing.T) (*assistant.Service, *pausingHub, *db.DB, string, [
 	start := func() *assistant.Service {
 		base := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}
 		logf := safeTestLogf(t)
-		s := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return database },
+		s := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return database },
 			Devices: &rrDevices{settleIntegrationDevices: base, rr: hub.rrHub}, Logf: func(format string, args ...any) {
 				if strings.Contains(format, "listed stopped as its node connected again") {
 					hub.refused.Add(1)

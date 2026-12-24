@@ -226,7 +226,7 @@ func TestAnotherTasksEndNeverStandsForANewTask(t *testing.T) {
 	hub.setSessions("box", parent)
 	hub.setSessions("box2", working)
 	devs := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}
-	s := assistant.New(assistant.Options{Hub: hub, Devices: &rrDevices{settleIntegrationDevices: devs, rr: hub},
+	s := newService(assistant.Options{Hub: hub, Devices: &rrDevices{settleIntegrationDevices: devs, rr: hub},
 		Store: func() assistant.Store { return database }, Logf: safeTestLogf(t)})
 	t.Cleanup(s.Close)
 

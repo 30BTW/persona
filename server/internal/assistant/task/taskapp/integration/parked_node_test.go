@@ -135,7 +135,7 @@ func parkArchiveFixture(t *testing.T, options ...any) (func(bool), *os.File) {
 	f.seedParentWithReport(todo, id, "Verify the build", []string{"Build finished"}, "Waiting for the build")
 	f.hub.setSessions("box")
 	hub := &parkArchiveHub{readonlyFollowupHub: f.hub, peer: peer}
-	f.s = assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return f.store }})
+	f.s = newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return f.store }})
 	check := func(want bool) {
 		t.Helper()
 		hub.proof.Store(nil)

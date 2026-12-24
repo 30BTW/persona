@@ -27,7 +27,7 @@ func workerReportFixture(t *testing.T, readonly bool) (*db.DB, *assistant.Servic
 	}
 	hub := &handoffTestHub{}
 	hub.setSessions(proto.Session{SessionID: "worker", MachineID: "box", Status: proto.StatusWorking, Agent: "claude"})
-	svc := assistant.New(assistant.Options{Hub: hub, Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }})
+	svc := newService(assistant.Options{Hub: hub, Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }})
 	return database, svc, func(fields string) proto.ToolResult {
 		t.Helper()
 		return callAgentTool(t, svc, "box", "worker", "report_to_supervisor", json.RawMessage(`{"text":"Example report",`+fields+`}`))

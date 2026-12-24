@@ -161,7 +161,7 @@ func setupPassActiveWorkEnv(t *testing.T) (*passActiveEnv, string, string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	svc := assistant.New(assistant.Options{
+	svc := newService(assistant.Options{
 		Hub:     hub,
 		Store:   func() assistant.Store { return store },
 		Devices: passActiveDevs{Devices: devices.New(devices.Options{}), hub: hub},

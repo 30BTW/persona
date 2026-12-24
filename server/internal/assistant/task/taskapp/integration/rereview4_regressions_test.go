@@ -144,7 +144,7 @@ func TestRR4A1AbortAfterJudged(t *testing.T) {
 		callsBefore := hub.judgeCalls.Load()
 		_, i0 := rr4CountReceipts(t, database, todoID)
 
-		s2 := assistant.New(assistant.Options{
+		s2 := newService(assistant.Options{
 			Hub:   hub,
 			Store: func() assistant.Store { return database },
 			Logf:  safeTestLogf(t),
@@ -236,7 +236,7 @@ func TestRR4A1AbortAfterJudged(t *testing.T) {
 			Title: "Codex parent", Status: proto.StatusDone, State: proto.StateUnread, Cwd: "/code/app", UpdatedAt: t3, Rev: 42,
 		})
 
-		s2 := assistant.New(assistant.Options{
+		s2 := newService(assistant.Options{
 			Hub:   hub,
 			Store: func() assistant.Store { return database },
 			Logf:  safeTestLogf(t),

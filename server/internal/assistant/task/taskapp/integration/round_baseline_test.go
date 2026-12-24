@@ -294,7 +294,7 @@ func TestEarlierOrForeignEndNeverStandsForARound(t *testing.T) {
 		hub.setSessions("box", pIdle)
 
 		devs := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}
-		s := assistant.New(assistant.Options{
+		s := newService(assistant.Options{
 			Hub:     hub,
 			Devices: &rrDevices{settleIntegrationDevices: devs, rr: hub},
 			Store:   func() assistant.Store { return database },

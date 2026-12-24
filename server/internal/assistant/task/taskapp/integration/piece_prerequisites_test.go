@@ -52,7 +52,7 @@ func TestListReadsPiecesPrerequisitesTogether(t *testing.T) {
 		}
 	}
 	create(db.TodoRow{ID: "request", RequireAcceptedAfter: true})
-	svc := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Logf: safeTestLogf(t)})
+	svc := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Logf: safeTestLogf(t)})
 	t.Cleanup(svc.Close)
 	read := func(path string, out any) {
 		t.Helper()

@@ -134,7 +134,7 @@ func TestTaskWorkspaceHistoryPostgres(t *testing.T) {
 	_, err = database.LinkTodoAgent(ctx, root, "server", "run", "Agent", "/project", "claude", "", completed)
 	must(err)
 	hub := new(historyHub)
-	svc := workspaceRequests{assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store },
+	svc := workspaceRequests{newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store },
 		ModulesOff: assistant.ReadModuleSwitch(ctx, store, t.Logf), Logf: t.Logf})}
 	const prefix = modapi.TaskWorkspacePath
 	read := func(t *testing.T, query string) modapi.WorkspaceHistoryPage {
@@ -228,6 +228,6 @@ func TestTaskWorkspaceHistoryPostgres(t *testing.T) {
 	}
 	request[struct{}](t, svc, http.MethodGet, prefix+"/history?cursor=bad", "full", nil, http.StatusBadRequest)
 	request[struct{}](t, svc, http.MethodGet, prefix+"/history", "read", nil, http.StatusForbidden)
-	off := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, ModulesOff: []string{module}})
+	off := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, ModulesOff: []string{module}})
 	request[struct{}](t, off, http.MethodGet, prefix+"/history", "full", nil, http.StatusNotFound)
 }

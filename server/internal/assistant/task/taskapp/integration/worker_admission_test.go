@@ -22,7 +22,7 @@ func workerManager(t *testing.T, store assistant.Store) (*assistant.Service, fun
 	t.Helper()
 	hub := newStaleAcceptHub(t, `{"verdict":"done","reason":"complete"}`)
 	hub.setSessions("box", proto.Session{MachineID: "box", SessionID: "leader01", Cwd: "/reports", Agent: "claude", Status: proto.StatusIdle}, proto.Session{MachineID: "box", SessionID: "prior001", Cwd: "/other", Agent: "claude", Status: proto.StatusWorking, State: proto.StateWorking})
-	s := assistant.New(assistant.Options{Hub: hub, Devices: &staleAcceptDevices{Devices: devices.New(devices.Options{}), hub: hub}, Store: func() assistant.Store { return store }, Logf: func(string, ...any) {}})
+	s := newService(assistant.Options{Hub: hub, Devices: &staleAcceptDevices{Devices: devices.New(devices.Options{}), hub: hub}, Store: func() assistant.Store { return store }, Logf: func(string, ...any) {}})
 	t.Cleanup(s.Close)
 	return s, func() int { hub.mu.Lock(); defer hub.mu.Unlock(); return len(hub.starts) }
 }

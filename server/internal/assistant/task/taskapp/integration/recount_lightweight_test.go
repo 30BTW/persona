@@ -182,7 +182,7 @@ func TestLightweightRecountMatchesFullListAcrossTransitions(t *testing.T) {
 
 	hub := newRecountHub()
 	devs := devices.New(devices.Options{})
-	svc := assistant.New(assistant.Options{
+	svc := newService(assistant.Options{
 		ID:      "assistant",
 		Hub:     hub,
 		Devices: devs,
@@ -385,7 +385,7 @@ func TestTrayAndRecountEquivalenceWithFullList(t *testing.T) {
 
 	hub := newRecountHub()
 	devs := devices.New(devices.Options{})
-	svc := assistant.New(assistant.Options{
+	svc := newService(assistant.Options{
 		ID:      "assistant",
 		Hub:     hub,
 		Devices: devs,
@@ -547,7 +547,7 @@ func TestLightweightRecountRetainsDeliveredBeyondLiveWindow(t *testing.T) {
 
 	// Verify live lightweight recount on real Postgres keeps counts identical to GET /api/v1/todos without touching cold stores.
 	hub := newRecountHub()
-	svc := assistant.New(assistant.Options{
+	svc := newService(assistant.Options{
 		ID:      "assistant",
 		Hub:     hub,
 		Devices: devices.New(devices.Options{}),

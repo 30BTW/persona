@@ -37,7 +37,7 @@ func putOffHub(t *testing.T) (*db.DB, func() *assistant.Service, *startHub) {
 	hub.setSessions("server", proto.Session{SessionID: "main0001", MachineID: "server", Assistant: true,
 		Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/home/u/.persona/assistant"})
 	return database, func() *assistant.Service {
-		s := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
+		s := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
 			Devices: &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}})
 		t.Cleanup(s.Close)
 		return s

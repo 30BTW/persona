@@ -82,7 +82,7 @@ func TestTaskDetailNamesWhoItsPlanStarts(t *testing.T) {
 	link("never_ran", "s2", "worker did not start")
 
 	serve := func(st assistant.Store) *assistant.Service {
-		return assistant.New(assistant.Options{ID: "assistant", Hub: plannedRunHub{}, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}})
+		return newService(assistant.Options{ID: "assistant", Hub: plannedRunHub{}, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}})
 	}
 	get := func(svc *assistant.Service, role, id string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/"+id, nil)

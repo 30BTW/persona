@@ -101,7 +101,7 @@ func TestAgentStartAndAgentSendPropagateTransitiveContentTaint(t *testing.T) {
 		},
 	)
 
-	s := assistant.New(assistant.Options{Hub: hub, Logf: safeTestLogf(t)})
+	s := newService(assistant.Options{Hub: hub, Logf: safeTestLogf(t)})
 	t.Cleanup(s.Close)
 	requireCleanupHTTP(t, s, http.MethodPut, "/api/v1/assistant", map[string]any{
 		"machine_id": "server", "main": "main0001", "done_delay_ms": 1,

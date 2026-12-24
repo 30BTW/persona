@@ -169,7 +169,7 @@ func TestRR7UnknownRuntimePeerFailClosed(t *testing.T) {
 				failHub.failSID = peer
 			}
 			base := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}
-			s2 := assistant.New(assistant.Options{
+			s2 := newService(assistant.Options{
 				Hub:     failHub,
 				Store:   func() assistant.Store { return database },
 				Devices: &rrDevices{settleIntegrationDevices: base, rr: hub},

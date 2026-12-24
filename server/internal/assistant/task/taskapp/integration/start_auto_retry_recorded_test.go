@@ -220,7 +220,7 @@ func newAutoRetryService(t *testing.T, h *autoRetryHub, st *autoRetryStore, back
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub:            h,
 		Store:          func() assistant.Store { return st },
 		Logf:           func(string, ...any) {},
@@ -505,7 +505,7 @@ func TestAutoRetryStopsWhenPlanHoldsDifferentAttemptKey(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub:            h,
 		Store:          func() assistant.Store { return st },
 		StartAutoRetry: []time.Duration{time.Millisecond, 2 * time.Millisecond},
@@ -1961,7 +1961,7 @@ func TestOfflineReconnectMintedKeyReleasesClaimAndReplaysOnce(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		s := assistant.New(assistant.Options{
+		s := newService(assistant.Options{
 			Hub:            h,
 			Store:          func() assistant.Store { return st },
 			Logf:           func(string, ...any) {},
@@ -2140,7 +2140,7 @@ func TestOfflineReconnectMintedKeyReleasesClaimAndReplaysOnce(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			s := assistant.New(assistant.Options{
+			s := newService(assistant.Options{
 				Hub:            h,
 				Store:          func() assistant.Store { return st },
 				Logf:           func(string, ...any) {},
@@ -2222,7 +2222,7 @@ func TestOfflineReconnectMintedKeyReleasesClaimAndReplaysOnce(t *testing.T) {
 			pendingChecked.Store(true)
 			return proto.StartStatus{State: proto.StartStatusPending}, nil
 		}
-		s := assistant.New(assistant.Options{
+		s := newService(assistant.Options{
 			Hub:            h,
 			Store:          func() assistant.Store { return pgStore },
 			Logf:           func(string, ...any) {},
@@ -2392,7 +2392,7 @@ func TestStartSettlementAndTerminalAuthorizeDoNotDeadlock(t *testing.T) {
 				t.Fatal(err)
 			}
 			devs := &autoRetryDevices{Devices: devices.New(devices.Options{}), hub: h}
-			s := assistant.New(assistant.Options{
+			s := newService(assistant.Options{
 				Hub:            h,
 				Devices:        devs,
 				Store:          func() assistant.Store { return st },

@@ -93,7 +93,7 @@ func TestTaskLinkLifecycleGovernanceRoutes(t *testing.T) {
 			Agent: &assistant.InboxAgent{State: assistant.AgentSkipped},
 		})
 	}
-	svc := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	type inboxDetail struct {
 		assistant.InboxItem
 		w.InboxItemProjection

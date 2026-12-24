@@ -124,7 +124,7 @@ func restartIndependentTaskService(t *testing.T, h *independentTaskHub, database
 		store := repositorystore.New(database)
 		options.Store = func() assistant.Store { return store }
 	}
-	s := assistant.New(options)
+	s := newService(options)
 	t.Cleanup(s.Close)
 	return s
 }
@@ -356,7 +356,7 @@ func TestTaskConversationSpacePrivacyOnlyStaysOutOfMain(t *testing.T) {
 		},
 	}
 	h := &independentTaskHub{workspaceStartHub: newWorkspaceStartHub("/example/home", "/code/app"), delivered: map[string]string{}}
-	s := assistant.New(assistant.Options{Hub: h, Devices: taskConversationSpaceDevices{devices.New(devices.Options{})}, Store: func() assistant.Store { return st }, Logf: func(string, ...any) {}})
+	s := newService(assistant.Options{Hub: h, Devices: taskConversationSpaceDevices{devices.New(devices.Options{})}, Store: func() assistant.Store { return st }, Logf: func(string, ...any) {}})
 	t.Cleanup(s.Close)
 	requireCleanupHTTP(t, s, http.MethodPut, "/api/v1/assistant", map[string]string{"machine_id": "server", "main": "conv1"})
 

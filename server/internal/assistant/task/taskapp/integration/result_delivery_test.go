@@ -52,7 +52,7 @@ func (st refusalStore) CompareSettingRevision(ctx context.Context, key string, e
 
 func resultService(t *testing.T, hub *resultHub, store assistant.Store) *assistant.Service {
 	t.Helper()
-	s := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Logf: safeTestLogf(t)})
+	s := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Logf: safeTestLogf(t)})
 	t.Cleanup(s.Close)
 	return s
 }

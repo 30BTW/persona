@@ -640,7 +640,7 @@ func (w *failingRoundStore) PutSetting(ctx context.Context, key string, v any) e
 func restartOnStore(t *testing.T, hub *rrHub, st assistant.Store) *assistant.Service {
 	t.Helper()
 	base := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub:     hub,
 		Devices: &rrDevices{settleIntegrationDevices: base, rr: hub},
 		Store:   func() assistant.Store { return st },

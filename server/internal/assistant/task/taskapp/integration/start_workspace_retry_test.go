@@ -293,7 +293,7 @@ func TestWorkspaceBaseDirOccupancyWarningAndSupervisionDetail(t *testing.T) {
 	const repoRoot = homeDir + "/code/app"
 
 	hub := newWorkspaceStartHub(homeDir, repoRoot)
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub:     hub,
 		Store:   func() assistant.Store { return store },
 		Modules: []modapi.Module{},
@@ -379,7 +379,7 @@ func TestWorkspaceBaseDirOccupancyWarningAndSupervisionDetail(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s2 := assistant.New(assistant.Options{
+	s2 := newService(assistant.Options{
 		Hub:     hub,
 		Store:   func() assistant.Store { return store },
 		Modules: []modapi.Module{},
@@ -572,7 +572,7 @@ func TestFailedStartRetryNeverAttachesClosedTodoSession(t *testing.T) {
 	hub.acquireErr = taskworkspace.FailureReason("worktree_in_use", "acquire", opBID, "", worktreeB, fmt.Errorf("worktree %s still busy on retry", worktreeB))
 	hub.wsMu.Unlock()
 
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub:     hub,
 		Store:   func() assistant.Store { return store },
 		Modules: []modapi.Module{},

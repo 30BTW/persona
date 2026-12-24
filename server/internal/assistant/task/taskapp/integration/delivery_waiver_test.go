@@ -79,7 +79,7 @@ func TestOwnerDeliveryDecisionClosesPRRequiredTaskWithoutPR(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	service := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
+	service := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
 	result := service.Tool(t.Context(), assistant.ToolCall{Name: "task_review", MachineID: "test-machine", SessionID: "owner", Arguments: waiverReviewArgs(task, decision.ID)})
 	if result.IsError || len(result.Content) != 1 {
 		t.Fatalf("waived acceptance failed: %+v", result)
@@ -105,7 +105,7 @@ func TestAskBoundManualDecisionAlsoWaives(t *testing.T) {
 	if _, err := database.InsertTodoDecision(ctx, decision); err != nil {
 		t.Fatal(err)
 	}
-	service := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
+	service := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
 	result := service.Tool(t.Context(), assistant.ToolCall{Name: "task_review", MachineID: "test-machine", SessionID: "owner", Arguments: waiverReviewArgs(task, decision.ID)})
 	if result.IsError {
 		t.Fatalf("ask-bound manual decision should waive: %+v", result)
@@ -138,7 +138,7 @@ func TestVerifiedMergedPRWithoutDeploymentTargetWaivedByOwnerDecision(t *testing
 	if _, err := database.InsertTodoDecision(ctx, decision); err != nil {
 		t.Fatal(err)
 	}
-	service := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
+	service := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
 	service.SetExtensions(waiverGitHubExt{})
 	args := waiverReviewArgs(task, decision.ID)
 
@@ -189,7 +189,7 @@ func TestCrossPurposeHighTrustDecisionDoesNotWaive(t *testing.T) {
 			if _, err := database.InsertTodoDecision(ctx, decision); err != nil {
 				t.Fatal(err)
 			}
-			service := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
+			service := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
 			result := service.Tool(t.Context(), assistant.ToolCall{Name: "task_review", MachineID: "test-machine", SessionID: "owner", Arguments: waiverReviewArgs(task, decision.ID)})
 			if !result.IsError || len(result.Content) != 1 || !strings.Contains(result.Content[0].Text, "requires a delivery PR") {
 				t.Fatalf("deferring high-trust choice must not waive: %+v", result)
@@ -225,7 +225,7 @@ func TestUnprovenDecisionDoesNotWaiveMissingPR(t *testing.T) {
 				t.Fatal(err)
 			}
 			args := waiverReviewArgs(task, tc.dec.ID)
-			service := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
+			service := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
 			result := service.Tool(t.Context(), assistant.ToolCall{Name: "task_review", MachineID: "test-machine", SessionID: "owner", Arguments: args})
 			if !result.IsError || len(result.Content) != 1 || !strings.Contains(result.Content[0].Text, tc.wantMsg) {
 				t.Fatalf("expected %q refusal, got %+v", tc.wantMsg, result)

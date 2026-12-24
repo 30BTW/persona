@@ -165,7 +165,7 @@ func TestStartPlanTaskRecordsStageKindBeforeLinkVisible(t *testing.T) {
 		SessionID: "existing1", MachineID: "box", Agent: "claude", Status: proto.StatusIdle, PaneID: "%1", Cwd: "/code/app",
 	})
 
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub:   fh,
 		Store: func() assistant.Store { return st },
 		Logf:  func(string, ...any) {},

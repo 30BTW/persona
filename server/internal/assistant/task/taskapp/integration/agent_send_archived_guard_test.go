@@ -99,7 +99,7 @@ func TestParkedReviewWarnsAboutRecentFailedAgentSend(t *testing.T) {
 	}
 	fh.setSessions("server", proto.Session{SessionID: "lead0001", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/u/.persona/assistant"})
 	fh.setSessions("box", proto.Session{SessionID: "wrk00001", MachineID: "box", Agent: "claude", Status: proto.StatusIdle, PaneID: "%1", Cwd: "/code/app"})
-	svc := assistant.New(assistant.Options{Hub: fh, Store: func() assistant.Store { return st }, Logf: func(string, ...any) {}})
+	svc := newService(assistant.Options{Hub: fh, Store: func() assistant.Store { return st }, Logf: func(string, ...any) {}})
 
 	res, err := runToolJSON(t, svc, "lead0001", "agent_send", map[string]any{
 		"machine": "box", "session_id": "wrk00001", "text": "Fix the login handler",

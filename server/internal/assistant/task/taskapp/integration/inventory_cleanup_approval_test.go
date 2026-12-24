@@ -43,7 +43,7 @@ func newCleanupService(t *testing.T) (*assistant.Service, *cleanupTestHub) {
 		proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/server/.persona/assistant"},
 		proto.Session{SessionID: "side1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/server/.persona/conversations/side1"},
 	)
-	s := assistant.New(assistant.Options{Hub: h, Logf: func(string, ...any) {}})
+	s := newService(assistant.Options{Hub: h, Logf: func(string, ...any) {}})
 	requireCleanupHTTP(t, s, http.MethodPut, "/api/v1/assistant", map[string]string{"machine_id": "server", "main": "conv1"})
 	return s, h
 }

@@ -132,7 +132,7 @@ func TestStartedPlanEditBroadcastsOnlyChanges(t *testing.T) {
 		ID: todoID, Title: "Check the build", PlanID: planID, Origin: "c1", CreatedAt: now, UpdatedAt: now,
 	}))
 	hub := newResumeFakeHub()
-	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 
 	for _, step := range []string{"withdraw", "repeat"} {
 		t.Run(step, func(t *testing.T) {
@@ -300,7 +300,7 @@ func TestInboxSuggestFollowTargetsAndValidation(t *testing.T) {
 		twinTestHub: twinTestHub{sentCh: make(chan string, 4), changedCh: make(chan struct{}, 8)},
 		sessionCh:   make(chan sessionSendRecord, 8),
 	}
-	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	request[assistant.InboxItem](t, svc, "POST", "/api/v1/inbox/"+itemID+"/retry", "full", map[string]any{}, 200)
 	var firstPrompt string
 	select {
@@ -538,7 +538,7 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 		cfgOverride: json.RawMessage(`{"agent":{"enabled":true,"concurrency":4}}`),
 		sessionCh:   make(chan sessionSendRecord, 16),
 	}
-	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	// Load Inbox into memory.
 	_ = request[map[string]any](t, svc, "GET", "/api/v1/inbox", "full", nil, 200)
 
@@ -655,7 +655,7 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 		links.SourceKindManual(), links.AuthorityExplicit(), links.ConfidenceNone(), now); err != nil {
 		t.Fatal(err)
 	}
-	svc2 := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc2 := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	_ = request[map[string]any](t, svc2, "GET", "/api/v1/inbox", "full", nil, 200)
 	request[map[string]any](t, svc2, "PATCH", "/api/v1/todos/t_cap", "full", map[string]any{"done": true}, 200)
 	waitUntil(t, "cap-gated item deferred with Follow.CheckAt intact", func() bool {
@@ -872,7 +872,7 @@ func TestTaskTerminalAdversarialRegressions(t *testing.T) {
 		cfgOverride: json.RawMessage(`{"agent":{"enabled":true,"concurrency":4}}`),
 		sessionCh:   make(chan sessionSendRecord, 8),
 	}
-	coldSvc := assistant.New(assistant.Options{Hub: coldHub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	coldSvc := newService(assistant.Options{Hub: coldHub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	// Do NOT call GET /api/v1/inbox on coldSvc; complete t_cold immediately and verify live hook warms Inbox and archives item:cold.
 	request[map[string]any](t, coldSvc, "PATCH", "/api/v1/todos/t_cold", "full", map[string]any{"done": true}, 200)
 	waitUntil(t, "cold-start live hook archived item:cold", func() bool {
@@ -885,7 +885,7 @@ func TestTaskTerminalAdversarialRegressions(t *testing.T) {
 		cfgOverride: json.RawMessage(`{"agent":{"enabled":true,"concurrency":16},"reply_policy":{"enabled":true,"revision":"rev-1","sources":["lark"],"categories":{"routine":"owner_draft","unknown":"owner_only"}}}`),
 		sessionCh:   make(chan sessionSendRecord, 32),
 	}
-	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	_ = request[map[string]any](t, svc, "GET", "/api/v1/inbox", "full", nil, 200)
 
 	// Verify replyPolicyQueuePending / missing snapshot defers on live edge hook (NO Path C downgrade, NO dedup stamp).
@@ -1010,7 +1010,7 @@ func TestTaskTerminalAdversarialRegressions(t *testing.T) {
 		cfgOverride: json.RawMessage(`{"agent":{"enabled":true,"concurrency":1}}`),
 		sessionCh:   make(chan sessionSendRecord, 8),
 	}
-	reSvc := assistant.New(assistant.Options{Hub: reHub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	reSvc := newService(assistant.Options{Hub: reHub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	_ = request[map[string]any](t, reSvc, "GET", "/api/v1/inbox", "full", nil, 200)
 	request[map[string]any](t, reSvc, "PATCH", "/api/v1/todos/t_reenable", "full", map[string]any{"done": true}, 200)
 	waitUntil(t, "item:reenable deferred at cap with Follow.CheckAt intact", func() bool {
@@ -1058,7 +1058,7 @@ func TestTaskTerminalAdversarialRegressions(t *testing.T) {
 		cfgOverride: json.RawMessage(`{"agent":{"enabled":false,"concurrency":4}}`),
 		sessionCh:   make(chan sessionSendRecord, 8),
 	}
-	dropSvc := assistant.New(assistant.Options{Hub: dropHub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	dropSvc := newService(assistant.Options{Hub: dropHub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	_ = request[map[string]any](t, dropSvc, "GET", "/api/v1/inbox", "full", nil, 200)
 	// Disabled handPass: fileTaskDone defers on HandlingLooking, then releaseInboxAgents drops Pending NoteTaskEvent & clears TaskEventMarks!
 	if err := dropSvc.InboxCollected(ctx, w.InboxRound{Epoch: "ep-drop", Seq: 1}); err != nil {

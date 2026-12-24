@@ -98,7 +98,7 @@ func newOfferingTasks(t testing.TB, n, decisions int) offeringTasks {
 	hub := newPermTestHub(proto.Launcher{Name: "claude", Agent: "claude"}, proto.Launcher{Name: "codex", Agent: "codex"})
 	hub.setSessions("box", sessions...)
 	hub.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/home/server"})
-	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Logf: func(string, ...any) {}})
+	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Logf: func(string, ...any) {}})
 	t.Cleanup(svc.Close)
 	return offeringTasks{svc: svc, store: store, dispatch: func() {
 		t.Helper()

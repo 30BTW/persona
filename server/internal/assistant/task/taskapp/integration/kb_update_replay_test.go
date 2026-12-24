@@ -21,7 +21,7 @@ func (replayKBHub) Hello(context.Context) (assistantwire.Hello, error) {
 func TestKBUpdateEntityAndReplayMCPTool(t *testing.T) {
 	_, store := openTerminalTestDB(t)
 	dir := t.TempDir()
-	svc := assistant.New(assistant.Options{
+	svc := newService(assistant.Options{
 		Hub:     replayKBHub{},
 		Store:   func() assistant.Store { return store },
 		Modules: []modapi.Module{},

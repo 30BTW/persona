@@ -308,6 +308,8 @@ type resumeFakeHub struct {
 	broadcasts  []assistant.Broadcast
 	snapshotIxs []proto.Interaction
 	ixCh        chan proto.Interaction
+	// ownerApproves answers new-desktop-task cards for the owner (ownerApprovesNewDesktopTasks); nil leaves them be.
+	ownerApproves *assistant.Service
 }
 
 func newResumeFakeHub() *resumeFakeHub {
@@ -364,6 +366,18 @@ func (h *resumeFakeHub) DeviceCall(_ context.Context, p assistant.DeviceCall) (j
 	case assistantwire.DeviceSessionsList:
 		b, _ := json.Marshal(map[string]any{"sessions": h.sessions[p.Device]})
 		return b, nil
+	case assistantwire.DeviceSessionGet: // one session from the same list, as a node answers it (#36086 looks a task's recipient up so)
+		var m struct {
+			SessionID string `json:"session_id"`
+		}
+		b, _ := json.Marshal(p.Params)
+		_ = json.Unmarshal(b, &m)
+		for _, s := range h.sessions[p.Device] {
+			if s.SessionID == m.SessionID {
+				return json.Marshal(map[string]any{"session": s, "ok": true})
+			}
+		}
+		return json.RawMessage(`{"ok":false}`), nil
 	case assistantwire.DeviceSessionStart:
 		var m map[string]any
 		b, _ := json.Marshal(p.Params)
@@ -425,6 +439,7 @@ func (h *resumeFakeHub) Snapshot(_ context.Context, s assistant.Snapshot) (assis
 	}
 	h.mu.Unlock()
 	for _, ix := range added {
+		h.approveNewDesktopTask(ix)
 		select {
 		case h.ixCh <- ix:
 		default:
@@ -433,7 +448,12 @@ func (h *resumeFakeHub) Snapshot(_ context.Context, s assistant.Snapshot) (assis
 	return assistant.SnapshotResult{}, nil
 }
 func (h *resumeFakeHub) InboxChanged(context.Context, assistantwire.InboxChanged) {}
-func (h *resumeFakeHub) Tell(string, any) error                                   { return nil }
+func (h *resumeFakeHub) Tell(event string, params any) error {
+	if fi, ok := params.(assistantwire.FleetInteraction); ok && event == assistantwire.EventFleetInteraction {
+		h.approveNewDesktopTask(fi.Interaction)
+	}
+	return nil
+}
 
 func (h *resumeFakeHub) startCount() int {
 	h.mu.Lock()
@@ -552,7 +572,7 @@ func setupClosedLeadTodo(t *testing.T, cause proto.StopCause, releaseLink bool) 
 	fh.setSessions("server", lead1, lead2)
 	fh.setSessions("box", running)
 
-	s := assistant.New(assistant.Options{Hub: fh, Store: func() assistant.Store { return st }, Logf: func(string, ...any) {}})
+	s := newService(assistant.Options{Hub: fh, Store: func() assistant.Store { return st }, Logf: func(string, ...any) {}})
 	res, err := runToolJSON(t, s, "lead0001", "agent_send", map[string]any{
 		"machine": "box", "session_id": "wrk00001", "text": "Fix the login handler",
 		"task": map[string]any{"title": "Fix login", "done_when": []string{"tests pass"}},

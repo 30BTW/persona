@@ -106,7 +106,7 @@ func TestExtensionRowsNameTodosTheExtensionIsShown(t *testing.T) {
 	_, err = database.LinkTaskBriefTodo(ctx, db.TaskBriefTodoRow{TodoID: "row_brief", BriefID: "brief_1", LinkedAt: at})
 	must("link brief", err)
 
-	svc := assistant.New(assistant.Options{ID: "assistant", Hub: rowNamesHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	svc := newService(assistant.Options{ID: "assistant", Hub: rowNamesHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	get := func(role, path string) (int, map[string]any) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, path, nil)

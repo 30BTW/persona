@@ -346,7 +346,7 @@ func TestPersonalTaskEndToEndReconcileRace(t *testing.T) {
 
 	// Step 1: Create todos first so we know their exact IDs before binding Inbox rows.
 	st := newMemPersonalInboxStore(t)
-	svc := assistant.New(assistant.Options{
+	svc := newService(assistant.Options{
 		Hub:     inboxHub{},
 		Store:   func() assistant.Store { return st },
 		Modules: []modapi.Module{},

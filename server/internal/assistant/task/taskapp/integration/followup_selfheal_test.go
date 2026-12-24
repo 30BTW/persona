@@ -433,7 +433,7 @@ func (d *followUpTestDevices) CallNode(ctx context.Context, id, method string, p
 
 func newTestFollowUpService(t *testing.T, hub *followUpTestHub, st assistant.Store) *assistant.Service {
 	t.Helper()
-	return assistant.New(assistant.Options{
+	return newService(assistant.Options{
 		Hub:     hub,
 		Devices: &followUpTestDevices{Devices: devices.New(devices.Options{}), hub: hub},
 		Store:   func() assistant.Store { return st },
@@ -1117,7 +1117,7 @@ func TestFixD2HandPassCatchUpAndIdempotency(t *testing.T) {
 	// Also test active non-stalled live agent session recovery (hub-routed session list without local fleet Devices).
 	stAgent := newMemFollowUpStore(t)
 	hubAgent := newFollowUpTestHub()
-	svcAgent := assistant.New(assistant.Options{
+	svcAgent := newService(assistant.Options{
 		Hub:     hubAgent,
 		Store:   func() assistant.Store { return stAgent },
 		Modules: []modapi.Module{},
@@ -1378,7 +1378,7 @@ func TestFixD2NegativeSafetyMatrixNeverSelfHeals(t *testing.T) {
 	stHub := newMemFollowUpStore(t)
 	hubOnly := newFollowUpTestHub()
 	hubOnly.setSessionsErr(testOfflineMachine, errors.New("rpc timeout"))
-	svcHub := assistant.New(assistant.Options{
+	svcHub := newService(assistant.Options{
 		Hub:     hubOnly,
 		Store:   func() assistant.Store { return stHub },
 		Modules: []modapi.Module{},

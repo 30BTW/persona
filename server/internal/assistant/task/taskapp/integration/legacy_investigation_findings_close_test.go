@@ -81,6 +81,11 @@ func (d *legacyFindingsDevices) ConnectedNodeIDs() []string { return []string{"s
 func (d *legacyFindingsDevices) Shown(id string) (devices.Shown, bool) {
 	return devices.Shown{Listed: d.Has(id)}, d.Has(id)
 }
+func (d *legacyFindingsDevices) Session(id, sid string) (proto.Session, bool) {
+	rows, ok := d.Sessions(id)
+	return sessionIn(rows, ok, sid)
+}
+
 func (d *legacyFindingsDevices) Sessions(id string) ([]proto.Session, bool) {
 	if !d.Has(id) {
 		return nil, false
@@ -98,7 +103,7 @@ func newLegacyFindingsFixture(t *testing.T) (*dispositionFixture, *legacyFinding
 	t.Helper()
 	store := &legacyFindingsStore{dispositionTestStore: newDispositionTestStore()}
 	fx := newDispositionFixture(t)
-	fx.s = assistant.New(assistant.Options{
+	fx.s = newService(assistant.Options{
 		Hub:     fx.hub,
 		Devices: &legacyFindingsDevices{Devices: devices.New(devices.Options{}), hub: fx.hub},
 		Store:   func() assistant.Store { return store },
@@ -176,7 +181,7 @@ func legacyParkArgs(todoID string) map[string]any {
 
 func newServiceWithStore(t *testing.T, fx *dispositionFixture, store *legacyFindingsStore) *assistant.Service {
 	t.Helper()
-	return assistant.New(assistant.Options{
+	return newService(assistant.Options{
 		Hub:     fx.hub,
 		Devices: &legacyFindingsDevices{Devices: devices.New(devices.Options{}), hub: fx.hub},
 		Store:   func() assistant.Store { return store },

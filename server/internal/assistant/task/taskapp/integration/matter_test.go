@@ -37,7 +37,7 @@ func matterSiblings(t *testing.T, inert bool) (*assistant.Service, *db.DB) {
 		}
 		mustSeedSetting(t, database.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: id, Supervisor: "owner", State: "pending_review", UpdatedAt: now}))
 	}
-	svc := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
+	svc := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
 	return svc, database
 }
 
@@ -152,7 +152,7 @@ func TestMatterDateDecision(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	svc := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
+	svc := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
 	park := func(source string) string {
 		return `{"todo_id":"release","verdict":"parked","waiting_on":"date","reason":"Wait for the chosen date","until":"` + until + `","evidence":{"kind":"date","next_actor":"external","target":"` + source + `","wake":"The chosen date arrives"}}`
 	}
@@ -187,7 +187,7 @@ func TestMatterReadonlyReport(t *testing.T) {
 		mustSeedSetting(t, store.PutSetting(ctx, db.TodoStagesKey, map[string]any{"audit": map[string]bool{"readonly": true}}))
 		hub := &handoffTestHub{}
 		hub.setSessions(proto.Session{SessionID: "worker", MachineID: "dev-box", Status: proto.StatusIdle, Agent: "claude"})
-		svc := assistant.New(assistant.Options{Hub: hub, Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }})
+		svc := newService(assistant.Options{Hub: hub, Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }})
 		report := func(fields string) proto.ToolResult {
 			return callAgentTool(t, svc, "dev-box", "worker", "report_to_supervisor", json.RawMessage(`{"kind":"done","text":"Sample size zero. No discrepancies."`+fields+`}`))
 		}

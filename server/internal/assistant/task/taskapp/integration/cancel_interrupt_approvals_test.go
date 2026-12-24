@@ -90,7 +90,7 @@ func newCancelInterruptServiceWithStore(t *testing.T, store assistant.Store) (*a
 	if store != nil {
 		opts.Store = func() assistant.Store { return store }
 	}
-	s := assistant.New(opts)
+	s := newService(opts)
 	t.Cleanup(s.Close)
 	requireCleanupHTTP(t, s, http.MethodPut, "/api/v1/assistant", map[string]string{"machine_id": "server", "main": "conv1"})
 	return s, h

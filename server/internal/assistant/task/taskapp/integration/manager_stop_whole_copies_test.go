@@ -38,7 +38,7 @@ func (h *readCountingHub) DeviceCall(ctx context.Context, p assistant.DeviceCall
 func restartOnCountingHub(t *testing.T, hub *readCountingHub, st assistant.Store) *assistant.Service {
 	t.Helper()
 	base := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}
-	s := assistant.New(assistant.Options{
+	s := newService(assistant.Options{
 		Hub:     hub,
 		Devices: &rrDevices{settleIntegrationDevices: base, rr: hub.rrHub},
 		Store:   func() assistant.Store { return st },

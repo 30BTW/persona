@@ -138,7 +138,7 @@ func newCloseoutCardEnv(t *testing.T, supervised, background bool) (*assistant.S
 	}
 	hub.setSessions("box", sess)
 	hub.setItems("s1", proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: closeoutOwnerReply, TS: time.Now()})
-	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
+	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
 	t.Cleanup(svc.Close)
 	if code, body := resumeHTTPJSON(t, svc, "PUT", "/api/v1/agents/triage", map[string]any{
 		"enabled": true, "auto_continue": true, "wake": true, "decide": true,

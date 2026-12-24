@@ -36,7 +36,7 @@ func TestReportTaskRuntimeSurvivesReloadWithSavedLabsPreferences(test *testing.T
 	mustSeedSetting(test, store.PutSetting(ctx, db.TodoStagesKey, map[string]any{id: stage}))
 	restart := func(on bool, gate string) *assistant.Service {
 		mustSeedSetting(test, store.PutSetting(ctx, "assistant", map[string]any{"machine_id": "dev-box", "todos_v2": on, "delivery_gate": gate}))
-		return assistant.New(assistant.Options{Hub: hub, Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }})
+		return newService(assistant.Options{Hub: hub, Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }})
 	}
 	read := func(service *assistant.Service) assistant.Todo {
 		return request[struct {
@@ -106,7 +106,7 @@ func TestRuntimeDeploymentRecoveryRealPG(test *testing.T) {
 		}
 		mustSeedSetting(test, store.PutSetting(ctx, "assistant", map[string]any{"delivery_gate": floor}))
 		mustSeedSetting(test, store.PutSetting(ctx, db.TodoStagesKey, stages))
-		svc := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
+		svc := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
 		read := func() map[string]assistant.Todo {
 			rows := request[struct {
 				Todos []assistant.Todo `json:"todos"`
