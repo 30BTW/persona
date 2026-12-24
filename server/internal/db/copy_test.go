@@ -310,6 +310,178 @@ func TestCopyTablesRefuses(t *testing.T) {
 	}
 }
 
+// managerRows is every row of d's manager tables but its own records of the move and its sealing key, by table.
+func managerRows(t *testing.T, d *DB) map[string]string {
+	t.Helper()
+	tables, err := d.Tables(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, out := ManagerTables(), map[string]string{}
+	for _, table := range tables {
+		if !slices.Contains(mine, table) || table == "manager_moved" || table == "sealing_key" {
+			continue
+		}
+		var rows string
+		if err := d.pool.QueryRow(t.Context(), `SELECT coalesce(string_agg(to_jsonb(r)::text, E'\n' ORDER BY to_jsonb(r)::text), '')
+			FROM `+pgx.Identifier{table}.Sanitize()+` r`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		out[table] = rows
+	}
+	return out
+}
+
+func sameRows(t *testing.T, what string, got, want map[string]string) {
+	t.Helper()
+	for table := range want {
+		if got[table] != want[table] {
+			t.Errorf("%s: %s has\n%s\nwant\n%s", what, table, got[table], want[table])
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("%s: %d tables, want %d", what, len(got), len(want))
+	}
+}
+
+func execAll(t *testing.T, d *DB, statements []string) {
+	t.Helper()
+	for _, q := range statements {
+		if _, err := d.pool.Exec(t.Context(), q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+}
+
+// openMove is a shared database and a new one of the manager's own, both as their migrations leave them.
+func openMove(t *testing.T) (from, to *DB) {
+	t.Helper()
+	from, err := Open(t.Context(), migratedDatabase(t, AllSets), AllSets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(from.Close)
+	to, err = Open(t.Context(), migratedDatabase(t, ManagerSet), ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(to.Close)
+	return from, to
+}
+
+// migrationRows are all the manager set's migrations leave in an empty database: with one missing there, every move is
+// refused. A column a later migration adds does not make data of them.
+func TestMigrationRowsAreThoseOfAFreshDatabase(t *testing.T) {
+	_, d := openMove(t)
+	check := func(when string) {
+		t.Helper()
+		fresh := managerRows(t, d)
+		for table := range migrationRows {
+			if fresh[table] == "" {
+				t.Errorf("%s: migrationRows (copy.go) has rows for %s, which has none", when, table)
+			}
+		}
+		if err := pgx.BeginFunc(t.Context(), d.pool, func(tx pgx.Tx) error {
+			for table, rows := range fresh {
+				if data, err := holdsData(t.Context(), tx, table); err != nil {
+					return err
+				} else if data {
+					t.Errorf("%s: %s has rows that migrationRows (copy.go) does not: put what the migration writes there\n%s", when, table, rows)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("as migrated")
+	for table := range migrationRows {
+		execAll(t, d, []string{`ALTER TABLE ` + pgx.Identifier{table}.Sanitize() + ` ADD COLUMN test_added text NOT NULL DEFAULT 'x'`})
+	}
+	check("with a column added")
+}
+
+// The rows the migrations wrote in the new database give way to the source's, whatever became of them there: after the
+// copy the two hold the same.
+func TestCopyTablesReplacesMigrationRows(t *testing.T) {
+	const detached = `'health-migration-detached-space'`
+	for name, source := range map[string][]string{
+		"as migrated":   nil,
+		"gone":          {`DELETE FROM extension_storage_spaces WHERE id = ` + detached},
+		"changed":       {`UPDATE extension_storage_spaces SET state = '{"a": 1}', revision = 7 WHERE id = ` + detached},
+		"beside others": {`INSERT INTO extension_storage_spaces (id, extension_key, state) VALUES ('another-retained-space', 'x', '{}')`},
+		"referred to": {`INSERT INTO extension_retained_secrets (space_id, plugin, key_name, sealed, updated_at)
+			VALUES (` + detached + `, 'p', 'k', 's', now())`},
+		"authority frozen": {`UPDATE health_authority SET state = 'FROZEN', epoch = 2, failure_stage = 'copy'`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			from, to := openMove(t)
+			execAll(t, from, append([]string{`INSERT INTO todos (id, title) VALUES ('t1', 'a')`}, source...))
+			want := managerRows(t, from)
+			rep, err := CopyTables(t.Context(), from, to, t.Logf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.Rows["todos"] != 1 || rep.Rows["health_authority"] != 1 {
+				t.Errorf("copied %v", rep.Rows)
+			}
+			sameRows(t, "the new database", managerRows(t, to), want)
+			sameRows(t, "the source", managerRows(t, from), want)
+		})
+	}
+}
+
+// Anything in the new database beyond the rows its migrations wrote is data: the copy is refused, naming the table, and
+// the database stays as it was.
+func TestCopyTablesRefusesDataBesideMigrationRows(t *testing.T) {
+	const detached = `'health-migration-detached-space'`
+	for name, c := range map[string]struct{ table, statement string }{
+		"another row": {"extension_storage_spaces",
+			`INSERT INTO extension_storage_spaces (id, extension_key, state) VALUES ('another-retained-space', 'x', '{}')`},
+		"the row changed": {"extension_storage_spaces",
+			`UPDATE extension_storage_spaces SET state = '{"a": 1}' WHERE id = ` + detached},
+		"one column of the row changed": {"extension_storage_spaces",
+			`UPDATE extension_storage_spaces SET retained_version = '1' WHERE id = ` + detached},
+		// Deleted with the row it refers to (ON DELETE CASCADE) if that went before this was seen.
+		"a row that refers to it": {"extension_retained_secrets",
+			`INSERT INTO extension_retained_secrets (space_id, plugin, key_name, sealed, updated_at)
+				VALUES (` + detached + `, 'p', 'k', 's', now())`},
+		"authority frozen": {"health_authority", `UPDATE health_authority SET state = 'FROZEN', epoch = 2`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			from, to := openMove(t)
+			execAll(t, to, []string{c.statement})
+			before := managerRows(t, to)
+			if _, err := CopyTables(t.Context(), from, to, t.Logf); !errors.Is(err, ErrNotEmpty) || !strings.Contains(err.Error(), "("+c.table+")") {
+				t.Errorf("copied over data in %s: %v", c.table, err)
+			}
+			if _, moved, err := to.MovedIn(t.Context()); moved || err != nil {
+				t.Errorf("move recorded = %v, %v", moved, err)
+			}
+			sameRows(t, "the refused database", managerRows(t, to), before)
+		})
+	}
+}
+
+// A copy that fails halfway leaves the new database as its migrations made it, their rows included: the next try goes
+// through.
+func TestCopyTablesFailedLeavesMigrationRows(t *testing.T) {
+	from, to := openMove(t)
+	execAll(t, from, []string{`INSERT INTO todos (id, title) VALUES ('t1', 'a')`})
+	execAll(t, to, []string{`ALTER TABLE todos ADD CONSTRAINT test_refuses CHECK (id <> 't1')`})
+	before := managerRows(t, to)
+	var refused *pgconn.PgError
+	if _, err := CopyTables(t.Context(), from, to, t.Logf); !errors.As(err, &refused) || refused.ConstraintName != "test_refuses" {
+		t.Fatalf("the copy went through or failed elsewhere: %v", err)
+	}
+	sameRows(t, "after the failed copy", managerRows(t, to), before)
+	execAll(t, to, []string{`ALTER TABLE todos DROP CONSTRAINT test_refuses`})
+	if _, err := CopyTables(t.Context(), from, to, t.Logf); err != nil {
+		t.Fatalf("the next try: %v", err)
+	}
+	sameRows(t, "after the next try", managerRows(t, to), managerRows(t, from))
+}
+
 // Dates and times mean the same on both sides whatever each server's DateStyle is.
 func TestCopyTablesKeepsDates(t *testing.T) {
 	ctx := context.Background()
