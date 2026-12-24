@@ -1777,7 +1777,7 @@ func (s *Service) renderBotMeetingConfigSection(
 			Key:    "btn-cal-scope-upgrade-" + b.ID,
 			Title:  "为应用追加日历权限（重新授权）",
 			Role:   "normal",
-			Action: &wire.Action{ID: "start_register_bot", Values: map[string]string{"bot_id": b.ID, "enable_meeting": "true", "enable_calendar": "true"}},
+			Action: &wire.Action{ID: "start_register_bot", Values: map[string]string{"bot_id": b.ID, "enable_calendar": "true"}},
 		},
 	)
 
