@@ -165,3 +165,98 @@ func TestReviewNoActiveAgents(t *testing.T) {
 		t.Fatal("cancelled context must refuse before proof creation")
 	}
 }
+
+func TestReviewResumedNoNewWork(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 11, 30, 0, 0, time.UTC)
+	resumed := t0.Add(13 * time.Minute)
+	row := proto.Session{
+		MachineID: "box", SessionID: "canonical-1", Title: "Worker",
+		Status: proto.StatusDone, State: proto.StateUnread,
+		Capabilities: &proto.SessionCapabilities{Read: true, Send: true},
+		UpdatedAt:    t0, Rev: 20,
+	}
+	row.SetAliases([]string{"pane-1"})
+	rows := []proto.Session{row}
+	live := row
+	fresh, complete, queued, epoch := true, true, 0, uint64(1)
+	noNew := true
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	mk := func(taskBlocked, roundRefuses bool, linkedAt time.Time) func() bool {
+		return ReviewResumedNoNewWork(ctx, 1, resumed, taskBlocked, func() bool { return roundRefuses },
+			func(int) (string, string, time.Time) { return "box", "pane-1", linkedAt },
+			func(context.Context, string) ([]proto.Session, map[string]bool, bool, error) {
+				return rows, nil, complete, nil
+			},
+			func(string, string) (proto.Session, bool, error) { return live, live.SessionID != "", nil },
+			func(string) bool { return fresh },
+			func(string) (uint64, time.Time) { return epoch, time.Time{} },
+			func(string) int { return queued },
+			func(proto.Session) bool { return false },
+			func(proto.Session) bool { return false },
+			func([]proto.Session, proto.Session) bool { return true },
+			func(proto.Session) bool { return noNew },
+		)
+	}
+
+	proof := mk(false, false, t0)
+	if proof == nil || !proof() {
+		t.Fatal("stopped aliased session with no new work must permit review")
+	}
+	// Write-boundary recheck invalidates on row rev change, working status, queued message, reconnect, or cancel.
+	live.Rev = 21
+	if proof() {
+		t.Fatal("advanced rev must invalidate proof at write boundary")
+	}
+	live = row
+	live.Status = proto.StatusWorking
+	if proof() {
+		t.Fatal("working row must invalidate proof at write boundary")
+	}
+	live = row
+	queued = 1
+	if proof() {
+		t.Fatal("queued input must invalidate proof at write boundary")
+	}
+	queued = 0
+	epoch++
+	if proof() {
+		t.Fatal("reconnect must invalidate proof at write boundary")
+	}
+
+	// Task-level guards, roundRefuses, or post-resumed link must refuse.
+	if mk(true, false, t0) != nil || mk(false, true, t0) != nil || mk(false, false, resumed.Add(time.Second)) != nil {
+		t.Fatal("task-level guard must refuse no-new-work review bypass")
+	}
+
+	// Missing session, stale machine, incomplete list, working alias, or noNewWork=false must refuse.
+	fresh = false
+	if mk(false, false, t0) != nil {
+		t.Fatal("stale machine must refuse")
+	}
+	fresh, complete = true, false
+	if mk(false, false, t0) != nil {
+		t.Fatal("incomplete inventory must refuse")
+	}
+	complete, noNew = true, false
+	if mk(false, false, t0) != nil {
+		t.Fatal("noNewWork=false must refuse")
+	}
+	noNew = true
+	workingAlias := proto.Session{MachineID: "box", SessionID: "other", Status: proto.StatusWorking}
+	workingAlias.SetAliases([]string{"pane-1"})
+	rows = []proto.Session{row, workingAlias}
+	if mk(false, false, t0) != nil {
+		t.Fatal("working alias must refuse")
+	}
+	rows = nil
+	if mk(false, false, t0) != nil {
+		t.Fatal("missing session must refuse")
+	}
+	rows = []proto.Session{row}
+	cancel()
+	if mk(false, false, t0) != nil {
+		t.Fatal("cancelled context must refuse")
+	}
+}

@@ -289,8 +289,14 @@ func (b *RoundBases) Of(ctx context.Context, st RoundStore, todo string) (closed
 	bases := slices.Clone(task.Links)
 	b.mu.Unlock()
 	return task.Closed, func(c proto.Session) (string, time.Time, bool) {
-		if i := slices.IndexFunc(bases, func(r roundBase) bool { return r.Machine == c.MachineID && r.Session == c.SessionID }); i >= 0 {
-			return bases[i].End, bases[i].At, true
+		best := -1
+		for i, r := range bases {
+			if r.Machine == c.MachineID && proto.SessionNamesID(c, r.Session) && (best < 0 || r.At.After(bases[best].At)) {
+				best = i
+			}
+		}
+		if best >= 0 {
+			return bases[best].End, bases[best].At, true
 		}
 		return "", time.Time{}, false
 	}

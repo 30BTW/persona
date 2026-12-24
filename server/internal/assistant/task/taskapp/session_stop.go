@@ -179,6 +179,34 @@ func WithStoppedHistory(ctx context.Context, rows []proto.Session, gone map[[2]s
 	return out
 }
 
+// ProbeStoppedHistoryRow probes an unlisted session on machine and returns its row only when the
+// work store is loaded, nothing is queued for id, no open interaction or wake holds it, and the
+// row passes ProvenStoppedRow.
+func ProbeStoppedHistoryRow(
+	ctx context.Context, machine, id string,
+	call func(context.Context, string, string, any, any) error,
+	fresh func(string) bool,
+	epoch func(string) (uint64, time.Time),
+	loadWork func(context.Context) bool,
+	queued func(string) int,
+	workEntry func(string, string) (work proto.WorkState, hasInteraction, hasWake, ok bool),
+) *proto.Session {
+	row, _ := ProbeSessionStop(ctx, machine, id, call, fresh, epoch)
+	if row == nil || !loadWork(ctx) || queued(id) > 0 {
+		return nil
+	}
+	if w, hasInteraction, hasWake, ok := workEntry(machine, id); ok {
+		if hasInteraction || hasWake {
+			return nil
+		}
+		row.Work = &w
+	}
+	if !ProvenStoppedRow(*row) {
+		return nil
+	}
+	return row
+}
+
 // SessionNames collects all the machine-known aliases for a link, including
 // the original id even if the session has rolled out of the list.
 func SessionNames(list []proto.Session, id string) map[string]struct{} {
