@@ -1,6 +1,7 @@
-// Package push serves the hub's push-state and browser Web Push HTTP API. The root keeps the APNs/relay routing
-// computation, subscription store and delivery queues behind the narrow function fields in Deps and WebDeps; this
-// package owns registration, request validation, wire shapes and error mapping.
+// Package push serves the hub's push-state, push-grading and browser Web Push HTTP API. The root keeps the
+// APNs/relay routing computation, subscription store, grading state and delivery queues behind the narrow function
+// fields in DeviceDeps, WebDeps and GradingDeps; this package owns registration, request validation, wire shapes
+// and error mapping.
 //
 //persona:layer library
 package push

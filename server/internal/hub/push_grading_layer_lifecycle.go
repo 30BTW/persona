@@ -3,11 +3,7 @@ package hub
 import (
 	"context"
 	"errors"
-	"io"
-	"net/http"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -15,45 +11,9 @@ import (
 )
 
 const (
-	codePushGradingLayerTaken     = "layer_taken"
 	pushGradingReconcileRetryBase = time.Second
 	pushGradingReconcileRetryMax  = 30 * time.Second
 )
-
-// pushGradingLayerView is the public HTTP representation of the persisted
-// singleton extension layer. Manager stays internal to storage and ownership
-// enforcement; Source carries the public extension:<id> attribution.
-type pushGradingLayerView struct {
-	Source    string            `json:"source"`
-	UpdatedAt time.Time         `json:"updated_at"`
-	Revision  int64             `json:"revision"`
-	Config    pushGradingConfig `json:"config"`
-}
-
-type pushGradingLayerResponse struct {
-	Layer         *pushGradingLayerView `json:"layer"`
-	OwnerEnabled  bool                  `json:"owner_enabled"`
-	AttentionMode string                `json:"attention_mode"`
-}
-
-type pushGradingLayerDeleteResponse struct {
-	OK            bool   `json:"ok"`
-	Removed       bool   `json:"removed"`
-	OwnerEnabled  bool   `json:"owner_enabled"`
-	AttentionMode string `json:"attention_mode"`
-}
-
-func pushGradingLayerViewOf(layer *pushGradingLayer) *pushGradingLayerView {
-	if layer == nil {
-		return nil
-	}
-	return &pushGradingLayerView{
-		Source:    layer.Source,
-		UpdatedAt: layer.UpdatedAt,
-		Revision:  layer.Revision,
-		Config:    layer.Config,
-	}
-}
 
 // pushGradingLayerReconciler coalesces per-manager extension lifecycle reports
 // off the bus read loop and serializes singleton layer writes with pruning so
@@ -126,186 +86,6 @@ func (h *Hub) withPushGradingLayerWrite(ctx context.Context, fn func(context.Con
 	wctx, cancel := context.WithTimeout(ctx, h.pushGradingStoreTimeout())
 	defer cancel()
 	return fn(wctx, store)
-}
-
-func (h *Hub) handleGetPushGradingLayer(w http.ResponseWriter, r *http.Request) {
-	p := principalOf(r.Context())
-	if p.Role != roleExtension && !isFullCredential(p) {
-		writeErr(w, http.StatusForbidden, errors.New("this credential cannot read push grading layers"))
-		return
-	}
-	var extKey gradingLayerKey
-	if p.Role == roleExtension {
-		var ok bool
-		extKey, ok = checkExtensionLayerOwnership(w, r, p, "", "")
-		if !ok {
-			return
-		}
-	}
-	store := h.pushGradingLayerStore()
-	if store == nil {
-		writeErr(w, http.StatusServiceUnavailable, errors.New("push grading storage is not available"))
-		return
-	}
-	rctx, cancel := context.WithTimeout(r.Context(), h.pushGradingStoreTimeout())
-	snapshot, err := readPushGradingSnapshot(rctx, store)
-	cancel()
-	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, err)
-		return
-	}
-	var view *pushGradingLayerView
-	if snapshot.Layer != nil {
-		layerMgr := normalizeGradingManager(snapshot.Layer.Manager)
-		if p.Role == roleExtension {
-			if layerMgr == extKey.Manager && snapshot.Layer.Source == pushGradingExtensionSource(extKey.Extension) {
-				view = pushGradingLayerViewOf(snapshot.Layer)
-			}
-		} else {
-			qMgr := strings.TrimSpace(namedManager(r))
-			qExt := strings.TrimSpace(r.URL.Query().Get("extension"))
-			mgrOK := qMgr == "" || layerMgr == normalizeGradingManager(qMgr)
-			extOK := qExt == "" || snapshot.Layer.Source == pushGradingExtensionSource(qExt)
-			if mgrOK && extOK {
-				view = pushGradingLayerViewOf(snapshot.Layer)
-			}
-		}
-	}
-	ownerEnabled, attentionMode := h.pushGradingOwnerStatus()
-	writeJSON(w, pushGradingLayerResponse{
-		Layer:         view,
-		OwnerEnabled:  ownerEnabled,
-		AttentionMode: attentionMode,
-	})
-}
-
-func (h *Hub) handlePutPushGradingLayer(w http.ResponseWriter, r *http.Request) {
-	p := principalOf(r.Context())
-	if p.Role != roleExtension {
-		writeErr(w, http.StatusForbidden, errors.New("push grading layers belong to extensions; use PUT /api/v1/push/grading for owner settings"))
-		return
-	}
-	key, ok := checkExtensionLayerOwnership(w, r, p, "", "")
-	if !ok {
-		return
-	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, pushGradingLayerBodyLimit))
-	if err != nil {
-		writeBodyErr(w, err, err)
-		return
-	}
-	if err := checkUniqueObjectKeys(raw); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	cfg, err := parsePushGradingConfig(raw)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if err := cfg.Validate(true); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	layer := pushGradingLayer{
-		Source:    pushGradingExtensionSource(key.Extension),
-		Manager:   key.Manager,
-		UpdatedAt: h.pushGradingNow().UTC(),
-		Config:    cfg,
-	}
-	var saved pushGradingLayer
-	err = h.withPushGradingLayerWrite(r.Context(), func(wctx context.Context, store Store) error {
-		var writeErr error
-		saved, writeErr = writePushGradingLayer(wctx, store, layer)
-		return writeErr
-	})
-	if errors.Is(err, errPushGradingLayerTaken) {
-		writeErrCode(w, http.StatusConflict, codePushGradingLayerTaken, errors.New("push grading layer is already owned by another extension"))
-		return
-	}
-	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, err)
-		return
-	}
-	h.push.invalidatePushGradingCache()
-	h.assistantUpdated()
-	ownerEnabled, attentionMode := h.pushGradingOwnerStatus()
-	writeJSON(w, pushGradingLayerResponse{
-		Layer:         pushGradingLayerViewOf(&saved),
-		OwnerEnabled:  ownerEnabled,
-		AttentionMode: attentionMode,
-	})
-}
-
-func (h *Hub) handleDeletePushGradingLayer(w http.ResponseWriter, r *http.Request) {
-	p := principalOf(r.Context())
-	if p.Role != roleExtension && !isFullCredential(p) {
-		writeErr(w, http.StatusForbidden, errors.New("this credential cannot remove push grading layers"))
-		return
-	}
-	if p.Role == roleExtension {
-		key, ok := checkExtensionLayerOwnership(w, r, p, "", "")
-		if !ok {
-			return
-		}
-		var revision int64
-		if rawRev := strings.TrimSpace(r.URL.Query().Get("revision")); rawRev != "" {
-			parsed, err := strconv.ParseInt(rawRev, 10, 64)
-			if err != nil || parsed < 1 {
-				writeErr(w, http.StatusBadRequest, errors.New("revision must be a positive integer"))
-				return
-			}
-			revision = parsed
-		}
-		var removed bool
-		err := h.withPushGradingLayerWrite(r.Context(), func(wctx context.Context, store Store) error {
-			var delErr error
-			removed, delErr = deletePushGradingLayer(wctx, store, key.Manager, pushGradingExtensionSource(key.Extension), revision)
-			return delErr
-		})
-		if err != nil {
-			writeErr(w, http.StatusServiceUnavailable, err)
-			return
-		}
-		if removed {
-			h.push.invalidatePushGradingCache()
-			h.assistantUpdated()
-		}
-		ownerEnabled, attentionMode := h.pushGradingOwnerStatus()
-		writeJSON(w, pushGradingLayerDeleteResponse{
-			OK:            true,
-			Removed:       removed,
-			OwnerEnabled:  ownerEnabled,
-			AttentionMode: attentionMode,
-		})
-		return
-	}
-	qMgr := strings.TrimSpace(namedManager(r))
-	if qMgr != "" {
-		qMgr = normalizeGradingManager(qMgr)
-	}
-	source := pushGradingExtensionSource(r.URL.Query().Get("extension"))
-	var removed bool
-	err := h.withPushGradingLayerWrite(r.Context(), func(wctx context.Context, store Store) error {
-		var delErr error
-		removed, delErr = clearPushGradingLayer(wctx, store, qMgr, source)
-		return delErr
-	})
-	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, err)
-		return
-	}
-	if removed {
-		h.push.invalidatePushGradingCache()
-		h.assistantUpdated()
-	}
-	ownerEnabled, attentionMode := h.pushGradingOwnerStatus()
-	writeJSON(w, pushGradingLayerDeleteResponse{
-		OK:            true,
-		Removed:       removed,
-		OwnerEnabled:  ownerEnabled,
-		AttentionMode: attentionMode,
-	})
 }
 
 // reconcilePushGradingLayer schedules pruning of the singleton hub.push_grading_layer

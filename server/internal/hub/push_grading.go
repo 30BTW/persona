@@ -4,15 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/push"
 	pushapp "github.com/nwverse/persona/server/internal/hub/push/app"
 	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -57,8 +56,6 @@ const (
 	// setting (mirrorSent). A stopping hub always writes it, so a switch back loses nothing; this bounds what a build
 	// from before misses after a hub that was killed, and the setting's rewrites to 24 a day however many pushes go out.
 	pushSentMirrorEvery = time.Hour
-	// pushStatsDaysMax: how far back the read-only daily stats may go, matching the records' age.
-	pushStatsDaysMax = 14
 	// pushSaveRetryBackoff: how long the one settings writer waits before retrying a failed database write.
 	pushSaveRetryBackoff = time.Second
 	// pushInterceptBodyMaxRunes bounds the held-push body that is ever stored or returned: a summary one line long.
@@ -86,23 +83,6 @@ func summaryBody(s string) string {
 		return s
 	}
 	return string(r[:pushInterceptBodyMaxRunes-1]) + "…"
-}
-
-// heldPushRecord is one push the grading filter held back, as the read-only API returns it.
-type heldPushRecord struct {
-	At         time.Time `json:"at"`
-	Level      string    `json:"level"`
-	Reason     string    `json:"reason"`
-	Title      string    `json:"title,omitempty"`
-	Body       string    `json:"body,omitempty"`
-	RelatedKey string    `json:"related_key,omitempty"`
-	TodoID     string    `json:"todo_id,omitempty"`
-	MachineID  string    `json:"machine_id,omitempty"`
-	SessionID  string    `json:"session_id,omitempty"`
-	Manager    string    `json:"manager,omitempty"`
-	// Also holds the titles of P1 conclusion pushes that merged into this one: several conclusion cards arriving in
-	// the same minute become one intercepted entry instead of a stack.
-	Also []string `json:"also,omitempty"`
 }
 
 // pushSent is one alert push the filter let through to the devices: one entry per logical push, however many devices
@@ -1004,16 +984,6 @@ func (p *Pusher) heldPushesView(manager string, limit int) []heldPushRecord {
 	return out
 }
 
-// pushDayStats is one UTC calendar day's delivery counts for one manager, counted from the full in-memory records
-// (up to 500 held / 2000 delivered entries) rather than the 200-entry view, so the numbers stay exact past 200.
-type pushDayStats struct {
-	Date        string         `json:"date"`
-	Manager     string         `json:"manager"`
-	Sent        int            `json:"sent"`
-	Intercepted int            `json:"intercepted"`
-	ByReason    map[string]int `json:"by_reason,omitempty"`
-}
-
 // pushDailyStats counts delivered and held pushes at or after since, per UTC day and manager. When manager is not empty
 // only that manager's pushes are counted (an extension's view). Days with no pushes are omitted; days sort ascending.
 func (p *Pusher) pushDailyStats(since time.Time, manager string) []pushDayStats {
@@ -1095,75 +1065,22 @@ func (h *Hub) setPushGrading(ctx context.Context, on bool) error {
 	return nil
 }
 
-// pushGradingRoutes serves the switch, the read-only list of held pushes and the read-only daily delivery counts. The routes
-// sit behind the standard API gate; an extension token with the notify scope may read the switch, its own manager's
-// held pushes and counts, but not change the switch.
+// pushGradingRoutes mounts the complete grading API for the root's white-box tests. Production registration uses
+// pushGradingLegacyRoutes plus push.RegisterGradingRoutes at the same point in registerAPIRoutes. The two ln-mode
+// patterns stay here because upgrade-retirements.json anchors them to this file.
 func (h *Hub) pushGradingRoutes(api *http.ServeMux) {
-	getSwitch := func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"enabled": h.push.pushGradingOn()})
-	}
-	putSwitch := func(w http.ResponseWriter, r *http.Request) {
-		if extensionToken(r) {
-			writeErr(w, http.StatusForbidden, errors.New("the ln mode switch is for the hub's own apps"))
-			return
-		}
-		var body struct {
-			Enabled bool `json:"enabled"`
-		}
-		if err := decodeJSONBody(w, r, &body, 1<<10); err != nil {
-			writeBodyErr(w, err, err)
-			return
-		}
-		if err := h.setPushGrading(r.Context(), body.Enabled); err != nil {
-			writeErr(w, http.StatusServiceUnavailable, err)
-			return
-		}
-		writeJSON(w, map[string]any{"enabled": body.Enabled})
-	}
-	api.HandleFunc("GET /api/v1/push/ln-mode", getSwitch)
-	api.HandleFunc("GET /api/v1/push/grading", getSwitch)
-	api.HandleFunc("PUT /api/v1/push/ln-mode", putSwitch)
-	api.HandleFunc("PUT /api/v1/push/grading", putSwitch)
-	h.pushGradingLayerRoutes(api)
-	api.HandleFunc("GET /api/v1/push/intercepts", func(w http.ResponseWriter, r *http.Request) {
-		em := extensionManager(r)
-		if extensionToken(r) && !h.interceptReaderAllowed(r) {
-			// The notify scope alone is not enough: held pushes can carry the owner's content, so only extension IDs
-			// the hub configuration explicitly lists may read them.
-			writeErr(w, http.StatusForbidden, errors.New("this extension is not allowed to read held pushes"))
-			return
-		}
-		// The manager filter runs before the 200-entry limit: an extension token reads only its own manager's held
-		// pushes; a full credential reads every manager's. Bodies are summaries already (summaryBody at record time).
-		view := h.push.heldPushesView(em, 0)
-		writeJSON(w, map[string]any{"intercepts": view})
+	h.pushGradingLegacyRoutes(api)
+	push.RegisterGradingRoutes(api, h.pushGradingDeps())
+}
+
+// pushGradingLegacyRoutes serves the retired ln-mode aliases. Their neutral /grading counterparts and the rest of
+// the grading API live in hub/push.
+func (h *Hub) pushGradingLegacyRoutes(api *http.ServeMux) {
+	deps := h.pushGradingDeps()
+	api.HandleFunc("GET /api/v1/push/ln-mode", func(w http.ResponseWriter, r *http.Request) {
+		push.GetGrading(w, r, deps)
 	})
-	api.HandleFunc("GET /api/v1/push/stats/daily", func(w http.ResponseWriter, r *http.Request) {
-		now := h.push.now().UTC()
-		since := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-		q := r.URL.Query()
-		if raw := q.Get("since"); raw != "" {
-			parsed, err := time.Parse(time.RFC3339, raw)
-			if err != nil {
-				writeErr(w, http.StatusBadRequest, errors.New("since must be an RFC3339 timestamp"))
-				return
-			}
-			since = parsed
-		} else if raw := q.Get("days"); raw != "" {
-			days, err := strconv.Atoi(raw)
-			if err != nil || days < 1 || days > pushStatsDaysMax {
-				writeErr(w, http.StatusBadRequest, fmt.Errorf("days must be a number from 1 to %d", pushStatsDaysMax))
-				return
-			}
-			since = since.AddDate(0, 0, -(days - 1))
-		}
-		if oldest := now.Add(-heldPushMaxAge); since.Before(oldest) {
-			since = oldest
-		}
-		// An extension token counts only its own manager's pushes; a full credential counts every manager's.
-		writeJSON(w, map[string]any{
-			"since": since.UTC().Format(time.RFC3339),
-			"days":  h.push.pushDailyStats(since, extensionManager(r)),
-		})
+	api.HandleFunc("PUT /api/v1/push/ln-mode", func(w http.ResponseWriter, r *http.Request) {
+		push.PutGrading(w, r, deps)
 	})
 }
