@@ -154,12 +154,24 @@ function basePrompt(config, dir) {
 }
 
 // The copy never auto-approves anything (agentcopy.js): Persona decides each write and command.
-export const COPY_VERSION = 'asking-1'
+export const COPY_VERSION = 'asking-2'
 
-export function policyAgentConfig(base, name, policy) {
+// The MCP servers a copy keeps by name once `*` is spelled out: the agent's own and, with includeMcpJson,
+// those of the workspace's and the user's mcp.json. An unreadable mcp.json only drops its servers.
+function serverNames(base, env, cwd) {
+  const names = new Set(Object.keys(base.config.mcpServers ?? {}))
+  if (base.config.includeMcpJson) {
+    for (const file of [...(cwd ? [join(cwd, '.kiro', 'settings', 'mcp.json')] : []), join(kiroHome(env), 'settings', 'mcp.json')]) {
+      try { for (const name of Object.keys(JSON.parse(readFileSync(file, 'utf8')).mcpServers ?? {})) names.add(name) } catch {}
+    }
+  }
+  return [...names]
+}
+
+export function policyAgentConfig(base, name, policy, servers) {
   const prompt = basePrompt(base.config, base.dir)
   return {
-    ...askingCopy(base.config).config,
+    ...askingCopy(base.config, servers).config,
     name,
     description: `Persona supervised conversation (copy of ${base.source})`,
     prompt: `${prompt ? prompt.replace(/\s+$/, '') + '\n\n' : ''}${POLICY_HEADING}\n\n${policy}`,
@@ -178,7 +190,7 @@ export function writeAssistantAgent({ env, cwd }) {
     assertNotLink(root, 'directory')
     assertNotLink(file, 'file')
     const base = readDefaultAgent({ env, cwd })
-    const { config, shell } = askingCopy(base.config)
+    const { config, shell } = askingCopy(base.config, serverNames(base, env, cwd))
     const prompt = basePrompt(base.config, base.dir)
     const content = JSON.stringify({
       ...config, name: ASSISTANT_AGENT, description: `Persona assistant conversation (copy of ${base.source})`,
@@ -214,7 +226,7 @@ export function writePolicyAgent({ env, cwd, rawId, policy, now = Date.now() }) 
     assertNotLink(file, 'file')
     assertNotLink(meta, 'file')
     const base = readDefaultAgent({ env, cwd })
-    const content = JSON.stringify(policyAgentConfig(base, name, policy), null, 2) + '\n'
+    const content = JSON.stringify(policyAgentConfig(base, name, policy, serverNames(base, env, cwd)), null, 2) + '\n'
     let current
     try { current = readFileSync(file, 'utf8') } catch {}
     if (current !== content) writeAtomic(file, content)

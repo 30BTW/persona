@@ -970,6 +970,13 @@ export function createKiroRuntime({
       return askPermission(s, turn, named, call, {}, options)
     }
     const tracked = s.content?.activeTools.get(call.toolCallId)
+    // A sub-agent runs in a session of its own, whose requests never reach this conversation, on an agent the
+    // model picks; on one with an allow list its commands run unasked. Its agent has no subagent tool; should
+    // Kiro still ask (title `Spawning agent crew`, kiro-cli 3.14.0), it is refused in every mode.
+    if (/^Spawning agent/i.test(call.title ?? tracked?.title ?? '')) {
+      log('Kiro assistant denied a sub-agent')
+      return denyOnce(options, 'Sub-agents are not available in this conversation.')
+    }
     const kind = typeof call.kind === 'string' && call.kind ? call.kind : tracked?.kind
     const named = kind ? { ...call, kind } : call
     const input = permissionInput(call, tracked)

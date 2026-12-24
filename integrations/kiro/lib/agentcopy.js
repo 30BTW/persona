@@ -84,10 +84,28 @@ function withoutAllowed(settings) {
   return out
 }
 
+// Kiro's built-in tools without `subagent`: a sub-agent runs in its own session on any agent the model names, and
+// on one with an allow list (guarded) its commands run without a permission request (kiro-cli 3.14.0). v2 ignores
+// `excludedTools` and `@mcp`, so `*` and `@builtin` are spelled out, and an MCP server from mcp.json or the agent
+// is kept as `@<name>`; servers passed on session/new (Persona's) are offered whatever `tools` says.
+export const BUILTIN_TOOLS = ['code', 'glob', 'grep', 'introspect', 'knowledge', 'read', 'shell', 'todo_list', 'use_aws',
+  'web_fetch', 'web_search', 'write', 'goal', 'thinking']
+
+export function toolsWithoutSubagent(tools, servers = []) {
+  const list = Array.isArray(tools) ? tools : ['*']
+  const out = new Set()
+  for (const tool of list) {
+    if (tool === '*' || tool === '@builtin') for (const name of BUILTIN_TOOLS) out.add(name)
+    if (tool === '*') for (const name of servers) out.add('@' + name)
+    else if (tool !== '@builtin' && !/^subagent\b/.test(tool)) out.add(tool)
+  }
+  return [...out]
+}
+
 // Returns the copy and how its shell was handled: 'ask' (every command asked), 'prefix' (only the
 // allowed form, each asked), 'denied' (no command can run: an allow list that could not be kept).
-export function askingCopy(config) {
-  const copy = { ...config, allowedTools: [] }
+export function askingCopy(config, servers) {
+  const copy = { ...config, allowedTools: [], tools: toolsWithoutSubagent(config.tools, servers) }
   const settings = config.toolsSettings && typeof config.toolsSettings === 'object' && !Array.isArray(config.toolsSettings)
     ? config.toolsSettings : {}
   const next = {}

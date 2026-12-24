@@ -45,7 +45,12 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
   `allowedCommands` list with `denyByDefault: true` whose patterns share one literal prefix (such as a guard
   wrapper `D:\Tools\guard\run.ps1 …`) becomes a `deniedCommands` pattern refusing every command that does not start
   with that prefix, and the ones that do are asked about. A list that cannot be reduced that way leaves the shell
-  refused (logged once), never more open. The user's deny rules stay. A conversation saved on another agent is
+  refused (logged once), never more open. The user's deny rules stay. The copy has no `subagent` tool: a sub-agent
+  runs in a session of its own, whose requests never reach the conversation, on an agent the model names, and on
+  one with an allow list its commands run without asking. `*` and `@builtin` are therefore spelled out as Kiro's
+  built-in tools without it (v2 ignores `excludedTools`), with each MCP server of the agent and its `mcp.json` kept
+  as `@<name>`; should Kiro still ask to spawn one, the request is refused in every mode. Ordinary Agents keep
+  their own agent. A conversation saved on another agent is
   moved with `session/set_mode`, and the start or prompt is refused (`unsupported`) when Kiro does not run it on
   that agent. The user's agent files are never changed.
 - **Assistant environment (`caps.assistant_environment`).** The `env` the node sends on `session.start`,
