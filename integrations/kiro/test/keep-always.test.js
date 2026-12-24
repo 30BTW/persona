@@ -78,10 +78,27 @@ test('withFilePath scopes only a single absolute write path', () => {
   for (const [input, kind] of [
     [{ path: abs }, 'read'], [{ path: abs }, 'execute'], [{ path: abs }, undefined],
     [{ path: 'a.txt' }, 'edit'], [{ path: ` ${abs}` }, 'edit'], [{ path: abs + '*' }, 'edit'],
-    [{ path: abs, file_path: '/other' }, 'edit'], [{ path: abs, patch: '*** Update File: /etc/x' }, 'edit'],
+    [{ path: abs, patch: '*** Update File: /etc/x' }, 'edit'],
     [{ path: abs, operations: [] }, 'edit'], [{ path: abs, destination: '/x' }, 'edit'], [{ path: 3 }, 'edit'],
+    [{ file_path: abs }, 'edit'], [{ file_path: abs, path: abs }, 'write'], [{ file_path: abs, patch: 'x' }, 'read'],
   ]) {
     assert.equal(withFilePath(input, kind), input, JSON.stringify({ input, kind }))
   }
   assert.equal(withFilePath(null, 'edit'), null)
+})
+
+// #39856 review: a request's own file_path next to another path or a patch would let the node scope an
+// "Always allow" to one file of several, so it is dropped.
+test('withFilePath drops a file_path that sits next to other paths or a patch', () => {
+  const abs = process.platform === 'win32' ? 'C:\\work\\a.txt' : '/work/a.txt'
+  const other = process.platform === 'win32' ? 'C:\\work\\b.txt' : '/work/b.txt'
+  for (const input of [
+    { file_path: abs, patch: '*** Update File: ' + other }, { file_path: abs, paths: [abs, other] },
+    { file_path: abs, path: other }, { file_path: abs, notebook_path: other }, { notebook_path: abs, edits: [] },
+  ]) {
+    const out = withFilePath(input, 'edit')
+    assert.equal(out.file_path, undefined, JSON.stringify(input))
+    assert.equal(out.notebook_path, undefined, JSON.stringify(input))
+    for (const key of Object.keys(input)) if (key !== 'file_path' && key !== 'notebook_path') assert.deepEqual(out[key], input[key])
+  }
 })
