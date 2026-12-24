@@ -44,6 +44,8 @@ type LogicalDeviceState struct {
 	running    map[[2]string]bool
 	sweepAfter [2]string
 	watches    map[[2]string]json.RawMessage
+	// subagentWatches and subagentFollows are bound by public id (logical_subagents.go).
+	subagentWatches, subagentFollows map[[2]string]subagentBinding
 	// handoffs holds back, for a while, a handoff for the defaults that failed (follow_handoff.go).
 	handoffs convswitch.FollowHandoffs
 }
@@ -502,6 +504,7 @@ func (d *logicalDevices) logicalRow(c *db.LogicalConversation, resolveSpace bool
 			row.Space = sp
 		}
 	}
+	row.Subagents = d.projectSubagents(c, row.Subagents)
 	return row, true
 }
 
@@ -638,9 +641,12 @@ func (d *logicalDevices) SessionsWhere(machine string, keep func(*proto.Session)
 
 func (d *logicalDevices) Watched(machine, session string) bool {
 	d.s.logical.mu.Lock()
-	_, ok := d.s.logical.watches[[2]string{machine, session}]
+	key := [2]string{machine, session}
+	_, ok := d.s.logical.watches[key]
+	_, sub := d.s.logical.subagentWatches[key]
+	_, followed := d.s.logical.subagentFollows[key]
 	d.s.logical.mu.Unlock()
-	return ok || d.Devices.Watched(machine, session)
+	return ok || sub || followed || d.Devices.Watched(machine, session)
 }
 
 func (d *logicalDevices) CallNode(ctx context.Context, machine, method string, raw json.RawMessage) (json.RawMessage, error) {
@@ -672,6 +678,9 @@ func (d *logicalDevices) Follow(ctx context.Context, machine, session string, on
 	st, ok := d.s.host.Store().(LogicalConversationStore)
 	if !ok {
 		return d.Devices.Follow(ctx, machine, session, on)
+	}
+	if parent, agent, ok := splitSubagent(session); ok {
+		return d.followSubagent(ctx, st, machine, session, parent, agent, on)
 	}
 	c, err := d.s.host.LogicalConversation(ctx, st, machine, session)
 	if err != nil {
