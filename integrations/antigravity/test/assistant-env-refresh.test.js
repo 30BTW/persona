@@ -223,7 +223,7 @@ async function setupFixture(t, options = {}) {
   t.after(async () => {
     try {
       await runtime?.stop()
-      runtime?.summaryDb?.()?.close?.()
+      if (runtime) assert.equal(runtime.summaryDb().connected, false, 'runtime.stop() must close summaryStores after teardown')
     } finally {
       try {
         await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
