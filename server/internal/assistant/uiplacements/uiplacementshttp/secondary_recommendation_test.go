@@ -58,7 +58,7 @@ func TestPublicRecommendationProjectsWebSecondaryPages(t *testing.T) {
 		{"core/agents.launch-bar", `
 			core/agents.launch-machine=pinned core/agents.launch-workspace=pinned core/agents.launch-empty-start=pinned
 			core/agents.launch-recent-setups=pinned core/agents.launch-worktree=more core/agents.launch-compare-runs=more
-			core/agents.launch-project-document=more core/agents.launch-engine-host=more`, ""},
+			core/agents.launch-engine-host=more`, ""},
 		{"core/files.browser-toolbar", `
 			core/files.tree=more core/files.hidden-files=more core/files.touched-only=hidden core/files.new-folder=more core/files.new-text=more
 			core/files.upload=pinned core/files.open=more core/files.download=more core/files.rename=more core/files.move=more

@@ -1,8 +1,8 @@
 // Pure runtime projection for `core/agents.launch-bar` (#38552).
 // Aligns strictly with server/internal/assistant/uiplacements/uiplacementshttp/recommendation_agents.go.
-// Keeps the 8 staged /agents/new pre-session controls partitioned into the primary strip (machine,
+// Keeps the 7 staged /agents/new pre-session controls partitioned into the primary strip (machine,
 // workspace/folder, quick empty start, recent setups) and progressive-disclosure Options popover
-// (worktree, compare runs, project document, engine host), falling back to bundled defaults when no
+// (worktree, compare runs, engine host), falling back to bundled defaults when no
 // Hub snapshot is loaded or the region is unadopted.
 import type { PublicPlacements } from "../../lib/ui-placements-client";
 import { effectiveUIPlacements, orderPlacementGroup } from "../../lib/ui-placements-effective";
@@ -20,7 +20,6 @@ export const AGENTS_LAUNCH_EMPTY_START = "core/agents.launch-empty-start" satisf
 export const AGENTS_LAUNCH_RECENT_SETUPS = "core/agents.launch-recent-setups" satisfies WebUIPlacementEntryID;
 export const AGENTS_LAUNCH_WORKTREE = "core/agents.launch-worktree" satisfies WebUIPlacementEntryID;
 export const AGENTS_LAUNCH_COMPARE_RUNS = "core/agents.launch-compare-runs" satisfies WebUIPlacementEntryID;
-export const AGENTS_LAUNCH_PROJECT_DOCUMENT = "core/agents.launch-project-document" satisfies WebUIPlacementEntryID;
 export const AGENTS_LAUNCH_ENGINE_HOST = "core/agents.launch-engine-host" satisfies WebUIPlacementEntryID;
 
 export const AGENTS_LAUNCH_BAR_ENTRY_IDS = [
@@ -30,7 +29,6 @@ export const AGENTS_LAUNCH_BAR_ENTRY_IDS = [
   AGENTS_LAUNCH_RECENT_SETUPS,
   AGENTS_LAUNCH_WORKTREE,
   AGENTS_LAUNCH_COMPARE_RUNS,
-  AGENTS_LAUNCH_PROJECT_DOCUMENT,
   AGENTS_LAUNCH_ENGINE_HOST,
 ] as const satisfies readonly WebUIPlacementEntryID[];
 
@@ -44,7 +42,6 @@ export const AGENTS_LAUNCH_BAR_DEFAULTS: Readonly<Record<AgentsLaunchBarEntryID,
   [AGENTS_LAUNCH_RECENT_SETUPS]: "pinned",
   [AGENTS_LAUNCH_WORKTREE]: "more",
   [AGENTS_LAUNCH_COMPARE_RUNS]: "more",
-  [AGENTS_LAUNCH_PROJECT_DOCUMENT]: "more",
   [AGENTS_LAUNCH_ENGINE_HOST]: "more",
 };
 

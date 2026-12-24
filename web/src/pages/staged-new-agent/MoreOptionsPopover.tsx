@@ -1,5 +1,5 @@
 // Progressive-disclosure "Options" popover for low-frequency pre-session options
-// (Git worktree, compare runs, project document, engine host) and `core/agents.launch-surface`
+// (Git worktree, compare runs, engine host) and `core/agents.launch-surface`
 // extension slots, plus active indicator buttons on the pre-session configuration strip.
 import { Fragment, type ReactNode } from "react";
 import { t } from "../../i18n";
@@ -11,14 +11,12 @@ import type { WorkspaceTarget } from "../../lib/workspace-target";
 import { agentBranch, agentNameHint, suggestedPath, type WorktreeStatus } from "../../lib/worktree";
 import { cx, Switch } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { ProjectDocumentSource, type ProjectDocumentSnapshot } from "../../views/NewAgentProjectDocument";
 import { AnchoredPopover } from "./AnchoredPopover";
 import {
   AGENTS_LAUNCH_COMPARE_RUNS,
   AGENTS_LAUNCH_EMPTY_START,
   AGENTS_LAUNCH_ENGINE_HOST,
   AGENTS_LAUNCH_MACHINE,
-  AGENTS_LAUNCH_PROJECT_DOCUMENT,
   AGENTS_LAUNCH_WORKSPACE,
   AGENTS_LAUNCH_WORKTREE,
   type AgentsLaunchBarControlID,
@@ -63,8 +61,6 @@ export interface MoreOptionsProps {
   host: string;
   hostDefault: string;
   setHost: (h: string) => void;
-  attachedDocument: ProjectDocumentSnapshot | null;
-  hasDocumentScope: boolean;
   extensionSlot: ReactNode;
 }
 
@@ -107,18 +103,14 @@ export function MoreOptionsSelector({
   host,
   hostDefault,
   setHost,
-  attachedDocument,
-  hasDocumentScope,
   extensionSlot,
 }: MoreOptionsProps) {
   const canWorktree = worktreeOffered && !desktopScratch;
   const canHosts = !desktopStart && !workspace && hosts.length > 1;
-  const canProjectDoc = Boolean(hasDocumentScope || attachedDocument);
 
   const worktreeInMore = moreOrder.includes(AGENTS_LAUNCH_WORKTREE);
   const runsInMore = moreOrder.includes(AGENTS_LAUNCH_COMPARE_RUNS);
   const hostInMore = moreOrder.includes(AGENTS_LAUNCH_ENGINE_HOST);
-  const docInMore = moreOrder.includes(AGENTS_LAUNCH_PROJECT_DOCUMENT);
   const runsMergedIntoWorktree = worktreeInMore && runsInMore && canWorktree;
 
   const isSectionRenderable = (id: AgentsLaunchBarControlID): boolean => {
@@ -132,8 +124,6 @@ export function MoreOptionsSelector({
         return canWorktree;
       case AGENTS_LAUNCH_COMPARE_RUNS:
         return runsOffered && !runsMergedIntoWorktree;
-      case AGENTS_LAUNCH_PROJECT_DOCUMENT:
-        return canProjectDoc;
       case AGENTS_LAUNCH_ENGINE_HOST:
         return canHosts;
     }
@@ -146,9 +136,8 @@ export function MoreOptionsSelector({
   const worktreeActive = inWorktree && canWorktree && worktreeInMore && !pinnedSet.has(AGENTS_LAUNCH_WORKTREE);
   const runsActive = runCount > 1 && runsOffered && runsInMore && !pinnedSet.has(AGENTS_LAUNCH_COMPARE_RUNS);
   const nonDefaultHost = canHosts && Boolean(host && host !== hostDefault) && hostInMore && !pinnedSet.has(AGENTS_LAUNCH_ENGINE_HOST);
-  const docActive = Boolean(attachedDocument) && docInMore && !pinnedSet.has(AGENTS_LAUNCH_PROJECT_DOCUMENT);
 
-  if (!hasPopoverContent && !worktreeActive && !runsActive && !nonDefaultHost && !docActive) return null;
+  if (!hasPopoverContent && !worktreeActive && !runsActive && !nonDefaultHost) return null;
 
   const renderRunsControl = () => (
     <div
@@ -296,12 +285,6 @@ export function MoreOptionsSelector({
             </div>
           </div>
         );
-      case AGENTS_LAUNCH_PROJECT_DOCUMENT:
-        return (
-          <div data-ui-placement={AGENTS_LAUNCH_PROJECT_DOCUMENT}>
-            <ProjectDocumentSource compact />
-          </div>
-        );
     }
   };
 
@@ -368,19 +351,6 @@ export function MoreOptionsSelector({
         >
           <Icon name="terminal" size={12} stroke={2} className="shrink-0" />
           <span>{engineName(host, picked)}</span>
-        </button>
-      )}
-
-      {docActive && attachedDocument && (
-        <button
-          type="button"
-          data-testid="new-agent-doc-indicator"
-          onClick={onToggle}
-          title={t("newagent.project_document_source", attachedDocument)}
-          className="touch-hit inline-flex h-7 max-w-40 shrink-0 items-center gap-1 rounded-lg bg-accent-tint/80 px-2 text-label font-medium whitespace-nowrap text-accent-ink transition-colors duration-150 hover:bg-accent-tint"
-        >
-          <Icon name="file-text" size={12} stroke={2} className="shrink-0" />
-          <span className="truncate">{attachedDocument.document}</span>
         </button>
       )}
 

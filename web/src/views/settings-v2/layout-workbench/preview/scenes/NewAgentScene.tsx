@@ -74,7 +74,6 @@ export function NewAgentScene({
   const recentSetupsEntry = entryOf(region, "core/agents.launch-recent-setups");
   const worktreeEntry = entryOf(region, "core/agents.launch-worktree");
   const compareRunsEntry = entryOf(region, "core/agents.launch-compare-runs");
-  const projectDocEntry = entryOf(region, "core/agents.launch-project-document");
   const engineHostEntry = entryOf(region, "core/agents.launch-engine-host");
 
   const shown = (entry: ResolvedWorkbenchItem | undefined): boolean => {
@@ -261,18 +260,6 @@ export function NewAgentScene({
                               onClick={pickItem("core/agents.launch-bar", "core/agents.launch-compare-runs")}
                             >
                               <MenuRowFace icon={compareRunsEntry!.item.icon} label={t(compareRunsEntry!.item.titleKey)} />
-                            </button>
-                          )}
-                          {shown(projectDocEntry) && (
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className={menuRowClass({ className: "h-7 px-2 text-label" })}
-                              data-ui-placement="core/agents.launch-project-document"
-                              data-ui-focused={focusedItemId === "core/agents.launch-project-document" ? "true" : undefined}
-                              onClick={pickItem("core/agents.launch-bar", "core/agents.launch-project-document")}
-                            >
-                              <MenuRowFace icon={projectDocEntry!.item.icon} label={t(projectDocEntry!.item.titleKey)} />
                             </button>
                           )}
                           {shown(engineHostEntry) && (

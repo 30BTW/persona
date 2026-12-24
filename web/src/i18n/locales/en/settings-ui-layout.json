@@ -237,8 +237,6 @@
   "item_agents_launch_engine_host_desc": "Pick which runtime host on the computer starts the session.",
   "item_agents_launch_machine": "Computer",
   "item_agents_launch_machine_desc": "Choose which connected computer runs the new agent.",
-  "item_agents_launch_project_document": "Project Document",
-  "item_agents_launch_project_document_desc": "Attach an approved project document to the first message.",
   "item_agents_launch_recent_setups": "Recent Setups",
   "item_agents_launch_recent_setups_desc": "Show recent computer, folder, and model combinations for one-click reuse.",
   "item_agents_launch_workspace": "Folder & Workspace",

@@ -15,7 +15,6 @@ import {
   AGENTS_LAUNCH_EMPTY_START,
   AGENTS_LAUNCH_ENGINE_HOST,
   AGENTS_LAUNCH_MACHINE,
-  AGENTS_LAUNCH_PROJECT_DOCUMENT,
   AGENTS_LAUNCH_RECENT_SETUPS,
   AGENTS_LAUNCH_WORKSPACE,
   AGENTS_LAUNCH_WORKTREE,
@@ -70,8 +69,7 @@ describe("projectAgentsLaunchBar (core/agents.launch-bar)", () => {
         [AGENTS_LAUNCH_EMPTY_START, "more"],
         [AGENTS_LAUNCH_RECENT_SETUPS, "hidden"],
         [AGENTS_LAUNCH_COMPARE_RUNS, "hidden"],
-        [AGENTS_LAUNCH_PROJECT_DOCUMENT, "pinned"],
-        [AGENTS_LAUNCH_ENGINE_HOST, "more"],
+        [AGENTS_LAUNCH_ENGINE_HOST, "pinned"],
       ], { scope: "web:compact" }),
     ]);
 
@@ -80,12 +78,11 @@ describe("projectAgentsLaunchBar (core/agents.launch-bar)", () => {
     expect(compact.pinnedBar).toEqual([
       AGENTS_LAUNCH_WORKSPACE,
       AGENTS_LAUNCH_WORKTREE,
-      AGENTS_LAUNCH_PROJECT_DOCUMENT,
+      AGENTS_LAUNCH_ENGINE_HOST,
     ]);
     expect(compact.secondaryControls).toEqual([
       AGENTS_LAUNCH_MACHINE,
       AGENTS_LAUNCH_EMPTY_START,
-      AGENTS_LAUNCH_ENGINE_HOST,
     ]);
     expect(compact.showRecentSetups).toBe(false);
 
@@ -102,7 +99,6 @@ describe("projectAgentsLaunchBar (core/agents.launch-bar)", () => {
         [AGENTS_LAUNCH_RECENT_SETUPS, "pinned"],
         [AGENTS_LAUNCH_WORKTREE, "more"],
         [AGENTS_LAUNCH_COMPARE_RUNS, "more"],
-        [AGENTS_LAUNCH_PROJECT_DOCUMENT, "more"],
         [AGENTS_LAUNCH_ENGINE_HOST, "more"],
       ], { limit: 2 }),
     ]);
@@ -114,7 +110,6 @@ describe("projectAgentsLaunchBar (core/agents.launch-bar)", () => {
       AGENTS_LAUNCH_EMPTY_START,
       AGENTS_LAUNCH_WORKTREE,
       AGENTS_LAUNCH_COMPARE_RUNS,
-      AGENTS_LAUNCH_PROJECT_DOCUMENT,
       AGENTS_LAUNCH_ENGINE_HOST,
     ]);
     // Recent setups was demoted from pinned -> more, so it still renders (not hidden).

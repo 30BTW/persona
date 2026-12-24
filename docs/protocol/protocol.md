@@ -9556,10 +9556,10 @@ the current Manager cannot serve the contract.
   `core/tasks.direction-okr` has the direction overview OKR and attribution section in Task Workspace (#39544):
   `module/task-workspace/direction-okr` defaults to `pinned` under the opt-in `task-workspace` module and can be hidden
   from Interface Layout.
-  `core/agents.launch-bar` has the eight pre-session launch controls on the staged `/agents/new` page (#38552, Settings ›
+  `core/agents.launch-bar` has the seven pre-session launch controls on the staged `/agents/new` page (#38552, Settings ›
   Labs › Staged New Agent page): `core/agents.launch-machine`, `core/agents.launch-workspace`,
   `core/agents.launch-empty-start` and `core/agents.launch-recent-setups` default to `pinned`, while
-  `core/agents.launch-worktree`, `core/agents.launch-compare-runs`, `core/agents.launch-project-document` and
+  `core/agents.launch-worktree`, `core/agents.launch-compare-runs` and
   `core/agents.launch-engine-host` default to `more` under the default-off `staged_new_agent` feature.
   These entries bind only Web. The remaining entries default to `pinned` at both widths.
   `core/message.process-blocks` recommends the background-activity fold switch, thinking, work steps, the answer body, turn sources and changed files in

@@ -91,7 +91,6 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/agents.launch-recent-setups",
         "core/agents.launch-worktree",
         "core/agents.launch-compare-runs",
-        "core/agents.launch-project-document",
         "core/agents.launch-engine-host",
       ),
       migratedHosts: ["web/src/pages/staged-new-agent/StagedNewAgentPage.tsx"],

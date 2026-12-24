@@ -231,8 +231,6 @@
   "item_agents_launch_engine_host_desc": "选择在目标电脑上启动会话的运行引擎宿主。",
   "item_agents_launch_machine": "电脑",
   "item_agents_launch_machine_desc": "选择要运行新 Agent 的已连接电脑。",
-  "item_agents_launch_project_document": "项目文档",
-  "item_agents_launch_project_document_desc": "为首条消息附带一份已批准的项目文档。",
   "item_agents_launch_recent_setups": "最近配置",
   "item_agents_launch_recent_setups_desc": "展示最近用过的电脑、目录与模型组合，点击一键回填。",
   "item_agents_launch_workspace": "目录与工作区",

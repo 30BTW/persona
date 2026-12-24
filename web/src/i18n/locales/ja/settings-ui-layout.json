@@ -231,8 +231,6 @@
   "item_agents_launch_engine_host_desc": "セッションを起動するコンピューター上のランタイムホストを選択します。",
   "item_agents_launch_machine": "コンピューター",
   "item_agents_launch_machine_desc": "新しいエージェントを実行する接続済みコンピューターを選択します。",
-  "item_agents_launch_project_document": "プロジェクト文書",
-  "item_agents_launch_project_document_desc": "承認済みのプロジェクト文書を最初のメッセージに添付します。",
   "item_agents_launch_recent_setups": "最近の設定",
   "item_agents_launch_recent_setups_desc": "最近使ったコンピューター・フォルダー・モデルの組み合わせをワンクリックで再利用します。",
   "item_agents_launch_workspace": "フォルダーとワークスペース",
