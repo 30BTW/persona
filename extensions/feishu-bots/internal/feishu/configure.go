@@ -34,6 +34,7 @@ type AutoConfigureOpts struct {
 	Region            string // "feishu" or "lark" (used for developer console links)
 	EnableGroupAllMsg bool
 	EnableMeeting     bool
+	EnableCalendar    bool   // opt-in calendar user scopes (default false)
 	OwnerOpenID       string // optional: send a best-effort welcome DM after publish
 }
 
@@ -73,6 +74,7 @@ func (c *Client) AutoConfigure(ctx context.Context, opts AutoConfigureOpts) Conf
 	spec := BeginSpec{
 		EnableGroupAllMsg: opts.EnableGroupAllMsg,
 		EnableMeeting:     opts.EnableMeeting,
+		EnableCalendar:    opts.EnableCalendar,
 	}
 	tenantScopes := ScopesForSpec(spec)
 	userScopes := UserScopesForSpec(spec)

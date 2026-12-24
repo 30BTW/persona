@@ -372,6 +372,9 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
 		}
 		cfg.Meeting.AutoJoin = !cfg.Meeting.AutoJoin
+		if cfg.Meeting.AutoJoin && !cfg.Meeting.AcceptInvites {
+			cfg.Meeting.AcceptInvites = true
+		}
 		saved, err := s.store.UpsertBot(cfg)
 		if err != nil {
 			return &wire.ActionResult{Toast: "切换自动入会失败：" + err.Error(), View: s.buildView(st)}, nil
@@ -381,17 +384,17 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		if saved.Meeting.AutoJoin {
 			if !saved.Meeting.HasCalendarAuth() {
 				return &wire.ActionResult{
-					Toast: fmt.Sprintf("已为「%s」开启自动入会；尚未授权飞书日历，请在下方「飞书会议配置」点击「一键授权飞书日历」扫码授权。", saved.Name),
+					Toast: fmt.Sprintf("已为「%s」开启自动入会与自动接受会议邀请。请先点击「一键开通飞书会议能力 (tp=vc)」确认开通；如需按日历自动扫会，可在下方可选授权日历（企业禁用日历权限时直接邀请机器人入会即可）。", saved.Name),
 					View:  s.buildView(nextState),
 				}, nil
 			}
 			return &wire.ActionResult{
-				Toast: fmt.Sprintf("已为「%s」开启自动加入会议", saved.Name),
+				Toast: fmt.Sprintf("已为「%s」开启自动入会与自动接受会议邀请", saved.Name),
 				View:  s.buildView(nextState),
 			}, nil
 		}
 		return &wire.ActionResult{
-			Toast: fmt.Sprintf("已为「%s」关闭自动加入会议", saved.Name),
+			Toast: fmt.Sprintf("已为「%s」关闭自动入会（如需同时拒接会议邀请，可在下方会议配置中关闭）", saved.Name),
 			View:  s.buildView(nextState),
 		}, nil
 
@@ -1234,11 +1237,11 @@ func (s *Service) renderNewBotMain(st pageState, settings store.PluginSettings) 
 					},
 				},
 				{
-					Type: wire.ComponentField, Key: "f-q-meeting", Name: "quick_enable_meeting", Label: "申请飞书会议租户与日历用户权限（开启自动入会时会自动勾选）",
+					Type: wire.ComponentField, Key: "f-q-meeting", Name: "quick_enable_meeting", Label: "申请飞书会议租户权限（不默认请求日历用户权限，避免企业策略拦截）",
 					Kind: wire.FieldKindChoice, Value: boolStr(settings.DefaultMeetingAutoJoin || settings.DefaultMeetingAcceptInvites),
 					Choices: []wire.Choice{
 						{Value: "false", Title: "暂不申请会议权限"},
-						{Value: "true", Title: "同时申请飞书会议权限、事件与日历只读权限"},
+						{Value: "true", Title: "同时申请飞书会议权限与事件（日历权限后续可选授权）"},
 					},
 				},
 				{
@@ -1410,6 +1413,14 @@ func (s *Service) renderBotMain(
 		},
 	}
 	if b.AppID != "" {
+		if vcURL := feishu.MeetingLauncherURL(b.Domain, b.AppID); isHTTPSURL(vcURL) {
+			overviewItems = append(overviewItems, wire.Component{
+				Type:  wire.ComponentLink,
+				Key:   "bot-vc-launcher-" + b.ID,
+				Title: "一键开通飞书会议能力 (tp=vc)",
+				URL:   vcURL,
+			})
+		}
 		if consoleURL := feishu.AppConsoleURL(b.Domain, b.AppID); isHTTPSURL(consoleURL) {
 			overviewItems = append(overviewItems, wire.Component{
 				Type:  wire.ComponentLink,
@@ -1473,6 +1484,17 @@ func (s *Service) renderBotMain(
 					Style: wire.TextStyleSecondary,
 					Text:  clipText(reg.ConfigureNote, 600),
 				})
+			}
+			regAppID := firstNonEmpty(reg.AppID, b.AppID)
+			if reg.Status == store.RegStatusCompleted && reg.EnableMeeting && regAppID != "" {
+				if vcURL := feishu.MeetingLauncherURL(firstNonEmpty(reg.Region, b.Domain), regAppID); isHTTPSURL(vcURL) {
+					regItems = append(regItems, wire.Component{
+						Type:  wire.ComponentLink,
+						Key:   "reg-vc-launcher-" + reg.BotID,
+						Title: "一键开通飞书会议能力 (tp=vc)",
+						URL:   vcURL,
+					})
+				}
 			}
 			if reg.AppID != "" && reg.AppID != b.AppID {
 				if consoleURL := feishu.AppConsoleURL(reg.Region, reg.AppID); isHTTPSURL(consoleURL) {
@@ -1702,28 +1724,47 @@ func (s *Service) renderBotMeetingConfigSection(
 	}
 
 	calBadgeText, calBadgeTone, calSub := calendarAuthDisplay(b, calAuth, hasCalAuthRec, now)
-	items := []wire.Component{
-		{Type: wire.ComponentField, Key: "f-mt-auto", Kind: wire.FieldKindToggle, Name: "meeting_auto_join", Label: "按日历标题关键词自动入会", Value: boolStr(m.AutoJoin)},
-		{Type: wire.ComponentField, Key: "f-mt-invite", Kind: wire.FieldKindToggle, Name: "meeting_accept_invites", Label: "自动接受飞书会议邀请", Value: boolStr(m.AcceptInvites)},
-		{Type: wire.ComponentField, Key: "f-mt-kw", Kind: wire.FieldKindText, Name: "meeting_keywords", Label: "自动入会标题关键词（逗号分隔）", Value: strings.Join(m.TitleKeywords, ", "), Placeholder: "例如 评审, 复盘, 周会"},
-		{Type: wire.ComponentField, Key: "f-mt-exkw", Kind: wire.FieldKindText, Name: "meeting_exclude_keywords", Label: "自动入会排除关键词（逗号分隔）", Value: strings.Join(m.ExcludeKeywords, ", "), Placeholder: "例如 1v1, 面试"},
-		{Type: wire.ComponentDivider, Key: "mt-cal-div-" + b.ID},
-		{
+	var items []wire.Component
+	if b.AppID != "" {
+		if vcURL := feishu.MeetingLauncherURL(b.Domain, b.AppID); isHTTPSURL(vcURL) {
+			items = append(items,
+				wire.Component{
+					Type:  wire.ComponentText,
+					Key:   "mt-vc-launcher-hint-" + b.ID,
+					Style: wire.TextStyleSecondary,
+					Text:  "企业安全策略若禁止日历权限，只需点击下方官方 tp=vc 链接开通飞书会议能力并开启「自动接受飞书会议邀请」，即可在会议中直接邀请机器人或按会议号入会；日历自动扫描为可选能力（仅对允许日历权限的租户开放）。",
+				},
+				wire.Component{
+					Type:  wire.ComponentLink,
+					Key:   "mt-vc-launcher-" + b.ID,
+					Title: "一键开通飞书会议能力 (tp=vc)",
+					URL:   vcURL,
+				},
+			)
+		}
+	}
+	items = append(items,
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-auto", Kind: wire.FieldKindToggle, Name: "meeting_auto_join", Label: "按日历标题关键词自动入会", Value: boolStr(m.AutoJoin)},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-invite", Kind: wire.FieldKindToggle, Name: "meeting_accept_invites", Label: "自动接受飞书会议邀请", Value: boolStr(m.AcceptInvites)},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-kw", Kind: wire.FieldKindText, Name: "meeting_keywords", Label: "自动入会标题关键词（逗号分隔）", Value: strings.Join(m.TitleKeywords, ", "), Placeholder: "例如 评审, 复盘, 周会"},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-exkw", Kind: wire.FieldKindText, Name: "meeting_exclude_keywords", Label: "自动入会排除关键词（逗号分隔）", Value: strings.Join(m.ExcludeKeywords, ", "), Placeholder: "例如 1v1, 面试"},
+		wire.Component{Type: wire.ComponentDivider, Key: "mt-cal-div-" + b.ID},
+		wire.Component{
 			Type:     wire.ComponentRow,
 			Key:      "mt-cal-status-" + b.ID,
 			Icon:     wire.NavIconCalendar,
-			Title:    "飞书日历授权状态",
+			Title:    "飞书日历授权状态（可选）",
 			Subtitle: calSub,
 			Badge:    &wire.Badge{Text: calBadgeText, Tone: calBadgeTone},
 		},
-		{
+		wire.Component{
 			Type:   wire.ComponentButton,
 			Key:    "btn-cal-auth-start-" + b.ID,
 			Title:  "一键授权飞书日历",
 			Role:   "normal",
 			Action: &wire.Action{ID: "start_calendar_auth", Values: map[string]string{"bot_id": b.ID}},
 		},
-	}
+	)
 
 	if hasCalAuthRec && calAuth.Status == store.CalAuthStatusPending {
 		if isHTTPSURL(calAuth.VerificationURL) {

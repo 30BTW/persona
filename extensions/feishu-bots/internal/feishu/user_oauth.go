@@ -45,7 +45,7 @@ var CalendarFallbackDeviceScopes = []string{
 }
 
 // MeetingUserRegisterScopes are user scopes declared in one-click app registration addons
-// and Open Platform AutoConfigure when EnableMeeting is true.
+// and Open Platform AutoConfigure only when EnableCalendar is explicitly true.
 var MeetingUserRegisterScopes = []string{
 	ScopeCalendarReadonly,
 }

@@ -485,9 +485,16 @@ func TestUIBotTabPrefillEditRulesMeetingAndDeleteFallback(t *testing.T) {
 			t.Fatalf("prefill field %q = %+v, want Value=%q", name, f, want)
 		}
 	}
-	// Console link and scoped meeting list (ops-bot only, not second-bot).
+	// Console link, tp=vc launcher links, and scoped meeting list (ops-bot only, not second-bot).
 	if findComponentByKey(resSelect.View, "bot-console-ops-bot") == nil {
 		t.Fatal("expected Feishu console link for bound bot")
+	}
+	wantOpsVC := "https://open.larkoffice.com/page/launcher?clientID=cli_ops_1&tp=vc"
+	if vcTop := findComponentByKey(resSelect.View, "bot-vc-launcher-ops-bot"); vcTop == nil || vcTop.Type != wire.ComponentLink || vcTop.URL != wantOpsVC {
+		t.Fatalf("expected overview tp=vc launcher link, got %+v", vcTop)
+	}
+	if vcMt := findComponentByKey(resSelect.View, "mt-vc-launcher-ops-bot"); vcMt == nil || vcMt.Type != wire.ComponentLink || vcMt.URL != wantOpsVC {
+		t.Fatalf("expected meeting config tp=vc launcher link, got %+v", vcMt)
 	}
 	if findComponentByKey(resSelect.View, "bot-meetings-ops-bot-mt-mt-ops") == nil {
 		t.Fatal("expected ops-bot's own meeting record")
@@ -678,5 +685,43 @@ func TestUIBotTabPrefillEditRulesMeetingAndDeleteFallback(t *testing.T) {
 	assertValidSplitView(t, resDelLast.View)
 	if st := decodeStateFromView(t, resDelLast.View); st.Tab != tabSettings {
 		t.Fatalf("expected fallback to settings tab after deleting last bot, got %+v", st)
+	}
+}
+
+func TestUICompletedRegistrationShowsVCLauncherLinkAndLarkRegion(t *testing.T) {
+	svc, page, ctx := newTestUIService(t, "")
+	if _, err := svc.store.UpsertBot(store.BotConfig{
+		ID:        "lark-meet",
+		Name:      "Lark Meet Bot",
+		AppID:     "cli_lark_vc_1",
+		AppSecret: "sec_lark_vc_1",
+		Domain:    "lark",
+		Enabled:   false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.store.SaveRegistration(store.PendingRegistration{
+		BotID:         "lark-meet",
+		Region:        "lark",
+		Status:        store.RegStatusCompleted,
+		AppID:         "cli_lark_vc_1",
+		EnableMeeting: true,
+		ConfigureNote: "已自动配置权限、WebSocket 长连接事件并提交发布。",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	view, err := page.Render(ctx, &ext.UIRequest{UIParams: wire.UIParams{Contribution: ExtensionID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertValidSplitView(t, view)
+
+	wantLarkVC := "https://open.larksuite.com/page/launcher?clientID=cli_lark_vc_1&tp=vc"
+	for _, key := range []string{"bot-vc-launcher-lark-meet", "reg-vc-launcher-lark-meet", "mt-vc-launcher-lark-meet"} {
+		link := findComponentByKey(view, key)
+		if link == nil || link.Type != wire.ComponentLink || link.URL != wantLarkVC || link.Title != "一键开通飞书会议能力 (tp=vc)" {
+			t.Fatalf("component %q = %+v, want ComponentLink with URL=%q", key, link, wantLarkVC)
+		}
 	}
 }

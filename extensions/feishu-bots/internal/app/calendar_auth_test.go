@@ -90,7 +90,7 @@ func TestMeetingAutoJoinDefaultsSidebarToggleCalendarOAuthAndMCP(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	svc := New("0.1.6", nil).
+	svc := New("0.1.7", nil).
 		WithRegistrar(feishu.NewRegistrar().WithHost(accountsSrv.URL)).
 		WithUserOAuth(feishu.NewUserOAuthClient().WithHosts(accountsSrv.URL, openSrv.URL)).
 		WithFeishuClientFactory(func(appID, appSecret, domain string) *feishu.Client {
@@ -99,7 +99,7 @@ func TestMeetingAutoJoinDefaultsSidebarToggleCalendarOAuthAndMCP(t *testing.T) {
 	prog := svc.Program()
 	if _, err := prog.Init(ctx, &ext.Init{
 		InitializeParams: wire.InitializeParams{
-			Extension: &wire.ExtensionInfo{ID: ExtensionID, Version: "0.1.6", DataDir: dataDir},
+			Extension: &wire.ExtensionInfo{ID: ExtensionID, Version: "0.1.7", DataDir: dataDir},
 			Secrets:   map[string]string{store.SecretKeyName: testRegHexKey},
 		},
 	}, nil); err != nil {
@@ -196,8 +196,15 @@ func TestMeetingAutoJoinDefaultsSidebarToggleCalendarOAuthAndMCP(t *testing.T) {
 	if toggleBtn == nil || toggleBtn.Title != "关闭自动入会" {
 		t.Fatalf("expected 关闭自动入会 button, got %+v", toggleBtn)
 	}
+	wantLauncherURL := "https://open.larkoffice.com/page/launcher?clientID=cli_meet_1&tp=vc"
+	if topLink := findComponentByKey(resManualSave.View, "bot-vc-launcher-meet-bot"); topLink == nil || topLink.Type != wire.ComponentLink || topLink.URL != wantLauncherURL || topLink.Title != "一键开通飞书会议能力 (tp=vc)" {
+		t.Fatalf("expected top tp=vc launcher link, got %+v", topLink)
+	}
+	if mtLink := findComponentByKey(resManualSave.View, "mt-vc-launcher-meet-bot"); mtLink == nil || mtLink.Type != wire.ComponentLink || mtLink.URL != wantLauncherURL || mtLink.Title != "一键开通飞书会议能力 (tp=vc)" {
+		t.Fatalf("expected meeting config tp=vc launcher link, got %+v", mtLink)
+	}
 
-	// Toggle auto-join OFF then ON without calendar auth -> friendly toast pointing to one-click calendar auth.
+	// Toggle auto-join OFF -> disable AcceptInvites manually -> toggle ON -> AcceptInvites auto-enabled & tp=vc guidance toast.
 	resOff, err := page.Action(ctx, &ext.UIRequest{
 		UIParams: wire.UIParams{
 			Contribution: ExtensionID,
@@ -206,12 +213,19 @@ func TestMeetingAutoJoinDefaultsSidebarToggleCalendarOAuthAndMCP(t *testing.T) {
 			Values:       map[string]string{"bot_id": "meet-bot"},
 		},
 	})
-	if err != nil || !strings.Contains(resOff.Toast, "关闭自动加入会议") {
+	if err != nil || !strings.Contains(resOff.Toast, "关闭自动入会") {
 		t.Fatalf("toggle off failed: %+v, %v", resOff, err)
 	}
 	assertValidSplitView(t, resOff.View)
 	if btn := findComponentByKey(resOff.View, "bot-toggle-autojoin-meet-bot"); btn == nil || btn.Title != "开启自动入会" {
 		t.Fatalf("expected 开启自动入会 button after toggle off: %+v", btn)
+	}
+
+	// Manually disable AcceptInvites so we can verify toggle_meeting_auto_join links it back on.
+	curBot, _ := svc.store.GetBot("meet-bot")
+	curBot.Meeting.AcceptInvites = false
+	if _, err := svc.store.UpsertBot(curBot); err != nil {
+		t.Fatal(err)
 	}
 
 	resOn, err := page.Action(ctx, &ext.UIRequest{
@@ -222,10 +236,14 @@ func TestMeetingAutoJoinDefaultsSidebarToggleCalendarOAuthAndMCP(t *testing.T) {
 			Values:       map[string]string{"bot_id": "meet-bot"},
 		},
 	})
-	if err != nil || !strings.Contains(resOn.Toast, "一键授权飞书日历") {
-		t.Fatalf("expected friendly calendar auth hint toast when toggling on without auth, got %+v, %v", resOn, err)
+	if err != nil || !strings.Contains(resOn.Toast, "一键开通飞书会议能力 (tp=vc)") || !strings.Contains(resOn.Toast, "自动接受会议邀请") {
+		t.Fatalf("expected tp=vc launcher guidance toast when toggling on without auth, got %+v, %v", resOn, err)
 	}
 	assertValidSplitView(t, resOn.View)
+	afterToggleOn, _ := svc.store.GetBot("meet-bot")
+	if !afterToggleOn.Meeting.AutoJoin || !afterToggleOn.Meeting.AcceptInvites {
+		t.Fatalf("expected toggle_meeting_auto_join on to enable both AutoJoin and AcceptInvites, got %+v", afterToggleOn.Meeting)
+	}
 
 	// Clicking scan_meetings while meet-bot lacks calendar auth reports explicit missing auth guidance.
 	resScanMissing, err := page.Action(ctx, &ext.UIRequest{
@@ -340,10 +358,41 @@ func TestMeetingAutoJoinDefaultsSidebarToggleCalendarOAuthAndMCP(t *testing.T) {
 			t.Fatalf("secret %q leaked in feishubots_list output: %s", secret, listText)
 		}
 	}
-	for _, want := range []string{`"has_calendar_auth": true`, `"has_calendar_refresh": true`, `"calendar_auth_status": "authorized"`, `"default_meeting_auto_join": true`} {
+	for _, want := range []string{
+		`"has_calendar_auth": true`,
+		`"has_calendar_refresh": true`,
+		`"calendar_auth_status": "authorized"`,
+		`"default_meeting_auto_join": true`,
+	} {
 		if !strings.Contains(listText, want) {
 			t.Fatalf("expected %s in feishubots_list output: %s", want, listText)
 		}
+	}
+	var listParsed struct {
+		Bots []struct {
+			ID            string `json:"id"`
+			MeetingStatus struct {
+				MeetingLauncherURL string `json:"meeting_launcher_url"`
+			} `json:"meeting_status"`
+		} `json:"bots"`
+	}
+	if err := json.Unmarshal([]byte(listText), &listParsed); err != nil {
+		t.Fatalf("unmarshal feishubots_list output: %v", err)
+	}
+	var gotMeetLauncher, gotUnboundLauncher string
+	for _, b := range listParsed.Bots {
+		switch b.ID {
+		case "meet-bot":
+			gotMeetLauncher = b.MeetingStatus.MeetingLauncherURL
+		case "mcp-meet-bot":
+			gotUnboundLauncher = b.MeetingStatus.MeetingLauncherURL
+		}
+	}
+	if gotMeetLauncher != wantLauncherURL {
+		t.Fatalf("meet-bot meeting_launcher_url = %q, want %q", gotMeetLauncher, wantLauncherURL)
+	}
+	if gotUnboundLauncher != "" {
+		t.Fatalf("unbound mcp-meet-bot should not have meeting_launcher_url, got %q", gotUnboundLauncher)
 	}
 
 	// 7. Clear saved calendar auth via UI.

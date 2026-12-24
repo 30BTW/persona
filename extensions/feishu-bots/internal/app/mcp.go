@@ -244,6 +244,7 @@ func (s *Service) toolList(args json.RawMessage) (wire.MCPToolCallResult, error)
 	type meetingStatusSummary struct {
 		AutoJoin            bool   `json:"auto_join"`
 		AcceptInvites       bool   `json:"accept_invites"`
+		MeetingLauncherURL  string `json:"meeting_launcher_url,omitempty"`
 		HasCalendarAuth     bool   `json:"has_calendar_auth"`
 		HasCalendarRefresh  bool   `json:"has_calendar_refresh"`
 		CalendarAuthStatus  string `json:"calendar_auth_status"`
@@ -280,6 +281,9 @@ func (s *Service) toolList(args json.RawMessage) (wire.MCPToolCallResult, error)
 			HasCalendarRefresh: strings.TrimSpace(b.Meeting.CalendarRefreshToken) != "",
 			CalendarAuthStatus: calStatus,
 			CalendarAuthError:  b.Meeting.CalendarAuthError,
+		}
+		if b.AppID != "" {
+			ms.MeetingLauncherURL = feishu.MeetingLauncherURL(b.Domain, b.AppID)
 		}
 		if !b.Meeting.CalendarTokenExpiresAt.IsZero() {
 			ms.CalendarTokenExpiry = b.Meeting.CalendarTokenExpiresAt.UTC().Format("2006-01-02T15:04:05Z")

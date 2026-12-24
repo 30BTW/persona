@@ -424,6 +424,7 @@ type PendingRegistration struct {
 	OwnerOpenID       string    `json:"owner_open_id,omitempty"`
 	EnableGroupAllMsg bool      `json:"enable_group_all_msg,omitempty"`
 	EnableMeeting     bool      `json:"enable_meeting,omitempty"`
+	EnableCalendar    bool      `json:"enable_calendar,omitempty"`
 	CreatedAt         time.Time `json:"created_at,omitzero"`
 	UpdatedAt         time.Time `json:"updated_at,omitzero"`
 }
