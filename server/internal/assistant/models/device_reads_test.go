@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -154,6 +156,238 @@ func TestContextModelsReadNoLauncherHealth(t *testing.T) {
 	want.SetBriefingHints(*roles)
 	if len(got.BriefingHints) != 2 || !reflect.DeepEqual(got, want) {
 		t.Fatalf("briefing hints = %+v, want %+v", got.BriefingHints, want.BriefingHints)
+	}
+}
+
+// recentInventoryHost also keeps the last inventory for a few seconds of now, as the manager does. reads counts the calls
+// that still reach the hub, which answers with hub.
+type recentInventoryHost struct {
+	*inventoryHost
+	t     *testing.T
+	now   time.Time
+	cache *devicelist.Cache[[]assistantwire.Device]
+	hub   func() ([]assistantwire.Device, error)
+}
+
+func (h *recentInventoryHost) DeviceList(ctx context.Context) []assistantwire.Device {
+	list, _ := h.cache.Read(ctx, func(context.Context) ([]assistantwire.Device, error) {
+		h.reads.Add(1)
+		return h.hub()
+	})
+	return slices.Clone(list)
+}
+
+func (h *recentInventoryHost) Device(ctx context.Context, id string) (assistantwire.Device, bool) {
+	list := h.DeviceList(ctx)
+	if i := slices.IndexFunc(list, func(d assistantwire.Device) bool { return d.ID == id }); i >= 0 {
+		return list[i], true
+	}
+	return assistantwire.Device{}, false
+}
+
+// AdmissionLauncherGroups stands for all a declaration asks besides the computers, some of which can start a refresh that
+// pushes launchers to them.
+func (h *recentInventoryHost) AdmissionLauncherGroups(ctx context.Context) ([]LauncherGroup, bool) {
+	if _, cached := devicelist.LiveContext(ctx); cached {
+		h.t.Error("more than the inventory read may take a recent inventory")
+	}
+	return h.inventoryHost.AdmissionLauncherGroups(ctx)
+}
+
+// has makes the hub answer with devices.
+func (h *recentInventoryHost) has(devices ...assistantwire.Device) {
+	h.hub = func() ([]assistantwire.Device, error) { return devices, nil }
+}
+
+// hasAfter is has once the hub has answered its next calls, times of them, with no computers and err.
+func (h *recentInventoryHost) hasAfter(times int, err error, devices ...assistantwire.Device) {
+	h.hub = func() ([]assistantwire.Device, error) {
+		if times--; times >= 0 {
+			return nil, err
+		}
+		return devices, nil
+	}
+}
+
+// coolLaunchers forgets the launcher snapshot, as after a start of the manager.
+func coolLaunchers(s *Component) {
+	s.models.ZshrcMu.Lock()
+	defer s.models.ZshrcMu.Unlock()
+	s.models.Zshrc, s.models.ZshrcSync = nil, nil
+}
+
+func onlineComputer(id string) assistantwire.Device {
+	return assistantwire.Device{ID: id, Name: id, Online: true, Reachable: true, ClaudeVersion: "2.1.0"}
+}
+
+// recentInventoryFixture is deviceReadsFixture on a recentInventoryHost whose hub has "server", with a model profile in
+// use and no default computer, so that the model of its tier quick is the one of the first computer online: gw-large on
+// "server", gw-small on "laptop". A live read of the tiers takes one call for the declaration and one for each tier.
+func recentInventoryFixture(t *testing.T) (*Component, *recentInventoryHost) {
+	t.Helper()
+	s, f := deviceReadsFixture(t)
+	for machine, model := range map[string]string{"server": "gw-large", "laptop": "gw-small"} {
+		s.CacheLauncherModelRows(t.Context(), machine, "claude-gw", []proto.AgentModel{{ID: model, Default: true, Efforts: []string{"low", "high"}, DefaultEffort: "high"}})
+	}
+	saveTiersSR(t, s, map[string]ModelTier{"deep": {Launcher: "gw", Model: "claude-opus-5-5", Effort: "high"}, "quick": {Launcher: "claude-gw"}})
+	f.hello.Assistant.MachineID = ""
+	h := &recentInventoryHost{inventoryHost: f, t: t, now: time.Now()}
+	h.cache = devicelist.New[[]assistantwire.Device](func() time.Time { return h.now })
+	h.has(onlineComputer("server"))
+	s.host = h
+	return s, h
+}
+
+// What a message's context shows of the models takes the inventory the manager read in the last 3 seconds, as the
+// message itself has just done, and is what a live read gives. Then, and once the computers changed, the hub is asked.
+// When a read gives no computers, the one that follows (#39230) is live, also after a recent inventory without any: the
+// hub is asked no more often than by a live read, and the same is shown.
+func TestContextModelsTakeARecentInventory(t *testing.T) {
+	ctx := t.Context()
+	for name, show := range map[string]func(*Component) (*ModelProfile, error){
+		"model profile": func(s *Component) (*ModelProfile, error) {
+			p, _, err := s.ActiveModelProfileResolved(ctx)
+			return p, err
+		},
+		"roles": func(s *Component) (*ModelProfile, error) { return s.RolesShown(ctx) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, h := recentInventoryFixture(t)
+			live := func(what string, reads int32) map[string]ModelTier {
+				t.Helper()
+				var p *ModelProfile
+				var err error
+				h.want(t, what+", read live", reads, func() { p, err = s.RoleSnapshot(ctx) })
+				if err != nil || p == nil {
+					t.Fatalf("%s, read live: %+v, %v", what, p, err)
+				}
+				return p.Tiers
+			}
+			shown := func(what string, reads int32, want map[string]ModelTier) {
+				t.Helper()
+				var p *ModelProfile
+				var err error
+				h.want(t, what, reads, func() { p, err = show(s) })
+				if err != nil || p == nil || !reflect.DeepEqual(p.Tiers, want) {
+					t.Errorf("%s shows %+v (%v), want %+v", what, p, err, want)
+				}
+			}
+			h.has(onlineComputer("laptop"))
+			laptop := live("laptop", 3)
+			h.has(onlineComputer("server"))
+			server := live("server", 3)
+			if server["quick"].Model != "gw-large" || laptop["quick"].Model != "gw-small" {
+				t.Fatalf("quick is %+v on server and %+v on laptop", server["quick"], laptop["quick"])
+			}
+			shown("right after the message", 0, server)
+			h.now = h.now.Add(3 * time.Second)
+			shown("3 seconds later", 1, server)
+
+			h.has(onlineComputer("laptop"))
+			shown("a change the manager has not heard of", 0, server)
+			h.cache.Invalidate()
+			shown("the computers changed", 1, laptop)
+
+			offline := errors.New("not connected to the hub")
+			for _, tc := range []struct {
+				name        string
+				emptyRecent bool // the manager has just read an inventory without computers
+				cold        bool // no launcher snapshot is loaded
+				times       int  // the hub's calls without computers, from now on
+				err         error
+				live, shown int32
+			}{
+				{"one read fails", false, false, 1, offline, 4, 2},
+				{"every read fails", false, false, 100, offline, 4, 4},
+				{"one read fails, cold", false, true, 1, offline, 4, 2},
+				{"every read fails, cold", false, true, 100, offline, 4, 4},
+				{"one read is empty", false, false, 1, nil, 4, 2},
+				{"every read is empty", false, false, 100, nil, 4, 4},
+				{"the recent inventory is empty", true, false, 1, nil, 4, 1},
+				{"the recent inventory is empty, cold", true, true, 0, nil, 3, 1},
+				{"the recent inventory is empty and every read fails", true, false, 100, offline, 4, 3},
+				{"the recent inventory is empty and every read is empty", true, false, 100, nil, 4, 3},
+			} {
+				begin := func(times int) {
+					h.cache.Invalidate()
+					if tc.emptyRecent {
+						h.has()
+						h.DeviceList(ctx)
+					}
+					h.hasAfter(times, tc.err, onlineComputer("server"))
+					if tc.cold {
+						coolLaunchers(s)
+					}
+				}
+				begin(tc.times)
+				want := live(tc.name, tc.live)
+				if tc.emptyRecent && !tc.cold {
+					tc.times-- // the recent inventory is the first of them
+				}
+				begin(tc.times)
+				shown(tc.name, tc.shown, want)
+			}
+		})
+	}
+}
+
+// Right after a context was shown from a recent inventory, what acts on the computers still reads them live: the roles a
+// start takes, a pick, the default permission check and the full declaration.
+func TestActingAfterAShownContextReadsLive(t *testing.T) {
+	ctx := t.Context()
+	s, h := recentInventoryFixture(t)
+	shown := func() {
+		t.Helper()
+		h.has(onlineComputer("server"))
+		h.DeviceList(ctx)
+		h.has(onlineComputer("laptop"))
+		h.want(t, "the context", 0, func() {
+			if p, err := s.RolesShown(ctx); err != nil || p.Tiers["quick"].Model != "gw-large" {
+				t.Errorf("the context shows %+v (%v), want the recent inventory", p, err)
+			}
+		})
+	}
+	shown()
+	h.want(t, "the roles of a start", 3, func() {
+		if p, err := s.RoleSnapshot(ctx); err != nil || p.Tiers["quick"].Model != "gw-small" {
+			t.Errorf("roles = %+v (%v), want laptop's", p, err)
+		}
+	})
+	shown()
+	h.want(t, "a pick", 1, func() {
+		p := map[string]any{}
+		s.WithExecTurn(ctx, p, ModelPick{MachineID: "laptop", Runtime: "claude", Channel: proto.NativeChannel("claude"), Model: "opus"})
+		if _, ok := p["exec"].(proto.ExecTurn); !ok {
+			t.Errorf("a pick on laptop goes out as %+v", p)
+		}
+	})
+	shown()
+	h.want(t, "the default permission check", 1, func() {
+		if l, ok := s.TargetMachineLauncher(ctx, "laptop", "claude"); !ok {
+			t.Errorf("claude on laptop = %+v, not found", l)
+		}
+	})
+	shown()
+	h.want(t, "the full declaration", 2, func() {
+		if d := s.ExecDecl(ctx); len(d.Machines) != 1 || d.Machines["laptop"].Machine == "" {
+			t.Errorf("machines = %+v, want laptop", d.Machines)
+		}
+	})
+}
+
+// A cold launcher snapshot is loaded with each computer's connection state and then kept, so a shown profile that loads
+// it reads the inventory live.
+func TestContextModelsLoadAColdSnapshotLive(t *testing.T) {
+	ctx := t.Context()
+	s, h := recentInventoryFixture(t)
+	h.DeviceList(ctx)
+	h.has(assistantwire.Device{ID: "server", Name: "server"})
+	coolLaunchers(s)
+	h.want(t, "the model profile", 1, func() { _, _, _ = s.ActiveModelProfileResolved(ctx) })
+	s.models.ZshrcMu.Lock()
+	defer s.models.ZshrcMu.Unlock()
+	if got := s.models.ZshrcSync["server"]; got.State != "offline" {
+		t.Errorf("server in the loaded snapshot = %+v, want offline", got)
 	}
 }
 

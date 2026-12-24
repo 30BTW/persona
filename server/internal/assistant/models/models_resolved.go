@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentdesc"
+	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -983,7 +984,8 @@ func (c *Component) resolveProfileTierBinding(
 
 // ActiveModelProfileResolved returns the active model profile cloned with each tier candidate's
 // concrete resolved model and effort filled from managed launcher config and cached defaults
-// (never probing nodes). Stored profile bindings are never mutated.
+// (never probing nodes). Stored profile bindings are never mutated. It is for a message's context, which only shows
+// it: the computers may be a few seconds old.
 func (c *Component) ActiveModelProfileResolved(ctx context.Context) (*ModelProfile, string, error) {
 	c.models.Mu.Lock()
 	p, active, err := c.ActiveModelProfile(ctx)
@@ -996,12 +998,21 @@ func (c *Component) ActiveModelProfileResolved(ctx context.Context) (*ModelProfi
 	if err != nil || cloned == nil {
 		return cloned, active, err
 	}
-	stored := c.StoredLaunchers(ctx)
-	decl := c.execDeclNoHealth(ctx)
-	for name, tier := range cloned.Tiers {
-		cloned.Tiers[name] = c.resolveTierCandidatesDisplay(ctx, "", tier, stored, decl)
-	}
+	c.resolveTiersDisplay(ctx, cloned.Tiers, true)
 	return cloned, active, nil
+}
+
+// resolveTiersDisplay fills in the model and effort each of tiers runs on. recent: they are only shown, so the
+// computers may be a few seconds old (buildExecDecl).
+func (c *Component) resolveTiersDisplay(ctx context.Context, tiers map[string]ModelTier, recent bool) {
+	stored := c.StoredLaunchers(ctx)
+	decl := c.buildExecDecl(ctx, true, recent, "", nil)
+	if recent && len(decl.Machines) > 0 {
+		ctx = devicelist.WithCachedDevices(ctx) // with no default computer, each candidate looks for one that is online
+	}
+	for name, tier := range tiers {
+		tiers[name] = c.resolveTierCandidatesDisplay(ctx, "", tier, stored, decl)
+	}
 }
 
 func (c *Component) resolveTierCandidatesDisplay(ctx context.Context, machine string, tier ModelTier, stored []StoredLauncher, decl ExecDecl) ModelTier {
