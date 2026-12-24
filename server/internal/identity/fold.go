@@ -1,6 +1,9 @@
 package identity
 
 import (
+	"strings"
+	"unicode/utf8"
+
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )
@@ -9,6 +12,26 @@ import (
 // (NFC) with Unicode full case folding, so every letter matches its case partners and a decomposed letter matches the
 // composed one. macOS's and Windows' default file systems open one file under such spellings, so a guard that compares
 // folded names matches every spelling they treat as the same name (and may match a few more).
+//
+// ASCII text is only lower-cased: composing changes none of it and full case folding of ASCII is lower-casing, so it is
+// the same result without the copies (none at all when it is lower case already).
 func FoldName(p string) string {
+	if isASCII(p) {
+		return strings.ToLower(p)
+	}
+	return foldUnicode(p)
+}
+
+// foldUnicode is FoldName for any text.
+func foldUnicode(p string) string {
 	return norm.NFC.String(cases.Fold().String(norm.NFC.String(p)))
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
