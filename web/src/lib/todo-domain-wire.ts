@@ -167,6 +167,7 @@ export function taskSummaryToTodo(summary: TaskSummary): Todo {
     ...coreRow(summary),
     ...(direction ? { origin: direction } : {}),
     ...(summary.phase === "working" && summary.working?.reason === "reviewing" ? { supervision: { supervisor: direction, state: "pending_review" } } : {}),
+    ...(summary.phase === "pending_review" ? narrowWaitingFallback(summary) : {}),
   };
 }
 
@@ -294,6 +295,7 @@ export function enrichDomainTaskRows(
         ...base,
         ...detail,
         origin: detail.origin?.trim() || undefined,
+        supervision: detail.supervision,
         ...(effectiveDirection ? { effective_direction_id: effectiveDirection } : {}),
       };
     }

@@ -6,8 +6,13 @@ import { describe, expect, it } from "vitest";
 import type { TaskSummary } from "../features/tasks/types";
 import { assistantEntries, type AssistantEntries } from "./assistant-entries";
 import { partitionRunningDetails } from "./assistant-overview";
-import type { FeedItem } from "./feed";
+import { computeConversationSubtaskStatuses } from "./conversation-subtask-status";
+import { withTrayRunning } from "./conversation-tray";
+import type { ConversationTray } from "./conversation-tray-wire";
+import type { FeedItem, TaskPlan } from "./feed";
+import { beingStarted } from "./start-retry";
 import { stateName, waitName } from "./state-labels";
+import { agentRowKey } from "./task-row-status";
 import { enrichDomainTaskRows, taskSummaryToTodo, withLinkedAgents } from "./todo-domain-wire";
 import { ownerNeeds, todoBucket, triage } from "./todo-triage";
 import { todoLook } from "./todo-wait-reason";
@@ -209,6 +214,44 @@ describe("a narrow row whose Agents are not at hand reads as its To-dos row", ()
 
   it("counts on the To-dos badge what the wide rows count", () => {
     expect([...ownerNeeds(thinRows, lookup, NOW)].sort()).toEqual([...ownerNeeds(fullRows, lookup, NOW)].sort());
+  });
+});
+
+describe("narrow rows whose old plans are still on the page (#40216)", () => {
+  const planOf = (ids: string[]): Record<string, TaskPlan> => ({ plan_old: { id: "plan_old", conversation: DIR, state: "started",
+    tasks: ids.map((id) => ({ title: id, prompt: "", machine: "mac", cwd: "/work", todo_id: id })) } });
+  const plans = planOf(CASES.map((c) => c.full.id));
+
+  it.each(CASES.filter((c) => c.name !== "starting").map((c) => [c.name, c] as const))("starts nothing under its conversation in the sidebar: %s", (_name, c) => {
+    const statuses = computeConversationSubtaskStatuses({ todos: [thin(c.full.id)], sessions: c.sessions, plans, knownConversationIds: new Set([DIR]), mainId: MAIN, now: NOW });
+    expect(statuses.get(DIR)?.starting ?? 0).toBe(0);
+  });
+
+  it("folds in the In progress drawer the tasks the To-dos rows fold", () => {
+    const partition = (rows: Todo[]) => {
+      const entries = assistantEntries({ conversation: MAIN, main: MAIN, todos: rows, sessions, interactions: [], plans, feed: mainFeed, now: NOW });
+      const parts = partitionRunningDetails({ running: entries.running, shelved: entries.shelved, todos: rows, sessions, plans, now: NOW });
+      const ids = (items: readonly { kind: string; todo?: Todo }[]) => items.map((item) => item.todo?.id ?? "agent").sort();
+      return { working: ids(parts.working), queued: ids(parts.queued.map((q) => q.item)), notStarted: ids(parts.notStarted) };
+    };
+    expect(partition(thinRows)).toEqual(partition(fullRows));
+    expect(partition(thinRows).notStarted).toContain("t_new");
+  });
+
+  it("lists in In progress what it counts: seven finished checks are To verify, and a retried task has one row", () => {
+    const checks = [1, 2, 3, 4, 5, 6, 7].map((n) => narrow(`t_check_${n}`, { phase: "pending_review", ask_pending: true, quiet: true, effective_direction_id: undefined }));
+    const retried = narrow("t_retried", { phase: "working", working: { reason: "running" }, effective_direction_id: undefined });
+    const old = planOf([retried, ...checks].map((row) => row.id));
+    const running = [session("s_retried", "t_retried", { state: "working", status: "working" })];
+    const tray = { epoch: "e", rev: 1, as_of: 0, entries: { running: { n: 1, rows: [{ key: "task:t_retried" }] } } } as unknown as ConversationTray;
+    for (const rows of [enrichDomainTaskRows([retried, ...checks], new Map()), [retried, ...checks].map(taskSummaryToTodo)]) {
+      const own = assistantEntries({ conversation: MAIN, main: MAIN, todos: withLinkedAgents(rows, running), sessions: running, interactions: [], plans: old, feed: [], now: NOW });
+      const drawn = withTrayRunning(own, tray);
+      expect(drawn.running).toBe(1);
+      expect(drawn.entries.running.map((item) => item.key)).toEqual(["task:t_retried"]);
+      expect(drawn.entries.verify.map((item) => item.todo.id).sort()).toEqual(checks.map((row) => row.id));
+      for (const row of rows) expect(agentRowKey({ live: false, status: todoStatus(row), todo: true, starting: beingStarted(row, old) }), row.id).not.toBe("starting");
+    }
   });
 });
 
