@@ -161,6 +161,10 @@ type NodeSession struct {
 	SessionProfile      string `json:"session_profile,omitempty"`
 	SystemPrompt        string `json:"system_prompt,omitempty"`
 	RouterPreassignedID string `json:"router_preassigned_id,omitempty"`
+	// Visitor marks a private-chat visitor's session. It latches: a node from before it was kept leaves it out of its
+	// writes, and none may take it back. VisitorProcess is the process the session last ran in (nodekit.VisitorProcessRunning).
+	Visitor        bool   `json:"visitor,omitempty"`
+	VisitorProcess string `json:"visitor_process,omitempty"`
 }
 
 // startedAtUnknown is the effective unknown-start projection for a state, including the private override set by
@@ -212,7 +216,8 @@ const putNodeSessionSQL = `WITH saved AS (
 				'segment_retired', $61::boolean) || jsonb_build_object('side_of', $62::text, 'side_promoted', $63::boolean, 'mcp_policy', $64::jsonb,
 				'compact_profile', $65::text, 'compact_instructions', $66::text, 'discussion_ledger', NULLIF($67::text, ''),
 				'discussion_revision', $68::bigint) || jsonb_build_object('pending_model', $69::jsonb, 'desktop_seed_retry', $70::boolean, 'content_taint', $71::jsonb, 'reclaimed_herdr', $72::boolean,
-				'session_profile', $73::text, 'system_prompt', $74::text, 'router_preassigned_id', $75::text), now() FROM saved
+				'session_profile', $73::text, 'system_prompt', $74::text, 'router_preassigned_id', $75::text)
+			|| jsonb_build_object('visitor', $76::boolean, 'visitor_process', $77::text), now() FROM saved
 		ON CONFLICT (key) DO UPDATE SET value = (CASE
 			WHEN COALESCE((settings.value->>'stop_cause_at')::bigint, 0) > $26
 				OR (COALESCE((settings.value->>'stop_cause_at')::bigint, 0) = $26
@@ -250,6 +255,7 @@ const putNodeSessionSQL = `WITH saved AS (
 					ELSE COALESCE(NULLIF(settings.value->>'revoked_guest_room_id', ''), $57::text, '') END,
 				'remote_agent', COALESCE((settings.value->>'remote_agent')::boolean, false) OR $38::boolean,
 				'runtime_assistant', COALESCE((settings.value->>'runtime_assistant')::boolean, false) OR $41::boolean,
+				'visitor', COALESCE((settings.value->>'visitor')::boolean, false) OR $76::boolean,
 				'external_resume', COALESCE((settings.value->>'external_resume')::boolean, $43::boolean),
 				'launch_transcript', COALESCE(NULLIF(settings.value->>'launch_transcript', ''), $44::text),
 				'is_subagent', COALESCE((settings.value->>'is_subagent')::boolean, false) OR $47::boolean,
@@ -354,7 +360,7 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 		jsonOrNil(s.AgyIdleCompacted), s.IsSubagent, s.ParentSessionID, s.ParentMachineID, s.SubagentOrigin, s.GuestRoomID, s.SegmentOperation, s.AutomaticCompacts,
 		s.FreshFork, s.InheritedTitle, s.TodoCreationID, s.RevokedGuestRoomID, jsonOrNil(s.CodexGoalPause), s.RecoveryPending,
 		s.RecoveryHookPending, s.SegmentRetired, s.SideOf, s.SidePromoted, jsonOrNil(s.MCPPolicy), s.CompactProfile, s.CompactInstructions, s.DiscussionLedger, discussionRevision(s.DiscussionLedger), jsonOrNil(s.PendingModel), s.DesktopSeedRetry, jsonOrNil(contentTaint), s.ReclaimedHerdr && s.Pane == "",
-		s.SessionProfile, s.SystemPrompt, s.RouterPreassignedID)
+		s.SessionProfile, s.SystemPrompt, s.RouterPreassignedID, s.Visitor, s.VisitorProcess)
 	return err
 }
 
@@ -459,6 +465,8 @@ type nodeModel struct {
 	SessionProfile      string              `json:"session_profile"`
 	SystemPrompt        string              `json:"system_prompt"`
 	RouterPreassignedID string              `json:"router_preassigned_id"`
+	Visitor             bool                `json:"visitor"`
+	VisitorProcess      string              `json:"visitor_process"`
 }
 
 // jsonOrNil is raw, or nil when it holds nothing (empty, or a JSON null).
@@ -510,6 +518,7 @@ func (d *DB) NodeSessions(ctx context.Context, machine string) (map[string]NodeS
 		s.AgyIdleUncompactable = jsonOrNil(m.AgyIdleUncompactable)
 		s.AgyIdleCompacted = jsonOrNil(m.AgyIdleCompacted)
 		s.IsSubagent = m.IsSubagent
+		s.Visitor, s.VisitorProcess = m.Visitor, m.VisitorProcess
 		s.ParentSessionID = m.ParentSessionID
 		s.ParentMachineID = m.ParentMachineID
 		s.SubagentOrigin = m.SubagentOrigin

@@ -58,7 +58,8 @@ type sessionState struct {
 	// CodexGoalPause records that Persona, not the user, paused this goal and may resume it.
 	CodexGoalPause *codexGoalPauseOwnership `json:"codex_goal_pause,omitempty"`
 
-	SegmentRetired bool `json:"segment_retired,omitempty"`
+	VisitorProcess string `json:"visitor_process,omitempty"` // where Pi last ran a visitor's session
+	SegmentRetired bool   `json:"segment_retired,omitempty"`
 	// RetiredAtEpoch and MinSegmentEpoch are the segment's optional monotonic fence (#18578): the logical epoch its
 	// last retirement named, and the lowest epoch a restore or send may still name once an activation sealed it.
 	// A manager from before sends no segment_epoch and is never refused by them; neither ever goes down.
@@ -398,7 +399,7 @@ func (v *sessionState) keepLaunchMetadata(previous sessionState) {
 	}
 	v.Cwd = cmp.Or(v.Cwd, previous.Cwd)
 	v.Launcher = cmp.Or(v.Launcher, previous.Launcher)
-	v.Visitor = v.Visitor || previous.Visitor
+	v.Visitor, v.VisitorProcess = v.Visitor || previous.Visitor, cmp.Or(v.VisitorProcess, previous.VisitorProcess)
 	v.InheritedTitle = cmp.Or(v.InheritedTitle, previous.InheritedTitle)
 	if v.StartedAt.IsZero() {
 		v.StartedAt = previous.StartedAt

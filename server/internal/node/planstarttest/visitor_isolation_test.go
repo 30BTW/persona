@@ -896,6 +896,45 @@ type fakeAgyRecord struct {
 	Params map[string]any `json:"params"`
 }
 
+// fakeAgyWorkerEnv is the environment of the test's process the fake companion runs as its worker ("" a sleep).
+const fakeAgyWorkerEnv = "PERSONA_FAKE_AGY_WORKER"
+
+// plantFakeAgy puts a fake built-in agy companion in home, and returns the file it logs its requests to.
+func plantFakeAgy(t *testing.T, home string) string {
+	t.Helper()
+	binDir := filepath.Join(home, ".local", "bin")
+	// Plant fake agy binary so RuntimeHost detects agy and spawns the built-in companion.
+	fakeAgyBin := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'agy 1.0.0'; exit 0; fi\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte(fakeAgyBin), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agyLog := filepath.Join(home, "agy-rpc.jsonl")
+	fakeNode := "#!/bin/sh\nif [ \"$1\" = \"-v\" ] || [ \"$1\" = \"--version\" ] || [ \"$1\" = \"-e\" ]; then echo '22.14.0'; exit 0; fi\nPERSONA_FAKE_AGY_COMPANION=1 PERSONA_FAKE_AGY_LOG=" + strconvQuote(agyLog) + " exec " + strconvQuote(exe) + " \"$@\"\n"
+	fakeNodePath := filepath.Join(binDir, "node")
+	if err := os.WriteFile(fakeNodePath, []byte(fakeNode), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Plant a minimal runtime package directory under PERSONA_RUNTIME_PACKAGES so RuntimeHost spawns our
+	// fake built-in agy companion via PERSONA_NODEJS with real PID + instance + caps.guest_isolation verification.
+	pkgDir := filepath.Join(home, "runtime-pkgs", "persona-antigravity-runtime", "antigravity")
+	if err := os.MkdirAll(pkgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, "companion.mjs"), []byte("// test fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "runtime-pkgs", "persona-antigravity-runtime", "package.json"), []byte(`{"name":"persona-antigravity-runtime","version":"1.0.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PERSONA_RUNTIME_PACKAGES", filepath.Join(home, "runtime-pkgs"))
+	t.Setenv("PERSONA_NODEJS", fakeNodePath)
+	return agyLog
+}
+
 // runFakeAgyCompanion acts as a real built-in Antigravity companion child process spawned by RuntimeHost
 // via PERSONA_NODEJS: it spawns a real descendant worker PID, advertises caps.guest_isolation=true, runs
 // session.attest_guest whenever guest_token/guest_policy is present, and logs every RPC to PERSONA_FAKE_AGY_LOG.
@@ -914,6 +953,10 @@ func runFakeAgyCompanion(args []string) int {
 	}
 	logPath := os.Getenv("PERSONA_FAKE_AGY_LOG")
 	worker := exec.Command("sleep", "30")
+	if env := os.Getenv(fakeAgyWorkerEnv); env != "" { // a process of the test's instead
+		worker = exec.Command(os.Args[0])
+		worker.Env = append(os.Environ(), strings.Split(env, "\n")...)
+	}
 	if err := worker.Start(); err != nil {
 		_, _ = os.Stderr.WriteString("fake-agy worker start: " + err.Error() + "\n")
 		return 2
@@ -1090,35 +1133,7 @@ func TestVisitorAgyFullSessionGuestIsolation(t *testing.T) {
 	if err := os.MkdirAll(binDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Plant fake agy binary so RuntimeHost detects agy and spawns the built-in companion.
-	fakeAgyBin := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'agy 1.0.0'; exit 0; fi\nexit 0\n"
-	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte(fakeAgyBin), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	agyLog := filepath.Join(home, "agy-rpc.jsonl")
-	fakeNode := "#!/bin/sh\nif [ \"$1\" = \"-v\" ] || [ \"$1\" = \"--version\" ] || [ \"$1\" = \"-e\" ]; then echo '22.14.0'; exit 0; fi\nPERSONA_FAKE_AGY_COMPANION=1 PERSONA_FAKE_AGY_LOG=" + strconvQuote(agyLog) + " exec " + strconvQuote(exe) + " \"$@\"\n"
-	fakeNodePath := filepath.Join(binDir, "node")
-	if err := os.WriteFile(fakeNodePath, []byte(fakeNode), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	// Plant a minimal runtime package directory under PERSONA_RUNTIME_PACKAGES so RuntimeHost spawns our
-	// fake built-in agy companion via PERSONA_NODEJS with real PID + instance + caps.guest_isolation verification.
-	pkgDir := filepath.Join(home, "runtime-pkgs", "persona-antigravity-runtime", "antigravity")
-	if err := os.MkdirAll(pkgDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(pkgDir, "companion.mjs"), []byte("// test fixture\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, "runtime-pkgs", "persona-antigravity-runtime", "package.json"), []byte(`{"name":"persona-antigravity-runtime","version":"1.0.0"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PERSONA_RUNTIME_PACKAGES", filepath.Join(home, "runtime-pkgs"))
-	t.Setenv("PERSONA_NODEJS", fakeNodePath)
+	agyLog := plantFakeAgy(t, home)
 
 	h := newVisitorNodeHarness(t, home, nil)
 	assistantCwd := filepath.Join(h.dir, "assistant")

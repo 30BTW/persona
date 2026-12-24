@@ -1006,12 +1006,27 @@ func TestVisitorUnisolatedStartPathsMarkNewSession(t *testing.T) {
 		}
 	})
 	t.Run("codex_terminal_prompt", func(t *testing.T) {
-		n, _, _, _ := codexStartHerdr(t, 200*time.Millisecond)
+		n, f, _, _ := codexStartHerdr(t, 200*time.Millisecond)
 		res, err := request(t, n, "session.start", map[string]any{"cwd": "~/proj", "launcher": "codex", "session_id": newUUID(), "prompt": "visitor work", "visitor": true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkMarked(t, n, decodeSessions(t, []any{res["session"]})[0].SessionID, nil)
+		id := decodeSessions(t, []any{res["session"]})[0].SessionID
+		checkMarked(t, n, id, nil)
+		// A command of its is told by the terminal it runs in, as another terminal's is not.
+		f.reply("pane.process_info", map[string]any{"process_info": map[string]any{"foreground_processes": []any{map[string]any{"pid": 990002, "name": "codex"}}}})
+		if got, unsure := n.visitorIn([]int{990003, 990002, 990001}, 0); got != id || len(unsure) > 0 {
+			t.Errorf("a command in the visitor's terminal is %q's (%q), want %q", got, unsure, id)
+		}
+		n.mu.Lock()
+		n.agents, n.lastPanes = map[string]host.Agent{}, nil // as right after the node started again
+		n.mu.Unlock()
+		if got, _ := n.visitorIn([]int{990003, 990002, 990001}, 0); got != id {
+			t.Errorf("before the terminals were listed, a command in the visitor's is %q's, want %q", got, id)
+		}
+		if got, unsure := n.visitorIn([]int{990005, 990004, 990001}, 0); got != "" || len(unsure) > 0 {
+			t.Errorf("a command in another terminal is %q's (%q)", got, unsure)
+		}
 	})
 	t.Run("codex_app", func(t *testing.T) {
 		n, _, _, _ := codexAppNode(t)

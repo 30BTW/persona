@@ -502,9 +502,7 @@ func (n *Node) awaitRoundTurn(ctx context.Context, p *assistantProc) {
 // (awaitRoundTurn): that process stops now, under its lock so the wait cannot end in between, and the message goes into
 // a plain resume with every tool. True when it did; false leaves the Stop to go on as ever.
 func (n *Node) stopAwaited(id string) bool {
-	n.mu.Lock()
-	p := n.processes.Session(id)
-	n.mu.Unlock()
+	p := n.localSessionProc(id)
 	if p == nil {
 		return false
 	}

@@ -319,7 +319,7 @@ func validNetMachineID(id nodeproto.NetMachineID) bool {
 // serveNetSock handles net.* requests on node.sock before serveSock's cancel-on-byte goroutine runs,
 // so tunnel bytes on net.dial are never read or discarded by serveSock.
 func (n *Node) serveNetSock(ctx context.Context, c net.Conn, r *bufio.Reader, line []byte) {
-	if err := n.awaitStateLoaded(ctx); err != nil || n.guestCaller(c) || n.closedRuntimeWorkerCaller(c) {
+	if !n.localOwner(ctx, c) {
 		_ = writeNetSockReply(c, netSockFailure(nodeproto.NetCodeFailed, asideScriptRefusal))
 		return
 	}

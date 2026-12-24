@@ -609,9 +609,7 @@ func (n *Node) sweepCacheWarm(ctx context.Context, now time.Time) {
 				e.proxy.Forget()
 				return
 			}
-			n.mu.Lock()
-			p := n.processes.Session(id)
-			n.mu.Unlock()
+			p := n.localSessionProc(id)
 			idle := !runtimeSessionID(id)
 			if h, _, ok := n.runtimes.belongs(id); ok && h != nil {
 				status := n.runtimeStatus(h, id)

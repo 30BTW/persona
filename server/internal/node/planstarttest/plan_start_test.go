@@ -44,6 +44,9 @@ const (
 )
 
 func TestMain(m *testing.M) {
+	if ctl := os.Getenv(procCtlEnv); ctl != "" {
+		os.Exit(runTestProcess(ctl))
+	}
 	if os.Getenv("PERSONA_FAKE_AGY_COMPANION") == "1" {
 		os.Exit(runFakeAgyCompanion(os.Args[1:]))
 	}
