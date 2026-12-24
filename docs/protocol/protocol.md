@@ -4063,9 +4063,13 @@ open delivery to-do eligible as an owner goes to that to-do, with read-only copi
 decision needs a model. Multiple eligible targets at the same scope can use the configured Inbox triage model, with
 just each candidate's ID, kind, title, short scope and state, plus the updates' summaries. An assignment can name
 one action owner and any eligible FYI recipients. An unrelated update stays out of work routing. When there is
-new work, the default is an Inbox confirmation. Automatic creation requires an explicit `auto_todo` policy and
-one eligible owning direction for the new work. The new to-do is created in that direction and can be picked up
-through the usual work flow.
+new work, the default is an Inbox confirmation (`ask_owner`). On a direct route, automatic creation requires an
+explicit `auto_todo` policy and one eligible owning direction; the new to-do is created in that direction and can be
+picked up through the usual work flow. When a single eligible owning direction uses `delivery_route = "supervisor_first"`,
+current non-shared updates (excluding manual tasks and watch-only events) are handed to its supervisor for screening
+before escalating to the user even under `ask_owner`; `ask_owner` continues to forbid automatic to-do creation, and if
+the supervisor is unavailable or times out, the item falls back to owner attention (`action`) without automatically
+creating a to-do. Multiple eligible owning directions remain ambiguous and fall back to an Inbox confirmation.
 
 `realtime` handles the update as soon as the Inbox commits it. `digest` groups due summaries for triage by scope
 and candidate list, at the close of each `digest_interval_minutes` window. Windows have fixed boundaries and

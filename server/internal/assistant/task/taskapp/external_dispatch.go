@@ -153,7 +153,7 @@ func (s *externalDispatcher) routeReadyExternalInbox(ctx context.Context, store 
 		}
 		if plan, ok := DeterministicExternalPlan(ev, selection, tier, tierFYI); ok {
 			ready.plan = plan
-			failures = append(failures, s.admitExternalPlan(ctx, store, now, ready))
+			failures = append(failures, s.admitExternalPlan(ctx, store, now, ready, false))
 			continue
 		}
 		// A digest groups events with the same candidates at the selected scope.
@@ -268,9 +268,30 @@ func (s *externalDispatcher) triageExternalInboxBatch(ctx context.Context, store
 			failures = append(failures, err)
 			continue
 		}
+		if v.Disposition == "new" {
+			// Re-evaluate new-item authority against the refreshed selection: only allow
+			// narrowing or preserving the same direction's pre-triage authority, never
+			// granting new auto_todo authority or swapping to an unseen direction.
+			refreshedPlan, err := ExternalPlanFromVerdict(ev.work, ev.selection, v.Disposition, v.Owner, v.FYI)
+			if err != nil {
+				failures = append(failures, err)
+				continue
+			}
+			switch {
+			case plan.Ask || plan.Owner == nil || refreshedPlan.Ask || refreshedPlan.Owner == nil:
+				plan = w.ExternalInboxPlan{Ask: true}
+			case plan.Owner.Scope != refreshedPlan.Owner.Scope:
+				plan = w.ExternalInboxPlan{Ask: true}
+			case refreshedPlan.Owner.AutoTodo && !plan.Owner.AutoTodo:
+				plan = w.ExternalInboxPlan{Ask: true}
+			default:
+				plan = refreshedPlan
+			}
+		}
 		if tier == ImmediateAction {
 			ev.selection.expedite(ev.work.ReceivedAt)
 		}
+		deferredClassify := false
 		switch {
 		case tier == tierFYI:
 			plan = PassiveExternalPlan(plan)
@@ -279,6 +300,7 @@ func (s *externalDispatcher) triageExternalInboxBatch(ctx context.Context, store
 		case plan.Owner != nil && ev.selection.DeliveryRoute(*plan.Owner) == w.ExternalDeliverySupervisorFirst:
 			// Delivery resolves the actual supervisor before starting the review.
 			tier = ""
+			deferredClassify = true
 		case v.Disposition == "new", plan.Owner != nil:
 			tier = tierAction
 		default:
@@ -297,15 +319,22 @@ func (s *externalDispatcher) triageExternalInboxBatch(ctx context.Context, store
 			}
 		}
 		ev.plan = plan
-		failures = append(failures, s.admitExternalPlan(ctx, store, now, ev))
+		failures = append(failures, s.admitExternalPlan(ctx, store, now, ev, deferredClassify))
 	}
 	return errors.Join(failures...)
 }
 
-func (s *externalDispatcher) admitExternalPlan(ctx context.Context, store ExternalDispatchStore, now time.Time, ev externalInboxReady) error {
+func (s *externalDispatcher) admitExternalPlan(ctx context.Context, store ExternalDispatchStore, now time.Time, ev externalInboxReady, deferredClassify bool) error {
 	ev.plan.Admitted = true
 	if ev.plan.Owner != nil && ev.work.ManualTask == "" {
 		if retry, err := s.pace.Route(ev.work.Key, "owner", s.coalesceExternalOwner(ctx, store, &ev), now); err != nil {
+			return errors.Join(err, store.SaveExternalInboxProgress(ctx, ev.work.Key, retry, nil, false))
+		}
+	}
+	if deferredClassify &&
+		(ev.plan.Owner == nil || ev.selection.DeliveryRoute(*ev.plan.Owner) != w.ExternalDeliverySupervisorFirst) &&
+		!ev.work.SharedCursor && ev.work.ManualTask == "" && !ev.work.WatchOnly {
+		if retry, err := s.pace.Route(ev.work.Key, "classify", s.Classify(ctx, ev.work, tierAction), now); err != nil {
 			return errors.Join(err, store.SaveExternalInboxProgress(ctx, ev.work.Key, retry, nil, false))
 		}
 	}
@@ -338,8 +367,18 @@ func (s *externalDispatcher) coalesceExternalOwner(ctx context.Context, store Ex
 		}
 		coalesced := cands[i].Recipient()
 		coalesced.Target = prior.Target
-		if prior.AutoTodo && !prior.Delivered {
-			coalesced.AutoTodo = !s.TodoExists(prior.Target.ID)
+		if prior.AutoTodo && !prior.Delivered && !s.TodoExists(prior.Target.ID) {
+			allowAuto := cands[i].policy.NewItemPolicy != nil && *cands[i].policy.NewItemPolicy == "auto_todo"
+			if allowAuto && ev.selection.DeliveryRoute(coalesced) != w.ExternalDeliverySupervisorFirst {
+				coalesced.AutoTodo = true
+			} else if ev.selection.DeliveryRoute(coalesced) == w.ExternalDeliverySupervisorFirst &&
+				!ev.work.SharedCursor && ev.work.ManualTask == "" && !ev.work.WatchOnly {
+				coalesced.Target = coalesced.Scope
+			} else {
+				ev.plan.Ask = true
+				ev.plan.Owner = nil
+				return nil
+			}
 		}
 		ev.plan.FYI = slices.DeleteFunc(ev.plan.FYI, func(fyi w.ExternalInboxDelivery) bool {
 			return fyi.Target == coalesced.Target || fyi.Target == coalesced.Scope
@@ -365,13 +404,22 @@ func (s *externalDispatcher) deliverExternalPlan(ctx context.Context, store Exte
 	if owner := plan.Owner; owner != nil && !owner.Delivered {
 		at, allowed := ev.selection.DeliveryTime(*owner, true)
 		switch {
-		case !allowed:
+		case !allowed && !owner.Tried:
+			wasAutoTodo := owner.AutoTodo
 			plan.Owner = nil
-		case at.After(now):
+			if wasAutoTodo && !ev.selection.ReadyAt().IsZero() {
+				plan.Ask = true
+			} else if !ev.work.SharedCursor && ev.work.ManualTask == "" && !ev.work.WatchOnly {
+				if retryAt, err := s.pace.Route(ev.work.Key, "deliver", s.Classify(ctx, ev.work, tierAction), now); err != nil {
+					plan.Owner = owner
+					return retry(retryAt, err)
+				}
+			}
+		case !owner.Tried && at.After(now):
 			waitFor(at)
 		default:
-			if at, err := s.pace.Route(ev.work.Key, "deliver", s.SendOwner(ctx, ev.work, owner, ev.selection.DeliveryRoute(*owner), save), now); err != nil {
-				return retry(at, err)
+			if retryAt, err := s.pace.Route(ev.work.Key, "deliver", s.SendOwner(ctx, ev.work, owner, ev.selection.DeliveryRoute(*owner), save), now); err != nil {
+				return retry(retryAt, err)
 			}
 			owner.Delivered = true
 			if err := save(); err != nil {

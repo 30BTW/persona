@@ -65,12 +65,27 @@ func (s ExternalSelection) Unmatched() bool                 { return s.unmatched
 
 // DeliveryTime returns when delivery d is ready under the resolved candidate policy.
 func (s ExternalSelection) DeliveryTime(d w.ExternalInboxDelivery, owner bool) (time.Time, bool) {
+	if owner && d.AutoTodo {
+		var match *ExternalCandidate
+		for i := range s.candidates {
+			c := &s.candidates[i]
+			if !c.owner || c.target.Kind != w.ExternalTargetDirection {
+				continue
+			}
+			if match != nil {
+				return time.Time{}, false
+			}
+			match = c
+		}
+		if match == nil || match.target != d.Scope ||
+			match.policy.NewItemPolicy == nil || *match.policy.NewItemPolicy != "auto_todo" {
+			return time.Time{}, false
+		}
+		return match.at, true
+	}
 	for _, c := range s.candidates {
 		if c.target != d.Scope || owner && !c.owner {
 			continue
-		}
-		if d.AutoTodo && *c.policy.NewItemPolicy != "auto_todo" {
-			break
 		}
 		return c.at, true
 	}
@@ -248,25 +263,39 @@ func ExternalPlanFromVerdict(
 			return plan, ErrExternalVerdict
 		}
 		var direction *ExternalCandidate
-		for _, candidate := range sel.candidates {
-			if candidate.owner && candidate.target.Kind == w.ExternalTargetDirection && *candidate.policy.NewItemPolicy == "auto_todo" {
-				if direction != nil {
-					plan.Ask = true
-					return plan, nil
-				}
-				direction = new(candidate)
+		for i := range sel.candidates {
+			c := &sel.candidates[i]
+			if !c.owner || c.target.Kind != w.ExternalTargetDirection {
+				continue
 			}
+			if direction != nil {
+				plan.Ask = true
+				return plan, nil
+			}
+			direction = c
 		}
-		if direction != nil {
-			plan.Owner = new(direction.Recipient())
-			if sel.DeliveryRoute(*plan.Owner) == w.ExternalDeliverySupervisorFirst {
+		if direction == nil {
+			plan.Ask = true
+			return plan, nil
+		}
+		d := direction.Recipient()
+		auto := direction.policy.NewItemPolicy != nil && *direction.policy.NewItemPolicy == "auto_todo"
+		ask := direction.policy.NewItemPolicy == nil || *direction.policy.NewItemPolicy == "ask_owner"
+		if sel.DeliveryRoute(d) == w.ExternalDeliverySupervisorFirst {
+			if (auto || ask) && !work.SharedCursor && work.ManualTask == "" && !work.WatchOnly {
+				plan.Owner = &d
 				return plan, nil // Never persist a provisional to-do as the owner of a review.
 			}
-			plan.Owner.Target = w.ExternalInboxTarget{ID: w.ExternalTargetID("todo_" + work.Key), Kind: w.ExternalTargetTodo}
-			plan.Owner.AutoTodo = true
-		} else {
 			plan.Ask = true
+			return plan, nil
 		}
+		if !auto {
+			plan.Ask = true
+			return plan, nil
+		}
+		d.Target = w.ExternalInboxTarget{ID: w.ExternalTargetID("todo_" + work.Key), Kind: w.ExternalTargetTodo}
+		d.AutoTodo = true
+		plan.Owner = &d
 	case "fyi", "assign":
 		if disposition == "fyi" && owner != nil || owner == nil && len(fyi) == 0 {
 			return plan, ErrExternalVerdict
