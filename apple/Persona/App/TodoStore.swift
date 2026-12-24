@@ -595,7 +595,7 @@ final class TodoStore {
         guard pushLoop == nil else { return }
         pushLoops += 1
         let id = pushLoops, requested = generation
-        let task = Task { [self] in
+        let task = Task<Void, Never> { [self] in
             defer { if pushLoop?.id == id { pushLoop = nil } }
             while pushDirty, generation == requested, !Task.isCancelled {
                 // The cooldown first, then the pages: a page that went behind meanwhile holds the read, and one that comes
