@@ -50,10 +50,16 @@ internal fun toDecideCards(
     ).distinctBy(ToDecideCard::id)
 
 @Stable
-internal class ToDecideState(current: String? = null, index: Int = 0, folded: Set<String> = emptySet()) {
+internal class ToDecideState(
+    current: String? = null,
+    index: Int = 0,
+    folded: Set<String> = emptySet(),
+    initiallyInitialized: Boolean = false,
+) {
     private var current by mutableStateOf(current)
     private var index by mutableIntStateOf(index)
     private var folded by mutableStateOf(folded)
+    private var initialized = initiallyInitialized
 
     fun selected(ids: List<String>): Int? {
         if (ids.isEmpty()) return null
@@ -84,20 +90,70 @@ internal class ToDecideState(current: String? = null, index: Int = 0, folded: Se
 
     fun isCollapsed(ids: List<String>): Boolean = ids.any { it in folded }
     fun newSinceCollapse(ids: List<String>): Int = if (isCollapsed(ids)) ids.count { it !in folded } else 0
-    fun collapse(ids: List<String>) { folded = ids.toSet() }
+    fun collapse(ids: List<String>) {
+        initialized = true
+        folded = ids.toSet()
+    }
+
     fun show(ids: List<String>, id: String? = null) {
+        initialized = true
         folded = emptySet()
         if (id != null) select(ids, ids.indexOf(id))
     }
 
+    /**
+     * Apply the device's auto-show memory when the first non-empty list arrives. A first batch whose cards were all
+     * shown before starts folded; any unseen card opens the dock at that card, including one arriving after the user
+     * folded the stack.
+     *
+     * @return whether [unseen] should be persisted as auto-shown.
+     */
+    fun autoShow(ids: List<String>, unseen: List<String>): Boolean {
+        if (ids.isEmpty()) return false
+        if (!initialized) {
+            initialized = true
+            if (unseen.isEmpty()) {
+                folded = ids.toSet()
+                return false
+            }
+        } else if (unseen.isEmpty()) {
+            return false
+        }
+        folded = emptySet()
+        unseen.firstOrNull()?.let { select(ids, ids.indexOf(it)) }
+        return true
+    }
+
     companion object {
         val Saver: Saver<ToDecideState, Any> = listSaver(
-            save = { listOf(it.current.orEmpty(), it.index, ArrayList(it.folded)) },
+            save = { listOf(it.current.orEmpty(), it.index, ArrayList(it.folded), it.initialized) },
             restore = { saved ->
-                ToDecideState((saved[0] as String).ifEmpty { null }, saved[1] as Int,
-                    (saved[2] as List<*>).filterIsInstance<String>().toSet())
+                ToDecideState(
+                    (saved[0] as String).ifEmpty { null }, saved[1] as Int,
+                    (saved[2] as List<*>).filterIsInstance<String>().toSet(),
+                    // State saved by older builds has no initialization flag; preserve its restored presentation.
+                    initiallyInitialized = saved.getOrNull(3) as? Boolean ?: true,
+                )
             },
         )
+    }
+}
+
+internal interface DecisionShownCache {
+    fun unshown(session: SessionKey, ids: List<String>): List<String>
+    fun markShown(session: SessionKey, ids: List<String>)
+}
+
+/** Bridges the persisted auto-show memory and the page's [ToDecideState]. */
+internal class ToDecideAutoShow(
+    private val session: SessionKey,
+    private val state: ToDecideState,
+    private val shown: DecisionShownCache,
+) {
+    fun onCards(ids: List<String>) {
+        if (ids.isEmpty()) return
+        val unseen = shown.unshown(session, ids)
+        if (state.autoShow(ids, unseen)) shown.markShown(session, unseen)
     }
 }
 
