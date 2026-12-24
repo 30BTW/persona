@@ -92,7 +92,7 @@ import { Icon } from "../../../ui/icons";
 import { subscribe as subscribeLook } from "../../../ui/look";
 import { warmMarkdown } from "../../../ui/MarkdownOnDemand";
 import { CodeTerminal } from "../../../ui/code-terminal";
-import { chatAgents, chatTasks, workspaceSubjectOf } from "../../../lib/workspace-chat";
+import { chatAgents, chatTasks, chatTodoClosed, workspaceSubjectOf } from "../../../lib/workspace-chat";
 import { useWorkspaceLab, workspaceLab } from "../../../lib/labs";
 import { locateInSidebar, sidebarLocateTarget, type SidebarLocateTarget } from "../../../lib/sidebar-api";
 import { HOME_FEATURE } from "../../../lib/shell-entry";
@@ -6542,7 +6542,7 @@ export const Header = memo(function Header({
     if (bound) return { mid: executionMid, sid, cwd: bound };
 
     const manager = session.manager || assistantInfo?.manager || defaultManager();
-    const tasks = chatTasks(s.todos, sid, manager, defaultManager()).filter((todo) => !todo.done_at && !todo.cancelled_at);
+    const tasks = chatTasks(s.todos, sid, manager, defaultManager()).filter((todo) => !chatTodoClosed(todo));
     const workers = chatAgents(tasks, s.sessions);
     const followed = workspaceSubjectOf({ persona: true, mid: "", sid: main ? "" : sid });
     const worker = workers.find((a) => a.cwd && a.mid === followed?.mid && a.sid === followed.sid)

@@ -236,14 +236,15 @@ export function useWorkspaceRow(panel: Panel | null, narrow: boolean, sidebarExp
   });
   const words: Record<Fixed, [string, IconName]> = {
     tasks: [t("sidepanel.tab_tasks"), "todo"],
-    chat: [t("chat-chatview.chat"), "chat"],
+    // beside a Persona chat this tab is the followed worker Agent, not the conversation itself (#40267)
+    chat: [t("sidepanel.agent"), "agent"],
     overview: [t("sidepanel.tab_overview"), "list"],
     files: [t("sidepanel.files"), "folder"],
     terminal: [t("session-terminalpanel.title"), "terminal"],
     screen: [t("chat-chatview.screen"), "monitor"],
   };
-  // what waits for you, on the tab where it is: another of the chat's Agents (Tasks), the one followed (Chat), its terminal
-  const otherNeeds = persona && agents.some((a) => a.state === "needs_you" && !sameAgent(a, subject));
+  // what waits for you, on the tab where it is: another of the chat's open Agents (Tasks), the one followed (Chat), its terminal
+  const otherNeeds = persona && agents.some((a) => !a.closed && a.state === "needs_you" && !sameAgent(a, subject));
   const subjectNeeds = persona && session ? stateOf(session) === "needs_you" : false;
   const dots: Partial<Record<Fixed, ReactNode>> = {
     tasks: otherNeeds && ws?.active !== "tasks" && <NeedsDot label={t("sidepanel.agent_needs_you")} testId="tasks" />,

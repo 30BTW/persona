@@ -5,6 +5,7 @@
 // first screen carries for every lazy page.
 import { useEffect, useId, useMemo, useRef, type ReactNode } from "react";
 import { t } from "../i18n";
+import { pickerChatAgents } from "../lib/workspace-chat";
 import { useStore } from "../lib/store";
 import { usePublicUIPlacements } from "../lib/ui-placements-client";
 import { PHONE, useMedia } from "../lib/viewport";
@@ -199,14 +200,28 @@ export function NewTabPage({ pages, onPick, onGone, note }: {
 }
 
 /** The Agent a Persona chat's workspace follows, as the slim bar's title: its state, name and computer; a menu of the
- *  chat's Agents changes it, the tab shown staying. */
+ *  chat's Agents changes it, the tab shown staying. Open Workers come first; finished history follows under a heading
+ *  with a divider and a status mark, capped to the recent few (#40267). A cancelled Agent is hidden unless it is the one
+ *  explicitly shown, so an opened cancelled panel keeps its title and check. */
 export function SubjectPicker({ agents, shown, onPick }: { agents: readonly ChatAgent[]; shown?: ChatAgent; onPick: (a: ChatAgent) => void }) {
   const menu = useMenu();
   const machines = useStore((s) => s.machines);
   const where = (mid: string) => machines.find((m) => m.id === mid)?.name || mid;
-  const items: MenuItem[] = agents.map((a) => ({
-    key: a.key, label: a.label, state: a.state, hint: where(a.mid), radio: true, checked: a === shown, onSelect: () => onPick(a),
-  }));
+  const groups = useMemo(() => pickerChatAgents(agents, shown?.key), [agents, shown?.key]);
+  const items: MenuItem[] = groups.rows.map((row) => {
+    const a = row.agent;
+    return {
+      key: a.key, label: a.label,
+      // A closed to-do's session may be archived and absent; the to-do state still marks it Done. A cancelled task
+      // carries its own tag, so a stale session phase must not paint it as still working.
+      state: a.closed === "done" ? "done" : a.closed === "cancelled" ? undefined : a.state,
+      tag: a.closed === "cancelled" ? t("sidepanel.agent_cancelled") : undefined,
+      dim: a.closed === "cancelled",
+      divider: row.historyStart,
+      hint: where(a.mid), radio: true, checked: a === shown, onSelect: () => onPick(a),
+    };
+  });
+  const shownState = shown?.closed === "done" ? "done" : shown?.closed === "cancelled" ? undefined : shown?.state;
   return (
     <div className="min-w-0 flex-1">
       <button
@@ -218,7 +233,7 @@ export function SubjectPicker({ agents, shown, onPick }: { agents: readonly Chat
         onClick={menu.open}
         className="touch-hit -ml-1.5 flex max-w-full min-w-0 items-center gap-1.5 rounded-control px-1.5 py-1 text-left hover:bg-hover"
       >
-        {shown?.state && <StatusMark state={shown.state} size="sm" label={false} />}
+        {shownState && <StatusMark state={shownState} size="sm" label={false} />}
         <span className={cx("min-w-0 truncate", PANEL_TITLE_TEXT)}>{shown?.label ?? ""}</span>
         {shown && <span className="shrink-0 text-submeta text-ink-3">· {where(shown.mid)}</span>}
         <Icon name="chevron" size={12} stroke={2.1} className="shrink-0 text-ink-3" />
