@@ -240,6 +240,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}
 		enableGroupAll := parseBoolFlag(r.Values["quick_enable_group_all_msg"])
 		enableMeeting := parseBoolFlag(r.Values["quick_enable_meeting"]) || cfg.Meeting.AutoJoin || cfg.Meeting.AcceptInvites
+		enableCalendar := parseBoolFlag(r.Values["quick_enable_calendar"])
 		if enableMeeting {
 			if _, explicit := r.Values["quick_meeting_accept_invites"]; !explicit {
 				cfg.Meeting.AcceptInvites = true
@@ -257,6 +258,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 			AppID:             saved.AppID,
 			EnableGroupAllMsg: enableGroupAll,
 			EnableMeeting:     enableMeeting,
+			EnableCalendar:    enableCalendar,
 		})
 		if err != nil {
 			return &wire.ActionResult{Toast: "发起飞书一键创建失败：" + err.Error(), View: s.buildView(nextState)}, nil
@@ -281,12 +283,14 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 			enableGroupAll = true
 		}
 		enableMeeting := parseBoolFlag(r.Values["enable_meeting"]) || cfg.Meeting.AutoJoin || cfg.Meeting.AcceptInvites || cfg.Meeting.QAEnabled
+		enableCalendar := parseBoolFlag(r.Values["enable_calendar"])
 		if _, err := s.StartRegistration(ctx, RegisterStartOpts{
 			BotID:             cfg.ID,
 			Region:            cfg.Domain,
 			AppID:             cfg.AppID,
 			EnableGroupAllMsg: enableGroupAll,
 			EnableMeeting:     enableMeeting,
+			EnableCalendar:    enableCalendar,
 		}); err != nil {
 			return &wire.ActionResult{Toast: "发起飞书扫码绑定失败：" + err.Error(), View: s.buildView(nextState)}, nil
 		}
@@ -1245,6 +1249,10 @@ func (s *Service) renderNewBotMain(st pageState, settings store.PluginSettings) 
 					},
 				},
 				{
+					Type: wire.ComponentField, Key: "f-q-calendar", Name: "quick_enable_calendar", Label: "同时申请飞书日历只读用户权限（可选，企业禁用日历权限时请保持关闭）",
+					Kind: wire.FieldKindToggle, Value: "false",
+				},
+				{
 					Type: wire.ComponentField, Key: "f-q-mt-auto", Name: "quick_meeting_auto_join", Label: "是否自动加入会议（按日历扫描自动入会）",
 					Kind: wire.FieldKindToggle, Value: boolStr(settings.DefaultMeetingAutoJoin),
 				},
@@ -1763,6 +1771,13 @@ func (s *Service) renderBotMeetingConfigSection(
 			Title:  "一键授权飞书日历",
 			Role:   "normal",
 			Action: &wire.Action{ID: "start_calendar_auth", Values: map[string]string{"bot_id": b.ID}},
+		},
+		wire.Component{
+			Type:   wire.ComponentButton,
+			Key:    "btn-cal-scope-upgrade-" + b.ID,
+			Title:  "为应用追加日历权限（重新授权）",
+			Role:   "normal",
+			Action: &wire.Action{ID: "start_register_bot", Values: map[string]string{"bot_id": b.ID, "enable_meeting": "true", "enable_calendar": "true"}},
 		},
 	)
 

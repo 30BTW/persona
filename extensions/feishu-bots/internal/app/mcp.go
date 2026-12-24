@@ -575,6 +575,7 @@ func (s *Service) toolRegisterStart(ctx context.Context, args json.RawMessage) (
 		AppID                *string  `json:"app_id"`
 		EnableGroupAllMsg    bool     `json:"enable_group_all_msg"`
 		EnableMeeting        bool     `json:"enable_meeting"`
+		EnableCalendar       bool     `json:"enable_calendar"`
 		MeetingAutoJoin      *bool    `json:"meeting_auto_join"`
 		MeetingAcceptInvites *bool    `json:"meeting_accept_invites"`
 		MeetingTitleKeywords []string `json:"meeting_title_keywords"`
@@ -652,6 +653,7 @@ func (s *Service) toolRegisterStart(ctx context.Context, args json.RawMessage) (
 		AppID:             appID,
 		EnableGroupAllMsg: in.EnableGroupAllMsg,
 		EnableMeeting:     enableMeeting,
+		EnableCalendar:    in.EnableCalendar,
 	})
 	if err != nil {
 		return wire.MCPToolCallResult{}, err
@@ -668,6 +670,7 @@ func (s *Service) toolRegisterStart(ctx context.Context, args json.RawMessage) (
 		"interval_sec":           red.IntervalSec,
 		"enable_group_all_msg":   red.EnableGroupAllMsg,
 		"enable_meeting":         red.EnableMeeting,
+		"enable_calendar":        red.EnableCalendar,
 		"meeting_auto_join":      cfg.Meeting.AutoJoin,
 		"meeting_accept_invites": cfg.Meeting.AcceptInvites,
 		"meeting_title_keywords": cfg.Meeting.TitleKeywords,

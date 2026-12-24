@@ -147,6 +147,9 @@ func TestMeetingAutoJoinDefaultsSidebarToggleCalendarOAuthAndMCP(t *testing.T) {
 	if f := findField(resNewQuick.View, "quick_meeting_keywords"); f == nil || f.Value != "评审, 周会" {
 		t.Fatalf("quick form missing prefilled quick_meeting_keywords: %+v", f)
 	}
+	if f := findField(resNewQuick.View, "quick_enable_calendar"); f == nil || f.Value != "false" {
+		t.Fatalf("quick form must expose opt-in quick_enable_calendar defaulting to false: %+v", f)
+	}
 
 	resNewManual, err := page.Action(ctx, &ext.UIRequest{
 		UIParams: wire.UIParams{
@@ -202,6 +205,9 @@ func TestMeetingAutoJoinDefaultsSidebarToggleCalendarOAuthAndMCP(t *testing.T) {
 	}
 	if mtLink := findComponentByKey(resManualSave.View, "mt-vc-launcher-meet-bot"); mtLink == nil || mtLink.Type != wire.ComponentLink || mtLink.URL != wantLauncherURL || mtLink.Title != "一键开通飞书会议能力 (tp=vc)" {
 		t.Fatalf("expected meeting config tp=vc launcher link, got %+v", mtLink)
+	}
+	if calUpgrade := findComponentByKey(resManualSave.View, "btn-cal-scope-upgrade-meet-bot"); calUpgrade == nil || calUpgrade.Action == nil || calUpgrade.Action.ID != "start_register_bot" || calUpgrade.Action.Values["enable_calendar"] != "true" {
+		t.Fatalf("expected opt-in calendar scope upgrade button in meeting config, got %+v", calUpgrade)
 	}
 
 	// Toggle auto-join OFF -> disable AcceptInvites manually -> toggle ON -> AcceptInvites auto-enabled & tp=vc guidance toast.
@@ -332,11 +338,31 @@ func TestMeetingAutoJoinDefaultsSidebarToggleCalendarOAuthAndMCP(t *testing.T) {
 		t.Fatalf("feishubots_register_start failed: %v", err)
 	}
 	regText := regRes.(wire.MCPToolCallResult).Text
-	if !strings.Contains(regText, `"enable_meeting": true`) || !strings.Contains(regText, `"meeting_auto_join": true`) {
-		t.Fatalf("expected implicit enable_meeting & meeting_auto_join in register_start output: %s", regText)
+	if !strings.Contains(regText, `"enable_meeting": true`) || !strings.Contains(regText, `"meeting_auto_join": true`) || !strings.Contains(regText, `"enable_calendar": false`) {
+		t.Fatalf("expected implicit enable_meeting, meeting_auto_join, and default enable_calendar=false in register_start output: %s", regText)
 	}
 	if strings.Contains(regText, rawRegDevCode) {
 		t.Fatalf("device_code leaked in feishubots_register_start output")
+	}
+	// Explicit enable_calendar=true opt-in via MCP feishubots_register_start.
+	regCalStartRaw, _ := json.Marshal(wire.MCPToolDoParams{
+		Contribution: "feishubots_register_start",
+		RequestID:    "req-reg-cal-optin-1",
+		Args: wire.MCPToolArguments(`{
+			"bot_id": "mcp-meet-bot",
+			"enable_meeting": true,
+			"enable_calendar": true
+		}`),
+	})
+	regCalRes, err := mcpHandler(ctx, "do", regCalStartRaw)
+	if err != nil {
+		t.Fatalf("feishubots_register_start with enable_calendar=true failed: %v", err)
+	}
+	if !strings.Contains(regCalRes.(wire.MCPToolCallResult).Text, `"enable_calendar": true`) {
+		t.Fatalf("expected enable_calendar=true in register_start output: %s", regCalRes.(wire.MCPToolCallResult).Text)
+	}
+	if regRec, ok := svc.store.GetRegistration("mcp-meet-bot"); !ok || !regRec.EnableCalendar {
+		t.Fatalf("expected saved registration to persist EnableCalendar=true, got %+v", regRec)
 	}
 	savedMCPBot, ok := svc.store.GetBot("mcp-meet-bot")
 	if !ok || !savedMCPBot.Meeting.AutoJoin || !savedMCPBot.Meeting.AcceptInvites || !slices.Equal(savedMCPBot.Meeting.TitleKeywords, []string{"架构", "复盘"}) {
