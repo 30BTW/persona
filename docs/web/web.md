@@ -2364,7 +2364,10 @@ page. The URL stays the task's. Both views draw it through the shared `TaskDetai
 - **Width and room.** A handle between the detail and the conversation resizes the conversation (the tree's
   `TreePaneSplitter`: drag, arrow keys, double-click resets). Its width and both folds are kept in this browser
   (`persona.tasksSessionWidth`, `persona.tasksDetailFolded`, `persona.tasksSessionFolded`, like the tree's
-  `persona.tasksSplitWidth`) and shared by both views. A fresh browser shows all three panes. When the room right of
+  `persona.tasksSplitWidth`) and shared by both views. A fresh browser shows the tree and the task detail with the
+  conversation collapsed by default (#40321): `persona.tasksSessionFolded` is absent (or unreadable), and the session
+  fold defaults to collapsed. Opening the conversation writes `"0"` and closing it writes `"1"`, so either explicit
+  choice survives a reload; folding the detail opens the conversation and records `"0"`. When the room right of
   the tree cannot hold the detail (420) and the conversation (360), the detail folds first; that is worked out from
   the width and never stored, so a wider window brings it back. Phones and windows with no room for a conversation
   keep the single detail as before, with its **Open** button and linked-Agent rows that open the session's page.
