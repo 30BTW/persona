@@ -12,7 +12,7 @@ import {
 } from "../../lib/hub-update";
 import {
   applyHubUpdateBackup, canCheckHubUpdate, cancelHubUpdate, channelTitle, checkHubUpdate, dockerSteps, hubUpdateBackups, hubUpdateHistory,
-  latestWarning, recordTitle, recordTone, runningChannelOf, shouldAutoCheckAfterSourceSwitch, startLatestHubUpdate, updateFinished,
+  latestWarning, recordTitle, recordTone, runningChannelOf, shouldAutoCheckAfterSourceSwitch, shouldAutoCheckOnOpen, startLatestHubUpdate, updateFinished,
   updateGuidance, updateView, updateWorking, type UpdateGuidance,
 } from "../../lib/hub-update-settings";
 import { machineDeployment } from "../../lib/machine-deploy";
@@ -217,7 +217,7 @@ function HubUpdates() {
   useEffect(() => {
     if (!status || opened.current) return;
     opened.current = true;
-    if (status.source !== "web-dev" || !status.supports_preview || status.state === "checking" || updateWorking(status)) return;
+    if (!shouldAutoCheckOnOpen(status)) return;
     void runCheck(true, "web-dev");
   }, [runCheck, status]);
 

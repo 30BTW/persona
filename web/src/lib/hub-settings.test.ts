@@ -4,7 +4,7 @@ import { botStateText, botSummary, botTone, credentialsChanged, credentialsOf, c
 import type { HubUpdateStatus } from "./hub-update";
 import {
   canCheckHubUpdate, channelTitle, dockerSteps, DOCKER_COMMAND, latestWarning, recordTitle, recordTone, runningChannelOf,
-  shouldAutoCheckAfterSourceSwitch, sourceBehindWarning, updateFinished, updateGuidance, updateStateTitle, updateView, updateWorking,
+  shouldAutoCheckAfterSourceSwitch, shouldAutoCheckOnOpen, sourceBehindWarning, updateFinished, updateGuidance, updateStateTitle, updateView, updateWorking,
 } from "./hub-update-settings";
 
 const bot = (o: Partial<FeishuBotStatus> = {}): FeishuBotStatus => ({
@@ -182,6 +182,18 @@ describe("Persona server update", () => {
     expect(shouldAutoCheckAfterSourceSwitch(hub({ source: "release", can_update: true, latest: { version: "v1", build: 1, newer: false, bad: false } }))).toBe(false);
     expect(shouldAutoCheckAfterSourceSwitch(hub({ source: "release", can_update: true, state: "checking", latest: undefined }))).toBe(false);
     expect(shouldAutoCheckAfterSourceSwitch(hub({ source: "release", can_update: true, state: "downloading", latest: undefined }))).toBe(false);
+  });
+
+  it("auto-checks on open only for a web-dev source with no cached check result", () => {
+    const unchecked = { source: "web-dev" as const, supports_preview: true, latest: undefined, last_check: undefined };
+    const cachedLatest = { version: "v1", build: 1, newer: false, bad: false };
+    expect(shouldAutoCheckOnOpen(hub(unchecked))).toBe(true);
+    expect(shouldAutoCheckOnOpen(hub({ ...unchecked, latest: cachedLatest }))).toBe(false);
+    expect(shouldAutoCheckOnOpen(hub({ ...unchecked, last_check: "2026-11-20T15:04:05Z" }))).toBe(false);
+    expect(shouldAutoCheckOnOpen(hub({ ...unchecked, supports_preview: false }))).toBe(false);
+    expect(shouldAutoCheckOnOpen(hub({ ...unchecked, source: "release" }))).toBe(false);
+    expect(shouldAutoCheckOnOpen(hub({ ...unchecked, state: "checking" }))).toBe(false);
+    expect(shouldAutoCheckOnOpen(hub({ ...unchecked, state: "downloading" }))).toBe(false);
   });
 
   it("builds structured guidance for ahead, cannot, and source_behind states", () => {

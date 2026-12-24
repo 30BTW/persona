@@ -93,6 +93,12 @@ export function canCheckHubUpdate(s: Pick<HubUpdateStatus, "can_update" | "chann
     Boolean(s.latest?.newer && !s.upgrade?.attempt && isHardBlockedUpgrade(s.upgrade));
 }
 
+/** Whether opening Hub settings should run the one-time preview check for a web-dev source with no cached result. */
+export function shouldAutoCheckOnOpen(s: Pick<HubUpdateStatus, "latest" | "last_check" | "state" | "source" | "supports_preview">): boolean {
+  return s.source === "web-dev" && Boolean(s.supports_preview) && !s.latest && !s.last_check &&
+    s.state !== "checking" && !updateWorking(s);
+}
+
 /** Whether switching Update source should immediately run a read-only check to populate the target source's status. */
 export function shouldAutoCheckAfterSourceSwitch(s: Pick<HubUpdateStatus, "can_update" | "latest" | "state" | "source" | "supports_preview">): boolean {
   if (!s.can_update || s.latest || s.state === "checking" || updateWorking(s)) return false;

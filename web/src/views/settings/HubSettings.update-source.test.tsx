@@ -66,21 +66,39 @@ afterEach(async () => {
 });
 
 describe("Settings › Hub update source", () => {
-  it("keeps the cached version visible during the opening preview and starts the latest target", async () => {
-    let finish!: (s: HubUpdateStatus) => void;
-    checked = new Promise(resolve => { finish = resolve; });
+  it("reuses a cached latest candidate on open and starts the latest target without checking", async () => {
     const offer = status({ supports_preview: true, source: "web-dev", latest: { ...latest, commit: "b".repeat(40), newer: true } });
     await mount(offer);
+    expect(updateApi.mock.calls.some(([path]) => path === "/hub/update/check")).toBe(false);
     expect(host.textContent).toContain("bbbbbbbbbbbb");
-    expect(button("Checking…")).toBeDefined();
-    expect(updateApi).toHaveBeenCalledWith("/hub/update/check", expect.objectContaining({ method: "POST", json: { preview: true }, query: { async: "1" } }));
-    await act(async () => finish({ ...offer, latest: { ...offer.latest!, commit: "c".repeat(40) } }));
-    expect(host.textContent).toContain("cccccccccccc");
+    const updateButton = button("Update Persona server")!;
+    expect(updateButton.disabled).toBe(false);
     current = { ...offer, state: "resolving" };
-    await act(async () => button("Update Persona server")!.click());
+    await act(async () => updateButton.click());
     expect(updateApi).toHaveBeenCalledWith("/hub/update", { method: "POST", json: { target: "latest" } });
     expect(host.textContent).toContain("Checking the latest version before updating");
-    expect(host.querySelector('[aria-label="Update pipeline"]')).toBeNull();
+  });
+
+  it("reuses a cached last-check result on open when no candidate is stored", async () => {
+    await mount(status({ supports_preview: true, source: "web-dev", latest: undefined }));
+    expect(updateApi.mock.calls.some(([path]) => path === "/hub/update/check")).toBe(false);
+    expect(button("Check for updates")?.disabled).toBe(false);
+    expect(updateCard().textContent).toContain("Up to date");
+  });
+
+  it("runs one read-only preview check on open only when web-dev has no cached result", async () => {
+    checked = status({ supports_preview: true, source: "web-dev" });
+    await mount(status({ supports_preview: true, source: "web-dev", latest: undefined, last_check: undefined }));
+    expect(updateApi).toHaveBeenCalledWith("/hub/update/check", expect.objectContaining({ method: "POST", json: { preview: true }, query: { async: "1" } }));
+    expect(updateApi.mock.calls.filter(([path]) => path === "/hub/update/check")).toHaveLength(1);
+  });
+
+  it("keeps manual checks on web-dev working", async () => {
+    await mount(status({ supports_preview: true, source: "web-dev" }));
+    expect(updateApi.mock.calls.some(([path]) => path === "/hub/update/check")).toBe(false);
+    checked = current;
+    await act(async () => button("Check for updates")!.click());
+    expect(updateApi).toHaveBeenCalledWith("/hub/update/check", expect.objectContaining({ method: "POST", query: { async: "1" } }));
     expect(updateApi.mock.calls.filter(([path]) => path === "/hub/update/check")).toHaveLength(1);
   });
 
@@ -88,7 +106,7 @@ describe("Settings › Hub update source", () => {
     ["web-dev", "available", false], ["web-dev", "building", true], ["web-dev", "resolving", true],
     ["release", "available", true], ["beta", "available", true],
   ] as const)("skips opening preview for %s / %s / support %s", async (source, state, supports_preview) => {
-    await mount(status({ source, state, supports_preview }));
+    await mount(status({ source, state, supports_preview, latest: undefined, last_check: undefined }));
     expect(updateApi.mock.calls.some(([path]) => path === "/hub/update/check")).toBe(false);
   });
 
