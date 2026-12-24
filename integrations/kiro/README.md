@@ -119,6 +119,16 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
 - Interrupt an active turn. Persona waits for the ACP prompt to settle before confirming. Each working
   conversation has its own ACP process. An idle saved conversation releases its process and can be loaded
   again.
+- Rename a conversation (`caps.rename`). The title is listed at once and written to the `title` at the top of
+  Kiro's session file, which `--list-sessions` and Kiro's own lists show. A process holding the session writes its
+  own copy back with each save (kiro-cli 3.14.0), so an idle worker is stopped first, and during a turn the title
+  is written once that worker has exited. Only the title string in the file is replaced.
+- Close a conversation (`caps.close`): a running turn is ended (not refused), the worker stops, the supervision
+  policy is cleared as for `""`, and a read-only session's agent file is removed. The row stays and the next
+  message continues the conversation; a read-only session's agent is written again before its next worker. The
+  close is not declared reversible (`caps.reversible_close`): it does not hide the row, and idle workers already
+  exit on their own.
+- `runtime.check_idle` also waits for starts in flight (they are not listed yet) and for policy and model changes.
 - Each completed turn ends with Kiro's own credit line (turn and session credits). Reopening a conversation
   restores those lines from Kiro's session file, and the companion reports Kiro's subscription usage windows
   to the node while a worker is live. Reading usage never starts a worker.
@@ -195,6 +205,9 @@ identity file, so a companion restart still treats it as an assistant conversati
   companion reapplies the chat's choice when it loads a conversation again; after a companion restart the
   session returns to Kiro's default model.
 - Only `v2` transcripts are discovered, because ACP `session/load` replay is verified only for that format.
+- No message queue (`caps.queue_edit`, `caps.queue_send_now`): a send during a turn is refused with
+  `turn_running`. No fork or rewind (`caps.fork`, `caps.rewind`): Kiro's ACP has neither, and copying or cutting
+  its session files is not implemented.
 - Interrupting a turn keeps the partial reply on screen, but Kiro itself saves that turn as
   "Response was interrupted by the user" without the partial text, so the model can't see it on the next turn and a
   reloaded transcript shows only that notice. This is Kiro CLI's own persistence; the companion does not add it back.

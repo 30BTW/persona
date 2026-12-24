@@ -58,7 +58,9 @@ if (process.argv.includes('--list-models')) {
     groups.get(key).push({
       sessionId: session.info.sessionId,
       source: session.info.source ?? 'v2',
-      title: session.info.title,
+      // Real Kiro keeps the title at the top of the session file; a process that holds the session writes
+      // its own copy back with every save.
+      title: session.title ?? session.info.title,
       updatedAt: session.info.updatedAt,
       messageCount: session.updates?.length ?? 0,
     })
@@ -211,6 +213,11 @@ async function acp() {
       case 'session/new':
         // process.cwd() is resolved; a temporary folder can be behind a link (macOS /var -> /private/var).
         if (process.cwd() !== realpathSync(params.cwd)) throw new Error('wrong worker directory')
+        // KIRO_TEST_HOLD_NEW keeps session/new waiting while `new-hold` exists, so a start stays in flight.
+        if (process.env.KIRO_TEST_HOLD_NEW) {
+          await writeFile(join(root, 'new-started'), '')
+          while (await access(join(root, 'new-hold')).then(() => true, () => false)) await delay(15)
+        }
         session = { info: { sessionId: randomUUID(), cwd: params.cwd }, updates: [], model: 'auto' }
         modeId = startAgent
         await record({ type: 'new', cwd: params.cwd, mcpServers: params.mcpServers, args: process.argv.slice(2) })
