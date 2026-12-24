@@ -4676,7 +4676,7 @@ final class AppModel {
                 Task { await personas.refresh(api) }
                 LarkSync.shared.reconnected()
                 InboxStore.shared.reload()
-                TodoStore.shared.reload()
+                TodoStore.shared.reloadAutomatically() // a reconnect is not the owner's read
                 TasksStore.shared.reconnected()
                 SavedPromptStore.shared.reload()
             }

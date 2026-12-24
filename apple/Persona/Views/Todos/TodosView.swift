@@ -234,7 +234,7 @@ struct TodosView: View {
         .refreshable {
             await store.refresh()
         }
-        .todoDueBoundaryRead(shown == .due ? store.due?.nextBoundary : nil) { await store.refresh() }
+        .todoDueBoundaryRead(shown == .due ? store.due?.nextBoundary : nil) { await store.refreshAutomatically() }
         .accessibleConfirmationDialog("Delete To-Do", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                       titleVisibility: .visible, hasCancel: true, presenting: deleting) { todo in
             Button("Delete", role: .destructive) { delete(todo) }
