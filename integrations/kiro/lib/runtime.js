@@ -1463,7 +1463,7 @@ export function createKiroRuntime({
         const old = JSON.parse(text).title
         const next = typeof old === 'string'
           ? text.replace(new RegExp('("title"\\s*:\\s*)' + JSON.stringify(old).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), (_, key) => key + title)
-          : text.replace(/^\s*\{/, `{"title":${title},`)
+          : text.replace(/^\s*\{/, () => `{"title":${title},`)
         if (JSON.parse(next).title !== s.manualTitle) throw new Error('unexpected session file layout')
         const temporary = file + '.' + randomUUID() + '.tmp'
         try {
