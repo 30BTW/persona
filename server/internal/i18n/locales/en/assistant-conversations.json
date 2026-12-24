@@ -5,6 +5,7 @@
   "placement_role": "This chat cannot be moved to Agents.",
   "placement_origin": "Only Lark-initiated chats can be moved to Agents.",
   "pin_limit": "To pin another chat, reduce your pinned chats to fewer than 50.",
+  "direction_limit": "At most {max} directions can be active. End one first.",
   "pin_stale": "This chat is no longer a direction.",
   "reporting_direction_supervisor": "This direction is for progress reports. Choose a Persona conversation to supervise the task.",
   "archive_main": "The main chat can’t be archived",

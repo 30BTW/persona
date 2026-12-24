@@ -37,7 +37,7 @@ const (
 	// routeOfferKeep: an offer nobody answered in this long is dropped.
 	routeOfferKeep = 7 * 24 * time.Hour
 	// leadersMost is the hard limit on leaders, the same for every way one is made (setLeaders, the owner's taps).
-	leadersMost = 20
+	leadersMost = 100
 )
 
 // routeLeader is a current leader as the model and the rules see it.

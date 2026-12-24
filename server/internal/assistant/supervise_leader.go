@@ -640,7 +640,7 @@ func (s *Service) leaderList(ctx context.Context, cfg Settings, in []string) ([]
 		list = append(list, id)
 	}
 	if len(list) > leadersMost {
-		return nil, fmt.Errorf("at most %d leader conversations", leadersMost)
+		return nil, convpins.DirectionLimitError(leadersMost)
 	}
 	return list, nil
 }

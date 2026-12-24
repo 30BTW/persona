@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -108,6 +109,35 @@ func TestTargetRequiresOneAuthoritativeCopy(t *testing.T) {
 		target, err := Target("chat", test.primary, test.owner, test.machines, nil, func(left, right string) bool { return left == right }, lookup)
 		if target.MachineID != test.want || (err != nil) != (test.want == "") {
 			t.Fatalf("%+v: %s, %v", test, target.MachineID, err)
+		}
+	}
+}
+
+func TestPromoteDirectionLimitLocalized(t *testing.T) {
+	ctx := t.Context()
+	write, _, err := settings.ReadForEdit(ctx, new(grouptest.Store), &struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pins []assistantwire.ConversationPin
+	leaders := []string{"lead-0", "lead-1"}
+	added, err := Promote(ctx, write, &pins, &leaders, "lead-2", "mac", 2, func(left, right string) bool { return left == right })
+	if added || err == nil {
+		t.Fatalf("Promote at limit = (%v, %v), want error", added, err)
+	}
+	sentinel := errors.New("conflict")
+	wrapped := WrapLocalized(sentinel, DirectionLimitError(100))
+	if !errors.Is(wrapped, sentinel) {
+		t.Fatal("WrapLocalized dropped sentinel")
+	}
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		want := i18n.T(lang, "assistant-conversations.direction_limit", i18n.Args{"max": 2})
+		if got := i18n.Localize(err, lang); got != want {
+			t.Fatalf("%s Promote limit error = %q, want %q", lang, got, want)
+		}
+		want100 := i18n.T(lang, "assistant-conversations.direction_limit", i18n.Args{"max": 100})
+		if got := i18n.Localize(wrapped, lang); got != want100 {
+			t.Fatalf("%s WrapLocalized error = %q, want %q", lang, got, want100)
 		}
 	}
 }

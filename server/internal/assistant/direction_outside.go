@@ -83,7 +83,7 @@ func (s *Service) createOutsideDirection(ctx context.Context, in directionCreate
 		var fenceWait chan struct{}
 		_, err = s.updateSettingsSave(ctx, func(v *Settings) error {
 			if len(v.Leaders) >= leadersMost {
-				return fmt.Errorf("%w: at most %d directions: end one first", errDirectionConflict, leadersMost)
+				return convpins.WrapLocalized(errDirectionConflict, convpins.DirectionLimitError(leadersMost))
 			}
 			if slices.Contains(v.Leaders, id) {
 				return fmt.Errorf("%w: direction id already exists", errDirectionConflict)

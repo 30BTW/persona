@@ -33,6 +33,22 @@ func TestNoticeSourceTitles(t *testing.T) {
 	}
 }
 
+func TestDirectionLimitMessages(t *testing.T) {
+	err := Err("assistant-conversations.direction_limit", Args{"max": 100})
+	for _, tc := range []struct {
+		lang Lang
+		want string
+	}{
+		{En, "At most 100 directions can be active. End one first."},
+		{ZhHans, "最多只能同时开启 100 个方向，请先结束其中一个。"},
+		{Ja, "同時に有効にできる方向は最大 100 件です。先に 1 つ終了してください。"},
+	} {
+		if got := Localize(err, tc.lang); got != tc.want {
+			t.Errorf("%s direction_limit = %q, want %q", tc.lang, got, tc.want)
+		}
+	}
+}
+
 func TestResolve(t *testing.T) {
 	for tag, want := range map[string]Lang{
 		"zh": ZhHans, "zh-CN": ZhHans, "zh-Hans": ZhHans, "zh-Hant": ZhHans, "zh_TW": ZhHans, "ZH-hk": ZhHans,

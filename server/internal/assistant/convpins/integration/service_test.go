@@ -22,7 +22,9 @@ import (
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/settingshape"
 	"github.com/nwverse/persona/server/internal/testhome"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -485,5 +487,62 @@ func TestMenuSaveRacingFirstUnpin(t *testing.T) {
 	wantPins(t, view(t, restarted, "full", true, true))
 	if saved := profile(t, store); !saved.PinnedDirectionsMigrated || saved.MainContextMenu != w.LabOn {
 		t.Fatal("steady menu save failed")
+	}
+}
+
+type langResponseRecorder struct {
+	*httptest.ResponseRecorder
+	lang i18n.Lang
+}
+
+func (r langResponseRecorder) Lang() i18n.Lang { return r.lang }
+
+func TestDirectionLimit100AndLocalizedHTTPResponses(t *testing.T) {
+	const limit = 100
+	store := new(g.Store)
+	leaders := make([]string, limit)
+	for i := range leaders {
+		leaders[i] = fmt.Sprintf("lead-%03d", i)
+	}
+	seed(t, store, assistant.Settings{Leaders: leaders})
+	service, host := manager(store)
+	// Confirm 100 leaders are active (above the old 20-leader cap) and the 101st fails with localized 409.
+	if got := profile(t, store).Leaders; len(got) != limit {
+		t.Fatalf("seeded leaders = %d, want %d", len(got), limit)
+	}
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		req := httptest.NewRequest("POST", direction+"/make", nil)
+		req.Header.Set(w.RoleHeader, "full")
+		rec := httptest.NewRecorder()
+		service.ServeHTTP(langResponseRecorder{ResponseRecorder: rec, lang: lang}, req)
+		var out map[string]string
+		want := i18n.T(lang, "assistant-conversations.direction_limit", i18n.Args{"max": limit})
+		if rec.Code != http.StatusConflict || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out["error"] != want {
+			t.Fatalf("%s direction/make at limit: %d %s (want %q)", lang, rec.Code, rec.Body.String(), want)
+		}
+	}
+	// Verify assistant.leaders via persona_settings also enforces 100 with localized error text.
+	over := make([]string, 0, limit+1)
+	rows := []proto.Session{{SessionID: g.Main, MachineID: "mac", Assistant: true}}
+	for i := range limit + 1 {
+		id := fmt.Sprintf("dir-%03d", i)
+		over = append(over, id)
+		rows = append(rows, proto.Session{SessionID: id, MachineID: "mac", Assistant: true})
+	}
+	host.Rows = rows
+	rawOver, _ := json.Marshal(map[string]any{"action": "set", "key": "assistant.leaders", "value": over})
+	reply := service.Tool(t.Context(), assistant.ToolCall{
+		Name:      "persona_settings",
+		MachineID: "mac",
+		SessionID: g.Main,
+		Arguments: rawOver,
+	})
+	wantDefault := i18n.T(i18n.Default, "assistant-conversations.direction_limit", i18n.Args{"max": limit})
+	var replyText string
+	for _, block := range reply.Content {
+		replyText += block.Text
+	}
+	if !reply.IsError || !strings.Contains(replyText, wantDefault) {
+		t.Fatalf("persona_settings assistant.leaders over limit = %+v, want error containing %q", reply, wantDefault)
 	}
 }
