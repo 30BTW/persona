@@ -170,3 +170,20 @@ test('check_idle is false while a start is still in flight', async (t) => {
   await starting
   await until('idle again', async () => (await f.call('runtime.check_idle', {})).idle === true)
 })
+
+
+// #40119 review: a session file without a top-level title takes the fallback insert, whose replacement must not
+// expand `$&`, `` $` ``, `$'` or `$1`.
+test('a rename into a session file without a title keeps $ patterns literally', async (t) => {
+  const f = await setup(t)
+  const { session } = await f.call('session.start', { cwd: f.cwd })
+  const id = session.session_id
+  const raw = await f.rawOf(id)
+  await f.ask(id, 'hello', 'echo: hello')
+  const file = JSON.parse(await readFile(join(f.storage, raw + '.json'), 'utf8'))
+  assert.equal(file.title, undefined, 'the fake session file has no top-level title')
+  const title = "Cost $& and $` and $' and $1 $$"
+  await f.call('session.rename', { session_id: id, title })
+  assert.equal(await f.savedTitle(raw), title)
+  assert.equal((await f.rowOf(id)).title, title)
+})
