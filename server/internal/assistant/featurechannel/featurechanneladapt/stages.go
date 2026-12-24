@@ -17,7 +17,7 @@ import (
 func SeeStages(labs assistantwire.UILabs, r Record) Record {
 	seen := stagesSeen{now: map[string]string{}}
 	FromSettings(featurechannel.ChannelStable(), labs, r).Accept(&seen)
-	registry, recorded := featurechannel.RegistryAll(), len(r.FeatureSeenStage) > 0
+	registry, recorded := registryAll(), len(r.FeatureSeenStage) > 0
 	kept := Unchosen(labs, r).FeatureKeptPrevious
 	for _, f := range seen.order {
 		before, failed := outcome.Unpack(featurechannel.ParseStage(r.FeatureSeenStage[f.Wire()]))

@@ -45,21 +45,40 @@ type Record struct {
 	SidebarDerivedNav *bool `json:"sidebar_derived_nav,omitempty"`
 }
 
+// recordChoices is how many choices a Record holds (the length of choices).
+const recordChoices = 11
+
+// namedChoice is one choice a Record holds, with the setting's JSON name.
+type namedChoice struct {
+	name   string
+	choice *bool
+}
+
+// choices is every choice r holds, in a fixed order, as a value (no heap): fields and the decision cache's key read it,
+// so a new field cannot reach one and miss the other.
+func (r Record) choices() [recordChoices]namedChoice {
+	return [recordChoices]namedChoice{
+		{"covered_by_task", r.CoveredByTask},
+		{"agents_highlights", r.AgentsHighlights},
+		{"timeline_highlights", r.TimelineHighlights},
+		{"readable_work_rows", r.ReadableWorkRows},
+		{"collaboration_roles", r.CollaborationRoles},
+		{"workspace_checkpoint_rewind", r.WorkspaceCheckpointRewind},
+		{"intelligent_ui_v1", r.IntelligentUIV1},
+		{"visual_answers_lane2b", r.VisualAnswersLane2B},
+		{"worktree_build_cache", r.WorktreeBuildCache},
+		{"health_strength_atlas", r.HealthStrengthAtlas},
+		{"sidebar_derived_nav", r.SidebarDerivedNav},
+	}
+}
+
 // fields is every choice r holds, by the field's JSON name.
 func (r Record) fields() map[string]*bool {
-	return map[string]*bool{
-		"covered_by_task":             r.CoveredByTask,
-		"agents_highlights":           r.AgentsHighlights,
-		"timeline_highlights":         r.TimelineHighlights,
-		"readable_work_rows":          r.ReadableWorkRows,
-		"collaboration_roles":         r.CollaborationRoles,
-		"workspace_checkpoint_rewind": r.WorkspaceCheckpointRewind,
-		"intelligent_ui_v1":           r.IntelligentUIV1,
-		"visual_answers_lane2b":       r.VisualAnswersLane2B,
-		"worktree_build_cache":        r.WorktreeBuildCache,
-		"health_strength_atlas":       r.HealthStrengthAtlas,
-		"sidebar_derived_nav":         r.SidebarDerivedNav,
+	all := make(map[string]*bool, recordChoices)
+	for _, c := range r.choices() {
+		all[c.name] = c.choice
 	}
+	return all
 }
 
 // Channel is the channel r stores: stable when it stores none, or one this version does not know.

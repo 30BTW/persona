@@ -203,3 +203,11 @@ func TestParseStageReadsTheRecordedStages(t *testing.T) {
 		}
 	}
 }
+
+// BenchmarkRegistryAll is what building the registry costs: the adapter builds it once and shares it.
+func BenchmarkRegistryAll(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		featurechannel.RegistryAll()
+	}
+}
