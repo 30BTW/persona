@@ -66,8 +66,10 @@ example, a note named `meeting.log` stays in the archive. Socket and FIFO entrie
 | --- | --- | --- | --- | --- |
 | `extensions/cache/` | [Extension Manager](../../server/internal/extmgr/extension_market.go) | No | No | Downloaded extension packages can be fetched again. |
 | `extensions/run/` | [Extension Manager](../../server/internal/extmgr/extension_sandbox.go) | No | No | Extension sockets and work directories are recreated on launch. |
+| `extensions/machine-tools/` | [Extension Manager](../../server/internal/extension/toolinstall.go) | No | No | Links to host-installed tools used by extensions are recreated on launch. |
 | `plugins/cache/` | [Extension Manager](../../server/internal/extmgr/extension_market.go) | No | No | Download cache at the former extension location. |
 | `plugins/run/` | [Extension Manager](../../server/internal/extmgr/extension_sandbox.go) | No | No | Transient process directories at the former extension location. |
+| `plugins/machine-tools/` | [Extension Manager](../../server/internal/extension/toolinstall.go) | No | No | Links to host-installed tools at the former extension location. |
 | `health-assets/catalog/` | [Health module](../../server/internal/modules/health/offline_catalog.go) | No | No | Downloaded public exercise demonstrations survive in place. |
 | `managers/*/health-assets/catalog/` | [Health module](../../server/internal/modules/health/offline_catalog.go) | No | No | Downloaded public exercise demonstrations for a local Manager survive in place. |
 | `managers/*/cache/` | [Manager image and media services](../../server/internal/assistant/main.go) | No | No | Derived images and other rebuildable Manager caches. |
@@ -91,8 +93,10 @@ example, a note named `meeting.log` stays in the archive. Socket and FIFO entrie
 | `managers/*/update/development-manager/worker-*` | [Manager supervisor](../../server/internal/managerupdate/development.go) | No | No | Per-process Manager worker coordination and staging. |
 | `managers/*/extensions/cache/` | [Extension Manager](../../server/internal/extmgr/extension_market.go) | No | No | Download cache for a local Manager's extensions. |
 | `managers/*/extensions/run/` | [Extension Manager](../../server/internal/extmgr/extension_sandbox.go) | No | No | Local Manager's transient extension process directories. |
+| `managers/*/extensions/machine-tools/` | [Extension Manager](../../server/internal/extension/toolinstall.go) | No | No | Links to host-installed tools for a local Manager's extensions. |
 | `managers/*/plugins/cache/` | [Extension Manager](../../server/internal/extmgr/extension_market.go) | No | No | Download cache at the local Manager's former extension location. |
 | `managers/*/plugins/run/` | [Extension Manager](../../server/internal/extmgr/extension_sandbox.go) | No | No | Runtime files at the local Manager's former extension location. |
+| `managers/*/plugins/machine-tools/` | [Extension Manager](../../server/internal/extension/toolinstall.go) | No | No | Links to host-installed tools at the local Manager's former extension location. |
 | `uploads/terminal/` | [Node upload service](../../server/internal/node/upload_sweep.go) | No | No | Short-lived terminal paste files are removed by the Node's upload sweep. |
 | `docker/*` | [Container installer](../../deploy/docker/personad.sh) | Yes | No | Container setup and upgrade artifacts. Only the declared database password is archived here. |
 

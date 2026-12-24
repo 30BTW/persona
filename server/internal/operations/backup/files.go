@@ -48,7 +48,7 @@ func collectPayload(home, staging string, manifest *Manifest) (notes []string, e
 	// A knowledge base inside a runtime directory (kb_dir "kb" puts it in
 	// managers/assistant) is collected once, as the knowledge base, not also
 	// as part of that directory.
-	if err := copyTreeExcept(managerDir, filepath.Join(staging, "runtime", "managers", "assistant"), true, kbDir); err != nil {
+	if err := copyTreeFiltered(managerDir, filepath.Join(staging, "runtime", "managers", "assistant"), true, kbDir, isExcludedManagerRuntimePath); err != nil {
 		return nil, fmt.Errorf("collect the built-in manager files: %w", err)
 	}
 	manifest.RuntimeDirectories = append(manifest.RuntimeDirectories, "managers/assistant")
@@ -84,7 +84,11 @@ func collectPayload(home, staging string, manifest *Manifest) (notes []string, e
 		if !info.IsDir() {
 			return nil, fmt.Errorf("runtime path %s is not a directory", name)
 		}
-		if err := copyTreeExcept(source, filepath.Join(staging, "runtime", name), !userContentDirectories[name], kbDir); err != nil {
+		var skipRel func(string) bool
+		if name == "extensions" {
+			skipRel = isExcludedExtensionsPath
+		}
+		if err := copyTreeFiltered(source, filepath.Join(staging, "runtime", name), !userContentDirectories[name], kbDir, skipRel); err != nil {
 			return nil, fmt.Errorf("collect %s: %w", name, err)
 		}
 		manifest.RuntimeDirectories = append(manifest.RuntimeDirectories, name)
@@ -238,6 +242,17 @@ func ephemeralRuntimeFile(name string) bool {
 	base := filepath.Base(name)
 	return base == ".lock" || strings.HasSuffix(base, ".lock") || strings.HasSuffix(base, ".pid") ||
 		strings.HasSuffix(base, ".sock") || strings.HasSuffix(base, ".log") || strings.Contains(base, ".tmp-")
+}
+
+func isExcludedExtensionsPath(rel string) bool {
+	clean := path.Clean(strings.TrimPrefix(rel, "/"))
+	return clean == "machine-tools" || strings.HasPrefix(clean, "machine-tools/")
+}
+
+func isExcludedManagerRuntimePath(rel string) bool {
+	clean := path.Clean(strings.TrimPrefix(rel, "/"))
+	return clean == "extensions/machine-tools" || strings.HasPrefix(clean, "extensions/machine-tools/") ||
+		clean == "plugins/machine-tools" || strings.HasPrefix(clean, "plugins/machine-tools/")
 }
 
 // isExcludedKBPath reports whether kbRelPath (slash-separated, relative to a knowledge-base root)

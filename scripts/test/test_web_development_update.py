@@ -770,7 +770,12 @@ pathlib.Path({str(resumed)!r}).touch()
             "future-feature/large-file", "unknown.json", "docker/unrelated/state",
             "controlled-upgrade/attempt.json", "managers/assistant/controlled-upgrade/attempt.json",
             "assistant-m-added-feature/unrelated", "tracks-m-abcdex/unrelated",
-            "extensions/cache/packages/cached", "extensions/run/worker/state", "data/.search/index",
+            "extensions/cache/packages/cached", "extensions/run/worker/state",
+            "extensions/machine-tools/openxhs/ffmpeg/bin/meta",
+            "plugins/machine-tools/openxhs/ffmpeg/bin/meta",
+            "managers/assistant/extensions/machine-tools/openxhs/ffmpeg/bin/meta",
+            "managers/assistant/plugins/machine-tools/openxhs/ffmpeg/bin/meta",
+            "data/.search/index",
             "managers/assistant/cache/remote-images/image", "managers/assistant/manager.log",
             "managers/assistant/.manager-update.lock", "data/.lock", "data/.heavy-disk.lock",
             "managers/m-0a1b2c/node-attach.sock.run", "managers/m-0a1b2c/node.sock", "managers/m-0a1b2c/runtime.sock",
@@ -787,6 +792,23 @@ pathlib.Path({str(resumed)!r}).touch()
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("out of scope")
         (runtime / "uploads/image").write_text("stored upload")
+        # External host-tool symlinks inside extensions/machine-tools/ (and legacy/manager variants)
+        # must be pruned without failing archive symlink containment validation, while downloaded
+        # tools under extensions/tools/ (including names starting with "machine-") remain archived.
+        host_tool = self.root / "host-ffmpeg"
+        host_tool.write_text("#!/bin/sh\necho ffmpeg\n")
+        for rel_link in (
+            "extensions/machine-tools/openxhs/ffmpeg/bin/ffmpeg",
+            "plugins/machine-tools/openxhs/ffmpeg/bin/ffmpeg",
+            "managers/assistant/extensions/machine-tools/openxhs/ffmpeg/bin/ffmpeg",
+            "managers/assistant/plugins/machine-tools/openxhs/ffmpeg/bin/ffmpeg",
+        ):
+            link_path = runtime / rel_link
+            link_path.parent.mkdir(parents=True, exist_ok=True)
+            link_path.symlink_to(host_tool)
+        downloaded_machine_tool = runtime / "extensions/tools/demo/machine-vision-0123456789ab/pkg/bin/machine-vision"
+        downloaded_machine_tool.parent.mkdir(parents=True, exist_ok=True)
+        downloaded_machine_tool.write_text("downloaded tool")
         store = runtime / "uploads/snapshots"
         store.chmod(0o700)
         request["config"]["backup"]["directory"] = str(store)
@@ -815,14 +837,26 @@ pathlib.Path({str(resumed)!r}).touch()
         with tarfile.open(snapshot / "files.tar.gz") as archive:
             names = set(archive.getnames())
             self.assertEqual(archive.extractfile("root-0/uploads/image").read(), b"stored upload")
+            self.assertEqual(
+                archive.extractfile("root-0/extensions/tools/demo/machine-vision-0123456789ab/pkg/bin/machine-vision").read(),
+                b"downloaded tool",
+            )
         for name in excluded:
             self.assertNotIn("root-0/" + name, names)
+        for rel_link in (
+            "extensions/machine-tools/openxhs/ffmpeg/bin/ffmpeg",
+            "plugins/machine-tools/openxhs/ffmpeg/bin/ffmpeg",
+            "managers/assistant/extensions/machine-tools/openxhs/ffmpeg/bin/ffmpeg",
+            "managers/assistant/plugins/machine-tools/openxhs/ffmpeg/bin/ffmpeg",
+        ):
+            self.assertNotIn("root-0/" + rel_link, names)
         self.assertNotIn("root-0/uploads/snapshots", names)
 
     def test_backup_scope_browses_one_level_and_explains_effective_rules(self):
         request = self.history_fixture()
         runtime = Path(request["runtime"])
         files = ("extensions/installed/example.json", "extensions/cache/package",
+                 "extensions/machine-tools/openxhs/ffmpeg/bin/placeholder",
                  "task-workspaces/task/pack", "new-workspace/note", "docker/db-password",
                  "docker/unrelated/state", "data/.search/index", "uploads/terminal/paste",
                  "data/outbound_compose.jsonl", "data/outbound_compose.jsonl.1",
@@ -873,9 +907,11 @@ pathlib.Path({str(resumed)!r}).touch()
             self.assertIn("excluded", root["new-workspace"]["purpose"])
 
             _, extensions = browse("extensions")
-            self.assertEqual(set(extensions), {"cache", "installed"})
+            self.assertEqual(set(extensions), {"cache", "installed", "machine-tools"})
             self.assertFalse(extensions["cache"]["included"])
             self.assertEqual(extensions["cache"]["purpose_key"], "extension_cache")
+            self.assertFalse(extensions["machine-tools"]["included"])
+            self.assertEqual(extensions["machine-tools"]["purpose_key"], "extension_machine_tools")
             self.assertTrue(extensions["installed"]["included"])
             self.assertEqual(extensions["installed"]["purpose_key"], "extensions")
             data_entries = browse("data")[1]

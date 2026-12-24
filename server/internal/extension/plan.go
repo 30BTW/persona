@@ -142,6 +142,7 @@ func (r *Registry) dropPlanTools(plans []plannedRecord) {
 		}
 		if len(keep) == 0 {
 			_ = os.RemoveAll(r.toolsDir(slot))
+			_ = os.RemoveAll(r.machineToolsDir(slot))
 			continue
 		}
 		r.pruneTools(slot, keep...)

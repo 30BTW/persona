@@ -1186,7 +1186,7 @@ func TestMoveBackRefusesOtherPaths(t *testing.T) {
 			t.Fatal(from, "is not x's own directory")
 		}
 	}
-	if !ownDir("x", "tools/x") || !ownDir("x", "data/x") || !ownDir("x", "installed/x") || ownDir("..", "data/..") {
+	if !ownDir("x", "tools/x") || ownDir("x", "machine-tools/x") || !ownDir("x", "data/x") || !ownDir("x", "installed/x") || ownDir("..", "data/..") {
 		t.Fatal("ownDir")
 	}
 }
@@ -1197,8 +1197,11 @@ func TestUninstallMovesToolsAndPreviewSweepSparesIt(t *testing.T) {
 	r, _, _ := newTestRegistry(t)
 	installNotes(t, r)
 	tools := r.ToolsDir("example-notes")
-	if err := os.MkdirAll(tools, 0o700); err != nil {
-		t.Fatal(err)
+	machineTools := r.MachineToolsDir("example-notes")
+	for _, d := range []string{tools, machineTools} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	aside, err := r.moveAside(r.Get("example-notes").Record, []string{filepath.Join("tools", "example-notes")})
 	if err != nil || aside == "" {
@@ -1206,6 +1209,10 @@ func TestUninstallMovesToolsAndPreviewSweepSparesIt(t *testing.T) {
 	}
 	if _, err := os.Stat(tools); !os.IsNotExist(err) {
 		t.Fatal("tools moved:", err)
+	}
+	// machine-tools is never moved into staging/uninstall-* so external host symlinks cannot enter backup-included staging.
+	if _, err := os.Stat(machineTools); err != nil {
+		t.Fatal("machine-tools should remain outside staging:", err)
 	}
 	old := time.Now().Add(-48 * time.Hour)
 	_ = os.Chtimes(aside, old, old)
@@ -1220,8 +1227,10 @@ func TestUninstallMovesToolsAndPreviewSweepSparesIt(t *testing.T) {
 	if err := r.Uninstall(ctx, "example-notes", false, "cli"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(tools); !os.IsNotExist(err) {
-		t.Fatal("tools left after uninstall:", err)
+	for _, d := range []string{tools, machineTools} {
+		if _, err := os.Stat(d); !os.IsNotExist(err) {
+			t.Fatal(d, "left after uninstall:", err)
+		}
 	}
 }
 

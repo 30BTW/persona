@@ -236,3 +236,112 @@ func TestCheckReusedTools(t *testing.T) {
 	}
 	unusable(nil, "tool_gone")
 }
+
+func TestCheckReusedToolsRecreatesMissingMachineToolLinkAfterRestore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("tools are links")
+	}
+	noToolSandbox(t)
+	f, nodeSpec, _ := toolFixtures(t)
+	f.install(t)
+	t.Setenv("HOME", filepath.Join(t.TempDir(), "home"))
+	mine := scriptCopy(t)
+	machineCopy(t, mine)
+	r, _, _ := newTestRegistry(t)
+	p, _ := installWithTools(t, r, func(m map[string]any) { m["tools"] = []any{nodeSpec} })
+	id, version := p.Record.ID, p.Record.Version
+	tools := r.Tools(id, version)
+	real, _ := filepath.EvalSymlinks(mine)
+	link := filepath.Join(tools[0].Bin, "fakenode")
+
+	// Clean restore deletes extensions/machine-tools/: CheckReusedTools recreates the link when target is valid.
+	if err := os.RemoveAll(r.MachineToolsDir(id)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.CheckReusedTools(id, version, nil); err != nil {
+		t.Fatalf("CheckReusedTools should recreate missing link after restore: %v", err)
+	}
+	if target, err := os.Readlink(link); err != nil || target != real {
+		t.Fatalf("recreated link = %q (%v), want %q", target, err, real)
+	}
+
+	// If unreachable in sandbox when missing, refuse with tool_outside_sandbox without recreating the link.
+	if err := os.RemoveAll(r.MachineToolsDir(id)); err != nil {
+		t.Fatal(err)
+	}
+	if key, path := toolRefusal(r.CheckReusedTools(id, version, sandbox.ToolReachable)); key != "extension-status.tool_outside_sandbox" || path != real {
+		t.Fatalf("want tool_outside_sandbox about %s, got %s about %s", real, key, path)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("unreachable tool should not have its link recreated: %v", err)
+	}
+
+	// If host program is missing or non-executable when missing, refuse with tool_gone without recreating the link.
+	if err := os.Chmod(mine, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if key, path := toolRefusal(r.CheckReusedTools(id, version, nil)); key != "extension-status.tool_gone" || path != real {
+		t.Fatalf("want tool_gone about %s, got %s about %s", real, key, path)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("non-executable tool should not have its link recreated: %v", err)
+	}
+
+	// Tampered existing link is never overwritten.
+	if err := os.Chmod(mine, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := scriptCopy(t)
+	if err := relink(link, other); err != nil {
+		t.Fatal(err)
+	}
+	if key, path := toolRefusal(r.CheckReusedTools(id, version, nil)); key != "extension-status.tool_gone" || path != real {
+		t.Fatalf("want tool_gone about tampered link %s, got %s about %s", real, key, path)
+	}
+	if target, err := os.Readlink(link); err != nil || target != other {
+		t.Fatalf("tampered link was modified: %q (%v)", target, err)
+	}
+}
+
+func TestToolsSandboxCheckBindsMachineToolsForDependentReusedTool(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("tools are links")
+	}
+	f, nodeSpec, npmSpec := toolFixtures(t)
+	f.install(t)
+	t.Setenv("HOME", filepath.Join(t.TempDir(), "home"))
+	shell, _ := filepath.EvalSymlinks("/bin/sh")
+	onlyShell := func(p string) error {
+		if p == shell {
+			return nil
+		}
+		return errors.New(p + " is outside")
+	}
+	bwrap, argsFile := fakeBwrap(t, false)
+	withToolSandbox(t, bwrap, onlyShell)
+	oldLook := LookTool
+	t.Cleanup(func() { LookTool = oldLook })
+	LookTool = func(name, _ string) string {
+		if name == "fakenode" || name == "hello-cli" {
+			return "/bin/sh"
+		}
+		return ""
+	}
+	nodeSpec["check"] = map[string]any{"args": []any{"-c", "echo fakenode v1.4.2"}, "min_version": "1.0.0"}
+	npmSpec["check"] = map[string]any{"args": []any{"-c", "echo hello-cli v2.3.4"}, "min_version": "2.0.0"}
+	r, _, _ := newTestRegistry(t)
+	p, _ := installWithTools(t, r, func(m map[string]any) { m["tools"] = []any{npmSpec, nodeSpec} })
+	tools := r.Tools(p.Record.ID, p.Record.Version)
+	if f.count() != 0 || len(tools) != 2 || !tools[0].Reused || !tools[1].Reused {
+		t.Fatalf("expected both tools reused: %+v", tools)
+	}
+	b, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	want := sandbox.ToolCheckArgsDirs([]string{r.ToolsDir(p.Record.ID), r.MachineToolsDir(p.Record.ID)}, shell, []string{"-c", "echo hello-cli v2.3.4"})
+	if !slices.Equal(got, want) {
+		t.Fatalf("dependent reused tool bwrap args = %q, want %q", got, want)
+	}
+}

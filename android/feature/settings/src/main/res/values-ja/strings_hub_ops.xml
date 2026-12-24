@@ -70,8 +70,10 @@
     <string name="settings_hub_ops_backup_purpose_uploads">ハブや Manager の状態から参照される会話・タスクの保存済みファイルです。</string>
     <string name="settings_hub_ops_backup_purpose_extension_cache">ダウンロード済みの拡張パッケージキャッシュは再取得できます。</string>
     <string name="settings_hub_ops_backup_purpose_extension_run">拡張機能のソケットや作業フォルダーは起動時に再作成されます。</string>
+    <string name="settings_hub_ops_backup_purpose_extension_machine_tools">拡張機能が再利用するホスト側コマンドラインツールへのリンクは起動時に再作成されます。</string>
     <string name="settings_hub_ops_backup_purpose_legacy_extension_cache">旧拡張機能フォルダーのダウンロードキャッシュです。</string>
     <string name="settings_hub_ops_backup_purpose_legacy_extension_run">旧拡張機能フォルダーの一時プロセス用フォルダーです。</string>
+    <string name="settings_hub_ops_backup_purpose_legacy_extension_machine_tools">旧拡張機能フォルダーにあるホスト側ツールへのリンクです。</string>
     <string name="settings_hub_ops_backup_purpose_manager_cache">再生成できる画像などの Manager キャッシュです。</string>
     <string name="settings_hub_ops_backup_purpose_manager_logs">ローカル Manager サービスの運用診断ログです。</string>
     <string name="settings_hub_ops_backup_purpose_manager_config_staging">Manager 設定のアトミック書き込み途中に残った一時ファイルです。</string>
@@ -83,8 +85,10 @@
     <string name="settings_hub_ops_backup_purpose_manager_workers">Manager ワーカーごとの調整およびステージング用データです。</string>
     <string name="settings_hub_ops_backup_purpose_manager_extension_cache">ローカル Manager 用拡張機能のダウンロードキャッシュです。</string>
     <string name="settings_hub_ops_backup_purpose_manager_extension_run">ローカル Manager の一時的な拡張機能プロセスフォルダーです。</string>
+    <string name="settings_hub_ops_backup_purpose_manager_extension_machine_tools">ローカル Manager の拡張機能が再利用するホスト側ツールへのリンクです。</string>
     <string name="settings_hub_ops_backup_purpose_manager_legacy_extension_cache">ローカル Manager の旧拡張機能場所にあるダウンロードキャッシュです。</string>
     <string name="settings_hub_ops_backup_purpose_manager_legacy_extension_run">ローカル Manager の旧拡張機能場所にあるランタイムファイルです。</string>
+    <string name="settings_hub_ops_backup_purpose_manager_legacy_extension_machine_tools">ローカル Manager の旧拡張機能場所にあるホスト側ツールへのリンクです。</string>
     <string name="settings_hub_ops_backup_purpose_terminal_uploads">ノードの定期掃除で削除される一時的なターミナル貼り付けファイルです。</string>
     <string name="settings_hub_ops_backup_purpose_knowledge_search_index">全文検索インデックスはナレッジファイルから再構築できます。</string>
     <string name="settings_hub_ops_backup_purpose_knowledge_lock">アクティブなナレッジベース書き込み用のプロセスロックです。</string>

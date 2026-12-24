@@ -83,7 +83,7 @@ class RuntimePathSpec(NamedTuple):
     scope: str = "runtime"
 
 
-BACKUP_POLICY_VERSION = 10
+BACKUP_POLICY_VERSION = 11
 PREVIOUS_WEB = "web.prev/"
 # The Hub generates Manager IDs with six hex digits after m-.
 MANAGER_ID_SUFFIX = "-m-" + "[0-9a-f]" * 6 + "/"
@@ -124,8 +124,10 @@ RUNTIME_PATH_SPECS = (
     RuntimePathSpec("artifacts/", "excluded", False, False, "published_artifacts", "Content-addressed static site blobs for published web pages survive Hub upgrades in place."),
     RuntimePathSpec("extensions/cache/", "excluded", False, False, "extension_cache", "Downloaded extension packages can be fetched again."),
     RuntimePathSpec("extensions/run/", "excluded", False, False, "extension_run", "Extension sockets and work directories are recreated on launch."),
+    RuntimePathSpec("extensions/machine-tools/", "excluded", False, False, "extension_machine_tools", "Links to host-installed tools used by extensions are recreated on launch."),
     RuntimePathSpec("plugins/cache/", "excluded", False, False, "legacy_extension_cache", "Download cache at the former extension location."),
     RuntimePathSpec("plugins/run/", "excluded", False, False, "legacy_extension_run", "Transient process directories at the former extension location."),
+    RuntimePathSpec("plugins/machine-tools/", "excluded", False, False, "legacy_extension_machine_tools", "Links to host-installed tools at the former extension location."),
     RuntimePathSpec("health-assets/catalog/", "excluded", False, False, "health_catalog", "Downloaded public exercise demonstrations survive in place."),
     RuntimePathSpec("managers/*/health-assets/catalog/", "excluded", False, False, "manager_health_catalog", "Downloaded public exercise demonstrations for a local Manager survive in place."),
     RuntimePathSpec("managers/*/cache/", "excluded", False, False, "manager_cache", "Derived images and other rebuildable Manager caches."),
@@ -149,8 +151,10 @@ RUNTIME_PATH_SPECS = (
     RuntimePathSpec("managers/*/update/development-manager/worker-*", "excluded", False, False, "manager_workers", "Per-process Manager worker coordination and staging."),
     RuntimePathSpec("managers/*/extensions/cache/", "excluded", False, False, "manager_extension_cache", "Download cache for a local Manager's extensions."),
     RuntimePathSpec("managers/*/extensions/run/", "excluded", False, False, "manager_extension_run", "Local Manager's transient extension process directories."),
+    RuntimePathSpec("managers/*/extensions/machine-tools/", "excluded", False, False, "manager_extension_machine_tools", "Links to host-installed tools for a local Manager's extensions."),
     RuntimePathSpec("managers/*/plugins/cache/", "excluded", False, False, "manager_legacy_extension_cache", "Download cache at the local Manager's former extension location."),
     RuntimePathSpec("managers/*/plugins/run/", "excluded", False, False, "manager_legacy_extension_run", "Runtime files at the local Manager's former extension location."),
+    RuntimePathSpec("managers/*/plugins/machine-tools/", "excluded", False, False, "manager_legacy_extension_machine_tools", "Links to host-installed tools at the local Manager's former extension location."),
     RuntimePathSpec("uploads/terminal/", "excluded", False, False, "terminal_uploads", "Short-lived terminal paste files are removed by the Node's upload sweep."),
     RuntimePathSpec(".search/", "excluded", False, False, "knowledge_search_index", "Full-text index can be rebuilt from the knowledge files.", "knowledge"),
     RuntimePathSpec(".lock", "excluded", False, False, "knowledge_lock", "Process lock for the active knowledge-base writer.", "knowledge"),

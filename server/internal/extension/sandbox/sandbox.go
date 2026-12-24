@@ -53,6 +53,8 @@ type Plan struct {
 	Pkg, Data, Run string
 	// Tools are its command-line programs (manifest.tools), read-only; "" when it has none.
 	Tools string
+	// MachineTools are its links to host-installed programs (manifest.tools), read-only; "" when it has none.
+	MachineTools string
 	// Grants (macOS) are the extra paths the owner let it read and the helpers it may run (ResolveGrant, #31778);
 	// none for every extension the owner granted nothing.
 	Grants      []GrantedPath
@@ -475,6 +477,9 @@ func linuxSetup(plan Plan) []string {
 	if plan.Tools != "" {
 		args = append(args, "--ro-bind-try", plan.Tools, plan.Tools)
 	}
+	if plan.MachineTools != "" {
+		args = append(args, "--ro-bind-try", plan.MachineTools, plan.MachineTools)
+	}
 	args = append(args,
 		"--setenv", "HOME", plan.Data, "--setenv", "TMPDIR", "/tmp",
 		"--unsetenv", "DBUS_SESSION_BUS_ADDRESS", "--unsetenv", "XDG_RUNTIME_DIR",
@@ -530,7 +535,7 @@ func Darwin(plan Plan) (string, []string, []string) {
 	// directory, so without these every such path fails (execvp: Operation not permitted). Each link is allowed on
 	// its own (literal): reading it gives only where it points, and what is behind it is checked by its real path.
 	var links []string
-	paths := []string{plan.Pkg, plan.Data, plan.Run, tmp, plan.Command, plan.Tools}
+	paths := []string{plan.Pkg, plan.Data, plan.Run, tmp, plan.Command, plan.Tools, plan.MachineTools}
 	for _, g := range plan.Grants {
 		paths = append(paths, g.path)
 	}
@@ -567,6 +572,7 @@ func Darwin(plan Plan) (string, []string, []string) {
 		`(deny file-read* (subpath ` + q(real(home)) + `))`,
 		`(allow file-read* ` + programRead + ` (subpath ` + q(real(plan.Data)) + `) (subpath ` + q(real(plan.Run)) + `))`,
 		toolsRule(plan.Tools, real),
+		toolsRule(plan.MachineTools, real),
 		linkRule,
 	}
 	// The owner's grants come last and only allow reading (and running a granted helper): the network and write

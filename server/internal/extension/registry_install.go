@@ -320,6 +320,7 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 	mutation := r.settingsWrite(id)
 	defer mutation.finish()
 	var trash string
+	var machineLeft error
 	err = func() error {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -385,8 +386,14 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 		}
 		// The row is gone: from here these files are only ever removed, never put back (a reinstall of the same id
 		// must not get the data the owner asked to delete). The identity in uninstall.json covers a crash before this.
+		// machine-tools/<slot> is never staged into staging/uninstall-* (so external host-tool symlinks never enter
+		// backup-included staging/), and is removed here under r.mu after the delete commits so concurrent
+		// CheckReusedTools link recreation cannot recreate it.
 		if aside != "" {
 			_ = os.WriteFile(filepath.Join(aside, uninstallCommitted), nil, 0o600)
+		}
+		if err := os.RemoveAll(r.machineToolsDir(slot)); err != nil {
+			machineLeft = &LeftoverError{ID: id, Path: r.machineToolsDir(slot), Err: err}
 		}
 		trash = aside
 		delete(r.extensions, id)
@@ -405,6 +412,9 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 		if err := os.RemoveAll(trash); err != nil {
 			left = &LeftoverError{ID: id, Path: trash, Err: err}
 		}
+	}
+	if left == nil {
+		left = machineLeft
 	}
 	unlock()
 	r.audit(ctx, id, "uninstall", actor, map[string]any{"version": old.Record.Version, "keep_data": keepData})

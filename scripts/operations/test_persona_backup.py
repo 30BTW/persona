@@ -95,6 +95,10 @@ class ExcludePatternTests(unittest.TestCase):
         self.assertIn("/h/.persona/bin", lines)
         self.assertIn("/h/.persona/*.log", lines)
         self.assertIn("/h/.persona/.heavy-disk-pressure.json*", lines)
+        self.assertIn("/h/.persona/extensions/machine-tools", lines)
+        self.assertIn("/h/.persona/plugins/machine-tools", lines)
+        self.assertIn("/h/.persona/managers/*/extensions/machine-tools", lines)
+        self.assertIn("/h/.persona/managers/*/plugins/machine-tools", lines)
         self.assertIn("/h/.persona/managers/*/cache", lines)
         for name in ("bin", "run", "*.sock", "node-attach.*", "node-spool.jsonl*", "owner-lines.json*", "report-outbox",
                      "start-requests", "finished-terminal-tails"):

@@ -438,6 +438,7 @@ func (r *Registry) Load(ctx context.Context) error {
 		return err
 	}
 	r.recoverUninstalls(ctx, rows) // before the rows are read: a package put back is found where its row says
+	r.migrateReusedTools()         // move any legacy tools/<id>/machine-<name> links into machine-tools/<id>/<name>
 	r.mu.Lock()
 	r.dropStalePreviews()
 	clear(r.dormant)

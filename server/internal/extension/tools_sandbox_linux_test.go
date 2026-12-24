@@ -24,7 +24,7 @@ func TestToolsReuseInRealSandbox(t *testing.T) {
 	mine := scriptCopy(t)
 	machineCopy(t, mine)
 	inSandbox := func(r *Registry, id string, tool ResolvedTool) (string, error) {
-		out, err := exec.Command(bwrap, sandbox.ToolCheckArgs(r.ToolsDir(id), filepath.Join(tool.Bin, tool.Name), nil)...).CombinedOutput()
+		out, err := exec.Command(bwrap, sandbox.ToolCheckArgsDirs([]string{r.ToolsDir(id), r.MachineToolsDir(id)}, filepath.Join(tool.Bin, tool.Name), nil)...).CombinedOutput()
 		return string(out), err
 	}
 
@@ -71,7 +71,7 @@ func TestToolsReuseInRealSandbox(t *testing.T) {
 	if err := r3.CheckReusedTools(p.Record.ID, p.Record.Version, sandbox.ToolReachable); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(bwrap, sandbox.ToolCheckArgs(r3.ToolsDir(p.Record.ID),
+	if out, err := exec.Command(bwrap, sandbox.ToolCheckArgsDirs([]string{r3.ToolsDir(p.Record.ID), r3.MachineToolsDir(p.Record.ID)},
 		filepath.Join(tools[0].Bin, tools[0].Name), []string{"-c", "echo in the sandbox"})...).CombinedOutput(); err != nil {
 		t.Fatalf("the reused sh does not start in the sandbox: %v %s", err, out)
 	}

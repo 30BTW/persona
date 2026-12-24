@@ -303,9 +303,17 @@ func defaultLibDirs(root string) []string {
 // program (systemMounts) plus tools read-only (the directory of the extension's tools, whose bin directories come
 // first on PATH): how the hub finds out that a machine's own program runs in the sandbox before it reuses it.
 func ToolCheckArgs(tools, command string, args []string) []string {
+	return ToolCheckArgsDirs([]string{tools}, command, args)
+}
+
+// ToolCheckArgsDirs is ToolCheckArgs binding each non-empty directory in toolDirs read-only (for both downloaded tools
+// and links to host-installed tools).
+func ToolCheckArgsDirs(toolDirs []string, command string, args []string) []string {
 	a := append([]string{"--die-with-parent"}, systemMounts()...)
-	if tools != "" {
-		a = append(a, "--ro-bind-try", tools, tools)
+	for _, dir := range toolDirs {
+		if dir != "" {
+			a = append(a, "--ro-bind-try", dir, dir)
+		}
 	}
 	a = append(a, "--setenv", "HOME", "/tmp", "--setenv", "TMPDIR", "/tmp", "--remount-ro", "/", "--chdir", "/tmp", "--", command)
 	return append(a, args...)

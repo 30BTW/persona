@@ -440,9 +440,12 @@ func (ps *extensions) confine(ctx context.Context, p *extension.Extension, hp *h
 	limits := p.Manifest.Runtime.Resources.Limits()
 	sup := st.support
 	pkg, data := p.Dir, ps.reg.DataDir(id)
-	tools := ""
-	if len(ps.reg.Tools(id, p.Record.Version)) > 0 {
+	tools, machineTools := "", ""
+	if resolved := ps.reg.Tools(id, p.Record.Version); len(resolved) > 0 {
 		tools = ps.reg.ToolsDir(id)
+		if slices.ContainsFunc(resolved, func(t extension.ResolvedTool) bool { return t.Reused }) {
+			machineTools = ps.reg.MachineToolsDir(id)
+		}
 	}
 	s.Wrap = func(command string, args []string) (string, []string, []string, error) {
 		proxyURL := px.Register(id, ruleNow())
@@ -451,7 +454,7 @@ func (ps *extensions) confine(ctx context.Context, p *extension.Extension, hp *h
 				return "", nil, nil, err
 			}
 		}
-		plan := sandbox.Plan{ID: id, Command: command, Args: args, Pkg: pkg, Data: data, Run: run, Tools: tools,
+		plan := sandbox.Plan{ID: id, Command: command, Args: args, Pkg: pkg, Data: data, Run: run, Tools: tools, MachineTools: machineTools,
 			MemoryMB: limits.MemoryMB, CPUPercent: limits.CPUPercent, OOMScoreAdj: s.OOMScoreAdj, Scope: sup.Scope, Env: os.Environ()}
 		if runtime.GOOS == "darwin" {
 			plan.ProxyURL = proxyURL

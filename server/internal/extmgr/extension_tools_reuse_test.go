@@ -1,10 +1,12 @@
 package extmgr
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -15,8 +17,12 @@ import (
 
 // TestReusedToolsUsableAtStart (#31218): install recorded that an extension reuses the machine's program; a start
 // checks it again and, when the program is gone or (in a Linux sandbox) the sandbox does not show it, refuses with the
-// owner's words naming the program and the path, in every language.
+// owner's words naming the program and the path, in every language. Legacy machine-<name> records migrate into
+// machine-tools/ on Load, and clean-restore startups recreate absent machine-tools links automatically.
 func TestReusedToolsUsableAtStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("tools are links")
+	}
 	h, _ := extensionTestHub(t)
 	ps := h.extensions
 	const id, version = "example-tools", "1.0.0"
@@ -25,7 +31,8 @@ func TestReusedToolsUsableAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	machine, _ = filepath.EvalSymlinks(machine)
-	bin := filepath.Join(ps.reg.ToolsDir(id), "machine-node", "bin")
+	legacyDir := filepath.Join(ps.reg.ToolsDir(id), "machine-node")
+	bin := filepath.Join(legacyDir, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -40,12 +47,33 @@ func TestReusedToolsUsableAtStart(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(versions, version+".json"), raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Load migrates legacy tools/<id>/machine-node into machine-tools/<id>/... and removes the legacy dir.
+	if err := ps.reg.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(legacyDir); !os.IsNotExist(err) {
+		t.Fatalf("legacy machine-node dir not removed on Load: %v", err)
+	}
 	old := reusedToolReachable
 	t.Cleanup(func() { reusedToolReachable = old })
 	reusedToolReachable = sandbox.ToolReachable // a temporary directory is outside the system directories anywhere
 
 	if err := ps.reusedToolsUsable(id, version, false); err != nil {
 		t.Fatalf("outside a sandbox the program still runs: %v", err)
+	}
+	// Clean restore omits extensions/machine-tools/: manager startup recreates the link when the program is usable.
+	if err := os.RemoveAll(ps.reg.MachineToolsDir(id)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.reusedToolsUsable(id, version, false); err != nil {
+		t.Fatalf("clean-restore startup should recreate missing machine-tools link: %v", err)
+	}
+	tools := ps.reg.Tools(id, version)
+	if len(tools) != 1 {
+		t.Fatalf("tools = %+v", tools)
+	}
+	if target, err := os.Readlink(filepath.Join(tools[0].Bin, "node")); err != nil || target != machine {
+		t.Fatalf("recreated link = %q (%v), want %q", target, err, machine)
 	}
 	refused := func(inSandbox bool, key string) {
 		t.Helper()

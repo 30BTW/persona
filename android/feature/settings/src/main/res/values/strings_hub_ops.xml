@@ -70,8 +70,10 @@
     <string name="settings_hub_ops_backup_purpose_uploads">Persisted conversation and task files referenced by Hub or Manager state.</string>
     <string name="settings_hub_ops_backup_purpose_extension_cache">Downloaded extension packages can be fetched again.</string>
     <string name="settings_hub_ops_backup_purpose_extension_run">Extension sockets and work directories are recreated on launch.</string>
+    <string name="settings_hub_ops_backup_purpose_extension_machine_tools">Links to host-installed tools used by extensions are recreated on launch.</string>
     <string name="settings_hub_ops_backup_purpose_legacy_extension_cache">Download cache at the former extension location.</string>
     <string name="settings_hub_ops_backup_purpose_legacy_extension_run">Transient process directories at the former extension location.</string>
+    <string name="settings_hub_ops_backup_purpose_legacy_extension_machine_tools">Links to host-installed tools at the former extension location.</string>
     <string name="settings_hub_ops_backup_purpose_manager_cache">Derived images and other rebuildable Manager caches.</string>
     <string name="settings_hub_ops_backup_purpose_manager_logs">Local Manager service logs are operational diagnostics.</string>
     <string name="settings_hub_ops_backup_purpose_manager_config_staging">Temporary file from an unfinished atomic write of the Manager configuration.</string>
@@ -83,8 +85,10 @@
     <string name="settings_hub_ops_backup_purpose_manager_workers">Per-process Manager worker coordination and staging.</string>
     <string name="settings_hub_ops_backup_purpose_manager_extension_cache">Download cache for a local Manager\'s extensions.</string>
     <string name="settings_hub_ops_backup_purpose_manager_extension_run">Local Manager\'s transient extension process directories.</string>
+    <string name="settings_hub_ops_backup_purpose_manager_extension_machine_tools">Links to host-installed tools for a local Manager\'s extensions.</string>
     <string name="settings_hub_ops_backup_purpose_manager_legacy_extension_cache">Download cache at the local Manager\'s former extension location.</string>
     <string name="settings_hub_ops_backup_purpose_manager_legacy_extension_run">Runtime files at the local Manager\'s former extension location.</string>
+    <string name="settings_hub_ops_backup_purpose_manager_legacy_extension_machine_tools">Links to host-installed tools at the local Manager\'s former extension location.</string>
     <string name="settings_hub_ops_backup_purpose_terminal_uploads">Short-lived terminal paste files removed by the Node\'s upload sweep.</string>
     <string name="settings_hub_ops_backup_purpose_knowledge_search_index">Full-text search index can be rebuilt from the knowledge files.</string>
     <string name="settings_hub_ops_backup_purpose_knowledge_lock">Process lock for the active knowledge-base writer.</string>
