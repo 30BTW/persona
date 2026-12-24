@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
 	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -23,6 +24,36 @@ const (
 	trackKindHealth        = "health"
 )
 
+// The root's names for sceneuse's types and constants, which its files and tests use. The library owns the rules;
+// these aliases keep the call sites in the assistant's track language.
+type (
+	scene     = sceneuse.Scene
+	usageRule = sceneuse.UsageRule
+	infoUse   = sceneuse.InfoUse
+)
+
+const (
+	sceneSourceTrack = sceneuse.SceneSourceTrack
+	sceneElsewhere   = sceneuse.SceneElsewhere
+	sceneHandOff     = sceneuse.SceneHandOff
+	sceneLockScreen  = sceneuse.SceneLockScreen
+	sceneOthers      = sceneuse.SceneOthers
+	sceneExtension   = sceneuse.SceneExtension
+	sceneKBWrite     = sceneuse.SceneKBWrite
+)
+
+const (
+	usageAllow    = sceneuse.UsageAllow
+	usageRelevant = sceneuse.UsageRelevant
+	usageMinimal  = sceneuse.UsageMinimal
+	usageRedact   = sceneuse.UsageRedact
+	usageConfirm  = sceneuse.UsageConfirm
+	usageDeny     = sceneuse.UsageDeny
+)
+
+// scenes are the seven scenes in their order (sceneuse.Scenes). Only the root's tests read it.
+var scenes = sceneuse.Scenes()
+
 // The scenes and rules a kind's usage names (usage.go), by their wire names.
 var (
 	trackUsageScenes = map[string]scene{"source_track": sceneSourceTrack, "elsewhere": sceneElsewhere, "hand_off": sceneHandOff,
@@ -33,6 +64,21 @@ var (
 
 // trackKindAll is a usage rule's category for every category, general and unknown information included.
 const trackKindAll = "*"
+
+// usageTables are trackUsageScenes and trackUsageRules, and trackKindAll for every category: the maps the kinds'
+// check reads, not a copy.
+var usageTables = sceneuse.NewTables(trackUsageScenes, trackUsageRules, trackKindAll)
+
+// usage is what info may do in scene sc (sceneuse's Usage, on usageTables); grant is the reading extension's, for
+// sceneExtension only.
+func usage(info infoUse, sc scene, grant extensionGrant) usageRule {
+	return usageTables.Usage(info, sc, grant)
+}
+
+// baseUsage is usage before the track's rules (sceneuse.BaseUsage). Only track_settings_test.go calls it.
+func baseUsage(info infoUse, sc scene, grant extensionGrant) usageRule {
+	return sceneuse.BaseUsage(info, sc, grant)
+}
 
 // builtinKindConfigs contains only the core orchestration kind. Health keeps
 // its own headless policy kind. Domain-space kinds come from enabled extensions.

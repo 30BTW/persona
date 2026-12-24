@@ -53,6 +53,29 @@ func (s *Service) extensionGrantOf(ctx context.Context, ext string) extensionGra
 	return extensionGrant{Owner: t.Trust == assistantwire.ExtensionTrustOwner, Categories: cats}
 }
 
+// extensionGrant is what an extension may read (sceneExtension): an extension the user owns (trust owner, such as
+// their memory extension) reads everything; a third-party one reads the sensitive categories the user granted it.
+type extensionGrant struct {
+	Owner      bool
+	Categories []string
+}
+
+// Covers: g lets an extension read information of cats, every one of which it was granted (all known).
+func (g extensionGrant) Covers(info infoUse) bool {
+	if g.Owner {
+		return true
+	}
+	if !info.Known {
+		return false
+	}
+	for _, c := range info.Categories {
+		if !slices.Contains(g.Categories, c) {
+			return false
+		}
+	}
+	return true
+}
+
 // trackUse is what everything from track space carries at least (trackFloor), for a decision made by track.
 func (s *Service) trackUse(ctx context.Context, space string) infoUse {
 	floor, known := s.trackFloor(ctx, space)

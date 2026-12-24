@@ -29,8 +29,8 @@ import (
 
 // The topics' test host for the tests that moved here from the root's conversation_topics_test.go and
 // conversation_topics_22454_test.go (#7891). The root ran them on a whole Service over its fake hub; here the
-// component runs on tp1Host, which answers the Host methods those tests reach as the root's topicsHost
-// (topics_wire.go) answers them for the same fixture, and leaves every other method nil: a test that reaches one
+// component runs on tp1Host, which answers the Host methods those tests reach as the root's assembly Host
+// answers them for the same fixture, and leaves every other method nil: a test that reaches one
 // panics instead of reading a made-up answer. Each copy names the root code it copies.
 
 // nilTopicsHostTP1 is the rest of the Host, nil. tp1Host embeds it one level below the FakeBase, so the base's

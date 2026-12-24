@@ -38,7 +38,7 @@ func (g unasked) Covers(info InfoUse) bool {
 	return false
 }
 
-// rootGrant is the root's extensionGrant's rule (its sceneuse_wire.go), for the nil Grant's test: an extension the user
+// rootGrant is the root's extensionGrant's rule (in extension_trust.go), for the nil Grant's test: an extension the user
 // owns covers everything; a third-party one covers information whose categories are all known and all granted.
 type rootGrant struct {
 	owner      bool

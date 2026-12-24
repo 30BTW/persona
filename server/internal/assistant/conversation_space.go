@@ -50,6 +50,22 @@ func (b *convSpaceBook) learnLocked(id, space string) {
 	}
 }
 
+// conversationTopicNoteSpace notes the space machine's conversation id runs in: an assistant conversation's run space,
+// from its row as its machine lists it (listed), or the main conversation's. False when it is neither, and nothing
+// was noted.
+func (s *Service) conversationTopicNoteSpace(ctx context.Context, machine, id string, row proto.Session, listed bool) bool {
+	if listed && !row.LogicalPlaceholder && s.isAssistantRow(row) {
+		s.noteConversationSpaces(ctx, []db.ConversationSpace{{MachineID: machine, SessionID: id, Space: runSpace(row)}})
+		return true
+	}
+	cfg := s.settings(ctx)
+	if id == cfg.Main && machine == cfg.mainRouteMachine() {
+		s.noteConversationSpaces(ctx, []db.ConversationSpace{{MachineID: machine, SessionID: id, Space: ""}})
+		return true
+	}
+	return false
+}
+
 func (s *Service) noteConversationSpaces(ctx context.Context, rows []db.ConversationSpace) {
 	rows = slices.DeleteFunc(slices.Clone(rows), func(r db.ConversationSpace) bool {
 		return r.SessionID == "" || r.MachineID == "" || !s.trackKnown(ctx, r.Space)

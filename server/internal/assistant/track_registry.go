@@ -57,6 +57,21 @@ func (p TrackPolicy) strictness() int {
 // strictPolicy turns every use rule on: sensitive information's outside its track, the health space's.
 var strictPolicy = TrackPolicy{Redact: true, HideFromExtensions: true, NoKBWrite: true, ConfirmOutbound: true, DenyMainRead: true}
 
+// policyOf sums up usage for information info as the switches the call sites read (TrackPolicy), each the rule of one
+// scene: the lock screen redacts, a third-party extension without grants is denied, the knowledge base is denied, a
+// hand-off is confirmed, and outside its track it is used only when on topic (which keeps the main chat's file tools
+// out of its track's directory). A switch is on for its rule or any stricter one, so a track rule that tightens a scene
+// past it (deny on the lock screen, say) never turns it off.
+func policyOf(info infoUse) TrackPolicy {
+	return TrackPolicy{
+		Redact:             usage(info, sceneLockScreen, extensionGrant{}) >= usageRedact,
+		HideFromExtensions: usage(info, sceneExtension, extensionGrant{}) == usageDeny,
+		NoKBWrite:          usage(info, sceneKBWrite, extensionGrant{}) == usageDeny,
+		ConfirmOutbound:    usage(info, sceneHandOff, extensionGrant{}) >= usageConfirm,
+		DenyMainRead:       usage(info, sceneElsewhere, extensionGrant{}) >= usageMinimal,
+	}
+}
+
 // The information categories (docs/assistant/health.md), checked here rather than in the database so adding one is a
 // code change with its use rules: infoCategoriesVersion goes up with every change to the list.
 const (

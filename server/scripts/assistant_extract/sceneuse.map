@@ -1,3 +1,6 @@
+# C11 shell removal: the root aliases, tables and forwarders now live in track_kinds.go, extensionGrant in
+# extension_trust.go and policyOf in track_registry.go. References below to "the root usage bridge" describe the
+# original move's hand edits.
 # The information-use rules' mappings (internal/assistant/sceneuse, #7891; docs/assistant/health.md "Using information
 # by scene"): the seven scenes, the six rules, what the rules know of a piece of information (InfoUse), the assistant's
 # own rule for each scene (BaseUsage) and a track's rules on top of it (Tables.Usage). The set uses no Service member,
@@ -8,12 +11,12 @@
 # The rewrite moves the file (a git rename) and exports what the rest of the package uses. Then the hand edits, which
 # the move's commit lists:
 # - The 23 root files the rewrite points at the package come back from the commit before the move (git checkout): the
-#   root keeps its own names for the library's types and constants as aliases (sceneuse_wire.go, below), so
+#   root keeps its own names for the library's types and constants as aliases (the root usage bridge, below), so
 #   track_kinds.go, track_registry.go and track_settings_test.go (#19908's lane) and the rest compile unchanged. Six
 #   lines then call the method that moved with its type, InfoUse's Sensitive (was infoUse's sensitive): one each in
 #   extension_trust.go, memory_assemble.go, memory_entity.go, memory_assemble_test.go, memory_assemble_ext_test.go
 #   and memory_extension_source_test.go.
-# - Delete the sceneuse/host.go it writes (a library has none). The sceneuse_wire.go it writes becomes the root's
+# - Delete the sceneuse/host.go it writes (a library has none). The root usage bridge it writes becomes the root's
 #   side: the aliases (scene, usageRule, infoUse, the seven scenes and the six rules), scenes (the library's
 #   Scenes()), usageTables, the forwarders usage and baseUsage (only track_settings_test.go calls baseUsage), and
 #   extensionGrant and policyOf, which stay in the root (below).

@@ -1,24 +1,26 @@
+# C11 shell removal: the root bridge's Host adapter now lives in kernel/assembly/topics.go and its accessor and typed
+# ports in service.go. References below to "the root topics bridge" describe the original move's hand edits.
 # The conversation topics component's mappings (internal/assistant/topics, #7891): a conversation's topic board, its
 # organization by the model after settled turns, its routes, the topics' section of <persona-context> and their
 # compaction recovery entry, and the topic summaries of the conversation list. Replay it from server/ on the commit
 # before the move, after the three preparation commits (keep the topics' reads of to-do and direction state in root
 # files of their own; ask the root for values where the topics read its settings and to-dos, which also puts the
-# history-not-ready check in topics_wire.go; give the tests that need no Service a file of their own):
+# history-not-ready check in the root topics bridge; give the tests that need no Service a file of their own):
 #   go run ./scripts/assistant_extract -tests -export-members \
 #     -set conversation_topics.go,conversation_topics_context.go,conversation_topics_evidence.go,conversation_topics_list.go,conversation_topics_routes.go,conversation_topics_worker.go,conversation_topics_unit_test.go \
 #     -state conversationTopicEvents,conversationTopicWorkers,conversationTopicJSON -field zztopics \
 #     -to internal/assistant/topics \
 #     -map scripts/assistant_extract/platform.map,scripts/assistant_extract/topics.map rewrite
-# Then the hand edits, which the move's commit lists: s.zztopics.X becomes s.topics().X (topics_wire.go makes the
+# Then the hand edits, which the move's commit lists: s.zztopics.X becomes s.topics().X (the root topics bridge makes the
 # component on first use, with its Host adapter, and the Service's field is the atomic pointer topicsComponent);
 # topics/host.go (the package doc, the layer, the Host over platform.Base and platform.Routes, and LogicalStore, the
 # root's logicalConversationStore method for method, which the Host's history reads take); the two Host methods for
 # the ident lines below that name c.host; topics/shared.go and topics/shared_test.go (the copies below);
 # topics/hooks.go (the worker book and the model the root's tests set and read: WorkersState and SetJSONModel), with
 # conversationTopicJSONModel renamed JSONModel, the type SetJSONModel takes (the codemod exports only what the rest of
-# the package uses, and the root names no such type); the parameter of TodoViews in topics_wire.go and one test's
+# the package uses, and the root names no such type); the parameter of TodoViews in the root topics bridge and one test's
 # local variable, renamed so they do not shadow the package; and the five names profile.go uses, which keep one-line
-# root forwarders in topics_wire.go so profile.go does not change.
+# root forwarders in the root topics bridge so profile.go does not change.
 # A later hand commit keeps the component's surface to what root production code uses: it takes the names the export
 # lines under "What the root's integration tests use" give (all but ModelTopic) back to their root names, and gives
 # the root's tests one-line wrappers in topics/hooks.go under the same names, except where production code selects the
@@ -31,10 +33,10 @@
 #   runs on, whether a board outlives its conversation, the linked to-dos' views and journeys, whether a linked to-do
 #   is open, and the track a compaction recovery hook belongs to. The component asks them through its Host.
 # - What the topics read of the settings and the spaces, and which history errors mean "not ready yet", which reads
-#   the root's logical refusals (topics_wire.go).
+#   the root's logical refusals (the root topics bridge).
 # - The root's integration tests of the topics, which build a Service.
 #
-# The root forwarders the move keeps in topics_wire.go, each a follow-up: attachConversationTopicSummaries,
+# The root forwarders the move keeps in the root topics bridge, each a follow-up: attachConversationTopicSummaries,
 # conversationTopicsFilterNeedsAction, errConversationTopicsUnavailable, filterConversationsByTopics and
 # writeConversationTopicError, for profile.go (Settings v2), which compiles unchanged. They go once profile.go can name
 # the component. LogicalStore goes once the root's logicalConversationStore moves to a package both can name.

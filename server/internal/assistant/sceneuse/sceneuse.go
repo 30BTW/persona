@@ -6,7 +6,8 @@
 // category) stay the assistant root package's, in its track_kinds.go, which checks each rule against them when a kind
 // or a track is saved. Usage reads them from the Tables the root builds from those same maps (NewTables), so a name
 // the check accepts is never one the rules ignore. The root keeps its own names for these types and constants as
-// aliases (its sceneuse_wire.go), which the comments in usage.go use, beside the extensions' grant, which is a Grant.
+// aliases (in the root's track_kinds.go), which the comments in usage.go use, beside the extensions' grant, which is
+// a Grant in extension_trust.go.
 //
 //persona:layer library
 package sceneuse

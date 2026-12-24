@@ -160,7 +160,7 @@ Collecting is not limited by track: every assistant conversation is tagged with 
 
 ## Using information by scene (#13246)
 
-What a piece of information may do is decided where it is used, by one function, `Tables.Usage` (`server/internal/assistant/sceneuse/usage.go`, which the assistant root package calls through its `usage`, in `server/internal/assistant/sceneuse_wire.go`), from what it is (its categories, whether they are all known, the track it came from) and where it goes. It never reads a track's name or kind: a track takes part only through its default categories, which everything from it carries.
+What a piece of information may do is decided where it is used, by one function, `Tables.Usage` (`server/internal/assistant/sceneuse/usage.go`, which the assistant root package calls through its `usage`, in `server/internal/assistant/track_kinds.go`), from what it is (its categories, whether they are all known, the track it came from) and where it goes. It never reads a track's name or kind: a track takes part only through its default categories, which everything from it carries.
 
 | # | Scene | General | Sensitive (any category, or not known) |
 | --- | --- | --- | --- |

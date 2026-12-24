@@ -33,7 +33,7 @@ import (
 
 // Host is what the topics take from the rest of the assistant: the platform's base and routes, and what they ask of
 // the other parts, each the root Service's member it names (docs/server/architecture.md "The assistant root
-// package"). The root's topics_wire.go implements it.
+// package"). kernel/assembly's topics Host adapter implements it.
 type Host interface {
 	platform.Base
 	platform.Routes

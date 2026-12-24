@@ -641,9 +641,69 @@ type Service struct {
 	// repomirrorsComponent is the repomirrors component (repositories.go: repomirrors() reads it, and makes it for a
 	// Service a test builds as a literal).
 	repomirrorsComponent atomic.Pointer[repomirrors.Component]
-	// topicsComponent is the conversation topics component (topics_wire.go: topics() reads it, and makes it for a
-	// Service a test builds as a literal).
+	// topicsComponent is the conversation topics component (topics() below reads it, and makes it for a Service a test
+	// builds as a literal).
 	topicsComponent atomic.Pointer[topics.Component]
+}
+
+// topics returns the conversation topics component, making it on first use. The component keeps its workers and book
+// in the Service's atomic pointer; its Host adapter and typed ports live in kernel/assembly.
+func (s *Service) topics() *topics.Component {
+	if c := s.topicsComponent.Load(); c != nil {
+		return c
+	}
+	s.topicsComponent.CompareAndSwap(nil, assembly.NewTopics(s, s, newTopicsPorts(s),
+		topics.WithExtensionSource(func() any { return s.ext }),
+		topics.WithSpaceHidden(s.extensionHides),
+		topics.WithSpaceDomain(func(ctx context.Context, space string) string { return s.spaceProfile(ctx, space).Domain }),
+		topics.WithOutwardReader(s.outwardReader)))
+	return s.topicsComponent.Load()
+}
+
+func newTopicsPorts(s *Service) assembly.TopicsPorts {
+	return assembly.TopicsPorts{
+		ConversationLink: func(session, machine string) string {
+			return s.logicalHistory().ConversationLink(session, machine, s.id)
+		},
+		AutoOn:              s.conversationTopicsAutoOn,
+		ContextOn:           s.conversationTopicsContextOn,
+		ConversationEvent:   s.conversationEvent,
+		HistoryEligible:     s.historyEligible,
+		HistorySession:      s.historySession,
+		IsBackgroundSession: s.isBackgroundSession,
+		IsGuest:             s.isGuest,
+		KnowledgeModel:      func() topics.JSONModel { return s.models().PurposeModel("kb") },
+		LogicalChanged:      func() { s.logicalHistory().LogicalChanged() },
+		LogicalConversationSpace: func(ctx context.Context, c *db.LogicalConversation) (string, bool) {
+			return s.logicalHistory().LogicalConversationSpace(ctx, c)
+		},
+		LogicalFullItem: s.logicalFullItem,
+		LogicalHistoryPage: func(ctx context.Context, st topics.LogicalStore, c *db.LogicalConversation, p historyParams) (historyPage, error) {
+			return s.logicalHistoryPage(ctx, st, c, p)
+		},
+		NoteSpace:           s.conversationTopicNoteSpace,
+		Persistent:          s.conversationTopicBoardPersistent,
+		PhysicalAliases:     s.physicalAliases,
+		PhysicalHistoryCall: s.physicalHistoryCall,
+		PhysicalSameMachine: s.physicalSameMachine,
+		RecoverySpace:       s.conversationTopicsRecoverySpace,
+		RequestMachine:      s.conversationTopicRequestMachine,
+		SourceExecutionIdentity: func(ctx context.Context, machine string, row proto.Session, listed bool) string {
+			if agent := sessionEngineAgent(row); listed && models.AssistantKind(agent) != "" {
+				if id := proto.AssistantExecutionIdentity(agent, row.SourceKind, row.SourceInstanceID, row.Launcher); id != "" {
+					return id
+				}
+			}
+			launcher := s.settings(ctx).Launcher
+			agent := s.models().LauncherAgent(ctx, machine, launcher)
+			return proto.AssistantExecutionIdentity(cmp.Or(models.AssistantKind(agent), "claude"), "", "", launcher)
+		},
+		SpaceConversationOnMachine: s.spaceConversationOnMachine,
+		TodoJourney:                s.conversationTopicTodoJourney,
+		TodoOpen:                   s.conversationTopicTodoOpen,
+		TodoViews:                  s.conversationTopicTodoViews,
+		WithRequestDeviceMemo:      withRequestDeviceMemo,
+	}
 }
 
 // machineHandoff moves the owner's agents to another computer as one background job. It holds no state, so the root

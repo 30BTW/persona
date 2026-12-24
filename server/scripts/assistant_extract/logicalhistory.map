@@ -26,7 +26,7 @@ Replay it from server/ on the commit before the move, after the preparation comm
 # The root forwarders the move keeps in the original root shell, each a follow-up:
 # - For files #19908's lane owns, which compile unchanged; they go when that lane can name the component:
 #   visibleSegments (supervise_owner_result.go) and physicalHistoryCall (todo_context_snapshot.go).
-# - For the topics component's adapter (topics_wire.go: physicalHistoryCall, logicalHistoryPage, logicalFullItem) and
+# - For the topics component's adapter (kernel/assembly/topics.go: physicalHistoryCall, logicalHistoryPage, logicalFullItem) and
 #   the root's topics test (conversation_topics_test.go: logicalPageLimit, a one-line copy over histguard), which the
 #   move leaves as they are; they go when those files are next edited.
 # - visibleSegments also for conversations_switch_fresh_segment_test.go, whose import of the component would add a

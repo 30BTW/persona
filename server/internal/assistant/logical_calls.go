@@ -1301,7 +1301,7 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 // lane (#19908: supervise_owner_result.go, todo_context_snapshot.go) until that lane can name the component, and
 // visibleSegments also conversations_switch_fresh_segment_test.go, whose import of the component would add a root
 // test line. physicalHistoryCall, logicalHistoryPage and logicalFullItem serve the topics component's adapter
-// (topics_wire.go), and logicalPageLimit, a one-line copy over histguard's, the root's topics test
+// (kernel/assembly/topics.go), and logicalPageLimit, a one-line copy over histguard's, the root's topics test
 // (conversation_topics_test.go), until those files are next edited.
 func visibleSegments(c *db.LogicalConversation) []logwire.Segment {
 	return logicalhistory.VisibleSegments(c)
