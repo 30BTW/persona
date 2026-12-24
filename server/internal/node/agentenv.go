@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 )
 
 // An Agent the node starts runs in a pane, with its engine's environment and not the node's: herdr's server keeps the
@@ -90,7 +91,7 @@ func (n *Node) agentCommandWithOpGuard(cmd string, q func(string) string, opGuar
 	}
 	guardPrefix := ""
 	if opGuard {
-		guardPrefix = opGuardCommandPrefix(n.dir, q, fish)
+		guardPrefix = secgate.OpGuardCommandPrefix(n.dir, q, fish)
 	}
 	hookPrefix := launchhook.CommandPrefix(q)
 	if fish {

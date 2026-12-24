@@ -173,7 +173,7 @@ func writeGeneratedFiles(dir string, files []generatedFile) error {
 			return err
 		}
 	}
-	if err := ensureOpGuard(dir); err != nil {
+	if err := secgate.EnsureOpGuard(dir); err != nil {
 		return err
 	}
 	// The skills the agents Persona starts load, by version (agentplugin.go): the current one is written beside the

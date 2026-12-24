@@ -54,20 +54,10 @@ func TestOpGuardSwitch(t *testing.T) {
 	if code, out := call(t, mux, "PUT", "/api/v1/machines/mac/op-guard", `{"on": false}`); code != 200 || out["on"] != false {
 		t.Fatalf("turned off: %d %v", code, out)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	eventually(t, 2*time.Second, "the node being told the guard is off, with its claude_dirs", func() bool {
 		said, withDirs := opGuardCalls(seen())
-		if len(said) > 0 && !said[len(said)-1] {
-			if !withDirs[len(withDirs)-1] {
-				t.Fatalf("node.configure without claude_dirs: %v", seen())
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the node was not told: %v", said)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return len(said) > 0 && !said[len(said)-1] && withDirs[len(withDirs)-1]
+	})
 	var stored bool
 	if ok, err := h.opts.Store.Setting(context.Background(), opGuardKey("mac"), &stored); !ok || err != nil || stored {
 		t.Fatalf("kept in settings: ok=%v err=%v value=%v", ok, err, stored)

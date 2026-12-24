@@ -516,7 +516,7 @@ Persona enforces defense in depth across every Agent and Assistant session it st
 the `personad` node process itself, `pluginHost` extension processes (`onepassword node`), and user-opened terminals
 completely untouched:
 
-1. **Process environment layer (`server/internal/node/op_guard.go`)**: Persona injects
+1. **Process environment layer (`server/internal/node/secgate/op_guard.go`)**: Persona injects
    `OP_BIOMETRIC_UNLOCK_ENABLED=false` and `OP_CONFIG_DIR=<nodeDir>/op-guard/config` (a Persona-managed empty
    directory) into every Persona-started Agent and Assistant session environment (start tabs, `agentCommand`,
    `codex-start`, `tab-start`, `personad launch`, Codex app-server daemon starts, runtime bridges (Antigravity,
@@ -552,7 +552,8 @@ turned off for that computer only (#25340):
   real `op`. Only an `op` called there by absolute path still carries the guard's variables until the session restarts.
   Turning the guard back on applies the same way.
 - **Platforms**: macOS has all three layers and Linux the environment and the shim. Windows has none, so there is
-  nothing to turn off: `persona_settings` says so and refuses a change for a Windows computer.
+  nothing to turn off. `persona_settings` says for each Windows and Linux computer what is missing there, and refuses
+  a change for a Windows computer.
 - **Not a sandbox**: the node's marker is a file of the same user as the Agent's session. The guard stops ordinary `op`
   calls, not a process that sets out to disarm it.
 - **Unchanged either way**: the `personad` node process, `pluginHost` extension processes and the user's own terminals

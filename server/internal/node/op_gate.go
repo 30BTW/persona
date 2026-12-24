@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -596,9 +597,9 @@ func opBashVerdict(cmd string) string {
 }
 
 // opBashVerdictOn is opBashVerdict for the node whose directory is nodeDir: nothing is refused while the owner has the
-// guard off on that machine (op_guard.go opGuardAllowed, #25340).
+// guard off on that machine (op_guard.go secgate.OpGuardAllowed, #25340).
 func opBashVerdictOn(nodeDir, cmd string) string {
-	if opGuardAllowed(nodeDir) {
+	if secgate.OpGuardAllowed(nodeDir) {
 		return ""
 	}
 	return opBashVerdict(cmd)

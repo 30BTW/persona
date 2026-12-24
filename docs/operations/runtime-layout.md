@@ -189,7 +189,7 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `claude-hooks/` | [Node Assistant integration](../../server/internal/node/generated.go) | No | No | Node-generated Claude Code hooks for Agents. |
 | `claude-settings.json` | [Node Assistant integration](../../server/internal/node/generated.go) | No | No | Node-generated Claude Code fallback settings for Agents. |
 | `claude-live-replies/` | [Node Claude integration](../../server/internal/node/hooksplugin.go) | No | No | Generated integration for displaying live replies in Agent terminals. |
-| `op-guard/` | [Node 1Password CLI guard](../../server/internal/node/op_guard.go) | No | No | Node-generated 1Password CLI guard for Agent sessions and the owner's per-machine choice the hub sends again. |
+| `op-guard/` | [Node 1Password CLI guard](../../server/internal/node/secgate/op_guard.go) | No | No | Node-generated 1Password CLI guard for Agent sessions and the owner's per-machine choice the hub sends again. |
 | `codex-app-history/` | [Node Codex integration](../../server/internal/node/codex_apphistory_shim.go) | No | No | Node-local projection of Codex App transcripts. |
 | `codex-start-*/` | [Node Codex launcher](../../server/internal/node/codex_start.go) | No | No | Node-local launch handoff for a pending Codex start. |
 | `ccd-session-presets.json` | [Node Claude Desktop integration](../../server/internal/node/agentexec/claude/desktop/claude_desktop_envs.go) | No | No | Optional Node-local Claude Desktop launch presets. |

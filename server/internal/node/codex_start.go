@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/node/startreceipt"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
@@ -792,7 +793,7 @@ func codexShellEnvCarriers(assignments []string) (args, env []string) {
 const codexNativeStartScript = `
 builtin cd -- "$1" || exit
 shift
-` + codexShellRestoreEnv + opGuardShellRestorePathSnippet + `
+` + codexShellRestoreEnv + secgate.OpGuardShellRestorePathSnippet + `
 if [[ -n "${PERSONA_MODEL_SOURCE_BIN-}" && -n "${PERSONA_MODEL_SOURCE_HOSTS-}" ]]; then
   function __persona_source_codex { "${PERSONA_MODEL_SOURCE_BIN}" model-source codex "$@"; }
   if [[ -n "${ZSH_VERSION-}" ]] && (( $+functions[codex] )); then
@@ -846,11 +847,11 @@ func codexRunnerPorts() codexstart.RunnerPorts {
 		ShellProgram:           codexStartShellProgram,
 		ShellFlag:              shellFlag,
 		NativeScript:           codexNativeStartScript,
-		OpGuardActive:          opGuardActive,
+		OpGuardActive:          secgate.OpGuardActive,
 		OpGuardEnv:             withOpGuardEnv,
-		OpGuardList:            opGuardEnvList,
-		OpGuardCarrier:         func() string { return opGuardBinCarrierEnv },
-		OpGuardBinDir:          opGuardBinDir,
+		OpGuardList:            secgate.OpGuardEnvList,
+		OpGuardCarrier:         func() string { return secgate.OpGuardBinCarrierEnv },
+		OpGuardBinDir:          secgate.OpGuardBinDir,
 		NodeDataDir:            nodeclient.DataDir,
 		ModelSourceEnv:         modelSourceEnvironment,
 		AdoptSourceHosts:       adoptSourceHosts,

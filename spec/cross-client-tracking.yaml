@@ -2002,7 +2002,7 @@ items:
     clients:
       server:
         status: shipped
-        note: "`devices/op_guard.go` keeps the switch and sends `node.configure op_guard`; `node/op_guard.go` applies it to the environment, the PATH shim and the PreToolUse gate; `hub/self_settings_opguard.go` adds `agents.op_guard`."
+        note: "`devices/op_guard.go` keeps the switch and sends `node.configure op_guard`; `node/secgate/op_guard.go` applies it to the environment, the PATH shim and the PreToolUse gate; `hub/httpauth/self_settings_opguard.go` adds `agents.op_guard`."
       web:
         status: gap
         note: No settings row yet; the switch is reachable through the API and the assistant's `persona_settings`.
@@ -2020,8 +2020,8 @@ items:
       issues: [25340]
       paths:
         - server/internal/devices/op_guard.go
-        - server/internal/node/op_guard.go
-        - server/internal/hub/self_settings_opguard.go
+        - server/internal/node/secgate/op_guard.go
+        - server/internal/hub/httpauth/self_settings_opguard.go
         - docs/extensions/secret-providers.md
   - id: model-names-and-reply-model
     title: Friendly model names, the answering model on each reply, and switches that are no message

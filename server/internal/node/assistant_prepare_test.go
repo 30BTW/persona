@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 )
 
@@ -62,8 +63,8 @@ func TestAssistantPreparePerDirectory(t *testing.T) {
 				env, release := n.assistantLarkEnv(cwd, "")
 				release()
 				wantPath := n.assistantBin(cwd) + string(os.PathListSeparator) + os.Getenv("PATH")
-				if opGuardActive(n.dir) {
-					wantPath = n.assistantBin(cwd) + string(os.PathListSeparator) + prependPathList(os.Getenv("PATH"), opGuardBinDir(n.dir))
+				if secgate.OpGuardActive(n.dir) {
+					wantPath = n.assistantBin(cwd) + string(os.PathListSeparator) + prependPathList(os.Getenv("PATH"), secgate.OpGuardBinDir(n.dir))
 				}
 				if !slices.Contains(env, "PERSONA_ASSISTANT_BIN="+n.assistantBin(cwd)) ||
 					!slices.Contains(env, "PATH="+wantPath) {

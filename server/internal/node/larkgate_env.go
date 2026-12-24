@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	larkgate "github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 )
 
 // spaceMain is PERSONA_SPACE outside any space: the assistant's main conversations and the ones beside them.
@@ -90,9 +91,9 @@ func (n *Node) assistantLarkEnvWithLease(cwd, session string, sessionScoped bool
 	defer cancel()
 	cfg := n.assistantLark(ctx)
 	basePath := os.Getenv("PATH")
-	if opGuardActive(n.dir) {
-		_ = ensureOpGuard(n.dir)
-		basePath = prependPathList(basePath, opGuardBinDir(n.dir))
+	if secgate.OpGuardActive(n.dir) {
+		_ = secgate.EnsureOpGuard(n.dir)
+		basePath = prependPathList(basePath, secgate.OpGuardBinDir(n.dir))
 	}
 	path := bin + string(os.PathListSeparator) + basePath
 	// Non-login shells may lack the CLI's install directory. Keep existing commands first.
@@ -104,7 +105,7 @@ func (n *Node) assistantLarkEnvWithLease(cwd, session string, sessionScoped bool
 	}
 	env = []string{"PATH=" + path, "PERSONA_ASSISTANT_BIN=" + bin,
 		"PERSONA_SPACE=" + space}
-	env = append(env, opGuardEnvList(n.dir)...)
+	env = append(env, secgate.OpGuardEnvList(n.dir)...)
 	if kind := n.trackKind(cwd); kind != "" {
 		env = append(env, trackKindEnv+"="+kind) // track_kind_env.go
 	}

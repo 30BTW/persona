@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -137,12 +138,12 @@ func (n *Node) startEffortRemote(ctx context.Context, home, endpoint, exe string
 			// Load the launcher's shell environment, then restore the selected Codex home and the
 			// 1Password CLI guard after interactive rc files run.
 			restore := []string{"CODEX_HOME=" + home}
-			if opGuardActive(n.dir) {
-				restore = append(restore, opGuardEnvList(n.dir)...)
-				restore = append(restore, opGuardBinCarrierEnv+"="+opGuardBinDir(n.dir))
+			if secgate.OpGuardActive(n.dir) {
+				restore = append(restore, secgate.OpGuardEnvList(n.dir)...)
+				restore = append(restore, secgate.OpGuardBinCarrierEnv+"="+secgate.OpGuardBinDir(n.dir))
 			}
 			shell := codexStartShellProgram()
-			plan := codexstart.PlanDaemonCommand(shell, shellFlag(shell), codexShellRestoreEnv, opGuardShellRestorePathSnippet,
+			plan := codexstart.PlanDaemonCommand(shell, shellFlag(shell), codexShellRestoreEnv, secgate.OpGuardShellRestorePathSnippet,
 				"persona-codex-daemon", daemonDir, exe, restore)
 			cmd = exec.CommandContext(ctx, plan.Program(), plan.Args()...)
 			daemonExtraEnv = plan.ExtraEnv()

@@ -31,7 +31,7 @@ func (h *Hub) appendScalarSelfSettings(out []selfSetting, withStore, withPush bo
 		}
 		rm, sm = h.manualRead, h.saveManualRead
 	}
-	httpauth.HubSelfSettingSpecs(h.userLang, pushOn, setPush, rd, wr, h.assistantUpdated, rm, sm, func(k, t, a, v string, g func(context.Context) (string, error), fn func(context.Context, json.RawMessage) (string, func(context.Context) (string, error), error)) {
+	add := func(k, t, a, v string, g func(context.Context) (string, error), fn func(context.Context, json.RawMessage) (string, func(context.Context) (string, error), error)) {
 		out = append(out, selfSetting{key: k, title: t, about: a, value: v, get: g, set: func(c context.Context, r json.RawMessage) (*selfChange, error) {
 			s, ap, err := fn(c, r)
 			if err != nil {
@@ -43,6 +43,12 @@ func (h *Hub) appendScalarSelfSettings(out []selfSetting, withStore, withPush bo
 			}
 			return sc, nil
 		}})
-	})
+	}
+	httpauth.HubSelfSettingSpecs(h.userLang, pushOn, setPush, rd, wr, h.assistantUpdated, rm, sm, add)
+	if withStore {
+		httpauth.OpGuardSetting(h.userLang, h.machineList, func(c context.Context, mid, method, path string, body, out any) error {
+			return h.managerHTTP(c, h.machineOwner(mid), method, path, body, out)
+		}, add)
+	}
 	return out
 }

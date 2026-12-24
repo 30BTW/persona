@@ -13,13 +13,14 @@ import (
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
 // inAgentEnv is agentCommand's line for cmd in an sh-family pane of a node whose directory is dir, written out: what
 // tests that look at a whole typed command expect.
 func inAgentEnv(dir, cmd string, q func(string) string) string {
-	return "unset " + strings.Join(agentUnsetNames(), " ") + " && PERSONA_HOME=" + q(dir) + " " + agentMarkEnv + " " + opGuardCommandPrefix(dir, q, false) + cmd
+	return "unset " + strings.Join(agentUnsetNames(), " ") + " && PERSONA_HOME=" + q(dir) + " " + agentMarkEnv + " " + secgate.OpGuardCommandPrefix(dir, q, false) + cmd
 }
 
 // jsonPrefix is s as the fake herdr's trace prints it (JSON, & as \u0026) without its closing quote: what a check on
@@ -185,7 +186,7 @@ func TestAgentCommandByShell(t *testing.T) {
 			t.Errorf("%s: %q\nwant %q", sh, got, want)
 		}
 	}
-	if got, want := n.agentCommand(cmd, shellQuote, "/opt/homebrew/bin/fish"), "PERSONA_HOME="+shellQuote(n.dir)+" "+agentMarkEnv+" "+agentWriteBoundaryOff+" "+opGuardCommandPrefix(n.dir, shellQuote, true)+cmd; got != want {
+	if got, want := n.agentCommand(cmd, shellQuote, "/opt/homebrew/bin/fish"), "PERSONA_HOME="+shellQuote(n.dir)+" "+agentMarkEnv+" "+agentWriteBoundaryOff+" "+secgate.OpGuardCommandPrefix(n.dir, shellQuote, true)+cmd; got != want {
 		t.Errorf("fish: %q, want %q", got, want)
 	}
 	if got := n.agentCommand(cmd, shellQuote, "/bin/zsh", "/opt/homebrew/bin/fish"); strings.HasPrefix(got, "unset") {

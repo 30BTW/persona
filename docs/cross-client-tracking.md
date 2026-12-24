@@ -999,7 +999,7 @@
 2. **Impact**: An owner at their desk can let Agents run the 1Password CLI and approve it themselves, while unattended computers keep the guard.
 3. **Rollout**: Additive route and node.configure field; a hub or node that never says keeps the guard on, and the assistant can already change it through `persona_settings` with a phone card.
 4. **Client status**:
-   - **Server** (`shipped`): `devices/op_guard.go` keeps the switch and sends `node.configure op_guard`; `node/op_guard.go` applies it to the environment, the PATH shim and the PreToolUse gate; `hub/self_settings_opguard.go` adds `agents.op_guard`.
+   - **Server** (`shipped`): `devices/op_guard.go` keeps the switch and sends `node.configure op_guard`; `node/secgate/op_guard.go` applies it to the environment, the PATH shim and the PreToolUse gate; `hub/httpauth/self_settings_opguard.go` adds `agents.op_guard`.
    - **Web** (`gap`): No settings row yet; the switch is reachable through the API and the assistant's `persona_settings`.
    - **iOS** (`gap`): No settings row yet; the switch is reachable through the API and the assistant's `persona_settings`.
    - **Android** (`gap`): No settings row yet; the switch is reachable through the API and the assistant's `persona_settings`.
@@ -1007,7 +1007,7 @@
 5. **Exit bar**: Every client with machine settings shows the switch for each computer, reads and writes the route, and hides it on a hub without the route.
 6. **Evidence**:
    - Issues: [#25340](https://github.com/nwverse/persona/issues/25340)
-   - Paths: `server/internal/devices/op_guard.go`, `server/internal/node/op_guard.go`, `server/internal/hub/self_settings_opguard.go`, `docs/extensions/secret-providers.md`
+   - Paths: `server/internal/devices/op_guard.go`, `server/internal/node/secgate/op_guard.go`, `server/internal/hub/httpauth/self_settings_opguard.go`, `docs/extensions/secret-providers.md`
 
 ### model-names-and-reply-model
 
