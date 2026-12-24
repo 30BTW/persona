@@ -340,7 +340,7 @@ func (c *Component) SummaryTarget(ctx context.Context, machine, id, operation st
 	if err == nil && operation != "" {
 		for _, b := range state.Batches {
 			for _, item := range b.Items {
-				if !item.Cancel && item.Machine == machine && item.ConversationID == id && item.OperationID == operation && item.pending() {
+				if !item.Cancel && item.ConversationID == id && item.OperationID == operation && item.pending() && c.sameMachine(item.Machine, machine) {
 					return item.step(b.ID)
 				}
 			}

@@ -423,6 +423,7 @@ class HttpAssistantManagement private constructor(
         val _ = request(
             method = "DELETE",
             segments = listOf("api", "v1", "assistant", "conversations", session.sessionId, "model"),
+            query = buildMap { if (session.machineId.isNotBlank()) put("machine_id", session.machineId) },
             client = modelPickHttp,
         )
     }

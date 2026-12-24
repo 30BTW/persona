@@ -97,9 +97,18 @@ type Policy func(context.Context, *ConversationSwitchState, time.Time) bool
 // Component coordinates batch progress and schedules background checks.
 type Component struct {
 	host                 Host
+	sameMachine          func(a, b string) bool
 	policies             []Policy
 	conversationSwitches conversationSwitchBook
 }
 
 // New runs policies in order on each working copy.
-func New(h Host, policies ...Policy) *Component { return &Component{host: h, policies: policies} }
+func New(h Host, policies ...Policy) *Component {
+	return NewWithMachines(h, func(a, b string) bool { return a == b }, policies...)
+}
+
+// NewWithMachines lets the journal recognize a computer after its id changes.
+// Keep the original item intact for receipt and version checks.
+func NewWithMachines(h Host, sameMachine func(a, b string) bool, policies ...Policy) *Component {
+	return &Component{host: h, sameMachine: sameMachine, policies: policies}
+}

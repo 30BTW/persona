@@ -130,7 +130,7 @@ func (s *Service) convswitch() *convswitch.Component {
 	if c := s.convswitchComponent.Load(); c != nil {
 		return c
 	}
-	s.convswitchComponent.CompareAndSwap(nil, assembly.NewConvSwitch(s, s, assembly.ConvSwitchPorts{
+	s.convswitchComponent.CompareAndSwap(nil, assembly.NewConvSwitch(s, s, s.physicalSameMachine, assembly.ConvSwitchPorts{
 		AccessibleConversationOnMachine: func(ctx context.Context, machine, self, id string) (proto.Session, error) {
 			return s.accessibleConversationOnMachine(ctx, machine, self, id)
 		},
@@ -322,7 +322,7 @@ func (l logicalSwitches) Apply(ctx context.Context, q convswitch.ConditionalSwit
 		return convswitch.Receipt{}, err
 	}
 	if q.Reset() {
-		if err := modelsNow.ResetConversationPick(q.PickContext(ctx, ""), id); err != nil {
+		if err := modelsNow.ResetConversationPick(models.WithPickMachine(q.PickContext(ctx, ""), m), id); err != nil {
 			return convswitch.Receipt{}, err
 		}
 		return q.Operation().Accepted(""), nil

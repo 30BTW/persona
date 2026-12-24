@@ -533,83 +533,83 @@ func TestExternalClearRetryUsesTheSameServerOwnedSession(t *testing.T) {
 }
 
 func TestExternalClearRetryCannotOverwriteConcurrentPick(t *testing.T) {
-	s, f, l := externalPickFixture(t)
-	original := pickExternal(t, s, l, "vendor/model-one")
-	if _, err := s.clearMain(t.Context(), "main"); err != nil {
-		t.Fatal(err)
-	}
-	f.failAssistant = errors.New("example node unavailable")
-	if _, err := s.startMain(t.Context(), StartParams{Text: "hi"}); err == nil {
-		t.Fatal("the first start unexpectedly succeeded")
-	}
-	f.failAssistant = nil
-	s.work.eventWrites.Wait() // the failed send's diagnostics must finish before this fixture swaps its Store accessor
-	waitFor(t, "the backfill's read of the to-dos", s.spaceBackfillScanIdle)
-	h := s.loadHandoff(t.Context())
-	if h.For == "" {
-		t.Fatal("the first start did not reserve its ID")
-	}
-	userHeld, releaseUser := make(chan struct{}), make(chan struct{})
-	userDone := make(chan error, 1)
-	changed := models.ModelPick{MachineID: "server", Launcher: "gw", Model: "user-model", At: time.Now().UTC()}
-	go func() {
-		userDone <- s.models().UpdateModelPick(t.Context(), h.For, func(current models.ModelPick, had bool) (*models.ModelPick, bool) {
-			if !had || current != original {
-				t.Errorf("reserved selection changed before the user edit: %+v %v", current, had)
+	for _, machine := range []string{"server", "other"} {
+		s, f, l := externalPickFixture(t)
+		original := pickExternal(t, s, l, "vendor/model-one")
+		if _, err := s.clearMain(t.Context(), "main"); err != nil {
+			t.Fatal(err)
+		}
+		f.failAssistant = errors.New("example node unavailable")
+		if _, err := s.startMain(t.Context(), StartParams{Text: "hi"}); err == nil {
+			t.Fatal("the first start unexpectedly succeeded")
+		}
+		f.failAssistant = nil
+		s.work.eventWrites.Wait() // the failed send's diagnostics must finish before this fixture swaps its Store accessor
+		waitFor(t, "the backfill's read of the to-dos", s.spaceBackfillScanIdle)
+		h := s.loadHandoff(t.Context())
+		if h.For == "" {
+			t.Fatal("the first start did not reserve its ID")
+		}
+		userHeld, releaseUser := make(chan struct{}), make(chan struct{})
+		userDone := make(chan error, 1)
+		changed := models.ModelPick{MachineID: machine, Launcher: "gw", Model: "user-model", At: time.Now().UTC()}
+		go func() {
+			userDone <- s.models().UpdateModelPick(t.Context(), h.For, func(current models.ModelPick, had bool) (*models.ModelPick, bool) {
+				if !had || current != original {
+					t.Errorf("reserved selection changed before the user edit: %+v %v", current, had)
+				}
+				close(userHeld)
+				<-releaseUser
+				return &changed, true
+			})
+		}()
+		<-userHeld
+		// Pause the retry after it checked the handoff but before it acquires the pick book's write lock.
+		// The user already holds that lock; their choice therefore commits first, without timing assumptions.
+		type retryKey struct{}
+		var arm, blocked atomic.Bool
+		waiting, releaseRetry := make(chan struct{}), make(chan struct{})
+		base := s.store()
+		wrapped := &storeOver{Store: base, setting: func(ctx context.Context, key string, out any) (bool, error) {
+			ok, err := base.Setting(ctx, key, out)
+			if key == mainHandoffKey && err == nil && ctx.Value(retryKey{}) == true && !blocked.Load() {
+				arm.Store(true)
 			}
-			close(userHeld)
-			<-releaseUser
-			return &changed, true
+			return ok, err
+		}}
+		s.setStore(func() Store {
+			if arm.CompareAndSwap(true, false) {
+				blocked.Store(true)
+				close(waiting)
+				<-releaseRetry
+			}
+			return wrapped
 		})
-	}()
-	<-userHeld
-	// Pause the retry after it checked the handoff but before it acquires the pick book's write lock.
-	// The user already holds that lock; their choice therefore commits first, without timing assumptions.
-	type retryKey struct{}
-	var arm, blocked atomic.Bool
-	waiting, releaseRetry := make(chan struct{}), make(chan struct{})
-	base := s.store()
-	wrapped := &storeOver{Store: base, setting: func(ctx context.Context, key string, out any) (bool, error) {
-		ok, err := base.Setting(ctx, key, out)
-		if key == mainHandoffKey && err == nil && ctx.Value(retryKey{}) == true && !blocked.Load() {
-			arm.Store(true)
+		retryDone := make(chan error, 1)
+		go func() {
+			_, _, _, err := s.prepareExternalMain(context.WithValue(t.Context(), retryKey{}, true), StartParams{}, h)
+			retryDone <- err
+		}()
+		select {
+		case <-waiting:
+		case <-time.After(time.Second):
+			close(releaseUser)
+			close(releaseRetry)
+			t.Fatal("the retry did not reach the controlled pick-write boundary")
 		}
-		return ok, err
-	}}
-	s.setStore(func() Store {
-		if arm.CompareAndSwap(true, false) {
-			blocked.Store(true)
-			close(waiting)
-			<-releaseRetry
-		}
-		return wrapped
-	})
-	retryDone := make(chan error, 1)
-	go func() {
-		_, _, _, err := s.prepareExternalMain(context.WithValue(t.Context(), retryKey{}, true), StartParams{}, h)
-		retryDone <- err
-	}()
-	select {
-	case <-waiting:
-	case <-time.After(time.Second):
 		close(releaseUser)
+		if err := <-userDone; err != nil {
+			close(releaseRetry)
+			t.Fatal(err)
+		}
 		close(releaseRetry)
-		t.Fatal("the retry did not reach the controlled pick-write boundary")
-	}
-	close(releaseUser)
-	if err := <-userDone; err != nil {
-		close(releaseRetry)
-		t.Fatal(err)
-	}
-	close(releaseRetry)
-	if err := <-retryDone; err == nil {
-		t.Fatal("the retry overwrote a concurrent user choice")
-	}
-	if kept, ok := s.models().ModelPickOf(t.Context(), "server", h.For); !ok || kept != changed {
-		t.Fatalf("the retry replaced the user's new choice: %+v %v", kept, ok)
-	}
-	if next := s.loadHandoff(t.Context()); next.For != h.For || next.Pick == nil || *next.Pick != original || len(f.sends) != 0 {
-		t.Fatalf("a conflicted retry consumed its handoff or ran: %+v sends=%v", next, f.sends)
+		requireExternalError(t, <-retryDone, "scope_required")
+		if kept, ok := s.models().ModelPickOf(t.Context(), machine, h.For); !ok || kept != changed {
+			t.Fatalf("the retry replaced the user's new choice: %+v %v", kept, ok)
+		}
+		if next := s.loadHandoff(t.Context()); next.For != h.For || next.Pick == nil || *next.Pick != original || len(f.sends) != 0 {
+			t.Fatalf("a conflicted retry consumed its handoff or ran: %+v sends=%v", next, f.sends)
+		}
 	}
 }
 

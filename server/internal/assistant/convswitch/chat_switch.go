@@ -57,7 +57,7 @@ func (c *Component) ChatSwitch(ctx context.Context, q assistantwire.ChatModelSwi
 	for _, batch := range state.Batches {
 		for _, item := range batch.Items {
 			if item.OperationID == op {
-				if item.Machine != machine || item.ConversationID != sid {
+				if item.ConversationID != sid || !c.sameMachine(item.Machine, machine) {
 					return refused, nil
 				}
 				return chatResult(item), nil

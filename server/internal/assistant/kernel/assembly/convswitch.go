@@ -34,9 +34,9 @@ type convSwitchPorts struct {
 }
 
 // NewConvSwitch constructs the conversation switch book on the root's narrow ports.
-func NewConvSwitch(base platform.Base, routes platform.Routes, p ConvSwitchPorts,
+func NewConvSwitch(base platform.Base, routes platform.Routes, sameMachine func(string, string) bool, p ConvSwitchPorts,
 	policies ...convswitch.Policy) *convswitch.Component {
-	return convswitch.New(convSwitchHost{Base: base, Routes: routes, convSwitchPorts: p}, policies...)
+	return convswitch.NewWithMachines(convSwitchHost{Base: base, Routes: routes, convSwitchPorts: p}, sameMachine, policies...)
 }
 
 type convSwitchHost struct {

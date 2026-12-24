@@ -140,7 +140,7 @@ func (c *Component) followDefaults(ctx context.Context, out *assistantwire.Model
 	resetCtx := context.WithValue(ctx, followDefaultsResetKey{}, true)
 	kept := out.Conversations[:0]
 	for _, pick := range follow {
-		if err := c.SetModelPick(resetCtx, string(pick.SessionID), nil); err != nil {
+		if err := c.SetModelPick(WithPickMachine(resetCtx, string(pick.MachineID)), string(pick.SessionID), nil); err != nil {
 			c.host.Logf("switch all: follow the defaults in %s: %v", textfmt.Short(string(pick.SessionID)), err)
 			out.Skipped = append(out.Skipped, assistantwire.ModelSwitchSkipped{
 				Kind: assistantwire.ModelSwitchTargetKindConversation, ID: assistantwire.ModelSwitchTargetID(pick.SessionID), Name: pick.Title,

@@ -282,3 +282,18 @@ func TestBatchSettlesInThePassAfterAdmission(t *testing.T) {
 		t.Fatalf("the caller continues from %+v, the store holds %+v", state, saved)
 	}
 }
+
+func TestSummaryTargetRegisteredUnderAlias(t *testing.T) {
+	ctx := t.Context()
+	c := NewWithMachines(fakeHost{platformtest.NewBase(t)}, func(a, b string) bool {
+		return a == b || a == "server" && b == "former" || a == "former" && b == "server"
+	})
+	var state ConversationSwitchState
+	submit(t, c, &state, queuedBatch("a", "one"))
+	for _, m := range []string{"former", "other"} {
+		target := c.SummaryTarget(ctx, m, "one", "a-one")
+		if (target.operation == "a-one") != (m == "former") {
+			t.Errorf("summary target via %s: %+v", m, target)
+		}
+	}
+}

@@ -252,10 +252,14 @@ class AssistantManagementTest {
             server.enqueue(MockResponse().setBody("""{"ok":true}"""))
             api.setModelPick(SessionKey("mac", "c2"), persona.core.contracts.ModelPick("claude"))
             assertEquals(buildJsonObject { put("launcher", "claude"); put("machine_id", "mac") }, JsonCodec.parseToJsonElement(server.takeRequest().body.readUtf8()))
-            server.enqueue(MockResponse().setBody("""{"ok":true}"""))
-            api.clearModelPick(SessionKey("mac", "c2"))
-            val delete = server.takeRequest()
-            assertEquals("DELETE" to "/api/v1/assistant/conversations/c2/model", delete.method to delete.path)
+            for (machine in listOf("mac", "a +&?/#%", "")) {
+                server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+                api.clearModelPick(SessionKey(machine, "c2"))
+                val delete = server.takeRequest()
+                assertEquals("DELETE", delete.method)
+                assertEquals("/api/v1/assistant/conversations/c2/model", delete.requestUrl?.encodedPath)
+                assertEquals(machine.ifEmpty { null }, delete.requestUrl?.queryParameter("machine_id"))
+            }
             server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"这台电脑不在这个服务商的范围内","code":"launcher_out_of_scope"}"""))
             val refused = runCatching { api.setModelPick(SessionKey("mac", "c2"), persona.core.contracts.ModelPick("team")) }.exceptionOrNull() as HubFailure
             assertEquals(409 to "launcher_out_of_scope", refused.status to refused.code)
@@ -557,7 +561,7 @@ class AssistantManagementTest {
             api.clearModelPick(SessionKey("mac", "main-1"))
             val delete = server.takeRequest()
             assertEquals("DELETE", delete.method)
-            assertEquals("/api/v1/assistant/conversations/main-1/model", delete.path)
+            assertEquals("/api/v1/assistant/conversations/main-1/model?machine_id=mac", delete.path)
         }
     }
 

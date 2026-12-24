@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { agentName } from "../../lib/agent-kind";
 import { NEW_CONVERSATION, pickedEffort, pickedLauncher, pickedModel, pickedServiceTier, pickEffort, pickLauncher, pickModel, pickServiceTier } from "../../lib/assistant-chat";
+import { dropConversationPick } from "../../lib/assistant-pick";
 import { BUILTIN_MANAGER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { panelSections } from "../../lib/model-panel";
 import { parseAPIError } from "../../lib/api-errors";
@@ -252,6 +253,12 @@ describe("a Persona chat's pill on a hub that keeps picks", () => {
     expect(strip()!.querySelector("span")!.textContent).toBe(t("chat-modelpill.header_picked", { setup: `Claude Code · ${t("ui-modelpanel.default_row")}` }));
   });
 
+  it.each(["", "a +&?/#%"])("sends the reset machine only when present (%s)", async (machine_id) => {
+    expect(await dropConversationPick(chat({ machine_id }))).toBe(true);
+    const reset = calls.find((c) => c.method === "DELETE")!;
+    expect(new URL(reset.url, "https://example.com").searchParams.get("machine_id")).toBe(machine_id || null);
+  });
+
   it("keeps a pick for the conversation (PUT), drawn at once, and follows the default again (DELETE)", async () => {
     const s = chat();
     await show(s);
@@ -269,6 +276,8 @@ describe("a Persona chat's pill on a hub that keeps picks", () => {
     expect(back.textContent).toBe(t("chat-modelpill.follow_default"));
     await act(async () => back.click());
     expect(sent("DELETE")).toEqual([null]);
+    const reset = calls.find((c) => c.method === "DELETE")!;
+    expect(new URL(reset.url, "https://example.com").searchParams.get("machine_id")).toBe(mid());
     expect(getSession(mid(), "c1")?.model_pick).toBeUndefined();
   });
 

@@ -27,7 +27,8 @@ export async function dropConversationPick(s: Session): Promise<boolean> {
   const before = s.model_pick;
   upsertSession({ ...s, model_pick: undefined });
   try {
-    await api(conversationModelPath(s), { method: "DELETE" });
+    const query = s.machine_id ? `?machine_id=${encodeURIComponent(s.machine_id)}` : "";
+    await api(conversationModelPath(s) + query, { method: "DELETE" });
     return true;
   } catch (e) {
     upsertSession({ ...(getSession(s.machine_id, s.session_id) ?? s), model_pick: before });

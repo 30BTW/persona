@@ -25,20 +25,30 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+type aliasHub struct{ *handoffTestHub }
+
+func (h aliasHub) DeviceCall(ctx context.Context, call assistant.DeviceCall) (json.RawMessage, error) {
+	if call.Method == assistant.DeviceDevicesList {
+		return json.Marshal(map[string]any{"devices": []assistantwire.Device{{ID: "server", Online: true, Reachable: true}, {ID: "former", Online: true, Reachable: true}}})
+	}
+	return h.handoffTestHub.DeviceCall(ctx, call)
+}
+
 type switchAliasDevices struct {
 	*lookupTestDevices
-	hub *handoffTestHub
+	hub     *handoffTestHub
+	current string
 }
 
 func (d *switchAliasDevices) Canonical(id string) string {
-	if id == "former" {
-		return "server"
+	if d.current != "" && (id == "former" || id == "server") {
+		return d.current
 	}
 	return id
 }
 
 func (d *switchAliasDevices) PhysicalAliases(id string) []string {
-	if d.Canonical(id) == "server" {
+	if d.current != "" && d.Canonical(id) == d.current {
 		return []string{"former", "server"}
 	}
 	return []string{id}
@@ -49,17 +59,26 @@ func (d *switchAliasDevices) CallNode(ctx context.Context, machine, method strin
 }
 
 func switchAliasService(store assistant.Store) *assistant.Service {
+	return switchServiceOn(store, "server", "claude")
+}
+
+func switchServiceOn(store assistant.Store, current, launcher string) *assistant.Service {
 	hub := newHandoffTestHub()
 	hub.engines["gateway"] = "codex"
-	row := proto.Session{MachineID: "server", SessionID: "chat", Cwd: "/home/user/.persona/assistant", Assistant: true, Agent: "claude", Launcher: "claude", Status: proto.StatusIdle}
+	hub.engines["gw"] = "claude"
+	row := proto.Session{MachineID: "server", SessionID: "chat", Cwd: "/home/user/.persona/assistant", Assistant: true, Agent: "claude", Launcher: launcher, Status: proto.StatusIdle}
 	active := row
 	active.SessionID = "active"
 	rows := map[string][]proto.Session{"server": {row, active}, "former": {row, active}}
-	for machine := range rows {
-		hub.sessions[[2]string{machine, "chat"}] = row
+	if current == "" {
+		row.MachineID = "former"
+		rows["former"][0] = row
 	}
-	devs := &switchAliasDevices{&lookupTestDevices{Devices: devices.New(devices.Options{}), rows: rows}, hub}
-	return assistant.New(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	for machine := range rows {
+		hub.sessions[[2]string{machine, "chat"}] = rows[machine][0]
+	}
+	devs := &switchAliasDevices{&lookupTestDevices{Devices: devices.New(devices.Options{}), rows: rows}, hub, current}
+	return assistant.New(assistant.Options{Hub: aliasHub{hub}, Devices: devs, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 }
 
 func aliasRoot(machine string) *db.LogicalConversation {
