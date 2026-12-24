@@ -28,6 +28,9 @@ func (c *Component) LeavesPrivateProfile(ctx context.Context, from, to ModelPick
 	exec := func(p ModelPick) ConversationExecution {
 		return ConversationExecution{Launcher: p.Launcher, Runtime: p.Runtime, Channel: p.Channel, Model: p.Model, Effort: p.Effort}
 	}
+	if c.execDeclStored(ctx).sameManagedChannel(exec(from), exec(to)) {
+		return false // no profile to leave, and no computer to read
+	}
 	return c.ExecDecl(ctx).LeavesPrivateProfile(exec(from), exec(to))
 }
 

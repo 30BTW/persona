@@ -407,7 +407,8 @@ func (s *Component) TargetMachineLauncher(ctx context.Context, machine, name str
 	}
 	var seen []proto.Launcher
 	foundMachine := false
-	for _, m := range s.ZshrcLaunchers(ctx, false) {
+	launchers, devices := s.zshrcLaunchersRead(ctx, false)
+	for _, m := range launchers {
 		if m.MachineID == machine {
 			seen = m.Launchers
 			foundMachine = true
@@ -432,7 +433,7 @@ func (s *Component) TargetMachineLauncher(ctx context.Context, machine, name str
 	cachedKnown := foundMachine && (name == "claude" || managedInScope || slices.ContainsFunc(seen, func(l proto.Launcher) bool { return l.Name == name }))
 	_, snapshot := inheritanceSnapshotFrom(ctx)
 	if cachedKnown || snapshot {
-		if l, ok := find(s.pickerLaunchersSeen(ctx, machine, seen, false)); ok || snapshot {
+		if l, ok := find(s.pickerLaunchersSeen(ctx, machine, seen, false, devices...)); ok || snapshot {
 			return l, ok
 		}
 	}

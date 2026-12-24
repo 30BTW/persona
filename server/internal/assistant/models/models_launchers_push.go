@@ -290,13 +290,16 @@ func (c *Component) RefreshZshrcLaunchers(ctx context.Context, only ...string) {
 // RefreshLaunchersAfterReconnect refreshes a warm snapshot even if the nodes stayed connected (#31796).
 // The first read of a cold snapshot already asks the nodes.
 func (c *Component) RefreshLaunchersAfterReconnect(ctx context.Context) {
-	st := &c.models
-	st.ZshrcMu.Lock()
-	warm := st.Zshrc != nil
-	st.ZshrcMu.Unlock()
-	if warm {
+	if c.launchersWarm() {
 		c.refreshZshrcLaunchers(ctx, true)
 	}
+}
+
+// launchersWarm reports whether the launcher snapshot is loaded, so that ZshrcLaunchers asks no node for it.
+func (c *Component) launchersWarm() bool {
+	c.models.ZshrcMu.Lock()
+	defer c.models.ZshrcMu.Unlock()
+	return c.models.Zshrc != nil
 }
 
 func (c *Component) refreshZshrcLaunchers(ctx context.Context, queueIfBusy bool, only ...string) {
@@ -338,8 +341,15 @@ func (c *Component) startLauncherRefreshLocked(ctx context.Context, timeout time
 // (refresh, or nothing seen since the assistant started). Each machine gets
 // launcherSyncTimeout, and its Sync says whether its list came in now.
 func (c *Component) ZshrcLaunchers(ctx context.Context, refresh bool, only ...string) []ZshrcLaunchers {
+	launchers, _ := c.zshrcLaunchersRead(ctx, refresh, only...)
+	return launchers
+}
+
+// zshrcLaunchersRead also returns the inventory it read, for the same step to use again (#40002): none when it asked
+// the nodes, whose answers can take longer than an inventory holds true.
+func (c *Component) zshrcLaunchersRead(ctx context.Context, refresh bool, only ...string) ([]ZshrcLaunchers, []assistantwire.Device) {
 	if snapshot, ok := inheritanceSnapshotFrom(ctx); ok {
-		return snapshot.launchers
+		return snapshot.launchers, nil
 	}
 	st := &c.models
 	st.ZshrcMu.Lock()
@@ -348,7 +358,7 @@ func (c *Component) ZshrcLaunchers(ctx context.Context, refresh bool, only ...st
 	devices := c.host.DeviceList(ctx)
 	if len(devices) == 0 {
 		// The hub may be between connections. An empty inventory must not warm the launcher cache (#31796).
-		return zshrcLauncherSnapshot(devices, seen, states)
+		return zshrcLauncherSnapshot(devices, seen, states), nil
 	}
 	selected := func(d assistantwire.Device) bool { return len(only) == 0 || only[0] == "" || d.ID == only[0] }
 	if seen == nil || refresh {
@@ -438,6 +448,7 @@ func (c *Component) ZshrcLaunchers(ctx context.Context, refresh bool, only ...st
 		}
 		st.ZshrcMu.Unlock()
 		st.zshrcWrite.Unlock()
+		return zshrcLauncherSnapshot(devices, seen, states), nil
 	}
-	return zshrcLauncherSnapshot(devices, seen, states)
+	return zshrcLauncherSnapshot(devices, seen, states), devices
 }

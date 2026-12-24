@@ -376,9 +376,14 @@ func (c *Component) machineLauncherListing(ctx context.Context, machine, host st
 
 // MachineLaunchersFrom is machine's list from res, its node's answer. ask: a provider's own-service rule may ask the
 // node as the pickers do (usableOn); false goes by what it said before only (usableOnAsking), for a status that asks no
-// node.
-func (c *Component) MachineLaunchersFrom(ctx context.Context, machine string, res MachineLauncherListing, ask bool) ([]proto.Launcher, bool) {
-	d, _ := c.host.Device(ctx, machine)
+// node. preloaded: the inventory the caller has just read; the hub is asked only when machine is not in it.
+func (c *Component) MachineLaunchersFrom(ctx context.Context, machine string, res MachineLauncherListing, ask bool, preloaded ...assistantwire.Device) ([]proto.Launcher, bool) {
+	var d assistantwire.Device
+	if i := slices.IndexFunc(preloaded, func(p assistantwire.Device) bool { return p.ID == machine }); i >= 0 {
+		d = preloaded[i]
+	} else {
+		d, _ = c.host.Device(ctx, machine)
+	}
 	hidden := c.HiddenLaunchers(ctx)
 	// Only the providers in this computer's scope: one out of it is not named to the node, whose own launcher by
 	// that name (if any) is what runs there.
@@ -555,13 +560,13 @@ func (c *Component) AssistantPickerLaunchers(ctx context.Context, d assistantwir
 // pickerLaunchersSeen is pickerLaunchers from seen, machine's own launchers as last seen, without asking its node for
 // them: the same rule (machineLaunchersFrom: a Persona-managed provider in the computer's scope takes the place of its
 // own launcher by that name, a hidden one is left out), then hub.json's launchers for it (sessionLaunchers). ask is
-// machineLaunchersFrom's: false asks the node nothing at all.
-func (c *Component) pickerLaunchersSeen(ctx context.Context, machine string, seen []proto.Launcher, ask bool) []assistantwire.ConfiguredLauncher {
+// machineLaunchersFrom's: false asks the node nothing at all. preloaded is its too.
+func (c *Component) pickerLaunchersSeen(ctx context.Context, machine string, seen []proto.Launcher, ask bool, preloaded ...assistantwire.Device) []assistantwire.ConfiguredLauncher {
 	res := MachineLauncherListing{}
 	for _, l := range seen {
 		res.Launchers = append(res.Launchers, proto.LauncherEnvelope(l))
 	}
-	list, _ := c.MachineLaunchersFrom(ctx, machine, res, ask)
+	list, _ := c.MachineLaunchersFrom(ctx, machine, res, ask, preloaded...)
 	return c.pickerLaunchersFrom(ctx, machine, list)
 }
 

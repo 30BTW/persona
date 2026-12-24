@@ -262,11 +262,11 @@ func (c *Component) WithExecTurn(ctx context.Context, p map[string]any, pick Mod
 	var out execOut
 	var ok bool
 	if pick.MachineID != "" && (spec.Runtime == "agy" || spec.Runtime == "claude" && claudePickAlias(spec.Model) != "") {
-		out, ok = c.ExecDecl(WithLauncherPurpose(ctx, "assistant")).ExecTurnOn(spec, pick.MachineID)
+		out, ok = c.execDeclNoHealth(WithLauncherPurpose(ctx, "assistant")).ExecTurnOn(spec, pick.MachineID)
 	} else {
 		out, ok = c.execDeclStored(ctx).ExecTurnOf(spec)
 		if !ok {
-			out, ok = c.ExecDecl(ctx).ExecTurnOn(spec, pick.MachineID) // a computer's own channel: its reported launchers
+			out, ok = c.execDeclNoHealth(ctx).ExecTurnOn(spec, pick.MachineID) // a computer's own channel: its reported launchers
 		}
 	}
 	if !ok {
@@ -300,7 +300,7 @@ func (c *Component) WithBindingTurn(ctx context.Context, p map[string]any, launc
 	d := c.execDeclStored(ctx)
 	spec, ok := d.specOfLauncher(launcher, model, effort)
 	if !ok && c.reportedLauncher(ctx, launcher) {
-		d = c.ExecDecl(ctx)
+		d = c.execDeclNoHealth(ctx)
 		spec, ok = d.specOfLauncher(launcher, model, effort)
 	}
 	if !ok {

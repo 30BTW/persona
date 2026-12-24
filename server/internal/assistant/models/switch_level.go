@@ -153,6 +153,17 @@ func (d ExecDecl) LeavesPrivateProfile(before, after ConversationExecution) bool
 	return to.Runtime == from.Runtime && to.Channel != from.Channel && !d.canResumeAcrossChannels(to.Runtime, from.Channel, to.Channel)
 }
 
+// sameManagedChannel reports whether both run the same runtime on the same managed channel, which keeps the private
+// profile (LeavesPrivateProfile). A launcher or channel d does not know is not the same.
+func (d ExecDecl) sameManagedChannel(a, b ConversationExecution) bool {
+	from, ok := d.switchSpec(a)
+	if !ok || d.Channels[from.Channel].Kind != proto.ChannelManaged {
+		return false
+	}
+	to, ok := d.switchSpec(b)
+	return ok && to.Runtime == from.Runtime && to.Channel == from.Channel
+}
+
 // NormalExecution is e as a fence compares it: its spec filled from its launcher and its model canonical, so a
 // session row (the wire model it ran) and a kept target (the canonical one) of the same execution compare equal.
 func (d ExecDecl) NormalExecution(e ConversationExecution) ConversationExecution {

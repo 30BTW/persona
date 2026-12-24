@@ -11,7 +11,7 @@ import (
 // callers pay for the projection only on the direct return path. It keeps the assistant root package free of the
 // projection (its line counts are shrink-guarded).
 func BriefingHintsSnapshot(ctx context.Context, c *Component, snap prompts.Snapshot) prompts.Snapshot {
-	profile, err := c.RoleSnapshot(ctx)
+	profile, err := c.ActiveTiers(ctx) // names and briefing styles alone: no model to resolve, no computer to read
 	if err != nil || profile == nil {
 		return snap
 	}

@@ -382,7 +382,11 @@ func (c *Component) presetModels(ctx context.Context, machine, name string, res 
 		}
 		return res
 	}
-	if len(presets) == 0 {
+	// Only a gateway address matches a shell launcher: without a preset that has one, the launcher is not looked up.
+	// A cold launcher snapshot still is filled here: a message reads its launcher from it next (WithBindingTurn).
+	if c.launchersWarm() && !slices.ContainsFunc(presets, func(pr LauncherPreset) bool {
+		return pr.Kind == "launcher" && pr.Extension != builtinPlugin && normalGateway(pr.BaseURL) != ""
+	}) {
 		return res
 	}
 	if l, ok := c.knownZshrcLauncher(ctx, machine, name); ok && l.Agent == "" {
@@ -497,15 +501,17 @@ func (c *Component) declaredSpawnModel(ctx context.Context, machine string, pare
 // knownZshrcLauncher is machine's ~/.zshrc launcher name as the hub last saw it, so the picker does not wait on a
 // second node call; only a launcher never seen is asked for now.
 func (c *Component) knownZshrcLauncher(ctx context.Context, machine, name string) (proto.Launcher, bool) {
-	if l, ok := launcherInSnapshot(c.ZshrcLaunchers(ctx, false), machine, name); ok {
+	seen, devices := c.zshrcLaunchersRead(ctx, false)
+	if l, ok := launcherInSnapshot(seen, machine, name); ok {
 		return l, true
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	list, err := c.MachineLaunchers(cctx, machine)
+	res, err := c.machineLauncherListing(cctx, machine, "")
 	if err != nil {
 		return proto.Launcher{}, false
 	}
+	list, _ := c.MachineLaunchersFrom(cctx, machine, res, true, devices...)
 	return launcherNamed(list, name)
 }
 

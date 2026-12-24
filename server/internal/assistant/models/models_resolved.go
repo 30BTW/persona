@@ -997,7 +997,7 @@ func (c *Component) ActiveModelProfileResolved(ctx context.Context) (*ModelProfi
 		return cloned, active, err
 	}
 	stored := c.StoredLaunchers(ctx)
-	decl := c.ExecDecl(ctx)
+	decl := c.execDeclNoHealth(ctx)
 	for name, tier := range cloned.Tiers {
 		cloned.Tiers[name] = c.resolveTierCandidatesDisplay(ctx, "", tier, stored, decl)
 	}

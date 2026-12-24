@@ -259,6 +259,26 @@ func (c *Component) ExecDeclFor(ctx context.Context, purpose string) ExecDecl {
 
 func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose string, preloaded []assistantwire.Device) ExecDecl {
 	ctx = WithSettingsMemo(ctx)
+	d := s.buildExecDecl(ctx, computers, purpose, preloaded)
+	if computers {
+		now := time.Now()
+		for _, rec := range s.HealthRecords(ctx, "", "") {
+			d.foldDispatchHealth(rec, now)
+		}
+	}
+	return d
+}
+
+// execDeclNoHealth is ExecDecl without the launchers' health, which HealthRecords reads the hub's inventory again for
+// (#40002). Only for what asks no readiness: judging on a computer (Judge, Resolve), the catalog and a start's facts
+// need ExecDecl.
+func (c *Component) execDeclNoHealth(ctx context.Context) ExecDecl {
+	return c.buildExecDecl(ctx, true, "", nil)
+}
+
+// buildExecDecl is ExecDeclOf before the launchers' health is folded in.
+func (s *Component) buildExecDecl(ctx context.Context, computers bool, purpose string, preloaded []assistantwire.Device) ExecDecl {
+	ctx = WithSettingsMemo(ctx)
 	modelCtx := WithLauncherPurpose(ctx, cmp.Or(purpose, launcherPurpose(ctx)))
 	d := ExecDecl{
 		Runtimes:                 MergeRuntimeCaps(BuiltinRuntimeCaps(), s.executionSettings(ctx).Runtimes),
@@ -497,12 +517,6 @@ func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose stri
 	}
 	for _, name := range slices.Sorted(maps.Keys(aliases)) {
 		d.Aliases = append(d.Aliases, aliases[name])
-	}
-	if computers {
-		now := time.Now()
-		for _, rec := range s.HealthRecords(ctx, "", "") {
-			d.foldDispatchHealth(rec, now)
-		}
 	}
 	d.Channels = RunnableRuntimes(d.Channels, d.Runtimes)
 	// Keep the shared catalog hydrated for callers without a target machine. Machine-specific reads use their own rows.
