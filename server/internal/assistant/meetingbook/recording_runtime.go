@@ -20,6 +20,10 @@ const (
 	WriterLegacy    = extwire.RecordingWriterLegacy
 	WriterCandidate = extwire.RecordingWriterCandidate
 
+	// defaultWriterMode is the writer used when the Manager has no explicit selection. Wave C5e makes the bundled
+	// candidate the default; an explicit legacy setting remains the same-directory rollback path.
+	defaultWriterMode = WriterCandidate
+
 	// WriterSettingKey is the Manager-scoped Postgres setting. Its JSON value is WriterSetting.
 	WriterSettingKey = "assistant.recording_writer"
 )
@@ -43,8 +47,8 @@ type WriterSettingReader interface {
 	Setting(context.Context, string, any) (bool, error)
 }
 
-// LoadWriterMode defaults an absent setting to legacy. Corrupt values and database errors fail closed with an error;
-// the caller must not construct a legacy writer after either.
+// LoadWriterMode defaults an absent or empty setting to defaultWriterMode. Corrupt values and database errors fail
+// closed with an error; the caller must not construct a legacy writer after either.
 func LoadWriterMode(ctx context.Context, store WriterSettingReader) (WriterMode, error) {
 	setting, err := LoadWriterSetting(ctx, store)
 	if err != nil {
@@ -55,7 +59,7 @@ func LoadWriterMode(ctx context.Context, store WriterSettingReader) (WriterMode,
 
 // LoadWriterSetting reads and validates the complete durable selection, including its directory identity.
 func LoadWriterSetting(ctx context.Context, store WriterSettingReader) (WriterSetting, error) {
-	setting := WriterSetting{Mode: WriterLegacy}
+	setting := WriterSetting{Mode: defaultWriterMode}
 	if store == nil {
 		return setting, nil
 	}
@@ -64,13 +68,15 @@ func LoadWriterSetting(ctx context.Context, store WriterSettingReader) (WriterSe
 		return WriterSetting{}, fmt.Errorf("%w: read: %v", ErrRecordingSelectionInvalid, err)
 	}
 	if !found {
-		return WriterSetting{Mode: WriterLegacy}, nil
+		return WriterSetting{Mode: defaultWriterMode}, nil
 	}
 	switch setting.Mode {
+	case "":
+		// An empty value means "no explicit choice", including a partially written or older empty object.
+		setting.Mode = defaultWriterMode
+		return setting, nil
 	case WriterLegacy, WriterCandidate:
 		return setting, nil
-	case "":
-		return WriterSetting{}, fmt.Errorf("%w: empty mode", ErrRecordingSelectionInvalid)
 	default:
 		return WriterSetting{}, fmt.Errorf("%w: %q", ErrRecordingSelectionInvalid, setting.Mode)
 	}

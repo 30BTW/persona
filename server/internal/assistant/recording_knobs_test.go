@@ -13,7 +13,7 @@ import (
 // needsRecordingModule skips a test of the recording module's routes when the build leaves the module out.
 func needsRecordingModule(t testing.TB) {
 	t.Helper()
-	if s := New(Options{}); s.rec == nil {
+	if s := New(Options{Store: func() Store { return &memStore{} }}); s.rec == nil {
 		t.Skip("the recording module is not in this build (persona_without_recording, persona_core_only)")
 	}
 }

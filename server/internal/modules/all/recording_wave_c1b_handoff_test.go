@@ -11,15 +11,10 @@ import (
 	"github.com/nwverse/persona/server/internal/recordinghost"
 )
 
-// TestWaveC1bRecordingHandoffSealed pins the Wave C1b cutover seal (Tracking
-// #36339): the bundled recording standard extension is registered but stays
-// default-off and cannot be taken over by a market package, manually or
-// automatically, while the old recordinghost writer remains the active path.
-//
-// The runtime write-path cutover (Wave C5/C6) is what may lift these seals;
-// until then any change that enables the extension or opens a handoff must
-// update this test with the cutover evidence.
-func TestWaveC1bRecordingHandoffSealed(t *testing.T) {
+// TestRecordingC5eHandoffSealedAndLegacyRollbackLinked pins the Wave C5e default-flip state (Tracking #36339): the
+// bundled recording standard extension is enabled by default as the candidate writer, while market handoff remains
+// sealed and the legacy recordinghost writer stays linked for an explicit same-directory rollback.
+func TestRecordingC5eHandoffSealedAndLegacyRollbackLinked(t *testing.T) {
 	set := moduleswitch.Set{} // zero set: every linked module on
 
 	var desc builtinext.StandardExtension
@@ -34,20 +29,19 @@ func TestWaveC1bRecordingHandoffSealed(t *testing.T) {
 	if !found {
 		t.Fatal("recording standard extension is not registered in the full build")
 	}
-	if desc.EnabledByDefault {
-		t.Error("recording standard extension must stay EnabledByDefault=false before the Wave C cutover")
+	if !desc.EnabledByDefault {
+		t.Error("recording standard extension must be EnabledByDefault=true after the Wave C5e default flip")
 	}
 	if !desc.DisableBuiltinHandoff {
-		t.Error("recording must keep DisableBuiltinHandoff=true so no market package can take the slot before cutover")
+		t.Error("recording must keep DisableBuiltinHandoff=true so no market package can take the slot during rollback")
 	}
 	if desc.AutoHandoff {
 		t.Error("recording must keep AutoHandoff=false")
 	}
 
-	// The old writer seam is still provided and the recording module is still
-	// linked into the composition root: production traffic stays on it.
+	// The old writer seam and module remain linked for explicit legacy mode. Candidate mode must not construct them.
 	if !recordinghost.InBuild(set) {
-		t.Fatal("recordinghost.InBuild is false: the old recording writer seam is no longer provided")
+		t.Fatal("recordinghost.InBuild is false: the legacy rollback writer seam is no longer provided")
 	}
 	ids := make([]string, 0, len(Builtin()))
 	for _, m := range Builtin() {

@@ -18,11 +18,11 @@ import (
 
 const builtinDir = "internal/builtinext"
 
-// The allowlist is reviewed with Core. New IDs may enter it, but start off.
-// These six registrations shipped enabled before the admission rule.
+// The allowlist is reviewed with Core. New IDs may enter it, but start off. These registrations shipped enabled
+// before the admission rule; recording's default-on state was approved for the Wave C5e cutover in #40037.
 func builtinDefaultOn(id string) bool {
 	switch id {
-	case "briefing", "github", "knowledge-history", "mail", "second-opinion", "web-publishing":
+	case "briefing", "github", "knowledge-history", "mail", "recording", "second-opinion", "web-publishing":
 		return true
 	}
 	return false

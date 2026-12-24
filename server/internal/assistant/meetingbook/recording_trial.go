@@ -45,15 +45,16 @@ func (r *RecordingRuntime) SwitchWriter(ctx context.Context, target WriterMode, 
 		return out, errors.New("writer trial requires Manager settings")
 	}
 	var before WriterSetting
-	revision, found, err := store.SettingWithRevision(ctx, WriterSettingKey, &before)
+	before.Mode = defaultWriterMode
+	revision, _, err := store.SettingWithRevision(ctx, WriterSettingKey, &before)
 	if err != nil {
 		return out, err
 	}
-	if found && before.Mode != current {
-		return out, fmt.Errorf("persisted writer %q does not match running writer %q", before.Mode, current)
+	if before.Mode == "" {
+		before.Mode = defaultWriterMode
 	}
-	if !found && current != WriterLegacy {
-		return out, errors.New("candidate runtime has no persisted selection")
+	if before.Mode != current {
+		return out, fmt.Errorf("persisted writer %q does not match running writer %q", before.Mode, current)
 	}
 	directory, err := r.currentDirectoryID(ctx)
 	if err != nil {

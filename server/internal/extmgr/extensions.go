@@ -1143,7 +1143,7 @@ func (ps *extensions) reconcileRuntime(ctx context.Context, id string, rollbackF
 	return ps.applyRuntime(ctx, id, rollbackFrom)
 }
 
-// recordingRuntimeEnabled applies the default legacy seal even when the stored row says enabled.
+// recordingRuntimeEnabled applies the legacy-selection seal even when the stored row says enabled.
 func recordingRuntimeEnabled(id string, storedEnabled bool) bool {
 	return recordingRuntimeEnabledFor(id, storedEnabled, false)
 }

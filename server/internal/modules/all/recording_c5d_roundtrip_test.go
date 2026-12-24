@@ -87,7 +87,13 @@ func TestRecordingC5dSameDirectoryRoundTrip(t *testing.T) {
 		})
 	}
 
-	// A: default legacy startup, with no candidate production process.
+	// A: explicit legacy startup, with no candidate production process. The unset default is candidate after C5e,
+	// so this rollback half of the round trip records its legacy choice before constructing the Layer.
+	if err := database.PutSetting(ctx, meetingbook.WriterSettingKey, meetingbook.WriterSetting{
+		Mode: meetingbook.WriterLegacy,
+	}); err != nil {
+		t.Fatalf("persist explicit legacy writer: %v", err)
+	}
 	firstLegacy := c5dRTNewLegacy(t, kbDir, &legacyConstructions)
 	firstEngine := firstLegacy.module.engine()
 	knowledge.set(firstEngine)

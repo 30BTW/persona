@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/meetingbook/meetingbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/readiness"
@@ -1214,7 +1215,7 @@ var overrideDB, overrideRepos = platformtest.OverrideDB, platformtest.OverrideRe
 
 // memStore adds the root package's outside directions to the shared in-memory settings and channel admissions.
 type memStore struct {
-	platformtest.ChannelStore
+	meetingbooktest.ChannelStore
 	noPlanHistory
 	mu      sync.Mutex
 	outside map[string]db.OutsideDirection
@@ -1271,10 +1272,8 @@ func (m *memStore) ConfirmPendingPlacement(ctx context.Context, taskID, machine,
 	return true, nil
 }
 
-// noPlanHistory is noPlans' answer to the two plan and feed reads platformtest.MemStore lacks. memStore cannot embed
-// noPlans beside platformtest.MemStore, as the methods both have would cancel out; embedding this keeps the two
-// methods one level deep in memStore, as they were with noPlans, so a store embedding both a memStore and another
-// noPlans store still resolves them (ownerActionAttributionStore).
+// noPlanHistory supplies the plan and feed reads platformtest.MemStore lacks. memStore cannot embed noPlans beside
+// MemStore because the duplicate methods cancel; this keeps them one level deep for stores that also embed noPlans.
 type noPlanHistory struct{}
 
 func (noPlanHistory) TaskPlansMadeSince(ctx context.Context, since time.Time) ([]db.TaskPlanRow, error) {

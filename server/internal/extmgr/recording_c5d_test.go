@@ -9,9 +9,9 @@ import (
 	"github.com/nwverse/persona/server/internal/extension/host"
 )
 
-func TestRecordingC5dCandidateSelectionKeepsDefaultSeal(t *testing.T) {
+func TestRecordingC5dCandidateSelectionKeepsLegacySeal(t *testing.T) {
 	if recordingRuntimeEnabled(recordingExtensionID, true) {
-		t.Fatal("default legacy selection must keep the candidate sealed")
+		t.Fatal("legacy selection must keep the candidate sealed")
 	}
 	if !recordingRuntimeEnabledFor(recordingExtensionID, true, true) {
 		t.Fatal("explicit candidate selection must allow the stored enabled row")

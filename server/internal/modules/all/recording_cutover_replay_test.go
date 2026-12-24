@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/extensions/recording/docwriter"
 	"github.com/nwverse/persona/server/extensions/recording/kbport"
 	"github.com/nwverse/persona/server/extensions/recording/materialalgo"
+	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
@@ -33,14 +34,39 @@ import (
 
 const cutoverReplayID = "6f1c2a3b-0000-4000-8000-000000005e01"
 
-func TestRecordingCutoverDefaultWriterRemainsLegacy(t *testing.T) {
+func TestRecordingCutoverDefaultWriterIsCandidate(t *testing.T) {
 	setting, err := meetingbook.LoadWriterSetting(t.Context(), nil)
-	if err != nil || setting.Mode != meetingbook.WriterLegacy {
-		t.Fatalf("default writer=%q err=%v, want legacy", setting.Mode, err)
+	if err != nil || setting.Mode != meetingbook.WriterCandidate {
+		t.Fatalf("default writer=%q err=%v, want candidate", setting.Mode, err)
 	}
 	runtime, err := meetingbook.NewConfiguredRecordingRuntime(t.Context(), true, nil, nil)
-	if err != nil || runtime.Selected() != meetingbook.WriterLegacy {
-		t.Fatalf("default runtime writer=%q err=%v, want legacy", runtime.Selected(), err)
+	if err != nil || runtime.Selected() != meetingbook.WriterCandidate {
+		t.Fatalf("default runtime writer=%q err=%v, want candidate", runtime.Selected(), err)
+	}
+	empty := &cutoverMemorySettings{}
+	if err := empty.put(t.Context(), meetingbook.WriterSettingKey, meetingbook.WriterSetting{}); err != nil {
+		t.Fatal(err)
+	}
+	setting, err = meetingbook.LoadWriterSetting(t.Context(), empty)
+	if err != nil || setting.Mode != meetingbook.WriterCandidate {
+		t.Fatalf("empty writer setting=%+v err=%v, want candidate", setting, err)
+	}
+
+	// The real Assistant composition path must select candidate without constructing or retaining the legacy Layer.
+	// Consequently its Routes/AudioSocket/Capture/Hook, background sweeps, transcription callbacks and meeting-room
+	// calls all take the nil-legacy branch; C5d's real-process round trip separately proves there is no fallback after
+	// the candidate dies.
+	service := assistant.New(assistant.Options{})
+	serviceRuntime := service.RecordingRuntime()
+	if serviceRuntime == nil || serviceRuntime.Selected() != meetingbook.WriterCandidate {
+		t.Fatalf("assistant runtime=%+v, want candidate", serviceRuntime)
+	}
+	if serviceRuntime.LegacyLayer() != nil || serviceRuntime.Capture() == nil {
+		t.Fatalf("default candidate bound legacy state: layer=%T capture=%T",
+			serviceRuntime.LegacyLayer(), serviceRuntime.Capture())
+	}
+	if capture := service.RecordingCapture(); capture == nil {
+		t.Fatal("assistant did not expose the candidate capture facade")
 	}
 }
 

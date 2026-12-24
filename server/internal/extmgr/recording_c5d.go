@@ -25,10 +25,10 @@ const (
 	recordingC5dPausedEnv = "PERSONA_RECORDING_C5D_PAUSED_START"
 )
 
-// prepareRecordingCandidateTrial applies the explicit next-start choice to the otherwise default-off built-in. A
-// rowless standard built-in has no owner switch yet, so the trial command is its valid startup default. A persisted
-// disabled row is an explicit owner choice and is never overwritten; the candidate stays off and the runtime fails
-// closed. Enabling here still goes through the normal registry permission/problem checks.
+// prepareRecordingCandidateTrial applies the selected candidate writer to the built-in. A rowless standard built-in
+// follows EnabledByDefault and normally needs no write; this also upgrades a rowless registration created before the
+// default flipped. A persisted disabled row is an explicit owner choice and is never overwritten: the candidate stays
+// off and the runtime fails closed. Enabling here still goes through the normal registry permission/problem checks.
 func (h *Manager) prepareRecordingCandidateTrial(ctx context.Context, reg *extension.Registry) {
 	runtime := h.recordingRuntime()
 	if runtime == nil || !h.recordingCandidateSelected() || reg == nil {

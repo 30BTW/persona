@@ -705,9 +705,10 @@ manifest declares `feature: module.recording`, which the kernel announces while 
 
 - **The seam**: the core reaches it through `server/internal/recordinghost`, in the core's own terms (`Layer`: what
   the core asks of it; `Host`: what it asks of the core). `server/internal/modules/all/recording.go` provides it under
-  `!persona_without_recording && !persona_core_only`; the assistant makes one layer per manager before it registers
-  the knowledge base's routes (`internal/assistant/recording.go`, `loadRecording`), unless the `modules` row switches
-  it off. The routes, room tools and loops stay on this seam rather than the kernel's `hub_routes`, `mcp_tools` and
+  `!persona_without_recording && !persona_core_only`; the assistant makes a legacy layer per manager before it registers
+  the knowledge base's routes (`internal/assistant/recording.go`, `loadRecording`) only when the explicit
+  `assistant.recording_writer` selection is `legacy`, and never in the default `candidate` mode. The routes, room
+  tools and loops stay on this seam rather than the kernel's `hub_routes`, `mcp_tools` and
   `background_jobs` slots: the routes are registered with the knowledge base's route guard, the room tools are guest
   tools (not assistant tools) and the loops run on the knowledge base's own schedule, so each moves when the kernel
   can carry those.
@@ -727,10 +728,11 @@ manifest declares `feature: module.recording`, which the kernel announces while 
   `server/extensions/recording` module (its own Go module, 60 production files) imports only the public SDK and the
   standard library — never `server/internal` — and carries `kbport`, `sessionport` and the pure `echo`, `livealgo`,
   `materialalgo`, `minutesalgo` and `recapalgo` rule packages; the module's writers call the same `kbport.Store` through
-  `core.KBDoc()`. The extension stays bundled but off by default. The heavy runtime cutover — writers and write path,
-  the HTTP routes and the audio WebSocket moving behind these ports, and retiring `internal/modules/recording` — is
-  tracked separately as Wave C; until then the recordinghost seam and the module above stay the active path and the
-  Core read routes keep recordings readable with the module off.
+  `core.KBDoc()`. From Wave C5e the extension is bundled and enabled by default as the `candidate` writer when
+  `assistant.recording_writer` is absent or empty. An explicit `legacy` selection keeps the recordinghost module as
+  the single writer and supports same-directory rollback; Wave C7 retires that module and its host seam after
+  candidate-mode production paths have zero legacy calls. Until then the Core read routes keep recordings readable
+  with the module off.
 - **Times as configuration**: the module's times (its `timings.go`, pinned by `TestDefaultTimings`) and the
   attending feeder's clock and timer come through `Host.Timings` and `Host.FeedClock` from
   `assistant.Options.RecordingTimings`, `RecordingTimingLists`, `RecordingFeedNow` and `RecordingFeedAfter`: a test and
