@@ -227,6 +227,75 @@ func (c *Component) RootMachine(root *db.LogicalConversation, machine, session s
 	return conversationhistory.RootMachine(c.PhysicalDevices(), root, machine, session)
 }
 
+// ReadRootMachine returns the registered id if unambiguous, or the requested id otherwise.
+// Callers that need to know whether the index was readable also get the read error.
+func (s *Component) ReadRootMachine(machine, session string) (string, error) {
+	_, index, err := s.ReadLogicalIndex(false)
+	if err != nil {
+		return machine, err
+	}
+	return s.indexedRootMachine(index, machine, session), nil
+}
+
+func (s *Component) indexedRootMachine(index map[[2]string]*db.LogicalConversation, machine, session string) string {
+	c, _ := s.w.PhysicalLogicalIndex(index, machine, session)
+	return s.RootMachine(c, machine, session)
+}
+
+// SameConversationMachine says whether a and b name the computer of conversation session: one id, or two ids of the
+// computer its one root is on. While the index cannot be read, only one id is the same.
+func (s *Component) SameConversationMachine(session, a, b string) bool {
+	if a == b || a == "" || b == "" {
+		return a == b
+	}
+	_, index, err := s.ReadLogicalIndex(false)
+	return err == nil && s.indexedRootMachine(index, a, session) == s.indexedRootMachine(index, b, session)
+}
+
+// SwitchMachine resolves the public root before looking up a durable operation.
+// Only a session with no logical record may proceed under its original id for adoption.
+func (s *Component) SwitchMachine(ctx context.Context, machine, session string) (string, error) {
+	_, index, err := s.ReadLogicalIndex(false)
+	if err != nil {
+		return "", err
+	}
+	root, err := s.w.PhysicalLogicalIndex(index, machine, session)
+	if err != nil || root == nil {
+		return machine, err
+	}
+	if root.Deleted || root.SessionID != session || s.RootMachine(root, machine, session) != root.MachineID {
+		return "", s.host.Refusal(ctx, "private_segment")
+	}
+	return root.MachineID, nil
+}
+
+// SwitchInputPending checks the same queue as the switch even when a saved
+// batch names the computer by a different id.
+func (s *Component) SwitchInputPending(ctx context.Context, st LogicalSwitchStore, machine, session string) (bool, error) {
+	root, err := s.SwitchMachine(ctx, machine, session)
+	if err != nil {
+		return false, err
+	}
+	return st.ConversationInputPending(ctx, root, session)
+}
+
+// SwitchSource also checks the durable rows before inspection or replay. Unlike the
+// live index, the store includes deleted roots and may already reflect a new segment.
+func (s *Component) SwitchSource(ctx context.Context, st LogicalConversationStore, machine, session string) (string, *db.LogicalConversation, error) {
+	root, err := s.SwitchMachine(ctx, machine, session)
+	if err != nil {
+		return "", nil, err
+	}
+	c, err := s.host.LogicalConversation(ctx, st, root, session)
+	if err != nil {
+		return "", nil, err
+	}
+	if c != nil && (c.MachineID != root || c.SessionID != session || c.Deleted) {
+		return "", nil, s.host.Refusal(ctx, "private_segment")
+	}
+	return root, c, nil
+}
+
 // SessionRoot maps a physical segment on machines to its public root; ordinary or unreadable ids stay as-is.
 func (c *Component) SessionRoot(machines []string, session string) string {
 	d := c.PhysicalDevices()

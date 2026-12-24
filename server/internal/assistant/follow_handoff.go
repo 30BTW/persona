@@ -34,7 +34,7 @@ func (s *Service) followHandoff(ctx context.Context, machine, sid string, p map[
 	var c *db.LogicalConversation
 	if st, ok := s.store().(logicalhistory.LogicalConversationStore); ok {
 		var err error
-		if c, err = st.LogicalConversation(ctx, machine, sid); err != nil {
+		if _, c, err = s.logicalHistory().SwitchSource(ctx, st, machine, sid); err != nil {
 			return false
 		}
 	}

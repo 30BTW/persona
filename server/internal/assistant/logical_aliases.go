@@ -42,28 +42,12 @@ func (s *Service) rootMachine(machine, session string) string {
 	return machine
 }
 
-// readRootMachine is rootMachine telling when the index cannot be read.
 func (s *Service) readRootMachine(machine, session string) (string, error) {
-	_, index, err := s.logicalHistory().ReadLogicalIndex(false)
-	if err != nil {
-		return machine, err
-	}
-	return s.indexedRootMachine(index, machine, session), nil
+	return s.logicalHistory().ReadRootMachine(machine, session)
 }
 
-func (s *Service) indexedRootMachine(index map[[2]string]*db.LogicalConversation, machine, session string) string {
-	c, _ := s.physicalLogicalIndex(index, machine, session)
-	return s.logicalHistory().RootMachine(c, machine, session)
-}
-
-// sameConversationMachine says whether a and b name the computer of conversation session: one id, or two ids of the
-// computer its one root is on. While the index cannot be read, only one id is the same.
 func (s *Service) sameConversationMachine(session, a, b string) bool {
-	if a == b || a == "" || b == "" {
-		return a == b
-	}
-	_, index, err := s.logicalHistory().ReadLogicalIndex(false)
-	return err == nil && s.indexedRootMachine(index, a, session) == s.indexedRootMachine(index, b, session)
+	return s.logicalHistory().SameConversationMachine(session, a, b)
 }
 
 // logicalSessionRoot maps a physical segment to its public root for memory matching; ordinary or unreadable ids stay as-is.

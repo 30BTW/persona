@@ -288,12 +288,12 @@ type logicalSwitches struct {
 
 func (l logicalSwitches) Inspect(ctx context.Context, k convswitch.OperationKey, row proto.Session) (convswitch.SwitchSnapshot, error) {
 	m, id, _, _ := k.Address()
-	c, err := l.st.LogicalConversation(ctx, l.s.rootMachine(m, id), id)
+	root, c, err := l.s.logicalHistory().SwitchSource(ctx, l.st, m, id)
 	if err != nil {
 		return convswitch.SwitchSnapshot{}, err
 	}
 	// The root is on m's computer: the switch compares what it reads under the id it was asked for.
-	if c != nil && c.MachineID != m {
+	if c != nil && root != m {
 		asked := *c
 		asked.MachineID, c = m, &asked
 	}
@@ -348,6 +348,10 @@ func (l logicalSwitches) Apply(ctx context.Context, q convswitch.ConditionalSwit
 
 func (l logicalSwitches) Observe(ctx context.Context, k convswitch.OperationKey) (convswitch.Receipt, error) {
 	m, id, operation, _ := k.Address()
+	m, err := l.s.logicalHistory().SwitchMachine(ctx, m, id)
+	if err != nil {
+		return convswitch.Receipt{}, err
+	}
 	op, err := l.st.ConversationSwitch(ctx, m, id, operation)
 	if err != nil {
 		return convswitch.Receipt{}, err
@@ -372,6 +376,10 @@ func (l logicalSwitches) Observe(ctx context.Context, k convswitch.OperationKey)
 
 func (l logicalSwitches) CancelBeforeActivation(ctx context.Context, k convswitch.OperationKey, reason string) (convswitch.Receipt, error) {
 	m, id, operation, epoch := k.Address()
+	m, err := l.s.logicalHistory().SwitchMachine(ctx, m, id)
+	if err != nil {
+		return convswitch.Receipt{}, err
+	}
 	cancelled, err := l.st.CancelConversationSwitch(ctx, m, id, operation, epoch, reason)
 	if errors.Is(err, db.ErrConversationSwitchBusy) {
 		return convswitch.Receipt{}, nil
@@ -396,6 +404,10 @@ func (l logicalSwitches) CancelBeforeActivation(ctx context.Context, k convswitc
 // The store checks for real input under the same row lock that accepts the operation.
 func (l logicalSwitches) AcceptIdle(ctx context.Context, k convswitch.OperationKey) (convswitch.Receipt, error) {
 	m, id, operation, epoch := k.Address()
+	m, err := l.s.logicalHistory().SwitchMachine(ctx, m, id)
+	if err != nil {
+		return convswitch.Receipt{}, err
+	}
 	accepted, err := l.st.AcceptIdleConversationSwitch(ctx, m, id, operation, epoch)
 	if err != nil || !accepted {
 		return convswitch.Receipt{}, err
@@ -422,6 +434,10 @@ func (s *Service) beginLogicalSwitchWithBinding(ctx context.Context, machine, id
 	if p.Carry != assistantwire.SegmentCarryUnset && (!p.Carry.Valid() || !p.FreshSegment) {
 		return nil, logicalRefusal(ctx, "unavailable")
 	}
+	machine, c, err := s.logicalHistory().SwitchSource(ctx, st, machine, id)
+	if err != nil {
+		return nil, err
+	}
 	old, err := st.ConversationSwitch(ctx, machine, id, p.OperationID)
 	if err != nil {
 		return nil, err
@@ -429,16 +445,10 @@ func (s *Service) beginLogicalSwitchWithBinding(ctx context.Context, machine, id
 	if old != nil && p.Carry.Valid() {
 		return p.ReplayNewSegment(old)
 	}
-	var (
-		c              *db.LogicalConversation
-		row            proto.Session
-		known, cLoaded bool
-	)
-	if p.NeedsFreshSegmentExecution() {
-		if c, err = s.physicalLogicalConversation(ctx, st, machine, id); err != nil {
-			return nil, err
-		}
-		cLoaded = true
+	var row proto.Session
+	var known bool
+	fresh := p.NeedsFreshSegmentExecution()
+	if fresh {
 		if row, known = s.session(ctx, machine, id); !known && (c == nil || c.Epoch <= 1) {
 			return nil, logicalRefusal(ctx, "unavailable")
 		}
@@ -454,11 +464,7 @@ func (s *Service) beginLogicalSwitchWithBinding(ctx context.Context, machine, id
 	if old != nil {
 		return p.Replay(old)
 	}
-	if !cLoaded {
-		c, err = s.physicalLogicalConversation(ctx, st, machine, id)
-		if err != nil {
-			return nil, err
-		}
+	if !fresh {
 		row, known = s.session(ctx, machine, id)
 	}
 	if !known && !p.AllowOfflineSource || known && (!row.Assistant || row.PaneID != "") {

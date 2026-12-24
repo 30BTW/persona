@@ -308,6 +308,11 @@ func (h larkHost) SessionModelCatalog(ctx context.Context, q assistantwire.ChatM
 }
 
 func (h larkHost) SwitchSessionModel(ctx context.Context, q assistantwire.ChatModelSwitchReq) (assistantwire.ChatModelSwitchResult, error) {
+	// The chat journal and launcher inventory use the live computer. The
+	// switch resolves the registered root separately for its durable operation.
+	if d := h.s.logicalHistory().PhysicalDevices(); d != nil {
+		q.Target.MachineID = d.Canonical(q.Target.MachineID)
+	}
 	return h.s.convswitch().ChatSwitch(ctx, q)
 }
 

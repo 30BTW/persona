@@ -347,7 +347,7 @@ func (s *Service) logicalSwitchInFlight(ctx context.Context, machine, id string)
 	if !ok {
 		return nil
 	}
-	c, err := st.LogicalConversation(ctx, machine, id)
+	c, err := s.physicalLogicalConversation(ctx, st, machine, id)
 	if err != nil || c == nil || c.Deleted || c.Switch == nil || c.Switch.Phase == "active" {
 		return nil
 	}
@@ -950,7 +950,7 @@ func (s *Service) resolveLogicalSendModel(ctx context.Context, machine, session 
 	if !ok {
 		return false, nil
 	}
-	c, err := st.LogicalConversation(ctx, machine, session)
+	c, err := s.physicalLogicalConversation(ctx, st, machine, session)
 	if err != nil {
 		s.logf("load logical conversation model (%s/%s): %v", machine, short(session), err)
 		return true, i18n.Err("assistant-model_pick.err_unreadable")
