@@ -143,7 +143,8 @@ test('a supervised start runs on a copy of the default agent that asks before ev
   assert.equal(config.toolsSettings.shell.autoAllowReadonly, undefined)
   assert.equal(config.toolsSettings.shell.deniedCommands.length, 1)
   assert.deepEqual(config.allowedTools, [])
-  assert.deepEqual(config.tools, GUARDED.tools)
+  // `*` is spelled out without `subagent` (subagent.test.js).
+  assert.ok(!config.tools.includes('*') && !config.tools.includes('subagent') && config.tools.includes('shell'))
   assert.equal(config.includeMcpJson, true)
   assert.equal(config.prompt, `${POLICY_HEADING}\n\nRULE-ALPHA`)
   const meta = JSON.parse(readFileSync(join(f.agentsDir, name + '.meta'), 'utf8'))

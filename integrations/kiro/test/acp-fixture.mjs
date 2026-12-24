@@ -58,7 +58,9 @@ if (process.argv.includes('--list-models')) {
     groups.get(key).push({
       sessionId: session.info.sessionId,
       source: session.info.source ?? 'v2',
-      title: session.info.title,
+      // Real Kiro keeps the title at the top of the session file; a process that holds the session writes
+      // its own copy back with every save.
+      title: session.title ?? session.info.title,
       updatedAt: session.info.updatedAt,
       messageCount: session.updates?.length ?? 0,
     })
@@ -102,6 +104,10 @@ async function acp() {
   const toolAllowed = (call) => {
     const tools = agentConfigs.get(modeId)?.tools
     if (!Array.isArray(tools) || tools.includes('*')) return true
+    if (call.subagent) return tools.includes('subagent')
+    // A shell request whose tool_call never arrived is still Kiro's shell tool; `other` stands for a built-in such as use_aws.
+    if (call.untracked) return tools.includes('shell')
+    if (call.kind === 'other') return tools.includes('use_aws')
     const tag = !call.kind ? '@' : { edit: 'write', write: 'write', patch: 'write', execute: 'shell', read: 'read', search: 'grep' }[call.kind] ?? call.kind
     return tag === '@' ? tools.some((t) => t.startsWith('@')) : tools.includes(tag)
   }
@@ -130,6 +136,8 @@ async function acp() {
     if (kind === 'kiro-write') return { toolCallId: 'tool-1', title: 'Creating file', kind: 'edit', rawInput: { command: 'create', path: argument, content: 'x' } }
     // An MCP tool call: no kind, a `Running: @server/tool` title and only the purpose as input.
     if (kind === 'mcp') return { toolCallId: 'tool-1', title: `Running: @${argument || 'srv/tool'}`, rawInput: { __tool_use_purpose: 'probe' } }
+    // Real Kiro's sub-agent spawn: no kind, a `Spawning agent crew` title (kiro-cli 3.14.0).
+    if (kind === 'subagent') return { toolCallId: 'tool-1', title: 'Spawning agent crew', subagent: true, rawInput: { task: argument } }
     if (kind === 'write') return { toolCallId: 'tool-1', title: 'Write file', kind: 'write', rawInput: { file_path: argument, content: 'x' } }
     if (kind === 'execute') return { toolCallId: 'tool-1', title: 'Run command', kind: 'execute', rawInput: { command: argument } }
     if (kind === 'read') return { toolCallId: 'tool-1', title: 'Read file', kind: 'read', rawInput: { path: argument } }
@@ -211,6 +219,11 @@ async function acp() {
       case 'session/new':
         // process.cwd() is resolved; a temporary folder can be behind a link (macOS /var -> /private/var).
         if (process.cwd() !== realpathSync(params.cwd)) throw new Error('wrong worker directory')
+        // KIRO_TEST_HOLD_NEW keeps session/new waiting while `new-hold` exists, so a start stays in flight.
+        if (process.env.KIRO_TEST_HOLD_NEW) {
+          await writeFile(join(root, 'new-started'), '')
+          while (await access(join(root, 'new-hold')).then(() => true, () => false)) await delay(15)
+        }
         session = { info: { sessionId: randomUUID(), cwd: params.cwd }, updates: [], model: 'auto' }
         modeId = startAgent
         await record({ type: 'new', cwd: params.cwd, mcpServers: params.mcpServers, args: process.argv.slice(2) })

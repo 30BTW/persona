@@ -217,13 +217,20 @@ const OTHER_PATH_KEYS = ['file_path', 'notebook_path', 'files', 'paths', 'patch'
 // Kiro's file write names its file `path`; the node scopes an "Always allow" for a file tool by
 // `file_path` (docs/integrations/runtimes.md, keep_always). A card for a write to exactly one absolute
 // file also carries that path as `file_path`; anything else is left without one, so no file rule can
-// be remembered for it.
+// be remembered for it. A request that names its own `file_path` (or `notebook_path`) next to another path
+// or a patch loses it for the same reason.
 export function withFilePath(input, kind) {
   if (!['edit', 'write', 'patch'].includes(kind)) return input
   if (!input || typeof input !== 'object' || Array.isArray(input)) return input
   const path = input.path
+  const named = OTHER_PATH_KEYS.filter((key) => input[key] !== undefined)
+  if (input.file_path !== undefined || input.notebook_path !== undefined) {
+    if (named.length < 2 && (path === undefined || path === (input.file_path ?? input.notebook_path))) return input
+    const { file_path: _file, notebook_path: _notebook, ...rest } = input
+    return rest
+  }
   if (typeof path !== 'string' || !path.trim() || path !== path.trim() || !isAbsolute(path) || /[*?\0\n]/.test(path)) return input
-  if (OTHER_PATH_KEYS.some((key) => input[key] !== undefined)) return input
+  if (named.length) return input
   return { ...input, file_path: path }
 }
 

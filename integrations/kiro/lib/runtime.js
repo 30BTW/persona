@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, rename as move, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -173,7 +173,7 @@ export function createKiroRuntime({
     return s.assistant ? assistantMcpServers(s.id, requirePersonad()) : []
   }
 
-  const rt = createRuntime({ listSessions, listHistory, items, item, image, cursor, start, send, interrupt, modes, models }, {
+  const rt = createRuntime({ listSessions, listHistory, items, item, image, cursor, start, send, interrupt, modes, models, rename, close, checkIdle }, {
     runtime: RUNTIME, name: LABEL, launcher: RUNTIME,
     launchers: launcherList(catalog),
     modelSwitch: true, assistant: true, supervisionPolicy: true, readonly: true, keepAlways: true, assistantEnvironment: true, socketPath, retryMs, log, instance,
@@ -376,6 +376,8 @@ export function createKiroRuntime({
           }
         }
         workers.delete(acp)
+        // A process that held the session wrote its own title back; a rename goes in after it.
+        if (s.titleUnsaved && !s.acp && !s.loading) saveTitle(s).catch(() => {})
       },
     })
     workers.add(acp)
@@ -417,6 +419,8 @@ export function createKiroRuntime({
       readonlyAgent: '',
       // The assistant environment for this conversation's next dedicated worker (caps.assistant_environment).
       env: undefined,
+      // A title set from Persona (session.rename), and whether Kiro's session file still lacks it.
+      manualTitle: '', titleUnsaved: false,
     }
   }
 
@@ -490,7 +494,7 @@ export function createKiroRuntime({
         }
         s.persisted = true
         if (!s.turn) {
-          s.title = info.title || s.title
+          s.title = s.manualTitle || info.title || s.title
           const updated = timestamp(info.updatedAt)
           if (updated && (!s.updated || updated > s.updated)) {
             s.updated = updated
@@ -864,7 +868,7 @@ export function createKiroRuntime({
   }
 
   function onUpdate(s, update, envelope) {
-    if (update.sessionUpdate === 'session_info_update' && update.title) {
+    if (update.sessionUpdate === 'session_info_update' && update.title && !s.manualTitle) {
       s.title = update.title
       rt.sessionsChanged()
     }
@@ -966,6 +970,13 @@ export function createKiroRuntime({
       return askPermission(s, turn, named, call, {}, options)
     }
     const tracked = s.content?.activeTools.get(call.toolCallId)
+    // A sub-agent runs in a session of its own, whose requests never reach this conversation, on an agent the
+    // model picks; on one with an allow list its commands run unasked. Its agent has no subagent tool; should
+    // Kiro still ask (title `Spawning agent crew`, kiro-cli 3.14.0), it is refused in every mode.
+    if (/^Spawning agent/i.test(call.title ?? tracked?.title ?? '')) {
+      log('Kiro assistant denied a sub-agent')
+      return denyOnce(options, 'Sub-agents are not available in this conversation.')
+    }
     const kind = typeof call.kind === 'string' && call.kind ? call.kind : tracked?.kind
     const named = kind ? { ...call, kind } : call
     const input = permissionInput(call, tracked)
@@ -1016,7 +1027,14 @@ export function createKiroRuntime({
     return id
   }
 
-  async function createSession(params, text, markDriven) {
+  // Starts still running, keyed or not (checkIdle).
+  let creating = 0
+  function createSession(...args) {
+    creating++
+    return createNative(...args).finally(() => { creating-- })
+  }
+
+  async function createNative(params, text, markDriven) {
     if (stopped) throw new Error('Kiro runtime has stopped')
     if (typeof params.cwd !== 'string' || !isAbsolute(params.cwd) ||
         !(await stat(params.cwd).catch(() => null))?.isDirectory()) {
@@ -1429,6 +1447,76 @@ export function createKiroRuntime({
     } finally {
       timeout.abort()
     }
+  }
+
+  // Kiro lists a session under the `title` at the top of its session file, and a process holding the session writes
+  // its own copy back with each save (kiro-cli 3.14.0), so a rename is written only while no worker holds it. Only that
+  // string is replaced: the rest of the file stays exactly as Kiro wrote it.
+  function saveTitle(s) {
+    if (!s.titleUnsaved || s.acp || s.loading) return s.titleSaving ?? Promise.resolve()
+    s.titleUnsaved = false
+    const saving = (async () => {
+      const file = join(nativeSessionsDir, s.raw + '.json')
+      const title = JSON.stringify(s.manualTitle)
+      try {
+        const text = await readFile(file, 'utf8')
+        const old = JSON.parse(text).title
+        const next = typeof old === 'string'
+          ? text.replace(new RegExp('("title"\\s*:\\s*)' + JSON.stringify(old).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), (_, key) => key + title)
+          : text.replace(/^\s*\{/, `{"title":${title},`)
+        if (JSON.parse(next).title !== s.manualTitle) throw new Error('unexpected session file layout')
+        const temporary = file + '.' + randomUUID() + '.tmp'
+        try {
+          await writeFile(temporary, next)
+          await move(temporary, file)
+        } finally {
+          await rm(temporary, { force: true })
+        }
+      } catch (error) {
+        s.titleUnsaved = true
+        if (error?.code === 'ENOENT') return
+        log(`Kiro could not save the title of session ${s.raw}: ${error?.message || String(error)}`)
+        throw new RpcError('Kiro could not save the new title', 'internal')
+      }
+      // A worker that started meanwhile loaded the old title and will write it back.
+      if (s.acp || s.loading) s.titleUnsaved = true
+    })().finally(() => {
+      if (s.titleSaving === saving) s.titleSaving = undefined
+    })
+    s.titleSaving = saving
+    return saving
+  }
+
+  async function rename({ session_id, title }) {
+    const s = await requireSession(session_id)
+    const name = [...String(title ?? '').replace(/\s+/g, ' ').trim()].slice(0, 1000).join('').trim()
+    if (!name) return
+    s.title = s.manualTitle = name
+    s.titleUnsaved = true
+    rt.sessionsChanged()
+    if (s.acp && !s.turn && !s.loading && !s.pendingPermissions && !s.modeChange && !s.policyChange) await retireWorker(s, s.acp)
+    await saveTitle(s)
+  }
+
+  // Closing ends a running turn (not a refusal) and the worker, and clears the supervision policy (runtimes.md,
+  // "Optional supervision policy channel") and the read-only agent file. Kiro keeps the transcript: the row stays,
+  // and the next message continues the conversation, rewriting the read-only agent first.
+  async function close({ session_id }) {
+    const s = await requireSession(session_id)
+    const turn = s.turn
+    turn?.abort.abort()
+    if (s.acp) await retireWorker(s, s.acp)
+    await turn?.done
+    await applyPolicy(s, { supervision_instructions: '' })
+    if (s.readonlyAgent) removeReadonlyAgent({ env, name: s.readonlyAgent })
+    s.status = 'idle'
+    rt.sessionsChanged()
+  }
+
+  // runtime.check_idle (the node's planned switches): a start in flight is left out of the session list, and a policy
+  // or model change shows on no row.
+  function checkIdle() {
+    return !creating && ![...sessions.values()].some((s) => s.starting || s.policyChange || s.modeChange || s.pendingPermissions)
   }
 
   return {
