@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -140,7 +141,7 @@ func (h *Hub) adminRoutes(mux *http.ServeMux, api, web http.Handler) http.Handle
 	h.adminOwnerRoutes(closed)
 	h.sharing().RegisterAdminShareRoutes(closed)
 	h.sharing().RegisterAdminSessionRoutes(closed)
-	h.adminArtifactRoutes(closed)
+	artifactapp.RegisterAdminRoutes(closed, h.artifactAdminRoutesDeps())
 	h.adminCore().RegisterNetworkRoutes(closed)
 	h.adminExtensionRoutes(closed)
 	// Hub mesh (docs/archive/operations/plan-hub-mesh.md 2.7): /peers and /routes, from the mesh's own file.

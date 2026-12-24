@@ -135,7 +135,8 @@ func (h *Hub) registerAPIRoutes(api *http.ServeMux) {
 	register(h.deviceRoutesRelayed, sharing.SharingRoutes, sharing.RegisterSiteRoutes)
 	reviewshares.RegisterOwnerRoutes(api, h.reviewOwnerDeps())
 	artifactapp.RegisterRoutes(api, h.artifactRoutesDeps())
-	register(h.artifactStateRoutes, h.fileRoutes, h.machineFileRoutes, h.gitRoutes)
+	artifactapp.RegisterStateRoutes(api, h.artifactStateRoutesDeps())
+	register(h.fileRoutes, h.machineFileRoutes, h.gitRoutes)
 	register(h.agentSettingsRoutes, h.sessionRoutes, h.paneRoutes, h.nodeDoctorRoutes)
 	register(h.machineProcRoutes, h.machineToolchainRoutes, h.machineServicesRoutes,
 		h.machineNetworkRoutes, h.machineStorageRoutes, h.nodeUpdateRelayRoutes)

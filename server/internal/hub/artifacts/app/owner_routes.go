@@ -119,7 +119,7 @@ type DraftListResponse = artifactDraftListResponse
 type DraftDetailResponse = artifactDraftDetailResponse
 
 // RegisterRoutes mounts the signed-in owner console's artifact and draft API on the app API mux. The page-state
-// and owner-session routes stay registered by the Hub root.
+// and owner-session routes are mounted by RegisterStateRoutes, and the administrator routes by RegisterAdminRoutes.
 func RegisterRoutes(api *http.ServeMux, d Deps) {
 	h := &ownerRoutes{d: d}
 	api.HandleFunc("GET /api/v1/artifacts/config", h.getArtifactsConfig)

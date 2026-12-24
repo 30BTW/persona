@@ -149,12 +149,7 @@ func (h *Hub) openArtifactLinkToken(sealed string) (string, error) {
 
 const artifactGlobalPauseSetting = "artifacts.global_pause"
 
-type artifactPauseSetting struct {
-	Paused    bool      `json:"paused"`
-	Reason    string    `json:"reason,omitempty"`
-	UpdatedAt time.Time `json:"updated_at,omitempty"`
-	By        string    `json:"by,omitempty"`
-}
+type artifactPauseSetting = artifactapp.PauseSetting
 
 func (h *Hub) loadArtifactPause(ctx context.Context) {
 	if h.store == nil {

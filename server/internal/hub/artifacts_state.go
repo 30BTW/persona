@@ -35,7 +35,6 @@ import (
 const (
 	artifactOwnerSessionTTL        = 30 * 24 * time.Hour
 	artifactOwnerRenewAfter        = time.Hour
-	artifactOwnerClaimTTL          = 60 * time.Second
 	hdrArtifactServedOrigin        = "X-Persona-Artifact-Origin"     // the publishing origin an entry hub received a request on
 	hdrArtifactAppOrigin           = "X-Persona-Artifact-App-Origin" // the entry hub's web app origin, for the sign-in redirect
 	artifactStateMaxBody           = artifactrules.StateMaxBody
