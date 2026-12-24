@@ -48,12 +48,18 @@ func tierP95(d []time.Duration) time.Duration {
 	return s[idx]
 }
 
+// raceEnabled is set by race_test.go; instrumentation distorts wall-clock timing budgets.
+var raceEnabled bool
+
 // TestSearchTieredP95Budget compares the new tiered path against the historical SearchRanked baseline on the same
 // warm corpus and requires the new P95 to stay within 1.2x. The measurement is repeated in several paired rounds:
 // on a contended shared runner a single sample can be skewed by scheduling, so the budget
 // verdict uses the quietest (best) round, which approximates the uncontended code cost. Every round and the best
 // ratio are printed (not only t.Log) so the gate log carries the performance evidence.
 func TestSearchTieredP95Budget(t *testing.T) {
+	if raceEnabled {
+		t.Skip("race instrumentation distorts wall-clock timing budgets")
+	}
 	e := buildTierPerfEngine(t)
 	const limit = 40
 	for i := 0; i < 40; i++ { // warm the walk and text caches and settle the runtime

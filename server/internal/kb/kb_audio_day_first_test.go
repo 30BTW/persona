@@ -74,6 +74,32 @@ func TestAudioDayFirstChunkCreatesAndReuses36HourWindow(t *testing.T) {
 	}
 }
 
+func TestAudioDayFirstChunkInjectedClockAcrossCalendar(t *testing.T) {
+	tests := []struct {
+		name string
+		now  time.Time
+	}{
+		{name: "month boundary in the past", now: time.Date(2026, 11, 30, 23, 30, 0, 0, time.UTC)},
+		{name: "far future", now: time.Date(2126, 1, 1, 8, 0, 0, 0, time.UTC)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newDayAudioRangeStore(t, audioRangeTestID)
+			state, err := st.AudioPutRangeDayFirstChunk(audioRangeTestID, 0, audioPCM(0, 40), tc.now)
+			if err != nil {
+				t.Fatalf("first chunk: %v", err)
+			}
+			if len(state.Spans()) != 1 || state.Spans()[0] != [2]int64{0, 40} || state.ConfirmedTo() != 40 || state.Final() {
+				t.Fatalf("first chunk state = %+v", state)
+			}
+			due, _ := readDayDeadline(t, st, audioRangeTestID)
+			if want := tc.now.Add(dayAudioFirstChunkTTL); !due.Equal(want) {
+				t.Fatalf("deadline = %s, want %s", due, want)
+			}
+		})
+	}
+}
+
 func TestAudioDayFirstChunkOnlyOptInForEmptyDay(t *testing.T) {
 	t.Run("meeting refused", func(t *testing.T) {
 		st := newAudioRangeTestStore(t)

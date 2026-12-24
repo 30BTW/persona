@@ -353,11 +353,14 @@ func (r *audioRangeRec) stateLocked() AudioRangeState {
 	}
 }
 
-// stateWithAuthorityLocked projects the same persistent final state that
-// refuses writes. An expired day window stays hidden as empty EOF; a closed
-// meeting reports final without hiding audio that is still present.
-func (s *Store) stateWithAuthorityLocked(r *audioRangeRec, id string) (AudioRangeState, error) {
-	expired, err := s.audioDayDeadlineExpiredLocked(id, time.Now().UTC())
+// stateWithAuthorityLocked projects the persistent final state at now. An
+// expired day window stays hidden as empty EOF; a closed meeting reports final
+// without hiding audio that is still present.
+func (s *Store) stateWithAuthorityLocked(r *audioRangeRec, id string, now time.Time) (AudioRangeState, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	expired, err := s.audioDayDeadlineExpiredLocked(id, now)
 	if err != nil {
 		return AudioRangeState{}, err
 	}
@@ -890,13 +893,19 @@ func (s *Store) AudioPutRangeDayFirstChunk(id string, from int64, pcm []byte, no
 	if err != nil {
 		return st, err
 	}
-	return s.AudioSync(id)
+	return s.audioSyncAt(id, now)
 }
 
 // AudioSync durably persists appended PCM and the index, returning the latest
 // held spans and gaps. A PCM or directory sync failure is returned (never a
 // false confirmation) and a retry after the fault clears succeeds.
 func (s *Store) AudioSync(id string) (AudioRangeState, error) {
+	return s.audioSyncAt(id, time.Time{})
+}
+
+// audioSyncAt keeps the post-sync authority check on the upload's injected clock.
+// A zero now preserves AudioSync's wall-clock behavior.
+func (s *Store) audioSyncAt(id string, now time.Time) (AudioRangeState, error) {
 	rec := s.audioRangeRec(id)
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
@@ -910,12 +919,12 @@ func (s *Store) AudioSync(id string) (AudioRangeState, error) {
 		return AudioRangeState{}, err
 	}
 	if s.ReadOnly() {
-		return s.stateWithAuthorityLocked(rec, id)
+		return s.stateWithAuthorityLocked(rec, id, now)
 	}
 	if err := rec.syncLocked(s, id); err != nil {
 		return rec.stateLocked(), err
 	}
-	return s.stateWithAuthorityLocked(rec, id)
+	return s.stateWithAuthorityLocked(rec, id, now)
 }
 
 // AudioReadRange reads up to maxBytes of contiguous held PCM16 from sample
@@ -993,7 +1002,7 @@ func (s *Store) AudioState(id string) (AudioRangeState, error) {
 	if err := rec.loadLocked(s, id); err != nil {
 		return AudioRangeState{}, err
 	}
-	return s.stateWithAuthorityLocked(rec, id)
+	return s.stateWithAuthorityLocked(rec, id, time.Now().UTC())
 }
 
 // AudioMarkFinal locks the range against new writes; reads and the final
