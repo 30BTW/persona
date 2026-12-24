@@ -18,7 +18,7 @@ func questionOwnerSource(ix proto.Interaction) string {
 
 // internalCard admits only decisions within the supervisor's authority. A source
 func (s *Service) internalCard(ix proto.Interaction) bool {
-	if secretOrForm(ix) || ix.Private || ix.OutwardWrite || ix.DecisionClass.Valid() || ix.OwnerProposal || ix.ApprovalBatchID != "" {
+	if secretOrForm(ix) || ix.Private || ix.OutwardWrite || ix.DecisionClass.Valid() || ix.OwnerProposal || ix.ApprovalBatchID != "" || ix.Reversible != nil && !*ix.Reversible {
 		return false
 	}
 	src := s.inputCardSource(ix, false)

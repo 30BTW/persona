@@ -513,7 +513,7 @@ func (s *Service) ownerCardScreenReason(ctx context.Context, ix proto.Interactio
 // hardOwnerOnlyDirect reports whether card ix is a hard owner-only card that must go straight to the owner instead of
 // waiting on a supervision ladder.
 func (s *Service) hardOwnerOnlyDirect(ctx context.Context, ix proto.Interaction) bool {
-	if s.releaseWithinCustody(ctx, ix) {
+	if s.releaseWithinCustody(ctx, ix) || ix.Kind == proto.IxPermission && s.inputCardSource(ix, false) == cardConfirmOutbound && s.internalCard(ix) {
 		return false
 	}
 	return cardpolicy.HardOwnerOnlyDirect(ix, s.ownerCardScreenReason(ctx, ix))

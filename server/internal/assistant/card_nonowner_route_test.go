@@ -72,8 +72,8 @@ func TestAgentPermissionNonOwnerRoutedAndSixClassesStillPush(t *testing.T) {
 	if !e.lastShown(mainOwn.ID).Delegating {
 		t.Fatal("main own permission is not shown as held by a supervisor")
 	}
-	waitFor(t, "agent_permission ledger recorded", func() bool {
-		return cardsToday(t, e.s)[cardAgentPermission].N == 1
+	waitFor(t, "six-class permission ledger recorded", func() bool {
+		return cardsToday(t, e.s)[cardOwnerIrreversible].N == 1 && cardsToday(t, e.s)[cardAgentSecretForm].N == 1 && cardsToday(t, e.s)[cardAgentPermission].N == 0
 	})
 	allow := true
 	for _, pair := range []struct {
