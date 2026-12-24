@@ -5,13 +5,11 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"html"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -21,112 +19,30 @@ import (
 )
 
 var ciPRURL = lazyre.New(`https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)\b`)
-var ciPRNumber = lazyre.New(`(?i)\b(?:pr|pull request)\s*#?([1-9][0-9]*)\b`)
-var ciBareNumber = lazyre.New(`(?:^|[^A-Za-z0-9_/#])#([1-9][0-9]*)\b`)
 var ciArtifactNumber = lazyre.New(`^#?[1-9][0-9]*$`)
 var ciArtifactRepo = lazyre.New(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$`)
-var ciWaitSignal = lazyre.New(`(?i)\b(ci|checks?|pipelines?|workflows?)\b|持续集成|检查|チェック|ワークフロー|パイプライン`)                                                                                 // i18n-ignore: match model output
-var ciExplicitSignal = lazyre.New(`(?i)\b(ci|pipelines?|workflows?)\b|持续集成|ワークフロー|パイプライン`)                                                                                             // i18n-ignore: match model output
-var ciExternalSignal = lazyre.New(`(?i)\bexternal\b|外部`)                                                                                                                               // i18n-ignore: match model output
-var ciPRWaitSignal = lazyre.New(`(?i)\b(pr|pull request)\b|拉取请求|合并请求|プルリクエスト`)                                                                                                         // i18n-ignore: match model output
-var ciBuildSignal = lazyre.New(`(?i)\b(builds?|tests?)\b|构建|测试|ビルド|テスト`)                                                                                                               // i18n-ignore: match model output
-var ciOtherWait = lazyre.New(`(?i)\b(review|reviews|approval|deployment|deploy|feedback|manual|customer|client|user)\b|审核|审查|评审|部署|上线|反馈|手动|手工|客户|用户|レビュー|承認|デプロイ|フィードバック|手動|顧客|ユーザー`) // i18n-ignore: match model output
 
-// ciWaitIntent is shared by triage and watch registration so unrelated waits
-// never require a second transcript read.
-func ciWaitIntent(w *proto.WorkState) bool {
-	wait := w.Wait + " " + w.Line
-	if ciOtherWait.MatchString(wait) || ciExternalSignal.MatchString(wait) && !ciExplicitSignal.MatchString(wait) {
-		return false
-	}
-	return ciWaitSignal.MatchString(wait) || ciPRWaitSignal.MatchString(wait) && ciBuildSignal.MatchString(wait)
-}
-
-// startCIWatch records only an unambiguous PR. A number without a repository
-// can be checked only against the session directory's current branch.
+func ciWaitIntent(w *proto.WorkState) bool { return agentdelivery.CIWaitIntent(w) }
 func startCIWatch(c proto.Session, e *db.SessionWork, now time.Time, ask, reply string) {
-	w := &e.Work
-	if e.WakeAt == nil || w.On != proto.WaitExternal || !w.ResetsAt.IsZero() {
-		return
-	}
-	if !ciWaitIntent(w) {
-		return
-	}
-	texts := []string{w.Wait, w.Line, c.LastText, ask, reply}
-	for _, a := range w.Artifacts {
-		if a.Kind == proto.WorkArtifactPR || a.Kind == proto.WorkArtifactURL {
-			ref := strings.TrimSpace(a.Ref)
-			if a.Kind == proto.WorkArtifactPR && ciArtifactNumber.MatchString(ref) {
-				ref = "PR #" + strings.TrimPrefix(ref, "#")
-			} else if match := ciArtifactRepo.FindStringSubmatch(ref); a.Kind == proto.WorkArtifactPR && len(match) == 3 {
-				ref = "https://github.com/" + match[1] + "/pull/" + match[2]
-			}
-			texts = append(texts, ref)
-		}
-	}
-	var repo string
-	var number int
-	for _, text := range texts {
-		for _, match := range ciPRURL.FindAllStringSubmatch(text, -1) {
-			n, _ := strconv.Atoi(match[2])
-			if n == 0 || number != 0 && number != n || repo != "" && !strings.EqualFold(repo, match[1]) {
-				return
-			}
-			repo, number = match[1], n
-		}
-		for _, pattern := range []*lazyre.Regexp{ciPRNumber, ciBareNumber} {
-			for _, match := range pattern.FindAllStringSubmatch(text, -1) {
-				n, _ := strconv.Atoi(match[1])
-				if n == 0 || number != 0 && number != n {
-					return
-				}
-				number = n
-			}
-		}
-	}
-	if number == 0 || repo == "" && c.Cwd == "" {
-		return
-	}
-	keepCIWatch(e, now, repo, number)
+	agentdelivery.StartCIWatch(c, e, now, ask, reply)
+}
+func ciCheckNames(names []string) string   { return agentdelivery.CICheckNames(names) }
+func sameCIWatch(a, b db.SessionWork) bool { return agentdelivery.SameCIWatch(a, b) }
+func keepCIWatch(e *db.SessionWork, now time.Time, repo string, number int) {
+	agentdelivery.KeepCIWatch(e, now, repo, number)
 }
 
 // startRuntimeCIWatch uses a reported external wait for an exact, tracked PR
 // and fresh pending checks on its current head.
 func startRuntimeCIWatch(t Todo, e *db.SessionWork, now, fallback time.Time) {
-	w := t.WaitState
-	if t.Phase != assistantwire.TaskPhaseWaiting || w == nil || w.WaitingOn != assistantwire.WaitExternal {
-		return
-	}
-	ref, checksTab := runtimeWaitPR(w.Target.Ref)
-	if !checksTab && w.Target.Kind != assistantwire.WaitTargetPR {
-		return
-	}
 	for _, u := range polledPRs(t) {
 		p := prFacts(t, u)
-		if !sameReplyPR(u, ref) || p == nil || p.State != "open" || p.HeadOID == "" ||
-			p.Checks != "pending" || prNeedsWork(*p) || p.CheckedAt.After(now) || now.Sub(p.CheckedAt) > triagePRStatusFreshFor {
-			continue
-		}
-		match := ciPRURL.FindStringSubmatch(u)
-		if len(match) != 3 || match[0] != u {
+		pending := p != nil && p.State == "open" && p.HeadOID != "" &&
+			p.Checks == "pending" && !prNeedsWork(*p) && !p.CheckedAt.After(now) && now.Sub(p.CheckedAt) <= triagePRStatusFreshFor
+		if agentdelivery.StartRuntimeCIWatch(t.Phase, t.WaitState, u, sameReplyPR, pending, e, now, fallback) {
 			return
 		}
-		if number, err := strconv.Atoi(match[2]); err == nil {
-			e.WakeAt = &fallback
-			keepCIWatch(e, now, match[1], number)
-		}
-		return
 	}
-}
-
-func keepCIWatch(e *db.SessionWork, now time.Time, repo string, number int) {
-	w := &e.Work
-	w.CI = &proto.WorkCI{Repo: repo, Number: number, FallbackAt: *e.WakeAt}
-	at := now.Add(time.Minute).UTC()
-	if at.After(*e.WakeAt) {
-		at = *e.WakeAt
-	}
-	e.WakeAt, w.WakeAt = &at, at
 }
 
 // startCIPoll keeps slow providers from blocking unrelated work, while limiting
@@ -291,13 +207,13 @@ func (s *Service) pollCI(ctx context.Context, e db.SessionWork, c proto.Session,
 			at := now.Add(time.Minute).UTC()
 			current.WakeAt, current.Work.WakeAt = &at, at
 		} else {
-			current.WakeAt, current.Work.WakeAt, current.Work.CI = nil, time.Time{}, nil
+			agentdelivery.CancelCIWatch(&current)
 		}
 		s.replaceCI(e, current)
 		return "", true
 	}
 	if !s.triageSwitches(ctx).Wake {
-		current.WakeAt, current.Work.WakeAt, current.Work.CI = nil, time.Time{}, nil
+		agentdelivery.CancelCIWatch(&current)
 		s.replaceCI(e, current)
 		return "", true
 	}
@@ -433,28 +349,6 @@ func (s *Service) ciClosedTodo(ctx context.Context, machine, sid, existingProof 
 	return true, "", nil
 }
 
-// ciCheckNames are untrusted external data. Quote and escape each bounded name
-// so it cannot add lines or close a markup delimiter in the wake message.
-func ciCheckNames(names []string) string {
-	out := make([]string, 0, min(len(names), 5))
-	for _, name := range names {
-		if len(out) == 5 {
-			break
-		}
-		out = append(out, strconv.Quote(html.EscapeString(clip(oneLine(name), 40))))
-	}
-	if len(names) > len(out) {
-		out = append(out, "…")
-	}
-	return strings.Join(out, ", ")
-}
-
-// sameCIWatch verifies both the turn and the specific scheduled watch.
-func sameCIWatch(a, b db.SessionWork) bool {
-	return a.TurnAt.Equal(b.TurnAt) && a.WakeAt != nil && b.WakeAt != nil && a.WakeAt.Equal(*b.WakeAt) &&
-		a.Work.CI != nil && b.Work.CI != nil && *a.Work.CI == *b.Work.CI
-}
-
 // replaceCI applies a poll only while its original watch is still current.
 // A user action or a new turn must win even if it arrived during the network call.
 func (s *Service) replaceCI(before, after db.SessionWork) bool {
@@ -556,7 +450,7 @@ func (s *Service) deliverCI(ctx context.Context, e db.SessionWork, now time.Time
 		at := now.Add(2 * time.Minute).UTC()
 		current.WakeAt, current.Work.WakeAt = &at, at
 	} else {
-		current.WakeAt, current.Work.WakeAt, current.Work.CI = nil, time.Time{}, nil
+		agentdelivery.CancelCIWatch(current)
 	}
 	saved := *current
 	s.work.mu.Unlock()

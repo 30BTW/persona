@@ -271,40 +271,6 @@ func TestCloseoutParkUsesReportedWait(t *testing.T) {
 	}
 }
 
-func TestCIWatchRequiresExactStructuredWaitAndProviderChecks(t *testing.T) {
-	const pr = "https://github.com/example/app/pull/12"
-	now := time.Now().UTC()
-	fallback := now.Add(10 * time.Minute)
-	fact := TodoPRStatus{URL: pr, State: "open", HeadOID: "head", Checks: "pending", CheckedAt: now}
-	task := Todo{Phase: assistantwire.TaskPhaseWaiting, PRURL: pr, PRStatus: &fact}
-	for _, tc := range []struct {
-		on     assistantwire.WaitKind
-		target string
-		checks string
-		watch  bool
-	}{
-		{assistantwire.WaitExternal, pr, "pending", true},
-		{assistantwire.WaitExternal, pr + "/checks?check_run_id=42", "pending", true},
-		{assistantwire.WaitExternal, "https://github.com/example/app/pull/13/checks", "pending", false},
-		{assistantwire.WaitExternal, pr, "success", false},
-		{assistantwire.WaitExternal, "https://github.com/example/app/pull/13", "pending", false},
-		{assistantwire.WaitUser, pr, "pending", false},
-		{assistantwire.WaitDependency, pr, "pending", false},
-	} {
-		fact.Checks = tc.checks
-		task.WaitState = &assistantwire.TaskWaitState{WaitingOn: tc.on, Reason: "Waiting for a manual review",
-			Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetPR, Ref: tc.target}}
-		if strings.Contains(tc.target, "/checks") {
-			task.WaitState.Target.Kind = assistantwire.WaitTargetURL
-		}
-		e := db.SessionWork{Work: *taskRuntimeWork(task, "")}
-		startRuntimeCIWatch(task, &e, now, fallback)
-		if w := e.Work.CI; (w != nil) != tc.watch || w != nil && (w.Number != 12 || w.Repo != "example/app" || !w.FallbackAt.Equal(fallback)) {
-			t.Errorf("%+v: CI watch = %+v", tc, w)
-		}
-	}
-}
-
 func runtimeTodoJSON(t *testing.T, todo Todo) map[string]any {
 	t.Helper()
 	raw, err := json.Marshal(todo)
@@ -316,4 +282,64 @@ func runtimeTodoJSON(t *testing.T, todo Todo) map[string]any {
 		t.Fatal(err)
 	}
 	return fields
+}
+
+func TestStaleRuntimeExternalWaitClearedOnParkMergeAndReload(t *testing.T) {
+	const pr = "https://github.com/example/app/pull/42"
+	s, f, task := newSupervisedService(t)
+	ctx, a, now := t.Context(), task.Agents[0], time.Now().UTC().Truncate(time.Second)
+	key := [2]string{a.MachineID, a.SessionID}
+	mustDo(t, s.putTriageSwitches(ctx, TriageSwitches{Enabled: true, Wake: true}))
+	s.setTaskStage(ctx, task.ID, "review", pr)
+	mustDo(t, s.applyPRStatus(ctx, todoNow(s, task.ID), TodoPRStatus{URL: pr, State: "open", HeadOID: "head1", Checks: "pending", CheckedAt: now}))
+	mustDo(t, s.recordTaskRuntimeReport(ctx, todoNow(s, task.ID), a.MachineID, a.SessionID, upReportProgress, assistantwire.TaskPhaseWaiting,
+		&assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetPR, Ref: pr}, Reason: "PR checks pending"}, pr, nil, now))
+	c := proto.Session{MachineID: a.MachineID, SessionID: a.SessionID, Status: proto.StatusDone, State: proto.StateIdle, UpdatedAt: now}
+	f.setSessions(a.MachineID, c)
+	// Park cancels CI watch via workGuard and exits stale blocked/external.
+	w := *taskRuntimeWork(todoNow(s, task.ID), "")
+	w.TurnAt, w.By = now, "rule"
+	e := db.SessionWork{MachineID: a.MachineID, SessionID: a.SessionID, TurnAt: now, Work: w}
+	startRuntimeCIWatch(todoNow(s, task.ID), &e, now, now.Add(10*time.Minute))
+	s.putWork(ctx, e)
+	_, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool {
+		v.State, v.Reviews = reviewParked, append(v.Reviews, TaskReview{At: now, Verdict: reviewParked, Reason: "PR checks pending"})
+		return true
+	})
+	mustDo(t, err)
+	s.workWake(ctx, s.newWorkView(ctx), key, e.WakeAt.Add(time.Second))
+	if got, ok := s.workEntry(key); !ok || got.WakeAt != nil || got.Work.CI != nil || got.Work.Phase != "" || got.Work.On != "" {
+		t.Fatalf("park-cancelled CI watch left stale wait: ok=%v %+v", ok, got)
+	}
+	// PR merge leaves TaskPhaseWaiting and clears persisted zombie runtime wait.
+	zombie := db.SessionWork{MachineID: a.MachineID, SessionID: a.SessionID, TurnAt: now, Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, By: "rule", Wait: "PR checks pending", Line: "PR checks pending", TurnAt: now}}
+	s.putWork(ctx, zombie)
+	mustDo(t, s.applyPRStatus(ctx, todoNow(s, task.ID), TodoPRStatus{URL: pr, State: "merged", CheckedAt: now.Add(time.Minute)}))
+	if got, ok := s.workEntry(key); !ok || got.Work.Phase != "" || got.Work.On != "" {
+		t.Fatalf("PR merge left stale runtime wait: ok=%v %+v", ok, got)
+	}
+	// Read paths (loadedWorkReport, triageStatus, loadWork) converge zombies while preserving background/limit waits.
+	bg := db.SessionWork{MachineID: a.MachineID, SessionID: "bg", TurnAt: now, Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, By: "rule", Line: "1 background task running", TurnAt: now}}
+	lim := db.SessionWork{MachineID: a.MachineID, SessionID: "lim", TurnAt: now, Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, By: "rule", ResetsAt: now.Add(time.Hour), Line: "resets later", TurnAt: now}}
+	s.putWork(ctx, zombie)
+	s.putWork(ctx, bg)
+	s.putWork(ctx, lim)
+	if rep := s.loadedWorkReport(ctx); len(rep.Sessions) != 2 {
+		t.Fatalf("loadedWorkReport sessions = %+v, want only bg and lim", rep.Sessions)
+	}
+	c.Work = &zombie.Work
+	if st := triageStatus(todoNow(s, task.ID), func(_, _ string) (proto.Session, bool) { return c, true }, now.Add(2*time.Minute)); st == "waiting" {
+		t.Fatalf("triageStatus treated zombie runtime wait as waiting")
+	}
+	restarted := newServiceOn(t, f, &workMemStore{rows: map[[2]string]db.SessionWork{key: zombie, {a.MachineID, "bg"}: bg, {a.MachineID, "lim"}: lim}})
+	putTodo(restarted, todoNow(s, task.ID))
+	if !restarted.loadWork(ctx) {
+		t.Fatal("restarted loadWork failed")
+	}
+	gotZ, _ := restarted.workEntry(key)
+	gotBg, _ := restarted.workEntry([2]string{a.MachineID, "bg"})
+	gotLim, _ := restarted.workEntry([2]string{a.MachineID, "lim"})
+	if gotZ.Work.Phase != "" || gotZ.Work.On != "" || gotBg.Work.Phase != proto.WorkBlocked || gotLim.Work.Phase != proto.WorkBlocked {
+		t.Fatalf("loadWork self-heal mismatch: zombie=%+v bg=%+v lim=%+v", gotZ, gotBg, gotLim)
+	}
 }

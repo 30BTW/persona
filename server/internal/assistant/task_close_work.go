@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/acceptlanding"
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -50,7 +51,8 @@ func (s *Service) taskCloseWorkSnapshot(t Todo, now time.Time) *taskCloseWork {
 		r.mu.RLock()
 		reported := r.work[[2]string{a.MachineID, a.SessionID}]
 		r.mu.RUnlock()
-		items, kinds, wakeAt := acceptlanding.SessionActiveWork(c, reported.WakeAt, sameTurn(c, reported.TurnAt), now)
+		entry, hasEntry := s.workEntry([2]string{a.MachineID, a.SessionID})
+		items, kinds, wakeAt := acceptlanding.SessionActiveWork(c, reported.WakeAt, sameTurn(c, reported.TurnAt), agentdelivery.IsSystemCIWatch(c, entry, hasEntry), now)
 		if len(items) != 0 {
 			b := &s.taskActivity
 			b.mu.Lock()

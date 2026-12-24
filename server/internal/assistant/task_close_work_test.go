@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -263,5 +264,42 @@ func TestTaskCloseWorkRefusesLeaderAndRehome(t *testing.T) {
 	got, cancelled := s.rehomeWorker(ctx, todoNow(s, worker.ID))
 	if cancelled || got.DoneAt != nil || got.Supervision.state(got) != worker.Supervision.state(worker) {
 		t.Fatalf("rehome cancelled or changed the worker: cancelled=%v done=%v state=%q", cancelled, got.DoneAt, got.Supervision.state(got))
+	}
+}
+
+func TestTaskReviewAcceptedIgnoresSystemCIWatchAndClearsWork(t *testing.T) {
+	ft, todo, row := closeTestTodo(t)
+	s, ctx, now := ft.s, t.Context(), time.Now().UTC().Truncate(time.Second)
+	future := now.Add(5 * time.Minute)
+	row.UpdatedAt = now
+	row.Work = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, Wait: "PR checks pending", Line: "PR checks pending", TurnAt: now, WakeAt: future}
+	ft.d.setSessions("mac", []proto.Session{row})
+	s.putWork(ctx, db.SessionWork{MachineID: "mac", SessionID: row.SessionID, TurnAt: now, WakeAt: &future,
+		Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, By: "rule", Wait: "PR checks pending", Line: "PR checks pending", TurnAt: now, WakeAt: future, CI: &proto.WorkCI{Repo: "owner/repo", Number: 42, FallbackAt: future}}})
+	s.fleet.rep.mu.Lock()
+	s.fleet.rep.work = map[[2]string]proto.WorkState{{"mac", row.SessionID}: *row.Work}
+	s.fleet.rep.mu.Unlock()
+	if got := s.taskCloseWorkSnapshot(todo, now); got != nil {
+		t.Fatalf("system CI watch blocked close: %+v", got)
+	}
+	row.Loop = closeTestLoop(t, now, "cron")
+	ft.d.setSessions("mac", []proto.Session{row})
+	if got := s.taskCloseWorkSnapshot(todo, now); got == nil || !strings.Contains(got.items, "loop (cron)") {
+		t.Fatalf("user loop alongside CI watch not protected: %+v", got)
+	}
+	row.Loop = nil
+	ft.d.setSessions("mac", []proto.Session{row})
+	if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": reviewAccepted, "checks": completeReviewChecks(todo)}); err != nil {
+		t.Fatalf("task_review(accepted) refused system CI watch: %v", err)
+	}
+	if e, ok := s.workEntry([2]string{"mac", row.SessionID}); !ok || todoNow(s, todo.ID).DoneAt == nil || e.WakeAt != nil || e.Work.CI != nil || e.Work.Phase != "" || e.Work.On != "" {
+		t.Fatalf("accepted close did not clear CI watch and stale wait: done=%v %+v", todoNow(s, todo.ID).DoneAt, e)
+	}
+	ft2, todo2, row2 := closeTestTodo(t)
+	row2.UpdatedAt = now
+	row2.Work = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, By: "model", Wait: "manual deploy", TurnAt: now, WakeAt: future}
+	ft2.d.setSessions("mac", []proto.Session{row2})
+	if _, err := runJSON(t, ft2.s, "conv1", "task_review", map[string]any{"todo_id": todo2.ID, "verdict": reviewAccepted, "checks": completeReviewChecks(todo2)}); err == nil || !strings.Contains(err.Error(), "scheduled wake") {
+		t.Fatalf("non-CI scheduled wake did not block task_review(accepted): %v", err)
 	}
 }

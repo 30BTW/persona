@@ -233,9 +233,8 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 	default:
 		s.logf("work %s/%s: not woken: %s", k[0], short(k[1]), why)
 		before := e
-		clearWorkWake(&e)
+		agentdelivery.ClearWakeOrRuntimeWait(&e)
 		if before.Work.CI != nil {
-			e.Work.CI = nil
 			s.replaceCI(before, e)
 		} else {
 			s.putWork(ctx, e)
@@ -264,9 +263,8 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 	}
 	if !sw.wakes(e.Work) && !(!sw.Enabled && sw.transientOn() && !e.Work.ResetsAt.IsZero() && s.protectedQuotaWait(ctx, k[0], c)) {
 		before := e
-		clearWorkWake(&e) // turned off since it was set
+		agentdelivery.ClearWakeOrRuntimeWait(&e) // turned off since it was set
 		if before.Work.CI != nil {
-			e.Work.CI = nil
 			s.replaceCI(before, e)
 		} else {
 			s.putWork(ctx, e)
@@ -285,7 +283,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 				at := now.Add(time.Minute).UTC()
 				current.WakeAt, current.Work.WakeAt = &at, at
 			} else {
-				current.WakeAt, current.Work.WakeAt, current.Work.CI = nil, time.Time{}, nil
+				agentdelivery.CancelCIWatch(&current)
 			}
 			s.replaceCI(e, current)
 			return

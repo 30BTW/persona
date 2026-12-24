@@ -678,6 +678,9 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 			s.todosChanged(ctx)
 		}
 		b.stageWriting.Unlock()
+		if changed && err == nil {
+			s.syncTaskRuntimeWork(ctx, t.ID, cur)
+		}
 		if err != nil || s.store() == nil {
 			return err
 		}
@@ -745,6 +748,7 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 		}
 	}
 	b.stageWriting.Unlock()
+	s.syncTaskRuntimeWork(ctx, t.ID, cur)
 	s.refreshTodoFreshness(ctx, t.ID)
 	if s.store() == nil {
 		return s.applyPRStatusClaim(ctx, claim)

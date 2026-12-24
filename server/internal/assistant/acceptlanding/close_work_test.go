@@ -16,13 +16,69 @@ func TestSessionActiveWork(t *testing.T) {
 			{Running: true},
 		},
 	}
-	items, kinds, wakeAt := SessionActiveWork(sess, time.Time{}, false, now)
+	items, kinds, wakeAt := SessionActiveWork(sess, time.Time{}, false, false, now)
 	if len(items) != 2 || len(kinds) != 2 || !wakeAt.IsZero() {
 		t.Fatalf("got items=%v kinds=%v wakeAt=%v", items, kinds, wakeAt)
 	}
 	if kinds[0] != assistantwire.TodoStillRunningKindLoop || kinds[1] != assistantwire.TodoStillRunningKindBackground {
 		t.Fatalf("unexpected kinds: %v", kinds)
 	}
+
+	future := now.Add(5 * time.Minute)
+	t.Run("system CI watch excluded from scheduled wake", func(t *testing.T) {
+		ciSess := proto.Session{
+			Work: &proto.WorkState{
+				Phase:  proto.WorkBlocked,
+				On:     proto.WaitExternal,
+				WakeAt: future,
+				CI:     &proto.WorkCI{Repo: "owner/repo", Number: 42},
+			},
+		}
+		if gotItems, gotKinds, gotWake := SessionActiveWork(ciSess, future, true, false, now); len(gotItems) != 0 || len(gotKinds) != 0 || !gotWake.IsZero() {
+			t.Fatalf("inline Work.CI blocked closure: items=%v kinds=%v wake=%v", gotItems, gotKinds, gotWake)
+		}
+		strippedSess := proto.Session{
+			Work: &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, WakeAt: future},
+		}
+		if gotItems, gotKinds, gotWake := SessionActiveWork(strippedSess, future, true, true, now); len(gotItems) != 0 || len(gotKinds) != 0 || !gotWake.IsZero() {
+			t.Fatalf("systemCIWatch blocked closure: items=%v kinds=%v wake=%v", gotItems, gotKinds, gotWake)
+		}
+	})
+
+	t.Run("user loop and background stay protected alongside system CI watch", func(t *testing.T) {
+		both := proto.Session{
+			Loop: &proto.LoopInfo{Kind: "cron", NextAt: future},
+			Background: []proto.BackgroundTask{
+				{Kind: "shell"},
+				{Kind: "monitor", ExpiresAt: &future},
+			},
+			Work: &proto.WorkState{
+				Phase:  proto.WorkBlocked,
+				On:     proto.WaitExternal,
+				WakeAt: future,
+				CI:     &proto.WorkCI{Repo: "owner/repo", Number: 42},
+			},
+		}
+		gotItems, gotKinds, gotWake := SessionActiveWork(both, future, true, true, now)
+		if len(gotItems) != 3 || !gotWake.IsZero() {
+			t.Fatalf("got items=%v kinds=%v wake=%v", gotItems, gotKinds, gotWake)
+		}
+		if gotKinds[0] != assistantwire.TodoStillRunningKindLoop ||
+			gotKinds[1] != assistantwire.TodoStillRunningKindBackground ||
+			gotKinds[2] != assistantwire.TodoStillRunningKindMonitor {
+			t.Fatalf("unexpected kinds: %v", gotKinds)
+		}
+	})
+
+	t.Run("non-CI scheduled wake stays protected", func(t *testing.T) {
+		manualWake := proto.Session{
+			Work: &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, Wait: "deployment", WakeAt: future},
+		}
+		gotItems, gotKinds, gotWake := SessionActiveWork(manualWake, future, true, false, now)
+		if len(gotItems) != 1 || gotItems[0] != "scheduled wake" || len(gotKinds) != 1 || gotKinds[0] != assistantwire.TodoStillRunningKindWake || !gotWake.Equal(future) {
+			t.Fatalf("non-CI wake was not protected: items=%v kinds=%v wake=%v", gotItems, gotKinds, gotWake)
+		}
+	})
 }
 
 func TestShouldConfirmOwnerPass(t *testing.T) {

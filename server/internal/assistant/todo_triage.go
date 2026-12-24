@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
@@ -184,19 +185,21 @@ func triageStatus(t Todo, look triageLookup, now time.Time) string {
 		if st == proto.StateNeedsYou {
 			return "needs_you"
 		}
+		waits := found && triageAgentWaits(s) && !(s.Work != nil &&
+			agentdelivery.IsZombieRuntimeExternalWait(*s.Work, t.Phase == assistantwire.TaskPhaseWaiting && t.WaitState != nil))
 		switch {
 		case found && triageUsageLimit(s, now):
 			limited = true
 		case found && triageInterrupted(s, now) && (proto.UnrecoverableTurnErrorCode(s.TurnError) != "" ||
 			s.TurnErrorKind == proto.TurnErrorUnrecoverable || s.TurnErrorCode == proto.TurnErrorCompactionSealed):
 			interrupted = true
-		case len(active) > 1 && st != proto.StateWorking && found && triageAgentWaits(s):
+		case len(active) > 1 && st != proto.StateWorking && waits:
 			waiting = true
 		case found && triageInterrupted(s, now):
 			interrupted = true
 		case st == proto.StateUnread:
 			unread = true
-		case found && triageAgentWaits(s):
+		case waits:
 			waiting = true
 		case st == proto.StateWorking || found && s.Starting:
 			working = true

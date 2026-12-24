@@ -716,6 +716,7 @@ func (s *Service) writeTaskStage(ctx context.Context, id, stage, pr, kind string
 		cur.applyRuntime(t)
 	}
 	s.todos.unlockMutated(id)
+	s.syncTaskRuntimeWork(ctx, id, cur)
 	s.todosChanged(ctx)
 	return true
 }

@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -458,7 +459,7 @@ func (s *Service) putTriageSwitches(ctx context.Context, sw TriageSwitches) erro
 			e.InteractionID, e.Work.InteractionID = "", ""
 			stale = append(stale, *e)
 		} else if e.WakeAt != nil && off {
-			clearWorkWake(e)
+			agentdelivery.ClearWakeOrRuntimeWait(e)
 			stale = append(stale, *e)
 		}
 	}
@@ -552,6 +553,7 @@ func (s *Service) loadWork(ctx context.Context) bool {
 		}
 	}
 	v := s.newWorkView(ctx)
+	todosReady := s.ensureTodosLoaded(ctx) == nil
 	now := time.Now()
 	var forgot []db.SessionWork
 	var forgotIDs []string
@@ -575,6 +577,12 @@ func (s *Service) loadWork(ctx context.Context) bool {
 				e.Work.Questions = nil
 				clearUnsupportedUserWait(&e.Work, s.lang(ctx))
 			}
+			e.UpdatedAt = now.UTC()
+			rows[i] = e
+			forgot = append(forgot, e)
+			continue
+		}
+		if todosReady && e.WakeAt == nil && s.staleRuntimeExternalWork(e.MachineID, e.SessionID, e.Work) && agentdelivery.ClearStaleExternalWait(&e) {
 			e.UpdatedAt = now.UTC()
 			rows[i] = e
 			forgot = append(forgot, e)
@@ -844,7 +852,7 @@ func (s *Service) putTriageWork(e db.SessionWork, generation uint64) bool {
 		return false
 	}
 	if e.Work.CI != nil && s.work.viewed[key] {
-		e.WakeAt, e.Work.WakeAt, e.Work.CI = nil, time.Time{}, nil
+		agentdelivery.CancelCIWatch(&e)
 	}
 	e.UpdatedAt = time.Now().UTC()
 	old, out := s.supersededCardLocked(current, e)
@@ -899,11 +907,12 @@ func (s *Service) loadedWorkReport(ctx context.Context) *WorkReport {
 	sw := s.triageSwitches(ctx)
 	r := &WorkReport{On: sw.Enabled, Sessions: []SessionWork{}}
 	s.work.mu.Lock()
-	defer s.work.mu.Unlock()
 	if !s.work.loaded || sw.Enabled && sw.ToolLoop && !s.work.loopLoaded {
+		s.work.mu.Unlock()
 		return nil
 	}
 	if !sw.active() {
+		s.work.mu.Unlock()
 		return r
 	}
 	for _, e := range s.work.entries {
@@ -918,6 +927,10 @@ func (s *Service) loadedWorkReport(ctx context.Context) *WorkReport {
 		w.TurnAt = e.TurnAt
 		r.Sessions = append(r.Sessions, SessionWork{MachineID: e.MachineID, SessionID: e.SessionID, Work: w})
 	}
+	s.work.mu.Unlock()
+	r.Sessions = slices.DeleteFunc(r.Sessions, func(sw SessionWork) bool {
+		return s.staleRuntimeExternalWork(sw.MachineID, sw.SessionID, sw.Work)
+	})
 	sort.Slice(r.Sessions, func(i, j int) bool {
 		a, b := r.Sessions[i], r.Sessions[j]
 		return a.MachineID+"/"+a.SessionID < b.MachineID+"/"+b.SessionID

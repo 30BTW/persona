@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
@@ -37,9 +38,7 @@ func (s *Service) retireTodoWork(settle bool, keys ...[2]string) {
 		if e.InteractionID != "" {
 			delete(s.work.cards, e.InteractionID)
 		}
-		e.WakeAt, e.Work.WakeAt, e.Work.CI, e.InteractionID, e.Work.InteractionID = nil, time.Time{}, nil, "", ""
-		e.Work.RetiredAt, e.Work.RetiredTurnAt = now, time.Time{}
-		e.UpdatedAt = now
+		agentdelivery.RetireTodoWorkEntry(e, settle, now)
 		saved := *e
 		s.work.mu.Unlock()
 		s.saveWork(saved)
@@ -60,7 +59,8 @@ func (s *Service) retireDetachedRetry(k [2]string, now time.Time) (*db.SessionWo
 		retired = *current
 		switch {
 		case current.Work.On == proto.WaitTransient,
-			current.Work.On == proto.WaitUser && current.Retries > 0 && current.Work.ResetsAt.IsZero():
+			current.Work.On == proto.WaitUser && current.Retries > 0 && current.Work.ResetsAt.IsZero(),
+			agentdelivery.IsRuntimeExternalWait(current.Work) || current.Work.CI != nil:
 			if _, out := s.work.cards[current.InteractionID]; !out {
 				hiddenCard = current.InteractionID // the snapshot ends visible cards; end a still-hidden card in its history
 			}
@@ -238,7 +238,7 @@ func (s *Service) workSeen(machine, sid string, at time.Time) {
 	phase, on, turn := string(e.Work.Phase), e.Work.On, e.TurnAt
 	var cancelled *db.SessionWork
 	if currentView && e.Work.CI != nil && e.WakeAt != nil {
-		e.Work.CI, e.Work.WakeAt, e.WakeAt = nil, time.Time{}, nil
+		agentdelivery.CancelCIWatch(e)
 		e.UpdatedAt = time.Now().UTC()
 		saved := *e
 		cancelled = &saved
@@ -446,7 +446,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 				return // do not mark this turn triaged; backfill retries after backoff
 			}
 			if closed {
-				e.WakeAt, e.Work.WakeAt, e.Work.CI = nil, time.Time{}, nil
+				agentdelivery.CancelCIWatch(&e)
 			} else {
 				e.Work.CI.TodoProof = proof
 			}
@@ -456,7 +456,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 			return // activity during the transcript read invalidated this turn
 		}
 		if latest.Status != proto.StatusDone || latest.PendingInteractions > 0 || len(latest.Queued) > 0 {
-			e.WakeAt, e.Work.WakeAt, e.Work.CI = nil, time.Time{}, nil
+			agentdelivery.ClearWakeOrRuntimeWait(&e)
 		}
 		if !s.putTriageWork(e, generation) {
 			return

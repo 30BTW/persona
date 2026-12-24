@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -316,7 +317,11 @@ func (s *Service) taskRuntimeWorking(ctx context.Context, t Todo, at time.Time, 
 // stage ledger. Failed writes leave both the published task and its saved row intact.
 func (s *Service) updateTaskRuntime(ctx context.Context, id string, update func(Todo, *todoStage) (bool, error)) (bool, error) {
 	var progressEv taskapp.TerminalEvent
+	var syncStage *todoStage
 	defer func() {
+		if syncStage != nil {
+			s.syncTaskRuntimeWork(ctx, id, *syncStage)
+		}
 		if progressEv.Valid() {
 			s.notifyInboxTaskProgress(progressEv)
 		}
@@ -358,6 +363,8 @@ func (s *Service) updateTaskRuntime(ctx context.Context, id string, update func(
 		return false, err
 	}
 	s.publishRuntimeStage(id, st)
+	cp := st
+	syncStage = &cp
 	s.todosChanged(ctx)
 	if !current.Cancelled() && current.ItemType != db.ItemTypePersonal && !current.isConcern() && !isAskTodo(current.ID) {
 		aHasBlock, aBlockReason, aBlockSince := st.BlockedReport != nil, "", time.Time{}
@@ -411,6 +418,61 @@ func (s *Service) publishRuntimeStage(id string, st todoStage) {
 		t.PRURL, t.PRs, t.PRStatus, t.OtherPRs = st.PR, st.PRs, st.PRStatus, st.otherPRFacts()
 		s.todos.indexTodoLocked(t, true)
 	}
+}
+
+func (s *Service) syncTaskRuntimeWork(ctx context.Context, id string, st todoStage) {
+	if st.Phase == assistantwire.TaskPhaseWaiting && st.WaitState != nil {
+		return
+	}
+	var keys [][2]string
+	s.todos.mu.RLock()
+	if t := s.todos.todos[id]; t != nil {
+		for _, a := range t.Agents {
+			if a.ReleasedAt == nil && a.DismissedAt == nil && a.SessionID != "" {
+				keys = append(keys, [2]string{a.MachineID, a.SessionID})
+			}
+		}
+	}
+	s.todos.mu.RUnlock()
+	if len(keys) == 0 {
+		return
+	}
+	var doneLine string
+	if st.Phase == assistantwire.TaskPhaseDone {
+		doneLine = i18n.T(s.lang(ctx), "assistant-agents_triage.done")
+	}
+	now := time.Now().UTC()
+	var updated []db.SessionWork
+	s.work.mu.Lock()
+	for _, k := range keys {
+		if e := s.work.entries[k]; agentdelivery.SyncRuntimeExternalWait(e, doneLine, now) {
+			updated = append(updated, *e)
+		}
+	}
+	s.work.mu.Unlock()
+	for _, saved := range updated {
+		s.saveWork(saved)
+	}
+	if len(updated) > 0 {
+		s.publishSoon()
+	}
+}
+
+func (s *Service) staleRuntimeExternalWork(machine, session string, w proto.WorkState) bool {
+	if !agentdelivery.IsRuntimeExternalWait(w) || !w.WakeAt.IsZero() || w.CI != nil {
+		return false
+	}
+	s.todos.mu.RLock()
+	defer s.todos.mu.RUnlock()
+	if !s.todos.loaded {
+		return false
+	}
+	id, open := s.todos.activeBySession[[2]string{machine, session}]
+	if !open {
+		return true
+	}
+	t := s.todos.todos[id]
+	return agentdelivery.IsZombieRuntimeExternalWait(w, t != nil && t.DoneAt == nil && t.Phase == assistantwire.TaskPhaseWaiting && t.WaitState != nil)
 }
 
 func (t Todo) waitReportedInTurn(items []proto.Item) bool {

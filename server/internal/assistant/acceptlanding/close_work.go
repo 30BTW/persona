@@ -9,8 +9,11 @@ import (
 )
 
 // SessionActiveWork classifies live loop, background, monitor, subagent, and
-// scheduled-wake activity on a session for task-close protection.
-func SessionActiveWork(c proto.Session, reportedWake time.Time, sameTurn bool, now time.Time) (items, kinds []string, wakeAt time.Time) {
+// scheduled-wake activity on a session for task-close protection. System-managed
+// CI polling watches (Work.CI or systemCIWatch) are excluded so automatic PR CI
+// polling never blocks task acceptance while genuine user loops, background work,
+// monitors, and non-CI scheduled wakes remain protected.
+func SessionActiveWork(c proto.Session, reportedWake time.Time, sameTurn, systemCIWatch bool, now time.Time) (items, kinds []string, wakeAt time.Time) {
 	if c.Loop != nil && (c.Loop.Kind != "wakeup" || c.Loop.NextAt.After(now)) {
 		items, kinds = append(items, "loop ("+c.Loop.Kind+")"), append(kinds, assistantwire.TodoStillRunningKindLoop)
 	}
@@ -34,14 +37,16 @@ func SessionActiveWork(c proto.Session, reportedWake time.Time, sameTurn bool, n
 	if monitor {
 		items, kinds = append(items, "monitor"), append(kinds, assistantwire.TodoStillRunningKindMonitor)
 	}
-	wakeAt = reportedWake
-	if c.Work != nil && c.Work.WakeAt.After(now) {
-		wakeAt = c.Work.WakeAt
-	} else if !wakeAt.After(now) || !sameTurn {
-		wakeAt = time.Time{}
-	}
-	if !wakeAt.IsZero() {
-		items, kinds = append(items, "scheduled wake"), append(kinds, assistantwire.TodoStillRunningKindWake)
+	if !systemCIWatch && (c.Work == nil || c.Work.CI == nil) {
+		wakeAt = reportedWake
+		if c.Work != nil && c.Work.WakeAt.After(now) {
+			wakeAt = c.Work.WakeAt
+		} else if !wakeAt.After(now) || !sameTurn {
+			wakeAt = time.Time{}
+		}
+		if !wakeAt.IsZero() {
+			items, kinds = append(items, "scheduled wake"), append(kinds, assistantwire.TodoStillRunningKindWake)
+		}
 	}
 	return items, kinds, wakeAt
 }
