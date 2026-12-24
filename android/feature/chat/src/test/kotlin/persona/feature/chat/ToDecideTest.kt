@@ -100,6 +100,21 @@ class ToDecideTest {
         assertTrue(cache.unshown(SESSION, listOf("two")).isEmpty())
     }
 
+    @Test fun reconciliationWithThePreAutoShowIndexDoesNotReplaceTheNewCard() {
+        val cache = MemoryDecisionShownCache()
+        val ids = listOf("one", "two")
+        cache.markShown(SESSION, listOf("one"))
+        val state = ToDecideState(current = "one", index = 0, folded = setOf("one"), initiallyInitialized = true)
+        val staleResolvedIndex = state.selected(ids)
+
+        ToDecideAutoShow(SESSION, state, cache).onCards(ids)
+        assertEquals(1, state.selected(ids))
+
+        state.reconcile(ids, staleResolvedIndex)
+        assertEquals(1, state.selected(ids))
+        assertFalse(state.isCollapsed(ids))
+    }
+
     @Test fun explicitShowOpensShownCardsAndIsNotFoldedByAutoMemory() {
         val cache = MemoryDecisionShownCache()
         val ids = listOf("one")

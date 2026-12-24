@@ -77,6 +77,12 @@ internal class ToDecideState(
             index = 0
             return
         }
+        // The resolved index can belong to the list before auto-show selected a newly arrived ID. Follow the current
+        // ID whenever it is still present instead of restoring that stale numeric slot.
+        if (current != null && current in ids) {
+            index = ids.indexOf(current)
+            return
+        }
         val target = ids.getOrNull(resolved) ?: return
         current = target
         index = resolved
