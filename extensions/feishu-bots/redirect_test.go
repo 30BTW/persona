@@ -178,3 +178,33 @@ func TestHubClientDoesNotFollowRedirects(t *testing.T) {
 		})
 	}
 }
+
+func TestFeishuRegistrarDoesNotFollowRedirects(t *testing.T) {
+	const deviceCode = "dev-code-should-not-leak"
+	for _, code := range []int{http.StatusTemporaryRedirect, http.StatusFound} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			target := newRedirectTarget(t)
+			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, target.srv.URL+r.URL.Path, code)
+			}))
+			defer origin.Close()
+
+			reg := feishu.NewRegistrar().WithHost(origin.URL)
+			if _, err := reg.Begin(context.Background(), feishu.BeginSpec{AppName: "Test"}); err == nil || !strings.Contains(err.Error(), "HTTP "+strconv.Itoa(code)) {
+				t.Fatalf("Begin error = %v; want HTTP %d", err, code)
+			}
+			if _, err := reg.Poll(context.Background(), "feishu", deviceCode); err == nil || !strings.Contains(err.Error(), "HTTP "+strconv.Itoa(code)) {
+				t.Fatalf("Poll error = %v; want HTTP %d", err, code)
+			}
+			hits, _, bodies := target.snapshot()
+			if hits != 0 {
+				t.Fatalf("redirect target received %d request(s); want 0", hits)
+			}
+			for _, body := range bodies {
+				if strings.Contains(body, deviceCode) {
+					t.Fatalf("redirect target received request body carrying device_code")
+				}
+			}
+		})
+	}
+}

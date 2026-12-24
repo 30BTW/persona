@@ -4,7 +4,8 @@ Publish and manage multiple independent Feishu / Lark custom-app bots inside a s
 
 ## Features
 
-1. **Multiple Independent Feishu Bots**: Add any number of Feishu/Lark Open Platform bot apps (`app_id` + `app_secret`), each running its own persistent WebSocket long connection (no public IP required).
+1. **One-Click Feishu Device-Code App Registration & Auto-Configuration**: Create, configure, publish, and connect new Feishu/Lark bot apps directly from the extension page or via MCP tools (`feishubots_register_start` / `feishubots_register_status`) without manually creating apps or copying `app_secret` from the developer console. Supports `feishu`/`lark` dual-region auto-correction, opt-in unmentioned group message + bot-message scope triples, optional VC meeting scopes, encrypted restart-resilient registration state, best-effort Open Platform `AutoConfigure` (WebSocket events, card callbacks, publish), and backward-compatible manual credential entry under Advanced settings.
+2. **Multiple Independent Feishu Bots**: Add any number of Feishu/Lark Open Platform bot apps (`app_id` + `app_secret`), each running its own persistent WebSocket long connection (no public IP required).
 2. **Per-Bot Dedicated System Prompt & Non-Main Isolation**: Every bot has its own `system_prompt`, optional Persona `space`, `launcher`, and `machine_id`. Conversations always open with `main: false` under `per_thread` (default), `per_chat`, or `new_each` routing so they never pollute the owner's main chat.
 3. **Passive & Semi-Proactive Group Engine (Inspired by `self-agent`)**:
    - **L1 `shadow`**: Silent background investigation on unmentioned group messages (with anti-chatter filtering and cooldowns), caching structured briefs for 3-layer recall (exact quoted/root message, same thread, recent chat window) when someone later `@`-mentions the bot.

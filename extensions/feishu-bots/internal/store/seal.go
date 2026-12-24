@@ -144,12 +144,17 @@ func (s *Store) HasKeyRing() bool {
 	return s.keyring != nil
 }
 
-// HasSealedSecrets reports whether any stored bot carries credentials that need unlocking.
+// HasSealedSecrets reports whether any stored bot or pending registration carries credentials that need unlocking.
 func (s *Store) HasSealedSecrets() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, b := range s.data.Bots {
 		if b.AppSecret != "" || b.Meeting.CalendarUserToken != "" {
+			return true
+		}
+	}
+	for _, r := range s.data.PendingRegistrations {
+		if r.DeviceCode != "" || r.AppSecret != "" {
 			return true
 		}
 	}
@@ -166,6 +171,16 @@ func (s *Store) BotSecretError(botID string) string {
 	return s.secretErrs[botID]
 }
 
+// RegistrationSecretError returns the recorded decryption/key error for a bot's pending registration.
+func (s *Store) RegistrationSecretError(botID string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.regSecretErrs == nil {
+		return ""
+	}
+	return s.regSecretErrs[botID]
+}
+
 // SetKeyRing attaches an AES-256-GCM KeyRing to s, decrypting any sealed credentials on disk
 // and immediately re-sealing any legacy plaintext credentials.
 // If any bot's ciphertext fails to decrypt, that bot is quarantined with an explicit error
@@ -178,6 +193,7 @@ func (s *Store) SetKeyRing(kr *KeyRing) error {
 	defer s.mu.Unlock()
 	s.keyring = kr
 	s.secretErrs = map[string]string{}
+	s.regSecretErrs = map[string]string{}
 	dirty := false
 	var errs []error
 	for id, b := range s.data.Bots {
@@ -209,6 +225,35 @@ func (s *Store) SetKeyRing(kr *KeyRing) error {
 		}
 		s.data.Bots[id] = b
 	}
+	for id, r := range s.data.PendingRegistrations {
+		var regErrs []string
+		if IsSealed(r.DeviceCode) {
+			pt, err := kr.Open(r.DeviceCode)
+			if err != nil {
+				regErrs = append(regErrs, "device_code: "+err.Error())
+			} else {
+				r.DeviceCode = pt
+			}
+		} else if r.DeviceCode != "" {
+			dirty = true
+		}
+		if IsSealed(r.AppSecret) {
+			pt, err := kr.Open(r.AppSecret)
+			if err != nil {
+				regErrs = append(regErrs, "app_secret: "+err.Error())
+			} else {
+				r.AppSecret = pt
+			}
+		} else if r.AppSecret != "" {
+			dirty = true
+		}
+		if len(regErrs) > 0 {
+			msg := strings.Join(regErrs, "; ")
+			s.regSecretErrs[id] = msg
+			errs = append(errs, fmt.Errorf("registration %q credentials locked: %s", id, msg))
+		}
+		s.data.PendingRegistrations[id] = r
+	}
 	if dirty {
 		if serr := s.saveLocked(); serr != nil {
 			errs = append(errs, serr)
@@ -217,7 +262,8 @@ func (s *Store) SetKeyRing(kr *KeyRing) error {
 	return errors.Join(errs...)
 }
 
-// marshalSealedStateLocked returns JSON bytes where AppSecret and CalendarUserToken are sealed.
+// marshalSealedStateLocked returns JSON bytes where AppSecret, CalendarUserToken, and
+// PendingRegistration secrets (DeviceCode and AppSecret) are sealed.
 // Already-sealed ciphertexts pass through unchanged even when s.keyring is nil so unrelated
 // mutations (permits, sessions, rules, deleting another bot) continue to persist cleanly,
 // while any new plaintext secret still fails closed if no KeyRing is loaded.
@@ -246,6 +292,30 @@ func (s *Store) marshalSealedStateLocked() ([]byte, error) {
 			b.Meeting.CalendarUserToken = sealed
 		}
 		copyState.Bots[id] = b
+	}
+	copyState.PendingRegistrations = make(map[string]PendingRegistration, len(s.data.PendingRegistrations))
+	for id, r := range s.data.PendingRegistrations {
+		if r.DeviceCode != "" && !IsSealed(r.DeviceCode) {
+			if s.keyring == nil {
+				return nil, errors.New("store: refusing to persist plaintext registration device_code without bot_secrets_key")
+			}
+			sealed, err := s.keyring.Seal(r.DeviceCode)
+			if err != nil {
+				return nil, err
+			}
+			r.DeviceCode = sealed
+		}
+		if r.AppSecret != "" && !IsSealed(r.AppSecret) {
+			if s.keyring == nil {
+				return nil, errors.New("store: refusing to persist plaintext registration app_secret without bot_secrets_key")
+			}
+			sealed, err := s.keyring.Seal(r.AppSecret)
+			if err != nil {
+				return nil, err
+			}
+			r.AppSecret = sealed
+		}
+		copyState.PendingRegistrations[id] = r
 	}
 	return json.MarshalIndent(copyState, "", "  ")
 }

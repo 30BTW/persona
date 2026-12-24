@@ -37,6 +37,12 @@ const (
 
 	DefaultMeetingQACooldownSec = 10
 	MaxMeetingQACooldownSec     = 3600
+
+	RegStatusPending   = "pending"
+	RegStatusCompleted = "completed"
+	RegStatusExpired   = "expired"
+	RegStatusDenied    = "denied"
+	RegStatusFailed    = "failed"
 )
 
 // BotConfig defines one independent Feishu bot instance.
@@ -385,24 +391,57 @@ type MeetingRecord struct {
 	Error      string    `json:"error,omitempty"`
 }
 
+// PendingRegistration tracks an in-progress or recently finished Feishu device-code
+// app registration for one bot_id. DeviceCode and AppSecret are always sealed with
+// KeyRing (AES-256-GCM) before hitting disk and stripped by Redacted().
+type PendingRegistration struct {
+	BotID             string    `json:"bot_id"`
+	Region            string    `json:"region"` // "feishu" | "lark"
+	DeviceCode        string    `json:"device_code,omitempty"`
+	VerificationURL   string    `json:"verification_url,omitempty"`
+	UserCode          string    `json:"user_code,omitempty"`
+	ExpiresAt         time.Time `json:"expires_at,omitzero"`
+	IntervalSec       int       `json:"interval_sec,omitempty"`
+	Status            string    `json:"status"` // pending | completed | expired | denied | failed
+	LastError         string    `json:"last_error,omitempty"`
+	ConfigureNote     string    `json:"configure_note,omitempty"`
+	AppID             string    `json:"app_id,omitempty"`
+	AppSecret         string    `json:"app_secret,omitempty"`
+	OwnerOpenID       string    `json:"owner_open_id,omitempty"`
+	EnableGroupAllMsg bool      `json:"enable_group_all_msg,omitempty"`
+	EnableMeeting     bool      `json:"enable_meeting,omitempty"`
+	CreatedAt         time.Time `json:"created_at,omitzero"`
+	UpdatedAt         time.Time `json:"updated_at,omitzero"`
+}
+
+// Redacted returns a copy of PendingRegistration with all secret credentials removed.
+func (r PendingRegistration) Redacted() PendingRegistration {
+	cp := r
+	cp.DeviceCode = ""
+	cp.AppSecret = ""
+	return cp
+}
+
 type stateFile struct {
-	Bots            map[string]BotConfig       `json:"bots"`
-	Sessions        map[string]SessionBinding  `json:"sessions"`
-	ShadowBriefs    []ShadowBrief              `json:"shadow_briefs,omitempty"`
-	PendingConfirms map[string]PendingConfirm  `json:"pending_confirms,omitempty"`
-	Permits         map[string]PermitGrant     `json:"permits,omitempty"`
-	PendingPermits  map[string]PendingPermit   `json:"pending_permits,omitempty"`
-	SeenChats       map[string]map[string]bool `json:"seen_chats,omitempty"`
-	Meetings        []MeetingRecord            `json:"meetings,omitempty"`
+	Bots                 map[string]BotConfig           `json:"bots"`
+	Sessions             map[string]SessionBinding      `json:"sessions"`
+	ShadowBriefs         []ShadowBrief                  `json:"shadow_briefs,omitempty"`
+	PendingConfirms      map[string]PendingConfirm      `json:"pending_confirms,omitempty"`
+	Permits              map[string]PermitGrant         `json:"permits,omitempty"`
+	PendingPermits       map[string]PendingPermit       `json:"pending_permits,omitempty"`
+	SeenChats            map[string]map[string]bool     `json:"seen_chats,omitempty"`
+	Meetings             []MeetingRecord                `json:"meetings,omitempty"`
+	PendingRegistrations map[string]PendingRegistration `json:"pending_registrations,omitempty"`
 }
 
 // Store provides thread-safe atomic persistence in the extension's private data directory (0600).
 type Store struct {
-	mu         sync.RWMutex
-	path       string
-	keyring    *KeyRing
-	secretErrs map[string]string
-	data       stateFile
+	mu            sync.RWMutex
+	path          string
+	keyring       *KeyRing
+	secretErrs    map[string]string
+	regSecretErrs map[string]string
+	data          stateFile
 }
 
 // Open loads or initializes the state file under dir.
@@ -435,12 +474,13 @@ func Open(dir string) (*Store, error) {
 
 func emptyState() stateFile {
 	return stateFile{
-		Bots:            map[string]BotConfig{},
-		Sessions:        map[string]SessionBinding{},
-		PendingConfirms: map[string]PendingConfirm{},
-		Permits:         map[string]PermitGrant{},
-		PendingPermits:  map[string]PendingPermit{},
-		SeenChats:       map[string]map[string]bool{},
+		Bots:                 map[string]BotConfig{},
+		Sessions:             map[string]SessionBinding{},
+		PendingConfirms:      map[string]PendingConfirm{},
+		Permits:              map[string]PermitGrant{},
+		PendingPermits:       map[string]PendingPermit{},
+		SeenChats:            map[string]map[string]bool{},
+		PendingRegistrations: map[string]PendingRegistration{},
 	}
 }
 
@@ -462,6 +502,9 @@ func ensureMaps(st *stateFile) {
 	}
 	if st.SeenChats == nil {
 		st.SeenChats = map[string]map[string]bool{}
+	}
+	if st.PendingRegistrations == nil {
+		st.PendingRegistrations = map[string]PendingRegistration{}
 	}
 }
 
@@ -536,8 +579,12 @@ func (s *Store) DeleteBot(id string) (bool, error) {
 	delete(s.data.Bots, id)
 	delete(s.data.Permits, id)
 	delete(s.data.SeenChats, id)
+	delete(s.data.PendingRegistrations, id)
 	if s.secretErrs != nil {
 		delete(s.secretErrs, id)
+	}
+	if s.regSecretErrs != nil {
+		delete(s.regSecretErrs, id)
 	}
 	for k, v := range s.data.Sessions {
 		if v.BotID == id {
@@ -824,6 +871,86 @@ func (s *Store) ListMeetings(botID string) []MeetingRecord {
 		out = append(out, m)
 	}
 	return out
+}
+
+// SaveRegistration persists a PendingRegistration keyed by bot_id.
+// DeviceCode and AppSecret are encrypted with KeyRing when marshaled to disk.
+func (s *Store) SaveRegistration(reg PendingRegistration) (PendingRegistration, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	reg.BotID = strings.TrimSpace(reg.BotID)
+	if !validID.MatchString(reg.BotID) {
+		return PendingRegistration{}, fmt.Errorf("invalid bot_id %q", reg.BotID)
+	}
+	if reg.Region == "" {
+		reg.Region = "feishu"
+	}
+	if reg.Status == "" {
+		reg.Status = RegStatusPending
+	}
+	now := time.Now().UTC()
+	if reg.CreatedAt.IsZero() {
+		if prev, ok := s.data.PendingRegistrations[reg.BotID]; ok && !prev.CreatedAt.IsZero() {
+			reg.CreatedAt = prev.CreatedAt
+		} else {
+			reg.CreatedAt = now
+		}
+	}
+	reg.UpdatedAt = now
+	prev, hadPrev := s.data.PendingRegistrations[reg.BotID]
+	s.data.PendingRegistrations[reg.BotID] = reg
+	if err := s.saveLocked(); err != nil {
+		if hadPrev {
+			s.data.PendingRegistrations[reg.BotID] = prev
+		} else {
+			delete(s.data.PendingRegistrations, reg.BotID)
+		}
+		return PendingRegistration{}, err
+	}
+	if s.regSecretErrs != nil && !IsSealed(reg.DeviceCode) && !IsSealed(reg.AppSecret) {
+		delete(s.regSecretErrs, reg.BotID)
+	}
+	return reg, nil
+}
+
+// GetRegistration returns the stored registration state for botID, if any.
+func (s *Store) GetRegistration(botID string) (PendingRegistration, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	r, ok := s.data.PendingRegistrations[strings.TrimSpace(botID)]
+	return r, ok
+}
+
+// ListRegistrations returns all stored registration records sorted by BotID.
+func (s *Store) ListRegistrations() []PendingRegistration {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]PendingRegistration, 0, len(s.data.PendingRegistrations))
+	for _, r := range s.data.PendingRegistrations {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].BotID < out[j].BotID })
+	return out
+}
+
+// DeleteRegistration removes the registration state for botID.
+func (s *Store) DeleteRegistration(botID string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := strings.TrimSpace(botID)
+	prev, ok := s.data.PendingRegistrations[id]
+	if !ok {
+		return false, nil
+	}
+	delete(s.data.PendingRegistrations, id)
+	if s.regSecretErrs != nil {
+		delete(s.regSecretErrs, id)
+	}
+	if err := s.saveLocked(); err != nil {
+		s.data.PendingRegistrations[id] = prev
+		return false, err
+	}
+	return true, nil
 }
 
 // NewID generates a short collision-resistant hex identifier with prefix.

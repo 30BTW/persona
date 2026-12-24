@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nwverse/persona-extensions/extensions/feishu-bots/internal/feishu"
 	"github.com/nwverse/persona-extensions/extensions/feishu-bots/internal/store"
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -23,7 +24,9 @@ func (s *Service) handleMCPTools(ctx context.Context, method string, raw json.Ra
 		switch req.Contribution.String() {
 		case "feishubots_list":
 			return s.toolList(json.RawMessage(req.Args))
-		case "feishubots_upsert_bot", "feishubots_delete_bot", "feishubots_set_rule", "feishubots_join_meeting":
+		case "feishubots_register_status":
+			return s.toolRegisterStatus(ctx, json.RawMessage(req.Args))
+		case "feishubots_upsert_bot", "feishubots_delete_bot", "feishubots_set_rule", "feishubots_join_meeting", "feishubots_register_start":
 			return nil, &ext.Error{Code: wire.ErrorCodeUnsupported, Message: req.Contribution.String() + " is a write tool; use mcp_tools.describe + mcp_tools.do"}
 		default:
 			return nil, ext.NoContribution(req.Contribution.String())
@@ -123,6 +126,27 @@ func (s *Service) describeWriteTool(name string, args json.RawMessage) (wire.MCP
 			Summary: fmt.Sprintf("Have Feishu bot %q join live Feishu meeting %s.", in.BotID, in.MeetingNo),
 		}, nil
 
+	case "feishubots_register_start":
+		var in struct {
+			BotID             string `json:"bot_id"`
+			Name              string `json:"name"`
+			Domain            string `json:"domain"`
+			AppID             string `json:"app_id"`
+			EnableGroupAllMsg bool   `json:"enable_group_all_msg"`
+			EnableMeeting     bool   `json:"enable_meeting"`
+		}
+		if err := json.Unmarshal(args, &in); err != nil || strings.TrimSpace(in.BotID) == "" {
+			return wire.MCPToolDescribeResult{}, &ext.Error{Code: "invalid", Message: "bot_id is required"}
+		}
+		label := strings.TrimSpace(in.Name)
+		if label == "" {
+			label = in.BotID
+		}
+		region := feishu.NormalizeRegion(in.Domain)
+		return wire.MCPToolDescribeResult{
+			Summary: fmt.Sprintf("Start one-click Feishu (%s) device-code app registration for bot %q (%s) and launch background polling.", region, label, in.BotID),
+		}, nil
+
 	default:
 		return wire.MCPToolDescribeResult{}, ext.NoContribution(name)
 	}
@@ -172,6 +196,8 @@ func (s *Service) doWriteTool(ctx context.Context, name string, args json.RawMes
 		res, err = s.toolSetRule(args)
 	case "feishubots_join_meeting":
 		res, err = s.toolJoinMeeting(ctx, args)
+	case "feishubots_register_start":
+		res, err = s.toolRegisterStart(ctx, args)
 	default:
 		return wire.MCPToolCallResult{}, ext.NoContribution(name)
 	}
@@ -203,11 +229,24 @@ func (s *Service) toolList(args json.RawMessage) (wire.MCPToolCallResult, error)
 	if len(args) > 0 {
 		_ = json.Unmarshal(args, &in)
 	}
+	type regSummary struct {
+		Status          string `json:"status"`
+		Region          string `json:"region"`
+		VerificationURL string `json:"verification_url,omitempty"`
+		UserCode        string `json:"user_code,omitempty"`
+		ExpiresAt       string `json:"expires_at,omitempty"`
+		IntervalSec     int    `json:"interval_sec,omitempty"`
+		AppID           string `json:"app_id,omitempty"`
+		OwnerOpenID     string `json:"owner_open_id,omitempty"`
+		ConfigureNote   string `json:"configure_note,omitempty"`
+		LastError       string `json:"last_error,omitempty"`
+	}
 	type botRow struct {
 		store.BotConfig
-		Connected bool   `json:"connected"`
-		LastError string `json:"last_error,omitempty"`
-		HasSecret bool   `json:"has_secret"`
+		Connected    bool        `json:"connected"`
+		LastError    string      `json:"last_error,omitempty"`
+		HasSecret    bool        `json:"has_secret"`
+		Registration *regSummary `json:"registration,omitempty"`
 	}
 	bots := s.store.ListBots()
 	var rows []botRow
@@ -225,6 +264,25 @@ func (s *Service) toolList(args json.RawMessage) (wire.MCPToolCallResult, error)
 			st := r.conn.State()
 			row.Connected = st.Connected
 			row.LastError = st.Error
+		}
+		if reg, ok := s.store.GetRegistration(b.ID); ok {
+			red := reg.Redacted()
+			exp := ""
+			if !red.ExpiresAt.IsZero() {
+				exp = red.ExpiresAt.UTC().Format("2006-01-02T15:04:05Z")
+			}
+			row.Registration = &regSummary{
+				Status:          red.Status,
+				Region:          red.Region,
+				VerificationURL: red.VerificationURL,
+				UserCode:        red.UserCode,
+				ExpiresAt:       exp,
+				IntervalSec:     red.IntervalSec,
+				AppID:           red.AppID,
+				OwnerOpenID:     red.OwnerOpenID,
+				ConfigureNote:   red.ConfigureNote,
+				LastError:       red.LastError,
+			}
 		}
 		rows = append(rows, row)
 	}
@@ -375,6 +433,7 @@ func (s *Service) toolDeleteBot(args json.RawMessage) (wire.MCPToolCallResult, e
 	if err != nil {
 		return wire.MCPToolCallResult{}, err
 	}
+	s.stopRegistrationPoller(in.BotID)
 	s.syncAllRunners()
 	return mcpJSON(map[string]any{"ok": true, "deleted": deleted, "bot_id": in.BotID})
 }
@@ -459,4 +518,167 @@ func (s *Service) toolJoinMeeting(ctx context.Context, args json.RawMessage) (wi
 		return wire.MCPToolCallResult{}, err
 	}
 	return mcpJSON(map[string]any{"ok": true, "meeting": rec})
+}
+
+func (s *Service) toolRegisterStart(ctx context.Context, args json.RawMessage) (wire.MCPToolCallResult, error) {
+	var in struct {
+		BotID             string  `json:"bot_id"`
+		Name              *string `json:"name"`
+		SystemPrompt      *string `json:"system_prompt"`
+		RouteMode         *string `json:"route_mode"`
+		PermitMode        *string `json:"permit_mode"`
+		Domain            *string `json:"domain"`
+		AppID             *string `json:"app_id"`
+		EnableGroupAllMsg bool    `json:"enable_group_all_msg"`
+		EnableMeeting     bool    `json:"enable_meeting"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return wire.MCPToolCallResult{}, &ext.Error{Code: "invalid", Message: err.Error()}
+	}
+	botID := strings.TrimSpace(in.BotID)
+	if botID == "" {
+		return wire.MCPToolCallResult{}, &ext.Error{Code: "invalid", Message: "bot_id is required"}
+	}
+
+	cfg, exists := s.store.GetBot(botID)
+	if !exists {
+		cfg = store.BotConfig{
+			ID:         botID,
+			Enabled:    false,
+			Domain:     "feishu",
+			RouteMode:  store.RoutePerThread,
+			PermitMode: store.PermitAskOwner,
+		}
+	}
+	changed := !exists
+	if in.Name != nil {
+		cfg.Name = *in.Name
+		changed = true
+	}
+	if in.SystemPrompt != nil {
+		cfg.SystemPrompt = *in.SystemPrompt
+		changed = true
+	}
+	if in.RouteMode != nil {
+		cfg.RouteMode = *in.RouteMode
+		changed = true
+	}
+	if in.PermitMode != nil {
+		cfg.PermitMode = *in.PermitMode
+		changed = true
+	}
+	if in.Domain != nil && strings.TrimSpace(*in.Domain) != "" {
+		cfg.Domain = feishu.NormalizeRegion(*in.Domain)
+		changed = true
+	}
+	if in.EnableMeeting && !cfg.Meeting.AcceptInvites {
+		cfg.Meeting.AcceptInvites = true
+		changed = true
+	}
+	if changed {
+		saved, err := s.store.UpsertBot(cfg)
+		if err != nil {
+			return wire.MCPToolCallResult{}, &ext.Error{Code: "invalid", Message: err.Error()}
+		}
+		cfg = saved
+	}
+
+	region := cfg.Domain
+	if in.Domain != nil && strings.TrimSpace(*in.Domain) != "" {
+		region = *in.Domain
+	}
+	appID := cfg.AppID
+	if in.AppID != nil && strings.TrimSpace(*in.AppID) != "" {
+		appID = strings.TrimSpace(*in.AppID)
+	}
+
+	reg, err := s.StartRegistration(ctx, RegisterStartOpts{
+		BotID:             cfg.ID,
+		Region:            region,
+		AppID:             appID,
+		EnableGroupAllMsg: in.EnableGroupAllMsg,
+		EnableMeeting:     in.EnableMeeting,
+	})
+	if err != nil {
+		return wire.MCPToolCallResult{}, err
+	}
+	red := reg.Redacted()
+	return mcpJSON(map[string]any{
+		"ok":                   true,
+		"bot_id":               red.BotID,
+		"status":               red.Status,
+		"region":               red.Region,
+		"verification_url":     red.VerificationURL,
+		"user_code":            red.UserCode,
+		"expires_at":           red.ExpiresAt.UTC().Format("2006-01-02T15:04:05Z"),
+		"interval_sec":         red.IntervalSec,
+		"enable_group_all_msg": red.EnableGroupAllMsg,
+		"enable_meeting":       red.EnableMeeting,
+	})
+}
+
+func (s *Service) toolRegisterStatus(ctx context.Context, args json.RawMessage) (wire.MCPToolCallResult, error) {
+	var in struct {
+		BotID string `json:"bot_id"`
+		Poll  bool   `json:"poll"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return wire.MCPToolCallResult{}, &ext.Error{Code: "invalid", Message: err.Error()}
+	}
+	botID := strings.TrimSpace(in.BotID)
+	if botID == "" {
+		return wire.MCPToolCallResult{}, &ext.Error{Code: "invalid", Message: "bot_id is required"}
+	}
+
+	var (
+		reg store.PendingRegistration
+		ok  bool
+		err error
+	)
+	if in.Poll {
+		reg, ok, err = s.PollRegistrationOnce(ctx, botID)
+		if err != nil {
+			return wire.MCPToolCallResult{}, err
+		}
+	} else {
+		reg, ok = s.store.GetRegistration(botID)
+	}
+
+	connected := false
+	if r := s.currentRunner(botID); r != nil {
+		connected = r.conn.State().Connected
+	}
+
+	if !ok {
+		// Check whether the bot already exists and is bound.
+		if cfg, exists := s.store.GetBot(botID); exists {
+			return mcpJSON(map[string]any{
+				"bot_id":        botID,
+				"status":        "none",
+				"app_id":        cfg.AppID,
+				"owner_open_id": cfg.OwnerOpenID,
+				"connected":     connected,
+			})
+		}
+		return wire.MCPToolCallResult{}, &ext.Error{Code: "invalid", Message: fmt.Sprintf("no registration or bot found for %q", botID)}
+	}
+
+	red := reg.Redacted()
+	out := map[string]any{
+		"bot_id":           red.BotID,
+		"status":           red.Status,
+		"region":           red.Region,
+		"verification_url": red.VerificationURL,
+		"user_code":        red.UserCode,
+		"interval_sec":     red.IntervalSec,
+		"app_id":           red.AppID,
+		"owner_open_id":    red.OwnerOpenID,
+		"connected":        connected,
+		"configure_note":   red.ConfigureNote,
+		"last_error":       red.LastError,
+	}
+	if !red.ExpiresAt.IsZero() {
+		out["expires_at"] = red.ExpiresAt.UTC().Format("2006-01-02T15:04:05Z")
+	}
+	return mcpJSON(out)
 }

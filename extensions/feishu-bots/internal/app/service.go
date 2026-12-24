@@ -32,16 +32,21 @@ type Service struct {
 	manifest json.RawMessage
 	logf     func(string, ...any)
 
-	mu       sync.Mutex
-	ctx      context.Context
-	extHub   *ext.Hub
-	store    *store.Store
-	hub      *hub.Client
-	tracker  *proactive.Tracker
-	meeting  *meeting.Manager
-	runners  map[string]*botRunner
-	seenMsg  map[string]time.Time
-	receipts map[string]writeReceipt
+	mu            sync.Mutex
+	ctx           context.Context
+	extHub        *ext.Hub
+	store         *store.Store
+	hub           *hub.Client
+	tracker       *proactive.Tracker
+	meeting       *meeting.Manager
+	registrar     *feishu.Registrar
+	clientFactory func(appID, appSecret, domain string) *feishu.Client
+	nowFn         func() time.Time
+	runners       map[string]*botRunner
+	regPollers    map[string]context.CancelFunc
+	regGates      map[string]chan struct{}
+	seenMsg       map[string]time.Time
+	receipts      map[string]writeReceipt
 }
 
 type writeReceipt struct {
@@ -88,14 +93,89 @@ type cachedChat struct {
 // New constructs a Service backed by manifest and version.
 func New(version string, manifest json.RawMessage) *Service {
 	return &Service{
-		version:  version,
-		manifest: manifest,
-		logf:     log.Printf,
-		tracker:  proactive.NewTracker(),
-		runners:  map[string]*botRunner{},
-		seenMsg:  map[string]time.Time{},
-		receipts: map[string]writeReceipt{},
+		version:    version,
+		manifest:   manifest,
+		logf:       log.Printf,
+		tracker:    proactive.NewTracker(),
+		registrar:  feishu.NewRegistrar(),
+		nowFn:      func() time.Time { return time.Now().UTC() },
+		runners:    map[string]*botRunner{},
+		regPollers: map[string]context.CancelFunc{},
+		regGates:   map[string]chan struct{}{},
+		seenMsg:    map[string]time.Time{},
+		receipts:   map[string]writeReceipt{},
 	}
+}
+
+// WithRegistrar overrides the Feishu device-code Registrar (primarily for tests).
+func (s *Service) WithRegistrar(r *feishu.Registrar) *Service {
+	if r != nil {
+		s.mu.Lock()
+		s.registrar = r
+		s.mu.Unlock()
+	}
+	return s
+}
+
+// WithFeishuClientFactory overrides how Feishu Open Platform clients are created (primarily for tests).
+func (s *Service) WithFeishuClientFactory(fn func(appID, appSecret, domain string) *feishu.Client) *Service {
+	s.mu.Lock()
+	s.clientFactory = fn
+	s.mu.Unlock()
+	return s
+}
+
+func (s *Service) now() time.Time {
+	s.mu.Lock()
+	fn := s.nowFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
+	return time.Now().UTC()
+}
+
+func (s *Service) getRegistrar() *feishu.Registrar {
+	s.mu.Lock()
+	r := s.registrar
+	if r == nil {
+		r = feishu.NewRegistrar()
+		s.registrar = r
+	}
+	s.mu.Unlock()
+	return r
+}
+
+func (s *Service) newFeishuClient(appID, appSecret, domain string) *feishu.Client {
+	s.mu.Lock()
+	fn := s.clientFactory
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(appID, appSecret, domain)
+	}
+	return feishu.NewClient(appID, appSecret, domain)
+}
+
+func (s *Service) ensureKeyRing(ctx context.Context) error {
+	if s.store == nil || s.store.HasKeyRing() {
+		return nil
+	}
+	s.mu.Lock()
+	eh := s.extHub
+	s.mu.Unlock()
+	if eh == nil {
+		return nil
+	}
+	kr, err := store.EnsureKeyRing(ctx, hubSecretAdapter{secrets: eh.Secrets()}, "")
+	if err != nil {
+		return err
+	}
+	if kr != nil {
+		if serr := s.store.SetKeyRing(kr); serr != nil {
+			s.logf("feishu-bots: keyring setup warning: %v", serr)
+		}
+	}
+	return nil
 }
 
 // Program wires the Service into Persona's official Go extension SDK.
@@ -177,6 +257,7 @@ func (s *Service) init(ctx context.Context, in *ext.Init, extHub *ext.Hub) (map[
 	s.mu.Unlock()
 
 	s.syncAllRunners()
+	s.resumePendingRegistrations()
 	go s.dynamicJoinPollLoop(ctx)
 
 	return nil, nil
@@ -218,7 +299,13 @@ func (s *Service) syncAllRunners() {
 
 func (s *Service) startRunnerLocked(cfg store.BotConfig) {
 	rctx, cancel := context.WithCancel(s.ctx)
-	client := feishu.NewClient(cfg.AppID, cfg.AppSecret, cfg.Domain)
+	fn := s.clientFactory
+	var client *feishu.Client
+	if fn != nil {
+		client = fn(cfg.AppID, cfg.AppSecret, cfg.Domain)
+	} else {
+		client = feishu.NewClient(cfg.AppID, cfg.AppSecret, cfg.Domain)
+	}
 	runner := &botRunner{
 		cfg:       cfg,
 		client:    client,

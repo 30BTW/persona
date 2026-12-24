@@ -155,3 +155,78 @@ func TestSealedCredentialsPreservedWhenLockedAndQuarantinedOnWrongKey(t *testing
 		t.Fatalf("decrypted secrets mismatch: %+v", got)
 	}
 }
+
+func TestPendingRegistrationSealingRedactionAndQuarantine(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveRegistration(PendingRegistration{
+		BotID:      "reg-bot",
+		DeviceCode: "plain_device_code",
+		Status:     RegStatusPending,
+	}); err == nil {
+		t.Fatal("expected refusal when saving plaintext device_code without KeyRing")
+	}
+
+	kr, err := NewKeyRing(testHexKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetKeyRing(kr); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := st.SaveRegistration(PendingRegistration{
+		BotID:           "reg-bot",
+		Region:          "feishu",
+		DeviceCode:      "plain_device_code_secret",
+		AppSecret:       "plain_temp_app_secret",
+		VerificationURL: "https://accounts.feishu.cn/oauth/v1/app/registration?user_code=XYZ",
+		Status:          RegStatusPending,
+	})
+	if err != nil {
+		t.Fatalf("SaveRegistration failed: %v", err)
+	}
+	red := saved.Redacted()
+	if red.DeviceCode != "" || red.AppSecret != "" {
+		t.Fatalf("Redacted() must clear DeviceCode and AppSecret: %+v", red)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "plain_device_code_secret") || strings.Contains(string(raw), "plain_temp_app_secret") {
+		t.Fatalf("plaintext registration secrets leaked to disk: %s", raw)
+	}
+
+	// Wrong key quarantines the registration.
+	wrongStore, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongKR, _ := NewKeyRing(testOtherHexKey)
+	if err := wrongStore.SetKeyRing(wrongKR); err == nil {
+		t.Fatal("expected decryption failure with wrong key")
+	}
+	if wrongStore.RegistrationSecretError("reg-bot") == "" {
+		t.Fatal("expected RegistrationSecretError on wrong key")
+	}
+
+	// Correct key restores plaintext values in memory.
+	goodStore, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !goodStore.HasSealedSecrets() {
+		t.Fatal("expected HasSealedSecrets to detect sealed pending registration")
+	}
+	if err := goodStore.SetKeyRing(kr); err != nil {
+		t.Fatalf("SetKeyRing failed: %v", err)
+	}
+	got, ok := goodStore.GetRegistration("reg-bot")
+	if !ok || got.DeviceCode != "plain_device_code_secret" || got.AppSecret != "plain_temp_app_secret" {
+		t.Fatalf("unexpected decrypted registration: %+v, ok=%v", got, ok)
+	}
+}
