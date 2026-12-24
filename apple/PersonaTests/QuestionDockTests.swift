@@ -274,4 +274,85 @@ struct QuestionDockTests {
         state.apply(.expand, now: 12.1)
         #expect(state.showing(ids) && state.isShowingCard && state.collapseReason == nil)
     }
+
+    // MARK: Previously shown cards (#40102)
+
+    @MainActor @Test func firstShowIsPersistedAndReenteringTheConversationStartsCollapsed() throws {
+        let suite = "QuestionDockShownCache.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cache = QuestionDockShownCache(defaults: defaults)
+        let ids = ["q1", "q2"]
+
+        let first = QuestionDockState(shownCache: cache)
+        first.syncCards(ids, conversation: "conversation")
+        #expect(first.showing(ids) && first.isShowingCard)
+        #expect(cache.hasShown("q1", conversation: "conversation"))
+        #expect(!cache.hasShown("q2", conversation: "conversation"))
+
+        // Paging to the second card remembers that one too.
+        first.go(to: 1, in: ids)
+        #expect(cache.hasShown("q2", conversation: "conversation"))
+
+        // A new state, as on leaving and entering again, reads the persisted IDs and stays folded.
+        let reloaded = QuestionDockShownCache(defaults: defaults)
+        let second = QuestionDockState(shownCache: reloaded)
+        second.syncCards(ids, conversation: "conversation")
+        #expect(!second.showing(ids) && !second.isShowingCard)
+        #expect(second.collapseReason == .manual)
+        #expect(second.seen == Set(ids))
+    }
+
+    @MainActor @Test func aNewCardWhileCachedCardsWaitOpensOnThatCard() throws {
+        let suite = "QuestionDockShownCache.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cache = QuestionDockShownCache(defaults: defaults)
+        cache.markShown("old", conversation: "conversation")
+        let state = QuestionDockState(shownCache: cache)
+        state.syncCards(["old"], conversation: "conversation")
+        #expect(!state.showing(["old"]))
+
+        let ids = ["old", "new"]
+        state.syncCards(ids, conversation: "conversation")
+        #expect(state.showing(ids) && state.isShowingCard)
+        #expect(state.collapseReason == nil && state.current == "new")
+        #expect(cache.hasShown("new", conversation: "conversation"))
+    }
+
+    @MainActor @Test func explicitShowAndInCallAreNeverBlockedByTheCache() throws {
+        let suite = "QuestionDockShownCache.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cache = QuestionDockShownCache(defaults: defaults)
+        cache.markShown("q1", conversation: "conversation")
+
+        let opened = QuestionDockState(shownCache: cache)
+        opened.syncCards(["q1"], conversation: "conversation")
+        #expect(!opened.showing(["q1"]))
+        opened.show("q1", now: 10)
+        #expect(opened.showing(["q1"]) && opened.isShowingCard)
+        // Another ID refresh after the explicit open must not fold it again.
+        opened.syncCards(["q1"], conversation: "conversation")
+        #expect(opened.showing(["q1"]) && opened.collapseReason == nil)
+
+        let calling = QuestionDockState(shownCache: cache)
+        calling.syncCards(["q1"], inCall: true, conversation: "conversation")
+        #expect(calling.showing(["q1"]) && calling.isShowingCard && calling.collapseReason == nil)
+    }
+
+    @MainActor @Test func shownCardCacheIsConversationScopedAndBounded() throws {
+        let suite = "QuestionDockShownCache.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cache = QuestionDockShownCache(defaults: defaults, capacity: 2)
+
+        cache.markShown("a", conversation: "one")
+        cache.markShown("b", conversation: "one")
+        cache.markShown("c", conversation: "one")
+        #expect(!cache.hasShown("a", conversation: "one"))
+        #expect(cache.hasShown("b", conversation: "one"))
+        #expect(cache.hasShown("c", conversation: "one"))
+        #expect(!cache.hasShown("b", conversation: "two"))
+    }
 }
