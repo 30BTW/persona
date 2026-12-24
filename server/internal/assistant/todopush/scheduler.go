@@ -1,5 +1,6 @@
 // Package todopush coalesces the manager's "todos" notifications while allowing a created or deleted row to skip
-// the settle window. It owns only timing and generation; the caller performs the read-side invalidation and broadcast.
+// the settle window, and numbers the writes they tell of. It owns only timing, generation and that number; the caller
+// performs the read-side invalidation and broadcast.
 //
 //persona:layer library
 package todopush

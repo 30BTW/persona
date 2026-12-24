@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
+	"github.com/nwverse/persona/server/internal/assistant/todopush"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -28,9 +29,8 @@ import (
 // reusing a token.
 type todoRevisionBook struct {
 	publish    sync.Mutex // Serialize a write revision change with committing the views it invalidates.
-	writes     atomic.Uint64
+	writes     todopush.Writes
 	categories atomic.Uint64
-	seed       sync.Once
 	once       sync.Once
 	instance   string
 }
@@ -38,9 +38,7 @@ type todoRevisionBook struct {
 func (b *todoRevisionBook) changed() {
 	b.publish.Lock()
 	defer b.publish.Unlock()
-	// Process-local; a millisecond seed keeps a persisted card mark comparable after restart and exact in JavaScript.
-	b.seed.Do(func() { b.writes.Store(uint64(time.Now().UnixMilli())) })
-	b.writes.Add(1)
+	b.writes.Up("changed", "todoRevisionChanged", "todosChanged", "todosChangedImmediate", "changeBrief", "changeBriefLocked")
 }
 
 type todoListRevision struct {
@@ -59,6 +57,7 @@ func (b *todoRevisionBook) id() string {
 // todoRevisionChanged invalidates a list and schedules its refresh, including changes outside the to-do rows.
 func (s *Service) todoRevisionChanged() {
 	s.trevision.changed()
+	s.trevision.writes.LogWriters(time.Now(), s.logf)
 	s.todoListResponses.sessions.Invalidate("")
 	s.todosPushSoon()
 }
