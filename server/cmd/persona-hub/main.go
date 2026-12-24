@@ -20,17 +20,20 @@ import (
 
 // What the build wrote in (-X), as personad's (the hub's update checks a program by `version -v`).
 var (
-	version   = "dev"
-	channel   = ""
-	build     = ""
-	updateURL = ""
-	commit    = ""
-	image     = ""
+	version    = "dev"
+	channel    = ""
+	build      = ""
+	updateURL  = ""
+	commit     = ""
+	commitTime = ""
+	image      = ""
 )
 
 func buildInfo() update.Build {
 	b := update.Make(version, channel, build, updateURL)
-	b.Commit, b.Image = commit, image
+	b.Commit = commit
+	b.CommitTime = commitTime
+	b.Image = image
 	return b
 }
 
