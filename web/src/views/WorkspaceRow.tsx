@@ -9,6 +9,7 @@ import { pickerChatAgents } from "../lib/workspace-chat";
 import { useStore } from "../lib/store";
 import { usePublicUIPlacements } from "../lib/ui-placements-client";
 import { PHONE, useMedia } from "../lib/viewport";
+import type { StatusMarkState } from "../lib/types";
 import type { WorkspaceTab } from "../lib/workspace";
 import { cx, Menu, useMenu, type MenuItem } from "../ui/atoms";
 import { Icon, type IconName } from "../ui/icons";
@@ -199,34 +200,59 @@ export function NewTabPage({ pages, onPick, onGone, note }: {
   );
 }
 
+/** The leading mark for a picker Agent: a finished to-do keeps "done"; a cancelled one is a neutral offline ring (its
+ *  own tag carries the state); an open Worker without a live session falls back to "offline" so its hollow ring lines
+ *  up with every other row (#40305). */
+function pickerMark(a: ChatAgent): StatusMarkState {
+  if (a.closed === "done") return "done";
+  if (a.closed === "cancelled") return "offline";
+  return a.state ?? "offline";
+}
+
+/** The state a menu row's pill draws: undefined for a cancelled task, whose tag replaces the pill. */
+function pickerRowState(a: ChatAgent): StatusMarkState | undefined {
+  return a.closed === "cancelled" ? undefined : pickerMark(a);
+}
+
+/** Display-only subject for a session the roster does not list (a spawned sub-agent or an archived conversation):
+ *  enough for the trigger to show a mark, title and machine instead of a bare chevron (#40305). */
+export type SubjectPickerFallback = { key: string; label: string; state: StatusMarkState; mid?: string };
+
 /** The Agent a Persona chat's workspace follows, as the slim bar's title: its state, name and computer; a menu of the
  *  chat's Agents changes it, the tab shown staying. Open Workers come first; finished history follows under a heading
  *  with a divider and a status mark, capped to the recent few (#40267). A cancelled Agent is hidden unless it is the one
  *  explicitly shown, so an opened cancelled panel keeps its title and check. */
-export function SubjectPicker({ agents, shown, onPick }: { agents: readonly ChatAgent[]; shown?: ChatAgent; onPick: (a: ChatAgent) => void }) {
+export function SubjectPicker({ agents, shown, fallback, onPick }: { agents: readonly ChatAgent[]; shown?: ChatAgent; fallback?: SubjectPickerFallback; onPick: (a: ChatAgent) => void }) {
   const menu = useMenu();
   const machines = useStore((s) => s.machines);
   const where = (mid: string) => machines.find((m) => m.id === mid)?.name || mid;
   const groups = useMemo(() => pickerChatAgents(agents, shown?.key), [agents, shown?.key]);
   const items: MenuItem[] = groups.rows.map((row) => {
     const a = row.agent;
+    const cancelled = a.closed === "cancelled";
     return {
       key: a.key, label: a.label,
       // A closed to-do's session may be archived and absent; the to-do state still marks it Done. A cancelled task
       // carries its own tag, so a stale session phase must not paint it as still working.
-      state: a.closed === "done" ? "done" : a.closed === "cancelled" ? undefined : a.state,
-      tag: a.closed === "cancelled" ? t("sidepanel.agent_cancelled") : undefined,
-      dim: a.closed === "cancelled",
+      state: pickerRowState(a),
+      // The cancelled row has no state mark of its own; a neutral offline ring keeps its title at the same left edge
+      // as the rows above and below without adding a competing "Offline" pill.
+      lead: cancelled ? <StatusMark state="offline" label={false} /> : undefined,
+      tag: cancelled ? t("sidepanel.agent_cancelled") : undefined,
+      dim: cancelled,
       divider: row.historyStart,
       hint: where(a.mid), radio: true, checked: a === shown, onSelect: () => onPick(a),
     };
   });
-  const shownState = shown?.closed === "done" ? "done" : shown?.closed === "cancelled" ? undefined : shown?.state;
+  const shownState = shown ? pickerMark(shown) : fallback?.state;
+  const shownLabel = shown?.label ?? fallback?.label ?? "";
+  const shownMid = shown?.mid ?? fallback?.mid;
+  const subjectKey = shown?.key ?? fallback?.key ?? "";
   return (
     <div className="min-w-0 flex-1">
       <button
         type="button"
-        data-workspace-subject={shown?.key ?? ""}
+        data-workspace-subject={subjectKey}
         aria-haspopup="menu"
         aria-expanded={Boolean(menu.anchor)}
         aria-label={t("sidepanel.pick_agent")}
@@ -234,8 +260,8 @@ export function SubjectPicker({ agents, shown, onPick }: { agents: readonly Chat
         className="touch-hit -ml-1.5 flex max-w-full min-w-0 items-center gap-1.5 rounded-control px-1.5 py-1 text-left hover:bg-hover"
       >
         {shownState && <StatusMark state={shownState} size="sm" label={false} />}
-        <span className={cx("min-w-0 truncate", PANEL_TITLE_TEXT)}>{shown?.label ?? ""}</span>
-        {shown && <span className="shrink-0 text-submeta text-ink-3">· {where(shown.mid)}</span>}
+        <span className={cx("min-w-0 truncate", PANEL_TITLE_TEXT)}>{shownLabel}</span>
+        {shownMid && <span className="shrink-0 text-submeta text-ink-3">· {where(shownMid)}</span>}
         <Icon name="chevron" size={12} stroke={2.1} className="shrink-0 text-ink-3" />
       </button>
       {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} items={items} width={320} maxHeight={360} />}

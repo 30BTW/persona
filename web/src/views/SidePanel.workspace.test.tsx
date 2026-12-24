@@ -640,6 +640,114 @@ it("keeps an explicitly opened cancelled task as the picker subject with a Cance
   }
 });
 
+it("shows the offline mark and pill for an open Worker without a live session, keeping live states (#40305)", async () => {
+  localStorage.setItem(WORKSPACE_LAB_KEY, "1");
+  history.replaceState(null, "", "/persona");
+  const at = "2026-12-12T10:00:00Z";
+  const task = (id: string, title: string, sid: string) => ({
+    id, title, origin: "main", manager: "home", created_at: at, updated_at: at,
+    agents: [{ machine_id: "m2", session_id: sid, title }],
+  });
+  try {
+    Object.assign(getState(), {
+      assistant: { machine_id: "hub", main: "main", manager: "home", conversations: [] },
+      todos: [task("parked", "Parked worker", "parked1"), task("live", "Live worker", "live1"), task("waiting", "Waiting worker", "wait1")],
+      sessions: {
+        m2: [
+          { machine_id: "m2", session_id: "live1", title: "Live worker", status: "working", state: "working" } as Session,
+          { machine_id: "m2", session_id: "wait1", title: "Waiting worker", status: "blocked", state: "needs_you" } as Session,
+        ],
+      },
+      machines: [{ id: "m2", name: "Studio", online: true }],
+    });
+    act(() => openPanel({ kind: "task", todo: "parked", manager: "home", agent: { mid: "m2", sid: "parked1" } }));
+    await render();
+    const picker = () => host.querySelector<HTMLButtonElement>("[data-workspace-subject]")!;
+    expect(picker().dataset.workspaceSubject).toBe("m2/parked1");
+    // the trigger falls back to the hollow offline ring even though no session is live
+    expect(picker().querySelector('.status-mark[data-state="offline"]')).not.toBeNull();
+    act(() => picker().click());
+    const rows = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+    const row = (label: string) => rows().find((r) => r.textContent?.includes(label))!;
+    const parkedRow = row("Parked worker");
+    expect(parkedRow.querySelector('.status-mark[data-state="offline"]')).not.toBeNull();
+    expect(parkedRow.querySelector("[data-state-pill]")?.textContent).toContain(t("lib-state-labels.offline"));
+    // live sessions keep their real states instead of being flattened to offline
+    expect(row("Live worker").querySelector('.status-mark[data-state="working"]')).not.toBeNull();
+    expect(row("Live worker").querySelector("[data-state-pill]")?.textContent).toContain(t("lib-state-labels.working"));
+    expect(row("Waiting worker").querySelector('.status-mark[data-state="needs_you"]')).not.toBeNull();
+    expect(row("Waiting worker").querySelector("[data-state-pill]")?.textContent).toContain(t("lib-state-labels.needs_you"));
+  } finally {
+    Object.assign(getState(), { assistant: null, todos: [] });
+  }
+});
+
+it("keeps an explicitly opened cancelled task aligned with a neutral leading mark and its Cancelled tag (#40305)", async () => {
+  localStorage.setItem(WORKSPACE_LAB_KEY, "1");
+  history.replaceState(null, "", "/persona");
+  const cancelled = { id: "old-cancel", title: "Old cancelled", origin: "main", manager: "home", created_at: "2026-12-10T12:00:00Z", updated_at: "2026-12-10T12:00:00Z", cancelled_at: "2026-12-10T12:05:00Z", agents: [{ machine_id: "m2", session_id: "old-cancel", title: "Old cancelled" }] };
+  const live = { id: "live", title: "Live", origin: "main", manager: "home", created_at: "2026-12-12T10:00:00Z", updated_at: "2026-12-12T10:00:00Z", agents: [{ machine_id: "m2", session_id: "live", title: "Live" }] };
+  try {
+    Object.assign(getState(), {
+      assistant: { machine_id: "hub", main: "main", manager: "home", conversations: [] },
+      todos: [live, cancelled],
+      sessions: { m2: [{ machine_id: "m2", session_id: "live", status: "working", state: "working" } as Session] },
+      machines: [{ id: "m2", name: "Studio", online: true }],
+    });
+    act(() => openPanel({ kind: "task", todo: "old-cancel", manager: "home", agent: { mid: "m2", sid: "old-cancel" } }));
+    await render();
+    const picker = () => host.querySelector<HTMLButtonElement>("[data-workspace-subject]")!;
+    expect(picker().querySelector('.status-mark[data-state="offline"]')).not.toBeNull();
+    act(() => picker().click());
+    const rows = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+    const cancelRow = rows().find((r) => r.textContent?.includes("Old cancelled"))!;
+    expect(cancelRow.textContent).toContain(t("sidepanel.agent_cancelled"));
+    // the neutral ring is the row's first element, exactly where a state mark sits on other rows
+    expect(cancelRow.firstElementChild?.classList.contains("status-mark")).toBe(true);
+    expect(cancelRow.firstElementChild?.getAttribute("data-state")).toBe("offline");
+    // the cancelled tag replaces the state pill; the row is never painted as working
+    expect(cancelRow.querySelector("[data-state-pill]")).toBeNull();
+    expect(cancelRow.querySelector('.status-mark[data-state="working"]')).toBeNull();
+    expect(cancelRow.getAttribute("aria-checked")).toBe("true");
+  } finally {
+    Object.assign(getState(), { assistant: null, todos: [] });
+  }
+});
+
+it("shows a fallback title, state mark and machine for a spawned Agent the roster does not list (#40305)", async () => {
+  localStorage.setItem(WORKSPACE_LAB_KEY, "1");
+  history.replaceState(null, "", "/persona");
+  const at = "2026-12-12T10:00:00Z";
+  const lead = { id: "lead", title: "Lead task", origin: "main", manager: "home", created_at: at, updated_at: at, agents: [{ machine_id: "m2", session_id: "lead1", title: "Lead task" }] };
+  try {
+    Object.assign(getState(), {
+      assistant: { machine_id: "hub", main: "main", manager: "home", conversations: [] },
+      todos: [lead],
+      sessions: {
+        m2: [{ machine_id: "m2", session_id: "lead1", title: "Lead task", status: "working", state: "working" } as Session],
+        m3: [{ machine_id: "m3", session_id: "spawn1", title: "Spawned helper", status: "idle", state: "idle", is_subagent: true } as Session],
+      },
+      machines: [{ id: "m2", name: "Studio", online: true }, { id: "m3", name: "Spawnee", online: true }],
+    });
+    act(() => openPanel({ kind: "agent", mid: "m3", sid: "spawn1" }));
+    await render();
+    const picker = () => host.querySelector<HTMLButtonElement>("[data-workspace-subject]")!;
+    expect(picker().dataset.workspaceSubject).toBe("m3/spawn1");
+    expect(picker().textContent).toContain("Spawned helper");
+    expect(picker().textContent).toContain("Spawnee");
+    expect(picker().querySelector(".status-mark")).not.toBeNull();
+    // an archived/unlisted session without a live record falls back to the generic name and offline ring
+    act(() => openPanel({ kind: "agent", mid: "m4", sid: "ghost1" }));
+    await render();
+    expect(picker().dataset.workspaceSubject).toBe("m4/ghost1");
+    expect(picker().textContent).toContain(t("sidepanel.agent"));
+    expect(picker().textContent).toContain("m4");
+    expect(picker().querySelector('.status-mark[data-state="offline"]')).not.toBeNull();
+  } finally {
+    Object.assign(getState(), { assistant: null, todos: [] });
+  }
+});
+
 it("opens the ChatView workspace entry on the active Agent even when history is newer (#40267)", async () => {
   localStorage.setItem(WORKSPACE_LAB_KEY, "1");
   history.replaceState(null, "", "/persona");
