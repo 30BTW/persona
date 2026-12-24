@@ -123,6 +123,20 @@ func (r *RecentStarts) evictOldestLocked() {
 	}
 }
 
+// InfoHiddenByDeletion reports whether a session's /info endpoint must return 404 because
+// the session is hidden by the hub's deletion ledger (either its listed row is hidden by
+// deletion, or it is unlisted and recorded in deleted without being an assistant conversation).
+func InfoHiddenByDeletion(sid string, listed proto.Session, hasListed bool, deleted map[string]time.Time) bool {
+	if len(deleted) == 0 || sid == "" {
+		return false
+	}
+	if hasListed {
+		return proto.SessionHiddenByDeletion(listed, deleted)
+	}
+	_, tombstoned := deleted[sid]
+	return tombstoned
+}
+
 // ExactListItem builds a sessionlist.Item for a non-archived exact-lookup fallback row
 // using the same wire encoding as active rows.
 func ExactListItem(mid, owner string, row proto.Session) (sessionlist.Item, bool) {
@@ -134,4 +148,65 @@ func ExactListItem(mid, owner string, row proto.Session) (sessionlist.Item, bool
 	}
 	item := sessionlist.IndexedRow(mid, sessionlist.ListID(mid, row.SessionID), &row, true, owner, "", "", proto.SessionChildren{}, raw, sessionlist.Item{})
 	return item, true
+}
+
+// ParseConversationStartReply extracts the started session from a 200 POST /api/v1/assistant/conversations reply.
+func ParseConversationStartReply(method, path string, status int, body []byte) (proto.Session, bool) {
+	if method != "POST" || path != "/api/v1/assistant/conversations" || status != 200 {
+		return proto.Session{}, false
+	}
+	var started struct {
+		Session proto.Session `json:"session"`
+	}
+	if json.Unmarshal(body, &started) != nil || started.Session.SessionID == "" || started.Session.MachineID == "" {
+		return proto.Session{}, false
+	}
+	return started.Session, true
+}
+
+// RecordIfUnlisted retains row for exact-lookup fallback when machine ownership, deletion, and listing checks allow.
+func (r *RecentStarts) RecordIfUnlisted(mid, owner, manager string, row proto.Session, now time.Time, hidden, listed bool) {
+	if mid == "" || row.SessionID == "" || row.IsDeleted() || (manager != "" && owner != manager) || hidden || listed {
+		return
+	}
+	row.MachineID = mid
+	row.Manager = owner
+	r.Record(mid, row, now)
+}
+
+// ResolveExact resolves an exact machine_id + session_id lookup from recent starts, enforcing manager, deletion,
+// listing, archive, told-filtering, and MatchesExact visibility rules.
+func (r *RecentStarts) ResolveExact(
+	opts sessionlist.Options,
+	mid, owner, sid string,
+	now time.Time,
+	isDeleted func(proto.Session) bool,
+	isListed func() bool,
+	filterRow func(proto.Session) proto.Session,
+) (any, bool) {
+	if opts.Machine == "" || sid == "" || mid == "" || (opts.Manager != "" && owner != opts.Manager) {
+		return nil, false
+	}
+	row, ok := r.Lookup(mid, sid, now)
+	if !ok {
+		return nil, false
+	}
+	if row.IsDeleted() || (isDeleted != nil && isDeleted(row)) || (isListed != nil && isListed()) {
+		r.Forget(mid, sid)
+		return nil, false
+	}
+	if row.Archived && !row.Assistant {
+		return nil, false
+	}
+	if filterRow != nil {
+		row = filterRow(row)
+	}
+	item, ok := ExactListItem(mid, owner, row)
+	if !ok || !opts.MatchesExact(item, owner) {
+		return nil, false
+	}
+	if opts.Summary {
+		return item.Summary, true
+	}
+	return item.Full, true
 }

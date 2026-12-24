@@ -325,15 +325,8 @@ func (h *Hub) pagedSessions(w http.ResponseWriter, r *http.Request, manager stri
 		return
 	}
 	if opts.ID != "" && len(page.Sessions) == 0 {
-		sid := r.URL.Query().Get("session_id")
-		if row, ok := h.recentStartExactRow(r, opts, sid); ok {
-			page.Sessions = []any{row}
-			page.Total = 1
-		} else if opts.IncludeArchived {
-			if row, ok := h.archivedExactRow(r, opts, sid); ok {
-				page.Sessions = []any{row}
-				page.Total = 1
-			}
+		if row, ok := h.exactFallbackRow(r, opts, r.URL.Query().Get("session_id")); ok {
+			page.Sessions, page.Total = []any{row}, 1
 		}
 	}
 	if limited {
