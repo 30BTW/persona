@@ -496,6 +496,7 @@ type superviseBook struct {
 	pendingLoaded       bool                         // the durable pending has been merged into pending
 	sent                map[string]string            // todo|kind → the key last told
 	taken               map[string]string            // todo|kind → the key a running digest took and has not marked sent yet (#17838)
+	heldBack            supervisequeue.HeldBack      // the to-dos signalAgain held a signal back for in this pass
 	asks                map[string]string            // todo → what its agent last asked (InteractionRaised)
 	last                time.Time                    // when the last supervision message went out
 	queued              map[string][]superviseSignal // conversation → the signals of the message still waiting in its queue
@@ -1730,13 +1731,7 @@ func reviewKey(v *Supervision) string {
 	if r := v.externalPRWake(); r != nil {
 		return externalPRReviewPrefix + r.At.UTC().Format(time.RFC3339Nano)
 	}
-	return ordinaryReviewKey(v.UpdatedAt)
-}
-
-// updated_at is a PostgreSQL timestamptz. A review raised before restarting must have the same
-// identity as the watch obtains after reading that timestamp back at microsecond precision.
-func ordinaryReviewKey(at time.Time) string {
-	return "review@" + at.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
+	return taskapp.OrdinaryReviewKey(v.UpdatedAt)
 }
 
 // stallAfter / silentAfter are the root names for the shared stallpolicy thresholds.
@@ -1904,29 +1899,21 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 			}
 			allStopped = allStopped || g.Kind == sigAllStopped
 			stalled[g.Session] = stalled[g.Session] || g.Kind == sigStalled
-			if g.Kind == sigStalled {
-				if handled, known := s.stalledHandled(ctx, g.Todo, sigStalled, g.Session, g.Key); known && handled {
-					continue
-				}
-			}
 			if g.Kind == sigNeedsYou && (routed[[2]string{g.Machine, g.Session}] || escalated[[2]string{g.Machine, g.Session}]) {
 				continue // its card is with the supervisor as an ask or already escalated to the user
 			}
-			s.signal(g)
+			s.signalAgain(ctx, g, now)
 		}
 		if !allStopped && t.Supervision.state(t) == "" { // going on: neither parked nor with the owner nor waiting for review
 			for _, c := range currentTaskAgents(agents, supersededAgents(t, agents)) {
 				if g, ok := s.noProgressSignal(t, c, now); ok && !stalled[c.SessionID] {
 					s.projectReviewStall(ctx, g, []proto.Session{c})
-					if handled, known := s.stalledHandled(ctx, g.Todo, sigNoProgress, g.Session, g.Key); known && handled {
-						continue
-					}
-					s.signal(g)
+					s.signalAgain(ctx, g, now)
 				}
 			}
 		}
 		if g, ok := s.orphanSignal(t); ok && !allStopped { // a fresh complete group outranks the minute pass's orphan snapshot
-			s.signal(g)
+			s.signalAgain(ctx, g, now)
 		}
 		ownerEvidencePending := s.parkDecidedRetry(ctx, t) // a stored owner answer outranks legacy reconciliation
 		t = s.reconcileLegacyOwnerPriority(ctx, t, ownerEvidencePending)
@@ -2052,7 +2039,7 @@ func (s *Service) sweepMatters(ctx context.Context, now time.Time, lists machine
 			sweep.Follow(f.TodoID, f.At)
 		}
 	}
-	pendingWake := map[string]bool{}
+	pendingWake := s.supervise.heldBack.Take()
 	s.supervise.mu.Lock()
 	for _, g := range s.supervise.pending {
 		if g.Todo != "" && !g.matterWake() && g.level() != supervisionInfo {

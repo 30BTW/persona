@@ -352,7 +352,7 @@ func (s *Service) refusedReviewResult(g superviseSignal, e taskTurn, to string) 
 	t, ok := s.todoNow(g.Todo)
 	v := t.Supervision
 	if !ok || v == nil || v.Supervisor != to || v.PendingSince == nil || v.state(t) != reviewPending ||
-		(g.Key != reviewKey(v) && g.Key != ordinaryReviewKey(*v.PendingSince)) || v.handoffResult() != nil {
+		(g.Key != reviewKey(v) && g.Key != taskapp.OrdinaryReviewKey(*v.PendingSince)) || v.handoffResult() != nil {
 		return deferredTaskAction{}, false
 	}
 	d := deferredTaskAction{Parent: to, Round: v.Round, ResultID: assistantwire.TaskResultID(randomHex(12)), Released: true,

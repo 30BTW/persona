@@ -548,10 +548,9 @@ func TestOrphanWatchCoversStalledStartupQueues(t *testing.T) {
 }
 
 // #17878: the owner's check hides neither a gone agent nor its reason. A to-do waiting for the owner's check whose
-// agent's tab closed, whose agent ended on an error, or whose computer went away is orphaned and its supervisor's
-// signal raised, so findings that went stale meanwhile can still be reviewed (#15578); when the digest tells a routine
-// signal during the owner's check is the routine filter's call (supervise_routine.go). A start still queued for such
-// a to-do is not orphaned: no start is due while the owner checks (#17090).
+// agent's tab closed, whose agent ended on an error, or whose computer went away is orphaned; the routine filter
+// (supervise_routine.go) keeps its supervisor's signal back during the check, and the first pass after it raises it. A
+// start still queued for such a to-do is not orphaned: no start is due while the owner checks (#17090).
 func TestUserCheckOrphansGoneAgentsButNotAQueuedStart(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -587,12 +586,13 @@ func TestUserCheckOrphansGoneAgentsButNotAQueuedStart(t *testing.T) {
 			if o := listedOrphan(t, s, todo.ID); o == nil || o.Reason != tc.want {
 				t.Fatalf("orphaned during the owner's check = %+v, want %q", o, tc.want)
 			}
-			s.superviseWatch(ctx, now.Add(tc.after))
-			s.supervise.mu.Lock()
-			g, ok := s.supervise.pending[todo.ID+"|"+sigOrphaned]
-			s.supervise.mu.Unlock()
-			if !ok || g.Orphan != tc.want {
-				t.Fatalf("supervisor signal = %+v %v, want %q", g, ok, tc.want)
+			for _, state := range []string{reviewUserCheck, reviewRework} {
+				_, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = state; return true })
+				mustDo(t, err)
+				s.superviseWatch(ctx, now.Add(tc.after))
+				if g, ok := pendingSuperviseSignal(s, todo.ID, sigOrphaned); ok != (state == reviewRework) || ok && g.Orphan != tc.want {
+					t.Fatalf("supervisor signal in %s = %+v %v, want %q once the check is over", state, g, ok, tc.want)
+				}
 			}
 		})
 	}

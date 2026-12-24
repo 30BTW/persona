@@ -700,12 +700,9 @@ func (s *Service) estimateDueSignal(ctx context.Context, t Todo, now time.Time) 
 	if !ok || now.Before(brief.EstimateDueAt) {
 		return
 	}
-	key := estimateDueKey(brief)
-	if !s.estimateDueCurrent(t, brief, key) {
-		return
+	if key := estimateDueKey(brief); s.estimateDueCurrent(t, brief, key) {
+		s.signalAgain(ctx, superviseSignal{Todo: t.ID, Kind: sigEstimateDue, Key: key, At: now, Minutes: int(now.Sub(brief.EstimateClockAt).Minutes())}, now)
 	}
-	s.signal(superviseSignal{Todo: t.ID, Kind: sigEstimateDue, Key: key, At: now,
-		Minutes: int(now.Sub(brief.EstimateClockAt).Minutes())})
 }
 
 // estimateDueTold persists accepted delivery for every supervisor route (conversation, direct leader, resumed leader).

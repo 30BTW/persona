@@ -1174,7 +1174,14 @@ func TurnSignalMatches(sigKind, sigKey, sigRecipient, gKind, gKey, gRecipient, g
 		return false
 	}
 	at, err := time.Parse(time.RFC3339Nano, raw)
-	return err == nil && "review@"+at.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano) == stored
+	return err == nil && OrdinaryReviewKey(at) == stored
+}
+
+// OrdinaryReviewKey names the review a task waits for since at. updated_at is a PostgreSQL timestamptz. A review raised
+// before restarting must have the same identity as the watch obtains after reading that timestamp back at microsecond
+// precision.
+func OrdinaryReviewKey(at time.Time) string {
+	return "review@" + at.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
 }
 
 // NormalJSON marshals raw as a canonical sorted-key JSON object string when possible.
