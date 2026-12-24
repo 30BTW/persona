@@ -254,31 +254,59 @@ describe("Agent 没开起来的任务 (#1077 / #1142)", () => {
     expect(todoStatus({ ...failed, start_error: undefined })).toBe("done");
   });
 
-  it("keeps a legacy follow-up error diagnostic from overwriting the finished prior round (#39513)", () => {
-    const followUp: Todo = {
-      ...failed,
-      done_at: null,
-      agents: [
-        { machine_id: "box", session_id: "round-1", linked_at: "2026-11-04T10:00:00Z" },
-        { machine_id: "box", session_id: "round-2", linked_at: "2026-11-04T10:05:00Z", start_error: "rpc: connection closed" },
-      ],
-      view: { phase: "ready", section: "just_finished", reason: "finished_unseen", rank: 0 },
-    };
-    expect(failedToStart(followUp)).toBe(false);
-    expect(todoStatus(followUp)).toBe("follow_up");
-    expect(todoStatusLabel(followUp, todoStatus(followUp))).not.toBe("启动失败");
-    expect(followUp.start_error).toBe("rpc: connection closed");
+  const followUp = (view: NonNullable<Todo["view"]>): Todo => ({
+    ...failed,
+    agents: [
+      { machine_id: "box", session_id: "round-1", linked_at: "2026-11-04T10:00:00Z" },
+      { machine_id: "box", session_id: "round-2", linked_at: "2026-11-04T10:05:00Z", start_error: "rpc: connection closed" },
+    ],
+    view,
   });
 
-  it("still fails a genuine initial legacy start when its view says failed_start", () => {
+  it("keeps a stored legacy failure timestamp open without overwriting the finished prior round (#39513)", () => {
+    const row = followUp({ phase: "ready", section: "just_finished", reason: "finished_unseen", rank: 0 });
+    expect(row.done_at).toBe("2026-11-04T10:00:05Z");
+    expect(failedToStart(row)).toBe(false);
+    expect(todoStatus(row)).toBe("follow_up");
+    expect(isClosedForHistory(row)).toBe(false);
+    expect(todoStatusLabel(row, todoStatus(row))).not.toBe("启动失败");
+    expect(row.start_error).toBe("rpc: connection closed");
+
+    const completed: Todo = {
+      ...row,
+      start_error: undefined,
+      done_by: "review",
+      view: { phase: "done", section: "done", reason: "completed", rank: 8 },
+    };
+    expect(todoStatus(completed)).toBe("done");
+    expect(isClosedForHistory(completed)).toBe(true);
+  });
+
+  it.each([
+    ["working review", { phase: "working", section: "working", reason: "persona_working", rank: 0 }],
+    ["needs-you interruption", { phase: "needs_you", section: "needs_you", reason: "interrupted", rank: 0 }],
+    ["stopped to-do round", { phase: "todo", section: "todo", reason: "stopped_unfinished", rank: 0 }],
+  ] as const)("preserves a legacy %s despite follow-up diagnostics", (_name, view) => {
+    const row = followUp(view);
+    expect(failedToStart(row)).toBe(false);
+    expect(todoStatus(row)).not.toBe("failed");
+    expect(todoStatus(row)).not.toBe("done");
+    expect(isClosedForHistory(row)).toBe(false);
+  });
+
+  it("lets an explicit legacy failed_start win over a structured done phase", () => {
     const initial: Todo = {
       ...failed,
+      phase: "done",
+      agents: [{ machine_id: "box", session_id: "dismissed-round", linked_at: "2026-11-04T10:00:00Z", dismissed_at: "2026-11-04T10:01:00Z" }],
       view: { phase: "needs_you", section: "needs_you", reason: "failed_start", rank: 0 },
     };
     expect(failedToStart(initial)).toBe(true);
     expect(todoStatus(initial)).toBe("failed");
+    expect(isClosedForHistory(initial)).toBe(false);
     expect(failedToStart({
       ...initial,
+      phase: undefined,
       view: { phase: "working", section: "working", reason: "persona_working", rank: 0 },
     })).toBe(true);
   });

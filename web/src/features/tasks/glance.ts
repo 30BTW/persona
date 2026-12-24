@@ -45,7 +45,7 @@ export function coreGlanceState(task: CoreGlanceTask, facts: CoreGlanceFacts): G
       return { kind: "verify" };
     case "needs_you": {
       const ask = task.needs?.kind;
-      if (task.start_error && (!ask || ask === "retry")) return failed;
+      if (task.start_error && (!ask || ask === "retry") && failedToStart(task)) return failed;
       return ask === "verify" ? { kind: "verify" } : { kind: "needs_you", ask, since: task.needs?.since };
     }
     case "working":

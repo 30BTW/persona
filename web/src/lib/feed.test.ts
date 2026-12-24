@@ -591,6 +591,13 @@ describe("a task whose agent did not start (#1077, #1142)", () => {
     });
     expect(startFailure(legacy, plans)).toBeUndefined();
     expect(startInFlight(legacy, plans)).toBe(false);
+    const prior = [{ machine_id: "box", session_id: "round-1", linked_at: "2026-11-04T09:00:00Z" }];
+    for (const view of [
+      { phase: "working", section: "working", reason: "persona_working", rank: 0 },
+      { phase: "needs_you", section: "needs_you", reason: "interrupted", rank: 0 },
+    ] as const) {
+      expect(startFailure(todo({ start_error: "launcher_missing", done_at: "2026-11-04T10:00:00Z", agents: prior, view }), plans)).toBeUndefined();
+    }
     expect(startFailure(todo({ start_error: "launcher_missing", phase: "idle", idle: { reason: "start_failed" } }), plans)).toBe("launcher_missing");
   });
 

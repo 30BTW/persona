@@ -356,12 +356,22 @@ export function queuedStart(todo: Pick<Todo, "view" | "idle">): boolean {
   return todo.view ? todo.view.reason === "queued" : todo.idle?.reason === "queued";
 }
 
-/** Its Agent did not start and no retry took over: explicit failed-start/retry signals win; otherwise a non-failed Core
- *  current state or a legacy completed view keeps the prior round's headline despite retained diagnostics (#39513). */
-export function failedToStart(todo: Pick<Todo, "start_error" | "failed_start_superseded" | "phase" | "idle" | "needs" | "view">): boolean {
+/** A previous non-dismissed Agent round proves that a later start error is a follow-up diagnostic. */
+function hasPriorAgentRound(agents: Todo["agents"]): boolean {
+  return (agents ?? []).some((agent) => agent.session_id && !agent.dismissed_at && !agent.start_error);
+}
+
+/** Its Agent did not start and no retry took over: explicit failed-start/retry signals win. A legacy view is not a Core
+ *  phase: its explicit failed_start wins, while a prior round keeps every other projected state despite diagnostics. */
+export function failedToStart(todo: Pick<Todo, "start_error" | "failed_start_superseded" | "phase" | "idle" | "needs" | "view" | "agents">): boolean {
   if (todo.failed_start_superseded === false || todo.needs?.kind === "retry" && todo.failed_start_superseded === undefined) return true;
+  if (todo.view) {
+    if (todo.view.reason === "failed_start") return true;
+    const priorRound = hasPriorAgentRound(todo.agents) || todo.view.phase === "ready" || todo.view.reason.startsWith("finished");
+    return !priorRound && Boolean(todo.start_error);
+  }
   const reason = todo.phase && todo.phase !== "idle" ? todo.phase : todo.idle?.reason;
-  if (reason && reason !== "start_failed" || !todo.phase && (todo.view?.phase === "ready" || todo.view?.reason.startsWith("finished"))) return false;
+  if (reason && reason !== "start_failed") return false;
   if (todo.start_error) return true;
   return todo.failed_start_superseded === undefined && todo.idle?.reason === "start_failed";
 }
@@ -376,9 +386,11 @@ export function isSupersededFailedStart(todo: Pick<Todo, "view" | "failed_start_
   return todo.failed_start_superseded === true || todo.view?.reason === "superseded" || todo.view?.line?.key === "superseded";
 }
 
-/** Match the hub's closed cursor window, where a failed start is still open for retry unless superseded. */
+/** Match the hub's closed cursor window. FailTodo stores done_at for initial and follow-up start failures alike;
+ *  legacy start_error and Core's explicit failed-start state keep it open unless cancelled or superseded. */
 export function isClosedForHistory(todo: Todo): boolean {
-  return (Boolean(todo.done_at) && (!failedToStart(todo) || isCancelled(todo))) || isSupersededFailedStart(todo);
+  const failedStart = Boolean(todo.start_error) || failedToStart(todo);
+  return (Boolean(todo.done_at) && (!failedStart || isCancelled(todo))) || isSupersededFailedStart(todo);
 }
 
 /** "Nobody is working on this" and why ("closed after an error"), for an open to-do the hub found orphaned; undefined
@@ -896,7 +908,7 @@ function corePhaseStatus(todo: Todo): TodoStatus | undefined {
  */
 export function todoStatus(todo: Todo, lookup?: SessionLookup): TodoStatus {
   if (failedToStart(todo)) return "failed";
-  if (todo.done_at) return "done";
+  if (isClosedForHistory(todo)) return "done";
   const linkedID = parkInteractionID(todo);
   const ownerAsk = linkedParkOwnerAsk(todo);
   const viewKeepsPark = linkedID && todo.view && !ownerAsk && todo.view.section !== "needs_you" && todo.view.section !== "can_wait";

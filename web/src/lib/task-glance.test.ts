@@ -78,6 +78,23 @@ describe("the same state says the same words in the side panel and on the Tasks 
     expect(page({ start_error: "launcher_missing", idle: { reason: "start_failed" } }).state).toBe("start_failed");
   });
 
+  it("does not turn a legacy follow-up failure timestamp into a completed glance", () => {
+    const got = panel({
+      start_error: "readonly_unsupported",
+      done_at: iso(1),
+      agents: [agent],
+      ...view("finished_unseen", { phase: "ready", section: "just_finished" }),
+    }, { status: "follow_up" });
+    expect(got.state).toBe("finished");
+  });
+
+  it("keeps a needs-you prior round when no ask accompanies the retained start error", () => {
+    const got = page({ phase: "needs_you", start_error: "readonly_unsupported", agents: [agent] });
+    expect(got.state).toBe("needs_you");
+    expect(got.status.text).not.toContain("没启动起来");
+    expect(page({ phase: "needs_you", needs: { kind: "retry" }, start_error: "refused" }).state).toBe("start_failed");
+  });
+
   it("completed and cancelled say when, and have no deadline", () => {
     const at = iso(60);
     for (const got of [panel({ done_at: at, due_at: iso(120) }), page({ phase: "done", done_at: at, due_at: iso(120) })]) {

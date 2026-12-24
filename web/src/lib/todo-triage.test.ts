@@ -5,7 +5,7 @@ import { acceptedAtRest, makeSessionLookup, shownStatus, todoRank, todoStatus, t
 import { stateName } from "./state-labels";
 import { decisionDismissed, type Supervision } from "./supervision";
 import { checkCount, checklist, reviewBadge } from "./supervision-more";
-import { countsAsOpen, finishedAt, FOLDED_SECTIONS, lastActivity, ownerNeeds, relatedKeys, sectionStartsFolded, SHELVE_AFTER_MS, supersededFailedStarts, supersededFailedStartTargets, todoBucket, TRIAGE_SECTIONS, triage, triageTodos, waitingForMerge, workIdentityKeys } from "./todo-triage";
+import { checksAsOpen, countsAsOpen, finishedAt, FOLDED_SECTIONS, lastActivity, ownerNeeds, relatedKeys, sectionStartsFolded, SHELVE_AFTER_MS, supersededFailedStarts, supersededFailedStartTargets, todoBucket, TRIAGE_SECTIONS, triage, triageTodos, waitingForMerge, workIdentityKeys } from "./todo-triage";
 import { seenCanFile } from "./todo-details";
 import { resetRestoredCache, restoreTodo } from "./todo-restore";
 
@@ -167,6 +167,27 @@ describe("triage (docs/assistant/todo-status-sop.md, decision table)", () => {
   it("a closed to-do is immediately Done", () => {
     expect(at(todo("t", { done_at: hoursAgo(3) })).section).toBe("done");
     expect(at(todo("t", { done_at: hoursAgo(30), updated_at: hoursAgo(30) })).section).toBe("done");
+  });
+
+  it("keeps a legacy follow-up failure timestamp open in triage and supersession", () => {
+    const followUp = todo("follow-up", {
+      title: "Deploy the panel",
+      plan_id: "p",
+      done_at: hoursAgo(1),
+      start_error: "readonly_unsupported",
+      agents: [agent("round-1")],
+      ask: { verdict: "Round 1 finished", asked_at: hoursAgo(2), outcome: "done" },
+      supervision: { supervisor: "conv", state: "pending_review" },
+      view: { phase: "ready", section: "just_finished", reason: "finished_unseen", rank: 0 },
+    });
+    const placed = at(followUp);
+    expect(placed).toMatchObject({ section: "just_done", rule: "finished_unseen" });
+    expect(countsAsOpen(followUp, placed)).toBe(true);
+    expect(todoBucket(followUp, lookup, NOW)).toBe("open");
+    expect(checksAsOpen(followUp, placed.section)).toBe(true);
+
+    const initial = todo("initial", { title: followUp.title, plan_id: "p", done_at: hoursAgo(2), start_error: "offline" });
+    expect(supersededFailedStarts([initial, followUp], NOW)).not.toContain("initial");
   });
 
   it("keeps an ordinarily closed to-do Done while its linked session has background work", () => {

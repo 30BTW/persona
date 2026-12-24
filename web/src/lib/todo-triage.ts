@@ -197,7 +197,7 @@ export function triage(todo: Todo, lookup: SessionLookup | undefined, now: numbe
     return at("parked", "pr_open");
   }
   if (status === "working" || status === "waiting") return at("working", "agent_running");
-  if (todo.done_at) return at(todo.kind === "concern" && fresh(ms(todo.done_at)) ? "just_done" : "done", "closed");
+  if (isClosedForHistory(todo)) return at(todo.kind === "concern" && fresh(ms(todo.done_at)) ? "just_done" : "done", "closed");
   if (!settled && hasActiveAgentWork(todo, lookup)) return at("working", "agent_running");
   // A fallback date is not a state transition: keep overdue waits visible until the hub actually wakes them.
   if (review === "parked") return at("parked", "parked");
@@ -233,7 +233,7 @@ export function finishedAt(todo: Todo, t: Triage): number {
 export function countsAsOpen(todo: Todo, t: Triage): boolean {
   // a failed start has done_at too (the hub ends it), yet while it waits on the owner it is theirs to retry: open
   if (t.rule === "failed_start") return t.section === "waiting";
-  if (todo.done_at || t.section === "cancelled" || t.section === "shelved" || t.section === "done") return false;
+  if (isClosedForHistory(todo) || t.section === "cancelled" || t.section === "shelved" || t.section === "done") return false;
   return t.rule !== "accepted";
 }
 
@@ -509,8 +509,7 @@ export function ownerBadge(todos: Todo[], lookup: SessionLookup | undefined, now
 export function checksAsOpen(todo: Todo, section?: TriageSection): boolean {
   if (isSupersededFailedStart(todo)) return false;
   if (failedToStart(todo) && section === "done") return false;
-  if (!todo.done_at) return true;
-  return failedToStart(todo) && section === "waiting";
+  return !isClosedForHistory(todo);
 }
 
 // ── Related to-dos ────────────────────────────────────────────
@@ -565,7 +564,7 @@ function relatedRoots(list: Todo[], placed?: ReadonlyMap<string, Triage>): (id: 
       ? "x"
       : failedToStart(td)
         ? (tr ? (countsAsOpen(td, tr) ? "f" : "c") : (td.done_at ? "c" : "f"))
-        : td.done_at
+        : isClosedForHistory(td)
           ? "c"
           : "o";
     for (const k of relatedKeys(td)) {
@@ -592,7 +591,7 @@ function isFailedStartForSupersede(td: Todo): boolean {
 }
 
 function isFinishedReplacement(td: Todo): boolean {
-  return !isCancelledForSupersede(td) && !isFailedStartForSupersede(td) && (Boolean(td.done_at) || td.view?.phase === "done");
+  return !isCancelledForSupersede(td) && !isFailedStartForSupersede(td) && (isClosedForHistory(td) || td.view?.phase === "done");
 }
 
 function isSomedayForSupersede(td: Todo, now: number): boolean {
