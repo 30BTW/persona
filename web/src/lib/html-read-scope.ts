@@ -74,7 +74,9 @@ function pathKey(path: string): string {
 
 /** `path` with a leading `~` written as `home`. */
 export function expandHome(path: string, home?: string | null): string {
-  return home && (path === "~" || path.startsWith("~/")) ? home + path.slice(1) : path;
+  if (!home || !(path === "~" || path.startsWith("~/"))) return path;
+  // A home folder that ends in a separator (`/`, `C:\`) is not doubled: `~/a` under `/` is `/a`, never `//a`, a share.
+  return path === "~" ? home : home.replace(/[\\/]+$/, "") + path.slice(1);
 }
 
 /** The folder a page is in on its computer, normalized (normalizeComputerPath), or null when its path is refused. */

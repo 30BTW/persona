@@ -1663,6 +1663,79 @@
         "read": false,
         "script": false
       }
+    },
+    {
+      "name": "root_home_page_named_from_home",
+      "description": "With the home folder at the root (/), a page named from it (~/…) is read below its own folder, not as a network share (//…).",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": "/",
+        "ref": "a.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "/reports",
+            "subfolders": true
+          }
+        ],
+        "path": "/reports/a.css",
+        "read": true,
+        "script": true
+      }
+    },
+    {
+      "name": "root_home_conversation_folder_from_home",
+      "description": "With the home folder at the root (/), a conversation folder named from it (~/…) is a root, not a network share.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "/srv/site/index.html",
+        "cwd": "~/proj",
+        "home": "/",
+        "ref": "../../proj/a.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "/srv/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/proj",
+            "subfolders": true
+          }
+        ],
+        "path": "/proj/a.css",
+        "read": true,
+        "script": false
+      }
+    },
+    {
+      "name": "windows_drive_root_home_page_named_from_home",
+      "description": "With the home folder at a drive's root (C:\\), a page named from it (~/…) is read below its own folder on that drive.",
+      "source": "docs/web/web.md \"HTML preview\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "~/reports/index.html",
+        "cwd": null,
+        "home": "C:\\",
+        "ref": "a.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "C:/reports",
+            "subfolders": true
+          }
+        ],
+        "path": "C:/reports/a.css",
+        "read": true,
+        "script": true
+      }
     }
   ]
 }

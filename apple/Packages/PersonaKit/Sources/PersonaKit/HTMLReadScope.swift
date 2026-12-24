@@ -122,7 +122,11 @@ public nonisolated struct HTMLReadScope: Sendable, Equatable {
     /// `path` with a leading `~` written as `home`.
     static func expand(_ path: String?, _ home: String?) -> String? {
         guard let path, let home, path == "~" || path.hasPrefix("~/") else { return path }
-        return home + path.dropFirst()
+        guard path != "~" else { return home }
+        // A home folder that ends in a separator (`/`, `C:\`) is not doubled: `~/a` under `/` is `/a`, never `//a`, a share.
+        var folder = Substring(home)
+        while let last = folder.last, last == "/" || last == "\\" { folder = folder.dropLast() }
+        return String(folder) + path.dropFirst()
     }
 
     /// A Windows path's drive (`C:` of `C:/…`, `C:foo` or `C:` alone), or nil for any other path.
