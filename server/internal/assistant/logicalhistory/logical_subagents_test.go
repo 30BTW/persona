@@ -7,10 +7,12 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/histguard"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -55,6 +57,14 @@ type subagentWritePort struct {
 func (w *subagentWritePort) DeviceLayer() ports.Devices                    { return w.devs }
 func (w *subagentWritePort) PhysicalSameMachine(a, b string) bool          { return a == b }
 func (w *subagentWritePort) HistorySignal(string, string, json.RawMessage) {}
+func (w *subagentWritePort) LogicalCall(_ context.Context, _, method string, raw json.RawMessage) (json.RawMessage, bool, error) {
+	var p struct {
+		SessionID string `json:"session_id"`
+	}
+	_ = json.Unmarshal(raw, &p)
+	*w.calls = append(*w.calls, "port "+method+" "+p.SessionID)
+	return nil, true, nil
+}
 func (w *subagentWritePort) NodeEvent(_, _ string, raw json.RawMessage) bool {
 	var p struct {
 		SessionID string `json:"session_id"`
@@ -180,6 +190,43 @@ func TestSubagentCallReachesTheSegmentThatHasIt(t *testing.T) {
 	conv.Deleted = true
 	if _, _, err := call("session.items", "first@new"); err != db.ErrConversationDeleted {
 		t.Errorf("a deleted conversation's subagent: %v", err)
+	}
+}
+
+// Both ways into the device layer send a public subagent id to its segment, and leave every other call to the port.
+func TestSubagentCallsAreRoutedFromTheDeviceLayer(t *testing.T) {
+	_, ld, w, _ := subagentFixture(t)
+	request := func(ctx context.Context, method, id string) (json.RawMessage, error) {
+		params, _ := json.Marshal(map[string]any{"session_id": id})
+		raw, _ := json.Marshal(devicewire.NodeCall{MachineID: "m", Method: method, Params: params})
+		out, _, err := ld.Request(ctx, devicewire.MethodCall, raw)
+		reply, _ := out.(json.RawMessage)
+		return reply, err
+	}
+	callNode := func(ctx context.Context, method, id string) (json.RawMessage, error) {
+		return ld.CallNode(ctx, "m", method, json.RawMessage(`{"session_id":"`+id+`"}`))
+	}
+	for name, call := range map[string]func(context.Context, string, string) (json.RawMessage, error){"CallNode": callNode, "Request": request} {
+		*w.calls = nil
+		out, err := call(t.Context(), "session.items", "first@new")
+		if want := `{"history":"h:third@new","session_id":"first@new"}`; err != nil || string(out) != want {
+			t.Errorf("%s: %s, %v; want %s", name, out, err, want)
+		}
+		if _, err := call(t.Context(), "session.items", "third@new"); err == nil || err.Error() != "private_segment" {
+			t.Errorf("%s: a segment's own subagent id: %v, want private_segment", name, err)
+		}
+		for _, method := range []string{"session.items", "session.get"} {
+			id := map[string]string{"session.items": "first", "session.get": "first@new"}[method]
+			if _, err := call(t.Context(), method, id); err != nil {
+				t.Errorf("%s: %s %s: %v", name, method, id, err)
+			}
+		}
+		if _, err := call(context.WithValue(t.Context(), histguard.SourceKey{}, true), "session.items", "first@new"); err != nil {
+			t.Errorf("%s: a history read: %v", name, err)
+		}
+		if want := []string{"session.items third@new", "port session.items first", "port session.get first@new", "port session.items first@new"}; !slices.Equal(*w.calls, want) {
+			t.Errorf("%s: calls %q, want %q", name, *w.calls, want)
+		}
 	}
 }
 

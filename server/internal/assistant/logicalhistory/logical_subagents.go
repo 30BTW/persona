@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/histguard"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -153,6 +154,24 @@ func (s *Component) subagentRoot(ctx context.Context, st LogicalConversationStor
 		return nil, s.host.Refusal(ctx, "private_segment")
 	}
 	return c, nil
+}
+
+// logicalCall answers a node call that names a logical conversation or one of its subagents; false leaves it to the
+// device layer. A history reader's own calls, and the lookups and follows no node implements, name no subagent here.
+func (s *Component) logicalCall(ctx context.Context, machine, method string, raw json.RawMessage) (json.RawMessage, bool, error) {
+	st, ok := s.host.Store().(LogicalConversationStore)
+	if ok && ctx.Value(histguard.LogicalSourceKey{}) == nil && ctx.Value(histguard.SourceKey{}) == nil &&
+		method != assistantwire.DeviceSessionGet && method != assistantwire.DeviceSessionFollow && method != assistantwire.DeviceSessionUnfollow {
+		var p struct {
+			SessionID string `json:"session_id"`
+		}
+		if json.Unmarshal(raw, &p) == nil {
+			if out, handled, err := s.SubagentCall(ctx, st, machine, method, p.SessionID, raw); handled {
+				return out, true, err
+			}
+		}
+	}
+	return s.w.LogicalCall(ctx, machine, method, raw)
 }
 
 // SubagentCall answers a node call that names a logical conversation's subagent from the segment that has it; false

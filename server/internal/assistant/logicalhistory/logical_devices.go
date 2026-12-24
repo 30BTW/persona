@@ -720,7 +720,7 @@ func (d *logicalDevices) Watched(machine, session string) bool {
 
 func (d *logicalDevices) CallNode(ctx context.Context, machine, method string, raw json.RawMessage) (json.RawMessage, error) {
 	if ctx.Value(histguard.LogicalSourceKey{}) == nil {
-		if out, handled, err := d.s.w.LogicalCall(ctx, machine, method, raw); handled {
+		if out, handled, err := d.s.logicalCall(ctx, machine, method, raw); handled {
 			return out, err
 		}
 	}
@@ -736,7 +736,7 @@ func (d *logicalDevices) Request(ctx context.Context, method string, raw json.Ra
 		if method == devicewire.MethodRetireCall && !nodeproto.SupportsRetireCancel(p.Method) {
 			return nil, true, &rpc.Error{Code: bus.CodeInvalidParams, Message: "devices.retire_call requires a cancellable retirement method"}
 		}
-		if out, handled, err := d.s.w.LogicalCall(WithLogicalTransport(ctx, method, p), p.MachineID, p.Method, p.Params); handled {
+		if out, handled, err := d.s.logicalCall(WithLogicalTransport(ctx, method, p), p.MachineID, p.Method, p.Params); handled {
 			return out, true, err
 		}
 	}

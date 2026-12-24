@@ -471,9 +471,6 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 	if id == "" {
 		return nil, false, nil
 	}
-	if out, handled, err := s.logicalHistory().SubagentCall(ctx, st, machine, method, id, raw); handled {
-		return out, true, err
-	}
 	c, err := s.physicalLogicalConversation(ctx, st, machine, id)
 	if err != nil {
 		return nil, true, err
