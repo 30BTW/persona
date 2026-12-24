@@ -115,14 +115,17 @@ export function AgentSelectionBar({ selection, containerRef, compact = false, de
     [controlledDeps, selection.lookupSession],
   );
 
-  // Clear stale confirmation/result dialogs if the user changed list filter or grouping scope.
+  // Clear stale confirmation dialogs whenever scope or visible set prunes selection;
+  // clear prior batch result only on full scope change (retry still re-validates visibility).
   const prevScopeVersion = useRef(selection.scopeVersion);
   useEffect(() => {
     if (prevScopeVersion.current === selection.scopeVersion) return;
     prevScopeVersion.current = selection.scopeVersion;
     setClosePlan(null);
-    setResult(null);
-  }, [selection.scopeVersion]);
+    if (selection.prunedEvent?.kind !== "hidden") {
+      setResult(null);
+    }
+  }, [selection.scopeVersion, selection.prunedEvent]);
 
   const lastPrunedSeqRef = useRef(0);
   const prunedNotice = useMemo(() => {
@@ -150,15 +153,16 @@ export function AgentSelectionBar({ selection, containerRef, compact = false, de
   }, [selection.active]);
 
   const filterActiveVisibleTargets = useCallback((items: readonly Session[]): Session[] => {
-    // Intersect with currently selected sessions so filtered/unselected items are never acted on.
+    // Intersect with currently selected sessions, logical visible set (when reported), and unfolded DOM rows.
     const currentSelected = selection.selected;
     const stillSelected = items.filter((s) => currentSelected.has(agentSelectionKey(s)));
     const foldedDomKeys = findFoldedSelectionDomKeys(containerRef?.current);
-    if (foldedDomKeys.size === 0) return stillSelected;
     const hiddenKeys: string[] = [];
     const kept: Session[] = [];
     for (const s of stillSelected) {
-      if (foldedDomKeys.has(agentSelectionDomKey(s))) {
+      const logicallyHidden = selection.isVisible ? !selection.isVisible(s) : false;
+      const foldedHidden = foldedDomKeys.has(agentSelectionDomKey(s));
+      if (logicallyHidden || foldedHidden) {
         hiddenKeys.push(agentSelectionKey(s));
       } else {
         kept.push(s);
@@ -296,6 +300,16 @@ export function AgentSelectionBar({ selection, containerRef, compact = false, de
   const busy = runningKind !== null || selection.busy;
   const noCount = selection.count === 0;
   const bothHidden = !showArchive && !showClose;
+
+  // Exit selection mode if the active viewport/form-factor hides core/agents.row-select
+  // (e.g. enabled for web:regular, hidden for web:compact when resizing below PHONE),
+  // so rows never remain stuck intercepting clicks without a visible toolbar or Cancel button.
+  useEffect(() => {
+    if (!showSelect && selection.active && !busy) {
+      setClosePlan(null);
+      selection.exit();
+    }
+  }, [showSelect, selection, busy]);
 
   const visibleKinds: readonly { kind: BatchActionKind }[] = [
     ...(showArchive ? [{ kind: "archive" as const }] : []),

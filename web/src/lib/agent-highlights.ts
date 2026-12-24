@@ -236,3 +236,20 @@ export function filterHighlightGroups(
   }
   return out;
 }
+
+/** Resolve the sessions currently visible in Highlights after group folding and focused preview capping. */
+export function visibleHighlightSessions(
+  groups: readonly HighlightsGroup[],
+  foldedGroups: Readonly<Record<string, boolean>>,
+  expandedGroups: Readonly<Record<string, boolean>>,
+  liveByMachine: Readonly<Record<string, readonly Session[]>>,
+  summaries: readonly Session[],
+): Session[] {
+  return groups.flatMap((g) => {
+    const isFolded = g.kind === "needs_you" ? false : (foldedGroups[g.id] ?? g.default_folded);
+    if (isFolded) return [];
+    const canPreviewCap = g.kind === "focused" && g.items.length > FOCUSED_PREVIEW_LIMIT;
+    const items = canPreviewCap && !expandedGroups[g.id] ? g.items.slice(0, FOCUSED_PREVIEW_LIMIT) : g.items;
+    return items.map((it) => resolveHighlightSession(it, liveByMachine, summaries));
+  });
+}

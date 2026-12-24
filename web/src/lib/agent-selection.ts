@@ -19,6 +19,7 @@ export function useAgentSelectionState(options: UseAgentSelectionOptions = {}): 
   const [active, setActive] = useState(false);
   const [busy, setBusyState] = useState(false);
   const [selected, setSelected] = useState<Map<string, Session>>(() => new Map());
+  const [reportedVisible, setReportedVisible] = useState<readonly Session[] | null>(null);
   const [prunedEvent, setPrunedEvent] = useState<AgentSelectionPruneEvent | null>(null);
   const [scopeVersion, setScopeVersion] = useState(0);
 
@@ -34,14 +35,33 @@ export function useAgentSelectionState(options: UseAgentSelectionOptions = {}): 
   selectedRef.current = selected;
   const pruneSeqRef = useRef(0);
 
+  const setVisibleSessions = useCallback((sessions: readonly Session[] | null) => {
+    setReportedVisible((prev) => {
+      if (prev === sessions) return prev;
+      if (prev && sessions && prev.length === sessions.length) {
+        let same = true;
+        for (let i = 0; i < prev.length; i++) {
+          if (prev[i] !== sessions[i]) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return prev;
+      }
+      return sessions;
+    });
+  }, []);
+
+  const effectiveVisibleSessions = visibleSessions ?? reportedVisible ?? undefined;
+
   const visibleMap = useMemo(() => {
-    if (!visibleSessions) return null;
+    if (!effectiveVisibleSessions) return null;
     const map = new Map<string, Session>();
-    for (const s of visibleSessions) {
+    for (const s of effectiveVisibleSessions) {
       if (isSelectableAgentSession(s)) map.set(agentSelectionKey(s), s);
     }
     return map;
-  }, [visibleSessions]);
+  }, [effectiveVisibleSessions]);
 
   const visibleMapRef = useRef(visibleMap);
   visibleMapRef.current = visibleMap;
@@ -167,6 +187,11 @@ export function useAgentSelectionState(options: UseAgentSelectionOptions = {}): 
     return visibleMapRef.current?.get(`${mid}\u0000${sid}`);
   }, []);
 
+  const isVisible = useCallback((s: Pick<Session, "machine_id" | "session_id">): boolean => {
+    const map = visibleMapRef.current;
+    return !map || map.has(agentSelectionKey(s));
+  }, []);
+
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -205,11 +230,13 @@ export function useAgentSelectionState(options: UseAgentSelectionOptions = {}): 
       exit,
       setBusy,
       lookupSession,
+      setVisibleSessions,
+      isVisible,
       prunedEvent,
       clearPrunedEvent,
       scopeVersion,
       onRowKey,
     }),
-    [active, disabled, busy, selected, isSelected, enter, toggle, removeKeys, clear, exit, setBusy, lookupSession, prunedEvent, clearPrunedEvent, scopeVersion, onRowKey],
+    [active, disabled, busy, selected, isSelected, enter, toggle, removeKeys, clear, exit, setBusy, lookupSession, setVisibleSessions, isVisible, prunedEvent, clearPrunedEvent, scopeVersion, onRowKey],
   );
 }

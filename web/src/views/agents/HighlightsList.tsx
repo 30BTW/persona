@@ -1,6 +1,6 @@
 // Lazy-loaded Agents Highlights tab view (#18803, #18807).
 // Renders server-ranked needs_you / focused / recent_quiet groups reusing SessionRow, Section, NeedsCount, ShowMoreRow, and AgentRowMenu.
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { t } from "../../i18n";
 import {
   cachedAgentsHighlights,
@@ -13,6 +13,7 @@ import {
   itemKey,
   lockHighlightGroupsOrder,
   resolveHighlightSession,
+  visibleHighlightSessions,
   type AgentsHighlights,
   type HighlightsGroup,
   type HighlightsItem,
@@ -59,6 +60,9 @@ export interface HighlightsListProps {
 function HighlightsSection({
   group,
   first,
+  expandedAll,
+  onToggleExpanded,
+  onFoldedChange,
   machines,
   liveByMachine,
   summaries,
@@ -71,6 +75,9 @@ function HighlightsSection({
 }: {
   group: HighlightsGroup;
   first: boolean;
+  expandedAll: boolean;
+  onToggleExpanded: (id: string) => void;
+  onFoldedChange: (id: string, folded: boolean) => void;
   machines: readonly Machine[];
   liveByMachine: Readonly<Record<string, readonly Session[]>>;
   summaries: readonly Session[];
@@ -84,13 +91,16 @@ function HighlightsSection({
   const { SessionRow } = useSidebarRows();
   const holds = group.items.some((it) => `s:${it.machine_id}/${it.session_id}` === activeKey);
   const [folded, toggleFolded] = useFolded(`highlights:${group.id}`, group.default_folded, { follow: true, holds });
-  const [expandedAll, setExpandedAll] = useState(false);
 
   const isNeedsYou = group.kind === "needs_you";
   const isFocused = group.kind === "focused";
   const canPreviewCap = isFocused && group.items.length > FOCUSED_PREVIEW_LIMIT;
   const visibleItems = canPreviewCap && !expandedAll ? group.items.slice(0, FOCUSED_PREVIEW_LIMIT) : group.items;
   const hiddenCount = group.items.length - visibleItems.length;
+
+  useLayoutEffect(() => {
+    onFoldedChange(group.id, isNeedsYou ? false : folded);
+  }, [group.id, isNeedsYou, folded, onFoldedChange]);
 
   const title = formatHighlightGroupTitle(group);
   const resolvedCount = useMemo(() => {
@@ -163,7 +173,7 @@ function HighlightsSection({
           <div data-highlights-expand>
             <ShowMoreRow
               label={expandedAll ? t("agents-highlights.show_less") : t("agents-highlights.show_more", { count: hiddenCount })}
-              onClick={() => setExpandedAll((v) => !v)}
+              onClick={() => onToggleExpanded(group.id)}
             />
           </div>
         )}
@@ -296,6 +306,34 @@ export function HighlightsList({
     [stabilizedGroups, query, liveByMachine, summaries],
   );
 
+  const [expandedGroups, setExpandedGroups] = useState<Readonly<Record<string, boolean>>>({});
+  const [foldedGroups, setFoldedGroups] = useState<Readonly<Record<string, boolean>>>({});
+  const toggleGroupExpanded = useCallback((id: string) => {
+    setExpandedGroups((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
+  const reportGroupFolded = useCallback((id: string, isFolded: boolean) => {
+    setFoldedGroups((prev) => (prev[id] === isFolded ? prev : { ...prev, [id]: isFolded }));
+  }, []);
+
+  const selectionActive = Boolean(selection?.active);
+  const setVisibleSelectionSessions = selection?.setVisibleSessions;
+  const visibleSelectionSessions = useMemo(
+    (): readonly Session[] | null =>
+      selectionActive
+        ? visibleHighlightSessions(filteredGroups, foldedGroups, expandedGroups, liveByMachine, summaries)
+        : null,
+    [selectionActive, filteredGroups, foldedGroups, expandedGroups, liveByMachine, summaries],
+  );
+
+  useLayoutEffect(() => {
+    if (!setVisibleSelectionSessions) return;
+    setVisibleSelectionSessions(visibleSelectionSessions);
+  }, [setVisibleSelectionSessions, visibleSelectionSessions]);
+
+  useEffect(() => () => {
+    setVisibleSelectionSessions?.(null);
+  }, [setVisibleSelectionSessions]);
+
   const hasQuery = query.trim().length > 0;
   const offlineOrError = hubUnreachable || Boolean(error);
 
@@ -350,6 +388,9 @@ export function HighlightsList({
           key={g.id}
           group={g}
           first={i === 0}
+          expandedAll={Boolean(expandedGroups[g.id])}
+          onToggleExpanded={toggleGroupExpanded}
+          onFoldedChange={reportGroupFolded}
           machines={machines}
           liveByMachine={liveByMachine}
           summaries={summaries}

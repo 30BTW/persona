@@ -21,6 +21,10 @@ export interface AgentSelectionController {
   exit: () => void;
   setBusy: (busy: boolean) => void;
   lookupSession: (mid: string, sid: string) => Session | undefined;
+  /** Report the current logically visible sessions from a child list (e.g. HighlightsList / PagedSessionList) when active. */
+  setVisibleSessions?: (sessions: readonly Session[] | null) => void;
+  /** Synchronously checks whether a session is in the latest known visible set (true when no visible set is scoped). */
+  isVisible?: (s: Pick<Session, "machine_id" | "session_id">) => boolean;
   prunedEvent: AgentSelectionPruneEvent | null;
   clearPrunedEvent: () => void;
   scopeVersion: number;

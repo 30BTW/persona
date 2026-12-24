@@ -11,7 +11,8 @@ import { groupMachines, holdsPlace, JUST_FINISHED_KEY, type GroupDimension, type
 import { SESSION_LIST_METRICS, SESSION_LIST_STYLE } from "../../ui/list-metrics";
 import { SearchField } from "../../ui/SearchField";
 import { STATE_LABEL, stateName } from "../../lib/state-labels";
-import type { AgentState } from "../../lib/types";
+import type { AgentState, Session } from "../../lib/types";
+import { useAgentSelection } from "../../lib/agent-selection-context";
 import type { FilterCounts } from "../../lib/agent-filter";
 import { cx, Menu, SidebarFoldChevron, useMenu, useNow, type MenuItem } from "../../ui/atoms";
 import { ListError, ListLoading } from "../../ui/ListError";
@@ -492,6 +493,23 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
   const foldedAway = Boolean(earlier && folded);
   const hasMore = page.hasMore && !foldedAway;
   const itemCount = sections ? 0 : (foldedAway ? earlier!.recent : rows.length) + (earlier ? 1 : 0);
+  // Report the logically visible rows in the flat virtualized Agents list so Earlier-folded or
+  // filtered-out rows are pruned immediately while virtualized off-viewport rows stay selected.
+  const selection = useAgentSelection();
+  const selectionActive = Boolean(selection?.active);
+  const setVisibleSelectionSessions = selection?.setVisibleSessions;
+  const visibleSelectionRows = useMemo((): readonly Session[] | null => {
+    if (personal || !selectionActive || sections) return null;
+    const activeRows = foldedAway && earlier ? presentedRows.slice(0, earlier.recent) : presentedRows;
+    return activeRows as unknown as readonly Session[];
+  }, [personal, selectionActive, sections, foldedAway, earlier, presentedRows]);
+  useLayoutEffect(() => {
+    if (!setVisibleSelectionSessions) return;
+    setVisibleSelectionSessions(visibleSelectionRows);
+  }, [setVisibleSelectionSessions, visibleSelectionRows]);
+  useEffect(() => () => {
+    setVisibleSelectionSessions?.(null);
+  }, [setVisibleSelectionSessions]);
   // the Earlier header sits between the recent rows and the earlier ones; null is the header
   const rowAt = (i: number): T | null => !earlier ? presentedRows[i] : i === earlier.recent ? null : presentedRows[i > earlier.recent ? i - 1 : i];
 

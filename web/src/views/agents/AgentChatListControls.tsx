@@ -313,7 +313,7 @@ export const AgentChatListRow = memo(function AgentChatListRow({
             aria-hidden
             data-agent-select-checkbox={selected ? "checked" : "unchecked"}
             className={cx(
-              "mt-1.5 flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
+              "mt-1.5 flex size-4 shrink-0 items-center justify-center rounded-chip border transition-colors",
               selected ? "border-accent bg-accent text-white" : "border-line-strong bg-surface",
             )}
           >
