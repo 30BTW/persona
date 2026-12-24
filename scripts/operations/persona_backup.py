@@ -148,6 +148,7 @@ CLASSIFICATION: dict[str, object] = {
     "generated_launcher_settings": Skip("launcher-settings/", REBUILT),
     "agent_plugin": Skip("agent-plugin/", REBUILT),
     "node_mcp_allow_config": Skip("mcp-allow-*.json", REBUILT),
+    "node_op_guard": Skip("op-guard/", REBUILT),  # the hub sends the owner's choice again when the node connects
     "agent_claude_hooks": Skip("claude-hooks/", REBUILT),
     "agent_claude_settings": Skip("claude-settings.json", REBUILT),
     "claude_live_replies": Skip("claude-live-replies/", REBUILT),
