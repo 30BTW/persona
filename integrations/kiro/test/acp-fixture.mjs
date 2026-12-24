@@ -259,6 +259,7 @@ async function acp() {
         session = JSON.parse(await readFile(join(root, params.sessionId + '.json'), 'utf-8'))
         if (process.cwd() !== realpathSync(session.info.cwd)) throw new Error('wrong restored worker directory')
         if (session.holdLoad) {
+          await record({ type: 'load-wait', sessionId: params.sessionId })
           await writeFile(join(root, 'load-started'), '')
           while (await access(join(root, 'load-hold')).then(() => true, () => false)) await delay(15)
         }

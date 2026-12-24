@@ -124,6 +124,10 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
 - Interrupt an active turn. Persona waits for the ACP prompt to settle before confirming. Each working
   conversation has its own ACP process. An idle saved conversation releases its process and can be loaded
   again.
+- Reading a conversation that has no worker (its history, after a companion restart every conversation) starts
+  one to replay it. At most three such reading workers run at once: another read retires the longest-idle one
+  (its content is kept) or waits for a load to finish. A reading worker retires after the ordinary 60 seconds,
+  an assistant's too, until it runs a turn. Sends, starts and policy or model changes are never held back.
 - Rename a conversation (`caps.rename`). The title is listed at once and written to the `title` at the top of
   Kiro's session file, which `--list-sessions` and Kiro's own lists show. A process holding the session writes its
   own copy back with each save (kiro-cli 3.14.0), so an idle worker is stopped first, and during a turn the title
@@ -183,8 +187,8 @@ identity file, so a companion restart still treats it as an assistant conversati
   failed fetch, and on the next request that needs it. A command that cannot be checked (the gates could not be
   loaded, or `command` and `cmd` disagree) is never auto-approved; it goes to the phone.
 - **Worker PID.** Each assistant conversation runs in its own ACP process, reported through
-  `rt.assistantPid` while it is alive and cleared when it exits or is retired. An idle assistant worker stays
-  warm for five minutes; an active turn or an unanswered permission keeps it alive.
+  `rt.assistantPid` while it is alive and cleared when it exits or is retired. An idle assistant worker that ran
+  a turn stays warm for five minutes; an active turn or an unanswered permission keeps it alive.
 
 ## Limits
 
