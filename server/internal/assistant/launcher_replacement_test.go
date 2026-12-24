@@ -411,20 +411,20 @@ func TestMachineFallbackLauncherOrder(t *testing.T) {
 	ctx := context.Background()
 
 	// When the primary launcher is unavailable on backup, auto-discovered candidates pick agy first.
-	got, _ := s.machineFallbackLauncher(ctx, "backup", "primary", Settings{})
+	got, _ := s.machineFallbackLauncher(ctx, "backup", "primary", Settings{}, nil)
 	if got != "agy" {
 		t.Fatalf("auto-discovered machineFallbackLauncher = %q, want agy", got)
 	}
 
 	// With agy unhealthy, falls back to claude (not codex even though codex is listed first).
 	s.models().RecordHealth(ctx, "backup", "agy", models.HealthResult{Err: "API Error: Individual quota reached. Resets in 12h.", Source: models.HealthSourceCheck})
-	got, _ = s.machineFallbackLauncher(ctx, "backup", "primary", Settings{})
+	got, _ = s.machineFallbackLauncher(ctx, "backup", "primary", Settings{}, nil)
 	if got != "claude" {
 		t.Fatalf("agy-unhealthy machineFallbackLauncher = %q, want claude", got)
 	}
 
 	// Explicit user limit_fallbacks remain respected ahead of auto-discovered launchers.
-	got, _ = s.machineFallbackLauncher(ctx, "backup", "primary", Settings{LimitFallbacks: []string{"codex"}})
+	got, _ = s.machineFallbackLauncher(ctx, "backup", "primary", Settings{LimitFallbacks: []string{"codex"}}, nil)
 	if got != "codex" {
 		t.Fatalf("explicit limit_fallbacks machineFallbackLauncher = %q, want codex", got)
 	}

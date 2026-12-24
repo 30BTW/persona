@@ -159,7 +159,7 @@ var errChanged = errors.New("the conversation changed independently; its newer s
 func (q ConditionalSwitch) Operation() OperationKey { return q.key }
 
 func offlineRow(ref assistantwire.SessionRef, e models.ConversationExecution) proto.Session {
-	return proto.Session{MachineID: ref.MachineID, SessionID: ref.SessionID, Assistant: true,
+	return proto.Session{MachineID: ref.MachineID, SessionID: ref.SessionID, Assistant: true, LogicalPlaceholder: true,
 		Launcher: e.Launcher, Model: e.Model, Effort: e.Effort, PermissionMode: e.PermissionMode}
 }
 

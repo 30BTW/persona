@@ -194,13 +194,15 @@ func SameConversationExecution(a, b ConversationExecution) bool {
 	return a.Machine == b.Machine && sameSpec && a.Launcher == b.Launcher && a.Model == b.Model && a.Effort == b.Effort && permission(a.PermissionMode) == permission(b.PermissionMode)
 }
 
-// ExecutionNow is what a conversation runs on now: its logical conversation's active segment once it switched, else
-// what its row says (on machine when the row names none).
+// ExecutionNow prefers the active segment after a switch or when the first row lacks live identity.
 func ExecutionNow(machine string, row proto.Session, c *db.LogicalConversation) ConversationExecution {
-	if c != nil && c.Epoch > 1 {
+	if c != nil && (c.Epoch > 1 || row.LogicalPlaceholder || row.Launcher == "" && row.Agent == "") {
 		if active, ok := c.Active(); ok {
 			route := c.Route(active.ID)
-			return ConversationExecution{Machine: active.MachineID, Runtime: route.Runtime, Channel: route.Channel, Launcher: active.Launcher, Model: active.Model, Effort: active.Effort, PermissionMode: active.PermissionMode}
+			launcher := cmp.Or(active.Launcher, route.Runtime, active.Engine)
+			if launcher != "" || c.Epoch > 1 {
+				return ConversationExecution{Machine: active.MachineID, Runtime: route.Runtime, Channel: route.Channel, Launcher: launcher, Model: active.Model, Effort: active.Effort, PermissionMode: active.PermissionMode}
+			}
 		}
 	}
 	model := row.Model

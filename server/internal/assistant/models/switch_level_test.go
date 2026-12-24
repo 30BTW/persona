@@ -19,6 +19,18 @@ func legacySessionEngineAgent(row proto.Session) string {
 	return row.Agent
 }
 
+func TestExecutionNowOfflineFirstSegment(t *testing.T) {
+	conv := &db.LogicalConversation{Epoch: 1, Segments: []logwire.Segment{{
+		ID: "first", State: "active", MachineID: "source", Launcher: "agy", Model: "saved", Effort: "high", PermissionMode: "plan",
+	}}, Routes: map[string]db.SegmentRoute{"first": {Runtime: "agy", Channel: "native:agy"}}}
+	want := ConversationExecution{Machine: "source", Launcher: "agy", Runtime: "agy", Channel: "native:agy", Model: "saved", Effort: "high", PermissionMode: "plan"}
+	for _, row := range []proto.Session{{}, {LogicalPlaceholder: true, Launcher: "claude"}} {
+		if got := ExecutionNow("source", row, conv); got != want {
+			t.Fatalf("row %+v: got %+v, want %+v", row, got, want)
+		}
+	}
+}
+
 func TestAgyAccountSwitchRequiresHandoff(t *testing.T) {
 	d := switchDecl()
 	account := proto.ShellChannel("agy@work")

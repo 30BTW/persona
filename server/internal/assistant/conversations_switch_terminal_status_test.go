@@ -274,25 +274,16 @@ func TestLogicalSwitchNonTimeoutRejectedNoticesAreIdempotent(t *testing.T) {
 	setupPreparing := func(t *testing.T, opID string, clear bool) (*Service, *fakeHub, *memConvSwitchTerminalStore, *db.LogicalConversation) {
 		t.Helper()
 		s, f, st := newConvSwitchTerminalFixture(t)
-		reqPayload, _ := json.Marshal(logicalSwitchRequest{
+		request := logicalSwitchRequest{
 			OperationID:   opID,
 			ExpectedEpoch: 1,
 			MachineID:     "server",
 			Launcher:      "fallback",
 			Model:         "codex-model",
-		})
+		}
+		reqPayload, _ := json.Marshal(request)
 		if clear {
-			reqPayload, _ = json.Marshal(directionClearOperation{
-				Clear: &directionClearIntent{
-					Target: logicalSwitchRequest{
-						OperationID:   opID,
-						ExpectedEpoch: 1,
-						MachineID:     "server",
-						Launcher:      "fallback",
-						Model:         "codex-model",
-					},
-				},
-			})
+			reqPayload, _ = json.Marshal(directionClearOperation{Clear: &directionClearIntent{Target: request}})
 		}
 		op := &db.ConversationSwitch{
 			OperationID:   opID,
@@ -374,18 +365,18 @@ func TestLogicalSwitchNonTimeoutRejectedNoticesAreIdempotent(t *testing.T) {
 
 	t.Run("line 861 deterministic prepare refusal posts idempotent rejected notice", func(t *testing.T) {
 		s, f, st, c := setupPreparing(t, "op-prepare-refused", false)
+		f.setSessions("server", proto.Session{SessionID: c.SessionID, MachineID: "server", Assistant: true, LogicalPlaceholder: true})
+		s.titleSet("server", c.SessionID, "Saved title", "user")
 		f.answerNode("assistant.segment.prepare", func(string, json.RawMessage) (any, error) {
 			return nil, apierr.ErrOffline
 		})
-		if err := s.advanceLogicalSwitch(context.Background(), st, c, nil); err != nil {
-			t.Fatalf("expected deterministic prepare refusal to resolve cleanly, got %v", err)
-		}
+		mustDo(t, s.advanceLogicalSwitch(t.Context(), st, c, nil))
 		if op := st.switches["op-prepare-refused"]; op.Phase != "rejected" || op.Error != "preparation refused" {
 			t.Fatalf("unexpected switch state: %+v", op)
 		}
 		for _, conv := range []string{"main-chat", "fresh-chat"} {
 			notices := st.rejectedNotices(conv)
-			if len(notices) != 1 || !strings.Contains(notices[0], "fallback") || !strings.Contains(notices[0], "sub") || !strings.Contains(notices[0], "preparation refused") {
+			if len(notices) != 1 || !strings.Contains(notices[0], "Saved title") || !strings.Contains(notices[0], "fallback") || !strings.Contains(notices[0], "sub") || !strings.Contains(notices[0], "preparation refused") {
 				t.Fatalf("%s expected 1 rejected notice, got %q", conv, notices)
 			}
 		}

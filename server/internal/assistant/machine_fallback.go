@@ -28,7 +28,6 @@ const (
 	minMachineFallbackMinutes     = 1
 	maxMachineFallbackMinutes     = 1440
 	maxMachineFallbacks           = 8
-	machineFallbackKeep           = 7 * 24 * time.Hour
 	machineFallbackSweepTimeout   = 2 * time.Minute
 )
 
@@ -163,7 +162,7 @@ func (s *Service) machineFallbackReady(ctx context.Context, c *db.LogicalConvers
 		return false
 	}
 	_, bad := s.models().LauncherUnusable(ctx, p.MachineID, p.Launcher)
-	return !bad && s.machineFallbackValid(ctx, c.MachineID, c.SessionID, c, p)
+	return !bad && !s.models().MachineFallbackAuthBlocked(ctx, p.MachineID, p.Launcher, time.Time{}) && s.machineFallbackValid(ctx, c.MachineID, c.SessionID, c, p)
 }
 
 func (s *Service) cancelMachineFallback(ctx context.Context, st logicalhistory.LogicalSwitchStore, c *db.LogicalConversation) error {
@@ -197,8 +196,11 @@ func (s *Service) machineFallbackConversations(ctx context.Context) [][2]string 
 }
 
 // Prefer the current launcher, then the configured and discovered alternatives.
-func (s *Service) machineFallbackLauncher(ctx context.Context, machine, preferred string, cfg Settings) (launcher, passed string) {
+func (s *Service) machineFallbackLauncher(ctx context.Context, machine, preferred string, cfg Settings, refused map[string]time.Time) (launcher, passed string) {
 	candidates := s.models().MachineFallbackCandidates(ctx, machine, preferred, cfg.Launcher, limitFallbacksOf(cfg))
+	candidates = slices.DeleteFunc(candidates, func(name string) bool {
+		return s.models().MachineFallbackAuthBlocked(ctx, machine, name, refused[name])
+	})
 	return s.compatibleFallbackLauncher(ctx, machine, candidates, false)
 }
 
@@ -256,7 +258,7 @@ func (s *Service) machineFallbackSweep(ctx context.Context, now time.Time) {
 			continue
 		}
 		if !known {
-			row = proto.Session{MachineID: machine, SessionID: id, Assistant: true, Launcher: cfg.Launcher, PermissionMode: cmp.Or(cfg.DefaultPermissionMode, "default")}
+			row = proto.Session{MachineID: machine, SessionID: id, Assistant: true, LogicalPlaceholder: true, Launcher: cfg.Launcher, PermissionMode: cmp.Or(cfg.DefaultPermissionMode, "default")}
 		}
 		before := models.ExecutionNow(machine, row, c)
 		if before.Machine != evidence.SourceMachine || proto.IsAgyAccountLauncher(before.Launcher) {
@@ -275,7 +277,7 @@ func (s *Service) machineFallbackSweep(ctx context.Context, now time.Time) {
 			if !ok || !reachable || s.physicalSameMachine(to.Machine, before.Machine) {
 				return errors.New("unreachable backup")
 			}
-			launcher, why := s.machineFallbackLauncher(ctx, to.Machine, before.Launcher, cfg)
+			launcher, why := s.machineFallbackLauncher(ctx, to.Machine, before.Launcher, cfg, intent.RefusedLaunchers(state, to.Machine))
 			if launcher == "" {
 				return errors.New(cmp.Or(why, "no compatible launcher"))
 			}
@@ -294,35 +296,10 @@ func (s *Service) machineFallbackSweep(ctx context.Context, now time.Time) {
 // settleMachineFallbacks wakes queued undelivered and relay messages once a failover batch
 // finishes switching, and prunes old settled failover batches.
 func (s *Service) settleMachineFallbacks(ctx context.Context, state *convswitch.ConversationSwitchState, now time.Time) bool {
-	changed := false
-	for i := range state.Batches {
-		b := &state.Batches[i]
-		mf := b.MachineFallback
-		if mf == nil || mf.Drained || !convswitch.ItemsSettled(b.Items) {
-			continue
-		}
-		for _, item := range b.Items {
-			if item.Outcome == convswitch.Switched {
-				s.keptMessages().WakeFor(item.Machine, item.ConversationID)
-				s.wakeRelaysFor(item.Machine, item.ConversationID)
-			}
-		}
-
-		mf.Drained = true
-		changed = true
-	}
-	if pruneMachineFallbacks(state, now) {
-		changed = true
-	}
-	return changed
-}
-
-func pruneMachineFallbacks(state *convswitch.ConversationSwitchState, now time.Time) bool {
-	before := len(state.Batches)
-	state.Batches = slices.DeleteFunc(state.Batches, func(b convswitch.ConversationSwitchBatch) bool {
-		return b.MachineFallback != nil && b.MachineFallback.Drained && now.Sub(b.CreatedAt) > machineFallbackKeep && convswitch.ItemsSettled(b.Items)
+	return state.SettleMachineFallbacks(now, s.nodeOfflineSince, func(machine, id string) {
+		s.keptMessages().WakeFor(machine, id)
+		s.wakeRelaysFor(machine, id)
 	})
-	return len(state.Batches) != before
 }
 
 // wakeRelaysFor clears delivery backoff for sid and immediately drains its queued relay messages

@@ -3,8 +3,10 @@ package convswitch
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -239,6 +241,16 @@ func UnhealthyTargetRefusal(ctx context.Context, m *models.Component, machine, l
 		Message: i18n.T(lang, key, args),
 		Data:    json.RawMessage(`{"delivered":"none","reason":"launcher_unhealthy"}`),
 	}
+}
+
+func RejectionNoticeKey(conv *db.LogicalConversation, op *db.ConversationSwitch, reason string) string {
+	var request LogicalSwitchRequest
+	if json.Unmarshal(op.Request, &request) != nil || request.MachineFallback == nil {
+		return op.OperationID
+	}
+	outage := request.MachineFallback
+	key, _ := json.Marshal([]string{conv.MachineID, conv.SessionID, outage.SourceMachine, outage.OfflineSince.UTC().Format(time.RFC3339Nano), request.MachineID, request.Launcher, reason})
+	return fmt.Sprintf("%x", sha256.Sum256(key))
 }
 
 func RejectionDetail(storedReason string, cause error) string {

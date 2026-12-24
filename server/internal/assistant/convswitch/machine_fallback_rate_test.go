@@ -1,6 +1,7 @@
 package convswitch
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -27,6 +29,63 @@ func testMachineFallbackIntent(id string, now time.Time) Intent {
 		TailSeq:       1,
 	}
 	return MachineIntent(source, []string{"backup-a"}, now, evidence)
+}
+
+func TestMachineFallbackRefusalsFollowOutageNotRateWindow(t *testing.T) {
+	now := time.Now().UTC()
+	intent := testMachineFallbackIntent("chat", now)
+	batch := ConversationSwitchBatch{CreatedAt: now, MachineFallback: intent.machine}
+	for _, name := range []string{"claude", "alternate", "transient"} {
+		item := ConversationSwitchItem{Machine: "server", ConversationID: "chat", Target: models.ConversationExecution{Machine: "backup-a", Launcher: name}}
+		reason := map[string]string{"claude": "preparation refused", "alternate": proto.TurnErrorNotLoggedIn, "transient": "machine failover conditions changed"}[name]
+		item.record(HandoffReceipt(&db.ConversationSwitch{Phase: "rejected", Error: reason}, nil, nil))
+		batch.Items = append(batch.Items, item)
+	}
+	state := ConversationSwitchState{Batches: []ConversationSwitchBatch{batch}}
+	later := now.Add(8 * 24 * time.Hour)
+	since := intent.machine.OfflineSince
+	offline := func(string) (time.Time, bool) { return since, true }
+	wake := func(string, string) { t.Fatal("refused item woke messages") }
+	state.SettleMachineFallbacks(later, offline, wake)
+	blocked := intent.RefusedLaunchers(state, "backup-a")
+	if len(blocked) != 2 || !blocked["claude"].Equal(now) || !blocked["alternate"].Equal(now) {
+		t.Fatalf("wrong exclusions: %v", blocked)
+	}
+	other := testMachineFallbackIntent("other", now)
+	next := testMachineFallbackIntent("chat", later)
+	if len(intent.RefusedLaunchers(state, "backup-b"))+len(other.RefusedLaunchers(state, "backup-a"))+len(next.RefusedLaunchers(state, "backup-a")) != 0 {
+		t.Fatal("refusal leaked to another target, conversation or outage")
+	}
+	since = next.machine.OfflineSince
+	if !state.SettleMachineFallbacks(later, offline, wake) || len(state.Batches) != 0 {
+		t.Fatal("old outage was not pruned")
+	}
+}
+
+func TestSwitchRejectedNoticeKey(t *testing.T) {
+	conv := &db.LogicalConversation{MachineID: "server", SessionID: "chat"}
+	outage := testMachineFallbackIntent("chat", time.Now()).machine
+	request := LogicalSwitchRequest{MachineID: "backup-a", Launcher: "claude", MachineFallback: outage}
+	key := func(operation, reason string) string {
+		request.OperationID = operation
+		raw, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return RejectionNoticeKey(conv, &db.ConversationSwitch{OperationID: operation, Request: raw}, reason)
+	}
+	first := key("first", "signed out")
+	if first != key("retry", "signed out") || first == key("retry", "other") {
+		t.Fatal("automatic notices must group by reason, not operation")
+	}
+	outage.OfflineSince = outage.OfflineSince.Add(time.Hour)
+	if first == key("new", "signed out") {
+		t.Fatal("new outage reused notice")
+	}
+	request.MachineFallback = nil
+	if key("manual", "signed out") != "manual" || key("again", "signed out") != "again" {
+		t.Fatal("manual notices must retain their operation IDs")
+	}
 }
 
 func TestMachineFallbackRateLimitEnforceObserveAndWindowExpiry(t *testing.T) {

@@ -75,6 +75,21 @@ func (b *nativeAuthBook) put(key nativeAuthKey, state string, now time.Time) {
 	b.entries[key] = nativeAuthEntry{state: state, at: now}
 }
 
+func (c *Component) MachineFallbackAuthBlocked(ctx context.Context, machine, launcher string, refusedAt time.Time) bool {
+	if launcher == "claude" {
+		key := c.nativeAuthKeyFor(ctx, machine, launcher, PurposeMain)
+		if entry, ok := c.nativeAuth.getFresh(key, time.Now()); ok {
+			if entry.state == assistantwire.LauncherAuthNotLoggedIn {
+				return true
+			}
+			if entry.state == nativeAuthStateLoggedIn && entry.at.After(refusedAt) {
+				return false
+			}
+		}
+	}
+	return !refusedAt.IsZero() && (launcher == "claude" || !c.SignedInSince(ctx, machine, launcher, refusedAt))
+}
+
 // nativeAuthKeyFor maps a picker purpose to the exact Claude profile key used when starting that purpose:
 //   - "assistant" / PurposeMain (interactive assistant, Space, and Health chats): assistant binding's config_dir
 //     (empty means Persona's private profile; matches WithNewConversationProfile).

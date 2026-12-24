@@ -18,6 +18,28 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
+func TestMachineFallbackAuthRecovery(t *testing.T) {
+	service, _ := launcherHealthHubL2(t)
+	ctx := t.Context()
+	now := time.Now()
+	key := service.nativeAuthKeyFor(ctx, "l4", "claude", PurposeMain)
+	service.nativeAuth.put(key, assistantwire.LauncherAuthNotLoggedIn, now)
+	if !service.MachineFallbackAuthBlocked(ctx, "l4", "claude", time.Time{}) || service.MachineFallbackAuthBlocked(ctx, "l4", "other", time.Time{}) {
+		t.Fatal("signed-out profile must block only its launcher")
+	}
+	service.nativeAuth.put(key, nativeAuthStateLoggedIn, now)
+	if !service.MachineFallbackAuthBlocked(ctx, "l4", "claude", now) || service.MachineFallbackAuthBlocked(ctx, "l4", "claude", now.Add(-time.Minute)) {
+		t.Fatal("only a newer sign-in can supersede a refusal")
+	}
+	if !service.MachineFallbackAuthBlocked(ctx, "l4", "codex", now) {
+		t.Fatal("a different launcher's sign-in cleared the refusal")
+	}
+	service.RecordHealth(ctx, "l4", "codex", HealthResult{Ok: true, Agent: "codex", Source: HealthSourceCheck})
+	if service.MachineFallbackAuthBlocked(ctx, "l4", "codex", now) {
+		t.Fatal("new successful check did not clear the refusal")
+	}
+}
+
 func TestWithHealthForPurposeProbesNativeClaudeAuthAndKeepsGateway(t *testing.T) {
 	s, f := launcherHealthHubL2(t)
 	ctx := context.Background()
