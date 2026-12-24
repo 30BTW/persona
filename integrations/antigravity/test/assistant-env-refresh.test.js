@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -222,9 +223,13 @@ async function setupFixture(t, options = {}) {
   t.after(async () => {
     try {
       await runtime?.stop()
+      runtime?.summaryDb?.()?.close?.()
     } finally {
-      rmSync(home, { recursive: true, force: true })
-      restoreEnv()
+      try {
+        await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+      } finally {
+        restoreEnv()
+      }
     }
   })
 
@@ -237,19 +242,22 @@ async function setupFixture(t, options = {}) {
   mkdirSync(join(agyDir, 'brain'), { recursive: true })
   mkdirSync(assistantDir, { recursive: true })
   mkdirSync(join(home, '.persona', 'bin'), { recursive: true })
+  const win = process.platform === 'win32'
   writeFileSync(recordFile, '')
   writeFileSync(fakeScript, FAKE_ACP_SOURCE)
-  writeFileSync(binary, `#!/bin/sh\nexec '${process.execPath}' '${fakeScript}' --record '${recordFile}' "$@"\n`)
-  chmodSync(binary, 0o700)
-  writeFileSync(fakePersonad, '#!/bin/sh\nexit 0\n')
-  chmodSync(fakePersonad, 0o700)
+  if (!win) {
+    writeFileSync(binary, `#!/bin/sh\nexec '${process.execPath}' '${fakeScript}' --record '${recordFile}' "$@"\n`)
+    chmodSync(binary, 0o700)
+    writeFileSync(fakePersonad, '#!/bin/sh\nexit 0\n')
+    chmodSync(fakePersonad, 0o700)
+  }
 
   const logs = []
   const node = await startFakeNode(t, { features: ['assistant_pids', 'inbox_policy'] })
   runtime = createAgyRuntime({
     home,
     agyDir,
-    agyBin: binary,
+    ...(win ? { agyBin: process.execPath, agyArgs: [fakeScript, '--record', recordFile, 'acp'] } : { agyBin: binary }),
     personadBin: fakePersonad,
     socketPath: node.path,
     log: (msg) => logs.push(String(msg)),
