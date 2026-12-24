@@ -28,7 +28,6 @@ var (
 		{Key: DevicePrefKeyDeviceNotificationPermission, Gesture: true},
 
 		// Browser-local Labs switches (spec/features.yaml scope:device + Labs.tsx local ConfigurationSources).
-		{Key: DevicePrefKeyDeviceLabsStagedNewAgent, Values: devicePrefOnOff},
 		{Key: DevicePrefKeyDeviceLabsTerminalLocalOutput, Values: devicePrefOnOff},
 		{Key: DevicePrefKeyDeviceLabsGraphNarrow, Values: devicePrefOnOff},
 		{Key: DevicePrefKeyDeviceLabsKbTopicTree, Values: devicePrefOnOff},

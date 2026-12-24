@@ -237,7 +237,7 @@ func TestDevicePrefListQueryAndSafetyBoundaries(t *testing.T) {
 	}
 
 	filtered := Tool(t.Context(), h, assistantwire.ToolCall{Name: ToolName, SessionID: "main", MachineID: "server",
-		Arguments: json.RawMessage(`{"action":"list","scope":"device","query":"staged_new_agent"}`)}, "list", func() (proto.ToolResult, bool) {
+		Arguments: json.RawMessage(`{"action":"list","scope":"device","query":"terminal_local_output"}`)}, "list", func() (proto.ToolResult, bool) {
 		t.Fatal("filtered device list reached legacy dispatcher")
 		return proto.ToolResult{}, false
 	})
@@ -247,7 +247,7 @@ func TestDevicePrefListQueryAndSafetyBoundaries(t *testing.T) {
 	if err := json.Unmarshal([]byte(filtered.Content[0].Text), &filteredPayload); err != nil {
 		t.Fatalf("unmarshal filtered list: %v", err)
 	}
-	if len(filteredPayload.Settings) != 1 || filteredPayload.Settings[0].Key != devicewire.DevicePrefKeyDeviceLabsStagedNewAgent {
+	if len(filteredPayload.Settings) != 1 || filteredPayload.Settings[0].Key != devicewire.DevicePrefKeyDeviceLabsTerminalLocalOutput {
 		t.Fatalf("filtered settings = %+v", filteredPayload.Settings)
 	}
 
@@ -262,8 +262,8 @@ func TestDevicePrefListQueryAndSafetyBoundaries(t *testing.T) {
 			t.Fatalf("%s must not be eligible for InternalFleetDevicePrefAllowed", blocked)
 		}
 	}
-	if !InternalFleetDevicePrefAllowed(devicewire.DevicePrefKeyDeviceLabsStagedNewAgent) {
-		t.Fatal("reversible browser lab device.labs.staged_new_agent should be eligible under fleet autonomy")
+	if !InternalFleetDevicePrefAllowed(devicewire.DevicePrefKeyDeviceLabsTerminalLocalOutput) {
+		t.Fatal("reversible browser lab device.labs.terminal_local_output should be eligible under fleet autonomy")
 	}
 
 	// Verify confirm_outward_actions still requires the owner card even when InternalFleetAutonomy is enabled.
@@ -308,9 +308,20 @@ func TestDevicePrefRollingUpgradeInvalidAndLocaleCoverage(t *testing.T) {
 			DevicePrefResult: devicewire.DevicePrefResult{Status: devicewire.DevicePrefStatusInvalid},
 		}, nil
 	})
-	got := devicePrefTestCall(t, h, "get", fmt.Sprintf(`{"key":"device.labs.staged_new_agent","target":%q}`, prefTarget))
+	got := devicePrefTestCall(t, h, "get", fmt.Sprintf(`{"key":"device.labs.terminal_local_output","target":%q}`, prefTarget))
 	if got.Status != devicewire.DevicePrefStatusInvalid {
 		t.Fatalf("older client invalid status = %+v, want invalid", got)
+	}
+
+	// Retired graduated lab keys must fail closed as invalid without relaying.
+	retiredHost := newDevicePrefTestHost(t)
+	retiredHost.HandleAppCalls(func(_ context.Context, _, _ string, in any) (any, error) {
+		t.Fatalf("retired lab key must not relay: %+v", in)
+		return nil, nil
+	})
+	retiredGot := devicePrefTestCall(t, retiredHost, "get", fmt.Sprintf(`{"key":"device.labs.staged_new_agent","target":%q}`, prefTarget))
+	if retiredGot.Status != devicewire.DevicePrefStatusInvalid {
+		t.Fatalf("retired key status = %+v, want invalid", retiredGot)
 	}
 
 	// Every DevicePrefKey and DevicePrefValue must have en, zh-Hans, and ja locale strings.

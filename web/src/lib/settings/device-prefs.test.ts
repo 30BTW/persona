@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { languagePreference } from "../../i18n";
-import { stagedNewAgentLab, subscribeStagedNewAgentLab } from "../staged-new-agent-lab";
 import { devicePrefReceiver } from "./device-prefs";
 import { devicePrefCallID, type DevicePrefKey, type DevicePrefReceipt, type DevicePrefRequest } from "./device-prefs-wire";
 import { readSettingsScrollMode } from "./scroll-mode";
@@ -37,7 +36,6 @@ it.each([
   ["device.text_size", "standard"],
   ["device.language", "system"],
   ["device.settings_scroll_mode", "off"],
-  ["device.labs.staged_new_agent", "off"],
   ["device.labs.terminal_local_output", "off"],
   ["device.labs.graph_narrow", "off"],
   ["device.labs.kb_topic_tree", "off"],
@@ -130,26 +128,22 @@ it("reads, changes, and resets only the requested preference", () => {
   expect(writeTextSize.mock.calls).toEqual([["large"]]);
 });
 
-it("enables device.labs.staged_new_agent reactively without page reload", () => {
+it("toggles active browser-local lab device.labs.terminal_local_output and fails closed on retired device.labs.staged_new_agent", () => {
   const { receive, send } = client();
-  const listener = vi.fn();
-  const unsubscribe = subscribeStagedNewAgentLab(listener);
-  try {
-    expect(stagedNewAgentLab()).toBe(false);
-    receive(command("device.labs.staged_new_agent", { before: "off", after: "on" }));
-    expect(send.mock.lastCall?.[0].result).toEqual({ status: "ok", value: "on" });
-    expect(stagedNewAgentLab()).toBe(true);
-    expect(localStorage.getItem("persona.labs.staged_new_agent")).toBe("1");
-    expect(listener).toHaveBeenCalledTimes(1);
+  receive(command("device.labs.terminal_local_output", { before: "off", after: "on" }));
+  expect(send.mock.lastCall?.[0].result).toEqual({ status: "ok", value: "on" });
+  expect(localStorage.getItem("persona.labs.terminal_local_output")).toBe("1");
 
-    receive(command("device.labs.staged_new_agent", { before: "on", after: "off" }));
-    expect(send.mock.lastCall?.[0].result).toEqual({ status: "ok", value: "off" });
-    expect(stagedNewAgentLab()).toBe(false);
-    expect(localStorage.getItem("persona.labs.staged_new_agent")).toBeNull();
-    expect(listener).toHaveBeenCalledTimes(2);
-  } finally {
-    unsubscribe();
-  }
+  receive(command("device.labs.terminal_local_output", { before: "on", after: "off" }));
+  expect(send.mock.lastCall?.[0].result).toEqual({ status: "ok", value: "off" });
+  expect(localStorage.getItem("persona.labs.terminal_local_output")).toBeNull();
+
+  // Rolling upgrade (A6): an older hub/CLI targeting the retired lab key receives invalid without mutating storage.
+  receive({ ...command("device.theme"), query: { key: "device.labs.staged_new_agent" } });
+  expect(send.mock.lastCall?.[0].result).toEqual({ status: "invalid" });
+  receive({ ...command("device.theme"), query: { key: "device.labs.staged_new_agent", change: { before: "off", after: "on" } } });
+  expect(send.mock.lastCall?.[0].result).toEqual({ status: "invalid" });
+  expect(localStorage.getItem("persona.labs.staged_new_agent")).toBeNull();
 });
 
 it("round-trips representative local labs and settings with exact storage formats", () => {

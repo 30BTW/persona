@@ -213,7 +213,6 @@ export function devicePrefReceiver(setters: DevicePrefSetters, send: (receipt: D
     "device.notification_permission": gesture,
 
     // Browser-local Labs switches (keep first-screen bundle light by writing storage + dispatching StorageEvent).
-    "device.labs.staged_new_agent": preference(ON_OFF, "off", flagOn1("persona.labs.staged_new_agent")),
     "device.labs.terminal_local_output": preference(ON_OFF, "off", flagOn1("persona.labs.terminal_local_output")),
     "device.labs.graph_narrow": preference(ON_OFF, "off", flagOn1("persona.labs.graph_narrow")),
     "device.labs.kb_topic_tree": preference(ON_OFF, "off", flagOn1("persona.labs.kb_topic_tree")),

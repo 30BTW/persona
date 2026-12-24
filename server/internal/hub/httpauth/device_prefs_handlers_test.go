@@ -75,7 +75,7 @@ func TestDevicePrefsHTTPRoutes(t *testing.T) {
 
 	allowFull = true
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/settings/device-prefs?query=staged_new_agent", nil))
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/settings/device-prefs?query=terminal_local_output", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET list = %d %s", rec.Code, rec.Body.String())
 	}
@@ -86,7 +86,7 @@ func TestDevicePrefsHTTPRoutes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Settings) != 1 || list.Settings[0].Key != devicewire.DevicePrefKeyDeviceLabsStagedNewAgent || len(list.Targets) != 1 {
+	if len(list.Settings) != 1 || list.Settings[0].Key != devicewire.DevicePrefKeyDeviceLabsTerminalLocalOutput || len(list.Targets) != 1 {
 		t.Fatalf("unexpected list response: %+v", list)
 	}
 
@@ -102,6 +102,16 @@ func TestDevicePrefsHTTPRoutes(t *testing.T) {
 
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/settings/device-prefs",
+		bytes.NewBufferString(`{"action":"set","target":"0123456789abcdef01234567","key":"device.labs.staged_new_agent","before":"off","value":"on"}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("retired lab key = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	if len(relayedCalls) != 0 {
+		t.Fatalf("retired lab key must not relay: %+v", relayedCalls)
+	}
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/settings/device-prefs",
 		bytes.NewBufferString(`{"action":"set","target":"0123456789abcdef01234567","key":"device.pwa_install","before":"off","value":"on"}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("gesture key = %d %s", rec.Code, rec.Body.String())
@@ -113,9 +123,9 @@ func TestDevicePrefsHTTPRoutes(t *testing.T) {
 
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/settings/device-prefs",
-		bytes.NewBufferString(`{"action":"set","target":"0123456789abcdef01234567","key":"device.labs.staged_new_agent","before":"off","value":"on"}`)))
+		bytes.NewBufferString(`{"action":"set","target":"0123456789abcdef01234567","key":"device.labs.terminal_local_output","before":"off","value":"on"}`)))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("set staged_new_agent = %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("set terminal_local_output = %d %s", rec.Code, rec.Body.String())
 	}
 	var setReply assistantwire.DevicePrefReply
 	if err := json.Unmarshal(rec.Body.Bytes(), &setReply); err != nil || setReply.Status != devicewire.DevicePrefStatusOk || setReply.Value != devicewire.DevicePrefValueOn {
@@ -124,7 +134,7 @@ func TestDevicePrefsHTTPRoutes(t *testing.T) {
 
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/settings/device-prefs",
-		bytes.NewBufferString(`{"action":"set","target":"0123456789abcdef01234567","key":"device.labs.staged_new_agent","value":"on"}`)))
+		bytes.NewBufferString(`{"action":"set","target":"0123456789abcdef01234567","key":"device.labs.terminal_local_output","value":"on"}`)))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("missing before = %d, want 400", rec.Code)
 	}

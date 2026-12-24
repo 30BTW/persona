@@ -685,7 +685,6 @@
   "change_require_owner_acceptance": "「任务完成后一律由我验收」：{before} → {after}",
   "device_pref_pwa_install": "安装网页应用",
   "device_pref_notification_permission": "浏览器通知权限",
-  "device_pref_labs.staged_new_agent": "整页式新建 Agent 对话区",
   "device_pref_labs.terminal_local_output": "合并本地与服务端终端输出",
   "device_pref_labs.graph_narrow": "窄屏自适应图表卡片",
   "device_pref_labs.kb_topic_tree": "知识图谱多级主题树",

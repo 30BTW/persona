@@ -685,7 +685,6 @@
   "change_require_owner_acceptance": "「完了したタスクは必ず自分で承認する」：{before} → {after}",
   "device_pref_pwa_install": "ウェブアプリをインストール",
   "device_pref_notification_permission": "ブラウザ通知の権限",
-  "device_pref_labs.staged_new_agent": "全画面の新しいエージェント作成画面",
   "device_pref_labs.terminal_local_output": "ローカルとサーバーの端末出力を統合",
   "device_pref_labs.graph_narrow": "狭い画面向けのグラフカード表示",
   "device_pref_labs.kb_topic_tree": "ナレッジマップの階層トピック",

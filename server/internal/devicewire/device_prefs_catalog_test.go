@@ -45,11 +45,18 @@ func TestDevicePrefCatalogMatchesSchemaKeysAndValues(t *testing.T) {
 	if !ok || !confirm.Protected {
 		t.Fatalf("confirm_outward_actions must remain protected: %+v", confirm)
 	}
-	filtered := devicewire.FilterDevicePrefOptions("staged_new_agent")
-	if len(filtered) != 1 || filtered[0].Key != devicewire.DevicePrefKeyDeviceLabsStagedNewAgent {
-		t.Fatalf("filter staged_new_agent = %+v", filtered)
+	filtered := devicewire.FilterDevicePrefOptions("terminal_local_output")
+	if len(filtered) != 1 || filtered[0].Key != devicewire.DevicePrefKeyDeviceLabsTerminalLocalOutput {
+		t.Fatalf("filter terminal_local_output = %+v", filtered)
 	}
 	if !slices.Contains(filtered[0].Values, devicewire.DevicePrefValueOn) || !slices.Contains(filtered[0].Values, devicewire.DevicePrefValueOff) {
-		t.Fatalf("staged_new_agent values = %v", filtered[0].Values)
+		t.Fatalf("terminal_local_output values = %v", filtered[0].Values)
+	}
+	retired := devicewire.DevicePrefKey("device.labs.staged_new_agent")
+	if retired.Valid() {
+		t.Fatalf("retired graduated lab key %q must not be valid", retired)
+	}
+	if _, ok := devicewire.LookupDevicePrefOption(retired); ok || len(devicewire.FilterDevicePrefOptions("staged_new_agent")) != 0 {
+		t.Fatalf("retired graduated lab key %q must be absent from catalog", retired)
 	}
 }
