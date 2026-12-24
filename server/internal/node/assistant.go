@@ -3083,9 +3083,20 @@ func (n *Node) assistantSessionsIn(pass *codexListPass) []proto.Session {
 			s.Plan = m.plan
 			p.cx.mu.Lock()
 			checklist := p.cx.checklist
+			threadID := p.cx.threadID
 			p.cx.mu.Unlock()
 			checklist.apply(&s, m.codexPlanAt)
 			p.cx.speedRow(&s)
+			// The persistent Codex queue waits while a turn runs and also while an interrupted
+			// thread is paused, so project it whenever the cache has it (never only while busy).
+			if threadID != "" {
+				s.Queued = assistantCodexDisplayTexts(n.codexQueuedTexts(threadID))
+			}
+			if s.Capabilities == nil {
+				s.Capabilities = &proto.SessionCapabilities{}
+			}
+			s.Capabilities.QueueEdit = proto.Bool(true)
+			s.Capabilities.QueueSendNow = proto.Bool(true)
 		}
 		n.decorateIn(&s, pass)
 		if s.RequestedModel == nil {
