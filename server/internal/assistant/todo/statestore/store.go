@@ -172,7 +172,13 @@ func (Machine) SupervisionChange(row db.TodoStateRow, ledger db.TodoSupervisionR
 			By string `json:"by"`
 		}
 		_ = json.Unmarshal(row.SupervisionReview, &previous)
-		if previous.By != UndispatchedWaitReviewBy || row.State.ExecutionState != "waiting_external" {
+		switch now := row.State.ExecutionState; {
+		case previous.By != UndispatchedWaitReviewBy:
+			record.ExecutionState = "running"
+		case now == "waiting_external": // back to idle: no Agent had it
+		case now == "queued":
+			record.ExecutionState = now // dispatched meanwhile: its start is still to come, not running
+		default:
 			record.ExecutionState = "running"
 		}
 	}

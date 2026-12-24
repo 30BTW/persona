@@ -125,15 +125,17 @@ func lifecycleAllowed(from, to lifecycleKind) bool {
 	return table[from]&(1<<to) != 0
 }
 
+// executionAllowed is the execution table. A start can fail from every state: what the to-do began to wait on, or was
+// handed back for, while its start was on the way does not make the failure untrue.
 func executionAllowed(from, to executionKind) bool {
 	table := [...]uint8{
 		executionIdle:              1<<executionQueued | 1<<executionRunning | 1<<executionStartFailed | 1<<executionNeedsReview | 1<<executionWaitingOwner | 1<<executionWaitingAgentInput | 1<<executionWaitingExternal,
 		executionQueued:            1<<executionRunning | 1<<executionStartFailed | 1<<executionNeedsReview | 1<<executionWaitingOwner | 1<<executionWaitingExternal,
 		executionRunning:           1<<executionIdle | 1<<executionWaitingAgentInput | 1<<executionNeedsReview | 1<<executionWaitingExternal | 1<<executionStartFailed | 1<<executionQueued | 1<<executionWaitingOwner,
-		executionWaitingAgentInput: 1<<executionRunning | 1<<executionQueued | 1<<executionNeedsReview | 1<<executionWaitingOwner | 1<<executionWaitingExternal | 1<<executionWaitingAgentInput,
-		executionWaitingOwner:      1<<executionRunning | 1<<executionNeedsReview | 1<<executionIdle | 1<<executionQueued | 1<<executionWaitingExternal | 1<<executionWaitingOwner,
-		executionWaitingExternal:   1<<executionIdle | 1<<executionNeedsReview | 1<<executionRunning | 1<<executionQueued | 1<<executionWaitingExternal | 1<<executionWaitingOwner | 1<<executionWaitingAgentInput,
-		executionNeedsReview:       1<<executionRunning | 1<<executionWaitingOwner | 1<<executionWaitingExternal | 1<<executionIdle | 1<<executionQueued | 1<<executionWaitingAgentInput,
+		executionWaitingAgentInput: 1<<executionRunning | 1<<executionQueued | 1<<executionNeedsReview | 1<<executionWaitingOwner | 1<<executionWaitingExternal | 1<<executionWaitingAgentInput | 1<<executionStartFailed,
+		executionWaitingOwner:      1<<executionRunning | 1<<executionNeedsReview | 1<<executionIdle | 1<<executionQueued | 1<<executionWaitingExternal | 1<<executionWaitingOwner | 1<<executionStartFailed,
+		executionWaitingExternal:   1<<executionIdle | 1<<executionNeedsReview | 1<<executionRunning | 1<<executionQueued | 1<<executionWaitingExternal | 1<<executionWaitingOwner | 1<<executionWaitingAgentInput | 1<<executionStartFailed,
+		executionNeedsReview:       1<<executionRunning | 1<<executionWaitingOwner | 1<<executionWaitingExternal | 1<<executionIdle | 1<<executionQueued | 1<<executionWaitingAgentInput | 1<<executionStartFailed,
 		executionStartFailed:       1<<executionQueued | 1<<executionRunning | 1<<executionIdle,
 	}
 	return table[from]&(1<<to) != 0

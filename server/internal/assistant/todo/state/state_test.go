@@ -73,10 +73,10 @@ func TestExecutionTransitions(t *testing.T) {
 		{"idle", idle, opt.None[state.AskID](), []state.ExecutionState{queued, running, failed, review, owner, agent, external}},
 		{"queued", queued, opt.None[state.AskID](), []state.ExecutionState{running, failed, review, owner, external}},
 		{"running", running, opt.None[state.AskID](), []state.ExecutionState{idle, agent, review, external, failed, queued, owner}},
-		{"waiting_agent_input", agent, opt.Some(ask), []state.ExecutionState{running, queued, review, owner, external}},
-		{"waiting_owner", owner, opt.Some(ask), []state.ExecutionState{running, review, idle, queued, external}},
-		{"waiting_external", external, opt.None[state.AskID](), []state.ExecutionState{idle, review, running, queued, owner, agent}},
-		{"needs_review", review, opt.None[state.AskID](), []state.ExecutionState{running, owner, external, idle, queued, agent}},
+		{"waiting_agent_input", agent, opt.Some(ask), []state.ExecutionState{running, queued, review, owner, external, failed}},
+		{"waiting_owner", owner, opt.Some(ask), []state.ExecutionState{running, review, idle, queued, external, failed}},
+		{"waiting_external", external, opt.None[state.AskID](), []state.ExecutionState{idle, review, running, queued, owner, agent, failed}},
+		{"needs_review", review, opt.None[state.AskID](), []state.ExecutionState{running, owner, external, idle, queued, agent, failed}},
 		{"start_failed", failed, opt.None[state.AskID](), []state.ExecutionState{queued, running, idle}},
 	}
 	open := state.TodoLifecycleOpen()

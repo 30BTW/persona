@@ -41,8 +41,38 @@ func QueueTodoRun(ctx context.Context, store any, id string, restart bool, expec
 	return &run, nil
 }
 
+// StartTodoRun is the run of a start that was given one when its task was dispatched. It is that run while the to-do is
+// open in it, whatever the to-do has begun to wait on since: queueing it again would refuse a parked to-do, or open a
+// newer run that the start's own outcome could then not settle. The caller has seen that no Agent works on it. hold: the
+// start is still in line, and a wait recorded meanwhile keeps it there (db.ErrTodoStateConflict).
+func StartTodoRun(ctx context.Context, store any, id string, run *db.TodoRun, hold bool) (*db.TodoRun, error) {
+	st, ok := store.(interface {
+		ReadTodoState(context.Context, string) (db.TodoStateRow, error)
+	})
+	if !ok || run == nil {
+		return QueueTodoRun(ctx, store, id, false, run)
+	}
+	row, err := st.ReadTodoState(ctx, id)
+	switch state := row.State; {
+	case err != nil:
+		return nil, err
+	case state.ReopenEpoch != run.ReopenEpoch || state.RunEpoch != run.RunEpoch:
+		return nil, db.ErrTodoRunChanged
+	case row.Legacy.DoneAt != nil:
+		return nil, db.ErrTodoCompleted
+	}
+	switch row.State.ExecutionState {
+	case "waiting_agent_input", "waiting_owner", "waiting_external", "needs_review":
+		if hold {
+			return nil, db.ErrTodoStateConflict
+		}
+	}
+	return run, nil
+}
+
 // TakeTodoRun queues the run of a to-do that a started plan has just taken over, and takes it out of Someday with the
-// same write: the row as it is then, and the run the start belongs to. Nothing is queued when the store cannot do both.
+// same write, with any external wait recorded before: the row as it is then, and the run the start belongs to. Nothing
+// is queued when the store cannot do both.
 func TakeTodoRun(ctx context.Context, store any, id string, restart bool, expected *db.TodoRun) (*db.TodoRow, *db.TodoRun, error) {
 	st, ok := store.(interface {
 		TakeTodoRun(context.Context, string, bool, *db.TodoRun) (*db.TodoRow, db.TodoRun, error)

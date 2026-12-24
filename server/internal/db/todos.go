@@ -1133,7 +1133,8 @@ func (d *DB) failTodoTx(ctx context.Context, tx pgx.Tx, id, startError string, a
 		if edit.record.Lifecycle == "someday" {
 			change.Lifecycle = "open"
 		}
-		if err := edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(cur)}); err != nil {
+		// The failure answers no question: name the one the to-do waits on, if any, so the write may leave it.
+		if err := edit.write(ctx, tx, change, edit.record.AskID, TodoStateProjection{Todo: legacyTodo(cur)}); err != nil {
 			return nil, err
 		}
 		cur.StateRevision = edit.row.revision
@@ -1142,6 +1143,30 @@ func (d *DB) failTodoTx(ctx context.Context, tx pgx.Tx, id, startError string, a
 		}
 	}
 	return cur, nil
+}
+
+// EndExternalWait drops a wait on something outside Persona that was recorded before the to-do was dispatched, and
+// reports whether there was one. Left in place, it would park the to-do again while its Agent starts.
+func (r *TodoRow) EndExternalWait() bool {
+	if r.WaitingKind != WaitingKindExternal {
+		return false
+	}
+	r.WaitingKind, r.WaitingOn = "", ""
+	return true
+}
+
+// endExternalWaitTx is EndExternalWait on the stored row, in the transaction that dispatches the to-do. It follows the
+// state write, whose guard holds the row's version. counted: that write already advanced the revision for this dispatch.
+func endExternalWaitTx(ctx context.Context, tx pgx.Tx, cur *TodoRow, counted bool) error {
+	if !cur.EndExternalWait() {
+		return nil
+	}
+	if err := tx.QueryRow(ctx, `UPDATE todos SET waiting_kind = '', waiting_on = '',
+		state_revision = state_revision + CASE WHEN $2 THEN 0 ELSE 1 END
+		WHERE id = $1 RETURNING state_revision`, cur.ID, counted).Scan(&cur.StateRevision); err != nil {
+		return err
+	}
+	return projectMatterTx(ctx, tx, *cur, false)
 }
 
 // ProjectStartFailure supplies the v1 timestamp for a failed launch.
@@ -1159,7 +1184,8 @@ func (r *TodoRow) projectCompletion(at *time.Time, by, reason, startError string
 	r.DoneAt, r.DoneBy, r.DoneReason, r.StartError = at, by, reason, startError
 }
 
-// RetryTodo clears the v1 failure and returns the queued run. A nil row means the failure no longer matches.
+// RetryTodo clears the v1 failure, ends an older external wait and returns the queued run. A nil row means the failure
+// no longer matches.
 func (d *DB) RetryTodo(ctx context.Context, id string, at time.Time, failureAt ...time.Time) (row *TodoRow, run *TodoRun, err error) {
 	err = d.Transaction(ctx, func(tx pgx.Tx) error {
 		cur, edit, err := lockTodoStateEdit(ctx, tx, id, d.todoState)
@@ -1183,6 +1209,9 @@ func (d *DB) RetryTodo(ctx context.Context, id string, at time.Time, failureAt .
 		queued := edit.run()
 		run = &queued
 		row = cur
+		if err := endExternalWaitTx(ctx, tx, cur, true); err != nil {
+			return err
+		}
 		return syncTodoAppointmentTx(ctx, tx, cur)
 	})
 	if err != nil {

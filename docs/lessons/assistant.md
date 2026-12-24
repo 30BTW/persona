@@ -2061,3 +2061,14 @@ A real sign-in attempt through ego lite ran into four walls in a row:
   a single call. A snapshot also decides the whole list on one installation, so a reinstall in the middle cannot mix two.
 - A fake that answers from a map hides this. `exttoolstest.RequireOneResolution` counts the resolutions; run it on the
   real manager and add each new whole-list pass to it.
+
+## "todo state changed" can be a refused transition, not a lost race (2026-12-24, #40038)
+
+- `db.ErrTodoStateConflict` has two sources: a row that moved since it was read, and a step the state table
+  (`assistant/todo/state/transition.go`) does not have. Only the first is worth another try. A failed start was dropped
+  for as long as its to-do was parked, because no waiting state led to `start_failed`, and the log read like a race.
+  Reproduce with the to-do at rest before you add a retry around the write.
+- An outcome that is true whatever the to-do does meanwhile (a start failed) needs a step from every open state. When
+  you add an execution state, decide that step for it too.
+- Two tools that refuse and name each other need one rule that both read (`startfailure.NextStep`), and a test over the
+  states rather than over the messages.

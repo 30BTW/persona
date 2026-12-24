@@ -599,9 +599,14 @@ func (s *Service) failQueuedStart(ctx context.Context, p *TaskPlan, i int, pt Pl
 	}
 	remedied := pt.Start != nil && pt.Start.State == remedying
 	observed := pt.run
-	err := s.queuePlanTodo(ctx, &pt)
-	if err == nil {
-		err = s.failTodo(ctx, pt.TodoID, reason, pt.run)
+	var err error
+	if observed == nil {
+		err = s.queuePlanTodo(ctx, &pt)
+	}
+	if todo, _ := s.todoNow(pt.TodoID); err == nil && todoHasActiveAgent(todo) {
+		err = db.ErrTodoStateConflict // linked meanwhile: not a failed start
+	} else if err == nil {
+		err = s.failTodo(ctx, pt.TodoID, reason, pt.run) // whatever the to-do waits on by now
 	}
 	if err != nil {
 		if errors.Is(err, db.ErrTodoRunChanged) {

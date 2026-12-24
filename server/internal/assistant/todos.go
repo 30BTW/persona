@@ -2869,7 +2869,8 @@ func (s *Service) reopenFailedTodo(ctx context.Context, id string, failureAt ...
 	row := db.TodoRow{ID: cur.ID, Title: cur.Title, Notes: cur.Notes, CreatedAt: cur.CreatedAt, UpdatedAt: now,
 		Origin: cur.Origin, PlanID: cur.PlanID, ReopenedAt: &now}
 	cur.keepPlan(&row)
-	row.SomedayUntil = nil // retried: out of Someday, as db.RetryTodo does on the store
+	row.SomedayUntil = nil // retried: out of Someday, its older wait over, as db.RetryTodo does on the store
+	row.EndExternalWait()
 	row.SeenAt, row.AutoSeenUndone = nil, false
 	var run *db.TodoRun
 	r := &row // without a store, as with one (RetryTodo): not when the failure the caller read is gone already (#22159)

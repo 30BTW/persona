@@ -442,7 +442,8 @@ func (d *DB) QueueTodoRun(ctx context.Context, id string, restart bool, expected
 
 // TakeTodoRun is QueueTodoRun for a to-do that a started plan has just taken over. The same write takes it out of
 // Someday, as a Retry does (RetryTodo): starting the plan is being on it again, whether its Agent starts at once or has
-// to wait (#39648). A later start of the same task goes through QueueTodoRun, so a to-do put off after that stays so.
+// to wait (#39648). It also ends an external wait recorded before. A later start of the same task goes through
+// QueueTodoRun, so a to-do put off, or a wait recorded, after that stays so.
 func (d *DB) TakeTodoRun(ctx context.Context, id string, restart bool, expected *TodoRun) (*TodoRow, TodoRun, error) {
 	return d.queueTodoRun(ctx, id, restart, expected, true)
 }
@@ -474,15 +475,18 @@ func (d *DB) queueTodoRun(ctx context.Context, id string, restart bool, expected
 				change.Lifecycle = "open"
 			}
 		}
-		if change.ExecutionState == "" && !putOff {
+		written := change.ExecutionState != "" || putOff
+		if written {
+			if err := edit.write(ctx, tx, change, edit.record.AskID, TodoStateProjection{Todo: legacy}); err != nil {
+				return err
+			}
+			cur.StateRevision = edit.row.revision
+			run = edit.run()
+		}
+		if !take {
 			return nil
 		}
-		if err := edit.write(ctx, tx, change, edit.record.AskID, TodoStateProjection{Todo: legacy}); err != nil {
-			return err
-		}
-		cur.StateRevision = edit.row.revision
-		run = edit.run()
-		return nil
+		return endExternalWaitTx(ctx, tx, cur, written)
 	})
 	return row, run, err
 }

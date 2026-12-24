@@ -622,7 +622,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			todo = s.applyPlanTaskDue(ctx, todo, t, time.Now()) // every supervised task has a deadline (plan_due.go)
 		}
 		queue := s.queuePlanTodo
-		if todo.SomedayUntil != nil {
+		if todo.SomedayUntil != nil || todo.WaitingKind == db.WaitingKindExternal {
 			queue = s.takePlanTodo
 		}
 		if err := queue(ctx, t); err != nil {
@@ -905,17 +905,10 @@ func (s *Service) reusableTodo(ctx context.Context, conversation, id string, tak
 	if s.pendingPlacementPending(ctx, t) {
 		return nil, notReusable(id, "a start for this to-do is already queued for automatic machine placement")
 	}
-	if t.Origin != "" && !todoHasActiveAgent(t) {
-		p, i, err := s.currentPlanAssignment(ctx, t)
-		if err != nil && !errors.Is(err, errTaskNotInPlan) {
-			return nil, err
-		}
-		if err == nil && (p.Tasks[i].reconnectQueued() || p.Tasks[i].startAttempt != nil) {
-			return nil, notReusable(id, "this to-do already has an unresolved Agent start: use task_retry")
-		}
-	}
-	if s.startRemedying(ctx, t) {
-		return nil, notReusable(id, "its start is being remedied in the tab its computer keeps: use task_retry")
+	if why, err := s.heldByStart(ctx, t, taking); err != nil {
+		return nil, err
+	} else if why != "" {
+		return nil, notReusable(id, why)
 	}
 	for _, a := range t.Agents {
 		if a.ReleasedAt != nil || a.DismissedAt != nil {
@@ -942,23 +935,22 @@ func (s *Service) reusableTodo(ctx context.Context, conversation, id string, tak
 
 // errStartingAgain is why a to-do whose agent is starting again (a Retry, task_retry, a new agent after stopped
 // ones, another plan taking it over: tasksState.retrying) is not taken by a plan.
-const errStartingAgain = "its agent is starting again already (a Retry, or a new agent on it): wait for how that start ends"
+const errStartingAgain = startfailure.StartingAgain
 
-// startRemedying: t's start did not come up and is being remedied in the tab its computer keeps (start_remedy.go).
-// Only a supervised task's start is ever remedied, so the plans are read for those alone; a plan that can't be read
-// says nothing is being remedied. task_retry's mark on a start that had failed for good keeps no tab (no until): its
-// start is on its way under the start claim while it runs, and once the to-do is no longer a failed start, a mark left
-// behind (its manager stopped meanwhile) remedies nothing.
-func (s *Service) startRemedying(ctx context.Context, t Todo) bool {
-	if t.Supervision == nil {
-		return false
-	}
+// heldByStart is why t's planned start keeps a new plan off it (startfailure.PlanRefusal), "" when it does not. A start is
+// remedied in the tab its computer keeps (start_remedy.go), or as a failed start task_retry marked; a mark left on
+// neither remedies nothing. taking: the caller holds the start claim itself.
+func (s *Service) heldByStart(ctx context.Context, t Todo, taking bool) (string, error) {
+	idle := t.Origin != "" && !todoHasActiveAgent(t)
 	p, i, err := s.currentPlanAssignment(ctx, t)
-	if err != nil {
-		return false
+	if !idle && err != nil || errors.Is(err, errTaskNotInPlan) {
+		return "", nil
+	} else if err != nil {
+		return "", err
 	}
-	r := p.Tasks[i].Start
-	return r != nil && r.State == remedying && (!r.Until.IsZero() || t.failedStart())
+	pt, r := p.Tasks[i], cmp.Or(p.Tasks[i].Start, &StartRemedy{})
+	return startfailure.PlanRefusal(!taking && s.taskStartInFlight(t.ID), s.planRequestGate(pt) != "", idle && pt.startAttempt != nil, idle && pt.reconnectQueued(),
+		t.Supervision != nil && r.State == remedying && (!r.Until.IsZero() || t.failedStart()), pt.Queue != nil, r.Attempt, startRemedyRetries), nil
 }
 
 // todoAgentStopped: nothing runs agent a now, so a new agent may take over its to-do: its session is listed stopped
@@ -1534,15 +1526,17 @@ func (s *Service) readTodoRun(ctx context.Context, id string) (*db.TodoRun, erro
 }
 
 func (s *Service) queuePlanTodo(ctx context.Context, t *PlanTask) error {
-	run, err := s.queueTodoRun(ctx, t.TodoID, t.ReuseTodo != "" && t.run == nil && !t.reconnectQueued(), t.run)
-	if err == nil {
+	run, err := t.run, error(nil)
+	if todo, _ := s.todoNow(t.TodoID); run != nil && !todoHasActiveAgent(todo) {
+		_, err = taskapp.StartTodoRun(ctx, s.store(), t.TodoID, run, t.Queue != nil && !t.Queue.Retry && !t.reconnectQueued())
+	} else if run, err = s.queueTodoRun(ctx, t.TodoID, t.ReuseTodo != "" && run == nil && !t.reconnectQueued(), run); err == nil {
 		t.run = run
 	}
 	return err
 }
 
-// takePlanTodo is queuePlanTodo for a to-do put off to Someday that t's plan, just started, has taken over: it leaves
-// Someday with the same write (db.TakeTodoRun).
+// takePlanTodo is queuePlanTodo for a to-do put off to Someday, or waiting on something external, that t's plan, just
+// started, has taken over: that ends with the same write (db.TakeTodoRun).
 func (s *Service) takePlanTodo(ctx context.Context, t *PlanTask) error {
 	_, err := s.markTodo(ctx, t.TodoID, func(st todoStore) (*db.TodoRow, error) {
 		row, run, err := taskapp.TakeTodoRun(ctx, st, t.TodoID, t.run == nil, t.run)
@@ -1550,7 +1544,7 @@ func (s *Service) takePlanTodo(ctx context.Context, t *PlanTask) error {
 			t.run = run
 		}
 		return row, err
-	}, func(r *db.TodoRow) error { r.SomedayUntil = nil; return nil })
+	}, func(r *db.TodoRow) error { r.SomedayUntil = nil; r.EndExternalWait(); return nil })
 	return err
 }
 
@@ -2408,7 +2402,7 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 	}
 	launcher, model, from := t.Launcher, t.Model, s.ranLauncher(ctx, t)
 	now := time.Now()
-	inPane := keptTabOf(t, now)
+	inPane, _ := startfailure.KeptTab(t.ErrorCode, t.ErrorArgs, now)
 	previousAttempt := t.startAttempt
 	expired := with.answer == "" && previousAttempt.Expired(now)
 	if err := s.retryOn(ctx, &t, m, with); err != nil {
@@ -2848,7 +2842,7 @@ func (s *Service) toolTaskPlanWithdraw(ctx context.Context, self string, args js
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", err
 	}
-	reason, err := remedyReason(a.Reason)
+	reason, err := startfailure.RemedyReason(a.Reason)
 	if err != nil {
 		return "", err
 	}

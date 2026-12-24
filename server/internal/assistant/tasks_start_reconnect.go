@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -145,7 +146,7 @@ func todoWaitsForStart(todo Todo, since time.Time) bool {
 func (s *Service) checkReconnectTodo(ctx context.Context, t PlanTask) error {
 	todo, ok := s.todoNow(t.TodoID)
 	return startfailure.CheckReconnectTodo(ok && todoWaitsForStart(todo, t.Queue.QueuedAt),
-		func() error { _, err := s.queueTodoRun(ctx, t.TodoID, false, t.run); return err },
+		func() error { _, err := taskapp.StartTodoRun(ctx, s.store(), t.TodoID, t.run, false); return err },
 		db.ErrTodoNotFound, db.ErrTodoRunChanged, db.ErrTodoStateConflict, db.ErrTodoCompleted)
 }
 
