@@ -684,6 +684,8 @@ def build_artifacts(request, progress):
     run(["go", "generate", "./internal/runtimepkg"], server, env)
     flags = (f'-s -w -X main.version={request["version"]} -X main.channel=release '
              f'-X main.build={request["build"]} -X main.commit={selected["commit"]}')
+    if selected.get("updated_at"):
+        flags += " -X " + shlex.quote("main.commitTime=" + selected["updated_at"])
     if request.get("release_url"):
         flags += " -X " + shlex.quote("main.updateURL=" + request["release_url"])
     tags = (server / "build-tags.txt").read_text().strip()

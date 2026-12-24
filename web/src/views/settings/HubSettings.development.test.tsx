@@ -20,6 +20,7 @@ let readUpdate: (() => Promise<HubUpdateStatus>) | undefined;
 type HubMessage = { update?: HubUpdateStatus; redacted?: boolean };
 const events = new Map<string, (message: HubMessage) => void>();
 const installedAt = "2026-11-13T00:23:47Z";
+const currentCommitAt = "2026-11-12T08:15:00Z";
 const latestAt = "2026-11-14T10:24:58+08:00";
 const backupCommitAt = "2026-11-12T10:25:11Z";
 const backupCreatedAt = "2026-11-13T10:26:35.123Z";
@@ -149,7 +150,8 @@ async function mount(state = "available", overrides: Partial<HubUpdateStatus> = 
   status = {
     version: "web-dev-old", build: 202611130000, channel: "release", source: "web-dev", can_update: true,
     state, busy: [], auto: false, auto_notice: false, confirmed: true, auto_update_nodes: false,
-    development: { configured: true, branch: "main", current_commit: "a".repeat(40), current_updated_at: installedAt,
+    development: { configured: true, branch: "main", current_commit: "a".repeat(40),
+      current_commit_at: currentCommitAt, current_updated_at: installedAt,
       backup_directory: "/var/snapshots", backup_default_directory: "/home/persona/.persona/update/development-backups",
       backup_directory_is_default: false, backup_retain: 3, builtin_quiesce: true },
     latest: { version: "web-dev-new", build: 202611130001, newer: true, bad: false, commit: "b".repeat(40), branch: "main",
@@ -524,10 +526,12 @@ it("shows second-level local times on commits, version options, backup details a
   await mount();
   const versionGroup = host.querySelector('[data-settings-group="hub-version"]')!;
   const installed = localTime.format(new Date(installedAt));
+  const current = localTime.format(new Date(currentCommitAt));
   const latest = localTime.format(new Date(latestAt));
   const backup = localTime.format(new Date(backupCommitAt));
   const created = localTime.format(new Date(backupCreatedAt));
-  expect(versionGroup.textContent).toContain(`Installed commit${installed} · ${"a".repeat(12)}`);
+  expect(versionGroup.textContent).toContain(`Installed commit${current} · ${"a".repeat(12)}`);
+  expect(versionGroup.textContent).not.toContain(`Installed commit${installed}`);
   expect(versionGroup.textContent).toContain(`Latest commit${latest} · ${"b".repeat(12)}`);
   expect(versionGroup.textContent).not.toContain("Updated at");
   const version = host.querySelector<HTMLSelectElement>('select[aria-label="Update version"]')!;
@@ -630,11 +634,14 @@ it("clamps history to the last valid page on refresh and stays there when it gro
   expect(historyGroup()!.textContent).toContain("Page 1 / 2 · 6 total");
 });
 
-it.each(["invalid", "2026-02-30T10:00:00Z", "2026-11-14"])("shows Unknown for omitted timestamps and %s", async updatedAt => {
+it.each(["invalid", "2026-02-30T10:00:00Z", "2026-11-14"])("handles candidate timestamp %s and an undated current commit", async updatedAt => {
   history = [{ from_version: "previous", to_version: "current", to_build: 123, result: "updated", auto: false }];
-  await mount("available", { development: { configured: true, branch: "main", current_commit: "a".repeat(40) },
+  await mount("available", { development: { configured: true, branch: "main", current_commit: "a".repeat(40),
+    current_updated_at: installedAt },
     latest: { version: "web-dev-new", build: 123, newer: true, bad: false, commit: "b".repeat(40), updated_at: updatedAt } });
-  expect(host.textContent).toContain(`Installed commitUnknown · ${"a".repeat(12)}`);
+  expect(host.textContent).toContain(`Installed commit${"a".repeat(12)}`);
+  expect(host.textContent).not.toContain(`Installed commitUnknown`);
+  expect(host.textContent).not.toContain(`Installed commit${localTime.format(new Date(installedAt))}`);
   expect(host.textContent).toContain(`Latest commitUnknown · ${"b".repeat(12)}`);
   const version = host.querySelector<HTMLSelectElement>('select[aria-label="Update version"]')!;
   expect(version.options[0].textContent).toContain(`Unknown · ${"b".repeat(12)}`);

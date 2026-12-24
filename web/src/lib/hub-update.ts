@@ -53,6 +53,9 @@ export interface HubUpdateStatus {
     why?: string;
     branch: string;
     current_commit?: string;
+    /** Git committer time of current_commit; absent on older hubs and builds without injected metadata. */
+    current_commit_at?: string;
+    /** When this installation confirmed the update; not the commit time. */
     current_updated_at?: string;
     /** The snapshot folder in effect, the recommended one, and how many are kept. */
     backup_directory?: string;

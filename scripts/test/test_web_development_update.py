@@ -280,6 +280,11 @@ if args == ['tool', 'dist', 'list']:
                 self.assertEqual(entry["binary_sha256"], hashlib.sha256(unpacked).hexdigest())
         commands = [json.loads(line) for line in self.trace.read_text().splitlines()]
         self.assertFalse(any("test" in args or "vet" in args for _, args in commands))
+        go_builds = [args for program, args in commands if program == "go" and args[:1] == ["build"]]
+        self.assertTrue(go_builds)
+        for args in go_builds:
+            flags = args[args.index("-ldflags") + 1]
+            self.assertIn(f"-X main.commitTime={selected['updated_at']}", flags)
         self.git("branch", "-m", "other")
         with self.assertRaisesRegex(ValueError, "project main branch"):
             webdev.resolve({"work": str(resolve_work)})

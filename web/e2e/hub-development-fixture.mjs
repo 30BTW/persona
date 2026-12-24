@@ -7,6 +7,7 @@ const web = fileURLToPath(new URL("../", import.meta.url));
 const port = Number(process.env.PORT || 5996);
 const current = "a".repeat(40), latest = "b".repeat(40), saved = "c".repeat(40);
 const installedAt = "2026-11-13T01:02:03Z";
+const currentCommitAt = "2026-11-12T20:25:31Z";
 const backups = [{ id: "snapshot-20261112000100000000-cccccccccccc", version: "web-dev-cccccccccccc-202611120001",
   build: 202611120001, commit: saved, updated_at: "2026-11-12T10:25:11Z", created_at: "2026-11-13T10:26:35.123Z" }];
 const assistants = [
@@ -28,7 +29,8 @@ function reset(input = {}) {
   requests = [];
   status = { version: "web-dev-aaaaaaaaaaaa-202611130001", build: 202611130001, channel: "release", source: "web-dev",
     can_update: true, state: mode, busy: [], auto: false, auto_notice: false, confirmed: true, auto_update_nodes: false,
-    development: { configured: true, branch: "main", current_commit: current, current_updated_at: installedAt,
+    development: { configured: true, branch: "main", current_commit: current,
+      current_commit_at: currentCommitAt, current_updated_at: installedAt,
       builtin_quiesce: true, backup_default_directory: "/var/lib/persona/update/development-backups" },
     latest: { version: "web-dev-bbbbbbbbbbbb-202611140001", build: 202611140001, newer: true, bad: false,
       commit: latest, updated_at: "2026-11-14T10:23:45+08:00", branch: "main" },

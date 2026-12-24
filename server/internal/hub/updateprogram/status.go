@@ -94,6 +94,7 @@ type developmentView struct {
 	BackupRetain             int    `json:"backup_retain,omitempty"`
 	BuiltinQuiesce           bool   `json:"builtin_quiesce,omitempty"`
 	CurrentCommit            string `json:"current_commit,omitempty"`
+	CurrentCommitAt          string `json:"current_commit_at,omitempty"`
 	CurrentUpdatedAt         string `json:"current_updated_at,omitempty"`
 }
 
@@ -321,6 +322,7 @@ func PublicUpdateView(v StatusView, lang i18n.Lang) StatusView {
 	if d := v.Development; d != nil {
 		out.Development = &DevelopmentView{Configured: d.Configured, Branch: "main", BackupRetain: d.BackupRetain,
 			BackupDirectoryIsDefault: d.BackupDirectoryIsDefault, BuiltinQuiesce: d.BuiltinQuiesce,
+			CurrentCommitAt:  PublicUpdateTimestamp(d.CurrentCommitAt),
 			CurrentUpdatedAt: PublicUpdateTimestamp(d.CurrentUpdatedAt)}
 		if updatePublicCommit.MatchString(d.CurrentCommit) {
 			out.Development.CurrentCommit = d.CurrentCommit

@@ -58,7 +58,7 @@ try {
   for (const width of [1440, 390]) for (const theme of ['light', 'dark']) for (const size of ['standard', 'large']) {
     const { context, page, shot } = await open(width, theme, size, 'multi-assistant');
     const tag = `${width}-${theme}-${size}`;
-    assert.match(await page.locator('[data-settings-group="hub-version"]').innerText(), /2026-11-12 17:02:03 · a{12}/);
+    assert.match(await page.locator('[data-settings-group="hub-version"]').innerText(), /2026-11-12 12:25:31 · a{12}/);
     assert.match(await page.locator('[data-settings-group="hub-version"]').innerText(), /2026-11-13 18:23:45 · b{12}/);
     assert.equal(await page.getByRole('switch', { name: 'Update Persona server automatically', exact: true }).getAttribute('aria-checked'), 'false');
     const versionLabel = page.locator('[data-settings-group="hub-version"] .truncate').filter({ hasText: /^Version$/ }).first();

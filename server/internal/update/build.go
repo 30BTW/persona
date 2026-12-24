@@ -30,6 +30,8 @@ type Build struct {
 	// Commit is the commit it was built from (full hex id), with "-dirty" after it when the tree had changes not
 	// committed; empty when the build did not say (Hold).
 	Commit string
+	// CommitTime is the Git committer time of that commit in RFC3339, empty when the build did not inject it.
+	CommitTime string
 	// Edition is the edition it was built as (ThisEdition, which Make records): the only release feed it reads and the
 	// only edition it installs or sends. The zero value is the full build (Edition.OrFull).
 	Edition nodeproto.Edition

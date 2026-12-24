@@ -80,6 +80,7 @@ func BuildStatusView(in ViewInput) StatusView {
 	v.Layers = in.Layers()
 	v.Backup = in.Settings.DevelopmentBackup
 	dv := &DevelopmentView{Configured: in.DevelopmentAvailable(), Branch: "main", CurrentCommit: in.Build.Commit,
+		CurrentCommitAt:  PublicUpdateTimestamp(in.Build.CommitTime),
 		CurrentUpdatedAt: CurrentUpdatedAt(in.Settings.History, in.Version, in.Build.Number)}
 	if !dv.Configured {
 		dv.Why = in.DevelopmentWhy()
