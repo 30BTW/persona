@@ -430,6 +430,7 @@ A manager's own sections of the configuration are in its `manager.json`, not in 
 }
 ```
 
+- `keep_own_build`: top level, advanced, file-only, `false` by default. `true` keeps an independent manager on the program you installed instead of following the Hub's builds; read when the manager starts ([managers.md](../assistant/managers.md) ("Keeping a build of your own")).
 - `assistant.owner`: how the assistant in the "Chat" tab addresses you; `assistant.notes`: Markdown appended to the assistant instructions (`~/.persona/assistant/CLAUDE.md`),
   describing things specific to your environment: code locations, skills / CLIs for work data, directories it must not touch.
 - `assistant.machine` / `assistant.launcher`: default machine and launcher for the assistant (unset, or a machine the hub doesn't have: the hub's own machine, else the first one; `claude`); App settings take priority once changed.

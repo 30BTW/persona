@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/idleness"
 	"github.com/nwverse/persona/server/internal/bus"
@@ -278,4 +279,69 @@ func idleWhen(ok bool) idleness.Report {
 		return idleness.Report{}
 	}
 	return blockedBy(idleness.HubRequest, "busy")
+}
+
+// With keep_own_build a manager never asks for the Hub's package, whether the Hub updates its fleet or not, and says
+// once which build it stays on.
+func TestFollowKeepsOwnBuild(t *testing.T) {
+	poll := managerPackagePoll
+	managerPackagePoll = 5 * time.Millisecond
+	t.Cleanup(func() { managerPackagePoll = poll })
+	target := devicewire.PublishedBuild(strings.Repeat("f", 40), "9.9.9", 202612300100)
+	var requests atomic.Int32
+	asked := make(chan struct{}, 1)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+		http.Error(w, "no package here", http.StatusNotFound)
+	}))
+	defer srv.Close()
+	d := devices.New(devices.Options{Edition: nodeproto.EditionCore, PackageHub: func() *bus.Client {
+		return &bus.Client{Hub: srv.URL, HTTPClient: srv.Client(), Token: "fixture"}
+	}})
+	d.Configure(devicewire.Config{HubVersion: target.Version, PublishedTarget: &target, AutoUpdateNodes: true})
+	idle := func(context.Context) idleness.Report { return idleness.Report{} }
+	build := update.Build{Version: "own", Channel: update.Release, Commit: strings.Repeat("a", 40), Number: 1, Edition: nodeproto.EditionCore}
+
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "manager.json")
+	follow := func(until <-chan struct{}, limit time.Duration) (logs []string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), limit)
+		defer cancel()
+		go func() {
+			select {
+			case <-until:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		if image := Follow(ctx, dir, "", build, d, idle, func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }, nil); image != nil {
+			t.Fatalf("staged %+v", image)
+		}
+		return logs
+	}
+
+	if err := os.WriteFile(conf, []byte(`{"keep_own_build":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	logs := follow(nil, 200*time.Millisecond)
+	if n := requests.Load(); n != 0 {
+		t.Fatalf("asked the Hub for its package %d times", n)
+	}
+	if len(logs) != 1 || !strings.Contains(logs[0], "keep_own_build") || !strings.Contains(logs[0], target.Version) {
+		t.Fatalf("want one line naming the switch and the Hub's version, got %q", logs)
+	}
+
+	// Without the switch the same manager asks for it.
+	if err := os.WriteFile(conf, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	follow(asked, 10*time.Second)
+	if requests.Load() == 0 {
+		t.Fatal("the default no longer follows the Hub's build")
+	}
 }

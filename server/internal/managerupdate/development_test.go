@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/update"
 )
 
@@ -187,5 +188,47 @@ exit 0
 	ok, loadErr := update.Load(developmentStatePath(dir), &s)
 	if err != nil || !ok || loadErr != nil || count != 2 || s.Current != nil || s.Tried != bad.Target.Version {
 		t.Fatalf("wrong identity advanced state: %+v, run %v, load %v", s, err, loadErr)
+	}
+}
+
+// A manager that keeps its own build starts the installed program although an earlier follow staged a worker, and goes
+// back to that worker once the switch is off. A completed database migration still needs the staged worker.
+func TestDevelopmentManagerKeepsItsOwnBuild(t *testing.T) {
+	dir := t.TempDir()
+	build := update.Build{Version: "own", Number: 1}
+	staged := stageFixtureManager(t, dir, "a", `echo ran >> "$4/staged-ran"
+`)
+	conf := filepath.Join(dir, managerconf.ManagerFile)
+	run := func(raw string, s developmentState) (installed, worker bool) {
+		t.Helper()
+		if err := os.WriteFile(conf, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := update.Save(developmentStatePath(dir), s); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(filepath.Join(dir, "staged-ran"))
+		if err := RunDevelopment(t.Context(), dir, build, io.Discard, func(context.Context) error { installed = true; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		_, err := os.Stat(filepath.Join(dir, "staged-ran"))
+		return installed, err == nil
+	}
+	state := developmentState{Launcher: launcherIdentity(build), Current: staged}
+	if installed, worker := run(`{"keep_own_build":true}`, state); !installed || worker {
+		t.Fatalf("keep_own_build: installed %v, staged worker %v; want only the installed program", installed, worker)
+	}
+	var kept developmentState
+	if ok, err := update.Load(developmentStatePath(dir), &kept); !ok || err != nil || kept.Current == nil || *kept.Current != *staged {
+		t.Fatalf("keep_own_build changed the recorded worker: %+v, %v", kept, err)
+	}
+	for _, raw := range []string{`{}`, `{"keep_own_build":false}`} {
+		if installed, worker := run(raw, state); installed || !worker {
+			t.Fatalf("%s: installed %v, staged worker %v; want the staged worker", raw, installed, worker)
+		}
+	}
+	state.RequiresCurrent = true
+	if installed, worker := run(`{"keep_own_build":true}`, state); installed || !worker {
+		t.Fatalf("migrated database: installed %v, staged worker %v; want the staged worker", installed, worker)
 	}
 }

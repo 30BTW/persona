@@ -18,26 +18,32 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/managerupdate"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/update"
 )
 
-const managerPackagePoll = 10 * time.Second
+var managerPackagePoll = 10 * time.Second // var: tests shorten it
 
 // Follow marks the running build ready when it is the manager's development target, and otherwise stages the target's
 // manager program once the manager may stop and returns the staged image; nil when ctx ends, at once where this
 // platform or channel does not update this way. Only the independent assistant uses this loop. The Hub restarts its
-// own child.
+// own child. With keep_own_build in manager.json nothing is staged.
 func Follow(ctx context.Context, dir, hostDataDir string, build update.Build, d *devices.Devices,
 	idle func(context.Context) idleness.Report, logf func(string, ...any), active *db.DB) *managerupdate.DevelopmentImage {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" || build.Channel == update.Docker {
 		return nil
 	}
+	keepOwn, err := managerconf.KeepOwnBuild(dir)
+	if err != nil {
+		logf("development manager update: %v", err)
+	}
 	tick := time.NewTicker(managerPackagePoll)
 	defer tick.Stop()
 	var lastError string
 	var lastHeld string
+	var lastKept string
 	var ready bool
 	// Report readiness immediately. Give a restarted worker one interval before it checks packages.
 	for checkPackages := false; ; checkPackages = true {
@@ -49,6 +55,11 @@ func Follow(ctx context.Context, dir, hostDataDir string, build update.Build, d 
 				} else {
 					ready = true
 				}
+			}
+		} else if t != nil && keepOwn {
+			if t.Version != lastKept {
+				lastKept = t.Version
+				logf("development manager update: keep_own_build keeps this manager on %s; the Hub offers %s", build.Version, t.Version)
 			}
 		} else if t != nil && checkPackages {
 			// The service's own watcher handles an installed replacement. A

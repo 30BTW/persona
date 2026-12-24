@@ -431,6 +431,21 @@ On a shared Hub state root the service watcher uses the inode of the running exe
 checks which build the Hub serves. It waits through a Hub self-update trial. Built-in child
 managers start with the Hub, while independent services wait for their own active work to finish.
 
+### Keeping a build of your own
+
+A manager you compiled yourself is replaced by the Hub's build like any other: its version, commit and build differ
+from the ones the Hub offers. To keep it, set `"keep_own_build": true` at the top level of that manager's
+`manager.json` and restart the manager. It is off by default, and then nothing here changes.
+
+While it is on, the manager downloads and stages nothing, starts the installed program even when an earlier follow had
+staged another one, and logs once per offered version which build it stays on. You update it yourself, by installing a
+newer build. The Hub, the computers' node updates and other managers are unaffected. Remove the key, or set it to
+`false`, and restart to follow the Hub again.
+
+A manager whose database was already migrated for a followed build, or whose cutover is being recovered, still starts
+that build: the installed one may not read the database. The manager says so at start. The Hub may also stop working
+with a manager that is too old for it, which this switch does not prevent.
+
 ### Following a Web development commit
 
 When a Linux or macOS Hub with a built-in child assistant confirms a Web development

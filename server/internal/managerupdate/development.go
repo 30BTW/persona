@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/secretkey"
 	"github.com/nwverse/persona/server/internal/update"
 )
@@ -207,6 +208,13 @@ func RunDevelopment(ctx context.Context, dir string, build update.Build, log io.
 		if installedCandidate {
 			return run(ctx) // the launchd guardian, rather than the package supervisor, owns this switch
 		}
+	}
+	if keep, err := managerconf.KeepOwnBuild(dir); err != nil {
+		return err
+	} else if keep && (s.RequiresCurrent || recovering) {
+		fmt.Fprintln(log, "manager update: keep_own_build waits: the database was migrated for, or is being recovered with, the followed build")
+	} else if keep {
+		return run(ctx) // state.json keeps the staged worker for when the switch is off again
 	}
 	var next *DevelopmentImage
 	if s.Current == nil && !s.RequiresCurrent && !recovering {
