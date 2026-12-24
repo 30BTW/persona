@@ -165,11 +165,12 @@ func TestContextTextOmitsAnAbsentPriorDecision(t *testing.T) {
 		prior []string
 		want  string
 	}{
-		{i18n.En, []string{"none", " None. ", "Not previously discussed", "no prior decision"}, "What changed: X"},
+		{i18n.En, []string{"none", " None. ", "Not previously discussed", "none previously discussed", "no prior decision"}, "What changed: X"},
 		{i18n.ZhHans, []string{"无", "未讨论过。", "无此前决定", "此前未讨论过"}, "新情况：X"},
 		{i18n.Ja, []string{"なし", "特になし", "以前の決定なし"}, ""},
 	} {
-		for _, prior := range tc.prior {
+		// The scheduled check's own wording for a task without an earlier decision.
+		for _, prior := range append(tc.prior, i18n.T(tc.lang, "assistant-decision_brief.none_recorded")) {
 			got := ContextText(tc.lang, prior, "X")
 			if want := ContextText(tc.lang, "", "X"); got != want || !strings.Contains(got, tc.want) {
 				t.Errorf("%s prior %q: %q, want %q", tc.lang, prior, got, want)
