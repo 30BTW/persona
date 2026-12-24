@@ -28,7 +28,7 @@ class PublisherSetupTests(unittest.TestCase):
             for path, method in [('hub/update/check', 'POST'), ('hub/update/settings', 'PUT')]:
                 promoter.api(root, path, method, {})
                 req = open_url.call_args.args[0]
-                self.assertEqual(req.get_header('X-persona-client-protocol'), '2')
+                self.assertEqual(req.get_header('X-persona-client-protocol'), '3')
                 self.assertEqual(req.get_header('X-persona-min-hub-protocol'), '1')
                 self.assertEqual(json.loads(req.data), {})
             promoter.api(root, 'health')

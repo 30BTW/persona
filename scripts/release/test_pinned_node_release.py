@@ -95,7 +95,7 @@ class PinnedNodeTests(unittest.TestCase):
             promoter.relay(self.root, TARGET, 'info')
             self.assertEqual(open_url.call_count, 2)
             for call in open_url.call_args_list:
-                self.assertEqual(call.args[0].get_header('X-persona-client-protocol'), '2')
+                self.assertEqual(call.args[0].get_header('X-persona-client-protocol'), '3')
                 self.assertEqual(call.args[0].get_header('X-persona-min-hub-protocol'), '1')
 
     def test_fixed_manager_artifacts_reused_without_node_manifest_or_build(self):
