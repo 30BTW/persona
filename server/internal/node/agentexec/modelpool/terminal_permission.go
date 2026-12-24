@@ -39,7 +39,13 @@ func (n TerminalEdits) terminalDialog(ctx context.Context, id, pane string) (boo
 		}
 		return false, err
 	}
-	if claude.TrustDialogShown(text) {
+	// The phrase-only predicate also matches a working session whose transcript
+	// merely quotes the trust wording. A live shift+tab must not be refused on
+	// that: require the rendered grant choice with a locatable cursor (the same
+	// evidence TrustKeys uses to answer the dialog) before calling this a real
+	// trust prompt. Startup dialog matching keeps the broader TrustDialogShown
+	// predicate in the start-dialog table, where a half-drawn frame is polled.
+	if claude.TrustKeys(text) != nil {
 		return false, n.port.DialogRefusal(text) // startup, not an existing Agent awaiting approval
 	}
 	return n.port.AwaitingInput(id) || screen.Choosing(text) || screen.ParseDialog(text) != nil, nil

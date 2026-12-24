@@ -81,6 +81,38 @@ func TestTrustKeys(t *testing.T) {
 			"  No, exit",
 			"  Yes, I trust this repository",
 		), nil},
+		// A bare shell prompt left above a half-drawn dialog must not be read as
+		// the option cursor: the dialog's own cursor has not rendered yet, so the
+		// answer stays nil (fail closed) instead of walking from the shell line.
+		{"half-rendered prompt with bare shell prompt above", screen(
+			">",
+			"Trust this repository?",
+			"/home/alice/work/my-repo",
+			"",
+			"  No, exit",
+			"  Yes, I trust this repository",
+		), nil},
+		{"half-rendered prompt with bare '> ' shell prompt above", screen(
+			"> ",
+			"Do you trust this folder?",
+			"  No, exit",
+			"  Yes, I trust this folder",
+		), nil},
+		// A real dialog cursor below the shell line still wins (last marker).
+		{"bare shell prompt above real repository cursor", screen(
+			">",
+			"Trust this repository?",
+			"❯ No, exit",
+			"  Yes, I trust this repository",
+		), []string{"down", "enter"}},
+		// The legacy "> " option cursor (with its label) is still recognized.
+		{"legacy option cursor with label after bare shell prompt", screen(
+			"$ ls",
+			">",
+			"Do you trust this folder?",
+			"  > Yes, I trust this folder",
+			"    No, exit",
+		), []string{"enter"}},
 		{"repository prompt, yes option missing", screen(
 			"Trust this repository?",
 			"/home/alice/work/my-repo",

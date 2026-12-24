@@ -46,11 +46,14 @@ func TrustKeys(screen string) []string {
 	cur, yes := -1, -1
 	for i, l := range lines {
 		t := strings.TrimSpace(l)
-		// The selected row is drawn with ❯ (newer prompts) or a plain "> " (older
-		// captures). The last marker wins: a shell line above the box can carry one
-		// too, while the dialog's own rows are the later ones. A bare ">" prompt or
-		// a blockquote line is not an option cursor.
-		if strings.HasPrefix(t, "❯") || t == ">" || strings.HasPrefix(t, "> ") {
+		// The selected row is drawn with ❯ (newer prompts) or a "> " marker
+		// followed by the option label (older captures). The last marker wins: a
+		// shell line above the box can carry one too, while the dialog's own rows
+		// are the later ones. A bare ">" shell prompt left above a half-drawn box
+		// (its own cursor has not rendered yet) is not an option cursor, and a
+		// blockquote line is not one either; with no real marker cur stays -1 and
+		// the function fails closed.
+		if strings.HasPrefix(t, "❯") || strings.HasPrefix(t, "> ") {
 			cur = i
 		}
 		if strings.Contains(t, "Yes, I trust") || strings.Contains(t, "Yes, proceed") {
