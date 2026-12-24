@@ -209,8 +209,9 @@ identity file, so a companion restart still treats it as an assistant conversati
   uses its default. The session row reports the level in effect, cleared when the model no longer accepts it,
   and a request to change it in a running chat is refused (`unsupported`) because it can only be chosen when
   starting a session.
-- The permission mode is held in memory; after the companion restarts, sessions start on Kiro's own
-  approval (**Launcher default**). Kiro does not remember the selected model across processes, so the
+- The permission mode of each session is saved in the companion's state (`modes.json`), so after a companion
+  restart a session stays on the mode it last had, including for a send that carries no mode (a forwarded or
+  scheduled turn); a read-only session stays on `plan`. Kiro does not remember the selected model across processes, so the
   companion reapplies the chat's choice when it loads a conversation again; after a companion restart the
   session returns to Kiro's default model.
 - Only `v2` transcripts are discovered, because ACP `session/load` replay is verified only for that format.

@@ -8,7 +8,7 @@ import { extractShellGates, matchShellGate } from '../../runtime-sdk/lib/shell-g
 import { acpArgs, KiroAcp } from './acp.js'
 import { assistantMcpServers, hasCommandField, isAssistantCwd, isMemoryWrite, isReadOnlyKind, isShellKind, isWriteKind, personadBinary, shellCommand } from './assistant.js'
 import { effortsFor, listModels, listNativeSessions } from './catalog.js'
-import { identities, nativeID, personaID, stateHome } from './identity.js'
+import { identities, modeStore, nativeID, personaID, stateHome } from './identity.js'
 import { addItem, applyUpdate, creditNotice, flush, insertCreditNotices, isUserText, reconcileReplay, restoreFailures, toolInput, toolName, transcript, withFilePath } from './items.js'
 import { ASSISTANT_AGENT, failClosed, POLICY_AGENT_PREFIX, policyAgentCurrent, policyAgentExists, policyDigest, readDefaultAgent, removePolicyAgent, sweepPolicyAgents, touchPolicyAgent, writeAssistantAgent, writePolicyAgent } from './policy.js'
 import { ensureReadonlyAgent, READONLY_AGENT_PREFIX, readonlyAgentName, readonlyUnsupported, removeReadonlyAgent, sweepReadonlyAgents } from './readonly.js'
@@ -98,6 +98,7 @@ export function createKiroRuntime({
   const nativeSessionsDir = sessionsDir ??
     join(env.USERPROFILE || env.HOME || homedir(), '.kiro', 'sessions', 'cli')
   const saved = identities(home, log)
+  const savedModes = modeStore(home, log)
   const sessions = new Map()
   const nativeSessions = new Map()
   const starts = new Map()
@@ -401,6 +402,12 @@ export function createKiroRuntime({
     return READONLY_AGENT_PREFIX + String(id ?? '')
   }
 
+  // The mode is saved per native session, so a companion restart keeps it (modes.json).
+  function setMode(s, mode) {
+    s.mode = mode
+    if (s.raw) void savedModes.set(s.raw, mode)
+  }
+
   function markReadonly(s, name) {
     s.readonlyAgent = name
     s.mode = 'plan'
@@ -489,6 +496,9 @@ export function createKiroRuntime({
           }
           s.id = s.startedHere ? savedRecord.id : `${RUNTIME}-${s.raw}`
           if (sessions.has(s.id)) continue
+          // The mode set before a companion restart; a read-only session stays on plan.
+          const kept = savedModes.get(s.raw)
+          if ((s.assistant ? ASSISTANT_MODES : PERMISSION_MODES).includes(kept)) s.mode = kept
           if (savedRecord?.readonly && s.startedHere) markReadonly(s, readonlyNameOf(s.id))
           nativeSessions.set(s.raw, s)
           sessions.set(s.id, s)
@@ -1203,6 +1213,7 @@ export function createKiroRuntime({
       nativeSessions.set(s.raw, s)
       sessions.set(s.id, s)
       await saved.save(s.raw, s.id, { assistant: s.assistant, readonly: Boolean(s.readonlyAgent) })
+      void savedModes.set(s.raw, s.mode)
       if (stopped || acp.closed) throw new Error('Kiro ACP disconnected during startup')
       s.content = transcript()
       adoptModels(s, result.models)
@@ -1331,7 +1342,7 @@ export function createKiroRuntime({
         if (stopped) throw new Error('Kiro runtime has stopped')
         s.wantedModel = model
         s.effort = effectiveEffort(s.model, s.effort)
-        if (permission_mode) s.mode = permission_mode
+        if (permission_mode) setMode(s, permission_mode)
       } finally {
         if (s.modeChange === switching) s.modeChange = undefined
         finishMode()
@@ -1341,7 +1352,7 @@ export function createKiroRuntime({
       while (s.modeChange) await s.modeChange
       if (stopped) throw new Error('Kiro runtime has stopped')
       if (s.turn) throw new RpcError('Kiro is processing a message', 'turn_running')
-      s.mode = permission_mode
+      setMode(s, permission_mode)
     }
     rt.sessionsChanged()
     scheduleIdle(s)
@@ -1447,7 +1458,7 @@ export function createKiroRuntime({
       // notice can show the session total without double counting the current turn.
       turn.creditBefore = await previousCredits(s.raw)
       if (signal.aborted || !turn.acp.writable || stopped) throw notDelivered()
-      if (options.mode) s.mode = options.mode
+      if (options.mode) setMode(s, options.mode)
       if (options.memoryDir) s.memoryDir = options.memoryDir
       if (key) s.seen.add(key)
       if (s.seen.size > 500) s.seen.delete(s.seen.values().next().value)
@@ -1618,7 +1629,7 @@ export function createKiroRuntime({
 
   return {
     async start() {
-      await saved.load()
+      await Promise.all([saved.load(), savedModes.load()])
       await scan()
       if (stopped) return
       try {
@@ -1652,6 +1663,7 @@ export function createKiroRuntime({
           s.turn?.abort.abort()
         }
         await Promise.all([...workers].map((acp) => acp.stop()))
+        await savedModes.saved()
       })()
     },
   }
