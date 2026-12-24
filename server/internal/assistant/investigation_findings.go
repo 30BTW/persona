@@ -459,17 +459,18 @@ func followUpFact(parent, target Todo) closeoutgate.FollowUp {
 }
 func (s *Service) investigationActionCovered(ctx context.Context, parent Todo, f recordedFinding, closing bool) bool {
 	ids := f.Disposition.followUpIDs()
-	if len(ids) == 0 {
-		return false
-	}
 	for _, id := range ids {
 		target, ok := s.todoNow(id)
-		if !ok || (!followUpFact(parent, target).OpenCovered(closing || parent.DoneAt != nil, f.Next) &&
-			!s.ownerAbandonedFollowUp(ctx, target, f)) {
+		abandoned := ok && s.ownerAbandonedFollowUp(ctx, target, f)
+		if !ok || (abandoned && target.DoneAt == nil) {
+			return false
+		}
+		if !followUpFact(parent, target).OpenCovered(closing || parent.DoneAt != nil, f.Next) &&
+			!(target.Cancelled() && abandoned) {
 			return false
 		}
 	}
-	return true
+	return len(ids) > 0
 }
 
 // A pending finding can open a decision on a linked piece without starting another Agent.
@@ -672,12 +673,8 @@ func (s *Service) findingCloseoutFacts(ctx context.Context, t Todo, v *Supervisi
 	case len(d.followUpIDs()) > 0:
 		for _, id := range d.followUpIDs() {
 			target, ok := s.todoNow(id)
-			if !ok {
-				b.FollowUp(id, false, false, false, false, false, false)
-				continue
-			}
-			fu := followUpFact(t, target)
-			b.FollowUp(id, true, target.DoneAt == nil, target.Supervision != nil && target.Supervision.Supervisor != "", gate.Linked(t.ID, t.PartOf, target.PartOf, target.After), fu.HandoffBound(f.Next), fu.CompletedMet(f.Next))
+			abandoned := ok && s.ownerAbandonedFollowUp(ctx, target, f)
+			b.FollowUp(id, ok, followUpFact(t, target), abandoned)
 		}
 	case d.NeedsUser != "":
 		b.Decision(s.investigationDecisionMatches(ctx, t, f, true))

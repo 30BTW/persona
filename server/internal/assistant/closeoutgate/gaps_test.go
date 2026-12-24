@@ -9,7 +9,7 @@ import (
 func TestAggregateReturnsEveryGapWithCopyableFix(t *testing.T) {
 	f1 := ForFinding(NewFacts("f1", "First issue", "do action one").Build())
 	f2 := ForFinding(NewFacts("f2", "Second issue", "do action two").
-		FollowUp("todo_x", true, false, true, false, false, false).Build())
+		FollowUp("todo_x", true, FollowUp{supervised: true, doneAt: new(time.Time)}, false).Build())
 	f3 := ForFinding(NewFacts("f3", "Third issue", "do action three").
 		Done("observed").Build())
 	accept := []AcceptanceGap{NewAcceptanceGap("unmet criterion", "criterion A", "mark it met with evidence")}
@@ -43,7 +43,7 @@ func TestForFindingCollectsMultipleProblemsAtOnce(t *testing.T) {
 	// distinct defect in one pass.
 	// Open, supervised but not bound to the exact next action: one unbound gap.
 	got := ForFinding(NewFacts("f9", "Multi", "next nine").
-		FollowUp("todo_9", true, true, true, true, false, false).Build())
+		FollowUp("todo_9", true, FollowUp{supervised: true}, false).Build())
 	kinds := map[string]bool{}
 	for _, g := range got {
 		kinds[g.Kind()] = true
@@ -56,7 +56,7 @@ func TestForFindingCollectsMultipleProblemsAtOnce(t *testing.T) {
 	}
 	// A known closed-but-unverified target reports the supervision gap.
 	closed := ForFinding(NewFacts("f10", "Closed", "next ten").
-		FollowUp("todo_10", true, false, true, true, false, false).Build())
+		FollowUp("todo_10", true, FollowUp{supervised: true, doneAt: new(time.Time)}, false).Build())
 	if len(closed) != 1 || closed[0].Kind() != KindFollowUpUnsupervised {
 		t.Fatalf("closed unverified target should be one unsupervised gap, got %+v", closed)
 	}
@@ -92,9 +92,34 @@ func TestForFindingDoneFindingScopedPasses(t *testing.T) {
 	}
 }
 
+func TestForFindingOwnerAbandonment(t *testing.T) {
+	closed := FollowUp{id: "child", supervised: true, doneAt: new(time.Time), cancelled: true}
+	open := FollowUp{id: "child", supervised: true, title: "Check logs"}
+	for _, test := range []struct {
+		name                     string
+		target                   FollowUp
+		known, verified, allowed bool
+	}{
+		{"cancelled", closed, true, true, true},
+		{"unknown", closed, false, true, false},
+		{"unverified", closed, true, false, false},
+		{"pending", open, true, true, false},
+		{"reopened_open", open, true, false, true},
+		{"not_cancelled", FollowUp{supervised: true, doneAt: new(time.Time)}, true, true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			facts := NewFacts("issue", "Missing logs", "Check logs").
+				FollowUp("child", test.known, test.target, test.verified).Build()
+			if gaps := ForFinding(facts); (len(gaps) == 0) != test.allowed || facts.followUps[0].completedMet {
+				t.Fatalf("unexpected coverage: %+v, gaps: %+v", facts.followUps, gaps)
+			}
+		})
+	}
+}
+
 func TestForFindingHealthyFollowUpHasNoGap(t *testing.T) {
 	got := ForFinding(NewFacts("fok", "OK", "next ok").
-		FollowUp("todo_ok", true, true, true, true, true, false).Build())
+		FollowUp("todo_ok", true, FollowUp{id: "todo_ok", supervised: true, partOf: "parent", parentID: "parent"}, false).Build())
 	if len(got) != 0 {
 		t.Fatalf("healthy bound open supervised follow-up should pass, got %+v", got)
 	}

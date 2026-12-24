@@ -57,7 +57,7 @@ func TestAutoBindThenOneClosePasses(t *testing.T) {
 		nil, nil, nil, nil, false, false, true)
 
 	before := ForFinding(NewFacts("f1", "Late freeze", next).
-		FollowUp("todo_1", true, true, true, false, openTarget.HandoffBound(next), false).Build())
+		FollowUp("todo_1", true, openTarget, false).Build())
 	if len(before) != 1 || before[0].Kind() != KindFollowUpUnbound {
 		t.Fatalf("unbound follow-up must report exactly one unbound gap, got %+v", before)
 	}
@@ -72,7 +72,7 @@ func TestAutoBindThenOneClosePasses(t *testing.T) {
 		strings.TrimRight("generic notes", "\n")+"\n"+plan.Note(), "agent", "",
 		nil, nil, nil, nil, false, false, true)
 	after := ForFinding(NewFacts("f1", "Late freeze", next).
-		FollowUp("todo_1", true, true, true, true, bound.HandoffBound(next), false).Build())
+		FollowUp("todo_1", true, bound, false).Build())
 	if len(after) != 0 {
 		t.Fatalf("after the structured auto-bind the finding must pass, got %+v", after)
 	}
@@ -80,7 +80,7 @@ func TestAutoBindThenOneClosePasses(t *testing.T) {
 
 func TestOpenUnsupervisedFollowUpStillRejected(t *testing.T) {
 	got := ForFinding(NewFacts("f2", "Block", "next y").
-		FollowUp("todo_9", true, true, false, false, false, false).Build())
+		FollowUp("todo_9", true, FollowUp{}, false).Build())
 	if len(got) != 1 || got[0].Kind() != KindFollowUpUnsupervised {
 		t.Fatalf("open unsupervised follow-up must still be rejected, got %+v", got)
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,45 +14,61 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-func TestInvestigationOwnerCancellationRecordsSourceAndClosesFollowUp(t *testing.T) {
-	t.Run("recommended", func(t *testing.T) { testOwnerCancellation(t, "Stop work") })
-	t.Run("alternative", func(t *testing.T) { testOwnerCancellation(t, "Continue") })
+func findingReceiver(t *testing.T, s *Service, title, notes, supervisor, criterion string, source ...string) Todo {
+	receiver, err := s.newTodo(t.Context(), title, notes, "conv1", "", false)
+	requireSupervisionOK(t, err)
+	requireSupervisionOK(t, s.superviseTodo(t.Context(), receiver.ID, supervisor, []string{criterion}, 0, source...))
+	return receiver
 }
 
-func testOwnerCancellation(t *testing.T, recommend string) {
-	st := taskRecoveryDatabase(t)
-	s, _, parent := findingTaskWithHub(t, st)
+func askOwnerToStop(t *testing.T, s *Service, id, recommend string) *acceptAsk {
+	reviewTask(t, s, id, map[string]any{
+		"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": reviewNeedsUser,
+		"why_owner": whyPriority, "reason": "Continue the recovery?", "recommend": recommend,
+		"options":         []map[string]string{{"label": "Stop work", "leads_to": "Abandon the recovery"}, {"label": "Continue", "leads_to": "Keep investigating"}},
+		"cost_of_waiting": "No dependent work is blocked",
+	})
+	waitFor(t, "owner card", func() bool { return askOf(s, id) != nil })
+	return askOf(s, id)
+}
+
+func TestInvestigationOwnerCancellationRecordsSourceAndClosesFollowUp(t *testing.T) {
+	for _, scenario := range []string{
+		"recommended", "alternative", "both abandoned", "completed", "ongoing", "unauthorized",
+		"superseded", "reopened", "pending", "reopened_open", "superseded_open",
+	} {
+		t.Run(scenario, func(t *testing.T) { testOwnerCancellation(t, scenario) })
+	}
+}
+
+func testOwnerCancellation(t *testing.T, scenario string) {
+	ctx, st := t.Context(), taskRecoveryDatabase(t)
+	s, parent := findingTask(t, st)
 	report := reportFindings(t, s, parent, []investigationFinding{investigateLogs})
-	ctx := context.Background()
-	receiver, err := s.newTodo(ctx, investigateLogs.Next, "", "conv1", "", false)
-	if err != nil {
-		t.Fatal(err)
+	receiver := findingReceiver(t, s, investigateLogs.Next, "", "conv1", investigateLogs.Next)
+	binding := findingDisposition{ID: investigateLogs.ID, FollowUp: receiver.ID}
+	var other Todo
+	switch scenario {
+	case "both abandoned", "completed", "ongoing", "unauthorized":
+		other = findingReceiver(t, s, investigateLogs.Next, "", "conv1", investigateLogs.Next)
+		binding = findingDisposition{ID: investigateLogs.ID, FollowUps: []string{receiver.ID, other.ID}}
 	}
-	if err := s.superviseTodo(ctx, receiver.ID, "conv1", []string{investigateLogs.Next}, 0); err != nil {
-		t.Fatal(err)
+	_, err := confirmTestFindings(s, parent.ID, report.Version, binding)
+	requireSupervisionOK(t, err)
+	recommend := "Stop work"
+	if scenario == "alternative" {
+		recommend = "Continue"
 	}
-	if _, err := confirmTestFindings(s, parent.ID, report.Version, findingDisposition{ID: investigateLogs.ID, FollowUp: receiver.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reviewErr(s, receiver.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": reviewNeedsUser, "why_owner": whyPriority, "reason": "Continue the recovery?", "recommend": recommend, "options": []map[string]string{{"label": "Stop work", "leads_to": "Abandon the requested recovery"}, {"label": "Continue", "leads_to": "Keep investigating"}}, "cost_of_waiting": "No dependent work is blocked"}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "owner card", func() bool { return askOf(s, receiver.ID) != nil })
-	ask := askOf(s, receiver.ID)
+	ask := askOwnerToStop(t, s, receiver.ID, recommend)
 	rec := postAcceptFindingDrop(s, receiver, ask, "Stop work", recommend == "Continue")
-	if rec.Code != 200 {
-		t.Fatalf("owner answer: %d %s", rec.Code, rec.Body.String())
-	}
+	failSupervisionIf(t, rec.Code != 200, "owner answer: %d %s", rec.Code, rec.Body.String())
 	rows, err := st.ListTodoDecisions(ctx, receiver.ID, false)
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("owner ledger: %+v %v", rows, err)
-	}
+	failSupervisionIf(t, err != nil || len(rows) != 1, "owner ledger: %+v %v", rows, err)
 	d := rows[0]
 	d.CreatedAt = d.CreatedAt.UTC()
 	if recommend == "Continue" {
-		if d.Source != db.DecisionCard || d.SourceMachine != "" || d.SourceSession != "" || d.SourceMessage != d.AskID || d.AskID != askDecisionPrefix+ask.AskedAt.UTC().Format(timeKeyLayout) {
-			t.Fatalf("unexpected owner card provenance: %+v", d)
-		}
+		failSupervisionIf(t, d.Source != db.DecisionCard || d.SourceMachine != "" || d.SourceSession != "" ||
+			d.SourceMessage != d.AskID || d.AskID != askDecisionPrefix+ask.AskedAt.UTC().Format(timeKeyLayout), "unexpected owner card provenance: %+v", d)
 		reviewTask(t, s, receiver.ID, rolloutDecision())
 		if next := askOf(s, receiver.ID); next == nil || next.AskedAt.Equal(ask.AskedAt) {
 			t.Fatal("expected a replacement card")
@@ -60,48 +77,77 @@ func testOwnerCancellation(t *testing.T, recommend string) {
 	if _, err := reviewErr(s, receiver.ID, map[string]any{"verdict": reviewCancelled, "note": "Stop work"}); err == nil {
 		t.Fatal("a note alone bypassed the finding guard")
 	}
-	if _, err := reviewErr(s, receiver.ID, map[string]any{"verdict": reviewCancelled, "owner_cancel_decision_id": d.ID, "note": "The owner chose to abandon the recovery."}); err != nil {
-		t.Fatal(err)
+	cancel := func(id, decision string) {
+		reviewTask(t, s, id, map[string]any{"verdict": reviewCancelled, "owner_cancel_decision_id": decision, "note": "Stop work"})
+	}
+	pending := scenario == "pending" || scenario == "superseded_open"
+	if pending {
+		requireSupervisionOK(t, s.recordFollowUpAbandonment(ctx, "conv1", receiver, d.ID))
+	} else {
+		cancel(receiver.ID, d.ID)
+		cancel(receiver.ID, d.ID)
 	}
 	got := todoNow(s, receiver.ID)
-	if got.DoneAt == nil || got.DoneBy != db.DoneByCancelled {
-		t.Fatalf("follow-up not cancelled: %+v", got)
-	}
-	source := todoNow(s, parent.ID).Supervision.Investigation
-	f := source.Items[0]
-	if !reflect.DeepEqual(f.OwnerAbandonments[receiver.ID], d) || f.Disposition.FollowUp != receiver.ID || f.Disposition.Done != "" {
-		t.Fatalf("source lost binding or fabricated completion: %+v", f)
-	}
-	if findingActionMet(got.Supervision, f.Next) {
-		t.Fatal("abandonment became a completed action")
-	}
-	currentParent := todoNow(s, parent.ID)
-	if err := s.investigationTransitionError(ctx, currentParent, currentParent.Supervision, nil); err != nil {
-		t.Fatalf("owner abandonment left the source blocked: %v", err)
-	}
+	failSupervisionIf(t, !pending && (got.DoneAt == nil || got.DoneBy != db.DoneByCancelled), "not cancelled: %+v", got)
+	f := todoNow(s, parent.ID).Supervision.Investigation.Items[0]
+	failSupervisionIf(t, !reflect.DeepEqual(f.OwnerAbandonments[receiver.ID], d) || f.Disposition.Done != "" ||
+		!slices.Equal(f.Disposition.followUpIDs(), binding.followUpIDs()), "lost binding or decision: %+v", f)
+	failSupervisionIf(t, findingActionMet(got.Supervision, f.Next), "abandonment became a completed action")
 	ledgers, err := st.ListTodoSupervision(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireSupervisionOK(t, err)
 	var persisted investigationFindings
 	for _, row := range ledgers {
 		if row.TodoID == parent.ID {
-			if err := json.Unmarshal(row.InvestigationFindings, &persisted); err != nil {
-				t.Fatal(err)
-			}
+			requireSupervisionOK(t, json.Unmarshal(row.InvestigationFindings, &persisted))
 		}
 	}
-	if len(persisted.Items) != 1 || !reflect.DeepEqual(persisted.Items[0].OwnerAbandonments[receiver.ID], d) {
-		t.Fatalf("source abandonment not durable: %+v", persisted)
-	}
+	failSupervisionIf(t, len(persisted.Items) != 1 || !reflect.DeepEqual(persisted.Items[0].OwnerAbandonments[receiver.ID], d), "source abandonment not durable: %+v", persisted)
 	raw, _ := json.Marshal(map[string]any{"id": receiver.ID})
 	out, err := s.toolTodoGet(ctx, "", "conv1", raw)
-	if err != nil || !strings.Contains(out, "owner_abandoned_follow_ups") || !strings.Contains(out, d.ID) || !strings.Contains(out, parent.ID) {
-		t.Fatalf("binding/decision not readable: %s %v", out, err)
+	failSupervisionIf(t, err != nil || !strings.Contains(out, "owner_abandoned_follow_ups") || !strings.Contains(out, d.ID) || !strings.Contains(out, parent.ID), "binding/decision not readable: %s %v", out, err)
+
+	switch scenario {
+	case "both abandoned":
+		card := askOwnerToStop(t, s, other.ID, "Stop work")
+		answer := postAcceptFindingDrop(s, other, card, "Stop work", false)
+		failSupervisionIf(t, answer.Code != 200, "second answer: %s", answer.Body.String())
+		cancel(other.ID, issueDecisionRows(t, s, other.ID)[0].ID)
+		_, err = confirmTestFindings(s, parent.ID, report.Version, binding)
+		requireSupervisionOK(t, err)
+	case "completed":
+		reviewTask(t, s, other.ID, map[string]any{"verdict": reviewAccepted})
+	case "unauthorized":
+		_, err = s.cancelTodo(ctx, other.ID, "No owner decision", nil)
+		requireSupervisionOK(t, err)
+	case "reopened", "reopened_open":
+		requireSupervisionOK(t, s.reopenTodo(ctx, receiver.ID))
+		if scenario == "reopened" {
+			_, err = s.cancelTodo(ctx, receiver.ID, "No new decision", nil)
+			requireSupervisionOK(t, err)
+		}
+	case "superseded", "superseded_open":
+		_, err = st.InsertTodoDecision(ctx, db.TodoDecisionRow{ID: "replacement", TodoID: receiver.ID, Question: d.Question,
+			Choice: "Continue", Source: db.DecisionManual, SupersedesID: d.ID, CreatedAt: time.Now()})
+		requireSupervisionOK(t, err)
 	}
-	// Cancellation must not erase the source record, and retries must be idempotent.
-	if _, err := reviewErr(s, receiver.ID, map[string]any{"verdict": reviewCancelled, "owner_cancel_decision_id": d.ID, "note": "Same owner choice."}); err != nil {
-		t.Fatal(err)
+	currentParent := todoNow(s, parent.ID)
+	if scenario == "reopened_open" || scenario == "superseded_open" {
+		live := todoNow(s, receiver.ID)
+		source := currentParent.Supervision.Investigation.Items[0]
+		failSupervisionIf(t, live.DoneAt != nil || source.OwnerAbandonments[live.ID].ID != d.ID ||
+			s.ownerAbandonedFollowUp(ctx, live, source), "expected open follow-up with obsolete abandonment")
+	}
+	aggregate := s.investigationAggregateError(ctx, currentParent, currentParent.Supervision, nil)
+	transition := s.investigationTransitionError(ctx, currentParent, currentParent.Supervision, nil)
+	_, review := reviewErr(s, parent.ID, map[string]any{"verdict": reviewAccepted, "note": "Reviewed the findings.", "checks": completeReviewChecks(currentParent)})
+	result := todoNow(s, parent.ID)
+	switch scenario {
+	case "unauthorized", "superseded", "reopened", "pending":
+		failSupervisionIf(t, aggregate == nil || transition == nil || review == nil || result.DoneAt != nil,
+			"invalid closeout: %v / %v / %v", aggregate, transition, review)
+	default:
+		failSupervisionIf(t, aggregate != nil || transition != nil || review != nil || result.DoneAt == nil || result.Supervision.State != reviewAccepted,
+			"blocked closeout: %v / %v / %v", aggregate, transition, review)
 	}
 }
 
@@ -174,32 +220,20 @@ func TestTaskDecidedRelayCannotAuthorizeOwnerAbandonment(t *testing.T) {
 			s, _, parent := findingTaskWithHub(t, st)
 			report := reportFindings(t, s, parent, []investigationFinding{investigateLogs})
 			ctx := context.Background()
-			receiver, err := s.newTodo(ctx, investigateLogs.Next, "", "conv1", "", false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := s.superviseTodo(ctx, receiver.ID, "conv1", []string{investigateLogs.Next}, 0); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := confirmTestFindings(s, parent.ID, report.Version, findingDisposition{ID: investigateLogs.ID, FollowUp: receiver.ID}); err != nil {
-				t.Fatal(err)
-			}
+			receiver := findingReceiver(t, s, investigateLogs.Next, "", "conv1", investigateLogs.Next)
+			_, err := confirmTestFindings(s, parent.ID, report.Version, findingDisposition{ID: investigateLogs.ID, FollowUp: receiver.ID})
+			requireSupervisionOK(t, err)
 			recommend := "Continue"
 			if recommended {
 				recommend = "Stop work"
 			}
-			if _, err := reviewErr(s, receiver.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": reviewNeedsUser, "why_owner": whyPriority, "reason": "Continue the recovery?", "recommend": recommend, "options": []map[string]string{{"label": "Stop work", "leads_to": "Abandon the recovery"}, {"label": "Continue", "leads_to": "Keep investigating"}}, "cost_of_waiting": "No dependent work is blocked"}); err != nil {
-				t.Fatal(err)
-			}
-			waitFor(t, "owner card", func() bool { return askOf(s, receiver.ID) != nil })
+			askOwnerToStop(t, s, receiver.ID, recommend)
 			raw, _ := json.Marshal(map[string]any{"todo_id": receiver.ID, "option": "Stop work", "said": "The owner told me to stop"})
 			if _, err := s.toolTaskDecided(ctx, "server", "conv1", raw); err != nil {
 				t.Fatal(err)
 			}
 			rows, err := st.ListTodoDecisions(ctx, receiver.ID, false)
-			if err != nil || len(rows) != 1 || rows[0].SourceMachine != "server" || rows[0].SourceSession != "conv1" {
-				t.Fatalf("relay lost its provenance: %+v %v", rows, err)
-			}
+			failSupervisionIf(t, err != nil || len(rows) != 1 || rows[0].SourceMachine != "server" || rows[0].SourceSession != "conv1", "relay lost its provenance: %+v %v", rows, err)
 			if err := s.recordFollowUpAbandonment(ctx, "conv1", todoNow(s, receiver.ID), rows[0].ID); err == nil {
 				t.Fatal("an Agent-relayed choice authorized owner abandonment")
 			}

@@ -623,21 +623,9 @@ func TestIssue17981SplitAndCrossDirectionFollowUps(t *testing.T) {
 	s, todo := findingTask(t, todoTestDB(t))
 	report := reportFindings(t, s, todo, []investigationFinding{investigateLogs})
 
-	exact, err := s.newTodo(ctx, "Fix the missing log", "", "conv1", "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.superviseTodo(ctx, exact.ID, "conv1", []string{investigateLogs.Next}, 0, "plan"); err != nil {
-		t.Fatal(err)
-	}
+	exact := findingReceiver(t, s, "Fix the missing log", "", "conv1", investigateLogs.Next, "plan")
 
-	cross, err := s.newTodo(ctx, "Harden request logging", "Completes: "+investigateLogs.Next, "conv1", "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.superviseTodo(ctx, cross.ID, "lead2", []string{"Logging hardening is deployed"}, 0, "plan"); err != nil {
-		t.Fatal(err)
-	}
+	cross := findingReceiver(t, s, "Harden request logging", "Completes: "+investigateLogs.Next, "lead2", "Logging hardening is deployed", "plan")
 	if _, _, err := s.updateSupervision(ctx, cross.ID, func(v *Supervision) bool {
 		v.SupervisorSource = "plan"
 		return true
@@ -680,13 +668,7 @@ func TestIssue17981FollowUpBindingRejectsSpoofAndKeepsLegacy(t *testing.T) {
 	t.Run("legacy_single_id", func(t *testing.T) {
 		s, todo := findingTask(t, todoTestDB(t))
 		report := reportFindings(t, s, todo, []investigationFinding{investigateLogs})
-		child, err := s.newTodo(ctx, "Fix the missing log", "", "conv1", "", false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.superviseTodo(ctx, child.ID, "conv1", []string{investigateLogs.Next}, 0, "plan"); err != nil {
-			t.Fatal(err)
-		}
+		child := findingReceiver(t, s, "Fix the missing log", "", "conv1", investigateLogs.Next, "plan")
 		if _, err := confirmTestFindings(s, todo.ID, report.Version, findingDisposition{
 			ID: investigateLogs.ID, FollowUp: child.ID,
 		}); err != nil {
@@ -697,13 +679,7 @@ func TestIssue17981FollowUpBindingRejectsSpoofAndKeepsLegacy(t *testing.T) {
 	t.Run("part_of_binding_with_own_criteria", func(t *testing.T) {
 		s, todo := findingTask(t, todoTestDB(t))
 		report := reportFindings(t, s, todo, []investigationFinding{investigateLogs})
-		child, err := s.newTodo(ctx, "Production logging follow-up", "Owned by another direction", "conv1", "", false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.superviseTodo(ctx, child.ID, "conv1", []string{"Dedicated logging policy is live"}, 0, "plan"); err != nil {
-			t.Fatal(err)
-		}
+		child := findingReceiver(t, s, "Production logging follow-up", "Owned by another direction", "conv1", "Dedicated logging policy is live", "plan")
 		part := todo.ID
 		if _, err := s.editTodo(ctx, child.ID, db.TodoEdit{PartOf: &part}); err != nil {
 			t.Fatal(err)
@@ -718,20 +694,8 @@ func TestIssue17981FollowUpBindingRejectsSpoofAndKeepsLegacy(t *testing.T) {
 	t.Run("unrelated_second_receiver_rejects_split", func(t *testing.T) {
 		s, todo := findingTask(t, todoTestDB(t))
 		report := reportFindings(t, s, todo, []investigationFinding{investigateLogs})
-		good, err := s.newTodo(ctx, "Fix the missing log", "", "conv1", "", false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.superviseTodo(ctx, good.ID, "conv1", []string{investigateLogs.Next}, 0, "plan"); err != nil {
-			t.Fatal(err)
-		}
-		spoof, err := s.newTodo(ctx, "Unrelated production task", "No finding reference", "conv1", "", false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.superviseTodo(ctx, spoof.ID, "conv1", []string{"Some unrelated criterion"}, 0, "plan"); err != nil {
-			t.Fatal(err)
-		}
+		good := findingReceiver(t, s, "Fix the missing log", "", "conv1", investigateLogs.Next, "plan")
+		spoof := findingReceiver(t, s, "Unrelated production task", "No finding reference", "conv1", "Some unrelated criterion", "plan")
 		if _, err := confirmTestFindings(s, todo.ID, report.Version, findingDisposition{
 			ID: investigateLogs.ID, FollowUps: []string{good.ID, spoof.ID},
 		}); err == nil {
