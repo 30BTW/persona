@@ -401,7 +401,7 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
         titleKey: "settings-ui-layout.item_sidebar_conv_row_machine",
         descKey: "settings-ui-layout.item_sidebar_conv_row_machine_desc",
         icon: "machine",
-        defaultVisibility: "pinned",
+        defaultVisibility: "hidden",
       },
       {
         id: "core/navigation.conversation-row-origin",
@@ -429,7 +429,7 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
         titleKey: "settings-ui-layout.item_sidebar_conv_row_direction_badge",
         descKey: "settings-ui-layout.item_sidebar_conv_row_direction_badge_desc",
         icon: "target",
-        defaultVisibility: "hidden",
+        defaultVisibility: "pinned",
       },
     ],
   },
