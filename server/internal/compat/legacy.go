@@ -23,6 +23,14 @@ func FormerMorningRoutine4() string {
 	return strings.TrimSuffix(morningRoutineFormer4, "\n") // The renderer omitted the file's final newline.
 }
 
+//go:embed routine_evening_former3.md
+var eveningRoutineFormer3 string
+
+// FormerEveningRoutine3 returns the saved default before the closing question about Reminders was dropped.
+func FormerEveningRoutine3() string {
+	return strings.TrimSuffix(eveningRoutineFormer3, "\n") // The renderer omitted the file's final newline.
+}
+
 const (
 	Feature             = nodeproto.PersonaContracts
 	StateDir            = ".jarvis"

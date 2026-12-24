@@ -721,7 +721,11 @@ func FormerMorningRoutines() []string {
 	}
 }
 func FormerEveningRoutines() []string {
-	return []string{render("assistant/routine_evening_former1", nil), render("assistant/routine_evening_former2", nil)}
+	return []string{
+		render("assistant/routine_evening_former1", nil),
+		render("assistant/routine_evening_former2", nil),
+		compat.FormerEveningRoutine3(),
+	}
 }
 
 // RenderLostTasks tells an assistant conversation that a restart stopped its background tasks (assistant/lost_tasks).
