@@ -1728,12 +1728,7 @@ func (s *Service) Resync(ctx context.Context) {
 func (s *Service) seedBookSessionViews(ctx context.Context, cfg Settings) (map[string]*SessionView, func(string, string) *SessionView, map[string]shownTitle, bool) {
 	views := map[string]*SessionView{}
 	view := func(id, machine string) *SessionView {
-		v := views[id]
-		if v == nil {
-			v = &SessionView{MachineID: machine, SessionID: id}
-			views[id] = v
-		}
-		return v
+		return swarmboard.SessionViewOf(views, id, func() string { return machine })
 	}
 	titles, ok := s.conversationTitles()
 	partial := !ok
@@ -1781,17 +1776,20 @@ func (s *Service) seedBookSessionViews(ctx context.Context, cfg Settings) (map[s
 func (s *Service) snapshot(ctx context.Context) Snapshot {
 	cfg := s.settings(ctx)
 	views, view, titles, partial := s.seedBookSessionViews(ctx, cfg)
+	hosted := func(id string) *SessionView { // a missing row's computer is the one hosting id
+		return swarmboard.SessionViewOf(views, id, func() string { return s.directionMachine(ctx, cfg, id) })
+	}
 	snap := Snapshot{Partial: partial, TasksKernel: true}
 	directions, ok := s.directionViews(ctx)
 	snap.Partial = snap.Partial || !ok
 	for id, d := range directions {
-		view(id, s.directionMachine(ctx, cfg, id)).Direction = d
+		hosted(id).Direction = d
 	}
 	// The same canonical name as the direction tree is the active conversation's
 	// identity on every client. Keep its stored ordinary title for when it ends.
 	for id, name := range s.directionSessionNames(ctx, cfg, titles) {
 		if d := s.directionOf(id); name != "" && (d == nil || d.Outside == nil) {
-			view(id, s.directionMachine(ctx, cfg, id)).Title = name
+			hosted(id).Title = name
 		}
 	}
 	snap.Tasks = s.schedule().TaskViews(ctx)
@@ -1805,7 +1803,7 @@ func (s *Service) snapshot(ctx context.Context) Snapshot {
 	queued, ok := s.queuedRelays()
 	snap.Partial = snap.Partial || !ok
 	for id, q := range queued {
-		view(id, s.directionMachine(ctx, cfg, id)).Queued = q
+		hosted(id).Queued = q
 	}
 	kept, ok := s.keptMessages().Views(ctx)
 	snap.Partial = snap.Partial || !ok
@@ -1822,7 +1820,7 @@ func (s *Service) snapshot(ctx context.Context) Snapshot {
 		v.Undelivered = append(v.Undelivered, q...) // a logical conversation's input that has not gone in (logical_undelivered.go)
 	}
 	for _, id := range s.heldConversations() {
-		view(id, s.directionMachine(ctx, cfg, id)).Supervising = true // a supervision message started its turn: not pushed (supervise_digest.go)
+		hosted(id).Supervising = true // a supervision message started its turn: not pushed (supervise_digest.go)
 	}
 	if cfg.Main != "" { // Keep the machine supplied by earlier runtime fields when they created the row.
 		view(cfg.Main, cfg.mainRouteMachine()).Title = mainTitle // never its first message, a model's name or a rename (#1313)

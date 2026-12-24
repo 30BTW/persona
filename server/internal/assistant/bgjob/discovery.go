@@ -44,13 +44,14 @@ func (m *Module) discoverLongRunning(ctx context.Context, st Store, now time.Tim
 	if !ok {
 		return
 	}
-	owner, ok := m.discoveryOwner(ctx, st)
-	if !ok {
-		return
-	}
-	// Only providers with a registered probe or a jobs.changed hint are known.
+	// Only providers with a registered probe or a jobs.changed hint are known. With none there is nothing to enroll, so
+	// the owner is not worked out (that can ask the hub for the device list, #40003) and the next round looks again.
 	providers := lister.JobProviders()
 	if len(providers) == 0 {
+		return
+	}
+	owner, ok := m.discoveryOwner(ctx, st)
+	if !ok {
 		return
 	}
 	m.discoverNext = now.Add(discoveryInterval)

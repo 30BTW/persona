@@ -3,6 +3,7 @@ package swarmboard
 import (
 	"cmp"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -39,6 +40,17 @@ func CollectSessions[T any](
 		}
 	}
 	return found, nonAssistant
+}
+
+// SessionViewOf is conversation id's row in views. A missing row is added on the computer machine names, which is
+// asked only then: working it out can read the hub's device list (#40003).
+func SessionViewOf(views map[string]*assistantwire.SessionView, id string, machine func() string) *assistantwire.SessionView {
+	v := views[id]
+	if v == nil {
+		v = &assistantwire.SessionView{MachineID: machine(), SessionID: id}
+		views[id] = v
+	}
+	return v
 }
 
 // ResolveMode selects how ResolveMachine resolves a conversation's hosting computer.

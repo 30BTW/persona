@@ -107,3 +107,106 @@ func TestDiscoveryLateBindingAndInvalidKeys(t *testing.T) {
 		}
 	}
 }
+
+// routedFixture routes the background supervisor as the assistant does, which asks the hub's device list whether its
+// computer is there: online is the answer (a failed read counts as offline), deviceReads how often it was asked.
+type routedFixture struct {
+	*reconcileFixture
+	online      bool
+	deviceReads int
+}
+
+func (f *routedFixture) JobRoute(ctx context.Context, id string) (string, string, bool, bool) {
+	if id != "" && id != f.profile.Main {
+		f.deviceReads++
+		f.eligible[id] = f.online
+	}
+	return f.reconcileFixture.JobRoute(ctx, id)
+}
+
+// routedDiscovery is a module on a routedFixture with no provider yet; the jobs its providers declare are apart from
+// the history's sources, of which there are none.
+func routedDiscovery(t *testing.T) (*Module, *routedFixture, *discoveryFleet) {
+	t.Helper()
+	f := &routedFixture{reconcileFixture: newReconcileFixture(), online: true}
+	fleet := &discoveryFleet{reconcileFixture: f.reconcileFixture}
+	var b Binding
+	b.Bind(fleet)
+	m := WithExtensions(f, &fixture{snapshots: []w.JobSnapshot{}}, &b)
+	return &m, f, fleet
+}
+
+func (f *routedFixture) declare(jobs ...string) {
+	f.fixture.snapshots = nil
+	for _, key := range jobs {
+		f.fixture.snapshots = append(f.fixture.snapshots, w.JobSnapshot{JobKey: key, State: w.StateRunning, LongRunning: true})
+	}
+}
+
+func (f *routedFixture) owner(jobKey string) string {
+	for _, j := range f.jobs {
+		if j.ProbeSpec.JobKey == jobKey {
+			return string(j.SupervisorID)
+		}
+	}
+	return ""
+}
+
+func TestRoundWithoutProvidersNeverAsksForDevices(t *testing.T) {
+	m, f, fleet := routedDiscovery(t)
+	now := time.Date(2030, 2, 3, 12, 0, 0, 0, time.UTC)
+	for range 5 {
+		now = now.Add(5 * time.Second)
+		m.round(t.Context(), "", now, false)
+	}
+	if f.deviceReads != 0 || !m.discoverNext.IsZero() || f.saves != 0 {
+		t.Fatalf("idle rounds: %d device reads, next discovery %v, %d saves", f.deviceReads, m.discoverNext, f.saves)
+	}
+
+	// Those rounds used up no discovery period: the first provider is looked at in the very next one.
+	fleet.providers = []string{"alpha"}
+	f.declare("job-a")
+	now = now.Add(5 * time.Second)
+	m.round(t.Context(), "", now, false)
+	if f.deviceReads != 1 || f.owner("job-a") != "bg" || !m.discoverNext.Equal(now.Add(discoveryInterval)) {
+		t.Fatalf("first provider: %d device reads, owner %q, next discovery %v", f.deviceReads, f.owner("job-a"), m.discoverNext)
+	}
+	m.round(t.Context(), "", now.Add(5*time.Second), false)
+	if f.deviceReads != 1 {
+		t.Fatalf("a round within the discovery period asked for devices: %d reads", f.deviceReads)
+	}
+}
+
+func TestDiscoveryDecidesTheOwnerOnTheDevicesOfItsOwnRound(t *testing.T) {
+	m, f, fleet := routedDiscovery(t)
+	fleet.providers = []string{"alpha"}
+	now := time.Date(2030, 2, 3, 13, 0, 0, 0, time.UTC)
+	for i, step := range []struct {
+		job    string
+		online bool
+		owner  string
+	}{{"job-a", true, "bg"}, {"job-b", false, "main"}, {"job-c", true, "bg"}} {
+		f.online = step.online
+		f.declare(step.job)
+		m.discoverLongRunning(t.Context(), f, now)
+		if got := f.owner(step.job); got != step.owner || f.deviceReads != i+1 {
+			t.Fatalf("%s with the supervisor's computer online %t: owner %q, want %q; %d device reads, want %d",
+				step.job, step.online, got, step.owner, f.deviceReads, i+1)
+		}
+		now = now.Add(discoveryInterval)
+	}
+
+	// A line nobody can own uses up no discovery period: the next round asks again, and enrolls it once somebody can.
+	f.profile.Main, f.online = "", false
+	f.declare("job-d")
+	next := m.discoverNext
+	m.discoverLongRunning(t.Context(), f, now)
+	if f.owner("job-d") != "" || !m.discoverNext.Equal(next) || f.deviceReads != 4 {
+		t.Fatalf("unroutable line: owner %q, next discovery %v, %d device reads", f.owner("job-d"), m.discoverNext, f.deviceReads)
+	}
+	f.online = true
+	m.discoverLongRunning(t.Context(), f, now.Add(5*time.Second))
+	if f.owner("job-d") != "bg" || f.deviceReads != 5 {
+		t.Fatalf("routable again: owner %q, %d device reads", f.owner("job-d"), f.deviceReads)
+	}
+}
