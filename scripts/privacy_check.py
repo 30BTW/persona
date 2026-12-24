@@ -458,8 +458,10 @@ def module_paths():
         if f:
             m = re.search(r"^module\s+(\S+)", open(os.path.join(ROOT, f), encoding="utf-8").read(), re.M)
             if m:
-                out.append(m.group(1).split("/")[0:3])
-    return re.compile("|".join(re.escape("/".join(p)) for p in out), re.I) if out else None
+                out.append("/".join(m.group(1).split("/")[0:3]))
+    # Many modules share a prefix, and re retries every repeated branch at each position. Keep the first-seen order:
+    # the first branch that matches wins.
+    return re.compile("|".join(map(re.escape, dict.fromkeys(out))), re.I) if out else None
 
 
 # Not part of a longer dotted run of digits (a version, an OID): a digit, or a dot with a digit past it, on either side.
