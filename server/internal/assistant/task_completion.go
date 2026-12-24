@@ -254,7 +254,7 @@ func (s *Service) resumedRoundStop(ctx context.Context, t Todo, at time.Time) ta
 func resumedRoundStopRead(ctx context.Context, s *Service, t Todo, at time.Time, read func(context.Context, string, string) ([]proto.Item, bool)) taskapp.RoundStop {
 	e, known := s.turnOf(ctx, t.ID)
 	progKind, progAt, _ := supervisionTimes(t.Supervision)
-	return taskapp.ResumedRoundStop(ctx, roundbind.InterruptedSinceResumed(known, e.State == turnInterrupted, e.At, at, progKind, progAt), t.Agents,
+	return taskapp.ResumedRoundStop(ctx, roundbind.InterruptedSinceResumed(known, e.State == turnInterrupted, e.At, at, progKind, progAt), slices.DeleteFunc(slices.Clone(t.Agents), func(a TodoAgent) bool { return a.Source == sourceReview }),
 		func(a TodoAgent) (string, string, *time.Time) { return a.MachineID, a.SessionID, a.ReleasedAt }, read, s.readNodeSession, at)
 }
 
