@@ -34,6 +34,10 @@ func (plansUnreadable) TaskPlan(context.Context, string) (*db.TaskPlanRow, error
 	return nil, errors.New("synthetic: plans cannot be read")
 }
 
+func (plansUnreadable) TaskPlansByID(context.Context, []string) ([]db.TaskPlanRow, error) {
+	return nil, errors.New("synthetic: plans cannot be read")
+}
+
 // A task's page says who its plan names until an Agent works on the task. The launch is the one the manager resolved; an
 // extension's token is not told.
 func TestTaskDetailNamesWhoItsPlanStarts(t *testing.T) {

@@ -662,13 +662,7 @@ func (s *taskCardOutboundStore) TaskPlans(_ context.Context, conversation string
 func (s *taskCardOutboundStore) TaskPlansByID(_ context.Context, ids []string) ([]db.TaskPlanRow, error) {
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
-	var out []db.TaskPlanRow
-	for _, id := range ids {
-		if p, ok := s.plans[id]; ok {
-			out = append(out, p)
-		}
-	}
-	return out, nil
+	return memPlansByID(s.plans, ids), nil
 }
 
 func (s *taskCardOutboundStore) UpdateTaskPlan(_ context.Context, id, from, to string, tasks json.RawMessage, _ time.Time) (bool, error) {

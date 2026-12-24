@@ -178,6 +178,10 @@ func (s *reviewStore) StartedTaskPlansForTodo(context.Context, string) ([]db.Tas
 	return nil, nil
 }
 
+func (s *reviewStore) StartedTaskPlansForTodos(context.Context, []string) ([]db.TaskPlanRow, error) {
+	return nil, nil
+}
+
 func (s *reviewStore) TodoRolePipeline(_ context.Context, id string) (*db.TodoRolePipelineRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

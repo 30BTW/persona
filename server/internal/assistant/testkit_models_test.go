@@ -262,6 +262,11 @@ func (st *profileTaskStore) TaskPlan(_ context.Context, id string) (*db.TaskPlan
 	p.Tasks = slices.Clone(p.Tasks)
 	return &p, nil
 }
+func (st *profileTaskStore) TaskPlansByID(_ context.Context, ids []string) ([]db.TaskPlanRow, error) {
+	st.planMu.Lock()
+	defer st.planMu.Unlock()
+	return memPlansByID(st.plans, ids), nil
+}
 func (st *profileTaskStore) UpdateTaskPlan(_ context.Context, id, from, to string, tasks json.RawMessage, at time.Time) (bool, error) {
 	st.planMu.Lock()
 	defer st.planMu.Unlock()

@@ -68,14 +68,7 @@ func (s *ownerResultDurableStore) TaskPlans(_ context.Context, conversation stri
 func (s *ownerResultDurableStore) TaskPlansByID(_ context.Context, ids []string) ([]db.TaskPlanRow, error) {
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
-	var out []db.TaskPlanRow
-	for _, id := range ids {
-		if p, ok := s.plans[id]; ok {
-			p.Tasks = slices.Clone(p.Tasks)
-			out = append(out, p)
-		}
-	}
-	return out, nil
+	return memPlansByID(s.plans, ids), nil
 }
 
 func (s *ownerResultDurableStore) UpdateTaskPlan(_ context.Context, id, from, to string, tasks json.RawMessage, at time.Time) (bool, error) {

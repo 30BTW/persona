@@ -1738,7 +1738,6 @@ func (s *rolePlanMemStore) CreateTaskPlan(_ context.Context, p db.TaskPlanRow) e
 	s.plans[p.ID] = p
 	return nil
 }
-
 func (s *rolePlanMemStore) TaskPlan(_ context.Context, id string) (*db.TaskPlanRow, error) {
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
@@ -1749,7 +1748,11 @@ func (s *rolePlanMemStore) TaskPlan(_ context.Context, id string) (*db.TaskPlanR
 	cp := row
 	return &cp, nil
 }
-
+func (s *rolePlanMemStore) TaskPlansByID(_ context.Context, ids []string) ([]db.TaskPlanRow, error) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	return memPlansByID(s.plans, ids), nil
+}
 func (s *rolePlanMemStore) TaskPlans(_ context.Context, conv string) ([]db.TaskPlanRow, error) {
 	s.pmu.Lock()
 	defer s.pmu.Unlock()

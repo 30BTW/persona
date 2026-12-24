@@ -61,13 +61,7 @@ func (m *memRuntimeLoopStore) TaskPlans(_ context.Context, conv string) ([]db.Ta
 func (m *memRuntimeLoopStore) TaskPlansByID(_ context.Context, ids []string) ([]db.TaskPlanRow, error) {
 	m.pmu.Lock()
 	defer m.pmu.Unlock()
-	var out []db.TaskPlanRow
-	for _, id := range ids {
-		if r, ok := m.plans[id]; ok {
-			out = append(out, r)
-		}
-	}
-	return out, nil
+	return memPlansByID(m.plans, ids), nil
 }
 
 func (m *memRuntimeLoopStore) UpdateTaskPlan(_ context.Context, id, from, to string, tasks json.RawMessage, at time.Time) (bool, error) {

@@ -1064,24 +1064,22 @@ func newAdmissionQueueRestartStore() *admissionQueueRestartStore {
 func (st *admissionQueueRestartStore) CreateTaskPlan(ctx context.Context, p db.TaskPlanRow) error {
 	return st.book.CreateTaskPlan(ctx, p)
 }
-
 func (st *admissionQueueRestartStore) TaskPlan(ctx context.Context, id string) (*db.TaskPlanRow, error) {
 	return st.book.TaskPlan(ctx, id)
 }
-
+func (st *admissionQueueRestartStore) TaskPlansByID(ctx context.Context, ids []string) ([]db.TaskPlanRow, error) {
+	return st.book.TaskPlansByID(ctx, ids)
+}
 func (st *admissionQueueRestartStore) UpdateTaskPlan(ctx context.Context, id, from, to string, tasks json.RawMessage, at time.Time) (bool, error) {
 	return st.book.UpdateTaskPlan(ctx, id, from, to, tasks, at)
 }
-
 func (st *admissionQueueRestartStore) TaskPlans(ctx context.Context, conversation string) ([]db.TaskPlanRow, error) {
 	rows, err := st.book.TaskPlansQueued(ctx, time.Time{})
 	return slices.DeleteFunc(rows, func(row db.TaskPlanRow) bool { return row.Conversation != conversation }), err
 }
-
 func (st *admissionQueueRestartStore) TaskPlansQueued(ctx context.Context, at time.Time) ([]db.TaskPlanRow, error) {
 	return st.book.TaskPlansQueued(ctx, at)
 }
-
 func (*admissionQueueRestartStore) AppendFeed(context.Context, db.FeedRow) error { return nil }
 
 func (st *admissionQueueRestartStore) FailTodo(_ context.Context, id, startError string, at time.Time, _ ...*db.TodoRun) (*db.TodoRow, error) {

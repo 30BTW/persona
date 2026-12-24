@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistant/traytell"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/domainkit/opt"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -226,7 +227,7 @@ func (s *Service) todosRecount() {
 
 // todosRead is a recount's lightweight read of the live to-dos; its failure is logged once, until a count is kept.
 func (s *Service) todosRead() {
-	ctx, cancel := context.WithTimeout(s.runCtx(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(db.Background(s.runCtx()), 30*time.Second)
 	defer cancel()
 	if err := s.countTodosLight(ctx); err != nil && s.fleet.live.counts.todos.tracker.MarkFailing() {
 		s.logf("counts: the to-dos could not be counted: %v", err)

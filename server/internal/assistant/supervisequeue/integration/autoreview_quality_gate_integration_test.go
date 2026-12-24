@@ -179,6 +179,24 @@ func (s *autoReviewStore) TaskPlan(_ context.Context, id string) (*db.TaskPlanRo
 	return &cp, nil
 }
 
+func (s *autoReviewStore) TaskPlansByID(_ context.Context, ids []string) ([]db.TaskPlanRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []db.TaskPlanRow
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if p, ok := s.plans[id]; ok {
+			p.Tasks = slices.Clone(p.Tasks)
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 func (s *autoReviewStore) persistedAutoReview(todoID string) (map[string]any, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

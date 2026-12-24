@@ -33,17 +33,24 @@ func (s *sotaDispatchStore) CreateTaskPlan(_ context.Context, plan db.TaskPlanRo
 	s.plans <- plan
 	return nil
 }
-
-func (s *sotaDispatchStore) TaskPlan(_ context.Context, id string) (*db.TaskPlanRow, error) {
+func (s *sotaDispatchStore) TaskPlan(ctx context.Context, id string) (*db.TaskPlanRow, error) {
+	if rows, _ := s.TaskPlansByID(ctx, []string{id}); len(rows) > 0 {
+		return &rows[0], nil
+	}
+	return nil, db.ErrTaskPlanNotFound
+}
+func (s *sotaDispatchStore) TaskPlansByID(_ context.Context, ids []string) (out []db.TaskPlanRow, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	row, ok := s.rows[id]
-	if !ok {
-		return nil, db.ErrTaskPlanNotFound
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if row, ok := s.rows[id]; ok && !seen[id] {
+			seen[id], row.Tasks = true, slices.Clone(row.Tasks)
+			out = append(out, row)
+		}
 	}
-	return &row, nil
+	return out, nil
 }
-
 func (s *sotaDispatchStore) UpdateTaskPlan(_ context.Context, id, from, to string, tasks json.RawMessage, at time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -55,12 +62,13 @@ func (s *sotaDispatchStore) UpdateTaskPlan(_ context.Context, id, from, to strin
 	s.rows[id] = row
 	return true, nil
 }
-
 func (*sotaDispatchStore) PutModelRouting(context.Context, db.ModelRoutingRow) error { return nil }
 func (*sotaDispatchStore) PutPlacement(context.Context, db.PlacementRow) error       { return nil }
-
 func (*sotaDispatchStore) StartedTaskPlansForTodo(context.Context, string) ([]db.TaskPlanRow, error) {
-	return nil, nil // The fixture's to-dos have no execution history.
+	return nil, nil
+} // The fixture's to-dos have no execution history.
+func (*sotaDispatchStore) StartedTaskPlansForTodos(context.Context, []string) ([]db.TaskPlanRow, error) {
+	return nil, nil
 }
 
 func TestMCPAssistantSurfacesDispatchAndRollback(t *testing.T) {
@@ -69,24 +77,15 @@ func TestMCPAssistantSurfacesDispatchAndRollback(t *testing.T) {
 	connectTaskNode(t, h, "box")
 	const mainID, leaderID = "main-session", "direction-session"
 	store := &sotaDispatchStore{meshStore: newMeshStore(), plans: make(chan db.TaskPlanRow, 4), rows: make(map[string]db.TaskPlanRow)}
-	if err := store.PutSetting(ctx, "assistant", assistant.Settings{Main: mainID, MachineID: "box", Leaders: []string{leaderID}}); err != nil {
-		t.Fatal(err)
-	}
-	visibility := assistantwire.ToolVisibilityPolicies{Roles: map[assistantwire.ToolVisibilityRole]assistantwire.ToolVisibilityRule{
-		assistantwire.ToolRoleMain: {Denylist: []string{toolfold.AdvancedSendTool}},
-	}}
-	if err := store.PutSetting(ctx, "assistant.tool_visibility", visibility); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.PutSetting(ctx, schedule.TasksKey, []schedule.Task{{
-		ID: "fu_example", Title: "Review", Prompt: "Review progress", Repeat: schedule.RepeatOnce, SessionID: mainID,
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.PutSetting(ctx, schedule.RunsKey, []schedule.ScheduleRun{{
-		ID: "run-example", RefID: "fu_example", SessionID: mainID, At: time.Now(), Status: "ok",
-	}}); err != nil {
-		t.Fatal(err)
+	for key, val := range map[string]any{
+		"assistant":                 assistant.Settings{Main: mainID, MachineID: "box", Leaders: []string{leaderID}},
+		"assistant.tool_visibility": assistantwire.ToolVisibilityPolicies{Roles: map[assistantwire.ToolVisibilityRole]assistantwire.ToolVisibilityRule{assistantwire.ToolRoleMain: {Denylist: []string{toolfold.AdvancedSendTool}}}},
+		schedule.TasksKey:           []schedule.Task{{ID: "fu_example", Title: "Review", Prompt: "Review progress", Repeat: schedule.RepeatOnce, SessionID: mainID}},
+		schedule.RunsKey:            []schedule.ScheduleRun{{ID: "run-example", RefID: "fu_example", SessionID: mainID, At: time.Now(), Status: "ok"}},
+	} {
+		if err := store.PutSetting(ctx, key, val); err != nil {
+			t.Fatal(err)
+		}
 	}
 	setManagerJSON(t, h, "assistant.sota_tool_surface", true)
 	svc := connectAssistant(t, h, store).svc

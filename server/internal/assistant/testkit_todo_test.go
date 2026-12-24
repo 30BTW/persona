@@ -843,24 +843,19 @@ func (m *orchPolicyMemStore) TodoRepositories(_ context.Context, id string) (rep
 func (m *orchPolicyMemStore) CreateTodoWithRepositories(context.Context, db.TodoRow, repository.CreateBindings) error {
 	return nil
 }
-
 func (m *orchPolicyMemStore) SetTodoRepositories(context.Context, string, repository.SetInput) (repository.TaskSet, error) {
 	return repository.TaskSet{}, nil
 }
-
 func (m *orchPolicyMemStore) SetTodoRepositoryLinks(context.Context, string, string, repository.LinksInput) (repository.TaskSet, error) {
 	return repository.TaskSet{}, nil
 }
-
 func (m *orchPolicyMemStore) TaskPlansQueued(_ context.Context, _ time.Time) ([]db.TaskPlanRow, error) {
 	return append([]db.TaskPlanRow(nil), m.plans...), nil
 }
-
 func (m *orchPolicyMemStore) CreateTaskPlan(_ context.Context, row db.TaskPlanRow) error {
 	m.plans = append(m.plans, row)
 	return nil
 }
-
 func (m *orchPolicyMemStore) TaskPlan(_ context.Context, id string) (*db.TaskPlanRow, error) {
 	for i := range m.plans {
 		if m.plans[i].ID == id {
@@ -870,7 +865,9 @@ func (m *orchPolicyMemStore) TaskPlan(_ context.Context, id string) (*db.TaskPla
 	}
 	return nil, nil
 }
-
+func (m *orchPolicyMemStore) TaskPlansByID(_ context.Context, ids []string) ([]db.TaskPlanRow, error) {
+	return memPlanSliceByID(m.plans, ids), nil
+}
 func (m *orchPolicyMemStore) TaskPlans(_ context.Context, conv string) ([]db.TaskPlanRow, error) {
 	var out []db.TaskPlanRow
 	for _, r := range m.plans {
@@ -880,21 +877,16 @@ func (m *orchPolicyMemStore) TaskPlans(_ context.Context, conv string) ([]db.Tas
 	}
 	return out, nil
 }
-
 func (m *orchPolicyMemStore) UpdateTaskPlan(_ context.Context, id, fromState, toState string, tasks json.RawMessage, at time.Time) (bool, error) {
 	for i := range m.plans {
 		if m.plans[i].ID == id && (fromState == "" || m.plans[i].State == fromState) {
-			m.plans[i].State = toState
-			m.plans[i].Tasks = tasks
-			m.plans[i].UpdatedAt = at
+			m.plans[i].State, m.plans[i].Tasks, m.plans[i].UpdatedAt = toState, tasks, at
 			return true, nil
 		}
 	}
 	return false, nil
 }
-
 func (m *orchPolicyMemStore) AppendFeed(context.Context, db.FeedRow) error { return nil }
-
 func (m *orchPolicyMemStore) Feed(context.Context, string, time.Time, int) ([]db.FeedRow, error) {
 	return nil, nil
 }
