@@ -1017,7 +1017,7 @@ func formatTodoWithSupervision(t Todo, supervision *Supervision) Todo {
 	if out.Cancelled() {
 		// Cancellation is stored as a closed row. Derive its independent outcome at the API boundary so every client,
 		// including one without a supervision ledger, can keep it out of Completed (#5732).
-		out.directCancel = out.DoneBy == db.DoneByCancelled
+		out.directCancel = projection.DirectCancelOverride(out.DoneBy, out.DoneReason)
 		if out.CancelledAt == nil {
 			out.CancelledAt = out.DoneAt
 		}
@@ -1821,10 +1821,10 @@ func (s *Service) todoRoutes() {
 			return
 		}
 
-		var title, cwd, agent string
+		var title, cwd, agent, startErr string
 		c, found, getErr := s.sessionNow(r.Context(), mid, sid)
 		if found {
-			title, cwd, agent = c.Title, c.Cwd, c.Agent
+			title, cwd, agent, startErr = c.Title, c.Cwd, c.Agent, c.StartError
 		}
 		// A run its computer does not list answers by the computer. On one that is on, the owner's token gets 409
 		// agent_not_listed, to be tried again, only when the live node confirms the session missing
@@ -1865,7 +1865,7 @@ func (s *Service) todoRoutes() {
 				return
 			}
 		}
-		if err := s.linkTodoAgentMembership(r.Context(), todoID, mid, sid, title, cwd, agent, "", "manual", "", todoAgentLinkMode{handedOver: func(t Todo) bool {
+		if err := s.linkTodoAgentMembership(r.Context(), todoID, mid, sid, title, cwd, agent, startErr, "manual", "", todoAgentLinkMode{handedOver: func(t Todo) bool {
 			return !slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.active() && a.MachineID == mid && a.SessionID == sid })
 		}}); err != nil { // linked again, it is only refreshed
 			todoErr(w, err)
