@@ -6,9 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"pgregory.net/rapid"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/db"
@@ -437,4 +441,50 @@ func TestSupervisionIdleShell(t *testing.T) {
 			t.Errorf("real stop brought wakes to %d, want 2", n)
 		}
 	})
+}
+
+// What signalAgain asks of a signal it holds back is what raising that signal would do, and asking leaves the turn
+// ledger, the outbox and what was told as they were. The watch's source names the kinds: a new one is looked at here first.
+func TestAskingAnswersWhatRaisingDoes(t *testing.T) {
+	s, _, todo := newSupervisedServiceOn(t, planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}})
+	stopSupervisionTimers(s)
+	s.turnOf(t.Context(), todo.ID) // reads the ledger, which a turn's signal is written to
+	todo.Supervision.Waits = &OwnerWait{At: time.Now()}
+	kinds := map[string]string{"sigStalled": sigStalled, "sigForegroundStalled": sigForegroundStalled, "sigNoProgress": sigNoProgress, "sigOrphaned": sigOrphaned,
+		"sigEstimateDue": sigEstimateDue, "sigNeedsYou": sigNeedsYou, "sigReview": sigReview, "sigTimedOut": sigTimedOut, "sigAllStopped": sigAllStopped}
+	src, err := os.ReadFile("supervise_signals.go")
+	mustDo(t, err)
+	_, watch, _ := strings.Cut(string(src), "\nfunc watchSignals(")
+	watch, _, _ = strings.Cut(watch, "\n}\n")
+	for _, name := range regexp.MustCompile(`\bsig[A-Z]\w+`).FindAllString(watch, -1) {
+		failSupervisionIf(t, kinds[name] == "", "watchSignals names %s, which this test does not know", name)
+	}
+	b, stretch := &s.supervise, rapid.SampledFrom([]string{"", "before", "now"})
+	reporters := rapid.SampledFrom([]map[string]reporter{{}, {todo.Origin: {StoppedAt: &todo.CreatedAt}}})
+	state := func() string {
+		raw, err := json.Marshal([]any{s.tasks.turns.doc, b.pending, b.sent, b.taken, storedSupervisePending(t, s)})
+		mustDo(t, err)
+		return string(raw)
+	}
+	for _, kind := range kinds {
+		g := superviseSignal{Todo: todo.ID, Kind: kind, Key: "now", Session: "s1"}
+		if !s.relays.timings().routineSupervisionSuppressed(todo, g, time.Now()) {
+			continue // raised, never held back
+		}
+		rapid.Check(t, func(r *rapid.T) {
+			setSettings(t, s, func(v *Settings) { v.AutoSupervisionMode = rapid.SampledFrom(supervisionModes).Draw(r, "mode") })
+			s.reporters.loaded, s.reporters.m = true, reporters.Draw(r, "stopped")
+			b.init()
+			b.sent, b.taken = map[string]string{g.id(): stretch.Draw(r, "told")}, map[string]string{g.id(): stretch.Draw(r, "being told")}
+			b.pending = map[string]superviseSignal{g.id(): {Todo: todo.ID, Kind: kind, Key: rapid.SampledFrom([]string{"", "before"}).Draw(r, "in the outbox")}}
+			before, ask := state(), g
+			ask.askOnly = true
+			answer := s.signalReplacing(nil, ask)
+			after := state()
+			s.signalReplacing(nil, g)
+			if added := b.pending[g.id()].Key == "now"; answer != added || after != before {
+				r.Fatalf("%s: asked %v, raised and added %v; asking changed\n%s\nto\n%s", kind, answer, added, before, after)
+			}
+		})
+	}
 }
