@@ -327,6 +327,30 @@ test('page(turns) skips automated patrol, supervise, and non-user scheduled-task
   }
 })
 
+test('page(turns) does not count images returned by tools as user turns', () => {
+  const toolCall = (seq) => [
+    { id: `${seq}#0`, seq, role: 'assistant', kind: 'tool_use', tool_use_id: `call-${seq}` },
+    { id: `${seq + 1}#0`, seq: seq + 1, role: 'user', kind: 'tool_result', tool_use_id: `call-${seq}`, text: 'ok' },
+    { id: `${seq + 1}#1`, seq: seq + 1, role: 'user', kind: 'image', tool_use_id: `call-${seq}`, image: { mime: 'image/png', data: '', lazy: true } },
+  ]
+  const items = [
+    { id: '1#0', seq: 1, role: 'user', kind: 'text', text: 'earlier question' },
+    { id: '2#0', seq: 2, role: 'user', kind: 'text', text: 'delegated question' },
+    ...toolCall(3), ...toolCall(5), ...toolCall(7),
+    { id: '9#0', seq: 9, role: 'assistant', kind: 'text', text: 'the answer' },
+    { id: '10#0', seq: 10, role: 'user', kind: 'image', image: { mime: 'image/png', data: '', lazy: true } },
+    { id: '11#0', seq: 11, role: 'assistant', kind: 'text', text: 'about the attached picture' },
+  ]
+  // An image the user sent is still a turn of its own; the three tool images are part of the delegated one.
+  assert.equal(page(items, { turns: 1 }, { history: 'h', toSeq: 11 }).items[0].seq, 10)
+  assert.equal(page(items, { turns: 2 }, { history: 'h', toSeq: 11 }).items[0].seq, 2)
+  assert.equal(page(items, { turns: 4 }, { history: 'h', toSeq: 11 }).items[0].seq, 1)
+
+  // No user turn within reach: a tool image is no anchor either, so the page keeps the work before it.
+  const work = page(items.slice(2, 9), { turns: 1 }, { history: 'h', toSeq: 8 })
+  assert.equal(work.items[0].seq, 3)
+})
+
 test('page(turns) falls back to keeping the last 1 turn when every turn is system-injected', () => {
   const mk = (seq, role, text) => ({ id: `${seq}#0`, seq, role, kind: 'text', text })
   const patrol = (n) => `<persona-context>\n{"kind":"patrol","round":${n}}\n</persona-context>\nCheck ${n}`
