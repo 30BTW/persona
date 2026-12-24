@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/execpoolhost"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 // DirectionsKey holds the saved direction book, including directions with no current leader.
@@ -49,25 +50,37 @@ func StartupSwitch(ctx context.Context, store moduleSeedStore, workspaceConfigur
 	return ModuleSwitch(SeedModuleSwitch(ctx, store, db.ModuleSwitch(saved), err == nil, configured, logf))
 }
 
-// SeedModuleSwitch retains opt-in modules with saved usage at startup. The caller holds the manager's writer lease
-// and passes the workspace preferences. Task module inheritance waits for a readable assistant profile.
+// SeedModuleSwitch retains opt-in modules with saved usage or pre-opt-in deployment evidence at startup.
+// The caller holds the manager's writer lease and passes the workspace preferences. Task module inheritance
+// waits for a readable assistant profile.
 func SeedModuleSwitch(ctx context.Context, st moduleSeedStore, sw db.ModuleSwitch, profileReadable, workspaceConfigured bool, logf func(string, ...any)) db.ModuleSwitch {
+	return seedModuleSwitch(ctx, st, sw, profileReadable, workspaceConfigured, modapi.OptInUpgradePreserveModules(), logf)
+}
+
+func seedModuleSwitch(ctx context.Context, st moduleSeedStore, sw db.ModuleSwitch, profileReadable, workspaceConfigured bool, optInTransitions []string, logf func(string, ...any)) db.ModuleSwitch {
 	var add []string
 	var markSeeded bool
 	var taskErr error
 	if profileReadable {
 		add, markSeeded, taskErr = tasksKernelSeed(ctx, st, sw, workspaceConfigured)
 	}
+	optIn := optInUpgradeSeed(ctx, st, sw, optInTransitions)
+	add = append(add, optIn.add...)
 	savedPools, poolErr := savedExecutionPools(ctx, st, sw)
 	if savedPools {
 		add = append(add, execpoolhost.ModuleID)
 	}
 	next := withModulesEnabled(sw, add...)
-	if taskErr != nil {
+	if taskErr != nil || optIn.err != nil {
 		if logf != nil {
-			logf("modules: %v; keeping affected modules on for this start", taskErr)
+			if taskErr != nil {
+				logf("modules: %v; keeping affected modules on for this start", taskErr)
+			}
+			if optIn.err != nil {
+				logf("modules: %v; keeping affected modules on for this start", optIn.err)
+			}
 		}
-	} else if err := persistModuleSeed(ctx, st, next, len(add) > 0, markSeeded); err != nil && logf != nil {
+	} else if err := persistModuleSeed(ctx, st, next, len(add) > 0, markSeeded, optIn.settled, len(optIn.add) > 0); err != nil && logf != nil {
 		logf("modules: saving inherited module choices: %v", err)
 	}
 	if poolErr != nil {
@@ -129,16 +142,47 @@ func savedExecutionPools(ctx context.Context, st moduleSeedStore, sw db.ModuleSw
 	return err == nil && found && len(pools) > 0, err
 }
 
-func persistModuleSeed(ctx context.Context, st moduleSeedStore, sw db.ModuleSwitch, changed, markSeeded bool) error {
-	if changed && markSeeded {
+func persistModuleSeed(ctx context.Context, st moduleSeedStore, sw db.ModuleSwitch, changed, markSeeded bool, optInSettled []string, optInAdded bool) error {
+	writes := make(map[string]any, 3)
+	if changed {
+		writes[db.ModulesSettingKey] = sw
+	}
+	if markSeeded {
+		writes[tasksKernelSeededKey] = true
+	}
+	if optInSettled != nil {
+		writes[optInMigrationsKey] = optInSettled
+	}
+	if len(writes) == 0 {
+		return nil
+	}
+	if len(writes) > 1 {
 		if batch, ok := st.(interface {
 			PutSettings(context.Context, map[string]any) error
 		}); ok {
-			return batch.PutSettings(ctx, map[string]any{db.ModulesSettingKey: sw, tasksKernelSeededKey: true})
+			return batch.PutSettings(ctx, writes)
+		}
+	}
+	// Fallback for narrow stores without PutSettings:
+	// - When optInAdded is false (fresh install or upgrade adding no opt-in modules), settle
+	//   optInMigrationsKey BEFORE writing modules so a crash before modules commits cannot leave
+	//   modules.enabled populated without optInMigrationsKey (which would cause a subsequent
+	//   FreezeBuiltinPriorManager / extension_sandbox seed to misclassify a fresh install as legacy).
+	// - When optInAdded is true (existing deployment preserving opt-in modules), write modules before
+	//   optInMigrationsKey so a crash before markers commit retries without losing preserved enables.
+	// tasksKernelSeededKey is always written last so task-kernel seeding retries if modules fails.
+	if !optInAdded && optInSettled != nil {
+		if err := st.PutSetting(ctx, optInMigrationsKey, optInSettled); err != nil {
+			return err
 		}
 	}
 	if changed {
 		if err := st.PutSetting(ctx, db.ModulesSettingKey, sw); err != nil {
+			return err
+		}
+	}
+	if optInAdded && optInSettled != nil {
+		if err := st.PutSetting(ctx, optInMigrationsKey, optInSettled); err != nil {
 			return err
 		}
 	}
@@ -157,7 +201,11 @@ func withModulesEnabled(sw db.ModuleSwitch, ids ...string) db.ModuleSwitch {
 		return sw
 	}
 	sw.Enabled = slices.Concat(sw.Enabled, ids)
-	return CanonicalModuleSwitch(sw)
+	sw = CanonicalModuleSwitch(sw)
+	if len(sw.Enabled) > 1 {
+		sw.Enabled = slices.Compact(sw.Enabled)
+	}
+	return sw
 }
 
 // CanonicalModuleSwitch returns the switch with sorted lists and its default JSON shape.

@@ -65,3 +65,25 @@ func TestManifestDefaultMatchesOptInModules(t *testing.T) {
 		}
 	}
 }
+
+// Every built-in module whose default-on -> opt-in transition preserves prior enabled state on upgrade must
+// appear in modapi.OptInModules in canonical sorted, unique order, and declare "default": "off" when built in.
+func TestOptInUpgradePreserveModulesSubsetOfOptIn(t *testing.T) {
+	optIn := modapi.OptInModules()
+	preserve := modapi.OptInUpgradePreserveModules()
+	sorted := slices.Compact(slices.Sorted(slices.Values(preserve)))
+	if !slices.Equal(preserve, sorted) {
+		t.Fatalf("OptInUpgradePreserveModules = %v, want sorted unique %v", preserve, sorted)
+	}
+	for _, id := range preserve {
+		if !slices.Contains(optIn, id) {
+			t.Errorf("OptInUpgradePreserveModules contains %q, which is not in OptInModules %v", id, optIn)
+		}
+	}
+	for _, m := range Builtin() {
+		info := m.Info()
+		if slices.Contains(preserve, info.ID) && !info.DefaultOff() {
+			t.Errorf("module %s is in OptInUpgradePreserveModules but manifest default is %q, want %q", info.ID, info.Default, modapi.DefaultOff)
+		}
+	}
+}

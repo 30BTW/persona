@@ -37,15 +37,16 @@ func TestTaskModuleSeedWaitsForReadableProfileAndSkipsCompletedBoots(t *testing.
 	probe := &moduleUsageProbe{moduleSeedStore: memory}
 	ctx := t.Context()
 	assertSeedModules(t, SeedModuleSwitch(ctx, probe, db.ModuleSwitch{}, false, true, t.Logf))
-	if probe.probes != 0 || !slices.Equal(probe.reads, []string{execpoolhost.PoolsSettingKey}) || memory.Puts() != 0 {
+	assertTaskModuleSeeded(t, memory, false)
+	if probe.probes != 0 || slices.Contains(probe.reads, DirectionsKey) || memory.Puts() != 1 {
 		t.Fatalf("unreadable profile: %d probes, read %v, %d writes", probe.probes, probe.reads, memory.Puts())
 	}
 	assertSeedModules(t, SeedModuleSwitch(ctx, probe, db.ModuleSwitch{}, true, false, t.Logf))
 	assertTaskModuleSeeded(t, memory, true)
 	probe.usage = db.TasksKernelModuleUsage{HasPersonalTodos: true, HasTaskWorkspace: true}
 	assertSeedModules(t, SeedModuleSwitch(ctx, probe, db.ModuleSwitch{}, true, true, t.Logf))
-	if probe.probes != 1 || memory.Puts() != 1 {
-		t.Fatalf("empty first boot and later usage: %d probes, %d writes, want one of each", probe.probes, memory.Puts())
+	if probe.probes != 1 || memory.Puts() != 2 {
+		t.Fatalf("empty first boot and later usage: %d probes, %d writes, want 1 probe and 2 marker writes", probe.probes, memory.Puts())
 	}
 }
 
@@ -87,7 +88,7 @@ func TestTaskModuleSeedKeepsExplicitChoices(t *testing.T) {
 	probe := &moduleUsageProbe{moduleSeedStore: memory, err: errors.New("usage unavailable")}
 	sw := db.ModuleSwitch{Disabled: []string{personalTodosModule}, Enabled: []string{taskWorkspaceModule}}
 	got := SeedModuleSwitch(t.Context(), probe, sw, true, false, t.Logf)
-	if !slices.Equal(got.Disabled, sw.Disabled) || !slices.Equal(got.Enabled, sw.Enabled) || probe.probes != 0 || memory.Puts() != 1 {
+	if !slices.Equal(got.Disabled, sw.Disabled) || !slices.Equal(got.Enabled, sw.Enabled) || probe.probes != 0 || memory.Puts() != 2 {
 		t.Fatalf("explicit choices: got %+v, %d probes and %d writes", got, probe.probes, memory.Puts())
 	}
 	assertTaskModuleSeeded(t, memory, true)
@@ -146,8 +147,8 @@ func TestTaskModuleSeedFailedWriteCanRetry(t *testing.T) {
 	memory.FailPuts(nil)
 	assertSeedModules(t, SeedModuleSwitch(ctx, probe, db.ModuleSwitch{}, true, false, t.Logf), personalTodosModule)
 	assertTaskModuleSeeded(t, memory, true)
-	if probe.probes != 2 || memory.Puts() != 2 {
-		t.Fatalf("retry: %d probes and %d writes, want 2 of each", probe.probes, memory.Puts())
+	if probe.probes != 2 || memory.Puts() != 3 {
+		t.Fatalf("retry: %d probes and %d writes, want 2 probes and 3 writes", probe.probes, memory.Puts())
 	}
 }
 

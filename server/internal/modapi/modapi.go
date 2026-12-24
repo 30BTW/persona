@@ -244,6 +244,14 @@ func OptInModules() []string {
 	return []string{"execution-pools", "health", "personal-todos", "recording", "task-workspace"}
 }
 
+// OptInUpgradePreserveModules lists the opt-in built-in modules that were previously default-on before
+// becoming opt-in ("default": "off"). Existing deployments upgrading without an explicit owner choice
+// inherit enabled once so prior workflows are not silently disabled, while fresh installations stay off.
+// Every id here must be in OptInModules (kept in sync by internal/modules/all).
+func OptInUpgradePreserveModules() []string {
+	return []string{"health", "recording"}
+}
+
 // TasksExperimentModules lists the opt-in modules that require the Tasks Kernel setting at manager startup.
 func TasksExperimentModules() []string { return []string{"personal-todos", "task-workspace"} }
 
