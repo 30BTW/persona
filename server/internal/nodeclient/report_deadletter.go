@@ -108,42 +108,20 @@ func deadLetterWorkerKey(r Request) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// deadLetterAlertPolicy decides whether a newly dead-lettered report should
-// immediately interrupt at P1 or start as a quiet P2 notification.
-//
-//   - PR-delivery / PR-artifact verification failures always alert at P1.
-//   - Background replays (!interactive) always alert at P1 because the worker
-//     already moved on after seeing the queued result and cannot self-recover.
-//   - Live argument-validation failures ("other") start as silent P2 so a
-//     worker that immediately fixes its arguments and resubmits never rings the
-//     phone; a second permanent refusal for the same task/worker within
-//     deadLetterEscalationWindow escalates to P1.
-func deadLetterAlertPolicy(class, todoID, workerKey string, interactive bool, now time.Time) (pushLevel string, errLevel, silent bool) {
-	if !interactive || class == deadLetterClassDeliveryPR || class == deadLetterClassCriterionPR {
-		return assistantwire.LevelP1, true, false
-	}
-	if hasRecentDeadLetter(todoID, workerKey, now.Add(-deadLetterEscalationWindow)) {
-		return assistantwire.LevelP1, true, false
-	}
-	return assistantwire.LevelP2, false, true
-}
-
-// hasRecentDeadLetter checks the tail of the append-only diagnostic ledger for
-// a prior permanent refusal belonging to the same task (preferred) or worker
-// binding at or after cutoff. Missing or unreadable ledgers fail safe to false
-// (quiet first alert); the move itself is always recorded right after.
-func hasRecentDeadLetter(todoID, workerKey string, cutoff time.Time) bool {
+// recentDeadLetterCount counts refusals across classes in the ledger tail.
+// Prefer the task identity and fall back to the worker for unbound calls.
+func recentDeadLetterCount(todoID, workerKey string, cutoff time.Time) int {
 	if todoID == "" && workerKey == "" {
-		return false
+		return 0
 	}
 	f, err := os.Open(deadLetterLedgerPath())
 	if err != nil {
-		return false
+		return 0
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return false
+		return 0
 	}
 	offset := int64(0)
 	if st.Size() > deadLetterLedgerTailBytes {
@@ -151,18 +129,19 @@ func hasRecentDeadLetter(todoID, workerKey string, cutoff time.Time) bool {
 	}
 	if offset > 0 {
 		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return false
+			return 0
 		}
 	}
 	data, err := io.ReadAll(io.LimitReader(f, deadLetterLedgerTailBytes))
 	if err != nil {
-		return false
+		return 0
 	}
 	lines := strings.Split(string(data), "\n")
 	if offset > 0 && len(lines) > 0 {
 		// Drop a partial first line when seeking into the middle of the file.
 		lines = lines[1:]
 	}
+	count := 0
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -175,14 +154,11 @@ func hasRecentDeadLetter(todoID, workerKey string, cutoff time.Time) bool {
 		if ev.At.Before(cutoff) {
 			continue
 		}
-		if todoID != "" && ev.TodoID == todoID {
-			return true
-		}
-		if todoID == "" && workerKey != "" && ev.WorkerKey == workerKey {
-			return true
+		if (todoID != "" && ev.TodoID == todoID) || (todoID == "" && ev.WorkerKey == workerKey) {
+			count++
 		}
 	}
-	return false
+	return count
 }
 
 // Ledger notify outcomes. "sent" means the hub accepted and delivered to at
@@ -190,10 +166,11 @@ func hasRecentDeadLetter(todoID, workerKey string, cutoff time.Time) bool {
 // deliver (muted, held, no reachable device); "queued" means the node spooled
 // it for a later reconnect; "failed" is a transport/node/hub error.
 const (
-	deadLetterNotifySent    = "sent"
-	deadLetterNotifySkipped = "skipped"
-	deadLetterNotifyQueued  = "queued"
-	deadLetterNotifyFailed  = "failed"
+	deadLetterNotifySuppressed = "suppressed" // No notification requested.
+	deadLetterNotifySent       = "sent"
+	deadLetterNotifySkipped    = "skipped"
+	deadLetterNotifyQueued     = "queued"
+	deadLetterNotifyFailed     = "failed"
 )
 
 // deadLetterAlertFunc delivers one alert and reports the honest outcome for the
@@ -370,20 +347,12 @@ func appendDeadLetterLedger(ev deadLetterEvent) {
 // rejection reason or report content, which may carry private host names or
 // local paths; the dead-letter file and ledger hold the machine-local detail.
 // It returns the ledger outcome (sent/queued/skipped/failed).
-func notifyDeadLetter(r Request, m deadLetterReportMeta, class, reportID, pushLevel string, errLevel, silent bool) string {
-	id := reportID
-	if id == "" {
-		id = m.ReportID
-	}
-	alert := buildDeadLetterAlert(r, m, class, id)
-	alert.PushLevel = pushLevel
-	alert.Error = errLevel
-	alert.Silent = silent
+func notifyDeadLetter(alert deadLetterAlert) string {
 	status, err := deadLetterAlertFunc(alert)
 	if err != nil {
 		// The ledger still records the move; a disconnected node is retried by the
 		// operator/inspection path rather than by spamming pushes.
-		log.Printf("worker report %s: dead-letter alert could not be delivered: %v", id, err)
+		log.Printf("worker report %s: dead-letter alert could not be delivered: %v", alert.ReportID, err)
 		if status == "" {
 			return deadLetterNotifyFailed
 		}
@@ -413,7 +382,6 @@ func recordDeadLetter(r Request, path string, refusal []byte, moved, interactive
 	}
 	now := time.Now().UTC()
 	workerKey := deadLetterWorkerKey(r)
-	pushLevel, errLevel, silent := deadLetterAlertPolicy(class, m.TodoID, workerKey, interactive, now)
 	ev := deadLetterEvent{
 		At:         now,
 		ReportID:   reportID,
@@ -422,9 +390,15 @@ func recordDeadLetter(r Request, path string, refusal []byte, moved, interactive
 		ReportKind: m.Kind,
 		Class:      class,
 		Reason:     clipDeadLetterReason(reason),
-		PushLevel:  pushLevel,
+		Notify:     deadLetterNotifySuppressed,
 	}
-	ev.Notify = notifyDeadLetter(r, m, class, reportID, pushLevel, errLevel, silent)
+	// A live worker sees the correction immediately. Alert on the third refusal
+	// in the window, or immediately on replay when the worker has moved on.
+	if !interactive || recentDeadLetterCount(m.TodoID, workerKey, now.Add(-deadLetterEscalationWindow)) >= 2 {
+		alert := buildDeadLetterAlert(r, m, class, reportID)
+		ev.PushLevel = alert.PushLevel
+		ev.Notify = notifyDeadLetter(alert)
+	}
 	appendDeadLetterLedger(ev)
 }
 

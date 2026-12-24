@@ -13,7 +13,7 @@ func identityFit(in extwire.NotifyRequest, _ string) string { return in.Body }
 
 func TestDecodeScriptLocalizesDeadLetterByTargetLanguage(t *testing.T) {
 	raw := json.RawMessage(`{
-		"title":"A worker report never reached its supervisor",
+		"title":"The task report didn't reach the supervisor",
 		"body":"English fallback body",
 		"level":"active",
 		"silent":true,
@@ -32,22 +32,25 @@ func TestDecodeScriptLocalizesDeadLetterByTargetLanguage(t *testing.T) {
 	}
 
 	zh := RenderFor(in, "Studio", i18n.ZhHans, loc, identityFit)
-	if zh.Title != "一个 Agent 报告未能送达主管" || !strings.Contains(zh.Body, "todo_1") || !strings.Contains(zh.Body, "rep_1") {
+	if zh.Title != "任务汇报未送达主管" || !strings.Contains(zh.Body, "todo_1") || !strings.Contains(zh.Body, "rep_1") ||
+		!strings.Contains(zh.Body, "汇报内容未通过校验，已停止自动重试") {
 		t.Fatalf("zh-Hans render mismatch: %+v", zh)
 	}
 	ja := RenderFor(in, "Studio", i18n.Ja, loc, identityFit)
-	if ja.Title != "ワーカーのレポートが監督者に届きませんでした" {
+	if ja.Title != "タスクの報告が監督者に届きませんでした" ||
+		!strings.Contains(ja.Body, "報告内容を確認できなかったため、自動再送を停止しました") {
 		t.Fatalf("ja render mismatch: %+v", ja)
 	}
 	en := RenderFor(in, "Studio", i18n.En, loc, identityFit)
-	if en.Title != "A worker report never reached its supervisor" {
+	if en.Title != "The task report didn't reach the supervisor" ||
+		!strings.Contains(en.Body, "We couldn't verify the report details. Automatic retries have stopped.") {
 		t.Fatalf("en render mismatch: %+v", en)
 	}
 }
 
 func TestDecodeScriptTimeSensitivePreservesWarningPrefix(t *testing.T) {
 	raw := json.RawMessage(`{
-		"title":"⚠️ A worker report never reached its supervisor",
+		"title":"⚠️ The task report didn't reach the supervisor",
 		"body":"English fallback body",
 		"level":"time-sensitive",
 		"push_level":"P1",
@@ -57,13 +60,13 @@ func TestDecodeScriptTimeSensitivePreservesWarningPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := RenderFor(in, "Studio", i18n.ZhHans, loc, identityFit).Title; got != "⚠️ 一个 Agent 报告未能送达主管" {
+	if got := RenderFor(in, "Studio", i18n.ZhHans, loc, identityFit).Title; got != "⚠️ 任务汇报未送达主管" {
 		t.Fatalf("zh time-sensitive title = %q", got)
 	}
-	if got := RenderFor(in, "Studio", i18n.Ja, loc, identityFit).Title; got != "⚠️ ワーカーのレポートが監督者に届きませんでした" {
+	if got := RenderFor(in, "Studio", i18n.Ja, loc, identityFit).Title; got != "⚠️ タスクの報告が監督者に届きませんでした" {
 		t.Fatalf("ja time-sensitive title = %q", got)
 	}
-	if got := RenderFor(in, "Studio", i18n.En, loc, identityFit).Title; got != "⚠️ A worker report never reached its supervisor" {
+	if got := RenderFor(in, "Studio", i18n.En, loc, identityFit).Title; got != "⚠️ The task report didn't reach the supervisor" {
 		t.Fatalf("en time-sensitive title = %q", got)
 	}
 }

@@ -73,9 +73,9 @@ func TestDurableReportDeadLettersPermanentRefusal(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			want := 1
+			want, wantAlerts := 1, 0
 			if when == "replay" {
-				want = 3
+				want, wantAlerts = 3, 1
 			}
 			if calls != want {
 				t.Fatalf("delivery attempted %d times, want %d", calls, want)
@@ -91,7 +91,7 @@ func TestDurableReportDeadLettersPermanentRefusal(t *testing.T) {
 			}
 			// A late response from another sender must not overwrite the winning reason.
 			path := filepath.Join(ReportQueuePath(), entries[0].Name())
-			if err := deadLetterReport(original, path, proto.TextResult("late refusal", true), false); err != nil || alerts != 1 {
+			if err := deadLetterReport(original, path, proto.TextResult("late refusal", true), false); err != nil || alerts != wantAlerts {
 				t.Fatalf("late refusal: alerts = %d, err = %v", alerts, err)
 			}
 			raw, err := os.ReadFile(filepath.Join(dir, entries[0].Name()))
