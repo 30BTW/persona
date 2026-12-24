@@ -927,11 +927,11 @@ func TestColdTodoProgressView(t *testing.T) {
 		s.todos.mu.Lock()
 		s.todos.todos["history"].Supervision.Progress = p
 		s.todos.mu.Unlock()
-		row, ok, err := s.todo(ctx, "history")
+		row, ok, err := (taskWorkspaceHost{s: s}).TaskNow(ctx, "history", true)
 		if err != nil || !ok {
 			t.Fatalf("read history: %v", err)
 		}
-		return row.Supervision.Progress
+		return row.(journeyTodo).t.Supervision.Progress
 	}
 	read("working").Evidence[0] = "changed"
 	if todoNow(s, "history").Supervision.Progress.Evidence[0] != "reference" || read(i18n.T(i18n.Langs[0], codexRouteNoticeKey)) != nil {

@@ -152,7 +152,8 @@ func (s *Service) decorateTodoCategories(ctx context.Context, rows []listedTodo)
 	return ok
 }
 
-func (s *Service) decorateTodoCategory(ctx context.Context, todo *Todo) {
-	assignments, _ := s.todoCategories().Projection(ctx, []string{todo.ID})
+func (s *Service) decorateTodoCategory(ctx context.Context, todo *Todo) bool {
+	assignments, ok := s.todoCategories().Projection(ctx, []string{todo.ID})
 	todo.TodoCategoryAssignment = assignments[todo.ID]
+	return ok
 }

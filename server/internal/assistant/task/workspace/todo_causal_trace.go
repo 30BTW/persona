@@ -35,7 +35,7 @@ type TraceTask interface {
 // CausalTraceRoutes keeps the legacy endpoint as a thin delegate of todo/journey's event synthesizer.
 func (c *Component) CausalTraceRoutes() {
 	c.host.Handle("GET /api/v1/todos/{id}/trace", func(w http.ResponseWriter, r *http.Request) {
-		todo, ok := c.todoTraceRead(w, r)
+		todo, ok := c.todoTraceRead(w, r, false)
 		if !ok {
 			return
 		}
@@ -68,7 +68,7 @@ func (c *Component) VisualHandler() http.HandlerFunc {
 // /tasks/{id}/journey twin.
 func (c *Component) JourneyHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		todo, ok := c.todoTraceRead(w, r)
+		todo, ok := c.todoTraceRead(w, r, true)
 		if !ok {
 			return
 		}
@@ -81,19 +81,23 @@ func (c *Component) JourneyHandler() http.HandlerFunc {
 	}
 }
 
-func (c *Component) todoTraceRead(w http.ResponseWriter, r *http.Request) (TraceTask, bool) {
+func (c *Component) todoTraceRead(w http.ResponseWriter, r *http.Request, journeyRead bool) (TraceTask, bool) {
 	ctx := r.Context()
 	if err := c.host.EnsureTodosLoaded(ctx); err != nil {
 		apierr.Write(w, http.StatusServiceUnavailable, c.host.TodosUnavailable())
 		return nil, false
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	todo, ok := c.host.TaskNow(id)
-	if !ok {
+	if r.Header.Get(assistantwire.RoleHeader) == roleExtension && c.host.TodosHidden(ctx, []string{id}, nil)[id] {
 		apierr.WriteCode(w, http.StatusNotFound, "todo_not_found", i18n.Err("assistant-todos.not_found"))
 		return nil, false
 	}
-	if r.Header.Get(assistantwire.RoleHeader) == roleExtension && c.host.TodosHidden(ctx, []string{id}, nil)[id] {
+	todo, ok, err := c.host.TaskNow(ctx, id, journeyRead && requestrole.Full(r))
+	if err != nil {
+		apierr.Write(w, http.StatusServiceUnavailable, c.host.TodosUnavailable())
+		return nil, false
+	}
+	if !ok {
 		apierr.WriteCode(w, http.StatusNotFound, "todo_not_found", i18n.Err("assistant-todos.not_found"))
 		return nil, false
 	}
@@ -110,18 +114,21 @@ func (c *Component) buildTodoCausalTrace(ctx context.Context, todo TraceTask) (a
 }
 
 func (c *Component) buildTodoJourney(ctx context.Context, todo TraceTask, full, extension bool) (assistantwire.TodoJourney, error) {
-	in, err := c.JourneyInput(ctx, todo, true, extension)
+	in, err := c.JourneyInput(ctx, todo, true, extension, full)
 	if err != nil {
 		return assistantwire.TodoJourney{}, err
 	}
 	in.Now = c.host.TodoViewNow().UTC()
+	if !full {
+		scrubStoryInput(&in)
+	}
 	in.AdaptiveVisual, in.FreshnessSignals = todovisual.ReadAuxiliary(ctx, c.host.Store(), in.Todo, full, c.host.Logf), freshness.ReadAuxiliary(ctx, c.host.Store(), todo.ID(), full, c.host.Logf)
 	return journey.Build(in), nil
 }
 
 // JourneyInput is the manager's only I/O adapter. In particular lifecycle observation is not present on Todo:
 // read it explicitly from db.TodoRow rather than pretending the detail DTO carries it.
-func (c *Component) JourneyInput(ctx context.Context, todo TraceTask, lifecycleAndGraph, extension bool) (journey.Input, error) {
+func (c *Component) JourneyInput(ctx context.Context, todo TraceTask, lifecycleAndGraph, extension bool, full ...bool) (journey.Input, error) {
 	in, err := journey.DecodeInput(todo.DTO())
 	if err != nil {
 		return journey.Input{}, err
@@ -129,6 +136,7 @@ func (c *Component) JourneyInput(ctx context.Context, todo TraceTask, lifecycleA
 	in.Todo.ID, in.Todo.Title = assistantwire.TodoJourneyID(todo.ID()), todo.Title()
 	in.Queue = append(in.Queue, c.host.QueueOf(ctx, todo.ID())...)
 	if rows, readErr := c.host.ListTodoBlockers(ctx, todo.ID()); readErr == nil {
+		in.Blockers = make([]journey.Blocker, 0, len(rows))
 		for _, row := range rows {
 			in.Blockers = append(in.Blockers, journey.Blocker{ID: assistantwire.TodoJourneyID(row.ID), Kind: assistantwire.TodoJourneyBlockerKind(row.Kind), TargetRef: row.TargetRef, State: assistantwire.TodoJourneyBlockerState(row.State),
 				Attempts: row.Attempts, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, ResolvedAt: timeOrZero(row.ResolvedAt)})
@@ -144,8 +152,12 @@ func (c *Component) JourneyInput(ctx context.Context, todo TraceTask, lifecycleA
 	}
 	if st, ok := c.host.Store().(todoDecisionLister); ok && st != nil {
 		if rows, readErr := st.ListTodoDecisions(ctx, todo.ID(), true); readErr == nil {
+			in.Decisions = make([]journey.Decision, 0, len(rows))
 			for _, row := range rows {
-				in.Decisions = append(in.Decisions, journey.Decision{ID: assistantwire.TodoJourneyID(row.ID), Question: row.Question, Choice: row.Choice, Source: row.Source, CreatedAt: row.CreatedAt})
+				in.Decisions = append(in.Decisions, journey.Decision{ID: assistantwire.TodoJourneyID(row.ID), Question: row.Question, Choice: row.Choice,
+					Reason: row.Reason, Source: row.Source, SourceMachine: row.SourceMachine, SourceSession: row.SourceSession, SourceMessage: row.SourceMessage,
+					AskID: assistantwire.TodoAskID(row.AskID), SupersedesID: assistantwire.TodoJourneyID(row.SupersedesID), SupersededBy: assistantwire.TodoJourneyID(row.SupersededBy), GrantsExecute: row.GrantsExecute,
+					ExecutionMode: row.ExecutionMode, DropsFindings: slices.Clone(row.DropsFindings), CreatedAt: row.CreatedAt})
 			}
 		}
 	}
@@ -153,8 +165,11 @@ func (c *Component) JourneyInput(ctx context.Context, todo TraceTask, lifecycleA
 		return in, nil
 	}
 	todoruntime.ObserveJourneyRuns(ctx, &in, c.host.RunSessions)
-	if waiting, askedAt := c.host.AskWaiting(ctx, todo); waiting {
-		in.AskWaiting, in.AskAskedAt = true, askedAt
+	fullDetails := len(full) == 0 || full[0]
+	waiting, askedAt, pending, known := c.host.AskWaiting(ctx, todo, fullDetails)
+	in.PendingDecisionKnown = known
+	if waiting {
+		in.AskWaiting, in.AskAskedAt, in.PendingDecision = true, askedAt, pending
 	}
 	if st, ok := c.host.Store().(interface {
 		GetTodo(context.Context, string) (*db.TodoRow, error)
@@ -186,6 +201,24 @@ func (c *Component) JourneyInput(ctx context.Context, todo TraceTask, lifecycleA
 		in.Neighbors = append(in.Neighbors, decoded)
 	}
 	return in, nil
+}
+
+// scrubStoryInput keeps the existing scoped Journey facts while withholding Story-only owner evidence and detail reads.
+func scrubStoryInput(in *journey.Input) {
+	in.Todo.Brief = nil
+	in.Todo.TodoCategoryAssignment = assistantwire.TodoCategoryAssignment{}
+	in.Todo.CategoryKnown = false
+	in.PendingDecision, in.PendingDecisionKnown = nil, false
+	if supervision := in.Todo.Supervision; supervision != nil {
+		copy := *supervision
+		copy.DoneWhen, copy.Criteria, copy.Progress = nil, nil, nil
+		in.Todo.Supervision = &copy
+	}
+	for i := range in.Decisions {
+		decision := &in.Decisions[i]
+		decision.Reason, decision.SourceMachine, decision.SourceSession, decision.SourceMessage = "", "", "", ""
+		decision.AskID, decision.GrantsExecute, decision.ExecutionMode, decision.DropsFindings = "", false, "", nil
+	}
 }
 
 func timeOrZero(value *time.Time) time.Time {

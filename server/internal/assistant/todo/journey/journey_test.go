@@ -180,7 +180,11 @@ func TestGraphCapPrivacyAndDeterminism(t *testing.T) {
 	for i := 0; i < 30; i++ {
 		in.Neighbors = append(in.Neighbors, Todo{ID: assistantwire.TodoJourneyID(fmt.Sprintf("child-%02d", i)), Title: fmt.Sprintf("Child %02d", i), PartOf: "current"})
 	}
-	got := Build(in).Graph
+	projected := Build(in)
+	got := projected.Graph
+	if projected.Story.RelationsKnown || !projected.Story.RelationsTruncated || !slices.Contains(projected.Story.HistoryLimits, assistantwire.TodoJourneyHistoryTopologyTruncated) {
+		t.Fatalf("truncated Story topology looks complete: %+v", projected.Story)
+	}
 	if len(got.Nodes) != graphNodeCap || !got.Truncated {
 		t.Fatalf("graph nodes = %d, truncated = %v", len(got.Nodes), got.Truncated)
 	}
@@ -319,5 +323,431 @@ func TestWaitingActionAndObservedRunPrecedence(t *testing.T) {
 	if running.Progress.Runs.Active != 1 || running.NextAction.Action != assistantwire.TodoJourneyActionMonitorRunning ||
 		running.NextAction.Reason != assistantwire.TodoJourneyReasonRunning || running.NextAction.Target != assistantwire.TodoJourneyTargetAgents {
 		t.Fatalf("actual active run lost = runs %+v action %+v", running.Progress.Runs, running.NextAction)
+	}
+}
+
+func TestBuildStoryTaskFixtures(t *testing.T) {
+	base := Input{Now: t3.Add(time.Hour), Todo: Todo{ID: "story-task", Title: "Story task", CreatedAt: t0, UpdatedAt: t1}}
+
+	failed := base
+	failed.Todo.DoneAt, failed.Todo.StartError = t1, "launcher unavailable"
+
+	reopened := base
+	reopened.Todo.Origin, reopened.Todo.PlanID, reopened.Todo.PartOf = "origin-conversation", "plan-1", "parent"
+	reopened.Todo.ReopenedAt = t2
+	reopened.Todo.Brief = &assistantwire.TodoJourneyBrief{ID: "brief-1", Goal: "Ship the owner story", StartedBy: "owner",
+		Request:  &assistantwire.TodoJourneyBriefRequest{Text: "Tell me what changed", At: t0, Conversation: "origin-conversation", MessageID: "message-1"},
+		Criteria: []string{"Ship safely"}, Result: &assistantwire.TodoJourneyBriefResult{At: t1, Verdict: "accepted",
+			Criteria: []assistantwire.TodoJourneyBriefCriterion{{Criterion: "Ship safely", State: "met"}}}}
+	reopened.Neighbors = []Todo{{ID: "parent", Title: "Parent"}}
+
+	merged := base
+	merged.Todo.Stage, merged.Todo.StageDone = "deploy", true
+	merged.Todo.PRStatus = &PRStatus{URL: "https://example.test/pr/1", Title: "Merge change", State: "merged", CheckedAt: t2}
+
+	reported := base
+	reported.Todo.Supervision = &Supervision{DoneWhen: []string{"Service is live"}, Criteria: []assistantwire.TodoJourneyCriterion{{
+		Criterion: "Service is live", State: "met", By: "agent:machine/session", At: t3, Evidence: "The Agent says it is live",
+	}}, Progress: &assistantwire.TodoJourneyProgressReport{At: t3, Text: "Deployed and fully verified", Evidence: []string{"https://example.test/report"}}}
+
+	blocked := base
+	blocked.Blockers = []Blocker{{ID: "blocker-1", Kind: "external", TargetRef: "https://example.test/upstream", State: "active", CreatedAt: t3}}
+	blocked.Decisions = []Decision{
+		{ID: "decision-1", Question: "Approach?", Choice: "Agent answer", Source: "agent", CreatedAt: t1, SupersededBy: "decision-2"},
+		{ID: "decision-2", Question: "Approach?", Choice: "Owner answer", Source: "manual", CreatedAt: t2, SupersedesID: "decision-1"},
+	}
+
+	decision := base
+	decision.AskWaiting, decision.AskAskedAt, decision.PendingDecisionKnown = true, t2, true
+	decision.PendingDecision = PendingDecision(assistantwire.TodoDecisionAsk{Outcome: "decide", AskedAt: t2, Headline: "Choose the next step",
+		Question: "Continue or stop?", WhyOwner: "This changes the authorized scope", Recommend: "Continue",
+		Options: []assistantwire.TodoDecisionOption{{Label: "Continue", LeadsTo: "The next step runs"}, {Label: "Stop", LeadsTo: "Work stops"}}})
+
+	tests := []struct {
+		name         string
+		input        Input
+		status       assistantwire.TodoJourneyNodeStatus
+		action       assistantwire.TodoJourneyAction
+		latest       assistantwire.TodoJourneyEventCode
+		verification assistantwire.TodoStoryVerification
+		check        func(*testing.T, Input, *assistantwire.TodoStory)
+	}{
+		{name: "failed", input: failed, status: "failed", action: assistantwire.TodoJourneyActionStartOrPlan,
+			latest: assistantwire.TodoJourneyEventStartError, verification: assistantwire.TodoStoryVerificationRecorded},
+		{name: "reopened", input: reopened, status: "open", action: assistantwire.TodoJourneyActionStartOrPlan,
+			latest: assistantwire.TodoJourneyEventReopened, verification: assistantwire.TodoStoryVerificationRecorded,
+			check: func(t *testing.T, _ Input, story *assistantwire.TodoStory) {
+				if !story.Goal.Known || story.Goal.Text != "Ship the owner story" || !story.Origin.Known || story.Origin.Request == nil {
+					t.Fatalf("brief goal/origin = %+v / %+v", story.Goal, story.Origin)
+				}
+				if !story.CriteriaKnown || len(story.Criteria) != 1 || story.Criteria[0].State != "unknown" || story.Criteria[0].Verification != assistantwire.TodoStoryVerificationUnknown {
+					t.Fatalf("reopened criterion reused the old result: %+v", story.Criteria)
+				}
+				if !story.RelationsKnown || story.RelationsTruncated {
+					t.Fatalf("complete Story topology is marked truncated: %+v", story)
+				}
+				for _, relation := range []assistantwire.TodoJourneyRelation{assistantwire.TodoJourneyRelationPlanOrigin, assistantwire.TodoJourneyRelationPartOf} {
+					if !slices.ContainsFunc(story.Relations, func(candidate assistantwire.TodoStoryRelation) bool { return candidate.Relation == relation }) {
+						t.Errorf("typed relation %s missing from %+v", relation, story.Relations)
+					}
+				}
+			}},
+		{name: "merged but undeployed", input: merged, status: "open", action: assistantwire.TodoJourneyActionStartOrPlan,
+			latest: assistantwire.TodoJourneyEventPRMerged, verification: assistantwire.TodoStoryVerificationObserved,
+			check: func(t *testing.T, in Input, story *assistantwire.TodoStory) {
+				if story.Current.DeliveryState != assistantwire.TodoStoryDeliveryUnknown || story.Current.Status == "deployed" {
+					t.Fatalf("merged PR became deployment: %+v", story.Current)
+				}
+				withDelivery := in
+				withDelivery.Todo.Delivery = &assistantwire.TodoJourneyDelivery{State: "merged", At: t3}
+				held := Build(withDelivery).Story
+				if held.Current.DeliveryState != "merged" || held.Current.Status == "deployed" {
+					t.Fatalf("recorded merge hold became deployment: %+v", held.Current)
+				}
+				changed := in
+				changed.Todo.Stage, changed.Todo.StageDone = "done", true
+				other := Build(changed).Story
+				if other.SourceRevision != story.SourceRevision || other.Current.Status != story.Current.Status || other.Current.DeliveryState != story.Current.DeliveryState {
+					t.Fatalf("stage wording controlled Story status or revision: %+v / %+v", story, other)
+				}
+			}},
+		{name: "reported only", input: reported, status: "open", action: assistantwire.TodoJourneyActionStartOrPlan,
+			latest: assistantwire.TodoJourneyEventAgentProgress, verification: assistantwire.TodoStoryVerificationReported,
+			check: func(t *testing.T, _ Input, story *assistantwire.TodoStory) {
+				if story.Current.DeliveryState != assistantwire.TodoStoryDeliveryUnknown || story.LatestChange.Text != "Deployed and fully verified" {
+					t.Fatalf("Agent report changed delivery facts: %+v / %+v", story.Current, story.LatestChange)
+				}
+				if len(story.Criteria) != 1 || story.Criteria[0].State != "met" || story.Criteria[0].Verification != assistantwire.TodoStoryVerificationReported {
+					t.Fatalf("Agent criterion became verified: %+v", story.Criteria)
+				}
+			}},
+		{name: "blocked", input: blocked, status: "open", action: assistantwire.TodoJourneyActionUnblock,
+			latest: assistantwire.TodoJourneyEventBlockerAdded, verification: assistantwire.TodoStoryVerificationRecorded,
+			check: func(t *testing.T, _ Input, story *assistantwire.TodoStory) {
+				if !story.BlockersKnown || !story.PriorDecisionsKnown {
+					t.Fatalf("successful fixture reads became unknown: %+v", story)
+				}
+				if len(story.Blockers) != 1 || story.Blockers[0].ID != "blocker-1" {
+					t.Fatalf("active blockers = %+v", story.Blockers)
+				}
+				if len(story.PriorDecisions) != 2 || story.PriorDecisions[0].InEffect || !story.PriorDecisions[1].InEffect ||
+					story.PriorDecisions[0].Verification != assistantwire.TodoStoryVerificationReported || story.PriorDecisions[1].Verification != assistantwire.TodoStoryVerificationRecorded {
+					t.Fatalf("prior decisions = %+v", story.PriorDecisions)
+				}
+			}},
+		{name: "decision pending", input: decision, status: "open", action: assistantwire.TodoJourneyActionAnswerDecision,
+			latest: assistantwire.TodoJourneyEventDecisionAsked, verification: assistantwire.TodoStoryVerificationRecorded,
+			check: func(t *testing.T, _ Input, story *assistantwire.TodoStory) {
+				pending := story.PendingDecision
+				if pending == nil || !story.PendingDecisionKnown || pending.AskID != assistantwire.TodoAskID("todo:decision@"+t2.Format(time.RFC3339Nano)) ||
+					pending.Ask.Recommend != "Continue" || len(pending.Ask.Options) != 2 || pending.Ask.Options[0].LeadsTo == "" {
+					t.Fatalf("pending decision = %+v", pending)
+				}
+			}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			projected := Build(test.input)
+			story := projected.Story
+			if story == nil {
+				t.Fatal("Story is missing")
+			}
+			if story.Task.ID != test.input.Todo.ID || story.Current.Status != test.status || story.NextAction.Action != test.action {
+				t.Fatalf("Story current/next = %+v / %+v", story.Current, story.NextAction)
+			}
+			if test.latest == "" {
+				if story.LatestChange != nil {
+					t.Fatalf("latest change = %+v, want unknown", story.LatestChange)
+				}
+			} else if story.LatestChange == nil || story.LatestChange.Code != test.latest || story.LatestChange.Verification != test.verification {
+				t.Fatalf("latest change = %+v, want %s/%s", story.LatestChange, test.latest, test.verification)
+			}
+			assertStoryEvidence(t, story)
+			if test.check != nil {
+				test.check(t, test.input, story)
+			}
+		})
+	}
+}
+
+func TestBuildStoryUnknownHistoryAndRevisionRoundTrip(t *testing.T) {
+	in := Input{Now: t1, Todo: Todo{ID: "old-task", Title: "Old task", CreatedAt: t0}}
+	first := Build(in).Story
+	if first == nil || first.Goal.Known || first.Origin.Known || first.CriteriaKnown || first.LatestChange != nil || first.PendingDecision != nil ||
+		first.BlockersKnown || first.PendingDecisionKnown || first.PriorDecisionsKnown {
+		t.Fatalf("missing history was filled in: %+v", first)
+	}
+	if first.Current.DeliveryState != assistantwire.TodoStoryDeliveryUnknown || first.Criteria == nil || first.Blockers == nil || first.PriorDecisions == nil || first.Relations == nil {
+		t.Fatalf("unknown/empty Story fields are not explicit: %+v", first)
+	}
+	if len(first.HistoryLimits) == 0 || !slices.Contains(first.HistoryLimits, assistantwire.TodoJourneyHistoryFieldEdits) ||
+		!slices.Contains(first.HistoryLimits, assistantwire.TodoJourneyHistoryBlockersUnavailable) || !slices.Contains(first.HistoryLimits, assistantwire.TodoJourneyHistoryDecisionsUnavailable) ||
+		!slices.Contains(first.HistoryLimits, assistantwire.TodoJourneyHistoryPendingUnavailable) {
+		t.Fatalf("history limitations missing: %+v", first.HistoryLimits)
+	}
+	laterInput := in
+	laterInput.Now = t2
+	later := Build(laterInput).Story
+	if first.SourceRevision == "" || later.SourceRevision != first.SourceRevision || !later.AsOf.Equal(t2) || later.NextAction.AgeSeconds == first.NextAction.AgeSeconds {
+		t.Fatalf("read clock changed source revision or did not advance freshness: %+v / %+v", first, later)
+	}
+	raw, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var consumed assistantwire.TodoStory
+	if err := json.Unmarshal(raw, &consumed); err != nil {
+		t.Fatal(err)
+	}
+	// A plain-text consumer reads the server-computed values directly; it does not recompute status from history.
+	line := consumed.Task.Title + " | " + string(consumed.Current.Status) + " | " + string(consumed.NextAction.Action)
+	if line != "Old task | open | start_or_plan" || consumed.SourceRevision != first.SourceRevision {
+		t.Fatalf("round-trip consumer = %q, revision %s", line, consumed.SourceRevision)
+	}
+	assertStoryEvidence(t, &consumed)
+}
+
+func TestBuildStoryBriefResultOwnershipAcrossContinuations(t *testing.T) {
+	brief := &assistantwire.TodoJourneyBrief{ID: "shared-brief", Criteria: []string{"Complete the work"},
+		Result: &assistantwire.TodoJourneyBriefResult{Todo: "original", At: t2, By: "judge", Verdict: "accepted",
+			Criteria: []assistantwire.TodoJourneyBriefCriterion{{Criterion: "Complete the work", State: "met"}}}}
+	original := Build(Input{Todo: Todo{ID: "original", Title: "Original", CreatedAt: t0, Brief: brief}}).Story
+	continued := Build(Input{Todo: Todo{ID: "continued", Title: "Continued", CreatedAt: t0, Brief: brief}}).Story
+	if len(original.Criteria) != 1 || original.Criteria[0].State != "met" || original.Criteria[0].Verification != assistantwire.TodoStoryVerificationVerified ||
+		original.LatestChange == nil || original.LatestChange.Code != assistantwire.TodoJourneyEventBriefResultRecorded {
+		t.Fatalf("owning task lost its brief result: %+v", original)
+	}
+	if len(continued.Criteria) != 1 || continued.Criteria[0].State != "unknown" || continued.Criteria[0].Verification != assistantwire.TodoStoryVerificationUnknown || continued.LatestChange != nil {
+		t.Fatalf("continuation inherited the original task's result: %+v", continued)
+	}
+}
+
+func TestBuildStoryRetainsDroppedCriteria(t *testing.T) {
+	in := Input{Todo: Todo{ID: "scope-task", Brief: &assistantwire.TodoJourneyBrief{ID: "scope-brief", Criteria: []string{"Current"},
+		Log: []assistantwire.TodoJourneyBriefEvent{{Kind: "scope", At: t1, Change: "Narrow scope", Dropped: []string{"Old"}}},
+		Result: &assistantwire.TodoJourneyBriefResult{Todo: "scope-task", At: t2, By: "supervisor:main", Criteria: []assistantwire.TodoJourneyBriefCriterion{
+			{Criterion: "Result only", State: "dropped", Change: "Later scope change", ChangedAt: t2},
+		}}}}}
+	story := Build(in).Story
+	if !story.CriteriaKnown || len(story.Criteria) != 3 {
+		t.Fatalf("criteria = %+v, want current plus two dropped", story.Criteria)
+	}
+	for _, want := range []struct {
+		text, change string
+		at           time.Time
+	}{{"Old", "Narrow scope", t1}, {"Result only", "Later scope change", t2}} {
+		if !slices.ContainsFunc(story.Criteria, func(criterion assistantwire.TodoStoryCriterion) bool {
+			return criterion.Criterion == want.text && criterion.State == "dropped" && criterion.Change == want.change && criterion.ChangedAt.Equal(want.at) && len(criterion.Evidence) > 0
+		}) {
+			t.Errorf("dropped criterion %q missing or incomplete: %+v", want.text, story.Criteria)
+		}
+	}
+}
+
+func TestBuildStoryReopenFiltersSupervisionAndDelivery(t *testing.T) {
+	story := Build(Input{Todo: Todo{ID: "reopened-evidence", CreatedAt: t0, ReopenedAt: t2,
+		Delivery: &assistantwire.TodoJourneyDelivery{State: "live", At: t1},
+		Supervision: &Supervision{DoneWhen: []string{"Old", "New"}, Criteria: []assistantwire.TodoJourneyCriterion{
+			{Criterion: "Old", State: "met", By: "supervisor:main", At: t1},
+			{Criterion: "New", State: "met", By: "judge", At: t3},
+		}}}}).Story
+	if story.Current.DeliveryState != assistantwire.TodoStoryDeliveryUnknown {
+		t.Fatalf("pre-reopen delivery survived: %+v", story.Current)
+	}
+	if len(story.Criteria) != 2 || story.Criteria[0].State != "unknown" || story.Criteria[0].Verification != assistantwire.TodoStoryVerificationUnknown ||
+		story.Criteria[1].State != "met" || story.Criteria[1].Verification != assistantwire.TodoStoryVerificationVerified {
+		t.Fatalf("reopened criteria = %+v", story.Criteria)
+	}
+}
+
+func TestBuildStoryPendingIdentityFormsAndClosedGating(t *testing.T) {
+	zone := time.FixedZone("plus-eight", 8*60*60)
+	askedAt := time.Date(2026, 12, 6, 9, 30, 0, 0, zone)
+	pending := PendingDecision(map[string]any{
+		"outcome": "decide", "asked_at": askedAt, "question": "Which work?",
+		"questions":       []map[string]any{{"question": "Which work?"}, {"question": "Which clients?", "multi_select": true}},
+		"visual_evidence": map[string]any{"links": []map[string]string{{"url": "https://example.test/evidence"}}},
+	})
+	if pending == nil || pending.AskID != assistantwire.TodoAskID("todo:decision@"+askedAt.Format(time.RFC3339Nano)) || pending.AskedAt.Format(time.RFC3339Nano) != askedAt.Format(time.RFC3339Nano) ||
+		len(pending.Questions) != 2 || !pending.Questions[1].MultiSelect || pending.VisualEvidence == nil || len(pending.VisualEvidence.Links) != 1 {
+		t.Fatalf("full pending form = %+v", pending)
+	}
+	in := Input{Todo: Todo{ID: "open-decision", CreatedAt: t0}, PendingDecision: pending, PendingDecisionKnown: true, AskWaiting: true, AskAskedAt: askedAt}
+	if story := Build(in).Story; story.PendingDecision == nil || story.LatestChange == nil || story.LatestChange.Code != assistantwire.TodoJourneyEventDecisionAsked ||
+		story.NextAction.Action != assistantwire.TodoJourneyActionAnswerDecision || !slices.ContainsFunc(story.NextAction.Evidence, func(evidence assistantwire.TodoStoryEvidence) bool {
+		return evidence.Kind == assistantwire.TodoStoryEvidenceAsk && evidence.Ref == string(story.PendingDecision.AskID)
+	}) {
+		t.Fatalf("open pending decision or canonical next-action evidence missing: %+v", story)
+	}
+	in.Todo.DoneAt = t3
+	closed := Build(in).Story
+	if closed.PendingDecision != nil || closed.NextAction.Action != assistantwire.TodoJourneyActionClosed || closed.LatestChange != nil && closed.LatestChange.Code == assistantwire.TodoJourneyEventDecisionAsked {
+		t.Fatalf("closed task leaked pending decision: %+v", closed)
+	}
+}
+
+func TestBuildStoryVerificationAllowlistAndOutcome(t *testing.T) {
+	for _, test := range []struct {
+		by          string
+		briefResult bool
+		want        assistantwire.TodoStoryVerification
+	}{
+		{"supervisor:main", false, assistantwire.TodoStoryVerificationVerified},
+		{"judge", false, assistantwire.TodoStoryVerificationVerified},
+		{"owner", false, assistantwire.TodoStoryVerificationVerified},
+		{"", true, assistantwire.TodoStoryVerificationVerified},
+		{"agent:machine/session", false, assistantwire.TodoStoryVerificationReported},
+		{"agent", false, assistantwire.TodoStoryVerificationReported},
+		{"Agent:machine/session", false, assistantwire.TodoStoryVerificationReported},
+		{"reported", false, assistantwire.TodoStoryVerificationReported},
+		{"unrecognized", false, assistantwire.TodoStoryVerificationReported},
+		{"", false, assistantwire.TodoStoryVerificationUnknown},
+	} {
+		if got := storyCriterionVerification("met", test.by, test.briefResult); got != test.want {
+			t.Errorf("author %q, brief=%v = %s, want %s", test.by, test.briefResult, got, test.want)
+		}
+	}
+	story := Build(Input{Todo: Todo{ID: "decision-authors", CreatedAt: t0}, Decisions: []Decision{
+		{ID: "legacy", Choice: "Keep", CreatedAt: t1},
+		{ID: "outcome", Choice: "Reported outcome", Source: "outcome", CreatedAt: t2},
+	}}).Story
+	if story.PriorDecisions[0].Source != "manual" || story.PriorDecisions[0].Verification != assistantwire.TodoStoryVerificationRecorded ||
+		story.PriorDecisions[1].Verification != assistantwire.TodoStoryVerificationReported || story.LatestChange == nil || story.LatestChange.Verification != assistantwire.TodoStoryVerificationReported {
+		t.Fatalf("decision authorship = %+v, latest = %+v", story.PriorDecisions, story.LatestChange)
+	}
+	legacy := Build(Input{Todo: Todo{ID: "legacy-source", CreatedAt: t0}, Decisions: []Decision{{ID: "legacy", Choice: "Keep", CreatedAt: t1}}}).Story
+	if legacy.LatestChange == nil || legacy.LatestChange.Verification != legacy.PriorDecisions[0].Verification {
+		t.Fatalf("empty decision source disagrees with its Journey event: %+v", legacy)
+	}
+	reportedResult := Build(Input{Todo: Todo{ID: "report-task", CreatedAt: t0, Brief: &assistantwire.TodoJourneyBrief{ID: "report-brief",
+		Result: &assistantwire.TodoJourneyBriefResult{Todo: "report-task", At: t2, By: "agent", Verdict: "accepted"}}}}).Story
+	if reportedResult.LatestChange == nil || reportedResult.LatestChange.Verification != assistantwire.TodoStoryVerificationReported {
+		t.Fatalf("Agent-authored brief result became verified: %+v", reportedResult.LatestChange)
+	}
+}
+
+func TestBuildStoryRevisionNormalizesPresentationAndEvidenceOrder(t *testing.T) {
+	zone := time.FixedZone("minus-seven", -7*60*60)
+	askedAt := t2.In(zone)
+	deadline := askedAt.Add(time.Hour)
+	makeInput := func(otherZone *time.Location, translated bool) Input {
+		ask := assistantwire.TodoDecisionAsk{Outcome: "decide", AskedAt: askedAt.In(otherZone), Deadline: deadline.In(otherZone),
+			Question: "Choose the scope", Detail: "Recorded detail", Headline: "Choose", Recommend: "Continue",
+			Verdict: "Owner decision", Background: "Recorded background", FollowUpPreview: "Recorded follow-up",
+			Options: []assistantwire.TodoDecisionOption{{Label: "Continue", LeadsTo: "Recorded notice\nWork continues", FindingDropNotice: "Recorded notice"}}}
+		if translated {
+			ask.Question = "Translated question"
+			ask.Verdict, ask.Background, ask.FollowUpPreview = "Translated decision", "Different presentation", "Different follow-up"
+			ask.Options[0].FindingDropNotice = "Translated notice"
+			ask.Options[0].LeadsTo = "Translated notice\nWork continues"
+		}
+		return Input{Now: t3.Add(time.Hour), Todo: Todo{ID: "stable-story", Title: "Stable", CreatedAt: t0.In(otherZone), UpdatedAt: t1.In(otherZone),
+			Agents: []Agent{
+				{MachineID: "z-machine", SessionID: "z-session", LinkedAt: t1, ObservedActive: true},
+				{MachineID: "a-machine", SessionID: "a-session", LinkedAt: t1, ObservedActive: true},
+				{MachineID: "failed", SessionID: "failed", LinkedAt: t1, ObservedActive: true, StartError: "not running"},
+			}, Supervision: &Supervision{Progress: &assistantwire.TodoJourneyProgressReport{At: t3, Text: "Agent report",
+				Evidence: []string{"", "https://example.test/b", "https://example.test/a", "https://example.test/b"}}}},
+			PendingDecision: PendingDecision(ask), PendingDecisionKnown: true}
+	}
+	first := Build(makeInput(zone, false)).Story
+	second := Build(makeInput(time.FixedZone("utc-plus-one", 60*60), true)).Story
+	if first.SourceRevision != second.SourceRevision {
+		t.Fatalf("locale/offset/order changed revision: %s / %s", first.SourceRevision, second.SourceRevision)
+	}
+	if first.PendingDecision.AskID == second.PendingDecision.AskID {
+		t.Fatal("normalizing the revision erased the canonical offset-preserving ask IDs")
+	}
+	refs := make([]string, 0, len(first.NextAction.Evidence))
+	for _, evidence := range first.NextAction.Evidence {
+		refs = append(refs, evidence.Ref)
+	}
+	wantRefs := []string{"todo:stable-story", "session:a-machine/a-session", "session:z-machine/z-session"}
+	if !slices.Equal(refs, wantRefs) {
+		t.Fatalf("active-run evidence = %v, want sorted nonfailed %v", refs, wantRefs)
+	}
+	if first.LatestChange == nil || len(first.LatestChange.Evidence) != 3 {
+		t.Fatalf("Agent artifacts were not blank-filtered and deduplicated: %+v", first.LatestChange)
+	}
+	decisionInput := func(zone *time.Location, translated bool) Input {
+		in := makeInput(zone, translated)
+		in.Todo.Agents, in.Todo.Supervision = nil, nil
+		in.AskWaiting, in.AskAskedAt = true, in.PendingDecision.AskedAt
+		return in
+	}
+	firstDecision := Build(decisionInput(zone, false)).Story
+	secondDecision := Build(decisionInput(time.FixedZone("utc-plus-one", 60*60), true)).Story
+	if firstDecision.LatestChange == nil || firstDecision.LatestChange.Code != assistantwire.TodoJourneyEventDecisionAsked ||
+		secondDecision.LatestChange == nil || secondDecision.LatestChange.Code != assistantwire.TodoJourneyEventDecisionAsked {
+		t.Fatalf("decision_asked was not latest: %+v / %+v", firstDecision.LatestChange, secondDecision.LatestChange)
+	}
+	if firstDecision.SourceRevision != secondDecision.SourceRevision {
+		t.Fatalf("translated decision_asked question changed revision: %s / %s", firstDecision.SourceRevision, secondDecision.SourceRevision)
+	}
+}
+
+func TestBuildStoryBlockerOrderMatchesNextAction(t *testing.T) {
+	in := Input{Now: t3, Todo: Todo{ID: "ordered-blockers", CreatedAt: t0}, Blockers: []Blocker{
+		{ID: "z-first-by-id", State: "active", CreatedAt: t2},
+		{ID: "a-earliest", State: "active", CreatedAt: t1},
+	}}
+	story := Build(in).Story
+	if story.NextAction.Action != assistantwire.TodoJourneyActionUnblock || story.NextAction.Ref != "a-earliest" || story.Blockers[0].ID != assistantwire.TodoJourneyID(story.NextAction.Ref) {
+		t.Fatalf("blocker order diverged from next action: %+v / %+v", story.NextAction, story.Blockers)
+	}
+}
+
+func TestBuildStoryEmptyBriefIDUsesTaskEvidence(t *testing.T) {
+	story := Build(Input{Todo: Todo{ID: "legacy-brief", Brief: &assistantwire.TodoJourneyBrief{
+		Goal: "Legacy goal", Request: &assistantwire.TodoJourneyBriefRequest{Text: "Original request"}, Criteria: []string{"Legacy criterion"},
+		Log: []assistantwire.TodoJourneyBriefEvent{{Kind: "scope", At: t1, Dropped: []string{"Legacy criterion"}}},
+	}}}).Story
+	if !story.Goal.Known || !story.Origin.Known || len(story.Origin.Evidence) == 0 || len(story.Criteria) == 0 {
+		t.Fatalf("legacy brief became unknown: %+v", story)
+	}
+	evidence := append(slices.Clone(story.Goal.Evidence), story.Origin.Evidence...)
+	for _, criterion := range story.Criteria {
+		evidence = append(evidence, criterion.Evidence...)
+	}
+	for _, ref := range evidence {
+		if ref.Ref == "" || ref.Ref == "brief:" || strings.HasPrefix(ref.Ref, "brief:/") {
+			t.Fatalf("empty brief identity leaked into evidence: %+v", evidence)
+		}
+	}
+}
+
+func assertStoryEvidence(t *testing.T, story *assistantwire.TodoStory) {
+	t.Helper()
+	if len(story.Task.Evidence) == 0 || len(story.Current.Evidence) == 0 || len(story.NextAction.Evidence) == 0 {
+		t.Fatalf("task/current/action evidence missing: %+v", story)
+	}
+	if story.Goal.Known && len(story.Goal.Evidence) == 0 || story.Origin.Known && len(story.Origin.Evidence) == 0 {
+		t.Fatalf("goal/origin evidence missing: %+v / %+v", story.Goal, story.Origin)
+	}
+	if story.LatestChange != nil && len(story.LatestChange.Evidence) == 0 {
+		t.Fatalf("latest change evidence missing: %+v", story.LatestChange)
+	}
+	if story.PendingDecision != nil && len(story.PendingDecision.Evidence) == 0 {
+		t.Fatalf("pending decision evidence missing: %+v", story.PendingDecision)
+	}
+	for _, criteria := range story.Criteria {
+		if len(criteria.Evidence) == 0 {
+			t.Errorf("criterion evidence missing: %+v", criteria)
+		}
+	}
+	for _, blocker := range story.Blockers {
+		if len(blocker.Evidence) == 0 {
+			t.Errorf("blocker evidence missing: %+v", blocker)
+		}
+	}
+	for _, decision := range story.PriorDecisions {
+		if len(decision.Evidence) == 0 {
+			t.Errorf("decision evidence missing: %+v", decision)
+		}
+	}
+	for _, relation := range story.Relations {
+		if len(relation.Evidence) == 0 {
+			t.Errorf("relation evidence missing: %+v", relation)
+		}
 	}
 }

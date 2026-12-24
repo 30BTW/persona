@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/todo/journey"
 	"github.com/nwverse/persona/server/internal/assistant/todo/mergetrain"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -61,6 +62,9 @@ type fakeHost struct {
 	blockers      map[string][]db.TodoBlockerRow
 	blockersErr   error
 	waitingSince  map[string]time.Time
+	askReadFailed bool
+	lastTaskFull  bool
+	lastAskFull   bool
 	neighbors     map[string][]string
 	now           time.Time
 	trains        []MergeTrainTask
@@ -116,13 +120,14 @@ func (h *fakeHost) TodosHidden(_ context.Context, ids []string, _ map[[2]string]
 
 func (h *fakeHost) TodoViewNow() time.Time { return h.now }
 
-func (h *fakeHost) TaskNow(id string) (TraceTask, bool) {
+func (h *fakeHost) TaskNow(_ context.Context, id string, full bool) (TraceTask, bool, error) {
 	h.note("task " + id)
+	h.lastTaskFull = full
 	t, ok := h.tasks[id]
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
-	return t, true
+	return t, true, nil
 }
 
 func (h *fakeHost) QueueOf(_ context.Context, id string) []journey.QueueItem {
@@ -140,10 +145,11 @@ func (h *fakeHost) RunSessions(_ context.Context, machine string, _ map[string]b
 	return nil, nil
 }
 
-func (h *fakeHost) AskWaiting(_ context.Context, task TraceTask) (bool, time.Time) {
+func (h *fakeHost) AskWaiting(_ context.Context, task TraceTask, full bool) (bool, time.Time, *assistantwire.TodoStoryPendingDecision, bool) {
 	h.note("ask " + task.ID())
+	h.lastAskFull = full
 	at, ok := h.waitingSince[task.ID()]
-	return ok, at
+	return ok, at, nil, !h.askReadFailed
 }
 
 func (h *fakeHost) Neighbors(task TraceTask) []TraceTask {
@@ -172,11 +178,12 @@ func (h *fakeHost) PRExclusions(_ context.Context, ids []string) (map[string]map
 // and its row, each counted when read.
 type traceStore struct {
 	*platformtest.MemStore
-	recovery  db.TodoRecoveryState
-	decisions []db.TodoDecisionRow
-	row       *db.TodoRow
-	mu        sync.Mutex
-	reads     []string
+	recovery    db.TodoRecoveryState
+	decisions   []db.TodoDecisionRow
+	decisionErr error
+	row         *db.TodoRow
+	mu          sync.Mutex
+	reads       []string
 }
 
 func (s *traceStore) read(what string) {
@@ -195,7 +202,7 @@ func (s *traceStore) ListTodoDecisions(_ context.Context, id string, all bool) (
 	if !all {
 		return nil, errors.New("the trace reads every decision")
 	}
-	return s.decisions, nil
+	return s.decisions, s.decisionErr
 }
 
 func (s *traceStore) GetTodo(_ context.Context, id string) (*db.TodoRow, error) {

@@ -16,10 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// A round whose recorded answer the Agent's computer refused before anything was typed stays among the owner's asks,
-// marked blocked with the answer it keeps, in Needs you; nothing that takes a round up again (the board and its
-// reminders, the briefing's aged decisions, the batch, a default at the deadline) sees it; answering it again sends
-// the recorded answer and closes it (#25490).
+// A refused recorded answer stays visible and answerable in Story, then closes only after the recorded answer is sent (#25490).
 func TestBlockedRoundStaysOpenUntilAnsweredAgain(t *testing.T) {
 	s, f, todo, _, a := recordedDecisionFixture(t)
 	ctx := context.Background()
@@ -41,15 +38,20 @@ func TestBlockedRoundStaysOpenUntilAnsweredAgain(t *testing.T) {
 			listed = m
 		}
 	}
-	if ask["delivery"] != "blocked" || ask["chosen"] != "Ryokan Hanami" || listed["chosen"] != "Ryokan Hanami" || ask["default"] != "never" || ask["deadline"] != nil || listed["default_at"] != nil ||
-		view["section"] != string(assistantwire.TodoListSectionNeedsYou) {
+	if ask["delivery"] != "blocked" || ask["chosen"] != "Ryokan Hanami" || listed["chosen"] != "Ryokan Hanami" || ask["default"] != "never" || ask["deadline"] != nil || listed["default_at"] != nil || view["section"] != string(assistantwire.TodoListSectionNeedsYou) {
 		t.Fatalf("the blocked round is not listed open: ask %v, view %v", ask, view)
+	}
+	status, journeyBody := serveJSON(t, s, "GET", "/api/v1/todos/"+todo.ID+"/journey", "en", "")
+	rawJourney, _ := json.Marshal(journeyBody)
+	var journeyStory assistantwire.TodoJourney
+	if err := json.Unmarshal(rawJourney, &journeyStory); err != nil || status != http.StatusOK || journeyStory.Story == nil || !journeyStory.Story.PendingDecisionKnown || journeyStory.Story.PendingDecision == nil ||
+		journeyStory.Story.PendingDecision.AskID != assistantwire.TodoAskID(askDecisionPrefix+a.AskedAt.Format(timeKeyLayout)) || journeyStory.Story.PendingDecision.Ask.Delivery != "blocked" || journeyStory.Story.NextAction.Action != assistantwire.TodoJourneyActionAnswerDecision {
+		t.Fatalf("blocked Story decision = status %d, story %v, %v", status, journeyStory.Story, err)
 	}
 	pending, _ := s.pendingDecisionEntries(ctx, false)
 	r := *askOf(s, todo.ID)
 	r.Deadline = r.AskedAt
-	if len(s.awaitingAcceptance(ctx)) != 0 || len(s.acceptanceRounds(ctx, true)) != 0 || len(pending) != 0 ||
-		taskDeadlineDue(&r, r.AskedAt.Add(time.Hour)) {
+	if len(s.awaitingAcceptance(ctx)) != 0 || len(s.acceptanceRounds(ctx, true)) != 0 || len(pending) != 0 || taskDeadlineDue(&r, r.AskedAt.Add(time.Hour)) {
 		t.Fatalf("taken up again: board %d, sweeps %d, batch %d", len(s.awaitingAcceptance(ctx)), len(s.acceptanceRounds(ctx, true)), len(pending))
 	}
 	failSends(f, nil)
@@ -63,9 +65,7 @@ func TestBlockedRoundStaysOpenUntilAnsweredAgain(t *testing.T) {
 	s.waitWorkEvents()
 }
 
-// A blocked round takes only its recorded answer, sent again; any other answer, on any route, is 409 answer_recorded,
-// which names it. Don't handle hands that answer to the supervisor (200, delivered none) and closes the round
-// (#25534). Nothing is typed meanwhile.
+// A blocked round accepts only its recorded answer or a supervisor handoff; every other answer is 409 answer_recorded (#25534).
 func TestBlockedRoundTakesOnlyItsAnswerOrGoesToTheSupervisor(t *testing.T) {
 	s, f, todo, _, a := recordedDecisionFixture(t)
 	failSends(f, &rpc.Error{Code: "dialog_open", Message: "a dialog is open"})

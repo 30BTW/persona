@@ -44,6 +44,7 @@ func Build(in Input) assistantwire.TodoJourney {
 	out.Count = len(out.Events)
 	out.Progress = progress(in)
 	out.NextAction = nextAction(in, out.Progress.Runs)
+	out.Story = buildStory(in, out)
 	return out
 }
 

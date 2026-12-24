@@ -80,6 +80,13 @@ func TestTodoJourneyHTTPAssemblyStoreless(t *testing.T) {
 	enabled := true
 	mustAssembly(t, settings.PutSetting(ctx, "assistant", assistant.Settings{TodosV2: &enabled}))
 	service := assistant.New(assistant.Options{Hub: assemblyHub{}, Store: func() assistant.Store { return settings }, Modules: []modapi.Module{}})
+	categories := httptest.NewRecorder()
+	service.ServeHTTP(categories, httptest.NewRequest(http.MethodPut, "/api/v1/todos/categories", strings.NewReader(`{"enabled":true,"categories":[{"name":"Review","rules":[{"kind":"keyword","value":"storeless"}]}]}`)))
+	if categories.Code != http.StatusOK {
+		t.Fatalf("PUT categories = %d: %s", categories.Code, categories.Body)
+	}
+	var catalog assistantwire.TodoCategorySettings
+	mustAssembly(t, json.Unmarshal(categories.Body.Bytes(), &catalog))
 	created := httptest.NewRecorder()
 	service.ServeHTTP(created, httptest.NewRequest(http.MethodPost, "/api/v1/todos", strings.NewReader(`{"title":"Storeless journey"}`)))
 	if created.Code != http.StatusOK {
@@ -102,8 +109,53 @@ func TestTodoJourneyHTTPAssemblyStoreless(t *testing.T) {
 		got.NextAction.Action != assistantwire.TodoJourneyActionStartOrPlan || len(got.Graph.Nodes) != 1 {
 		t.Fatalf("storeless journey = %+v", got)
 	}
+	if got.Story == nil || got.Story.Task.ID != got.TodoID || got.Story.Current.Status != "open" || got.Story.LatestChange != nil ||
+		got.Story.Goal.Known || got.Story.Origin.Known || got.Story.CriteriaKnown || got.Story.SourceRevision == "" || got.Story.AsOf.IsZero() ||
+		!got.Story.Task.CategoryKnown || got.Story.Task.Category.CategoryID != catalog.Categories[0].ID {
+		t.Fatalf("storeless story = %+v", got.Story)
+	}
 	if strings.Contains(res.Body.String(), `"summary"`) {
 		t.Fatalf("journey summary field leaked: %s", res.Body)
+	}
+	plain := httptest.NewRecorder()
+	service.ServeHTTP(plain, httptest.NewRequest(http.MethodPost, "/api/v1/todos", strings.NewReader(`{"title":"Unclassified work"}`)))
+	var plainWrite struct {
+		Todo struct {
+			ID string `json:"id"`
+		} `json:"todo"`
+	}
+	mustAssembly(t, json.Unmarshal(plain.Body.Bytes(), &plainWrite))
+	plainRes := httptest.NewRecorder()
+	service.ServeHTTP(plainRes, httptest.NewRequest(http.MethodGet, "/api/v1/todos/"+plainWrite.Todo.ID+"/journey", nil))
+	var plainStory assistantwire.TodoJourney
+	mustAssembly(t, json.Unmarshal(plainRes.Body.Bytes(), &plainStory))
+	if plainStory.Story == nil || !plainStory.Story.Task.CategoryKnown || plainStory.Story.Task.Category.CategoryID != "" {
+		t.Fatalf("known uncategorized task = %+v", plainStory.Story.Task)
+	}
+}
+
+func TestTodoJourneyHTTPUnreadableAskStoreStaysUnknown(t *testing.T) {
+	ctx := context.Background()
+	settings := &assemblyStore{MemStore: &platformtest.MemStore{}}
+	enabled := true
+	mustAssembly(t, settings.PutSetting(ctx, "assistant", assistant.Settings{TodosV2: &enabled}))
+	service := assistant.New(assistant.Options{Hub: assemblyHub{}, Store: func() assistant.Store { return settings }, Modules: []modapi.Module{}, Logf: func(string, ...any) {}})
+	settings.FailKey("assistant.acceptance", errors.New("acceptance temporarily unavailable"))
+	created := httptest.NewRecorder()
+	service.ServeHTTP(created, httptest.NewRequest(http.MethodPost, "/api/v1/todos", strings.NewReader(`{"title":"Unreadable asks"}`)))
+	var write struct {
+		Todo struct {
+			ID string `json:"id"`
+		} `json:"todo"`
+	}
+	mustAssembly(t, json.Unmarshal(created.Body.Bytes(), &write))
+	res := httptest.NewRecorder()
+	service.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/api/v1/todos/"+write.Todo.ID+"/journey", nil))
+	var got assistantwire.TodoJourney
+	mustAssembly(t, json.Unmarshal(res.Body.Bytes(), &got))
+	if res.Code != http.StatusOK || got.Story == nil || got.Story.PendingDecisionKnown || got.Story.PendingDecision != nil ||
+		!slices.Contains(got.Story.HistoryLimits, assistantwire.TodoJourneyHistoryPendingUnavailable) {
+		t.Fatalf("unreadable ask store became authoritative no-decision: %d %s", res.Code, res.Body)
 	}
 }
 
@@ -136,7 +188,7 @@ func TestTodoJourneyHTTPFreshnessRoleAndSidecarDegradation(t *testing.T) {
 		return res, out
 	}
 	emptyRes, empty := request("full")
-	if emptyRes.Code != http.StatusOK || empty.FreshnessSignals == nil || len(empty.FreshnessSignals) != 0 ||
+	if emptyRes.Code != http.StatusOK || empty.FreshnessSignals == nil || len(empty.FreshnessSignals) != 0 || empty.Story == nil || !empty.Story.PendingDecisionKnown ||
 		!strings.Contains(emptyRes.Body.String(), `"freshness_signals":[]`) || settings.freshnessReads != 1 {
 		t.Fatalf("full no-source journey = %d %s, sidecar reads %d", emptyRes.Code, emptyRes.Body, settings.freshnessReads)
 	}
@@ -148,7 +200,7 @@ func TestTodoJourneyHTTPFreshnessRoleAndSidecarDegradation(t *testing.T) {
 	}
 	scopedRes, scoped := request("scoped")
 	if scopedRes.Code != http.StatusOK || scoped.TodoID != full.TodoID || scoped.Count != full.Count ||
-		scoped.NextAction.Action != full.NextAction.Action || len(scoped.FreshnessSignals) != 0 ||
+		scoped.NextAction.Action != full.NextAction.Action || scoped.Story == nil || scoped.Story.PendingDecisionKnown || scoped.Story.Task.CategoryKnown || len(scoped.FreshnessSignals) != 0 ||
 		strings.Contains(scopedRes.Body.String(), `"freshness_signals"`) || settings.freshnessReads != 2 {
 		t.Fatalf("scoped journey leaked freshness or lost facts = %d %s, sidecar reads %d", scopedRes.Code, scopedRes.Body, settings.freshnessReads)
 	}
@@ -280,6 +332,10 @@ func TestTodoJourneyHTTPAssembly(t *testing.T) {
 	mustAssembly(t, json.Unmarshal(res.Body.Bytes(), &got))
 	if got.TodoID != "journey-target" || got.Count != len(got.Events) || got.Events == nil || got.Graph.Nodes == nil || got.Graph.Edges == nil {
 		t.Fatalf("bad journey envelope: %+v", got)
+	}
+	if got.Story == nil || got.Story.SourceRevision == "" || got.Story.AsOf.IsZero() || len(got.Story.PriorDecisions) != 1 ||
+		got.Story.PriorDecisions[0].ID != "journey-decision" || len(got.Story.PriorDecisions[0].Evidence) == 0 {
+		t.Fatalf("bad story envelope or decision evidence: %+v", got.Story)
 	}
 	if got.Lifecycle.State != db.ItemLifecycleActive || got.Lifecycle.ReviewCount != 1 || got.Lifecycle.ReviewIntervalSec != 1800 ||
 		!got.Lifecycle.LastReviewedAt.Equal(reviewed) || !got.Lifecycle.ReviewAt.Equal(nextReview) || !got.Lifecycle.ExpiresAt.Equal(expires) {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/todo/journey"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -30,18 +31,16 @@ type Host interface {
 	TodosHidden(ctx context.Context, ids []string, read map[[2]string]proto.Session) map[string]bool
 	// TodoViewNow is the to-do views' clock (Service.todoViewNow).
 	TodoViewNow() time.Time
-	// TaskNow is to-do id as the to-do book has it now; false when the book has none.
-	TaskNow(id string) (TraceTask, bool)
+	// TaskNow is to-do id as the to-do book has it now. Full reads hydrate its complete history and owner-only Story metadata.
+	TaskNow(ctx context.Context, id string, full bool) (TraceTask, bool, error)
 	// QueueOf is where to-do id waits in the started plans' admission queues (Service.queueCandidatePlans).
 	QueueOf(ctx context.Context, id string) []journey.QueueItem
 	// ListTodoBlockers are to-do id's blockers; none without a blocker store (Service.listTodoBlockers).
 	ListTodoBlockers(ctx context.Context, id string) ([]db.TodoBlockerRow, error)
 	// RunSessions are machine's sessions among want, for the runs a journey observes (Service.todoRunSessions).
 	RunSessions(ctx context.Context, machine string, want map[string]bool) ([]proto.Session, error)
-	// AskWaiting says whether to-do task waits on the owner's answer, and since when: an open decision or a pending
-	// outside backing on it, else an open ask of the owner it holds. A task the Host did not hand out is read from the
-	// to-do book by its id; one the book does not have waits on no one.
-	AskWaiting(ctx context.Context, task TraceTask) (bool, time.Time)
+	// AskWaiting preserves the existing next-action read. Full controls answerable details; known is false on store failure or withholding.
+	AskWaiting(ctx context.Context, task TraceTask, full bool) (bool, time.Time, *assistantwire.TodoStoryPendingDecision, bool)
 	// Neighbors are to-do task's current one-hop relations, sorted by id. A task the Host did not hand out is read
 	// from the to-do book by its id; one the book does not have has none.
 	Neighbors(task TraceTask) []TraceTask

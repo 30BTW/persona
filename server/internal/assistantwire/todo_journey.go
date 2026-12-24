@@ -25,6 +25,7 @@ type TodoJourney struct {
 	HistoryLimits    []TodoJourneyHistoryLimit    `json:"history_limits"`
 	AdaptiveVisual   *TodoAdaptiveVisual          `json:"adaptive_visual,omitempty"`
 	FreshnessSignals []TodoJourneyFreshnessSignal `json:"freshness_signals,omitzero"`
+	Story            *TodoStory                   `json:"story,omitempty"`
 }
 
 // TodoAdaptiveVisual is a validated UI v14 view with its mandatory text fallback and source freshness.
@@ -126,6 +127,11 @@ const (
 	TodoJourneyEventRunStarted         TodoJourneyEventCode = "run_started"
 	TodoJourneyEventRunFailed          TodoJourneyEventCode = "run_failed"
 	TodoJourneyEventRunFinished        TodoJourneyEventCode = "run_finished"
+	// Story-only change codes; these do not add or reorder events in the existing Journey event list.
+	TodoJourneyEventAgentProgress       TodoJourneyEventCode = "agent_progress"
+	TodoJourneyEventDecisionAsked       TodoJourneyEventCode = "decision_asked"
+	TodoJourneyEventBriefScopeChanged   TodoJourneyEventCode = "brief_scope_changed"
+	TodoJourneyEventBriefResultRecorded TodoJourneyEventCode = "brief_result_recorded"
 )
 
 // TodoJourneyEventParams is a closed, typed parameter set. Empty fields are omitted; no pre-rendered human summary crosses the wire.
@@ -280,6 +286,8 @@ const (
 	TodoJourneyRelationOrigin     TodoJourneyRelation = "origin"
 	TodoJourneyRelationPR         TodoJourneyRelation = "pr"
 	TodoJourneyRelationRun        TodoJourneyRelation = "run"
+	// TodoJourneyRelationPlanOrigin is the historical plan named by the task, not a current execution assignment.
+	TodoJourneyRelationPlanOrigin TodoJourneyRelation = "plan_origin"
 )
 
 type TodoJourneyNode struct {
@@ -305,10 +313,15 @@ type TodoJourneyGraph struct {
 type TodoJourneyHistoryLimit string
 
 const (
-	TodoJourneyHistoryReopensLatestOnly TodoJourneyHistoryLimit = "reopens_latest_only"
-	TodoJourneyHistoryReviewsBounded    TodoJourneyHistoryLimit = "reviews_bounded"
-	TodoJourneyHistoryFieldEdits        TodoJourneyHistoryLimit = "field_edits_unavailable"
-	TodoJourneyHistoryRunOutcomes       TodoJourneyHistoryLimit = "run_outcomes_from_current_links"
-	TodoJourneyHistoryRunActivity       TodoJourneyHistoryLimit = "run_activity_from_current_sessions"
-	TodoJourneyHistoryTopologyCurrent   TodoJourneyHistoryLimit = "topology_current_only"
+	TodoJourneyHistoryReopensLatestOnly    TodoJourneyHistoryLimit = "reopens_latest_only"
+	TodoJourneyHistoryReviewsBounded       TodoJourneyHistoryLimit = "reviews_bounded"
+	TodoJourneyHistoryFieldEdits           TodoJourneyHistoryLimit = "field_edits_unavailable"
+	TodoJourneyHistoryRunOutcomes          TodoJourneyHistoryLimit = "run_outcomes_from_current_links"
+	TodoJourneyHistoryRunActivity          TodoJourneyHistoryLimit = "run_activity_from_current_sessions"
+	TodoJourneyHistoryTopologyCurrent      TodoJourneyHistoryLimit = "topology_current_only"
+	TodoJourneyHistoryBriefReconstructed   TodoJourneyHistoryLimit = "brief_reconstructed"
+	TodoJourneyHistoryBlockersUnavailable  TodoJourneyHistoryLimit = "blockers_unavailable"
+	TodoJourneyHistoryDecisionsUnavailable TodoJourneyHistoryLimit = "decisions_unavailable"
+	TodoJourneyHistoryPendingUnavailable   TodoJourneyHistoryLimit = "pending_decision_unavailable"
+	TodoJourneyHistoryTopologyTruncated    TodoJourneyHistoryLimit = "topology_truncated"
 )

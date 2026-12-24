@@ -116,6 +116,38 @@ func TestJourneyRouteServesTheVisualAndTheJourneyOnTheViewsClock(t *testing.T) {
 	}
 }
 
+func TestJourneyRouteScopedWithholdsStoryDetailsAndFullReads(t *testing.T) {
+	base := platformtest.NewBase(t)
+	st := &traceStore{MemStore: &platformtest.MemStore{}, decisions: []db.TodoDecisionRow{{ID: "d1", Question: "Choose", Choice: "A", Source: "manual",
+		Reason: "private owner reason", SourceSession: "private-session", SourceMessage: "private-message", DropsFindings: []string{"private-finding"}, CreatedAt: time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC)}}}
+	base.SetStore(st)
+	h := newHost(base)
+	h.tasks["t1"] = fakeTask{id: "t1", title: "Scoped task", dto: map[string]any{"id": "t1", "title": "Scoped task",
+		"category_id": "private-category", "category_known": true, "brief": map[string]any{"id": "private-brief", "goal": "private goal"},
+		"supervision": map[string]any{"done_when": []string{"private criterion"}, "criteria": []map[string]any{{"criterion": "private criterion", "state": "met", "by": "supervisor:private"}},
+			"progress": map[string]any{"text": "private progress", "at": time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}}}}
+	New(h).JourneyRoutes()
+	w := traceRequest(t, base, assistantwire.RouteTodoJourney, "t1", "scoped")
+	var got assistantwire.TodoJourney
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("scoped journey = %d %s, %v", w.Code, w.Body, err)
+	}
+	story := got.Story
+	if h.lastTaskFull || h.lastAskFull || story == nil || story.Task.CategoryKnown || story.CriteriaKnown || len(story.Criteria) != 0 ||
+		story.PendingDecisionKnown || story.PendingDecision != nil || story.LatestChange != nil && story.LatestChange.Code == assistantwire.TodoJourneyEventAgentProgress {
+		t.Fatalf("scoped Story details/full reads leaked: task_full=%v ask_full=%v story=%+v", h.lastTaskFull, h.lastAskFull, story)
+	}
+	if len(story.PriorDecisions) != 1 || story.PriorDecisions[0].Reason != "" || story.PriorDecisions[0].SourceSession != "" ||
+		story.PriorDecisions[0].SourceMessage != "" || len(story.PriorDecisions[0].DropsFindings) != 0 {
+		t.Fatalf("scoped decision evidence leaked: %+v", story.PriorDecisions)
+	}
+	for _, private := range []string{"private-category", "private goal", "private criterion", "private progress", "private owner reason", "private-session", "private-message", "private-finding"} {
+		if strings.Contains(w.Body.String(), private) {
+			t.Errorf("scoped response contains %q: %s", private, w.Body)
+		}
+	}
+}
+
 func TestJourneyInputReadsTheGraphOnlyWhenAsked(t *testing.T) {
 	base := platformtest.NewBase(t)
 	asked := time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC)
@@ -203,14 +235,25 @@ func TestJourneyInputHidesNeighborsOnlyFromAnExtension(t *testing.T) {
 
 func TestJourneyInputSkipsBlockersItCannotReadAndStopsOnAToDoItCannotDecode(t *testing.T) {
 	base := platformtest.NewBase(t)
+	st := &traceStore{MemStore: &platformtest.MemStore{}, decisionErr: errBookDown}
+	base.SetStore(st)
 	h := newHost(base)
 	h.tasks["t1"] = newTask("t1", "Ship the report")
 	h.blockers = map[string][]db.TodoBlockerRow{"t1": {{ID: "b1"}}}
 	h.blockersErr = errBookDown
 	c := New(h)
 	in, err := c.JourneyInput(t.Context(), h.tasks["t1"], false, false)
-	if err != nil || in.Blockers != nil {
-		t.Fatalf("blockers %+v, err %v: a failed read leaves them out", in.Blockers, err)
+	if err != nil || in.Blockers != nil || in.Decisions != nil {
+		t.Fatalf("failed reads = blockers %+v decisions %+v, err %v", in.Blockers, in.Decisions, err)
+	}
+	h.askReadFailed = true
+	in, err = c.JourneyInput(t.Context(), h.tasks["t1"], true, false)
+	story := journey.Build(in).Story
+	if err != nil || story.BlockersKnown || story.PriorDecisionsKnown || story.PendingDecisionKnown ||
+		!slices.Contains(story.HistoryLimits, assistantwire.TodoJourneyHistoryBlockersUnavailable) ||
+		!slices.Contains(story.HistoryLimits, assistantwire.TodoJourneyHistoryDecisionsUnavailable) ||
+		!slices.Contains(story.HistoryLimits, assistantwire.TodoJourneyHistoryPendingUnavailable) {
+		t.Fatalf("read failures became known-empty Story facts: %+v, %v", story, err)
 	}
 
 	bad := fakeTask{id: "t8", title: "Bad", dto: map[string]any{"id": make(chan int)}}

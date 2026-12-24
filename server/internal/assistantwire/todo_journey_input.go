@@ -47,20 +47,24 @@ const (
 // TodoJourneyInput is the pure manager-to-projection snapshot seam. Only TodoJourney is served by the HTTP route.
 // Todo and Neighbors decode from the manager's existing DTOs; the adapter fills lifecycle columns explicitly from db.TodoRow.
 type TodoJourneyInput struct {
-	Todo             TodoJourneyTodo
-	Queue            []TodoJourneyQueueItem
-	Blockers         []TodoJourneyBlocker
-	Recovery         *TodoJourneyRecovery
-	Decisions        []TodoJourneyDecision
-	Neighbors        []TodoJourneyTodo // visible one-hop neighbors only
-	Now              time.Time
-	AskWaiting       bool // a current independent todo_ask/todo_od decision card, even when Supervision is nil
-	AskAskedAt       time.Time
-	AdaptiveVisual   *TodoAdaptiveVisual
-	FreshnessSignals []TodoJourneyFreshnessSignal
+	Todo                 TodoJourneyTodo
+	Queue                []TodoJourneyQueueItem
+	Blockers             []TodoJourneyBlocker
+	Recovery             *TodoJourneyRecovery
+	Decisions            []TodoJourneyDecision
+	Neighbors            []TodoJourneyTodo // visible one-hop neighbors only
+	Now                  time.Time
+	AskWaiting           bool // a current independent todo_ask/todo_od decision card, even when Supervision is nil
+	AskAskedAt           time.Time
+	AdaptiveVisual       *TodoAdaptiveVisual
+	FreshnessSignals     []TodoJourneyFreshnessSignal
+	PendingDecision      *TodoStoryPendingDecision
+	PendingDecisionKnown bool
 }
 
 type TodoJourneyTodo struct {
+	TodoCategoryAssignment
+	CategoryKnown     bool                      `json:"category_known"`
 	ID                TodoJourneyID             `json:"id"`
 	Title             string                    `json:"title"`
 	CreatedAt         time.Time                 `json:"created_at"`
@@ -75,6 +79,7 @@ type TodoJourneyTodo struct {
 	SeenAt            time.Time                 `json:"seen_at,omitzero"`
 	StartError        TodoJourneyError          `json:"start_error"`
 	Origin            string                    `json:"origin"`
+	PlanID            TodoJourneyID             `json:"plan_id"`
 	ConversationID    TodoJourneyID             `json:"conversation_id"`
 	PartOf            TodoJourneyID             `json:"part_of"`
 	After             []TodoJourneyID           `json:"after"`
@@ -92,6 +97,9 @@ type TodoJourneyTodo struct {
 	PRStatus          *TodoJourneyPRStatus      `json:"pr_status"`
 	OtherPRs          []TodoJourneyPRStatus     `json:"other_prs"`
 	ExternalRun       *TodoExternalRun          `json:"external_run"`
+	Delivery          *TodoJourneyDelivery      `json:"delivery"`
+	Brief             *TodoJourneyBrief         `json:"brief"`
+	StateRevision     int64                     `json:"state_revision"`
 	LifecycleState    TodoJourneyLifecycleState `json:"-"`
 	LastReviewedAt    time.Time                 `json:"-"`
 	ReviewCount       int                       `json:"-"`
@@ -113,10 +121,13 @@ type TodoJourneyAgent struct {
 }
 
 type TodoJourneySupervision struct {
-	State     TodoJourneyReviewState `json:"state"`
-	UpdatedAt time.Time              `json:"updated_at"`
-	Reviews   []TodoJourneyReview    `json:"reviews"`
-	Parked    *TodoJourneyParked     `json:"parked"`
+	State     TodoJourneyReviewState     `json:"state"`
+	UpdatedAt time.Time                  `json:"updated_at"`
+	Reviews   []TodoJourneyReview        `json:"reviews"`
+	Parked    *TodoJourneyParked         `json:"parked"`
+	DoneWhen  []string                   `json:"done_when"`
+	Criteria  []TodoJourneyCriterion     `json:"criteria"`
+	Progress  *TodoJourneyProgressReport `json:"progress"`
 }
 
 type TodoJourneyParked struct {
@@ -189,11 +200,105 @@ type TodoJourneyRecovery struct {
 }
 
 type TodoJourneyDecision struct {
-	ID        TodoJourneyID
-	Question  string
-	Choice    string
-	Source    string
-	CreatedAt time.Time
+	ID            TodoJourneyID
+	Question      string
+	Choice        string
+	Reason        string
+	Source        string
+	SourceMachine string
+	SourceSession string
+	SourceMessage string
+	AskID         TodoAskID
+	SupersedesID  TodoJourneyID
+	SupersededBy  TodoJourneyID
+	GrantsExecute bool
+	ExecutionMode string
+	DropsFindings []string
+	CreatedAt     time.Time
+}
+
+// TodoJourneyDelivery is the existing recorded delivery judgment. Its absence means unknown, not undeployed.
+type TodoJourneyDelivery struct {
+	State   TodoStoryDeliveryState `json:"state"`
+	Gate    string                 `json:"gate"`
+	Unblock string                 `json:"unblock"`
+	At      time.Time              `json:"at"`
+}
+
+// TodoJourneyBrief is the current committed brief snapshot used by the read-only Story projection.
+type TodoJourneyBrief struct {
+	ID            TodoJourneyID            `json:"id"`
+	CreatedAt     time.Time                `json:"created_at"`
+	Request       *TodoJourneyBriefRequest `json:"request"`
+	StartedBy     string                   `json:"started_by"`
+	Trigger       string                   `json:"trigger"`
+	Reason        string                   `json:"reason"`
+	Conversation  string                   `json:"conversation"`
+	Goal          string                   `json:"goal"`
+	DoneWhen      []string                 `json:"done_when"`
+	Reconstructed bool                     `json:"reconstructed"`
+	Criteria      []string                 `json:"criteria"`
+	Log           []TodoJourneyBriefEvent  `json:"log"`
+	Result        *TodoJourneyBriefResult  `json:"result"`
+}
+
+type TodoJourneyBriefRequest struct {
+	Text         string        `json:"text"`
+	Truncated    bool          `json:"truncated"`
+	Part         bool          `json:"part"`
+	At           time.Time     `json:"at"`
+	Conversation string        `json:"conversation"`
+	MessageID    TodoJourneyID `json:"message_id"`
+}
+
+// TodoJourneyBriefEventKind is a brief log's persisted event kind.
+type TodoJourneyBriefEventKind string
+
+const TodoJourneyBriefEventScope TodoJourneyBriefEventKind = "scope"
+
+type TodoJourneyBriefEvent struct {
+	At      time.Time                 `json:"at"`
+	Kind    TodoJourneyBriefEventKind `json:"kind"`
+	By      string                    `json:"by"`
+	Change  string                    `json:"change"`
+	Why     string                    `json:"why"`
+	Dropped []string                  `json:"dropped"`
+}
+
+type TodoJourneyBriefResult struct {
+	At       time.Time                   `json:"at"`
+	Todo     TodoJourneyID               `json:"todo_id"`
+	By       string                      `json:"by"`
+	Verdict  string                      `json:"verdict"`
+	Criteria []TodoJourneyBriefCriterion `json:"criteria"`
+}
+
+type TodoJourneyBriefCriterion struct {
+	Criterion string                  `json:"criterion"`
+	State     TodoStoryCriterionState `json:"state"`
+	Evidence  string                  `json:"evidence"`
+	Change    string                  `json:"change"`
+	ChangedAt time.Time               `json:"changed_at,omitzero"`
+}
+
+// TodoJourneyCriterion retains the existing observation author so an Agent's met report remains reported.
+type TodoJourneyCriterion struct {
+	EvidenceAt    time.Time               `json:"evidence_at,omitzero"`
+	ReturnReason  string                  `json:"return_reason"`
+	ReturnPending bool                    `json:"return_pending"`
+	Artifacts     []CriterionArtifact     `json:"artifacts"`
+	Criterion     string                  `json:"criterion"`
+	State         TodoStoryCriterionState `json:"state"`
+	Evidence      string                  `json:"evidence"`
+	At            time.Time               `json:"at,omitzero"`
+	By            string                  `json:"by"`
+}
+
+// TodoJourneyProgressReport is Agent wording and its cited artifacts; neither supplies a task status or verdict.
+type TodoJourneyProgressReport struct {
+	Evidence []string  `json:"evidence"`
+	Text     string    `json:"text"`
+	At       time.Time `json:"at"`
 }
 
 // TodoCausalTraceEvent is the legacy /trace compatibility contract. New journey events use Code+Params instead of Summary.
