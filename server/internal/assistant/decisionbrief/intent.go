@@ -44,9 +44,12 @@ func isNoSubstanceContext(s string) bool {
 	return isPlaceholder(s)
 }
 
+// noHistory reports whether a prior_decision says there was none, as priorHint tells the model to write it.
 func noHistory(s string) bool {
 	switch normalized(s) {
-	case "none", "无", "未讨论过", "无此前决定": // i18n-ignore: explicit absence of prior decisions
+	case "none", "notpreviouslydiscussed", "nopriordecision",
+		"无", "未讨论过", "此前未讨论过", "无此前决定", // i18n-ignore: explicit absence of prior decisions
+		"なし", "特になし", "以前の決定なし": // i18n-ignore: explicit absence of prior decisions
 		return true
 	}
 	return false

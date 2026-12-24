@@ -281,7 +281,7 @@ func PersonalAction(ix proto.Interaction) bool {
 // so historical cards without them keep their original text unchanged.
 func ContextText(l i18n.Lang, priorDecision, newContext string) string {
 	var parts []string
-	if priorDecision = strings.TrimSpace(priorDecision); priorDecision != "" {
+	if priorDecision = strings.TrimSpace(priorDecision); priorDecision != "" && !noHistory(priorDecision) {
 		parts = append(parts, i18n.T(l, "assistant-decision_brief.prior", i18n.Args{"text": clipRunes(priorDecision)}))
 	}
 	if newContext = strings.TrimSpace(newContext); newContext != "" {

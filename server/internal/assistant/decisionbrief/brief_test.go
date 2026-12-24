@@ -153,8 +153,34 @@ func TestContextRenderingKeepsHistoricalText(t *testing.T) {
 			t.Fatalf("rendered context %q misses %q", got, want)
 		}
 	}
-	if got := WithContext(i18n.ZhHans, "", "未讨论过", "有新情况"); !strings.Contains(got, "此前决定：未讨论过") || !strings.Contains(got, "新情况：有新情况") {
+	if got := WithContext(i18n.ZhHans, "", "6 月 1 日定过", "有新情况"); !strings.Contains(got, "此前决定：6 月 1 日定过") || !strings.Contains(got, "新情况：有新情况") {
 		t.Fatalf("Chinese context = %q", got)
+	}
+}
+
+// A card says nothing about an earlier decision when the brief says there was none; what changed still shows.
+func TestContextTextOmitsAnAbsentPriorDecision(t *testing.T) {
+	for _, tc := range []struct {
+		lang  i18n.Lang
+		prior []string
+		want  string
+	}{
+		{i18n.En, []string{"none", " None. ", "Not previously discussed", "no prior decision"}, "What changed: X"},
+		{i18n.ZhHans, []string{"无", "未讨论过。", "无此前决定", "此前未讨论过"}, "新情况：X"},
+		{i18n.Ja, []string{"なし", "特になし", "以前の決定なし"}, ""},
+	} {
+		for _, prior := range tc.prior {
+			got := ContextText(tc.lang, prior, "X")
+			if want := ContextText(tc.lang, "", "X"); got != want || !strings.Contains(got, tc.want) {
+				t.Errorf("%s prior %q: %q, want %q", tc.lang, prior, got, want)
+			}
+		}
+	}
+	// A real earlier decision that merely starts with such a word stays.
+	for _, prior := range []string{"None of the vendors, decided on June 1", "无须灰度，6 月 1 日定的"} {
+		if got := ContextText(i18n.ZhHans, prior, ""); !strings.Contains(got, prior) {
+			t.Errorf("dropped a real decision %q: %q", prior, got)
+		}
 	}
 }
 
