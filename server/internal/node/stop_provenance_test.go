@@ -214,14 +214,14 @@ func TestRestartStatusDoesNotAuthorizeUnknownStopCause(t *testing.T) {
 			cwd := mkdir(t, filepath.Join(home, "project"))
 			n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", AppMode: "plan",
 				StartedAt: n.bootAt.Add(-time.Hour), StopCause: cause})
-			rows := []proto.Session{{SessionID: sidA, Agent: "claude", Host: proto.EngineHerdr, Status: proto.StatusOffline}}
-			if err := n.refreshHosts(context.Background()); err != nil { // herdr has answered: the pane is gone (#25955)
-				t.Fatal(err)
-			}
-			n.markInterrupted(rows, map[string]bool{})
-			n.markStopped(&rows[0])
-			if rows[0].Status != proto.StatusInterrupted || rows[0].Capabilities == nil || rows[0].Capabilities.StopCause != cause {
-				t.Fatalf("restart display invented provenance: %+v", rows[0].Capabilities)
+			writeTranscript(t, home, cwd, sidA, time.Now().Add(-time.Hour), `{"type":"user","cwd":"`+cwd+`","message":{"role":"user","content":"hi"},"uuid":"u1"}`,
+				`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"`+strings.Repeat("done ", 600)+`"}]},"uuid":"a1","parentUuid":"u1"}`)
+			r := byID(listSessions(t, n))[sidA] // herdr answers this list: the pane is gone (#25955)
+			if r.Status != proto.StatusInterrupted || r.Capabilities == nil || r.Capabilities.StopCause != cause {
+				t.Fatalf("restart display invented provenance: %+v", r.Capabilities)
+			} // and the marks an automatic update's idle wait reads on it (devices/deploy_idle.go stoppedInTerminal, #39198)
+			if c := r.Capabilities; r.State+r.PaneID+r.SourceKind+r.Host != "" || !c.Read || !c.Terminal || c.Send || c.Interrupt || c.Approve || c.Attach {
+				t.Fatalf("the update's wait cannot tell it stopped: state=%q pane=%q source=%q host=%q %+v", r.State, r.PaneID, r.SourceKind, r.Host, c)
 			}
 			if st, _ := n.state.get(sidA); st.StopCause != cause || st.AppMode != "plan" {
 				t.Fatalf("restart classification changed authorization: %+v", st)

@@ -61,7 +61,7 @@ func (n *updatingNode) handle(_ context.Context, method string, params json.RawM
 	switch method {
 	case "sessions.list":
 		if n.incomplete {
-			return map[string]any{"sessions": []proto.Session{}, "incomplete": true, "update_busy": false}, nil
+			return map[string]any{"sessions": append([]proto.Session{}, n.sessions...), "incomplete": true, "update_busy": false}, nil
 		}
 		if n.sessionErr != nil {
 			return nil, n.sessionErr
@@ -695,15 +695,30 @@ func TestIncompleteListNeverPermitsUpdate(t *testing.T) {
 		}
 		n.mu.Lock()
 		n.incomplete = true
+		n.sessions = []proto.Session{stoppedRow("stopped")} // proves nothing in a list that is not whole
+		if own {
+			n.updateBusy = new(false) // nor does the node's own "not busy"
+		}
 		n.mu.Unlock()
 		if busy, err := m.nodeUpdateBusy(t.Context(), false); !busy && err == nil {
 			t.Errorf("incomplete node reply allowed commit (own=%t)", own)
 		}
-		if busy, _, err := m.stdioRestartHolders(t.Context()); !busy && err == nil {
+		if holders, err := m.stdioRestartHolders(t.Context()); !holders.busy() && err == nil {
 			t.Errorf("incomplete node reply allowed restart (own=%t)", own)
 		}
 		n.mu.Lock()
 		n.incomplete = false
+		n.mu.Unlock()
+		// Whole now: a stopped terminal Agent lets a restart over ssh go. The planned-switch rule still wants an
+		// offline state on its row, so the older update protocol keeps waiting.
+		if holders, err := m.stdioRestartHolders(t.Context()); holders.busy() || err != nil {
+			t.Errorf("a whole list with a stopped terminal Agent holds the restart: %+v %v", holders, err)
+		}
+		if busy, err := m.nodeUpdateBusy(t.Context(), false); !busy && err == nil {
+			t.Error("the older update protocol took a row without an offline state for ended")
+		}
+		n.mu.Lock()
+		n.sessions = nil
 		n.mu.Unlock()
 		if busy, err := m.nodeUpdateBusy(t.Context(), false); busy || err != nil {
 			t.Errorf("fresh, empty response did not recover: %t %v", busy, err)
