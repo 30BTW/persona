@@ -416,16 +416,16 @@ func FormatResumedAcceptWaitWithState(
 	count int,
 	agentAt func(i int) (machine, sessionID, title string, listed, unreachable, settled, activeWork bool, stateOverride string, row proto.Session),
 ) string {
-	return FormatResumedAcceptWaitForRound(count, agentAt, false)
+	return FormatResumedAcceptWaitForRound(count, agentAt, nil)
 }
 
 // FormatResumedAcceptWaitForRound is FormatResumedAcceptWaitWithState, also accounting for a latest
-// round whose ledger outcome was interrupted so acceptance refusal never promises a judgment that
-// will not run.
+// round that refuses (RoundStop: interrupted, unfinished, or its workers unread) so acceptance refusal never promises
+// a judgment that will not run.
 func FormatResumedAcceptWaitForRound(
 	count int,
 	agentAt func(i int) (machine, sessionID, title string, listed, unreachable, settled, activeWork bool, stateOverride string, row proto.Session),
-	lastRoundInterrupted bool,
+	stop func() RoundStop,
 ) string {
 	hasUnreachable, hasMissing := false, false
 	for i := range count {
@@ -443,6 +443,24 @@ func FormatResumedAcceptWaitForRound(
 		machine, sid, title, listed, unreachable, settled, _, override, row := agentAt(i)
 		return machine, sid, title, listed, unreachable, settled, override, row
 	})
+	// How the round ended is read only now, past the workers still at work (stop is read lazily: transcripts). An
+	// interrupted round is run again or left to the owner, whatever holds its settle (named, so the supervisor knows
+	// whose round it is). A round otherwise unfinished or unread keeps the holders' own advice when it has holders
+	// (reconnect, check the transcript): its workers may still finish it, and a rerun would duplicate the work.
+	var round RoundStop
+	if stop != nil {
+		round = stop()
+	}
+	if round.interrupted {
+		reason := round.reason()
+		if holders != "" {
+			reason += "; settle held by " + holders
+		}
+		return reason + "; run this round again, or ask the owner to decide"
+	}
+	if holders == "" && round.reason() != "" {
+		return round.reason() + "; run this round again, or ask the owner to decide"
+	}
 	if holders != "" {
 		switch {
 		case hasUnreachable:
@@ -452,9 +470,6 @@ func FormatResumedAcceptWaitForRound(
 		default:
 			return "all agents have stopped; waiting on settle held by " + holders + "; check the agent's transcript or re-dispatch work"
 		}
-	}
-	if lastRoundInterrupted {
-		return "the latest round was interrupted; continue or re-dispatch work"
 	}
 	return "all agents have stopped; waiting for completion judgment on the latest round"
 }

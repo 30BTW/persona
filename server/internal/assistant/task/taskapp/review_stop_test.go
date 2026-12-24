@@ -110,7 +110,7 @@ func TestReviewStopsRequiresEveryLinkAndCurrentConnection(t *testing.T) {
 		if check() != nil {
 			t.Fatalf("accepted %s peer", status)
 		}
-		err := ResumedReviewError("task", rows, rows, false, 2, func(i int) (string, string, string, bool) {
+		err := ResumedReviewError("task", rows, rows, nil, 2, func(i int) (string, string, string, bool) {
 			return "box", rows[i].SessionID, "", false
 		}, func(c proto.Session) (bool, bool, bool) { return c.Status != proto.StatusWorking, false, false })
 		if !strings.Contains(err.Error(), "Live worker") {

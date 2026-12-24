@@ -275,14 +275,9 @@ func (s *Service) resumedReview(ctx context.Context, t Todo) (stillStopped func(
 	if s.staleAcceptRefusalAtWork(t.ID, reviewAccepted, true, true, &at) == nil {
 		return nil, false
 	}
-	active, mark, unconf, interrupted := activeUnsupersededAgents(t, nil), s.archiveMark(), false, false
-	if len(active) == 0 {
-		e, known := s.turnOf(ctx, t.ID)
-		progKind, progAt, _ := supervisionTimes(t.Supervision)
-		_, unconf = unconfirmedStart(ctx, s, t.ID, "", false, false)
-		interrupted = roundbind.InterruptedSinceResumed(known, e.State == turnInterrupted, e.At, at, progKind, progAt)
-	}
-	check := taskapp.ReviewResumedStops(ctx, len(t.Agents), len(active), s.taskStartInFlight(t.ID), s.tasks.turns.settling(t.ID), unconf, interrupted,
+	active, mark := activeUnsupersededAgents(t, nil), s.archiveMark()
+	_, unconf := unconfirmedStart(ctx, s, t.ID, "", false, false) // read only, and used only when no agent is linked
+	check := taskapp.ReviewResumedStops(ctx, len(t.Agents), len(active), s.taskStartInFlight(t.ID), s.tasks.turns.settling(t.ID), unconf, func() bool { return s.resumedRoundStop(ctx, t, at).Refuses() },
 		func(i int) (string, string) { return active[i].MachineID, active[i].SessionID },
 		s.sessionsMutedWithCompleteness, s.readNodeSession, s.machineFresh, s.machineProofEpoch, s.queuedFor, func(c proto.Session) bool {
 			return limitTakenUp(c, time.Now()) || transientRateLimited(c) || s.endHeld(ctx, c.MachineID, c.SessionID)
@@ -300,6 +295,13 @@ func (s *Service) resumedReview(ctx context.Context, t Todo) (stillStopped func(
 	return current, !current()
 }
 
+func (s *Service) resumedRoundStop(ctx context.Context, t Todo, at time.Time) taskapp.RoundStop {
+	e, known := s.turnOf(ctx, t.ID)
+	progKind, progAt, _ := supervisionTimes(t.Supervision)
+	return taskapp.ResumedRoundStop(ctx, roundbind.InterruptedSinceResumed(known, e.State == turnInterrupted, e.At, at, progKind, progAt), t.Agents,
+		func(a TodoAgent) (string, string, *time.Time) { return a.MachineID, a.SessionID, a.ReleasedAt }, s.lastTurnItems, s.readNodeSession, at)
+}
+
 func (s *Service) resumedAcceptError(ctx context.Context, t Todo) error {
 	if cur, ok := s.todoNow(t.ID); ok {
 		t = cur
@@ -312,9 +314,7 @@ func (s *Service) resumedAcceptError(ctx context.Context, t Todo) error {
 	gone := supersededAgents(t, rawAgents)
 	cur := s.stoppedHistory(ctx, t, currentTaskAgents(rawAgents, gone), gone)
 	cur, active, now := s.proveStoppedAgents(ctx, t, cur), activeUnsupersededAgents(t, gone), time.Now()
-	e, known := s.turnOf(ctx, t.ID)
-	lastRoundInterrupted := known && e.State == turnInterrupted && !e.At.Before(t.Supervision.ResumedAt.Add(-time.Second))
-	return taskapp.ResumedReviewError(t.ID, rawAgents, cur, lastRoundInterrupted, len(active), func(i int) (string, string, string, bool) {
+	return taskapp.ResumedReviewError(t.ID, rawAgents, cur, func() taskapp.RoundStop { return s.resumedRoundStop(ctx, t, *t.Supervision.ResumedAt) }, len(active), func(i int) (string, string, string, bool) {
 		a := active[i]
 		return a.MachineID, a.SessionID, a.Title, !s.machineFresh(a.MachineID) || lists[a.MachineID].err != nil
 	}, func(c proto.Session) (bool, bool, bool) {

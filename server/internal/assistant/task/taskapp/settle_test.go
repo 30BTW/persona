@@ -348,7 +348,7 @@ func TestTurnEndInterruptedAndSettleVeto(t *testing.T) {
 	}
 	if got := FormatResumedAcceptWaitForRound(1, func(int) (string, string, string, bool, bool, bool, bool, string, proto.Session) {
 		return "box", "s1", "Worker", true, false, true, false, "", proto.Session{Status: proto.StatusDone, State: proto.StateIdle}
-	}, true); !strings.Contains(got, "interrupted") || strings.Contains(got, "waiting for completion judgment") {
+	}, InterruptedRound); !strings.Contains(got, "interrupted") || strings.Contains(got, "waiting for completion judgment") {
 		t.Fatalf("interrupted round refusal = %q", got)
 	}
 	if got := AnnotateAbortedSubagentReply("partial"); !strings.Contains(got, "interrupted/aborted") || !strings.Contains(got, "partial") {
