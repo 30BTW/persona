@@ -238,17 +238,14 @@ type Host interface {
 	SendGroupGuest(ctx context.Context, machine, session, turn, text string) error
 }
 
-// Layer is the module's assistant layer, what the core asks of it (internal/larkhost.Layer): the outbound channel port
-// through which core code reaches the owner's chat, and the Feishu turns (turn.go).
+// Layer is the core's outbound chat port and Feishu turn driver (internal/larkhost.Layer).
 type Layer struct {
 	h     Host
 	turns *turns
-	// done is the single background-Agent completion digest window (#19008); tasks is the
-	// per-conversation scheduled-task digest coalescer (Feishu-PR1). Both share keyedCoalescer.
+	// done and tasks share keyedCoalescer for Agent completion and per-conversation task digests.
 	done  *keyedCoalescer[agentDigestEntry]
 	tasks *keyedCoalescer[taskDigestEntry]
-	// blocks coalesces repeated identical Blocked/AwaitsReply agent_done cards into one editable
-	// per-session card (the highest-ROI Feishu noise path).
+	// blocks coalesces repeated waiting cards per session.
 	blocks *blockCoalescer
 }
 
@@ -468,7 +465,7 @@ func (l *Layer) Book(ctx context.Context, f func(assistantwire.ChatBook)) {
 // AskAnnounced: a new interaction (interaction.announced): its card is posted when the bot's switches want one.
 func (l *Layer) AskAnnounced(ix proto.Interaction) { l.chat().feishuInteraction(ix) }
 
-// AskPost posts ix's card whatever the cards switches say, once, unless it ended meanwhile.
+// AskPost posts ix's card whatever the cards switches say, once, unless it ended meanwhile or its agent is gone.
 func (l *Layer) AskPost(ctx context.Context, ix proto.Interaction) error {
 	return l.chat().postInteractionCard(ctx, ix)
 }

@@ -144,8 +144,10 @@ func TestBlockCoalescerWhitespaceTolerantIdentity(t *testing.T) {
 	}
 }
 
-// A changed reason is a transition: it posts a fresh card rather than rewriting the old one.
-func TestBlockCoalescerChangedReasonPostsTransitionCard(t *testing.T) {
+// A blocked repeat whose wait reason changed stays the same blocked episode: it edits the existing
+// card in place with the latest reason and bumps the count. One session's stuck supervisor changed
+// its wait text four times in 27 minutes and previously posted four orange cards (#39026).
+func TestBlockCoalescerChangedBlockedReasonEditsInPlace(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	s, f := blockTestService(t, false, &now)
 	ref := blockRef()
@@ -154,18 +156,113 @@ func TestBlockCoalescerChangedReasonPostsTransitionCard(t *testing.T) {
 	s.layer.AgentDone(ref, blockView("⏳ Waiting on approval", "Now waiting on CI to finish", asBlocked))
 
 	posts := postCards(f)
+	if len(posts) != 1 {
+		t.Fatalf("changed blocked reason posted %d cards, want 1", len(posts))
+	}
+	ups := updateCards(f)
+	if len(ups) != 1 {
+		t.Fatalf("changed blocked reason produced %d edits, want 1", len(ups))
+	}
+	if ups[0]["message_id"] != "om_blk_1" {
+		t.Fatalf("edit targeted %v, want om_blk_1", ups[0]["message_id"])
+	}
+	edited, _ := ups[0]["card"].(string)
+	if !strings.Contains(edited, "Now waiting on CI to finish") || strings.Contains(edited, "Need owner to approve #12") {
+		t.Fatalf("in-place edit did not carry the latest reason only: %s", edited)
+	}
+	if !strings.Contains(edited, "Same state seen 2 times") {
+		t.Fatalf("in-place edit missing repeat count: %s", edited)
+	}
+	if mid := s.layer.blocks.messageID(ref); mid != "om_blk_1" {
+		t.Fatalf("tracked id after changed blocked reason = %q, want om_blk_1", mid)
+	}
+	if got := s.layer.blocks.count(ref); got != 2 {
+		t.Fatalf("count = %d, want 2", got)
+	}
+}
+
+// Identical awaits-reply repeats still edit the existing question card in place and bump its count.
+func TestBlockCoalescerIdenticalAsksRepeatsUpdateOneCard(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	s, f := blockTestService(t, false, &now)
+	ref := blockRef()
+	view := blockView("Which branch?", "Pick a branch", asAsks)
+
+	s.layer.AgentDone(ref, view)
+	now = now.Add(time.Minute)
+	s.layer.AgentDone(ref, view)
+
+	if posts := postCards(f); len(posts) != 1 {
+		t.Fatalf("identical asks repeats posted %d cards, want 1", len(posts))
+	}
+	ups := updateCards(f)
+	if len(ups) != 1 {
+		t.Fatalf("identical asks repeats produced %d edits, want 1", len(ups))
+	}
+	if ups[0]["message_id"] != "om_blk_1" {
+		t.Fatalf("edit targeted %v, want om_blk_1", ups[0]["message_id"])
+	}
+	edited, _ := ups[0]["card"].(string)
+	if !strings.Contains(edited, "Pick a branch") || !strings.Contains(edited, "Same state seen 2 times") {
+		t.Fatalf("question edit missing body or repeat count: %s", edited)
+	}
+	if mid := s.layer.blocks.messageID(ref); mid != "om_blk_1" {
+		t.Fatalf("tracked id after identical asks repeat = %q, want om_blk_1", mid)
+	}
+	if got := s.layer.blocks.count(ref); got != 2 {
+		t.Fatalf("count = %d, want 2", got)
+	}
+}
+
+// AwaitsReply keeps the strict signature match: a genuinely new question still gets its own card
+// rather than rewriting the previous question out from under the owner.
+func TestBlockCoalescerChangedAsksReasonPostsNewCard(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	s, f := blockTestService(t, false, &now)
+	ref := blockRef()
+
+	s.layer.AgentDone(ref, blockView("Which branch?", "Pick a branch", asAsks))
+	s.layer.AgentDone(ref, blockView("Which release?", "Pick a release", asAsks))
+
+	posts := postCards(f)
 	if len(posts) != 2 {
-		t.Fatalf("changed reason posted %d cards, want 2", len(posts))
+		t.Fatalf("changed asks reason posted %d cards, want 2", len(posts))
 	}
 	if ups := updateCards(f); len(ups) != 0 {
-		t.Fatalf("changed reason produced %d edits, want 0", len(ups))
+		t.Fatalf("changed asks reason produced %d edits, want 0", len(ups))
+	}
+	second, _ := posts[1]["card"].(string)
+	if !strings.Contains(second, "Pick a release") || strings.Contains(second, "Pick a branch") {
+		t.Fatalf("new question card did not carry only the new question: %s", second)
+	}
+	if mid := s.layer.blocks.messageID(ref); mid != "om_blk_2" {
+		t.Fatalf("tracked id after new question = %q, want om_blk_2", mid)
+	}
+}
+
+// A blocked repeat with a different reason after the idle bound still starts a fresh card.
+func TestBlockCoalescerChangedBlockedReasonAfterIdleExpiryPostsFreshCard(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	s, f := blockTestService(t, false, &now)
+	ref := blockRef()
+
+	s.layer.AgentDone(ref, blockView("⏳ Waiting on approval", "Need owner to approve #12", asBlocked))
+	now = now.Add(blockCoalesceIdle + time.Minute)
+	s.layer.AgentDone(ref, blockView("⏳ Waiting on approval", "Now waiting on CI to finish", asBlocked))
+
+	posts := postCards(f)
+	if len(posts) != 2 {
+		t.Fatalf("expired changed reason posted %d cards, want 2", len(posts))
+	}
+	if ups := updateCards(f); len(ups) != 0 {
+		t.Fatalf("expired changed reason produced %d edits, want 0", len(ups))
 	}
 	second, _ := posts[1]["card"].(string)
 	if !strings.Contains(second, "Now waiting on CI to finish") {
-		t.Fatalf("transition card missing new reason: %s", second)
+		t.Fatalf("fresh card missing new reason: %s", second)
 	}
 	if mid := s.layer.blocks.messageID(ref); mid != "om_blk_2" {
-		t.Fatalf("tracked id after transition = %q, want om_blk_2", mid)
+		t.Fatalf("tracked id after expiry = %q, want om_blk_2", mid)
 	}
 }
 
@@ -179,10 +276,19 @@ func TestBlockCoalescerKindChangePostsTransitionCard(t *testing.T) {
 	s.layer.AgentDone(ref, blockView("Which branch?", "Pick a branch", asAsks))
 
 	if posts := postCards(f); len(posts) != 2 {
-		t.Fatalf("kind transition posted %d cards, want 2", len(posts))
+		t.Fatalf("kind transition blocked->asks posted %d cards, want 2", len(posts))
 	}
 	if ups := updateCards(f); len(ups) != 0 {
 		t.Fatalf("kind transition produced %d edits, want 0", len(ups))
+	}
+
+	// The reverse transition (asks -> blocked) is also a fresh card, never an edit of the question.
+	s.layer.AgentDone(ref, blockView("⏳ Blocked", "Awaiting approval", asBlocked))
+	if posts := postCards(f); len(posts) != 3 {
+		t.Fatalf("kind transition asks->blocked posted %d total cards, want 3", len(posts))
+	}
+	if ups := updateCards(f); len(ups) != 0 {
+		t.Fatalf("reverse kind transition produced %d edits, want 0", len(ups))
 	}
 }
 

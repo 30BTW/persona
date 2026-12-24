@@ -13,32 +13,18 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// Informational agent_done Blocked/AwaitsReply cards are the noisiest Feishu stream: a supervisor
-// stuck on one condition ends turn after turn in the same waiting state, and every event used to
-// post a fresh orange card (one session produced 95 cards in three days, 91 of them the same
-// blocked state). blockCoalescer keeps one editable card per agent session for a repeated,
-// identical waiting state.
-//
-// The first waiting event always posts the full, actionable agent_done card immediately. A later
-// event with the same state kind and the same normalized visible reason inside the sliding idle
-// bound edits that one card in place (Feishu card edits are silent) and bumps its repeat count, so
-// a burst of identical blocks yields one message. A changed reason/kind, an expired episode, a
-// failed ending or a normal completion moves on through the ordinary card path and retires the
-// episode; genuine failures are never coalesced here.
+// blockCoalescer keeps one editable card per session for a waiting episode. The first event posts;
+// later events inside the idle window edit it with the latest body and repeat count: blocked repeats
+// match kind alone (wait reasons evolve), while asks require an identical signature so new questions
+// still post. Kind changes and idle expiry post fresh; failure/completion retires the episode.
 const (
-	// blockCoalesceIdle is the sliding bound between identical events that may keep editing one
-	// card. Every identical event renews it, so a continuously repeating stuck state stays one card
-	// across its whole episode while a gap longer than this starts a fresh card. It is deliberately
-	// longer than the digest window because a stuck supervisor can re-notify roughly hourly.
+	// blockCoalesceIdle is the sliding idle bound; only delivered edits renew it, longer gaps start fresh.
 	blockCoalesceIdle = 2 * time.Hour
 	// blockCoalesceMaxKeys bounds the session map; once reached, idle episodes are reaped.
 	blockCoalesceMaxKeys = 256
 )
 
-// blockWaitKind distinguishes the two orange waiting states. A blocked->asks change is a state
-// transition and posts its own card rather than being silently folded into the blocked one. They
-// are untyped string constants on purpose: internal/modules/lark's app-named-primitive ratchet
-// already holds its single allowance (nudgeKind), so this path adds no named primitive type.
+// Waiting kinds are untyped strings to avoid the app-named-primitive ratchet; kind changes post fresh.
 const (
 	blockWaitBlocked = "blocked"
 	blockWaitAsks    = "asks"
@@ -55,8 +41,7 @@ func blockWaitKindOf(v assistantwire.LarkAgentDone) string {
 	}
 }
 
-// blockCoalescer is the per-session waiting-state card map. Each key has its own postMu so a slow
-// edit in one session never serializes another; c.mu only guards the map.
+// blockCoalescer maps sessions to waiting cards; postMu serializes each session's network calls.
 type blockCoalescer struct {
 	l *Layer
 
@@ -70,6 +55,7 @@ type blockCardState struct {
 	mu     sync.Mutex
 
 	messageID string
+	kind      string
 	sig       string
 	count     int
 	lastAt    time.Time
@@ -84,10 +70,8 @@ func blockCardKey(to assistantwire.SessionRef) string {
 	return to.MachineID + "\x00" + to.SessionID
 }
 
-// blockSignature is the stable identity of one waiting condition: the state kind plus the visible
-// headline and body with whitespace collapsed. Timing/place metadata is intentionally excluded so
-// a re-rendered identical condition still matches; volatile digits are kept because merging two
-// different progress values would hide a real change.
+// blockSignature hashes kind and normalized head/body, excluding timing/place but keeping volatile digits.
+// Asks match it strictly; blocked episodes match kind alone.
 func blockSignature(kind string, v assistantwire.LarkAgentDone) string {
 	normalized := strings.Join([]string{
 		kind,
@@ -125,9 +109,7 @@ func (c *blockCoalescer) forKey(key string) *blockCardState {
 	return st
 }
 
-// retire ends a session's waiting-card episode after a terminal transition (failure or completion)
-// so the next waiting event posts a fresh, immediate card. It does not edit or delete the card the
-// owner already received.
+// retire ends the episode after failure/completion without changing the delivered card.
 func (c *blockCoalescer) retire(to assistantwire.SessionRef) {
 	key := blockCardKey(to)
 	c.mu.Lock()
@@ -146,8 +128,8 @@ func (c *blockCoalescer) retire(to assistantwire.SessionRef) {
 	c.mu.Unlock()
 }
 
-// wait delivers a Blocked/AwaitsReply agent_done event: the first or a changed/expired state posts
-// a full card; an identical repeat edits the existing card and bumps its count.
+// wait posts first, changed-kind and expired states. Repeats edit in place and bump the count:
+// blocked reasons may evolve; asks must match the signature.
 func (c *blockCoalescer) wait(ctx context.Context, to assistantwire.SessionRef, v assistantwire.LarkAgentDone) {
 	key := blockCardKey(to)
 	st := c.forKey(key)
@@ -160,7 +142,8 @@ func (c *blockCoalescer) wait(ctx context.Context, to assistantwire.SessionRef, 
 	sig := blockSignature(kind, v)
 
 	st.mu.Lock()
-	coalesce := st.messageID != "" && !now.Before(st.lastAt) && now.Sub(st.lastAt) <= blockCoalesceIdle && st.sig == sig
+	coalesce := st.messageID != "" && !now.Before(st.lastAt) && now.Sub(st.lastAt) <= blockCoalesceIdle &&
+		(st.sig == sig || kind == blockWaitBlocked && st.kind == kind)
 	var (
 		mid   string
 		count int
@@ -176,14 +159,14 @@ func (c *blockCoalescer) wait(ctx context.Context, to assistantwire.SessionRef, 
 		card := c.repeatCard(ctx, to, v, count)
 		if err := s.botUpdateCard(ctx, mid, card); err == nil {
 			st.mu.Lock()
+			st.kind, st.sig = kind, sig
 			st.lastAt = now // the sliding window is renewed only by a delivered edit, not by an attempted one.
 			st.mu.Unlock()
 			return
 		} else {
 			s.logf("bots: blocked card edit: %v", err)
-			// Under throttling or a transient upstream error, do not post a replacement (which would
-			// recreate the noise we are removing). Keep the card id and accumulated count so the next
-			// identical event retries the edit. A gone card is forgotten and replaced below.
+			// Throttling/transient errors keep the card and count for a later edit, never a duplicate.
+			// A gone card is forgotten and replaced below.
 			if botcard.RateLimited(err) || (botcard.Transient(err) && !botcard.MessageGone(err)) {
 				return
 			}
@@ -198,8 +181,6 @@ func (c *blockCoalescer) wait(ctx context.Context, to assistantwire.SessionRef, 
 		}
 	}
 
-	// First event, a changed/expired state, or an edit that could not be recovered in place: post
-	// the ordinary full agent_done card immediately.
 	card, fallback := agentDoneCard(s.botLang(ctx), v, s.openButton(ctx, to.MachineID, to.SessionID))
 	posted, err := s.botPost(ctx, "", card, fallback)
 	if err != nil && posted == "" {
@@ -208,8 +189,7 @@ func (c *blockCoalescer) wait(ctx context.Context, to assistantwire.SessionRef, 
 		return
 	}
 	st.mu.Lock()
-	st.messageID = posted
-	st.sig = sig
+	st.messageID, st.kind, st.sig = posted, kind, sig
 	st.count = 1
 	st.lastAt = now
 	st.mu.Unlock()
@@ -217,8 +197,7 @@ func (c *blockCoalescer) wait(ctx context.Context, to assistantwire.SessionRef, 
 	s.rememberBotThread(posted, botTarget{Kind: targetAgent, MachineID: to.MachineID, SessionID: to.SessionID}, v.ThreadTitle)
 }
 
-// repeatCard renders the current waiting card, adding the in-place repeat note once the state has
-// been seen more than once. The body always reflects the latest event.
+// repeatCard renders the latest event, adding the repeat note after the first delivery.
 func (c *blockCoalescer) repeatCard(ctx context.Context, to assistantwire.SessionRef, v assistantwire.LarkAgentDone, count int) *botcard.Card {
 	s := c.l.chat()
 	lang := s.botLang(ctx)

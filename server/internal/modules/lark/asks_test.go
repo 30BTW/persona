@@ -164,6 +164,65 @@ func TestAskCardThatEndedIsNotLeftOpen(t *testing.T) {
 	}
 }
 
+// A card whose source agent is already gone from its machine's session list is not posted: a stale
+// permission/question card for a dead session has nothing to answer. The interaction itself is left
+// alone (no claim and no invented resolution). Sessionless cards and cards for live agents still post.
+func TestAskCardNotPostedWhenAgentGone(t *testing.T) {
+	f, posts := feishuHub("ou_a", time.Unix(100, 0))
+	s := newTestService(t, f)
+	ctx := context.Background()
+	gone := true
+	s.ch().gone = func(proto.Interaction) bool { return gone }
+	ix := askQuestion("ix_gone")
+	ix.MachineID, ix.SessionID = "mac", "dead-session"
+
+	if err := s.layer.AskPost(ctx, ix); err != nil {
+		t.Fatalf("gone-agent post returned an error (which could requeue it): %v", err)
+	}
+	if len(*posts) != 0 {
+		t.Fatalf("card posted for a gone agent: %v", *posts)
+	}
+	// The announcement path (cards wanted) skips it as well.
+	s.ch().direct = func(proto.Interaction) bool { return true }
+	s.layer.AskAnnounced(ix)
+	if len(*posts) != 0 {
+		t.Fatalf("announced card posted for a gone agent: %v", *posts)
+	}
+	if got := s.layer.CardsWaiting(); got != 0 {
+		t.Fatalf("gone-agent cards left %d claims, want 0", got)
+	}
+	if got := len(s.ch().resolved); got != 0 {
+		t.Fatalf("gone-agent skip fabricated %d resolutions, want 0", got)
+	}
+	logged := false
+	for _, line := range s.logs {
+		if strings.Contains(line, "is gone; not posted") && strings.Contains(line, "mac/dead-session") {
+			logged = true
+		}
+	}
+	if !logged {
+		t.Fatalf("gone-session skip was not logged: %v", s.logs)
+	}
+
+	// A sessionless card is not agent-specific: even a host that reports everything gone cannot suppress it.
+	sessionless := ix
+	sessionless.ID, sessionless.SessionID = "ix_sessionless", ""
+	if err := s.layer.AskPost(ctx, sessionless); err != nil {
+		t.Fatalf("sessionless post: %v", err)
+	}
+	if len(*posts) != 1 {
+		t.Fatalf("sessionless card posted %d cards, want 1: %v", len(*posts), *posts)
+	}
+
+	gone = false
+	if err := s.layer.AskPost(ctx, ix); err != nil {
+		t.Fatalf("live-agent post: %v", err)
+	}
+	if len(*posts) != 2 {
+		t.Fatalf("sessionless and live-agent cards total %d, want 2: %v", len(*posts), *posts)
+	}
+}
+
 // The card is laid out from what the core says of the interaction: the task before the agent in the header, the
 // agent's place under it, the conversation's page as the button, and the tool by the core's name for it.
 func TestAskCardIsLaidOutFromTheView(t *testing.T) {
