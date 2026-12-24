@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/hub/sessioncache"
 	"github.com/nwverse/persona/server/internal/hub/transcripttext"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -132,6 +133,89 @@ func (h *Hub) archivedExactRow(r *http.Request, opts sessionlist.Options, sid st
 		return nil, false
 	}
 	item, ok := sessioncache.ArchivedListItem(m.cfg.ID, owner, h.toldTo(r).Row(m.cfg.ID, row))
+	if !ok || !opts.MatchesExact(item, owner) {
+		return nil, false
+	}
+	if opts.Summary {
+		return item.Summary, true
+	}
+	return item.Full, true
+}
+
+// rememberRecentStart retains a newly started session for exact-lookup fallback until the
+// owning machine's fleet.sessions reports it (or RecentStartTTL expires). A deleted or
+// already-listed session is not retained.
+func (h *Hub) rememberRecentStart(mid, manager string, row proto.Session) {
+	if mid == "" || row.SessionID == "" || row.IsDeleted() {
+		return
+	}
+	m := h.localMachine(mid)
+	if m == nil {
+		return
+	}
+	owner := h.machineOwner(m.cfg.ID)
+	if manager != "" && owner != manager {
+		return
+	}
+	if m.conversationDeleted(row.SessionID) || sessionHiddenByDeletion(row, h.deletedAt(m.cfg.ID)) {
+		return
+	}
+	if _, listed := m.session(row.SessionID); listed {
+		return
+	}
+	row.MachineID = m.cfg.ID
+	row.Manager = owner
+	h.listCache.RecentStarts().Record(m.cfg.ID, row, time.Now())
+}
+
+// observeConversationStartReply records a newly started assistant conversation from a
+// successful POST /api/v1/assistant/conversations reply so an immediate exact lookup
+// finds it even while the node's initial sessions.list is still catching up.
+func (h *Hub) observeConversationStartReply(manager string, r *http.Request, res assistantwire.HTTPResponse) {
+	if r.Method != http.MethodPost || r.URL.Path != "/api/v1/assistant/conversations" || res.Status != http.StatusOK {
+		return
+	}
+	var started struct {
+		Session proto.Session `json:"session"`
+	}
+	if json.Unmarshal(res.Body, &started) != nil || started.Session.SessionID == "" || started.Session.MachineID == "" {
+		return
+	}
+	h.rememberRecentStart(started.Session.MachineID, manager, started.Session)
+}
+
+// recentStartExactRow resolves an exact machine_id + session_id lookup against the hub's
+// short-lived started-session fallback when the active index has not yet received the node's
+// full sessions.list. Deletion, archive, manager-ownership, and MatchesExact visibility checks
+// (including NoPrivate / AgentsOnly / Manager / Told) all apply identically to indexed rows.
+func (h *Hub) recentStartExactRow(r *http.Request, opts sessionlist.Options, sid string) (any, bool) {
+	if opts.Machine == "" || sid == "" {
+		return nil, false
+	}
+	m := h.localMachine(opts.Machine)
+	if m == nil {
+		return nil, false
+	}
+	owner := h.machineOwner(m.cfg.ID)
+	if opts.Manager != "" && owner != opts.Manager {
+		return nil, false
+	}
+	row, ok := h.listCache.RecentStarts().Lookup(m.cfg.ID, sid, time.Now())
+	if !ok {
+		return nil, false
+	}
+	if m.conversationDeleted(sid) || row.IsDeleted() || sessionHiddenByDeletion(row, h.deletedAt(m.cfg.ID)) {
+		h.listCache.RecentStarts().Forget(m.cfg.ID, sid)
+		return nil, false
+	}
+	if _, listed := m.session(sid); listed {
+		h.listCache.RecentStarts().Forget(m.cfg.ID, sid)
+		return nil, false
+	}
+	if row.Archived && !row.Assistant {
+		return nil, false
+	}
+	item, ok := sessioncache.ExactListItem(m.cfg.ID, owner, h.toldTo(r).Row(m.cfg.ID, row))
 	if !ok || !opts.MatchesExact(item, owner) {
 		return nil, false
 	}

@@ -324,10 +324,16 @@ func (h *Hub) pagedSessions(w http.ResponseWriter, r *http.Request, manager stri
 		sessionListErr(w, err)
 		return
 	}
-	if opts.ID != "" && opts.IncludeArchived && len(page.Sessions) == 0 {
-		if row, ok := h.archivedExactRow(r, opts, r.URL.Query().Get("session_id")); ok {
+	if opts.ID != "" && len(page.Sessions) == 0 {
+		sid := r.URL.Query().Get("session_id")
+		if row, ok := h.recentStartExactRow(r, opts, sid); ok {
 			page.Sessions = []any{row}
 			page.Total = 1
+		} else if opts.IncludeArchived {
+			if row, ok := h.archivedExactRow(r, opts, sid); ok {
+				page.Sessions = []any{row}
+				page.Total = 1
+			}
 		}
 	}
 	if limited {

@@ -287,24 +287,32 @@ func (n *Node) scanOffline() []proto.Session {
 		}
 		// For transcripts older than the ordinary window, avoid opening every coding workspace just to classify it.
 		// Node state can decide directly; otherwise only a project that can encode a Space directory needs a head read.
-		if age > offlineWindow {
-			if n.state != nil {
-				if state, ok := n.state.get(id); ok && state.Cwd != "" {
-					if !identity.InSpace(state.Cwd) {
-						continue
-					}
+		// Even inside the ordinary window, avoid full n.meta (which runs synchronous bgScan up to bgSyncLimit) on every
+		// non-space candidate before sorting and capping to the top 80: use metaQuick only when a Space is possible.
+		if n.state != nil {
+			if state, ok := n.state.get(id); ok && state.Cwd != "" {
+				if identity.InSpace(state.Cwd) {
 					cands = append(cands, cand{p, st, spaceOnes})
 					continue
 				}
-			}
-			if !assistantSpace && !spaceProjectPossible(base) {
+				if age > offlineWindow {
+					continue
+				}
+				cands = append(cands, cand{p, st, others})
 				continue
 			}
 		}
+		if !assistantSpace && !spaceProjectPossible(base) {
+			if age > offlineWindow {
+				continue
+			}
+			cands = append(cands, cand{p, st, others})
+			continue
+		}
 		// A Space directory is known from the transcript's start/current directory, not from the lossy encoded
-		// project name. Read the cached meta before applying the ordinary seven-day cutoff so a 7–30 day old Space
-		// conversation is neither dropped nor charged to the others' budget.
-		m := n.meta(p, st)
+		// project name. Read head+tail metadata without starting full-file bgScan before applying the seven-day cutoff
+		// so a 7–30 day old Space conversation is neither dropped nor charged to the others' budget.
+		m := n.metaQuick(p, st)
 		cwd := m.cwd
 		if cwd == "" {
 			cwd = m.start

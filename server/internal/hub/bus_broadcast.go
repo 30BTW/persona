@@ -522,6 +522,7 @@ func readsBusReply(w http.ResponseWriter, r *http.Request) bool {
 	path := r.URL.Path
 	switch {
 	case r.Method == http.MethodGet && path == "/api/v1/assistant/search",
+		r.Method == http.MethodPost && path == "/api/v1/assistant/conversations",
 		r.Method == http.MethodPost && path == assistantwire.AiSearchPath,
 		strings.HasPrefix(path, "/api/v1/inbox"), strings.HasPrefix(path, "/api/v1/translate"),
 		strings.HasPrefix(path, "/api/v1/machines/") && strings.HasSuffix(path, "/deploy"):
@@ -731,6 +732,7 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	h.observeConversationStartReply(id, r, res)
 	if h.writeAssistantSearchReply(w, r, id, res) {
 		return
 	}
