@@ -23,13 +23,17 @@ test('a companion whose startup fails exits with 1 while the node still holds st
   })
   let stderr = ''
   child.stderr.on('data', (chunk) => { stderr += chunk })
-  const exited = new Promise((resolve) => child.once('exit', (code) => resolve(code)))
+  // `close` fires once the process has exited and its stderr has been read to the end.
+  const closed = new Promise((resolve) => child.once('close', (code) => resolve(code)))
+  let watchdog
   t.after(async () => {
-    child.kill()
-    await exited
+    clearTimeout(watchdog)
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 5_000).unref())])
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   })
-  const code = await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000, 'still running'))])
+  const code = await Promise.race([closed, new Promise((resolve) => { watchdog = setTimeout(resolve, 10_000, 'still running') })])
+  clearTimeout(watchdog)
   assert.equal(code, 1, stderr)
   assert.match(stderr, /persona-kiro: Kiro CLI could not list sessions/)
   assert.equal(node.hellos, 0)
