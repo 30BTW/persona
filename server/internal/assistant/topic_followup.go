@@ -338,8 +338,12 @@ func (s *Service) topicFollowupSignalHolds(ctx context.Context, t Todo, g superv
 	if err := json.Unmarshal(raw, &record); err != nil {
 		return false, err
 	}
-	return sameThread(record.TodoThread, *t.Thread) && record.Followups.Pending != nil &&
-		!record.Followups.Pending.SupervisorTold && topicFollowupKey(t, record.Followups) == g.Key, nil
+	p := record.Followups.Pending // none once the queue's copy is marked: the topic then still knows its message, unless bound anew or reopened
+	known := func(id string) bool {
+		return strings.HasSuffix(g.Key, "/"+id+"/true") && (t.ReopenedAt == nil || !t.ReopenedAt.After(record.Followups.Since))
+	}
+	return sameThread(record.TodoThread, *t.Thread) && (p == nil && g.queuedCopy && slices.ContainsFunc(record.Followups.Seen, known) ||
+		p != nil && (g.queuedCopy || !p.SupervisorTold) && topicFollowupKey(t, record.Followups) == g.Key), nil
 }
 
 // A digest's provisional "sent" reservation is not delivery. Only its accepted/told callback commits this receipt.

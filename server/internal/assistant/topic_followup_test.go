@@ -364,19 +364,16 @@ func TestLinkedTopicFollowupQueuedCopyIsInvalidatedByRebinding(t *testing.T) {
 		return linkedFollowupObservation(raw, now, "om_followup", "ou_requester"), nil
 	})
 	s.sweepDeploys(now)
-	if !slices.Contains(pendingKinds(s, task.ID), "topic_followup") {
-		t.Fatal("fixture produced no queued copy")
-	}
-	if _, err := s.unbindThread(context.Background(), task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.bindThread(context.Background(), task.ID, *task.Thread, nil); err != nil {
-		t.Fatal(err)
-	}
+	g, ok := pendingSuperviseSignal(s, task.ID, "topic_followup")
+	failSupervisionIf(t, !ok, "fixture produced no queued copy")
+	_, err := s.unbindThread(context.Background(), task.ID)
+	requireSupervisionOK(t, err)
+	_, err = s.bindThread(context.Background(), task.ID, *task.Thread, nil)
+	requireSupervisionOK(t, err)
+	g.queuedCopy = true
+	_, ok = s.digestEntry(t.Context(), g, "")
 	flushLinkedFollowup(s)
-	if len(f.notices()) != 0 {
-		t.Fatalf("old binding's queued notification survived rebinding: %v", f.notices())
-	}
+	failSupervisionIf(t, ok || len(f.notices()) != 0, "old binding's queued notification survived rebinding: %v %v", ok, f.notices())
 }
 
 func TestLinkedTopicFollowupDoesNotTrustChangedSourceIdentity(t *testing.T) {
@@ -685,8 +682,9 @@ func TestLinkedTopicFollowupSupervisorAckWriteIsRetryable(t *testing.T) {
 func TestLinkedTopicFollowupProvisionalSentIsNotAnAck(t *testing.T) {
 	database := taskRecoveryDatabase(t)
 	s, f, task, now := linkedFollowupTask(t, database, database)
+	message := "om_followup"
 	f.answerApp(AppConnectors, "connectors.lark_topic", func(raw json.RawMessage) (any, error) {
-		return linkedFollowupObservation(raw, now, "om_followup", "ou_requester"), nil
+		return linkedFollowupObservation(raw, now, message, "ou_requester"), nil
 	})
 	s.sweepDeploys(now)
 	id := task.ID + "|topic_followup"
@@ -696,16 +694,29 @@ func TestLinkedTopicFollowupProvisionalSentIsNotAnAck(t *testing.T) {
 	s.supervise.mu.Unlock()
 	s.sweepDeploys(now.Add(time.Minute))
 	pending := linkedFollowupStoredPending(t, database, task.ID)
-	if pending == nil || pending["supervisor_told"] == true || len(f.notices()) != 0 {
-		t.Fatal("the provisional reservation discarded undelivered supervisor context")
-	}
+	failSupervisionIf(t, pending == nil || pending["supervisor_told"] == true || len(f.notices()) != 0, "the provisional reservation discarded undelivered supervisor context")
 	s.supervise.mu.Lock()
 	delete(s.supervise.sent, id)
 	s.supervise.mu.Unlock()
 	flushLinkedFollowup(s)
-	if len(f.notices()) != 1 || linkedFollowupStoredPending(t, database, task.ID)["supervisor_told"] != true {
-		t.Fatal("the actual supervisor delivery did not commit its acknowledgment")
+	failSupervisionIf(t, len(f.notices()) != 1 || linkedFollowupStoredPending(t, database, task.ID)["supervisor_told"] != true, "the actual supervisor delivery did not commit its acknowledgment")
+	unseen := func(on bool) { f.mu.Lock(); f.omitSentItems = on; f.mu.Unlock() }
+	unseen(true) // the next message goes out, never shows in the conversation, and waits in the queue
+	message = "om_later"
+	s.sweepDeploys(now.Add(5 * time.Minute))
+	flushLinkedFollowup(s)
+	stopRelayTimer(s, "conv1")
+	s.sweepDeploys(now.Add(7 * time.Minute)) // marked as told, the topic's record ends
+	unseen(false)
+	own, reopened, at := s.queuedDigestSignals("conv1")[0], todoNow(s, task.ID), now.Add(time.Minute)
+	own.queuedCopy, reopened.ReopenedAt = true, &at
+	holds, err := s.topicFollowupSignalHolds(t.Context(), reopened, own)
+	failSupervisionIf(t, holds || err != nil, "a follow-up from before the task was reopened holds: %v %v", holds, err)
+	for look := range 2 { // looked for once more, then sent again
+		advanceRelayLook(t, s, "conv1", look+1)
+		drainRelayTest(t, s, proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 	}
+	failSupervisionIf(t, len(f.notices()) != 3, "the unseen message was sent %d times, want again", len(f.notices())-1)
 }
 
 func TestLinkedTopicFollowupBusySupervisorKeepsTypedWorkPending(t *testing.T) {

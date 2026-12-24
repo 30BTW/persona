@@ -488,3 +488,21 @@ func TestAskingAnswersWhatRaisingDoes(t *testing.T) {
 		})
 	}
 }
+
+// The queue marks a cue it takes as told. Whatever became of the task since, that changes nothing for the queue's own copy.
+func TestAQueuedEstimateCueIsJudgedAsBeforeItsMark(t *testing.T) {
+	s, _, todo, brief := startEstimateTask(t, nil, map[string]any{"expect_minutes": 30})
+	key, told := estimateDueKey(brief), brief
+	told.EstimateDueToldAt = &todo.CreatedAt
+	failSupervisionIf(t, !s.estimateDueCurrent(todo, told, key, true), "the queue's own copy is dropped")
+	rapid.Check(t, func(r *rapid.T) {
+		task, b, v, key := todo, brief, *todo.Supervision, rapid.SampledFrom([]string{key, "of another estimate", ""}).Draw(r, "key")
+		task.Supervision, v.State = &v, rapid.SampledFrom([]string{"", reviewPending, reviewNeedsUser, reviewParked, reviewUserCheck}).Draw(r, "state")
+		task.DoneAt, b.EstimateSourceNow = rapid.SampledFrom([]*time.Time{nil, &todo.CreatedAt}).Draw(r, "done"), rapid.SampledFrom([]string{brief.EstimateSourceNow, "learned"}).Draw(r, "source")
+		before := s.estimateDueCurrent(task, b, key, false)
+		b.EstimateDueToldAt = &todo.CreatedAt
+		if own, other := s.estimateDueCurrent(task, b, key, true), s.estimateDueCurrent(task, b, key, false); own != before || other {
+			r.Fatalf("before the mark %v, after it the queue's copy %v, any other %v", before, own, other)
+		}
+	})
+}
