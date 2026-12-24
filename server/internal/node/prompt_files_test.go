@@ -411,7 +411,7 @@ func TestPromptFilesLocalBuiltinAgyValidationAndDelivery(t *testing.T) {
 	// 7. Existing guest, service_tier, and config_dir rejections stay untouched on built-in agy.
 	if _, err := nodeCall(t, n, "assistant.send", map[string]any{
 		"cwd": cwd, "launcher": "agy", "text": "hello", "guest": map[string]any{"tools": []string{"lark_agent_reply"}},
-	}); err == nil || !strings.Contains(err.Error(), errGuestAgent.Error()) {
+	}); err == nil || !strings.Contains(err.Error(), errGuestAgent.Error()) || refusalCode(err) != "visitor_unsupported" {
 		t.Fatalf("guest on built-in agy: got %v, want %v", err, errGuestAgent)
 	}
 	if _, err := nodeCall(t, n, "assistant.send", map[string]any{

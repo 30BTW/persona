@@ -123,7 +123,7 @@ func guestSetLarkxDM(s *Service, ctx context.Context, machine, id, key string, t
 	}
 	rec := guestRecord(machine, tools, meetingsessionwire.GuestKindLarkXDM)
 	rec.LarkxDM = key
-	return s.meetingSession().PutGuest(ctx, id, rec)
+	return larkxdm.RecordsUnavailable(s.meetingSession().PutGuest(ctx, id, rec))
 }
 
 // guestAdoptRuntime mirrors the pre-registered placeholder guest record onto the live runtime session ID

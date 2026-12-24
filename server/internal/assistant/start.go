@@ -838,7 +838,7 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 		s.origins.holds.Begin(p.NewSessionID) // a start known not to have reached its computer takes the note back
 		defer func() { s.originRelease(context.WithoutCancel(ctx), p.NewSessionID) }()
 		if err = s.noteOrigin(ctx, p.NewSessionID, convOrigin{MachineID: machine, Origin: p.Origin, Ref: p.OriginRef, Visitor: p.Visitor, DM: p.DMVisitor}); err != nil {
-			return proto.Session{}, err
+			return proto.Session{}, larkxdm.RecordsUnavailable(err)
 		}
 	}
 	// MCP discovery and the first assistant.context can arrive before assistant.send returns its session ID.
@@ -907,12 +907,12 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 	}
 	if guestID != "" && sess.SessionID != guestID {
 		if !guestRuntime || sess.SessionID == "" {
-			return sess, errors.New("the node did not start the guest under its registered session id")
+			return sess, larkxdm.GuestUnbound(p.GuestLarkxDM, nil)
 		}
 		// A verified guest-isolated runtime uses its own runtime-prefixed session ID; mirror guest ownership onto
 		// it and keep the placeholder mapping so node-side MCP callbacks continue resolving (#20011).
 		if err := s.guestAdoptRuntime(ctx, machine, guestID, sess.SessionID); err != nil {
-			return sess, err
+			return sess, larkxdm.GuestUnbound(p.GuestLarkxDM, err)
 		}
 		guestAdopted = true
 	}
@@ -921,7 +921,7 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 		return sess, err
 	}
 	if err = s.noteOrigin(ctx, sess.SessionID, origin); err != nil && p.DMVisitor != "" {
-		return sess, err // a visitor's is noted theirs, or its start fails
+		return sess, larkxdm.RecordsUnavailable(err) // a visitor's is noted theirs, or its start fails
 	}
 	if err = finishProfile(s.canonical(sess.MachineID), sess.SessionID, nil); err != nil {
 		return sess, err

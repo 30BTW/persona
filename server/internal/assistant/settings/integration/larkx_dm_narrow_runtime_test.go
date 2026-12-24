@@ -3,10 +3,10 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/devices"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/meetingsessionwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -383,8 +384,9 @@ func TestLarkxDMNarrowGuestAdoptsRuntimeSessionIDAndEnforcesAllowlist(t *testing
 		}
 		var out map[string]any
 		err := peer.Call(ctx, assistantwire.MethodLarkxDMGuest, turn, &out)
-		if err == nil || !strings.Contains(err.Error(), "registered session id") {
-			t.Fatalf("larkx.guest err = %v, want mismatch refusal", err)
+		var refused *rpc.Error
+		if !errors.As(err, &refused) || refused.Code != assistantwire.CodeGuestStartRefused || refused.Message != i18n.T(i18n.En, "assistant-feishu.larkx_dm_start_refused") {
+			t.Fatalf("larkx.guest err = %v, want the visitor's text for a session that could not be confirmed", err)
 		}
 		if placeholderID == "" {
 			t.Fatal("expected placeholderID to be allocated")

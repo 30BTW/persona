@@ -291,10 +291,11 @@ func (h stopHost) StopGuestSession(_ context.Context, machine, session string) b
 	return true
 }
 
-// flakyStore is a store whose reads and writes fail while down, and whose writes fail while unsaved.
+// flakyStore is a store whose reads and writes fail while down, and whose writes (of unsavedKey alone) fail while unsaved.
 type flakyStore struct {
 	*testStore
 	down, unsaved bool
+	unsavedKey    string // the only setting whose writes fail
 }
 
 func (f *flakyStore) Setting(ctx context.Context, key string, out any) (bool, error) {
@@ -305,7 +306,7 @@ func (f *flakyStore) Setting(ctx context.Context, key string, out any) (bool, er
 }
 
 func (f *flakyStore) PutSetting(ctx context.Context, key string, v any) error {
-	if f.down || f.unsaved {
+	if f.down || f.unsaved || key != "" && key == f.unsavedKey {
 		return errLost
 	}
 	return f.testStore.PutSetting(ctx, key, v)

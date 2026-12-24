@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -318,7 +320,8 @@ func TestVisitorRefusedOnNodeWithoutVisitorIsolationCapability(t *testing.T) {
 		FullSession: true, MaxAnswer: 500, IdleHours: 24,
 		ExpiresAt: time.Now().Add(time.Hour),
 	}, &turnOut)
-	if turnErr == nil || !strings.Contains(turnErr.Error(), "needs an update to run visitor sessions") {
+	var told *rpc.Error
+	if !errors.As(turnErr, &told) || told.Code != "guest_start_refused" || told.Message != i18n.T(i18n.En, "assistant-feishu.larkx_dm_start_refused_outdated") {
 		t.Fatalf("old-node visitor DM turn err = %v, want update guidance", turnErr)
 	}
 	if convStarts.Load() != 0 {

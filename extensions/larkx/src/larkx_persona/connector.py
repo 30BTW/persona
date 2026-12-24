@@ -118,6 +118,9 @@ MEMBERS_CACHE_SECONDS = 300
 # comes from its chat info, read at most once per chat every MEMBERS_CACHE_SECONDS (_chat_member_count).
 DIRECT_MEMBERS = 2
 AGENT_RETRY_SECONDS = [2, 5, 15]
+# The hub's code for a visitor's conversation it refused; its message is written for the visitor. Any other failure's
+# text may name the owner's computers, so it is only logged.
+GUEST_START_REFUSED = "guest_start_refused"
 # Reactions the user's own request gets: "on it" as soon as it is handed to the hub, swapped for "done" once an
 # answer went out under it. Feishu's own reaction keys.
 REACT_ON_IT = "OnIt"
@@ -1169,6 +1172,8 @@ class Connector:
             except Exception as e:
                 if wait is None:
                     self._log("handing a guest request to the hub failed: %s" % type(e).__name__)
+                    if isinstance(e, RpcError) and e.code == GUEST_START_REFUSED and e.message.strip():
+                        self._send_guest_refusal(m, e.message.strip())
                     return
                 time.sleep(wait)
             else:
@@ -1179,6 +1184,18 @@ class Connector:
                 except Exception as e:
                     self._log("recording a guest request failed: %s" % type(e).__name__)
                 return
+
+    def _send_guest_refusal(self, m, reason):
+        """Tell the visitor, once and under their request, why the hub did not start their conversation."""
+        with self._lock:
+            me = self._account_id
+        root = (m.get("root") or "").strip()
+        in_topic = root not in ("", "0") and self._in_topic(m, root)
+        try:
+            self._channel_out("guest-refusal:" + m["id"], m["chat"], reason + "\n\n" + self.guest_suffix,
+                              root if in_topic else m["id"], reply_in_thread=in_topic, account=me)
+        except (RpcError, sqlite3.Error) as error:
+            self._log("telling a guest their request was refused failed: %s" % type(error).__name__)
 
     def _send_command_ack(self, m, ack, account=None):
         root = (m.get("root") or "").strip()

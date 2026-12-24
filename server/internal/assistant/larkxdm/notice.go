@@ -30,8 +30,11 @@ func holdNoticeText(h Host, ctx context.Context, question, custom, reason string
 
 // noticeLangFromQuestion picks ja for kana, zh-Hans for Han, and en for any other script; a question with no script
 // signal (empty or symbols only) keeps the owner's fallback language. It is a deliberately small script heuristic for
-// one short notice, not a full language detector.
+// one short notice, not a full language detector. A bare trigger's text is larkx's own, not the visitor's words.
 func noticeLangFromQuestion(question string, fallback i18n.Lang) i18n.Lang {
+	if emptyQuestion(question) {
+		return fallback
+	}
 	var letters, kana, han int
 	for _, r := range question {
 		if unicode.IsLetter(r) {

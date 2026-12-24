@@ -1,5 +1,9 @@
 # larkx changelog
 
+## 0.9.2 - 2026-12-24
+
+- Tell a visitor in their private chat why their conversation was not started when the hub refuses it (`guest_start_refused`): the hub's reason goes under their request once the retries are spent, with the guest DM reply suffix. Other failures are still only logged.
+
 ## 0.9.1 - 2026-12-23
 
 - Merge `persona-extensions` `0.7.3`–`0.9.0` increments (reaction lookup error classification/backoff/log coalescing, `agent_trusted_rules`, and `require_mention`) into the monorepo while preserving monorepo `0.7.3` `PERSONA_EXTENSION_SANDBOXED` loopback routing (`#38826`) and `0.7.4` `guest_dm_reply_suffix` (`#39779`), ensuring both reply suffixes block trusted-sender triggers as well.

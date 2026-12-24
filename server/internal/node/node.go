@@ -1280,7 +1280,7 @@ func (n *Node) handle(ctx context.Context, method string, params json.RawMessage
 			resultErr = failure("unsupported", resultErr.Error(), map[string]any{"reason": "terminal_unsupported", "retryable": false})
 		}
 	}
-	return result, resultErr
+	return result, nodekit.CodedGuestRefusal(resultErr, errGuestAgent)
 }
 
 // markHubServing lets a dropped deployment handover try again once this connection

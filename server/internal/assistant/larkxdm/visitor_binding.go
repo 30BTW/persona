@@ -49,7 +49,7 @@ func (s *Service) beginBinding(ctx context.Context, p map[string]any, agentStart
 		return ErrOwnershipUnavailable
 	}
 	if b.book[start.given] != "" || b.ownerStartingOn(start.machine) {
-		return refused("another start is using this session or has not answered yet")
+		return unconfirmed("another start is using this session or has not answered yet")
 	}
 	if err := b.keep(ctx, s.host, start.root, start.given); err != nil {
 		return ErrOwnershipUnavailable
@@ -85,18 +85,18 @@ func (b *visitorStarts) ownerStartingOn(machine string) bool {
 func (s *Service) BindVisitor(ctx context.Context, machine string, raw json.RawMessage) (bool, error) {
 	var q assistantwire.VisitorBinding
 	if json.Unmarshal(raw, &q) != nil {
-		return false, refused("invalid visitor binding")
+		return false, unconfirmed("invalid visitor binding")
 	}
 	id := string(q.RuntimeID)
 	if !strings.HasPrefix(id, "agy-") || len(id) == 4 || len(id) > 128 || strings.ContainsAny(id, "/: \t\r\n") {
-		return false, refused("invalid runtime session")
+		return false, unconfirmed("invalid runtime session")
 	}
 	b := &s.starts
 	b.mu.Lock()
 	start := b.pending[q.Start]
 	b.mu.Unlock()
 	if start == nil || start.machine != machine {
-		return false, refused("unknown visitor start")
+		return false, unconfirmed("unknown visitor start")
 	}
 	if known, err := start.known(id); known || err != nil {
 		return false, ErrOwnershipUnavailable
@@ -113,7 +113,7 @@ func (s *Service) BindVisitor(ctx context.Context, machine string, raw json.RawM
 			continue
 		}
 		if r.SessionID == id {
-			return false, refused("session already known")
+			return false, unconfirmed("session already known")
 		}
 		if start.request != "" && r.RequestID == start.request && r.FullSession && r.SessionID == start.given && !r.Started && r.MachineID == machine {
 			full = r

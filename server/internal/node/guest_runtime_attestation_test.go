@@ -384,7 +384,7 @@ func TestGuestRuntimeUnattestedOrEscalatedModeRefused(t *testing.T) {
 			}
 		}
 		_, err := n.assistantSend(withGuestKind(context.Background(), []string{"agent_read"}, guestMeeting), "", n.home, agyAgent, "hi", nil, proto.ModeDefault, "", modelExecution{})
-		if err == nil || !strings.Contains(err.Error(), "failed isolation attestation") {
+		if err == nil || !strings.Contains(err.Error(), "failed isolation attestation") || refusalCode(err) != "visitor_start_unconfirmed" {
 			t.Fatalf("expected isolation attestation failure, got: %v", err)
 		}
 		if !slices.Contains(closed, "agy-unattested-1") {
@@ -430,7 +430,7 @@ func TestGuestRuntimeUnattestedOrEscalatedModeRefused(t *testing.T) {
 		roomID := "room-escalated-retry-1"
 		ctx := withNewID(withGuestKind(context.Background(), []string{"agent_read"}, guestMeeting), roomID)
 		_, err := n.assistantSend(ctx, "", n.home, agyAgent, "hi", nil, proto.ModeDefault, "", modelExecution{})
-		if err == nil || !strings.Contains(err.Error(), "escalated permission mode") {
+		if err == nil || !strings.Contains(err.Error(), "escalated permission mode") || refusalCode(err) != "visitor_start_unconfirmed" {
 			t.Fatalf("expected permission escalation failure, got: %v", err)
 		}
 		if !slices.Contains(closed, "agy-escalated-1") {
@@ -485,7 +485,7 @@ func TestGuestRuntimeUnattestedOrEscalatedModeRefused(t *testing.T) {
 		roomID := "room-mismatch-retry-1"
 		ctx := withNewID(withGuestKind(context.Background(), []string{"agent_read"}, guestMeeting), roomID)
 		_, err := n.assistantSend(ctx, "", n.home, agyAgent, "hi", nil, proto.ModeDefault, "", modelExecution{})
-		if err == nil || !strings.Contains(err.Error(), "failed isolation attestation") {
+		if err == nil || !strings.Contains(err.Error(), "failed isolation attestation") || refusalCode(err) != "visitor_start_unconfirmed" {
 			t.Fatalf("expected isolation attestation failure, got: %v", err)
 		}
 		if !slices.Contains(closed, "agy-attested-a") || !slices.Contains(closed, "agy-other-b") {

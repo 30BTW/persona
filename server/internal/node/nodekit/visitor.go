@@ -31,6 +31,15 @@ var (
 	ErrVisitorBusy       = errors.New("visitor isolation changed while the previous assistant process is busy")
 )
 
+// CodedGuestRefusal is err as the hub is answered: guest, the refusal of a guest on an agent whose built-in tools the node
+// cannot take away, has the code the hub tells it by.
+func CodedGuestRefusal(err, guest error) error {
+	if !errors.Is(err, guest) {
+		return err
+	}
+	return &rpc.Error{Code: "visitor_unsupported", Message: err.Error()}
+}
+
 type visitorCtxKey struct{}
 
 // WithVisitor marks ctx as carrying a hub-endorsed visitor session into runtime start/send helpers.
@@ -418,11 +427,11 @@ func CheckAttestedGuestStart(attestedID string, attested bool, sessionID, permMo
 		if attestedID != sessionID {
 			clean(attestedID)
 		}
-		return errors.New("guest session failed isolation attestation")
+		return &rpc.Error{Code: "visitor_start_unconfirmed", Message: "guest session failed isolation attestation"}
 	}
 	if permMode != "" && permMode != "default" {
 		clean(sessionID)
-		return errors.New("guest session escalated permission mode")
+		return &rpc.Error{Code: "visitor_start_unconfirmed", Message: "guest session escalated permission mode"}
 	}
 	return nil
 }

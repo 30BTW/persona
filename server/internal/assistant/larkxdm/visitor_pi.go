@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // piStartRoute classifies new starts. Only the web companion hosts assistant conversations.
@@ -30,8 +31,33 @@ func (b *visitorStarts) reservePi(ctx context.Context, h Host, root, id string) 
 		time.Since(b.Given[id]) <= givenFor || time.Since(b.Stopped[id]) <= givenFor {
 		return ErrOwnershipUnavailable
 	}
-	return b.keep(ctx, h, root, id)
+	if err := b.keep(ctx, h, root, id); err != nil {
+		return refusedAs(ErrOwnershipUnavailable.Code, "a visitor's start is kept as theirs before it is made, and it could not be (%v); nothing was started", err)
+	}
+	return nil
 }
+
+// piFailure is err, why a visitor's Pi start failed, for its caller. The private chat's own (dm) is told as it is: a
+// computer that is offline or slow has refused nothing. An Agent's or another conversation's is a definite refusal (what)
+// under err's code when that is one: a failure whose outcome is unknown would have its caller look for a session created
+// lately in the same directory, which may be the owner's.
+func piFailure(dm bool, err error, what string) error {
+	if dm {
+		return err
+	}
+	code := refusalCode(err)
+	if startRefusalKey(code) == "" {
+		code = codeVisitorUnconfirmed
+	}
+	return refusedAs(code, "%s (%v)", what, err)
+}
+
+// piMade is why a Pi session that was made did not get its first input. It is that input's error: a computer that went
+// away before it was sent did make the session, so the start is not one that never reached it (callerror.StartNotSent).
+type piMade struct{ error }
+
+func (e piMade) Unwrap() error        { return e.error }
+func (e piMade) Is(target error) bool { return target == rpc.ErrDropped }
 
 // PrepareVisitorStart withholds all first-turn input from a Pi start. The disk
 // companion creates a session and the live extension can ask for its tools on a
@@ -85,14 +111,14 @@ func (s *Service) bindPiDM(ctx context.Context, machine, given, id string) (func
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.load(ctx, s.host); err != nil {
-		return nil, err
+		return nil, RecordsUnavailable(err)
 	}
 	for key, rec := range b.records {
 		if rec != nil && rec.FullSession && rec.SessionID == given && rec.MachineID == machine && rec.State == stateAsked && !rec.Started {
 			rec.SessionID = id
 			if err := b.save(ctx, s.host); err != nil {
 				rec.SessionID = given
-				return nil, err
+				return nil, RecordsUnavailable(err)
 			}
 			request := rec.RequestID
 			return func() {

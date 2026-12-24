@@ -179,6 +179,8 @@ const (
 	FeishuGuestEnd = "feishu.guest_end"
 	// CodeGuestBusy: the conversation still answers its last question.
 	CodeGuestBusy = "guest_busy"
+	// CodeGuestStartRefused: larkx.guest's session was refused; the message is the reason, written for the visitor.
+	CodeGuestStartRefused = "guest_start_refused"
 
 	// AppChannels is the plugins' channel programs, and the list of every channel as the transport has it.
 	AppChannels = "channels"
