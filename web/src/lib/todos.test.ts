@@ -7,6 +7,7 @@ import { repoGatePRLook } from "../features/tasks/repo-gate";
 import { hasRequestPieces } from "./request-pieces";
 import type { Interaction, Machine, Session } from "./types";
 import {
+  failedToStart,
   heldDelivery,
   isCancelled,
   isClosedForHistory,
@@ -251,6 +252,35 @@ describe("Agent 没开起来的任务 (#1077 / #1142)", () => {
     expect(TODO_STATUS_INFO.failed).toEqual({ label: "启动失败", tone: "red" });
     expect(todoStatusLabel(failed, "failed")).toBe("启动失败");
     expect(todoStatus({ ...failed, start_error: undefined })).toBe("done");
+  });
+
+  it("keeps a legacy follow-up error diagnostic from overwriting the finished prior round (#39513)", () => {
+    const followUp: Todo = {
+      ...failed,
+      done_at: null,
+      agents: [
+        { machine_id: "box", session_id: "round-1", linked_at: "2026-11-04T10:00:00Z" },
+        { machine_id: "box", session_id: "round-2", linked_at: "2026-11-04T10:05:00Z", start_error: "rpc: connection closed" },
+      ],
+      view: { phase: "ready", section: "just_finished", reason: "finished_unseen", rank: 0 },
+    };
+    expect(failedToStart(followUp)).toBe(false);
+    expect(todoStatus(followUp)).toBe("follow_up");
+    expect(todoStatusLabel(followUp, todoStatus(followUp))).not.toBe("启动失败");
+    expect(followUp.start_error).toBe("rpc: connection closed");
+  });
+
+  it("still fails a genuine initial legacy start when its view says failed_start", () => {
+    const initial: Todo = {
+      ...failed,
+      view: { phase: "needs_you", section: "needs_you", reason: "failed_start", rank: 0 },
+    };
+    expect(failedToStart(initial)).toBe(true);
+    expect(todoStatus(initial)).toBe("failed");
+    expect(failedToStart({
+      ...initial,
+      view: { phase: "working", section: "working", reason: "persona_working", rank: 0 },
+    })).toBe(true);
   });
 
   it("排在在做的前面，不跟已完成一起沉底（#4896）", () => {

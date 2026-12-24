@@ -131,7 +131,8 @@ export function coreWaitToTodoWait(wait: CoreTaskWait): TodoWait {
 }
 
 /** What a Core summary and a Core detail give a row alike: the scalars they share with it, a creation time, closed clocks
- *  from the phase, the plain priority and the wait in the To-dos wait's words, with every task it names. */
+ *  from the phase, the plain priority and the wait in the To-dos wait's words, with every task it names. Detail start_error
+ *  diagnostics stay on the row; failedToStart lets the authoritative current phase/idle reason keep a prior round's headline. */
 function coreRow(row: TaskSummary): Todo {
   const { wait } = row;
   const priority = row.priority === "normal" ? "" : (row.priority ?? undefined);

@@ -8,7 +8,7 @@ import { glanceProgress, glanceWho, taskGlance, todoGlance, type GlanceContext, 
 import { parseCoreTaskIdleReason, parseCoreTaskPhase } from "../../lib/task-core-wire";
 import { parseTaskWaitKind, type CoreTaskWait } from "../../lib/task-wait-wire";
 import type { TodoWait } from "../../lib/todo-wait-wire";
-import type { Todo } from "../../lib/todos";
+import { failedToStart, type Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import { taskWaitWords } from "./status";
 import type { TaskDetailRow } from "./types";
@@ -65,7 +65,7 @@ export function coreGlanceState(task: CoreGlanceTask, facts: CoreGlanceFacts): G
       return { kind: "waiting", begun, what: task.wait ? waitWords(task.wait, facts.now) : t("tasks-core.phase_waiting") };
     }
   }
-  if (task.start_error) return failed;
+  if (task.start_error && failedToStart(task)) return failed;
   // a newer manager's phase: the words the task lists have for it, not a task nobody started
   if (task.phase && !phase) return { kind: "waiting", begun: true, what: t("tasks-core.phase_unknown") };
   switch (task.idle && known(parseCoreTaskIdleReason(task.idle.reason))) {

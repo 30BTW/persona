@@ -15,6 +15,7 @@ import {
   taskDomainBackboneEnabled,
   taskSummaryToTodo,
 } from "./todo-domain-wire";
+import { failedToStart, todoStatus } from "./todos";
 
 const summary = (over: Partial<TaskSummary> = {}): TaskSummary =>
   ({
@@ -132,6 +133,56 @@ describe("taskDetailToTodoRow", () => {
     expect(todo?.ask?.outcome).toBe("decide");
     expect(todo?.supervision?.state).toBe("needs_user");
     expect(todo?.origin).toBe("dir-a");
+  });
+
+  it("keeps follow-up diagnostics without replacing the prior round's headline status (#39513)", () => {
+    const narrow = summary({ phase: "idle", idle: { reason: "finished" } });
+    const detail = taskDetailToTodoRow({
+      ...narrow,
+      created_at: "2026-12-01T00:00:00Z",
+      done_at: null,
+      notes: "",
+      quiet: false,
+      agents: [
+        { machine_id: "box", session_id: "round-1", linked_at: "2026-12-01T00:00:00Z" },
+        { machine_id: "box", session_id: "round-2", linked_at: "2026-12-01T00:02:00Z", start_error: "readonly_unsupported" },
+      ],
+      start_error: "readonly_unsupported: follow-up launch failed",
+      start_failure: { code: "readonly_unsupported", retry: true },
+      retry_with: ["claude", "codex"],
+    });
+    expect(detail).toMatchObject({
+      start_error: "readonly_unsupported: follow-up launch failed",
+      start_failure: { code: "readonly_unsupported", retry: true },
+      retry_with: ["claude", "codex"],
+    });
+    expect(failedToStart(detail!)).toBe(false);
+    expect(failedToStart({ ...detail!, idle: { reason: "stopped" } })).toBe(false);
+    const live = { ...detail!, phase: "working" as const, idle: undefined, working: { reason: "reviewing" as const } };
+    expect(failedToStart(live)).toBe(false);
+    expect(failedToStart(taskSummaryToTodo(narrow))).toBe(false);
+    expect(todoStatus(detail!)).toBe(todoStatus(taskSummaryToTodo(narrow)));
+    expect(todoStatus(detail!)).not.toBe("failed");
+  });
+
+  it("keeps a genuine initial Core start failure aligned with its narrow row", () => {
+    const narrow = summary({ phase: "idle", idle: { reason: "start_failed" }, failed_start_superseded: false });
+    const detail = taskDetailToTodoRow({
+      ...narrow,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:01:00Z",
+      done_at: "2026-12-01T00:01:00Z",
+      notes: "",
+      quiet: false,
+      agents: [],
+      start_error: "launcher_missing",
+    });
+    expect(failedToStart(detail!)).toBe(true);
+    expect(failedToStart({ ...detail!, phase: "needs_you", idle: undefined, needs: { kind: "retry" } })).toBe(true);
+    expect(failedToStart({ ...detail!, phase: "needs_you", idle: undefined, needs: { kind: "retry" }, failed_start_superseded: undefined })).toBe(true);
+    expect(failedToStart(taskSummaryToTodo(narrow))).toBe(true);
+    expect(todoStatus(detail!)).toBe("failed");
+    expect(todoStatus(taskSummaryToTodo(narrow))).toBe("failed");
   });
 
   it("returns undefined for a malformed detail", () => {

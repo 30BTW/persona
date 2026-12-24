@@ -356,12 +356,14 @@ export function queuedStart(todo: Pick<Todo, "view" | "idle">): boolean {
   return todo.view ? todo.view.reason === "queued" : todo.idle?.reason === "queued";
 }
 
-/** Its Agent did not start and no retry took over: the hub's error, or on a Core summary row, which carries no error
- *  text, `failed_start_superseded` false (sent only beside an error; true is a retry that took over, isSupersededFailedStart),
- *  or from a manager without that scalar the summary's own reason. */
-export function failedToStart(todo: Pick<Todo, "start_error" | "failed_start_superseded" | "idle" | "needs">): boolean {
-  if (todo.start_error || todo.failed_start_superseded === false) return true;
-  return todo.failed_start_superseded === undefined && (todo.idle?.reason === "start_failed" || todo.needs?.kind === "retry");
+/** Its Agent did not start and no retry took over: explicit failed-start/retry signals win; otherwise a non-failed Core
+ *  current state or a legacy completed view keeps the prior round's headline despite retained diagnostics (#39513). */
+export function failedToStart(todo: Pick<Todo, "start_error" | "failed_start_superseded" | "phase" | "idle" | "needs" | "view">): boolean {
+  if (todo.failed_start_superseded === false || todo.needs?.kind === "retry" && todo.failed_start_superseded === undefined) return true;
+  const reason = todo.phase && todo.phase !== "idle" ? todo.phase : todo.idle?.reason;
+  if (reason && reason !== "start_failed" || !todo.phase && (todo.view?.phase === "ready" || todo.view?.reason.startsWith("finished"))) return false;
+  if (todo.start_error) return true;
+  return todo.failed_start_superseded === undefined && todo.idle?.reason === "start_failed";
 }
 
 /** Whether this closed to-do was cancelled, including the legacy supervision-only representation. */

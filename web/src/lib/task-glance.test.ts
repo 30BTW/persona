@@ -71,6 +71,13 @@ describe("the same state says the same words in the side panel and on the Tasks 
     }
   });
 
+  it("keeps a completed round visible when the detail retains a follow-up start error (#39513)", () => {
+    const got = page({ start_error: "readonly_unsupported", idle: { reason: "finished" } });
+    expect(got.state).toBe("finished");
+    expect(got.status.tone).toBe("success");
+    expect(page({ start_error: "launcher_missing", idle: { reason: "start_failed" } }).state).toBe("start_failed");
+  });
+
   it("completed and cancelled say when, and have no deadline", () => {
     const at = iso(60);
     for (const got of [panel({ done_at: at, due_at: iso(120) }), page({ phase: "done", done_at: at, due_at: iso(120) })]) {
