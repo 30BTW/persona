@@ -538,6 +538,11 @@ struct AssistantActionBarTests {
         serverSuperseded.title = "Rebuild search index"
         serverSuperseded.startError = "computer offline"
 
+        var scalarSuperseded = todo("f-scalar", at: 15)
+        scalarSuperseded.title = "Refresh project index"
+        scalarSuperseded.startError = "computer offline"
+        scalarSuperseded.failedStartSuperseded = true
+
         let views: [String: TodoSummary] = [
             "f-server": TodoSummary(
                 phase: .done,
@@ -551,7 +556,7 @@ struct AssistantActionBarTests {
         let result = AssistantEntries.split(
             conversation: "main",
             main: "main",
-            todos: [failedSameWork, activeReplacement, failedSibling, serverSuperseded],
+            todos: [failedSameWork, activeReplacement, failedSibling, serverSuperseded, scalarSuperseded],
             sessions: [session("w1", "working", todo: "a-same")],
             interactions: [],
             plans: [:],
@@ -566,6 +571,7 @@ struct AssistantActionBarTests {
         #expect(result.finished.isEmpty)
         #expect(!result.starting.contains("f-same"))
         #expect(!result.starting.contains("f-server"))
+        #expect(!result.starting.contains("f-scalar"))
 
         // Covered/skipped plan tasks are never reported as startInFlight or failed.
         let coveredTask = PlanTask(

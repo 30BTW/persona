@@ -448,12 +448,12 @@ final class TasksStore {
     /// by the hub's view (#21809).
     func supersededInfo(for todo: TodoItem, now: Date = .now) -> TodoSupersededInfo? {
         let view = todoStore.views[todo.id]
-        let target: TodoSupersededTarget? = (todo.failedToStart(view: view) || view?.isSuperseded == true)
+        let target: TodoSupersededTarget? = (todo.failedToStart(view: view) || todo.isSuperseded(view: view))
             ? TodoTriageLogic.supersededFailedStartTargets(todoStore.todos, now: now, views: todoStore.views)[todo.id]
             : nil
         return TodoTriageLogic.supersededSummary(
             view: view,
-            superseded: target != nil,
+            superseded: todo.isSuperseded(view: view) || target != nil,
             target: target,
             titleOf: { self.todoStore.byID[$0]?.title }
         )
