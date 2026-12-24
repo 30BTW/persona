@@ -20,7 +20,7 @@ type taskReadProjection struct {
 	view         assistantwire.TodoSummary
 	wait         *assistantwire.TodoWait
 	nextChangeAt time.Time
-	listed       bool
+	listed, own  bool // in this list; a concern or a question of the owner's, which a list without owner rows may leave out
 }
 
 func (s *Service) taskReadRoutes() {
@@ -73,7 +73,7 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, role := assistantwire.WithOwnerRows(r.Context(), page.OwnerRows()), r.Header.Get(RoleHeader)
 	ext := role == roleExtension
-	cards := page.Cards() && fullRole(r)
+	cards := fullRole(r) // also when this page has not asked: the list is kept for the ones that do (TaskPage.CacheKey)
 	var partial bool
 	build := func(ctx context.Context) (routes.ListSnapshot, error) {
 		cfg := s.todoListSettings(ctx)
@@ -171,7 +171,7 @@ func (s *Service) taskListRevision(ctx context.Context, cfg Settings, p todoProj
 	}
 	views := make([][32]byte, 0, len(p.tasks))
 	for _, task := range p.tasks {
-		if task.listed {
+		if task.listed || task.own { // as todoViewsSeen: the lists with and without owner rows have one revision
 			views = append(views, taskview.Fingerprint(task.summary))
 		}
 	}

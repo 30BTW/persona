@@ -34,6 +34,12 @@ func (cardsNode) DeviceCall(_ context.Context, call w.DeviceCall) (json.RawMessa
 // cardsHub is a manager with waiting tasks waiting on the owner's decision and working others at work.
 func cardsHub(t testing.TB, waiting, working int) func(method, target, body, role string) *httptest.ResponseRecorder {
 	t.Helper()
+	return cardsHubOn(t, waiting, working, cardsNode{}, func(store *repositorystore.Store) assistant.Store { return store })
+}
+
+// cardsHubOn is cardsHub behind hub, on the store that on makes of its own.
+func cardsHubOn(t testing.TB, waiting, working int, hub assistant.Hub, on func(*repositorystore.Store) assistant.Store) func(method, target, body, role string) *httptest.ResponseRecorder {
+	t.Helper()
 	dsn := os.Getenv(dbtest.Env)
 	if dsn == "" {
 		t.Skip(dbtest.Env + " not set")
@@ -88,7 +94,8 @@ func cardsHub(t testing.TB, waiting, working int) func(method, target, body, rol
 		t.Fatal(err)
 	}
 	quiet := func(string, ...any) {} // not t.Logf: what a write starts can end after the test
-	svc := assistant.New(assistant.Options{ID: "assistant", Hub: cardsNode{}, Store: func() assistant.Store { return store }, Logf: quiet})
+	seen := on(store)
+	svc := assistant.New(assistant.Options{ID: "assistant", Hub: hub, Store: func() assistant.Store { return seen }, Logf: quiet})
 	return func(method, target, body, role string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, target, strings.NewReader(body))
 		req.Header.Set(w.RoleHeader, role)
@@ -263,7 +270,8 @@ func TestLaterOnAnotherDeviceReachesTheList(t *testing.T) {
 	}
 }
 
-// BenchmarkTaskListCards reads a list of 200 tasks, 60 of them waiting on the owner, as built anew each time.
+// BenchmarkTaskListCards reads a list of 200 tasks, 60 of them waiting on the owner, as built anew each time. Both reads
+// build the cards; what they cost to build is in BenchmarkPhoneTaskList.
 func BenchmarkTaskListCards(b *testing.B) {
 	do := cardsHub(b, 60, 140)
 	for name, target := range map[string]string{"plain": cardsList, "cards": cardsList + "&cards=waiting"} {

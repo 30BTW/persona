@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -167,13 +168,22 @@ func (s Source) Serve(w http.ResponseWriter, r *http.Request, role string, tag b
 	response = reply
 }
 
-// Keep one immutable result per view, independent of the number of filters,
-// searches and cursors. History never waits behind a live board read.
+// keptLists is how many lists a Projection keeps, the ones read last. The task list is read in turn as the page and the
+// phones ask for it, as the pages without the owner-only rows do, and for one conversation at a time.
+const keptLists = 4
+
+// Projection keeps the lists of one view that were read last, each an immutable result for its query and language and
+// shared by every filter, search and cursor of it. A read waits for the one before it; history never waits behind a
+// live board read.
 type Projection[T any] struct {
-	mu       sync.Mutex
-	language i18n.Lang
+	mu   sync.Mutex
+	kept []keptList[T] // the one read last is at the end
+}
+
+type keptList[T any] struct {
 	query    string
-	guard    *validity
+	language i18n.Lang
+	guard    validity
 	value    T
 }
 
@@ -183,16 +193,23 @@ func (cache *Projection[T]) Read(ctx context.Context, s Source, query string, bu
 	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	var zero T
 	if err := ctx.Err(); err != nil {
+		var zero T
 		return zero, err
 	}
 	ctx = s.withSharedWork(ctx)
+	// The counters of this process only go up, so a list from before a write never holds again and makes room at once.
+	now := s.local()
+	cache.kept = slices.DeleteFunc(cache.kept, func(k keptList[T]) bool { return CheapVersionReason(true, k.guard.version, now) != "" })
 	lang := i18n.From(ctx)
-	if cache.query == query && cache.language == lang && s.current(ctx, cache.guard) == LookupHit {
-		return cache.value, nil
+	if i := slices.IndexFunc(cache.kept, func(k keptList[T]) bool { return k.query == query && k.language == lang }); i >= 0 {
+		list := cache.kept[i]
+		cache.kept = slices.Delete(cache.kept, i, i+1)
+		if s.current(ctx, &list.guard) == LookupHit {
+			cache.kept = append(cache.kept, list)
+			return list.value, nil
+		}
 	}
-	cache.guard, cache.value = nil, zero
 	version, err := s.version(ctx)
 	if err != nil {
 		return build(ctx)
@@ -202,8 +219,10 @@ func (cache *Projection[T]) Read(ctx context.Context, s Source, query string, bu
 	if err == nil && !inputs.Incomplete() && ctx.Err() == nil {
 		after, readErr := s.version(ctx)
 		if readErr == nil && version == after && inputs.CurrentAt(s.now()) {
-			cache.guard = &validity{version: version, inputs: inputs}
-			cache.query, cache.language, cache.value = query, lang, value
+			if len(cache.kept) == keptLists {
+				cache.kept = slices.Delete(cache.kept, 0, 1)
+			}
+			cache.kept = append(cache.kept, keptList[T]{query, lang, validity{version: version, inputs: inputs}, value})
 		}
 	}
 	return value, err

@@ -149,7 +149,8 @@ func (p TaskPage) OwnerRows() bool { return p.ownerRows }
 // RelatedConversationID reports the requested related-conversation scope.
 func (p TaskPage) RelatedConversationID() string { return p.conversation }
 
-// CacheKey separates cached snapshots of conversation scopes and projections.
+// CacheKey separates cached snapshots of conversation scopes and projections. Whether the page asks for cards is not in
+// it: a snapshot has the cards, and a page that did not ask leaves them out.
 func (p TaskPage) CacheKey() string {
 	keys := make([]string, 0, 2)
 	if p.conversation != "" {
@@ -157,9 +158,6 @@ func (p TaskPage) CacheKey() string {
 	}
 	if p.ownerRows {
 		keys = append(keys, TaskIncludeOwnerRows)
-	}
-	if p.cards {
-		keys = append(keys, TaskCardsQuery)
 	}
 	return strings.Join(keys, "/")
 }
