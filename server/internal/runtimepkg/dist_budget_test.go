@@ -837,7 +837,11 @@ func TestDistBudget(t *testing.T) {
 	// restart (`integrations/kiro/lib/runtime.js`) adds 509 B, for 562,684 B measured with Go 1.27.5.
 	// Main measures 562,677 B at a48515867a. Keeping each Kiro session's permission mode across a companion
 	// restart (`integrations/kiro/lib/{identity,runtime}.js`) adds 290 B, for 562,967 B measured with Go 1.27.5.
-	const budget = 562_967
+	// Antigravity MCP preload recovery (`integrations/antigravity/{src,lib}/acp.js`, #40043) adds 1,236 B
+	// on top of main (562,677 B at 9de8fcf187, ceiling 562,684 B from #40271), for 563,913 B measured
+	// with Go 1.27.4. Together with the Kiro increase, the combined allowance is 564,203 B; raised in its own
+	// change per docs/operations/release.md.
+	const budget = 564_203
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
