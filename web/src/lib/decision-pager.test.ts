@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decisionCards, decisionDots, decisionKey, decisionPosition, taskDecisionCards, withheldRowCards } from "./decision-pager";
+import { DECISION_SHOWN_LIMIT, DECISION_SHOWN_STORAGE_KEY, decisionCards, decisionDots, decisionKey, decisionPosition, rememberDecisionShown, shownDecisionKeys, taskDecisionCards, withheldRowCards } from "./decision-pager";
 import { blockedDecisionSkip, decisionSource } from "./decision-details";
 import type { Interaction, Item } from "./types";
 import { makeSessionLookup, type Todo } from "./todos";
@@ -212,5 +212,61 @@ describe("assistant decisions", () => {
       { id: "ask", role: "assistant", kind: "tool_use", tool_name: "ask_user", seq: 2 },
     ];
     expect(decisionSource(question("permission", { kind: "permission" }), items, true)).toBeUndefined();
+  });
+});
+
+function memoryStore(): Storage {
+  const values = new Map<string, string>();
+  return {
+    get length() { return values.size; },
+    clear: () => values.clear(),
+    getItem: (key) => values.get(key) ?? null,
+    key: (index) => [...values.keys()][index] ?? null,
+    removeItem: (key) => void values.delete(key),
+    setItem: (key, value) => void values.set(key, String(value)),
+  };
+}
+
+describe("auto-shown decision cache", () => {
+  it("keeps keys per conversation and does not duplicate a shown card", () => {
+    const store = memoryStore();
+    rememberDecisionShown("one", "a", store);
+    rememberDecisionShown("two", "b", store);
+    rememberDecisionShown("one", "a", store);
+    rememberDecisionShown("one", "c", store);
+    expect(shownDecisionKeys("one", store)).toEqual(new Set(["a", "c"]));
+    expect(shownDecisionKeys("two", store)).toEqual(new Set(["b"]));
+    expect(shownDecisionKeys("", store).size).toBe(0);
+    const stored = JSON.parse(store.getItem(DECISION_SHOWN_STORAGE_KEY) ?? "[]") as unknown[];
+    expect(stored).toHaveLength(3);
+  });
+
+  it("bounds the newest-first list and moves a touched key to the front", () => {
+    const store = memoryStore();
+    for (let i = 0; i < DECISION_SHOWN_LIMIT + 5; i++) rememberDecisionShown("one", `k${i}`, store);
+    expect(shownDecisionKeys("one", store).has("k0")).toBe(false);
+    expect(shownDecisionKeys("one", store).has("k4")).toBe(false);
+    expect(shownDecisionKeys("one", store).has("k5")).toBe(true);
+    rememberDecisionShown("one", "k5", store);
+    const entries = JSON.parse(store.getItem(DECISION_SHOWN_STORAGE_KEY) ?? "[]") as { key: string }[];
+    expect(entries).toHaveLength(DECISION_SHOWN_LIMIT);
+    expect(entries[0]?.key).toBe("k5");
+  });
+
+  it("treats malformed data and blocked storage as an empty cache without throwing", () => {
+    const store = memoryStore();
+    store.setItem(DECISION_SHOWN_STORAGE_KEY, "{not json");
+    expect(shownDecisionKeys("one", store).size).toBe(0);
+
+    const blocked: Storage = {
+      get length(): number { throw new DOMException("blocked", "SecurityError"); },
+      clear() { throw new DOMException("blocked", "SecurityError"); },
+      getItem() { throw new DOMException("blocked", "SecurityError"); },
+      key() { throw new DOMException("blocked", "SecurityError"); },
+      removeItem() { throw new DOMException("blocked", "SecurityError"); },
+      setItem() { throw new DOMException("blocked", "SecurityError"); },
+    };
+    expect(shownDecisionKeys("one", blocked).size).toBe(0);
+    expect(() => rememberDecisionShown("one", "a", blocked)).not.toThrow();
   });
 });

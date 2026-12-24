@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject, typ
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { blockedDecisionSkip, decisionSource } from "../../lib/decision-details";
-import { decisionCards, type DecisionCard } from "../../lib/decision-pager";
+import { decisionCards, rememberDecisionShown, type DecisionCard } from "../../lib/decision-pager";
 import { permissionContext } from "../../lib/permission-context";
 import type { Interaction, Item } from "../../lib/types";
 import { cx } from "../../ui/atoms";
@@ -29,6 +29,10 @@ export function DecisionPager({ pager, id, openSource, items = [], inCall = fals
     if (!requested || !permissionId || window.personaDesktop || !body.current || document.activeElement !== document.body) return;
     return focusOpenedPermission(body.current, document.body, card => card.closest<HTMLElement>("[data-card]")?.dataset.card === permissionId);
   }, [pager.at, pager.key, permissionId]);
+  useEffect(() => {
+    // This component only mounts while the card is actually visible; paging marks each card the owner sees.
+    if (pager.key) rememberDecisionShown(conversation ?? "", pager.key);
+  }, [conversation, pager.key]);
   const card = pager.card;
   if (!card) return null;
   const task = card.taskTitle !== undefined;
@@ -130,8 +134,12 @@ export function DecisionDock({ turnAsks, taskDecisions, focusDecision, clearTray
   decisionScroll?: RefObject<DecisionScroll | null>;
 }) {
   const cards = useMemo(() => decisionCards(turnAsks, taskDecisions), [turnAsks, taskDecisions]);
-  const pager = useDecisionPager(cards, focusDecision, clearTray);
+  const pager = useDecisionPager(cards, focusDecision, clearTray, conversation);
   const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // The call surface always shows decisions; leaving it should not restore a fold from an earlier visit.
+    if (inCall) pager.open();
+  }, [inCall, pager.open]);
   useEffect(() => {
     revealRef.current = pager.reveal;
     return () => { revealRef.current = null; };
