@@ -155,6 +155,17 @@ test("resolveHotkeyAction matches Option/Shift-transformed keys via event.code w
     "annotate",
   );
 
+  // macOS Option+Space / Option+Shift+Space emits NBSP ("\u00a0") with event.code "Space".
+  const optSpace = H.parseShortcut("⌥⇧Space");
+  assert.deepEqual(optSpace, { key: " ", ctrl: false, meta: false, alt: true, shift: true });
+  assert.equal(
+    H.resolveHotkeyAction(
+      evt({ key: "\u00a0", code: "Space", altKey: true, shiftKey: true }),
+      { isMac: true, bindings: { annotate: optSpace } },
+    ),
+    "annotate",
+  );
+
   // Non-US layout guard (e.g. AZERTY): when event.key is an ASCII letter ("A"), do NOT false-trigger
   // a binding for the physical QWERTY key ("Q" / code "KeyQ").
   const ctrlShiftQ = H.parseShortcut("Ctrl+Shift+Q");
@@ -165,6 +176,19 @@ test("resolveHotkeyAction matches Option/Shift-transformed keys via event.code w
     ),
     null,
   );
+});
+
+test("parseShortcut preserves literal '+' keys and ignores Object.prototype names in alias lookups", () => {
+  assert.deepEqual(H.parseShortcut("Ctrl+Shift++"), { key: "+", ctrl: true, meta: false, alt: false, shift: true });
+  assert.deepEqual(H.parseShortcut("Ctrl++"), { key: "+", ctrl: true, meta: false, alt: false, shift: false });
+  assert.deepEqual(H.parseShortcut("⌘⇧+"), { key: "+", ctrl: false, meta: true, alt: false, shift: true });
+  assert.deepEqual(H.parseShortcut("Ctrl + +"), { key: "+", ctrl: true, meta: false, alt: false, shift: false });
+  // Dangling separator without a key stays invalid.
+  assert.equal(H.parseShortcut("Ctrl+Shift+"), null);
+
+  // Prototype property names must never be treated as modifier aliases.
+  assert.deepEqual(H.parseShortcut("Ctrl+constructor"), { key: "constructor", ctrl: true, meta: false, alt: false, shift: false });
+  assert.deepEqual(H.parseShortcut("Ctrl+toString"), { key: "tostring", ctrl: true, meta: false, alt: false, shift: false });
 });
 
 test("resolveHotkeyAction follows a parsed real binding (rebind to Ctrl+Alt+G)", () => {
