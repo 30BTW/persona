@@ -418,6 +418,35 @@ test('OfflineArchiveSearch: scope isolation, FTS5 query building, LIKE escaping,
     { scope: s1, kind: 'message', refId: 'b|c', chatKey: 'a', title: 'Beta', body: 'deploy two', timestamp: 2000 }
   ], 'deploy', 10, 3000);
   assert.equal(pipeRanked.length, 2);
+
+  // scoreArchiveCandidate must normalize mixed-case tokens, ignore empty/whitespace tokens, deduplicate tokens, and guard non-finite nowMs
+  const lowerScore = archiveSearchCore.scoreArchiveCandidate('Alpha Title', 'deploy plan', ['alpha', 'deploy'], 1000, 2000, 'message');
+  const mixedCaseScore = archiveSearchCore.scoreArchiveCandidate('Alpha Title', 'deploy plan', ['Alpha', 'DEPLOY'], 1000, 2000, 'message');
+  assert.ok(lowerScore > 0, 'lowercase tokens should score positively');
+  assert.equal(mixedCaseScore, lowerScore, 'mixed-case tokens must score identically to lowercase tokens');
+
+  assert.equal(
+    archiveSearchCore.scoreArchiveCandidate('Alpha Title', 'deploy plan', ['', '   '], 1000, 2000, 'message'),
+    0,
+    'empty or whitespace-only tokens must not award phantom matches'
+  );
+  assert.equal(
+    archiveSearchCore.scoreArchiveCandidate('Alpha Title', 'deploy plan', ['Alpha', '', 'alpha', 'DEPLOY', '   '], 1000, 2000, 'message'),
+    lowerScore,
+    'empty and duplicate tokens must not inflate score or break all-token bonus'
+  );
+
+  const nanNowScore = archiveSearchCore.scoreArchiveCandidate('Alpha Title', 'deploy plan', ['alpha'], 1000, Number.NaN, 'message');
+  assert.equal(Number.isFinite(nanNowScore) && nanNowScore > 0, true, 'non-finite nowMs must not produce NaN score');
+
+  // extractArchiveSnippet must fall back to default maxLen (140) when maxLen is NaN or non-finite
+  const longText = 'word '.repeat(60) + 'needle ' + 'tail '.repeat(60);
+  const defaultSnippet = archiveSearchCore.extractArchiveSnippet(longText, ['needle']);
+  const nanSnippet = archiveSearchCore.extractArchiveSnippet(longText, ['needle'], Number.NaN);
+  const infSnippet = archiveSearchCore.extractArchiveSnippet(longText, ['needle'], Number.POSITIVE_INFINITY);
+  assert.equal(nanSnippet.snippet, defaultSnippet.snippet, 'NaN maxLen must fall back to default snippet length');
+  assert.deepEqual(nanSnippet.ranges, defaultSnippet.ranges);
+  assert.equal(infSnippet.snippet, defaultSnippet.snippet, 'Infinity maxLen must fall back to default snippet length');
 });
 
 test('IndexedArchiveStore: real SQLite WAL + FTS5 search, scope isolation, purgeHub, clearOnDemo, and retention cap', async () => {
