@@ -1842,6 +1842,314 @@ func TestFileCloseGuardUnnamedParameterIndex(t *testing.T) {
 	}
 }
 
+// TestFileCloseGuardRound5ReviewCases covers the fifth review round:
+// aliases must be dropped on non-owner RHS values and multi-assignments, RHS
+// calls are classified before LHS aliases change, var aliases chain through
+// existing aliases, and goto exits a range before the close.
+func TestFileCloseGuardRound5ReviewCases(t *testing.T) {
+	// 1a. Reassignment from a call drops the old alias: x.Close() targets the
+	// new non-parameter value, not a.
+	src := `package example
+
+import "os"
+
+func otherFile() *os.File { return nil }
+
+func closeViaFactory(a *os.File) {
+	x := a
+	x = otherFile()
+	x.Close()
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeViaFactory(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "call RHS drops old alias", src, 1)
+
+	// 1b. A multi-assignment from a producer call also drops x's alias.
+	src = `package example
+
+import "os"
+
+func closeViaMulti(a *os.File) {
+	x := a
+	var err error
+	x, err = os.Open("y")
+	x.Close()
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeViaMulti(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "multi-assign producer RHS drops alias", src, 1)
+
+	// 1c. Paired RHS identifiers update aliases from the pre-assignment table,
+	// including swaps: after x, y = y, x, x points at b.
+	src = `package example
+
+import "os"
+
+func closeSwap(a, b *os.File) {
+	x, y := a, b
+	x, y = y, x
+	x.Close()
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeSwap(fh, nil)
+}
+`
+	fileCloseGuardTestRequireCount(t, "swapped alias closes b only", src, 1)
+
+	// 2. RHS calls are classified before LHS aliases are updated, so the Close
+	// inside `x = x.Close()` still targets the old parameter alias.
+	src = `package example
+
+import "os"
+
+func closeDuringAssign(a *os.File) {
+	x := a
+	x = x.Close()
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeDuringAssign(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "rhs close uses pre-assign alias", src, 0)
+
+	// 3a. var aliases resolve through an existing alias chain.
+	src = `package example
+
+import "os"
+
+func closeViaVar(a *os.File) {
+	x := a
+	var y = x
+	y.Close()
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeViaVar(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "chained var alias closes parameter", src, 0)
+
+	// 3b. A var initialized from a call is not an owner alias.
+	src = `package example
+
+import "os"
+
+func otherFile() *os.File { return nil }
+
+func closeViaVarCall(a *os.File) {
+	var y = otherFile()
+	y.Close()
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeViaVarCall(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "var from call is not an alias", src, 1)
+
+	// 4. goto before the range Close makes it conditional.
+	src = `package example
+
+import "os"
+
+func closeMaybe(fs ...*os.File) {
+	for _, f := range fs {
+		if cond {
+			goto done
+		}
+		f.Close()
+	done:
+		_ = f
+	}
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeMaybe(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "goto before range close not owner", src, 1)
+
+	// 4b. A Close scanned before the goto statement is still unconditional for
+	// the iterations that reach it; the goto cannot retroactively uncount it.
+	src = `package example
+
+import "os"
+
+func closeMaybeAfterClose(fs ...*os.File) {
+	for _, f := range fs {
+		f.Close()
+		if cond {
+			goto done
+		}
+	done:
+		_ = f
+	}
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeMaybeAfterClose(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "close before goto stays owner", src, 0)
+}
+
+// TestFileCloseGuardRound6ReviewCases covers the sixth review round: alias
+// state is isolated inside range bodies and deferred closures, and loop-exit
+// detection follows Go nesting for break/continue labels.
+func TestFileCloseGuardRound6ReviewCases(t *testing.T) {
+	// P1: an assignment inside the range body must not create an outer alias
+	// for a variable that had no parameter meaning before the loop. The
+	// post-loop close is conditional on a non-empty loop and is not ownership.
+	src := `package example
+
+import "os"
+
+func closeAfterRange(fs ...*os.File) {
+	var last *os.File
+	for _, f := range fs {
+		last = f
+	}
+	last.Close()
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeAfterRange(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "range body alias does not leak", src, 1)
+
+	// P1: an alias reassigned inside a deferred closure must not affect the
+	// straight-line close that already ran before the defer executes.
+	src = `package example
+
+import "os"
+
+func closeViaDeferLeak(a, b *os.File) {
+	x := b
+	defer func() {
+		x = a
+	}()
+	x.Close()
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeViaDeferLeak(fh, nil)
+}
+`
+	fileCloseGuardTestRequireCount(t, "defer alias does not leak to outer close", src, 1)
+
+	// P2: an unlabeled break in an inner switch leaves only the switch; the
+	// following range-body close is still unconditional.
+	src = `package example
+
+import "os"
+
+func closeMaybe(fs ...*os.File) {
+	for _, f := range fs {
+		switch cond {
+		case 1:
+			break
+		default:
+			_ = f
+		}
+		f.Close()
+	}
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeMaybe(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "break in inner switch does not exit range", src, 0)
+
+	// P2: break/continue in an inner loop target that inner loop.
+	src = `package example
+
+import "os"
+
+func closeMaybe(fs ...*os.File) {
+	for _, f := range fs {
+		for _, g := range fs {
+			if cond {
+				break
+			}
+			continue
+		}
+		f.Close()
+	}
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeMaybe(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "break/continue in inner loop do not exit range", src, 0)
+
+	// P2: an unlabeled break directly under an if (no inner loop/switch) exits
+	// the outer range, so the close is conditional.
+	src = `package example
+
+import "os"
+
+func closeMaybe(fs ...*os.File) {
+	for _, f := range fs {
+		if cond {
+			break
+		}
+		f.Close()
+	}
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeMaybe(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "break outside inner construct exits range", src, 1)
+
+	// P2: a labeled break targeting the outer labeled range exits it.
+	src = `package example
+
+import "os"
+
+func closeMaybe(fs ...*os.File) {
+loop:
+	for _, f := range fs {
+		if cond {
+			break loop
+		}
+		f.Close()
+	}
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeMaybe(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "labeled break targets outer range", src, 1)
+}
+
 // TestFileCloseGuardRepoRoot locates the repository root.
 func TestFileCloseGuardRepoRoot(t *testing.T) {
 	root := FileCloseGuardRepoRoot()

@@ -676,52 +676,109 @@ func fileCloseGuardScanOwnerStmt(stmt ast.Stmt, ctx *fileCloseGuardOwnerCloseCtx
 			fileCloseGuardClassifyOwnerClose(call, ctx)
 		}
 	case *ast.AssignStmt:
-		fileCloseGuardUpdateOwnerAlias(s, ctx)
+		// Go evaluates every RHS before assigning any LHS, so close calls in
+		// the RHS must be classified against the pre-assignment aliases; only
+		// then update aliases for the next statement.
 		for _, rhs := range s.Rhs {
 			if call, ok := fileCloseGuardUnparen(rhs).(*ast.CallExpr); ok {
 				fileCloseGuardClassifyOwnerClose(call, ctx)
 			}
 		}
+		fileCloseGuardUpdateOwnerAlias(s, ctx)
 	case *ast.DeclStmt:
 		fileCloseGuardUpdateOwnerDeclAlias(s, ctx)
 	case *ast.DeferStmt:
 		if lit, ok := fileCloseGuardUnparen(s.Call.Fun).(*ast.FuncLit); ok && lit.Body != nil {
 			// Only the deferred closure's direct statements count; a branch
-			// inside it is conditional.
+			// inside it is conditional. Alias assignments inside the closure must
+			// not leak into the statements following the defer.
+			deferCtx := fileCloseGuardCloneOwnerCtx(ctx)
 			for _, inner := range lit.Body.List {
-				fileCloseGuardScanOwnerStmt(inner, ctx)
+				fileCloseGuardScanOwnerStmt(inner, deferCtx)
 			}
 		} else {
 			fileCloseGuardClassifyOwnerClose(s.Call, ctx)
 		}
+	case *ast.LabeledStmt:
+		if rangeStmt, ok := s.Stmt.(*ast.RangeStmt); ok {
+			fileCloseGuardScanRangeClose(rangeStmt, ctx, s.Label.Name)
+		}
 	case *ast.RangeStmt:
-		fileCloseGuardScanRangeClose(s, ctx)
+		fileCloseGuardScanRangeClose(s, ctx, "")
 		// A plain for-loop body may execute zero times, so its closes are not
 		// unconditional and must not be accepted here.
 	}
 }
 
-// fileCloseGuardUpdateOwnerAlias records or overwrites a top-level alias when
-// the assigned value is a file parameter. It runs in statement order.
+// fileCloseGuardCloneOwnerCtx copies the alias tables while sharing the
+// closed-target maps, so closes inside a nested scan still count but alias
+// assignments cannot leak back into the enclosing statement list.
+func fileCloseGuardCloneOwnerCtx(ctx *fileCloseGuardOwnerCloseCtx) *fileCloseGuardOwnerCloseCtx {
+	cp := *ctx
+	cp.alias = fileCloseGuardCloneStringMap(ctx.alias)
+	cp.rangeAlias = fileCloseGuardCloneStringMap(ctx.rangeAlias)
+	return &cp
+}
+
+// fileCloseGuardUpdateOwnerAlias records, overwrites or drops aliases for
+// every simple identifier on the LHS of an assignment. It runs in statement
+// order, after RHS calls have been classified. An RHS that does not resolve to
+// an owner name (for example a call such as otherFile() or the multi-value
+// result of os.Open) drops any previous alias for that LHS so a later Close
+// cannot be attributed to an earlier parameter.
 func fileCloseGuardUpdateOwnerAlias(stmt *ast.AssignStmt, ctx *fileCloseGuardOwnerCloseCtx) {
-	if len(stmt.Lhs) != 1 || len(stmt.Rhs) != 1 {
+	// Resolve every RHS against the pre-assignment alias table first: Go
+	// evaluates all RHS before writing any LHS (important for swaps such as
+	// x, y = y, x).
+	rhsResolved := make([]string, len(stmt.Rhs))
+	rhsIsName := make([]bool, len(stmt.Rhs))
+	for i, rhs := range stmt.Rhs {
+		if ident, ok := fileCloseGuardUnparen(rhs).(*ast.Ident); ok {
+			rhsIsName[i] = true
+			rhsResolved[i] = fileCloseGuardResolveOwnerName(ident.Name, ctx)
+		}
+	}
+	if len(stmt.Rhs) == 1 {
+		// A single multi-value RHS feeds every LHS (x, err = os.Open(...)).
+		for _, lhs := range stmt.Lhs {
+			ident, ok := lhs.(*ast.Ident)
+			if !ok || ident.Name == "_" || ident.Name == "" {
+				continue
+			}
+			fileCloseGuardAssignOwnerAlias(ident.Name, rhsIsName[0], rhsResolved[0], ctx)
+		}
 		return
 	}
-	lhs, okL := stmt.Lhs[0].(*ast.Ident)
-	rhs, okR := fileCloseGuardUnparen(stmt.Rhs[0]).(*ast.Ident)
-	if !okL || !okR {
+	if len(stmt.Lhs) != len(stmt.Rhs) {
+		// Invalid shape for real Go; conservatively drop every simple target.
+		for _, lhs := range stmt.Lhs {
+			if ident, ok := lhs.(*ast.Ident); ok && ident.Name != "_" && ident.Name != "" {
+				delete(ctx.alias, ident.Name)
+			}
+		}
 		return
 	}
-	if resolved := fileCloseGuardResolveOwnerName(rhs.Name, ctx); resolved != "" {
-		ctx.alias[lhs.Name] = resolved
-	} else {
-		// Reassignment to a non-parameter must drop the old alias so a later
-		// Close cannot be attributed to the previous parameter.
-		delete(ctx.alias, lhs.Name)
+	for i, lhs := range stmt.Lhs {
+		ident, ok := lhs.(*ast.Ident)
+		if !ok || ident.Name == "_" || ident.Name == "" {
+			continue
+		}
+		fileCloseGuardAssignOwnerAlias(ident.Name, rhsIsName[i], rhsResolved[i], ctx)
 	}
 }
 
-// fileCloseGuardUpdateOwnerDeclAlias records a single-name var alias.
+// fileCloseGuardAssignOwnerAlias points name at the pre-resolved owner name,
+// or removes name's stale alias when the RHS was not an owner identifier.
+func fileCloseGuardAssignOwnerAlias(name string, isName bool, resolved string, ctx *fileCloseGuardOwnerCloseCtx) {
+	if isName && resolved != "" {
+		ctx.alias[name] = resolved
+		return
+	}
+	delete(ctx.alias, name)
+}
+
+// fileCloseGuardUpdateOwnerDeclAlias records var aliases, resolving through
+// the current alias chain so `var y = x` after `x := a` also points at a.
 func fileCloseGuardUpdateOwnerDeclAlias(stmt *ast.DeclStmt, ctx *fileCloseGuardOwnerCloseCtx) {
 	gen, ok := stmt.Decl.(*ast.GenDecl)
 	if !ok || gen.Tok != token.VAR {
@@ -729,21 +786,36 @@ func fileCloseGuardUpdateOwnerDeclAlias(stmt *ast.DeclStmt, ctx *fileCloseGuardO
 	}
 	for _, spec := range gen.Specs {
 		vs, ok := spec.(*ast.ValueSpec)
-		if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
+		if !ok || len(vs.Values) == 0 {
 			continue
 		}
-		rhs, okR := fileCloseGuardUnparen(vs.Values[0]).(*ast.Ident)
-		if okR {
-			if _, isParam := ctx.paramIndex[rhs.Name]; isParam {
-				ctx.alias[vs.Names[0].Name] = rhs.Name
+		apply := func(name string, rhs ast.Expr) {
+			ident, isName := fileCloseGuardUnparen(rhs).(*ast.Ident)
+			if !isName {
+				delete(ctx.alias, name)
+				return
+			}
+			resolved := fileCloseGuardResolveOwnerName(ident.Name, ctx)
+			fileCloseGuardAssignOwnerAlias(name, resolved != "", resolved, ctx)
+		}
+		if len(vs.Names) == 1 {
+			apply(vs.Names[0].Name, vs.Values[0])
+			continue
+		}
+		if len(vs.Names) == len(vs.Values) {
+			for i, name := range vs.Names {
+				apply(name.Name, vs.Values[i])
 			}
 		}
 	}
 }
 
 // fileCloseGuardScanRangeClose handles `for _, f := range fs { f.Close() }`
-// where fs is a file parameter (or its top-level alias).
-func fileCloseGuardScanRangeClose(stmt *ast.RangeStmt, ctx *fileCloseGuardOwnerCloseCtx) {
+// where fs is a file parameter (or its top-level alias). outerLabel is the
+// label of an enclosing labeled range statement, if any. Alias assignments
+// inside the loop body are scanned in an isolated copy and do not leak into
+// the outer owner context.
+func fileCloseGuardScanRangeClose(stmt *ast.RangeStmt, ctx *fileCloseGuardOwnerCloseCtx, outerLabel string) {
 	source, ok := fileCloseGuardUnparen(stmt.X).(*ast.Ident)
 	if !ok {
 		return
@@ -760,45 +832,116 @@ func fileCloseGuardScanRangeClose(stmt *ast.RangeStmt, ctx *fileCloseGuardOwnerC
 	if !ok || value.Name == "_" {
 		return
 	}
-	ctx.rangeAlias[value.Name] = sourceName
+	loopCtx := fileCloseGuardCloneOwnerCtx(ctx)
+	loopCtx.rangeAlias[value.Name] = sourceName
 	if stmt.Body != nil {
 		for _, inner := range stmt.Body.List {
-			// A return/break/continue (directly or inside a branch) before the
-			// close means the close is not guaranteed on every iteration.
-			if fileCloseGuardOwnerStmtExitsRange(inner) {
+			// A return or a branch that leaves this range before the close
+			// means the close is not guaranteed on every iteration.
+			if fileCloseGuardOwnerStmtExitsRange(inner, outerLabel) {
 				break
 			}
-			fileCloseGuardScanOwnerStmt(inner, ctx)
+			fileCloseGuardScanOwnerStmt(inner, loopCtx)
 		}
 	}
-	delete(ctx.rangeAlias, value.Name)
 }
 
 // fileCloseGuardOwnerStmtExitsRange reports whether a range-body statement can
-// leave the loop before a later Close: return, break/continue/fallthrough, or a
-// nested if/switch/select containing such an exit.
-func fileCloseGuardOwnerStmtExitsRange(stmt ast.Stmt) bool {
-	found := false
+// leave the outer range loop before a later Close. A return or goto exits the
+// function/loop regardless of nesting. An unlabeled break/continue only
+// targets the outer range when no inner for/range/switch/select encloses it;
+// a break/continue inside an inner loop or switch targets that inner node.
+// fallthrough only applies to an inner switch and never leaves the range.
+// A break/continue carrying outerLabel targets the outer range.
+func fileCloseGuardOwnerStmtExitsRange(stmt ast.Stmt, outerLabel string) bool {
+	v := &fileCloseGuardRangeExitVisitor{outerLabel: outerLabel, innerLabels: map[string]bool{}}
 	ast.Inspect(stmt, func(n ast.Node) bool {
-		if found {
-			return false
-		}
-		// A return/break inside a function literal leaves only that closure,
-		// not the enclosing range loop.
 		if _, isLit := n.(*ast.FuncLit); isLit {
 			return false
 		}
-		switch s := n.(type) {
-		case *ast.ReturnStmt:
-			found = true
-		case *ast.BranchStmt:
-			if s.Tok == token.BREAK || s.Tok == token.CONTINUE || s.Tok == token.FALLTHROUGH {
-				found = true
-			}
+		if labeled, ok := n.(*ast.LabeledStmt); ok {
+			v.innerLabels[labeled.Label.Name] = true
 		}
 		return true
 	})
-	return found
+	ast.Walk(v, stmt)
+	return v.found
+}
+
+type fileCloseGuardRangeExitVisitor struct {
+	outerLabel  string
+	innerLabels map[string]bool
+	found       bool
+	stack       []ast.Node
+}
+
+func (v *fileCloseGuardRangeExitVisitor) Visit(n ast.Node) ast.Visitor {
+	if v.found {
+		return nil
+	}
+	if n == nil {
+		if len(v.stack) > 0 {
+			v.stack = v.stack[:len(v.stack)-1]
+		}
+		return v
+	}
+	if _, isLit := n.(*ast.FuncLit); isLit {
+		return nil
+	}
+	v.stack = append(v.stack, n)
+	switch s := n.(type) {
+	case *ast.ReturnStmt:
+		v.found = true
+		return nil
+	case *ast.BranchStmt:
+		switch s.Tok {
+		case token.GOTO:
+			v.found = true
+		case token.BREAK:
+			if v.branchTargetsOuter(s.Label, true) {
+				v.found = true
+			}
+		case token.CONTINUE:
+			if v.branchTargetsOuter(s.Label, false) {
+				v.found = true
+			}
+		case token.FALLTHROUGH:
+			// Switch-only control transfer; it cannot leave the outer range.
+		}
+		if v.found {
+			return nil
+		}
+	}
+	return v
+}
+
+// branchTargetsOuter reports whether a break/continue leaves the outer range.
+// breakable controls which inner node kinds count as a local target: breaks
+// bind to loops and switch/select, continues only to for/range loops.
+func (v *fileCloseGuardRangeExitVisitor) branchTargetsOuter(label *ast.Ident, breakable bool) bool {
+	if label != nil {
+		name := label.Name
+		if name == v.outerLabel {
+			return true
+		}
+		if v.innerLabels[name] {
+			return false
+		}
+		// The label is neither the outer range nor declared inside this
+		// statement; fail conservatively for parser-only analysis.
+		return true
+	}
+	for _, node := range v.stack {
+		switch node.(type) {
+		case *ast.ForStmt, *ast.RangeStmt:
+			return false
+		case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+			if breakable {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func fileCloseGuardClassifyOwnerClose(call *ast.CallExpr, ctx *fileCloseGuardOwnerCloseCtx) {
