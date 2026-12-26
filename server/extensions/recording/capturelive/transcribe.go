@@ -583,7 +583,9 @@ func (s *Service) SweepIdleLiveTranscriptions(ctx context.Context, now time.Time
 		}
 		if code, redialAt := lt.hung(now); code != "" {
 			wg.Go(func() {
-				lt.markDegraded(code, redialAt, false)
+				if lt.markDegraded(code, redialAt) {
+					s.setLiveProblem(id, code, false) // also when the next job may be opened at once: it may hang too
+				}
 				_ = lt.Close()
 			})
 		}
@@ -714,45 +716,45 @@ func (lt *LiveTranscriber) handleFrame(frame wire.TranscriptionFrame) {
 		if !frame.Fatal {
 			return // the job goes on
 		}
-		lt.markDegraded(problemOf(frame.Code), lt.s.now().Add(liveRedialWait), true)
+		if code := problemOf(frame.Code); lt.markDegraded(code, lt.s.now().Add(liveRedialWait)) {
+			lt.s.setLiveProblem(lt.id, code, true)
+		}
 		_ = lt.Close()
 	case wire.TFDone:
 		lt.drop()
 	}
 }
 
-// drop closes a run whose connection ended. Unless it was told to end, that is a
-// problem: the next audio opens a new job, at once when this one had lasted for
-// liveRedialWait, else once that long has passed since it was opened. A service
-// that keeps dropping jobs is thus dialed once a minute, not once a frame.
+// drop closes a run whose connection ended. Unless it was told to end, the next
+// audio opens a new job, at once when this one had lasted for liveRedialWait,
+// else once that long has passed since it was opened: until then that is a
+// problem. A service that keeps dropping jobs is thus dialed once a minute, not
+// once a frame.
 func (lt *LiveTranscriber) drop() {
 	lt.mu.Lock()
 	ending := lt.ending
 	lt.mu.Unlock()
-	if !ending {
-		lt.markDegraded(problemFailed, lt.openedAt.Add(liveRedialWait), false)
+	redialAt := lt.openedAt.Add(liveRedialWait)
+	if !ending && lt.markDegraded(problemFailed, redialAt) && redialAt.After(lt.s.now()) {
+		lt.s.setLiveProblem(lt.id, problemFailed, false)
 	}
 	_ = lt.Close()
 }
 
-// markDegraded records that the run broke and when the next one may be opened.
-// Unless that is at once, the hub's sentences stop: a problem stands, and noWait
-// has the phone's text fill in for them right away.
-func (lt *LiveTranscriber) markDegraded(code string, redialAt time.Time, noWait bool) {
+// markDegraded records that the run broke and when the next one may be opened,
+// and reports whether it was the first to do so. The audio ranges already
+// persisted through AudioStore remain the source for the final pass.
+func (lt *LiveTranscriber) markDegraded(code string, redialAt time.Time) bool {
 	lt.mu.Lock()
 	if lt.closed || lt.degraded {
 		lt.mu.Unlock()
-		return
+		return false
 	}
 	lt.s.holdRedial(lt.id, redialAt) // before the run reads as broken: the next frame may come now
 	lt.degraded = true
 	lt.problem = code
 	lt.mu.Unlock()
-	// The audio ranges already persisted through AudioStore remain the source
-	// for the final pass.
-	if redialAt.After(lt.s.now()) {
-		lt.s.setLiveProblem(lt.id, code, noWait)
-	}
+	return true
 }
 
 func liveSegmentFromFrame(frame wire.TranscriptionFrame) liveSegment {
