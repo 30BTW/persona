@@ -429,3 +429,81 @@ func TestClassifyInboxPR(t *testing.T) {
 		})
 	}
 }
+
+func TestPRWindowEvictionSweepsExpiredAndNeverEvictsActiveScope(t *testing.T) {
+	w := &coalesce.PRWindow{}
+	// Fill to cap: 4095 expired scopes at prBase and 1 live scope at prBase+10m.
+	for i := 0; i < 4095; i++ {
+		key := coalesce.NewPRKey(fmt.Sprintf("expired-%d", i), prTestURL)
+		w.Decide(coalesce.NewPRObservation(key, "sha1", coalesce.PRClassStatus, coalesce.PRSourceStatus, prBase))
+	}
+	liveKey := coalesce.NewPRKey("live-recent", prTestURL)
+	liveAt := prBase.Add(10 * time.Minute)
+	w.Decide(coalesce.NewPRObservation(liveKey, "sha1", coalesce.PRClassCI, coalesce.PRSourceStatus, liveAt))
+	if got := w.Len(); got != 4096 {
+		t.Fatalf("seeded Len = %d, want 4096", got)
+	}
+
+	// Recording a new scope at liveAt+1s must sweep expired scopes rather than leaving 4095 zombies.
+	newKey := coalesce.NewPRKey("new-active", prTestURL)
+	w.Decide(coalesce.NewPRObservation(newKey, "sha1", coalesce.PRClassCI, coalesce.PRSourceStatus, liveAt.Add(time.Second)))
+	if got := w.Len(); got != 2 {
+		t.Fatalf("Len after sweeping expired scopes at cap = %d, want 2", got)
+	}
+
+	// Refill to cap with all live scopes at liveAt+10s, then record a new scope whose timestamp is
+	// slightly earlier (liveAt+9s). Eviction must drop an older peer, never the newly recorded scope itself.
+	w.Reset()
+	fillAt := liveAt.Add(10 * time.Second)
+	for i := 0; i < 4096; i++ {
+		key := coalesce.NewPRKey(fmt.Sprintf("live-%d", i), prTestURL)
+		w.Decide(coalesce.NewPRObservation(key, "sha1", coalesce.PRClassStatus, coalesce.PRSourceStatus, fillAt))
+	}
+	skewKey := coalesce.NewPRKey("skew-new", prTestURL)
+	skewAt := fillAt.Add(-time.Second)
+	if got := w.Decide(coalesce.NewPRObservation(skewKey, "sha1", coalesce.PRClassCI, coalesce.PRSourceStatus, skewAt)); got != coalesce.VerdictEmit {
+		t.Fatalf("skewKey first Decide = %v, want emit", got)
+	}
+	// The cross-source echo of skewKey must still be deduped (proving skewKey was not immediately self-evicted).
+	if got := w.Decide(coalesce.NewPRObservation(skewKey, "sha1", coalesce.PRClassCI, coalesce.PRSourceInbox, fillAt)); got != coalesce.VerdictDuplicate {
+		t.Fatalf("skewKey echo after cap eviction = %v, want duplicate", got)
+	}
+}
+
+func TestPRWindowBackwardClockDoesNotSuppressFreshEvents(t *testing.T) {
+	w := &coalesce.PRWindow{}
+	first := obs(coalesce.PRClassCI, coalesce.PRSourceStatus, prBase).WithParked(true).WithEventID("ev-1")
+	if got := w.Decide(first); got != coalesce.VerdictEmit {
+		t.Fatalf("initial Decide = %v, want emit", got)
+	}
+
+	// Small sub-window negative skew (concurrent goroutines capturing time.Now out of order) still dedups.
+	if got := w.Peek(obs(coalesce.PRClassCI, coalesce.PRSourceInbox, prBase.Add(-2*time.Second))); got != coalesce.VerdictDuplicate {
+		t.Fatalf("small negative skew Peek = %v, want duplicate", got)
+	}
+
+	// A 1-hour backward wall-clock step must not keep old claims or churn markers active for an hour.
+	rolledBack := prBase.Add(-time.Hour)
+	echoAfterRollback := obs(coalesce.PRClassCI, coalesce.PRSourceInbox, rolledBack).WithParked(true)
+	if got := w.Peek(echoAfterRollback); got != coalesce.VerdictEmit {
+		t.Fatalf("Peek after 1h backward clock step = %v, want emit", got)
+	}
+	if got := w.Decide(echoAfterRollback); got != coalesce.VerdictEmit {
+		t.Fatalf("Decide after 1h backward clock step = %v, want emit", got)
+	}
+
+	// Churn rollback within dedup window (> PRChurnWindow backward) must not coalesce fresh churn.
+	w.Reset()
+	churnFirst := obs(coalesce.PRClassStatus, coalesce.PRSourceStatus, prBase).WithParked(true).WithEventID("c-1")
+	if got := w.Decide(churnFirst); got != coalesce.VerdictEmit {
+		t.Fatalf("churn first = %v, want emit", got)
+	}
+	churnBack := obs(coalesce.PRClassStatus, coalesce.PRSourceStatus, prBase.Add(-coalesce.PRChurnWindow-time.Second)).
+		WithParked(true).WithEventID("c-2")
+	if got := w.Peek(churnBack); got != coalesce.VerdictEmit {
+		t.Fatalf("churn Peek after backward step > PRChurnWindow = %v, want emit", got)
+	}
+	if got := w.Decide(churnBack); got != coalesce.VerdictEmit {
+		t.Fatalf("churn Decide after backward step > PRChurnWindow = %v, want emit", got)
+	}
+}

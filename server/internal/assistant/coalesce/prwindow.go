@@ -223,14 +223,14 @@ func (w *PRWindow) Decide(obs PRObservation) Verdict {
 	// identity-bearing review/comment feedback bypass the debounce; the duplicate check above still removes
 	// an exact repeat or the other channel's echo.
 	if obs.parked && obs.class.Churnable() {
-		if last, ok := scope.lastChurn[obs.class]; ok && obs.at.Sub(last) < PRChurnWindow {
+		if last, ok := scope.lastChurn[obs.class]; ok && withinWindow(obs.at, last, PRChurnWindow) {
 			return VerdictCoalesced
 		}
 		scope.lastChurn[obs.class] = obs.at
 	}
 
 	scope.addClaimLocked(obs, obs.at)
-	w.evictIfNeededLocked(obs.at)
+	w.evictIfNeededLocked(obs.key, obs.at)
 	return VerdictEmit
 }
 
@@ -254,7 +254,7 @@ func (w *PRWindow) Peek(obs PRObservation) Verdict {
 	}
 	now := obs.at
 	// An idle scope past the dedup horizon, or a new head, starts a fresh stream: nothing committed may suppress it.
-	if !scope.lastSeen.IsZero() && now.Sub(scope.lastSeen) > PRDedupWindow {
+	if scopeIdleExpired(now, scope.lastSeen) {
 		return VerdictEmit
 	}
 	if obs.headSHA != "" && scope.head != "" && obs.headSHA != scope.head {
@@ -264,7 +264,7 @@ func (w *PRWindow) Peek(obs PRObservation) Verdict {
 		return v
 	}
 	if obs.parked && obs.class.Churnable() {
-		if last, ok := scope.lastChurn[obs.class]; ok && now.Sub(last) < PRChurnWindow {
+		if last, ok := scope.lastChurn[obs.class]; ok && withinWindow(now, last, PRChurnWindow) {
 			return VerdictCoalesced
 		}
 	}
@@ -289,7 +289,7 @@ func (w *PRWindow) Commit(obs PRObservation) {
 		scope.lastChurn[obs.class] = obs.at
 	}
 	scope.addClaimLocked(obs, obs.at)
-	w.evictIfNeededLocked(obs.at)
+	w.evictIfNeededLocked(obs.key, obs.at)
 }
 
 // beginLocked obtains the scope for obs and applies the idle-TTL and new-head resets, then prunes expired claims.
@@ -304,13 +304,15 @@ func (w *PRWindow) beginLocked(obs PRObservation, now time.Time) *prScope {
 		}
 		w.scopes[key] = scope
 	}
-	// A scope idle past the dedup horizon is stale; drop its claims and start fresh.
-	if !scope.lastSeen.IsZero() && now.Sub(scope.lastSeen) > PRDedupWindow {
+	// A scope idle past the dedup horizon (or across a backward wall-clock jump) is stale; start fresh.
+	if scopeIdleExpired(now, scope.lastSeen) {
 		scope.claims = nil
 		scope.lastChurn = map[PRClass]time.Time{}
 		scope.head = ""
+		scope.lastSeen = now
+	} else if scope.lastSeen.IsZero() || now.After(scope.lastSeen) {
+		scope.lastSeen = now
 	}
-	scope.lastSeen = now
 
 	// A new head is a new event stream: old-head claims must not suppress the new commit's events.
 	if obs.headSHA != "" && scope.head != "" && obs.headSHA != scope.head {
@@ -325,6 +327,19 @@ func (w *PRWindow) beginLocked(obs PRObservation, now time.Time) *prScope {
 	return scope
 }
 
+func withinWindow(now, prev time.Time, window time.Duration) bool {
+	d := now.Sub(prev)
+	return d < window && d > -window
+}
+
+func scopeIdleExpired(now, lastSeen time.Time) bool {
+	if lastSeen.IsZero() {
+		return false
+	}
+	d := now.Sub(lastSeen)
+	return d > PRDedupWindow || d < -PRDedupWindow
+}
+
 // duplicateLocked reports an exact same-identity repeat or the other channel's echo of the same PR-head
 // announcement within the dedup window. The two channels classify the same forge event at different
 // granularity, so a coarse, non-urgent incoming observation collapses against any recent other-channel claim
@@ -333,7 +348,7 @@ func (w *PRWindow) beginLocked(obs PRObservation, now time.Time) *prScope {
 func (s *prScope) duplicateLocked(obs PRObservation, now time.Time) Verdict {
 	crossSource := obs.source.name != ""
 	for _, c := range s.claims {
-		if now.Sub(c.at) >= PRDedupWindow {
+		if !withinWindow(now, c.at, PRDedupWindow) {
 			continue
 		}
 		if c.class != obs.class {
@@ -360,7 +375,7 @@ func (s *prScope) pruneClaimsLocked(now time.Time) {
 	}
 	kept := s.claims[:0]
 	for _, c := range s.claims {
-		if now.Sub(c.at) < PRDedupWindow {
+		if withinWindow(now, c.at, PRDedupWindow) {
 			kept = append(kept, c)
 		}
 	}
@@ -374,21 +389,33 @@ func (s *prScope) addClaimLocked(obs PRObservation, now time.Time) {
 	}
 }
 
-// evictIfNeededLocked removes the least-recently-seen scope once the cap is exceeded. Caller holds w.mu.
-func (w *PRWindow) evictIfNeededLocked(now time.Time) {
+// evictIfNeededLocked sweeps idle-expired scopes first, then removes the least-recently-seen peer scope
+// once the cap is exceeded without evicting keep. Caller holds w.mu.
+func (w *PRWindow) evictIfNeededLocked(keep PRKey, now time.Time) {
 	if len(w.scopes) <= prWindowMaxScopes {
 		return
 	}
-	var oldestKey PRKey
-	haveOldest := false
-	var oldest time.Time
 	for k, sc := range w.scopes {
-		if !haveOldest || sc.lastSeen.Before(oldest) {
-			oldestKey, oldest = k, sc.lastSeen
-			haveOldest = true
+		if k != keep && scopeIdleExpired(now, sc.lastSeen) {
+			delete(w.scopes, k)
 		}
 	}
-	if haveOldest {
+	for len(w.scopes) > prWindowMaxScopes {
+		var oldestKey PRKey
+		haveOldest := false
+		var oldest time.Time
+		for k, sc := range w.scopes {
+			if k == keep {
+				continue
+			}
+			if !haveOldest || sc.lastSeen.Before(oldest) {
+				oldestKey, oldest = k, sc.lastSeen
+				haveOldest = true
+			}
+		}
+		if !haveOldest {
+			return
+		}
 		delete(w.scopes, oldestKey)
 	}
 }
