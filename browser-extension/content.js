@@ -69,7 +69,7 @@
     const maxLeft = Math.max(VIEWPORT_MARGIN, vw - panelWidth - VIEWPORT_MARGIN);
     left = Math.min(Math.max(left, VIEWPORT_MARGIN), maxLeft);
 
-    let top = safeBottom + gap;
+    let top = Math.max(VIEWPORT_MARGIN, safeBottom + gap);
     if (top + panelHeight + VIEWPORT_MARGIN > vh) {
       const above = safeTop - panelHeight - gap;
       top = above >= VIEWPORT_MARGIN ? above : Math.max(VIEWPORT_MARGIN, vh - panelHeight - VIEWPORT_MARGIN);
@@ -79,8 +79,10 @@
 
   function selectionPreview(raw, maxChars = 240) {
     const normalized = String(raw || "").replace(/\s+/g, " ").trim();
+    const limit = Number.isFinite(maxChars) && maxChars >= 0 ? Math.floor(maxChars) : 240;
+    if (limit === 0) return "";
     const chars = [...normalized];
-    return chars.length <= maxChars ? normalized : `${chars.slice(0, maxChars).join("")}…`;
+    return chars.length <= limit ? normalized : `${chars.slice(0, limit).join("")}…`;
   }
 
   function isEditableTarget(node) {
