@@ -1,6 +1,8 @@
 package modelpool
 
 import (
+	"context"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -264,6 +266,190 @@ func TestRapidSlashMatching(t *testing.T) {
 		want := suffix == "" || suffix[0] == ' ' || suffix[0] == '\t' || suffix[0] == '\n'
 		if got := PromptMatchesSlashCommand(prompt, cmds); got != want {
 			t.Fatalf("PromptMatchesSlashCommand(%q) = %v, want %v", prompt, got, want)
+		}
+	})
+}
+
+func TestPoolSetActiveAndReleaseAfterStopProfile(t *testing.T) {
+	p := NewPool()
+	defer p.Close()
+
+	key := rpKey("profile-a")
+	if _, _, ok := p.Acquire(key, "hello"); !ok {
+		t.Fatal("initial acquire failed")
+	}
+	// Profile drain removes the slot while worker w1 is still starting up.
+	p.StopProfile("profile-a")
+	w1 := newFakeWorker(key)
+	if p.SetActive(key.Proc(), w1) {
+		t.Fatal("SetActive succeeded after StopProfile evicted the slot")
+	}
+	p.Release(key.Proc(), w1, false, false)
+	if w1.destroyCount.Load() != 1 {
+		t.Fatalf("evicted w1 destroyCount = %d, want 1", w1.destroyCount.Load())
+	}
+
+	// Re-acquire by a newer caller (w2) after StopProfile: stale caller's SetActive and Release
+	// must never clobber w2's active slot.
+	if _, _, ok := p.Acquire(key, "hello"); !ok {
+		t.Fatal("second acquire failed")
+	}
+	w2 := newFakeWorker(key)
+	if !p.SetActive(key.Proc(), w2) {
+		t.Fatal("SetActive rejected valid w2")
+	}
+	staleW := newFakeWorker(key)
+	if p.SetActive(key.Proc(), staleW) {
+		t.Fatal("SetActive overwrote an active slot holding a different worker")
+	}
+	p.Release(key.Proc(), staleW, false, false)
+	if staleW.destroyCount.Load() != 1 {
+		t.Fatalf("staleW destroyCount = %d, want 1", staleW.destroyCount.Load())
+	}
+	if w2.destroyCount.Load() != 0 {
+		t.Fatalf("stale Release destroyed w2: destroyCount = %d", w2.destroyCount.Load())
+	}
+	if got := p.WorkerForLauncher("profile-a"); got != w2 {
+		t.Fatalf("WorkerForLauncher after stale Release = %v, want w2", got)
+	}
+	// A stale caller whose startup failed (w == nil) must also leave w2's slot intact.
+	p.Release(key.Proc(), nil, false, false)
+	if got := p.WorkerForLauncher("profile-a"); got != w2 {
+		t.Fatalf("WorkerForLauncher after nil stale Release = %v, want w2", got)
+	}
+	if _, _, ok := p.Acquire(key, "hello"); ok {
+		t.Fatal("stale Release cleared busy flag on w2's active slot")
+	}
+	p.Release(key.Proc(), w2, true, true)
+}
+
+func TestPoolWorkerLookupsSkipNilAndPickMostRecent(t *testing.T) {
+	p := NewPool(WithMaxWorkers(4))
+	defer p.Close()
+
+	fp1 := [32]byte{1}
+	fp2 := [32]byte{2}
+	fp3 := [32]byte{3}
+	k1 := NewWarmKey(NewProcKey("launcher-a", fp1), "", [32]byte{}, "", "")
+	k2 := NewWarmKey(NewProcKey("launcher-a", fp2), "", [32]byte{}, "", "")
+	k3 := NewWarmKey(NewProcKey("launcher-a", fp3), "", [32]byte{}, "", "")
+
+	w1, _, ok := startOrReuse(t, p, k1)
+	if !ok {
+		t.Fatal("acquire k1 failed")
+	}
+	p.Release(k1.Proc(), w1, true, false)
+
+	w2, _, ok := startOrReuse(t, p, k2)
+	if !ok {
+		t.Fatal("acquire k2 failed")
+	}
+	p.Release(k2.Proc(), w2, true, false)
+
+	// Acquire k3 without calling SetActive yet (cold-starting slot with worker == nil and newest lastUsed).
+	if _, _, ok := p.Acquire(k3, "hello"); !ok {
+		t.Fatal("acquire k3 failed")
+	}
+
+	// SoleWorker must skip k3's nil worker and return w2 (the newest live worker).
+	if got := p.SoleWorker(); got != w2 {
+		t.Fatalf("SoleWorker() = %v, want w2", got)
+	}
+	// WorkerForLauncher and WorkersByLauncher must deterministically return w2 across repeated calls.
+	for range 32 {
+		if got := p.WorkerForLauncher("launcher-a"); got != w2 {
+			t.Fatalf("WorkerForLauncher(launcher-a) = %v, want w2", got)
+		}
+		if got := p.WorkersByLauncher()["launcher-a"]; got != w2 {
+			t.Fatalf("WorkersByLauncher()[launcher-a] = %v, want w2", got)
+		}
+	}
+	p.Release(k3.Proc(), nil, false, false)
+}
+
+func TestDefaultOutputSanitizerAndResolveCodexCommandBounds(t *testing.T) {
+	var s defaultOutputSanitizer
+	if got := s.RedactAndClip("hello", -1); got != "" {
+		t.Fatalf("RedactAndClip(hello, -1) = %q, want empty", got)
+	}
+	if got := s.RedactAndClip("hello", 0); got != "" {
+		t.Fatalf("RedactAndClip(hello, 0) = %q, want empty", got)
+	}
+	if got := s.RedactAndClip("hello", 2); got != "he" {
+		t.Fatalf("RedactAndClip(hello, 2) = %q, want he", got)
+	}
+
+	ports := NewCodexResolvePorts(
+		func() []string { return nil },
+		func(path string, _ bool, env []string) (string, []string, error) { return path, env, nil },
+		func(context.Context, []string, []string, string, string) error { return nil },
+		func(argv, env []string, _, _ string) ([]string, []string) { return argv, env },
+	)
+	absBin := filepath.Join(t.TempDir(), "codex")
+	if _, err := ResolveCodexCommand(context.Background(), absBin, nil, nil, t.TempDir(), nil, t.TempDir(), ports); err == nil {
+		t.Fatal("ResolveCodexCommand with empty argv succeeded, want error")
+	}
+}
+
+func TestRapidPoolStopProfileAndLookupInvariants(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		p := NewPool(WithMaxWorkers(4))
+		defer p.Close()
+		launchers := []string{"la", "lb"}
+		keys := []WarmKey{
+			NewWarmKey(NewProcKey("la", [32]byte{1}), "", [32]byte{}, "", ""),
+			NewWarmKey(NewProcKey("la", [32]byte{2}), "", [32]byte{}, "", ""),
+			NewWarmKey(NewProcKey("lb", [32]byte{1}), "", [32]byte{}, "", ""),
+		}
+		type pending struct {
+			key WarmKey
+			w   *fakeWorker
+		}
+		var starting []pending
+		steps := rapid.IntRange(5, 30).Draw(rt, "steps")
+		for range steps {
+			op := rapid.IntRange(0, 3).Draw(rt, "op")
+			switch op {
+			case 0: // Acquire (leave starting without SetActive yet)
+				k := keys[rapid.IntRange(0, len(keys)-1).Draw(rt, "k")]
+				reused, victim, ok := p.Acquire(k, "hi")
+				if victim != nil {
+					victim.Destroy()
+				}
+				if ok {
+					if rw, ok := reused.(*fakeWorker); ok && rw != nil {
+						starting = append(starting, pending{key: k, w: rw})
+					} else {
+						starting = append(starting, pending{key: k, w: newFakeWorker(k)})
+					}
+				}
+			case 1: // SetActive + Release on a pending entry
+				if len(starting) == 0 {
+					continue
+				}
+				idx := rapid.IntRange(0, len(starting)-1).Draw(rt, "idx")
+				item := starting[idx]
+				starting = append(starting[:idx], starting[idx+1:]...)
+				active := p.SetActive(item.key.Proc(), item.w)
+				keep := active && rapid.Bool().Draw(rt, "keep")
+				p.Release(item.key.Proc(), item.w, keep, active)
+			case 2: // StopProfile
+				l := launchers[rapid.IntRange(0, len(launchers)-1).Draw(rt, "l")]
+				p.StopProfile(l)
+			case 3: // Verify SoleWorker / WorkerForLauncher invariants
+				byL := p.WorkersByLauncher()
+				if len(byL) > 0 && p.SoleWorker() == nil {
+					rt.Fatalf("SoleWorker() == nil while WorkersByLauncher has %d live workers", len(byL))
+				}
+				for l, w := range byL {
+					if got := p.WorkerForLauncher(l); got != w {
+						rt.Fatalf("WorkerForLauncher(%q) = %v, want %v", l, got, w)
+					}
+				}
+			}
+		}
+		for _, item := range starting {
+			p.Release(item.key.Proc(), item.w, false, false)
 		}
 	})
 }

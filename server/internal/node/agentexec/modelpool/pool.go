@@ -313,16 +313,19 @@ func (p *Pool) stage1CommandsLocked(launcherKey string) map[string]struct{} {
 	return cmds
 }
 
-// SetActive records w as the worker of key's held slot. False when the pool closed meanwhile.
+// SetActive records w as the worker of key's held slot. False when the pool closed
+// or key's slot was evicted or reassigned to another worker meanwhile.
 func (p *Pool) SetActive(key ProcKey, w Worker) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return false
 	}
-	if s := p.slots[key]; s != nil {
-		s.worker = w
+	s := p.slots[key]
+	if s == nil || !s.busy || (s.worker != nil && s.worker != w) {
+		return false
 	}
+	s.worker = w
 	return true
 }
 
@@ -333,6 +336,13 @@ func (p *Pool) Release(key ProcKey, w Worker, keep bool, countRequest bool) {
 
 	p.mu.Lock()
 	sl := p.slots[key]
+	if sl != nil && sl.worker != nil && sl.worker != w {
+		p.mu.Unlock()
+		if w != nil {
+			w.Destroy()
+		}
+		return
+	}
 	if sl != nil {
 		sl.busy = false
 	}
@@ -417,6 +427,9 @@ func (p *Pool) StopProfile(scope string) {
 func (p *Pool) SoleWorkerLocked() Worker {
 	var newest *slot
 	for _, s := range p.slots {
+		if s.worker == nil {
+			continue
+		}
 		if newest == nil || s.lastUsed > newest.lastUsed {
 			newest = s
 		}
@@ -436,30 +449,45 @@ func (p *Pool) SoleWorker() Worker {
 
 // WorkerForLauncherLocked is WorkerForLauncher for callers that already hold the pool mutex.
 func (p *Pool) WorkerForLauncherLocked(launcherKey string) Worker {
+	var newest *slot
 	for k, s := range p.slots {
-		if k.LauncherKey() == launcherKey {
-			return s.worker
+		if k.LauncherKey() != launcherKey || s.worker == nil {
+			continue
+		}
+		if newest == nil || s.lastUsed > newest.lastUsed {
+			newest = s
 		}
 	}
-	return nil
+	if newest == nil {
+		return nil
+	}
+	return newest.worker
 }
 
-// WorkerForLauncher returns the worker of the first slot whose process key launcher matches launcherKey.
+// WorkerForLauncher returns the most recently used live worker whose process key launcher matches launcherKey.
 func (p *Pool) WorkerForLauncher(launcherKey string) Worker {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.WorkerForLauncherLocked(launcherKey)
 }
 
-// WorkersByLauncher returns each live worker keyed by its launcher key (test inspection).
+// WorkersByLauncher returns each launcher's most recently used live worker (test inspection).
 func (p *Pool) WorkersByLauncher() map[string]Worker {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out := map[string]Worker{}
+	best := map[string]*slot{}
 	for k, s := range p.slots {
-		if s.worker != nil {
-			out[k.LauncherKey()] = s.worker
+		if s.worker == nil {
+			continue
 		}
+		lk := k.LauncherKey()
+		if prev := best[lk]; prev == nil || s.lastUsed > prev.lastUsed {
+			best[lk] = s
+		}
+	}
+	out := make(map[string]Worker, len(best))
+	for lk, s := range best {
+		out[lk] = s.worker
 	}
 	return out
 }
