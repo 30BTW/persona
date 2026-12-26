@@ -228,7 +228,17 @@ public final class HubClient {
                            privateManager: UIPlacementManagerID? = nil) async throws -> Data {
         do {
             let body = try patch.map { try JSON.encoder.encode($0) }
-            let query = hello?.publicView.map { "?view=\($0)" } ?? ""
+            var params: [String] = []
+            if privateManager == nil {
+                if let view = hello?.publicView { params.append("view=\(view)") }
+                if patch == nil, hello?.advertisesResolved == true {
+                    params.append("resolved=\(UIPlacementHost.macos.rawValue)")
+                }
+                if patch == nil, hello?.advertisesTimeline == true {
+                    params.append("timeline=1")
+                }
+            }
+            let query = params.isEmpty ? "" : "?" + params.joined(separator: "&")
             let path = try privateManager.map(UIPlacementHello.privatePath) ?? (UIPlacementHello.path + query)
             return try await call(patch == nil ? .get : .patch, path, body: body)
         } catch let HubError.http(status, code, _) {

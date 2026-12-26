@@ -1060,4 +1060,109 @@ struct Phase4ABackgroundFoldTests {
         #expect(spoken?.id == answer.id)
     }
 
+    @Test func cachedSnapshotStaysVisibleOfflineAndReplacesWholePageWhenFoldModeChanges() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "timeline-offline-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let oldFold = backgroundFold(10, through: 13, rounds: 1, categories: [FoldCategoryCount(kind: "patrol", count: 1)])
+        let ownerPrompt = item(14, role: "user", text: "Owner prompt")
+        let ownerReply = item(15, text: "Owner reply")
+        ChatCache.save(key, items: [oldFold, ownerPrompt, ownerReply], hasMore: true, history: "h1", covered: 15, in: folder)
+
+        let hub = FakeHub()
+        hub.on("GET", path) { _ in throw URLError(.notConnectedToInternet) }
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) })
+        model.forgetRestoredForTests()
+        model.apiForTests = hub.client
+
+        // Cold start restores the cached snapshot immediately and keeps it visible when offline.
+        let store = model.chat(key)
+        #expect(store.items.map(\.id) == [oldFold.id, ownerPrompt.id, ownerReply.id])
+        await model.loadInitial(key)
+        #expect(store.items.map(\.id) == [oldFold.id, ownerPrompt.id, ownerReply.id])
+
+        // When the first network page arrives with a new fold grouping, reload replaces the page wholesale without
+        // mixing the old background fold placeholder and the new grouping.
+        let newGroupingPage = """
+        {"items":[
+          {"id":"s10#0","seq":10,"role":"user","kind":"text","text":"Patrol prompt"},
+          {"id":"s11#0","seq":11,"role":"assistant","kind":"text","text":"Patrol reply"},
+          {"id":"s14#0","seq":14,"role":"user","kind":"text","text":"Owner prompt"},
+          {"id":"s15#0","seq":15,"role":"assistant","kind":"text","text":"Owner reply"}
+        ],"has_more":true,"history":"h1","to_seq":15,
+         "timeline_entries":[
+           {"id":"tx:10","class_id":"patrol_followup","eligibility":"movable","anchor":{"source_kind":"transcript","seq":10,"through_seq":11}}
+         ]}
+        """
+        hub.on("GET", path, json: newGroupingPage)
+        await model.reload(key)
+        #expect(store.items.map(\.id) == ["s10#0", "s11#0", "s14#0", "s15#0"])
+        #expect(!store.items.contains { $0.id == oldFold.id })
+        #expect(store.timelineEntries.map(\.id) == [TimelineEntryID("tx:10")])
+
+        // Going offline again during a later fold reload still preserves the existing snapshot instead of blanking out.
+        hub.on("GET", path) { _ in throw URLError(.notConnectedToInternet) }
+        await model.reload(key)
+        #expect(store.items.map(\.id) == ["s10#0", "s11#0", "s14#0", "s15#0"])
+        #expect(store.timelineEntries.map(\.id) == [TimelineEntryID("tx:10")])
+    }
+
+    @Test func viewingBranchHistoryDoesNotReloadOrDropOlderPagesWhileRealPolicyChangeReloads() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "timeline-branch-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let policyA = try #require(UIPlacementTimelinePolicy.resolve(bucket: UIPlacementTimelineBucket(
+            scope: UIPlacementScope("ios:compact"),
+            entries: [UIPlacementTimelineEntry(classId: .patrolFollowup, position: .inside)],
+            initialDisclosure: .collapsed, grouping: .sameClass
+        )))
+        let policyB = try #require(UIPlacementTimelinePolicy.resolve(bucket: UIPlacementTimelineBucket(
+            scope: UIPlacementScope("ios:compact"),
+            entries: [UIPlacementTimelineEntry(classId: .patrolFollowup, position: .outside)],
+            initialDisclosure: .collapsed, grouping: .sameClass
+        )))
+
+        let hub = FakeHub()
+        hub.on("GET", path, json: #"{"items":[{"id":"s14#0","seq":14,"role":"user","kind":"text","text":"Latest"},{"id":"s15#0","seq":15,"role":"assistant","kind":"text","text":"Reply"}],"has_more":true,"history":"h1","to_seq":15}"#)
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) })
+        model.forgetRestoredForTests()
+        model.apiForTests = hub.client
+        let store = model.chat(key)
+        await model.loadInitial(key)
+        // Load an older page so we can verify opening/closing branch history does not drop it.
+        store.prepend([item(1, role: "user", text: "Older question"), item(2, text: "Older answer")], hasMore: false)
+        #expect(store.items.map(\.id) == ["s1#0", "s2#0", "s14#0", "s15#0"])
+        let requestsAfterLoad = hub.sent("GET", path).count
+
+        // Opening and closing branch history suppresses folding at render time only without changing the reload fingerprint.
+        var lastFingerprint = ChatView.timelineReloadFingerprint(assistant: true, backgroundActivity: false,
+                                                                 viewingBranchHistory: false, policy: policyA)
+        func step(viewingBranchHistory: Bool, policy: UIPlacementTimelinePolicy?) async -> UIPlacementTimelinePolicy? {
+            let nextFingerprint = ChatView.timelineReloadFingerprint(assistant: true, backgroundActivity: false,
+                                                                     viewingBranchHistory: viewingBranchHistory,
+                                                                     policy: policy)
+            if nextFingerprint != lastFingerprint {
+                lastFingerprint = nextFingerprint
+                await model.reload(key)
+            }
+            return ChatView.timelineRenderedPolicy(assistant: true, backgroundActivity: false,
+                                                   viewingBranchHistory: viewingBranchHistory, policy: policy)
+        }
+
+        let whileViewingBranch = await step(viewingBranchHistory: true, policy: policyA)
+        #expect(whileViewingBranch == nil)
+        #expect(hub.sent("GET", path).count == requestsAfterLoad)
+        #expect(store.items.map(\.id) == ["s1#0", "s2#0", "s14#0", "s15#0"])
+
+        let afterClosingBranch = await step(viewingBranchHistory: false, policy: policyA)
+        #expect(afterClosingBranch == policyA)
+        #expect(hub.sent("GET", path).count == requestsAfterLoad)
+        #expect(store.items.map(\.id) == ["s1#0", "s2#0", "s14#0", "s15#0"])
+
+        // When the server timeline policy genuinely changes, reload DOES fire.
+        let afterPolicyChange = await step(viewingBranchHistory: false, policy: policyB)
+        #expect(afterPolicyChange == policyB)
+        #expect(hub.sent("GET", path).count == requestsAfterLoad + 1)
+    }
+
 }

@@ -764,11 +764,14 @@ struct ChatView: View {
         // the terminal): the cover goes, and the page showing again takes the bar away (`VoiceCalls.returnTo`).
         .onChange(of: model.voice?.isReturning(to: key) ?? false) { _, back in if back { closeCovers() } }
         .onChange(of: status) { _, st in if !st.isActive { Task { await loadGit() } } }
-        .onChange(of: activeTimelinePolicy?.fingerprint ?? "") { _, _ in
-            guard style == .assistant, !backgroundActivity, store.loadedOnce else { return }
+        .onChange(of: Self.timelineReloadFingerprint(assistant: style == .assistant,
+                                                   backgroundActivity: backgroundActivity,
+                                                   viewingBranchHistory: editBranches.viewingHistory,
+                                                   policy: hubTimelinePolicy)) { _, _ in
+            guard style == .assistant, !backgroundActivity, store.loadedOnce || !store.items.isEmpty else { return }
             let reloadKey = shownKey
             Task { await model.reload(reloadKey) }
-            if activeTimelinePolicy != nil {
+            if hubTimelinePolicy != nil {
                 TasksStore.shared.refreshTimelineMeta(reloadKey.sessionID, api: model.api(reloadKey.group))
             }
         }
@@ -1197,6 +1200,12 @@ struct ChatView: View {
         let activeModelFallback = liveModelState ? session?.modelFallback : nil
         let reportedModels = liveModelState ? session?.reportedModels : nil
         let transcript = ChatScratch.Transcript(store, frozenCut: frozen != nil && branchView == nil ? cut : nil)
+        let renderedTimelinePolicy = Self.timelineRenderedPolicy(
+            assistant: style == .assistant,
+            backgroundActivity: backgroundActivity,
+            viewingBranchHistory: branchView?.viewingHistory == true,
+            policy: hubTimelinePolicy
+        )
         let key = ChatScratch.LinesKey(transcript: transcript,
                                        first: items.first?.id, live: branchView?.viewingHistory == true ? nil : (frozen == nil ? liveTurnID : frozen?.live), open: openWork,
                                        runs: openRuns, frozen: branchView != nil ? nil : frozen, feed: ChatLines.feedKey(allFeed), feedEarliest: feedEarliest,
@@ -1219,7 +1228,7 @@ struct ChatView: View {
                                        activeModelFallback: activeModelFallback,
                                        reportedModels: reportedModels,
                                        backgroundFolds: backgroundFoldStateStem, activePending: activePendingStem,
-                                       timelinePolicyFingerprint: activeTimelinePolicy?.fingerprint ?? "",
+                                       timelinePolicyFingerprint: renderedTimelinePolicy?.fingerprint ?? "",
                                        timelineEntriesVersion: store.timelineEntriesVersion,
                                        feedTimelineEntriesVersion: TasksStore.shared.timelineEntriesVersion(for: shownKey.sessionID))
         let scope = readingScope
@@ -1235,7 +1244,7 @@ struct ChatView: View {
         builder.collaborationRoles = key.collaborationRoles
         builder.backgroundFoldStates = store.backgroundFoldStates
         builder.activePending = pendingBackgroundFold
-        builder.timelinePolicy = activeTimelinePolicy
+        builder.timelinePolicy = renderedTimelinePolicy
         builder.timelineEntries = store.timelineEntries
         var seen = model.childIndex.seen
         builder.childPlaces = ChildSessions.places(kids, seen: &seen)
@@ -1311,11 +1320,11 @@ struct ChatView: View {
                 // of hiding them as though a full task card still rendered them (#3711).
                 lines = ChatLines.mergeFeed(lines, feed, earliest: feedEarliest, compactBackgroundSources: key.compactBackgroundSources)
                 lines = ChatLines.daySections(ChatLines.quickResults(lines))
-                if foldsBackground || activeTimelinePolicy != nil {
-                    lines = ChatLines.groupBackgroundActivity(lines, enabled: foldsBackground || activeTimelinePolicy != nil,
+                if foldsBackground || renderedTimelinePolicy != nil {
+                    lines = ChatLines.groupBackgroundActivity(lines, enabled: foldsBackground || renderedTimelinePolicy != nil,
                                                               open: openSupervision,
                                                               openAll: Self.debugOpenSupervision,
-                                                              timelinePolicy: activeTimelinePolicy,
+                                                              timelinePolicy: renderedTimelinePolicy,
                                                               timelineEntries: store.timelineEntries + TasksStore.shared.timelineEntries(for: shownKey.sessionID))
                 }
             }
@@ -1359,11 +1368,32 @@ struct ChatView: View {
                                   leaders: Set(model.assistantLeaders))
     }
 
-    /// Read-only timeline policy when contract §2.3 gates pass; nil outside main/leader chats, in Background Activity
-    /// drawer, or when viewing branch history so existing logic remains untouched.
-    private var activeTimelinePolicy: UIPlacementTimelinePolicy? {
-        guard !backgroundActivity, style == .assistant, !editBranches.viewingHistory else { return nil }
+    /// Server-side timeline policy for the current conversation (independent of local branch-history viewing so
+    /// opening/closing an edited message's historical branch never triggers a transcript reload).
+    private var hubTimelinePolicy: UIPlacementTimelinePolicy? {
+        guard !backgroundActivity, style == .assistant else { return nil }
         return model.timelineFoldPolicy(for: shownKey)
+    }
+
+    nonisolated static func timelineReloadFingerprint(
+        assistant: Bool,
+        backgroundActivity: Bool,
+        viewingBranchHistory: Bool,
+        policy: UIPlacementTimelinePolicy?
+    ) -> String {
+        guard assistant, !backgroundActivity else { return "" }
+        return UIPlacementTimelinePolicy.reloadFingerprint(policy: policy,
+                                                           viewingBranchHistory: viewingBranchHistory)
+    }
+
+    nonisolated static func timelineRenderedPolicy(
+        assistant: Bool,
+        backgroundActivity: Bool,
+        viewingBranchHistory: Bool,
+        policy: UIPlacementTimelinePolicy?
+    ) -> UIPlacementTimelinePolicy? {
+        guard assistant, !backgroundActivity else { return nil }
+        return UIPlacementTimelinePolicy.renderedPolicy(policy: policy, viewingBranchHistory: viewingBranchHistory)
     }
 
     private var latestReplyNeedsAttention: Bool {

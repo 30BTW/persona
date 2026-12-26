@@ -4461,8 +4461,16 @@ final class AppModel {
             let store = chat(key)
             guard store.acceptsClearBoundary(res.span) else { return }
             let isFallback = res.fallback == true
-            let gap = applyBatch(store, kind: .latest, items: res.items, span: res.span, backlog: true, hasMore: res.hasMore, fallback: isFallback)
-            store.recordTimelineEntries(res.timelineEntries)
+            let gap: ChatStore.Gap
+            if needsFreshTimelineMeta && !store.items.isEmpty {
+                // Keep the restored snapshot visible while fetching, then replace wholesale so old and new fold groupings never mix.
+                replaceBatch(store, items: res.items, hasMore: res.hasMore, span: res.span, fallback: isFallback)
+                store.recordTimelineEntries(res.timelineEntries, replace: true)
+                gap = .none
+            } else {
+                gap = applyBatch(store, kind: .latest, items: res.items, span: res.span, backlog: true, hasMore: res.hasMore, fallback: isFallback)
+                store.recordTimelineEntries(res.timelineEntries)
+            }
             store.applyBranchOverlay(items: res.items, tailBranches: res.tailBranches)
             store.setRetryingItems(false)
             if !isFallback {

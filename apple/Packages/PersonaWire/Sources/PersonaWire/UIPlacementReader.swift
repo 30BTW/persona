@@ -85,6 +85,19 @@ public final class UIPlacementReader {
         public let hasVariantOverride: Bool
         public let canRetry: Bool
         public let feedback: Feedback?
+
+        public init(status: Status, visibility: UIPlacementVisibility?, hasOverride: Bool,
+                    visibilities: [UIPlacementVisibility], variants: [UIPlacementEntryVariantID],
+                    hasVariantOverride: Bool, canRetry: Bool = false, feedback: Feedback? = nil) {
+            self.status = status
+            self.visibility = visibility
+            self.hasOverride = hasOverride
+            self.visibilities = visibilities
+            self.variants = variants
+            self.hasVariantOverride = hasVariantOverride
+            self.canRetry = canRetry
+            self.feedback = feedback
+        }
     }
 
     /// The outcome of `applyPreset(_:)`.
@@ -133,6 +146,203 @@ public final class UIPlacementReader {
         case failed
     }
 
+    /// One configurable timeline class row exposed to native timeline settings.
+    public struct TimelineEntryState: Equatable, Hashable, Identifiable, Sendable {
+        public var id: String { classId.rawValue }
+        public let classId: UIPlacementTimelineClassID
+        public let position: UIPlacementTimelinePosition
+        public let defaultPosition: UIPlacementTimelinePosition
+        public let hasOverride: Bool
+    }
+
+    /// One previously written but inactive timeline override present before first takeover (`!adopted`).
+    public struct TimelineInactiveChoice: Equatable, Hashable, Identifiable, Sendable {
+        public enum Kind: Equatable, Hashable, Sendable {
+            case position(UIPlacementTimelineClassID, UIPlacementTimelinePosition)
+            case initialDisclosure(UIPlacementTimelineDisclosure)
+            case grouping(UIPlacementTimelineGrouping)
+            case style(UIPlacementTimelineStyle)
+        }
+
+        public var id: String {
+            switch kind {
+            case .position(let classId, _): "\(scope.rawValue):position:\(classId.rawValue)"
+            case .initialDisclosure: "\(scope.rawValue):initial_disclosure"
+            case .grouping: "\(scope.rawValue):grouping"
+            case .style: "\(scope.rawValue):style"
+            }
+        }
+        public let scope: UIPlacementScope
+        public let kind: Kind
+
+        public init(scope: UIPlacementScope, kind: Kind) {
+            self.scope = scope
+            self.kind = kind
+        }
+    }
+
+    /// Native timeline editing state derived from `ui_placements_timeline_v2`, `layout.timeline`,
+    /// `recommendation.timeline`, and `effective_timeline`.
+    public struct TimelineEditorState: Equatable, Sendable {
+        public let available: Bool
+        public let adopted: Bool
+        public let scope: UIPlacementScope
+        public let revision: UIPlacementRevision?
+        public let recommendationDigest: String?
+        public let status: Status
+        public let feedback: Feedback?
+        public let canEdit: Bool
+        public let canRetry: Bool
+        public let entries: [TimelineEntryState]
+        public let disclosure: UIPlacementTimelineDisclosure
+        public let grouping: UIPlacementTimelineGrouping
+        public let disclosures: [UIPlacementTimelineDisclosure]
+        public let groupings: [UIPlacementTimelineGrouping]
+        public let hasAnyOverride: Bool
+        public let inactiveChoices: [TimelineInactiveChoice]
+        public let unknownInactiveChoiceCount: Int
+        public var hasInactiveChoices: Bool { !inactiveChoices.isEmpty || unknownInactiveChoiceCount > 0 }
+
+        public static let unavailable = TimelineEditorState(
+            available: false, adopted: false, scope: UIPlacementScope("global"),
+            revision: nil, recommendationDigest: nil,
+            status: .loading, feedback: nil,
+            canEdit: false, canRetry: false, entries: [],
+            disclosure: .collapsed, grouping: .single,
+            disclosures: [], groupings: [],
+            hasAnyOverride: false, inactiveChoices: [], unknownInactiveChoiceCount: 0
+        )
+    }
+
+    /// Pending first-edit timeline takeover confirmation bound to the scope, revision, and recommendation digest
+    /// captured when the confirmation opened.
+    public struct TimelineTakeoverSession: Equatable, Sendable {
+        /// Default choice for keeping historical inactive overrides on takeover (matches Web, Android, and Harmony).
+        public static let defaultKeepInactiveChoices = false
+
+        public enum Notice: String, Equatable, Sendable {
+            case loading
+            case saving
+            case legacyHub
+            case unavailable
+            case readOnly
+            case conflict
+            case saveFailed
+        }
+
+        public enum Resolution: Equatable, Sendable {
+            case close
+            case keepOpen(Notice?)
+        }
+
+        public let scope: UIPlacementScope
+        public let revision: UIPlacementRevision
+        public let recommendationDigest: String
+        public let edits: [TimelineEdit]
+
+        public init(scope: UIPlacementScope, revision: UIPlacementRevision,
+                    recommendationDigest: String, edits: [TimelineEdit]) {
+            self.scope = scope
+            self.revision = revision
+            self.recommendationDigest = recommendationDigest
+            self.edits = edits.map { edit in
+                switch edit {
+                case .setPosition(let classId, let position, let customScope):
+                    return .setPosition(classId, position, scope: customScope ?? scope)
+                case .setScene(let disclosure, let grouping, let customScope):
+                    return .setScene(initialDisclosure: disclosure, grouping: grouping, scope: customScope ?? scope)
+                case .clearOverride(let leaf, let classId, let customScope):
+                    return .clearOverride(leaf: leaf, classId: classId, scope: customScope ?? scope)
+                }
+            }
+        }
+
+        /// Captures a new takeover session from `state` when `!state.adopted` and revision/digest are known.
+        public static func open(from state: TimelineEditorState, edits: [TimelineEdit],
+                                scope: UIPlacementScope? = nil) -> TimelineTakeoverSession? {
+            guard state.available, !state.adopted,
+                  let revision = state.revision,
+                  let digest = state.recommendationDigest else { return nil }
+            return TimelineTakeoverSession(
+                scope: scope ?? state.scope,
+                revision: revision,
+                recommendationDigest: digest,
+                edits: edits
+            )
+        }
+
+        /// True only while the editor still needs takeover and matches the captured scope, revision, and digest.
+        public func isStillCurrent(state: TimelineEditorState, currentScope: UIPlacementScope? = nil) -> Bool {
+            state.available
+                && !state.adopted
+                && (currentScope ?? state.scope) == scope
+                && state.revision == revision
+                && state.recommendationDigest == recommendationDigest
+        }
+
+        /// Maps editor status + optional write outcome to an inline notice.
+        /// Reports `.saveFailed` ONLY when a write was actually sent and failed (`outcome == .failed`), never when
+        /// submission was skipped or blocked by read-only/offline/legacy/loading state.
+        public static func notice(for status: Status, feedback: Feedback? = nil,
+                                  outcome: TimelineEditOutcome? = nil) -> Notice? {
+            if let outcome {
+                switch outcome {
+                case .saved: return nil
+                case .failed: return .saveFailed
+                case .conflict: return .conflict
+                case .readOnly: return .readOnly
+                case .unavailable:
+                    switch status {
+                    case .loading: return .loading
+                    case .saving: return .saving
+                    case .legacyHub: return .legacyHub
+                    case .readOnly: return .readOnly
+                    case .unavailable, .ready: return .unavailable
+                    }
+                }
+            }
+            switch status {
+            case .loading: return .loading
+            case .saving: return .saving
+            case .legacyHub: return .legacyHub
+            case .unavailable: return .unavailable
+            case .readOnly: return .readOnly
+            case .ready:
+                switch feedback {
+                case .conflict: return .conflict
+                case .saveFailed: return .saveFailed
+                case nil: return nil
+                }
+            }
+        }
+
+        /// Decides whether the takeover confirmation should close or stay open with pending edits preserved for
+        /// manual retry after `editTimeline(_:keepInactiveChoices:)` returns.
+        public func resolveOutcome(_ outcome: TimelineEditOutcome, latestState: TimelineEditorState,
+                                   currentScope: UIPlacementScope? = nil) -> Resolution {
+            if outcome == .saved { return .close }
+            if isStillCurrent(state: latestState, currentScope: currentScope) {
+                return .keepOpen(Self.notice(for: latestState.status, feedback: latestState.feedback, outcome: outcome))
+            }
+            return .close
+        }
+    }
+
+    /// One atomic timeline layout edit submitted through `editTimeline(_:keepInactiveChoices:)`.
+    public enum TimelineEdit: Equatable, Sendable {
+        case setPosition(UIPlacementTimelineClassID, UIPlacementTimelinePosition, scope: UIPlacementScope? = nil)
+        case setScene(initialDisclosure: UIPlacementTimelineDisclosure? = nil,
+                      grouping: UIPlacementTimelineGrouping? = nil,
+                      scope: UIPlacementScope? = nil)
+        case clearOverride(leaf: UIPlacementTimelineLeaf, classId: UIPlacementTimelineClassID? = nil,
+                           scope: UIPlacementScope? = nil)
+    }
+
+    /// The outcome of `editTimeline(_:keepInactiveChoices:)` or `restoreTimelineDefaults()`.
+    public enum TimelineEditOutcome: Equatable, Sendable {
+        case saved, conflict, readOnly, unavailable, failed
+    }
+
     private enum CommitOutcome: Sendable {
         case saved, conflict, readOnly, unavailable, failed
     }
@@ -165,8 +375,10 @@ public final class UIPlacementReader {
     public private(set) var timelineV2Supported = false
     /// Whether the public layout's timeline section has been adopted (`layout.timeline.adopted == true`).
     public private(set) var timelineAdopted = false
-    /// The server-computed effective timeline buckets (`effective_timeline`), present after `?timeline=1`.
+    /// Server-computed effective timeline buckets (`effective_timeline`), present after `?timeline=1`.
     public private(set) var effectiveTimeline: [UIPlacementTimelineBucket] = []
+    /// Current native timeline editing state (unavailable when `ui_placements_timeline_v2` is absent).
+    public private(set) var timelineEditor: TimelineEditorState = .unavailable
     private var projections: [UIPlacementRegionID: UIPlacementProjection] = [:]
     @ObservationIgnored public var onProjectionChanged: (() -> Void)?
     @ObservationIgnored public var onEditorChanged: (() -> Void)?
@@ -181,11 +393,19 @@ public final class UIPlacementReader {
             case .loading, .saving:
                 break
             }
-            if oldValue != status { onEditorChanged?() }
+            if oldValue != status {
+                refreshTimelineEditorState()
+                onEditorChanged?()
+            }
         }
     }
     private var feedback: Feedback? {
-        didSet { if oldValue != feedback { onEditorChanged?() } }
+        didSet {
+            if oldValue != feedback {
+                refreshTimelineEditorState()
+                onEditorChanged?()
+            }
+        }
     }
     private var entries: [UIPlacementRegionID: [UIPlacementID: UIPlacementProjection.EditEntry]] = [:]
     @ObservationIgnored private var owner: UIPlacementOwnerRef?
@@ -278,6 +498,7 @@ public final class UIPlacementReader {
         self.read = owner == nil ? nil : read
         self.write = owner == nil ? nil : write
         canRead = supported
+        refreshTimelineEditorState()
         if status == .saving, canRead {
             readAfterSave = true
             return nil
@@ -468,6 +689,75 @@ public final class UIPlacementReader {
         case .unavailable: return .unavailable
         case .failed: return .failed
         }
+    }
+
+    /// Submit one or more timeline layout edits in a single atomic PATCH. When the public timeline has not yet been
+    /// adopted (`!timelineAdopted`), prepends `take_over_timeline` as the first operation in the batch so the server
+    /// takes over from the public owner's current effective fold state and applies the edit atomically. Once adopted,
+    /// `take_over_timeline` is never prepended.
+    @discardableResult
+    public func editTimeline(_ edits: [TimelineEdit], keepInactiveChoices: Bool? = nil) async -> TimelineEditOutcome {
+        if status == .readOnly { return .readOnly }
+        guard timelineV2Supported, status == .ready, let document, document.recommendation.timeline != nil else {
+            return .unavailable
+        }
+        guard write != nil else { return .readOnly }
+        let adopted = document.layout.timeline?.adopted == true
+        guard !edits.isEmpty || !adopted else { return .unavailable }
+
+        let defaultScope = UIPlacementScope(scope.rawValue)
+        var operations: [UIPlacementOp] = []
+        if !adopted {
+            operations.append(.takeOverTimeline(UIPlacementTakeOverTimeline(
+                revision: document.layout.revision,
+                recommendationDigest: document.recommendation.digest,
+                keepInactiveChoices: keepInactiveChoices
+            )))
+        }
+        for edit in edits {
+            switch edit {
+            case .setPosition(let classId, let position, let customScope):
+                operations.append(.setTimelinePosition(UIPlacementSetTimelinePosition(
+                    scope: customScope ?? defaultScope, classId: classId, position: position
+                )))
+            case .setScene(let disclosure, let grouping, let customScope):
+                operations.append(.setTimelineScene(UIPlacementSetTimelineScene(
+                    scope: customScope ?? defaultScope,
+                    initialDisclosure: disclosure, grouping: grouping
+                )))
+            case .clearOverride(let leaf, let classId, let customScope):
+                operations.append(.clearTimelineOverride(UIPlacementClearTimelineOverride(
+                    scope: customScope ?? defaultScope, leaf: leaf, classId: classId
+                )))
+            }
+        }
+        switch await apply(operations) {
+        case .saved: return .saved
+        case .conflict: return .conflict
+        case .readOnly: return .readOnly
+        case .unavailable: return .unavailable
+        case .failed: return .failed
+        }
+    }
+
+    /// Clears all timeline overrides in this device's scope while keeping adoption intact.
+    @discardableResult
+    public func restoreTimelineDefaults() async -> TimelineEditOutcome {
+        if status == .readOnly { return .readOnly }
+        guard timelineV2Supported, timelineAdopted, status == .ready, let document else { return .unavailable }
+        guard write != nil else { return .readOnly }
+        let targetScope = UIPlacementScope(scope.rawValue)
+        guard let bucket = document.layout.timeline?.overrides.first(where: { $0.scope == targetScope }) else {
+            return .saved
+        }
+        var edits: [TimelineEdit] = []
+        for entry in (bucket.entries ?? []).sorted(by: { $0.classId.rawValue < $1.classId.rawValue }) {
+            edits.append(.clearOverride(leaf: .position, classId: entry.classId, scope: targetScope))
+        }
+        if bucket.initialDisclosure != nil { edits.append(.clearOverride(leaf: .initialDisclosure, scope: targetScope)) }
+        if bucket.grouping != nil { edits.append(.clearOverride(leaf: .grouping, scope: targetScope)) }
+        guard !edits.isEmpty else { return .saved }
+        return await editTimeline(edits)
     }
 
     private func adoption(in region: UIPlacementRegion, editing id: UIPlacementID, document: Document) -> [UIPlacementOp] {
@@ -686,9 +976,10 @@ public final class UIPlacementReader {
         let adopted = answer?.document.layout.timeline?.adopted == true
         let timelineAdoptedChanged = timelineAdopted != adopted
         if timelineAdoptedChanged { timelineAdopted = adopted }
-        let timelineBuckets = answer?.document.effectiveTimeline ?? []
-        let effectiveTimelineChanged = effectiveTimeline != timelineBuckets
-        if effectiveTimelineChanged { effectiveTimeline = timelineBuckets }
+        let nextTimeline = answer?.document.effectiveTimeline ?? []
+        let effectiveTimelineChanged = effectiveTimeline != nextTimeline
+        if effectiveTimelineChanged { effectiveTimeline = nextTimeline }
+        let timelineEditorChanged = refreshTimelineEditorState()
         let nextPlan = answer.map {
             UIPlacementProjection.planRecommendationUpdate(
                 layout: $0.document.layout, recommendation: $0.document.recommendation,
@@ -702,9 +993,152 @@ public final class UIPlacementReader {
             projections = value
             onProjectionChanged?()
         }
-        if presetsChanged || undoChanged || planChanged || resolvedChanged || timelineAdoptedChanged || effectiveTimelineChanged {
+        if presetsChanged || undoChanged || planChanged || resolvedChanged
+            || timelineAdoptedChanged || effectiveTimelineChanged || timelineEditorChanged {
             onEditorChanged?()
         }
+    }
+
+    @discardableResult
+    private func refreshTimelineEditorState() -> Bool {
+        let next = Self.makeTimelineEditorState(
+            document: document,
+            effectiveTimeline: effectiveTimeline,
+            timelineV2Supported: timelineV2Supported,
+            status: status,
+            feedback: feedback,
+            canRead: canRead,
+            hasWriter: write != nil,
+            scope: scope
+        )
+        let changed = timelineEditor != next
+        if changed { timelineEditor = next }
+        return changed
+    }
+
+    private static func makeTimelineEditorState(
+        document: Document?,
+        effectiveTimeline: [UIPlacementTimelineBucket],
+        timelineV2Supported: Bool,
+        status: Status,
+        feedback: Feedback?,
+        canRead: Bool,
+        hasWriter: Bool,
+        scope: AppleUIPlacementScope
+    ) -> TimelineEditorState {
+        let currentScope = UIPlacementScope(scope.rawValue)
+        guard timelineV2Supported, let document, let recommendation = document.recommendation.timeline else {
+            return TimelineEditorState(
+                available: false, adopted: false, scope: currentScope,
+                revision: document?.layout.revision, recommendationDigest: document?.recommendation.digest,
+                status: status, feedback: feedback,
+                canEdit: false, canRetry: status == .unavailable && canRead, entries: [],
+                disclosure: .collapsed, grouping: .single,
+                disclosures: [], groupings: [],
+                hasAnyOverride: false, inactiveChoices: [], unknownInactiveChoiceCount: 0
+            )
+        }
+        let host = scope.wireHost.rawValue
+        let formFactor = scope == .iPhone ? "compact" : "regular"
+        let lookup = [UIPlacementScope(scope.rawValue), UIPlacementScope(formFactor), UIPlacementScope("global")]
+        let activeBucket = lookup.lazy.compactMap { target in
+            effectiveTimeline.first { $0.scope == target }
+        }.first
+        let effectivePositions: [UIPlacementTimelineClassID: UIPlacementTimelinePosition] = Dictionary(
+            (activeBucket?.entries ?? []).compactMap { entry in
+                guard let position = entry.position else { return nil }
+                return (entry.classId, position)
+            },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        let scopeOverride = document.layout.timeline?.overrides.first { $0.scope.rawValue == scope.rawValue }
+        let overriddenClasses = Set((scopeOverride?.entries ?? []).map(\.classId))
+
+        var entries: [TimelineEntryState] = []
+        for item in recommendation.catalog {
+            if case .unknown = item.classId { continue }
+            if !item.hosts.isEmpty && !item.hosts.contains(host) { continue }
+            let position = effectivePositions[item.classId] ?? item.defaultPosition
+            if case .unknown = position { continue }
+            entries.append(TimelineEntryState(
+                classId: item.classId,
+                position: position,
+                defaultPosition: item.defaultPosition,
+                hasOverride: overriddenClasses.contains(item.classId)
+            ))
+        }
+        let adopted = document.layout.timeline?.adopted == true
+        var inactiveChoices: [TimelineInactiveChoice] = []
+        var unknownInactiveChoiceCount = 0
+        if !adopted {
+            for bucket in document.layout.timeline?.overrides ?? [] {
+                for entry in bucket.entries ?? [] {
+                    guard let position = entry.position else { continue }
+                    if case .unknown = entry.classId {
+                        unknownInactiveChoiceCount += 1
+                        continue
+                    }
+                    if case .unknown = position {
+                        unknownInactiveChoiceCount += 1
+                        continue
+                    }
+                    inactiveChoices.append(TimelineInactiveChoice(
+                        scope: bucket.scope, kind: .position(entry.classId, position)
+                    ))
+                }
+                if let disclosure = bucket.initialDisclosure {
+                    if case .unknown = disclosure {
+                        unknownInactiveChoiceCount += 1
+                    } else {
+                        inactiveChoices.append(TimelineInactiveChoice(
+                            scope: bucket.scope, kind: .initialDisclosure(disclosure)
+                        ))
+                    }
+                }
+                if let grouping = bucket.grouping {
+                    if case .unknown = grouping {
+                        unknownInactiveChoiceCount += 1
+                    } else {
+                        inactiveChoices.append(TimelineInactiveChoice(
+                            scope: bucket.scope, kind: .grouping(grouping)
+                        ))
+                    }
+                }
+                if let style = bucket.style {
+                    if case .unknown = style {
+                        unknownInactiveChoiceCount += 1
+                    } else {
+                        inactiveChoices.append(TimelineInactiveChoice(
+                            scope: bucket.scope, kind: .style(style)
+                        ))
+                    }
+                }
+            }
+        }
+        let hasSceneOverride = scopeOverride?.initialDisclosure != nil
+            || scopeOverride?.grouping != nil
+        let disclosures = recommendation.disclosures.filter { if case .unknown = $0 { false } else { true } }
+        let groupings = recommendation.groupings.filter { if case .unknown = $0 { false } else { true } }
+        let available = !entries.isEmpty
+        return TimelineEditorState(
+            available: available,
+            adopted: adopted,
+            scope: currentScope,
+            revision: document.layout.revision,
+            recommendationDigest: document.recommendation.digest,
+            status: status == .ready && !hasWriter ? .readOnly : status,
+            feedback: feedback,
+            canEdit: available && status == .ready && hasWriter,
+            canRetry: status == .unavailable && canRead,
+            entries: entries,
+            disclosure: activeBucket?.initialDisclosure ?? disclosures.first ?? .collapsed,
+            grouping: activeBucket?.grouping ?? groupings.first ?? .single,
+            disclosures: disclosures,
+            groupings: groupings,
+            hasAnyOverride: !overriddenClasses.isEmpty || hasSceneOverride,
+            inactiveChoices: inactiveChoices,
+            unknownInactiveChoiceCount: unknownInactiveChoiceCount
+        )
     }
 
     private struct Document: Decodable, Sendable {
