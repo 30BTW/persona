@@ -614,11 +614,31 @@ type fileCloseGuardOwnerCloseCtx struct {
 	paramIndex map[string]int
 	fileParams map[string]bool
 	recvName   string
-	alias      map[string]string // local alias -> parameter name
-	rangeAlias map[string]string // range variable -> source name
+	// bindings is the single mutable name -> canonical parameter name map.
+	// It is seeded with every parameter and later overwritten or removed by
+	// assignments and shadowing declarations; resolution never falls back to
+	// paramIndex, because a parameter may have been reassigned.
+	bindings   map[string]string
 	closed     map[int]bool
 	recvDirect bool
 	recvFields map[string]bool
+}
+
+// fileCloseGuardNewOwnerCtx seeds bindings with every parameter name mapped
+// to itself.
+func fileCloseGuardNewOwnerCtx(paramIndex map[string]int, fileParams map[string]bool, recvName string) *fileCloseGuardOwnerCloseCtx {
+	bindings := make(map[string]string, len(paramIndex))
+	for name := range paramIndex {
+		bindings[name] = name
+	}
+	return &fileCloseGuardOwnerCloseCtx{
+		paramIndex: paramIndex,
+		fileParams: fileParams,
+		recvName:   recvName,
+		bindings:   bindings,
+		closed:     map[int]bool{},
+		recvFields: map[string]bool{},
+	}
 }
 
 // fileCloseGuardUnconditionalCloses returns the file parameter positions and
@@ -626,15 +646,7 @@ type fileCloseGuardOwnerCloseCtx struct {
 // if/switch/select branch is not proof of ownership; only top-level
 // statements, top-level defers and direct range-loop closes count.
 func fileCloseGuardUnconditionalCloses(body *ast.BlockStmt, fileParams map[string]bool, paramIndex map[string]int, recvName string) (map[int]bool, bool, map[string]bool) {
-	ctx := &fileCloseGuardOwnerCloseCtx{
-		paramIndex: paramIndex,
-		fileParams: fileParams,
-		recvName:   recvName,
-		alias:      map[string]string{},
-		rangeAlias: map[string]string{},
-		closed:     map[int]bool{},
-		recvFields: map[string]bool{},
-	}
+	ctx := fileCloseGuardNewOwnerCtx(paramIndex, fileParams, recvName)
 	if body == nil {
 		return ctx.closed, false, ctx.recvFields
 	}
@@ -646,11 +658,7 @@ func fileCloseGuardUnconditionalCloses(body *ast.BlockStmt, fileParams map[strin
 	// context so a nil guard can be exempted only when it guards the very file
 	// parameter that is closed. The authoritative ctx is rebuilt by the ordered
 	// pass below and never inherits the pre-scan's results.
-	preCtx := &fileCloseGuardOwnerCloseCtx{
-		paramIndex: paramIndex, fileParams: fileParams, recvName: recvName,
-		alias: map[string]string{}, rangeAlias: map[string]string{},
-		closed: map[int]bool{}, recvFields: map[string]bool{},
-	}
+	preCtx := fileCloseGuardNewOwnerCtx(paramIndex, fileParams, recvName)
 	for _, stmt := range body.List {
 		fileCloseGuardScanOwnerStmt(stmt, preCtx)
 	}
@@ -696,6 +704,11 @@ func fileCloseGuardScanOwnerStmt(stmt ast.Stmt, ctx *fileCloseGuardOwnerCloseCtx
 			for _, inner := range lit.Body.List {
 				fileCloseGuardScanOwnerStmt(inner, deferCtx)
 			}
+			// recvDirect is a bool copied into the clone; propagate a receiver
+			// close found inside the deferred closure back to the owner.
+			if deferCtx.recvDirect {
+				ctx.recvDirect = true
+			}
 		} else {
 			fileCloseGuardClassifyOwnerClose(s.Call, ctx)
 		}
@@ -710,13 +723,12 @@ func fileCloseGuardScanOwnerStmt(stmt ast.Stmt, ctx *fileCloseGuardOwnerCloseCtx
 	}
 }
 
-// fileCloseGuardCloneOwnerCtx copies the alias tables while sharing the
-// closed-target maps, so closes inside a nested scan still count but alias
-// assignments cannot leak back into the enclosing statement list.
+// fileCloseGuardCloneOwnerCtx copies the mutable binding table while sharing
+// the closed-target maps, so closes inside a nested scan still count but
+// binding assignments cannot leak back into the enclosing statement list.
 func fileCloseGuardCloneOwnerCtx(ctx *fileCloseGuardOwnerCloseCtx) *fileCloseGuardOwnerCloseCtx {
 	cp := *ctx
-	cp.alias = fileCloseGuardCloneStringMap(ctx.alias)
-	cp.rangeAlias = fileCloseGuardCloneStringMap(ctx.rangeAlias)
+	cp.bindings = fileCloseGuardCloneStringMap(ctx.bindings)
 	return &cp
 }
 
@@ -753,7 +765,7 @@ func fileCloseGuardUpdateOwnerAlias(stmt *ast.AssignStmt, ctx *fileCloseGuardOwn
 		// Invalid shape for real Go; conservatively drop every simple target.
 		for _, lhs := range stmt.Lhs {
 			if ident, ok := lhs.(*ast.Ident); ok && ident.Name != "_" && ident.Name != "" {
-				delete(ctx.alias, ident.Name)
+				delete(ctx.bindings, ident.Name)
 			}
 		}
 		return
@@ -771,14 +783,17 @@ func fileCloseGuardUpdateOwnerAlias(stmt *ast.AssignStmt, ctx *fileCloseGuardOwn
 // or removes name's stale alias when the RHS was not an owner identifier.
 func fileCloseGuardAssignOwnerAlias(name string, isName bool, resolved string, ctx *fileCloseGuardOwnerCloseCtx) {
 	if isName && resolved != "" {
-		ctx.alias[name] = resolved
+		ctx.bindings[name] = resolved
 		return
 	}
-	delete(ctx.alias, name)
+	delete(ctx.bindings, name)
 }
 
-// fileCloseGuardUpdateOwnerDeclAlias records var aliases, resolving through
-// the current alias chain so `var y = x` after `x := a` also points at a.
+// fileCloseGuardUpdateOwnerDeclAlias records var bindings through the current
+// binding chain (`x := a; var y = x` also points at a). All RHS expressions are
+// resolved as a snapshot before any binding changes. A declaration without an
+// initializer shadows a same-named parameter/range variable and removes its
+// old binding; a non-owner or multi-value producer RHS removes the binding too.
 func fileCloseGuardUpdateOwnerDeclAlias(stmt *ast.DeclStmt, ctx *fileCloseGuardOwnerCloseCtx) {
 	gen, ok := stmt.Decl.(*ast.GenDecl)
 	if !ok || gen.Tok != token.VAR {
@@ -786,26 +801,43 @@ func fileCloseGuardUpdateOwnerDeclAlias(stmt *ast.DeclStmt, ctx *fileCloseGuardO
 	}
 	for _, spec := range gen.Specs {
 		vs, ok := spec.(*ast.ValueSpec)
-		if !ok || len(vs.Values) == 0 {
+		if !ok {
 			continue
 		}
-		apply := func(name string, rhs ast.Expr) {
-			ident, isName := fileCloseGuardUnparen(rhs).(*ast.Ident)
-			if !isName {
-				delete(ctx.alias, name)
-				return
+		names := vs.Names
+		// Snapshot every RHS against the pre-declaration bindings.
+		rhsIsName := make([]bool, len(vs.Values))
+		rhsResolved := make([]string, len(vs.Values))
+		for i, rhs := range vs.Values {
+			if ident, ok := fileCloseGuardUnparen(rhs).(*ast.Ident); ok {
+				rhsIsName[i] = true
+				rhsResolved[i] = fileCloseGuardResolveOwnerName(ident.Name, ctx)
 			}
-			resolved := fileCloseGuardResolveOwnerName(ident.Name, ctx)
-			fileCloseGuardAssignOwnerAlias(name, resolved != "", resolved, ctx)
 		}
-		if len(vs.Names) == 1 {
-			apply(vs.Names[0].Name, vs.Values[0])
+		if len(vs.Values) == 0 {
+			// `var x *os.File` shadows any same-named outer binding.
+			for _, name := range names {
+				delete(ctx.bindings, name.Name)
+			}
 			continue
 		}
-		if len(vs.Names) == len(vs.Values) {
-			for i, name := range vs.Names {
-				apply(name.Name, vs.Values[i])
+		if len(vs.Values) == 1 {
+			// One multi-value RHS feeds every declared name (for example
+			// `var x, err = os.Open(...)`); a non-identifier cannot be an owner.
+			for _, name := range names {
+				fileCloseGuardAssignOwnerAlias(name.Name, rhsIsName[0], rhsResolved[0], ctx)
 			}
+			continue
+		}
+		if len(names) != len(vs.Values) {
+			// Invalid shape for real Go; conservatively drop all bindings.
+			for _, name := range names {
+				delete(ctx.bindings, name.Name)
+			}
+			continue
+		}
+		for i, name := range names {
+			fileCloseGuardAssignOwnerAlias(name.Name, rhsIsName[i], rhsResolved[i], ctx)
 		}
 	}
 }
@@ -820,20 +852,16 @@ func fileCloseGuardScanRangeClose(stmt *ast.RangeStmt, ctx *fileCloseGuardOwnerC
 	if !ok {
 		return
 	}
-	sourceName := source.Name
-	if _, isParam := ctx.paramIndex[sourceName]; !isParam {
-		if aliased, ok := ctx.alias[sourceName]; ok {
-			sourceName = aliased
-		} else {
-			return
-		}
+	sourceName := fileCloseGuardResolveOwnerName(source.Name, ctx)
+	if sourceName == "" {
+		return
 	}
 	value, ok := stmt.Value.(*ast.Ident)
 	if !ok || value.Name == "_" {
 		return
 	}
 	loopCtx := fileCloseGuardCloneOwnerCtx(ctx)
-	loopCtx.rangeAlias[value.Name] = sourceName
+	loopCtx.bindings[value.Name] = sourceName
 	if stmt.Body != nil {
 		for _, inner := range stmt.Body.List {
 			// A return or a branch that leaves this range before the close
@@ -843,6 +871,9 @@ func fileCloseGuardScanRangeClose(stmt *ast.RangeStmt, ctx *fileCloseGuardOwnerC
 			}
 			fileCloseGuardScanOwnerStmt(inner, loopCtx)
 		}
+	}
+	if loopCtx.recvDirect {
+		ctx.recvDirect = true
 	}
 }
 
@@ -967,17 +998,13 @@ func fileCloseGuardClassifyOwnerClose(call *ast.CallExpr, ctx *fileCloseGuardOwn
 	}
 }
 
-// fileCloseGuardResolveOwnerName resolves an alias/range variable to the
-// underlying file parameter name.
+// fileCloseGuardResolveOwnerName resolves a name through the mutable binding
+// table. Parameters are seeded as self-bindings, and any reassignment or
+// shadowing replaces or removes the binding, so resolution never falls back
+// to paramIndex and cannot resurrect an overwritten parameter name.
 func fileCloseGuardResolveOwnerName(name string, ctx *fileCloseGuardOwnerCloseCtx) string {
-	if _, isParam := ctx.paramIndex[name]; isParam {
-		return name
-	}
-	if aliased, ok := ctx.alias[name]; ok {
-		return aliased
-	}
-	if ranged, ok := ctx.rangeAlias[name]; ok {
-		return ranged
+	if target, ok := ctx.bindings[name]; ok {
+		return target
 	}
 	return ""
 }

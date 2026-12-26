@@ -3,6 +3,8 @@ package httpguard
 import (
 	"encoding/json"
 	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -2148,6 +2150,165 @@ func caller(path string) {
 }
 `
 	fileCloseGuardTestRequireCount(t, "labeled break targets outer range", src, 1)
+}
+
+// TestFileCloseGuardRound7ReviewCases covers the seventh review round:
+// reassigned parameters and range variables lose their bindings, var
+// declarations shadow and snapshot RHS values, and receiver closes inside a
+// deferred closure propagate recvDirect.
+func TestFileCloseGuardRound7ReviewCases(t *testing.T) {
+	// 1a. Reassigning a parameter from a call must drop its binding: the
+	// following Close targets the new value, not the original handle.
+	src := `package example
+
+import "os"
+
+func otherFile() *os.File { return nil }
+
+func closeReassigned(a *os.File) {
+	a = otherFile()
+	a.Close()
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeReassigned(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "reassigned parameter close not owner", src, 1)
+
+	// 1b. A swap rebinds both parameters in RHS snapshot order; a then points
+	// at b, so the caller's first argument is not closed.
+	src = `package example
+
+import "os"
+
+func closeSwapped(a, b *os.File) {
+	a, b = b, a
+	a.Close()
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeSwapped(fh, nil)
+}
+`
+	fileCloseGuardTestRequireCount(t, "swapped parameter close targets b", src, 1)
+
+	// 1c. Reassigning the range variable inside the body drops its binding.
+	src = `package example
+
+import "os"
+
+func otherFile() *os.File { return nil }
+
+func closeRangeReassigned(fs ...*os.File) {
+	for _, f := range fs {
+		f = otherFile()
+		f.Close()
+	}
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeRangeReassigned(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "reassigned range variable close not owner", src, 1)
+
+	// 2a. A var declaration without an initializer shadows the range variable.
+	src = `package example
+
+import "os"
+
+func closeVarShadow(fs ...*os.File) {
+	for _, f := range fs {
+		var f *os.File
+		f.Close()
+	}
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeVarShadow(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "var shadow clears range binding", src, 1)
+
+	// 2b. A multi-value producer declaration also shadows the range variable.
+	src = `package example
+
+import "os"
+
+func closeVarMultiValue(fs ...*os.File) {
+	for _, f := range fs {
+		var f, err = os.Open("y")
+		_ = err
+		f.Close()
+	}
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeVarMultiValue(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "multi-value var shadow clears range binding", src, 1)
+
+	// 2c. Multi-name var declarations resolve chained aliases with paired RHS.
+	src = `package example
+
+import "os"
+
+func closeVarPair(a, b *os.File) {
+	x := a
+	var p, q = x, b
+	p.Close()
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeVarPair(fh, nil)
+}
+`
+	fileCloseGuardTestRequireCount(t, "multi-name var pair resolves first alias", src, 0)
+
+	src = `package example
+
+import "os"
+
+func closeVarPair(a, b *os.File) {
+	x := a
+	var p, q = x, b
+	p.Close()
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeVarPair(nil, fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "multi-name var pair leaves second param open", src, 1)
+
+	// 3. A receiver Close inside a deferred closure must propagate the
+	// receiver-direct flag to the owner signature.
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "client.go", `package example
+
+type S struct{}
+
+func (r *S) closeDeferred() {
+	defer func() { r.Close() }()
+}
+`, 0)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	fn := file.Decls[1].(*ast.FuncDecl)
+	_, recvDirect, _ := fileCloseGuardUnconditionalCloses(fn.Body, map[string]bool{}, map[string]int{}, "r")
+	if !recvDirect {
+		t.Fatal("deferred closure receiver close must mark recvDirect")
+	}
 }
 
 // TestFileCloseGuardRepoRoot locates the repository root.
