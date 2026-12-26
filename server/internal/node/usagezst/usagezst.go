@@ -126,9 +126,13 @@ func OpenFile(f *os.File) (io.Reader, func(), error) {
 	return NewReader(f)
 }
 
-// LimitReader wraps r with a +1 sentinel byte so callers can detect cap truncation via lr.N == 0.
+// LimitReader wraps r with a +1 sentinel byte (saturated at math.MaxInt64) so callers can detect cap truncation via lr.N == 0.
 func LimitReader(r io.Reader, compressedSize int64) *io.LimitedReader {
-	return &io.LimitedReader{R: r, N: ReadLimit(compressedSize) + 1}
+	limit := ReadLimit(compressedSize)
+	if limit < math.MaxInt64 {
+		limit++
+	}
+	return &io.LimitedReader{R: r, N: limit}
 }
 
 // LiveStamp tracks the last scanned (size, mtime) snapshot of a compressed rollout in the live meter so unchanged
@@ -152,7 +156,7 @@ func (s *LiveStamp) Mark(size int64, mtime time.Time) {
 // StartOffsetFrom finds where cutoff begins in a large plaintext transcript by stepping back from EOF; compressed
 // .zst files and small files return (0, 0).
 func StartOffsetFrom(path string, size int64, cutoff time.Time, small int64) (off, probed int64) {
-	if size <= small || IsZst(path) {
+	if size <= 0 || small <= 0 || size <= small || IsZst(path) {
 		return 0, 0
 	}
 	f, err := os.Open(path)
@@ -162,7 +166,7 @@ func StartOffsetFrom(path string, size int64, cutoff time.Time, small int64) (of
 	defer f.Close()
 	buf := make([]byte, 256<<10)
 	const maxLongLineSkip = 16 << 20
-	for step := small; ; step *= 2 {
+	for step := small; ; {
 		pos := size - step
 		if pos <= 0 {
 			return 0, probed
@@ -189,12 +193,15 @@ func StartOffsetFrom(path string, size int64, cutoff time.Time, small int64) (of
 			scan += int64(nr)
 			skipped += int64(nr)
 		}
-		if lineStart < 0 || lineStart >= size {
-			continue
+		if lineStart >= 0 && lineStart < size {
+			if ts := FirstTime(sample); !ts.IsZero() && ts.Before(cutoff) {
+				return lineStart, probed
+			}
 		}
-		if ts := FirstTime(sample); !ts.IsZero() && ts.Before(cutoff) {
-			return lineStart, probed
+		if step > math.MaxInt64/2 {
+			return 0, probed
 		}
+		step *= 2
 	}
 }
 
@@ -261,6 +268,9 @@ func FirstCwd(b []byte) string {
 
 // HeadCwd reads up to headMost bytes from path's head (decompressing .zst in bounded steps) and returns the first cwd.
 func HeadCwd(path string, open func(string) (*os.File, error), headMost int) string {
+	if headMost <= 0 {
+		return ""
+	}
 	f, err := open(path)
 	if err != nil {
 		return ""
@@ -309,6 +319,9 @@ func ReadHead(
 	wrap func(io.Reader) io.Reader,
 	onPlainRead func(int),
 ) (time.Time, string) {
+	if len(buf) == 0 {
+		return time.Time{}, ""
+	}
 	fh, err := open(path)
 	if err != nil {
 		return time.Time{}, ""
@@ -369,9 +382,20 @@ type BackfillState struct {
 	budget    *BackfillBudget
 	scanned   bool
 	nextStart time.Time
+	horizon   time.Time
 	pending   []stashedRecord
 	dir       string
 	dirSet    bool
+}
+
+func (s *BackfillState) clearPending() {
+	if s == nil || len(s.pending) == 0 {
+		return
+	}
+	if s.budget != nil {
+		s.budget.used -= len(s.pending)
+	}
+	s.pending = nil
 }
 
 // NewBackfillState creates a BackfillState backed by budget.
@@ -424,14 +448,28 @@ func (s *BackfillState) ScanSlice(
 	start, end, horizon time.Time,
 	pastLimit int,
 ) (int64, error) {
-	if s != nil && s.scanned && !start.Before(s.nextStart) {
+	if s != nil && s.scanned && !start.Before(s.nextStart) && (s.horizon.IsZero() || !end.After(s.horizon)) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		if len(s.pending) == 0 {
-			return 0, ctx.Err()
+			if end.After(s.nextStart) {
+				s.nextStart = end
+			}
+			return 0, nil
 		}
 		var keep []stashedRecord
-		for _, e := range s.pending {
-			if ctx.Err() != nil {
-				return 0, ctx.Err()
+		for i, e := range s.pending {
+			if err := ctx.Err(); err != nil {
+				keep = append(keep, s.pending[i:]...)
+				if s.budget != nil {
+					s.budget.used -= len(s.pending) - len(keep)
+				}
+				s.pending = keep
+				return 0, err
+			}
+			if e.time.Before(start) {
+				continue
 			}
 			if e.time.Before(end) {
 				emit(e.rec)
@@ -443,14 +481,23 @@ func (s *BackfillState) ScanSlice(
 			s.budget.used -= len(s.pending) - len(keep)
 		}
 		s.pending = keep
-		s.nextStart = end
+		if end.After(s.nextStart) {
+			s.nextStart = end
+		}
 		return 0, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
 	fh, err := open(path)
 	if err != nil {
 		return 0, ctx.Err()
 	}
 	defer fh.Close()
+	if s != nil {
+		s.clearPending()
+		s.scanned = false
+	}
 	var src io.Reader = fh
 	if wrap != nil {
 		src = wrap(fh)
@@ -458,7 +505,7 @@ func (s *BackfillState) ScanSlice(
 	dec, closeReader, err := NewReader(src)
 	if err != nil {
 		if ctx.Err() == nil && s != nil {
-			s.scanned, s.nextStart, s.pending = true, end, nil
+			s.scanned, s.nextStart, s.horizon, s.pending = true, end, time.Time{}, nil
 		}
 		return 0, ctx.Err()
 	}
@@ -467,6 +514,7 @@ func (s *BackfillState) ScanSlice(
 	caching := s != nil && (horizon.IsZero() || end.Before(horizon))
 	var stashed []stashedRecord
 	var lastRecTime time.Time
+	lastRecEmitted := false
 	lastRecStashed := false
 	budgetExceeded := false
 	past := 0
@@ -501,7 +549,7 @@ func (s *BackfillState) ScanSlice(
 						budgetExceeded = true
 						lastRecStashed = false
 					}
-				} else if !lastRecStashed {
+				} else if lastRecEmitted {
 					emit(rec)
 				}
 				return true
@@ -511,9 +559,11 @@ func (s *BackfillState) ScanSlice(
 				recTime = time.Unix(0, rec.TimeNanos).UTC()
 			}
 			lastRecTime = recTime
+			lastRecEmitted = false
 			lastRecStashed = false
 			if recTime.Before(end) {
 				emit(rec)
+				lastRecEmitted = true
 			} else if caching && !budgetExceeded && (horizon.IsZero() || recTime.Before(horizon)) {
 				if s.budget == nil || s.budget.used < s.budget.limit {
 					stashed = append(stashed, stashedRecord{rec: rec, time: recTime})
@@ -543,7 +593,11 @@ func (s *BackfillState) ScanSlice(
 		return read, ErrLimitExceeded
 	}
 	if s != nil && !budgetExceeded {
-		s.scanned, s.nextStart, s.pending = true, end, stashed
+		cachedHorizon := end
+		if caching {
+			cachedHorizon = horizon
+		}
+		s.scanned, s.nextStart, s.horizon, s.pending = true, end, cachedHorizon, stashed
 	}
 	return read, nil
 }
