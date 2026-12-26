@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { appendFile, mkdir, mkdtemp, realpath, rm, utimes, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { appendFile, mkdir, mkdtemp, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { cursorStore } from '../store.mjs'
+import { cursorPrompt, cursorStore } from '../store.mjs'
 
 const cli = '11111111-1111-4111-8111-111111111111'
 const editor = '22222222-2222-4222-8222-222222222222'
@@ -378,4 +379,39 @@ test('transcriptCwd scans past stale/non-existent path matches to find a later e
   const store = cursorStore(root, { includeIde: true })
   await store.refresh()
   assert.equal(store.rows()[0]?.cwd, realDir, 'transcriptCwd must continue scanning after non-existent path matches')
+})
+
+test('snapshot rotates history generation beyond prompt-v3/prompt-v5 and cursorPrompt strips leading whitespace', async t => {
+  assert.deepEqual(
+    cursorPrompt('  \n<timestamp>Thursday, Jan 15, 2026, 10:30 AM (UTC+0)</timestamp>\n<user_query>\nLeading space\n</user_query>  '),
+    { text: 'Leading space', ts: '2026-01-15T10:30:00.000Z' },
+  )
+  assert.deepEqual(cursorPrompt('\t<user_query>Trimmed</user_query>'), { text: 'Trimmed', ts: undefined })
+
+  const root = await mkdtemp(join(tmpdir(), 'persona-cursor-gen-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const chat = join(root, 'chats', 'workspace', cli)
+  const transcripts = join(root, 'projects', 'project', 'agent-transcripts', cli)
+  await Promise.all([mkdir(chat, { recursive: true }), mkdir(transcripts, { recursive: true })])
+  await writeFile(join(chat, 'store.db'), '')
+  await writeFile(join(chat, 'meta.json'), JSON.stringify({ cwd: root, hasConversation: true }))
+  const file = join(transcripts, cli + '.jsonl')
+  const firstLine = line('user', '<user_query></user_query>') + '\n'
+  await writeFile(file, firstLine + line('assistant', 'Reply') + '\n')
+  const st = await stat(file)
+  const sha = (buf) => createHash('sha256').update(buf).digest('hex')
+  const firstHash = sha(Buffer.from(firstLine))
+  const legacyV3 = `cursor-${sha(Buffer.from(`prompt-v3:${cli}:${st.dev}:${st.ino}:${firstHash}`)).slice(0, 24)}`
+  const legacyV5 = `cursor-${sha(Buffer.from(`prompt-v5:${cli}:${st.dev}:${st.ino}:${firstHash}`)).slice(0, 24)}`
+
+  const cliStore = cursorStore(root, { includeIde: false })
+  await cliStore.refresh()
+  const cliPage = await cliStore.items({ session_id: 'cursor-cli-' + cli, limit: 10 })
+  assert.notEqual(cliPage.history, legacyV3, 'CLI history token must rotate past prompt-v3 after omitting blank wrapper items')
+
+  const ideStore = cursorStore(root, { includeIde: true })
+  await ideStore.refresh()
+  const idePage = await ideStore.items({ session_id: 'cursor-cli-' + cli, limit: 10 })
+  assert.notEqual(idePage.history, legacyV5, 'IDE history token must rotate past prompt-v5 after omitting blank wrapper items')
+  assert.notEqual(idePage.history, cliPage.history, 'CLI and IDE projection generations must remain distinct')
 })

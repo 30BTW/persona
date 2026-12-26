@@ -108,7 +108,7 @@ function stableIso(candidates, fallbackMs) {
 // Cursor adds a timestamp and a user_query envelope to interactive prompts.
 // Keep those transport details out of the visible message and its title.
 export function cursorPrompt(text) {
-  const wrapped = /^(?:<timestamp>([^<\r\n]+)<\/timestamp>\s*)?<user_query>(?:\r?\n)?([\s\S]*?)(?:\r?\n)?<\/user_query>\s*$/u.exec(text)
+  const wrapped = /^\s*(?:<timestamp>([^<\r\n]+)<\/timestamp>\s*)?<user_query>(?:\r?\n)?([\s\S]*?)(?:\r?\n)?<\/user_query>\s*$/u.exec(text)
   if (!wrapped) return { text }
   const [, stamp, body] = wrapped
   const zone = stamp && /^(.*?) \(UTC(?:([+-])(\d{1,2})(?::(\d{2}))?)?\)$/u.exec(stamp)
@@ -215,8 +215,9 @@ async function snapshot(entry, previous, { includeTools = false } = {}) {
     // Inode plus the first record identifies a generation after a restart.
     // Within this process the prefix comparison also catches in-place rewrites.
     // A new projection generation makes cached pages reload the normalized prompts and timestamps
-    // (v3: every item now keeps a stable fallback ts instead of omitting it; v5: tool_use uses proto.Item wire fields).
-    const gen = includeTools ? 'prompt-v5' : 'prompt-v3'
+    // (v3: every item now keeps a stable fallback ts instead of omitting it; v4: empty <user_query> wrappers omitted;
+    // v5: tool_use uses proto.Item wire fields; v6: includeIde with empty <user_query> wrappers omitted).
+    const gen = includeTools ? 'prompt-v6' : 'prompt-v4'
     const identity = hash(Buffer.from(`${gen}:${entry.id}:${stat.dev}:${stat.ino}:${hash(first)}`))
     const history = samePrefix ? previous.history
       : `cursor-${identity.slice(0, 24)}${previous ? `-${digest.slice(0, 12)}` : ''}`
