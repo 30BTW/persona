@@ -45,6 +45,9 @@ func ProxyAnswers(raw string) bool {
 
 // DialAnswers: whether addr (host:port) takes a TCP connection in one of tries. Remembered for a minute per address.
 func DialAnswers(addr string, tries int) bool {
+	if tries < 1 {
+		tries = 1
+	}
 	proxySeen.Lock()
 	if c, ok := proxySeen.m[addr]; ok && time.Since(c.at) < time.Minute {
 		proxySeen.Unlock()
@@ -97,9 +100,15 @@ func ProxyAddr(raw string) string {
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
+		if strings.Contains(raw, "://") {
+			return ""
+		}
 		if u, err = url.Parse("http://" + raw); err != nil || u.Host == "" {
 			return ""
 		}
+	}
+	if u.Hostname() == "" {
+		return ""
 	}
 	if u.Port() != "" {
 		return u.Host
@@ -113,7 +122,7 @@ func ProxyAddr(raw string) string {
 
 // ProxyShown is a proxy as a message names it: its scheme, host and port, never a user or password in it.
 func ProxyShown(raw string) string {
-	if u, err := url.Parse(strings.TrimSpace(raw)); err == nil && u.Host != "" {
+	if u, err := url.Parse(strings.TrimSpace(raw)); err == nil && u.Scheme != "" && u.Hostname() != "" {
 		return u.Scheme + "://" + u.Host
 	}
 	return ProxyAddr(raw)
