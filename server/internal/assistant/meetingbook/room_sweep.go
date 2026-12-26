@@ -119,11 +119,14 @@ func deleteRoom(ctx context.Context, host MeetingRoomHost, core recordingwire.Co
 		setRoom(host, core, room, func(rm *recordingwire.MeetingRoom) { rm.State = recordingwire.RoomEnded })
 		return
 	}
-	setRoom(host, core, room, func(rm *recordingwire.MeetingRoom) {
+	keepsDerived := setRoom(host, core, room, func(rm *recordingwire.MeetingRoom) {
 		rm.State, rm.Problem, rm.MachineID, rm.SessionID, rm.Pending = recordingwire.RoomDeleted, "", "", "", false
 	})
-	// The id the room was asked for under, too: a runtime with ids of its own left it in the records.
-	for _, id := range slices.Compact([]string{session, MeetingRoomSessionID(string(room.recording))}) {
+	ids := []string{session}
+	if !keepsDerived { // the id the room was asked for under, too: a runtime with ids of its own left it in the records
+		ids = append(ids, MeetingRoomSessionID(string(room.recording)))
+	}
+	for _, id := range slices.Compact(ids) {
 		if err := host.GuestDrop(ctx, id); err != nil {
 			host.Logf("meeting %s: forget its room: %v", room.recording, err)
 		}
@@ -132,24 +135,37 @@ func deleteRoom(ctx context.Context, host MeetingRoomHost, core recordingwire.Co
 	host.SessionsChanged(machine)
 }
 
-// setRoom changes the room in the recording's meeting.json with fn, when that is the room it names.
-func setRoom(host MeetingRoomHost, core recordingwire.Core, room leftRoom, fn func(*recordingwire.MeetingRoom)) {
+// setRoom changes the room in the recording's meeting.json with fn, when that is the room it names. keepsDerived: the
+// records under the id derived for the recording are not this room's to take. The recording is there, untrimmed, and
+// its meeting.json names that id, or cannot be read (it then names no room).
+func setRoom(host MeetingRoomHost, core recordingwire.Core, room leftRoom, fn func(*recordingwire.MeetingRoom)) (keepsDerived bool) {
+	keepsDerived = true // until the recording says otherwise
 	lock := core.Locks().Meeting
 	lock.Lock()
-	_, parts, err := core.UpdateMeetingLocked(room.recording, func(m *recordingwire.Meeting, _ recordingwire.Recording) error {
+	_, parts, err := core.UpdateMeetingLocked(room.recording, func(m *recordingwire.Meeting, rec recordingwire.Recording) error {
+		named := ""
+		if m.Room != nil {
+			named = m.Room.SessionID
+		}
+		keepsDerived = !rec.Trimmed() && (named == "" || named == MeetingRoomSessionID(string(room.recording)))
 		if m.Room != nil && m.Room.SessionID == room.target.SessionID {
 			fn(m.Room)
 		}
 		return nil
 	})
 	lock.Unlock()
-	if err != nil {
-		if !errors.Is(err, kbwire.ErrNotFound) && !errors.Is(err, recordingwire.ErrRecordingDeleted) {
-			host.Logf("meeting %s: room: %v", room.recording, err)
-		}
-		return
+	switch {
+	case errors.Is(err, recordingwire.ErrRecordingDeleted):
+		return false
+	case errors.Is(err, kbwire.ErrNotFound): // gone, or its meta.json cannot be read
+		_, serr := os.Stat(filepath.Dir(core.Path(room.recording, recordingwire.FileMeta)))
+		return !errors.Is(serr, fs.ErrNotExist)
+	case err != nil:
+		host.Logf("meeting %s: room: %v", room.recording, err)
+		return keepsDerived
 	}
 	if len(parts) > 0 {
 		core.MeetingChanged(room.recording, parts)
 	}
+	return keepsDerived
 }
