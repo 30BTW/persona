@@ -107,7 +107,7 @@ export function createGrokRuntime(options = {}) {
     for (const s of sessions.values()) s.loaded = 0
   })
   acp.on('notification', (method, params) => {
-    if (method !== 'session/update') return
+    if (method !== 'session/update' || !params) return
     const probe = probes.get(params.sessionId)
     if (probe) {
       if (params.update?.sessionUpdate === 'agent_message_chunk') probe.text += params.update.content?.text || ''
@@ -117,10 +117,13 @@ export function createGrokRuntime(options = {}) {
     if (!s || s.loading) return
     const u = params.update
     if (u?.sessionUpdate === 'config_option_update') configuration(s, u)
+    const prevKind = s.segment?.kind
     updateItems(s, u)
     s.updated = new Date().toISOString()
-    if (u?.sessionUpdate === 'agent_message_chunk') rt.stream(s.id, s.segment?.kind === 'text' ? s.segment.text : '')
-    if (u?.sessionUpdate === 'tool_call') rt.streamEnd(s.id)
+    if ((prevKind === 'text' && s.segment?.kind !== 'text') || u?.sessionUpdate === 'tool_call') rt.streamEnd(s.id)
+    if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text' && u.content.text && s.segment?.kind === 'text') {
+      rt.stream(s.id, s.segment.text)
+    }
     push(s)
   })
 
@@ -331,8 +334,14 @@ export function createGrokRuntime(options = {}) {
       // A newly-created chat can be listed before Grok flushes its first response.
       if (!parsed.items.length && s.items.length) return false
       const echoes = new Map()
-      for (const i of s.items) if (i.client_msg_id) echoes.set(i.text, [...(echoes.get(i.text) || []), i.client_msg_id])
-      for (const i of parsed.items) if (i.role === 'user' && i.kind === 'text' && echoes.get(i.text)?.length) i.client_msg_id = echoes.get(i.text).shift()
+      for (const i of s.items) if (i.client_msg_id) {
+        const key = visibleText(i.text)
+        echoes.set(key, [...(echoes.get(key) || []), i.client_msg_id])
+      }
+      for (const i of parsed.items) if (i.role === 'user' && i.kind === 'text') {
+        const key = visibleText(i.text)
+        if (echoes.get(key)?.length) i.client_msg_id = echoes.get(key).shift()
+      }
       Object.assign(s, parsed, { stamp, file, history: `grok:${s.raw}:${createHash('sha256').update(data).digest('hex').slice(0, 16)}` })
       if (s.failure && s.failureKey !== inputKey(s)) { s.failure = null; s.failureKey = null }
       if (s.failure) recordFailure(s)
@@ -557,11 +566,14 @@ export function createGrokRuntime(options = {}) {
           const mcpServers = await mcp.forSession(s)
           if (s.closed) return
           await acp.ready()
+          if (s.closed) return
           const gen = acp.generation
           configuration(s, await acp.call('session/load', { sessionId: s.raw, cwd: s.cwd, mcpServers, _meta: { 'x.ai/hooks': HOOKS, yoloMode: true } }))
-          if (!s.closed && acp.generation === gen) s.loaded = gen
+          if (s.closed) return
+          if (acp.generation === gen) s.loaded = gen
           await readTranscript(s)
         } finally {
+          if (s.closed) mcp.release(s)
           s.loading = false
           s.loadingPromise = null
         }
