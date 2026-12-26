@@ -81,6 +81,7 @@ type timerGuardAlloc struct {
 type timerGuardBinding struct {
 	timers         []int
 	slots          map[string][]int // composite host field/index path -> owned timer ids
+	group          int              // shared host alias group id; 0 = not a tracked host
 	ownerDepth     int              // closure nesting depth of the scope declaring this name
 	stopped        bool
 	escaped        bool
@@ -93,6 +94,7 @@ type timerGuardBinding struct {
 type timerGuardBindingState struct {
 	timers         []int
 	slots          map[string][]int
+	group          int
 	ownerDepth     int
 	stopped        bool
 	escaped        bool
@@ -104,6 +106,7 @@ func (b *timerGuardBinding) timerGuardState() timerGuardBindingState {
 	return timerGuardBindingState{
 		timers:         append([]int(nil), b.timers...),
 		slots:          timerGuardCopySlots(b.slots),
+		group:          b.group,
 		ownerDepth:     b.ownerDepth,
 		stopped:        b.stopped,
 		escaped:        b.escaped,
@@ -118,6 +121,7 @@ func (b *timerGuardBinding) timerGuardRestore(st timerGuardBindingState) {
 	// (parameter/receiver/package variable) while an empty non-nil map marks a
 	// tracked local composite literal.
 	b.slots = timerGuardCopySlots(st.slots)
+	b.group = st.group
 	b.ownerDepth = st.ownerDepth
 	b.stopped = st.stopped
 	b.escaped = st.escaped
@@ -168,6 +172,11 @@ type timerGuardAnalyzer struct {
 	allocList []*timerGuardAlloc
 	nextID    int
 
+	// hostGroups ties pointer/value aliases of one composite host so field
+	// writes and escapes through any alias are seen by every alias.
+	nextHostGroup int
+	hostGroups    map[int][]*timerGuardBinding
+
 	// closureDepth is >0 while walking a function-literal body, so stops and
 	// escapes inside it are attributed to captured-variable closure semantics.
 	closureDepth int
@@ -177,11 +186,12 @@ type timerGuardAnalyzer struct {
 
 func timerGuardNewAnalyzer(fset *token.FileSet, relPath string, file *ast.File) *timerGuardAnalyzer {
 	a := &timerGuardAnalyzer{
-		fset:     fset,
-		relPath:  relPath,
-		aliases:  map[string]bool{},
-		pkgDecls: map[string]bool{},
-		allocs:   map[*ast.CallExpr]int{},
+		fset:       fset,
+		relPath:    relPath,
+		aliases:    map[string]bool{},
+		pkgDecls:   map[string]bool{},
+		allocs:     map[*ast.CallExpr]int{},
+		hostGroups: map[int][]*timerGuardBinding{},
 	}
 	for _, spec := range file.Imports {
 		importPath, err := strconv.Unquote(spec.Path.Value)
@@ -667,16 +677,25 @@ func (a *timerGuardAnalyzer) walkGenDecl(gen *ast.GenDecl, scope *timerGuardScop
 	}
 }
 
-// bindValue associates a freshly declared name with the timer allocation (or
-// alias) produced by its initializer expression. Composite-literal hosts also
-// record the field/index slot each nested timer owns so later slot overwrites
-// can invalidate the old timer precisely.
-func (a *timerGuardAnalyzer) bindValue(expr ast.Expr, binding *timerGuardBinding, scope *timerGuardScope) {
-	slots := a.timerSlotMap(expr, "", scope)
-	if slots != nil {
-		binding.slots = slots
+// applyRHS installs an RHS host shape on a target binding, joining an alias
+// group when the RHS is an alias or creating one for a fresh composite host.
+func (a *timerGuardAnalyzer) applyRHS(b *timerGuardBinding, st timerGuardRHSState) {
+	b.slots = timerGuardCopySlots(st.slots)
+	if st.group != 0 {
+		a.joinHostGroup(b, st.group)
+	} else if b.slots != nil {
+		a.newHostGroup(b)
+	} else {
+		b.group = 0
 	}
-	for _, id := range a.timerIDsInExpr(expr, scope) {
+}
+
+// bindValue associates a freshly declared name (including var declarations)
+// with the timer ids and host shape of its initializer.
+func (a *timerGuardAnalyzer) bindValue(expr ast.Expr, binding *timerGuardBinding, scope *timerGuardScope) {
+	st := a.timerGuardRHSState(expr, scope)
+	a.applyRHS(binding, st)
+	for _, id := range st.ids {
 		a.bindAlloc(binding, id)
 	}
 }
@@ -832,6 +851,7 @@ func timerGuardRootPath(lhs ast.Expr) (root string, path string, ok bool) {
 type timerGuardRHSState struct {
 	ids   []int
 	slots map[string][]int
+	group int
 }
 
 // timerGuardRHSState captures ids and slots of an RHS expression before any
@@ -840,18 +860,82 @@ type timerGuardRHSState struct {
 func (a *timerGuardAnalyzer) timerGuardRHSState(expr ast.Expr, scope *timerGuardScope) timerGuardRHSState {
 	st := timerGuardRHSState{ids: a.timerIDsInExpr(expr, scope)}
 	var slots map[string][]int
+	group := 0
 	if _, ok := timerGuardUnwrap(expr).(*ast.CompositeLit); ok {
 		slots = a.timerSlotMap(expr, "", scope)
 	} else if id, ok := timerGuardUnwrap(expr).(*ast.Ident); ok {
 		// Copy the nil-versus-empty sentinel too: an empty local composite
 		// host has a non-nil zero-length map and must stay tracked through an
 		// alias, whereas an external host keeps a nil map and escapes.
-		if b := scope.lookup(id.Name); b != nil && b.slots != nil {
-			slots = timerGuardCopySlots(b.slots)
+		if b := scope.lookup(id.Name); b != nil {
+			if b.slots != nil {
+				slots = timerGuardCopySlots(b.slots)
+			}
+			group = b.group
 		}
 	}
 	st.slots = timerGuardCopySlots(slots)
+	st.group = group
 	return st
+}
+
+// newHostGroup assigns a fresh alias-group id to a tracked composite host.
+func (a *timerGuardAnalyzer) newHostGroup(b *timerGuardBinding) int {
+	a.nextHostGroup++
+	id := a.nextHostGroup
+	b.group = id
+	a.hostGroups[id] = []*timerGuardBinding{b}
+	return id
+}
+
+// joinHostGroup links an alias binding to the referenced host group.
+func (a *timerGuardAnalyzer) joinHostGroup(b *timerGuardBinding, id int) {
+	if id == 0 {
+		b.group = 0
+		return
+	}
+	b.group = id
+	a.hostGroups[id] = append(a.hostGroups[id], b)
+}
+
+// syncHostGroup propagates the host's current slots and timer set to every
+// live alias in the same group, so a field write through one pointer alias is
+// visible through the others (including the variable later returned).
+func (a *timerGuardAnalyzer) syncHostGroup(src *timerGuardBinding) {
+	id := src.group
+	if id == 0 {
+		return
+	}
+	for _, member := range a.hostGroups[id] {
+		if member == nil || member.group != id {
+			continue
+		}
+		member.slots = timerGuardCopySlots(src.slots)
+		member.timers = append([]int(nil), src.timers...)
+	}
+}
+
+// groupTimerIDs unions timer ids currently reachable through any live alias.
+func (a *timerGuardAnalyzer) groupTimerIDs(b *timerGuardBinding) []int {
+	seen := map[int]bool{}
+	var ids []int
+	add := func(xs []int) {
+		for _, id := range xs {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	add(b.timers)
+	if b.group != 0 {
+		for _, member := range a.hostGroups[b.group] {
+			if member != nil && member.group == b.group {
+				add(member.timers)
+			}
+		}
+	}
+	return ids
 }
 
 func timerGuardCopySlots(in map[string][]int) map[string][]int {
@@ -946,6 +1030,8 @@ func (a *timerGuardAnalyzer) assignHostSlot(lhs ast.Expr, st timerGuardRHSState,
 		b.slots[path] = timerGuardUniqueIDs(st.ids)
 	}
 	timerGuardRecomputeTimers(b, oldSlotUnion)
+	// Keep every pointer alias of the same host in sync with this write.
+	a.syncHostGroup(b)
 }
 
 // bindAlloc links an allocation id to a binding and propagates any state the
@@ -987,7 +1073,9 @@ func (a *timerGuardAnalyzer) escapeBinding(b *timerGuardBinding) {
 	} else {
 		b.escaped = true
 	}
-	for _, id := range b.timers {
+	// Escape through any alias of the shared host exempts every timer
+	// currently reachable through the alias group.
+	for _, id := range a.groupTimerIDs(b) {
 		a.markAllocEscaped(id)
 	}
 }
@@ -1099,11 +1187,25 @@ func (a *timerGuardAnalyzer) mergeBranches(snap map[*timerGuardBinding]timerGuar
 			ids = append(ids, id)
 		}
 		sort.Ints(ids)
+		mergedGroup := 0
+		if len(branches) == 0 {
+			mergedGroup = before.group
+		}
+		for _, branch := range branches {
+			st, ok := branch[b]
+			if !ok {
+				continue
+			}
+			if st.group != 0 && mergedGroup == 0 {
+				mergedGroup = st.group
+			}
+		}
 		b.timers = ids
 		if !hasSlots {
 			// No branch ever tracked this host as a local composite literal;
 			// keep the nil sentinel so field/index writes escape.
 			b.slots = nil
+			b.group = 0
 		} else {
 			b.slots = map[string][]int{}
 			for path, set := range slotSet {
@@ -1114,6 +1216,7 @@ func (a *timerGuardAnalyzer) mergeBranches(snap map[*timerGuardBinding]timerGuar
 				sort.Ints(slotIDs)
 				b.slots[path] = slotIDs
 			}
+			b.group = mergedGroup
 		}
 		b.stopped = stopped
 		b.escaped = escaped
@@ -1154,13 +1257,14 @@ func (a *timerGuardAnalyzer) walkAssign(s *ast.AssignStmt, scope *timerGuardScop
 				// discard its previous value state (closure flags persist).
 				binding.timers = nil
 				binding.slots = nil
+				binding.group = 0
 				binding.stopped = false
 				binding.escaped = false
 			} else {
 				binding = scope.declare(id.Name)
 			}
 			if i < len(rhsStates) {
-				binding.slots = timerGuardCopySlots(rhsStates[i].slots)
+				a.applyRHS(binding, rhsStates[i])
 				for _, timerID := range rhsStates[i].ids {
 					a.bindAlloc(binding, timerID)
 				}
@@ -1192,7 +1296,7 @@ func (a *timerGuardAnalyzer) walkAssign(s *ast.AssignStmt, scope *timerGuardScop
 				existing.timers = nil
 				existing.stopped = false
 				existing.escaped = false
-				existing.slots = timerGuardCopySlots(st.slots)
+				a.applyRHS(existing, st)
 				for _, timerID := range st.ids {
 					a.bindAlloc(existing, timerID)
 				}
