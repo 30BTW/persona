@@ -100,6 +100,8 @@ type LiveTranscriber struct {
 	ackAt    time.Time // when it last did
 	behindAt time.Time // since when its audio is skipped, zero while it keeps up
 
+	billed float64 // the seconds it was billed so far; the read pump's own
+
 	// done is closed by the read pump when it exits, making the run drainable.
 	done     chan struct{}
 	doneOnce sync.Once
@@ -662,6 +664,18 @@ func (lt *LiveTranscriber) readLoop(ctx context.Context) {
 	}
 }
 
+// addUsage adds the seconds a live job was billed to what the recording keeps, for diagnostics only.
+func (s *Service) addUsage(id string, seconds float64) {
+	if docs, ok := s.docs.(interface {
+		UpdateTranscription(context.Context, string, func(*docwriter.TranscriptionInfo) (bool, error)) error
+	}); ok {
+		_ = docs.UpdateTranscription(context.Background(), id, func(tr *docwriter.TranscriptionInfo) (bool, error) {
+			tr.UsageSeconds += seconds
+			return true, nil
+		})
+	}
+}
+
 func (lt *LiveTranscriber) handleFrame(frame wire.TranscriptionFrame) {
 	switch frame.Type {
 	case wire.TFReady:
@@ -691,6 +705,11 @@ func (lt *LiveTranscriber) handleFrame(frame wire.TranscriptionFrame) {
 		exact := lt.exact
 		lt.mu.Unlock()
 		lt.s.takeSentence(lt.id, sg, exact)
+	case wire.TFUsage:
+		if more := frame.Seconds - lt.billed; more > 0 {
+			lt.billed = frame.Seconds
+			lt.s.addUsage(lt.id, more)
+		}
 	case wire.TFError:
 		if !frame.Fatal {
 			return // the job goes on

@@ -40,6 +40,27 @@ type FinalProgressKeeper interface {
 	SaveFinalProgress(ctx context.Context, id string, windows []livealgo.FinalWindow, done int64) error
 }
 
+// HeldAudio reads the audio held at or after sample from: the sample it starts
+// at, its PCM, and the sample to read on from. No PCM: there is none left.
+type HeldAudio = func(ctx context.Context, from int64) (at int64, pcm []byte, next int64, err error)
+
+// StreamFinalPassRunner runs the audio a pass has left as one job, when it
+// Streams: a job's speaker labels mean the same voice only within that job. It
+// keeps its own progress, and returns windows with those it finished added, also
+// when it fails, and the sample it is done to: the audio after that goes window
+// by window.
+type StreamFinalPassRunner interface {
+	Streams() bool
+	RunStream(ctx context.Context, id string, windows []livealgo.FinalWindow, from int64, audio HeldAudio) (all []livealgo.FinalWindow, done int64, err error)
+}
+
+// finalWindowBytes is the PCM one job gets when the pass goes window by window.
+const finalWindowBytes = int64(1 << 20)
+
+// FinalWindowSamples is that in samples: the most a pass that was cut off sends
+// again, whichever way it goes.
+const FinalWindowSamples = finalWindowBytes / 2
+
 // finalPassSlack is what a pass may take beyond its audio's own length.
 const finalPassSlack = 5 * time.Minute
 
@@ -124,7 +145,6 @@ func (s *Service) RunFinalPass(ctx context.Context, id string, runner any) (*Fin
 // it fails. Each is saved before the next one is asked for.
 func (s *Service) replayHeld(ctx context.Context, id string, runner any, keeper FinalProgressKeeper,
 	windows []livealgo.FinalWindow, done int64) ([]livealgo.FinalWindow, error) {
-	const windowBytes = int64(1 << 20)
 	state, err := s.audio.State(ctx, id)
 	if err != nil {
 		return windows, err
@@ -143,6 +163,27 @@ func (s *Service) replayHeld(ctx context.Context, id string, runner any, keeper 
 	runCtx, cancel := context.WithTimeout(ctx, finalPassLimit(left))
 	defer cancel()
 
+	if stream, ok := runner.(StreamFinalPassRunner); ok && stream.Streams() {
+		windows, done, err = stream.RunStream(runCtx, id, windows, done, func(ctx context.Context, from int64) (int64, []byte, int64, error) {
+			if s.Quiescing() {
+				return 0, nil, 0, ErrQuiescing
+			}
+			for _, span := range spans {
+				at := max(from, span[0])
+				if at >= span[1] {
+					continue
+				}
+				r, err := s.audio.ReadRange(ctx, id, at, finalWindowBytes)
+				if err != nil || len(r.pcm) > 0 {
+					return at, r.pcm, r.next, err
+				}
+			}
+			return 0, nil, 0, nil
+		})
+		if err != nil {
+			return windows, err
+		}
+	}
 	for _, span := range spans {
 		from, end := max(span[0], done), span[1]
 		for from < end {
@@ -152,7 +193,7 @@ func (s *Service) replayHeld(ctx context.Context, id string, runner any, keeper 
 			if s.Quiescing() {
 				return windows, ErrQuiescing
 			}
-			r, err := s.audio.ReadRange(runCtx, id, from, windowBytes)
+			r, err := s.audio.ReadRange(runCtx, id, from, finalWindowBytes)
 			if err != nil {
 				return windows, err
 			}

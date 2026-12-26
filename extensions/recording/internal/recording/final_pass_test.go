@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/capturelive"
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/docwriter"
+	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/livealgo"
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/transcribeport"
 	"github.com/nwverse/persona/sdk/go/kbdoc"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -150,13 +151,30 @@ type finalDocs struct {
 	meta docwriter.Meta
 	tr   docwriter.TranscriptionInfo
 	hub  docwriter.HubTranscript
+
+	record  []docwriter.Segment                   // the transcript of record
+	cleared bool                                  // the owner deleted the speakers
+	imports []docwriter.SpeakerTurnsImportRequest // the speaker timelines stored
+	stateAt []string                              // and the transcription's state when each was
+}
+
+func (d *finalDocs) TranscriptOfRecord(context.Context, string) ([]docwriter.Segment, error) {
+	return d.record, nil
+}
+
+func (d *finalDocs) ImportSpeakerTurns(_ context.Context, _ string, req docwriter.SpeakerTurnsImportRequest) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.imports, d.stateAt = append(d.imports, req), append(d.stateAt, d.tr.State+" "+d.hub.Pass)
+	return true, docwriter.ValidateSpeakerImportRequest(req)
 }
 
 func (d *finalDocs) ReadRecordingState(context.Context, string) (*docwriter.RecordingState, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	meta, tr := d.meta, d.tr
-	return &docwriter.RecordingState{Meta: &meta, Transcription: &tr, HubTranscribed: true, Stopped: meta.Stopped()}, nil
+	return &docwriter.RecordingState{Meta: &meta, Transcription: &tr, HubTranscribed: true, Stopped: meta.Stopped(),
+		SpeakerSupported: true, SpeakersCleared: d.cleared}, nil
 }
 
 func (d *finalDocs) ReadLiveContext(context.Context, string) (*docwriter.LiveContext, error) {
@@ -254,7 +272,11 @@ func newFinalRig(t *testing.T, seconds float64, ago time.Duration, held ...[2]fl
 		tr:   docwriter.TranscriptionInfo{Mode: "hub", State: "live", End: seconds, CompleteAt: now.Add(-ago)},
 	}}
 	rig.start = func() {
-		capture, err := capturelive.New(capturelive.WithToken("t"), capturelive.WithAudioClient(audioClient))
+		capture, err := capturelive.New(capturelive.WithToken("t"), capturelive.WithAudioClient(audioClient),
+			capturelive.WithHubSegments(func(ctx context.Context, id string) ([]livealgo.TranscriptSegment, error) {
+				h, err := rig.docs.ReadHubTranscript(ctx, id)
+				return algoSegments(h.Segments), err
+			}))
 		if err != nil {
 			t.Fatal(err)
 		}
