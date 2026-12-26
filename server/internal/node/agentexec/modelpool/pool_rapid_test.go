@@ -38,23 +38,23 @@ func rpKey(launcher string) WarmKey {
 }
 
 // startOrReuse drives acquire + worker registration exactly like the node caller.
-func startOrReuse(t *testing.T, p *Pool, key WarmKey) (*fakeWorker, Worker, bool) {
+func startOrReuse(t *testing.T, p *Pool, key WarmKey) (*fakeWorker, Worker, uint64, bool) {
 	t.Helper()
-	reused, victim, acquired := p.Acquire(key, "hello")
+	reused, victim, gen, acquired := p.Acquire(key, "hello")
 	if !acquired {
-		return nil, victim, false
+		return nil, victim, 0, false
 	}
 	if victim != nil {
 		victim.Destroy()
 	}
 	if w, ok := reused.(*fakeWorker); ok && w != nil {
-		return w, nil, true
+		return w, nil, gen, true
 	}
 	w := newFakeWorker(key)
-	if !p.SetActive(key.Proc(), w) {
+	if !p.SetActive(key.Proc(), gen, w) {
 		t.Fatal("SetActive rejected after acquire")
 	}
-	return w, nil, true
+	return w, nil, gen, true
 }
 
 // TestRapidPoolSelectionLRU fills a generated-capacity pool, touches keys in a generated order, and proves the next
@@ -74,12 +74,12 @@ func TestRapidPoolSelectionLRU(t *testing.T) {
 		for i := range maxWorkers {
 			key := rpKey("k" + string(rune('a'+i)))
 			keys[i] = key
-			w, _, ok := startOrReuse(t, p, key)
+			w, _, gen, ok := startOrReuse(t, p, key)
 			if !ok {
 				t.Fatal("initial fill acquire rejected")
 			}
 			workers[key.Proc().LauncherKey()] = w
-			p.Release(key.Proc(), w, true, false)
+			p.Release(key.Proc(), gen, w, true, false)
 			tick++
 			lastTouch[key.Proc().LauncherKey()] = tick
 		}
@@ -89,11 +89,11 @@ func TestRapidPoolSelectionLRU(t *testing.T) {
 		for range touches {
 			idx := rapid.IntRange(0, maxWorkers-1).Draw(rt, "idx")
 			key := keys[idx]
-			w, _, ok := startOrReuse(t, p, key)
+			w, _, gen, ok := startOrReuse(t, p, key)
 			if !ok {
 				t.Fatal("touch acquire rejected")
 			}
-			p.Release(key.Proc(), w, true, false)
+			p.Release(key.Proc(), gen, w, true, false)
 			tick++
 			lastTouch[key.Proc().LauncherKey()] = tick
 		}
@@ -108,7 +108,7 @@ func TestRapidPoolSelectionLRU(t *testing.T) {
 		}
 
 		fresh := rpKey("fresh")
-		_, victim, acquired := p.Acquire(fresh, "hello")
+		_, victim, _, acquired := p.Acquire(fresh, "hello")
 		if !acquired {
 			t.Fatal("new key on all-idle full pool must evict and acquire")
 		}
@@ -130,23 +130,27 @@ func TestRapidPoolBusyRejection(t *testing.T) {
 		defer p.Close()
 
 		keys := []WarmKey{rpKey("a"), rpKey("b"), rpKey("c"), rpKey("d")}
-		var held []*fakeWorker
+		type lease struct {
+			w   *fakeWorker
+			gen uint64
+		}
+		var held []lease
 		for i := 0; i < maxWorkers; i++ {
-			w, _, ok := startOrReuse(t, p, keys[i])
+			w, _, gen, ok := startOrReuse(t, p, keys[i])
 			if !ok {
 				t.Fatal("fill acquire rejected")
 			}
-			held = append(held, w) // left busy
+			held = append(held, lease{w: w, gen: gen}) // left busy
 		}
-		if _, _, acquired := p.Acquire(keys[maxWorkers], "hello"); acquired {
+		if _, _, _, acquired := p.Acquire(keys[maxWorkers], "hello"); acquired {
 			t.Fatal("full all-busy pool must reject a new key")
 		}
-		if _, _, acquired := p.Acquire(keys[0], "hello"); acquired {
+		if _, _, _, acquired := p.Acquire(keys[0], "hello"); acquired {
 			t.Fatal("busy key must reject a second request")
 		}
 		// Free the first slot; the key can be acquired again.
-		p.Release(keys[0].Proc(), held[0], false, false)
-		if _, _, acquired := p.Acquire(keys[0], "hello"); !acquired {
+		p.Release(keys[0].Proc(), held[0].gen, held[0].w, false, false)
+		if _, _, _, acquired := p.Acquire(keys[0], "hello"); !acquired {
 			t.Fatal("acquire after release must succeed")
 		}
 	})
@@ -162,12 +166,12 @@ func TestRapidPoolRotation(t *testing.T) {
 
 		var w *fakeWorker
 		for i := 1; i <= maxReq; i++ {
-			rw, _, ok := startOrReuse(t, p, key)
+			rw, _, gen, ok := startOrReuse(t, p, key)
 			if !ok {
 				t.Fatal("acquire rejected")
 			}
 			w = rw
-			p.Release(key.Proc(), w, true, true)
+			p.Release(key.Proc(), gen, w, true, true)
 			if i < maxReq && w.destroyCount.Load() != 0 {
 				t.Fatalf("worker rotated early at request %d/%d", i, maxReq)
 			}
@@ -188,11 +192,11 @@ func TestRapidPoolGenerationGuard(t *testing.T) {
 		p := NewPool()
 		defer p.Close()
 		key := rpKey("gen")
-		w, _, ok := startOrReuse(t, p, key)
+		w, _, acqGen, ok := startOrReuse(t, p, key)
 		if !ok {
 			t.Fatal("acquire failed")
 		}
-		p.Release(key.Proc(), w, true, true) // arms the timer with the current generation
+		p.Release(key.Proc(), acqGen, w, true, true) // arms the timer with the current generation
 
 		p.Lock()
 		gen := p.slots[key.Proc()].idleGen
@@ -230,7 +234,7 @@ func TestRapidPoolConcurrentRelease(t *testing.T) {
 				defer wg.Done()
 				for i := 0; i < iterations; i++ {
 					key := keys[(g+i)%len(keys)]
-					reused, victim, acquired := p.Acquire(key, "hello")
+					reused, victim, gen, acquired := p.Acquire(key, "hello")
 					if victim != nil {
 						victim.Destroy()
 					}
@@ -240,9 +244,9 @@ func TestRapidPoolConcurrentRelease(t *testing.T) {
 					w, ok := reused.(*fakeWorker)
 					if !ok || w == nil {
 						w = newFakeWorker(key)
-						p.SetActive(key.Proc(), w)
+						p.SetActive(key.Proc(), gen, w)
 					}
-					p.Release(key.Proc(), w, i%3 != 0, true)
+					p.Release(key.Proc(), gen, w, i%3 != 0, true)
 					if p.SlotCount() > 3 {
 						t.Errorf("slot cap violated: %d", p.SlotCount())
 						return
@@ -275,34 +279,36 @@ func TestPoolSetActiveAndReleaseAfterStopProfile(t *testing.T) {
 	defer p.Close()
 
 	key := rpKey("profile-a")
-	if _, _, ok := p.Acquire(key, "hello"); !ok {
+	_, _, gen1, ok := p.Acquire(key, "hello")
+	if !ok {
 		t.Fatal("initial acquire failed")
 	}
 	// Profile drain removes the slot while worker w1 is still starting up.
 	p.StopProfile("profile-a")
 	w1 := newFakeWorker(key)
-	if p.SetActive(key.Proc(), w1) {
+	if p.SetActive(key.Proc(), gen1, w1) {
 		t.Fatal("SetActive succeeded after StopProfile evicted the slot")
 	}
-	p.Release(key.Proc(), w1, false, false)
+	p.Release(key.Proc(), gen1, w1, false, false)
 	if w1.destroyCount.Load() != 1 {
 		t.Fatalf("evicted w1 destroyCount = %d, want 1", w1.destroyCount.Load())
 	}
 
 	// Re-acquire by a newer caller (w2) after StopProfile: stale caller's SetActive and Release
 	// must never clobber w2's active slot.
-	if _, _, ok := p.Acquire(key, "hello"); !ok {
+	_, _, gen2, ok := p.Acquire(key, "hello")
+	if !ok {
 		t.Fatal("second acquire failed")
 	}
 	w2 := newFakeWorker(key)
-	if !p.SetActive(key.Proc(), w2) {
+	if !p.SetActive(key.Proc(), gen2, w2) {
 		t.Fatal("SetActive rejected valid w2")
 	}
 	staleW := newFakeWorker(key)
-	if p.SetActive(key.Proc(), staleW) {
+	if p.SetActive(key.Proc(), gen1, staleW) {
 		t.Fatal("SetActive overwrote an active slot holding a different worker")
 	}
-	p.Release(key.Proc(), staleW, false, false)
+	p.Release(key.Proc(), gen1, staleW, false, false)
 	if staleW.destroyCount.Load() != 1 {
 		t.Fatalf("staleW destroyCount = %d, want 1", staleW.destroyCount.Load())
 	}
@@ -313,14 +319,69 @@ func TestPoolSetActiveAndReleaseAfterStopProfile(t *testing.T) {
 		t.Fatalf("WorkerForLauncher after stale Release = %v, want w2", got)
 	}
 	// A stale caller whose startup failed (w == nil) must also leave w2's slot intact.
-	p.Release(key.Proc(), nil, false, false)
+	p.Release(key.Proc(), gen1, nil, false, false)
 	if got := p.WorkerForLauncher("profile-a"); got != w2 {
 		t.Fatalf("WorkerForLauncher after nil stale Release = %v, want w2", got)
 	}
-	if _, _, ok := p.Acquire(key, "hello"); ok {
+	if _, _, _, ok := p.Acquire(key, "hello"); ok {
 		t.Fatal("stale Release cleared busy flag on w2's active slot")
 	}
-	p.Release(key.Proc(), w2, true, true)
+	p.Release(key.Proc(), gen2, w2, true, true)
+	// Duplicate Release on an already-idle slot must not destroy the idle worker or drop the slot.
+	p.Release(key.Proc(), gen2, w2, false, false)
+	if w2.destroyCount.Load() != 0 {
+		t.Fatalf("duplicate Release destroyed idle w2: destroyCount = %d", w2.destroyCount.Load())
+	}
+	if got := p.WorkerForLauncher("profile-a"); got != w2 {
+		t.Fatalf("duplicate Release dropped idle w2: got %v", got)
+	}
+}
+
+func TestPoolStopProfileNilWorkerWindowGuardsStaleCaller(t *testing.T) {
+	p := NewPool()
+	defer p.Close()
+
+	key := rpKey("profile-drain")
+	// Caller 1 acquires slot, then StopProfile drains it while Caller 1 is starting.
+	_, _, gen1, ok := p.Acquire(key, "hello")
+	if !ok {
+		t.Fatal("caller 1 acquire failed")
+	}
+	p.StopProfile("profile-drain")
+
+	// Caller 2 re-acquires the same ProcKey; its replacement slot is busy with worker == nil.
+	_, _, gen2, ok := p.Acquire(key, "hello")
+	if !ok {
+		t.Fatal("caller 2 acquire failed")
+	}
+
+	// Stale Caller 1 calls SetActive during Caller 2's nil-worker window: must be rejected.
+	staleW := newFakeWorker(key)
+	if p.SetActive(key.Proc(), gen1, staleW) {
+		t.Fatal("stale SetActive claimed replacement slot during nil-worker window")
+	}
+	p.Release(key.Proc(), gen1, staleW, false, false)
+	if staleW.destroyCount.Load() != 1 {
+		t.Fatalf("staleW destroyCount = %d, want 1", staleW.destroyCount.Load())
+	}
+	// Stale Caller 1 calls failed Release(w=nil) during Caller 2's nil-worker window: must not drop Caller 2's slot.
+	p.Release(key.Proc(), gen1, nil, false, false)
+	if _, _, _, ok := p.Acquire(key, "hello"); ok {
+		t.Fatal("stale nil Release freed Caller 2's starting slot")
+	}
+
+	// Caller 2 finishes startup and owns the slot cleanly.
+	w2 := newFakeWorker(key)
+	if !p.SetActive(key.Proc(), gen2, w2) {
+		t.Fatal("Caller 2 SetActive rejected after stale interleavings")
+	}
+	p.Release(key.Proc(), gen2, w2, true, true)
+	if w2.destroyCount.Load() != 0 {
+		t.Fatalf("w2 destroyed unexpectedly: %d", w2.destroyCount.Load())
+	}
+	if got := p.WorkerForLauncher("profile-drain"); got != w2 {
+		t.Fatalf("WorkerForLauncher = %v, want w2", got)
+	}
 }
 
 func TestPoolWorkerLookupsSkipNilAndPickMostRecent(t *testing.T) {
@@ -334,20 +395,21 @@ func TestPoolWorkerLookupsSkipNilAndPickMostRecent(t *testing.T) {
 	k2 := NewWarmKey(NewProcKey("launcher-a", fp2), "", [32]byte{}, "", "")
 	k3 := NewWarmKey(NewProcKey("launcher-a", fp3), "", [32]byte{}, "", "")
 
-	w1, _, ok := startOrReuse(t, p, k1)
+	w1, _, gen1, ok := startOrReuse(t, p, k1)
 	if !ok {
 		t.Fatal("acquire k1 failed")
 	}
-	p.Release(k1.Proc(), w1, true, false)
+	p.Release(k1.Proc(), gen1, w1, true, false)
 
-	w2, _, ok := startOrReuse(t, p, k2)
+	w2, _, gen2, ok := startOrReuse(t, p, k2)
 	if !ok {
 		t.Fatal("acquire k2 failed")
 	}
-	p.Release(k2.Proc(), w2, true, false)
+	p.Release(k2.Proc(), gen2, w2, true, false)
 
 	// Acquire k3 without calling SetActive yet (cold-starting slot with worker == nil and newest lastUsed).
-	if _, _, ok := p.Acquire(k3, "hello"); !ok {
+	_, _, gen3, ok := p.Acquire(k3, "hello")
+	if !ok {
 		t.Fatal("acquire k3 failed")
 	}
 
@@ -364,7 +426,7 @@ func TestPoolWorkerLookupsSkipNilAndPickMostRecent(t *testing.T) {
 			t.Fatalf("WorkersByLauncher()[launcher-a] = %v, want w2", got)
 		}
 	}
-	p.Release(k3.Proc(), nil, false, false)
+	p.Release(k3.Proc(), gen3, nil, false, false)
 }
 
 func TestDefaultOutputSanitizerAndResolveCodexCommandBounds(t *testing.T) {
@@ -403,24 +465,25 @@ func TestRapidPoolStopProfileAndLookupInvariants(t *testing.T) {
 		}
 		type pending struct {
 			key WarmKey
+			gen uint64
 			w   *fakeWorker
 		}
 		var starting []pending
 		steps := rapid.IntRange(5, 30).Draw(rt, "steps")
 		for range steps {
-			op := rapid.IntRange(0, 3).Draw(rt, "op")
+			op := rapid.IntRange(0, 4).Draw(rt, "op")
 			switch op {
 			case 0: // Acquire (leave starting without SetActive yet)
 				k := keys[rapid.IntRange(0, len(keys)-1).Draw(rt, "k")]
-				reused, victim, ok := p.Acquire(k, "hi")
+				reused, victim, gen, ok := p.Acquire(k, "hi")
 				if victim != nil {
 					victim.Destroy()
 				}
 				if ok {
 					if rw, ok := reused.(*fakeWorker); ok && rw != nil {
-						starting = append(starting, pending{key: k, w: rw})
+						starting = append(starting, pending{key: k, gen: gen, w: rw})
 					} else {
-						starting = append(starting, pending{key: k, w: newFakeWorker(k)})
+						starting = append(starting, pending{key: k, gen: gen, w: newFakeWorker(k)})
 					}
 				}
 			case 1: // SetActive + Release on a pending entry
@@ -430,13 +493,24 @@ func TestRapidPoolStopProfileAndLookupInvariants(t *testing.T) {
 				idx := rapid.IntRange(0, len(starting)-1).Draw(rt, "idx")
 				item := starting[idx]
 				starting = append(starting[:idx], starting[idx+1:]...)
-				active := p.SetActive(item.key.Proc(), item.w)
+				active := p.SetActive(item.key.Proc(), item.gen, item.w)
 				keep := active && rapid.Bool().Draw(rt, "keep")
-				p.Release(item.key.Proc(), item.w, keep, active)
-			case 2: // StopProfile
+				p.Release(item.key.Proc(), item.gen, item.w, keep, active)
+			case 2: // Failed startup Release(nil) on a pending entry (tests nil-worker window)
+				if len(starting) == 0 {
+					continue
+				}
+				idx := rapid.IntRange(0, len(starting)-1).Draw(rt, "idx")
+				item := starting[idx]
+				starting = append(starting[:idx], starting[idx+1:]...)
+				p.Release(item.key.Proc(), item.gen, nil, false, false)
+			case 3: // StopProfile
 				l := launchers[rapid.IntRange(0, len(launchers)-1).Draw(rt, "l")]
 				p.StopProfile(l)
-			case 3: // Verify SoleWorker / WorkerForLauncher invariants
+			case 4: // Verify SoleWorker / WorkerForLauncher invariants and slot cap
+				if p.SlotCount() > 4 {
+					rt.Fatalf("SlotCount() = %d > 4", p.SlotCount())
+				}
 				byL := p.WorkersByLauncher()
 				if len(byL) > 0 && p.SoleWorker() == nil {
 					rt.Fatalf("SoleWorker() == nil while WorkersByLauncher has %d live workers", len(byL))
@@ -449,7 +523,7 @@ func TestRapidPoolStopProfileAndLookupInvariants(t *testing.T) {
 			}
 		}
 		for _, item := range starting {
-			p.Release(item.key.Proc(), item.w, false, false)
+			p.Release(item.key.Proc(), item.gen, item.w, false, false)
 		}
 	})
 }

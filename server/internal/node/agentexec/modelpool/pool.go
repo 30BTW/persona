@@ -60,11 +60,12 @@ func WithOnIdleEvict(fn func()) Option {
 
 // slot is one process key's place in the pool.
 type slot struct {
-	worker    Worker
-	busy      bool
-	idleTimer *time.Timer
-	idleGen   uint64
-	lastUsed  uint64
+	worker     Worker
+	busy       bool
+	acquireGen uint64
+	idleTimer  *time.Timer
+	idleGen    uint64
+	lastUsed   uint64
 }
 
 // Pool is the warm-worker scheduling state machine: one slot per process key, LRU eviction of idle victims,
@@ -235,23 +236,24 @@ func (p *Pool) RecordCommands(launcherKey string, cmds []string) {
 // Acquire reserves key's process slot. See the package documentation for the full decision table.
 //
 // acquired is false when the caller must run cold. reused is the live worker to serve with when one is available;
-// toDestroy is a worker the caller destroys outside the lock (stale replacement or LRU victim).
-func (p *Pool) Acquire(key WarmKey, prompt string) (reused Worker, toDestroy Worker, acquired bool) {
+// toDestroy is a worker the caller destroys outside the lock (stale replacement or LRU victim); gen identifies this
+// acquisition for SetActive and Release so stale callers cannot interfere across profile drains and re-acquisitions.
+func (p *Pool) Acquire(key WarmKey, prompt string) (reused Worker, toDestroy Worker, gen uint64, acquired bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	proc := key.Proc()
 	if _, unsupported := p.unsupported[proc.LauncherKey()]; p.closed || unsupported {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	if PromptMatchesSlashCommand(prompt, p.stage1CommandsLocked(proc.LauncherKey())) {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	sl := p.slots[proc]
 	if sl == nil {
 		if len(p.slots) >= p.maxProcs() {
 			victimKey, victim := p.lruIdleLocked()
 			if victim == nil {
-				return nil, nil, false
+				return nil, nil, 0, false
 			}
 			victim.stopIdleTimerLocked()
 			delete(p.slots, victimKey)
@@ -260,21 +262,23 @@ func (p *Pool) Acquire(key WarmKey, prompt string) (reused Worker, toDestroy Wor
 		sl = &slot{}
 		p.slots[proc] = sl
 	} else if sl.busy {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	sl.busy = true
 	sl.stopIdleTimerLocked()
 	p.gen++
-	sl.idleGen = p.gen
-	sl.lastUsed = p.gen
+	gen = p.gen
+	sl.acquireGen = gen
+	sl.idleGen = gen
+	sl.lastUsed = gen
 	if w := sl.worker; w != nil {
 		if w.WarmKey() == key && w.Alive() && w.Requests() < p.maxReq() {
-			return w, toDestroy, true
+			return w, toDestroy, gen, true
 		}
 		sl.worker = nil
 		toDestroy = w
 	}
-	return nil, toDestroy, true
+	return nil, toDestroy, gen, true
 }
 
 // lruIdleLocked is the idle slot used least recently, or nil when every slot is busy.
@@ -313,38 +317,42 @@ func (p *Pool) stage1CommandsLocked(launcherKey string) map[string]struct{} {
 	return cmds
 }
 
-// SetActive records w as the worker of key's held slot. False when the pool closed
-// or key's slot was evicted or reassigned to another worker meanwhile.
-func (p *Pool) SetActive(key ProcKey, w Worker) bool {
+// SetActive records w as the worker of key's held slot for acquisition gen. False when the pool closed
+// or key's slot was evicted or reassigned to another acquisition meanwhile.
+func (p *Pool) SetActive(key ProcKey, gen uint64, w Worker) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.closed {
+	if p.closed || gen == 0 {
 		return false
 	}
 	s := p.slots[key]
-	if s == nil || !s.busy || (s.worker != nil && s.worker != w) {
+	if s == nil || !s.busy || s.acquireGen != gen || (s.worker != nil && s.worker != w) {
 		return false
 	}
 	s.worker = w
 	return true
 }
 
-// Release finishes key's acquired slot. When keep is true the worker is retained idle (or rotated at the request
-// cap) and its eviction timer is armed. When keep is false the slot is freed and w destroyed.
-func (p *Pool) Release(key ProcKey, w Worker, keep bool, countRequest bool) {
+// Release finishes key's acquired slot for acquisition gen. When keep is true the worker is retained idle (or rotated
+// at the request cap) and its eviction timer is armed. When keep is false the slot is freed and w destroyed.
+func (p *Pool) Release(key ProcKey, gen uint64, w Worker, keep bool, countRequest bool) {
 	var destroyW Worker
 
 	p.mu.Lock()
 	sl := p.slots[key]
-	if sl != nil && sl.worker != nil && sl.worker != w {
+	if sl != nil && (!sl.busy || sl.acquireGen != gen || (sl.worker != nil && sl.worker != w)) {
+		if w != nil && sl.worker != w {
+			destroyW = w
+		}
 		p.mu.Unlock()
-		if w != nil {
-			w.Destroy()
+		if destroyW != nil {
+			destroyW.Destroy()
 		}
 		return
 	}
 	if sl != nil {
 		sl.busy = false
+		sl.acquireGen = 0
 	}
 	switch {
 	case !keep || w == nil || p.closed || sl == nil || !w.Alive():
@@ -363,11 +371,11 @@ func (p *Pool) Release(key ProcKey, w Worker, keep bool, countRequest bool) {
 		}
 		sl.worker = w
 		p.gen++
-		gen := p.gen
-		sl.idleGen = gen
-		sl.lastUsed = gen
+		idleGen := p.gen
+		sl.idleGen = idleGen
+		sl.lastUsed = idleGen
 		sl.idleTimer = time.AfterFunc(p.ttl(), func() {
-			p.EvictIfIdle(key, gen)
+			p.EvictIfIdle(key, idleGen)
 		})
 	}
 	p.mu.Unlock()
