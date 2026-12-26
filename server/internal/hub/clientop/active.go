@@ -46,6 +46,7 @@ func (a *ActiveOps) EnterAdmit(id string) (promote func() func(), abort func(), 
 
 	var done sync.Once
 	var relOnce sync.Once
+	promoted := false
 	promote = func() func() {
 		done.Do(func() {
 			a.mu.Lock()
@@ -55,7 +56,11 @@ func (a *ActiveOps) EnterAdmit(id string) (promote func() func(), abort func(), 
 			}
 			a.active[id]++
 			a.mu.Unlock()
+			promoted = true
 		})
+		if !promoted {
+			return func() {}
+		}
 		return func() {
 			relOnce.Do(func() { a.release(id) })
 		}

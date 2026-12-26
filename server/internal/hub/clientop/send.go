@@ -189,11 +189,21 @@ func ConvergeSendResult(status int, body []byte) (proto.MessageSendStatus, []byt
 func ensureDeliveredUnknown(body []byte) []byte {
 	var obj map[string]any
 	if len(body) > 0 && json.Unmarshal(body, &obj) == nil && obj != nil {
-		if _, exists := obj["delivered"]; !exists {
-			obj["delivered"] = "unknown"
-			if b, err := json.Marshal(obj); err == nil {
-				return append(b, '\n')
+		for k, v := range obj {
+			if strings.EqualFold(k, "delivered") {
+				if s, ok := v.(string); ok && s != "" {
+					return body
+				}
 			}
+		}
+		for k := range obj {
+			if k != "delivered" && strings.EqualFold(k, "delivered") {
+				delete(obj, k)
+			}
+		}
+		obj["delivered"] = "unknown"
+		if b, err := json.Marshal(obj); err == nil {
+			return append(b, '\n')
 		}
 		return body
 	}

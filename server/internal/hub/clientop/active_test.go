@@ -65,3 +65,27 @@ func TestActiveOpsEnterAdmitBlocksDuplicateAndActive(t *testing.T) {
 	}
 	promote()()
 }
+
+func TestActiveOpsPromoteAfterAbortDoesNotDecrementActive(t *testing.T) {
+	var ops ActiveOps
+	const id = "22222222-2222-2222-2222-222222222222"
+
+	promote, abort, ok := ops.EnterAdmit(id)
+	if !ok {
+		t.Fatal("EnterAdmit failed")
+	}
+	abort()
+
+	// Another holder legitimately acquires id after abort cleared the admission slot.
+	holderRelease := ops.Acquire(id)
+	defer holderRelease()
+
+	// Calling promote() and its returned release callback after abort() must be a no-op
+	// and must not decrement or clear the live holder's active reference.
+	staleRelease := promote()
+	staleRelease()
+
+	if _, _, dup := ops.EnterAdmit(id); dup {
+		t.Fatal("stale promote() release after abort() cleared live active holder")
+	}
+}
