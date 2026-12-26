@@ -306,3 +306,76 @@ test('includeIde projects assistant tool_use blocks with proto.Item tool_name, t
   assert.equal('name' in toolItems[1], false)
   assert.equal('input' in toolItems[1], false)
 })
+
+test('transcriptTitle and snapshot skip empty user_query wrappers and fall back cleanly', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'persona-cursor-empty-wrap-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const transcripts = join(root, 'projects', 'project', 'agent-transcripts')
+  await mkdir(transcripts, { recursive: true })
+
+  // Case 1: first user message has only an empty <user_query> wrapper, second user message has the real prompt.
+  const withLater = join(transcripts, cli + '.jsonl')
+  await writeFile(withLater, [
+    JSON.stringify({
+      role: 'user',
+      message: { content: [{ type: 'text', text: '<timestamp>2026-01-01T00:00:00Z</timestamp>\n<user_query>\n   \n</user_query>' }] },
+    }),
+    JSON.stringify({
+      role: 'user',
+      message: { content: [{ type: 'text', text: '<user_query>\nReal second prompt\n</user_query>' }] },
+    }),
+    line('assistant', 'Answer'),
+  ].join('\n') + '\n')
+
+  // Case 2: only empty <user_query> wrapper in the transcript -> must fall back to "Cursor CLI".
+  const onlyEmpty = join(transcripts, editor + '.jsonl')
+  await writeFile(onlyEmpty, [
+    JSON.stringify({
+      role: 'user',
+      message: { content: [{ type: 'text', text: '<user_query></user_query>' }] },
+    }),
+    line('assistant', 'Silent'),
+  ].join('\n') + '\n')
+
+  const store = cursorStore(root, { includeIde: true })
+  await store.refresh()
+  const byId = Object.fromEntries(store.rows().map(r => [r.session_id, r]))
+
+  assert.equal(byId['cursor-cli-' + cli]?.title, 'Real second prompt', 'empty <user_query> wrapper must be skipped for title')
+  assert.equal(byId['cursor-cli-' + editor]?.title, 'Cursor CLI', 'transcript with only empty <user_query> must fall back to Cursor CLI')
+
+  const items1 = (await store.items({ session_id: 'cursor-cli-' + cli, limit: 20 })).items
+  assert.deepEqual(items1.map(i => [i.role, i.text]), [['user', 'Real second prompt'], ['assistant', 'Answer']])
+
+  const items2 = (await store.items({ session_id: 'cursor-cli-' + editor, limit: 20 })).items
+  assert.deepEqual(items2.map(i => [i.role, i.text]), [['assistant', 'Silent']])
+})
+
+test('transcriptCwd scans past stale/non-existent path matches to find a later existing directory', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'persona-cursor-cwd-scan-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const realDir = join(root, 'existing-repo')
+  await mkdir(realDir, { recursive: true })
+  const missingDir = join(root, 'deleted-dir')
+  const transcripts = join(root, 'projects', 'unresolved-slug', 'agent-transcripts')
+  await mkdir(transcripts, { recursive: true })
+
+  await writeFile(join(transcripts, cli + '.jsonl'), [
+    line('user', `Workspace Path: ${missingDir}\nfirst line`),
+    JSON.stringify({
+      role: 'assistant',
+      message: {
+        content: [
+          { type: 'tool_use', id: 'c1', name: 'Read', input: { file_path: join(missingDir, 'gone.txt') } },
+          { type: 'tool_use', id: 'c2', name: 'Bash', input: { working_directory: realDir } },
+        ],
+      },
+    }),
+  ].join('\n') + '\n')
+
+  const store = cursorStore(root, { includeIde: true })
+  await store.refresh()
+  assert.equal(store.rows()[0]?.cwd, realDir, 'transcriptCwd must continue scanning after non-existent path matches')
+})

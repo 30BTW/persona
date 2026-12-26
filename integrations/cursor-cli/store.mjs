@@ -130,8 +130,10 @@ async function transcriptTitle(path) {
     for (const line of text.split('\n')) {
       const record = parseLine(line)
       if (record?.role !== 'user') continue
-      const first = textParts(record)[0]?.text
-      if (first) return snippet(cursorPrompt(first).text)
+      for (const part of textParts(record)) {
+        const title = snippet(cursorPrompt(part.text).text)
+        if (title) return title
+      }
     }
   } finally {
     await file.close()
@@ -180,6 +182,7 @@ async function snapshot(entry, previous, { includeTools = false } = {}) {
       for (const part of contentParts) {
         if (part?.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
           const prompt = record.role === 'user' ? cursorPrompt(part.text) : { text: part.text }
+          if (record.role === 'user' && !prompt.text.trim()) continue
           // Ordered fidelity chain: the record's own timestamp fields, the <timestamp> envelope Cursor wraps prompts
           // with, other persisted time fields, then the file's stable mtime. Never the current read time.
           const ts = stableIso(
@@ -270,15 +273,19 @@ async function transcriptCwd(path) {
     const buffer = Buffer.alloc(64 * 1024)
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
     const text = buffer.subarray(0, bytesRead).toString('utf8')
-    const wsMatch = /Workspace Path:\s*(\/[^\s\n"'<>\\]+)/.exec(text)
-    if (wsMatch) {
+    const seen = new Set()
+    for (const wsMatch of text.matchAll(/Workspace Path:\s*(\/[^\s\n"'<>\\]+)/g)) {
+      const cand = wsMatch[1]
+      if (seen.has(cand)) continue
+      seen.add(cand)
       try {
-        if ((await lstat(wsMatch[1])).isDirectory()) return wsMatch[1]
+        if ((await lstat(cand)).isDirectory()) return cand
       } catch {}
     }
-    const pathMatch = /"(?:working_directory|path|file_path|target_file|target_directory)"\s*:\s*"(\/[^"]+)"/.exec(text)
-    if (pathMatch) {
+    for (const pathMatch of text.matchAll(/"(?:working_directory|path|file_path|target_file|target_directory)"\s*:\s*"(\/[^"]+)"/g)) {
       const cand = pathMatch[1]
+      if (seen.has(cand)) continue
+      seen.add(cand)
       try {
         const st = await lstat(cand)
         return st.isDirectory() ? cand : dirname(cand)
