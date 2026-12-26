@@ -16,19 +16,19 @@ type Presence struct {
 	waiting       map[string]string
 	waitingFn     func(string) string
 	agents        map[string]host.Agent
-	starting      map[string]bool
+	starting      func(pane string) bool
 	ready         bool
 	hostReady     func(pane string) bool
 	codexIdentity func(id string, a host.Agent) string
 }
 
 func BuildPresence(panes map[string]string, waiting map[string]string, agents map[string]host.Agent, starting map[string]bool, ready bool) Presence {
-	return Presence{bound: func(pane string) string { return panes[pane] }, waiting: waiting, agents: agents, starting: starting, ready: ready}
+	return Presence{bound: func(pane string) string { return panes[pane] }, waiting: waiting, agents: agents, starting: func(pane string) bool { return starting[pane] }, ready: ready}
 }
 
-// BuildPresenceWithWaiting builds a presence whose binding and waiting row
-// lookups read the caller's state while the caller's Node lock is held.
-func BuildPresenceWithWaiting(bound func(pane string) string, agents map[string]host.Agent, starting map[string]bool, waiting func(string) string, ready bool) Presence {
+// BuildPresenceWithWaiting builds a presence whose binding, waiting row and
+// start lookups read the caller's state while the caller's Node lock is held.
+func BuildPresenceWithWaiting(bound func(pane string) string, agents map[string]host.Agent, starting func(pane string) bool, waiting func(string) string, ready bool) Presence {
 	return Presence{bound: bound, agents: agents, starting: starting, waitingFn: waiting, ready: ready}
 }
 
@@ -108,7 +108,7 @@ func SessionLive(session, pane string, p Presence) bool {
 	if matched {
 		return true
 	}
-	return p.starting[pane]
+	return p.starting != nil && p.starting(pane)
 }
 
 func identifiedCodexSession(id string, a host.Agent, resolve func(string, host.Agent) string) string {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"iter"
 	"log"
 	"os"
 	"path/filepath"
@@ -369,12 +368,9 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	}
 	pane := created.Pane.String()
 	n.mu.Lock()
-	if n.codexStarting == nil {
-		n.codexStarting = map[string]bool{}
-	}
-	n.codexStarting[pane] = true // no guessing a thread for it meanwhile (setAgentsAt)
+	n.panes.MarkStarting(pane) // no guessing a thread for it meanwhile (setAgentsAt)
 	n.mu.Unlock()
-	defer func() { n.mu.Lock(); delete(n.codexStarting, pane); n.mu.Unlock() }()
+	defer func() { n.mu.Lock(); n.panes.EndStarting(pane); n.mu.Unlock() }()
 	began := time.Now()
 	if err := n.settleShell(ctx, pane); err != nil { // the fresh shell at rest first (shellsettle.go, #2570)
 		return nil, n.startTabFailed(ctx, launch, created, ws, anchor, err)
@@ -566,31 +562,12 @@ func (n *Node) codexScriptProgram(path string) (string, string, bool) {
 func (n *Node) claimCodexThread(pane, id string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if !n.codexThreadAvailableLocked(pane, id, n.panes.All()) {
-		return false
-	}
-	if n.codexClaims == nil {
-		n.codexClaims = map[string]string{}
-	}
-	n.codexClaims[id] = pane
-	return true
-}
-
-// codexThreadAvailableLocked checks both the caller's bindings and a start that has claimed the thread but has
-// yet to bind its pane. The caller holds n.mu through the claim or binding.
-func (n *Node) codexThreadAvailableLocked(pane, id string, bindings iter.Seq2[string, string]) bool {
-	for p, bound := range bindings {
-		if bound == id && p != pane {
-			return false
-		}
-	}
-	owner, claimed := n.codexClaims[id]
-	return !claimed || owner == pane
+	return n.panes.Claim(pane, id)
 }
 
 func (n *Node) unclaimCodexThread(id string) {
 	n.mu.Lock()
-	delete(n.codexClaims, id)
+	n.panes.Unclaim(id)
 	n.mu.Unlock()
 }
 

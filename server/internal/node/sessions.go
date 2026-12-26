@@ -214,8 +214,8 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			n.placeIn(&s, a)
 			codexWaitRow(&s, a)
 			if w := n.codexWaitByID(id); w != nil {
-				s.UpdatedAt = w.began.UTC()
-				if w.manual && s.HerdrTabName() != "" {
+				s.UpdatedAt = w.Began().UTC()
+				if w.Manual() && s.HerdrTabName() != "" {
 					s.Title = s.HerdrTabName()
 				}
 			}

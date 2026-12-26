@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -83,7 +84,7 @@ func TestManualCodexPaneOwnsItsFirstConversation(t *testing.T) {
 	snapshotOf(next, true)
 	listSessions(t, n)
 	if w := n.codexWaitByID(waiting.SessionID); w != nil {
-		n.lookForCodexThreadsOnce(context.Background(), []*codexWait{w}, true)
+		n.lookForCodexThreadsOnce(context.Background(), []*panes.Wait{w}, true)
 	}
 	foundOld, foundNew := false, false
 	for _, row := range listSessions(t, n) {
@@ -150,16 +151,16 @@ func TestManualCodexPaneNeedsAnUnambiguousThread(t *testing.T) {
 	// Both panes can hear the same thread before a refresh has published its owner.
 	var group sync.WaitGroup
 	var attached [2]bool
-	for i, w := range []*codexWait{a, b} {
+	for i, w := range []*panes.Wait{a, b} {
 		group.Go(func() { attached[i] = n.attachCodexWait(context.Background(), w, first, "simultaneous observation") })
 	}
 	group.Wait()
 	if attached[0] == attached[1] {
 		t.Fatalf("expected one pane to have acquired the thread: %v", attached)
 	}
-	for i, w := range []*codexWait{a, b} {
-		if attached[i] != (n.codexAttachedThread(w.id) == first) || (!attached[i] && n.codexWaitByID(w.id) != w) {
-			t.Fatalf("wrong waiting identity after the claims: %s", w.id)
+	for i, w := range []*panes.Wait{a, b} {
+		if attached[i] != (n.codexAttachedThread(w.ID()) == first) || (!attached[i] && n.codexWaitByID(w.ID()) != w) {
+			t.Fatalf("wrong waiting identity after the claims: %s", w.ID())
 		}
 	}
 }
@@ -185,13 +186,13 @@ func TestManualCodexPanesKeepTheirIdentityAcrossRefreshAndRestart(t *testing.T) 
 	}
 	group.Wait()
 	a, b := n.codexWaitOf(firstPane), n.codexWaitOf(secondPane)
-	if a == nil || b == nil || a.id == b.id || len(n.state.Sessions) != 2 {
+	if a == nil || b == nil || a.ID() == b.ID() || len(n.state.Sessions) != 2 {
 		t.Fatalf("one record per live pane: %v", n.state.panes())
 	}
-	if firstRow, ok := n.agent(a.id); !ok || firstRow.PaneID != firstPane {
+	if firstRow, ok := n.agent(a.ID()); !ok || firstRow.PaneID != firstPane {
 		t.Fatal("a concurrent refresh hid the first live pane")
 	}
-	if secondRow, ok := n.agent(b.id); !ok || secondRow.PaneID != secondPane {
+	if secondRow, ok := n.agent(b.ID()); !ok || secondRow.PaneID != secondPane {
 		t.Fatal("a concurrent refresh hid the second live pane")
 	}
 	n.peer.Close(io.EOF)
@@ -226,7 +227,7 @@ func TestManualCodexPanesKeepTheirIdentityAcrossRefreshAndRestart(t *testing.T) 
 	}
 	publish("", "", true)
 	againA, againB := restarted.codexWaitOf(firstPane), restarted.codexWaitOf(secondPane)
-	if againA == nil || againB == nil || againA.id != a.id || againB.id != b.id || !againA.began.Equal(a.began) || !againB.began.Equal(b.began) || !againA.manual || !againB.manual {
+	if againA == nil || againB == nil || againA.ID() != a.ID() || againB.ID() != b.ID() || !againA.Began().Equal(a.Began()) || !againB.Began().Equal(b.Began()) || !againA.Manual() || !againB.Manual() {
 		t.Fatal("restart lost or swapped the waiting rows")
 	}
 
@@ -238,26 +239,26 @@ func TestManualCodexPanesKeepTheirIdentityAcrossRefreshAndRestart(t *testing.T) 
 	restarted.codices.checked = func() ([]codexProcess, bool) {
 		return []codexProcess{{pid: pid, home: codeHome, pane: firstPane}}, true
 	}
-	restarted.lookForCodexThreadsOnce(context.Background(), []*codexWait{againB, againA}, true)
-	if restarted.codexAttachedThread(a.id) != threadA || restarted.codexWaitByID(b.id) != againB {
+	restarted.lookForCodexThreadsOnce(context.Background(), []*panes.Wait{againB, againA}, true)
+	if restarted.codexAttachedThread(a.ID()) != threadA || restarted.codexWaitByID(b.ID()) != againB {
 		t.Fatal("the directory shared by two live Codex panes determined their ownership")
 	}
 	// The other pane's stale report cannot claim the thread even when its TUI no longer keeps the file open.
 	restarted.codices.checked = func() ([]codexProcess, bool) { return nil, true }
 	publish(threadA, threadA, true)
-	restarted.lookForCodexThreadsOnce(context.Background(), []*codexWait{againB}, true)
-	if restarted.codexWaitByID(b.id) != againB {
+	restarted.lookForCodexThreadsOnce(context.Background(), []*panes.Wait{againB}, true)
+	if restarted.codexWaitByID(b.ID()) != againB {
 		t.Fatal("two panes attached the same thread")
 	}
 	writeWaitRollout(t, home, cwd, threadB, time.Now(), "B's work")
 	publish(threadA, threadB, true)
-	restarted.lookForCodexThreadsOnce(context.Background(), []*codexWait{againB}, true)
-	if restarted.codexAttachedThread(a.id) != threadA || restarted.codexAttachedThread(b.id) != threadB {
+	restarted.lookForCodexThreadsOnce(context.Background(), []*panes.Wait{againB}, true)
+	if restarted.codexAttachedThread(a.ID()) != threadA || restarted.codexAttachedThread(b.ID()) != threadB {
 		t.Fatal("the original rows did not resolve to their own threads")
 	}
 	publish(threadA, "", false)
 	publish(threadA, "", true)
-	if fresh := restarted.codexWaitOf(secondPane); fresh == nil || fresh.id == b.id || restarted.codexAttachedThread(b.id) != threadB {
+	if fresh := restarted.codexWaitOf(secondPane); fresh == nil || fresh.ID() == b.ID() || restarted.codexAttachedThread(b.ID()) != threadB {
 		t.Fatal("a new Codex in the reopened tab inherited the previous thread or its alias")
 	}
 }

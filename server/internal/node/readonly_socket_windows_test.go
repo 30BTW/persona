@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -329,7 +330,7 @@ func TestWindowsReadonlyClearKeepsFreshLazyThreadBinding(t *testing.T) {
 		t.Fatalf("clear did not create a fresh waiting identity: %+v", reply)
 	}
 	w := n.codexWaitByID(id)
-	if w == nil || w.pane != clearPaneID || w.excluded != sidB {
+	if w == nil || w.Pane() != clearPaneID || w.Excluded() != sidB {
 		t.Fatalf("clear lost its previous-thread exclusion: %+v", w)
 	}
 	if n.attachCodexWait(t.Context(), w, sidB, "stale report") {
@@ -365,7 +366,7 @@ func TestWindowsReadonlyClearKeepsFreshLazyThreadBinding(t *testing.T) {
 	writeThread(t, home, switchedThread, cwd, "")
 	f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("codex", switchedThread, proto.StatusIdle, clearPaneID, "w1:t1", "w1", cwd, "")}, nil))
 	_ = listSessions(t, n)
-	n.lookForCodexThreadsOnce(t.Context(), []*codexWait{w}, true)
+	n.lookForCodexThreadsOnce(t.Context(), []*panes.Wait{w}, true)
 	if got := n.codexAttachedThread(id); got != switchedThread {
 		t.Fatalf("discovery did not replace the waiting identity: %q", got)
 	}

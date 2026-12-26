@@ -882,10 +882,8 @@ func (d w122GuestDeps) NodeSessionIDs() (agents, codexWaiting []string) {
 	for id := range d.n.agents {
 		agents = append(agents, id)
 	}
-	for _, w := range d.n.codexWaiting {
-		if w != nil && w.id != "" {
-			codexWaiting = append(codexWaiting, w.id)
-		}
+	for _, w := range d.n.panes.Waits() {
+		codexWaiting = append(codexWaiting, w.ID())
 	}
 	return agents, codexWaiting
 }

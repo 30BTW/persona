@@ -553,7 +553,7 @@ var lateCodexWait = 5 * time.Minute
 // watchLateCodex keeps looking, in the background for lateCodexWait at most, for the thread of the fresh Codex a switch
 // started with prompt in its pane but did not see come up. Meanwhile the pane is no longer bound to the session
 // switched away from (its row would show the Codex, and a message to it be typed into it) and no other thread is
-// guessed for it (codexStarting). The thread, once it shows, is bound to the pane and takes the conversation
+// guessed for it (MarkStarting). The thread, once it shows, is bound to the pane and takes the conversation
 // (engineSwitched); a pane back at its shell (the Codex exited) ends the look.
 func (n *Node) watchLateCodex(c *engineCarry, prompt string) {
 	p := c.plan
@@ -561,10 +561,7 @@ func (n *Node) watchLateCodex(c *engineCarry, prompt string) {
 	began := c.legs[len(c.legs)-1].Until // before the start: its thread began after it
 	n.mu.Lock()
 	n.panes.ReleaseIf(n.paneGrantsLocked(), pane, c.id)
-	if n.codexStarting == nil {
-		n.codexStarting = map[string]bool{}
-	}
-	n.codexStarting[pane] = true
+	n.panes.MarkStarting(pane)
 	n.mu.Unlock()
 	// The switch is dropped (applyEngineSwitch), yet a thread may still come: listed as waiting, a row of its own if need be.
 	looked := n.switches().looking(proto.Session{SessionID: c.id, Cwd: p.cwd, Launcher: p.own, Agent: p.from, Status: proto.StatusOffline,
@@ -579,7 +576,7 @@ func (n *Node) watchLateCodex(c *engineCarry, prompt string) {
 	n.firstWait.Add(1)
 	go func() {
 		defer n.firstWait.Done()
-		defer func() { n.mu.Lock(); delete(n.codexStarting, pane); n.mu.Unlock(); looked(); n.notifySessions() }()
+		defer func() { n.mu.Lock(); n.panes.EndStarting(pane); n.mu.Unlock(); looked(); n.notifySessions() }()
 		ctx, cancel := context.WithTimeout(context.Background(), lateCodexWait)
 		defer cancel()
 		for ctx.Err() == nil && !n.paneAtShell(ctx, pane) {

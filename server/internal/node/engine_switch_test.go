@@ -678,7 +678,7 @@ func TestEngineSwitchStopsWhenTheStartMayHaveTheMessage(t *testing.T) {
 		t.Error("the switch still waits, or is left under way")
 	}
 	n.mu.Lock()
-	bound, guarded := n.panes.Session("w1:p1"), n.codexStarting["w1:p1"]
+	bound, guarded := n.panes.Session("w1:p1"), n.panes.Starting("w1:p1")
 	n.mu.Unlock()
 	if st, _ := n.state.get(sidA); bound == sidA || st.Pane == "w1:p1" || !guarded || n.readonlyRegistry().Has(token) {
 		t.Fatalf("the pane is still the old session's (bound %q, record %q) or open to a guess (%v)", bound, st.Pane, guarded)

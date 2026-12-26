@@ -321,9 +321,6 @@ func (n *Node) restartClearedSession(ctx context.Context, p *sessionClearLaunch,
 	// A pane can outlive its process's cached identity. Drop the binding only after confirming that the shell is back.
 	n.mu.Lock()
 	n.panes.ClearPane(n.paneGrantsLocked(), a.PaneID, p.id)
-	if w := n.codexWaiting[a.PaneID]; w != nil && w.id == p.id {
-		delete(n.codexWaiting, a.PaneID)
-	}
 	if p.engine == agyAgent {
 		candidates := append([]string(nil), p.agyCleared...)
 		p.agyCleared = nil

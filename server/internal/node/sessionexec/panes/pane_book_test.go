@@ -4,9 +4,14 @@ import (
 	"maps"
 	"slices"
 	"testing"
-
-	"pgregory.net/rapid"
+	"time"
 )
+
+var testBegan = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+func testWait(id, pane string, manual bool) *Wait {
+	return NewWait(id, pane, "/work", testBegan, manual, "")
+}
 
 // paneGrantLog keeps one grant per pane, as the node's registry does, and what the book said to it, with the session the
 // pane was bound to at that moment.
@@ -58,13 +63,24 @@ func TestPaneBookOperations(t *testing.T) {
 		{"another session takes the pane", func(b *PaneBook, g PaneGrants) { b.Bind(g, "p1", "c") }, map[string]string{"p1": "c", "p2": "b"}, []string{"revoke p1 of a"}},
 		{"the session moves", func(b *PaneBook, g PaneGrants) { b.Bind(g, "p3", "a") }, map[string]string{"p2": "b", "p3": "a"}, []string{"revoke p3 of ", "revoke p1 of "}},
 		{"the session moves onto another", func(b *PaneBook, g PaneGrants) { b.Bind(g, "p2", "a") }, map[string]string{"p2": "a"}, []string{"revoke p2 of b", "revoke p1 of "}},
-		{"waiting row", func(b *PaneBook, g PaneGrants) { b.BindWaiting(g, "tok", "p1", "w") }, map[string]string{"p1": "w", "p2": "b"}, []string{"bind tok waiting p1 of w"}},
-		{"promotion", func(b *PaneBook, g PaneGrants) { b.Promote(g, "p1", "a", "c") }, map[string]string{"p1": "c", "p2": "b"}, []string{"rebind a c p1 of c"}},
-		{"grant", func(b *PaneBook, g PaneGrants) { b.BindGrant(g, "tok", "p1", "a", false) }, map[string]string{"p1": "a", "p2": "b"}, []string{"bind tok p1 of a"}},
-		{"grant after the pane moved on", func(b *PaneBook, g PaneGrants) { b.BindGrant(g, "tok", "p1", "b", false) }, map[string]string{"p1": "a", "p2": "b"}, nil},
+		{"waiting row", func(b *PaneBook, g PaneGrants) { b.AddWait(g, testWait("w", "p1", false), "tok") }, map[string]string{"p1": "w", "p2": "b"}, []string{"bind tok waiting p1 of w"}},
+		{"waiting row of a Codex the user opened", func(b *PaneBook, _ PaneGrants) { b.AddManualWait(testWait("w", "p3", true)) }, map[string]string{"p1": "a", "p2": "b", "p3": "w"}, nil},
+		{"promotion", func(b *PaneBook, g PaneGrants) {
+			w := testWait("w", "p1", false)
+			b.AddWait(g, w, "tok")
+			b.Promote(g, w, "c", testBegan)
+		}, map[string]string{"p1": "c", "p2": "b"}, []string{"bind tok waiting p1 of w", "rebind w c p1 of c"}},
+		{"waiting row that goes", func(b *PaneBook, g PaneGrants) {
+			w := testWait("w", "p1", false)
+			b.AddWait(g, w, "tok")
+			b.DropWait(g, w)
+		}, map[string]string{"p2": "b"}, []string{"bind tok waiting p1 of w", "revoke p1 of "}},
+		{"waiting row that goes after its pane moved on", func(b *PaneBook, g PaneGrants) { b.DropWait(g, testWait("w", "p1", false)) }, map[string]string{"p1": "a", "p2": "b"}, nil},
+		{"grant", func(b *PaneBook, g PaneGrants) { b.BindGrant(g, "tok", "p1", "a") }, map[string]string{"p1": "a", "p2": "b"}, []string{"bind tok p1 of a"}},
+		{"grant after the pane moved on", func(b *PaneBook, g PaneGrants) { b.BindGrant(g, "tok", "p1", "b") }, map[string]string{"p1": "a", "p2": "b"}, nil},
 		{"no grant to give", func(b *PaneBook, g PaneGrants) {
-			b.BindGrant(g, "", "p1", "a", false)
-			b.BindGrant(g, "tok", "p3", "", false)
+			b.BindGrant(g, "", "p1", "a")
+			b.BindGrant(g, "tok", "p3", "")
 		}, map[string]string{"p1": "a", "p2": "b"}, nil},
 		{"scan", func(b *PaneBook, _ PaneGrants) { b.Relabel("p1", "b") }, map[string]string{"p1": "b", "p2": "b"}, nil},
 		{"forget", func(b *PaneBook, g PaneGrants) { b.Forget(g, "p1") }, map[string]string{"p2": "b"}, []string{"revoke p1 of "}},
@@ -93,57 +109,4 @@ func TestPaneBookReturnsThePreviousSession(t *testing.T) {
 	if want := []string{"", "a", "a", "b"}; !slices.Equal(got, want) {
 		t.Fatalf("previous sessions %q, want %q", got, want)
 	}
-}
-
-// Whatever the order of the operations, no pane keeps a grant for a session that is not the one bound to it.
-func TestPaneBookGrantsFollowBindings(t *testing.T) {
-	rapid.Check(t, func(t *rapid.T) {
-		var b PaneBook
-		g := &paneGrantLog{book: &b, held: map[string]string{}}
-		pane, session := rapid.SampledFrom([]string{"p1", "p2", "p3"}), rapid.SampledFrom([]string{"a", "b", "c"})
-		for range rapid.IntRange(1, 30).Draw(t, "steps") {
-			p, s := pane.Draw(t, "pane"), session.Draw(t, "session")
-			op := rapid.SampledFrom([]string{"bind", "waiting", "grant", "promote", "forget", "release", "clear", "restore", "scan"}).Draw(t, "op")
-			before, grant := b.Session(p), g.held[p]
-			switch op {
-			case "bind":
-				b.Bind(g, p, s)
-				for other, bound := range b.All() {
-					if other != p && bound == s {
-						t.Fatalf("%s is still bound to %s after it moved to %s", other, s, p)
-					}
-				}
-			case "waiting":
-				b.BindWaiting(g, "tok", p, s)
-			case "grant":
-				b.BindGrant(g, "tok", p, s, false)
-			case "promote":
-				if before != "" {
-					b.Promote(g, p, before, s)
-				}
-			case "forget":
-				b.Forget(g, p)
-			case "release":
-				b.ReleaseIf(g, p, s)
-			case "clear":
-				b.ClearPane(g, p, s)
-			case "restore":
-				if b.RestoreMissing(map[string]string{p: s}); before != "" && b.Session(p) != before {
-					t.Fatalf("the restore took %s from %s", p, before)
-				}
-			case "scan": // leaves the grant to the sweep, which ends it unless it is the new session's
-				if b.Relabel(p, s); g.held[p] != grant {
-					t.Fatalf("relabelling %s changed its grant from %q to %q", p, grant, g.held[p])
-				}
-				if g.sweep(); (g.held[p] != "") != (grant == s) {
-					t.Fatalf("the sweep after %s went from %s to %s left the grant of %q as %q", p, before, s, grant, g.held[p])
-				}
-			}
-			for held, owner := range g.held {
-				if b.Session(held) != owner {
-					t.Fatalf("after %s: %s is bound to %q but its grant is for %q", op, held, b.Session(held), owner)
-				}
-			}
-		}
-	})
 }

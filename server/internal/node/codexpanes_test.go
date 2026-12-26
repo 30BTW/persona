@@ -60,10 +60,10 @@ func TestCodexPanesAreFoundByTheThreadInTheirTitle(t *testing.T) {
 		resumed,
 	})
 	wait := n.codexWaitOf("w:p1")
-	if wait == nil || !isCodexWaitID(wait.id) {
+	if wait == nil || !isCodexWaitID(wait.ID()) {
 		t.Fatal("the unnamed pane needs its own waiting row")
 	}
-	want := map[string]string{"w:p5": oldThread, "w:p2": newThread, "w:p3": longName, "w:p1": wait.id}
+	want := map[string]string{"w:p5": oldThread, "w:p2": newThread, "w:p3": longName, "w:p1": wait.ID()}
 	for id, a := range n.agents {
 		if want[a.PaneID] != id {
 			t.Errorf("pane %s shows %s, want %s", a.PaneID, id, want[a.PaneID])

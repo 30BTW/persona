@@ -51,14 +51,15 @@ func (n *Node) codexPublicForPane(pane, raw string) string {
 }
 
 func (n *Node) readonlyPresenceLocked() readonlyreport.Presence {
-	return readonlyreport.BuildPresenceWithWaiting(n.panes.Session, n.agents, n.codexStarting, func(pane string) string {
-		w := n.codexWaiting[pane]
+	waiting, starting := n.panes.Counts()
+	return readonlyreport.BuildPresenceWithWaiting(n.panes.Session, n.agents, n.panes.Starting, func(pane string) string {
+		w := n.panes.Wait(pane)
 		if w == nil {
 			return ""
 		}
-		return w.id
+		return w.ID()
 	}, false).WithNodeReadiness(n.state != nil && n.state.isLoading(), n.stateReady, n.agentsCommitted,
-		len(n.codexWaiting), len(n.codexStarting), n.hostAgents, n.hosts).
+		waiting, starting, n.hostAgents, n.hosts).
 		WithCodexIdentity(func(id string, a host.Agent) string {
 			return readonlyreport.ResolveCodexSession(id, a, func(pub, raw string) bool { src, ok := n.codexSource(pub); return ok && src.thread == raw }, n.codexPublicForPane)
 		})
@@ -73,7 +74,7 @@ func (n *Node) issueReadonlyReports() (string, error) {
 func (n *Node) bindReadonlyReports(token, pane, session string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.panes.BindGrant(n.paneGrantsLocked(), token, pane, session, n.codexWaiting[pane] != nil)
+	n.panes.BindGrant(n.paneGrantsLocked(), token, pane, session)
 }
 
 func (n *Node) releaseReadonlyReports() {

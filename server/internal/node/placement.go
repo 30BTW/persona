@@ -872,10 +872,10 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 		if w != nil {
 			if ok {
 				n.mu.Lock()
-				w.herdr, w.titled = look.named, look.titled
+				w.NoteThreads(look.named, look.titled)
 				n.mu.Unlock()
 			}
-			m[w.id] = a
+			m[w.ID()] = a
 			continue
 		}
 		if !ok {
@@ -906,7 +906,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 	}
 	for _, a := range unnamed {
 		n.mu.Lock()
-		starting := n.codexStarting[a.PaneID]
+		starting := n.panes.Starting(a.PaneID)
 		n.mu.Unlock()
 		if starting {
 			continue // a start of ours: its thread is not on disk yet, and an older one in the directory is not it
@@ -945,7 +945,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 		}
 	}
 	for _, a := range manual {
-		if n.codexStarting[a.PaneID] || n.state.isLoading() {
+		if n.panes.Starting(a.PaneID) || n.state.isLoading() {
 			continue // the app's start, or the manager's stored binding, has the identity for this pane
 		}
 		if bound := n.panes.Session(a.PaneID); bound != "" {
@@ -955,7 +955,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 			continue
 		}
 		w := n.watchManualCodexLocked(a)
-		m[w.id] = a
+		m[w.ID()] = a
 		moved = append(moved, func() { n.saveManualCodexWait(w) })
 	}
 	// A pane that now runs another session than it did: rare, and the first thing to look at when a session drops off
@@ -1103,10 +1103,9 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 			})
 		}
 	}
-	for pane, thread := range n.codexManual {
+	for pane, thread := range n.panes.Manuals() {
 		if m[thread].PaneID != pane {
-			delete(n.codexManual, pane)
-			n.panes.ReleaseIf(n.paneGrantsLocked(), pane, thread)
+			n.panes.DropManual(n.paneGrantsLocked(), pane)
 		}
 	}
 	for fallback, alias := range n.idAlias {

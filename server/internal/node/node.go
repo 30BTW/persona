@@ -520,16 +520,10 @@ type Node struct {
 	stateReady  chan struct{}
 	stateMissed chan struct{}
 
-	// codexStarting: panes a Codex start is opening (codex_start.go): no thread is guessed for them meanwhile.
-	codexStarting map[string]bool
-	// codexClaims: public thread ids claimed by starting panes until bindPane and the initial state.put.
-	codexClaims map[string]string
-	// codexWaiting: Codex panes opened with no first message, by pane, until their thread is known (codex_waiting.go);
-	// codexAttached: such a row's id → the thread it became; codexWaitLooking: the look for their threads runs.
-	codexWaiting     map[string]*codexWait
-	codexAttached    map[string]codexAttach
-	codexManual      map[string]string // a manually attached thread, only while Codex still runs in its pane
+	// codexWaitLooking: the look for the waiting rows' threads runs (codex_waiting_shim.go); codexLooks: what it has come
+	// to for each row, until the row is gone.
 	codexWaitLooking bool
+	codexLooks       map[*panes.Wait]*codexLook
 	// codexAbandoned: failed starts whose pane could not be closed; a retry must close it before opening another.
 	codexAbandoned map[string][]codexAbandonedStart
 	// keptStarts: the tabs of failed starts kept open for a while, by pane (shellsettle.go keepStartTab); n.mu.

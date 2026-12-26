@@ -324,7 +324,7 @@ func (n *Node) finishedAgentPaneLocked(h host.Host, p host.Agent, inUse map[stri
 			otherLive = true // the session moved to another pane; watching or starting it there does not hold this old shell
 		}
 	}
-	if _, kept := n.keptStarts[p.PaneID]; kept || n.codexWaiting[p.PaneID] != nil {
+	if _, kept := n.keptStarts[p.PaneID]; kept || n.panes.Wait(p.PaneID) != nil {
 		return finishedPane{}, false
 	}
 	if n.terms[panePrefix+p.PaneID] != nil || (!otherLive && validID(id) && n.terms[id] != nil) {
@@ -344,7 +344,7 @@ func (n *Node) worktreeShellLocked(p host.Agent, marks bool, inUse map[string]bo
 	if p.Agent != "" || inUse[p.PaneID] || n.panes.Session(p.PaneID) != "" || n.terms[panePrefix+p.PaneID] != nil {
 		return false
 	}
-	if _, kept := n.keptStarts[p.PaneID]; kept || n.codexWaiting[p.PaneID] != nil {
+	if _, kept := n.keptStarts[p.PaneID]; kept || n.panes.Wait(p.PaneID) != nil {
 		return false
 	}
 	if marks {

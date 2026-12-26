@@ -129,9 +129,9 @@ func TestSessionInfoCheckStopped(t *testing.T) {
 			n.panes.Bind(n.paneGrantsLocked(), "unmapped", remoteRaw)
 			check(false)
 			n.panes.Forget(n.paneGrantsLocked(), "unmapped")
-			n.codexClaims = map[string]string{remoteRaw: "binding"}
+			n.panes.Claim("binding", remoteRaw)
 			check(false)
-			n.codexClaims = nil
+			n.panes.Unclaim(remoteRaw)
 			n.takeovers.lockHeld = func(codexSource) bool { return true }
 			check(false)
 			n.takeovers.lockHeld = nil

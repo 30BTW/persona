@@ -766,7 +766,7 @@ engine: the same pick, the same message that carries it out, the same time bound
   does not keep the handoff for the next message. The late-Codex watcher belongs to its connection's Node: a resident
   node that reconnects within those five minutes loses the late join, and the conversation is two rows. A hidden
   earlier Codex thread still takes a message sent to its id directly (the web opens the conversation's row instead).
-  While the watcher looks, its pane counts as a Codex starting (`codexStarting`: a node self-update waits) and it
+  While the watcher looks, its pane counts as a Codex starting (`PaneBook.MarkStarting`: a node self-update waits) and it
   answers Codex's trust and update screens there, for up to five minutes.
 
 ## Live status and model retries (#887)
