@@ -1271,6 +1271,144 @@ func f() *H {
 	}
 }
 
+// TestTimerGuardBranchAliasGroupIsolation ensures a branch-local alias added
+// to a host group is removed when the mutually exclusive branch is analyzed,
+// so the other branch's escape cannot see a timer leaked in the first branch.
+func TestTimerGuardBranchAliasGroupIsolation(t *testing.T) {
+	leak := `package p
+import "time"
+type H struct{ timer *time.Timer }
+func f(cond bool) *H {
+	original := &H{}
+	if cond {
+		h := original
+		h.timer = time.NewTimer(time.Second)
+		return nil
+	} else {
+		return original
+	}
+}
+`
+	findings := timerGuardScan(t, leak)
+	if len(findings) != 1 {
+		t.Fatalf("the then-branch timer must not be escaped through the else-branch alias: %v", findings)
+	}
+
+	safe := `package p
+import "time"
+type H struct{ timer *time.Timer }
+func f(cond bool) *H {
+	original := &H{}
+	if cond {
+		h := original
+		h.timer = time.NewTimer(time.Second)
+		return h
+	} else {
+		return original
+	}
+}
+`
+	if findings := timerGuardScan(t, safe); len(findings) != 0 {
+		t.Fatalf("both branches escape their own host, so no finding: %v", findings)
+	}
+}
+
+// TestTimerGuardValueCopyDoesNotShareGroup ensures a bare value struct/array
+// copy owns an independent slot map; only pointer/slice/map hosts share groups.
+func TestTimerGuardValueCopyDoesNotShareGroup(t *testing.T) {
+	src := `package p
+import "time"
+type H struct{ timer *time.Timer }
+func f() H {
+	original := H{}
+	h := original
+	h.timer = time.NewTimer(time.Second)
+	return original
+}
+`
+	findings := timerGuardScan(t, src)
+	if len(findings) != 1 {
+		t.Fatalf("a value-copy field write must not escape through the original value: %v", findings)
+	}
+}
+
+// TestTimerGuardGroupStatePropagation ensures a stop/escape state held by any
+// group member applies to timers newly written into the shared host.
+func TestTimerGuardGroupStatePropagation(t *testing.T) {
+	escaped := `package p
+import "time"
+type H struct{ timer *time.Timer }
+func sink(*H) {}
+func f() {
+	original := &H{}
+	h := original
+	sink(original)
+	h.timer = time.NewTimer(time.Second)
+}
+`
+	if findings := timerGuardScan(t, escaped); len(findings) != 0 {
+		t.Fatalf("a timer written after the host escaped must be covered: %v", findings)
+	}
+
+	stopped := `package p
+import "time"
+type H struct{ timer *time.Timer }
+func f() {
+	original := &H{}
+	h := original
+	h.Stop()
+	h.timer = time.NewTimer(time.Second)
+}
+`
+	if findings := timerGuardScan(t, stopped); len(findings) != 0 {
+		t.Fatalf("a timer written after the shared host was stopped must be covered: %v", findings)
+	}
+}
+
+// TestTimerGuardMergeGroupConsistency ensures an old alias group is retained
+// after merge only when every covered branch keeps the same group. A branch
+// that reassigns the host to a different group must not let returning the old
+// alias scan the other branch's newly created host timers.
+func TestTimerGuardMergeGroupConsistency(t *testing.T) {
+	inconsistent := `package p
+import "time"
+type H struct{ timer *time.Timer }
+func f(cond bool) *H {
+	original := &H{}
+	h := original
+	if cond {
+		h.timer = time.NewTimer(time.Second)
+	} else {
+		h = &H{}
+		h.timer = time.NewTimer(time.Second)
+	}
+	return original
+}
+`
+	findings := timerGuardScan(t, inconsistent)
+	if len(findings) != 1 {
+		t.Fatalf("the other branch's new-host timer must not escape via the old alias: %v", findings)
+	}
+
+	consistent := `package p
+import "time"
+type H struct{ timer *time.Timer }
+func f(cond bool) *H {
+	original := &H{}
+	h := original
+	if cond {
+		h.timer = time.NewTimer(time.Second)
+	} else {
+		h.timer = time.NewTimer(time.Second)
+	}
+	return original
+}
+`
+	if findings := timerGuardScan(t, consistent); len(findings) != 0 {
+		t.Fatalf("same group on every branch should remain shared and escape via original: %v", findings)
+	}
+}
+
 // TestExtensionsNoNewTimerLeaks scans the real extensions/ tree and enforces
 // the shrink-only timer_leak_baseline.json. Set UPDATE_TIMERGUARD_BASELINE=1 to
 // regenerate it; new files and raised counts are refused.
