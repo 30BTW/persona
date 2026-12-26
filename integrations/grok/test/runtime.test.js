@@ -1637,3 +1637,259 @@ test('concurrent close while mcp.forSession is starting releases the MCP proxy r
   })
   assert.equal(res.status, 404, 'closed session must not retain an active MCP route after concurrent mcp.forSession resolves')
 })
+
+test('readTranscript assigns pending client_msg_id to latest unmatched duplicate and preserves earlier confirmed IDs', async (t) => {
+  const f = await fixture(t)
+  const dir = join(f.home, '.grok', 'sessions', encodeURIComponent(f.cwd), RAW)
+  await mkdir(dir, { recursive: true })
+  const olderPrompt = JSON.stringify({
+    method: 'session/update',
+    params: { update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Hello' } } },
+  })
+  const olderReply = JSON.stringify({
+    method: 'session/update',
+    params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'First reply' } } },
+  })
+  await writeFile(join(dir, 'summary.json'), JSON.stringify({ info: { id: RAW, cwd: f.cwd }, updated_at: '2026-06-01T10:00:00.000Z' }))
+  await writeFile(join(dir, 'updates.jsonl'), [olderPrompt, olderReply].join('\n') + '\n')
+  await writeFile(join(dir, 'persona-runtime.json'), JSON.stringify({ version: 1, session_id: RAW, assistant: false, terminal: true }))
+
+  // Send a new whitespace-padded duplicate with a client_msg_id after an older untagged "Hello" exists on disk.
+  await f.send('  Hello  ', { client_msg_id: 'msg-dup-2' })
+  await until('second Hello dispatched', () => f.acp.prompts.length === 1)
+  const rawPrompt2 = f.acp.prompts[0].params.prompt[0].text
+  await writeFile(join(dir, 'updates.jsonl'), [
+    olderPrompt,
+    olderReply,
+    JSON.stringify({ method: 'session/update', params: { update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: rawPrompt2 } } } }),
+    JSON.stringify({ method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Second reply' } } } }),
+  ].join('\n') + '\n')
+  await f.done('Second reply')
+
+  const usersAfterSecond = f.runtime.sessions.get(ID).items.filter((i) => i.role === 'user' && i.kind === 'text')
+  assert.equal(usersAfterSecond.length, 2)
+  assert.equal(usersAfterSecond[0].client_msg_id, undefined, 'older untagged Hello must not receive the new send client_msg_id')
+  assert.equal(usersAfterSecond[1].client_msg_id, 'msg-dup-2', 'latest unmatched Hello must receive the pending client_msg_id')
+
+  // After msg-dup-2 is confirmed on occurrence 1, a later external/terminal Hello appended to disk must not steal msg-dup-2.
+  await writeFile(join(dir, 'updates.jsonl'), [
+    olderPrompt,
+    olderReply,
+    JSON.stringify({ method: 'session/update', params: { update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: rawPrompt2 } } } }),
+    JSON.stringify({ method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Second reply' } } } }),
+    olderPrompt,
+    olderReply,
+  ].join('\n') + '\n')
+  await f.runtime.driver.listSessions()
+  const usersAfterExternal = f.runtime.sessions.get(ID).items.filter((i) => i.role === 'user' && i.kind === 'text')
+  assert.equal(usersAfterExternal.length, 3)
+  assert.equal(usersAfterExternal[0].client_msg_id, undefined)
+  assert.equal(usersAfterExternal[1].client_msg_id, 'msg-dup-2', 'confirmed client_msg_id must stay anchored to its original row')
+  assert.equal(usersAfterExternal[2].client_msg_id, undefined, 'later external duplicate must remain untagged')
+
+  // If an unseen external Hello lands on disk before a new local send of Hello, the pending ID still attaches to the latest occurrence.
+  await writeFile(join(dir, 'updates.jsonl'), [
+    olderPrompt,
+    olderReply,
+    JSON.stringify({ method: 'session/update', params: { update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: rawPrompt2 } } } }),
+    JSON.stringify({ method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Second reply' } } } }),
+    olderPrompt,
+    olderReply,
+    olderPrompt,
+  ].join('\n') + '\n')
+  await f.send('Hello', { client_msg_id: 'msg-dup-5' })
+  await until('third local Hello dispatched', () => f.acp.prompts.length === 2)
+  await writeFile(join(dir, 'updates.jsonl'), [
+    olderPrompt,
+    olderReply,
+    JSON.stringify({ method: 'session/update', params: { update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: rawPrompt2 } } } }),
+    JSON.stringify({ method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Second reply' } } } }),
+    olderPrompt,
+    olderReply,
+    olderPrompt,
+    JSON.stringify({ method: 'session/update', params: { update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Hello' } } } }),
+    JSON.stringify({ method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Fifth reply' } } } }),
+  ].join('\n') + '\n')
+  await f.done('Fifth reply')
+
+  const usersFinal = f.runtime.sessions.get(ID).items.filter((i) => i.role === 'user' && i.kind === 'text')
+  assert.equal(usersFinal.length, 5)
+  assert.deepEqual(
+    usersFinal.map((u) => u.client_msg_id ?? null),
+    [null, 'msg-dup-2', null, null, 'msg-dup-5'],
+  )
+})
+
+test('bounded seeded state-machine verification of concurrent close and session/load interleavings', async (t) => {
+  // Deterministic PRNG (Mulberry32) so every interleaving seed is reproducible.
+  const prng = (seed) => {
+    let a = seed >>> 0
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0
+      let r = Math.imul(a ^ (a >>> 15), 1 | a)
+      r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r
+      return ((r ^ (r >>> 14)) >>> 0) / 4294967296
+    }
+  }
+  const deferred = () => {
+    let resolve, reject
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+    return { promise, resolve, reject }
+  }
+
+  const coverage = {
+    closeDuringReady: 0,
+    closeDuringForSession: 0,
+    closeDuringLoad: 0,
+    closeAfterLoad: 0,
+    loadError: 0,
+    genBump: 0,
+    modesRaced: 0,
+    sendRaced: 0,
+  }
+
+  const f = await fixture(t)
+  // Establish a healthy baseline session once to capture the shared loopback MCP proxy URL and auth headers.
+  const PROBE_RAW = '99999999-9999-4999-8999-999999999999'
+  const origReady = f.acp.ready.bind(f.acp)
+  const origCall = f.acp.call.bind(f.acp)
+  f.acp.call = async (method, params, timeout) => {
+    if (method === 'session/new') return { sessionId: PROBE_RAW, ...f.acp.config() }
+    return origCall(method, params, timeout)
+  }
+  await f.start()
+  const probeMcp = f.acp.calls.findLast((c) => c.method === 'session/load').params.mcpServers[0]
+  const authHeaders = Object.fromEntries(probeMcp.headers.map((h) => [h.name, h.value]))
+  const mcpUrlFor = (sessionId) => probeMcp.url.replace(encodeURIComponent(`grok-chat-${PROBE_RAW}`), encodeURIComponent(sessionId))
+
+  const SEEDS = 48
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const rand = prng(seed * 7919)
+    const raw = `10000000-0000-4000-8000-${String(seed).padStart(12, '0')}`
+    const id = `grok-chat-${raw}`
+    const dir = join(f.home, '.grok', 'sessions', encodeURIComponent(f.cwd), raw)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'summary.json'), JSON.stringify({ info: { id: raw, cwd: f.cwd }, updated_at: '2026-06-01T10:00:00.000Z' }))
+    await writeFile(join(dir, 'updates.jsonl'), JSON.stringify({
+      method: 'session/update',
+      params: { update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: `seed-${seed}` } } },
+    }) + '\n')
+    await writeFile(join(dir, 'persona-runtime.json'), JSON.stringify({ version: 1, session_id: raw, assistant: false, terminal: true }))
+
+    const phase = seed % 4 // 0: during ready, 1: during forSession, 2: during session/load, 3: after load
+    const failLoad = rand() < 0.25
+    const bumpGen = rand() < 0.35
+    const raceModes = rand() < 0.5 || seed % 2 === 0
+    const raceSend = rand() < 0.5 || seed % 2 === 1
+    f.acp.state = { model: 'fast-model', reasoning_effort: 'high' }
+
+    const readyGate = deferred()
+    const loadGate = deferred()
+    const loadReached = deferred()
+    let readyCount = 0
+    let bumped = false
+    let failedOnce = false
+    let closedAtMs = 0
+    const illegalCallsAfterClose = []
+
+    f.acp.ready = async () => {
+      readyCount++
+      if (phase === 0 && readyCount === 1) {
+        await readyGate.promise
+      }
+      return origReady()
+    }
+    f.acp.call = async (method, params, timeout) => {
+      if (params?.sessionId === raw && closedAtMs && (method === 'session/set_config_option' || method === 'session/prompt')) {
+        illegalCallsAfterClose.push(method)
+      }
+      if (method === 'session/load' && params?.sessionId === raw) {
+        loadReached.resolve()
+        if (bumpGen && !bumped) {
+          bumped = true
+          coverage.genBump++
+          f.acp.generation++
+        }
+        if (phase === 2) await loadGate.promise
+        if (failLoad && !failedOnce) {
+          failedOnce = true
+          coverage.loadError++
+          throw new Error('simulated session/load failure')
+        }
+      }
+      if (method === 'session/prompt' && params?.sessionId === raw) {
+        return { stopReason: 'end_turn' }
+      }
+      return origCall(method, params, timeout)
+    }
+
+    await f.runtime.driver.listSessions()
+    const s = f.runtime.sessions.get(id)
+    assert.ok(s, `seed ${seed}: session must be discovered`)
+
+    const ops = []
+    if (raceModes) {
+      coverage.modesRaced++
+      ops.push(f.node.peer.call('session.modes', { session_id: id, permission_mode: 'acceptEdits', effort: 'low' }).catch((e) => ({ err: e })))
+    }
+    if (raceSend) {
+      coverage.sendRaced++
+      ops.push(f.node.peer.call('session.send', { session_id: id, text: `msg-${seed}`, client_msg_id: `cm-${seed}` }).catch((e) => ({ err: e })))
+    }
+
+    if (phase === 0) {
+      coverage.closeDuringReady++
+      const closeOp = f.node.peer.call('session.close', { session_id: id }).then(() => { closedAtMs = Date.now() })
+      readyGate.resolve()
+      ops.push(closeOp)
+    } else if (phase === 1) {
+      coverage.closeDuringForSession++
+      // Trigger close on the microtask tick while loaded(s) enters mcp.forSession(s).
+      const closeOp = Promise.resolve().then(() => f.node.peer.call('session.close', { session_id: id })).then(() => { closedAtMs = Date.now() })
+      ops.push(closeOp)
+    } else if (phase === 2) {
+      coverage.closeDuringLoad++
+      await loadReached.promise
+      const closeOp = f.node.peer.call('session.close', { session_id: id }).then(() => {
+        closedAtMs = Date.now()
+        loadGate.resolve()
+      })
+      ops.push(closeOp)
+    } else {
+      coverage.closeAfterLoad++
+      await Promise.all(ops.splice(0))
+      await f.node.peer.call('session.close', { session_id: id })
+      closedAtMs = Date.now()
+    }
+
+    await Promise.all(ops)
+    await s.tail.catch(() => {})
+    if (s.loadingPromise) await s.loadingPromise.catch(() => {})
+
+    // Verify all close/load lifecycle invariants on every seed.
+    assert.equal(s.closed, true, `seed ${seed}: session must remain closed`)
+    assert.equal(s.loaded, 0, `seed ${seed}: closed session must never retain loaded generation`)
+    assert.equal(s.loading, false, `seed ${seed}: loading flag must reset after settling`)
+    assert.equal(s.loadingPromise, null, `seed ${seed}: loadingPromise must clear after settling`)
+    assert.deepEqual(illegalCallsAfterClose, [], `seed ${seed}: no config/prompt RPC may fire after close`)
+
+    const res = await fetch(mcpUrlFor(id), {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ jsonrpc: '2.0', id: seed, method: 'ping' }),
+    })
+    assert.equal(res.status, 404, `seed ${seed}: closed session must not leak an active MCP proxy route`)
+  }
+
+  // Restore hooks and assert anti-vacuity across all modeled interleaving phases.
+  f.acp.ready = origReady
+  f.acp.call = origCall
+  assert.ok(coverage.closeDuringReady >= 10)
+  assert.ok(coverage.closeDuringForSession >= 10)
+  assert.ok(coverage.closeDuringLoad >= 10)
+  assert.ok(coverage.closeAfterLoad >= 10)
+  assert.ok(coverage.loadError > 0)
+  assert.ok(coverage.genBump > 0)
+  assert.ok(coverage.modesRaced >= 24)
+  assert.ok(coverage.sendRaced >= 24)
+})
