@@ -266,7 +266,7 @@ func Sweep(root string, now time.Time) {
 		return
 	}
 	locks.Lock()
-	if !locks.swept.IsZero() && now.Sub(locks.swept) < SweepEvery {
+	if !locks.swept.IsZero() && !now.Before(locks.swept) && now.Sub(locks.swept) < SweepEvery {
 		locks.Unlock()
 		return
 	}
@@ -492,9 +492,12 @@ func (m *Memory) Reset() {
 func GeminiBelow(pid int, parents map[int]int, names map[int]string, args, env func(int) []byte, max int) string {
 	children := map[int][]int{}
 	for p, parent := range parents {
-		if parent > 0 && parent != p {
+		if p > 0 && parent > 0 && parent != p {
 			children[parent] = append(children[parent], p)
 		}
+	}
+	for parent := range children {
+		slices.Sort(children[parent])
 	}
 	seen := map[int]bool{}
 	gemini := ""
@@ -508,7 +511,14 @@ func GeminiBelow(pid int, parents map[int]int, names map[int]string, args, env f
 		if name := strings.ToLower(filepath.Base(strings.TrimSpace(names[p]))); name != "agy" && name != "agy.exe" {
 			continue
 		}
-		g := GeminiOfProc(args(p), env(p))
+		var a, e []byte
+		if args != nil {
+			a = args(p)
+		}
+		if env != nil {
+			e = env(p)
+		}
+		g := GeminiOfProc(a, e)
 		if g == "" || gemini != "" && g != gemini {
 			return ""
 		}
