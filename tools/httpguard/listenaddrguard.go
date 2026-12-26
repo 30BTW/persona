@@ -81,7 +81,8 @@ type listenAddrGuardFlow struct {
 
 	imports listenAddrGuardImports
 
-	constIndex map[string]listenAddrGuardAddress
+	constIndex      map[string]listenAddrGuardAddress
+	ambiguousConsts map[string]bool
 
 	findings []Finding
 	seen     map[string]bool
@@ -96,16 +97,16 @@ type listenAddrGuardFlow struct {
 // ListenAddrGuardScanFile parses one Go source buffer and returns every
 // wildcard-listener finding.
 func ListenAddrGuardScanFile(relPath string, src []byte) ([]Finding, error) {
-	return listenAddrGuardScanFile(relPath, src, nil)
+	return listenAddrGuardScanFile(relPath, src, nil, nil)
 }
 
-func listenAddrGuardScanFile(relPath string, src []byte, constIndex map[string]listenAddrGuardAddress) ([]Finding, error) {
+func listenAddrGuardScanFile(relPath string, src []byte, constIndex map[string]listenAddrGuardAddress, ambiguousConsts map[string]bool) ([]Finding, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, relPath, src, 0)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", relPath, err)
 	}
-	return listenAddrGuardScanAST(fset, relPath, file, constIndex), nil
+	return listenAddrGuardScanAST(fset, relPath, file, constIndex, ambiguousConsts), nil
 }
 
 // ListenAddrGuardScanExtensionsDir walks extensions/ under repoRoot and
@@ -151,7 +152,7 @@ func ListenAddrGuardScanExtensionsDir(repoRoot string) ([]Finding, int, error) {
 
 	var findings []Finding
 	for _, dir := range dirs {
-		constIndex, err := listenAddrGuardBuildConstIndex(repoRoot, filesByDir[dir])
+		constIndex, ambiguousConsts, err := listenAddrGuardBuildConstIndex(repoRoot, filesByDir[dir])
 		if err != nil {
 			return nil, checked, err
 		}
@@ -160,7 +161,7 @@ func ListenAddrGuardScanExtensionsDir(repoRoot string) ([]Finding, int, error) {
 			if err != nil {
 				return nil, checked, err
 			}
-			fileFindings, err := listenAddrGuardScanFile(rel, src, constIndex)
+			fileFindings, err := listenAddrGuardScanFile(rel, src, constIndex, ambiguousConsts)
 			if err != nil {
 				return nil, checked, err
 			}
@@ -226,11 +227,14 @@ func ListenAddrGuardEvaluateBaseline(findings []Finding, baseline map[string]int
 	return problems
 }
 
-func listenAddrGuardScanAST(fset *token.FileSet, relPath string, file *ast.File, constIndex map[string]listenAddrGuardAddress) []Finding {
+func listenAddrGuardScanAST(fset *token.FileSet, relPath string, file *ast.File, constIndex map[string]listenAddrGuardAddress, ambiguousConsts map[string]bool) []Finding {
 	if constIndex == nil {
 		constIndex = map[string]listenAddrGuardAddress{}
 	}
-	flow := listenAddrGuardNewFlow(fset, relPath, constIndex)
+	if ambiguousConsts == nil {
+		ambiguousConsts = map[string]bool{}
+	}
+	flow := listenAddrGuardNewFlow(fset, relPath, constIndex, ambiguousConsts)
 	flow.listenAddrGuardCollectImports(file)
 	flow.listenAddrGuardBuildLocalConstIndex(file)
 
@@ -246,7 +250,7 @@ func listenAddrGuardScanAST(fset *token.FileSet, relPath string, file *ast.File,
 	// references to var types and constant values are available.
 	for _, decl := range file.Decls {
 		if gen, ok := decl.(*ast.GenDecl); ok {
-			flow.listenAddrGuardScanGenDecl(gen)
+			flow.listenAddrGuardScanGenDecl(gen, true)
 		}
 	}
 	for _, decl := range file.Decls {
@@ -257,9 +261,12 @@ func listenAddrGuardScanAST(fset *token.FileSet, relPath string, file *ast.File,
 	return flow.findings
 }
 
-func listenAddrGuardNewFlow(fset *token.FileSet, relPath string, constIndex map[string]listenAddrGuardAddress) *listenAddrGuardFlow {
+func listenAddrGuardNewFlow(fset *token.FileSet, relPath string, constIndex map[string]listenAddrGuardAddress, ambiguousConsts map[string]bool) *listenAddrGuardFlow {
 	if constIndex == nil {
 		constIndex = map[string]listenAddrGuardAddress{}
+	}
+	if ambiguousConsts == nil {
+		ambiguousConsts = map[string]bool{}
 	}
 	return &listenAddrGuardFlow{
 		fset:    fset,
@@ -268,11 +275,12 @@ func listenAddrGuardNewFlow(fset *token.FileSet, relPath string, constIndex map[
 			names: map[string]string{},
 			dot:   map[string]bool{},
 		},
-		constIndex: constIndex,
-		seen:       map[string]bool{},
-		values:     map[*ast.Object]listenAddrGuardAddress{},
-		types:      map[*ast.Object]listenAddrGuardServerType{},
-		fields:     map[*ast.Object]map[string]listenAddrGuardAddress{},
+		constIndex:      constIndex,
+		ambiguousConsts: ambiguousConsts,
+		seen:            map[string]bool{},
+		values:          map[*ast.Object]listenAddrGuardAddress{},
+		types:           map[*ast.Object]listenAddrGuardServerType{},
+		fields:          map[*ast.Object]map[string]listenAddrGuardAddress{},
 		scope: &listenAddrGuardScope{
 			objects: map[*ast.Object]bool{},
 			names:   map[string]*ast.Object{},
@@ -281,28 +289,29 @@ func listenAddrGuardNewFlow(fset *token.FileSet, relPath string, constIndex map[
 }
 
 type listenAddrGuardConstRef struct {
-	flow  *listenAddrGuardFlow
-	name  string
-	value ast.Expr
+	flow          *listenAddrGuardFlow
+	name          string
+	value         ast.Expr
+	resolved      listenAddrGuardAddress
+	resolvedKnown bool
 }
 
-func listenAddrGuardBuildConstIndex(repoRoot string, relPaths []string) (map[string]listenAddrGuardAddress, error) {
+func listenAddrGuardBuildConstIndex(repoRoot string, relPaths []string) (map[string]listenAddrGuardAddress, map[string]bool, error) {
 	index := map[string]listenAddrGuardAddress{}
-	candidates := map[string]map[string]listenAddrGuardAddress{}
 	ambiguous := map[string]bool{}
 	var refs []listenAddrGuardConstRef
 
 	for _, rel := range relPaths {
 		src, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel)))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		fset := token.NewFileSet()
 		file, err := parser.ParseFile(fset, rel, src, 0)
 		if err != nil {
-			return nil, fmt.Errorf("parse %s: %w", rel, err)
+			return nil, nil, fmt.Errorf("parse %s: %w", rel, err)
 		}
-		flow := listenAddrGuardNewFlow(fset, rel, index)
+		flow := listenAddrGuardNewFlow(fset, rel, index, ambiguous)
 		flow.listenAddrGuardCollectImports(file)
 		for _, decl := range file.Decls {
 			gen, ok := decl.(*ast.GenDecl)
@@ -328,8 +337,55 @@ func listenAddrGuardBuildConstIndex(repoRoot string, relPaths []string) (map[str
 		}
 	}
 
-	// Constants may refer to constants declared later in the same package or
-	// another file. Iterate to a fixed point; unresolved cycles stay unknown.
+	// First pass: resolve forward references to a fixed point. Each definition
+	// keeps only its latest value; intermediate values of one expression must
+	// not be mistaken for multiple conflicting definitions.
+	for round := 0; round <= len(refs); round++ {
+		changed := false
+		for i := range refs {
+			value := refs[i].flow.listenAddrGuardEvalExpr(refs[i].value)
+			if !value.known {
+				continue
+			}
+			refs[i].resolved = value
+			refs[i].resolvedKnown = true
+			old, ok := index[refs[i].name]
+			if !ok || old.class != value.class || old.text != value.text {
+				changed = true
+				index[refs[i].name] = value
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+
+	// Compare final values per source definition. Build-tag-exclusive files
+	// can legitimately define the same name differently.
+	valuesByName := map[string][]listenAddrGuardAddress{}
+	for _, ref := range refs {
+		if !ref.resolvedKnown {
+			continue
+		}
+		valuesByName[ref.name] = append(valuesByName[ref.name], ref.resolved)
+	}
+	for name, values := range valuesByName {
+		distinct := map[string]listenAddrGuardAddress{}
+		for _, value := range values {
+			distinct[fmt.Sprintf("%d:%s", value.class, value.text)] = value
+		}
+		if len(distinct) > 1 {
+			ambiguous[name] = true
+		}
+	}
+
+	// Second pass: rebuild the index with ambiguous names blocked. Derived
+	// constants that depend on an ambiguous name become unknown and are not
+	// restored from stale candidate values.
+	finalIndex := map[string]listenAddrGuardAddress{}
+	for _, ref := range refs {
+		ref.flow.constIndex = finalIndex
+	}
 	for round := 0; round <= len(refs); round++ {
 		changed := false
 		for _, ref := range refs {
@@ -338,32 +394,16 @@ func listenAddrGuardBuildConstIndex(repoRoot string, relPaths []string) (map[str
 			}
 			value := ref.flow.listenAddrGuardEvalExpr(ref.value)
 			if !value.known {
-				// A derived constant may have been resolved before a dependency
-				// became ambiguous. Drop that stale value so a later fixed-point
-				// round can resolve it against the cleared index.
-				if _, ok := index[ref.name]; ok {
-					delete(index, ref.name)
+				if _, ok := finalIndex[ref.name]; ok {
+					delete(finalIndex, ref.name)
 					changed = true
 				}
 				continue
 			}
-			if candidates[ref.name] == nil {
-				candidates[ref.name] = map[string]listenAddrGuardAddress{}
-			}
-			key := fmt.Sprintf("%d:%s", value.class, value.text)
-			candidates[ref.name][key] = value
-
-			if len(candidates[ref.name]) > 1 {
-				ambiguous[ref.name] = true
-				delete(index, ref.name)
-				changed = true
-				continue
-			}
-
-			old, ok := index[ref.name]
+			old, ok := finalIndex[ref.name]
 			if !ok || old.class != value.class || old.text != value.text {
 				changed = true
-				index[ref.name] = value
+				finalIndex[ref.name] = value
 			}
 		}
 		if !changed {
@@ -371,18 +411,7 @@ func listenAddrGuardBuildConstIndex(repoRoot string, relPaths []string) (map[str
 		}
 	}
 
-	// Build-tag-exclusive files may define the same constant with different
-	// values. Never choose one lexical file arbitrarily; make the name unknown.
-	for name, values := range candidates {
-		if len(values) > 1 {
-			index[name] = listenAddrGuardAddress{}
-			continue
-		}
-		for _, value := range values {
-			index[name] = value
-		}
-	}
-	return index, nil
+	return finalIndex, ambiguous, nil
 }
 
 func (f *listenAddrGuardFlow) listenAddrGuardBuildLocalConstIndex(file *ast.File) {
@@ -413,8 +442,16 @@ func (f *listenAddrGuardFlow) listenAddrGuardBuildLocalConstIndex(file *ast.File
 	for round := 0; round <= len(refs); round++ {
 		changed := false
 		for _, ref := range refs {
+			if f.ambiguousConsts[ref.name] {
+				delete(f.constIndex, ref.name)
+				continue
+			}
 			value := f.listenAddrGuardEvalExpr(ref.value)
 			if !value.known {
+				if _, ok := f.constIndex[ref.name]; ok {
+					delete(f.constIndex, ref.name)
+					changed = true
+				}
 				continue
 			}
 			old, ok := f.constIndex[ref.name]
@@ -457,7 +494,7 @@ func (f *listenAddrGuardFlow) listenAddrGuardCollectImports(file *ast.File) {
 	}
 }
 
-func (f *listenAddrGuardFlow) listenAddrGuardScanGenDecl(decl *ast.GenDecl) {
+func (f *listenAddrGuardFlow) listenAddrGuardScanGenDecl(decl *ast.GenDecl, packageLevel bool) {
 	for _, spec := range decl.Specs {
 		valueSpec, ok := spec.(*ast.ValueSpec)
 		if !ok {
@@ -478,8 +515,9 @@ func (f *listenAddrGuardFlow) listenAddrGuardScanGenDecl(decl *ast.GenDecl) {
 			value := listenAddrGuardAddress{}
 			if i < len(values) {
 				value = values[i]
-			} else if listenAddrGuardIsStringType(valueSpec.Type) {
-				// A declared string variable has the known empty-string zero value.
+			} else if !packageLevel && len(valueSpec.Values) == 0 && listenAddrGuardIsStringType(valueSpec.Type) {
+				// Local string variables have the known empty-string zero value.
+				// Package-level variables stay unknown because init() may assign them.
 				value = listenAddrGuardClassifyAddress("")
 			}
 			serverType := explicitType
@@ -614,7 +652,7 @@ func (f *listenAddrGuardFlow) listenAddrGuardWalkStmt(stmt ast.Stmt) {
 		f.listenAddrGuardWalkAssign(s)
 	case *ast.DeclStmt:
 		if gen, ok := s.Decl.(*ast.GenDecl); ok {
-			f.listenAddrGuardScanGenDecl(gen)
+			f.listenAddrGuardScanGenDecl(gen, false)
 		}
 	case *ast.IfStmt:
 		f.listenAddrGuardWalkIf(s)
@@ -1320,6 +1358,9 @@ func (f *listenAddrGuardFlow) listenAddrGuardEvalExpr(expr ast.Expr) listenAddrG
 				return value
 			}
 		}
+		if f.ambiguousConsts[e.Name] {
+			return listenAddrGuardAddress{}
+		}
 		if value, ok := f.constIndex[e.Name]; ok {
 			return value
 		}
@@ -1329,11 +1370,8 @@ func (f *listenAddrGuardFlow) listenAddrGuardEvalExpr(expr ast.Expr) listenAddrG
 			return listenAddrGuardAddress{}
 		}
 		left := f.listenAddrGuardEvalExpr(e.X)
-		if !left.known {
-			return listenAddrGuardAddress{}
-		}
 		right := f.listenAddrGuardEvalExpr(e.Y)
-		return listenAddrGuardClassifyAddress(left.text + right.text)
+		return listenAddrGuardConcatAddress(left, right)
 	case *ast.CallExpr:
 		return f.listenAddrGuardEvalCall(e)
 	case *ast.SelectorExpr:

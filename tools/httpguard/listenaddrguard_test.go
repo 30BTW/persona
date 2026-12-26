@@ -717,6 +717,30 @@ func f() {
 `
 		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 1)
 	})
+	t.Run("multi-return declaration values stay unknown", func(t *testing.T) {
+		src := `package p
+import "net"
+func pair() (string, string) { return "", "" }
+func f() {
+	var first, addr string = pair()
+	addr += ":8080"
+	_, _ = net.Listen("tcp", addr)
+	_ = first
+}
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 0)
+	})
+	t.Run("binary concatenation with unknown host stays unknown", func(t *testing.T) {
+		src := `package p
+import "net"
+func f(host string) {
+	var addr string
+	addr = addr + host
+	_, _ = net.Listen("tcp", addr)
+}
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 0)
+	})
 }
 
 func TestListenAddrGuardBranchScopeIsolation(t *testing.T) {
@@ -758,6 +782,26 @@ const addr = ":" + port
 func f() { _, _ = net.Listen("tcp", addr) }
 `
 		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 1)
+	})
+	t.Run("forward reference intermediate value is not a conflict", func(t *testing.T) {
+		src := `package p
+import "net"
+const addr = ":" + port
+const port = "8080"
+func f() { _, _ = net.Listen("tcp", addr) }
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 1)
+	})
+	t.Run("package-level string variable stays unknown", func(t *testing.T) {
+		src := `package p
+import "net"
+var addr string
+func f() {
+	addr += ":8080"
+	_, _ = net.Listen("tcp", addr)
+}
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 0)
 	})
 	t.Run("var type declared after function", func(t *testing.T) {
 		src := `package p
@@ -838,12 +882,12 @@ func f() { _, _ = net.Listen("tcp", taggedHost + ":8080") }
 			t.Fatal(err)
 		}
 		files := map[string]string{
-			"wildcard.go": `package p
+			"a_wildcard.go": `package p
 
 const taggedHost = "0.0.0.0"
 const derivedHost = taggedHost + ":8080"
 `,
-			"loopback.go": `package p
+			"z_loopback.go": `package p
 
 const taggedHost = "127.0.0.1"
 `,
