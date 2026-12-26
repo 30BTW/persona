@@ -1,11 +1,14 @@
 package subscriptions
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
+
+	"pgregory.net/rapid"
 )
 
 var phone = Actor{ID: "device:phone", Name: "Test iPhone"}
@@ -190,4 +193,180 @@ func TestAPushSourceHasNoRecipeScheduleOrPull(t *testing.T) {
 	if err := e.svc.Delete(e.ctx, sub.ID, true, phone); err != nil || len(e.forgot) != 1 || len(e.store.Items()) != 0 {
 		t.Fatalf("delete: %v, forgot %d, items %d", err, len(e.forgot), len(e.store.Items()))
 	}
+}
+
+type failingPushStore struct {
+	*MemStore
+	failSeen   error
+	failCommit error
+}
+
+func (f *failingPushStore) SeenKeys(ctx context.Context, id string, uids []string) (map[string]bool, error) {
+	if f.failSeen != nil {
+		return nil, f.failSeen
+	}
+	return f.MemStore.SeenKeys(ctx, id, uids)
+}
+
+func (f *failingPushStore) CommitRun(ctx context.Context, c RunCommit) (RunCommit, error) {
+	if f.failCommit != nil {
+		return RunCommit{}, f.failCommit
+	}
+	return f.MemStore.CommitRun(ctx, c)
+}
+
+func TestPushRateLimitPrunesFutureTimestampsOnBackwardClockStep(t *testing.T) {
+	e := newEnv(t)
+	n := 0
+	for range pushPerHourMost / pushItemsMost {
+		batch := make([]PushItem, pushItemsMost)
+		for i := range batch {
+			n++
+			batch[i] = PushItem{Key: fmt.Sprint(n), Title: "x"}
+		}
+		e.push(phone, batch...)
+	}
+
+	// Step wall clock backward by 2 hours: future-dated timestamps must be pruned instead of pinning quota.
+	e.clock.advance(-2 * time.Hour)
+	out, err := e.svc.Push(e.ctx, phone, PushRequest{Items: []PushItem{{Key: "after-step-back", Title: "x"}}})
+	if err != nil || out.New != 1 {
+		t.Fatalf("push after backward clock step = (%+v, %v), want 1 new item and nil err", out, err)
+	}
+
+	// After the hour passes, an empty push prunes and deletes the device's empty map entry.
+	e.clock.advance(time.Hour)
+	if _, err := e.svc.Push(e.ctx, phone, PushRequest{}); err != nil {
+		t.Fatalf("empty push after expiry: %v", err)
+	}
+	e.svc.pushMu.Lock()
+	_, kept := e.svc.pushed[phone.ID]
+	e.svc.pushMu.Unlock()
+	if kept {
+		t.Fatal("expected empty pushed entry to be deleted after pruning")
+	}
+}
+
+func TestPushFailedStoreDoesNotChargeHourlyQuota(t *testing.T) {
+	base := NewMemStore()
+	fs := &failingPushStore{MemStore: base}
+	clock := &fakeClock{t: time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)}
+	svc := New(Options{Store: fs, Connectors: &fakeConns{}, Clock: clock})
+
+	// Fill 290 of 300 hourly slots.
+	n := 0
+	for range 14 {
+		batch := make([]PushItem, 20)
+		for i := range batch {
+			n++
+			batch[i] = PushItem{Key: fmt.Sprint(n), Title: "x"}
+		}
+		if _, err := svc.Push(context.Background(), phone, PushRequest{Items: batch}); err != nil {
+			t.Fatalf("seed batch: %v", err)
+		}
+	}
+	ten := make([]PushItem, 10)
+	for i := range ten {
+		n++
+		ten[i] = PushItem{Key: fmt.Sprint(n), Title: "x"}
+	}
+	if _, err := svc.Push(context.Background(), phone, PushRequest{Items: ten}); err != nil {
+		t.Fatalf("seed 10: %v", err)
+	}
+
+	// Failing SeenKeys and failing CommitRun must not consume the remaining 10 slots.
+	fs.failSeen = errors.New("db temporarily unavailable")
+	if _, err := svc.Push(context.Background(), phone, PushRequest{Items: ten}); err == nil {
+		t.Fatal("expected SeenKeys error")
+	}
+	fs.failSeen = nil
+	fs.failCommit = errors.New("commit failed")
+	if _, err := svc.Push(context.Background(), phone, PushRequest{Items: ten}); err == nil {
+		t.Fatal("expected CommitRun error")
+	}
+	fs.failCommit = nil
+
+	// The remaining 10 slots must still be available once storage recovers.
+	final := make([]PushItem, 10)
+	for i := range final {
+		n++
+		final[i] = PushItem{Key: fmt.Sprint(n), Title: "x"}
+	}
+	out, err := svc.Push(context.Background(), phone, PushRequest{Items: final})
+	if err != nil || out.New != 10 {
+		t.Fatalf("push after transient store failures = (%+v, %v), want 10 new items", out, err)
+	}
+}
+
+func TestRapidPushHourlyQuotaInvariants(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		fs := &failingPushStore{MemStore: NewMemStore()}
+		clock := &fakeClock{t: time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)}
+		svc := New(Options{Store: fs, Connectors: &fakeConns{}, Clock: clock})
+
+		var expected []time.Time
+		seq := 0
+		steps := rapid.IntRange(5, 35).Draw(rt, "steps")
+		for range steps {
+			delta := time.Duration(rapid.IntRange(-7200, 3900).Draw(rt, "delta_sec")) * time.Second
+			clock.advance(delta)
+			now := clock.Now().UTC()
+
+			count := rapid.IntRange(0, pushItemsMost).Draw(rt, "count")
+			failCommit := rapid.Bool().Draw(rt, "fail_commit")
+			if failCommit {
+				fs.failCommit = errors.New("commit failed")
+			} else {
+				fs.failCommit = nil
+			}
+			items := make([]PushItem, count)
+			for i := range items {
+				seq++
+				items[i] = PushItem{Key: fmt.Sprintf("k-%d", seq), Title: "x"}
+			}
+
+			// Independent oracle for valid timestamps in (now-1h, now].
+			pruned := expected[:0]
+			for _, ts := range expected {
+				age := now.Sub(ts)
+				if age >= 0 && age < time.Hour {
+					pruned = append(pruned, ts)
+				}
+			}
+			expected = pruned
+
+			_, err := svc.Push(context.Background(), phone, PushRequest{Items: items})
+			if len(expected)+count > pushPerHourMost {
+				var se *Error
+				if !errors.As(err, &se) || se.Code != CodeRateLimited {
+					rt.Fatalf("expected rate limit (have=%d, add=%d), got err=%v", len(expected), count, err)
+				}
+				if se.RetryAfter <= 0 || se.RetryAfter > time.Hour.Seconds() {
+					rt.Fatalf("RetryAfter=%v out of (0, 3600]", se.RetryAfter)
+				}
+			} else if count > 0 && failCommit {
+				if err == nil {
+					rt.Fatal("expected commit failure")
+				}
+			} else {
+				if err != nil {
+					rt.Fatalf("unexpected push error: %v", err)
+				}
+				for range count {
+					expected = append(expected, now)
+				}
+			}
+
+			svc.pushMu.Lock()
+			got, exists := svc.pushed[phone.ID]
+			gotLen := len(got)
+			svc.pushMu.Unlock()
+			if len(expected) == 0 && exists {
+				rt.Fatalf("expected empty pushed entry to be deleted, got len=%d", gotLen)
+			}
+			if gotLen != len(expected) {
+				rt.Fatalf("pushed count = %d, oracle wants %d", gotLen, len(expected))
+			}
+		}
+	})
 }

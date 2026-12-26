@@ -107,9 +107,16 @@ func (s *Service) Push(ctx context.Context, by Actor, in PushRequest) (PushResul
 	// One push at a time: two pushes of the same item add it once, and the hourly count holds.
 	s.pushMu.Lock()
 	defer s.pushMu.Unlock()
-	sent := slices.DeleteFunc(s.pushed[by.ID], func(t time.Time) bool { return now.Sub(t) >= time.Hour })
-	if len(sent)+len(items) > pushPerHourMost {
+	sent := slices.DeleteFunc(s.pushed[by.ID], func(t time.Time) bool {
+		age := now.Sub(t)
+		return age < 0 || age >= time.Hour
+	})
+	if len(sent) == 0 {
+		delete(s.pushed, by.ID)
+	} else {
 		s.pushed[by.ID] = sent
+	}
+	if len(sent)+len(items) > pushPerHourMost {
 		retry := time.Hour - now.Sub(sent[0])
 		return PushResult{}, &Error{Status: http.StatusTooManyRequests, Code: CodeRateLimited,
 			Message: "too many items from this device in an hour", RetryAfter: retry.Seconds()}
@@ -119,13 +126,8 @@ func (s *Service) Push(ctx context.Context, by Actor, in PushRequest) (PushResul
 		return PushResult{}, err
 	}
 	if len(items) == 0 {
-		s.pushed[by.ID] = sent
 		return PushResult{Subscription: shown(*cur)}, nil
 	}
-	for range items {
-		sent = append(sent, now)
-	}
-	s.pushed[by.ID] = sent
 	uids := make([]string, len(items))
 	for i, it := range items {
 		uids[i] = it.UID
@@ -154,6 +156,13 @@ func (s *Service) Push(ctx context.Context, by Actor, in PushRequest) (PushResul
 	if !ok {
 		return PushResult{}, errorf(http.StatusInternalServerError, CodeCallFailed, "the items could not be kept")
 	}
+	for range items {
+		sent = append(sent, now)
+	}
+	if s.pushed == nil {
+		s.pushed = map[string][]time.Time{}
+	}
+	s.pushed[by.ID] = sent
 	next, fresh = committed.Sub, committed.Items
 	if len(fresh) > 0 {
 		s.o.Logf("subscription %s: %d pushed, %d new", cur.ID, len(items), len(fresh))
