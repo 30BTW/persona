@@ -1,16 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  applySetAction,
   DATA_MODEL_ARRAY_MOST,
   DATA_MODEL_BYTES_MOST,
   DATA_MODEL_KEYS_MOST,
-  evalBindableString,
   evalExpr,
-  evaluateActionValues,
   EXPR_OPS,
-  validateDataModel,
   validateExprNode,
 } from "./view-expr";
+import { applySetAction, evalBindableString, evaluateActionValues, validateDataModel } from "./view-expr-data";
 
 describe("UI v14 $expr evaluator — all 28 allowlisted pure ops", () => {
   it("exposes exactly the 28 allowlisted pure operators", () => {

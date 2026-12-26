@@ -8,7 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { loadPages } from "../../lib/lazy-page";
 import { SHOWCASE } from "../../showcase/snapshots";
 import type { UIAction, UIActionResult } from "../../lib/extension-ui";
-import { evaluateActionValues } from "../../lib/view-expr";
+import { evaluateActionValues } from "../../lib/view-expr-data";
 import { INERT, ViewSections } from "./ViewBody";
 import { ReviewBar, ReviewProvider, ReviewToolbar } from "./DiffReview";
 
