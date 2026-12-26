@@ -393,8 +393,9 @@ func (p *Proxy) roundTripperLocked(proxyKey string, resolved resolvedProxy) (htt
 	var evicted []*http.Transport
 	if len(p.transports) >= maxCachedTransports {
 		for k, tr := range p.transports {
-			if p.transportRefs[k] == 0 {
+			if p.transportRefs[k] <= 0 {
 				delete(p.transports, k)
+				delete(p.transportRefs, k)
 				evicted = append(evicted, tr)
 				if len(p.transports) < maxCachedTransports {
 					break
@@ -507,8 +508,13 @@ func (p *Proxy) newLease(key leaseKey, token string, target *url.URL, safe model
 	l.source.Store(&srcCopy)
 
 	prefix := prefixPath + token
-	basePath := strings.TrimRight(targetCopy.Path, "/")
-	escapedBasePath := strings.TrimRight(targetCopy.EscapedPath(), "/")
+	rawBase := targetCopy.EscapedPath()
+	escapedBasePath := strings.TrimRight(rawBase, "/")
+	trimmedSlashes := len(rawBase) - len(escapedBasePath)
+	basePath := targetCopy.Path
+	if trimmedSlashes > 0 && trimmedSlashes <= len(basePath) {
+		basePath = basePath[:len(basePath)-trimmedSlashes]
+	}
 	rp := &httputil.ReverseProxy{
 		FlushInterval: -1,
 		Transport:     rt,
