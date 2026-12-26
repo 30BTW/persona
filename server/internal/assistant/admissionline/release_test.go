@@ -1,6 +1,8 @@
 package admissionline
 
 import (
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"pgregory.net/rapid"
@@ -100,6 +102,108 @@ func TestReleaseOnceKeepsClaimBalancedUnderExitSequences(t *testing.T) {
 			}
 		} else if released != 0 {
 			rt.Fatalf("release calls = %d without a claim, want 0", released)
+		}
+	})
+}
+
+// TestReleaseOnceEmptySlotReleaseDoesNotConsumeGuard covers the ordering gap:
+// an exit path may run before the claim is installed. That empty-slot release
+// must leave the guard usable for the claim acquired later.
+func TestReleaseOnceEmptySlotReleaseDoesNotConsumeGuard(t *testing.T) {
+	var slot func()
+	guard := NewReleaseOnce(&slot)
+
+	guard.Release()
+	guard.Release() // empty slot: neither call may spend the guard
+
+	calls := 0
+	slot = func() { calls++ } // claim installed after the early releases
+	guard.Release()
+	guard.Release()
+
+	if calls != 1 {
+		t.Fatalf("release calls = %d, want exactly 1 after late claim", calls)
+	}
+	if slot != nil {
+		t.Fatal("slot must be cleared after the claim release")
+	}
+}
+
+// TestReleaseOnceConcurrentReleasesInvokeSlotOnce runs Release from many
+// goroutines at once; exactly one takes the claim and it is cleared first.
+func TestReleaseOnceConcurrentReleasesInvokeSlotOnce(t *testing.T) {
+	var calls int32
+	slot := func() { atomic.AddInt32(&calls, 1) }
+	guard := NewReleaseOnce(&slot)
+
+	const n = 64
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			guard.Release()
+		}()
+	}
+	wg.Wait()
+
+	if got := atomic.LoadInt32(&calls); got != 1 {
+		t.Fatalf("release calls = %d under concurrent Release, want 1", got)
+	}
+	if slot != nil {
+		t.Fatal("slot must be cleared after concurrent release")
+	}
+}
+
+// TestReleaseOnceEarlyEmptyReleasesThenConcurrentReleaseProperty draws the
+// number of early empty-slot releases and later repeated/concurrent releases:
+// the early calls never consume the guard, and the installed claim is released
+// exactly once however the later calls interleave.
+func TestReleaseOnceEarlyEmptyReleasesThenConcurrentReleaseProperty(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		earlyCalls := rapid.IntRange(0, 5).Draw(rt, "early_empty_releases")
+		lateCalls := rapid.IntRange(1, 8).Draw(rt, "late_releases")
+		concurrentCalls := rapid.IntRange(1, 32).Draw(rt, "concurrent_releases")
+
+		var slot func()
+		guard := NewReleaseOnce(&slot)
+
+		for i := 0; i < earlyCalls; i++ {
+			guard.Release() // slot still empty
+		}
+
+		calls := int32(0)
+		claims := 1
+		slot = func() {
+			atomic.AddInt32(&calls, 1)
+			claims--
+		}
+
+		for i := 0; i < lateCalls; i++ {
+			guard.Release()
+		}
+		if got := atomic.LoadInt32(&calls); got != 1 {
+			rt.Fatalf("sequential release calls = %d, want 1", got)
+		}
+
+		var wg sync.WaitGroup
+		for i := 0; i < concurrentCalls; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				guard.Release()
+			}()
+		}
+		wg.Wait()
+
+		if got := atomic.LoadInt32(&calls); got != 1 {
+			rt.Fatalf("total release calls = %d after concurrent wave, want 1", got)
+		}
+		if claims != 0 {
+			rt.Fatalf("unreleased claims = %d, want 0", claims)
+		}
+		if slot != nil {
+			rt.Fatal("slot must be cleared")
 		}
 	})
 }
