@@ -29,6 +29,20 @@ test("the island takes only a well-formed state from the web", () => {
   assert.equal(s.rows.length, ISLAND_ROWS);
   assert.deepEqual(s.rows[0], { title: "A question", state: "needs_you", label: "Working", line: "Has a question: which framework?", route: "/s/computer/session-1" });
   assert.deepEqual(s.rows.map(r => r.route), ["/s/computer/session-1", "/s/computer/session-6", "/s/computer/session-7", "/s/computer/session-8", "/s/computer/session-9"]);
+
+  // Truncation must keep surrogate pairs intact at field boundaries.
+  const emojiTitle = `${"t".repeat(199)}🚀extra`;
+  const emojiLabel = `${"l".repeat(59)}✨extra`;
+  const emojiSummary = `${"s".repeat(199)}🔥extra`;
+  const emojiState = islandState({
+    needsYou: 1,
+    summary: emojiSummary,
+    rows: [row(1, { title: emojiTitle, label: emojiLabel, line: emojiTitle })],
+  });
+  assert.equal(emojiState?.summary, `${"s".repeat(199)}🔥`);
+  assert.equal(emojiState?.rows[0]?.title, `${"t".repeat(199)}🚀`);
+  assert.equal(emojiState?.rows[0]?.label, `${"l".repeat(59)}✨`);
+  assert.equal(emojiState?.rows[0]?.line, `${"t".repeat(199)}🚀`);
 });
 
 test("the pill shows the most urgent category on the left and the next one on the right, as the iPhone's preset A", () => {
