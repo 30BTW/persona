@@ -2,6 +2,7 @@ package httpguard
 
 import (
 	"encoding/json"
+	"go/ast"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1618,6 +1619,227 @@ func f(s *S, path string) {
 }
 `
 	fileCloseGuardTestRequireCount(t, "same-name inner shadow is local", src, 1)
+}
+
+// TestFileCloseGuardRound4ReviewCases covers the fourth review round:
+// fileErr agreement across exits, sequential aliases, range exits, receiver
+// closes beside a nil guard, and unnamed parameter positions.
+func TestFileCloseGuardRound4ReviewCases(t *testing.T) {
+	// 1. Conditional reuse of err with different opens drops the pairing so
+	// the outer orphaned handle is not muted. The failed-open result of the
+	// reused call may be reported conservatively too; the key assertion is the
+	// outer allocation at line 6 is still reported.
+	src := `package example
+
+import "os"
+
+func f() {
+	a, err := os.Open("a")
+	if cond {
+		a, err = os.Open("b")
+	}
+	if err != nil {
+		return
+	}
+	a.Close()
+}
+`
+	findings := fileCloseGuardTestScan(t, src)
+	var outerReturn bool
+	for _, finding := range findings {
+		if strings.Contains(finding.Detail, "line 6") &&
+			strings.Contains(finding.Detail, "return path") {
+			outerReturn = true
+		}
+	}
+	if !outerReturn {
+		t.Fatalf("outer handle must be reported on the err-guard return path when err pairings disagree, got %+v", findings)
+	}
+
+	// Negative control: a single stable err pairing still suppresses the
+	// error path and the deferred close disposes the handle.
+	src = `package example
+
+import "os"
+
+func f(path string) error {
+	fh, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer fh.Close()
+	return nil
+}
+`
+	fileCloseGuardTestRequireCount(t, "stable err pairing still safe", src, 0)
+
+	// 2. Aliases resolve in statement order: x.Close() targets a even though x
+	// is reassigned to b afterwards.
+	src = `package example
+
+import "os"
+
+func closeViaAlias(a, b *os.File) {
+	x := a
+	x.Close()
+	x = b
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeViaAlias(fh, nil)
+}
+`
+	fileCloseGuardTestRequireCount(t, "alias close before reassignment", src, 0)
+
+	src = `package example
+
+import "os"
+
+func closeViaAlias(a, b *os.File) {
+	x := a
+	x.Close()
+	x = b
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeViaAlias(nil, fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "reassigned parameter not closed", src, 1)
+
+	// 3. A return/branch inside a range before Close makes the loop close
+	// conditional, so the variadic owner is not recognized.
+	src = `package example
+
+import "os"
+
+func closeMaybe(fs ...*os.File) {
+	for _, f := range fs {
+		if cond {
+			return
+		}
+		f.Close()
+	}
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeMaybe(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "range with early return not owner", src, 1)
+
+	// A return inside a nested function literal only exits the closure, so the
+	// following loop close remains unconditional.
+	src = `package example
+
+import "os"
+
+func closeMaybe(fs ...*os.File) {
+	for _, f := range fs {
+		func() { return }()
+		f.Close()
+	}
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeMaybe(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "closure return does not exit range", src, 0)
+
+	// 4. A receiver field close alongside a parameter nil guard is not the
+	// single-parameter ownership case.
+	src = `package example
+
+import "os"
+
+type S struct{ f *os.File }
+
+func (s *S) closeBoth(f *os.File) {
+	if f == nil {
+		return
+	}
+	f.Close()
+	s.f.Close()
+}
+
+func caller(path string) {
+	s := &S{}
+	fh, _ := os.Open(path)
+	s.closeBoth(fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "nil guard with receiver close not owner", src, 1)
+
+	// 5. A blank identifier still occupies its argument position: the closed
+	// parameter b is the second argument.
+	src = `package example
+
+import "os"
+
+func closeSecond(_ *os.File, b *os.File) {
+	b.Close()
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeSecond(nil, fh)
+}
+`
+	fileCloseGuardTestRequireCount(t, "blank first param, second closed", src, 0)
+
+	src = `package example
+
+import "os"
+
+func closeSecond(_ *os.File, b *os.File) {
+	b.Close()
+}
+
+func caller(path string) {
+	fh, _ := os.Open(path)
+	closeSecond(fh, nil)
+}
+`
+	fileCloseGuardTestRequireCount(t, "first argument ignored by owner", src, 1)
+}
+
+// TestFileCloseGuardUnnamedParameterIndex covers the len(Field.Names)==0
+// branch of fileCloseGuardIndexFunc. Go syntax forbids mixing unnamed and
+// named parameters in one declaration, so this shape cannot be produced by
+// the parser; build the AST directly and assert the positional index.
+func TestFileCloseGuardUnnamedParameterIndex(t *testing.T) {
+	fileStar := &ast.StarExpr{X: &ast.SelectorExpr{
+		X: ast.NewIdent("os"), Sel: ast.NewIdent("File"),
+	}}
+	fn := &ast.FuncDecl{
+		Name: ast.NewIdent("closeSecond"),
+		Type: &ast.FuncType{Params: &ast.FieldList{List: []*ast.Field{
+			{Type: fileStar},
+			{Names: []*ast.Ident{ast.NewIdent("b")}, Type: fileStar},
+		}}},
+		Body: &ast.BlockStmt{List: []ast.Stmt{
+			&ast.ExprStmt{X: &ast.CallExpr{Fun: &ast.SelectorExpr{
+				X: ast.NewIdent("b"), Sel: ast.NewIdent("Close"),
+			}}},
+		}},
+	}
+	idx := fileCloseGuardNewIndex()
+	fileCloseGuardIndexFunc(idx, fn, "os", map[string]bool{"os": true}, nil)
+	sig, ok := idx.owners["os"]["closeSecond"]
+	if !ok {
+		t.Fatalf("owner signature not indexed: %+v", idx.owners["os"])
+	}
+	if !sig.closed[1] {
+		t.Fatalf("second parameter must be index 1 after an unnamed first field, got closed=%v", sig.closed)
+	}
+	if sig.closed[0] {
+		t.Fatalf("unnamed first field must not be indexed as closed, got closed=%v", sig.closed)
+	}
 }
 
 // TestFileCloseGuardRepoRoot locates the repository root.

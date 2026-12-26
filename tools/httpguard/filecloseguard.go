@@ -569,6 +569,11 @@ func fileCloseGuardIndexFunc(idx *fileCloseGuardIndex, fn *ast.FuncDecl, importP
 			}
 			pos++
 		}
+		if len(field.Names) == 0 {
+			// Unnamed parameter (`func f(*os.File)`) still occupies an argument
+			// position and must advance the index of following parameters.
+			pos++
+		}
 	}
 	recvName := ""
 	if fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
@@ -633,37 +638,9 @@ func fileCloseGuardUnconditionalCloses(body *ast.BlockStmt, fileParams map[strin
 	if body == nil {
 		return ctx.closed, false, ctx.recvFields
 	}
-	// Top-level aliases only; an alias declared inside a branch is not
-	// unconditional ownership.
-	for _, stmt := range body.List {
-		switch s := stmt.(type) {
-		case *ast.AssignStmt:
-			if len(s.Lhs) == 1 && len(s.Rhs) == 1 {
-				lhs, okL := s.Lhs[0].(*ast.Ident)
-				rhs, okR := fileCloseGuardUnparen(s.Rhs[0]).(*ast.Ident)
-				if okL && okR {
-					if _, isParam := paramIndex[rhs.Name]; isParam {
-						ctx.alias[lhs.Name] = rhs.Name
-					}
-				}
-			}
-		case *ast.DeclStmt:
-			if gen, ok := s.Decl.(*ast.GenDecl); ok && gen.Tok == token.VAR {
-				for _, spec := range gen.Specs {
-					vs, ok := spec.(*ast.ValueSpec)
-					if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
-						continue
-					}
-					rhs, okR := fileCloseGuardUnparen(vs.Values[0]).(*ast.Ident)
-					if okR {
-						if _, isParam := paramIndex[rhs.Name]; isParam {
-							ctx.alias[vs.Names[0].Name] = rhs.Name
-						}
-					}
-				}
-			}
-		}
-	}
+	// Aliases are recorded in statement order while scanning: a reassignment
+	// after a close must not retroactively change which parameter that close
+	// targeted (for example x := a; x.Close(); x = b).
 
 	// Pre-scan every straight-line top-level close target in a throwaway
 	// context so a nil guard can be exempted only when it guards the very file
@@ -671,7 +648,7 @@ func fileCloseGuardUnconditionalCloses(body *ast.BlockStmt, fileParams map[strin
 	// pass below and never inherits the pre-scan's results.
 	preCtx := &fileCloseGuardOwnerCloseCtx{
 		paramIndex: paramIndex, fileParams: fileParams, recvName: recvName,
-		alias: ctx.alias, rangeAlias: map[string]string{},
+		alias: map[string]string{}, rangeAlias: map[string]string{},
 		closed: map[int]bool{}, recvFields: map[string]bool{},
 	}
 	for _, stmt := range body.List {
@@ -683,7 +660,7 @@ func fileCloseGuardUnconditionalCloses(body *ast.BlockStmt, fileParams map[strin
 		if !earlyExit {
 			fileCloseGuardScanOwnerStmt(stmt, ctx)
 		}
-		if fileCloseGuardOwnerStmtCanExit(stmt, paramIndex, fileParams, preCtx.closed) {
+		if fileCloseGuardOwnerStmtCanExit(stmt, paramIndex, fileParams, preCtx) {
 			earlyExit = true
 		}
 	}
@@ -699,11 +676,14 @@ func fileCloseGuardScanOwnerStmt(stmt ast.Stmt, ctx *fileCloseGuardOwnerCloseCtx
 			fileCloseGuardClassifyOwnerClose(call, ctx)
 		}
 	case *ast.AssignStmt:
+		fileCloseGuardUpdateOwnerAlias(s, ctx)
 		for _, rhs := range s.Rhs {
 			if call, ok := fileCloseGuardUnparen(rhs).(*ast.CallExpr); ok {
 				fileCloseGuardClassifyOwnerClose(call, ctx)
 			}
 		}
+	case *ast.DeclStmt:
+		fileCloseGuardUpdateOwnerDeclAlias(s, ctx)
 	case *ast.DeferStmt:
 		if lit, ok := fileCloseGuardUnparen(s.Call.Fun).(*ast.FuncLit); ok && lit.Body != nil {
 			// Only the deferred closure's direct statements count; a branch
@@ -718,6 +698,46 @@ func fileCloseGuardScanOwnerStmt(stmt ast.Stmt, ctx *fileCloseGuardOwnerCloseCtx
 		fileCloseGuardScanRangeClose(s, ctx)
 		// A plain for-loop body may execute zero times, so its closes are not
 		// unconditional and must not be accepted here.
+	}
+}
+
+// fileCloseGuardUpdateOwnerAlias records or overwrites a top-level alias when
+// the assigned value is a file parameter. It runs in statement order.
+func fileCloseGuardUpdateOwnerAlias(stmt *ast.AssignStmt, ctx *fileCloseGuardOwnerCloseCtx) {
+	if len(stmt.Lhs) != 1 || len(stmt.Rhs) != 1 {
+		return
+	}
+	lhs, okL := stmt.Lhs[0].(*ast.Ident)
+	rhs, okR := fileCloseGuardUnparen(stmt.Rhs[0]).(*ast.Ident)
+	if !okL || !okR {
+		return
+	}
+	if resolved := fileCloseGuardResolveOwnerName(rhs.Name, ctx); resolved != "" {
+		ctx.alias[lhs.Name] = resolved
+	} else {
+		// Reassignment to a non-parameter must drop the old alias so a later
+		// Close cannot be attributed to the previous parameter.
+		delete(ctx.alias, lhs.Name)
+	}
+}
+
+// fileCloseGuardUpdateOwnerDeclAlias records a single-name var alias.
+func fileCloseGuardUpdateOwnerDeclAlias(stmt *ast.DeclStmt, ctx *fileCloseGuardOwnerCloseCtx) {
+	gen, ok := stmt.Decl.(*ast.GenDecl)
+	if !ok || gen.Tok != token.VAR {
+		return
+	}
+	for _, spec := range gen.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
+			continue
+		}
+		rhs, okR := fileCloseGuardUnparen(vs.Values[0]).(*ast.Ident)
+		if okR {
+			if _, isParam := ctx.paramIndex[rhs.Name]; isParam {
+				ctx.alias[vs.Names[0].Name] = rhs.Name
+			}
+		}
 	}
 }
 
@@ -743,10 +763,42 @@ func fileCloseGuardScanRangeClose(stmt *ast.RangeStmt, ctx *fileCloseGuardOwnerC
 	ctx.rangeAlias[value.Name] = sourceName
 	if stmt.Body != nil {
 		for _, inner := range stmt.Body.List {
+			// A return/break/continue (directly or inside a branch) before the
+			// close means the close is not guaranteed on every iteration.
+			if fileCloseGuardOwnerStmtExitsRange(inner) {
+				break
+			}
 			fileCloseGuardScanOwnerStmt(inner, ctx)
 		}
 	}
 	delete(ctx.rangeAlias, value.Name)
+}
+
+// fileCloseGuardOwnerStmtExitsRange reports whether a range-body statement can
+// leave the loop before a later Close: return, break/continue/fallthrough, or a
+// nested if/switch/select containing such an exit.
+func fileCloseGuardOwnerStmtExitsRange(stmt ast.Stmt) bool {
+	found := false
+	ast.Inspect(stmt, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		// A return/break inside a function literal leaves only that closure,
+		// not the enclosing range loop.
+		if _, isLit := n.(*ast.FuncLit); isLit {
+			return false
+		}
+		switch s := n.(type) {
+		case *ast.ReturnStmt:
+			found = true
+		case *ast.BranchStmt:
+			if s.Tok == token.BREAK || s.Tok == token.CONTINUE || s.Tok == token.FALLTHROUGH {
+				found = true
+			}
+		}
+		return true
+	})
+	return found
 }
 
 func fileCloseGuardClassifyOwnerClose(call *ast.CallExpr, ctx *fileCloseGuardOwnerCloseCtx) {
@@ -813,19 +865,19 @@ func fileCloseGuardReceiverChain(expr *ast.SelectorExpr, recvName string) (root,
 // sole exception is `if <fileParam> == nil { return }` guarding the very file
 // parameter that is subsequently closed; a guard on err or on another
 // parameter is not an exception.
-func fileCloseGuardOwnerStmtCanExit(stmt ast.Stmt, paramIndex map[string]int, fileParams map[string]bool, closed map[int]bool) bool {
+func fileCloseGuardOwnerStmtCanExit(stmt ast.Stmt, paramIndex map[string]int, fileParams map[string]bool, preCtx *fileCloseGuardOwnerCloseCtx) bool {
 	switch s := stmt.(type) {
 	case *ast.ReturnStmt:
 		return true
 	case *ast.IfStmt:
-		return !fileCloseGuardOwnerIsNilParamGuard(s, paramIndex, fileParams, closed)
+		return !fileCloseGuardOwnerIsNilParamGuard(s, paramIndex, fileParams, preCtx)
 	case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
 		return true
 	}
 	return false
 }
 
-func fileCloseGuardOwnerIsNilParamGuard(stmt *ast.IfStmt, paramIndex map[string]int, fileParams map[string]bool, closed map[int]bool) bool {
+func fileCloseGuardOwnerIsNilParamGuard(stmt *ast.IfStmt, paramIndex map[string]int, fileParams map[string]bool, preCtx *fileCloseGuardOwnerCloseCtx) bool {
 	if stmt.Init != nil || stmt.Else != nil || stmt.Body == nil || len(stmt.Body.List) != 1 {
 		return false
 	}
@@ -852,11 +904,16 @@ func fileCloseGuardOwnerIsNilParamGuard(stmt *ast.IfStmt, paramIndex map[string]
 	// The guard must protect the exact parameter that is closed, and it must
 	// be the only closed file parameter: `if a == nil { return }; a.Close();
 	// b.Close()` is not unconditional ownership of both parameters.
-	if len(closed) != 1 {
+	if preCtx == nil || len(preCtx.closed) != 1 {
+		return false
+	}
+	// A receiver close (s.f.Close() or s.Close()) is another ownership target;
+	// the parameter nil guard alone does not make that path unconditional.
+	if preCtx.recvDirect || len(preCtx.recvFields) != 0 {
 		return false
 	}
 	idx, isParam := paramIndex[name]
-	return isParam && closed[idx]
+	return isParam && preCtx.closed[idx]
 }
 
 // takesArg reports whether owner signature closes argument position i. The
@@ -1294,9 +1351,39 @@ func (fl *fileCloseGuardFlow) mergeBranch(preScopes []fileCloseGuardScope, preAl
 	fl.suppressed = fileCloseGuardCloneBoolMap(baseSuppressed)
 	// Restore the error mapping to the pre-conditional state, then apply arm
 	// mappings in order so a conditional reassignment is reflected afterwards.
-	mergedErr := fileCloseGuardCloneErrMap(preFileErr)
+	// Keep an error pairing only when every surviving exit pairs that err
+	// name with the same allocation. Conditional reuse of one err variable
+	// with different opens must not let the last branch overwrite the mapping
+	// and mute an outer handle.
+	errNames := map[string]bool{}
+	for name := range preFileErr {
+		errNames[name] = true
+	}
 	for _, ex := range exits {
-		for name, id := range ex.fileErr {
+		for name := range ex.fileErr {
+			errNames[name] = true
+		}
+	}
+	mergedErr := map[string]token.Pos{}
+	for name := range errNames {
+		var id token.Pos
+		have := false
+		same := true
+		for _, ex := range exits {
+			got, ok := ex.fileErr[name]
+			if !ok {
+				same = false
+				break
+			}
+			if !have {
+				id = got
+				have = true
+			} else if got != id {
+				same = false
+				break
+			}
+		}
+		if same && have {
 			mergedErr[name] = id
 		}
 	}
