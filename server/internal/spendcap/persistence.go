@@ -406,11 +406,11 @@ func (l *Limiter) scheduleTrailingPersistLocked(now time.Time, retryAfterErr boo
 	} else if interval <= 0 {
 		delay = 10 * time.Millisecond
 	} else if !l.lastPersistAt.IsZero() {
-		rem := interval - now.Sub(l.lastPersistAt)
-		if rem <= 0 {
+		elapsed := now.Sub(l.lastPersistAt)
+		if elapsed < 0 || elapsed >= interval {
 			delay = min(interval, 50*time.Millisecond)
 		} else {
-			delay = rem
+			delay = interval - elapsed
 		}
 	}
 	if delay < time.Millisecond {
@@ -440,7 +440,11 @@ func (l *Limiter) runTrailingPersist(gen uint64) {
 
 func (l *Limiter) persistDueLocked(now time.Time) bool {
 	interval := l.persistIntervalLocked()
-	return interval <= 0 || l.lastPersistAt.IsZero() || now.Sub(l.lastPersistAt) >= interval
+	if interval <= 0 || l.lastPersistAt.IsZero() {
+		return true
+	}
+	elapsed := now.Sub(l.lastPersistAt)
+	return elapsed < 0 || elapsed >= interval
 }
 
 func (l *Limiter) maybePersist(ctx context.Context, force bool) {
@@ -555,7 +559,7 @@ func (l *Limiter) BreakerSnapshots(now time.Time) []breakerreg.Snapshot {
 	}
 	var active []breakerreg.Snapshot
 	for _, e := range cache.entries {
-		if e.periodStart.IsZero() || !now.Before(e.resetsAt) {
+		if e.periodStart.IsZero() || now.Before(e.periodStart) || !now.Before(e.resetsAt) {
 			continue
 		}
 		active = append(active, breakerreg.NewSnapshot("spendcap.global_daily", e.window, e.state, e.since, e.reason))
