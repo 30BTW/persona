@@ -177,6 +177,12 @@ type timerGuardAnalyzer struct {
 	nextHostGroup int
 	hostGroups    map[int][]*timerGuardBinding
 
+	// typeDefs maps locally declared named types to their underlying type
+	// expression, so named slice/map/pointer composite literals are recognized
+	// as reference hosts. pkgTypes covers sibling files in the same package.
+	typeDefs map[string]ast.Expr
+	pkgTypes map[string]ast.Expr
+
 	// closureDepth is >0 while walking a function-literal body, so stops and
 	// escapes inside it are attributed to captured-variable closure semantics.
 	closureDepth int
@@ -192,6 +198,7 @@ func timerGuardNewAnalyzer(fset *token.FileSet, relPath string, file *ast.File) 
 		pkgDecls:   map[string]bool{},
 		allocs:     map[*ast.CallExpr]int{},
 		hostGroups: map[int][]*timerGuardBinding{},
+		typeDefs:   map[string]ast.Expr{},
 	}
 	for _, spec := range file.Imports {
 		importPath, err := strconv.Unquote(spec.Path.Value)
@@ -216,12 +223,13 @@ func timerGuardNewAnalyzer(fset *token.FileSet, relPath string, file *ast.File) 
 			a.pkgDecls[d.Name.Name] = true
 		case *ast.GenDecl:
 			for _, spec := range d.Specs {
-				vs, ok := spec.(*ast.ValueSpec)
-				if !ok {
-					continue
-				}
-				for _, name := range vs.Names {
-					a.pkgDecls[name.Name] = true
+				switch sp := spec.(type) {
+				case *ast.ValueSpec:
+					for _, name := range sp.Names {
+						a.pkgDecls[name.Name] = true
+					}
+				case *ast.TypeSpec:
+					a.typeDefs[sp.Name.Name] = sp.Type
 				}
 			}
 		}
@@ -232,6 +240,13 @@ func timerGuardNewAnalyzer(fset *token.FileSet, relPath string, file *ast.File) 
 // ScanTimerGuardFile parses a single Go source buffer and returns every timer
 // lifecycle finding it contains.
 func ScanTimerGuardFile(relPath string, src []byte) ([]Finding, error) {
+	return scanTimerGuardFile(relPath, src, nil)
+}
+
+// scanTimerGuardFile parses one file. pkgTypes optionally supplies type
+// declarations from sibling files of the same package for named-type
+// resolution; nil restricts resolution to types declared in this file.
+func scanTimerGuardFile(relPath string, src []byte, pkgTypes map[string]ast.Expr) ([]Finding, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, relPath, src, parser.ParseComments)
 	if err != nil {
@@ -241,6 +256,7 @@ func ScanTimerGuardFile(relPath string, src []byte) ([]Finding, error) {
 		return nil, nil
 	}
 	a := timerGuardNewAnalyzer(fset, relPath, file)
+	a.pkgTypes = pkgTypes
 	for _, decl := range file.Decls {
 		fd, ok := decl.(*ast.FuncDecl)
 		if !ok || fd.Body == nil {
@@ -249,6 +265,44 @@ func ScanTimerGuardFile(relPath string, src []byte) ([]Finding, error) {
 		a.walkFunc(fd)
 	}
 	return a.timerGuardFindings(), nil
+}
+
+// timerGuardPackageTypes parses the non-test Go files in dir and returns the
+// merged named-type declarations for same-package resolution.
+func timerGuardPackageTypes(dir string) map[string]ast.Expr {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	types := map[string]ast.Expr{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+		if err != nil || file.Name == nil {
+			continue
+		}
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name != nil {
+					if _, exists := types[ts.Name.Name]; !exists {
+						types[ts.Name.Name] = ts.Type
+					}
+				}
+			}
+		}
+	}
+	if len(types) == 0 {
+		return nil
+	}
+	return types
 }
 
 // timerGuardFileUsesTime reports whether the file imports the standard "time"
@@ -268,6 +322,7 @@ func ScanTimerGuardExtensionsDir(repoRoot string) ([]Finding, int, error) {
 	extRoot := filepath.Join(repoRoot, "extensions")
 	var findings []Finding
 	checked := 0
+	pkgCache := map[string]map[string]ast.Expr{}
 	err := filepath.WalkDir(extRoot, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -292,7 +347,13 @@ func ScanTimerGuardExtensionsDir(repoRoot string) ([]Finding, int, error) {
 			return err
 		}
 		checked++
-		fileFindings, err := ScanTimerGuardFile(rel, src)
+		dir := filepath.Dir(p)
+		pkgTypes, ok := pkgCache[dir]
+		if !ok {
+			pkgTypes = timerGuardPackageTypes(dir)
+			pkgCache[dir] = pkgTypes
+		}
+		fileFindings, err := scanTimerGuardFile(rel, src, pkgTypes)
 		if err != nil {
 			return err
 		}
@@ -884,12 +945,19 @@ func (a *timerGuardAnalyzer) timerGuardRHSState(expr ast.Expr, scope *timerGuard
 	var slots map[string][]int
 	group := 0
 	hostRef := false
-	if lit, ok := timerGuardUnwrap(expr).(*ast.CompositeLit); ok {
+	// Strip only parentheses so an outer "&" is still visible: (&H{}).
+	core := timerGuardUnparen(expr)
+	if lit, ok := core.(*ast.CompositeLit); ok {
 		slots = a.timerSlotMap(expr, "", scope)
-		if u, isUnary := expr.(*ast.UnaryExpr); isUnary && u.Op == token.AND {
+		if u, isUnary := core.(*ast.UnaryExpr); isUnary && u.Op == token.AND {
 			hostRef = true
 		} else {
-			hostRef = timerGuardCompositeIsReference(lit.Type)
+			hostRef = a.timerGuardTypeIsReference(lit.Type, map[string]bool{})
+		}
+	} else if u, isUnary := core.(*ast.UnaryExpr); isUnary && u.Op == token.AND {
+		if _, ok := timerGuardUnparen(u.X).(*ast.CompositeLit); ok {
+			slots = a.timerSlotMap(expr, "", scope)
+			hostRef = true
 		}
 	} else if id, ok := timerGuardUnwrap(expr).(*ast.Ident); ok {
 		// Copy the nil-versus-empty sentinel too: an empty local composite
@@ -909,17 +977,46 @@ func (a *timerGuardAnalyzer) timerGuardRHSState(expr ast.Expr, scope *timerGuard
 	return st
 }
 
-// timerGuardCompositeIsReference reports whether a composite literal's type is
-// reference-typed (slice or map). Bare struct and fixed-array literals are
-// value copies and must not share an alias group.
-func timerGuardCompositeIsReference(t ast.Expr) bool {
-	switch typ := t.(type) {
+// timerGuardTypeIsReference reports whether a composite literal type is
+// reference-typed (slice, map or pointer). Named types are resolved through
+// local/type-alias chains and sibling files of the same package. A fixed array
+// or struct is a value type and returns false.
+func (a *timerGuardAnalyzer) timerGuardTypeIsReference(t ast.Expr, seen map[string]bool) bool {
+	switch typ := timerGuardUnparen(t).(type) {
 	case *ast.MapType:
 		return true
 	case *ast.ArrayType:
 		return typ.Len == nil // slice (no length) vs fixed array
+	case *ast.StarExpr:
+		return true
+	case *ast.Ident:
+		name := typ.Name
+		if seen[name] {
+			return false
+		}
+		seen[name] = true
+		def := a.typeDefs[name]
+		if def == nil {
+			def = a.pkgTypes[name]
+		}
+		if def == nil {
+			return false // external or unknown named type: conservative value copy
+		}
+		return a.timerGuardTypeIsReference(def, seen)
 	default:
 		return false
+	}
+}
+
+// timerGuardUnparen strips only parentheses, preserving an outer "&" so the
+// address-of detection can still see it.
+func timerGuardUnparen(expr ast.Expr) ast.Expr {
+	for {
+		p, ok := expr.(*ast.ParenExpr)
+		if !ok {
+			return expr
+		}
+		expr = p.X
 	}
 }
 

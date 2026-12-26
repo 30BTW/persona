@@ -1409,6 +1409,133 @@ func f(cond bool) *H {
 	}
 }
 
+// TestTimerGuardReferenceHostTypeDetection covers parenthesized address-of
+// composites and named slice/map/pointer types, ensuring only reference hosts
+// share an alias group while value structs/arrays do not.
+func TestTimerGuardReferenceHostTypeDetection(t *testing.T) {
+	shared := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{
+			name: "parenthesized pointer composite",
+			src: `package p
+import "time"
+type H struct{ timer *time.Timer }
+func f() *H {
+	original := (&H{})
+	h := original
+	h.timer = time.NewTimer(time.Second)
+	return original
+}
+`,
+		},
+		{
+			name: "parenthesized pointer stays tracked without return",
+			src: `package p
+import "time"
+type H struct{ timer *time.Timer }
+func f() {
+	original := (&H{})
+	h := original
+	h.timer = time.NewTimer(time.Second)
+	_ = original
+}
+`,
+			want: 1,
+		},
+		{
+			name: "named slice",
+			src: `package p
+import "time"
+type T []*time.Timer
+func f() []*time.Timer {
+	original := T{}
+	h := original
+	h[0] = time.NewTimer(time.Second)
+	return original
+}
+`,
+		},
+		{
+			name: "named map",
+			src: `package p
+import "time"
+type M map[string]*time.Timer
+func f() map[string]*time.Timer {
+	original := M{}
+	h := original
+	h["k"] = time.NewTimer(time.Second)
+	return original
+}
+`,
+		},
+		{
+			name: "named slice alias chain",
+			src: `package p
+import "time"
+type T = []*time.Timer
+type A T
+func f() []*time.Timer {
+	original := A{}
+	h := original
+	h[0] = time.NewTimer(time.Second)
+	return original
+}
+`,
+		},
+	}
+	for _, tc := range shared {
+		t.Run("shared/"+tc.name, func(t *testing.T) {
+			findings := timerGuardScan(t, tc.src)
+			if len(findings) != tc.want {
+				t.Fatalf("want %d finding(s), got %d: %v", tc.want, len(findings), findings)
+			}
+		})
+	}
+
+	value := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "parenthesized value struct",
+			src: `package p
+import "time"
+type H struct{ timer *time.Timer }
+func f() H {
+	original := (H{})
+	h := original
+	h.timer = time.NewTimer(time.Second)
+	return original
+}
+`,
+		},
+		{
+			name: "named struct value",
+			src: `package p
+import "time"
+type S struct{ timer *time.Timer }
+func f() S {
+	original := S{}
+	h := original
+	h.timer = time.NewTimer(time.Second)
+	return original
+}
+`,
+		},
+	}
+	for _, tc := range value {
+		t.Run("value/"+tc.name, func(t *testing.T) {
+			findings := timerGuardScan(t, tc.src)
+			if len(findings) != 1 {
+				t.Fatalf("value-copy field write must not escape through original: %v", findings)
+			}
+		})
+	}
+}
+
 // TestExtensionsNoNewTimerLeaks scans the real extensions/ tree and enforces
 // the shrink-only timer_leak_baseline.json. Set UPDATE_TIMERGUARD_BASELINE=1 to
 // regenerate it; new files and raised counts are refused.
