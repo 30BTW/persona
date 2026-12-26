@@ -448,6 +448,9 @@ func Reachable(p Peer) bool {
 	return err == nil
 }
 
+// takenStep is the polling interval Taken uses while watching the transcript.
+var takenStep = 150 * time.Millisecond
+
 // Taken waits up to wait for the transcript (find: its path, "" while it has
 // none) to show, past offset, that the session took a message with this text.
 func Taken(ctx context.Context, find func() string, offset int64, text string, wait time.Duration) bool {
@@ -456,17 +459,33 @@ func Taken(ctx context.Context, find func() string, offset int64, text string, w
 		return false
 	}
 	deadline := time.Now().Add(wait)
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for {
 		if path := find(); path != "" && Seen(path, offset, needle) {
 			return true
 		}
-		if time.Now().After(deadline) || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return false
+		}
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			return false
+		}
+		step := min(takenStep, rem)
+		if timer == nil {
+			timer = time.NewTimer(step)
+		} else {
+			timer.Reset(step)
 		}
 		select {
 		case <-ctx.Done():
 			return false
-		case <-time.After(150 * time.Millisecond):
+		case <-timer.C:
 		}
 	}
 }
