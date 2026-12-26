@@ -430,7 +430,9 @@ nonisolated enum ChatBlock: Identifiable, Hashable, Sendable {
             if !candidateRelayID.isEmpty, groupHasNonImage { return false }
         }
 
-        if let groupSource, let candidateSource, groupSource != candidateSource { return false }
+        // Two present sources must agree: matching provenance continues the record, a different source starts a new
+        // message. This precedes the client-id and image-only fallbacks, matching the server and Android ordering.
+        if let groupSource, let candidateSource { return groupSource == candidateSource }
         if !groupClientID.isEmpty || !candidateClientID.isEmpty { return true }
         if let groupSource { return candidate.kind == .image }
         if let candidateSource { return !groupHasNonImage }

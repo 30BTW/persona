@@ -115,6 +115,30 @@ struct Phase4ABackgroundFoldTests {
         return value
     }
 
+    /// An owner-quoted relayed text part: non-empty provenance that stays an owner record (`owner_quoted`) while
+    /// carrying no client message id or relay id of its own.
+    private func provenancedOwnerInput(_ seq: Int, id: String, text: String = "Quoted relayed request",
+                                       conversationID: String = "side-1") -> Item {
+        var value = item(seq, role: "user", text: text)
+        value.id = id
+        value.source = .object(["kind": .string("conversation"),
+                                "conversation_id": .string(conversationID),
+                                "title": .string("Side chat"),
+                                "owner_quoted": .bool(true)])
+        return value
+    }
+
+    /// The standard unanswered-turn tail: tool activity, mid-turn supervision, then the owner-facing answer.
+    private func supervisionTail(_ readSeq: Int = 2) -> [Item] {
+        let use = toolUse(readSeq, "Read", id: "read-\(readSeq)")
+        return [use, toolResult(readSeq + 1, of: use),
+                supervisionInput(readSeq + 2), ownerAnswer(readSeq + 3)]
+    }
+
+    private func userInputIDs(_ turn: Turn) -> [String] {
+        turn.users.compactMap { $0.userInput?.id }
+    }
+
     private func ownerAnswer(_ seq: Int, id: String? = nil) -> Item {
         var value = item(seq, text: "The owner-facing answer")
         value.id = id ?? "answer-\(seq)#0"
@@ -469,6 +493,53 @@ struct Phase4ABackgroundFoldTests {
             let lines = renderLines(items, detach: true)
             #expect(topLevelRowIDs(lines).contains(answer.id), "\(name): owner answer stays visible")
         }
+    }
+
+    @Test func matchingProvenanceOnAdjacentTextPartsKeepsOneTurn() throws {
+        // Two text parts of one input record (same seq and entry prefix) carry the same non-empty source and have no
+        // client message id or distinguishing relay id. The server (read.go) and Android keep them in one group.
+        let parts = [
+            provenancedOwnerInput(1, id: "prov-1#0", text: "First quoted part"),
+            provenancedOwnerInput(1, id: "prov-1#1", text: "Second quoted part"),
+        ]
+        let built = turns(parts + supervisionTail())
+
+        #expect(built.count == 1, "matching provenance continuations are one owner exchange")
+        let ids = userInputIDs(try #require(built.first))
+        #expect(ids.starts(with: ["prov-1#0", "prov-1#1"]), "both text parts stay in the same turn")
+    }
+
+    @Test func provenanceBoundariesSplitOrAcceptAdjacentParts() throws {
+        let splitCases: [(String, [Item])] = [
+            ("different message sources", [
+                provenancedOwnerInput(1, id: "prov-1#0", conversationID: "side-1"),
+                provenancedOwnerInput(1, id: "prov-1#1", conversationID: "side-2"),
+            ]),
+            ("sourced text followed by unsourced text", [
+                provenancedOwnerInput(1, id: "prov-1#0"),
+                ownerInput(1, "Plain continuation", id: "prov-1#1"),
+            ]),
+        ]
+        for (name, parts) in splitCases {
+            let built = turns(parts + supervisionTail())
+            #expect(built.count == 2, "\(name): distinct provenance starts a separate turn")
+            let first = userInputIDs(try #require(built.first))
+            let last = userInputIDs(try #require(built.last))
+            #expect(first.contains("prov-1#0") && !first.contains("prov-1#1"),
+                    "\(name): first part opens the earlier turn")
+            #expect(last.contains("prov-1#1"), "\(name): second part opens the later turn")
+        }
+
+        // A sourced text part may still be continued by a source-less image: only the tagged/untagged text boundary
+        // rejects an extra text send, matching the server's image-only fallback.
+        let imageParts = [
+            provenancedOwnerInput(1, id: "prov-1#0"),
+            ownerImage(1, id: "prov-1#1"),
+        ]
+        let imageTurns = turns(imageParts + supervisionTail())
+        #expect(imageTurns.count == 1, "sourced text followed by an unsourced image stays in one turn")
+        let imageIDs = userInputIDs(try #require(imageTurns.first))
+        #expect(imageIDs.starts(with: ["prov-1#0", "prov-1#1"]), "text and image parts share the turn")
     }
 
     @Test func pureSupervisionRoundKeepsItsExistingFold() throws {
