@@ -288,6 +288,8 @@ type listenAddrGuardConstRef struct {
 
 func listenAddrGuardBuildConstIndex(repoRoot string, relPaths []string) (map[string]listenAddrGuardAddress, error) {
 	index := map[string]listenAddrGuardAddress{}
+	candidates := map[string]map[string]listenAddrGuardAddress{}
+	ambiguous := map[string]bool{}
 	var refs []listenAddrGuardConstRef
 
 	for _, rel := range relPaths {
@@ -331,10 +333,33 @@ func listenAddrGuardBuildConstIndex(repoRoot string, relPaths []string) (map[str
 	for round := 0; round <= len(refs); round++ {
 		changed := false
 		for _, ref := range refs {
-			value := ref.flow.listenAddrGuardEvalExpr(ref.value)
-			if !value.known {
+			if ambiguous[ref.name] {
 				continue
 			}
+			value := ref.flow.listenAddrGuardEvalExpr(ref.value)
+			if !value.known {
+				// A derived constant may have been resolved before a dependency
+				// became ambiguous. Drop that stale value so a later fixed-point
+				// round can resolve it against the cleared index.
+				if _, ok := index[ref.name]; ok {
+					delete(index, ref.name)
+					changed = true
+				}
+				continue
+			}
+			if candidates[ref.name] == nil {
+				candidates[ref.name] = map[string]listenAddrGuardAddress{}
+			}
+			key := fmt.Sprintf("%d:%s", value.class, value.text)
+			candidates[ref.name][key] = value
+
+			if len(candidates[ref.name]) > 1 {
+				ambiguous[ref.name] = true
+				delete(index, ref.name)
+				changed = true
+				continue
+			}
+
 			old, ok := index[ref.name]
 			if !ok || old.class != value.class || old.text != value.text {
 				changed = true
@@ -343,6 +368,18 @@ func listenAddrGuardBuildConstIndex(repoRoot string, relPaths []string) (map[str
 		}
 		if !changed {
 			break
+		}
+	}
+
+	// Build-tag-exclusive files may define the same constant with different
+	// values. Never choose one lexical file arbitrarily; make the name unknown.
+	for name, values := range candidates {
+		if len(values) > 1 {
+			index[name] = listenAddrGuardAddress{}
+			continue
+		}
+		for _, value := range values {
+			index[name] = value
 		}
 	}
 	return index, nil
@@ -441,6 +478,9 @@ func (f *listenAddrGuardFlow) listenAddrGuardScanGenDecl(decl *ast.GenDecl) {
 			value := listenAddrGuardAddress{}
 			if i < len(values) {
 				value = values[i]
+			} else if listenAddrGuardIsStringType(valueSpec.Type) {
+				// A declared string variable has the known empty-string zero value.
+				value = listenAddrGuardClassifyAddress("")
 			}
 			serverType := explicitType
 			if serverType == listenAddrGuardTypeUnknown && i < len(valueSpec.Values) {
@@ -456,13 +496,13 @@ func (f *listenAddrGuardFlow) listenAddrGuardScanFuncDecl(fn *ast.FuncDecl) {
 
 	f.listenAddrGuardPushScope()
 	if fn.Recv != nil {
-		f.listenAddrGuardAddFieldList(fn.Recv)
+		f.listenAddrGuardAddFieldList(fn.Recv, false)
 	}
 	if fn.Type.Params != nil {
-		f.listenAddrGuardAddFieldList(fn.Type.Params)
+		f.listenAddrGuardAddFieldList(fn.Type.Params, false)
 	}
 	if fn.Type.Results != nil {
-		f.listenAddrGuardAddFieldList(fn.Type.Results)
+		f.listenAddrGuardAddFieldList(fn.Type.Results, true)
 	}
 	if fn.Body != nil {
 		f.listenAddrGuardWalkBlock(fn.Body)
@@ -472,7 +512,7 @@ func (f *listenAddrGuardFlow) listenAddrGuardScanFuncDecl(fn *ast.FuncDecl) {
 	f.listenAddrGuardRestoreState(saved)
 }
 
-func (f *listenAddrGuardFlow) listenAddrGuardAddFieldList(fields *ast.FieldList) {
+func (f *listenAddrGuardFlow) listenAddrGuardAddFieldList(fields *ast.FieldList, namedResults bool) {
 	if fields == nil {
 		return
 	}
@@ -482,9 +522,18 @@ func (f *listenAddrGuardFlow) listenAddrGuardAddFieldList(fields *ast.FieldList)
 			if name == nil || name.Name == "_" || name.Obj == nil {
 				continue
 			}
-			f.listenAddrGuardDeclareObject(name.Obj, name.Name, listenAddrGuardAddress{}, serverType)
+			value := listenAddrGuardAddress{}
+			if namedResults && listenAddrGuardIsStringType(field.Type) {
+				value = listenAddrGuardClassifyAddress("")
+			}
+			f.listenAddrGuardDeclareObject(name.Obj, name.Name, value, serverType)
 		}
 	}
+}
+
+func listenAddrGuardIsStringType(expr ast.Expr) bool {
+	ident, ok := expr.(*ast.Ident)
+	return ok && ident.Name == "string"
 }
 
 func (f *listenAddrGuardFlow) listenAddrGuardPushScope() {
@@ -646,6 +695,10 @@ func (f *listenAddrGuardFlow) listenAddrGuardWalkAssign(stmt *ast.AssignStmt) {
 			rhsExpr := listenAddrGuardRHSAt(stmt.Rhs, i)
 			switch stmt.Tok {
 			case token.DEFINE:
+				// In a short declaration with at least one new name, an existing
+				// object in the same scope can be reused. Its old field cache must
+				// not survive the new initializer.
+				delete(f.fields, target.Obj)
 				serverType := f.listenAddrGuardInferType(rhsExpr)
 				f.listenAddrGuardDeclareObject(target.Obj, target.Name, value, serverType)
 			case token.ASSIGN:
@@ -654,6 +707,9 @@ func (f *listenAddrGuardFlow) listenAddrGuardWalkAssign(stmt *ast.AssignStmt) {
 					if serverType := f.listenAddrGuardInferType(rhsExpr); serverType != listenAddrGuardTypeUnknown {
 						f.types[target.Obj] = serverType
 					}
+					// The previous server object's field cache no longer describes
+					// the value assigned to the variable.
+					delete(f.fields, target.Obj)
 				} else {
 					f.listenAddrGuardDeclareObject(target.Obj, target.Name, value, f.listenAddrGuardInferType(rhsExpr))
 				}
@@ -739,7 +795,15 @@ func listenAddrGuardConcatAddress(left, right listenAddrGuardAddress) listenAddr
 	if !left.known {
 		return listenAddrGuardAddress{}
 	}
-	return listenAddrGuardClassifyAddress(left.text + right.text)
+	if right.known {
+		return listenAddrGuardClassifyAddress(left.text + right.text)
+	}
+	// An unknown right operand may supply the host when the left side is only
+	// the empty string. A colon or known host prefix already fixes the host.
+	if strings.TrimSpace(left.text) == "" {
+		return listenAddrGuardAddress{}
+	}
+	return listenAddrGuardClassifyAddress(left.text)
 }
 
 type listenAddrGuardSnapshot struct {
@@ -1060,8 +1124,8 @@ func (f *listenAddrGuardFlow) listenAddrGuardAnalyzeFuncLit(lit *ast.FuncLit) {
 
 	f.listenAddrGuardPushScope()
 	if lit.Type != nil {
-		f.listenAddrGuardAddFieldList(lit.Type.Params)
-		f.listenAddrGuardAddFieldList(lit.Type.Results)
+		f.listenAddrGuardAddFieldList(lit.Type.Params, false)
+		f.listenAddrGuardAddFieldList(lit.Type.Results, true)
 	}
 	f.listenAddrGuardWalkBlock(lit.Body)
 	f.listenAddrGuardPopScope()

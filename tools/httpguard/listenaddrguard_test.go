@@ -557,6 +557,37 @@ func f() {
 	listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 0)
 }
 
+func TestListenAddrGuardServerReplacementClearsAddrCache(t *testing.T) {
+	src := `package p
+import "net/http"
+func f() {
+	srv := &http.Server{}
+	srv.Addr = ":8080"
+	srv = &http.Server{Addr: "127.0.0.1:9090"}
+	_ = http.ListenAndServe(srv.Addr, nil)
+}
+`
+	findings := listenAddrGuardScan(t, src)
+	listenAddrGuardRequireCount(t, findings, 1)
+	if findings[0].Line != 5 {
+		t.Fatalf("only the explicit wildcard assignment should report, got line %d: %+v", findings[0].Line, findings)
+	}
+}
+
+func TestListenAddrGuardShortDeclarationReuseClearsAddrCache(t *testing.T) {
+	src := `package p
+import "net/http"
+func f() {
+	srv := &http.Server{}
+	srv.Addr = ":8080"
+	srv, err := &http.Server{Addr: "127.0.0.1:9090"}, nil
+	_ = err
+	_ = http.ListenAndServe(srv.Addr, nil)
+}
+`
+	listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 1)
+}
+
 func TestListenAddrGuardBranchScopes(t *testing.T) {
 	t.Run("for loop merge", func(t *testing.T) {
 		src := `package p
@@ -664,6 +695,28 @@ func f() {
 `
 		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 1)
 	})
+	t.Run("dynamic host appended to empty string stays unknown", func(t *testing.T) {
+		src := `package p
+import "net"
+func f(host string) {
+	addr := ""
+	addr += host
+	_, _ = net.Listen("tcp", addr)
+}
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 0)
+	})
+	t.Run("zero value string plus wildcard port", func(t *testing.T) {
+		src := `package p
+import "net"
+func f() {
+	var addr string
+	addr += ":8080"
+	_, _ = net.Listen("tcp", addr)
+}
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 1)
+	})
 }
 
 func TestListenAddrGuardBranchScopeIsolation(t *testing.T) {
@@ -747,6 +800,73 @@ func f() { _, _ = net.Listen("tcp", wildcardHost + ":8080") }
 			t.Fatalf("checked = %d, want 2", checked)
 		}
 		listenAddrGuardRequireCount(t, findings, 1)
+	})
+	t.Run("build-tag-specific conflicting constants stay ambiguous", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "extensions", "p")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{
+			"wildcard.go": "package p\n\nconst taggedHost = \"0.0.0.0\"\n",
+			"loopback.go": "package p\n\nconst taggedHost = \"127.0.0.1\"\n",
+			"listen.go": `package p
+
+import "net"
+
+func f() { _, _ = net.Listen("tcp", taggedHost + ":8080") }
+`,
+		}
+		for name, content := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		findings, checked, err := ListenAddrGuardScanExtensionsDir(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if checked != 3 {
+			t.Fatalf("checked = %d, want 3", checked)
+		}
+		listenAddrGuardRequireCount(t, findings, 0)
+	})
+	t.Run("derived constant from conflicting constants stays ambiguous", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "extensions", "p")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{
+			"wildcard.go": `package p
+
+const taggedHost = "0.0.0.0"
+const derivedHost = taggedHost + ":8080"
+`,
+			"loopback.go": `package p
+
+const taggedHost = "127.0.0.1"
+`,
+			"listen.go": `package p
+
+import "net"
+
+func f() { _, _ = net.Listen("tcp", derivedHost) }
+`,
+		}
+		for name, content := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		findings, checked, err := ListenAddrGuardScanExtensionsDir(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if checked != 3 {
+			t.Fatalf("checked = %d, want 3", checked)
+		}
+		listenAddrGuardRequireCount(t, findings, 0)
 	})
 }
 
