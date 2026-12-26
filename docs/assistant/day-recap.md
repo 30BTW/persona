@@ -454,14 +454,15 @@ The minutes' routes serve a day recording too, so no route is added for them:
 
 The recap's writer lives in the recording extension (`extensions/recording/internal/recording/summarywriter` and
 `server/extensions/recording/summarywriter`: `day_recap.go` the round, the recap and the push, `day_due.go` when it is
-due, `day_notes.go` the notes, `day_repair.go` what an upload does to a recap), reading and writing through the `kbdoc`
+due, `day_notes.go` the notes, `calendar.go` the day's known
+meetings, `day_repair.go` what an upload does to a recap), reading and writing through the `kbdoc`
 host seam (`recap_notes.json`, `recap.json`, and companion `recap.md`). Reading a recap that exists (`ReadDayRecap`,
 the detail, the evening briefing) is the knowledge base's own and works without the extension
 (`docs/architecture/core-and-modules.md` "Recording"). With a host that keeps no `recap_notes.json`, the notes last as
 long as the extension's process. `server/internal/modules/all/recording_parts_test.go` verifies that no answer is paid
 for twice across restarts and write failures. Note:
 
-- It does not name speakers, reads no notes made with them, and has no known meetings to give the model.
+- It does not name speakers, and reads no notes made with them.
 - After a call that failed on the way it waits 2, 4, 8 minutes and so on up to 6 hours, and goes on with the other
   recordings.
 - It has no limit for all the calls of one recap together.

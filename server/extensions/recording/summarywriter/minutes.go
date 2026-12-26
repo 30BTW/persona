@@ -53,19 +53,25 @@ func (s *Service) WriteMinutes(ctx context.Context, max int) (int, error) {
 		return 0, err
 	}
 	now := s.clock()
-	var todo []dueItem
+	var all, todo []dueItem
 	for _, id := range ids {
 		m, _, exists, err := s.loadMeta(ctx, id)
 		if err != nil {
 			return 0, err
 		}
-		if !exists || !minutesDue(m, now) || s.later.waiting(id, m, now) {
+		if exists {
+			all = append(all, dueItem{id, m})
+		}
+	}
+	s.matchCalendar(ctx, all, now)
+	for _, d := range all {
+		if !minutesDue(d.m, now) || s.later.waiting(d.id, d.m, now) {
 			continue
 		}
-		if st, err := s.docs.ReadRecordingState(ctx, string(id)); err != nil || docwriter.MinutesHeld(st, now) {
+		if st, err := s.docs.ReadRecordingState(ctx, string(d.id)); err != nil || docwriter.MinutesHeld(st, now) {
 			continue // looked at again at the next round
 		}
-		todo = append(todo, dueItem{id, m})
+		todo = append(todo, d)
 	}
 	// Newest started first, mirroring the legacy selection.
 	sortDueNewest(todo)
@@ -173,7 +179,7 @@ func (s *Service) runUnlessHeld(ctx context.Context, did kbdoc.DomainID, quiet b
 func (s *Service) armMinutesAsk(ctx context.Context, did kbdoc.DomainID) error {
 	_, err := s.commitMeta(ctx, did, func(m *Meta) {
 		m.MinutesAsked = true
-		m.MatchedRev = 0
+		m.MatchedRev, m.MatchVersion = 0, docwriter.MatchVersion
 		m.MinutesRev = 0
 		clearMinutesFailures(m)
 		m.MinutesAsks++
@@ -282,7 +288,7 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 	}
 
 	start := m.StartedAt
-	end := recordingEndTime(m)
+	end := docwriter.RecordingEnd(m)
 	meetingInput := swprompt.MeetingInput{
 		Pinned: m.Tagging.Pinned, Title: s.recordingTitle(m), Meeting: meetingName(m),
 		Location: calendarLocation(m), Weekday: weekdayZH[start.In(zone).Weekday()],

@@ -296,6 +296,8 @@ func buildUploadMeta(cur *Meta, exists bool, did kbdoc.DomainID, u materialalgo.
 		if !m.Complete {
 			m.RecapComplete = false
 		}
+	} else {
+		m.MatchVersion = MatchVersion
 	}
 	return m
 }

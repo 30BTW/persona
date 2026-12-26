@@ -242,6 +242,11 @@ func TestAnUpgradeLeavesFinishedRecordingsAlone(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	stored := f.recording()
+	stored.MatchVersion = 0 // that version matched nothing to the calendar
+	if err := f.e.RecordingCore().PutMeta(stored); err != nil {
+		t.Fatal(err)
+	}
 	before := *f.recording()
 	for range 3 {
 		if n := f.round(); n != 0 {

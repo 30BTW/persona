@@ -47,19 +47,6 @@ func sortDueNewest(todo []dueItem) {
 	})
 }
 
-// recordingEndTime mirrors recordingwire.RecordingEnd: EndedAt when later than
-// start+duration, else start+duration (at least a minute).
-func recordingEndTime(m *Meta) time.Time {
-	end := m.StartedAt.Add(time.Duration(m.Duration * float64(time.Second)))
-	if !m.EndedAt.IsZero() && m.EndedAt.After(end) {
-		end = m.EndedAt
-	}
-	if end.Before(m.StartedAt.Add(time.Minute)) {
-		end = m.StartedAt.Add(time.Minute)
-	}
-	return end
-}
-
 func calendarTitle(m *Meta) string {
 	if m.Calendar != nil && m.Calendar.Title != "" {
 		return m.Calendar.Title

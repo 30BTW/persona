@@ -174,7 +174,6 @@ type Service struct {
 	ownerLang    string
 	notify       Notifier
 	casAttempts  int
-	meetings     MeetingLister
 	pushChannels []string
 	ownerFrom    func() Owner
 	keySeq       atomic.Uint64

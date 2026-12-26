@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
 	"github.com/nwverse/persona/server/extensions/recording/kbport"
@@ -30,6 +31,17 @@ type fakeStore struct {
 	aux map[string][]byte
 	// refuse, when set, is asked before a commit is applied: its error is the store's answer.
 	refuse func(kbdoc.Commit) error
+	// calendar is what the knowledge base's calendar holds, calendarErr the answer instead of it.
+	calendar      []kbport.CalendarEntry
+	calendarErr   error
+	calendarReads int
+}
+
+func (s *fakeStore) CalendarEntries(context.Context, time.Time, time.Time) ([]kbport.CalendarEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calendarReads++
+	return s.calendar, s.calendarErr
 }
 
 func newFakeStore() *fakeStore {
