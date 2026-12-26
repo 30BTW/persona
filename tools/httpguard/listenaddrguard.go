@@ -53,6 +53,7 @@ const (
 type listenAddrGuardAddress struct {
 	class listenAddrGuardAddressClass
 	text  string
+	known bool
 }
 
 type listenAddrGuardServerType int
@@ -80,6 +81,8 @@ type listenAddrGuardFlow struct {
 
 	imports listenAddrGuardImports
 
+	constIndex map[string]listenAddrGuardAddress
+
 	findings []Finding
 	seen     map[string]bool
 
@@ -87,24 +90,29 @@ type listenAddrGuardFlow struct {
 
 	values map[*ast.Object]listenAddrGuardAddress
 	types  map[*ast.Object]listenAddrGuardServerType
+	fields map[*ast.Object]map[string]listenAddrGuardAddress
 }
 
-// ScanListenAddrGuardFile parses one Go source buffer and returns every
+// ListenAddrGuardScanFile parses one Go source buffer and returns every
 // wildcard-listener finding.
-func ScanListenAddrGuardFile(relPath string, src []byte) ([]Finding, error) {
+func ListenAddrGuardScanFile(relPath string, src []byte) ([]Finding, error) {
+	return listenAddrGuardScanFile(relPath, src, nil)
+}
+
+func listenAddrGuardScanFile(relPath string, src []byte, constIndex map[string]listenAddrGuardAddress) ([]Finding, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, relPath, src, 0)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", relPath, err)
 	}
-	return listenAddrGuardScanAST(fset, relPath, file), nil
+	return listenAddrGuardScanAST(fset, relPath, file, constIndex), nil
 }
 
-// ScanListenAddrGuardExtensionsDir walks extensions/ under repoRoot and
+// ListenAddrGuardScanExtensionsDir walks extensions/ under repoRoot and
 // returns findings for all non-test Go files, excluding testdata directories.
-func ScanListenAddrGuardExtensionsDir(repoRoot string) ([]Finding, int, error) {
+func ListenAddrGuardScanExtensionsDir(repoRoot string) ([]Finding, int, error) {
 	extRoot := filepath.Join(repoRoot, "extensions")
-	var findings []Finding
+	filesByDir := map[string][]string{}
 	checked := 0
 
 	err := filepath.WalkDir(extRoot, func(p string, d fs.DirEntry, walkErr error) error {
@@ -126,20 +134,38 @@ func ScanListenAddrGuardExtensionsDir(repoRoot string) ([]Finding, int, error) {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		src, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
+		dir := filepath.ToSlash(filepath.Dir(rel))
+		filesByDir[dir] = append(filesByDir[dir], rel)
 		checked++
-		fileFindings, err := ScanListenAddrGuardFile(rel, src)
-		if err != nil {
-			return err
-		}
-		findings = append(findings, fileFindings...)
 		return nil
 	})
 	if err != nil {
 		return nil, checked, err
+	}
+
+	var dirs []string
+	for dir := range filesByDir {
+		dirs = append(dirs, dir)
+	}
+	sort.Strings(dirs)
+
+	var findings []Finding
+	for _, dir := range dirs {
+		constIndex, err := listenAddrGuardBuildConstIndex(repoRoot, filesByDir[dir])
+		if err != nil {
+			return nil, checked, err
+		}
+		for _, rel := range filesByDir[dir] {
+			src, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel)))
+			if err != nil {
+				return nil, checked, err
+			}
+			fileFindings, err := listenAddrGuardScanFile(rel, src, constIndex)
+			if err != nil {
+				return nil, checked, err
+			}
+			findings = append(findings, fileFindings...)
+		}
 	}
 
 	sort.Slice(findings, func(i, j int) bool {
@@ -154,9 +180,9 @@ func ScanListenAddrGuardExtensionsDir(repoRoot string) ([]Finding, int, error) {
 	return findings, checked, nil
 }
 
-// EvaluateListenAddrGuardBaseline compares findings with a shrink-only
+// ListenAddrGuardEvaluateBaseline compares findings with a shrink-only
 // baseline. Both excess findings and stale allowance are blocking.
-func EvaluateListenAddrGuardBaseline(findings []Finding, baseline map[string]int) []string {
+func ListenAddrGuardEvaluateBaseline(findings []Finding, baseline map[string]int) []string {
 	actual := CountByFile(findings)
 	byFile := make(map[string][]Finding)
 	for _, finding := range findings {
@@ -200,53 +226,180 @@ func EvaluateListenAddrGuardBaseline(findings []Finding, baseline map[string]int
 	return problems
 }
 
-func listenAddrGuardScanAST(fset *token.FileSet, relPath string, file *ast.File) []Finding {
-	flow := &listenAddrGuardFlow{
+func listenAddrGuardScanAST(fset *token.FileSet, relPath string, file *ast.File, constIndex map[string]listenAddrGuardAddress) []Finding {
+	if constIndex == nil {
+		constIndex = map[string]listenAddrGuardAddress{}
+	}
+	flow := listenAddrGuardNewFlow(fset, relPath, constIndex)
+	flow.listenAddrGuardCollectImports(file)
+	flow.listenAddrGuardBuildLocalConstIndex(file)
+
+	// Package-level functions occupy the file scope even when declared after
+	// the current function. Local identifiers still obey declaration order.
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name != nil && fn.Name.Obj != nil {
+			flow.listenAddrGuardDeclareObject(fn.Name.Obj, fn.Name.Name, listenAddrGuardAddress{}, listenAddrGuardTypeUnknown)
+		}
+	}
+
+	// Package-level declarations are analyzed before functions so forward
+	// references to var types and constant values are available.
+	for _, decl := range file.Decls {
+		if gen, ok := decl.(*ast.GenDecl); ok {
+			flow.listenAddrGuardScanGenDecl(gen)
+		}
+	}
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
+			flow.listenAddrGuardScanFuncDecl(fn)
+		}
+	}
+	return flow.findings
+}
+
+func listenAddrGuardNewFlow(fset *token.FileSet, relPath string, constIndex map[string]listenAddrGuardAddress) *listenAddrGuardFlow {
+	if constIndex == nil {
+		constIndex = map[string]listenAddrGuardAddress{}
+	}
+	return &listenAddrGuardFlow{
 		fset:    fset,
 		relPath: relPath,
 		imports: listenAddrGuardImports{
 			names: map[string]string{},
 			dot:   map[string]bool{},
 		},
-		seen:   map[string]bool{},
-		values: map[*ast.Object]listenAddrGuardAddress{},
-		types:  map[*ast.Object]listenAddrGuardServerType{},
+		constIndex: constIndex,
+		seen:       map[string]bool{},
+		values:     map[*ast.Object]listenAddrGuardAddress{},
+		types:      map[*ast.Object]listenAddrGuardServerType{},
+		fields:     map[*ast.Object]map[string]listenAddrGuardAddress{},
 		scope: &listenAddrGuardScope{
 			objects: map[*ast.Object]bool{},
 			names:   map[string]*ast.Object{},
 		},
 	}
-	flow.collectImports(file)
-
-	// Package-level functions occupy the file scope even when declared after
-	// the current function. Local identifiers still obey declaration order.
-	for _, decl := range file.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name != nil && fn.Name.Obj != nil {
-			flow.declareObject(fn.Name.Obj, fn.Name.Name, listenAddrGuardAddress{}, listenAddrGuardTypeUnknown)
-		}
-	}
-
-	for _, decl := range file.Decls {
-		switch d := decl.(type) {
-		case *ast.FuncDecl:
-			if d.Body != nil {
-				flow.scanFuncDecl(d)
-			}
-		case *ast.GenDecl:
-			flow.scanGenDecl(d)
-		}
-	}
-	return flow.findings
 }
 
-func (f *listenAddrGuardFlow) collectImports(file *ast.File) {
+type listenAddrGuardConstRef struct {
+	flow  *listenAddrGuardFlow
+	name  string
+	value ast.Expr
+}
+
+func listenAddrGuardBuildConstIndex(repoRoot string, relPaths []string) (map[string]listenAddrGuardAddress, error) {
+	index := map[string]listenAddrGuardAddress{}
+	var refs []listenAddrGuardConstRef
+
+	for _, rel := range relPaths {
+		src, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel)))
+		if err != nil {
+			return nil, err
+		}
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, rel, src, 0)
+		if err != nil {
+			return nil, fmt.Errorf("parse %s: %w", rel, err)
+		}
+		flow := listenAddrGuardNewFlow(fset, rel, index)
+		flow.listenAddrGuardCollectImports(file)
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				valueSpec, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, name := range valueSpec.Names {
+					if name == nil || name.Name == "_" || i >= len(valueSpec.Values) {
+						continue
+					}
+					refs = append(refs, listenAddrGuardConstRef{
+						flow:  flow,
+						name:  name.Name,
+						value: valueSpec.Values[i],
+					})
+				}
+			}
+		}
+	}
+
+	// Constants may refer to constants declared later in the same package or
+	// another file. Iterate to a fixed point; unresolved cycles stay unknown.
+	for round := 0; round <= len(refs); round++ {
+		changed := false
+		for _, ref := range refs {
+			value := ref.flow.listenAddrGuardEvalExpr(ref.value)
+			if !value.known {
+				continue
+			}
+			old, ok := index[ref.name]
+			if !ok || old.class != value.class || old.text != value.text {
+				changed = true
+				index[ref.name] = value
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	return index, nil
+}
+
+func (f *listenAddrGuardFlow) listenAddrGuardBuildLocalConstIndex(file *ast.File) {
+	var refs []listenAddrGuardConstRef
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			valueSpec, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range valueSpec.Names {
+				if name == nil || name.Name == "_" || i >= len(valueSpec.Values) {
+					continue
+				}
+				refs = append(refs, listenAddrGuardConstRef{
+					flow:  f,
+					name:  name.Name,
+					value: valueSpec.Values[i],
+				})
+			}
+		}
+	}
+
+	for round := 0; round <= len(refs); round++ {
+		changed := false
+		for _, ref := range refs {
+			value := f.listenAddrGuardEvalExpr(ref.value)
+			if !value.known {
+				continue
+			}
+			old, ok := f.constIndex[ref.name]
+			if !ok || old.class != value.class || old.text != value.text {
+				changed = true
+				f.constIndex[ref.name] = value
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+}
+
+func (f *listenAddrGuardFlow) listenAddrGuardCollectImports(file *ast.File) {
 	for _, spec := range file.Imports {
 		importPath, err := strconv.Unquote(spec.Path.Value)
 		if err != nil {
 			continue
 		}
 		switch importPath {
-		case "fmt", "net", "net/http":
+		case "crypto/tls", "fmt", "net", "net/http":
 		default:
 			continue
 		}
@@ -267,7 +420,7 @@ func (f *listenAddrGuardFlow) collectImports(file *ast.File) {
 	}
 }
 
-func (f *listenAddrGuardFlow) scanGenDecl(decl *ast.GenDecl) {
+func (f *listenAddrGuardFlow) listenAddrGuardScanGenDecl(decl *ast.GenDecl) {
 	for _, spec := range decl.Specs {
 		valueSpec, ok := spec.(*ast.ValueSpec)
 		if !ok {
@@ -276,11 +429,11 @@ func (f *listenAddrGuardFlow) scanGenDecl(decl *ast.GenDecl) {
 
 		values := make([]listenAddrGuardAddress, len(valueSpec.Values))
 		for i, value := range valueSpec.Values {
-			f.walkExpr(value)
-			values[i] = f.evalExpr(value)
+			f.listenAddrGuardWalkExpr(value)
+			values[i] = f.listenAddrGuardEvalExpr(value)
 		}
 
-		explicitType := f.typeFromAST(valueSpec.Type)
+		explicitType := f.listenAddrGuardTypeFromAST(valueSpec.Type)
 		for i, name := range valueSpec.Names {
 			if name == nil || name.Name == "_" || name.Obj == nil {
 				continue
@@ -291,52 +444,50 @@ func (f *listenAddrGuardFlow) scanGenDecl(decl *ast.GenDecl) {
 			}
 			serverType := explicitType
 			if serverType == listenAddrGuardTypeUnknown && i < len(valueSpec.Values) {
-				serverType = f.inferType(valueSpec.Values[i])
+				serverType = f.listenAddrGuardInferType(valueSpec.Values[i])
 			}
-			f.declareObject(name.Obj, name.Name, value, serverType)
+			f.listenAddrGuardDeclareObject(name.Obj, name.Name, value, serverType)
 		}
 	}
 }
 
-func (f *listenAddrGuardFlow) scanFuncDecl(fn *ast.FuncDecl) {
-	savedValues := cloneListenAddrGuardValues(f.values)
-	savedTypes := cloneListenAddrGuardTypes(f.types)
+func (f *listenAddrGuardFlow) listenAddrGuardScanFuncDecl(fn *ast.FuncDecl) {
+	saved := f.listenAddrGuardTakeSnapshot()
 
-	f.pushScope()
+	f.listenAddrGuardPushScope()
 	if fn.Recv != nil {
-		f.addFieldList(fn.Recv)
+		f.listenAddrGuardAddFieldList(fn.Recv)
 	}
 	if fn.Type.Params != nil {
-		f.addFieldList(fn.Type.Params)
+		f.listenAddrGuardAddFieldList(fn.Type.Params)
 	}
 	if fn.Type.Results != nil {
-		f.addFieldList(fn.Type.Results)
+		f.listenAddrGuardAddFieldList(fn.Type.Results)
 	}
 	if fn.Body != nil {
-		f.walkBlock(fn.Body)
+		f.listenAddrGuardWalkBlock(fn.Body)
 	}
-	f.popScope()
+	f.listenAddrGuardPopScope()
 
-	f.values = savedValues
-	f.types = savedTypes
+	f.listenAddrGuardRestoreState(saved)
 }
 
-func (f *listenAddrGuardFlow) addFieldList(fields *ast.FieldList) {
+func (f *listenAddrGuardFlow) listenAddrGuardAddFieldList(fields *ast.FieldList) {
 	if fields == nil {
 		return
 	}
 	for _, field := range fields.List {
-		serverType := f.typeFromAST(field.Type)
+		serverType := f.listenAddrGuardTypeFromAST(field.Type)
 		for _, name := range field.Names {
 			if name == nil || name.Name == "_" || name.Obj == nil {
 				continue
 			}
-			f.declareObject(name.Obj, name.Name, listenAddrGuardAddress{}, serverType)
+			f.listenAddrGuardDeclareObject(name.Obj, name.Name, listenAddrGuardAddress{}, serverType)
 		}
 	}
 }
 
-func (f *listenAddrGuardFlow) pushScope() {
+func (f *listenAddrGuardFlow) listenAddrGuardPushScope() {
 	f.scope = &listenAddrGuardScope{
 		parent:  f.scope,
 		objects: map[*ast.Object]bool{},
@@ -344,7 +495,7 @@ func (f *listenAddrGuardFlow) pushScope() {
 	}
 }
 
-func (f *listenAddrGuardFlow) popScope() {
+func (f *listenAddrGuardFlow) listenAddrGuardPopScope() {
 	if f.scope == nil || f.scope.parent == nil {
 		return
 	}
@@ -355,7 +506,7 @@ func (f *listenAddrGuardFlow) popScope() {
 	f.scope = f.scope.parent
 }
 
-func (f *listenAddrGuardFlow) declareObject(obj *ast.Object, name string, value listenAddrGuardAddress, serverType listenAddrGuardServerType) {
+func (f *listenAddrGuardFlow) listenAddrGuardDeclareObject(obj *ast.Object, name string, value listenAddrGuardAddress, serverType listenAddrGuardServerType) {
 	if obj == nil {
 		return
 	}
@@ -365,7 +516,7 @@ func (f *listenAddrGuardFlow) declareObject(obj *ast.Object, name string, value 
 	f.types[obj] = serverType
 }
 
-func (f *listenAddrGuardFlow) lookupObject(obj *ast.Object) *listenAddrGuardScope {
+func (f *listenAddrGuardFlow) listenAddrGuardLookupObject(obj *ast.Object) *listenAddrGuardScope {
 	if obj == nil {
 		return nil
 	}
@@ -377,7 +528,7 @@ func (f *listenAddrGuardFlow) lookupObject(obj *ast.Object) *listenAddrGuardScop
 	return nil
 }
 
-func (f *listenAddrGuardFlow) lookupName(name string) *ast.Object {
+func (f *listenAddrGuardFlow) listenAddrGuardLookupName(name string) *ast.Object {
 	for scope := f.scope; scope != nil; scope = scope.parent {
 		if obj := scope.names[name]; obj != nil {
 			return obj
@@ -386,68 +537,68 @@ func (f *listenAddrGuardFlow) lookupName(name string) *ast.Object {
 	return nil
 }
 
-func (f *listenAddrGuardFlow) walkBlock(block *ast.BlockStmt) {
+func (f *listenAddrGuardFlow) listenAddrGuardWalkBlock(block *ast.BlockStmt) {
 	if block == nil {
 		return
 	}
-	f.pushScope()
-	defer f.popScope()
+	f.listenAddrGuardPushScope()
+	defer f.listenAddrGuardPopScope()
 	for _, stmt := range block.List {
-		f.walkStmt(stmt)
+		f.listenAddrGuardWalkStmt(stmt)
 	}
 }
 
-func (f *listenAddrGuardFlow) walkStmt(stmt ast.Stmt) {
+func (f *listenAddrGuardFlow) listenAddrGuardWalkStmt(stmt ast.Stmt) {
 	if stmt == nil {
 		return
 	}
 	switch s := stmt.(type) {
 	case *ast.BlockStmt:
-		f.walkBlock(s)
+		f.listenAddrGuardWalkBlock(s)
 	case *ast.ExprStmt:
-		f.walkExpr(s.X)
+		f.listenAddrGuardWalkExpr(s.X)
 	case *ast.ReturnStmt:
 		for _, expr := range s.Results {
-			f.walkExpr(expr)
+			f.listenAddrGuardWalkExpr(expr)
 		}
 	case *ast.AssignStmt:
-		f.walkAssign(s)
+		f.listenAddrGuardWalkAssign(s)
 	case *ast.DeclStmt:
 		if gen, ok := s.Decl.(*ast.GenDecl); ok {
-			f.scanGenDecl(gen)
+			f.listenAddrGuardScanGenDecl(gen)
 		}
 	case *ast.IfStmt:
-		f.walkIf(s)
+		f.listenAddrGuardWalkIf(s)
 	case *ast.ForStmt:
-		f.walkFor(s)
+		f.listenAddrGuardWalkFor(s)
 	case *ast.RangeStmt:
-		f.walkRange(s)
+		f.listenAddrGuardWalkRange(s)
 	case *ast.SwitchStmt:
-		f.walkSwitch(s)
+		f.listenAddrGuardWalkSwitch(s)
 	case *ast.TypeSwitchStmt:
-		f.walkTypeSwitch(s)
+		f.listenAddrGuardWalkTypeSwitch(s)
 	case *ast.SelectStmt:
-		f.walkSelect(s)
+		f.listenAddrGuardWalkSelect(s)
 	case *ast.GoStmt:
-		f.walkExpr(s.Call)
+		f.listenAddrGuardWalkExpr(s.Call)
 	case *ast.DeferStmt:
-		f.walkExpr(s.Call)
+		f.listenAddrGuardWalkExpr(s.Call)
 	case *ast.SendStmt:
-		f.walkExpr(s.Chan)
-		f.walkExpr(s.Value)
+		f.listenAddrGuardWalkExpr(s.Chan)
+		f.listenAddrGuardWalkExpr(s.Value)
 	case *ast.IncDecStmt:
-		f.walkExpr(s.X)
+		f.listenAddrGuardWalkExpr(s.X)
 	case *ast.LabeledStmt:
-		f.walkStmt(s.Stmt)
+		f.listenAddrGuardWalkStmt(s.Stmt)
 	case *ast.BranchStmt:
 	case *ast.EmptyStmt:
 	default:
 		// Keep unknown statement nodes covered while still isolating closures.
-		f.walkNode(stmt)
+		f.listenAddrGuardWalkNode(stmt)
 	}
 }
 
-func (f *listenAddrGuardFlow) walkNode(node ast.Node) {
+func (f *listenAddrGuardFlow) listenAddrGuardWalkNode(node ast.Node) {
 	if node == nil {
 		return
 	}
@@ -456,32 +607,32 @@ func (f *listenAddrGuardFlow) walkNode(node ast.Node) {
 			return true
 		}
 		if lit, ok := n.(*ast.FuncLit); ok {
-			f.analyzeFuncLit(lit)
+			f.listenAddrGuardAnalyzeFuncLit(lit)
 			return false
 		}
 		if call, ok := n.(*ast.CallExpr); ok {
-			f.checkCall(call)
+			f.listenAddrGuardCheckCall(call)
 		}
 		if composite, ok := n.(*ast.CompositeLit); ok {
-			f.checkComposite(composite)
+			f.listenAddrGuardCheckComposite(composite)
 		}
 		return true
 	})
 }
 
-func (f *listenAddrGuardFlow) walkExpr(expr ast.Expr) {
-	f.walkNode(expr)
+func (f *listenAddrGuardFlow) listenAddrGuardWalkExpr(expr ast.Expr) {
+	f.listenAddrGuardWalkNode(expr)
 }
 
-func (f *listenAddrGuardFlow) walkAssign(stmt *ast.AssignStmt) {
+func (f *listenAddrGuardFlow) listenAddrGuardWalkAssign(stmt *ast.AssignStmt) {
 	values := make([]listenAddrGuardAddress, len(stmt.Rhs))
 	for i, rhs := range stmt.Rhs {
-		f.walkExpr(rhs)
-		values[i] = f.evalExpr(rhs)
+		f.listenAddrGuardWalkExpr(rhs)
+		values[i] = f.listenAddrGuardEvalExpr(rhs)
 	}
 
 	for i, lhs := range stmt.Lhs {
-		f.walkExpr(lhs)
+		f.listenAddrGuardWalkExpr(lhs)
 		value := listenAddrGuardAddress{}
 		if i < len(values) {
 			value = values[i]
@@ -493,21 +644,27 @@ func (f *listenAddrGuardFlow) walkAssign(stmt *ast.AssignStmt) {
 				continue
 			}
 			rhsExpr := listenAddrGuardRHSAt(stmt.Rhs, i)
-			if stmt.Tok == token.DEFINE {
-				serverType := f.inferType(rhsExpr)
-				f.declareObject(target.Obj, target.Name, value, serverType)
-			} else if scope := f.lookupObject(target.Obj); scope != nil {
-				f.values[target.Obj] = value
-				if serverType := f.inferType(rhsExpr); serverType != listenAddrGuardTypeUnknown {
-					f.types[target.Obj] = serverType
+			switch stmt.Tok {
+			case token.DEFINE:
+				serverType := f.listenAddrGuardInferType(rhsExpr)
+				f.listenAddrGuardDeclareObject(target.Obj, target.Name, value, serverType)
+			case token.ASSIGN:
+				if scope := f.listenAddrGuardLookupObject(target.Obj); scope != nil {
+					f.values[target.Obj] = value
+					if serverType := f.listenAddrGuardInferType(rhsExpr); serverType != listenAddrGuardTypeUnknown {
+						f.types[target.Obj] = serverType
+					}
+				} else {
+					f.listenAddrGuardDeclareObject(target.Obj, target.Name, value, f.listenAddrGuardInferType(rhsExpr))
 				}
-			} else {
-				f.declareObject(target.Obj, target.Name, value, f.inferType(rhsExpr))
+			case token.ADD_ASSIGN:
+				if f.listenAddrGuardLookupObject(target.Obj) != nil {
+					old := f.values[target.Obj]
+					f.values[target.Obj] = listenAddrGuardConcatAddress(old, value)
+				}
 			}
 		case *ast.SelectorExpr:
-			if stmt.Tok == token.ASSIGN {
-				f.checkAddrAssignment(target, stmt.Rhs, i, value)
-			}
+			f.listenAddrGuardCheckAddrAssignment(target, stmt, i, value)
 		}
 	}
 }
@@ -519,250 +676,403 @@ func listenAddrGuardRHSAt(rhs []ast.Expr, index int) ast.Expr {
 	return nil
 }
 
-func (f *listenAddrGuardFlow) checkAddrAssignment(sel *ast.SelectorExpr, rhs []ast.Expr, index int, value listenAddrGuardAddress) {
+func (f *listenAddrGuardFlow) listenAddrGuardCheckAddrAssignment(sel *ast.SelectorExpr, stmt *ast.AssignStmt, index int, rhsValue listenAddrGuardAddress) {
 	if sel.Sel == nil || sel.Sel.Name != "Addr" {
 		return
 	}
-	if f.typeOfExpr(sel.X) != listenAddrGuardTypeHTTPServer {
+	if f.listenAddrGuardTypeOfExpr(sel.X) != listenAddrGuardTypeHTTPServer {
 		return
 	}
+
+	old := f.listenAddrGuardFieldValue(sel)
+	value := rhsValue
+	switch stmt.Tok {
+	case token.ASSIGN:
+	case token.ADD_ASSIGN:
+		value = listenAddrGuardConcatAddress(old, rhsValue)
+	default:
+		return
+	}
+	f.listenAddrGuardSetField(sel, value)
 	if value.class != listenAddrGuardAddressWildcard {
 		return
 	}
+
 	pos := sel.Sel.Pos()
-	if index < len(rhs) {
-		pos = rhs[index].Pos()
+	if index < len(stmt.Rhs) {
+		pos = stmt.Rhs[index].Pos()
 	}
-	f.addFinding(pos, fmt.Sprintf("srv.Addr assignment %q", value.text))
+	f.listenAddrGuardAddFinding(pos, fmt.Sprintf("srv.Addr assignment %q", value.text))
 }
 
-func (f *listenAddrGuardFlow) walkIf(stmt *ast.IfStmt) {
-	outerValues := cloneListenAddrGuardValues(f.values)
-	outerTypes := cloneListenAddrGuardTypes(f.types)
-
-	f.pushScope()
-	if stmt.Init != nil {
-		f.walkStmt(stmt.Init)
+func (f *listenAddrGuardFlow) listenAddrGuardFieldObject(sel *ast.SelectorExpr) *ast.Object {
+	ident, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return nil
 	}
-	f.walkExpr(stmt.Cond)
+	return ident.Obj
+}
 
-	beforeValues := cloneListenAddrGuardValues(f.values)
-	beforeTypes := cloneListenAddrGuardTypes(f.types)
+func (f *listenAddrGuardFlow) listenAddrGuardFieldValue(sel *ast.SelectorExpr) listenAddrGuardAddress {
+	obj := f.listenAddrGuardFieldObject(sel)
+	if obj == nil || f.fields == nil {
+		return listenAddrGuardAddress{}
+	}
+	return f.fields[obj][sel.Sel.Name]
+}
 
-	f.values = cloneListenAddrGuardValues(beforeValues)
-	f.types = cloneListenAddrGuardTypes(beforeTypes)
-	f.walkBlock(stmt.Body)
-	thenValues := cloneListenAddrGuardValues(f.values)
-	thenTypes := cloneListenAddrGuardTypes(f.types)
+func (f *listenAddrGuardFlow) listenAddrGuardSetField(sel *ast.SelectorExpr, value listenAddrGuardAddress) {
+	obj := f.listenAddrGuardFieldObject(sel)
+	if obj == nil || sel.Sel == nil {
+		return
+	}
+	if f.fields == nil {
+		f.fields = map[*ast.Object]map[string]listenAddrGuardAddress{}
+	}
+	if f.fields[obj] == nil {
+		f.fields[obj] = map[string]listenAddrGuardAddress{}
+	}
+	f.fields[obj][sel.Sel.Name] = value
+}
 
-	f.values = cloneListenAddrGuardValues(beforeValues)
-	f.types = cloneListenAddrGuardTypes(beforeTypes)
+func listenAddrGuardConcatAddress(left, right listenAddrGuardAddress) listenAddrGuardAddress {
+	if !left.known {
+		return listenAddrGuardAddress{}
+	}
+	return listenAddrGuardClassifyAddress(left.text + right.text)
+}
+
+type listenAddrGuardSnapshot struct {
+	values map[*ast.Object]listenAddrGuardAddress
+	types  map[*ast.Object]listenAddrGuardServerType
+	fields map[*ast.Object]map[string]listenAddrGuardAddress
+}
+
+func (f *listenAddrGuardFlow) listenAddrGuardTakeSnapshot() listenAddrGuardSnapshot {
+	return listenAddrGuardSnapshot{
+		values: listenAddrGuardCloneValues(f.values),
+		types:  listenAddrGuardCloneTypes(f.types),
+		fields: listenAddrGuardCloneFields(f.fields),
+	}
+}
+
+func (f *listenAddrGuardFlow) listenAddrGuardRestoreState(state listenAddrGuardSnapshot) {
+	f.values = listenAddrGuardCloneValues(state.values)
+	f.types = listenAddrGuardCloneTypes(state.types)
+	f.fields = listenAddrGuardCloneFields(state.fields)
+}
+
+func listenAddrGuardMergeSnapshots(states ...listenAddrGuardSnapshot) listenAddrGuardSnapshot {
+	var valueMaps []map[*ast.Object]listenAddrGuardAddress
+	var typeMaps []map[*ast.Object]listenAddrGuardServerType
+	var fieldMaps []map[*ast.Object]map[string]listenAddrGuardAddress
+	for _, state := range states {
+		valueMaps = append(valueMaps, state.values)
+		typeMaps = append(typeMaps, state.types)
+		fieldMaps = append(fieldMaps, state.fields)
+	}
+	return listenAddrGuardSnapshot{
+		values: listenAddrGuardMergeMaps(valueMaps...),
+		types:  listenAddrGuardMergeTypeMaps(typeMaps...),
+		fields: listenAddrGuardMergeFields(fieldMaps...),
+	}
+}
+
+func listenAddrGuardDeleteScopeObjects(state listenAddrGuardSnapshot, scope *listenAddrGuardScope) {
+	if scope == nil {
+		return
+	}
+	for obj := range scope.objects {
+		delete(state.values, obj)
+		delete(state.types, obj)
+		delete(state.fields, obj)
+	}
+}
+
+func listenAddrGuardStatesEqual(a, b listenAddrGuardSnapshot) bool {
+	return listenAddrGuardAddressesEqualMaps(a.values, b.values) &&
+		listenAddrGuardTypesEqualMaps(a.types, b.types) &&
+		listenAddrGuardFieldsEqualMaps(a.fields, b.fields)
+}
+
+func listenAddrGuardAddressesEqualMaps(a, b map[*ast.Object]listenAddrGuardAddress) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for obj, av := range a {
+		bv, ok := b[obj]
+		if !ok || av.class != bv.class || av.text != bv.text || av.known != bv.known {
+			return false
+		}
+	}
+	return true
+}
+
+func listenAddrGuardTypesEqualMaps(a, b map[*ast.Object]listenAddrGuardServerType) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for obj, av := range a {
+		if bv, ok := b[obj]; !ok || av != bv {
+			return false
+		}
+	}
+	return true
+}
+
+func listenAddrGuardFieldsEqualMaps(a, b map[*ast.Object]map[string]listenAddrGuardAddress) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for obj, af := range a {
+		bf, ok := b[obj]
+		if !ok || len(af) != len(bf) {
+			return false
+		}
+		for field, av := range af {
+			bv, ok := bf[field]
+			if !ok || av.class != bv.class || av.text != bv.text || av.known != bv.known {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (f *listenAddrGuardFlow) listenAddrGuardWalkIf(stmt *ast.IfStmt) {
+	f.listenAddrGuardPushScope()
+	branchScope := f.scope
+	if stmt.Init != nil {
+		f.listenAddrGuardWalkStmt(stmt.Init)
+	}
+	f.listenAddrGuardWalkExpr(stmt.Cond)
+	base := f.listenAddrGuardTakeSnapshot()
+
+	var states []listenAddrGuardSnapshot
+	f.listenAddrGuardRestoreState(base)
+	f.listenAddrGuardWalkBlock(stmt.Body)
+	states = append(states, f.listenAddrGuardTakeSnapshot())
+
 	if stmt.Else != nil {
+		f.listenAddrGuardRestoreState(base)
 		switch elseStmt := stmt.Else.(type) {
 		case *ast.BlockStmt:
-			f.walkBlock(elseStmt)
+			f.listenAddrGuardWalkBlock(elseStmt)
 		case *ast.IfStmt:
-			f.walkIf(elseStmt)
+			f.listenAddrGuardWalkIf(elseStmt)
 		}
+		states = append(states, f.listenAddrGuardTakeSnapshot())
+	} else {
+		// When there is no else, the unchanged path is possible.
+		states = append(states, base)
 	}
-	elseValues := cloneListenAddrGuardValues(f.values)
-	elseTypes := cloneListenAddrGuardTypes(f.types)
 
-	f.values = mergeListenAddrGuardMaps(outerValues, beforeValues, thenValues, elseValues)
-	f.types = mergeListenAddrGuardTypeMaps(outerTypes, beforeTypes, thenTypes, elseTypes)
-	f.popScope()
+	merged := listenAddrGuardMergeSnapshots(states...)
+	listenAddrGuardDeleteScopeObjects(merged, branchScope)
+	f.listenAddrGuardPopScope()
+	f.listenAddrGuardRestoreState(merged)
 }
 
-func (f *listenAddrGuardFlow) walkFor(stmt *ast.ForStmt) {
-	outerValues := cloneListenAddrGuardValues(f.values)
-	outerTypes := cloneListenAddrGuardTypes(f.types)
-
-	f.pushScope()
+func (f *listenAddrGuardFlow) listenAddrGuardWalkFor(stmt *ast.ForStmt) {
+	f.listenAddrGuardPushScope()
+	loopScope := f.scope
 	if stmt.Init != nil {
-		f.walkStmt(stmt.Init)
+		f.listenAddrGuardWalkStmt(stmt.Init)
 	}
-	f.walkExpr(stmt.Cond)
+	f.listenAddrGuardWalkExpr(stmt.Cond)
+	base := f.listenAddrGuardTakeSnapshot()
 
-	beforeValues := cloneListenAddrGuardValues(f.values)
-	beforeTypes := cloneListenAddrGuardTypes(f.types)
+	state := base
+	var final listenAddrGuardSnapshot
+	for round := 0; round < 16; round++ {
+		f.listenAddrGuardRestoreState(state)
+		f.listenAddrGuardWalkBlock(stmt.Body)
+		body := f.listenAddrGuardTakeSnapshot()
 
-	f.values = cloneListenAddrGuardValues(beforeValues)
-	f.types = cloneListenAddrGuardTypes(beforeTypes)
-	f.walkBlock(stmt.Body)
-	bodyValues := cloneListenAddrGuardValues(f.values)
-	bodyTypes := cloneListenAddrGuardTypes(f.types)
-
-	if stmt.Post != nil {
-		f.walkStmt(stmt.Post)
+		if stmt.Post != nil {
+			f.listenAddrGuardRestoreState(body)
+			f.listenAddrGuardWalkStmt(stmt.Post)
+		}
+		next := f.listenAddrGuardTakeSnapshot()
+		final = next
+		if listenAddrGuardStatesEqual(state, next) {
+			break
+		}
+		state = next
 	}
-	postValues := cloneListenAddrGuardValues(f.values)
-	postTypes := cloneListenAddrGuardTypes(f.types)
 
-	f.values = mergeListenAddrGuardMaps(outerValues, beforeValues, bodyValues, postValues)
-	f.types = mergeListenAddrGuardTypeMaps(outerTypes, beforeTypes, bodyTypes, postTypes)
-	f.popScope()
+	// The loop may execute zero times, so keep the pre-body state too.
+	merged := listenAddrGuardMergeSnapshots(base, final)
+	listenAddrGuardDeleteScopeObjects(merged, loopScope)
+	f.listenAddrGuardPopScope()
+	f.listenAddrGuardRestoreState(merged)
 }
 
-func (f *listenAddrGuardFlow) walkRange(stmt *ast.RangeStmt) {
-	outerValues := cloneListenAddrGuardValues(f.values)
-	outerTypes := cloneListenAddrGuardTypes(f.types)
-
-	f.pushScope()
-	f.walkExpr(stmt.X)
+func (f *listenAddrGuardFlow) listenAddrGuardWalkRange(stmt *ast.RangeStmt) {
+	f.listenAddrGuardPushScope()
+	loopScope := f.scope
+	f.listenAddrGuardWalkExpr(stmt.X)
 	if key, ok := stmt.Key.(*ast.Ident); ok && key.Name != "_" && key.Obj != nil {
-		f.declareObject(key.Obj, key.Name, listenAddrGuardAddress{}, listenAddrGuardTypeUnknown)
+		f.listenAddrGuardDeclareObject(key.Obj, key.Name, listenAddrGuardAddress{}, listenAddrGuardTypeUnknown)
 	}
 	if value, ok := stmt.Value.(*ast.Ident); ok && value.Name != "_" && value.Obj != nil {
-		f.declareObject(value.Obj, value.Name, listenAddrGuardAddress{}, listenAddrGuardTypeUnknown)
+		f.listenAddrGuardDeclareObject(value.Obj, value.Name, listenAddrGuardAddress{}, listenAddrGuardTypeUnknown)
+	}
+	base := f.listenAddrGuardTakeSnapshot()
+
+	state := base
+	var final listenAddrGuardSnapshot
+	for round := 0; round < 16; round++ {
+		f.listenAddrGuardRestoreState(state)
+		f.listenAddrGuardWalkBlock(stmt.Body)
+		next := f.listenAddrGuardTakeSnapshot()
+		final = next
+		if listenAddrGuardStatesEqual(state, next) {
+			break
+		}
+		state = next
 	}
 
-	beforeValues := cloneListenAddrGuardValues(f.values)
-	beforeTypes := cloneListenAddrGuardTypes(f.types)
-
-	f.values = cloneListenAddrGuardValues(beforeValues)
-	f.types = cloneListenAddrGuardTypes(beforeTypes)
-	f.walkBlock(stmt.Body)
-	bodyValues := cloneListenAddrGuardValues(f.values)
-	bodyTypes := cloneListenAddrGuardTypes(f.types)
-
-	f.values = mergeListenAddrGuardMaps(outerValues, beforeValues, bodyValues)
-	f.types = mergeListenAddrGuardTypeMaps(outerTypes, beforeTypes, bodyTypes)
-	f.popScope()
+	merged := listenAddrGuardMergeSnapshots(base, final)
+	listenAddrGuardDeleteScopeObjects(merged, loopScope)
+	f.listenAddrGuardPopScope()
+	f.listenAddrGuardRestoreState(merged)
 }
 
-func (f *listenAddrGuardFlow) walkSwitch(stmt *ast.SwitchStmt) {
-	outerValues := cloneListenAddrGuardValues(f.values)
-	outerTypes := cloneListenAddrGuardTypes(f.types)
-
-	f.pushScope()
+func (f *listenAddrGuardFlow) listenAddrGuardWalkSwitch(stmt *ast.SwitchStmt) {
+	f.listenAddrGuardPushScope()
+	switchScope := f.scope
 	if stmt.Init != nil {
-		f.walkStmt(stmt.Init)
+		f.listenAddrGuardWalkStmt(stmt.Init)
 	}
-	f.walkExpr(stmt.Tag)
-	baseValues := cloneListenAddrGuardValues(f.values)
-	baseTypes := cloneListenAddrGuardTypes(f.types)
+	f.listenAddrGuardWalkExpr(stmt.Tag)
+	base := f.listenAddrGuardTakeSnapshot()
 
-	var branches []map[*ast.Object]listenAddrGuardAddress
-	var branchTypes []map[*ast.Object]listenAddrGuardServerType
+	var states []listenAddrGuardSnapshot
+	hasDefault := false
 	for _, item := range stmt.Body.List {
 		clause, ok := item.(*ast.CaseClause)
 		if !ok {
 			continue
 		}
-		f.values = cloneListenAddrGuardValues(baseValues)
-		f.types = cloneListenAddrGuardTypes(baseTypes)
-		f.pushScope()
+		if len(clause.List) == 0 {
+			hasDefault = true
+		}
+		f.listenAddrGuardRestoreState(base)
+		f.listenAddrGuardPushScope()
 		for _, expr := range clause.List {
-			f.walkExpr(expr)
+			f.listenAddrGuardWalkExpr(expr)
 		}
 		for _, bodyStmt := range clause.Body {
-			f.walkStmt(bodyStmt)
+			f.listenAddrGuardWalkStmt(bodyStmt)
 		}
-		f.popScope()
-		branches = append(branches, cloneListenAddrGuardValues(f.values))
-		branchTypes = append(branchTypes, cloneListenAddrGuardTypes(f.types))
+		f.listenAddrGuardPopScope()
+		states = append(states, f.listenAddrGuardTakeSnapshot())
+	}
+	if !hasDefault {
+		// Without default, an unmatched switch value leaves state unchanged.
+		states = append(states, base)
 	}
 
-	f.values = mergeListenAddrGuardMaps(append([]map[*ast.Object]listenAddrGuardAddress{outerValues, baseValues}, branches...)...)
-	f.types = mergeListenAddrGuardTypeMaps(append([]map[*ast.Object]listenAddrGuardServerType{outerTypes, baseTypes}, branchTypes...)...)
-	f.popScope()
+	merged := listenAddrGuardMergeSnapshots(states...)
+	listenAddrGuardDeleteScopeObjects(merged, switchScope)
+	f.listenAddrGuardPopScope()
+	f.listenAddrGuardRestoreState(merged)
 }
 
-func (f *listenAddrGuardFlow) walkTypeSwitch(stmt *ast.TypeSwitchStmt) {
-	outerValues := cloneListenAddrGuardValues(f.values)
-	outerTypes := cloneListenAddrGuardTypes(f.types)
-
-	f.pushScope()
+func (f *listenAddrGuardFlow) listenAddrGuardWalkTypeSwitch(stmt *ast.TypeSwitchStmt) {
+	f.listenAddrGuardPushScope()
+	switchScope := f.scope
 	if stmt.Init != nil {
-		f.walkStmt(stmt.Init)
+		f.listenAddrGuardWalkStmt(stmt.Init)
 	}
 	if assign, ok := stmt.Assign.(*ast.AssignStmt); ok {
-		f.walkAssign(assign)
+		f.listenAddrGuardWalkAssign(assign)
 	} else if exprStmt, ok := stmt.Assign.(*ast.ExprStmt); ok {
-		f.walkExpr(exprStmt.X)
+		f.listenAddrGuardWalkExpr(exprStmt.X)
 	} else {
-		f.walkStmt(stmt.Assign)
+		f.listenAddrGuardWalkStmt(stmt.Assign)
 	}
-	baseValues := cloneListenAddrGuardValues(f.values)
-	baseTypes := cloneListenAddrGuardTypes(f.types)
+	base := f.listenAddrGuardTakeSnapshot()
 
-	var branches []map[*ast.Object]listenAddrGuardAddress
-	var branchTypes []map[*ast.Object]listenAddrGuardServerType
+	var states []listenAddrGuardSnapshot
+	hasDefault := false
 	for _, item := range stmt.Body.List {
 		clause, ok := item.(*ast.CaseClause)
 		if !ok {
 			continue
 		}
-		f.values = cloneListenAddrGuardValues(baseValues)
-		f.types = cloneListenAddrGuardTypes(baseTypes)
-		f.pushScope()
+		if len(clause.List) == 0 {
+			hasDefault = true
+		}
+		f.listenAddrGuardRestoreState(base)
+		f.listenAddrGuardPushScope()
 		for _, expr := range clause.List {
-			f.walkExpr(expr)
+			f.listenAddrGuardWalkExpr(expr)
 		}
 		for _, bodyStmt := range clause.Body {
-			f.walkStmt(bodyStmt)
+			f.listenAddrGuardWalkStmt(bodyStmt)
 		}
-		f.popScope()
-		branches = append(branches, cloneListenAddrGuardValues(f.values))
-		branchTypes = append(branchTypes, cloneListenAddrGuardTypes(f.types))
+		f.listenAddrGuardPopScope()
+		states = append(states, f.listenAddrGuardTakeSnapshot())
+	}
+	if !hasDefault {
+		states = append(states, base)
 	}
 
-	f.values = mergeListenAddrGuardMaps(append([]map[*ast.Object]listenAddrGuardAddress{outerValues, baseValues}, branches...)...)
-	f.types = mergeListenAddrGuardTypeMaps(append([]map[*ast.Object]listenAddrGuardServerType{outerTypes, baseTypes}, branchTypes...)...)
-	f.popScope()
+	merged := listenAddrGuardMergeSnapshots(states...)
+	listenAddrGuardDeleteScopeObjects(merged, switchScope)
+	f.listenAddrGuardPopScope()
+	f.listenAddrGuardRestoreState(merged)
 }
 
-func (f *listenAddrGuardFlow) walkSelect(stmt *ast.SelectStmt) {
-	outerValues := cloneListenAddrGuardValues(f.values)
-	outerTypes := cloneListenAddrGuardTypes(f.types)
-	baseValues := cloneListenAddrGuardValues(f.values)
-	baseTypes := cloneListenAddrGuardTypes(f.types)
-
-	var branches []map[*ast.Object]listenAddrGuardAddress
-	var branchTypes []map[*ast.Object]listenAddrGuardServerType
+func (f *listenAddrGuardFlow) listenAddrGuardWalkSelect(stmt *ast.SelectStmt) {
+	base := f.listenAddrGuardTakeSnapshot()
+	var states []listenAddrGuardSnapshot
+	hasDefault := false
 	for _, item := range stmt.Body.List {
 		clause, ok := item.(*ast.CommClause)
 		if !ok {
 			continue
 		}
-		f.values = cloneListenAddrGuardValues(baseValues)
-		f.types = cloneListenAddrGuardTypes(baseTypes)
-		f.pushScope()
+		if clause.Comm == nil {
+			hasDefault = true
+		}
+		f.listenAddrGuardRestoreState(base)
+		f.listenAddrGuardPushScope()
 		if clause.Comm != nil {
-			f.walkStmt(clause.Comm)
+			f.listenAddrGuardWalkStmt(clause.Comm)
 		}
 		for _, bodyStmt := range clause.Body {
-			f.walkStmt(bodyStmt)
+			f.listenAddrGuardWalkStmt(bodyStmt)
 		}
-		f.popScope()
-		branches = append(branches, cloneListenAddrGuardValues(f.values))
-		branchTypes = append(branchTypes, cloneListenAddrGuardTypes(f.types))
+		f.listenAddrGuardPopScope()
+		states = append(states, f.listenAddrGuardTakeSnapshot())
 	}
-
-	f.values = mergeListenAddrGuardMaps(append([]map[*ast.Object]listenAddrGuardAddress{outerValues, baseValues}, branches...)...)
-	f.types = mergeListenAddrGuardTypeMaps(append([]map[*ast.Object]listenAddrGuardServerType{outerTypes, baseTypes}, branchTypes...)...)
+	if !hasDefault {
+		states = append(states, base)
+	}
+	f.listenAddrGuardRestoreState(listenAddrGuardMergeSnapshots(states...))
 }
 
-func (f *listenAddrGuardFlow) analyzeFuncLit(lit *ast.FuncLit) {
-	savedValues := cloneListenAddrGuardValues(f.values)
-	savedTypes := cloneListenAddrGuardTypes(f.types)
+func (f *listenAddrGuardFlow) listenAddrGuardAnalyzeFuncLit(lit *ast.FuncLit) {
+	saved := f.listenAddrGuardTakeSnapshot()
 
-	f.pushScope()
+	f.listenAddrGuardPushScope()
 	if lit.Type != nil {
-		f.addFieldList(lit.Type.Params)
-		f.addFieldList(lit.Type.Results)
+		f.listenAddrGuardAddFieldList(lit.Type.Params)
+		f.listenAddrGuardAddFieldList(lit.Type.Results)
 	}
-	f.walkBlock(lit.Body)
-	f.popScope()
+	f.listenAddrGuardWalkBlock(lit.Body)
+	f.listenAddrGuardPopScope()
 
 	// Writes inside a closure are analyzed for findings but never mutate the
 	// outer frame's concrete values.
-	f.values = savedValues
-	f.types = savedTypes
+	f.listenAddrGuardRestoreState(saved)
 }
 
-func (f *listenAddrGuardFlow) checkComposite(lit *ast.CompositeLit) {
-	if !f.isHTTPType(lit.Type) {
+func (f *listenAddrGuardFlow) listenAddrGuardCheckComposite(lit *ast.CompositeLit) {
+	if !f.listenAddrGuardIsHTTPType(lit.Type) {
 		return
 	}
 	for _, elt := range lit.Elts {
@@ -774,94 +1084,98 @@ func (f *listenAddrGuardFlow) checkComposite(lit *ast.CompositeLit) {
 		if !ok || key.Name != "Addr" {
 			continue
 		}
-		address := f.evalExpr(kv.Value)
+		address := f.listenAddrGuardEvalExpr(kv.Value)
 		if address.class != listenAddrGuardAddressWildcard {
 			continue
 		}
-		f.addFinding(kv.Value.Pos(), fmt.Sprintf("http.Server Addr %q", address.text))
+		f.listenAddrGuardAddFinding(kv.Value.Pos(), fmt.Sprintf("http.Server Addr %q", address.text))
 	}
 }
 
-func (f *listenAddrGuardFlow) checkCall(call *ast.CallExpr) {
+func (f *listenAddrGuardFlow) listenAddrGuardCheckCall(call *ast.CallExpr) {
 	switch fn := call.Fun.(type) {
 	case *ast.SelectorExpr:
 		switch {
-		case f.isPackageSelector(fn.X, "net") && fn.Sel.Name == "Listen":
-			f.checkNetListen(call, 0, 1)
-		case f.isPackageSelector(fn.X, "net/http") && fn.Sel.Name == "ListenAndServe":
-			f.checkHTTPListen(call, 0, "http.ListenAndServe")
-		case f.isPackageSelector(fn.X, "net/http") && fn.Sel.Name == "ListenAndServeTLS":
-			f.checkHTTPListen(call, 0, "http.ListenAndServeTLS")
-		case fn.Sel.Name == "Listen" && f.typeOfExpr(fn.X) == listenAddrGuardTypeNetListenConfig:
-			f.checkNetListen(call, 1, 2)
+		case f.listenAddrGuardIsPackageSelector(fn.X, "net") && (fn.Sel.Name == "Listen" || fn.Sel.Name == "ListenPacket"):
+			f.listenAddrGuardCheckNetListen(call, 0, 1)
+		case f.listenAddrGuardIsPackageSelector(fn.X, "crypto/tls") && fn.Sel.Name == "Listen":
+			f.listenAddrGuardCheckNetListen(call, 0, 1)
+		case f.listenAddrGuardIsPackageSelector(fn.X, "net/http") && fn.Sel.Name == "ListenAndServe":
+			f.listenAddrGuardCheckHTTPListen(call, 0, "http.ListenAndServe")
+		case f.listenAddrGuardIsPackageSelector(fn.X, "net/http") && fn.Sel.Name == "ListenAndServeTLS":
+			f.listenAddrGuardCheckHTTPListen(call, 0, "http.ListenAndServeTLS")
+		case (fn.Sel.Name == "Listen" || fn.Sel.Name == "ListenPacket") && f.listenAddrGuardTypeOfExpr(fn.X) == listenAddrGuardTypeNetListenConfig:
+			f.listenAddrGuardCheckNetListen(call, 1, 2)
 		}
 	case *ast.Ident:
 		switch {
-		case f.isDotImported("net", fn.Name) && fn.Name == "Listen":
-			f.checkNetListen(call, 0, 1)
-		case f.isDotImported("net/http", fn.Name) && fn.Name == "ListenAndServe":
-			f.checkHTTPListen(call, 0, "ListenAndServe")
-		case f.isDotImported("net/http", fn.Name) && fn.Name == "ListenAndServeTLS":
-			f.checkHTTPListen(call, 0, "ListenAndServeTLS")
+		case f.listenAddrGuardIsDotImported("net", fn.Name) && (fn.Name == "Listen" || fn.Name == "ListenPacket"):
+			f.listenAddrGuardCheckNetListen(call, 0, 1)
+		case f.listenAddrGuardIsDotImported("crypto/tls", fn.Name) && fn.Name == "Listen":
+			f.listenAddrGuardCheckNetListen(call, 0, 1)
+		case f.listenAddrGuardIsDotImported("net/http", fn.Name) && fn.Name == "ListenAndServe":
+			f.listenAddrGuardCheckHTTPListen(call, 0, "ListenAndServe")
+		case f.listenAddrGuardIsDotImported("net/http", fn.Name) && fn.Name == "ListenAndServeTLS":
+			f.listenAddrGuardCheckHTTPListen(call, 0, "ListenAndServeTLS")
 		}
 	}
 }
 
-func (f *listenAddrGuardFlow) checkNetListen(call *ast.CallExpr, networkIndex, addressIndex int) {
+func (f *listenAddrGuardFlow) listenAddrGuardCheckNetListen(call *ast.CallExpr, networkIndex, addressIndex int) {
 	if len(call.Args) <= addressIndex {
 		return
 	}
 	network := listenAddrGuardAddress{}
 	if networkIndex < len(call.Args) {
-		network = f.evalExpr(call.Args[networkIndex])
+		network = f.listenAddrGuardEvalExpr(call.Args[networkIndex])
 	}
 	if !listenAddrGuardIsTCPNetwork(network) {
 		return
 	}
-	address := f.evalExpr(call.Args[addressIndex])
+	address := f.listenAddrGuardEvalExpr(call.Args[addressIndex])
 	if address.class != listenAddrGuardAddressWildcard {
 		return
 	}
-	f.addFinding(call.Args[addressIndex].Pos(), fmt.Sprintf("net.Listen(%q, %q)", network.text, address.text))
+	f.listenAddrGuardAddFinding(call.Args[addressIndex].Pos(), fmt.Sprintf("net.Listen(%q, %q)", network.text, address.text))
 }
 
-func (f *listenAddrGuardFlow) checkHTTPListen(call *ast.CallExpr, addressIndex int, sink string) {
+func (f *listenAddrGuardFlow) listenAddrGuardCheckHTTPListen(call *ast.CallExpr, addressIndex int, sink string) {
 	if len(call.Args) <= addressIndex {
 		return
 	}
-	address := f.evalExpr(call.Args[addressIndex])
+	address := f.listenAddrGuardEvalExpr(call.Args[addressIndex])
 	if address.class != listenAddrGuardAddressWildcard {
 		return
 	}
-	f.addFinding(call.Args[addressIndex].Pos(), fmt.Sprintf("%s(%q)", sink, address.text))
+	f.listenAddrGuardAddFinding(call.Args[addressIndex].Pos(), fmt.Sprintf("%s(%q)", sink, address.text))
 }
 
-func (f *listenAddrGuardFlow) isPackageSelector(expr ast.Expr, importPath string) bool {
+func (f *listenAddrGuardFlow) listenAddrGuardIsPackageSelector(expr ast.Expr, importPath string) bool {
 	ident, ok := expr.(*ast.Ident)
 	if !ok {
 		return false
 	}
-	if ident.Obj != nil && f.lookupObject(ident.Obj) != nil {
+	if ident.Obj != nil && f.listenAddrGuardLookupObject(ident.Obj) != nil {
 		return false
 	}
-	if f.lookupName(ident.Name) != nil {
+	if f.listenAddrGuardLookupName(ident.Name) != nil {
 		return false
 	}
 	return f.imports.names[ident.Name] == importPath
 }
 
-func (f *listenAddrGuardFlow) isDotImported(importPath, name string) bool {
-	if f.lookupName(name) != nil {
+func (f *listenAddrGuardFlow) listenAddrGuardIsDotImported(importPath, name string) bool {
+	if f.listenAddrGuardLookupName(name) != nil {
 		return false
 	}
 	return f.imports.dot[importPath]
 }
 
-func (f *listenAddrGuardFlow) isHTTPType(expr ast.Expr) bool {
-	return f.typeFromAST(expr) == listenAddrGuardTypeHTTPServer
+func (f *listenAddrGuardFlow) listenAddrGuardIsHTTPType(expr ast.Expr) bool {
+	return f.listenAddrGuardTypeFromAST(expr) == listenAddrGuardTypeHTTPServer
 }
 
-func (f *listenAddrGuardFlow) typeFromAST(expr ast.Expr) listenAddrGuardServerType {
+func (f *listenAddrGuardFlow) listenAddrGuardTypeFromAST(expr ast.Expr) listenAddrGuardServerType {
 	for {
 		switch t := expr.(type) {
 		case *ast.ParenExpr:
@@ -869,18 +1183,18 @@ func (f *listenAddrGuardFlow) typeFromAST(expr ast.Expr) listenAddrGuardServerTy
 		case *ast.StarExpr:
 			expr = t.X
 		case *ast.SelectorExpr:
-			if f.isPackageSelector(t.X, "net/http") && t.Sel.Name == "Server" {
+			if f.listenAddrGuardIsPackageSelector(t.X, "net/http") && t.Sel.Name == "Server" {
 				return listenAddrGuardTypeHTTPServer
 			}
-			if f.isPackageSelector(t.X, "net") && t.Sel.Name == "ListenConfig" {
+			if f.listenAddrGuardIsPackageSelector(t.X, "net") && t.Sel.Name == "ListenConfig" {
 				return listenAddrGuardTypeNetListenConfig
 			}
 			return listenAddrGuardTypeUnknown
 		case *ast.Ident:
-			if f.isDotImported("net/http", t.Name) && t.Name == "Server" {
+			if f.listenAddrGuardIsDotImported("net/http", t.Name) && t.Name == "Server" {
 				return listenAddrGuardTypeHTTPServer
 			}
-			if f.isDotImported("net", t.Name) && t.Name == "ListenConfig" {
+			if f.listenAddrGuardIsDotImported("net", t.Name) && t.Name == "ListenConfig" {
 				return listenAddrGuardTypeNetListenConfig
 			}
 			return listenAddrGuardTypeUnknown
@@ -890,40 +1204,40 @@ func (f *listenAddrGuardFlow) typeFromAST(expr ast.Expr) listenAddrGuardServerTy
 	}
 }
 
-func (f *listenAddrGuardFlow) typeOfExpr(expr ast.Expr) listenAddrGuardServerType {
+func (f *listenAddrGuardFlow) listenAddrGuardTypeOfExpr(expr ast.Expr) listenAddrGuardServerType {
 	switch e := expr.(type) {
 	case *ast.Ident:
 		if e.Obj != nil {
 			return f.types[e.Obj]
 		}
 	case *ast.ParenExpr:
-		return f.typeOfExpr(e.X)
+		return f.listenAddrGuardTypeOfExpr(e.X)
 	case *ast.UnaryExpr:
 		if e.Op == token.AND {
-			return f.typeOfExpr(e.X)
+			return f.listenAddrGuardTypeOfExpr(e.X)
 		}
 	case *ast.CompositeLit:
-		return f.typeFromAST(e.Type)
+		return f.listenAddrGuardTypeFromAST(e.Type)
 	case *ast.CallExpr:
-		if ident, ok := e.Fun.(*ast.Ident); ok && ident.Name == "new" && len(e.Args) == 1 {
-			return f.typeFromAST(e.Args[0])
+		if ident, ok := e.Fun.(*ast.Ident); ok && ident.Name == "new" && f.listenAddrGuardLookupName("new") == nil && len(e.Args) == 1 {
+			return f.listenAddrGuardTypeFromAST(e.Args[0])
 		}
 	case *ast.TypeAssertExpr:
-		return f.typeFromAST(e.Type)
+		return f.listenAddrGuardTypeFromAST(e.Type)
 	}
 	return listenAddrGuardTypeUnknown
 }
 
-func (f *listenAddrGuardFlow) inferType(expr ast.Expr) listenAddrGuardServerType {
-	return f.typeOfExpr(expr)
+func (f *listenAddrGuardFlow) listenAddrGuardInferType(expr ast.Expr) listenAddrGuardServerType {
+	return f.listenAddrGuardTypeOfExpr(expr)
 }
 
-func (f *listenAddrGuardFlow) evalExpr(expr ast.Expr) listenAddrGuardAddress {
+func (f *listenAddrGuardFlow) listenAddrGuardEvalExpr(expr ast.Expr) listenAddrGuardAddress {
 	switch e := expr.(type) {
 	case nil:
 		return listenAddrGuardAddress{}
 	case *ast.ParenExpr:
-		return f.evalExpr(e.X)
+		return f.listenAddrGuardEvalExpr(e.X)
 	case *ast.BasicLit:
 		if e.Kind == token.STRING {
 			if raw, err := strconv.Unquote(e.Value); err == nil {
@@ -932,36 +1246,49 @@ func (f *listenAddrGuardFlow) evalExpr(expr ast.Expr) listenAddrGuardAddress {
 		}
 		return listenAddrGuardAddress{}
 	case *ast.Ident:
-		if e.Obj != nil {
-			return f.values[e.Obj]
+		if e.Obj != nil && f.listenAddrGuardLookupObject(e.Obj) != nil {
+			if value, ok := f.values[e.Obj]; ok {
+				return value
+			}
+		}
+		if obj := f.listenAddrGuardLookupName(e.Name); obj != nil {
+			if value, ok := f.values[obj]; ok {
+				return value
+			}
+		}
+		if value, ok := f.constIndex[e.Name]; ok {
+			return value
 		}
 		return listenAddrGuardAddress{}
 	case *ast.BinaryExpr:
 		if e.Op != token.ADD {
 			return listenAddrGuardAddress{}
 		}
-		left := f.evalExpr(e.X)
-		if left.class == listenAddrGuardAddressUnknown && left.text == "" {
+		left := f.listenAddrGuardEvalExpr(e.X)
+		if !left.known {
 			return listenAddrGuardAddress{}
 		}
-		right := f.evalExpr(e.Y)
+		right := f.listenAddrGuardEvalExpr(e.Y)
 		return listenAddrGuardClassifyAddress(left.text + right.text)
 	case *ast.CallExpr:
-		return f.evalCall(e)
+		return f.listenAddrGuardEvalCall(e)
 	case *ast.SelectorExpr:
-		return f.evalSelector(e)
+		if value := f.listenAddrGuardFieldValue(e); value.known {
+			return value
+		}
+		return f.listenAddrGuardEvalSelector(e)
 	case *ast.TypeAssertExpr:
-		return f.evalExpr(e.X)
+		return f.listenAddrGuardEvalExpr(e.X)
 	case *ast.UnaryExpr:
 		if e.Op == token.AND {
-			return f.evalExpr(e.X)
+			return f.listenAddrGuardEvalExpr(e.X)
 		}
 	}
 	return listenAddrGuardAddress{}
 }
 
-func (f *listenAddrGuardFlow) evalSelector(sel *ast.SelectorExpr) listenAddrGuardAddress {
-	if ident, ok := sel.X.(*ast.Ident); ok && f.isPackageSelector(ident, "net") {
+func (f *listenAddrGuardFlow) listenAddrGuardEvalSelector(sel *ast.SelectorExpr) listenAddrGuardAddress {
+	if ident, ok := sel.X.(*ast.Ident); ok && f.listenAddrGuardIsPackageSelector(ident, "net") {
 		switch sel.Sel.Name {
 		case "IPv4zero":
 			return listenAddrGuardClassifyAddress("0.0.0.0")
@@ -976,11 +1303,11 @@ func (f *listenAddrGuardFlow) evalSelector(sel *ast.SelectorExpr) listenAddrGuar
 	return listenAddrGuardAddress{}
 }
 
-func (f *listenAddrGuardFlow) evalCall(call *ast.CallExpr) listenAddrGuardAddress {
-	if f.isNetFunc(call, "JoinHostPort") {
+func (f *listenAddrGuardFlow) listenAddrGuardEvalCall(call *ast.CallExpr) listenAddrGuardAddress {
+	if f.listenAddrGuardIsNetFunc(call, "JoinHostPort") {
 		host := listenAddrGuardAddress{}
 		if len(call.Args) > 0 {
-			host = f.evalExpr(call.Args[0])
+			host = f.listenAddrGuardEvalExpr(call.Args[0])
 		}
 		switch host.class {
 		case listenAddrGuardAddressWildcard:
@@ -990,52 +1317,54 @@ func (f *listenAddrGuardFlow) evalCall(call *ast.CallExpr) listenAddrGuardAddres
 		case listenAddrGuardAddressOther:
 			return host
 		default:
+			if host.known {
+				return host
+			}
 			return listenAddrGuardAddress{}
 		}
 	}
-	if f.isFmtSprintf(call) {
-		return f.evalSprintf(call)
+	if f.listenAddrGuardIsFmtSprintf(call) {
+		return f.listenAddrGuardEvalSprintf(call)
 	}
 	return listenAddrGuardAddress{}
 }
 
-func (f *listenAddrGuardFlow) isNetFunc(call *ast.CallExpr, name string) bool {
+func (f *listenAddrGuardFlow) listenAddrGuardIsNetFunc(call *ast.CallExpr, name string) bool {
 	switch fn := call.Fun.(type) {
 	case *ast.SelectorExpr:
-		return fn.Sel.Name == name && f.isPackageSelector(fn.X, "net")
+		return fn.Sel.Name == name && f.listenAddrGuardIsPackageSelector(fn.X, "net")
 	case *ast.Ident:
-		return fn.Name == name && f.isDotImported("net", fn.Name)
+		return fn.Name == name && f.listenAddrGuardIsDotImported("net", fn.Name)
 	}
 	return false
 }
 
-func (f *listenAddrGuardFlow) isFmtSprintf(call *ast.CallExpr) bool {
+func (f *listenAddrGuardFlow) listenAddrGuardIsFmtSprintf(call *ast.CallExpr) bool {
 	switch fn := call.Fun.(type) {
 	case *ast.SelectorExpr:
-		return fn.Sel.Name == "Sprintf" && f.isPackageSelector(fn.X, "fmt")
+		return fn.Sel.Name == "Sprintf" && f.listenAddrGuardIsPackageSelector(fn.X, "fmt")
 	case *ast.Ident:
-		return fn.Name == "Sprintf" && f.isDotImported("fmt", fn.Name)
+		return fn.Name == "Sprintf" && f.listenAddrGuardIsDotImported("fmt", fn.Name)
 	}
 	return false
 }
 
-func (f *listenAddrGuardFlow) evalSprintf(call *ast.CallExpr) listenAddrGuardAddress {
+func (f *listenAddrGuardFlow) listenAddrGuardEvalSprintf(call *ast.CallExpr) listenAddrGuardAddress {
 	if len(call.Args) == 0 {
 		return listenAddrGuardAddress{}
 	}
-	format := f.evalExpr(call.Args[0])
-	if format.text == "" {
+	format := f.listenAddrGuardEvalExpr(call.Args[0])
+	if !format.known || format.text == "" {
 		return listenAddrGuardAddress{}
 	}
 
 	args := make([]listenAddrGuardAddress, len(call.Args)-1)
 	for i, arg := range call.Args[1:] {
-		args[i] = f.evalExpr(arg)
+		args[i] = f.listenAddrGuardEvalExpr(arg)
 	}
 
 	var builder strings.Builder
 	argIndex := 0
-	unknownString := false
 	runes := []rune(format.text)
 	for i := 0; i < len(runes); i++ {
 		if runes[i] != '%' {
@@ -1057,15 +1386,17 @@ func (f *listenAddrGuardFlow) evalSprintf(call *ast.CallExpr) listenAddrGuardAdd
 			continue
 		}
 		verb := runes[j]
-		if verb == 's' {
-			if argIndex >= len(args) || args[argIndex].text == "" {
-				unknownString = true
-				argIndex++
-				break
+		switch verb {
+		case 's', 'v':
+			if argIndex < len(args) && args[argIndex].known {
+				builder.WriteString(args[argIndex].text)
+			} else {
+				// An unknown host is not evidence of a wildcard. Use a neutral
+				// numeric placeholder so the port verb cannot decide the host.
+				builder.WriteByte('0')
 			}
-			builder.WriteString(args[argIndex].text)
 			argIndex++
-		} else {
+		default:
 			// Numeric and width verbs carry the port or another non-host value.
 			builder.WriteByte('0')
 			if argIndex < len(args) {
@@ -1073,9 +1404,6 @@ func (f *listenAddrGuardFlow) evalSprintf(call *ast.CallExpr) listenAddrGuardAdd
 			}
 		}
 		i = j
-	}
-	if unknownString {
-		return listenAddrGuardAddress{}
 	}
 
 	text := builder.String()
@@ -1095,6 +1423,12 @@ func listenAddrGuardIsFormatVerb(r rune) bool {
 }
 
 func listenAddrGuardClassifyAddress(raw string) listenAddrGuardAddress {
+	value := listenAddrGuardClassifyAddressKnown(raw)
+	value.known = true
+	return value
+}
+
+func listenAddrGuardClassifyAddressKnown(raw string) listenAddrGuardAddress {
 	text := strings.TrimSpace(raw)
 	if text == "" {
 		return listenAddrGuardAddress{class: listenAddrGuardAddressWildcard, text: text}
@@ -1121,7 +1455,7 @@ func listenAddrGuardClassifyAddress(raw string) listenAddrGuardAddress {
 	switch strings.ToLower(host) {
 	case "localhost":
 		return listenAddrGuardAddress{class: listenAddrGuardAddressLoopback, text: text}
-	case "", "0.0.0.0", "::":
+	case "", "0.0.0.0", "::", "*":
 		return listenAddrGuardAddress{class: listenAddrGuardAddressWildcard, text: text}
 	default:
 		return listenAddrGuardAddress{class: listenAddrGuardAddressUnknown, text: text}
@@ -1137,7 +1471,7 @@ func listenAddrGuardIsTCPNetwork(address listenAddrGuardAddress) bool {
 	}
 }
 
-func (f *listenAddrGuardFlow) addFinding(pos token.Pos, detail string) {
+func (f *listenAddrGuardFlow) listenAddrGuardAddFinding(pos token.Pos, detail string) {
 	position := f.fset.Position(pos)
 	key := fmt.Sprintf("%d:%d:%s", position.Offset, position.Line, detail)
 	if f.seen[key] {
@@ -1152,7 +1486,7 @@ func (f *listenAddrGuardFlow) addFinding(pos token.Pos, detail string) {
 	})
 }
 
-func cloneListenAddrGuardValues(in map[*ast.Object]listenAddrGuardAddress) map[*ast.Object]listenAddrGuardAddress {
+func listenAddrGuardCloneValues(in map[*ast.Object]listenAddrGuardAddress) map[*ast.Object]listenAddrGuardAddress {
 	out := make(map[*ast.Object]listenAddrGuardAddress, len(in))
 	for obj, value := range in {
 		out[obj] = value
@@ -1160,7 +1494,7 @@ func cloneListenAddrGuardValues(in map[*ast.Object]listenAddrGuardAddress) map[*
 	return out
 }
 
-func cloneListenAddrGuardTypes(in map[*ast.Object]listenAddrGuardServerType) map[*ast.Object]listenAddrGuardServerType {
+func listenAddrGuardCloneTypes(in map[*ast.Object]listenAddrGuardServerType) map[*ast.Object]listenAddrGuardServerType {
 	out := make(map[*ast.Object]listenAddrGuardServerType, len(in))
 	for obj, value := range in {
 		out[obj] = value
@@ -1168,7 +1502,39 @@ func cloneListenAddrGuardTypes(in map[*ast.Object]listenAddrGuardServerType) map
 	return out
 }
 
-func mergeListenAddrGuardMaps(maps ...map[*ast.Object]listenAddrGuardAddress) map[*ast.Object]listenAddrGuardAddress {
+func listenAddrGuardCloneFields(in map[*ast.Object]map[string]listenAddrGuardAddress) map[*ast.Object]map[string]listenAddrGuardAddress {
+	out := make(map[*ast.Object]map[string]listenAddrGuardAddress, len(in))
+	for obj, fields := range in {
+		copied := make(map[string]listenAddrGuardAddress, len(fields))
+		for name, value := range fields {
+			copied[name] = value
+		}
+		out[obj] = copied
+	}
+	return out
+}
+
+func listenAddrGuardMergeFields(maps ...map[*ast.Object]map[string]listenAddrGuardAddress) map[*ast.Object]map[string]listenAddrGuardAddress {
+	out := map[*ast.Object]map[string]listenAddrGuardAddress{}
+	for _, state := range maps {
+		for obj, fields := range state {
+			if out[obj] == nil {
+				out[obj] = map[string]listenAddrGuardAddress{}
+			}
+			for name, value := range fields {
+				existing, ok := out[obj][name]
+				if !ok {
+					out[obj][name] = value
+					continue
+				}
+				out[obj][name] = listenAddrGuardMergeAddress(existing, value)
+			}
+		}
+	}
+	return out
+}
+
+func listenAddrGuardMergeMaps(maps ...map[*ast.Object]listenAddrGuardAddress) map[*ast.Object]listenAddrGuardAddress {
 	out := map[*ast.Object]listenAddrGuardAddress{}
 	for _, state := range maps {
 		for obj, value := range state {
@@ -1177,13 +1543,13 @@ func mergeListenAddrGuardMaps(maps ...map[*ast.Object]listenAddrGuardAddress) ma
 				out[obj] = value
 				continue
 			}
-			out[obj] = mergeListenAddrGuardAddress(existing, value)
+			out[obj] = listenAddrGuardMergeAddress(existing, value)
 		}
 	}
 	return out
 }
 
-func mergeListenAddrGuardTypeMaps(maps ...map[*ast.Object]listenAddrGuardServerType) map[*ast.Object]listenAddrGuardServerType {
+func listenAddrGuardMergeTypeMaps(maps ...map[*ast.Object]listenAddrGuardServerType) map[*ast.Object]listenAddrGuardServerType {
 	out := map[*ast.Object]listenAddrGuardServerType{}
 	for _, state := range maps {
 		for obj, value := range state {
@@ -1200,18 +1566,15 @@ func mergeListenAddrGuardTypeMaps(maps ...map[*ast.Object]listenAddrGuardServerT
 	return out
 }
 
-func mergeListenAddrGuardAddress(a, b listenAddrGuardAddress) listenAddrGuardAddress {
+func listenAddrGuardMergeAddress(a, b listenAddrGuardAddress) listenAddrGuardAddress {
 	if a.class == listenAddrGuardAddressWildcard || b.class == listenAddrGuardAddressWildcard {
 		text := a.text
 		if text == "" {
 			text = b.text
 		}
-		return listenAddrGuardAddress{class: listenAddrGuardAddressWildcard, text: text}
+		return listenAddrGuardAddress{class: listenAddrGuardAddressWildcard, text: text, known: true}
 	}
-	if a.class == listenAddrGuardAddressLoopback && b.class == listenAddrGuardAddressLoopback {
-		return a
-	}
-	if a.class == listenAddrGuardAddressOther && b.class == listenAddrGuardAddressOther {
+	if a.known && b.known && a.class == b.class {
 		return a
 	}
 	return listenAddrGuardAddress{}

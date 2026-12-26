@@ -53,7 +53,7 @@ func listenAddrGuardLoadBaselineAtBase(t *testing.T, repoRoot string) (Baseline,
 
 func listenAddrGuardScan(t *testing.T, src string) []Finding {
 	t.Helper()
-	findings, err := ScanListenAddrGuardFile("extensions/example/x.go", []byte(src))
+	findings, err := ListenAddrGuardScanFile("extensions/example/x.go", []byte(src))
 	if err != nil {
 		t.Fatalf("scan failed: %v\nsrc:\n%s", err, src)
 	}
@@ -604,13 +604,13 @@ func f(ch chan struct{}) {
 func TestListenAddrGuardBaselineEvaluation(t *testing.T) {
 	findings := []Finding{{File: "extensions/a.go", Line: 12, Kind: ListenAddrGuardKindWildcard, Detail: `net.Listen("tcp", ":8080")`}}
 
-	if problems := EvaluateListenAddrGuardBaseline(findings, map[string]int{}); len(problems) != 1 {
+	if problems := ListenAddrGuardEvaluateBaseline(findings, map[string]int{}); len(problems) != 1 {
 		t.Fatalf("want one excess problem, got %v", problems)
 	}
-	if problems := EvaluateListenAddrGuardBaseline(findings, map[string]int{"extensions/a.go": 1}); len(problems) != 0 {
+	if problems := ListenAddrGuardEvaluateBaseline(findings, map[string]int{"extensions/a.go": 1}); len(problems) != 0 {
 		t.Fatalf("want no problems at exact count, got %v", problems)
 	}
-	problems := EvaluateListenAddrGuardBaseline(findings, map[string]int{"extensions/a.go": 2})
+	problems := ListenAddrGuardEvaluateBaseline(findings, map[string]int{"extensions/a.go": 2})
 	if len(problems) != 1 || !strings.Contains(problems[0], "improved below baseline") {
 		t.Fatalf("want one stale baseline problem, got %v", problems)
 	}
@@ -630,14 +630,248 @@ func TestListenAddrGuardDeltaRatchet(t *testing.T) {
 	}
 }
 
+func TestListenAddrGuardCompoundAssignment(t *testing.T) {
+	t.Run("loopback prefix plus port", func(t *testing.T) {
+		src := `package p
+import "net"
+func f() {
+	addr := "127.0.0.1"
+	addr += ":8080"
+	_, _ = net.Listen("tcp", addr)
+}
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 0)
+	})
+	t.Run("empty host prefix plus port", func(t *testing.T) {
+		src := `package p
+import "net"
+func f() {
+	addr := ":"
+	addr += "8080"
+	_, _ = net.Listen("tcp", addr)
+}
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 1)
+	})
+	t.Run("known empty string plus wildcard port", func(t *testing.T) {
+		src := `package p
+import "net"
+func f() {
+	addr := ""
+	addr += ":8080"
+	_, _ = net.Listen("tcp", addr)
+}
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 1)
+	})
+}
+
+func TestListenAddrGuardBranchScopeIsolation(t *testing.T) {
+	t.Run("if init local does not overwrite outer", func(t *testing.T) {
+		src := `package p
+import "net"
+func f() {
+	addr := "127.0.0.1:8080"
+	if addr := ":9090"; true {
+		_, _ = net.Listen("tcp", addr)
+	}
+	_, _ = net.Listen("tcp", addr)
+}
+`
+		findings := listenAddrGuardScan(t, src)
+		listenAddrGuardRequireCount(t, findings, 1)
+	})
+	t.Run("loop body sees value changed after first iteration", func(t *testing.T) {
+		src := `package p
+import "net"
+func f() {
+	addr := "127.0.0.1:8080"
+	for i := 0; i < 2; i++ {
+		_, _ = net.Listen("tcp", addr)
+		addr = ":9090"
+	}
+}
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 1)
+	})
+}
+
+func TestListenAddrGuardPackageConstantsAndVarTypes(t *testing.T) {
+	t.Run("forward constant in same file", func(t *testing.T) {
+		src := `package p
+import "net"
+const port = "8080"
+const addr = ":" + port
+func f() { _, _ = net.Listen("tcp", addr) }
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 1)
+	})
+	t.Run("var type declared after function", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func f() {
+	srv.Addr = ":8080"
+	_ = srv
+}
+var srv *http.Server
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 1)
+	})
+	t.Run("same package constant index across files", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "extensions", "p")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		a := `package p
+
+const wildcardHost = "0.0.0.0"
+`
+		b := `package p
+
+import "net"
+
+func f() { _, _ = net.Listen("tcp", wildcardHost + ":8080") }
+`
+		if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte(a), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "b.go"), []byte(b), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		findings, checked, err := ListenAddrGuardScanExtensionsDir(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if checked != 2 {
+			t.Fatalf("checked = %d, want 2", checked)
+		}
+		listenAddrGuardRequireCount(t, findings, 1)
+	})
+}
+
+func TestListenAddrGuardSprintfKnownValues(t *testing.T) {
+	t.Run("known empty host", func(t *testing.T) {
+		src := `package p
+import (
+	"fmt"
+	"net"
+)
+func f(port int) { _, _ = net.Listen("tcp", fmt.Sprintf("%s:%d", "", port)) }
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 1)
+	})
+	t.Run("unknown host with v verb stays unknown", func(t *testing.T) {
+		src := `package p
+import (
+	"fmt"
+	"net"
+)
+func f(host string, port int) {
+	_, _ = net.Listen("tcp", fmt.Sprintf("%v:%d", host, port))
+}
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 0)
+	})
+	t.Run("known zero host with v verb", func(t *testing.T) {
+		src := `package p
+import (
+	"fmt"
+	"net"
+)
+func f(port int) {
+	_, _ = net.Listen("tcp", fmt.Sprintf("%v:%d", net.IPv4zero, port))
+}
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 1)
+	})
+	t.Run("known loopback with s verb", func(t *testing.T) {
+		src := `package p
+import (
+	"fmt"
+	"net"
+)
+func f(port int) {
+	_, _ = net.Listen("tcp", fmt.Sprintf("%s:%d", "127.0.0.1", port))
+}
+`
+		listenAddrGuardRequireCount(t, listenAddrGuardScan(t, src), 0)
+	})
+}
+
+func TestListenAddrGuardAdditionalSinksAndHosts(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{
+			name: "net.ListenPacket",
+			src: `package p
+import "net"
+func f() { _, _ = net.ListenPacket("udp", ":8080") }
+`,
+			want: 1,
+		},
+		{
+			name: "ListenConfig.ListenPacket",
+			src: `package p
+import (
+	"context"
+	"net"
+)
+func f(ctx context.Context) {
+	lc := &net.ListenConfig{}
+	_, _ = lc.ListenPacket(ctx, "udp", ":8080")
+}
+`,
+			want: 1,
+		},
+		{
+			name: "tls.Listen",
+			src: `package p
+import "crypto/tls"
+func f() { _, _ = tls.Listen("tcp", ":8080", nil) }
+`,
+			want: 1,
+		},
+		{
+			name: "wildcard star host",
+			src: `package p
+import "net"
+func f() { _, _ = net.Listen("tcp", "*:8080") }
+`,
+			want: 1,
+		},
+		{
+			name: "shadowed new is not http.Server",
+			src: `package p
+import "net/http"
+func f() {
+	new := func(string) any { return nil }
+	srv := new(http.Server)
+	srv.Addr = ":8080"
+	_ = srv
+}
+`,
+			want: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			listenAddrGuardRequireCount(t, listenAddrGuardScan(t, tc.src), tc.want)
+		})
+	}
+}
+
 // TestExtensionsNoNewWildcardListen scans the real extensions/ tree and
 // enforces the shrink-only baseline. Set UPDATE_LISTENADDRGUARD_BASELINE=1 to
 // regenerate it; a rise against CI_BASE_SHA is refused.
 func TestExtensionsNoNewWildcardListen(t *testing.T) {
 	repoRoot := listenAddrGuardFindRepoRoot(t)
-	findings, checked, err := ScanListenAddrGuardExtensionsDir(repoRoot)
+	findings, checked, err := ListenAddrGuardScanExtensionsDir(repoRoot)
 	if err != nil {
-		t.Fatalf("ScanListenAddrGuardExtensionsDir: %v", err)
+		t.Fatalf("ListenAddrGuardScanExtensionsDir: %v", err)
 	}
 	if checked == 0 {
 		t.Fatal("no non-test Go files under extensions/ were checked")
@@ -681,7 +915,7 @@ func TestExtensionsNoNewWildcardListen(t *testing.T) {
 			t.Error(problem)
 		}
 	}
-	for _, problem := range EvaluateListenAddrGuardBaseline(findings, baseline.Files) {
+	for _, problem := range ListenAddrGuardEvaluateBaseline(findings, baseline.Files) {
 		t.Error(problem)
 	}
 }
