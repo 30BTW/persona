@@ -1214,6 +1214,219 @@ func f() {
 	}
 }
 
+func TestTempGuardUnmappedDotStdlibIsConsumer(t *testing.T) {
+	// An unmapped stdlib package dot-import (regexp) must not turn its bare
+	// helper into an ownership takeover; the temp path stays unremoved.
+	leak := `package x
+import ("os"; . "regexp")
+func f() {
+	tmp, _ := os.CreateTemp("", "x-*")
+	_ = MustCompile(tmp.Name())
+}`
+	if findings := tempGuardScanSource(t, leak); !tempGuardHasKind(findings, KindUnremovedTemp) {
+		t.Fatalf("unmapped dot-import stdlib call must not hide the leak: %v", findings)
+	}
+
+	// A package-local function with the same name is still an external
+	// takeover, even with an unmapped stdlib dot import present.
+	takeover := `package x
+import ("os"; . "regexp")
+func take(string) {}
+func f() {
+	tmp, _ := os.CreateTemp("", "x-*")
+	take(tmp.Name())
+}`
+	if findings := tempGuardScanSource(t, takeover); tempGuardHasKind(findings, KindUnremovedTemp) {
+		t.Fatalf("local function must remain an ownership transfer: %v", findings)
+	}
+
+	// Qualified stdlib calls keep working regardless of the dot-import table.
+	qualified := `package x
+import ("os"; "regexp")
+func f() {
+	tmp, _ := os.CreateTemp("", "x-*")
+	_ = regexp.MustCompile(tmp.Name())
+}`
+	if findings := tempGuardScanSource(t, qualified); !tempGuardHasKind(findings, KindUnremovedTemp) {
+		t.Fatalf("qualified regexp call must not hide the leak: %v", findings)
+	}
+
+	// An unexported lowercase name cannot come from a dot import: a same-package
+	// helper declared in another file is treated as an external callee and
+	// takes ownership, even with an unmapped stdlib dot import present.
+	lowerHelper := `package x
+import ("os"; . "regexp")
+func f() {
+	tmp, _ := os.CreateTemp("", "x-*")
+	_ = helperFromAnotherFile(tmp.Name())
+}`
+	if findings := tempGuardScanSource(t, lowerHelper); tempGuardHasKind(findings, KindUnremovedTemp) {
+		t.Fatalf("unexported same-package helper must be external takeover: %v", findings)
+	}
+}
+
+func TestTempGuardShallowCopyCarrier(t *testing.T) {
+	// Copy helpers preserve the element carriers, so cleanup through the copy
+	// or returning the copy still counts as ownership resolution.
+	noLeak := []struct {
+		name string
+		src  string
+	}{
+		{"Clone then remove index field", `package x
+import ("os"; "slices")
+type chunkInfo struct{ path string }
+func f() {
+	var chunks []chunkInfo
+	tmp, _ := os.CreateTemp("", "x-*")
+	chunks = append(chunks, chunkInfo{path: tmp.Name()})
+	cloned := slices.Clone(chunks)
+	os.Remove(cloned[0].path)
+}`},
+		{"Clone then return copy", `package x
+import ("os"; "slices")
+type chunkInfo struct{ path string }
+func f() []chunkInfo {
+	var chunks []chunkInfo
+	tmp, _ := os.CreateTemp("", "x-*")
+	chunks = append(chunks, chunkInfo{path: tmp.Name()})
+	cloned := slices.Clone(chunks)
+	return cloned
+}`},
+		{"return Clone directly", `package x
+import ("os"; "slices")
+type chunkInfo struct{ path string }
+func f() []chunkInfo {
+	var chunks []chunkInfo
+	tmp, _ := os.CreateTemp("", "x-*")
+	chunks = append(chunks, chunkInfo{path: tmp.Name()})
+	return slices.Clone(chunks)
+}`},
+		{"Clip then remove index field", `package x
+import ("os"; "slices")
+type chunkInfo struct{ path string }
+func f() {
+	var chunks []chunkInfo
+	tmp, _ := os.CreateTemp("", "x-*")
+	chunks = append(chunks, chunkInfo{path: tmp.Name()})
+	cloned := slices.Clip(chunks)
+	os.Remove(cloned[0].path)
+}`},
+		{"Compact then return copy", `package x
+import ("os"; "slices")
+type chunkInfo struct{ path string }
+func f() []chunkInfo {
+	var chunks []chunkInfo
+	tmp, _ := os.CreateTemp("", "x-*")
+	chunks = append(chunks, chunkInfo{path: tmp.Name()})
+	cloned := slices.Compact(chunks)
+	return cloned
+}`},
+		{"Concat then remove index field", `package x
+import ("os"; "slices")
+type chunkInfo struct{ path string }
+func f() {
+	var chunks, more []chunkInfo
+	tmp, _ := os.CreateTemp("", "x-*")
+	chunks = append(chunks, chunkInfo{path: tmp.Name()})
+	cloned := slices.Concat(chunks, more)
+	os.Remove(cloned[0].path)
+}`},
+		{"nested Clip(Clone) then remove", `package x
+import ("os"; "slices")
+type chunkInfo struct{ path string }
+func f() {
+	var chunks []chunkInfo
+	tmp, _ := os.CreateTemp("", "x-*")
+	chunks = append(chunks, chunkInfo{path: tmp.Name()})
+	cloned := slices.Clip(slices.Clone(chunks))
+	os.Remove(cloned[0].path)
+}`},
+		{"CompactFunc then remove index field", `package x
+import ("os"; "slices")
+type chunkInfo struct{ path string }
+func same(chunkInfo, chunkInfo) bool { return false }
+func f() {
+	var chunks []chunkInfo
+	tmp, _ := os.CreateTemp("", "x-*")
+	chunks = append(chunks, chunkInfo{path: tmp.Name()})
+	cloned := slices.CompactFunc(chunks, same)
+	os.Remove(cloned[0].path)
+}`},
+		{"maps.Clone then remove map index field", `package x
+import ("os"; "maps")
+type chunkInfo struct{ path string }
+func f() {
+	tmp, _ := os.CreateTemp("", "x-*")
+	m := map[string]chunkInfo{"k": {path: tmp.Name()}}
+	cloned := maps.Clone(m)
+	os.Remove(cloned["k"].path)
+}`},
+		{"Concat propagates every source", `package x
+import ("os"; "slices")
+type chunkInfo struct{ path string }
+func f() {
+	var a, b []chunkInfo
+	t1, _ := os.CreateTemp("", "a-*")
+	t2, _ := os.CreateTemp("", "b-*")
+	a = append(a, chunkInfo{path: t1.Name()})
+	b = append(b, chunkInfo{path: t2.Name()})
+	merged := slices.Concat(a, b)
+	os.Remove(merged[0].path)
+	os.Remove(merged[1].path)
+}`},
+		{"dot-imported Clone preserves carrier", `package x
+import ("os"; . "slices")
+type chunkInfo struct{ path string }
+func f() {
+	var chunks []chunkInfo
+	tmp, _ := os.CreateTemp("", "x-*")
+	chunks = append(chunks, chunkInfo{path: tmp.Name()})
+	cloned := Clone(chunks)
+	os.Remove(cloned[0].path)
+}`},
+	}
+	for _, tc := range noLeak {
+		t.Run(tc.name, func(t *testing.T) {
+			findings := tempGuardScanSource(t, tc.src)
+			if tempGuardHasKind(findings, KindUnremovedTemp) {
+				t.Fatalf("shallow copy must preserve carrier cleanup/escape: %v", findings)
+			}
+		})
+	}
+
+	// A shallow copy alone does not transfer ownership: if the copy is local
+	// and neither cleaned nor returned/passed on, the resource still leaks.
+	leak := `package x
+import ("os"; "slices")
+type chunkInfo struct{ path string }
+func f() {
+	var chunks []chunkInfo
+	tmp, _ := os.CreateTemp("", "x-*")
+	chunks = append(chunks, chunkInfo{path: tmp.Name()})
+	cloned := slices.Clone(chunks)
+	_ = cloned
+}`
+	if findings := tempGuardScanSource(t, leak); !tempGuardHasKind(findings, KindUnremovedTemp) {
+		t.Fatalf("local shallow copy without transfer must still report: %v", findings)
+	}
+
+	// A third-party package whose path merely ends in /slices must not match
+	// the stdlib helper by base name; it keeps external-callee treatment.
+	thirdParty := `package x
+import ("os"; "example.com/vendor/slices")
+type chunkInfo struct{ path string }
+func f() {
+	var chunks []chunkInfo
+	tmp, _ := os.CreateTemp("", "x-*")
+	chunks = append(chunks, chunkInfo{path: tmp.Name()})
+	cloned := slices.Clone(chunks)
+	_ = cloned
+}`
+	if findings := tempGuardScanSource(t, thirdParty); tempGuardHasKind(findings, KindUnremovedTemp) {
+		t.Fatalf("third-party slices clone should be external takeover, got %v", findings)
+	}
+}
+
 func TestTempGuardIfInitScopeShadowsPackage(t *testing.T) {
 	src := `package x
 import "os"

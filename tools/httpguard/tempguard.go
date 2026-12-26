@@ -143,6 +143,36 @@ func (ctx *tempGuardFileCtx) dotStdlibExported(name string) bool {
 	return false
 }
 
+// hasUnmappedStdlibDotImport reports whether a dot-imported stdlib package is
+// absent from the static export table.
+func (ctx *tempGuardFileCtx) hasUnmappedStdlibDotImport() bool {
+	for _, path := range ctx.info.dotStdlibPaths {
+		if _, known := tempGuardDotStdlibExports[path]; !known {
+			return true
+		}
+	}
+	return false
+}
+
+// dotStdlibBareCall classifies a bare call under dot imports. An exact export
+// match is stdlib. When an unmapped stdlib package is dot-imported and the
+// name is exported and not a top-level declaration in this file, the call is
+// conservatively treated as stdlib (a consumer, not an ownership takeover) so
+// an unknown stdlib helper such as regexp.MustCompile cannot hide an unremoved
+// temp resource. Dot imports only bring exported names into scope, so an
+// unexported lowercase name (including a same-package helper in another file,
+// which is invisible to per-file analysis) can never be a dot-imported stdlib
+// symbol and stays an external callee.
+func (ctx *tempGuardFileCtx) dotStdlibBareCall(name string) bool {
+	if ctx.dotStdlibExported(name) {
+		return true
+	}
+	if !ctx.hasUnmappedStdlibDotImport() || !ast.IsExported(name) {
+		return false
+	}
+	return !ctx.localNames[name]
+}
+
 func tempGuardParseImports(file *ast.File) tempGuardImportInfo {
 	info := tempGuardImportInfo{
 		osAliases:   map[string]bool{},
@@ -374,15 +404,38 @@ type tempGuardFileCtx struct {
 	scopes     map[ast.Node]map[string]token.Pos
 	inits      map[ast.Node]map[string][]ast.Expr
 	scopeStack []ast.Node
+	// localNames are top-level functions/variables declared in the scanned
+	// file itself, used to avoid treating a same-named package function as a
+	// dot-imported stdlib call.
+	localNames map[string]bool
 }
 
 func tempGuardBuildCtx(file *ast.File, info tempGuardImportInfo, consts *tempGuardConstEval) *tempGuardFileCtx {
 	ctx := &tempGuardFileCtx{
-		info:   info,
-		consts: consts,
-		parent: map[ast.Node]ast.Node{},
-		scopes: map[ast.Node]map[string]token.Pos{},
-		inits:  map[ast.Node]map[string][]ast.Expr{},
+		info:       info,
+		consts:     consts,
+		parent:     map[ast.Node]ast.Node{},
+		scopes:     map[ast.Node]map[string]token.Pos{},
+		inits:      map[ast.Node]map[string][]ast.Expr{},
+		localNames: map[string]bool{},
+	}
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Recv == nil && d.Name != nil {
+				ctx.localNames[d.Name.Name] = true
+			}
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for _, n := range vs.Names {
+					ctx.localNames[n.Name] = true
+				}
+			}
+		}
 	}
 	ast.Walk(&tempGuardScopeVisitor{ctx: ctx}, file)
 	return ctx
@@ -648,11 +701,77 @@ func (ctx *tempGuardFileCtx) calleeIsStdlib(call *ast.CallExpr) bool {
 		if ctx.shadowsNode(f.Name, f, f.Pos()) {
 			return false
 		}
-		// Only a name actually exported by a dot-imported stdlib package is
-		// stdlib; an unrelated package-level user function stays external.
-		return ctx.dotStdlibExported(f.Name)
+		// An exact export match is stdlib; for an unmapped stdlib dot import,
+		// a non-local bare name is conservatively treated as a stdlib consumer
+		// rather than an ownership-taking user callee.
+		return ctx.dotStdlibBareCall(f.Name)
 	}
 	return false
+}
+
+// tempGuardSlicesCopyCalls are the stdlib slices helpers that return a new
+// container sharing the same element values. Only slices.Concat forwards
+// every argument; the other helpers take a single source slice.
+var tempGuardSlicesCopyCalls = map[string]bool{
+	"Clone": true, "Clip": true, "Compact": true, "CompactFunc": true, "Concat": true,
+}
+
+// tempGuardMapsCopyCalls are the stdlib maps shallow-copy helpers.
+var tempGuardMapsCopyCalls = map[string]bool{"Clone": true}
+
+// shallowCopyArgs returns the source-container arguments whose elements a
+// stdlib slices/maps shallow-copy helper preserves. Matching uses exact
+// import paths so a third-party package ending in /slices or /maps is not
+// mistaken for the standard library. Returns nil when call is not such a
+// helper.
+func (ctx *tempGuardFileCtx) shallowCopyArgs(call *ast.CallExpr) []ast.Expr {
+	var path, name string
+	switch f := call.Fun.(type) {
+	case *ast.SelectorExpr:
+		id, ok := f.X.(*ast.Ident)
+		if !ok || ctx.shadowsNode(id.Name, id, id.Pos()) {
+			return nil
+		}
+		// Exact path match; a third-party "example.com/foo/slices" must not
+		// qualify even though its last segment is "slices".
+		path = ctx.info.qualifiers[id.Name]
+		name = f.Sel.Name
+	case *ast.Ident:
+		if ctx.shadowsNode(f.Name, f, f.Pos()) || ctx.localNames[f.Name] {
+			return nil
+		}
+		for _, p := range ctx.info.dotStdlibPaths {
+			if (p == "slices" && tempGuardSlicesCopyCalls[f.Name]) ||
+				(p == "maps" && tempGuardMapsCopyCalls[f.Name]) {
+				path, name = p, f.Name
+				break
+			}
+		}
+		if path == "" {
+			return nil
+		}
+	default:
+		return nil
+	}
+
+	switch path {
+	case "slices":
+		if !tempGuardSlicesCopyCalls[name] {
+			return nil
+		}
+		if name == "Concat" {
+			return call.Args
+		}
+		if len(call.Args) > 0 {
+			return call.Args[:1]
+		}
+	case "maps":
+		if name != "Clone" || len(call.Args) == 0 {
+			return nil
+		}
+		return call.Args[:1]
+	}
+	return nil
 }
 
 // pathTainted reports whether expr's value is derived from a shared temp
@@ -1101,60 +1220,69 @@ func tempGuardAnalyzeLeak(fset *token.FileSet, relPath string, fn *ast.FuncDecl,
 	// are scoped to the root's declaration and keyed by struct field so
 	// cur.bytes never matches cur.path and same-named carriers in nested
 	// blocks do not interfere.
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		assign, ok := n.(*ast.AssignStmt)
-		if !ok {
-			return true
-		}
-		for i, lhs := range assign.Lhs {
-			rhs := tempGuardRHSAt(assign, i)
-			switch l := lhs.(type) {
-			case *ast.Ident:
-				if l.Name == "_" {
-					continue
-				}
-				scope := a.carrierScope(l.Name, rhs)
-				for field, positions := range a.carrierFields(rhs, assign) {
-					for _, pos := range positions {
-						a.addCarrier(l.Name, scope, field, pos)
+	// Run assignment and append collection to a fixed point: an append can
+	// populate a slice that a later Clone/Compact assignment propagates, and
+	// an append can in turn read a struct carrier built by an assignment.
+	for round := 0; round < 8; round++ {
+		before := a.carrierEntryCount()
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			assign, ok := n.(*ast.AssignStmt)
+			if !ok {
+				return true
+			}
+			for i, lhs := range assign.Lhs {
+				rhs := tempGuardRHSAt(assign, i)
+				switch l := lhs.(type) {
+				case *ast.Ident:
+					if l.Name == "_" {
+						continue
+					}
+					scope := a.carrierScope(l.Name, rhs)
+					for field, positions := range a.carrierFields(rhs, assign) {
+						for _, pos := range positions {
+							a.addCarrier(l.Name, scope, field, pos)
+						}
+					}
+				case *ast.SelectorExpr:
+					root, ok := l.X.(*ast.Ident)
+					if !ok || root.Name == "_" {
+						continue
+					}
+					scope := a.carrierScope(root.Name, rhs)
+					for _, res := range a.expressionResources(rhs, assign) {
+						a.addCarrier(root.Name, scope, l.Sel.Name, res.pos)
 					}
 				}
-			case *ast.SelectorExpr:
-				root, ok := l.X.(*ast.Ident)
-				if !ok || root.Name == "_" {
-					continue
-				}
-				scope := a.carrierScope(root.Name, rhs)
-				for _, res := range a.expressionResources(rhs, assign) {
-					a.addCarrier(root.Name, scope, l.Sel.Name, res.pos)
+			}
+			return true
+		})
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			id, ok := call.Fun.(*ast.Ident)
+			if !ok || id.Name != "append" || len(call.Args) < 2 {
+				return true
+			}
+			slice, ok := call.Args[0].(*ast.Ident)
+			if !ok {
+				return true
+			}
+			scope := a.carrierScope(slice.Name, call)
+			for _, arg := range call.Args[1:] {
+				for field, positions := range a.carrierFields(arg, call) {
+					for _, pos := range positions {
+						a.addCarrier(slice.Name, scope, field, pos)
+					}
 				}
 			}
-		}
-		return true
-	})
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
 			return true
+		})
+		if a.carrierEntryCount() == before {
+			break
 		}
-		id, ok := call.Fun.(*ast.Ident)
-		if !ok || id.Name != "append" || len(call.Args) < 2 {
-			return true
-		}
-		slice, ok := call.Args[0].(*ast.Ident)
-		if !ok {
-			return true
-		}
-		scope := a.carrierScope(slice.Name, call)
-		for _, arg := range call.Args[1:] {
-			for field, positions := range a.carrierFields(arg, call) {
-				for _, pos := range positions {
-					a.addCarrier(slice.Name, scope, field, pos)
-				}
-			}
-		}
-		return true
-	})
+	}
 
 	// Pass 3: cleanup, transfer and escape evidence.
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -1462,6 +1590,15 @@ func (a *tempGuardLeakAnalysis) carrierScope(name string, node ast.Node) ast.Nod
 	return a.ctx.declarationScope(name, node, node.Pos())
 }
 
+// carrierEntryCount returns the total number of stored carrier entries.
+func (a *tempGuardLeakAnalysis) carrierEntryCount() int {
+	n := 0
+	for _, entries := range a.carriers {
+		n += len(entries)
+	}
+	return n
+}
+
 func (a *tempGuardLeakAnalysis) addCarrier(name string, scope ast.Node, field string, pos token.Pos) {
 	for _, c := range a.carriers[name] {
 		if c.scope == scope && c.field == field && c.pos == pos {
@@ -1545,6 +1682,16 @@ func (a *tempGuardLeakAnalysis) carrierFields(expr ast.Expr, node ast.Node) map[
 	case *ast.CallExpr:
 		if id := tempGuardNameCallReceiver(e); id != nil {
 			add("", a.resolveIdent(id, node))
+		}
+		// Shallow-copy helpers return a new slice/map sharing the same
+		// element values, so carrier fields propagate to the result. Only
+		// slices.Concat forwards every argument; the rest take Args[0].
+		for _, arg := range a.ctx.shallowCopyArgs(e) {
+			for field, positions := range a.carrierFields(arg, node) {
+				for _, pos := range positions {
+					add(field, a.bindingAt(pos))
+				}
+			}
 		}
 	default:
 		for _, res := range a.expressionResources(expr, node) {
@@ -1671,22 +1818,36 @@ func (a *tempGuardLeakAnalysis) isNonLocalSlice(id *ast.Ident) bool {
 
 // carrierResources returns resources stored in the carrier referenced by expr.
 // A field read matches only that field and whole-value ("") entries; a whole
-// read (identifier/index) matches every field.
+// read (identifier/index) matches every field. Shallow-copy calls are
+// unwrapped recursively so slices.Clip(slices.Clone(chunks)) resolves the
+// original carrier.
 func (a *tempGuardLeakAnalysis) carrierResources(expr ast.Expr, node ast.Node) []*tempGuardResource {
 	var out []*tempGuardResource
 	seen := map[token.Pos]bool{}
-	for _, ref := range carrierRefs(expr) {
-		scope := a.ctx.declarationScope(ref.root, node, ref.pos)
-		for _, c := range a.visibleCarrierEntries(ref.root, scope) {
-			if !ref.whole && c.field != "" && c.field != ref.field {
-				continue
+	var collect func(ast.Expr)
+	collect = func(expr ast.Expr) {
+		if call, ok := expr.(*ast.CallExpr); ok {
+			if args := a.ctx.shallowCopyArgs(call); len(args) > 0 {
+				for _, arg := range args {
+					collect(arg)
+				}
+				return
 			}
-			if res := a.bindingAt(c.pos); res != nil && !seen[c.pos] {
-				seen[c.pos] = true
-				out = append(out, res)
+		}
+		for _, ref := range carrierRefs(expr) {
+			scope := a.ctx.declarationScope(ref.root, node, ref.pos)
+			for _, c := range a.visibleCarrierEntries(ref.root, scope) {
+				if !ref.whole && c.field != "" && c.field != ref.field {
+					continue
+				}
+				if res := a.bindingAt(c.pos); res != nil && !seen[c.pos] {
+					seen[c.pos] = true
+					out = append(out, res)
+				}
 			}
 		}
 	}
+	collect(expr)
 	return out
 }
 
@@ -1744,6 +1905,11 @@ func (a *tempGuardLeakAnalysis) returnResources(expr ast.Expr, node ast.Node) []
 						add(res)
 					}
 				}
+			}
+			// Slices/maps shallow-copy helpers return the same elements;
+			// carrierResources unwraps nested copies such as Clip(Clone(x)).
+			for _, res := range a.carrierResources(e, node) {
+				add(res)
 			}
 			return false
 		case *ast.Ident:
