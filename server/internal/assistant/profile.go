@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel/featurechanneladapt"
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/instprep"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/provenance"
@@ -1984,6 +1985,7 @@ func (s *Service) profileRoutes() {
 				return
 			}
 			ctx := withCachedDevices(r.Context())
+			ctx = fleetinventory.ProfileSeedContext(ctx, fullRole(r), r.Header.Get(assistantwire.ExtensionHeader), space)
 			if !fullRole(r) || r.Header.Get(assistantwire.ExtensionHeader) != "" || space != "" {
 				cfg.PinnedConversations = nil
 			} else {

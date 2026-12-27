@@ -386,6 +386,12 @@ func TestTodoStagesByIDStorageFormats(t *testing.T) {
 		if err := d.PutSetting(ctx, TodoStagesKey, map[string]any{"a": "selected", "b": "hidden", "c": nil}); err != nil {
 			t.Fatal(err)
 		}
+		for id, want := range map[string]map[string]any{"a": {"a": "selected"}, "missing": {}, "c": {"c": nil}} {
+			var one map[string]any
+			if err := d.TodoStagesByID(ctx, []string{id}, &one); err != nil || one == nil || !maps.Equal(one, want) {
+				t.Fatalf("single %s: got %v, %v", id, one, err)
+			}
+		}
 		var got map[string]any
 		if err := d.TodoStagesByID(ctx, []string{"a", "missing", "a", "c"}, &got); err != nil {
 			t.Fatal(err)

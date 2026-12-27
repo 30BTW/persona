@@ -123,6 +123,10 @@ const todoStateBasis = `jsonb_build_array(
 		last_review.value->'restate_at', s.waits->'work')
 )`
 
+// The legacy checks use the same JSON value up to three times per row.
+// Keep it behind a projection boundary so PostgreSQL computes it once.
+const todoStateBasisJoin = `CROSS JOIN LATERAL (SELECT ` + todoStateBasis + ` AS value OFFSET 0) basis`
+
 const todoStateLastReview = `CROSS JOIN LATERAL (SELECT s.reviews->-1 AS value OFFSET 0) last_review`
 
 // ReadTodoState reads the canonical axes, their optimistic guard, and the legacy facts needed to derive missing axes.
@@ -173,7 +177,7 @@ const todoStateTables = todosTable + ` t
 var todoStateSelect = `SELECT ` + todoStateColumns + `
 	FROM ` + todoStateTables + `
 	` + todoStateLastReview + `
-	CROSS JOIN LATERAL (SELECT ` + todoStateBasis + ` AS value) basis`
+	` + todoStateBasisJoin
 
 func queryTodoState(ctx context.Context, q queryRower, id string) (TodoStateRow, error) {
 	return scanTodoState(q.QueryRow(ctx, todoStateSelect+` WHERE t.id = $1`, id))

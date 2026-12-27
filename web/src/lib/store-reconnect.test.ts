@@ -12,6 +12,7 @@ let firstMessages: Promise<void> | undefined;
 vi.mock("./first-screen-gate", () => ({
   afterFirstMessages: () => firstMessages ?? Promise.resolve(),
   isFirstScreenGateOpen: () => firstMessages === undefined,
+  isMainFirstScreenPending: () => false,
 }));
 
 class FakeSocket {
