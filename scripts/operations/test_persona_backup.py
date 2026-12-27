@@ -655,6 +655,87 @@ class StatusTests(unittest.TestCase):
             self.assertTrue(fake_dump.waited)
             fake_dump.stdout.close.assert_called()
 
+    def test_cmd_status_handles_non_dict_entries_and_bool_failure_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inst = Install(Path(tmp))
+            cfg = pb.load_config(inst.config)
+            cfg.state_dir.mkdir(parents=True, exist_ok=True)
+            (cfg.state_dir / "status.json").write_text(json.dumps({
+                "run": "corrupt",
+                "dr-daily": ["unexpected"],
+                "prune": {"last_result": "failed", "consecutive_failures": True},
+            }))
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = pb.main(["--config", str(inst.config), "status"])
+            self.assertEqual(rc, 1)
+            out = buf.getvalue()
+            self.assertIn("run: never run", out)
+            self.assertIn("dr-daily: never run", out)
+            self.assertNotIn("True failures in a row", out)
+
+    def test_daily_records_missing_personad_and_still_runs_prune_and_offsite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dr_key = root / "dr.key"
+            dr_key.write_text("secret-key\n")
+            dr_key.chmod(0o600)
+            inst = Install(
+                root,
+                config={"personad": str(root / "missing-personad"), "dr_key_file": str(dr_key)},
+                offsite=CommandTests.OFFSITE,
+            )
+            with mock.patch.dict(os.environ, {"INVOCATION_ID": "unit-scope"}):
+                self.assertEqual(inst.main("daily"), 1)
+            status = inst.status()
+            self.assertEqual(status["dr-daily"]["last_result"], "failed")
+            self.assertIn("cannot run personad", status["dr-daily"]["last_error"])
+            self.assertEqual(status["prune"]["last_result"], "ok")
+            self.assertEqual(status["copy-offsite"]["last_result"], "ok")
+
+    def test_dr_daily_records_missing_archive_from_silent_personad(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dr_key = root / "dr.key"
+            dr_key.write_text("secret-key\n")
+            dr_key.chmod(0o600)
+            noop_personad = fake_exe.write(root / "personad", fake_exe.PYTHON + "import sys\nsys.exit(0)\n")
+            inst = Install(root, config={"personad": str(noop_personad), "dr_key_file": str(dr_key)})
+            self.assertEqual(inst.main("dr-daily"), 1)
+            status = inst.status()
+            self.assertEqual(status["dr-daily"]["last_result"], "failed")
+            self.assertIn("archive", status["dr-daily"]["last_error"])
+
+    def test_drill_dr_verify_records_missing_personad_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dr_key = root / "dr.key"
+            dr_key.write_text("secret-key\n")
+            dr_key.chmod(0o600)
+            pg_restore = fake_exe.write(root / "pg_restore", fake_exe.PYTHON + "import sys\nsys.stdin.buffer.read()\n")
+            inst = Install(root, config={
+                "pg_restore": str(pg_restore),
+                "personad": str(root / "missing-personad"),
+                "dr_key_file": str(dr_key),
+            })
+            with mock.patch.dict(os.environ, {"INVOCATION_ID": "unit-scope"}):
+                self.assertEqual(inst.main("drill", "--no-files", "--dr-verify"), 1)
+            status = inst.status()
+            self.assertEqual(status["drill"]["last_result"], "failed")
+            self.assertIn("cannot run personad", status["drill"]["last_error"])
+
+    def test_runner_run_and_require_private_convert_oserror_to_backup_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inst = Install(root, config={"restic": str(root / "missing-restic")})
+            cfg = pb.load_config(inst.config)
+            with mock.patch.dict(os.environ, {"INVOCATION_ID": "unit-scope"}):
+                with self.assertRaises(pb.BackupError):
+                    pb.Runner(cfg).run("snapshots")
+            with mock.patch.object(Path, "lstat", side_effect=PermissionError("permission denied")):
+                with self.assertRaises(pb.BackupError):
+                    pb.require_private(inst.config, "the configuration")
+
 
 class UnitTests(unittest.TestCase):
     """The systemd units run subcommands the script has, from the installed location the docs give."""

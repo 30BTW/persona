@@ -318,6 +318,8 @@ def require_private(path: Path, what: str) -> None:
         info = path.lstat()
     except FileNotFoundError:
         raise BackupError(f"{what} {path} does not exist") from None
+    except OSError as exc:
+        raise BackupError(f"cannot inspect {what} {path}: {exc}") from None
     if not stat.S_ISREG(info.st_mode):
         raise BackupError(f"{what} {path} is not a regular file")
     if info.st_mode & 0o077:
@@ -696,9 +698,12 @@ class Runner:
 
     def run(self, *rest: str, extra_env: dict[str, str] | None = None, capture: bool = True,
             ok: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess:
-        proc = subprocess.run(self.args(*rest), env=self.env(extra_env), text=True,
-                              stdout=subprocess.PIPE if capture else None,
-                              stderr=subprocess.PIPE if capture else None)
+        try:
+            proc = subprocess.run(self.args(*rest), env=self.env(extra_env), text=True,
+                                  stdout=subprocess.PIPE if capture else None,
+                                  stderr=subprocess.PIPE if capture else None)
+        except OSError as exc:
+            raise BackupError(f"cannot run restic ({self.cfg.restic}): {exc}") from None
         if proc.returncode not in ok:
             detail = self.redact((proc.stderr or "").strip())[-800:]
             raise BackupError(f"restic {rest[0]} exited {proc.returncode}" + (f": {detail}" if detail else ""))
@@ -948,13 +953,19 @@ def cmd_dr_daily(cfg: Config, args: argparse.Namespace) -> dict:
     staging.mkdir(mode=0o700)
     try:
         archive = staging / DR_ARCHIVE_NAME
-        proc = subprocess.run(
-            wrap_low_priority([cfg.personad, "dr", "backup", "--home", str(cfg.persona_home), "--output", str(archive),
-                               "--key-file", str(cfg.dr_key_file), "--json"]),
-            text=True, capture_output=True)
+        try:
+            proc = subprocess.run(
+                wrap_low_priority([cfg.personad, "dr", "backup", "--home", str(cfg.persona_home), "--output", str(archive),
+                                   "--key-file", str(cfg.dr_key_file), "--json"]),
+                text=True, capture_output=True)
+        except OSError as exc:
+            raise BackupError(f"cannot run personad ({cfg.personad}): {exc}") from None
         if proc.returncode != 0:
             raise BackupError(f"personad dr backup exited {proc.returncode}: {(proc.stderr or '').strip()[-800:]}")
-        size = archive.stat().st_size
+        try:
+            size = archive.stat().st_size
+        except OSError as exc:
+            raise BackupError(f"personad dr backup did not produce a readable archive: {exc}") from None
         result = Runner(cfg).run("backup", "--json", "--host", cfg.host, "--tag", DR_TAG, "--retry-lock", "30m",
                                  "--stdin-from-command", "--stdin-filename", DR_ARCHIVE_NAME, "--", "cat", str(archive))
         details = summary_of(result.stdout)
@@ -1076,17 +1087,23 @@ def cmd_drill(cfg: Config, args: argparse.Namespace) -> dict:
                 raise BackupError("dr_key_file is not configured")
             require_private(cfg.dr_key_file, "the DR key file")
             archive = scratch / DR_ARCHIVE_NAME
-            with open(os.open(archive, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
-                proc = subprocess.run(runner.args("dump", "latest", "--host", cfg.host, "--tag", DR_TAG,
-                                                  "/" + DR_ARCHIVE_NAME), env=runner.env(), stdout=out,
-                                      stderr=subprocess.PIPE, text=False)
+            try:
+                with open(os.open(archive, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+                    proc = subprocess.run(runner.args("dump", "latest", "--host", cfg.host, "--tag", DR_TAG,
+                                                      "/" + DR_ARCHIVE_NAME), env=runner.env(), stdout=out,
+                                          stderr=subprocess.PIPE, text=False)
+            except OSError as exc:
+                raise BackupError(f"cannot run restic dump for the DR archive ({cfg.restic}): {exc}") from None
             if proc.returncode != 0:
                 raise BackupError(f"restic dump of the DR archive exited {proc.returncode}")
             verify = [cfg.personad, "dr", "verify", "--home", str(cfg.persona_home), "--archive", str(archive),
                       "--key-file", str(cfg.dr_key_file), "--json"]
             if args.record_drill:
                 verify += ["--record-drill", "--operator", "persona-backup"]
-            result = subprocess.run(wrap_low_priority(verify), text=True, capture_output=True)
+            try:
+                result = subprocess.run(wrap_low_priority(verify), text=True, capture_output=True)
+            except OSError as exc:
+                raise BackupError(f"cannot run personad ({cfg.personad}): {exc}") from None
             if result.returncode != 0:
                 raise BackupError(f"personad dr verify exited {result.returncode}: {(result.stderr or '').strip()[-800:]}")
             details["dr_verify"] = "ok"
@@ -1184,12 +1201,14 @@ def cmd_status(cfg: Config, args: argparse.Namespace) -> int:
         print(json.dumps({"commands": status, "problems": problems}, indent=2, sort_keys=True))
     else:
         for name in ("run", "dr-daily", "prune", "copy-offsite", "check", "check-offsite", "drill"):
-            entry = status.get(name) or {}
-            line = f"{name}: {entry.get('last_result', 'never run')}"
+            raw_entry = status.get(name)
+            entry = raw_entry if isinstance(raw_entry, dict) else {}
+            line = f"{name}: {entry.get('last_result') or 'never run'}"
             if entry.get("last_success"):
                 line += f", last success {entry['last_success']}"
-            if entry.get("consecutive_failures"):
-                line += f", {entry['consecutive_failures']} failures in a row"
+            failures = _non_negative_int(entry.get("consecutive_failures"))
+            if failures:
+                line += f", {failures} failures in a row"
             print(line)
         for problem in problems:
             print(f"problem: {problem}")
