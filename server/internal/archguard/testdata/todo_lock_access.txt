@@ -8,6 +8,14 @@
 # (run from server/). That drops the entries that are gone. It never adds one: a new direct locker is growth the guard
 # rejects, not a line to bless.
 #
+# The merge-base check has three conditions. (1) The total number of lines is at most the merge-base count. (2) A new
+# name that is a method of todoBook itself ("(*todoBook)...." or "(todoBook)....") is allowed, since taking the lock into
+# its owner is the goal. (3) Any other new name is treated as a rename and may replace only a base function whose
+# declaration no longer exists in the package; a function that is still declared but stopped locking cannot pay for a
+# new unrelated name, so deleting g and adding an unrelated h at the same count is rejected. For a real rename, rename
+# the old line to the new function name by hand after the old declaration is gone; do not relabel a still-present
+# function. A genuinely new locker that is not a todoBook method is rejected.
+#
 # Reduce the list by moving each lock/unlock into a todoBook or todo-owner operation that takes mu itself, then delete
 # the function's line. The end state is one owner for the todo book and its lock; direct lockers outside that owner are
 # the sites that owner cannot order. Reflection/unsafe field access and locking inside subpackages are not visible to
