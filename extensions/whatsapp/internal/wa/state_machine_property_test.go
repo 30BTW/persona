@@ -32,17 +32,20 @@ func TestInboxReplySingleflightProperty(t *testing.T) {
 		crossGenDiffPayload atomic.Int64
 		crossGenOldErrors   atomic.Int64
 		crossGenOldPanics   atomic.Int64
+		postGenLogoutBlocks atomic.Int64
+		postGenSwitchBlocks atomic.Int64
 	)
 
 	const numSeeds = 5
-	const roundsPerSeed = 18
+	const roundsPerSeed = 24
 
 	for seed := uint64(1); seed <= numSeeds; seed++ {
 		rng := rand.New(rand.NewPCG(seed, seed^0xa5a5a5a5a5a5a5a5))
-		conn, be, _, _ := setupSeededConn(t, DefaultConfig())
+		conn, be, st, _ := setupSeededConn(t, DefaultConfig())
+		acctSeq := 0
 
 		for round := range roundsPerSeed {
-			mode := rng.IntN(6)
+			mode := rng.IntN(7)
 			cidA := fmt.Sprintf("s%d-r%d-a", seed, round)
 			cidB := fmt.Sprintf("s%d-r%d-b", seed, round)
 
@@ -393,6 +396,81 @@ func TestInboxReplySingleflightProperty(t *testing.T) {
 					}
 					crossGenDiffPayload.Add(1)
 				}
+
+			case 6:
+				// Post-sameGen / pre-recordSentMessage TOCTOU window: pause Reply right after
+				// replyMu unlock and run full Logout or switchAccount before releasing store write.
+				useLogout := rng.IntN(2) == 0
+				withCID := rng.IntN(2) == 0
+				staleID := fmt.Sprintf("STALE-%d-%d", seed, round)
+				hookEntered := make(chan struct{})
+				hookRelease := make(chan struct{})
+				be.mu.Lock()
+				be.onSendTextWith = func(_, _, _ string, _ *Message) (SendReceipt, error) {
+					return SendReceipt{ID: staleID, At: conn.now()}, nil
+				}
+				be.mu.Unlock()
+				conn.replyMu.Lock()
+				conn.onBeforeReplyRecord = func() {
+					close(hookEntered)
+					<-hookRelease
+				}
+				conn.replyMu.Unlock()
+
+				req := connector.InboxReply{Thread: "12025550101@s.whatsapp.net", Text: "post-gen-stale"}
+				if withCID {
+					req.ClientID = cidA
+				}
+				replyErr := make(chan error, 1)
+				go func() { replyErr <- conn.Reply(context.Background(), req) }()
+				<-hookEntered
+
+				acctSeq++
+				nextAcct := fmt.Sprintf("1202555%04d@s.whatsapp.net", 2000+acctSeq)
+				if useLogout {
+					if err := conn.Logout(context.Background()); err != nil {
+						close(hookRelease)
+						<-replyErr
+						t.Fatalf("seed=%d round=%d: Logout: %v", seed, round, err)
+					}
+				} else {
+					conn.switchAccount(nextAcct, "")
+					conn.mu.Lock()
+					conn.selfJID = nextAcct
+					conn.mu.Unlock()
+				}
+				close(hookRelease)
+				if err := <-replyErr; err != nil {
+					t.Fatalf("seed=%d round=%d: Reply: %v", seed, round, err)
+				}
+				conn.replyMu.Lock()
+				conn.onBeforeReplyRecord = nil
+				conn.replyMu.Unlock()
+
+				if _, ok, err := st.GetMessage("12025550101@s.whatsapp.net", staleID); err != nil || ok {
+					t.Fatalf("seed=%d round=%d useLogout=%v: stale reply %s wrote into cleaned store (ok=%v err=%v)", seed, round, useLogout, staleID, ok, err)
+				}
+				chats, _, err := st.ListChats(10, false, true, "all")
+				if err != nil {
+					t.Fatalf("seed=%d round=%d: ListChats: %v", seed, round, err)
+				}
+				if len(chats) != 0 {
+					t.Fatalf("seed=%d round=%d useLogout=%v: stale reply resurrected %d chat(s)", seed, round, useLogout, len(chats))
+				}
+				if useLogout {
+					postGenLogoutBlocks.Add(1)
+					be.mu.Lock()
+					be.hasSession = true
+					be.connected = true
+					be.jid = nextAcct
+					be.account = "Reconnected"
+					be.mu.Unlock()
+					conn.mu.Lock()
+					conn.selfJID = nextAcct
+					conn.mu.Unlock()
+				} else {
+					postGenSwitchBlocks.Add(1)
+				}
 			}
 
 			conn.replyMu.Lock()
@@ -433,11 +511,13 @@ func TestInboxReplySingleflightProperty(t *testing.T) {
 	if distinctOverlaps.Load() < 3 || coalescedWaiters.Load() < 3 || mismatchErrors.Load() < 3 ||
 		cancelledWaiters.Load() < 3 || failedRetrySuccess.Load() < 3 || panicRecoveries.Load() < 3 ||
 		accountCacheClears.Load() < 3 || crossGenSamePayload.Load() < 2 || crossGenDiffPayload.Load() < 2 ||
-		crossGenOldErrors.Load() < 2 || crossGenOldPanics.Load() < 2 {
-		t.Fatalf("anti-vacuity failure: distinct=%d coalesced=%d mismatch=%d cancelled=%d failedRetry=%d panic=%d clear=%d crossGenSame=%d crossGenDiff=%d crossGenOldErr=%d crossGenOldPanic=%d",
+		crossGenOldErrors.Load() < 2 || crossGenOldPanics.Load() < 2 ||
+		postGenLogoutBlocks.Load() < 2 || postGenSwitchBlocks.Load() < 2 {
+		t.Fatalf("anti-vacuity failure: distinct=%d coalesced=%d mismatch=%d cancelled=%d failedRetry=%d panic=%d clear=%d crossGenSame=%d crossGenDiff=%d crossGenOldErr=%d crossGenOldPanic=%d postGenLogout=%d postGenSwitch=%d",
 			distinctOverlaps.Load(), coalescedWaiters.Load(), mismatchErrors.Load(),
 			cancelledWaiters.Load(), failedRetrySuccess.Load(), panicRecoveries.Load(), accountCacheClears.Load(),
-			crossGenSamePayload.Load(), crossGenDiffPayload.Load(), crossGenOldErrors.Load(), crossGenOldPanics.Load())
+			crossGenSamePayload.Load(), crossGenDiffPayload.Load(), crossGenOldErrors.Load(), crossGenOldPanics.Load(),
+			postGenLogoutBlocks.Load(), postGenSwitchBlocks.Load())
 	}
 }
 

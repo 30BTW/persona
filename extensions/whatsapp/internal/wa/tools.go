@@ -787,6 +787,7 @@ func (c *Conn) Do(ctx context.Context, name string, args json.RawMessage) (strin
 	if c.backend == nil || !c.backend.IsConnected() {
 		return "", errNotConnected
 	}
+	startGen := c.currentReplyGen()
 
 	switch name {
 	case "whatsapp_send":
@@ -794,7 +795,7 @@ func (c *Conn) Do(ctx context.Context, name string, args json.RawMessage) (strin
 		if err != nil {
 			return "", errors.New(scrubError(err))
 		}
-		c.recordSentMessage(pw.chat.JID, receipt, pw.args.Text, pw.replyTo)
+		c.recordSentMessageForGen(startGen, pw.chat.JID, receipt, pw.args.Text, pw.replyTo)
 		replyID := ""
 		if pw.replyTo != nil {
 			replyID = pw.replyTo.ID
@@ -820,10 +821,12 @@ func (c *Conn) Do(ctx context.Context, name string, args json.RawMessage) (strin
 			return "", errors.New(scrubError(err))
 		}
 		if c.store != nil {
-			c.mu.Lock()
-			selfJID := c.selfJID
-			c.mu.Unlock()
-			_ = c.store.ApplyReaction(pw.chat.JID, pw.target.ID, selfJID, pw.emoji)
+			c.withStoreForGen(startGen, func() {
+				c.mu.Lock()
+				selfJID := c.selfJID
+				c.mu.Unlock()
+				_ = c.store.ApplyReaction(pw.chat.JID, pw.target.ID, selfJID, pw.emoji)
+			})
 		}
 		return jsonOf(struct {
 			Reacted string `json:"reacted"`
@@ -872,8 +875,9 @@ func (c *Conn) Do(ctx context.Context, name string, args json.RawMessage) (strin
 				return "", errors.New(scrubError(err))
 			}
 		}
-		if c.store != nil {
+		if c.store != nil && c.withStoreForGen(startGen, func() {
 			_ = c.store.SetChatRead(pw.chat.JID, true)
+		}) {
 			c.notifyInbox()
 		}
 		return jsonOf(struct {

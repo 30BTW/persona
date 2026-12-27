@@ -1396,6 +1396,7 @@ func (a *agentRunner) postReplyOpts(ctx context.Context, run *AgentRun, text str
 	var sentIDs []string
 	reusedLive := false
 	if len(chunks) == 1 && liveID != "" && canEditLive && a.conn != nil && a.conn.backend != nil && a.conn.backend.IsConnected() {
+		storeGen := a.conn.currentReplyGen()
 		editCtx, cancel := context.WithTimeout(sendCtx, 20*time.Second)
 		editErr := a.conn.backend.EditText(editCtx, chatJID, liveID, chunks[0])
 		cancel()
@@ -1407,7 +1408,9 @@ func (a *agentRunner) postReplyOpts(ctx context.Context, run *AgentRun, text str
 				stillActive := a.runActiveLocked(run)
 				a.mu.Unlock()
 				if stillActive {
-					_ = a.conn.store.ApplyEdit(chatJID, liveID, chunks[0])
+					a.conn.withStoreForGen(storeGen, func() {
+						_ = a.conn.store.ApplyEdit(chatJID, liveID, chunks[0])
+					})
 				}
 			}
 		} else if errors.Is(editErr, errRunInvalidated) || !liveEditCanFallback(editErr) {
@@ -1510,6 +1513,7 @@ func (a *agentRunner) postReplyOpts(ctx context.Context, run *AgentRun, text str
 				return fmt.Errorf("persisting the reply identity before sending: %w", err)
 			}
 
+			storeGen := a.conn.currentReplyGen()
 			rec, err := a.conn.backend.SendTextWithID(sendCtx, chatJID, msgID, chunks[i], &quote)
 			if err != nil {
 				return err
@@ -1531,7 +1535,7 @@ func (a *agentRunner) postReplyOpts(ctx context.Context, run *AgentRun, text str
 				run.ReplyIDs = append(run.ReplyIDs, rec.ID)
 			}
 			a.mu.Unlock()
-			a.recordLocalSent(chatJID, rec, chunks[i], &quote)
+			a.recordLocalSent(storeGen, chatJID, rec, chunks[i], &quote)
 			if err := a.saveChecked(); err != nil {
 				a.logf("whatsapp agent: persist chunk progress for %s: %v", run.MessageID, err)
 			}
@@ -1664,6 +1668,7 @@ func (a *agentRunner) sendRawQuotedChunksWithIDs(ctx context.Context, run *Agent
 		if i < len(ids) {
 			msgID = ids[i]
 		}
+		storeGen := a.conn.currentReplyGen()
 		rec, err := a.conn.backend.SendTextWithID(sendCtx, chatJID, msgID, chunk, &quote)
 		if err != nil {
 			return out, err
@@ -1678,35 +1683,37 @@ func (a *agentRunner) sendRawQuotedChunksWithIDs(ctx context.Context, run *Agent
 			return out, errRunInvalidated
 		}
 		a.recordSentID(chatJID, rec.ID)
-		a.recordLocalSent(chatJID, rec, chunk, &quote)
+		a.recordLocalSent(storeGen, chatJID, rec, chunk, &quote)
 		out = append(out, rec.ID)
 	}
 	return out, nil
 }
 
-func (a *agentRunner) recordLocalSent(chatJID string, receipt SendReceipt, text string, quote *Message) {
+func (a *agentRunner) recordLocalSent(expectedGen uint64, chatJID string, receipt SendReceipt, text string, quote *Message) {
 	if a.conn == nil || a.conn.store == nil {
 		return
 	}
-	a.conn.mu.Lock()
-	selfJID := a.conn.selfJID
-	a.conn.mu.Unlock()
-	msg := Message{
-		ChatJID:    chatJID,
-		ID:         receipt.ID,
-		SenderJID:  selfJID,
-		SenderName: "我",
-		Mine:       true,
-		Type:       "TEXT",
-		Text:       text,
-		At:         receipt.At,
-	}
-	if quote != nil {
-		msg.ReplyToID = quote.ID
-		msg.ReplyToSender = quote.SenderJID
-		msg.ReplyToText = clipRunes(oneLine(quote.Text), 200)
-	}
-	_, _ = a.conn.store.UpsertMessageWithOptions(msg, Chat{JID: chatJID, Kind: ChatKind(chatJID)}, true, true)
+	a.conn.withStoreForGen(expectedGen, func() {
+		a.conn.mu.Lock()
+		selfJID := a.conn.selfJID
+		a.conn.mu.Unlock()
+		msg := Message{
+			ChatJID:    chatJID,
+			ID:         receipt.ID,
+			SenderJID:  selfJID,
+			SenderName: "我",
+			Mine:       true,
+			Type:       "TEXT",
+			Text:       text,
+			At:         receipt.At,
+		}
+		if quote != nil {
+			msg.ReplyToID = quote.ID
+			msg.ReplyToSender = quote.SenderJID
+			msg.ReplyToText = clipRunes(oneLine(quote.Text), 200)
+		}
+		_, _ = a.conn.store.UpsertMessageWithOptions(msg, Chat{JID: chatJID, Kind: ChatKind(chatJID)}, true, true)
+	})
 }
 
 func (a *agentRunner) postPendingFallback(ctx context.Context, r *AgentRun, now time.Time) {

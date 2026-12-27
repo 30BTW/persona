@@ -274,6 +274,7 @@ func (a *agentRunner) answerStopForAccount(ctx context.Context, gen uint64, acco
 		if !valid {
 			return
 		}
+		storeGen := a.conn.currentReplyGen()
 		rec, err := a.conn.backend.SendText(sendCtx, m.ChatJID, chunk, &quote)
 		if err != nil {
 			if !errors.Is(err, errRunInvalidated) {
@@ -288,7 +289,7 @@ func (a *agentRunner) answerStopForAccount(ctx context.Context, gen uint64, acco
 			return
 		}
 		a.recordSentID(m.ChatJID, rec.ID)
-		a.recordLocalSent(m.ChatJID, rec, chunk, &quote)
+		a.recordLocalSent(storeGen, m.ChatJID, rec, chunk, &quote)
 	}
 }
 

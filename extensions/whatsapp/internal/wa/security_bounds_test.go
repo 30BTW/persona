@@ -535,6 +535,374 @@ func TestInboxReplyInFlightScopedToAccountGeneration(t *testing.T) {
 	})
 }
 
+type gatedActionBackend struct {
+	*fakeBackend
+	onFetchAvatar  func(jid string) (*AvatarData, error)
+	onSendReaction func(chatJID, messageID, senderJID string, fromMe bool, emoji string) error
+	onMarkRead     func(chatJID string, bySender map[string][]string) error
+}
+
+func (g *gatedActionBackend) FetchAvatar(ctx context.Context, jid string) (*AvatarData, error) {
+	if g.onFetchAvatar != nil {
+		return g.onFetchAvatar(jid)
+	}
+	return g.fakeBackend.FetchAvatar(ctx, jid)
+}
+
+func (g *gatedActionBackend) SendReaction(ctx context.Context, chatJID, messageID, senderJID string, fromMe bool, emoji string) error {
+	if g.onSendReaction != nil {
+		return g.onSendReaction(chatJID, messageID, senderJID, fromMe, emoji)
+	}
+	return g.fakeBackend.SendReaction(ctx, chatJID, messageID, senderJID, fromMe, emoji)
+}
+
+func (g *gatedActionBackend) MarkRead(ctx context.Context, chatJID string, bySender map[string][]string, readAt time.Time) error {
+	if g.onMarkRead != nil {
+		return g.onMarkRead(chatJID, bySender)
+	}
+	return g.fakeBackend.MarkRead(ctx, chatJID, bySender, readAt)
+}
+
+func TestReplyPostGenCheckCleanupDoesNotPolluteStore(t *testing.T) {
+	ctx := context.Background()
+	chat := "12025550101@s.whatsapp.net"
+
+	t.Run("reply_after_samegen_before_record_vs_logout", func(t *testing.T) {
+		conn, be, st, _ := setupSeededConn(t, DefaultConfig())
+		entered := make(chan struct{})
+		releaseSend := make(chan struct{})
+		waiterQueued := make(chan struct{}, 1)
+		beforeRecordEntered := make(chan struct{})
+		beforeRecordRelease := make(chan struct{})
+		be.mu.Lock()
+		be.onSendTextWith = func(_, _, _ string, _ *Message) (SendReceipt, error) {
+			close(entered)
+			<-releaseSend
+			return SendReceipt{ID: "R_STALE_LOGOUT", At: conn.now()}, nil
+		}
+		be.mu.Unlock()
+		conn.replyMu.Lock()
+		conn.onReplyWait = func() { waiterQueued <- struct{}{} }
+		conn.onBeforeReplyRecord = func() {
+			close(beforeRecordEntered)
+			<-beforeRecordRelease
+		}
+		conn.replyMu.Unlock()
+		defer func() {
+			conn.replyMu.Lock()
+			conn.onReplyWait = nil
+			conn.onBeforeReplyRecord = nil
+			conn.replyMu.Unlock()
+		}()
+
+		req := connector.InboxReply{Thread: chat, Text: "old-account-reply", ClientID: "cid-toctou-logout"}
+		leaderErr := make(chan error, 1)
+		go func() { leaderErr <- conn.Reply(ctx, req) }()
+		<-entered
+
+		waiterErr := make(chan error, 1)
+		go func() { waiterErr <- conn.Reply(ctx, req) }()
+		<-waiterQueued
+
+		close(releaseSend)
+		<-beforeRecordEntered
+		if err := <-waiterErr; err != nil {
+			close(beforeRecordRelease)
+			<-leaderErr
+			t.Fatalf("waiter Reply: %v", err)
+		}
+
+		// Trigger real Logout (cache clear + Store.Wipe) strictly after sameGen==true and before recordSentMessage.
+		if err := conn.Logout(ctx); err != nil {
+			close(beforeRecordRelease)
+			<-leaderErr
+			t.Fatalf("Logout: %v", err)
+		}
+		close(beforeRecordRelease)
+
+		if err := <-leaderErr; err != nil {
+			t.Fatalf("leader Reply: %v", err)
+		}
+		if _, ok, err := st.GetMessage(chat, "R_STALE_LOGOUT"); err != nil || ok {
+			t.Fatalf("stale reply resurrected message into wiped store: ok=%v err=%v", ok, err)
+		}
+		chats, _, err := st.ListChats(10, false, true, "all")
+		if err != nil {
+			t.Fatalf("ListChats: %v", err)
+		}
+		if len(chats) != 0 {
+			t.Fatalf("stale reply resurrected %d chat(s) into wiped store", len(chats))
+		}
+		if got := conn.Status(ctx).State; got != connector.StateNotSignedIn {
+			t.Fatalf("status after Logout = %q, want not_signed_in", got)
+		}
+	})
+
+	t.Run("reply_after_samegen_before_record_vs_switch_account", func(t *testing.T) {
+		conn, be, st, now := setupSeededConn(t, DefaultConfig())
+		beforeRecordEntered := make(chan struct{})
+		beforeRecordRelease := make(chan struct{})
+		be.mu.Lock()
+		be.onSendTextWith = func(_, _, _ string, _ *Message) (SendReceipt, error) {
+			return SendReceipt{ID: "R_STALE_SWITCH", At: conn.now()}, nil
+		}
+		be.mu.Unlock()
+		conn.replyMu.Lock()
+		conn.onBeforeReplyRecord = func() {
+			close(beforeRecordEntered)
+			<-beforeRecordRelease
+		}
+		conn.replyMu.Unlock()
+		defer func() {
+			conn.replyMu.Lock()
+			conn.onBeforeReplyRecord = nil
+			conn.replyMu.Unlock()
+		}()
+
+		req := connector.InboxReply{Thread: chat, Text: "old-account-reply", ClientID: "cid-toctou-switch"}
+		leaderErr := make(chan error, 1)
+		go func() { leaderErr <- conn.Reply(ctx, req) }()
+		<-beforeRecordEntered
+
+		// Switch to Account B and seed a clean Account B chat before releasing old Account A's store write.
+		conn.switchAccount("12025550288@s.whatsapp.net", "")
+		conn.mu.Lock()
+		conn.selfJID = "12025550288@s.whatsapp.net"
+		conn.mu.Unlock()
+		newChat := "12025550333@s.whatsapp.net"
+		if _, err := st.UpsertMessage(Message{
+			ChatJID:   newChat,
+			ID:        "ACCT_B_MSG",
+			SenderJID: newChat,
+			Type:      "TEXT",
+			Text:      "welcome B",
+			At:        now,
+		}, Chat{Kind: "dm", Name: "Bob"}, true); err != nil {
+			close(beforeRecordRelease)
+			<-leaderErr
+			t.Fatalf("seed Account B: %v", err)
+		}
+		close(beforeRecordRelease)
+
+		if err := <-leaderErr; err != nil {
+			t.Fatalf("leader Reply: %v", err)
+		}
+		if _, ok, err := st.GetMessage(chat, "R_STALE_SWITCH"); err != nil || ok {
+			t.Fatalf("stale reply wrote message into Account B store: ok=%v err=%v", ok, err)
+		}
+		if _, ok, err := st.GetChat(chat); err != nil || ok {
+			t.Fatalf("stale reply resurrected Account A chat into Account B store: ok=%v err=%v", ok, err)
+		}
+		if _, ok, err := st.GetMessage(newChat, "ACCT_B_MSG"); err != nil || !ok {
+			t.Fatalf("Account B message missing after blocked stale write: ok=%v err=%v", ok, err)
+		}
+	})
+
+	t.Run("reply_without_client_id_after_samegen_vs_logout", func(t *testing.T) {
+		conn, be, st, _ := setupSeededConn(t, DefaultConfig())
+		beforeRecordEntered := make(chan struct{})
+		beforeRecordRelease := make(chan struct{})
+		be.mu.Lock()
+		be.onSendTextWith = func(_, _, _ string, _ *Message) (SendReceipt, error) {
+			return SendReceipt{ID: "R_STALE_NOCID", At: conn.now()}, nil
+		}
+		be.mu.Unlock()
+		conn.replyMu.Lock()
+		conn.onBeforeReplyRecord = func() {
+			close(beforeRecordEntered)
+			<-beforeRecordRelease
+		}
+		conn.replyMu.Unlock()
+		defer func() {
+			conn.replyMu.Lock()
+			conn.onBeforeReplyRecord = nil
+			conn.replyMu.Unlock()
+		}()
+
+		req := connector.InboxReply{Thread: chat, Text: "no-cid-reply"}
+		leaderErr := make(chan error, 1)
+		go func() { leaderErr <- conn.Reply(ctx, req) }()
+		<-beforeRecordEntered
+
+		if err := conn.Logout(ctx); err != nil {
+			close(beforeRecordRelease)
+			<-leaderErr
+			t.Fatalf("Logout: %v", err)
+		}
+		close(beforeRecordRelease)
+		if err := <-leaderErr; err != nil {
+			t.Fatalf("leader Reply: %v", err)
+		}
+		chats, _, err := st.ListChats(10, false, true, "all")
+		if err != nil {
+			t.Fatalf("ListChats: %v", err)
+		}
+		if len(chats) != 0 {
+			t.Fatalf("stale no-ClientID reply resurrected %d chat(s) into wiped store", len(chats))
+		}
+	})
+
+	t.Run("actions_do_and_media_during_logout_do_not_pollute_store_or_cache", func(t *testing.T) {
+		// 1. Do(whatsapp_send) during Logout.
+		conn, be, st, _ := setupSeededConn(t, DefaultConfig())
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		be.mu.Lock()
+		be.onSendTextWith = func(_, _, _ string, _ *Message) (SendReceipt, error) {
+			close(entered)
+			<-release
+			return SendReceipt{ID: "R_DO_STALE", At: conn.now()}, nil
+		}
+		be.mu.Unlock()
+
+		doErr := make(chan error, 1)
+		go func() {
+			_, err := conn.Do(ctx, "whatsapp_send", json.RawMessage(`{"chat":"`+chat+`","text":"stale action send"}`))
+			doErr <- err
+		}()
+		<-entered
+
+		if err := conn.Logout(ctx); err != nil {
+			close(release)
+			t.Fatalf("Logout: %v", err)
+		}
+		close(release)
+		if err := <-doErr; err != nil {
+			t.Fatalf("Do(whatsapp_send): %v", err)
+		}
+		if _, ok, err := st.GetMessage(chat, "R_DO_STALE"); err != nil || ok {
+			t.Fatalf("stale Do(whatsapp_send) polluted wiped store: ok=%v err=%v", ok, err)
+		}
+		chats, _, err := st.ListChats(10, false, true, "all")
+		if err != nil {
+			t.Fatalf("ListChats: %v", err)
+		}
+		if len(chats) != 0 {
+			t.Fatalf("stale Do(whatsapp_send) resurrected %d chat(s) in wiped store", len(chats))
+		}
+
+		// 2. Do(whatsapp_react), Do(whatsapp_mark_read), and Media during switchAccount / Logout.
+		conn2, be2, st2, now2 := setupSeededConn(t, DefaultConfig())
+		gbe := &gatedActionBackend{fakeBackend: be2}
+		conn2.backend = gbe
+
+		reactIn := make(chan struct{})
+		reactRel := make(chan struct{})
+		gbe.onSendReaction = func(_, _, _ string, _ bool, _ string) error {
+			close(reactIn)
+			<-reactRel
+			return nil
+		}
+		reactErr := make(chan error, 1)
+		go func() {
+			_, err := conn2.Do(ctx, "whatsapp_react", json.RawMessage(`{"chat":"`+chat+`","id":"DM1","emoji":"👍"}`))
+			reactErr <- err
+		}()
+		<-reactIn
+		conn2.switchAccount("12025550288@s.whatsapp.net", "")
+		conn2.mu.Lock()
+		conn2.selfJID = "12025550288@s.whatsapp.net"
+		conn2.mu.Unlock()
+		// Seed a message with the same chat+ID under Account B; old reaction must not apply to it.
+		if _, err := st2.UpsertMessage(Message{
+			ChatJID:   chat,
+			ID:        "DM1",
+			SenderJID: chat,
+			Type:      "TEXT",
+			Text:      "acct-b message",
+			At:        now2,
+		}, Chat{Kind: "dm", Name: "Alice B"}, true); err != nil {
+			close(reactRel)
+			t.Fatalf("seed Account B msg: %v", err)
+		}
+		close(reactRel)
+		if err := <-reactErr; err != nil {
+			t.Fatalf("Do(whatsapp_react): %v", err)
+		}
+		mB, ok, err := st2.GetMessage(chat, "DM1")
+		if err != nil || !ok {
+			t.Fatalf("GetMessage Account B: ok=%v err=%v", ok, err)
+		}
+		if len(mB.Reactions) != 0 {
+			t.Fatalf("stale Do(whatsapp_react) polluted Account B reactions: %v", mB.Reactions)
+		}
+
+		// MarkRead during switchAccount must not clear Account B's unread count.
+		readIn := make(chan struct{})
+		readRel := make(chan struct{})
+		gbe.onMarkRead = func(string, map[string][]string) error {
+			close(readIn)
+			<-readRel
+			return nil
+		}
+		readErr := make(chan error, 1)
+		go func() {
+			_, err := conn2.Do(ctx, "whatsapp_mark_read", json.RawMessage(`{"chat":"`+chat+`","ids":["DM1"]}`))
+			readErr <- err
+		}()
+		<-readIn
+		conn2.switchAccount("12025550399@s.whatsapp.net", "")
+		conn2.mu.Lock()
+		conn2.selfJID = "12025550399@s.whatsapp.net"
+		conn2.mu.Unlock()
+		if _, err := st2.UpsertMessage(Message{
+			ChatJID:   chat,
+			ID:        "DM_C",
+			SenderJID: chat,
+			Type:      "TEXT",
+			Text:      "acct-c unread",
+			At:        now2,
+		}, Chat{Kind: "dm", Name: "Alice C"}, true); err != nil {
+			close(readRel)
+			t.Fatalf("seed Account C msg: %v", err)
+		}
+		close(readRel)
+		if err := <-readErr; err != nil {
+			t.Fatalf("Do(whatsapp_mark_read): %v", err)
+		}
+		chC, ok, err := st2.GetChat(chat)
+		if err != nil || !ok {
+			t.Fatalf("GetChat Account C: ok=%v err=%v", ok, err)
+		}
+		if chC.UnreadCount == 0 {
+			t.Fatal("stale Do(whatsapp_mark_read) cleared Account C unread counter")
+		}
+
+		// Media avatar fetch during Logout must not repopulate conn.avatars or wiped store.
+		avIn := make(chan struct{})
+		avRel := make(chan struct{})
+		gbe.onFetchAvatar = func(string) (*AvatarData, error) {
+			close(avIn)
+			<-avRel
+			return &AvatarData{ID: "AV_STALE", URL: "https://pps.whatsapp.net/v/stale.jpg", Mime: "image/jpeg", Data: []byte("jpeg-bytes")}, nil
+		}
+		ref := avatarRef(chat, "AV_STALE")
+		avErr := make(chan error, 1)
+		go func() {
+			_, err := conn2.Media(ctx, ref)
+			avErr <- err
+		}()
+		<-avIn
+		if err := conn2.Logout(ctx); err != nil {
+			close(avRel)
+			t.Fatalf("Logout during Media: %v", err)
+		}
+		close(avRel)
+		if err := <-avErr; err != nil {
+			t.Fatalf("Media: %v", err)
+		}
+		conn2.avatarMu.Lock()
+		_, cached := conn2.avatars[ref]
+		conn2.avatarMu.Unlock()
+		if cached {
+			t.Fatal("stale Media fetch repopulated cleared avatar cache after Logout")
+		}
+		if _, ok, err := st2.GetChat(chat); err != nil || ok {
+			t.Fatalf("stale Media fetch wrote avatar metadata into wiped store: ok=%v err=%v", ok, err)
+		}
+	})
+}
+
 // Repro Defect 3A: Store methods called after Close must return an error instead of nil-deref panicking;
 // OpenStore must reject symlinked dataDir or DB files.
 func TestStoreClosedSafetyAndSymlinkRejection(t *testing.T) {

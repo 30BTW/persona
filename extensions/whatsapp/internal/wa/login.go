@@ -404,10 +404,7 @@ func (c *Conn) Logout(ctx context.Context) error {
 	if c.agent != nil {
 		c.agent.resetForAccountChange()
 	}
-	c.clearSessionCaches()
-	if c.store != nil {
-		_ = c.store.Wipe()
-	}
+	c.wipeSessionStore()
 	c.mu.Lock()
 	c.selfJID, c.selfLID = "", ""
 	c.lastSync = time.Time{}

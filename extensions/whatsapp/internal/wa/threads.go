@@ -172,6 +172,7 @@ func (c *Conn) Media(ctx context.Context, ref string) (connector.Media, error) {
 	if !c.backend.IsConnected() {
 		return connector.Media{}, errNotConnected
 	}
+	startGen := c.currentReplyGen()
 	av, err := c.backend.FetchAvatar(ctx, jid)
 	if err != nil {
 		return connector.Media{}, errors.New(scrubError(err))
@@ -179,15 +180,17 @@ func (c *Conn) Media(ctx context.Context, ref string) (connector.Media, error) {
 	if av == nil || len(av.Data) == 0 {
 		return connector.Media{}, errNoMedia
 	}
-	if c.store != nil && av.ID != "" {
-		_ = c.store.SetChatAvatar(jid, av.ID, av.URL)
-	}
 	media := connector.Media{Mime: av.Mime, Data: av.Data}
-	c.avatarMu.Lock()
-	if len(c.avatars) >= avatarCacheCap {
-		c.avatars = map[string]connector.Media{}
-	}
-	c.avatars[ref] = media
-	c.avatarMu.Unlock()
+	c.withStoreForGen(startGen, func() {
+		if c.store != nil && av.ID != "" {
+			_ = c.store.SetChatAvatar(jid, av.ID, av.URL)
+		}
+		c.avatarMu.Lock()
+		if len(c.avatars) >= avatarCacheCap {
+			c.avatars = map[string]connector.Media{}
+		}
+		c.avatars[ref] = media
+		c.avatarMu.Unlock()
+	})
 	return media, nil
 }

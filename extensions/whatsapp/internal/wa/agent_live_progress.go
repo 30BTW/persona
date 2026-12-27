@@ -195,6 +195,7 @@ func (a *agentRunner) updateLiveProgress(ctx context.Context, r *AgentRun, now t
 	if a.conn == nil || a.conn.backend == nil || !a.conn.backend.IsConnected() {
 		return
 	}
+	storeGen := a.conn.currentReplyGen()
 	editCtx, cancel := context.WithTimeout(sendCtx, 20*time.Second)
 	err := a.conn.backend.EditText(editCtx, chatJID, liveID, body)
 	cancel()
@@ -217,7 +218,9 @@ func (a *agentRunner) updateLiveProgress(ctx context.Context, r *AgentRun, now t
 	}
 	a.mu.Unlock()
 	if a.conn.store != nil {
-		_ = a.conn.store.ApplyEdit(chatJID, liveID, body)
+		a.conn.withStoreForGen(storeGen, func() {
+			_ = a.conn.store.ApplyEdit(chatJID, liveID, body)
+		})
 	}
 	a.save()
 }
@@ -265,6 +268,7 @@ func (a *agentRunner) retireLiveProgressSendLocked(ctx context.Context, r *Agent
 	}
 	body := whatsappAgentReply(text, a.cfg().agentReplySuffix())
 	if a.conn != nil && a.conn.backend != nil && a.conn.backend.IsConnected() {
+		storeGen := a.conn.currentReplyGen()
 		editCtx, cancel := context.WithTimeout(withExpectedAccount(ctx, accountJID), 10*time.Second)
 		err := a.conn.backend.EditText(editCtx, chatJID, id, body)
 		cancel()
@@ -277,7 +281,9 @@ func (a *agentRunner) retireLiveProgressSendLocked(ctx context.Context, r *Agent
 			stillActive := a.runActiveLocked(r)
 			a.mu.Unlock()
 			if stillActive {
-				_ = a.conn.store.ApplyEdit(chatJID, id, body)
+				a.conn.withStoreForGen(storeGen, func() {
+					_ = a.conn.store.ApplyEdit(chatJID, id, body)
+				})
 			}
 		}
 	}
