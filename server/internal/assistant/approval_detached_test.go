@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -706,10 +707,7 @@ func TestRecoveryFinalizesWholeBatchBeforeDeliveringAnyResult(t *testing.T) {
 	// Even an explicit concurrent drain cannot deliver A while B's interaction is
 	// not durable. Otherwise a crash could leave B pending without its journal.
 	restarted.approvals.DeliverResults(journalPort(restarted))
-	ft.f.mu.Lock()
-	sent := len(ft.f.sends)
-	ft.f.mu.Unlock()
-	if sent != 0 {
+	if sent := ft.f.sentTo("s1"); sent != 0 {
 		t.Fatalf("recovery delivered %d results before the whole batch was durable", sent)
 	}
 
@@ -719,7 +717,9 @@ func TestRecoveryFinalizesWholeBatchBeforeDeliveringAnyResult(t *testing.T) {
 		if status, _, _ := st.InteractionOutcome(context.Background(), ix.ID); status != "resolved" {
 			t.Fatalf("retried recovered interaction %s = %q", ix.ID, status)
 		}
-		waitFakeApprovalResult(t, ft.f, ix.ID)
+		waitFakeApprovalResult(t, ft.f, ix.ID) // B's goes in after the turn that A's started
+		restarted.drainRelays("mac", []proto.Session{setDetachedTestSession(ft, proto.StatusWorking)})
+		restarted.drainRelays("mac", []proto.Session{setDetachedTestSession(ft, proto.StatusIdle)})
 	}
 }
 
@@ -1570,7 +1570,7 @@ func TestInlineDetachedContinuationRetiresDeliverySnapshot(t *testing.T) {
 		ft.f.beforeAssistantSend = func() { close(started); <-release }
 		ft.f.mu.Unlock()
 		go ft.s.approvals.DeliverResults(journalPort(ft.s))
-		<-started // The drain took both results in one snapshot and is handing off the first.
+		<-started // The earlier result is being sent. The journal let go of what the queue holds.
 		retry := ix
 		retry.ID, retry.ContinueApprovalID = "ix_inline_stale_snapshot_retry", proto.ApprovalID(ix.ID)
 		got, err := ft.s.nodeInteraction(t.Context(), retry)
@@ -1587,8 +1587,8 @@ func TestInlineDetachedContinuationRetiresDeliverySnapshot(t *testing.T) {
 		if n := ft.s.queuedFor(ix.SessionID); sends != 1 || n != 0 {
 			t.Fatalf("sent %d results and queued %d, want only the earlier result sent", sends, n)
 		}
-		if len(journal) != 1 || journal[0].ID != earlier.ID {
-			t.Fatalf("persisted journal at inline retry = %+v, want only the earlier result", journal)
+		if slices.ContainsFunc(journal, func(a approvaldurable.JournalEntry) bool { return a.ID == ix.ID }) {
+			t.Fatalf("persisted journal at inline retry = %+v, want the used continuation gone", journal)
 		}
 	})
 }
@@ -1608,11 +1608,8 @@ func TestContinuationRelayIdentitySurvivesTextRewrite(t *testing.T) {
 	working := proto.Session{MachineID: "mac", SessionID: "s1", Assistant: true, Agent: "claude", Status: proto.StatusWorking, State: proto.StateWorking}
 	ft.f.setSessions("mac", working)
 	ft.d.setSessions("mac", []proto.Session{working})
-	if err := ft.s.queueApprovalResult("mac", "s1", msg); err != nil {
-		t.Fatal(err)
-	}
-	if err := ft.s.queueApprovalResult("mac", "s1", rewritten); err != nil {
-		t.Fatal(err)
+	if !ft.s.queueRelaySaved("s1", msg) || !ft.s.queueRelaySaved("s1", rewritten) {
+		t.Fatal("not queued")
 	}
 	if got := ft.s.queuedFor("s1"); got != 1 {
 		t.Fatalf("the original and rewritten continuation queued %d deliveries, want one", got)
@@ -1706,6 +1703,9 @@ func TestAlwaysAllowClosesLateSiblingWithoutAnotherContinuation(t *testing.T) {
 		if err := ft.s.resolve(source.ID, proto.Resolution{Allow: &allow, Always: true}); err != nil {
 			t.Fatal(err)
 		}
+		synctest.Wait() // the source's result went in; the sibling's goes in after the turn it started
+		ft.s.drainRelays("mac", []proto.Session{setDetachedTestSession(ft, proto.StatusWorking)})
+		ft.s.drainRelays("mac", []proto.Session{setDetachedTestSession(ft, proto.StatusIdle)})
 		if result := waitApprovalResult(t, ft, sibling.ID); !strings.Contains(result, "newer Always allow") || !strings.Contains(result, "no automatic retry") {
 			t.Fatalf("covered sibling result = %q", result)
 		}

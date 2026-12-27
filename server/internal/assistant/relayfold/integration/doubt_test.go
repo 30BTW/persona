@@ -138,9 +138,8 @@ func TestUnsavedApprovalIsLost(t *testing.T) {
 	r.judge("approval result/1 queued, not sent", once, r.node.arrived("side", mark), "stopped as soon as the journal let go of it")
 }
 
-// An approval result goes straight into an idle conversation, and the manager stopped before it heard. Nothing was
-// queued, so only the approval journal knows of it. The conversation works on it when the next manager looks; turn is
-// how long that takes.
+// An approval result for an idle conversation goes in at once, and the manager stopped before it heard. The saved queue
+// knows of the try. The conversation works on it when the next manager looks; turn is how long that takes.
 func TestDirectApprovalAnswerLost(t *testing.T) {
 	needsRunner(t)
 	for _, tc := range []struct {
@@ -162,7 +161,7 @@ func TestDirectApprovalAnswerLost(t *testing.T) {
 				r.cutOnce()
 				r.p.run()
 				r.waitFor("the manager to stop during the send", r.p.dead.Load)
-				if r.node.arrived("side", "MSG-B") != 1 || r.journal() != 1 || len(r.queued("side")) != 0 {
+				if r.node.arrived("side", "MSG-B") != 1 || len(r.queued("side")) != 1 {
 					t.Fatalf("after the stop: arrived %d, journal %d, queued %d", r.node.arrived("side", "MSG-B"), r.journal(), len(r.queued("side")))
 				}
 				if tc.reboot {

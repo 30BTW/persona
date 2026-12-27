@@ -174,16 +174,11 @@ func TestApprovalResultJournalStopsRetryingNotFoundConversation(t *testing.T) {
 		Result: "Approval ix_journal_not_found is approved.", UpdatedAt: time.Now().UTC()}
 	putApprovalJournal(t, ft, entry)
 
-	if err := ft.s.deliverApprovalResult(t.Context(), entry); !errors.Is(err, errApprovalConversationGone) {
-		t.Fatalf("not_found originating conversation error = %v, want errApprovalConversationGone", err)
-	}
 	ft.s.approvals.DeliverResults(journalPort(ft.s))
 	if got := storedApprovalJournal(t, ft); len(got) != 0 {
 		t.Fatalf("permanently undeliverable not_found result was retained: %+v", got)
 	}
-	if got := ft.s.queuedFor("unreadable"); got != 0 {
-		t.Fatalf("not_found approval result was queued (%d), want 0", got)
-	}
+	waitFor(t, "the not_found result to leave the queue", func() bool { return ft.s.queuedFor("unreadable") == 0 })
 }
 
 func TestApprovalResultJournalRetainsUncertainOutcomeForDeletedConversation(t *testing.T) {

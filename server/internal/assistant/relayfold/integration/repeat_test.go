@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -77,9 +78,9 @@ func (r *rig) twice(id, answer string, between func()) {
 	}
 }
 
-// "Retry this call once" arrives twice, both before the first retry, and the conversation retries for each: a result
-// sent after the grant is spent says not to retry instead. With an Always answer the same press also leaves a standing
-// rule that covers the call, so both retries are allowed: a known fault (#44214, fault 5).
+// The result of an allowed call arrives twice, both before the first retry, and the conversation retries for each that
+// says "retry this call once". Only the first may say so: with an Always answer the same press also leaves a standing
+// rule that covers the call, so a second retry would be allowed too (#44214, fault 5).
 func TestContinuationArrivesTwice(t *testing.T) {
 	needsRunner(t)
 	for _, tc := range []struct{ name, answer string }{
@@ -125,7 +126,8 @@ func TestContinuationArrivesTwice(t *testing.T) {
 				}
 				r.twice("ix_once", tc.answer, nil)
 				allowed := 0
-				for _, id := range []string{"ix_retry_1", "ix_retry_2"} {
+				for n := range r.node.arrived("side", "Retry the same tool now") { // side does as it is told, each time
+					id := fmt.Sprintf("ix_retry_%d", n+1)
 					out := ask(id)
 					select {
 					case res := <-out:

@@ -72,7 +72,6 @@
 (*Service).promoteFanoutWake: mu
 (*Service).pruneRelayLaterAllLocked: ConsumedConclusions Later LaterSends st
 (*Service).pruneRelayLaterConvLocked: ConsumedConclusions Later st
-(*Service).queueApprovalResult: Queue mu st
 (*Service).queueLeads: Queue mu st
 (*Service).queueObservedEvent: Queue draining failedAt msgFailedAt mu roleChange st stuck
 (*Service).queueRelaySaved: Queue draining mu st

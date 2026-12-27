@@ -28,6 +28,8 @@
   "speed_not_applied": "プリセットの {speed} 速度は適用されていません。より速い速度で始められるのは、新しい Codex の会話だけです。",
   "pin_requested": "最初のターンが終わると、この会話を方向にするかどうかを Persona が確認します。",
   "pin_save_failed": "この会話を方向にする申請を保存できませんでした。",
+  "approval_unconfirmed": "「{conversation}」が承認結果を受け取ったか確認できませんでした。Persona からの再送は行いません。会話で処理済みか確認し、まだの場合は直接指示してください。",
+  "approval_unconfirmed_title": "承認結果が届いていない可能性があります",
   "input_unconfirmed": "「{conversation}」で待機中のメッセージが届いていない可能性があります。会話を確認し、見当たらなければ送り直すか、キューから削除してください。",
   "input_unconfirmed_title": "メッセージが届いていない可能性があります",
   "main_chat": "メインチャット",

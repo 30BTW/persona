@@ -518,6 +518,9 @@ func TestRestartInvalidationDeliversSafeContextForAskUserAndApproval(t *testing.
 		s2.FleetUp(context.Background())
 		s2.approvals.Recover(journalPort(s2), context.Background())
 
+		waitFor(t, "the first result", func() bool { return f2.sentTo("s1") == 1 })
+		s2.drainRelays("mac", []proto.Session{{MachineID: "mac", SessionID: "s1", Assistant: true, Status: proto.StatusWorking}}) // the other goes in after this turn
+		s2.drainRelays("mac", []proto.Session{sess})
 		applyingResult := waitFakeApprovalResult(t, f2, applyingIx.ID)
 		for _, want := range []string{applyingIx.ID, "Update morning routine time", "uncertain"} {
 			if !strings.Contains(applyingResult, want) {

@@ -108,8 +108,8 @@ These were checked against the current code.
   assumes the database's clock keeps pace with the manager's.
   - `writerlease.Watch.Bind` ties a send's context to the fence, so a send under way ends with it. `sendRelay` runs the
     node call within it and refuses once it ended; the relay drain runs within it and, when the fence ended before a
-    message went out, leaves the queue as it was. `deliverApprovalResult` runs within it, and a direct send the fence
-    refused is not queued instead. `approvaldurable.JournalFlow.DeliverResults` checks it before every result. What is
+    message went out, leaves the queue as it was. `deliverApprovalResult` runs within it, and queues nothing once
+    the fence ended. `approvaldurable.JournalFlow.DeliverResults` checks it before every result. What is
     left stays in the journal and the relay queue for the next pass or the next manager.
   - A result whose save the store refused because the lease was lost (`JournalBook.Finished`) is rolled back from memory
     and never delivered, so the old process cannot report an outcome that contradicts the one its successor recovers.

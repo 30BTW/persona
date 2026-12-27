@@ -19,9 +19,7 @@ var today = map[string]int{
 	"TestQueuedAnswerLost/node_restarted,_transcript_60s_late":                                     2,
 	"TestQueuedAnswerLost/node_restarted,_transcript_unreadable":                                   2,
 	"TestQueuedApprovalAnswerLost/node_restarted,_transcript_1m0s_late":                            2,
-	"TestDirectApprovalAnswerLost/node_restarted,_conversation_idle":                               2,
-	"TestDirectApprovalAnswerLost/node_up,_31m_turn":                                               2,
-	"TestDirectApprovalAnswerLost/node_restarted,_5m_turn":                                         2,
+	"approval result never confirmed/taken each time":                                              1,
 	"approval result/2c answer lost, node restarted, transcript 60s late":                          2,
 	"answer to a question/2c answer lost, node restarted, transcript 60s late":                     2,
 	"answer to a question/2c answer lost, node restarted, transcript 60s late, answered again":     2,
@@ -40,9 +38,7 @@ var today = map[string]int{
 	"message from another conversation/4c queueing refused by the database, manager stopped":       0,
 	"deployment failure/2c answer lost, node restarted, transcript 60s late":                       2,
 	"deployment failure/4c queueing refused by the database, manager stopped":                      0,
-	"real process killed/approval result sent at once, node restarted":                             2,
 	"real process killed/message from another conversation, node restarted, transcript unreadable": 2,
-	"approval continuation arrived twice/always allowed, the call":                                 2, // known fault: the grant, then the standing rule (#44214, fault 5)
 }
 
 // judge compares cell with the brief and with today.

@@ -1,7 +1,7 @@
 package integration_test
 
 import (
-	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -120,8 +120,8 @@ func TestOwnerWords(t *testing.T) {
 	}
 }
 
-// Every send ends without an answer and the transcript cannot be read, for three hours: what is tried, what arrives and
-// what the owner is told.
+// Every send ends without an answer and the transcript cannot be read, for three hours: an approval result is sent at
+// most twice, then it leaves the queue and the owner is told that it may not have arrived.
 func TestNeverConfirmed(t *testing.T) {
 	needsRunner(t)
 	for _, taken := range []bool{true, false} {
@@ -143,8 +143,10 @@ func TestNeverConfirmed(t *testing.T) {
 			for range 3 * 60 {
 				r.pass(time.Minute)
 			}
-			head, _ := json.Marshal(r.queued("side"))
-			t.Logf("NOTE TestNeverConfirmed/%s: in 3h tried or asked %d times, arrived %d, pushes %d, queue %s", name, tries, r.node.arrived("side", mark), len(r.node.pushes), head)
+			r.judge("approval result never confirmed/"+name, onceOrShown, r.node.arrived("side", mark), fmt.Sprintf("in 3h tried %d times, pushes %d", tries, len(r.node.pushes)))
+			if left := len(r.queued("side")); left != 0 || tries > 2 || !taken && len(r.node.pushes) != 1 {
+				t.Errorf("tried %d times, still queued %d, the owner was told %d time(s)", tries, left, len(r.node.pushes))
+			}
 		})
 	}
 }

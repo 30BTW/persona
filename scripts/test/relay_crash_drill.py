@@ -37,10 +37,12 @@ PROOFS = [
     ("the save of a try before it is sent", "relay_once.go",
      "\tq[0] = msg\n\terr := s.saveRelayLocked()\n", "\tq[0] = msg\n\terr := error(nil)\n",
      "TestMatrix/(approval|message)/2b", "arrived 2 time(s), today it is 1"),
-    ("the save of an approval result in the queue", "approvaldurable_wire.go",
-     "\tif err := s.saveRelayLocked(); err != nil {\n\t\t// The journal still owns this result.",
-     "\tif err := error(nil); err != nil {\n\t\t// The journal still owns this result.",
+    ("the save of an approval result in the queue", "relay_refusal.go",
+     "\tif s.saveRelayLocked() != nil {\n\t\tb.st.Queue[to] = q\n", "\tif false {\n\t\tb.st.Queue[to] = q\n",
      "TestUnsavedApprovalIsLost", "arrived 0 time(s), today it is 1"),
+    ("the wording of a second send, which asks for no retry", "approvaldurable_wire.go",
+     "\t\tmsg.Text = approvaldurable.RepeatedResultText(id, msg.Text, msg.Continuation)\n", "",
+     "TestContinuationArrivesTwice", "arrived 2 time(s), today it is 1"),
 ]
 
 

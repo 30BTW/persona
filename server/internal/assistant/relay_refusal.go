@@ -182,7 +182,7 @@ func (s *Service) queueRelaySaved(to string, msg relayMsg) bool {
 	}
 	id := relayMsgID(to, msg)
 	q := b.st.Queue[to]
-	if slices.ContainsFunc(q, func(m relayMsg) bool { return relayMsgID(to, m) == id }) {
+	if slices.ContainsFunc(q, func(m relayMsg) bool { return relayMsgID(to, m) == id || sameLegacyContinuationRelay(m, msg) }) {
 		return true
 	}
 	msg.QueuedAt, msg.Depth = time.Now().UTC(), len(q)+1

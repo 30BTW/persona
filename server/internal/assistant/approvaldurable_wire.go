@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -1488,52 +1489,57 @@ func (s *Service) deliverApprovalResult(ctx context.Context, a approvaldurable.J
 	if msg.Continuation && msg.OnceID == "" {
 		msg.OnceID = relayMsgID(a.SessionID, msg)
 	}
-	working, placeholder := false, false
-	if c, ok := s.session(ctx, a.MachineID, a.SessionID); ok {
-		working = c.Status == proto.StatusWorking || c.Starting || (a.Continuation && c.Status == proto.StatusBlocked)
-		placeholder = c.LogicalPlaceholder || (c.Assistant && c.Cwd == "" && c.Space == "" && s.logicalHistory().IsLogicalOfflineRow(c))
-	}
-	if !working {
-		if err := s.tryDirectRelay(ctx, a.MachineID, a.SessionID, &msg); err == nil {
-			return nil
-		} else if lost := context.Cause(ctx); errors.Is(lost, db.ErrWriterLeaseLost) {
-			return lost // the fence refused it: the journal keeps it for the next pass or manager, nothing is queued
-		} else if s.refusedDirect(ctx, a.MachineID, a.SessionID, msg, err) {
-			return nil // a runtime conversation that cannot take it: the owner was pushed (relayRefused)
-		} else if !placeholder && relayFailureOf(err) == relayFailedGone {
-			return errApprovalConversationGone
-		} else if !relayInDoubt(err) && !refusedForGood(err) {
-			// A transient send refusal may still be retried through the durable
-			// queue; an actually missing conversation was rejected above.
-			s.logf("approval result %s direct send: %v; queued", a.ID, err)
-		}
-	}
 	if lost := context.Cause(ctx); errors.Is(lost, db.ErrWriterLeaseLost) {
-		return lost
+		return lost // the journal keeps it for the next pass or manager, nothing is queued
 	}
-	return s.queueApprovalResult(a.MachineID, a.SessionID, msg)
+	if !s.queueRelaySaved(a.SessionID, msg) {
+		return errors.New("the relay queue could not be saved") // the journal still owns the result and tries again
+	}
+	if c, ok := s.session(ctx, a.MachineID, a.SessionID); ok {
+		s.drainRelays(a.MachineID, []proto.Session{c})
+	}
+	return nil
 }
 
-// tryQueuedApprovalRelay rechecks a detached continuation at the last possible
-// boundary. Grant consumption stays excluded through the actual send, including
-// when an Always rule would let the requested retry execute without a prompt.
+// tryQueuedApprovalRelay words an approval result at the last possible boundary: a repeat of a send in doubt carries
+// no retry instruction, and there is only one (approvaldurable/result_repeat.go). Grant consumption stays excluded
+// through the actual send, including when an Always rule would let the requested retry execute without a prompt.
 func (s *Service) tryQueuedApprovalRelay(ctx context.Context, machine, to string, original *relayMsg) (relayMsg, time.Duration, error) {
-	if !original.Continuation {
+	id, approval := strings.CutPrefix(original.From, approvalResultFrom)
+	if !approval {
 		return s.tryQueuedRelay(ctx, machine, to, original)
 	}
-	msg := *original
-	s.approvals.Detached.Lock()
-	defer s.approvals.Detached.Unlock()
-	id := strings.TrimPrefix(msg.From, approvalResultFrom)
-	pending, err := s.approvals.Detached.ContinuationPendingLocked(ctx, s.store(), id, msg.ContinuationDigest, msg.At)
-	if err != nil {
-		return msg, time.Minute, fmt.Errorf("recheck queued detached continuation: %w", err)
+	if approvaldurable.SentTwice(original.TriedAt, original.DoubtedAt) {
+		return *original, 0, approvaldurable.ErrResultUnconfirmed
 	}
-	if !pending {
-		msg.Text = approvaldurable.ConsumedContinuationText(id)
-		msg.ApprovalResultMarker = prompts.ApprovalResultMarker(id, "consumed", "approval", detachedApprovalResultSummary)
+	msg := *original
+	if !msg.TriedAt.IsZero() {
+		msg.OnceID = relayMsgID(to, msg) // the text no longer identifies it
+		msg.Text = approvaldurable.RepeatedResultText(id, msg.Text, msg.Continuation)
+	}
+	if msg.Continuation {
+		s.approvals.Detached.Lock()
+		defer s.approvals.Detached.Unlock()
+		pending, err := s.approvals.Detached.ContinuationPendingLocked(ctx, s.store(), id, msg.ContinuationDigest, msg.At)
+		if err != nil {
+			return *original, time.Minute, fmt.Errorf("recheck queued detached continuation: %w", err)
+		}
+		if !pending {
+			msg.Text = approvaldurable.ConsumedContinuationText(id)
+			msg.ApprovalResultMarker = prompts.ApprovalResultMarker(id, "consumed", "approval", detachedApprovalResultSummary)
+		}
 	}
 	return s.tryQueuedRelayText(ctx, machine, to, original, msg)
+}
+
+// approvalUnconfirmed ends the delivery of an approval result that no send could confirm: the owner is told.
+func (s *Service) approvalUnconfirmed(ctx context.Context, machine, to string, msg relayMsg) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	lang := s.lang(ctx)
+	c, listed := s.session(ctx, machine, to)
+	name := supervisequeue.OwnerConversationName(lang, to, s.settings(ctx).Main, short(to), c, listed)
+	s.push(withCard(ctx, cardRelayRefusal), approvaldurable.UnconfirmedNotice(lang, machine, to, name, strings.TrimPrefix(msg.From, approvalResultFrom)))
 }
 
 // retireInlineApprovalResult holds the detached grant book lock through both removals. The
@@ -1564,45 +1570,6 @@ func (s *Service) retireInlineApprovalResult(ctx context.Context, to, id string,
 		delete(b.st.Queue, to)
 	}
 	s.saveRelayBestEffortLocked()
-}
-
-// queueApprovalResult deduplicates by the stable once_id before persisting.
-func (s *Service) queueApprovalResult(machine, to string, msg relayMsg) error {
-	if msg.Continuation && msg.OnceID == "" {
-		msg.OnceID = relayMsgID(to, msg)
-	}
-	b := &s.relays
-	b.mu.Lock()
-	if !s.relayLocked(context.Background()) {
-		b.mu.Unlock()
-		return errors.New("the relay queue is unavailable")
-	}
-	id := relayMsgID(to, msg)
-	for _, old := range b.st.Queue[to] {
-		if relayMsgID(to, old) == id || sameLegacyContinuationRelay(old, msg) {
-			b.mu.Unlock()
-			return nil
-		}
-	}
-	msg.QueuedAt, msg.Depth = time.Now().UTC(), len(b.st.Queue[to])+1
-	b.st.Queue[to] = append(b.st.Queue[to], msg)
-	if err := s.saveRelayLocked(); err != nil {
-		// The journal still owns this result. Do not acknowledge an in-memory-only
-		// queue entry that a restart could lose; let the durable journal retry it.
-		q := b.st.Queue[to]
-		if len(q) == 1 {
-			delete(b.st.Queue, to)
-		} else {
-			b.st.Queue[to] = q[:len(q)-1]
-		}
-		b.mu.Unlock()
-		return fmt.Errorf("persist approval result relay: %w", err)
-	}
-	b.mu.Unlock()
-	if c, ok := s.session(context.Background(), machine, to); ok {
-		s.drainRelays(machine, []proto.Session{c})
-	}
-	return nil
 }
 
 // retainDetachedWaiting is the JournalPort.RetainDetachedWaiting callback. It

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
 	"github.com/nwverse/persona/server/internal/assistant/relayfold"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
@@ -143,7 +144,8 @@ func (b *relayBook) holdLocked(to string, msg relayMsg, now time.Time, urgentRel
 	limits := b.timings()
 	turn, turnActive := b.ownerTurns[to]
 	spoke, hasSpoke := b.st.Spoke[to]
-	wait, expired := supervisequeue.RelayHoldWith(msg.Due, now, msg.Owner, turnActive, turn.working, turn.agyStatusUnknown, msg.failedStartWake(), msg.Tool == extensionEventTool, hasSpoke, turn.at, spoke, limits.start, limits.maxTurn, limits.present, msg.decisionWaiting(), msg.decisionSince(), limits.decision,
+	atOnce := msg.Owner || strings.HasPrefix(msg.From, approvalResultFrom) // an approval's result goes in as soon as the conversation is idle
+	wait, expired := supervisequeue.RelayHoldWith(msg.Due, now, atOnce, turnActive, turn.working, turn.agyStatusUnknown, msg.failedStartWake(), msg.Tool == extensionEventTool, hasSpoke, turn.at, spoke, limits.start, limits.maxTurn, limits.present, msg.decisionWaiting(), msg.decisionSince(), limits.decision,
 		msg.Tool == superviseTool, msg.queuedSince(), relaySupervisionMax, msg.Tool == "conversation_send" && relaypriority.RelaySkipsPresence(urgentRelay, msg.Priority), msg.Quote != nil)
 	if expired {
 		delete(b.ownerTurns, to)
@@ -776,7 +778,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 				keep = retry > 0
 				if relaySuppressed(err) { // restored after a restart or a reconnect, or left by a withdrawal that did not reach it
 					stale, suppressed, keep, retry, err = true, true, false, 0, nil // leaves unsent: nothing replayed, nobody pushed
-				} else if errors.Is(err, errSupervisionConfirmExhausted) {
+				} else if errors.Is(err, errSupervisionConfirmExhausted) || errors.Is(err, approvaldurable.ErrResultUnconfirmed) {
 					confirmExhausted = true
 					stale, keep, retry, err = true, false, 0, nil
 				} else if errors.Is(err, errStandalonePermissionStale) {
@@ -813,6 +815,9 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 				} else {
 					retry = relayWriteBackoff
 				}
+			} else if confirmExhausted && msg.Tool != superviseTool {
+				s.logf("relay to %s: message %s: %v; it leaves the queue and the owner is told", short(id), relayMsgID(id, msg), approvaldurable.ErrResultUnconfirmed)
+				then = func(ctx context.Context) { s.approvalUnconfirmed(ctx, machine, id, msg) }
 			} else if confirmExhausted {
 				s.logf("relay to %s: supervision send unconfirmed after %d confirmation cycle(s); retiring stuck queue head", short(id), msg.ConfirmFails)
 				then = func(ctx context.Context) {

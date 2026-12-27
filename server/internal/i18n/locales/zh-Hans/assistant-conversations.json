@@ -28,6 +28,8 @@
   "speed_not_applied": "预设的 {speed} 速度没有生效：只有新开的 Codex 对话能以更快的速度启动。",
   "pin_requested": "首轮结束后，Persona 会请你确认是否将这段对话设为方向。",
   "pin_save_failed": "未能保存将这段对话设为方向的请求。",
+  "approval_unconfirmed": "无法确认「{conversation}」是否收到了审批结果，Persona 不会再发。请到对话里看看它是否已经处理；没有的话，直接告诉它怎么做。",
+  "approval_unconfirmed_title": "一条审批结果可能没送到",
   "input_unconfirmed": "「{conversation}」里排队的一条消息可能没送到。请看一下对话：没有的话，重发或把它从队列里删掉。",
   "input_unconfirmed_title": "一条消息可能没送到",
   "main_chat": "主对话",
