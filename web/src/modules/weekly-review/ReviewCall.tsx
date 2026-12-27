@@ -66,11 +66,12 @@ export function ReviewCall({ review, call, manager, onToggleSidebar }: { review:
     mounted.current = true;
     if (!started.current) {
       started.current = true;
-      void walk.run().then(() => {
+      const finishRun = () => {
         if (!mounted.current || over.current || timingOut.current) return;
         endCall.current();
         navigate(backToReview);
-      });
+      };
+      void walk.run().then(finishRun, finishRun);
     }
     return () => {
       mounted.current = false;
@@ -87,11 +88,12 @@ export function ReviewCall({ review, call, manager, onToggleSidebar }: { review:
     if (!timeUp || over.current || timingOut.current || walk.ended) return;
     timingOut.current = true;
     walk.end();
-    void voice.say(t("weekly-review.call_time_up")).then(() => {
+    const finishTimeUp = () => {
       if (!mounted.current || over.current) return;
       endCall.current();
       navigate(backToReview);
-    });
+    };
+    void voice.say(t("weekly-review.call_time_up")).then(finishTimeUp, finishTimeUp);
   }, [timeUp, walk, voice, backToReview]);
 
   // another of the owner's devices asked this call to end (the calls going on now, #21320): it hangs up at once

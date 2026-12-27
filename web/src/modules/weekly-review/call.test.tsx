@@ -161,6 +161,42 @@ describe("a review meeting call answered here", () => {
     expect(hub.posts.find((p) => p.path === "/assistant/calls/call_9/state")?.body).toMatchObject({ state: "ended" });
     expect(hub.nav.at(-1)).toBe("/reviews/2026-W49");
   });
+
+  it("still ends the call and navigates back if the time-up announcement rejects", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      voice.onSay = (text) => (text === t("weekly-review.call_time_up") ? Promise.reject(new Error("tts failed")) : undefined);
+      const call = { id: "call_9", review: "2026-W49", machineId: "m1", conversationId: "c1", maxSeconds: 60, answeredAt: Date.now() - 65_000 };
+      act(() => root.render(<ReviewCall review={review} call={call} />));
+      await flush();
+      expect(voice.closed).toBe(1);
+      expect(hub.posts.find((p) => p.path === "/assistant/calls/call_9/state")?.body).toMatchObject({ state: "ended" });
+      expect(hub.nav.at(-1)).toBe("/reviews/2026-W49");
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("still ends the call and navigates back if walk.run rejects", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      voice.onSay = () => Promise.reject(new Error("voice crashed"));
+      const call = { id: "call_9", review: "2026-W49", machineId: "m1", conversationId: "c1", maxSeconds: 600, answeredAt: Date.now() - 10_000 };
+      act(() => root.render(<ReviewCall review={review} call={call} />));
+      await flush();
+      expect(voice.closed).toBe(1);
+      expect(hub.posts.find((p) => p.path === "/assistant/calls/call_9/state")?.body).toMatchObject({ state: "ended" });
+      expect(hub.nav.at(-1)).toBe("/reviews/2026-W49");
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
 });
 
 describe("the call's voice", () => {

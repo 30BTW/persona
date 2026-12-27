@@ -170,4 +170,56 @@ describe("browserVoice cancellation and dictation finalization", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(apiMock.api).toHaveBeenCalledTimes(1);
   });
+
+  it("settles say() cleanly without rejecting when speechSynthesis.speak throws", async () => {
+    const speak = vi.fn(() => {
+      throw new Error("speech blocked");
+    });
+    vi.stubGlobal("SpeechSynthesisUtterance", class {
+      lang = "";
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(readonly text: string) {}
+    });
+    vi.stubGlobal("speechSynthesis", {
+      getVoices: () => [],
+      speak,
+      cancel: vi.fn(),
+    });
+    const v = browserVoice({ language: "en", muted: () => false });
+    await expect(v.say("Time is up.")).resolves.toBeUndefined();
+    expect(speak).toHaveBeenCalledTimes(1);
+  });
+
+  it("settles hear() immediately to null and clears its watch interval when dictation start() rejects", async () => {
+    vi.stubGlobal("speechSynthesis", undefined);
+    const v = browserVoice({ language: "en", muted: () => false });
+    let rejected = false;
+    const onUnhandled = () => { rejected = true; };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const origPush = dictation.instances.push.bind(dictation.instances);
+      dictation.instances.push = (...items) => {
+        for (const item of items) {
+          item.start.mockRejectedValueOnce(new Error("mic denied"));
+        }
+        return origPush(...items);
+      };
+      const p = v.hear(3000);
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      const result = await Promise.race([
+        p,
+        new Promise<string>((resolve) => {
+          queueMicrotask(() => resolve("PENDING"));
+        }),
+      ]);
+      expect(result).toBeNull();
+      expect(dictation.instances[0]!.cancel).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(rejected).toBe(false);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
 });
