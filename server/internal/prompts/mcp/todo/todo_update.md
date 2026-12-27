@@ -1,4 +1,4 @@
-Edit fields ("" clears, waiting_kind clears waiting_on; [] clears after). outward_reply: log HTTPS reply, RFC3339, 24h unless promised. Question check: id + ask_valid, ask_unknown or ask_superseded evidence. Superseded retires eligible questions.{{template "shared/mcp_language" .}}
+"" clears; waiting_kind clears waiting_on; [] clears after. outward_reply: HTTPS/RFC3339, 24h unless promised. id + one ask_* fact; ask_superseded may retire.{{template "shared/mcp_language" .}}
 
 ```json
 {

@@ -5674,7 +5674,7 @@
   },
   {
     "name": "todo_update",
-    "description": "Edit fields (\"\" clears, waiting_kind clears waiting_on; [] clears after). outward_reply: log HTTPS reply, RFC3339, 24h unless promised. Own asks: only id + ask_valid/ask_unknown evidence.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "\"\" clears; waiting_kind clears waiting_on; [] clears after. outward_reply: HTTPS/RFC3339, 24h unless promised. id + one ask_* fact; ask_superseded may retire.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -5688,6 +5688,9 @@
           "type": "string"
         },
         "ask_unknown": {
+          "type": "string"
+        },
+        "ask_superseded": {
           "type": "string"
         },
         "title": {
