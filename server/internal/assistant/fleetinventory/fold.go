@@ -662,9 +662,10 @@ func SamePlacement(a, b Fold) bool {
 		maps.Equal(a.as, b.as) && maps.Equal(a.side, b.side)
 }
 
-// SameRows compares the fold placements and the resulting child rollups.
+// SameRows compares the fold placements and the resulting child rollups, including the
+// todo-linked deduction that conversation Work counts subtract from those rollups.
 func SameRows(a, b Fold) bool {
-	if !SamePlacement(a, b) || len(a.children) != len(b.children) {
+	if !SamePlacement(a, b) || len(a.children) != len(b.children) || !maps.Equal(a.todoLinked, b.todoLinked) {
 		return false
 	}
 	for k, va := range a.children {
