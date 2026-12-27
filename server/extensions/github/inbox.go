@@ -374,7 +374,12 @@ func (c *Poller) ApplyNotifications(ctx context.Context, ns []Notification, comp
 			// watermark back; transient failures keep the list for an immediate retry.
 			if c.io.RatesLow() || !isPermanentDetailError(err) {
 				retry = true
+				continue
 			}
+			// Remember this notification's stamp: otherwise every later poll spends
+			// the bounded detail budget on the same permanent refusal. A changed
+			// updated_at is a new stamp and is read once more.
+			seen[n.ID] = stamp
 			continue
 		}
 		thing.Thread, thing.Kind, thing.Label = thread, kind, label
