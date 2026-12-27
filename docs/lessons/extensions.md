@@ -79,6 +79,12 @@
   A single-parent integration commit can be the last commit of a rebase.
   Keep that scope distinct even if the reported totals happen to agree.
 
+- A GitHub job name alone cannot identify a comparable run (#45267).
+  Keep the publishing application and check name together. Two workflows
+  can still have the same name and publisher, so leave those entries
+  unpaired. Commit status contexts have their own case-insensitive identity.
+  A cancellation, an empty context list and a failed check are distinct.
+
 - The GitHub comparison endpoint returns a diff from the common ancestor
   (#42487). Check that ancestor against the submitted review before using the
   files. Test a force push with a convincing patch, a renamed path reused by

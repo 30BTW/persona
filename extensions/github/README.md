@@ -3,6 +3,7 @@
 GitHub in Persona: the inbox, the knowledge base's archive of your PRs and issues, the assistant's GitHub tools, a page of what needs you on GitHub, and a card on Overview that sums it up.
 
 - [Extension guide and configuration](../../docs/extensions/github.md)
+- [Compare checks with the current target branch](../../docs/extensions/github.md#compare-pull-request-checks)
 - [Check pull request file and line counts against the current base](../../docs/extensions/github.md#check-the-scope-of-a-pull-request)
 - [Count your pull requests and check commit authorship](../../docs/extensions/github.md#count-my-contributions-to-one-repository)
 - [Installation](../../docs/installation.md)

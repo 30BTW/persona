@@ -9,6 +9,68 @@ organization-wide rule. A filter change leaves existing Inbox items untouched.
 
 [Inbox settings](../../extensions/github/persona-extension.json) · [Filter examples](../../extensions/github/internal/github/filter_test.go)
 
+## Compare pull request checks
+
+Ask “Which checks failed on this pull request, and did they also fail on
+the target branch?” Use `github_check_compare` in Assistant or
+`check_compare` in the read catalog. For example
+
+```json
+{"repo":"example-org/example-repo","number":17,"section":"attention"}
+```
+
+This compares the submitted commit of an **unmerged** request with the
+current tip of its target branch. It works for drafts. Read `head` and
+`target` for the exact commits. The comparison excludes any temporary
+test merge. It never starts a workflow, posts a review or changes a branch.
+
+### Understand the evidence
+
+The connector requests GitHub's [latest check runs](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference)
+and [combined commit statuses](https://docs.github.com/en/rest/commits/statuses#get-the-combined-status-for-a-specific-reference).
+The two sources stay separate. For a check run, the application ID and
+exact check name must both match. For a commit status, the context matches
+without regard to case. An empty status list contributes zero checks even
+when the aggregate status says pending.
+
+- A unique pair can fail on both commits, pass only on the target or pass
+  only on the head. Look at the original status and conclusion. Two
+  failures can have unrelated causes.
+- `head_only` and `target_only` mean there was no matching identity on
+  the other commit. Branches can trigger different jobs. This does not
+  establish that a required job was omitted.
+- If multiple jobs share the same name and publishing app on either side,
+  their entries stay separate as `ambiguous`. A missing application is
+  `unattributed`. Summary counts for these categories count individual
+  entries. Counts for paired checks count pairs.
+- `failed` includes failures and timeouts. A cancellation, skipped run,
+  required action, stale result, neutral result or unknown outcome has
+  its own count. No classification establishes merge readiness, required
+  checks or the cause of a failure.
+
+### Find specific checks
+
+The default `attention` section starts with head failures and includes
+action requests, unknown outcomes, stale runs, cancellations and work
+still pending. Choose `failed`, `cancelled` or `pending` to see just that
+head outcome. `changes` lists pairs whose status or conclusion differs.
+`unpaired` includes ambiguous entries and entries without an identified
+publisher. `all` includes everything. Total counts always cover both
+complete observations returned by the endpoints.
+
+Each answer includes up to 20 rows within 32 KiB. Keep the same section,
+repository and pull number. Copy `next_offset` as `offset` with `revision`.
+The revision covers all rows, including those outside this page. Start
+again if either commit, check evidence or account changes. The two reads
+are observations and cannot lock a running workflow.
+
+Up to 300 latest check runs and 300 commit statuses are read per commit.
+The check-run endpoint itself can limit evidence to the most recent
+1,000 suites. The comparison stops on inconsistent pages, a local limit
+or a low API quota. It does not retrieve logs or annotations or return
+status descriptions, output summaries or remote links. Use `github_checks`
+separately if the owner wants to investigate job logs.
+
 ## Check the scope of a pull request
 
 Ask “Why does this pull request show so many files? Compare it with the

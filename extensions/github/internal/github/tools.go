@@ -50,7 +50,7 @@ func validRepo(r string) bool {
 }
 
 func (c *Connector) Call(ctx context.Context, name string, args json.RawMessage) (string, error) {
-	if name == readtools.ReviewChangesTool || name == readtools.WorkReportTool || name == readtools.PullScopeTool {
+	if accountBoundTool(name) {
 		return c.accountRead(ctx, name, args, false)
 	}
 	var a struct {

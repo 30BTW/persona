@@ -3,10 +3,23 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/nwverse/persona-extensions/extensions/github/internal/readtools"
 )
+
+var errLowCheckQuota = errors.New("GitHub rate limit low")
+
+// The Assistant and the catalog must agree about which reads span
+// multiple requests under a single credential generation.
+func accountBoundTool(name string) bool {
+	switch name {
+	case readtools.ReviewChangesTool, readtools.WorkReportTool, readtools.PullScopeTool, readtools.CheckCompareTool:
+		return true
+	}
+	return false
+}
 
 // The token can be refreshed by other connector activity, even while no
 // account name is cached. Bind every step after the first identity lookup
@@ -18,6 +31,7 @@ func (c *Connector) accountRead(ctx context.Context, name string, args json.RawM
 	}
 	ctx = WithAuthEpoch(ctx, generation)
 	var session readSession
+	var limited bool
 	changed := func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -26,6 +40,10 @@ func (c *Connector) accountRead(ctx context.Context, name string, args json.RawM
 	request := readtools.Request(func(ctx context.Context, method, path string, h http.Header, out any) (int, http.Header, error) {
 		if method != http.MethodGet || changed() {
 			return 0, nil, ErrAccountChanged
+		}
+		if name == readtools.CheckCompareTool && c.ratesLow() {
+			limited = true
+			return 0, nil, errLowCheckQuota
 		}
 		code, headers, err := c.requestInSession(ctx, method, path, h, nil, out, &session)
 		if changed() {
@@ -44,6 +62,9 @@ func (c *Connector) accountRead(ctx context.Context, name string, args json.RawM
 	}
 	if changed() {
 		return "", ErrAccountChanged
+	}
+	if limited {
+		return "", errLowCheckQuota
 	}
 	return result, err
 }
