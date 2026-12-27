@@ -966,7 +966,7 @@ func (s *Service) pollRoleDeliveries(ctx context.Context) {
 		return
 	}
 	now := time.Now().UTC()
-	rolepipeline.PollPendingTodo(ctx, s.rolePipelines.Outstanding(), now, s.todoNow,
+	rolepipeline.PollPendingTodo(ctx, &s.rolePipelines, s.rolePipelines.Outstanding(), now, s.todoNow,
 		func(t Todo) rolepipeline.TaskFacts { return s.rolePipelineTaskFacts(ctx, t, now) },
 		func(ctx context.Context, id string, t Todo, p *assistantwire.RolePipeline, now time.Time) error {
 			if rolepipeline.PendingParallelStarts(p) {
