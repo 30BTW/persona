@@ -1,6 +1,7 @@
 package wa
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -8,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -192,6 +194,7 @@ type agentRunner struct {
 	routeCooldowns map[string]routeCooldownEntry
 	routeQueries   map[string]time.Time
 	sleepFn        func(context.Context, time.Duration) error
+	writeStateFn   func(path string, data []byte) error
 
 	wg sync.WaitGroup
 }
@@ -288,7 +291,7 @@ func (a *agentRunner) load() {
 	if a.file == "" {
 		return
 	}
-	raw, err := os.ReadFile(a.file)
+	raw, err := readPrivateRegularFileBounded(a.file, maxAgentStateBytes)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			a.logf("whatsapp agent: read state %s: %v", a.file, err)
@@ -399,17 +402,12 @@ func (a *agentRunner) saveChecked() error {
 	if a.file == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(a.file), 0o700); err != nil {
-		a.logf("whatsapp agent: mkdir state dir: %v", err)
-		return err
+	writeFn := a.writeStateFn
+	if writeFn == nil {
+		writeFn = atomicWritePrivateFile
 	}
-	tmp := a.file + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		a.logf("whatsapp agent: write state temp: %v", err)
-		return err
-	}
-	if err := os.Rename(tmp, a.file); err != nil {
-		a.logf("whatsapp agent: rename state: %v", err)
+	if err := writeFn(a.file, raw); err != nil {
+		a.logf("whatsapp agent: save state: %v", err)
 		return err
 	}
 	return nil
@@ -1280,12 +1278,24 @@ func (a *agentRunner) toolAgentReply(ctx context.Context, args json.RawMessage) 
 	if a == nil || !a.cfg().Agent {
 		return "", errors.New("/agent is off")
 	}
+	trimmed := bytes.TrimSpace(args)
+	if err := checkStrictJSONObject(trimmed, maxToolArgBytes, true, nil); err != nil {
+		return "", fmt.Errorf("arguments: %w", err)
+	}
 	var in struct {
 		Text    string `json:"text"`
 		Request string `json:"request"`
 		Final   *bool  `json:"final"`
 	}
-	if err := json.Unmarshal(args, &in); err != nil || strings.TrimSpace(in.Text) == "" {
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return "", fmt.Errorf("arguments: %w", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return "", errors.New("arguments: trailing data")
+	}
+	if strings.TrimSpace(in.Text) == "" {
 		return "", errors.New("text is required")
 	}
 	reqID := strings.TrimSpace(in.Request)
@@ -1418,15 +1428,28 @@ func (a *agentRunner) postReplyOpts(ctx context.Context, run *AgentRun, text str
 			a.mu.Unlock()
 			return errors.New("a different reply is still unconfirmed")
 		}
+		prevDigest := run.PendingBodyDigest
+		prevChunkIDs := append([]string(nil), run.PendingChunkIDs...)
+		prevSentChunks := run.PendingSentChunks
+		createdPlan := false
+		var addedSentKeys []string
 		if run.PendingBodyDigest != bodyDigest || len(run.PendingChunkIDs) != len(chunks) {
 			ids := make([]string, len(chunks))
 			for i := range chunks {
 				ids[i] = a.newMessageID()
+				k1 := a.msgKey(chatJID, ids[i])
+				if _, ok := a.sentIDs[k1]; !ok {
+					addedSentKeys = append(addedSentKeys, k1)
+				}
+				if _, ok := a.sentIDs[ids[i]]; !ok {
+					addedSentKeys = append(addedSentKeys, ids[i])
+				}
 				a.recordSentIDLocked(chatJID, ids[i], now)
 			}
 			run.PendingBodyDigest = bodyDigest
 			run.PendingChunkIDs = ids
 			run.PendingSentChunks = 0
+			createdPlan = true
 		}
 		startIdx := run.PendingSentChunks
 		if startIdx < 0 || startIdx > len(chunks) {
@@ -1447,6 +1470,18 @@ func (a *agentRunner) postReplyOpts(ctx context.Context, run *AgentRun, text str
 
 		for i := startIdx; i < len(chunks); i++ {
 			if a.conn == nil || a.conn.backend == nil || !a.conn.backend.IsConnected() {
+				if createdPlan && i == startIdx {
+					a.mu.Lock()
+					if a.runActiveLocked(run) && run.PendingBodyDigest == bodyDigest && run.PendingSentChunks == 0 {
+						run.PendingBodyDigest = prevDigest
+						run.PendingChunkIDs = prevChunkIDs
+						run.PendingSentChunks = prevSentChunks
+						for _, k := range addedSentKeys {
+							delete(a.sentIDs, k)
+						}
+					}
+					a.mu.Unlock()
+				}
 				return errNotConnected
 			}
 			msgID := chunkIDs[i]
@@ -1460,6 +1495,18 @@ func (a *agentRunner) postReplyOpts(ctx context.Context, run *AgentRun, text str
 			// Persist the stable stanza ID before WhatsApp can accept the message, so any retry
 			// after a timeout, disconnect, or process restart reuses the exact same ID.
 			if err := a.saveChecked(); err != nil {
+				if createdPlan && i == startIdx {
+					a.mu.Lock()
+					if a.runActiveLocked(run) && run.PendingBodyDigest == bodyDigest && run.PendingSentChunks == 0 {
+						run.PendingBodyDigest = prevDigest
+						run.PendingChunkIDs = prevChunkIDs
+						run.PendingSentChunks = prevSentChunks
+						for _, k := range addedSentKeys {
+							delete(a.sentIDs, k)
+						}
+					}
+					a.mu.Unlock()
+				}
 				return fmt.Errorf("persisting the reply identity before sending: %w", err)
 			}
 
@@ -1751,6 +1798,10 @@ func (a *agentRunner) working(ctx context.Context, run *AgentRun, now time.Time,
 		a.mu.Unlock()
 		return
 	}
+	prevWaiting := run.ProgressWaiting
+	prevSendID := run.ProgressSendID
+	prevTries := run.ProgressTries
+	prevRetryAt := run.ProgressRetryAt
 	if run.ProgressTries == 0 {
 		run.ProgressWaiting = waiting
 	}
@@ -1766,9 +1817,28 @@ func (a *agentRunner) working(ctx context.Context, run *AgentRun, now time.Time,
 	run.ProgressTries++
 	retry := now.Add(agentPostWait(run.ProgressTries)).UTC()
 	run.ProgressRetryAt = &retry
+	var addedKeys []string
+	k1 := a.msgKey(chatJID, sendID)
+	if _, ok := a.sentIDs[k1]; !ok {
+		addedKeys = append(addedKeys, k1)
+	}
+	if _, ok := a.sentIDs[sendID]; !ok {
+		addedKeys = append(addedKeys, sendID)
+	}
 	a.recordSentIDLocked(chatJID, sendID, now)
 	a.mu.Unlock()
 	if a.saveChecked() != nil {
+		a.mu.Lock()
+		if a.runActiveLocked(run) {
+			run.ProgressWaiting = prevWaiting
+			run.ProgressSendID = prevSendID
+			run.ProgressTries = prevTries
+			run.ProgressRetryAt = prevRetryAt
+			for _, k := range addedKeys {
+				delete(a.sentIDs, k)
+			}
+		}
+		a.mu.Unlock()
 		return
 	}
 

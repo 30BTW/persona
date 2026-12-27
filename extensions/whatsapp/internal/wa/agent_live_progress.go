@@ -127,6 +127,9 @@ func (a *agentRunner) updateLiveProgress(ctx context.Context, r *AgentRun, now t
 			a.mu.Unlock()
 			return
 		}
+		prevLiveSendID := r.LiveSendID
+		prevTries := r.ProgressTries
+		prevRetryAt := r.ProgressRetryAt
 		if r.LiveSendID == "" {
 			r.LiveSendID = a.newMessageID()
 		}
@@ -134,9 +137,27 @@ func (a *agentRunner) updateLiveProgress(ctx context.Context, r *AgentRun, now t
 		r.ProgressTries++
 		retry := now.Add(agentPostWait(r.ProgressTries)).UTC()
 		r.ProgressRetryAt = &retry
+		var addedKeys []string
+		k1 := a.msgKey(chatJID, sendID)
+		if _, ok := a.sentIDs[k1]; !ok {
+			addedKeys = append(addedKeys, k1)
+		}
+		if _, ok := a.sentIDs[sendID]; !ok {
+			addedKeys = append(addedKeys, sendID)
+		}
+		a.recordSentIDLocked(chatJID, sendID, now)
 		a.mu.Unlock()
-		a.recordSentID(chatJID, sendID)
 		if a.saveChecked() != nil {
+			a.mu.Lock()
+			if a.runActiveLocked(r) {
+				r.LiveSendID = prevLiveSendID
+				r.ProgressTries = prevTries
+				r.ProgressRetryAt = prevRetryAt
+				for _, k := range addedKeys {
+					delete(a.sentIDs, k)
+				}
+			}
+			a.mu.Unlock()
 			return
 		}
 

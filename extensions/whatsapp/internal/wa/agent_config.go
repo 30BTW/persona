@@ -3,7 +3,9 @@ package wa
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 	"unicode"
@@ -59,26 +61,64 @@ type rawConfigJSON struct {
 	AgentReplySuffix        *string                `json:"agent_reply_suffix"`
 }
 
+var knownConfigFields = makeKnownFoldedFields(
+	"triage_rules",
+	"quiet_presence",
+	"max_storage_mb",
+	"agent",
+	"agent_trigger_prefix",
+	"agent_trigger_self_mention",
+	"agent_prefix",
+	"agent_prefix_aliases",
+	"agent_routes_list_prefix",
+	"agent_prefix_routes",
+	"agent_model_aliases",
+	"agent_trusted_rules",
+	"agent_launcher",
+	"agent_machine",
+	"agent_launchers",
+	"agent_machines",
+	"agent_permission_mode",
+	"agent_live_progress",
+	"agent_continue",
+	"agent_continue_hours",
+	"agent_continue_gate",
+	"agent_continue_idle_hours",
+	"agent_continue_max_tokens",
+	"agent_reply_suffix",
+)
+
 // ParseConfig parses the extension configuration JSON from initialize.
 func ParseConfig(raw json.RawMessage) Config {
 	cfg, _ := parseConfigStrict(raw)
+	if cfg.MaxStorageMB < 16 || cfg.MaxStorageMB > 1024 {
+		cfg.MaxStorageMB = DefaultConfig().MaxStorageMB
+	}
 	return cfg
 }
 
 func parseConfigStrict(raw json.RawMessage) (Config, error) {
 	cfg := DefaultConfig()
 	cfg.TriageRules = pluginkit.TriageRules(raw)
-	if len(bytes.TrimSpace(raw)) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return cfg, nil
 	}
-	var c rawConfigJSON
-	if err := json.Unmarshal(raw, &c); err != nil {
+	if err := checkStrictJSONObject(trimmed, maxConfigJSONBytes, false, knownConfigFields); err != nil {
 		return cfg, fmt.Errorf("invalid configuration JSON: %w", err)
+	}
+	var c rawConfigJSON
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	if err := dec.Decode(&c); err != nil {
+		return cfg, fmt.Errorf("invalid configuration JSON: %w", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return cfg, fmt.Errorf("invalid configuration JSON: trailing data")
 	}
 	if c.QuietPresence != nil {
 		cfg.QuietPresence = *c.QuietPresence
 	}
-	if c.MaxStorageMB != nil && *c.MaxStorageMB >= 16 && *c.MaxStorageMB <= 1024 {
+	if c.MaxStorageMB != nil {
 		cfg.MaxStorageMB = *c.MaxStorageMB
 	}
 	if c.Agent != nil {
@@ -158,6 +198,9 @@ func ValidateConfigJSON(raw json.RawMessage) error {
 
 // Validate checks all /agent settings for consistency and safety, matching the existing Feishu extension's rules.
 func (c Config) Validate() error {
+	if c.MaxStorageMB != 0 && (c.MaxStorageMB < 16 || c.MaxStorageMB > 1024) {
+		return fmt.Errorf("max_storage_mb must be between 16 and 1024")
+	}
 	if err := c.validateAgentReplySuffix(); err != nil {
 		return err
 	}
@@ -207,14 +250,14 @@ func (c Config) agentPrimaryPrefix() string {
 func (c Config) agentDefaultPrefixes() []string {
 	primary := c.agentPrimaryPrefix()
 	out := make([]string, 0, 1+len(c.AgentPrefixAliases))
-	seen := map[string]bool{strings.ToLower(primary): true}
+	seen := map[string]bool{foldJSONKey(primary): true}
 	out = append(out, primary)
 	for _, raw := range c.AgentPrefixAliases {
 		p := strings.TrimSpace(raw)
 		if p == "" {
 			continue
 		}
-		key := strings.ToLower(p)
+		key := foldJSONKey(p)
 		if seen[key] {
 			continue
 		}
@@ -365,7 +408,7 @@ func validateSingleAgentPrefix(prefix, field, suffix string, forbidKVDelims bool
 		return fmt.Errorf("%s must not start with @", field)
 	}
 	for _, r := range p {
-		if unicode.IsSpace(r) || unicode.IsControl(r) {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || isBiDiControl(r) || isLineBreakControl(r) {
 			return fmt.Errorf("%s must not contain whitespace or control characters", field)
 		}
 		if forbidKVDelims && (r == '=' || r == ':' || r == '：' || r == ',' || r == '，') {

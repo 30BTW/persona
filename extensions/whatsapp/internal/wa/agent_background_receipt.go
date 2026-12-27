@@ -59,6 +59,10 @@ func (a *agentRunner) waitBackground(ctx context.Context, r *AgentRun, observed 
 		a.mu.Unlock()
 		return true
 	}
+	prevBGWait := r.BackgroundWaitSince
+	prevEmptySince := r.EmptySince
+	prevFallbackBody := r.PendingFallbackBody
+	prevFallbackErr := r.PendingFallbackError
 	first := r.BackgroundWaitSince == nil
 	if first {
 		t := now.UTC()
@@ -82,6 +86,14 @@ func (a *agentRunner) waitBackground(ctx context.Context, r *AgentRun, observed 
 	notify := track && !r.Working && age >= agentBusyFeedbackAfter
 	a.mu.Unlock()
 	if changed && a.saveChecked() != nil {
+		a.mu.Lock()
+		if a.runActiveLocked(r) {
+			r.BackgroundWaitSince = prevBGWait
+			r.EmptySince = prevEmptySince
+			r.PendingFallbackBody = prevFallbackBody
+			r.PendingFallbackError = prevFallbackErr
+		}
+		a.mu.Unlock()
 		return true
 	}
 	if expired {

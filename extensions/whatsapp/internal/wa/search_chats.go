@@ -58,6 +58,9 @@ type chatCandidate struct {
 func (s *Store) LocalMessageCounts(jids []string) (map[string]int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, errStoreClosed
+	}
 	return s.localMessageCountsLocked(jids)
 }
 
@@ -120,6 +123,9 @@ func (s *Store) SearchChats(query, chatJID string, limit int) ([]ChatMatch, erro
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, errStoreClosed
+	}
 
 	cands := map[string]*chatCandidate{}
 	if err := s.collectChatCandidatesLocked(terms, phoneDigits, chatJID, cands); err != nil {

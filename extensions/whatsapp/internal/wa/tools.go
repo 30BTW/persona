@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -90,36 +89,46 @@ type toolArgs struct {
 	Emoji           *string    `json:"emoji"`
 }
 
-var allowedArgNames = func() map[string]bool {
-	t := reflect.TypeFor[toolArgs]()
-	out := make(map[string]bool, t.NumField())
-	for i := range t.NumField() {
-		out[t.Field(i).Tag.Get("json")] = true
-	}
-	return out
-}()
+var toolAllowedArgNames = map[string]map[string]bool{
+	"whatsapp_list_chats":       {"limit": true, "unread_only": true, "include_archived": true, "kind": true},
+	"whatsapp_read_messages":    {"chat": true, "limit": true, "before": true, "since": true, "until": true},
+	"whatsapp_search_messages":  {"query": true, "chat": true, "limit": true, "since": true, "until": true},
+	"whatsapp_get_message":      {"chat": true, "id": true},
+	"whatsapp_list_contacts":    {"query": true, "limit": true},
+	"whatsapp_history_backfill": {"chat": true, "count": true, "before": true},
+	"whatsapp_send":             {"chat": true, "text": true, "reply_to": true},
+	"whatsapp_react":            {"chat": true, "id": true, "emoji": true},
+	"whatsapp_mark_read":        {"chat": true, "ids": true},
+}
 
-func parseToolArgs(args json.RawMessage) (toolArgs, error) {
+func parseToolArgsFor(name string, args json.RawMessage) (toolArgs, error) {
 	var a toolArgs
-	if len(bytes.TrimSpace(args)) == 0 {
+	allowed, ok := toolAllowedArgNames[name]
+	if !ok {
+		return a, fmt.Errorf("unknown tool %s", name)
+	}
+	trimmed := bytes.TrimSpace(args)
+	if len(trimmed) == 0 {
 		return a, nil
 	}
-	// Reject keys whose case doesn't match the schema exactly (matches Telegram's gate guarantee).
+	if err := checkStrictJSONObject(trimmed, maxToolArgBytes, true, nil); err != nil {
+		return a, fmt.Errorf("arguments: %w", err)
+	}
 	var rawKeys map[string]json.RawMessage
-	if err := json.NewDecoder(bytes.NewReader(args)).Decode(&rawKeys); err != nil {
+	if err := json.Unmarshal(trimmed, &rawKeys); err != nil {
 		return a, fmt.Errorf("arguments: %w", err)
 	}
 	for k := range rawKeys {
-		if !allowedArgNames[k] {
+		if !allowed[k] {
 			return a, fmt.Errorf("arguments: unknown field %q", k)
 		}
 	}
-	dec := json.NewDecoder(bytes.NewReader(args))
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&a); err != nil {
 		return a, fmt.Errorf("arguments: %w", err)
 	}
-	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return a, errors.New("arguments: trailing data")
 	}
 	return a, nil
@@ -306,7 +315,7 @@ func (c *Conn) Call(ctx context.Context, name string, args json.RawMessage) (str
 	if c.store == nil {
 		return "", errNotConnected
 	}
-	a, err := parseToolArgs(args)
+	a, err := parseToolArgsFor(name, args)
 	if err != nil {
 		return "", err
 	}
@@ -625,7 +634,7 @@ func (c *Conn) planWrite(name string, rawArgs json.RawMessage) (plannedWrite, er
 	if !slices.Contains(spec.WriteActions, name) {
 		return plannedWrite{}, fmt.Errorf("unknown action %s", name)
 	}
-	a, err := parseToolArgs(rawArgs)
+	a, err := parseToolArgsFor(name, rawArgs)
 	if err != nil {
 		return plannedWrite{}, err
 	}
@@ -640,6 +649,9 @@ func (c *Conn) planWrite(name string, rawArgs json.RawMessage) (plannedWrite, er
 		if strings.TrimSpace(a.Text) == "" {
 			return pw, errors.New("text is required")
 		}
+		if hasUnsafeMultilineControl(a.Text) {
+			return pw, errors.New("text contains unsupported control or bidirectional characters")
+		}
 		u16 := 0
 		for _, r := range a.Text {
 			u16 += utf16.RuneLen(r)
@@ -648,6 +660,9 @@ func (c *Conn) planWrite(name string, rawArgs json.RawMessage) (plannedWrite, er
 			return pw, fmt.Errorf("text has %d characters; WhatsApp allows at most %d per message", u16, textMost)
 		}
 		if rid := strings.TrimSpace(string(a.ReplyTo)); rid != "" {
+			if hasUnsafeSingleLineControl(rid) {
+				return pw, errors.New("reply_to contains unsupported control or bidirectional characters")
+			}
 			if c.store != nil {
 				if m, ok, err := c.store.GetMessage(ch.JID, rid); err == nil && ok {
 					pw.replyTo = &m
@@ -663,10 +678,16 @@ func (c *Conn) planWrite(name string, rawArgs json.RawMessage) (plannedWrite, er
 		if id == "" {
 			return pw, errors.New("id is required")
 		}
+		if hasUnsafeSingleLineControl(id) {
+			return pw, errors.New("id contains unsupported control or bidirectional characters")
+		}
 		if a.Emoji == nil {
 			return pw, errors.New("emoji is required (pass empty string to remove reaction)")
 		}
 		emoji := strings.TrimSpace(*a.Emoji)
+		if hasUnsafeSingleLineControl(emoji) {
+			return pw, errors.New("emoji contains unsupported control or bidirectional characters")
+		}
 		if emoji != "" && utf8.RuneCountInString(emoji) > 8 {
 			return pw, errors.New("emoji must be a single emoji (e.g. 👍) or empty string")
 		}
@@ -685,12 +706,23 @@ func (c *Conn) planWrite(name string, rawArgs json.RawMessage) (plannedWrite, er
 			return pw, fmt.Errorf("ids: at most %d message ids at once", markReadIDsMost)
 		}
 		for _, id := range a.IDs {
-			if strings.TrimSpace(id) == "" {
+			trimmedID := strings.TrimSpace(id)
+			if trimmedID == "" {
 				return pw, errors.New("ids must not contain empty strings")
+			}
+			if hasUnsafeSingleLineControl(trimmedID) {
+				return pw, errors.New("ids must not contain unsupported control or bidirectional characters")
 			}
 		}
 	}
 	return pw, nil
+}
+
+func safeChatLabel(ch Chat) string {
+	if s := sanitizeSingleLine(ch.Name); s != "" {
+		return s
+	}
+	return ch.JID
 }
 
 func calledChat(ch Chat) string {
@@ -698,14 +730,15 @@ func calledChat(ch Chat) string {
 	if ch.Kind == "group" {
 		kind = "群"
 	}
-	return fmt.Sprintf("%s（%s · %s）", ch.Name, kind, ch.JID)
+	return fmt.Sprintf("%s（%s · %s）", safeChatLabel(ch), kind, ch.JID)
 }
 
 func audienceOf(ch Chat) string {
+	name := safeChatLabel(ch)
 	if ch.Kind == "group" {
-		return ch.Name + "的所有成员"
+		return name + "的所有成员"
 	}
-	return ch.Name
+	return name
 }
 
 // Describe builds the offline phone confirmation card for every WhatsApp write action.
@@ -718,9 +751,10 @@ func (c *Conn) Describe(_ context.Context, name string, args json.RawMessage) (c
 	switch name {
 	case "whatsapp_send":
 		if pw.replyTo != nil {
-			if pw.replyTo.Text != "" {
+			safeQuote := sanitizeSingleLine(pw.replyTo.Text)
+			if safeQuote != "" {
 				return act, fmt.Sprintf("用你的 WhatsApp 回复 %s 里的消息 %s（「%s」）：\n\n%s",
-					calledChat(pw.chat), pw.replyTo.ID, clipRunes(oneLine(pw.replyTo.Text), 40), pw.args.Text), nil
+					calledChat(pw.chat), pw.replyTo.ID, clipRunes(safeQuote, 40), pw.args.Text), nil
 			}
 			return act, fmt.Sprintf("用你的 WhatsApp 回复 %s 里的消息 %s：\n\n%s",
 				calledChat(pw.chat), pw.replyTo.ID, pw.args.Text), nil

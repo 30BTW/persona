@@ -123,13 +123,26 @@ func (it *AgentRouteConfigItem) UnmarshalJSON(data []byte) error {
 	if trimmed[0] != '{' {
 		return fmt.Errorf("route item must be an object or legacy string")
 	}
+	if err := checkStrictJSONObject(trimmed, maxConfigJSONBytes, true, nil); err != nil {
+		return err
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(trimmed, &fields); err != nil {
 		return err
 	}
 	out := AgentRouteConfigItem{fromObject: true}
 	seen := map[string]bool{}
+	claimField := func(canonical string) error {
+		if seen[canonical] {
+			return fmt.Errorf("sets %q more than once", canonical)
+		}
+		seen[canonical] = true
+		return nil
+	}
 	setStr := func(canonical, rawKey string, rawVal json.RawMessage) (string, error) {
+		if err := claimField(canonical); err != nil {
+			return "", err
+		}
 		if bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
 			return "", nil
 		}
@@ -137,14 +150,10 @@ func (it *AgentRouteConfigItem) UnmarshalJSON(data []byte) error {
 		if err := json.Unmarshal(rawVal, &s); err != nil {
 			return "", fmt.Errorf("field %q must be a string", rawKey)
 		}
-		if seen[canonical] {
-			return "", fmt.Errorf("sets %q more than once", canonical)
-		}
-		seen[canonical] = true
 		return strings.TrimSpace(s), nil
 	}
 	for k, v := range fields {
-		switch strings.ToLower(strings.TrimSpace(k)) {
+		switch k {
 		case "prefix":
 			s, err := setStr("prefix", k, v)
 			if err != nil {
@@ -200,6 +209,9 @@ func (it *AgentRouteConfigItem) UnmarshalJSON(data []byte) error {
 			}
 			out.PermissionMode = s
 		case "promote":
+			if err := claimField("promote"); err != nil {
+				return err
+			}
 			b, err := decodeStrictRouteBool(v, k)
 			if err != nil {
 				return err
@@ -212,24 +224,36 @@ func (it *AgentRouteConfigItem) UnmarshalJSON(data []byte) error {
 			}
 			out.Fallbacks = s
 		case "retry_max_attempts":
+			if err := claimField("retry_max_attempts"); err != nil {
+				return err
+			}
 			n, err := decodeStrictRouteInt(v, k)
 			if err != nil {
 				return err
 			}
 			out.RetryMaxAttempts = n
 		case "retry_base_ms":
+			if err := claimField("retry_base_ms"); err != nil {
+				return err
+			}
 			n, err := decodeStrictRouteInt(v, k)
 			if err != nil {
 				return err
 			}
 			out.RetryBaseMs = n
 		case "retry_max_ms":
+			if err := claimField("retry_max_ms"); err != nil {
+				return err
+			}
 			n, err := decodeStrictRouteInt(v, k)
 			if err != nil {
 				return err
 			}
 			out.RetryMaxMs = n
 		case "cooldown_seconds":
+			if err := claimField("cooldown_seconds"); err != nil {
+				return err
+			}
 			n, err := decodeStrictRouteInt(v, k)
 			if err != nil {
 				return err
@@ -290,26 +314,53 @@ func parseRouteFallbackCandidate(entry, listField, prefix string, isAlias bool) 
 		if val == "" {
 			return agentRouteCandidate{}, fmt.Errorf("%s: %q fallback %q must not be empty", listField, prefix, key)
 		}
+		claimFallbackKey := func(canon string) error {
+			if seen[canon] {
+				return fmt.Errorf("%s: %q fallback sets %s more than once", listField, prefix, canon)
+			}
+			seen[canon] = true
+			return nil
+		}
 		switch key {
 		case "target":
-			if seen["target"] {
-				return agentRouteCandidate{}, fmt.Errorf("%s: %q fallback sets target more than once", listField, prefix)
+			if err := claimFallbackKey("target"); err != nil {
+				return agentRouteCandidate{}, err
 			}
-			seen["target"] = true
 			cand.Target = strings.ToLower(val)
 		case "launcher":
+			if err := claimFallbackKey("launcher"); err != nil {
+				return agentRouteCandidate{}, err
+			}
 			cand.Launcher = val
 		case "model":
+			if err := claimFallbackKey("model"); err != nil {
+				return agentRouteCandidate{}, err
+			}
 			cand.Model = val
 		case "effort":
+			if err := claimFallbackKey("effort"); err != nil {
+				return agentRouteCandidate{}, err
+			}
 			cand.Effort = val
 		case "host":
+			if err := claimFallbackKey("host"); err != nil {
+				return agentRouteCandidate{}, err
+			}
 			cand.Host = val
 		case "machine", "machine_id":
+			if err := claimFallbackKey("machine"); err != nil {
+				return agentRouteCandidate{}, err
+			}
 			cand.Machine = val
 		case "dir", "cwd":
+			if err := claimFallbackKey("dir"); err != nil {
+				return agentRouteCandidate{}, err
+			}
 			cand.Dir = val
 		case "permission_mode":
+			if err := claimFallbackKey("permission_mode"); err != nil {
+				return agentRouteCandidate{}, err
+			}
 			cand.PermissionMode = val
 		default:
 			return agentRouteCandidate{}, fmt.Errorf("%s: %q fallback has unknown key %q", listField, prefix, key)

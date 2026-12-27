@@ -49,19 +49,25 @@ type sqliteSerializer interface {
 type DeviceVault struct {
 	secrets connector.Secrets
 
-	mu        sync.Mutex
-	db        *sql.DB
-	container *sqlstore.Container
-	meta      vaultBlob
-	dirty     atomic.Bool
-	notify    chan struct{}
-	closed    bool
+	persistMu  sync.Mutex
+	mu         sync.Mutex
+	db         *sql.DB
+	container  *sqlstore.Container
+	meta       vaultBlob
+	gen        uint64
+	commitSeq  atomic.Uint64
+	flushedSeq atomic.Uint64
+	notify     chan struct{}
+	closed     bool
 }
 
 // OpenDeviceVault initializes an in-memory SQLite device database, restores any previously saved
 // encrypted state from secrets, upgrades the whatsmeow schema, and hooks SQLite commits so every
 // key/session mutation marks the vault dirty for persistence.
 func OpenDeviceVault(ctx context.Context, secrets connector.Secrets) (*DeviceVault, error) {
+	if isNilInterface(secrets) {
+		secrets = nil
+	}
 	v := &DeviceVault{
 		secrets: secrets,
 		notify:  make(chan struct{}, 1),
@@ -73,6 +79,9 @@ func OpenDeviceVault(ctx context.Context, secrets connector.Secrets) (*DeviceVau
 		if err != nil {
 			return nil, fmt.Errorf("load encrypted WhatsApp session: %w", err)
 		}
+	}
+	if len(raw) > maxVaultRawSize {
+		return nil, fmt.Errorf("stored WhatsApp session exceeds %d bytes", maxVaultRawSize)
 	}
 	if len(raw) > 0 {
 		var blob vaultBlob
@@ -126,11 +135,7 @@ func (v *DeviceVault) openDB(ctx context.Context, compressed []byte) error {
 
 	// Register commit hook after upgrade so live key/session changes trigger persistence.
 	if err := registerCommitHook(ctx, db, func() int32 {
-		v.dirty.Store(true)
-		select {
-		case v.notify <- struct{}{}:
-		default:
-		}
+		v.markDirty()
 		return 0
 	}); err != nil {
 		_ = db.Close()
@@ -184,6 +189,28 @@ func (v *DeviceVault) Meta() (account, jid, lid, pushName string) {
 	return v.meta.Account, v.meta.JID, v.meta.LID, v.meta.PushName
 }
 
+func (v *DeviceVault) markDirty() {
+	v.commitSeq.Add(1)
+	if v.notify != nil {
+		select {
+		case v.notify <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (v *DeviceVault) advanceFlushed(seq uint64) {
+	for {
+		cur := v.flushedSeq.Load()
+		if cur >= seq {
+			return
+		}
+		if v.flushedSeq.CompareAndSwap(cur, seq) {
+			return
+		}
+	}
+}
+
 // SetMeta updates the account metadata stored alongside the encrypted device DB.
 func (v *DeviceVault) SetMeta(account, jid, lid, pushName string) {
 	v.mu.Lock()
@@ -194,11 +221,7 @@ func (v *DeviceVault) SetMeta(account, jid, lid, pushName string) {
 	v.meta.PushName = pushName
 	v.mu.Unlock()
 	if changed {
-		v.dirty.Store(true)
-		select {
-		case v.notify <- struct{}{}:
-		default:
-		}
+		v.markDirty()
 	}
 }
 
@@ -209,31 +232,43 @@ func (v *DeviceVault) NotifyChan() <-chan struct{} {
 
 // Dirty reports whether uncommitted changes are waiting to be flushed to Hub secrets.
 func (v *DeviceVault) Dirty() bool {
-	return v.dirty.Load()
+	return v.commitSeq.Load() > v.flushedSeq.Load()
 }
 
 // Flush serializes the in-memory device SQLite DB, compresses it, and saves it to the hub's
 // encrypted connector_secrets store. Does nothing if the device is not paired yet unless force is true.
 func (v *DeviceVault) Flush(ctx context.Context, force bool) error {
 	if v.secrets == nil {
-		v.dirty.Store(false)
+		v.advanceFlushed(v.commitSeq.Load())
 		return nil
 	}
-	if !force && !v.dirty.Load() {
+	if !force && !v.Dirty() {
+		return nil
+	}
+	v.persistMu.Lock()
+	defer v.persistMu.Unlock()
+
+	if !force && !v.Dirty() {
 		return nil
 	}
 	v.mu.Lock()
-	if v.closed || v.db == nil {
+	if v.closed || v.db == nil || v.container == nil {
 		v.mu.Unlock()
 		return nil
 	}
+	seq := v.commitSeq.Load()
+	gen := v.gen
 	db := v.db
 	meta := v.meta
 	v.mu.Unlock()
 
 	// Only persist once a paired device exists (avoid storing empty unpaired noise keys).
 	if !v.HasPairedDevice(ctx) {
-		v.dirty.Store(false)
+		v.mu.Lock()
+		if v.gen == gen {
+			v.advanceFlushed(seq)
+		}
+		v.mu.Unlock()
 		return nil
 	}
 
@@ -260,7 +295,11 @@ func (v *DeviceVault) Flush(ctx context.Context, force bool) error {
 	if err := v.secrets.Save(ctx, payload); err != nil {
 		return fmt.Errorf("save encrypted WhatsApp session: %w", err)
 	}
-	v.dirty.Store(false)
+	v.mu.Lock()
+	if v.gen == gen {
+		v.advanceFlushed(seq)
+	}
+	v.mu.Unlock()
 	return nil
 }
 
@@ -298,7 +337,7 @@ func (v *DeviceVault) RunFlusher(ctx context.Context, debounce time.Duration) {
 		case <-timerC:
 			timer = nil
 			timerC = nil
-			if v.dirty.Load() {
+			if v.Dirty() {
 				fctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				_ = v.Flush(fctx, false)
 				cancel()
@@ -310,20 +349,24 @@ func (v *DeviceVault) RunFlusher(ctx context.Context, debounce time.Duration) {
 // Clear deletes the stored encrypted secret from the hub and replaces the in-memory device DB
 // with a fresh empty database ready for a new login.
 func (v *DeviceVault) Clear(ctx context.Context) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
+	v.persistMu.Lock()
+	defer v.persistMu.Unlock()
+
 	if v.secrets != nil {
 		if err := v.secrets.Delete(ctx); err != nil {
 			return fmt.Errorf("delete encrypted WhatsApp session: %w", err)
 		}
 	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	if v.db != nil {
 		_ = v.db.Close()
 		v.db = nil
 		v.container = nil
 	}
 	v.meta = vaultBlob{}
-	v.dirty.Store(false)
+	v.gen++
+	v.advanceFlushed(v.commitSeq.Load())
 	if v.closed {
 		return nil
 	}
@@ -332,12 +375,16 @@ func (v *DeviceVault) Clear(ctx context.Context) error {
 
 // Close flushes pending state (if paired) and closes the in-memory database.
 func (v *DeviceVault) Close(ctx context.Context) error {
-	if v.dirty.Load() {
+	if v.Dirty() {
 		_ = v.Flush(ctx, false)
 	}
+	v.persistMu.Lock()
+	defer v.persistMu.Unlock()
+
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.closed = true
+	v.gen++
 	if v.db != nil {
 		err := v.db.Close()
 		v.db = nil

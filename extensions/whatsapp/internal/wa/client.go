@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +46,7 @@ type waClient struct {
 	cb          BackendCallbacks
 	proxy       ProxyConfig
 	flushCancel context.CancelFunc
+	flushDone   chan struct{}
 }
 
 // NewWhatsmeowBackend initializes the encrypted Hub DeviceVault and returns a real whatsmeow Backend.
@@ -54,11 +57,16 @@ func NewWhatsmeowBackend(ctx context.Context, secrets connector.Secrets, idx *St
 		return nil, err
 	}
 	fctx, fcancel := context.WithCancel(context.Background())
-	go vault.RunFlusher(fctx, 2*time.Second)
+	fdone := make(chan struct{})
+	go func() {
+		defer close(fdone)
+		vault.RunFlusher(fctx, 2*time.Second)
+	}()
 	return &waClient{
 		vault:       vault,
 		store:       idx,
 		flushCancel: fcancel,
+		flushDone:   fdone,
 	}, nil
 }
 
@@ -101,12 +109,17 @@ func (w *waClient) Connect(ctx context.Context, quietPresence bool, cb BackendCa
 	}
 
 	w.mu.Lock()
+	prevCli, prevHID := w.cli, w.handlerID
 	w.cli = cli
 	w.quiet = quietPresence
 	w.cb = cb
 	w.proxy = px
 	w.connected = false
 	w.mu.Unlock()
+	if prevCli != nil && prevCli != cli {
+		prevCli.RemoveEventHandler(prevHID)
+		prevCli.Disconnect()
+	}
 
 	doneCh := make(chan error, 1)
 	finish := func(err error) {
@@ -347,6 +360,9 @@ func (w *waClient) syncMetadataAfterConnect(ctx context.Context, cli *whatsmeow.
 	if cli.Store != nil && cli.Store.Contacts != nil && cb.OnContact != nil {
 		if all, err := cli.Store.Contacts.GetAllContacts(ctx); err == nil {
 			for jid, info := range all {
+				if ctx.Err() != nil {
+					return
+				}
 				canon := w.canonicalize(cli, jid)
 				if !IsPhoneJID(canon) && !IsLID(canon) {
 					continue
@@ -363,12 +379,15 @@ func (w *waClient) syncMetadataAfterConnect(ctx context.Context, cli *whatsmeow.
 		}
 	}
 	// Sync joined groups for authoritative group subjects and member counts.
-	if cb.OnGroup != nil {
+	if cb.OnGroup != nil && ctx.Err() == nil {
 		gctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		groups, err := cli.GetJoinedGroups(gctx)
 		cancel()
 		if err == nil {
 			for _, g := range groups {
+				if ctx.Err() != nil {
+					return
+				}
 				if g == nil || g.JID.IsEmpty() {
 					continue
 				}
@@ -776,6 +795,25 @@ func (w *waClient) RequestHistorySync(ctx context.Context, anchor BackfillAnchor
 	return err
 }
 
+func validateAvatarURL(raw string) error {
+	if raw == "" || hasUnsafeSingleLineControl(raw) {
+		return errors.New("avatar URL is invalid")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.User != nil {
+		return errors.New("avatar URL must use HTTPS without credentials")
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" || net.ParseIP(host) != nil {
+		return errors.New("avatar URL host is not allowed")
+	}
+	if host == "web.whatsapp.com" || host == "whatsapp.net" || host == "whatsapp.com" ||
+		strings.HasSuffix(host, ".whatsapp.net") || strings.HasSuffix(host, ".whatsapp.com") {
+		return nil
+	}
+	return errors.New("avatar URL host is outside WhatsApp domains")
+}
+
 func (w *waClient) FetchAvatar(ctx context.Context, jidStr string) (*AvatarData, error) {
 	cli, err := w.activeClient()
 	if err != nil {
@@ -795,17 +833,21 @@ func (w *waClient) FetchAvatar(ctx context.Context, jidStr string) (*AvatarData,
 	if pic == nil || pic.URL == "" {
 		return nil, nil
 	}
+	if err := validateAvatarURL(pic.URL); err != nil {
+		return nil, err
+	}
 	w.mu.Lock()
 	px := w.proxy
 	w.mu.Unlock()
 	hc := px.HTTPClient(20 * time.Second)
+	defer hc.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pic.URL, nil)
 	if err != nil {
-		return nil, err
+		return nil, errors.New(scrubError(err))
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errors.New(scrubError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -858,6 +900,12 @@ func (w *waClient) Close(ctx context.Context) error {
 	if w.flushCancel != nil {
 		w.flushCancel()
 	}
+	if w.flushDone != nil {
+		select {
+		case <-w.flushDone:
+		case <-ctx.Done():
+		}
+	}
 	return w.vault.Close(ctx)
 }
 
@@ -903,6 +951,7 @@ func (w *waClient) StartLogin(ctx context.Context) (LoginSession, error) {
 		vault:   w.vault,
 		cli:     cli,
 		cancel:  cancel,
+		aborted: make(chan struct{}),
 		events:  make(chan LoginEvent, 16),
 		readyCh: make(chan struct{}),
 		connCh:  make(chan struct{}, 1),
@@ -933,16 +982,25 @@ type waLoginSession struct {
 	cli     *whatsmeow.Client
 	hid     uint32
 	cancel  context.CancelFunc
+	aborted chan struct{}
 	events  chan LoginEvent
 	readyCh chan struct{}
 	connCh  chan struct{}
 
 	readyOnce sync.Once
+	abortOnce sync.Once
 	closeOnce sync.Once
 }
 
 func (s *waLoginSession) markReady() {
 	s.readyOnce.Do(func() { close(s.readyCh) })
+}
+
+func (s *waLoginSession) emitTerminal(evt LoginEvent) {
+	select {
+	case s.events <- evt:
+	case <-s.aborted:
+	}
 }
 
 func (s *waLoginSession) pump(ctx context.Context, qrCh <-chan whatsmeow.QRChannelItem) {
@@ -958,30 +1016,39 @@ func (s *waLoginSession) pump(ctx context.Context, qrCh <-chan whatsmeow.QRChann
 		case "success":
 			s.markReady()
 			// Wait briefly for post-pair reconnect so whatsmeow finishes saving device state into sqlstore.
+			timer := time.NewTimer(3 * time.Second)
 			select {
 			case <-s.connCh:
-			case <-time.After(3 * time.Second):
+				timer.Stop()
+			case <-timer.C:
 			case <-ctx.Done():
+				timer.Stop()
+				s.stopClient()
+				return
+			}
+			if ctx.Err() != nil {
+				s.stopClient()
+				return
 			}
 			jid := CanonicalJIDFromTypes(s.cli.Store.GetJID())
 			lid := CanonicalJIDFromTypes(s.cli.Store.GetLID())
 			push := strings.TrimSpace(s.cli.Store.PushName)
 			account := formatAccountLabel(push, jid)
 			s.vault.SetMeta(account, jid, lid, push)
-			fctx, fcancel := context.WithTimeout(context.Background(), 10*time.Second)
+			fctx, fcancel := context.WithTimeout(ctx, 10*time.Second)
 			flushErr := s.vault.Flush(fctx, true)
 			fcancel()
 			s.stopClient()
 			if flushErr != nil {
-				s.events <- LoginEvent{Err: flushErr}
+				s.emitTerminal(LoginEvent{Err: flushErr})
 				return
 			}
-			s.events <- LoginEvent{Paired: true, Account: account, JID: jid, LID: lid}
+			s.emitTerminal(LoginEvent{Paired: true, Account: account, JID: jid, LID: lid})
 			return
 		case "timeout":
 			s.markReady()
 			s.stopClient()
-			s.events <- LoginEvent{Err: errors.New("配对已超时，请重新获取二维码或配对码")}
+			s.emitTerminal(LoginEvent{Err: errors.New("配对已超时，请重新获取二维码或配对码")})
 			return
 		case whatsmeow.QRChannelEventError:
 			s.markReady()
@@ -990,12 +1057,12 @@ func (s *waLoginSession) pump(ctx context.Context, qrCh <-chan whatsmeow.QRChann
 			if err == nil {
 				err = errors.New("WhatsApp 配对失败")
 			}
-			s.events <- LoginEvent{Err: err}
+			s.emitTerminal(LoginEvent{Err: err})
 			return
 		default:
 			s.markReady()
 			s.stopClient()
-			s.events <- LoginEvent{Err: fmt.Errorf("WhatsApp 登录中断（%s）", item.Event)}
+			s.emitTerminal(LoginEvent{Err: fmt.Errorf("WhatsApp 登录中断（%s）", item.Event)})
 			return
 		}
 	}
@@ -1007,11 +1074,13 @@ func (s *waLoginSession) Events() <-chan LoginEvent {
 }
 
 func (s *waLoginSession) RequestPairCode(ctx context.Context, phoneDigits string) (string, error) {
+	timer := time.NewTimer(15 * time.Second)
+	defer timer.Stop()
 	select {
 	case <-s.readyCh:
 	case <-ctx.Done():
 		return "", ctx.Err()
-	case <-time.After(15 * time.Second):
+	case <-timer.C:
 		return "", errors.New("连接 WhatsApp 超时，无法申请配对码")
 	}
 	code, err := s.cli.PairPhone(ctx, phoneDigits, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
@@ -1023,13 +1092,18 @@ func (s *waLoginSession) RequestPairCode(ctx context.Context, phoneDigits string
 
 func (s *waLoginSession) stopClient() {
 	s.closeOnce.Do(func() {
-		s.cancel()
-		s.cli.RemoveEventHandler(s.hid)
-		s.cli.Disconnect()
+		if s.cancel != nil {
+			s.cancel()
+		}
+		if s.cli != nil {
+			s.cli.RemoveEventHandler(s.hid)
+			s.cli.Disconnect()
+		}
 	})
 }
 
 func (s *waLoginSession) Cancel() {
+	s.abortOnce.Do(func() { close(s.aborted) })
 	s.stopClient()
 }
 

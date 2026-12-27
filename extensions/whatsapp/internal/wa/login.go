@@ -34,6 +34,8 @@ type pendingLogin struct {
 	mode    string // stepQR | stepCode
 	session LoginSession
 	started time.Time
+	notify  chan struct{}
+	done    chan struct{}
 
 	mu      sync.Mutex
 	qrCode  string
@@ -43,9 +45,26 @@ type pendingLogin struct {
 	jid     string
 	lid     string
 	err     error
+	closed  bool
+}
+
+func newPendingLogin(mode string, session LoginSession, started time.Time) *pendingLogin {
+	return &pendingLogin{
+		mode:    mode,
+		session: session,
+		started: started,
+		notify:  make(chan struct{}, 1),
+		done:    make(chan struct{}),
+	}
 }
 
 func (p *pendingLogin) watch() {
+	defer func() {
+		p.mu.Lock()
+		p.closed = true
+		p.mu.Unlock()
+		close(p.done)
+	}()
 	for evt := range p.session.Events() {
 		p.mu.Lock()
 		if evt.QRCode != "" {
@@ -61,16 +80,20 @@ func (p *pendingLogin) watch() {
 			p.err = evt.Err
 		}
 		p.mu.Unlock()
+		select {
+		case p.notify <- struct{}{}:
+		default:
+		}
 		if evt.Paired || evt.Err != nil {
 			return
 		}
 	}
 }
 
-func (p *pendingLogin) snapshot() (qrCode, code string, paired bool, account, jid, lid string, err error) {
+func (p *pendingLogin) snapshot() (qrCode, code string, paired bool, account, jid, lid string, err error, closed bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.qrCode, p.code, p.paired, p.account, p.jid, p.lid, p.err
+	return p.qrCode, p.code, p.paired, p.account, p.jid, p.lid, p.err, p.closed
 }
 
 func methodPrompt(problem string) connector.Prompt {
@@ -158,23 +181,71 @@ func isQRChoice(s string) bool {
 	}
 }
 
+func (c *Conn) beginLoginAttempt() (uint64, error) {
+	c.loginMu.Lock()
+	if c.closed {
+		c.loginMu.Unlock()
+		return 0, errors.New("WhatsApp connector is closed")
+	}
+	c.loginGen++
+	gen := c.loginGen
+	prev := c.pending
+	c.pending = nil
+	c.loginMu.Unlock()
+	if prev != nil && prev.session != nil {
+		prev.session.Cancel()
+	}
+	return gen, nil
+}
+
+func (c *Conn) installPendingLogin(gen uint64, p *pendingLogin) bool {
+	c.loginMu.Lock()
+	if c.closed || c.loginGen != gen {
+		c.loginMu.Unlock()
+		return false
+	}
+	prev := c.pending
+	c.pending = p
+	c.loginMu.Unlock()
+	if prev != nil && prev != p && prev.session != nil {
+		prev.session.Cancel()
+	}
+	return true
+}
+
+func (c *Conn) loginAttemptActive(gen uint64) bool {
+	c.loginMu.Lock()
+	ok := !c.closed && c.loginGen == gen
+	c.loginMu.Unlock()
+	return ok
+}
+
 func (c *Conn) startQRLogin(ctx context.Context) (connector.Prompt, error) {
-	c.cancelPendingLogin()
+	gen, err := c.beginLoginAttempt()
+	if err != nil {
+		return connector.Prompt{}, err
+	}
 	sess, err := c.backend.StartLogin(ctx)
 	if err != nil {
 		return methodPrompt("连不上 WhatsApp，请检查网络或代理设置后重试（" + scrubError(err) + "）"), nil
 	}
-	p := &pendingLogin{mode: stepQR, session: sess, started: c.now()}
+	if !c.loginAttemptActive(gen) {
+		sess.Cancel()
+		return methodPrompt("本次登录会话已取消，请重新选择扫码或手机号配对码"), nil
+	}
+	p := newPendingLogin(stepQR, sess, c.now())
 	go p.watch()
 
-	// Wait for the first QR payload (or immediate error/pair).
+	// Wait for the first QR payload (or immediate error/pair/stream close).
 	deadline := time.NewTimer(qrFirstWait)
 	defer deadline.Stop()
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
 	for {
-		qr, _, paired, acc, jid, lid, perr := p.snapshot()
+		qr, _, paired, acc, jid, lid, perr, closed := p.snapshot()
 		if paired {
+			if !c.loginAttemptActive(gen) {
+				sess.Cancel()
+				return methodPrompt("本次登录会话已取消，请重新选择扫码或手机号配对码"), nil
+			}
 			return c.finishLogin(acc, jid, lid), nil
 		}
 		if perr != nil {
@@ -182,30 +253,43 @@ func (c *Conn) startQRLogin(ctx context.Context) (connector.Prompt, error) {
 			return methodPrompt("获取二维码失败：" + scrubError(perr)), nil
 		}
 		if qr != "" {
-			c.loginMu.Lock()
-			c.pending = p
-			c.loginMu.Unlock()
+			if !c.installPendingLogin(gen, p) {
+				sess.Cancel()
+				return methodPrompt("本次登录会话已取消，请重新选择扫码或手机号配对码"), nil
+			}
 			return qrPrompt(qr), nil
 		}
+		if closed {
+			sess.Cancel()
+			return methodPrompt("登录连接已提前关闭，请重新输入 qr 重试"), nil
+		}
 		select {
+		case <-p.notify:
+		case <-p.done:
 		case <-ctx.Done():
 			sess.Cancel()
 			return connector.Prompt{}, ctx.Err()
 		case <-deadline.C:
 			sess.Cancel()
 			return methodPrompt("等待 WhatsApp 返回二维码超时，请检查网络或代理设置后重试"), nil
-		case <-ticker.C:
 		}
 	}
 }
 
 func (c *Conn) startPairCodeLogin(ctx context.Context, digits string) (connector.Prompt, error) {
-	c.cancelPendingLogin()
+	gen, err := c.beginLoginAttempt()
+	if err != nil {
+		return connector.Prompt{}, err
+	}
 	sess, err := c.backend.StartLogin(ctx)
 	if err != nil {
 		return methodPrompt("连不上 WhatsApp，请检查网络或代理设置后重试（" + scrubError(err) + "）"), nil
 	}
-	p := &pendingLogin{mode: stepCode, session: sess, started: c.now()}
+	if !c.loginAttemptActive(gen) {
+		sess.Cancel()
+		return methodPrompt("本次登录会话已取消，请重新选择扫码或手机号配对码"), nil
+	}
+	p := newPendingLogin(stepCode, sess, c.now())
 	go p.watch()
 
 	code, err := sess.RequestPairCode(ctx, digits)
@@ -218,9 +302,10 @@ func (c *Conn) startPairCodeLogin(ctx context.Context, digits string) (connector
 	displayCode := p.code
 	p.mu.Unlock()
 
-	c.loginMu.Lock()
-	c.pending = p
-	c.loginMu.Unlock()
+	if !c.installPendingLogin(gen, p) {
+		sess.Cancel()
+		return methodPrompt("本次登录会话已取消，请重新选择扫码或手机号配对码"), nil
+	}
 	return pairCodePrompt(displayCode), nil
 }
 
@@ -237,7 +322,7 @@ func (c *Conn) pollPendingLogin(ctx context.Context, wantMode string) (connector
 		return methodPrompt("本次登录会话已结束，请重新选择扫码或手机号配对码"), nil
 	}
 
-	qr, code, paired, acc, jid, lid, perr := p.snapshot()
+	qr, code, paired, acc, jid, lid, perr, closed := p.snapshot()
 	if paired {
 		c.clearPendingIf(p)
 		return c.finishLogin(acc, jid, lid), nil
@@ -246,6 +331,11 @@ func (c *Conn) pollPendingLogin(ctx context.Context, wantMode string) (connector
 		c.clearPendingIf(p)
 		p.session.Cancel()
 		return methodPrompt(fmt.Sprintf("%s，请重新输入手机号或 qr", scrubError(perr))), nil
+	}
+	if closed {
+		c.clearPendingIf(p)
+		p.session.Cancel()
+		return methodPrompt("本次登录会话已结束，请重新选择扫码或手机号配对码"), nil
 	}
 	if c.now().Sub(p.started) > loginMaxAge {
 		c.clearPendingIf(p)
@@ -265,6 +355,8 @@ func (c *Conn) finishLogin(account, jid, lid string) connector.Prompt {
 	if account == "" {
 		account = BestDisplayName("", "", "", jid)
 	}
+	c.sessionGen.Add(1)
+	c.cancelActiveConnect()
 	c.switchAccount(jid, lid)
 	c.mu.Lock()
 	c.selfJID = jid
@@ -290,6 +382,7 @@ func (c *Conn) clearPendingIf(p *pendingLogin) {
 
 func (c *Conn) cancelPendingLogin() {
 	c.loginMu.Lock()
+	c.loginGen++
 	p := c.pending
 	c.pending = nil
 	c.loginMu.Unlock()
@@ -301,6 +394,8 @@ func (c *Conn) cancelPendingLogin() {
 // Logout unlinks the WhatsApp companion device (when reachable), wipes the encrypted Hub secret
 // and local search index, and transitions the connector back to StateNotSignedIn.
 func (c *Conn) Logout(ctx context.Context) error {
+	c.sessionGen.Add(1)
+	c.cancelActiveConnect()
 	c.cancelPendingLogin()
 	var err error
 	if c.backend != nil {

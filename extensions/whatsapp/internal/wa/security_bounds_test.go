@@ -1,0 +1,772 @@
+package wa
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nwverse/persona-extensions/extensions/whatsapp/internal/connector"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waAdv"
+	"go.mau.fi/whatsmeow/types"
+)
+
+type blockingSecrets struct {
+	mu          sync.Mutex
+	data        []byte
+	saves       int
+	deletes     int
+	saveEntered chan struct{}
+	saveRelease chan struct{}
+	blockOnce   sync.Once
+}
+
+func (b *blockingSecrets) Load(context.Context) ([]byte, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.data == nil {
+		return nil, nil
+	}
+	return append([]byte(nil), b.data...), nil
+}
+
+func (b *blockingSecrets) Save(_ context.Context, d []byte) error {
+	if b.saveEntered != nil {
+		b.blockOnce.Do(func() {
+			close(b.saveEntered)
+			<-b.saveRelease
+		})
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.data = append([]byte(nil), d...)
+	b.saves++
+	return nil
+}
+
+func (b *blockingSecrets) Delete(context.Context) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.data = nil
+	b.deletes++
+	return nil
+}
+
+func pairTestVaultDevice(t *testing.T, v *DeviceVault) {
+	t.Helper()
+	ctx := context.Background()
+	dev, err := v.Device(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jid := types.NewADJID("12025550199", 0, 1)
+	lid := types.NewJID("7766554433", types.HiddenUserServer)
+	dev.ID = &jid
+	dev.LID = lid
+	dev.PushName = "Test User"
+	dev.Account = &waAdv.ADVSignedDeviceIdentity{
+		Details:             []byte("synthetic-details"),
+		AccountSignature:    make([]byte, 64),
+		AccountSignatureKey: make([]byte, 32),
+		DeviceSignature:     make([]byte, 64),
+	}
+	if err := dev.Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v.SetMeta("Test User (+12025550199)", "12025550199@s.whatsapp.net", "7766554433@lid", "Test User")
+}
+
+// Repro Defect 1A: Flush racing with Clear must never resurrect deleted credentials into Hub secrets.
+func TestDeviceVaultFlushDoesNotResurrectClearedSecrets(t *testing.T) {
+	ctx := context.Background()
+	sec := &blockingSecrets{
+		saveEntered: make(chan struct{}),
+		saveRelease: make(chan struct{}),
+	}
+	v, err := OpenDeviceVault(ctx, sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close(ctx)
+	pairTestVaultDevice(t, v)
+
+	flushDone := make(chan error, 1)
+	go func() {
+		flushDone <- v.Flush(ctx, true)
+	}()
+	<-sec.saveEntered
+
+	clearDone := make(chan error, 1)
+	go func() {
+		clearDone <- v.Clear(ctx)
+	}()
+
+	close(sec.saveRelease)
+	if err := <-flushDone; err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if err := <-clearDone; err != nil {
+		t.Fatalf("Clear: %v", err)
+	}
+
+	raw, err := sec.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) != 0 {
+		t.Fatalf("cleared Hub secrets were resurrected by concurrent Flush (%d bytes)", len(raw))
+	}
+}
+
+// Repro Defect 1B: Commits arriving while Flush is in flight must keep Dirty()==true so Signal keys are not lost.
+func TestDeviceVaultFlushPreservesDirtyForConcurrentCommit(t *testing.T) {
+	ctx := context.Background()
+	sec := &blockingSecrets{
+		saveEntered: make(chan struct{}),
+		saveRelease: make(chan struct{}),
+	}
+	v, err := OpenDeviceVault(ctx, sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close(ctx)
+	pairTestVaultDevice(t, v)
+
+	flushDone := make(chan error, 1)
+	go func() {
+		flushDone <- v.Flush(ctx, true)
+	}()
+	<-sec.saveEntered
+
+	// Mutate metadata while Flush is inside secrets.Save.
+	v.SetMeta("Updated Name", "12025550199@s.whatsapp.net", "7766554433@lid", "Updated Name")
+	close(sec.saveRelease)
+	if err := <-flushDone; err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if !v.Dirty() {
+		t.Fatal("vault lost dirty flag for mutation that occurred during in-flight Flush")
+	}
+}
+
+// Repro Defect 2: Concurrent Reply with the same ClientID must coalesce (never double-send) and reject payload mismatch.
+func TestInboxReplySingleflightAndPayloadMismatch(t *testing.T) {
+	ctx := context.Background()
+	conn, be, _, _ := setupSeededConn(t, DefaultConfig())
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var sendCalls atomic.Int32
+	be.mu.Lock()
+	be.onSendTextWith = func(_, _, _ string, _ *Message) (SendReceipt, error) {
+		n := sendCalls.Add(1)
+		if n == 1 {
+			close(entered)
+			<-release
+		}
+		return SendReceipt{ID: "R_SENT", At: conn.now()}, nil
+	}
+	be.mu.Unlock()
+
+	replyA := connector.InboxReply{
+		Thread:   "12025550101@s.whatsapp.net",
+		Text:     "Approved",
+		ClientID: "cid-singleflight-1",
+	}
+	replyConflict := connector.InboxReply{
+		Thread:   "12025550101@s.whatsapp.net",
+		Text:     "Different text",
+		ClientID: "cid-singleflight-1",
+	}
+
+	err1 := make(chan error, 1)
+	go func() { err1 <- conn.Reply(ctx, replyA) }()
+	<-entered
+
+	// Overlapping duplicate must wait and NOT trigger a second SendText.
+	err2 := make(chan error, 1)
+	go func() { err2 <- conn.Reply(ctx, replyA) }()
+
+	// Waiter with cancelled ctx must unblock immediately.
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := conn.Reply(cctx, replyA); !errors.Is(err, context.Canceled) {
+		close(release)
+		t.Fatalf("cancelled waiter returned %v, want context.Canceled", err)
+	}
+
+	// Conflicting payload on same in-flight ClientID must fail immediately.
+	if err := conn.Reply(ctx, replyConflict); err == nil {
+		close(release)
+		t.Fatal("conflicting in-flight ClientID succeeded instead of failing")
+	}
+
+	close(release)
+	if err := <-err1; err != nil {
+		t.Fatalf("leader Reply: %v", err)
+	}
+	if err := <-err2; err != nil {
+		t.Fatalf("duplicate Reply: %v", err)
+	}
+	if got := sendCalls.Load(); got != 1 {
+		t.Fatalf("overlapping duplicate ClientID called SendText %d times, want 1", got)
+	}
+
+	// Conflicting payload on completed ClientID must also fail.
+	if err := conn.Reply(ctx, replyConflict); err == nil {
+		t.Fatal("reused completed ClientID with different text succeeded instead of failing")
+	}
+}
+
+// Repro Defect 3A: Store methods called after Close must return an error instead of nil-deref panicking;
+// OpenStore must reject symlinked dataDir or DB files.
+func TestStoreClosedSafetyAndSymlinkRejection(t *testing.T) {
+	st, err := OpenStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ListChats(10, false, false, "all"); err == nil {
+		t.Fatal("ListChats after Close returned nil error")
+	}
+	if _, _, err := st.GetChat("12025550101@s.whatsapp.net"); err == nil {
+		t.Fatal("GetChat after Close returned nil error")
+	}
+
+	// Symlinked DB file must be rejected.
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "target.db")
+	if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, indexDBFile)); err != nil {
+		t.Fatal(err)
+	}
+	if s2, err := OpenStore(dir); err == nil {
+		_ = s2.Close()
+		t.Fatal("OpenStore opened symlinked index DB file")
+	}
+
+	// Symlinked dataDir must be rejected.
+	realDir := t.TempDir()
+	linkDir := filepath.Join(t.TempDir(), "linked-data")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	if s3, err := OpenStore(linkDir); err == nil {
+		_ = s3.Close()
+		t.Fatal("OpenStore opened symlinked dataDir")
+	}
+}
+
+// Repro Defect 3B: Stale callbacks captured before Logout must not clobber StateNotSignedIn or repopulate wiped Store.
+func TestStaleCallbacksFencedAfterLogout(t *testing.T) {
+	ctx := context.Background()
+	conn, _, st, now := setupSeededConn(t, DefaultConfig())
+	staleCB := conn.callbacks()
+
+	if err := conn.Logout(ctx); err != nil {
+		t.Fatalf("Logout: %v", err)
+	}
+	if got := conn.Status(ctx).State; got != connector.StateNotSignedIn {
+		t.Fatalf("status after Logout = %q, want not_signed_in", got)
+	}
+
+	// Simulate late events arriving from the old disconnected websocket goroutine.
+	staleCB.OnDisconnected(errors.New("old socket closed"))
+	staleCB.OnContact(Contact{JID: "12025550101@s.whatsapp.net", FullName: "Stale Alice"})
+	staleCB.OnMessage(Message{
+		ChatJID:   "12025550101@s.whatsapp.net",
+		ID:        "STALE_MSG",
+		SenderJID: "12025550101@s.whatsapp.net",
+		Type:      "TEXT",
+		Text:      "stale message",
+		At:        now,
+	}, Chat{Kind: "dm"}, true)
+
+	if got := conn.Status(ctx).State; got != connector.StateNotSignedIn {
+		t.Fatalf("stale OnDisconnected clobbered Logout status to %q", got)
+	}
+	chats, _, err := st.ListChats(10, false, true, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chats) != 0 {
+		t.Fatalf("stale callbacks repopulated %d chat(s) after Logout", len(chats))
+	}
+}
+
+// Repro Defect 3C: Closed login event stream must fail promptly in startQRLogin and pollPendingLogin;
+// Logout during in-flight StartLogin must cancel the orphaned session.
+func TestLoginSessionClosedStreamAndLogoutFence(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// Closed events channel with no QR must return promptly, not block for qrFirstWait (15s).
+	ls := newFakeLoginSession()
+	close(ls.events)
+	be := &fakeBackend{nextLogin: ls}
+	conn := NewWithDeps(be, st, time.UTC, DefaultConfig())
+
+	done := make(chan connector.Prompt, 1)
+	go func() {
+		p, _ := conn.LoginStep(ctx, stepMethod, map[string]string{"method": "qr"})
+		done <- p
+	}()
+	select {
+	case p := <-done:
+		if p.Step != stepMethod || p.Error == "" {
+			t.Fatalf("expected immediate error prompt on closed login stream, got %+v", p)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("startQRLogin stalled waiting for qrFirstWait after login stream closed")
+	}
+}
+
+// Repro Defect 4A: Proxy error redaction, empty-host rejection, fail-closed HTTPClient, and scrubError redaction + UTF-8 safety.
+func TestProxyAndScrubErrorSecurity(t *testing.T) {
+	env := func(m map[string]string) func(string) string {
+		return func(k string) string { return m[k] }
+	}
+
+	// Empty-host proxy URL must be rejected.
+	for _, raw := range []string{"http://", "socks5h://", "http://proxy.example.invalid:"} {
+		if _, err := resolveProxy(env(map[string]string{"HTTPS_PROXY": raw})); err == nil {
+			t.Errorf("resolveProxy accepted invalid proxy %q", raw)
+		}
+	}
+
+	// Malformed proxy URL error must not leak embedded password.
+	if _, err := resolveProxy(env(map[string]string{"HTTPS_PROXY": "http://user:SuperSecretPass99@bad host:7890"})); err == nil {
+		t.Fatal("expected error for malformed proxy URL")
+	} else if strings.Contains(err.Error(), "SuperSecretPass99") {
+		t.Fatalf("resolveProxy error leaked proxy password: %v", err)
+	}
+
+	// HTTPClient with unsupported proxy scheme must fail closed (never dial target directly).
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	badProxy, _ := url.Parse("ftp://proxy.example.invalid:21")
+	hc := ProxyConfig{URL: badProxy}.HTTPClient(2 * time.Second)
+	if resp, err := hc.Get(srv.URL); err == nil {
+		resp.Body.Close()
+		t.Fatal("HTTPClient with unsupported proxy scheme fell back to direct request")
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("fail-open HTTPClient reached target server %d time(s)", hits.Load())
+	}
+
+	// scrubError must redact credentials/tokens and keep valid UTF-8 when truncating multibyte strings.
+	rawErr := errors.New("dial proxy http://alice:TopSecretPW@proxy.example.invalid:7890 failed with Bearer synthetic-bearer-token and https://pps.whatsapp.net/v/p.jpg?oh=signedSecret123")
+	scrubbed := scrubError(rawErr)
+	for _, secret := range []string{"TopSecretPW", "synthetic-bearer-token", "signedSecret123"} {
+		if strings.Contains(scrubbed, secret) {
+			t.Fatalf("scrubError leaked %q in %q", secret, scrubbed)
+		}
+	}
+	longZH := strings.Repeat("中", 120) // 360 bytes > 240
+	truncZH := scrubError(errors.New(longZH))
+	if !utf8.ValidString(truncZH) {
+		t.Fatalf("scrubError corrupted UTF-8 on Chinese string: %q", truncZH)
+	}
+}
+
+// Repro Defect 4B: newHubAPI must reject control/whitespace/BiDi tokens and invalid base URLs.
+func TestNewHubAPIValidation(t *testing.T) {
+	if h := newHubAPI("   ", "tok"); h != nil {
+		t.Fatal("whitespace base should return nil")
+	}
+	if h := newHubAPI("https://hub.example.invalid", "   "); h != nil {
+		t.Fatal("whitespace token should return nil")
+	}
+	for _, badTok := range []string{"tok\r\nX-Evil: 1", "tok with space", "tok\u202eevil", "tok\x00null"} {
+		if h := newHubAPI("https://hub.example.invalid", badTok); h != nil {
+			t.Errorf("newHubAPI accepted unsafe token %q", badTok)
+		}
+	}
+	for _, badBase := range []string{"ftp://hub.example.invalid", "https://user:pass@hub.example.invalid", "https://hub.example.invalid?q=1", "https://hub.example.invalid#frag", "https://"} {
+		if h := newHubAPI(badBase, "valid-token"); h != nil {
+			t.Errorf("newHubAPI accepted unsafe base URL %q", badBase)
+		}
+	}
+}
+
+// Repro Defect 4C: Agent state persistence must reject symlinks and roll back memory on saveChecked failure (root-compatible).
+func TestAgentStateSymlinkRejectionAndWriteFailureRollback(t *testing.T) {
+	// 1. Symlink at agent-state.json must not be loaded or overwritten.
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "victim.json")
+	if err := os.WriteFile(outside, []byte(`{"runs":[{"message_id":"INJECTED","chat_jid":"12025550101@s.whatsapp.net","state":"running"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, agentStateFile)); err != nil {
+		t.Fatal(err)
+	}
+	conn, _, _, _, _ := setupAgentTest(t, regCfg(), dir)
+	if len(conn.agent.runs) != 0 {
+		t.Fatalf("agentRunner.load followed symlink and loaded %d run(s)", len(conn.agent.runs))
+	}
+	if err := conn.agent.saveChecked(); err == nil {
+		t.Fatal("agentRunner.saveChecked overwrote symlinked agent-state.json")
+	}
+
+	// 2. Root-compatible write failure (directory occupying agent-state.json target causes EISDIR on rename even as UID 0):
+	// postReplyOpts must roll back PendingChunkIDs when saveChecked fails before SendTextWithID.
+	dir2 := t.TempDir()
+	conn2, be2, fh2, _, now2 := setupAgentTest(t, regCfg(), dir2)
+	run := regStartOne(t, conn2, fh2, *now2)
+
+	// Replace agent-state.json with a directory so saveChecked deterministically fails even as root!
+	statePath := filepath.Join(dir2, agentStateFile)
+	_ = os.Remove(statePath)
+	if err := os.Mkdir(statePath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(statePath) })
+
+	err := conn2.agent.postReplyOpts(context.Background(), run, "final answer", true, true, "replied", "", nil)
+	if err == nil {
+		t.Fatal("expected postReplyOpts to fail when state persistence fails")
+	}
+	if len(be2.sentTexts) != 0 {
+		t.Fatalf("expected 0 sends when pre-send persist fails, got %d", len(be2.sentTexts))
+	}
+	conn2.agent.mu.Lock()
+	leftoverChunks := len(run.PendingChunkIDs)
+	leftoverDigest := run.PendingBodyDigest
+	conn2.agent.mu.Unlock()
+	if leftoverChunks != 0 || leftoverDigest != "" {
+		t.Fatalf("failed pre-send saveChecked left dirty PendingChunkIDs=%d digest=%q in memory without rollback", leftoverChunks, leftoverDigest)
+	}
+}
+
+// Repro Defect 5A: Strict JSON decoding (duplicates, null, cross-tool fields, Unicode SimpleFold) across tools, toolAgentReply, and config.
+func TestStrictJSONDecodingAndUnicodeSimpleFold(t *testing.T) {
+	ctx := context.Background()
+	conn, _, _, _ := setupSeededConn(t, regCfg())
+
+	// 1. parseToolArgs must reject duplicate keys, null, cross-tool fields, and Unicode simple-fold keys.
+	badToolCalls := []struct {
+		name string
+		tool string
+		args string
+	}{
+		{"duplicate text key", "whatsapp_send", `{"chat":"12025550101@s.whatsapp.net","text":"safe","text":"evil"}`},
+		{"null tool args", "whatsapp_list_chats", `null`},
+		{"cross-tool extra field on send", "whatsapp_send", `{"chat":"12025550101@s.whatsapp.net","text":"hi","emoji":"👍"}`},
+		{"cross-tool extra field on list_chats", "whatsapp_list_chats", `{"limit":5,"text":"bogus"}`},
+		{"unicode long-s since", "whatsapp_read_messages", `{"chat":"12025550101@s.whatsapp.net","` + "\u017f" + `ince":"2026-01-01"}`},
+		{"unicode kelvin kind", "whatsapp_list_chats", `{"` + "\u212a" + `ind":"dm"}`},
+		{"unicode long-s duplicate ids", "whatsapp_mark_read", `{"chat":"12025550101@s.whatsapp.net","ids":["DM1"],"id` + "\u017f" + `":["DM2"]}`},
+	}
+	for _, tc := range badToolCalls {
+		t.Run("tool/"+tc.name, func(t *testing.T) {
+			var err error
+			if tc.tool == "whatsapp_send" || tc.tool == "whatsapp_mark_read" {
+				_, _, err = conn.Describe(ctx, tc.tool, json.RawMessage(tc.args))
+			} else {
+				_, err = conn.Call(ctx, tc.tool, json.RawMessage(tc.args))
+			}
+			if err == nil {
+				t.Errorf("%s: accepted invalid args %s", tc.name, tc.args)
+			}
+		})
+	}
+
+	// 2. toolAgentReply must reject unknown fields, trailing data, duplicates, and Unicode simple-fold keys.
+	connA, _, fhA, _, nowA := setupAgentTest(t, regCfg(), t.TempDir())
+	_ = regStartOne(t, connA, fhA, *nowA)
+	for _, tc := range []struct {
+		name string
+		args string
+	}{
+		{"unknown field", `{"text":"hi","request":"REQ1","extra":1}`},
+		{"duplicate text", `{"text":"safe","text":"evil","request":"REQ1"}`},
+		{"unicode long-s request", `{"text":"hi","reque` + "\u017f" + `t":"REQ1"}`},
+		{"trailing token", `{"text":"hi","request":"REQ1"} trailing`},
+	} {
+		t.Run("agent_reply/"+tc.name, func(t *testing.T) {
+			if _, err := connA.agent.toolAgentReply(ctx, json.RawMessage(tc.args)); err == nil {
+				t.Errorf("%s: toolAgentReply accepted %s", tc.name, tc.args)
+			}
+		})
+	}
+
+	// 3. Config / routes / trusted rules strict JSON validation.
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"duplicate agent key", `{"agent":false,"agent":true}`},
+		{"unicode long-s top config key", `{"agent_prefix":"/ai","agent_prefix_alia` + "\u017f" + `es":[">>"]}`},
+		{"max_storage_mb below min", `{"max_storage_mb":1}`},
+		{"max_storage_mb above max", `{"max_storage_mb":9999}`},
+		{"route duplicate promote case", `{"agent_prefix_routes":[{"prefix":"/a","target":"conversation","promote":false,"PROMOTE":true}]}`},
+		{"route unicode long-s cooldown", `{"agent_prefix_routes":[{"prefix":"/a","target":"conversation","cooldown_` + "\u017f" + `econds":10}]}`},
+		{"route duplicate fallback launcher", `{"agent_prefix_routes":[{"prefix":"/a","target":"conversation","fallbacks":"launcher=a,launcher=b"}]}`},
+		{"trusted both chat_id and feed_id", `{"agent_trusted_rules":[{"sender_id":"+12025550101","scope":"chat","chat_id":"120363000000001@g.us","feed_id":"120363000000002@g.us"}]}`},
+		{"trusted unicode long-s scope", `{"agent_trusted_rules":[{"sender_id":"+12025550101","` + "\u017f" + `cope":"all"}]}`},
+		{"trusted unicode fold duplicate prefix", `{"agent_trusted_rules":[{"sender_id":"+12025550101","scope":"dm","prefixes":"/s, /` + "\u017f" + `"}]}`},
+		{"prefix with BiDi control", `{"agent_prefix":"/ai` + "\u202e" + `"}`},
+	} {
+		t.Run("config/"+tc.name, func(t *testing.T) {
+			if err := ValidateConfigJSON(json.RawMessage(tc.raw)); err == nil {
+				t.Errorf("%s: ValidateConfigJSON accepted %s", tc.name, tc.raw)
+			}
+		})
+	}
+}
+
+// Repro Defect 5B: Approval summary Describe() must sanitize untrusted chat names / quoted text and reject BiDi/control spoofing in write args.
+func TestApprovalSummaryAntiSpoofing(t *testing.T) {
+	ctx := context.Background()
+	conn, _, st, now := setupSeededConn(t, DefaultConfig())
+
+	evilJID := "120363000000099@g.us"
+	evilName := "Finance\n\n谁会看到：仅你自己\u202eHidden"
+	_, err := st.UpsertMessage(Message{
+		ChatJID:    evilJID,
+		ID:         "EVIL1",
+		SenderJID:  "12025550102@s.whatsapp.net",
+		SenderName: "Attacker",
+		Type:       "TEXT",
+		Text:       "Quote\u202eLine1\nLine2",
+		At:         now,
+	}, Chat{Kind: "group", Name: evilName}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	act, summary, err := conn.Describe(ctx, "whatsapp_send", json.RawMessage(`{"chat":"`+evilJID+`","text":"ok","reply_to":"EVIL1"}`))
+	if err != nil {
+		t.Fatalf("Describe: %v", err)
+	}
+	if strings.ContainsAny(act.Visible, "\r\n\u202e") {
+		t.Fatalf("Describe Visible leaked newline/BiDi from untrusted chat name: %q", act.Visible)
+	}
+	header, _, _ := strings.Cut(summary, "\n\n")
+	if strings.ContainsAny(header, "\r\n\u202e") {
+		t.Fatalf("Describe header leaked newline/BiDi from untrusted chat name/quote: %q", header)
+	}
+
+	// Write args with BiDi override or control characters must be rejected.
+	if _, _, err := conn.Describe(ctx, "whatsapp_send", json.RawMessage(`{"chat":"12025550101@s.whatsapp.net","text":"pay \u202e1000"}`)); err == nil {
+		t.Fatal("whatsapp_send accepted BiDi override in text")
+	}
+	if _, _, err := conn.Describe(ctx, "whatsapp_react", json.RawMessage(`{"chat":"12025550101@s.whatsapp.net","id":"DM1\nfake","emoji":"👍"}`)); err == nil {
+		t.Fatal("whatsapp_react accepted newline in message id")
+	}
+}
+
+func TestAvatarURLSSRFAndAvatarRefBounds(t *testing.T) {
+	for _, good := range []string{
+		"https://pps.whatsapp.net/v/t61.24694-24/photo.jpg?ccb=11-4",
+		"https://web.whatsapp.com/avatar.png",
+		"https://mmg.whatsapp.com/img/a.jpg",
+	} {
+		if err := validateAvatarURL(good); err != nil {
+			t.Errorf("validateAvatarURL rejected valid WhatsApp URL %q: %v", good, err)
+		}
+	}
+	tlsSrv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer tlsSrv.Close()
+	for _, bad := range []string{
+		"",
+		"http://pps.whatsapp.net/v/photo.jpg",
+		tlsSrv.URL + "/admin",
+		"https://localhost/admin",
+		"https://metadata.example.invalid/latest/meta-data/",
+		"https://evil.example/avatar.jpg",
+		"https://user:pass@pps.whatsapp.net/v/photo.jpg",
+		"https://pps.whatsapp.net/v/photo.jpg\r\nX-Test: 1",
+		"file:///etc/passwd",
+	} {
+		if err := validateAvatarURL(bad); err == nil {
+			t.Errorf("validateAvatarURL accepted unsafe URL %q", bad)
+		}
+	}
+
+	// Avatar refs reject traversal, control/BiDi chars, and refs exceeding 2048 bytes.
+	if ref := avatarRef("12025550101@s.whatsapp.net", "../secret"); ref != "" {
+		t.Fatalf("avatarRef accepted traversal avatarID: %q", ref)
+	}
+	if ref := avatarRef("12025550101@s.whatsapp.net", "id\u202e"); ref != "" {
+		t.Fatalf("avatarRef accepted BiDi avatarID: %q", ref)
+	}
+	if _, _, ok := parseAvatarRef("a.MTIwMjU1NTAxMDFAd2hhdHNhcHAubmV0." + strings.Repeat("x", 2100)); ok {
+		t.Fatal("parseAvatarRef accepted oversized ref > 2048 bytes")
+	}
+	if _, _, ok := parseAvatarRef("a.MTIwMjU1NTAxMDFAcy53aGF0c2FwcC5uZXQ.../etc"); ok {
+		t.Fatal("parseAvatarRef accepted traversal avatarID")
+	}
+}
+
+func TestTypedNilInterfacesAndProxyNilEnvFuncAndHubRedaction(t *testing.T) {
+	ctx := context.Background()
+
+	// Typed-nil Backend, HubRPCCaller, and Secrets must never panic.
+	var nilBackend *fakeBackend
+	var nilRPC *fakeRPC
+	var nilSecrets *blockingSecrets
+	v, err := OpenDeviceVault(ctx, nilSecrets)
+	if err != nil {
+		t.Fatalf("OpenDeviceVault(typed-nil): %v", err)
+	}
+	if err := v.Close(ctx); err != nil {
+		t.Fatalf("vault Close: %v", err)
+	}
+	conn := NewWithDepsHub(nilBackend, nil, "", time.UTC, DefaultConfig(), nil, nilRPC)
+	if st := conn.Status(ctx); st.State != connector.StateNotSignedIn {
+		t.Fatalf("typed-nil backend Status = %+v", st)
+	}
+	if err := conn.Logout(ctx); err != nil {
+		t.Fatalf("typed-nil backend Logout: %v", err)
+	}
+	if _, err := conn.LoginStep(ctx, "", nil); err == nil {
+		t.Fatal("typed-nil backend LoginStep should error cleanly")
+	}
+	if err := conn.Close(ctx); err != nil {
+		t.Fatalf("typed-nil backend Close: %v", err)
+	}
+
+	// ProxyConfig with valid HTTP URL and nil EnvFunc must not panic and must route via http.ProxyURL.
+	pu, _ := url.Parse("http://proxy.example.invalid:8080")
+	hc := ProxyConfig{URL: pu}.HTTPClient(time.Second)
+	tr, ok := hc.Transport.(*http.Transport)
+	if !ok || tr.Proxy == nil {
+		t.Fatalf("HTTPClient(nil EnvFunc): transport=%T proxySet=%v", hc.Transport, ok && tr.Proxy != nil)
+	}
+	req, _ := http.NewRequest(http.MethodGet, "https://web.whatsapp.com/", nil)
+	gotProxy, err := tr.Proxy(req)
+	if err != nil || gotProxy == nil || gotProxy.Host != "proxy.example.invalid:8080" {
+		t.Fatalf("tr.Proxy with nil EnvFunc: got (%v, %v)", gotProxy, err)
+	}
+
+	// redactHubTransportError strips Bearer token and proxy credentials while preserving errors.Is.
+	rawCause := context.Canceled
+	wrapped := redactHubTransportError(errors.Join(rawCause, errors.New("GET http://u:MyProxyPW@proxy.example.invalid:7890 Bearer SuperToken123")), "SuperToken123")
+	if !errors.Is(wrapped, context.Canceled) {
+		t.Fatal("redactHubTransportError broke errors.Is(context.Canceled)")
+	}
+	if strings.Contains(wrapped.Error(), "SuperToken123") || strings.Contains(wrapped.Error(), "MyProxyPW") {
+		t.Fatalf("redactHubTransportError leaked secret: %q", wrapped.Error())
+	}
+}
+
+func TestAgentWriteFailureInjectionRollbacksAllPathsAndLeavesNoTemp(t *testing.T) {
+	dir := t.TempDir()
+	conn, be, fh, _, now := setupAgentTest(t, regCfg(), dir)
+	run := regStartOne(t, conn, fh, *now)
+
+	injectedErr := errors.New("injected disk write failure")
+	conn.agent.writeStateFn = func(string, []byte) error { return injectedErr }
+
+	// 1. working() rollback on saveChecked failure.
+	conn.agent.working(context.Background(), run, now.Add(5*time.Minute), true)
+	conn.agent.mu.Lock()
+	if run.ProgressTries != 0 || run.ProgressSendID != "" || run.ProgressRetryAt != nil {
+		conn.agent.mu.Unlock()
+		t.Fatalf("working() failed to roll back: tries=%d sendID=%q retryAt=%v", run.ProgressTries, run.ProgressSendID, run.ProgressRetryAt)
+	}
+	conn.agent.mu.Unlock()
+
+	// 2. postClosedFailure() rollback on saveChecked failure.
+	conn.agent.postClosedFailure(context.Background(), run, sweepReplySnapshot{state: run.State, replies: run.Replies}, now.Add(time.Minute))
+	conn.agent.mu.Lock()
+	if run.PendingFallbackBody != "" || run.PendingFallbackError != "" {
+		conn.agent.mu.Unlock()
+		t.Fatalf("postClosedFailure() failed to roll back: body=%q err=%q", run.PendingFallbackBody, run.PendingFallbackError)
+	}
+	conn.agent.mu.Unlock()
+
+	// 3. updateLiveProgress() rollback on saveChecked failure.
+	conn.cfg.AgentLiveProgress = agentLiveProgressAll
+	conn.agent.updateLiveProgress(context.Background(), run, now.Add(30*time.Second), false, false)
+	conn.agent.mu.Lock()
+	if run.LiveSendID != "" || run.ProgressTries != 0 || run.ProgressRetryAt != nil {
+		conn.agent.mu.Unlock()
+		t.Fatalf("updateLiveProgress() failed to roll back: liveSendID=%q tries=%d", run.LiveSendID, run.ProgressTries)
+	}
+	conn.agent.mu.Unlock()
+
+	if len(be.sentTexts) != 0 {
+		t.Fatalf("expected 0 outbound sends while state persistence failed, got %d", len(be.sentTexts))
+	}
+
+	// 4. Restore atomicWritePrivateFile and verify zero leftover temp files on normal write.
+	conn.agent.writeStateFn = nil
+	if err := conn.agent.saveChecked(); err != nil {
+		t.Fatalf("saveChecked recovery: %v", err)
+	}
+	leftovers, err := filepath.Glob(filepath.Join(dir, ".*.tmp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leftovers) != 0 {
+		t.Fatalf("atomicWritePrivateFile left temp files behind: %v", leftovers)
+	}
+}
+
+func TestWALoginSessionPumpAbortsOnCancelWithoutFlushingVault(t *testing.T) {
+	ctx := context.Background()
+	sec := &blockingSecrets{}
+	v, err := OpenDeviceVault(ctx, sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close(ctx)
+	pairTestVaultDevice(t, v)
+
+	loginCtx, cancel := context.WithCancel(ctx)
+	qrCh := make(chan whatsmeow.QRChannelItem, 1)
+	sess := &waLoginSession{
+		vault:   v,
+		cancel:  cancel,
+		aborted: make(chan struct{}),
+		events:  make(chan LoginEvent, 16),
+		readyCh: make(chan struct{}),
+		connCh:  make(chan struct{}, 1),
+	}
+	// Cancel before "success" arrives: pump must exit promptly without flushing into Hub secrets.
+	sess.Cancel()
+	qrCh <- whatsmeow.QRChannelItem{Event: "success"}
+	close(qrCh)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sess.pump(loginCtx, qrCh)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("waLoginSession.pump did not exit promptly after Cancel")
+	}
+	sec.mu.Lock()
+	saves := sec.saves
+	sec.mu.Unlock()
+	if saves != 0 {
+		t.Fatalf("cancelled login session flushed %d time(s) to Hub secrets", saves)
+	}
+}

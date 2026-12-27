@@ -80,7 +80,7 @@ func (c *Conn) catalogReadMessages(args json.RawMessage) (string, error) {
 	if c.store == nil {
 		return "", errNotConnected
 	}
-	a, err := parseToolArgs(args)
+	a, err := parseToolArgsFor("whatsapp_read_messages", args)
 	if err != nil {
 		return "", err
 	}
@@ -121,7 +121,7 @@ func (c *Conn) catalogSearchMessages(args json.RawMessage) (string, error) {
 	if c.store == nil {
 		return "", errNotConnected
 	}
-	a, err := parseToolArgs(args)
+	a, err := parseToolArgsFor("whatsapp_search_messages", args)
 	if err != nil {
 		return "", err
 	}

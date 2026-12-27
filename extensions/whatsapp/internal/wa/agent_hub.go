@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -28,17 +29,82 @@ type hubAPI struct {
 	http        *http.Client
 }
 
+func validHubBaseURL(raw string) (string, bool) {
+	if raw == "" || hasUnsafeSingleLineControl(raw) {
+		return "", false
+	}
+	for _, r := range raw {
+		if unicode.IsSpace(r) {
+			return "", false
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", false
+	}
+	if u.Hostname() == "" || strings.HasSuffix(u.Host, ":") || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", false
+	}
+	if portStr := u.Port(); portStr != "" {
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port < 1 || port > 65535 {
+			return "", false
+		}
+	}
+	return strings.TrimRight(raw, "/"), true
+}
+
+func validHubToken(token string) bool {
+	if token == "" || hasUnsafeSingleLineControl(token) {
+		return false
+	}
+	for _, r := range token {
+		if unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
+}
+
 func newHubAPI(base, token string) *hubAPI {
-	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	base = strings.TrimSpace(base)
 	token = strings.TrimSpace(token)
 	if base == "" || token == "" {
 		return nil
 	}
+	cleanBase, ok := validHubBaseURL(base)
+	if !ok || !validHubToken(token) {
+		return nil
+	}
 	return &hubAPI{
-		base:  base,
+		base:  cleanBase,
 		token: token,
 		http:  ext.NewSafeHTTPClient(2 * time.Minute),
 	}
+}
+
+type redactedTransportError struct {
+	msg   string
+	cause error
+}
+
+func (e *redactedTransportError) Error() string { return e.msg }
+func (e *redactedTransportError) Unwrap() error { return e.cause }
+
+func redactHubTransportError(err error, token string) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if token != "" {
+		msg = strings.ReplaceAll(msg, token, "[redacted]")
+	}
+	msg = scrubErrorText(msg)
+	return &redactedTransportError{msg: msg, cause: err}
 }
 
 // hubError captures structured non-2xx responses from the Persona Hub HTTP API.
@@ -113,7 +179,7 @@ func (h *hubAPI) callWithHeaders(ctx context.Context, method, path string, heade
 	}
 	resp, err := h.http.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, redactHubTransportError(err, h.token)
 	}
 	defer resp.Body.Close()
 	raw, readErr := readLimitedBody(resp.Body, hubMaxResponseBytes)

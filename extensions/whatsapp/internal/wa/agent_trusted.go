@@ -120,11 +120,15 @@ func (r *AgentTrustedRule) UnmarshalJSON(data []byte) error {
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return fmt.Errorf("agent_trusted_rules entry must be an object")
 	}
+	if err := checkStrictJSONObject(trimmed, maxConfigJSONBytes, true, nil); err != nil {
+		return fmt.Errorf("agent_trusted_rules entry: %w", err)
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(trimmed, &fields); err != nil {
 		return err
 	}
 	var out AgentTrustedRule
+	seenChatID := false
 	for k, v := range fields {
 		switch k {
 		case "sender_id":
@@ -142,6 +146,10 @@ func (r *AgentTrustedRule) UnmarshalJSON(data []byte) error {
 				return fmt.Errorf("agent_trusted_rules.scope must be a string")
 			}
 		case "chat_id", "feed_id":
+			if seenChatID {
+				return fmt.Errorf("agent_trusted_rules sets chat_id/feed_id more than once")
+			}
+			seenChatID = true
 			if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 				continue
 			}
@@ -233,12 +241,12 @@ func (c Config) validateAgentTrustedRules() error {
 			if err := validateSingleAgentPrefix(p, fmt.Sprintf("agent_trusted_rules[%d].prefixes (%q)", i, p), suffix, false); err != nil {
 				return err
 			}
-			lower := strings.ToLower(p)
-			if seenP[lower] {
+			folded := foldJSONKey(p)
+			if seenP[folded] {
 				return fmt.Errorf("agent_trusted_rules[%d].prefixes duplicates prefix %q", i, p)
 			}
-			seenP[lower] = true
-			normP = append(normP, lower)
+			seenP[folded] = true
+			normP = append(normP, folded)
 		}
 		if rule.AllowMention && rule.RequireMention {
 			return fmt.Errorf("agent_trusted_rules[%d] cannot enable both allow_mention and require_mention", i)

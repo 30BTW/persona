@@ -21,6 +21,8 @@ const (
 	indexDBFile    = "whatsapp-index.db"
 )
 
+var errStoreClosed = errors.New("whatsapp local store is closed")
+
 // Store is the pure-Go SQLite local index for WhatsApp chats, messages (with FTS5),
 // contacts, and LID <-> phone JID mappings.
 type Store struct {
@@ -39,10 +41,15 @@ func OpenStore(dataDir string) (*Store, error) {
 	dbPath := ""
 	inMem := true
 	if strings.TrimSpace(dataDir) != "" {
-		if err := os.MkdirAll(dataDir, 0o700); err != nil {
-			return nil, fmt.Errorf("create data dir: %w", err)
+		if err := ensurePrivateDir(dataDir); err != nil {
+			return nil, fmt.Errorf("prepare data dir: %w", err)
 		}
 		dbPath = filepath.Join(dataDir, indexDBFile)
+		for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+			if err := rejectSymlinkOrSpecialFile(p); err != nil {
+				return nil, fmt.Errorf("unsafe index path: %w", err)
+			}
+		}
 		dsn = dbPath
 		inMem = false
 	}
@@ -67,6 +74,10 @@ func OpenStore(dataDir string) (*Store, error) {
 		return nil, err
 	}
 	if !inMem {
+		if err := rejectSymlinkOrSpecialFile(dbPath); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("unsafe index file: %w", err)
+		}
 		_ = os.Chmod(dbPath, 0o600)
 	}
 	if err := s.loadLIDCache(); err != nil {
@@ -232,6 +243,9 @@ func (s *Store) ResetForAccountWithReport(accountJID string) (bool, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return false, errStoreClosed
+	}
 	var prev string
 	err := s.db.QueryRow(`SELECT value FROM meta WHERE key = 'account_jid'`).Scan(&prev)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -252,6 +266,9 @@ func (s *Store) ResetForAccountWithReport(accountJID string) (bool, error) {
 func (s *Store) Wipe() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return errStoreClosed
+	}
 	return s.wipeLocked()
 }
 
@@ -337,6 +354,9 @@ func (s *Store) PutLIDMapping(lidRaw, pnRaw string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return errStoreClosed
+	}
 
 	now := time.Now().Unix()
 	tx, err := s.db.Begin()
@@ -488,6 +508,9 @@ func (s *Store) UpsertContact(c Contact) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return errStoreClosed
+	}
 	_, err := s.db.Exec(`INSERT INTO contacts(jid, lid, phone, push_name, full_name, first_name, business_name, updated_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(jid) DO UPDATE SET
@@ -528,6 +551,9 @@ func (s *Store) UpsertChat(c Chat) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return errStoreClosed
+	}
 	existing, has, err := getChatDB(s.db, jid)
 	if err != nil {
 		return err
@@ -611,6 +637,9 @@ func (s *Store) UpsertMessageWithOptions(m Message, chatHint Chat, isLive, skipI
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return false, errStoreClosed
+	}
 
 	senderName := strings.TrimSpace(m.SenderName)
 	if m.Mine {
@@ -759,6 +788,9 @@ func (s *Store) ApplyEdit(chatJID, msgID, newText string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return errStoreClosed
+	}
 	_, err := s.db.Exec(`UPDATE messages SET text = ?, edited = 1 WHERE chat_jid = ? AND id = ?`, newText, chatJID, msgID)
 	if err != nil {
 		return err
@@ -784,6 +816,9 @@ func (s *Store) ApplyReaction(chatJID, targetID, senderJID, emoji string) error 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return errStoreClosed
+	}
 	var raw string
 	err := s.db.QueryRow(`SELECT reactions_json FROM messages WHERE chat_jid = ? AND id = ?`, chatJID, targetID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -819,6 +854,9 @@ func (s *Store) SetChatRead(chatJID string, read bool) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return errStoreClosed
+	}
 	if read {
 		_, err := s.db.Exec(`UPDATE chats SET unread_count = 0, mention_count = 0, updated_at = ? WHERE jid = ?`, time.Now().Unix(), chatJID)
 		return err
@@ -835,6 +873,9 @@ func (s *Store) SetChatMute(chatJID string, mutedUntil int64) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return errStoreClosed
+	}
 	_, err := s.db.Exec(`UPDATE chats SET muted_until = ?, updated_at = ? WHERE jid = ?`, mutedUntil, time.Now().Unix(), chatJID)
 	return err
 }
@@ -847,6 +888,9 @@ func (s *Store) SetChatArchive(chatJID string, archived bool) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return errStoreClosed
+	}
 	_, err := s.db.Exec(`UPDATE chats SET archived = ?, updated_at = ? WHERE jid = ?`, boolInt(archived), time.Now().Unix(), chatJID)
 	return err
 }
@@ -859,6 +903,9 @@ func (s *Store) SetChatAvatar(chatJID, avatarID, avatarURL string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return errStoreClosed
+	}
 	_, err := s.db.Exec(`UPDATE chats SET avatar_id = ?, avatar_url = ?, updated_at = ? WHERE jid = ?`, avatarID, avatarURL, time.Now().Unix(), chatJID)
 	return err
 }
@@ -870,6 +917,9 @@ func (s *Store) ListChats(limit int, unreadOnly, includeArchived bool, kind stri
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, false, errStoreClosed
+	}
 	var where []string
 	var args []any
 	if unreadOnly {
@@ -923,6 +973,9 @@ func (s *Store) GetChat(rawJID string) (Chat, bool, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return Chat{}, false, errStoreClosed
+	}
 	return getChatDB(s.db, jid)
 }
 
@@ -951,6 +1004,10 @@ func (s *Store) ResolveChatInput(input string) (Chat, error) {
 	}
 	// 3. Exact chat name match (must be unique)
 	s.mu.Lock()
+	if s.db == nil {
+		s.mu.Unlock()
+		return Chat{}, errStoreClosed
+	}
 	rows, err := s.db.Query(`SELECT jid, kind, name, phone, unread_count, mention_count, muted_until, archived,
 		last_msg_id, last_msg_ts, last_msg_text, last_msg_from, last_msg_mine,
 		last_mention_id, last_mention_ts, avatar_id, avatar_url, member_count, updated_at
@@ -991,6 +1048,9 @@ func (s *Store) ReadMessages(chatJID, before string, since, until time.Time, lim
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, "", errStoreClosed
+	}
 
 	var where []string
 	var args []any
@@ -1059,6 +1119,9 @@ func (s *Store) GetMessage(chatJID, msgID string) (Message, bool, error) {
 	chatJID = CanonicalizeChatJID(chatJID, s)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return Message{}, false, errStoreClosed
+	}
 	row := s.db.QueryRow(`SELECT seq, chat_jid, id, sender_jid, sender_name, mine, msg_type, text, ts,
 		reply_to_id, reply_to_sender, reply_to_text, mentioned_me, edited, reactions_json, media_json
 		FROM messages WHERE chat_jid = ? AND id = ?`, chatJID, strings.TrimSpace(msgID))
@@ -1077,6 +1140,9 @@ func (s *Store) OldestMessage(chatJID string) (Message, bool, error) {
 	chatJID = CanonicalizeChatJID(chatJID, s)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return Message{}, false, errStoreClosed
+	}
 	row := s.db.QueryRow(`SELECT seq, chat_jid, id, sender_jid, sender_name, mine, msg_type, text, ts,
 		reply_to_id, reply_to_sender, reply_to_text, mentioned_me, edited, reactions_json, media_json
 		FROM messages WHERE chat_jid = ? ORDER BY ts ASC, seq ASC LIMIT 1`, chatJID)
@@ -1094,6 +1160,9 @@ func (s *Store) OldestMessage(chatJID string) (Message, bool, error) {
 func (s *Store) MessageCount(chatJID string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return 0, errStoreClosed
+	}
 	var n int
 	var err error
 	if chatJID == "" {
@@ -1120,6 +1189,9 @@ func (s *Store) SearchMessages(query, chatJID string, since, until time.Time, li
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, errStoreClosed
+	}
 
 	var msgs []Message
 	seen := map[int64]bool{}
@@ -1254,6 +1326,9 @@ func (s *Store) ListContacts(query string, limit int) ([]Contact, bool, error) {
 	query = strings.TrimSpace(query)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, false, errStoreClosed
+	}
 	var q string
 	var args []any
 	if query == "" {
@@ -1304,6 +1379,9 @@ func (s *Store) RecentUnreadIncoming(chatJID string, limit int) (map[string][]st
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, errStoreClosed
+	}
 	rows, err := s.db.Query(`SELECT id, sender_jid FROM messages WHERE chat_jid = ? AND mine = 0 ORDER BY ts DESC, seq DESC LIMIT ?`, chatJID, limit)
 	if err != nil {
 		return nil, err
@@ -1337,6 +1415,9 @@ func (s *Store) ArchiveSince(afterSeq int64, maxBatches, maxMsgsPerCall int) ([]
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, afterSeq, false, errStoreClosed
+	}
 
 	rows, err := s.db.Query(`SELECT seq, chat_jid, id, sender_jid, sender_name, mine, msg_type, text, ts,
 		reply_to_id, reply_to_sender, reply_to_text, mentioned_me, edited, reactions_json, media_json
@@ -1400,6 +1481,9 @@ func (s *Store) EnforceStorageCap(ctx context.Context, maxBytes int64, maxRows i
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return 0, errStoreClosed
+	}
 
 	var totalRows int64
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages`).Scan(&totalRows); err != nil {
