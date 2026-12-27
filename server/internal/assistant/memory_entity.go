@@ -94,10 +94,8 @@ func (s *Service) entityMemorySectionWith(ctx context.Context, machine, session,
 		return ""
 	}
 	var visible []memoryExtensionEntry
-	if legacyOpen && !recall.SuppressLegacy() {
-		if f.Scene.InSpace() {
-			b = s.sceneBatch(ctx, f.Scene, true, b)
-		}
+	if f.Scene.InSpace() && legacyOpen && !recall.SuppressLegacy() {
+		b = s.sceneBatch(ctx, f.Scene, true, b)
 		visible = s.nonSensitiveExtensionEntries(ctx, session, b, f)
 	}
 	section, delivered := f.Scene.DynamicWithRecall(recall, visible, f.MemoryLang, limit, dedup, normalizeMemoryLine, func(e memoryExtensionEntry) string {
