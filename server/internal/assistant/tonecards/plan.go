@@ -73,23 +73,27 @@ func (a *Ask) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// WithConversationTitle stores the manager-verified title for the confirmation card. A missing title fails closed:
-// Summary then says the reference is unknown and never prints the proposer's raw reference.
-func (a Ask) WithConversationTitle(title string, found bool) Ask {
+// WithConversationTitle stores the manager-verified title for the confirmation card and checks the full summary after
+// that title is known. A missing title fails closed: Summary then says the reference is unknown and never prints the
+// proposer's raw reference.
+func (a Ask) WithConversationTitle(title string, found bool) (Ask, error) {
 	if a.conversation == "" {
-		return a
+		return a, a.showable()
 	}
 	if !found {
 		a.conversationTitle = ""
-		return a
+	} else {
+		title = outboundtext.SanitizeDisplay(title, outboundtext.MaxChatTitleRunes)
+		if title == "" || strings.EqualFold(title, string(a.conversation)) {
+			a.conversationTitle = ""
+		} else {
+			a.conversationTitle = title
+		}
 	}
-	title = outboundtext.SanitizeDisplay(title, outboundtext.MaxChatTitleRunes)
-	if title == "" || strings.EqualFold(title, string(a.conversation)) {
-		a.conversationTitle = ""
-		return a
+	if err := a.showable(); err != nil {
+		return Ask{}, err
 	}
-	a.conversationTitle = title
-	return a
+	return a, nil
 }
 
 // Plan checks proposal p from by (an extension id, "" for the owner's own device) against the current set and makes
@@ -135,8 +139,12 @@ func (c *Component) Plan(ctx context.Context, by string, p assistantwire.TonePro
 	if sameSet(cur, ask.next) {
 		return Ask{}, toneInvalid("the proposal changes nothing")
 	}
-	if err := ask.showable(); err != nil {
-		return Ask{}, err
+	// The owner card attaches the verified conversation title after Plan returns. Validate the final summary then;
+	// the unknown-reference line here is only a placeholder and must not decide whether the shorter real title fits.
+	if p.Conversation == "" {
+		if err := ask.showable(); err != nil {
+			return Ask{}, err
+		}
 	}
 	return ask, nil
 }

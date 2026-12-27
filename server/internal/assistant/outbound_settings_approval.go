@@ -360,7 +360,7 @@ func (s *Service) tonecardSets() tonecards.Sets {
 // askToneOwner puts ask on the owner's phone: an outward decision when the change can reach what is written as the
 // owner. An extension has at most toneProposalsEach cards waiting at once, and all extensions 8 (ownerSettingsCard):
 // tone_busy.
-func (s *Service) askToneOwner(ctx context.Context, ask tonecards.Ask) (assistantwire.ToneApprovalID, error) {
+func (s *Service) askToneOwner(ctx context.Context, ask tonecards.Ask) (id assistantwire.ToneApprovalID, err error) {
 	class, ix := proto.DecisionOwnerKnows, proto.Interaction{}
 	if ask.Outward() {
 		class = proto.DecisionOutward
@@ -369,7 +369,9 @@ func (s *Service) askToneOwner(ctx context.Context, ask tonecards.Ask) (assistan
 		return "", &rpc.Error{Code: assistantwire.CodeToneBusy, Message: "tone card proposals from " + ask.By() + " already wait for the owner"}
 	}
 	title, known := s.toneConversationTitle(ctx, ask.Conversation())
-	ask = ask.WithConversationTitle(title, known)
+	if ask, err = ask.WithConversationTitle(title, known); err != nil {
+		return "", err
+	}
 	raw, err := json.Marshal(ask)
 	if err == nil {
 		if ix, err = s.ownerSettingsCard(ctx, toneProposalCardPrefix, ask.Summary(s.lang(ctx)), raw, class); err == nil {
@@ -382,11 +384,9 @@ func (s *Service) askToneOwner(ctx context.Context, ask tonecards.Ask) (assistan
 }
 
 func (s *Service) toneConversationTitle(ctx context.Context, ref assistantwire.ToneConversation) (string, bool) {
+	hasStoredSession := s.titleMachine(ctx, string(ref)) != ""
 	stored, _ := s.cachedConversationTitle(string(ref))
-	if title := strings.TrimSpace(stored.title); title != "" {
-		return title, true
-	}
-	return tonecards.ResolveConversationTitle(ctx, ref, stored.title, s.titleMachine(ctx, string(ref)) != "",
+	return tonecards.ResolveConversationTitle(ctx, ref, stored.title, hasStoredSession,
 		func(ctx context.Context, channel, target string) string {
 			return s.lookupOutboundChatTitle(ctx, channel, target)
 		},
