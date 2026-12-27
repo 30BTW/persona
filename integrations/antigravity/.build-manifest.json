@@ -30,9 +30,9 @@
       "outSha256": "8cd30334aac1d152ea0d85c9673cc27bbf10e51749ac800f53b95c3956866c82"
     },
     "src/desktop-errors.ts": {
-      "srcSha256": "cad51840e6436b63f79b9555ddfbcfe30bf530fa84e783290e16b45094e38423",
+      "srcSha256": "80d00470ef2bb331326e298ab52557816295ac78f20fa924421288c54b3285e0",
       "out": "lib/desktop-errors.js",
-      "outSha256": "ae02e33b518846a58efd3c5cc420a9b21649768b1936645518aacb95d1809c29"
+      "outSha256": "e68709a89ac9b2feca75936f867c9a7e847fdab96a95c71b1064afd5fdf7d41e"
     },
     "src/desktop.js": {
       "srcSha256": "fd698105f1aa30623bf4aee33b1b36f76432d2d12b21e854f91aa7b7ab2cb302",
