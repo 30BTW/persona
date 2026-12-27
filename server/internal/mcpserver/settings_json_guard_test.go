@@ -156,6 +156,59 @@ func TestGuardPersonaSettingsRequestedMaxBytesPaginatesWhenGlobalFits(t *testing
 	}
 }
 
+func TestGuardPersonaSettingsContinuationWithoutMaxBytes(t *testing.T) {
+	// Value is between the requested page size and the global cap.
+	full := syntheticLayoutJSON(t, 2, 60)
+	if len(full) >= defaultMCPMaxResultBytes {
+		t.Fatalf("fixture %d bytes should fit the global cap", len(full))
+	}
+	const requested = 8192
+
+	var joined strings.Builder
+	offset := 0
+	for page := 0; ; page++ {
+		args := map[string]any{"action": "get", "key": "appearance.ui_placements"}
+		if page == 0 {
+			args["max_bytes"] = requested
+		} else {
+			// Continuation deliberately omits max_bytes, as the documented
+			// offset=next_offset repeat allows.
+			args["offset"] = offset
+		}
+		rawArgs, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := proto.TextResult(full, false)
+		guardToolResultWithLimit("persona_settings", &res, defaultMCPMaxResultBytes, json.RawMessage(rawArgs))
+		got := res.Content[0].Text
+		if page > 0 && got == full {
+			t.Fatalf("continuation at offset %d returned the raw value instead of a page", offset)
+		}
+		var envelope settingsBytePage
+		if err := json.Unmarshal([]byte(got), &envelope); err != nil {
+			t.Fatalf("page %d invalid JSON: %v\n%.400s", page, err, got)
+		}
+		if envelope.Offset != offset {
+			t.Fatalf("page %d offset = %d, want %d", page, envelope.Offset, offset)
+		}
+		joined.WriteString(envelope.Data)
+		if envelope.Complete {
+			if joined.String() != full {
+				t.Fatalf("reconstruction differs: %d vs %d", joined.Len(), len(full))
+			}
+			return
+		}
+		if envelope.NextOffset <= offset {
+			t.Fatalf("no forward progress at %d", offset)
+		}
+		offset = envelope.NextOffset
+		if page > 100 {
+			t.Fatal("too many pages")
+		}
+	}
+}
+
 func TestGuardPersonaSettingsSmallJSONUnchanged(t *testing.T) {
 	small := `{"surfaces":{"main":{"rows":[["a","visible"]]}}}`
 	res := proto.TextResult(small, false)

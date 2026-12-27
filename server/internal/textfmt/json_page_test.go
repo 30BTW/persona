@@ -138,3 +138,26 @@ func TestJSONBytePageKeepsSmallText(t *testing.T) {
 		t.Fatalf("small text changed: %q", got)
 	}
 }
+
+func TestJSONBytePageHonorsOffsetOnSmallText(t *testing.T) {
+	text := `{"ok":true,"n":1}`
+	// Positive continuation offset must page even though the whole value fits.
+	got := JSONBytePage(text, 4, 4096, "x", "")
+	var page bytePageEnvelope
+	if err := json.Unmarshal([]byte(got), &page); err != nil {
+		t.Fatalf("offset page is not JSON: %v\n%s", err, got)
+	}
+	if page.Offset != 4 || page.Data != text[4:] || !page.Complete {
+		t.Fatalf("unexpected page for offset 4: %+v", page)
+	}
+
+	// An offset at/after the end is a valid empty final page.
+	end := JSONBytePage(text, len(text), 4096, "x", "")
+	var last bytePageEnvelope
+	if err := json.Unmarshal([]byte(end), &last); err != nil {
+		t.Fatal(err)
+	}
+	if !last.Complete || last.Data != "" || last.NextOffset != len(text) {
+		t.Fatalf("bad end page: %+v", last)
+	}
+}

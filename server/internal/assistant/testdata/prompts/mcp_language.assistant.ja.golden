@@ -2651,7 +2651,7 @@
   },
   {
     "name": "persona_settings",
-    "description": "Persona の設定を読み取り、変更します。`list` を `category` や `query` で絞り、`get` で値を読みます。依頼された変更を所有者の確認後（`autonomous` ではカードなしで監査記録）に行い、秘密情報は電話で入力します。端末の設定は `list` と `scope: \"device\"` で探し、選んだ `target` を `get`、`set`、`reset` に渡します。`unconfirmed` の場合は再試行前に値を読みます。まとめて変更する方法やモデル、継続的な許可の詳細は `persona-settings` スキルを参照してください。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Persona の設定を読み取り・変更します。`list`（`category`/`query`）→`get`。変更は所有者確認後（`autonomous` はカードなし監査）、秘密情報は電話入力。端末は `scope: \"device\"` と `target`、`unconfirmed` は先に再読み直し。詳細は `persona-settings` スキル。大きな JSON の `get` は `offset`/`next_offset` でページ化し `data` を連結します。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2675,7 +2675,7 @@
         },
         "grant_scope": {
           "type": "boolean",
-          "description": "ガイド専用。段階計画の初回拡張切替で、この会話の同設定を24時間内に最大8回再切替する許可を申請。以降は省略。"
+          "description": "ガイド専用：初回の段階的拡張切替時、本会話で同設定の再切替を24h以内に最大8回許可"
         },
         "scope": {
           "type": "string",
@@ -2751,6 +2751,16 @@
             "additionalProperties": false
           },
           "description": "atomic batch (one card)"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "get のバイトオフセット（0、次は next_offset）"
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 512,
+          "description": "get のページサイズ上限"
         },
         "reason": {
           "type": "string"

@@ -2651,7 +2651,7 @@
   },
   {
     "name": "persona_settings",
-    "description": "Read or change Persona settings. Use `list` with `category` or `query`, then `get` a key. Change only what the owner asks for, with the owner's approval (cardless and audited under `autonomous`). Enter secrets on the phone. For device settings, use `list` with `scope: \"device\"` and pass a listed `target` to `get`, `set`, or `reset`. Read the current value before retrying an `unconfirmed` change. See the `persona-settings` skill for batches, models, and standing authorizations.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "Read or change Persona settings: `list`, then `get`; oversized JSON pages via `offset`/`next_offset`, concatenate `data`. Change only requested items; owner approval required (cardless audited under `autonomous`); secrets entered on the phone. Devices use `device` and `target`; re-read on `unconfirmed`. See the `persona-settings` skill.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2675,7 +2675,7 @@
         },
         "grant_scope": {
           "type": "boolean",
-          "description": "Guided mode only. On first boolean extension switch in a staged plan, request up to 8 more switches of this key here within 24h. Omit later."
+          "description": "Guided mode only: on first staged extension switch, allow up to 8 more switches of this key within 24h in this conversation"
         },
         "scope": {
           "type": "string",
@@ -2751,6 +2751,16 @@
             "additionalProperties": false
           },
           "description": "atomic batch (one card)"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "get byte offset; start 0, continue next_offset"
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 512,
+          "description": "get page size cap"
         },
         "reason": {
           "type": "string"

@@ -110,7 +110,9 @@ func guardToolResultWithLimit(toolName string, res *proto.ToolResult, maxBytes i
 		if !res.IsError && toolName == toolfold.SettingsToolName &&
 			isSettingsReadAction(callArgs.Action) && json.Valid([]byte(text)) {
 			pageLimit := settingsPageLimit(maxBytes, callArgs.MaxBytes)
-			if len(text) > pageLimit {
+			// A continuation may omit max_bytes: its offset still requires paging
+			// even when the whole value fits the global cap.
+			if len(text) > pageLimit || callArgs.Offset > 0 {
 				page := textfmt.JSONBytePage(text, callArgs.Offset, pageLimit, label, callArgs.Key)
 				if len(page) <= pageLimit {
 					res.Content[i].Text = page
