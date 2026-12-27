@@ -3,11 +3,14 @@ package transcriptindex
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	agytranscript "github.com/nwverse/persona/server/internal/node/agentexec/agy/transcript"
 	"github.com/nwverse/persona/server/internal/transcript/diskindex"
 	"pgregory.net/rapid"
 )
@@ -173,6 +176,101 @@ func TestRapidAgyScreenErrorBookCapAndVersionOracle(t *testing.T) {
 			} else if len(gotSteps) > maxKept {
 				rt.Fatalf("len(steps)=%d exceeds maxKept=%d", len(gotSteps), maxKept)
 			}
+		}
+	})
+}
+
+func TestProbeAgyMetaFilesTraversalAndNilGuards(t *testing.T) {
+	dir := t.TempDir()
+	// Create a valid logs tree at <dir>/.system_generated/logs/transcript.jsonl so ".." would resolve if unguarded.
+	escapedLogs := filepath.Join(dir, ".system_generated", "logs")
+	if err := os.MkdirAll(escapedLogs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "brain"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	escapedFile := filepath.Join(escapedLogs, "transcript.jsonl")
+	if err := os.WriteFile(escapedFile, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctime := func(os.FileInfo) time.Time { return time.Unix(1_700_000_000, 0) }
+	for _, bad := range []string{"", ".", "..", "../", "a/b", `a\b`} {
+		got := ProbeAgyMetaFiles(dir, bad, escapedFile, escapedFile, escapedFile, ctime)
+		if got.File() != nil || got.ConversationMissing() {
+			t.Fatalf("ProbeAgyMetaFiles(conv=%q) unexpectedly probed outside brain/: %+v", bad, got)
+		}
+	}
+	// Nil fileChangeTime must not panic.
+	if got := ProbeAgyMetaFiles(dir, "valid-conv", escapedFile, escapedFile, escapedFile, nil); got.File() != nil {
+		t.Fatalf("ProbeAgyMetaFiles(nil fileChangeTime) = %+v, want empty", got)
+	}
+
+	// Nil callbacks in Matches must return false without panicking.
+	info, err := os.Stat(escapedFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dirs AgyMetaDirs
+	for i := range dirs {
+		dirs[i] = info
+	}
+	if dirs.Matches(dirs, nil) {
+		t.Fatal("AgyMetaDirs.Matches(nil fileChangeTime) = true, want false")
+	}
+	mf := AgyMetaFiles{file: info, path: escapedFile}
+	if mf.Matches(escapedFile, info, nil) {
+		t.Fatal("AgyMetaFiles.Matches(nil sameFile) = true, want false")
+	}
+	if mf.Matches(escapedFile, nil, os.SameFile) {
+		t.Fatal("AgyMetaFiles.Matches(nil info) = true, want false")
+	}
+
+	// Nil/zero Store and nil AgyScreenErrorBook must not panic.
+	for _, st := range []*Store{nil, {}} {
+		if st.Dir() != "" {
+			t.Fatalf("uninitialized Store.Dir = %q, want empty", st.Dir())
+		}
+		if err := st.Save("k", diskindex.Meta{}, []byte("x")); err == nil {
+			t.Fatal("uninitialized Store.Save returned nil error")
+		}
+		if _, _, ok := st.Load("k"); ok {
+			t.Fatal("uninitialized Store.Load returned hit")
+		}
+		st.Delete("k")
+	}
+
+	var nilBook *AgyScreenErrorBook
+	if !nilBook.Due("k", 1, 10) {
+		t.Fatal("nil AgyScreenErrorBook.Due = false, want true")
+	}
+	if nilBook.Record("k", 1, false, true, AgyScreenErrorStep("c", 1, "e", time.Now()), 3, 4, 8) {
+		t.Fatal("nil AgyScreenErrorBook.Record = true, want false")
+	}
+	if steps, ver := nilBook.Steps("k"); steps != nil || ver != 0 {
+		t.Fatalf("nil AgyScreenErrorBook.Steps = (%v, %d), want (nil, 0)", steps, ver)
+	}
+	var ev agytranscript.AgyTurnEvidence
+	if _, ver := nilBook.TurnWithScreenErrors("k", ev); ver != 0 {
+		t.Fatalf("nil AgyScreenErrorBook.TurnWithScreenErrors ver = %d, want 0", ver)
+	}
+}
+
+func TestRapidProbeAgyMetaFilesRejectsUnsafeConversation(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("ProbeAgyMetaFiles is unix-only")
+	}
+	dir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "brain"), 0o700)
+	_ = os.MkdirAll(filepath.Join(dir, ".system_generated", "logs"), 0o700)
+	p := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
+	_ = os.WriteFile(p, []byte("{}\n"), 0o600)
+	ctime := func(os.FileInfo) time.Time { return time.Unix(1_700_000_000, 0) }
+	rapid.Check(t, func(rt *rapid.T) {
+		conv := rapid.SampledFrom([]string{"", ".", "..", "../logs", "a/b", `a\b`, "a/../b"}).Draw(rt, "conv")
+		got := ProbeAgyMetaFiles(dir, conv, p, p, p, ctime)
+		if got.File() != nil || got.ConversationMissing() {
+			rt.Fatalf("unsafe conversation %q was not rejected: %+v", conv, got)
 		}
 	})
 }

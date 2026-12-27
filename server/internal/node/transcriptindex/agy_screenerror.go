@@ -1,6 +1,7 @@
 package transcriptindex
 
 import (
+	"cmp"
 	"container/list"
 	"slices"
 	"strconv"
@@ -74,6 +75,9 @@ func (b *AgyScreenErrorBook) getOrCreateLocked(key string, cap int) *AgyScreenEr
 
 // Due reports whether cacheKey has not yet been read for turn.InputSeq() and has no recorded error for it.
 func (b *AgyScreenErrorBook) Due(cacheKey string, inputSeq, gap int) bool {
+	if b == nil {
+		return true
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	e, ok := b.peekLocked(cacheKey)
@@ -88,6 +92,9 @@ func (b *AgyScreenErrorBook) Due(cacheKey string, inputSeq, gap int) bool {
 
 // Record updates the screen-read outcome for cacheKey and returns true when a new error step was added.
 func (b *AgyScreenErrorBook) Record(cacheKey string, inputSeq int, readErr bool, found bool, step agytranscript.AgyStep, maxTries, maxKept, maxConvs int) bool {
+	if b == nil {
+		return false
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	e := b.getOrCreateLocked(cacheKey, maxConvs)
@@ -104,7 +111,7 @@ func (b *AgyScreenErrorBook) Record(cacheKey string, inputSeq int, readErr bool,
 		return false
 	}
 	e.steps = append(e.steps, step)
-	slices.SortFunc(e.steps, func(a, c agytranscript.AgyStep) int { return a.Seq() - c.Seq() })
+	slices.SortFunc(e.steps, func(a, c agytranscript.AgyStep) int { return cmp.Compare(a.Seq(), c.Seq()) })
 	if len(e.steps) > maxKept {
 		e.steps = slices.Delete(e.steps, 0, len(e.steps)-maxKept)
 	}
@@ -114,6 +121,9 @@ func (b *AgyScreenErrorBook) Record(cacheKey string, inputSeq int, readErr bool,
 
 // Steps returns a copy of recorded screen errors and the monotonic version for cacheKey.
 func (b *AgyScreenErrorBook) Steps(cacheKey string) ([]agytranscript.AgyStep, int) {
+	if b == nil {
+		return nil, 0
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	e, ok := b.peekLocked(cacheKey)
