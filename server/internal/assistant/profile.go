@@ -681,20 +681,14 @@ type settingsBook struct {
 
 // savedSettings returns the last persisted profile and distinguishes an outage from an empty row.
 func (s *Service) savedSettings(ctx context.Context) (Settings, bool) {
-	p, ok := s.prefs.profile.Load(ctx, s.store, withProfileDigest, s.logf)
-	if !ok {
-		return Settings{}, false
-	}
-	return p.Value(), true
+	p, _ := s.prefs.profile.Load(ctx, s.store, withProfileDigest, s.logf)
+	return settings.ProfileValue(p)
 }
 
 // cachedSettingsRead returns the last in-memory Settings snapshot without DB or hub RPC.
 func (s *Service) cachedSettingsRead() (Settings, bool) {
 	p, _, _ := s.prefs.profile.Snapshot()
-	if p == nil {
-		return Settings{}, false
-	}
-	return p.Value(), true
+	return settings.ProfileValue(p)
 }
 
 func (s *Service) updateSettings(ctx context.Context, fn func(*Settings) error) (Settings, error) {
@@ -980,12 +974,12 @@ func (s *Service) prEventsRouteToAgentOn(ctx context.Context) bool {
 	return autonomy.BoolSetting(v.OrchestrationPolicy, "assistant.pr_events_route_to_agent", v.PREventsRouteToAgent)
 }
 
-// settings are the settings in effect, what the rest of the package reads (the main conversation, the machine, the time
-// zone; isMain and mainTasksQuiet for short): the machine one the hub has (else the hub's default), the launcher the
-// assistant's own (else hub.json's, else claude; Model configuration › Main chat goes over it: launcherNow). A read that fails once
-// they were read serves those (settingsLastGood): the zero value would say there is no main conversation, which
-// would let it be archived and title it by its first message for that moment.
+// A snapshot pins one effective profile for this manager, including nested readers.
+// Outside a build, keep Main on a transient read failure so it cannot be archived.
 func (s *Service) settings(ctx context.Context) Settings {
+	if cfg, ok := ctx.Value(&s.prefs.profile).(*Settings); ok {
+		return *cfg
+	}
 	v, _ := s.settingsLastGood(ctx)
 	return s.effective(ctx, v)
 }
@@ -1274,16 +1268,16 @@ func (s *Service) mainLauncherNow(ctx context.Context) string {
 	return strings.TrimPrefix(binding.Provider, "launcher.")
 }
 
-// profile is what the hub's features need of the settings (Snapshot.Profile); tasks are the scheduled tasks and todos
-// the open todos' agents as reported (either nil: unreadable, and Keep is left out, so the nodes keep what they list;
-// Keep is left out too when what places the directions' sessions cannot be read, directionKeep). nil when the
-// settings could not be read.
 func (s *Service) profile(ctx context.Context, tasks []TaskView, todos *TodoReport) *Profile {
 	saved, ok := s.savedSettings(ctx)
+	return s.profileWith(ctx, s.effective(ctx, saved), ok, tasks, todos)
+}
+
+// Omit an unreadable profile. Omit Keep when its inputs are missing so nodes retain their lists.
+func (s *Service) profileWith(ctx context.Context, v Settings, ok bool, tasks []TaskView, todos *TodoReport) *Profile {
 	if !ok {
 		return nil
 	}
-	v := s.effective(ctx, saved)
 	p := &Profile{MachineID: v.MachineID, Main: v.Main, MainMachineID: v.MainMachineID, Launcher: v.Launcher, Timezone: v.Timezone,
 		ExtensionOwners: s.extensionOwners(ctx), Attention: s.attentionProfile(ctx),
 		SupervisedTasksQuietUnread: v.supervisedTasksQuietUnreadOn(), BackgroundSupervisor: &v.BackgroundSupervisor, PinnedConversations: assistantwire.ConversationPinIDs(v.PinnedConversations)}
@@ -1321,19 +1315,16 @@ func keptSessions(v Settings, tasks []TaskView, links []TodoLink, leads, convs, 
 	return logicalrow.ExplicitKeep(main, tasks, links, background, v.PinnedConversations, leads, convs, placed)
 }
 
-// leadSessions are the current leaders' conversations (assistant.leaders without the main one), each on the computer
-// its direction record names, else the assistant's (a leader not recorded yet, or the records unreadable). An ended
-// direction is no longer in assistant.leaders, so its conversation leaves the set.
+// Resolve leaders without a recorded machine after releasing the directions lock.
 func (s *Service) leadSessions(ctx context.Context, v Settings) []SessionRef {
-	spaces, _ := s.supervisors(ctx).Spaces(ctx)
+	spaces, _ := s.supervisorsWith(v).Spaces(ctx)
 	if len(v.Leaders)+len(spaces) == 0 {
 		return nil
 	}
 	b := &s.directions
 	b.mu.Lock()
 	loaded := s.directionsLocked(ctx)
-	out := make([]SessionRef, 0, len(v.Leaders))
-	var resolveIdx []int
+	out := make([]SessionRef, 0, len(v.Leaders)+len(spaces))
 	for _, id := range v.Leaders {
 		if id == "" || id == v.Main {
 			continue
@@ -1344,22 +1335,20 @@ func (s *Service) leadSessions(ctx context.Context, v Settings) []SessionRef {
 			}
 			continue // never keep a synthetic direction id as though it were a conversation
 		}
-		machine := ""
-		if d := b.m[id]; loaded && d != nil && d.MachineID != "" {
-			machine = d.MachineID
+		ref := SessionRef{SessionID: id}
+		if d := b.m[id]; loaded && d != nil {
+			ref.MachineID = d.MachineID
 		}
-		if machine == "" {
-			resolveIdx = append(resolveIdx, len(out))
-		}
-		out = append(out, SessionRef{MachineID: machine, SessionID: id})
+		out = append(out, ref)
 	}
 	b.mu.Unlock()
 	for _, seat := range spaces {
-		resolveIdx = append(resolveIdx, len(out))
 		out = append(out, SessionRef{SessionID: seat.ID})
 	}
-	for _, idx := range resolveIdx {
-		out[idx].MachineID = cmp.Or(s.conversationMachine(ctx, out[idx].SessionID, ""), v.MachineID)
+	for i, ref := range out {
+		if ref.MachineID == "" {
+			out[i].MachineID = cmp.Or(s.conversationMachineWithSettings(ctx, v, ref.SessionID), v.MachineID)
+		}
 	}
 	return out
 }

@@ -779,12 +779,14 @@ func (s *Service) queueRelayDurable(to string, msg relayMsg) (int, error) {
 	return n, nil
 }
 
-// queuedRelays are the texts waiting for a conversation (shown above its composer, like typed-ahead input); false
 func (s *Service) queuedRelays() (map[string][]string, bool) {
+	return s.queuedRelaysWith(context.Background())
+}
+func (s *Service) queuedRelaysWith(ctx context.Context) (map[string][]string, bool) {
 	b := &s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !s.relayLocked(context.Background()) {
+	if !s.relayLocked(ctx) {
 		return nil, false
 	}
 	if len(b.st.Queue) == 0 && len(b.st.Later) == 0 {
