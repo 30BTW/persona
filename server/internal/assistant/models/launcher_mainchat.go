@@ -389,17 +389,20 @@ func (c *Component) agentNewProvider(ctx context.Context, provider, machine stri
 			continue
 		}
 		l := picker[i]
+		agent := cmp.Or(l.AgentType, l.Agent)
 		if out == nil {
-			out = &ModelProvider{ID: provider, Name: cmp.Or(l.DisplayName, l.Name), Kind: "launcher", Source: l.Source,
-				Agent: cmp.Or(l.AgentType, l.Agent), PermissionModes: l.PermissionModes}
-			unrestricted = l.PermissionModes == 0
-		} else if l.PermissionModes == 0 {
-			// As LauncherViewsFrom for a purpose bound to no computer: a computer with no set takes every mode,
-			// otherwise the sets are joined, whatever order the computers come in.
+			out = &ModelProvider{ID: provider, Name: cmp.Or(l.DisplayName, l.Name), Kind: "launcher", Source: l.Source, Agent: agent}
+		}
+		// For a purpose bound to no computer the offering computers' sets are joined, whatever order they come in.
+		// An empty set means every mode only for an agent whose empty set has its default modes (dispatchcap); for
+		// one without (pi) it adds nothing and does not drop another computer's explicit set.
+		switch {
+		case unrestricted:
+		case l.PermissionModes != 0:
+			out.PermissionModes |= l.PermissionModes
+		case len(permissionModesForAgent(agent, 0)) > 0:
 			unrestricted = true
 			out.PermissionModes = 0
-		} else if !unrestricted {
-			out.PermissionModes |= l.PermissionModes
 		}
 		out.Machines = append(out.Machines, m.MachineID)
 	}
