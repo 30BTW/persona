@@ -1771,3 +1771,91 @@ func f(db *sql.DB, col string) {
 		})
 	}
 }
+
+// TestSQLGuardReviewRoundEight locks in label-precise continue matching for
+// nested loops: a labeled continue only reaches the loop carrying that label,
+// and the label is consumed there instead of leaking to enclosing loops.
+func TestSQLGuardReviewRoundEight(t *testing.T) {
+	safe := map[string]string{
+		"continue inner does not reach outer dead post": `package p
+import "database/sql"
+func f(db *sql.DB, col string, c bool) {
+	q := "SELECT 1"
+	for i := 0; i < 2; q = col {
+	inner:
+		for j := 0; j < 2; j++ {
+			if c {
+				continue inner
+			}
+			break
+		}
+		break
+	}
+	db.Query(q)
+}`,
+		"continue outer does not reach inner dead post": `package p
+import "database/sql"
+func f(db *sql.DB, col string, c bool) {
+	q := "SELECT 1"
+outer:
+		for i := 0; i < 2; i++ {
+		inner:
+			for j := 0; j < 2; q = col {
+				if c {
+					continue outer
+				}
+				break
+			}
+		}
+		db.Query(q)
+}`,
+		"continue inner over range stays local": `package p
+import "database/sql"
+func f(db *sql.DB, col string, items []string, c bool) {
+	q := "SELECT 1"
+	for i := 0; i < 2; q = col {
+	inner:
+		for _, j := range items {
+			if c {
+				continue inner
+			}
+			break
+		}
+		break
+	}
+	db.Query(q)
+}`,
+	}
+	for name, src := range safe {
+		t.Run("safe/"+name, func(t *testing.T) {
+			if findings := sqlGuardScanSrc(t, src); len(findings) != 0 {
+				t.Fatalf("expected no findings, got %+v", findings)
+			}
+		})
+	}
+
+	dynamic := map[string]string{
+		"continue inner reaches inner post and outer next query": `package p
+import "database/sql"
+func f(db *sql.DB, col string, c bool) {
+	q := "SELECT 1"
+	for i := 0; i < 2; i++ {
+		db.Query(q)
+	inner:
+		for j := 0; j < 2; q = col {
+			if c {
+				continue inner
+			}
+			break
+		}
+	}
+}`,
+	}
+	for name, src := range dynamic {
+		t.Run("dynamic/"+name, func(t *testing.T) {
+			if findings := sqlGuardScanSrc(t, src); len(findings) == 0 {
+				t.Fatalf("expected a finding, got none")
+			}
+		})
+	}
+}

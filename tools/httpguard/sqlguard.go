@@ -1424,15 +1424,16 @@ func (a *sqlGuardAnalyzer) outerBindings() map[*sqlGuardBinding]bool {
 // back-edge could hide a dynamic query string. Static element writes (such as
 // ph[i] = "?") are left to the precise element tracker.
 //
-// It returns whether the body unconditionally terminates, whether a continue
-// targeting this loop is reachable, and whether the body contains a goto, so
-// the caller can decide whether the Post statement can run.
-func (a *sqlGuardAnalyzer) taintLoopCarried(body *ast.BlockStmt, outer map[*sqlGuardBinding]bool) (terminated, outerContinue, sawGoto bool) {
+// It returns whether the body unconditionally terminates, whether an
+// unlabeled continue targets the loop owning the body list, the labels of
+// reachable labeled continues, and whether the body contains a goto. The
+// caller matches its own label against labeledContinues and the owning loop
+// consumes (deletes) its label so it does not leak to an enclosing loop.
+func (a *sqlGuardAnalyzer) taintLoopCarried(body *ast.BlockStmt, outer map[*sqlGuardBinding]bool) (terminated, selfContinue bool, labeledContinues map[string]bool, sawGoto bool) {
 	if body == nil {
-		return false, false, false
+		return false, false, map[string]bool{}, false
 	}
-	t, _, oc, g := a.taintCarriedList(body.List, outer, 0)
-	return t, oc, g
+	return a.taintCarriedList(body.List, outer)
 }
 
 // sqlGuardListContainsGoto reports whether the list contains a goto outside
@@ -1459,18 +1460,20 @@ func sqlGuardListContainsGoto(list []ast.Stmt) bool {
 
 // taintCarriedList inspects statements in order. It returns:
 //   - terminated: whether the list unconditionally terminates;
-//   - selfContinue: whether a continue targets the loop owning this list;
-//   - outerContinue: whether a labeled continue may target an outer loop;
+//   - selfContinue: whether an unlabeled continue targets the loop owning
+//     this list;
+//   - labeledContinues: labels of reachable labeled continues;
 //   - sawGoto: whether the subtree contains a goto.
-func (a *sqlGuardAnalyzer) taintCarriedList(list []ast.Stmt, outer map[*sqlGuardBinding]bool, nestedLoops int) (terminated, selfContinue, outerContinue, sawGoto bool) {
+func (a *sqlGuardAnalyzer) taintCarriedList(list []ast.Stmt, outer map[*sqlGuardBinding]bool) (terminated, selfContinue bool, labeledContinues map[string]bool, sawGoto bool) {
 	listHasGoto := sqlGuardListContainsGoto(list)
+	labeledContinues = map[string]bool{}
 	for _, st := range list {
-		t, sc, oc, g := a.taintCarriedStmt(st, outer, nestedLoops)
+		t, sc, lc, g := a.taintCarriedStmt(st, outer, "")
 		if sc {
 			selfContinue = true
 		}
-		if oc {
-			outerContinue = true
+		for label := range lc {
+			labeledContinues[label] = true
 		}
 		if g {
 			sawGoto = true
@@ -1479,82 +1482,110 @@ func (a *sqlGuardAnalyzer) taintCarriedList(list []ast.Stmt, outer map[*sqlGuard
 		// With a goto in this list, a terminator may be followed by a label
 		// the goto jumps to; keep scanning instead of stopping.
 		if t && !listHasGoto {
-			return true, selfContinue, outerContinue, sawGoto
+			return true, selfContinue, labeledContinues, sawGoto
 		}
 	}
-	return terminated, selfContinue, outerContinue, sawGoto
+	return terminated, selfContinue, labeledContinues, sawGoto
 }
 
-func (a *sqlGuardAnalyzer) taintCarriedStmt(st ast.Stmt, outer map[*sqlGuardBinding]bool, nestedLoops int) (terminated, selfContinue, outerContinue, sawGoto bool) {
+// mergeCarriedLabels unions two labeled-continue sets.
+func mergeCarriedLabels(maps ...map[string]bool) map[string]bool {
+	merged := map[string]bool{}
+	for _, m := range maps {
+		for label := range m {
+			merged[label] = true
+		}
+	}
+	return merged
+}
+
+// taintCarriedStmt inspects one statement. label is the name of the label
+// directly wrapping this statement when it is a loop (so a labeled continue
+// targeting that loop can be matched).
+func (a *sqlGuardAnalyzer) taintCarriedStmt(st ast.Stmt, outer map[*sqlGuardBinding]bool, label string) (terminated, selfContinue bool, labeledContinues map[string]bool, sawGoto bool) {
 	switch s := st.(type) {
 	case *ast.BlockStmt:
-		return a.taintCarriedList(s.List, outer, nestedLoops)
+		return a.taintCarriedList(s.List, outer)
 	case *ast.IfStmt:
 		if s.Init != nil {
-			_, _, _, g := a.taintCarriedStmt(s.Init, outer, nestedLoops)
+			_, _, _, g := a.taintCarriedStmt(s.Init, outer, "")
 			if g {
 				sawGoto = true
 			}
 		}
-		thenT, thenSC, thenOC, thenG := a.taintCarriedList(s.Body.List, outer, nestedLoops)
+		thenT, thenSC, thenLC, thenG := a.taintCarriedList(s.Body.List, outer)
 		if s.Else == nil {
-			return false, thenSC, thenOC, sawGoto || thenG
+			return false, thenSC, thenLC, sawGoto || thenG
 		}
-		var elseT, elseSC, elseOC, elseG bool
+		var elseT, elseSC, elseG bool
+		var elseLC map[string]bool
 		switch e := s.Else.(type) {
 		case *ast.BlockStmt:
-			elseT, elseSC, elseOC, elseG = a.taintCarriedList(e.List, outer, nestedLoops)
+			elseT, elseSC, elseLC, elseG = a.taintCarriedList(e.List, outer)
 		case *ast.IfStmt:
-			elseT, elseSC, elseOC, elseG = a.taintCarriedStmt(e, outer, nestedLoops)
+			elseT, elseSC, elseLC, elseG = a.taintCarriedStmt(e, outer, "")
 		}
-		return thenT && elseT, thenSC || elseSC, thenOC || elseOC, sawGoto || thenG || elseG
+		return thenT && elseT, thenSC || elseSC, mergeCarriedLabels(thenLC, elseLC), sawGoto || thenG || elseG
 	case *ast.ForStmt:
 		var initGoto bool
 		if s.Init != nil {
-			_, _, _, g := a.taintCarriedStmt(s.Init, outer, nestedLoops+1)
+			_, _, _, g := a.taintCarriedStmt(s.Init, outer, "")
 			initGoto = g
 		}
-		var innerT, innerSC, innerOC, innerG bool
+		var innerT, innerSC, innerG bool
+		innerLC := map[string]bool{}
 		if s.Body != nil {
-			innerT, innerSC, innerOC, innerG = a.taintCarriedList(s.Body.List, outer, nestedLoops+1)
+			innerT, innerSC, innerLC, innerG = a.taintCarriedList(s.Body.List, outer)
 		}
+		// The Post runs after normal completion, on a continue targeting this
+		// loop (unlabeled or with this loop's label), or on goto.
+		ownContinue := innerSC || innerLC[label]
 		postGoto := false
+		postLC := map[string]bool{}
 		// Gate the nested Post on its own exit paths; an unconditional
 		// break/return with no self continue and no goto means it never runs.
-		if s.Post != nil && (!innerT || innerSC || innerG) {
-			_, _, _, postGoto = a.taintCarriedStmt(s.Post, outer, nestedLoops+1)
+		if s.Post != nil && (!innerT || ownContinue || innerG) {
+			_, _, postLC, postGoto = a.taintCarriedStmt(s.Post, outer, "")
 		}
-		// Do not propagate an unlabeled continue that targets this nested
-		// loop. Only a labeled (outer-targeting) continue and goto escape.
-		return false, false, innerOC, initGoto || innerG || postGoto
+		// Consume the label of this loop: a continue targeting it (labeled or
+		// unlabeled) must not propagate to an enclosing loop.
+		delete(innerLC, label)
+		for target := range postLC {
+			innerLC[target] = true
+		}
+		return false, false, innerLC, initGoto || innerG || postGoto
 	case *ast.RangeStmt:
 		// An ASSIGN range writes existing outer targets before its body runs;
 		// pre-taint them for back-edge analysis.
 		if s.Tok == token.ASSIGN {
 			a.applyRangeAssignment(s)
 		}
-		var innerOC, innerG bool
+		innerLC := map[string]bool{}
+		var innerG bool
 		if s.Body != nil {
-			_, _, innerOC, innerG = a.taintCarriedList(s.Body.List, outer, nestedLoops+1)
+			_, _, innerLC, innerG = a.taintCarriedList(s.Body.List, outer)
 		}
-		return false, false, innerOC, innerG
+		// Consume this range's label so its own labeled continues do not leak.
+		delete(innerLC, label)
+		return false, false, innerLC, innerG
 	case *ast.SwitchStmt:
-		sc, oc, g := a.taintCarriedClauses(s.Body, outer, nestedLoops)
-		return false, sc, oc, g
+		sc, lc, g := a.taintCarriedClauses(s.Body, outer)
+		return false, sc, lc, g
 	case *ast.TypeSwitchStmt:
-		sc, oc, g := a.taintCarriedClauses(s.Body, outer, nestedLoops)
-		return false, sc, oc, g
+		sc, lc, g := a.taintCarriedClauses(s.Body, outer)
+		return false, sc, lc, g
 	case *ast.SelectStmt:
-		var sc, oc, g bool
+		var sc, g bool
+		lc := map[string]bool{}
 		if s.Body != nil {
 			for _, cc := range s.Body.List {
 				if clause, ok := cc.(*ast.CommClause); ok {
-					_, csc, coc, cg := a.taintCarriedList(clause.Body, outer, nestedLoops)
+					_, csc, clc, cg := a.taintCarriedList(clause.Body, outer)
 					if csc {
 						sc = true
 					}
-					if coc {
-						oc = true
+					for target := range clc {
+						lc[target] = true
 					}
 					if cg {
 						g = true
@@ -1562,47 +1593,45 @@ func (a *sqlGuardAnalyzer) taintCarriedStmt(st ast.Stmt, outer map[*sqlGuardBind
 				}
 			}
 		}
-		return false, sc, oc, g
+		return false, sc, lc, g
 	case *ast.LabeledStmt:
-		return a.taintCarriedStmt(s.Stmt, outer, nestedLoops)
+		return a.taintCarriedStmt(s.Stmt, outer, s.Label.Name)
 	case *ast.AssignStmt:
 		a.taintCarriedAssign(s, outer)
-		return false, false, false, false
+		return false, false, map[string]bool{}, false
 	case *ast.IncDecStmt:
 		if name := sqlGuardRootName(s.X); name != "" {
 			if b := a.lookup(name, s.Pos()); b != nil && outer[b] && !b.isSlice {
 				a.markUnknown(b)
 			}
 		}
-		return false, false, false, false
+		return false, false, map[string]bool{}, false
 	case *ast.ReturnStmt:
-		return true, false, false, false
+		return true, false, map[string]bool{}, false
 	case *ast.BranchStmt:
 		switch s.Tok {
 		case token.CONTINUE:
 			if s.Label != nil {
-				// A labeled continue may target an outer labeled loop.
-				return true, false, true, false
+				// A labeled continue only targets the loop carrying that
+				// label; the owning loop consumes it by name.
+				return true, false, map[string]bool{s.Label.Name: true}, false
 			}
-			// Unlabeled continue targets the loop owning this list. At
-			// depth 0 that is the analyzed loop; deeper it is an inner loop.
-			if nestedLoops == 0 {
-				return true, true, true, false
-			}
-			return true, true, false, false
+			// An unlabeled continue always targets the innermost loop owning
+			// this statement list; the consuming loop discards it.
+			return true, true, map[string]bool{}, false
 		case token.BREAK:
 			// A break leaves its own list unconditionally, so statements
 			// after it are dead code. The enclosing For/Range discards this
 			// flag when the break targets a nested loop.
-			return true, false, false, false
+			return true, false, map[string]bool{}, false
 		case token.GOTO:
 			// Goto can jump to a later label; mark the subtree and avoid
 			// early truncation at the list level.
-			return false, false, false, true
+			return false, false, map[string]bool{}, true
 		default:
 			// fallthrough does not terminate the surrounding list for the
 			// conservative scan.
-			return false, false, false, false
+			return false, false, map[string]bool{}, false
 		}
 	default:
 		// Conservatively inspect nested expressions/statements in other
@@ -1620,31 +1649,32 @@ func (a *sqlGuardAnalyzer) taintCarriedStmt(st ast.Stmt, outer map[*sqlGuardBind
 			}
 			return true
 		})
-		return false, false, false, sawGoto
+		return false, false, map[string]bool{}, sawGoto
 	}
 }
 
 // taintCarriedClauses inspects each case body independently; a break only
 // terminates its own clause, not the enclosing list.
-func (a *sqlGuardAnalyzer) taintCarriedClauses(body *ast.BlockStmt, outer map[*sqlGuardBinding]bool, nestedLoops int) (selfContinue, outerContinue, sawGoto bool) {
+func (a *sqlGuardAnalyzer) taintCarriedClauses(body *ast.BlockStmt, outer map[*sqlGuardBinding]bool) (selfContinue bool, labeledContinues map[string]bool, sawGoto bool) {
+	labeledContinues = map[string]bool{}
 	if body == nil {
-		return false, false, false
+		return false, labeledContinues, false
 	}
 	for _, stmt := range body.List {
 		if cc, ok := stmt.(*ast.CaseClause); ok {
-			_, sc, oc, g := a.taintCarriedList(cc.Body, outer, nestedLoops)
+			_, sc, lc, g := a.taintCarriedList(cc.Body, outer)
 			if sc {
 				selfContinue = true
 			}
-			if oc {
-				outerContinue = true
+			for label := range lc {
+				labeledContinues[label] = true
 			}
 			if g {
 				sawGoto = true
 			}
 		}
 	}
-	return selfContinue, outerContinue, sawGoto
+	return selfContinue, labeledContinues, sawGoto
 }
 
 func (a *sqlGuardAnalyzer) taintCarriedAssign(st *ast.AssignStmt, outer map[*sqlGuardBinding]bool) {
@@ -1832,6 +1862,7 @@ func (a *sqlGuardAnalyzer) handleIf(x *ast.IfStmt) sqlGuardFlow {
 
 func (a *sqlGuardAnalyzer) handleFor(x *ast.ForStmt) {
 	outer := a.outerBindings()
+	loopLabel := a.pendingLabel
 	a.push()
 	if x.Init != nil {
 		a.walkStmt(x.Init)
@@ -1840,12 +1871,15 @@ func (a *sqlGuardAnalyzer) handleFor(x *ast.ForStmt) {
 		a.walkExpr(x.Cond)
 	}
 	beforeBody := a.snapshot()
-	bodyTerminated, bodyContinue, bodyGoto := a.taintLoopCarried(x.Body, outer)
+	bodyTerminated, bodySelfContinue, bodyLabeled, bodyGoto := a.taintLoopCarried(x.Body, outer)
+	// An unlabeled continue targets this loop; a labeled continue only does
+	// when its label matches this loop's own label.
+	bodyOwnContinue := bodySelfContinue || bodyLabeled[loopLabel]
 	// Pre-taint Post only when it can actually run: either the body completes
 	// normally, a continue targeting this loop is reachable, or a goto may
 	// jump to a later label that reaches Post.
-	if x.Post != nil && (!bodyTerminated || bodyContinue || bodyGoto) {
-		a.taintCarriedStmt(x.Post, outer, 0)
+	if x.Post != nil && (!bodyTerminated || bodyOwnContinue || bodyGoto) {
+		a.taintCarriedStmt(x.Post, outer, "")
 	}
 	target := a.pushJumpTarget("loop")
 	bodyFlow := a.walkStmt(x.Body)
