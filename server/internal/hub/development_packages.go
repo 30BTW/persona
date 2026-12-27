@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/update"
@@ -19,8 +20,8 @@ import (
 
 // Both the handover and every download consult the installed identity. A check,
 // a staged build, or an unresolved adoption can never authorize distribution.
-func (u *updater) confirmedDevelopment() (*devicewire.DevelopmentTarget, bool) {
-	return u.confirmedTarget(u.dir, u.h.version, u.h.build)
+func (u *coordinator) confirmedDevelopment() (*devicewire.DevelopmentTarget, bool) {
+	return u.confirmedTarget(u.dir, u.hub.Version(), u.hub.Build())
 }
 
 func (u *updateState) confirmedTarget(dir, version string, build update.Build) (*devicewire.DevelopmentTarget, bool) {
@@ -53,52 +54,15 @@ func (u *updateState) confirmedTarget(dir, version string, build update.Build) (
 	return nil, true
 }
 
-func (u *updater) packageStore() string { return filepath.Join(u.dir, "development-packages") }
-
-func (u *updater) publishDevelopmentPackages(p update.Pending) error {
-	t := devicewire.DevelopmentBuild(p.Development.Commit, p.ToVersion, p.ToBuild)
-	if !t.Valid() {
-		return nil
-	}
-	src := filepath.Join(u.stagedDir(p.ToBuild), "packages")
-	if _, err := os.Stat(src); errors.Is(err, os.ErrNotExist) {
-		// A transaction prepared by an older Hub had no hosted packages. The
-		// confirmed identity still permits an exact source build on a manager.
-		return nil
-	}
-	root := u.packageStore()
-	if err := os.MkdirAll(root, 0700); err != nil {
-		return err
-	}
-	dest := filepath.Join(root, t.Version)
-	if _, err := os.Stat(dest); errors.Is(err, os.ErrNotExist) {
-		if err := os.Rename(src, dest); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
-	dirs, err := os.ReadDir(root)
-	if err != nil {
-		return err
-	}
-	for _, d := range dirs {
-		if d.IsDir() && d.Name() != t.Version && d.Name() != p.FromVersion && strings.HasPrefix(d.Name(), "web-dev-") {
-			if err := os.RemoveAll(filepath.Join(root, d.Name())); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
+func (u *coordinator) packageStore() string { return updateprogram.DevelopmentPackageStore(u.dir) }
 
 var developmentArchive = lazyre.New(`^(?:personad|persona-manager|persona-node)-[a-z0-9]+-[a-z0-9]+(?:\.exe)?\.gz$`)
 
-func (u *updater) publishedBuild() *devicewire.DevelopmentTarget {
-	if u == nil || u.h.build.Channel != update.Release || !u.isConfirmed() || u.adoptionUnresolved() {
+func (u *coordinator) publishedBuild() *devicewire.DevelopmentTarget {
+	if u.hub.Build().Channel != update.Release || !u.isConfirmed() || u.adoptionUnresolved() {
 		return nil
 	}
-	t := devicewire.PublishedBuild(u.h.build.Commit, u.h.version, u.h.build.Number)
+	t := devicewire.PublishedBuild(u.hub.Build().Commit, u.hub.Version(), u.hub.Build().Number)
 	if !t.ValidPublished() {
 		return nil
 	}

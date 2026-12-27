@@ -92,7 +92,7 @@ func updateStacks() string {
 	buf = buf[:runtime.Stack(buf, true)]
 	var out []string
 	for _, g := range strings.Split(string(buf), "\n\n") {
-		if strings.Contains(g, "hub.(*updater)") || strings.Contains(g, "/internal/update.") {
+		if strings.Contains(g, "hub.(*coordinator)") || strings.Contains(g, "/internal/update.") {
 			out = append(out, g)
 		}
 	}

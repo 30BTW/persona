@@ -24,26 +24,26 @@ type developmentView = updateprogram.DevelopmentView
 
 // Installation time is recorded by confirmation, never inferred from a build or Git date.
 // Caller holds u.mu.
-func (u *updater) currentUpdatedAtLocked() string {
-	return updateprogram.CurrentUpdatedAt(u.settings.History, u.h.version, u.h.build.Number)
+func (u *coordinator) currentUpdatedAtLocked() string {
+	return updateprogram.CurrentUpdatedAt(u.settings.History, u.hub.Version(), u.hub.Build().Number)
 }
 
-func (u *updater) developmentConfig() *update.DevelopmentConfig {
-	if u.h.cfg == nil {
+func (u *coordinator) developmentConfig() *update.DevelopmentConfig {
+	if !u.hub.Config().Present {
 		return nil
 	}
-	return u.h.cfg.Update.Development
+	return u.hub.Config().Development
 }
 
 // hasOtherLocalManagers reports whether the runtime has any local manager
 // besides the built-in assistant (managers/<id>/manager.json), which webdev.py
 // inventories alongside the hub and built-in manager.
-func (u *updater) developmentQuiesceError(bc update.DevelopmentBackupConfig) error {
-	return updateprogram.DevelopmentQuiesceError(bc, u.h.cfg != nil, configDir(u.h.cfg))
+func (u *coordinator) developmentQuiesceError(bc update.DevelopmentBackupConfig) error {
+	return updateprogram.DevelopmentQuiesceError(bc, u.hub.Config().Present, u.hub.Config().Dir)
 }
 
-func (u *updater) developmentUnavailableErr() error {
-	return updateprogram.DevelopmentAvailabilityError(u.h.cfg != nil, u.h.build.Channel, runtime.GOOS,
+func (u *coordinator) developmentUnavailableErr() error {
+	return updateprogram.DevelopmentAvailabilityError(u.hub.Config().Present, u.hub.Build().Channel, runtime.GOOS,
 		func() error {
 			var bc update.DevelopmentBackupConfig
 			if c := u.developmentConfig(); c != nil {
@@ -60,14 +60,14 @@ func (u *updater) developmentUnavailableErr() error {
 // whenever extra databases, extra roots or another local manager are present.
 // The topology check is part of availability so the Web UI does not offer a
 // channel that its first check would refuse.
-func (u *updater) developmentAvailable() bool {
-	return u.h.cfg != nil && u.developmentUnavailableErr() == nil
+func (u *coordinator) developmentAvailable() bool {
+	return u.hub.Config().Present && u.developmentUnavailableErr() == nil
 }
 
 // developmentUnavailableWhy is what the Web UI says when development updates
 // cannot be selected, localized; "" when available or without config.
-func (u *updater) developmentUnavailableWhy(l i18n.Lang) string {
-	if u.h.cfg == nil {
+func (u *coordinator) developmentUnavailableWhy(l i18n.Lang) string {
+	if !u.hub.Config().Present {
 		return ""
 	}
 	err := u.developmentUnavailableErr()
@@ -82,17 +82,17 @@ func (u *updater) developmentUnavailableWhy(l i18n.Lang) string {
 // chose over hub.json's), else hub.json's, else the recommended one under the
 // runtime's update/ directory; the chosen retention, else three. Builtin says
 // the hub itself pauses the writers. Caller holds u.mu.
-func (u *updater) developmentBackupConfigLocked() update.DevelopmentBackupConfig {
+func (u *coordinator) developmentBackupConfigLocked() update.DevelopmentBackupConfig {
 	var c update.DevelopmentBackupConfig
-	if u.h.cfg != nil && u.h.cfg.Update.Development != nil {
-		c = u.h.cfg.Update.Development.Backup
+	if u.hub.Config().Present && u.hub.Config().Development != nil {
+		c = u.hub.Config().Development.Backup
 	}
-	return updateprogram.ResolveDevelopmentBackupConfig(c, configDir(u.h.cfg), u.h.cfg != nil, u.settings.DevelopmentBackupDirectory, u.settings.DevelopmentBackupRetain)
+	return updateprogram.ResolveDevelopmentBackupConfig(c, u.hub.Config().Dir, u.hub.Config().Present, u.settings.DevelopmentBackupDirectory, u.settings.DevelopmentBackupRetain)
 }
 
 // developmentRequestConfig is what one helper phase receives, with the snapshot
 // settings resolved.
-func (u *updater) developmentRequestConfig() *update.DevelopmentConfig {
+func (u *coordinator) developmentRequestConfig() *update.DevelopmentConfig {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return &update.DevelopmentConfig{Backup: u.developmentBackupConfigLocked()}
@@ -100,7 +100,7 @@ func (u *updater) developmentRequestConfig() *update.DevelopmentConfig {
 
 func (u *updateState) developmentLocked() bool { return u.settings.Source == "web-dev" }
 
-func (u *updater) adoptionUnresolved() bool {
+func (u *coordinator) adoptionUnresolved() bool {
 	return update.AdoptionUnresolved(u.dir)
 }
 
@@ -117,17 +117,17 @@ func (u *updateState) selectedDevelopment() bool {
 	return u.developmentLocked()
 }
 
-func (u *updater) candidateNewer(r *update.Published) bool {
-	return updateprogram.CandidateNewer(r, u.h.build)
+func (u *coordinator) candidateNewer(r *update.Published) bool {
+	return updateprogram.CandidateNewer(r, u.hub.Build())
 }
 
-func (u *updater) developmentHold(m *update.Manifest) string {
+func (u *coordinator) developmentHold(m *update.Manifest) string {
 	// A known clean installed commit must be an ancestor for automatic adoption.
 	// Unknown/dirty builds can still be updated manually, like release updates.
-	return u.h.build.Hold(m)
+	return u.hub.Build().Hold(m)
 }
 
-func (u *updater) unreplacedCandidate(r *update.Published) error {
+func (u *coordinator) unreplacedCandidate(r *update.Published) error {
 	if r.Development == nil {
 		return u.unreplaced(r.Manifest)
 	}
@@ -140,7 +140,7 @@ func (u *updater) unreplacedCandidate(r *update.Published) error {
 	return updateprogram.Unreplaced(r.Manifest, target, self, u.services)
 }
 
-func (u *updater) runDevelopment(ctx context.Context, operation string, input map[string]any, result any, resume func()) error {
+func (u *coordinator) runDevelopment(ctx context.Context, operation string, input map[string]any, result any, resume func()) error {
 	cfg := u.developmentRequestConfig()
 	u.mu.Lock()
 	gen := u.opGen
@@ -167,7 +167,7 @@ func (u *updater) runDevelopment(ctx context.Context, operation string, input ma
 	return nil
 }
 
-func (u *updater) startDevelopmentPhase(p update.DevelopmentProgress, legacyProgress string) {
+func (u *coordinator) startDevelopmentPhase(p update.DevelopmentProgress, legacyProgress string) {
 	u.mu.Lock()
 	u.startDevelopmentPhaseLocked(p, legacyProgress)
 	u.mu.Unlock()
@@ -184,18 +184,18 @@ func (u *updateState) startDevelopmentPhaseLocked(p update.DevelopmentProgress, 
 // the hub pauses itself: request writes, the built-in child manager and the
 // background writers, then checks both databases with backup.Quiesced rules.
 // The returned resume always runs, including after a partial pause.
-func (u *updater) quiesceDevelopmentWriters(ctx context.Context, cfg update.DevelopmentBackupConfig) (func(), error) {
+func (u *coordinator) quiesceDevelopmentWriters(ctx context.Context, cfg update.DevelopmentBackupConfig) (func(), error) {
 	if err := u.developmentQuiesceError(cfg); err != nil {
 		return nil, err
 	}
 	if cfg.ExternalQuiesce() {
 		return func() {}, nil
 	}
-	if u.h.cfg == nil || !u.h.cfg.Assistant.StartsBuiltin() {
+	if !u.hub.Config().AssistantStartsBuiltin {
 		return nil, i18n.Err("hub-selfupdate.err_development_topology")
 	}
-	if err := u.h.pauseDevelopmentWriters(ctx); err != nil {
-		return nil, i18n.Err("hub-selfupdate.err_development_quiesce", i18n.Args{"error": i18n.Localize(err, u.h.userLang())})
+	if err := u.hub.Writers.PauseAll(ctx); err != nil {
+		return nil, i18n.Err("hub-selfupdate.err_development_quiesce", i18n.Args{"error": i18n.Localize(err, u.hub.Lang())})
 	}
 	resumed := false
 	resume := func() {
@@ -203,11 +203,11 @@ func (u *updater) quiesceDevelopmentWriters(ctx context.Context, cfg update.Deve
 			return
 		}
 		resumed = true
-		u.h.resumeDevelopmentWriters()
+		u.hub.Writers.Resume()
 	}
 	if err := u.waitDevelopmentQuiesced(ctx); err != nil {
 		resume()
-		return nil, i18n.Err("hub-selfupdate.err_development_quiesce", i18n.Args{"error": i18n.Localize(err, u.h.userLang())})
+		return nil, i18n.Err("hub-selfupdate.err_development_quiesce", i18n.Args{"error": i18n.Localize(err, u.hub.Lang())})
 	}
 	return resume, nil
 }
@@ -215,18 +215,18 @@ func (u *updater) quiesceDevelopmentWriters(ctx context.Context, cfg update.Deve
 // waitDevelopmentQuiesced checks the databases the snapshot dumps with the
 // backup command's own Quiesced rules, after giving the manager's connections a
 // moment to close. Only this hub's pool sessions count as its own.
-func (u *updater) waitDevelopmentQuiesced(ctx context.Context) error {
-	pids, ok := u.h.store.(interface{ BackendPIDs() []int32 })
+func (u *coordinator) waitDevelopmentQuiesced(ctx context.Context) error {
+	pids, ok := u.hub.Store().(interface{ BackendPIDs() []int32 })
 	if !ok {
 		return nil // no real database in this hub (tests): nothing to verify
 	}
-	if u.h.cfg == nil {
+	if !u.hub.Config().Present {
 		return errors.New("the hub has no database connection to verify")
 	}
-	return updateprogram.WaitDevelopmentQuiesced(ctx, u.h.cfg.dir, u.h.cfg.DatabaseURL, pids.BackendPIDs)
+	return updateprogram.WaitDevelopmentQuiesced(ctx, u.hub.Config().Dir, u.hub.Config().DatabaseURL, pids.BackendPIDs)
 }
 
-func (u *updater) checkDevelopment(ctx context.Context) (*update.Published, error) {
+func (u *coordinator) checkDevelopment(ctx context.Context) (*update.Published, error) {
 	r, err := u.resolveDevelopment(ctx)
 	if err != nil {
 		return nil, err
@@ -249,7 +249,7 @@ func (u *updater) checkDevelopment(ctx context.Context) (*update.Published, erro
 	return r, nil
 }
 
-func (u *updater) resolveDevelopment(ctx context.Context) (*update.Published, error) {
+func (u *coordinator) resolveDevelopment(ctx context.Context) (*update.Published, error) {
 	if err := u.developmentUnavailableErr(); err != nil {
 		return nil, err
 	}
@@ -258,8 +258,8 @@ func (u *updater) resolveDevelopment(ctx context.Context) (*update.Published, er
 	if err != nil || !devicewire.ValidDevelopmentCommit(candidate.Commit) {
 		return nil, i18n.Err("hub-selfupdate.err_resolve_latest")
 	}
-	number := update.DevelopmentNumber(u.h.build.Number)
-	m := update.DevelopmentManifest(&candidate, number, u.h.build.Edition.Marker())
+	number := update.DevelopmentNumber(u.hub.Build().Number)
+	m := update.DevelopmentManifest(&candidate, number, u.hub.Build().Edition.Marker())
 	r := &update.Published{Manifest: m, Development: &candidate}
 	u.mu.Lock()
 	r = updateprogram.RetainDevelopmentAttempt(r, u.release, u.settings.History)
@@ -267,15 +267,15 @@ func (u *updater) resolveDevelopment(ctx context.Context) (*update.Published, er
 	return r, nil
 }
 
-func (u *updater) developmentManagerPlatforms(ctx context.Context) ([]string, error) {
+func (h *Hub) developmentManagerPlatforms(ctx context.Context) ([]string, error) {
 	byManager := make(map[string]string)
 	record := func(id, role, goos, arch string) {
-		if role == bus.RoleManager && !u.h.builtinManager(id) && goos != "" && arch != "" {
+		if role == bus.RoleManager && !h.builtinManager(id) && goos != "" && arch != "" {
 			byManager[id] = goos + "-" + arch
 		}
 	}
-	if store := u.h.busStore(); store != nil {
-		identities, err := u.h.busIdentities(ctx, store)
+	if store := h.busStore(); store != nil {
+		identities, err := h.busIdentities(ctx, store)
 		if err != nil {
 			return nil, err
 		}
@@ -283,7 +283,7 @@ func (u *updater) developmentManagerPlatforms(ctx context.Context) ([]string, er
 			record(identity.ID, identity.Role, identity.OS, identity.Arch)
 		}
 	}
-	for _, peer := range u.h.busRoster() {
+	for _, peer := range h.busRoster() {
 		record(peer.ID, peer.Role, peer.OS, peer.Arch)
 	}
 	platforms := slices.AppendSeq([]string{}, maps.Values(byManager))
@@ -293,13 +293,13 @@ func (u *updater) developmentManagerPlatforms(ctx context.Context) ([]string, er
 
 // Build only this Hub and the platforms its registered computers last reported.
 // Offline computers keep their platform; never-seen computers supply none yet.
-func (u *updater) developmentComputerPlatforms(allOwners bool) []string {
+func (h *Hub) developmentComputerPlatforms(allOwners bool) []string {
 	platforms := []string{runtime.GOOS + "-" + runtime.GOARCH}
-	for _, mc := range u.h.knownEntries() {
-		if !allOwners && u.h.entryOwner(mc.ID) != u.h.devicesOwner() {
+	for _, mc := range h.knownEntries() {
+		if !allOwners && h.entryOwner(mc.ID) != h.devicesOwner() {
 			continue
 		}
-		if m := u.h.machineByID(mc.ID); m != nil {
+		if m := h.machineByID(mc.ID); m != nil {
 			s := m.snapshot()
 			if s.OS != "" && s.Arch != "" {
 				platforms = append(platforms, s.OS+"-"+s.Arch)
@@ -311,22 +311,22 @@ func (u *updater) developmentComputerPlatforms(allOwners bool) []string {
 }
 
 // developmentReleaseURL is the release source a development build goes on with.
-func (u *updater) developmentReleaseURL() string {
-	source := u.h.updateSource()
-	if source.URL == "" && source.URLErr == nil && !u.h.cfg.Security.PrivateNetworkOnly {
+func (u *coordinator) developmentReleaseURL() string {
+	source := u.hub.Source()
+	if source.URL == "" && source.URLErr == nil && !u.hub.Config().PrivateOnly {
 		// The first Web development build can also start from a hub with no release source.
 		return officialReleaseUpdateURL
 	}
 	return source.URL
 }
 
-func (u *updater) preflightDevelopment(ctx context.Context) error {
+func (u *coordinator) preflightDevelopment(ctx context.Context) error {
 	cfg := u.developmentRequestConfig()
 	u.startDevelopmentPhase(update.DevelopmentStep("preflight", "preflight"), "")
 	return u.checkBackupBeforePause(ctx, cfg.Backup)
 }
 
-func (u *updater) checkBackupBeforePause(ctx context.Context, cfg update.DevelopmentBackupConfig) error {
+func (u *coordinator) checkBackupBeforePause(ctx context.Context, cfg update.DevelopmentBackupConfig) error {
 	if err := u.developmentTopology(); err != nil {
 		return err
 	}
@@ -339,11 +339,11 @@ func (u *updater) checkBackupBeforePause(ctx context.Context, cfg update.Develop
 		return err
 	}
 	return u.runDevelopment(ctx, "preflight", map[string]any{
-		"runtime": u.h.cfg.dir, "hub_database": u.h.cfg.DatabaseURL,
+		"runtime": u.hub.Config().Dir, "hub_database": u.hub.Config().DatabaseURL,
 	}, &struct{}{}, nil)
 }
 
-func (u *updater) backupDevelopment(ctx context.Context, r *update.Published, target string) (*update.DevelopmentBackup, error) {
+func (u *coordinator) backupDevelopment(ctx context.Context, r *update.Published, target string) (*update.DevelopmentBackup, error) {
 	policy, err := installupgrade.PublishedHubPolicy()
 	if err != nil {
 		return nil, err
@@ -377,16 +377,16 @@ func (u *updater) backupDevelopment(ctx context.Context, r *update.Published, ta
 		return nil, updateprogram.DevelopmentPhaseError("backup", "quiesce")
 	}
 	defer resume()
-	updateprogram.PrepareRuntimeReusedToolsForBackup(configDir(u.h.cfg), cfg.Builtin)
+	updateprogram.PrepareRuntimeReusedToolsForBackup(u.hub.Config().Dir, cfg.Builtin)
 	input := map[string]any{
-		"runtime": u.h.cfg.dir, "candidate": r.Development, "hub_database": u.h.cfg.DatabaseURL,
-		"from_version": u.h.version, "from_commit": u.h.build.Commit, "from_build": u.h.build.Number,
+		"runtime": u.hub.Config().Dir, "candidate": r.Development, "hub_database": u.hub.Config().DatabaseURL,
+		"from_version": u.hub.Version(), "from_commit": u.hub.Build().Commit, "from_build": u.hub.Build().Number,
 		"from_updated_at": updatedAt, "platform": runtime.GOOS + "-" + runtime.GOARCH,
 		"executables": programs, "node_directory": identity.NodeBinaryDir()}
 	if len(policy) != 0 {
 		input["from_hub_preflight"] = policy
 	}
-	err = u.runDevelopment(updateprogram.BackupContext(ctx, configDir(u.h.cfg), cfg.Builtin), "backup", input, &saved, resume)
+	err = u.runDevelopment(updateprogram.BackupContext(ctx, u.hub.Config().Dir, cfg.Builtin), "backup", input, &saved, resume)
 	if err != nil {
 		return nil, err
 	}
@@ -402,8 +402,8 @@ func (u *updater) backupDevelopment(ctx context.Context, r *update.Published, ta
 }
 
 // The Hub owns its child and can pause its writers. Independent assistants have their own update path.
-func (u *updater) developmentTopology() error {
-	if u.h.cfg == nil || !u.h.cfg.Assistant.StartsBuiltin() {
+func (u *coordinator) developmentTopology() error {
+	if !u.hub.Config().AssistantStartsBuiltin {
 		return i18n.Err("hub-selfupdate.err_development_topology")
 	}
 	return nil
@@ -411,27 +411,14 @@ func (u *updater) developmentTopology() error {
 
 // detachDevelopmentWeb makes the newly embedded Web authoritative. Keep a local
 // override with the same transaction so rollback restores the old UI too.
-func (u *updater) detachDevelopmentWeb(p *update.Pending) error {
-	return update.DetachDevelopmentWeb(u.dir, filepath.Join(u.h.cfg.dir, "web"), p)
+func (u *coordinator) detachDevelopmentWeb(p *update.Pending) error {
+	return update.DetachDevelopmentWeb(u.dir, filepath.Join(u.hub.Config().Dir, "web"), p)
 }
 
-// Remove only the checkout built by this exact invocation, after the existing
-// installer has copied its artifacts. The owned helper directory is not a Git checkout supplied by a user.
-func (u *updater) removeDevelopmentBuild(r *update.Published) {
-	updateprogram.RemoveDevelopmentBuild(u.dir, r)
-}
-
-func (u *updater) discardDevelopmentStageLocked(next *update.Published) {
+func (u *coordinator) discardDevelopmentStageLocked(next *update.Published) {
 	previous := u.release
 	if previous != nil && previous.Development != nil && previous.Source != "" && !updateprogram.SameCandidate(previous, next) &&
 		!u.adoptionUnresolved() && !update.HasPendingRecovery(u.dir) {
 		u.removeDownloads(u.stagedDir(previous.Manifest.Build))
 	}
-}
-
-func configDir(cfg *Config) string {
-	if cfg == nil {
-		return ""
-	}
-	return cfg.dir
 }

@@ -40,7 +40,7 @@ func TestSettingsTextsInEachLanguage(t *testing.T) {
 
 func TestSelfUpdateWhyNotInEachLanguage(t *testing.T) {
 	h := newTestHub(t)
-	u := &updater{h: h}
+	u := newUpdater(h)
 	if err := u.whyNot(); err.Error() != "这台 Persona 服务器不能自己更新：开发版（"+h.version+"）" {
 		t.Errorf("zh: %q", err)
 	}

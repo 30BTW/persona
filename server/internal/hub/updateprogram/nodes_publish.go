@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/update"
 )
 
@@ -96,4 +97,46 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// DevelopmentPackageStore is where the packages of confirmed development builds are kept.
+func DevelopmentPackageStore(dir string) string { return filepath.Join(dir, "development-packages") }
+
+// PublishDevelopmentPackages keeps the packages of the confirmed development build p, and those of the build before it,
+// where managers download them.
+func PublishDevelopmentPackages(dir string, p update.Pending) error {
+	t := devicewire.DevelopmentBuild(p.Development.Commit, p.ToVersion, p.ToBuild)
+	if !t.Valid() {
+		return nil
+	}
+	src := filepath.Join(StagedDir(dir, p.ToBuild), "packages")
+	if _, err := os.Stat(src); errors.Is(err, os.ErrNotExist) {
+		// A transaction prepared by an older Hub had no hosted packages. The
+		// confirmed identity still permits an exact source build on a manager.
+		return nil
+	}
+	root := DevelopmentPackageStore(dir)
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return err
+	}
+	dest := filepath.Join(root, t.Version)
+	if _, err := os.Stat(dest); errors.Is(err, os.ErrNotExist) {
+		if err := os.Rename(src, dest); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	dirs, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	for _, d := range dirs {
+		if d.IsDir() && d.Name() != t.Version && d.Name() != p.FromVersion && strings.HasPrefix(d.Name(), "web-dev-") {
+			if err := os.RemoveAll(filepath.Join(root, d.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

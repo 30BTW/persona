@@ -22,8 +22,8 @@ func readLaunchdJob(file string) (plistJob, bool) { return updateprogram.ReadLau
 
 // unreplaced is unreplaced for this hub, nil for a release that is not newer (not installed anyway) and when the hub
 // does not know where it runs from (the update fails on that itself).
-func (u *updater) unreplaced(m *update.Manifest) error {
-	if !u.h.build.Newer(m.Build) {
+func (u *coordinator) unreplaced(m *update.Manifest) error {
+	if !u.hub.Build().Newer(m.Build) {
 		return nil
 	}
 	target, err := u.target()

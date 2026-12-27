@@ -38,65 +38,61 @@ func loadStartupConfig(controlled *update.Pending) (*Config, error) {
 	return LoadConfig()
 }
 
-func (u *updater) prepareControlled(p *update.Pending, plan installupgrade.CutoverPlan) error {
+func (u *coordinator) prepareControlled(p *update.Pending, plan installupgrade.CutoverPlan) error {
 	return updateprogram.PrepareControlled(updateprogram.PrepareControlledDeps{
 		Dir:           u.dir,
-		Logf:          u.h.logf,
+		Logf:          u.hub.Logf,
 		ClearProgress: u.clearControlledProgress,
 		Progress:      u.controlledProgress,
 	}, p, plan)
 }
 
-func (u *updater) switchControlled(p update.Pending) error {
+func (u *coordinator) switchControlled(p update.Pending) error {
 	var slotSwitch func(context.Context, string, int64, bool) error
-	if u.h.slot != nil {
-		slotSwitch = u.h.slot.SwitchControlled
+	if u.hub.Slot() != nil {
+		slotSwitch = u.hub.Slot().SwitchControlled
 	}
 	return updateprogram.SwitchControlled(updateprogram.SwitchControlledDeps{
 		Dir:              u.dir,
-		StorePending:     func(pending *update.Pending) { u.cutoverShutdown.Store(pending) },
-		HasSlot:          u.h.slot != nil,
+		StorePending:     u.hub.Stopping,
+		HasSlot:          u.hub.Slot() != nil,
 		SlotSwitch:       slotSwitch,
 		ForceRequested:   u.forceRequested,
-		RequestStop:      u.requestCutoverStop,
+		RequestStop:      u.hub.Stop(),
 		StartWatch:       u.startWatch,
-		VerifyIdleRoster: func() error { return u.h.verifyIdleRoster(true) },
+		VerifyIdleRoster: func() error { return u.hub.Activity.CheckIdle(true) },
 		BusyErr:          errUpdateBusy,
 	}, p)
 }
 
 // finishControlledShutdown runs after the previous Hub's last DB writes and pool close. The standby can
 // read its configuration beforehand, but the durable writer acknowledgement is required before any dump.
-func (u *updater) finishControlledShutdown(p update.Pending, stopped error) error {
+func (u *coordinator) finishControlledShutdown(p update.Pending, stopped error) error {
 	return updateprogram.FinishControlledShutdown(updateprogram.ControlledShutdownDeps{
 		Rollback: u.rollbackDeps(),
-		Lang:     u.h.userLang,
-		HasSlot:  u.h.slot != nil,
+		Lang:     u.hub.Lang,
+		HasSlot:  u.hub.Slot() != nil,
 	}, p, stopped)
 }
 
-func (u *updater) executeControlled(ctx context.Context, p update.Pending) (func(), error) {
-	cfg := u.h.cfg
+func (u *coordinator) executeControlled(ctx context.Context, p update.Pending) (func(), error) {
+	cfg := u.hub.Config()
 	return updateprogram.ExecuteControlled(ctx, updateprogram.ExecuteControlledDeps{
-		Dir:         u.dir,
-		ConfigDir:   cfg.dir,
-		DatabaseURL: cfg.DatabaseURL,
-		Topology: updateprogram.AssistantTopologyConfig{
-			External:      cfg.Assistant.External,
-			StartsBuiltin: cfg.Assistant.StartsBuiltin(),
-			ServiceBound:  cfg.Assistant.ServiceBound(),
-		},
-		Lang:          u.h.userLang(),
+		Dir:           u.dir,
+		ConfigDir:     cfg.Dir,
+		DatabaseURL:   cfg.DatabaseURL,
+		Topology:      cfg.Topology(),
+		Lang:          u.hub.Lang(),
 		QuiesceWait:   developmentQuiesceWait,
 		Registry:      hubCutoverRegistry,
 		Policy:        hubCutoverPolicy,
 		Compatibility: hubCutoverCompatibility,
-		Logf:          u.h.logf,
+		Logf:          u.hub.Logf,
 		Progress:      u.controlledProgress,
 	}, p)
 }
 
-func (u *updater) controlledProgress(candidate installupgrade.CandidateID, id installupgrade.AttemptID, phase proto.HubUpgradePhase, percent *int) {
+func (u *coordinator) controlledProgress(candidate installupgrade.CandidateID, id installupgrade.AttemptID, phase proto.HubUpgradePhase, percent *int) {
 	u.mu.Lock()
 	var checks []proto.HubUpgradeCheck
 	if u.upgradeStatus != nil {

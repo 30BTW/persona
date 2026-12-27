@@ -770,7 +770,7 @@ func TestDevelopmentPlatformsFollowRegisteredMachines(t *testing.T) {
 	h := newTestHub(t)
 	h.bus.idents = store
 	own := runtime.GOOS + "-" + runtime.GOARCH
-	if got := h.upd.developmentComputerPlatforms(true); !slices.Equal(got, []string{own}) {
+	if got := h.developmentComputerPlatforms(true); !slices.Equal(got, []string{own}) {
 		t.Fatalf("Hub-only platforms: %v", got)
 	}
 	for _, c := range []struct {

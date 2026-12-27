@@ -133,7 +133,7 @@ func TestConfirmedDevelopmentAdoptionResumesAfterRestart(t *testing.T) {
 				}
 			}
 			if point == "packages published" {
-				if err := u.publishDevelopmentPackages(p); err != nil {
+				if err := updateprogram.PublishDevelopmentPackages(u.dir, p); err != nil {
 					t.Fatal(err)
 				}
 				if err := u.record(t.Context(), updateRecord{ToVersion: p.ToVersion, ToBuild: p.ToBuild,

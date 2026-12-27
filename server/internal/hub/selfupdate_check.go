@@ -29,7 +29,7 @@ import (
 // loop checks for releases (a minute after starting, then at the configured interval) and installs one when updating
 // itself is on and the release is newer and not a build that went back. Each check first brings the Android app the
 // phones update from to the release's (syncAndroid): before, so an install's restart does not cut its download short.
-func (u *updater) loop(ctx context.Context) {
+func (u *coordinator) loop(ctx context.Context) {
 	timer := updateprogram.NewCheckTimer()
 	for {
 		if !timer.Wait(ctx, u.checkScheduleCh, updateFirstCheck, u.checkScheduleState) {
@@ -38,7 +38,7 @@ func (u *updater) loop(ctx context.Context) {
 		// One scheduler serves both channels. A channel selected after startup is
 		// picked up here too; development updates never fetch mobile artifacts.
 		if !u.selectedDevelopment() {
-			if !u.h.selfUpdates() && u.h.build.Channel != update.Docker {
+			if !u.hub.SelfUpdates() && u.hub.Build().Channel != update.Docker {
 				continue
 			}
 			u.syncAndroid(ctx)
@@ -51,7 +51,7 @@ func (u *updater) loop(ctx context.Context) {
 
 // wantsAuto: on, newer, not a bad build, its code contains this one's (Build.Hold), it leaves no program a service
 // runs as it was (unreplaced), not already installing or confirming.
-func (u *updater) wantsAuto() bool {
+func (u *coordinator) wantsAuto() bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	r := u.release
@@ -60,9 +60,9 @@ func (u *updater) wantsAuto() bool {
 	}
 	hold := ""
 	if r != nil && (r.Development == nil || r.Manifest.Ancestors != "") {
-		hold = u.h.build.Hold(r.Manifest)
+		hold = u.hub.Build().Hold(r.Manifest)
 	}
-	return (u.loaded || u.h.store == nil) && u.autoLocked() && !u.updateActiveLocked() && !u.adoptionUnresolved() && u.candidateNewer(r) &&
+	return (u.loaded || u.hub.Store() == nil) && u.autoLocked() && !u.updateActiveLocked() && !u.adoptionUnresolved() && u.candidateNewer(r) &&
 		!slices.Contains(u.settings.Bad, r.Manifest.Build) && (r.Development == nil || !slices.Contains(u.settings.DevelopmentBad, r.Development.Commit)) && hold == "" && u.blocked == nil && !u.candidateBlockedLocked(r)
 }
 
@@ -70,7 +70,7 @@ func (u *updater) wantsAuto() bool {
 // code may not contain this hub's (Build.Hold): the app shows it as available, with the reason, and the user can
 // still install it. Or because it would leave a program a service runs as it was (unreplaced): installing it by hand
 // is refused for the same reason.
-func (u *updater) noteHeld(ctx context.Context) {
+func (u *coordinator) noteHeld(ctx context.Context) {
 	if err := u.load(ctx); err != nil {
 		return
 	}
@@ -89,14 +89,14 @@ func (u *updater) noteHeld(ctx context.Context) {
 		}
 		u.mu.Unlock()
 		if notify {
-			lang := u.h.userLang()
+			lang := u.hub.Lang()
 			u.notify(su(lang, "push_clients_title"), su(lang, "push_clients_body"))
 		}
 		return
 	}
-	why := u.h.build.Hold(r.Manifest)
+	why := u.hub.Build().Hold(r.Manifest)
 	if why == "" && u.blocked != nil {
-		why = i18n.Localize(u.blocked, u.h.userLang())
+		why = i18n.Localize(u.blocked, u.hub.Lang())
 	}
 	for _, h := range u.settings.History {
 		if h.Result == "held" && h.ToBuild == r.Manifest.Build {
@@ -107,9 +107,9 @@ func (u *updater) noteHeld(ctx context.Context) {
 	if why == "" {
 		return
 	}
-	u.h.logf("update: %s is newer but not installed by itself: %s", r.Manifest.Version, why)
+	u.hub.Logf("update: %s is newer but not installed by itself: %s", r.Manifest.Version, why)
 	now := time.Now()
-	record := updateRecord{FromVersion: u.h.version, ToVersion: r.Manifest.Version, ToBuild: r.Manifest.Build,
+	record := updateRecord{FromVersion: u.hub.Version(), ToVersion: r.Manifest.Version, ToBuild: r.Manifest.Build,
 		Started: now, Ended: now, Result: "held", Reason: why, Auto: true}
 	if r.Development != nil {
 		record.Source, record.Commit = "web-dev", r.Development.Commit
@@ -118,11 +118,11 @@ func (u *updater) noteHeld(ctx context.Context) {
 }
 
 // check reads the release now (a Docker hub: its image's tags).
-func (u *updater) check(ctx context.Context) (*update.Published, error) {
+func (u *coordinator) check(ctx context.Context) (*update.Published, error) {
 	return u.checkMode(ctx, false)
 }
 
-func (u *updater) checkMode(ctx context.Context, preview bool) (*update.Published, error) {
+func (u *coordinator) checkMode(ctx context.Context, preview bool) (*update.Published, error) {
 	job, start, err := u.reserveCheck(ctx, updateCheckOptions{preview: preview})
 	if err != nil {
 		return nil, err
@@ -141,14 +141,14 @@ func (u *updater) checkMode(ctx context.Context, preview bool) (*update.Publishe
 	return job.candidate, nil
 }
 
-func (u *updater) performCheck(ctx context.Context, preview, dev bool) (*update.Published, error) {
+func (u *coordinator) performCheck(ctx context.Context, preview, dev bool) (*update.Published, error) {
 	if dev {
 		if !preview {
 			u.setCheckState("checking", "")
 		}
 		r, err := u.checkDevelopment(ctx)
 		if err != nil {
-			u.setCheckState("failed", i18n.Localize(err, u.h.userLang()))
+			u.setCheckState("failed", i18n.Localize(err, u.hub.Lang()))
 			return nil, err
 		}
 		if u.candidateNewer(r) {
@@ -158,7 +158,7 @@ func (u *updater) performCheck(ctx context.Context, preview, dev bool) (*update.
 		}
 		return r, nil
 	}
-	if u.h.build.Channel == update.Docker {
+	if u.hub.Build().Channel == update.Docker {
 		return nil, u.checkImage(ctx)
 	}
 	target, sourceErr := u.releaseTarget()
@@ -173,7 +173,7 @@ func (u *updater) performCheck(ctx context.Context, preview, dev bool) (*update.
 	}
 	u.setCheckState("checking", "")
 	cctx, cancel := context.WithTimeout(ctx, updateRequestLimit)
-	r, err := update.CheckChannel(cctx, u.client, source, target.channel, u.h.build.Edition)
+	r, err := update.CheckChannel(cctx, u.client, source, target.channel, u.hub.Build().Edition)
 	cancel()
 	if err == nil && target.beta {
 		// A pointer only names the newest prerelease; download its immutable
@@ -192,7 +192,7 @@ func (u *updater) performCheck(ctx context.Context, preview, dev bool) (*update.
 		u.mu.Lock()
 		active := u.updateActiveLocked()
 		u.mu.Unlock()
-		if !active && u.h.build.Newer(r.Manifest.Build) {
+		if !active && u.hub.Build().Newer(r.Manifest.Build) {
 			u.setCheckStage(ctx, updateprogram.Preflight(), r.Manifest.Version)
 			preflight = u.candidatePreflight(ctx, r, "")
 		}
@@ -211,11 +211,11 @@ func (u *updater) performCheck(ctx context.Context, preview, dev bool) (*update.
 	}
 	u.mu.Unlock()
 	if err != nil {
-		u.setCheckState("idle", su(u.h.userLang(), "check_failed", i18n.Args{"error": i18n.Localize(err, u.h.userLang())}))
+		u.setCheckState("idle", su(u.hub.Lang(), "check_failed", i18n.Args{"error": i18n.Localize(err, u.hub.Lang())}))
 		return nil, err
 	}
 	u.noteBehind(src, r.Manifest)
-	if u.h.build.Newer(r.Manifest.Build) {
+	if u.hub.Build().Newer(r.Manifest.Build) {
 		u.setCheckState("available", "")
 	} else {
 		u.setCheckState("idle", "")
@@ -226,9 +226,9 @@ func (u *updater) performCheck(ctx context.Context, preview, dev bool) (*update.
 // noteBehind logs that the update source looks stopped (Build.Behind, #8108): its newest release is older than the one
 // this hub's code contains, so every check finds nothing newer and the phones no newer Android app. Once per source and
 // release, not at every hourly check; again when either changes. The app shows it too (updateView.SourceBehind).
-func (u *updater) noteBehind(src updateSource, m *update.Manifest) {
+func (u *coordinator) noteBehind(src updateSource, m *update.Manifest) {
 	note := ""
-	if u.h.build.Behind(m) {
+	if u.hub.Build().Behind(m) {
 		note = fmt.Sprintf("%s %d", src.URL, m.Build)
 	}
 	u.mu.Lock()
@@ -242,15 +242,15 @@ func (u *updater) noteBehind(src updateSource, m *update.Manifest) {
 	if src.From == updateFromConfig {
 		from = "hub.json update.url"
 	}
-	u.h.logf("update: the update source %s (%s) has nothing newer than %s (build %d), older than this hub's %s: it looks stopped, "+
+	u.hub.Logf("update: the update source %s (%s) has nothing newer than %s (build %d), older than this hub's %s: it looks stopped, "+
 		"so neither this hub nor its phones get updates from it; hub.json update.url sets another (docs/operations/hub-update.md \"Update source\")",
-		src.URL, from, m.Version, m.Build, u.h.version)
+		src.URL, from, m.Version, m.Build, u.hub.Version())
 }
 
 // syncAndroid keeps apps/android, which the phones update from (androidapp.go), at the Android app the release
 // carries (docs/operations/hub-update.md "The Android app"): nothing without an update source, or for a release without
 // one. It logs an APK it took, and a failure once, until what it finds changes (not every hour).
-func (u *updater) syncAndroid(ctx context.Context) {
+func (u *coordinator) syncAndroid(ctx context.Context) {
 	target, sourceErr := u.releaseTarget()
 	source := target.source.URL
 	if sourceErr != nil {
@@ -264,16 +264,16 @@ func (u *updater) syncAndroid(ctx context.Context) {
 		u.androidNote = note
 		u.mu.Unlock()
 		if !again {
-			u.h.logf("%s", note)
+			u.hub.Logf("%s", note)
 		}
 		return
 	}
-	if source == "" || u.h.cfg == nil {
+	if source == "" || !u.hub.Config().Present {
 		return
 	}
 	cctx, cancel := context.WithTimeout(ctx, androidSyncLimit)
 	defer cancel()
-	result, r, err := update.SyncAndroid(cctx, u.client, source, filepath.Join(u.h.cfg.dir, "apps", "android", target.cacheDir))
+	result, r, err := update.SyncAndroid(cctx, u.client, source, filepath.Join(u.hub.Config().Dir, "apps", "android", target.cacheDir))
 	note := ""
 	switch {
 	case err != nil && r != nil:
@@ -292,7 +292,7 @@ func (u *updater) syncAndroid(ctx context.Context) {
 	u.androidNote = note
 	u.mu.Unlock()
 	if note != "" && !again {
-		u.h.logf("%s", note)
+		u.hub.Logf("%s", note)
 	}
 }
 
@@ -304,7 +304,7 @@ func (u *updateState) updateActiveLocked() bool {
 
 // setCheckState leaves an install's state, progress and error alone, but still broadcasts refreshed metadata.
 // Check under the same lock as the write, both before and after the request: an install can start while it is in flight.
-func (u *updater) setCheckState(state, errText string) {
+func (u *coordinator) setCheckState(state, errText string) {
 	u.mu.Lock()
 	if !u.updateActiveLocked() {
 		u.setLocked(state, "", errText)
@@ -318,8 +318,8 @@ func (u *updater) setCheckState(state, errText string) {
 // before the last release would fail every install until the next check. Bounded by releaseRefreshLimit and tried at
 // most once every releaseRefreshEvery across requests; when it fails the release the hub had stays. Nothing for a
 // Docker hub or a build with nowhere to look.
-func (u *updater) freshRelease(ctx context.Context) {
-	if u == nil || u.h.build.Channel == update.Docker {
+func (u *coordinator) freshRelease(ctx context.Context) {
+	if u.hub.Build().Channel == update.Docker {
 		return
 	}
 	if err := u.load(ctx); err != nil || u.selectedDevelopment() {
@@ -337,7 +337,7 @@ func (u *updater) freshRelease(ctx context.Context) {
 	if sourceErr != nil || target.source.URL == "" {
 		u.mu.Unlock()
 		if sourceErr != nil {
-			u.h.logf("update: beta source: %v", sourceErr)
+			u.hub.Logf("update: beta source: %v", sourceErr)
 		}
 		return
 	}
@@ -351,7 +351,7 @@ func (u *updater) freshRelease(ctx context.Context) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, releaseRefreshLimit)
 	defer cancel()
-	r, err := update.CheckChannel(cctx, u.client, target.source.URL, target.channel, u.h.build.Edition)
+	r, err := update.CheckChannel(cctx, u.client, target.source.URL, target.channel, u.hub.Build().Edition)
 	if err == nil && target.beta {
 		r.Source = update.BetaReleaseBase(target.source.URL, r.Manifest)
 		if r.Source == "" {
@@ -359,7 +359,7 @@ func (u *updater) freshRelease(ctx context.Context) {
 		}
 	}
 	if err != nil {
-		u.h.logf("update: reading the release for an install script: %v (keeping the one read before)", err)
+		u.hub.Logf("update: reading the release for an install script: %v (keeping the one read before)", err)
 		return
 	}
 	blocked := u.unreplaced(r.Manifest)
@@ -373,7 +373,7 @@ func (u *updater) freshRelease(ctx context.Context) {
 	u.lastCheck = time.Now()
 	u.carryPreflightLocked(r)
 	u.release, u.releaseRead, u.blocked = r, u.lastCheck, blocked
-	available := !u.updateActiveLocked() && u.state == "idle" && u.h.build.Newer(r.Manifest.Build)
+	available := !u.updateActiveLocked() && u.state == "idle" && u.hub.Build().Newer(r.Manifest.Build)
 	if available {
 		u.setLocked("available", "", "")
 	}
@@ -387,10 +387,10 @@ func (u *updater) freshRelease(ctx context.Context) {
 // dockerImage is the image this Docker hub runs: the compose file's PERSONA_IMAGE, else the one it was built as.
 // checkImage asks the registry for the newest release of the image this Docker hub runs (docs/operations/hub-update.md "Docker").
 // A private image needs PERSONA_REGISTRY_TOKEN (a read token) in the container's environment.
-func (u *updater) checkImage(ctx context.Context) error {
-	im, err := updateprogram.DockerImage(u.h.build.Image)
+func (u *coordinator) checkImage(ctx context.Context) error {
+	im, err := updateprogram.DockerImage(u.hub.Build().Image)
 	if err != nil {
-		u.set("idle", "", i18n.Localize(err, u.h.userLang()))
+		u.set("idle", "", i18n.Localize(err, u.hub.Lang()))
 		return err
 	}
 	u.setState("checking")
@@ -405,10 +405,10 @@ func (u *updater) checkImage(ctx context.Context) error {
 	u.mu.Unlock()
 	switch {
 	case errors.Is(err, update.ErrPrivate):
-		u.set("idle", "", su(u.h.userLang(), "image_private", i18n.Args{"error": err.Error()}))
+		u.set("idle", "", su(u.hub.Lang(), "image_private", i18n.Args{"error": err.Error()}))
 	case err != nil:
-		u.set("idle", "", su(u.h.userLang(), "image_failed", i18n.Args{"error": err.Error()}))
-	case update.NewerVersion(newest, u.h.version):
+		u.set("idle", "", su(u.hub.Lang(), "image_failed", i18n.Args{"error": err.Error()}))
+	case update.NewerVersion(newest, u.hub.Version()):
 		u.set("available", "", "")
 	default:
 		u.set("idle", "", "")
@@ -501,11 +501,11 @@ func (u *updateState) carryPreflightLocked(r *update.Published) {
 	}
 }
 
-func (u *updater) candidatePreflight(ctx context.Context, r *update.Published, bin string) (result preflightResult) {
+func (u *coordinator) candidatePreflight(ctx context.Context, r *update.Published, bin string) (result preflightResult) {
 	// Fast no-work path for an undeclared release with no live Hub pool or declared floors: the package performs
 	// no work and the root must not build the dependency port (the zero-updater allocation test holds this to zero).
 	m := r.Manifest
-	if u.h == nil && len(m.HubPreflight) == 0 && m.MinAppBuild <= 0 && m.MinClientProtocol <= 0 {
+	if u.hub.Clients == nil && len(m.HubPreflight) == 0 && m.MinAppBuild <= 0 && m.MinClientProtocol <= 0 {
 		return preflightResult{}
 	}
 	deps := updateprogram.PreflightDeps{
@@ -517,26 +517,20 @@ func (u *updater) candidatePreflight(ctx context.Context, r *update.Published, b
 		Topology:      u.breakingTopology,
 		Requesters:    u.preflightRequesters,
 	}
-	if u.h != nil {
-		deps.Logf = u.h.logf
-		deps.Config = databaseConfig(u.h.cfg)
-		deps.ActiveHub = activeHubPool(u.h)
-		deps.Inventory = u.h
-		deps.Running = u.h.admissionPolicy()
+	if u.hub.Clients != nil {
+		deps.Logf = u.hub.Logf
+		if cfg := u.hub.Config(); cfg.Present {
+			deps.Config = &cfg.DatabaseConfig
+		}
+		deps.ActiveHub, _ = u.hub.Store().(*db.DB)
+		deps.Inventory = u.hub.Clients
+		deps.Running = u.hub.Admission()
 		deps.InstallSource = func(m *update.Manifest) (string, error) {
 			source, err := u.installSource(m)
 			return source.URL, err
 		}
 	}
 	return updateprogram.CandidatePreflight(ctx, r, bin, deps)
-}
-
-func activeHubPool(h *Hub) *db.DB {
-	if h == nil {
-		return nil
-	}
-	activeHub, _ := h.store.(*db.DB)
-	return activeHub
 }
 
 func (u *updateState) preflightRequesters(ctx context.Context) []upgradeRequester {
@@ -596,19 +590,6 @@ func (h *Hub) LiveClients() []updateprogram.LiveClient {
 	return out
 }
 
-func databaseConfig(cfg *Config) *updateprogram.DatabaseConfig {
-	if cfg == nil {
-		return nil
-	}
-	return &updateprogram.DatabaseConfig{
-		Dir:                    cfg.dir,
-		DatabaseURL:            cfg.DatabaseURL,
-		AssistantExternal:      cfg.Assistant.External,
-		AssistantStartsBuiltin: cfg.Assistant.StartsBuiltin(),
-		AssistantServiceBound:  cfg.Assistant.ServiceBound(),
-	}
-}
-
 const (
 	checkRecentFor = 15 * time.Second
 	checkReadFor   = 2 * time.Minute
@@ -647,7 +628,7 @@ type updateCheckOptions struct {
 }
 
 // Reserve the selected source until its manifest and candidate have been checked.
-func (u *updater) reserveCheck(ctx context.Context, options updateCheckOptions) (*updateCheckRun, bool, error) {
+func (u *coordinator) reserveCheck(ctx context.Context, options updateCheckOptions) (*updateCheckRun, bool, error) {
 	if err := u.admitUpdate(); err != nil {
 		return nil, false, err
 	}
@@ -724,13 +705,13 @@ func (u *updateState) setCheckStage(ctx context.Context, stage updateprogram.Sta
 	}
 }
 
-func (u *updater) finishHTTPCheck(ctx context.Context, job *updateCheckRun) {
-	ctx, cancel := updateprogram.BackgroundCheckContext(ctx, u.h.deployCtx)
+func (u *coordinator) finishHTTPCheck(ctx context.Context, job *updateCheckRun) {
+	ctx, cancel := updateprogram.BackgroundCheckContext(ctx, u.hub.Lifetime())
 	defer cancel()
-	u.finishCheck(ctx, job, u.h.deployCtx)
+	u.finishCheck(ctx, job, u.hub.Lifetime())
 }
 
-func (u *updater) finishCheck(ctx context.Context, job *updateCheckRun, automationCtx context.Context) {
+func (u *coordinator) finishCheck(ctx context.Context, job *updateCheckRun, automationCtx context.Context) {
 	if automationCtx == nil {
 		automationCtx = context.WithoutCancel(ctx)
 	}
@@ -742,7 +723,7 @@ func (u *updater) finishCheck(ctx context.Context, job *updateCheckRun, automati
 	if unfinished != "" {
 		u.setCheckState("updated", unfinished) // the check cleared it, and no newer version can be installed before this is done
 	}
-	managers, nodes := u.h.layerInputs()
+	managers, nodes := u.hub.Layers()
 	u.mu.Lock()
 	job.candidate, job.err = r, err
 	job.finishedAt = time.Now()
@@ -765,7 +746,7 @@ func (u *updater) finishCheck(ctx context.Context, job *updateCheckRun, automati
 	close(job.done)
 }
 
-func (u *updater) afterCheck(ctx context.Context) {
+func (u *coordinator) afterCheck(ctx context.Context) {
 	if u.wantsAuto() {
 		go u.install(ctx, true)
 	} else {
@@ -801,12 +782,12 @@ func (h *Hub) layerInputs() ([]updatelayers.ManagerInput, []updatelayers.NodeInp
 
 // layersLocked merges the layers now and keeps the hub's epoch and revision: the revision moves only when the status
 // changes. u.mu is held; managers and nodes are what layerInputs gathered before the lock was taken.
-func (u *updater) layersLocked(now time.Time, managers []updatelayers.ManagerInput, nodes []updatelayers.NodeInput) assistantwire.UpdateLayers {
+func (u *coordinator) layersLocked(now time.Time, managers []updatelayers.ManagerInput, nodes []updatelayers.NodeInput) assistantwire.UpdateLayers {
 	var to assistantwire.SwitchVersion
 	if r := u.release; r != nil && r.Manifest != nil {
 		to = assistantwire.SwitchVersion{Version: r.Manifest.Version, Build: r.Manifest.Build}
 	}
-	hub := updatelayers.NewHubInput(u.state, assistantwire.SwitchVersion{Version: u.h.version, Build: u.h.build.Number}, to,
+	hub := updatelayers.NewHubInput(u.state, assistantwire.SwitchVersion{Version: u.hub.Version(), Build: u.hub.Build().Number}, to,
 		updateprogram.SwitchBlocks(u.busy), nil)
 	l := updatelayers.Build(now, "", 0, to, hub, managers, nodes)
 	u.layerSince.Stamp(l.Items, now)
@@ -824,56 +805,47 @@ func (u *updater) layersLocked(now time.Time, managers []updatelayers.ManagerInp
 }
 
 // layerSummary is the layers' result at this moment, kept with a history record. It takes the update lock itself.
-func (u *updater) layerSummary(now time.Time) []assistantwire.UpdateLayerSummary {
-	managers, nodes := u.h.layerInputs()
+func (u *coordinator) layerSummary(now time.Time) []assistantwire.UpdateLayerSummary {
+	managers, nodes := u.hub.Layers()
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return updatelayers.Summarize(u.layersLocked(now, managers, nodes))
 }
 
 // layerDetail is one item of the layers with its titles and refs: the authorized detail. It takes the update lock itself.
-func (u *updater) layerDetail(id string) (assistantwire.UpdateLayer, bool) {
-	managers, nodes := u.h.layerInputs()
+func (u *coordinator) layerDetail(id string) (assistantwire.UpdateLayer, bool) {
+	managers, nodes := u.hub.Layers()
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return updatelayers.Find(u.layersLocked(time.Now(), managers, nodes), id)
 }
 
-func (u *updater) breakingTopology(ctx context.Context, plan installupgrade.CutoverPlan, split bool) string {
+func (u *coordinator) breakingTopology(ctx context.Context, plan installupgrade.CutoverPlan, split bool) string {
+	cfg := u.hub.Config()
 	deps := updateprogram.TopologyDeps{
 		Target:      u.target,
 		Services:    u.services,
 		InstallRoot: u.dir,
+		DatabaseURL: cfg.DatabaseURL,
+		ConfigDir:   cfg.Dir,
+		Assistant:   cfg.Topology(),
 	}
-	if u.h.slot != nil {
-		deps.EdgeStatus = func() (hubedge.Msg, error) { return hubedge.Status(ControlPath()) }
-	}
-	if u.h.cfg != nil {
-		deps.DatabaseURL = u.h.cfg.DatabaseURL
-		deps.ConfigDir = u.h.cfg.dir
-		deps.Assistant = updateprogram.AssistantTopologyConfig{
-			External:      u.h.cfg.Assistant.External,
-			StartsBuiltin: u.h.cfg.Assistant.StartsBuiltin(),
-			ServiceBound:  u.h.cfg.Assistant.ServiceBound(),
-		}
+	if u.hub.Slot() != nil {
+		deps.EdgeStatus = func() (hubedge.Msg, error) { return hubedge.Status(u.hub.ControlPath()) }
 	}
 	return updateprogram.BreakingTopology(ctx, plan, split, deps)
 }
 
 func controlledDatabaseTarget(cfg *Config, part string) (backup.Target, error) {
-	return updateprogram.ControlledDatabaseTarget(cfg.DatabaseURL, cfg.dir, updateprogram.AssistantTopologyConfig{
-		External:      cfg.Assistant.External,
-		StartsBuiltin: cfg.Assistant.StartsBuiltin(),
-		ServiceBound:  cfg.Assistant.ServiceBound(),
-	}, part)
+	return updateprogram.ControlledDatabaseTarget(cfg.DatabaseURL, cfg.dir, updateConfig(cfg).Topology(), part)
 }
 
 // routesDeps exposes the locked updater state the update API's HTTP layer needs. Route patterns, decoding and
 // response envelopes live in updateprogram; nothing here registers a route or writes a response.
-func (u *updater) routesDeps() updateprogram.RoutesDeps {
+func (u *coordinator) routesDeps() updateprogram.RoutesDeps {
 	return updateprogram.RoutesDeps{
 		Load:            u.load,
-		View:            func(r *http.Request) updateprogram.StatusView { return u.viewIn(u.h.requestLang(r)) },
+		View:            func(r *http.Request) updateprogram.StatusView { return u.viewIn(u.hub.RequestLang(r)) },
 		Admit:           func() { _ = u.admitUpdate() },
 		Cancel:          u.requestCancel,
 		BroadcastStatus: u.broadcastStatus,
@@ -912,9 +884,9 @@ func (u *updater) routesDeps() updateprogram.RoutesDeps {
 }
 
 // routeCheckJob binds one check run's done channel, locked view snapshot and background finish to the HTTP handle.
-func (u *updater) routeCheckJob(job *updateCheckRun) *updateprogram.CheckJob {
+func (u *coordinator) routeCheckJob(job *updateCheckRun) *updateprogram.CheckJob {
 	return updateprogram.NewCheckJob(job.done, func(r *http.Request) updateprogram.CheckState {
-		lang := u.h.requestLang(r)
+		lang := u.hub.RequestLang(r)
 		u.mu.Lock()
 		progress := updateprogram.CheckProgress{
 			ID: job.progress.ID, Stage: job.progress.Stage, Version: job.progress.Version,

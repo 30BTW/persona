@@ -530,15 +530,15 @@ func TestAWarmMachineIsNotConnectedYet(t *testing.T) {
 	if !m.snapshot().Online {
 		t.Fatal("the apps see a warm machine as before the restart")
 	}
-	if got := h.upd.offline([]string{"box"}); len(got) != 1 {
+	if got := (hubActivity{h}).Offline([]string{"box"}); len(got) != 1 {
 		t.Fatalf("a warm machine counts as back: %v", got)
 	}
 	report(devicewire.State{Machine: proto.Machine{Online: true}, Connected: true, ConnectedAt: time.Now()})
-	if got := h.upd.offline([]string{"box"}); len(got) != 0 || !m.snapshot().Online {
+	if got := (hubActivity{h}).Offline([]string{"box"}); len(got) != 0 || !m.snapshot().Online {
 		t.Fatalf("its node back: offline %v", got)
 	}
 	report(devicewire.State{Machine: proto.Machine{Online: false}})
-	if m.snapshot().Online || len(h.upd.offline([]string{"box"})) != 1 {
+	if m.snapshot().Online || len((hubActivity{h}).Offline([]string{"box"})) != 1 {
 		t.Fatal("its node gone")
 	}
 }
