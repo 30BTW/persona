@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Reuse a GitHub Release's existing build identity and verified bytes during a rerun."""
 import argparse
+from datetime import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -20,23 +22,61 @@ class ResumeError(ValueError):
     pass
 
 
+def _parse_json(raw, label):
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise ResumeError(f"{label} is not valid JSON") from exc
+
+
+def _write_bytes_atomic(path, data, mode=0o644):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(data)
+            handle.flush()
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
 def release_assets(repository, tag, gh):
-    data = json.loads(subprocess.check_output(
-        [gh, "release", "view", tag, "--repo", repository, "--json", "assets"], text=True, timeout=60))
+    data = _parse_json(subprocess.check_output(
+        [gh, "release", "view", tag, "--repo", repository, "--json", "assets"], text=True, timeout=60),
+        "GitHub Release asset list")
     assets = data.get("assets") if isinstance(data, dict) else None
     if not isinstance(assets, list):
         raise ResumeError("GitHub returned no Release asset list")
+    seen = set()
     for item in assets:
         if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
                 or not ASSET_NAME.fullmatch(item["name"])
                 or not isinstance(item.get("digest"), str)
                 or not re.fullmatch(r"sha256:[0-9a-f]{64}", item["digest"])):
             raise ResumeError("GitHub returned an invalid Release asset entry")
+        if item["name"] in seen:
+            raise ResumeError("GitHub returned a duplicate Release asset entry: " + item["name"])
+        seen.add(item["name"])
     return assets
 
 
 def _validate_ci_manifest(raw_bytes, commit=None):
-    manifest = json.loads(raw_bytes)
+    manifest = _parse_json(raw_bytes, "existing Release manifest")
     if not isinstance(manifest, dict):
         raise ResumeError("existing Release manifest is not a JSON object")
     if commit is not None and manifest.get("commit") != commit:
@@ -61,9 +101,11 @@ def download(repository, tag, item, gh):
 def prepare(repository, tag, commit, resume, gh, plan=None):
     assets = release_assets(repository, tag, gh)
     if any(item["name"] in {"latest.json", "SHA256SUMS"} for item in assets):
-        resume.parent.mkdir(parents=True, exist_ok=True)
-        resume.write_text(json.dumps({"build": 0, "has_manifest": True, "coordinated": True}) + "\n")
-        resume.chmod(0o600)
+        _write_bytes_atomic(
+            resume,
+            (json.dumps({"build": 0, "has_manifest": True, "coordinated": True}) + "\n").encode("utf-8"),
+            mode=0o600,
+        )
         return 0, True, True
     descriptor = next((item for item in assets if item["name"] == "ci-latest.json"), None)
     if descriptor is not None:
@@ -71,21 +113,20 @@ def prepare(repository, tag, commit, resume, gh, plan=None):
         build = _validate_ci_manifest(raw, commit)
         has_manifest = True
     else:
-        data = json.loads(subprocess.check_output(
-            [gh, "release", "view", tag, "--repo", repository, "--json", "createdAt"], text=True, timeout=60))
+        data = _parse_json(subprocess.check_output(
+            [gh, "release", "view", tag, "--repo", repository, "--json", "createdAt"], text=True, timeout=60),
+            "GitHub Release metadata")
         if not isinstance(data, dict):
             raise ResumeError("GitHub Release metadata is not a JSON object")
         build = release_build_timestamp(data.get("createdAt"))
         has_manifest = False
-    resume.parent.mkdir(parents=True, exist_ok=True)
     state = {"build": build, "has_manifest": has_manifest, "coordinated": False}
     if plan is not None:
         release_pr.standalone_plan(plan, repository, tag, commit, build, Path.cwd(), gh)
         state["plan_sha256"] = hashlib.sha256(plan.read_bytes()).hexdigest()
         if has_manifest:
             state["manifest_sha256"] = hashlib.sha256(raw).hexdigest()
-    resume.write_text(json.dumps(state) + "\n")
-    resume.chmod(0o600)
+    _write_bytes_atomic(resume, (json.dumps(state) + "\n").encode("utf-8"), mode=0o600)
     return build, has_manifest, False
 
 
@@ -95,22 +136,30 @@ def release_build_timestamp(value):
     match = re.fullmatch(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):[0-9]{2}Z", value)
     if match is None:
         raise ResumeError("GitHub Release creation timestamp is not UTC")
-    return int("".join(match.groups()))
+    try:
+        parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError as exc:
+        raise ResumeError("GitHub Release creation timestamp is not a valid UTC datetime") from exc
+    return int(parsed.strftime("%Y%m%d%H%M"))
 
 
 def restore(repository, tag, directory, gh, resume=None, commit=None, plan=None):
     if plan is not None and resume is None:
         raise ResumeError("the release plan needs its original resume state")
     if resume is not None:
-        state = json.loads(resume.read_text())
+        state = _parse_json(resume.read_text(), "resume state file")
         if not isinstance(state, dict):
             raise ResumeError("resume state file is not a JSON object")
         if state.get("coordinated") is True:
             return
         if plan is not None:
-            release_pr.verify_plan_digest(plan, state["plan_sha256"])
+            plan_sha256 = state.get("plan_sha256")
+            state_build = state.get("build")
+            if not isinstance(plan_sha256, str) or not plan_sha256 or type(state_build) is not int:
+                raise ResumeError("resume state file is missing required plan verification fields")
+            release_pr.verify_plan_digest(plan, plan_sha256)
             data = release_pr.load_plan(plan, repository, "beta" if release_pr.BETA.fullmatch(tag) else "release", commit)
-            if data["tag"] != tag or data["build"] != state["build"]:
+            if data["tag"] != tag or data["build"] != state_build:
                 raise ResumeError("release plan changed during signing")
             release_pr.check_baseline(data, gh)
     assets = release_assets(repository, tag, gh)
@@ -135,8 +184,7 @@ def restore(repository, tag, directory, gh, resume=None, commit=None, plan=None)
             continue
         data = cached[name] if name in cached else download(repository, tag, item, gh)
         target = directory / name if name == "install.sh" else directory / "bin" / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+        _write_bytes_atomic(target, data, mode=0o644)
 
 
 def main():

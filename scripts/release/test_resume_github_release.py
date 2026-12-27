@@ -144,6 +144,83 @@ class ResumeGitHubReleaseTests(unittest.TestCase):
                 self.assertRaises(resume.ResumeError):
             resume.restore(self.repository, self.tag, self.root, "gh", resume_path)
 
+    def test_duplicate_release_assets_and_malformed_json_raise_resume_error(self):
+        dup_assets = [
+            self.asset("ci-latest.json", b'{"commit":"' + self.commit.encode() + b'","build":202611110800}'),
+            self.asset("ci-latest.json", b'{"commit":"' + self.commit.encode() + b'","build":202611110801}'),
+        ]
+        output, _ = self.run_with(dup_assets)
+        with patch.object(resume.subprocess, "check_output", side_effect=output):
+            with self.assertRaisesRegex(resume.ResumeError, "duplicate"):
+                resume.release_assets(self.repository, self.tag, "gh")
+
+        # Malformed JSON from GitHub or resume file or ci-latest.json must raise ResumeError (not raw JSONDecodeError).
+        with patch.object(resume.subprocess, "check_output", return_value="{broken"):
+            with self.assertRaises(resume.ResumeError):
+                resume.release_assets(self.repository, self.tag, "gh")
+
+        bad_manifest = [self.asset("ci-latest.json", b"{broken")]
+        output, run = self.run_with(bad_manifest)
+        resume_path = self.root / "resume.json"
+        with patch.object(resume.subprocess, "check_output", side_effect=output), \
+                patch.object(resume.subprocess, "run", side_effect=run):
+            with self.assertRaises(resume.ResumeError):
+                resume.prepare(self.repository, self.tag, self.commit, resume_path, "gh")
+
+        resume_path.write_text("{broken")
+        with self.assertRaises(resume.ResumeError):
+            resume.restore(self.repository, self.tag, self.root, "gh", resume_path)
+
+        # Missing required plan_sha256 / build in resume.json raises ResumeError instead of KeyError.
+        resume_path.write_text(json.dumps({"coordinated": False}))
+        plan_path = self.root / "plan.json"
+        plan_path.write_text("{}")
+        with self.assertRaises(resume.ResumeError):
+            resume.restore(self.repository, self.tag, self.root, "gh", resume_path, commit=self.commit, plan=plan_path)
+
+    def test_impossible_calendar_timestamps_rejected(self):
+        for bad_ts in ("2026-99-99T99:99:99Z", "2026-02-30T12:00:00Z", "2026-04-31T00:00:00Z", "2026-01-01T24:00:00Z"):
+            with self.subTest(ts=bad_ts):
+                with self.assertRaises(resume.ResumeError):
+                    resume.release_build_timestamp(bad_ts)
+        self.assertEqual(resume.release_build_timestamp("2026-11-11T08:05:59Z"), 202611110805)
+
+    def test_prepare_and_restore_write_atomically_and_clean_up_temp_on_replace_failure(self):
+        manifest = json.dumps({"commit": self.commit, "build": 202611110800}).encode()
+        assets = [self.asset("ci-latest.json", manifest), self.asset("personad-darwin-arm64.gz", b"new-archive")]
+        output, run = self.run_with(assets)
+        resume_path = self.root / "state" / "resume.json"
+        resume_path.parent.mkdir(parents=True, exist_ok=True)
+        original_state = '{"build": 1}\n'
+        resume_path.write_text(original_state)
+
+        with patch.object(resume.subprocess, "check_output", side_effect=output), \
+                patch.object(resume.subprocess, "run", side_effect=run), \
+                patch.object(resume.os, "replace", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                resume.prepare(self.repository, self.tag, self.commit, resume_path, "gh")
+        self.assertEqual(resume_path.read_text(), original_state)
+        self.assertEqual([p.name for p in resume_path.parent.iterdir()], ["resume.json"])
+
+        # Successful prepare creates resume with 0600 mode and no leftover temp files.
+        with patch.object(resume.subprocess, "check_output", side_effect=output), \
+                patch.object(resume.subprocess, "run", side_effect=run):
+            resume.prepare(self.repository, self.tag, self.commit, resume_path, "gh")
+        self.assertEqual(resume_path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual([p.name for p in resume_path.parent.iterdir()], ["resume.json"])
+
+        # Failed replace during restore preserves any existing binary and leaves no temp file.
+        existing = self.root / "bin" / "personad-darwin-arm64.gz"
+        existing.parent.mkdir(parents=True, exist_ok=True)
+        existing.write_bytes(b"old-archive")
+        with patch.object(resume.subprocess, "check_output", side_effect=output), \
+                patch.object(resume.subprocess, "run", side_effect=run), \
+                patch.object(resume.os, "replace", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                resume.restore(self.repository, self.tag, self.root, "gh", resume_path, commit=self.commit)
+        self.assertEqual(existing.read_bytes(), b"old-archive")
+        self.assertEqual([p.name for p in existing.parent.iterdir()], ["personad-darwin-arm64.gz"])
+
 
 if __name__ == "__main__":
     unittest.main()
