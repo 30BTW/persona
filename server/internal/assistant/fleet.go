@@ -74,6 +74,7 @@ type fleetBook struct {
 	// reportSent: assistant conversation -> when a scheduled run or a task notice was sent into it (noteReportTurn):
 	// the turn it starts is pushed however short it is.
 	reportSent map[string]time.Time
+	codexTurn  fleetstate.Turn // the first saves of new Codex cards and the session-over pass take turns (fleet_ix_codex.go)
 	// cardTell serializes telling the hub a card with checking it is still held (fleet_ix.go tellCard).
 	cardTell sync.Mutex
 	// A card can be withdrawn while it is being told. Reconnect takes both locks to order its

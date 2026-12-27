@@ -155,15 +155,11 @@ func (s *Service) finishCodexAnswer(p *pending, r proto.Resolution, by, failure 
 
 func (s *Service) settleNativeQuestion(p *pending, out codexq.Outcome) {
 	ix := p.ix
-	var settled bool
-	s.fleet.withLock(func() {
-		if settled = s.endNativeLocked(p, out); settled {
-			s.fleet.removeCardLocked(p)
-		}
-	})
-	if settled && out.Status() == "resolved" {
+	switch taken := s.fleet.takeCardIf(p, func(*pending) bool { return s.endNativeLocked(p, out) }); {
+	case taken == nil:
+	case out.Status() == "resolved":
 		s.notifyCodexSettled(p, ix, out.Status(), out.By(), out.Resolution())
-	} else if settled {
+	default:
 		s.finished(p)
 	}
 }

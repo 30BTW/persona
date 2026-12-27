@@ -18,6 +18,17 @@ func Departed(archived, unlisted, ended bool) bool {
 	return archived || unlisted && ended
 }
 
+// FirstHeard is when the manager first held the card a listing brings now: now, unless its store already has the
+// same occurrence (stored, the record read for the listing). Then the manager held the card before, in an earlier
+// run, and the listing only reached it before the stored cards were restored: the card is a restored one, with no
+// time of its own (zero), so that an archive from before the restart still counts against it (Weighed.Ends).
+func FirstHeard(now time.Time, stored *db.InteractionRecord, ix proto.Interaction, sameOccurrence func(a, b proto.Interaction) bool) time.Time {
+	if stored != nil && sameOccurrence(stored.Interaction, ix) {
+		return time.Time{}
+	}
+	return now
+}
+
 // Weighed is the evidence about the sessions of the native questions that were pending when the manager looked,
 // read without its lock. The zero Weighed ends no card.
 type Weighed struct {
