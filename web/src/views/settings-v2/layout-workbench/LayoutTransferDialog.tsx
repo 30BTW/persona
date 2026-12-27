@@ -1,6 +1,6 @@
 // Lazy-loaded UI Layout Export & Import Dialog (#28869).
 // Loaded on demand from the Layout Tools (…) menu so first-screen and initial workbench chunks pay 0 B.
-import { useCallback, useId, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { t } from "../../../i18n";
 import { getOverviewPrefs } from "../../../lib/overview-cards";
 import { getSidebarPrefs } from "../../../lib/sidebar-pages";
@@ -157,8 +157,24 @@ export function LayoutTransferDialog({ mode, controller, onClose }: LayoutTransf
   const dialogRef = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mountedRef = useRef(true);
+  const fileReadSeqRef = useRef(0);
+  const importingRef = useRef(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skippedDetailsId = useId();
   const pasteInputId = useId();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      fileReadSeqRef.current += 1;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Export state
   const [exportRange, setExportRange] = useState<LayoutExportRange>("current");
@@ -181,7 +197,7 @@ export function LayoutTransferDialog({ mode, controller, onClose }: LayoutTransf
   const [executionReport, setExecutionReport] = useState<LayoutImportExecutionResult | null>(null);
 
   const handleClose = useCallback(() => {
-    if (importing) return;
+    if (importing || importingRef.current) return;
     onClose();
   }, [importing, onClose]);
 
@@ -238,14 +254,19 @@ export function LayoutTransferDialog({ mode, controller, onClose }: LayoutTransf
       done: t("settings-ui-layout.transfer_export_copied_toast"),
       failed: t("settings-ui-layout.transfer_export_copy_failed"),
     });
-    if (!ok) return;
+    if (!ok || !mountedRef.current) return;
     setCopiedJustNow(true);
-    setTimeout(() => setCopiedJustNow(false), 1800);
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null;
+      if (mountedRef.current) setCopiedJustNow(false);
+    }, 1800);
   }, [effectiveScope, exportIncludeOverview, exportIncludeSidebar, exportRange, snapshot]);
 
   // Import parsing
   const applyRawImportInput = useCallback(
     (text: string, filename: string | null) => {
+      fileReadSeqRef.current += 1;
       setRawText(text);
       setSourceName(filename);
       setExecutionReport(null);
@@ -278,6 +299,8 @@ export function LayoutTransferDialog({ mode, controller, onClose }: LayoutTransf
 
   const readFileBlob = useCallback(
     async (file: File) => {
+      if (importingRef.current) return;
+      const seq = ++fileReadSeqRef.current;
       if (file.size > LAYOUT_TRANSFER_MAX_BYTES) {
         setParsedDoc(null);
         setParsedScopes([]);
@@ -291,8 +314,18 @@ export function LayoutTransferDialog({ mode, controller, onClose }: LayoutTransf
         });
         return;
       }
-      const text = await file.text();
-      applyRawImportInput(text, file.name);
+      try {
+        const text = await file.text();
+        if (!mountedRef.current || fileReadSeqRef.current !== seq) return;
+        applyRawImportInput(text, file.name);
+      } catch {
+        if (!mountedRef.current || fileReadSeqRef.current !== seq) return;
+        setParsedDoc(null);
+        setParsedScopes([]);
+        setSourceName(file.name);
+        setExecutionReport(null);
+        setParseError({ ok: false, code: "invalid_json" });
+      }
     },
     [applyRawImportInput],
   );
@@ -329,6 +362,8 @@ export function LayoutTransferDialog({ mode, controller, onClose }: LayoutTransf
   );
 
   const handleResetImportSource = useCallback(() => {
+    if (importingRef.current) return;
+    fileReadSeqRef.current += 1;
     setRawText("");
     setSourceName(null);
     setParsedDoc(null);
@@ -367,7 +402,8 @@ export function LayoutTransferDialog({ mode, controller, onClose }: LayoutTransf
   const canConfirmImport = Boolean(importPlan && importPlan.hasAnyChanges && !readOnlyBlocksPublic && !importing && !busy);
 
   const handleConfirmImport = useCallback(async () => {
-    if (!importPlan || !canConfirmImport) return;
+    if (importingRef.current || !importPlan || !canConfirmImport) return;
+    importingRef.current = true;
     setImporting(true);
     setExecutionReport(null);
     try {
@@ -383,12 +419,30 @@ export function LayoutTransferDialog({ mode, controller, onClose }: LayoutTransf
       });
       if (result.allSucceeded) {
         toast(t("settings-ui-layout.transfer_import_done"), "ok");
-        onClose();
-      } else {
+        if (mountedRef.current) onClose();
+      } else if (mountedRef.current) {
         setExecutionReport(result);
       }
+    } catch (error) {
+      if (mountedRef.current) {
+        const message = error instanceof Error ? error.message : String(error);
+        setExecutionReport({
+          allSucceeded: false,
+          public: {
+            status: importPlan.totalOperations > 0 ? "failed" : "skipped",
+            appliedScopes: [],
+            appliedOps: 0,
+            totalOps: importPlan.totalOperations,
+            batchesSent: 0,
+            ...(importPlan.totalOperations > 0 ? { reason: message } : {}),
+          },
+          sidebar: importPlan.sidebarWillChange ? { status: "failed", error: message } : { status: "skipped" },
+          overview: importPlan.overviewWillChange ? { status: "failed", error: message } : { status: "skipped" },
+        });
+      }
     } finally {
-      setImporting(false);
+      importingRef.current = false;
+      if (mountedRef.current) setImporting(false);
     }
   }, [canConfirmImport, effectiveScope, formFactor, importPlan, onClose, privateSnapshot, shownManagerId, snapshot]);
 
