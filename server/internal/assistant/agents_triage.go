@@ -229,12 +229,9 @@ func triageOthers(machine, sid string, list []proto.Session) ([]prompts.AgentTri
 	return out, by
 }
 
-// triageRead is the latest turn of machine's session c as the triage model is given it: read once per turn. A turn
-// whose model call failed is tried again (backfillWork, every workRetryTriage while it stays unread), and the retry
-// takes what the attempt before read (triedTurn) instead of asking the node again. A turn the session's runtime will
-// not read without starting the agent (not_loaded: Paseo would relaunch the provider of an agent it let go, #8132)
-// counts as read with nothing in it: the row's last words stand in for the reply, and the retries ask nothing either.
-// A read that failed otherwise (the node away) is tried again by the next attempt.
+// triageRead reuses the same turn's transcript across model retries, even after the user reads the session.
+// Cache not_loaded as an empty read so a retry cannot relaunch the provider (#8132). The row's last words
+// stand in for the reply. Other read errors leave the transcript retryable.
 func (s *Service) triageRead(ctx context.Context, machine string, c proto.Session) (ask, reply string) {
 	k := [2]string{machine, c.SessionID}
 	s.work.mu.Lock()

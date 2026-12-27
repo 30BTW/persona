@@ -221,15 +221,16 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 		}
 		return
 	}
-	revisitSettle := false
+	var revisitSettle, modelFailed bool
 	defer func() {
 		s.work.mu.Lock()
 		delete(s.work.triaging, k)
 		delete(s.work.generation, k)
-		// A turn with its work state is not tried again: what was read of it goes (kept for the retries, triageRead).
-		if e, ok := s.work.entries[k]; ok && sameTurn(c, e.TurnAt) && s.work.tried[k].read != nil {
-			t := s.work.tried[k]
-			t.read = nil
+		if t, ok := s.work.tried[k]; ok && sameTurn(c, t.turn) {
+			t.modelFailed = modelFailed
+			if e := s.work.entries[k]; e != nil && sameTurn(c, e.TurnAt) {
+				t.read = nil // a settled turn no longer needs its cached transcript
+			}
 			s.work.tried[k] = t
 		}
 		s.work.mu.Unlock()
@@ -318,6 +319,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 		var err error
 		w, same, err = s.triageTurnModel(mctx, v, machine, c)
 		if err != nil {
+			modelFailed = true
 			s.logf("triage %s/%s: %v", machine, short(c.SessionID), err)
 			s.workEvent(machine, c.SessionID, "failed", map[string]any{"error": clip(err.Error(), 200)})
 			return

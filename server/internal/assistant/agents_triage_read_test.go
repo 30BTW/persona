@@ -28,8 +28,7 @@ func setTriageAnswer(f *fakeHub, answer string) {
 	f.triage = answer
 }
 
-// A failed model call is tried again on the same turn (the backfill does, every workRetryTriage): the retry judges the
-// turn an attempt before read, and asks the node for it again only when that read failed. The next turn is read anew.
+// Backfill retries a failed model call even after the user reads the turn. Only a failed read is repeated.
 func TestTriageRetryReadsTheTurnOnce(t *testing.T) {
 	s, f := workService(t)
 	f.items = []proto.Item{
@@ -37,7 +36,9 @@ func TestTriageRetryReadsTheTurnOnce(t *testing.T) {
 		{Seq: 2, ID: "2#0", Kind: proto.KindText, Role: "assistant", Text: "修好了，测试都过了"},
 	}
 	f.itemsFail = 1 // the node does not answer the first read
-	f.setSessions("box", stopped("s1", "修好了"))
+	c := stopped("s1", "修好了")
+	c.UpdatedAt = time.Now().Add(-time.Hour)
+	f.setSessions("box", c)
 	triage(t, s, "s1") // no model answer: it fails
 	if _, ok := s.workEntry([2]string{"box", "s1"}); ok {
 		t.Fatal("a turn whose model call failed was triaged")
@@ -50,7 +51,10 @@ func TestTriageRetryReadsTheTurnOnce(t *testing.T) {
 		t.Fatalf("a read that failed is read again: %d reads, want 2", n)
 	}
 	setTriageAnswer(f, `{"phase":"done","line":"登录修好了"}`)
-	triage(t, s, "s1")
+	c.State = proto.StateIdle
+	f.setSessions("box", c)
+	s.backfillWork(t.Context(), s.newWorkView(t.Context()), time.Now().Add(workRetryTriage))
+	waitForTriage(t, s, c.SessionID)
 	if n := itemReads(f); n != 2 {
 		t.Fatalf("the retry read the turn again: %d reads, want 2", n)
 	}
@@ -69,7 +73,7 @@ func TestTriageRetryReadsTheTurnOnce(t *testing.T) {
 	}
 
 	next := stopped("s1", "又改了一处")
-	next.UpdatedAt = turnEnd.Add(time.Hour)
+	next.UpdatedAt = time.Now()
 	f.setSessions("box", next)
 	triage(t, s, "s1")
 	if n := itemReads(f); n != 3 {

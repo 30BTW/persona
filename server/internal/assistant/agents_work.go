@@ -274,11 +274,11 @@ type approval struct {
 
 func (a approval) covers(w *proto.WorkState) bool { return cardpolicy.ApprovalCovers(a.then, w) }
 
-// triedTurn is a turn a triage was attempted on: a failed one is tried again after workRetryTriage, not every tick.
-// read is what an attempt read of the turn (triageRead), which the attempts after it on the same turn use again.
+// triedTurn keeps the last attempt and its transcript for retries of the same turn.
 type triedTurn struct {
-	turn, at time.Time
-	read     *turnRead
+	turn, at    time.Time
+	read        *turnRead
+	modelFailed bool // a skipped turn also records an attempt, but never needs an idle retry
 }
 
 // turnRead is a session's latest turn as triage read it: what the user asked, its last reply and the exact items.

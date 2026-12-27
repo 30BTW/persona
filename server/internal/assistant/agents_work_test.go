@@ -444,6 +444,16 @@ func TestTriageOff(t *testing.T) {
 	}
 }
 
+func waitForTriage(t *testing.T, s *Service, sid string) {
+	t.Helper()
+	key := [2]string{"box", sid}
+	waitFor(t, "triage of "+sid, func() bool {
+		s.work.mu.Lock()
+		defer s.work.mu.Unlock()
+		return !s.work.triaging[key] && s.work.entries[key] != nil
+	})
+}
+
 // Turns that ended while the manager could not hear of them are triaged when it looks.
 func TestBackfillTriagesUnread(t *testing.T) {
 	s, f := workService(t)
@@ -455,14 +465,7 @@ func TestBackfillTriagesUnread(t *testing.T) {
 	seen.UpdatedAt, seen.State = time.Now().Add(-time.Hour), proto.StateIdle
 	f.setSessions("box", c, old, seen)
 	s.workTick(context.Background(), time.Now())
-	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, ok := s.workEntry([2]string{"box", "s1"}); ok {
-			break
-		}
-		if time.Now().After(end) {
-			t.Fatal("recent unread turn not triaged")
-		}
-	}
+	waitForTriage(t, s, "s1")
 	for _, sid := range []string{"s2", "s3"} {
 		if _, ok := s.workEntry([2]string{"box", sid}); ok {
 			t.Fatalf("%s was triaged", sid)
@@ -483,14 +486,7 @@ func TestBackfillTriagesUnread(t *testing.T) {
 	}
 	s.workReconnected()
 	s.workTick(context.Background(), time.Now().Add(2*time.Second))
-	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, ok := s.workEntry([2]string{"box", "s6"}); ok {
-			break
-		}
-		if time.Now().After(end) {
-			t.Fatal("a turn that ended while it was away was not caught up after it connected")
-		}
-	}
+	waitForTriage(t, s, "s6")
 }
 
 // Off until the user turns it on; turning a part off stops what it had going.
