@@ -174,7 +174,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	if processExecution.IsRouter() || n.isRouterSession(id) {
 		processExecution.SessionProfile = assistantwire.SessionProfileRouter
 	}
-	p := &assistantProc{runner: runner, id: id, agent: agent, launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), exitDone: make(chan struct{}),
+	p := &assistantProc{runner: runner, id: id, agent: agent, launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), cleaned: make(chan struct{}), exitDone: make(chan struct{}),
 		codexRoutine: processExecution.codexRoutineScope(firstNonEmpty(mode, n.codexPermissionMode(id))),
 		stderrDone:   make(chan struct{}),
 		born:         time.Now(), lastActive: time.Now(), model: processExecution, fingerprint: n.executionFingerprint(launcher, processExecution), procKey: n.processKey(launcher, processExecution),
@@ -243,8 +243,7 @@ func (n *Node) watchCodexExit(p *assistantProc, c *codexConn, key string, wait f
 	}
 	c.mu.Unlock()
 	forgetCodexLedger(c)
-	liveAssistants.Delete(p)
-	close(p.exited)
+	nodeassistant.ReportExit(p.exited, p.cleaned, p.runner.cleanupDone(), func() { liveAssistants.Delete(p) })
 	n.retireAuthority(true, p, false) // kept by a handover while its group was being swept
 	if wasSpare || id == "" {
 		return

@@ -382,7 +382,7 @@ func (r codexRunner) restore(ctx context.Context, n *Node, entry sessionhost.Hos
 	}
 	rec.Model.SupervisionRole = rec.SupervisionRole
 	p := &assistantProc{runner: runner, id: id, agent: r.agent, launcher: rec.Launcher, cwd: rec.Cwd, cmd: cmd, stdin: runner,
-		exited: make(chan struct{}), exitDone: make(chan struct{}), stderrDone: make(chan struct{}), born: rec.Born, lastActive: rec.LastActive, parentTextAt: rec.ParentTextAt,
+		exited: make(chan struct{}), cleaned: make(chan struct{}), exitDone: make(chan struct{}), stderrDone: make(chan struct{}), born: rec.Born, lastActive: rec.LastActive, parentTextAt: rec.ParentTextAt,
 		mode: rec.Mode, effort: rec.Effort, canBypass: rec.CanBypass, model: rec.Model, fingerprint: rec.Fingerprint, procKey: rec.ProcKey,
 		catalogDigest: rec.CatalogDigest, personaMCPOnly: rec.PersonaMCPOnly, codexRoutine: rec.CodexRoutine, categories: sessionCategoriesState{value: rec.Categories, known: rec.CategoriesSet},
 		writeLaunchPolicy: rec.WritePolicy,

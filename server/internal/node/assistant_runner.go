@@ -130,16 +130,10 @@ func (r *runnerProcess) start(ctx context.Context, child runnerproto.Child) erro
 }
 
 // attach makes c the runner's control connection and reads its events, the first one after cursor base.
-// attach makes c the runner's control connection and reads its events, the first one after cursor base.
 func (r *runnerProcess) attach(c *noderunner.Client, meta runnerproto.Metadata, base uint64) {
 	nodeassistant.W123RunnerAttach(r, c, meta, base)
 }
 
-// handOff leaves the runner, its CLI and its journal running for the next node process and stops this one reading
-// it: the control connection closes (the runner just loses its controller), whatever was read but not handed to the
-// line readers is dropped (it stays in the runner's journal), and the readers get no end. It returns the applied
-// cursor the next process re-dials with, and false when there is nothing to hand over: the CLI already ended, or the
-// control connection is gone. The process ends right after (a hot update's exec); nothing of this runner is used again.
 // handOff leaves the runner, its CLI and its journal running for the next node process and stops this one reading
 // it: the control connection closes (the runner just loses its controller), whatever was read but not handed to the
 // line readers is dropped (it stays in the runner's journal), and the readers get no end. It returns the applied
@@ -334,6 +328,15 @@ func (r *runnerProcess) childFinished() bool {
 	default:
 		return false
 	}
+}
+
+// cleanupDone closes once the runner is done with its files after its CLI ended. It is nil for a direct process and for
+// a runner that goes on with the conversation's cache until the pool closes it.
+func (r *runnerProcess) cleanupDone() <-chan struct{} {
+	if r == nil || r.ends.CacheBase != "" {
+		return nil
+	}
+	return r.done
 }
 func (r *runnerProcess) finishChild() {
 	r.childOnce.Do(func() { r.streams.CloseWrite(); close(r.childDone) })
@@ -621,7 +624,7 @@ func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Host
 	}
 	rec.Model.SupervisionRole = rec.SupervisionRole
 	p := &assistantProc{runner: runner, cacheProxy: cacheProxy, id: id, agent: "claude", launcher: rec.Launcher, cwd: rec.Cwd, cmd: cmd, stdin: runner,
-		exited: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}), stderrDone: make(chan struct{}), born: rec.Born, lastActive: rec.LastActive, parentTextAt: rec.ParentTextAt,
+		exited: make(chan struct{}), cleaned: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}), stderrDone: make(chan struct{}), born: rec.Born, lastActive: rec.LastActive, parentTextAt: rec.ParentTextAt,
 		mode: rec.Mode, effort: rec.Effort, canBypass: rec.CanBypass, model: rec.Model, fingerprint: rec.Fingerprint, procKey: rec.ProcKey,
 		catalogDigest: rec.CatalogDigest, personaMCPOnly: rec.PersonaMCPOnly, categories: sessionCategoriesState{value: rec.Categories, known: rec.CategoriesSet}, categoriesFile: rec.CategoriesFile, categoriesLive: rec.CategoriesLive,
 		writeLaunchPolicy: rec.WritePolicy,

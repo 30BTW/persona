@@ -7,6 +7,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/url"
 	"strings"
 	"time"
@@ -140,8 +141,8 @@ func W123RunnerGateEnv(env []string, base string, local string) []string {
 type W123WaitProc interface {
 	// W123ExitedChan closes after the process is reaped.
 	W123ExitedChan() <-chan struct{}
-	// W123Alive reports whether the process is still running.
-	W123Alive() bool
+	// W123CleanedChan closes once its runner is done with its files too (ReportExit); nil has nothing to wait for.
+	W123CleanedChan() <-chan struct{}
 	// W123KillGroup force-stops the process group (runner signal or OS group).
 	W123KillGroup()
 }
@@ -160,7 +161,9 @@ func W123WaitExited(procs []W123WaitProc, within time.Duration) (left []W123Wait
 		case <-p.W123ExitedChan():
 		case <-timer.C:
 			for _, q := range procs[i:] {
-				if q.W123Alive() {
+				select {
+				case <-q.W123ExitedChan():
+				default:
 					left = append(left, q)
 				}
 			}
@@ -171,13 +174,43 @@ func W123WaitExited(procs []W123WaitProc, within time.Duration) (left []W123Wait
 }
 
 // W123StopAndWait kills the groups of processes that outlive grace and waits
-// again up to killWait, returning the number still running after SIGKILL.
+// again up to killWait, returning the number still running after SIGKILL. What
+// is left of the two waits goes to the runners of those that exited, which
+// still write and remove their files after they reported the exit.
 func W123StopAndWait(procs []W123WaitProc, grace, killWait time.Duration) int {
+	limit := time.NewTimer(grace + killWait)
+	defer limit.Stop()
 	left := W123WaitExited(procs, grace)
 	for _, p := range left {
 		p.W123KillGroup()
 	}
-	return len(W123WaitExited(left, killWait))
+	running := len(W123WaitExited(left, killWait))
+	for _, p := range procs {
+		cleaned := p.W123CleanedChan()
+		if cleaned == nil {
+			continue
+		}
+		select {
+		case <-cleaned:
+		case <-limit.C:
+			log.Printf("node: a stopped conversation's runner is not done with its files after %s", grace+killWait)
+			return running
+		}
+	}
+	return running
+}
+
+// ReportExit closes exited at once, and cleaned when the process's runner is
+// done with its files, after forget took the process off what its node waits
+// for. runner closes at that point; nil says no end of a runner follows.
+func ReportExit(exited, cleaned chan struct{}, runner <-chan struct{}, forget func()) {
+	settle := func() { forget(); close(cleaned) }
+	if runner == nil {
+		settle()
+	} else {
+		go func() { <-runner; settle() }()
+	}
+	close(exited)
 }
 
 // W123RunnerAttachSink is the runnerProcess state the attach event loop drives.

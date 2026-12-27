@@ -15,12 +15,24 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/testhome"
 )
 
 const patience = 20 * time.Second
+
+// TestMain is also the runner of the conversations the node hosts, which it starts as its own program.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "runner" {
+		if noderunner.Command(context.Background(), os.Args[2:], "test") != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 // testNode is a node in a home of its own, with the manager's side of its connection.
 type testNode struct {
@@ -30,6 +42,8 @@ type testNode struct {
 	codexHome string
 	socket    string              // where a runtime connects
 	drivers   *agentexec.Registry // a resident node's capability registry; nil on a standalone node
+	hangUp    func()              // ends the manager's connection, and with it the node
+	ended     chan struct{}       // closed once the node returned
 
 	mu      sync.Mutex
 	asked   func(method string) // called when the node asks the manager something, before the answer; nil does nothing
@@ -65,7 +79,7 @@ func startNode(t *testing.T, drivers *agentexec.Registry) *testNode {
 	testhome.ClearPersonaHome(t)
 	data := filepath.Join(home, ".persona")
 	n := &testNode{t: t, codexHome: filepath.Join(home, ".codex"), socket: filepath.Join(data, "runtime.sock"),
-		drivers: drivers, changed: make(chan struct{})}
+		drivers: drivers, changed: make(chan struct{}), ended: make(chan struct{})}
 	for _, dir := range []string{data, n.codexHome} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -94,10 +108,13 @@ func startNode(t *testing.T, drivers *agentexec.Registry) *testNode {
 	}
 	n.hub.OnEvent = n.event
 	var done sync.WaitGroup
-	t.Cleanup(func() {
+	n.hangUp = func() {
 		cancel()
 		_ = hubEnd.Close()
 		_ = nodeEnd.Close()
+	}
+	t.Cleanup(func() {
+		n.hangUp()
 		done.Wait()
 	})
 	n.serve(&done, data, nodeEnd)
@@ -114,7 +131,10 @@ func (n *testNode) serve(done *sync.WaitGroup, data string, conn net.Conn) {
 		if err != nil {
 			n.t.Fatal(err)
 		}
-		done.Go(func() { _ = node.ServeStandalone(n.ctx, standalone, config, conn, conn) })
+		done.Go(func() {
+			defer close(n.ended)
+			_ = node.ServeStandalone(n.ctx, standalone, config, conn, conn)
+		})
 		return
 	}
 	transport, err := node.OpenResidentTransport(n.ctx, config)
@@ -126,6 +146,7 @@ func (n *testNode) serve(done *sync.WaitGroup, data string, conn net.Conn) {
 	conns := make(chan net.Conn, 1)
 	conns <- conn
 	done.Go(func() {
+		defer close(n.ended)
 		defer transport.Close()
 		_ = node.AttachWithTransport(n.ctx, func() (*node.Node, error) {
 			resident, err := node.New("test")

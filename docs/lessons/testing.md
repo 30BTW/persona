@@ -1856,3 +1856,14 @@ process that waits uses no CPU; compare each test's elapsed time with the CPU ti
 - `TestDomainLayers` stays serial: it and `TestDomainTyped` hold the most memory, and side by side they took the package
   from 2.9 GB to 5.3 GB.
 - A panic ends the run early and makes it look fast. Compare the list of tests that ran, not only the time.
+
+## An exit report is not the end of the runner (#44195)
+
+A runner reports its CLI's exit first, then writes its exit evidence and removes its files. Since #43165 the node passes
+that report on at once, and a stop that returned on it left the runner writing under `run/runners` while the test
+removed its home: `shortTempDir cleanup: … directory not empty`. How often depends on the disk, since the evidence is
+synced: none in 150 runs with `/tmp` in memory, one in ten on ext4. A stop that promises the process is gone therefore
+waits for two signals, `exited` and then `cleaned` (`ReportExit`, `W123StopAndWait`), and a process stays in
+`liveAssistants` until the second. To hold a real runner between the two in a test, connect to its control socket and
+say nothing: it waits for that controller before it cleans up (`end_runner_test.go` in
+`server/internal/node/integration/sessionops`). A longer run on a fast disk proves nothing.

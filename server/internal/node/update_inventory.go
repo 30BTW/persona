@@ -178,7 +178,7 @@ func (n *Node) collectUpdateInventory(ctx context.Context, target nodeclient.Upd
 }
 
 // Include processes not yet entered in procs, and residents kept across a Hub
-// reconnect. A detached/foreign owner is a coverage conflict, never omitted.
+// reconnect, not one there for its runner's cleanup alone. A detached/foreign owner is a coverage conflict, never omitted.
 func (n *Node) updateAssistantSet() ([]*assistantProc, string) {
 	set := map[*assistantProc]bool{}
 	n.mu.Lock()
@@ -192,11 +192,11 @@ func (n *Node) updateAssistantSet() ([]*assistantProc, string) {
 		set[n.spare] = true
 	}
 	n.mu.Unlock()
-	liveAssistants.Range(func(k, _ any) bool { set[k.(*assistantProc)] = true; return true })
+	liveAssistants.Range(func(k, _ any) bool { p := k.(*assistantProc); set[p] = set[p] || p.alive(); return true })
 	out := []*assistantProc{}
 	keys := []string{}
-	for p := range set {
-		if p == nil {
+	for p, counts := range set {
+		if p == nil || !counts {
 			continue
 		}
 		out = append(out, p)

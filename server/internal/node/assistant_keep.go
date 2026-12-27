@@ -19,7 +19,7 @@ import (
 // a resident node (`node --stdio` serving the hub itself) the processes end with the connection: Serve returns only
 // after reapAssistants stops and stops them (stopAndWait), else they would run beside the next node's processes (#4259).
 
-// liveAssistants is every headless assistant this process runs, whichever Node it reports to (AssistantsBusy).
+// liveAssistants is every headless assistant, of any Node, that runs or whose runner is not done with its files yet.
 var liveAssistants sync.Map // *assistantProc -> struct{}
 
 // AssistantsBusy reports live turns, compactions and background work.
@@ -70,9 +70,9 @@ func (k *assistantKeeper) stopAll() {
 	}
 }
 
-// stopAndWait stops procs and returns those still running after SIGKILL. The caller's process ends right after (resident
-// exit/exec or a connection-ended Serve), so the SIGKILL fallback stop() leaves to a goroutine would be orphaned; it waits,
-// kills the groups of those past keeperStopGrace, and waits again.
+// stopAndWait stops procs and returns those still running after SIGKILL. The caller's process may end right after, with the
+// SIGKILL fallback stop() leaves to a goroutine, so it waits, kills the groups of those past keeperStopGrace, and waits
+// again. Within the same bounds it waits for their runners to be done with their files too (ReportExit).
 func stopAndWait(procs []*assistantProc) int {
 	var waiting []nodeassistant.W123WaitProc
 	for _, p := range procs {
@@ -87,9 +87,8 @@ func stopAndWait(procs []*assistantProc) int {
 // w123WaitProc adapts an assistant process to the extracted stop-and-wait port.
 type w123WaitProc struct{ p *assistantProc }
 
-func (w w123WaitProc) W123ExitedChan() <-chan struct{} { return w.p.exited }
-
-func (w w123WaitProc) W123Alive() bool { return w.p.alive() }
+func (w w123WaitProc) W123ExitedChan() <-chan struct{}  { return w.p.exited }
+func (w w123WaitProc) W123CleanedChan() <-chan struct{} { return w.p.cleaned }
 
 func (w w123WaitProc) W123KillGroup() {
 	if w.p.runner != nil {
