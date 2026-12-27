@@ -158,5 +158,5 @@ func notStartedWhy(p *assistantwire.RolePipeline) string {
 	if n := len(p.Attempts); n > 0 {
 		why = p.Attempts[n-1].Summary
 	}
-	return textfmt.Clip(textfmt.OneLine(why), 300)
+	return textfmt.Clip(textfmt.OneLine(why), 500)
 }

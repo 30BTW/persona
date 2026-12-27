@@ -381,7 +381,7 @@ func MergeVerifyRework(seats []assistantwire.RolePipelineVerifySeat) ([]string, 
 			add(seat.Role, "verification did not complete")
 		}
 		if summary := strings.TrimSpace(seat.Summary); summary != "" {
-			summaries = append(summaries, fmt.Sprintf("[%s] %s", seat.Role, clipText(summary, 300)))
+			summaries = append(summaries, fmt.Sprintf("[%s] %s", seat.Role, clipText(summary, 500)))
 		}
 	}
 	out := make([]string, 0, len(entries))
