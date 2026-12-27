@@ -301,6 +301,12 @@
   Merge nested bookings before measuring gaps and preserve both offsets when a
   one-hour activity starts and ends at the same clock reading.
 
+- A packing item can appear twice on one reference trip (#45318).
+  Count distinct trips for each exact title and category. Check possible
+  destination duplicates separately from the proposed spelling. A new
+  record must start unchecked without inherited notes or custom fields.
+  Test a failed second insertion and verify the original sequence counter.
+
 - A saved trip can make an old preview's proposed date equal to the current departure
   (#42281). Show the stale-preview message before treating it as a new request for
   the same day. Test a redraw and a second save from the same old page state, and

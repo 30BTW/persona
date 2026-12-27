@@ -288,6 +288,84 @@ or ask Assistant. Your dates and time fields stay available. Upgrading never run
 - **Packing** counts each linked item once. Only checked items count as packed. Check or
   uncheck one on the page, or open it to change the item itself.
 
+### Reuse packing lists
+
+Ask Assistant “What did I actually pack on both of my last two trips
+that is missing from this one?” Choose the destination and the earlier
+trips. All must belong to the same travel space. This works on the
+original travel template, including trips without a timed itinerary.
+
+For example, use `trip_packing` with the destination `trip_id` and up
+to six distinct reference trips. Replace the example IDs with your own.
+
+```json
+{
+  "trip_id": "e9",
+  "source_ids": ["e1", "e5"],
+  "packed_only": true,
+  "min_trips": 2,
+  "section": "missing"
+}
+```
+
+- Without reference trips, inspect the current list and category totals.
+  Use `current` for all destination items, `unpacked` for unchecked ones
+  and `duplicates` to review possible repeats. Each physical row counts
+  once in progress. A repeated name is a reason to check the list,
+  not a quantity or a reason to delete anything.
+- `packed_only` selects checked reference items. Otherwise all reference
+  items count. `min_trips` applies to an exact title and category, with
+  a default of one. Multiple appearances on one trip count once in
+  `trips`. `packed_trips` counts trips with at least one checked copy.
+- `missing` lists eligible additions. `present` shows items that may
+  already be on this list. Capitalization and repeated whitespace do
+  not make a new name for that check. `variants` shows different exact
+  spellings and categories sharing one name. Review the alternatives
+  before choosing a single version. `all` shows all eligible and
+  already present variants. `summary` is the default.
+- `missing_names` and `present_names` count distinct names after the
+  filters. `candidate_count` counts exact variants. `reference_items`
+  counts all reference rows before filtering. The comparison covers
+  up to 600 entries total, including the destination.
+- Each detail page has at most eight rows. Use `next_offset` as `offset`
+  with the same `revision`, trips, section and filters. Inspecting a
+  different section from the beginning can use the same revision.
+
+#### Confirm packing changes
+
+Choose exact `copy_id` values from missing suggestions and `item_id`
+values from the destination list. Use `trip_packing` again with
+`changes` instead of a section or offset. A batch can include up to
+twelve additions and check mark changes together.
+
+```json
+{
+  "trip_id": "e9",
+  "source_ids": ["e1", "e5"],
+  "packed_only": true,
+  "min_trips": 2,
+  "revision": "<packing revision>",
+  "changes": {
+    "copy_ids": ["e3"],
+    "pack_ids": ["e10"],
+    "unpack_ids": ["e11"]
+  }
+}
+```
+
+Review the exact actions, item names, categories and projected totals.
+To accept them, pass the same request with the resulting `preview` to
+`trip_packing_apply`. The program rechecks the entire batch before
+saving. An existing item can be explicitly checked or unchecked.
+A new item always starts unchecked. It takes only the selected title
+and category. Private notes, other fields, old links and earlier check
+marks stay on the original trip.
+
+The receipt reports new item IDs and resulting progress. A change to
+a source list or the destination after review can invalidate the
+preview. If a reply is lost, read the current list before trying again.
+You can edit an item or correct its check mark in Spaces as usual.
+
 ### Find time for an activity
 
 On a trip with its itinerary enabled, ask “When could I fit in 90 minutes at
