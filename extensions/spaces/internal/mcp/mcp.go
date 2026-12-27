@@ -637,10 +637,13 @@ func runQuery(b *kernel.Base, _ time.Time, raw json.RawMessage) (any, error) {
 		}
 		a.Type = t.Key
 	}
+	if err := checkQueryFields(sp, t, a.Query); err != nil {
+		return nil, err
+	}
 	if a.Where, err = relatedConds(sp, t, a.Where); err != nil {
 		return nil, err
 	}
-	w := kernel.Open(sp)
+	w := kernel.Open(travel.PublicSpace(sp))
 	res, err := w.Run(a.Query)
 	if err != nil {
 		return nil, err
@@ -677,8 +680,47 @@ func queryOne(b *kernel.Base, a queryArgs) (any, error) {
 	return briefly(queryOut{
 		Total:    1,
 		Groups:   []groupOut{{Count: 1}},
-		Entities: []entityOut{entityOf(sp, kernel.Open(sp), e)},
+		Entities: []entityOut{entityOf(sp, kernel.Open(travel.PublicSpace(sp)), e)},
 	}, a.Brief), nil
+}
+
+// checkQueryFields refuses queries that filter, sort, group, or aggregate on internal travel bookkeeping fields.
+func checkQueryFields(sp *kernel.Space, t *kernel.Type, q kernel.Query) error {
+	if t == nil {
+		return nil
+	}
+	check := func(field string) error {
+		if travel.LedgerField(sp, t, field) {
+			return travel.ErrLedgerFields
+		}
+		if travel.InternalCalendarValue(t, field) {
+			return errors.New("Calendar links are managed by booking import and recovery.")
+		}
+		return nil
+	}
+	for _, c := range q.Where {
+		if err := check(c.Field); err != nil {
+			return err
+		}
+	}
+	for _, o := range q.Sort {
+		if err := check(o.By); err != nil {
+			return err
+		}
+	}
+	if q.Group != "" {
+		if err := check(q.Group); err != nil {
+			return err
+		}
+	}
+	for _, agg := range q.Agg {
+		if agg.Of != "" {
+			if err := check(agg.Of); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // entityOf is one record with its phase, the moves it may make, its values (rollups included) and its links.
@@ -692,7 +734,7 @@ func entityOf(sp *kernel.Space, w *kernel.World, e *kernel.Entity) entityOut {
 		out.Phase = string(w.Phase(e))
 		out.Moves = append(out.Moves, t.Moves(e.Status)...)
 		for _, p := range t.Props {
-			if travel.InternalCalendarValue(t, p.Key) || travel.LedgerField(sp, t, p.Key) {
+			if travel.HiddenField(sp, t, p.Key) {
 				continue
 			}
 			if v := w.Value(e, p.Key); v != nil {

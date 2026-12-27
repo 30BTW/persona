@@ -398,3 +398,73 @@ func TestRepaymentHistoryStateModel(t *testing.T) {
 		t.Fatal("insufficient coverage")
 	}
 }
+
+func TestHiddenFieldAndPublicSpace(t *testing.T) {
+	if PublicSpace(nil) != nil {
+		t.Fatal("PublicSpace(nil) != nil")
+	}
+
+	// Travel space without ledger or calendar fields returns the original space unchanged.
+	plain := makeTrip(t, "UTC")
+	if got := PublicSpace(plain.sp); got != plain.sp {
+		t.Fatal("expected passthrough for space without hidden fields")
+	}
+
+	// Space with both calendar import and shared costs redacts only hidden fields without mutating the original.
+	f := makeTrip(t, "UTC")
+	planID := importFile(t, f, invitation(meeting("pub-1", "Train", 1, trainTimes))).Changed[0].PlanID
+	f.edit(t, planID, map[string]any{"cost": 30.0})
+	applyCosts(t, f, setupGroup())
+	applyCosts(t, f, LedgerEdit{Assignments: []ExpenseEdit{assignment(planID, 1, settle.Equal)}})
+	applyCosts(t, f, LedgerEdit{Repayment: &settle.Payment{From: 2, To: 1, Amount: "5.00"}})
+
+	trip := f.open(t)
+	for _, tc := range []struct {
+		typ  string
+		key  string
+		want bool
+	}{
+		{"trip", ledgerField, true},
+		{"trip", paymentsField, true},
+		{"trip", "dest", false},
+		{"plan", assignmentField, true},
+		{"plan", calendarLink, true},
+		{"plan", calendarSource, false},
+		{"plan", canceledFor, false},
+	} {
+		if got := HiddenField(f.sp, trip.types[tc.typ], tc.key); got != tc.want {
+			t.Fatalf("HiddenField(%s, %s) = %v, want %v", tc.typ, tc.key, got, tc.want)
+		}
+	}
+
+	origBefore := snapshot(t, f)
+	pub := PublicSpace(f.sp)
+	if pub == f.sp {
+		t.Fatal("expected redacted copy when hidden fields exist")
+	}
+	if snapshot(t, f) != origBefore {
+		t.Fatal("PublicSpace mutated original space")
+	}
+
+	var foundTrip, foundPlan bool
+	for _, e := range pub.Entities {
+		switch e.ID {
+		case f.id:
+			foundTrip = true
+			if e.Values[ledgerField] != nil || e.Values[paymentsField] != nil {
+				t.Fatalf("redacted trip still holds ledger values: %+v", e.Values)
+			}
+		case planID:
+			foundPlan = true
+			if e.Values[assignmentField] != nil || e.Values[calendarLink] != nil {
+				t.Fatalf("redacted plan still holds hidden values: %+v", e.Values)
+			}
+			if e.Values[calendarSource] != "Tickets" {
+				t.Fatalf("owner-visible calendar source lost: %+v", e.Values)
+			}
+		}
+	}
+	if !foundTrip || !foundPlan {
+		t.Fatalf("missing entities in public space: trip=%v plan=%v", foundTrip, foundPlan)
+	}
+}

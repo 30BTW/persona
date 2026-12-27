@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 
+	"github.com/nwverse/persona-extensions/extensions/spaces/internal/travel"
 	"github.com/nwverse/persona-extensions/pluginkit/spaces/kernel"
 )
 
@@ -382,7 +383,7 @@ func (c *ctx) fieldChoices(t *kernel.Type) []wire.Choice {
 	return out
 }
 
-// fieldsOf are the fields of the type: the built-in fields, then the declared properties.
+// fieldsOf are the user-facing fields of the type: the built-in fields, then non-hidden declared properties.
 func (c *ctx) fieldsOf(t *kernel.Type) []kernel.Prop {
 	var out []kernel.Prop
 	for _, key := range builtinKeys {
@@ -390,7 +391,13 @@ func (c *ctx) fieldsOf(t *kernel.Type) []kernel.Prop {
 			out = append(out, p)
 		}
 	}
-	return append(out, t.Props...)
+	for _, p := range t.Props {
+		if travel.HiddenField(c.sp, t, p.Key) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // fieldName is the name of a field of the type, or the key when there is none.
@@ -1062,6 +1069,8 @@ func actViewSave(c *ctx, arg string) (*wire.ActionResult, error) {
 	var old kernel.View
 	if i >= 0 {
 		old = t.Views[i]
+	} else {
+		old.Kind = viewOrder[0]
 	}
 	sortBy, desc := "", false
 	if len(old.Sort) > 0 {
