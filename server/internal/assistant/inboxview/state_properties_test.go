@@ -155,14 +155,55 @@ func TestRapidListMemoCurrentSingleEditAndSnapshotsStateMachine(t *testing.T) {
 			items[id] = it
 		}
 
-		steps := rapid.IntRange(18, 36).Draw(rt, "steps")
+		// Trace-local routing for the single-edit path. It mirrors the listing
+		// the memo last published and never reads the cross-check coverage counts.
+		var (
+			committedAll   bool
+			committedLean  bool
+			committedOwner bool
+			committedOmit  bool
+			committedIDs   []string
+			committedCount int
+			haveCommit     bool
+			listingLive    bool
+			editPending    bool
+		)
+		editEligible := func(id string) bool {
+			it, ok := items[id]
+			return ok && it.DoneAt == nil && it.Source != "larkcli" && it.Source != "larkx"
+		}
+
+		steps := rapid.IntRange(22, 40).Draw(rt, "steps")
 		for range steps {
 			now = now.Add(time.Duration(rapid.IntRange(0, 5).Draw(rt, "tick")) * time.Second)
-			op := rapid.SampledFrom([]string{
-				"read", "read", "read",
-				"mutate_one", "mutate_one",
-				"insert", "mark_done", "reopen", "delete", "stale_inflight",
-			}).Draw(rt, "op")
+			// After a targeted edit the next read must reuse the committed shape
+			// so the cached single-edit branch is taken. Otherwise weight reads
+			// and the state changes that reach the other coverage branches.
+			recentDone := 0
+			for _, it := range items {
+				if it.DoneAt != nil && !it.DoneAt.Before(now.Add(-keepDone)) {
+					recentDone++
+				}
+			}
+			var ops []string
+			if editPending {
+				ops = []string{"read", "read", "read", "read", "read"}
+			} else {
+				ops = []string{"read", "read", "read", "read"}
+				if listingLive && haveCommit && len(items) == committedCount {
+					ops = append(ops, "mutate_one", "mutate_one", "mutate_one")
+				}
+				// ComputeDoneCut needs more than doneLimit done rows inside the
+				// window; bias mark_done until the cutoff can fire, then keep a
+				// reopen to exercise that state transition.
+				if recentDone <= doneLimit {
+					ops = append(ops, "mark_done", "mark_done", "mark_done", "mark_done")
+				} else {
+					ops = append(ops, "mark_done", "reopen")
+				}
+				ops = append(ops, "insert", "delete", "stale_inflight")
+			}
+			op := rapid.SampledFrom(ops).Draw(rt, "op")
 
 			keys := slices.Sorted(maps.Keys(items))
 			switch op {
@@ -188,12 +229,25 @@ func TestRapidListMemoCurrentSingleEditAndSnapshotsStateMachine(t *testing.T) {
 				}
 				items[id] = it
 				memo.Forget(id)
+				listingLive = false
 
 			case "mutate_one":
 				if len(keys) == 0 {
 					continue
 				}
-				id := rapid.SampledFrom(keys).Draw(rt, "mutID")
+				candidates := keys
+				if listingLive && haveCommit && len(items) == committedCount {
+					var editIDs []string
+					for _, id := range committedIDs {
+						if editEligible(id) {
+							editIDs = append(editIDs, id)
+						}
+					}
+					if len(editIDs) > 0 {
+						candidates = editIDs
+					}
+				}
+				id := rapid.SampledFrom(candidates).Draw(rt, "mutID")
 				it := items[id]
 				it.Title = fmt.Sprintf("v-%d-%d", seq, now.Unix())
 				it.UpdatedAt = now.Add(time.Duration(rapid.IntRange(-20, 20).Draw(rt, "dt")) * time.Second)
@@ -205,15 +259,32 @@ func TestRapidListMemoCurrentSingleEditAndSnapshotsStateMachine(t *testing.T) {
 					}
 				}
 				memo.Forget(id)
+				listingLive = false
+				if haveCommit && len(items) == committedCount &&
+					slices.Contains(committedIDs, id) && editEligible(id) {
+					editPending = true
+				}
 
 			case "mark_done":
 				if len(keys) == 0 {
 					continue
 				}
+				// Prefer non-connector rows so the done cutoff also fires for
+				// the default all=false shape; still sample any row sometimes.
+				var plainDone []string
+				for _, k := range keys {
+					if !items[k].HasConnector {
+						plainDone = append(plainDone, k)
+					}
+				}
 				id := rapid.SampledFrom(keys).Draw(rt, "doneID")
+				if len(plainDone) > 0 && rapid.IntRange(0, 3).Draw(rt, "preferPlainDone") != 0 {
+					id = plainDone[rapid.IntRange(0, len(plainDone)-1).Draw(rt, "plainDoneID")]
+				}
 				d := now
 				items[id].DoneAt = &d
 				memo.Forget(id)
+				listingLive = false
 
 			case "reopen":
 				if len(keys) == 0 {
@@ -222,6 +293,7 @@ func TestRapidListMemoCurrentSingleEditAndSnapshotsStateMachine(t *testing.T) {
 				id := rapid.SampledFrom(keys).Draw(rt, "openID")
 				items[id].DoneAt = nil
 				memo.Forget(id)
+				listingLive = false
 
 			case "delete":
 				if len(keys) == 0 {
@@ -230,6 +302,7 @@ func TestRapidListMemoCurrentSingleEditAndSnapshotsStateMachine(t *testing.T) {
 				id := rapid.SampledFrom(keys).Draw(rt, "delID")
 				delete(items, id)
 				memo.Forget(id)
+				listingLive = false
 				memo.Sweep(items)
 
 			case "stale_inflight":
@@ -244,6 +317,7 @@ func TestRapidListMemoCurrentSingleEditAndSnapshotsStateMachine(t *testing.T) {
 				cutoff := now.Add(-keepDone)
 				memo.LookupList(rStale, shape, len(items), cutoff, &hStale)
 				memo.Forget(id)
+				listingLive = false
 				bStale := memo.BeginBatch(len(items), 1, false)
 				rStale.Observe(it.ID, it.Source, it.DoneAt)
 				memo.Reserve(bStale, it.ID, it, it.UpdatedAt, clonePropItem, nil)
@@ -270,6 +344,13 @@ func TestRapidListMemoCurrentSingleEditAndSnapshotsStateMachine(t *testing.T) {
 				owner := rapid.Bool().Draw(rt, "owner")
 				omitFolded := rapid.Bool().Draw(rt, "omitFolded")
 				first := rapid.Bool().Draw(rt, "first") && all && !lean && !omitFolded
+				if editPending && haveCommit {
+					all = committedAll
+					lean = committedLean
+					owner = committedOwner
+					omitFolded = committedOmit
+					first = false
+				}
 				shape := inboxview.NewShape(all, lean, owner, omitFolded, i18n.En)
 				cutoff := now.Add(-keepDone)
 
@@ -348,8 +429,14 @@ func TestRapidListMemoCurrentSingleEditAndSnapshotsStateMachine(t *testing.T) {
 					}
 					if batch.NeedsCommit(r) {
 						memo.Commit(encoded, batch.Misses(), r, ids, raws, hintsPtr)
+						committedAll, committedLean, committedOwner, committedOmit = all, lean, owner, omitFolded
+						committedCount = len(items)
+						committedIDs = slices.Clone(ids)
+						haveCommit = true
+						listingLive = true
 					}
 				}
+				editPending = false
 				r.Listed()
 
 				// Build live projections based on current ForwardTodo values.
@@ -461,10 +548,8 @@ func TestRapidListMemoCurrentSingleEditAndSnapshotsStateMachine(t *testing.T) {
 		}
 	})
 
-	// rapid.Check cuts the check count from 100 to 20 under -short, so a rare
-	// Draw-driven branch can be missed by chance. Full runs enforce the floor.
-	if !testing.Short() && (singleEditHits == 0 || currentListHits == 0 || deltaMatches == 0 ||
-		staleCommitsBlocked == 0 || firstSubsetReads == 0 || doneCutApplied == 0 || sourceCacheHits == 0) {
+	if singleEditHits == 0 || currentListHits == 0 || deltaMatches == 0 ||
+		staleCommitsBlocked == 0 || firstSubsetReads == 0 || doneCutApplied == 0 || sourceCacheHits == 0 {
 		t.Fatalf("insufficient state-machine coverage: singleEdit=%d currentHit=%d delta=%d staleBlocked=%d first=%d doneCut=%d sources=%d",
 			singleEditHits, currentListHits, deltaMatches, staleCommitsBlocked, firstSubsetReads, doneCutApplied, sourceCacheHits)
 	}
@@ -667,10 +752,30 @@ func TestRapidLineOwnerBatchStartAndOwnerDirectoryProperties(t *testing.T) {
 		}
 		mainM := wireids.MachineID(rapid.SampledFrom([]string{"", "   ", "m-main"}).Draw(rt, "mainM"))
 		mainS := wireids.SessionID(rapid.SampledFrom([]string{"", "   ", "s-main"}).Draw(rt, "mainS"))
-		laneM := rapid.SampledFrom([]string{"", "   ", "m-canon", "m-other"}).Draw(rt, "laneM")
-		laneS := rapid.SampledFrom([]string{"", "   ", "s-lane", "s-del"}).Draw(rt, "laneS")
-		agentM := wireids.MachineID(rapid.SampledFrom([]string{"", "   ", "m-canon"}).Draw(rt, "agentM"))
-		agentS := wireids.SessionID(rapid.SampledFrom([]string{"", "   ", "s-del", "s-ag"}).Draw(rt, "agentS"))
+		// Bias coordinated lane/agent pairs toward the alias-deleted session so
+		// the blocking branch is sampled under short runs; the random scenario
+		// still covers every other combination.
+		aliasScenario := rapid.SampledFrom([]string{
+			"lane-block", "lane-block", "agent-block", "agent-block", "random", "random",
+		}).Draw(rt, "aliasScenario")
+		var laneM, laneS string
+		var agentM wireids.MachineID
+		var agentS wireids.SessionID
+		switch aliasScenario {
+		case "lane-block":
+			laneM, laneS = "m-canon", "s-del"
+			agentM = wireids.MachineID(rapid.SampledFrom([]string{"", "   ", "m-canon"}).Draw(rt, "agentM"))
+			agentS = wireids.SessionID(rapid.SampledFrom([]string{"", "   ", "s-del", "s-ag"}).Draw(rt, "agentS"))
+		case "agent-block":
+			agentM, agentS = "m-canon", "s-del"
+			laneM = rapid.SampledFrom([]string{"", "   ", "m-canon", "m-other"}).Draw(rt, "laneM")
+			laneS = rapid.SampledFrom([]string{"", "   ", "s-lane", "s-del"}).Draw(rt, "laneS")
+		default:
+			laneM = rapid.SampledFrom([]string{"", "   ", "m-canon", "m-other"}).Draw(rt, "laneM")
+			laneS = rapid.SampledFrom([]string{"", "   ", "s-lane", "s-del"}).Draw(rt, "laneS")
+			agentM = wireids.MachineID(rapid.SampledFrom([]string{"", "   ", "m-canon"}).Draw(rt, "agentM"))
+			agentS = wireids.SessionID(rapid.SampledFrom([]string{"", "   ", "s-del", "s-ag"}).Draw(rt, "agentS"))
+		}
 
 		dir := inboxview.PopulateOwnerDirectory(
 			"Main", mainM, "m-canon", mainS,
