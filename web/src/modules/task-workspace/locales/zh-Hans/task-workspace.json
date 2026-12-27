@@ -252,6 +252,8 @@
   "filters_label_active": "工作台筛选（已启用 {count} 项）",
   "back_to_board": "任务",
   "metric_needs_you": "需要你",
+  "metric_all_requests": "请求（含待复核）",
+  "metric_workspace_active": "工作台活跃任务",
   "metric_active": "活跃",
   "metric_done": "已完成",
   "metric_conflicts": "写冲突",

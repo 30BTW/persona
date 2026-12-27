@@ -252,6 +252,8 @@
   "filters_label_active": "ワークスペース絞り込み（{count} 件適用中）",
   "back_to_board": "タスク",
   "metric_needs_you": "要対応",
+  "metric_all_requests": "依頼（再確認を含む）",
+  "metric_workspace_active": "ワークスペースで進行中",
   "metric_active": "進行中",
   "metric_done": "完了",
   "metric_conflicts": "競合",

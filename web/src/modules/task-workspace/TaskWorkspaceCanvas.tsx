@@ -3,6 +3,7 @@
 // Houses the 5 governance tabs (Overview | Decisions | Conflicts | Merge train | Organize) in a
 // breathable top tab bar and automatically scopes every tab to the selected direction.
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import type { TasksPageSlotProps } from "../../core/module-host";
 import { getCachedTaskDetail, type TaskSummary } from "../../features/tasks";
 import { t } from "../../i18n";
 import { parseTodoBoardSectionKey, type TodoBoardProjection } from "../../lib/todo-board-wire";
@@ -94,6 +95,7 @@ export interface TaskWorkspaceCanvasProps {
   canWrite: boolean;
   loading: boolean;
   board: TodoBoardProjection | null;
+  requests?: TasksPageSlotProps["requests"];
   directionHistory: ReactNode;
   onShowDirectionHistory: () => void;
   focused?: boolean;
@@ -134,6 +136,7 @@ export function TaskWorkspaceCanvas({
   canWrite,
   loading,
   board,
+  requests,
   directionHistory,
   onShowDirectionHistory,
   focused,
@@ -264,7 +267,9 @@ export function TaskWorkspaceCanvas({
     cancelled: 0,
     open_total: 0,
   };
-  const attentionCount = Math.max(counts.needs_you + counts.can_wait, pendingDecisionCount);
+  // The full Requests list includes quiet items and source reviews outside the workspace.
+  const requestCount = requests ? requests.count : Math.max(counts.needs_you + counts.can_wait, pendingDecisionCount);
+  const needsAttention = !requests && (counts.needs_you > 0 || pendingDecisionCount > 0);
 
   const DoneMetric = directionHistory ? "button" : "div";
 
@@ -468,25 +473,28 @@ export function TaskWorkspaceCanvas({
                   type="button"
                   className="tw-metric-card"
                   data-testid="tw-metric-needs-you"
-                  data-tone={attentionCount > 0 ? "attention" : "muted"}
-                  onClick={() => {
-                    if (pendingDecisionCount > 0) onSelectTab("decisions");
-                  }}
-                  disabled={pendingDecisionCount === 0}
+                  data-tone={needsAttention ? "attention" : "muted"}
+                  onClick={requests?.open ?? (() => onSelectTab("decisions"))}
+                  disabled={!requests && pendingDecisionCount === 0}
                 >
-                  <span className="text-submeta text-ink-3">{t("task-workspace.metric_needs_you")}</span>
+                  <span className="flex w-full items-center justify-between gap-1 text-submeta text-ink-3">
+                    {requests ? t("task-workspace.metric_all_requests") : t("task-workspace.metric_needs_you")}
+                    {requests && <Icon name="chevronRight" size={12} className="shrink-0" />}
+                  </span>
                   <span
                     className={cx(
                       "text-xl font-semibold tabular-nums",
-                      attentionCount > 0 ? "text-attention" : "text-ink",
+                      needsAttention ? "text-attention" : "text-ink",
                     )}
                   >
-                    {attentionCount}
+                    {requestCount ?? "—"}
                   </span>
                 </button>
 
                 <div className="tw-metric-card" data-tone="green">
-                  <span className="text-submeta text-ink-3">{t("task-workspace.metric_active")}</span>
+                  <span className="text-submeta text-ink-3">
+                    {requests ? t("task-workspace.metric_workspace_active") : t("task-workspace.metric_active")}
+                  </span>
                   <span className="text-xl font-semibold text-ink tabular-nums">{counts.open_total}</span>
                 </div>
 

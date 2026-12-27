@@ -303,6 +303,8 @@ export interface TasksPageSlotProps {
   onSelectTask: (id: string, manager?: string) => void;
   /** Switches back to Core's minimalist flat list view. */
   onSwitchToBasic: () => void;
+  /** Open the manager's Requests filter. Its full count is unknown until the list loads. */
+  requests?: { count?: number; open: () => void };
   /** Requests a Core list/board refresh. */
   onRefresh: () => void;
   /** Opens Core's quick-create form when writing is supported. */

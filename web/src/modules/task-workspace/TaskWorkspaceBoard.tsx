@@ -177,6 +177,7 @@ export function TaskWorkspaceBoard({
   refreshTick,
   onSelectTask,
   onSwitchToBasic,
+  requests,
   onRefresh,
   onNewTask,
   onToggleSidebar,
@@ -1650,6 +1651,7 @@ export function TaskWorkspaceBoard({
         canWrite={canWrite}
         loading={isColdLoading}
         board={canvasBoard}
+        requests={activeDirectionId ? undefined : requests}
         directionHistory={directionDoneCount > 0 && (
           <section className="flex flex-col gap-2" data-testid="tw-direction-history">
             <DisclosureHeader
@@ -2055,7 +2057,11 @@ export function TaskWorkspaceBoard({
                     <span className="min-w-0 flex-1 truncate text-meta font-medium">
                       {t("task-workspace.scope_all")}
                     </span>
-                    {board && globalDecisionBadgeCount === 0 && globalConflictBadgeCount === 0 && (
+                    {narrow && requests?.count ? (
+                      <span className="shrink-0 text-submeta text-ink-2 tabular-nums">
+                        {t("tasks-core.filter_needs_you")} {requests.count}
+                      </span>
+                    ) : board && globalDecisionBadgeCount === 0 && globalConflictBadgeCount === 0 && (
                       <span className="shrink-0 text-submeta text-ink-3 tabular-nums">
                         {board.counts.open_total}
                       </span>

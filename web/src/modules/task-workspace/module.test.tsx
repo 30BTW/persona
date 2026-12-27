@@ -38,6 +38,7 @@ import { forgetModuleSwitches, setModuleSwitchedOff } from "../../core/module-sw
 import { clearTaskCache } from "../../features/tasks";
 import { t } from "../../i18n";
 import { getState, reset, subscribe } from "../../lib/store";
+import { todoReadsChanged } from "../../lib/todo-read-changes";
 import { TasksBasicPage } from "../../views/tasks/TasksBasicPage";
 import { resetTasksRailCollapsedForTest } from "../../views/tasks/tasks-split-layout";
 import { clearWorkspaceCache } from "./api";
@@ -238,6 +239,44 @@ describe("the task-workspace module", () => {
     } finally {
       error.mockRestore();
     }
+  });
+
+  it("opens owner reviews beyond the loaded page without any workspace decisions", async () => {
+    const review = {
+      id: "todo_ask_review", manager: "default", title: "Confirm the meeting date",
+      phase: "needs_you", needs: { kind: "decision" }, freshness: "recheck", updated_at: "2026-12-01T10:00:00Z",
+    };
+    let count = 1;
+    vi.stubGlobal("fetch", (input: string) => {
+      const { pathname, searchParams } = new URL(input, "http://localhost");
+      if (pathname === "/api/v1/tasks" && searchParams.get("include") === "owner_rows") {
+        const tasks = searchParams.get("filter") === "needs_you" ? [review, { ...review, id: "todo_other", quiet: true }] : [];
+        return json({ tasks, counts: { open: 51, closed: 0, needs_you: count } });
+      }
+      if (pathname === "/api/v1/modules/task-workspace/board") {
+        return json({ status_groups: [], direction_groups: [], project_groups: [], sidebar_tree: [], pending_decisions: [],
+          counts: { open_total: 0, needs_you: 0, can_wait: 0, done: 0 } });
+      }
+      return json({});
+    });
+    registerModule(counted());
+    Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE, "tasks_contracts_v1", "module.task-workspace"] });
+    act(() => root.render(<TasksBasicPage />));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await flush();
+
+    const requests = host.querySelector<HTMLButtonElement>('[data-testid="tw-metric-needs-you"]')!;
+    expect(requests.textContent).toContain("1");
+    count = 2;
+    act(() => todoReadsChanged());
+    await flush();
+    expect(requests.textContent).toContain("2");
+    expect(requests.dataset.tone).toBe("muted");
+    expect(host.querySelector('[data-testid="tw-all-decisions-badge"]')).toBeNull();
+    act(() => requests.click());
+    await flush();
+    expect(host.querySelector('[data-task-row="todo_ask_review"]')?.textContent).toContain(review.title);
+    expect(localStorage.getItem("persona.tasks.view")).toBeNull();
   });
 
   it("lazily mounts the workspace board and detail context when enabled and allows switching back to flat list", async () => {

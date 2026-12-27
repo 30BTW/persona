@@ -255,6 +255,8 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
     const ac = new AbortController();
     setScopedListError(null);
 
+    // An active page slot also shows the owner list's Requests total.
+    const followChanges = showBasic || includeOwnerRows;
     const retry = new ListReadRetry();
     let dirty = false;
     const flush = () => {
@@ -335,7 +337,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
         setScopedListError({ scope: requestScope, error: err });
         // A failed read did not cover this hint. Revalidate once on return, even for a non-retryable response.
         if (coveringHint && document.visibilityState === "hidden") dirty = true;
-        else if (showBasic) retry.failed(err, changed);
+        else if (followChanges) retry.failed(err, changed);
         setSettledScope(requestScope);
       } finally {
         if (!ac.signal.aborted) {
@@ -346,7 +348,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
       }
     };
     refreshPending.current = flush;
-    const unsubscribe = showBasic && onTodoReadsChanged((change) => {
+    const unsubscribe = followChanges && onTodoReadsChanged((change) => {
       if (change === undefined || (typeof change === "object" && (!change.manager || !listManager || change.manager === listManager))) changed();
     });
     document.addEventListener("visibilitychange", flush);
@@ -1076,6 +1078,16 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
             refreshTick={refreshTick}
             onSelectTask={selectTaskById}
             onSwitchToBasic={() => chooseViewMode("basic")}
+            requests={includeOwnerRows ? {
+              count: cachedList?.counts.needs_you,
+              open: () => {
+                setQuery("");
+                setHubWords("");
+                setFilter("needs_you");
+                if (isRailCollapsed) rail.setCollapsed(false);
+                setViewMode("basic");
+              },
+            } : undefined}
             onRefresh={refreshList}
             onNewTask={canWriteList ? toggleComposer : undefined}
             onToggleSidebar={onToggleSidebar}
