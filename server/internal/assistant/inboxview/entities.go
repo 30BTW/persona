@@ -95,6 +95,10 @@ func entities(lang i18n.Lang, path []assistantwire.ExternalRef, source EntityCon
 				if ref.Provider == "gitlab" {
 					key = "assistant-inbox.entity_merge_request"
 				}
+			case "merge_request":
+				if ref.Provider == "gitlab" {
+					key = "assistant-inbox.entity_merge_request"
+				}
 			case assistantwire.ExternalKindIssue:
 				key = "assistant-inbox.entity_issue"
 			}

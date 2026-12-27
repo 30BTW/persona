@@ -46,7 +46,7 @@ func (x *EntityIndex[T]) file(id string, row T) {
 		return
 	}
 	raw := strings.TrimSpace(string(follow.ExternalRef))
-	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
+	if hasHTTPPrefix(raw) {
 		// URL interpretation depends on the target provider, not the row's own source.
 		thing := connector.InboxThing{URL: raw}
 		gh := x.addConcrete(id, GitHubRef(thing))
@@ -91,6 +91,9 @@ func (x *EntityIndex[T]) addConcrete(id string, ref assistantwire.ExternalRef) b
 // Candidates unions the buckets by ID. A row waiting on its own entity must
 // only be woken once, even when it was also updated earlier in this batch.
 func (x *EntityIndex[T]) Candidates(target assistantwire.ExternalRef) map[string]T {
+	if x == nil {
+		return nil
+	}
 	if x.concrete == nil {
 		x.concrete = make(map[assistantwire.ExternalRef][]string)
 		for id, row := range x.rows {

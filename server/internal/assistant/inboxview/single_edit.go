@@ -34,13 +34,22 @@ func SingleEdit[T any](r *Read, items map[string]*T, visible func(*T) (string, b
 	if e.from < 0 {
 		return nil
 	}
+	missing := false
 	e.to = sort.Search(len(e.prior.ids)-1, func(i int) bool {
 		if i >= e.from {
 			i++
 		}
 		id := e.prior.ids[i]
-		return CompareListRows(at(items[id]), id, at(it), e.id) >= 0
+		other := items[id]
+		if other == nil {
+			missing = true
+			return false
+		}
+		return CompareListRows(at(other), id, at(it), e.id) >= 0
 	})
+	if missing {
+		return nil
+	}
 	r.edit = e
 	return map[string]*T{e.id: it}
 }
@@ -63,19 +72,28 @@ func (r *Read) Splice(ids []string, raws [][]byte, hints *Hints) ([]string, [][]
 		return ids, raws
 	}
 	e := r.edit
+	if len(raws) != 1 {
+		r.edit = nil
+		r.building = nil
+		return ids, raws
+	}
 	p := e.prior
-	r.building.nextDone, r.building.sources, r.building.editable = p.nextDone, p.sources, p.editable
-	_, had := p.hints[e.id]
-	if had || len(*hints) != 0 {
-		all := maps.Clone(p.hints)
-		if all == nil {
-			all = make(Hints)
+	if r.building != nil {
+		r.building.nextDone, r.building.hasNextDone, r.building.sources, r.building.editable = p.nextDone, p.hasNextDone, p.sources, p.editable
+	}
+	if hints != nil {
+		_, had := p.hints[e.id]
+		if had || len(*hints) != 0 {
+			all := maps.Clone(p.hints)
+			if all == nil {
+				all = make(Hints)
+			}
+			delete(all, e.id)
+			maps.Copy(all, *hints)
+			*hints = all
+		} else {
+			*hints = maps.Clone(p.hints)
 		}
-		delete(all, e.id)
-		maps.Copy(all, *hints)
-		*hints = all
-	} else {
-		*hints = p.hints
 	}
 	ids = p.ids
 	if e.from != e.to {

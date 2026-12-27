@@ -39,7 +39,17 @@ func EventText(text string, all, mine []string, head bool) string {
 // id=<id>, else the last one (a line ends with its message's id; an id earlier
 // in it is one it answers or quotes). "" for none.
 func LineOwner(line string, ids []string) string {
+	explicit, explicitAt := "", -1
 	owner, at := "", -1
+	better := func(cand string, pos int, cur string, curPos int) bool {
+		if pos != curPos {
+			return pos > curPos
+		}
+		if len(cand) != len(cur) {
+			return len(cand) > len(cur)
+		}
+		return cand < cur
+	}
 	for _, id := range ids {
 		for from := 0; id != "" && from < len(line); {
 			i := strings.Index(line[from:], id)
@@ -49,15 +59,19 @@ func LineOwner(line string, ids []string) string {
 			i += from
 			end := i + len(id)
 			if (i == 0 || !idByte(line[i-1])) && (end == len(line) || !idByte(line[end])) {
-				if strings.HasSuffix(line[:i], "id=") {
-					return id
-				}
-				if i > at {
+				if i >= 3 && line[i-3:i] == "id=" && (i == 3 || !idByte(line[i-4])) {
+					if better(id, i, explicit, explicitAt) {
+						explicit, explicitAt = id, i
+					}
+				} else if better(id, i, owner, at) {
 					owner, at = id, i
 				}
 			}
 			from = i + 1
 		}
+	}
+	if explicit != "" {
+		return explicit
 	}
 	return owner
 }

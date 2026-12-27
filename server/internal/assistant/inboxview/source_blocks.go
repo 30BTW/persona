@@ -24,6 +24,9 @@ func NewSourceBlocks(lark *assistantwire.InboxLark, doc *assistantwire.InboxDoc,
 
 // DecodeSourceBlocks reads the blocks in an incoming thing, keeping the stored chat's start position.
 func DecodeSourceBlocks(oldLark *assistantwire.InboxLark, x *connector.ThingExtra) (lark *assistantwire.InboxLark, doc *assistantwire.InboxDoc, moment *assistantwire.InboxMoment) {
+	if x == nil {
+		return nil, nil, nil
+	}
 	if len(x.Lark) > 0 && json.Unmarshal(x.Lark, &lark) == nil && lark != nil && oldLark != nil && oldLark.StartPosition != "" {
 		lark.StartPosition = oldLark.StartPosition
 	}

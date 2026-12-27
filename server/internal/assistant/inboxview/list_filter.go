@@ -17,12 +17,13 @@ func KeepWithoutFoldedNoise(hasHandoffs bool, status, nowKey string) bool {
 // DoneCut is the oldest done item a bounded list still carries (by done_at DESC, then id DESC):
 // a done item older than it is left out. The zero value leaves none out.
 type DoneCut struct {
-	at time.Time
-	id string
+	at  time.Time
+	id  string
+	set bool
 }
 
 // IsZero reports whether no done-window cut is active.
-func (c DoneCut) IsZero() bool { return c.at.IsZero() }
+func (c DoneCut) IsZero() bool { return !c.set }
 
 // DoneWithin reports whether a done item falls within cutoff and matches the source scope.
 func DoneWithin(doneAt *time.Time, hasConnector bool, cutoff time.Time, all bool) bool {
@@ -64,7 +65,7 @@ func ComputeDoneCut[T any](
 	}
 	slices.SortFunc(done, func(x, y doneEntry) int { return DoneOrder(&x.at, x.id, &y.at, y.id) })
 	last := done[limit-1]
-	return DoneCut{at: last.at, id: last.id}
+	return DoneCut{at: last.at, id: last.id, set: true}
 }
 
 // Shows reports whether a list made with cutoff, c, and all includes the item.
@@ -81,7 +82,7 @@ func (c DoneCut) Shows(id, mergedInto string, doneAt *time.Time, hasConnector bo
 	if doneAt.Before(cutoff) {
 		return false
 	}
-	return c.at.IsZero() || DoneOrder(doneAt, id, &c.at, c.id) <= 0
+	return !c.set || DoneOrder(doneAt, id, &c.at, c.id) <= 0
 }
 
 // LarkRelated identifies a hidden duplicate Lark mention projected onto its surviving row.

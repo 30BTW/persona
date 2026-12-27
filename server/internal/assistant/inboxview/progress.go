@@ -34,8 +34,8 @@ func NewDirectionRef(id, name string, machineID wireids.MachineID, sessionID wir
 	return DirectionRef{
 		id:        strings.TrimSpace(id),
 		name:      strings.TrimSpace(name),
-		machineID: machineID,
-		sessionID: sessionID,
+		machineID: wireids.MachineID(strings.TrimSpace(string(machineID))),
+		sessionID: wireids.SessionID(strings.TrimSpace(string(sessionID))),
 		outside:   outside,
 		ended:     ended,
 	}
@@ -59,8 +59,8 @@ func NewTaskOwnerHints(directionID, supervisorID, originID string, agentMachineI
 		directionID:    strings.TrimSpace(directionID),
 		supervisorID:   strings.TrimSpace(supervisorID),
 		originID:       strings.TrimSpace(originID),
-		agentMachineID: agentMachineID,
-		agentSessionID: agentSessionID,
+		agentMachineID: wireids.MachineID(strings.TrimSpace(string(agentMachineID))),
+		agentSessionID: wireids.SessionID(strings.TrimSpace(string(agentSessionID))),
 	}
 }
 
@@ -307,6 +307,8 @@ type OwnerDirectory struct {
 	directions       map[string]DirectionRef
 	inactive         map[string]bool
 	inactivePairs    map[string]bool
+	inactiveMachines map[string][]string
+	sameMachine      func(a, b string) bool
 	defaultMachineID wireids.MachineID
 	mainName         string
 	mainMachineID    wireids.MachineID
@@ -332,8 +334,8 @@ func NewOwnerDirectory(refs []DirectionRef, mainName string, mainMachineID wirei
 		directions:    dirs,
 		inactive:      inactive,
 		mainName:      strings.TrimSpace(mainName),
-		mainMachineID: mainMachineID,
-		mainSessionID: mainSessionID,
+		mainMachineID: wireids.MachineID(strings.TrimSpace(string(mainMachineID))),
+		mainSessionID: wireids.SessionID(strings.TrimSpace(string(mainSessionID))),
 	}
 }
 
@@ -349,13 +351,22 @@ func PopulateOwnerDirectory(
 	dirs []DirectionRef,
 	leaderNames map[string]string,
 ) OwnerDirectory {
+	mainMachine = wireids.MachineID(strings.TrimSpace(string(mainMachine)))
+	defaultMachine = wireids.MachineID(strings.TrimSpace(string(defaultMachine)))
+	mainSession = wireids.SessionID(strings.TrimSpace(string(mainSession)))
 	archived := make(map[string]bool, len(archivedIDs))
-	for _, id := range archivedIDs {
-		archived[id] = true
+	for _, raw := range archivedIDs {
+		if id := strings.TrimSpace(raw); id != "" {
+			archived[id] = true
+		}
 	}
 	gone := make(map[string][]string, len(deletedPairs))
 	for _, pair := range deletedPairs {
-		gone[pair[0]] = append(gone[pair[0]], pair[1])
+		id := strings.TrimSpace(pair[0])
+		if id == "" {
+			continue
+		}
+		gone[id] = append(gone[id], strings.TrimSpace(pair[1]))
 	}
 	isDeleted := func(id, host string) bool {
 		return slices.ContainsFunc(gone[id], func(m string) bool {
@@ -366,17 +377,22 @@ func PopulateOwnerDirectory(
 	seen := make(map[string]bool, len(dirs))
 	for _, d := range dirs {
 		seen[d.id] = true
-		d.ended = d.ended || archived[d.id] || isDeleted(d.id, string(d.machineID))
+		host := cmp.Or(d.machineID, defaultMachine, mainMachine)
+		d.ended = d.ended || archived[d.id] || isDeleted(d.id, string(host))
 		refs = append(refs, d)
 	}
-	for id, name := range leaderNames {
-		if !seen[id] {
-			ended := archived[id] || isDeleted(id, string(defaultMachine))
-			refs = append(refs, NewDirectionRef(id, name, defaultMachine, wireids.SessionID(id), false, ended))
+	for rawID, name := range leaderNames {
+		id := strings.TrimSpace(rawID)
+		if id == "" || seen[id] {
+			continue
 		}
+		host := cmp.Or(defaultMachine, mainMachine)
+		ended := archived[id] || isDeleted(id, string(host))
+		refs = append(refs, NewDirectionRef(id, name, defaultMachine, wireids.SessionID(id), false, ended))
 	}
 	dir := NewOwnerDirectory(refs, mainName, mainMachine, mainSession).
 		WithDefaultMachine(defaultMachine).WithInactive(archivedIDs...)
+	dir.sameMachine = sameMachine
 	for id, machines := range gone {
 		for _, m := range machines {
 			dir = dir.WithInactivePair(wireids.MachineID(m), wireids.SessionID(id))
@@ -387,7 +403,7 @@ func PopulateOwnerDirectory(
 
 // WithDefaultMachine sets the fallback machine ID for non-main leader conversations whose record omits one.
 func (d OwnerDirectory) WithDefaultMachine(machineID wireids.MachineID) OwnerDirectory {
-	d.defaultMachineID = machineID
+	d.defaultMachineID = wireids.MachineID(strings.TrimSpace(string(machineID)))
 	return d
 }
 
@@ -432,6 +448,15 @@ func (d OwnerDirectory) WithInactivePair(machineID wireids.MachineID, sessionID 
 	}
 	next[mid+"\x00"+sid] = true
 	d.inactivePairs = next
+	nextMachines := make(map[string][]string, len(d.inactiveMachines)+1)
+	for k, v := range d.inactiveMachines {
+		nextMachines[k] = v
+	}
+	existing := nextMachines[sid]
+	if !slices.Contains(existing, mid) {
+		nextMachines[sid] = append(slices.Clone(existing), mid)
+	}
+	d.inactiveMachines = nextMachines
 	return d
 }
 
@@ -443,8 +468,19 @@ func (d OwnerDirectory) isInactive(mid wireids.MachineID, sid wireids.SessionID)
 	if d.inactive[s] {
 		return true
 	}
-	if m := strings.TrimSpace(string(mid)); m != "" && d.inactivePairs[m+"\x00"+s] {
+	m := strings.TrimSpace(string(mid))
+	if m == "" {
+		return false
+	}
+	if d.inactivePairs[m+"\x00"+s] {
 		return true
+	}
+	if d.sameMachine != nil {
+		for _, goneMachine := range d.inactiveMachines[s] {
+			if d.sameMachine(goneMachine, m) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -458,16 +494,21 @@ func (d OwnerDirectory) isInactive(mid wireids.MachineID, sid wireids.SessionID)
 // Resolve always enforces (machineID == "") == (sessionID == "") so clients never receive a half-pair link.
 func (d OwnerDirectory) Resolve(hints TaskOwnerHints, ws db.TaskWorkspaceProgressRow) (string, wireids.MachineID, wireids.SessionID) {
 	finish := func(name string, mid wireids.MachineID, sid wireids.SessionID) (string, wireids.MachineID, wireids.SessionID) {
+		mid = wireids.MachineID(strings.TrimSpace(string(mid)))
+		sid = wireids.SessionID(strings.TrimSpace(string(sid)))
 		if mid == "" || sid == "" {
 			return name, "", ""
 		}
 		return name, mid, sid
 	}
+	mainMachine := wireids.MachineID(strings.TrimSpace(string(d.mainMachineID)))
+	mainSession := wireids.SessionID(strings.TrimSpace(string(d.mainSessionID)))
+	defaultMachine := wireids.MachineID(strings.TrimSpace(string(d.defaultMachineID)))
 	nameFor := func(sid wireids.SessionID) string {
 		if dir, ok := d.directions[string(sid)]; ok {
 			return dir.name
 		}
-		if d.mainSessionID != "" && sid == d.mainSessionID {
+		if mainSession != "" && sid == mainSession {
 			return d.mainName
 		}
 		return ""
@@ -477,8 +518,8 @@ func (d OwnerDirectory) Resolve(hints TaskOwnerHints, ws db.TaskWorkspaceProgres
 			continue
 		}
 		if dir, ok := d.directions[cand]; ok {
-			machineID := cmp.Or(dir.machineID, d.defaultMachineID, d.mainMachineID)
-			sessionID := cmp.Or(dir.sessionID, wireids.SessionID(dir.id))
+			machineID := cmp.Or(wireids.MachineID(strings.TrimSpace(string(dir.machineID))), defaultMachine, mainMachine)
+			sessionID := cmp.Or(wireids.SessionID(strings.TrimSpace(string(dir.sessionID))), wireids.SessionID(dir.id))
 			if d.isInactive(machineID, sessionID) {
 				continue
 			}
@@ -490,11 +531,13 @@ func (d OwnerDirectory) Resolve(hints TaskOwnerHints, ws db.TaskWorkspaceProgres
 	if laneMachine != "" && laneSession != "" && !d.isInactive(laneMachine, laneSession) {
 		return finish(nameFor(laneSession), laneMachine, laneSession)
 	}
-	if hints.agentMachineID != "" && hints.agentSessionID != "" && !d.isInactive(hints.agentMachineID, hints.agentSessionID) {
-		return finish(nameFor(hints.agentSessionID), hints.agentMachineID, hints.agentSessionID)
+	agentMachine := wireids.MachineID(strings.TrimSpace(string(hints.agentMachineID)))
+	agentSession := wireids.SessionID(strings.TrimSpace(string(hints.agentSessionID)))
+	if agentMachine != "" && agentSession != "" && !d.isInactive(agentMachine, agentSession) {
+		return finish(nameFor(agentSession), agentMachine, agentSession)
 	}
-	if d.mainMachineID != "" && d.mainSessionID != "" && !d.isInactive(d.mainMachineID, d.mainSessionID) {
-		return finish(d.mainName, d.mainMachineID, d.mainSessionID)
+	if mainMachine != "" && mainSession != "" && !d.isInactive(mainMachine, mainSession) {
+		return finish(d.mainName, mainMachine, mainSession)
 	}
 	return "", "", ""
 }

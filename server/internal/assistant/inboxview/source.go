@@ -30,6 +30,7 @@ func LarkRef(feed string, account int, thing connector.InboxThing) assistantwire
 	}
 	if rest, ok := strings.CutPrefix(thing.Thread, "larkcli:chat:"); ok {
 		rest, _, _ = strings.Cut(rest, ":release:")
+		rest, _, _ = strings.Cut(rest, ":handoff:")
 		chat, topic, _ = strings.Cut(rest, ":thread:")
 	}
 	if u, err := url.Parse(thing.OpenURL); err == nil && u.Scheme == "https" && u.User == nil &&
@@ -98,25 +99,29 @@ func LarkReplayMessage(base, thread, last string) string {
 func GitHubRef(thing connector.InboxThing) assistantwire.ExternalRef {
 	// The notification's own object, or the PR associated with its CI
 	// branch, comes from source metadata. A URL in the message is just text.
-	raw := ThingTag(thing.Tags, connector.TagExternalObject)
-	if raw == "" {
-		raw = thing.URL
-	}
-	if raw == "" {
-		raw = thing.OpenURL
-	}
 	ref := assistantwire.ExternalRef{Provider: "github"}
-	u, err := url.Parse(raw)
-	if err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && u.Host != "" && u.RawPath == "" {
-		ref.Channel = assistantwire.ExternalChannelID(u.Scheme + "://" + u.Host)
+	for _, raw := range [...]string{ThingTag(thing.Tags, connector.TagExternalObject), thing.URL, thing.OpenURL} {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Host == "" || u.RawPath != "" {
+			continue
+		}
 		path := strings.Trim(u.Path, "/")
 		if strings.EqualFold(u.Hostname(), "api.github.com") {
 			path = strings.TrimPrefix(path, "repos/")
 		}
 		parts := strings.Split(path, "/")
-		if len(parts) >= 2 {
-			ref.Container = ExternalNode("repository", parts[0]+"/"+parts[1])
+		if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+			if ref.Channel == "" {
+				ref.Channel = assistantwire.ExternalChannelID(u.Scheme + "://" + u.Host)
+			}
+			continue
 		}
+		ref.Channel = assistantwire.ExternalChannelID(u.Scheme + "://" + u.Host)
+		ref.Container = ExternalNode("repository", parts[0]+"/"+parts[1])
 		if len(parts) >= 4 {
 			switch parts[2] {
 			case "pull", "pulls":
@@ -125,6 +130,7 @@ func GitHubRef(thing connector.InboxThing) assistantwire.ExternalRef {
 				ref.Item = ExternalNode("issue", parts[3])
 			}
 		}
+		break
 	}
 	if ref.Container == (assistantwire.ExternalRefNode{}) {
 		repo := ThingTag(thing.Tags, connector.TagRepo)
@@ -398,7 +404,13 @@ func LarkBatchStart(startPos, lastStr, prevLast string, n int, fresh bool) strin
 	last, err1 := strconv.ParseInt(lastStr, 10, 64)
 	before, err2 := strconv.ParseInt(prevLast, 10, 64)
 	if err1 == nil && err2 == nil && last > before {
-		return strconv.FormatInt(max(last-int64(n)+1, before+1), 10)
+		if n <= 1 {
+			return strconv.FormatInt(last, 10)
+		}
+		if uint64(n) >= uint64(last)-uint64(before) {
+			return strconv.FormatInt(before+1, 10)
+		}
+		return strconv.FormatInt(last-int64(n)+1, 10)
 	}
 	if prevLast != "" {
 		return prevLast

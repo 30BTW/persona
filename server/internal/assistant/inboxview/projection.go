@@ -1,6 +1,7 @@
 package inboxview
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -146,23 +147,33 @@ func Project(ctx context.Context, lang i18n.Lang, ids []string, hints Hints,
 	if len(rows) == 0 && len(hints) == 0 {
 		return nil, nil
 	}
+	allowed := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		allowed[id] = true
+	}
 	refs := make(map[assistantwire.ExternalRef]struct{})
 	todoIDs := make(map[string]bool)
-	for _, item := range hints {
+	for id, item := range hints {
+		if !allowed[id] {
+			continue
+		}
 		for _, ref := range item.path {
 			refs[ref] = struct{}{}
 		}
-		for _, id := range [...]string{item.forward, item.agent} {
-			if id != "" {
-				todoIDs[id] = true
+		for _, todoID := range [...]string{item.forward, item.agent} {
+			if todoID != "" {
+				todoIDs[todoID] = true
 			}
 		}
 	}
 	byInbox := make(map[string][]db.InboxTodoLink)
 	backlinks := make(map[string]bool)
 	for _, row := range rows {
+		if !allowed[row.InboxItem] {
+			continue
+		}
 		byInbox[row.InboxItem] = append(byInbox[row.InboxItem], row)
-		if !row.Backlink && (isRejectedLink(row) || taskLinkStateRank(row) == 0) {
+		if row.Todo == "" || !row.Backlink && (isRejectedLink(row) || taskLinkStateRank(row) == 0) {
 			continue
 		}
 		todoIDs[row.Todo] = true
@@ -190,14 +201,17 @@ func Project(ctx context.Context, lang i18n.Lang, ids []string, hints Hints,
 	}
 	result := make(map[string]assistantwire.InboxItemProjection)
 	for id, item := range hints {
+		if !allowed[id] {
+			continue
+		}
 		projection := projectItem(lang, item, byInbox[id], byRef, batch)
 		if !empty(projection) {
 			result[id] = projection
 		}
 		delete(byInbox, id)
 	}
-	for id, links := range byInbox {
-		projection := projectItem(lang, Item{}, links, byRef, batch)
+	for id, itemLinks := range byInbox {
+		projection := projectItem(lang, Item{}, itemLinks, byRef, batch)
 		if !empty(projection) {
 			result[id] = projection
 		}
@@ -385,6 +399,7 @@ func projectItem(lang i18n.Lang, item Item, links []db.InboxTodoLink,
 		state:      assistantwire.TaskLinkStateConfirmed,
 		sourceKind: assistantwire.TaskLinkSourceManual,
 	})
+	var seenPersonal map[string]bool
 	for _, link := range links {
 		if link.Backlink {
 			add(link.Todo, linkedTaskMeta{
@@ -392,8 +407,14 @@ func projectItem(lang i18n.Lang, item Item, links []db.InboxTodoLink,
 				state:      assistantwire.TaskLinkStateConfirmed,
 				sourceKind: assistantwire.TaskLinkSourcePlan,
 			})
-			if entry, ok := batch.personal[link.Todo]; ok {
-				out.LinkedPersonalTodos = append(out.LinkedPersonalTodos, entry)
+			if !rejected[link.Todo] && !seenPersonal[link.Todo] {
+				if entry, ok := batch.personal[link.Todo]; ok {
+					if seenPersonal == nil {
+						seenPersonal = make(map[string]bool)
+					}
+					seenPersonal[link.Todo] = true
+					out.LinkedPersonalTodos = append(out.LinkedPersonalTodos, entry)
+				}
 			}
 		}
 	}
@@ -419,16 +440,27 @@ func AppendProjections(raws [][]byte, ids []string, projections map[string]assis
 	if len(projections) == 0 {
 		return
 	}
-	for i, id := range ids {
-		if projection, ok := projections[id]; ok && !empty(projection) {
+	limit := min(len(raws), len(ids))
+	for i := range limit {
+		if projection, ok := projections[ids[i]]; ok && !empty(projection) {
 			raws[i] = appendFields(raws[i], projection)
 		}
 	}
 }
 
 func appendFields(raw []byte, projection assistantwire.InboxItemProjection) []byte {
-	fields, _ := json.Marshal(projection)
-	return slices.Concat(raw[:len(raw)-1], []byte{','}, fields[1:])
+	trimmed := bytes.TrimRight(raw, " \t\r\n")
+	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
+		return raw
+	}
+	fields, err := json.Marshal(projection)
+	if err != nil || len(fields) <= 2 {
+		return raw
+	}
+	if len(bytes.TrimSpace(trimmed[1:len(trimmed)-1])) == 0 {
+		return fields
+	}
+	return slices.Concat(trimmed[:len(trimmed)-1], []byte{','}, fields[1:])
 }
 
 func empty(projection assistantwire.InboxItemProjection) bool {

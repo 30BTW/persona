@@ -1,6 +1,7 @@
 package inboxview
 
 import (
+	"maps"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -20,6 +21,7 @@ type listing struct {
 	count            int
 	shape            Shape
 	cutoff, nextDone time.Time
+	hasNextDone      bool
 	sources          assistantwire.InboxStoredSources
 	ids              []string
 	raws             [][]byte
@@ -48,9 +50,11 @@ func (c *Current) Lookup(r *Read, shape Shape, count int, cutoff time.Time, hint
 		return nil, nil, false
 	}
 	if p := c.list; p != nil && p.count == count && p.shape == shape && !cutoff.Before(p.cutoff) &&
-		(p.nextDone.IsZero() || !cutoff.After(p.nextDone)) {
+		(!p.hasNextDone || !cutoff.After(p.nextDone)) {
 		if c.dirty == "" {
-			*hints = p.hints
+			if hints != nil {
+				*hints = maps.Clone(p.hints)
+			}
 			return p.raws, p.ids, true
 		}
 		r.edit = &edit{prior: p, id: c.dirty}
@@ -73,8 +77,9 @@ func (r *Read) Observe(id, source string, done *time.Time) {
 		}
 		p.editable[id] = source
 	}
-	if done != nil && !done.Before(p.cutoff) && (p.nextDone.IsZero() || done.Before(p.nextDone)) {
+	if done != nil && !done.Before(p.cutoff) && (!p.hasNextDone || done.Before(p.nextDone)) {
 		p.nextDone = *done
+		p.hasNextDone = true
 	}
 }
 
@@ -85,7 +90,11 @@ func (c *Current) Publish(r *Read, ids []string, raws [][]byte, hints *Hints) {
 	p := r.building
 	r.building = nil
 	if p.version == c.version {
-		p.ids, p.raws, p.hints = ids, raws, *hints
+		var copiedHints Hints
+		if hints != nil {
+			copiedHints = maps.Clone(*hints)
+		}
+		p.ids, p.raws, p.hints = ids, raws, copiedHints
 		c.list, c.dirty = p, ""
 	}
 }

@@ -1,6 +1,8 @@
 package inboxview
 
 import (
+	"slices"
+
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -15,14 +17,22 @@ func ConnectorRecord(t connector.InboxThing, previous *assistantwire.InboxConnec
 	}
 	release := ValidReleaseEntity(t.ReleaseEntity)
 	if previous != nil && previous.ReleaseEntity.Key() != "" {
-		release = previous.ReleaseEntity // a stable source thread cannot be reassigned to another release
+		release = ValidReleaseEntity(previous.ReleaseEntity) // a stable source thread cannot be reassigned to another release
 	}
 	record := &assistantwire.InboxConnector{ReleaseEntity: release, Thread: t.Thread, Label: t.Label, URL: t.URL, ThreadState: t.ThreadState, HeadOID: t.HeadOID, OpenURL: t.OpenURL, ReplyTo: t.ReplyTo, CanReply: t.CanReply,
-		PreviewMedia: t.PreviewMedia, Avatar: ThingAvatar(t), RuleTier: string(rule), OwnerAssigned: t.OwnerAssigned, ContentCoverage: t.ContentCoverage, ContentCoverageReason: t.ContentCoverageReason, Oncall: t.Oncall, OncallCandidate: t.OncallCandidate, Tags: t.Tags, OwnerPromise: t.OwnerPromise}
+		PreviewMedia: slices.Clone(t.PreviewMedia), Avatar: ThingAvatar(t), RuleTier: string(rule), OwnerAssigned: t.OwnerAssigned, ContentCoverage: t.ContentCoverage, ContentCoverageReason: t.ContentCoverageReason, Oncall: clonePtr(t.Oncall), OncallCandidate: clonePtr(t.OncallCandidate), Tags: slices.Clone(t.Tags), OwnerPromise: clonePtr(t.OwnerPromise)}
 	if ch, ok := t.Channel.Usable(); ok {
 		record.Channel = &ch
 	}
 	return record
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	return &cp
 }
 
 // MoveCount is how many messages a thing's move brings: its extra.count where its source says what that is

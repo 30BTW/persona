@@ -50,10 +50,13 @@ func WatchSourceLabel(l i18n.Lang, ref assistantwire.ExternalRef) string {
 	default:
 		provider = string(ref.Provider)
 	}
-	parts := []string{provider}
+	parts := make([]string, 0, 3)
+	if p := strings.TrimSpace(provider); p != "" {
+		parts = append(parts, p)
+	}
 	for _, part := range []string{string(ref.Channel), string(ref.Container.ID)} {
-		if part != "" {
-			parts = append(parts, textfmt.Clip(textfmt.OneLine(part), 64))
+		if cleaned := textfmt.Clip(textfmt.OneLine(part), 64); cleaned != "" {
+			parts = append(parts, cleaned)
 		}
 	}
 	return strings.Join(parts, " · ")
@@ -107,6 +110,9 @@ func WatchNotifyBody(l i18n.Lang, sender, title, summary, link string, maxRunes 
 }
 
 func clipRunesExact(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
 	if r := []rune(s); len(r) > n {
 		return string(r[:n])
 	}

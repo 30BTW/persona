@@ -32,7 +32,11 @@ func (r *Read) Released() {
 		r.released = time.Now()
 	}
 }
-func (r *Read) Listed() { r.listed = time.Now() }
+func (r *Read) Listed() {
+	if r != nil {
+		r.listed = time.Now()
+	}
+}
 
 type candidate struct {
 	id     string
@@ -98,35 +102,47 @@ func SelectInitial[T any](r *Read, items map[string]*T, visible func(*T) bool, r
 // Fit limits unusually large lists without cutting a chain or dropping fields.
 // Always make progress, even when one complete item alone exceeds the target.
 func (r *Read) Fit(ids []string, raws [][]byte) ([]string, [][]byte) {
-	if !r.first {
+	if r == nil || !r.first {
 		return ids, raws
 	}
 	// Admit actions before other rows even if a newer non-action is large.
 	// Compact in the original list order so applying a delta is unchanged.
 	const budget = 230_000 // reserve room for the envelope and manager stamps
-	keep := make([]bool, len(ids))
+	limit := min(len(ids), len(raws))
+	keep := make([]bool, limit)
 	size := 0
+fit:
 	for _, action := range []bool{true, false} {
-		for i, id := range ids {
-			if r.actions[id] != action {
+		for i := range limit {
+			if r.actions[ids[i]] != action {
 				continue
 			}
 			if size > 0 && size+len(raws[i]) > budget {
 				r.partial = true
-				break
+				break fit
 			}
 			keep[i] = true
 			size += len(raws[i])
 		}
 	}
 	n := 0
-	for i, ok := range keep {
+	for _, ok := range keep {
 		if ok {
-			ids[n], raws[n] = ids[i], raws[i]
 			n++
 		}
 	}
-	return ids[:n], raws[:n]
+	if n == len(ids) && n == len(raws) {
+		return ids, raws
+	}
+	outIDs := make([]string, 0, n)
+	outRaws := make([][]byte, 0, n)
+	for i, ok := range keep {
+		if ok {
+			outIDs = append(outIDs, ids[i])
+			outRaws = append(outRaws, raws[i])
+		}
+	}
+	return outIDs, outRaws
 }
 
 func (r *Read) timings(w http.ResponseWriter) {

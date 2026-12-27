@@ -30,7 +30,9 @@ func ConnectorChatID(source, thread string, tags []connector.Tag) string {
 			return strings.TrimSpace(id)
 		}
 	case strings.HasPrefix(thread, source+":chat:"):
-		if id := strings.TrimSpace(strings.TrimPrefix(thread, source+":chat:")); id != "" {
+		rest := strings.TrimPrefix(thread, source+":chat:")
+		id, _, _ := strings.Cut(rest, ":")
+		if id = strings.TrimSpace(id); id != "" {
 			return id
 		}
 	}
