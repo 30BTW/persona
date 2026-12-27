@@ -22,6 +22,9 @@ const val LauncherImportParseFeature = "launcher_import_parse"
 /** Explicit references for a provider's main key and its per-computer keys. */
 const val LauncherSecretReferencesFeature = "launcher_secret_references"
 
+/** Tiered cross-computer Base URLs (`remote_base_url` and `machine_base_urls`); an older hub ignores both fields. */
+const val LauncherRemoteBaseUrlsFeature = "launcher_remote_base_urls"
+
 /** The categories a provider added from the wizard takes over while they are still at their default (docs/assistant/onboarding.md 5.4). */
 val AssignPurposes = listOf("assistant", "agent.new")
 
@@ -53,6 +56,9 @@ interface ProviderSetup {
 
     /** Whether the selected hub reads pasted configurations and imports one alias ([LauncherImportParseFeature]). */
     val launcherImportParse: Flow<Boolean> get() = flowOf(false)
+
+    /** Whether the selected hub accepts tiered cross-computer Base URLs ([LauncherRemoteBaseUrlsFeature]); false from older hubs. */
+    val launcherRemoteBaseUrls: Flow<Boolean> get() = flowOf(false)
 
     /** Hub wire support plus an enabled secret provider; the reference switch appears only while both hold. */
     val secretReferencesAvailable: Flow<Boolean> get() = flowOf(false)

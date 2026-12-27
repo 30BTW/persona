@@ -57,6 +57,7 @@ class ProviderPasteShotsTest {
     private class Providers(private val supported: Boolean = true, private val parsedModels: List<PresetModel> = listOf(PresetModel("new-mid"))) : ProviderSetup {
         override val builtinPresets = flowOf(true)
         override val launcherImportParse = flowOf(supported)
+        override val launcherRemoteBaseUrls = flowOf(true)
         val previews = mutableListOf<Pair<String, String?>>()
         val imports = mutableListOf<Triple<String, List<String>, String?>>()
         val added = mutableListOf<NewProvider>()

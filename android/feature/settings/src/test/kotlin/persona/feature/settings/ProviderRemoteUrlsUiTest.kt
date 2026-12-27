@@ -22,6 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import persona.core.contracts.Machine
+import persona.core.contracts.JsonCodec
 import persona.core.contracts.api.*
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
@@ -45,8 +46,10 @@ class ProviderRemoteUrlsUiTest {
 
     private class RecordingHub(
         private val detail: HubLauncher,
+        private val remoteSupported: Boolean = true,
     ) : ProviderSetup {
         override val launcherScope = flowOf(true)
+        override val launcherRemoteBaseUrls = flowOf(remoteSupported)
         val updates = mutableListOf<Pair<String, ProviderUpdate>>()
         override suspend fun presets(): List<ProviderPreset> = emptyList()
         override suspend fun add(provider: NewProvider) {}
@@ -250,6 +253,88 @@ class ProviderRemoteUrlsUiTest {
         val (_, sent) = hub.updates.single()
         assertEquals("", sent.remoteBaseUrl)
         assertEquals(mapOf("mac" to ""), sent.machineBaseUrls)
+    }
+
+    @Test fun oldHubHidesRemoteSectionAndLoopbackHintAndSendsNoFieldsOnSave() {
+        val existing = HubLauncher(
+            name = "gate",
+            source = "persona",
+            kind = "launcher",
+            agent = "claude",
+            api = "messages",
+            baseUrl = "http://localhost:8088",
+            // A hub that somehow returned the fields: the editor must still hide them and never send them back.
+            remoteBaseUrl = "https://gw.example.com",
+            machineBaseUrls = mapOf("mac" to "https://mac.example.com"),
+            model = "m1",
+            models = listOf(PresetModel("m1")),
+            hasKey = true,
+            auth = "bearer",
+            share = Share.All,
+        )
+        val hub = RecordingHub(existing, remoteSupported = false)
+        rule.setContent {
+            PersonaTheme {
+                Box(Modifier.width(400.dp).height(1600.dp).background(PersonaTheme.palette.background)) {
+                    NewProviderPage(hub, onBack = {}, onSaved = {}, existing = existing, machines = machines)
+                }
+            }
+        }
+
+        rule.onNodeWithTag("loopback-base-url-hint").assertDoesNotExist()
+        rule.onNodeWithTag("remote-urls-toggle").assertDoesNotExist()
+        rule.onNodeWithTag("remote-base-url-input").assertDoesNotExist()
+        rule.onNodeWithTag("machine-base-url-row-0").assertDoesNotExist()
+
+        // Change an ordinary field so Save becomes enabled; the hidden remote fields must still stay out of the PUT.
+        rule.onNodeWithText("http://localhost:8088").performTextReplacement("http://127.0.0.1:9090")
+        rule.waitForIdle()
+        rule.onNodeWithText("Save").assertIsEnabled().performClick()
+        rule.waitForIdle()
+
+        val (_, sent) = hub.updates.single()
+        assertNull(sent.remoteBaseUrl)
+        assertNull(sent.machineBaseUrls)
+        val json = JsonCodec.encodeToString(ProviderUpdate.serializer(), sent)
+        assertFalse(json.contains("remote_base_url"))
+        assertFalse(json.contains("machine_base_urls"))
+    }
+
+    @Test fun removingOverrideForAComputerNoLongerInTheListSendsAnEmptyString() {
+        val existing = HubLauncher(
+            name = "gate",
+            source = "persona",
+            kind = "launcher",
+            agent = "claude",
+            api = "messages",
+            baseUrl = "http://localhost:8088",
+            machineBaseUrls = mapOf("gone-pc" to "https://gone.example.com"),
+            model = "m1",
+            models = listOf(PresetModel("m1")),
+            hasKey = true,
+            auth = "bearer",
+            share = Share.All,
+        )
+        val hub = RecordingHub(existing)
+        rule.setContent {
+            PersonaTheme {
+                Box(Modifier.width(400.dp).height(1600.dp).background(PersonaTheme.palette.background)) {
+                    NewProviderPage(hub, onBack = {}, onSaved = {}, existing = existing, machines = machines)
+                }
+            }
+        }
+
+        // The removed computer is hydrated and labelled unknown, then its row is removed and saved.
+        rule.onNodeWithText("gone-pc (not connected)").assertExists()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("machine-base-url-remove-0"))
+        rule.onNodeWithTag("machine-base-url-remove-0").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText("Save").assertIsEnabled().performClick()
+        rule.waitForIdle()
+
+        val (_, sent) = hub.updates.single()
+        assertEquals(mapOf("gone-pc" to ""), sent.machineBaseUrls)
     }
 
     @Test fun invalidUrlsAndDuplicateComputersDisableSaveUntilFixed() {

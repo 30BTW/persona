@@ -139,6 +139,8 @@ internal data class NewProviderState(
     val saved: Boolean = false,
     /** Pasted configuration and aliases, only on hubs with launcher_import_parse. */
     val importParse: Boolean = false,
+    /** The hub advertises launcher_remote_base_urls; the cross-computer address fields are offered and sent only while true. */
+    val remoteUrlsSupported: Boolean = true,
     val paste: ProviderPasteUiState = ProviderPasteUiState(),
     val foundAliases: List<FoundAlias> = emptyList(),
     /** The form came from Paste; Back returns to its reviewed answer. */
@@ -171,14 +173,17 @@ internal data class NewProviderState(
         if ((d.kind == "api" || d.agent == "claude") && gatewayHost(d.baseUrl).isEmpty()) return ResText.of(R.string.settings_pedit_url_needed)
         if (d.model.isBlank()) return ResText.of(R.string.settings_pedit_model_needed)
         if ((d.kind == "api" || d.agent == "claude") && d.apiKey.isBlank() && !l.hasKey && l.keyReference == null) return ResText.of(R.string.settings_pedit_key_needed)
-        remoteBaseUrlProblem(d.remoteBaseUrl)?.let { return it }
-        machineBaseUrlsProblem(d.machineBaseUrls, savedMachineUrlIds)?.let { return it }
+        if (remoteUrlsSupported) {
+            remoteBaseUrlProblem(d.remoteBaseUrl)?.let { return it }
+            machineBaseUrlsProblem(d.machineBaseUrls, savedMachineUrlIds)?.let { return it }
+        }
         return d.advancedProblem() ?: scope?.problem
     }
     val canSaveEdit: Boolean get() = editing && !busy && dirty && editProblem == null
 
     /** PUT's body for the edit. */
-    val update: persona.core.contracts.api.ProviderUpdate? get() = existing?.let { providerUpdate(draft, it, scopeBody) }
+    val update: persona.core.contracts.api.ProviderUpdate?
+        get() = existing?.let { providerUpdate(draft, it, scopeBody, remoteUrlsSupported) }
 
     /** The main conversation already answers on a computer's Claude Code: a new key does not take it over by default. */
     val works: Boolean get() = claudeWorks(readiness)
@@ -226,8 +231,10 @@ internal data class NewProviderState(
                 machineKeys = fields.machineKeys, machineKeyReferences = fields.machineKeyReferences)
         }
         val api = d.kind == "api"
-        if (d.baseUrl.isBlank() || d.model.isBlank() || remoteBaseUrlProblem(d.remoteBaseUrl) != null ||
-            machineBaseUrlsProblem(d.machineBaseUrls) != null || d.advancedProblem() != null || scope?.problem != null) return null
+        val remoteProblem = if (remoteUrlsSupported) remoteBaseUrlProblem(d.remoteBaseUrl) else null
+        val machineProblem = if (remoteUrlsSupported) machineBaseUrlsProblem(d.machineBaseUrls) else null
+        if (d.baseUrl.isBlank() || d.model.isBlank() || remoteProblem != null ||
+            machineProblem != null || d.advancedProblem() != null || scope?.problem != null) return null
         return NewProvider(
             name, key.takeUnless { d.apiKeyByReference }, apiKeyReference = key.takeIf { d.apiKeyByReference },
             kind = d.kind, api = if (api) d.api else "messages", baseUrl = d.baseUrl.trim(), model = d.model.trim(),
@@ -236,7 +243,7 @@ internal data class NewProviderState(
             subagentModel = d.subagentModel.trim().takeIf { !api && it.isNotEmpty() },
             args = d.argumentValues().takeIf { !api && it.isNotEmpty() },
             displayName = d.displayName?.trim()?.takeIf { it.isNotEmpty() },
-        ).withExtras(d, fields)
+        ).withExtras(d, fields, remoteUrlsSupported)
     }
     val canSave: Boolean get() = !busy && request != null
 }
@@ -446,6 +453,9 @@ internal class NewProviderModel(
 
     fun editScope(scope: ScopeForm) = mutable.update { if (it.busy || it.scope == null) it else it.copy(scope = scope, error = null) }
 
+    /** The hub's launcher_remote_base_urls advertisement; the form hides the address section and sends no such fields when false. */
+    fun setRemoteUrlsSupported(supported: Boolean) = mutable.update { it.copy(remoteUrlsSupported = supported) }
+
     /**
      * A closed feature/provider gate turns every unsaved reference back into an empty ordinary-key draft. Stored
      * references stay on the hub until the user types a replacement; their metadata remains visible in the key field.
@@ -471,6 +481,15 @@ internal class NewProviderModel(
         false
     }
 
+    /** Recheck launcher_remote_base_urls at the write: an old hub must receive neither remote field even if the draft kept them. */
+    private suspend fun remoteUrlsWriteAllowed(): Boolean = try {
+        api.launcherRemoteBaseUrls.first()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
     private fun hasReference(request: NewProvider): Boolean =
         request.apiKeyReference != null || !request.machineKeyReferences.isNullOrEmpty()
 
@@ -490,7 +509,9 @@ internal class NewProviderModel(
                 referencesUnavailable()
                 false
             } else {
-                api.update(existing.name, update)
+                val outgoing = if (remoteUrlsWriteAllowed()) update
+                    else update.copy(remoteBaseUrl = null, machineBaseUrls = null)
+                api.update(existing.name, outgoing)
                 mutable.update { it.copy(saved = true, opened = it.draft to it.scope) }
                 true
             }
@@ -639,7 +660,9 @@ internal class NewProviderModel(
                 referencesUnavailable()
                 null
             } else {
-                api.add(request)
+                val outgoing = if (remoteUrlsWriteAllowed()) request
+                    else request.copy(remoteBaseUrl = null, machineBaseUrls = null)
+                api.add(outgoing)
                 providerId(request.name)
             }
         } catch (cancelled: CancellationException) { throw cancelled }

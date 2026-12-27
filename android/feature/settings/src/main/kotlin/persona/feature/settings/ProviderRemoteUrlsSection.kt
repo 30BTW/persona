@@ -26,8 +26,12 @@ internal fun LazyListScope.remoteBaseUrlsSection(
     onToggle: () -> Unit,
     onEdit: (NewProviderDraft) -> Unit,
     onPickMachine: (Int) -> Unit,
+    supported: Boolean = true,
 ) {
     val draft = state.draft
+    // An older hub does not advertise launcher_remote_base_urls: hide the default URL, the per-computer block and the
+    // loopback guidance together, so none of the unsupported fields or prompts is offered.
+    if (!supported) return
     if (!draft.supportsRemoteBaseUrls() && state.existing?.hasRemoteBaseUrls != true) return
     if (draft.needsLoopbackRemoteHint()) {
         item("remote-urls-loopback-hint") {

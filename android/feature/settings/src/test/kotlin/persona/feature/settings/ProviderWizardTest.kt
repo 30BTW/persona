@@ -28,6 +28,7 @@ class ProviderWizardTest {
 
     private class Hub(val presets: List<ProviderPreset>) : ProviderSetup {
         override val builtinPresets = flowOf(true)
+        override val launcherRemoteBaseUrls = flowOf(true)
         val referencesAvailable = MutableStateFlow(true)
         override val secretReferencesAvailable = referencesAvailable
         val owners = mutableListOf<String?>()

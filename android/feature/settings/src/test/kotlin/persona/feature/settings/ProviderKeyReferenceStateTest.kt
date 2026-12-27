@@ -34,6 +34,7 @@ class ProviderKeyReferenceStateTest {
     private class Hub(available: Boolean = true) : ProviderSetup {
         val referencesAvailable = MutableStateFlow(available)
         override val secretReferencesAvailable = referencesAvailable
+        override val launcherRemoteBaseUrls = flowOf(true)
         val added = mutableListOf<NewProvider>()
         val updated = mutableListOf<Pair<String, ProviderUpdate>>()
         var probes = 0

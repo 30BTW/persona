@@ -204,6 +204,9 @@ object MachineManagementModule {
         override val launcherImportParse: Flow<Boolean> = (application as PersonaApp).hub
             .flatMapLatest { hub -> hub?.connection?.serverFeatures ?: flowOf(emptySet()) }
             .map { LauncherImportParseFeature in it }.distinctUntilChanged()
+        override val launcherRemoteBaseUrls: Flow<Boolean> = (application as PersonaApp).hub
+            .flatMapLatest { hub -> hub?.connection?.serverFeatures ?: flowOf(emptySet()) }
+            .map { LauncherRemoteBaseUrlsFeature in it }.distinctUntilChanged()
         private val providerChanges = extensions.changes.map { }.onStart { emit(Unit) }
         override val secretReferencesAvailable: Flow<Boolean> = (application as PersonaApp).hub
             .flatMapLatest { hub -> hub?.connection?.serverFeatures ?: flowOf(emptySet()) }

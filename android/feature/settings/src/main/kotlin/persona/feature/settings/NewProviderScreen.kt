@@ -73,6 +73,13 @@ internal fun NewProviderPage(
     val state by model.state.collectAsState()
     var referencesAvailable by remember(providers) { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(providers) { providers.secretReferencesAvailable.collect { referencesAvailable = it } }
+    var remoteUrlsSupported by remember(providers) { mutableStateOf(false) }
+    LaunchedEffect(providers, model) {
+        providers.launcherRemoteBaseUrls.collect {
+            remoteUrlsSupported = it
+            model.setRemoteUrlsSupported(it)
+        }
+    }
     LaunchedEffect(referencesAvailable, state.draft.apiKeyByReference, state.scope?.keyRefs) {
         if (referencesAvailable == false) model.referencesUnavailable()
     }
@@ -115,8 +122,9 @@ internal fun NewProviderPage(
         onSaved(providerId(name))
     }
     val draft = state.draft
-    LaunchedEffect(state.existing?.name) {
+    LaunchedEffect(state.existing?.name, remoteUrlsSupported) {
         val loadedExisting = state.existing ?: return@LaunchedEffect
+        if (!remoteUrlsSupported) return@LaunchedEffect
         if (initializedRemoteExisting == loadedExisting.name) return@LaunchedEffect
         initializedRemoteExisting = loadedExisting.name
         val shouldOpen = initialRemoteUrlsOpen(loadedExisting)
@@ -124,8 +132,8 @@ internal fun NewProviderPage(
         if (shouldOpen) remoteUrlsOpen = true
     }
     // Auto-open the cross-computer address section when the main URL turns into a loopback address.
-    LaunchedEffect(state.loaded, draft.kind, draft.api, draft.baseUrl, draft.remoteBaseUrl, draft.machineBaseUrls) {
-        if (!state.loaded) return@LaunchedEffect
+    LaunchedEffect(state.loaded, draft.kind, draft.api, draft.baseUrl, draft.remoteBaseUrl, draft.machineBaseUrls, remoteUrlsSupported) {
+        if (!state.loaded || !remoteUrlsSupported) return@LaunchedEffect
         val nowLoopback = draft.supportsRemoteBaseUrls() && isLoopbackBaseUrl(draft.baseUrl)
         if (nowLoopback && !wasLoopback) remoteUrlsOpen = true
         wasLoopback = nowLoopback
@@ -249,7 +257,8 @@ internal fun NewProviderPage(
                             onDiscover = { scope.launch { model.discoverForm() } }, onPickFound = { choosingModel = true },
                             referencesAvailable = referencesAvailable == true,
                             remoteUrlsOpen = remoteUrlsOpen, onToggleRemoteUrls = { remoteUrlsOpen = !remoteUrlsOpen },
-                            onPickRemoteUrlMachine = { pickingMachineUrlRow = it })
+                            onPickRemoteUrlMachine = { pickingMachineUrlRow = it },
+                            remoteUrlsSupported = remoteUrlsSupported)
                         modelsSection(state, editable, model::edit, newModel, { newModel = it }, modelQuery, { modelQuery = it })
                         // Editing: "Computers" is its own row; adding: it waits under "Advanced" with the rest.
                         if (state.editing) computersRow(state, openComputers)
@@ -417,6 +426,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.manualForm(
     state: NewProviderState, editable: Boolean, onEdit: (NewProviderDraft) -> Unit,
     onProbe: () -> Unit, onDiscover: () -> Unit, onPickFound: () -> Unit, referencesAvailable: Boolean,
     remoteUrlsOpen: Boolean, onToggleRemoteUrls: () -> Unit, onPickRemoteUrlMachine: (Int) -> Unit,
+    remoteUrlsSupported: Boolean,
 ) {
     val draft = state.draft
     val api = draft.kind == "api"
@@ -449,7 +459,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.manualForm(
             placeholder = "https://…", singleLine = true, enabled = editable, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             supportingText = stringResource(R.string.settings_src_provider_base_url_hint))
     }
-    remoteBaseUrlsSection(state, editable, remoteUrlsOpen, onToggleRemoteUrls, onEdit, onPickRemoteUrlMachine)
+    remoteBaseUrlsSection(state, editable, remoteUrlsOpen, onToggleRemoteUrls, onEdit, onPickRemoteUrlMachine, remoteUrlsSupported)
     // The labels are the header names a gateway's docs use, so they are not translated.
     if (!api && (draft.agent == "claude" || draft.agent.isBlank())) item("auth") {
         Column(Modifier.padding(top = Tokens.Space.m), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {

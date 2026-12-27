@@ -30,6 +30,7 @@ class ProviderEditStateTest {
 
     private class Hub(private val scoped: Boolean = true) : ProviderSetup {
         override val launcherScope = flowOf(scoped)
+        override val launcherRemoteBaseUrls = flowOf(true)
         val added = mutableListOf<NewProvider>()
         val updates = mutableListOf<Pair<String, ProviderUpdate>>()
         var refuse: Exception? = null

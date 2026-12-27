@@ -61,6 +61,7 @@ class ProviderEditShotsTest {
 
     private val providers = object : ProviderSetup {
         override val launcherScope = flowOf(true)
+        override val launcherRemoteBaseUrls = flowOf(true)
         override suspend fun presets(): List<ProviderPreset> = emptyList()
         override suspend fun add(provider: NewProvider) {}
         override suspend fun launchers() = list

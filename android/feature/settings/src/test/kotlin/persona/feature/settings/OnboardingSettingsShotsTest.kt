@@ -60,6 +60,7 @@ class OnboardingSettingsShotsTest {
 
     private class Providers(val presets: List<ProviderPreset>) : ProviderSetup {
         override val builtinPresets = flowOf(true)
+        override val launcherRemoteBaseUrls = flowOf(true)
         override suspend fun presets() = presets
         override suspend fun add(provider: NewProvider) {}
         override suspend fun create(provider: NewProvider) =

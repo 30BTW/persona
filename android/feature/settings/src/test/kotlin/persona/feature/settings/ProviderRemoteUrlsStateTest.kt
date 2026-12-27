@@ -12,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import persona.core.contracts.Machine
+import persona.core.contracts.JsonCodec
 import persona.core.contracts.api.*
 import java.util.Locale
 
@@ -25,8 +26,9 @@ import java.util.Locale
 class ProviderRemoteUrlsStateTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    private class FakeHub : ProviderSetup {
+    private class FakeHub(private val remoteSupported: Boolean = true) : ProviderSetup {
         override val launcherScope = flowOf(true)
+        override val launcherRemoteBaseUrls = flowOf(remoteSupported)
         val added = mutableListOf<NewProvider>()
         val updates = mutableListOf<Pair<String, ProviderUpdate>>()
         override suspend fun presets(): List<ProviderPreset> = emptyList()
@@ -176,6 +178,93 @@ class ProviderRemoteUrlsStateTest {
             ),
             update.machineBaseUrls,
         )
+    }
+
+    @Test fun oldHubProviderUpdateOmitsRemoteFieldsEvenWhenDraftCarriesThem() {
+        val draft = providerDraftOf(stored).copy(
+            remoteBaseUrl = "https://gw-new.example.com",
+            machineBaseUrls = listOf(MachineBaseUrlRow("mac", "https://mac.example.com")),
+        )
+        val update = providerUpdate(draft, stored, remoteBaseUrlsSupported = false)
+        assertNull(update.remoteBaseUrl)
+        assertNull(update.machineBaseUrls)
+        val json = JsonCodec.encodeToString(ProviderUpdate.serializer(), update)
+        assertFalse("remote_base_url must not be sent to an old hub: $json", json.contains("remote_base_url"))
+        assertFalse("machine_base_urls must not be sent to an old hub: $json", json.contains("machine_base_urls"))
+    }
+
+    @Test fun oldHubCreateBodyOmitsRemoteFieldsEvenWhenDraftCarriesThem() {
+        val body = NewProvider(name = "gate", apiKey = "sk-test").withExtras(
+            readyDraft(
+                remoteBaseUrl = "https://gw.example.com",
+                machineBaseUrls = listOf(MachineBaseUrlRow("mac", "https://mac.example.com")),
+            ),
+            ScopeFields(),
+            remoteBaseUrlsSupported = false,
+        )
+        assertNull(body.remoteBaseUrl)
+        assertNull(body.machineBaseUrls)
+        val json = JsonCodec.encodeToString(NewProvider.serializer(), body)
+        assertFalse("remote_base_url must not be sent on POST: $json", json.contains("remote_base_url"))
+        assertFalse("machine_base_urls must not be sent on POST: $json", json.contains("machine_base_urls"))
+    }
+
+    @Test fun oldHubStateSkipsRemoteValidationAndUpdateCarriesNoFields() {
+        val hub = FakeHub(remoteSupported = false)
+        val model = NewProviderModel(hub).also { it.prepare(stored, scopeShown = true, machines = machines) }
+        model.setRemoteUrlsSupported(false)
+        // An invalid URL the hidden section could never produce must not block save on an old hub.
+        model.edit(model.state.value.draft.copy(remoteBaseUrl = "ftp://bad.example.com"))
+        assertNull(model.state.value.editProblem)
+        assertTrue(model.state.value.canSaveEdit)
+        val update = model.state.value.update!!
+        assertNull(update.remoteBaseUrl)
+        assertNull(update.machineBaseUrls)
+    }
+
+    @Test fun oldHubSaveEditNeverSendsRemoteFields() = runBlocking {
+        val hub = FakeHub(remoteSupported = false)
+        val model = NewProviderModel(hub).also { it.prepare(stored, scopeShown = true, machines = machines) }
+        model.setRemoteUrlsSupported(false)
+        model.edit(model.state.value.draft.copy(remoteBaseUrl = "https://gw-new.example.com"))
+        assertTrue(model.saveEdit())
+        val (_, sent) = hub.updates.single()
+        assertNull(sent.remoteBaseUrl)
+        assertNull(sent.machineBaseUrls)
+        val json = JsonCodec.encodeToString(ProviderUpdate.serializer(), sent)
+        assertFalse(json.contains("remote_base_url"))
+        assertFalse(json.contains("machine_base_urls"))
+    }
+
+    @Test fun oldHubSaveNeverSendsRemoteFieldsOnCreate() = runBlocking {
+        val hub = FakeHub(remoteSupported = false)
+        val model = NewProviderModel(hub)
+        model.prepare(null, scopeShown = true, machines = machines)
+        model.load()
+        model.edit(
+            readyDraft(
+                remoteBaseUrl = "https://gw.example.com",
+                machineBaseUrls = listOf(MachineBaseUrlRow("mac", "https://mac.example.com")),
+            ),
+        )
+        assertNotNull(model.save())
+        val sent = hub.added.single()
+        assertNull(sent.remoteBaseUrl)
+        assertNull(sent.machineBaseUrls)
+        val json = JsonCodec.encodeToString(NewProvider.serializer(), sent)
+        assertFalse(json.contains("remote_base_url"))
+        assertFalse(json.contains("machine_base_urls"))
+    }
+
+    @Test fun deletingOverrideOfARemovedComputerSendsAnEmptyString() {
+        // The computer is no longer in the hub's inventory; the row hydrates from the stored map and removing it
+        // must still delete the override (kernel #44342 allows the empty value for removed computers).
+        val removed = stored.copy(machineBaseUrls = mapOf("removed-pc" to "https://removed.example.com"))
+        val draft = providerDraftOf(removed).copy(machineBaseUrls = emptyList())
+        val update = providerUpdate(draft, removed)
+        assertEquals(mapOf("removed-pc" to ""), update.machineBaseUrls)
+        val json = JsonCodec.encodeToString(ProviderUpdate.serializer(), update)
+        assertTrue(json.contains("\"removed-pc\":\"\""))
     }
 
     @Test fun emptyingUrlOfAlreadySavedMachineRowIsValidAndClearsOnPut() {
