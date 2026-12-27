@@ -138,13 +138,19 @@ func (d *Store) claimWorkspaceReclaim(ctx context.Context, candidate taskworkspa
 // SaveWorkspaceReclaim records the Node's refusal or progress without making
 // the worktree unlaunchable after a skip. An uncertain reply keeps the fence.
 func (d *Store) SaveWorkspaceReclaim(ctx context.Context, candidate taskworkspace.ReclaimCandidate, reply taskworkspace.Record) error {
+	return d.SaveWorkspaceReclaimAt(ctx, candidate, reply, time.Time{}, false)
+}
+
+// SaveWorkspaceReclaimAt records an automatic reclaim reply with the sweep
+// clock and whether pre-claim inspection observed workspace_drift.
+func (d *Store) SaveWorkspaceReclaimAt(ctx context.Context, candidate taskworkspace.ReclaimCandidate, reply taskworkspace.Record, now time.Time, inspectDrift bool) error {
 	return d.Transaction(ctx, func(tx pgx.Tx) error {
 		r, err := lockReclaimCandidate(ctx, tx, candidate)
 		if err != nil {
 			return err
 		}
 		_, closed := candidate.Snapshot()
-		r.ApplyReclaimReply(closed, reply)
+		r.ApplyReclaimReplyAt(closed, now, reply, inspectDrift)
 		return writeTaskWorkspace(ctx, tx, r)
 	})
 }

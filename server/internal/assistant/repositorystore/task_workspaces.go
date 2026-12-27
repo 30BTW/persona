@@ -203,7 +203,11 @@ func (d *Store) MutateTaskWorkspace(ctx context.Context, todo, op string, versio
 				r.Uses = append(r.Uses, use)
 			}
 		case "release":
+			before := len(r.Uses)
 			r.Uses = slices.DeleteFunc(r.Uses, func(id string) bool { return id == use })
+			if len(r.Uses) != before && r.ReclaimError != nil && r.ReclaimError.Code == "worktree_in_use" {
+				r.ReclaimFailures = nil
+			}
 		case "check":
 			if done || r.State != "ready" || r.Cleanup != nil || !slices.Contains(r.Uses, use) {
 				return workspaceProblem("not_ready", op)
