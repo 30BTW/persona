@@ -377,6 +377,28 @@ class CheckApp(AppFixture):
         failures = cma.check_app(str(self.app), FakeTools({"Persona": UNIVERSAL_15}))
         self.assertTrue(any("dist/main.js" in f for f in failures), failures)
 
+    def test_symlinked_plugins_dir_and_appex_bundle_are_rejected(self):
+        self.bundle(self.app, "Persona")
+        outside_plugins = self.root / "outside-plugins"
+        outside_ext = outside_plugins / "Widget.appex"
+        self.bundle(outside_ext, "Widget")
+
+        plugins = self.app / "Contents/PlugIns"
+        plugins.symlink_to(outside_plugins)
+        with self.assertRaises(cma.CheckError):
+            cma.check_app(str(self.app), FakeTools({"Persona": UNIVERSAL_15, "Widget": UNIVERSAL_15}))
+
+        plugins.unlink()
+        plugins.symlink_to(self.root / "missing-plugins")
+        with self.assertRaises(cma.CheckError):
+            cma.check_app(str(self.app), FakeTools({"Persona": UNIVERSAL_15}))
+
+        plugins.unlink()
+        plugins.mkdir()
+        (plugins / "Widget.appex").symlink_to(outside_ext)
+        with self.assertRaises(cma.CheckError):
+            cma.check_app(str(self.app), FakeTools({"Persona": UNIVERSAL_15, "Widget": UNIVERSAL_15}))
+
 
 class CheckDMG(AppFixture):
     def test_hdiutil_verify_must_accept_the_image(self):

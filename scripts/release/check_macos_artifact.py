@@ -243,8 +243,12 @@ def check_app(path, run=None, expected_bundle_id=None):
     app = Path(path)
     failures = check_bundle(app, run, expected_bundle_id=expected_bundle_id)
     plugins = app / "Contents" / "PlugIns"
+    if _has_symlink_component(app, "Contents", "PlugIns"):
+        raise CheckError(f"{app.name}: PlugIns path contains a symlink: {plugins}")
     if plugins.is_dir():
         for extension in sorted(plugins.glob("*.appex")):
+            if _has_symlink_component(app, "Contents", "PlugIns", extension.name):
+                raise CheckError(f"{app.name}: extension path contains a symlink: {extension}")
             failures.extend(check_bundle(extension, run))
     return failures
 
