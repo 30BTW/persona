@@ -836,8 +836,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                    NotificationActions.answerable(ixID, occurrence: ixCreatedAt, action: action, requiresReview: ixRequiresReview, among: pending) {
                     // A button on the notification: settle it in the background, the app stays where it is. A card its
                     // task's supervisor holds or one requiring in-app review is not settled from here: the tap opens its
-                    // session below, as a plain tap does.
-                    AppDelegate.resolveFromNotification(ixID, group: key?.group ?? ref?.group, resolution, occurrence: ixCreatedAt, action: action, loaded: pending, done: done)
+                    // session below, as a plain tap does. Only live-synced cards from this process skip revalidation;
+                    // disk-restored snapshot cards are re-fetched from the hub before Allow/ApprovePlan.
+                    AppDelegate.resolveFromNotification(
+                        ixID, group: key?.group ?? ref?.group, resolution, occurrence: ixCreatedAt,
+                        action: action, loaded: AppModel.shared.livePendingInteractions, done: done
+                    )
                     return
                 }
                 #if os(iOS)

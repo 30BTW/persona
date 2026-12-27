@@ -1188,7 +1188,7 @@ extension AppModel {
         return fleet.leavingOut { item in
             guard let k = item.key else { return false }
             return isQuiet(SessionKey(group: group, machineID: k.machine, sessionID: k.session))
-        }.strippingQuickActions(for: blocked)
+        }.hidingQuickApprove(for: blocked)
     }
 
     // MARK: Watch

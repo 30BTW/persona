@@ -301,26 +301,27 @@ struct FleetCounts: View {
     }
 }
 
-/// Deny / Allow for a permission, View / Approve for a plan (rejecting a plan needs words: that is the app's job).
+/// Deny / Allow for an ordinary permission, Deny alone when quick Allow is withheld (`requires_review` or interactive
+/// input), and View / Approve for an ordinary plan (rejecting a plan needs words: that is the app's job).
 /// Hidden while the content is stale, so nobody approves something the agent has moved past.
 struct FleetActionRow: View {
     var item: FleetState.Item
 
     var body: some View {
-        if let id = item.interaction, !id.isEmpty {
+        if let id = item.interaction, !id.isEmpty, let buttons = item.actionButtons {
             HStack(spacing: 10) {
-                switch item.kind {
+                switch buttons {
                 // Deny / View: the system's neutral fill with primary words (white on gray was 1.6:1 on a light lock
                 // screen); Allow / Approve: a blue dark enough for white words.
-                case .permission:
-                    Button(intent: DenyPermissionIntent(interactionID: id, interactionCreatedAt: item.interactionCreatedAt)) { label("Deny", "xmark") }
-                        .buttonStyle(.bordered)
-                        .tint(.primary)
+                case .permissionAllowDeny:
+                    denyButton(id)
                     Button(intent: AllowPermissionIntent(interactionID: id, interactionCreatedAt: item.interactionCreatedAt)) { label("Allow [Notification Actions ce7ef2]", "checkmark") }
                         .buttonStyle(.borderedProminent)
                         .tint(FleetPalette.button)
                         .foregroundStyle(.white)
-                case .plan:
+                case .permissionDenyOnly:
+                    denyButton(id)
+                case .planViewApprove:
                     Link(destination: FleetLink.url(item)!) {
                         label("View [Fleet Live Activity db8db0]", "doc.text")
                             .padding(.vertical, 7)
@@ -331,13 +332,17 @@ struct FleetActionRow: View {
                         .buttonStyle(.borderedProminent)
                         .tint(FleetPalette.button)
                         .foregroundStyle(.white)
-                default:
-                    EmptyView()
                 }
             }
             .buttonBorderShape(.capsule)
             .padding(.leading, 15)
         }
+    }
+
+    private func denyButton(_ id: String) -> some View {
+        Button(intent: DenyPermissionIntent(interactionID: id, interactionCreatedAt: item.interactionCreatedAt)) { label("Deny", "xmark") }
+            .buttonStyle(.bordered)
+            .tint(.primary)
     }
 
     private func label(_ text: LocalizedStringKey, _ symbol: String) -> some View {

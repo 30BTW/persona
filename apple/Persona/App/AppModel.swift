@@ -2312,6 +2312,12 @@ final class AppModel {
         interactions.values.sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
     }
 
+    /// Pending interactions confirmed by the hub during this process (live events or `GET /api/v1/interactions`),
+    /// excluding unverified cards restored from the disk snapshot on launch.
+    var livePendingInteractions: [Interaction] {
+        pendingInteractions.filter { interactionSourceObservedAt[$0.uid] != nil }
+    }
+
     /// One request wherever cards are aggregated. `pendingInteractions` also retains display copies for conversations.
     var aggregatePendingInteractions: [Interaction] { pendingInteractions.filter { !$0.isDisplayMirror } }
 
@@ -8229,6 +8235,7 @@ final class AppModel {
         }
         machines = allMachines
         sessionsByMachine = Dictionary(grouping: allSessions.filter { $0.deleted != true }, by: \.machineRef)
+        interactionSourceObservedAt = [:]
         interactions = Dictionary(allInteractions.map { ($0.uid, $0) }, uniquingKeysWith: { a, _ in a })
         assistantConfig = heldAssistant(hub?.group ?? "")
         _ = keepingUndeletedConversations(allSessions)

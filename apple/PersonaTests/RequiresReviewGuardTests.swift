@@ -203,18 +203,22 @@ struct RequiresReviewGuardTests {
         ], to: ordinaryPushContent)
         #expect(ordinaryPushContent.categoryIdentifier == NotificationActions.category(.permission))
 
-        // Live Activity FleetState strips quick actions for requires_review cards while keeping ordinary items actionable.
+        // Live Activity FleetState hides quick Allow for requires_review permission cards while keeping Deny bound.
         let fleet = FleetState(phase: .needsYou, needsYou: 2, items: [
             FleetState.Item(id: "m1/s1", title: "Sample Session", kind: .permission,
                             detail: "Tone proposal", interaction: reviewed.id, interactionCreatedAt: Self.occurrence),
             FleetState.Item(id: "m1/s2", title: "Build check", kind: .permission,
                             detail: "Run tests", interaction: ordinary.id, interactionCreatedAt: Self.occurrence),
         ])
-        let guardedFleet = fleet.strippingQuickActions(for: [reviewed.id])
-        #expect(guardedFleet.items[0].interaction == nil)
-        #expect(guardedFleet.items[0].interactionCreatedAt == nil)
+        let guardedFleet = fleet.hidingQuickApprove(for: [reviewed.id])
+        #expect(guardedFleet.items[0].interaction == reviewed.id)
+        #expect(guardedFleet.items[0].interactionCreatedAt == Self.occurrence)
+        #expect(guardedFleet.items[0].allowBlocked)
+        #expect(guardedFleet.items[0].actionButtons == .permissionDenyOnly)
         #expect(guardedFleet.items[1].interaction == ordinary.id)
-        #expect(guardedFleet.firstActionable?.interaction == ordinary.id)
+        #expect(!guardedFleet.items[1].allowBlocked)
+        #expect(guardedFleet.items[1].actionButtons == .permissionAllowDeny)
+        #expect(guardedFleet.firstActionable?.interaction == reviewed.id)
 
         // Live Activity FleetActions refuses Allow both when loaded and when fetched from hub; Deny still succeeds.
         for loaded in [[reviewed], []] {
@@ -308,5 +312,242 @@ struct RequiresReviewGuardTests {
         #expect(allowResolution == Resolution(allow: true))
         let denyResolution = BUIPermissionForm.resolution(ApprovalAnswers(picks: [0: [1]], custom: [:]), choices: choices, interaction: reviewed)
         #expect(denyResolution == Resolution(allow: false))
+    }
+
+    /// PR #44443 P1 follow-up: upgrading from a build whose disk snapshot omitted `requires_review` and
+    /// `card.requires_review` installs a same-occurrence card in memory via `restoreSnapshot()`. Quick approval
+    /// (`allow` / `approvePlan`) must not trust that cached occurrence without fetching live cards from the hub.
+    @Test func restoredOldSnapshotCacheRevalidatesBeforeQuickApproval() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "requires-review-snapshot-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let legacySnapshotCard = try Self.decodeInteraction("", id: "ix_tone_proposal_sample")
+        let legacyWithCardNoFlag = try Self.decodeInteraction(#""card":{"card_class":"approve"}"#, id: "ix_tone_proposal_card_only")
+        let explicitFalseRestored = try Self.decodeInteraction(#""requires_review":false"#, id: "ix_restored_explicit_false")
+        #expect(legacySnapshotCard.requiresReview == nil)
+        #expect(legacySnapshotCard.card == nil)
+        #expect(legacyWithCardNoFlag.requiresReview == nil)
+        #expect(legacyWithCardNoFlag.card?.requiresReview == nil)
+
+        let liveReviewed = try Self.decodeInteraction(#""requires_review":true,"card":{"card_class":"approve","requires_review":true}"#,
+                                                      id: "ix_tone_proposal_sample")
+        let liveCardReviewed = try Self.decodeInteraction(#""card":{"card_class":"approve","requires_review":true}"#,
+                                                          id: "ix_tone_proposal_card_only")
+        let liveFalseBecameReviewed = try Self.decodeInteraction(#""requires_review":true"#, id: "ix_restored_explicit_false")
+
+        let hub = FakeHub(url: "https://example.com")
+        let registry = HubRegistry(hubs: [PairedHub(config: hub.client.config)])
+        let saved = AppModel.DevSnapshot(machines: [], sessions: [],
+                                         interactions: [legacySnapshotCard, legacyWithCardNoFlag, explicitFalseRestored],
+                                         assistant: nil)
+        StateCache.saveNow(AppModel.snapshotName(""), saved, in: folder)
+
+        let defaults = try #require(UserDefaults(suiteName: folder.lastPathComponent))
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(registry) }, hubSelectionDefaults: defaults)
+        model.saveRegistryForTests = { _ in }
+
+        #expect(Set(model.pendingInteractions.map(\.id)) == ["ix_tone_proposal_sample", "ix_tone_proposal_card_only", "ix_restored_explicit_false"])
+        // Disk-restored snapshot cards are not live-confirmed in this process until hub sync runs.
+        #expect(model.livePendingInteractions.isEmpty)
+
+        // Same-occurrence restored snapshot card (requiresReview == nil, card == nil) must force fetchCards() and block Allow.
+        let fetchCount = Mutex(0)
+        let resolved = Mutex<[Resolution]>([])
+        await #expect(throws: OutboundSenderError.needsInAppConfirmation) {
+            try await NotificationActions.resolveAction(
+                liveReviewed.id, group: "", Resolution(allow: true), occurrence: Self.occurrence,
+                action: NotificationActions.allow, loaded: model.pendingInteractions,
+                fetchCards: {
+                    fetchCount.withLock { $0 += 1 }
+                    return [liveReviewed]
+                },
+                resolve: { r in resolved.withLock { $0.append(r) } }
+            )
+        }
+        #expect(fetchCount.withLock { $0 } == 1)
+        #expect(resolved.withLock { $0 }.isEmpty)
+
+        // Restored card with `card` present but `card.requiresReview == nil` must also revalidate before Approve.
+        let cardFetchCount = Mutex(0)
+        let cardResolved = Mutex<[Resolution]>([])
+        await #expect(throws: OutboundSenderError.needsInAppConfirmation) {
+            try await NotificationActions.resolveAction(
+                liveCardReviewed.id, group: "", Resolution(approve: true, mode: "acceptEdits"), occurrence: Self.occurrence,
+                action: NotificationActions.approvePlan, loaded: model.pendingInteractions,
+                fetchCards: {
+                    cardFetchCount.withLock { $0 += 1 }
+                    return [liveCardReviewed]
+                },
+                resolve: { r in cardResolved.withLock { $0.append(r) } }
+            )
+        }
+        #expect(cardFetchCount.withLock { $0 } == 1)
+        #expect(cardResolved.withLock { $0 }.isEmpty)
+
+        // Passing `livePendingInteractions` (as PersonaApp does) also revalidates restored snapshots carrying false.
+        let restoredFalseFetchCount = Mutex(0)
+        let restoredFalseResolved = Mutex<[Resolution]>([])
+        await #expect(throws: OutboundSenderError.needsInAppConfirmation) {
+            try await NotificationActions.resolveAction(
+                liveFalseBecameReviewed.id, group: "", Resolution(allow: true), occurrence: Self.occurrence,
+                action: NotificationActions.allow, loaded: model.livePendingInteractions,
+                fetchCards: {
+                    restoredFalseFetchCount.withLock { $0 += 1 }
+                    return [liveFalseBecameReviewed]
+                },
+                resolve: { r in restoredFalseResolved.withLock { $0.append(r) } }
+            )
+        }
+        #expect(restoredFalseFetchCount.withLock { $0 } == 1)
+        #expect(restoredFalseResolved.withLock { $0 }.isEmpty)
+
+        // Older hub whose live card also omits requires_review must still allow normally after revalidation.
+        let legacyHubFetchCount = Mutex(0)
+        let legacyHubResolved = Mutex<[Resolution]>([])
+        try await NotificationActions.resolveAction(
+            legacySnapshotCard.id, group: "", Resolution(allow: true), occurrence: Self.occurrence,
+            action: NotificationActions.allow, loaded: model.pendingInteractions,
+            fetchCards: {
+                legacyHubFetchCount.withLock { $0 += 1 }
+                return [legacySnapshotCard]
+            },
+            resolve: { r in legacyHubResolved.withLock { $0.append(r) } }
+        )
+        #expect(legacyHubFetchCount.withLock { $0 } == 1)
+        #expect(legacyHubResolved.withLock { $0 } == [Resolution(allow: true)])
+
+        // Deny on a restored snapshot card proceeds without waiting for revalidation.
+        let denyFetchCount = Mutex(0)
+        let denyResolved = Mutex<[Resolution]>([])
+        try await NotificationActions.resolveAction(
+            legacySnapshotCard.id, group: "", Resolution(allow: false), occurrence: Self.occurrence,
+            action: NotificationActions.deny, loaded: model.pendingInteractions,
+            fetchCards: {
+                denyFetchCount.withLock { $0 += 1 }
+                return [liveReviewed]
+            },
+            resolve: { r in denyResolved.withLock { $0.append(r) } }
+        )
+        #expect(denyFetchCount.withLock { $0 } == 0)
+        #expect(denyResolved.withLock { $0 } == [Resolution(allow: false)])
+
+        // After hub catch-up (`replaceInteractions`), live-confirmed cards populate `livePendingInteractions` with updated flags.
+        model.replaceInteractions("", [liveReviewed, explicitFalseRestored], askedAt: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(Set(model.livePendingInteractions.map(\.id)) == ["ix_tone_proposal_sample", "ix_restored_explicit_false"])
+        #expect(model.livePendingInteractions.first { $0.id == liveReviewed.id }?.requiresReview == true)
+    }
+
+    /// PR #44443 P2 follow-up: Live Activity projection must hide only quick Allow for review-gated and interactive
+    /// outbound cards while keeping the interaction binding intact so Deny stays available (`docs/protocol/protocol.md:2135`,
+    /// `docs/apple/live-activity.md:330`).
+    @Test func liveActivityProjectionKeepsDenyBindingForReviewAndInteractiveCards() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "requires-review-fleet-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let reviewed = try Self.decodeInteraction(#""requires_review":true,"card":{"card_class":"approve","requires_review":true}"#,
+                                                  id: "ix_live_review")
+        let senderCard = try Self.decodeInteraction(
+            #""sender_options":[{"key":"bot:alpha","label":"Alpha Bot","connector":"chat","identity":"bot","chat_scope":"group"}]"#,
+            id: "ix_live_sender"
+        )
+        let editableCard = try Self.decodeInteraction(#""editable_text":"Draft summary for team""#, id: "ix_live_editable")
+        let voiceLintCard = try Self.decodeInteraction(
+            #""lint_report":{"lang":"en","hard_blocks":[{"code":"POLARITY_FLIP","msg":"Check wording"}]}"#,
+            id: "ix_live_voice_lint"
+        )
+        let ordinary = try Self.decodeInteraction(#""requires_review":false"#, id: "ix_live_ordinary")
+        let reviewedPlanRaw = #"""
+        {"id":"ix_live_plan_review","machine_id":"m1","session_id":"s6","kind":"plan",
+         "created_at":"\#(Self.occurrence)","plan":"# Release plan","requires_review":true}
+        """#
+        let reviewedPlan = try JSON.decoder.decode(Interaction.self, from: Data(reviewedPlanRaw.utf8))
+        let plainPlanRaw = #"""
+        {"id":"ix_live_plan_plain","machine_id":"m1","session_id":"s7","kind":"plan",
+         "created_at":"\#(Self.occurrence)","plan":"# Build plan"}
+        """#
+        let plainPlan = try JSON.decoder.decode(Interaction.self, from: Data(plainPlanRaw.utf8))
+
+        let hub = FakeHub(url: "https://example.com")
+        let registry = HubRegistry(hubs: [PairedHub(config: hub.client.config)])
+        let defaults = try #require(UserDefaults(suiteName: folder.lastPathComponent))
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(registry) }, hubSelectionDefaults: defaults)
+        model.saveRegistryForTests = { _ in }
+        model.replaceInteractions("", [reviewed, senderCard, editableCard, voiceLintCard, ordinary, reviewedPlan, plainPlan],
+                                  askedAt: Date(timeIntervalSince1970: 1_800_000_000))
+
+        model.links.first?.fleet = FleetState(phase: .needsYou, needsYou: 7, items: [
+            FleetState.Item(id: "m1/s1", title: "Tone Update", kind: .permission,
+                            detail: "Proposal", interaction: reviewed.id, interactionCreatedAt: Self.occurrence),
+            FleetState.Item(id: "m1/s2", title: "Outbound Reply", kind: .permission,
+                            detail: "Choose sender", interaction: senderCard.id, interactionCreatedAt: Self.occurrence),
+            FleetState.Item(id: "m1/s3", title: "Draft Reply", kind: .permission,
+                            detail: "Edit draft", interaction: editableCard.id, interactionCreatedAt: Self.occurrence),
+            FleetState.Item(id: "m1/s4", title: "Checked Reply", kind: .permission,
+                            detail: "Lint check", interaction: voiceLintCard.id, interactionCreatedAt: Self.occurrence),
+            FleetState.Item(id: "m1/s5", title: "Build Check", kind: .permission,
+                            detail: "Run tests", interaction: ordinary.id, interactionCreatedAt: Self.occurrence),
+            FleetState.Item(id: "m1/s6", title: "Review Plan", kind: .plan,
+                            detail: "Release plan", interaction: reviewedPlan.id, interactionCreatedAt: Self.occurrence),
+            FleetState.Item(id: "m1/s7", title: "Plain Plan", kind: .plan,
+                            detail: "Build plan", interaction: plainPlan.id, interactionCreatedAt: Self.occurrence),
+        ], details: true)
+
+        let projected = model.mergedFleet()
+        for (index, card) in [reviewed, senderCard, editableCard, voiceLintCard].enumerated() {
+            let item = projected.items[index]
+            #expect(item.interaction == card.id, "Deny binding must be retained for \(card.id)")
+            #expect(item.interactionCreatedAt == Self.occurrence, "Occurrence must be retained for \(card.id)")
+            #expect(item.allowBlocked, "Quick Allow must be hidden for \(card.id)")
+            #expect(item.actionButtons == .permissionDenyOnly, "Permission row must show Deny without Allow for \(card.id)")
+
+            // Live Activity intent execution still blocks Allow while allowing Deny for every gated card.
+            let allowHub = FakeFleetHub([card])
+            await #expect(throws: OutboundSenderError.needsInAppConfirmation) {
+                try await FleetActions.settle(.allow, card.id, group: "", occurrence: Self.occurrence, loaded: [card]) {
+                    try await $0(allowHub.hub)
+                }
+            }
+            #expect(allowHub.answered.isEmpty)
+
+            let denyHub = FakeFleetHub([card])
+            try await FleetActions.settle(.deny, card.id, group: "", occurrence: Self.occurrence, loaded: [card]) {
+                try await $0(denyHub.hub)
+            }
+            #expect(denyHub.answered == [FleetActions.resolution(.deny)])
+        }
+
+        // Ordinary permission keeps Allow + Deny; review-gated plan has no Live Activity buttons while plain plan keeps View + Approve.
+        #expect(!projected.items[4].allowBlocked)
+        #expect(projected.items[4].actionButtons == .permissionAllowDeny)
+        #expect(projected.items[5].allowBlocked)
+        #expect(projected.items[5].actionButtons == nil)
+        #expect(!projected.items[6].allowBlocked)
+        #expect(projected.items[6].actionButtons == .planViewApprove)
+        #expect(projected.firstActionable?.interaction == reviewed.id)
+        #expect(projected.lockScreenAction(stale: false)?.interaction == reviewed.id)
+
+        // Review-gated plan ahead of an ordinary plan is skipped by firstActionable (plans have no Deny button).
+        let plansOnly = FleetState(phase: .needsYou, needsYou: 2, items: [projected.items[5], projected.items[6]], details: true)
+        #expect(plansOnly.firstActionable?.interaction == plainPlan.id)
+
+        // Lock screen without details still strips all buttons including Deny (#12982).
+        let hidden = projected.tailored(island: IslandPrefs(), details: false)
+        #expect(hidden.firstActionable == nil)
+        #expect(hidden.lockScreenAction(stale: false) == nil)
+        #expect(hidden.items.allSatisfy { $0.interaction == nil && !$0.allowBlocked })
+
+        // Multi-hub merge preserves allowBlocked and permissionDenyOnly while qualifying interaction IDs.
+        let merged = FleetMerge.merge([("work", FleetState(phase: .needsYou, needsYou: 1, items: [projected.items[0]], details: true))], base: nil)
+        #expect(merged.items.first?.interaction == "work|\(reviewed.id)")
+        #expect(merged.items.first?.allowBlocked == true)
+        #expect(merged.items.first?.actionButtons == .permissionDenyOnly)
+
+        // ActivityKit JSON round-trip preserves allowBlocked; older/malformed payloads default to false.
+        let roundTripped = try JSONDecoder().decode(FleetState.Item.self, from: JSONEncoder().encode(projected.items[0]))
+        #expect(roundTripped == projected.items[0])
+        let legacyItem = try JSONDecoder().decode(FleetState.Item.self, from: Data(#"{"id":"m1/s1","kind":"permission","interaction":"ix_old"}"#.utf8))
+        #expect(!legacyItem.allowBlocked && legacyItem.actionButtons == .permissionAllowDeny)
+        let malformedItem = try JSONDecoder().decode(FleetState.Item.self, from: Data(#"{"id":"m1/s1","kind":"permission","interaction":"ix_odd","allowBlocked":"yes"}"#.utf8))
+        #expect(!malformedItem.allowBlocked && malformedItem.actionButtons == .permissionAllowDeny)
     }
 }

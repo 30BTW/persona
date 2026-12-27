@@ -96,7 +96,7 @@ nonisolated enum FleetActions {
             let client = try HubStore.client(group: named)
             // A group no longer paired falls back to the first one, whose cards are not this request's.
             if let named, client.group != named { throw HubStore.NotPaired() }
-            let loaded = await MainActor.run { AppModel.shared.pendingInteractions }
+            let loaded = await MainActor.run { AppModel.shared.livePendingInteractions }
             try await settle(action, id, group: client.group, occurrence: occurrence, loaded: loaded) { work in
                 try await AppModel.shared.outside(client) { api in
                     try await work(Hub(cards: { try await api.interactions() },

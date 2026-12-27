@@ -78,6 +78,10 @@ nonisolated struct FleetState: Codable, Hashable, Sendable {
         var interaction: String?
         /// The exact interaction occurrence those buttons drew; absent from an older hub.
         var interactionCreatedAt: String?
+        /// True when quick Allow / Approve is withheld because the card requires in-app input or full-card review
+        /// (`Interaction.requiresInput`). The `interaction` binding stays intact so permission rows retain Deny
+        /// (`docs/protocol/protocol.md`, `docs/apple/live-activity.md`). Absent from older hubs.
+        var allowBlocked = false
         var since: Double?
         /// A working item whose turn ended while its background work runs (#2935): `detail` says what runs
         /// ("parity-audit · Verify · 169/185"), and `since` is when its workflow started (#3433). Absent from older hubs.
@@ -116,8 +120,15 @@ nonisolated struct FleetState: Codable, Hashable, Sendable {
             }
         }
 
+        /// The quick-action buttons a Live Activity row renders for this item (`FleetActionRow`).
+        nonisolated enum ActionButtons: Equatable, Sendable {
+            case permissionAllowDeny
+            case permissionDenyOnly
+            case planViewApprove
+        }
+
         init(id: String, title: String, place: String = "", kind: Kind, detail: String = "", interaction: String? = nil,
-             interactionCreatedAt: String? = nil, since: Double? = nil, background: Bool = false, progress: Progress? = nil) {
+             interactionCreatedAt: String? = nil, allowBlocked: Bool = false, since: Double? = nil, background: Bool = false, progress: Progress? = nil) {
             self.id = id
             self.title = title
             self.place = place
@@ -125,6 +136,7 @@ nonisolated struct FleetState: Codable, Hashable, Sendable {
             self.detail = detail
             self.interaction = interaction
             self.interactionCreatedAt = interactionCreatedAt
+            self.allowBlocked = allowBlocked
             self.since = since
             self.background = background
             self.progress = progress
@@ -139,10 +151,26 @@ nonisolated struct FleetState: Codable, Hashable, Sendable {
             detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
             interaction = try c.decodeIfPresent(String.self, forKey: .interaction)
             interactionCreatedAt = try c.decodeIfPresent(String.self, forKey: .interactionCreatedAt)
+            allowBlocked = (try? c.decodeIfPresent(Bool.self, forKey: .allowBlocked)) ?? false
             since = try c.decodeIfPresent(Double.self, forKey: .since)
             background = (try? c.decodeIfPresent(Bool.self, forKey: .background)) ?? false
             // A bar this app cannot read (a newer hub's shape) drops only the bar.
             progress = try? c.decodeIfPresent(Progress.self, forKey: .progress)
+        }
+
+        /// Which Live Activity buttons this item offers, or nil when it has no quick button action.
+        /// Review-gated and interactive permission cards withhold Allow while retaining Deny on `interaction`.
+        /// Plans have no Deny button on the Live Activity, so withholding Approve leaves no button row and tapping opens the card.
+        var actionButtons: ActionButtons? {
+            guard let id = interaction, !id.isEmpty else { return nil }
+            switch kind {
+            case .permission:
+                return allowBlocked ? .permissionDenyOnly : .permissionAllowDeny
+            case .plan:
+                return allowBlocked ? nil : .planViewApprove
+            default:
+                return nil
+            }
         }
 
         var needsYou: Bool { kind != .working && kind != .unread }
@@ -204,6 +232,7 @@ nonisolated struct FleetState: Codable, Hashable, Sendable {
             for i in s.items.indices where s.items[i].kind == .permission || s.items[i].kind == .plan {
                 s.items[i].interaction = nil
                 s.items[i].interactionCreatedAt = nil
+                s.items[i].allowBlocked = false
             }
         }
         if let look { s.look = look }
@@ -236,15 +265,15 @@ nonisolated struct FleetState: Codable, Hashable, Sendable {
         return s
     }
 
-    /// Clears quick-action bindings on items whose pending card requires in-app input or full-card review
-    /// (`Interaction.requiresInput`), leaving the Live Activity row visible so tapping opens the card.
-    func strippingQuickActions(for blockedInteractionIDs: Set<String>) -> FleetState {
+    /// Withholds quick Allow / Approve on items whose pending card requires in-app input or full-card review
+    /// (`Interaction.requiresInput`), keeping `interaction` and `interactionCreatedAt` intact so permission rows
+    /// retain their Deny action (`docs/protocol/protocol.md`, `docs/apple/live-activity.md`).
+    func hidingQuickApprove(for blockedInteractionIDs: Set<String>) -> FleetState {
         guard !blockedInteractionIDs.isEmpty else { return self }
         var s = self
         for i in s.items.indices {
             guard let id = s.items[i].interaction, blockedInteractionIDs.contains(id) else { continue }
-            s.items[i].interaction = nil
-            s.items[i].interactionCreatedAt = nil
+            s.items[i].allowBlocked = true
         }
         return s
     }
@@ -264,7 +293,7 @@ nonisolated struct FleetState: Codable, Hashable, Sendable {
         hidden(showing: showing) > 0 && items.prefix(showing).filter(\.twoLines).count >= 2
     }
     /// The first request that can be settled with a button (permission or plan).
-    var firstActionable: Item? { items.first { ($0.kind == .permission || $0.kind == .plan) && !($0.interaction ?? "").isEmpty } }
+    var firstActionable: Item? { items.first { $0.actionButtons != nil } }
 }
 
 /// The activity's wording, in one place so tests pin it and the widget and the app say the same thing.

@@ -119,9 +119,11 @@ nonisolated enum NotificationActions {
         return true
     }
 
-    /// Settles a notification button action. For `allow` / `approvePlan`, if the exact occurrence is not already loaded
-    /// in memory (for example after a background cold launch), fetches pending interactions from the hub first so a
-    /// card requiring in-app input or full-card review (`requires_review: true`) cannot be silently approved.
+    /// Settles a notification button action. For `allow` / `approvePlan`, verifies the exact occurrence before
+    /// resolving: any cached card that already blocks quick approval is rejected immediately, and whenever the exact
+    /// occurrence is missing from `loaded` or cannot affirmatively establish `requires_review` (such as a cold launch
+    /// or a card restored from an older build's disk snapshot before catch-up), fetches pending interactions from the
+    /// hub first and re-checks `answerable` against the live list.
     static func resolveAction(_ id: String, group: String?, _ resolution: Resolution, occurrence: String? = nil,
                               action: String, loaded: [Interaction],
                               fetchCards: @Sendable () async throws -> [Interaction],
@@ -135,7 +137,11 @@ nonisolated enum NotificationActions {
                 guard answerable(id, occurrence: occurrence, action: action, among: matchingLoaded) else {
                     throw OutboundSenderError.needsInAppConfirmation
                 }
-            } else {
+            }
+            let establishesReviewState = !matchingLoaded.isEmpty && matchingLoaded.allSatisfy { card in
+                card.requiresReview != nil || card.card?.requiresReview != nil
+            }
+            if !establishesReviewState {
                 let liveCards = try await fetchCards()
                 let matchingLive = liveCards.filter { $0.id == id }
                 if !matchingLive.isEmpty {
