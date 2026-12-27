@@ -413,6 +413,9 @@ type ApprovedSetting struct {
 // FinishSettingInteraction claims a live card and commits its outcome and setting together.
 // A competing answer or an expired card changes nothing. A stale setting ends the card as failed.
 func (d *DB) FinishSettingInteraction(ctx context.Context, id, status string, answer proto.Resolution, change *ApprovedSetting) (outcome string, err error) {
+	if d.sets == HubSet && change != nil {
+		defer d.hubSettings.invalidate(change.Key)
+	}
 	raw, err := json.Marshal(answer)
 	if err != nil {
 		return "", err

@@ -739,6 +739,7 @@ func (d *DB) ReadDRWatermark(ctx context.Context, part string) (DRWatermark, err
 // bus_identities epochs by +DRPromoteEpochBump, rotates dr.instance_id, drops stale hub.event_log,
 // marks in-flight sent_messages/client_ops/hub_push_sent unknown, activates quarantine, and logs an event.
 func (d *DB) PromoteHubDBTx(ctx context.Context, promoteRef, selfHubID, operator, reason, newInstance string) (DRPromoteHubResult, error) {
+	defer d.hubSettings.invalidate(DRInstanceSettingKey, "hub.event_log")
 	if d.sets&HubSet == 0 {
 		return DRPromoteHubResult{}, errors.New("PromoteHubDBTx requires a hub database")
 	}

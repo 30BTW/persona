@@ -108,6 +108,7 @@ func (d *DB) sharedWithOlderHub(ctx context.Context) (bool, error) {
 // to settings, so an older build switched back to starts from them. The shared table is locked first, as every write of
 // a hub key starts there (keepForOlderHub, then hub_settings): one lock order, rows that are not there yet included.
 func (d *DB) syncOlderHub(ctx context.Context) error {
+	defer d.hubSettings.invalidate()
 	var like []string
 	for _, p := range hubKeyPrefixes {
 		like = append(like, strings.ReplaceAll(p, "_", `\_`)+"%")
@@ -181,14 +182,25 @@ func (d *DB) Setting(ctx context.Context, key string, out any) (bool, error) {
 		}
 	}
 	var raw []byte
-	err := d.pool.QueryRow(ctx, `SELECT `+settingmap.Value(d.settingsTable(), key)+` FROM `+d.settingsTable()+` WHERE key = $1`, key).Scan(&raw)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+	var err error
+	if d.sets == HubSet {
+		raw, err = d.hubSettings.read(ctx, key, d.loadSetting)
+	} else {
+		raw, err = d.loadSetting(ctx, key)
 	}
-	if err != nil {
+	if err != nil || raw == nil {
 		return false, err
 	}
 	return true, json.Unmarshal(raw, out)
+}
+
+func (d *DB) loadSetting(ctx context.Context, key string) ([]byte, error) {
+	var raw []byte
+	err := d.pool.QueryRow(ctx, `SELECT `+settingmap.Value(d.settingsTable(), key)+` FROM `+d.settingsTable()+` WHERE key = $1`, key).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return raw, err
 }
 
 // SettingsPrefix returns the raw values of every key under prefix. Callers that migrate a whole family use this
@@ -222,6 +234,9 @@ func (d *DB) SettingsPrefix(ctx context.Context, prefix string) (map[string]json
 }
 
 func (d *DB) PutSetting(ctx context.Context, key string, v any) error {
+	if d.sets == HubSet {
+		defer d.hubSettings.invalidate(key)
+	}
 	if settingmap.Split(d.settingsTable(), key) {
 		if change, ok := v.(archiveClose); ok && key == "sessions.archived" {
 			return d.closeArchiveMember(ctx, key, change)
@@ -348,6 +363,7 @@ func (d *DB) updateSettingTx(ctx context.Context, tx pgx.Tx, key string, edit fu
 			return nil, err
 		}
 	}
+	d.invalidateSettingsOnCommit(tx, key)
 	table := d.settingsTable()
 	tag, err := tx.Exec(ctx, `INSERT INTO `+table+` (key, value) VALUES ($1, 'null')
 		ON CONFLICT (key) DO NOTHING`, key)
@@ -424,6 +440,7 @@ func (d *DB) PutSettingsTx(ctx context.Context, tx pgx.Tx, values map[string]any
 			return err
 		}
 	}
+	d.invalidateSettingsOnCommit(tx, keys...)
 	return putSettings(ctx, tx, d.settingsTable(), keys, raws)
 }
 
@@ -467,6 +484,9 @@ type execer interface {
 // TakeSetting is Setting that also removes the key, in one statement: a value meant to be read once (the event log a
 // stopping hub hands to the next one, docs/operations/hub-restart.md) is never read twice.
 func (d *DB) TakeSetting(ctx context.Context, key string, out any) (bool, error) {
+	if d.sets == HubSet {
+		defer d.hubSettings.invalidate(key)
+	}
 	if d.sets != HubSet && !isHubKey(key) {
 		if key == ManagerWriterLeaseKey {
 			return false, ErrWriterLeaseLost
@@ -535,6 +555,9 @@ func lockSettingKeyTx(ctx context.Context, tx pgx.Tx, key string, exclusive bool
 // CompareSetting atomically replaces a versioned setting without losing another writer's update.
 // A cleared binding keeps its revision, so restoring defaults does not reset concurrency history.
 func (d *DB) CompareSetting(ctx context.Context, key string, revision int64, value any) (bool, error) {
+	if d.sets == HubSet {
+		defer d.hubSettings.invalidate(key)
+	}
 	raw, err := marshalSettingJSONB(key, value)
 	if err != nil {
 		return false, err
@@ -895,6 +918,9 @@ func compareSetting(ctx context.Context, q pgx.Tx, table, key string, revision i
 // PutSettingIfUnset migrates a legacy client preference without overwriting a
 // concurrent explicit choice. The unique key arbitrates across manager processes.
 func (d *DB) PutSettingIfUnset(ctx context.Context, key string, value any) error {
+	if d.sets == HubSet {
+		defer d.hubSettings.invalidate(key)
+	}
 	if d.sets != HubSet && !isHubKey(key) && d.probationOverlay.isWritable(key) && !HealthSettingProtected(key) {
 		raw, err := marshalSettingJSONB(key, value)
 		if err != nil {
@@ -1019,4 +1045,17 @@ func (d *DB) TodoStagesByID(ctx context.Context, ids []string, out any) error {
 		return json.Unmarshal([]byte("{}"), out)
 	}
 	return d.pool.QueryRow(ctx, settingmap.SelectedEntries, TodoStagesKey, ids).Scan(out)
+}
+
+// A read can refill the cache before a caller-owned transaction commits.
+func (d *DB) invalidateSettingsOnCommit(tx pgx.Tx, keys ...string) {
+	if d.sets != HubSet || len(keys) == 0 {
+		return
+	}
+	if t, ok := tx.(*guardedTx); ok {
+		t.settings = &d.hubSettings
+		t.settingKeys = append(t.settingKeys, keys...)
+	} else {
+		d.hubSettings.invalidate(keys...)
+	}
 }

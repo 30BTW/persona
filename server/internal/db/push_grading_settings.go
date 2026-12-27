@@ -28,6 +28,7 @@ func (d *DB) pushGradingWrite(ctx context.Context, write func(pgx.Tx) error) err
 // transaction. Omitted or null enabled preserves the existing switch, and layer
 // presence never contributes to this owner-controlled mirror.
 func (d *DB) PutPushGradingBase(ctx context.Context, baseKey, _, mirrorKey string, value any) error {
+	defer d.hubSettings.invalidate(baseKey, mirrorKey)
 	raw, err := marshalSettingJSONB(baseKey, value)
 	if err != nil {
 		return err
@@ -56,6 +57,7 @@ func (d *DB) PutPushGradingBase(ctx context.Context, baseKey, _, mirrorKey strin
 // versioned base configuration row already exists, updates its enabled field in
 // the same advisory-locked transaction so both settings never diverge.
 func (d *DB) SetPushGradingSwitch(ctx context.Context, baseKey, mirrorKey string, enabled bool) error {
+	defer d.hubSettings.invalidate(baseKey, mirrorKey)
 	return d.pushGradingWrite(ctx, func(tx pgx.Tx) error {
 		var existing []byte
 		err := tx.QueryRow(ctx, `SELECT value FROM `+d.settingsTable()+` WHERE key = $1`, baseKey).Scan(&existing)
@@ -78,6 +80,7 @@ func (d *DB) SetPushGradingSwitch(ctx context.Context, baseKey, mirrorKey string
 // PutPushGradingLayer claims or renews only the extension layer. A different
 // owner changes no row. Neither success nor conflict touches the legacy switch.
 func (d *DB) PutPushGradingLayer(ctx context.Context, _, layerKey, _, manager, source string, value any, out any) (bool, error) {
+	defer d.hubSettings.invalidate(layerKey)
 	raw, err := marshalSettingJSONB(layerKey, value)
 	if err != nil {
 		return false, err
@@ -111,6 +114,7 @@ func (d *DB) PutPushGradingLayer(ctx context.Context, _, layerKey, _, manager, s
 // DeletePushGradingLayer deletes only the still-matching owner/revision. It
 // never changes the legacy switch, including when no base row exists.
 func (d *DB) DeletePushGradingLayer(ctx context.Context, _, layerKey, _, manager, source string, revision int64) (bool, error) {
+	defer d.hubSettings.invalidate(layerKey)
 	deleted := false
 	err := d.pushGradingWrite(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM `+d.settingsTable()+`
@@ -132,6 +136,7 @@ func (d *DB) DeletePushGradingLayer(ctx context.Context, _, layerKey, _, manager
 // the optional manager and source filters. It runs under the serialized push
 // grading write lock and never touches the owner-controlled legacy switch.
 func (d *DB) ClearPushGradingLayer(ctx context.Context, layerKey, manager, source string) (bool, error) {
+	defer d.hubSettings.invalidate(layerKey)
 	deleted := false
 	err := d.pushGradingWrite(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM `+d.settingsTable()+`
@@ -155,6 +160,7 @@ func (d *DB) ClearPushGradingLayer(ctx context.Context, layerKey, manager, sourc
 // disable, uninstall, or push.grading scope removal). It never touches another
 // manager's layer or the owner-controlled legacy switch.
 func (d *DB) PrunePushGradingLayer(ctx context.Context, layerKey, manager string, keepSources []string) (bool, error) {
+	defer d.hubSettings.invalidate(layerKey)
 	if strings.TrimSpace(manager) == "" {
 		return false, errors.New("push grading layer prune requires a manager")
 	}
