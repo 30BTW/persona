@@ -5,7 +5,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
@@ -41,8 +40,6 @@ var (
 
 	// unitMetaDevRe detects agent/extension/prompt meta-development context (pure structural file/artifact names).
 	unitMetaDevRe = regexp.MustCompile(`(?i)\b(persona-extension\.json|SKILL\.md|AGENTS\.md|CLAUDE\.md|daily\.md|daily\.schema\.json|v05_types\.go)\b|prompts/[a-z0-9._-]+\.(md|json)`)
-	// unitBuildCmdRe detects concrete engineering build/git/test/container commands in S3 text lines.
-	unitBuildCmdRe = regexp.MustCompile(`(?i)\b(go\s+(test|build|vet|run)|npm\s+(run|test|install)|pnpm\s+|cargo\s+(test|build)|pytest\b|xcodebuild\b|docker(\s+compose)?\b|git\s+(commit|push|rebase|merge|checkout)|gh\s+pr\b|make\b)|跑构建|跑单测|跑门禁`)
 	// workCallsRe extracts tool-call counts from formatted S3 folded work lines ("N 次工具调用").
 	workCallsRe = regexp.MustCompile(`(\d+)\s*次工具调用`)
 )
@@ -132,14 +129,9 @@ func ClassifyUnitSession(u Unit, st *store.State) entry.SessionClass {
 		return cls
 	}
 	var (
-		userTurns       int
-		humanProseChars int
 		foldCalls       int
-		fileEdits       int
 		metaDevHits     int
 		metaDevEdited   bool
-		hasBuildCmd     bool
-		hasRelayed      bool
 		firstPromptSeen bool
 		firstDispatched bool
 		totalUserLike   int
@@ -148,9 +140,6 @@ func ClassifyUnitSession(u Unit, st *store.State) entry.SessionClass {
 	for _, l := range u.Lines {
 		relayed := strings.HasPrefix(l.Body, relay.RelayedMark)
 		rawBody := strings.TrimPrefix(l.Body, relay.RelayedMark)
-		if relayed {
-			hasRelayed = true
-		}
 		switch l.Speaker {
 		case srcs.SpeakerPersona:
 			totalUserLike++
@@ -170,12 +159,9 @@ func ClassifyUnitSession(u Unit, st *store.State) entry.SessionClass {
 					foldCalls += n
 				}
 			}
-			if strings.Contains(rawBody, "改了 ") {
-				fileEdits++
-				if unitMetaDevRe.MatchString(rawBody) {
-					metaDevEdited = true
-					metaDevHits++
-				}
+			if strings.Contains(rawBody, "改了 ") && unitMetaDevRe.MatchString(rawBody) {
+				metaDevEdited = true
+				metaDevHits++
 			}
 		case norm.Me:
 			totalUserLike++
@@ -191,22 +177,9 @@ func ClassifyUnitSession(u Unit, st *store.State) entry.SessionClass {
 			if unitMetaDevRe.MatchString(rawBody) {
 				metaDevHits++
 			}
-			if !relayed && relay.Classify(rawBody) == relay.None && !IsSupervisorForwardPrompt(rawBody) {
-				clean := relay.StripBoilerplate(rawBody)
-				if clean != "" {
-					userTurns++
-					humanProseChars += utf8.RuneCountInString(clean)
-					if unitBuildCmdRe.MatchString(clean) {
-						hasBuildCmd = true
-					}
-				}
-			}
 		default:
 			if unitMetaDevRe.MatchString(rawBody) {
 				metaDevHits++
-			}
-			if unitBuildCmdRe.MatchString(rawBody) {
-				hasBuildCmd = true
 			}
 		}
 	}
@@ -219,13 +192,7 @@ func ClassifyUnitSession(u Unit, st *store.State) entry.SessionClass {
 	if metaDevEdited || (metaDevHits > 0 && foldCalls >= 3) {
 		return entry.SessionMetaDev
 	}
-	if !hasRelayed && userTurns >= 2 && fileEdits == 0 && !hasBuildCmd && float64(foldCalls)/float64(userTurns) < 1.5 {
-		avgLen := float64(humanProseChars) / float64(userTurns)
-		if avgLen >= 15 || (userTurns >= 3 && humanProseChars >= 30) {
-			return entry.SessionDirectHuman
-		}
-	}
-	return entry.SessionCodingAgent
+	return ""
 }
 
 // UnitSessionClass returns the effective SessionClass for u, nil-safe on u and st.

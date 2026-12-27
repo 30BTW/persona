@@ -1013,8 +1013,8 @@ func (c *Curator) checkObservation(w *verify.Window, u *Unit, k *known, tier str
 		}
 		groundOn := kept // the lines the observation must stand on
 		directCorrection := hasDirectUserCorrection(w, kept, o)
-		if isAgentOrTools && sessionCls == entry.SessionCodingAgent && f == entry.Judgement {
-			// Coding-agent S3/S4 may only write judgement when the user directly typed a non-relayed correction.
+		if isAgentOrTools && (sessionCls == entry.SessionCodingAgent || sessionCls == "") && f == entry.Judgement {
+			// Coding-agent or unverified S3/S4 may only write judgement when the user directly typed a non-relayed correction.
 			if !directCorrection {
 				return bad(obsFacetNotAllowed)
 			}
@@ -1027,7 +1027,7 @@ func (c *Curator) checkObservation(w *verify.Window, u *Unit, k *known, tier str
 			}
 		}
 		if f == entry.Workflow {
-			if sessionCls == entry.SessionCodingAgent {
+			if sessionCls == entry.SessionCodingAgent || (isAgentOrTools && sessionCls == "") {
 				if !codingAgentWorkflowAllowed(w, kept, o) {
 					return bad(obsFacetNotAllowed)
 				}
@@ -1043,7 +1043,7 @@ func (c *Curator) checkObservation(w *verify.Window, u *Unit, k *known, tier str
 			// wording never grounds (nor exempts) a workflow there. Stimulus rows are attached after.
 			groundOn = kept
 			kept = withWorkflowStimulus(kept, ev)
-			if sessionCls != entry.SessionCodingAgent {
+			if sessionCls != entry.SessionCodingAgent && !(isAgentOrTools && sessionCls == "") {
 				groundOn = kept
 			}
 		}

@@ -228,3 +228,60 @@ func TestFastSeenSnapshotOverridesPreSaveBaseAfterSave(t *testing.T) {
 			postSaveProj.FastSeen[key], seenPost[key], resetsPost[key])
 	}
 }
+
+// Guard state_split.go:2498: MigrateToSplit must propagate fastSeenGen so an unsynced
+// fast-seen.json downward reset is persisted to split state.json and cleared from fast-seen.json.
+func TestMigrateToSplitClearsSyncedFastSeenReset(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	const day = "2026-12-27"
+	const key = "agents/m1/s-split@" + day
+
+	if err := st.RecordFastSeen(day, map[string]int{key: 5}, nil); err != nil {
+		t.Fatalf("record initial: %v", err)
+	}
+	st.Lock()
+	if err := st.Save(); err != nil {
+		st.Unlock()
+		t.Fatalf("initial save: %v", err)
+	}
+	st.Unlock()
+
+	if err := st.RecordFastSeenWithReset(day, []string{key}, map[string]int{key: 2}, nil); err != nil {
+		t.Fatalf("record reset: %v", err)
+	}
+	if !st.FastSeenResets()[key] {
+		t.Fatalf("expected unsynced reset before MigrateToSplit")
+	}
+
+	if _, err := st.MigrateToSplit(SplitMigrateOptions{}); err != nil {
+		t.Fatalf("MigrateToSplit: %v", err)
+	}
+	if st.FastSeenResets()[key] {
+		t.Fatalf("FastSeenResets[%s] after MigrateToSplit = true, want false", key)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, FastSeenFile))
+	if err != nil {
+		t.Fatalf("read fast-seen.json: %v", err)
+	}
+	var disk fastSeenDisk
+	if err := json.Unmarshal(raw, &disk); err != nil {
+		t.Fatalf("parse fast-seen.json: %v", err)
+	}
+	if len(disk.Reset) != 0 || disk.Seen[key] != 2 {
+		t.Fatalf("fast-seen.json after MigrateToSplit = seen:%v reset:%v, want seen[k]=2 reset=[]", disk.Seen, disk.Reset)
+	}
+	st.Close()
+
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatalf("reopen split store: %v", err)
+	}
+	defer reopened.Close()
+	if reopened.S.FastSeen[key] != 2 {
+		t.Fatalf("reopened split FastSeen[%s] = %d, want 2", key, reopened.S.FastSeen[key])
+	}
+}

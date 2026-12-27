@@ -172,13 +172,10 @@ func hasDerivedTaintWithHint(ev Evidence, src, ref, kind string, hint SessionQuo
 	if who := strings.TrimSpace(ev.Who); who != "" && who != WhoSelf {
 		return true
 	}
-	// Unified owner-quote Step 3: any automated/dispatched/scheduled signal on ev
-	// or its session hint always taints to ChannelDerived, closing legacy v0.5
-	// mislabeled SessionDirectHuman gaps without relaxing coding_agent/meta_dev.
-	if IsAutomatedOwnerQuote(ev, hint, ProfileDefault) {
-		return true
-	}
-	if ev.SessionClass.IsUntrusted() || hint.SessionClass.IsUntrusted() {
+	// Unified provenance resolution: managed, revoked/unverified, or untrusted session classes
+	// always taint to ChannelDerived, while restored direct_human hints clear stale ev.SessionClass.
+	p := ResolveEvidenceSessionProvenance(ev, hint)
+	if p.Managed || p.Unverified || p.Class.IsUntrusted() {
 		return true
 	}
 	if isDerivedLocation(ref, kind) {
@@ -191,7 +188,7 @@ func hasDerivedTaintWithHint(ev Evidence, src, ref, kind string, hint SessionQuo
 		// apply and the speech floor is evaluated separately first.
 		return ev.Authority != AuthUserConfirmedSeed
 	case SrcAgent:
-		return ev.SessionClass != SessionDirectHuman
+		return p.Class != SessionDirectHuman
 	}
 	return false
 }

@@ -1,6 +1,8 @@
 package store
 
 import (
+	"bytes"
+	"encoding/json"
 	"slices"
 	"sort"
 	"strings"
@@ -8,173 +10,284 @@ import (
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
 )
 
-// CurrentProvenanceCacheVersion is the independent provenance-cache version
-// stored on State.ProvenanceCacheVersion (never mutates State.Version). When a
-// state has ProvenanceCacheVersion < CurrentProvenanceCacheVersion,
-// EnsureProvenanceCache clears and recomputes Entry.ObservedUserWeeks,
-// Entry.ObservedSceneTypes, and MemberSummary once, then stamps
-// ProvenanceCacheVersion so subsequent calls are strict zero-write no-ops.
 const CurrentProvenanceCacheVersion = 1
 
-// ProvenanceCacheReport summarizes one store provenance-cache recompute pass.
 type ProvenanceCacheReport struct {
-	Skipped            bool                   `json:"skipped,omitempty"`
-	VersionFrom        int                    `json:"version_from"`
-	VersionTo          int                    `json:"version_to"`
-	EntriesScanned     int                    `json:"entries_scanned"`
-	EntriesUpdated     int                    `json:"entries_updated"`
-	WeeksRemoved       int                    `json:"weeks_removed"`
-	ScenesRemoved      int                    `json:"scenes_removed"`
-	SummariesRebuilt   int                    `json:"summaries_rebuilt"`
-	SummariesScrubbed  int                    `json:"summaries_scrubbed"`
-	OwnerQuotesDefault entry.OwnerQuoteCounts `json:"owner_quotes_default"`
-	OwnerQuotesStrict  entry.OwnerQuoteCounts `json:"owner_quotes_strict"`
+	Skipped                  bool                   `json:"skipped,omitempty"`
+	VersionFrom              int                    `json:"version_from"`
+	VersionTo                int                    `json:"version_to"`
+	EntriesScanned           int                    `json:"entries_scanned"`
+	EntriesUpdated           int                    `json:"entries_updated"`
+	WeeksRemoved             int                    `json:"weeks_removed"`
+	ScenesRemoved            int                    `json:"scenes_removed"`
+	SummariesRebuilt         int                    `json:"summaries_rebuilt"`
+	SummariesScrubbed        int                    `json:"summaries_scrubbed"`
+	PreservedUnresolvableIDs []string               `json:"preserved_unresolvable_ids,omitempty"`
+	OwnerQuotesDefault       entry.OwnerQuoteCounts `json:"owner_quotes_default"`
+	OwnerQuotesStrict        entry.OwnerQuoteCounts `json:"owner_quotes_strict"`
 }
 
-// EnsureProvenanceCache clears and recomputes Entry.ObservedUserWeeks,
-// Entry.ObservedSceneTypes, and hot/cold MemberSummary when st.ProvenanceCacheVersion
-// is behind CurrentProvenanceCacheVersion. It is strictly idempotent (zero work
-// and zero mutations once stamped) and never modifies st.Version.
 func EnsureProvenanceCache(st *State) ProvenanceCacheReport {
-	return ensureProvenanceCache(st, false)
+	rep, _, _ := ensureProvenanceCacheWithMutator(st, false, nil, nil)
+	return rep
 }
 
-// RecomputeProvenanceCache forces a full clear-and-recompute of store
-// provenance caches regardless of st.ProvenanceCacheVersion (for example right
-// after a SeenSessions backfill mutates session classifications).
 func RecomputeProvenanceCache(st *State) ProvenanceCacheReport {
-	return ensureProvenanceCache(st, true)
+	rep, _, _ := ensureProvenanceCacheWithMutator(st, true, nil, nil)
+	return rep
 }
 
-// EnsureProvenanceCacheLocked is the CoW-safe Store method for online passes
-// (call with the store lock held). It runs the one-shot clear-and-recompute
-// through MutateEntry so published snapshots are never mutated in place.
+// RecomputeProvenanceCacheForSessions selectively recomputes ONLY entries touching changedSessions
+// (and aggregate ancestors), rolling up members and preserving unresolvable entries.
+func RecomputeProvenanceCacheForSessions(st *State, changedSessions map[string]bool) (ProvenanceCacheReport, []ProvenanceChange, map[string]bool) {
+	return ensureProvenanceCacheWithMutator(st, true, nil, changedSessions)
+}
+
 func (s *Store) EnsureProvenanceCacheLocked() ProvenanceCacheReport {
 	if s == nil || s.S == nil {
 		return ProvenanceCacheReport{Skipped: true}
 	}
-	if s.S.ProvenanceCacheVersion >= CurrentProvenanceCacheVersion {
-		return ProvenanceCacheReport{
-			Skipped:     true,
-			VersionFrom: s.S.ProvenanceCacheVersion,
-			VersionTo:   s.S.ProvenanceCacheVersion,
+	rep, _, _ := ensureProvenanceCacheWithMutator(s.S, false, func(id string) *entry.Entry { return s.MutateEntry(id) }, nil)
+	return rep
+}
+
+type entryProvSnap struct {
+	W []string             `json:"w,omitempty"`
+	S []string             `json:"s,omitempty"`
+	M *entry.MemberSummary `json:"m,omitempty"`
+}
+
+func entryProvenanceJSON(st *State, e *entry.Entry) json.RawMessage {
+	w, s := st.EntryObservedProvenance(e)
+	raw, _ := json.Marshal(entryProvSnap{W: w, S: s, M: st.MemberSummaryOf(e)})
+	return raw
+}
+
+func applyEntryProvenanceJSON(e *entry.Entry, raw json.RawMessage) {
+	var snap entryProvSnap
+	if json.Unmarshal(raw, &snap) == nil {
+		e.ObservedUserWeeks, e.ObservedSceneTypes, e.MemberSummary = snap.W, snap.S, snap.M
+	}
+}
+
+func AffectedEntriesForSessions(st *State, changed map[string]bool) map[string]bool {
+	affected := map[string]bool{}
+	if st == nil || len(changed) == 0 {
+		return affected
+	}
+	for id, e := range st.Entries {
+		if e == nil {
+			continue
+		}
+		if slices.ContainsFunc(st.EntryEvidence(e), func(ev entry.Evidence) bool { return changed[SeenSessionKeyFromRef(ev.Ref)] }) {
+			affected[id] = true
+			continue
+		}
+		if ms := st.MemberSummaryOf(e); ms != nil {
+			if raw, err := json.Marshal(ms); err == nil {
+				s := string(raw)
+				for sid := range changed {
+					if strings.Contains(s, "agents/"+sid) {
+						affected[id] = true
+						break
+					}
+				}
+			}
 		}
 	}
-	return ensureProvenanceCacheWithMutator(s.S, false, func(id string) *entry.Entry {
-		return s.MutateEntry(id)
-	})
+	for hop := 0; hop < 6; hop++ {
+		added := false
+		for id, e := range st.Entries {
+			if e == nil || affected[id] {
+				continue
+			}
+			if slices.ContainsFunc(slices.Concat(e.Members, e.Counters, []string{e.MergedInto}), func(r string) bool { return r != "" && affected[r] }) {
+				affected[id], added = true, true
+			}
+		}
+		if !added {
+			break
+		}
+	}
+	return affected
 }
 
-func ensureProvenanceCache(st *State, force bool) ProvenanceCacheReport {
-	return ensureProvenanceCacheWithMutator(st, force, nil)
+func resolveMemberEntry(lookup func(string) *entry.Entry, id string) *entry.Entry {
+	e := lookup(id)
+	for step := 0; step < 8 && e != nil && !e.Live() && e.MergedInto != ""; step++ {
+		if next := lookup(e.MergedInto); next != nil {
+			e = next
+		} else {
+			break
+		}
+	}
+	return e
 }
 
-func ensureProvenanceCacheWithMutator(st *State, force bool, mutate func(id string) *entry.Entry) ProvenanceCacheReport {
+func ensureProvenanceCacheWithMutator(st *State, force bool, mutate func(id string) *entry.Entry, changedSessions map[string]bool) (ProvenanceCacheReport, []ProvenanceChange, map[string]bool) {
 	var rep ProvenanceCacheReport
 	if st == nil {
 		rep.Skipped = true
-		return rep
+		return rep, nil, nil
 	}
-	rep.VersionFrom = st.ProvenanceCacheVersion
-	rep.VersionTo = st.ProvenanceCacheVersion
-	if !force && st.ProvenanceCacheVersion >= CurrentProvenanceCacheVersion {
+	rep.VersionFrom, rep.VersionTo = st.ProvenanceCacheVersion, st.ProvenanceCacheVersion
+	if (!force && st.ProvenanceCacheVersion >= CurrentProvenanceCacheVersion) || (changedSessions != nil && len(changedSessions) == 0) {
 		rep.Skipped = true
-		return rep
+		return rep, nil, nil
 	}
 
+	var affected map[string]bool
+	if changedSessions != nil {
+		affected = AffectedEntriesForSessions(st, changedSessions)
+	}
 	hints := st.QuoteHintLookup()
 	ids := make([]string, 0, len(st.Entries))
 	for id := range st.Entries {
-		ids = append(ids, id)
+		if affected == nil || affected[id] {
+			ids = append(ids, id)
+		}
 	}
 	sort.Strings(ids)
+	rank := func(id string) int {
+		if e := st.Entries[id]; e == nil || len(e.Members) == 0 {
+			return 0
+		} else if e.Grain == entry.Abstract {
+			return 2
+		}
+		return 1
+	}
+	sort.SliceStable(ids, func(i, j int) bool { return rank(ids[i]) < rank(ids[j]) })
 
-	// Pass 1: clear and recompute ObservedUserWeeks and ObservedSceneTypes on every entry.
+	var lookupCache *EntryLookupCache
+	if st.coldStore != nil {
+		lookupCache = newSummaryEntryLookupCache(st)
+		defer lookupCache.Close()
+	}
+	lookup := func(id string) *entry.Entry {
+		if lookupCache != nil {
+			return lookupCache.Lookup(id)
+		}
+		return st.Entries[id]
+	}
+
+	var beforeSnaps map[string]json.RawMessage
+	if changedSessions != nil {
+		beforeSnaps = make(map[string]json.RawMessage, len(ids))
+	}
+	recordBefore := func(id string, e *entry.Entry) {
+		if beforeSnaps != nil {
+			if _, ok := beforeSnaps[id]; !ok {
+				beforeSnaps[id] = entryProvenanceJSON(st, e)
+			}
+		}
+	}
+
+	targetOf := func(id string, e *entry.Entry) *entry.Entry {
+		if mutate != nil {
+			return mutate(id)
+		}
+		return e
+	}
+	recomputed := make(map[string]bool, len(ids))
+	var collectMember func(mid string, probe *entry.Entry, seen map[string]bool) bool
+	collectMember = func(mid string, probe *entry.Entry, seen map[string]bool) bool {
+		if mid == "" || seen[mid] {
+			return false
+		}
+		seen[mid] = true
+		m := resolveMemberEntry(lookup, mid)
+		if m == nil {
+			return true
+		}
+		if recomputed[m.ID] && st.Entries[m.ID] == m && len(m.Members) > 0 {
+			mw, ms := st.EntryObservedProvenance(m)
+			probe.ObservedUserWeeks = mergeUniqueSorted(probe.ObservedUserWeeks, mw)
+			probe.ObservedSceneTypes = mergeUniqueSorted(probe.ObservedSceneTypes, ms)
+			return false
+		}
+		mEv := st.EntryEvidence(m)
+		entry.AccumulateObservedProvenance(probe, mEv, hints)
+		unresolvable := false
+		for _, sub := range m.Members {
+			unresolvable = collectMember(sub, probe, seen) || unresolvable
+		}
+		if len(mEv) == 0 && len(m.Members) == 0 {
+			mw, ms := st.EntryObservedProvenance(m)
+			return len(mw) > 0 || len(ms) > 0
+		}
+		return unresolvable
+	}
+
 	hasSummary := false
 	for _, id := range ids {
 		e := st.Entries[id]
 		if e == nil {
 			continue
 		}
-		if st.HasMemberSummary(e) {
-			hasSummary = true
-		}
+		hasSummary = hasSummary || st.HasMemberSummary(e)
 		rep.EntriesScanned++
 		curWeeks, curScenes := st.EntryObservedProvenance(e)
-		oldWeeks := slices.Clone(curWeeks)
-		oldScenes := slices.Clone(curScenes)
-
+		oldWeeks, oldScenes, ownEv := slices.Clone(curWeeks), slices.Clone(curScenes), st.EntryEvidence(e)
+		if len(e.Members) == 0 && len(ownEv) == 0 && (len(oldWeeks) > 0 || len(oldScenes) > 0) {
+			rep.PreservedUnresolvableIDs = append(rep.PreservedUnresolvableIDs, id)
+			continue
+		}
 		probe := &entry.Entry{}
-		entry.AccumulateObservedProvenance(probe, st.EntryEvidence(e), hints)
-
-		if !slices.Equal(oldWeeks, probe.ObservedUserWeeks) || !slices.Equal(oldScenes, probe.ObservedSceneTypes) {
-			target := e
-			if mutate != nil {
-				target = mutate(id)
+		entry.AccumulateObservedProvenance(probe, ownEv, hints)
+		missingMember := false
+		seenMembers := map[string]bool{id: true}
+		for _, mid := range e.Members {
+			if collectMember(mid, probe, seenMembers) {
+				missingMember = true
 			}
-			target.ObservedUserWeeks = probe.ObservedUserWeeks
-			target.ObservedSceneTypes = probe.ObservedSceneTypes
+		}
+		sort.Strings(probe.ObservedUserWeeks)
+		sort.Strings(probe.ObservedSceneTypes)
+		if missingMember && (len(oldWeeks) > 0 || len(oldScenes) > 0) {
+			rep.PreservedUnresolvableIDs = append(rep.PreservedUnresolvableIDs, id)
+			continue
+		}
+		recomputed[id] = true
+		if !slices.Equal(oldWeeks, probe.ObservedUserWeeks) || !slices.Equal(oldScenes, probe.ObservedSceneTypes) {
+			recordBefore(id, e)
+			target := targetOf(id, e)
+			target.ObservedUserWeeks, target.ObservedSceneTypes = probe.ObservedUserWeeks, probe.ObservedSceneTypes
 			rep.EntriesUpdated++
 			rep.WeeksRemoved += countRemovedStrings(oldWeeks, probe.ObservedUserWeeks)
 			rep.ScenesRemoved += countRemovedStrings(oldScenes, probe.ObservedSceneTypes)
 		}
 	}
 
-	// Pass 2: rebuild (when cold lookup is available or all members resolve) or
-	// scrub MemberSummary so hot/cold summaries stay aligned with the unified predicate.
 	if hasSummary {
 		hot := make(map[string]bool, len(st.Entries))
 		for id := range st.Entries {
 			hot[id] = true
 		}
-		var lookupCache *EntryLookupCache
-		if st.coldStore != nil {
-			lookupCache = newSummaryEntryLookupCache(st)
-			defer lookupCache.Close()
-		}
-		lookup := func(id string) *entry.Entry {
-			if lookupCache != nil {
-				return lookupCache.Lookup(id)
-			}
-			return st.Entries[id]
-		}
 		var allMerges []entry.PersonMerge
 		mergesLoaded := false
 		getAllMerges := func() []entry.PersonMerge {
 			if !mergesLoaded {
-				allMerges = mergePersonGroups(st.PersonMerges, graphPersonMerges(st))
-				mergesLoaded = true
+				allMerges, mergesLoaded = mergePersonGroups(st.PersonMerges, graphPersonMerges(st)), true
 			}
 			return allMerges
 		}
-
 		for _, id := range ids {
 			e := st.Entries[id]
 			if e == nil || !st.HasMemberSummary(e) {
 				continue
 			}
+			recordBefore(id, e)
+			target := targetOf(id, e)
 			if st.coldStore != nil || allSummaryMembersResolvable(lookup, e) {
-				ms := buildEntryMemberSummaryWith(st, hot, e, getAllMerges, lookup)
-				target := e
-				if mutate != nil {
-					target = mutate(id)
-				}
-				if ms != nil && !ms.IsEmpty() {
+				if ms := buildEntryMemberSummaryWith(st, hot, e, getAllMerges, lookup); ms != nil && !ms.IsEmpty() {
 					internMemberSummary(ms)
 					target.MemberSummary = ms
 				} else {
 					target.MemberSummary = nil
 				}
 				rep.SummariesRebuilt++
-			} else {
-				// Check/scrub against a target entry (CoW-safe when mutate != nil).
-				target := e
-				if mutate != nil {
-					target = mutate(id)
-				}
-				if scrubMemberSummaryAutomated(st, target.MemberSummary) {
-					rep.SummariesScrubbed++
-				}
+			} else if scrubMemberSummaryAutomated(st, target.MemberSummary) {
+				rep.SummariesScrubbed++
 			}
 		}
 	}
@@ -183,38 +296,36 @@ func ensureProvenanceCacheWithMutator(st *State, force bool, mutate func(id stri
 		st.ProvenanceCacheVersion = CurrentProvenanceCacheVersion
 	}
 	rep.VersionTo = st.ProvenanceCacheVersion
+	sort.Strings(rep.PreservedUnresolvableIDs)
 	rep.OwnerQuotesDefault, rep.OwnerQuotesStrict = countStateOwnerQuotes(st, hints)
-	return rep
+
+	var changes []ProvenanceChange
+	for _, id := range ids {
+		if before, ok := beforeSnaps[id]; ok && st.Entries[id] != nil {
+			if after := entryProvenanceJSON(st, st.Entries[id]); !bytes.Equal(before, after) {
+				changes = append(changes, ProvenanceChange{ID: id, Before: before, After: after})
+			}
+		}
+	}
+	return rep, changes, affected
 }
 
 func countRemovedStrings(before, after []string) int {
-	if len(before) == 0 {
-		return 0
-	}
-	keep := make(map[string]bool, len(after))
-	for _, s := range after {
-		keep[s] = true
-	}
-	removed := 0
+	n := 0
 	for _, s := range before {
-		if !keep[s] {
-			removed++
+		if !slices.Contains(after, s) {
+			n++
 		}
 	}
-	return removed
+	return n
 }
 
 func allSummaryMembersResolvable(lookup func(string) *entry.Entry, root *entry.Entry) bool {
 	if root == nil {
 		return false
 	}
-	for _, mid := range root.Members {
-		if mid != "" && lookup(mid) == nil {
-			return false
-		}
-	}
-	for _, cid := range root.Counters {
-		if cid != "" && lookup(cid) == nil {
+	for _, id := range slices.Concat(root.Members, root.Counters) {
+		if id != "" && lookup(id) == nil {
 			return false
 		}
 	}
@@ -222,96 +333,40 @@ func allSummaryMembersResolvable(lookup func(string) *entry.Entry, root *entry.E
 }
 
 func isAutomatedSummaryRef(st *State, ref string) bool {
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
+	if SeenSessionKeyFromRef(ref) == "" {
 		return false
 	}
-	hint := st.QuoteHint(ref)
-	ev := entry.Evidence{Ref: ref}
-	if strings.HasPrefix(ref, "agents/") {
-		ev.Source = entry.SrcAgent
-	}
-	return entry.IsAutomatedOwnerQuote(ev, hint, entry.ProfileDefault)
+	p := entry.ResolveEvidenceSessionProvenance(entry.Evidence{Source: entry.SrcAgent, Ref: ref}, st.QuoteHint(ref))
+	return p.Managed || p.Unverified
 }
 
-// scrubMemberSummaryAutomated removes polluted automated/dispatched refs from a
-// detached MemberSummary when the cold store is not attached for a full rebuild
-// (full recomputation of Ledger.Hydrate requires an attached coldStore).
 func scrubMemberSummaryAutomated(st *State, ms *entry.MemberSummary) bool {
 	if st == nil || ms == nil {
 		return false
 	}
 	changed := false
-	if ms.Ledger != nil && len(ms.Ledger.Leaves) > 0 {
-		kept := make([]entry.MemberLeafEvent, 0, len(ms.Ledger.Leaves))
-		for _, lf := range ms.Ledger.Leaves {
-			if isAutomatedSummaryRef(st, lf.Ref) {
-				changed = true
-				continue
-			}
-			kept = append(kept, lf)
-		}
-		if len(kept) != len(ms.Ledger.Leaves) {
-			ms.Ledger.Leaves = kept
-		}
+	if ms.Ledger != nil {
+		n := len(ms.Ledger.Leaves)
+		ms.Ledger.Leaves = slices.DeleteFunc(ms.Ledger.Leaves, func(lf entry.MemberLeafEvent) bool { return isAutomatedSummaryRef(st, lf.Ref) })
+		changed = changed || len(ms.Ledger.Leaves) != n
 	}
 	if ms.Overview != nil {
-		if len(ms.Overview.Sources) > 0 {
-			kept := make([]entry.MemberOverviewSource, 0, len(ms.Overview.Sources))
-			for _, src := range ms.Overview.Sources {
-				if isAutomatedSummaryRef(st, src.Ref) {
-					changed = true
-					continue
-				}
-				kept = append(kept, src)
-			}
-			if len(kept) != len(ms.Overview.Sources) {
-				ms.Overview.Sources = kept
-			}
-		}
-		if len(ms.Overview.CorrRefs) > 0 {
-			kept := make([]string, 0, len(ms.Overview.CorrRefs))
-			for _, rk := range ms.Overview.CorrRefs {
-				ref := rk
-				if at := strings.LastIndexByte(rk, '@'); at >= 0 {
-					ref = rk[:at]
-				}
-				if isAutomatedSummaryRef(st, ref) {
-					changed = true
-					continue
-				}
-				kept = append(kept, rk)
-			}
-			if len(kept) != len(ms.Overview.CorrRefs) {
-				ms.Overview.CorrRefs = kept
-			}
-		}
+		n1, n2 := len(ms.Overview.Sources), len(ms.Overview.CorrRefs)
+		ms.Overview.Sources = slices.DeleteFunc(ms.Overview.Sources, func(src entry.MemberOverviewSource) bool { return isAutomatedSummaryRef(st, src.Ref) })
+		ms.Overview.CorrRefs = slices.DeleteFunc(ms.Overview.CorrRefs, func(rk string) bool { return isAutomatedSummaryRef(st, rk) })
+		changed = changed || len(ms.Overview.Sources) != n1 || len(ms.Overview.CorrRefs) != n2
 	}
-	if len(ms.PortraitQuotes) > 0 {
-		kept := make([]entry.MemberPortraitQuote, 0, len(ms.PortraitQuotes))
-		for _, q := range ms.PortraitQuotes {
-			if isAutomatedSummaryRef(st, q.Ref) {
-				changed = true
-				continue
-			}
-			kept = append(kept, q)
-		}
-		if len(kept) != len(ms.PortraitQuotes) {
-			ms.PortraitQuotes = kept
-		}
+	if n := len(ms.PortraitQuotes); n > 0 {
+		ms.PortraitQuotes = slices.DeleteFunc(ms.PortraitQuotes, func(q entry.MemberPortraitQuote) bool { return isAutomatedSummaryRef(st, q.Ref) })
+		changed = changed || len(ms.PortraitQuotes) != n
 	}
-	if ms.People != nil && len(ms.People.TailQuotes) > 0 {
-		kept := make([]entry.Evidence, 0, len(ms.People.TailQuotes))
-		for _, ev := range ms.People.TailQuotes {
-			if entry.IsAutomatedOwnerQuote(ev, st.QuoteHint(ev.Ref), entry.ProfileDefault) {
-				changed = true
-				continue
-			}
-			kept = append(kept, ev)
-		}
-		if len(kept) != len(ms.People.TailQuotes) {
-			ms.People.TailQuotes = kept
-		}
+	if ms.People != nil {
+		n := len(ms.People.TailQuotes)
+		ms.People.TailQuotes = slices.DeleteFunc(ms.People.TailQuotes, func(ev entry.Evidence) bool {
+			p := entry.ResolveEvidenceSessionProvenance(ev, st.QuoteHint(ev.Ref))
+			return p.Managed || p.Unverified
+		})
+		changed = changed || len(ms.People.TailQuotes) != n
 	}
 	return changed
 }

@@ -45,9 +45,25 @@ const (
 
 // Turn is one message of a conversation.
 type Turn struct {
-	At   time.Time
-	User bool // the user's; otherwise the assistant's
-	Text string
+	At         time.Time
+	User       bool // the user's; otherwise the assistant's
+	Text       string
+	Origin     string // optional platform #43490 message origin (human_direct | channel_human | alert | cron ...)
+	SenderKind string // optional platform #43490 sender kind (human | bot | agent | system)
+}
+
+func (s *Source) isDirectOwnerTurn(chat string, t Turn) bool {
+	o, sk := strings.ToLower(strings.TrimSpace(t.Origin)), strings.ToLower(strings.TrimSpace(t.SenderKind))
+	if o != "" {
+		return (o == "human_direct" || o == "channel_human") && (sk == "" || sk == "human")
+	}
+	if sk != "" {
+		return sk == "human"
+	}
+	s.mu.Lock()
+	c, ok := s.known[chat]
+	s.mu.Unlock()
+	return !ok || c.Origin == "" || UserOrigin(c.Origin)
 }
 
 // Session is one conversation.
@@ -163,6 +179,8 @@ func (s *Source) Day(ctx context.Context, chat, day string) (wire.KBDayResult, e
 		who := "我"
 		if !t.User {
 			who = voice.AI
+		} else if !s.isDirectOwnerTurn(chat, t) {
+			who = "其他会话"
 		}
 		r.Messages = append(r.Messages, wire.KBDayMessage{N: len(r.Messages) + 1, Text: t.At.In(s.Loc).Format("15:04") + " " + who + ": " + t.Text})
 	}

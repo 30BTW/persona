@@ -435,6 +435,7 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 		a.hubAPI = h
 		more := sources.With(withConversations, h, loc)
 		more.Logf = withConversations.Logf
+		more.ProvenanceRules = entry.NewSessionProvenanceRulesLoader(dir, more.Logf)
 		src, collect = more, more
 	}
 	// The model route (docs/model-routes.md): each call names its model and falls back by length; its counts are kept

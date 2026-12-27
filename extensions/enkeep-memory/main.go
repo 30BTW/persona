@@ -57,7 +57,7 @@
 //	enkeep-memory state-digest-diff -before FILE -after FILE
 //	                                       compare two state-digest files and check zero-regression invariants
 //	                                       (loads both digest files into memory; same soft limit and env override)
-//	enkeep-memory session-backfill -state DIR [-dry-run] [-observations FILE] [-recompute-provenance=true] [-json]
+//	enkeep-memory session-backfill -state DIR [-rules FILE] [-journal FILE] [-rollback FILE] [-dry-run] [-observations FILE] [-json]
 //	                                       idempotent SeenSessions classification backfill and provenance-cache recompute
 //	                                       (content-free output; never modifies Entry.Evidence)
 //	enkeep-memory backfill-cold-claims -state DIR [-dry-run | -check] [-force] [-json]

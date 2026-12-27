@@ -244,6 +244,9 @@ func TestRunFastCoversSessionDirectHumanDecisionsAndCorrections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	st.S.SeenSessions = map[string]*store.SeenSession{
+		"m1/s-human-dec": {SessionClass: entry.SessionDirectHuman, SessionClassReason: "explicit_override:verified"},
+	}
 	m := &stub.Model{}
 	now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 	c := &Curator{Src: src, Collect: src, Hub: fh, Model: m, St: st, Cfg: Defaults(), Loc: time.UTC, Now: func() time.Time { return now }}

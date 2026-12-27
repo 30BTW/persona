@@ -308,24 +308,20 @@ func TestAgentsTrailingFoldCursorIncludesThrough(t *testing.T) {
 	}
 }
 
-// A session Persona started: with K20 on (the default, 0.2.0-beta.37) every user-role line is Persona's (task
-// prompt, the supervisor's or the assistant's later messages); with K20 off only its first message is.
+// A session Persona started: every user-role line (turn 1, turn 2+, and incremental next-day reads)
+// is attributed to SpeakerPersona regardless of K20PersonaSession.
 func TestByPersonaSessionSpeaker(t *testing.T) {
 	for _, k20 := range []string{"on", "off"} {
 		h := &hub{
 			sessions: []hubapi.Session{{Machine: "m1", ID: "s-persona", Started: at(3, 8), Updated: at(4, 9), ByPersona: true}},
 			items: []hubapi.Item{
 				{Seq: 1, At: at(3, 9), Kind: hubapi.KindUser, Text: "delegated task"},
-				{Seq: 2, At: at(3, 10), Kind: hubapi.KindUser, Text: "my own follow-up"},
-				{Seq: 3, At: at(4, 9), Kind: hubapi.KindUser, Text: "next day's user message"},
+				{Seq: 2, At: at(3, 10), Kind: hubapi.KindUser, Text: "follow-up instruction"},
+				{Seq: 3, At: at(4, 9), Kind: hubapi.KindUser, Text: "next day's follow-up instruction"},
 			},
 		}
 		s := With(&kb{}, h, time.UTC)
 		st := &store.State{Switches: map[string]entry.SwitchSetting{entry.K20PersonaSession: {Value: k20, By: "user"}}}
-		later := SpeakerUser
-		if k20 == "on" {
-			later = SpeakerPersona
-		}
 		ctx := context.Background()
 		s.Begin(st, "2026-11-03")
 		if _, err := s.Recent(ctx, day3, time.Time{}); err != nil {
@@ -336,10 +332,10 @@ func TestByPersonaSessionSpeaker(t *testing.T) {
 			t.Fatalf("K20 %s: day 3 lines: %v", k20, lines)
 		}
 		if !strings.Contains(lines[0], SpeakerPersona+": delegated task") {
-			t.Errorf("K20 %s: the first message is not Persona's: %v", k20, lines[0])
+			t.Errorf("K20 %s: turn 1 speaker = %v, want %s", k20, lines[0], SpeakerPersona)
 		}
-		if !strings.Contains(lines[1], later+": my own follow-up") {
-			t.Errorf("K20 %s: follow-up speaker: %v", k20, lines[1])
+		if !strings.Contains(lines[1], SpeakerPersona+": follow-up instruction") {
+			t.Errorf("K20 %s: turn 2 speaker = %v, want %s", k20, lines[1], SpeakerPersona)
 		}
 		s.End(st, "2026-11-03", 1)
 
@@ -348,9 +344,45 @@ func TestByPersonaSessionSpeaker(t *testing.T) {
 			t.Fatal(err)
 		}
 		lines = dayLines(t, s, "agents/m1/s-persona", "2026-11-04")
-		if len(lines) != 1 || !strings.Contains(lines[0], later+": next day's user message") {
-			t.Errorf("K20 %s: an incremental page's user message speaker: %v", k20, lines)
+		if len(lines) != 1 || !strings.Contains(lines[0], SpeakerPersona+": next day's follow-up instruction") {
+			t.Errorf("K20 %s: incremental page speaker = %v, want %s", k20, lines, SpeakerPersona)
 		}
+	}
+}
+
+// Required test #1: structurally managed sessions (worktree / dispatch title) also never attribute
+// turn 2+ instructions to the owner even when ByPersona is false.
+func TestManagedSessionTurn2PlusNotOwner(t *testing.T) {
+	h := &hub{
+		sessions: []hubapi.Session{{
+			Machine:   "m1",
+			ID:        "s-wt",
+			Title:     "Synthetic worker task",
+			Cwd:       "/repos/demo/.claude/worktrees/task-01",
+			Started:   at(3, 8),
+			Updated:   at(3, 12),
+			ByPersona: false,
+		}},
+		items: []hubapi.Item{
+			{Seq: 1, At: at(3, 9), Kind: hubapi.KindUser, Text: "initial delegated brief"},
+			{Seq: 2, At: at(3, 10), Kind: hubapi.KindAgent, Text: "starting"},
+			{Seq: 3, At: at(3, 11), Kind: hubapi.KindUser, Text: "second turn directive from orchestrator"},
+		},
+	}
+	s := With(&kb{}, h, time.UTC)
+	st := &store.State{}
+	s.Begin(st, "2026-11-03")
+	if _, err := s.Recent(context.Background(), day3, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	lines := dayLines(t, s, "agents/m1/s-wt", "2026-11-03")
+	for _, l := range lines {
+		if strings.Contains(l, SpeakerUser+":") {
+			t.Fatalf("managed session attributed turn to owner (%s): %v", SpeakerUser, lines)
+		}
+	}
+	if !strings.Contains(strings.Join(lines, "\n"), SpeakerPersona+": second turn directive from orchestrator") {
+		t.Fatalf("turn 2 directive missing %s attribution: %v", SpeakerPersona, lines)
 	}
 }
 
@@ -639,7 +671,7 @@ func TestSeenSessionDiagnosticsAndCrossDayFoldCache(t *testing.T) {
 	dh := &diagHub{
 		sessions: []hubapi.Session{
 			{Machine: "m1", ID: "s-fail", Title: "broken-session", Agent: "claude", Started: at(3, 8), Updated: at(4, 12)},
-			{Machine: "m1", ID: "s-trunc", Title: "reflection-chat", Agent: "dsh", Project: "/workspace/notes-hub", Started: at(3, 8), Updated: at(4, 12)},
+			{Machine: "m1", ID: "s-trunc", Title: "reflection-chat", Agent: "dsh", Project: "/repos/notes-hub", Started: at(3, 8), Updated: at(4, 12)},
 			{Machine: "m1", ID: "s-empty", Title: "archived-web", Agent: "dsh", Archived: true, Started: at(3, 8), Updated: at(4, 12)},
 			{Machine: "m1", ID: "s-disp", Title: "task-worker", Agent: "codex", ByPersona: true, Started: at(3, 8), Updated: at(4, 12)},
 		},
@@ -688,7 +720,7 @@ func TestSeenSessionDiagnosticsAndCrossDayFoldCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := kbsrc.DecodeMeta(detail)
-	if !strings.Contains(strings.Join(m.Tags, ","), "session_class:direct_human") ||
+	if !strings.Contains(strings.Join(m.Tags, ","), "session_class:coding_agent") ||
 		!strings.Contains(strings.Join(m.Tags, ","), "workspace:notes-hub") {
 		t.Errorf("s-trunc meta tags missing v0.5 metadata: %v", m.Tags)
 	}
@@ -705,7 +737,7 @@ func TestSeenSessionDiagnosticsAndCrossDayFoldCache(t *testing.T) {
 	if fail := st.SeenSessions["m1/s-fail"]; fail == nil || !strings.Contains(fail.ReadErr, "504") || fail.ReadErrAt == "" || !fail.HasReadIssue() {
 		t.Fatalf("s-fail ReadErr not recorded: %+v", fail)
 	}
-	if tr := st.SeenSessions["m1/s-trunc"]; tr == nil || !tr.Truncated || tr.ItemsRead != 3 || tr.SessionClass != entry.SessionDirectHuman || tr.ReadErr != "" {
+	if tr := st.SeenSessions["m1/s-trunc"]; tr == nil || !tr.Truncated || tr.ItemsRead != 3 || tr.SessionClass != entry.SessionCodingAgent || tr.ReadErr != "" {
 		t.Fatalf("s-trunc diagnostics mismatch: %+v", tr)
 	}
 	if em := st.SeenSessions["m1/s-empty"]; em == nil || em.EmptyReason != "archived_empty" || !em.HasReadIssue() {

@@ -88,6 +88,8 @@ type Source struct {
 	Machine map[string]string
 	// Dump, when set, is given every unit day this package makes (replays keep them beside their reports).
 	Dump func(ref, day string, lines []string)
+	// ProvenanceRules hot-reloads optional local session-provenance-rules.json from stateDir.
+	ProvenanceRules *entry.SessionProvenanceRulesLoader
 
 	mu         sync.Mutex
 	day        string // the day the pass reads (Begin)
@@ -213,25 +215,14 @@ func MergeSessionClass(prev, next store.SeenSession, meta SessionMergeMeta) (sto
 		prev.SessionClass != entry.SessionDispatchedTask &&
 		prev.SessionClass != entry.SessionScheduled
 
-	if meta.FromStart && firstOrigin != "" {
-		// Full read from item seq 0: allow empty firstRelay to clear a stale
-		// historical relay tag (except on a protected non-automated correction
-		// that must not be re-tainted by automated signals).
-		if !prevProtectedHuman || meta.ExplicitOverride {
-			merged.FirstMsgOrigin = firstOrigin
-			merged.FirstMsgRelay = firstRelay
-		}
-	} else {
-		if firstOrigin != "" && merged.FirstMsgOrigin == "" && (!prevProtectedHuman || meta.ExplicitOverride || !strings.EqualFold(firstOrigin, "notice")) {
-			merged.FirstMsgOrigin = firstOrigin
-		}
-		if firstRelay != "" && merged.FirstMsgRelay == "" && (!prevProtectedHuman || meta.ExplicitOverride || (!strings.EqualFold(firstRelay, "persona_strong") && !strings.EqualFold(firstRelay, "persona"))) {
-			merged.FirstMsgRelay = firstRelay
-		}
-	}
-
 	// Correction exit 1: explicit user/supervisor override always wins.
 	if meta.ExplicitOverride {
+		if firstOrigin != "" {
+			merged.FirstMsgOrigin = firstOrigin
+		}
+		if firstRelay != "" || (meta.FromStart && firstOrigin != "") {
+			merged.FirstMsgRelay = firstRelay
+		}
 		reason := NormalizeExplicitOverrideReason(meta.ExplicitReason)
 		merged.SessionClass = next.SessionClass
 		merged.SessionClassReason = reason
@@ -312,45 +303,38 @@ func MergeSessionClass(prev, next store.SeenSession, meta SessionMergeMeta) (sto
 	// corrected session must not be reverted by a subsequent non-override sync
 	// carrying ByPersona=true or re-derived automated classifications.
 	if prevProtected {
+		if !prevProtectedHuman {
+			merged.FirstMsgOrigin = entry.StrongerFirstMsgOrigin(prev.FirstMsgOrigin, firstOrigin)
+			merged.FirstMsgRelay = entry.StrongerFirstMsgRelay(prev.FirstMsgRelay, firstRelay)
+		}
 		merged.ByPersona = prev.ByPersona
 		merged.SessionClass = prev.SessionClass
 		merged.SessionClassReason = prev.SessionClassReason
-		if prevProtectedHuman {
-			merged.FirstMsgOrigin = prev.FirstMsgOrigin
-			merged.FirstMsgRelay = prev.FirstMsgRelay
-		}
 		return merged, nil
 	}
 
-	// Normal sticky merge.
+	// Normal monotonic merge by evidence strength (independent of read order or rewrite).
+	merged.FirstMsgOrigin = entry.StrongerFirstMsgOrigin(prev.FirstMsgOrigin, firstOrigin)
+	merged.FirstMsgRelay = entry.StrongerFirstMsgRelay(prev.FirstMsgRelay, firstRelay)
 	merged.ByPersona = prev.ByPersona || next.ByPersona
-	prevStrong := prev.SessionClass.Valid() && IsStrongSessionReason(prev.SessionClassReason)
-	nextStrong := next.SessionClass.Valid() && IsStrongSessionReason(next.SessionClassReason)
-	nextWeak := IsWeakSessionReason(next.SessionClassReason)
+	if IsWeakSessionReason(next.SessionClassReason) {
+		// Weak signals never stick and never overwrite an existing class or revocation marker.
+		return merged, nil
+	}
 
+	prevRank, nextRank := entry.SessionClassStrength(prev.SessionClass), entry.SessionClassStrength(next.SessionClass)
 	switch {
-	case nextWeak:
-		// Weak signals never stick and never overwrite an existing class.
-		if !prev.SessionClass.Valid() {
-			merged.SessionClass = ""
-			merged.SessionClassReason = ""
-		}
-	case prevStrong && !nextStrong:
-		// Strong sticky prev is never overwritten by non-strong next.
-	case nextStrong:
-		if prevStrong && prev.SessionClass == entry.SessionScheduled && next.SessionClass != entry.SessionScheduled {
-			// Keep strong scheduled class over a secondary dispatched tag.
-		} else {
-			merged.SessionClass = next.SessionClass
-			merged.SessionClassReason = next.SessionClassReason
-		}
-	case next.SessionClass.Valid():
-		// Non-strong class (direct_human / coding_agent / meta_dev): adopt when
-		// reading from the start of the session or when prev had no valid class.
-		if meta.FromStart || !prev.SessionClass.Valid() {
-			merged.SessionClass = next.SessionClass
-			merged.SessionClassReason = next.SessionClassReason
-		}
+	case nextRank > prevRank:
+		merged.SessionClass = next.SessionClass
+		merged.SessionClassReason = next.SessionClassReason
+	case nextRank == prevRank && nextRank == 1 && meta.FromStart && (next.SessionClass != prev.SessionClass || strings.TrimSpace(next.SessionClassReason) != ""):
+		// Same-tier swap between direct_human and coding_agent only on full read from start.
+		merged.SessionClass = next.SessionClass
+		merged.SessionClassReason = next.SessionClassReason
+	case nextRank == prevRank && nextRank >= 2 && strings.TrimSpace(prev.SessionClassReason) == "" && strings.TrimSpace(next.SessionClassReason) != "":
+		merged.SessionClassReason = next.SessionClassReason
+	case prevRank == 0 && strings.TrimSpace(next.SessionClassReason) != "":
+		merged.SessionClassReason = next.SessionClassReason
 	}
 	return merged, nil
 }
@@ -376,6 +360,7 @@ func (s *Source) CloneForFast() *Source {
 	cp := With(s.Source, s.Hub, s.Loc)
 	cp.Logf = s.Logf
 	cp.Machine = maps.Clone(s.Machine)
+	cp.ProvenanceRules = s.ProvenanceRules
 	cp.items, cp.reader = s.items, ReadFast
 	return cp
 }

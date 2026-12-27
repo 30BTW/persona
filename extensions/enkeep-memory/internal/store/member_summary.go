@@ -1061,16 +1061,8 @@ func buildAbstractHydrateSummary(st *State, hot map[string]bool, root *entry.Ent
 		if dp := summaryDayPrefix(m.Last); dp != "" {
 			days[dp] = true
 		}
-		for _, w := range m.ObservedUserWeeks {
-			if w != "" {
-				weeks[w] = true
-			}
-		}
-		for _, sc := range m.ObservedSceneTypes {
-			if sc != "" {
-				scenes[sc] = true
-			}
-		}
+		// Recompute cold-member weeks and scenes strictly from evidence under current QuoteHints
+		// rather than copying potentially stale cold ObservedUserWeeks/ObservedSceneTypes.
 		recordedDomainEv := false
 		for _, ev := range st.EntryEvidence(m) {
 			if dp := summaryDayPrefix(ev.Day); dp != "" {

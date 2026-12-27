@@ -383,6 +383,11 @@ func IsUntrustedAgentOnlyWithFlag(e *Entry, hasEvidence, allUntrusted bool) bool
 // Legacy 0.4.3 entries whose Evidence items carry neither SessionClass nor Authority preserve exact 0.4.3
 // semantics: pure S3/S4 (SrcAgent/SrcTools) evidence returns true, while any non-S3/S4 source returns false.
 func IsUntrustedAgentOnly(e *Entry) bool {
+	return IsUntrustedAgentOnlyWithLookup(e, nil)
+}
+
+// IsUntrustedAgentOnlyWithLookup is IsUntrustedAgentOnly resolving persisted session hints via lookup.
+func IsUntrustedAgentOnlyWithLookup(e *Entry, lookup SessionHintLookup) bool {
 	if e == nil || IsTrueUserOwned(e) || len(e.Evidence) == 0 {
 		return false
 	}
@@ -393,7 +398,7 @@ func IsUntrustedAgentOnly(e *Entry) bool {
 		return false
 	}
 	for _, ev := range e.Evidence {
-		if !IsUntrustedAgentEvidence(ev) {
+		if !IsUntrustedAgentEvidenceWithHint(ev, LookupSessionHint(lookup, ev.Ref)) {
 			return false
 		}
 	}
@@ -402,32 +407,29 @@ func IsUntrustedAgentOnly(e *Entry) bool {
 
 // IsUntrustedAgentEvidence reports whether a single evidence row is untrusted-agent-only.
 func IsUntrustedAgentEvidence(ev Evidence) bool {
-	return isUntrustedAgentEvidence(ev)
+	return IsUntrustedAgentEvidenceWithHint(ev, SessionQuoteHint{})
 }
 
-func isUntrustedAgentEvidence(ev Evidence) bool {
-	// T3 automated dispatch templates and scheduled runs are always untrusted regardless of source.
-	if ev.Authority == AuthAutomatedDispatch || ev.SessionClass == SessionScheduled {
+// IsUntrustedAgentEvidenceWithHint resolves ev with its persisted SessionQuoteHint via the unified provenance predicate.
+func IsUntrustedAgentEvidenceWithHint(ev Evidence, hint SessionQuoteHint) bool {
+	p := ResolveEvidenceSessionProvenance(ev, hint)
+	if p.Unverified || (p.Managed && (p.Class != SessionMetaDev || isPersonaDispatchedHint(hint) || ev.Authority == AuthAutomatedDispatch)) {
 		return true
 	}
-	// Confirmed seeds and direct user corrections outside scheduled sessions are trusted.
 	if ev.Authority == AuthUserConfirmedSeed || ev.Authority == AuthDirectSelfCorrection {
 		return false
 	}
-	// Explicit v0.5 session classification takes precedence over legacy source-code heuristics.
-	if ev.SessionClass != "" {
-		if ev.SessionClass == SessionDirectHuman {
+	if p.Class != "" {
+		if p.Class == SessionDirectHuman {
 			return ev.Authority == AuthAIInferred
 		}
-		if ev.SessionClass.IsUntrusted() {
+		if p.Class.IsUntrusted() {
 			return true
 		}
 	}
-	// No SessionClass (legacy 0.4.3 evidence or non-S3 sources): honor explicit Authority when present.
 	if ev.Authority == AuthDirectSelfStatement {
 		return false
 	}
-	// Legacy 0.4.3 fallback: treat pure S3/S4 (SrcAgent/SrcTools) evidence without trusted authority as untrusted.
 	return ev.Source == SrcAgent || ev.Source == SrcTools
 }
 

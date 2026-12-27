@@ -540,7 +540,8 @@ func SceneTypeOfEvidence(ev Evidence) string {
 // unified owner-quote hard-exclusion and automated-dispatch rules (co-sourced
 // with ClassifyOwnerQuote so provenance-cache recomputation strips automated scene types).
 func SceneTypeOfEvidenceWithHint(ev Evidence, hint SessionQuoteHint) string {
-	if isHardNotOwner(ev) || isStrongAutomatedSignal(ev, hint) {
+	p := ResolveEvidenceSessionProvenance(ev, hint)
+	if isHardNotOwner(ev) || p.Managed || p.Unverified {
 		return ""
 	}
 	src := strings.TrimSpace(ev.Source)
@@ -552,7 +553,7 @@ func SceneTypeOfEvidenceWithHint(ev Evidence, hint SessionQuoteHint) string {
 		return SceneDecisionCard
 	}
 	if src == SrcAgent || src == SrcTools || src == SrcTodo {
-		switch ev.SessionClass {
+		switch p.Class {
 		case SessionDirectHuman:
 			return SceneHumanSession
 		case SessionCodingAgent, SessionMetaDev:

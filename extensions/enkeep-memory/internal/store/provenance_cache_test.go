@@ -1058,3 +1058,161 @@ func TestTrimColdEntryForSummaryCacheQuoteDedupAndParity(t *testing.T) {
 		t.Fatalf("estimateEntryCacheBytes(trimmed)=%d, want > struct floor %d", gotBytes, minFloor)
 	}
 }
+
+// M1: selective recompute leaves untouched entries byte-identical, rolls up members for affected
+// class/abstract aggregates (never wiping ev_len==0 containers), and preserves unresolvable entries.
+func TestSelectiveRecomputePreservesUntouchedAndRollsUpAggregatesM1(t *testing.T) {
+	st := &State{
+		Version: Version,
+		SeenSessions: map[string]*SeenSession{
+			"host-a/ses-changed": {ByPersona: true, SessionClass: entry.SessionDispatchedTask, SessionClassReason: "by_persona"},
+			"host-a/ses-human":   {SessionClass: entry.SessionDirectHuman, SessionClassReason: "explicit_override"},
+		},
+		Entries: map[string]*entry.Entry{
+			"leaf-affected": {
+				ID: "leaf-affected", Facet: entry.Interaction, Grain: entry.Action, Status: entry.Stable,
+				ObservedUserWeeks: []string{"2026-W49", "2026-W50"}, ObservedSceneTypes: []string{entry.SceneHumanSession, entry.SceneAssistantChat},
+				Evidence: []entry.Evidence{
+					{Source: entry.SrcAgent, Ref: "agents/host-a/ses-changed", Day: "2026-12-02", Who: entry.WhoSelf, Role: "user", SessionClass: entry.SessionDirectHuman},
+					{Source: entry.SrcAssistant, Ref: "chats/c1", Day: "2026-12-09", Who: entry.WhoSelf, Role: "user"},
+				},
+			},
+			"class-affected": {
+				ID: "class-affected", Facet: entry.Interaction, Grain: entry.Class, Status: entry.Stable,
+				Members: []string{"leaf-affected"}, ObservedUserWeeks: []string{"2026-W49", "2026-W50"}, ObservedSceneTypes: []string{entry.SceneHumanSession, entry.SceneAssistantChat},
+			},
+			"abs-affected": {
+				ID: "abs-affected", Facet: entry.Interaction, Grain: entry.Abstract, Status: entry.Stable,
+				Members: []string{"class-affected"}, ObservedUserWeeks: []string{"2026-W49", "2026-W50"}, ObservedSceneTypes: []string{entry.SceneHumanSession, entry.SceneAssistantChat},
+			},
+			"class-untouched": {
+				ID: "class-untouched", Facet: entry.Interaction, Grain: entry.Class, Status: entry.Stable,
+				ObservedUserWeeks: []string{"2026-W40", "2026-W41"}, ObservedSceneTypes: []string{entry.SceneAssistantChat},
+			},
+			"class-unresolvable": {
+				ID: "class-unresolvable", Facet: entry.Interaction, Grain: entry.Class, Status: entry.Stable,
+				Members:           []string{"leaf-affected", "missing-cold-member"},
+				ObservedUserWeeks: []string{"2026-W45", "2026-W49"}, ObservedSceneTypes: []string{entry.SceneAssistantChat},
+			},
+		},
+	}
+
+	rep, changes, _ := RecomputeProvenanceCacheForSessions(st, map[string]bool{"host-a/ses-changed": true})
+	if !slices.Equal(st.Entries["class-untouched"].ObservedUserWeeks, []string{"2026-W40", "2026-W41"}) {
+		t.Fatalf("M1: untouched class was modified: %+v", st.Entries["class-untouched"].ObservedUserWeeks)
+	}
+	if !slices.Equal(st.Entries["class-affected"].ObservedUserWeeks, []string{"2026-W50"}) || !slices.Equal(st.Entries["abs-affected"].ObservedUserWeeks, []string{"2026-W50"}) {
+		t.Fatalf("M1: aggregate rollup failed: class=%v abs=%v", st.Entries["class-affected"].ObservedUserWeeks, st.Entries["abs-affected"].ObservedUserWeeks)
+	}
+	if !slices.Equal(st.Entries["class-unresolvable"].ObservedUserWeeks, []string{"2026-W45", "2026-W49"}) {
+		t.Fatalf("M1: unresolvable class was wiped: %v", st.Entries["class-unresolvable"].ObservedUserWeeks)
+	}
+	if !slices.Contains(rep.PreservedUnresolvableIDs, "class-unresolvable") {
+		t.Fatalf("M1: PreservedUnresolvableIDs missing class-unresolvable: %v", rep.PreservedUnresolvableIDs)
+	}
+	if len(changes) != 3 {
+		t.Fatalf("M1: expected 3 journaled entry changes (leaf/class/abs), got %d", len(changes))
+	}
+}
+
+// R2-M1: cold members carrying stale automated ObservedUserWeeks/ObservedSceneTypes must NEVER leak
+// into hot aggregates or MemberSummary.Ledger.Hydrate; unresolvable empty members preserve the
+// aggregate's own original provenance without importing stale member cache.
+func TestColdMemberStaleWeeksNotLeakedIntoHotAggregateR2M1(t *testing.T) {
+	dir := t.TempDir()
+	stStore, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const asOf = "2026-12-14"
+	const oldDay = "2026-07-22" // 2026-W30, >90d before asOf so Retier moves Dormant leaves to cold
+	stStore.S.ActiveDays = []string{oldDay, asOf}
+	stStore.S.SeenSessions = map[string]*SeenSession{
+		"host-a/ses-auto-cold": {SessionClass: entry.SessionDirectHuman},
+		"host-a/ses-human":     {SessionClass: entry.SessionDirectHuman, SessionClassReason: "explicit_override"},
+	}
+	stStore.S.Entries = map[string]*entry.Entry{
+		"cold-auto-leaf": {
+			ID: "cold-auto-leaf", Facet: entry.Workflow, Grain: entry.Action, Status: entry.Dormant, First: oldDay, Last: oldDay, Count: 2,
+			ObservedUserWeeks:  []string{"2026-W30", "2026-W31"},
+			ObservedSceneTypes: []string{entry.SceneHumanSession},
+			Evidence: []entry.Evidence{
+				{Source: entry.SrcAgent, Ref: "agents/host-a/ses-auto-cold", Day: oldDay, Who: entry.WhoSelf, Role: "user", SessionClass: entry.SessionDirectHuman, Quote: "Automated cold quote"},
+			},
+		},
+		"cold-empty-unres": {
+			ID: "cold-empty-unres", Facet: entry.Workflow, Grain: entry.Action, Status: entry.Dormant, First: oldDay, Last: oldDay, Count: 1,
+			ObservedUserWeeks:  []string{"2026-W20"},
+			ObservedSceneTypes: []string{entry.SceneAssistantChat},
+		},
+		"hot-human-leaf": {
+			ID: "hot-human-leaf", Facet: entry.Workflow, Grain: entry.Action, Status: entry.Stable, First: "2026-12-09", Last: asOf, Count: 2,
+			ObservedUserWeeks:  []string{"2026-W50"},
+			ObservedSceneTypes: []string{entry.SceneAssistantChat},
+			Evidence: []entry.Evidence{
+				{Source: entry.SrcAssistant, Ref: "chats/c-human", Day: "2026-12-09", Who: entry.WhoSelf, Role: "user", Quote: "Human quote"},
+			},
+		},
+		"hot-changed-leaf": {
+			ID: "hot-changed-leaf", Facet: entry.Workflow, Grain: entry.Action, Status: entry.Stable, First: oldDay, Last: asOf, Count: 2,
+			ObservedUserWeeks: []string{"2026-W30"},
+			Evidence: []entry.Evidence{
+				{Source: entry.SrcAgent, Ref: "agents/host-a/ses-auto-cold", Day: oldDay, Who: entry.WhoSelf, Role: "user", SessionClass: entry.SessionDirectHuman},
+			},
+		},
+		"class-with-cold": {
+			ID: "class-with-cold", Facet: entry.Workflow, Grain: entry.Class, Status: entry.Stable, First: oldDay, Last: asOf, Count: 3,
+			Members:            []string{"hot-human-leaf", "hot-changed-leaf", "cold-auto-leaf"},
+			ObservedUserWeeks:  []string{"2026-W30", "2026-W50"},
+			ObservedSceneTypes: []string{entry.SceneHumanSession, entry.SceneAssistantChat},
+		},
+		"class-with-unres-cold": {
+			ID: "class-with-unres-cold", Facet: entry.Workflow, Grain: entry.Class, Status: entry.Stable, First: oldDay, Last: asOf, Count: 2,
+			Members:            []string{"hot-changed-leaf", "cold-empty-unres"},
+			ObservedUserWeeks:  []string{"2026-W48"},
+			ObservedSceneTypes: []string{entry.SceneAssistantChat},
+		},
+	}
+	if err := stStore.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := stStore.Retier(asOf); err != nil {
+		t.Fatalf("Retier: %v", err)
+	}
+	stStore.Close()
+
+	stStore, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stStore.Close()
+	st := stStore.S
+	if st.Entries["cold-auto-leaf"] != nil || st.Entries["cold-empty-unres"] != nil {
+		t.Fatalf("expected dormant old leaves tiered to cold")
+	}
+	// Simulate session-backfill marking ses-auto-cold as dispatched_task (cold leaves keep stale ObservedUserWeeks).
+	st.SeenSessions["host-a/ses-auto-cold"] = &SeenSession{ByPersona: true, SessionClass: entry.SessionDispatchedTask, SessionClassReason: "by_persona"}
+	st.Entries["class-with-cold"].MemberSummary = &entry.MemberSummary{
+		Ledger: &entry.MemberLedgerSummary{Hydrate: &entry.MemberLedgerHydrate{Weeks: []string{"2026-W30", "2026-W50"}}},
+	}
+
+	rep, _, _ := RecomputeProvenanceCacheForSessions(st, map[string]bool{"host-a/ses-auto-cold": true})
+	cls := st.Entries["class-with-cold"]
+	if !slices.Equal(cls.ObservedUserWeeks, []string{"2026-W50"}) {
+		t.Fatalf("R2-M1: cold automated weeks leaked into hot class: got %v, want [2026-W50]", cls.ObservedUserWeeks)
+	}
+	if !slices.Equal(cls.ObservedSceneTypes, []string{entry.SceneAssistantChat}) {
+		t.Fatalf("R2-M1: cold automated scenes leaked into hot class: got %v, want [%s]", cls.ObservedSceneTypes, entry.SceneAssistantChat)
+	}
+	if cls.MemberSummary != nil && cls.MemberSummary.Ledger != nil && cls.MemberSummary.Ledger.Hydrate != nil {
+		for _, bad := range []string{"2026-W30", "2026-W31"} {
+			if slices.Contains(cls.MemberSummary.Ledger.Hydrate.Weeks, bad) {
+				t.Fatalf("R2-M1: cold automated week %s leaked into MemberSummary.Ledger.Hydrate: %v", bad, cls.MemberSummary.Ledger.Hydrate.Weeks)
+			}
+		}
+	}
+	unres := st.Entries["class-with-unres-cold"]
+	if !slices.Equal(unres.ObservedUserWeeks, []string{"2026-W48"}) || !slices.Contains(rep.PreservedUnresolvableIDs, "class-with-unres-cold") {
+		t.Fatalf("R2-M1: unresolvable cold member did not preserve own weeks or imported stale cache: weeks=%v preserved=%v", unres.ObservedUserWeeks, rep.PreservedUnresolvableIDs)
+	}
+}

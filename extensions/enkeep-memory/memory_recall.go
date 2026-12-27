@@ -1245,8 +1245,12 @@ func recallSourceFromEntryWithLookup(st *store.State, e *entry.Entry, entityName
 		if role == "assistant" || role == "agent" || role == "agent_draft" || role == "bot" || strings.EqualFold(strings.TrimSpace(ev.Speaker), "agent") {
 			hasAgentEvidence = true
 		}
-		if sc := string(ev.SessionClass); sc != "" {
-			sessionClasses = append(sessionClasses, sc)
+		var hint entry.SessionQuoteHint
+		if st != nil {
+			hint = st.QuoteHint(ev.Ref)
+		}
+		if sc := entry.ResolveEvidenceSessionProvenance(ev, hint).Class; sc != "" {
+			sessionClasses = append(sessionClasses, string(sc))
 		}
 		if provenance.IsAgentSessionEvidence(ev.Source, ev.Ref) {
 			s3Count++

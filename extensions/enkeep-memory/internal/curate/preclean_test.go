@@ -269,12 +269,26 @@ func TestS3S4AuthorityAndCronObserveGates(t *testing.T) {
 func TestV05S3AuthorityStratificationAndMetaDevIsolation(t *testing.T) {
 	c, _ := newCurator(t, nil, "shadow")
 
-	// 1. SessionDirectHuman S3 session (interactive reflection, no ByPersona, no file edits/builds):
+	// 1. SessionDirectHuman S3 session (verified direct_human tag, no ByPersona):
 	// allows direct user self-statements/corrections into Persona/Workflow/Judgement, while blocking Agent's own words.
+	// Without an explicit session_class tag or SeenSession proof, S3 sessions stay unclassified (fail-closed).
+	uUntagged := Unit{
+		Ref:    "agents/m1/s-unverified",
+		Entity: srcs.KindAgents,
+		Meta:   kbsrc.Meta{Kind: "agent", Name: "reflection-chat", Tags: []string{"workspace:notes-hub"}},
+		Day:    "2026-11-20",
+		Lines: []norm.Line{
+			{N: 1, Speaker: norm.Me, Body: "This is a long prose turn that must not be heuristically promoted to direct_human."},
+			{N: 2, Speaker: norm.Me, Body: "Second long prose turn in an unverified S3 session stays empty."},
+		},
+	}
+	if cls := ClassifyUnitSession(uUntagged, nil); cls != "" {
+		t.Fatalf("unverified S3 session Class = %q, want empty (fail-closed)", cls)
+	}
 	uDirect := &Unit{
 		Ref:    "agents/m1/s-reflect",
 		Entity: srcs.KindAgents,
-		Meta:   kbsrc.Meta{Kind: "agent", Name: "reflection-chat", Tags: []string{"workspace:notes-hub"}},
+		Meta:   kbsrc.Meta{Kind: "agent", Name: "reflection-chat", Tags: []string{"workspace:notes-hub", "session_class:direct_human"}},
 		Day:    "2026-11-20",
 		Lines: []norm.Line{
 			{N: 1, Speaker: norm.Me, Body: "我最近正在把自家后院从草坪往菜园方向改造，翻地时总是先清掉碎石和杂草。"},

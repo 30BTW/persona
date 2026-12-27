@@ -1274,7 +1274,7 @@ func (s *Store) dehydrateServeEntriesImpl(committed map[string]*entry.Entry) {
 		}
 
 		if wantEv {
-			meta := makeLazyEvidenceMeta(e, e.Evidence)
+			meta := makeLazyEvidenceMeta(e, e.Evidence, s.S.QuoteHintLookup())
 			// Allocate a fresh 1-element slice to disconnect the backing array of the full evidence slice.
 			e.Evidence = []entry.Evidence{e.Evidence[len(e.Evidence)-1]}
 			if evMap == nil {

@@ -1260,7 +1260,7 @@ func (s *Store) dehydrateCommittedEntriesLocked(committed map[string]*entry.Entr
 			s.propagateEntryLazyPtrLocked(id, orig, cp)
 			e = cp
 		}
-		meta := makeLazyEvidenceMeta(e, e.Evidence)
+		meta := makeLazyEvidenceMeta(e, e.Evidence, s.S.QuoteHintLookup())
 		e.Evidence = []entry.Evidence{e.Evidence[len(e.Evidence)-1]}
 		lazyMap[id] = meta
 		changed = true
@@ -1305,7 +1305,7 @@ func (s *Store) DehydrateEvidenceLocked() {
 			s.propagateEntryLazyPtrLocked(id, orig, cp)
 			e = cp
 		}
-		meta := makeLazyEvidenceMeta(e, e.Evidence)
+		meta := makeLazyEvidenceMeta(e, e.Evidence, s.S.QuoteHintLookup())
 		e.Evidence = []entry.Evidence{e.Evidence[len(e.Evidence)-1]}
 		lazyMap[id] = meta
 	}

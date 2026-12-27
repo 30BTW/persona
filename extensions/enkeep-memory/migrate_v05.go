@@ -543,17 +543,22 @@ func RunMigrateV05Phase1(st *store.State, today string, focusLimit int) MigrateV
 		if ss == nil || ss.SessionClass.Valid() {
 			continue
 		}
-		switch {
-		case ss.ByPersona:
-			ss.SessionClass = entry.SessionDispatchedTask
-		case v05ScheduledTitleRe.MatchString(ss.Title):
-			ss.SessionClass = entry.SessionScheduled
-		case v05MetaDevRe.MatchString(ss.Title + " " + ss.Project):
-			ss.SessionClass = entry.SessionMetaDev
-		default:
-			// Unknown session provenance: leave SessionClass empty rather than
-			// assuming direct_human.
-			continue
+		if cls, _ := entry.ClassifySessionStructural(entry.SessionStructuralInput{
+			SessionID: sid, Title: ss.Title, Project: ss.Project, Cwd: ss.Cwd,
+			FirstMsgOrigin: ss.FirstMsgOrigin, FirstMsgRelay: ss.FirstMsgRelay, ByPersona: ss.ByPersona,
+		}, nil); cls.Valid() {
+			ss.SessionClass = cls
+		} else {
+			switch {
+			case v05ScheduledTitleRe.MatchString(ss.Title):
+				ss.SessionClass = entry.SessionScheduled
+			case v05MetaDevRe.MatchString(ss.Title + " " + ss.Project):
+				ss.SessionClass = entry.SessionMetaDev
+			default:
+				// Unknown session provenance: leave SessionClass empty rather than
+				// assuming direct_human.
+				continue
+			}
 		}
 		rep.S3SessionsClassified++
 	}

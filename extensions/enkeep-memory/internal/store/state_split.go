@@ -1365,11 +1365,26 @@ func loadSplitIntoWith(dir string, st *State, opts splitLoadOptions) (*splitRunt
 		st.msSidecar = nil
 	}
 
-	missing := 0
 	var lazyMeta map[string]lazyEvidenceMeta
+	var quoteLookup entry.SessionHintLookup
 	if opts.lazyEvidence {
-		lazyMeta = map[string]lazyEvidenceMeta{}
+		if len(st.SeenSessions) == 0 && !st.quoteHintsWarmed {
+			tmp := &State{}
+			for _, f := range []string{LedgerSeenSessionsFile, LedgerSeenArchiveFile} {
+				if _, ok := man.Files[f]; ok {
+					if b, rerr := os.ReadFile(splitPath(dir, f)); rerr == nil {
+						_ = decodeSeenSessions(b, tmp)
+					}
+				}
+			}
+			if len(tmp.SeenSessions) > 0 {
+				tmp.captureSeenSessionHotSummaries()
+				st.ShareQuoteHintsFrom(tmp)
+			}
+		}
+		lazyMeta, quoteLookup = map[string]lazyEvidenceMeta{}, st.QuoteHintLookup()
 	}
+	missing := 0
 	visit := func(id string, ev []entry.Evidence) {
 		e := st.Entries[id]
 		if e == nil {
@@ -1377,7 +1392,7 @@ func loadSplitIntoWith(dir string, st *State, opts splitLoadOptions) (*splitRunt
 			return
 		}
 		if opts.lazyEvidence {
-			lazyMeta[id] = makeLazyEvidenceMeta(e, ev)
+			lazyMeta[id] = makeLazyEvidenceMeta(e, ev, quoteLookup)
 			return
 		}
 		e.Evidence = ev
