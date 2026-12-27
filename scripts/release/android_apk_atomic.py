@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import zlib
 
 MAX_VERSION_CODE = 2100000000
 
@@ -41,7 +42,7 @@ def gzip_matches_apk(gz_path, sha256):
         with gzip.open(gz_path, "rb") as unpacked:
             for chunk in iter(lambda: unpacked.read(1024 * 1024), b""):
                 decoded.update(chunk)
-    except (OSError, EOFError):
+    except (OSError, EOFError, zlib.error):
         return False
     return decoded.hexdigest() == sha256
 
@@ -61,9 +62,12 @@ def gzip_copy(apk, sha256):
         raw.flush()
         os.fsync(raw.fileno())
     decoded = hashlib.sha256()
-    with gzip.open(copy, "rb") as unpacked:
-        for chunk in iter(lambda: unpacked.read(1024 * 1024), b""):
-            decoded.update(chunk)
+    try:
+        with gzip.open(copy, "rb") as unpacked:
+            for chunk in iter(lambda: unpacked.read(1024 * 1024), b""):
+                decoded.update(chunk)
+    except (EOFError, zlib.error) as error:
+        raise ValueError("gzip copy does not decode to the APK") from error
     if decoded.hexdigest() != sha256:
         raise ValueError("gzip copy does not decode to the APK")
     return copy
@@ -79,9 +83,14 @@ def sync_directory(directory):
 
 def publish(directory, stage):
     directory, stage = Path(directory), Path(stage)
-    release = json.loads((stage / "latest.json").read_text())
+    staged_manifest = stage / "latest.json"
+    if staged_manifest.is_symlink() or not staged_manifest.is_file():
+        raise ValueError("staged manifest is missing or not a regular file")
+    release = json.loads(staged_manifest.read_text())
     validate_release(release)
     apk = stage / (release["sha256"] + ".apk")
+    if apk.is_symlink() or not apk.is_file():
+        raise ValueError("staged APK is missing or not a regular file")
     if apk.stat().st_size != release["size"] or digest_file(apk) != release["sha256"]:
         raise ValueError("uploaded APK hash or size mismatch")
     directory.mkdir(parents=True, exist_ok=True)

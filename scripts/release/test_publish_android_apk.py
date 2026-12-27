@@ -152,6 +152,27 @@ class AtomicPublicationTests(unittest.TestCase):
             with self.subTest(malformed=malformed), self.assertRaises(ValueError):
                 atomic.validate_release(malformed)
 
+    def test_republish_treats_corrupt_deflate_gzip_stream_as_corrupt_not_zlib_crash(self):
+        stage, published = self.stage(42)
+        atomic.publish(self.directory, stage)
+        gz_path = self.directory / (published["sha256"] + ".apk.gz")
+        # Valid 10-byte gzip header followed by invalid deflate block triggers zlib.error in gzip.open().read().
+        gz_path.write_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xff\xff\xff\xff\xff\xff\xff\xff")
+        self.assertFalse(atomic.gzip_matches_apk(gz_path, published["sha256"]))
+        retry_stage, _ = self.stage(42)
+        with self.assertRaisesRegex(ValueError, "corrupt"):
+            atomic.publish(self.directory, retry_stage)
+
+    def test_staged_symlink_apk_is_rejected(self):
+        stage, release = self.stage(42, b"apk-42")
+        outside = stage.parent / "outside.apk"
+        outside.write_bytes(b"apk-42")
+        staged_apk = stage / (release["sha256"] + ".apk")
+        staged_apk.unlink()
+        staged_apk.symlink_to(outside)
+        with self.assertRaisesRegex(ValueError, "staged APK"):
+            atomic.publish(self.directory, stage)
+
 
 class ApkValidationTests(unittest.TestCase):
     def setUp(self):
