@@ -276,10 +276,21 @@ func (a *runtimeApp) guardInput(ctx context.Context, id string, state *docwriter
 	if err != nil {
 		return in, err
 	}
+	hub, err := a.readHubTranscript(ctx, id)
+	if err != nil {
+		return in, err
+	}
 	for _, sg := range live.Segments {
-		if sg.Text != "" {
+		in.SpeechTo = max(in.SpeechTo, sg.End)
+		if sg.Source != "hub" { // those are counted below
 			in.SpeechSeq++
+		}
+	}
+	// What the hub heard while the role was off is speech too, Persona's echo is not.
+	for _, sg := range hub.Segments {
+		if !sg.Echo {
 			in.SpeechTo = max(in.SpeechTo, sg.End)
+			in.SpeechSeq++
 		}
 	}
 	if a.capture != nil {

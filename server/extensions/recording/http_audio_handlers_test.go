@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/extensions/recording/audioport"
+	"github.com/nwverse/persona/server/extensions/recording/capturelive"
 	"github.com/nwverse/persona/server/extensions/recording/docwriter"
 )
 
@@ -598,6 +599,10 @@ func TestAudioSocketResumeGapsSeekTimelineAndReplacement(t *testing.T) {
 	app, fa := newAudioApp(t, docs)
 	fa.spans = [][2]int64{{0, 16000}, {32000, 48000}}
 	fa.confirmed = 48000
+	var err error
+	if app.capture, err = capturelive.New(capturelive.WithToken("t"), capturelive.WithDocWriter(docs)); err != nil {
+		t.Fatal(err)
+	}
 	srv := startAudioServer(t, app)
 
 	p := dialAudioWS(t, srv, audioTestID)

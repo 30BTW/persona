@@ -355,7 +355,7 @@ func (d *fakeDocs) UpdateLive(_ context.Context, id string, fn func(*docwriter.L
 	return l, nil
 }
 
-func (d *fakeDocs) AppendHubLive(ctx context.Context, id string, sg docwriter.LiveSegment, _ bool) (docwriter.Live, int, bool, error) {
+func (d *fakeDocs) AppendHubLive(ctx context.Context, id string, sg docwriter.LiveSegment, _ bool, _ ...docwriter.SpokenSpan) (docwriter.Live, int, bool, error) {
 	l, err := d.UpdateLive(ctx, id, func(l *docwriter.Live) (bool, error) {
 		l.Segments = append(l.Segments, sg)
 		return true, nil
@@ -368,6 +368,8 @@ func (d *fakeDocs) AppendHubLive(ctx context.Context, id string, sg docwriter.Li
 	}
 	return l, len(l.Segments) - 1, back, err
 }
+
+func (d *fakeDocs) RoleAt(context.Context, string, float64) (string, error) { return "listener", nil }
 
 func (d *fakeDocs) SetLiveProblem(_ context.Context, _, code string) error {
 	d.mu.Lock()

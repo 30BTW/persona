@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/jobrelay"
 )
 
 // Wave C2c transcription bridge exit gates (Tracking #36339). Every wait is
@@ -489,53 +490,6 @@ func serveC2CReplayProviderForTest() {
 	_ = http.Serve(ln, mux)
 }
 
-// serveC2CFloodProviderForTest floods one large frame after ready, with no
-// reads needed: it forces the bridge's bounded downstream write to stall.
-func serveC2CFloodProviderForTest() {
-	ln, err := net.Listen("unix", os.Getenv("PERSONA_PLUGIN_SOCKET"))
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	cid := os.Getenv("C2C_CID")
-	if cid == "" {
-		cid = "fl"
-	}
-	payload := string(bytes.Repeat([]byte("x"), 512<<10))
-	frame, _ := json.Marshal(wire.TranscriptionFrame{Type: wire.TFSentence, Text: &payload})
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.HandleFunc("GET /transcription/{cid}/info", func(w http.ResponseWriter, r *http.Request) {
-		if r.PathValue("cid") != cid {
-			http.NotFound(w, r)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(wire.TranscriptionInfo{Protocol: wire.TranscriptionProtocol, Features: []string{wire.TranscriptionLive}})
-	})
-	mux.HandleFunc("GET /transcription/{cid}/ws", func(w http.ResponseWriter, r *http.Request) {
-		if r.PathValue("cid") != cid {
-			http.NotFound(w, r)
-			return
-		}
-		c, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer c.CloseNow()
-		ctx := r.Context()
-		ready, _ := json.Marshal(wire.TranscriptionFrame{Type: wire.TFReady})
-		if err := c.Write(ctx, websocket.MessageText, ready); err != nil {
-			return
-		}
-		for {
-			if err := c.Write(ctx, websocket.MessageText, frame); err != nil {
-				return
-			}
-		}
-	})
-	_ = http.Serve(ln, mux)
-}
-
 // serveC2CCloseWatchProviderForTest holds its transcription WebSocket open
 // until the host closes it, then signals once. /wait-closed blocks (event
 // driven) until that happens, so an upgrade-failure regression can assert the
@@ -776,32 +730,58 @@ func TestTranscriptionBridgeTokenRejection(t *testing.T) {
 	}
 }
 
-// ---- Gate 6: slow consumer hits the bounded write deadline, disconnects and reclaims. ----
+// ---- Gate 6: a live job follows the owner's choice (the rules themselves: jobrelay). ----
 
-func TestTranscriptionBridgeSlowConsumer(t *testing.T) {
-	x := newC2CHarness(t, c2cScriptConfig("c2cflood", "fl", "fl"))
-	x.waitReady("fl")
-	x.setTarget("fl/fl", "")
-	// Short, deterministic per-frame write bound for the test.
-	x.b.frameWriteWait = 150 * time.Millisecond
-
-	token := x.grant("recording")
-	cl := x.client(token)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	sess, err := cl.Dial(ctx)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
+func TestTranscriptionBridgeEndsJobsOfAnotherChoice(t *testing.T) {
+	for name, next := range map[string]*c2cResolver{
+		"another service": {ref: "tx2/tx2"},
+		"none":            {ref: "tx/tx", err: errors.New("not installed as it was named")},
+		"another install": {ref: "tx/tx", pin: "installed again"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newC2CHarness(t, c2cEchoConfig("tx"), c2cEchoConfig("tx2"))
+			x.waitReady("tx")
+			x.waitReady("tx2")
+			choice := &c2cResolver{ref: "tx/tx"}
+			x.h.opts.TranscriptionBridgeTarget = choice.resolve
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			cl := x.client(x.grant("recording"))
+			sess, err := cl.Dial(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = sess.Send(ctx, wire.TranscriptionFrame{Type: wire.TFStart, Mode: wire.TranscriptionLive})
+			for _, want := range []string{"seen", wire.TFStart} { // the service has the job
+				if f, err := sess.Read(ctx); err != nil || f.Type != want {
+					t.Fatalf("frame %+v, %v; want %s", f, err, want)
+				}
+			}
+			choice.mu.Lock()
+			choice.ref, choice.pin, choice.err = next.ref, next.pin, next.err
+			choice.mu.Unlock()
+			x.h.TranscriptionChoiceChanged()
+			if f, err := sess.Read(ctx); err != nil || f.Type != wire.TFEnd {
+				t.Fatalf("the extension was told %+v, %v; want end", f, err)
+			}
+			_ = sess.CloseNow()
+			x.waitActive(0)
+			again, err := cl.Dial(ctx)
+			if name != "another service" {
+				if err == nil {
+					t.Fatal("a job was opened without a service chosen")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer again.CloseNow()
+			if _, raw, err := again.ReadMessage(ctx); err != nil || !bytes.Contains(raw, []byte("/transcription/tx2/ws")) {
+				t.Fatalf("the next job went to %s, %v", raw, err)
+			}
+		})
 	}
-	defer sess.CloseNow()
-	x.waitActive(1)
-
-	// Never read: the bridge's downstream write stalls once the socket buffers
-	// fill. The frame write deadline closes the connection; the session and
-	// the upstream job are reclaimed.
-	x.waitActive(0)
-	c2cWaitReadError(t, sess)
-	x.waitProcIdle("fl")
 }
 
 // ---- Injection seam: StartEnv mints per-run tokens; Observe revokes on exit. ----
@@ -950,8 +930,7 @@ func c2cWSPair(t *testing.T) (srv, cli *websocket.Conn) {
 
 // TestTranscriptionBridgeRevokedAddRejects closes the revocation window between
 // authentication and session publication: add must report a grant revoked
-// before registration, and the handler's rejection teardown must cancel and
-// close both sockets exactly once and release the upstream dial.
+// before registration, and closing the rejected session must close both sockets.
 func TestTranscriptionBridgeRevokedAddRejects(t *testing.T) {
 	down, peerDown := c2cWSPair(t)
 	up, peerUp := c2cWSPair(t)
@@ -959,32 +938,12 @@ func TestTranscriptionBridgeRevokedAddRejects(t *testing.T) {
 	g := &bridgeGrant{}
 	g.revoke() // revoked before the session is registered
 
-	sessCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	doneCalls := 0
-	sess := &bridgeSession{
-		grant:  g,
-		down:   down,
-		up:     up,
-		cancel: cancel,
-		doneUp: func() { doneCalls++ },
-	}
+	sess := jobrelay.New(context.Background(), down, up, func(context.Context) bool { return true }, jobrelay.FrameWait, jobrelay.EndWait)
 	if g.add(sess) {
 		t.Fatal("add on a revoked grant must return false")
 	}
 
-	// Mirror handleWS's rejected-registration branch.
-	sess.fail()
-	if sess.doneUp != nil {
-		sess.doneUp()
-	}
-
-	if got := sessCtx.Err(); !errors.Is(got, context.Canceled) {
-		t.Fatalf("session context error = %v, want context.Canceled", got)
-	}
-	if doneCalls != 1 {
-		t.Fatalf("doneUp calls = %d, want exactly 1", doneCalls)
-	}
+	sess.Close() // as handleWS does with a rejected one
 	g.mu.Lock()
 	n := len(g.sessions)
 	revoked := g.revoked

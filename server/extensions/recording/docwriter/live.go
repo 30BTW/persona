@@ -601,8 +601,10 @@ func (s *Service) LiveAppend(ctx context.Context, id string, from int, segs []Li
 // joins the hub's own transcript and, unless the phone's text filled its time,
 // the end of the live log; at is its position there, -1 without one. The hub's
 // sentences are back with it: back says that this ended a standing problem or
-// the fallback. exact says the sentence carries the service's own times.
-func (s *Service) AppendHubLive(ctx context.Context, id string, sg LiveSegment, exact bool) (l Live, at int, back bool, err error) {
+// the fallback. exact says the sentence carries the service's own times. One said
+// while the role was off, and Persona's echo by the timeline or the spans
+// assumed, join only the hub's transcript, the echo with its mark.
+func (s *Service) AppendHubLive(ctx context.Context, id string, sg LiveSegment, exact bool, assumed ...SpokenSpan) (l Live, at int, back bool, err error) {
 	did, err := domainID(id)
 	if err != nil {
 		return Live{}, -1, false, ErrNotFound
@@ -617,11 +619,19 @@ func (s *Service) AppendHubLive(ctx context.Context, id string, sg LiveSegment, 
 	}
 	sg = cleanLive(sg)
 	sg.Source = sourceHub
+	var said *timelineInfo
+	if t != nil {
+		said = t.Timeline
+	}
+	echoed := echo.Of(said.Spoken(), sg.Start, sg.End, sg.Text, spans(assumed)...)
 	var hubErr error
 	if t.hub() {
-		hubErr = s.appendHubTranscript(ctx, did, sg, exact)
+		hubErr = s.appendHubTranscript(ctx, did, sg, exact, echoed)
 	}
 	l, at, err = s.extendLive(ctx, id, func(l Live) []LiveSegment {
+		if echoed || said.roleAt(sg.End, rec.attendanceRole()) == "off" {
+			return nil
+		}
 		var filled [][2]float64
 		for _, have := range l.Segments {
 			if have.Source == sourceDevice {
@@ -649,7 +659,7 @@ func (s *Service) AppendHubLive(ctx context.Context, id string, sg LiveSegment, 
 // appendHubTranscript adds sg to the live pass of hub_segments.json, never to a
 // final one. A meeting that began before the live pass was kept there starts it
 // with what its live log has of the hub.
-func (s *Service) appendHubTranscript(ctx context.Context, did kbdoc.DomainID, sg LiveSegment, exact bool) error {
+func (s *Service) appendHubTranscript(ctx context.Context, did kbdoc.DomainID, sg LiveSegment, exact, echoed bool) error {
 	l, _, err := s.readLive(ctx, did)
 	if err != nil {
 		return err
@@ -670,7 +680,7 @@ func (s *Service) appendHubTranscript(ctx context.Context, did kbdoc.DomainID, s
 			cur.Timing = timingSpread
 		}
 		cur.Rev, cur.Pass = cur.Rev+1, HubPassLive
-		cur.Segments = append(cur.Segments, hubSegment{Start: sg.Start, End: sg.End, Text: sg.Text, Source: sourceHub})
+		cur.Segments = append(cur.Segments, hubSegment{Start: sg.Start, End: sg.End, Text: sg.Text, Source: sourceHub, Echo: echoed})
 		slices.SortStableFunc(cur.Segments, func(a, b hubSegment) int { return cmp.Compare(a.Start, b.Start) })
 		return cur
 	})
@@ -771,12 +781,7 @@ func (s *Service) FillLiveFromDevice(ctx context.Context, id string) (l Live, ad
 	if err != nil {
 		return Live{}, 0, err
 	}
-	var said echo.Timeline
-	if t.Timeline != nil {
-		for _, sp := range t.Timeline.Speaking {
-			said.Speaking = append(said.Speaking, echo.Span{Start: sp.Start, End: sp.End, Text: sp.Text})
-		}
-	}
+	said := t.Timeline.Spoken()
 	l, at, err := s.extendLive(ctx, id, func(l Live) (add []LiveSegment) {
 		var hub [][2]float64
 		after := 0.0
@@ -804,6 +809,39 @@ func (s *Service) FillLiveFromDevice(ctx context.Context, id string) (l Live, ad
 		added = len(l.Segments) - at
 	}
 	return l, added, err
+}
+
+// RoleAt is recording id's role at recording second at.
+func (s *Service) RoleAt(ctx context.Context, id string, at float64) (string, error) {
+	did, err := domainID(id)
+	if err != nil {
+		return "", ErrNotFound
+	}
+	rec, err := s.readRecord(ctx, did)
+	if err != nil {
+		return "", err
+	}
+	t, err := rec.transcription()
+	if err != nil || t == nil {
+		return rec.attendanceRole(), err
+	}
+	return t.Timeline.roleAt(at, rec.attendanceRole()), nil
+}
+
+// Spoken is what Persona said, as the echo rule reads it.
+func (t *timelineInfo) Spoken() echo.Timeline {
+	if t == nil {
+		return echo.Timeline{}
+	}
+	return echo.Timeline{Speaking: spans(t.Speaking)}
+}
+
+func spans(said []SpokenSpan) []echo.Span {
+	out := make([]echo.Span, len(said))
+	for i, sp := range said {
+		out[i] = echo.Span{Start: sp.Start, End: sp.End, Text: sp.Text}
+	}
+	return out
 }
 
 // roleAt is the role at recording second at: the last change at or before it,

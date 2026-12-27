@@ -88,6 +88,8 @@ func (a adapterTranscribers) IsTranscriptionContribution(ref string) bool { retu
 
 func (a adapterTranscribers) TranscriptionInstall(string) string { return "" }
 
+func (a adapterTranscribers) TranscriptionChoiceChanged() {}
+
 // lockedBuf is a log both sides write into.
 type lockedBuf struct {
 	mu sync.Mutex

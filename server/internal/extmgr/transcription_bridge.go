@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/jobrelay"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -47,14 +48,10 @@ const (
 	transcriptionBridgeTokenEnv  = "PERSONA_TRANSCRIPTION_BRIDGE_TOKEN"
 )
 
-// Limits. The frame read limit mirrors transcriptionReadMost. The per-frame
-// write timeout bounds a stalled downstream consumer: coder applies the context
-// deadline to the write and closes the connection when it fires, so a slow
-// reader cannot pile unbounded memory onto the host.
+// Limits. The frame read limit mirrors transcriptionReadMost.
 const (
 	transcriptionBridgeReadMost      = 1 << 20
 	transcriptionBridgeHandshakeWait = 10 * time.Second
-	transcriptionBridgeFrameWait     = 10 * time.Second
 )
 
 // ErrBridgeTargetUnavailable says the owner's transcription choice cannot be
@@ -73,10 +70,6 @@ type transcriptionBridge struct {
 	ln        net.Listener
 	srv       *http.Server
 	consumers bridgeConsumers
-
-	// frameWriteWait bounds one downstream frame; tests shorten it to force the
-	// slow-consumer disconnect deterministically.
-	frameWriteWait time.Duration
 
 	mu       sync.Mutex
 	grants   map[string]*bridgeGrant // token hash -> live grant
@@ -117,26 +110,26 @@ type bridgeGrant struct {
 
 	mu       sync.Mutex
 	revoked  bool
-	sessions map[*bridgeSession]struct{}
+	sessions map[*jobrelay.Session]struct{}
 }
 
 // add registers a live session. It returns false when the grant was revoked
 // before registration, closing the revocation window between authentication
 // and publication; the caller must tear the fresh session down in that case.
-func (g *bridgeGrant) add(s *bridgeSession) bool {
+func (g *bridgeGrant) add(s *jobrelay.Session) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.revoked {
 		return false
 	}
 	if g.sessions == nil {
-		g.sessions = map[*bridgeSession]struct{}{}
+		g.sessions = map[*jobrelay.Session]struct{}{}
 	}
 	g.sessions[s] = struct{}{}
 	return true
 }
 
-func (g *bridgeGrant) remove(s *bridgeSession) {
+func (g *bridgeGrant) remove(s *jobrelay.Session) {
 	g.mu.Lock()
 	delete(g.sessions, s)
 	g.mu.Unlock()
@@ -151,13 +144,13 @@ func (g *bridgeGrant) revoke() {
 		return
 	}
 	g.revoked = true
-	sessions := make([]*bridgeSession, 0, len(g.sessions))
+	sessions := make([]*jobrelay.Session, 0, len(g.sessions))
 	for s := range g.sessions {
 		sessions = append(sessions, s)
 	}
 	g.mu.Unlock()
 	for _, s := range sessions {
-		s.fail()
+		s.Close()
 	}
 }
 
@@ -190,14 +183,13 @@ func (h *Manager) StartTranscriptionBridge(path string, allowedConsumers ...stri
 	}
 	_ = os.Chmod(path, 0o600)
 	b := &transcriptionBridge{
-		h:              h,
-		path:           path,
-		ln:             ln,
-		consumers:      newBridgeConsumers(allowedConsumers...),
-		frameWriteWait: transcriptionBridgeFrameWait,
-		grants:         map[string]*bridgeGrant{},
-		seqByExt:       map[string]uint64{},
-		change:         make(chan struct{}),
+		h:         h,
+		path:      path,
+		ln:        ln,
+		consumers: newBridgeConsumers(allowedConsumers...),
+		grants:    map[string]*bridgeGrant{},
+		seqByExt:  map[string]uint64{},
+		change:    make(chan struct{}),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/transcription/info", b.handleInfo)
@@ -536,36 +528,47 @@ func (b *transcriptionBridge) handleWS(w http.ResponseWriter, r *http.Request) {
 	down.SetReadLimit(transcriptionBridgeReadMost)
 	up.SetReadLimit(transcriptionBridgeReadMost)
 
-	// Create the cancellable context before publishing the session to its
-	// grant: revocation may run the instant the session is registered and must
-	// never race the assignment of cancel.
-	sessCtx, sessCancel := context.WithCancel(r.Context())
-	sess := &bridgeSession{
-		bridge: b, grant: g, down: down, up: up, doneUp: doneUp,
-		cancel: sessCancel,
-	}
+	sess := jobrelay.New(r.Context(), down, up, func(ctx context.Context) bool { return b.chooses(ctx, ref, pinned) }, jobrelay.FrameWait, jobrelay.EndWait)
 	// Revocation can land between authenticate and add. add reports it
 	// atomically; tear the fresh session down and release the upstream dial
 	// without ever counting it as active or running its pumps.
 	if !g.add(sess) {
-		sess.fail()
+		sess.Close()
 		doneUp()
 		return
 	}
 	b.addActive()
-	sess.run(sessCtx)
+	defer func() {
+		doneUp()
+		g.remove(sess)
+		b.removeActive()
+	}()
+	sess.Run()
 }
 
-// bridgeSession proxies one extension stream to one upstream job.
-type bridgeSession struct {
-	bridge *transcriptionBridge
-	grant  *bridgeGrant
-	down   *websocket.Conn
-	up     *websocket.Conn
-	doneUp func()
+// TranscriptionChoiceChanged is told that the owner's transcription choice, or
+// the installation it is pinned to, may have changed: the live jobs of a service
+// no longer chosen are ended. It does not wait for them.
+func (h *Manager) TranscriptionChoiceChanged() {
+	if !h.startedNow() || h.transcriptionBridge == nil {
+		return
+	}
+	b := h.transcriptionBridge
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, g := range b.grants {
+		g.mu.Lock()
+		for s := range g.sessions {
+			go s.EndIfUnchosen() // each by itself: one slow service holds up no other
+		}
+		g.mu.Unlock()
+	}
+}
 
-	cancel context.CancelFunc
-	once   sync.Once
+// chooses reports whether ref, installed as pinned, is the owner's choice now.
+func (b *transcriptionBridge) chooses(ctx context.Context, ref, pinned string) bool {
+	nowRef, nowPinned, err := b.resolveTarget(ctx)
+	return err == nil && nowRef == ref && nowPinned == pinned && b.checkInstall(ref, pinned) == nil
 }
 
 func (b *transcriptionBridge) addActive() {
@@ -605,76 +608,6 @@ func (b *transcriptionBridge) waitActive(ctx context.Context, want int) error {
 			return ctx.Err()
 		}
 	}
-}
-
-// run pumps both directions until one side ends. The session's cancellable
-// context and cancel func are created before publication (see handleWS).
-func (s *bridgeSession) run(ctx context.Context) {
-	defer s.finish()
-
-	var wg sync.WaitGroup
-	wg.Add(2)
-	// Extension -> provider: audio and control frames.
-	go func() {
-		defer wg.Done()
-		for {
-			typ, data, err := s.down.Read(ctx)
-			if err != nil {
-				s.fail()
-				return
-			}
-			if err := s.up.Write(ctx, typ, data); err != nil {
-				s.fail()
-				return
-			}
-		}
-	}()
-	// Provider -> extension: results. Each write has a bounded timeout; a
-	// stalled reader makes coder close the downstream connection, ending the
-	// session and reclaiming the upstream job. The bridge never buffers more
-	// than the one frame in flight here, so memory stays bounded.
-	go func() {
-		defer wg.Done()
-		for {
-			typ, data, err := s.up.Read(ctx)
-			if err != nil {
-				s.fail()
-				return
-			}
-			wctx, wc := context.WithTimeout(ctx, s.bridge.frameWriteWait)
-			err = s.down.Write(wctx, typ, data)
-			wc()
-			if err != nil {
-				s.fail()
-				return
-			}
-		}
-	}()
-	wg.Wait()
-}
-
-// fail requests teardown once: cancel work and force-close both sockets.
-func (s *bridgeSession) fail() {
-	s.once.Do(func() {
-		if s.cancel != nil {
-			s.cancel()
-		}
-		_ = s.down.CloseNow()
-		_ = s.up.CloseNow()
-	})
-}
-
-// finish runs after both pumps exit and releases the upstream request exactly
-// once, then removes the session from its grant and the active count.
-func (s *bridgeSession) finish() {
-	s.fail()
-	if s.doneUp != nil {
-		s.doneUp()
-	}
-	if s.grant != nil {
-		s.grant.remove(s)
-	}
-	s.bridge.removeActive()
 }
 
 func writeBridgeError(w http.ResponseWriter, status int, code, msg string) {

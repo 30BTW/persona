@@ -79,9 +79,6 @@ func TestMain(m *testing.M) {
 	case "c2creplay":
 		serveC2CReplayProviderForTest()
 		return
-	case "c2cflood":
-		serveC2CFloodProviderForTest()
-		return
 	case "c2cclosewatch":
 		serveC2CCloseWatchProviderForTest()
 		return

@@ -97,6 +97,15 @@ func (r *Ready) Changed() {
 	r.dictation.changed()
 }
 
+// TranscribersChanged is Changed for the transcribers there are, nil for none, which also end the live jobs of a
+// contribution no longer chosen: no more of a meeting's audio goes to it.
+func (r *Ready) TranscribersChanged(now Transcribers) {
+	r.Changed()
+	if now != nil {
+		now.TranscriptionChoiceChanged()
+	}
+}
+
 // Reset: the transcribers changed. No answer stands until one is asked.
 func (r *Ready) Reset() {
 	r.meetings.reset()

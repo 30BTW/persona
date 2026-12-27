@@ -159,6 +159,8 @@ func (f *fakeTranscriber) TranscriptionDial(ctx context.Context, ref string) (*w
 	return c, func() {}, nil
 }
 
+func (f *fakeTranscriber) TranscriptionChoiceChanged() {}
+
 func (f *fakeTranscriber) IsTranscriptionContribution(ref string) bool {
 	return ref == "" || ref == "acme/tx"
 }

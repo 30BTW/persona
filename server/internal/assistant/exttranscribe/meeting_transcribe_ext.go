@@ -20,6 +20,9 @@ type Transcribers interface {
 	// TranscriptionInstall is the installation of the extension ref names ("" when it names none): it changes when the
 	// extension is uninstalled and installed again (or another one is installed with its id), never on an upgrade.
 	TranscriptionInstall(ref string) string
+	// TranscriptionChoiceChanged says the meetings' choice, or the installation it is pinned to, may have changed: the
+	// live jobs of one no longer chosen are ended. It does not wait for them.
+	TranscriptionChoiceChanged()
 }
 
 // The extensions in this process are the manager's transcribers.

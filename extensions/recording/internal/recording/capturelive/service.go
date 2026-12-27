@@ -83,6 +83,7 @@ type Service struct {
 	// markMu is taken last, also under liveMu or a run's own lock.
 	markMu    sync.Mutex
 	liveMarks map[string]liveMark
+	spans     map[string]*speakingSpan
 
 	// streams tracks open feed connections for deterministic drain.
 	feedMu sync.Mutex
@@ -147,6 +148,7 @@ func New(opts ...Option) (*Service, error) {
 		recs:            map[string]*recordingState{},
 		liveRuns:        map[string]*LiveTranscriber{},
 		liveMarks:       map[string]liveMark{},
+		spans:           map[string]*speakingSpan{},
 		feeds:           map[*feedConn]struct{}{},
 		subs:            map[string]map[*feedSubscription]struct{}{},
 		interims:        map[string]*LiveInterim{},

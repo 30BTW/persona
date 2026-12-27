@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -116,13 +117,37 @@ type settingsTranscribers struct {
 	err   error
 	calls []string
 	hook  func(context.Context, string)
+	moved func()
+}
+
+func (f *settingsTranscribers) TranscriptionChoiceChanged() { f.moved() }
+
+// The extension manager, which holds the live jobs, is told of another choice once it is in effect: by the settings,
+// by an extension's own switch, and when the installed extensions change.
+func TestTheJobsAreToldOfAnotherTranscriptionChoice(t *testing.T) {
+	s := newTestService(t, newFakeHub().withMachine())
+	f := newSettingsTranscribers()
+	s.trans = f
+	var told []string
+	f.moved = func() {
+		ref, _, _ := s.transcriptionTarget(t.Context())
+		told = append(told, ref)
+	}
+	transcriptionSettingsRequest(t, s, "PUT", "", `{"meeting_transcription_extension":"example/text"}`, 200)
+	if _, err := s.meetingTranscriptionChoice(t.Context(), assistantwire.MeetingTranscriptionChoose{Set: true, Extension: "example/text"}); err != nil {
+		t.Fatal(err)
+	}
+	s.transcriptionReadinessChanged()
+	if want := []string{"example/text", "", ""}; !slices.Equal(told, want) {
+		t.Fatalf("told with the choice %q, want %q", told, want)
+	}
 }
 
 // ConnectorTool: none of its tools is a connector's.
 func (f *settingsTranscribers) ConnectorTool(string) bool { return false }
 
 func newSettingsTranscribers() *settingsTranscribers {
-	return &settingsTranscribers{info: extwire.TranscriptionInfo{Protocol: extwire.TranscriptionProtocol, Features: []string{extwire.TranscriptionLive, extwire.TranscriptionReplay}}}
+	return &settingsTranscribers{moved: func() {}, info: extwire.TranscriptionInfo{Protocol: extwire.TranscriptionProtocol, Features: []string{extwire.TranscriptionLive, extwire.TranscriptionReplay}}}
 }
 
 func (f *settingsTranscribers) TranscriptionInfo(ctx context.Context, ref string) (extwire.TranscriptionInfo, error) {

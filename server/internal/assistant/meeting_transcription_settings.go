@@ -118,9 +118,9 @@ func (s *Service) transcriptionReadyTold() {
 	broadcastSettingsChanged(s.runCtx(), s)
 }
 
-// transcriptionReadinessChanged: the extensions' registry or the recording extension changed: the answers are asked again
-// (and stand meanwhile).
-func (s *Service) transcriptionReadinessChanged() { s.transcriptionReady.Changed() }
+// transcriptionReadinessChanged: the extensions' registry, the recording extension or the owner's choice changed: the
+// answers are asked again (and stand meanwhile), and live jobs of a contribution no longer chosen end.
+func (s *Service) transcriptionReadinessChanged() { s.transcriptionReady.TranscribersChanged(s.trans) }
 
 // transcriptionSettingsChanged: the settings changed; only another choice of contribution drops an answer.
 func (s *Service) transcriptionSettingsChanged(ctx context.Context) {

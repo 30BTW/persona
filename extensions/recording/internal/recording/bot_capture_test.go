@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -119,7 +121,13 @@ func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(wire.TranscriptionInfo{Protocol: wire.TranscriptionProtocol, Features: []string{wire.TranscriptionLive}})
 		return
 	}
-	if r.URL.Path == audioport.PathState || r.URL.Path == audioport.PathSync {
+	if r.URL.Path == audioport.PathAppend {
+		from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
+		pcm, _ := io.ReadAll(r.Body)
+		id := r.URL.Query().Get("id")
+		h.audio[id] = max(h.audio[id], float64(from+int64(len(pcm)/2))/audioRate)
+	}
+	if r.URL.Path == audioport.PathAppend || r.URL.Path == audioport.PathState || r.URL.Path == audioport.PathSync {
 		held := int64(h.audio[r.URL.Query().Get("id")] * audioRate)
 		spans := [][2]int64{}
 		if held > 0 {

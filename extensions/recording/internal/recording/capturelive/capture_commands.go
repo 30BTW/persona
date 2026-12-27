@@ -38,7 +38,8 @@ type cardDocWriter interface {
 type liveLogDocWriter interface {
 	ReadLiveDoc(ctx context.Context, id string) (docwriter.Live, error)
 	UpdateLive(ctx context.Context, id string, fn func(*docwriter.Live) (bool, error)) (docwriter.Live, error)
-	AppendHubLive(ctx context.Context, id string, sg docwriter.LiveSegment, exact bool) (l docwriter.Live, at int, back bool, err error)
+	AppendHubLive(ctx context.Context, id string, sg docwriter.LiveSegment, exact bool, assumed ...docwriter.SpokenSpan) (l docwriter.Live, at int, back bool, err error)
+	RoleAt(ctx context.Context, id string, at float64) (string, error)
 	SetLiveProblem(ctx context.Context, id, code string) error
 	StartLiveFallback(ctx context.Context, id string) (on bool, err error)
 	FillLiveFromDevice(ctx context.Context, id string) (l docwriter.Live, added int, err error)

@@ -37,6 +37,8 @@ func (*speechExtensions) IsTranscriptionContribution(ref string) bool { return r
 
 func (e *speechExtensions) TranscriptionInstall(string) string { return e.install }
 
+func (*speechExtensions) TranscriptionChoiceChanged() {}
+
 // The assistant loads its recording bridge while it is made, before the extensions are there (assistant.Main). The
 // bridge an extension run is given still reaches the speech extension the owner chose, and the one that replaces it.
 func TestRecordingBridgeReachesExtensionsAttachedLater(t *testing.T) {

@@ -180,6 +180,9 @@ func (a *recordingAPI) handlePut(w http.ResponseWriter, r *http.Request) {
 		if writer, ok := a.app.docs.(audioTranscriptionWriter); ok && writer != nil {
 			_ = writer.MergeTranscriptionTimeline(r.Context(), r.PathValue("id"), &tl)
 		}
+		if a.app.capture != nil {
+			a.app.capture.TimelineTold(r.Context(), r.PathValue("id"), tl, true)
+		}
 	}
 	if a.app.capture != nil && out.Status == docwriter.StatusStored && out.Transcription == docwriter.TranscriptionHub {
 		a.app.capture.DeviceUploaded(r.Context(), r.PathValue("id"))

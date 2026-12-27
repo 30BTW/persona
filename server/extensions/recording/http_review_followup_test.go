@@ -191,12 +191,11 @@ func (r *reviewTranscriber) Dial(context.Context) (capturelive.TranscriptionSess
 	return r.session, nil
 }
 
-func newReviewCapture(t *testing.T, docs *fakeMediaDocs, session *reviewTranscriptionSession) *capturelive.Service {
+func newReviewCapture(t *testing.T, session *reviewTranscriptionSession) *capturelive.Service {
 	t.Helper()
 	cap, err := capturelive.New(
 		capturelive.WithToken("review-token"),
 		capturelive.WithTranscriber(&reviewTranscriber{session: session}),
-		capturelive.WithDocWriter(docs),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +208,7 @@ func TestStopSerializesWithInFlightPCMWrite(t *testing.T) {
 	fa, client := newFakeAudio(t)
 	session := newReviewTranscriptionSession()
 	session.setLabel("one")
-	cap := newReviewCapture(t, docs, session)
+	cap := newReviewCapture(t, session)
 	app := &runtimeApp{docs: docs, audio: client, capture: cap}
 	srv := startAudioServer(t, app)
 	p := dialAudioWS(t, srv, audioTestID)
@@ -268,7 +267,7 @@ func TestReplacedSocketLateDetachKeepsNewInterim(t *testing.T) {
 	_, client := newFakeAudio(t)
 	session := newReviewTranscriptionSession()
 	session.setLabel("old")
-	cap := newReviewCapture(t, docs, session)
+	cap := newReviewCapture(t, session)
 	app := &runtimeApp{docs: docs, audio: client, capture: cap}
 	srv := startAudioServer(t, app)
 
@@ -347,7 +346,7 @@ func TestReadLoopRechecksStopBeforeWritingPCM(t *testing.T) {
 	docs := audioRecordMeta(audioTestID, docwriter.KindMeeting, 0)
 	fa, client := newFakeAudio(t)
 	session := newReviewTranscriptionSession()
-	cap := newReviewCapture(t, docs, session)
+	cap := newReviewCapture(t, session)
 	app := &runtimeApp{docs: docs, audio: client, capture: cap}
 	srv := startAudioServer(t, app)
 	p := dialAudioWS(t, srv, audioTestID)

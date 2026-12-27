@@ -83,6 +83,8 @@ func (f *fakeTranscribers) IsTranscriptionContribution(string) bool { return tru
 
 func (f *fakeTranscribers) TranscriptionInstall(string) string { return "" }
 
+func (f *fakeTranscribers) TranscriptionChoiceChanged() {}
+
 // held are the ids of the jobs that hold a place in jobs now, read under its lock.
 func held(jobs *Jobs) []string {
 	jobs.mu.Lock()

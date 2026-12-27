@@ -200,8 +200,8 @@ func (d captureDocs) UpdateLive(ctx context.Context, id string, fn func(*docwrit
 	return l, err
 }
 
-func (d captureDocs) AppendHubLive(ctx context.Context, id string, sg docwriter.LiveSegment, exact bool) (docwriter.Live, int, bool, error) {
-	l, at, back, err := d.Service.AppendHubLive(ctx, id, sg, exact)
+func (d captureDocs) AppendHubLive(ctx context.Context, id string, sg docwriter.LiveSegment, exact bool, assumed ...docwriter.SpokenSpan) (docwriter.Live, int, bool, error) {
+	l, at, back, err := d.Service.AppendHubLive(ctx, id, sg, exact, assumed...)
 	if at >= 0 {
 		d.app.onLiveLines(id)
 	}

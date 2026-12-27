@@ -60,6 +60,10 @@ func (f *fakeStateDocs) ReadRecordingState(_ context.Context, id string) (*docwr
 	}, nil
 }
 
+func (f *fakeStateDocs) ReadHubTranscript(context.Context, string) (docwriter.HubTranscript, error) {
+	return docwriter.HubTranscript{}, nil
+}
+
 func (f *fakeStateDocs) ReadLiveDoc(context.Context, string) (docwriter.Live, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
