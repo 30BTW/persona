@@ -86,8 +86,8 @@ func TestCodexRemoteInterruptWaitsForLiveTurn(t *testing.T) {
 		return nil, false
 	}
 	f.mu.Unlock()
-	start := time.Now()
-	if !n.interruptCodexActiveTurn(context.Background(), remoteRaw) || time.Since(start) >= 350*time.Millisecond {
+	defer n.execution().Writes().Take(remoteRaw)() // whoever quits an Agent holds it already
+	if start := time.Now(); !n.interruptCodexActiveTurn(context.Background(), remoteRaw) || time.Since(start) >= 350*time.Millisecond {
 		t.Fatalf("interrupt should return as soon as the completed turn is observed, took %v", time.Since(start))
 	}
 }

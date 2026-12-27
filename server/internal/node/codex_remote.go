@@ -16,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
@@ -106,6 +107,7 @@ type codexRemote struct {
 	spec       proto.CodexServer
 	generation string
 	wire       *codexConn
+	turns      codexdaemon.TurnDriver // stops this connection's turns; set with the connection
 	socket     *websocket.Conn
 	// cdxWrap is the stable engine Remote adapter for this connection; the
 	// engine compares owners by interface identity across two reads.
@@ -200,6 +202,7 @@ func (n *Node) ensureCodexRemote(ctx context.Context, spec proto.CodexServer) {
 	r.attempted(spec, now, print)
 	cctx, cancel := context.WithCancel(ctx)
 	c := &codexRemote{n: n, spec: spec, generation: newUUID(), ctx: cctx, cancel: cancel, done: make(chan struct{}), threads: map[string]remoteThread{}, asks: map[string]*remoteAsk{}, finished: map[string]bool{}}
+	c.turns = codexdaemon.NewTurnDriver(c)
 	r.remotes[spec.ID] = c
 	r.mu.Unlock()
 	if old != nil {
@@ -1575,60 +1578,31 @@ func (c *codexRemote) turnState(ctx context.Context, thread string) (string, boo
 	return turn, interrupted, true
 }
 
-func (n *Node) interruptCodex(ctx context.Context, id string) error {
-	defer n.execution().Writes().Take(id)()
-	c, t, err := n.codexOwnerCtx(ctx, id)
-	if errors.Is(err, errCodexNoOwner) {
-		if src, ok := n.codexSource(id); ok && codexDesktopChat(src) {
-			return n.interruptCodexDesktop(ctx, src)
-		}
-	}
-	if err != nil {
-		return codexOwnerRefusal(err, "仅查看")
-	}
-	if t.turn == "" && t.parent == "" {
-		t.turn = c.activeTurn(ctx, t.id) // a turn already running when Persona joined (codex_daemon.go)
-	}
-	if t.turn == "" || t.parent != "" {
-		return refusal("codex_read_only", "没有可停止的已观察轮次", nil)
-	}
-	return c.wire.call(ctx, "turn/interrupt", map[string]any{"threadId": t.id, "turnId": t.turn}, nil)
+// SeenTurn, ReadTurn and Call are what the connection's own turn driver works with (codexdaemon.TurnConn).
+func (c *codexRemote) SeenTurn(thread string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.threads[thread].turn
 }
 
-// interruptCodexActiveTurn interrupts a running app-server turn without acquiring n.typing.lock, for callers like
-// quitAgent that already hold it; returns true when turn/interrupt was sent (#12389).
+func (c *codexRemote) ReadTurn(ctx context.Context, thread string) string {
+	return c.activeTurn(ctx, thread)
+}
+
+func (c *codexRemote) Call(ctx context.Context, method string, params, reply any) error {
+	return c.wire.call(ctx, method, params, reply)
+}
+
+func (n *Node) interruptCodex(ctx context.Context, id string) error {
+	_, err := codexTurn{n}.Interrupt(ctx, agentexec.SessionBinding(id), agentexec.InterruptRequest{})
+	return err
+}
+
+// interruptCodexActiveTurn stops a running app-server turn for callers like quitAgent that already hold n.typing.lock;
+// returns true when turn/interrupt was taken (#12389).
 func (n *Node) interruptCodexActiveTurn(ctx context.Context, id string) bool {
 	c, t, err := n.codexOwnerCtx(ctx, id)
-	if err != nil {
-		return false
-	}
-	c.mu.Lock()
-	tid, turn, parent := t.id, t.turn, t.parent
-	c.mu.Unlock()
-	if tid == "" || parent != "" {
-		return false
-	}
-	ictx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	if turn == "" {
-		turn = c.activeTurn(ictx, tid)
-	}
-	if turn == "" {
-		return false
-	}
-	if c.wire.call(ictx, "turn/interrupt", map[string]any{"threadId": tid, "turnId": turn}, nil) != nil {
-		return false
-	}
-	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline) && ctx.Err() == nil; {
-		c.mu.Lock()
-		idle := c.threads[tid].turn == ""
-		c.mu.Unlock()
-		if idle {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	return true
+	return err == nil && t.id != "" && t.parent == "" && c.turns.StopSoon(ctx, t.id)
 }
 
 func (c *codexRemote) message(m codexMessage) {

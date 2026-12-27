@@ -25,10 +25,6 @@ func codexNativeQueueIn(home string, pass *codexListPass) (map[string][]string, 
 	return texts, err
 }
 
-func codexNativeQueueItems(home string) (texts map[string][]string, clientIDs map[string][]string, hasDB bool, err error) {
-	return codexNativeQueueItemsIn(home, nil)
-}
-
 func codexNativeQueueItemsIn(home string, pass *codexListPass) (texts map[string][]string, clientIDs map[string][]string, hasDB bool, err error) {
 	var db string
 	if pass != nil {
@@ -49,10 +45,6 @@ func (n *Node) codexSessionIDFor(home, threadID string) string {
 
 func (n *Node) noteCodexQueued(sessionID, home, threadID, clientID string, source int) {
 	n.cdxDriver().NoteCodexQueued(sessionID, home, threadID, clientID, source)
-}
-
-func (n *Node) markCodexQueuedConsumed(sessionID, clientID string) {
-	n.cdxDriver().MarkCodexQueuedConsumed(sessionID, clientID)
 }
 
 func (n *Node) markCodexQueuedWithdrawn(sessionID, clientID string) bool {

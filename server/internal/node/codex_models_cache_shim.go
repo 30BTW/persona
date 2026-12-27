@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodel"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -34,26 +33,9 @@ func readCodexConfigDefault(home string) (model, effort string) {
 	return codexmodel.ReadConfigDefault(home)
 }
 
-// readCodexConfigTopLevel reads top-level `model`, `model_reasoning_effort`, and `model_catalog_json` from <home>/config.toml without touching it.
-func readCodexConfigTopLevel(home string) (model, effort, catalog string) {
-	return codexmodel.ReadConfigTopLevel(home)
-}
-
 // readCodexConfigRawModel reads the raw top-level `model` from <home>/config.toml, even when it fails ValidModelID.
 func readCodexConfigRawModel(home string) string {
 	return codexmodel.ReadConfigRawModel(home)
-}
-
-func readCodexConfigTopLevelAll(home string) (model, rawModel, effort, catalog string) {
-	return codexmodel.ReadConfigTopLevelAll(home)
-}
-
-func matchCachedModelSlug(entries []codexCachedModel, query string, visibleOnly bool) string {
-	leaf := make([]codexmodel.CachedModel, len(entries))
-	for i, m := range entries {
-		leaf[i] = m.CachedModel
-	}
-	return codexmodel.MatchSlug(leaf, query, visibleOnly)
 }
 
 // suggestCodexModelSlug suggests a valid model ID when raw appears to be a display name or contains outer spaces.
@@ -110,12 +92,6 @@ func readCodexHomeModelEfforts(home string) (map[string]codexModelEfforts, bool)
 		out[k] = codexModelEfforts{levels: v.Levels, def: v.Def, tiers: v.Tiers}
 	}
 	return out, len(out) > 0
-}
-
-// reconcileCodexEffort picks a valid effort on meta when a model switch leaves the previous effort incompatible.
-// The decision lives in agentexec/codex; this adapts the connection's unexported model record.
-func reconcileCodexEffort(meta codexModelEfforts) string {
-	return codex.ReconcileEffort(meta.metadata())
 }
 
 func (n *Node) codexAppLauncherModels(ctx context.Context, refresh bool) (proto.LauncherModels, error) {

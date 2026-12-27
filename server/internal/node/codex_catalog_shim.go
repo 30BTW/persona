@@ -260,10 +260,6 @@ func codexVersionAt(ctx context.Context, exe string) string {
 	return codexProbe.VersionAt(ctx, exe)
 }
 
-// parseCodexVersion reads `codex --version`'s version word ("0.167.0", or
-// "0.168.0-" for a prerelease); "" when none.
-func parseCodexVersion(out string) string { return codexmodel.ParseVersion(out) }
-
 // codexReadsCatalog reports whether a codex of version reads a provider's catalog by default.
 func codexReadsCatalog(version string) bool { return codexmodel.ReadsCatalog(version) }
 

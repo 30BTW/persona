@@ -38,7 +38,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/telemetry"
-	"github.com/nwverse/persona/server/internal/wireids"
 	"github.com/nwverse/persona/server/internal/writeboundary"
 )
 
@@ -1297,12 +1296,12 @@ func (n *Node) assistantInterruptRuntime(ctx context.Context, id string, sourceR
 }
 
 // interruptRuntimeTurn stops just the turn, through h's own driver. Only an explicit Stop revokes startup authorizations.
-func (n *Node) interruptRuntimeTurn(ctx context.Context, h *runtimeConn, id string, interactive bool, sourceReason ...string) (bool, error) {
+func (n *Node) interruptRuntimeTurn(ctx context.Context, h *runtimeConn, id string, interactive bool, sourceReason ...string) (agentexec.InterruptOutcome, error) {
 	if h != nil && h.quarantined() {
-		return false, runtimeextras.ErrRuntimeQuarantined(h.label())
+		return 0, runtimeextras.ErrRuntimeQuarantined(h.label())
 	}
 	if _, err := n.runtimes.checkDispatchCtx(h, id, isAgyDesktopSessionID(id), runtimeDispatchFrom(ctx)); err != nil {
-		return false, err
+		return 0, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeCallTimeout)
 	defer cancel()
@@ -1314,9 +1313,9 @@ func (n *Node) interruptRuntimeTurn(ctx context.Context, h *runtimeConn, id stri
 	driver := h.driverHello.Driver()
 	h.mu.Unlock()
 	finishAgy := n.runtimes.agyWorkBegin(h, "session.interrupt", id)
-	outcome, err := driver.Interrupt(cctx, agentexec.Binding{SessionID: wireids.SessionID(id)}, agentexec.InterruptRequest{Interactive: interactive, Source: source, Reason: reason})
+	outcome, err := driver.Interrupt(cctx, agentexec.SessionBinding(id), agentexec.InterruptRequest{Interactive: interactive, Source: source, Reason: reason})
 	finishAgy(err, outcome == agentexec.InterruptSettled)
-	return outcome == agentexec.InterruptSettled, err
+	return outcome, err
 }
 
 // closeUnattestedRuntimeSession immediately terminates a runtime session that failed origin attestation or

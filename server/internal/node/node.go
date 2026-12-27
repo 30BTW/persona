@@ -1894,11 +1894,23 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		result.PreviousSessionID = clearPreviousID
 		return result, nil
 	}
-	// A session a connected runtime lists is the runtime's, also when its thread is in this machine's own Codex inventory
-	// (a Codex CLI process the runtime hosts): its calls go on to the runtime below, unless a manager-leased route
-	// explicitly selects an app-server or terminal route (#12604).
+	runtimeMethod := method // what a runtime below is looked up for
+	if method == "session.interrupt" {
+		if owner, session, err := n.turnOwner(ctx, p.SessionID, route, hasRoute); err != nil {
+			return nil, err
+		} else if owner != nil {
+			var asked runtimeCallParams
+			_ = json.Unmarshal(params, &asked)
+			outcome, err := owner.Interrupt(ctx, session, agentexec.InterruptRequest{Interactive: asked.Interactive, Source: asked.Source, Reason: asked.Reason})
+			if err != nil {
+				return nil, err
+			}
+			return sessionexec.InterruptReply(outcome == agentexec.InterruptCancelling, outcome == agentexec.InterruptSettled), nil
+		}
+		runtimeMethod = "" // no connection has the turn: that is settled, and only the terminals and the assistant are left
+	}
 	forceAppServer := hasRoute && route.Kind == proto.SessionRouteAppServer
-	if forceAppServer || (!hasRoute && func() bool { h, _, _ := n.runtimes.belongs(p.SessionID); return h == nil }() && n.externalCodex(p.SessionID)) {
+	if n.codexServes(p.SessionID, route, hasRoute) {
 		switch method {
 		case "session.keys", "session.screen", "session.screen.before", "terminal.watch", "session.close", "session.rename", "assistant.send":
 			return nil, refusal("codex_read_only", codexNoTerminal, nil)
@@ -1960,8 +1972,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				return ok(n.codexDesktopModes(ctx, p.SessionID, src, p.Model, p.PermissionMode, p.Effort))
 			}
 			return nil, refusal("codex_read_only", codexNoTerminal, nil)
-		case "session.interrupt":
-			return ok(n.interruptCodex(ctx, p.SessionID))
 		}
 	}
 	// Before the runtimes: a session another tool owns is refused, not handed on. Neither closes the agent's pane
@@ -2121,7 +2131,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, n.runtimeAway(ctx, label)
 		}
 		return n.sessionStopCheck(ctx, p.SessionID)
-	} else if h, gen, memRev, err := n.runtimeForGen(ctx, method, p.SessionID); err != nil {
+	} else if h, gen, memRev, err := n.runtimeForGen(ctx, runtimeMethod, p.SessionID); err != nil {
 		return nil, err
 	} else if h != nil {
 		if hasSelectedSkills {

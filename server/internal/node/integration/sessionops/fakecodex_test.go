@@ -24,6 +24,7 @@ type appServer struct {
 	mu         sync.Mutex
 	socket     *websocket.Conn
 	turn       string   // the turn that runs in the thread, "" none
+	parent     string   // the thread it is a subagent of, "" none
 	interrupts []string // the parameters of each turn/interrupt
 	refusal    any      // the error a turn/interrupt is answered with, nil for none
 	hangsUp    bool     // a turn/interrupt closes the connection instead of an answer
@@ -128,6 +129,9 @@ func (s *appServer) answer(method string, params json.RawMessage) (answer map[st
 		}
 		_ = json.Unmarshal(params, &read)
 		row := map[string]any{"id": thread, "name": s.name, "cwd": s.n.codexHome, "status": map[string]any{"type": "idle"}}
+		if s.parent != "" {
+			row["parentThreadId"] = s.parent
+		}
 		if s.turn != "" {
 			row["status"] = map[string]any{"type": "active", "activeFlags": []string{}}
 			if read.IncludeTurns {

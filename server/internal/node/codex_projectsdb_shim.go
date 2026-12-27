@@ -32,11 +32,6 @@ func newCodexAppProject(name string, roots []string) codexAppProject {
 	return appdb.NewCodexAppProject(name, roots)
 }
 
-// newCodexProjectMigration builds a migration marker for the migration fixtures.
-func newCodexProjectMigration(migrated, readMigrated bool, pending []string) codexProjectMigration {
-	return appdb.NewMigration(migrated, readMigrated, pending)
-}
-
 // Projects move independently of thread assignments from the desktop state file into Codex's database. Both
 // catalogs are needed during that migration, including projects with no chats. A mapped native row replaces its
 // legacy row; native positions lead, followed by the still-unmigrated projects in their saved sidebar order.
@@ -49,10 +44,6 @@ func codexGlobalStateExists(home string) bool { return appdb.GlobalStateExists(h
 
 func readCodexDesktopProjectSnapshot(home, stateDB, stateJSON, db string) (codexProjectSnapshot, error) {
 	return appdb.ReadDesktopSnapshot(context.Background(), home, stateDB, stateJSON, db, codexSQLiteProgram)
-}
-
-func readCodexNativeProjects(ctx context.Context, db string) (map[string]codexAppProject, []string, bool, error) {
-	return appdb.ReadNativeProjects(ctx, db, codexSQLiteProgram)
 }
 
 // codexProjectCatalog is the per-home refresh cache. Its state machine lives

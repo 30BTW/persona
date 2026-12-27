@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -283,6 +284,22 @@ func (n *Driver) InterruptCodexDesktop(ctx context.Context, src Source) error {
 	}
 	n.notifyCodex()
 	return nil
+}
+
+// chatTurn interrupts the turn of one chat of the App.
+type chatTurn struct {
+	driver *Driver
+	chat   Source
+}
+
+// ChatTurn is the interrupter of the chat src. The App answers that it took the request, not that the turn ended.
+func (n *Driver) ChatTurn(src Source) agentexec.Interrupter { return chatTurn{n, src} }
+
+func (t chatTurn) Interrupt(ctx context.Context, _ agentexec.Binding, _ agentexec.InterruptRequest) (agentexec.InterruptOutcome, error) {
+	if err := t.driver.InterruptCodexDesktop(ctx, t.chat); err != nil {
+		return 0, err
+	}
+	return agentexec.InterruptRequested, nil
 }
 
 // The Codex App's threads are listed like its sidebar: grouped by its projects, newest first, and those of the last

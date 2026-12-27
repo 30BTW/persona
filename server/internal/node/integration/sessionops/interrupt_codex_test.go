@@ -51,6 +51,48 @@ func TestInterruptCodexTurn(t *testing.T) {
 	})
 }
 
+// A subagent's turn is its parent's to stop: the app-server is not asked to stop it.
+func TestInterruptCodexSubagent(t *testing.T) {
+	n := startNode(t, nil)
+	s := n.startAppServer("one", "turn-1")
+	s.parent = "99999999-2222-4333-8444-555555555555"
+	n.configure(s.as("one"))
+	n.untilRow("the subagent's thread", thread, func(row proto.Session) bool { return row.Title == s.name })
+	s.stops(t, nil, notSent("codex_read_only", "没有可停止的已观察轮次"))
+}
+
+// Another session's urgent message breaks into a thread's turn. The turn is stopped once, whether it began before the
+// node connected or after, and the message waits. When the app-server refuses, the sender reads that the session is busy.
+func TestUrgentMessageInterruptsCodexTurn(t *testing.T) {
+	breakIn := map[string]any{"text": "now", "client_msg_id": "m-1", "a2a_priority": "p0", "a2a_interrupt": true}
+	for _, c := range []struct {
+		name, before, after string
+		refusal             any
+		want                string
+	}{
+		{"began while connected", "", "turn-1", nil, "a2a_turn_interrupted"},
+		{"began before the node connected", "turn-1", "", nil, "a2a_turn_interrupted"},
+		{"refused by the app-server", "turn-1", "", map[string]any{"code": -32600, "message": "no such turn"}, "a2a_session_busy"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			n := startNode(t, nil)
+			s := n.startAppServer("one", c.before)
+			s.refusal = c.refusal
+			n.configure(s.as("one"))
+			s.joined()
+			if c.after != "" {
+				s.begin(c.after)
+			}
+			if have := n.ask("session.a2a.send", thread, breakIn); have.code != c.want {
+				t.Errorf("the manager read %+v, want %s", have, c.want)
+			}
+			if sent := s.interrupted(); !slices.Equal(sent, []string{turnInterrupt("turn-1")}) {
+				t.Errorf("the app-server got %v, want one interrupt", sent)
+			}
+		})
+	}
+}
+
 // An app-server that goes away while it is asked to stop a turn, and one that is gone.
 func TestInterruptCodexGone(t *testing.T) {
 	for _, method := range interruptMethods {

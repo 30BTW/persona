@@ -1,9 +1,6 @@
 package nodekit
 
-import (
-	"errors"
-	"testing"
-)
+import "testing"
 
 func TestRuntimeInterruptParams(t *testing.T) {
 	if got := InterruptParams("agy-1", true); got["session_id"] != "agy-1" || got["interactive"] != true || got["source"] != nil || got["reason"] != nil {
@@ -33,20 +30,6 @@ func TestResolveCancelAndInterruptMeta(t *testing.T) {
 	}
 	if got := DefaultSourceReason([]string{"a2a_urgent", "urgent_delivery"}, "assistant_interrupt", "stop"); len(got) != 2 || got[0] != "a2a_urgent" {
 		t.Fatalf("DefaultSourceReason(explicit) = %v", got)
-	}
-}
-
-func TestRuntimeInterruptAnswer(t *testing.T) {
-	if got := InterruptAnswer(errors.New("no runtime"), false); got != nil {
-		t.Fatalf("error answer = %v, want nil", got)
-	}
-	settled, ok := InterruptAnswer(nil, true).(map[string]any)
-	if !ok || settled["ok"] != true || settled["settled"] != true || settled["state"] != nil {
-		t.Fatalf("settled answer = %v", settled)
-	}
-	cancelling, ok := InterruptAnswer(nil, false).(map[string]any)
-	if !ok || cancelling["ok"] != true || cancelling["state"] != "cancelling" || cancelling["settled"] != nil {
-		t.Fatalf("cancelling answer = %v", cancelling)
 	}
 }
 

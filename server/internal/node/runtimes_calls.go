@@ -1063,13 +1063,6 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			return map[string]any{"ok": true, "compacted": true}, nil, true
 		}
 		return runtimeextras.WithFlag(okResult(err), said, "queued"), err, true
-	case "session.interrupt":
-		if !caps.Interrupt {
-			return nil, errRuntimeUnsupported(label, "中断"), true
-		}
-		// A runtime that waited for the turn to end says so (settled); one that only asked it to stop does not.
-		settled, err := n.interruptRuntimeTurn(ctx, h, p.SessionID, p.Interactive, p.Source, p.Reason)
-		return nodekit.InterruptAnswer(err, settled), err, true
 	case "session.close":
 		if !caps.Close {
 			return nil, errRuntimeUnsupported(label, "从手机关闭"), true

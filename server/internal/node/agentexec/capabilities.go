@@ -16,6 +16,9 @@ type Binding struct {
 	Route     proto.SessionRouteRef
 }
 
+// SessionBinding is the binding of a call that needs the session alone: the driver it is made on is the owner's already.
+func SessionBinding(id string) Binding { return Binding{SessionID: wireids.SessionID(id)} }
+
 // Delivery identifies one input across retries, including a start's first message.
 type Delivery struct {
 	ClientMsgID wireids.ClientMsgID

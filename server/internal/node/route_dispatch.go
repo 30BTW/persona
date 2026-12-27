@@ -7,6 +7,8 @@ import (
 	"fmt"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -69,12 +71,6 @@ func codexOwnerRefusal(err error, fallback string) error {
 		return re
 	}
 	return refusal("codex_read_only", firstNonEmpty(err.Error(), fallback), nil)
-}
-
-// parseRouteParam extracts an optional manager-supplied `route` from RPC params.
-func parseRouteParam(params json.RawMessage) (proto.SessionRouteRef, bool) {
-	r, present, valid := runtimeextras.ParseRouteParamStrict(params)
-	return r, present && valid
 }
 
 func parseRouteParamStrict(params json.RawMessage) (proto.SessionRouteRef, bool, bool) {
@@ -343,4 +339,101 @@ func (n *Node) paneForRoute(id string, route proto.SessionRouteRef) (string, err
 		}
 	}
 	return "", routeUnavailable(route)
+}
+
+// codexServes reports whether an app-server answers for session id: the one the manager's route names, or, without a
+// route, that of a Codex which no terminal here runs. A session a connected runtime lists is the runtime's, also when
+// its thread is in this machine's own Codex inventory (a Codex CLI process the runtime hosts, #12604).
+func (n *Node) codexServes(id string, route proto.SessionRouteRef, hasRoute bool) bool {
+	if hasRoute {
+		return route.Kind == proto.SessionRouteAppServer
+	}
+	h, _, _ := n.runtimes.belongs(id)
+	return h == nil && n.externalCodex(id)
+}
+
+// turnOwner finds the connection that runs session id's turn: an app-server, else the plugin the manager's route names,
+// else the plugin that has the session. It is nil when the turn is the assistant's or a terminal's, also where a terminal
+// holds a plugin's session (Agy, Cursor). The binding names the session as the owner knows it.
+func (n *Node) turnOwner(ctx context.Context, id string, route proto.SessionRouteRef, hasRoute bool) (agentexec.Interrupter, agentexec.Binding, error) {
+	const method = "session.interrupt"
+	none := agentexec.Binding{}
+	if n.codexServes(id, route, hasRoute) {
+		return codexTurn{n}, agentexec.SessionBinding(id), nil
+	}
+	if err := n.awaitStateLoaded(ctx); err != nil || n.runtimeAssistant(id) || hasRoute && route.Kind != proto.SessionRouteRuntime {
+		return nil, none, err
+	}
+	turn, live, err := runtimeTurn{n: n, leased: hasRoute}, true, error(nil)
+	if hasRoute {
+		if turn.h, id, turn.gen, live = n.runtimeForRouteGen(route); !live {
+			return nil, none, routeUnavailable(route)
+		}
+		if turn.gen, turn.memRev, err = n.validateDesktopOwner(ctx, method, id, turn.h, turn.gen, true); err != nil {
+			return nil, none, err
+		}
+	}
+	if _, _, held := n.agyOpenCall(method, id); held {
+		return nil, none, nil
+	}
+	if !hasRoute {
+		if a, live := n.agent(id); live && a.Agent == cursorAgent {
+			return nil, none, nil
+		}
+		if turn.h, turn.gen, turn.memRev, err = n.runtimeForGen(ctx, method, id); turn.h == nil {
+			return nil, none, err
+		}
+	}
+	return turn, agentexec.SessionBinding(id), nil
+}
+
+// codexTurn interrupts a Codex thread through the driver of the app-server connection that has it, or through the Codex
+// App for a chat of the App. Which one is settled under the thread's write lock, after a message on its way in.
+type codexTurn struct{ n *Node }
+
+func (o codexTurn) Interrupt(ctx context.Context, b agentexec.Binding, req agentexec.InterruptRequest) (agentexec.InterruptOutcome, error) {
+	id := string(b.SessionID)
+	defer o.n.execution().Writes().Take(id)()
+	c, t, err := o.n.codexOwnerCtx(ctx, id)
+	if errors.Is(err, errCodexNoOwner) {
+		if src, ok := o.n.codexSource(id); ok && codexDesktopChat(src) {
+			return o.n.cdxDriver().ChatTurn(toCdxSource(src)).Interrupt(ctx, b, req)
+		}
+	}
+	if err != nil {
+		return 0, codexOwnerRefusal(err, "仅查看")
+	}
+	if t.parent != "" {
+		return 0, codexdaemon.ErrNoTurn // its parent's to stop
+	}
+	return c.turns.Interrupt(ctx, agentexec.SessionBinding(t.id), req)
+}
+
+// runtimeTurn interrupts a session of the plugin connected as h, unless h is no longer what the lookup found.
+type runtimeTurn struct {
+	n           *Node
+	h           *runtimeConn
+	gen, memRev uint64
+	leased      bool
+}
+
+func (o runtimeTurn) Interrupt(ctx context.Context, b agentexec.Binding, req agentexec.InterruptRequest) (agentexec.InterruptOutcome, error) {
+	id := string(b.SessionID)
+	desktop := isAgyDesktopSessionID(id)
+	ctx = withRuntimeDispatchCtx(ctx, o.gen, o.leased)
+	if desktop {
+		ctx = runtimeextras.WithRuntimeDesktopDispatchCtx(ctx, o.gen, o.leased, o.memRev)
+	}
+	dispatch := runtimeDispatchFrom(ctx)
+	gen, err := o.n.runtimes.checkDispatchCtx(o.h, id, desktop, dispatch)
+	if err != nil {
+		return 0, err
+	}
+	o.h.mu.Lock()
+	can := o.h.hello.Caps.Interrupt
+	o.h.mu.Unlock()
+	if !can {
+		return 0, errRuntimeUnsupported(o.h.label(), "中断")
+	}
+	return o.n.interruptRuntimeTurn(runtimeextras.PreserveRuntimeDispatchCtx(ctx, dispatch, gen), o.h, id, req.Interactive, req.Source, req.Reason)
 }

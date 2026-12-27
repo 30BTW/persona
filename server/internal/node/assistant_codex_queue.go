@@ -30,13 +30,6 @@ func assistantCodexQueueListAll(ctx context.Context, c *codexConn, threadID stri
 	return entries, err
 }
 
-// assistantCodexTurnState resolves a running turn id and the paused-after-
-// interruption flag from the app-server's thread/read, mirroring
-// codexRemote.turnState for the assistant's private connection.
-func assistantCodexTurnState(ctx context.Context, c *codexConn, threadID string) (turnID string, interrupted bool, ok bool) {
-	return nodeassistant.CodexTurnState(ctx, w123QueueCall(c), threadID)
-}
-
 // w123QueueCall adapts the codexConn wire call to the raw-JSON seam the
 // assistant package's queue reads use: the request document is decoded back
 // to the legacy map at this boundary.

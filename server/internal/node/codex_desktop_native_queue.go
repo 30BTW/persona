@@ -11,16 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 )
-
-func missingCodexDesktopBus(err error) bool {
-	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)
-}
 
 const codexQueueProbeTimeout = 3 * time.Second
 const codexQueueFailedProbeTTL = 15 * time.Second
