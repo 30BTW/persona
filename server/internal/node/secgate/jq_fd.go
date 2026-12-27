@@ -22,16 +22,10 @@ func CheckJQ(
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !afterEnd && arg == "--" {
-			if seenOperand {
-				return false
-			}
 			afterEnd = true
 			continue
 		}
 		if !afterEnd && strings.HasPrefix(arg, "--") {
-			if seenOperand {
-				return false
-			}
 			key, _, inline := strings.Cut(arg, "=")
 			// Explicitly rejects --from-file and --library-path (symmetric with sed rejecting -f/--file)
 			// so external filter/module files cannot bypass the inline env/$ENV redline or TOCTOU.
@@ -43,6 +37,9 @@ func CheckJQ(
 					return false
 				}
 			case "--indent":
+				if seenOperand {
+					return false
+				}
 				if !inline {
 					if i+1 >= len(args) {
 						return false
@@ -50,12 +47,12 @@ func CheckJQ(
 					i++
 				}
 			case "--arg", "--argjson":
-				if inline || i+2 >= len(args) {
+				if seenOperand || inline || i+2 >= len(args) {
 					return false
 				}
 				i += 2
 			case "--argfile", "--slurpfile", "--rawfile":
-				if inline || i+2 >= len(args) {
+				if seenOperand || inline || i+2 >= len(args) {
 					return false
 				}
 				files = append(files, args[i+2])
@@ -66,9 +63,6 @@ func CheckJQ(
 			continue
 		}
 		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			if seenOperand {
-				return false
-			}
 			for j := 1; j < len(arg); j++ {
 				switch arg[j] {
 				case 'r', 'R', 's', 'c', 'n', 'e', 'a', 'S', 'C', 'M', 'j', '0':
