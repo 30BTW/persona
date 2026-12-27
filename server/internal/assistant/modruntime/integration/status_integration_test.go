@@ -79,7 +79,7 @@ func TestManagerStatusFollowsPublishedModuleSwitch(t *testing.T) {
 	b := assistant.NewBusHub(assistant.BusOptions{ID: manager, Hub: server.URL, Token: "test"})
 	st := &platformtest.MemStore{}
 	s := assistant.New(assistant.Options{ID: manager, Hub: b, Store: func() assistant.Store { return st },
-		Modules: []modapi.Module{statusModule{}}})
+		Modules: []modapi.Module{statusModule{}}, ModulesOff: assistant.ReadModuleSwitch(t.Context(), st, t.Logf)})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	done := make(chan struct{})
 	go func() {

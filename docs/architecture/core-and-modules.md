@@ -840,9 +840,15 @@ and explicitly claimed by the owner (X5-A).
 - **Unclaimed / disabled / core-only**: when no claimed `extensions/health/` provider is active (or in
   `persona_without_health` / `persona_core_only` builds), all legacy writable Health routes return 404, `module.health`
   and Health capabilities are not announced, Health tools are absent, and no Health reminders run
-  (`server/internal/assistant/health_module_test.go`). Existing data stays untouched in PostgreSQL and remains
+  (`server/internal/assistant/health_module_test.go`). The phone's own health and workout tools are not part of the
+  extension: they follow the owner's Health switch alone, which the manager reports to the hub as the `phone_health`
+  capability, claimed or not (`server/internal/hub/taskcaps/phone_health.go`). Existing data stays untouched in PostgreSQL and remains
   permanently readable and exportable through the host-owned history routes below; owners can install
   `extensions/health/` and run the X5-A explicit claim migration at any time.
+- **Claiming turns Health on**: a committed claim switches the `health` module on and reports `module.health` and the
+  four Health capabilities in one status, without a restart (`Commit` in
+  `server/internal/extmgr/healthclaim`). The module is hot-reloadable. A claim that fails or is given up
+  leaves the switch as it was.
 - **History stays host-owned** (#38977). The assistant mounts `/api/v1/assistant/health/history/{intake,strength,samples}`
   and each dataset's `/export` unconditionally (`server/internal/healthhost/history`). The pages use the existing
   change-sequence cursor and include undo tombstones; export streams the same records as NDJSON. Intake and strength

@@ -13,24 +13,21 @@ func isIPadOSName(osName string) bool     { return taskcaps.IsIPadOSName(osName)
 func isIOSPhoneOSName(osName string) bool { return taskcaps.IsIOSPhoneOSName(osName) }
 func isAndroidOSName(osName string) bool  { return taskcaps.IsAndroidOSName(osName) }
 
-func (h *Hub) optInModuleDisabledFor(id string, allowed func(bool, []string, []string) bool) bool {
+func (h *Hub) healthModuleDisabled() bool {
+	m, online, _ := h.defaultManagerFeaturesState(h.defaultOwner(context.Background()))
+	return !taskcaps.HealthModuleAllowed(online, m.Capabilities, h.managerModuleFeatures(m))
+}
+
+func (h *Hub) externalReviewDisabledFor(id string) bool {
 	if id == "" {
 		id = h.defaultOwner(context.Background())
 	}
 	for _, m := range h.busRoster() {
 		if m.ID == id {
-			return !allowed(true, m.Features, h.managerModuleFeatures(m))
+			return !taskcaps.ExternalReviewModuleAllowed(true, m.Features, h.managerModuleFeatures(m))
 		}
 	}
 	return true
-}
-
-func (h *Hub) healthModuleDisabled() bool {
-	return h.optInModuleDisabledFor("", taskcaps.HealthModuleAllowed)
-}
-
-func (h *Hub) externalReviewDisabledFor(id string) bool {
-	return h.optInModuleDisabledFor(id, taskcaps.ExternalReviewModuleAllowed)
 }
 
 // phoneDeviceHints snapshots per-device OS and push kind hints outside h.mu so routing and wake helpers never acquire

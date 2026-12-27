@@ -40,6 +40,19 @@ class CoreOnlySmokeDiscoveryTests(unittest.TestCase):
                              smoke.module_connectors(), smoke.module_extensions())
                 http.assert_called_once_with("/api/v1/mail/accounts", "token")
 
+    def test_unclaimed_health_must_not_announce_its_flag(self):
+        def expect(features, loaded, present, absent):
+            with patch.object(smoke, "observe", return_value=(features, [], [])):
+                smoke.expect("", "token", loaded, present, absent, {}, {}, {})
+
+        ids = ["captures", "health"]
+        expect({"modules", "module.captures"}, ids, ids, [])
+        expect({"modules", "module.captures"}, ["captures"], ["captures"], ["health"])
+        with self.assertRaisesRegex(smoke.Failed, "module.health present"):
+            expect({"modules", "module.captures", "module.health"}, ids, ids, [])
+        with self.assertRaisesRegex(smoke.Failed, "module.captures missing"):
+            expect({"modules"}, ids, ids, [])
+
     def test_module_ids_match_all_builtin_kernel_modules(self):
         ids = set(smoke.module_ids())
         self.assertIn("imessage", ids)

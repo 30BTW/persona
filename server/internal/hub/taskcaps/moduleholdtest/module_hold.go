@@ -300,6 +300,20 @@ func RunHubScenarios(t *testing.T, h HubHarness) {
 	WantFeatures(t, "reconnected recording on", wsFeatures(), []string{"modules", "module.recording", "module.voice"}, nil)
 	primary.sendStatus(t, assistantwire.ManagerStatus{ModuleFeatures: []string{"modules", "module.voice"}})
 	WantFeatures(t, "live status disables recording", wsFeatures(), []string{"modules", "module.voice"}, []string{"module.recording"})
+
+	// The owner's Health switch turns on and off while no extension has claimed Health: the phone's health tools follow
+	// it at once, and clients hear neither module.health (a Health page that cannot open) nor the hub's own capability.
+	for _, on := range []bool{true, false} {
+		caps := []string{assistantwire.CapabilityConfigOwn}
+		if on {
+			caps = append(caps, assistantwire.CapabilityPhoneHealth)
+		}
+		primary.sendStatus(t, assistantwire.ManagerStatus{ModuleFeatures: []string{"modules", "module.voice"}, Capabilities: caps})
+		if h.HealthModuleDisabled() == on {
+			t.Fatalf("unclaimed Health with its switch on=%t: phone tools disabled=%t", on, on)
+		}
+		WantFeatures(t, "unclaimed Health", wsFeatures(), []string{"modules"}, []string{"module.health", assistantwire.CapabilityPhoneHealth})
+	}
 	primary.disconnect(t, h.WaitOffline)
 	h.AdvanceClock(5 * time.Second)
 	WantFeatures(t, "disconnect after status disable", wsFeatures(), []string{"modules", "module.voice"}, []string{"module.recording"})

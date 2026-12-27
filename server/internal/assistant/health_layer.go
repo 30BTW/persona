@@ -53,11 +53,6 @@ func (s *Service) healthWorkoutReceived(context.Context, assistantwire.StrengthW
 	return nil
 }
 
-func withHealth(caps []string, svc *Service) []string {
-	on := svc != nil && svc.healthOn()
-	return spacework.FilterHealthCapabilities(caps, on)
-}
-
 func (s *Service) healthStrengthAtlasView(v Settings) *bool {
 	if !s.healthOn() {
 		return nil

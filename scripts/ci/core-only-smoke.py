@@ -138,6 +138,11 @@ _STANDARD_MODULE_LITERAL_RE = re.compile(r'\bModule:\s*"([a-z0-9-]+)"')
 MODULE_ROUTES = {"mail": "/api/v1/mail/accounts", "recording": "/api/v1/recordings"}
 
 
+# Modules whose module.<id> flag only an extension that claimed them announces (healthhost.ProjectModuleFeatures). The
+# smoke's hub has no claimed extension, so the flag stays absent even while the module is switched on.
+CLAIMED_MODULES = {"health"}
+
+
 # The recordings the knowledge base holds before the hub starts
 # (server/internal/modules/all/recording_fixture_test.go writes them with the knowledge base and the
 # recording module's writers, as a hub with the recording module leaves them): a meeting with its transcript
@@ -551,14 +556,15 @@ def observe(base, token):
 
 def expect(base, token, loaded, present, absent, programs, connectors, module_exts, flags=True):
     """Every module in present is there (loaded, its flag, programs' extensions and routes, connectors) and every one in
-    absent is not. flags: check every built-in module's module.<id> flag (a core-only hub announces none of them, but
+    absent is not; a module of CLAIMED_MODULES never has its flag here. flags: check every built-in module's module.<id> flag (a core-only hub announces none of them, but
     still announces the `modules` marker every client reads; docs/architecture/core-and-modules.md "Hub flags")."""
     features, extensions, listed = observe(base, token)
     for want, ids in ((True, present), (False, absent)):
         what = "missing" if want else "present"
         for id in ids:
             check((id in loaded) == want, f"module {id} {what} in the manager's modules: loaded {loaded}")
-            check(("module." + id in features) == want, f"flag module.{id} {what} in the hub's features")
+            flag = want and id not in CLAIMED_MODULES
+            check(("module." + id in features) == flag, f"flag module.{id} {'missing' if flag else 'present'} in the hub's features")
         for name in flat(programs, ids):
             check((name in extensions) == want, f"extension {name} {what}: {sorted(extensions)}")
             status, _ = http(f"{base}/api/v1/extensions/{name}/-/assistant-data", token)

@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
+	"pgregory.net/rapid"
 )
 
 func TestHealthWriteDisabledAndCapabilityFilters(t *testing.T) {
@@ -52,7 +53,8 @@ func TestHealthWriteDisabledAndCapabilityFilters(t *testing.T) {
 		assistantwire.CapabilityHealthIntake,
 		assistantwire.CapabilityHealthItems,
 		assistantwire.CapabilityHealthStrength,
-	}, false)
+		assistantwire.CapabilityPhoneHealth,
+	}, false, false)
 	if !slices.Equal(hCaps, []string{assistantwire.CapabilityConfigOwn}) {
 		t.Fatalf("FilterHealthCapabilities(off) = %v", hCaps)
 	}
@@ -65,4 +67,25 @@ func TestHealthWriteDisabledAndCapabilityFilters(t *testing.T) {
 	if !slices.Equal(rCaps, []string{assistantwire.CapabilityConfigOwn}) {
 		t.Fatalf("FilterRecordingCapabilities(off) = %v", rCaps)
 	}
+}
+
+// Each capability follows its own fact: the claimed extension's four are reported together, by the claim alone, and the
+// phone's health tools by the owner's switch alone. Nothing else is touched and the order stays.
+func TestFilterHealthCapabilitiesRapid(t *testing.T) {
+	claimed := []string{assistantwire.CapabilityHealthTell, assistantwire.CapabilityHealthIntake, assistantwire.CapabilityHealthItems, assistantwire.CapabilityHealthStrength}
+	names := append([]string{assistantwire.CapabilityConfigOwn, assistantwire.CapabilityRecordingDay, assistantwire.CapabilityPhoneHealth}, claimed...)
+	rapid.Check(t, func(rt *rapid.T) {
+		in := rapid.SliceOfDistinct(rapid.SampledFrom(names), rapid.ID[string]).Draw(rt, "capabilities")
+		healthOn, switchOn := rapid.Bool().Draw(rt, "healthOn"), rapid.Bool().Draw(rt, "switchOn")
+		var want []string
+		for _, name := range in {
+			if slices.Contains(claimed, name) && !healthOn || name == assistantwire.CapabilityPhoneHealth && !switchOn {
+				continue
+			}
+			want = append(want, name)
+		}
+		if got := FilterHealthCapabilities(slices.Clone(in), healthOn, switchOn); !slices.Equal(got, want) {
+			rt.Fatalf("%v with healthOn=%t switchOn=%t = %v, want %v", in, healthOn, switchOn, got, want)
+		}
+	})
 }

@@ -72,6 +72,8 @@ type Options struct {
 	BuiltinBootstraps    map[string]extension.BuiltinBootstrap
 	BuiltinModuleAliases []string
 	ModuleAliasesChanged func()
+	// EnableModule turns the owner's switch of one module on. A claim calls it for the module it claimed.
+	EnableModule func(ctx context.Context, id string) error
 	// Modules seeds this manager's effective module choices before the first live update. The zero value has every
 	// module on.
 	Modules moduleswitch.Set
@@ -878,5 +880,6 @@ func (h *Manager) SyncModules(modules moduleswitch.Set) {
 		if (h.syncGitHubConnector() || mailChanged) && h.opts.MCPToolsChanged != nil {
 			h.opts.MCPToolsChanged()
 		}
+		h.notifyAssistantToolsNow() // the claimed module's tools come and go with its switch
 	}
 }

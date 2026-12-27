@@ -16,7 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func setDefaultManagerFeatures(h *Hub, features []string) {
+func setDefaultManagerFeatures(h *Hub, features []string, capabilities ...string) {
 	h.bus.mu.Lock()
 	defer h.bus.mu.Unlock()
 	if h.bus.current == nil {
@@ -26,7 +26,7 @@ func setDefaultManagerFeatures(h *Hub, features []string) {
 		delete(h.bus.current, "assistant")
 		return
 	}
-	h.bus.current["assistant"] = &busConn{presence: busPresence{ID: "assistant", Features: slices.Clone(features)}}
+	h.bus.current["assistant"] = &busConn{presence: busPresence{ID: "assistant", Features: slices.Clone(features), Capabilities: capabilities}}
 }
 func connectPhoneWithOS(t *testing.T, h *Hub, device, name, platform, osName string, tools ...string) *client {
 	t.Helper()
@@ -267,7 +267,7 @@ func TestHealthWriteQueueSkipsIPadOS(t *testing.T) {
 	}
 	noCallTo(t, ipad)
 }
-func TestPhoneHealthToolsFollowHealthModuleFlag(t *testing.T) {
+func TestPhoneHealthToolsFollowHealthSwitch(t *testing.T) {
 	h, store := newTestHub(t), &primaryQueueStore{meshStore: newMeshStore()}
 	h.store = store
 	phone := connectPhoneWithOS(t, h, "iphone-1", "iPhone", "ios", "iOS", "phone_calendar_events", "phone_health_summary", "phone_health_write_sample", "phone_workouts_list")
@@ -301,7 +301,7 @@ func TestPhoneHealthToolsFollowHealthModuleFlag(t *testing.T) {
 	}
 	setDefaultManagerFeatures(h, nil)
 	checkOff("disconnected", "pw_1")
-	setDefaultManagerFeatures(h, []string{"modules", "module.health"})
+	setDefaultManagerFeatures(h, []string{"modules"}, "phone_health") // the switch is on and no extension has claimed Health
 	if tools := h.phoneToolList(); !has(tools, "phone_health_summary") || !has(tools, "phone_workouts_list") {
 		t.Fatalf("reconnected enabled tools = %v", tools)
 	}

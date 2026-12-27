@@ -340,6 +340,13 @@ func (c *ModuleChanges) Patch(ctx context.Context, st platform.Store, in assista
 	return c.PatchAs(ctx, st, in, optIn, "")
 }
 
+// Enable turns module id on, as the owner's own switch does.
+func (c *ModuleChanges) Enable(ctx context.Context, st platform.Store, id string) error {
+	in := assistantwire.ModuleSwitchUpdate{Module: id, State: assistantwire.ModuleSwitchStateEnabled}
+	_, err := c.Patch(ctx, st, in, slices.Contains(ModuleOptIns(nil), id))
+	return err
+}
+
 func (c *ModuleChanges) PatchAs(ctx context.Context, st platform.Store, in assistantwire.ModuleSwitchUpdate, optIn bool, actor string) (ModuleSwitch, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

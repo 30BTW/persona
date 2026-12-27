@@ -20,7 +20,7 @@ func (healthMetadata) Info() modapi.Info {
 		Title:      "Health",
 		Categories: []string{"apps"},
 		Tier:       modapi.TierFeatured,
-		HotReload:  false,
+		HotReload:  true, // no code of its own: the switch only gates the claimed extension, which reads it live
 		Feature:    "module.health",
 		HostTarget: &modapi.HostTarget{Kind: modapi.HostTargetExtension, ID: "health"},
 	}

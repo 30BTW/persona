@@ -30,14 +30,18 @@ func FilterRecordingCapabilities(caps []string, recordingOn bool) []string {
 	return slices.DeleteFunc(caps, func(c string) bool { return slices.Contains(RecordingCapabilities, c) })
 }
 
-// FilterHealthCapabilities removes Health module capabilities from caps when healthOn is false.
-func FilterHealthCapabilities(caps []string, healthOn bool) []string {
-	if healthOn {
-		return caps
-	}
+// FilterHealthCapabilities removes the claimed extension's capabilities from caps when healthOn is false, and the
+// phone's health tools when the owner's Health switch is off.
+func FilterHealthCapabilities(caps []string, healthOn, switchOn bool) []string {
 	return slices.DeleteFunc(caps, func(c string) bool {
-		return c == assistantwire.CapabilityHealthTell || c == assistantwire.CapabilityHealthIntake ||
-			c == assistantwire.CapabilityHealthItems || c == assistantwire.CapabilityHealthStrength
+		switch c {
+		case assistantwire.CapabilityHealthTell, assistantwire.CapabilityHealthIntake,
+			assistantwire.CapabilityHealthItems, assistantwire.CapabilityHealthStrength:
+			return !healthOn
+		case assistantwire.CapabilityPhoneHealth:
+			return !switchOn
+		}
+		return false
 	})
 }
 

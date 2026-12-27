@@ -96,12 +96,6 @@ func TestHealthFollowsItsModule(t *testing.T) {
 					t.Errorf("%s listed = %v with claimed = %v", name, listed, claimed)
 				}
 			}
-			caps := withHealth([]string{assistantwire.CapabilityConfigOwn, assistantwire.CapabilityHealthTell, assistantwire.CapabilityHealthIntake, assistantwire.CapabilityHealthItems}, s)
-			for _, capName := range []string{assistantwire.CapabilityHealthTell, assistantwire.CapabilityHealthIntake, assistantwire.CapabilityHealthItems} {
-				if slices.Contains(caps, capName) != claimed {
-					t.Errorf("%s in capabilities %v with claimed = %v", capName, caps, claimed)
-				}
-			}
 		})
 	}
 }

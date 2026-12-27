@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
@@ -379,9 +378,8 @@ func TestHealthStrengthCapabilityFollowsClaimedProvider(t *testing.T) {
 		if claimed {
 			newClaimedHealthExt(s)
 		}
-		caps := withHealth([]string{assistantwire.CapabilityHealthStrength}, s)
-		if slices.Contains(caps, assistantwire.CapabilityHealthStrength) != claimed {
-			t.Fatalf("capability claimed=%v caps=%v", claimed, caps)
+		if s.healthOn() != claimed { // the capability itself: modruntime/integration, health_status_test.go
+			t.Fatalf("Health on=%v with claimed=%v", s.healthOn(), claimed)
 		}
 		if !claimed {
 			if _, err := s.healthTell().Tool(context.Background(), healthhost.ToolCall{Name: healthhost.StrengthTool}); err == nil || !strings.Contains(err.Error(), healthhost.StrengthTool) {

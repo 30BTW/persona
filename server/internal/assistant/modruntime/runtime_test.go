@@ -176,6 +176,37 @@ func TestHotSwitchWithdrawsBeforeJoiningAndSerializesReenable(t *testing.T) {
 	})
 }
 
+// A build without the Health module still serves the claimed Health extension, so its switch applies at once there too.
+// Another module that is built out keeps its startup choice.
+func TestHealthSwitchAppliesWhenHealthIsBuiltOut(t *testing.T) {
+	var r Runtime
+	r.Load([]modapi.Module{testModule{testInfo("other"), func(modapi.Host) error { return nil }}},
+		settings.ModuleSwitch{}.OffFor(settings.ModuleOptIns(nil)), modapi.Ports{}, nil, identity, t.Logf)
+	changes := 0
+	publish := func(sw settings.ModuleSwitch, on bool) {
+		t.Helper()
+		if err := r.Publish(sw, func(bool) { changes++ }); err != nil {
+			t.Fatal(err)
+		}
+		current := r.Current()
+		if got := current.Switch().On("health"); got != on {
+			t.Fatalf("health on = %v, want %v", got, on)
+		}
+		if current.Switch().On("recording") {
+			t.Fatal("a cold module that is built out was switched on without a restart")
+		}
+		if !current.HotMatchesSwitch(sw) {
+			t.Fatal("the published choices do not match the saved ones")
+		}
+	}
+	publish(settings.ModuleSwitch{Enabled: []string{"health"}}, true)
+	publish(settings.ModuleSwitch{Enabled: []string{"health", "recording"}}, true)
+	publish(settings.ModuleSwitch{}, false)
+	if changes != 2 {
+		t.Fatalf("change notifications = %d, want 2", changes)
+	}
+}
+
 func TestCoreReminderStartsOnceAfterRecoveryAndSurvivesHotSwitches(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		info := testInfo("checklist")

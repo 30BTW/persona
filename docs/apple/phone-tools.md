@@ -52,6 +52,9 @@ Each call goes to one of them (`callPhoneWithWait` in `server/internal/hub/hub.g
   replaces the older ones under the same credential (a reinstall keeps the credential and starts a new push id), so
   tools no app offers any more are not listed to the model or woken for (`dropReplacedPhoneToolsLocked`,
   `ReplacePhoneTools`).
+- **Health and workout tools follow the owner's Health switch**: while it is off, or while the default manager is not
+  connected, the hub neither lists nor calls them. Installing or claiming the Health extension is not required
+  (`docs/architecture/core-and-modules.md`, "Health").
 - **Health and workout tools prefer iOS and skip iPadOS**: HealthKit tools (`phone_health_*`, `phone_workouts_*`,
   `phone_workout_*`) skip `iPadOS` devices (identified from `client_hello.os.name`, saved `hub.client_apps`, or push
   device kind) and prefer `iOS` (iPhone) devices for both live routing and silent-push wake (`phone_health_route.go`).
