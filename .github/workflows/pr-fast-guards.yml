@@ -274,12 +274,9 @@ jobs:
         run: |
           set -euo pipefail
           helper=scripts/extensions/check-isolation.py
-          source="$BASE"
-          if ! git -C "$GITHUB_WORKSPACE" cat-file -e "$BASE:$helper" 2>/dev/null; then
-            source=HEAD
-          fi
+          # Always run the base copy: a PR must not be able to weaken the isolation checker itself.
           mkdir -p "$RUNNER_TEMP/scripts/extensions"
-          git -C "$GITHUB_WORKSPACE" show "$source:$helper" > "$RUNNER_TEMP/$helper"
+          git -C "$GITHUB_WORKSPACE" show "$BASE:$helper" > "$RUNNER_TEMP/$helper"
           files="$RUNNER_TEMP/changed-extensions"
           git -C "$GITHUB_WORKSPACE" diff --no-renames --diff-filter=ACMRT --name-only -z "$BASE" HEAD -- 'extensions/' > "$files"
           if [[ -s "$files" ]]; then
@@ -338,26 +335,20 @@ jobs:
           python3 -I -B "$RUNNER_TEMP/archguard_delta.py" --base "$BASE"
       # Count official extension ids named as string literals in non-test Core Go and hold each id to the
       # base total (#45033). Run even when the archguard delta step above failed, so a ratchet rise is not
-      # hidden behind that failure. Bootstrap from the BASE copy (with ratchet_base.py beside it); only the
-      # PR that first adds the helper uses its own copy, so a later PR cannot edit the checker to pass itself.
+      # hidden behind that failure. Always run the BASE copy of the checker and ratchet_base.py: a PR must not
+      # be able to edit the checker to pass itself, and a read failure must fail the step rather than fall
+      # back to the PR's own copy (docs/operations/testing.md).
       - name: Extension name references only fall
         if: "!cancelled()"
         env:
           BASE: ${{ needs.static.outputs.base }}
         shell: bash
         run: |
-          helper=scripts/ci/extension_name_ratchet.py
-          source="$BASE"
-          existing=$(git -C "$GITHUB_WORKSPACE" ls-tree --name-only "$BASE" -- "$helper")
-          if [[ -z "$existing" ]]; then source=HEAD; fi
+          set -euo pipefail
           dir="$RUNNER_TEMP/extname-ratchet"
           mkdir -p "$dir"
-          git -C "$GITHUB_WORKSPACE" show "$source:$helper" > "$dir/extension_name_ratchet.py"
-          if git -C "$GITHUB_WORKSPACE" cat-file -e "$source:scripts/ci/ratchet_base.py" 2>/dev/null; then
-            git -C "$GITHUB_WORKSPACE" show "$source:scripts/ci/ratchet_base.py" > "$dir/ratchet_base.py"
-          else
-            cp scripts/ci/ratchet_base.py "$dir/ratchet_base.py"
-          fi
+          git -C "$GITHUB_WORKSPACE" show "$BASE:scripts/ci/extension_name_ratchet.py" > "$dir/extension_name_ratchet.py"
+          git -C "$GITHUB_WORKSPACE" show "$BASE:scripts/ci/ratchet_base.py" > "$dir/ratchet_base.py"
           python3 -I -B "$dir/extension_name_ratchet.py" \
             --root "$GITHUB_WORKSPACE" --base "$BASE" --head HEAD
       # Path-gated JSONL cross-check: export a deterministic trace from the real
@@ -421,15 +412,13 @@ jobs:
           BASE: ${{ needs.static.outputs.base }}
         shell: bash
         run: |
+          set -euo pipefail
           helper=scripts/ci/archguard_delta.py
-          # Bootstrap only on the PR that adds --suite to the helper. Later edits use the base copy.
-          source="$BASE"
-          if ! git -C "$GITHUB_WORKSPACE" show "$BASE:$helper" 2>/dev/null | grep -q -- '--suite'; then
-            source=HEAD
-          fi
-          git -C "$GITHUB_WORKSPACE" show "$source:$helper" > "$RUNNER_TEMP/archguard_delta.py"
-          if git -C "$GITHUB_WORKSPACE" cat-file -e "$source:scripts/ci/_proc.py" 2>/dev/null; then
-            git -C "$GITHUB_WORKSPACE" show "$source:scripts/ci/_proc.py" > "$RUNNER_TEMP/_proc.py"
+          # Always run the base copy: the --suite flag and the helper itself are on main, and a PR must
+          # not be able to swap in its own checker. A missing base copy fails the step.
+          git -C "$GITHUB_WORKSPACE" show "$BASE:$helper" > "$RUNNER_TEMP/archguard_delta.py"
+          if git -C "$GITHUB_WORKSPACE" cat-file -e "$BASE:scripts/ci/_proc.py" 2>/dev/null; then
+            git -C "$GITHUB_WORKSPACE" show "$BASE:scripts/ci/_proc.py" > "$RUNNER_TEMP/_proc.py"
           fi
           /usr/bin/time -f 'cross-cutting-guards: elapsed=%es max_rss=%MKB' \
             python3 -I -B "$RUNNER_TEMP/archguard_delta.py" --suite cross-cutting --base "$BASE"

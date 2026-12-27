@@ -666,6 +666,31 @@ class ManualWorkflowTests(unittest.TestCase):
             'AGY turnfsm JSONL trace cross-check',
             [step.get('name', '') for step in jobs['archguard-checks']['steps']],
         )
+        # The three checker-bootstrap steps must always run the BASE copy: no HEAD/worktree fallback that a
+        # PR could use to weaken its own gate, and a read failure must fail the step (round-3 review).
+        workflow_text = path.read_text()
+        ext_step = next(
+            step for step in jobs['archguard-checks']['steps']
+            if step.get('name') == 'Extension name references only fall'
+        )
+        self.assertIn('show "$BASE:scripts/ci/extension_name_ratchet.py"', ext_step['run'])
+        self.assertIn('show "$BASE:scripts/ci/ratchet_base.py"', ext_step['run'])
+        self.assertNotIn('source=HEAD', ext_step['run'])
+        self.assertNotIn('cp scripts/ci/ratchet_base.py', ext_step['run'])
+        isolation_step = next(
+            step for step in jobs['static']['steps']
+            if step.get('name') == 'Check extension import isolation'
+        )
+        self.assertIn('show "$BASE:$helper"', isolation_step['run'])
+        self.assertIn('helper=scripts/extensions/check-isolation.py', isolation_step['run'])
+        self.assertNotIn('source=HEAD', isolation_step['run'])
+        cross_step = next(
+            step for step in jobs['cross-cutting-guards']['steps']
+            if step.get('name') == 'Compare failing cross-cutting guards with the first parent'
+        )
+        self.assertIn('helper=scripts/ci/archguard_delta.py', cross_step['run'])
+        self.assertIn('show "$BASE:$helper"', cross_step['run'])
+        self.assertNotIn('source=HEAD', cross_step['run'])
         self.assertEqual(jobs['cross-cutting-guards']['needs'], 'static')
         self.assertIn("needs.static.outputs.cross_cutting == 'true'", jobs['cross-cutting-guards']['if'])
         cross_checkout = next(

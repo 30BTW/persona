@@ -292,6 +292,12 @@ class CheckFastTableTests(unittest.TestCase):
         self.assertIn(b"check-fast's per-path table", run.stdout)
         self.assertEqual(2, self.run_table(b"", "--each").returncode)
 
+    def test_ratchet_base_change_runs_the_extension_name_ratchet_suite(self):
+        # ratchet_base.py is shared by every count ratchet; the extension-name ratchet imports it, so its
+        # own suite must be selected when that shared helper changes (round-3 review).
+        self.assertIn("suite:scripts/ci/test_extension_name_ratchet.py",
+                      self.table.checks("scripts/ci/ratchet_base.py"))
+
     def test_the_first_rule_of_a_group_that_matches_wins(self):
         checks = self.table.checks
         # A dedicated script's own rule, not the scripts/* one after it.
