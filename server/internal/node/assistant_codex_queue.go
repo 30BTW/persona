@@ -137,6 +137,32 @@ func (d w123SendNowDeps) RefreshQueue(thread string) {
 
 func (d w123SendNowDeps) NotifySessions() { d.n.notifySessions() }
 
+func (d w123SendNowDeps) SendNowDoubt(thread string) (submissionID, clientMsgID string, ok bool) {
+	d.c.mu.Lock()
+	defer d.c.mu.Unlock()
+	if doubt := d.c.sendNowDoubt; doubt != nil && d.c.threadID == thread {
+		return doubt.submissionID, doubt.clientMsgID, true
+	}
+	return "", "", false
+}
+
+func (d w123SendNowDeps) MarkSendNowDoubt(thread, submissionID, clientMsgID string) {
+	d.c.mu.Lock()
+	defer d.c.mu.Unlock()
+	if d.c.threadID != thread {
+		return
+	}
+	d.c.sendNowDoubt = &codexSendNowDoubt{submissionID: submissionID, clientMsgID: clientMsgID}
+}
+
+func (d w123SendNowDeps) ClearSendNowDoubt(thread string) {
+	d.c.mu.Lock()
+	defer d.c.mu.Unlock()
+	if d.c.threadID == thread {
+		d.c.sendNowDoubt = nil
+	}
+}
+
 // assistantCodexEditQueue applies the same keep-index contract as
 // assistantEditQueue against the Codex persistent queue: omitted entries are
 // deleted, and a reorder deletes the moved suffix and re-adds the kept entries
