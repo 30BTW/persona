@@ -1018,7 +1018,11 @@ func TestOriginGuardLoopbackNeedleBoundaries(t *testing.T) {
 		"http://localhost:3000",
 		"https://localhost:8443/path",
 		"127.0.0.1:8080",
+		"http://127.0.0.1:8080",
+		"https://127.0.0.1:8443",
 		"[::1]:8080",
+		"http://[::1]:8080",
+		"https://[::1]:8443",
 	}
 	for _, v := range accepted {
 		if !originGuardIsLoopbackNeedle(v) {
@@ -1029,8 +1033,10 @@ func TestOriginGuardLoopbackNeedleBoundaries(t *testing.T) {
 		"http://localhost",
 		"http://localhost/",
 		"http://127.0.0.1",
+		"https://127.0.0.1",
 		"127.0.0.1",
 		"127.",
+		"http://[::1]",
 		"http://localhost.evil.com:8080",
 		"http://127.0.0.1.evil.com:8080",
 		"http://evil.com/",
@@ -1080,5 +1086,191 @@ const doubled = base + base
 	}
 	if want := "http://localhost:http://localhost:"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// TestOriginGuardRoundThreeRegressions covers the third review round:
+// OR-merged credential/wildcard flags across branches, repeated callback
+// assignments and multi-return assignments to boolean variables.
+func TestOriginGuardRoundThreeRegressions(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		kind OriginGuardKind
+		want int
+	}{
+		{
+			name: "conditional credentials then unconditional wildcard is detected",
+			src: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X") == "a" {
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+	}
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+}`,
+			kind: OriginGuardKindCORSWildcardCreds, want: 1,
+		},
+		{
+			name: "conditional wildcard then unconditional credentials is detected",
+			src: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X") == "a" {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}
+	w.Header().Set("Access-Control-Allow-Credentials", "true")
+}`,
+			kind: OriginGuardKindCORSWildcardCreds, want: 1,
+		},
+		{
+			name: "same callback variable assigned twice is not a cycle",
+			src: `package p
+import ("net/http"; "github.com/gorilla/websocket")
+func h(w http.ResponseWriter, r *http.Request) {
+	allow := func(*http.Request) bool { return true }
+	cb := allow
+	cb = allow
+	_ = websocket.Upgrader{CheckOrigin: cb}
+}`,
+			kind: OriginGuardKindGorillaAlwaysAllow, want: 1,
+		},
+		{
+			name: "multi-return assignment makes an earlier boolean literal unknown",
+			src: `package p
+import ("net/http"; "github.com/coder/websocket")
+func getConfig() (error, bool) { return nil, false }
+func h(w http.ResponseWriter, r *http.Request) {
+	skip := true
+	var err error
+	err, skip = getConfig()
+	opts := &websocket.AcceptOptions{}
+	opts.InsecureSkipVerify = skip
+	_, _ = websocket.Accept(w, r, opts)
+}`,
+			want: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			findings := originGuardScanSrc(t, tc.src)
+			if tc.want == 0 {
+				originGuardRequireNoFindings(t, findings)
+				return
+			}
+			originGuardRequireKindCount(t, findings, tc.kind, tc.want)
+		})
+	}
+}
+
+// TestOriginGuardRoundThreeSupplements covers the follow-up review points:
+// credential/wildcard flags escaping loops, typed/parameter/append allowlists
+// and strict rejection of ordinary call results.
+func TestOriginGuardRoundThreeSupplements(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		kind OriginGuardKind
+		want int
+	}{
+		{
+			name: "credentials inside for loop reach wildcard written after loop",
+			src: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {
+	for i := 0; i < 3; i++ {
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+	}
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+}`,
+			kind: OriginGuardKindCORSWildcardCreds, want: 1,
+		},
+		{
+			name: "credentials inside range loop reach wildcard written after loop",
+			src: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {
+	for _, v := range []string{"a"} {
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+		_ = v
+	}
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+}`,
+			kind: OriginGuardKindCORSWildcardCreds, want: 1,
+		},
+		{
+			name: "allowlist map parameter validates index access",
+			src: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request, allowed map[string]bool) {
+	o := r.Header.Get("Origin")
+	if allowed[o] {
+		w.Header().Set("Access-Control-Allow-Origin", o)
+	}
+}`,
+			want: 0,
+		},
+		{
+			name: "allowlist slice parameter validates slices.Contains",
+			src: `package p
+import ("net/http"; "slices")
+func h(w http.ResponseWriter, r *http.Request, allowed []string) {
+	o := r.Header.Get("Origin")
+	if slices.Contains(allowed, o) {
+		w.Header().Set("Access-Control-Allow-Origin", o)
+	}
+}`,
+			want: 0,
+		},
+		{
+			name: "explicitly typed local map declaration is an allowlist",
+			src: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {
+	var allowed map[string]bool
+	o := r.Header.Get("Origin")
+	if allowed[o] {
+		w.Header().Set("Access-Control-Allow-Origin", o)
+	}
+}`,
+			want: 0,
+		},
+		{
+			name: "append-built slice is an allowlist",
+			src: `package p
+import ("net/http"; "slices")
+func h(w http.ResponseWriter, r *http.Request) {
+	allowed := append([]string{"https://example.com"}, "https://other.com")
+	o := r.Header.Get("Origin")
+	if slices.Contains(allowed, o) {
+		w.Header().Set("Access-Control-Allow-Origin", o)
+	}
+}`,
+			want: 0,
+		},
+		{
+			name: "ordinary call result is not an allowlist",
+			src: `package p
+import ("net/http"; "slices")
+func getList() []string { return nil }
+func h(w http.ResponseWriter, r *http.Request) {
+	allowed := getList()
+	o := r.Header.Get("Origin")
+	if slices.Contains(allowed, o) {
+		w.Header().Set("Access-Control-Allow-Origin", o)
+	}
+}`,
+			kind: OriginGuardKindCORSReflected, want: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			findings := originGuardScanSrc(t, tc.src)
+			if tc.want == 0 {
+				originGuardRequireNoFindings(t, findings)
+				return
+			}
+			originGuardRequireKindCount(t, findings, tc.kind, tc.want)
+		})
 	}
 }

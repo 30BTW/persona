@@ -355,13 +355,28 @@ func (a *originGuardAnalyzer) indexDeclarations() {
 				}
 			}
 		case *ast.AssignStmt:
-			for i, lhs := range node.Lhs {
-				id, ok := lhs.(*ast.Ident)
-				if !ok || id.Obj == nil || i >= len(node.Rhs) {
-					continue
+			if len(node.Rhs) == 1 && len(node.Lhs) > 1 {
+				// Multi-return assignment such as `err, skip = getConfig()`:
+				// every LHS receives one result of the single call. Record that
+				// call for each target so a boolean target is treated as a
+				// non-static value rather than keeping a stale earlier literal.
+				for _, lhs := range node.Lhs {
+					id, ok := lhs.(*ast.Ident)
+					if !ok || id.Obj == nil {
+						continue
+					}
+					a.assignValues[id.Obj] = node.Rhs[0]
+					a.assignHistory[id.Obj] = append(a.assignHistory[id.Obj], node.Rhs[0])
 				}
-				a.assignValues[id.Obj] = node.Rhs[i]
-				a.assignHistory[id.Obj] = append(a.assignHistory[id.Obj], node.Rhs[i])
+			} else {
+				for i, lhs := range node.Lhs {
+					id, ok := lhs.(*ast.Ident)
+					if !ok || id.Obj == nil || i >= len(node.Rhs) {
+						continue
+					}
+					a.assignValues[id.Obj] = node.Rhs[i]
+					a.assignHistory[id.Obj] = append(a.assignHistory[id.Obj], node.Rhs[i])
+				}
 			}
 		}
 		return true
@@ -415,7 +430,35 @@ func (a *originGuardAnalyzer) originGuardIsAllowlistObject(obj *ast.Object) bool
 			return true
 		}
 	}
+	// Explicitly typed declarations and function parameters such as
+	// `var allowed map[string]bool` or `allowedOrigins []string` carry their
+	// container type on the declaration even without an initializer.
+	switch decl := obj.Decl.(type) {
+	case *ast.Field:
+		if originGuardIsContainerType(decl.Type) {
+			return true
+		}
+	case *ast.ValueSpec:
+		if originGuardIsContainerType(decl.Type) {
+			return true
+		}
+	}
 	return false
+}
+
+// originGuardIsContainerType reports whether a declared type is a map or
+// slice/array, including a parenthesized form.
+func originGuardIsContainerType(expr ast.Expr) bool {
+	for {
+		switch e := expr.(type) {
+		case *ast.ParenExpr:
+			expr = e.X
+		case *ast.MapType, *ast.ArrayType:
+			return true
+		default:
+			return false
+		}
+	}
 }
 
 func originGuardIsContainerLiteral(expr ast.Expr) bool {
@@ -431,7 +474,7 @@ func originGuardIsContainerLiteral(expr ast.Expr) bool {
 				return false
 			}
 		case *ast.CallExpr:
-			if id, ok := e.Fun.(*ast.Ident); ok && id.Name == "make" {
+			if id, ok := e.Fun.(*ast.Ident); ok && (id.Name == "make" || id.Name == "append") {
 				return true
 			}
 			return false
@@ -948,6 +991,10 @@ func (a *originGuardAnalyzer) callbackAllowsSeen(expr ast.Expr, pos token.Pos, s
 			return false
 		}
 		seen[e.Obj] = true
+		// Release after this reference resolves so the same callback can be
+		// assigned (and reached) more than once without a repeated reference
+		// being mistaken for a cycle; genuine cycles still fail via seen.
+		defer delete(seen, e.Obj)
 		// Local/global variable holding a function literal or another name. Every
 		// reaching assignment must resolve to an always-allow callback.
 		values := a.originGuardPriorValues(e.Obj, pos)
@@ -1173,11 +1220,13 @@ func (s *originGuardCORSState) merge(others ...*originGuardCORSState) *originGua
 				delete(merged.writers, k)
 			}
 		}
-		// A flag survives the merge only when every reachable branch set it; a
-		// credentials write in one if-branch and a wildcard write in the
-		// mutually exclusive else-branch must not combine afterwards.
-		merged.credsTrue = merged.credsTrue && o.credsTrue
-		merged.wildcard = merged.wildcard && o.wildcard
+		// These flags are OR-merged: a header write inside one branch is a real
+		// possibility once a later, unconditional complementary write is
+		// reached. Mutually exclusive if/else branches never see each other's
+		// writes because each clause is cloned, so pairing is only reported at
+		// a write site, and an OR-merged pair without a later write emits nothing.
+		merged.credsTrue = merged.credsTrue || o.credsTrue
+		merged.wildcard = merged.wildcard || o.wildcard
 	}
 	return merged
 }
@@ -1428,11 +1477,17 @@ func (c *originGuardCORSFn) walkStmt(stmt ast.Stmt, state *originGuardCORSState)
 		if s.Post != nil {
 			c.walkStmt(s.Post, bodyState)
 		}
-		// Validation established only inside the loop is not guaranteed afterwards.
+		// Validation/proven keys stay isolated inside the loop, but credential
+		// and wildcard writes may be reachable after it, so OR them back to catch
+		// a later complementary header write.
+		state.credsTrue = state.credsTrue || bodyState.credsTrue
+		state.wildcard = state.wildcard || bodyState.wildcard
 		return state, false
 	case *ast.RangeStmt:
 		bodyState := state.clone()
 		c.walkBlock(s.Body.List, bodyState)
+		state.credsTrue = state.credsTrue || bodyState.credsTrue
+		state.wildcard = state.wildcard || bodyState.wildcard
 		return state, false
 	case *ast.SwitchStmt:
 		return c.handleSwitch(s.Body, state)
@@ -2111,9 +2166,13 @@ func originGuardIsLoopbackNeedle(v string) bool {
 	case strings.HasPrefix(v, "http://localhost:") ||
 		strings.HasPrefix(v, "https://localhost:"):
 		return true
-	case strings.HasPrefix(v, "127.0.0.1:"):
+	case strings.HasPrefix(v, "127.0.0.1:") ||
+		strings.HasPrefix(v, "http://127.0.0.1:") ||
+		strings.HasPrefix(v, "https://127.0.0.1:"):
 		return true
-	case strings.HasPrefix(v, "[::1]:"):
+	case strings.HasPrefix(v, "[::1]:") ||
+		strings.HasPrefix(v, "http://[::1]:") ||
+		strings.HasPrefix(v, "https://[::1]:"):
 		return true
 	default:
 		return false
