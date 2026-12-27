@@ -67,16 +67,15 @@ func parseWinTCP6(b []byte) []Listener {
 // parseWinTCP reads a table's rows, keeping the listening ones; a count larger than the bytes given stops at the
 // last whole row.
 func parseWinTCP(b []byte, size int, row func([]byte) (uint32, Listener)) []Listener {
-	if len(b) < 4 {
+	if len(b) < 4 || size <= 0 {
 		return nil
 	}
-	n := int(binary.LittleEndian.Uint32(b))
+	count := uint64(binary.LittleEndian.Uint32(b))
+	maxRows := uint64((len(b) - 4) / size)
+	n := int(min(count, maxRows))
 	var ls []Listener
 	for i := 0; i < n; i++ {
 		off := 4 + i*size
-		if off+size > len(b) {
-			break
-		}
 		state, l := row(b[off : off+size])
 		if state != winTCPListen || l.port <= 0 {
 			continue

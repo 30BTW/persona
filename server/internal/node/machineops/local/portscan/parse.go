@@ -60,7 +60,7 @@ func parseProcNetListen(data string, visit func(ino uint64, port int, addr strin
 			continue
 		}
 		p, err := strconv.ParseUint(port, 16, 16)
-		if err != nil {
+		if err != nil || p == 0 {
 			continue
 		}
 		ino, err := strconv.ParseUint(f[9], 10, 64)
@@ -101,7 +101,7 @@ func parsePs(out string) map[int]Proc {
 		}
 		pid, err1 := strconv.Atoi(f[0])
 		ppid, err2 := strconv.Atoi(f[1])
-		if err1 != nil || err2 != nil {
+		if err1 != nil || err2 != nil || pid <= 0 || ppid < 0 {
 			continue
 		}
 		tty := f[2]
@@ -122,23 +122,31 @@ func parseLsof(out string) []Listener {
 	var ls []Listener
 	pid, cmd := 0, ""
 	for line := range strings.SplitSeq(out, "\n") {
+		line = strings.TrimSuffix(line, "\r")
 		if line == "" {
 			continue
 		}
 		v := line[1:]
 		switch line[0] {
 		case 'p':
-			pid, _ = strconv.Atoi(v)
+			if p, err := strconv.Atoi(v); err == nil && p > 0 {
+				pid = p
+			} else {
+				pid = 0
+			}
 			cmd = ""
 		case 'c':
 			cmd = v
 		case 'n':
+			if pid <= 0 || strings.Contains(v, "->") {
+				continue
+			}
 			i := strings.LastIndexByte(v, ':')
 			if i < 0 {
 				continue
 			}
 			port, err := strconv.Atoi(v[i+1:])
-			if err != nil || port <= 0 {
+			if err != nil || port <= 0 || port > 65535 {
 				continue
 			}
 			ls = append(ls, Listener{pid: pid, port: port, addr: strings.Trim(v[:i], "[]"), cmd: cmd})
