@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -20,6 +22,12 @@ type sessionsWakeDevices struct {
 func (d *sessionsWakeDevices) Sessions(machine string) ([]proto.Session, bool) {
 	list, ok := d.byMachine[machine]
 	return list, ok
+}
+
+func (d *sessionsWakeDevices) ConnectedAt(string) time.Time { return time.Time{} }
+
+func (d *sessionsWakeDevices) Shown(string) (devices.Shown, bool) {
+	return devices.Shown{}, false
 }
 
 type sessionsWakeStore struct {
@@ -43,6 +51,7 @@ func (w *sessionsWakeWritePort) PhysicalSameMachine(a, b string) bool          {
 func (w *sessionsWakeWritePort) DeviceLayer() ports.Devices                    { return w.devs }
 func (w *sessionsWakeWritePort) SetSessions(string, []proto.Session)           { w.setSessions++ }
 func (w *sessionsWakeWritePort) HistoryWake()                                  { w.historyWakes++ }
+func (w *sessionsWakeWritePort) InOrder(fn func())                             { fn() }
 
 func TestSessionsChangedSkipsDirectHistoryWakeWhenNoSwitchPending(t *testing.T) {
 	base := platformtest.NewBase(t)
@@ -73,6 +82,7 @@ func TestSessionsChangedSkipsDirectHistoryWakeWhenNoSwitchPending(t *testing.T) 
 	c := New(fakeHost{base}, wp)
 
 	c.NodeEvent("server", "sessions.changed", json.RawMessage(`{}`))
+	c.WaitSessionLists()
 	if wp.setSessions != 1 {
 		t.Fatalf("setSessions = %d, want 1", wp.setSessions)
 	}
@@ -83,6 +93,7 @@ func TestSessionsChangedSkipsDirectHistoryWakeWhenNoSwitchPending(t *testing.T) 
 	// An active switch or retired segment close must still wake history immediately.
 	st.rows[0].Switch = &db.ConversationSwitch{OperationID: "op-1", Phase: "preparing"}
 	c.NodeEvent("server", "sessions.changed", json.RawMessage(`{}`))
+	c.WaitSessionLists()
 	if wp.historyWakes != 1 {
 		t.Fatalf("historyWakes with active switch = %d, want 1", wp.historyWakes)
 	}
@@ -90,6 +101,7 @@ func TestSessionsChangedSkipsDirectHistoryWakeWhenNoSwitchPending(t *testing.T) 
 	st.rows[0].Switch = nil
 	st.rows[0].Segments[0].ClosePending = true
 	c.NodeEvent("server", "sessions.changed", json.RawMessage(`{}`))
+	c.WaitSessionLists()
 	if wp.historyWakes != 2 {
 		t.Fatalf("historyWakes with close_pending segment = %d, want 2", wp.historyWakes)
 	}

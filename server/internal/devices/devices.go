@@ -1587,6 +1587,37 @@ func (d *Devices) SessionDeltaSince(id string, sinceRev uint64) (SessionDelta, b
 	return m.sessionDeltaSince(sinceRev), true
 }
 
+// SessionDeltaUntil returns the merged SessionDelta from sinceRev+1 through untilRev. A zero untilRev reads the current
+// revision. It lets a projection consume exactly the delta of the list snapshot captured when its event arrived.
+func (d *Devices) SessionDeltaUntil(id string, sinceRev, untilRev uint64) (SessionDelta, bool) {
+	m := d.machineByID(id)
+	if m == nil {
+		return NewFullSessionDelta(0), false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if untilRev == 0 {
+		untilRev = m.deltaRevision
+	}
+	return m.sessionDeltaBetweenLocked(sinceRev, untilRev), true
+}
+
+// SessionListSnapshotState reads the list, connection identity and delta revision under one machine lock. The list is
+// copied into a new slice, so the caller can bind a projection to exactly this event snapshot.
+func (d *Devices) SessionListSnapshotState(id string) (list []proto.Session, found, listed, complete bool, connectedAt time.Time, generation *byte, deltaRevision uint64) {
+	m := d.machineByID(id)
+	if m == nil {
+		return nil, false, false, false, time.Time{}, nil, 0
+	}
+	now := time.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list = append([]proto.Session(nil), m.sessions...)
+	listed = m.currentConnectionListedLocked(now)
+	complete = listed && m.initialListDone && m.sessionsComplete
+	return list, true, listed, complete, m.connectedAt, m.sessionGeneration, m.deltaRevision
+}
+
 // SessionsSnapshot returns machine id's sessions together with whether that exact snapshot
 // is complete enough to prune absent state marks, read under the same machine lock.
 func (d *Devices) SessionsSnapshot(id string) ([]proto.Session, bool, bool) {

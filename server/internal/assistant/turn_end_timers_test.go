@@ -20,11 +20,6 @@ import (
 func TestTurnEndsWaitOnTimers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ft := newFleetTestNoStore(t)
-		t.Cleanup(func() {
-			if q := ft.s.fleet.q.ch; q != nil {
-				close(q) // the in-order worker ends with the bubble
-			}
-		})
 		const n, delay = 100, time.Minute
 		ft.f.mu.Lock()
 		ft.f.hello.DoneDelayMS = delay.Milliseconds() // the tasks' and the launchers' window too
@@ -79,11 +74,6 @@ func TestTaskReceiptAndRetryAfterTheWindow(t *testing.T) {
 		f.ownModels = true
 		f.settings = &Settings{Timezone: "Asia/Shanghai"}
 		s := newStorelessService(t, f)
-		t.Cleanup(func() {
-			if q := s.fleet.q.ch; q != nil {
-				close(q)
-			}
-		})
 		startedTask(t, s, f)
 		const delay = time.Minute
 		f.mu.Lock()

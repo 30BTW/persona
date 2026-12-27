@@ -1721,9 +1721,6 @@ func bubbleCardFleet(t *testing.T) (*fleetTest, *cardNode) {
 		time.Sleep(screenAnsweredQuiet + screenRecheckFor) // sleep-ok: on the bubble's clock: a retry and the looks again run out
 		ft.s.fleet.upgrades.Wait()
 		synctest.Wait()
-		q := &ft.s.fleet.q
-		q.once.Do(func() { q.ch = make(chan func()) }) // never started: none may start now
-		close(q.ch)
 	})
 	return ft, n
 }

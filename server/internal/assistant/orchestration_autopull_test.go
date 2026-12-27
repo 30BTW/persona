@@ -1046,7 +1046,7 @@ func simulateAutopullTurnEnd(t *testing.T, s *Service, f *fakeHub, machine strin
 	}
 
 	s.turnsBook().Working(machine+"/"+ended.SessionID, now.Add(-2*time.Minute))
-	s.turnEndSeen(machine, ended, now)
+	s.turnEndSeen(machine, ended, now, s.inOrder)
 	waitAutopullTurnSettled(t, s, machine, ended.SessionID)
 }
 

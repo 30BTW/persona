@@ -73,7 +73,7 @@ func (s *Service) runReconnectEndRecheck(ctx context.Context, w schedule.Delayed
 	if !ok {
 		return retry
 	}
-	s.turnEndSeen(machine, rep, time.Now())
+	s.turnEndSeen(machine, rep, time.Now(), s.inOrder)
 	return false
 }
 

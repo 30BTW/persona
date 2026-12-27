@@ -61,3 +61,19 @@ func ReadSnapshotState(devs ports.Devices, machine string, buf []proto.Session, 
 	list, found, listed, complete := fleetinventory.SnapshotDeviceSessionsState(devs, buf[:0], machine)
 	return list, found || !devs.Has(machine), complete, listed, complete
 }
+
+// Delta uses the logical wrapper so changed segment IDs still map to roots.
+func (p Projection) Delta(book *fleetinventory.DirtyBook, devs ports.Devices, machine string) devices.SessionDelta {
+	if p.full {
+		return devices.NewFullSessionDelta(0)
+	}
+	return book.ConsumeDeltaUntil(machine, p.revision, func(since, until uint64) (devices.SessionDelta, bool) {
+		if until == 0 {
+			return SessionDeltaSince(devs, machine, since)
+		}
+		if source, ok := devs.(sessionDeltaUntilSource); ok {
+			return source.SessionDeltaUntil(machine, since, until)
+		}
+		return devices.NewFullSessionDelta(until), true
+	})
+}

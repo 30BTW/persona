@@ -59,9 +59,6 @@ func newFastSettleFixture(t *testing.T, delay time.Duration) *fastSettleFixture 
 		}
 		s.fleet.mu.Unlock()
 		s.fleet.completionRuns.Wait()
-		if q := s.fleet.q.ch; q != nil {
-			close(q)
-		}
 	})
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 	superviseTimed(t, s, superviseTimings{gather: 50 * time.Millisecond, every: time.Hour, urgent: 50 * time.Millisecond})
@@ -198,9 +195,6 @@ func TestFastDoneReportSettlesBeforeDoneDelay(t *testing.T) {
 				}
 				ft.s.supervise.mu.Unlock()
 				ft.s.supervise.lines.Wait()
-				if q := ft.s.fleet.q.ch; q != nil {
-					close(q)
-				}
 			})
 			ft.f.mu.Lock()
 			ft.f.hello.DoneDelayMS = delay.Milliseconds()
@@ -858,11 +852,6 @@ func TestStopTaskSettleTimersCancelsBlockedCallback(t *testing.T) {
 			ctxErr:  make(chan error, 1),
 		}
 		s := newServiceOnOpts(t, f, nil, Options{Hub: &hubOver{Hub: f, deviceCall: bh.deviceCall}})
-		t.Cleanup(func() {
-			if q := s.fleet.q.ch; q != nil {
-				close(q)
-			}
-		})
 		ctx := context.Background()
 		todo, err := s.newTodo(ctx, "Blocked settle", "test cancel", "conv1", "", false)
 		if err != nil {

@@ -7,8 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
+	"github.com/nwverse/persona/server/internal/assistant/donealert"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
+	"github.com/nwverse/persona/server/internal/assistant/logicalhistory/logicalhistorytest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -522,11 +525,6 @@ func TestFleetLogicalIndexProjectedOnlyRoot(t *testing.T) {
 func TestFleetListBurstReusesLogicalIndex(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ft, store := newLogicalIndexFleet(t, false)
-		t.Cleanup(func() {
-			if q := ft.s.fleet.q.ch; q != nil {
-				close(q)
-			}
-		})
 		// The first publication also populates the sidebar. Measure subsequent identical lists.
 		ft.s.NodeEvent("mac", "sessions.changed", nil)
 		synctest.Wait()
@@ -687,4 +685,56 @@ func TestFleetOfflineSidebarBatch(t *testing.T) {
 			t.Fatalf("unresolved spaces must fail closed: got %d rows", len(got))
 		}
 	})
+}
+
+func TestNodeEventProjectionKeepsTurnBoundary(t *testing.T) {
+	for _, burst := range []bool{false, true} {
+		ft, _ := newLogicalIndexFleet(t, false)
+		row := proto.Session{SessionID: "x", Status: proto.StatusIdle, Rev: 1}
+		ft.s.fleetKeepPrevious("mac", []proto.Session{row})
+		logicalhistorytest.NewEvents(ft.s.inOrder, ft.sessions).Turn(t, row, burst)
+		got := ft.s.fleetPrevious("mac")["x"]
+		if gen, ok := donealert.TurnGen(ft.s.turnsBook(), "mac/x"); !ok || gen != 2 || got.Status != proto.StatusDone || got.Rev != 3 {
+			t.Fatalf("burst=%v row=%+v tracked=%v generation=%d", burst, got, ok, gen)
+		}
+	}
+}
+func TestNodeEventProjectionKeepsApprovalTurnState(t *testing.T) {
+	ft, _ := newLogicalIndexFleet(t, false)
+	ix := permission("node-event-approval")
+	a := &approvaldurable.Prepared{Caller: t.Context(), Clarified: true, Paused: true, PauseStarted: time.Now(), Remaining: time.Hour, QuestionSeq: 1, AcceptedSeq: 1}
+	ft.s.fleet.interactions = map[string]*pending{ix.ID: {ix: ix, prepared: a}}
+	row := proto.Session{SessionID: ix.SessionID, Assistant: true, Status: proto.StatusDone, Rev: 1}
+	ft.s.fleetKeepPrevious("mac", []proto.Session{row})
+	logicalhistorytest.NewEvents(ft.s.inOrder, ft.sessions).Turn(t, row, true)
+	deadline, ok := clarifyFlow.NudgeDeadline(clarifyPortFor(ft.s), ix)
+	ft.s.fleet.mu.Lock()
+	defer ft.s.fleet.mu.Unlock()
+	defer a.StopTimersLocked()
+	if a.Paused || a.AcceptedSeq != 1 || a.AnsweredSeq != 1 || !ok || deadline.IsZero() {
+		t.Fatalf("paused=%v accepted=%d answered=%d deadline=%v", a.Paused, a.AcceptedSeq, a.AnsweredSeq, deadline)
+	}
+}
+func TestNodeEventOldConnectionListDoesNotStampNewConnection(t *testing.T) {
+	ft, _ := newLogicalIndexFleet(t, false)
+	logicalhistorytest.NewEvents(ft.s.inOrder, ft.sessions).Reconnect(t, func(unlisted bool) {
+		ft.d.mu.Lock()
+		defer ft.d.mu.Unlock()
+		ft.d.machines["mac"].unlisted, ft.d.machines["mac"].connected = unlisted, time.Unix(1000, 0)
+	}, func() time.Time { return ft.s.fleetPreviousConn("mac") })
+	status := ft.s.fleetPrevious("mac")["x"].Status
+	if _, ended := ft.s.turnsBook().EndedAt("mac/x"); ended || status != proto.StatusUnknown {
+		t.Fatalf("first stop=%s ended=%v", status, ended)
+	}
+}
+func TestNodeEventOldDoneDoesNotSettleLaterSendWait(t *testing.T) {
+	ft, _ := newLogicalIndexFleet(t, false)
+	ft.s.stopSuperviseTimers()
+	ft.d.machines["mac"].connected = time.Now().Add(-time.Hour)
+	logicalhistorytest.NewEvents(ft.s.inOrder, ft.sessions).Reply(t, agentSendWakeSession("x", "Worker"), func(row proto.Session) {
+		ft.s.trackAgentSendReplyWait(t.Context(), "sender", "mac", row, time.Now(), "new-input")
+	}, func() int { return len(pendingAgentSendWakes(ft.s)) })
+	if _, valid := ft.s.agentSendReplyStillValid(pendingAgentSendWakes(ft.s)[0], false); !valid {
+		t.Fatal("new reply wake is invalid")
+	}
 }

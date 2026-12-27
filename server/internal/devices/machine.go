@@ -1265,7 +1265,15 @@ func (m *Machine) setSessionsStateDelta(list []proto.Session, markInitial, compl
 func (m *Machine) sessionDeltaSince(sinceRev uint64) SessionDelta {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	cur := m.deltaRevision
+	return m.sessionDeltaBetweenLocked(sinceRev, m.deltaRevision)
+}
+
+// sessionDeltaBetweenLocked returns the merged SessionDelta from sinceRev+1 through untilRev. The caller holds m.mu.
+func (m *Machine) sessionDeltaBetweenLocked(sinceRev, untilRev uint64) SessionDelta {
+	cur := untilRev
+	if cur > m.deltaRevision {
+		cur = m.deltaRevision
+	}
 	if cur == 0 || sinceRev == 0 || sinceRev > cur || cur-sinceRev > uint64(len(m.deltaRing)) {
 		return SessionDelta{revision: cur, full: true}
 	}

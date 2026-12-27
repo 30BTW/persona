@@ -3,6 +3,7 @@ package logicalhistory
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
@@ -32,6 +33,17 @@ func (d *deltaFakeDevices) Sessions(machine string) ([]proto.Session, bool) {
 	return rows, ok
 }
 
+func (d *deltaFakeDevices) Summary(id string) (devices.Summary, bool) {
+	_, ok := d.byMachine[id]
+	return devices.Summary{Reachable: ok}, ok
+}
+
+func (d *deltaFakeDevices) ConnectedAt(string) time.Time { return time.Time{} }
+
+func (d *deltaFakeDevices) Shown(string) (devices.Shown, bool) {
+	return devices.Shown{}, false
+}
+
 func (d *deltaFakeDevices) SessionDeltaSince(string, uint64) (devices.SessionDelta, bool) {
 	return d.delta, d.found
 }
@@ -46,7 +58,11 @@ func (w *nodeDeltaWritePort) PhysicalAliases(m string) []string { return []strin
 func (w *nodeDeltaWritePort) SetSessions(string, []proto.Session) {
 	w.fullCalls++
 }
-func (w *nodeDeltaWritePort) SetSessionsFromNode(string, []proto.Session) {
+func (w *nodeDeltaWritePort) SetSessionsFromNode(_ string, _ []proto.Session, p Projection) {
+	if p.full {
+		w.fullCalls++
+		return
+	}
 	w.fromNodeCalls++
 }
 
@@ -158,6 +174,7 @@ func TestNodeEventSessionsChangedRoutesToSetSessionsFromNode(t *testing.T) {
 		wp.devs = devs
 		c := New(fakeHost{base}, wp)
 		c.NodeEvent("server", "sessions.changed", json.RawMessage(`{}`))
+		c.WaitSessionLists()
 		return wp.fromNodeCalls, wp.fullCalls
 	}
 

@@ -257,11 +257,6 @@ func TestInlineTurnRegistersFinalIDAfterSettleAndIsIdempotent(t *testing.T) {
 		f.settings = &Settings{Timezone: "Asia/Shanghai"}
 		st := newMemInlineViewStore()
 		s := newServiceOn(t, f, st)
-		t.Cleanup(func() {
-			if q := s.fleet.q.ch; q != nil {
-				close(q)
-			}
-		})
 		const delay = time.Minute
 		f.mu.Lock()
 		f.hello.DoneDelayMS = delay.Milliseconds()
@@ -323,11 +318,6 @@ func TestInlineTurnRegistersPreviousTurnFinalIDAfterImmediateBackgroundWake(t *t
 		f.settings = &Settings{Timezone: "Asia/Shanghai"}
 		st := newMemInlineViewStore()
 		s := newServiceOn(t, f, st)
-		t.Cleanup(func() {
-			if q := s.fleet.q.ch; q != nil {
-				close(q)
-			}
-		})
 		const delay = time.Minute
 		f.mu.Lock()
 		f.hello.DoneDelayMS = delay.Milliseconds()
@@ -730,11 +720,6 @@ func TestInlineViewQueuedWorkingUnlocksSettledTurnViaReconcileAndPageRepair(t *t
 		h := &recordingInlineHub{Hub: f}
 		st := newMemInlineViewStore()
 		s := withSettings(t, f, New(Options{Hub: &hubOver{Hub: h.Hub, deviceCall: h.deviceCall, broadcast: h.broadcast}, Store: func() Store { return st }, Logf: testLogf(t)}))
-		t.Cleanup(func() {
-			if q := s.fleet.q.ch; q != nil {
-				close(q)
-			}
-		})
 
 		const sid = "agy-queued-working"
 		ref := SessionRef{MachineID: "server", SessionID: sid}
@@ -843,11 +828,6 @@ func TestFleetWorkingToWorkingQueuedTurnsReconcilePriorInlineViewAndCoalesce(t *
 		st := newMemInlineViewStore()
 		s := New(Options{Hub: &hubOver{Hub: h.Hub, deviceCall: h.deviceCall, broadcast: h.broadcast}, Store: func() Store { return st }, Logf: testLogf(t), Devices: d})
 		ft := &fleetTest{t: t, s: s, d: d, f: f}
-		t.Cleanup(func() {
-			if q := s.fleet.q.ch; q != nil {
-				close(q)
-			}
-		})
 
 		machine, ok := s.fleetMachine("mac")
 		if !ok {
@@ -1037,11 +1017,6 @@ func TestInlineViewDelayedRetryCoalescesWithInFlightWorkingScan(t *testing.T) {
 		st := newMemInlineViewStore()
 		s := New(Options{Hub: &hubOver{Hub: h.Hub, deviceCall: h.deviceCall, broadcast: h.broadcast}, Store: func() Store { return st }, Logf: testLogf(t), Devices: d})
 		ft := &fleetTest{t: t, s: s, d: d, f: f}
-		t.Cleanup(func() {
-			if q := s.fleet.q.ch; q != nil {
-				close(q)
-			}
-		})
 
 		machine, ok := s.fleetMachine("mac")
 		if !ok {

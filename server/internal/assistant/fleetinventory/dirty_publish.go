@@ -371,10 +371,22 @@ type DirtyBook struct {
 
 // ConsumeDelta fetches machine's incremental delta since the last consumed revision and advances the cursor.
 func (d *DirtyBook) ConsumeDelta(machine string, fetch func(sinceRev uint64) (devices.SessionDelta, bool)) devices.SessionDelta {
+	return d.consumeDelta(machine, 0, func(sinceRev, _ uint64) (devices.SessionDelta, bool) {
+		return fetch(sinceRev)
+	})
+}
+
+// ConsumeDeltaUntil fetches the delta bounded by untilRev, the revision captured with the event's list snapshot.
+// It advances the cursor only to the returned revision, so a slower projection cannot consume a newer event's delta.
+func (d *DirtyBook) ConsumeDeltaUntil(machine string, untilRev uint64, fetch func(sinceRev, untilRev uint64) (devices.SessionDelta, bool)) devices.SessionDelta {
+	return d.consumeDelta(machine, untilRev, fetch)
+}
+
+func (d *DirtyBook) consumeDelta(machine string, untilRev uint64, fetch func(sinceRev, untilRev uint64) (devices.SessionDelta, bool)) devices.SessionDelta {
 	d.mu.Lock()
 	prevRev := d.lastDeltaRev[machine]
 	d.mu.Unlock()
-	delta, found := fetch(prevRev)
+	delta, found := fetch(prevRev, untilRev)
 	if !found {
 		return devices.NewFullSessionDelta(0)
 	}
@@ -382,7 +394,9 @@ func (d *DirtyBook) ConsumeDelta(machine string, fetch func(sinceRev uint64) (de
 	if d.lastDeltaRev == nil {
 		d.lastDeltaRev = map[string]uint64{}
 	}
-	d.lastDeltaRev[machine] = delta.Revision()
+	if delta.Revision() > d.lastDeltaRev[machine] {
+		d.lastDeltaRev[machine] = delta.Revision()
+	}
 	d.mu.Unlock()
 	return delta
 }

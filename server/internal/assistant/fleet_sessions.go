@@ -30,7 +30,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -59,21 +58,19 @@ func (s *Service) conversationAttention() *convattention.Component {
 
 // setSessions takes a node's session list: the turns it shows starting and ending (the finished push, the assistant's own business), then the list the apps get.
 func (s *Service) setSessions(machine string, list []proto.Session) {
-	s.setSessionsWithDelta(machine, list, devices.NewFullSessionDelta(0))
+	s.setSessionsFromNode(machine, list, logicalhistory.FullProjection())
 }
 
-func (s *Service) setSessionsFromNode(machine string, list []proto.Session) {
-	delta := s.fleet.dirty.ConsumeDelta(machine, func(since uint64) (devices.SessionDelta, bool) {
-		return logicalhistory.SessionDeltaSince(s.devs, machine, since)
-	})
-	s.setSessionsWithDelta(machine, list, delta)
-}
-
-func (s *Service) setSessionsWithDelta(machine string, list []proto.Session, delta devices.SessionDelta) {
+func (s *Service) setSessionsFromNode(machine string, list []proto.Session, p logicalhistory.Projection) {
+	now, after, projecting := p.Begin(s.inOrder)
+	delta := p.Delta(&s.fleet.dirty, s.devs, machine)
 	list = s.deletionRows(context.Background(), machine, list, false)
 	list = slices.DeleteFunc(list, func(row proto.Session) bool { return row.IsDeleted() })
 	before, beforeConn := s.fleetPrevious(machine), s.fleetPreviousConn(machine)
 	connected := s.models().DeviceConnectedAt(machine)
+	if !p.Current() {
+		return
+	}
 	// The first list of a new connection after one with a list: a node that started again (an ssh node whose link dropped) can list a turn still running as stopped. Its transcript says whether such a stop ended the turn.
 	reconnected := len(before) > 0 && !connected.Equal(beforeConn)
 	var unsure []proto.Session
@@ -82,7 +79,6 @@ func (s *Service) setSessionsWithDelta(machine string, list []proto.Session, del
 	var a2aIdleRefs []a2aRef
 	fm, hasMachine := s.fleetMachine(machine)
 	_, hasInlineStore := s.store().(views.InlineViewStore)
-	now := time.Now()
 	turnCtx := models.WithFleetTurnInventory(withRequestDeviceMemo(context.Background()))
 	triage := s.triageCfg(context.Background())
 	for i := range list {
@@ -142,7 +138,7 @@ func (s *Service) setSessionsWithDelta(machine string, list []proto.Session, del
 			if approvalStart {
 				s.autopull.OnTurnWorking(s.autopullCanonMachine(machine), sess.SessionID, sess.WokeByTask)
 			}
-			s.inOrder(func() {
+			after(func() {
 				if approvalStart {
 					clarifyFlow.TurnStarted(clarifyPortFor(s), ref.MachineID, ref.SessionID)
 				}
@@ -154,18 +150,18 @@ func (s *Service) setSessionsWithDelta(machine string, list []proto.Session, del
 			// After its finished push is decided against the mark; held while its background work runs.
 			defer s.meetingHooks().JustMeEnded(machine, sess.SessionID, backgroundRunning(sess))
 			s.clearDeliveryFollowupTurn(sess.SessionID)
-			s.turnEndSeen(machine, sess, now)
+			s.turnEndSeen(machine, sess, now, after)
 			s.noteAgentSendReplyObserved(machine, sess, now)
 		case (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle) &&
 			(sess.Status != prev || sess.Rev != was.Rev || sess.LastText != was.LastText || !sess.UpdatedAt.Equal(was.UpdatedAt)) &&
 			s.takeTaskAnswerRetry(machine, sess.SessionID):
 			ref := SessionRef{MachineID: machine, SessionID: sess.SessionID}
-			s.inOrder(func() { s.scheduleTaskTurnSettle(context.Background(), ref.MachineID, ref.SessionID) })
+			after(func() { s.scheduleTaskTurnSettle(context.Background(), ref.MachineID, ref.SessionID) })
 		}
 		s.autonomyEngine().NoteExternalDataQueue(s.canonical(machine), sess.SessionID, sess.Status, len(sess.Queued)-int(sess.QueuedRelayed)) // autonomy/taint
 		if !wasWorking && prev != "" && fleetstate.TurnEnded(&sess) && !was.LateRecovery && lateRecovery {
 			ref := SessionRef{MachineID: machine, SessionID: sess.SessionID}
-			s.inOrder(func() { go s.workTurnEnded(context.Background(), ref.MachineID, ref.SessionID) })
+			after(func() { go s.workTurnEnded(context.Background(), ref.MachineID, ref.SessionID) })
 		}
 		// Register inline persona-view blocks when an assistant session advances without a normal turn-end settle:   - stopped -> stopped (for example an unexported runtime turn flushing final persisted item ids), or   - working -> working / stopped -> working (continuous queued turns or wakes keeping StatusWorking).
 		isAsst := sess.Assistant || (hasMachine && fm.isAssistant(sess))
@@ -198,7 +194,7 @@ func (s *Service) setSessionsWithDelta(machine string, list []proto.Session, del
 				s.clearAutopullReplenishTurn(machine, sess.SessionID)
 			}
 			if id := sess.SessionID; prev == proto.StatusWorking { // by id: a closure over sess would put every row on the heap
-				s.inOrder(func() { s.availability().AvailStopped(machine, id, now) }) // its round is over (availability/availability.go)
+				after(func() { s.availability().AvailStopped(machine, id, now) }) // its round is over (availability/availability.go)
 			}
 		}
 		if sess.Status == proto.StatusWorking && backgroundRunning(sess) && !s.meetingHooks().TurnNow(machine, sess.SessionID) {
@@ -227,10 +223,10 @@ func (s *Service) setSessionsWithDelta(machine string, list []proto.Session, del
 		go s.recheckReconnectedTaskTurns(machine, unsure)
 	}
 	for _, ref := range inlineUpdates {
-		s.inOrder(func() { go s.viewsComp().RegisterInlineTurn(context.Background(), ref) })
+		after(func() { go s.viewsComp().RegisterInlineTurn(context.Background(), ref) })
 	}
 	for _, u := range workingInlineUpdates {
-		s.inOrder(func() { s.viewsComp().ReconcileWorkingInlineTurn(s.runCtx(), u.Ref, u.Agy, u.TurnBoundary) })
+		after(func() { s.viewsComp().ReconcileWorkingInlineTurn(s.runCtx(), u.Ref, u.Agy, u.TurnBoundary) })
 	}
 	byTask := map[string][]proto.Session{}
 	var standalone []proto.Session
@@ -250,18 +246,22 @@ func (s *Service) setSessionsWithDelta(machine string, list []proto.Session, del
 	s.roundsSeen(list)      // whose round each conversation is on (owner_preempt.go)
 	s.ownerRoundsSeen(list) // the owner-turn gates end with their rounds (relay_drain.go, #6394)
 	for _, ref := range a2aIdleRefs {
-		s.inOrder(func() { s.a2aRecipientIdle(context.Background(), ref) })
+		after(func() { s.a2aRecipientIdle(context.Background(), ref) })
 	}
 	s.fleet.dirty.Note(machine, delta)
 	s.sessionsChanged(machine)
 	s.searchIndex().ObserveSessions(machine, list) // the chat search index reads what changed (searchindex)
 	s.durableHistory().ObserveSessions(machine, list)
-	// Messages from other conversations, for those no longer running; the todos' links and herdr marks (newest list only).
-	s.fleet.q.lists.Put(machine, DeviceSessions{MachineID: machine, Sessions: list, Connected: connected}, s.inOrder, func(d DeviceSessions) { s.SessionsChanged(context.Background(), d) })
+	d := DeviceSessions{MachineID: machine, Sessions: list, Connected: connected}
+	if projecting {
+		after(func() { s.SessionsChanged(context.Background(), d) })
+	} else {
+		s.fleet.q.lists.Put(machine, d, after, func(d DeviceSessions) { s.SessionsChanged(context.Background(), d) })
+	}
 }
 
 // turnEndSeen is what a working → stopped edge of sess starts: its finished push, the next message's suggestion and the turn's end for the conversations and tasks (TurnEnded). The caller ends a "just me" mark after it (justMeEnded).
-func (s *Service) turnEndSeen(machine string, sess proto.Session, now time.Time) {
+func (s *Service) turnEndSeen(machine string, sess proto.Session, now time.Time, after func(func())) {
 	b := &s.relays
 	b.mu.Lock()
 	if len(b.st.Queue[sess.SessionID]) != 0 {
@@ -271,7 +271,7 @@ func (s *Service) turnEndSeen(machine string, sess proto.Session, now time.Time)
 	ref := SessionRef{MachineID: machine, SessionID: sess.SessionID}
 	s.autonomyEngine().ClearExternalDataTurnOnTurnEnded(s.canonical(ref.MachineID), ref.SessionID)
 	if s.meetingHooks().TurnEnded(machine, sess.SessionID) { // no finished push, and the other turns' stay as they were
-		s.inOrder(func() { go s.turnEnded(context.Background(), ref, true) })
+		after(func() { go s.turnEnded(context.Background(), ref, true) })
 		return
 	}
 	ctx := context.Background()
@@ -285,7 +285,7 @@ func (s *Service) turnEndSeen(machine string, sess proto.Session, now time.Time)
 	}
 	// A new assistant conversation is named after its first turn; a task from one may be done. After the items of the turn (a channel's answer is read from them). Advance approval clarification turn state synchronously inside inOrder so a delayed TurnEnded goroutine (for example blocked in A2AReady) cannot race out of order against a subsequent turn-start.
 	endCtx := context.WithValue(context.WithValue(ctx, supervisionEndKey{}, end), approvalEndHandledKey{}, true)
-	s.inOrder(func() {
+	after(func() {
 		tells := clarifyFlow.TurnEndedSync(clarifyPortFor(s), ref.MachineID, ref.SessionID)
 		go func() {
 			for _, ix := range tells {
@@ -312,7 +312,7 @@ func (s *Service) reconnectedTurnEnd(machine string, sess proto.Session, observe
 	if p, ok := s.fleetPrevious(machine)[sess.SessionID]; !ok || p.Status == proto.StatusWorking {
 		return // no longer listed, or working again: that is its turn now
 	}
-	s.turnEndSeen(machine, sess, time.Now())
+	s.turnEndSeen(machine, sess, time.Now(), s.inOrder)
 	s.noteAgentSendReplyObserved(machine, sess, observedAt)
 	s.meetingHooks().JustMeEnded(machine, sess.SessionID, backgroundRunning(sess))
 }
@@ -335,7 +335,7 @@ func (s *Service) reconnectedTaskEnd(machine, todo string, conn time.Time, group
 	if p, present := s.fleetPrevious(machine)[rep.SessionID]; !present || p.Status == proto.StatusWorking {
 		return
 	}
-	s.turnEndSeen(machine, rep, time.Now())
+	s.turnEndSeen(machine, rep, time.Now(), s.inOrder)
 	for _, sess := range group {
 		s.noteAgentSendReplyObserved(machine, sess, observedAt)
 		s.meetingHooks().JustMeEnded(machine, sess.SessionID, backgroundRunning(sess))
