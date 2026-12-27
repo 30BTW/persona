@@ -85,11 +85,15 @@ func (c *Component) rulebookViewChanged(slug string) {
 		v.timers = map[string]*time.Timer{}
 	}
 	if t := v.timers[slug]; t != nil {
-		t.Reset(rulebookViewDebounce)
-		return
+		t.Stop()
 	}
-	v.timers[slug] = time.AfterFunc(rulebookViewDebounce, func() {
+	var timer *time.Timer
+	timer = time.AfterFunc(rulebookViewDebounce, func() {
 		v.mu.Lock()
+		if v.timers[slug] != timer {
+			v.mu.Unlock()
+			return
+		}
 		delete(v.timers, slug)
 		v.mu.Unlock()
 		ctx := c.host.RunCtx()
@@ -98,6 +102,7 @@ func (c *Component) rulebookViewChanged(slug string) {
 		}
 		c.pushView(ctx, slug, rulebookViewChange, true)
 	})
+	v.timers[slug] = timer
 }
 
 // rulebookViewsChanged schedules a push of every rulebook's view (the rulebooks setting changed: a target, a
@@ -227,6 +232,7 @@ func (c *Component) sendRulebookView(ctx context.Context, cfg assistantwire.Rule
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if err != nil {
+		delete(v.sent, slug)
 		if rulebookViewOffline(err) {
 			if v.pending == nil {
 				v.pending = map[string]map[string]struct{}{}
@@ -244,6 +250,7 @@ func (c *Component) sendRulebookView(ctx context.Context, cfg assistantwire.Rule
 		v.sent = map[string]string{}
 	}
 	v.sent[slug] = digest
+	v.clearPendingLocked(slug)
 	if res.ManualEditOverwritten {
 		c.host.Logf("rulebooks: view of %s had been edited by hand; the edit was kept as %s", slug, res.BackupPath)
 	}
@@ -312,11 +319,19 @@ func (c *Component) materializeRulebookNow(ctx context.Context, cfg assistantwir
 		c.views.sent = map[string]string{}
 	}
 	c.views.sent[slug] = digest
-	if c.views.pending != nil {
-		delete(c.views.pending[machine], slug)
-	}
+	c.views.clearPendingLocked(slug)
 	c.views.mu.Unlock()
 	return nil
+}
+
+// clearPendingLocked drops slug from every machine's pending reconnect set and prunes empty machine maps.
+func (v *rulebookViews) clearPendingLocked(slug string) {
+	for machine, slugs := range v.pending {
+		delete(slugs, slug)
+		if len(slugs) == 0 {
+			delete(v.pending, machine)
+		}
+	}
 }
 
 // rulebookViewOffline says whether err is a push that did not reach its computer, to send again when it connects.
