@@ -50,7 +50,7 @@ func (m *layoutModel) state(host w.UIPlacementHost) w.UIPlacementState {
 	return state
 }
 
-func (m *layoutModel) templates() w.UIPlacementTemplateState {
+func (m *layoutModel) templates() w.UIPlacementWebTemplate {
 	m.t.Helper()
 	state, err := uiplacementsadapt.ReadTemplates(m.view.record(m.raw), m.view.recommendation, false)
 	if err != nil {

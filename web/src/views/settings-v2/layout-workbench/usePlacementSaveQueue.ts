@@ -7,11 +7,11 @@ import type { PendingPublicPreview } from "./useWorkbenchLayout";
 
 /** Operations whose revision / digest is explicitly confirmed by the user and must never be rebased or retried. */
 function isPinnedRevisionEdit(op: UIPlacementEdit): boolean {
-  return op.op === "apply_plan" || op.op === "take_over_timeline" || op.op === "undo_grouped_adoption";
+  return op.op === "apply_plan" || op.op === "take_over_timeline" || op.op === "undo_grouped_adoption" || op.op === "swap_custom";
 }
 
-/** Move an edit built before its predecessor was saved onto the revision that save returned. An undo, server plan
- * apply, or timeline takeover keeps the revision it was previewed against so stale writes are always rejected. */
+/** Move an edit built before its predecessor was saved onto the revision that save returned. An undo, swap, plan
+ * or timeline takeover keeps its original revision so the server can reject a stale write. */
 function rebaseEdit(op: UIPlacementEdit, revision: UIPlacementRevision): UIPlacementEdit {
   return op.op === "adopt_recommendation" || op.op === "adopt_timeline_baseline" || op.op === "switch_template"
     ? { ...op, revision } : op;

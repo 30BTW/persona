@@ -1,5 +1,12 @@
 # Lessons: web UI and interactions
 
+## A single edit and a replaced layout have different undo lifetimes (#45093)
+
+The second edit advances the protected undo revision. Keep the last displaced Web choices in the owner's row so
+reloading or editing from another browser cannot lose them. Test both widths after two edits and two swaps.
+An older server can return a protected undo without retaining the displaced layout, so confirm recovery from
+the negotiated template read for the saved revision before displaying the message.
+
 ## A browser download can be declined silently (#42118)
 
 - In Share as Image the same click on a download link returned normally both when the browser wrote a PNG and when it

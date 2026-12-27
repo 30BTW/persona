@@ -470,6 +470,23 @@ export function WorkbenchToolbar({
               >
                 <div className="uil-locate-group-label">{t("settings-ui-layout.tools_menu_title")}</div>
 
+                {template.available && template.hasPreviousCustom && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="uil-locate-item uil-tools-item"
+                    data-testid="uil-swap-custom"
+                    disabled={!canWritePlacements || busy}
+                    onClick={() => {
+                      closeMenu("tools");
+                      void template.choose("swap_custom");
+                    }}
+                  >
+                    <Icon name="undo" size={13} stroke={1.85} className="uil-menu-item-icon" />
+                    <span className="uil-locate-item-label">{t("settings-ui-layout.template_custom_restore")}</span>
+                  </button>
+                )}
+
                 {template.available && (
                   <button
                     type="button"

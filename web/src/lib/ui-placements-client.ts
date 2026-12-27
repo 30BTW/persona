@@ -4,15 +4,18 @@ import { whenFirstMessages } from "./first-screen-gate";
 import { onDefaultManager, onManagerChoice, shownManager } from "./manager-choice";
 import { currentRoster, managerOf, onRoster } from "./managers";
 import { getState, onHubEvent, onUIPlacementMessage, subscribe } from "./store";
-import type { UIPlacementEdit } from "./ui-placements-edits";
+import type { UIPlacementCustomRecovery } from "./ui-placement-recovery-wire";
+import type { UIPlacementEdit, WebPlacementOp } from "./ui-placements-edits";
 import { privatePlacementOwner, publicPlacementOwner, publicPlacementSource } from "./ui-placements-legacy-compat";
 import { webUIPlacementScope, type UIPlacementFormFactor } from "./ui-placements-projection";
 import {
-  uIPlacementManagerID, uIPlacementScope, type UIPlacementBucket, type UIPlacementLayout, type UIPlacementOp, type UIPlacementOwnerRef,
+  uIPlacementManagerID, uIPlacementScope, type UIPlacementBucket, type UIPlacementLayout, type UIPlacementOwnerRef,
   type UIPlacementPatch, type UIPlacementProtectedUndo,
   type UIPlacementReceipt, type UIPlacementRecommendation, type UIPlacementResolvedBucket, type UIPlacementRevision, type UIPlacementScope,
   type UIPlacementTemplateState, type UIPlacementTimelineBucket,
 } from "./ui-placements-wire";
+
+export type WebPlacementPatch = Omit<UIPlacementPatch, "operations"> & { operations: WebPlacementOp[] };
 
 export type PublicPlacements = {
   layout: UIPlacementLayout;
@@ -26,7 +29,7 @@ export type PublicPlacements = {
   effective_timeline?: UIPlacementTimelineBucket[];
   protected_undo?: UIPlacementProtectedUndo;
   /** Which arrangement Web shows, present only after ?templates=1. A hub without templates never sends it. */
-  web_template?: UIPlacementTemplateState;
+  web_template?: UIPlacementTemplateState & UIPlacementCustomRecovery;
 };
 export type PrivatePlacements = PublicPlacements;
 
@@ -89,7 +92,7 @@ function conflict(reason: Conflict): PublicPlacementPatchResult {
 }
 
 function previewConflict(
-  base: PublicPlacements, current: PublicPlacements, operations: readonly UIPlacementOp[],
+  base: PublicPlacements, current: PublicPlacements, operations: readonly WebPlacementOp[],
 ): PublicPlacementPatchResult | undefined {
   const revMismatch = base.layout.revision !== current.layout.revision;
   const digMismatch = base.recommendation.digest !== current.recommendation.digest;
@@ -220,7 +223,7 @@ function createPlacementStore(config: PlacementStoreConfig) {
     });
   }
 
-  async function sendPatch(connection: Connection, patch: UIPlacementPatch): Promise<PublicPlacementPatchResult> {
+  async function sendPatch(connection: Connection, patch: WebPlacementPatch): Promise<PublicPlacementPatchResult> {
     if (!isCurrent(connection)) return blocked("owner_changed");
     if (readOnly) return blocked(readOnly);
     try {
@@ -272,7 +275,7 @@ function createPlacementStore(config: PlacementStoreConfig) {
     if (Boolean(base.effective) !== connection.view.startsWith("?view=")) return blocked("owner_changed");
 
     const target = scope === undefined ? webUIPlacementScope(formFactor) : uIPlacementScope(scope);
-    const scoped: UIPlacementOp[] = operations.map((edit) =>
+    const scoped: WebPlacementOp[] = operations.map((edit) =>
       "confirmed" in edit
         ? { ...edit, confirmed: edit.confirmed.map((row) => ({ ...row, target: { ...row.target, scope: row.target.scope ?? target } })) }
         : "target" in edit
@@ -281,7 +284,7 @@ function createPlacementStore(config: PlacementStoreConfig) {
             ? edit
             : { ...edit, scope: edit.scope ?? target },
     );
-    const req: UIPlacementPatch = {
+    const req: WebPlacementPatch = {
       owner: connection.owner,
       revision: base.layout.revision,
       operations: scoped,

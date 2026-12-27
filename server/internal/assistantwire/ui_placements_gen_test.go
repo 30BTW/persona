@@ -216,6 +216,30 @@ func TestUIPlacementConvergenceFixturesRoundTrip(t *testing.T) {
 		}
 	})
 
+	t.Run("web recovery", func(t *testing.T) {
+		data, err := os.ReadFile("../../../spec/fixtures/ui-placements/recovery.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fixture struct {
+			Cases []struct{ Input, Expected json.RawMessage }
+		}
+		if err := json.Unmarshal(data, &fixture); err != nil {
+			t.Fatal(err)
+		}
+		for _, sample := range fixture.Cases {
+			var command UIPlacementSwapCustom
+			var op UIPlacementOp
+			roundTrip(t, sample.Input, &command)
+			roundTrip(t, sample.Input, &op)
+			if op.Op != UIPlacementOpSwapCustom || op.Revision != command.Revision {
+				t.Fatalf("the patch envelope changed the swap: %+v", op)
+			}
+			var recovery UIPlacementCustomRecovery
+			roundTrip(t, sample.Expected, &recovery)
+		}
+	})
+
 	t.Run("templates", func(t *testing.T) {
 		data, err := os.ReadFile("../../../spec/fixtures/ui-placements/templates.json")
 		if err != nil {

@@ -1,0 +1,9 @@
+{
+  "cases": [
+    {
+      "name": "swap_previous_web_custom",
+      "input": {"op": "swap_custom", "revision": "r5"},
+      "expected": {"has_previous_custom": true}
+    }
+  ]
+}

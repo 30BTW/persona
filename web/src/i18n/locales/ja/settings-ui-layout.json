@@ -1443,6 +1443,8 @@
   "template_compact_hint": "よく使うボタンを残し、補助的な情報とあまり使わない項目を収納します",
   "template_custom": "カスタム",
   "template_custom_hint": "自分で変更したレイアウト。テンプレートに切り替えても残ります",
+  "template_custom_restore": "前のカスタムを復元",
+  "template_custom_saved": "以前のカスタムレイアウトを保存しました。",
   "template_diff_control": "項目",
   "template_diff_failed": "2 つのテンプレートを読み込めませんでした。もう一度お試しください。",
   "template_diff_title": "標準とコンパクトの違い",

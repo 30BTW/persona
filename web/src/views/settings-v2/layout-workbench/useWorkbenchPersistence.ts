@@ -52,6 +52,7 @@ export interface PendingSingleEditUndo extends UndoToastItem {
   changes?: readonly LayoutLeafChange[];
   /** The edit also adopted the control or left a template. Only the server's protected undo of this revision takes that back. */
   adoptedRevision?: UIPlacementRevision;
+  replacedCustom?: boolean;
   localUndo?: () => void;
 }
 
@@ -115,7 +116,8 @@ export function extractLeafChangesFromOps(
       op.op === "adopt_timeline_baseline" ||
       op.op === "apply_plan" ||
       op.op === "take_over_timeline" ||
-      op.op === "switch_template"
+      op.op === "switch_template" ||
+      op.op === "swap_custom"
     ) {
       continue;
     }
@@ -541,6 +543,7 @@ export function useWorkbenchPersistence(
               undoSeqRef.current += 1;
               setPendingUndo({
                 id: `undo-pub-${undoSeqRef.current}`,
+                replacedCustom: leftTemplate && snapshot.web_template?.has_custom && targetScope.startsWith("web:"),
                 label: opts?.undoLabel ?? t("settings-ui-layout.undo_saved_generic"),
                 scope: targetScope,
                 showScopeBadge: targetScope !== effectiveScope,
@@ -795,10 +798,19 @@ export function useWorkbenchPersistence(
     toast(t("settings-ui-layout.history_cleared", { scope: scopeLabelFor(effectiveScope) }), "info");
   };
 
+  // Only the negotiated read for this save can confirm recovery. Older hubs also offer protected undo.
+  const toastItem = useMemo(() => {
+    if (pendingUndo?.replacedCustom && pendingUndo.adoptedRevision === snapshot?.layout.revision
+      && snapshot?.web_template?.has_previous_custom && snapshot.web_template.mode === "custom") {
+      return { ...pendingUndo, note: t("settings-ui-layout.template_custom_saved") };
+    }
+    return pendingUndo;
+  }, [pendingUndo, snapshot]);
+
   return {
     saving, privateSaving, isSaving, isPrivateSaving, singleEditRevisions, conflictNotice, setConflictNotice, privateConflictNotice, setPrivateConflictNotice,
     runPlacementPatch, runPrivatePlacementPatch, applyLocalEdit,
-    pendingUndo, undoing, executeSingleEditUndo, dismissUndo,
+    pendingUndo: toastItem, undoing, executeSingleEditUndo, dismissUndo,
     protectedUndoing, executeProtectedUndo,
     currentPayload, currentPayloadFingerprint, historyEntries, clearHistory,
     removeHistoryEntry: (entryId: string) => layoutHistoryStore.removeEntry(effectiveScope, entryId),

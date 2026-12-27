@@ -12,6 +12,7 @@ const UNDO_TOAST_TTL_MS = 8_000;
 export interface UndoToastItem {
   id: string;
   label: string;
+  note?: string;
   scope: UIPlacementScope;
   showScopeBadge?: boolean;
 }
@@ -39,7 +40,7 @@ export function UndoToast({ item, undoing, onUndo, onDismiss }: UndoToastProps) 
   if (!item || typeof document === "undefined") return null;
 
   return createPortal(
-    <div className="uil-undo-toast-wrap" data-testid="uil-undo-toast-wrap">
+    <div className="uil-undo-toast-wrap" data-with-note={item.note ? true : undefined} data-testid="uil-undo-toast-wrap">
       <div
         className="uil-undo-toast"
         data-testid="uil-undo-toast"
@@ -54,7 +55,10 @@ export function UndoToast({ item, undoing, onUndo, onDismiss }: UndoToastProps) 
         <span className="uil-undo-toast-icon" aria-hidden="true">
           <Icon name="check" size={12} stroke={2.2} />
         </span>
-        <span className="uil-undo-toast-text">{item.label}</span>
+        <span className="uil-undo-toast-text">
+          {item.label}
+          {item.note && <span className="uil-undo-toast-note">{item.note}</span>}
+        </span>
         {item.showScopeBadge && (
           <span className="uil-undo-toast-scope">{scopeLabelFor(item.scope)}</span>
         )}

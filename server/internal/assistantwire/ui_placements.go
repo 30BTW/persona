@@ -167,6 +167,15 @@ type UIPlacementChangedEvent struct {
 // UIPlacementEventType identifies the placement invalidation envelope on the WebSocket.
 type UIPlacementEventType string
 
+// UIPlacementOpSwapCustom is a Web-only singleton carried by the existing patch envelope.
+const UIPlacementOpSwapCustom UIPlacementOpOp = "swap_custom"
+
+// UIPlacementWebTemplate adds the Web recovery flag to the shared template description.
+type UIPlacementWebTemplate struct {
+	UIPlacementTemplateState
+	UIPlacementCustomRecovery
+}
+
 // UIPlacementState contains the accepted layout, the previewable recommendation and the effective
 // Manager projections for the shared scopes and any projectable scopes named in the layout or recommendation.
 // ProtectedUndo is present only while the current revision still matches the latest grouped adoption commit.
@@ -182,5 +191,5 @@ type UIPlacementState struct {
 	// with ?resolved=<host>&view=ui_placements_entry_presentation_v1. Omitted on legacy requests.
 	Resolved []UIPlacementResolvedBucket `json:"resolved,omitempty"`
 	// WebTemplate tells which Web arrangement is in effect when negotiated with ?templates=. Omitted otherwise.
-	WebTemplate *UIPlacementTemplateState `json:"web_template,omitempty"`
+	WebTemplate *UIPlacementWebTemplate `json:"web_template,omitempty"`
 }

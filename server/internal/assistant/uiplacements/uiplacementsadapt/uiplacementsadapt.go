@@ -131,7 +131,7 @@ func Patch(current Record, recommendation assistantwire.UIPlacementRecommendatio
 	if op, ok := singletonUndo(request); ok {
 		return patchProtectedUndo(current, row, recommendation, rec, request, op, next)
 	}
-	if op, ok := switchTemplate(request); ok {
+	if op, ok := templateOperation(request); ok {
 		return patchTemplate(current, row, recommendation, request, op, next)
 	}
 	d := decoder{timelineSeed: timelineFoldSeed(folded), presentation: current.EntryPresentation, timelineAdopted: beforeAdopted}
@@ -214,8 +214,9 @@ func Patch(current Record, recommendation assistantwire.UIPlacementRecommendatio
 		if err != nil {
 			return Record{}, err
 		}
+		stored = settled
 		if stays {
-			stored, leftTemplate = settled, false
+			leftTemplate = false
 			layoutChanged = timelineChanged || !sameOutsideWeb(before.value, wire.value)
 		}
 	}

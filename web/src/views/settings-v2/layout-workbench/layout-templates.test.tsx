@@ -16,10 +16,10 @@ import { setPairedToken } from "../../../lib/api";
 import { UI_PLACEMENTS_FEATURE } from "../../../lib/early-contract";
 import { loadPages } from "../../../lib/lazy-page";
 import { connect, reset as resetStore } from "../../../lib/store";
-import { publicPlacementsSnapshot, type PublicPlacements } from "../../../lib/ui-placements-client";
+import { publicPlacementsSnapshot, type PublicPlacements, type WebPlacementPatch } from "../../../lib/ui-placements-client";
 import {
   uIPlacementID, uIPlacementManagerID, uIPlacementRegionID, uIPlacementRevision, uIPlacementScope,
-  type UIPlacementPatch, type UIPlacementResolvedBucket, type UIPlacementTemplate, type UIPlacementVisibility,
+  type UIPlacementResolvedBucket, type UIPlacementTemplate, type UIPlacementVisibility,
 } from "../../../lib/ui-placements-wire";
 import { InterfaceLayoutPage } from "../InterfaceLayoutPage";
 
@@ -48,12 +48,12 @@ const SHOWN: Record<"standard" | "compact", Values> = {
   compact: { [TASKS]: "pinned", [FILES]: "more" },
 };
 
-function fakeHub({ templates = true } = {}) {
+function fakeHub({ templates = true, recovery = true } = {}) {
   let revision = 1;
-  let state: { mode: UIPlacementTemplate; custom?: Values } = { mode: "standard" };
+  let state: { mode: UIPlacementTemplate; custom?: Values; previous?: Values } = { mode: "standard" };
   let before: typeof state | undefined;
   let templatesDown = false;
-  const patches: UIPlacementPatch[] = [];
+  const patches: WebPlacementPatch[] = [];
   const failures: number[] = [];
   const gates: Promise<void>[] = [];
   const values = () => state.mode === "custom" ? state.custom! : SHOWN[state.mode];
@@ -69,14 +69,17 @@ function fakeHub({ templates = true } = {}) {
       effective: [{ scope: REGULAR, region_id: HEADER, entries }],
       resolved: [bucket(values())],
       ...(before ? { protected_undo: { revision: uIPlacementRevision(`r${revision}`), scopes: [REGULAR] } } : {}),
-      ...(templates ? { web_template: { mode: state.mode, has_custom: Boolean(state.custom) } } : {}),
+      ...(templates ? { web_template: { mode: state.mode, has_custom: Boolean(state.custom), ...(recovery && state.previous ? { has_previous_custom: true } : {}) } } : {}),
     };
   };
-  function write(patch: UIPlacementPatch) {
+  function write(patch: WebPlacementPatch) {
     if (patch.revision !== `r${revision}`) return Response.json({ code: "revision_conflict", reread: true }, { status: 409 });
     const [first] = patch.operations;
     if (first?.op === "switch_template") {
       state = { ...state, mode: first.template };
+      before = undefined;
+    } else if (first?.op === "swap_custom") {
+      state = { mode: "custom", custom: state.previous, previous: state.custom };
       before = undefined;
     } else if (first?.op === "undo_grouped_adoption") {
       state = before!;
@@ -85,7 +88,7 @@ function fakeHub({ templates = true } = {}) {
       const custom = { ...values() };
       for (const op of patch.operations) if (op.op === "set_visibility") custom[op.target.id!] = op.visibility;
       before = state.mode === "custom" ? undefined : state;
-      state = { mode: "custom", custom };
+      state = { mode: "custom", custom, previous: before ? before.custom : state.previous };
     }
     revision++;
     const { layout, protected_undo } = view();
@@ -99,7 +102,7 @@ function fakeHub({ templates = true } = {}) {
       return Response.json({ ...view(), web_template: { ...view().web_template, standard: [bucket(SHOWN.standard)], compact: [bucket(SHOWN.compact)] } });
     }
     if (init?.method !== "PATCH") return Response.json(view());
-    const patch = JSON.parse(String(init.body)) as UIPlacementPatch;
+    const patch = JSON.parse(String(init.body)) as WebPlacementPatch;
     patches.push(patch);
     await gates.shift();
     const status = failures.shift();
@@ -215,12 +218,70 @@ describe("the layout choice", () => {
     expect(mode()).toBe("compact");
     expect([shown(TASKS), shown(FILES)]).toEqual(["pinned", "more"]);
     expect(hub.state.custom).toEqual({ [TASKS]: "hidden", [FILES]: "hidden" });
+    await click(byId("uil-tools-trigger"));
+    expect(byId("uil-swap-custom")).toBeNull();
+    await click(byId("uil-tools-trigger"));
     await choose("standard");
     expect([shown(TASKS), shown(FILES)]).toEqual(["pinned", "pinned"]);
     await choose("compact");
     expect([shown(TASKS), shown(FILES)]).toEqual(["pinned", "more"]);
     await choose("custom");
     expect([shown(TASKS), shown(FILES)]).toEqual(["hidden", "hidden"]);
+  });
+
+  it.each(["standard", "compact"])("keeps one Custom and swaps both ways after repeated edits on %s", async (template) => {
+    const hub = fakeHub();
+    hub.state = { mode: "custom", custom: { [TASKS]: "hidden", [FILES]: "hidden" } };
+    await openPage();
+    await choose(template);
+    await click(byId("uil-tools-trigger"));
+    expect(byId("uil-swap-custom")).toBeNull();
+    await click(byId("uil-tools-trigger"));
+    const saved = "Your previous custom layout was saved.";
+    await click(pick(TASKS, "more"));
+    expect(byId("uil-undo-toast")?.textContent).toContain(saved);
+    expect(byId("uil-undo-action")).not.toBeNull();
+    expect(find('[role="dialog"], [role="alertdialog"]')).toBeNull();
+    await click(pick(FILES, "hidden"));
+    expect(byId("uil-undo-toast")?.textContent).not.toContain(saved);
+    expect([shown(TASKS), shown(FILES)]).toEqual(["more", "hidden"]);
+    for (const [revision, tasks] of [["r4", "hidden"], ["r5", "more"]]) {
+      await click(byId("uil-tools-trigger"));
+      expect(byId("uil-swap-custom")?.textContent).toContain("Restore prior custom layout");
+      await click(byId("uil-swap-custom"));
+      expect(hub.patches.at(-1)).toEqual({ owner: OWNER, revision, operations: [{ op: "swap_custom", revision }] });
+      expect(choices()).toEqual(["standard", "compact", "custom"]);
+      expect(mode()).toBe("custom");
+      expect([shown(TASKS), shown(FILES)]).toEqual([tasks, "hidden"]);
+      expect(find('[role="dialog"], [role="alertdialog"]')).toBeNull();
+      expect(byId("uil-undo-toast")).toBeNull();
+    }
+  });
+
+  it.each([false, true])("does not promise recovery without a saved copy (hub supports recovery: %s)", async (recovery) => {
+    const hub = fakeHub({ recovery });
+    if (!recovery) hub.state = { mode: "compact", custom: { [TASKS]: "hidden" } };
+    await openPage();
+    await click(pick(TASKS, "more"));
+    expect(byId("uil-undo-toast")?.textContent).not.toContain("Your previous custom layout was saved.");
+    await click(byId("uil-tools-trigger"));
+    expect(byId("uil-swap-custom")).toBeNull();
+  });
+
+  it("rereads a conflicting swap without replaying it and lets the user try again", async () => {
+    const hub = fakeHub();
+    hub.state = { mode: "standard", custom: { [TASKS]: "more" }, previous: { [TASKS]: "hidden" } };
+    await openPage();
+    await click(byId("uil-tools-trigger"));
+    hub.failNext(409);
+    await click(byId("uil-swap-custom"));
+    expect(hub.patches).toHaveLength(1);
+    expect(mode()).toBe("standard");
+    expect(byId("uil-conflict-banner")).not.toBeNull();
+    await click(byId("uil-tools-trigger"));
+    await click(byId("uil-swap-custom"));
+    expect(mode()).toBe("custom");
+    expect(shown(TASKS)).toBe("hidden");
   });
 
   it("sends a switch made right after an edit on the revision that edit was saved as", async () => {

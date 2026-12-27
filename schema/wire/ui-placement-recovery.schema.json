@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ui-placement-recovery.schema.json",
+  "title": "Web layout recovery",
+  "description": "Web-only additions to the negotiated template state and the placement patch.",
+  "x-out": {
+    "go": "server/internal/assistantwire/ui_placement_recovery_gen.go",
+    "ts": "web/src/lib/ui-placement-recovery-wire.ts"
+  },
+  "$defs": {
+    "UIPlacementCustomRecovery": {
+      "type": "object",
+      "properties": {
+        "has_previous_custom": {"type": "boolean", "description": "The owner can swap the current and previous Web layouts."}
+      }
+    },
+    "UIPlacementSwapCustom": {
+      "type": "object",
+      "description": "The only operation in this patch. Its revision must match the patch and the stored layout.",
+      "required": ["op", "revision"],
+      "properties": {
+        "op": {"const": "swap_custom"},
+        "revision": {"$ref": "ui-placements.schema.json#/$defs/UIPlacementRevision"}
+      }
+    }
+  }
+}

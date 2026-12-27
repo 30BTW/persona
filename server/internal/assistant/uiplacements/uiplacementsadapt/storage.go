@@ -16,12 +16,19 @@ type storedLayout struct {
 	// WebTemplate is the built-in arrangement Web shows in place of its own choices. Baseline and Overrides then hold
 	// the custom arrangement, untouched. Absent means those choices are in effect.
 	WebTemplate assistantwire.UIPlacementTemplate `json:"web_template,omitempty"`
+	// PreviousWebCustom holds just the last arrangement displaced by editing a template.
+	PreviousWebCustom *storedWebCustom `json:"previous_web_custom,omitempty"`
 	// Timeline is an optional scene section in the same row and revision. Legacy writes carry the pointer forward
 	// unchanged; timeline writes replace it through the preserving merge in timeline.go.
 	Timeline *settingshape.Preserving[storedTimelineSection] `json:"timeline,omitempty"`
 	// ProtectedUndo is the single latest grouped-adoption restore record. It is written in the same row update as
 	// the layout, so the pre-image and the committed revision can never diverge.
 	ProtectedUndo *storedProtectedUndo `json:"protected_undo,omitempty"`
+}
+
+type storedWebCustom struct {
+	Baseline  []settingshape.Preserving[storedBucket] `json:"baseline"`
+	Overrides []settingshape.Preserving[storedBucket] `json:"overrides"`
 }
 
 // storedProtectedUndo binds the pre-grouped-adoption row image to the revision the adoption committed. The image is

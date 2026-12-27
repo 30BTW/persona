@@ -80,6 +80,16 @@ describe("placement save queue", () => {
     expect(send.mock.calls[1][1]).toEqual([{ op: "undo_grouped_adoption", revision: "r1" }]);
   });
 
+  it("keeps a swap on its original revision and never retries it after another save", async () => {
+    const swap = { op: "swap_custom", revision: uIPlacementRevision("r1") } as const;
+    const conflict = { status: "conflict", reason: "revision_conflict", latest: layout("r2") } as const;
+    const send = vi.fn().mockResolvedValueOnce(saved("r2")).mockResolvedValueOnce(conflict);
+    await act(async () => { await queue.enqueue(shown, scope, [adopt("a")], send); });
+    await act(async () => { expect(await queue.enqueue(shown, scope, [swap], send)).toEqual(conflict); });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][1]).toEqual([swap]);
+  });
+
   it("never rebases or auto-retries apply_plan or take_over_timeline onto a later queued revision", async () => {
     const applyPlanOp: UIPlacementEdit = {
       op: "apply_plan",

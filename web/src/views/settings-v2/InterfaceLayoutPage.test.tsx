@@ -42,7 +42,7 @@ import {
   publicPlacementsSnapshot,
   type PublicPlacements,
 } from "../../lib/ui-placements-client";
-import { scopePlacementEdit } from "../../lib/ui-placements-edits";
+import { scopePlacementEdit, type WebPlacementOp } from "../../lib/ui-placements-edits";
 import {
   WEB_UI_PLACEMENT_REGISTRY,
   type WebUIPlacementRegion,
@@ -59,7 +59,6 @@ import {
   uIPlacementVariantID,
   type UIPlacementBucket,
   type UIPlacementID,
-  type UIPlacementOp,
   type UIPlacementOwnerRef,
   type UIPlacementPatch,
   type UIPlacementPlan,
@@ -343,8 +342,8 @@ async function seedLivePlacements(
   return { fetcher, patches, socket, setCurrent: (next: PublicPlacements) => { current = next; } };
 }
 
-/** Validate a wire op against schema/wire/ui-placements.schema.json and server/internal/assistant/uiplacements/edit.go. */
-function assertValidWireOp(op: UIPlacementOp) {
+/** Check the shared placement operations and the Web recovery operation against their wire contracts. */
+function assertValidWireOp(op: WebPlacementOp) {
   if (op.op === "adopt_recommendation") {
     expect(op.confirmed.length).toBeGreaterThan(0);
     for (const c of op.confirmed) {
@@ -364,7 +363,7 @@ function assertValidWireOp(op: UIPlacementOp) {
     }
     return;
   }
-  if (op.op === "undo_grouped_adoption") {
+  if (op.op === "undo_grouped_adoption" || op.op === "swap_custom") {
     expect(op.revision.length).toBeGreaterThan(0);
     return;
   }

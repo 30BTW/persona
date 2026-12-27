@@ -465,6 +465,12 @@ def ui_placements():
         yield "UIPlacementRejection", f"{case['name']}.expected.rejection", case["expected"]["rejection"]
 
 
+def ui_placement_recovery():
+    for case in cases("ui-placements/recovery.json"):
+        yield "UIPlacementSwapCustom", f"{case['name']}.input", case["input"]
+        yield "UIPlacementCustomRecovery", f"{case['name']}.expected", case["expected"]
+
+
 def ui_placement_usage():
     for c in cases("ui-placements/usage.json"):
         for key, definition in (
@@ -513,6 +519,7 @@ SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "todo-external-run.schema.json": todo_external_runs,
            "todo-view.schema.json": todo_views, "todo-wait.schema.json": todo_waits,
            "ui-placements.schema.json": ui_placements,
+           "ui-placement-recovery.schema.json": ui_placement_recovery,
            "ui-placement-usage.schema.json": ui_placement_usage,
            "voice-lint.schema.json": voice_lint_values,
            "weekly-review.schema.json": weekly_reviews}

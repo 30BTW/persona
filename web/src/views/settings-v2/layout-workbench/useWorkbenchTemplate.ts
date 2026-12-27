@@ -5,6 +5,8 @@ import { UIPLACEMENT_TEMPLATES, type UIPlacementTemplate } from "../../../lib/ui
 import type { PendingPublicPreview, WorkbenchLayout } from "./useWorkbenchLayout";
 import type { WorkbenchPersistence } from "./useWorkbenchPersistence";
 
+export type TemplateChoice = UIPlacementTemplate | "swap_custom";
+
 export function useWorkbenchTemplate(
   { snapshot, effectiveScope }: Pick<WorkbenchLayout, "snapshot" | "effectiveScope">,
   { runPlacementPatch, dismissUndo }: Pick<WorkbenchPersistence, "runPlacementPatch" | "dismissUndo">,
@@ -23,13 +25,17 @@ export function useWorkbenchTemplate(
     ? picked.template
     : editing ? "custom" : state?.mode;
 
-  const choose = useCallback(async (template: UIPlacementTemplate) => {
+  const choose = useCallback(async (choice: TemplateChoice) => {
     const base = snapshotRef.current;
-    if (!base || template === mode) return;
+    if (!base || choice === mode) return;
+    const template = choice === "swap_custom" ? "custom" : choice;
     setPicked({ template });
     // The undo on offer belongs to the arrangement being left.
     dismissUndo();
-    const result = await runPlacementPatch([{ op: "switch_template", revision: base.layout.revision, template }], {
+    const { revision } = base.layout;
+    const result = await runPlacementPatch(choice === "swap_custom"
+      ? [{ op: "swap_custom", revision }]
+      : [{ op: "switch_template", revision, template }], {
       skipUndo: true, skipHistory: true, skipOptimistic: true,
     });
     const shown = snapshotRef.current;
@@ -42,5 +48,6 @@ export function useWorkbenchTemplate(
     mode,
     hasCustom: Boolean(state?.has_custom) || mode === "custom",
     choose,
+    hasPreviousCustom: state?.has_previous_custom === true,
   };
 }

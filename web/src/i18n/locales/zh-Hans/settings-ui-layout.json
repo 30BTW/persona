@@ -1443,6 +1443,8 @@
   "template_compact_hint": "保留常用按钮，收起次要信息和少用的入口",
   "template_custom": "自定义",
   "template_custom_hint": "你自己的布局，切到模板后也会保留",
+  "template_custom_restore": "找回之前的自定义",
+  "template_custom_saved": "原来的自定义已保留",
   "template_diff_control": "控件",
   "template_diff_failed": "暂时读不到两套模板的内容，请重试。",
   "template_diff_title": "标准与精简的差别",

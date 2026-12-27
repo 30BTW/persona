@@ -541,9 +541,9 @@ approval. Older nodes keep their ordinary per-command confirmations. No approval
     layout of both templates. The batch-exclusive `switch_template` operation on PATCH chooses one for every browser of
     the owner; a stale revision returns 409, and `custom` is refused when the owner's own choices equal a template.
     While a template is on, `layout`, `effective` and `resolved` describe what it shows at `web:*`, and the stored
-    choices wait unchanged. The first write to a `web:*` scope, from any client, turns what is shown into the custom
-    arrangement and leaves a protected undo for the whole row. Writes to other scopes keep the template on. Other hosts
-    are unaffected.
+    choices wait unchanged. The first edit that changes the Web arrangement turns the edited template into Custom
+    and leaves a protected undo for the whole row. The same negotiated reads can include
+    `web_template.has_previous_custom` for [Web layout recovery](#optional-ui-placements). Other hosts are unaffected.
   - `health_intake` only while the default manager is connected and names it in its `manager.hello` capabilities (an extension's report cannot add it): built-in water and protein records, daily totals, undo markers and the changes feed (see "Health intake"). Clients check this feature before offering intake controls; an older hub may refuse a watch request with 403 rather than 404.
   - `health_strength` only while the default manager names it in its `manager.hello`: strength exercises, sets, drafts, managed cards and pages under the reserved `-health-intake` id (see "Strength training"). Extension reports cannot enable it. It follows the Health module, independently of whether the owner added strength training.
   - `message_reactions` advertises the assistant message reaction routes. Clients keep reactions hidden on older hubs or a 404 from an older manager. The separate `module.message-reactions` flag announces the assistant's reaction tool.
@@ -10032,6 +10032,21 @@ the current Manager cannot serve the contract.
   `adopt_recommendation` also checks the preview revision and recommendation digest inside the transaction.
   A success returns a `UIPlacementReceipt` with the committed layout and emits `ui_placements_changed`.
   A 409 `UIPlacementRejection` directs the client to reread. An absent row also needs a GET before a PATCH can succeed.
+- Web layout recovery (#45093) uses the public owner's existing template negotiation. When a Web edit on Standard
+  or Compact displaces a different Custom arrangement, the same transaction saves its accepted baseline and overrides
+  for both `web:regular` and `web:compact`. This includes writes from older clients and `apply_plan`. Switching alone,
+  writing the displayed value, recreating the same Custom or editing Custom again leaves the saved copy alone.
+  Only the next replacement supersedes it. The revision-bound `protected_undo` restores the entire pre-edit row,
+  including the previous recovery state.
+- Only `?templates=1` and `?templates=layouts` can return `web_template.has_previous_custom: true`. Omission means
+  recovery is unavailable. The saved buckets stay on the server. Send `{"op":"swap_custom","revision":"r5"}` as
+  the sole PATCH operation with the same revision on the patch. It exchanges the two Web arrangements, activates
+  Custom and invalidates both widths. Repeating it at the new revision switches back. Other client scopes, the
+  timeline and the independent background activity fold stay current. A stale revision returns 409 with
+  `reread: true`. Reread without replaying the swap. A missing copy or mixed batch returns 400.
+  The [Web-only contract](../../schema/wire/ui-placement-recovery.schema.json) extends the shared patch and template
+  state. An older server using `settingshape.Preserving` retains the unknown top-level `previous_web_custom` member
+  on writes but cannot create or exchange it.
 - The private region `core/composer.saved-prompts` recommends `saved-prompt/fill_draft/<prompt-id>` for each prompt in the
   source Manager's library, in saved order. The recommendation binds Web, Android, HarmonyOS, iOS and macOS and
   defaults to More. Its only action is to fill an editable draft. Sending takes a separate user action. The layout

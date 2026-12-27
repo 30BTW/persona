@@ -1455,6 +1455,8 @@
   "template_compact_hint": "Keeps the everyday buttons and tucks away secondary details and rarely used entries",
   "template_custom": "Custom",
   "template_custom_hint": "Your own layout. It is kept when you pick a template",
+  "template_custom_restore": "Restore prior custom layout",
+  "template_custom_saved": "Your previous custom layout was saved.",
   "template_diff_control": "Control",
   "template_diff_failed": "Could not load the two templates. Try again.",
   "template_diff_title": "Standard and Compact compared",

@@ -1061,6 +1061,16 @@
   text-overflow: ellipsis;
 }
 
+.uil-undo-toast-wrap[data-with-note] {
+  width: max-content;
+}
+
+.uil-undo-toast-note {
+  display: block;
+  white-space: normal;
+  color: var(--ink-2);
+}
+
 .uil-undo-toast-scope {
   display: inline-flex;
   align-items: center;

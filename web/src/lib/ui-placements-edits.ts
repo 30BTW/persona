@@ -1,3 +1,4 @@
+import type { UIPlacementSwapCustom } from "./ui-placement-recovery-wire";
 import { ApiError, HubTimeoutError, isNetworkFailure } from "./api";
 import { acceptedPlacementOrder, scopeLayers } from "./ui-placements-projection";
 import { effectiveUIPlacements } from "./ui-placements-effective";
@@ -17,6 +18,8 @@ import {
   type UIPlacementUndoGroupedAdoption,
 } from "./ui-placements-wire";
 
+export type WebPlacementOp = UIPlacementOp | UIPlacementSwapCustom;
+
 type LocalTarget = Omit<UIPlacementTarget, "scope"> & { scope?: UIPlacementScope };
 type ScopedEdit<Op extends UIPlacementOp> =
   Op extends UIPlacementAdoptRecommendation
@@ -30,9 +33,9 @@ type ScopedEdit<Op extends UIPlacementOp> =
           : never;
 
 /** The writer supplies the selected scope to every target or timeline op in the atomic batch that omits an explicit scope. */
-export type UIPlacementEdit = ScopedEdit<UIPlacementOp>;
+export type UIPlacementEdit = ScopedEdit<UIPlacementOp> | UIPlacementSwapCustom;
 
-export function scopePlacementEdit(edit: UIPlacementEdit, scope: UIPlacementScope): UIPlacementOp {
+export function scopePlacementEdit(edit: UIPlacementEdit, scope: UIPlacementScope): WebPlacementOp {
   if (edit.op === "adopt_recommendation") {
     return {
       ...edit,
@@ -65,7 +68,7 @@ export function patchConflict(error: unknown): PatchConflictReason | undefined {
 export async function resolveConflict(
   initial: Extract<PublicPlacementPatchResult, { status: "conflict" }>,
   base: PublicPlacements,
-  scoped: readonly UIPlacementOp[],
+  scoped: readonly WebPlacementOp[],
   isCurrent: () => boolean,
   getReadOnly: () => PublicPlacementReadOnlyReason | undefined,
   readLatest: () => Promise<PublicPlacements | undefined>,
@@ -526,7 +529,7 @@ function observedTimelineLeaf(state: PublicPlacements, edit: TimelineLeafEdit): 
   };
 }
 
-export function canReplayPlacementEdits(previous: PublicPlacements, latest: PublicPlacements, operations: readonly UIPlacementOp[]) {
+export function canReplayPlacementEdits(previous: PublicPlacements, latest: PublicPlacements, operations: readonly WebPlacementOp[]) {
   return operations.every((edit) => {
     if (
       edit.op === "adopt_recommendation" ||
@@ -534,7 +537,8 @@ export function canReplayPlacementEdits(previous: PublicPlacements, latest: Publ
       edit.op === "adopt_timeline_baseline" ||
       edit.op === "apply_plan" ||
       edit.op === "take_over_timeline" ||
-      edit.op === "switch_template"
+      edit.op === "switch_template" ||
+      edit.op === "swap_custom"
     ) {
       return false;
     }
