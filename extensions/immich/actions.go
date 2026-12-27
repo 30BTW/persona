@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 type favoriteArgs struct {
@@ -22,12 +23,23 @@ func (in favoriteArgs) validate() error {
 	return nil
 }
 
+func decodeFavoriteArgs(raw json.RawMessage) (favoriteArgs, error) {
+	var in favoriteArgs
+	if err := decodeStrictObject(raw, maxArgsBytes, &in, true, "asset_id", "favorite"); err != nil {
+		return favoriteArgs{}, fmt.Errorf("invalid arguments: %w", err)
+	}
+	if err := in.validate(); err != nil {
+		return favoriteArgs{}, err
+	}
+	return in, nil
+}
+
 func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 	if name != "immich_set_favorite" {
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
-	var in favoriteArgs
-	if err := decode(raw, &in); err != nil {
+	in, err := decodeFavoriteArgs(raw)
+	if err != nil {
 		return nil, err
 	}
 	if err := in.validate(); err != nil {
@@ -37,20 +49,45 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 }
 
 func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Refuse a canceled entry before touching the receipt state machine.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := validRequestID(requestID); err != nil {
+		return nil, err
+	}
 	if name != "immich_set_favorite" {
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
-	var in favoriteArgs
-	if err := decode(raw, &in); err != nil {
+	in, err := decodeFavoriteArgs(raw)
+	if err != nil {
 		return nil, err
 	}
 	if err := in.validate(); err != nil {
 		return nil, err
 	}
+	c, hub, receipts := a.snapshot()
+	if c == nil || !c.configured() {
+		return nil, asPreWriteErr(errNotConfigured)
+	}
+	if receipts == nil {
+		// Never substitute a throwaway store: it would silently break per-request-id
+		// idempotency and singleflight.
+		return nil, errStoreUnavailable
+	}
 	fav := *in.Favorite
 	keyData, _ := json.Marshal(in)
-	text, err := a.receipts.commit(requestID, name+":"+string(keyData), func() (string, error) {
-		if err := a.client.favorite(ctx, in.AssetID, fav); err != nil {
+	key := name + ":" + string(keyData)
+	text, replayed, err := receipts.commitCtx(ctx, requestID, key, func() (string, error) {
+		// Detach the leader's cancellation so it cannot abort the in-flight write
+		// and kill merged waiters; bound the write itself instead. The timer is
+		// created only inside the leader's function, never on non-leader paths.
+		writeCtx, cancelWrite := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancelWrite()
+		if err := c.favorite(writeCtx, in.AssetID, fav); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Updated Immich asset %s; favorite: %v", in.AssetID, fav), nil
@@ -58,9 +95,11 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 	if err != nil {
 		return nil, err
 	}
-	a.record(nil)
-	if a.hub != nil {
-		_ = a.hub.Invalidate(pageUI)
+	if !replayed {
+		a.record(c, nil)
+		if hub != nil {
+			_ = hub.Invalidate(pageUI)
+		}
 	}
 	return map[string]any{"text": text}, nil
 }

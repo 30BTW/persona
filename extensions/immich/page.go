@@ -34,8 +34,13 @@ func cursorToken(cursor string) string {
 
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || len([]rune(st.Query)) > maxQueryChars || len(st.Cursor) > 4096 || len(st.Pages) >= maxViewPages || len(st.AssetID) > 128 || len(st.DraftID) > 128 || len(st.View) > 30 || len(st.Mode) > 30 {
+	if err := r.DecodeState(&st); err != nil || len([]rune(st.Query)) > maxQueryChars || len(st.Cursor) > 4096 || len(st.Pages) >= maxViewPages || len(st.AssetID) > 128 || len(st.View) > 30 || len(st.Mode) > 30 {
 		return pageState{}, errors.New("invalid page state")
+	}
+	if st.DraftID != "" {
+		if validDraftID(st.DraftID) != nil || validRequestID(favoriteRequestPrefix+st.DraftID) != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
 	}
 	seen := map[string]bool{}
 	for _, c := range st.Pages {
@@ -74,6 +79,9 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			st.View = "search"
 		}
 	case "more":
+		if len(st.Pages) >= maxViewPages-1 {
+			return nil, errors.New("page limit reached")
+		}
 		got := r.Values["cursor"]
 		if st.Cursor == "" || (got != st.Cursor && got != cursorToken(st.Cursor)) || slices.Contains(st.Pages, st.Cursor) {
 			return nil, errors.New("invalid next cursor")
@@ -99,7 +107,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			return nil, errors.New("invalid favorite value")
 		}
 		raw, _ := json.Marshal(favoriteArgs{AssetID: st.AssetID, Favorite: &favorite})
-		out, err := a.doAction(ctx, "ui-favorite:"+st.DraftID, "immich_set_favorite", raw)
+		out, err := a.doAction(ctx, favoriteRequestPrefix+st.DraftID, "immich_set_favorite", raw)
 		if err != nil {
 			return nil, err
 		}
@@ -117,18 +125,17 @@ const (
 )
 
 // collectAssets reads the first page and then the pages at the cursors in Pages, so that Load more answers the whole
-// list, longer. It stops at maxViewRecords to keep the view within the SDK's component limit, and the response it
-// returns carries a NextCursor only while another page can be loaded.
-func (a *app) collectAssets(ctx context.Context, st pageState) (searchResponse, error) {
-	var out searchResponse
+// list, longer. It stops at maxViewRecords to keep the view within the SDK's component limit, and at maxViewPages even
+// when the server keeps returning cursors. recordCap/pageCap report which hard limit was reached.
+func (a *app) collectAssets(ctx context.Context, c *client, st pageState) (out searchResponse, recordCap bool, pageCap bool, err error) {
 	seen := map[string]bool{}
 	for _, cursor := range append([]string{""}, st.Pages...) {
 		if len(out.Assets.Items) >= maxViewRecords {
 			break
 		}
-		batch, err := a.client.search(ctx, st.Query, st.View == "favorites", cursor)
+		batch, err := c.search(ctx, st.Query, st.View == "favorites", cursor)
 		if err != nil {
-			return searchResponse{}, err
+			return searchResponse{}, false, false, err
 		}
 		for _, item := range batch.Assets.Items {
 			if item.ID != "" {
@@ -141,29 +148,34 @@ func (a *app) collectAssets(ctx context.Context, st pageState) (searchResponse, 
 		}
 		out.Assets.NextCursor = batch.Assets.NextCursor
 	}
+	droppedByCap := false
 	if len(out.Assets.Items) > maxViewRecords {
 		out.Assets.Items = out.Assets.Items[:maxViewRecords]
+		droppedByCap = true
 	}
-	if len(out.Assets.Items) >= maxViewRecords || len(st.Pages)+1 >= maxViewPages {
+	next := ""
+	if out.Assets.NextCursor != nil {
+		next = *out.Assets.NextCursor
+	}
+	// The server still offers a page that this state has not already consumed.
+	hasMore := next != "" && len(next) <= 4096 && !slices.Contains(st.Pages, next)
+	recordCap = droppedByCap || (len(out.Assets.Items) >= maxViewRecords && hasMore)
+	pageCap = len(st.Pages)+1 >= maxViewPages && hasMore
+	if !hasMore || recordCap || pageCap {
 		out.Assets.NextCursor = nil
 	}
-	if out.Assets.NextCursor != nil {
-		next := *out.Assets.NextCursor
-		if next == "" || len(next) > 4096 || slices.Contains(st.Pages, next) {
-			out.Assets.NextCursor = nil
-		}
-	}
-	return out, nil
+	return out, recordCap, pageCap, nil
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	if a.client.base == "" || a.client.token == "" {
+	c, _, _ := a.snapshot()
+	if c == nil || c.base == "" || c.token == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
 	if st.Mode == "detail" {
-		item, err := a.client.asset(ctx, st.AssetID)
-		a.record(err)
+		item, err := c.asset(ctx, st.AssetID)
+		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
@@ -180,14 +192,15 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return nil, errors.New("invalid library view")
 	}
 	var page searchResponse
+	var recordCap, pageCap bool
 	var err error
 	if st.View == "favorites" || strings.TrimSpace(st.Query) != "" {
 		if st.View == "smart" {
-			page, err = a.client.smartSearch(ctx, st.Query)
+			page, err = c.smartSearch(ctx, st.Query)
 		} else {
-			page, err = a.collectAssets(ctx, st)
+			page, recordCap, pageCap, err = a.collectAssets(ctx, c, st)
 		}
-		a.record(err)
+		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
@@ -203,8 +216,25 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		seen[item.ID] = true
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "asset-" + item.ID, Title: clipText(item.OriginalFileName, 1800), Subtitle: clipText(item.Type+" · "+item.FileCreatedAt, 1800), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": item.ID}}})
 	}
-	if len(section.Items) == 0 {
+	// Record the real row count before adding the empty-state component so the
+	// count disclosure never reports the placeholder as a row.
+	shown := len(section.Items)
+	if shown == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noAssets})
+	}
+	var footerParts []string
+	if recordCap {
+		if shown > 0 {
+			footerParts = append(footerParts, fmt.Sprintf(t.truncated, shown))
+		} else {
+			footerParts = append(footerParts, t.truncatedEmpty)
+		}
+	}
+	if pageCap {
+		footerParts = append(footerParts, t.pageLimit)
+	}
+	if len(footerParts) > 0 {
+		section.Footer = clipText(strings.Join(footerParts, "\n"), 1800)
 	}
 	if st.View != "smart" && page.Assets.NextCursor != nil && *page.Assets.NextCursor != "" {
 		next := *page.Assets.NextCursor
