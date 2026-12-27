@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -41,22 +43,66 @@ func TestFoldJSONKeyMatchesSimpleFoldOrbits(t *testing.T) {
 	}
 }
 
+func TestDecodeEnvelopeAllowsNullHandOff(t *testing.T) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	// Legacy callers pass a literal null argument object for no-parameter calls.
+	if err := decodeStrictEnvelope([]byte("null"), &in); err != nil {
+		t.Fatalf("null envelope rejected: %v", err)
+	}
+	if err := decodeStrictEnvelope([]byte("  null\n"), &in); err != nil {
+		t.Fatalf("whitespace-wrapped null rejected: %v", err)
+	}
+	for _, raw := range []string{"null {}", "null{}", `null "x"`, `{"name":"x","name":"y"}`} {
+		if err := decodeStrictEnvelope([]byte(raw), &in); err == nil {
+			t.Fatalf("accepted malformed envelope %q", raw)
+		}
+	}
+}
+
 func TestDecodeEnvelopeRejectsDuplicatesButKeepsAdditiveFields(t *testing.T) {
 	var in struct {
 		Name      string          `json:"name"`
 		Args      json.RawMessage `json:"args"`
 		RequestID string          `json:"request_id"`
 	}
-	// A duplicated request id is ambiguous for idempotency and must be refused.
 	if err := decodeStrictEnvelope([]byte(`{"name":"x","request_id":"a","request_id":"b"}`), &in); err == nil {
 		t.Fatal("duplicate envelope key accepted")
 	}
-	// Additive fields from a newer hub are tolerated (no whitelist on envelope).
 	if err := decodeStrictEnvelope([]byte(`{"name":"x","request_id":"a","future":{"nested":[1,2]}}`), &in); err != nil {
 		t.Fatalf("additive envelope field rejected: %v", err)
 	}
 	if in.RequestID != "a" {
 		t.Fatalf("request id = %q", in.RequestID)
+	}
+}
+
+func TestReceiptFieldsAreStrict(t *testing.T) {
+	valid := []byte(`{"r1":{"key":"k","status":"done","started_at":"2026-01-01T00:00:00Z"}}`)
+	if err := checkStrictJSONObject(valid, maxReceiptStoreSize, false); err != nil {
+		t.Fatalf("valid receipt rejected: %v", err)
+	}
+	if err := decodeReceiptStrict(json.RawMessage(`{"key":"k","status":"pending"}`)); err != nil {
+		t.Fatalf("pending receipt rejected: %v", err)
+	}
+	for _, raw := range []string{
+		`{"key":"k","status":"done","unknown":1}`,
+		`{"key":"k","Key":"k2","status":"done"}`,
+		`{"key":"k","status":"done","started_at":"x","text":"t","extra":true}`,
+	} {
+		if err := decodeReceiptStrict(json.RawMessage(raw)); err == nil {
+			t.Fatalf("strict receipt accepted invalid fields: %s", raw)
+		}
+	}
+	// Empty key and an unknown top-level request id are rejected on load.
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "write-receipts.json")
+	if err := os.WriteFile(bad, []byte(`{"r1":{"key":"  ","status":"done"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openWriteStore(dir); err == nil {
+		t.Fatal("empty receipt key accepted")
 	}
 }
 

@@ -51,6 +51,7 @@ func articleLink(item article) string {
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	c := a.api()
 	switch name {
 	case "freshrss_articles":
 		var in struct {
@@ -63,8 +64,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if in.View == "" {
 			in.View = "unread"
 		}
-		page, err := a.client.articles(ctx, in.View, in.Continuation)
-		a.record(err)
+		page, err := c.articles(ctx, in.View, in.Continuation)
+		a.recordFor(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -90,8 +91,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if err := decode(raw, &in); err != nil {
 			return "", err
 		}
-		items, err := a.client.subscriptions(ctx)
-		a.record(err)
+		items, err := c.subscriptions(ctx)
+		a.recordFor(c, err)
 		if err != nil {
 			return "", err
 		}

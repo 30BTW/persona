@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -182,4 +183,28 @@ func itoaTest(n int) string {
 		n /= 10
 	}
 	return string(b)
+}
+
+func TestOpenWriteStoreMissingFileStaysEmptyAndWritable(t *testing.T) {
+	dir := t.TempDir()
+	store, err := openWriteStore(dir)
+	if err != nil {
+		t.Fatalf("missing receipt file should open as empty: %v", err)
+	}
+	if len(store.entries) != 0 {
+		t.Fatalf("entries=%d, want 0", len(store.entries))
+	}
+	if _, err := os.Stat(store.path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("open must not create the receipt file, stat err=%v", err)
+	}
+	if _, err := store.commit("first-1", "k", func() (string, error) { return "ok", nil }); err != nil {
+		t.Fatalf("first write failed: %v", err)
+	}
+	reloaded, err := openWriteStore(dir)
+	if err != nil {
+		t.Fatalf("reload failed: %v", err)
+	}
+	if got := reloaded.entries["first-1"].Status; got != "done" {
+		t.Fatalf("reloaded status=%q", got)
+	}
 }

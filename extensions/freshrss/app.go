@@ -42,14 +42,18 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	}
 	username, password := in.Secrets["api_username"], in.Secrets["api_password"]
 	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(username) == "" && strings.TrimSpace(password) == "" {
-		// Credentials removed: drop the in-memory client (and its cached session)
-		// and any hub notifier so no stale credential is ever sent.
+		// Credentials removed: drop the in-memory client (and its cached session),
+		// close its idle connections and clear any hub notifier so no stale
+		// credential is ever sent.
+		var old *client
 		a.mu.Lock()
+		old = a.client
 		a.client = newClient("", "", "")
 		a.hub = nil
 		a.receipts = newWriteStore("")
 		a.lastOK, a.lastErr = time.Time{}, nil
 		a.mu.Unlock()
+		closeIdleConnections(old)
 		return nil, nil
 	}
 	base, err := instanceURL(cfg.InstanceURL)
@@ -64,12 +68,34 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	if hub != nil {
 		notifier = hub
 	}
-	client := newClient(base, username, password)
+	next := newClient(base, username, password)
+	var old *client
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.client, a.hub, a.receipts = client, notifier, store
+	old = a.client
+	a.client, a.hub, a.receipts = next, notifier, store
 	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
+	closeIdleConnections(old)
 	return nil, nil
+}
+
+func closeIdleConnections(c *client) {
+	if c != nil && c.http != nil {
+		c.http.CloseIdleConnections()
+	}
+}
+
+// snapshot returns the initialized dependencies under the read lock so request
+// handlers never race with an init replacement of the client or store.
+func (a *app) snapshot() (*client, hubNotifier, *writeStore) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client, a.hub, a.receipts
+}
+
+func (a *app) api() *client {
+	c, _, _ := a.snapshot()
+	return c
 }
 
 func instanceURL(raw string) (string, error) {
@@ -95,8 +121,17 @@ func instanceURL(raw string) (string, error) {
 }
 
 func (a *app) record(err error) {
+	a.recordFor(nil, err)
+}
+
+// recordFor only records an error for the client that produced it, so a late
+// failure from a replaced client cannot overwrite the new instance's state.
+func (a *app) recordFor(c *client, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if c != nil && a.client != c {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {
@@ -107,13 +142,18 @@ func (a *app) record(err error) {
 func (a *app) status() map[string]any {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	c := a.client
 	state := "ok"
-	if a.client.password == "" || a.client.username == "" {
+	if c == nil || c.password == "" || c.username == "" {
 		state = "not_configured"
 	}
 	out := map[string]any{"state": state, "account": "FreshRSS 阅读"}
 	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+		message := a.lastErr.Error()
+		if c != nil {
+			message = c.redact(message)
+		}
+		out["error"] = clipText(message, 200)
 		switch {
 		case errors.Is(a.lastErr, errToken):
 			out["state"] = "not_signed_in"

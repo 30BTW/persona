@@ -63,7 +63,7 @@ func (c *client) login(ctx context.Context) (string, bool, error) {
 	req.Header.Set("Accept", "text/plain")
 	res, err := c.http.Do(req)
 	if err != nil {
-		return "", false, fmt.Errorf("%w: %v", errUnavailable, err)
+		return "", false, fmt.Errorf("%w: %s", errUnavailable, c.redactWithAuth(err.Error(), ""))
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 8192))
@@ -171,7 +171,7 @@ func (c *client) doBytesWithAuth(ctx context.Context, auth, method, path string,
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%w: %v", errUnavailable, err)
+		return nil, 0, fmt.Errorf("%w: %s", errUnavailable, c.redact(err.Error()))
 	}
 	defer res.Body.Close()
 	data, err := ext.ReadBounded(res.Body, maxResponseBody)
@@ -250,4 +250,57 @@ func clipText(text string, limit int) string {
 		return string(r[:max(0, limit-1)]) + "…"
 	}
 	return text
+}
+
+// redact removes proxy or URL userinfo and the configured password from an
+// error string. It takes the auth token under the client lock; callers already
+// holding c.mu (login) must use redactWithAuth with an explicit value to avoid
+// re-entering the lock.
+func (c *client) redact(text string) string {
+	c.mu.Lock()
+	auth := c.auth
+	c.mu.Unlock()
+	return c.redactWithAuth(text, auth)
+}
+
+func (c *client) redactWithAuth(text, auth string) string {
+	text = redactURLUserinfo(text)
+	if c != nil && c.password != "" {
+		text = strings.ReplaceAll(text, c.password, "[redacted]")
+	}
+	if auth != "" {
+		text = strings.ReplaceAll(text, auth, "[redacted]")
+	}
+	return text
+}
+
+func redactURLUserinfo(text string) string {
+	if !strings.Contains(text, "://") || !strings.Contains(text, "@") {
+		return text
+	}
+	var out strings.Builder
+	out.Grow(len(text))
+	for i := 0; i < len(text); {
+		idx := strings.Index(text[i:], "://")
+		if idx < 0 {
+			out.WriteString(text[i:])
+			break
+		}
+		authStart := i + idx + 3
+		out.WriteString(text[i:authStart])
+		rest := text[authStart:]
+		end := strings.IndexAny(rest, "/?# \t\r\n\"'<>()")
+		if end < 0 {
+			end = len(rest)
+		}
+		authority := rest[:end]
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			out.WriteString("[redacted]@")
+			out.WriteString(authority[at+1:])
+		} else {
+			out.WriteString(authority)
+		}
+		i = authStart + end
+	}
+	return out.String()
 }

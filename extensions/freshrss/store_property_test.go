@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -290,5 +292,149 @@ func TestWriteStoreSameRequestIDRunsOnce(t *testing.T) {
 		return "", nil
 	}); err != nil {
 		t.Fatalf("replay: %v", err)
+	}
+}
+
+type commitResult struct {
+	text string
+	err  error
+}
+
+// TestSingleFlightWaitersCancelConflictAndWake synchronizes on channels only:
+// unrelated ids run independently, same-id callers merge, a waiting caller can
+// abandon its context without stopping the leader, a different key conflicts
+// immediately, and a panic wakes every waiter.
+func TestSingleFlightWaitersCancelConflictAndWake(t *testing.T) {
+	var (
+		unrelatedRan     int
+		mismatchRejected int
+		waiterCanceled   int
+		leaderSurvived   int
+		waiterShared     int
+		panicWoke        int
+		lockReleased     int
+	)
+
+	store := newWriteStore("")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	fn := func() (string, error) {
+		calls.Add(1)
+		close(started)
+		<-release
+		return "shared", nil
+	}
+	leader := make(chan commitResult, 1)
+	go func() {
+		txt, err := store.commitContext(context.Background(), "id1", "k", fn)
+		leader <- commitResult{txt, err}
+	}()
+	<-started
+
+	// An unrelated id is not blocked by the leader's network write.
+	if txt, err := store.commitContext(context.Background(), "id2", "k", func() (string, error) { return "other", nil }); err != nil || txt != "other" {
+		t.Fatalf("unrelated id blocked: %q %v", txt, err)
+	}
+	unrelatedRan = 1
+
+	// Same id, different key conflicts immediately without joining the flight.
+	if _, err := store.commitContext(context.Background(), "id1", "different", fn); err == nil {
+		t.Fatal("in-flight id accepted a different key")
+	}
+	mismatchRejected = 1
+
+	waiterReady := make(chan struct{}, 1)
+	store.onWait = func(string) { waiterReady <- struct{}{} }
+	ctx, cancel := context.WithCancel(context.Background())
+	canceled := make(chan commitResult, 1)
+	go func() {
+		txt, err := store.commitContext(ctx, "id1", "k", fn)
+		canceled <- commitResult{txt, err}
+	}()
+	<-waiterReady
+	cancel()
+	if res := <-canceled; !errors.Is(res.err, context.Canceled) {
+		t.Fatalf("waiter err=%v, want context.Canceled", res.err)
+	}
+	waiterCanceled = 1
+
+	select {
+	case res := <-leader:
+		t.Fatalf("leader returned before release: %+v", res)
+	default:
+	}
+	leaderSurvived = 1
+
+	shared := make(chan commitResult, 1)
+	go func() {
+		txt, err := store.commitContext(context.Background(), "id1", "k", fn)
+		shared <- commitResult{txt, err}
+	}()
+	<-waiterReady
+	close(release)
+
+	if res := <-leader; res.err != nil || res.text != "shared" {
+		t.Fatalf("leader result: %+v", res)
+	}
+	if res := <-shared; res.err != nil || res.text != "shared" {
+		t.Fatalf("waiter result: %+v", res)
+	}
+	waiterShared = 1
+	if calls.Load() != 1 {
+		t.Fatalf("external write calls=%d, want 1", calls.Load())
+	}
+	if txt, err := store.commitContext(context.Background(), "id1", "k", fn); err != nil || txt != "shared" {
+		t.Fatalf("done replay failed: %q %v", txt, err)
+	}
+
+	// A panic wakes a joined waiter and releases the flight.
+	pstore := newWriteStore("")
+	pstarted := make(chan struct{})
+	prelease := make(chan struct{})
+	panicFn := func() (string, error) {
+		close(pstarted)
+		<-prelease
+		panic("seeded panic")
+	}
+	pleader := make(chan commitResult, 1)
+	go func() {
+		txt, err := pstore.commitContext(context.Background(), "p1", "k", panicFn)
+		pleader <- commitResult{txt, err}
+	}()
+	<-pstarted
+	pready := make(chan struct{}, 1)
+	pstore.onWait = func(string) { pready <- struct{}{} }
+	pwaiter := make(chan commitResult, 1)
+	go func() {
+		txt, err := pstore.commitContext(context.Background(), "p1", "k", panicFn)
+		pwaiter <- commitResult{txt, err}
+	}()
+	<-pready
+	close(prelease)
+	for _, ch := range []chan commitResult{pleader, pwaiter} {
+		res := <-ch
+		if res.err == nil || !strings.Contains(res.err.Error(), "unknown") {
+			t.Fatalf("panic waiter result err=%v", res.err)
+		}
+	}
+	panicWoke = 1
+	if _, err := pstore.commitContext(context.Background(), "p2", "k", func() (string, error) { return "ok", nil }); err != nil {
+		t.Fatalf("flight not released after panic: %v", err)
+	}
+	lockReleased = 1
+
+	for name, count := range map[string]int{
+		"unrelatedRan":     unrelatedRan,
+		"mismatchRejected": mismatchRejected,
+		"waiterCanceled":   waiterCanceled,
+		"leaderSurvived":   leaderSurvived,
+		"waiterShared":     waiterShared,
+		"panicWoke":        panicWoke,
+		"lockReleased":     lockReleased,
+	} {
+		if count == 0 {
+			t.Fatalf("anti-vacuity failure: %s was never exercised", name)
+		}
 	}
 }

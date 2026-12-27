@@ -205,3 +205,58 @@ func TestPageCapDisclosesHiddenRemainder(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// When every loaded row is filtered out but the server still reports more pages
+// at the hard cap, the empty list must still disclose the truncation.
+func TestEmptyTruncatedListShowsLocalizedNotice(t *testing.T) {
+	for _, locale := range []string{"en", "zh-Hans", "ja"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/accounts/ClientLogin" {
+				_, _ = w.Write([]byte("Auth=reader/0123456789abcdef0123456789abcdef\n"))
+				return
+			}
+			n := 0
+			if c := r.URL.Query().Get("c"); c != "" {
+				n, _ = strconv.Atoi(c)
+			}
+			// An id that fails validItemID is filtered from the rendered rows.
+			resp := articlePage{Items: []article{{ID: "not-a-reader-id", Title: "ignored"}}}
+			if n < 12 {
+				resp.Continuation = strconv.Itoa(n + 1)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(resp)
+		}))
+		t.Cleanup(srv.Close)
+		a := &app{client: newClient(srv.URL, "reader", "pass"), receipts: newWriteStore("")}
+		locReq := func(action string, state string, values map[string]string) *ext.UIRequest {
+			return &ext.UIRequest{UIParams: wire.UIParams{Locale: locale, UIVersion: 6, Action: action, State: state, Values: values}}
+		}
+		v, err := a.page(t.Context(), locReq("", "", nil), pageState{})
+		if err != nil {
+			t.Fatalf("%s initial: %v", locale, err)
+		}
+		steps := 0
+		for v.Sections[0].More != nil && steps < 20 {
+			steps++
+			res, aerr := a.action(t.Context(), locReq("more", v.State, v.Sections[0].More.Action.Values))
+			if aerr != nil || res.View == nil {
+				t.Fatalf("%s more: %v %+v", locale, aerr, res)
+			}
+			v = res.View
+		}
+		if steps != maxViewPages-1 {
+			t.Fatalf("%s steps=%d want %d", locale, steps, maxViewPages-1)
+		}
+		if len(v.Sections[0].Items) != 1 || v.Sections[0].Items[0].Type != wire.ComponentEmpty {
+			t.Fatalf("%s expected only the empty component, got %+v", locale, v.Sections[0].Items)
+		}
+		want := textsFor(locale).listTruncatedEmpty
+		if v.Sections[0].Footer != want {
+			t.Fatalf("%s footer=%q want %q", locale, v.Sections[0].Footer, want)
+		}
+		if err := wire.CheckView(v); err != nil {
+			t.Fatalf("%s CheckView: %v", locale, err)
+		}
+	}
+}

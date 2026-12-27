@@ -234,10 +234,15 @@ func checkTopLevelKeyCase(raw []byte, allowedKeys ...string) error {
 }
 
 // decodeStrictEnvelope rejects malformed envelopes and exact or Unicode-folded
-// duplicate keys but accepts additive fields from newer hubs.
+// duplicate keys but accepts additive fields from newer hubs. A single top-level
+// null is the legacy no-argument handoff and decodes to the zero value.
 func decodeStrictEnvelope(raw []byte, out any) error {
-	if err := checkStrictJSONObject(raw, maxRPCParamBytes, true); err != nil {
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	if err := checkStrictJSONObject(trimmed, maxRPCParamBytes, true); err != nil {
 		return err
 	}
-	return json.Unmarshal(raw, out)
+	return json.Unmarshal(trimmed, out)
 }

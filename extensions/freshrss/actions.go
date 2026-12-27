@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 type readArgs struct {
@@ -50,8 +51,19 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 	if err != nil {
 		return nil, err
 	}
-	text, err := a.receipts.commit(requestID, string(keyData), func() (string, error) {
-		if err := a.client.markRead(ctx, in.ItemID); err != nil {
+	c, hub, store := a.snapshot()
+	if c == nil || store == nil {
+		return nil, errors.New("FreshRSS write dependencies are unavailable")
+	}
+	// The write is shared by every waiter on this request id. Detach it from the
+	// leader's request cancellation so one caller going away cannot abort the
+	// remote write and leave the receipt pending for everyone else; keep a
+	// bounded deadline so a stalled write still terminates. The context lives
+	// inside the write closure, which finishes after the shared remote call.
+	text, err := store.commitContext(ctx, requestID, string(keyData), func() (string, error) {
+		writeCtx, cancelWrite := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancelWrite()
+		if err := c.markRead(writeCtx, in.ItemID); err != nil {
 			return "", err
 		}
 		return "Marked FreshRSS article as read", nil
@@ -59,9 +71,9 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 	if err != nil {
 		return nil, err
 	}
-	a.record(nil)
-	if a.hub != nil {
-		_ = a.hub.Invalidate(pageUI)
+	a.recordFor(c, nil)
+	if hub != nil {
+		_ = hub.Invalidate(pageUI)
 	}
 	return map[string]any{"text": text}, nil
 }

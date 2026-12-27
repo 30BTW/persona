@@ -96,12 +96,13 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	if a.client.base == "" || a.client.username == "" || a.client.password == "" {
+	c := a.api()
+	if c == nil || c.base == "" || c.username == "" || c.password == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
 	if st.Mode == "detail" {
-		items, _, _, err := a.collectArticles(ctx, st.View, st.Pages)
-		a.record(err)
+		items, _, _, err := a.collectArticles(ctx, c, st.View, st.Pages)
+		a.recordFor(c, err)
 		if err != nil {
 			return nil, err
 		}
@@ -114,8 +115,8 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return nil, errors.New("the article is not in the current reading view")
 	}
 	if st.Mode == "subscriptions" {
-		items, err := a.client.subscriptions(ctx)
-		a.record(err)
+		items, err := c.subscriptions(ctx)
+		a.recordFor(c, err)
 		if err != nil {
 			return nil, err
 		}
@@ -143,8 +144,8 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.View == "" {
 		st.View = "unread"
 	}
-	items, next, truncated, err := a.collectArticles(ctx, st.View, st.Pages)
-	a.record(err)
+	items, next, truncated, err := a.collectArticles(ctx, c, st.View, st.Pages)
+	a.recordFor(c, err)
 	if err != nil {
 		return nil, err
 	}
@@ -160,8 +161,14 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "article-" + item.ID, Title: clipText(item.Title, 1800), Subtitle: clipText(item.Origin.Title+" · "+item.Author, 1800), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": item.ID}}})
 	}
 	shown := len(section.Items)
-	if truncated && shown > 0 {
-		section.Footer = clipText(fmt.Sprintf(t.listTruncated, shown), 1800)
+	if truncated {
+		if shown > 0 {
+			section.Footer = clipText(fmt.Sprintf(t.listTruncated, shown), 1800)
+		} else {
+			// Every loaded item was filtered out, but the server still has more:
+			// keep a disclosure instead of presenting a silently empty list.
+			section.Footer = clipText(t.listTruncatedEmpty, 1800)
+		}
 	}
 	if shown == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noArticles})
@@ -184,7 +191,7 @@ const (
 // Load more answers the whole list, longer, and an article opened from any page is found. It stops at maxViewArticles to
 // keep the view within the SDK's component limit. truncated reports that renderable rows were cut by the cap or that the
 // server still had more pages, so the view can disclose the bound instead of silently dropping the remainder.
-func (a *app) collectArticles(ctx context.Context, view string, pages []string) (items []article, next string, truncated bool, err error) {
+func (a *app) collectArticles(ctx context.Context, c *client, view string, pages []string) (items []article, next string, truncated bool, err error) {
 	var out []article
 	seen := map[string]bool{}
 	serverMore := false
@@ -192,7 +199,7 @@ func (a *app) collectArticles(ctx context.Context, view string, pages []string) 
 		if len(out) >= maxViewArticles {
 			break
 		}
-		batch, err := a.client.articles(ctx, view, continuation)
+		batch, err := c.articles(ctx, view, continuation)
 		if err != nil {
 			return nil, "", false, err
 		}
