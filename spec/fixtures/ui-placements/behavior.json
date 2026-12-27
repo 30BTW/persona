@@ -153,14 +153,14 @@
   },
   "sidebar": {
     "initial": {
-      "pages": {"order": ["home", "inbox", "kb", "settings"], "shown": ["home", "inbox"], "hidden": ["kb"]},
+      "pages": {"order": ["home", "inbox", "kb", "settings"], "shown": ["home", "inbox"], "hidden": ["kb", "settings"]},
       "sidebar_omitted": ["inbox"],
       "sidebar_enabled": ["home", "kb", "settings"]
     },
     "settings_omittable": true,
-    "legacy": {"pages": {"order": ["kb", "home", "settings"], "shown": ["kb"], "hidden": ["home"]}},
+    "legacy": {"pages": {"order": ["kb", "home", "settings"], "shown": ["kb"], "hidden": ["home", "settings"]}},
     "expected": {
-      "pages": {"order": ["kb", "inbox", "home", "settings"], "shown": ["kb", "inbox"], "hidden": ["home"]},
+      "pages": {"order": ["kb", "inbox", "home", "settings"], "shown": ["kb", "inbox"], "hidden": ["home", "settings"]},
       "sidebar_omitted": ["inbox"],
       "sidebar_enabled": ["home", "kb", "settings"]
     },
