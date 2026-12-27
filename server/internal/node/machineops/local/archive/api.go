@@ -56,13 +56,21 @@ func (c *Cache) Len() int {
 // ReadChunk produces one bounded chunk for s and, when the stream continues, stores it back in
 // the cache so the client can resume by stream id.
 func (c *Cache) ReadChunk(s *Stream, wantLen int) (*proto.ArchiveEntryChunk, error) {
-	// Metadata-only probe (offset 0, length 0): sniff MIME from leading bytes without consuming them.
+	if wantLen < 0 {
+		s.close()
+		return nil, errArchiveInvalidEntry("invalid read length")
+	}
+	// Metadata-only probe (length 0): sniff MIME from leading bytes without consuming them.
 	if wantLen == 0 {
 		if err := s.ensureMime(); err != nil {
 			s.close()
 			return nil, err
 		}
 		eof := len(s.pending) == 0 && s.eof
+		if eof && !s.sizeKnown {
+			s.size = s.offset
+			s.sizeKnown = true
+		}
 		chunk := &proto.ArchiveEntryChunk{
 			Path:      s.path,
 			Entry:     s.entry,
@@ -72,7 +80,7 @@ func (c *Cache) ReadChunk(s *Stream, wantLen int) (*proto.ArchiveEntryChunk, err
 			Mime:      s.mime,
 			Modified:  s.modified,
 			Revision:  s.revision,
-			Offset:    0,
+			Offset:    s.offset,
 			EOF:       eof,
 		}
 		if eof {

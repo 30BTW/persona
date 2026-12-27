@@ -179,7 +179,11 @@ func truncateLinkTarget(target string) string {
 	if len(target) <= maxArchiveLinkTargetBytes {
 		return target
 	}
-	return target[:maxArchiveLinkTargetBytes]
+	cut := maxArchiveLinkTargetBytes
+	for cut > 0 && !utf8.RuneStart(target[cut]) {
+		cut--
+	}
+	return target[:cut]
 }
 
 func validArchiveModTime(t time.Time) time.Time {
@@ -325,7 +329,7 @@ func listZipArchive(ctx context.Context, f *os.File, size int64) ([]proto.Archiv
 		}
 		if isSymlink && !encrypted && zf.UncompressedSize64 <= maxArchiveLinkTargetBytes {
 			if rc, openErr := zf.Open(); openErr == nil {
-				target, _ := io.ReadAll(io.LimitReader(rc, maxArchiveLinkTargetBytes))
+				target, _ := io.ReadAll(io.LimitReader(rc, maxArchiveLinkTargetBytes+1))
 				_ = rc.Close()
 				entry.LinkTarget = truncateLinkTarget(string(target))
 			}
@@ -591,15 +595,16 @@ func listRarArchive(ctx context.Context, f *os.File) ([]proto.ArchiveEntry, int,
 func singleCompressedInnerName(archiveBase, format string, headerName string) string {
 	if headerName != "" {
 		base := path.Base(strings.ReplaceAll(headerName, "\\", "/"))
-		if clean, dirHint, ok := cleanArchivePath(base); ok && !dirHint && clean != "" && !strings.Contains(clean, "/") {
+		if clean, ok := validateRequestedEntry(base); ok && !strings.Contains(clean, "/") {
 			return clean
 		}
 	}
 	suffix := "." + format
 	lower := strings.ToLower(archiveBase)
-	if strings.HasSuffix(lower, suffix) {
-		if trimmed := archiveBase[:len(archiveBase)-len(suffix)]; trimmed != "" && trimmed != "." && trimmed != ".." {
-			return trimmed
+	if strings.HasSuffix(lower, suffix) && len(archiveBase) > len(suffix) {
+		trimmed := archiveBase[:len(archiveBase)-len(suffix)]
+		if clean, ok := validateRequestedEntry(trimmed); ok && !strings.Contains(clean, "/") {
+			return clean
 		}
 	}
 	return "content"
@@ -728,6 +733,9 @@ func (s *Stream) readRaw(dst []byte) (int, error) {
 }
 
 func (s *Stream) skipTo(target int64) error {
+	if target < 0 {
+		return errArchiveInvalidEntry("offset is outside the archive entry")
+	}
 	if target > s.maxBytes {
 		return errArchiveTooLarge(fmt.Sprintf("file exceeds the %d MB preview size limit", s.maxBytes>>20))
 	}
