@@ -23,12 +23,29 @@ type jsonFrame struct {
 	seen      map[string]struct{}
 }
 
+// foldRune returns the smallest rune in r's Unicode simple case-folding orbit
+// so keys equivalent under encoding/json (unicode.SimpleFold / strings.EqualFold)
+// map to the exact same canonical key.
+func foldRune(r rune) rune {
+	m := r
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		m = min(m, f)
+	}
+	return m
+}
+
+func foldJSONKey(key string) string {
+	return strings.Map(foldRune, key)
+}
+
 // checkStrictJSONObject verifies that raw contains exactly one JSON object within
 // maxBytes and maxJSONNestDepth, with no trailing tokens or delimiters and no
-// duplicate object keys at any nesting level. When caseInsensitive is true, object
-// keys are compared case-insensitively to prevent Go encoding/json shadowing. When
-// requireLowerTopLevel is true, top-level keys must already be lowercase so
-// encoding/json cannot silently match uppercase variants onto lowercase fields.
+// duplicate object keys at any nesting level. When caseInsensitive is true (and
+// always for nested objects), keys are canonicalized with Unicode simple case
+// folding (unicode.SimpleFold) to match Go encoding/json and prevent shadowing.
+// When requireLowerTopLevel is true, top-level keys must already be canonical
+// lowercase so encoding/json cannot silently match uppercase or Unicode-folded
+// variants onto lowercase fields.
 func checkStrictJSONObject(raw []byte, maxBytes int, caseInsensitive, requireLowerTopLevel bool) error {
 	if len(raw) == 0 || (maxBytes > 0 && len(raw) > maxBytes) {
 		return errStrictJSON
@@ -97,12 +114,18 @@ func checkStrictJSONObject(raw []byte, maxBytes int, caseInsensitive, requireLow
 			if !ok {
 				return errStrictJSON
 			}
-			if requireLowerTopLevel && len(frames) == 1 && key != strings.ToLower(key) {
-				return errStrictJSON
-			}
 			norm := key
 			if caseInsensitive || len(frames) > 1 {
-				norm = strings.ToLower(key)
+				norm = foldJSONKey(key)
+			}
+			if requireLowerTopLevel && len(frames) == 1 {
+				folded := norm
+				if !caseInsensitive {
+					folded = foldJSONKey(key)
+				}
+				if key != strings.ToLower(folded) {
+					return errStrictJSON
+				}
 			}
 			seen := frames[len(frames)-1].seen
 			if _, dup := seen[norm]; dup {
