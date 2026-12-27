@@ -254,6 +254,9 @@ func (b *oneShotBook) Issue(g CompositeOneShotGrant, now time.Time) CompositeOne
 			delete(b.grants, id)
 		}
 	}
+	if g.ID == "" || !now.Before(g.ExpiresAt) {
+		return CompositeOneShotGrant{}
+	}
 	for len(b.grants) >= CompositeOneShotMaxGrants {
 		var oldestID string
 		var oldestExp time.Time
@@ -359,10 +362,15 @@ type TodoScope func(todoID string, g *CompositeOneShotGrant) (active, inScope bo
 // task is still active before returning it. A false result never authorizes a send.
 func (b *oneShotBook) MatchScoped(now time.Time, machine, session, channel, identity, target, normText, activeTodo string,
 	scope TodoScope, revokeTodo func(string), consume bool) (CompositeOneShotGrant, bool) {
+	if scope == nil {
+		return CompositeOneShotGrant{}, false
+	}
 	for _, cand := range b.Candidates(now, channel, identity, target, normText) {
 		active, inScope := scope(cand.TodoID, &cand)
 		if !active {
-			revokeTodo(cand.TodoID)
+			if revokeTodo != nil {
+				revokeTodo(cand.TodoID)
+			}
 			continue
 		}
 		if !inScope {
@@ -375,8 +383,14 @@ func (b *oneShotBook) MatchScoped(now time.Time, machine, session, channel, iden
 		if !ok {
 			continue
 		}
-		if activeNow, _ := scope(cp.TodoID, &cp); !activeNow {
-			revokeTodo(cp.TodoID)
+		activeNow, inScopeNow := scope(cp.TodoID, &cp)
+		if !activeNow {
+			if revokeTodo != nil {
+				revokeTodo(cp.TodoID)
+			}
+			return CompositeOneShotGrant{}, false
+		}
+		if !inScopeNow {
 			return CompositeOneShotGrant{}, false
 		}
 		return cp, true

@@ -72,28 +72,39 @@ type ResolveFlow = resolveFlow
 // presence as plain values so the durable package never names root types.
 func (f ResolveFlow) ResolvePreparedAnswerAt(p ResolvePort, ctx context.Context, card ClarifyCard,
 	r proto.Resolution, remember, authorized bool, matches func(proto.Interaction) bool) error {
-	var ix proto.Interaction
+	var (
+		ix         proto.Interaction
+		callerDead bool
+	)
 	p.WithFleet(func(FleetTx) {
 		ix = *card.IxPtr()
+		a := card.Prepared()
+		callerDead = a != nil && matches(ix) && !ix.Resumable && !a.Clarified && a.Caller != nil && a.Caller.Err() != nil
 	})
 	// A dead non-resumable caller cannot execute this card. Retire it before
 	// validating fields so a delayed cleanup never turns its stale Allow into 502.
-	if f.EndPreparedIfBy(p, card, "cancelled", "caller_gone", "The caller stopped waiting; nothing was executed.", func(a *Prepared) bool {
-		live := *card.IxPtr()
-		return matches(live) && !live.Resumable && !a.Clarified && a.Caller != nil && a.Caller.Err() != nil
-	}, "") {
-		// EndPreparedIfBy recorded the structured caller_gone receipt; return the
-		// same typed terminal error a concurrent click would replay.
-		var notice *TerminalNotice
-		p.WithFleet(func(FleetTx) {
-			if a := card.Prepared(); a != nil {
-				notice = a.TerminalErr
+	if callerDead {
+		if f.endPreparedWithResolutionByCtx(p, ctx, card, "cancelled", "", proto.Resolution{Dismiss: true, Reason: "caller_gone"},
+			"The caller stopped waiting; nothing was executed.", func(a *Prepared) bool {
+				live := *card.IxPtr()
+				return matches(live) && !live.Resumable && !a.Clarified && a.Caller != nil && a.Caller.Err() != nil
+			}, "") {
+			// EndPreparedIfBy recorded the structured caller_gone receipt; return the
+			// same typed terminal error a concurrent click would replay.
+			var notice *TerminalNotice
+			p.WithFleet(func(FleetTx) {
+				if a := card.Prepared(); a != nil {
+					notice = a.TerminalErr
+				}
+			})
+			if notice != nil {
+				return p.TerminalError(*notice)
 			}
-		})
-		if notice != nil {
-			return p.TerminalError(*notice)
+			return fmt.Errorf("interaction %s is %w", ix.ID, ErrNotPending)
 		}
-		return fmt.Errorf("interaction %s is %w", ix.ID, ErrNotPending)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	if authorized || r.Remembered {
 		// Other prepared operations still require a fresh owner decision. A
@@ -151,6 +162,10 @@ func (f ResolveFlow) ResolvePreparedAnswerAt(p ResolvePort, ctx context.Context,
 			return
 		}
 		a = card.Prepared()
+		if a == nil {
+			earlyErr = fmt.Errorf("interaction %s is %w", ix.ID, ErrNotPending)
+			return
+		}
 		if !tx.CardCurrent(card) || a.Terminal || card.Claimed() {
 			// A concurrent terminal claim may still be publishing. Wait for its
 			// broadcast before replaying so the second click returns the truthful
@@ -177,7 +192,7 @@ func (f ResolveFlow) ResolvePreparedAnswerAt(p ResolvePort, ctx context.Context,
 			waitAttempt = attempt.Done
 			return
 		}
-		if now, persistent := time.Now(), p.PersistentOwnerProposal(ix); a.DetachedWaitElapsedLocked(persistent, now) || a.OneShotElapsedLocked(ix.ExpiresAt, persistent, now) {
+		if now, persistent := time.Now(), p.PersistentOwnerProposal(ix); a.DetachedWaitElapsedLocked(persistent, now) || a.clarifiedElapsedLocked(persistent, now) || a.OneShotElapsedLocked(ix.ExpiresAt, persistent, now) {
 			// The original deadline can elapse while a stored row is being read.
 			// A delayed timer must not extend the owner's execution authority.
 			expiredGen = a.DecisionGen
@@ -234,7 +249,11 @@ func (f ResolveFlow) ResolvePreparedAnswerAt(p ResolvePort, ctx context.Context,
 		return p.AlreadyAnswered(ix.ID, replayStatus, replayTold)
 	}
 	if waitAttempt != nil {
-		<-waitAttempt
+		select {
+		case <-waitAttempt:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 		return f.ResolvePreparedAnswerAt(p, ctx, card, r, remember, authorized, matches)
 	}
 	if expired {
@@ -258,7 +277,7 @@ func (f ResolveFlow) ResolvePreparedAnswerAt(p ResolvePort, ctx context.Context,
 	case r.UserAllowed():
 		a.ReportStatus = "resolved"
 		applyCtx := ctx
-		if !clarified {
+		if !clarified && caller != nil {
 			// Before clarification the original caller still owns the apply, as
 			// before this coordinator existed. Its cancellation must keep the old
 			// no-caller/no-change behavior; after clarification that caller has
@@ -360,6 +379,17 @@ func (f ResolveFlow) ResolvePreparedAnswerAt(p ResolvePort, ctx context.Context,
 // this call actually won and finished the card.
 func (f ResolveFlow) EndPreparedIfBy(p ResolvePort, card ClarifyCard, status, reason, text string,
 	guard func(*Prepared) bool, by string) bool {
+	r := proto.Resolution{Dismiss: true, Reason: reason}
+	return f.endPreparedWithResolutionByCtx(p, context.Background(), card, status, "", r, text, guard, by)
+}
+
+func (f ResolveFlow) endPreparedRecoveredBy(p ResolvePort, card ClarifyCard, status, reportStatus string,
+	r proto.Resolution, text, by string) bool {
+	return f.endPreparedWithResolutionByCtx(p, context.Background(), card, status, reportStatus, r, text, nil, by)
+}
+
+func (f ResolveFlow) endPreparedWithResolutionByCtx(p ResolvePort, ctx context.Context, card ClarifyCard, status, reportStatus string,
+	r proto.Resolution, text string, guard func(*Prepared) bool, by string) bool {
 	for {
 		var (
 			waitDone <-chan struct{}
@@ -391,13 +421,16 @@ func (f ResolveFlow) EndPreparedIfBy(p ResolvePort, card ClarifyCard, status, re
 			}
 			a.Terminal = true
 			a.FinalStatus = status
+			if reportStatus != "" {
+				a.ReportStatus = reportStatus
+			}
 			card.SetClaimed(true)
 			card.SetExpired(status == "expired")
 			a.StopTimersLocked()
-			r := proto.Resolution{Dismiss: true, Reason: reason}
-			a.TerminalErr = TerminalNoticeFor(*card.IxPtr(), status, r, nil)
-			a.Result = r
-			card.SetResolution(&r)
+			rCopy := r
+			a.TerminalErr = TerminalNoticeFor(*card.IxPtr(), status, rCopy, nil)
+			a.Result = rCopy
+			card.SetResolution(&rCopy)
 			a.Outcome = approvalops.Outcome{Text: text}
 			if card.Resolved() == nil {
 				card.SetResolved(make(chan struct{}))
@@ -405,8 +438,12 @@ func (f ResolveFlow) EndPreparedIfBy(p ResolvePort, card ClarifyCard, status, re
 			won = true
 		})
 		if waitDone != nil {
-			<-waitDone
-			continue
+			select {
+			case <-waitDone:
+				continue
+			case <-ctx.Done():
+				return false
+			}
 		}
 		if !won {
 			return false
@@ -494,7 +531,7 @@ func (f ResolveFlow) FinishPrepared(p ResolvePort, card ClarifyCard, status stri
 		go a.Op.Discard(context.Background(), journalStatus)
 	}
 	p.ClearCardNotice(ix.ID, ix.CreatedAt)
-	if a.Durable != nil {
+	if a.Durable != nil && !(status == "cancelled" && r.Dismiss && r.Reason == proto.DismissedWithdrawn) {
 		p.Durable().Finish(context.Background(), ix, a.Durable, TerminalState(journalStatus))
 	}
 	var kept *proto.Resolution

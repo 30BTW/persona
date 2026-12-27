@@ -407,7 +407,7 @@ func (f ClarifyFlow) ClarifyAt(p ClarifyPort, ctx context.Context, id, text, cli
 			running = a.Attempt
 			return
 		}
-		if a.DetachedWaitElapsedLocked(p.PersistentOwnerProposal(*card.IxPtr()), time.Now()) {
+		if now, persistent := time.Now(), p.PersistentOwnerProposal(*card.IxPtr()); a.DetachedWaitElapsedLocked(persistent, now) || a.clarifiedElapsedLocked(persistent, now) {
 			expiredGen = a.DecisionGen
 			expired = true
 			return
@@ -427,7 +427,11 @@ func (f ClarifyFlow) ClarifyAt(p ClarifyPort, ctx context.Context, id, text, cli
 		return nil
 	}
 	if running != nil {
-		<-running.Done
+		select {
+		case <-running.Done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 		if running.ClientMsgID == clientMsgID {
 			if running.Text != text || running.OriginKey != originKey {
 				return errors.New("client_msg_id was already used for a different question")

@@ -228,10 +228,34 @@ func (c *Component) ExpandTargetAliasesSymmetric(ctx context.Context, target Tar
 	if err != nil {
 		return nil, err
 	}
+	nonDefaultAcct := ""
+	filtered := make([]db.OutboundTargetAlias, 0, len(rows))
 	for _, row := range rows {
+		if row.Kind != target.kind {
+			continue
+		}
+		if row.Status != "" && row.Status != connectorwire.AliasStatusActive {
+			continue
+		}
+		leftThreaded := strings.TrimSpace(row.Left.Thread) != ""
+		rightThreaded := strings.TrimSpace(row.Right.Thread) != ""
+		if leftThreaded != target.IsThreadScoped() || rightThreaded != target.IsThreadScoped() {
+			continue
+		}
+		acct := strings.TrimSpace(row.AccountScope)
+		if acct != "" && acct != "default" {
+			if nonDefaultAcct != "" && nonDefaultAcct != acct {
+				// Fail closed: multiple distinct non-default accounts claim this endpoint.
+				return out, nil
+			}
+			nonDefaultAcct = acct
+		}
+		filtered = append(filtered, row)
+	}
+	for _, row := range filtered {
 		for _, ep := range [2]db.OutboundTargetAliasEndpoint{row.Left, row.Right} {
 			peer := NewTargetKey(row.AccountScope, row.Kind, ep.Connector, ep.Target, ep.Thread)
-			if !peer.Valid() || peer.IsThreadScoped() != target.IsThreadScoped() {
+			if !peer.Valid() || peer.Kind() != target.kind || peer.IsThreadScoped() != target.IsThreadScoped() {
 				continue
 			}
 			if !slices.Contains(out, peer) {

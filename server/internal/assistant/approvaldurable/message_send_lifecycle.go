@@ -771,13 +771,17 @@ func (c *Component) WithdrawLive(ctx context.Context, id string, ix proto.Intera
 			if err != nil {
 				return false, db.PreparedApprovalLifecycle{}, false, err
 			}
-			if found && (state != db.PreparedApprovalPending || !expiresAt.After(now)) {
-				return false, db.PreparedApprovalLifecycle{InteractionID: id, CreatedAt: createdAt, ExpiresAt: expiresAt, State: state, Envelope: env}, true, nil
-			}
-			if found {
+			sameOcc := ix.CreatedAt.IsZero() || sameTimestampMicro(createdAt, ix.CreatedAt)
+			if found && sameOcc {
+				if state != db.PreparedApprovalPending || (!expiresAt.IsZero() && !expiresAt.After(now)) {
+					return false, db.PreparedApprovalLifecycle{InteractionID: id, CreatedAt: createdAt, ExpiresAt: expiresAt, State: state, Envelope: env}, true, nil
+				}
 				writeCtx, wCancel := context.WithTimeout(ctx, c.host.HistoryTimeout())
-				_ = st.FinishPreparedApproval(writeCtx, id, createdAt, db.PreparedApprovalCancelled)
+				finErr := st.FinishPreparedApproval(writeCtx, id, createdAt, db.PreparedApprovalCancelled)
 				wCancel()
+				if finErr != nil {
+					return false, db.PreparedApprovalLifecycle{}, false, finErr
+				}
 			}
 		}
 	}
@@ -798,6 +802,9 @@ func (c *Component) AuthorizeMessageSendWithdraw(
 		return db.PreparedApprovalLifecycle{}, false, nil, err
 	}
 	if hasRow && !MessageSendDurableRow(row) {
+		return db.PreparedApprovalLifecycle{}, false, nil, fmt.Errorf("interaction %s is not an ask_user or message_send card; only the user can decide it", id)
+	}
+	if liveIx != nil && !MessageSendOwnCard(*liveIx) {
 		return db.PreparedApprovalLifecycle{}, false, nil, fmt.Errorf("interaction %s is not an ask_user or message_send card; only the user can decide it", id)
 	}
 	if liveIx == nil && !hasRow {

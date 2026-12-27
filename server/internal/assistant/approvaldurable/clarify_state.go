@@ -153,6 +153,15 @@ func (a *Prepared) DetachedWaitElapsedLocked(persistent bool, now time.Time) boo
 		!a.DecisionDeadline.After(now)
 }
 
+// clarifiedElapsedLocked reports whether a clarified card's decision deadline
+// has already elapsed. Once Clarified is set, DetachPreparedGen will never extend
+// the card into a waiting window, so DecisionDeadline is a hard cutoff even when
+// Waiting is false. The caller holds the fleet mutex.
+func (a *Prepared) clarifiedElapsedLocked(persistent bool, now time.Time) bool {
+	return a != nil && a.Clarified && !a.Paused && !persistent && !a.DecisionDeadline.IsZero() &&
+		!a.DecisionDeadline.After(now)
+}
+
 // OneShotElapsedLocked reports whether a one-shot prepared card's deadline has
 // elapsed. One-shot cards never detach or pause, so a delayed timer must not
 // extend execution authority past the card's deadline. The caller holds the
@@ -195,7 +204,7 @@ func (a *Prepared) PauseLocked(ixExpiresAt, now time.Time, budget time.Duration)
 func (a *Prepared) ArmPauseBudgetLocked(budget time.Duration, fire func()) {
 	left := budget - a.PausedTotal
 	if a.Paused {
-		left -= time.Since(a.PauseStarted)
+		left -= max(0, time.Since(a.PauseStarted))
 	}
 	if a.PauseTimer != nil {
 		a.PauseTimer.Stop()
@@ -212,7 +221,7 @@ func (a *Prepared) ResumeLocked(now time.Time, fire func(gen uint64)) (time.Time
 		a.AcceptedSeq != a.AnsweredSeq || len(a.ChannelRuns) != 0 {
 		return time.Time{}, false
 	}
-	a.PausedTotal += now.Sub(a.PauseStarted)
+	a.PausedTotal += max(0, now.Sub(a.PauseStarted))
 	a.Paused = false
 	if a.PauseTimer != nil {
 		a.PauseTimer.Stop()

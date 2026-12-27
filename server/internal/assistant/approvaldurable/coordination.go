@@ -67,7 +67,7 @@ func (c *Component) SetCardNotice(interactionID string, createdAt time.Time, not
 	if c.coord.cardNotices == nil {
 		c.coord.cardNotices = map[string]cardCoordinationNotice{}
 	}
-	if len(c.coord.cardNotices) >= maxCardNotices {
+	if _, exists := c.coord.cardNotices[key]; !exists && len(c.coord.cardNotices) >= maxCardNotices {
 		oldestKey := ""
 		var oldestAt time.Time
 		for k, v := range c.coord.cardNotices {
@@ -146,7 +146,7 @@ func (c *Component) ShouldWakeOrigin(logicalConvKey, canonicalTargetKey string, 
 			return false
 		}
 	}
-	if len(c.coord.wakeDedup) >= maxWakeDedupKeys {
+	if _, exists := c.coord.wakeDedup[key]; !exists && len(c.coord.wakeDedup) >= maxWakeDedupKeys {
 		oldestKey := ""
 		var oldestAt time.Time
 		for k, ts := range c.coord.wakeDedup {
@@ -173,7 +173,7 @@ func CanonicalTargetKeyForWake(peers []TargetKey) string {
 		if !p.Valid() {
 			continue
 		}
-		cand := p.accountScope + "|" + string(p.kind) + "|" + p.connector + "|" + p.target
+		cand := p.accountScope + "\x00" + string(p.kind) + "\x00" + p.connector + "\x00" + p.target
 		if p.accountScope != "default" {
 			if bestNonDefault == "" || cand < bestNonDefault {
 				bestNonDefault = cand

@@ -222,13 +222,12 @@ func (b *JournalBook) Start(ctx context.Context, st settingStore, ix proto.Inter
 		}
 		return nil
 	}
+	before := slices.Clone(b.list)
 	b.list = append(b.list, JournalEntry{ID: ix.ID, MachineID: ix.MachineID, SessionID: ix.SessionID,
 		CreatedAt: createdAt, Fingerprint: fingerprint, Kind: ix.Kind, Summary: summary, Private: ix.Private, WaitingUntil: waitingUntil,
 		UpdatedAt: time.Now().UTC(), Live: true})
 	if err := b.Save(ctx, st); err != nil {
-		b.list = slices.DeleteFunc(b.list, func(a JournalEntry) bool {
-			return a.Matches(ix) && a.Result == ""
-		})
+		b.list = before
 		return fmt.Errorf("keep the clarification result journal: %w", err)
 	}
 	return nil
@@ -238,17 +237,21 @@ func (b *JournalBook) Start(ctx context.Context, st settingStore, ix proto.Inter
 // restart in this state has an uncertain outcome, never a fabricated cancellation
 // or success. The journal must already be loaded.
 func (b *JournalBook) Applying(ctx context.Context, st settingStore, ix proto.Interaction, createdAt time.Time, fingerprint string) error {
+	before := slices.Clone(b.list)
 	a, _ := b.UpsertOccurrenceLocked(ix, createdAt, fingerprint)
 	a.Live = true
 	if a.Result != "" {
-		if a.Status == "failed" {
-			return fmt.Errorf("%w: %s", ErrExecutionUncertain, a.Result)
+		res, status := a.Result, a.Status
+		b.list = before
+		if status == "failed" {
+			return fmt.Errorf("%w: %s", ErrExecutionUncertain, res)
 		}
 		return errors.New("the approval already has a terminal result")
 	}
 	a.Status = "applying"
 	a.UpdatedAt = time.Now().UTC()
 	if err := b.Save(ctx, st); err != nil {
+		b.list = before
 		return fmt.Errorf("save approval execution state: %w", err)
 	}
 	return nil
@@ -335,11 +338,13 @@ func (b *JournalBook) AdoptRecoveredTerminal(ctx context.Context, st settingStor
 	if i < 0 {
 		return JournalEntry{}, errors.New("the recovered approval journal entry disappeared")
 	}
+	prev := b.list[i]
 	b.list[i].Status = journalStatus
 	b.list[i].Result = cardpolicy.ApprovalResultText(ix.ID, journalStatus, text)
 	b.list[i].Continuation = ix.Detachable && journalStatus == "approved"
 	b.list[i].UpdatedAt = time.Now().UTC()
 	if err := b.Save(ctx, st); err != nil {
+		b.list[i] = prev
 		return JournalEntry{}, fmt.Errorf("adopt the durable approval outcome: %w", err)
 	}
 	return b.list[i], nil

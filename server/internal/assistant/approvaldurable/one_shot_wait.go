@@ -34,10 +34,27 @@ func WaitOneShotPreparedCard(ctx context.Context, ix proto.Interaction, op appro
 	if err != nil {
 		return approvalops.Outcome{}, fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
 	}
+	now := time.Now()
+	userOK := r.UserAllowed()
+	if userOK {
+		if proto.InternalMaintenanceApproval(ix) {
+			userOK = !r.Remembered && now.Before(ix.ExpiresAt)
+		} else {
+			if r.Remembered && (!ix.Detachable || ix.Private || (op.Durable != nil && op.Durable.Private())) {
+				userOK = false
+			}
+			if !ix.ExpiresAt.IsZero() && !now.Before(ix.ExpiresAt) {
+				userOK = false
+			}
+		}
+	}
 	switch {
-	case r.UserAllowed() && (!proto.InternalMaintenanceApproval(ix) || !r.Remembered && time.Now().Before(ix.ExpiresAt)) || proto.MaintenanceAllowed(ix, r, time.Now()):
+	case userOK || proto.MaintenanceAllowed(ix, r, now):
 		if err := outboundvoice.ValidateVoiceGateResolution(ix, r, sourceFacts); err != nil {
 			return approvalops.Outcome{}, fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
+		}
+		if op.Apply == nil {
+			return approvalops.Outcome{}, fmt.Errorf("%w: approval operation has no executor", approvalops.ErrNotApplied)
 		}
 		if err := ctx.Err(); err != nil {
 			return approvalops.Outcome{Text: fmt.Sprintf("The change was approved after its caller stopped waiting: nothing changed (%v).", err)}, nil

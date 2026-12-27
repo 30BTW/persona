@@ -26,7 +26,7 @@ func (f ClarifyFlow) pause(p ClarifyPort, _ FleetTx, card ClarifyCard) bool {
 func (f ClarifyFlow) armPauseBudget(p ClarifyPort, card ClarifyCard, budget time.Duration) {
 	card.Prepared().ArmPauseBudgetLocked(budget, func() {
 		p.EndPreparedIf(card, "expired", "", "", func(a *Prepared) bool {
-			return a.Paused && a.PausedTotal+time.Since(a.PauseStarted) >= budget
+			return a.Paused && a.PausedTotal+max(0, time.Since(a.PauseStarted)) >= budget
 		})
 	})
 }

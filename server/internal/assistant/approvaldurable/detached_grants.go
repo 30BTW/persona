@@ -114,7 +114,8 @@ func (b *DetachedGrantBook) Put(ctx context.Context, st settingStore, ix proto.I
 	if err := b.loadLocked(ctx, st); err != nil {
 		return err
 	}
-	if old, ok := b.grants[ix.ID]; ok {
+	now := time.Now().UTC()
+	if old, ok := b.grants[ix.ID]; ok && old.ExpiresAt.After(now) {
 		sameEditedFP := old.EditedFingerprint == editedFingerprint ||
 			old.EditedFingerprint == "" && old.EditedFrom == "" ||
 			old.EditedFingerprint != "" && editedFingerprint != "" && commandgate.FingerprintMatches(old.EditedFingerprint, editedFingerprint)
@@ -123,7 +124,6 @@ func (b *DetachedGrantBook) Put(ctx context.Context, st settingStore, ix proto.I
 		}
 		return errors.New("the approval already has a different continuation grant")
 	}
-	now := time.Now().UTC()
 	grants := maps.Clone(b.grants)
 	for id, grant := range grants {
 		if !grant.ExpiresAt.After(now) {
@@ -192,6 +192,8 @@ func (b *DetachedGrantBook) Consume(
 	var (
 		candComputed    bool
 		candFingerprint string
+		blockedRes      proto.Resolution
+		hasBlocked      bool
 	)
 	for _, id := range ids {
 		if ix.ContinueApprovalID != "" && string(ix.ContinueApprovalID) != id {
@@ -226,8 +228,15 @@ func (b *DetachedGrantBook) Consume(
 			return proto.Resolution{}, false, fmt.Errorf("check detached approval journal: %w", err)
 		}
 		if journaled && (status != "approved" || result == "") {
-			return proto.Resolution{Dismiss: true, ApprovalID: id,
-				Message: "This approval did not complete with an approved outcome; its continuation cannot execute."}, true, nil
+			res := proto.Resolution{Dismiss: true, ApprovalID: id,
+				Message: "This approval did not complete with an approved outcome; its continuation cannot execute."}
+			if ix.ContinueApprovalID != "" {
+				return res, true, nil
+			}
+			if !hasBlocked {
+				blockedRes, hasBlocked = res, true
+			}
+			continue
 		}
 		inline := ix.ContinueApprovalID != ""
 		if inline && journaled && !finalized {
@@ -257,6 +266,9 @@ func (b *DetachedGrantBook) Consume(
 			res.EditedFrom = grant.EditedFrom
 		}
 		return res, true, nil
+	}
+	if hasBlocked {
+		return blockedRes, true, nil
 	}
 	return proto.Resolution{}, false, nil
 }
@@ -316,7 +328,9 @@ func (b *DetachedGrantBook) Revoke(ctx context.Context, st settingStore, id stri
 	grant, ok := grants[id]
 	if !ok {
 		if b.loaded {
-			delete(b.grants, id)
+			if cached, exists := b.grants[id]; exists && matches(cached.Fingerprint, cached.CreatedAt) {
+				delete(b.grants, id)
+			}
 		}
 		return nil
 	}

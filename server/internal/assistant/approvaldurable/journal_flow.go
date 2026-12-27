@@ -607,7 +607,7 @@ func (f *JournalFlow) Recover(p JournalPort, ctx context.Context) {
 		}
 	}
 
-	waiting := make(map[JournalEntry]bool, len(detachedCandidates)+len(durableCandidates))
+	var retained []JournalEntry
 	for _, a := range detachedCandidates {
 		keep, err := p.RetainDetachedWaiting(ctx, a)
 		if err != nil {
@@ -619,7 +619,9 @@ func (f *JournalFlow) Recover(p JournalPort, ctx context.Context) {
 			f.Mu.Unlock()
 			return
 		}
-		waiting[a] = keep
+		if keep {
+			retained = append(retained, a)
+		}
 	}
 	for _, a := range durableCandidates {
 		keep, err := p.RetainDurableWaiting(ctx, a)
@@ -632,7 +634,9 @@ func (f *JournalFlow) Recover(p JournalPort, ctx context.Context) {
 			f.Mu.Unlock()
 			return
 		}
-		waiting[a] = keep
+		if keep {
+			retained = append(retained, a)
+		}
 	}
 
 	f.Mu.Lock()
@@ -642,7 +646,10 @@ func (f *JournalFlow) Recover(p JournalPort, ctx context.Context) {
 	}
 	list = f.Journal.List()
 	for i := range list {
-		if waiting[list[i]] || (list[i].Result == "" && list[i].Live) {
+		keepWaiting := slices.ContainsFunc(retained, func(w JournalEntry) bool {
+			return list[i].SameOccurrence(w)
+		})
+		if keepWaiting || (list[i].Result == "" && list[i].Live) {
 			// Restored continuations and approvals created during a startup
 			// retry still belong to an active owner decision.
 			continue

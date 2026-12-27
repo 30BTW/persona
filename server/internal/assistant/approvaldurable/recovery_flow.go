@@ -144,7 +144,7 @@ func (f *journalFlow) FinishRecoveredEntry(p RecoveryPort, entry JournalEntry) e
 		return nil
 	}
 	if endExisting {
-		if !(ResolveFlow{}).EndPreparedIfBy(p, card, historyStatus, "", text, nil, by) {
+		if !(ResolveFlow{}).endPreparedRecoveredBy(p, card, historyStatus, journalStatus, r, text, by) {
 			return fmt.Errorf("interaction %s has an owner claim still finalizing", id)
 		}
 		p.WithFleet(func(FleetTx) {
