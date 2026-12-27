@@ -62,6 +62,7 @@ import {
   taskSummaryToTodo,
   withLinkedAgents,
   type WaitingCard,
+  TASK_CONTRACTS_FEATURE,
   TASK_INCLUDE_OWNER_ROWS,
   TASK_OWNER_ROWS_HEADER,
   TASK_CLOSE_GUARD_HEADER,
@@ -1630,6 +1631,9 @@ export function syncCountsRoster(roster: { managers: readonly { id: string; onli
 /** The feature list of a hello, or of the features_changed that replaces it, for the readers outside the state. */
 function readFeatures(msg: Record<string, unknown>): string[] {
   const features = Array.isArray(msg.features) ? msg.features as string[] : [];
+  // Manager settings can report a task kernel while the hub still rejects /tasks.
+  // Both hello and features_changed may be the first usable relay advertisement.
+  if (features.includes(TASK_CONTRACTS_FEATURE)) finishTaskDiscovery?.(true);
   setCompatibilityFeatures(features);
   // a hub that folds side sessions into their parent's chat (#7944): set before the features, which redraw the lists
   setSideFold(features.includes(SESSIONS_SIDE_FOLD_FEATURE));
@@ -1665,8 +1669,6 @@ function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<v
       // took an empty list for a hub without desktop_unregister and closed this socket, so a desktop app with system
       // notifications off never got a live update after loading. Also: a hub that came back may serve a new web build
       // (lib/new-version.ts).
-      // A restarting manager can send hello before its task contract is advertised.
-      if (taskDomainBackboneEnabled(features, state.assistant?.tasks_kernel)) finishTaskDiscovery?.(true);
       helloHooks.forEach((f) => f());
       void refreshAgentsDisplay();
       back();
@@ -2849,7 +2851,12 @@ let finishTaskDiscovery: ((current: boolean) => void) | undefined;
 function beginTaskDiscovery() {
   taskDiscovery = new Promise((resolve) => {
     // An older hub without a working socket must still get its HTTP fallback.
-    const timer = setTimeout(() => finishTaskDiscovery?.(true), 4_000);
+    // Allow one extra interval only for a live socket waiting for the manager relay.
+    const release = () => finishTaskDiscovery?.(true);
+    let timer = setTimeout(() => {
+      if (state.assistant?.tasks_kernel && appSocketReady()) timer = setTimeout(release, 4_000);
+      else release();
+    }, 4_000);
     finishTaskDiscovery = (current) => {
       clearTimeout(timer);
       taskDiscovery = finishTaskDiscovery = undefined;
@@ -3619,7 +3626,6 @@ async function readAssistant(from: string, coalesce: boolean, reconcile?: Assist
     if (assistant.main) noteConversation(assistant.main, route || undefined);
     acceptDictation?.(assistant);
     showAssistant(assistant, true, accepted, owner);
-    if (assistant.tasks_kernel) finishTaskDiscovery?.(true);
     reconcile?.accept(assistant);
     readBackoff.recordSuccess("/assistant");
     return true;

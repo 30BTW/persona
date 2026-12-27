@@ -514,9 +514,24 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     await settle();
     expect(fetched(fetcher)).not.toContain("/api/v1/todos");
     held["/assistant"][0]({ main: "main", tasks_kernel: true });
+    await vi.advanceTimersByTimeAsync(4250);
+    expect(fetched(fetcher)).not.toContain("/api/v1/tasks");
+    expect(fetched(fetcher)).not.toContain("/api/v1/todos");
+    last().push({ type: "features_changed", features: ["tasks_contracts_v1"] });
     await settle();
     expect(fetched(fetcher)).toContain("/api/v1/tasks");
     expect(fetched(fetcher)).not.toContain("/api/v1/todos");
+  });
+
+  it("bounds discovery when a kernel profile arrives but the relay never advertises", async () => {
+    mainPending = true;
+    const held = holdFetch(["/assistant", "/tasks"]);
+    online([]);
+    held["/assistant"][0]({ main: "main", tasks_kernel: true });
+    await vi.advanceTimersByTimeAsync(7999);
+    expect(fetched(fetcher)).not.toContain("/api/v1/tasks");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetched(fetcher)).toContain("/api/v1/tasks");
   });
 
   it("bounds the wait for an older hub and drops a deferred read at logout", async () => {
