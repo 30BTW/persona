@@ -351,7 +351,6 @@
   "lib-work-groups.read_files_",
   "lib-work-groups.searches_",
   "lib-work-groups.work",
-  "lib-workflows.agent",
   "lib-workflows.line_more",
   "lib-workflows.line_name",
   "lib-workflows.running_in_background",

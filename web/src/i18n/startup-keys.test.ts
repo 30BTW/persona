@@ -216,12 +216,11 @@ describe("startupMatcher", () => {
       "chat-attachedphotos": attachedPhotoMessages,
       sidepanel: sidepanelMessages,
     };
-    // Prefix entries deliberately retain conversation_tasks_empty, agents_progress and agent_failed too.
+    // Prefix entries deliberately retain conversation_tasks_empty too.
     const eager: Record<string, Set<string>> = {
       "lib-engines": new Set(),
-      "lib-workflows": new Set([
-        "untitled", "running_in_background", "line_name", "line_more", "agent", "agents_progress", "agent_failed",
-      ]),
+      // A workflow agent's words load with the strip and the run detail, which load after the first screen (#44953).
+      "lib-workflows": new Set(["untitled", "running_in_background", "line_name", "line_more"]),
       // the photo blocks draw from a chunk of their own (views/chat/LazyPhotos.tsx), which waits for the rest of the
       // catalog like every lazy import, so their words load with it (#23435)
       "chat-attachedphotos": new Set(),

@@ -386,9 +386,9 @@ New files need the named text tokens, not hard-coded pixel sizes with a zero fon
 
 A source import walk is not enough: Rollup can retain a different set of exports. Check the built cold application
 chunks (not the generated catalog chunks) with the same key-literal scan as `startupGaps`, and keep every dynamic prefix
-they name. Startup entries are prefixes, so `sidepanel.back` also keeps `background`, and `lib-workflows.agent` keeps
-`agents_progress` and `agent_failed`. Pin the exact eager set in a test, then let the production build prove no cold
-chunk needs a deferred key.
+they name. Startup entries are prefixes, so `sidepanel.back` also keeps `background`; leaving out `lib-workflows.agent`
+also left out `agents_progress` and `agent_failed` (#44953). Pin the exact eager set in a test, then let the production
+build prove no cold chunk needs a deferred key.
 
 ## Compact path data can read as an IP address to the privacy scan (#31830)
 
