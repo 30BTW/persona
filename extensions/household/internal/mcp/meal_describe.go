@@ -66,6 +66,21 @@ func mealSummary(locale string, value any) (string, error) {
 			lines = append(lines, fmt.Sprintf("• %q · %s · %s", row.Name, amount(row.Amount, row.Unit), tr("deadline", "{date}", string(row.FirstNeeded))))
 		}
 		lines = append(lines, tr("shop_note"))
+	case ops.MenuResult:
+		lines = append(lines, tr("approve_menu", "{count}", strconv.Itoa(len(result.Added))))
+		for _, meal := range result.Added {
+			lines = append(lines, fmt.Sprintf("• %s · %s · %q", meal.Date, tr("slot_"+meal.Slot), meal.Recipe))
+		}
+		if result.Skipped > 0 {
+			lines = append(lines, tr("menu_gaps", "{count}", strconv.Itoa(result.Skipped)))
+		}
+		if result.Unscheduled > 0 {
+			lines = append(lines, tr("menu_undated", "{count}", strconv.Itoa(result.Unscheduled)))
+		}
+		if result.SearchLimited {
+			lines = append(lines, tr("menu_limit"))
+		}
+		lines = append(lines, tr("menu_note"))
 	case ops.CookResult:
 		lines = append(lines, tr("approve_cook", "{meal}", strconv.Quote(result.Name), "{recipe}", strconv.Quote(result.RecipeName), "{date}", string(result.Date)))
 		for _, row := range result.Ingredients {

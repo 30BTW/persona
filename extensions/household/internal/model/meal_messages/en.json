@@ -20,5 +20,17 @@
   "approve_cook": "Mark {meal} as cooked on {date} and deduct ingredients for {recipe}",
   "remaining": "Remaining {value}",
   "deadline": "Needed by {date}",
-  "shop_note": "Pending items stay unchanged. Stock increases after you mark the purchases as bought."
+  "shop_note": "Pending items stay unchanged. Stock increases after you mark the purchases as bought.",
+  "menu_request": "Choose up to seven distinct meal times within the next 14 days, including today. Check the recipe list and time limit.",
+  "menu_shortlist": "Choose up to 24 recipes to consider for these meals.",
+  "no_menu": "There are no new meals to add. Check the open slots and ingredient amounts.",
+  "approve_menu": "Add {count} meals to the plan?",
+  "menu_gaps": "This leaves {count} meal times unchanged.",
+  "menu_undated": "The estimate excludes {count} undated meals.",
+  "menu_limit": "Only some menu combinations were compared.",
+  "menu_note": "Stock and the shopping list will stay as they are.",
+  "slot_breakfast": "Breakfast",
+  "slot_lunch": "Lunch",
+  "slot_dinner": "Dinner",
+  "slot_snack": "Snack"
 }

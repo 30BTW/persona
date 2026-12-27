@@ -20,5 +20,17 @@
   "approve_cook": "{date} の {meal} を調理済みにし、{recipe} の食材を在庫から差し引く",
   "remaining": "残り {value}",
   "deadline": "{date} までに必要",
-  "shop_note": "登録済みの買い物は変更しません。購入済みにすると在庫が増えます。"
+  "shop_note": "登録済みの買い物は変更しません。購入済みにすると在庫が増えます。",
+  "menu_request": "今日を含む14日間で、重複しない食事の時間帯を7つまで選び、レシピと調理時間の上限を確認してください。",
+  "menu_shortlist": "候補のレシピを24件まで選んでください。",
+  "no_menu": "追加できる食事がありません。空き時間と食材の分量を確認してください。",
+  "approve_menu": "次の{count}食を予定に追加しますか？",
+  "menu_gaps": "{count}件の時間帯はそのままです。",
+  "menu_undated": "日付未定の{count}食は見積もりに含まれません。",
+  "menu_limit": "今回は一部の組み合わせを比較しました。",
+  "menu_note": "在庫と買い物リストは変更されません。",
+  "slot_breakfast": "朝食",
+  "slot_lunch": "昼食",
+  "slot_dinner": "夕食",
+  "slot_snack": "間食"
 }

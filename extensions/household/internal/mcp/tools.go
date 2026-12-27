@@ -44,7 +44,7 @@ var table = []Tool{
 	{Name: "household_list", Read: true, Input: listInput, Run: runList,
 		About: "列出一类记录：位置、物品、采购、家务、菜谱或餐食；可以只看标题里有某段文字的。物品带有估算数量、状态和所在位置。"},
 	{Name: "household_meal_suggest", Read: true, Input: suggestInput, Run: runSuggest,
-		About: "Suggest recipes from stock, missing items and what to use first. For a preview, pass exactly one of recipe_id for ingredient amounts, days for a shopping forecast or meal_id for cooking today. Pending purchases do not supply stock. Explain missing amounts, expiry and gaps before proposing household_meal_update."},
+		About: "Suggest recipes from stock or preview one of recipe_id (portions), days (groceries), meal_id (cook today), menu (fill up to seven slots from measured recipes). Explain occupied slots, uncertain meals, possible gaps and search limits. Never count pending purchases as stock. Only household_meal_update can save changes."},
 	{Name: "household_save", Input: saveInput, Run: runSave,
 		About: "新建或修改一条记录（位置、物品、采购、家务、菜谱或餐食）。填编号则修改，属性按类型的结构检查。计划餐食用这个工具：类型 meal，带 date、slot 和 recipe。采购的状态改动不会入库，入库请用 household_purchase。"},
 	{Name: "household_use", Input: useInput, Run: runUse,
@@ -64,7 +64,7 @@ var table = []Tool{
 	{Name: "household_import_discard", Input: importDiscardInput, Run: runImportDiscard, About: aboutDiscard},
 	{Name: "household_advise", Read: true, Input: noInput, Run: runAdvise, About: aboutAdvise},
 	{Name: mealUpdate, Input: mealUpdateInput, Run: runMealUpdate,
-		About: "Use only after household_meal_suggest and an explicit owner request. set_amounts needs recipe_id and all ingredient quantities supplied by the owner. shop needs days and can_shop true. It adds outstanding items to the shopping list without placing an order. cook needs meal_id and can_cook true. It deducts ingredients and marks that meal cooked. Pass the matching revision with exactly one action."},
+		About: "Use after an explicit owner request and matching household_meal_suggest preview. Pass its revision with one action. set_amounts replaces all amounts for recipe_id. shop adds uncovered groceries for days if can_shop. cook deducts stock for meal_id if can_cook. schedule adds only the proposed meals for the same menu if can_save. No orders are placed."},
 }
 
 // Tools returns the tools in the order the server lists them.
@@ -186,6 +186,7 @@ func listInput() map[string]any {
 
 func suggestInput() map[string]any {
 	return object(map[string]any{
+		"menu":      menuInput(),
 		"recipe_id": str("Read amounts and units for a saved recipe. Omit other fields."),
 		"meal_id":   str("Preview cooking one meal planned for today. Omit other fields."),
 		"days":      dayInput(),

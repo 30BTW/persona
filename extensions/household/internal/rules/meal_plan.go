@@ -125,6 +125,20 @@ type mealLedger struct {
 	totals    map[string]*Grocery
 }
 
+func pantryBalance(item model.Item, on model.Day) (Quantity, MeasureIssue) {
+	if !item.HasQty {
+		return 0, UnknownStock
+	}
+	balance, ok := measured(Estimate(item, on))
+	if _, valid := measured(item.Qty); !ok || !valid || item.Counted > on {
+		return 0, InvalidStock
+	}
+	if _, valid := measured(item.Daily); !valid {
+		return 0, InvalidStock
+	}
+	return balance, ""
+}
+
 func (l *mealLedger) allocate(in Ingredient, on model.Day) MealIngredient {
 	item := l.items[in.ItemID]
 	line := MealIngredient{Ingredient: in, Expires: item.Expires, Expired: item.Expires != "" && item.Expires < on}
@@ -136,17 +150,9 @@ func (l *mealLedger) allocate(in Ingredient, on model.Day) MealIngredient {
 		line.Issue = "earlier_need_unknown"
 		return line
 	}
-	if !item.HasQty {
-		line.Issue = UnknownStock
-		return line
-	}
-	balance, ok := measured(Estimate(item, on))
-	if _, valid := measured(item.Qty); !ok || !valid || item.Counted > on {
-		line.Issue = InvalidStock
-		return line
-	}
-	if _, valid := measured(item.Daily); !valid {
-		line.Issue = InvalidStock
+	balance, issue := pantryBalance(item, on)
+	if issue != "" {
+		line.Issue = issue
 		return line
 	}
 	available := max(0, balance-l.used[item.ID])

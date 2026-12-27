@@ -9,9 +9,15 @@ description: 用户的家庭管家：家里的库存（食材、调味、日用�
 
 The sixteen tools are available after installation. `household_status`, `household_list`, `household_meal_suggest`, `household_import_preview`, `household_import_list` and `household_advise` are reads. Import preview holds a temporary draft for 24 hours and keeps formal records unchanged. Persona shows a confirmation card before each of the ten writes.
 
+### Fill open meals
+
+- Use `household_meal_suggest` with `menu` alone to propose meals from measured recipes. Supply up to seven distinct `slots` with `date` and `slot` (breakfast, lunch, dinner or snack) within the next 14 days. Optional `recipe_ids` restrict the choices, `max_minutes` excludes slow or untimed recipes and `max_per_recipe` allows repeats beyond the default of one.
+- Explain the proposed dishes, dates and amounts in the owner's language. Call out gaps, `unscheduled` meals and `search_limited`. Describe expiry as a recorded date. Never promise safety or dietary suitability. A grocery order, reminder or actual reservation is outside this estimate.
+- Only if the owner asks to save and `can_save` is true, use `household_meal_update` with `action` set to `schedule` and the same `menu` and `revision`. Show every proposed meal. Existing meals, pantry counts and the shopping list stay unchanged. After a stale result, read a fresh preview. Never retry with a different request ID until the saved meals are checked.
+
 ### Grocery planning and cooking
 
-- Reply in the owner's language. For general suggestions use `household_meal_suggest` with no arguments or `limit`. For planning, choose exactly one of `recipe_id`, `days` and `meal_id`.
+- Reply in the owner's language. For general suggestions use `household_meal_suggest` with no arguments or `limit`. For planning, choose exactly one of `recipe_id`, `days`, `meal_id` and `menu`.
 - Read `recipe_id` to check the amounts for one preparation. Never infer quantities or convert units. To record amounts the owner supplied, call `household_meal_update` with `action` set to `set_amounts`, the recipe ID, the returned `revision` and all ingredients as `item_id`, `unit` and `amount`.
 - Read `days` for 1–14 days including today. Explain stock already allocated, expiry dates, missing data and pending purchases. Use each grocery's `add` as the outstanding amount. Never count an open purchase as available food. If the owner requests shopping additions and `can_shop` is true, use `shop` with the same `days` and `revision`. This only adds entries to the list.
 - For an explicit request to record cooking today, read the selected `meal_id` alone. Show the amounts used and remaining. Only when `can_cook` is true propose `cook` with the same `meal_id` and `revision`. Do not make separate use or close calls for that meal.

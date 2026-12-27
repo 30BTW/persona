@@ -9,6 +9,59 @@ time zone. The daily notification becomes eligible after that time.
 
 [Reminder preferences](../../extensions/household/persona-extension.json)
 
+## Fill open meals from the pantry
+
+Ask Assistant “Can we plan three dinners from what we already have?
+Keep each under 30 minutes and leave Friday’s lunch in place.” Choose up
+to seven breakfast, lunch, dinner or snack times in the next 14 days,
+including today. Check the dates in the preview. They follow the local
+date on the Persona server.
+
+Household considers saved recipes with measured ingredients. By default,
+a recipe appears at most once among the new meals. You can allow repeats,
+choose up to 24 recipes or set a cooking time limit. A time limit excludes
+recipes with no recorded duration. A short list lets you choose which
+dishes suit each request. Check ingredients and food safety yourself.
+
+### What the estimate protects
+
+Existing planned and cooked meals keep their times. A canceled meal leaves
+its time available. For each proposed dish, available means the estimated
+amount left after allowing for daily use, earlier proposals and the needs
+of existing planned meals across all 14 days. Pending groceries cannot
+supply a meal. A recorded expiry date is the last date on which the estimate
+counts that item. Check undated plans separately.
+
+For example, suppose you have 800 g of rice, with 400 g needed tomorrow.
+Tonight can use 400 g if there is no other daily use. If daily use is 50 g,
+only 350 g is available for tonight’s proposal. If tomorrow’s planned meal
+already has a shortage, the proposal must preserve what it can still use.
+
+The planner first tries to fill more slots. To break ties it favors
+ingredients expiring within two days of a meal, then a wider variety of
+recipes. It compares up to 20,000 candidate assignments. A limited result
+may leave room for a better combination. Narrow the list to explore
+particular dishes. Check any gaps for occupied slots, missing measurements,
+insufficient stock or a repeat limit.
+
+### Save and change a menu
+
+Check the dates, meal times and dishes before approving. Only the listed
+proposals are saved. Occupied times and unresolved gaps stay unchanged.
+No stock is deducted and no groceries are added. To change your mind,
+edit or cancel an individual meal on the Household page. When you actually
+cook it, ask Assistant to record cooking.
+
+The `household_meal_suggest` read accepts `menu` alone. Its `slots` list
+contains `date` in YYYY-MM-DD form and `slot` set to `breakfast`, `lunch`,
+`dinner` or `snack`. Optional fields inside `menu` are `recipe_ids`,
+`max_minutes` (1–1440) and `max_per_recipe` (1–7). A preview lists
+available and remaining quantities for each ingredient. The latter is the
+amount free after that proposal. When `can_save` is true, the
+`household_meal_update` action `schedule` needs the same `menu` and
+`revision`. A stale approval requires a new preview. Each save checks the
+combined grocery forecast before adding any meals.
+
 ## Plan groceries and record cooking
 
 People who already keep recipes and planned meals in Household can ask Assistant

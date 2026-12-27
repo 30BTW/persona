@@ -28,16 +28,18 @@ func dayInput() map[string]any {
 
 func mealUpdateInput() map[string]any {
 	return object(map[string]any{
-		"action":      map[string]any{"type": "string", "enum": []string{"set_amounts", "shop", "cook"}, "description": "Choose one action from the matching household_meal_suggest preview."},
+		"action":      map[string]any{"type": "string", "enum": []string{"set_amounts", "shop", "cook", "schedule"}, "description": "Choose one action from the matching household_meal_suggest preview."},
 		"revision":    str("Copy the revision from the matching preview."),
 		"recipe_id":   str("Saved recipe ID for set_amounts only."),
 		"ingredients": map[string]any{"type": "array", "minItems": 1, "maxItems": rules.MaxRecipeItems, "items": measuredIngredientInput(), "description": "For set_amounts only. One amount per ingredient. Replaces all amounts for one preparation."},
 		"days":        dayInput(),
+		"menu":        menuInput(),
 		"meal_id":     str("Planned meal ID for cook only."),
 	}, "action", "revision")
 }
 
 type mealArguments struct {
+	Menu        *rules.MenuRequest   `json:"menu"`
 	Action      string               `json:"action"`
 	Limit       *int                 `json:"limit"`
 	RecipeID    string               `json:"recipe_id"`
@@ -70,6 +72,10 @@ func mealFields(raw json.RawMessage, schema map[string]any) bool {
 			return false
 		}
 		switch k {
+		case "menu", "slots", "recipe_ids", "max_minutes", "max_per_recipe":
+			if !menuField(k, v) {
+				return false
+			}
 		case "ingredients":
 			var entries []json.RawMessage
 			if json.Unmarshal(v, &entries) != nil || len(entries) == 0 || len(entries) > rules.MaxRecipeItems {
@@ -132,7 +138,7 @@ func parseMeal(raw json.RawMessage, schema map[string]any) (mealArguments, error
 }
 
 // Preserve the original suggestion call for {} and limit. A planner
-// request selects exactly one of a recipe, a dated range or today's meal.
+// request selects exactly one recipe, dated range, meal or menu.
 func runSuggest(e env, raw json.RawMessage) (any, error) {
 	if strings.TrimSpace(string(raw)) == "null" {
 		raw = nil
@@ -154,10 +160,15 @@ func runSuggest(e env, raw json.RawMessage) (any, error) {
 	if a.MealID != "" {
 		selected++
 	}
+	if a.Menu != nil {
+		selected++
+	}
 	if selected > 1 {
 		return nil, model.InvalidParams(model.MealProblem("bad_input"))
 	}
 	switch {
+	case a.Menu != nil:
+		return rules.ProposeMenu(model.Load(space(e.b), e.loc), e.today(), *a.Menu)
 	case a.RecipeID != "":
 		return rules.Measurements(model.Load(space(e.b), e.loc), a.RecipeID)
 	case a.Days != 0 || a.MealID != "":
@@ -171,6 +182,12 @@ func parseMealUpdate(raw json.RawMessage) (mealArguments, error) {
 	a, err := parseMeal(raw, mealUpdateInput())
 	if err != nil {
 		return mealArguments{}, err
+	}
+	if a.Menu != nil {
+		if a.Action == "schedule" && a.RecipeID == "" && a.Days == 0 && a.MealID == "" && a.Ingredients == nil {
+			return a, nil
+		}
+		return mealArguments{}, model.InvalidParams(model.MealProblem("menu_request"))
 	}
 	switch a.Action {
 	case "set_amounts":
@@ -195,6 +212,8 @@ func runMealUpdate(e env, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	switch a.Action {
+	case "schedule":
+		return ops.SaveMenu(e.b, *a.Menu, a.Revision, e.now, e.loc)
 	case "set_amounts":
 		return ops.SetAmounts(e.b, a.RecipeID, a.Revision, a.Ingredients, e.now, e.loc)
 	case "shop":

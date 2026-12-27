@@ -30,6 +30,11 @@
   generated traces against the real review queue, including short learning
   steps, skipped local times, rest days and a nearly finished day.
 
+- Protect the stock actually allocated to future meals, including meals
+  that already have a shortage (#44840). A meal using no stock after
+  expiry has nothing to reserve. Test a scarce ingredient, daily use,
+  two meals sharing stock and one occupied slot before saving the menu.
+
 - A household preview copied through JSON loses the typed relation slices
   until `Base.Check` restores them (#42513). Check the copy before simulating
   a write. Test the same approval against a reopened store. A pending purchase

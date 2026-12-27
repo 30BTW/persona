@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "household",
   "name": "家庭管家",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "icon": "assets/icon.png",
   "description": "管家里的库存、采购、家务和餐食：物品少了、快过期或用完时提醒，一键补货，家务到期提醒，按库存推荐今天吃什么。页面和总览卡片在 Persona 里直接用；助手可以查库存、记用量、补货、完成家务和排餐食；把小票、冰箱照片、订单截图或一段文字发给助手，它会整理成一份待确认的导入，你点头后才写进去，记错了可以撤销。页面上也能直接粘贴清单。每天按库存、过期日和家务给出今天的建议：先吃什么、能做什么菜、该买什么、哪些家务到期，每条都写明原因。",
   "publisher": "nwverse",
@@ -56,7 +56,7 @@
       },
       {
         "id": "household_meal_suggest",
-        "description": "Suggest recipes from stock, missing items and what to use first. For a preview, pass exactly one of recipe_id for ingredient amounts, days for a shopping forecast or meal_id for cooking today. Pending purchases do not supply stock. Explain missing amounts, expiry and gaps before proposing household_meal_update.",
+        "description": "Suggest recipes from stock or preview one of recipe_id (portions), days (groceries), meal_id (cook today), menu (fill up to seven slots from measured recipes). Explain occupied slots, uncertain meals, possible gaps and search limits. Never count pending purchases as stock. Only household_meal_update can save changes.",
         "access": "read",
         "input_schema": {
           "additionalProperties": false,
@@ -75,6 +75,67 @@
             "meal_id": {
               "description": "Preview cooking one meal planned for today. Omit other fields.",
               "type": "string"
+            },
+            "menu": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "description": "Optional cooking time limit per recipe. Excludes unknown durations.",
+                  "maximum": 1440,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "max_per_recipe": {
+                  "description": "Maximum uses of each recipe among new meals. Default 1.",
+                  "maximum": 7,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "recipe_ids": {
+                  "description": "Optional shortlist. Use only recipes in this list.",
+                  "items": {
+                    "description": "One saved recipe ID.",
+                    "type": "string"
+                  },
+                  "maxItems": 24,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "slots": {
+                  "description": "Distinct dates and meal times. Keep occupied meals.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "date": {
+                        "description": "YYYY-MM-DD within the next 14 days including today.",
+                        "type": "string"
+                      },
+                      "slot": {
+                        "description": "Choose the owner's requested meal time.",
+                        "enum": [
+                          "breakfast",
+                          "lunch",
+                          "dinner",
+                          "snack"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "date",
+                      "slot"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 7,
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "slots"
+              ],
+              "type": "object"
             },
             "recipe_id": {
               "description": "Read amounts and units for a saved recipe. Omit other fields.",
@@ -420,7 +481,7 @@
       },
       {
         "id": "household_meal_update",
-        "description": "Use only after household_meal_suggest and an explicit owner request. set_amounts needs recipe_id and all ingredient quantities supplied by the owner. shop needs days and can_shop true. It adds outstanding items to the shopping list without placing an order. cook needs meal_id and can_cook true. It deducts ingredients and marks that meal cooked. Pass the matching revision with exactly one action.",
+        "description": "Use after an explicit owner request and matching household_meal_suggest preview. Pass its revision with one action. set_amounts replaces all amounts for recipe_id. shop adds uncovered groceries for days if can_shop. cook deducts stock for meal_id if can_cook. schedule adds only the proposed meals for the same menu if can_save. No orders are placed.",
         "access": "write",
         "sensitivity": "normal",
         "input_schema": {
@@ -431,7 +492,8 @@
               "enum": [
                 "set_amounts",
                 "shop",
-                "cook"
+                "cook",
+                "schedule"
               ],
               "type": "string"
             },
@@ -475,6 +537,67 @@
             "meal_id": {
               "description": "Planned meal ID for cook only.",
               "type": "string"
+            },
+            "menu": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "description": "Optional cooking time limit per recipe. Excludes unknown durations.",
+                  "maximum": 1440,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "max_per_recipe": {
+                  "description": "Maximum uses of each recipe among new meals. Default 1.",
+                  "maximum": 7,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "recipe_ids": {
+                  "description": "Optional shortlist. Use only recipes in this list.",
+                  "items": {
+                    "description": "One saved recipe ID.",
+                    "type": "string"
+                  },
+                  "maxItems": 24,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "slots": {
+                  "description": "Distinct dates and meal times. Keep occupied meals.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "date": {
+                        "description": "YYYY-MM-DD within the next 14 days including today.",
+                        "type": "string"
+                      },
+                      "slot": {
+                        "description": "Choose the owner's requested meal time.",
+                        "enum": [
+                          "breakfast",
+                          "lunch",
+                          "dinner",
+                          "snack"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "date",
+                      "slot"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 7,
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "slots"
+              ],
+              "type": "object"
             },
             "recipe_id": {
               "description": "Saved recipe ID for set_amounts only.",

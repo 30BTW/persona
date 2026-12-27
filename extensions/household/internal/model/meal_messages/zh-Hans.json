@@ -20,5 +20,17 @@
   "approve_cook": "将 {date} 的 {meal} 标为已做，并扣除 {recipe} 用到的食材",
   "remaining": "剩余 {value}",
   "deadline": "{date} 前备好",
-  "shop_note": "已有待购物品保持不变。标记为已买后才会增加库存。"
+  "shop_note": "已有待购物品保持不变。标记为已买后才会增加库存。",
+  "menu_request": "请在从今天起的 14 天内选取最多七个不同的用餐时段，并核对菜谱和用时上限。",
+  "menu_shortlist": "请选出最多 24 道候选菜。",
+  "no_menu": "暂时没有能添加的餐食。请核对空闲时段和食材用量。",
+  "approve_menu": "将以下 {count} 餐加入计划？",
+  "menu_gaps": "有 {count} 个时段保持原样。",
+  "menu_undated": "估算未包括 {count} 餐尚未定日期的餐食。",
+  "menu_limit": "本次只比较了部分搭配。",
+  "menu_note": "库存和购物清单保持不变。",
+  "slot_breakfast": "早餐",
+  "slot_lunch": "午餐",
+  "slot_dinner": "晚餐",
+  "slot_snack": "加餐"
 }
