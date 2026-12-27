@@ -1,4 +1,4 @@
-import { ActiveRouteController, HubViewManager, SessionHandlerOwners } from "./hub-views.js";
+import { ActiveRouteController, HubViewManager, SessionHandlerOwners, setHubViewLive } from "./hub-views.js";
 import { hubViewWindow } from "./hub-view-window.js";
 import { HubSwitcher, extractHubsHandoff, savedHubRoutes, type HubConnection, type HubHandoffEntry } from "./hub-switch.js";
 import { networkInterfaces } from "node:os";
@@ -702,7 +702,6 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
       nodeIntegrationInWorker: false,
       nodeIntegrationInSubFrames: false,
       webviewTag: false,
-      backgroundThrottling: false,
       spellcheck: true,
       ...(owner ? { partition: hubPartition(owner) } : {}),
     },
@@ -831,7 +830,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
         multiHub.setHubLabel(kept.key, deriveHubLabel(owner, hubLabels, undefined, kept.key));
         multiHub.setBadge(kept.key, initialBadge);
         multiHub.setIsland(kept.key, initialIsland);
-        multiHub.setLive(kept.key, initialLive);
+        setHubViewLive(multiHub, kept.key, current.webContents, initialLive);
         initialBadge = 0;
         initialIsland = initialLive = undefined;
       }
@@ -862,7 +861,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
   current.webContents.on("did-finish-load", () => { kept.crashed = false; });
   function setLive(value: unknown): void {
     if (!ownsShellState()) { initialLive = value; return; }
-    multiHub.setLive(kept.key, value);
+    setHubViewLive(multiHub, kept.key, current.webContents, value);
     live.set(multiHub.liveSnapshot());
   }
   const removeIPC = installDesktopIPC(current, {
@@ -936,7 +935,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     initialIsland = EMPTY_ISLAND;
     if (ownsShellState()) {
       multiHub.setIsland(kept.key, EMPTY_ISLAND);
-      multiHub.setLive(kept.key, undefined);
+      setHubViewLive(multiHub, kept.key, current.webContents, undefined);
       ringer.stopAll();
     }
     if (!quitting && !current.isDestroyed() && current !== mainWindow) {

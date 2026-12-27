@@ -1,3 +1,19 @@
+import type { WebContents } from "electron";
+import type { MultiHubShellAggregator } from "./multi-hub.js";
+
+/** Keep timers running for this Hub's call or recording, even when another Hub is foreground. */
+export function setHubViewLive(
+  shell: MultiHubShellAggregator,
+  key: string,
+  page: Pick<WebContents, "isDestroyed" | "getBackgroundThrottling" | "setBackgroundThrottling">,
+  value: unknown,
+): void {
+  shell.setLive(key, value);
+  if (page.isDestroyed()) return;
+  const allowThrottling = !shell.hubBusy(key);
+  if (page.getBackgroundThrottling() !== allowThrottling) page.setBackgroundThrottling(allowThrottling);
+}
+
 /** In-memory leases only: disposing a view must never clear its persistent session. */
 export interface HubViewLease {
   readonly key: string;
