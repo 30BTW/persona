@@ -39,6 +39,28 @@ func (s *Service) collaborationRoles(ctx context.Context) []assistantwire.Collab
 func (s *Service) rolePipelineOn(ctx context.Context) bool {
 	return s.settings(ctx).collaborationRolesOn()
 }
+func (s *Service) checkRolePipelineMachine(ctx context.Context, t PlanTask, machine string, checkPresence, allowOffline bool) error {
+	if !s.rolePipelineOn(ctx) || t.RolePipeline == nil || !t.RolePipeline.Enabled || machine == "" {
+		return nil
+	}
+	var pipe *assistantwire.RolePipeline
+	if t.TodoID != "" {
+		pipe, _ = s.loadRolePipeline(ctx, t.TodoID)
+	}
+	if pipe == nil {
+		var err error
+		if pipe, err = s.previewRolePlan(ctx, t); err != nil || pipe == nil {
+			return err
+		}
+	}
+	return s.checkRolePipelineStages(ctx, t, pipe.Stages, machine, checkPresence, allowOffline)
+}
+func (s *Service) checkRolePipelineStages(ctx context.Context, t PlanTask, stages []assistantwire.RolePipelineStage, machine string, checkPresence, allowOffline bool) error {
+	if m, ok := s.machineByName(ctx, machine); ok {
+		machine = m.ID
+	}
+	return s.models().PipelineStageCompatibility(ctx, s.planTaskLaunchReq(ctx, &t), stages, machine, checkPresence, allowOffline)
+}
 func (s *Service) dispatchRolePipelineForTodo(ctx context.Context, todoID string) {
 	if p, err := s.loadRolePipeline(ctx, todoID); s.rolePipelineOn(ctx) && err == nil && p != nil {
 		if t, ok := s.todoNow(todoID); ok {
