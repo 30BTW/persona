@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -62,25 +63,31 @@ func (c *Archive) archiveSearch(ctx context.Context, updated string, page int) (
 }
 
 func validArchiveRepo(repo string) bool {
-	parts := strings.Split(repo, "/")
-	return len(parts) == 2 && parts[0] != "" && len(parts[0]) <= 100 && parts[1] != "" && len(parts[1]) <= 100 &&
-		parts[0] != "." && parts[0] != ".." && parts[1] != "." && parts[1] != ".."
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || len(owner) > 100 || len(name) > 100 ||
+		owner == "." || owner == ".." || name == "." || name == ".." {
+		return false
+	}
+	return validRepoSegment(owner) && validRepoSegment(name)
 }
 
-func (c *Archive) archivePartialIssue(ctx context.Context, partial wire.ArchivePartial) (Issue, error) {
-	var it Issue
+// validRepoSegment rejects query, fragment, path and other characters that a
+// cursor-held repository must never carry into a request path.
+func validRepoSegment(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Archive) archivePartialIssue(ctx context.Context, partial wire.ArchivePartial) (Issue, int, http.Header, error) {
 	if !validArchiveRepo(partial.Repo) || partial.Number <= 0 {
-		return it, errors.New("invalid partial GitHub archive thread in cursor")
+		return Issue{}, 0, nil, errors.New("invalid partial GitHub archive thread in cursor")
 	}
-	owner, repo, _ := strings.Cut(partial.Repo, "/")
-	path := fmt.Sprintf("/repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repo), partial.Number)
-	if _, err := c.request.get(ctx, path, &it); err != nil {
-		return it, err
-	}
-	if it.Number != partial.Number || it.Repo() != partial.Repo || it.UpdatedAt.IsZero() {
-		return it, errors.New("GitHub returned a different partial archive thread; retry")
-	}
-	return it, nil
+	return c.archiveIssue(ctx, partial.Repo, partial.Number)
 }
 
 func newArchiveBoundaryScan(at time.Time, epoch uint64) *wire.ArchiveBoundaryScan {

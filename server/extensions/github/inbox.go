@@ -230,6 +230,29 @@ func notificationsPath(page int) string {
 	return fmt.Sprintf("/notifications?per_page=%d&page=%d", NotificationsPage, page)
 }
 
+// isPermanentDetailError reports whether a thread-detail read failed with a
+// non-retryable 4xx refusal (a deleted PR or permanently inaccessible repo).
+// Transient 5xx, rate limits, timeouts, 401 and network failures stay retryable.
+// The transport formats failures as "GitHub <method>: <code> <status text>".
+func isPermanentDetailError(err error) bool {
+	if err == nil || RateLimited(nil, err) {
+		return false
+	}
+	_, rest, ok := strings.Cut(err.Error(), ": ")
+	if !ok {
+		return false
+	}
+	codeStr, _, _ := strings.Cut(rest, " ")
+	code, parseErr := strconv.Atoi(codeStr)
+	if parseErr != nil {
+		return false
+	}
+	return code >= 400 && code < 500 &&
+		code != http.StatusUnauthorized &&
+		code != http.StatusRequestTimeout &&
+		code != http.StatusTooManyRequests
+}
+
 // laterNotifications reads the pages after the first one, ns, while they come full, up to MaxNotificationPages, and
 // says whether the list is complete (it ended on a short page). A page that fails ends the list incomplete without
 // an error: what was read still counts, and the next poll reads again; a rate limit is recorded (request) and
@@ -347,7 +370,11 @@ func (c *Poller) ApplyNotifications(ctx context.Context, ns []Notification, comp
 			thing, err = c.describe(ctx, n, me, last, epoch)
 		}
 		if err != nil {
-			retry = true
+			// A deleted or permanently inaccessible thread must not hold the poll
+			// watermark back; transient failures keep the list for an immediate retry.
+			if c.io.RatesLow() || !isPermanentDetailError(err) {
+				retry = true
+			}
 			continue
 		}
 		thing.Thread, thing.Kind, thing.Label = thread, kind, label
