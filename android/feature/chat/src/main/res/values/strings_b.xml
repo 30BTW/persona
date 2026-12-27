@@ -323,6 +323,7 @@
     <string name="chat_dictation_stop">Stop dictation</string>
     <string name="chat_dictation_listening">Listening…</string>
     <string name="chat_dictation_slide">Slide left to cancel</string>
+    <string name="chat_dictation_transcribing">Transcribing…</string>
     <string name="chat_dictation_stopped">Dictation stopped. Try again.</string>
     <string name="chat_dictation_permission">Allow microphone access to dictate.</string>
     <string name="chat_dictation_prompt">Go ahead; what you say goes into the message box</string>

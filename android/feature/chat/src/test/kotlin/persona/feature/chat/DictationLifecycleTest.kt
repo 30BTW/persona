@@ -709,4 +709,59 @@ class DictationLifecycleTest {
         assertFalse(session5.active)
         assertEquals(listOf(false), errors5)
     }
+
+    /** A hub that can be offered and withdrawn; it never answers. */
+    private class QuietHub(offered: Boolean) : HubDictation {
+        override val available = MutableStateFlow(offered)
+        var opened = 0
+        var cancelled = 0
+        override fun open(listener: HubDictation.Listener): HubDictation.Stream {
+            opened++
+            return object : HubDictation.Stream {
+                override fun send(pcm: ByteArray) {}
+                override fun finish() {}
+                override fun cancel() { cancelled++ }
+            }
+        }
+    }
+
+    @Test fun theHubListensOnlyWhileItIsAvailable() {
+        ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val hub = QuietHub(offered = false)
+        rule.setContent {
+            CompositionLocalProvider(LocalHubDictation provides hub) {
+                PersonaTheme(reduceMotion = true) { rememberDictation({}, {})?.let { DictationMic(it, "Dictate") } }
+            }
+        }
+        rule.onNodeWithContentDescription("Dictate").performClick()
+        assertEquals(0, hub.opened)
+        val phone = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
+        assertNotNull(phone)
+        // The hub coming online does not move a recording that runs.
+        rule.runOnIdle { hub.available.value = true }
+        rule.onNodeWithContentDescription("Stop dictation").performClick()
+        assertEquals(0, hub.opened)
+        rule.runOnIdle { shadowOf(phone).triggerOnResults(words("done")) }
+        rule.onNodeWithContentDescription("Dictate").performClick()
+        rule.runOnIdle { assertEquals(1, hub.opened) }
+        assertSame(phone, ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+    }
+
+    @Test fun aPhoneWithoutSpeechRecognitionDictatesThroughTheHubAndStopsWithThePage() {
+        ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(false)
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val hub = QuietHub(offered = false)
+        var shown by mutableStateOf(true)
+        rule.setContent {
+            CompositionLocalProvider(LocalHubDictation provides hub) {
+                PersonaTheme(reduceMotion = true) { if (shown) rememberDictation({}, {})?.let { DictationMic(it, "Dictate") } }
+            }
+        }
+        rule.onNodeWithContentDescription("Dictate").assertDoesNotExist()
+        rule.runOnIdle { hub.available.value = true }
+        rule.onNodeWithContentDescription("Dictate").performClick()
+        rule.runOnIdle { assertEquals(1, hub.opened); shown = false }
+        rule.runOnIdle { assertEquals(1, hub.cancelled) }
+    }
 }

@@ -94,6 +94,14 @@ private suspend fun AwaitPointerEventScope.trackMic(down: PointerInputChange, ve
 @Composable
 internal fun DictationStatus(control: DictationControl) {
     val session = control.session ?: return
+    if (session.transcribing) {
+        Column(Modifier.fillMaxWidth()) {
+            if (control.heard.isNotBlank()) Text(control.heard, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = PersonaTheme.type.body, color = PersonaTheme.palette.ink)
+            Text(stringResource(R.string.chat_dictation_transcribing), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
+        }
+        return
+    }
     if (!session.listening) return
     var elapsed by remember(session) { mutableLongStateOf(0L) }
     LaunchedEffect(session) {

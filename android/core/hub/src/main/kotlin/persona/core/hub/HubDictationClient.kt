@@ -1,4 +1,4 @@
-package persona.spacepro.voice
+package persona.core.hub
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -62,6 +62,15 @@ object HubDictationProtocol {
             put("lang", languageTag)
         }
     }.toString()
+
+    /** The first [count] samples as the PCM16 little-endian bytes the socket takes, into [into] (at least `count * 2` long). */
+    fun encodePcm16(samples: ShortArray, count: Int, into: ByteArray) {
+        for (i in 0 until count) {
+            val sample = samples[i].toInt()
+            into[i * 2] = sample.toByte()
+            into[i * 2 + 1] = (sample shr 8).toByte()
+        }
+    }
 
     fun encodeControlFrame(type: String): String = buildJsonObject {
         put("type", type)
@@ -153,7 +162,7 @@ class HubDictationSession(
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (closed.compareAndSet(false, true)) {
                         socket = null
-                        val code = response?.code?.let { "http_$it" } ?: "transport_error"
+                        val code = response?.code?.let { "http_$it" } ?: TRANSPORT_ERROR
                         onUnavailable(code)
                     }
                 }
@@ -212,4 +221,9 @@ class HubDictationSession(
     }
 
     val isReady: Boolean get() = ready.get() && !closed.get()
+
+    companion object {
+        /** The socket failed without an answer from the hub. */
+        const val TRANSPORT_ERROR = "transport_error"
+    }
 }

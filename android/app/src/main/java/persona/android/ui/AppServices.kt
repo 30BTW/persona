@@ -79,6 +79,8 @@ class ShellSession(
     val assistantManagement: AssistantManagement? = null,
     /** Selected hub group review & second-opinion API; null in demo mode. */
     val review: ReviewApi? = null,
+    /** Dictation the selected hub transcribes; null in demo mode. */
+    val dictation: persona.core.contracts.api.HubDictation? = null,
     /** Scoped Tasks Kernel clients; null in demo mode. */
     val coreTasksApi: CoreTasksApi? = null,
     val personalTodosApi: PersonalTodosApi? = null,
@@ -273,7 +275,7 @@ class AppServices @Inject constructor(
                     computers = computers, listAdapter = app.agentListAdapter, knowledgeNamespace = stack.namespace,
                     savedPromptsConnection = socket, hostAbilities = shell.hostAbilities, sidebarNavigation = stack.sidebarNavigation,
                     countsViews = stack.countsViews, assistantManagement = stack.bindings.assistantManagement,
-                    review = stack.bindings.review, coreTasksApi = stack.coreTasksApi,
+                    review = stack.bindings.review, dictation = stack.bindings.dictation, coreTasksApi = stack.coreTasksApi,
                     personalTodosApi = stack.personalTodosApi, assistantModulesApi = stack.assistantModulesApi,
                     capabilitiesCatalogApi = stack.capabilitiesCatalogApi,
                     integrationsProjectionApi = stack.integrationsProjectionApi, panes = shell.panes,

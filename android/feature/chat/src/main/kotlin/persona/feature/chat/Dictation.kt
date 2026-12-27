@@ -20,9 +20,21 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import persona.core.contracts.SessionKey
+import persona.core.contracts.api.HubDictation
+import persona.core.moduleapi.AudioBroker
 
-/** Both writing fields use the phone's speech service. Phones with only a voice-input activity retain their system UI. */
+/** The selected hub's dictation; null without a hub (the demo). The App's shell provides it. */
+val LocalHubDictation = compositionLocalOf<HubDictation?> { null }
+
+/** The app's audio broker, for the microphone the hub listens through; null in tests and previews. */
+val LocalDictationAudio = compositionLocalOf<AudioBroker?> { null }
+
+/**
+ * Both writing fields let the hub transcribe when its owner set that up, and otherwise use the phone's speech service.
+ * Phones with only a voice-input activity retain their system UI.
+ */
 class DictationControl internal constructor(internal val session: DictationSession?, private val fallback: () -> Unit) {
     val active get() = session?.active == true
     val heard get() = session?.heard.orEmpty()
@@ -47,16 +59,47 @@ fun rememberDictation(onHeard: (String) -> Unit, onError: (String) -> Unit, prom
     val inApp = remember(context, onDevice) { onDevice || SpeechRecognizer.isRecognitionAvailable(context) }
     val heard by rememberUpdatedState(onHeard)
     val failed by rememberUpdatedState(onError)
-    if (!inApp) {
-        if (!remember(context, intent) { intent.resolveActivity(context.packageManager) != null }) return null
-        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == Activity.RESULT_OK) result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()?.trim()?.takeIf(String::isNotEmpty)?.let(heard)
-        }
-        return remember(launcher, intent) { DictationControl(null) {
-            runCatching { launcher.launch(intent) }.onFailure { failed(resources.getString(R.string.chat_dictation_unavailable)) }
-        } }
+    val hub = LocalHubDictation.current
+    val hubAvailable = hub?.available?.collectAsStateWithLifecycle()?.value == true
+    // A phone without a recognizer dictates in the app too once the hub can; a recording then outlives a lost connection.
+    var hubSeen by remember { mutableStateOf(false) }
+    if (hubAvailable && !hubSeen) SideEffect { hubSeen = true }
+    val session = if (inApp || hubAvailable || hubSeen)
+        rememberDictationSession(hub.takeIf { hubAvailable }, inApp, onDevice, intent, heard, failed) else null
+    val inPage = session?.takeIf { inApp || hubAvailable || it.active }
+    val activity = if (inPage == null) rememberDictationActivity(intent, heard, failed) ?: return null else null
+    return remember(inPage, activity) { DictationControl(inPage) { activity?.invoke() } }
+}
+
+/** The voice-input activity of a phone without a recognizer; null when it has none either. */
+@Composable
+private fun rememberDictationActivity(intent: Intent, onHeard: (String) -> Unit, onError: (String) -> Unit): (() -> Unit)? {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val heard by rememberUpdatedState(onHeard)
+    val failed by rememberUpdatedState(onError)
+    if (!remember(context, intent) { intent.resolveActivity(context.packageManager) != null }) return null
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()?.trim()?.takeIf(String::isNotEmpty)?.let(heard)
     }
+    return remember(launcher, intent) {
+        { val _ = runCatching { launcher.launch(intent) }.onFailure { failed(resources.getString(R.string.chat_dictation_unavailable)) } }
+    }
+}
+
+/** Dictation inside the composer, by [hub] when it is there, else by the phone's recognizer when it has one ([inApp]). */
+@Composable
+private fun rememberDictationSession(
+    hub: HubDictation?, inApp: Boolean, onDevice: Boolean, intent: Intent, onHeard: (String) -> Unit, onError: (String) -> Unit,
+): DictationSession {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val heard by rememberUpdatedState(onHeard)
+    val failed by rememberUpdatedState(onError)
+    // Which of the two is decided as a recording starts; one that runs stays where it is.
+    val currentHub by rememberUpdatedState(hub)
+    val audio by rememberUpdatedState(LocalDictationAudio.current)
     val scope = rememberCoroutineScope()
     var answer by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -65,7 +108,9 @@ fun rememberDictation(onHeard: (String) -> Unit, onError: (String) -> Unit, prom
         callback?.invoke(granted)
     }
     val session = remember(context, intent, onDevice) {
-        DictationSession(scope, open = { platformInput(context, onDevice, intent, it) },
+        val phone: ((DictationSession.Listener) -> DictationSession.Input)? =
+            if (inApp) { listener -> platformInput(context, onDevice, intent, listener) } else null
+        DictationSession(scope, open = { openDictation(currentHub, { PhoneMicrophone(audio) }, scope, it, phone) },
             hasPermission = { context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
             askPermission = { reply -> answer = reply; permission.launch(Manifest.permission.RECORD_AUDIO) },
             keep = { heard(it) }, error = { denied -> failed(resources.getString(if (denied) R.string.chat_dictation_permission else R.string.chat_dictation_stopped)) })
@@ -80,7 +125,7 @@ fun rememberDictation(onHeard: (String) -> Unit, onError: (String) -> Unit, prom
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); leave() }
     }
-    return remember(session) { DictationControl(session) {} }
+    return session
 }
 
 @Composable

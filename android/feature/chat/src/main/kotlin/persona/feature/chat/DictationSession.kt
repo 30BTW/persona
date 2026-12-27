@@ -18,7 +18,11 @@ internal class DictationSession(
     private val keep: (String) -> Unit,
     private val error: (permission: Boolean) -> Unit,
 ) {
-    interface Input { fun start(); fun stop(); fun close() }
+    interface Input {
+        /** The hub transcribes: its last words take a round trip, so a stop waits longer for them. */
+        val remote: Boolean get() = false
+        fun start(); fun stop(); fun close()
+    }
     interface Listener { fun partial(text: String); fun result(text: String); fun failed(quiet: Boolean) }
     private enum class Mode { Tap, Hold, Finishing }
     private var mode by mutableStateOf<Mode?>(null)
@@ -31,6 +35,9 @@ internal class DictationSession(
     val listening get() = mode == Mode.Tap || mode == Mode.Hold
     val holding get() = mode == Mode.Hold
     val active get() = mode != null
+    /** Stopped, and the hub still owes the words. The phone's own recognizer answers too soon to say so. */
+    var transcribing by mutableStateOf(false)
+        private set
     private var finalTimeout: Job? = null
     private var restart: Job? = null
 
@@ -95,7 +102,7 @@ internal class DictationSession(
                     phrases = heard
                     nextPhrase(own, quiet = true)
                 } else {
-                    val announce = !quiet && listening
+                    val announce = !quiet && (listening || lost())
                     finish(true)
                     if (announce) error(false)
                 }
@@ -123,10 +130,19 @@ internal class DictationSession(
     private fun stop() {
         if (restart != null) { finish(true); return }
         mode = Mode.Finishing
+        transcribing = input?.remote == true
         // Some services never return a final result after stopListening. Keep the latest partial in that case.
-        finalTimeout = scope.launch { delay(1500); finish(true) }
+        finalTimeout = scope.launch {
+            delay(if (transcribing) RemoteFinalMillis else 1500)
+            val lost = lost()
+            finish(true)
+            if (lost) error(false)
+        }
         try { input?.stop() } catch (_: RuntimeException) { finish(true) }
     }
+
+    /** Words were said to the hub and none came back: say so, or they would vanish without a trace. */
+    private fun lost() = transcribing && heard.isBlank()
 
     fun finish(keepWords: Boolean) {
         requested = null
@@ -138,10 +154,16 @@ internal class DictationSession(
         val words = heard
         val previous = input
         mode = null
+        transcribing = false
         input = null
         heard = ""
         phrases = ""
         val _ = runCatching { previous?.close() }
         if (keepWords && words.isNotBlank()) keep(words)
+    }
+
+    private companion object {
+        /** As long as the iPhone waits (`HubDictationChoice`). */
+        const val RemoteFinalMillis = 6_000L
     }
 }

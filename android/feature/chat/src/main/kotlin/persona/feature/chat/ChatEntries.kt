@@ -84,6 +84,8 @@ data class ChatAppBindings(
     val forwardMemory: ForwardMemory? = null,
     val execution: ExecutionConfig? = null,
     val review: ReviewApi? = null,
+    /** Dictation this group's hub transcribes; null where there is no hub. */
+    val dictation: persona.core.contracts.api.HubDictation? = null,
     val uiPlacements: persona.core.contracts.UIPlacementEditor? = null,
     val reactions: ReactionService? = null,
     /** Reply translation transport scoped to this hub group's connection; null when unavailable. */

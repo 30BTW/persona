@@ -151,6 +151,9 @@ class MainActivity : ComponentActivity() {
             val reviewApi by remember(shell) {
                 shell.session.map { it?.review }.distinctUntilChanged()
             }.collectAsStateWithLifecycle(null)
+            val hubDictation by remember(shell) {
+                shell.session.map { it?.dictation }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(null)
             AppearanceOverride(forced) { CompositionLocalProvider(
                 LocalDeveloperTools provides launchAdapter?.tools,
                 persona.core.designsystem.LocalLanguageHost provides this@MainActivity,
@@ -158,6 +161,8 @@ class MainActivity : ComponentActivity() {
                 persona.feature.assistant.LocalOpenerIcons provides openerIcons,
                 persona.feature.chat.LocalOpeningMessageSource provides ::conversationOpeningSource,
                 persona.feature.chat.LocalReviewApi provides reviewApi,
+                persona.feature.chat.LocalHubDictation provides hubDictation,
+                persona.feature.chat.LocalDictationAudio provides shell.audioFocus,
                 persona.core.designsystem.LocalLarkFeatures provides lark,
                 persona.core.designsystem.LocalMailAccess provides mail,
                 persona.core.designsystem.LocalHubFeatures provides features,

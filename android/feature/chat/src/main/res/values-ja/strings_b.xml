@@ -316,6 +316,7 @@
     <string name="chat_dictation_stop">音声入力を終了</string>
     <string name="chat_dictation_listening">聞き取り中…</string>
     <string name="chat_dictation_slide">左にスライドしてキャンセル</string>
+    <string name="chat_dictation_transcribing">文字起こし中…</string>
     <string name="chat_dictation_stopped">音声入力が停止しました。もう一度お試しください。</string>
     <string name="chat_dictation_permission">音声入力にはマイクの使用を許可してください。</string>
     <string name="chat_dictation_prompt">どうぞ。話した内容は入力欄に入ります</string>

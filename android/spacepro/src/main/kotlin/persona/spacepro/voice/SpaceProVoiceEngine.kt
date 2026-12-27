@@ -29,6 +29,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import persona.core.hub.HubDictationConfig
+import persona.core.hub.HubDictationProtocol
+import persona.core.hub.HubDictationSession
 import persona.spacepro.i18n.SpatialLocale
 import persona.spacepro.platform.LaunchActivity
 import persona.spacepro.state.VoiceCaptureStatus
@@ -762,11 +765,7 @@ class SpaceProVoiceEngine internal constructor(
                     }
                     val hubReady = hubSession?.isReady == true
                     if (pipeOut != null || hubReady) {
-                        for (i in 0 until read) {
-                            val sample = pcmShorts[i].toInt()
-                            pcmBytes[i * 2] = (sample and 0xFF).toByte()
-                            pcmBytes[i * 2 + 1] = ((sample ushr 8) and 0xFF).toByte()
-                        }
+                        HubDictationProtocol.encodePcm16(pcmShorts, read, into = pcmBytes)
                         val byteCount = read * 2
                         if (hubSession != null && hubReady) {
                             hubSession.sendPcm(pcmBytes, byteCount) {

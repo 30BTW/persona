@@ -126,7 +126,7 @@ The contributor-facing map and the concise registration rules live in [`android/
 | `remote/` | Hub `/screen/<machine>` WebView page, SPKI TLS pin, keysym and page-event bridges. |
 | `tunnel/` | One SSH route and the Android-Keystore-backed tunnel store. |
 | `hooks/` | PICO OS 6 intent hooks and Android App Functions dispatch. |
-| `voice/` | Voice orb engine/state, dictation client, IME bridge and permission activity. |
+| `voice/` | Voice orb engine/state, IME bridge and permission activity. |
 | `i18n/` | `SpatialLocale` language mapping. |
 | `src/test/kotlin/...` | JVM unit/invariant tests (`SpacePro*Test`, plus `remote/` and `tunnel/`). |
 | `tools/check_quick_switcher.py` | Local quick-switcher consistency helper. |

@@ -9,11 +9,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import persona.core.contracts.SessionKey
 import persona.core.domain.sort.canSend
+import persona.core.hub.HubDictationConfig
 import persona.spacepro.photo.PhotoMessage
 import persona.spacepro.photo.SendGate
 import persona.spacepro.platform.LaunchActivity
 import persona.spacepro.ui.SpatialDictationHold
-import persona.spacepro.voice.HubDictationConfig
 import persona.spacepro.voice.ImeVoiceTriggerOutcome
 import persona.spacepro.voice.PicoImeVoiceBridge
 import persona.spacepro.voice.SpaceProVoiceEngine

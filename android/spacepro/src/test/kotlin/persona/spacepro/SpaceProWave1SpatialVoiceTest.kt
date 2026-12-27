@@ -11,6 +11,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
+import persona.core.hub.HubDictationFrame
+import persona.core.hub.HubDictationProtocol
 import persona.spacepro.hooks.AppFunctionDispatcher
 import persona.spacepro.hooks.PicoOsHooks
 import persona.spacepro.state.HubDictationSettings
@@ -25,8 +27,6 @@ import persona.spacepro.ui.SpatialDictationHold
 import persona.spacepro.ui.SpatialMarkdownBlock
 import persona.spacepro.ui.SpatialMarkdownParser
 import persona.spacepro.ui.SpatialPalettes
-import persona.spacepro.voice.HubDictationFrame
-import persona.spacepro.voice.HubDictationProtocol
 import persona.spacepro.voice.PicoImeVoiceBridge
 import persona.spacepro.voice.VoiceOrbState as RecognitionState
 

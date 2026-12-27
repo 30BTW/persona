@@ -316,6 +316,7 @@
     <string name="chat_dictation_stop">结束语音输入</string>
     <string name="chat_dictation_listening">正在聆听…</string>
     <string name="chat_dictation_slide">向左滑动取消</string>
+    <string name="chat_dictation_transcribing">转写中…</string>
     <string name="chat_dictation_stopped">听写已停止。请重试。</string>
     <string name="chat_dictation_permission">请允许使用麦克风以进行听写。</string>
     <string name="chat_dictation_prompt">说吧，说完会放进输入框</string>

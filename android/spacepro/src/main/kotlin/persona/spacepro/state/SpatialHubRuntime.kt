@@ -31,6 +31,7 @@ import persona.core.contracts.api.ReviewApi
 import persona.core.contracts.api.TasksApi
 import persona.core.demo.DemoHub
 import persona.core.hub.HttpExtensionManagement
+import persona.core.hub.HubDictationConfig
 import persona.core.hub.HubError
 import persona.core.hub.HubFailure
 import persona.core.hub.HubTerminalTransport
@@ -38,7 +39,6 @@ import persona.core.hub.HubUrlSigner
 import persona.core.hub.HubWebViewAuth
 import persona.core.hub.OkHttpHubConnection
 import persona.spacepro.remote.ScreenPhase
-import persona.spacepro.voice.HubDictationConfig
 import java.io.IOException
 import kotlin.coroutines.resumeWithException
 
