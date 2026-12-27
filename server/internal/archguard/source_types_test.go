@@ -63,8 +63,8 @@ func listPackages(dir string, pkgs []string) (map[string]listedPkg, error) {
 }
 
 // sourceTypes are the packages this process has type-checked so far. The type-only map keeps stable package
-// objects for callers that do not read syntax. A separate map holds complete syntax checks for dependency
-// closures, so upgrading one package never mixes two generations of the same package in one importer.
+// objects for callers that do not read syntax. A separate map retains syntax only for packages a caller explicitly
+// requests, so dependencies do not keep large ASTs.
 var sourceTypes = sourceLoader{}
 
 type sourceLoader struct {
@@ -90,10 +90,10 @@ var errImportsBroken = errors.New("it imports a package that does not type-check
 // load type-checks the listed packages and returns an importer of them. It fails, naming the packages, when any of them
 // does not type-check: a guard must not judge by half the types.
 //
-// It keeps the syntax of this repository's packages too, of all of them when judged is nil. Those of the whole server
-// take gigabytes, so the one caller that loads it (TestDomainTyped) names in judged the packages it reads. Syntax is
-// checked in its own generation and includes the requested packages' repository dependency closure; callers that do
-// not request syntax keep using the stable type-only generation.
+// It keeps the syntax of this repository's packages too, but only for the packages named in judged; judged is nil
+// when the caller reads every listed package. Those of the whole server take gigabytes, so dependencies are not given
+// syntax entries unless the caller asks for them. Syntax checks use the stable type-only generation for imports, and
+// callers that do not request syntax keep using that generation.
 func (l *sourceLoader) load(listed map[string]listedPkg, judged map[string]bool) (sourceImporter, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -124,9 +124,8 @@ func (l *sourceLoader) load(listed map[string]listedPkg, judged map[string]bool)
 			wanted[path] = true
 		}
 	}
-	syntaxClosure := syntaxDependencyClosure(listed, wanted)
 	var syntaxPending []string
-	for path := range syntaxClosure {
+	for path := range wanted {
 		if syntaxPkgs[path] == nil {
 			syntaxPkgs[path] = &sourcePkg{done: make(chan struct{})}
 			syntaxPending = append(syntaxPending, path)
@@ -157,9 +156,8 @@ func (l *sourceLoader) load(listed map[string]listedPkg, judged map[string]bool)
 	for _, path := range syntaxPending {
 		wg.Go(func() {
 			p, imp := syntaxPkgs[path], sourceImporter{
-				pkgs:     syntaxPkgs,
-				fallback: base,
-				renamed:  listed[path].ImportMap,
+				pkgs:    base,
+				renamed: listed[path].ImportMap,
 			}
 			defer close(p.done)
 			for _, name := range listed[path].Imports {
@@ -187,7 +185,7 @@ func (l *sourceLoader) load(listed map[string]listedPkg, judged map[string]bool)
 	view := base
 	if len(wanted) > 0 {
 		view = maps.Clone(base)
-		for path := range syntaxClosure {
+		for path := range wanted {
 			view[path] = syntaxPkgs[path]
 		}
 	}
@@ -204,32 +202,6 @@ func (l *sourceLoader) load(listed map[string]listedPkg, judged map[string]bool)
 		return sourceImporter{}, fmt.Errorf("%w\n(%d packages import them)", errors.Join(broken...), importers)
 	}
 	return sourceImporter{pkgs: view}, nil
-}
-
-// syntaxDependencyClosure returns the repository packages reached from the packages whose syntax was requested.
-func syntaxDependencyClosure(listed map[string]listedPkg, wanted map[string]bool) map[string]bool {
-	closure := map[string]bool{}
-	var walk func(string)
-	walk = func(path string) {
-		if closure[path] || !strings.HasPrefix(path, repoModules) {
-			return
-		}
-		p, ok := listed[path]
-		if !ok {
-			return
-		}
-		closure[path] = true
-		for _, name := range p.Imports {
-			if to, ok := p.ImportMap[name]; ok {
-				name = to
-			}
-			walk(name)
-		}
-	}
-	for path := range wanted {
-		walk(path)
-	}
-	return closure
 }
 
 // wantsSyntax reports whether the current request keeps the parsed syntax of a repository package.
@@ -278,19 +250,15 @@ func checkSource(fset *token.FileSet, p listedPkg, imp types.Importer, info *typ
 
 // sourceImporter imports what a sourceLoader has loaded. renamed is go list's ImportMap of the importing package.
 type sourceImporter struct {
-	pkgs     map[string]*sourcePkg
-	fallback map[string]*sourcePkg
-	renamed  map[string]string
+	pkgs    map[string]*sourcePkg
+	renamed map[string]string
 }
 
 func (i sourceImporter) find(path string) *sourcePkg {
 	if to, ok := i.renamed[path]; ok {
 		path = to
 	}
-	if p := i.pkgs[path]; p != nil {
-		return p
-	}
-	return i.fallback[path]
+	return i.pkgs[path]
 }
 
 func (i sourceImporter) Import(path string) (*types.Package, error) {

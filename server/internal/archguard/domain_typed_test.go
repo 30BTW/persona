@@ -448,7 +448,11 @@ func TestDomainTypedVisitorCandidates(t *testing.T) {
 // and the number of files checked.
 func typedCheck(units []typedUnit, strict map[string]bool, layers map[string]string, contracts map[string]bool,
 	listed map[string]listedPkg) ([]typedFinding, int, error) {
-	loaded, err := sourceTypes.load(listed, nil)
+	judged := make(map[string]bool, len(units))
+	for _, unit := range units {
+		judged[unit.path] = true
+	}
+	loaded, err := sourceTypes.load(listed, judged)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -550,7 +554,7 @@ func strictVisitorMethodNames(strict map[string]bool, listed map[string]listedPk
 	for path := range strict {
 		add(path)
 	}
-	loaded, err := sourceTypes.load(cores, nil)
+	loaded, err := sourceTypes.load(cores, map[string]bool{})
 	if err != nil {
 		return nil, err
 	}

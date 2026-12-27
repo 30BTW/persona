@@ -112,7 +112,7 @@ func TestSourceTypesLoadUpgradesRequestedSyntax(t *testing.T) {
 	}
 }
 
-func TestSourceTypesLoadUpgradesDependencyClosure(t *testing.T) {
+func TestSourceTypesLoadStoresSyntaxOnlyForRequested(t *testing.T) {
 	listed := syntaxTestListed(t)
 	var l sourceLoader
 	if _, err := l.load(listed, map[string]bool{}); err != nil {
@@ -124,23 +124,35 @@ func TestSourceTypesLoadUpgradesDependencyClosure(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSyntaxAvailable(t, imp, syntaxTestLeaf)
+	assertSyntaxMissing(t, imp, syntaxTestBase)
+	assertSyntaxMissing(t, imp, syntaxTestOther)
+	if p := l.syntaxPkgs[syntaxTestBase]; p != nil {
+		t.Fatal("transitive dependency kept a syntax entry")
+	}
+	if p := l.pkgs[syntaxTestBase]; p == nil || p.info != nil || p.files != nil {
+		t.Fatal("type-only dependency retained syntax")
+	}
+
+	imp, err = l.load(listed, map[string]bool{syntaxTestBase: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	assertSyntaxAvailable(t, imp, syntaxTestBase)
 	assertSyntaxMissing(t, imp, syntaxTestOther)
 
-	other, err := l.load(listed, map[string]bool{syntaxTestOther: true})
+	imp, err = l.load(listed, map[string]bool{
+		syntaxTestBase: true,
+		syntaxTestLeaf: true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSyntaxAvailable(t, other, syntaxTestOther)
-	assertSyntaxMissing(t, other, syntaxTestLeaf)
-
-	all, err := l.load(listed, nil)
-	if err != nil {
+	assertSyntaxAvailable(t, imp, syntaxTestBase)
+	assertSyntaxAvailable(t, imp, syntaxTestLeaf)
+	assertSyntaxMissing(t, imp, syntaxTestOther)
+	if _, err := imp.Import(syntaxTestLeaf); err != nil {
 		t.Fatal(err)
 	}
-	assertSyntaxAvailable(t, all, syntaxTestBase)
-	assertSyntaxAvailable(t, all, syntaxTestLeaf)
-	assertSyntaxAvailable(t, all, syntaxTestOther)
 }
 
 func TestSourceTypesLoadKeepsGenerationsSeparate(t *testing.T) {

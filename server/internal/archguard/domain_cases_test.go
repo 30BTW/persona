@@ -1732,7 +1732,7 @@ func TestContractExternalInterfacesListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	imp, err := sourceTypes.load(listed, nil)
+	imp, err := sourceTypes.load(listed, map[string]bool{})
 	if err != nil {
 		t.Fatal(err)
 	}

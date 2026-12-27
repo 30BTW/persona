@@ -126,7 +126,7 @@ func TestRelayStateAccess(t *testing.T) {
 	root := listed[path]
 	imports := maps.Clone(listed)
 	delete(imports, path)
-	imp, err := sourceTypes.load(imports, nil)
+	imp, err := sourceTypes.load(imports, map[string]bool{})
 	if err != nil {
 		t.Fatal(err)
 	}
