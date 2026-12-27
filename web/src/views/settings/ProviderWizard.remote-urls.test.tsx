@@ -93,7 +93,7 @@ const MACHINES = [
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   Object.assign(getState(), {
-    features: ["builtin_presets", "launcher_auto_name", "launcher_scope"],
+    features: ["builtin_presets", "launcher_auto_name", "launcher_scope", "launcher_remote_base_urls"],
     machines: MACHINES,
   });
   calls = [];
@@ -387,5 +387,85 @@ describe("ProviderWizard remote_base_url and machine_base_urls", () => {
         expect(settings[k], `${lang}/settings.${k}`).toBeTruthy();
       }
     }
+  });
+});
+
+describe("ProviderWizard on an older hub without launcher_remote_base_urls", () => {
+  beforeEach(() => {
+    // The same hub before #44342: scope exists, but tiered remote URLs are not advertised.
+    Object.assign(getState(), {
+      features: ["builtin_presets", "launcher_scope"],
+    });
+  });
+
+  it("hides the cross-computer section and loopback guidance and omits remote fields on PUT", async () => {
+    const loopbackWithRemote: ProviderView = {
+      name: "gate",
+      kind: "launcher",
+      agent: "claude",
+      api: "messages",
+      base_url: "http://127.0.0.1:8088",
+      // A server that somehow already returned the fields: they stay read-only in the detail dialog, but the editor
+      // hides them and never sends them back.
+      remote_base_url: "https://gw.example.com",
+      machine_base_urls: { mac: "https://mac.example.com" },
+      model: "m1",
+      models: [{ id: "m1" }],
+      has_key: true,
+      auth: "bearer",
+      share: "all",
+    };
+    await renderWizard(loopbackWithRemote);
+
+    expect(document.body.querySelector('[data-testid="loopback-base-url-hint"]')).toBeNull();
+    expect(document.body.querySelector('[data-provider-field="remote_base_url"]')).toBeNull();
+    expect(document.body.querySelectorAll('[data-testid="machine-base-url-row"]')).toHaveLength(0);
+    expect(buttonByText(t("settings-providerwizard.remote_urls_title"))).toBeUndefined();
+
+    const saveBtn = buttonByText(t("common.save"))!;
+    expect(saveBtn.disabled).toBe(false);
+    act(() => saveBtn.click());
+    await flush();
+
+    const put = calls.find((c) => c.method === "PUT" && c.path.endsWith("/launchers/gate"));
+    expect(put).toBeDefined();
+    expect(put!.body).not.toHaveProperty("remote_base_url");
+    expect(put!.body).not.toHaveProperty("machine_base_urls");
+  });
+
+  it("hides the section for a new custom gateway and omits remote fields from POST", async () => {
+    await renderWizard("new");
+    act(() => buttonByText(t("settings-providerwizard.custom"))!.click());
+    await flush();
+
+    const inputs = [...document.body.querySelectorAll<HTMLInputElement>("input")];
+    setInput(inputs.find((i) => i.placeholder.includes("my_gateway"))!, "custom-gw");
+    setInput(inputs.find((i) => i.inputMode === "url")!, "http://127.0.0.1:8088");
+    setInput(document.body.querySelector<HTMLInputElement>('input[type="password"]')!, "sk-test");
+    await flush();
+
+    expect(document.body.querySelector('[data-testid="loopback-base-url-hint"]')).toBeNull();
+    expect(document.body.querySelector('[data-provider-field="remote_base_url"]')).toBeNull();
+    expect(buttonByText(t("settings-providerwizard.remote_urls_title"))).toBeUndefined();
+
+    act(() => buttonByText(t("settings-providerwizard.next"))!.click());
+    await flush();
+
+    const modelInput = document.body.querySelector<HTMLInputElement>(
+      `input[aria-label="${t("settings-providerwizard.add_model_id")}"]`,
+    )!;
+    setInput(modelInput, "m1");
+    act(() => buttonByText("添加")!.click());
+    await flush();
+
+    const saveBtn = buttonByText(t("common.save"))!;
+    expect(saveBtn.disabled).toBe(false);
+    act(() => saveBtn.click());
+    await flush();
+
+    const post = calls.find((c) => c.method === "POST" && c.path.endsWith("/launchers"));
+    expect(post).toBeDefined();
+    expect(post!.body).not.toHaveProperty("remote_base_url");
+    expect(post!.body).not.toHaveProperty("machine_base_urls");
   });
 });

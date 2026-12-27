@@ -200,3 +200,50 @@ describe("remote_base_url and machine_base_urls validation", () => {
     expect(connectProblems(badMachine, true).machine_base_urls).not.toBe("");
   });
 });
+
+describe("launcher_remote_base_urls capability gate", () => {
+  it("omits remote fields from POST bodies when the hub does not advertise the capability", () => {
+    const populated = ready({
+      remote_base_url: "https://gw.example.com",
+      machine_base_urls: [{ machine_id: "mac", url: "https://mac.example.com" }],
+    });
+    const body = providerBody(populated, null, false, false);
+    expect(body).not.toHaveProperty("remote_base_url");
+    expect(body).not.toHaveProperty("machine_base_urls");
+  });
+
+  it("omits remote fields from PUT bodies on an unsupported hub, including edits and clears, so stored values are never wiped", () => {
+    const edited: ProviderForm = {
+      ...formFromView(stored),
+      remote_base_url: "https://gw-new.example.com",
+      machine_base_urls: [{ machine_id: "mac", url: "https://mac-new.example.com" }],
+    };
+    const put = providerBody(edited, stored, false, false);
+    expect(put).not.toHaveProperty("remote_base_url");
+    expect(put).not.toHaveProperty("machine_base_urls");
+
+    const cleared: ProviderForm = { ...formFromView(stored), remote_base_url: "", machine_base_urls: [] };
+    const putClear = providerBody(cleared, stored, false, false);
+    expect(putClear).not.toHaveProperty("remote_base_url");
+    expect(putClear).not.toHaveProperty("machine_base_urls");
+  });
+
+  it("does not let invalid hidden remote fields block Connect or Save without the capability", () => {
+    const badRemote = ready({ remote_base_url: "ftp://bad.example.com" });
+    expect(connectProblems(badRemote, true, false, false, undefined, false).remote_base_url).toBe("");
+    expect(connectProblems(badRemote, true, false, false, undefined, false).machine_base_urls).toBe("");
+    expect(formProblems(badRemote, true, false, false, false, undefined, false).connect).toBe("");
+
+    const badMachine = ready({ machine_base_urls: [{ machine_id: "mac", url: "nope" }] });
+    expect(formProblems(badMachine, true, false, false, false, undefined, false).connect).toBe("");
+  });
+
+  it("keeps validating and sending remote fields when the hub advertises the capability", () => {
+    const badRemote = ready({ remote_base_url: "ftp://bad.example.com" });
+    expect(connectProblems(badRemote, true, false, false, undefined, true).remote_base_url).not.toBe("");
+    expect(formProblems(badRemote, true, false, false, false, undefined, true).connect).not.toBe("");
+
+    const body = providerBody(ready({ remote_base_url: "https://gw.example.com" }), null, false, true);
+    expect(body.remote_base_url).toBe("https://gw.example.com");
+  });
+});

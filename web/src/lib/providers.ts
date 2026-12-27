@@ -20,6 +20,11 @@ export type AuthMethod = "bearer" | "api_key";
  *  answers with the one that worked. */
 export const AUTH_AUTO_FEATURE = "launcher_auth_auto";
 
+/** The hub's hello feature for tiered cross-computer Base URLs (`remote_base_url` and `machine_base_urls`,
+ *  server/internal/proto/features_launcher_remote_urls.go). An older hub silently ignores both fields, so the editor
+ *  offers and sends them only when this flag is listed. */
+export const LAUNCHER_REMOTE_BASE_URLS_FEATURE = "launcher_remote_base_urls";
+
 /** Claude Code's thinking levels (proto.EffortLevels), in order. */
 export const EFFORT_LEVELS = EFFORT_IDS;
 
@@ -633,15 +638,23 @@ export type ConnectField = "display_name" | "name" | "base_url" | "api_key" | "r
 
 /** What is wrong with each of the Connect step's fields, in the order formProblems says them ("" when fine): Next shows
  *  each by its own field (audit item 19), not as one line under the step. */
-export function connectProblems(f: ProviderForm, isNew: boolean, hadKey = false, autoName = false, savedMachineUrlIds?: ReadonlySet<string>): Record<ConnectField, string> {
+export function connectProblems(
+  f: ProviderForm,
+  isNew: boolean,
+  hadKey = false,
+  autoName = false,
+  savedMachineUrlIds?: ReadonlySet<string>,
+  remoteBaseUrls = true,
+): Record<ConnectField, string> {
   const requiresUrlAndKey = f.kind === "api" || !f.agent || f.agent === "claude";
   return {
     display_name: displayNameProblem(f.display_name),
     name: (!f.name.trim() && !autoName && t("lib-providers.name_required")) || (isNew && launcherNameProblem(f.name)) || "",
     base_url: ((requiresUrlAndKey || f.base_url.trim() !== "") && gatewayProblem(f.base_url)) || "",
     api_key: (requiresUrlAndKey && !f.api_key.trim() && (isNew || !hadKey) && t("lib-providers.key_required")) || "",
-    remote_base_url: remoteBaseUrlProblem(f.remote_base_url),
-    machine_base_urls: machineBaseUrlsProblem(f.machine_base_urls, savedMachineUrlIds),
+    // Hidden on a hub without the capability: its validation must not block saving a provider there.
+    remote_base_url: remoteBaseUrls ? remoteBaseUrlProblem(f.remote_base_url) : "",
+    machine_base_urls: remoteBaseUrls ? machineBaseUrlsProblem(f.machine_base_urls, savedMachineUrlIds) : "",
   };
 }
 
@@ -652,8 +665,16 @@ export function firstConnectProblem(problems: Record<ConnectField, string>): Con
 
 /** `autoName`: the hub makes up a new provider's startup ID when none is typed (`launcher_auto_name`, #5029); an older
  *  hub needs one. */
-export function formProblems(f: ProviderForm, isNew: boolean, hadKey = false, autoName = false, hadHeaders = false, savedMachineUrlIds?: ReadonlySet<string>): FormProblems {
-  const fields = connectProblems(f, isNew, hadKey, autoName, savedMachineUrlIds);
+export function formProblems(
+  f: ProviderForm,
+  isNew: boolean,
+  hadKey = false,
+  autoName = false,
+  hadHeaders = false,
+  savedMachineUrlIds?: ReadonlySet<string>,
+  remoteBaseUrls = true,
+): FormProblems {
+  const fields = connectProblems(f, isNew, hadKey, autoName, savedMachineUrlIds, remoteBaseUrls);
   const reach = fields.base_url || fields.api_key || requestHeaderProblem(f, hadHeaders);
   const connect = fields.display_name || fields.name || reach || fields.remote_base_url || fields.machine_base_urls;
 
@@ -782,7 +803,12 @@ export function legacyChatClears(v: ProviderView | null): Record<string, string 
  *  PUT clears it; on a POST with no startup ID the hub names it after the address, #5029); #2455's fields on a PUT only
  *  when they changed from `old` (left out keeps what is stored), the headers and the environment only when touched (""
  *  clears them), the key only when typed. */
-export function providerBody(f: ProviderForm, old: ProviderView | null, clearLegacyChat = false): Record<string, unknown> {
+export function providerBody(
+  f: ProviderForm,
+  old: ProviderView | null,
+  clearLegacyChat = false,
+  remoteBaseUrls = true,
+): Record<string, unknown> {
   const api = f.kind === "api";
   const chat = api && f.api === "chat";
   const openAI = api && (f.api === "responses" || f.api === "chat");
@@ -821,27 +847,31 @@ export function providerBody(f: ProviderForm, old: ProviderView | null, clearLeg
   // The hub migrates affected purpose aliases in the same transaction as these clears.
   if (chat && clearLegacyChat) Object.assign(body, legacyChatClears(old));
   if (api && f.via_machine !== (old?.via_machine ?? "")) body.via_machine = f.via_machine;
-  const nextRemote = f.remote_base_url.trim();
-  const prevRemote = (old?.remote_base_url ?? "").trim();
-  if (old ? nextRemote !== prevRemote : nextRemote !== "") body.remote_base_url = nextRemote;
-  const nextMachineUrls: Record<string, string> = {};
-  for (const row of f.machine_base_urls) {
-    const id = row.machine_id.trim();
-    const url = row.url.trim();
-    if (id && url) nextMachineUrls[id] = url;
-  }
-  if (old) {
-    const prevMachineUrls = old.machine_base_urls ?? {};
-    const patch: Record<string, string> = {};
-    for (const [id, url] of Object.entries(nextMachineUrls)) {
-      if (url !== (prevMachineUrls[id] ?? "").trim()) patch[id] = url;
+  // Only offer the tiered cross-computer URLs on a hub that advertises launcher_remote_base_urls. An older hub
+  // silently ignores both fields: leave them out of the body so an edit cannot wipe stored values by omission.
+  if (remoteBaseUrls) {
+    const nextRemote = f.remote_base_url.trim();
+    const prevRemote = (old?.remote_base_url ?? "").trim();
+    if (old ? nextRemote !== prevRemote : nextRemote !== "") body.remote_base_url = nextRemote;
+    const nextMachineUrls: Record<string, string> = {};
+    for (const row of f.machine_base_urls) {
+      const id = row.machine_id.trim();
+      const url = row.url.trim();
+      if (id && url) nextMachineUrls[id] = url;
     }
-    for (const [id, prevUrl] of Object.entries(prevMachineUrls)) {
-      if ((prevUrl ?? "").trim() && !(id in nextMachineUrls)) patch[id] = "";
+    if (old) {
+      const prevMachineUrls = old.machine_base_urls ?? {};
+      const patch: Record<string, string> = {};
+      for (const [id, url] of Object.entries(nextMachineUrls)) {
+        if (url !== (prevMachineUrls[id] ?? "").trim()) patch[id] = url;
+      }
+      for (const [id, prevUrl] of Object.entries(prevMachineUrls)) {
+        if ((prevUrl ?? "").trim() && !(id in nextMachineUrls)) patch[id] = "";
+      }
+      if (Object.keys(patch).length > 0) body.machine_base_urls = patch;
+    } else if (Object.keys(nextMachineUrls).length > 0) {
+      body.machine_base_urls = nextMachineUrls;
     }
-    if (Object.keys(patch).length > 0) body.machine_base_urls = patch;
-  } else if (Object.keys(nextMachineUrls).length > 0) {
-    body.machine_base_urls = nextMachineUrls;
   }
   return body;
 }

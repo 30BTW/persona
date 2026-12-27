@@ -54,6 +54,7 @@ import {
   autoCheckable,
   chosenAuth,
   EFFORT_LEVELS,
+  LAUNCHER_REMOTE_BASE_URLS_FEATURE,
   fallbackTitle,
   fillFromCatalog,
   formFromView,
@@ -316,6 +317,9 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
   const machines = useStore((s) => s.machines);
   // A provider's key may be a secret provider's reference (docs/extensions/secret-providers.md "Launcher keys").
   const keyRefs = useStore((s) => hubHas(s.features, "launcher_secret_references"));
+  // Cross-computer Base URLs (remote_base_url / machine_base_urls): only a hub that advertises the capability accepts
+  // them, so an older hub keeps the section hidden and never receives the fields (same hello-feature gate as above).
+  const remoteUrlsOn = useStore((s) => hubHas(s.features, LAUNCHER_REMOTE_BASE_URLS_FEATURE));
   // a hub that finds a gateway's sign-in method (#5329): a new gateway starts on Automatic, the choice waits under "More
   // options" and a line names the method; an older one keeps Bearer / x-api-key on the step, Bearer for a new gateway
   const autoAuth = useStore((s) => hubHas(s.features, AUTH_AUTO_FEATURE));
@@ -422,8 +426,8 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
 
   const set = <K extends keyof ProviderForm>(k: K) => (v: ProviderForm[K]) => setF((x) => ({ ...x, [k]: v }));
   const savedMachineUrlIds = useMemo(() => new Set(Object.keys(old?.machine_base_urls ?? {})), [old]);
-  const problems = formProblems(f, isNew, !!old?.has_key, autoName, !!old?.has_headers, savedMachineUrlIds);
-  const fieldProblems = connectProblems(f, isNew, !!old?.has_key, autoName, savedMachineUrlIds);
+  const problems = formProblems(f, isNew, !!old?.has_key, autoName, !!old?.has_headers, savedMachineUrlIds, remoteUrlsOn);
+  const fieldProblems = connectProblems(f, isNew, !!old?.has_key, autoName, savedMachineUrlIds, remoteUrlsOn);
   // what a field says under it once Next was pressed (the display name's and a typed startup ID's say it as typed)
   const shownProblem = (k: ConnectField) => (tried ? fieldProblems[k] || undefined : undefined);
   // models were found for this connection: choosing them is what comes next
@@ -631,7 +635,7 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
         setStep("done");
         void readinessChanged();
       } else {
-        const body: Record<string, unknown> = step === "local" ? localBody(local, old) : { ...providerBody(f, old, clearLegacyChat), ...(scopeOn ? scopeBody(scope, old, machines) : {}) };
+        const body: Record<string, unknown> = step === "local" ? localBody(local, old) : { ...providerBody(f, old, clearLegacyChat, remoteUrlsOn), ...(scopeOn ? scopeBody(scope, old, machines) : {}) };
         // both answer {launcher}: a new one's startup ID and display name may be the hub's (#5029)
         const r = await api<AddResult>(isNew ? "/launchers" : `/launchers/${enc(String(body.name))}`, { method: isNew ? "POST" : "PUT", json: body });
         const name = providerTitle(r?.launcher ?? { name: String(body.name), display_name: String(body.display_name) });
@@ -856,7 +860,7 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
               // left for another field or the page; the window losing focus keeps the field focused, and the URL unfinished
               onBlur={(e) => !flagging.current && document.activeElement !== e.currentTarget && setUrlTyping(false)}
               hint={urlHint(f)} />
-            {supportsRemoteBaseUrls(f) && (
+            {remoteUrlsOn && supportsRemoteBaseUrls(f) && (
               <ProviderRemoteUrls
                 f={f}
                 setF={setF}
