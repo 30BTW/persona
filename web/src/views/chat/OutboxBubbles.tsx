@@ -14,7 +14,7 @@ import { useChatActions } from "./chat-actions";
 import { matchesQueuedEntry } from "./queue-match";
 import { t } from "../../i18n";
 
-function matchesInboxHandoff(raw: string, entry: OutboxEntry): boolean {
+export function matchesInboxHandoff(raw: string, entry: Pick<OutboxEntry, "inboxItemId" | "text">): boolean {
   if (!entry.inboxItemId) return false;
   const payload = entry.text.trim();
   const queued = raw.trim();
@@ -34,7 +34,7 @@ export function dedupeQueuedOutbox(entries: OutboxEntry[], queued?: string[]): O
   const remaining = queued.slice();
   return entries.filter((entry) => {
     if (!canRepresentQueued(entry)) return true;
-    const i = remaining.findIndex((raw) => matchesInboxHandoff(raw, entry) || matchesQueuedEntry(raw, { raw: entry.text, images: entry.images }));
+    const i = remaining.findIndex((raw) => matchesInboxHandoff(raw, entry) || matchesQueuedEntry(raw, { raw: entry.text, images: entry.images, imageCount: entry.imageCount }));
     if (i === -1) return true;
     remaining.splice(i, 1);
     return false;

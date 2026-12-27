@@ -6,10 +6,12 @@ import type { QueueEntry } from "./queue-entries";
 function content(raw: string, images = 0) {
   const { text, photos, files, contexts } = parseQueued(raw, images);
   const norm = text.replace(/\s+/g, " ").trim();
+  const photoCount = photos.length + images;
   return {
     text: norm,
     words: JSON.stringify([norm, files.map(({ kind, path }) => [kind, path]), contexts]),
-    photos: photos.length + images,
+    photos: photoCount,
+    hasContent: Boolean(norm || photoCount || files.length || contexts.length),
   };
 }
 
@@ -19,10 +21,11 @@ function previewPrefix(text: string): string | undefined {
   return base && base.length >= 4 ? base : undefined;
 }
 
-export function matchesQueuedEntry(raw: string, local: Pick<QueueEntry, "raw" | "images">): boolean {
-  const sent = content(local.raw, local.images?.length);
+export function matchesQueuedEntry(raw: string, local: Pick<QueueEntry, "raw" | "images" | "imageCount">): boolean {
+  const localImages = local.images?.length ? local.images.length : (local.imageCount ?? 0);
+  const sent = content(local.raw, localImages);
   const queued = content(raw);
-  if (!sent.text && !queued.photos) return false;
+  if (!sent.hasContent || !queued.hasContent) return false;
   if (queued.photos && sent.photos !== queued.photos) return false;
   if (sent.words === queued.words) return true;
   // An agy TUI screen preview may truncate a longer queued prompt with "..." or "…".

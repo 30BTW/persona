@@ -9,6 +9,8 @@ export interface QueueEntry {
   id: string;
   raw: string;
   images?: { mime: string; data: string }[];
+  /** Persisted image count while restored payloads are still hydrating from IndexedDB. */
+  imageCount?: number;
 }
 
 export interface QueueCandidate extends QueueEntry {

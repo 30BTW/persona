@@ -36,6 +36,7 @@ import { detectAutoClassifierFailure } from "../../../lib/auto-classifier-failur
 import { canMarkAgentSeen } from "../../../lib/seen-outbox";
 import { isPinned } from "../../../lib/pins";
 import { acknowledgeLaunch } from "../../../lib/new-agent-open";
+import { isCompleteSessionRow } from "../../../lib/complete-session-rows";
 import { useRuntimeSession } from "../../../lib/runtime-session";
 import { asBackgroundSupervisorCard, isBackgroundSupervisor, isBackgroundSupervisorInteraction } from "../../../lib/background-supervisor";
 import { channelChoice } from "../../../lib/labs-catalog";
@@ -56,7 +57,7 @@ import { spawnedChild, workLineStyle } from "../../../lib/work-groups";
 import { echoed, taggedSeen, type Sent } from "../../../lib/echo";
 import { AGENT_MESSAGE_HOLD_FEATURE, assertDelivered, isKept, keptBubble, showKept, shownUndelivered, type KeptReply } from "../../../lib/undelivered";
 import { lazyPage } from "../../../lib/lazy-page";
-import { acceptOutgoing, canRecoverEdgeAuthToDraft, claimedLines, degradePendingToUnconfirmed, discardOutbox, FAILED_RETENTION_MS, forgetOutgoing, inSendOrder, isFastSettleCommand, keepFailed, keepInChat, keepOutgoing, mergePlacedFailures, noteWritten, outboxEntry, outboxKey, outboxSent, outboxWentIn, outboxWhileLoading, placeFailed, placeUndelivered, pruneOutboxBefore, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, settleOutbox, standsInChat, takeFromChat, type DeliveryReply } from "../../../lib/outbox";
+import { acceptOutgoing, canRecoverEdgeAuthToDraft, checkOutbox, claimedLines, degradePendingToUnconfirmed, discardOutbox, FAILED_RETENTION_MS, forgetOutgoing, inSendOrder, isFastSettleCommand, keepFailed, keepInChat, keepOutgoing, mergePlacedFailures, noteWritten, outboxEntry, outboxKey, outboxSent, outboxWentIn, outboxWhileLoading, placeFailed, placeUndelivered, pruneOutboxBefore, registerOutboxRecheck, relayNotice, releaseQueuedOutbox, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, settleOutbox, standsInChat, takeFromChat, type DeliveryReply } from "../../../lib/outbox";
 import { effectiveRequestedModel } from "../../../lib/model-change";
 import { apiOp } from "../../../lib/ops";
 import { beginMessageSend, markMessageQueued, messageFeedback, messageOpen, messageWentIn, observeMessageItems, resumeMessageHandoff, settleMessageEcho, settleMessageWithdrawn, useMessageFeedback, useMessageFeedbackDelivered, useMessageFeedbackFlightId } from "../../../lib/message-send";
@@ -237,7 +238,7 @@ import {
 import type { QueueCandidate, QueueSnapshot } from "../../chat/queue-entries";
 import type { KeptWork } from "../../chat/UndeliveredBubbles";
 import { echoedMessageIds as collectEchoedMessageIds, messagesInQueue } from "../../chat/queue-dedupe";
-import { acceptQueuedIds, ownQueuedSlice, partitionPendingForRender, promoteDequeuedToHandoff, removeWithdrawnQueuedIds, setQueuedRemoving, withWaitingInputs } from "../../chat/queue-handoff";
+import { acceptQueuedIds, isAuthoritativeQueueSnapshot, ownQueuedSlice, partitionPendingForRender, partitionRestoredQueued, promoteDequeuedToHandoff, QUEUE_RESTORE_MAX_WAIT_MS, QUEUE_RESTORE_RETRY_MS, removeWithdrawnQueuedIds, setQueuedRemoving, withWaitingInputs } from "../../chat/queue-handoff";
 import type { LoadOutcome } from "../../chat/ChatSearch";
 import { forgetReveals, undoReveals, useRevealTarget } from "../../chat/search-reveal";
 import type { VirtualRowSizeChange } from "../../chat/virtual/VirtualTranscriptRows";
@@ -253,7 +254,7 @@ import type { MessagePick } from "../../../lib/message-pick";
 import { lineItemIds, lineOfItem, loadEarlierForSearch, untilStill, type ChatSearchHit } from "../../../lib/chat-search";
 import type { SearchLoadOutcome } from "../../../lib/chat-search-history";
 import { chatFiles } from "../../../lib/mentions";
-import { canRepresentQueued, dedupeQueuedOutbox, OutboxBubbles } from "../../chat/OutboxBubbles";
+import { canRepresentQueued, dedupeQueuedOutbox, matchesInboxHandoff, OutboxBubbles } from "../../chat/OutboxBubbles";
 import { useCancelledSends, type AcceptedSend } from "../../chat/use-cancelled-sends";
 import { MainRuntimeSlot, PersistentAssistantStatus } from "../../assistant/MainRuntimeSlot";
 import { AssistantFace, CompactionStrip, useAssistantMenu } from "../../assistant/AssistantChat";
@@ -1080,18 +1081,32 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const now = Date.now();
     for (const id of ids) {
       if (outboxEntry(mid, sid, id)?.state === "failed") continue;
-      acceptOutgoing(key, id, now);
+      acceptOutgoing(key, id, now, { queued: true });
       markMessageQueued(mid, sid, id);
     }
     setPending((ps) => acceptQueuedIds(ps, ids));
   }, [mid, sid]);
+  const [removingQueuedIds, setRemovingQueuedIds] = useState<ReadonlySet<string>>(() => new Set());
   const queuedRemoving = useCallback((id: string, active: boolean) => {
     setPending((ps) => setQueuedRemoving(ps, id, active));
+    setRemovingQueuedIds((prev) => {
+      if (prev.has(id) === active) return prev;
+      const next = new Set(prev);
+      if (active) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   }, []);
   // Taken back here, until the row stops naming them.
   const [takenBack, setTakenBack] = useState<readonly string[]>([]);
   const queuedRemoved = useCallback((ids: string[]) => {
     setTakenBack((taken) => [...taken.slice(-20), ...ids]);
+    setRemovingQueuedIds((prev) => {
+      if (!ids.some((id) => prev.has(id))) return prev;
+      const next = new Set(prev);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
     noteRecoveryWithdrawal(recoveryScope, ids);
     const key = outboxKey(mid, sid);
     for (const id of ids) {
@@ -1104,9 +1119,59 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const { queued, queued_relayed } = session ?? {};
   const ownQueued = useMemo(() => ownQueuedSlice({ queued, queued_relayed }), [queued, queued_relayed]);
   const withdrawnQueuedIds = session?.withdrawn_queued_ids;
+  const hydrating = Boolean(session?.source_kind && session.capabilities?.send === undefined && !detail.ready && !detail.legacy && !detailMissing);
+  const summarySessionRow = Boolean(session && typeof session.waiting === "boolean");
+  const queueSnapshotAuthoritative = isAuthoritativeQueueSnapshot(session, {
+    online,
+    noRow,
+    hydrating,
+    detailReady: Boolean(detail.ready),
+    detailLoading: detail.loading,
+    detailError: Boolean(detail.error),
+    detailLegacy: detail.legacy,
+    completeRow: isCompleteSessionRow(session),
+  });
   const { optimisticQueue: sendingQueue, shownPending, inQueueIds: inQueue, expiringPending } = useMemo(
-    () => partitionPendingForRender(pending, ownQueued, state, withdrawnQueuedIds),
-    [pending, ownQueued, state, withdrawnQueuedIds],
+    () => partitionPendingForRender(pending, ownQueued, state, withdrawnQueuedIds, summarySessionRow),
+    [pending, ownQueued, state, withdrawnQueuedIds, summarySessionRow],
+  );
+  // Client ids already shown as rendered user transcript segments (#44101). Only rendered user segments count:
+  // a tagged notice or image-only non-segment item must not retire a queued or restored row before its bubble renders.
+  const segs = useMemo(() => segments(live.items), [live.items]);
+  const echoedMessageIds = useMemo(() => collectEchoedMessageIds(segs), [segs]);
+  const canShowQueueSurface = Boolean(chromePlacements.showQueueStrip && session);
+  const {
+    unverifiedRestored,
+    dequeuedIds: dequeuedRestoredIds,
+    hiddenOutboxIds,
+    unclaimedQueued,
+  } = useMemo(
+    () => partitionRestoredQueued(outbox, ownQueued, {
+      authoritative: queueSnapshotAuthoritative,
+      canShowQueueSurface,
+      fullQueued: session?.queued,
+      removingIds: removingQueuedIds,
+      withdrawnIds: withdrawnQueuedIds,
+      shownItemIds: echoedMessageIds,
+      pending,
+      matchInboxHandoff: matchesInboxHandoff,
+    }),
+    [outbox, ownQueued, queueSnapshotAuthoritative, canShowQueueSurface, session?.queued, removingQueuedIds, withdrawnQueuedIds, echoedMessageIds, pending],
+  );
+  const restoredOptimisticQueue = useMemo(
+    () => [
+      ...(canShowQueueSurface ? unverifiedRestored.map((e) => ({
+        id: e.id,
+        raw: e.text,
+        images: e.images,
+        imageCount: e.imageCount,
+        acceptedAt: e.acceptedAt ?? e.at,
+        queued: true as const,
+        posting: false as const,
+      })) : []),
+      ...sendingQueue,
+    ],
+    [canShowQueueSurface, unverifiedRestored, sendingQueue],
   );
   // Sends are serialized. If the oldest queue POST is still open when its feedback times out,
   // the socket replay may be missing too. Check the newest page without retrying the write.
@@ -1119,8 +1184,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [mid, sid, postingId, postingFeedback, live.catchUp]);
   const waitingInputs = session?.capabilities?.queue_withdraw;
   const optimisticQueue = useMemo(
-    () => withWaitingInputs(sendingQueue, waitingInputs, new Set([...pending, ...outbox].map((p) => p.id).concat(takenBack))),
-    [sendingQueue, waitingInputs, pending, outbox, takenBack],
+    () => withWaitingInputs(restoredOptimisticQueue, waitingInputs, new Set([...pending, ...outbox].map((p) => p.id).concat(takenBack))),
+    [restoredOptimisticQueue, waitingInputs, pending, outbox, takenBack],
   );
   const feedbackExclude = inQueue.size ? inQueue : undefined;
   const sendFeedback = useMessageFeedback(mid, sid, undefined, feedbackExclude);
@@ -1133,12 +1198,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [hasQueue]);
   const visibleOutbox = useMemo(() => {
     // the message itself, in the same render: never next to its own bubble, whatever the store settles after
-    const shown = new Set(live.items.map((it) => it.client_msg_id));
-    const deduped = dedupeQueuedOutbox(outbox.filter((e) => !shown.has(e.id)), session?.queued);
+    const deduped = dedupeQueuedOutbox(outbox.filter((e) => !echoedMessageIds.has(e.id) && !hiddenOutboxIds.has(e.id)), unclaimedQueued);
     if (!withdrawnQueuedIds?.length) return deduped;
     const withdrawn = new Set(withdrawnQueuedIds.map((id) => id.trim().toLowerCase()).filter(Boolean));
     return withdrawn.size ? deduped.filter((entry) => !withdrawn.has(entry.id.toLowerCase())) : deduped;
-  }, [outbox, live.items, session?.queued, withdrawnQueuedIds]);
+  }, [outbox, echoedMessageIds, hiddenOutboxIds, unclaimedQueued, withdrawnQueuedIds]);
   const queueCandidates = useMemo(() => {
     const withdrawn = withdrawnQueuedIds?.length
       ? new Set(withdrawnQueuedIds.map((id) => id.trim().toLowerCase()).filter(Boolean))
@@ -1147,7 +1211,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       ...pending.filter((p) => !p.handoff && !p.removing && !withdrawn?.has(p.id.toLowerCase())),
       ...outbox
         .filter((e) => canRepresentQueued(e) && !withdrawn?.has(e.id.toLowerCase()))
-        .map((e) => ({ id: e.id, raw: e.text, images: e.images, before: [] as string[] })),
+        .map((e) => ({ id: e.id, raw: e.text, images: e.images, imageCount: e.imageCount, before: [] as string[] })),
     ];
   }, [pending, outbox, withdrawnQueuedIds]);
   // the owner's messages the assistant keeps after they could not go in, from the row: on every device (#10194)
@@ -1167,7 +1231,6 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   itemsNow.current = live.items;
   const readItems = useCallback(() => itemsNow.current, []);
   // the message is in, the hub has not said working yet (#3654): the live row covers that wait too
-  const segs = useMemo(() => segments(live.items), [live.items]);
   const lastSeg = segs[segs.length - 1];
   const activeForeground = useMemo(() => foregroundTurnOf(lastSeg), [lastSeg]);
   // Every tool step across the session's segments, used to assign command-only approval cards once globally.
@@ -1370,8 +1433,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // waits for its row, because the node would start an Agent for an id nobody has. A lookup that found nothing leaves
   // `session` a stand-in (useRuntimeSession), which is no row either. Retries are refused along with sends.
   // A runtime's list row can be here before its full detail: without `capabilities.send` yet it says nothing about sending, so
-  // the box keeps taking words and Send waits until the detail answers (#11237), as it does with no row at all
-  const hydrating = Boolean(session?.source_kind && session.capabilities?.send === undefined && !detail.ready && !detail.legacy && !detailMissing);
+  // the box keeps taking words and Send waits until the detail answers (#11237), as it does with no row at all (computed above).
   // the hub could not say what this chat is (an older hub without the cached row, or a session it no longer has): the
   // notice above the chat says so, and an opening line under it would claim the chat started
   const noDetails = Boolean(detail.error) && noRow;
@@ -1693,8 +1755,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   useEffect(() => {
     const deadlines = [
       ...expiringPending.map((e) => (e.acceptedAt ?? e.at) + SENT_GRACE_MS),
-      ...outbox.filter((e) => e.state === "sent").map((e) => (e.acceptedAt ?? e.at) + SENT_GRACE_MS),
-      ...outbox.filter((e) => e.state === "failed").map((e) => e.at + FAILED_RETENTION_MS),
+      ...outbox.filter((e) => e.state === "sent" && !e.queued).map((e) => (e.acceptedAt ?? e.at) + SENT_GRACE_MS),
+      ...outbox.filter((e) => e.state === "failed" || e.queued).map((e) => e.at + FAILED_RETENTION_MS),
     ];
     if (!deadlines.length) return;
     const timer = setTimeout(() => {
@@ -1728,7 +1790,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // without waiting for the deadline above.
   const acceptedSends = useMemo<AcceptedSend[]>(() => [
     ...pending.filter((p) => !p.waits && !p.removing).map((p) => ({ ...pendingRecord(p), posting: p.posting, queueing: p.queueing || p.queued })),
-    ...outbox.filter((e) => e.state === "sent" && !e.wordsOnly && !pending.some((p) => p.id === e.id)),
+    ...outbox.filter((e) => e.state === "sent" && !e.wordsOnly && !pending.some((p) => p.id === e.id)).map((e) => ({ ...e, queueing: Boolean(e.queued) })),
   ], [pending, outbox]);
   const recheckSends = useCancelledSends({ mid, sid, state, sends: acceptedSends, onCancelled: (id, patch) => {
     const send = pending.find((p) => p.id === id) ?? outbox.find((e) => e.id === id && e.state === "sent");
@@ -2180,20 +2242,88 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [withdrawnQueuedIds, mid, sid, ownOutbox, recoveryScope]);
   useLayoutEffect(() => {
     const now = Date.now();
-    const { promotedIds } = promoteDequeuedToHandoff(pending, ownQueued, now, withdrawnQueuedIds);
+    const { promotedIds } = promoteDequeuedToHandoff(pending, ownQueued, now, withdrawnQueuedIds, summarySessionRow);
     if (!promotedIds.length) return;
-    setPending((ps) => promoteDequeuedToHandoff(ps, ownQueued, now, withdrawnQueuedIds).nextPending);
+    setPending((ps) => promoteDequeuedToHandoff(ps, ownQueued, now, withdrawnQueuedIds, summarySessionRow).nextPending);
     const key = outboxKey(mid, sid);
     const echoes: (() => boolean)[] = [];
     for (const id of promotedIds) {
       const entry = pending.find((p) => p.id === id);
-      acceptOutgoing(key, id, now);
+      acceptOutgoing(key, id, now, { queued: false });
       const echoed = resumeMessageHandoff(mid, sid, id, entry?.raw);
       if (echoed) echoes.push(echoed);
     }
     if (echoes.length) live.catchUp?.(() => echoes.every((echoed) => echoed()), { canRead: () => true });
     if (atEnd.current) follow(true);
-  }, [pending, ownQueued, withdrawnQueuedIds, mid, sid, follow, live.catchUp]);
+  }, [pending, ownQueued, withdrawnQueuedIds, summarySessionRow, mid, sid, follow, live.catchUp]);
+
+  // Authoritative dequeue of restored confirmed-queued outbox entries (#44284): hand off cleanly without waiting on a
+  // stale send timestamp when the turn is still running, or trigger immediate receipt/transcript reconciliation when idle.
+  useLayoutEffect(() => {
+    if (!dequeuedRestoredIds.length) return;
+    const now = Date.now();
+    const active = state === "working" || state === "needs_you";
+    const echoes: (() => boolean)[] = [];
+    for (const id of dequeuedRestoredIds) {
+      const entry = outbox.find((e) => e.id === id);
+      if (!entry) continue;
+      releaseQueuedOutbox(mid, sid, id, active ? { acceptedAt: now } : undefined);
+      if (active) {
+        const echoed = resumeMessageHandoff(mid, sid, id, entry.text);
+        if (echoed) echoes.push(echoed);
+      } else {
+        void checkOutbox(mid, sid, id);
+      }
+    }
+    if (echoes.length) live.catchUp?.(() => echoes.every((echoed) => echoed()), { canRead: () => true });
+    else live.catchUp?.(() => dequeuedRestoredIds.every((id) => !outboxEntry(mid, sid, id)), { canRead: () => true });
+    if (active && atEnd.current) follow(true);
+  }, [dequeuedRestoredIds, outbox, state, mid, sid, follow, live.catchUp]);
+
+  // Automatic bounded read-only reconciliation for restored confirmed-queued rows awaiting an authoritative queue
+  // snapshot (#44284). Retries detail lookup with exponential backoff and degrades past QUEUE_RESTORE_MAX_WAIT_MS so
+  // a permanently missing snapshot never creates an indefinite phantom queue.
+  const queueReconcileStart = useRef<number | null>(null);
+  const unverifiedRestoredIds = useMemo(() => unverifiedRestored.map((e) => e.id), [unverifiedRestored]);
+  const unverifiedRestoredKey = unverifiedRestoredIds.join("\n");
+  useEffect(() => {
+    if (!unverifiedRestored.length) {
+      queueReconcileStart.current = null;
+      return;
+    }
+    const now = Date.now();
+    const earliest = Math.min(...unverifiedRestored.map((e) => e.restoredAt ?? now));
+    if (queueReconcileStart.current === null) queueReconcileStart.current = earliest;
+    const anchor = Math.min(queueReconcileStart.current, earliest);
+    if (detailMissing) {
+      for (const e of unverifiedRestored) {
+        releaseQueuedOutbox(mid, sid, e.id, { degrade: true });
+        void checkOutbox(mid, sid, e.id);
+      }
+      return;
+    }
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const remaining = Math.max(0, anchor + QUEUE_RESTORE_MAX_WAIT_MS - now);
+    timers.push(setTimeout(() => {
+      for (const id of unverifiedRestoredIds) {
+        releaseQueuedOutbox(mid, sid, id, { degrade: true });
+        void checkOutbox(mid, sid, id);
+      }
+      live.catchUp?.(() => unverifiedRestoredIds.every((id) => !outboxEntry(mid, sid, id)), { canRead: () => true });
+    }, remaining));
+    if (online && !queueSnapshotAuthoritative) {
+      let elapsed = 0;
+      for (const delay of QUEUE_RESTORE_RETRY_MS) {
+        elapsed += delay;
+        if (elapsed >= remaining) break;
+        timers.push(setTimeout(() => {
+          if (document.visibilityState === "visible") void retryDetail();
+        }, elapsed));
+      }
+    }
+    return () => { for (const timer of timers) clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- bounded timers follow the active unverified id set and connectivity
+  }, [unverifiedRestoredKey, detailMissing, online, queueSnapshotAuthoritative, mid, sid, retryDetail, live.catchUp]);
   const dragging = useRef(false);
   const pointerButtons = useRef<number | undefined>(undefined);
   const firstLiveSeq = earlier.liveItems[0]?.seq ?? Infinity;
@@ -3030,7 +3160,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         }
         flight.finish(reply?.queued ? "queued" : "delivered");
         const acceptedAt = Date.now();
-        acceptOutgoing(key, id, acceptedAt);
+        acceptOutgoing(key, id, acceptedAt, reply?.queued ? { queued: true } : undefined);
         setPending((ps) => ps.map((x) => {
           if (x.id !== id) return x;
           if (x.handoff) return { ...x, posting: false, acceptedAt };
@@ -5374,16 +5504,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [queueView]);
   // Above either shape of the composer, as iOS keeps its queue above the input. A phone on its side keeps it to one
   // line beside the run's status.
-  // Client ids already shown as transcript bubbles. The queue snapshot can lag the items push, so the strip hides a row
-  // with the same reliable id immediately instead of waiting for the queue to clear. Only rendered user segments count:
-  // a tagged notice or image item must not retire a row before its words are on screen.
-  const echoedMessageIds = useMemo(() => collectEchoedMessageIds(segs), [segs]);
   const queue = useMemo(
     () => (chromePlacements.showQueueStrip && session && (hasQueue || showAmbientWait) ? (
       <QueueStrip
         session={session}
         draftKey={draftKey}
-        canEdit={canCompose}
+        canEdit={canCompose && unverifiedRestored.length === 0}
         compact={short}
         persona={assistant ? persona.name : undefined}
         echoedIds={echoedMessageIds}
@@ -5402,7 +5528,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         onOpenBackgroundTask={embedded ? undefined : openBackgroundTask}
       />
     ) : null),
-    [chromePlacements.showQueueStrip, session, hasQueue, showAmbientWait, draftKey, canCompose, short, assistant, persona.name, echoedMessageIds, queueCandidates, optimisticQueue, queuedAccepted, queuedRemoving, queuedRemoved, cancelQueued, queueView, offlineLine, queuedWaitTasks, canStopForeground, interrupt, stopping, embedded, openBackgroundTask],
+    [chromePlacements.showQueueStrip, session, hasQueue, showAmbientWait, draftKey, canCompose, unverifiedRestored.length, short, assistant, persona.name, echoedMessageIds, queueCandidates, optimisticQueue, queuedAccepted, queuedRemoving, queuedRemoved, cancelQueued, queueView, offlineLine, queuedWaitTasks, canStopForeground, interrupt, stopping, embedded, openBackgroundTask],
   );
   // with the plan's pill showing and no status bar, "Jump to bottom" goes beside it (over the chat, they hid each other);
   // beside the bar it floats, so the bar keeps its place and width (#24239). The plan's pill keeps one wrapper either
@@ -6627,7 +6753,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               canSteer={canSteer}
               followUpMode={followUpMode}
               onSend={send}
-              onSendNow={!followUpSafetyGuarded && session && (session.capabilities?.queue_send_now ?? (assistant || (((session.agent === "claude" || session.agent === "agy" || session.agent === "codex")) && session.source_kind !== "runtime"))) ? sendQueueNow : undefined}
+              onSendNow={!followUpSafetyGuarded && unverifiedRestored.length === 0 && session && (session.capabilities?.queue_send_now ?? (assistant || (((session.agent === "claude" || session.agent === "agy" || session.agent === "codex")) && session.source_kind !== "runtime"))) ? sendQueueNow : undefined}
               disabled={composerDisabled}
               keepDraftFocus={typing && Boolean(offlineLine) && !sessionClearing && !session?.deleted && !session?.archived && !archivedHere}
               onEditLastMessage={onEditLastMessage}

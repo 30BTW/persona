@@ -171,21 +171,25 @@ export function judge(op: ClientOperation | undefined, missing: boolean, entry: 
         acceptedAt: entry.state === "sent" ? entry.acceptedAt : Date.now() } };
     }
     const cancelled = modelInput(receipt) === "cancelled" ? true : undefined;
+    if (entry.state === "sent" && entry.queued && !cancelled) {
+      return { result: "unread", patch: { delivered: true, takenAt: receipt.created_at } };
+    }
     if (entry.delivered && entry.cancelled === cancelled) return { result: "unread" };
-    return { result: "unread", patch: { ...clearFailure, ...settled, state: "failed", inDoubt: true, unconfirmedEcho: true, checkFailed: cancelled ? undefined : true, newId: false,
+    return { result: "unread", patch: { ...clearFailure, ...settled, queued: undefined, queuedScope: undefined, restoredAt: undefined, state: "failed", inDoubt: true, unconfirmedEcho: true, checkFailed: cancelled ? undefined : true, newId: false,
       delivered: true, cancelled, takenAt: receipt.created_at, error: t(cancelled ? "lib-outbox.cancelled" : "lib-outbox.delivered_unread") } };
   }
-  if (entry.state === "sent") return undefined;
+  if (entry.state === "sent" && !entry.queued) return undefined;
   if (receipt?.state === "failed" || delivered === "none") {
     const failure = outcome ? failureDetails(outcome) : { ...clearFailure, error: t("lib-outbox.delivery_failed") };
-    return { result: "not_applied", patch: { ...failure, ...clearAutoCheck, inDoubt: false, newId: true, checkFailed: undefined, unconfirmedEcho: undefined, inChat: undefined } };
+    return { result: "not_applied", patch: { ...failure, ...clearAutoCheck, queued: undefined, queuedScope: undefined, restoredAt: undefined, state: "failed", inDoubt: false, newId: true, checkFailed: undefined, unconfirmedEcho: undefined, inChat: undefined } };
   }
   const age = Date.now() - entry.at;
   // The hub keeps operations for 30 days, longer than a message is kept here, so none means it never got there.
   if (missing && isUUID(entry.id) && age >= 0 && age < FAILED_RETENTION_MS && !entry.lostImages && !inDoubtReason(entry.code, entry.relay)) {
     // The hub claims UUID operations before sending. Reuse the ID so that a concurrent original send still wins once.
-    return { result: "not_applied", patch: { ...clearFailure, ...clearAutoCheck, error: t("lib-outbox.delivery_not_recorded"), inDoubt: false, newId: false, checkFailed: undefined, unconfirmedEcho: undefined, inChat: undefined } };
+    return { result: "not_applied", patch: { ...clearFailure, ...clearAutoCheck, queued: undefined, queuedScope: undefined, restoredAt: undefined, state: "failed", error: t("lib-outbox.delivery_not_recorded"), inDoubt: false, newId: false, checkFailed: undefined, unconfirmedEcho: undefined, inChat: undefined } };
   }
+  if (entry.state === "sent") return undefined;
   if (receipt?.state === "unknown" && (receipt.terminal === true || outcome?.code === "op_timed_out")) {
     return { result: "unknown", patch: { checkFailed: true, autoCheckStopped: true, nextAutoCheckAt: undefined } };
   }
