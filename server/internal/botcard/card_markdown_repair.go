@@ -20,6 +20,19 @@ var bareURLLabelEscaper = strings.NewReplacer(
 	"`", "&#96;",
 )
 
+var imageAltEscaper = strings.NewReplacer(
+	`\`, "&#92;",
+	"[", "&#91;",
+	"]", "&#93;",
+	"_", "&#95;",
+	"*", "&#42;",
+	"~", "&#126;",
+	"`", "&#96;",
+	"<", "&#60;",
+	">", "&#62;",
+	"|", "&#124;",
+)
+
 const (
 	nonProseNone = iota
 	nonProseInlineCode
@@ -29,6 +42,233 @@ const (
 	nonProseAutolink
 	nonProseFeishuTag
 )
+
+// rewriteExternalMarkdownImages rewrites non-Feishu Markdown images (`![alt](dest)`) outside fenced/indented code,
+// inline code, reference link definitions, autolinks, and Feishu tags so Feishu Card 2.0 does not reject the whole
+// card with 230099:
+//   - Feishu-hosted image keys (`^img_v\d+_[A-Za-z0-9_-]+$`) are preserved verbatim.
+//   - Images inside explicit or reference link labels (e.g. `[![CI](https://...)](https://...)`) degrade to their
+//     escaped alt text (or a short URL/basename fallback) to avoid invalid nested links.
+//   - External HTTP(S) images outside links become `[label](encoded-url)`.
+//   - Local paths, `data:` URIs, and other non-HTTP(S) destinations degrade to escaped alt text (or `[image]`).
+//
+// The transform is strictly idempotent.
+func rewriteExternalMarkdownImages(s string) string {
+	if !strings.Contains(s, "![") {
+		return s
+	}
+	return transformMarkdownProseLines(s, rewriteExternalMarkdownImagesLine)
+}
+
+func rewriteExternalMarkdownImagesLine(line string) string {
+	if !strings.Contains(line, "![") {
+		return line
+	}
+	return rewriteExternalMarkdownImagesSpan(line, false)
+}
+
+func rewriteExternalMarkdownImagesSpan(s string, inLink bool) string {
+	if !strings.Contains(s, "![") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if end, kind := nextNonProseSpan(s, i); kind != nonProseNone {
+			span := s[i:end]
+			switch kind {
+			case nonProseImage:
+				b.WriteString(rewriteInlineImage(span, inLink))
+			case nonProseExplicitLink, nonProseRefLink:
+				if strings.Contains(span, "![") {
+					if closeBracket := findClosingBracket(span, 0); closeBracket > 0 {
+						b.WriteByte('[')
+						b.WriteString(rewriteExternalMarkdownImagesSpan(span[1:closeBracket], true))
+						b.WriteString(span[closeBracket:])
+						i = end
+						continue
+					}
+				}
+				b.WriteString(span)
+			default:
+				b.WriteString(span)
+			}
+			i = end
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+func rewriteInlineImage(span string, inLink bool) string {
+	closeBracket := findClosingBracket(span, 1)
+	if closeBracket < 1 || closeBracket+1 >= len(span) || span[closeBracket+1] != '(' || span[len(span)-1] != ')' {
+		return span
+	}
+	alt := strings.TrimSpace(span[2:closeBracket])
+	dest := parseImageDest(span[closeBracket+2 : len(span)-1])
+	if isFeishuImageKey(dest) {
+		return span
+	}
+
+	var label string
+	if alt != "" {
+		label = imageAltEscaper.Replace(unescapeMarkdownPunct(alt))
+	}
+	encodedURL, isHTTP := normalizeImageLinkDest(dest)
+
+	if inLink {
+		if label != "" {
+			return label
+		}
+		if isHTTP {
+			return strings.ReplaceAll(bareURLLabel(dest), "|", "&#124;")
+		}
+		if name := shortPathBasename(dest); name != "" {
+			return name
+		}
+		return "image"
+	}
+
+	if isHTTP {
+		if label == "" {
+			label = strings.ReplaceAll(bareURLLabel(dest), "|", "&#124;")
+		}
+		return "[" + label + "](" + encodedURL + ")"
+	}
+
+	if label != "" {
+		return label
+	}
+	return "[image]"
+}
+
+// isFeishuImageKey reports whether s matches Feishu's hosted image key format (`^img_v\d+_[A-Za-z0-9_-]+$`).
+func isFeishuImageKey(s string) bool {
+	if !strings.HasPrefix(s, "img_v") {
+		return false
+	}
+	i := len("img_v")
+	digitsStart := i
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == digitsStart || i >= len(s) || s[i] != '_' {
+		return false
+	}
+	i++
+	if i >= len(s) {
+		return false
+	}
+	for ; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// parseImageDest extracts the Markdown image destination from inside `(...)`, handling angle-bracket destinations,
+// balanced inner parentheses, backslash-escaped punctuation, and optional titles.
+func parseImageDest(inner string) string {
+	rest := strings.TrimSpace(inner)
+	if rest == "" {
+		return ""
+	}
+	if rest[0] == '<' {
+		for i := 1; i < len(rest); i++ {
+			if rest[i] == '\\' && i+1 < len(rest) {
+				i++
+				continue
+			}
+			if rest[i] == '>' {
+				return unescapeMarkdownPunct(rest[1:i])
+			}
+		}
+		return ""
+	}
+	depth := 0
+	i := 0
+	for i < len(rest) {
+		ch := rest[i]
+		if ch == '\\' && i+1 < len(rest) {
+			i += 2
+			continue
+		}
+		if (ch == ' ' || ch == '\t') && depth == 0 {
+			break
+		}
+		if ch == '(' {
+			depth++
+		} else if ch == ')' && depth > 0 {
+			depth--
+		}
+		i++
+	}
+	return unescapeMarkdownPunct(rest[:i])
+}
+
+func unescapeMarkdownPunct(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) && isASCIIPunct(s[i+1]) {
+			i++
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isASCIIPunct(c byte) bool {
+	return (c >= '!' && c <= '/') || (c >= ':' && c <= '@') || (c >= '[' && c <= '`') || (c >= '{' && c <= '~')
+}
+
+func normalizeImageLinkDest(dest string) (string, bool) {
+	if !hasHTTPScheme(dest) || strings.ContainsAny(dest, "\r\n\t\x00<>") {
+		return "", false
+	}
+	if strings.ContainsRune(dest, ' ') {
+		dest = strings.ReplaceAll(dest, " ", "%20")
+	}
+	if !validBareHTTPURL(dest) {
+		return "", false
+	}
+	return linkAddress(dest), true
+}
+
+func shortPathBasename(dest string) string {
+	if colon := strings.IndexByte(dest, ':'); colon > 0 {
+		if !(colon == 1 && len(dest) > 2 && (dest[2] == '\\' || dest[2] == '/')) {
+			if !hasPrefixFold(dest, "file://") {
+				return ""
+			}
+			dest = dest[len("file://"):]
+		}
+	}
+	if q := strings.IndexAny(dest, "?#"); q >= 0 {
+		dest = dest[:q]
+	}
+	dest = strings.TrimRight(dest, `/\`)
+	if dest == "" {
+		return ""
+	}
+	if idx := strings.LastIndexAny(dest, `/\`); idx >= 0 {
+		dest = dest[idx+1:]
+	}
+	dest = strings.TrimSpace(dest)
+	if dest == "" || dest == "." || dest == ".." {
+		return ""
+	}
+	return imageAltEscaper.Replace(clipRunes(dest, bareURLMaxLabelRunes))
+}
 
 // repairStrongPunctuation fixes same-line CommonMark flanking failures on `**...**` spans by moving movable inner
 // boundary punctuation across the delimiter (e.g. `**label:**text` -> `**label**:text`,

@@ -348,7 +348,13 @@ func Select(name, placeholder string, options []Option, multi bool) map[string]a
 	for i, o := range options {
 		opts[i] = map[string]any{"text": text(o.Label), "value": o.Value}
 	}
-	return map[string]any{"tag": tag, "name": name, "placeholder": text(placeholder), "options": opts, "width": "fill"}
+	m := map[string]any{"tag": tag, "name": name, "placeholder": text(placeholder), "options": opts, "width": "fill"}
+	if multi {
+		// Feishu Card 2.0 defaults multi_select_static.required to true, blocking form submission when a user
+		// leaves the picker empty and provides a custom text answer instead.
+		m["required"] = false
+	}
+	return m
 }
 
 // MarkdownBlock is a Markdown block inside a form.
@@ -487,11 +493,12 @@ var (
 
 // CardMarkdown turns GitHub Markdown (a model's answer) into what a card shows as written: outside code, "<" is
 // escaped, since cards read <at>, <font>, <link>… as their own tags (and drop what they do not know); an autolink
-// (<https://…>, <mailto:…>) becomes a card link first; GitHub blockquote alerts become bold labels; CJK strong-emphasis
-// flanking failures are repaired and special bare/explicit HTTP(S) URLs are protected; and a list is nested the way
-// cards nest it (listIndent). The assistant's persona-card charts are written as numbers first (PersonaCards).
+// (<https://…>, <mailto:…>) becomes a card link first; GitHub blockquote alerts become bold labels; non-hosted
+// Markdown images are rewritten so Card 2.0 does not reject them with 230099; CJK strong-emphasis flanking failures
+// are repaired and special bare/explicit HTTP(S) URLs are protected; and a list is nested the way cards nest it
+// (listIndent). The assistant's persona-card charts are written as numbers first (PersonaCards).
 func CardMarkdown(s string) string {
-	s = repairStrongPunctuation(protectMarkdownURLs(rewriteAlerts(PersonaCards(s))))
+	s = repairStrongPunctuation(protectMarkdownURLs(rewriteExternalMarkdownImages(rewriteAlerts(PersonaCards(s)))))
 	return listIndent(transformMarkdownLines(s, false, cardProse))
 }
 
