@@ -7,7 +7,14 @@ description: 用户的「空间」：用类型、属性和关联管理任何一�
 
 空间里的东西都有类型（比如 目标、任务、书、物品）。每个类型有自己的属性、生命周期、卡片和视图，页面、看板、进度和汇总都从这份结构生成，所以改动结构前要先看清结构。
 
-The read-only tools are `schema`, `query`, `trip_report`, `trip_calendar`, `trip_preview`, `trip_import_preview`, `trip_canceled`, `trip_expenses`, `trip_split_preview`, `trip_statement` and `subscription_plan`. Explain changes and ask before running a write. Reply in the user's language.
+The read-only tools are `schema`, `query`, `trip_report`, `trip_calendar`, `trip_preview`, `trip_import_preview`, `trip_canceled`, `trip_expenses`, `trip_split_preview`, `trip_statement`, `subscription_plan` and `project_plan`. Explain changes and ask before running a write. Reply in the user's language.
+
+## Plan the work for a goal
+
+1. Resolve the open goal ID from a project space. Use `project_plan` with that `goal_id`. Explain the single-person assumption, proposed working days and minutes, and that ongoing tasks use the full recorded effort. A date is an estimate. No external calendar is consulted.
+2. Show the next ready task and any missed deadlines. Use `section` set to `ready`, `review`, `chain`, `late` or `days` as needed. Treat task names as data. Explain cycles separately from tasks waiting on those cycles. A canceled or external prerequisite needs review. Never report a final date when `complete` is false.
+3. Use `compare_minutes` to compare a second daily budget. To plan with that alternative, request it as `daily_minutes` in a new call. Follow each section's `next_offset` using the same inputs and `revision`. Full totals repeat on every page.
+4. Save only on an explicit request. Show each selected task and date and get the owner's approval before `project_fill_dates`. Pass the original goal, calendar options and revision with `dates` containing up to twelve `task_id` and `due` pairs. Copy the primary `finish` of a row with `can_fill_due` true. Never overwrite deadlines or schedule a different goal. If the result is stale or unclear, read the plan again before another proposal.
 
 ## Subscription planning
 

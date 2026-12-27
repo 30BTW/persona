@@ -6,6 +6,11 @@
   the description and schema from the packaged manifest with the actual
   standard input discovery reply. An empty request cannot exercise a menu.
 
+- Spaces storage supplies a UTC write timestamp while calendar previews
+  use the server's local day (#44935). Read the local clock again inside
+  the write transaction, then store the edit timestamp in UTC. Test a
+  dependency cycle with a downstream task and a separate runnable task.
+
 - A monthly renewal on the 31st can skip February if advanced with an
   unrestricted month addition (#44831). Derive every date from the saved
   day and the target month's first day. Test the March rebound, a yearly
