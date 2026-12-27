@@ -138,6 +138,7 @@ inbox.write          DELETE /api/v1/inbox/mutes/{id}
 inbox.write          DELETE /api/v1/inbox/policies/{id}
 -                    DELETE /api/v1/kb/projects/{id}
 -                    DELETE /api/v1/kb/projects/{id}/lessons/{lesson}
+-                    DELETE /api/v1/kb/projects/{id}/memory/{record}
 -                    DELETE /api/v1/kb/recordings/{id}
 -                    DELETE /api/v1/launchers/{name}
 -                    DELETE /api/v1/looks/uploads/{id}
@@ -518,6 +519,7 @@ kb.read              GET /api/v1/kb/chats/{id}/days/{day}
 kb.read              GET /api/v1/kb/moments/{id}
 -                    GET /api/v1/kb/organizing/settings
 -                    GET /api/v1/kb/projects/{id}/lessons
+-                    GET /api/v1/kb/projects/{id}/memory
 -                    GET /api/v1/kb/selection
 -                    GET /api/v1/kb/selection/candidates
 -                    GET /api/v1/kb/selection/sources

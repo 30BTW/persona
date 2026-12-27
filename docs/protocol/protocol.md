@@ -9457,6 +9457,30 @@ A lesson taught again, corrected or deleted since the page read it answers `409`
 the list as it is now (`enabled`, `lessons`); one that is not there `404`. `403 kb_read_only` while the knowledge base is
 read-only, `409` for a reference-only project.
 
+### Project memory (#33599)
+
+The effective outcomes, decisions and pitfalls of a project's `memory.jsonl` (the records `kb_get section=memory` lists
+for the model), for the owner's project page. Full credentials only, exactly like the project lessons routes: the routes
+are not in `extwire.RouteScopes`, so an extension's token is turned away at the hub, and a device without full access gets
+`403`. `{id}` is the project's slug, name or alias (`404` when there is no live project, including one deleted to trash
+or merged away); `{record}` is a record's `id` from the list. Retirement appends a `memory_retired` tombstone that names
+the target through `supersedes_id`, so the record stops reaching snapshots and dispatches without a read-side change; the
+tombstone keeps a snapshot of the original text and the optional `reason` (one line, at most 500 characters).
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/v1/kb/projects/{id}/memory` | The effective records, newest first: `{"records": [{"id", "type", "text", "recorded_at?"}]}`; `type` is `outcome`, `decision` or `pitfall` |
+| DELETE | `/api/v1/kb/projects/{id}/memory/{record}` | Retire one record; the body `{"reason": "…"}` is optional. Answers `200` with `{"status", "record", "records"}` |
+
+The DELETE `status` is `created` (a new tombstone; `record` is it), `already` (a tombstone already names the id; `record`
+is that tombstone), `tombstone` (the id is itself a `memory_retired` tombstone), or `hidden` (the record is already hidden
+by a newer `supersedes_id`; `record` is `null`). The call is idempotent: a repeat writes no second line and emits no new
+change event. `records` is the effective list after the request. A lesson id is refused with `400` (lessons use the lessons
+route above); an unknown record answers `404`, `403 kb_read_only` while the knowledge base is read-only, and `409` for a
+reference-only project. Every newly written tombstone fans out the same project `memory` change notification as the
+`kb.changed` event (`what: "memory"`) used by settlement and `kb_update retire_memory`, so prompt and read caches invalidate
+immediately; an idempotent no-op emits nothing.
+
 ### Recording sync (#3235)
 
 After transcription, recordings from the phone (including ones the watch sends back to the phone) are synced into the knowledge base's `recordings` through these endpoints ([recording.md](../apple/recording.md), [knowledge.md](../assistant/knowledge.md) ("Recordings")). Only the transcript text is sent, never audio.
