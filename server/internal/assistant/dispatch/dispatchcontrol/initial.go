@@ -80,9 +80,10 @@ func StartObserveGuard(firstTry, retry, reconnectReplay bool, handoffID, reuseTo
 // callback the start path invokes after a successful launch. The action key is
 // reported through SetKey exactly when the snapshot commits, as before.
 func StartInitial(ctx context.Context, t InitialTask, d InitialDeps) func(string, string, string, string) {
-	if t.planID == "" || t.run == nil || d.ext == nil || t.startOpID != "" {
+	if t.planID == "" || t.run == nil || d.ext == nil || t.startOpID != "" || d.load == nil || d.mode == nil {
 		return nil
 	}
+	keySet := false
 	return Start(ctx, d.ext, t.tier, d.permit, d.mode, func(ctx context.Context, c Config) (Snapshot, error) {
 		p, err := d.load(ctx, t.planID)
 		if err != nil {
@@ -96,7 +97,8 @@ func StartInitial(ctx context.Context, t InitialTask, d InitialDeps) func(string
 			PlanKind(p.state, p.id, t.planID, t.planIndex, t.todoID, t.taskType, saved),
 			PlanLocked(t.model, t.launcher, t.effort, t.channel, t.runtime, t.pool, t.rolePipeline),
 			t.run, d.readRun, d.profile)
-		if err == nil && d.setKey != nil {
+		if err == nil && d.setKey != nil && !keySet {
+			keySet = true
 			d.setKey(q.Key)
 		}
 		return q, err

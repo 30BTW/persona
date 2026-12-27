@@ -2,6 +2,7 @@ package dispatchcontrol
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -60,24 +61,24 @@ func (t SettledTodo) WithSupervision(state string, waiting bool, round int, last
 	t.waiting = waiting
 	t.round = round
 	t.lastReviewAt = lastReviewAt
-	t.doneWhen = doneWhen
+	t.doneWhen = slices.Clone(doneWhen)
 	return t
 }
 
 // WithAgents attaches the linked-agent projections.
 func (t SettledTodo) WithAgents(agents []SettledAgent) SettledTodo {
-	t.agents = agents
+	t.agents = slices.Clone(agents)
 	return t
 }
 
 // Agents exposes the linked-agent projections for host ownership checks.
-func (t SettledTodo) Agents() []SettledAgent { return t.agents }
+func (t SettledTodo) Agents() []SettledAgent { return slices.Clone(t.agents) }
 
 // OwnsAgents is the single-Agent handoff ownership predicate over an indexed
 // agent list. A finished to-do owns nothing; exactly one active Agent must
 // match the machine/session. The host supplies each agent's scalar fields.
 func OwnsAgents(done bool, n int, agent func(i int) (machine, session string, active bool), machine, session string) bool {
-	if done {
+	if done || machine == "" || session == "" || (n > 0 && agent == nil) {
 		return false
 	}
 	found := false
@@ -121,12 +122,15 @@ func (t SettledTodo) Criteria(machine, session string) ([]string, bool) {
 	if !t.hasSupervision {
 		return nil, true
 	}
-	return t.doneWhen, true
+	return slices.Clone(t.doneWhen), true
 }
 
 // ActiveSince returns the later of the matching active Agent's link time and
 // the last review time.
 func (t SettledTodo) ActiveSince(machine, session string) (time.Time, bool) {
+	if machine == "" || session == "" {
+		return time.Time{}, false
+	}
 	for _, a := range t.agents {
 		if a.machine == machine && a.session == session && a.active {
 			since := a.linkedAt
@@ -159,6 +163,9 @@ type SettledLog func(string, ...any)
 // the turn anchor. All root-owned reads and side effects are injected.
 func ObserveSettled(parent context.Context, store SettingStore, machine, session string, followed bool,
 	read SettledRead, fetch SettledFetch, items SettledItems, logf SettledLog) {
+	if read == nil || fetch == nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
 	t, ok := read(machine, session)
@@ -170,7 +177,7 @@ func ObserveSettled(parent context.Context, store SettingStore, machine, session
 	if err != nil {
 		return
 	}
-	if !followed {
+	if !followed && items != nil {
 		items(machine, page)
 	}
 	if !observe || page.HasNewer || page.SessionID != session {
@@ -184,7 +191,7 @@ func ObserveSettled(parent context.Context, store SettingStore, machine, session
 	if !found {
 		return
 	}
-	if _, err := Turn(ctx, store, latest.id, latest.project, machine, session, since, page.Items); err != nil {
+	if _, err := Turn(ctx, store, latest.id, latest.project, machine, session, since, page.Items); err != nil && logf != nil {
 		logf("dispatch turn observation unavailable: %T", err)
 	}
 }

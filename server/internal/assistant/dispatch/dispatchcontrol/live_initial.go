@@ -20,6 +20,9 @@ type InitialRouteSink func(role, route, launcher, model, effort string)
 // hands the exact candidate to the root start path.
 func InitialRouteCommit(profile InitialProfileFunc, sink InitialRouteSink) func(context.Context, Snapshot, Proposal) error {
 	return func(ctx context.Context, q Snapshot, p Proposal) error {
+		if profile == nil || sink == nil {
+			return ErrRejected
+		}
 		prof, err := profile(ctx)
 		if err != nil {
 			return err
@@ -27,6 +30,11 @@ func InitialRouteCommit(profile InitialProfileFunc, sink InitialRouteSink) func(
 		role, route, launcher, model, effort, err := ResolveInitialRoute(q, p, prof)
 		if err != nil {
 			return err
+		}
+		projected := Initial(Snapshot{Kind: q.Kind}, Config{}, prof, nil)
+		index := slices.Index(q.Routes, p.Route)
+		if projected.Locked || index < 0 || index >= len(projected.Routes) || projected.Routes[index] != p.Route {
+			return ErrRejected
 		}
 		sink(role, route, launcher, model, effort)
 		return nil

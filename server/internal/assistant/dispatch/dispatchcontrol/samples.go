@@ -72,7 +72,7 @@ func counterOnly(line string) bool {
 // Quality is reconstructed from committed review rounds. A delivery retry
 // reuses the same round, independent of callback time and session changes.
 func Quality(ctx context.Context, store any, id, project string, n int, read func(int) (string, string, int, time.Time, []assistantwire.ReviewCheck)) (context.Context, bool, error) {
-	if n < 1 {
+	if n < 1 || read == nil {
 		return ctx, false, nil
 	}
 	verdict, kind, round, stamp, _ := read(n - 1)
@@ -164,6 +164,7 @@ func Samples(ctx context.Context, store any) (string, error) {
 		if err != nil || at.IsZero() {
 			continue
 		}
+		at = at.UTC()
 		refs := append([]string{v.Task, v.Attempt, v.Trigger, v.Failure}, v.Evidence...)
 		refs = append(refs, v.Rounds...)
 		if slices.ContainsFunc(refs, func(s string) bool { return len(s) != 64 || strings.Trim(s, "abcdef0123456789") != "" }) {
@@ -191,7 +192,10 @@ func Samples(ctx context.Context, store any) (string, error) {
 		x, _ := time.Parse(time.RFC3339Nano, a.Observed)
 		y, _ := time.Parse(time.RFC3339Nano, b.Observed)
 		if x.Equal(y) {
-			return strings.Compare(a.Trigger, b.Trigger)
+			if c := strings.Compare(a.Trigger, b.Trigger); c != 0 {
+				return c
+			}
+			return strings.Compare(a.Failure, b.Failure)
 		}
 		return x.Compare(y)
 	})

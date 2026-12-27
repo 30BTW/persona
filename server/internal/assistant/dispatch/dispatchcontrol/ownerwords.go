@@ -16,13 +16,17 @@ import (
 // Persona's own notices have no source of their own and would otherwise be
 // taken for the owner's words. stripContext removes Persona framing.
 func OwnerMessageText(it proto.Item, stripContext func(string) string) string {
-	if it.ClientMsgID == "" || it.From != "" || it.Wake {
+	if it.ClientMsgID == "" || it.From != "" || it.Wake || it.Withdrawn || it.Injected != nil {
 		return ""
 	}
 	if prompts.ItemSource(it) != nil {
 		return ""
 	}
-	return strings.TrimSpace(stripContext(it.Text))
+	text := it.Text
+	if stripContext != nil {
+		text = stripContext(text)
+	}
+	return strings.TrimSpace(text)
 }
 
 // LatestTextInputIsTurnStarter says whether the user text item at index i is
@@ -31,7 +35,7 @@ func OwnerMessageText(it proto.Item, stripContext func(string) string) string {
 func LatestTextInputIsTurnStarter(items []proto.Item, ownerIndex int) bool {
 	for i := len(items) - 1; i >= 0; i-- {
 		it := items[i]
-		if it.Role != "user" || it.Kind != proto.KindText || it.Queued {
+		if it.Role != "user" || it.Kind != proto.KindText || it.Queued || it.Withdrawn {
 			continue
 		}
 		if it.Task != nil && !it.Wake {
@@ -46,11 +50,14 @@ func LatestTextInputIsTurnStarter(items []proto.Item, ownerIndex int) bool {
 // as the owner's own words: the sent text starts with a recent owner message
 // verbatim, or the latest non-queued owner input started the current turn.
 func OwnerWordsAllowed(items []proto.Item, text string, ownerText func(proto.Item) string) bool {
+	if ownerText == nil {
+		return false
+	}
 	sent := strings.TrimSpace(text)
 	var turnStarterOwner bool
 	for i := len(items) - 1; i >= 0; i-- {
 		it := items[i]
-		if it.Role != "user" || it.Kind != proto.KindText {
+		if it.Role != "user" || it.Kind != proto.KindText || it.Withdrawn {
 			continue
 		}
 		owner := ownerText(it)
@@ -79,6 +86,9 @@ func OwnerWordsRelay(ctx context.Context, machine, self, text string, call NodeC
 	if machine == "" || self == "" {
 		return false, errors.New("the calling conversation is unknown")
 	}
+	if call == nil || ownerText == nil {
+		return false, ErrRejected
+	}
 	var res struct {
 		Items []proto.Item `json:"items"`
 	}
@@ -86,7 +96,9 @@ func OwnerWordsRelay(ctx context.Context, machine, self, text string, call NodeC
 	defer cancel()
 	if err := call(cctx, machine, assistantwire.DeviceSessionItems,
 		map[string]any{"session_id": self, "turns": turns, "lazy_images": true}, &res); err != nil {
-		logf("dispatch policy: read %s on %s: %v", self, machine, err)
+		if logf != nil {
+			logf("dispatch policy: read %s on %s: %v", self, machine, err)
+		}
 		return false, err
 	}
 	return OwnerWordsAllowed(res.Items, text, ownerText), nil

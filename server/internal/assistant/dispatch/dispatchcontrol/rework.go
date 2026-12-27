@@ -23,6 +23,9 @@ const reworkKindExternalInput = "external_input"
 // It is the cycle/kind-aware replacement for reading Supervision.Round, which
 // accumulates every rework across the task's whole history.
 func KeepReworkRounds(reopenedAt *time.Time, n int, read func(i int) (at time.Time, verdict, kind string, userCheck bool)) int {
+	if n <= 0 || read == nil {
+		return 0
+	}
 	count := 0
 	for i := n - 1; i >= 0; i-- {
 		at, verdict, kind, userCheck := read(i)
@@ -44,6 +47,9 @@ func KeepReworkRounds(reopenedAt *time.Time, n int, read func(i int) (at time.Ti
 // folded to an accepted verdict, the same boundary Quality() uses, so a reopened
 // task never carries its previous cycle's reworks into the new ladder window.
 func LadderHistory(read func(int) ReworkReview, n int, reopenedAt *time.Time) (verdicts, kinds []string) {
+	if n <= 0 || read == nil {
+		return []string{}, []string{}
+	}
 	verdicts, kinds = make([]string, n), make([]string, n)
 	for i := 0; i < n; i++ {
 		rv := read(i)
@@ -90,6 +96,9 @@ func ReworkEscalate(
 	publishSamples bool,
 	logf func(string, ...any),
 ) (action string, done bool, retryCtx context.Context) {
+	if read == nil {
+		n = 0
+	}
 	var samples any
 	if publishSamples {
 		samples = store
@@ -101,7 +110,7 @@ func ReworkEscalate(
 		}
 		return rv.verdict, LadderKind(rv), rv.round, rv.at, rv.checks
 	})
-	if observeErr != nil {
+	if observeErr != nil && logf != nil {
 		logf("dispatch review observation unavailable: %T", observeErr)
 	}
 	cfg, err := r.Load(ctx, asSettingStore(store))
@@ -110,7 +119,7 @@ func ReworkEscalate(
 	}
 	vs, ks := LadderHistory(read, n, reopenedAt)
 	action, done, err = r.NewBridge(deps).Run(ctx, cfg, id, "", kind, text, vs, ks)
-	if err != nil {
+	if err != nil && logf != nil {
 		logf("task %s: rework escalation fell back to ordinary send: %v", id, err)
 	}
 	return action, done, RetryContext(ctx, store, id, action, err)

@@ -12,8 +12,11 @@ import (
 
 // ValidateRules checks the existing organization policy without changing its stored representation.
 func ValidateRules(count int, rule func(int) (string, []string, string), expiry *time.Time, allowNoExpiry bool, now time.Time, dispatchClasses, dispatchActions []string, dispatchPolicyMaxRules, dispatchPolicyMaxMessageRunes int, dispatchPolicyMaxExpiry time.Duration) error {
-	if count == 0 {
+	if count <= 0 {
 		return errors.New("dispatch_policy.rules must name at least one rule")
+	}
+	if rule == nil {
+		return ErrRejected
 	}
 	if count > dispatchPolicyMaxRules {
 		return fmt.Errorf("dispatch_policy.rules has %d entries; at most %d", count, dispatchPolicyMaxRules)

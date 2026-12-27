@@ -3,6 +3,7 @@ package dispatchcontrol
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -78,6 +79,9 @@ func (s *WaitStore[T]) InsertIfAbsent(ctx context.Context, rec *T) (*T, bool, er
 }
 
 func (s *WaitStore[T]) UpdateCAS(ctx context.Context, key string, expect time.Time, mutate func(*T) (bool, error)) (*T, bool, error) {
+	if mutate == nil {
+		return nil, false, ErrRejected
+	}
 	rec, rev, err := s.load(ctx, key)
 	if err != nil {
 		return nil, false, err
@@ -116,8 +120,14 @@ func (s *WaitStore[T]) ListOpen(ctx context.Context) ([]*T, error) {
 	if err != nil {
 		return nil, err
 	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
 	var rows []*T
-	for key, raw := range values {
+	for _, key := range keys {
+		raw := values[key]
 		var rec T
 		if err := json.Unmarshal(raw, &rec); err != nil {
 			return nil, err

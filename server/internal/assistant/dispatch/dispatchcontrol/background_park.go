@@ -49,6 +49,9 @@ func NewBackgroundParkArgs(background, reason, untilRaw string, defaultUntil tim
 // BuildBackgroundPark resolves the default deadline and parses the park time
 // for a background-task wait, keeping the pure construction in dc.
 func BuildBackgroundPark(a BackgroundParkArgs) (BackgroundPark, error) {
+	if a.parseUntil == nil {
+		return BackgroundPark{}, ErrRejected
+	}
 	raw := a.untilRaw
 	if strings.TrimSpace(raw) == "" {
 		raw = a.defaultUntil.String()
@@ -57,8 +60,14 @@ func BuildBackgroundPark(a BackgroundParkArgs) (BackgroundPark, error) {
 	if err != nil {
 		return BackgroundPark{}, err
 	}
+	reason := a.reason
+	if a.clipReason != nil {
+		reason = a.clipReason(reason, 200)
+	} else if runes := []rune(reason); len(runes) > 200 {
+		reason = string(runes[:200])
+	}
 	return BackgroundPark{
-		reason:   a.clipReason(a.reason, 200),
+		reason:   reason,
 		until:    until,
 		target:   "background_task:" + a.background,
 		evidence: a.reason,

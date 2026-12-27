@@ -31,6 +31,9 @@ func Advice(ctx context.Context, ext any, c Config, q Snapshot) ([]byte, error) 
 
 // Start observes in production. Only the isolated harness supplies a route writer.
 func Start(ctx context.Context, ext any, prior string, permit func(context.Context, Snapshot) Gate, read func(context.Context) (string, error), snapshot func(context.Context, Config) (Snapshot, error), emit func(string, string, string, map[string]any), route func(context.Context, Snapshot, Proposal) error) func(string, string, string, string) {
+	if read == nil || snapshot == nil {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 450*time.Millisecond)
 	defer cancel()
 	raw, err := read(ctx)
@@ -53,11 +56,12 @@ func Start(ctx context.Context, ext any, prior string, permit func(context.Conte
 		}
 		g := Gate{Mode: cfg.Mode}
 		if cfg.Mode == "live" {
-			if permit == nil {
+			if permit == nil || q.Phase != "initial" {
 				return Proposal{}, ErrRejected
 			}
 			g = permit(ctx, q)
 			g.Mode, g.Route = cfg.Mode, cfg.Route
+			g.Wait, g.Handoff, g.Escalation = false, false, false
 			if g.Lease != q.Attempt {
 				return Proposal{}, ErrRejected
 			}
@@ -65,6 +69,9 @@ func Start(ctx context.Context, ext any, prior string, permit func(context.Conte
 		return Apply(ctx, q, b, g, commit)
 	}
 	audit := func(mid, sid, model, effort string, p Proposal, err error) {
+		if emit == nil {
+			return
+		}
 		status := "proposed"
 		if err != nil {
 			status = "unavailable"

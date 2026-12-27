@@ -220,7 +220,11 @@ func activeCommitment(use, result proto.Item) (string, bool) {
 				return "", false
 			}
 		case "TodoWrite":
-			idx, err := strconv.Atoi(strings.TrimPrefix(string(step.ID), "todo:"))
+			rawIdx, ok := strings.CutPrefix(string(step.ID), "todo:")
+			if !ok {
+				return "", false
+			}
+			idx, err := strconv.Atoi(rawIdx)
 			if err != nil || idx < 0 || idx >= len(in.Todos) || in.Todos[idx].Status != "in_progress" || in.Todos[idx].Content != step.Subject {
 				return "", false
 			}
@@ -248,9 +252,22 @@ func knownRead(name string, input map[string]json.RawMessage) bool {
 	if strings.ContainsAny(arg, ";&|<>$`\\\n\r") || strings.Contains(arg, "--pre") {
 		return false
 	}
-	switch strings.Fields(arg)[0] {
+	fields := strings.Fields(arg)
+	switch fields[0] {
 	case "grep", "rg", "cat", "head", "tail", "ls", "wc", "stat":
-		return !strings.Contains(arg, " -f") && !strings.Contains(arg, "--follow")
+		for _, rawTok := range fields[1:] {
+			tok := strings.Trim(rawTok, "'\"")
+			if tok == "--" {
+				break
+			}
+			if tok == "-f" || strings.HasPrefix(tok, "--follow") || strings.HasPrefix(tok, "--pre") {
+				return false
+			}
+			if fields[0] == "tail" && strings.HasPrefix(tok, "-") && !strings.HasPrefix(tok, "--") && strings.ContainsAny(tok[1:], "fF") {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }

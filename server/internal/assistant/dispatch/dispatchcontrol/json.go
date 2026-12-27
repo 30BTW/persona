@@ -116,6 +116,9 @@ func rejectNonCanonicalGuardKeys(data []byte, t reflect.Type) error {
 }
 
 func checkCanonicalGuardKeys(v any, t reflect.Type) error {
+	if t == nil {
+		return i18n.Err("assistant-dispatch_guard.invalid_json")
+	}
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -137,6 +140,16 @@ func checkCanonicalGuardKeys(v any, t reflect.Type) error {
 				return err
 			}
 		}
+	case reflect.Map:
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		for _, value := range obj {
+			if err := checkCanonicalGuardKeys(value, t.Elem()); err != nil {
+				return err
+			}
+		}
 	case reflect.Slice, reflect.Array:
 		items, ok := v.([]any)
 		if !ok {
@@ -151,15 +164,36 @@ func checkCanonicalGuardKeys(v any, t reflect.Type) error {
 	return nil
 }
 
-// canonicalGuardField finds the field whose JSON name is exactly key.
+// canonicalGuardField finds the field whose JSON name is exactly key, including
+// promoted fields of anonymous embedded structs. Direct fields take precedence
+// over embedded fields, and visited prevents cycles on self-referential embeds.
 func canonicalGuardField(t reflect.Type, key string) (reflect.StructField, bool) {
+	return canonicalGuardFieldVisited(t, key, nil)
+}
+
+func canonicalGuardFieldVisited(t reflect.Type, key string, visited map[reflect.Type]bool) (reflect.StructField, bool) {
+	if visited[t] {
+		return reflect.StructField{}, false
+	}
+	var embedded []reflect.Type
 	for i := range t.NumField() {
 		f := t.Field(i)
-		if !f.IsExported() {
+		tag := f.Tag.Get("json")
+		if tag == "-" {
 			continue
 		}
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if name == "-" {
+		name, _, _ := strings.Cut(tag, ",")
+		if f.Anonymous && name == "" {
+			ft := f.Type
+			for ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			if ft.Kind() == reflect.Struct && ft != guardTimeType {
+				embedded = append(embedded, ft)
+				continue
+			}
+		}
+		if !f.IsExported() {
 			continue
 		}
 		if name == "" {
@@ -167,6 +201,18 @@ func canonicalGuardField(t reflect.Type, key string) (reflect.StructField, bool)
 		}
 		if name == key {
 			return f, true
+		}
+	}
+	if len(embedded) == 0 {
+		return reflect.StructField{}, false
+	}
+	if visited == nil {
+		visited = map[reflect.Type]bool{}
+	}
+	visited[t] = true
+	for _, ft := range embedded {
+		if sub, ok := canonicalGuardFieldVisited(ft, key, visited); ok {
+			return sub, true
 		}
 	}
 	return reflect.StructField{}, false

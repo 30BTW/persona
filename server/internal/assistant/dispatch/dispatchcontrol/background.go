@@ -105,10 +105,12 @@ func RecoverBackground(ctx context.Context, store any) error {
 // the wait registry, log a failure, then kick the wait sweep. The root owns the
 // sweep clock and logger because they are Service methods.
 func CompleteBackgroundSignal(ctx context.Context, store any, id bgjobwire.JobID, logf func(string, ...any), sweep func(context.Context, time.Time)) {
-	if err := CompleteBackground(ctx, store, id); err != nil {
+	if err := CompleteBackground(ctx, store, id); err != nil && logf != nil {
 		logf("background wait callback: %T", err)
 	}
-	sweep(ctx, time.Now())
+	if sweep != nil {
+		sweep(ctx, time.Now())
+	}
 }
 
 // CompleteBackground accepts a notification only as a hint. Re-read the
@@ -144,7 +146,9 @@ func BackgroundSweepHit(ctx context.Context, store any, hasBackground bool, todo
 	}
 	hit, err := BackgroundHit(ctx, store, todo, supervisor, attempt, job, deadline)
 	if err != nil {
-		logf("background wait status: %T", err)
+		if logf != nil {
+			logf("background wait status: %T", err)
+		}
 		return false, true
 	}
 	return hit, false

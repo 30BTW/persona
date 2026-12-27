@@ -13,6 +13,9 @@ import (
 )
 
 func StartSnapshot(ctx context.Context, store any, c Config, todo, plan, kind string, locked bool, expected *db.TodoRun, read func(context.Context, string) (*db.TodoRun, error), profile func(context.Context) (*assistantwire.ModelProfile, error)) (Snapshot, error) {
+	if read == nil || profile == nil {
+		return Snapshot{}, ErrRejected
+	}
 	material, err := visual.ReadDecisionSnapshot(ctx, store, todo)
 	if err != nil || material.Todo() == nil || material.Todo().DoneAt != nil || material.Revision() == "" || len(c.Projects) > 0 && !slices.Contains(c.Projects, material.Todo().Project) {
 		return Snapshot{}, ErrRejected
