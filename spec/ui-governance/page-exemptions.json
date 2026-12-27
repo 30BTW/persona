@@ -47,6 +47,11 @@
     },
     {
       "client": "apple",
+      "path": "apple/Persona/Views/Settings/WorkoutReportSettingsView.swift",
+      "rationale": "Standalone secondary Settings › Health page body (intake sync, offline cache and automatic workout report rows). Not a registered slot host, carries no protected shell or conversation symbol, and is opened only from the governed Settings › Health route. Its healthSettings module mount has no registered view today; the exemption does not pass to imported sections or to views a module mounts there."
+    },
+    {
+      "client": "apple",
       "path": "apple/Persona/Views/Assistant/AgentFollowUp.swift",
       "rationale": "Standalone secondary Assistant › Agent Follow-Up settings page body (task startup, orchestration status link, follow-up, digest, and session-naming form rows). Not a registered slot host, carries no protected shell or conversation symbol, and is opened only from governed Settings and Assistant Profile routes."
     },
