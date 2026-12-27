@@ -1,0 +1,150 @@
+package integration_test
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/rpc"
+)
+
+const keptKey = "assistant.undelivered"
+
+// keptWords leaves a message the owner wrote to side as a manager keeps one that could not go in, due now.
+func (r *rig) keptWords() {
+	at := time.Now().UTC().Add(-time.Minute)
+	r.seed(keptKey, map[string]any{"side": []map[string]any{{"id": "owner-1", "machine": "server", "session": "side", "human": true, "lang": "en",
+		"params": map[string]any{"session_id": "side", "text": mark, "client_msg_id": "owner-1"}, "at": at, "state": "waiting", "next_at": at}}})
+}
+
+// kept is what the owner sees of that message on the conversation's row; state "" once it is off the list.
+func (r *rig) kept() (state, why string, tried bool) {
+	r.t.Helper()
+	var doc map[string][]struct {
+		State   string    `json:"state"`
+		Error   string    `json:"error"`
+		TriedAt time.Time `json:"tried_at"`
+	}
+	if _, err := r.pg.Setting(r.t.Context(), keptKey, &doc); err != nil {
+		r.t.Fatal(err)
+	}
+	if len(doc["side"]) == 0 {
+		return "", "", false
+	}
+	k := doc["side"][0]
+	return k.State, k.Error, !k.TriedAt.IsZero()
+}
+
+// laterKept is the kept message's waits having run out, for a manager started after it.
+func (r *rig) laterKept() {
+	var doc map[string][]map[string]any
+	if _, err := r.pg.Setting(r.t.Context(), keptKey, &doc); err != nil {
+		r.t.Fatal(err)
+	}
+	past := time.Now().UTC().Add(-time.Second)
+	for _, k := range doc["side"] {
+		k["next_at"], k["look_until"] = past, past
+	}
+	r.seed(keptKey, doc)
+}
+
+// The owner's own words, once a first send failed and the manager keeps them. Their book is one setting, whatever the
+// layout of the relay queue.
+func TestOwnerWords(t *testing.T) {
+	needsRunner(t)
+	for _, tc := range []struct {
+		name   string
+		cut    func(r *rig)
+		reboot bool
+		unread bool
+		state  string // what the owner is shown in the end
+	}{
+		{name: "1 kept, not sent"},
+		{name: "2a answer lost, node up", cut: (*rig).cutOnce},
+		{name: "2b answer lost, node restarted", cut: (*rig).cutOnce, reboot: true},
+		{name: "2c answer lost, node restarted, transcript never shows it", cut: (*rig).cutOnce, reboot: true, unread: true, state: "failed"},
+		{name: "2d stopped before the node took it", state: "failed", cut: func(r *rig) {
+			r.node.set(func() {
+				r.node.onSend = func(string, string) bool { r.node.set(func() { r.node.onSend = nil }); r.p.kill(); return false }
+			})
+		}},
+		{name: "3 delivered, removal not saved", cut: func(r *rig) {
+			r.hook = func(key string, _ any) string {
+				if key == keptKey && r.node.arrived("side", mark) > 0 {
+					return saveCut
+				}
+				return ""
+			}
+		}},
+		{name: "4 the try cannot be marked, manager stopped", cut: func(r *rig) {
+			r.hook = func(key string, _ any) string {
+				if key == keptKey {
+					r.failed.Add(1)
+					return saveRefused
+				}
+				return ""
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.keptWords()
+			if tc.cut != nil {
+				tc.cut(r)
+				r.start().run()
+				if r.failed.Load() > 0 || tc.name[0] == '4' {
+					r.waitFor("the save to fail", func() bool { return r.failed.Load() > 0 })
+					r.p.kill()
+				}
+				r.waitFor("the manager to stop", r.p.dead.Load)
+			} else {
+				r.start()
+				r.p.kill()
+			}
+			if tc.reboot {
+				r.node.restart()
+			}
+			r.node.set(func() { r.node.unread = tc.unread })
+			if _, _, tried := r.kept(); tried && tc.state != "" {
+				r.laterKept() // the three minutes it is looked for are over
+			}
+			r.start().run()
+			r.waitFor("the message to be settled", func() bool { state, _, _ := r.kept(); return state == tc.state })
+			_, why, _ := r.kept()
+			want := once
+			if tc.name[:2] == "2d" {
+				want = onceOrShown
+			}
+			r.judge("the owner's own words/"+tc.name, want, r.node.arrived("side", mark), "the owner is shown: "+tc.state+" "+why)
+		})
+	}
+}
+
+// Every send ends without an answer and the transcript cannot be read, for three hours: what is tried, what arrives and
+// what the owner is told.
+func TestNeverConfirmed(t *testing.T) {
+	needsRunner(t)
+	for _, taken := range []bool{true, false} {
+		name := "taken each time"
+		if !taken {
+			name = "never taken"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.approval(mark)
+			r.node.status("side", "working")
+			tries := 0
+			r.node.unread = true
+			r.node.onSend = func(string, string) bool { tries++; return taken }
+			r.node.onTaken = func(string, string) error { return rpc.ErrClosed }
+			r.start().run()
+			r.waitFor("the result to be queued", func() bool { return len(r.queued("side")) == 1 })
+			r.node.status("side", "idle")
+			for range 3 * 60 {
+				r.pass(time.Minute)
+			}
+			head, _ := json.Marshal(r.queued("side"))
+			t.Logf("NOTE TestNeverConfirmed/%s: in 3h tried or asked %d times, arrived %d, pushes %d, queue %s", name, tries, r.node.arrived("side", mark), len(r.node.pushes), head)
+		})
+	}
+}

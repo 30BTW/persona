@@ -1666,6 +1666,22 @@ DOCKER=<docker client> python3 scripts/ci/module-e2e.py --core-only [--no-build-
   module's entry, address or chunk is there, and stored recordings stay readable. `--modules` is optional (every module
   by default). It has no `on`/`off`/`back-on` and no mock phases; the full gate above covers those.
 
+## Relay crash drill
+
+Run this drill when a change touches how the assistant's manager queues, sends or retires messages. It needs a local
+PostgreSQL server (`initdb`, `postgres`) and nothing of a running Persona.
+
+```sh
+python3 scripts/test/relay_crash_drill.py            # every drill, about 20 minutes
+python3 scripts/test/relay_crash_drill.py --short    # the part the ordinary Go tests run, about a minute
+python3 scripts/test/relay_crash_drill.py --prove    # takes safeguards out of a compiled copy; the drill must notice
+```
+
+It stops managers at chosen moments of a delivery and counts what each conversation received. The table `today` in
+`server/internal/assistant/relayfold/integration/judge_test.go` holds the counts of the current code, known faults
+included. A `CHANGED` line means that a count is no longer the recorded one: fix the code, or correct the table in the
+pull request that changes the behavior on purpose.
+
 ## Controlled upgrade cutover drill
 
 Run this drill when a pull request introduces a controlled breaking migration unit. Run it by hand from the
