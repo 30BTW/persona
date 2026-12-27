@@ -96,12 +96,7 @@ func (a *app) timelineData(ctx context.Context, c *client, id string) (timelineD
 	seen := map[string]timelineMedia{}
 	cursors := map[string]bool{}
 	for page := 0; page < maxTimelinePages; page++ {
-		body := map[string]any{"size": albumAssetsMost, "withPeople": false, "withExif": false,
-			"orderBy": map[string]string{"field": "fileCreatedAt", "direction": "desc"},
-			"filter":  map[string]any{"albumIds": map[string][]string{"any": {id}}}}
-		if next != "" {
-			body["cursor"] = next
-		}
+		body := albumSearchBody(id, albumAssetsMost, next)
 		var batch timelineResponse
 		if err := c.do(ctx, http.MethodPost, "/search/metadata", body, &batch); err != nil {
 			return timelineData{}, err
@@ -115,7 +110,7 @@ func (a *app) timelineData(ctx context.Context, c *client, id string) (timelineD
 		}
 		data.pages++
 		for _, m := range rows {
-			if !validAssetID(m.ID) || m.Favorite == nil || m.Trashed == nil || len(m.Visibility) > 64 || len(m.Kind) > 32 || len(m.Captured) > 64 {
+			if !validTimelineItem(m) {
 				return timelineData{}, errTimelineData
 			}
 			m.ID = strings.ToLower(m.ID)
@@ -345,4 +340,18 @@ func (b *timelineBatch) UnmarshalJSON(raw []byte) error {
 	}
 	*b = items
 	return nil
+}
+
+func validTimelineItem(m timelineMedia) bool {
+	return validAssetID(m.ID) && m.Favorite != nil && m.Trashed != nil && len(m.Visibility) <= 64 && len(m.Kind) <= 32 && len(m.Captured) <= 64
+}
+
+func albumSearchBody(id string, size int, cursor string) map[string]any {
+	body := map[string]any{"size": size, "withPeople": false, "withExif": false,
+		"orderBy": map[string]string{"field": "fileCreatedAt", "direction": "desc"},
+		"filter":  map[string]any{"albumIds": map[string][]string{"any": {id}}}}
+	if cursor != "" {
+		body["cursor"] = cursor
+	}
+	return body
 }

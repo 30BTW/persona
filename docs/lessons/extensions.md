@@ -22,6 +22,11 @@
   its own endpoint and deduplicate original commits across pull requests
   before counting authors. A committer alone cannot establish authorship.
 
+- Treat a two-album read as one operation for connection status (#45060).
+  A successful first page must not erase a later denial or throttle.
+  Test a failure at each request boundary and verify that a canceled or
+  superseded client cannot publish its previous result.
+
 - Recheck a source album after the comparison album finishes loading
   (#45035). Their individual scans can both be stable while the first
   changes during the second. Withhold differences on partial scans and

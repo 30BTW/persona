@@ -116,21 +116,9 @@ func (a *app) coverage(ctx context.Context, c *client, q coverageQuery) (string,
 	if err != nil {
 		return "", errCoverage
 	}
-	first, err := a.timelineData(ctx, c, q.Source)
-	if err != nil {
-		return "", err
-	}
-	second, err := a.timelineData(ctx, c, q.Selection)
-	if err != nil {
-		return "", err
-	}
-	// The source can change while the selection's pages are being read.
-	latest, err := a.timelineVersion(ctx, c, q.Source)
-	if err != nil {
-		return "", err
-	}
-	if first.version.Updated != latest.Updated || *first.version.Size != *latest.Size {
-		return "", errTimelineMoved
+	first, second, err := a.readCoverageAlbums(ctx, c, q)
+	if readErr := a.recordAlbumRead(ctx, c, err); readErr != nil {
+		return "", readErr
 	}
 	report, err := compareAlbums(ctx, q, loc, dates, first, second)
 	if err != nil {
@@ -213,4 +201,26 @@ func compareAlbums(ctx context.Context, q coverageQuery, loc *time.Location, dat
 		return coverageReport{}, err
 	}
 	return r, nil
+}
+
+// Record one terminal status for the two scans and source recheck.
+// A later page failure must not look like an earlier success.
+func (a *app) readCoverageAlbums(ctx context.Context, c *client, q coverageQuery) (timelineData, timelineData, error) {
+	first, err := a.timelineData(ctx, c, q.Source)
+	if err != nil {
+		return timelineData{}, timelineData{}, err
+	}
+	second, err := a.timelineData(ctx, c, q.Selection)
+	if err != nil {
+		return timelineData{}, timelineData{}, err
+	}
+	// The source can change while the selection's pages are being read.
+	latest, err := a.timelineVersion(ctx, c, q.Source)
+	if err != nil {
+		return timelineData{}, timelineData{}, err
+	}
+	if first.version.Updated != latest.Updated || *first.version.Size != *latest.Size {
+		return timelineData{}, timelineData{}, errTimelineMoved
+	}
+	return first, second, nil
 }
