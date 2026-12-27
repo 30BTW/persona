@@ -179,18 +179,11 @@ func (x *Executor) chairTurn(groupID collabwire.GroupID, runID collabwire.GroupR
 	if !budget.Allowed {
 		return ErrGuardrailTripped
 	}
-	turnCtx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
-	t := &inflightTurn{permit: permit, member: chair, cancel: stop}
-	if !x.track(t) {
-		return ErrStaleTurnPermit
-	}
-	defer x.untrack(t)
-	members, err := e.ListMembers(turnCtx, groupID)
+	members, err := e.ListMembers(ctx, groupID)
 	if err != nil {
 		return err
 	}
-	msgs, err := e.roundtableMessages(turnCtx, run)
+	msgs, err := e.roundtableMessages(ctx, run)
 	if err != nil {
 		return err
 	}
@@ -199,8 +192,18 @@ func (x *Executor) chairTurn(groupID collabwire.GroupID, runID collabwire.GroupR
 		render, commit = prompts.RenderCollabChairAdvice, e.commitAdvice
 	}
 	prompt := render(chairPrompt(g, run, chair, members, permit, msgs, language))
+	turnCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	t := &inflightTurn{permit: permit, member: chair, cancel: stop}
+	if !x.track(t) {
+		return ErrStaleTurnPermit
+	}
+	defer x.untrack(t)
 	out, err := x.send(turnCtx, collabwire.TurnDispatchRequest{Permit: permit, Member: chair, Prompt: prompt,
 		Context: collabwire.TurnContextPack{Permit: permit, GroupName: g.Name, Topic: run.Topic, Agenda: run.Agenda}})
+	x.mu.Lock()
+	t.dispatched = false
+	x.mu.Unlock()
 	if err != nil && errors.Is(context.Cause(turnCtx), collabwire.ErrOwnerTookOver) {
 		return fmt.Errorf("%w: %w", collabwire.ErrOwnerTookOver, err)
 	}
@@ -221,7 +224,9 @@ func (x *Executor) chairTurn(groupID collabwire.GroupID, runID collabwire.GroupR
 	if tokens <= 0 {
 		tokens = EstimateTokens(prompt) + EstimateTokens(text)
 	}
-	if err := commit(turnCtx, permit, text, tokens); !errors.Is(err, ErrStaleTurnPermit) {
+	commitCtx, commitCancel := context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
+	defer commitCancel()
+	if err := commit(commitCtx, permit, text, tokens); !errors.Is(err, ErrStaleTurnPermit) {
 		return err
 	}
 	return x.fileLateSummary(permit, text) // the takeover was saved while the answer was on its way here

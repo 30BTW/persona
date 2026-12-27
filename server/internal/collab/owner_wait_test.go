@@ -157,3 +157,46 @@ func TestTakeoverDuringAnApprovalSendsNothing(t *testing.T) {
 		t.Fatalf("run = %+v, %v; dispatched %v", after, err, tr.dispatched())
 	}
 }
+
+// If the group budget is exhausted while waiting for owner approval, Executor.send must refuse dispatch
+// and stop the run with RunStopReasonCausalBudgetExhausted.
+func TestBudgetExhaustedDuringApprovalRefusesDispatch(t *testing.T) {
+	clock := &slowClock{now: time.Now().UTC()}
+	store := NewMemoryStore()
+	eng := NewEngine(store, WithClock(clock.Now), WithGroupBudget(collabwire.GroupBudget{
+		MaxGroupHops:    1,
+		MaxGroupTokens:  10000,
+		MaxRunTokens:    10000,
+		Window:          time.Hour,
+		MaxTurnDuration: time.Minute,
+	}))
+	tr := &approvingTransport{fakeTransport: newFakeTransport(), clock: clock, ownerTakes: time.Minute}
+	tr.answers["codex"] = "should not be sent"
+	group := newRelayGroup(t, eng)
+	tr.during = func() {
+		if err := store.PutBudgetUsage(t.Context(), collabwire.BudgetUsage{
+			GroupID:     group,
+			WindowStart: clock.Now(),
+			UsedHops:    1,
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+	x := startExecutor(t, eng, tr)
+	post, err := eng.PostMessage(t.Context(), collabwire.PostMessageRequest{
+		GroupID:  group,
+		SenderID: "owner",
+		Text:     "@codex implement the fix",
+	})
+	if err != nil || post.Run == nil {
+		t.Fatalf("post = %+v, %v", post, err)
+	}
+	x.Wait()
+	if got := tr.dispatched(); len(got) != 0 {
+		t.Fatalf("dispatched %v after budget was exhausted during approval", got)
+	}
+	after, err := eng.GetRun(t.Context(), post.Run.ID)
+	if err != nil || after.StopReason != collabwire.RunStopReasonCausalBudgetExhausted {
+		t.Fatalf("run = %+v, %v; want stop_reason=%s", after, err, collabwire.RunStopReasonCausalBudgetExhausted)
+	}
+}

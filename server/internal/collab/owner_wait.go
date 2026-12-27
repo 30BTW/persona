@@ -109,6 +109,9 @@ func (x *Executor) send(ctx context.Context, req collabwire.TurnDispatchRequest)
 	if err != nil {
 		return none, err
 	}
+	if !budget.Allowed {
+		return none, ErrGuardrailTripped
+	}
 	turnCtx, stop := context.WithDeadline(ctx, budget.Deadline)
 	defer stop()
 	out, err := dispatch(turnCtx)

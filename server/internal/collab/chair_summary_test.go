@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -297,5 +298,210 @@ func TestLateChairAnswerIsFiledAsALateReply(t *testing.T) {
 	after, err := eng.GetRun(ctx, run.ID)
 	if err != nil || after.StopReason != collabwire.RunStopReasonOwnerTakeover || after.Resolution != nil {
 		t.Fatalf("the late answer closed the run: %+v, %v", after, err)
+	}
+}
+
+// ctxHookStore wraps MemoryStore to enforce context cancellation on GetRun and
+// provide deterministic synchronization hooks for takeover race tests.
+type ctxHookStore struct {
+	*MemoryStore
+	mu            sync.Mutex
+	onListMembers func(context.Context, collabwire.GroupID)
+	onGetRun      func(context.Context, collabwire.GroupRunID)
+}
+
+func (s *ctxHookStore) ListMembers(ctx context.Context, groupID collabwire.GroupID) ([]collabwire.GroupMember, error) {
+	s.mu.Lock()
+	hook := s.onListMembers
+	s.mu.Unlock()
+	if hook != nil {
+		hook(ctx, groupID)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.MemoryStore.ListMembers(ctx, groupID)
+}
+
+func (s *ctxHookStore) GetRun(ctx context.Context, runID collabwire.GroupRunID) (collabwire.GroupRun, bool, error) {
+	s.mu.Lock()
+	hook := s.onGetRun
+	s.mu.Unlock()
+	if hook != nil {
+		hook(ctx, runID)
+	}
+	if err := ctx.Err(); err != nil {
+		return collabwire.GroupRun{}, false, err
+	}
+	return s.MemoryStore.GetRun(ctx, runID)
+}
+
+// A takeover while chairTurn is still preparing its prompt (before DispatchTurn)
+// must not call CancelTurn or dispatch the turn.
+func TestTakeoverBeforeChairDispatchDoesNotCallCancelTurn(t *testing.T) {
+	ctx := context.Background()
+	store := &ctxHookStore{MemoryStore: NewMemoryStore()}
+	eng := NewEngine(store)
+	tr := newFakeTransport()
+	tr.answers["bob"], tr.answers["host"] = "first turn", "should not run"
+	x := startExecutor(t, eng, tr)
+	group := newRoundtableGroup(t, eng)
+	run, err := eng.StartRoundtable(ctx, collabwire.StartRoundtableRequest{
+		GroupID: group, Topic: "Review", AutoConfirm: true, InitiatedByID: "owner",
+		Policy: collabwire.RunPolicy{Mode: collabwire.RunPolicyModeRoundtable, ChairID: "host", ParticipantOrder: []collabwire.ParticipantID{"bob"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitStarted(t, tr, "bob")
+	x.Wait()
+
+	inList := make(chan struct{})
+	releaseList := make(chan struct{})
+	var once sync.Once
+	store.mu.Lock()
+	store.onListMembers = func(_ context.Context, _ collabwire.GroupID) {
+		once.Do(func() {
+			close(inList)
+			<-releaseList
+		})
+	}
+	store.mu.Unlock()
+
+	done := make(chan error, 1)
+	x.Summarize(group, run.ID, "English", func(err error) { done <- err })
+	<-inList
+
+	if _, _, err := eng.Takeover(ctx, group, "owner", "interrupt before dispatch"); err != nil {
+		t.Fatal(err)
+	}
+	close(releaseList)
+	<-done
+	x.Wait()
+
+	tr.mu.Lock()
+	cancelled := append([]collabwire.GroupTurnID(nil), tr.cancelled...)
+	dispatched := append([]collabwire.ParticipantID(nil), tr.dispatch...)
+	tr.mu.Unlock()
+	if len(cancelled) != 0 {
+		t.Fatalf("CancelTurn was called for undispatched chair turn: %v", cancelled)
+	}
+	if len(dispatched) != 1 || dispatched[0] != "bob" {
+		t.Fatalf("dispatched = %v, want only [bob]", dispatched)
+	}
+}
+
+// gatedChairTransport releases a chair's DispatchTurn on demand without waiting for ctx cancellation.
+type gatedChairTransport struct {
+	*fakeTransport
+	releaseHost chan struct{}
+}
+
+func (g *gatedChairTransport) DispatchTurn(ctx context.Context, req collabwire.TurnDispatchRequest) (collabwire.TurnDispatchOutput, error) {
+	if req.Member.ParticipantID != "host" {
+		return g.fakeTransport.DispatchTurn(ctx, req)
+	}
+	g.mu.Lock()
+	g.dispatch = append(g.dispatch, req.Member.ParticipantID)
+	g.prompts[req.Member.ParticipantID] = req.Prompt
+	answer := g.answers[req.Member.ParticipantID]
+	g.mu.Unlock()
+	g.started <- req.Member.ParticipantID
+	<-g.releaseHost
+	return collabwire.TurnDispatchOutput{Text: answer}, nil
+}
+
+// When a takeover completes while chairTurn is transitioning from DispatchTurn to commit on a
+// context-aware store, CancelTurn must not be called for the already-returned turn and the chair's
+// late reply must still be quarantined via fileLateSummary.
+func TestTakeoverDuringChairCommitQuarantinesLateReplyWithoutCancelTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		advice bool
+	}{
+		{name: "summarize", advice: false},
+		{name: "advise", advice: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := &ctxHookStore{MemoryStore: NewMemoryStore()}
+			eng := NewEngine(store)
+			releaseHost := make(chan struct{})
+			tr := &gatedChairTransport{fakeTransport: newFakeTransport(), releaseHost: releaseHost}
+			tr.answers["bob"], tr.answers["host"] = "first turn", "late chair answer"
+
+			inCommitGetRun := make(chan struct{})
+			releaseCommitGetRun := make(chan struct{})
+			var armCommit sync.Once
+			// Subscribe before x.Start() so this listener runs right after Takeover unlocks e.mu
+			// and right before x.onEvent calls x.revoke().
+			eng.SubscribeEvents(func(ev collabwire.CollabEvent) {
+				if ev.Kind != collabwire.CollabEventKindOwnerTakeover {
+					return
+				}
+				store.mu.Lock()
+				store.onGetRun = func(_ context.Context, _ collabwire.GroupRunID) {
+					armCommit.Do(func() {
+						close(inCommitGetRun)
+						<-releaseCommitGetRun
+					})
+				}
+				store.mu.Unlock()
+				close(releaseHost)
+				<-inCommitGetRun
+			})
+
+			x := startExecutor(t, eng, tr)
+			group := newRoundtableGroup(t, eng)
+			run, err := eng.StartRoundtable(ctx, collabwire.StartRoundtableRequest{
+				GroupID: group, Topic: "Review", AutoConfirm: true, InitiatedByID: "owner",
+				Policy: collabwire.RunPolicy{Mode: collabwire.RunPolicyModeRoundtable, ChairID: "host", ParticipantOrder: []collabwire.ParticipantID{"bob"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitStarted(t, tr.fakeTransport, "bob")
+			x.Wait()
+
+			done := make(chan error, 1)
+			if tc.advice {
+				x.Advise(group, run.ID, "English", func(err error) { done <- err })
+			} else {
+				x.Summarize(group, run.ID, "English", func(err error) { done <- err })
+			}
+			waitStarted(t, tr.fakeTransport, "host")
+
+			takeoverDone := make(chan error, 1)
+			go func() {
+				_, _, err := eng.Takeover(ctx, group, "owner", "interrupt during commit")
+				takeoverDone <- err
+			}()
+			if err := <-takeoverDone; err != nil {
+				t.Fatal(err)
+			}
+			close(releaseCommitGetRun)
+
+			chairErr := <-done
+			x.Wait()
+			if !errors.Is(chairErr, collabwire.ErrOwnerTookOver) {
+				t.Fatalf("chair error = %v, want %v", chairErr, collabwire.ErrOwnerTookOver)
+			}
+
+			tr.mu.Lock()
+			cancelled := append([]collabwire.GroupTurnID(nil), tr.cancelled...)
+			tr.mu.Unlock()
+			if len(cancelled) != 0 {
+				t.Fatalf("CancelTurn called after DispatchTurn already returned: %v", cancelled)
+			}
+
+			msgs, err := eng.listAllMessages(ctx, group)
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := msgs[len(msgs)-1]
+			if last.SenderID != "host" || !last.ReturnedAfterTakeover || last.Kind != collabwire.GroupMessageKindStatement || last.Text != "late chair answer" {
+				t.Fatalf("last message = %+v, want quarantined late chair reply", last)
+			}
+		})
 	}
 }

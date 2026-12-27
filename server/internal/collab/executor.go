@@ -244,6 +244,8 @@ func (x *Executor) runTurn(groupID collabwire.GroupID, runID collabwire.GroupRun
 			reason = collabwire.RunStopReasonTimeoutGuardrail
 		} else if errors.Is(err, ErrDispatchDenied) {
 			reason = collabwire.RunStopReasonDispatchDenied
+		} else if errors.Is(err, ErrGuardrailTripped) {
+			reason = collabwire.RunStopReasonCausalBudgetExhausted
 		}
 		x.logf("collab: turn %s of %s: %v", permit.TurnID, member.ParticipantID, err)
 		x.abandon(permit, reason, err.Error())
