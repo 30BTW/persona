@@ -118,6 +118,8 @@
 # variables below). The go test / go build / go vet and vitest commands first take a machine-wide slot of their kind
 # (scripts/heavy_slot.py; docs/operations/testing.md "Heavy build slots"), so parallel worktrees queue instead of
 # thrashing; the wait comes before the timeout, and a wait past PERSONA_HEAVY_SLOT_TIMEOUT is a TIMEOUT.
+# At most as many go checks run or queue at a time as there are go slots; the rest start as those end, so a change with
+# hundreds of packages does not put them all in line ahead of everyone else's next command.
 # While a step waits for a slot, the helper's "waiting for a <kind> slot" line, and the one when it gets the slot,
 # appear on stderr as they happen ("check-fast: <step>: waiting for a go slot (3 busy, up to 45m)").
 # Every check prints one PASS / FAIL / TIMEOUT / SKIP line with its duration, followed by a summary; a check that
@@ -500,28 +502,60 @@ schedule() {  # schedule <name> <function> <arg>
   echo "  queued: $1"
 }
 
-launch_all() {
-  local _i
-  for _i in "${!JOB_NAME[@]}"; do
-    (
-      # A TERM or HUP to the whole process group must not end the subshell (or the tee its steps start) before
-      # on_signal has frozen the checks under it; on_signal KILLs them itself (see there).
-      trap '' TERM HUP
-      JOB_STATUS=${JOB_STATUS[$_i]}
-      JOB_I=$_i
-      SECONDS=0
-      set +e
-      "${JOB_FN[$_i]}" "${JOB_ARG[$_i]}"
-      _rc=$?
-      if [ ! -s "$JOB_STATUS" ]; then
-        if [ "$_rc" -eq 0 ]; then
-          printf 'PASS\t0\t%s\t%s\n' "$SECONDS" "${JOB_NOTE:-}" > "$JOB_STATUS"
-        else
-          printf 'FAIL\t%s\t%s\texit %s\n' "$_rc" "$SECONDS" "$_rc" > "$JOB_STATUS"
-        fi
+launch() {  # launch <job number>
+  local _i=$1
+  (
+    # A TERM or HUP to the whole process group must not end the subshell (or the tee its steps start) before
+    # on_signal has frozen the checks under it; on_signal KILLs them itself (see there).
+    trap '' TERM HUP
+    JOB_STATUS=${JOB_STATUS[$_i]}
+    JOB_I=$_i
+    SECONDS=0
+    set +e
+    "${JOB_FN[$_i]}" "${JOB_ARG[$_i]}"
+    _rc=$?
+    if [ ! -s "$JOB_STATUS" ]; then
+      if [ "$_rc" -eq 0 ]; then
+        printf 'PASS\t0\t%s\t%s\n' "$SECONDS" "${JOB_NOTE:-}" > "$JOB_STATUS"
+      else
+        printf 'FAIL\t%s\t%s\texit %s\n' "$_rc" "$SECONDS" "$_rc" > "$JOB_STATUS"
       fi
-    ) 4>&2 > "${JOB_LOG[$_i]}" 2>&1 &  # fd 4: this script's stderr, for slot_lines' live lines
-    JOB_PID+=($!)
+    fi
+  ) 4>&2 > "${JOB_LOG[$_i]}" 2>&1 &  # fd 4: this script's stderr, for slot_lines' live lines
+  JOB_PID+=($!)
+}
+
+# launch_all starts every job at once, except that no more jobs with go steps run at a time than there are go slots.
+# Each has one step at a time, so that is also the most go commands this run has in the machine's queue. Without slots,
+# or with no limit on them, there is no queue to keep short. A job that waits here has not started: the summary's times
+# leave the wait out. It asks the shell which jobs still run (bash 3.2 has no wait -n), so a killed one counts as ended.
+launch_all() {
+  local _i _pid _live _count=0 _most=0 _go=() _go_pids=()
+  for _i in "${!JOB_NAME[@]}"; do
+    case "${JOB_FN[$_i]}" in
+      job_go|job_go_guards|job_go_vet|job_go_build|job_sdk_go) _go+=("$_i") ;;
+      *) launch "$_i" ;;
+    esac
+  done
+  if [ "${#_go[@]}" -gt 0 ] && [ "${PERSONA_HEAVY_SLOTS:-}" != 0 ] && [ "$HAVE_PY" -eq 1 ] && [ -f "$HEAVY_SLOT" ]; then
+    # A setting it cannot read is reported by each step's own call.
+    _most=$(python3 "$HEAVY_SLOT" count --kind go 2>/dev/null) || _most=0
+  fi
+  if [ "$_most" -gt 0 ] && [ "${#_go[@]}" -gt "$_most" ]; then
+    echo "check-fast: ${#_go[@]} go checks, at most $_most at a time"
+  fi
+  for _i in ${_go[@]+"${_go[@]}"}; do
+    while [ "$_most" -gt 0 ]; do
+      _live=" $(jobs -rp | tr '\n' ' ')"
+      _count=0
+      for _pid in ${_go_pids[@]+"${_go_pids[@]}"}; do
+        case "$_live" in *" $_pid "*) _count=$((_count + 1)) ;; esac
+      done
+      [ "$_count" -lt "$_most" ] && break
+      sleep 0.2
+    done
+    launch "$_i"
+    _go_pids+=($!)
   done
   for _i in "${!JOB_PID[@]}"; do wait "${JOB_PID[$_i]}" 2>/dev/null || true; done
 }

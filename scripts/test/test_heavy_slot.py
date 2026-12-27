@@ -213,6 +213,71 @@ class HeavySlotTests(unittest.TestCase):
             self.assertEqual(0, proc.wait(timeout=20))
         self.assertEqual(["A start", "A end", "C start", "C end", "E start", "E end"], self.events())
 
+    def waits_on(self, *waiters):
+        """The waiters are still in line after they looked at the slots again a few times."""
+        time.sleep(1)
+        self.assertEqual([None] * len(waiters), [proc.poll() for proc in waiters])
+
+    def test_a_count_raised_during_the_wait_lets_the_queue_go_in_order(self):
+        # The first in line kept the count it started to wait with, and held up everyone who came after the change.
+        for limit in ("total", "go"):
+            with self.subTest(limit=limit):
+                self.log.unlink(missing_ok=True)
+                self.release.unlink(missing_ok=True)
+                self.env.pop("PERSONA_HEAVY_SLOTS_GO", None)
+                self.configure({"go": 9, limit: 1})
+                holder = self.start_holder("go", "A")
+                waiters = [self.start_waiter("go", name) for name in "BC"]
+                self.configure("{")  # caught half-written: the last counts apply, and nobody gives up
+                self.waits_on(*waiters)
+                self.configure({"go": 9, limit: 2})
+                self.assertEqual([0, 0], [proc.wait(timeout=20) for proc in waiters])
+                self.assertEqual(["A start", "B start", "B end", "C start", "C end"], self.events())
+                self.release.touch()
+                self.assertEqual(0, holder.wait(timeout=20))
+
+    def test_a_count_lifted_during_the_wait_ends_it(self):
+        del self.env["PERSONA_HEAVY_SLOTS_GO"]
+        self.configure({"go": 1})
+        self.start_holder("go", "A")
+        waiter = self.start_waiter("go", "B")
+        self.configure({"go": 0})
+        self.assertEqual(0, waiter.wait(timeout=20))
+        self.assertEqual(["A start", "B start", "B end"], self.events())
+
+    def test_a_count_lowered_during_the_wait_applies_to_the_next_start(self):
+        del self.env["PERSONA_HEAVY_SLOTS_GO"]
+        self.configure({"go": 2})
+        self.start_holder("go", "A")
+        second_release = self.tmp / "second"
+        second = self.spawn("go", *self.holder("B", str(second_release)))
+        self.wait_for(lambda: "B start" in self.log_text(), "B never started")
+        waiter = self.start_waiter("go", "C")
+        self.configure({"go": 1})
+        self.waits_on(waiter)
+        second_release.touch()
+        self.assertEqual(0, second.wait(timeout=20))
+        self.waits_on(waiter)  # the slot B gave back is above the new count
+        self.release.touch()
+        self.assertEqual(0, waiter.wait(timeout=20))
+
+    def test_a_variable_still_wins_over_a_count_changed_during_the_wait(self):
+        self.configure({"go": 1})  # setUp's PERSONA_HEAVY_SLOTS_GO=1 is this waiter's count, whatever the file says
+        self.start_holder("go", "A")
+        waiter = self.start_waiter("go", "B")
+        self.configure({"go": 5})
+        self.waits_on(waiter)
+        self.release.touch()
+        self.assertEqual(0, waiter.wait(timeout=20))
+
+    def test_count_prints_the_slot_count_in_force(self):
+        self.configure({"web": 7, "gradle": 0})
+        del self.env["PERSONA_HEAVY_SLOTS_WEB"]
+        for kind, want in (("go", "1"), ("web", "7"), ("gradle", "0")):
+            done = subprocess.run([sys.executable, str(HELPER), "count", "--kind", kind], env=self.env,
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual((0, want + "\n", ""), (done.returncode, done.stdout, done.stderr))
+
     def test_a_nested_call_does_not_queue(self):
         # A web waiter is in line while the web slot is free: a new call stays behind it, a nested one takes it.
         self.slots.mkdir()
@@ -559,6 +624,21 @@ class HeavySlotTests(unittest.TestCase):
         self.assertEqual(124, code)
         self.assertIn("(1 busy; CPU 99% busy, over the 75% ceiling); did not run true", err)
 
+    def test_by_load_a_batch_is_no_slower_than_with_the_fixed_count(self):
+        # A gap after every start ran a batch of short commands almost one by one.
+        self.by_load(cpu=99, gap=60)
+        self.env["PERSONA_HEAVY_SLOTS_GO"] = "3"
+        for name in "ABC":
+            self.start_holder("go", name)
+        waiter = self.start_waiter("go", "D")
+        self.assertTrue(self.waiting_line("D").endswith(": a heavy build started less than 60s ago"))
+        self.assertEqual(["A start", "B start", "C start"], self.events())
+        self.release.touch()
+        self.assertEqual(0, waiter.wait(timeout=20))
+        # Memory still counts below the fixed count.
+        self.by_load(memory=20)
+        self.assertEqual(124, self.run_helper("go", "true", env={"PERSONA_HEAVY_SLOT_TIMEOUT": "0"})[0])
+
     def test_by_load_low_memory_holds_even_the_first_command(self):
         self.by_load(memory=20)
         waiter = self.start_waiter("go", "A")
@@ -581,7 +661,7 @@ class HeavySlotTests(unittest.TestCase):
 
     def held_since(self):
         """When the only running command started, from its slot's record."""
-        (record,) = heavy_slot.running(self.slots)
+        (record,) = heavy_slot.running(self.slots)["go"]
         return record["since"]
 
     def test_by_load_a_nested_call_never_waits(self):
@@ -610,7 +690,7 @@ class HeavySlotTests(unittest.TestCase):
         self.by_load()
         holder = self.start_holder("go", "A")
         self.by_load(cpu=90)
-        waiter = self.start_waiter("web", "B")
+        waiter = self.start_waiter("go", "B")
         done = subprocess.run([sys.executable, str(self.helper), "status"], env=self.env, capture_output=True,
                               text=True, timeout=30)
         self.assertEqual(0, done.returncode, done.stderr)
@@ -669,8 +749,18 @@ class MachineLoadTests(unittest.TestCase):
         now = time.time()
         for ages, waits in (((), False), ((300, 19), True), ((300, 21), False), ((-5,), False)):
             with self.subTest(ages=ages):
-                self.replace("running", lambda _directory: [{"since": now - age} for age in ages])
-                self.assertEqual(waits, bool(heavy_slot.no_room("unused", (75, 25))))
+                self.replace("running", lambda _directory: {"go": [{"since": now - age} for age in ages]})
+                self.assertEqual(waits, bool(heavy_slot.no_room("unused", "go", {"go": 1, "total": 0}, (75, 25))))
+
+    def test_only_above_the_fixed_counts_do_the_gap_and_the_cpu_matter(self):
+        self.replace("memory_gib", lambda: (100, 90))
+        self.replace("cpu_percent", lambda: 99)
+        for go, web, counts, waits in ((2, 0, {"go": 3, "total": 0}, False), (3, 0, {"go": 3, "total": 0}, True),
+                                       (2, 3, {"go": 3, "total": 0}, False), (2, 3, {"go": 3, "total": 5}, True),
+                                       (2, 3, {"go": 3, "total": 6}, False), (9, 9, {"go": 0, "total": 0}, False)):
+            with self.subTest(go=go, web=web, counts=counts):
+                self.replace("running", lambda _directory: {"go": [{}] * go, "web": [{}] * web})
+                self.assertEqual(waits, bool(heavy_slot.no_room("unused", "go", counts, (75, 25))))
 
 
 class HeavySlotDefaultsTests(unittest.TestCase):

@@ -3,11 +3,12 @@
 
     python3 scripts/heavy_slot.py run --kind xcode|gradle|go|web -- <command> [<argument>...]
     python3 scripts/heavy_slot.py status
+    python3 scripts/heavy_slot.py count --kind xcode|gradle|go|web
 
 run takes one of the kind's slots (an exclusive fcntl.flock on <dir>/<kind>.<n>.lock), runs the command as its child
 and gives the slot back when the child exits. When every slot is busy it waits, printing one line when it starts to
 wait, one when it gets a slot and one when it gives up. status lists every kind's slots, who holds them and who
-waits.
+waits. count prints a kind's slot count (0: no limit).
 
 Calls of one kind get their slots in the order they came. Each takes the next number, a <dir>/<kind>.ticket.<n> file it
 keeps locked until it has a slot or gives up, and tries for a slot only when no lower number is locked. The kernel drops
@@ -25,13 +26,15 @@ before the tickets takes any slot it finds free; it locks the same slot files, s
   PERSONA_HEAVY_SLOT_DIR=<dir>    the lock files' directory (default ~/Library/Caches/persona/slots on macOS, else
                                   $XDG_CACHE_HOME/persona/slots or ~/.cache/persona/slots)
 
-By load, go and web share one queue, and their counts and the total do not apply to them. The first in line starts when
-enough memory is available, the last heavy build started ADMISSION_GAP_SECONDS ago or more, and the CPU is under its
-ceiling. With no heavy build running only the memory counts, so other programs keeping the CPU busy cannot hold up every
-test. Nothing that runs is paused or ended. A system without /proc/meminfo's MemAvailable (macOS) keeps the counts.
+By load, go and web share one queue. The first in line starts when enough memory is available and either the fixed
+counts would let it start too (fewer of its kind run than its count, and fewer of all kinds than the total), or the
+last heavy build started ADMISSION_GAP_SECONDS ago or more and the CPU is under its ceiling. So with enough memory it
+is no slower than the counts, whatever other programs do to the CPU. Nothing that runs is paused or ended. A system
+without /proc/meminfo's MemAvailable (macOS) keeps the counts.
 
 <dir>/config.json, when it exists, holds this machine's own defaults, for callers whose PERSONA_* variables were
-stripped; a variable that is set wins. Every field is optional, a whole number, 0 for no limit:
+stripped; a variable that is set wins. The first in line reads it again before each try, so a new count applies to calls
+that already wait; what runs above a lowered count finishes. Every field is optional, a whole number, 0 for no limit:
 
   {"total": 4, "go": 2, "web": 2, "gradle": 1, "xcode": 1, "go_partitions_max": 6}
 
@@ -318,22 +321,32 @@ def tickets(directory, kind):
     return numbered(directory, f"{kind}.ticket.")
 
 
+def slot_counts(kind, env, directory, nested):
+    """{limit: slot count} for a call of the kind, as the settings are now. The kind comes first: a call its own kind
+    holds up then never touches the total, which every kind waits on."""
+    config = host_config(directory)
+    return {kind: slot_count(kind, env, config), TOTAL: 0 if nested else slot_count(TOTAL, env, config)}
+
+
 def running(directory):
-    """The records of the heavy builds of every kind that hold a slot."""
-    records = (locked_by(slot_path(directory, kind, index))
-               for kind in CORES_PER_SLOT for index in numbered(directory, f"{kind}.", ".lock"))
-    return [record for record in records if record is not None]
+    """{kind: the records of its heavy builds that hold a slot}."""
+    records = {kind: [locked_by(slot_path(directory, kind, index))
+                      for index in numbered(directory, f"{kind}.", ".lock")] for kind in CORES_PER_SLOT}
+    return {kind: [record for record in found if record is not None] for kind, found in records.items()}
 
 
-def no_room(directory, load):
-    """Why the machine's load does not allow one more go or web command now; None when it does."""
+def no_room(directory, kind, counts, load):
+    """Why one more command of the kind may not start by load now; None when it may. Below the fixed counts only the
+    memory can hold it up."""
     cpu_ceiling, memory_floor = load
     _, available = memory_gib()
     if available < memory_floor:
         return f"{available:.1f} GiB of memory available, under the {memory_floor:.1f} GiB floor"
-    starts = [record.get("since") or 0 for record in running(directory)]
-    if not starts:
+    builds = running(directory)
+    builds[TOTAL] = [record for found in builds.values() for record in found]
+    if all(not count or len(builds[name]) < count for name, count in counts.items()):
         return None
+    starts = [record.get("since") or 0 for record in builds[TOTAL]]
     if 0 <= time.time() - max(starts) < ADMISSION_GAP_SECONDS:
         return f"a heavy build started less than {ADMISSION_GAP_SECONDS}s ago"
     cpu = cpu_percent()
@@ -381,37 +394,46 @@ def take_slots(slots):
     return taken, None
 
 
-def acquire(directory, kind, limits, timeout, command, nested, load):
-    """(descriptors, seconds waited, None) with one slot of every limit ({name: slot count}) held, or (None, seconds
-    waited, what was in the way) when they did not all come free in time. A nested call tries once, past the queue. With
-    load (load_limits) the machine's load decides, and the slots only show what runs."""
-    slots = {name: [] for name in limits}
+def acquire(directory, kind, env, timeout, command, nested, load):
+    """(descriptors, seconds waited, None) with one slot of every limit (slot_counts) held, or (None, seconds waited,
+    what was in the way) when they did not all come free in time. A nested call tries once, past the queue. With load
+    (load_limits) the machine's load decides, and the slots only show what runs."""
+    counts = slot_counts(kind, env, directory, nested)
+    opened = {}  # path: descriptor
     held = []
     ticket = None
     queue = LOAD if load else kind
     start = time.monotonic()
     announced = False
     try:
-        for name, count in limits.items():
-            # By load, from the highest: a call that counts slots (without the setting, or of an older version of this
-            # script) only looks at the lowest ones, and would find them all taken.
-            for index in reversed(range(count)) if load else range(count):
-                slots[name].append(os.open(slot_path(directory, name, index), os.O_RDWR | os.O_CREAT, 0o600))
         if not nested:
             number, ticket = join_queue(directory, queue, command)
         while True:
-            taken, full, reason = None, next(iter(limits)), None
             first = nested or first_in_line(directory, queue, number)
+            if first:
+                try:
+                    counts = slot_counts(kind, env, directory, nested)
+                except SettingError:
+                    pass  # config.json is being written: the counts read last apply until it is whole again
+            limits = {name: count for name, count in counts.items() if count}
+            if load:
+                # One lock file for each command that runs; more than the cores, or a higher count, never helps.
+                limits = {kind: max(cores(), counts[kind])}
+            taken, full, reason = None, next(iter(limits), kind), None
             if load and not nested:
-                reason = no_room(directory, load) if first else "earlier calls are in line"
+                reason = no_room(directory, kind, counts, load) if first else "earlier calls are in line"
             if first and not reason:
-                taken, full = take_slots(slots)
-            if taken:
+                # By load, from the highest: a call that counts slots (without the setting, or of an older version of
+                # this script) only looks at the lowest ones, and would find them all taken.
+                taken, full = take_slots({name: [open_slot(opened, slot_path(directory, name, index))
+                                                 for index in (reversed(range(count)) if load else range(count))]
+                                          for name, count in limits.items()})
+            if taken is not None:  # empty when the counts were lifted during the wait
                 for fd in taken:  # before the ticket goes: the next in line reads when this one started
                     record_holder(fd, kind, command)
                 held = taken
                 return held, (time.monotonic() - start if announced else 0.0), None
-            busy = f"{len(running(directory)) if load else limits[full]} busy"
+            busy = f"{sum(map(len, running(directory).values())) if load else limits[full]} busy"
             left = start + (0 if nested else timeout) - time.monotonic()
             if left <= 0:
                 across = " across all kinds" if full == TOTAL else ""
@@ -426,10 +448,15 @@ def acquire(directory, kind, limits, timeout, command, nested, load):
     finally:
         if ticket is not None:
             os.close(ticket)
-        for fds in slots.values():
-            for fd in fds:
-                if fd not in held:
-                    os.close(fd)
+        for fd in opened.values():
+            if fd not in held:
+                os.close(fd)
+
+
+def open_slot(opened, path):
+    if path not in opened:
+        opened[path] = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    return opened[path]
 
 
 def record_holder(fd, kind, command):
@@ -575,14 +602,10 @@ def run(kind, command, env=None):
     directory = slot_dir(env)
     config = host_config(directory)
     held = held_kinds(env)
-    # The kind first: a call its own kind holds up then never touches the total, which every kind waits on.
-    counts = {kind: slot_count(kind, env, config), TOTAL: 0 if held else slot_count(TOTAL, env, config)}
-    limits = {name: count for name, count in counts.items() if count}
+    limited = any(slot_counts(kind, env, directory, bool(held)).values())
     load = load_limits(env) if kind in LOAD_KINDS else None
-    if load:
-        limits = {kind: cores()}  # one lock file for each command that runs; more than the cores never helps
     timeout = wait_timeout(env)
-    if not limits:
+    if not limited and not load:
         return exec_command(command)
     if fcntl is None:
         note("this platform has no fcntl (Windows): running without a slot")
@@ -591,7 +614,7 @@ def run(kind, command, env=None):
         return exec_command(command)  # the caller's slot of this kind covers it
     try:
         os.makedirs(directory, mode=0o700, exist_ok=True)
-        fds, waited, busy = acquire(directory, kind, limits, timeout, command, bool(held), load)
+        fds, waited, busy = acquire(directory, kind, env, timeout, command, bool(held), load)
     except OSError as error:
         note(f"cannot use the slot directory {directory} ({error.strerror}): running without a slot")
         return exec_command(command)
@@ -686,8 +709,15 @@ def main(argv=None):
     runner = commands.add_parser("run", help="run -- <command> [<argument>...] in a slot of its kind")
     runner.add_argument("--kind", required=True, choices=sorted(CORES_PER_SLOT))
     commands.add_parser("status", help="list the slots, their holders and who waits")
+    counter = commands.add_parser("count", help="print a kind's slot count (0: no limit)")
+    counter.add_argument("--kind", required=True, choices=sorted(CORES_PER_SLOT))
     args = parser.parse_args(argv)
     try:
+        if args.action == "count":
+            if command is not None:
+                parser.error("count takes no command")
+            print(slot_count(args.kind, os.environ, host_config(slot_dir(os.environ))))
+            return 0
         if args.action == "status":
             if command is not None:
                 parser.error("status takes no command")

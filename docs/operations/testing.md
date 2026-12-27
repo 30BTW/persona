@@ -1273,6 +1273,7 @@ instead (#10714):
 ```sh
 python3 scripts/heavy_slot.py run --kind xcode|gradle|go|web -- <command> [<argument>...]
 python3 scripts/heavy_slot.py status    # every kind's slots, who holds them and who waits, for how long
+python3 scripts/heavy_slot.py count --kind go    # that kind's slot count (0: no limit)
 ```
 
 - **Who takes one**: `scripts/app/sim.sh` for its xcodebuild (`xcode`), `scripts/app/android.sh` for every Gradle build
@@ -1285,6 +1286,10 @@ python3 scripts/heavy_slot.py status    # every kind's slots, who holds them and
   the summary counts the wait apart from the check's own time (`PASS     server go test ./... (95s, plus 140s waiting
   for a go slot)`). With `PERSONA_HEAVY_SLOTS=0`, or without `python3`, check-fast and `android.sh` run the command directly,
   without the helper.
+- **check-fast keeps its queue short**: at most as many of its go checks run or queue at a time as there are go slots
+  when it starts. The rest wait inside check-fast and start as those end, so a change with hundreds of packages does not
+  put hundreds of calls ahead of the next command. The summary's times leave that wait out. It also means that one
+  check-fast run by itself does not go above the go count in load mode; several together do.
 - **A slot** is an exclusive `fcntl.flock` on a lock file in a per-user cache directory
   (`~/Library/Caches/persona/slots` on macOS, else `$XDG_CACHE_HOME/persona/slots` or `~/.cache/persona/slots`;
   `PERSONA_HEAVY_SLOT_DIR` moves it). The helper holds the lock and runs the command as its child. The lock is not
@@ -1294,25 +1299,28 @@ python3 scripts/heavy_slot.py status    # every kind's slots, who holds them and
   2, 2, 3, 3). `PERSONA_HEAVY_SLOTS_<KIND>=<n>` sets one kind's count (`PERSONA_HEAVY_SLOTS_GO=1`; `0` is no limit).
   `PERSONA_HEAVY_SLOTS_TOTAL=<n>` also limits all kinds together (default `0`, no limit). A build then takes a slot of
   its kind and one of the total, both or neither; a kind without a limit of its own still counts towards the total.
-- **By load instead of a count** (`PERSONA_HEAVY_SLOTS_LOAD=1`, off by default): `go` and `web` commands start when the
-  machine has room, however many run. They share one queue, and only its first call looks at the machine. It starts
-  when:
-  - available memory is at least `PERSONA_HEAVY_SLOTS_LOAD_MEMORY` GiB (default a quarter of the machine's memory);
+- **By load beyond the counts** (`PERSONA_HEAVY_SLOTS_LOAD=1`, off by default): `go` and `web` commands start when the
+  machine has room, however many run. They share one queue, and only its first call looks at the machine. It never
+  starts while available memory is under `PERSONA_HEAVY_SLOTS_LOAD_MEMORY` GiB (default a quarter of the machine's
+  memory). With enough memory it starts at once where the fixed counts would let it: fewer of its kind run than its
+  count, and fewer of all kinds than the total, if there is one. A batch of short commands is therefore no slower than
+  with the counts, and other programs keeping the CPU busy cannot hold up every test. Above the counts it starts when:
   - the last heavy build still running started at least 20 seconds ago. A Go test compiles first and takes its memory
     after that, so a shorter gap would let several in before the first one shows;
   - the CPU, measured over two seconds from `/proc/stat`, is at most `PERSONA_HEAVY_SLOTS_LOAD_CPU` percent busy
     (default 75). The load average is not used: it lags by a minute.
 
-  With no heavy build running only the memory counts, so other programs keeping the CPU busy cannot hold up every test.
   The waiting line ends in the reason (`…, up to 45m): CPU 91% busy, over the 75% ceiling`), and `status` shows the
   readings and limits. Nothing that runs is paused or ended, so a test that grows later can still pass a limit.
-  `PERSONA_HEAVY_SLOTS_GO`, `_WEB` and `_TOTAL` do not apply to these calls; `xcode` and `gradle` keep their counts, and
+  A count of 0 (no limit) leaves only the memory to hold that kind up. `xcode` and `gradle` keep their counts, and
   `PERSONA_HEAVY_SLOTS=0` still turns everything off. A worktree whose script is older, or a caller without the setting,
   goes by its count on top of what runs by load, so set the variables where every shell and Agent on the machine gets
   them. Without `/proc` (macOS) the counts apply.
 - **This machine's defaults**: `config.json` in the slot directory holds the counts for callers whose `PERSONA_*`
-  variables were stripped on the way. Every field is optional, and a variable that is set wins. A file that is not valid
-  stops the helper with exit 125.
+  variables were stripped on the way. Every field is optional, and a variable that is set wins. A file that is not
+  valid stops the helper with exit 125. The first call in line reads the file again before each try, so a changed count
+  applies to calls that already wait. After a lowered one, what already runs finishes, and new calls take only the
+  slots below it. A call that reads the file while it is being written goes on with the counts it had.
 
   ```json
   {"total": 4, "go": 2, "web": 2, "gradle": 1, "xcode": 1, "go_partitions_max": 6}
@@ -1332,6 +1340,9 @@ python3 scripts/heavy_slot.py status    # every kind's slots, who holds them and
   suspended one (Ctrl-Z) keeps it and holds up those behind it. With a total, the first in line of each kind compete for
   it. A worktree whose script is older than the tickets still takes any slot it finds free, ahead of the queue; the slot
   counts hold for both, the order only among newer ones, so merge `main` into a worktree that builds often.
+  Callers whose variables set different counts share the queue too: a first call with a lower count waits until one of
+  its own slots comes free, and those behind it wait with it even when their higher count has room. Set the counts in
+  `config.json`, which every caller reads, and not in some shells only.
 - **Nested calls never wait or queue**: the command's environment names the slot it holds (`PERSONA_HEAVY_SLOT_HELD`).
   A call of the same kind inside it runs at once; one of another kind takes a free slot or runs without one, and never
   counts towards the total again. Nothing waits for a slot while it holds one, so slots cannot deadlock.
