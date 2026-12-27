@@ -634,7 +634,7 @@ func (s *stateFile) restoreLaunch(id string, prev sessionState, had bool, launch
 		runtimeextras.MergeReadonlyBinding(&v.EnforceReadonlyRuntime, &v.EnforceReadonlyOSSandbox, prev.EnforceReadonlyRuntime, prev.EnforceReadonlyOSSandbox)
 		v.MCPPolicy = cloneAgentMCPPolicy(prev.MCPPolicy)
 	} else {
-		v.Launcher, v.Model, v.ModelFingerprint = launcher, "", ""
+		v.Launcher, v.Model, v.ModelFingerprint, v.ModelEffort = launcher, "", "", ""
 	}
 	v.PendingSwitch = nil
 	s.storeAndUnlock(id, v)
@@ -664,7 +664,7 @@ func (s *stateFile) adoptSwitch(id string, v sessionState) {
 		cur.EngineHistory, cur.PendingHandoff = v.EngineHistory, v.PendingHandoff // a switch to another engine (engine_switch.go)
 		cur.MCPPolicy = cloneAgentMCPPolicy(v.MCPPolicy)
 		cur.EngineRuntime = v.EngineRuntime
-		cur.RemoteAgent = cur.RemoteAgent || v.RemoteAgent
+		cur.RemoteAgent, cur.Visitor = cur.RemoteAgent || v.RemoteAgent, cur.Visitor || v.Visitor
 		if len(v.SegmentInputs) > 0 {
 			cur.SegmentInputs = assistant.Merge(cur.SegmentInputs, v.SegmentInputs)
 		}
@@ -1178,6 +1178,46 @@ func (s *stateFile) bindPane(id, pane string, bindings sync.Locker, bind func() 
 	bindings.Unlock()
 	if persist != nil {
 		persist(id, v)
+	}
+}
+
+// movePane has id's record name pane, taking over all of st if there is one, and takes the pane off the records of left,
+// unless bound, asked under the bindings' lock, says the pane is another's by now. It keeps bindPane's order.
+func (s *stateFile) movePane(id, pane string, st *sessionState, left []string, bindings sync.Locker, bound func() bool) {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	var writes []func()
+	stage := func(id string, initial *sessionState, change func(v *sessionState) bool) {
+		if v, persist, _ := s.updateRecordLocked(id, initial, change); persist != nil {
+			writes = append(writes, func() { persist(id, v) })
+		}
+	}
+	bindings.Lock()
+	if bound() {
+		stage(id, &sessionState{}, func(v *sessionState) bool {
+			if st == nil {
+				return v.moveTo(pane)
+			}
+			next := *st
+			next.Pane = pane
+			next, ok := s.preserveLocked(id, next)
+			s.indexStartAlias(id, next.LaunchTranscript)
+			*v = next
+			return ok
+		})
+		for _, old := range left {
+			stage(old, nil, func(v *sessionState) bool {
+				held := old != id && v.Pane == pane
+				if held {
+					v.Pane = ""
+				}
+				return held
+			})
+		}
+	}
+	bindings.Unlock()
+	for _, write := range writes {
+		write()
 	}
 }
 

@@ -28,8 +28,8 @@ var recordFieldRules = []struct{ load, put, adopt, restore, fields string }{
 	{"both", "both", "both", "both", "BoundaryConstraints"},
 	{"own|in", "own|in", "own|in", "own|in", "DispatchReadonly EnforceReadonlyRuntime"},
 	{"own", "in", "own", "own", "EnforceReadonlyOSSandbox"},
-	{"own|in", "own|in", "own|in", "own", "RemoteAgent"},
-	{"own|in", "own|in", "own", "own", "Visitor Guest GuestKind GuestRoomID RevokedGuestRoomID"},
+	{"own|in", "own|in", "own|in", "own", "RemoteAgent Visitor"},
+	{"own|in", "own|in", "own", "own", "Guest GuestKind GuestRoomID RevokedGuestRoomID"},
 	{"both", "both", "both", "own", "ContentTaint"},
 	{"own", "own|in", "own", "own", "contentTaintCleared GuestWebRead"},
 	// What a start and a switch decide.
@@ -234,7 +234,10 @@ func TestStateFieldsWithOneRecord(t *testing.T) {
 		write func(*stateFile)
 		want  func(*sessionState)
 	}{
-		"restore":  {func(s *stateFile) { s.restoreLaunch(recordFieldID, sessionState{}, false, "back") }, func(v *sessionState) { v.Launcher, v.Model, v.ModelFingerprint, v.PendingSwitch = "back", "", "", nil }},
+		"restore": {func(s *stateFile) { s.restoreLaunch(recordFieldID, sessionState{}, false, "back") },
+			func(v *sessionState) {
+				v.Launcher, v.Model, v.ModelFingerprint, v.ModelEffort, v.PendingSwitch = "back", "", "", "", nil
+			}},
 		"put back": {func(s *stateFile) { s.putBack(recordFieldID, sessionState{}, false) }, func(v *sessionState) { v.EngineHistory, v.PendingSwitch = nil, nil }},
 	} {
 		s, want := newState(), full

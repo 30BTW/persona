@@ -213,6 +213,12 @@ func (n *Node) bindPaneSeen(pane, id string, seen func() time.Time) {
 	}
 }
 
+// savePaneMove writes what a scan found, once it has let go of n.mu: pane is id's and not left's any more. id takes over
+// the record st, or, with none, keeps its own. A session bound to the pane since then has written its own.
+func (n *Node) savePaneMove(pane, id string, st *sessionState, left ...string) {
+	n.state.movePane(id, pane, st, left, &n.mu, func() bool { return n.panes.Session(pane) == id })
+}
+
 // forgetPane drops every binding of pane, a tab the engine just made: the node's, with a row that waited there, and the
 // pane an older session's record keeps, which the hub hands back on every connection (stateFile.panes). herdr numbers its
 // workspaces again after a restart: a Codex started there was listed as the older session, left as an extra row (#14682).

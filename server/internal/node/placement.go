@@ -916,7 +916,9 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 		}
 		w := n.watchManualCodexLocked(a)
 		m[w.ID()] = a
-		moved = append(moved, func() { n.saveManualCodexWait(w) })
+		moved = append(moved, func() { // for a restart, unless its thread was identified or its pane went by now
+			n.savePaneMove(w.Pane(), w.ID(), &sessionState{Cwd: w.Cwd(), StartedAt: w.Began()})
+		})
 	}
 	// A pane that now runs another session than it did: rare, and the first thing to look at when a session drops off
 	// the live list while its agent runs (#5463: a tmux worker took its manager's pane).
@@ -952,46 +954,12 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 			// The pane is the session's now: herdr's restore and a later send find the real id (herdrresume.go stays
 			// out of a fallback id it cannot resume).
 			prevBound := n.panes.Relabel(a.PaneID, id)
-			movedOld, movedPrev, movedID, movedPane := old, prevBound, id, a.PaneID
+			// A manual Cursor pane has no start record: only the pane binding is kept, so a node restart restores
+			// cursor-cli-<uuid> without marking the session as StartedByPersona.
 			if st, ok := n.state.get(old); ok {
-				st.Pane = a.PaneID
-				movedSt := st
-				moved = append(moved, func() {
-					n.state.put(movedID, movedSt)
-					for _, stale := range []string{movedOld, movedPrev} {
-						if stale == "" || stale == movedID {
-							continue
-						}
-						n.state.update(stale, func(v *sessionState) bool {
-							if v.Pane != movedPane {
-								return false
-							}
-							v.Pane = ""
-							return true
-						})
-					}
-				})
+				moved = append(moved, func() { n.savePaneMove(a.PaneID, id, &st, old, prevBound) })
 			} else if a.Agent == cursorAgent {
-				// Manual Cursor pane (no prior Persona start record): persist only the pane binding so a node
-				// restart restores cursor-cli-<uuid> without marking the session as StartedByPersona.
-				moved = append(moved, func() {
-					n.state.updateOrCreate(movedID, sessionState{}, func(v *sessionState) bool {
-						if v.Pane == movedPane {
-							return false
-						}
-						v.Pane = movedPane
-						return true
-					})
-					if movedPrev != "" && movedPrev != movedID {
-						n.state.update(movedPrev, func(v *sessionState) bool {
-							if v.Pane != movedPane {
-								return false
-							}
-							v.Pane = ""
-							return true
-						})
-					}
-				})
+				moved = append(moved, func() { n.savePaneMove(a.PaneID, id, nil, prevBound) })
 			}
 			if l, ok := n.launches[a.PaneID]; ok && l.ID == old {
 				l.ID = id
@@ -1008,7 +976,6 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 			// Keep n.panes and persisted pane binding pointing at the pane's current Cursor conversation (first link
 			// or /new / /resume). Never carry over task/model/history metadata from a different prior conversation.
 			prevBound := n.panes.Relabel(a.PaneID, id)
-			movedOld, movedPrev, movedID, movedPane := was[a.PaneID], prevBound, id, a.PaneID
 			if l, ok := n.launches[a.PaneID]; ok && l.Agent == cursorAgent && l.ID != id {
 				prevLaunchID := l.ID
 				l.ID = id
@@ -1016,7 +983,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 				n.launches[a.PaneID] = l
 				movedLaunch := l
 				moved = append(moved, func() {
-					n.reportCursorResumeMove(movedPane, prevLaunchID, movedID, movedLaunch)
+					n.reportCursorResumeMove(a.PaneID, prevLaunchID, id, movedLaunch)
 				})
 			}
 			// After a node restart the pane may be linked on its first listing, so it never passes through the
@@ -1026,41 +993,11 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 				_, linked := n.state.get(id)
 				if st, ok := n.state.get(prevBound); ok && !linked && st.Pane == a.PaneID {
 					n.idAlias[prevBound] = paneAlias{id: id, pane: a.PaneID}
-					movedSt := st
-					moved = append(moved, func() {
-						n.state.put(movedID, movedSt)
-						n.state.update(movedPrev, func(v *sessionState) bool {
-							if v.Pane != movedPane {
-								return false
-							}
-							v.Pane = ""
-							return true
-						})
-					})
+					moved = append(moved, func() { n.savePaneMove(a.PaneID, id, &st, prevBound) })
 					continue
 				}
 			}
-			moved = append(moved, func() {
-				n.state.updateOrCreate(movedID, sessionState{}, func(v *sessionState) bool {
-					if v.Pane == movedPane {
-						return false
-					}
-					v.Pane = movedPane
-					return true
-				})
-				for _, stale := range []string{movedOld, movedPrev} {
-					if stale == "" || stale == movedID {
-						continue
-					}
-					n.state.update(stale, func(v *sessionState) bool {
-						if v.Pane != movedPane {
-							return false
-						}
-						v.Pane = ""
-						return true
-					})
-				}
-			})
+			moved = append(moved, func() { n.savePaneMove(a.PaneID, id, nil, was[a.PaneID], prevBound) })
 		}
 	}
 	for pane, thread := range n.panes.Manuals() {

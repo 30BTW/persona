@@ -206,15 +206,6 @@ func (n *Node) watchManualCodexLocked(a host.Agent) *panes.Wait {
 	return w
 }
 
-// saveManualCodexWait records the temporary binding for a restart, after the snapshot releases n.mu. If the thread
-// was identified or its pane disappeared during this write, leave the temporary record unbound.
-func (n *Node) saveManualCodexWait(w *panes.Wait) {
-	n.state.put(w.ID(), sessionState{Pane: w.Pane(), Cwd: w.Cwd(), StartedAt: w.Began()})
-	if n.codexWaitByID(w.ID()) != w {
-		n.state.setPane(w.ID(), "")
-	}
-}
-
 // lookForWaitsLocked starts looking for the threads of the waiting rows, one just added; the caller holds n.mu.
 func (n *Node) lookForWaitsLocked() {
 	if !n.codexWaitLooking {

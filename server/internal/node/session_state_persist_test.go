@@ -312,6 +312,9 @@ func TestStatePersistenceNeverLoosensRestrictions(t *testing.T) {
 				persist()
 			}
 		},
+		"scan": func(s *stateFile, id, other string, v sessionState) {
+			s.movePane(id, "w1:p1", &v, []string{other}, new(sync.Mutex), func() bool { return true })
+		},
 		"revoke": func(s *stateFile, id, _ string, v sessionState) { s.revokeGuest(id, v.GuestKind) },
 		"delete": func(s *stateFile, id, _ string, _ sessionState) { s.delete(id) },
 	}
@@ -387,11 +390,11 @@ func combinedRestrictions(op string, cur, v sessionState) sessionState {
 	} else if v.EnforceReadonlyRuntime == cur.EnforceReadonlyRuntime {
 		cur.EnforceReadonlyOSSandbox = cur.EnforceReadonlyOSSandbox && v.EnforceReadonlyOSSandbox
 	}
-	cur.RemoteAgent = cur.RemoteAgent || op != "restore" && v.RemoteAgent
+	cur.RemoteAgent, cur.Visitor = cur.RemoteAgent || op != "restore" && v.RemoteAgent, cur.Visitor || op != "restore" && v.Visitor
 	if op == "adopt" || op == "restore" {
-		return cur // the switch's own visitor and guest marks are not taken
+		return cur // the switch's own guest marks are not taken
 	}
-	cur.Visitor, cur.GuestKind = cur.Visitor || v.Visitor, cmp.Or(specificGuestKind(cur.GuestKind, v.GuestKind), cur.GuestKind, v.GuestKind)
+	cur.GuestKind = cmp.Or(specificGuestKind(cur.GuestKind, v.GuestKind), cur.GuestKind, v.GuestKind)
 	if op == "load" && v.Guest != nil && len(v.Guest) == 0 {
 		cur.Guest, cur.GuestKind = v.Guest, cmp.Or(specificGuestKind(cur.GuestKind), "revoked")
 	} else if cur.Guest == nil {
@@ -449,6 +452,26 @@ func TestRestartRestoresTheBindings(t *testing.T) {
 			}
 		}
 	})
+}
+
+// checkedLock is a lock of the bindings that runs its check as it is let go of.
+type checkedLock func()
+
+func (checkedLock) Lock()     {}
+func (c checkedLock) Unlock() { c() }
+
+// Nothing can come between a binding, or a scan's look at it, and the record: that changes before the bindings' lock goes.
+func TestRecordsChangeUnderTheBindingsLock(t *testing.T) {
+	s := newState()
+	lock := checkedLock(func() {
+		if s.Sessions["a"].Pane != "p" || s.persistMu.TryLock() {
+			t.Errorf("let go of the bindings with the record in %q", s.Sessions["a"].Pane)
+		}
+		s.Sessions["a"] = sessionState{}
+	})
+	s.Sessions["a"] = sessionState{}
+	s.bindPane("a", "p", lock, func() time.Time { return time.Time{} })
+	s.movePane("a", "p", nil, nil, lock, func() bool { return true })
 }
 
 // Two records can name one pane. After a restart it is the session's that was bound there last, whichever started later. A
