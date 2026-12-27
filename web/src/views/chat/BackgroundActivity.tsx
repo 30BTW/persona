@@ -38,6 +38,14 @@ import { useTranscript } from "./useTranscript";
 const NO_FEED: FeedItem[] = [];
 const NO_SUBAGENTS: never[] = [];
 
+// The on-demand detail chunks the programmatic landing paths await (the same chunks WorkGroup loads behind its
+// on-demand descriptors). Loading them keeps ActionRow/WorkflowCallCard/TaskCard off the first screen; allSettled
+// keeps the round fallback usable when one chunk cannot load.
+const loadWorkDetails = async () => {
+  const { workActionRow, workWorkflowCard, workTaskCard } = await import("./WorkGroup");
+  return Promise.allSettled([workActionRow.load(), workWorkflowCard.load(), workTaskCard.load()]);
+};
+
 function roundTimestamp(line: { start?: string; lines: { kind: string; seg?: { answer?: { ts?: string }; end?: string; user?: { ts?: string }; start?: string }; item?: { ts?: string } }[] }, feed: readonly FeedItem[]): string | undefined {
   let best: string | undefined = line.start;
   const consider = (ts?: string) => {
@@ -299,20 +307,43 @@ function ActivityBody({ mid, sid, updatedAt, rev, live, collaborationRoles, focu
   }, [ctx.scope, focusTarget, focusedRoundId, mergedTranscript, seedExhaustedEarlier, tr.expandFold, tr.firstRead, tr.hasMore, tr.loadEarlier, tr.loading, tr.loadingEarlier]);
   useEffect(() => {
     if (!focusTarget?.itemId || !focusedRoundId || landedNonceRef.current === focusTarget.nonce) return;
-    const stopReveal = revealItem(ctx.scope, focusTarget.itemId);
-    const frame = requestAnimationFrame(() => {
-      const root = bodyRef.current;
-      if (!root) return;
-      const esc = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape : (s: string) => s;
-      const exact = root.querySelector<HTMLElement>(`[data-items~="${esc(focusTarget.itemId)}"]`);
-      const target = exact ?? root.querySelector<HTMLElement>(`[data-background-round="${esc(focusedRoundId)}"]`);
-      if (target) {
-        landedNonceRef.current = focusTarget.nonce;
-        target.scrollIntoView?.({ block: "center", behavior: "auto" });
+    const { itemId, nonce } = focusTarget;
+    const roundId = focusedRoundId;
+    // Each effect run owns one landing attempt; a newer request or unmount cancels this one so a late chunk never
+    // focuses a row for a superseded target (#43969).
+    let cancelled = false;
+    const stopReveal = revealItem(ctx.scope, itemId);
+    const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const escape = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape : (s: string) => s;
+    const land = (el: HTMLElement) => {
+      landedNonceRef.current = nonce;
+      el.scrollIntoView?.({ block: "center", behavior: "auto" });
+    };
+    void (async () => {
+      // The tool/workflow/task rows mount from on-demand chunks behind the opened summary; wait for the chunks and
+      // their commit before reading the exact row, as jump-to-call and plan-step-anchors do.
+      await loadWorkDetails();
+      if (cancelled) return;
+      let exact: HTMLElement | null = null;
+      for (let frame = 0; frame < 20; frame++) {
+        await nextFrame();
+        if (cancelled) return;
+        const root = bodyRef.current;
+        if (!root) return;
+        exact = root.querySelector<HTMLElement>(`[data-items~="${escape(itemId)}"]`);
+        if (exact) {
+          land(exact);
+          return;
+        }
       }
-    });
+      const root = bodyRef.current;
+      if (!root || cancelled || landedNonceRef.current === nonce) return;
+      // The chunks settled but the exact row is absent (folded away or a failed chunk): keep the round fallback.
+      const round = root.querySelector<HTMLElement>(`[data-background-round="${escape(roundId)}"]`);
+      if (round) land(round);
+    })();
     return () => {
-      cancelAnimationFrame(frame);
+      cancelled = true;
       stopReveal();
     };
   }, [ctx.scope, focusTarget?.itemId, focusTarget?.nonce, focusedRoundId]);
