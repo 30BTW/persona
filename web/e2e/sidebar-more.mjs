@@ -1,4 +1,6 @@
 // More's automatic visibility (#18009), with synthetic extension pages and hub navigation, never a live account.
+// The mock hub does not negotiate navigation_sidebar_visibility_v2, so the built-in Knowledge page is opted in through
+// the local persona.sidebar-enabled-pages key (#44362); the unified card then places it under More via pages.hidden.
 // Start the mock with MOCK_EXTENSIONS=1 MOCK_EXTENSION_COLUMNS=1 and a web origin pointed at it.
 // node web/e2e/sidebar-more.mjs <loopback web URL> <artifact directory> [Chromium executable]
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -16,6 +18,15 @@ const watchdog = setTimeout(() => {
   process.exit(124);
 }, 180_000);
 const root = base.replace(/\/$/, "");
+// The two extension pages the mock serves with MOCK_EXTENSIONS=1 MOCK_EXTENSION_COLUMNS=1. They stay in the sidebar
+// list so the only page waiting under More is the legacy-hidden Knowledge page.
+const extensionPages = ["p:example-gateway/usage", "p:example-today/today"];
+const pagesRecord = (legacyMore) => ({
+  order: [],
+  shown: [...extensionPages],
+  hidden: ["kb"],
+  ...(legacyMore ? { more: false } : {}),
+});
 const results = [];
 const check = (name, ok, detail) => {
   results.push({ name, ok: Boolean(ok), detail });
@@ -28,6 +39,8 @@ async function device({ width = 1440, height = 900, theme = "light", size = "sta
   await context.addInitScript(({ theme, size }) => {
     localStorage.setItem("persona.theme", theme);
     localStorage.setItem("persona.language", "zh-Hans");
+    // Built-in pages are hidden by default (#44362); opt Knowledge in so it can start under More.
+    localStorage.setItem("persona.sidebar-enabled-pages", JSON.stringify(["kb"]));
     if (size !== "standard") localStorage.setItem("persona.text-size", size);
   }, { theme, size });
   await context.route("**/*", (route) => (new URL(route.request().url()).origin === new URL(root).origin ? route.continue() : route.abort()));
@@ -44,8 +57,8 @@ const navigation = (p, method, body) => p.evaluate(async ([method, body]) => {
 }, [method, body]);
 const prefs = (p) => p.evaluate(() => JSON.parse(localStorage.getItem("sidebar.pages") ?? "{}"));
 const more = (p) => p.locator('[data-sidebar-rows] button[aria-expanded]').filter({ hasText: "更多" });
-async function settingsGroup(p, width) {
-  await p.goto(root + (width < 640 ? "/settings?tab=general" : "/settings"));
+async function settingsGroup(p) {
+  await p.goto(`${root}/settings?tab=appearance`);
   const group = p.locator('[data-settings-group="sidebar-pages"]');
   await group.waitFor();
   return group;
@@ -55,16 +68,16 @@ let failed = false;
 try {
   const laptop = await device();
   const { p } = laptop;
-  await navigation(p, "PUT", { pages: { order: [], shown: [], hidden: ["kb"] } });
+  await navigation(p, "PUT", { pages: pagesRecord(false) });
   await p.waitForFunction(() => JSON.parse(localStorage.getItem("sidebar.pages") ?? "{}").hidden?.includes("kb"));
   await p.reload();
   await p.locator('[data-sidebar-rows]').waitFor();
   await p.waitForFunction(() => JSON.parse(localStorage.getItem("sidebar.pages") ?? "{}").hidden?.includes("kb"));
   await more(p).waitFor();
   check("More is visible while it holds a page", await more(p).getAttribute("aria-expanded") === "false" && (await more(p).textContent()).includes("更多"), await more(p).textContent());
-  check("Settings stays fixed", await p.locator('[data-sidebar-rows] a').filter({ hasText: "设置" }).count() > 0);
+  check("Settings starts hidden in the sidebar by default (#44362)", await p.locator("[data-page-list] a").filter({ hasText: "设置" }).count() === 0);
 
-  await navigation(p, "PUT", { pages: { order: [], shown: [], hidden: ["kb"], more: false } });
+  await navigation(p, "PUT", { pages: pagesRecord(true) });
   await p.reload();
   await p.locator('[data-sidebar-rows]').waitFor();
   await p.waitForFunction(() => JSON.parse(localStorage.getItem("sidebar.pages") ?? "{}").hidden?.includes("kb"));
@@ -81,14 +94,16 @@ try {
   await p.waitForURL(`${root}/kb`);
   check("a direct link still opens its page", new URL(p.url()).pathname === "/kb");
 
-  const group = await settingsGroup(p, 1440);
+  const group = await settingsGroup(p);
   check("Settings has no hide-More control", await group.locator("[data-sidebar-more]").count() === 0);
   check("Settings has no Show More copy", !(await group.textContent()).includes("显示「更多」"));
+  check("Settings starts hidden in the unified placement card", await group.locator('li[data-page="settings"]').getAttribute("data-page-state") === "hidden");
 
-  const kbSwitch = group.locator('button[role="switch"][aria-label="在侧边栏显示「知识库」"]');
-  check("the page can return to the normal list", await kbSwitch.getAttribute("aria-checked") === "false");
+  const kbRow = group.locator('li[data-page="kb"]');
+  const kbSidebar = kbRow.locator('[role="radio"][data-placement-option="sidebar"]');
+  check("the page starts under More", await kbRow.getAttribute("data-page-state") === "more" && (await kbSidebar.getAttribute("aria-checked")) === "false");
   const update = p.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/navigation" && response.request().method() === "PUT");
-  await kbSwitch.click();
+  await kbSidebar.click();
   const savedLayout = await update;
   check("the layout write round-trips the legacy More choice", (await savedLayout.json()).pages?.more === false);
   await p.waitForFunction(() => JSON.parse(localStorage.getItem("sidebar.pages") ?? "{}").hidden?.length === 0);
@@ -100,7 +115,7 @@ try {
   for (const theme of ["light", "dark"]) {
     for (const width of [1440, 390]) {
       const d = await device({ width, height: width === 1440 ? 900 : 844, theme, size: width === 1440 && theme === "dark" ? "large" : "standard" });
-      await navigation(d.p, "PUT", { pages: { order: [], shown: [], hidden: ["kb"], more: false } });
+      await navigation(d.p, "PUT", { pages: pagesRecord(true) });
       await d.p.reload();
       await d.p.locator('[data-sidebar-rows]').waitFor();
       await d.p.waitForFunction(() => JSON.parse(localStorage.getItem("sidebar.pages") ?? "{}").hidden?.includes("kb"));
@@ -112,7 +127,7 @@ try {
         check(`${theme} wide: More's row is present`, await more(d.p).count() === 1);
       }
       await d.p.screenshot({ path: join(shots, `sidebar-${theme}-${width}.png`) });
-      const panel = await settingsGroup(d.p, width);
+      const panel = await settingsGroup(d.p);
       await panel.scrollIntoViewIfNeeded();
       await d.p.screenshot({ path: join(shots, `setting-${theme}-${width}.png`) });
       await d.context.close();

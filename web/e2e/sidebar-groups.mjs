@@ -38,6 +38,12 @@ async function device({ width, height, theme = "light" }) {
   await context.addInitScript((theme) => {
     localStorage.setItem("persona.theme", theme);
     localStorage.setItem("persona.language", "zh-Hans");
+    // The mock hub lacks navigation_sidebar_visibility_v2; built-in pages are hidden by default (#44362), so opt the
+    // catalog's built-in pages in locally before the run assigns them groups and placement.
+    localStorage.setItem(
+      "persona.sidebar-enabled-pages",
+      JSON.stringify(["settings", "home", "inbox", "messages", "starred", "workspace-board", "todos", "review-center", "tasks", "routines", "kb", "machines", "published"]),
+    );
   }, theme);
   await context.route("**/*", (route) => (new URL(route.request().url()).origin === new URL(root).origin ? route.continue() : route.abort()));
   const p = await context.newPage();
@@ -108,11 +114,12 @@ try {
     check("an extension's nav_page comes in under the group it names", drawn.some(([t, pages]) => t === "工作台" && pages.includes("Today")), drawn);
 
     const group = await editor(p);
-    // the extensions' pages past the first three wait under More: put them in the list
+    // the extensions' pages past the first three wait under More: put them in the sidebar list
     // (pages switched on by hand count toward the three, so every extension page is switched on, the ones in the list too)
     for (let pass = 0; pass < 2; pass++) {
-      for (const on of await group.locator('li[data-page^="p:"] [role="switch"]').all()) {
-        if ((await on.getAttribute("aria-checked")) !== "true") await on.click();
+      const sidebarRadio = group.locator('li[data-page^="p:"] [role="radio"][data-placement-option="sidebar"]');
+      for (const radio of await sidebarRadio.all()) {
+        if ((await radio.getAttribute("aria-checked")) !== "true") await radio.click();
       }
     }
     await newGroup(p, group, "Life");

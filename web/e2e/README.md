@@ -172,7 +172,8 @@ node web/e2e/sidebar-more.mjs <loopback-web-origin> <artifact-directory> [Chromi
 
 Against an exclusively owned mock-backed web server, in Simplified Chinese. More appears while it holds a page and hides
 when empty. A stored `more: false` choice from an older client is ignored, the page stays under More and opens from there,
-and a direct link still opens. Settings has no Show More switch. Light and dark screenshots of the wide sidebar, phone
+and a direct link still opens. Settings has no separate hide-More control; the unified Sidebar pages card only places
+each page in Sidebar, More or Hidden. Light and dark screenshots of the wide sidebar, phone
 drawer and setting, plus large text, and `results.json`, go to the artifact directory; a 180-second watchdog ends the run.
 
 ```sh

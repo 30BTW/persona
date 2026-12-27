@@ -11,7 +11,7 @@
 | 1. 缺省或空的 `sidebar_enabled` 下，全部内置页（非 `p:` 前缀，含侧边栏 `settings` 行）默认不出现在侧边栏与「更多」中，仅扩展页默认可见。 | `docs/protocol/protocol.md` "Navigation"、`server/internal/assistant/navprefs/sidebar.go`、`web/src/lib/sidebar-pages.ts` (`arrangeSections`) | `fresh_account_all_builtin_hidden` |
 | 2. 已升级的老账号即便保留历史 `pages`（`order`/`shown`/`hidden`/`groups`/`assign`）与 `sidebar_omitted`，在未显式写入 `sidebar_enabled` 前仍全部隐藏内置页；不得从旧 `pages.shown` 自动推断开启。 | `docs/protocol/protocol.md` "Navigation"、`server/internal/assistant/navprefs/navprefs.go` (`Apply`) | `upgraded_account_with_legacy_pages_arrangement_hides_all_builtin` |
 | 3. 显式写入 `sidebar_enabled` 的内置页（含 `settings`）按既有 `pages` 排序与 `shown`/`hidden`/分组归属渲染；扩展页仍由 `sidebar_omitted` 控制隐藏。 | `server/internal/assistant/navprefs/sidebar.go` (`EditSidebarEnabled`)、`web/src/lib/sidebar-pages.ts` (`arrangeSections`) | `explicit_opt_in_builtin_and_settings_respects_order_and_groups` |
-| 4. 恢复默认写入 `sidebar_enabled: []` 后，所有内置页重新回到隐藏状态，且不依赖清空历史 `pages.shown`。 | `server/internal/assistant/navprefs/navprefshttp/routes.go`、`web/src/views/settings/SidebarNavVisibility.tsx` | `reset_clears_sidebar_enabled_and_restores_all_builtin_hidden` |
+| 4. 恢复默认写入 `sidebar_enabled: []` 后，所有内置页重新回到隐藏状态，且不依赖清空历史 `pages.shown`。 | `server/internal/assistant/navprefs/navprefshttp/routes.go`、`web/src/views/settings-v2/AppearancePagesCard.tsx` | `reset_clears_sidebar_enabled_and_restores_all_builtin_hidden` |
 
 ## JSON 结构与缺省语义
 

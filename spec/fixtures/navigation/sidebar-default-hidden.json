@@ -84,7 +84,7 @@
     {
       "name": "reset_clears_sidebar_enabled_and_restores_all_builtin_hidden",
       "description": "恢复默认将 sidebar_enabled 置空数组后，所有内置页重新回到隐藏状态，即使 pages.shown 仍保留历史项。",
-      "source": "docs/protocol/protocol.md#navigation; server/internal/assistant/navprefs/navprefshttp/routes.go; web/src/views/settings/SidebarNavVisibility.tsx",
+      "source": "docs/protocol/protocol.md#navigation; server/internal/assistant/navprefs/navprefshttp/routes.go; web/src/views/settings-v2/AppearancePagesCard.tsx",
       "input": {
         "catalog": [
           {"k": "home"},

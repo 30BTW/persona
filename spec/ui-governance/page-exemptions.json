@@ -221,7 +221,6 @@
         "web/src/views/settings/OutboundMessages.tsx",
         "web/src/views/settings/SentChatRules.tsx",
         "web/src/views/settings/SidebarNavVisibility.tsx",
-        "web/src/views/settings/SidebarPages.tsx",
         "web/src/views/settings/WebShellPicker.tsx",
         "web/src/views/settings/SavedPromptDialog.tsx",
         "web/src/views/settings/WhatsNewOverlay.tsx",
