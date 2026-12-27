@@ -116,8 +116,9 @@ type comment struct {
 
 // remark is a comment or a review as github_read lists it, with its id and link.
 type remark struct {
-	ID      int64  `json:"id"`
-	HTMLURL string `json:"html_url"`
+	ID        int64     `json:"id"`
+	HTMLURL   string    `json:"html_url"`
+	UpdatedAt time.Time `json:"updated_at"`
 	comment
 	Review bool `json:"-"`
 }

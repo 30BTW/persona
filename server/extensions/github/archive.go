@@ -62,6 +62,8 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 	if cur.Threads == nil {
 		cur.Threads = map[string]time.Time{}
 	}
+	bodies := restoreBodyMarks(cur)
+	encode := bodies.encode
 	if cur.Since.IsZero() {
 		cur.Since = time.Now().UTC().AddDate(0, 0, -archiveFirstDays)
 	}
@@ -89,7 +91,12 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 	var resumedAt time.Time
 	read := func(it Issue) (bool, error) {
 		thread := archiveThread(it)
-		msgs, upTo, whole, err := c.threadMessages(ctx, it, cur.Threads[thread], me)
+		after := cur.Threads[thread]
+		partial := cur.Partial
+		if partial == nil {
+			partial = &wire.ArchivePartial{Repo: it.Repo(), Number: it.Number, At: it.UpdatedAt}
+		}
+		msgs, upTo, whole, err := c.threadMessages(ctx, it, after, me, partial)
 		if err != nil {
 			return false, err
 		}
@@ -98,9 +105,16 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 		if !upTo.IsZero() {
 			cur.Threads[thread] = upTo
 		}
+		if !whole && after.IsZero() {
+			bodies[thread] = descriptionMark(it)
+		}
 		// A merge, close or reopen adds no comment: the state goes with the chat, and a change adds its line
 		// (archive_state.go). A thread read in part waits for its whole read.
 		if whole {
+			original := len(msgs)
+			if line, ok := bodies.changed(it, me); ok {
+				msgs = append(msgs, line)
+			}
 			// Advance the thread cursor to just before updated_at so recently updated old threads (whose
 			// last comment predates ArchiveForget) stay retained without skipping same-second comments.
 			if !it.UpdatedAt.IsZero() {
@@ -110,6 +124,8 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 			}
 			if line, ok := archiveStateLine(it, cur.States[thread]); ok {
 				msgs = append(msgs, line)
+			}
+			if len(msgs) != original {
 				sort.SliceStable(msgs, func(i, j int) bool { return msgs[i].At.Before(msgs[j].At) })
 			}
 			noteArchiveState(&cur, thread, it)
@@ -118,11 +134,10 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 			batches = append(batches, ArchiveBatch{Chat: archiveChat(it), Messages: msgs})
 		}
 		if !whole {
-			at := it.UpdatedAt
-			if cur.Partial != nil && !cur.Partial.At.IsZero() {
-				at = cur.Partial.At
+			if upTo.After(after) {
+				partial.CommentPages, partial.InlinePages = 0, 0
 			}
-			cur.Partial = &wire.ArchivePartial{Repo: it.Repo(), Number: it.Number, At: at}
+			cur.Partial = partial
 			return false, nil
 		}
 		cur.Partial = nil
@@ -333,28 +348,26 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 	return batches, encode(cur), more, nil
 }
 
-func encode(cur ArchiveCursor) string {
-	b, _ := json.Marshal(cur)
-	return string(b)
-}
-
 // threadMessages are a thread's messages after after in time order (all of them, the description first, when it is
 // zero) and upTo, the thread's next cursor. When a list goes on past ArchiveListPages pages, whole is false and the
 // messages from the last one read on are left to the next call, since the rest of that second may be on the next
 // page; should that leave nothing, the messages up to that second are taken, and a list without since (reviews) gets
 // no further.
-func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time, me string) (out []wire.ArchiveMessage, upTo time.Time, whole bool, err error) {
+func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time, me string, partial *wire.ArchivePartial) (out []wire.ArchiveMessage, upTo time.Time, whole bool, err error) {
 	repo, n := it.Repo(), it.Number
 	add := func(id string, u User, at time.Time, text string) {
 		text = strings.TrimSpace(text)
 		if !at.After(after) || text == "" {
 			return
 		}
-		if r := []rune(text); len(r) > archiveText {
-			text = string(r[:archiveText]) + "…"
+		out = append(out, archiveTextLine(id, u, at, text, me))
+	}
+	comment := func(id string, u User, created, updated time.Time, text string) {
+		if updated.After(created) {
+			add(revisionID(id, updated), u, updated, "[edit:"+id+"] "+text)
+			return
 		}
-		out = append(out, wire.ArchiveMessage{ID: wire.ArchiveMessageID(id), SenderID: wire.SenderID(u.Login), SenderName: u.DisplayName(), Mine: Mine(u.Login, me),
-			Type: wire.ArchiveText, Text: text, At: at})
+		add(id, u, created, text)
 	}
 	var cut time.Time // the earliest end of a list read in part, among those past after
 	end := func(last time.Time) {
@@ -362,24 +375,28 @@ func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time,
 			cut = last
 		}
 	}
-	add("body", it.User, it.CreatedAt, "【"+it.Title+"】\n"+it.Body)
+	add("body", it.User, it.CreatedAt, description(it))
 
 	since := ""
 	if !after.IsZero() {
 		since = "&since=" + url.QueryEscape(after.UTC().Format(time.RFC3339))
 	}
-	cs, more, err := archivePages[Remark](c, ctx, fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100%s", repo, n, since))
+	cs, more, err := archivePages[Remark](c, ctx, fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100%s", repo, n, since), partial.CommentPages)
 	if err != nil {
 		return nil, after, false, err
 	}
 	for _, cm := range cs {
-		add(fmt.Sprint("c", cm.ID), cm.User, cm.CreatedAt, cm.Body)
+		comment(fmt.Sprint("c", cm.ID), cm.User, cm.CreatedAt, cm.UpdatedAt, cm.Body)
 	}
 	if more {
+		if !cs[len(cs)-1].CreatedAt.After(after) {
+			partial.CommentPages += c.listPages
+			return editWindow(out, partial), after, false, nil
+		}
 		end(cs[len(cs)-1].CreatedAt)
 	}
 	if it.PullRequest != nil {
-		rs, more, err := archivePages[Remark](c, ctx, fmt.Sprintf("/repos/%s/pulls/%d/reviews?per_page=100", repo, n))
+		rs, more, err := archivePages[Remark](c, ctx, fmt.Sprintf("/repos/%s/pulls/%d/reviews?per_page=100", repo, n), 0)
 		if err != nil {
 			return nil, after, false, err
 		}
@@ -404,19 +421,25 @@ func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time,
 			Path      string    `json:"path"`
 			Line      *int      `json:"line"`
 			CreatedAt time.Time `json:"created_at"`
+			UpdatedAt time.Time `json:"updated_at"`
 		}
-		ics, more, err := archivePages[inline](c, ctx, fmt.Sprintf("/repos/%s/pulls/%d/comments?per_page=100%s", repo, n, since))
+		ics, more, err := archivePages[inline](c, ctx, fmt.Sprintf("/repos/%s/pulls/%d/comments?per_page=100%s", repo, n, since), partial.InlinePages)
 		if err != nil {
 			return nil, after, false, err
 		}
+		start := len(out)
 		for _, ic := range ics {
 			where := ic.Path
 			if ic.Line != nil {
 				where += fmt.Sprintf(":%d", *ic.Line)
 			}
-			add(fmt.Sprint("i", ic.ID), ic.User, ic.CreatedAt, "（"+where+"）"+ic.Body)
+			comment(fmt.Sprint("i", ic.ID), ic.User, ic.CreatedAt, ic.UpdatedAt, "（"+where+"）"+ic.Body)
 		}
 		if more {
+			if !ics[len(ics)-1].CreatedAt.After(after) {
+				partial.InlinePages += c.listPages
+				return editWindow(out[start:], partial), after, false, nil
+			}
 			end(ics[len(ics)-1].CreatedAt)
 		}
 	}
@@ -432,12 +455,19 @@ func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time,
 	if len(out) > 0 && out[len(out)-1].At.After(upTo) {
 		upTo = out[len(out)-1].At
 	}
+	if cut.IsZero() && partial.EditedThrough.After(upTo) {
+		upTo = partial.EditedThrough
+	}
 	return out, upTo, cut.IsZero(), nil
 }
 
 // archivePages reads a list (path asks per_page=100) up to ArchiveListPages pages; more says it goes on past them.
-func archivePages[T any](c *Archive, ctx context.Context, path string) (all []T, more bool, err error) {
-	for page := 1; page <= c.listPages; page++ {
+func archivePages[T any](c *Archive, ctx context.Context, path string, skipped int) (all []T, more bool, err error) {
+	for i := 1; i <= c.listPages; i++ {
+		page := skipped + i
+		if skipped < 0 || page <= 0 {
+			return nil, false, errors.New("invalid GitHub archive page in cursor")
+		}
 		var batch []T
 		if _, err := c.request.get(ctx, fmt.Sprintf("%s&page=%d", path, page), &batch); err != nil {
 			return nil, false, err

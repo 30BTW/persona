@@ -344,6 +344,10 @@ the failure times and notice receipt in `assistant.kb_outage` so they survive a 
    - **GitHub**: only PRs / issues involving me (`involves:@me`, last 30 days initially), not entire repositories.
    - One PR / issue per chat, `github-<owner>-<repo>-<number>` (`kind` is `pr` / `issue`), in this order: description (starts with `【标题】`, "[Title]"); comments; reviews (`（review）批准了`, "(review) approved"); inline comments ("(file:line)…").
    - Bots are marked `(bot)`. Each entry is at most 4000 characters. Skip the round when the request quota is low.
+   - On a later read, changed descriptions, issue comments and inline comments add marked revisions with their own
+     receipts. Previous entries stay in the archive. The description uses the thread's update time, not a confirmed
+     edit time. A pre-upgrade cursor has no description fingerprint: its first read establishes the comparison point.
+     Missing comments are not treated as deletions.
    - Every chat carries the thread's state (`open`, `merged`, `closed`), and a merge, close or reopen adds one line (`（状态）已合并`, "(state) merged"), though no one commented ("Chat state and finished projects").
 2. **Compress**: once a chat has 50 new messages or has been quiet for 10 minutes, send the old `summary.md` + new messages (up to 24,000 bytes, keeping the latest and cut at a message or line start, or inside a long line at a whole character when the next start would drop more than half of them) to a small model,
    producing a new summary (fixed sections: what this is / progress / to-dos and unresolved issues / about me), one line, tags, mentioned projects and people; write `summary.md` and `meta.json`.

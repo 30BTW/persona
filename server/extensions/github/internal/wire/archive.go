@@ -33,11 +33,13 @@ type ArchiveMessage struct {
 
 // ArchiveCursor is the connector's cursor: the updated_at reached, and per thread the time its messages are archived up to.
 type ArchiveCursor struct {
-	Since    time.Time            `json:"since"`
-	Threads  map[string]time.Time `json:"threads,omitempty"`
-	Boundary map[string]bool      `json:"boundary,omitempty"`
-	Scan     *ArchiveBoundaryScan `json:"scan,omitempty"`
-	Partial  *ArchivePartial      `json:"partial,omitempty"`
+	Since   time.Time            `json:"since"`
+	Threads map[string]time.Time `json:"threads,omitempty"`
+	// BodyMarks holds one fixed-size description fingerprint per sorted Threads key.
+	BodyMarks []byte               `json:"body_marks,omitempty"`
+	Boundary  map[string]bool      `json:"boundary,omitempty"`
+	Scan      *ArchiveBoundaryScan `json:"scan,omitempty"`
+	Partial   *ArchivePartial      `json:"partial,omitempty"`
 	// States: per thread that ended, the state the chat was last sent with (archive_state.go; none: open), forgotten
 	// with Threads. Rechecked: the threads a cursor from before states knew were queued once in Recheck, for one read
 	// each.
@@ -50,6 +52,11 @@ type ArchivePartial struct {
 	Repo   string    `json:"repo"`
 	Number int       `json:"number"`
 	At     time.Time `json:"at"`
+	// A whole window of edits can predate the creation watermark. Resume
+	// that list without skipping an older update beyond the window.
+	CommentPages  int       `json:"comment_pages,omitempty"`
+	InlinePages   int       `json:"inline_pages,omitempty"`
+	EditedThrough time.Time `json:"edited_through,omitzero"`
 }
 
 // ArchiveBoundaryScan is a bounded checkpoint of two complete search generations and the subsequent reads.
