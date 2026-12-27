@@ -564,6 +564,7 @@ type modelsState struct {
 	ZshrcRefreshAgain bool                                 `json:"-"` // a directory change or reconnect came during the refresh
 	// ZshrcSync: how each machine's list came in the last time they were asked (设置 › 模型供应商's 各台电脑).
 	ZshrcSync           map[string]LauncherSync `json:"-"`
+	zshrcPartial        map[string]bool
 	zshrcGen            uint64
 	zshrcMissAt         time.Time
 	zshrcMissStore      platform.Store

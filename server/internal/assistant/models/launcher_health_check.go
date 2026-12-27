@@ -370,7 +370,7 @@ func (c *Component) CheckMachine(ctx context.Context, d assistantwire.Device, cf
 	// launcher that is missing because they were not is not gone.
 	read := WithSettingsMemo(ctx)
 	_, settingsKnown := c.readDiscoveredRules(read)
-	list, _, known, err := c.MachineLaunchersOn(read, d.ID, "")
+	list, _, known, partial, err := c.machineLaunchersOn(read, d.ID, "")
 	if err != nil {
 		c.host.Logf("launcher health: %s: launchers: %v", d.ID, err)
 		return nil, nil
@@ -393,81 +393,84 @@ func (c *Component) CheckMachine(ctx context.Context, d assistantwire.Device, cf
 		}
 	}
 	// A record goes with its launcher: one the machine no longer lists, not one this run merely does not check (a
-	// runtime's launcher nobody runs on keeps the record a failed start left, #14534).
-	listed := slices.Clone(names)
-	for _, l := range list {
-		listed = append(listed, l.Name)
-	}
-	b := &c.health
-	b.Mu.Lock()
-	c.HealthLoadLocked(ctx)
-	removed := false
-	for key, r := range b.Recs {
-		if r.Machine != d.ID || !settingsKnown {
-			continue
+	// runtime's launcher nobody runs on keeps the record a failed start left, #14534). When the node returned a partial
+	// list (login-shell discovery did not complete), missing launchers are not gone and keep their health records.
+	if settingsKnown && !partial {
+		listed := slices.Clone(names)
+		for _, l := range list {
+			listed = append(listed, l.Name)
 		}
-		if len(r.Endpoints) > 0 {
-			var kept, dropped []assistantwire.EndpointHealth
-			for _, ep := range r.Endpoints {
-				name := ep.Launcher
-				if name == "" && len(r.Endpoints) == 1 {
-					name = r.Launcher
-				}
-				if name != "" && slices.Contains(listed, name) {
-					kept = append(kept, ep)
-				} else {
-					dropped = append(dropped, ep)
-				}
+		b := &c.health
+		b.Mu.Lock()
+		c.HealthLoadLocked(ctx)
+		removed := false
+		for key, r := range b.Recs {
+			if r.Machine != d.ID {
+				continue
 			}
-			if len(kept) == 0 {
+			if len(r.Endpoints) > 0 {
+				var kept, dropped []assistantwire.EndpointHealth
+				for _, ep := range r.Endpoints {
+					name := ep.Launcher
+					if name == "" && len(r.Endpoints) == 1 {
+						name = r.Launcher
+					}
+					if name != "" && slices.Contains(listed, name) {
+						kept = append(kept, ep)
+					} else {
+						dropped = append(dropped, ep)
+					}
+				}
+				if len(kept) == 0 {
+					delete(b.Recs, key)
+					delete(b.RecheckAt, key)
+					b.deleteRecheckAtLocked(d.ID, r.Launcher)
+					for _, ep := range dropped {
+						if ep.Launcher != "" {
+							b.deleteRecheckAtLocked(d.ID, ep.Launcher)
+						}
+					}
+					removed = true
+					continue
+				}
+				if len(dropped) > 0 {
+					r.Endpoints = kept
+					if len(r.TransientMisses) > 0 {
+						r.TransientMisses = maps.Clone(r.TransientMisses)
+					}
+					for _, ep := range dropped {
+						if ep.Launcher != "" {
+							b.deleteRecheckAtLocked(d.ID, ep.Launcher)
+							delete(r.TransientMisses, ep.Launcher)
+						}
+					}
+					if len(r.TransientMisses) == 0 {
+						r.TransientMisses = nil
+					}
+					if !slices.ContainsFunc(kept, func(ep assistantwire.EndpointHealth) bool {
+						return ep.Kind == assistantwire.LauncherErrorKind(ErrKindUsageLimit)
+					}) {
+						r.ResetsAt, r.LimitModels, r.LimitResets = nil, nil, nil
+					}
+					aggregateEndpoints(r, cmp.Or(kept[0].Launcher, r.Launcher))
+					b.rev++
+					r.Rev = b.rev
+					removed = true
+				}
+				continue
+			}
+			if !slices.Contains(listed, r.Launcher) {
 				delete(b.Recs, key)
 				delete(b.RecheckAt, key)
 				b.deleteRecheckAtLocked(d.ID, r.Launcher)
-				for _, ep := range dropped {
-					if ep.Launcher != "" {
-						b.deleteRecheckAtLocked(d.ID, ep.Launcher)
-					}
-				}
-				removed = true
-				continue
-			}
-			if len(dropped) > 0 {
-				r.Endpoints = kept
-				if len(r.TransientMisses) > 0 {
-					r.TransientMisses = maps.Clone(r.TransientMisses)
-				}
-				for _, ep := range dropped {
-					if ep.Launcher != "" {
-						b.deleteRecheckAtLocked(d.ID, ep.Launcher)
-						delete(r.TransientMisses, ep.Launcher)
-					}
-				}
-				if len(r.TransientMisses) == 0 {
-					r.TransientMisses = nil
-				}
-				if !slices.ContainsFunc(kept, func(ep assistantwire.EndpointHealth) bool {
-					return ep.Kind == assistantwire.LauncherErrorKind(ErrKindUsageLimit)
-				}) {
-					r.ResetsAt, r.LimitModels, r.LimitResets = nil, nil, nil
-				}
-				aggregateEndpoints(r, cmp.Or(kept[0].Launcher, r.Launcher))
-				b.rev++
-				r.Rev = b.rev
 				removed = true
 			}
-			continue
 		}
-		if !slices.Contains(listed, r.Launcher) {
-			delete(b.Recs, key)
-			delete(b.RecheckAt, key)
-			b.deleteRecheckAtLocked(d.ID, r.Launcher)
-			removed = true
+		if removed {
+			c.healthSaveLocked(ctx)
 		}
+		b.Mu.Unlock()
 	}
-	if removed {
-		c.healthSaveLocked(ctx)
-	}
-	b.Mu.Unlock()
 	var out []LauncherHealth
 	for i, name := range names {
 		if ctx.Err() != nil {

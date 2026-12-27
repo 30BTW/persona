@@ -403,12 +403,13 @@ func TestLaunchersListShellDiscoveryErrorWithRuntimeOnlyWhenForced(t *testing.T)
 		}
 		var listed struct {
 			Launchers []proto.Launcher `json:"launchers"`
+			Partial   bool             `json:"partial"`
 		}
 		if err := json.Unmarshal(raw, &listed); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := byName(listed.Launchers)["dsh"]; !ok {
-			t.Fatalf("cache_only=%v: picker lost the runtime after shell discovery failed: %s", cacheOnly, raw)
+		if _, ok := byName(listed.Launchers)["dsh"]; !ok || !listed.Partial {
+			t.Fatalf("cache_only=%v: got partial=%v, want dsh with partial=true: %s", cacheOnly, listed.Partial, raw)
 		}
 	}
 }
@@ -427,7 +428,6 @@ func TestLaunchersKeepTheLastListWhenTheShellEndsBeforeListing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-
 	expire := func() {
 		launcherCache.Lock()
 		launcherCache.at = time.Time{}
@@ -472,7 +472,7 @@ func TestLaunchersKeepTheLastListWhenTheShellEndsBeforeListing(t *testing.T) {
 	if err := json.Unmarshal(raw, &refreshed); err != nil {
 		t.Fatal(err)
 	}
-	if got := refreshed.names(); !slices.Contains(got, "recovered/zshrc") || slices.Contains(got, "mycc/") {
-		t.Fatalf("refreshed launcher list = %v, want recovered without mycc", got)
+	if got := refreshed.names(); !slices.Contains(got, "recovered/zshrc") || slices.Contains(got, "mycc/") || strings.Contains(string(raw), `"partial"`) {
+		t.Fatalf("refreshed launcher list = %v (%s), want recovered without mycc or partial", got, raw)
 	}
 }

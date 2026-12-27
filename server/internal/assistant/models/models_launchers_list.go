@@ -21,11 +21,13 @@ import (
 )
 
 // LauncherListing is a node's launchers.list: the launchers, and the shell and rc file they came from ("" from an
-// older node).
+// older node). Partial is true when login-shell discovery did not complete and only independently usable overlays are
+// returned; older nodes omit it, which decodes as false.
 type LauncherListing struct {
 	Source      string           `json:"source,omitempty"`
 	Launchers   []proto.Launcher `json:"launchers"`
 	HostRuntime bool             `json:"host_runtime,omitempty"`
+	Partial     bool             `json:"partial,omitempty"`
 	Shell       string           `json:"shell"`
 	RCFile      string           `json:"rc_file"`
 }
@@ -352,6 +354,7 @@ func (c *Component) MachineLaunchers(ctx context.Context, machine string) ([]pro
 type MachineLauncherListing struct {
 	Launchers   []proto.LauncherEnvelope `json:"launchers"`
 	HostRuntime bool                     `json:"host_runtime"`
+	Partial     bool                     `json:"partial,omitempty"`
 }
 
 type launcherRefreshKey struct{}
@@ -373,12 +376,17 @@ func WithLauncherStartRead(ctx context.Context) context.Context {
 
 // known distinguishes an explicit node list (including []) from a missing/null catalog on an older node.
 func (c *Component) MachineLaunchersOn(ctx context.Context, machine, host string) (list []proto.Launcher, hostRuntime, known bool, err error) {
+	list, hostRuntime, known, _, err = c.machineLaunchersOn(ctx, machine, host)
+	return list, hostRuntime, known, err
+}
+
+func (c *Component) machineLaunchersOn(ctx context.Context, machine, host string) (list []proto.Launcher, hostRuntime, known, partial bool, err error) {
 	res, err := c.machineLauncherListing(ctx, machine, host)
 	if err != nil {
-		return nil, false, false, err
+		return nil, false, false, false, err
 	}
 	list, hostRuntime = c.MachineLaunchersFrom(ctx, machine, res, true)
-	return list, hostRuntime, res.Launchers != nil, nil
+	return list, hostRuntime, res.Launchers != nil, res.Partial, nil
 }
 
 func (c *Component) machineLauncherListing(ctx context.Context, machine, host string) (MachineLauncherListing, error) {

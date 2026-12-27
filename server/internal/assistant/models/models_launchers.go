@@ -41,6 +41,7 @@ type launcherMeta struct {
 	Shell    string    `json:"shell,omitempty"`
 	RCFile   string    `json:"rc_file,omitempty"`
 	SyncedAt time.Time `json:"synced_at"`
+	Partial  bool      `json:"partial,omitempty"`
 }
 
 // LauncherSync is how one machine's launchers came in this time, for Settings › Model providers (docs/integrations/launchers.md, “Sync state”):

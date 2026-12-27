@@ -2523,7 +2523,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				if withApp, added := n.withCodexAppLauncher(ls); added {
 					ls = withApp
 				}
-				return map[string]any{"launchers": typedLaunchers(ls, n.driverRegistry), "host": p.Host, "host_runtime": true}, nil
+				return agentexec.LauncherListReply{Launchers: typedLaunchers(ls, n.driverRegistry), Host: p.Host, HostRuntime: true}, nil
 			}
 		}
 		forced := p.Refresh
@@ -2541,40 +2541,26 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		} else if !cacheOnly { // an expired list is answered at once and read again in the background
 			ls, _ = n.cachedLaunchersWithSettings()
 		}
+		// Ordinary pickers keep independently usable overlays when shell discovery fails, marking the reply partial.
+		// Forced recovery reads retain the error: a partial catalog is not fresh evidence that an alias disappeared.
+		shellListMissing := ls == nil
 		ls = n.withAgyProfileLaunchers(ls)
-		if !forced && slices.ContainsFunc(ls, func(l proto.Launcher) bool { return l.Source == agyProfileSource }) {
-			err = nil
-		}
-		bl := n.runtimes.launchers()
-		if len(bl) > 0 {
-			// Explicit shell launchers keep their names; a discovered CLI fallback yields to its connected runtime.
-			// Ordinary pickers keep independently usable overlays when shell discovery fails. Forced recovery reads
-			// retain the error: a partial catalog is not fresh evidence that an alias disappeared.
-			ls = n.withRuntimeQuotaScopes(n.runtimes.withShell(bl, ls))
-			if !forced {
-				err = nil
-			}
+		overlay := slices.ContainsFunc(ls, func(l proto.Launcher) bool { return l.Source == agyProfileSource })
+		if bl := n.runtimes.launchers(); len(bl) > 0 {
+			ls, overlay = n.withRuntimeQuotaScopes(n.runtimes.withShell(bl, ls)), true
 		}
 		if !cacheOnly { // Desktop executable discovery can run through the login shell.
-			if withDesktop, added := n.withDesktopLauncher(ls); added { // Claude's desktop app (claudedesktop_new.go)
-				ls = withDesktop
-				if !forced {
-					err = nil
-				}
+			if withDesktop, added := n.withDesktopLauncher(ls); added {
+				ls, overlay = withDesktop, true
 			}
-			if withApp, added := n.withCodexAppLauncher(ls); added { // the Codex App (codexapp_new.go)
-				ls = withApp
-				if !forced {
-					err = nil
-				}
+			if withApp, added := n.withCodexAppLauncher(ls); added {
+				ls, overlay = withApp, true
 			}
 		}
+		partial, err := agentexec.ResolveLauncherListOutcome(err, shellListMissing, forced, overlay)
 		shell, rcFile := launcherShell()
-		out := map[string]any{"launchers": typedLaunchers(launcherQuotaScopes(cursor.WithAssistantCap(n.withManagedCodexReadonly(ls), n.cursorAssistantCapable())), n.driverRegistry), "shell": shell, "rc_file": rcFile}
-		if p.Host != "" {
-			out["host"] = p.Host // answered for that host: a terminal's (or an engine away), whose launchers these are
-		}
-		return out, err
+		launchers := typedLaunchers(launcherQuotaScopes(cursor.WithAssistantCap(n.withManagedCodexReadonly(ls), n.cursorAssistantCapable())), n.driverRegistry)
+		return agentexec.LauncherListReply{Launchers: launchers, Shell: shell, RCFile: rcFile, Host: p.Host, Partial: partial}, err
 	case "launchers.managed", "launchers.catalog": // the providers added in Persona (managed.go): all with their secrets, or this computer's scope
 		var c struct {
 			Launchers []proto.ManagedLauncher `json:"launchers"`

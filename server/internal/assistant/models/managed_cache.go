@@ -453,6 +453,7 @@ func (c *Component) invalidateZshrcCache() {
 	st.zshrcGen++
 	st.Zshrc = nil
 	st.ZshrcSync = nil
+	st.zshrcPartial = nil
 	st.zshrcMissAt = time.Time{}
 	st.zshrcMissStore = nil
 	st.zshrcMissComparable = false
