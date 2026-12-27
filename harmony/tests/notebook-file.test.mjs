@@ -56,6 +56,41 @@ test('stripAnsiEscapes strips 2-byte character-set designator sequences such as 
   assert.equal(stripAnsiEscapes('\u001b[31mError\u001b(B\u001b[m: boom\u001b)0'), 'Error: boom');
 });
 
+test('stripAnsiEscapes stops unterminated OSC, string, CSI, and ESC sequences at line endings without swallowing later output', () => {
+  // Unterminated OSC must stop at LF/CRLF and preserve the following diagnostic line.
+  assert.equal(
+    stripAnsiEscapes('\u001b]0;truncated title\nError: no such file'),
+    '\nError: no such file'
+  );
+  assert.equal(
+    stripAnsiEscapes('prefix\u001b]8;;https://example.com\r\nError: no such file'),
+    'prefix\r\nError: no such file'
+  );
+  // Terminated OSC (BEL, ESC \, and 8-bit ST U+009C) and DCS/APC string sequences are stripped cleanly.
+  assert.equal(
+    stripAnsiEscapes('\u001b]0;title\u0007ok\u001b]0;title2\u001b\\!\u001b]0;title3\u009c?\u001bPpayload\u001b\\done'),
+    'ok!?done'
+  );
+  assert.equal(
+    stripAnsiEscapes('\u001b_unterminated apc\nnext line'),
+    '\nnext line'
+  );
+  // Truncated CSI must not eat the line break or the first letter of the next line.
+  assert.equal(
+    stripAnsiEscapes('\u001b[31\nError: boom'),
+    '\nError: boom'
+  );
+  assert.equal(
+    stripAnsiEscapes('\u001b[?25lvisible\u001b[0 q!'),
+    'visible!'
+  );
+  // Truncated bare ESC or designator ESC before CR/LF must preserve the line break.
+  assert.equal(
+    stripAnsiEscapes('line1\u001b\nline2\u001b(\r\nline3'),
+    'line1\nline2\r\nline3'
+  );
+});
+
 test('parseNotebook skips blank text/html and text/markdown so fallback outputs render', () => {
   const doc = parseNotebook(JSON.stringify({
     nbformat: 4,

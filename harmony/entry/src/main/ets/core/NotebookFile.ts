@@ -74,14 +74,28 @@ export function stripAnsiEscapes(input: string): string {
       i++;
       while (i < input.length) {
         const c = input.charCodeAt(i);
+        if (c < 0x30 || c > 0x3f) break;
         i++;
-        if (c >= 0x40 && c <= 0x7e) break;
       }
-    } else if (next === ']') {
+      while (i < input.length) {
+        const c = input.charCodeAt(i);
+        if (c < 0x20 || c > 0x2f) break;
+        i++;
+      }
+      if (i < input.length) {
+        const c = input.charCodeAt(i);
+        if (c >= 0x40 && c <= 0x7e) {
+          i++;
+        }
+      }
+    } else if (next === ']' || next === 'P' || next === 'X' || next === '^' || next === '_') {
       i++;
       while (i < input.length) {
         const c = input.charCodeAt(i);
-        if (c === 0x07) {
+        if (c === 0x0a || c === 0x0d) {
+          break;
+        }
+        if (c === 0x07 || c === 0x9c) {
           i++;
           break;
         }
@@ -91,10 +105,18 @@ export function stripAnsiEscapes(input: string): string {
         }
         i++;
       }
-    } else if (next === '(' || next === ')' || next === '*' || next === '+') {
-      i = Math.min(input.length, i + 2);
     } else {
-      i++;
+      while (i < input.length) {
+        const c = input.charCodeAt(i);
+        if (c < 0x20 || c > 0x2f) break;
+        i++;
+      }
+      if (i < input.length) {
+        const c = input.charCodeAt(i);
+        if (c >= 0x30 && c <= 0x7e) {
+          i++;
+        }
+      }
     }
   }
   return out;
