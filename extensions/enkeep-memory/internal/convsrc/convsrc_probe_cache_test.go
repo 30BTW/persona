@@ -289,6 +289,24 @@ func TestSpawnedConversationProbeCachesOnDailyAndReadsMultiDayWithoutObservedUnt
 	if lastDayCalls != 2 {
 		t.Fatalf("multi-day read without ObservedUntil must not cache probed turns on last day (expected 2 calls, got %d)", lastDayCalls)
 	}
+
+	// Single-day range without ObservedUntil: start and end match Day("2026-12-23") exactly,
+	// so only the hasObs guard prevents attaching probed turns; Day() must still issue a 2nd RPC.
+	st.mu.Lock()
+	st.msgCalls = map[string]int{}
+	st.mu.Unlock()
+	if _, err := src.Recent(baseCtx, dayStart, dayEnd); err != nil {
+		t.Fatalf("single-day Recent without ObservedUntil failed: %v", err)
+	}
+	if _, err := src.Day(baseCtx, Prefix+"spawn-today", "2026-12-23"); err != nil {
+		t.Fatalf("Day after single-day read without ObservedUntil failed: %v", err)
+	}
+	st.mu.Lock()
+	noObsSingleDayCalls := st.msgCalls["spawn-today"]
+	st.mu.Unlock()
+	if noObsSingleDayCalls != 2 {
+		t.Fatalf("single-day read without ObservedUntil must not cache probed turns (expected 2 calls, got %d)", noObsSingleDayCalls)
+	}
 }
 
 func TestSpawnedConversationProbeErrorHandling(t *testing.T) {

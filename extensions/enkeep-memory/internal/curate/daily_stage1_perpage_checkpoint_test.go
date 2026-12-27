@@ -31,27 +31,27 @@ import (
 )
 
 type pagedKBServer struct {
-	pages          int
-	pageDelay      time.Duration
-	hangPage       int // 1-based page index that blocks until release; 0 = none
-	peopleHang     bool
-	peopleEntries  []wire.KBEntry
-	recentEntries  []wire.KBEntry
-	details        map[string]wire.KBDetail
-	dayMsgs        map[string][]wire.KBDayMessage
-	convs          []map[string]any
-	convMsgs       map[string][]wire.AssistantMessage
-	convMsgPages   int
-	convMsgDelay   time.Duration
-	convHangPage   int
-	failProjects   atomic.Bool
-	onPeopleList   func()
-	recentCalls    atomic.Int32
-	listPeopleCnt  atomic.Int32
-	convListCalls  atomic.Int32
-	convMsgCalls   map[string]int
-	mu             sync.Mutex
-	release        chan struct{}
+	pages         int
+	pageDelay     time.Duration
+	hangPage      int // 1-based page index that blocks until release; 0 = none
+	peopleHang    bool
+	peopleEntries []wire.KBEntry
+	recentEntries []wire.KBEntry
+	details       map[string]wire.KBDetail
+	dayMsgs       map[string][]wire.KBDayMessage
+	convs         []map[string]any
+	convMsgs      map[string][]wire.AssistantMessage
+	convMsgPages  int
+	convMsgDelay  time.Duration
+	convHangPage  int
+	failProjects  atomic.Bool
+	onPeopleList  func()
+	recentCalls   atomic.Int32
+	listPeopleCnt atomic.Int32
+	convListCalls atomic.Int32
+	convMsgCalls  map[string]int
+	mu            sync.Mutex
+	release       chan struct{}
 }
 
 func startPagedKBHub(t *testing.T, srv *pagedKBServer) *ext.Hub {
@@ -295,7 +295,7 @@ func TestStage1PerPageTimeoutAllowsTenSlowPagesAndFailsHungPage(t *testing.T) {
 	day := "2026-12-23"
 	dayStart, _ := time.ParseInLocation("2006-01-02", day, time.UTC)
 
-	t.Run("ten slow pages succeed over per-page budget for Recent, List, and Day", func(t *testing.T) {
+	t.Run("ten slow Recent and List pages succeed over per-page budget", func(t *testing.T) {
 		srv := &pagedKBServer{
 			pages:     10,
 			pageDelay: 25 * time.Millisecond,
@@ -305,14 +305,6 @@ func TestStage1PerPageTimeoutAllowsTenSlowPagesAndFailsHungPage(t *testing.T) {
 			peopleEntries: []wire.KBEntry{
 				{Kind: "people", ID: "p1", Name: "Jordan"},
 			},
-			convs: []map[string]any{
-				{"id": "c-slow", "title": "Slow Chat", "updated": dayStart.Add(2 * time.Hour), "origin": "user"},
-			},
-			convMsgs: map[string][]wire.AssistantMessage{
-				"c-slow": {{Seq: 1, At: dayStart.Add(2 * time.Hour), Role: wire.AssistantRoleUser, Text: "Ten slow pages test."}},
-			},
-			convMsgPages: 10,
-			convMsgDelay: 25 * time.Millisecond,
 		}
 		hub := startPagedKBHub(t, srv)
 		st, err := store.Open(t.TempDir())
@@ -335,7 +327,32 @@ func TestStage1PerPageTimeoutAllowsTenSlowPagesAndFailsHungPage(t *testing.T) {
 		if err != nil || len(people) != 1 {
 			t.Fatalf("expected 10 slow people pages to succeed, got len=%d err=%v", len(people), err)
 		}
-		// Day() across 10 slow pages (250ms > 120ms per-page timeout) succeeds.
+	})
+
+	t.Run("ten slow Day pages succeed over per-page budget", func(t *testing.T) {
+		srv := &pagedKBServer{
+			convs: []map[string]any{
+				{"id": "c-slow", "title": "Slow Chat", "updated": dayStart.Add(2 * time.Hour), "origin": "user"},
+			},
+			convMsgs: map[string][]wire.AssistantMessage{
+				"c-slow": {{Seq: 1, At: dayStart.Add(2 * time.Hour), Role: wire.AssistantRoleUser, Text: "Ten slow pages test."}},
+			},
+			convMsgPages: 10,
+			convMsgDelay: 25 * time.Millisecond,
+		}
+		hub := startPagedKBHub(t, srv)
+		st, err := store.Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := &Curator{
+			St:                          st,
+			Src:                         convsrc.With(kbsrc.Hub{H: hub}, convsrc.Hub{H: hub}, time.UTC),
+			Loc:                         time.UTC,
+			Stage1ReadTimeout:           120 * time.Millisecond,
+			Stage1OptionalSourceTimeout: 2 * time.Second,
+		}
+		ctx := withStage1ReadBudget(context.Background(), day, c.Stage1ReadTimeout)
 		t0 := time.Now()
 		dayRes, err := c.src(ctx).Day(withStage1UnitScope(ctx, "chats/persona-c-slow"), "persona-c-slow", day)
 		if err != nil || len(dayRes.Messages) != 1 {
@@ -668,8 +685,18 @@ func TestStage1SourceCheckpointEndToEndRunDailyReuseAndExactMatch(t *testing.T) 
 	// 1. Single-pass baseline.
 	baseDir := t.TempDir()
 	baseCur, baseModel := makeCurator(baseDir, makeServer())
+	var baseS1SourcesRemoved bool
+	baseCur.DailyStageHook = func(stage string) {
+		if stage == DailyStageS1 {
+			_, err := os.Stat(filepath.Join(DailyCheckpointDir(baseDir, day), dailyStage1Sources))
+			baseS1SourcesRemoved = errors.Is(err, os.ErrNotExist)
+		}
+	}
 	if _, err := baseCur.RunDaily(context.Background(), day, false); err != nil {
 		t.Fatalf("baseline RunDaily failed: %v", err)
+	}
+	if !baseS1SourcesRemoved {
+		t.Fatalf("expected stage1-sources.json removed right after Stage 1 (before Stage 2) in baseline")
 	}
 	baseUsers := collectDigestUsers(baseModel)
 	if len(baseUsers) == 0 {
@@ -718,16 +745,19 @@ func TestStage1SourceCheckpointEndToEndRunDailyReuseAndExactMatch(t *testing.T) 
 
 	c2, retryModel := makeCurator(retryDir, srv)
 	var (
-		s1HookFired   bool
-		s1ConvListCnt int32
-		s1TodoListCnt int32
-		s1TodoDetCnt  int32
-		s1DropCalls   int
-		s1KeepCalls   int
+		s1HookFired      bool
+		s1SourcesRemoved bool
+		s1ConvListCnt    int32
+		s1TodoListCnt    int32
+		s1TodoDetCnt     int32
+		s1DropCalls      int
+		s1KeepCalls      int
 	)
 	c2.DailyStageHook = func(stage string) {
 		if stage == DailyStageS1 {
 			s1HookFired = true
+			_, err := os.Stat(ckptPath)
+			s1SourcesRemoved = errors.Is(err, os.ErrNotExist)
 			s1ConvListCnt = srv.convListCalls.Load()
 			s1TodoListCnt = todoListCnt.Load()
 			s1TodoDetCnt = todoDetCnt.Load()
@@ -742,6 +772,9 @@ func TestStage1SourceCheckpointEndToEndRunDailyReuseAndExactMatch(t *testing.T) 
 	}
 	if !s1HookFired {
 		t.Fatalf("expected DailyStageS1 hook to fire during retry")
+	}
+	if !s1SourcesRemoved {
+		t.Fatalf("expected stage1-sources.json removed right after Stage 1 (before Stage 2) on retry")
 	}
 	if s1ConvListCnt != 1 {
 		t.Fatalf("expected 1 conversation list call in Stage 1 on retry, got %d", s1ConvListCnt)
