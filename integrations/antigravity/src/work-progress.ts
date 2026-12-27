@@ -17,7 +17,7 @@ interface Task {
   kind: string;
   started_at?: string;
   command?: string;
-  [nonDaemonShell]?: true;
+  [nonDaemonShell]?: boolean;
 }
 
 interface Inventory {
@@ -37,6 +37,11 @@ export const PROBE_MS = 8 * 60_000;
 export const FOREGROUND_LIMIT_MS = 16 * 60_000;
 export const CONVERSATION_ID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 export const STALE_WORKING = ".persona-stale-working";
+/**
+ * Beside STALE_WORKING: that step count too when the turn did not end there but its process did. Empty once it is known that
+ * it waited for no background command.
+ */
+export const CUT_TURN = ".persona-cut-turn";
 
 export type StaleWorkingRecord =
   | { kind: "step"; mark: number }

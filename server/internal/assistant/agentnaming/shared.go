@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -74,4 +75,16 @@ func outboundNotDone(outcome, declined, nothing string) string {
 		return declined
 	}
 	return prompts.RenderOutboundUnanswered(prompts.OutboundUnanswered{Outcome: outcome, Nothing: nothing})
+}
+
+// UniqueName is name, or name-2, name-3… when taken.
+func UniqueName(name string, taken map[string]bool) string {
+	if !taken[name] {
+		return name
+	}
+	for i := 2; ; i++ {
+		if n := fmt.Sprintf("%s-%d", name, i); !taken[n] {
+			return n
+		}
+	}
 }

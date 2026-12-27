@@ -2,7 +2,8 @@ import { isMemoryNote, memoryPrompt } from "../../runtime-sdk/lib/assistant-memo
 import { AGY_RULE_MAX_BYTES } from "./policy.js";
 import { execFile } from "node:child_process";
 import { createQueuedInputs, queueNotice } from "./queued-inputs.js";
-import { CONVERSATION_ID, createWorkProgress, exportProgress, FOREGROUND_LIMIT_MS, ownedTasks, parseStaleWorking, promptProbeMs, STALE_WORKING, unknownOutcomeText } from "./work-progress.js";
+import { agyProcesses, askSparingly, bootedAt, createDeadConversations, cutCommandText, cutTurnLeft, onOwnDisk } from "./dead-conversations.js";
+import { CONVERSATION_ID, createWorkProgress, CUT_TURN, exportProgress, FOREGROUND_LIMIT_MS, ownedTasks, parseStaleWorking, promptProbeMs, STALE_WORKING, unknownOutcomeText } from "./work-progress.js";
 import { atOrAfter, buildPromptBlocks, capturePendingInput, comparableInput, createPromptRetries, EMPTY_RESPONSE, exportedWork, observePromptTool, promptWork, PromptSession } from "./prompt-session.js";
 import { promptTextDigest, readPromptNotices, readPromptRetries, writePromptNotices, writePromptRetries } from "./prompt-notice.js";
 import {
@@ -38,7 +39,7 @@ import {
   MAX_SHARED_ADMISSION_WAIT_MS,
   resolveSharedAcpMax,
 } from "./start-gate.js";
-import{createTurnLiveTracker,turnOutputTokensFromSteps,turnRetryFromSteps}from"./live-tps.js";import{createSessionStateStore}from"./session-state.js";import{createPendingModels,PENDING_MODEL}from"./pending-model.js";import{createSummaryStateStore,isAgentIntroducedHead,isOrcaWorkerHead,isScheduledHead,resolveEffectiveContextWindow}from"./summary-db.js";import{createFileVersions}from"./file-versions.js";import{fileMtimeMs,historyMs,scanBrainIds}from"./history.js";import{backgroundNotice,backgroundRow,backgroundStart,extractBackground,isFailedPlannerStep,isServerRestartNotice,toolName}from"./background.js";import{daemonBinary,mcpServers,contextOpening,fileTagPattern}from"./compat.js";import{MCP_SERVER_NAMES,wirePackageName}from"../../runtime-sdk/lib/compat.js";import{createHash,randomBytes}from"node:crypto";import{closeSync,constants,existsSync,fstatSync,lstatSync,mkdirSync,openSync,readdirSync,readFileSync,readSync,realpathSync,rmSync,statSync,writeFileSync}from"node:fs";import{homedir}from"node:os";import{isAbsolute,basename,join,resolve}from"node:path";import"node:sqlite";import{setTimeout as delay}from"node:timers/promises";import{pathToFileURL}from"node:url";import{createRuntime,installCurrent,interactionId,isPagePrompt,page,RpcError,snippet,summaryOf,verifyPackage}from"../../runtime-sdk/index.js";import{isAssistantDir,stateDir}from"../../runtime-sdk/lib/identity.js";import{AgyAcpClient,isPidDead,sweepOrphanLaunchDirs}from"./acp.js";import{createCompatProbe,incompatibleError}from"./probe.js";import{readMediaImage}from"./media.js";import{discoverModels,EFFORT_SUFFIX,findConfiguredModel,isOrchestratorModel,mapModels,SIGNIN_TIMEOUT}from"./models.js";import{acpErrorLog,acpModelId,isAuthenticationRequired,isInlineMediaBudgetError,isInterruptedErrorText,nativeErrorStep,streamedErrorInfo,streamedNotFound}from"./errors.js";import{clearMediaBudget,GUARD_PLUGIN}from"./media-guard.js";import{credentialStampReader}from"./sign-in.js";import { usageAccountFromQuota } from "./usage.js";
+import{createTurnLiveTracker,turnOutputTokensFromSteps,turnRetryFromSteps}from"./live-tps.js";import{createSessionStateStore}from"./session-state.js";import{createPendingModels,PENDING_MODEL}from"./pending-model.js";import{createSummaryStateStore,isAgentIntroducedHead,isOrcaWorkerHead,isScheduledHead,resolveEffectiveContextWindow}from"./summary-db.js";import{createFileVersions}from"./file-versions.js";import{fileMtimeMs,historyMs,scanBrainIds}from"./history.js";import{nonDaemonShell,backgroundNotice,backgroundRow,backgroundStart,extractBackground,isFailedPlannerStep,isServerRestartNotice,toolName}from"./background.js";import{daemonBinary,mcpServers,contextOpening,fileTagPattern}from"./compat.js";import{MCP_SERVER_NAMES,wirePackageName}from"../../runtime-sdk/lib/compat.js";import{createHash,randomBytes}from"node:crypto";import{closeSync,constants,existsSync,fstatSync,lstatSync,mkdirSync,openSync,readdirSync,readFileSync,readSync,realpathSync,rmSync,statSync,writeFileSync}from"node:fs";import{homedir}from"node:os";import{isAbsolute,basename,join,resolve}from"node:path";import"node:sqlite";import{setTimeout as delay}from"node:timers/promises";import{pathToFileURL}from"node:url";import{createRuntime,installCurrent,interactionId,isPagePrompt,page,RpcError,snippet,summaryOf,verifyPackage}from"../../runtime-sdk/index.js";import{isAssistantDir,stateDir}from"../../runtime-sdk/lib/identity.js";import{AgyAcpClient,isPidDead,sweepOrphanLaunchDirs}from"./acp.js";import{createCompatProbe,incompatibleError}from"./probe.js";import{readMediaImage}from"./media.js";import{discoverModels,EFFORT_SUFFIX,findConfiguredModel,isOrchestratorModel,mapModels,SIGNIN_TIMEOUT}from"./models.js";import{acpErrorLog,acpModelId,isAuthenticationRequired,isInlineMediaBudgetError,isInterruptedErrorText,nativeErrorStep,streamedErrorInfo,streamedNotFound}from"./errors.js";import{clearMediaBudget,GUARD_PLUGIN}from"./media-guard.js";import{credentialStampReader}from"./sign-in.js";import { usageAccountFromQuota } from "./usage.js";
 import { createUsageWindows } from "./usage-windows.js";
 import{API_KEY_METHOD,discoverProviderModels,geminiKeyMode,redactLog}from"./provider.js";import{AgyAcpPool,isNativeOAuthChannel,NativeOAuthRecovery,NATIVE_UNSET,normalizeChannel}from"./pool.js";import{isPolicyDir,parsePolicyVersion,POLICY_DIR_NAME,policyDigest,policyDirOf,policyDirsOf,policyTemplateKey,readPolicy,readPolicyMeta,removePolicy,splitPolicyChunks,splitPolicyNotes,SUPERVISION_ERROR_CODE,sweepOrphanPolicies,syncPolicy}from"./policy.js";import{buildInboxAgyArgs,GUEST_POLICY_ERROR_CODE,INBOX_ORIGIN,INBOX_PERMISSION_MODES,INBOX_POLICY_ERROR_CODE,isGuestToolAllowed,isInboxKnowledgeReadAllowed,isInboxOwnStepsReadAllowed,isInboxPersonaMcpAllowed,isInboxPersonaMcpEnvelope,isInboxToolPermissionDenied,isIsolatedPersonaMcpSchemaReadAllowed,normalizeGuestPolicy,normalizeInboxPolicy,removeInboxSettings,SAFE_TOKEN_RE,writeGuestSettings,writeInboxSettings}from"./inbox-policy.js";import{HUGE_TRANSCRIPT_READ_BYTES,agyModeToPersona,applyHandoffIdentities,captureTranscriptCursor,cleanAssistantText,cleanUserText,clearCheckpointIndexes,clearExtOutputSizeCache,clearItemsStateCache,completedReply,repeatedStreamTimeout,stalledContextError,externalOutputMetaOf,finishTurnDuration,forkReplyPosition,forkStepIndex,getCachedTranscriptSteps,getCheckpointIndex,getTranscriptRawCheckpoints,hasCachedItems,hasCachedTranscript,hydrateExternalSizesAsync,hydrateExternalSizesSync,insertTurnDuration,isCompactCommand,isObservedWake,isUpdateStepsTool,itemWeight,itemsStateCacheStats,LABEL,LIVE_TOOL_USE_ID,MAX_TRANSCRIPT_CACHE_BYTES,abortErr,beginHighWork,clearPagingBrain,makeWorkCtrl,mapElicitationAnswer,mapElicitationRequest,mapPermissionToolCall,markImmutableSteps,hasExternalOutput,nativeWorking,normalizePriority,personaModeToAgy,pinPagingBrain,promoteWorkCtrl,lookupCachedItem,PREFIX,protectActiveTranscript,protectBrainDir,readCheckpointSliceAsync,readTranscript,readTranscriptAsync,readTranscriptDeltaAsync,readTranscriptDeltaSync,releaseColdTranscriptCaches,rememberObservedWake,RUNTIME,saveCheckpointIndex,isSilentFinishTailNoise,silentFinishDisposition,captureStepIds,STEP_IDENTITY,copyStepSymbols,handoffReceiptKey,rememberHandoffIdentities,stepIdentity,stepWeight,stepsMaxSeq,stepsPrefixMatchesIds,stepsToItems,stepsToItemsAsync,stepsWeightRange,transcriptState,transcriptStateEvidence,transcriptStateFromEvidence,transcriptVersion,touchTranscriptRevision,verifiedTranscriptVersion,workspacePathOf}from"./map.js";const UNKNOWN_MODEL=/\bunknown model\b|\bmodel_not_found\b/i,SIGNED_IN_AGAIN="the Antigravity CLI signed in again",SIGN_IN_ERROR="agy reported a sign-in error",SIGNED_OUT=/\b(?:signed out|logged out|not signed in|not logged in|(?:log|sign)[ -]?in required|please (?:sign|log)[ -]?in|invalid_grant|re-?authenticat\w*|refresh[ _-]?token\b.*\b(?:expired|revoked|invalid)|(?:expired|revoked|invalid) refresh[ _-]?token|revoked\b.*\b(?:log[ -]?in|credentials?))\b/i,AUTO_REFUSAL_NOTICE="agy \u62D2\u7EDD\u4E86 Auto \u6A21\u5F0F\uFF0C\u5DF2\u6539\u7531 Persona \u81EA\u52A8\u6279\u51C6\u6743\u9650\u8BF7\u6C42",AUTO_MODE_REFUSAL=/\bauto(?:\s+mode)?\b.*\b(?:not available|unavailable|unsupported|disabled|not rolled out|sandbox)\b|\b(?:invalid|unknown|unsupported)\s+mode(?:\s*id)?\b/i,AGY_NO_AUTO_MODES=["default","acceptEdits","plan","bypassPermissions"],MODE_NOTICE_STEP="PERSONA_MODE_NOTICE",HISTORY_EPOCH=".persona-history-epoch",STEERED_INPUTS=".persona-steered-inputs",SESSION_MODE=".persona-permission-mode",SESSION_MODEL=".persona-model",PERSONA_DRIVEN=".persona-driven",PERSONA_TITLE=".persona-title",VALID_MODES=new Set(["default","acceptEdits","plan","auto","bypassPermissions"]),RUNTIME_ID_RE=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/,LAUNCHER_RE=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/,PREFIX_RE=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/,ASSISTANT_FOR_RE=/^[A-Za-z_][A-Za-z0-9_-]*$/,newToken=()=>randomBytes(4).toString("hex");function previewTitle(preview){const line=cleanUserText(preview).split(/\s*\n/)[0];if(/^Content of \S+:$/.test(line)||contextOpening(line))return"";const chars=[...line];return chars.length>60?chars.slice(0,60).join("").trimEnd()+"\u2026":chars.join("")}
 const AGY_FAILED_STEP_STATUSES = new Set(["ERROR", "CANCELLED", "CANCELED", "CORTEX_STEP_STATUS_ERROR", "CORTEX_STEP_STATUS_CANCELLED", "CORTEX_STEP_STATUS_CANCELED"]);
@@ -860,7 +861,14 @@ function stampProjectedIdentities(proj,branch=""){for(const s of proj)s&&typeof 
 function transcriptOf(rawId,native,transcript,rawTranscript){const pid=toPersonaId(rawId),turn=liveOverlay(pid);if(turn){const proj=[...turn.priorPending,...turn.liveSteps],steps=[...turn.base.steps,...proj];return stampProjectedIdentities(proj,turn.base.branch||""),{steps,history:projectedHistory(rawId,turn.base.history,proj,!0,steps,turn.base.steps.length),synthetic:!0,active:!0,live:turn,immutablePrefix:turn.base.steps.length,baseSteps:turn.base.steps}}const origRaw=rawTranscript;rawTranscript??=transcript?void 0:readTranscript(brainDirOf(rawId),!0),transcript??=exportedTranscriptOf(rawId,rawTranscript);const curMax=maxStepIndex(transcript.steps),pending=unexportedTurns.get(rawId);if(pending)if(pendingReplaced(rawId,pending,transcript,curMax))unexportedTurns.delete(rawId);else{const steps=[...pending.base.steps,...pending.steps];return stampProjectedIdentities(pending.steps,pending.base.branch||""),{...transcript,steps,history:projectedHistory(rawId,pending.base.history,pending.steps,!0,steps,pending.base.steps.length),synthetic:!0,active:!0,immutablePrefix:pending.base.steps.length,baseSteps:pending.base.steps}}const history=projectedHistory(rawId,transcript.history,transcript.steps,!1,transcript.steps,0,transcript.branch||"",()=>{rawTranscript&&exportedProjections.delete(rawTranscript),origRaw&&exportedProjections.delete(origRaw);const nextRaw=readTranscript(brainDirOf(rawId),!0);exportedProjections.delete(nextRaw),transcript=exportedTranscriptOf(rawId,nextRaw)});const effNative=withoutStaleWorking(rawId,native===void 0?readConversationStates().get(rawId):native),running=hasLiveWork(pid)||nativeWorking(effNative),tail=nativeTails.get(rawId);if(tail?.history===transcript.history){const exported=new Set(transcript.steps.map((step,index)=>step.step_index??index)),count=effNative?.step_count,failed=tail.key===tailKey(transcript,effNative)&&tail.failed,extra=[...tail.found.values(),failed].filter(step=>step&&!exported.has(step.step_index)&&!(step.step_index>=count)).sort((a,b)=>a.step_index-b.step_index);if(extra.length){const steps=[...transcript.steps];for(const step of extra){const at=steps.findIndex(other=>other.step_index>step.step_index);steps.splice(at<0?steps.length:at,0,step)}const turnEnded2=sessionTurnState(rawId,effNative,transcript,{steps},running,summaryReadFailure.count>0,rawTranscript).status==="done";return{...transcript,history,steps,immutablePrefix:steps.length,turnEnded:turnEnded2,active:running}}}const turnEnded=sessionTurnState(rawId,effNative,transcript,transcript,running,summaryReadFailure.count>0,rawTranscript).status==="done";return{...transcript,history,immutablePrefix:transcript.steps.length,turnEnded,active:running}}function withModeNotice(rawId,transcript){const notice=modeNotices.get(rawId);if(!notice)return transcript;const cached=modeNoticeCache.get(transcript.steps);if(cached&&cached.notice===notice)return{...transcript,steps:cached.steps,history:transcript.history,immutablePrefix:cached.immutablePrefix,baseSteps:void 0};const steps=[];let inserted=!1,insertedAt=-1;for(let i=0;i<transcript.steps.length;i++){const step=transcript.steps[i],index=typeof step?.step_index=="number"?step.step_index:i;!inserted&&index>=notice.at&&(steps.push({step_index:notice.at,type:MODE_NOTICE_STEP,status:"DONE",created_at:notice.created_at,content:AUTO_REFUSAL_NOTICE}),inserted=!0,insertedAt=i),steps.push(index>=notice.at?copyStepSymbols(step,{...step,step_index:index+1,native_step_index:step.native_step_index??index}):step)}inserted||(insertedAt=transcript.steps.length,steps.push({step_index:notice.at,type:MODE_NOTICE_STEP,status:"DONE",created_at:notice.created_at,content:AUTO_REFUSAL_NOTICE}));const basePrefix=Number.isInteger(transcript.immutablePrefix)?transcript.immutablePrefix:transcript.steps.length,immutablePrefix=insertedAt<=basePrefix?basePrefix+1:basePrefix;return modeNoticeCache.set(transcript.steps,{notice,steps,immutablePrefix}),{...transcript,steps,history:transcript.history,immutablePrefix,baseSteps:void 0}}function rememberAutoRefusalNotice(rawId){modeNotices.has(rawId)||(modeNotices.set(rawId,{at:maxStepIndex(transcriptOf(rawId).steps)+1,created_at:new Date().toISOString()}),markMetaDirty(toPersonaId(rawId),[],modeNotices.get(rawId).at+1),clearSessionReadFlights(rawId),syncTranscriptAppend(rawId))}const maskNativeIdle = native => ({ ...native, status: "CASCADE_RUN_STATUS_IDLE", not_fully_idle: false });
 const staleWorkingCrash = new Map();
 const readStaleWorking = rawId => fileVersions.text(join(brainDirOf(rawId), STALE_WORKING), parseStaleWorking);
-const writeStaleWorking = (rawId, value) => writePrivate(brainDirOf(rawId), STALE_WORKING, value);
+// cut: the turn did not end there but was cut (CUT_TURN).
+function writeStaleWorking(rawId, value, cut) {
+  if (cut || readCutTurn(rawId)) writePrivate(brainDirOf(rawId), CUT_TURN, cut ? value : "");
+  cutCommands.delete(rawId);
+  if (promptFailures.get(rawId)?.cut) promptFailures.delete(rawId);
+  return writePrivate(brainDirOf(rawId), STALE_WORKING, value);
+}
+const readCutTurn = rawId => fileVersions.text(join(brainDirOf(rawId), CUT_TURN), text => text?.trim());
 function markStaleWorking(rawId, count = nativeStateOf(rawId)?.step_count, opts) {
   const mark = Number.isInteger(count) ? count : -1;
   staleWorkingAt.set(rawId, mark);
@@ -873,7 +881,41 @@ function markStaleWorking(rawId, count = nativeStateOf(rawId)?.step_count, opts)
   } else {
     staleWorkingCrash.delete(rawId);
   }
-  writeStaleWorking(rawId, String(mark));
+  writeStaleWorking(rawId, String(mark), opts?.cut);
+}
+const cutCommands = new Map(); // by conversation: running, ended or unknown; undefined while it is looked up, or when it waited for none
+const processes = askSparingly(() => (options.processes ?? agyProcesses)(personadBin, agyBin, execFile), options.cutCommandMs);
+// Nobody is left to go on when the command of a cut turn ends. Its row says that the session stopped, and whether the
+// command still runs, so that it is not started twice. An error of its own says more, and stays.
+async function lookAtCutTurn(rawId, mark, before) {
+  try {
+    const still = () => !stopped && readStaleWorking(rawId)?.mark === mark && !hasLiveWork(toPersonaId(rawId));
+    if (Number(readCutTurn(rawId)) !== mark || !still()) return;
+    const steps = exportedTranscriptOf(rawId).steps, tasks = backgroundTasks(rawId, steps);
+    const fresh = !before && settleSubagents(tasks.allSubagents, fileMtimeMs(join(brainDirOf(rawId), STALE_WORKING)));
+    // true: the turn waited for it; false: it did not; undefined: the record does not say, which counts in this turn alone
+    const startsOf = (foreground, shells = tasks.running) => shells.filter(task => task.kind === "shell" && task[nonDaemonShell] === foreground).map(task => Date.parse(task.started_at));
+    const began = Date.parse(steps.findLast(step => step.type === "USER_INPUT")?.created_at);
+    const waited = startsOf(true), unsure = startsOf(undefined).filter(at => !(at < began));
+    const settled = () => void (fresh || writePrivate(brainDirOf(rawId), CUT_TURN, "")); // the next companion settles fresh ones
+    if (!waited.length && !unsure.length) return settled();
+    // A remote project runs its conversations and their commands on another computer.
+    const commands = options.remoteAgent ? null : (await processes())?.commands; // null: it cannot be told here; undefined: not this time
+    const services = startsOf(false, tasks.running.filter(task => task.command)); // another tool has no process of its own
+    const left = cutTurnLeft(waited, unsure, services, commands && (commands[rawId.toLowerCase()] ?? []), commands?.[""]);
+    if (!still()) return;
+    if (left !== before) {
+      cutCommands.set(rawId, left ?? "ended"); // not left, though told before: what may have been its command is gone, and the words with it
+      if ((promptFailures.get(rawId) ?? { cut: true }).cut) promptFailures.set(rawId, { cut: true, input: inputKey(rawId), fields: left && {
+        turn_error: cutCommandText[left], turn_error_kind: "user", turn_error_code: "foreground_unconfirmed", turn_error_after_work: true,
+      } });
+      rt.sessionsChanged(0);
+    }
+    if (!left) return settled();
+    if (commands !== null && left !== "ended") setTimeout(lookAtCutTurn, options.cutCommandMs ?? 60_000, rawId, mark, left).unref();
+  } catch (err) {
+    log(`persona: agy cut turn ${rawId}: ${err.message}`);
+  }
 }
 function markLiveOwner(rawId, childPid) {
   return Number.isSafeInteger(childPid) && childPid > 0
@@ -885,8 +927,12 @@ function clearStaleWorking(rawId) {
   staleWorkingCrash.delete(rawId);
   if (had || readStaleWorking(rawId) !== void 0) writeStaleWorking(rawId, "");
 }
+// Process numbers are given out again after a restart, so an owner from before it is dead whoever has its numbers now.
+const computerStartedAt = (options.bootedAt ?? bootedAt)();
 function isDeadOwner(rec, rawId) {
   if (rec?.kind !== "owner") return false;
+  const recordedAt = rawId && fileMtimeMs(join(brainDirOf(rawId), STALE_WORKING));
+  if (recordedAt && recordedAt < computerStartedAt) return true;
   if (rec.pid === process.pid) {
     if (!(rec.childPid > 0 && pidDead(rec.childPid))) return false;
     if (rawId) {
@@ -899,12 +945,15 @@ function isDeadOwner(rec, rawId) {
   }
   return pidDead(rec.pid) && pidDead(rec.childPid);
 }
+// Turns cut by the stop of this companion. Their agy may still write a step on its way down, so they are settled once it
+// is gone. One that outlives the stop, or a stop that is cut itself, leaves its owner on record for the next companion.
+const cutByStop = new Set();
 function reconcileStaleOwner(rawId) {
   const rec = readStaleWorking(rawId);
   if (hasLiveWork(toPersonaId(rawId)) || !isDeadOwner(rec, rawId)) return;
   let raw;
   try { raw = summaryDb(rawId).get(rawId); } catch { return; }
-  nativeWorking(raw) ? markStaleWorking(rawId, raw.step_count, { crashed: true, childPid: rec.childPid }) : clearStaleWorking(rawId);
+  nativeWorking(raw) ? markStaleWorking(rawId, raw.step_count, { crashed: true, cut: true, childPid: rec.childPid }) : clearStaleWorking(rawId);
 }
 function liveIdleWorker(rawId, native) {
   const acp = native.status === "CASCADE_RUN_STATUS_IDLE" ? acpOf(rawId) : null;
@@ -919,7 +968,7 @@ function isPersonaManaged(rawId, native) {
 function isAbandonedNativeWorking(rawId, native, now = Date.now()) {
   if (!nativeWorking(native) || hasLiveWork(toPersonaId(rawId)) || liveIdleWorker(rawId, native)) return false;
   const rec = readStaleWorking(rawId);
-  if (rec?.kind === "owner") return isDeadOwner(rec, rawId) ? (markStaleWorking(rawId, native.step_count, { crashed: true, childPid: rec.childPid }), true) : false;
+  if (rec?.kind === "owner") return isDeadOwner(rec, rawId) ? (markStaleWorking(rawId, native.step_count, { crashed: true, cut: true, childPid: rec.childPid }), true) : false;
   if (!(staleNativeWorkingMs > 0)) return false;
   const at = work.activityAt(rawId, parseValidMs(native.last_modified_time), conversationDir(rawId), staleNativeWorkingMs, now);
   return at > 0 && now - at >= staleNativeWorkingMs;
@@ -934,9 +983,13 @@ function withoutStaleWorking(rawId, native) {
       mark = rec.mark;
       if (!(Number.isInteger(native.step_count) && native.step_count > mark)) staleWorkingAt.set(rawId, mark);
     } else if (rec?.kind === "owner") {
-      return isDeadOwner(rec, rawId) ? (markStaleWorking(rawId, native.step_count, { crashed: true, childPid: rec.childPid }), maskNativeIdle(native)) : native;
+      if (!isDeadOwner(rec, rawId)) return native;
+      markStaleWorking(rawId, native.step_count, { crashed: true, cut: true, childPid: rec.childPid });
+      mark = staleWorkingAt.get(rawId);
     } else {
-      return isPersonaManaged(rawId, native) && isAbandonedNativeWorking(rawId, native) ? maskNativeIdle(native) : native;
+      if (isPersonaManaged(rawId, native) && isAbandonedNativeWorking(rawId, native)) return maskNativeIdle(native);
+      lookForDead();
+      return native;
     }
   }
   if (Number.isInteger(native.step_count) && native.step_count > mark) {
@@ -945,12 +998,64 @@ function withoutStaleWorking(rawId, native) {
         !(acp?.proc && acp.isSessionLoaded(rawId)) && !(crash.childPid > 0 && !pidDead(crash.childPid))) {
       staleWorkingAt.set(rawId, native.step_count);
       crash.absorbedFlush = true;
-      writeStaleWorking(rawId, String(native.step_count));
+      writeStaleWorking(rawId, String(native.step_count), readCutTurn(rawId));
       return maskNativeIdle(native);
     }
     return clearStaleWorking(rawId), native;
   }
-  return nativeWorking(native) ? maskNativeIdle(native) : native;
+  if (!nativeWorking(native)) return native;
+  if (!stopped && !cutCommands.has(rawId) && readCutTurn(rawId)) {
+    cutCommands.set(rawId, void 0);
+    setImmediate(lookAtCutTurn, rawId, mark);
+  }
+  return maskNativeIdle(native);
+}
+// At work by its status, and nobody knows who works on it: a subagent's, a terminal's, or one from before its owner was
+// kept. One that is being taken up is not such a one.
+function ownerlessAtWork(rawId, native = readConversationStates().get(rawId)) {
+  const pid = toPersonaId(rawId);
+  if (options.remoteAgent || !native || !nativeWorking(native) || staleWorkingAt.has(rawId) || readStaleWorking(rawId) || hasLiveWork(pid) || queuedTurns.has(pid) ||
+      archived.has(rawId) || acpOf(rawId)?.isSessionLoaded(rawId)) return;
+  const writtenAt = work.activityAt(rawId, parseValidMs(native.last_modified_time), conversationDir(rawId));
+  if (writtenAt > 0) return { id: rawId, steps: native.step_count ?? -1, waits: native.status === "CASCADE_RUN_STATUS_IDLE", writtenAt };
+}
+function settleDead({ id, waits, steps, writtenAt }) {
+  log(`persona: agy ${id} died at work: step ${steps}, written ${new Date(writtenAt).toISOString()}`);
+  markStaleWorking(id, steps, { cut: !waits });
+  rt.sessionsChanged(0);
+}
+const lookForDead = createDeadConversations({
+  suspects: () => {
+    const found = stopped ? [] : [...readConversationStates()].flatMap(([id, native]) => ownerlessAtWork(id, native) ?? []);
+    // Where somebody else can write, an agy that nobody here sees may be at work on them.
+    const asked = new Map();
+    return found.filter(({ id }) => {
+      const dir = conversationDir(id);
+      if (!asked.has(dir)) asked.set(dir, (options.ownDisk ?? onOwnDisk)([agyDir, join(agyDir, "brain"), join(dir, "conversations")]));
+      return asked.get(dir);
+    });
+  },
+  dead: settleDead, processes, lives: pid => !pidDead(pid), log,
+}, options.deadLook);
+// A subagent runs in its parent's agy, so it was cut with it, unless something was written to it since. Somebody may have
+// gone on with it before the parent was found cut, so it must be quiet for a minute too, whatever its parent does by then.
+// Says whether one is not quiet yet.
+function settleSubagents(ids, cutAt) {
+  const quietMs = options.deadLook?.quietMs ?? 60_000;
+  let fresh = false;
+  for (const id of stopped ? [] : ids ?? []) {
+    try {
+      const child = ownerlessAtWork(id);
+      if (!(child?.writtenAt <= cutAt)) continue;
+      if (Date.now() - child.writtenAt < quietMs) { fresh = true; continue; }
+      settleDead(child);
+      settleSubagents(backgroundTasks(id, exportedTranscriptOf(id).steps).allSubagents, cutAt);
+    } catch (err) {
+      log(`persona: agy subagent ${id}: ${err.message}`);
+    }
+  }
+  if (fresh) setTimeout(settleSubagents, quietMs, ids, cutAt).unref();
+  return fresh;
 }
 function isNativeBusy(rawId) { const native = nativeStateOf(rawId); return nativeWorking(native) && !isAbandonedNativeWorking(rawId, native); }
 function isSingleSessionWorker(acp, rawId) {
@@ -2128,10 +2233,11 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
     const running = online ? ownedTasks(acp, rawId, tasks) : [];
     const live = running.length > 0;
     if (tasks.running.length) scheduleBackgroundExpiry(tasks.nextExpiry);
+    const left = cutCommands.get(rawId) === "ended" ? tasks.running.filter(task => task.kind !== "shell" || task[nonDaemonShell] === false) : tasks.running;
     return {
       ...backgroundRow(live ? { ...tasks, running } : tasks, live),
       ...live && (status === "done" || status === "idle") && { agy_acp_pid: acp.proc.pid },
-      ...online && tasks.running.length && !(acp?.proc && acp.isSessionLoaded(rawId)) && { agy_pane_background: tasks.running },
+      ...online && left.length && !(acp?.proc && acp.isSessionLoaded(rawId)) && { agy_pane_background: left },
     };
   }
   function deleteListSummary(rawId){const existing=listSummaryBySession.get(rawId);existing&&(listSummaryBySession.delete(rawId),listSummaryBytes-=existing.bytes)}function saveListSummary(rawId,steps,count,summary){deleteListSummary(rawId);const bytes=512+count*8+2*((summary?.lastText?.length||0)+(summary?.turnError?.turn_error?.length||0)+(summary?.usage?.model?.length||0)+(summary?.plan?.current?.length||0)+(summary?.plan?.items?.reduce((n,x)=>n+(x.text?.length||0)+16,0)||0));if(maxListSummaryEntries<=0||bytes>maxListSummaryBytes)return;for(;listSummaryBySession.size>=maxListSummaryEntries||listSummaryBytes+bytes>maxListSummaryBytes;){const oldest=listSummaryBySession.keys().next().value;if(oldest===void 0)break;deleteListSummary(oldest)}listSummaryBySession.set(rawId,{stepIds:captureStepIds(steps,count),stepsRef:new WeakRef(steps),count,summary,bytes}),listSummaryBytes+=bytes}function listSummaryPrefix(rawId,steps,prefixLimit){const prev=prefixLimit>0?listSummaryBySession.get(rawId):void 0;return prev&&prev.count>0&&prev.count<=prefixLimit&&stepsPrefixMatchesIds(steps,prev.stepIds,prev.count,prev.stepsRef)?(listSummaryBySession.delete(rawId),listSummaryBySession.set(rawId,prev),prev):void 0}function summarizeTranscript(rawId,transcript){const{steps}=transcript,ver=sentMsgVersionOf(rawId),cached=listSummaryCache.get(steps);if(cached&&cached.ver===ver)return cached.summary;const isSteeredInput=steeredInputFor(rawId),run=(arr,s=0,st)=>stepsToItems(arr,{full:!1,summaryOnly:!0,startIndex:s,summaryState:st,...isSteeredInput?{isSteeredInput}:{},clientMsgIdFor:clientMsgIdFor(rawId)}),prefixLimit=Number.isInteger(transcript.immutablePrefix)?Math.max(0,Math.min(transcript.immutablePrefix,steps.length)):steps.length,prev=listSummaryPrefix(rawId,transcript.baseSteps??steps,prefixLimit);let startIndex=0,summaryState;if(prev){if(prev.count===prefixLimit&&prefixLimit===steps.length)return listSummaryCache.set(steps,{ver,summary:prev.summary}),prev.summary;startIndex=prev.count,summaryState=prev.summary.summaryState}if(prefixLimit>startIndex&&prefixLimit<steps.length){const prefixSteps=transcript.baseSteps??steps.slice(0,prefixLimit),prefixSummary=run(prefixSteps,startIndex,summaryState);saveListSummary(rawId,prefixSteps,prefixLimit,prefixSummary),startIndex=prefixLimit,summaryState=prefixSummary.summaryState}const summary=run(steps,startIndex,summaryState);return prefixLimit===steps.length&&(listSummaryCache.set(steps,{ver,summary}),saveListSummary(rawId,steps,steps.length,summary)),summary}async function summarizeTranscriptAsync(rawId,transcript,o){const{steps}=transcript,ver=sentMsgVersionOf(rawId),captureAt=Number.isInteger(o?.captureStateAt)?o.captureStateAt:-1,cached=listSummaryCache.get(steps);if(cached&&cached.ver===ver)return cached.summary;const isSteeredInput=steeredInputFor(rawId),run=(arr,s=0,st,cap=-1)=>stepsToItemsAsync(arr,{full:!1,summaryOnly:!0,startIndex:s,summaryState:st,...isSteeredInput?{isSteeredInput}:{},clientMsgIdFor:clientMsgIdFor(rawId),...o?.priority?{priority:o.priority}:{},...cap>=0?{captureStateAt:cap}:{}}),prefixLimit=Number.isInteger(transcript.immutablePrefix)?Math.max(0,Math.min(transcript.immutablePrefix,steps.length)):steps.length,prev=listSummaryPrefix(rawId,transcript.baseSteps??steps,prefixLimit);let startIndex=0,summaryState;if(prev){if(prev.count===prefixLimit&&prefixLimit===steps.length)return listSummaryCache.set(steps,{ver,summary:prev.summary}),prev.summary;startIndex=prev.count,summaryState=prev.summary.summaryState}if(prefixLimit>startIndex&&prefixLimit<steps.length){const prefixSteps=transcript.baseSteps??steps.slice(0,prefixLimit),prefixSummary=await run(prefixSteps,startIndex,summaryState);saveListSummary(rawId,prefixSteps,prefixLimit,prefixSummary),startIndex=prefixLimit,summaryState=prefixSummary.summaryState}const summary=await run(steps,startIndex,summaryState,captureAt>=startIndex?captureAt:-1);return prefixLimit===steps.length&&(listSummaryCache.set(steps,{ver,summary}),saveListSummary(rawId,steps,steps.length,summary)),summary}function turnCompletionKey(rawId) {
@@ -6051,7 +6157,7 @@ turn.failed=!0,turn.signInReplaced=err?.signInReplaced===!0,turn.signInReplaced|
 };
 const finish = () => {try{    wasCancelled=turn.cancelled||cancelling.has(rawId);
     if (compactPrompted) invalidateMcpForTurn();
-    const finishNative=turn.exportedBaseMax!==void 0||turn.failed?nativeStateOf(rawId):void 0;if(clearTimeout(turn.thoughtTimer),turn.thoughtTimer=void 0,clearInterval(turn.pollTimer),wasCancelled=turn.cancelled||cancelling.has(rawId),(promptTurns.get(pid)===turn||activeTurns.get(pid)?.turn===turn)&&cancelling.delete(rawId),turn.failed||((wasCancelled||turn.gateStopped||nativeWorking(finishNative)&&finishNative.status!=="CASCADE_RUN_STATUS_IDLE")&&turn.exportedBaseMax!==void 0||turn.signInReplaced)){const crashedChild=turn.childPid||acp?.proc?.pid,isCrash=turn.failed&&(!acp?.proc||!acp.isSessionLoaded(rawId)||crashedChild>0&&pidDead(crashedChild));markStaleWorking(rawId,finishNative?.step_count,isCrash?{crashed:!0,childPid:crashedChild}:void 0)}else if(turn.ownerMarked&&!staleWorkingAt.has(rawId)){clearStaleWorking(rawId)}withdrawPermissionAsks(rawId,"the turn ended");const missingSteers=!stopped&&!archived.has(rawId)&&finishSteerInputs(rawId,pid,turn);const expectReply=!!turn.streamingText.trim(),rollbackEarly=earlyPrepared&&!prepared||entry.input&&!continuation&&!turn.written;rollbackEarly&&(turn.liveSteps.length=0,turn.clientMsgId&&sentMsgIds.get(`${rawId}:${turn.inputCount}`)?.clientMsgId===turn.clientMsgId&&(sentMsgIds.delete(`${rawId}:${turn.inputCount}`),bumpSentMsgVersion(rawId)));let awaitExport=!1;if(!rollbackEarly&&!stopped&&!archived.has(rawId)&&turn.exportedBaseMax!==void 0){
+    const finishNative=turn.exportedBaseMax!==void 0||turn.failed?nativeStateOf(rawId):void 0;if(clearTimeout(turn.thoughtTimer),turn.thoughtTimer=void 0,clearInterval(turn.pollTimer),wasCancelled=turn.cancelled||cancelling.has(rawId),(promptTurns.get(pid)===turn||activeTurns.get(pid)?.turn===turn)&&cancelling.delete(rawId),stopped&&!wasCancelled&&turn.ownerMarked&&nativeWorking(finishNative)){cutByStop.add(rawId)}else if(turn.failed||((wasCancelled||turn.gateStopped||nativeWorking(finishNative)&&finishNative.status!=="CASCADE_RUN_STATUS_IDLE")&&turn.exportedBaseMax!==void 0||turn.signInReplaced)){const crashedChild=turn.childPid||acp?.proc?.pid,isCrash=turn.failed&&(!acp?.proc||!acp.isSessionLoaded(rawId)||crashedChild>0&&pidDead(crashedChild));markStaleWorking(rawId,finishNative?.step_count,isCrash?{crashed:!0,childPid:crashedChild}:void 0)}else if(turn.ownerMarked&&!staleWorkingAt.has(rawId)){clearStaleWorking(rawId)}withdrawPermissionAsks(rawId,"the turn ended");const missingSteers=!stopped&&!archived.has(rawId)&&finishSteerInputs(rawId,pid,turn);const expectReply=!!turn.streamingText.trim(),rollbackEarly=earlyPrepared&&!prepared||entry.input&&!continuation&&!turn.written;rollbackEarly&&(turn.liveSteps.length=0,turn.clientMsgId&&sentMsgIds.get(`${rawId}:${turn.inputCount}`)?.clientMsgId===turn.clientMsgId&&(sentMsgIds.delete(`${rawId}:${turn.inputCount}`),bumpSentMsgVersion(rawId)));let awaitExport=!1;if(!rollbackEarly&&!stopped&&!archived.has(rawId)&&turn.exportedBaseMax!==void 0){
         const exported = exportedTranscriptOf(rawId);
         reconcileTurnInput(rawId, turn, exported);
         const notice=turn.streamedError?`API Error: ${turn.streamedError.turn_error}`:wasCancelled&&!expectReply&&!turn.pendingDetach&&!turn.cancelUnconfirmed?"\u5DF2\u4E2D\u65AD":turn.emptyResponse?`API Error: ${EMPTY_RESPONSE}`:!wasCancelled&&!turn.pendingDetach&&!turn.failed&&turn.gateRuleDenials?.length&&(entry.policyFollowUpCount||0)>=MAX_GATE_RULE_FOLLOW_UPS&&!turn.repliedAfterGateRule?formatGateRuleNotice(turn.gateRuleDenials):"",recorded=notice&&rememberPromptNotice(rawId,turn,notice,turn.streamedError),keepPartial=wasCancelled&&expectReply&&!turn.pendingDetach,keepFailedWork=turn.failed&&!wasCancelled&&!turn.pendingDetach&&promptWork(turn,[]),keepPrior=!recorded&&!keepPartial&&!keepFailedWork&&(wasCancelled||turn.failed)&&turn.priorPending.length>0;if(recorded||keepPartial||keepFailedWork||!wasCancelled&&!turn.failed&&!turn.yielded){
@@ -6574,4 +6680,4 @@ async function checkProfileQuota(acp) {
     log(`agy profile usage windows: ${error.message}`);
   }
 }
-function stop(){if(stopping)return stopping;stopped=!0,clearInterval(pendingTimer),pendingTimer=void 0,compat?.stop(),clearInterval(idleTimer),clearTimeout(updateRetry),clearInterval(assistantReaper),clearTimeout(signInGraceTimer),signInGraceTimer=void 0,signInGraceAt=0,oauthAccounts.clear(),clearInterval(usageWindowsTimer),clearTimeout(catalogTimer),clearInterval(catalogIdleTimer),catalogAbort.abort(),usageCliAbort.abort();for(const pid of autonomousTurns.keys())retireAutonomousTurn(toAgyId(pid),void 0,!1,!0);missedWakes.clear();for(const{turn}of activeTurns.values())clearInterval(turn?.pollTimer),clearTimeout(turn?.thoughtTimer),turn?.live?.end(),turn?.retry?.abort();for(const pid of[...watchedPolls.keys()])clearWatchedPoll(pid);for(const timer of exportPolls.values())clearInterval(timer);exportPolls.clear(),activeTurns.clear(),queuedTurns.clear(),promptTurns.clear(),unexportedTurns.clear(),stuckRecoveries.clear(),forkOptions.clear(),settledTurns.clear(),lastPushedTurnEnd.clear(),lastPushedRevision.clear(),projectionHandoffs.clear(),mediaProjectionHandoffs.clear(),appendRetries.clear(),promptRetries.clear(),loadedPromptRetryIds.clear(),dirtyLiveSeqs.clear(),metaDirtySeqs.clear(),steeredInputs.clear();for(const rawId of watchedRawIds)protectBrainDir(brainDirOf(rawId),!1);watchedRawIds.clear(),clearPagingBrain(),itemsFlights.clear(),cursorFlights.clear(),prepareFlights.clear(),noCutChecks.clear(),listedTranscriptCache.clear(),listedTranscriptBytes=0,workerBgCache.clear(),workerBgRefreshes.clear(),brainCandidateCache.clear(),lastFullBrainReconcileAt=0,rollingTails.clear(),rollingTailBytes=0,rollingAdvanceFlights.clear(),navHighlightIndexes.clear(),navHighlightBytes=0,navAdvanceFlights.clear(),listedIncStates.clear(),listedIncBytes=0,listedAdvanceFlights.clear(),clearExtOutputSizeCache(),clearCheckpointIndexes(),clearItemsStateCache(),coldHistory.clear(),fileVersions.clear(),clearAllSummaryLags(),listedCutObservations.clear(),clearTimeout(bgExpiryTimer),bgExpiryTimer=void 0,bgExpiryAt=0,seenUnknownSummaryStatuses.clear(),sessionAvailableModes.clear(),unreadableSessions.clear(),convDbCache=void 0,listSummaryBySession.clear(),listSummaryBytes=0;const stoppedClients=[...clients],gone=Promise.all(stoppedClients.map(acp=>acp.stop(void 0,"shutdown"))).then(()=>{for(const acp of stoppedClients)cleanupAcpInboxSettings(acp);for(const f of activeInboxSettings)removeInboxSettings(agyDir,f);activeInboxSettings.clear(),inboxSessions.clear(),guestSessions.clear(),readonlySessions.clear(),readonlyProfiles.clear()});return assistantAcps.clear(),clients.clear(),stopping=gone.finally(()=>{process.off("exit",onProcessExit)}).then(()=>{rt.stop(),summaryStores.forEach(s=>s.close())}),stopping}return{start:()=>{maybeSweepOrphans(!0),models().catch(()=>{});lastPoolReport="",reportSharedPool();const started=rt.start();return clearInterval(usageWindowsTimer),usageWindowsEveryMs>0&&(usageWindowsTimer=setInterval(()=>{refreshUsageWindows({allowSpawn:!0})},usageWindowsEveryMs),usageWindowsTimer.unref?.()),started},stop,idle,summaryDb,appendPollStats,pollAppend:rawId=>syncTranscriptAppend(rawId,{poll:!0}),_checkCredentials:force=>checkCredentials(force),_debugAcp:rawId=>acpOf(rawId),_debugStats:()=>{const isc=itemsStateCacheStats();return{listSummaryBytes,listSummaryCount:listSummaryBySession.size,listSummaryIds:[...listSummaryBySession.keys()],rollingTailCount:rollingTails.size,rollingTailBytes,rollingTailActualBytes:[...rollingTails.values()].reduce((n,e)=>n+e.bytes,0),navHighlightCount:navHighlightIndexes.size,navHighlightBytes,navHighlightActualBytes:[...navHighlightIndexes.values()].reduce((n,e)=>n+e.bytes,0),listedIncCount:listedIncStates.size,listedIncBytes,listedIncActualBytes:[...listedIncStates.values()].reduce((n,e)=>n+e.bytes,0),itemsStateCacheCount:isc.count,itemsStateCacheBytes:isc.bytes,settledTurnCount:settledTurns.size,unexportedTurnCount:unexportedTurns.size,coldTipCount:coldHistory.tips,mediaProjectionHandoffCount:mediaProjectionHandoffs.size,brainCandidateCacheCount:brainCandidateCache.size,summaryLagCount:summaryLagCache.size,summaryLagTimerCount:summaryLagTimers.size,listedCutObservationCount:listedCutObservations.size,nativeCutCheckCount:cutChecks.size,pendingSharedStarts:pendingSharedStarts.size,sharedResidentCount:sharedResidentCount(),clientCount:clients.size,poolCount:acpPool.pools.size}}}}export{createAgyRuntime};
+function stop(){if(stopping)return stopping;stopped=!0,clearInterval(pendingTimer),pendingTimer=void 0,compat?.stop(),clearInterval(idleTimer),clearTimeout(updateRetry),clearInterval(assistantReaper),clearTimeout(signInGraceTimer),signInGraceTimer=void 0,signInGraceAt=0,oauthAccounts.clear(),clearInterval(usageWindowsTimer),clearTimeout(catalogTimer),clearInterval(catalogIdleTimer),catalogAbort.abort(),usageCliAbort.abort();for(const pid of autonomousTurns.keys())retireAutonomousTurn(toAgyId(pid),void 0,!1,!0)&&cutByStop.add(toAgyId(pid));missedWakes.clear();for(const{turn}of activeTurns.values())clearInterval(turn?.pollTimer),clearTimeout(turn?.thoughtTimer),turn?.live?.end(),turn?.retry?.abort();for(const pid of[...watchedPolls.keys()])clearWatchedPoll(pid);for(const timer of exportPolls.values())clearInterval(timer);exportPolls.clear(),activeTurns.clear(),queuedTurns.clear(),promptTurns.clear(),unexportedTurns.clear(),stuckRecoveries.clear(),forkOptions.clear(),settledTurns.clear(),lastPushedTurnEnd.clear(),lastPushedRevision.clear(),projectionHandoffs.clear(),mediaProjectionHandoffs.clear(),appendRetries.clear(),promptRetries.clear(),loadedPromptRetryIds.clear(),dirtyLiveSeqs.clear(),metaDirtySeqs.clear(),steeredInputs.clear();for(const rawId of watchedRawIds)protectBrainDir(brainDirOf(rawId),!1);watchedRawIds.clear(),clearPagingBrain(),itemsFlights.clear(),cursorFlights.clear(),prepareFlights.clear(),noCutChecks.clear(),listedTranscriptCache.clear(),listedTranscriptBytes=0,workerBgCache.clear(),workerBgRefreshes.clear(),brainCandidateCache.clear(),lastFullBrainReconcileAt=0,rollingTails.clear(),rollingTailBytes=0,rollingAdvanceFlights.clear(),navHighlightIndexes.clear(),navHighlightBytes=0,navAdvanceFlights.clear(),listedIncStates.clear(),listedIncBytes=0,listedAdvanceFlights.clear(),clearExtOutputSizeCache(),clearCheckpointIndexes(),clearItemsStateCache(),coldHistory.clear(),fileVersions.clear(),clearAllSummaryLags(),listedCutObservations.clear(),clearTimeout(bgExpiryTimer),bgExpiryTimer=void 0,bgExpiryAt=0,seenUnknownSummaryStatuses.clear(),sessionAvailableModes.clear(),unreadableSessions.clear(),convDbCache=void 0,listSummaryBySession.clear(),listSummaryBytes=0;const stoppedClients=[...clients],gone=Promise.all(stoppedClients.map(acp=>acp.stop(void 0,"shutdown"))).then(()=>{for(const acp of stoppedClients)cleanupAcpInboxSettings(acp);for(const f of activeInboxSettings)removeInboxSettings(agyDir,f);activeInboxSettings.clear(),inboxSessions.clear(),guestSessions.clear(),readonlySessions.clear(),readonlyProfiles.clear()});return assistantAcps.clear(),clients.clear(),stopping=gone.finally(()=>{process.off("exit",onProcessExit)}).then(()=>{cutByStop.forEach(reconcileStaleOwner),rt.stop(),summaryStores.forEach(s=>s.close())}),stopping}return{start:()=>{maybeSweepOrphans(!0),models().catch(()=>{});lastPoolReport="",reportSharedPool();const started=rt.start();return clearInterval(usageWindowsTimer),usageWindowsEveryMs>0&&(usageWindowsTimer=setInterval(()=>{refreshUsageWindows({allowSpawn:!0})},usageWindowsEveryMs),usageWindowsTimer.unref?.()),started},stop,idle,summaryDb,appendPollStats,pollAppend:rawId=>syncTranscriptAppend(rawId,{poll:!0}),_checkCredentials:force=>checkCredentials(force),_debugAcp:rawId=>acpOf(rawId),_debugStats:()=>{const isc=itemsStateCacheStats();return{listSummaryBytes,listSummaryCount:listSummaryBySession.size,listSummaryIds:[...listSummaryBySession.keys()],rollingTailCount:rollingTails.size,rollingTailBytes,rollingTailActualBytes:[...rollingTails.values()].reduce((n,e)=>n+e.bytes,0),navHighlightCount:navHighlightIndexes.size,navHighlightBytes,navHighlightActualBytes:[...navHighlightIndexes.values()].reduce((n,e)=>n+e.bytes,0),listedIncCount:listedIncStates.size,listedIncBytes,listedIncActualBytes:[...listedIncStates.values()].reduce((n,e)=>n+e.bytes,0),itemsStateCacheCount:isc.count,itemsStateCacheBytes:isc.bytes,settledTurnCount:settledTurns.size,unexportedTurnCount:unexportedTurns.size,coldTipCount:coldHistory.tips,mediaProjectionHandoffCount:mediaProjectionHandoffs.size,brainCandidateCacheCount:brainCandidateCache.size,summaryLagCount:summaryLagCache.size,summaryLagTimerCount:summaryLagTimers.size,listedCutObservationCount:listedCutObservations.size,nativeCutCheckCount:cutChecks.size,pendingSharedStarts:pendingSharedStarts.size,sharedResidentCount:sharedResidentCount(),clientCount:clients.size,poolCount:acpPool.pools.size}}}}export{createAgyRuntime};

@@ -920,6 +920,7 @@ go server/internal/node/agentexec/agy/agyfulltext core
 go server/internal/node/agentexec/agy/agygeminidir core
 go server/internal/node/agentexec/agy/agyinput core
 go server/internal/node/agentexec/agy/agyplan core
+go server/internal/node/agentexec/agy/agyprocs core
 go server/internal/node/agentexec/agy/filelinks core
 go server/internal/node/agentexec/agy/panebind core
 go server/internal/node/agentexec/agy/profile core
