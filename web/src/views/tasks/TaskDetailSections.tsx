@@ -82,6 +82,9 @@ export function TaskDetailSections(s: Sections) {
   return (
     <div className="tasks-core-detail-body task-detail-tabs">
       {s.header}
+      {/* The stage strip stays above the tabs so it is visible on Overview too (#44781); the Progress tab keeps
+          the timeline/events and no second copy of the strip. */}
+      {s.stage}
       {s.notes}
       {s.glance}
       {s.attention}
@@ -106,12 +109,11 @@ export function TaskDetailSections(s: Sections) {
         {s.images}
       </TabPanel>
       <TabPanel idBase={idBase} id="progress" hidden={s.tab !== "progress"}>
-        {s.stage}
         {s.wait}
         {s.progress}
         {s.events}
         {s.history}
-        {!s.stage && !s.wait && !s.events && !s.history && <p className="task-progress-empty text-meta text-ink-3">{t("tasks-core.no_progress")}</p>}
+        {!s.wait && !s.events && !s.history && <p className="task-progress-empty text-meta text-ink-3">{t("tasks-core.no_progress")}</p>}
       </TabPanel>
     </div>
   );

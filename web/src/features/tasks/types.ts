@@ -37,6 +37,7 @@ import type {
 } from "../../lib/task-wait-wire";
 import type {
   AskResponse,
+  PRFacts,
   TaskResultReport,
   TodoAgent,
   TodoAsk,
@@ -414,6 +415,11 @@ export interface TaskDetailRow extends Omit<TaskSummary, "done_at" | "cancelled_
   result_report?: TaskResultReport | null;
   stage?: string;
   stage_kind?: string;
+  /** Observed PR/MR facts for the stage strip; absent from older managers. */
+  pr_url?: string;
+  pr_status?: PRFacts | null;
+  other_prs?: PRFacts[];
+  stage_done?: boolean;
   runtime_phase?: string;
   wait_state?: TaskWaitState | null;
   external_run?: TaskExternalRun | null;

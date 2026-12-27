@@ -79,6 +79,33 @@ describe("Core Task Story section composition", () => {
     expect(host.querySelector("[data-task-story-scene]")?.contains(raw)).toBe(false);
   });
 
+  it("keeps the stage strip above the tabs on Overview and never duplicates it in Progress (#44781)", () => {
+    act(() => root.render(
+      <TaskDetailSections {...props({
+        tab: "overview",
+        stage: <div data-testid="stage-strip">Stage</div>,
+        events: <div data-testid="events">Events</div>,
+      })} />,
+    ));
+    const stage = host.querySelector<HTMLElement>("[data-testid=stage-strip]")!;
+    expect(stage.closest('[role="tabpanel"]')).toBeNull();
+    const tablist = host.querySelector<HTMLElement>('[role="tablist"]')!;
+    expect(stage.compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(host.querySelectorAll('[data-testid="stage-strip"]')).toHaveLength(1);
+
+    const progressTab = host.querySelector<HTMLButtonElement>('[data-tab="progress"]')!;
+    act(() => progressTab.click());
+    expect(host.querySelectorAll('[data-testid="stage-strip"]')).toHaveLength(1);
+    expect(stage.closest('[role="tabpanel"]')).toBeNull();
+  });
+
+  it("falls back to the empty progress hint when only the strip used to fill the tab", () => {
+    act(() => root.render(
+      <TaskDetailSections {...props({ tab: "progress", stage: null })} />,
+    ));
+    expect(host.querySelector(".task-progress-empty")).not.toBeNull();
+  });
+
   it("opens the folded decision section when an existing record-decision form is opened", () => {
     act(() => root.render(<TaskDetailSections {...props({ decisionFormOpen: true })} />));
     expect(host.querySelector("[data-testid=task-story-decisions-toggle]")?.getAttribute("aria-expanded")).toBe("true");

@@ -54,9 +54,15 @@ type taskDetailRow struct {
 	ResultReport   *taskResultReport                `json:"result_report,omitempty"`
 	Stage          string                           `json:"stage,omitempty"`
 	StageKind      string                           `json:"stage_kind,omitempty"`
-	RuntimePhase   assistantwire.TaskPhase          `json:"runtime_phase,omitempty"`
-	WaitState      *assistantwire.TaskWaitState     `json:"wait_state,omitempty"`
-	ExternalRun    *assistantwire.TaskExternalRun   `json:"external_run,omitempty"`
+	// PRURL/PRStatus/OtherPRs/StageDone are the same observed facts the legacy todo list sends; the web stage strip
+	// advances from them (TodoStageBar), and a detail response without them cannot show live PR progress.
+	PRURL        string                         `json:"pr_url,omitempty"`
+	PRStatus     *TodoPRStatus                  `json:"pr_status,omitempty"`
+	OtherPRs     []TodoPRStatus                 `json:"other_prs,omitempty"`
+	StageDone    bool                           `json:"stage_done,omitempty"`
+	RuntimePhase assistantwire.TaskPhase        `json:"runtime_phase,omitempty"`
+	WaitState    *assistantwire.TaskWaitState   `json:"wait_state,omitempty"`
+	ExternalRun  *assistantwire.TaskExternalRun `json:"external_run,omitempty"`
 }
 
 // waitingCardRow is a detail row with its long parts cut as fields=list cuts them (todoListRow).
@@ -178,7 +184,9 @@ func taskDetailOf(t listedTodo, ext bool) taskDetailRow {
 		TaskSummary: *t.taskSummary, Notes: t.Notes, Origin: t.Origin, PlanID: t.PlanID,
 		StartError: t.StartError, Quiet: t.Quiet,
 		Agents: nonNilSlice(t.Agents), Brief: t.Brief, Supervision: t.Supervision,
-		Stage: t.Stage, StageKind: t.StageKind, RuntimePhase: taskview.NormalizedRuntimePhase(t.taskSummary, t.Phase), WaitState: t.WaitState,
+		Stage: t.Stage, StageKind: t.StageKind,
+		PRURL: t.PRURL, PRStatus: t.PRStatus, OtherPRs: t.OtherPRs, StageDone: t.StageDone,
+		RuntimePhase: taskview.NormalizedRuntimePhase(t.taskSummary, t.Phase), WaitState: t.WaitState,
 		Ask: taskview.ReleaseBriefingHold(t.Ask, func(a *todoAsk) *bool { return &a.ForBriefing }, t.View), DecisionReview: t.DecisionReview, Delivery: t.Delivery, Check: t.Check, ResultReport: t.ResultReport, ExternalRun: taskview.ExternalRun(t.ExternalRun),
 	}
 	// The detail neighborhood resolves direction with the sibling-aware pass; override the summary's pass with it.

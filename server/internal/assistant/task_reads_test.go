@@ -443,10 +443,29 @@ func TestCoreTaskDetailExposesOptionalStage(t *testing.T) {
 		t.Fatalf("expected omitted stage fields, got stage=%s, stage_kind=%s", withoutStage["stage"], withoutStage["stage_kind"])
 	}
 
-	e.s.publishRuntimeStage(task.ID, todoStage{Stage: "develop", Kind: "code"})
+	e.s.publishRuntimeStage(task.ID, todoStage{
+		Stage: "develop", Kind: "code", PR: "https://github.com/example/demo/pull/12",
+		PRStatus: &TodoPRStatus{URL: "https://github.com/example/demo/pull/12", State: "open", Review: "approved", Checks: "success"},
+		Delivery: &TodoDelivery{State: deliveryPR},
+	})
 	withStage := readTask()
 	if string(withStage["stage"]) != `"develop"` || string(withStage["stage_kind"]) != `"code"` {
 		t.Fatalf("expected stage=develop and stage_kind=code, got stage=%s, stage_kind=%s", withStage["stage"], withStage["stage_kind"])
+	}
+	// The detail response must carry the same PR/delivery observations the list row has: the web strip advances from them.
+	var detail taskDetails
+	if err := json.Unmarshal(e.must(http.MethodGet, path, "").Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Task.PRURL != "https://github.com/example/demo/pull/12" || detail.Task.PRStatus == nil ||
+		detail.Task.PRStatus.State != "open" || detail.Task.PRStatus.Review != "approved" || detail.Task.PRStatus.Checks != "success" {
+		t.Fatalf("detail dropped the PR facts: %+v", detail.Task.PRStatus)
+	}
+	if detail.Task.Delivery == nil || detail.Task.Delivery.State != deliveryPR {
+		t.Fatalf("detail dropped the delivery state: %+v", detail.Task.Delivery)
+	}
+	if detail.Task.OtherPRs != nil {
+		t.Fatalf("other_prs should be omitted when empty, got %+v", detail.Task.OtherPRs)
 	}
 }
 
